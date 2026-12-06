@@ -43,6 +43,9 @@ structure Context extends Keys where
   aggrArtifact : String
   ixvmSystem : FormalProver.System
   aggrSystem : FormalProver.System
+  compiledIxvm : Bool := false
+  uncertified : Bool := false
+  rowCap? : Option Nat := none
 
 def aggrIdentity (p : Cli.Parsed) (registry : FormalProver.Registry) :
     IO (Selected × FormalProver.System × Identity) := do
@@ -61,25 +64,185 @@ structure VerifyContext where
   aggr : Identity
   allowed : ByteArray
   aggrSystem? : Option FormalProver.System := none
+  compiledIxvm : Bool := false
+  uncertified : Bool := false
 
 def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
-  { aggr := ctx.aggr, allowed := ctx.allowed, aggrSystem? := some ctx.aggrSystem }
+  { aggr := ctx.aggr, allowed := ctx.allowed, aggrSystem? := some ctx.aggrSystem,
+    compiledIxvm := ctx.compiledIxvm, uncertified := ctx.uncertified }
+
+/-- The `ClaimPolicy.Route` for `ctx` and whether the proof is compressed / shrunk. -/
+def VerifyContext.route (ctx : VerifyContext) (packed : Bool) : ClaimPolicy.Route :=
+  if ctx.compiledIxvm then
+    if packed then .compiledCompressed (uncertified := ctx.uncertified)
+    else .compiledAggregated (uncertified := ctx.uncertified)
+  else
+    if packed then .compressed else .aggregate
 
 def VerifyContext.statementBytes (ctx : VerifyContext) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim]
 
-/-- The aggregation verification context of `ix verify`:
-- with `--aggr-vk`, the pure-Lean production path: the key that flag gives, which must be the
-  pinned one (`FormalAiur.loadPinnedVk`), and no system;
-- with `--fixed-ixvm-vk` (or `IX_AGGR_FIXED_IXVM_VK=1`), the table-backed fixed `kind = 0`
-  IxVM verifying-key aggregation artifact (`MultiStark.FixedIxvmKey`), whose baked-in
-  `FixedIxvmKey` digest must equal the pinned IxVM key digest
-  (`FormalKeys.pinnedAllowedForFixedIxvmAggr`, `FormalKeys.pinnedAllowedFixedIxvm`); such an
-  artifact supplied from outside needs its digest pin (`--aggr-artifact-digest`);
-- otherwise the aggregation system only, with `allowed` bound against the pinned IxVM key digest
-  and entry index (`FormalKeys.pinnedAllowedForAggr`). -/
+private structure AdmittedCompiledIxvm where
+  selected : Selected
+  system : FormalProver.System
+  identity : Identity
+  pin : FormalAiur.CompiledIxvmPin
+  explicitPkg? : Option String
+  explicitVk? : Option String
+  expectedEntry? : Option Nat
+  allowDevKeys : Bool
+  uncertified : Bool
+
+/-- Fail-closed S8-04 admission and identity verification of a `--ixvm-compiled`
+artifact for aggregation (`context` and `verifyContext`). Requires an
+authoritative trust anchor (`ixvm-c` in `tools/formal-aiur.keys`,
+`--ixvm-compiled-digest`, or `--ixvm-compiled-vk-digest`) unless `--dev-keys`
+is explicitly passed; respects `--allow-uncertified-ixvm` and marks
+`uncertified = true` whenever the pin is uncertified or lacks an authoritative
+trust anchor. -/
+private def admitCompiledIxvmSystem (p : Cli.Parsed)
+    (missingMsg : String) : IO (FormalProver.Registry × AdmittedCompiledIxvm) := do
+  let some compiledPath := (p.flag? "ixvm-compiled").map (·.as! String)
+    | throw (IO.userError missingMsg)
+  let committedPin? ← FormalKeys.pinned? FormalKeys.compiledIxvmProgram
+  let explicitPkg? ← FormalAiur.resolveExplicitCompiledPkgDigest p
+  let explicitVk? ← FormalAiur.resolveExplicitCompiledVkDigest p
+  let allowDevKeys := p.hasFlag "dev-keys"
+  let hasAuthoritativePin :=
+    committedPin?.isSome || explicitPkg?.isSome || explicitVk?.isSome
+  unless hasAuthoritativePin || allowDevKeys do
+    throw (IO.userError "compiled IxVM aggregation refused: tools/formal-aiur.keys has no \
+      committed `ixvm-c` pin and no explicit --ixvm-compiled-digest or --ixvm-compiled-vk-digest \
+      was supplied (unsigned .ixa.pin.json metadata alone is not a trust anchor; pass an explicit \
+      digest pin or --dev-keys for unpinned development verification)")
+  let (ixvmPath, pin) ← FormalAiur.admitCompiledIxvmArtifact p compiledPath
+  FormalAiur.checkCompiledVkConsistency explicitVk? pin.vkBlake3?
+  let expectedEntry? ← FormalAiur.resolveCompiledEntryIndex p pin.entryIndex?
+  let registry ← FormalProver.Registry.new
+  let ixvmSelected ← Selected.load registry ixvmPath
+  checkExecutor .ixvm ixvmSelected
+  let ixvmSystem ← ixvmSelected.system
+  let (ixvmKey, ixvmIndex, ixvmChannel) ← ixvmSystem.identity false
+  FormalAiur.checkCompiledIxvmIdentity pin explicitPkg? explicitVk? expectedEntry? allowDevKeys
+    ixvmKey ixvmIndex ixvmChannel
+  let uncertified := !(pin.certifiedOk && hasAuthoritativePin)
+  return (registry, {
+    selected := ixvmSelected
+    system := ixvmSystem
+    identity := { key := ixvmKey, index := ixvmIndex }
+    pin
+    explicitPkg?
+    explicitVk?
+    expectedEntry?
+    allowDevKeys
+    uncertified
+  })
+
+/-- The aggregation verification context of `ix verify` and `ix compress`:
+- when `FormalAiur.compiledIxvmSelected p`: enforces S8-04 fail-closed pin validation on either
+  - the pure-Lean zero-FFI path (`--aggr-vk` + `--ixvm-vk` + `--ixvm-compiled-pin` /
+    `--ixvm-compiled-vk-digest` / committed `ixvm-c` pin, via
+    `FormalKeys.pinnedAllowedForCompiledIxvmAggr`),
+  - `--ixvm-vk` with a loaded aggregation `.ixa` (dynamic or `--fixed-ixvm-vk`), or
+  - `--ixvm-compiled <ARTIFACT.ixa>` with dynamic aggregation
+    (`FormalKeys.pinnedAllowedCompiledIxvm`) or `--fixed-ixvm-vk`
+    (`FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr`);
+- otherwise (handwritten IxVM):
+  - with `--aggr-vk`, the pure-Lean production path: the key that flag gives, which must be the
+    pinned one (`FormalAiur.loadPinnedVk`), and no system;
+  - with `--fixed-ixvm-vk` (or `IX_AGGR_FIXED_IXVM_VK=1`), the table-backed fixed `kind = 0`
+    IxVM verifying-key aggregation artifact (`MultiStark.FixedIxvmKey`), whose baked-in
+    `FixedIxvmKey` digest must equal the pinned IxVM key digest
+    (`FormalKeys.pinnedAllowedForFixedIxvmAggr`, `FormalKeys.pinnedAllowedFixedIxvm`); such an
+    artifact supplied from outside needs its digest pin (`--aggr-artifact-digest`);
+  - otherwise the aggregation system only, with `allowed` bound against the pinned IxVM key digest
+    and entry index (`FormalKeys.pinnedAllowedForAggr`). -/
 def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
   let fixed ← FormalAiur.fixedIxvmVkEnabled p
+  if FormalAiur.compiledIxvmSelected p then
+    if FormalAiur.productionSelected p .aggregation then
+      if fixed then
+        throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: fixed-IxVM-VK \
+          aggregation keys are not pinned in tools/formal-aiur.keys")
+      if p.hasFlag "ixvm-compiled" then
+        throw (IO.userError "--aggr-vk loads no .ixa and cannot be combined with --ixvm-compiled \
+          (pass --ixvm-vk <VK> with --ixvm-compiled-pin and/or --ixvm-compiled-vk-digest instead)")
+      unless FormalAiur.productionSelected p .ixvm do
+        throw (IO.userError "pure-Lean compiled IxVM aggregate verification (--aggr-vk) requires \
+          --ixvm-vk <IXVM.vk> alongside compiled IxVM pin flags")
+      let (ixvmKey, ixvmIndex, ixvmChannel, certified, _rowCap?) ← FormalAiur.loadCompiledIxvmVk p
+      unless ixvmChannel == Aiur.functionChannel.n do
+        throw (IO.userError s!"unexpected formal call namespace: expected \
+          {Aiur.functionChannel.n}, got {ixvmChannel}")
+      let (aggrKey, aggrIndex, aggrChannel) ← FormalAiur.loadPinnedVk p .aggregation
+      unless aggrChannel == Aiur.functionChannel.n do
+        throw (IO.userError s!"unexpected formal call namespace: expected \
+          {Aiur.functionChannel.n}, got {aggrChannel}")
+      let explicitVk? ← FormalAiur.resolveExplicitCompiledVkDigest p
+      let allowDevKeys := p.hasFlag "dev-keys"
+      let allowed ← FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey ixvmIndex aggrKey aggrIndex
+        (explicitVkDigest? := explicitVk?) (explicitEntry? := some ixvmIndex)
+        (allowDevKeys := allowDevKeys)
+      return { aggr := { key := aggrKey, index := aggrIndex }, allowed, aggrSystem? := none,
+               compiledIxvm := true, uncertified := !certified }
+    if FormalAiur.productionSelected p .ixvm then
+      let (ixvmKey, ixvmIndex, ixvmChannel, certified, _rowCap?) ← FormalAiur.loadCompiledIxvmVk p
+      unless ixvmChannel == Aiur.functionChannel.n do
+        throw (IO.userError s!"unexpected formal call namespace: expected \
+          {Aiur.functionChannel.n}, got {ixvmChannel}")
+      let explicitVk? ← FormalAiur.resolveExplicitCompiledVkDigest p
+      let allowDevKeys := p.hasFlag "dev-keys"
+      let registry ← FormalProver.Registry.new
+      if fixed then
+        let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
+          | some aggrPath => do
+            let s ← Selected.load registry aggrPath
+            checkExecutor .aggregation s
+            pure s
+          | none => FormalAiur.fixedIxvmAggregationArtifact p registry ixvmKey
+        let aggrSystem ← aggrSelected.system
+        let aggr ← identity aggrSystem true
+        let baked ← aggrSelected.program.fixedIxvmKey
+        let allowed ← FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr ixvmKey ixvmIndex
+          aggr.key aggr.index baked (artifactDigest? := none)
+          (explicitVkDigest? := explicitVk?) (explicitEntry? := some ixvmIndex)
+          (allowDevKeys := allowDevKeys)
+        return { aggr, allowed, aggrSystem? := some aggrSystem,
+                 compiledIxvm := true, uncertified := !certified }
+      let (_, aggrSystem, aggr) ← aggrIdentity p registry
+      let allowed ← FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey ixvmIndex aggr.key aggr.index
+        (explicitVkDigest? := explicitVk?) (explicitEntry? := some ixvmIndex)
+        (allowDevKeys := allowDevKeys)
+      return { aggr, allowed, aggrSystem? := some aggrSystem,
+               compiledIxvm := true, uncertified := !certified }
+    let (registry, c) ← admitCompiledIxvmSystem p
+      "compiled IxVM aggregate verification requires --ixvm-compiled <ARTIFACT.ixa> \
+       (or --ixvm-vk <VK> on the pure-Lean zero-FFI path)"
+    if fixed then
+      let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
+        | some aggrPath => do
+          let s ← Selected.load registry aggrPath
+          checkExecutor .aggregation s
+          pure s
+        | none => FormalAiur.fixedIxvmAggregationArtifact p registry c.identity.key
+      let aggrSystem ← aggrSelected.system
+      let aggr ← identity aggrSystem true
+      let baked ← aggrSelected.program.fixedIxvmKey
+      let allowed ← FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr c.identity.key c.identity.index
+        aggr.key aggr.index baked (artifactDigest? := some c.pin.packageBlake3)
+        (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
+        (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
+        (allowDevKeys := c.allowDevKeys)
+      return { aggr, allowed, aggrSystem? := some aggrSystem,
+               compiledIxvm := true, uncertified := c.uncertified }
+    let (_, aggrSystem, aggr) ← aggrIdentity p registry
+    let allowed ← FormalKeys.pinnedAllowedCompiledIxvm c.pin.packageBlake3
+      c.identity.key c.identity.index aggr.key aggr.index
+      (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
+      (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
+      (allowDevKeys := c.allowDevKeys)
+    return { aggr, allowed, aggrSystem? := some aggrSystem,
+             compiledIxvm := true, uncertified := c.uncertified }
   if FormalAiur.productionSelected p .aggregation then
     if fixed then
       throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: fixed-IxVM-VK \
@@ -116,13 +279,41 @@ def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
   return { aggr, allowed, aggrSystem? := some aggrSystem }
 
 /-- The certified IxVM and aggregation systems of the command, whose keys
-must be the pinned ones (`FormalKeys.pinnedAllowed`); the identity blob is
-built from the pins. In `--fixed-ixvm-vk` mode, IxVM is checked against its
-committed pin and the aggregation artifact's baked-in `FixedIxvmKey` digest
-must equal that pinned IxVM key digest (`FormalKeys.pinnedAllowedFixedIxvm`). -/
+must be the pinned ones (`FormalKeys.pinnedAllowed`, or
+`FormalKeys.pinnedAllowedCompiledIxvm` under `--ixvm-compiled`); the identity
+blob is built from the pins. In `--fixed-ixvm-vk` mode, IxVM is checked against
+its pin and the aggregation artifact's baked-in `FixedIxvmKey` digest must equal
+that IxVM key digest (`FormalKeys.pinnedAllowedFixedIxvm` or
+`FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr`). -/
 def context (p : Cli.Parsed) : IO Context := do
+  let fixed ← FormalAiur.fixedIxvmVkEnabled p
+  if FormalAiur.compiledIxvmSelected p then
+    let (registry, c) ← admitCompiledIxvmSystem p
+      "compiled IxVM aggregation requires --ixvm-compiled <ARTIFACT.ixa>"
+    if fixed then
+      let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry c.identity.key
+      let aggrSystem ← aggrSelected.system
+      let aggr ← identity aggrSystem true
+      let baked ← aggrSelected.program.fixedIxvmKey
+      let allowed ← FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr c.identity.key c.identity.index
+        aggr.key aggr.index baked (artifactDigest? := some c.pin.packageBlake3)
+        (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
+        (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
+        (allowDevKeys := c.allowDevKeys)
+      return { ixvmArtifact := c.selected.path, aggrArtifact := aggrSelected.path,
+               ixvmSystem := c.system, aggrSystem, ixvm := c.identity, aggr, allowed,
+               compiledIxvm := true, uncertified := c.uncertified, rowCap? := c.pin.rowCap? }
+    let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
+    let allowed ← FormalKeys.pinnedAllowedCompiledIxvm c.pin.packageBlake3
+      c.identity.key c.identity.index aggr.key aggr.index
+      (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
+      (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
+      (allowDevKeys := c.allowDevKeys)
+    return { ixvmArtifact := c.selected.path, aggrArtifact := aggrSelected.path,
+             ixvmSystem := c.system, aggrSystem, ixvm := c.identity, aggr, allowed,
+             compiledIxvm := true, uncertified := c.uncertified, rowCap? := c.pin.rowCap? }
   let registry ← FormalProver.Registry.new
-  if ← FormalAiur.fixedIxvmVkEnabled p then
+  if fixed then
     let ixvmSelected ← FormalAiur.artifact p registry
     let ixvmSystem ← ixvmSelected.system
     let ixvm ← identity ixvmSystem false
@@ -228,7 +419,10 @@ def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := 
     (Ix.Claim.ser wrapper.claim) raw
 
 def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
-  if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+  if kind == .ixvm then
+    if ctx.compiledIxvm then
+      FormalAiur.checkCompiledProofRowCap wrapper ctx.rowCap?
+    return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
   verifyAggrWrapper (VerifyContext.ofContext ctx) wrapper
 
 def manifest (p : Cli.Parsed) (override : Option String := none) : IO (Ixon.Env × Ix.Shard.IxesManifestView × Array Nat) := do
@@ -336,6 +530,8 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
   let expected := Ix.Claim.binding envCtx.spec envCtx.binding
   unless wrapper.claim == expected do
     throw (IO.userError s!"binding proof {path} states {wrapper.claim}, expected {expected}")
+  if ctx.compiledIxvm then
+    FormalAiur.checkCompiledProofRowCap wrapper ctx.rowCap?
   FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
   let bytes := Ixon.Proof.ser wrapper
   unless persist do return some (Address.admissionHash bytes, bytes)
@@ -576,6 +772,9 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
   if p.hasFlag "binding-proof" then
     throw (IO.userError "--binding-proof is not used when verifying an aggregation root: the \
       aggregation discharges the binding when it is proved (ix aggregate --binding-proof)")
+  let compiledMode := FormalAiur.compiledIxvmSelected p
+  if compiledMode && AiurCompression.selected p then
+    throw (IO.userError "compiled IxVM flags cannot be combined with legacy Aiur pairing compression flags")
   -- the expected claim, and the environment whose records the kernel's admission of
   -- the claim's table reads
   let (expected, tableEnvs) ← expectedClaimForVerify p
@@ -589,14 +788,24 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
       let c ← verifyContext p
       vctxRef.set (some c)
       pure c
+  if compiledMode then
+    let _ ← getVerifyCtx
   for hex in proofs do
     let some addr := Address.fromString hex | throw (IO.userError "invalid aggregate address")
     let wrapper ← Compression.readProof addr
     unless expected.all (· == wrapper.claim) do throw (IO.userError "aggregate does not match the requested environment/manifest")
+    if compiledMode && (isL3Proof wrapper.proof || Compression.isCompressed wrapper.proof) then
+      throw (IO.userError s!"compiled IxVM aggregate verification does not support legacy pairing \
+        compressed proof {addr} (only IXAGGR2 aggregate roots and IXSTARK6 shrunk proofs)")
+    let packed := StarkShrinker.isShrunk wrapper.proof || Compression.isCompressed wrapper.proof
+      || isL3Proof wrapper.proof
+    let route ← if compiledMode then
+        let vctx ← getVerifyCtx
+        pure (vctx.route (StarkShrinker.isShrunk wrapper.proof))
+      else
+        pure (if packed then .compressed else .aggregate)
     let statement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
-      (route := if StarkShrinker.isShrunk wrapper.proof || Compression.isCompressed wrapper.proof
-          || isL3Proof wrapper.proof
-        then .compressed else .aggregate)
+      (route := route)
     if isL3Proof wrapper.proof then
       throw (IO.userError s!"L3 compressed proof {addr} is a legacy pairing proof and requires \
         --allow-legacy --l3-verifier <bundle> --l3-verifier-blake3 <pin>")

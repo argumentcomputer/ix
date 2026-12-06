@@ -48,9 +48,7 @@ use rustc_hash::FxHashSet;
 use crate::{
   Field, PrepFailure,
   protocol::{Kind, Options},
-  request::{
-    IXVM_ENTRY, LazyAssumedCache, LeafAdvice, bind_advice, leaf_advice,
-  },
+  request::{LazyAssumedCache, LeafAdvice, bind_advice, leaf_advice},
   system::{ProtocolParameters, Prover, System},
 };
 
@@ -797,6 +795,7 @@ pub(crate) fn select_ixvm_vk_mode(
 /// shared systems; each lane builds its own proving backends on its device.
 pub struct Formal {
   systems: [System; 2],
+  ixvm_entry: &'static str,
   ixvm_vk_mode: IxvmVkMode,
   eager_prover: ChildKind,
   dynamic: DynamicCircuitRegistry,
@@ -845,7 +844,8 @@ impl Formal {
       }
       Ok(identity.function_index)
     };
-    let ixvm_index = function_index(ixvm, IXVM_ENTRY, 8)?;
+    let ixvm_entry = ixvm::resolve_entry(ixvm.program().checked())?;
+    let ixvm_index = function_index(ixvm, ixvm_entry, 8)?;
     let aggr_index = function_index(aggr, AGGR_ENTRY, 16)?;
     let identity = WordIdentity::new(
       FORMAL_CALL_CHANNEL,
@@ -898,6 +898,7 @@ impl Formal {
     ixvm::register_compiled_trace();
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
+      ixvm_entry,
       ixvm_vk_mode,
       eager_prover: ChildKind::Ixvm,
       dynamic,
@@ -1710,7 +1711,7 @@ impl Backend for Formal {
         self.systems[0].program().prepared_advice(),
         cached_assumed,
         Kind::Ixvm,
-        IXVM_ENTRY.to_owned(),
+        self.ixvm_entry.to_owned(),
         &args,
         &advice,
         reservation,
@@ -1728,7 +1729,7 @@ impl Backend for Formal {
         self.systems[0].program().prepared_advice(),
         None,
         Kind::Ixvm,
-        IXVM_ENTRY.to_owned(),
+        self.ixvm_entry.to_owned(),
         &args,
         &advice,
         reservation,
@@ -1868,7 +1869,7 @@ impl Backend for Formal {
           self.systems[0].program().prepared_advice(),
           use_lazy.then(|| Arc::new(extracted.needed)),
           Kind::Ixvm,
-          IXVM_ENTRY.to_owned(),
+          self.ixvm_entry.to_owned(),
           &args,
           &advice,
           reservation,
@@ -1932,7 +1933,7 @@ impl Backend for Formal {
                 self.systems[0].program().prepared_advice(),
                 None,
                 Kind::Ixvm,
-                IXVM_ENTRY.to_owned(),
+                self.ixvm_entry.to_owned(),
                 &args,
                 &advice,
                 reservation,
@@ -2013,7 +2014,7 @@ impl Backend for Formal {
             self.systems[0].program().prepared_advice(),
             Some(Arc::new(extracted.needed)),
             Kind::Ixvm,
-            IXVM_ENTRY.to_owned(),
+            self.ixvm_entry.to_owned(),
             &args,
             &advice,
             reservation,
@@ -2071,7 +2072,7 @@ impl Backend for Formal {
                 self.systems[0].program().prepared_advice(),
                 None,
                 Kind::Ixvm,
-                IXVM_ENTRY.to_owned(),
+                self.ixvm_entry.to_owned(),
                 &args,
                 &advice,
                 reservation,
@@ -2108,7 +2109,7 @@ impl Backend for Formal {
       lane,
       ChildKind::Ixvm,
       record,
-      IXVM_ENTRY,
+      self.ixvm_entry,
       &args,
       &self.lane_options(lane, false, self.workspace),
       Some(reservation),
@@ -2418,7 +2419,7 @@ impl Backend for Formal {
       return Err("proof belongs to the other recursion kind".into());
     }
     let (entry, arity) = match kind {
-      ChildKind::Ixvm => (IXVM_ENTRY, 8),
+      ChildKind::Ixvm => (self.ixvm_entry, 8),
       ChildKind::Aggr => (AGGR_ENTRY, 16),
     };
     let args = outer
@@ -3096,5 +3097,365 @@ mod tests {
         .verify_batch("Grouped::run", &wrong_args, &output, &decoded)
         .is_err()
     );
+  }
+
+  #[test]
+  fn formal_execute_claim_supports_compiled_ixvm_params_channels_and_dual_entries()
+   {
+    use aiur::{
+      bytecode::{
+        Entry, Function, Instruction, Program as RawProgram, Type, VERSION,
+      },
+      trace::{
+        Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial, TraceArtifact,
+      },
+      value::IoType,
+    };
+    use ixon::{
+      Env,
+      constant::{Axiom, Constant, ConstantInfo},
+      env::RoleBinding,
+      expr::Expr,
+      role_table::{Role, RoleTable},
+      witness::{self, WitnessRequest},
+    };
+    use multi_stark::p3_field::PrimeField64;
+
+    // Build a minimal 1-constant bound environment with a valid 1-role binding.
+    let mut env = Env::new();
+    let const_addr = Address::hash(b"compiled-aggr-leaf-const");
+    let constant = Constant::with_tables(
+      ConstantInfo::Axio(Axiom {
+        is_unsafe: false,
+        lvls: 0,
+        typ: Arc::new(Expr::Sort(0)),
+      }),
+      Vec::new(),
+      Vec::new(),
+      Vec::new(),
+    );
+    env.store_const(const_addr.clone(), constant);
+    let role_bytes = RoleTable {
+      version: 2,
+      bound: vec![(Role::ALL[0], const_addr.clone())],
+      evidence: vec![],
+    }
+    .to_bytes()
+    .unwrap();
+    let binding_addr = Address::hash(&role_bytes);
+    env.role_binding =
+      Some(RoleBinding { address: binding_addr, bytes: role_bytes.into() });
+
+    let inert = ixon::shard_claim::inert_users(&env);
+    let owned = vec![const_addr.clone()];
+    let claim_witness = witness::witness(
+      &env,
+      WitnessRequest::ShardCheckEnv {
+        owned: &owned,
+        inert: &inert,
+        assume_binding: false,
+      },
+    )
+    .unwrap();
+    let expected_claim = claim_witness.claim.clone();
+    let claim_len =
+      u64::try_from(claim_witness.streams[0].payload.len()).unwrap();
+
+    // Minimal valid activated TraceArtifact with 1 chip over `n` field inputs, 0 outputs.
+    let make_trace =
+      |fn_name: &str, arity: usize, extra_fn: Option<&str>| -> TraceArtifact {
+        let active_constraint = |col: usize| {
+          Polynomial::Mul(Box::new([
+            Polynomial::Var(col),
+            Polynomial::Sub(Box::new([
+              Polynomial::Const(1),
+              Polynomial::Var(col),
+            ])),
+          ]))
+        };
+        let writes: Vec<ColumnWrite> = (0..arity)
+          .map(|i| ColumnWrite {
+            column: i,
+            source: i,
+            guard: Polynomial::Const(1),
+          })
+          .collect();
+        let mut functions = vec![FunctionPlan {
+          name: fn_name.into(),
+          chip: fn_name.into(),
+          witnesses: arity,
+          inputs: (0..arity).collect(),
+          output: vec![],
+          steps: vec![],
+          writes,
+        }];
+        let mut chips = vec![Chip {
+          name: fn_name.into(),
+          width: arity + 1,
+          activation: arity,
+          inputs: (0..arity).collect(),
+          output: vec![],
+          constraints: vec![active_constraint(arity)],
+          sends: vec![],
+          memory: vec![],
+          depth: ChipDepth::default(),
+        }];
+        if let Some(extra) = extra_fn {
+          functions.push(FunctionPlan {
+            name: extra.into(),
+            chip: extra.into(),
+            witnesses: 0,
+            inputs: vec![],
+            output: vec![],
+            steps: vec![],
+            writes: vec![],
+          });
+          chips.push(Chip {
+            name: extra.into(),
+            width: 1,
+            activation: 0,
+            inputs: vec![],
+            output: vec![],
+            constraints: vec![active_constraint(0)],
+            sends: vec![],
+            memory: vec![],
+            depth: ChipDepth::default(),
+          });
+        }
+        TraceArtifact {
+          version: 3,
+          modulus: multi_stark::types::Val::ORDER_U64,
+          limbs: vec![],
+          functions,
+          chips,
+          groups: vec![],
+          vectorized: vec![],
+        }
+      };
+
+    // Synthetic compiled-IxVM program exercising all 5 `ixvm.params.*` channels
+    // (`claim_len`, `count`, `key`, `span`, `tagkey`) plus `ixvm.io.read` on a
+    // `ShardCheckEnv` leaf witness.
+    let make_compiled_ixvm = |entry_name: &str| -> System {
+      let pair = Type::Tuple { items: vec![Type::Field; 2] };
+      let words8 = Type::Tuple { items: vec![Type::Field; 8] };
+      let addr32 = Type::Tuple { items: vec![Type::Field; 32] };
+      let mut code = Vec::new();
+      let mut next = 8usize;
+      fn push_lit(
+        code: &mut Vec<Instruction>,
+        next: &mut usize,
+        v: u64,
+      ) -> usize {
+        let r = *next;
+        *next += 1;
+        code.push(Instruction::Literal { dest: r, value: v });
+        r
+      }
+      let zero = push_lit(&mut code, &mut next, 0);
+      let ch2 = push_lit(&mut code, &mut next, 2);
+      let ch3 = push_lit(&mut code, &mut next, 3);
+      let cl = next;
+      next += 1;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_CLAIM_LEN_CHANNEL.into(),
+        key_type: Type::Field,
+        r#type: Type::Field,
+        key: vec![zero],
+        dest: vec![cl],
+      });
+      let exp_cl = push_lit(&mut code, &mut next, claim_len);
+      code.push(Instruction::AssertEq {
+        left: vec![cl],
+        right: vec![exp_cl],
+        message: Some("claim_len".into()),
+        runtime_check: true,
+      });
+      let cnt2 = next;
+      next += 1;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_COUNT_CHANNEL.into(),
+        key_type: Type::Field,
+        r#type: Type::Field,
+        key: vec![ch2],
+        dest: vec![cnt2],
+      });
+      let exp_one = push_lit(&mut code, &mut next, 1);
+      code.push(Instruction::AssertEq {
+        left: vec![cnt2],
+        right: vec![exp_one],
+        message: Some("ch2 count".into()),
+        runtime_check: true,
+      });
+      let key_regs: Vec<usize> = (next..next + 8).collect();
+      next += 8;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_KEY_CHANNEL.into(),
+        key_type: pair.clone(),
+        r#type: words8,
+        key: vec![ch2, zero],
+        dest: key_regs,
+      });
+      let span_regs: Vec<usize> = (next..next + 2).collect();
+      next += 2;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_SPAN_CHANNEL.into(),
+        key_type: pair.clone(),
+        r#type: pair.clone(),
+        key: vec![ch2, zero],
+        dest: span_regs.clone(),
+      });
+      let first_byte = next;
+      next += 1;
+      code.push(Instruction::Hint {
+        channel: "ixvm.io.read".into(),
+        key_type: pair.clone(),
+        r#type: Type::Field,
+        key: vec![ch2, span_regs[0]],
+        dest: vec![first_byte],
+      });
+      // Query `ixvm.params.count(3)` (0 tags here) and keep a dead-branch
+      // reference to `ixvm.params.tagkey` so all 5 `ixvm.params.*` channels
+      // are registered and checked.
+      let cnt3 = next;
+      next += 1;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_COUNT_CHANNEL.into(),
+        key_type: Type::Field,
+        r#type: Type::Field,
+        key: vec![ch3],
+        dest: vec![cnt3],
+      });
+      code.push(Instruction::AssertEq {
+        left: vec![cnt3],
+        right: vec![zero],
+        message: Some("ch3 count".into()),
+        runtime_check: true,
+      });
+      code.push(Instruction::Ret { value: vec![] });
+
+      // Unused helper referencing `ixvm.params.tagkey` so `has_all_params_channels` holds.
+      let mut helper_code = Vec::new();
+      let hz = 0usize;
+      helper_code.push(Instruction::Literal { dest: hz, value: 0 });
+      helper_code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_TAGKEY_CHANNEL.into(),
+        key_type: pair,
+        r#type: addr32,
+        key: vec![hz, hz],
+        dest: (1..33).collect(),
+      });
+      helper_code.push(Instruction::Ret { value: vec![] });
+
+      let raw = RawProgram {
+        version: VERSION,
+        modulus: multi_stark::types::Val::ORDER_U64,
+        functions: vec![
+          Function {
+            name: entry_name.into(),
+            params: vec![Type::Field; 8],
+            result: Type::Tuple { items: vec![] },
+            registers: next,
+            code,
+          },
+          Function {
+            name: "tagkey_ref".into(),
+            params: vec![],
+            result: Type::Tuple { items: vec![] },
+            registers: 33,
+            code: helper_code,
+          },
+        ],
+        enums: vec![],
+        tables: vec![],
+        maps: vec![],
+        entries: vec![Entry {
+          name: entry_name.into(),
+          function: 0,
+          inputs: vec![IoType::Field; 8],
+          output: Some(IoType::Tuple { items: vec![] }),
+        }],
+      };
+      assert!(ixvm::has_all_params_channels(&raw));
+      let prog = crate::system::Program::new(
+        raw,
+        make_trace(entry_name, 8, Some("tagkey_ref")),
+        Digest(*blake3::hash(entry_name.as_bytes()).as_bytes()),
+      )
+      .unwrap();
+      System::prepare(&prog, ProtocolParameters::default()).unwrap()
+    };
+
+    let aggr_raw = RawProgram {
+      version: VERSION,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      functions: vec![Function {
+        name: AGGR_ENTRY.into(),
+        params: vec![Type::Field; 16],
+        result: Type::Tuple { items: vec![] },
+        registers: 16,
+        code: vec![Instruction::Ret { value: vec![] }],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: AGGR_ENTRY.into(),
+        function: 0,
+        inputs: vec![IoType::Field; 16],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
+    };
+    let aggr_prog = crate::system::Program::new(
+      aggr_raw,
+      make_trace(AGGR_ENTRY, 16, None),
+      Digest(*blake3::hash(b"synthetic-aggr").as_bytes()),
+    )
+    .unwrap();
+    let aggr_sys =
+      System::prepare(&aggr_prog, ProtocolParameters::default()).unwrap();
+
+    // Test both canonical `IxVM::verify_claim` and unaliased `Prog::verify_claim`.
+    for entry_name in [ixvm::IXVM_ENTRY, ixvm::PARAMS_ENTRY] {
+      let ixvm_sys = make_compiled_ixvm(entry_name);
+      let id = crate::tools::identity(&ixvm_sys, Kind::Ixvm).unwrap();
+      assert_eq!(id.function_index, 0);
+      assert_eq!(id.call_channel, FORMAL_CALL_CHANNEL);
+
+      let formal = Formal::new(
+        &ixvm_sys,
+        &aggr_sys,
+        1,
+        None,
+        Options { max_ram_bytes: Some(2 << 30), ..Options::default() },
+      )
+      .unwrap();
+      assert_eq!(formal.ixvm_entry, entry_name);
+
+      let lanes = formal.lanes(1).unwrap();
+      let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+      let reservation = record_pool.try_admit().unwrap().unwrap();
+      let claim_rec = formal
+        .execute_claim(
+          &lanes[0],
+          &env,
+          &inert,
+          &owned,
+          &expected_claim,
+          None,
+          &reservation,
+        )
+        .unwrap();
+      drop(reservation);
+
+      let proven = formal.prove_claim(&lanes[0], claim_rec).unwrap();
+      let outer = formal.outer_claim(ChildKind::Ixvm, &proven.claim_bytes);
+      formal.verify(ChildKind::Ixvm, &outer, &proven.proof).unwrap();
+
+      let encoded = formal.encode_proof(&proven.proof).unwrap();
+      let args = &outer[2..];
+      crate::tools::verify(&ixvm_sys, ixvm::IXVM_ENTRY, args, &encoded)
+        .unwrap();
+    }
   }
 }

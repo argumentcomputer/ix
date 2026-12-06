@@ -43,7 +43,7 @@ pub fn load_program(path: &std::path::Path) -> Result<system::Program, String> {
   let program = system::Program::new(program, trace, digest)?;
   let guess_channels =
     aiur::library::ixcc::collect_guess_channels(program.checked())?;
-  let is_ixvm = program.first_entry().ok() == Some(request::IXVM_ENTRY)
+  let is_ixvm = ixvm::resolve_entry(program.checked()).is_ok()
     || !guess_channels.is_empty();
   if is_ixvm
     && let Ok(pin) = std::env::var("IX_AIUR_PIN")

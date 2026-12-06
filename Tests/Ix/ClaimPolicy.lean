@@ -2,6 +2,13 @@ module
 
 public import LSpec
 public import Ix.Cli.ClaimPolicy
+public import Ix.Cli.FormalKeys
+public import Ix.Cli.FormalAiur
+public import Ix.Cli.FormalAggregate
+public import Ix.Cli.ProveCmd
+public import Ix.Cli.VerifyCmd
+public import Ix.Cli.AggregateCmd
+public import Ix.Cli.CompressCmd
 public import IxCK.Kernel.Ixon.Prelude
 
 /-! # The claims `ix verify` and `ix compress` refuse by default
@@ -163,6 +170,39 @@ def statementTests : LSpec.Spec := do
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed)
       ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
        "outer STARK or legacy pairing layer"])
+  itBool "Route.isDirect distinguishes direct from aggregated/compressed routes"
+    (Route.direct.isDirect && (Route.compiledDirect true).isDirect &&
+     (Route.compiledDirect false).isDirect &&
+     !Route.aggregate.isDirect && !Route.compressed.isDirect &&
+     !(Route.compiledAggregated false).isDirect && !(Route.compiledAggregated true).isDirect &&
+     !(Route.compiledCompressed false).isDirect && !(Route.compiledCompressed true).isDirect)
+  itBool "a certified compiled-IxVM aggregate root cites Refine.H3.CompiledIxVMAggrE2E"
+    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated)
+      ["Refine.H3.CompiledIxVMAggrE2E", "123-bit", "depth-d",
+       "role binding: not assumed by the root claim"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated)
+      ["theorem: none"])
+  itBool "a certified compiled-IxVM compressed root cites CompiledIxVMAggrE2E + outerVerify_sound"
+    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed)
+      ["Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound",
+       "123-bit", "depth-d"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed)
+      ["theorem: none"])
+  itBool "an uncertified compiled-IxVM aggregate root reports theorem: none with WARNING"
+    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated true)
+      ["theorem: none", "WARNING", "outside the proved theorem envelope",
+       "--allow-uncertified-ixvm"])
+  itBool "an uncertified compiled-IxVM compressed root reports theorem: none with WARNING"
+    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true)
+      ["theorem: none", "WARNING", "outside the proved theorem envelope",
+       "OuterCompact.outerVerify_sound"])
+  itBool "certified compiled-IxVM aggregate root with user axioms, literal class, or open assumptions reports theorem: none"
+    (statementSays (.checkEnv { mkCtx () with axioms := some (addr "ax") } (addr "root") none)
+        (route := .compiledAggregated) ["theorem: none", "no user axioms"] &&
+     statementSays (.checkEnv { mkCtx () with literalClass := true } (addr "root") none)
+        (route := .compiledAggregated) ["theorem: none", "no literal class"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") (some (addr "leaves")))
+        (route := .compiledAggregated) ["theorem: none", "no undischarged typing assumptions"])
   itBool "an eval names its input and output"
     (statementSays (.eval (mkCtx ()) (addr "in") (addr "out") none)
       ["kind: eval", s!"the constant {addr "in"}, evaluating to the constant {addr "out"}"])
@@ -322,13 +362,245 @@ def standingTests : IO Spec := do
     cacheEnabledRef.set none
     if ← dir.pathExists then IO.FS.removeDirAll dir
 
+private def failsSaying (act : IO α) (needle : String) : IO Bool := do
+  match ← act.toBaseIO with
+  | .ok _ => pure false
+  | .error e => pure (((toString e).splitOn needle).length > 1)
+
+private def parseOk (cmd : Cli.Cmd) (args : List String) : Bool :=
+  match cmd.parse args with
+  | .ok _ => true
+  | .error _ => false
+
+/-- Unit and fail-closed negative-control tests for compiled-IxVM aggregation
+helpers in `FormalKeys`, `FormalAggregate`, and CLI command parsers (`ProveCmd`,
+`VerifyCmd`, `AggregateCmd`, `CompressCmd`). -/
+def compiledAggrTests : IO Spec := do
+  let ixvmKey := "synthetic-compiled-ixvm-vk".toUTF8
+  let aggrKey := "synthetic-fixed-aggr-vk".toUTF8
+  let pkgDigest := Address.blake3 "synthetic-compiled-ixvm-pkg".toUTF8
+  let ixvmKeyDigest := Ix.Cli.FormalKeys.keyDigest ixvmKey
+  let ixvmKeyHash := (Address.blake3 ixvmKey).hash
+  let wrongHash := (Address.blake3 "wrong-ixvm-vk".toUTF8).hash
+  let zeroHex := String.ofList (List.replicate 64 '0')
+  let expectedAllowed := Aggr.allowedBlob ixvmKey 0 aggrKey 0
+  let noCommittedCompiled := (← Ix.Cli.FormalKeys.pinned? Ix.Cli.FormalKeys.compiledIxvmProgram).isNone
+
+  -- 1. `FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr`: positive & fail-closed controls
+  let fixedPkgOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
+      ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
+      (artifactDigest? := some pkgDigest)
+      (explicitPkgDigest? := some (toString pkgDigest))).toBaseIO with
+    | .ok blob => pure (blob == expectedAllowed)
+    | .error _ => pure false
+  let fixedVkOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
+      ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
+      (artifactDigest? := none)
+      (explicitVkDigest? := some ixvmKeyDigest)
+      (explicitEntry? := some 0)).toBaseIO with
+    | .ok blob => pure (blob == expectedAllowed)
+    | .error _ => pure false
+  let fixedNoBakedFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
+      ixvmKey 0 aggrKey 0 none
+      (artifactDigest? := some pkgDigest)
+      (explicitPkgDigest? := some (toString pkgDigest)))
+    "does not carry FixedIxvmKey"
+  let fixedWrongBakedFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
+      ixvmKey 0 aggrKey 0 (some wrongHash)
+      (artifactDigest? := some pkgDigest)
+      (explicitPkgDigest? := some (toString pkgDigest)))
+    "pins IxVM VK digest"
+  let fixedWrongEntryFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
+      ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
+      (artifactDigest? := none)
+      (explicitVkDigest? := some ixvmKeyDigest)
+      (explicitEntry? := some 1))
+    "entry function index 0 does not match pinned 1"
+  let fixedWrongVkFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
+      ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
+      (artifactDigest? := none)
+      (explicitVkDigest? := some zeroHex))
+    "verifying key digest"
+
+  -- 2. `FormalKeys.pinnedAllowedCompiledIxvm` & `pinnedAllowedForCompiledIxvmAggr` fail-closed controls
+  let compiledAggrWrongAggrKeyFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
+      (explicitVkDigest? := some ixvmKeyDigest))
+    "aggregation verifying key is not the pinned one"
+  let compiledPureWrongAggrKeyFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
+      (explicitVkDigest? := some ixvmKeyDigest))
+    "aggregation verifying key is not the pinned one"
+  let unpinnedRefused ←
+    if noCommittedCompiled then do
+      let a ← failsSaying
+        (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
+          (pinVkDigest? := some ixvmKeyDigest))
+        "unsigned .ixa.pin.json metadata alone is not a trust anchor"
+      let b ← failsSaying
+        (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
+          (pinVkDigest? := some ixvmKeyDigest))
+        "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
+      let c ← failsSaying
+        (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
+          ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
+          (artifactDigest? := some pkgDigest)
+          (pinVkDigest? := some ixvmKeyDigest))
+        "unsigned .ixa.pin.json metadata alone is not a trust anchor"
+      pure (a && b && c)
+    else pure true
+
+  -- 3. `FormalAggregate.VerifyContext.route` mapping
+  let dummyId : Ix.Cli.FormalAggregate.Identity := { key := aggrKey, index := 0 }
+  let vcHand : Ix.Cli.FormalAggregate.VerifyContext :=
+    { aggr := dummyId, allowed := expectedAllowed }
+  let vcCert : Ix.Cli.FormalAggregate.VerifyContext :=
+    { aggr := dummyId, allowed := expectedAllowed, compiledIxvm := true, uncertified := false }
+  let vcUncert : Ix.Cli.FormalAggregate.VerifyContext :=
+    { aggr := dummyId, allowed := expectedAllowed, compiledIxvm := true, uncertified := true }
+  let routeMappingOk :=
+    vcHand.route false == .aggregate &&
+    vcHand.route true == .compressed &&
+    vcCert.route false == .compiledAggregated false &&
+    vcCert.route true == .compiledCompressed false &&
+    vcUncert.route false == .compiledAggregated true &&
+    vcUncert.route true == .compiledCompressed true
+
+  -- 4. CLI flag acceptance across `proveCmd`, `verifyCmd`, `aggregateCmd`, `compressCmd`
+  let proveFlagsOk :=
+    parseOk proveCmd [
+      "--ixvm-compiled", "c.ixa",
+      "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-digest", zeroHex,
+      "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0",
+      "--allow-uncertified-ixvm",
+      "--aggregate", "--fixed-ixvm-vk", "--compress", "stark",
+      "--ixe", "e.ixe", "--ixes", "e.ixes"
+    ]
+  let aggrFlagsOk :=
+    parseOk aggregateCmd [
+      "--ixvm-compiled", "c.ixa",
+      "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-digest", zeroHex,
+      "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0",
+      "--allow-uncertified-ixvm",
+      "--fixed-ixvm-vk",
+      "--ixe", "e.ixe", "--ixes", "e.ixes"
+    ]
+  let compressFlagsOk :=
+    parseOk compressCmd [
+      "--ixvm-compiled", "c.ixa",
+      "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-digest", zeroHex,
+      "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0",
+      "--allow-uncertified-ixvm",
+      "--fixed-ixvm-vk", "--stark-zk",
+      zeroHex
+    ]
+  let verifyAggrFlagsOk :=
+    parseOk verifyCmd [
+      "--aggregate",
+      "--aggr-vk", "aggr.vk",
+      "--ixvm-vk", "ixvm.vk",
+      "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0",
+      "--allow-uncertified-ixvm",
+      zeroHex
+    ]
+
+  -- 5. Fail-closed incompatible flag combinations on `VerifyCmd` & `CompressCmd` & `FormalAggregate`
+  let verifyRefuses (args : List String) : IO Bool := do
+    match verifyCmd.parse args with
+    | .ok (_, parsed) => return (← Ix.Cli.VerifyCmd.runVerifyCmd parsed) != 0
+    | .error _ => return false
+  let verifyIncompatibleRefused :=
+    (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--dynamic-claim", "d.bin", zeroHex]) &&
+    (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--l3-verifier", "b.json",
+                      "--l3-verifier-blake3", zeroHex, "--allow-legacy", zeroHex]) &&
+    (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--aggregate", "--aiur-gl", "g.ixa",
+                      "--allow-legacy", zeroHex]) &&
+    (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--aggregate", "--aiur-chain", "ch.json",
+                      "--allow-legacy", zeroHex])
+
+  let compressRefusesLegacy ← match compressCmd.parse [
+      "--ixvm-compiled", "c.ixa", "--aiur-gl", "g.ixa", zeroHex] with
+    | .ok (_, parsed) =>
+      failsSaying (Ix.Cli.CompressCmd.preflight parsed { stark := none }) "cannot be combined"
+    | .error _ => pure false
+  let compressRefusesNoStark ← match compressCmd.parse ["--ixvm-compiled", "c.ixa", zeroHex] with
+    | .ok (_, parsed) =>
+      failsSaying (Ix.Cli.CompressCmd.preflight parsed { stark := none }) "requires --stark or --stark-zk"
+    | .error _ => pure false
+
+  let parseVerify (args : List String) : IO Cli.Parsed := do
+    match verifyCmd.parse args with
+    | .ok (_, parsed) => pure parsed
+    | .error _ => throw (IO.userError s!"failed to parse verify args {args}")
+  let vcAggrVkNeedsIxvmVk ← failsSaying
+    (Ix.Cli.FormalAggregate.verifyContext (← parseVerify [
+      "--aggregate", "--aggr-vk", "a.vk", "--ixvm-compiled-pin", "p.json", zeroHex]))
+    "requires --ixvm-vk"
+  let vcAggrVkRejectsIxa ← failsSaying
+    (Ix.Cli.FormalAggregate.verifyContext (← parseVerify [
+      "--aggregate", "--aggr-vk", "a.vk", "--ixvm-compiled", "c.ixa", zeroHex]))
+    "cannot be combined with --ixvm-compiled"
+  let vcAggrVkRejectsFixed ← failsSaying
+    (Ix.Cli.FormalAggregate.verifyContext (← parseVerify [
+      "--aggregate", "--aggr-vk", "a.vk", "--ixvm-vk", "i.vk",
+      "--ixvm-compiled-pin", "p.json", "--fixed-ixvm-vk", zeroHex]))
+    "cannot be combined with --fixed-ixvm-vk"
+  let vcModifierWithoutSource ← failsSaying
+    (Ix.Cli.FormalAggregate.verifyContext (← parseVerify [
+      "--aggregate", "--ixvm-compiled-pin", "p.json", zeroHex]))
+    "requires --ixvm-compiled"
+  let vcUnpinnedRefused ←
+    if noCommittedCompiled then
+      failsSaying
+        (Ix.Cli.FormalAggregate.verifyContext (← parseVerify [
+          "--aggregate", "--ixvm-compiled", "c.ixa", zeroHex]))
+        "unsigned .ixa.pin.json metadata alone is not a trust anchor"
+    else pure true
+
+  return do
+    itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned pkg digest with matching baked key"
+      fixedPkgOk
+    itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned VK digest with matching baked key"
+      fixedVkOk
+    itBool "pinnedAllowedForCompiledFixedIxvmAggr rejects missing or mismatched baked FixedIxvmKey"
+      (fixedNoBakedFail && fixedWrongBakedFail)
+    itBool "pinnedAllowedForCompiledFixedIxvmAggr rejects mismatched entry index or VK digest"
+      (fixedWrongEntryFail && fixedWrongVkFail)
+    itBool "pinnedAllowedCompiledIxvm and pinnedAllowedForCompiledIxvmAggr enforce pinned aggregation key"
+      (compiledAggrWrongAggrKeyFail && compiledPureWrongAggrKeyFail)
+    itBool "compiled-IxVM aggregation FormalKeys helpers fail closed without authoritative trust anchor"
+      unpinnedRefused
+    itBool "FormalAggregate.VerifyContext.route maps handwritten, certified, and uncertified compiled routes"
+      routeMappingOk
+    itBool "prove, aggregate, compress, and verify CLI commands accept compiled-IxVM aggregation flags"
+      (proveFlagsOk && aggrFlagsOk && compressFlagsOk && verifyAggrFlagsOk)
+    itBool "VerifyCmd and CompressCmd fail closed on incompatible legacy/dynamic compiled-IxVM flag combinations"
+      (verifyIncompatibleRefused && compressRefusesLegacy && compressRefusesNoStark)
+    itBool "FormalAggregate.verifyContext fails closed on invalid compiled-IxVM flag combinations"
+      (vcAggrVkNeedsIxvmVk && vcAggrVkRejectsIxa && vcAggrVkRejectsFixed &&
+       vcModifierWithoutSource && vcUnpinnedRefused)
+
 def suite : IO Spec := do
   let standing ← standingTests
+  let compiledAggr ← compiledAggrTests
   return do
     unitTests
     kindTests
     statementTests
     standing
+    compiledAggr
 
 end Tests.ClaimPolicy
 

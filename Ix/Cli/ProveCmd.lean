@@ -32,10 +32,6 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
   if fresh then IO.eprintln "[prove] fresh: bypassing earlier proof checkpoints"
   let aggregate := p.hasFlag "lanes" || p.hasFlag "aggregate" || p.hasFlag "compress"
   if aggregate then
-    if FormalAiur.compiledIxvmSelected p then
-      IO.eprintln "--ixvm-compiled cannot be combined with --aggregate, --lanes or --compress \
-        (aggregation circuits currently commit to the pinned handwritten ixvm key in tools/formal-aiur.keys)"
-      return 1
     for flag in nonAggregateFlags do
       if p.hasFlag flag then
         IO.eprintln s!"--{flag} cannot be combined with --aggregate, --lanes or --compress"
@@ -59,8 +55,8 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
           IO.eprintln s!"Compression will use {← Ix.Cli.CompressCmd.preflight p opts}."
           pure (some opts)
         catch e => IO.eprintln s!"--compress: {e}"; return 1
-  if p.hasFlag "dev-keys" && compress?.isNone then
-    IO.eprintln "--dev-keys requires --compress"; return 1
+  if p.hasFlag "dev-keys" && compress?.isNone && !(aggregate && FormalAiur.compiledIxvmSelected p) then
+    IO.eprintln "--dev-keys requires --compress (or --ixvm-compiled with --aggregate/--lanes)"; return 1
   if p.hasFlag "lanes" || p.hasFlag "aggregate" || compress?.isSome then
     let onRoot : Address → IO Unit := match compress? with
       | none => fun _ => pure ()
@@ -84,6 +80,8 @@ def proveCmd : Cli.Cmd := `[Cli|
     "ixvm-compiled" : String; "Use a certified IxCCAiur-compiled IxVM `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed."
     "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`)."
     "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
+    "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST)."
+    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin)."
     "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact (`certified_build: false`, `const_fold: true`, `inline_fuse: true`, `params_entry: false`, or `fuel_erase_min < 2^55`). Not covered by compiled-IxVM soundness theorems."
     "aggr-artifact" : String; "Trusted formal aggregation artifact for --aggregate/--lanes; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."

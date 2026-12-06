@@ -356,6 +356,96 @@ def pinnedAllowedForFixedIxvmAggr (aggrKey : ByteArray) (aggrIndex : Nat)
       but tools/formal-aiur.keys pins {ixvmPin.key}")
   return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (Address.blake3 aggrKey).hash aggrIndex
 
+/-- The identity blob compiled-IxVM aggregate proofs commit to, built from a
+pin-checked compiled IxVM verifying key and entry index (`checkCompiledIxvm`)
+and the pinned `aggregation` verifying key and entry index in
+`tools/formal-aiur.keys` (`check "aggregation"`, `checkEntry "aggregation"`).
+Fails closed unless an authoritative trust anchor (`ixvm-c` in
+`tools/formal-aiur.keys`, `explicitPkgDigest?`, or `explicitVkDigest?`) is
+active or `allowDevKeys = true`, and every supplied pin agrees. -/
+def pinnedAllowedCompiledIxvm (artifactDigest : Address) (ixvmKey : ByteArray)
+    (ixvmIndex : Nat) (aggrKey : ByteArray) (aggrIndex : Nat)
+    (explicitVkDigest? : Option String := none)
+    (explicitEntry? : Option Nat := none)
+    (explicitPkgDigest? : Option String := none)
+    (pinVkDigest? : Option String := none)
+    (allowDevKeys : Bool := false) : IO ByteArray := do
+  let _ ← checkCompiledIxvm artifactDigest ixvmKey ixvmIndex
+    explicitPkgDigest? explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys
+  check "aggregation" aggrKey
+  checkEntry "aggregation" aggrIndex
+  let some aggrDigest := Address.fromString (← pinned "aggregation").key
+    | throw (IO.userError "malformed aggregation key pin")
+  let aggrActual := (Address.blake3 aggrKey).hash
+  unless aggrDigest.hash == aggrActual do
+    throw (IO.userError "the aggregation key digest differs from the pinned key's")
+  let ixvmActual := (Address.blake3 ixvmKey).hash
+  let allowed := Aggr.allowedOfDigests ixvmActual ixvmIndex aggrDigest.hash aggrIndex
+  unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
+    throw (IO.userError "the compiled-IxVM aggregate identity blob differs from the derived keys'")
+  return allowed
+
+/-- Pure-Lean / verification-only compiled-IxVM aggregate identity blob: checks
+raw compiled IxVM verifying-key bytes `(ixvmKey, ixvmIndex)` via
+`checkCompiledIxvmVk` (requiring a committed `ixvm-c` pin or explicit
+`--ixvm-compiled-vk-digest`, or `allowDevKeys = true`) and checks
+`(aggrKey, aggrIndex)` against the pinned `aggregation` entry in
+`tools/formal-aiur.keys`. Used on the zero-FFI `--aggr-vk` + `--ixvm-vk` +
+`--ixvm-compiled-pin` verification path. -/
+def pinnedAllowedForCompiledIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat)
+    (aggrKey : ByteArray) (aggrIndex : Nat)
+    (explicitVkDigest? : Option String := none)
+    (explicitEntry? : Option Nat := none)
+    (pinVkDigest? : Option String := none)
+    (allowDevKeys : Bool := false) : IO ByteArray := do
+  let _ ← checkCompiledIxvmVk ixvmKey ixvmIndex
+    explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys
+  check "aggregation" aggrKey
+  checkEntry "aggregation" aggrIndex
+  let some aggrDigest := Address.fromString (← pinned "aggregation").key
+    | throw (IO.userError "malformed aggregation key pin")
+  let aggrActual := (Address.blake3 aggrKey).hash
+  unless aggrDigest.hash == aggrActual do
+    throw (IO.userError "the aggregation key digest differs from the pinned key's")
+  let ixvmActual := (Address.blake3 ixvmKey).hash
+  let allowed := Aggr.allowedOfDigests ixvmActual ixvmIndex aggrDigest.hash aggrIndex
+  unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
+    throw (IO.userError "the compiled-IxVM aggregate identity blob differs from the derived keys'")
+  return allowed
+
+/-- The identity blob aggregate proofs commit to when using a fixed-`kind = 0`
+compiled-IxVM verifying-key aggregation artifact (`MultiStark.FixedIxvmKey`).
+Checks the compiled IxVM verifying key and entry index via `checkCompiledIxvm`
+(when `artifactDigest? = some d`) or `checkCompiledIxvmVk` (when
+`artifactDigest? = none`), requires `bakedIxvmDigest` to be present and equal
+`(Address.blake3 ixvmKey).hash` (`hexOfBytes baked == keyDigest ixvmKey`,
+fail-closed), and builds `Aggr.allowedBlob`. -/
+def pinnedAllowedForCompiledFixedIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat)
+    (aggrKey : ByteArray) (aggrIndex : Nat) (bakedIxvmDigest : Option ByteArray)
+    (artifactDigest? : Option Address := none)
+    (explicitVkDigest? : Option String := none)
+    (explicitEntry? : Option Nat := none)
+    (explicitPkgDigest? : Option String := none)
+    (pinVkDigest? : Option String := none)
+    (allowDevKeys : Bool := false) : IO ByteArray := do
+  match artifactDigest? with
+  | some artifactDigest =>
+    let _ ← checkCompiledIxvm artifactDigest ixvmKey ixvmIndex
+      explicitPkgDigest? explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys
+  | none =>
+    let _ ← checkCompiledIxvmVk ixvmKey ixvmIndex
+      explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys
+  let some baked := bakedIxvmDigest
+    | throw (IO.userError "fixed-IxVM-VK mode requested, but the loaded aggregation artifact does not carry FixedIxvmKey")
+  let ixvmActual := (Address.blake3 ixvmKey).hash
+  unless baked == ixvmActual && hexOfBytes baked == keyDigest ixvmKey do
+    throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK digest {hexOfBytes baked}, \
+      but the compiled IxVM verifying key derives {keyDigest ixvmKey}")
+  let allowed := Aggr.allowedOfDigests ixvmActual ixvmIndex (Address.blake3 aggrKey).hash aggrIndex
+  unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
+    throw (IO.userError "the fixed-IxVM-VK compiled-IxVM aggregate identity blob differs from the derived keys'")
+  return allowed
+
 /-- A pin file stating `pins`, the shrinker pin lines `shrinker` (each
 ending in a newline), and an optional `binding <digest>` line when `binding`
 is `some digest`. When `binding` is `none`, the rendered bytes are identical to

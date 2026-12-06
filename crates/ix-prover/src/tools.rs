@@ -72,11 +72,13 @@ pub fn verify(
   args: &[u64],
   proof: &[u8],
 ) -> Result<usize, String> {
-  let bytes = if entry == IXVM_ENTRY {
+  let (resolved_entry, bytes) = if ixvm::is_ixvm_entry(entry) {
     if args.len() != 8 {
       return Err("expected eight digest words".into());
     }
-    proof.strip_prefix(IXVM_MAGIC).ok_or("not a formal Aiur proof")?
+    let resolved =
+      ixvm::resolve_invocation_entry(system.program().checked(), entry)?;
+    (resolved, proof.strip_prefix(IXVM_MAGIC).ok_or("not a formal Aiur proof")?)
   } else if RECURSIVE_ENTRIES.contains(&entry) {
     if args.len() != 16 {
       return Err(
@@ -84,11 +86,11 @@ pub fn verify(
           .into(),
       );
     }
-    proof
+    (entry, proof)
   } else {
     return Err(format!("unknown verification entrypoint `{entry}`"));
   };
-  system.verify(entry, args, bytes)
+  system.verify(resolved_entry, args, bytes)
 }
 
 pub use crate::system::Identity;
@@ -97,7 +99,10 @@ pub use crate::system::Identity;
 /// claim entry, or the recursive program's first entry.
 pub fn identity(system: &System, kind: Kind) -> Result<Identity, String> {
   match kind {
-    Kind::Ixvm => system.identity(IXVM_ENTRY, 8),
+    Kind::Ixvm => {
+      let entry = ixvm::resolve_entry(system.program().checked())?;
+      system.identity(entry, 8)
+    },
     Kind::Recursion => system.identity(system.program().first_entry()?, 16),
   }
 }

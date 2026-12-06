@@ -672,13 +672,60 @@ def admitCompiledIxvmArtifact (p : Cli.Parsed) (path : String) : IO (String × C
     fuel_erase_min={pin.fuelEraseMin})"
   return (path, pin)
 
+/-- Resolve an explicit CLI/env compiled-IxVM package digest pin from `--ixvm-compiled-digest`
+or `IX_IXVM_COMPILED_DIGEST` (never from unsigned `.ixa.pin.json`). -/
+def resolveExplicitCompiledPkgDigest (p : Cli.Parsed) : IO (Option String) := do
+  let raw? ← match (p.flag? "ixvm-compiled-digest").map (·.as! String) with
+    | some s => pure (some s)
+    | none => do
+      match ← IO.getEnv "IX_IXVM_COMPILED_DIGEST" with
+      | some s => pure (if s.isEmpty then none else some s)
+      | none => pure none
+  raw?.mapM (FormalKeys.normalizeHex64 "--ixvm-compiled-digest")
+
+/-- Resolve an explicit CLI/env compiled-IxVM VK digest pin from `--ixvm-compiled-vk-digest`
+or `IX_IXVM_COMPILED_VK_DIGEST` (never from unsigned `.ixa.pin.json` `vk_blake3`). -/
+def resolveExplicitCompiledVkDigest (p : Cli.Parsed) : IO (Option String) := do
+  let raw? ← match (p.flag? "ixvm-compiled-vk-digest").map (·.as! String) with
+    | some s => pure (some s)
+    | none => do
+      match ← IO.getEnv "IX_IXVM_COMPILED_VK_DIGEST" with
+      | some s => pure (if s.isEmpty then none else some s)
+      | none => pure none
+  raw?.mapM (FormalKeys.normalizeHex64 "--ixvm-compiled-vk-digest")
+
+/-- Fail closed if an explicit `--ixvm-compiled-vk-digest` disagrees with `.ixa.pin.json`'s
+`vk_blake3`. -/
+def checkCompiledVkConsistency (explicitVk? : Option String) (pinVk? : Option Address) :
+    IO Unit := do
+  match explicitVk?, pinVk?.map toString with
+  | some c, some j =>
+    unless c == j do
+      throw (IO.userError s!"--ixvm-compiled-vk-digest {c} disagrees with pin vk_blake3 {j}")
+  | _, _ => pure ()
+
+/-- Resolve an explicit compiled-IxVM entry index pin from `--ixvm-compiled-entry` and an
+optional `.ixa.pin.json` `entry_index` field, failing closed if they disagree. -/
+def resolveCompiledEntryIndex (p : Cli.Parsed) (pinEntry? : Option Nat) :
+    IO (Option Nat) := do
+  let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
+  match cliEntry?, pinEntry? with
+  | some c, some j =>
+    unless c == j do
+      throw (IO.userError s!"--ixvm-compiled-entry {c} disagrees with pin entry_index {j}")
+    return some c
+  | some c, none => return some c
+  | none, some j => return some j
+  | none, none => return none
+
 /-- The package of `target` (`compiledArtifact`), or the certified compiled IxVM artifact
 when `target == .ixvm` and `--ixvm-compiled` was selected. -/
 def targetPath (p : Cli.Parsed) (target : FormalProver.Target) : IO String := do
   if target == .ixvm then
     if let some path := (p.flag? "ixvm-compiled").map (·.as! String) then
       return (← admitCompiledIxvmArtifact p path).1
-    for flag in #["ixvm-compiled-pin", "ixvm-compiled-digest", "allow-uncertified-ixvm"] do
+    for flag in #["ixvm-compiled-pin", "ixvm-compiled-digest", "ixvm-compiled-vk-digest",
+        "ixvm-compiled-entry", "allow-uncertified-ixvm"] do
       if p.hasFlag flag then
         throw (IO.userError s!"--{flag} requires --ixvm-compiled <ARTIFACT.ixa>")
   let (flag, env) := selection target
@@ -1439,6 +1486,21 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
   let options ← hostOptions p (if prove && !p.hasFlag "exec-only" then 1 else jobs)
   let registry ← FormalProver.Registry.new
   let selected ← if p.hasFlag "plan-only" then pure none else some <$> artifact p registry
+  if compiledIxvmSelected p then
+    if let some selected := selected then
+      let explicitVk? ← resolveExplicitCompiledVkDigest p
+      let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
+      if explicitVk?.isSome || cliEntry?.isSome then
+        let (key, index, channel) ← (← selected.system).identity false
+        unless channel == Aiur.functionChannel.n do
+          throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
+        if let some wantVk := explicitVk? then
+          let derived := FormalKeys.keyDigest key
+          unless derived == wantVk do
+            throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pinned {wantVk}")
+        if let some wantEntry := cliEntry? then
+          unless index == wantEntry do
+            throw (IO.userError s!"compiled IxVM entry function index {index} does not match pinned {wantEntry}")
   let mode := if prove && !p.hasFlag "exec-only" then "prove"
     else if prove || p.hasFlag "ram-budget" then "plan" else "execute"
   match ixe, manifest with
@@ -1620,11 +1682,11 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
         throw (IO.userError "proof does not match a requested manifest shard")
       if covered.contains wrapper.claim then throw (IO.userError "duplicate shard proof")
       let packed := StarkShrinker.isShrunk wrapper.proof || Compression.isCompressed wrapper.proof
-      if packed then
+      if Compression.isCompressed wrapper.proof then
         match directRoute with
         | .compiledDirect _ =>
-          throw (IO.userError "compiled IxVM mode verifies direct IXAIUR2 proofs, \
-            not compressed or shrunk aggregation roots")
+          throw (IO.userError "compiled IxVM mode does not support legacy compressed pairing proofs; \
+            verify direct IXAIUR2 proofs, IXAGGR2 aggregate roots (--aggregate), or IXSTARK6 shrunk proofs")
         | _ => pure ()
       -- A binding proof pairs with IxVM proofs of typing claims under its own table
       -- only; fail closed rather than silently ignoring it.
@@ -1659,9 +1721,15 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
         | _ => pure ()
       -- a whole partition discharges its shards' assumed leaves; the verified binding
       -- proof, the assumed binding of a claim under its table
+      let effectiveRoute :=
+        if packed then
+          match directRoute with
+          | .compiledDirect certified => .compiledCompressed (uncertified := !certified)
+          | _ => .compressed
+        else directRoute
       let statement ← ClaimPolicy.admit p wrapper.claim (bindingProof := effectiveBindingTable?)
         (assumptionsDischarged := !expected.isEmpty && shard.isNone) (envs := pure tableEnvs)
-        (route := if packed then .compressed else directRoute)
+        (route := effectiveRoute)
       let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
       if StarkShrinker.isShrunk wrapper.proof then
         let rc ← verifyShrunk addr wrapper statement
@@ -1752,52 +1820,6 @@ def checkCompiledProofRowCap (wrapper : Ixon.Proof) (rowCap? : Option Nat) : IO 
   let totalRows ← IO.ofExcept (batchProofShardRowSum raw)
   unless totalRows ≤ cap do
     throw (IO.userError s!"S8-04 row_cap refused: proof shard trace row sum {totalRows} exceeds pinned row_cap {cap}")
-
-/-- Resolve an explicit CLI/env compiled-IxVM package digest pin from `--ixvm-compiled-digest`
-or `IX_IXVM_COMPILED_DIGEST` (never from unsigned `.ixa.pin.json`). -/
-private def resolveExplicitCompiledPkgDigest (p : Cli.Parsed) : IO (Option String) := do
-  let raw? ← match (p.flag? "ixvm-compiled-digest").map (·.as! String) with
-    | some s => pure (some s)
-    | none => do
-      match ← IO.getEnv "IX_IXVM_COMPILED_DIGEST" with
-      | some s => pure (if s.isEmpty then none else some s)
-      | none => pure none
-  raw?.mapM (FormalKeys.normalizeHex64 "--ixvm-compiled-digest")
-
-/-- Resolve an explicit CLI/env compiled-IxVM VK digest pin from `--ixvm-compiled-vk-digest`
-or `IX_IXVM_COMPILED_VK_DIGEST` (never from unsigned `.ixa.pin.json` `vk_blake3`). -/
-private def resolveExplicitCompiledVkDigest (p : Cli.Parsed) : IO (Option String) := do
-  let raw? ← match (p.flag? "ixvm-compiled-vk-digest").map (·.as! String) with
-    | some s => pure (some s)
-    | none => do
-      match ← IO.getEnv "IX_IXVM_COMPILED_VK_DIGEST" with
-      | some s => pure (if s.isEmpty then none else some s)
-      | none => pure none
-  raw?.mapM (FormalKeys.normalizeHex64 "--ixvm-compiled-vk-digest")
-
-/-- Fail closed if an explicit `--ixvm-compiled-vk-digest` disagrees with `.ixa.pin.json`'s
-`vk_blake3`. -/
-private def checkCompiledVkConsistency (explicitVk? : Option String) (pinVk? : Option Address) :
-    IO Unit := do
-  match explicitVk?, pinVk?.map toString with
-  | some c, some j =>
-    unless c == j do
-      throw (IO.userError s!"--ixvm-compiled-vk-digest {c} disagrees with pin vk_blake3 {j}")
-  | _, _ => pure ()
-
-/-- Resolve an explicit compiled-IxVM entry index pin from `--ixvm-compiled-entry` and an
-optional `.ixa.pin.json` `entry_index` field, failing closed if they disagree. -/
-private def resolveCompiledEntryIndex (p : Cli.Parsed) (pinEntry? : Option Nat) :
-    IO (Option Nat) := do
-  let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
-  match cliEntry?, pinEntry? with
-  | some c, some j =>
-    unless c == j do
-      throw (IO.userError s!"--ixvm-compiled-entry {c} disagrees with pin entry_index {j}")
-    return some c
-  | some c, none => return some c
-  | none, some j => return some j
-  | none, none => return none
 
 /-- Pure-Lean compiled IxVM key loader (`ix verify --ixvm-vk <vk>` paired with
 `--ixvm-compiled-pin` and/or `--ixvm-compiled-vk-digest`). Validates certified pin metadata

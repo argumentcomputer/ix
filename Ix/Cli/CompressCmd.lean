@@ -80,6 +80,14 @@ def finalOf : String → Except String Bool
 for KZG, the Aiur artifacts, keys and setup agree. Returns the setup
 description. -/
 def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
+  if FormalAiur.compiledIxvmSelected p then
+    for flag in #["aiur-gl", "aiur-chain", "aiur-stages", "aiur-stages-blake3"] do
+      if p.hasFlag flag then
+        throw <| IO.userError s!"compiled IxVM flags cannot be combined with --{flag}"
+    if opts.aiur.isSome then
+      throw <| IO.userError "compiled IxVM flags cannot be combined with legacy Aiur pairing compression flags"
+    if opts.stark.isNone then
+      throw <| IO.userError "compiled IxVM compression requires --stark or --stark-zk"
   if opts.devKeys && opts.stark.isNone then
     throw <| IO.userError "--dev-keys requires --stark or --stark-zk"
   if let some zk := opts.stark then
@@ -194,13 +202,16 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
 /-- Compress the aggregate root `addr`, persist the compressed proof under the
 same claim and return its address. -/
 private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
-    (opts : Options) (setup : String) : IO Address := do
+    (opts : Options) (setup : String)
+    (vctx? : Option FormalAggregate.VerifyContext := none) : IO Address := do
   checkInput wrapper opts.stark.isSome
   unless FormalCompress.isFormalRoot wrapper.proof do
     throw <| IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired"
   -- The statement comes from the same aggregation context `ix verify --aggregate` uses,
-  -- without loading or preparing IxVM.
-  let ctx ← FormalAggregate.verifyContext p
+  -- without loading or preparing IxVM (unless `--ixvm-compiled` is selected).
+  let ctx ← match vctx? with
+    | some c => pure c
+    | none => FormalAggregate.verifyContext p
   let statement := ctx.statementBytes wrapper.claim
   let proof ← match opts.stark, opts.aiur with
     | some zk, _ =>
@@ -241,6 +252,12 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
       throw <| IO.userError "--aiur-stages must be invoked through the top-level ix compress command"
     if p.hasFlag "memory-gb" || p.hasFlag "cache" || p.hasFlag "no-gpu-lock" || p.hasFlag "root-vk" then
       throw <| IO.userError "--memory-gb, --cache, --no-gpu-lock and --root-vk require --aiur-stages"
+    if FormalAiur.compiledIxvmSelected p then
+      for flag in #["aiur-gl", "aiur-chain", "aiur-stages", "aiur-stages-blake3"] do
+        if p.hasFlag flag then
+          throw <| IO.userError s!"compiled IxVM flags cannot be combined with --{flag}"
+      if AiurCompression.selected p then
+        throw <| IO.userError "compiled IxVM flags cannot be combined with legacy Aiur pairing compression flags"
     let stark ← IO.ofExcept (starkOf p)
     if p.hasFlag "aiur-shrinker" then
       IO.eprintln "compress: --aiur-shrinker is deprecated and has no effect; --stark / --stark-zk always use the Aiur shrinker"
@@ -263,14 +280,19 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
     let (addr, wrapper) ← Compression.readProofInput input
     -- the input's shape before the policy, which then sees only `CheckEnv` (or `Catalog`) claims
     checkInput wrapper stark.isSome
-    let statement ← ClaimPolicy.admit p wrapper.claim (route := .aggregate)
+    let (vctx?, route) ← if FormalAiur.compiledIxvmSelected p then
+        let c ← FormalAggregate.verifyContext p
+        pure (some c, c.route false)
+      else
+        pure (none, ClaimPolicy.Route.aggregate)
+    let statement ← ClaimPolicy.admit p wrapper.claim (route := route)
     if opts.fresh && opts.aiur.isSome then AiurCompression.resetOutput (← outputDirectory opts addr)
     let setup ← match early with
       | some setup => pure setup
       | none => preflight p opts
     IO.eprintln s!"Compressing a proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}:\n\
       {statement}"
-    let result ← compressProof p addr wrapper opts setup
+    let result ← compressProof p addr wrapper opts setup vctx?
     IO.println (toString result)
     return 0
   catch e =>
@@ -300,6 +322,12 @@ def compressCmd : Cli.Cmd := `[Cli|
     "aiur-quotient-degree" : Nat; "Fixed public Aiur quotient-degree budget (default 2)."
     "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
     "aiur-artifact-digest" : String; "Require the IxVM artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AIUR_ARTIFACT_DIGEST)."
+    "ixvm-compiled" : String; "Use a certified IxCCAiur-compiled IxVM `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed and checks any `ixvm-c` pin in tools/formal-aiur.keys."
+    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`)."
+    "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
+    "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST)."
+    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin)."
+    "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact (`certified_build: false`, `const_fold: true`, `inline_fuse: true`, `params_entry: false`, or `fuel_erase_min < 2^55`). Not covered by compiled-IxVM soundness theorems."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Require the aggregation artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AGGR_ARTIFACT_DIGEST)."
     "fixed-ixvm-vk"; "Use a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK deserialization (or IX_AGGR_FIXED_IXVM_VK=1)."

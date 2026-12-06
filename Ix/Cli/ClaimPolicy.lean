@@ -315,19 +315,22 @@ def specLine (spec named : Address) : String :=
 
 /-- How a verified proof reaches its claim, for the report's `theorem` line: a handwritten
 IxVM proof (`IxVM::verify_claim`), a compiled IxVM proof (`--ixvm-compiled`, certified or
-explicitly opted-out uncertified), an aggregation root (`MultiStark::ix_aggr`), or a compressed
-or shrunk proof of an aggregation root. -/
+explicitly opted-out uncertified), an aggregation root (`MultiStark::ix_aggr`, handwritten or
+compiled IxVM), or a compressed or shrunk proof of an aggregation root (handwritten or compiled
+IxVM). -/
 inductive Route where
   | direct
   | compiledDirect (certified : Bool := true)
   | aggregate
   | compressed
+  | compiledAggregated (uncertified : Bool := false)
+  | compiledCompressed (uncertified : Bool := false)
   deriving BEq, Repr, Inhabited
 
 /-- Whether `route` is a direct single-claim IxVM proof (handwritten or compiled). -/
 def Route.isDirect : Route → Bool
   | .direct | .compiledDirect _ => true
-  | .aggregate | .compressed => false
+  | .aggregate | .compressed | .compiledAggregated _ | .compiledCompressed _ => false
 
 /-- A typing claim's conditions under `ctx`, each with what discharges it where
 the claim is verified, or the flag that accepts it open. `spec` is this build's
@@ -422,9 +425,46 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
         (ix verify --binding-proof)" ++
       (if tableAdmitted then "; the kernel's admission of the table is not such a proof" else "") ++
       "; it states no typing by Lean's kernel"
+  let compiledAggrScope (compressed uncertified : Bool) (ctx : Ix.ClaimContext)
+      (asm : Option Address) : String :=
+    let theoremName :=
+      if compressed then
+        "Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound"
+      else
+        "Refine.H3.CompiledIxVMAggrE2E"
+    if uncertified then
+      s!"theorem: none; WARNING: verified against an UNCERTIFIED compiled IxVM artifact \
+        (--allow-uncertified-ixvm or unpinned --dev-keys), which is outside the proved theorem \
+        envelope; {theoremName} covers only certified --params-entry builds with authoritative \
+        pins (certified_build=true, certified_artifact=true, params_entry=true, const_fold=false, \
+        inline_fuse=false, fuel_erase_min>=2^55)"
+    else if ctx.axioms.isSome || ctx.literalClass then
+      s!"theorem: none; {theoremName} states unconditional compiled-IxVM aggregation soundness \
+        only for check and check-env claims with no user axioms and no literal class"
+    else if asm.isSome then
+      s!"theorem: none; {theoremName} states unconditional compiled-IxVM aggregation soundness \
+        only for closed check and check-env roots with no undischarged typing assumptions"
+    else if compressed then
+      "theorem: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound \
+        (123-bit classical byte-ROM depth-d compiled-IxVM-in-aggregation PCD theorem composed with \
+        CertiFRI's ~124-bit compact outer STARK verifier soundness, under dependency acyclicity \
+        WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption) covers this \
+        compressed/shrunk certified compiled-IxVM aggregation root; it states a BLAKE3 collision \
+        or a valid role table and a non-empty environment with a model in every set theory under \
+        Ix's kernel rules, and states no typing by Lean's kernel"
+    else
+      "theorem: Refine.H3.CompiledIxVMAggrE2E (123-bit classical byte-ROM depth-d \
+        compiled-IxVM-in-aggregation PCD theorem over Ix.Cert.Aggr.CompiledLeaf and \
+        IxCCAiur.IxVM.CompiledEndToEnd, under dependency acyclicity WellFounded Dep and the \
+        ChildKnowledgeAfter recursive-composition assumption) covers this certified compiled-IxVM \
+        aggregation root under the pinned Protocol v6 keys; it states a BLAKE3 collision or a \
+        valid role table and a non-empty environment with a model in every set theory under Ix's \
+        kernel rules, and states no typing by Lean's kernel"
   let typingScope (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
     match route with
     | .compiledDirect certified => compiledTypingScope certified ctx asm
+    | .compiledAggregated uncertified => compiledAggrScope false uncertified ctx asm
+    | .compiledCompressed uncertified => compiledAggrScope true uncertified ctx asm
     | .aggregate | .compressed =>
       "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound (Ix.Cert.Aggr.\
         aggregated_root_checkEnv_sound) proves CheckEnv soundness over an accepted 19-shape \
