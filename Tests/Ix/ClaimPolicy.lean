@@ -599,7 +599,7 @@ def compiledAggrTests : IO Spec := do
         "unsigned .ixa.pin.json metadata alone is not a trust anchor"
     else pure true
 
-  -- 6. P0-1: `FormalAggregate.checkAggregatorRowCapHfuel` rejects pins < 2^39 that fail static hfuel at 2^39
+  -- 6. P0-1: `FormalAggregate.checkAggregatorRowCapHfuel` requires `staticHfuelAt2_39Ok` regardless of `row_cap`
   let mkPin (rowCap : Nat) (fuel : Nat) (at239 : Bool) : Ix.Cli.FormalAiur.CompiledIxvmPin := {
     pinPath := "p.pin.json"
     entry := "IxVM::verify_claim"
@@ -619,7 +619,8 @@ def compiledAggrTests : IO Spec := do
   }
   let pinLow := mkPin (2 ^ 30) (2 ^ 55) false
   let pinHigh := mkPin (2 ^ 30) (2 ^ 61) true
-  let pinMax := mkPin (2 ^ 39) (2 ^ 55) false
+  let pinMaxValid := mkPin (2 ^ 39) (2 ^ 61) true
+  let pinMaxBadHfuel := mkPin (2 ^ 39) (2 ^ 55) false
   let aggrLowRefused ← failsSaying
     (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinLow false)
     "MultiStark::ix_aggr's 2^39 child row limit"
@@ -629,10 +630,18 @@ def compiledAggrTests : IO Spec := do
   let aggrHighOk ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinHigh false).toBaseIO with
     | .ok b => pure (!b)
     | .error _ => pure false
-  let aggrMaxOk ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinMax false).toBaseIO with
+  let aggrMaxValidOk ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinMaxValid false).toBaseIO with
     | .ok b => pure (!b)
     | .error _ => pure false
-  let p01Ok := aggrLowRefused && aggrLowOptInUncert && aggrHighOk && aggrMaxOk
+  let aggrMaxBadRefused ← failsSaying
+    (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinMaxBadHfuel false)
+    "MultiStark::ix_aggr's 2^39 child row limit"
+  let aggrMaxBadOptInUncert ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinMaxBadHfuel true).toBaseIO with
+    | .ok b => pure b
+    | .error _ => pure false
+  let p01Ok :=
+    aggrLowRefused && aggrLowOptInUncert && aggrHighOk &&
+    aggrMaxValidOk && aggrMaxBadRefused && aggrMaxBadOptInUncert
 
   -- 7. P1-2: `CatalogAggregate.catalogTheoremLine` never prints `aggregated_root_catalog_sound` for compiled/uncertified
   let contains (hay needle : String) : Bool := (hay.splitOn needle).length > 1

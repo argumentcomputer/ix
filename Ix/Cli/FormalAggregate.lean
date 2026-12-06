@@ -95,19 +95,19 @@ private structure AdmittedCompiledIxvm where
   uncertified : Bool
 
 /-- P0-1 host guard for compiled-IxVM aggregation: `MultiStark::ix_aggr` only
-enforces `MAX_BATCH_ROWS = 2^39` on `kind = 0` child proofs, so an artifact whose
-`S8-04` pin has `row_cap < 2^39` must ALSO satisfy `checkStaticHfuelParametric`
-at `2^39` (`pin.staticHfuelAt2_39Ok`). Fails closed unless `--allow-uncertified-ixvm`
+enforces `MAX_BATCH_ROWS = 2^39` on `kind = 0` child proofs, so an artifact
+must satisfy `checkStaticHfuelParametric` at `2^39` (`pin.staticHfuelAt2_39Ok`)
+regardless of its pinned `row_cap`. Fails closed unless `--allow-uncertified-ixvm`
 is explicitly passed (in which case marks `aggrUncertified := true`). -/
 def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool) : IO Bool := do
-  if pin.rowCap? == some compiledIxvmMaxRowCap || pin.staticHfuelAt2_39Ok then
+  if pin.staticHfuelAt2_39Ok then
     return false
   unless allowUncertified do
-    throw (IO.userError s!"compiled IxVM aggregation refused (S8-04): pin row_cap={pin.rowCap?} < 2^39 \
-      ({compiledIxvmMaxRowCap}) and its fuel_erase_min={pin.fuelEraseMin} fails the static hfuel \
-      bound at MultiStark::ix_aggr's 2^39 child row limit (pass --allow-uncertified-ixvm to \
-      explicitly opt in as uncertified)")
-  IO.eprintln s!"[aiur] WARNING: compiled IxVM pin row_cap={pin.rowCap?} < 2^39 fails static \
+    throw (IO.userError s!"compiled IxVM aggregation refused (S8-04): pin row_cap={pin.rowCap?} \
+      (aggregator limit 2^39 = {compiledIxvmMaxRowCap}) and its fuel_erase_min={pin.fuelEraseMin} \
+      fails the static hfuel bound at MultiStark::ix_aggr's 2^39 child row limit (pass \
+      --allow-uncertified-ixvm to explicitly opt in as uncertified)")
+  IO.eprintln s!"[aiur] WARNING: compiled IxVM pin row_cap={pin.rowCap?} fails static \
     hfuel bound at MultiStark::ix_aggr's 2^39 child row limit (--allow-uncertified-ixvm); \
     no compiled-IxVM soundness theorem covers it"
   return true
