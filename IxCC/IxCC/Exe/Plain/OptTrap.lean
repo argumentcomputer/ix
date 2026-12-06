@@ -1,4 +1,5 @@
 import IxCC.Exe.Plain.Trap
+import IxCC.VerifySound
 
 /-!
 # Optimised plain executables whose source may trap (`IxCC.Exe.Plain.OptTrap`)
@@ -298,5 +299,273 @@ theorem RcOpt.plain_exe_keptT {cfg : Recheck.Config} {P : Src.Program}
   · exact .inl hkept
   · exact .inr ⟨hlen, ns, hp,
       RcOpt.stuck_of_objStuck h hb ((parseArgsList_ok_length hp).trans hlen) hst, hpre⟩
+
+/-! ## Zero-escape shipped-file soundness for `verify-exe --grounded` (`IxCC.verifyExeBytesGrounded`)
+
+Connects `IxCC.verifyExeBytesGrounded` directly to the shipped trailered x86-64
+executable semantics (`PlainExeOutcome`, `PlainExeOutcomeT`, `¬ Unspecified`, and
+unconditional `Kept`) across ALL FOUR certified compilation routes (zero-RC/immortal,
+zero-RC/immortal `--opt`, plain-RC, plain-RC `--opt`) and BOTH `SrcShape` disciplines
+(`.scalar` and `.array`), while keeping `IxCC.Cli` free of `Kept.lean`/`TrailerProof.lean`. -/
+
+private theorem plainExeOutcomeT_mono {srcEval : List Nat → Option Obs → Prop}
+    {traps g g' : List Nat → Prop} {arity : Nat} {result : ResultKind} {D : Nat}
+    {args : List (List Nat)} {σ : List Sys}
+    (hg : ∀ ns, ns.length = arity → g ns → g' ns)
+    (h : PlainExeOutcomeT srcEval traps g arity result D args σ) :
+    PlainExeOutcomeT srcEval traps g' arity result D args σ := by
+  rcases h with h | h
+  · exact .inl (Progress.plainExeOutcome_mono hg h)
+  · exact .inr h
+
+private theorem arity_eq_of_build_head {a : Recheck.Artifact} {layout : Layout}
+    {inpExe : X86.Exe.Input} {ce : X86.Exe.Certified inpExe} {arity : Nat}
+    (hb : Exe.build a layout = .ok ⟨inpExe, ce⟩)
+    (hroot : ∃ r, a.roots.head? = some r ∧ r.params = arity) :
+    inpExe.arity = arity := by
+  obtain ⟨r', hf, hinp⟩ := build_spec hb
+  obtain ⟨hhead', -, -, -⟩ := fragment_spec hf
+  obtain ⟨r, hhead, hpar⟩ := hroot
+  have hrEq : r' = r := Option.some.inj (hhead'.symm.trans hhead)
+  subst hrEq
+  rw [hinp, hpar]
+
+/-- **End-to-end zero-escape shipped-file soundness for `verify-exe --grounded`**:
+when `IxCC.verifyExeBytesGrounded` accepts a trailered `.ix.cert` plain executable
+(`exeBytes`, Mode `0x01` or `0x02`), establishes directly on the shipped file's mapped
+executable image `exeBytes.extract 0 (alignUp ce.bytes.size 0x1000)` across ALL FOUR
+certified routes (zero-RC/immortal, zero-RC/immortal `--opt`, plain-RC, plain-RC `--opt`):
+1. `KF-4` + `SP-0` + `N5` kernel admission and hardened `.ix.cert` trailer binding;
+2. On `.scalar` (`SrcShape.certOk`): `PlainExeOutcome srcEval (fun _ => False)`
+   (zero `goesWrong` escape), `¬ Unspecified`, and unconditional `Kept` (no escape disjunct);
+3. On `.array` (`SrcShape.certOkT`): `PlainExeOutcomeT srcEval srcTraps (fun _ => False)`
+   (traps honestly reported, zero stuck escape), `¬ Unspecified`, and unconditional `Kept`. -/
+theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {g : GroundedVerifiedExe}
+    (h : IxCC.verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g)
+    (hkind : g.verified.exeKind = .plain) :
+    ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp g.verified.claim.target tc Src.KernelFront.defaultLimits)
+      (rep : Exe.Cert.VerifiedReplay) (inpExe : X86.Exe.Input) (ce : X86.Exe.Certified inpExe)
+      (srcEval : List Nat → Option Obs → Prop) (srcTraps : List Nat → Prop),
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      Exe.build rep.toRecheckArtifact g.verified.layout = .ok ⟨inpExe, ce⟩ ∧
+      X86.Exe.Cert.checkTrailer ce.bytes payloadBytes exeBytes = true ∧
+      let shippedImg := exeBytes.extract 0 (alignUp ce.bytes.size X86.Exe.Cert.certPageSize)
+      (∀ {args : List (List Nat)}, ArgsOk args →
+        ∀ {s_core s_img : ByteEval.State},
+          Loaded (Certified.checked ce) args s_core →
+          ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+            (fun addr => OutsideSegments inpExe.layout.segments addr ∧ CanonicalUser addr ∧ ¬ HeaderAddr addr) →
+          HeaderEquiv s_core s_img →
+          (g.shapeMode = .scalar →
+            (∀ {σ : List Sys}, Trace shippedImg s_img σ →
+              PlainExeOutcome srcEval (fun _ => False) inpExe.arity inpExe.result
+                (fileBase + ce.plan.placement.dataOffset) args σ) ∧
+            (∀ {σ : List Sys} {t_img : ByteEval.State}, Run shippedImg s_img σ t_img →
+              ¬ Unspecified shippedImg t_img ∧
+              ∀ addr, OutsideSegments inpExe.layout.segments addr →
+                t_img.core.memory.bytes addr = s_img.core.memory.bytes addr)) ∧
+          (g.shapeMode = .array →
+            (∀ {σ : List Sys}, Trace shippedImg s_img σ →
+              PlainExeOutcomeT srcEval srcTraps (fun _ => False) inpExe.arity inpExe.result
+                (fileBase + ce.plan.placement.dataOffset) args σ) ∧
+            (∀ {σ : List Sys} {t_img : ByteEval.State}, Run shippedImg s_img σ t_img →
+              ¬ Unspecified shippedImg t_img ∧
+              ∀ addr, OutsideSegments inpExe.layout.segments addr →
+                t_img.core.memory.bytes addr = s_img.core.memory.bytes addr))) := by
+  obtain ⟨-, -, inp0, certText0, rep, htyped, hshOk, -, -⟩ := verifyExeBytesGrounded_sound h
+  obtain ⟨payloadBytes, _, _, _, certText, inp, tc, cl, expectedCore,
+    htvalid, hrootParams, -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, -, -, -, -,
+    -, -, -, hPlain, -⟩ := Exe.Cert.verifyExeBytesTyped_sound htyped
+  obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
+  subst hceEq
+  have harity : inpExe.arity = g.verified.claim.abiArity := arity_eq_of_build_head hb hrootParams
+  have hag := execAgree_trailer hchk
+  cases rep with
+  | zero cert a =>
+    obtain ⟨-, -, hrun⟩ := htvalid
+    obtain ⟨hroots, hsc, hscT⟩ := hshOk
+    refine ⟨payloadBytes, inp, tc, cl, .zero cert a, inpExe, ce,
+      srcPlainEval a.src a.checked a.front.view, SourceTraps a.front.source,
+      hacc, hrest, hmod, hb, hchk, fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
+    constructor
+    · intro hmode
+      have hnw : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ a.front.GoesWrong (0, ns) :=
+        fun ns hlen => Progress.not_goesWrong_iff.2
+          (front_neverWrong_of_rootsOk (f := a.front) (hsc hmode) ((hlen.trans harity) ▸ hroots))
+      have htr : ∀ {σ : List Sys},
+          Trace (exeBytes.extract 0 (alignUp ce.bytes.size certPageSize)) s_img σ →
+          PlainExeOutcome (srcPlainEval a.src a.checked a.front.view) (fun _ => False)
+            inpExe.arity inpExe.result (fileBase + ce.plan.placement.dataOffset) args σ :=
+        fun hσ => Progress.plainExeOutcome_mono hnw
+          (plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ)
+      refine ⟨htr, fun hr => ⟨fun hu => ?_, ?_⟩⟩
+      · obtain ⟨-, -, -, hfalse, -⟩ :=
+          PlainExeOutcome.goesWrong_of_other (htr (Run.other_of_unspecified hr hu 0))
+        exact hfalse
+      · rcases plain_exe_kept hrun hb hag hargs hload habNH heq hr with hk | ⟨hlen, ns, hp, hgw, -⟩
+        · exact hk
+        · exact absurd hgw (hnw ns ((parseArgsList_ok_length hp).trans hlen))
+    · intro hmode
+      have hns : ∀ ns : List Nat, ns.length = inpExe.arity → SourceStuck a.front.source ns → False :=
+        fun ns hlen ⟨k, hk⟩ =>
+          front_neverStuck_of_rootsOk (f := a.front) (hscT hmode) ((hlen.trans harity) ▸ hroots) k hk
+      have htr : ∀ {σ : List Sys},
+          Trace (exeBytes.extract 0 (alignUp ce.bytes.size certPageSize)) s_img σ →
+          PlainExeOutcomeT (srcPlainEval a.src a.checked a.front.view) (SourceTraps a.front.source)
+            (fun _ => False) inpExe.arity inpExe.result (fileBase + ce.plan.placement.dataOffset) args σ :=
+        fun hσ => plainExeOutcomeT_mono hns
+          (plain_exe_trailer_soundT hrun hb hag hargs hload habNH heq hσ)
+      refine ⟨htr, fun hr => ⟨fun hu => ?_, ?_⟩⟩
+      · obtain ⟨-, -, -, hfalse, -⟩ :=
+          PlainExeOutcomeT.goesWrong_of_other (htr (Run.other_of_unspecified hr hu 0))
+        exact hfalse
+      · rcases plain_exe_keptT hrun hb hag hargs hload habNH heq hr with hk | ⟨hlen, ns, hp, hst, -⟩
+        · exact hk
+        · exact absurd hst (hns ns ((parseArgsList_ok_length hp).trans hlen))
+  | opt cert optArt =>
+    obtain ⟨-, -, hrun⟩ := htvalid
+    obtain ⟨hroots, hsc, hscT⟩ := hshOk
+    refine ⟨payloadBytes, inp, tc, cl, .opt cert optArt, inpExe, ce,
+      srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
+      SourceTraps optArt.front.source,
+      hacc, hrest, hmod, hb, hchk, fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
+    constructor
+    · intro hmode
+      have hnw : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ optArt.front.GoesWrong (0, ns) :=
+        fun ns hlen => Progress.not_goesWrong_iff.2
+          (front_neverWrong_of_rootsOk (f := optArt.front) (hsc hmode) ((hlen.trans harity) ▸ hroots))
+      have htr : ∀ {σ : List Sys},
+          Trace (exeBytes.extract 0 (alignUp ce.bytes.size certPageSize)) s_img σ →
+          PlainExeOutcome (srcPlainEval optArt.front.src optArt.front.checked optArt.front.view)
+            (fun _ => False) inpExe.arity inpExe.result (fileBase + ce.plan.placement.dataOffset) args σ :=
+        fun hσ => Progress.plainExeOutcome_mono hnw
+          (Opt.plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ)
+      refine ⟨htr, fun hr => ⟨fun hu => ?_, ?_⟩⟩
+      · obtain ⟨-, -, -, hfalse, -⟩ :=
+          PlainExeOutcome.goesWrong_of_other (htr (Run.other_of_unspecified hr hu 0))
+        exact hfalse
+      · rcases Opt.plain_exe_kept hrun hb hag hargs hload habNH heq hr with hk | ⟨hlen, ns, hp, hgw, -⟩
+        · exact hk
+        · exact absurd hgw (hnw ns ((parseArgsList_ok_length hp).trans hlen))
+    · intro hmode
+      have hns : ∀ ns : List Nat, ns.length = inpExe.arity → SourceStuck optArt.front.source ns → False :=
+        fun ns hlen ⟨k, hk⟩ =>
+          front_neverStuck_of_rootsOk (f := optArt.front) (hscT hmode) ((hlen.trans harity) ▸ hroots) k hk
+      have htr : ∀ {σ : List Sys},
+          Trace (exeBytes.extract 0 (alignUp ce.bytes.size certPageSize)) s_img σ →
+          PlainExeOutcomeT (srcPlainEval optArt.front.src optArt.front.checked optArt.front.view)
+            (SourceTraps optArt.front.source) (fun _ => False)
+            inpExe.arity inpExe.result (fileBase + ce.plan.placement.dataOffset) args σ :=
+        fun hσ => plainExeOutcomeT_mono hns
+          (Opt.plain_exe_trailer_soundT hrun hb hag hargs hload habNH heq hσ)
+      refine ⟨htr, fun hr => ⟨fun hu => ?_, ?_⟩⟩
+      · obtain ⟨-, -, -, hfalse, -⟩ :=
+          PlainExeOutcomeT.goesWrong_of_other (htr (Run.other_of_unspecified hr hu 0))
+        exact hfalse
+      · rcases Opt.plain_exe_keptT hrun hb hag hargs hload habNH heq hr with hk | ⟨hlen, ns, hp, hst, -⟩
+        · exact hk
+        · exact absurd hst (hns ns ((parseArgsList_ok_length hp).trans hlen))
+  | plainRc cert rcArt a =>
+    obtain ⟨-, -, hrun, hto⟩ := htvalid
+    obtain ⟨hroots, hsc, hscT⟩ := hshOk
+    refine ⟨payloadBytes, inp, tc, cl, .plainRc cert rcArt a, inpExe, ce,
+      srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
+      SourceTraps rcArt.front.source,
+      hacc, hrest, hmod, hb, hchk, fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
+    constructor
+    · intro hmode
+      have hnw : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcArt.front.GoesWrong (0, ns) :=
+        fun ns hlen => Progress.rc_not_goesWrong_iff.2
+          (rcFront_neverWrong_of_plainRootOk (f := rcArt.front) (hsc hmode)
+            ((hlen.trans harity) ▸ hroots))
+      have htr : ∀ {σ : List Sys},
+          Trace (exeBytes.extract 0 (alignUp ce.bytes.size certPageSize)) s_img σ →
+          PlainExeOutcome (srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view)
+            (fun _ => False) inpExe.arity inpExe.result (fileBase + ce.plan.placement.dataOffset) args σ :=
+        fun hσ => Progress.plainExeOutcome_mono hnw
+          (Rc.plain_exe_trailer_sound hrun hto hb hag hargs hload habNH heq hσ)
+      refine ⟨htr, fun hr => ⟨fun hu => ?_, ?_⟩⟩
+      · obtain ⟨-, -, -, hfalse, -⟩ :=
+          PlainExeOutcome.goesWrong_of_other (htr (Run.other_of_unspecified hr hu 0))
+        exact hfalse
+      · rcases Rc.plain_exe_kept hrun hto hb hag hargs hload habNH heq hr with
+            hk | ⟨hlen, ns, hp, hgw, -⟩
+        · exact hk
+        · exact absurd hgw (hnw ns ((parseArgsList_ok_length hp).trans hlen))
+    · intro hmode
+      have hns : ∀ ns : List Nat, ns.length = inpExe.arity → SourceStuck rcArt.front.source ns → False :=
+        fun ns hlen ⟨k, hk⟩ =>
+          rcFront_neverStuck_of_plainRootOk (f := rcArt.front) (hscT hmode)
+            ((hlen.trans harity) ▸ hroots) k hk
+      have htr : ∀ {σ : List Sys},
+          Trace (exeBytes.extract 0 (alignUp ce.bytes.size certPageSize)) s_img σ →
+          PlainExeOutcomeT (srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view)
+            (SourceTraps rcArt.front.source) (fun _ => False)
+            inpExe.arity inpExe.result (fileBase + ce.plan.placement.dataOffset) args σ :=
+        fun hσ => plainExeOutcomeT_mono hns
+          (Rc.plain_exe_trailer_soundT hrun hto hb hag hargs hload habNH heq hσ)
+      refine ⟨htr, fun hr => ⟨fun hu => ?_, ?_⟩⟩
+      · obtain ⟨-, -, -, hfalse, -⟩ :=
+          PlainExeOutcomeT.goesWrong_of_other (htr (Run.other_of_unspecified hr hu 0))
+        exact hfalse
+      · rcases Rc.plain_exe_keptT hrun hto hb hag hargs hload habNH heq hr with
+            hk | ⟨hlen, ns, hp, hst, -⟩
+        · exact hk
+        · exact absurd hst (hns ns ((parseArgsList_ok_length hp).trans hlen))
+  | rcOpt cert rcOptArt =>
+    obtain ⟨-, -, hrun⟩ := htvalid
+    obtain ⟨hroots, hsc, hscT⟩ := hshOk
+    refine ⟨payloadBytes, inp, tc, cl, .rcOpt cert rcOptArt, inpExe, ce,
+      srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
+      SourceTraps rcOptArt.front.source,
+      hacc, hrest, hmod, hb, hchk, fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
+    constructor
+    · intro hmode
+      have hnw : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcOptArt.front.GoesWrong (0, ns) :=
+        fun ns hlen => Progress.rc_not_goesWrong_iff.2
+          (rcFront_neverWrong_of_plainRootOk (f := rcOptArt.front) (hsc hmode)
+            ((hlen.trans harity) ▸ hroots))
+      have htr : ∀ {σ : List Sys},
+          Trace (exeBytes.extract 0 (alignUp ce.bytes.size certPageSize)) s_img σ →
+          PlainExeOutcome (srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view)
+            (fun _ => False) inpExe.arity inpExe.result (fileBase + ce.plan.placement.dataOffset) args σ :=
+        fun hσ => Progress.plainExeOutcome_mono hnw
+          (RcOpt.plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ)
+      refine ⟨htr, fun hr => ⟨fun hu => ?_, ?_⟩⟩
+      · obtain ⟨-, -, -, hfalse, -⟩ :=
+          PlainExeOutcome.goesWrong_of_other (htr (Run.other_of_unspecified hr hu 0))
+        exact hfalse
+      · rcases RcOpt.plain_exe_kept hrun hb hag hargs hload habNH heq hr with
+            hk | ⟨hlen, ns, hp, hgw, -⟩
+        · exact hk
+        · exact absurd hgw (hnw ns ((parseArgsList_ok_length hp).trans hlen))
+    · intro hmode
+      have hns : ∀ ns : List Nat, ns.length = inpExe.arity →
+          SourceStuck rcOptArt.front.source ns → False :=
+        fun ns hlen ⟨k, hk⟩ =>
+          rcFront_neverStuck_of_plainRootOk (f := rcOptArt.front) (hscT hmode)
+            ((hlen.trans harity) ▸ hroots) k hk
+      have htr : ∀ {σ : List Sys},
+          Trace (exeBytes.extract 0 (alignUp ce.bytes.size certPageSize)) s_img σ →
+          PlainExeOutcomeT (srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view)
+            (SourceTraps rcOptArt.front.source) (fun _ => False)
+            inpExe.arity inpExe.result (fileBase + ce.plan.placement.dataOffset) args σ :=
+        fun hσ => plainExeOutcomeT_mono hns
+          (RcOpt.plain_exe_trailer_soundT hrun hb hag hargs hload habNH heq hσ)
+      refine ⟨htr, fun hr => ⟨fun hu => ?_, ?_⟩⟩
+      · obtain ⟨-, -, -, hfalse, -⟩ :=
+          PlainExeOutcomeT.goesWrong_of_other (htr (Run.other_of_unspecified hr hu 0))
+        exact hfalse
+      · rcases RcOpt.plain_exe_keptT hrun hb hag hargs hload habNH heq hr with
+            hk | ⟨hlen, ns, hp, hst, -⟩
+        · exact hk
+        · exact absurd hst (hns ns ((parseArgsList_ok_length hp).trans hlen))
+  | bigNat _ _ _ =>
+    exact hshOk.elim
 
 end IxCC.Exe.Plain

@@ -778,6 +778,150 @@ def checkBigNatClaimFields (prog : Src.Program) (claim : CompileClaim)
       else false
     | none => false
 
+/-- Typed replay outcome of `verifyCertSinglePassTyped`, preserving the exact
+route-specific artifact (including `Recheck.RcReplay.Front` on plain-RC routes
+rather than erasing it to an immortal `Recheck.Front`). -/
+inductive VerifiedReplay where
+  | zero (cert : Recheck.Cert) (art : Recheck.Artifact)
+  | opt (cert : OptReplay.OptReplayCert) (art : OptReplay.OptArtifact)
+  | plainRc (cert : Recheck.RcReplay.Cert) (art : Recheck.RcReplay.Artifact)
+      (recheck : Recheck.Artifact)
+  | rcOpt (cert : OptReplay.RcOptReplayCert) (art : OptReplay.RcOptArtifact)
+  | bigNat (cert : BigNatReplay.BigNatReplayCert) (lib : Rt.BigNat.CompiledBigNatLib)
+      (art : BigNatReplay.BigNatArtifact)
+
+/-- Project a `VerifiedReplay` to its unified `Recheck.Artifact` view. -/
+def VerifiedReplay.toRecheckArtifact : VerifiedReplay → Recheck.Artifact
+  | .zero _ a => a
+  | .opt _ a => a.toRecheckArtifact
+  | .plainRc _ _ a => a
+  | .rcOpt _ a => a.toRecheckArtifact
+  | .bigNat _ _ a => a.toRecheckArtifact
+
+/-- Single-parse, single-replay certificate verification returning the exact typed
+`VerifiedReplay` witness (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
+`RcOptArtifact` for grounded shape verification without duplicate replay). -/
+def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
+    (claim : CompileClaim) (certText : String)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (bigNatTrust : BigNatTrust := {}) :
+    Except Err VerifiedReplay :=
+  match claim.policy with
+  | .immortal =>
+    if BigNatReplay.isBigNatCertText certText then do
+      let cert ← (BigNatReplay.BigNatReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let lib ← resolveBigNatLib bigNatTrust cert
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let bnArt ← BigNatReplay.run cfg lib inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (checkBigNatClaimFields inp.program claim bnArt)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure (.bigNat cert lib bnArt)
+    else if OptReplay.isOptCertText certText then do
+      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let optArt ← OptReplay.runOpt cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure (.opt cert optArt)
+    else do
+      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e.render
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let a ← Recheck.run cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (checkImmortalClaimFields inp.program claim a)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure (.zero cert a)
+  | .zeroRc =>
+    if OptReplay.isOptCertText certText then do
+      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let optArt ← OptReplay.runOptWithContracts cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc)
+        (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+      let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure (.opt cert optArt)
+    else do
+      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e.render
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let a ← Recheck.runWithContracts cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
+        (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+      let () ← requireBool (checkImmortalClaimFields inp.program claim a)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure (.zero cert a)
+  | .plainRc =>
+    if OptReplay.isRcOptCertText certText then do
+      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.rc.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let rcOptArt ← OptReplay.runOptRc cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (checkRcOptClaimFields inp.program claim rcOptArt)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure (.rcOpt cert rcOptArt)
+    else do
+      let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let rcArt ← Recheck.RcReplay.runUnified cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let a ← rcArt.toRecheckArtifact cert
+      let () ← requireBool (checkPlainRcClaimFields inp.program claim rcArt)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure (.plainRc cert rcArt a)
+
 /-- Single-parse, single-replay certificate verification for `verifyExeBytes`.
 Parses `certText` once and replays `Recheck.run` / `Recheck.runWithContracts` /
 `Recheck.RcReplay.runUnified` / `OptReplay.runOpt` / `OptReplay.runOptWithContracts` /
@@ -934,14 +1078,15 @@ def payloadModeOf (payloadBytes : ByteArray) : Except CertError UInt8 := do
   | none => throw .badMagic
 
 /-- Core deterministic verifier returning both the `VerifiedExe` summary and the
-exact replayed `Recheck.Artifact` (so `verifyExeBytesGrounded` can verify a
-`SrcShape` certificate in a single pass with zero duplicate replay). -/
-def verifyExeBytesCore (exeBytes : ByteArray)
+exact typed `VerifiedReplay` witness (so `verifyExeBytesGrounded` can verify a
+route-accurate `SrcShape` certificate — including `Recheck.RcReplay.Front` on
+plain-RC routes — in a single pass with zero duplicate replay). -/
+def verifyExeBytesTyped (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (bigNatTrust : BigNatTrust := {}) :
-    Except Err (VerifiedExe × Recheck.Artifact) := do
+    Except Err (VerifiedExe × VerifiedReplay) := do
   let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
     Exe.err "exe.cert.trailer" e.render
   let mode ← (payloadModeOf payloadBytes).mapError fun e =>
@@ -964,7 +1109,8 @@ def verifyExeBytesCore (exeBytes : ByteArray)
     let cfg := Recheck.Config.forInput selCfg inp
     let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
       (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let a ← verifyCertSinglePass cfg inp claim certText limits bigNatTrust
+    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits bigNatTrust
+    let a := rep.toRecheckArtifact
     let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
     let expectedCore ← rebuildExpectedCore a payload.exeKind layout
     let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
@@ -987,7 +1133,7 @@ def verifyExeBytesCore (exeBytes : ByteArray)
       certMode := modeRecheck
       isBigNat := isBn
       bigNatLibDigest? := bnDig?
-    }, a)
+    }, rep)
   else if mode == modeSuccinct then do
     let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
       Exe.err "exe.cert.payload" e.render
@@ -1017,7 +1163,8 @@ def verifyExeBytesCore (exeBytes : ByteArray)
     let cfg := Recheck.Config.forInput selCfg inp
     let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
       (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let a ← verifyCertSinglePass cfg inp claim certText limits bigNatTrust
+    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits bigNatTrust
+    let a := rep.toRecheckArtifact
     let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
     let expectedCore ← rebuildExpectedCore a payload.exeKind layout
     let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
@@ -1048,9 +1195,20 @@ def verifyExeBytesCore (exeBytes : ByteArray)
       mode02? := some m02
       isBigNat := isBn
       bigNatLibDigest? := bnDig?
-    }, a)
+    }, rep)
   else
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- Core deterministic verifier returning both the `VerifiedExe` summary and the
+exact replayed `Recheck.Artifact`. -/
+def verifyExeBytesCore (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (bigNatTrust : BigNatTrust := {}) :
+    Except Err (VerifiedExe × Recheck.Artifact) :=
+  (fun p => (p.1, p.2.toRecheckArtifact)) <$>
+    verifyExeBytesTyped exeBytes extEnv? extEq? limits bigNatTrust
 
 /-- Deterministically verify a hardened `.ix.cert` (Mode `0x01` replay OR Mode
 `0x02` replay-backed envelope) certified executable from its raw file bytes (plus

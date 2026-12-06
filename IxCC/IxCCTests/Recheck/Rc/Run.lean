@@ -485,4 +485,54 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
     (Recheck.DefAsserts.check { cfg := bnCfg, lir := bnPost, frames := bnFrames } bnAsserts none).isOk
   bnPreRejected && bnPostWouldPassAlone
 
+-- 5. G21 / D-X2 (`rcPlainRootOk` on `Recheck.RcReplay.Front`):
+--    verifies that `rcPlainRootOk` checks `Nat` roots at exact arity AND checks enum roots
+--    against the RC front's actual `treeViewOf` (accepting when `anf.ctors` exposes the ctors
+--    and rejecting when `treeViewOf` cannot read back an enum constructor).
+#guard
+  let natTy : Src.Term := .const 1 []
+  let enumTy : Src.Term := .const 2 []
+  let natEntry : Src.ConstEntry :=
+    { ref := default, addr := default,
+      decl := .defn .defn .safe 0 (.pi default natTy natTy) (.natLit 0) }
+  let enumIndEntry : Src.ConstEntry :=
+    { ref := default, addr := default,
+      decl := .induct true 0 0 0 (.sort .zero) [3, 4] }
+  let ctor3Entry : Src.ConstEntry :=
+    { ref := default, addr := default,
+      decl := .ctor true 0 2 0 0 0 enumTy }
+  let ctor4Entry : Src.ConstEntry :=
+    { ref := default, addr := default,
+      decl := .ctor true 0 2 1 0 0 enumTy }
+  let enumRootEntry : Src.ConstEntry :=
+    { ref := default, addr := default,
+      decl := .defn .defn .safe 0 enumTy (.const 3 []) }
+  let srcProg : Src.Program :=
+    { consts := Src.NatMap.empty
+        |>.insert 2 enumIndEntry
+        |>.insert 3 ctor3Entry
+        |>.insert 4 ctor4Entry
+        |>.insert 10 natEntry
+        |>.insert 11 enumRootEntry
+      size := 12
+      roots := [(default, 10), (default, 11)]
+      known := { nat := some 1, bool := some 2 } }
+  let anfOk : Anf.Program :=
+    { (default : Anf.Program) with
+      ctors := [{ key := .src 3, tag := 0, arity := 0 }, { key := .src 4, tag := 1, arity := 0 }] }
+  let rcFrontOk : Recheck.RcReplay.Front :=
+    { src := srcProg, checked := default, lam := default, anf := anfOk,
+      fir := default, own := { source := default, bodies := .leaf },
+      cfg := { base := default, actions := .leaf }, lowered := default, drop := 0 }
+  let rcFrontBadView : Recheck.RcReplay.Front :=
+    { rcFrontOk with anf := default }
+  let scNat : SrcShape.Cert :=
+    { insts := [(10, [], .fn .nat .nat)], enums := [], datas := [], lets := [], words := [] }
+  let scEnum : SrcShape.Cert :=
+    { insts := [(11, [], .enum 2)], enums := [(2, [3, 4])], datas := [], lets := [], words := [] }
+  IxCC.rcPlainRootOk rcFrontOk scNat 0 1 &&
+  !IxCC.rcPlainRootOk rcFrontOk scNat 0 2 &&
+  IxCC.rcPlainRootOk rcFrontOk scEnum 1 0 &&
+  !IxCC.rcPlainRootOk rcFrontBadView scEnum 1 0
+
 end IxCCTests.Recheck.Rc

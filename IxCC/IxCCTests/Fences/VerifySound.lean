@@ -90,5 +90,17 @@ import boundary (`IxCC.Tools.BuildGraph`). -/
 /-- info: 'IxCC.checkArtifactShape_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.checkArtifactShape_ok
 
+/-- info: 'IxCC.checkReplayShape_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.checkReplayShape_ok
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesTyped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTyped_sound
+
+/-- info: 'IxCC.opt_sound_of_neverWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.opt_sound_of_neverWrong
+
+/-- info: 'IxCC.rcOpt_sound_of_neverWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.rcOpt_sound_of_neverWrong
+
 /-- info: 'IxCC.verifyExeBytesGrounded_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.verifyExeBytesGrounded_sound

@@ -918,6 +918,62 @@ def checkArtifactShape (a : Recheck.Artifact) (arity : Nat) :
       some (.array, scT)
     else none
 
+/-- Check a root at index `r` and `arity` on the reference-counted front for plain
+executable result types (`Nat` or enumeration, checked against the RC front's
+actual `treeViewOf` rather than the immortal `viewOf`). -/
+def rcPlainRootOk (f : Recheck.RcReplay.Front) (sc : SrcShape.Cert) (r arity : Nat) : Bool :=
+  SrcShape.natRootOk f.src sc r arity || SrcShape.rcEnumRootOk f sc r arity
+
+/-- Check the `SrcShape` discipline (`certOk` or `certOkT`, plus the route-accurate
+root check at `arity`) on an already-replayed `Exe.Cert.VerifiedReplay`:
+* On `.zero` / `.opt`: checks `SrcShape.frontRootsOk front sc 0 [arity]` (immortal `viewOf`).
+* On `.plainRc` / `.rcOpt`: checks `rcPlainRootOk rcFront sc 0 arity` (RC `treeViewOf`).
+* On `.bigNat`: refuses (`none`, fail closed). -/
+def checkReplayShape (rep : Exe.Cert.VerifiedReplay) (arity : Nat) :
+    Option (ShapeMode × SrcShape.Cert) :=
+  match rep with
+  | .zero _ a =>
+    let roots := a.src.roots.map Prod.snd
+    let sc := SrcShape.Produce.produceAll a.src roots
+    if SrcShape.certOk a.src sc && SrcShape.frontRootsOk a.front sc 0 [arity] then
+      some (.scalar, sc)
+    else
+      let scT := SrcShape.Produce.produceAllT a.src roots
+      if SrcShape.certOkT a.src scT && SrcShape.frontRootsOk a.front scT 0 [arity] then
+        some (.array, scT)
+      else none
+  | .opt _ a =>
+    let roots := a.front.src.roots.map Prod.snd
+    let sc := SrcShape.Produce.produceAll a.front.src roots
+    if SrcShape.certOk a.front.src sc && SrcShape.frontRootsOk a.front sc 0 [arity] then
+      some (.scalar, sc)
+    else
+      let scT := SrcShape.Produce.produceAllT a.front.src roots
+      if SrcShape.certOkT a.front.src scT && SrcShape.frontRootsOk a.front scT 0 [arity] then
+        some (.array, scT)
+      else none
+  | .plainRc _ rcArt _ =>
+    let roots := rcArt.front.src.roots.map Prod.snd
+    let sc := SrcShape.Produce.produceAll rcArt.front.src roots
+    if SrcShape.certOk rcArt.front.src sc && rcPlainRootOk rcArt.front sc 0 arity then
+      some (.scalar, sc)
+    else
+      let scT := SrcShape.Produce.produceAllT rcArt.front.src roots
+      if SrcShape.certOkT rcArt.front.src scT && rcPlainRootOk rcArt.front scT 0 arity then
+        some (.array, scT)
+      else none
+  | .rcOpt _ rcOptArt =>
+    let roots := rcOptArt.front.src.roots.map Prod.snd
+    let sc := SrcShape.Produce.produceAll rcOptArt.front.src roots
+    if SrcShape.certOk rcOptArt.front.src sc && rcPlainRootOk rcOptArt.front sc 0 arity then
+      some (.scalar, sc)
+    else
+      let scT := SrcShape.Produce.produceAllT rcOptArt.front.src roots
+      if SrcShape.certOkT rcOptArt.front.src scT && rcPlainRootOk rcOptArt.front scT 0 arity then
+        some (.array, scT)
+      else none
+  | .bigNat _ _ _ => none
+
 /-- Outcome of grounded executable verification (`verifyExeBytesGrounded`): bundles
 `Exe.Cert.VerifiedExe` together with the certified `ShapeMode` and checked
 `SrcShape.Cert`. -/
@@ -927,19 +983,21 @@ structure GroundedVerifiedExe where
   shapeCert : SrcShape.Cert
 
 /-- **Grounded hardened `.ix.cert` verification (`verify-exe --grounded`)**:
-runs `Exe.Cert.verifyExeBytesCore` with fail-closed empty `BigNatTrust := {}`
+runs `Exe.Cert.verifyExeBytesTyped` with fail-closed empty `BigNatTrust := {}`
 (refusing uncertified `--bignat` executables), enforcing `KF-4` + `SP-0` + `N5`
 kernel admission, canonical relevance, `DefAsserts`, full replay, core rebuild,
-and trailer binding, AND additionally verifies a `SrcShape` certificate
-(`SrcShape.certOk` or `SrcShape.certOkT` + `SrcShape.frontRootsOk`) so W3
-(`goesWrong`) is discharged at the CLI boundary. -/
+and trailer binding, AND additionally verifies a route-accurate `SrcShape`
+certificate (`SrcShape.certOk` or `SrcShape.certOkT`, plus `frontRootsOk` on
+immortal/zero-RC fronts and `rcPlainRootOk` on plain-RC fronts) so W3 is
+discharged across ALL 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`)
+at the CLI boundary. -/
 def verifyExeBytesGrounded (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Recheck.Err GroundedVerifiedExe := do
-  let (v, a) ← Exe.Cert.verifyExeBytesCore exeBytes extEnv? extEq? limits {}
-  match checkArtifactShape a v.claim.abiArity with
+  let (v, rep) ← Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? limits {}
+  match checkReplayShape rep v.claim.abiArity with
   | some (shapeMode, shapeCert) => pure { verified := v, shapeMode, shapeCert }
   | none =>
     throw (Exe.err "exe.cert.shape"
@@ -968,63 +1026,360 @@ theorem checkArtifactShape_ok {a : Recheck.Artifact} {arity : Nat}
       exact ⟨hscT.2, (fun h => by cases h), (fun _ => hscT.1)⟩
     · cases h
 
+/-! ## Route-uniform progress & W3 discharge helpers (`NeverWrong` and `NeverStuck`) -/
+
+/-- `NeverWrong` at root 0 on an immortal/zero-RC front from `certOk` + `frontRootsOk`. -/
+theorem front_neverWrong_of_rootsOk {f : Recheck.Front} {sc : SrcShape.Cert}
+    (hc : SrcShape.certOk f.src sc = true) {ns : List Nat}
+    (hr : SrcShape.frontRootsOk f sc 0 [ns.length] = true) :
+    Progress.NeverWrong f.source (0, ns) := by
+  have hn := SrcShape.frontRootsOk_get [ns.length] 0 hr 0 ns.length rfl
+  rw [Nat.zero_add] at hn
+  unfold SrcShape.rootOk at hn
+  simp only [Bool.or_eq_true] at hn
+  rcases hn with hn | hn
+  · exact SrcShape.neverWrong_of_check hc ns hn
+  · exact SrcShape.neverWrong_of_enumRoot hc ns hn
+
+/-- `NeverStuck` at root 0 on an immortal/zero-RC front from `certOkT` + `frontRootsOk`. -/
+theorem front_neverStuck_of_rootsOk {f : Recheck.Front} {sc : SrcShape.Cert}
+    (hc : SrcShape.certOkT f.src sc = true) {ns : List Nat}
+    (hr : SrcShape.frontRootsOk f sc 0 [ns.length] = true) :
+    Progress.NeverStuck f.source (0, ns) := by
+  have hn := SrcShape.frontRootsOk_get [ns.length] 0 hr 0 ns.length rfl
+  rw [Nat.zero_add] at hn
+  unfold SrcShape.rootOk at hn
+  simp only [Bool.or_eq_true] at hn
+  rcases hn with hn | hn
+  · exact SrcShape.neverStuck_of_checkT_nat hc ns hn
+  · exact SrcShape.neverStuck_of_checkT_enum hc ns hn
+
+/-- `NeverWrong` at root 0 on a plain-RC front from `certOk` + `rcPlainRootOk`. -/
+theorem rcFront_neverWrong_of_plainRootOk {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert}
+    (hc : SrcShape.certOk f.src sc = true) {ns : List Nat}
+    (hr : rcPlainRootOk f sc 0 ns.length = true) :
+    Progress.NeverWrong f.source (0, ns) := by
+  unfold rcPlainRootOk at hr
+  simp only [Bool.or_eq_true] at hr
+  rcases hr with hn | hn
+  · exact SrcShape.rc_neverWrong_of_check hc ns hn
+  · exact SrcShape.rc_neverWrong_of_enumRoot hc ns hn
+
+/-- `NeverStuck` at root 0 on a plain-RC front from `certOkT` + `rcPlainRootOk`. -/
+theorem rcFront_neverStuck_of_plainRootOk {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert}
+    (hc : SrcShape.certOkT f.src sc = true) {ns : List Nat}
+    (hr : rcPlainRootOk f sc 0 ns.length = true) :
+    Progress.NeverStuck f.source (0, ns) := by
+  unfold rcPlainRootOk at hr
+  simp only [Bool.or_eq_true] at hr
+  rcases hr with hn | hn
+  · exact SrcShape.rc_neverStuck_of_checkT_nat hc ns hn
+  · exact SrcShape.rc_neverStuck_of_checkT_enum hc ns hn
+
+/-- Generic value soundness + zero-stuck discharge from `Sem.RefinesOn` and `NeverStuck`. -/
+theorem refines_sound_of_neverStuck {Dm : Nat × List Nat → Prop}
+    {s : Sem.Viewed Lam.Erase.Proof.CheckedProgram} {obj : X86.Linked}
+    (href : Sem.RefinesOn Dm s obj) {i : Nat × List Nat} (hi : Dm i)
+    (hns : Progress.NeverStuck s i) :
+    (∀ k w, Sem.Lang.run obj i k = .ok w →
+      ∃ k' v, Sem.Lang.run s.prog i k' = .ok v ∧ s.view i.1 (Sem.Lang.obs v) = some w) ∧
+    (∀ k, Sem.Lang.run obj i k ≠ .stuck) := by
+  refine ⟨fun k w hw => ?_, Progress.not_stuck_of_refinesOn href hi hns⟩
+  rcases href.backward hi hw with ⟨k', o, ho, hobs⟩ | ⟨k', hst⟩
+  · obtain ⟨v, hv, hview⟩ := Sem.Viewed.run_ok ho
+    have hEq : o = w := hobs
+    exact ⟨k', v, hv, hview.trans (congrArg some hEq)⟩
+  · exact absurd hst (hns k')
+
+/-- `Recheck.OptReplay.runOpt_sound` under `NeverWrong` (zero `GoesWrong` escape). -/
+theorem opt_sound_of_neverWrong {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P c = .ok a) (D : X86.Driver)
+    (hD : D.Ok a.backend.encoded.text.size) (i : Nat × List Nat)
+    (hi : a.front.Covered c.base i) (hp : Progress.NeverWrong a.front.source i) :
+    (∀ k w, Sem.Lang.run (a.linked D) i k = .ok w →
+      ∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) i k' = .ok v ∧
+        a.front.view i.1 (Sem.Lang.obs v) = some w) ∧
+    (∀ k, ¬ (Sem.Lang.run (a.linked D) i k).GoesWrong) := by
+  have hs := Recheck.OptReplay.runOpt_sound h D hD i hi
+  have hn : ¬ a.front.GoesWrong i := Progress.not_goesWrong_iff.2 hp
+  refine ⟨fun k w hw => ?_, hs.2.1 hn⟩
+  rcases hs.1 k w hw with h' | h'
+  · exact h'
+  · exact absurd h' hn
+
+/-- `Recheck.OptReplay.runOpt_rc_sound` under `NeverWrong` (zero `GoesWrong` escape). -/
+theorem rcOpt_sound_of_neverWrong {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P c = .ok a) (D : X86.Driver)
+    (hD : D.Ok a.backend.encoded.text.size) (i : Nat × List Nat)
+    (hi : a.front.Covered c.rc i) (hp : Progress.NeverWrong a.front.source i) :
+    (∀ k w, Sem.Lang.run (a.linked D) i k = .ok w →
+      ∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) i k' = .ok v ∧
+        a.front.view i.1 (Sem.Lang.obs v) = some w) ∧
+    (∀ k, ¬ (Sem.Lang.run (a.linked D) i k).GoesWrong) := by
+  have hs := Recheck.OptReplay.runOpt_rc_sound h D hD i hi
+  have hn : ¬ a.front.GoesWrong i := Progress.rc_not_goesWrong_iff.2 hp
+  refine ⟨fun k w hw => ?_, hs.2.1 hn⟩
+  rcases hs.1 k w hw with h' | h'
+  · exact h'
+  · exact absurd h' hn
+
+/-- Exact specification of `checkReplayShape` across all 5 `VerifiedReplay` variants. -/
+def ReplayShapeOk (arity : Nat) (mode : ShapeMode) (sc : SrcShape.Cert) :
+    Exe.Cert.VerifiedReplay → Prop
+  | .zero _ a =>
+      SrcShape.frontRootsOk a.front sc 0 [arity] = true ∧
+      (mode = .scalar → SrcShape.certOk a.src sc = true) ∧
+      (mode = .array → SrcShape.certOkT a.src sc = true)
+  | .opt _ a =>
+      SrcShape.frontRootsOk a.front sc 0 [arity] = true ∧
+      (mode = .scalar → SrcShape.certOk a.front.src sc = true) ∧
+      (mode = .array → SrcShape.certOkT a.front.src sc = true)
+  | .plainRc _ rcArt _ =>
+      rcPlainRootOk rcArt.front sc 0 arity = true ∧
+      (mode = .scalar → SrcShape.certOk rcArt.front.src sc = true) ∧
+      (mode = .array → SrcShape.certOkT rcArt.front.src sc = true)
+  | .rcOpt _ rcOptArt =>
+      rcPlainRootOk rcOptArt.front sc 0 arity = true ∧
+      (mode = .scalar → SrcShape.certOk rcOptArt.front.src sc = true) ∧
+      (mode = .array → SrcShape.certOkT rcOptArt.front.src sc = true)
+  | .bigNat _ _ _ => False
+
+theorem checkReplayShape_ok {rep : Exe.Cert.VerifiedReplay} {arity : Nat}
+    {mode : ShapeMode} {sc : SrcShape.Cert}
+    (h : checkReplayShape rep arity = some (mode, sc)) :
+    ReplayShapeOk arity mode sc rep := by
+  cases rep with
+  | zero cert a =>
+    unfold checkReplayShape at h; dsimp only at h
+    split at h
+    · rename_i hsc; simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h; simp only [Bool.and_eq_true] at hsc
+      exact ⟨hsc.2, (fun _ => hsc.1), (fun h => by cases h)⟩
+    · split at h
+      · rename_i hscT; simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h; simp only [Bool.and_eq_true] at hscT
+        exact ⟨hscT.2, (fun h => by cases h), (fun _ => hscT.1)⟩
+      · cases h
+  | opt cert a =>
+    unfold checkReplayShape at h; dsimp only at h
+    split at h
+    · rename_i hsc; simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h; simp only [Bool.and_eq_true] at hsc
+      exact ⟨hsc.2, (fun _ => hsc.1), (fun h => by cases h)⟩
+    · split at h
+      · rename_i hscT; simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h; simp only [Bool.and_eq_true] at hscT
+        exact ⟨hscT.2, (fun h => by cases h), (fun _ => hscT.1)⟩
+      · cases h
+  | plainRc cert rcArt a =>
+    unfold checkReplayShape at h; dsimp only at h
+    split at h
+    · rename_i hsc; simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h; simp only [Bool.and_eq_true] at hsc
+      exact ⟨hsc.2, (fun _ => hsc.1), (fun h => by cases h)⟩
+    · split at h
+      · rename_i hscT; simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h; simp only [Bool.and_eq_true] at hscT
+        exact ⟨hscT.2, (fun h => by cases h), (fun _ => hscT.1)⟩
+      · cases h
+  | rcOpt cert rcOptArt =>
+    unfold checkReplayShape at h; dsimp only at h
+    split at h
+    · rename_i hsc; simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h; simp only [Bool.and_eq_true] at hsc
+      exact ⟨hsc.2, (fun _ => hsc.1), (fun h => by cases h)⟩
+    · split at h
+      · rename_i hscT; simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h; simp only [Bool.and_eq_true] at hscT
+        exact ⟨hscT.2, (fun h => by cases h), (fun _ => hscT.1)⟩
+      · cases h
+  | bigNat _ _ _ =>
+    simp [checkReplayShape] at h
+
+/-- **All-routes object-level grounded soundness** (`8/8`: `{.zero, .opt, .plainRc, .rcOpt} ×
+{.scalar, .array}`, refusing `.bigNat`):
+* On `.scalar`: value soundness AND zero `GoesWrong` (`∀ k, ¬ (Lang.run linked (0, ns) k).GoesWrong`).
+* On `.array`: value soundness AND zero `.stuck` (`∀ k, Lang.run linked (0, ns) k ≠ .stuck`). -/
+def GroundedReplaySound (cfg : Recheck.Config) (P : Src.Program) (arity : Nat)
+    (mode : ShapeMode) (sc : SrcShape.Cert) : Exe.Cert.VerifiedReplay → Prop
+  | .zero cert a =>
+      Recheck.run cfg P cert = .ok a ∧
+      SrcShape.frontRootsOk a.front sc 0 [arity] = true ∧
+      (mode = .scalar →
+        SrcShape.certOk a.src sc = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        ∀ (ns : List Nat), ns.length = arity → a.front.Covered cert (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          ∃ k' v, Sem.Lang.run (⟨a.src, a.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
+            a.front.view 0 (Sem.Lang.obs v) = some w) ∧
+        (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong)) ∧
+      (mode = .array →
+        SrcShape.certOkT a.src sc = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        ∀ (ns : List Nat), ns.length = arity → a.front.Covered cert (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          ∃ k' v, Sem.Lang.run (⟨a.src, a.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
+            a.front.view 0 (Sem.Lang.obs v) = some w) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck))
+  | .opt cert a =>
+      Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+      SrcShape.frontRootsOk a.front sc 0 [arity] = true ∧
+      (mode = .scalar →
+        SrcShape.certOk a.front.src sc = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        ∀ (ns : List Nat), ns.length = arity → a.front.Covered cert.base (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          ∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
+            a.front.view 0 (Sem.Lang.obs v) = some w) ∧
+        (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong)) ∧
+      (mode = .array →
+        SrcShape.certOkT a.front.src sc = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        ∀ (ns : List Nat), ns.length = arity → a.front.Covered cert.base (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          ∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
+            a.front.view 0 (Sem.Lang.obs v) = some w) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck))
+  | .plainRc cert rcArt a =>
+      Recheck.RcReplay.runUnified cfg P cert = .ok rcArt ∧
+      rcArt.toRecheckArtifact cert = .ok a ∧
+      rcPlainRootOk rcArt.front sc 0 arity = true ∧
+      (mode = .scalar →
+        SrcShape.certOk rcArt.front.src sc = true ∧
+        ∀ (D : X86.Driver), D.Ok rcArt.backend.encoded.text.size →
+        ∀ (ns : List Nat), ns.length = arity → rcArt.front.Covered cert (0, ns) →
+        (∀ k w, Sem.Lang.run (rcArt.linked D) (0, ns) k = .ok w →
+          ∃ k' v, Sem.Lang.run (⟨rcArt.front.src, rcArt.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
+            rcArt.front.view 0 (Sem.Lang.obs v) = some w) ∧
+        (∀ k, ¬ (Sem.Lang.run (rcArt.linked D) (0, ns) k).GoesWrong)) ∧
+      (mode = .array →
+        SrcShape.certOkT rcArt.front.src sc = true ∧
+        ∀ (D : X86.Driver), D.Ok rcArt.backend.encoded.text.size →
+        ∀ (ns : List Nat), ns.length = arity → rcArt.front.Covered cert (0, ns) →
+        (∀ k w, Sem.Lang.run (rcArt.linked D) (0, ns) k = .ok w →
+          ∃ k' v, Sem.Lang.run (⟨rcArt.front.src, rcArt.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
+            rcArt.front.view 0 (Sem.Lang.obs v) = some w) ∧
+        (∀ k, Sem.Lang.run (rcArt.linked D) (0, ns) k ≠ .stuck))
+  | .rcOpt cert rcOptArt =>
+      Recheck.OptReplay.runOptRc cfg P cert = .ok rcOptArt ∧
+      rcPlainRootOk rcOptArt.front sc 0 arity = true ∧
+      (mode = .scalar →
+        SrcShape.certOk rcOptArt.front.src sc = true ∧
+        ∀ (D : X86.Driver), D.Ok rcOptArt.backend.encoded.text.size →
+        ∀ (ns : List Nat), ns.length = arity → rcOptArt.front.Covered cert.rc (0, ns) →
+        (∀ k w, Sem.Lang.run (rcOptArt.linked D) (0, ns) k = .ok w →
+          ∃ k' v, Sem.Lang.run (⟨rcOptArt.front.src, rcOptArt.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
+            rcOptArt.front.view 0 (Sem.Lang.obs v) = some w) ∧
+        (∀ k, ¬ (Sem.Lang.run (rcOptArt.linked D) (0, ns) k).GoesWrong)) ∧
+      (mode = .array →
+        SrcShape.certOkT rcOptArt.front.src sc = true ∧
+        ∀ (D : X86.Driver), D.Ok rcOptArt.backend.encoded.text.size →
+        ∀ (ns : List Nat), ns.length = arity → rcOptArt.front.Covered cert.rc (0, ns) →
+        (∀ k w, Sem.Lang.run (rcOptArt.linked D) (0, ns) k = .ok w →
+          ∃ k' v, Sem.Lang.run (⟨rcOptArt.front.src, rcOptArt.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
+            rcOptArt.front.view 0 (Sem.Lang.obs v) = some w) ∧
+        (∀ k, Sem.Lang.run (rcOptArt.linked D) (0, ns) k ≠ .stuck))
+  | .bigNat _ _ _ => False
+
 /-- **Grounded CLI executable soundness (`verify-exe --grounded`)**:
 when `verifyExeBytesGrounded` accepts an executable (`exeBytes`), establishes:
 1. Full `Exe.Cert.verifyExeBytes` acceptance under empty `BigNatTrust := {}`
    (refusing uncertified `--bignat`: `g.verified.isBigNat = false`);
 2. Full `KF-4` + `SP-0` + `N5` kernel admission, canonical relevance,
    `checkCertDefAsserts = true`, and hardened `.ix.cert` trailer invariants;
-3. Certified `SrcShape` verification (`SrcShape.certOk` for `.scalar`,
-   `SrcShape.certOkT` for `.array`, plus `SrcShape.frontRootsOk` at `abiArity`);
-4. On `.scalar` zero-RC/immortal replay (`Recheck.run`), **zero `GoesWrong`
-   escape** (`∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong`) via
-   `SrcShape.checkShaped_sound` — discharging W3 directly at the CLI boundary. -/
+3. Route-accurate certified `SrcShape` verification (`ReplayShapeOk`:
+   `frontRootsOk` on zero-RC/immortal fronts, `rcPlainRootOk` against RC
+   `treeViewOf` on plain-RC fronts);
+4. **All-routes (`8/8`) semantic soundness + W3 discharge (`GroundedReplaySound`)**:
+   across ALL 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`),
+   discharges `GoesWrong` on `.scalar` (`certOk`) and discharges `.stuck`
+   on `.array` (`certOkT`), with zero `.bigNat` escape. -/
 theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {g : GroundedVerifiedExe}
     (h : verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g) :
     Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} = .ok g.verified ∧
     g.verified.isBigNat = false ∧
-    ∃ (inp : Recheck.Input) (certText : String) (a : Recheck.Artifact),
+    ∃ (inp : Recheck.Input) (certText : String) (rep : Exe.Cert.VerifiedReplay),
       let cfg : Recheck.Config := Recheck.Config.forInput { names := g.verified.rootNames } inp
+      Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} =
+        .ok (g.verified, rep) ∧
+      ReplayShapeOk g.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
       Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText {} = true ∧
-      SrcShape.frontRootsOk a.front g.shapeCert 0 [g.verified.claim.abiArity] = true ∧
-      (g.shapeMode = .scalar → SrcShape.certOk a.src g.shapeCert = true) ∧
-      (g.shapeMode = .array → SrcShape.certOkT a.src g.shapeCert = true) ∧
-      (g.shapeMode = .scalar → ∀ (cert : Recheck.Cert),
-        Recheck.run cfg inp.program cert = .ok a →
-        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
-        ∀ (ns : List Nat), ns.length = g.verified.claim.abiArity →
-        a.front.Covered cert (0, ns) →
-        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
-          ∃ k' v, Sem.Lang.run (⟨a.src, a.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
-            a.front.view 0 (Sem.Lang.obs v) = some w) ∧
-        (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong)) := by
+      GroundedReplaySound cfg inp.program g.verified.claim.abiArity g.shapeMode g.shapeCert rep := by
   unfold verifyExeBytesGrounded at h
   simp only [bind, Except.bind] at h
-  cases hcore : Exe.Cert.verifyExeBytesCore exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} with
-  | error e => simp [hcore] at h
-  | ok va =>
-    obtain ⟨v, a⟩ := va
-    simp only [hcore] at h
-    cases hsh : checkArtifactShape a v.claim.abiArity with
+  cases htyped : Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} with
+  | error e => simp [htyped] at h
+  | ok vr =>
+    obtain ⟨v, rep⟩ := vr
+    simp only [htyped] at h
+    cases hsh : checkReplayShape rep v.claim.abiArity with
     | none => simp [hsh, throw, throwThe, MonadExceptOf.throw] at h
     | some p =>
       obtain ⟨mode, sc⟩ := p
       simp only [hsh, pure, Except.pure, Except.ok.injEq] at h
       subst h
       have hv : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} = .ok v := by
-        unfold Exe.Cert.verifyExeBytes
-        simp [hcore, Functor.map, Except.map]
+        unfold Exe.Cert.verifyExeBytes Exe.Cert.verifyExeBytesCore
+        simp [htyped, Functor.map, Except.map]
       have hnoBn : v.isBigNat = false := Exe.Cert.verifyExeBytes_default_noBigNat hv
       obtain ⟨_, _, _, _, certText, inp, _, _, _,
-        -, -, -, -, -, -, -, -, -, -, -, hass, -, -, -, -, -, -, -, -, -, -, -⟩ :=
-        Exe.Cert.verifyExeBytesCore_sound hcore
-      obtain ⟨hroots, hsc, hscT⟩ := checkArtifactShape_ok hsh
-      refine ⟨hv, hnoBn, inp, certText, a, hass, hroots, hsc, hscT, ?_⟩
-      intro hmode cert hrun D hD ns hlen hcov
-      have hshaped : SrcShape.checkShaped a sc [v.claim.abiArity] = true := by
-        unfold SrcShape.checkShaped
-        simp [hsc hmode, hroots]
-      exact SrcShape.checkShaped_sound hrun hshaped D hD 0 ns (by simp [hlen]) hcov
+        htvalid, -, -, -, -, -, -, -, -, -, -, -, -, hass, -, -, -, -, -, -, -, -, -, -, -⟩ :=
+        Exe.Cert.verifyExeBytesTyped_sound htyped
+      have hshOk := checkReplayShape_ok hsh
+      refine ⟨hv, hnoBn, inp, certText, rep, rfl, hshOk, hass, ?_⟩
+      cases rep with
+      | zero cert a =>
+        obtain ⟨-, -, hrun⟩ := htvalid
+        obtain ⟨hroots, hsc, hscT⟩ := hshOk
+        refine ⟨hrun, hroots, fun hmode => ?_, fun hmode => ?_⟩
+        · have hc := hsc hmode
+          refine ⟨hc, fun D hD ns hlen hcov => ?_⟩
+          have hnw := front_neverWrong_of_rootsOk (f := a.front) hc (hlen ▸ hroots)
+          exact Progress.recheck_sound_of_neverWrong hrun D hD (0, ns) hcov hnw
+        · have hcT := hscT hmode
+          refine ⟨hcT, fun D hD ns hlen hcov => ?_⟩
+          have hns := front_neverStuck_of_rootsOk (f := a.front) hcT (hlen ▸ hroots)
+          exact refines_sound_of_neverStuck (Recheck.object_refines hrun D hD) hcov hns
+      | opt cert optArt =>
+        obtain ⟨-, -, hrun⟩ := htvalid
+        obtain ⟨hroots, hsc, hscT⟩ := hshOk
+        refine ⟨hrun, hroots, fun hmode => ?_, fun hmode => ?_⟩
+        · have hc := hsc hmode
+          refine ⟨hc, fun D hD ns hlen hcov => ?_⟩
+          have hnw := front_neverWrong_of_rootsOk (f := optArt.front) hc (hlen ▸ hroots)
+          exact opt_sound_of_neverWrong hrun D hD (0, ns) hcov hnw
+        · have hcT := hscT hmode
+          refine ⟨hcT, fun D hD ns hlen hcov => ?_⟩
+          have hns := front_neverStuck_of_rootsOk (f := optArt.front) hcT (hlen ▸ hroots)
+          exact refines_sound_of_neverStuck (Recheck.OptReplay.runOpt_refines hrun D hD) hcov hns
+      | plainRc cert rcArt a =>
+        obtain ⟨-, -, hrun, hto⟩ := htvalid
+        obtain ⟨hroots, hsc, hscT⟩ := hshOk
+        refine ⟨hrun, hto, hroots, fun hmode => ?_, fun hmode => ?_⟩
+        · have hc := hsc hmode
+          refine ⟨hc, fun D hD ns hlen hcov => ?_⟩
+          have hnw := rcFront_neverWrong_of_plainRootOk (f := rcArt.front) hc (hlen ▸ hroots)
+          exact Progress.rc_sound_of_neverWrong hrun D hD (0, ns) hcov hnw
+        · have hcT := hscT hmode
+          refine ⟨hcT, fun D hD ns hlen hcov => ?_⟩
+          have hns := rcFront_neverStuck_of_plainRootOk (f := rcArt.front) hcT (hlen ▸ hroots)
+          exact refines_sound_of_neverStuck (Recheck.RcReplay.object_refinesUnified hrun D hD) hcov hns
+      | rcOpt cert rcOptArt =>
+        obtain ⟨-, -, hrun⟩ := htvalid
+        obtain ⟨hroots, hsc, hscT⟩ := hshOk
+        refine ⟨hrun, hroots, fun hmode => ?_, fun hmode => ?_⟩
+        · have hc := hsc hmode
+          refine ⟨hc, fun D hD ns hlen hcov => ?_⟩
+          have hnw := rcFront_neverWrong_of_plainRootOk (f := rcOptArt.front) hc (hlen ▸ hroots)
+          exact rcOpt_sound_of_neverWrong hrun D hD (0, ns) hcov hnw
+        · have hcT := hscT hmode
+          refine ⟨hcT, fun D hD ns hlen hcov => ?_⟩
+          have hns := rcFront_neverStuck_of_plainRootOk (f := rcOptArt.front) hcT (hlen ▸ hroots)
+          exact refines_sound_of_neverStuck (Recheck.OptReplay.runOpt_rc_refines hrun D hD) hcov hns
+      | bigNat _ _ _ =>
+        exact hshOk.elim
 
 end IxCC
