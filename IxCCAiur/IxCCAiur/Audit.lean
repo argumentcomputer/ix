@@ -5177,4 +5177,10 @@ info: 'IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p30_hfuel_
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p30_hfuel_2p55_ok
 
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok' depends on axioms: [propext]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok
+
 end IxCC.AiurBackend.Audit

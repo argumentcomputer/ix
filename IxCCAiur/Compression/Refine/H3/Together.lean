@@ -1,6 +1,8 @@
 import IxCCAiur.Compression.Refine.H3.CompiledE2E128
 import IxCCAiur.Compression.Refine.H3.CompiledIxVM128
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMAggrE2E
+import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E
+import IxCCAiur.Frontend.CompiledEndToEnd
 import IxCCAiur.IxVM.CompiledEndToEnd
 import Ix.Cert.IxVMBridge.EndToEnd
 

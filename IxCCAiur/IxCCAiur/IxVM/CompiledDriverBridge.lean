@@ -2851,6 +2851,14 @@ theorem shipped_ixvm_driver_rowCap_2p30_hfuel_2p55_ok :
     checkStaticHfuelParametric false (2 ^ 30) (2 ^ 55) 3394 5 63 256 0 0 0 0 = true := by
   decide
 
+/-- Concrete shipped-artifact `hHfuel` instantiation witness at the default `rowCap = 2^39`,
+`inlinedFnCount = 3394`, `maxExpandDepth = 5`, `bindSlope = 63`, `bindSlack = 256`,
+and `fuelEraseMin = 2^61`. -/
+theorem shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok :
+    IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric
+      false (2 ^ 39) (2 ^ 61) 3394 5 63 256 0 0 0 0 = true := by
+  decide
+
 /-! ## Section 4: Mechanical Axiom Audit Fences -/
 
 /-- info: 'IxCCAiur.IxVM.CompiledDriverBridge.linkTypedWithEnv_prepared_entries_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/

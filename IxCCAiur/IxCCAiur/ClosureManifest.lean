@@ -95,6 +95,7 @@ def roots : Array Lean.Name := #[
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_strict,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_strict_withCap,
   ``IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p30_hfuel_2p55_ok,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok,
   ``IxCC.AiurBackend.Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below,
   ``IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet]
 
@@ -103,7 +104,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/ixvm-c-closure-manifest.tx
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IXVM_C_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/ixvm-c-closure-manifest.txt`. -/
-def pinnedDigest : String := "509007c08a95c3f3d864c235ff94742e3068f105bcec7859e5dc41d11e26dde2"
+def pinnedDigest : String := "dd400fa3e54ec03ce40f7d4c758a1dd562a59b8cc5d3f6abd33e8b590ebd9697"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

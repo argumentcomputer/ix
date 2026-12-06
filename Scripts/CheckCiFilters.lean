@@ -703,8 +703,12 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCCAiur.GeneralDriverSound",
     "IxCCAiur.Compression.Refine.H3.CompiledE2E128",
     "IxCCAiur.Compression.Refine.H3.CompiledIxVM128",
+    "IxCCAiur.Compression.Refine.H3.CompiledIxVMAggrE2E",
+    "IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E",
+    "IxCCAiur.Compression.Refine.H3.CompiledIxVMClosureManifest",
     "IxCCAiur.Compression.Refine.H3.Audit",
     "IxCCAiur.Compression.Refine.H3.Together",
+    "IxCCAiur.Frontend.CompiledEndToEnd",
     "IxCCAiur.IxVM.Soundness",
     "IxCCAiur.IxVM.EvalSound",
     "IxCCAiur.IxVM.PrimEqnsBridge",
@@ -781,7 +785,9 @@ def manifestChecks : Array (String × String × Bool) := #[
   ("Tests/Fixtures/release-05-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/compile-correct-closure-manifest.txt", "kernel", true),
   ("Tests/Fixtures/check-bytes-closure-manifest.txt", "kernel", true),
-  ("Tests/Fixtures/ixvm-c-closure-manifest.txt", "ixcc-aiur", true)]
+  ("Tests/Fixtures/ixvm-c-closure-manifest.txt", "ixcc-aiur", true),
+  ("Tests/Fixtures/pipeline-closure-manifest.txt", "ixcc-aiur", true),
+  ("Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt", "ixcc-aiur", true)]
 
 def ciWorkflowPath : System.FilePath := ".github/workflows/ci.yml"
 

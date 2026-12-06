@@ -170,6 +170,7 @@ jobs:
               - 'Ix/CompileM.lean'
               - 'Ix/CondenseM.lean'
               - 'Ix/Environment.lean'
+              - 'Ix/Frontend/**'
               - 'Ix/GraphM.lean'
               - 'Ix/Ground.lean'
               - 'Ix/IndFlags.lean'
@@ -333,6 +334,7 @@ jobs:
               - 'Ix/CondenseM.lean'
               - 'Ix/DynamicLink/**'
               - 'Ix/Environment.lean'
+              - 'Ix/Frontend/**'
               - 'Ix/GraphM.lean'
               - 'Ix/Ground.lean'
               - 'Ix/HostAdmission/**'
@@ -355,6 +357,8 @@ jobs:
               - 'Ix/SpecDigest/**'
               - 'Ix/Store.lean'
               - 'Tests/Fixtures/ixvm-c-closure-manifest.txt'
+              - 'Tests/Fixtures/pipeline-closure-manifest.txt'
+              - 'Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt'
               - 'Ix/AiurArtifact.lean'
               - 'Ix/AiurInvocation.lean'
               - 'Ix/Benchmark/Results.lean'
@@ -1663,6 +1667,12 @@ jobs:
           pinned_ixvmc=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/ClosureManifest.lean)
           test -n "$pinned_ixvmc"
           printf '%s  Tests/Fixtures/ixvm-c-closure-manifest.txt\n' "$pinned_ixvmc" | sha256sum -c -
+          pinned_pipeline=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/Compression/PipelineClosureManifest.lean)
+          test -n "$pinned_pipeline"
+          printf '%s  Tests/Fixtures/pipeline-closure-manifest.txt\n' "$pinned_pipeline" | sha256sum -c -
+          pinned_e2e=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean)
+          test -n "$pinned_e2e"
+          printf '%s  Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt\n' "$pinned_e2e" | sha256sum -c -
           lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 8 \
             --tree IxCCAiur/IxCCAiur:IxCCAiur \
             --tree IxCCAiur/Compression:IxCCAiur.Compression \
