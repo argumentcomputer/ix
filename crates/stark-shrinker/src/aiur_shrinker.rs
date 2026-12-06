@@ -716,8 +716,121 @@ pub struct Hop1Pin {
   pub entry_fn_index: u64,
 }
 
-/// Generalized alias for an intermediate hop pin in `2..=4`-hop shrinker chains.
-pub type HopPin = Hop1Pin;
+/// Generalized pinned identity of an intermediate hop (`Hop 1..3`) in
+/// `2..=4`-hop `LeanTiling2V1` pipelines. Supports both wide 18-word
+/// `CompressWrap` / `FixedHop` hops (`tiling2_claim_shape = None`) and
+/// intermediate `LeanTiling2V1` hops (`tiling2_claim_shape = Some(shape)`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HopPin {
+  /// `BLAKE3(hop_verifying_key_bytes)`.
+  pub vk_digest: [u8; 32],
+  /// Primary claim word 0 (`CALL` channel tag for wide hops, or primary
+  /// `bus_code` for intermediate `LeanTiling2V1` hops).
+  pub entry_call_channel: u64,
+  /// Primary claim word 1 (entry callable index for wide hops, or `root_key` /
+  /// `0` for intermediate `LeanTiling2V1` hops).
+  pub entry_fn_index: u64,
+  /// Optional narrow claim shape when this intermediate hop is a
+  /// `LeanTiling2V1` prover (`None` for wide 18-word `CompressWrap` hops).
+  pub tiling2_claim_shape: Option<Tiling2ClaimShape>,
+}
+
+impl From<Hop1Pin> for HopPin {
+  fn from(p: Hop1Pin) -> Self {
+    Self {
+      vk_digest: p.vk_digest,
+      entry_call_channel: p.entry_call_channel,
+      entry_fn_index: p.entry_fn_index,
+      tiling2_claim_shape: None,
+    }
+  }
+}
+
+impl HopPin {
+  /// Construct a wide 18-word `CompressWrap` / `FixedHop` intermediate hop pin.
+  pub const fn wide(
+    vk_digest: [u8; 32],
+    entry_call_channel: u64,
+    entry_fn_index: u64,
+  ) -> Self {
+    Self {
+      vk_digest,
+      entry_call_channel,
+      entry_fn_index,
+      tiling2_claim_shape: None,
+    }
+  }
+
+  /// Construct an intermediate `LeanTiling2V1` hop pin from its VK digest and
+  /// deterministic [`Tiling2ClaimShape`].
+  pub fn tiling2(vk_digest: [u8; 32], claim_shape: Tiling2ClaimShape) -> Self {
+    let (w0, w1) = claim_shape.entry_header_words();
+    Self {
+      vk_digest,
+      entry_call_channel: w0,
+      entry_fn_index: w1,
+      tiling2_claim_shape: Some(claim_shape),
+    }
+  }
+
+  /// Extract the canonical wide [`HopPin`] from a constructed [`Wrapper`].
+  pub fn from_wrapper(wrapper: &Wrapper) -> Result<Self, String> {
+    Ok(Self::from(Hop1Pin::from_wrapper(wrapper)?))
+  }
+
+  /// Convert to a legacy [`Hop1Pin`] when this pin has no `tiling2_claim_shape`.
+  pub fn as_hop1_pin(&self) -> Option<Hop1Pin> {
+    self.tiling2_claim_shape.is_none().then_some(Hop1Pin {
+      vk_digest: self.vk_digest,
+      entry_call_channel: self.entry_call_channel,
+      entry_fn_index: self.entry_fn_index,
+    })
+  }
+
+  /// Deterministically reconstruct this hop's public claim rows for `prev_stmt`.
+  pub fn claims_for(&self, prev_stmt: &Statement) -> Result<Vec<Vec<Val>>, String> {
+    let args: Vec<Val> =
+      prev_stmt.arguments().into_iter().map(Val::from_u64).collect();
+    match &self.tiling2_claim_shape {
+      None => {
+        let mut claim = Vec::with_capacity(18);
+        claim.push(Val::from_u64(self.entry_call_channel));
+        claim.push(Val::from_u64(self.entry_fn_index));
+        claim.extend(args);
+        Ok(vec![claim])
+      },
+      Some(shape) => shape.encode_claims(&args),
+    }
+  }
+
+  /// Deterministically compute the next hop's statement binding
+  /// `(prev_vk_digest, prev_claims_digest)` through this pinned hop.
+  pub fn next_statement(
+    &self,
+    prev_vk_digest: [u8; 32],
+    prev_claims_digest: [u8; 32],
+  ) -> Statement {
+    let prev_stmt = Statement {
+      key_digest: prev_vk_digest,
+      claims_digest: prev_claims_digest,
+    };
+    let hop_claims = self
+      .claims_for(&prev_stmt)
+      .expect("validated HopPin claim shape encodes 16-word statement");
+    let hop_claims_bytes = stark_verifier::claims_bytes(&hop_claims);
+    let hop_claims_digest = *blake3::hash(&hop_claims_bytes).as_bytes();
+    Statement { key_digest: self.vk_digest, claims_digest: hop_claims_digest }
+  }
+
+  /// Legacy alias for [`Self::next_statement`].
+  pub fn hop2_statement(
+    &self,
+    root_vk_digest: [u8; 32],
+    root_claims_digest: [u8; 32],
+  ) -> Statement {
+    self.next_statement(root_vk_digest, root_claims_digest)
+  }
+}
 
 impl Hop1Pin {
   /// Extract the canonical [`HopPin`] from a constructed [`Wrapper`].
@@ -947,7 +1060,10 @@ pub fn compute_aiur_shrinker_vk_digest_with_hops(
     ));
   }
   if let Some(p1) = hop1_pin
-    && (hop_pins.is_empty() || &hop_pins[0] != p1)
+    && (hop_pins.is_empty()
+      || hop_pins[0].vk_digest != p1.vk_digest
+      || hop_pins[0].entry_call_channel != p1.entry_call_channel
+      || hop_pins[0].entry_fn_index != p1.entry_fn_index)
   {
     return Err(
       "preimage.hop1_pin disagrees with hop_pins[0]".into(),
@@ -1007,6 +1123,35 @@ pub fn compute_aiur_shrinker_vk_digest_with_hops(
       }
     },
   }
+  if hop_pins.iter().any(|p| p.tiling2_claim_shape.is_some()) {
+    hasher.update(b"ix.shrinker.hop_tiling2_shapes.v1");
+    for pin in hop_pins {
+      match &pin.tiling2_claim_shape {
+        None => {
+          hasher.update(&[0u8]);
+        },
+        Some(shape) => {
+          hasher.update(&[1u8]);
+          let sw = u64::try_from(shape.shard_width)
+            .map_err(|err| format!("tiling2 hop shard_width exceeds u64: {err}"))?;
+          let rows = u64::try_from(shape.request_template.len()).map_err(
+            |err| format!("tiling2 hop request_template len exceeds u64: {err}"),
+          )?;
+          hasher.update(&sw.to_le_bytes());
+          hasher.update(&rows.to_le_bytes());
+          for row in &shape.request_template {
+            let rlen = u64::try_from(row.len()).map_err(|err| {
+              format!("tiling2 hop request_template row len exceeds u64: {err}")
+            })?;
+            hasher.update(&rlen.to_le_bytes());
+            for &w in row {
+              hasher.update(&w.to_le_bytes());
+            }
+          }
+        },
+      }
+    }
+  }
   Ok(*hasher.finalize().as_bytes())
 }
 
@@ -1031,8 +1176,9 @@ pub fn compute_aiur_shrinker_vk_digest(
   }
   match preimage.hop1_pin {
     None => compute_aiur_shrinker_vk_digest_with_hops(preimage, &[]),
-    Some(pin) => {
-      compute_aiur_shrinker_vk_digest_with_hops(preimage, std::slice::from_ref(pin))
+    Some(&pin) => {
+      let hp = HopPin::from(pin);
+      compute_aiur_shrinker_vk_digest_with_hops(preimage, std::slice::from_ref(&hp))
     },
   }
 }
@@ -1658,7 +1804,20 @@ pub struct InnerProof<'a> {
 /// non-canonical/trailing proof bytes up front. Returns the statement
 /// `(BLAKE3(key), BLAKE3(claims))`.
 fn validate_inner_v6_proof(inner: InnerProof<'_>) -> Result<Statement, String> {
-  let vk = VerifyingKey::from_bytes(inner.key)
+  validate_inner_v6_proof_with_shape(
+    inner,
+    stark_key::security::ShapeLimits::BINARY,
+  )
+}
+
+/// [`validate_inner_v6_proof`] admitting an explicit FRI shape limit (e.g.
+/// [`crate::params::OUTER_SHAPE_LIMITS`] for a multi-arity Hop 3 proof entering
+/// Hop 4 of a 4-hop `LeanTiling2V1` pipeline).
+fn validate_inner_v6_proof_with_shape(
+  inner: InnerProof<'_>,
+  shape: stark_key::security::ShapeLimits,
+) -> Result<Statement, String> {
+  let vk = VerifyingKey::from_bytes_with_shape(inner.key, shape)
     .map_err(|e| format!("invalid inner v6 verifying key: {e}"))?;
   let claims = compress_wrap::decode_claims(inner.claims)?;
   if claims.is_empty() {
@@ -2679,12 +2838,16 @@ pub struct Tiling2PinnedVkArtifact<'a> {
 pub struct IntermediateHopSpec<'a> {
   /// Encoded `.ixa` package for this intermediate hop (`CompressWrap::verify_root`).
   pub package: &'a [u8],
-  /// STARK parameters for this hop (e.g. binary `Parameters::DEFAULT` on
-  /// Hop 1/2, or multi-arity outer parameters on Hop 3).
+  /// Binary STARK parameters for this hop (used when `outer_fri` is `None`,
+  /// e.g. `Parameters::DEFAULT` on Hop 1/2).
   pub params: Parameters,
+  /// Optional multi-arity outer FRI preset (e.g. `AIUR_DEFAULT_PARAMS`
+  /// `lb=4, q=58, qpow=28, mla=3, lfp=8` on Hop 3). When `Some`, builds the
+  /// hop wrapper with `Wrapper::new_with_fri` under `OUTER_SHAPE_LIMITS`.
+  pub outer_fri: Option<OuterFriParams>,
   /// Optional explicit `CompressWrap` layout; planned dynamically if `None`.
   pub layout: Option<&'a Layout>,
-  /// Optional Lean `WideExport` tool for this hop.
+  /// Optional Lean `WideExport` tool for this hop (binary hops only).
   pub exporter: Option<&'a dyn WideExporter>,
 }
 
@@ -2772,6 +2935,7 @@ impl AiurTiling2Shrinker {
       prover_cache_dir: options.prover_cache_dir.clone(),
       keep_prover_key: true,
       enforce_security_floor: options.enforce_security_floor,
+      stage_1_pinning: false,
     };
     let backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
     let claim_shape = backend.layout().claim_shape()?;
@@ -2779,6 +2943,7 @@ impl AiurTiling2Shrinker {
       claim_shape.entry_header_words();
     let prep_roots = backend.preprocessed_roots();
     let key_policy = keys.policy();
+    let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
     let vk_digest = compute_aiur_shrinker_vk_digest_with_hops(
       &AiurVkPreimage {
         mode,
@@ -2790,7 +2955,7 @@ impl AiurTiling2Shrinker {
         min_log_degree: backend.min_log_degree(),
         entry_call_channel,
         entry_function_index,
-        hop1_pin: hop_pins.first(),
+        hop1_pin: hop1_pin.as_ref(),
         system_vk_digest: &backend.vk_digest(),
         preprocessed_roots: prep_roots.as_deref(),
       },
@@ -2866,7 +3031,10 @@ impl AiurTiling2Shrinker {
         self.hops
       ));
     }
-    let statement = validate_inner_v6_proof(inner)?;
+    let statement = validate_inner_v6_proof_with_shape(
+      inner,
+      crate::params::OUTER_SHAPE_LIMITS,
+    )?;
     self.prove_outer(inner, &statement, &statement, 0.0, drop_key_after_prove)
   }
 
@@ -2886,7 +3054,10 @@ impl AiurTiling2Shrinker {
           .into(),
       );
     }
-    let prev_statement = validate_inner_v6_proof(prev_hop)?;
+    let prev_statement = validate_inner_v6_proof_with_shape(
+      prev_hop,
+      crate::params::OUTER_SHAPE_LIMITS,
+    )?;
     let expected =
       chain_hop_statements(&self.hop_pins, root.key_digest, root.claims_digest);
     if prev_statement.key_digest != expected.key_digest {
@@ -3068,22 +3239,44 @@ pub fn shrink_aiur_nhop_tiling2(
   let mut cur_claims = root.claims.to_vec();
   let mut cur_proof = root.proof.to_vec();
   let mut cur_key_digest = root_statement.key_digest;
+  let mut cur_shape = stark_key::security::ShapeLimits::BINARY;
 
   for (hop_idx, spec) in intermediate_hops.iter().enumerate() {
     let t_hop = Instant::now();
-    let wrapper = build_hop1_wrapper(
-      Package::decode(spec.package)?,
-      spec.params,
-      spec.layout,
-      config.device,
-      spec.exporter,
-    )?;
+    let wrapper = if let Some(outer_fri) = spec.outer_fri {
+      if spec.exporter.is_some() {
+        return Err(format!(
+          "hop {}: multi-arity outer_fri intermediate hop does not support WideExporter",
+          hop_idx + 1
+        ));
+      }
+      let w = Wrapper::new_with_fri(
+        Package::decode(spec.package)?,
+        outer_fri.commitment(),
+        outer_fri.fri(),
+        crate::params::OUTER_SHAPE_LIMITS,
+        config.device,
+      )?;
+      if let Some(layout) = spec.layout {
+        w.validate_layout(layout)?;
+      }
+      w
+    } else {
+      build_hop1_wrapper(
+        Package::decode(spec.package)?,
+        spec.params,
+        spec.layout,
+        config.device,
+        spec.exporter,
+      )?
+    };
     let pin = HopPin::from_wrapper(&wrapper)?;
-    let input = compress_wrap::Input::from_bytes(
+    let input = compress_wrap::Input::from_bytes_with_shape(
       &cur_key,
       cur_key_digest,
       &cur_claims,
       &cur_proof,
+      cur_shape,
     )
     .map_err(|e| format!("hop {} input decode failed: {e}", hop_idx + 1))?;
     let executed = wrapper
@@ -3102,6 +3295,11 @@ pub fn shrink_aiur_nhop_tiling2(
     cur_key = proven.key;
     cur_claims = proven.claims;
     cur_proof = proven.proof;
+    cur_shape = if spec.outer_fri.is_some() {
+      crate::params::OUTER_SHAPE_LIMITS
+    } else {
+      stark_key::security::ShapeLimits::BINARY
+    };
     hop_pins.push(pin);
 
     // Release intermediate hop prover key & GPU VRAM before next hop.
@@ -3196,6 +3394,7 @@ impl AiurTiling2Verifier {
     let (entry_call_channel, entry_function_index) =
       pinned.claim_shape.entry_header_words();
     let prep_roots = verifier.preprocessed_roots();
+    let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
     let vk_digest = compute_aiur_shrinker_vk_digest_with_hops(
       &AiurVkPreimage {
         mode,
@@ -3207,7 +3406,7 @@ impl AiurTiling2Verifier {
         min_log_degree: verifier.min_log_degree(),
         entry_call_channel,
         entry_function_index,
-        hop1_pin: hop_pins.first(),
+        hop1_pin: hop1_pin.as_ref(),
         system_vk_digest: &verifier.system_vk_digest(),
         preprocessed_roots: prep_roots.as_deref(),
       },
@@ -3271,12 +3470,14 @@ impl AiurTiling2Verifier {
         prover_cache_dir: options.prover_cache_dir.clone(),
         keep_prover_key: false,
         enforce_security_floor: options.enforce_security_floor,
+        stage_1_pinning: false,
       },
     )?;
     let claim_shape = backend.layout().claim_shape()?;
     let (entry_call_channel, entry_function_index) =
       claim_shape.entry_header_words();
     let prep_roots = backend.preprocessed_roots();
+    let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
     let vk_digest = compute_aiur_shrinker_vk_digest_with_hops(
       &AiurVkPreimage {
         mode,
@@ -3288,7 +3489,7 @@ impl AiurTiling2Verifier {
         min_log_degree: backend.min_log_degree(),
         entry_call_channel,
         entry_function_index,
-        hop1_pin: hop_pins.first(),
+        hop1_pin: hop1_pin.as_ref(),
         system_vk_digest: &backend.vk_digest(),
         preprocessed_roots: prep_roots.as_deref(),
       },
@@ -4997,37 +5198,49 @@ mod tests {
     assert_eq!(opts.lookup_group_size, DEFAULT_TILING2_LOOKUP_GROUP_SIZE);
     assert_eq!(MAX_AIUR_HOPS, 4);
 
-    // 2. 4-hop `HopPin` statement chaining + injective VK digests.
-    let pin1 = HopPin {
-      vk_digest: [0x11; 32],
-      entry_call_channel: 1,
-      entry_fn_index: 10,
-    };
-    let pin2 = HopPin {
-      vk_digest: [0x22; 32],
-      entry_call_channel: 1,
-      entry_fn_index: 20,
-    };
-    let pin3 = HopPin {
-      vk_digest: [0x33; 32],
-      entry_call_channel: 1,
-      entry_fn_index: 30,
-    };
+    // 2. 4-hop `HopPin` statement chaining + injective VK digests (both wide
+    //    and `LeanTiling2V1` intermediate hops).
+    let pin1 = HopPin::wide([0x11; 32], 1, 10);
+    let pin2 = HopPin::wide([0x22; 32], 1, 20);
+    let pin3 = HopPin::wide([0x33; 32], 1, 30);
     let root_vk = [0xAA; 32];
     let root_claims = [0xBB; 32];
     let s0 = chain_hop_statements(&[], root_vk, root_claims);
     assert_eq!(s0, Statement { key_digest: root_vk, claims_digest: root_claims });
-    let s1 = chain_hop_statements(&[pin1], root_vk, root_claims);
-    assert_eq!(s1, pin1.hop2_statement(root_vk, root_claims));
-    let s2 = chain_hop_statements(&[pin1, pin2], root_vk, root_claims);
+    let s1 = chain_hop_statements(std::slice::from_ref(&pin1), root_vk, root_claims);
+    assert_eq!(s1, pin1.next_statement(root_vk, root_claims));
+    let s2 = chain_hop_statements(&[pin1.clone(), pin2.clone()], root_vk, root_claims);
     assert_eq!(s2, pin2.next_statement(s1.key_digest, s1.claims_digest));
-    let s3 = chain_hop_statements(&[pin1, pin2, pin3], root_vk, root_claims);
+    let s3 = chain_hop_statements(
+      &[pin1.clone(), pin2.clone(), pin3.clone()],
+      root_vk,
+      root_claims,
+    );
     assert_eq!(s3, pin3.next_statement(s2.key_digest, s2.claims_digest));
     assert_eq!(s3.key_digest, pin3.vk_digest);
     // Swapping hop order changes the chained statement.
-    let s3_swapped =
-      chain_hop_statements(&[pin2, pin1, pin3], root_vk, root_claims);
+    let s3_swapped = chain_hop_statements(
+      &[pin2.clone(), pin1.clone(), pin3.clone()],
+      root_vk,
+      root_claims,
+    );
     assert_ne!(s3, s3_swapped);
+
+    // `HopPin::tiling2` intermediate hop uses multi-claim `Tiling2ClaimShape`
+    // serialization and produces an injective VK digest distinct from wide.
+    let mid_shape = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0],
+        vec![101, 1, 0, 0, 0, 0, 0, 0],
+        vec![102, 1, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let pin2_t2 = HopPin::tiling2([0x22; 32], mid_shape.clone());
+    let s2_t2 =
+      chain_hop_statements(&[pin1.clone(), pin2_t2.clone()], root_vk, root_claims);
+    assert_ne!(s2_t2.claims_digest, s2.claims_digest);
+    assert_eq!(s2_t2.key_digest, [0x22; 32]);
 
     // Bit-identical 1-hop & 2-hop VK digests between legacy and N-hop APIs.
     let pre1 = AiurVkPreimage {
@@ -5048,27 +5261,46 @@ mod tests {
       compute_aiur_shrinker_vk_digest(&pre1).unwrap(),
       compute_aiur_shrinker_vk_digest_with_hops(&pre1, &[]).unwrap()
     );
-    let pre2 = AiurVkPreimage { hops: 2, hop1_pin: Some(&pin1), ..pre1 };
+    let pin1_h1 = pin1.as_hop1_pin().unwrap();
+    let pre2 = AiurVkPreimage { hops: 2, hop1_pin: Some(&pin1_h1), ..pre1 };
     assert_eq!(
       compute_aiur_shrinker_vk_digest(&pre2).unwrap(),
-      compute_aiur_shrinker_vk_digest_with_hops(&pre2, &[pin1]).unwrap()
+      compute_aiur_shrinker_vk_digest_with_hops(
+        &pre2,
+        std::slice::from_ref(&pin1),
+      )
+      .unwrap()
     );
     let pre4 = AiurVkPreimage {
       hops: 4,
       lowering: AiurLowering::LeanTiling2V1,
-      hop1_pin: Some(&pin1),
+      hop1_pin: Some(&pin1_h1),
       ..pre1
     };
-    let vk4 =
-      compute_aiur_shrinker_vk_digest_with_hops(&pre4, &[pin1, pin2, pin3])
-        .unwrap();
-    let vk4_alt =
-      compute_aiur_shrinker_vk_digest_with_hops(&pre4, &[pin1, pin3, pin2])
-        .unwrap();
+    let vk4 = compute_aiur_shrinker_vk_digest_with_hops(
+      &pre4,
+      &[pin1.clone(), pin2.clone(), pin3.clone()],
+    )
+    .unwrap();
+    let vk4_alt = compute_aiur_shrinker_vk_digest_with_hops(
+      &pre4,
+      &[pin1.clone(), pin3.clone(), pin2.clone()],
+    )
+    .unwrap();
     assert_ne!(vk4, vk4_alt);
+    let vk4_t2 = compute_aiur_shrinker_vk_digest_with_hops(
+      &pre4,
+      &[pin1.clone(), pin2_t2, pin3.clone()],
+    )
+    .unwrap();
+    assert_ne!(vk4, vk4_t2);
     // Mismatched pin count rejected fail-closed.
     assert!(
-      compute_aiur_shrinker_vk_digest_with_hops(&pre4, &[pin1, pin2]).is_err()
+      compute_aiur_shrinker_vk_digest_with_hops(
+        &pre4,
+        &[pin1.clone(), pin2.clone()],
+      )
+      .is_err()
     );
 
     // 3. End-to-end 4-hop `LeanTiling2V1` 3-chunk W=8 outer STARK round-trip
@@ -5206,6 +5438,7 @@ mod tests {
         };
 
       let (c_chan, c_fn) = claim_shape.entry_header_words();
+      let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
       let svk = compute_aiur_shrinker_vk_digest_with_hops(
         &AiurVkPreimage {
           mode,
@@ -5217,7 +5450,7 @@ mod tests {
           min_log_degree: mld,
           entry_call_channel: c_chan,
           entry_function_index: c_fn,
-          hop1_pin: hop_pins.first(),
+          hop1_pin: hop1_pin.as_ref(),
           system_vk_digest: &sys_vk_digest,
           preprocessed_roots: prep_roots.as_deref(),
         },
@@ -5252,7 +5485,7 @@ mod tests {
           min_log_degree: mld,
           entry_call_channel: c_chan,
           entry_function_index: c_fn,
-          hop1_pin: hop_pins.first(),
+          hop1_pin: hop1_pin.as_ref(),
           system_vk_digest: &sys_vk_digest,
           preprocessed_roots: prep_roots.as_deref(),
         },

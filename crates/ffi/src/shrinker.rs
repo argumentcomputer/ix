@@ -446,10 +446,18 @@ extern "C" fn rs_stark_shrinker_aiur_pins(
 }
 
 #[derive(serde::Deserialize)]
+struct Tiling2ClaimShapeJson {
+  shard_width: usize,
+  request_template: Vec<Vec<u64>>,
+}
+
+#[derive(serde::Deserialize)]
 struct Tiling2HopPinJson {
   vk_digest: String,
   entry_call_channel: u64,
   entry_fn_index: u64,
+  #[serde(default)]
+  tiling2_claim_shape: Option<Tiling2ClaimShapeJson>,
 }
 
 #[derive(serde::Deserialize)]
@@ -507,14 +515,33 @@ fn parse_tiling2_pinned_meta(
   };
   let mut hop_pins = Vec::with_capacity(meta.hop_pins.len());
   for (i, hp) in meta.hop_pins.iter().enumerate() {
-    hop_pins.push(HopPin {
-      vk_digest: parse_hex32_str(
-        &format!("hop_pins[{i}].vk_digest"),
-        &hp.vk_digest,
-      )?,
-      entry_call_channel: hp.entry_call_channel,
-      entry_fn_index: hp.entry_fn_index,
-    });
+    let vk_digest = parse_hex32_str(
+      &format!("hop_pins[{i}].vk_digest"),
+      &hp.vk_digest,
+    )?;
+    let pin = match &hp.tiling2_claim_shape {
+      Some(cs) => {
+        if cs.request_template.is_empty() {
+          return Err(format!(
+            "hop_pins[{i}].tiling2_claim_shape.request_template must be non-empty"
+          ));
+        }
+        let shape = Tiling2ClaimShape {
+          shard_width: cs.shard_width,
+          request_template: cs.request_template.clone(),
+        };
+        let (w0, w1) = shape.entry_header_words();
+        if hp.entry_call_channel != w0 || hp.entry_fn_index != w1 {
+          return Err(format!(
+            "hop_pins[{i}] entry words ({}, {}) disagree with tiling2_claim_shape ({w0}, {w1})",
+            hp.entry_call_channel, hp.entry_fn_index
+          ));
+        }
+        HopPin::tiling2(vk_digest, shape)
+      },
+      None => HopPin::wide(vk_digest, hp.entry_call_channel, hp.entry_fn_index),
+    };
+    hop_pins.push(pin);
   }
   Ok((entrypoint, claim_shape, hop_pins))
 }
