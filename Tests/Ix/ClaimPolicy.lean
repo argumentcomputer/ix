@@ -202,7 +202,8 @@ def statementTests : LSpec.Spec := do
       ["theorem: none", "outerVerify_zk_sound"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true true)
       ["Refine.H3.CompiledIxVMOuterE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd",
-       "Ix.Cert.Aggr.FixedIxvmKey", "--fixed-ixvm-vk", "outerVerify_zk_sound_bits_123_7"] &&
+       "Ix.Cert.Aggr.FixedIxvmKey", "--fixed-ixvm-vk", "outerVerify_zk_sound_bits_123_7",
+       "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true true)
       ["theorem: none", "outerVerify_sound"])
   itBool "a certified compiled-IxVM transparent compressed root cites CompiledIxVMOuterE2E + CompiledIxVMAggrE2E + outerVerify_sound"
@@ -216,7 +217,9 @@ def statementTests : LSpec.Spec := do
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true)
       ["Refine.H3.CompiledIxVMOuterE2E", "compiled_ixvm_outer_zk_vset_e2e_bits_123_strict",
        "Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7",
-       "outerVerify_zk_sound_bits_123", "hiding Protocol v6-zk"] &&
+       "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7",
+       "outerVerify_zk_sound_bits_123", "outerVerify_zk_sound_pinnedVk_bits_123",
+       "hiding Protocol v6-zk"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true)
       ["theorem: none", "outerVerify_sound"])
   itBool "an uncertified compiled-IxVM aggregate root reports theorem: none with WARNING"
@@ -229,7 +232,7 @@ def statementTests : LSpec.Spec := do
        "OuterCompact.outerVerify_sound"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true true)
       ["theorem: none", "WARNING", "outside the proved theorem envelope",
-       "outerVerify_zk_sound_bits_123_7"] &&
+       "outerVerify_zk_sound_bits_123_7", "outerVerify_zk_sound_pinnedVk_bits_123_7"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true true)
       ["outerVerify_sound"])
   itBool "compiled-IxVM direct and aggregate routes refuse theorem attribution when bindingAssumed is open"
@@ -701,6 +704,7 @@ def compiledAggrTests : IO Spec := do
     !contains lineHandCompact "outerVerify_zk_sound" &&
     contains lineHandZk "aggregated_root_catalog_sound" &&
     contains lineHandZk "outerVerify_zk_sound_bits_123_7" &&
+    contains lineHandZk "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7" &&
     !contains lineHandZk "outerVerify_sound" &&
     contains lineCert "Refine.H3.CompiledIxVMAggrE2E" &&
     contains lineCert "compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap" &&
@@ -728,6 +732,7 @@ def compiledAggrTests : IO Spec := do
     contains lineCertZk "Refine.H3.CompiledIxVMOuterE2E" &&
     contains lineCertZk "compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
     contains lineCertZk "outerVerify_zk_sound_bits_123_7" &&
+    contains lineCertZk "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7" &&
     !contains lineCertZk "outerVerify_sound" &&
     !contains lineCertZk "FixedIxvmKey" &&
     !contains lineCertZk "theorem: none" &&
@@ -735,6 +740,7 @@ def compiledAggrTests : IO Spec := do
     contains lineFixedZk "compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
     contains lineFixedZk "FixedIxvmKey" &&
     contains lineFixedZk "outerVerify_zk_sound_bits_123_7" &&
+    contains lineFixedZk "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7" &&
     !contains lineFixedZk "outerVerify_sound" &&
     !contains lineFixedZk "theorem: none" &&
     contains lineUncert "theorem: none" &&

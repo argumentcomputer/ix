@@ -148,16 +148,18 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
           "theorem: Refine.H3.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
             over Ix.Cert.Aggr.HandwrittenAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
-            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7, 123-bit classical \
-            byte-ROM, hiding Protocol v6-zk outer proof, WellFounded Dep, ChildKnowledgeAfter); \
-            see each member's statement above"
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
+            classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
+            WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
         else
           "theorem: Refine.H3.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
             over Ix.Cert.Aggr.HandwrittenAggrPcd + \
-            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7, 123-bit classical \
-            byte-ROM, hiding Protocol v6-zk outer proof, WellFounded Dep, ChildKnowledgeAfter); \
-            see each member's statement above"
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
+            classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
+            WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
       else if vctx.fixedIxvmVk then
         "theorem: Refine.H3.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
@@ -186,7 +188,7 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
       WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption)" ++
     (if compressed then
       "; shrunk outer STARK wraps the aggregation root through " ++
-      (if zk then "hiding Protocol v6-zk (Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7)"
+      (if zk then "hiding Protocol v6-zk (Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
        else "transparent Protocol v6 (Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)")
     else "") ++
     "; see each member's statement above"

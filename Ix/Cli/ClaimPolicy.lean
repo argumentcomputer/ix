@@ -440,7 +440,7 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     let theoremName :=
       if compressed then
         if zk then
-          "Refine.H3.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_vset_e2e_bits_123_strict: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7)"
+          "Refine.H3.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_vset_e2e_bits_123_strict: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
         else
           "Refine.H3.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_vset_e2e_bits_123_strict: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
       else
@@ -464,11 +464,13 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
       if zk then
         s!"theorem: {theoremName} (123-bit classical byte-ROM depth-d compiled-IxVM-in-aggregation PCD \
           theorem over {aggrBridge} composed with CertiFRI's ~123.7-bit (123-bit simplified, \
-          outerVerify_zk_sound_bits_123) hiding Protocol v6-zk compact outer STARK verifier soundness, \
-          under dependency acyclicity WellFounded Dep and the ChildKnowledgeAfter recursive-composition \
-          assumption) covers this compressed/shrunk hiding compiled-IxVM aggregation root; it states a \
-          BLAKE3 collision or a valid role table and a non-empty environment with a model in every set \
-          theory under Ix's kernel rules, and states no typing by Lean's kernel"
+          outerVerify_zk_sound_bits_123 / pinned-VK outerVerify_zk_sound_pinnedVk_bits_123) hiding \
+          Protocol v6-zk compact outer STARK verifier soundness (matching BatchVerifier's live \
+          pinned-VK IXSTARK6 v3 path), under dependency acyclicity WellFounded Dep and the \
+          ChildKnowledgeAfter recursive-composition assumption) covers this compressed/shrunk hiding \
+          compiled-IxVM aggregation root; it states a BLAKE3 collision or a valid role table and a \
+          non-empty environment with a model in every set theory under Ix's kernel rules, and states \
+          no typing by Lean's kernel"
       else
         s!"theorem: {theoremName} \
           (123-bit classical byte-ROM 3-stage depth-d compiled-IxVM-in-aggregation + compact outer \
