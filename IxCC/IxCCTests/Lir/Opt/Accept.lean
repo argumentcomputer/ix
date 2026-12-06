@@ -672,6 +672,36 @@ private def twoDiamondBatchProg : Program :=
     -- b9: exit
     { term := .ret [.v 3] }]
 
+/-! ## Test 20: Eliminated intermediate `brOvf` VReg over dead-in-target base (`tgtRegOf` fallback) -/
+
+private def oddLoopElimIntermedProg : Program :=
+  { funcs := #[
+      mkFunc [0] 1 #[{ term := .tail 1 [.v 0, .imm 3] }],
+      mkFunc [10, 11] 1 #[
+        { term := .jump ⟨1, [.v 10, .v 11]⟩ },
+        { params := [0, 1], term := .br .eq .w64 (.v 0) (.imm 1) ⟨2, []⟩ ⟨3, []⟩ },
+        { term := .ret [.v 1] },
+        { body := #[.assign 2 (.bin .sub .w64 (.v 0) (.imm 2))]
+          term := .br .tnz .w64 (.v 2) (.imm 1) ⟨4, []⟩ ⟨5, []⟩ },
+        { term := .jump ⟨6, []⟩ },
+        { body := #[.call [] 2 [.v 2]], term := .jump ⟨6, []⟩, cold := true },
+        { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨7, []⟩ ⟨8, []⟩ },
+        { term := .jump ⟨9, []⟩ },
+        { body := #[.call [] 2 [.v 0]], term := .jump ⟨9, []⟩, cold := true },
+        { term := .br .ule .w64 (.imm 0x77359403) (.v 1) ⟨15, []⟩ ⟨10, []⟩ },
+        { body := #[.assign 12 (.bin .shr .w64 (.v 1) (.imm 1)),
+                    .assign 13 (.bin .sub .w64 (.v 1) (.imm 1)),
+                    .assign 14 (.bin .mul .w64 (.v 12) (.v 13)),
+                    .assign 4 (.bin .or .w64 (.v 14) (.imm 1))]
+          term := .brOvf .addC 5 (.v 4) (.v 13) ⟨12, []⟩ ⟨11, []⟩ },
+        { term := .fail .natOverflow, cold := true },
+        { term := .brOvf .addC 6 (.v 5) (.imm 4) ⟨14, []⟩ ⟨13, []⟩ },
+        { term := .fail .natOverflow, cold := true },
+        { term := .jump ⟨1, [.v 2, .v 6]⟩ },
+        { term := .jump ⟨1, [.v 2, .imm 3]⟩ }],
+      mkFunc [0] 0 #[{ term := .ret [] }]],
+    main := 0 }
+
 def run : IO Unit := do
   -- 1. redundant store mask
   let p1 := maskStore 0xffffffff
@@ -896,6 +926,20 @@ def run : IO Unit := do
   need (evalSame twoDiamondBatchProg q19b [[0, 0], [1, 0], [4, 0], [4, 1]])
     "batched-ifconv: Lir.eval parity"
   IO.println "  [ok] large sole-pred merge DSE (>64 stmts) & batched ifConvFuncLoop pass"
+  -- 20. odd-versioned scalar loop with eliminated intermediate `brOvf` over dead-in-target base
+  need oddLoopElimIntermedProg.wellFormed "odd-elim-intermed: source well formed"
+  let q20 := Lir.Opt.run oddLoopElimIntermedProg
+  need q20.wellFormed "odd-elim-intermed: result well formed"
+  let f20 := q20.funcs[0]!
+  let hotOvfs20 := f20.blocks.toList.countP fun b =>
+    !b.cold && match b.term with | .brOvf .. => true | _ => false
+  need (hotOvfs20 == 0) s!"odd-elim-intermed: hot loop brOvf eliminated (got {hotOvfs20})"
+  let hotLoopTnz20 := f20.blocks.toList.zipIdx.countP fun (b, i) =>
+    i > 0 && !b.cold && match b.term with | .br .tnz .w64 _ (.imm 1) _ _ => true | _ => false
+  need (hotLoopTnz20 ≤ 1) s!"odd-elim-intermed: hot loop tag checks eliminated (got {hotLoopTnz20})"
+  need (evalSame oddLoopElimIntermedProg q20 [[1], [3], [5], [11], [21]])
+    "odd-elim-intermed: Lir.eval parity"
+  IO.println "  [ok] odd-versioned scalar loop eliminates hot brOvf & tag checks across dead base"
 
 end IxCCTests.Lir.Opt.Accept
 

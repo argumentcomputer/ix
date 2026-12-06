@@ -1663,9 +1663,13 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
       | .reg z => if z != x && isSelf z then some z
           else orderedDefs.find? fun x0 => ltOrder x0 x && (srcLookup srcEnv1 x0).norm == e
       | _ => orderedDefs.find? fun x0 => ltOrder x0 x && (srcLookup srcEnv1 x0).norm == e
-  let tgtRegOf : List (SymExpr × VReg) :=
+  let tgtRegOfLive : List (SymExpr × VReg) :=
     defList.filterMap fun y =>
       if liveG.contains y && (tgtEnv1.get? y).isSome then some ((srcLookup srcEnv1 y).norm, y) else none
+  let tgtRegOfOther : List (SymExpr × VReg) :=
+    defList.filterMap fun y =>
+      if !liveG.contains y && (tgtEnv1.get? y).isSome then some ((srcLookup srcEnv1 y).norm, y) else none
+  let tgtRegOf : List (SymExpr × VReg) := tgtRegOfLive ++ tgtRegOfOther
   let findTgtReg (e : SymExpr) : Option VReg :=
     (tgtRegOf.find? fun (se, _) => se == e).map (·.2)
   let rec symSmall : Nat → SymExpr → Option Nat
