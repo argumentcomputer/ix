@@ -184,6 +184,34 @@ theorem verify_check_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniverses.{u})
     p d0 d1 d2 d3 d4 d5 d6 d7 refClaim refRoleBytes refConstBytes rt falseAddr
     h hPOk hRef hKind hSC hRoleHash hRoleParse hConstHash hFalseConst
 
+/-- **Unconditional Collision-Only Concrete `VSet.{u}` `Check` `no-False` Corollary (`S8-07`,
+ALL check validators `3, 4, 10, 11`, ALL `p.advice`, ZERO `ModelAdviceRemapsAddr`!):**
+pure 3-way run-hashed `ByteArray` collision disjunct without any `p.advice = []` hypothesis. -/
+theorem verify_check_no_False_collisionOnly_VSet (hΩ : VSet.OmegaUniverses.{u})
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hPOk : PartitionGlue.ParamsByteListOk p)
+    (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
+    (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
+    (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
+    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
+    ClaimBytesCollision p refClaim ∨
+    RoleTableBytesCollision p
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
+      refRoleBytes ∨
+    ConstBytesCollision p refConstBytes :=
+  @verify_check_no_False_runHashed_collisionOnly.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
+    p d0 d1 d2 d3 d4 d5 d6 d7 refClaim refRoleBytes refConstBytes rt falseAddr
+    h hPOk hRef hKind hSC hRoleHash hRoleParse hConstHash hFalseConst
+
 /-- **Run-Hashed Concrete `VSet.{u}` Consumer-Usable `CheckEnv` `no-False` Corollary (`p.advice = []`,
 ALL check validators `3, 4, 10, 11`).** -/
 theorem verify_checkEnv_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
@@ -243,6 +271,36 @@ theorem verify_checkEnv_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniverses.{u})
     ConstBytesCollision p refConstBytes ∨
     ModelAdviceRemapsAddr p falseAddr :=
   @verify_checkEnv_no_False_runHashed_anyAdvice.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
+    p d0 d1 d2 d3 d4 d5 d6 d7 refClaim refRoleBytes refConstBytes rt falseAddr
+    h hPOk hRef hKind hSC hRoleHash hRoleParse hSeedMem hFalseConst
+
+/-- **Unconditional Collision-Only Concrete `VSet.{u}` `CheckEnv` `no-False` Corollary (`S8-07`,
+ALL check validators `3, 4, 10, 11`, ALL `p.advice`, ZERO `ModelAdviceRemapsAddr`!).** -/
+theorem verify_checkEnv_no_False_collisionOnly_VSet (hΩ : VSet.OmegaUniverses.{u})
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hPOk : PartitionGlue.ParamsByteListOk p)
+    (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
+    (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
+    (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
+    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
+    (hSeedMem : ∀ seeds,
+      AuthATreeIn p
+        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
+        seeds →
+      WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+    (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
+    ClaimBytesCollision p refClaim ∨
+    RoleTableBytesCollision p
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
+      refRoleBytes ∨
+    ConstBytesCollision p refConstBytes :=
+  @verify_checkEnv_no_False_runHashed_collisionOnly.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
     p d0 d1 d2 d3 d4 d5 d6 d7 refClaim refRoleBytes refConstBytes rt falseAddr
     h hPOk hRef hKind hSC hRoleHash hRoleParse hSeedMem hFalseConst
 
@@ -495,6 +553,34 @@ theorem ixvmC_conclusion_check_no_False_noAdvice_VSet (hΩ : VSet.OmegaUniverses
     (paramsByteListOk_toPureVerifyParams p) hPureNoAdv hRef hKind hSC hRoleHash hRoleParse
     hConstHash hFalseConst
 
+/-- **Unconditional Collision-Only Run-Hashed `no-False` Bridge on `IxVMKernelConclusion` (`S8-07`,
+`VSet.{u}`, ALL check validators `3, 4, 10, 11`, ALL `p.advice`, ZERO `ModelAdviceRemapsAddr`!):**
+strict 3-way run-hashed `ByteArray` collision disjunct without any `p.advice = []` hypothesis. -/
+theorem ixvmC_conclusion_check_no_False_collisionOnly_VSet (hΩ : VSet.OmegaUniverses.{u})
+    {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hConc : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
+      (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7))
+    (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
+    (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
+    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
+    ClaimBytesCollision (toPureVerifyParams p) refClaim ∨
+    RoleTableBytesCollision (toPureVerifyParams p)
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
+      refRoleBytes ∨
+    ConstBytesCollision (toPureVerifyParams p) refConstBytes :=
+  verify_check_no_False_collisionOnly_VSet hΩ hConc.2.2.2.2.1
+    (paramsByteListOk_toPureVerifyParams p) hRef hKind hSC hRoleHash hRoleParse hConstHash
+    hFalseConst
+
 /-- **Concrete `VSet.{u}` Specialization of `ixvmC_sound` (zero `SetTheory` parameter remaining).** -/
 theorem ixvmC_sound_VSet (hΩ : VSet.OmegaUniverses.{u})
     {P0 P1 P2 P3 P4 : Program}
@@ -660,6 +746,99 @@ theorem ixvmC_sound_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded
     hbud hBound hEmpty hfuel
   exact ⟨p, hConc, ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc hKind hSC
+    hRoleHash hRoleParse hConstHash hFalseConst⟩
+
+/-- **Unconditional Collision-Only `p`-Tied End-to-End Compiled-Circuit `no-False` Corollary
+(`ixvmC_sound`, `S8-07`, `VSet.{u}`, ALL check validators `3, 4, 10, 11`, ALL `p.advice`,
+ZERO `ModelAdviceRemapsAddr`!).** -/
+theorem ixvmC_sound_check_no_False_collisionOnly_VSet (hΩ : VSet.OmegaUniverses.{u})
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = qualified entryName)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hentry : WorldHasFn prepared.environment.source.world (qualified entryName)
+      paramsEntryParamNames (IxCC.AiurBackend.Lower.qualifyExprF G (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld prepared.environment.source.world desc)
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel : ixvmGroupedClockBound compiled rom rows.length
+      bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
+    (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
+    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
+    ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
+      @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
+        (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
+      (ClaimBytesCollision (toPureVerifyParams p) refClaim ∨
+       RoleTableBytesCollision (toPureVerifyParams p)
+         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
+         refRoleBytes ∨
+       ConstBytesCollision (toPureVerifyParams p) refConstBytes) := by
+  obtain ⟨p, hConc⟩ := ixvmC_sound_VSet hΩ hc prepared lw hbc hix compiled physical certified bits
+    groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders
+    hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded
+    hbud hBound hEmpty hfuel
+  exact ⟨p, hConc, ixvmC_conclusion_check_no_False_collisionOnly_VSet hΩ hRef hConc hKind hSC
     hRoleHash hRoleParse hConstHash hFalseConst⟩
 
 /-- **Concrete `VSet.{u}` Specialization of `ixvmC_sound_of_compileAndReplayParCertified`
@@ -866,6 +1045,116 @@ theorem ixvmC_certified_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     desc hdesc hclean hentry hreaders hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside
     hrows checked arguments decoded hbud hBound hEmpty hfuel
   exact ⟨hValid, p, hConc, ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc hKind hSC
+    hRoleHash hRoleParse hConstHash hFalseConst⟩
+
+/-- **Unconditional Collision-Only `p`-Tied Certified `compileAndReplayParCertified` `no-False`
+Corollary (`S8-07`, `VSet.{u}`, ALL check validators `3, 4, 10, 11`, ALL `p.advice`,
+ZERO `ModelAdviceRemapsAddr`!).** -/
+theorem ixvmC_certified_check_no_False_collisionOnly_VSet (hΩ : VSet.OmegaUniverses.{u})
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
+    {logBlowup extDegree : Nat} {isZk : Bool}
+    (hcomp : (Aiur.Trace.compileAndReplayParCertified prepared compCfg perChipDegreeBudget
+      logBlowup extDegree isZk).isOk = true)
+    (physical : Aiur.Optimized.Physical.Prepared
+      (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp).circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified
+      (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp).circuit
+      physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = qualified entryName)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hentry : WorldHasFn prepared.environment.source.world (qualified entryName)
+      paramsEntryParamNames (IxCC.AiurBackend.Lower.qualifyExprF G (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld prepared.environment.source.world desc)
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed
+      (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp).circuit.system
+      ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message
+        (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp).circuit.system
+        ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues
+      (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp).specialized.program.enums
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode
+      (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp).specialized.program.enums =
+      some (.tuple []))
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel : ixvmGroupedClockBound
+      (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp)
+      rom rows.length bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
+    (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
+    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
+    let compiled := compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp
+    Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program prepared.entries
+        compiled.circuit.artifact ∧
+      ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
+        @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
+          (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
+        (ClaimBytesCollision (toPureVerifyParams p) refClaim ∨
+         RoleTableBytesCollision (toPureVerifyParams p)
+           (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
+           refRoleBytes ∨
+         ConstBytesCollision (toPureVerifyParams p) refConstBytes) := by
+  obtain ⟨hValid, _, p, hConc⟩ := ixvmC_sound_of_compileAndReplayParCertified_VSet hΩ hc prepared lw
+    hbc hix hcomp physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0
+    desc hdesc hclean hentry hreaders hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside
+    hrows checked arguments decoded hbud hBound hEmpty hfuel
+  exact ⟨hValid, p, hConc, ixvmC_conclusion_check_no_False_collisionOnly_VSet hΩ hRef hConc hKind hSC
     hRoleHash hRoleParse hConstHash hFalseConst⟩
 
 /-- **Concrete `VSet.{u}` Specialization of `ixvmC_sound_inlineFuse`
@@ -2092,6 +2381,101 @@ theorem ixvmC_alias_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
   exact ⟨p, hConc, ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc hKind hSC
     hRoleHash hRoleParse hConstHash hFalseConst⟩
 
+/-- **Unconditional Collision-Only `p`-Tied Certified Unfused Alias-Wrapper `no-False` Corollary
+(`ixvmC_alias_check_no_False_collisionOnly_VSet`, `S8-07`, `VSet.{u}`, ALL check validators
+`3, 4, 10, 11`, ALL `p.advice`, ZERO `ModelAdviceRemapsAddr`!).** -/
+theorem ixvmC_alias_check_no_False_collisionOnly_VSet (hΩ : VSet.OmegaUniverses.{u})
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {exportsLow : List FunId}
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld { P4 with exports := exportsLow } cert sched lp bigPlan
+      prepared.environment.source.world (bindings.map Prod.fst))
+    (hbc : bigCoreProgram { P4 with exports := exportsLow } cert bigPlan = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hAlias : WorldHasFn prepared.environment.source.world entry.resolved.name paramsEntryParamNames
+      (.call (qualified entryName) (some []) (paramsEntryParamNames.map .var)))
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches { P4 with exports := exportsLow } cert root = true)
+    (hclean : paramsBigRepClean { P4 with exports := exportsLow } cert bigPlan desc root = true)
+    (hentry : WorldHasFn prepared.environment.source.world (qualified entryName)
+      paramsEntryParamNames (IxCC.AiurBackend.Lower.qualifyExprF G (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld prepared.environment.source.world desc)
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hbud : BigPtrEqClockBudgetRelative { P4 with exports := exportsLow } cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative { P4 with exports := exportsLow } cert bigPlan
+        prepared.environment.source.world g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel : ixvmGroupedClockBound compiled rom rows.length
+      bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
+    (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
+    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
+    ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
+      @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
+        (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
+      (ClaimBytesCollision (toPureVerifyParams p) refClaim ∨
+       RoleTableBytesCollision (toPureVerifyParams p)
+         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
+         refRoleBytes ∨
+       ConstBytesCollision (toPureVerifyParams p) refConstBytes) := by
+  obtain ⟨p, hConc⟩ := ixvmC_sound_alias_VSet hΩ hc prepared lw hbc hix compiled physical certified
+    bits groupPlan activated selected hAlias hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders
+    hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded hbud
+    hBound hEmpty hfuel
+  exact ⟨p, hConc, ixvmC_conclusion_check_no_False_collisionOnly_VSet hΩ hRef hConc hKind hSC
+    hRoleHash hRoleParse hConstHash hFalseConst⟩
+
 /-! ## Section 4: Mechanical Axiom Audit Fences -/
 
 /-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.verify_selfContained_semantic_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -2217,5 +2601,29 @@ theorem ixvmC_alias_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
 /-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_partition_glued_sound_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_partition_glued_sound_VSet
+
+/-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.verify_check_no_False_collisionOnly_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_check_no_False_collisionOnly_VSet
+
+/-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.verify_checkEnv_no_False_collisionOnly_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_checkEnv_no_False_collisionOnly_VSet
+
+/-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_collisionOnly_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_conclusion_check_no_False_collisionOnly_VSet
+
+/-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_sound_check_no_False_collisionOnly_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_sound_check_no_False_collisionOnly_VSet
+
+/-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_certified_check_no_False_collisionOnly_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_certified_check_no_False_collisionOnly_VSet
+
+/-- info: 'IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_alias_check_no_False_collisionOnly_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_alias_check_no_False_collisionOnly_VSet
 
 end IxCCAiur.IxVM.ConsistencyCorollary

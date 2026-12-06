@@ -3460,6 +3460,95 @@ def collectPtrEqWrapFns (src : Src.Program) (PWork : Fir.Program)
       some (fid, lbl, firFunIsRecursive PWork fid)
     else none
 
+/-- Hardcoded 23-entry canonical allowlist mapping `(leanConstName, intrinsicSymbol)` for the exact
+23 `@[circuit_intrinsic]` bindings certified under `--preset ixvm --certified-build`
+(`CertifiedBindings23.all23CertifiedBindings` + `IxVM/Schedule.lean:618-738`, `S8-02`). -/
+def certified23CanonicalAllowlist : List (String × String) :=
+  [ ("IxCCAiur.IxVM.blake3PureBytes",        "blake3.hash")
+  , ("IxCCAiur.IxVM.blake3PureWords",        "blake3.hash_words")
+  , ("IxCCAiur.IxVM.hashLeaf33Pure",         "blake3.hash_leaf33")
+  , ("IxCCAiur.IxVM.hashNode65Pure",         "blake3.hash_node65")
+  , ("IxCCAiur.IxVM.Wire.digestWordsEq",     "ixvm.bytes.digest_words_eq")
+  , ("Ix.Kernel.byteCrumbs4",                "ixvm.bytes.byte_crumbs4")
+  , ("Ix.Kernel.primIntNeg",                 "ixvm.prim.int_neg")
+  , ("Ix.Kernel.primIntNatAbs",              "ixvm.prim.int_nat_abs")
+  , ("Ix.Kernel.primIntAdd",                 "ixvm.prim.int_add")
+  , ("Ix.Kernel.primIntSub",                 "ixvm.prim.int_sub")
+  , ("Ix.Kernel.primIntMul",                 "ixvm.prim.int_mul")
+  , ("Ix.Kernel.primIntEdiv",                "ixvm.prim.int_ediv")
+  , ("Ix.Kernel.primIntEmod",                "ixvm.prim.int_emod")
+  , ("Ix.Kernel.primIntBdiv",                "ixvm.prim.int_bdiv")
+  , ("Ix.Kernel.primIntBmod",                "ixvm.prim.int_bmod")
+  , ("Ix.Kernel.primIntPow",                 "ixvm.prim.int_pow")
+  , ("Ix.Kernel.primBitVecToNat",            "ixvm.prim.bitvec_to_nat")
+  , ("Ix.Kernel.primBitVecUlt",              "ixvm.prim.bitvec_ult")
+  , ("Ix.Kernel.primBytesEq",                "ixvm.prim.str_eq")
+  , ("Ix.Kernel.primBytesAppend",            "ixvm.prim.str_append")
+  , ("Ix.Kernel.primBytesLen",               "ixvm.prim.str_byte_size")
+  , ("Ix.Kernel.primUtf8LastChar",           "ixvm.prim.str_last_char")
+  , ("Ix.Kernel.primUtf8EncodePrepend",      "ixvm.prim.str_utf8_encode") ]
+
+/-- True iff `sym` is one of the 23 certified intrinsic symbols (`S8-02`). -/
+def certified23SymbolAllowed (sym : String) : Bool :=
+  certified23CanonicalAllowlist.any fun (_, s) => s == sym
+
+/-- Look up the unique canonical Lean constant name allowed to carry intrinsic `sym` (`S8-02`). -/
+def certified23CanonicalNameFor? (sym : String) : Option String :=
+  (certified23CanonicalAllowlist.find? fun (_, s) => s == sym).map Prod.fst
+
+/-- True iff `(leanName, sym)` is an exact entry of `certified23CanonicalAllowlist` (`S8-02`). -/
+def certified23PairAllowed (leanName sym : String) : Bool :=
+  certified23CanonicalAllowlist.any fun (nm, s) => nm == leanName && s == sym
+
+/-- Resolve all Lean constant names mapped to `addr` in `env`'s §4 metadata name table (`S8-02`). -/
+def envNamesOfAddress (env : Ixon.V3.Env) (addr : Ixon.Address) : List String :=
+  match (Src.AutoHints.extractNamedMap env).toOption with
+  | none => []
+  | some named =>
+    named.toList.filterMap fun (nm, a) => if a == addr then some nm else none
+
+/-- Resolve a Lean constant name mapped to `addr` in `env`'s §4 metadata name table (`S8-02`). -/
+def envNameOfAddress? (env : Ixon.V3.Env) (addr : Ixon.Address) : Option String :=
+  (envNamesOfAddress env addr).head?
+
+/-- Fail-closed schedule validation for `--certified-build` (`S8-02`):
+- When `paramsEntry = false` (general certified build), rejects ANY intrinsic binding in
+  `sched.byFun` or `sched.byAddress`.
+- When `paramsEntry = true` (IxVM certified build):
+  1. Rejects ANY intrinsic binding in `sched.byFun` (unhashed `FunId` overrides forbidden).
+  2. For every `(addr, fs)` in `sched.byAddress` with `fs.intrinsic = some sym`, requires `sym`
+     to be in `certified23CanonicalAllowlist` with canonical Lean name `canonName`, AND requires
+     `env`'s §4 name table to map `canonName` to `addr` (failing closed if `addr` is missing or
+     belongs to a different constant). -/
+def validateCertifiedSchedule (env : Ixon.V3.Env) (sched : Schedule.CircuitSchedule)
+    (paramsEntry : Bool) : Except String Unit := do
+  for (fid, fs) in sched.byFun do
+    if let some sym := fs.intrinsic then
+      throw s!"certified-schedule: byFun intrinsic override '{sym}' on f{fid} is forbidden under --certified-build"
+  if !paramsEntry then
+    for (addr, fs) in sched.byAddress do
+      if let some sym := fs.intrinsic then
+        throw s!"certified-schedule: general certified build (--no-params-entry / --certified-general) forbids intrinsic '{sym}' on {addr.toHex}"
+    return ()
+  let hasByAddrIntrinsic := sched.byAddress.any fun (_, fs) => fs.intrinsic.isSome
+  if !hasByAddrIntrinsic then
+    return ()
+  let named ← (Src.AutoHints.extractNamedMap env).mapError fun e =>
+    s!"certified-schedule: failed to decode §4 name table: {e}"
+  for (addr, fs) in sched.byAddress do
+    if let some sym := fs.intrinsic then
+      let some canonName := certified23CanonicalNameFor? sym
+        | throw s!"certified-schedule: unallowlisted intrinsic '{sym}' on {addr.toHex} is forbidden under --certified-build"
+      match named[canonName]? with
+      | none =>
+        let other := (named.toList.find? fun (_, a) => a == addr).map Prod.fst |>.getD "<unnamed>"
+        throw s!"certified-schedule: intrinsic '{sym}' on {addr.toHex} ({other}) requires canonical constant '{canonName}' in §4 name table"
+      | some canonAddr =>
+        if canonAddr != addr then
+          let other := (named.toList.find? fun (_, a) => a == addr).map Prod.fst |>.getD "<unnamed>"
+          throw s!"certified-schedule: intrinsic '{sym}' on {addr.toHex} ({other}) does not match canonical '{canonName}' ({canonAddr.toHex})"
+  return ()
+
 /-- Trace of intermediate artifacts and linker decisions produced by `applyTypedOptsCheckedWithTrace`,
 retaining the pre-InlineFuse `LoweredProgram` (`lpRun`) for decided side-condition checking. -/
 structure TypedOptsTrace where
@@ -3504,39 +3593,40 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
       let enums0 := lowered0.program.enums
       (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
         fns0 enums0
-        (compression.emulateGoldilocks || fieldTarget == .goldilocks)
-        compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
+        false compression.linkBlake3 false).mapError (· ++ diagTail)
       let nonFieldBindings :=
-        (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+        ((CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
           fns0 enums0).filter
           fun b => match b.op with
-            | .field _ => false
-            | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
-            | .blake3 _ => compression.linkBlake3
-            | .witness _ => compression.witnessIO
+            | .blake3 _ => compression.linkBlake3 && certified23SymbolAllowed b.op.intrinsicName
+            | _ => false).map fun b => { b with canInline := false }
       (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
         fns0 enums0).mapError (· ++ diagTail)
-      let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
-        fns0 enums0
+      let kpBinds :=
+        (KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+          fns0 enums0).map fun b => { b with canInline := false }
       (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
         fns0 enums0).mapError (· ++ diagTail)
-      let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-        fns0 enums0
+      let bpBinds :=
+        (BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+          fns0 enums0).map fun b => { b with canInline := false }
       (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
         fns0 enums0 (splitTagToU32 := true)).mapError (· ++ diagTail)
-      let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
-        fns0 enums0 (splitTagToU32 := true)
+      let codBinds :=
+        (CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+          fns0 enums0 (splitTagToU32 := true)).map fun b => { b with canInline := false }
       (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
         fns0 enums0).mapError (· ++ diagTail)
-      let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
-        fns0 enums0
+      let cpBinds :=
+        (ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+          fns0 enums0).map fun b => { b with canInline := false }
       let cCfg : CompressionIntrinsics.CompressionConfig :=
         { bindings := nonFieldBindings
           enums := enums0
           enableField := false
-          enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+          enableGoldilocks := false
           enableBlake3 := compression.linkBlake3
-          enableWitnessIO := compression.witnessIO
+          enableWitnessIO := false
           inlineOps := false
           pruneRoots := none }
       let kCfg : KernelPrimLink.KernelPrimConfig :=
@@ -4947,13 +5037,53 @@ def compileTypedPackageIO (l : TypedLinked)
     vectorizedSpecs := vecSpecs
   }
 
+/-- Pure certified trace-plan exporter (`S8-06`): prepares `Physical.Prepared`, exports bytecode
+from `modArt.circuit.inlined`, and delegates directly to `Aiur.Trace.exportPreparedPlanWithEncoding`
+(rejecting active vectorization fail-closed). Mirrors the non-vectorized `maxDegree? = none` path of
+`compileTypedPackageCertifiedIO`, whose depth-plan certification is formally discharged by
+`Driver.exportCertifiedTracePlan_depthCertified`. -/
+def exportCertifiedTracePlan (l : TypedLinked)
+    (modArt : Aiur.Optimized.ModulesArtifact l.prepared)
+    (finalGroups : List (String × List String) := [])
+    (replays : Option (List (Except String (Aiur.Trace.Replay F))) := none)
+    (vectorize : VectorizeOptions := {}) :
+    Except String (Aiur.Execution.Export F × ByteArray) := do
+  if vectorize.isActive then
+    throw "certified trace-plan export forbids active vectorization"
+  let inlinedProg := modArt.circuit.inlined.program
+  let typechecked := modArt.circuit.inlined.valid.1
+  let execution ← l.prepared.exportExecutionFromInlined inlinedProg typechecked
+  let physical ← Aiur.Optimized.Physical.prepare modArt.circuit.artifact
+  Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
+    inlinedProg modArt.circuit.artifact physical execution finalGroups replays
+
+/-- Pure end-to-end certified compile + trace-plan export (`S8-06`): runs
+`Aiur.Trace.compileAndReplayParCertified` followed by `Driver.exportCertifiedTracePlan`
+(forbidding active vectorization), matching the non-vectorized `maxDegree? = none` path of
+`compileTypedPackageCertifiedIO`. -/
+def compileAndExportCertifiedTracePlan (l : TypedLinked)
+    (sched : Schedule.CircuitSchedule := {})
+    (logBlowup : Nat := 2)
+    (finalGroups : List (String × List String) := [])
+    (vectorize : VectorizeOptions := {}) :
+    Except String (Aiur.Optimized.ModulesArtifact l.prepared × Aiur.Execution.Export F × ByteArray × Nat) := do
+  let (modArt, replays, chosenMaxDegree) ←
+    Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
+      true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+  let (execution, trace) ← exportCertifiedTracePlan l modArt finalGroups (some replays) vectorize
+  return (modArt, execution, trace, chosenMaxDegree)
+
 /-- Certified compiler twin of `compileTypedPackageIO`:
 * With `maxDegree? = none`, runs the proved pure per-chip quotient-aware compiler
   **`Aiur.Trace.compileAndReplayParCertified`** directly on `l.prepared`, constructing
   a genuine `Aiur.Optimized.ModulesArtifact l.prepared` (with kernel-checked
   `Aiur.Optimized.ArtifactValid` proof, NOT the unproved `compileAndReplayParTimedIO` copy!),
   preserving per-chip degree budgets, zero column/quotient penalty, and full
-  `--auto-vectorize` support.
+  `--auto-vectorize` support. When `!vectorize.isActive`, exports the trace plan via
+  `Aiur.Trace.exportPreparedPlanTimedIO` (the timed `IO` mirror of pure
+  `Aiur.Trace.exportPreparedPlanWithEncoding` / `Driver.exportCertifiedTracePlan`, sharing the
+  exact same pure helpers and emitting byte-identical output; see
+  `Driver.exportCertifiedTracePlan_depthCertified`).
 * With `maxDegree? = some d`, compiles every chip at one uniform `maxDegree = d`
   via `Aiur.Trace.compileParallel` (equal to `Aiur.Optimized.compile` by
   `Aiur.Trace.compileParallel_eq`, certified by `Aiur.Optimized.compile_valid`). -/
@@ -5961,7 +6091,13 @@ def uncertifiedTypeErasureIntrinsics : List String :=
   , "ixvm.bytes.u64_from_stream"
   , "ixvm.map."
   , "ixvm.table.idx16_"
-  , "ixvm.codec." ]
+  , "ixvm.codec."
+  , "goldilocks."
+  , "ixvm.io."
+  , "stark.io."
+  , "kzg.io."
+  , "field."
+  , "blake3.hash_proj" ]
 
 /-- Retain only `.word` proposals inside the `BigNatWholeProof.bigAllowedPrim` `UInt8` fragment
 (`ofNat`, `toNat`, `land`, `lor`, `xor`) and drop `.array`/`.limb`/`.guess` proposals, preserving
@@ -6415,7 +6551,8 @@ def linkTypedWithEnvCertified (env? : Option Ixon.V3.Env) (src : Src.Program) (P
 /-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) extending `pinJson` with
 complete certified-build provenance (`params_entry`, `inline_fuse`, `fuel_erase_min`,
 `chosen_max_degree`, `inlined_fn_count`, `max_expand_depth`, `root_address`, `shape_ok`,
-`shape_canon_ok`). -/
+`shape_canon_ok`, and parametric `hfuel` bounds `row_cap`, `bind_slope`, `bind_slack`,
+`ptr_slope`, `ptr_slack`, `max_rom_depth`, `S8-04`). -/
 def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) (roots : List String)
     (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled)
     (certifiedBuild : Bool := false) (constFold : Bool := false)
@@ -6423,7 +6560,16 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (rootAddr? : Option Ixon.Address := none)
     (shapeOk? : Option Bool := none)
-    (shapeCanonOk? : Option Bool := none) : Lean.Json :=
+    (shapeCanonOk? : Option Bool := none)
+    (rowCap? : Option Nat := none)
+    (bindSlope? : Option Nat := none)
+    (bindSlack? : Option Nat := none)
+    (ptrSlope? : Option Nat := none)
+    (ptrSlack? : Option Nat := none)
+    (maxRomDepth? : Option Nat := none) : Lean.Json :=
+  let optNat : Option Nat → Lean.Json
+    | some n => Lean.toJson n
+    | none => .null
   Lean.Json.mkObj [
     ("format", "ixcc-aiur-pin/1"),
     ("closure_blake3", blake3Hex closure),
@@ -6458,7 +6604,36 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
       | none => .null),
     ("shape_canon_ok", match shapeCanonOk? with
       | some b => .bool b
-      | none => .null)]
+      | none => .null),
+    ("row_cap", optNat rowCap?),
+    ("bind_slope", optNat bindSlope?),
+    ("bind_slack", optNat bindSlack?),
+    ("ptr_slope", optNat ptrSlope?),
+    ("ptr_slack", optNat ptrSlack?),
+    ("max_rom_depth", optNat maxRomDepth?)]
+
+/-- Companion manifest pinning the 6 parametric `hfuel` static clock-bound parameters (`S8-04`),
+matching the `"row_cap"`, `"bind_slope"`, `"bind_slack"`, `"ptr_slope"`, `"ptr_slack"`, and
+`"max_rom_depth"` fields of `Driver.pinJsonWithProvenance` (`PACKAGE.ixa.pin.json`). -/
+structure ParametricHfuelPin where
+  rowCap : Nat
+  bindSlope : Nat
+  bindSlack : Nat
+  ptrSlope : Nat
+  ptrSlack : Nat
+  maxRomDepth : Nat
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Verify that a parsed `<artifact>.ixa.pin.json` (`Lean.Json`) carries the exact 6
+`ParametricHfuelPin` parameters (`S8-04`). -/
+def ParametricHfuelPin.checkPinJson (p : ParametricHfuelPin) (j : Lean.Json) : Bool :=
+  let getNat (k : String) : Option Nat := (j.getObjValAs? Nat k).toOption
+  (getNat "row_cap" == some p.rowCap) &&
+  (getNat "bind_slope" == some p.bindSlope) &&
+  (getNat "bind_slack" == some p.bindSlack) &&
+  (getNat "ptr_slope" == some p.ptrSlope) &&
+  (getNat "ptr_slack" == some p.ptrSlack) &&
+  (getNat "max_rom_depth" == some p.maxRomDepth)
 
 /-! ## S7 Driver Discharge Lemmas (`hFront`, `hlow`, `hRaw`) -/
 
@@ -7036,60 +7211,64 @@ private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
   have hPres :
       ∀ g ∈ lowered0.program.functions,
         (∀ x ∈
-          ((CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+          ((((CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums).filter
               (fun b => match b.op with
-                | .field _ => false
-                | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
-                | .blake3 _ => compression.linkBlake3
-                | .witness _ => compression.witnessIO) |>.map
+                | .blake3 _ => compression.linkBlake3 && certified23SymbolAllowed b.op.intrinsicName
+                | _ => false)).map fun b => { b with canInline := false }) |>.map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
-          ((KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+          (((KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums).map
+              fun b => { b with canInline := false }).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
-          ((BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+          (((BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums).map
+              fun b => { b with canInline := false }).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
-          ((CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+          (((CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)).map
+              fun b => { b with canInline := false }).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
-          ((ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+          (((ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums).map
+              fun b => { b with canInline := false }).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)),
           x.1 ≠ g.name) →
         g ∈ LinkPasses.certifiedLinkFns
-          { bindings := (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+          { bindings := ((CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums).filter
               (fun b => match b.op with
-                | .field _ => false
-                | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
-                | .blake3 _ => compression.linkBlake3
-                | .witness _ => compression.witnessIO)
+                | .blake3 _ => compression.linkBlake3 && certified23SymbolAllowed b.op.intrinsicName
+                | _ => false)).map fun b => { b with canInline := false }
             enums := lowered0.program.enums
             enableField := false
-            enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+            enableGoldilocks := false
             enableBlake3 := compression.linkBlake3
-            enableWitnessIO := compression.witnessIO
+            enableWitnessIO := false
             inlineOps := false
             pruneRoots := none }
-          { bindings := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums
-            inlineOps := false
-            enums := lowered0.program.enums
-            pruneRoots := none }
-          { bindings := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums
+          { bindings := (KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).map
+              fun b => { b with canInline := false }
             inlineOps := false
             enums := lowered0.program.enums
             pruneRoots := none }
-          { bindings := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)
+          { bindings := (BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).map
+              fun b => { b with canInline := false }
+            inlineOps := false
+            enums := lowered0.program.enums
+            pruneRoots := none }
+          { bindings := (CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)).map
+              fun b => { b with canInline := false }
             enums := lowered0.program.enums
             splitTagToU32 := true
             inlineOps := false
             pruneRoots := none }
-          { bindings := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums
+          { bindings := (ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).map
+              fun b => { b with canInline := false }
             inlineOps := false
             enums := lowered0.program.enums
             pruneRoots := none }
@@ -7878,6 +8057,110 @@ theorem frontAutoGrounded_runFir {bytes : ByteArray} {roots : List String}
     (h : frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr) :
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
   (frontAutoGrounded_spec h).2.2.2.2.2.2.1
+
+/-- **Pure Certified Trace-Plan Export Discharge (`S8-06`):** whenever
+`Driver.exportCertifiedTracePlan l modArt finalGroups replays vectorize = .ok (exp, trace)`,
+active vectorization is disabled (`vectorize.isActive = false`) and the prepared physical system,
+depth configuration `dcfg`, structural measures, callable lookup `id`, and grouping `plan` formally
+satisfy `physical.checkDepthPlan ... = true`, `Physical.Prepared.DepthCertified modArt.circuit
+physical dcfg`, `dcfg.bits ≤ 24`, `plan.WellFormedActivation`, callable and chip/group name
+distinctness, `allMemWidthsBelowModulus modulus`, and `Tiling.Bridge.checkChipEnables`. -/
+theorem exportCertifiedTracePlan_depthCertified
+    {l : TypedLinked} {modArt : Aiur.Optimized.ModulesArtifact l.prepared}
+    {finalGroups : List (String × List String)}
+    {replays : Option (List (Except String (Aiur.Trace.Replay F)))}
+    {vectorize : VectorizeOptions}
+    {exp : Aiur.Execution.Export F} {trace : ByteArray}
+    (h : exportCertifiedTracePlan l modArt finalGroups replays vectorize = .ok (exp, trace)) :
+    vectorize.isActive = false ∧
+    ∃ (execution0 : Aiur.Execution.Export F)
+      (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+      (dcfg : Aiur.Optimized.Depth.Config)
+      (measures : Aiur.Optimized.Depth.Structural.Plan)
+      (bytecode : Aiur.Execution.Bytecode F)
+      (id : String → Except String Nat)
+      (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id),
+      id = (Aiur.Trace.buildCallableLookup bytecode).2.2 ∧
+      l.prepared.exportExecutionFromInlined modArt.circuit.inlined.program
+        modArt.circuit.inlined.valid.1 = .ok execution0 ∧
+      Aiur.Optimized.Physical.prepare modArt.circuit.artifact = .ok physical ∧
+      exp = { execution0 with bytecode } ∧
+      physical.checkDepthPlan modArt.circuit.inlined.program dcfg measures plan = true ∧
+      Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg ∧
+      dcfg.bits ≤ 24 ∧
+      plan.WellFormedActivation ∧
+      Aiur.Trace.allDistinctNames (Aiur.Trace.buildCallableLookup bytecode).1 = true ∧
+      Aiur.Trace.allDistinctNames ((Aiur.Optimized.Depth.system dcfg physical.system).chips.map (·.name) ++
+        plan.groups.map (·.checked.layout.name)) = true ∧
+      Aiur.Trace.allMemWidthsBelowModulus modulus
+        (Aiur.Optimized.Depth.system dcfg physical.system).chips = true ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        Aiur.Tiling.Bridge.checkChipEnables c = true) := by
+  unfold exportCertifiedTracePlan at h
+  cases hv : vectorize.isActive with
+  | true =>
+    simp only [hv, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
+    cases h
+  | false =>
+    simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨execution0, hexec, h1⟩ := except_bind_eq_ok h
+    obtain ⟨physical, hphys, hexp⟩ := except_bind_eq_ok h1
+    obtain ⟨dcfg, measures, bytecode, plan, hexpEq, _, _, _, hdp, hdc, hdg, hmem, hmemLt, hen⟩ :=
+      Aiur.Trace.exportPreparedPlanWithEncoding_safety hexp
+    obtain ⟨hcert, hbits, hact⟩ := physical.checkDepthPlan_sound hdp
+    exact ⟨rfl, execution0, physical, dcfg, measures, bytecode,
+      (Aiur.Trace.buildCallableLookup bytecode).2.2, plan,
+      rfl, hexec, hphys, hexpEq, hdp, hcert, hbits, hact, hdc, hdg, hmem, hmemLt, hen⟩
+
+/-- **End-to-End Pure Certified Compile + Trace-Plan Export Discharge (`S8-06`):** whenever
+`Driver.compileAndExportCertifiedTracePlan l sched logBlowup finalGroups vectorize = .ok
+(modArt, exp, trace, chosenMaxDegree)`, `modArt` carries kernel-checked `ArtifactValid`,
+`vectorize.isActive = false`, and `Driver.exportCertifiedTracePlan_depthCertified` discharges
+`checkDepthPlan`, `DepthCertified`, `dcfg.bits ≤ 24`, `plan.WellFormedActivation`, distinct names,
+memory-width bounds, and boolean lookup enables. -/
+theorem compileAndExportCertifiedTracePlan_depthCertified
+    {l : TypedLinked} {sched : Schedule.CircuitSchedule} {logBlowup : Nat}
+    {finalGroups : List (String × List String)} {vectorize : VectorizeOptions}
+    {modArt : Aiur.Optimized.ModulesArtifact l.prepared}
+    {exp : Aiur.Execution.Export F} {trace : ByteArray} {chosenMaxDegree : Nat}
+    (h : compileAndExportCertifiedTracePlan l sched logBlowup finalGroups vectorize =
+      .ok (modArt, exp, trace, chosenMaxDegree)) :
+    Aiur.Optimized.ArtifactValid modArt.circuit.inlined.program l.prepared.entries
+      modArt.circuit.artifact ∧
+    vectorize.isActive = false ∧
+    ∃ (execution0 : Aiur.Execution.Export F)
+      (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+      (dcfg : Aiur.Optimized.Depth.Config)
+      (measures : Aiur.Optimized.Depth.Structural.Plan)
+      (bytecode : Aiur.Execution.Bytecode F)
+      (id : String → Except String Nat)
+      (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id),
+      id = (Aiur.Trace.buildCallableLookup bytecode).2.2 ∧
+      l.prepared.exportExecutionFromInlined modArt.circuit.inlined.program
+        modArt.circuit.inlined.valid.1 = .ok execution0 ∧
+      Aiur.Optimized.Physical.prepare modArt.circuit.artifact = .ok physical ∧
+      exp = { execution0 with bytecode } ∧
+      physical.checkDepthPlan modArt.circuit.inlined.program dcfg measures plan = true ∧
+      Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg ∧
+      dcfg.bits ≤ 24 ∧
+      plan.WellFormedActivation ∧
+      Aiur.Trace.allDistinctNames (Aiur.Trace.buildCallableLookup bytecode).1 = true ∧
+      Aiur.Trace.allDistinctNames ((Aiur.Optimized.Depth.system dcfg physical.system).chips.map (·.name) ++
+        plan.groups.map (·.checked.layout.name)) = true ∧
+      Aiur.Trace.allMemWidthsBelowModulus modulus
+        (Aiur.Optimized.Depth.system dcfg physical.system).chips = true ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        Aiur.Tiling.Bridge.checkChipEnables c = true) := by
+  unfold compileAndExportCertifiedTracePlan at h
+  obtain ⟨⟨modArt', replays, deg'⟩, _, h1⟩ := except_bind_eq_ok h
+  obtain ⟨⟨exp', trace'⟩, hexp, h2⟩ := except_bind_eq_ok h1
+  dsimp only [pure, Except.pure] at h2
+  cases h2
+  exact ⟨modArt.circuit.valid, exportCertifiedTracePlan_depthCertified hexp⟩
 
 end DriverDischarge
 

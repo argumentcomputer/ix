@@ -32,7 +32,8 @@ flowchart LR
   FIR4 -- "Sq 4: DONE (6e2a4ca51, 8302c2819)" --> AIUR0
   AIUR0 -- "Sq 5: DONE (ed70c0252)" --> AIUR1
   AIUR1 -- "Sq 6: DONE (51ea5cef6)" --> CORE
-  CORE -- "Sq 7: DONE" --> OPT
+  CORE -- "Sq 7: DONE (220c34c58)" --> OPT
+  IX <-->|"Sq 8: DONE (BidirectionalClaim + IxVM-C)"| OPT
 ```
 
 | Square | Layer Transition | Status on `gb/ix-aiur-soundness` | Commits / Notes |
@@ -43,8 +44,8 @@ flowchart LR
 | **Sq 4** | `Fir ↔ Aiur Source` (`TypedLower`, `BigNatLower`, `TypedForward`, `BigNatForward`: `S4-01`..`S4-07`, `S5-03`) | **DONE** | [`6e2a4ca51`](../IxCCAiur/IxCCAiur/BigNatClaim.lean), [`8302c2819`](../IxCCAiur/IxCCAiur/BigNatForward.lean) (`TypedForward`, `BigNatForward`, `WordSim`, `BigNatWordBackward`, `Sq4Bridge`, `Audit` §17) |
 | **Sq 5** | `LinkPasses`, `CertifiedBindings23`, `InlineFuse`, `PartialEval`, `FieldLower`, `BoundSound` (`S5-01`..`S5-16`) | **DONE** | [`ed70c0252`](../IxCCAiur/IxCCAiur/Sq5Forward.lean) (`BigBoundHookBelow`, `ix_to_aiur_forward_sq1_to_sq5`, `Audit` §18) |
 | **Sq 6** | `Aiur.Modules.prepare ↔ Aiur.Core` (`S6-01`..`S6-06`, `S7-04`) | **DONE** | [`51ea5cef6`](../IxCCAiur/IxCCAiur/Sq6Bridge.lean) (`ExactEvalFn`, `WidthBridge`, `Represents`/`HeapCells`, `ix_to_aiur_forward_sq1_to_sq6_*`, `Aiur/Audit` + `IxCCAiur/Audit` §19) |
-| **Sq 7** | `Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` (`S7-01`..`S7-11`) | **DONE** | K-lane weighting fixes (MultiStark, Compression, Rust `WideOuter`), `Depth`/`Grouping`/`MultiStark` forward completeness, `MultiStarkBridgeExt` (segmented/bounded/policy/vectorized/multi-shard), `ExportCodec`, `SplitBridge`, `Sq7Bridge`, `Audit` §20 |
-| **Sq 8** | End-to-End Composition, `IxVMCertChain`, `PureVerifyBridge`, `Main`/`CertifiedBuild` (`S8-01`..`S8-07`) | **QUEUED** | Pin §7 `CircuitMeta` allowlist (`S8-02`), pin `rowCap` in `.ixa.pin.json`/verifier (`S8-04`), `BidirectionalClaim.lean` |
+| **Sq 7** | `Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` (`S7-01`..`S7-11`) | **DONE** | [`220c34c58`](../IxCCAiur/IxCCAiur/Sq7Bridge.lean) (K-lane weighting fixes in MultiStark/Compression/Rust `WideOuter`, `Depth`/`Grouping`/`MultiStark` forward completeness, `MultiStarkBridgeExt`, `ExportCodec`, `SplitBridge`, `Sq7Bridge`, `Audit` §20) |
+| **Sq 8** | End-to-End Composition, Bidirectional Claim & IxVM-C Closure (`S8-01`..`S8-08`) | **DONE** | [`BidirectionalClaim`](../IxCCAiur/IxCCAiur/BidirectionalClaim.lean), [`GroundedClaim`](../IxCCAiur/IxCCAiur/GroundedClaim.lean), [`Sq8FibCert`](../IxCCAiur/IxCCAiur/Sq8FibCert.lean), [`Sq8PartitionCoherence`](../IxCCAiur/IxCCAiur/Sq8PartitionCoherence.lean), [`Sq8IxVMCert`](../IxCCAiur/IxCCAiur/Sq8IxVMCert.lean), 23-binding allowlist + `--certified-general` + `.ixa.pin.json` `rowCap` pin, 3-disjunct collision-only `no-False`, `Audit` §21, `ClosureManifest` (`A=1`) |
 
 ---
 
@@ -126,7 +127,7 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 
 ---
 
-## 4. Completed Work on This Branch (Squares 1–7)
+## 4. Completed Work on This Branch (Squares 1–8)
 
 ### 4.1 Square 1 (`Ix Kernel ↔ IxCC.Src`, `S1-01`..`S1-12` — Commit `7648a23c6`)
 - **`IxCC/IxCCGrounding/Forward.lean`** (`S1-02`): Proved forward simulation (`Ix DefEq → Src.run`) on the total CBV computable fragment via backward grounding + termination witness + model faithfulness (`Ix.Kernel.VSet.OmegaUniverses`).
@@ -200,15 +201,54 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
   - Deduplicated [`Trace/Export.lean`](../Aiur/Aiur/Trace/Export.lean) pure/IO safety checks (adding `allMemWidthsBelowModulus`) and created [`Trace/ExportCodec.lean`](../Aiur/Aiur/Trace/ExportCodec.lean) with pure Lean v3/v4 trace-section decoders and machine-checked round-trip proofs.
   - Created [`Optimized/SplitBridge.lean`](../Aiur/Aiur/Optimized/SplitBridge.lean) (`S7-10`), refreshed [`Aiur/Aiur/Audit.lean`](../Aiur/Aiur/Audit.lean) TCB docs & 38 Square 7 axiom pins (`S7-11`), and created [`IxCCAiur/IxCCAiur/Sq7Bridge.lean`](../IxCCAiur/IxCCAiur/Sq7Bridge.lean) (`ix_to_aiur_forward_sq1_to_sq7_{checkMemo,multistark}`, `typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks`, `ixvmC_sound_of_stage2_segmented_goldilocks`, `typed_circuit_sound_big_of_vectorized_stage2_bounded_goldilocks`) pinned in [`IxCCAiur/IxCCAiur/Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean) §20.
 
+### 4.8 Square 8 (End-to-End Composition, Bidirectional Claim & IxVM-C Hardening, `S8-01`..`S8-08`)
+- **`S8-01` (End-to-End 8-Square Bidirectional Equivalence — `BidirectionalClaim.lean`):**
+  - Created [`IxCCAiur/IxCCAiur/BidirectionalClaim.lean`](../IxCCAiur/IxCCAiur/BidirectionalClaim.lean) unifying all 8 squares (`Ix ↔ IxCC.Src ↔ IxCC.Fir P0 ↔ IxCC.Fir P4 ↔ Aiur Source ↔ Linked Aiur ↔ Aiur Core ↔ Depth/Grouping/MultiStark`) into exact `↔` (`Iff`) equivalences between Ix kernel denotation (`SameDenotation`, `StrongModel` + `Denotes`, concrete `Ix.Kernel.VSet.{u}` under `VSet.OmegaUniverses.{u}`, and `DefEq`) and Goldilocks `Grouping.Plan.checkMemo` / Stage-2 Multi-STARK acceptance:
+    - `ix_to_aiur_bidirectional_checkMemo` (`_strongModel`, `_VSet`, `_relative`, `_relative_VSet`, `_defEq_VSet`),
+    - `ix_to_aiur_bidirectional_multistark` (`_VSet`, `_at_VSet`, `ix_to_aiur_multistark_segmented_implies_denotes_VSet`, `ix_to_aiur_checkMemo_iff_multistark`),
+    - `ix_to_aiur_bidirectional_typedCert` (`_VSet`, `_verifiedTypedCert_VSet` carrying `ArtifactBytesSpec` BLAKE3 pins),
+    - and concrete Goldilocks `K1.fib` non-vacuity witnesses (`fib_bidirectional_source_goldilocks`, `fib_5_bidirectional_goldilocks`, `fib_5_unconditional_forward_and_backward`, `fib_bidirectional_typedCert_goldilocks`, `fib_5_bidirectional_typedCert_goldilocks`).
+- **`S8-02` (Critical Live Bug Fixed — 23-Binding Allowlist & `--certified-build` / `--certified-general` CLI Gates):**
+  - Added canonical 23-binding allowlist enforcement (`certified23CanonicalAllowlist`, `certified23SymbolAllowed`, `certified23CanonicalNameFor?`, `certified23PairAllowed`, `validateCertifiedSchedule`) in [`Driver.lean`](../IxCCAiur/IxCCAiur/Driver.lean) and `checkCertifiedBindingsAllowlist` / `checkCertifiedBindingsAllowlist_sound` in [`CertifiedBuild.lean`](../IxCCAiur/IxCCAiur/CertifiedBuild.lean).
+  - Made `certifiedBindingsAllowlistOk` mandatory in `CertifiedCutoverReport.mandatoryOk` and rejected unauthenticated `.ixe` §7 `CircuitMeta` or arbitrary `--schedule` bindings under `--certified-build` in [`Main.lean`](../IxCCAiur/IxCCAiur/Main.lean).
+  - Added `--certified-general` CLI mode backed by `GeneralCertifiedReport` / `GeneralCertifiedHyps` (with mandatory `noBoundFunIdsOk` and `generalCertifiedChecks_implies_hyps`) for certified compilation of general non-IxVM programs.
+- **`S8-03` & `S8-04` (Parametric `hfuel` Bounds, `.ixa.pin.json` Provenance Pinning & `BigBoundHookBelow` Closure):**
+  - Pinned `rowCap`, `bindSlope`, `bindSlack`, `ptrSlope`, `ptrSlack`, and `maxRomDepth` into `.ixa.pin.json` via `Driver.pinJsonWithProvenance` and `Driver.ParametricHfuelPin.checkPinJson` ([`Driver.lean`](../IxCCAiur/IxCCAiur/Driver.lean), [`Main.lean`](../IxCCAiur/IxCCAiur/Main.lean)).
+  - Proved `checkStaticHfuelParametric_implies_ixvmGroupedClockBound_le`, `checkStaticHfuelParametric_ptrZero_fuel55_implies_bounds`, and concrete `by decide` non-vacuity on the real 3,394-function `IxVM.verify` manifest (`ixvm_parametric_hfuel_nonvacuous` at `(bindSlope=63, bindSlack=256, rowCap=2^30)` and `(bindSlope=500, bindSlack=4096, rowCap=2^30)`) in [`Sq8IxVMCert.lean`](../IxCCAiur/IxCCAiur/Sq8IxVMCert.lean), composing end-to-end with Square 5's `BigBoundHookBelow` (`Sq5BoundHookBelow.lean`).
+- **`S8-05` (Grounded General Claims, `ArtifactBytesSpec` & Concrete Kernel-Verified `K1.fib` Certificate):**
+  - Created [`IxCCAiur/IxCCAiur/GroundedClaim.lean`](../IxCCAiur/IxCCAiur/GroundedClaim.lean) lifting `CompiledCert.Cert`, `CompiledCert.TypedCert` (Nat, Enum, Word, Prod Nat Nat, Option Nat, List UInt8, ByteArray), Stage-2 Multi-STARK (`Sq7Bridge`), general `FirPassCompose.FirChain` + `BigNatLower` + `BigNatChainBridge` (beyond `natCoreProgram`), and `CertifiedBuild.GeneralCertifiedHyps` directly to `SameDenotation`, `StrongModel` + `Denotes`, and concrete `VSet.{u}` under `VSet.OmegaUniverses.{u}`.
+  - Extended [`CompiledCert.lean`](../IxCCAiur/IxCCAiur/CompiledCert.lean) with `ArtifactBytesSpec`, `VerifiedCert`, and `VerifiedTypedCert` binding `artifactBytes` to `Aiur.Trace.exportPreparedPlanWithEncoding` and `Aiur.Artifact.package`/`execution` with nonempty/magic-header proofs.
+  - Created [`IxCCAiur/IxCCAiur/Sq8FibCert.lean`](../IxCCAiur/IxCCAiur/Sq8FibCert.lean) constructing a concrete kernel-verified backend witness for `Fib.fibTypedModule` (`fibTypedModule_eq`, `fibGenericPrepare_ok`, `fibTypedWorld_source_ok`, `fibDepthPlanMod_ok`, unconditional backward soundness `fib_concrete_source_backward_eq_K1_fib`, forward completeness `fib_source_forward_checkMemo_of_K1_fib`, `fib_5_source_checkMemo`, plus full `TypedCert` wrappers `fibTypedCert`, `fib_concrete_typedCert_backward_eq_K1_fib`, `fib_5_checkMemo`).
+- **`S8-06` (Pure Trace-Plan Exporter & `noPtrEqWrapsOk` Discharge):**
+  - Added pure `Driver.exportCertifiedTracePlan`, `Driver.compileAndExportCertifiedTracePlan`, and `*_depthCertified` ([`Driver.lean`](../IxCCAiur/IxCCAiur/Driver.lean)), plus `CertifiedBuild.checkNoPtrEqWraps` / `noPtrEqWraps_implies_activePtrEqWraps_nil` / `hbud_of_noPtrEqWrapsOk` (mandatory `noPtrEqWrapsOk` in `CertifiedCutoverReport`).
+  - Discharged `physical`, `DepthCertified`, `dcfg.bits ≤ 24`, `groupPlan`, `WellFormedActivation`, and zero `PtrEq` clock budget directly from pure certified compilation (`Sq8IxVMCert.exportCertifiedTracePlan_discharge_five`, `certifiedCutover_extract_allowlist_and_hbud`, `h10_ixvmC_sound_of_compileAndExport_parametric_below`).
+- **`S8-07` (Elimination of `ModelAdviceRemapsAddr` — 3-Disjunct Collision-Only `no-False`):**
+  - Guarded channel-7 model advice insertion (`insertSimpleModels`, `insertOneRecIotas`, `insertRecAndIotaModels`, `insertProjModelPairsAux`, `insertProjModelsLoop`, `insertProjModelsIfPresent`) with `rt : WRoleTable` in [`IxVM/ClaimVerify.lean`](../IxCCAiur/IxCCAiur/IxVM/ClaimVerify.lean) and [`IxVM/PureVerify.lean`](../IxCCAiur/IxCCAiur/IxVM/PureVerify.lean) (with negative controls in [`IxVM/Fixtures.lean`](../IxCCAiur/IxCCAiur/IxVM/Fixtures.lean)), proved `ModelKeysDisjointRoles` invariants in [`IxVM/VerifySemantics.lean`](../IxCCAiur/IxCCAiur/IxVM/VerifySemantics.lean), and proved strictly **3-disjunct run-hashed BLAKE3 collision-only** `no-False` headlines (`ClaimBytesCollision ∨ RoleTableBytesCollision ∨ ConstBytesCollision`, **ZERO `ModelAdviceRemapsAddr` disjunct**, unconditionally for all `p.advice`) in [`IxVM/AxiomsTreeSemantics.lean`](../IxCCAiur/IxCCAiur/IxVM/AxiomsTreeSemantics.lean), [`IxVM/ConsistencyCorollary.lean`](../IxCCAiur/IxCCAiur/IxVM/ConsistencyCorollary.lean), and [`Sq8IxVMCert.lean`](../IxCCAiur/IxCCAiur/Sq8IxVMCert.lean) (`h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametric_below`, `h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet`).
+- **`S8-08` (General `n`-Shard Partition Coherence, `.reveal` Preimage Semantics & `eval_root` Merkle Authentication):**
+  - **General `n`-shard coherence ([`Sq8PartitionCoherence.lean`](../IxCCAiur/IxCCAiur/Sq8PartitionCoherence.lean)):** Discharged `PartitionOrderedCoherent` (`hCoh`) for arbitrary finite `n`-shard topologically ordered, dependency-closed DAGs (`TopoExecDAG`, `TopoShardOrdered`, `partitionOrderedCoherent_of_topoOrdered`), concrete `0/1/2/3/(n+2)`-shard witnesses (`topoExecDAG_n_shard_witness`), and `hCoh`-free composed sharded headlines (`compiledPartitionCoherence_of_topoOrdered`, `ixvmC_partition_glued_of_runOk_coherent_VSet`, `ixvmC_compiled_partition_glued_sound_coherent_VSet`).
+  - **`.reveal` commitment-preimage semantics:** Proved `VerifySemantics.RevealSemantic` / `verify_reveal_semantic` and `Sq8IxVMCert.ixvmKernelConclusion_reveal_semantic`.
+  - **Validators 10/11 `eval_root` Merkle authentication:** Added `evalRootOkCircuit` / `evalRootOkStore` / `evalRootOkStore_sound` and proved `verify_check{,Env}_v10_11_evalRoot_auth` and `Sq8IxVMCert.ixvmKernelConclusion_v10_11_evalRoot_auth` (`IxVMKernelConclusionExt`).
+- **Audit §21 & ClosureManifest Refresh:** Registered all 5 new Square 8 satellite modules in [`IxCCAiur/lakefile.toml`](../IxCCAiur/lakefile.toml), pinned 73 flagship Square 8 axiom fences in [`IxCCAiur/IxCCAiur/Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean) §21, and refreshed [`IxCCAiur/IxCCAiur/ClosureManifest.lean`](../IxCCAiur/IxCCAiur/ClosureManifest.lean) + [`Tests/Fixtures/ixvm-c-closure-manifest.txt`](../Tests/Fixtures/ixvm-c-closure-manifest.txt) (`A=1` `Init.Prelude Classical.choice` only).
+
 ---
 
-## 5. Remaining Findings & Remediation Plan (Square 8)
+## 5. Honest Final Trusted Computing Base (TCB) & Explicit Boundaries
 
-### 5.1 Square 8 (End-to-End Composition, `IxVM`, CLI/Driver — Queued)
-- **`S8-02` (Crit, live bug):** Under `--certified-build`, reject arbitrary `--schedule` and unauthenticated `.ixe` §7 `CircuitMeta` bindings unless matched against a content-address-pinned allowlist of the 23 certified bindings; make `certifiedBindingsAllowlistOk` mandatory in `CertifiedCutoverReport.mandatoryOk`.
-- **`S8-04` (Crit, remaining artifact/verifier pinning):** Pin the parametric `rowCap` (already gated in CLI via `checkStaticHfuelParametric` in Square 5) in `.ixa.pin.json` and the STARK verifier check so the deployed verifier enforces the exact same `rowCap` as the certified build.
-- **`S8-05` / `S8-06` / `S8-07`:** Bind `CompiledCert.artifactBytes` to `Aiur.Artifact.package`; invoke pure `exportPreparedPlanWithEncoding` in `Driver.compileTypedPackageCertifiedIO`; reject role-bound addresses in channel-7 model advice (`PureVerify.lean` / `ClaimVerify.lean`) to eliminate the `ModelAdviceRemapsAddr` disjunct.
-- **Final Headline (`BidirectionalClaim.lean`):** Compose Squares 1–8 into a single bidirectional equivalence theorem (`Denotes (f a) b ↔ ∃ trace, Plan.checkMemo ... = .ok ()`) on the certified total CBV fragment within resource bounds (`S8-03`'s `BigBoundHookBelow` threading is already done in `Sq5BoundHookBelow.lean`).
+All 8 squares of the **Ix Kernel ↔ Formal Aiur / Multi-STARK** commutation diagram are mechanically closed in Lean 4 under standard axioms `[propext, Classical.choice, Quot.sound]` only. The remaining boundaries below lie **outside** the pure Lean 4 mechanized proof kernel and constitute the explicit, auditable TCB of a deployed proof:
+
+1. **Cryptographic & Proof-System Assumptions (Plonky3 / Multi-STARK / FRI / LogUp / BLAKE3):**
+   - Cryptographic knowledge soundness of the Rust Plonky3 FRI polynomial commitment scheme, Fiat-Shamir transcript binding, and concrete verifier implementation. (LogUp algebraic soundness and Schwartz-Zippel failure probabilities over extension fields are formalized in [`MultiStarkBridgeExt.lean`](../Aiur/Aiur/MultiStarkBridgeExt.lean); FRI/PCS extraction remains a cryptographic assumption.)
+   - BLAKE3 collision resistance — exposed explicitly as the **only** three disjuncts (`ClaimBytesCollision ∨ RoleTableBytesCollision ∨ ConstBytesCollision`) in all `*_collisionOnly_*` `no-False` headlines (zero advice-remapping disjuncts remain).
+2. **Rust Host `.ixa` Lowering & Verifier Parity:**
+   - Operational equivalence between the Lean-formalized artifact/circuit semantics (`Aiur.Artifact`, `Aiur.MultiStarkSpec`, `Aiur.Trace.ExportCodec`) and the Rust host (`crates/aiur`) that deserializes `.ixa` packages, builds Plonky3 AIR matrices, and checks proofs.
+   - Deployment verification of the `.ixa.pin.json` provenance fields (`program_blake3`, `package_blake3`, `rowCap`, `bindSlope`, `bindSlack`, `ptrSlope`, `ptrSlack`, `maxRomDepth`) so the deployed verifier enforces the exact `rowCap` certified by `ixcc-aiur --certified-build`.
+3. **Per-Artifact Live CD3 Translator Execution on Box:**
+   - Running `ixvm-translate` / `Tools/box/mkall.sh` / `ixvm-translate-check-all` for each concrete recompiled closure artifact to produce its concrete `CD3RootAgreement` and `hRunTrans` witness (exercised live in Square 1 on the 3,705-theorem `IxccAll` closure).
+4. **Per-Artifact 23-Binding Fir `hBody` Clock Bounds:**
+   - While `CertifiedBindings23` discharges `BigBoundHookBelow` and `Sq8IxVMCert` discharges parametric `hfuel` bounds (`checkStaticHfuelParametric`), any concrete compiled artifact linking a subset of the 23 allowlisted bindings must still supply its per-artifact Fir body clock-budget / `BigBoundSoundRelativeBelow` proof for the linked binding bodies.
+5. **Set-Theoretic Universe Axiom (`VSet.OmegaUniverses`) & `Modules.Ref` `BEq` Opacity:**
+   - Concrete `Ix.Kernel.VSet.{u}` consistency corollaries take `hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}` (Grothendieck/inaccessible universes in ZFC, unavoidable for modeling a hierarchy of dependent type universes by Gödel's second incompleteness theorem).
+   - Because `Aiur.Modules.instBEqRef.beq` in [`Aiur/Aiur/Modules/AST.lean`](../Aiur/Aiur/Modules/AST.lean) is compiled as `opaque`, the `Modules.Prepared`/`CompiledCert.TypedCert` wrappers in [`Sq8FibCert.lean`](../IxCCAiur/IxCCAiur/Sq8FibCert.lean) carry the 1-line reflexivity hypothesis `hRefRefl : ∀ r : Modules.Ref, (r == r) = true` (while `Sq8FibCert`'s source/artifact/physical/depth-plan backward & forward `checkMemo` theorems are 100% unconditional).
 
 ---
 

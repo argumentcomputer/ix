@@ -220,6 +220,21 @@ def axiomsTreeOkStore (s : Store) (hasAxioms : Bool) (axiomsAddr : DigestWords) 
   | false => true
   | true => (loadAssumptionTreeStore s axiomsAddr).ok
 
+/-- Authenticate trailing 32-byte `eval_root` from `s.trees` on validators `10`/`11`
+(accepts `zeroDigestWords` or a Merkle-authenticated tree in `s.trees`; vacuously `true`
+on validators `3`/`4`). -/
+def evalRootOkStore (s : Store) (validator : Nat) (rest : ByteList) : Bool :=
+  match Nat.beq validator 10 || Nat.beq validator 11 with
+  | false => true
+  | true =>
+    let pEval := parseAddrWords rest
+    match pEval.ok with
+    | false => false
+    | true =>
+      match digestWordsEq pEval.addr zeroDigestWords with
+      | true => true
+      | false => (loadAssumptionTreeStore s pEval.addr).ok
+
 /-- Load and authenticate a `RoleTable` from `s.roles`. -/
 def loadRoleTableStore (s : Store) (bindingAddr : DigestWords) : Option WRoleTable :=
   match s.readRole bindingAddr with
@@ -478,16 +493,16 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
                   match pTail.ok with
                   | false => fail
                   | true =>
-                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                    match insertSimpleModels rt st1.modelKeys typeKeys pTail.typeModels with
                     | none => fail
                     | some mk1 =>
-                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                      match insertSimpleModels rt mk1 ctorKeys pTail.ctorModels with
                       | none => fail
                       | some mk2 =>
-                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                        match insertRecAndIotaModels rt mk2 indLvls recMetas pTail.recModels pTail.iotas with
                         | none => fail
                         | some mk3 =>
-                          match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                          match insertProjModelsIfPresent rt lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
                             let st2 : LoadedEnv :=
@@ -1427,6 +1442,9 @@ def prepareCheckStore (s : Store) (validator : Nat) (payload : ByteList) :
           match checkTrailingRest validator pAsm.rest with
           | false => none
           | true =>
+            match evalRootOkStore s validator pAsm.rest with
+            | false => none
+            | true =>
             match axiomsTreeOkStore s pCtx.hasAxioms pCtx.axiomsAddr with
             | false => none
             | true =>
@@ -1530,6 +1548,9 @@ def prepareCheckEnvStore (s : Store) (validator : Nat) (payload : ByteList) :
           match checkTrailingRest validator pAsm.rest with
           | false => none
           | true =>
+            match evalRootOkStore s validator pAsm.rest with
+            | false => none
+            | true =>
             match axiomsTreeOkStore s pCtx.hasAxioms pCtx.axiomsAddr with
             | false => none
             | true =>

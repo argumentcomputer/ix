@@ -3791,7 +3791,7 @@ def collectRecBlockMeta (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
     go 0 rms
   | _ => none
 
-def insertSimpleModels (acc : AddrModelTrie)
+def insertSimpleModels (rt : WRoleTable) (acc : AddrModelTrie)
     (ks : List (Key .anon)) (as : List DigestWords) : Option AddrModelTrie :=
   match ks with
   | [] =>
@@ -3802,37 +3802,52 @@ def insertSimpleModels (acc : AddrModelTrie)
     match as with
     | [] => none
     | a :: as' =>
-      insertSimpleModels (addrModelInsert acc a { key := auxKey k .model, remapLarge := false, indLvls := 0 }) ks' as'
+      match lookupRoleByAddr rt a with
+      | some _ => none
+      | none =>
+        insertSimpleModels rt (addrModelInsert acc a { key := auxKey k .model, remapLarge := false, indLvls := 0 }) ks' as'
 
-def insertOneRecIotas (acc : AddrModelTrie) (rKey : Key .anon)
+def insertOneRecIotas (rt : WRoleTable) (acc : AddrModelTrie) (rKey : Key .anon)
     (isLarge : Bool) (indLvls : Nat) (j : Nat) :
     Nat → List DigestWords → Option (AddrModelTrie × List DigestWords)
   | 0, iotas => some (acc, iotas)
   | rem + 1, a :: rest =>
-    let entry : ModelKeyEntry :=
-      { key := auxKey (auxKey rKey .model) (.iota j), remapLarge := isLarge, indLvls := indLvls }
-    insertOneRecIotas (addrModelInsert acc a entry) rKey isLarge indLvls (Nat.succ j) rem rest
+    match lookupRoleByAddr rt a with
+    | some _ => none
+    | none =>
+      let entry : ModelKeyEntry :=
+        { key := auxKey (auxKey rKey .model) (.iota j), remapLarge := isLarge, indLvls := indLvls }
+      insertOneRecIotas rt (addrModelInsert acc a entry) rKey isLarge indLvls (Nat.succ j) rem rest
   | _ + 1, [] => none
 
-def insertRecAndIotaModels (acc : AddrModelTrie) (indLvls : Nat) :
+def insertRecAndIotaModels (rt : WRoleTable) (acc : AddrModelTrie) (indLvls : Nat) :
     List ModelRecMeta → List DigestWords → List DigestWords → Option AddrModelTrie
   | [], [], [] => some acc
   | m :: ms, rm :: rms, iotas =>
-    let acc1 := addrModelInsert acc rm
-      { key := auxKey m.key .model, remapLarge := m.isLarge, indLvls := indLvls }
-    match insertOneRecIotas acc1 m.key m.isLarge indLvls 0 m.numRules iotas with
-    | none => none
-    | some (acc2, restIotas) => insertRecAndIotaModels acc2 indLvls ms rms restIotas
+    match lookupRoleByAddr rt rm with
+    | some _ => none
+    | none =>
+      let acc1 := addrModelInsert acc rm
+        { key := auxKey m.key .model, remapLarge := m.isLarge, indLvls := indLvls }
+      match insertOneRecIotas rt acc1 m.key m.isLarge indLvls 0 m.numRules iotas with
+      | none => none
+      | some (acc2, restIotas) => insertRecAndIotaModels rt acc2 indLvls ms rms restIotas
   | _, _, _ => none
 
-def insertProjModelPairsAux (acc : AddrModelTrie) (tKey : Key .anon) (i : Nat) :
+def insertProjModelPairsAux (rt : WRoleTable) (acc : AddrModelTrie) (tKey : Key .anon) (i : Nat) :
     List DigestWords → Option AddrModelTrie
   | [] => some acc
   | pAddr :: ioAddr :: rest =>
-    let pKey := projModelName tKey i
-    let acc1 := addrModelInsert acc pAddr { key := pKey, remapLarge := false, indLvls := 0 }
-    let acc2 := addrModelInsert acc1 ioAddr { key := auxKey pKey .projIota, remapLarge := false, indLvls := 0 }
-    insertProjModelPairsAux acc2 tKey (Nat.succ i) rest
+    match lookupRoleByAddr rt pAddr with
+    | some _ => none
+    | none =>
+      match lookupRoleByAddr rt ioAddr with
+      | some _ => none
+      | none =>
+        let pKey := projModelName tKey i
+        let acc1 := addrModelInsert acc pAddr { key := pKey, remapLarge := false, indLvls := 0 }
+        let acc2 := addrModelInsert acc1 ioAddr { key := auxKey pKey .projIota, remapLarge := false, indLvls := 0 }
+        insertProjModelPairsAux rt acc2 tKey (Nat.succ i) rest
   | [_] => none
 
 def nthWUniv? : List WUniv → Nat → Option WUniv
@@ -3859,7 +3874,7 @@ def wIndTypeSortNever (c : WConstant) (nParams : Nat) (e : WExpr) : Bool :=
     | .var _ | .ref .. | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
     | .app .. | .lam .. | .all .. | .letE .. | .letTail .. | .share _ => false
 
-def insertProjModelsLoop (c : WConstant) (acc : AddrModelTrie)
+def insertProjModelsLoop (rt : WRoleTable) (c : WConstant) (acc : AddrModelTrie)
     (typeKeys : List (Key .anon)) (ms : List WMutConst) (tail : ByteList) :
     Option AddrModelTrie :=
   match tail with
@@ -3887,26 +3902,26 @@ def insertProjModelsLoop (c : WConstant) (acc : AddrModelTrie)
                   | true => some ct.fields
                   | false => none
           match eligFields with
-          | none => insertProjModelsLoop c acc restKeys restMs tail
+          | none => insertProjModelsLoop rt c acc restKeys restMs tail
           | some nF =>
             let pProjs := parseAddrWordsList (Nat.add nF nF) tail
             match pProjs.ok with
             | false => some acc
             | true =>
-              match insertProjModelPairsAux acc tKey 0 pProjs.vals with
+              match insertProjModelPairsAux rt acc tKey 0 pProjs.vals with
               | none => none
-              | some acc' => insertProjModelsLoop c acc' restKeys restMs pProjs.rest
-      | .defn _ => insertProjModelsLoop c acc typeKeys restMs tail
-      | .recr _ => insertProjModelsLoop c acc typeKeys restMs tail
+              | some acc' => insertProjModelsLoop rt c acc' restKeys restMs pProjs.rest
+      | .defn _ => insertProjModelsLoop rt c acc typeKeys restMs tail
+      | .recr _ => insertProjModelsLoop rt c acc typeKeys restMs tail
 
 /-- For every projection-eligible member (single-constructor, 0-index, non-`Prop`, `fields > 0`,
 matching `Ix/IxVM/Model.lean:ixonMemberProjEligible` for both single- and multi-type mutual blocks)
 whose channel-7 payload carries trailing `(proj_i, proj_i.iota)` pairs, register their key overrides
-in `modelKeys`. -/
-def insertProjModelsIfPresent (c : WConstant) (acc : AddrModelTrie)
+in `modelKeys`. Fails closed if any channel-7 advice address is bound in `rt`. -/
+def insertProjModelsIfPresent (rt : WRoleTable) (c : WConstant) (acc : AddrModelTrie)
     (typeKeys : List (Key .anon)) (ms : List WMutConst) (tail : ByteList) :
     Option AddrModelTrie :=
-  insertProjModelsLoop c acc typeKeys ms tail
+  insertProjModelsLoop rt c acc typeKeys ms tail
 
 def addrSetInsertList (acc : AddrNatTrie) : List DigestWords → AddrNatTrie
   | [] => acc
@@ -8153,16 +8168,16 @@ def loadModelAdviceCircuit (rt : WRoleTable) (blockAddr : DigestWords) (st : Loa
                   match pTail.ok with
                   | false => fail
                   | true =>
-                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                    match insertSimpleModels rt st1.modelKeys typeKeys pTail.typeModels with
                     | none => fail
                     | some mk1 =>
-                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                      match insertSimpleModels rt mk1 ctorKeys pTail.ctorModels with
                       | none => fail
                       | some mk2 =>
-                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                        match insertRecAndIotaModels rt mk2 indLvls recMetas pTail.recModels pTail.iotas with
                         | none => fail
                         | some mk3 =>
-                          match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                          match insertProjModelsIfPresent rt lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
                             let st2 : LoadedEnv :=
@@ -9973,6 +9988,20 @@ def axiomsTreeOkCircuit (hasAxioms : Bool) (axiomsAddr : DigestWords) : Bool :=
   | false => true
   | true => (loadAssumptionTreeCircuit axiomsAddr).ok
 
+/-- Authenticate trailing 32-byte `eval_root` on validators `10`/`11` (accepts `zeroDigestWords`
+or a Merkle-authenticated tree on channel 1; vacuously `true` on validators `3`/`4`). -/
+def evalRootOkCircuit (validator : Nat) (rest : ByteList) : Bool :=
+  match Nat.beq validator 10 || Nat.beq validator 11 with
+  | false => true
+  | true =>
+    let pEval := parseAddrWords rest
+    match pEval.ok with
+    | false => false
+    | true =>
+      match digestWordsEq pEval.addr zeroDigestWords with
+      | true => true
+      | false => (loadAssumptionTreeCircuit pEval.addr).ok
+
 /-- Check that every constructor projection of `ind` at `(blockAddr, idx)` is stored in `trie`
 under its strict role-table key `keyOfAddr rt` (`D2`). -/
 def seedCtorsStoredCircuit (rt : WRoleTable) (trie : FinalTrie .anon)
@@ -10116,6 +10145,9 @@ def prepareCheckCircuit (validator : Nat) (payload : ByteList) : Option Prepared
           match checkTrailingRest validator pAsm.rest with
           | false => none
           | true =>
+            match evalRootOkCircuit validator pAsm.rest with
+            | false => none
+            | true =>
             match axiomsTreeOkCircuit pCtx.hasAxioms pCtx.axiomsAddr with
             | false => none
             | true =>
@@ -10227,6 +10259,9 @@ def prepareCheckEnvCircuit (validator : Nat) (payload : ByteList) : Option Prepa
           match checkTrailingRest validator pAsm.rest with
           | false => none
           | true =>
+            match evalRootOkCircuit validator pAsm.rest with
+            | false => none
+            | true =>
             match axiomsTreeOkCircuit pCtx.hasAxioms pCtx.axiomsAddr with
             | false => none
             | true =>
@@ -10794,16 +10829,16 @@ def loadModelAdvicePure (store : PureStore) (hashWordsFn : ByteList → DigestWo
                   match pTail.ok with
                   | false => fail
                   | true =>
-                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                    match insertSimpleModels rt st1.modelKeys typeKeys pTail.typeModels with
                     | none => fail
                     | some mk1 =>
-                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                      match insertSimpleModels rt mk1 ctorKeys pTail.ctorModels with
                       | none => fail
                       | some mk2 =>
-                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                        match insertRecAndIotaModels rt mk2 indLvls recMetas pTail.recModels pTail.iotas with
                         | none => fail
                         | some mk3 =>
-                          match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                          match insertProjModelsIfPresent rt lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
                             let st2 : LoadedEnv :=

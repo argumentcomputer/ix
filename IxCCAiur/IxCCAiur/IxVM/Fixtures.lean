@@ -1184,8 +1184,10 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
        let tailBytes :=
          prependDigestWords p0 (prependDigestWords i0
            (prependDigestWords p1 (digestWordsToByteList i1)))
+       let emptyRT : WRoleTable :=
+         { version := 1, bound := [], evidence := [], byAddr := .empty }
        let okPropPlusType :=
-         match insertProjModelsIfPresent dummyC .empty [tKey1, tKey2]
+         match insertProjModelsIfPresent emptyRT dummyC .empty [tKey1, tKey2]
                  [mkInd 0 1, mkInd 1 2] tailBytes with
          | some mk =>
            match addrModelLookup mk p0, addrModelLookup mk i0,
@@ -1198,7 +1200,7 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
            | _, _, _, _ => false
          | none => false
        let okTwoTypes :=
-         match insertProjModelsIfPresent dummyC .empty [tKey1, tKey2]
+         match insertProjModelsIfPresent emptyRT dummyC .empty [tKey1, tKey2]
                  [mkInd 1 1, mkInd 1 1] tailBytes with
          | some mk =>
            match addrModelLookup mk p0, addrModelLookup mk p1 with
@@ -1348,5 +1350,55 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
            (.memberProj wFake [0] 0 0)).isNone
        okParse && okDepPos && okDepNegTarget && okDepNegEmpty &&
        okBasisPos && okBasisNegNonBasis && okMemPos && okMemNegForged
+
+/-! ## Suite 34: Square 8 Negative Controls (`S8-07` Role-Table Advice Guard & `S8-08` `eval_root` Auth) -/
+
+-- 34a (`S8-07`): Channel-7 model advice insertion (`insertSimpleModels`, `insertOneRecIotas`,
+-- `insertRecAndIotaModels`, `insertProjModelPairsAux`, `insertProjModelsIfPresent`) rejects (`none`)
+-- ANY advice address bound in `rt` (here `falseAddr` bound to `Role.false`, `roleIdx = 16`),
+-- while accepting unbound addresses.
+#guard let falseAddr := mkTestAddr 500
+       let okAddr1 := mkTestAddr 501
+       let okAddr2 := mkTestAddr 502
+       let rtFalse : WRoleTable :=
+         { version := 1
+           bound := [{ roleIdx := 16, addr := falseAddr }]
+           evidence := []
+           byAddr := addrNatInsert .empty falseAddr 17 }
+       let k0 : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 510))
+       let meta0 : ModelRecMeta := { key := k0, numRules := 1, isLarge := false }
+       let okSimplePos := (insertSimpleModels rtFalse .empty [k0] [okAddr1]).isSome
+       let okSimpleNeg := (insertSimpleModels rtFalse .empty [k0] [falseAddr]).isNone
+       let okIotaPos := (insertOneRecIotas rtFalse .empty k0 false 0 0 1 [okAddr1]).isSome
+       let okIotaNeg := (insertOneRecIotas rtFalse .empty k0 false 0 0 1 [falseAddr]).isNone
+       let okRecPos := (insertRecAndIotaModels rtFalse .empty 0 [meta0] [okAddr1] [okAddr2]).isSome
+       let okRecNegRm := (insertRecAndIotaModels rtFalse .empty 0 [meta0] [falseAddr] [okAddr2]).isNone
+       let okRecNegIo := (insertRecAndIotaModels rtFalse .empty 0 [meta0] [okAddr1] [falseAddr]).isNone
+       let okProjPos := (insertProjModelPairsAux rtFalse .empty k0 0 [okAddr1, okAddr2]).isSome
+       let okProjNegP := (insertProjModelPairsAux rtFalse .empty k0 0 [falseAddr, okAddr2]).isNone
+       let okProjNegIo := (insertProjModelPairsAux rtFalse .empty k0 0 [okAddr1, falseAddr]).isNone
+       okSimplePos && okSimpleNeg && okIotaPos && okIotaNeg &&
+       okRecPos && okRecNegRm && okRecNegIo &&
+       okProjPos && okProjNegP && okProjNegIo
+
+-- 34b (`S8-08`): `evalRootOkStore` on validators `10`/`11` accepts `zeroDigestWords` and a
+-- Merkle-authenticated tree root present in `p.trees`, and rejects an unauthenticated non-zero
+-- `eval_root` (while validators `3`/`4` remain vacuously accepted).
+#guard let pTrees : IxCCAiur.IxVM.VerifyParams :=
+         { claim := .nil, trees := [wordEntry (treeRoot, treeBytes)] }
+       let s := pTrees.index
+       let zeroBytes := digestWordsToByteList zeroDigestWords
+       let unauthBytes := digestWordsToByteList (mkTestAddr 555)
+       let okZero10 := IxCCAiur.IxVM.evalRootOkStore s 10 zeroBytes
+       let okZero11 := IxCCAiur.IxVM.evalRootOkStore s 11 zeroBytes
+       let okAuth10 := IxCCAiur.IxVM.evalRootOkStore s 10 treeRoot
+       let okAuth11 := IxCCAiur.IxVM.evalRootOkStore s 11 treeRoot
+       let negUnauth10 := !IxCCAiur.IxVM.evalRootOkStore s 10 unauthBytes
+       let negUnauth11 := !IxCCAiur.IxVM.evalRootOkStore s 11 unauthBytes
+       let negTrunc10 := !IxCCAiur.IxVM.evalRootOkStore s 10 (.cons 1 .nil)
+       let okV3 := IxCCAiur.IxVM.evalRootOkStore s 3 .nil
+       let okV4 := IxCCAiur.IxVM.evalRootOkStore s 4 .nil
+       okZero10 && okZero11 && okAuth10 && okAuth11 &&
+       negUnauth10 && negUnauth11 && negTrunc10 && okV3 && okV4
 
 end IxCCAiur.IxVM.Fixtures

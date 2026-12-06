@@ -915,15 +915,37 @@ theorem axiomInfo_policy_of_constOrigin {rt : WRoleTable} {st : LoadedEnv} {cv :
     · exact Or.inr (Or.inr (Or.inr (Or.inl hAux)))
     · rcases hKinds with ⟨_, _, hEq⟩ | ⟨_, _, _, hEq⟩ | ⟨_, _, _, _, hEq⟩ <;> exact nomatch hEq
 
-/-- Full non-vacuous semantic conclusion for an accepted self-contained Validator `10`/`11`
-`Check` claim (`Ix.DynamicLink.EvalAssumedClaim`, `§3.5` / `A2-F9` / `B1c-8`):
-decodes via `Ix.DynamicLink.deEvalAssumedClaim` including the exact trailing 32-byte
-`evalAssumptions` (`eval_root`), authenticates the role table and optional `axioms` tree, and
-proves the checked kernel environment satisfies a **strictly stronger** self-contained proof with
-`AxiomPolicyInLoaded` (zero user axioms and zero unverified `eval_root` rules installed).
+/-- **Merkle authentication of trailing `eval_root` on validators `10`/`11` (`S8-08` part 3):**
+whenever `v = 10 ∨ v = 11`, `checkTrailingRest v rest = true`, and
+`evalRootOkStore p.index v rest = true`, the trailing 32-byte `eval_root` address is either
+`zeroDigestWords` (empty eval-assumptions marker) OR a Merkle-authenticated tree root present in
+`p.trees` (`∃ evalLeaves, AuthATreeIn p (parseAddrWords rest).addr evalLeaves`). -/
+theorem evalRootOkStore_sound {p : VerifyParams} {v : Nat} {rest : ByteList}
+    (hv : v = 10 ∨ v = 11)
+    (htr : checkTrailingRest v rest = true)
+    (heval : evalRootOkStore p.index v rest = true) :
+    (parseAddrWords rest).addr = zeroDigestWords ∨
+    ∃ evalLeaves, AuthATreeIn p (parseAddrWords rest).addr evalLeaves := by
+  have hvB : (Nat.beq v 10 || Nat.beq v 11) = true := by
+    rcases hv with rfl | rfl <;> decide
+  have hpOk : (parseAddrWords rest).ok = true := ((checkTrailingRest_10_11 hv).mp htr).1
+  unfold evalRootOkStore at heval
+  rw [hvB] at heval; dsimp only at heval
+  rw [hpOk] at heval; dsimp only at heval
+  cases hz : digestWordsEq (parseAddrWords rest).addr zeroDigestWords with
+  | true => exact Or.inl (digestWordsEq_eq_true hz)
+  | false =>
+    rw [hz] at heval; dsimp only at heval
+    exact Or.inr ⟨digestWordsListToList (loadAssumptionTreeStore p.index (parseAddrWords rest).addr).leaves,
+      loadAssumptionTreeStore_sound rfl heval⟩
 
-*Scope note (`B1c-8`):* `eval_root` is parsed syntactically as 32 trailing bytes before EOF and
-is NOT Merkle-authenticated against `p.trees` by `IxCCAiur.IxVM.verify`. -/
+/-- Full non-vacuous semantic conclusion for an accepted self-contained Validator `10`/`11`
+`Check` claim (`Ix.DynamicLink.EvalAssumedClaim`, `§3.5` / `A2-F9` / `B1c-8` / `S8-08`):
+decodes via `Ix.DynamicLink.deEvalAssumedClaim` including the exact trailing 32-byte
+`evalAssumptions` (`eval_root`), authenticates the role table, optional `axioms` tree, and
+non-zero `eval_root` Merkle tree (`pEval.addr = zeroDigestWords ∨ ∃ evalLeaves, AuthATreeIn ...`),
+and proves the checked kernel environment satisfies a **strictly stronger** self-contained proof
+with `AxiomPolicyInLoaded` (zero user axioms and zero unverified `eval_root` rules installed). -/
 def CheckEvalAssumedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
   blake3PureWords p.claim = d ∧
@@ -944,6 +966,7 @@ def CheckEvalAssumedSemantic (V : Type w) [SetTheory V]
     parseAddrWords pAsm.rest = pEval ∧
     pEval.ok = true ∧
     pEval.rest = .nil ∧
+    (pEval.addr = zeroDigestWords ∨ ∃ evalLeaves, AuthATreeIn p pEval.addr evalLeaves) ∧
     (ByteListOk p.claim →
       Ix.DynamicLink.deEvalAssumedClaim (byteArrayOfByteList p.claim) =
         .ok {
@@ -968,12 +991,13 @@ def CheckEvalAssumedSemantic (V : Type w) [SetTheory V]
     (∀ cv, ConstantInfo.axiomInfo cv ∈ env.consts → AxiomPolicyInLoaded rt st cv) ∧
     SeedStoredInEnv rt p env pTarget.addr ∧
     LoadedEnvInv p.index st ∧
+    ModelKeysDisjointRoles rt st.modelKeys ∧
     BlobTrieAuthIn p st.blobs ∧
     (p.advice = [] → st.modelKeys = .empty) ∧
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted self-contained Validator `10`/`11`
-`CheckEnv` claim (`Ix.DynamicLink.EvalAssumedClaim`, `§3.5` / `A2-F9` / `B1c-8`). -/
+`CheckEnv` claim (`Ix.DynamicLink.EvalAssumedClaim`, `§3.5` / `A2-F9` / `B1c-8` / `S8-08`). -/
 def CheckEnvEvalAssumedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
   blake3PureWords p.claim = d ∧
@@ -994,6 +1018,7 @@ def CheckEnvEvalAssumedSemantic (V : Type w) [SetTheory V]
     parseAddrWords pAsm.rest = pEval ∧
     pEval.ok = true ∧
     pEval.rest = .nil ∧
+    (pEval.addr = zeroDigestWords ∨ ∃ evalLeaves, AuthATreeIn p pEval.addr evalLeaves) ∧
     (ByteListOk p.claim →
       Ix.DynamicLink.deEvalAssumedClaim (byteArrayOfByteList p.claim) =
         .ok {
@@ -1019,11 +1044,12 @@ def CheckEnvEvalAssumedSemantic (V : Type w) [SetTheory V]
     (∀ cv, ConstantInfo.axiomInfo cv ∈ env.consts → AxiomPolicyInLoaded rt st cv) ∧
     (∀ a ∈ seeds, addrIsInertRole rt a = false ∧ SeedStoredInEnv rt p env a) ∧
     LoadedEnvInv p.index st ∧
+    ModelKeysDisjointRoles rt st.modelKeys ∧
     BlobTrieAuthIn p st.blobs ∧
     (p.advice = [] → st.modelKeys = .empty) ∧
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
-/-- **Headline Theorem (`§3.5` / `A2-F9` / `B1c-8`): Self-contained Validator `10`/`11` `Check`
+/-- **Headline Theorem (`§3.5` / `A2-F9` / `B1c-8` / `S8-08`): Self-contained Validator `10`/`11` `Check`
 semantic soundness directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
 theorem verify_check_v10_11_selfContained_semantic (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
@@ -1036,15 +1062,16 @@ theorem verify_check_v10_11_selfContained_semantic (V : Type w) [SetTheory V]
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
     (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
   obtain ⟨hHash, hdr, pCtx, pTarget, pAsm, rt, st, env, hhdr, hhdrOk, hk, _,
-    hpCtx, hpCtxOk, hpTarget, hpTargetOk, hpAsm, hpAsmOk, hpAsmNone, hTrail, _,
-    hRT, hAx, hNotInert, hModT, hBundle, hMod, hCons, hSeed, hInv, hBlobs, hNoAdv, hOrig⟩ :=
+    hpCtx, hpCtxOk, hpTarget, hpTargetOk, hpAsm, hpAsmOk, hpAsmNone, hTrail, hEvalOk, _,
+    hRT, hAx, hNotInert, hModT, hBundle, hMod, hCons, hSeed, hInv, hDisj, hBlobs, hNoAdv, hOrig⟩ :=
     verify_check_selfContained_semantic V h hKind hNoAsm
   have hValHdr : hdr.validator = 10 ∨ hdr.validator = 11 := hhdr ▸ hVal
   obtain ⟨hpEvalOk, hpEvalEnd⟩ := (checkTrailingRest_10_11 hValHdr).mp hTrail
+  have hEvalAuth := evalRootOkStore_sound hValHdr hTrail hEvalOk
   refine ⟨hHash, hdr, pCtx, pTarget, pAsm, parseAddrWords pAsm.rest, rt, st, env,
     hhdr, hhdrOk, hk, hValHdr, hpCtx, hpCtxOk, hpTarget, hpTargetOk,
-    hpAsm, hpAsmOk, hpAsmNone, rfl, hpEvalOk, hpEvalEnd, ?_,
-    hRT, hAx, hNotInert, hModT, hBundle, hMod, hCons, ?_, hSeed, hInv, hBlobs, hNoAdv, hOrig⟩
+    hpAsm, hpAsmOk, hpAsmNone, rfl, hpEvalOk, hpEvalEnd, hEvalAuth, ?_,
+    hRT, hAx, hNotInert, hModT, hBundle, hMod, hCons, ?_, hSeed, hInv, hDisj, hBlobs, hNoAdv, hOrig⟩
   · intro hOk
     have hde := wireCheck_v10_11_refines_deEvalAssumedClaim hOk hhdr hhdrOk hk hValHdr
       hpCtx hpCtxOk hpTarget hpTargetOk hpAsm hpAsmOk rfl hpEvalOk hpEvalEnd
@@ -1053,7 +1080,7 @@ theorem verify_check_v10_11_selfContained_semantic (V : Type w) [SetTheory V]
   · intro cv hmem
     exact axiomInfo_policy_of_constOrigin (hOrig (.axiomInfo cv) hmem)
 
-/-- **Headline Theorem (`§3.5` / `A2-F9` / `B1c-8`): Self-contained Validator `10`/`11` `CheckEnv`
+/-- **Headline Theorem (`§3.5` / `A2-F9` / `B1c-8` / `S8-08`): Self-contained Validator `10`/`11` `CheckEnv`
 semantic soundness directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
 theorem verify_checkEnv_v10_11_selfContained_semantic (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
@@ -1066,15 +1093,16 @@ theorem verify_checkEnv_v10_11_selfContained_semantic (V : Type w) [SetTheory V]
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
     (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
   obtain ⟨hHash, hdr, pCtx, pRoot, pAsm, rt, st, seeds, env, hhdr, hhdrOk, hk, _,
-    hpCtx, hpCtxOk, hpRoot, hpRootOk, hpAsm, hpAsmOk, hpAsmNone, hTrail, _,
-    hRT, hAx, hSeedsTree, hSeedsNe, hModT, hBundle, hMod, hCons, hAll, hInv, hBlobs, hNoAdv, hOrig⟩ :=
+    hpCtx, hpCtxOk, hpRoot, hpRootOk, hpAsm, hpAsmOk, hpAsmNone, hTrail, hEvalOk, _,
+    hRT, hAx, hSeedsTree, hSeedsNe, hModT, hBundle, hMod, hCons, hAll, hInv, hDisj, hBlobs, hNoAdv, hOrig⟩ :=
     verify_checkEnv_selfContained_semantic V h hKind hNoAsm
   have hValHdr : hdr.validator = 10 ∨ hdr.validator = 11 := hhdr ▸ hVal
   obtain ⟨hpEvalOk, hpEvalEnd⟩ := (checkTrailingRest_10_11 hValHdr).mp hTrail
+  have hEvalAuth := evalRootOkStore_sound hValHdr hTrail hEvalOk
   refine ⟨hHash, hdr, pCtx, pRoot, pAsm, parseAddrWords pAsm.rest, rt, st, seeds, env,
     hhdr, hhdrOk, hk, hValHdr, hpCtx, hpCtxOk, hpRoot, hpRootOk,
-    hpAsm, hpAsmOk, hpAsmNone, rfl, hpEvalOk, hpEvalEnd, ?_,
-    hRT, hAx, hSeedsTree, hSeedsNe, hModT, hBundle, hMod, hCons, ?_, hAll, hInv, hBlobs, hNoAdv, hOrig⟩
+    hpAsm, hpAsmOk, hpAsmNone, rfl, hpEvalOk, hpEvalEnd, hEvalAuth, ?_,
+    hRT, hAx, hSeedsTree, hSeedsNe, hModT, hBundle, hMod, hCons, ?_, hAll, hInv, hDisj, hBlobs, hNoAdv, hOrig⟩
   · intro hOk
     have hde := wireCheckEnv_v10_11_refines_deEvalAssumedClaim hOk hhdr hhdrOk hk hValHdr
       hpCtx hpCtxOk hpRoot hpRootOk hpAsm hpAsmOk rfl hpEvalOk hpEvalEnd
@@ -1082,6 +1110,138 @@ theorem verify_checkEnv_v10_11_selfContained_semantic (V : Type w) [SetTheory V]
     exact hde
   · intro cv hmem
     exact axiomInfo_policy_of_constOrigin (hOrig (.axiomInfo cv) hmem)
+
+/-- **Unconditional Validator `10`/`11` `Check` `eval_root` Merkle Authentication (`S8-08` part 3):**
+for ANY accepted validator `10` or `11` `Check` claim (self-contained OR compositional, zero
+`SetTheory` hypothesis required), the trailing 32-byte `eval_root` is either `zeroDigestWords`
+or a Merkle-authenticated tree root present in `p.trees` (`AuthATreeIn`). -/
+theorem verify_check_v10_11_evalRoot_auth
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .check)
+    (hVal : (parseClaimHeader p.claim).validator = 10 ∨
+            (parseClaimHeader p.claim).validator = 11) :
+    let hdr := parseClaimHeader p.claim
+    let pCtx := parseClaimContext hdr.rest
+    let pTarget := parseAddrWords pCtx.rest
+    let pAsm := parseOptAddrWords pTarget.rest
+    let pEval := parseAddrWords pAsm.rest
+    pEval.ok = true ∧
+    pEval.rest = .nil ∧
+    (pEval.addr = zeroDigestWords ∨ ∃ evalLeaves, AuthATreeIn p pEval.addr evalLeaves) := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, _⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb; subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      unfold verifyCheckStore at h
+      cases hprep : prepareCheckStore p.index hdr.validator hdr.rest with
+      | none => rw [hprep] at h; exact nomatch h
+      | some prep =>
+        unfold prepareCheckStore at hprep
+        cases hv : isCheckValidator hdr.validator with
+        | false => rw [hv] at hprep; exact nomatch hprep
+        | true =>
+          rw [hv] at hprep; dsimp only at hprep
+          set pCtx := parseClaimContext hdr.rest
+          cases hcok : pCtx.ok with
+          | false => rw [hcok] at hprep; exact nomatch hprep
+          | true =>
+            rw [hcok] at hprep; dsimp only at hprep
+            set pTarget := parseAddrWords pCtx.rest
+            cases htok : pTarget.ok with
+            | false => rw [htok] at hprep; exact nomatch hprep
+            | true =>
+              rw [htok] at hprep; dsimp only at hprep
+              set pAsm := parseOptAddrWords pTarget.rest
+              cases haok : pAsm.ok with
+              | false => rw [haok] at hprep; exact nomatch hprep
+              | true =>
+                rw [haok] at hprep; dsimp only at hprep
+                cases htr : checkTrailingRest hdr.validator pAsm.rest with
+                | false => rw [htr] at hprep; exact nomatch hprep
+                | true =>
+                  rw [htr] at hprep; dsimp only at hprep
+                  cases heval : evalRootOkStore p.index hdr.validator pAsm.rest with
+                  | false => rw [heval] at hprep; exact nomatch hprep
+                  | true =>
+                    obtain ⟨hpEvalOk, hpEvalEnd⟩ := (checkTrailingRest_10_11 hVal).mp htr
+                    exact ⟨hpEvalOk, hpEvalEnd, evalRootOkStore_sound hVal htr heval⟩
+
+/-- **Unconditional Validator `10`/`11` `CheckEnv` `eval_root` Merkle Authentication (`S8-08` part 3):**
+for ANY accepted validator `10` or `11` `CheckEnv` claim (self-contained OR compositional, zero
+`SetTheory` hypothesis required), the trailing 32-byte `eval_root` is either `zeroDigestWords`
+or a Merkle-authenticated tree root present in `p.trees` (`AuthATreeIn`). -/
+theorem verify_checkEnv_v10_11_evalRoot_auth
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
+    (hVal : (parseClaimHeader p.claim).validator = 10 ∨
+            (parseClaimHeader p.claim).validator = 11) :
+    let hdr := parseClaimHeader p.claim
+    let pCtx := parseClaimContext hdr.rest
+    let pRoot := parseAddrWords pCtx.rest
+    let pAsm := parseOptAddrWords pRoot.rest
+    let pEval := parseAddrWords pAsm.rest
+    pEval.ok = true ∧
+    pEval.rest = .nil ∧
+    (pEval.addr = zeroDigestWords ∨ ∃ evalLeaves, AuthATreeIn p pEval.addr evalLeaves) := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, _⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb; subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      unfold verifyCheckEnvStore at h
+      cases hprep : prepareCheckEnvStore p.index hdr.validator hdr.rest with
+      | none => rw [hprep] at h; exact nomatch h
+      | some prep =>
+        unfold prepareCheckEnvStore at hprep
+        cases hv : isCheckValidator hdr.validator with
+        | false => rw [hv] at hprep; exact nomatch hprep
+        | true =>
+          rw [hv] at hprep; dsimp only at hprep
+          set pCtx := parseClaimContext hdr.rest
+          cases hcok : pCtx.ok with
+          | false => rw [hcok] at hprep; exact nomatch hprep
+          | true =>
+            rw [hcok] at hprep; dsimp only at hprep
+            set pRoot := parseAddrWords pCtx.rest
+            cases hrok : pRoot.ok with
+            | false => rw [hrok] at hprep; exact nomatch hprep
+            | true =>
+              rw [hrok] at hprep; dsimp only at hprep
+              set pAsm := parseOptAddrWords pRoot.rest
+              cases haok : pAsm.ok with
+              | false => rw [haok] at hprep; exact nomatch hprep
+              | true =>
+                rw [haok] at hprep; dsimp only at hprep
+                cases htr : checkTrailingRest hdr.validator pAsm.rest with
+                | false => rw [htr] at hprep; exact nomatch hprep
+                | true =>
+                  rw [htr] at hprep; dsimp only at hprep
+                  cases heval : evalRootOkStore p.index hdr.validator pAsm.rest with
+                  | false => rw [heval] at hprep; exact nomatch hprep
+                  | true =>
+                    obtain ⟨hpEvalOk, hpEvalEnd⟩ := (checkTrailingRest_10_11 hVal).mp htr
+                    exact ⟨hpEvalOk, hpEvalEnd, evalRootOkStore_sound hVal htr heval⟩
 
 /-- **Axioms-tree non-installation theorem for self-contained `Check` (ALL validators `3, 4, 10, 11`,
 `B1d-2`, `V1-10`):** when an accepted self-contained `Check` claim carries a non-empty `axioms`
@@ -1110,7 +1270,7 @@ theorem verify_check_axiomsTree_sound (V : Type w) [SetTheory V]
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
     (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
   obtain ⟨_, hdr, pCtx, pTarget, _, rt, st, env, hhdr, _, _, _, hpCtx, _, hpTarget, _,
-    _, _, _, _, _, hRT, hAx, _, hModT, _, hMod, hCons, hSeed, hInv, _, _, hOrig⟩ :=
+    _, _, _, _, _, _, hRT, hAx, _, hModT, _, hMod, hCons, hSeed, hInv, _, _, _, hOrig⟩ :=
     verify_check_selfContained_semantic V h hKind hNoAsm
   subst hhdr; subst hpCtx; subst hpTarget
   obtain ⟨axLeaves, hAuthAx⟩ := hAx hHasAx
@@ -1143,7 +1303,7 @@ theorem verify_checkEnv_axiomsTree_sound (V : Type w) [SetTheory V]
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
     (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
   obtain ⟨_, hdr, pCtx, pRoot, _, rt, st, seeds, env, hhdr, _, _, _, hpCtx, _, hpRoot, _,
-    _, _, _, _, _, hRT, hAx, hSeedsTree, hSeedsNe, hModT, _, hMod, hCons, hAll, hInv, _, _, hOrig⟩ :=
+    _, _, _, _, _, _, hRT, hAx, hSeedsTree, hSeedsNe, hModT, _, hMod, hCons, hAll, hInv, _, _, _, hOrig⟩ :=
     verify_checkEnv_selfContained_semantic V h hKind hNoAsm
   subst hhdr; subst hpCtx; subst hpRoot
   obtain ⟨axLeaves, hAuthAx⟩ := hAx hHasAx
@@ -1180,7 +1340,7 @@ theorem verify_eval_axiomsTree_sound (V : Type w) [SetTheory V]
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
     (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
   obtain ⟨_, hdr, pCtx, pIn, pOut, _, rt, st, env, hsem, hhdr, _, _, _, hpCtx, _, hpIn, _, hpOut, _,
-    _, _, _, _, _, hRT, hAx, hInAuth, hOutAuth, hModT, _, hMod, hCons, _, hDefEq, _, _, hInv, _, _, hOrig⟩ :=
+    _, _, _, _, _, hRT, hAx, hInAuth, hOutAuth, hModT, _, hMod, hCons, _, hDefEq, _, _, hInv, _, _, _, hOrig⟩ :=
     verify_eval_selfContained_semantic V h hKind hNoAsm
   subst hhdr; subst hpCtx; subst hpIn; subst hpOut
   obtain ⟨axLeaves, hAuthAx⟩ := hAx hHasAx
@@ -2040,19 +2200,39 @@ private theorem seedStoredInEnv_singleton_find_or_constCollision
     rw [hArrEq] at hNeArr hHashArr
     exact Or.inr (Or.inl ⟨raw', by rw [hHash]; exact hMem', hNeArr, hHashArr⟩)
 
-private theorem refFalse_contradiction_or_collision_or_advice
+/-- Any address whose strict role-table key equals `falseName` (`Key.role .false`) MUST be bound
+in `rt` (`lookupRoleByAddr rt addr ≠ none`, `S8-07`). -/
+theorem lookupRoleByAddr_isSome_of_keyOfAddr_eq_falseName {rt : WRoleTable} {addr : DigestWords}
+    (h : keyOfAddr rt addr = falseName) :
+    lookupRoleByAddr rt addr ≠ none := by
+  unfold keyOfAddr at h
+  cases hlk : lookupRoleByAddr rt addr with
+  | none =>
+    rw [hlk] at h
+    exact nomatch h
+  | some _ =>
+    intro hcontra
+    exact nomatch hcontra
+
+/-- **Collision-only `False` refutation (`S8-07`, ZERO `ModelAdviceRemapsAddr` disjunct):**
+using `ModelKeysDisjointRoles rt st.modelKeys` (enforced by channel-7 advice guards in
+`ClaimVerify.insertSimpleModels` / `insertOneRecIotas` / `insertRecAndIotaModels` /
+`insertProjModelPairsAux`), `addrModelLookup st.modelKeys falseAddr = none` holds unconditionally
+for ALL `p.advice`, eliminating `ModelAdviceRemapsAddr` completely! -/
+private theorem refFalse_contradiction_or_collision
     {p : VerifyParams} {rAddr targetAddr falseAddr : DigestWords}
     {rt : WRoleTable} {st : LoadedEnv} {env : Env .anon}
     {refConstBytes : ByteArray}
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRT : AuthRoleTableIn p rAddr rt)
     (hInv : LoadedEnvInv p.index st)
+    (hDisj : ModelKeysDisjointRoles rt st.modelKeys)
     (hOrig : ∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
     (hCons : Ix.Kernel.Consistent env)
     (hSeed : SeedStoredInEnv rt p env targetAddr)
     (hConstHash : digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) = targetAddr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
-    ConstBytesCollision p refConstBytes ∨ ModelAdviceRemapsAddr p falseAddr := by
+    ConstBytesCollision p refConstBytes := by
   obtain ⟨hNotRes, hFalseKey, pc, rIdx, hParse, hTyp, hRef, hLt⟩ := hFalseConst
   have hKind : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a) := by
     rcases hTyp with ⟨wd, hinfo, _⟩ | ⟨a, hinfo, _⟩
@@ -2068,44 +2248,94 @@ private theorem refFalse_contradiction_or_collision_or_advice
     have hciMem := List.mem_of_find?_eq_some hFind
     rcases singleton_keptIn_of_origin_runHashed hPOk hRawOk hRT hInv hFind (hOrig ci hciMem)
         hRawHash hParse hKind with hMatch | hRes | hCol2
-    · cases hAdvLk : addrModelLookup st.modelKeys falseAddr with
-      | some entry =>
-        exact Or.inr (adviceRemapsAddrStore_to_verifyParams (hInv.modelKeysFromAdvice falseAddr entry hAdvLk))
-      | none =>
-        obtain ⟨_, d₀, _, cv₀, hsing, hcv0, _, _, hAnn⟩ :=
-          declMatchesSingleton_type_annot hMatch hKind
-        have hTy0 := wSingletonToDeclPreWith_ref_nil_type hTyp hRef hLt hsing
-        have hKeyFalse : keyOfAddrWith rt st.modelKeys falseAddr = falseName := by
-          unfold keyOfAddrWith
-          rw [hAdvLk]
-          exact hFalseKey
-        have hcv0Ty : cv₀.type = .const falseName [] := by
-          cases d₀ with
-          | defnDecl cv _ _ => subst hcv0; rw [hKeyFalse] at hTy0; exact hTy0
-          | thmDecl cv _ => subst hcv0; rw [hKeyFalse] at hTy0; exact hTy0
-          | opaqueDecl cv _ => subst hcv0; rw [hKeyFalse] at hTy0; exact hTy0
-          | axiomDecl cv => subst hcv0; rw [hKeyFalse] at hTy0; exact hTy0
-          | basisDecl _ | indDecl _ _ | quotDecl _ _ => exact False.elim hcv0
-        rw [hcv0Ty] at hAnn
-        exact False.elim (hCons ci hciMem (rulesAnnot_const_eq hAnn))
+    · have hAdvLk : addrModelLookup st.modelKeys falseAddr = none := by
+        cases hlk : addrModelLookup st.modelKeys falseAddr with
+        | none => rfl
+        | some entry =>
+          exact False.elim (lookupRoleByAddr_isSome_of_keyOfAddr_eq_falseName hFalseKey
+            (hDisj falseAddr entry hlk))
+      obtain ⟨_, d₀, _, cv₀, hsing, hcv0, _, _, hAnn⟩ :=
+        declMatchesSingleton_type_annot hMatch hKind
+      have hTy0 := wSingletonToDeclPreWith_ref_nil_type hTyp hRef hLt hsing
+      have hKeyFalse : keyOfAddrWith rt st.modelKeys falseAddr = falseName := by
+        unfold keyOfAddrWith
+        rw [hAdvLk]
+        exact hFalseKey
+      have hcv0Ty : cv₀.type = .const falseName [] := by
+        cases d₀ with
+        | defnDecl cv _ _ => subst hcv0; rw [hKeyFalse] at hTy0; exact hTy0
+        | thmDecl cv _ => subst hcv0; rw [hKeyFalse] at hTy0; exact hTy0
+        | opaqueDecl cv _ => subst hcv0; rw [hKeyFalse] at hTy0; exact hTy0
+        | axiomDecl cv => subst hcv0; rw [hKeyFalse] at hTy0; exact hTy0
+        | basisDecl _ | indDecl _ _ | quotDecl _ _ => exact False.elim hcv0
+      rw [hcv0Ty] at hAnn
+      exact False.elim (hCons ci hciMem (rulesAnnot_const_eq hAnn))
     · rw [← hConstHash] at hRes
       rw [hNotRes] at hRes; exact nomatch hRes
-    · rw [hArrEq] at hCol2; exact Or.inl hCol2
-  · exact Or.inl hCol
+    · rw [hArrEq] at hCol2; exact hCol2
+  · exact hCol
 
-/-- **Run-Hashed Consumer-Usable `Check` `no-False` Theorem (ALL validators `3, 4, 10, 11`,
-arbitrary `p.advice`, closing `A2d-2` + `A2d-3` + `V1-2` + `V1-3`):**
+/-- **Unconditional Collision-Only Run-Hashed `Check` `no-False` Theorem (`S8-07`, ALL validators
+`3, 4, 10, 11`, ALL `p.advice`, ZERO `ModelAdviceRemapsAddr` escape disjunct!):**
 given an accepted `IxCCAiur.IxVM.verify p d0..d7 = 1` with `ParamsByteListOk p` matching consumer
 reference bytes `(refClaim, refRoleBytes, refConstBytes)` where `refClaim` is a self-contained
-`Check` claim (any check validator `3, 4, 10, 11`) and `IsRefFalseConst rt refConstBytes falseAddr`
-holds on the ONE concrete `rt`:
-EITHER
-1. `ClaimBytesCollision p refClaim` (collision on `p.claim`), OR
-2. `RoleTableBytesCollision p bindingAddr refRoleBytes` (collision on `p.roles` at `bindingAddr`), OR
-3. `ConstBytesCollision p refConstBytes` (collision on `p.consts` or a finite `BlockProjImageIn p`), OR
-4. `ModelAdviceRemapsAddr p falseAddr` (`falseAddr` is explicitly named as a model override inside
-   a valid channel-7 advice payload in `p.advice` for an authenticated `.muts` block in `p.consts`;
-   provably `False` when `p.advice = []`). -/
+`Check` claim and `IsRefFalseConst rt refConstBytes falseAddr` holds on the ONE concrete `rt`,
+strictly ONE of the 3 concrete run-hashed BLAKE3 collisions holds:
+1. `ClaimBytesCollision p refClaim`, OR
+2. `RoleTableBytesCollision p bindingAddr refRoleBytes`, OR
+3. `ConstBytesCollision p refConstBytes`. -/
+theorem verify_check_no_False_runHashed_collisionOnly (V : Type w) [SetTheory V]
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hPOk : PartitionGlue.ParamsByteListOk p)
+    (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
+    (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
+    (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
+    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
+    ClaimBytesCollision p refClaim ∨
+    RoleTableBytesCollision p
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
+      refRoleBytes ∨
+    ConstBytesCollision p refConstBytes := by
+  have hClaimHash : blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+    cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+    | none => rw [hrc] at h; exact nomatch h
+    | some _ =>
+      obtain ⟨hcb, hh⟩ := readClaim_sound hrc
+      have hpeq : p.index.claim = p.claim := rfl
+      rw [hpeq] at hcb; subst hcb; exact hh
+  rcases claim_eq_or_claimBytesCollision (hClaimHash.trans hRef.symm) with hArrEq | hClaimCol
+  · have hClaimEq : p.claim = byteListOfByteArray refClaim := by
+      rw [← hArrEq, byteListOfByteArray_ofByteList hPOk.1]
+    have hKindP : (parseClaimHeader p.claim).kind = .check := by rw [hClaimEq]; exact hKind
+    have hSCP : ClaimBytesSelfContained p.claim := by rw [hClaimEq]; exact hSC
+    have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
+      (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSCP
+    obtain ⟨_, hdr, pCtx, pTarget, _, rt', st, env, hhdr, _, _, _, hpCtx, _, hpTarget, _,
+      _, _, _, _, _, _, hRT', _, _, _, _, _, hCons, hSeed, hInv, hDisj, _, _, hOrig⟩ :=
+      verify_check_selfContained_semantic V h hKindP hNoAsm
+    have hpCtxEq : pCtx = parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest := by
+      rw [← hpCtx, ← hhdr, hClaimEq]
+    have hpTargetEq : pTarget = parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest := by
+      rw [← hpTarget, hpCtxEq]
+    rw [hpCtxEq] at hRT'
+    rw [hpTargetEq] at hSeed
+    rcases authRoleTableIn_eq_ref_or_collision hPOk hRT' hRoleHash hRoleParse with rfl | hRoleCol
+    · exact Or.inr (Or.inr (refFalse_contradiction_or_collision hPOk hRT' hInv hDisj hOrig hCons hSeed hConstHash hFalseConst))
+    · exact Or.inr (Or.inl hRoleCol)
+  · exact Or.inl hClaimCol
+
+/-- **Run-Hashed Consumer-Usable `Check` `no-False` Theorem (backwards-compatible 4-disjunct wrapper
+around `verify_check_no_False_runHashed_collisionOnly`, ALL validators `3, 4, 10, 11`, ALL `p.advice`):**
+the 4th disjunct `ModelAdviceRemapsAddr` is now unreachable (`S8-07`). -/
 theorem verify_check_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
@@ -2127,48 +2357,22 @@ theorem verify_check_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
       refRoleBytes ∨
     ConstBytesCollision p refConstBytes ∨
     ModelAdviceRemapsAddr p falseAddr := by
-  have hClaimHash : blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
-    unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-    cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
-    | none => rw [hrc] at h; exact nomatch h
-    | some _ =>
-      obtain ⟨hcb, hh⟩ := readClaim_sound hrc
-      have hpeq : p.index.claim = p.claim := rfl
-      rw [hpeq] at hcb; subst hcb; exact hh
-  rcases claim_eq_or_claimBytesCollision (hClaimHash.trans hRef.symm) with hArrEq | hClaimCol
-  · have hClaimEq : p.claim = byteListOfByteArray refClaim := by
-      rw [← hArrEq, byteListOfByteArray_ofByteList hPOk.1]
-    have hKindP : (parseClaimHeader p.claim).kind = .check := by rw [hClaimEq]; exact hKind
-    have hSCP : ClaimBytesSelfContained p.claim := by rw [hClaimEq]; exact hSC
-    have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
-      (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSCP
-    obtain ⟨_, hdr, pCtx, pTarget, _, rt', st, env, hhdr, _, _, _, hpCtx, _, hpTarget, _,
-      _, _, _, _, _, hRT', _, _, _, _, _, hCons, hSeed, hInv, _, _, hOrig⟩ :=
-      verify_check_selfContained_semantic V h hKindP hNoAsm
-    have hpCtxEq : pCtx = parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest := by
-      rw [← hpCtx, ← hhdr, hClaimEq]
-    have hpTargetEq : pTarget = parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest := by
-      rw [← hpTarget, hpCtxEq]
-    rw [hpCtxEq] at hRT'
-    rw [hpTargetEq] at hSeed
-    rcases authRoleTableIn_eq_ref_or_collision hPOk hRT' hRoleHash hRoleParse with rfl | hRoleCol
-    · rcases refFalse_contradiction_or_collision_or_advice hPOk hRT' hInv hOrig hCons hSeed hConstHash hFalseConst with
-        hConstCol | hAdvRemap
-      · exact Or.inr (Or.inr (Or.inl hConstCol))
-      · exact Or.inr (Or.inr (Or.inr hAdvRemap))
-    · exact Or.inr (Or.inl hRoleCol)
-  · exact Or.inl hClaimCol
+  rcases verify_check_no_False_runHashed_collisionOnly V h hPOk hRef hKind hSC hRoleHash hRoleParse
+      hConstHash hFalseConst with h1 | h2 | h3
+  · exact Or.inl h1
+  · exact Or.inr (Or.inl h2)
+  · exact Or.inr (Or.inr (Or.inl h3))
 
 /-- **Run-Hashed Consumer-Usable `Check` `no-False` Theorem (`p.advice = []`, ALL validators
 `3, 4, 10, 11`, pure 3-way run-hashed `ByteArray` collision disjunct):**
-eliminates `ModelAdviceRemapsAddr` unconditionally when `p.advice = []`. -/
+backwards-compatible specialization of `verify_check_no_False_runHashed_collisionOnly`. -/
 theorem verify_check_no_False_runHashed (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : WRoleTable} {falseAddr : DigestWords}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hNoAdv : p.advice = [])
+    (_hNoAdv : p.advice = [])
     (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
@@ -2182,16 +2386,69 @@ theorem verify_check_no_False_runHashed (V : Type w) [SetTheory V]
     RoleTableBytesCollision p
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
       refRoleBytes ∨
-    ConstBytesCollision p refConstBytes := by
-  rcases verify_check_no_False_runHashed_anyAdvice V h hPOk hRef hKind hSC hRoleHash hRoleParse
-      hConstHash hFalseConst with h1 | h2 | h3 | hAdv
-  · exact Or.inl h1
-  · exact Or.inr (Or.inl h2)
-  · exact Or.inr (Or.inr h3)
-  · exact False.elim (not_modelAdviceRemapsAddr_of_advice_nil hNoAdv hAdv)
+    ConstBytesCollision p refConstBytes :=
+  verify_check_no_False_runHashed_collisionOnly V h hPOk hRef hKind hSC hRoleHash hRoleParse
+    hConstHash hFalseConst
 
-/-- **Run-Hashed Consumer-Usable `CheckEnv` `no-False` Theorem (ALL validators `3, 4, 10, 11`,
-arbitrary `p.advice`).** -/
+/-- **Unconditional Collision-Only Run-Hashed `CheckEnv` `no-False` Theorem (`S8-07`, ALL validators
+`3, 4, 10, 11`, ALL `p.advice`, ZERO `ModelAdviceRemapsAddr` escape disjunct!).** -/
+theorem verify_checkEnv_no_False_runHashed_collisionOnly (V : Type w) [SetTheory V]
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hPOk : PartitionGlue.ParamsByteListOk p)
+    (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
+    (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
+    (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
+    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
+    (hSeedMem : ∀ seeds,
+      AuthATreeIn p
+        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
+        seeds →
+      digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+    (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
+    ClaimBytesCollision p refClaim ∨
+    RoleTableBytesCollision p
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
+      refRoleBytes ∨
+    ConstBytesCollision p refConstBytes := by
+  have hClaimHash : blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+    cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+    | none => rw [hrc] at h; exact nomatch h
+    | some _ =>
+      obtain ⟨hcb, hh⟩ := readClaim_sound hrc
+      have hpeq : p.index.claim = p.claim := rfl
+      rw [hpeq] at hcb; subst hcb; exact hh
+  rcases claim_eq_or_claimBytesCollision (hClaimHash.trans hRef.symm) with hArrEq | hClaimCol
+  · have hClaimEq : p.claim = byteListOfByteArray refClaim := by
+      rw [← hArrEq, byteListOfByteArray_ofByteList hPOk.1]
+    have hKindP : (parseClaimHeader p.claim).kind = .checkEnv := by rw [hClaimEq]; exact hKind
+    have hSCP : ClaimBytesSelfContained p.claim := by rw [hClaimEq]; exact hSC
+    have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
+      (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSCP
+    obtain ⟨_, hdr, pCtx, pRoot, _, rt', st, seeds, env, hhdr, _, _, _, hpCtx, _, hpRoot, _,
+      _, _, _, _, _, _, hRT', _, hAuthTree, _, _, _, _, hCons, hAll, hInv, hDisj, _, _, hOrig⟩ :=
+      verify_checkEnv_selfContained_semantic V h hKindP hNoAsm
+    have hpCtxEq : pCtx = parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest := by
+      rw [← hpCtx, ← hhdr, hClaimEq]
+    have hpRootEq : pRoot = parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest := by
+      rw [← hpRoot, hpCtxEq]
+    rw [hpCtxEq] at hRT'
+    rw [hpRootEq] at hAuthTree
+    rcases authRoleTableIn_eq_ref_or_collision hPOk hRT' hRoleHash hRoleParse with rfl | hRoleCol
+    · have hIn := hSeedMem seeds hAuthTree
+      exact Or.inr (Or.inr (refFalse_contradiction_or_collision hPOk hRT' hInv hDisj hOrig hCons
+        (hAll _ hIn).2 rfl hFalseConst))
+    · exact Or.inr (Or.inl hRoleCol)
+  · exact Or.inl hClaimCol
+
+/-- **Run-Hashed Consumer-Usable `CheckEnv` `no-False` Theorem (backwards-compatible 4-disjunct
+wrapper around `verify_checkEnv_no_False_runHashed_collisionOnly`, ALL validators `3, 4, 10, 11`,
+ALL `p.advice`).** -/
 theorem verify_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
@@ -2216,48 +2473,22 @@ theorem verify_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
       refRoleBytes ∨
     ConstBytesCollision p refConstBytes ∨
     ModelAdviceRemapsAddr p falseAddr := by
-  have hClaimHash : blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
-    unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-    cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
-    | none => rw [hrc] at h; exact nomatch h
-    | some _ =>
-      obtain ⟨hcb, hh⟩ := readClaim_sound hrc
-      have hpeq : p.index.claim = p.claim := rfl
-      rw [hpeq] at hcb; subst hcb; exact hh
-  rcases claim_eq_or_claimBytesCollision (hClaimHash.trans hRef.symm) with hArrEq | hClaimCol
-  · have hClaimEq : p.claim = byteListOfByteArray refClaim := by
-      rw [← hArrEq, byteListOfByteArray_ofByteList hPOk.1]
-    have hKindP : (parseClaimHeader p.claim).kind = .checkEnv := by rw [hClaimEq]; exact hKind
-    have hSCP : ClaimBytesSelfContained p.claim := by rw [hClaimEq]; exact hSC
-    have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
-      (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSCP
-    obtain ⟨_, hdr, pCtx, pRoot, _, rt', st, seeds, env, hhdr, _, _, _, hpCtx, _, hpRoot, _,
-      _, _, _, _, _, hRT', _, hAuthTree, _, _, _, _, hCons, hAll, hInv, _, _, hOrig⟩ :=
-      verify_checkEnv_selfContained_semantic V h hKindP hNoAsm
-    have hpCtxEq : pCtx = parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest := by
-      rw [← hpCtx, ← hhdr, hClaimEq]
-    have hpRootEq : pRoot = parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest := by
-      rw [← hpRoot, hpCtxEq]
-    rw [hpCtxEq] at hRT'
-    rw [hpRootEq] at hAuthTree
-    rcases authRoleTableIn_eq_ref_or_collision hPOk hRT' hRoleHash hRoleParse with rfl | hRoleCol
-    · have hIn := hSeedMem seeds hAuthTree
-      rcases refFalse_contradiction_or_collision_or_advice hPOk hRT' hInv hOrig hCons
-          (hAll _ hIn).2 rfl hFalseConst with hConstCol | hAdvRemap
-      · exact Or.inr (Or.inr (Or.inl hConstCol))
-      · exact Or.inr (Or.inr (Or.inr hAdvRemap))
-    · exact Or.inr (Or.inl hRoleCol)
-  · exact Or.inl hClaimCol
+  rcases verify_checkEnv_no_False_runHashed_collisionOnly V h hPOk hRef hKind hSC hRoleHash hRoleParse
+      hSeedMem hFalseConst with h1 | h2 | h3
+  · exact Or.inl h1
+  · exact Or.inr (Or.inl h2)
+  · exact Or.inr (Or.inr (Or.inl h3))
 
-/-- **Run-Hashed Consumer-Usable `CheckEnv` `no-False` Theorem (ALL validators `3, 4, 10, 11`,
-`p.advice = []`, pure 3-way run-hashed `ByteArray` collision disjunct).** -/
+/-- **Run-Hashed Consumer-Usable `CheckEnv` `no-False` Theorem (`p.advice = []`, ALL validators
+`3, 4, 10, 11`, pure 3-way run-hashed `ByteArray` collision disjunct):**
+backwards-compatible specialization of `verify_checkEnv_no_False_runHashed_collisionOnly`. -/
 theorem verify_checkEnv_no_False_runHashed (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : WRoleTable} {falseAddr : DigestWords}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hNoAdv : p.advice = [])
+    (_hNoAdv : p.advice = [])
     (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
@@ -2274,13 +2505,46 @@ theorem verify_checkEnv_no_False_runHashed (V : Type w) [SetTheory V]
     RoleTableBytesCollision p
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
       refRoleBytes ∨
-    ConstBytesCollision p refConstBytes := by
-  rcases verify_checkEnv_no_False_runHashed_anyAdvice V h hPOk hRef hKind hSC hRoleHash hRoleParse
-      hSeedMem hFalseConst with h1 | h2 | h3 | hAdv
-  · exact Or.inl h1
-  · exact Or.inr (Or.inl h2)
-  · exact Or.inr (Or.inr h3)
-  · exact False.elim (not_modelAdviceRemapsAddr_of_advice_nil hNoAdv hAdv)
+    ConstBytesCollision p refConstBytes :=
+  verify_checkEnv_no_False_runHashed_collisionOnly V h hPOk hRef hKind hSC hRoleHash hRoleParse
+    hSeedMem hFalseConst
+
+/-- **Unconditional Collision-Only Binding + Self-Contained `Check` Composition (`S8-07`, ALL
+validators `3, 4, 10, 11`, ALL `pB.advice` and ALL `pT.advice`, ZERO `ModelAdviceRemapsAddr`!):**
+composes an accepted `Binding` run `(pB, dB)` and an accepted self-contained `Check` run `(pT, dT)`
+against consumer reference bytes `(refClaim, refRoleBytes, refConstBytes)` witnessing
+`IsRefFalseConst rt refConstBytes falseAddr`, delivering full `BindingSemantic V pB dB` AND a
+strict 3-disjunct run-hashed BLAKE3 collision on `pT`. -/
+theorem verify_binding_and_check_composed_runHashed_collisionOnly (V : Type w) [SetTheory V]
+    {pB pT : VerifyParams}
+    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
+    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : Nat}
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (_hBOk : PartitionGlue.ParamsByteListOk pB)
+    (hTOk : PartitionGlue.ParamsByteListOk pT)
+    (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
+    (hKindB : (parseClaimHeader pB.claim).kind = .binding)
+    (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 = 1)
+    (hRefT : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩)
+    (hKindT : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
+    (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
+    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
+    BindingSemantic V pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
+    (ClaimBytesCollision pT refClaim ∨
+     RoleTableBytesCollision pT
+       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
+       refRoleBytes ∨
+     ConstBytesCollision pT refConstBytes) :=
+  ⟨verify_binding_semantic V hB hKindB,
+   verify_check_no_False_runHashed_collisionOnly V hT hTOk hRefT hKindT hSC
+     hRoleHash hRoleParse hConstHash hFalseConst⟩
 
 /-- **Run-Hashed Binding + Self-Contained `Check` Composition (`A2c-3`):**
 under `ParamsByteListOk pB ∧ ParamsByteListOk pT`, upgrades `RoleTableCollisionAt` in
@@ -2636,6 +2900,18 @@ theorem consumer_no_False_hyps_satisfiable :
 #guard_msgs (whitespace := lax) in
 #print axioms verify_checkEnv_v10_11_selfContained_semantic
 
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.evalRootOkStore_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalRootOkStore_sound
+
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_v10_11_evalRoot_auth' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_check_v10_11_evalRoot_auth
+
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_v10_11_evalRoot_auth' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_checkEnv_v10_11_evalRoot_auth
+
 /-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_axiomsTree_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_check_axiomsTree_sound
@@ -2664,6 +2940,10 @@ theorem consumer_no_False_hyps_satisfiable :
 #guard_msgs (whitespace := lax) in
 #print axioms verify_check_no_False_runHashed_anyAdvice
 
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_no_False_runHashed_collisionOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_check_no_False_runHashed_collisionOnly
+
 /-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_no_False_runHashed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_check_no_False_runHashed
@@ -2672,6 +2952,10 @@ theorem consumer_no_False_hyps_satisfiable :
 #guard_msgs (whitespace := lax) in
 #print axioms verify_checkEnv_no_False_runHashed_anyAdvice
 
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_collisionOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_checkEnv_no_False_runHashed_collisionOnly
+
 /-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_checkEnv_no_False_runHashed
@@ -2679,6 +2963,10 @@ theorem consumer_no_False_hyps_satisfiable :
 /-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_check_composed_runHashed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_binding_and_check_composed_runHashed
+
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_check_composed_runHashed_collisionOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_binding_and_check_composed_runHashed_collisionOnly
 
 /-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.consumer_no_False_hyps_satisfiable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

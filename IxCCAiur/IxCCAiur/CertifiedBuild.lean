@@ -373,6 +373,153 @@ theorem bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded
       unfold BigNatWholeProof.bigPtrEqWraps at hw
       exact PtrEqReflect.evalCall_wrap_refl_of_buildPtrEqWraps_clocked hchk hrefl hw hpfx hvs hkeq
 
+/-- Decidable `S8-06` gate verifying ZERO `ptrEq` wrappers on `l` AND empty
+`BigNatWholeProof.activePtrEqWraps` on `{ l.firWork with exports := [] }`, directly justifying
+`ptrSlope = 0`, `ptrSlack = 0`, `maxRomDepth = 0` in `checkStaticHfuelParametric`. -/
+def checkNoPtrEqWraps (l : Driver.TypedLinked) : Bool :=
+  let firLow : Program := { l.firWork with exports := [] }
+  l.ptrEqWrapFns.isEmpty &&
+  (BigNatWholeProof.activePtrEqWraps firLow l.lowered.cert l.resolvedSched l.bigNatPlan).isEmpty
+
+/-- Soundness of `checkNoPtrEqWraps` (`S8-06`): proves both `l.ptrEqWrapFns = []` and
+`BigNatWholeProof.activePtrEqWraps { l.firWork with exports := [] } l.lowered.cert
+l.resolvedSched l.bigNatPlan = []`. -/
+theorem noPtrEqWraps_implies_activePtrEqWraps_nil {l : Driver.TypedLinked}
+    (h : checkNoPtrEqWraps l = true) :
+    l.ptrEqWrapFns = [] ∧
+    BigNatWholeProof.activePtrEqWraps { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = [] := by
+  unfold checkNoPtrEqWraps at h
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+  exact h
+
+/-- Direct zero-budget `hbud` discharge (`S8-06`): `checkNoPtrEqWraps l = true` proves
+`BigNatWholeProof.BigPtrEqClockBudgetRelative { l.firWork with exports := [] } ... 0 0`
+via `BigNatWholeProof.bigPtrEqClockBudgetRelative_of_wraps_nil`. -/
+theorem hbud_of_noPtrEqWrapsOk {l : Driver.TypedLinked}
+    (h : checkNoPtrEqWraps l = true) :
+    BigNatWholeProof.BigPtrEqClockBudgetRelative { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan 0 0 :=
+  BigNatWholeProof.bigPtrEqClockBudgetRelative_of_wraps_nil
+    (noPtrEqWraps_implies_activePtrEqWraps_nil h).2
+
+/-- Core decidable `S8-02` allowlist check on `(env, src, firWork, linkedBindings, boundFunIds)`:
+(i) `linkedBindings.length == boundFunIds.length` and `boundFunIds.eraseDups.length == boundFunIds.length`,
+(ii) every `(fnName, sym, canInline) ∈ linkedBindings` has `canInline == false` and
+     `Driver.certified23SymbolAllowed sym == true`,
+(iii) every `fid ∈ boundFunIds` has a matching `(funName fid, sym, false)` entry in
+     `linkedBindings` and resolves via `firWork.fun? fid` → `Driver.funAddress? src` →
+     `env`'s §4 name table to the exact canonical Lean constant name
+     `Driver.certified23CanonicalNameFor? sym`. -/
+def checkCertifiedBindingsAllowlistCore
+    (env : IxCC.Ixon.V3.Env) (src : IxCC.Src.Program) (firWork : Program)
+    (linkedBindings : List (String × String × Bool))
+    (boundFunIds : List FunId) : Bool :=
+  (linkedBindings.length == boundFunIds.length) &&
+  (boundFunIds.eraseDups.length == boundFunIds.length) &&
+  (linkedBindings.all fun (_, sym, canInline) =>
+    !canInline && Driver.certified23SymbolAllowed sym) &&
+  (if boundFunIds.isEmpty then true
+   else
+     match (IxCC.Src.AutoHints.extractNamedMap env).toOption with
+     | none => false
+     | some named =>
+       boundFunIds.all fun fid =>
+         match linkedBindings.find? fun (nm, _, _) => nm == funName fid with
+         | none => false
+         | some (_, sym, canInline) =>
+           !canInline &&
+           match Driver.certified23CanonicalNameFor? sym, firWork.fun? fid with
+           | some canonName, some fd =>
+             match Driver.funAddress? src fd with
+             | some addr => named[canonName]? == some addr
+             | none => false
+           | _, _ => false)
+
+/-- Decidable `S8-02` allowlist check on a linked program `l` and front artifact `fr`. -/
+def checkCertifiedBindingsAllowlist (l : Driver.TypedLinked) (fr : Driver.Front) : Bool :=
+  checkCertifiedBindingsAllowlistCore fr.input.env fr.levels.src l.firWork
+    l.linkedBindings l.boundFunIds
+
+/-- Soundness of `checkCertifiedBindingsAllowlist` (`S8-02`): guarantees bijection lengths,
+duplicate-free `boundFunIds`, `canInline = false` and allowlisted symbol on every linked binding,
+and exact per-`fid` resolution in `fr.input.env` + `fr.levels.src` to the canonical Lean constant
+name in `Driver.certified23CanonicalAllowlist`. -/
+theorem checkCertifiedBindingsAllowlist_sound {l : Driver.TypedLinked} {fr : Driver.Front}
+    (h : checkCertifiedBindingsAllowlist l fr = true) :
+    l.linkedBindings.length = l.boundFunIds.length ∧
+    l.boundFunIds.eraseDups.length = l.boundFunIds.length ∧
+    (∀ b ∈ l.linkedBindings, b.2.2 = false ∧ Driver.certified23SymbolAllowed b.2.1 = true) ∧
+    (l.boundFunIds ≠ [] →
+      ∃ named,
+        IxCC.Src.AutoHints.extractNamedMap fr.input.env = .ok named ∧
+        ∀ fid ∈ l.boundFunIds,
+          ∃ sym canonName fd addr,
+            l.linkedBindings.find? (fun (nm, _, _) => nm == funName fid) =
+              some (funName fid, sym, false) ∧
+            Driver.certified23CanonicalNameFor? sym = some canonName ∧
+            l.firWork.fun? fid = some fd ∧
+            Driver.funAddress? fr.levels.src fd = some addr ∧
+            named[canonName]? = some addr) := by
+  unfold checkCertifiedBindingsAllowlist checkCertifiedBindingsAllowlistCore at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨hLen, hNoDup⟩, hAll⟩, hResolve⟩ := h
+  refine ⟨hLen, hNoDup, ?_, ?_⟩
+  · intro b hb
+    rcases b with ⟨fnNm, sym, canInl⟩
+    have hmem := List.all_eq_true.mp hAll (fnNm, sym, canInl) hb
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hmem
+    exact hmem
+  · intro hne
+    have hEmptyF : l.boundFunIds.isEmpty = false := by
+      cases hb : l.boundFunIds with
+      | nil => exact False.elim (hne hb)
+      | cons _ _ => rfl
+    rw [hEmptyF] at hResolve
+    simp only [Bool.false_eq_true, ↓reduceIte] at hResolve
+    cases hExt : IxCC.Src.AutoHints.extractNamedMap fr.input.env with
+    | error e =>
+      rw [hExt] at hResolve
+      cases hResolve
+    | ok named =>
+      rw [hExt] at hResolve
+      dsimp only [Except.toOption] at hResolve
+      refine ⟨named, rfl, fun fid hfid => ?_⟩
+      have hf := List.all_eq_true.mp hResolve fid hfid
+      cases hFind : l.linkedBindings.find? (fun (nm, _, _) => nm == funName fid) with
+      | none =>
+        rw [hFind] at hf
+        cases hf
+      | some entry =>
+        rcases entry with ⟨nm', sym, canInl⟩
+        have hPred := List.find?_some hFind
+        dsimp only at hPred
+        have hNmEq : nm' = funName fid := beq_iff_eq.mp hPred
+        subst hNmEq
+        rw [hFind] at hf
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hf
+        obtain ⟨hCanFalse, hMatch⟩ := hf
+        subst hCanFalse
+        cases hCanon : Driver.certified23CanonicalNameFor? sym with
+        | none =>
+          rw [hCanon] at hMatch
+          cases hMatch
+        | some canonName =>
+          cases hFun : l.firWork.fun? fid with
+          | none =>
+            rw [hCanon, hFun] at hMatch
+            cases hMatch
+          | some fd =>
+            rw [hCanon, hFun] at hMatch
+            dsimp only at hMatch
+            cases hAddr : Driver.funAddress? fr.levels.src fd with
+            | none =>
+              rw [hAddr] at hMatch
+              cases hMatch
+            | some addr =>
+              rw [hAddr] at hMatch
+              exact ⟨sym, canonName, fd, addr, rfl, hCanon, rfl, hAddr, beq_iff_eq.mp hMatch⟩
+
 /-- Decidable `S3-4` gate on a checked source program `src`: every Tier-2 guess entry in
 `src.table.guess` carries a completeness theorem (`g.comp?.isSome = true`). -/
 def checkGuessesComplete (src : IxCC.Src.Program) : Bool :=
@@ -1638,6 +1785,15 @@ structure CertifiedCutoverReport where
   `ptrEq` wrappers exist, OR every candidate satisfies `checkPtrEqCtorBounded` +
   `checkActivePtrEqCtorBounded`). -/
   noRecursivePtrEqWrapsOk : Bool := true
+  /-- Decidable `S8-02` gate: true iff `front? = some fr` and
+  `checkCertifiedBindingsAllowlist l fr = true` (every linked intrinsic has `canInline = false`
+  and matches one of the 23 canonical `(leanConstName, intrinsicSymbol)` pairs in
+  `Driver.certified23CanonicalAllowlist` verified against `fr.input.env` and `fr.levels.src`). -/
+  certifiedBindingsAllowlistOk : Bool := false
+  /-- Decidable `S8-06` gate: true iff `checkNoPtrEqWraps l = true` (`l.ptrEqWrapFns = []` and
+  `activePtrEqWraps { l.firWork with exports := [] } l.lowered.cert l.resolvedSched l.bigNatPlan = []`),
+  discharging `BigPtrEqClockBudgetRelative ... 0 0` via `bigPtrEqClockBudgetRelative_of_wraps_nil`. -/
+  noPtrEqWrapsOk : Bool := false
 
 /-- Airtight fail-closed S7 certified-cutover gate: unconditionally refuses `inlineFuse = true`,
 `fuelEraseMin < 2^55`, `paramsEntry = false`, `aliasSpec? = none`, missing `front?`, or any root
@@ -1693,7 +1849,9 @@ def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
   r.frontPureVerifyDescOk &&
   r.frontPureVerifyP4Ok &&
   r.bytesPrimWorldOk &&
-  r.noRecursivePtrEqWrapsOk
+  r.noRecursivePtrEqWrapsOk &&
+  r.certifiedBindingsAllowlistOk &&
+  r.noPtrEqWrapsOk
 
 /-- Human-readable list of failed mandatory S7 certified-cutover checks. -/
 def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List String :=
@@ -1742,7 +1900,9 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
      ("h3:frontDescOk", r.frontPureVerifyDescOk),
      ("h3:p4CtorsMatch", r.frontPureVerifyP4Ok),
      ("checkBytesPrimWorld", r.bytesPrimWorldOk),
-     ("noRecursivePtrEqWraps", r.noRecursivePtrEqWrapsOk)]
+     ("noRecursivePtrEqWraps", r.noRecursivePtrEqWrapsOk),
+     ("certifiedBindingsAllowlist", r.certifiedBindingsAllowlistOk),
+     ("noPtrEqWraps", r.noPtrEqWrapsOk)]
   (checks.filter (!·.2)).map Prod.fst
 
 /-- Evaluate every decidable S7 certified-cutover check on `(l, front?)`.
@@ -1814,6 +1974,10 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     !BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions ||
       BytesPrimSpec.checkBytesPrimWorld s
   let noRecursivePtrEqWrapsOk := !base.anyPtrEqWrapRecursive || ptrEqCtorBoundedOk
+  let certifiedBindingsAllowlistOk := match front? with
+    | none => false
+    | some fr => checkCertifiedBindingsAllowlist l fr
+  let noPtrEqWrapsOk := checkNoPtrEqWraps l
   { base
     unfusedOnlyOk
     fuelFloor55Ok
@@ -1837,7 +2001,9 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     ptrEqCtorBoundedOk
     guessesCompleteOk
     bytesPrimWorldOk
-    noRecursivePtrEqWrapsOk }
+    noRecursivePtrEqWrapsOk
+    certifiedBindingsAllowlistOk
+    noPtrEqWrapsOk }
 
 /-- Complete bundle of decidable S7 certified-cutover theorem hypotheses discharged whenever
 `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`. -/
@@ -1929,6 +2095,26 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
      BigNatWholeProof.BigPtrEqClockBudgetRelative firLow l.lowered.cert l.resolvedSched l.bigNatPlan
        (activePtrEqSlope firLow l.lowered.cert l.resolvedSched l.bigNatPlan)
        (activePtrEqSlack firLow l.lowered.cert l.resolvedSched l.bigNatPlan))
+  /-- Canonical 23-binding allowlist gate (`S8-02`): every linked intrinsic binding has
+  `canInline = false` and resolves 1-to-1 to one of the 23 canonical `(leanConstName, symbol)`
+  entries verified against `fr.input.env` and `fr.levels.src`. -/
+  certifiedBindingsAllowlist :
+    ∀ fr, front? = some fr →
+      checkCertifiedBindingsAllowlist l fr = true ∧
+      l.linkedBindings.length = l.boundFunIds.length ∧
+      l.boundFunIds.eraseDups.length = l.boundFunIds.length ∧
+      (∀ b ∈ l.linkedBindings, b.2.2 = false ∧ Driver.certified23SymbolAllowed b.2.1 = true)
+  /-- Zero `ptrEq` wrappers gate (`S8-06`): both `l.ptrEqWrapFns = []` and
+  `BigNatWholeProof.activePtrEqWraps { l.firWork with exports := [] } ... = []`. -/
+  noPtrEqWraps :
+    l.ptrEqWrapFns = [] ∧
+    BigNatWholeProof.activePtrEqWraps { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = []
+  /-- Automatic zero-budget `BigPtrEqClockBudgetRelative` discharge from `noPtrEqWrapsOk`
+  (`S8-06`), justifying `ptrSlope = 0`, `ptrSlack = 0`, `maxRomDepth = 0`. -/
+  hbud_of_noPtrEqWrapsOk :
+    BigNatWholeProof.BigPtrEqClockBudgetRelative { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan 0 0
 
 /-- **Soundness of the airtight S7 certified-cutover boolean gate (`certifiedCutoverChecks_implies_hyps`)**:
 passing `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`
@@ -1945,12 +2131,12 @@ theorem certifiedCutoverChecks_implies_hyps
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, _hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, _hLibExc⟩, hUnfOnly⟩, hFloor55⟩, hUnfBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllow⟩, hNoPtr⟩ := h
   have hNIF : inlineFuseEnabled = false := by
     cases inlineFuseEnabled with
     | false => rfl
@@ -2079,7 +2265,14 @@ theorem certifiedCutoverChecks_implies_hyps
           have hChkLow : IxCC.Fir.Shape.Checked { l.firWork with exports := [] } l.lowered.cert :=
             BigNatWholeProof.bigCoreProgram_checked hBCLow
           exact ⟨checkPtrEqCtorBounded_sound hCtorBoth.1,
-            bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkLow hCtorBoth.2⟩ }
+            bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkLow hCtorBoth.2⟩
+      certifiedBindingsAllowlist := fun fr hFr => by
+        rw [hFr] at hAllow
+        dsimp only at hAllow
+        obtain ⟨hLen, hNoDup, hAll, _⟩ := checkCertifiedBindingsAllowlist_sound hAllow
+        exact ⟨hAllow, hLen, hNoDup, hAll⟩
+      noPtrEqWraps := noPtrEqWraps_implies_activePtrEqWraps_nil hNoPtr
+      hbud_of_noPtrEqWrapsOk := hbud_of_noPtrEqWrapsOk hNoPtr }
 
 /-- Strict S7+S3 certified-cutover gate adding the decidable `S3-5` (`ptrEqCtorBoundedOk`) and
 `S3-4` (`guessesCompleteOk`) gates on top of the 42 mandatory IxVM cutover checks. -/
@@ -2182,10 +2375,13 @@ structure GeneralCertifiedReport where
   ptrEqCtorBoundedOk : Bool
   /-- Decidable `S3-4` gate: every Tier-2 guess entry in `fr.levels.src.table.guess` has `comp?.isSome`. -/
   guessesCompleteOk : Bool
+  /-- Decidable `S8-02`/`S8-05` gate: general certified builds forbid all bound intrinsics
+  (`l.boundFunIds.isEmpty && l.linkedBindings.isEmpty`). -/
+  noBoundFunIdsOk : Bool
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Fail-closed mandatory gate for general (non-`--params-entry`) `--certified-build` targets
-(`S1-08` + `S1-01` + `S3-4` + `S3-5`). -/
+(`S1-08` + `S1-01` + `S3-4` + `S3-5` + `S8-02` + `S8-05`). -/
 def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.shapeCheckCanonOk &&
   r.noOpaqueOk &&
@@ -2203,7 +2399,8 @@ def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.unfusedBigLoweredWorldOk &&
   r.rootExportOk &&
   r.ptrEqCtorBoundedOk &&
-  r.guessesCompleteOk
+  r.guessesCompleteOk &&
+  r.noBoundFunIdsOk
 
 /-- Human-readable list of failed mandatory general certified-build checks. -/
 def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List String :=
@@ -2224,7 +2421,8 @@ def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List S
      ("checkUnfusedBigLoweredWorld(lpRaw)", r.unfusedBigLoweredWorldOk),
      ("rootExport0", r.rootExportOk),
      ("ptrEqCtorBounded", r.ptrEqCtorBoundedOk),
-     ("guessesComplete", r.guessesCompleteOk)]
+     ("guessesComplete", r.guessesCompleteOk),
+     ("noBoundFunIds", r.noBoundFunIdsOk)]
   (checks.filter (!·.2)).map Prod.fst
 
 /-- Evaluate every decidable general certified-build check on `(l, fr, arity)` (`S1-08` + `S1-01`). -/
@@ -2265,6 +2463,7 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
   let rootExportOk := fr.levels.fir.exports[0]?.isSome && l.firWork.exports[0]?.isSome
   let ptrEqCtorBoundedOk := checkPtrEqCtorBounded l
   let guessesCompleteOk := checkGuessesComplete fr.levels.src
+  let noBoundFunIdsOk := l.boundFunIds.isEmpty && l.linkedBindings.isEmpty
   { shapeCheckCanonOk
     noOpaqueOk
     noGuessesOk
@@ -2281,7 +2480,8 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     unfusedBigLoweredWorldOk
     rootExportOk
     ptrEqCtorBoundedOk
-    guessesCompleteOk }
+    guessesCompleteOk
+    noBoundFunIdsOk }
 
 /-- Bundle of decidable soundness hypotheses formally discharged whenever
 `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
@@ -2322,6 +2522,8 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
     PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
       (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true
   guessesComplete : ∀ c g, fr.levels.src.table.guessOf c = some g → g.comp?.isSome = true
+  /-- General certified builds forbid all bound intrinsics (`S8-02` + `S8-05`). -/
+  noBoundFunIds : l.boundFunIds = [] ∧ l.linkedBindings = []
 
 /-- **Soundness of the general (non-`--params-entry`) certified-build gate
 (`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01` + `S3-4` + `S3-5`)**:
@@ -2337,9 +2539,9 @@ theorem generalCertifiedChecks_implies_hyps
   unfold GeneralCertifiedReport.mandatoryOk evaluateGeneralCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
     hFirEq⟩, hNoCF⟩, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hWorld⟩, hUnfOnly⟩, hUnfBig⟩,
-    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩ := h
+    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩, hNoBound⟩ := h
   have hNoOpVal : IxCC.Src.Table.validateNoOpaque fr.levels.src = .ok () := by
     unfold IxCC.Src.Table.validateNoOpaque
     rw [List.isEmpty_iff.mp hNoOpaque]
@@ -2421,9 +2623,166 @@ theorem generalCertifiedChecks_implies_hyps
           exact ⟨lpRaw, rfl, hUnfBig⟩
       rootExport := ⟨g0, g4, hg0, hg4⟩
       ptrEqCtorBounded := checkPtrEqCtorBounded_sound hPtrCtor
-      guessesComplete := checkGuessesComplete_sound hGuessComp }
+      guessesComplete := checkGuessesComplete_sound hGuessComp
+      noBoundFunIds := by
+        simp only [List.isEmpty_iff] at hNoBound
+        exact hNoBound }
 
 end GeneralCertifiedGate
+
+/-! ## Section 4d: `S8-02` / `S8-04` Negative-Control & Allowlist Regression `#guard`s -/
+
+section S8NegativeControlTests
+
+private def s8AddrBlake3 : IxCC.Ixon.Address :=
+  IxCC.Ixon.Address.blake3Pure "s8-test-blake3PureBytes".toUTF8
+
+private def s8AddrEvil : IxCC.Ixon.Address :=
+  IxCC.Ixon.Address.blake3Pure "s8-test-evilVerify".toUTF8
+
+/-- Construct a minimal `IxCC.Ixon.V3.Env` whose §4 metadata table maps each `(name, addr)` pair
+(decoded directly by `IxCC.Src.AutoHints.extractNamedMap`). -/
+private def s8MkEnvWithNames (entries : List (String × IxCC.Ixon.Address)) : IxCC.Ixon.V3.Env :=
+  let consts : IxCC.Src.AddrMap ByteArray :=
+    entries.foldl (init := {}) fun m (_, a) => m.insert a ByteArray.empty
+  let constOrder : Array IxCC.Ixon.Address :=
+    (consts.toArray.map (·.1)).qsort fun a b => a.cmpBytes b == .lt
+  let rankOf (a : IxCC.Ixon.Address) : Nat :=
+    (constOrder.findIdx? (· == a)).getD 0
+  let metaBytes : ByteArray :=
+    (_root_.Ixon.runPut do
+      _root_.Ixon.putTagN 0 0 entries.length.toUInt64
+      for (nm, _) in entries do
+        let nmAddr := IxCC.Ixon.Address.blake3Pure s!"s8-name-{nm}".toUTF8
+        _root_.Ixon.putBytes nmAddr.hash
+        _root_.Ixon.putU8 1
+        _root_.Ixon.putBytes IxCC.Ixon.Merkle.zeroAddress.hash
+        let bs := nm.toUTF8
+        _root_.Ixon.putTagN 0 0 bs.size.toUInt64
+        _root_.Ixon.putBytes bs
+      _root_.Ixon.putTagN 0 0 entries.length.toUInt64
+      let mut idx : Nat := 0
+      for (_, a) in entries do
+        _root_.Ixon.putTagN 0 0 idx.toUInt64
+        _root_.Ixon.putTagN 0 0 (rankOf a).toUInt64
+        _root_.Ixon.putTagN 0 0 0
+        _root_.Ixon.putTagN 0 0 0
+        idx := idx + 1)
+  { consts, metadata := metaBytes }
+
+private def s8TestEnv : IxCC.Ixon.V3.Env :=
+  s8MkEnvWithNames
+    [ ("IxCCAiur.IxVM.blake3PureBytes", s8AddrBlake3)
+    , ("MyEvil.verify", s8AddrEvil) ]
+
+private def s8TestSrc : IxCC.Src.Program :=
+  IxCC.Src.Program.ofConsts
+    [ { ref := default, addr := s8AddrBlake3, decl := default }
+    , { ref := default, addr := s8AddrEvil, decl := default } ]
+
+private def s8TestFir : Program :=
+  let f0 : IxCC.Fir.Fun :=
+    { key := .const 0 [], params := [], body := .ret (.lit (.nat 0)), vars := 0, joins := 0 }
+  let f1 : IxCC.Fir.Fun :=
+    { key := .const 1 [], params := [], body := .ret (.lit (.nat 0)), vars := 0, joins := 0 }
+  { funs := (IxCC.Src.NatMap.leaf.insert 0 f0).insert 1 f1
+    size := 2
+    ctors := []
+    exports := [0]
+    known := default }
+
+-- Canonical 23-entry allowlist hygiene
+#guard Driver.certified23CanonicalAllowlist.length == 23
+#guard (Driver.certified23CanonicalAllowlist.map Prod.fst).eraseDups.length == 23
+#guard (Driver.certified23CanonicalAllowlist.map Prod.snd).eraseDups.length == 23
+#guard Driver.certified23SymbolAllowed "blake3.hash" == true
+#guard Driver.certified23SymbolAllowed "ixvm.io.read_claim" == false
+#guard Driver.certified23SymbolAllowed "blake3.hash_proj" == false
+#guard Driver.certified23SymbolAllowed "goldilocks.add" == false
+#guard Driver.certified23PairAllowed "IxCCAiur.IxVM.blake3PureBytes" "blake3.hash" == true
+#guard Driver.certified23PairAllowed "MyEvil.verify" "blake3.hash" == false
+
+-- (1) Negative & positive controls on `Driver.validateCertifiedSchedule`
+#guard (Driver.validateCertifiedSchedule s8TestEnv {} true).isOk == true
+#guard (Driver.validateCertifiedSchedule s8TestEnv {} false).isOk == true
+#guard (Driver.validateCertifiedSchedule s8TestEnv
+  { byAddress := [(s8AddrBlake3, { intrinsic := some "blake3.hash" })] } true).isOk == true
+-- General certified build (`paramsEntry = false`) rejects ALL intrinsics, even canonical ones
+#guard (Driver.validateCertifiedSchedule s8TestEnv
+  { byAddress := [(s8AddrBlake3, { intrinsic := some "blake3.hash" })] } false).isOk == false
+-- Unhashed `byFun` intrinsic override is rejected in both modes
+#guard (Driver.validateCertifiedSchedule s8TestEnv
+  { byFun := [(0, { intrinsic := some "blake3.hash" })] } true).isOk == false
+#guard (Driver.validateCertifiedSchedule s8TestEnv
+  { byFun := [(0, { intrinsic := some "blake3.hash" })] } false).isOk == false
+-- Unallowlisted intrinsic (`ixvm.io.read_claim`, `goldilocks.add`, `blake3.hash_proj`) is rejected
+#guard (Driver.validateCertifiedSchedule s8TestEnv
+  { byAddress := [(s8AddrBlake3, { intrinsic := some "ixvm.io.read_claim" })] } true).isOk == false
+#guard (Driver.validateCertifiedSchedule s8TestEnv
+  { byAddress := [(s8AddrBlake3, { intrinsic := some "goldilocks.add" })] } true).isOk == false
+#guard (Driver.validateCertifiedSchedule s8TestEnv
+  { byAddress := [(s8AddrBlake3, { intrinsic := some "blake3.hash_proj" })] } true).isOk == false
+-- Swapped address: binding canonical `"blake3.hash"` onto `"MyEvil.verify"` is rejected
+#guard (Driver.validateCertifiedSchedule s8TestEnv
+  { byAddress := [(s8AddrEvil, { intrinsic := some "blake3.hash" })] } true).isOk == false
+-- Swapped symbol: binding `"blake3.hash_words"` onto `"IxCCAiur.IxVM.blake3PureBytes"` is rejected
+#guard (Driver.validateCertifiedSchedule s8TestEnv
+  { byAddress := [(s8AddrBlake3, { intrinsic := some "blake3.hash_words" })] } true).isOk == false
+-- Missing §4 name table entry in empty env is rejected
+#guard (Driver.validateCertifiedSchedule ({} : IxCC.Ixon.V3.Env)
+  { byAddress := [(s8AddrBlake3, { intrinsic := some "blake3.hash" })] } true).isOk == false
+
+-- (2) Negative & positive controls on `checkCertifiedBindingsAllowlistCore`
+#guard checkCertifiedBindingsAllowlistCore s8TestEnv s8TestSrc s8TestFir [] [] == true
+#guard checkCertifiedBindingsAllowlistCore s8TestEnv s8TestSrc s8TestFir
+  [("f0", "blake3.hash", false)] [0] == true
+-- Extra `FunId` injected into `boundFunIds` is rejected
+#guard checkCertifiedBindingsAllowlistCore s8TestEnv s8TestSrc s8TestFir
+  [("f0", "blake3.hash", false)] [0, 1] == false
+#guard checkCertifiedBindingsAllowlistCore s8TestEnv s8TestSrc s8TestFir [] [0] == false
+-- Unallowlisted `(fnName, "ixvm.io.read_claim", false)` injected into `linkedBindings` is rejected
+#guard checkCertifiedBindingsAllowlistCore s8TestEnv s8TestSrc s8TestFir
+  [("f0", "ixvm.io.read_claim", false)] [0] == false
+#guard checkCertifiedBindingsAllowlistCore s8TestEnv s8TestSrc s8TestFir
+  [("f0", "blake3.hash", false), ("f1", "ixvm.io.read_claim", false)] [0, 1] == false
+-- `canInline = true` on a linked binding is rejected
+#guard checkCertifiedBindingsAllowlistCore s8TestEnv s8TestSrc s8TestFir
+  [("f0", "blake3.hash", true)] [0] == false
+-- Duplicate `FunId` in `boundFunIds` is rejected
+#guard checkCertifiedBindingsAllowlistCore s8TestEnv s8TestSrc s8TestFir
+  [("f0", "blake3.hash", false), ("f0", "blake3.hash", false)] [0, 0] == false
+-- Swapped binding: `"blake3.hash"` attached to `f1` (`MyEvil.verify`) is rejected
+#guard checkCertifiedBindingsAllowlistCore s8TestEnv s8TestSrc s8TestFir
+  [("f1", "blake3.hash", false)] [1] == false
+
+-- (3) `S8-04` `ParametricHfuelPin` round-trip check on `Driver.pinJsonWithProvenance`
+private def s8DummyCompiled : Driver.Compiled :=
+  { chips := []
+    kind := .program
+    bytes := ByteArray.empty
+    digest := IxCC.Ixon.Merkle.zeroAddress
+    programBytes := ByteArray.empty
+    programDigest := IxCC.Ixon.Merkle.zeroAddress
+    artifactFormatVersion := 2
+    chosenMaxDegree := 5
+    certifiedArtifact := true }
+
+private def s8PinExpected : Driver.ParametricHfuelPin :=
+  { rowCap := 2 ^ 30, bindSlope := 63, bindSlack := 256, ptrSlope := 0, ptrSlack := 0, maxRomDepth := 0 }
+
+#guard s8PinExpected.checkPinJson
+  (Driver.pinJsonWithProvenance ByteArray.empty none ["IxCCAiur.IxVM.verify"] 0 "IxVM::verify_claim" []
+    s8DummyCompiled true false true false FuelErase.minFuel55Bound none none none
+    (some (2 ^ 30)) (some 63) (some 256) (some 0) (some 0) (some 0)) == true
+#guard s8PinExpected.checkPinJson
+  (Driver.pinJsonWithProvenance ByteArray.empty none ["IxCCAiur.IxVM.verify"] 0 "IxVM::verify_claim" []
+    s8DummyCompiled true false true false FuelErase.minFuel55Bound none none none
+    (some (2 ^ 39)) (some 63) (some 256) (some 0) (some 0) (some 0)) == false
+#guard s8PinExpected.checkPinJson
+  (Driver.pinJsonWithProvenance ByteArray.empty none ["IxCCAiur.IxVM.verify"] 0 "IxVM::verify_claim" []
+    s8DummyCompiled true false true false FuelErase.minFuel55Bound) == false
+
+end S8NegativeControlTests
 
 /-! ## Section 5: Standard Axiom Fences -/
 
@@ -2502,5 +2861,25 @@ end GeneralCertifiedGate
 /-- info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_preserves_unbound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Driver.linkTypedWithEnv_certified_preserves_unbound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.noPtrEqWraps_implies_activePtrEqWraps_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms noPtrEqWraps_implies_activePtrEqWraps_nil
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.hbud_of_noPtrEqWrapsOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms hbud_of_noPtrEqWrapsOk
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkCertifiedBindingsAllowlist_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkCertifiedBindingsAllowlist_sound
+
+/-- info: 'IxCC.AiurBackend.Driver.exportCertifiedTracePlan_depthCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Driver.exportCertifiedTracePlan_depthCertified
+
+/-- info: 'IxCC.AiurBackend.Driver.compileAndExportCertifiedTracePlan_depthCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Driver.compileAndExportCertifiedTracePlan_depthCertified
 
 end IxCC.AiurBackend.CertifiedBuild

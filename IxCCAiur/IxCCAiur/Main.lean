@@ -112,7 +112,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--certified-compile] [--certified-build] [--certified-general] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
   | "pinned" => some .pinned
@@ -298,6 +298,23 @@ def parse : List String → Options → Except String Options
       fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.minFuel55Bound
       assertOk := false
     }
+  | "--certified-general" :: rest, o =>
+    parse rest {
+      o with
+      uncertified := false
+      typed := true
+      certifiedBuild := true
+      certifiedCompile := true
+      certifiedLink := true
+      paramsEntry := false
+      paramsEntryExplicit := true
+      requireShapeCheck := true
+      constFold := false
+      inlineFuse := false
+      certifiedWordPrimsOnly := true
+      fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.minFuel55Bound
+      assertOk := false
+    }
   | "--uncertified" :: rest, o =>
     parse rest {
       o with
@@ -413,7 +430,13 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (rootAddr? : Option Ixon.Address := none)
     (shapeOk? : Option Bool := none)
-    (shapeCanonOk? : Option Bool := none) : IO Unit := do
+    (shapeCanonOk? : Option Bool := none)
+    (rowCap? : Option Nat := none)
+    (bindSlope? : Option Nat := none)
+    (bindSlack? : Option Nat := none)
+    (ptrSlope? : Option Nat := none)
+    (ptrSlack? : Option Nat := none)
+    (maxRomDepth? : Option Nat := none) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -425,6 +448,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJsonWithProvenance closureBytes equationsBytes? roots exportIdx entry args compiled
     certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
+    rowCap? bindSlope? bindSlack? ptrSlope? ptrSlack? maxRomDepth?
   let pinPath := s!"{path}.pin.json"
   IO.FS.writeFile pinPath (pin.pretty ++ "\n")
   let certLabel := if certifiedBuild then "CERTIFIED" else "UNCERTIFIED"
@@ -432,11 +456,17 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     | some true => "true"
     | some false => "false"
     | none => "null"
+  let showOptNat : Option Nat → String
+    | some n => toString n
+    | none => "null"
   IO.println s!"pin: {pinPath} [{certLabel}], program {compiled.programBytes.size} bytes, \
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
     const_fold {constFold}, params_entry {paramsEntry}, inline_fuse {inlineFuse}, \
-    fuel_erase_min {fuelEraseMin}, shape_ok {showOptBool shapeOk?}, \
+    fuel_erase_min {fuelEraseMin}, row_cap {showOptNat rowCap?}, \
+    bind_slope {showOptNat bindSlope?}, bind_slack {showOptNat bindSlack?}, \
+    ptr_slope {showOptNat ptrSlope?}, ptr_slack {showOptNat ptrSlack?}, \
+    max_rom_depth {showOptNat maxRomDepth?}, shape_ok {showOptBool shapeOk?}, \
     shape_canon_ok {showOptBool shapeCanonOk?}, vectorized {compiled.vectorizedCount != 0} \
     ({(← IO.monoMsNow) - pinStart} ms)"
 
@@ -842,7 +872,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       blake3World={cut.blake3WorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
       paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},bigCoreLow={cut.bigCoreLowOk},matchesLow={cut.paramsDescLowMatchesOk},cleanLow={cut.paramsBigRepCleanLowOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
       h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
-      ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}"
+      ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}, \
+      bindingsAllowlist={cut.certifiedBindingsAllowlistOk}, noPtrEqWraps={cut.noPtrEqWrapsOk}"
     IO.println s!"linker-trace: certifiedLink={cr.certifiedLinkMode}, \
       byteListElim={cr.byteListElimFired}, opaqueContainerElim={cr.opaqueContainerElimFired}, \
       linkedBindings={cr.totalLinkedBindings} (canInline={cr.inlinedBindingsCount}), \
@@ -890,7 +921,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       checkSplit={genRep.splitProgramOk}, world={genRep.worldOk}, \
       unfusedOnly={genRep.unfusedOnlyOk}, unfusedBig={genRep.unfusedBigLoweredWorldOk}, \
       rootExport={genRep.rootExportOk}, ptrEqCtorBounded={genRep.ptrEqCtorBoundedOk}, \
-      guessesComplete={genRep.guessesCompleteOk}"
+      guessesComplete={genRep.guessesCompleteOk}, noBoundFunIds={genRep.noBoundFunIdsOk}"
     unless genRep.mandatoryOk do
       IO.eprintln s!"ixcc-aiur: --certified-build (general) failed closed on: {genRep.failedMandatory}; no package written"
       return 1
@@ -962,50 +993,59 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.certifiedBuild && !compiled.certifiedArtifact then
       IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
       return 1
-    if compiled.certifiedArtifact then
-      let bindSlope := if o.linkBlake3 then 63 else 0
-      let bindSlack := if o.linkBlake3 then 256 else 0
-      let paramRowCap := if o.linkBlake3 then 2 ^ 30 else 2 ^ 39
-      let maxRows :=
-        if o.inlineFuse then
-          CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth 0
-        else
-          CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth
-      let maxRowsBound :=
-        if o.inlineFuse then
-          CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth 0 bindSlope bindSlack
-        else
-          CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth bindSlope bindSlack
-      let static55 := CertifiedBuild.checkStaticHfuel55 o.inlineFuse o.fuelEraseMin
-        compiled.inlinedFnCount compiled.maxExpandDepth
-      let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
-        o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
-        bindSlope bindSlack 0 0 0 0
-      IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
-        inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
-        fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D=0)={maxRows}, \
-        staticHfuel55(slopes=0,u32D=0)={static55}, \
-        hfuelMaxRows(bindSlope={bindSlope},bindSlack={bindSlack},u32D=0)={maxRowsBound}, \
-        staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},u32D=0)={staticParam}"
-      if o.certifiedBuild && !staticParam then
-        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuelParametric \
-          (rowCap={paramRowCap}, bindSlope={bindSlope}, bindSlack={bindSlack}, \
-          fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
-          maxExpandDepth={compiled.maxExpandDepth}, staticHfuel55={static55}); no package written"
-        return 1
-    else if (o.certifiedCompile || o.certifiedBuild) && compiled.vectorizedCount > 0 then
-      IO.println s!"certified-compile: ArtifactValid=false \
-        (vectorized chips={compiled.vectorizedCount}; no bounded vectorized soundness headline)"
+    let (rowCap?, bindSlope?, bindSlack?, ptrSlope?, ptrSlack?, maxRomDepth?) ←
+      if compiled.certifiedArtifact then do
+        let bindSlope := if o.linkBlake3 then 63 else 0
+        let bindSlack := if o.linkBlake3 then 256 else 0
+        let paramRowCap := if o.linkBlake3 then 2 ^ 30 else 2 ^ 39
+        let ptrSlope := 0
+        let ptrSlack := 0
+        let maxRomDepth := 0
+        let maxRows :=
+          if o.inlineFuse then
+            CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
+              compiled.inlinedFnCount compiled.maxExpandDepth 0
+          else
+            CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
+              compiled.inlinedFnCount compiled.maxExpandDepth
+        let maxRowsBound :=
+          if o.inlineFuse then
+            CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
+              compiled.inlinedFnCount compiled.maxExpandDepth 0 bindSlope bindSlack
+          else
+            CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
+              compiled.inlinedFnCount compiled.maxExpandDepth bindSlope bindSlack
+        let static55 := CertifiedBuild.checkStaticHfuel55 o.inlineFuse o.fuelEraseMin
+          compiled.inlinedFnCount compiled.maxExpandDepth
+        let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
+          o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
+          bindSlope bindSlack ptrSlope ptrSlack maxRomDepth 0
+        IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
+          inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
+          fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D=0)={maxRows}, \
+          staticHfuel55(slopes=0,u32D=0)={static55}, \
+          hfuelMaxRows(bindSlope={bindSlope},bindSlack={bindSlack},u32D=0)={maxRowsBound}, \
+          staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},maxRomDepth={maxRomDepth},u32D=0)={staticParam}"
+        if o.certifiedBuild && !staticParam then
+          IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuelParametric \
+            (rowCap={paramRowCap}, bindSlope={bindSlope}, bindSlack={bindSlack}, \
+            fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
+            maxExpandDepth={compiled.maxExpandDepth}, staticHfuel55={static55}); no package written"
+          return 1
+        pure (some paramRowCap, some bindSlope, some bindSlack,
+          some ptrSlope, some ptrSlack, some maxRomDepth)
+      else do
+        if (o.certifiedCompile || o.certifiedBuild) && compiled.vectorizedCount > 0 then
+          IO.println s!"certified-compile: ArtifactValid=false \
+            (vectorized chips={compiled.vectorizedCount}; no bounded vectorized soundness headline)"
+        pure (none, none, none, none, none, none)
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     let rootAddr? := front.levels.src.roots[0]?.map Prod.fst
     writePackageAndPin path closureBytes equationsBytes? front.userNames 0 linked.entry
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
+      rowCap? bindSlope? bindSlack? ptrSlope? ptrSlack? maxRomDepth?
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes
@@ -1020,6 +1060,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
 def run (o : Options) : IO UInt32 := do
   let some closure := o.closure
     | IO.eprintln usage; return 2
+  if o.certifiedBuild && o.schedule.isSome then
+    IO.eprintln "ixcc-aiur: --certified-build forbids external --schedule JSON (pass --uncertified for custom schedules)"
+    return 1
   if o.certifiedBuild && !o.paramsEntry && o.skipShapeCheck then
     IO.eprintln "ixcc-aiur: --certified-build without --params-entry forbids --skip-shape-check"
     return 1
@@ -1122,6 +1165,10 @@ def run (o : Options) : IO UInt32 := do
   let fir := front.userFir
   IO.println s!"front: roots {front.userNames}, fir functions {fir.funList.length}, \
     constructors {fir.ctors.length}, exports {fir.exports.length} ({(← IO.monoMsNow) - start} ms)"
+  if o.certifiedBuild then
+    if let .error err := Driver.validateCertifiedSchedule front.input.env baseSched o.paramsEntry then
+      IO.eprintln s!"ixcc-aiur: --certified-build rejected schedule: {err}; no package written"
+      return 1
   if o.typed || o.certifiedBuild || o.enableGuesses || o.partialEval || o.fieldLower ||
      o.field != .goldilocks || o.compression.hasNonDefault then
     return ← runTyped o front baseSched bytes equationsBytes?
