@@ -1,23 +1,27 @@
 import IxCC.Sys.Op
 
 /-!
-# Kernel-pure interaction monad (`IxCC.Sys.Prog`)
+# Kernel-pure interaction monad (`IxCC.Sys.Prog`) and Stage-1 `Type 0` `StepMachine`
 
 Defines the `IxCC.Sys.Prog` interaction monad over the first-order P0 system-call
-signature (`IxCC.Sys.Op`), with:
+signature (`IxCC.Sys.Op`), plus the universe-0 (`Type 0`) Stage-1 X4 heap-state machine
+layer (`StepMachine` and `PureStep`):
 
 1. Direct-style `do` notation (`Monad Prog`, `LawfulMonad Prog`: `pure_bind`, `bind_pure`,
    `bind_assoc`), plus ergonomic wrappers for every P0 syscall (`read`, `write`, `openat`,
-   `close`, `lseek`, `clockGettime`, `getrandom`, `exitGroup`).
+   `close`, `lseek`, `pread64`, `pwrite64`, `statx`, `getdents64`, `clockGettime`,
+   `getrandom`, `exitGroup`).
 2. A **manifestly productive `loop` node** carrying a continuation `after`, so:
    - `Prog.bind` is structurally recursive on `Prog` and O(1) on `loop`;
    - `Prog.head` is structurally recursive on `Prog` with zero fuel and zero `partial`;
    - `Prog.next : Prog Unit → List Answer → Action` is structurally recursive on
      `List Answer`, giving every program (including non-terminating servers) an exact
      kernel-pure denotation without any world-passing `IO` interpretation.
-3. **Stage-1 state-machine bridge** (`Prog.machine` and proved **`Prog.machine_next`**):
-   iterating `(Prog.machine p)` over any answer list produces the exact same `Action`
-   as `Prog.next p`.
+3. **Stage-1 state-machine bridge** (`Prog.machine` + `Prog.machine_next`, AND universe-0
+   `StepMachine (S : Type) : Type` + `StepMachine.simulates_next` + `PureStep` +
+   `PureStep.toStepMachine_eq_next`): compiles concrete `Type 0` heap-state roots without
+   `Type 1` or `Int` blockers while proving bit-identical observable `Action` traces with
+   `Prog.next`.
 4. **Static operation-set confinement** (`UsesOnly` and proved **`Prog.next_usesOnly`**):
    every `.request op` emitted by `Prog.next p answers` lies in the program's statically
    proved `OpTag` set, connecting directly to `CallSpec.seccompFilter`.
@@ -121,7 +125,7 @@ def write (fd : Fd) (bytes : ByteArray) : Prog (Except Errno Nat) :=
   callOp (.write fd bytes)
 
 /-- `openat(dirfd, path, flags, mode)`. -/
-def openat (dirfd : Int) (path : ByteArray) (flags : UInt32) (mode : UInt32) :
+def openat (dirfd : DirFd) (path : ByteArray) (flags : UInt32) (mode : UInt32) :
     Prog (Except Errno Fd) :=
   callOp (.openat dirfd path flags mode)
 
@@ -129,9 +133,26 @@ def openat (dirfd : Int) (path : ByteArray) (flags : UInt32) (mode : UInt32) :
 def close (fd : Fd) : Prog (Except Errno Unit) :=
   callOp (.close fd)
 
-/-- `lseek(fd, offset, whence)`. -/
-def lseek (fd : Fd) (offset : Int) (whence : Whence) : Prog (Except Errno Nat) :=
+/-- `lseek(fd, offset, whence)` (`offset` in two's-complement 64-bit representation). -/
+def lseek (fd : Fd) (offset : UInt64) (whence : Whence) : Prog (Except Errno Nat) :=
   callOp (.lseek fd offset whence)
+
+/-- `pread64(fd, maxBytes, offset)`. -/
+def pread64 (fd : Fd) (maxBytes : Nat) (offset : UInt64) : Prog (Except Errno ByteArray) :=
+  callOp (.pread64 fd maxBytes offset)
+
+/-- `pwrite64(fd, bytes, offset)`. -/
+def pwrite64 (fd : Fd) (bytes : ByteArray) (offset : UInt64) : Prog (Except Errno Nat) :=
+  callOp (.pwrite64 fd bytes offset)
+
+/-- `statx(dirfd, path, flags, mask)`. -/
+def statx (dirfd : DirFd) (path : ByteArray) (flags : UInt32) (mask : UInt32) :
+    Prog (Except Errno ByteArray) :=
+  callOp (.statx dirfd path flags mask)
+
+/-- `getdents64(fd, maxBytes)`. -/
+def getdents64 (fd : Fd) (maxBytes : Nat) : Prog (Except Errno ByteArray) :=
+  callOp (.getdents64 fd maxBytes)
 
 /-- `clock_gettime(clk)`. -/
 def clockGettime (clk : ClockId) : Prog (Except Errno Timespec) :=
@@ -233,7 +254,7 @@ theorem next_exitGroup_cons (status : UInt8) (ans : Answer) (rest : List Answer)
 /-! ## Stage-1 state machine and `Prog.machine_next` -/
 
 /-- A first-order step machine over `Answer` and `Action`, matching the Stage-1 X4
-heap-state execution model. -/
+heap-state execution model (universe-1 general form hosting arbitrary `Prog Unit`). -/
 structure Machine where
   State : Type 1
   init : State
@@ -291,6 +312,150 @@ theorem machine_next_from (p₀ s : Prog Unit) (answers : List Answer) :
 theorem machine_next (p : Prog Unit) (answers : List Answer) :
     (machine p).run (machine p).init answers = next p answers :=
   machine_next_from p p answers
+
+/-! ## Universe-0 (`Type 0`) Stage-1 X4 Heap-State Machine (`StepMachine` & `PureStep`) -/
+
+/-- **Universe-0 (`Type 0`) Stage-1 X4 step machine** over a concrete algebraic heap state
+`S : Type`. Contains zero `Type 1` quantifiers, zero `Int`, and zero closures in `S`, so
+`observe : S → Action` and `step : S → Answer → Option S` admit directly through Stage-1
+`Src`/`Lam.erase` X4 heap-state compilation. -/
+structure StepMachine (S : Type) : Type where
+  init : S
+  observe : S → Action
+  step : S → Answer → Option S
+
+/-- Iterate a universe-0 `StepMachine S` over a list of platform answers (lives in `Type 0`). -/
+def StepMachine.run {S : Type} (m : StepMachine S) (s : S) : List Answer → Action
+  | [] => m.observe s
+  | ans :: rest =>
+      match m.observe s with
+      | .done => .done
+      | .badAnswer op got => .badAnswer op got
+      | .request op =>
+          match m.step s ans with
+          | some s' => m.run s' rest
+          | none => .badAnswer op ans
+
+/-- Lift any universe-0 `StepMachine S` into `Prog.Machine` via `ULift`. -/
+def StepMachine.toMachine {S : Type} (m : StepMachine S) : Machine where
+  State := ULift.{1} S
+  init := .up m.init
+  observe s := m.observe s.down
+  step s ans := (m.step s.down ans).map ULift.up
+
+theorem StepMachine.toMachine_run {S : Type} (m : StepMachine S) (s : S) (answers : List Answer) :
+    m.toMachine.run (.up s) answers = m.run s answers := by
+  induction answers generalizing s with
+  | nil => rfl
+  | cons ans rest ih =>
+      simp only [Machine.run, StepMachine.toMachine, StepMachine.run]
+      cases m.observe s with
+      | done => rfl
+      | badAnswer op got => rfl
+      | request op =>
+          cases hst : m.step s ans with
+          | none => rfl
+          | some s' =>
+              simp only [Option.map]
+              exact ih s'
+
+/-- **General bisimulation bridge from a universe-0 `StepMachine S` to `Prog.next`**:
+any relation `R : S → Prog Unit → Prop` preserved by one head step guarantees that
+`m.run s answers = Prog.next p answers` for EVERY answer list `answers`. -/
+theorem StepMachine.simulates_next {S : Type} (m : StepMachine S) (R : S → Prog Unit → Prop)
+    (hDone : ∀ s p, R s p → Prog.head p = .done () → m.observe s = .done)
+    (hReq : ∀ s p op k, R s p → Prog.head p = .req op k →
+      m.observe s = .request op ∧
+      ∀ ans,
+        match Answer.decode op ans with
+        | some r => ∃ s', m.step s ans = some s' ∧ R s' (k r)
+        | none => m.step s ans = none)
+    {s : S} {p : Prog Unit} (hR : R s p) (answers : List Answer) :
+    m.run s answers = Prog.next p answers := by
+  induction answers generalizing s p with
+  | nil =>
+      simp only [StepMachine.run, Prog.next]
+      cases hh : Prog.head p with
+      | done u =>
+          cases u
+          exact hDone s p hR hh
+      | req op k =>
+          exact (hReq s p op k hR hh).1
+  | cons ans rest ih =>
+      simp only [StepMachine.run, Prog.next]
+      cases hh : Prog.head p with
+      | done u =>
+          cases u
+          rw [hDone s p hR hh]
+      | req op k =>
+          have ⟨hobs, hstep⟩ := hReq s p op k hR hh
+          rw [hobs]
+          have hs := hstep ans
+          cases hd : Answer.decode op ans with
+          | none =>
+              simp only [hd] at hs ⊢
+              simp [hs]
+          | some r =>
+              simp only [hd] at hs ⊢
+              obtain ⟨s', hs', hR'⟩ := hs
+              simp only [hs']
+              exact ih hR'
+
+/-- A universe-0 (`Type 0`) sans-IO step system (`isDone`, `nextOp`, `advance`) that
+canonically produces BOTH a Stage-1 `StepMachine S` (in `Type 0`) and an equivalent
+`Prog Unit` (via `Prog.loopWith`). -/
+structure PureStep (S : Type) : Type where
+  init : S
+  isDone : S → Bool
+  nextOp : S → Op
+  advance : (s : S) → Res (nextOp s) → S
+
+/-- Compile a `PureStep S` into a universe-0 `StepMachine S`. -/
+def PureStep.toStepMachine {S : Type} (ps : PureStep S) : StepMachine S where
+  init := ps.init
+  observe s := if ps.isDone s then .done else .request (ps.nextOp s)
+  step s ans :=
+    if ps.isDone s then none
+    else (Answer.decode (ps.nextOp s) ans).map (ps.advance s)
+
+/-- Embed a `PureStep S` into `Prog Unit` via `Prog.loopWith`. -/
+def PureStep.toProgFrom {S : Type} (ps : PureStep S) (s : S) : Prog Unit :=
+  Prog.loopWith s
+    (fun st => if ps.isDone st then some () else none)
+    ps.nextOp
+    (fun st r => pure (.inl (ps.advance st r)))
+
+def PureStep.toProg {S : Type} (ps : PureStep S) : Prog Unit :=
+  ps.toProgFrom ps.init
+
+/-- Every `PureStep S` universe-0 `StepMachine` produces the exact same `Action` as
+`Prog.next ps.toProg` on every answer sequence. -/
+theorem PureStep.toStepMachine_eq_next {S : Type} (ps : PureStep S) (answers : List Answer) :
+    ps.toStepMachine.run ps.init answers = Prog.next ps.toProg answers := by
+  let R : S → Prog Unit → Prop := fun s p => p = ps.toProgFrom s
+  apply StepMachine.simulates_next ps.toStepMachine R
+  · intro s p hR hh
+    subst hR
+    simp only [PureStep.toProgFrom, Prog.loopWith, Prog.head] at hh
+    cases hd : ps.isDone s with
+    | true => simp [PureStep.toStepMachine, hd]
+    | false => simp [hd] at hh
+  · intro s p op k hR hh
+    subst hR
+    simp only [PureStep.toProgFrom, Prog.loopWith, Prog.head] at hh
+    cases hd : ps.isDone s with
+    | true => simp [hd] at hh
+    | false =>
+        simp only [hd, Bool.false_eq_true, ↓reduceIte] at hh
+        cases hh
+        refine ⟨by simp [PureStep.toStepMachine, hd], fun ans => ?_⟩
+        cases hdec : Answer.decode (ps.nextOp s) ans with
+        | none =>
+            simp [PureStep.toStepMachine, hd, hdec]
+        | some r =>
+            refine ⟨ps.advance s r, by simp [PureStep.toStepMachine, hd, hdec], ?_⟩
+            rfl
+  · rfl
 
 /-! ## Static operation-set confinement (`UsesOnly`, Tier2 bridge) -/
 

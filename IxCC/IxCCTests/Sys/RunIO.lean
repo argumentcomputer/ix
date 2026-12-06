@@ -7,8 +7,8 @@ import IxCC.Sys.Prog
 Untrusted test-only interpreters for `IxCC.Sys.Prog` (never imported by production `IxCC`).
 Both interpreters are bounded by an explicit `maxSteps : Nat` budget (zero `partial`),
 record the exact `(Op, Answer)` trace so tests can replay the recorded answers against
-`Prog.next` and `Prog.machine`, and verify bit-identical behavior between real host files
-and pure kernel semantics.
+`Prog.next`, `Prog.machine`, and Stage-1 universe-0 `StepMachine`s, and verify bit-identical
+behavior between real host files and pure kernel semantics.
 -/
 
 set_option autoImplicit false
@@ -50,11 +50,44 @@ private def updateFdPos (fd : UInt32) (newPos : Nat) :
       if f == fd then (f, data, newPos) :: rest
       else (f, data, pos) :: updateFdPos fd newPos rest
 
+private def updateFdData (fd : UInt32) (newData : ByteArray) :
+    List (UInt32 × ByteArray × Nat) → List (UInt32 × ByteArray × Nat)
+  | [] => []
+  | (f, data, pos) :: rest =>
+      if f == fd then (f, newData, pos) :: rest
+      else (f, data, pos) :: updateFdData fd newData rest
+
 private def removeFd (fd : UInt32) :
     List (UInt32 × ByteArray × Nat) → List (UInt32 × ByteArray × Nat)
   | [] => []
   | (f, data, pos) :: rest =>
       if f == fd then rest else (f, data, pos) :: removeFd fd rest
+
+private def u64ToSignedInt (w : UInt64) : Int :=
+  if w.toNat < 2 ^ 63 then Int.ofNat w.toNat
+  else Int.ofNat w.toNat - Int.ofNat (2 ^ 64)
+
+private def spliceBytes (orig : ByteArray) (off : Nat) (patch : ByteArray) : ByteArray :=
+  let endPos := max orig.size (off + patch.size)
+  let arr := Array.ofFn (n := endPos) fun idx =>
+    let i := idx.val
+    if off ≤ i && i < off + patch.size then
+      patch.get! (i - off)
+    else if i < orig.size then
+      orig.get! i
+    else
+      0
+  ⟨arr⟩
+
+private def mkStatxBuf (fileSize : Nat) : ByteArray :=
+  let sz : UInt64 := UInt64.ofNat fileSize
+  let arr := Array.ofFn (n := StatxFlags.structSize) fun idx =>
+    let i := idx.val
+    if 0x28 ≤ i && i < 0x30 then
+      UInt8.ofNat ((sz >>> UInt64.ofNat (8 * (i - 0x28))).toNat % 256)
+    else
+      0
+  ⟨arr⟩
 
 /-- Handle one `Op` against `SimEnv`, returning `none` for terminating `exitGroup`. -/
 def SimEnv.handleOp (env : SimEnv) (op : Op) : Option Answer × SimEnv :=
@@ -111,12 +144,39 @@ def SimEnv.handleOp (env : SimEnv) (op : Op) : Option Answer × SimEnv :=
             | .seekSet => 0
             | .seekCur => Int.ofNat pos
             | .seekEnd => Int.ofNat data.size
-          let target := base + offset
+          let target := base + u64ToSignedInt offset
           if target < 0 then
             (some (.err Errno.einval), env')
           else
             let newPos := target.toNat
             (some (.lseekOk newPos), { env' with openFds := updateFdPos fd.raw newPos env.openFds })
+  | .pread64 fd maxBytes offset =>
+      match env.openFds.find? (fun e => e.1 == fd.raw) with
+      | none => (some (.err Errno.ebadf), env')
+      | some (_, data, _) =>
+          let off := offset.toNat
+          if data.size ≤ off then
+            (some (.preadOk .empty), env')
+          else
+            let avail := data.size - off
+            let take := min avail (min maxBytes (max 1 env.maxReadChunk))
+            (some (.preadOk (data.extract off (off + take))), env')
+  | .pwrite64 fd bytes offset =>
+      match env.openFds.find? (fun e => e.1 == fd.raw) with
+      | none => (some (.err Errno.ebadf), env')
+      | some (_, data, _) =>
+          let n := min bytes.size (max 1 env.maxWriteChunk)
+          let chunk := bytes.extract 0 n
+          let data' := spliceBytes data offset.toNat chunk
+          (some (.pwriteOk n), { env' with openFds := updateFdData fd.raw data' env.openFds })
+  | .statx _ path _ _ =>
+      match env.files.find? (fun e => byteArrayEq e.1 path) with
+      | none => (some (.err Errno.enoent), env')
+      | some (_, data) => (some (.statxOk (mkStatxBuf data.size)), env')
+  | .getdents64 fd _ =>
+      match env.openFds.find? (fun e => e.1 == fd.raw) with
+      | none => (some (.err Errno.ebadf), env')
+      | some _ => (some (.getdentsOk .empty), env')
   | .clockGettime _ =>
       (some (.clockOk { sec := env.clockSec, nsec := env.clockNsec }),
         { env' with clockNsec := env.clockNsec + 1000 })
@@ -227,12 +287,41 @@ private def handleHostOp (st : HostState) (op : Op) : IO (Option Answer × HostS
             | .seekSet => 0
             | .seekCur => Int.ofNat pos
             | .seekEnd => Int.ofNat data.size
-          let target := base + offset
+          let target := base + u64ToSignedInt offset
           if target < 0 then
             pure (some (.err Errno.einval), st)
           else
             let newPos := target.toNat
             pure (some (.lseekOk newPos), { st with openFds := updateFdPos fd.raw newPos st.openFds })
+  | .pread64 fd maxBytes offset =>
+      match st.openFds.find? (fun e => e.1 == fd.raw) with
+      | none => pure (some (.err Errno.ebadf), st)
+      | some (_, data, _) =>
+          let off := offset.toNat
+          if data.size ≤ off then
+            pure (some (.preadOk .empty), st)
+          else
+            let take := min (data.size - off) maxBytes
+            pure (some (.preadOk (data.extract off (off + take))), st)
+  | .pwrite64 fd bytes offset =>
+      match st.openFds.find? (fun e => e.1 == fd.raw) with
+      | none => pure (some (.err Errno.ebadf), st)
+      | some (_, data, _) =>
+          let data' := spliceBytes data offset.toNat bytes
+          pure (some (.pwriteOk bytes.size), { st with openFds := updateFdData fd.raw data' st.openFds })
+  | .statx _ path _ _ =>
+      match String.fromUTF8? path with
+      | none => pure (some (.err Errno.einval), st)
+      | some pathStr =>
+          try
+            let data ← IO.FS.readBinFile ⟨pathStr⟩
+            pure (some (.statxOk (mkStatxBuf data.size)), st)
+          catch _ =>
+            pure (some (.err Errno.enoent), st)
+  | .getdents64 fd _ =>
+      match st.openFds.find? (fun e => e.1 == fd.raw) with
+      | none => pure (some (.err Errno.ebadf), st)
+      | some _ => pure (some (.getdentsOk .empty), st)
   | .clockGettime _ =>
       let ns ← IO.monoNanosNow
       pure (some (.clockOk { sec := UInt64.ofNat (ns / 1000000000), nsec := UInt64.ofNat (ns % 1000000000) }), st)
