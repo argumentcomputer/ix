@@ -91,8 +91,12 @@ structure ParseTagN where
 
 /-! ## Section 2: Pure BLAKE3 Digest Helpers (`Address.blake3Pure`) -/
 
+def byteListOfUInt8List : List UInt8 → ByteList
+  | [] => .nil
+  | b :: rest => .cons b.toNat (byteListOfUInt8List rest)
+
 def byteListOfByteArray (ba : ByteArray) : ByteList :=
-  ba.data.toList.foldr (fun b acc => .cons b.toNat acc) .nil
+  byteListOfUInt8List ba.data.toList
 
 def byteListToByteArray (bs : ByteList) : ByteArray :=
   let rec go : ByteList → List UInt8 → List UInt8
@@ -150,29 +154,6 @@ def readBytesLEAux : Nat → Nat → Nat → ByteList → ParseU32
   | _ + 1, _, _, .nil => { ok := false, val := 0, rest := .nil }
   | k + 1, acc, mult, .cons b rest =>
     readBytesLEAux k (Nat.add acc (Nat.mul b mult)) (Nat.mul mult 256) rest
-
-/-- Pure `TagN(0)` varint decoder (`@[circuit_intrinsic "ixvm.codec.read_tag0"]`). -/
-def parseTagN0 (s : ByteList) : ParseTagN :=
-  match s with
-  | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
-  | .cons hdr rest =>
-    if Nat.blt hdr 128 then
-      { ok := true, flag := 0, lo32 := hdr, hi32 := 0, rest }
-    else if Nat.blt hdr 192 then
-      match rest with
-      | .cons b0 r1 =>
-        let v := Nat.add 128 (Nat.add (Nat.mul (Nat.sub hdr 128) 256) b0)
-        { ok := true, flag := 0, lo32 := v, hi32 := 0, rest := r1 }
-      | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
-    else if Nat.blt hdr 224 then
-      match rest with
-      | .cons b0 (.cons b1 r2) =>
-        let v := Nat.add 16512 (Nat.add (Nat.mul (Nat.sub hdr 192) 65536)
-          (Nat.add (Nat.mul b0 256) b1))
-        { ok := true, flag := 0, lo32 := v, hi32 := 0, rest := r2 }
-      | _ => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
-    else
-      { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
 
 /-- Pure `TagN(4)` header decoder (`@[circuit_intrinsic "ixvm.codec.read_tag4"]`). -/
 def parseTagN4 (s : ByteList) : ParseTagN :=
@@ -638,38 +619,66 @@ def encodeIxPreresolvedListAcc : List Ix.SyntaxPreresolved → ByteList → Byte
   | [], tail => tail
   | p :: ps, tail => encodeIxPreresolvedAcc p (encodeIxPreresolvedListAcc ps tail)
 
-mutual
-def encodeIxSyntaxAcc : Ix.Syntax → ByteList → ByteList
-  | .missing, tail => .cons 0 tail
-  | .node info kind ⟨xs⟩, tail =>
-    .cons 1 (encodeIxSourceInfoAcc info (encodeNameAcc kind
-      (encodeVarNat xs.length (encodeIxSyntaxListAcc xs tail))))
-  | .atom info val, tail =>
-    .cons 2 (encodeIxSourceInfoAcc info (encodeStringAcc val tail))
-  | .ident info rawVal val pre, tail =>
-    let ps := pre.toList
-    .cons 3 (encodeIxSourceInfoAcc info (encodeIxSubstringAcc rawVal
-      (encodeNameAcc val (encodeVarNat ps.length (encodeIxPreresolvedListAcc ps tail)))))
+/-- First-order worklist-based `Ix.Syntax` wire serializer returning `none` on fuel exhaustion.
+    Recurses structurally on `fuel : Nat` using `Ix.Syntax.casesOn` only (zero `Ix.Syntax.rec_1`
+    / `Ix.Syntax.brecOn` unboxed-structure eliminators under `IxCC`). -/
+def encodeIxSyntaxStackFuel? : Nat → List Ix.Syntax → ByteList → Option ByteList
+  | 0, [], tail => some tail
+  | 0, _ :: _, _ => none
+  | _ + 1, [], tail => some tail
+  | fuel + 1, s :: rest, tail =>
+    match s with
+    | .missing =>
+      match encodeIxSyntaxStackFuel? fuel rest tail with
+      | none => none
+      | some bs => some (.cons 0 bs)
+    | .node info kind args =>
+      let xs := args.toList
+      match encodeIxSyntaxStackFuel? fuel (xs ++ rest) tail with
+      | none => none
+      | some bs =>
+        some (.cons 1 (encodeIxSourceInfoAcc info (encodeNameAcc kind
+          (encodeVarNat xs.length bs))))
+    | .atom info val =>
+      match encodeIxSyntaxStackFuel? fuel rest tail with
+      | none => none
+      | some bs => some (.cons 2 (encodeIxSourceInfoAcc info (encodeStringAcc val bs)))
+    | .ident info rawVal val pre =>
+      let ps := pre.toList
+      match encodeIxSyntaxStackFuel? fuel rest tail with
+      | none => none
+      | some bs =>
+        some (.cons 3 (encodeIxSourceInfoAcc info (encodeIxSubstringAcc rawVal
+          (encodeNameAcc val (encodeVarNat ps.length (encodeIxPreresolvedListAcc ps bs))))))
 
-def encodeIxSyntaxListAcc : List Ix.Syntax → ByteList → ByteList
-  | [], tail => tail
-  | s :: ss, tail => encodeIxSyntaxAcc s (encodeIxSyntaxListAcc ss tail)
-end
+/-- Bounded fail-closed `Ix.Syntax` serializer (`fuel = 2^55`, zero `Ix.Syntax.rec_1`). -/
+def encodeIxSyntaxAcc? (s : Ix.Syntax) (tail : ByteList) : Option ByteList :=
+  encodeIxSyntaxStackFuel? 36028797018963968 [s] tail
 
-def encodeDataValueAcc : Ix.DataValue → ByteList → ByteList
-  | .ofString s, tail => .cons 0 (encodeStringAcc s tail)
-  | .ofBool b, tail => .cons 1 (encodeBool b tail)
-  | .ofName n, tail => .cons 2 (encodeNameAcc n tail)
-  | .ofNat n, tail => .cons 3 (encodeVarNat n tail)
+/-- Fail-closed `Ix.DataValue` serializer (`E3`).
+    `DataValue.ofSyntax` is refused (`none`) rather than silently collapsed to a constant tag
+    (and avoids eliminating the nested inductive `Ix.Syntax` whose `casesOn` has 3 motives
+    and lowers through `Ix.Syntax.rec_1`). -/
+def encodeDataValueAcc? : Ix.DataValue → ByteList → Option ByteList
+  | .ofString s, tail => some (.cons 0 (encodeStringAcc s tail))
+  | .ofBool b, tail => some (.cons 1 (encodeBool b tail))
+  | .ofName n, tail => some (.cons 2 (encodeNameAcc n tail))
+  | .ofNat n, tail => some (.cons 3 (encodeVarNat n tail))
   | .ofInt i, tail =>
     match i with
-    | .ofNat n => .cons 4 (.cons 0 (encodeVarNat n tail))
-    | .negSucc n => .cons 4 (.cons 1 (encodeVarNat n tail))
-  | .ofSyntax s, tail => .cons 5 (encodeIxSyntaxAcc s tail)
+    | .ofNat n => some (.cons 4 (.cons 0 (encodeVarNat n tail)))
+    | .negSucc n => some (.cons 4 (.cons 1 (encodeVarNat n tail)))
+  | .ofSyntax _, _ => none
 
-def encodeMDataListAcc : List (Ix.Name × Ix.DataValue) → ByteList → ByteList
-  | [], tail => tail
-  | (n, v) :: rest, tail => encodeNameAcc n (encodeDataValueAcc v (encodeMDataListAcc rest tail))
+def encodeMDataListAcc? : List (Ix.Name × Ix.DataValue) → ByteList → Option ByteList
+  | [], tail => some tail
+  | (n, v) :: rest, tail =>
+    match encodeMDataListAcc? rest tail with
+    | none => none
+    | some bs =>
+      match encodeDataValueAcc? v bs with
+      | none => none
+      | some bs1 => some (encodeNameAcc n bs1)
 
 def encodeBinderInfoTag (bi : Lean.BinderInfo) : Nat :=
   match bi with
@@ -678,25 +687,57 @@ def encodeBinderInfoTag (bi : Lean.BinderInfo) : Nat :=
   | .strictImplicit => 2
   | .instImplicit => 3
 
-def encodeExprAcc : Ix.Expr → ByteList → ByteList
-  | .bvar i _, tail => .cons 0 (encodeVarNat i tail)
-  | .sort u _, tail => .cons 1 (encodeLevelAcc u tail)
-  | .const n us _, tail => .cons 2 (encodeNameAcc n (encodeLevelsAcc us tail))
-  | .app f a _, tail => .cons 3 (encodeExprAcc f (encodeExprAcc a tail))
+def encodeExprAcc? : Ix.Expr → ByteList → Option ByteList
+  | .bvar i _, tail => some (.cons 0 (encodeVarNat i tail))
+  | .sort u _, tail => some (.cons 1 (encodeLevelAcc u tail))
+  | .const n us _, tail => some (.cons 2 (encodeNameAcc n (encodeLevelsAcc us tail)))
+  | .app f a _, tail =>
+    match encodeExprAcc? a tail with
+    | none => none
+    | some bsA =>
+      match encodeExprAcc? f bsA with
+      | none => none
+      | some bsF => some (.cons 3 bsF)
   | .lam _ a b bi _, tail =>
-    .cons 4 (.cons (encodeBinderInfoTag bi) (encodeExprAcc a (encodeExprAcc b tail)))
+    match encodeExprAcc? b tail with
+    | none => none
+    | some bsB =>
+      match encodeExprAcc? a bsB with
+      | none => none
+      | some bsA => some (.cons 4 (.cons (encodeBinderInfoTag bi) bsA))
   | .forallE _ a b bi _, tail =>
-    .cons 5 (.cons (encodeBinderInfoTag bi) (encodeExprAcc a (encodeExprAcc b tail)))
+    match encodeExprAcc? b tail with
+    | none => none
+    | some bsB =>
+      match encodeExprAcc? a bsB with
+      | none => none
+      | some bsA => some (.cons 5 (.cons (encodeBinderInfoTag bi) bsA))
   | .letE _ t v b nd _, tail =>
-    .cons 6 (encodeBool nd (encodeExprAcc t (encodeExprAcc v (encodeExprAcc b tail))))
-  | .lit (.natVal n) _, tail => .cons 7 (encodeVarNat n tail)
-  | .lit (.strVal s) _, tail => .cons 8 (encodeStringAcc s tail)
+    match encodeExprAcc? b tail with
+    | none => none
+    | some bsB =>
+      match encodeExprAcc? v bsB with
+      | none => none
+      | some bsV =>
+        match encodeExprAcc? t bsV with
+        | none => none
+        | some bsT => some (.cons 6 (encodeBool nd bsT))
+  | .lit (.natVal n) _, tail => some (.cons 7 (encodeVarNat n tail))
+  | .lit (.strVal s) _, tail => some (.cons 8 (encodeStringAcc s tail))
   | .mdata d e _, tail =>
     let xs := d.toList
-    .cons 9 (encodeVarNat xs.length (encodeMDataListAcc xs (encodeExprAcc e tail)))
-  | .proj n i e _, tail => .cons 10 (encodeNameAcc n (encodeVarNat i (encodeExprAcc e tail)))
-  | .fvar n _, tail => .cons 11 (encodeNameAcc n tail)
-  | .mvar n _, tail => .cons 12 (encodeNameAcc n tail)
+    match encodeExprAcc? e tail with
+    | none => none
+    | some bsE =>
+      match encodeMDataListAcc? xs bsE with
+      | none => none
+      | some bsM => some (.cons 9 (encodeVarNat xs.length bsM))
+  | .proj n i e _, tail =>
+    match encodeExprAcc? e tail with
+    | none => none
+    | some bsE => some (.cons 10 (encodeNameAcc n (encodeVarNat i bsE)))
+  | .fvar n _, tail => some (.cons 11 (encodeNameAcc n tail))
+  | .mvar n _, tail => some (.cons 12 (encodeNameAcc n tail))
 
 def encodeHintsAcc : Lean.ReducibilityHints → ByteList → ByteList
   | .opaque, tail => .cons 0 tail
@@ -708,64 +749,114 @@ def encodeSafetyByte : Lean.DefinitionSafety → Nat
   | .unsafe => 1
   | .partial => 2
 
-def encodeRulesListAcc : List Ix.RecursorRule → ByteList → ByteList
-  | [], tail => tail
+def encodeRulesListAcc? : List Ix.RecursorRule → ByteList → Option ByteList
+  | [], tail => some tail
   | r :: rs, tail =>
-    encodeNameAcc r.ctor (encodeVarNat r.nfields (encodeExprAcc r.rhs (encodeRulesListAcc rs tail)))
+    match encodeRulesListAcc? rs tail with
+    | none => none
+    | some bsRs =>
+      match encodeExprAcc? r.rhs bsRs with
+      | none => none
+      | some bsRhs => some (encodeNameAcc r.ctor (encodeVarNat r.nfields bsRhs))
 
-def encodeRulesAcc (rs : Array Ix.RecursorRule) (tail : ByteList) : ByteList :=
+def encodeRulesAcc? (rs : Array Ix.RecursorRule) (tail : ByteList) : Option ByteList :=
   let xs := rs.toList
-  encodeVarNat xs.length (encodeRulesListAcc xs tail)
+  match encodeRulesListAcc? xs tail with
+  | none => none
+  | some bs => some (encodeVarNat xs.length bs)
 
-def encodeConstValAcc (c : Ix.ConstantVal) (tail : ByteList) : ByteList :=
-  encodeNameAcc c.name (encodeNamesAcc c.levelParams (encodeExprAcc c.type tail))
+def encodeConstValAcc? (c : Ix.ConstantVal) (tail : ByteList) : Option ByteList :=
+  match encodeExprAcc? c.type tail with
+  | none => none
+  | some bs => some (encodeNameAcc c.name (encodeNamesAcc c.levelParams bs))
 
-def encodeConstantAcc (ci : Ix.ConstantInfo) (tail : ByteList) : ByteList :=
+def encodeConstantAcc? (ci : Ix.ConstantInfo) (tail : ByteList) : Option ByteList :=
   match ci with
   | .axiomInfo v =>
-    .cons 100 (encodeConstValAcc v.cnst (encodeBool v.isUnsafe tail))
+    match encodeConstValAcc? v.cnst (encodeBool v.isUnsafe tail) with
+    | none => none
+    | some bs => some (.cons 100 bs)
   | .defnInfo v =>
-    .cons 101 (encodeConstValAcc v.cnst (encodeExprAcc v.value
-      (encodeHintsAcc v.hints (.cons (encodeSafetyByte v.safety) (encodeNamesAcc v.all tail)))))
+    match encodeExprAcc? v.value
+        (encodeHintsAcc v.hints (.cons (encodeSafetyByte v.safety) (encodeNamesAcc v.all tail))) with
+    | none => none
+    | some bsVal =>
+      match encodeConstValAcc? v.cnst bsVal with
+      | none => none
+      | some bs => some (.cons 101 bs)
   | .thmInfo v =>
-    .cons 102 (encodeConstValAcc v.cnst (encodeExprAcc v.value (encodeNamesAcc v.all tail)))
+    match encodeExprAcc? v.value (encodeNamesAcc v.all tail) with
+    | none => none
+    | some bsVal =>
+      match encodeConstValAcc? v.cnst bsVal with
+      | none => none
+      | some bs => some (.cons 102 bs)
   | .opaqueInfo v =>
-    .cons 103 (encodeConstValAcc v.cnst (encodeExprAcc v.value
-      (encodeBool v.isUnsafe (encodeNamesAcc v.all tail))))
+    match encodeExprAcc? v.value (encodeBool v.isUnsafe (encodeNamesAcc v.all tail)) with
+    | none => none
+    | some bsVal =>
+      match encodeConstValAcc? v.cnst bsVal with
+      | none => none
+      | some bs => some (.cons 103 bs)
   | .quotInfo v =>
     let kTag := match v.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3
-    .cons 104 (encodeConstValAcc v.cnst (.cons kTag tail))
+    match encodeConstValAcc? v.cnst (.cons kTag tail) with
+    | none => none
+    | some bs => some (.cons 104 bs)
   | .inductInfo v =>
-    .cons 105 (encodeConstValAcc v.cnst
-      (encodeVarNat v.numParams (encodeVarNat v.numIndices
-        (encodeNamesAcc v.all (encodeNamesAcc v.ctors (encodeVarNat v.numNested
-          (encodeBool v.isRec (encodeBool v.isUnsafe (encodeBool v.isReflexive tail)))))))))
+    match encodeConstValAcc? v.cnst
+        (encodeVarNat v.numParams (encodeVarNat v.numIndices
+          (encodeNamesAcc v.all (encodeNamesAcc v.ctors (encodeVarNat v.numNested
+            (encodeBool v.isRec (encodeBool v.isUnsafe (encodeBool v.isReflexive tail)))))))) with
+    | none => none
+    | some bs => some (.cons 105 bs)
   | .ctorInfo v =>
-    .cons 106 (encodeConstValAcc v.cnst
-      (encodeNameAcc v.induct (encodeVarNat v.cidx (encodeVarNat v.numParams
-        (encodeVarNat v.numFields (encodeBool v.isUnsafe tail))))))
+    match encodeConstValAcc? v.cnst
+        (encodeNameAcc v.induct (encodeVarNat v.cidx (encodeVarNat v.numParams
+          (encodeVarNat v.numFields (encodeBool v.isUnsafe tail))))) with
+    | none => none
+    | some bs => some (.cons 106 bs)
   | .recInfo v =>
-    .cons 107 (encodeConstValAcc v.cnst
-      (encodeNamesAcc v.all (encodeVarNat v.numParams (encodeVarNat v.numIndices
-        (encodeVarNat v.numMotives (encodeVarNat v.numMinors
-          (encodeRulesAcc v.rules (encodeBool v.k (encodeBool v.isUnsafe tail)))))))))
+    match encodeRulesAcc? v.rules (encodeBool v.k (encodeBool v.isUnsafe tail)) with
+    | none => none
+    | some bsRules =>
+      match encodeConstValAcc? v.cnst
+          (encodeNamesAcc v.all (encodeVarNat v.numParams (encodeVarNat v.numIndices
+            (encodeVarNat v.numMotives (encodeVarNat v.numMinors bsRules))))) with
+      | none => none
+      | some bs => some (.cons 107 bs)
 
-def encodeConstListAcc : List Ix.ConstantInfo → ByteList → ByteList
-  | [], tail => tail
-  | ci :: rest, tail => encodeConstantAcc ci (encodeConstListAcc rest tail)
+def encodeConstListAcc? : List Ix.ConstantInfo → ByteList → Option ByteList
+  | [], tail => some tail
+  | ci :: rest, tail =>
+    match encodeConstListAcc? rest tail with
+    | none => none
+    | some bsRest => encodeConstantAcc? ci bsRest
 
 /-- Extract constants from `IxElabEnv.consts` in sorted `NameMap` order (O(N), zero re-sorting!). -/
 def nameMapToListAcc {α : Type} : NameMap α → List (Ix.Name × α) → List (Ix.Name × α)
   | .leaf, acc => acc
   | .node _ k v l r, acc => nameMapToListAcc l ((k, v) :: nameMapToListAcc r acc)
 
-def envSortedConsts (env : IxElabEnv) : List Ix.ConstantInfo :=
-  (nameMapToListAcc env.consts []).map (·.2)
+/-- Extract values from `NameMap` in sorted key order (O(N), zero closures). -/
+def nameMapValsAcc {α : Type} : NameMap α → List α → List α
+  | .leaf, acc => acc
+  | .node _ _ v l r, acc => nameMapValsAcc l (v :: nameMapValsAcc r acc)
 
-/-- Serialize all elaborated constants in deterministic `NameMap` order into a `ByteList`. -/
-def encodeAlphaEnv (env : IxElabEnv) : ByteList :=
+def envSortedConsts (env : IxElabEnv) : List Ix.ConstantInfo :=
+  nameMapValsAcc env.consts []
+
+/-- Fail-closed alpha-canonical environment serializer in deterministic `NameMap` order.
+    Returns `none` if nested `Ix.DataValue.ofSyntax` serialization exhausts fuel. -/
+def encodeAlphaEnv? (env : IxElabEnv) : Option ByteList :=
   let cs := envSortedConsts env
-  .cons 0x41 (encodeVarNat cs.length (encodeConstListAcc cs .nil))
+  match encodeConstListAcc? cs .nil with
+  | none => none
+  | some bs => some (.cons 0x41 (encodeVarNat cs.length bs))
+
+/-- Host convenience wrapper for `encodeAlphaEnv?` (circuit verifiers use `encodeAlphaEnv?` directly). -/
+def encodeAlphaEnv (env : IxElabEnv) : ByteList :=
+  (encodeAlphaEnv? env).getD .nil
 
 def hashAlphaEnvWords (env : IxElabEnv) : DigestWords :=
   blake3HashWords (encodeAlphaEnv env)
@@ -781,19 +872,30 @@ def encodeDigestWordsAcc (d : DigestWords) (tail : ByteList) : ByteList :=
   encodeWordLE32 d.w0 (encodeWordLE32 d.w1 (encodeWordLE32 d.w2 (encodeWordLE32 d.w3
     (encodeWordLE32 d.w4 (encodeWordLE32 d.w5 (encodeWordLE32 d.w6 (encodeWordLE32 d.w7 tail)))))))
 
-def encodeExportsListWithAcc (hashWords : ByteList → DigestWords) :
-    List (Ix.Name × Ix.ConstantInfo) → ByteList → ByteList
-  | [], tail => tail
+def encodeExportsListWithAcc? (hashWords : ByteList → DigestWords) :
+    List (Ix.Name × Ix.ConstantInfo) → ByteList → Option ByteList
+  | [], tail => some tail
   | (nm, ci) :: rest, tail =>
-    let cDig := hashWords (encodeConstantAcc ci .nil)
-    encodeNameAcc nm (encodeDigestWordsAcc cDig (encodeExportsListWithAcc hashWords rest tail))
+    match encodeConstantAcc? ci .nil with
+    | none => none
+    | some cBytes =>
+      match encodeExportsListWithAcc? hashWords rest tail with
+      | none => none
+      | some bsRest =>
+        let cDig := hashWords cBytes
+        some (encodeNameAcc nm (encodeDigestWordsAcc cDig bsRest))
+
+def encodeExportsWith? (hashWords : ByteList → DigestWords) (env : IxElabEnv) : Option ByteList :=
+  let entries := nameMapToListAcc env.consts []
+  match encodeExportsListWithAcc? hashWords entries .nil with
+  | none => none
+  | some bs => some (.cons 0x45 (encodeVarNat entries.length bs))
 
 def encodeExportsWith (hashWords : ByteList → DigestWords) (env : IxElabEnv) : ByteList :=
-  let entries := nameMapToListAcc env.consts []
-  .cons 0x45 (encodeVarNat entries.length (encodeExportsListWithAcc hashWords entries .nil))
+  (encodeExportsWith? hashWords env).getD .nil
 
 def encodeExportsListAcc (entries : List (Ix.Name × Ix.ConstantInfo)) (tail : ByteList) : ByteList :=
-  encodeExportsListWithAcc blake3HashWords entries tail
+  (encodeExportsListWithAcc? blake3HashWords entries tail).getD .nil
 
 def hashExportsWords (env : IxElabEnv) : DigestWords :=
   blake3HashWords (encodeExportsWith blake3HashWords env)
@@ -808,6 +910,11 @@ def hashSyntaxHost (stx : Stx) : Address :=
 
 def hashAlphaEnvHost (env : IxElabEnv) : Address :=
   hashByteListHost (encodeAlphaEnv env)
+
+def hashExportsHost? (env : IxElabEnv) : Option Address :=
+  match encodeExportsWith? (fun bs => digestWordsOfAddress (hashByteListHost bs)) env with
+  | some bs => some (hashByteListHost bs)
+  | none    => none
 
 def hashExportsHost (env : IxElabEnv) : Address :=
   hashByteListHost (encodeExportsWith (fun bs => digestWordsOfAddress (hashByteListHost bs)) env)
@@ -1322,6 +1429,11 @@ theorem symOfUInt8List_append : ∀ (xs ys : List UInt8),
   | [], _ => rfl
   | _ :: xs, ys => congrArg (Ix.Frontend.ByteList.cons _) (symOfUInt8List_append xs ys)
 
+theorem ofUInt8List_eq_symOfUInt8List : ∀ (xs : List UInt8),
+    Sym.ofUInt8List xs = symOfUInt8List xs
+  | [] => rfl
+  | _ :: xs => congrArg (Ix.Frontend.ByteList.cons _) (ofUInt8List_eq_symOfUInt8List xs)
+
 theorem symOfUInt8List_eq_foldr : ∀ (xs : List UInt8),
     xs.foldr (fun b acc => Ix.Frontend.ByteList.cons b.toNat acc) Ix.Frontend.ByteList.nil = symOfUInt8List xs
   | [] => rfl
@@ -1365,7 +1477,7 @@ theorem encodeStringAcc_eq_encodeSymAcc (s : String) (tail : ByteList) :
   unfold encodeStringAcc encodeSymAcc Sym.ofString
   rw [String.toUTF8_eq_toByteArray]
   dsimp only
-  rw [symOfUInt8List_eq_foldr]
+  rw [ofUInt8List_eq_symOfUInt8List]
   obtain ⟨hc, hb⟩ := u8ListEncodeAcc_spec s.toByteArray.data.toList tail
   rw [hc, hb]
 
@@ -1506,7 +1618,7 @@ theorem validateUtf8_flatMap_utf8EncodeChar : ∀ (cs : List Char),
 
 theorem validateUtf8_ofString (s : String) : Sym.validateUtf8 (Sym.ofString s) = true := by
   unfold Sym.ofString
-  rw [String.toUTF8_eq_toByteArray, symOfUInt8List_eq_foldr]
+  rw [String.toUTF8_eq_toByteArray, ofUInt8List_eq_symOfUInt8List]
   obtain ⟨m, hm⟩ := s.isValidUTF8
   rw [hm]
   simpa [List.utf8Encode] using validateUtf8_flatMap_utf8EncodeChar m
@@ -1515,7 +1627,7 @@ theorem ofString_injective : Function.Injective Sym.ofString := by
   intro s₁ s₂ h
   unfold Sym.ofString at h
   rw [String.toUTF8_eq_toByteArray, String.toUTF8_eq_toByteArray,
-    symOfUInt8List_eq_foldr, symOfUInt8List_eq_foldr] at h
+    ofUInt8List_eq_symOfUInt8List, ofUInt8List_eq_symOfUInt8List] at h
   have hl : s₁.toByteArray.data.toList = s₂.toByteArray.data.toList := symOfUInt8List_inj h
   have hba : s₁.toByteArray = s₂.toByteArray := by
     cases hb1 : s₁.toByteArray with | mk a1 =>
@@ -1951,229 +2063,478 @@ theorem encodeIxPreresolvedListAcc_inj_prefix :
     exact ⟨by simp [hp, hxs], ht⟩
   | [], _ :: _, _, _, hlen, _ | _ :: _, [], _, _, hlen, _ => by simp at hlen
 
-mutual
-theorem encodeIxSyntaxAcc_inj_prefix :
-    ∀ (s₁ s₂ : Ix.Syntax) (t₁ t₂ : ByteList),
-      encodeIxSyntaxAcc s₁ t₁ = encodeIxSyntaxAcc s₂ t₂ →
-      ixSyntaxStripHash s₁ = ixSyntaxStripHash s₂ ∧ t₁ = t₂
-  | .missing, .missing, _, _, h => by injection h with _ ht; exact ⟨rfl, ht⟩
-  | .node i₁ k₁ ⟨a₁⟩, .node i₂ k₂ ⟨a₂⟩, t₁, t₂, h => by
-    injection h with _ hr
-    obtain ⟨hi, hr1⟩ := encodeIxSourceInfoAcc_inj_prefix i₁ i₂ _ _ hr
-    obtain ⟨hk, hr2⟩ := encodeNameAcc_inj_prefix k₁ k₂ _ _ hr1
-    obtain ⟨hlen, hr3⟩ := encodeVarNat_inj_prefix a₁.length a₂.length _ _ hr2
-    obtain ⟨ha, ht⟩ := encodeIxSyntaxListAcc_inj_prefix a₁ a₂ t₁ t₂ hlen hr3
-    exact ⟨by simp [ixSyntaxStripHash, hi, hk, ha], ht⟩
-  | .atom i₁ v₁, .atom i₂ v₂, t₁, t₂, h => by
-    injection h with _ hr
-    obtain ⟨hi, hr1⟩ := encodeIxSourceInfoAcc_inj_prefix i₁ i₂ _ _ hr
-    obtain ⟨hv, ht⟩ := encodeStringAcc_inj_prefix v₁ v₂ t₁ t₂ hr1
-    exact ⟨by simp [ixSyntaxStripHash, hi, hv], ht⟩
-  | .ident i₁ r₁ v₁ p₁, .ident i₂ r₂ v₂ p₂, t₁, t₂, h => by
-    injection h with _ hr
-    obtain ⟨hi, hr1⟩ := encodeIxSourceInfoAcc_inj_prefix i₁ i₂ _ _ hr
-    obtain ⟨hrv, hr2⟩ := encodeIxSubstringAcc_inj_prefix r₁ r₂ _ _ hr1
-    obtain ⟨hv, hr3⟩ := encodeNameAcc_inj_prefix v₁ v₂ _ _ hr2
-    obtain ⟨hlen, hr4⟩ := encodeVarNat_inj_prefix p₁.toList.length p₂.toList.length _ _ hr3
-    obtain ⟨hp, ht⟩ := encodeIxPreresolvedListAcc_inj_prefix p₁.toList p₂.toList t₁ t₂ hlen hr4
-    exact ⟨by simp [ixSyntaxStripHash, hi, hrv, hv, hp], ht⟩
-  | .missing, .node .., _, _, h | .missing, .atom .., _, _, h | .missing, .ident .., _, _, h
-  | .node .., .missing, _, _, h | .node .., .atom .., _, _, h | .node .., .ident .., _, _, h
-  | .atom .., .missing, _, _, h | .atom .., .node .., _, _, h | .atom .., .ident .., _, _, h
-  | .ident .., .missing, _, _, h | .ident .., .node .., _, _, h | .ident .., .atom .., _, _, h => by cases h
+theorem ixSyntaxListStripHash_append :
+    ∀ (xs ys : List Ix.Syntax),
+      ixSyntaxListStripHash (xs ++ ys) = ixSyntaxListStripHash xs ++ ixSyntaxListStripHash ys
+  | [], _ => rfl
+  | x :: xs, ys => by simp [ixSyntaxListStripHash, ixSyntaxListStripHash_append xs ys]
 
-theorem encodeIxSyntaxListAcc_inj_prefix :
-    ∀ (xs ys : List Ix.Syntax) (t₁ t₂ : ByteList),
+theorem ixSyntaxListStripHash_length :
+    ∀ (xs : List Ix.Syntax), (ixSyntaxListStripHash xs).length = xs.length
+  | [] => rfl
+  | _ :: xs => by simp [ixSyntaxListStripHash, ixSyntaxListStripHash_length xs]
+
+theorem encodeIxSyntaxStackFuel?_inj_prefix :
+    ∀ (fuel : Nat) (xs ys : List Ix.Syntax) (t₁ t₂ bs : ByteList),
       xs.length = ys.length →
-      encodeIxSyntaxListAcc xs t₁ = encodeIxSyntaxListAcc ys t₂ →
+      encodeIxSyntaxStackFuel? fuel xs t₁ = some bs →
+      encodeIxSyntaxStackFuel? fuel ys t₂ = some bs →
       ixSyntaxListStripHash xs = ixSyntaxListStripHash ys ∧ t₁ = t₂
-  | [], [], _, _, _, h => ⟨rfl, h⟩
-  | x :: xs, y :: ys, t₁, t₂, hlen, h => by
-    obtain ⟨hs, hr⟩ := encodeIxSyntaxAcc_inj_prefix x y _ _ h
-    obtain ⟨hxs, ht⟩ := encodeIxSyntaxListAcc_inj_prefix xs ys t₁ t₂ (by simp at hlen; exact hlen) hr
-    exact ⟨by simp [ixSyntaxListStripHash, hs, hxs], ht⟩
-  | [], _ :: _, _, _, hlen, _ | _ :: _, [], _, _, hlen, _ => by simp at hlen
-end
+  | 0, [], [], _, _, _, _, h1, h2 => by
+    simp only [encodeIxSyntaxStackFuel?, Option.some.injEq] at h1 h2
+    exact ⟨rfl, h1.trans h2.symm⟩
+  | 0, _ :: _, _, _, _, _, _, h1, _ => by cases h1
+  | 0, [], _ :: _, _, _, _, hlen, _, _ => by simp at hlen
+  | _ + 1, [], [], _, _, _, _, h1, h2 => by
+    simp only [encodeIxSyntaxStackFuel?, Option.some.injEq] at h1 h2
+    exact ⟨rfl, h1.trans h2.symm⟩
+  | _ + 1, [], _ :: _, _, _, _, hlen, _, _ => by simp at hlen
+  | _ + 1, _ :: _, [], _, _, _, hlen, _, _ => by simp at hlen
+  | fuel + 1, x :: xs, y :: ys, t₁, t₂, bs, hlen, h1, h2 => by
+    have hlen' : xs.length = ys.length := by simp at hlen; exact hlen
+    cases x <;> cases y <;> simp only [encodeIxSyntaxStackFuel?] at h1 h2
+    case missing.missing =>
+      cases hm1 : encodeIxSyntaxStackFuel? fuel xs t₁ with
+      | none => rw [hm1] at h1; cases h1
+      | some bs1 =>
+        rw [hm1] at h1
+        cases hm2 : encodeIxSyntaxStackFuel? fuel ys t₂ with
+        | none => rw [hm2] at h2; cases h2
+        | some bs2 =>
+          rw [hm2] at h2
+          have heq : ByteList.cons 0 bs1 = ByteList.cons 0 bs2 :=
+            (Option.some.inj h1).trans (Option.some.inj h2).symm
+          injection heq with _ hbs
+          subst hbs
+          obtain ⟨hxs, ht⟩ := encodeIxSyntaxStackFuel?_inj_prefix fuel xs ys t₁ t₂ bs1 hlen' hm1 hm2
+          exact ⟨by simp [ixSyntaxListStripHash, ixSyntaxStripHash, hxs], ht⟩
+    case node.node i₁ k₁ a₁ i₂ k₂ a₂ =>
+      cases a₁ with | mk l₁ =>
+      cases a₂ with | mk l₂ =>
+      cases hm1 : encodeIxSyntaxStackFuel? fuel (l₁ ++ xs) t₁ with
+      | none => rw [hm1] at h1; cases h1
+      | some bs1 =>
+        rw [hm1] at h1
+        cases hm2 : encodeIxSyntaxStackFuel? fuel (l₂ ++ ys) t₂ with
+        | none => rw [hm2] at h2; cases h2
+        | some bs2 =>
+          rw [hm2] at h2
+          have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+          injection heq with _ hr
+          obtain ⟨hi, hr1⟩ := encodeIxSourceInfoAcc_inj_prefix i₁ i₂ _ _ hr
+          obtain ⟨hk, hr2⟩ := encodeNameAcc_inj_prefix k₁ k₂ _ _ hr1
+          obtain ⟨hl, hbs⟩ := encodeVarNat_inj_prefix l₁.length l₂.length _ _ hr2
+          subst hbs
+          have hcatLen : (l₁ ++ xs).length = (l₂ ++ ys).length := by
+            simp [List.length_append, hl, hlen']
+          obtain ⟨hcat, ht⟩ :=
+            encodeIxSyntaxStackFuel?_inj_prefix fuel (l₁ ++ xs) (l₂ ++ ys) t₁ t₂ bs1 hcatLen hm1 hm2
+          rw [ixSyntaxListStripHash_append, ixSyntaxListStripHash_append] at hcat
+          have hpreLen : (ixSyntaxListStripHash l₁).length = (ixSyntaxListStripHash l₂).length := by
+            rw [ixSyntaxListStripHash_length, ixSyntaxListStripHash_length, hl]
+          obtain ⟨hl', hxs⟩ := List.append_inj hcat hpreLen
+          exact ⟨by simp [ixSyntaxListStripHash, ixSyntaxStripHash, hi, hk, hl', hxs], ht⟩
+    case atom.atom i₁ v₁ i₂ v₂ =>
+      cases hm1 : encodeIxSyntaxStackFuel? fuel xs t₁ with
+      | none => rw [hm1] at h1; cases h1
+      | some bs1 =>
+        rw [hm1] at h1
+        cases hm2 : encodeIxSyntaxStackFuel? fuel ys t₂ with
+        | none => rw [hm2] at h2; cases h2
+        | some bs2 =>
+          rw [hm2] at h2
+          have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+          injection heq with _ hr
+          obtain ⟨hi, hr1⟩ := encodeIxSourceInfoAcc_inj_prefix i₁ i₂ _ _ hr
+          obtain ⟨hv, hbs⟩ := encodeStringAcc_inj_prefix v₁ v₂ _ _ hr1
+          subst hbs
+          obtain ⟨hxs, ht⟩ := encodeIxSyntaxStackFuel?_inj_prefix fuel xs ys t₁ t₂ bs1 hlen' hm1 hm2
+          exact ⟨by simp [ixSyntaxListStripHash, ixSyntaxStripHash, hi, hv, hxs], ht⟩
+    case ident.ident i₁ r₁ v₁ p₁ i₂ r₂ v₂ p₂ =>
+      cases hm1 : encodeIxSyntaxStackFuel? fuel xs t₁ with
+      | none => rw [hm1] at h1; cases h1
+      | some bs1 =>
+        rw [hm1] at h1
+        cases hm2 : encodeIxSyntaxStackFuel? fuel ys t₂ with
+        | none => rw [hm2] at h2; cases h2
+        | some bs2 =>
+          rw [hm2] at h2
+          have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+          injection heq with _ hr
+          obtain ⟨hi, hr1⟩ := encodeIxSourceInfoAcc_inj_prefix i₁ i₂ _ _ hr
+          obtain ⟨hrv, hr2⟩ := encodeIxSubstringAcc_inj_prefix r₁ r₂ _ _ hr1
+          obtain ⟨hv, hr3⟩ := encodeNameAcc_inj_prefix v₁ v₂ _ _ hr2
+          obtain ⟨hpLen, hr4⟩ := encodeVarNat_inj_prefix p₁.toList.length p₂.toList.length _ _ hr3
+          obtain ⟨hp, hbs⟩ := encodeIxPreresolvedListAcc_inj_prefix p₁.toList p₂.toList _ _ hpLen hr4
+          subst hbs
+          obtain ⟨hxs, ht⟩ := encodeIxSyntaxStackFuel?_inj_prefix fuel xs ys t₁ t₂ bs1 hlen' hm1 hm2
+          exact ⟨by simp [ixSyntaxListStripHash, ixSyntaxStripHash, hi, hrv, hv, hp, hxs], ht⟩
+    all_goals
+      cases hm1 : encodeIxSyntaxStackFuel? fuel _ t₁ with
+      | none => rw [hm1] at h1; cases h1
+      | some bs1 =>
+        rw [hm1] at h1
+        cases hm2 : encodeIxSyntaxStackFuel? fuel _ t₂ with
+        | none => rw [hm2] at h2; cases h2
+        | some bs2 =>
+          rw [hm2] at h2
+          have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+          cases heq
 
-theorem encodeDataValueAcc_inj_prefix (d₁ d₂ : Ix.DataValue) (t₁ t₂ : ByteList)
-    (h : encodeDataValueAcc d₁ t₁ = encodeDataValueAcc d₂ t₂) :
+theorem encodeIxSyntaxAcc?_inj_prefix (s₁ s₂ : Ix.Syntax) (t₁ t₂ bs : ByteList)
+    (h1 : encodeIxSyntaxAcc? s₁ t₁ = some bs) (h2 : encodeIxSyntaxAcc? s₂ t₂ = some bs) :
+    ixSyntaxStripHash s₁ = ixSyntaxStripHash s₂ ∧ t₁ = t₂ := by
+  obtain ⟨hlist, ht⟩ := encodeIxSyntaxStackFuel?_inj_prefix _ [s₁] [s₂] t₁ t₂ bs rfl h1 h2
+  simp only [ixSyntaxListStripHash, List.cons.injEq] at hlist
+  exact ⟨hlist.1, ht⟩
+
+private theorem encodeDataValueAcc?_head_tag (d : Ix.DataValue) (t bs : ByteList)
+    (h : encodeDataValueAcc? d t = some bs) :
+    match d with
+    | .ofString _ => ∃ r, bs = .cons 0 r
+    | .ofBool _ => ∃ r, bs = .cons 1 r
+    | .ofName _ => ∃ r, bs = .cons 2 r
+    | .ofNat _ => ∃ r, bs = .cons 3 r
+    | .ofInt _ => ∃ r, bs = .cons 4 r
+    | .ofSyntax _ => ∃ r, bs = .cons 5 r := by
+  cases d <;> simp only [encodeDataValueAcc?] at h
+  case ofString => exact ⟨_, (Option.some.inj h).symm⟩
+  case ofBool => exact ⟨_, (Option.some.inj h).symm⟩
+  case ofName => exact ⟨_, (Option.some.inj h).symm⟩
+  case ofNat => exact ⟨_, (Option.some.inj h).symm⟩
+  case ofInt i => cases i <;> exact ⟨_, (Option.some.inj h).symm⟩
+  case ofSyntax => cases h
+
+theorem encodeDataValueAcc?_inj_prefix (d₁ d₂ : Ix.DataValue) (t₁ t₂ bs : ByteList)
+    (h1 : encodeDataValueAcc? d₁ t₁ = some bs) (h2 : encodeDataValueAcc? d₂ t₂ = some bs) :
     dataValueStripHash d₁ = dataValueStripHash d₂ ∧ t₁ = t₂ := by
-  cases d₁ <;> cases d₂ <;> unfold encodeDataValueAcc at h
+  cases d₁ <;> cases d₂
   case ofString.ofString s₁ s₂ =>
-    injection h with _ hr
+    simp only [encodeDataValueAcc?] at h1 h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hs, ht⟩ := encodeStringAcc_inj_prefix s₁ s₂ t₁ t₂ hr
     exact ⟨by simp [dataValueStripHash, hs], ht⟩
   case ofBool.ofBool b₁ b₂ =>
-    injection h with _ hr
+    simp only [encodeDataValueAcc?] at h1 h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hb, ht⟩ := encodeBool_inj_prefix b₁ b₂ t₁ t₂ hr
     exact ⟨by simp [dataValueStripHash, hb], ht⟩
   case ofName.ofName n₁ n₂ =>
-    injection h with _ hr
+    simp only [encodeDataValueAcc?] at h1 h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hn, ht⟩ := encodeNameAcc_inj_prefix n₁ n₂ t₁ t₂ hr
     exact ⟨by simp [dataValueStripHash, hn], ht⟩
   case ofNat.ofNat n₁ n₂ =>
-    injection h with _ hr
+    simp only [encodeDataValueAcc?] at h1 h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hn, ht⟩ := encodeVarNat_inj_prefix n₁ n₂ t₁ t₂ hr
     exact ⟨by simp [dataValueStripHash, hn], ht⟩
   case ofInt.ofInt i₁ i₂ =>
-    cases i₁ <;> cases i₂ <;> dsimp only at h
-    · injection h with _ hr; injection hr with _ hr1
+    simp only [encodeDataValueAcc?] at h1 h2
+    cases i₁ <;> cases i₂ <;> dsimp only at h1 h2
+    · have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+      injection heq with _ hr; injection hr with _ hr1
       obtain ⟨hn, ht⟩ := encodeVarNat_inj_prefix _ _ t₁ t₂ hr1
       exact ⟨by simp [dataValueStripHash, hn], ht⟩
-    · injection h with _ hr; cases hr
-    · injection h with _ hr; cases hr
-    · injection h with _ hr; injection hr with _ hr1
+    · have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+      injection heq with _ hr; cases hr
+    · have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+      injection heq with _ hr; cases hr
+    · have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+      injection heq with _ hr; injection hr with _ hr1
       obtain ⟨hn, ht⟩ := encodeVarNat_inj_prefix _ _ t₁ t₂ hr1
       exact ⟨by simp [dataValueStripHash, hn], ht⟩
-  case ofSyntax.ofSyntax s₁ s₂ =>
-    injection h with _ hr
-    obtain ⟨hs, ht⟩ := encodeIxSyntaxAcc_inj_prefix s₁ s₂ t₁ t₂ hr
-    exact ⟨by simp [dataValueStripHash, hs], ht⟩
+  case ofSyntax.ofSyntax _ _ =>
+    cases h1
   all_goals
-    first
-    | cases h
-    | (rename_i x y; first | (cases x <;> cases h) | (cases y <;> cases h))
+    obtain ⟨_, hr1⟩ := encodeDataValueAcc?_head_tag _ _ _ h1
+    obtain ⟨_, hr2⟩ := encodeDataValueAcc?_head_tag _ _ _ h2
+    rw [hr1] at hr2; cases hr2
 
-theorem encodeMDataListAcc_inj_prefix :
-    ∀ (xs ys : List (Ix.Name × Ix.DataValue)) (t₁ t₂ : ByteList),
+theorem encodeMDataListAcc?_inj_prefix :
+    ∀ (xs ys : List (Ix.Name × Ix.DataValue)) (t₁ t₂ bs : ByteList),
       xs.length = ys.length →
-      encodeMDataListAcc xs t₁ = encodeMDataListAcc ys t₂ →
+      encodeMDataListAcc? xs t₁ = some bs →
+      encodeMDataListAcc? ys t₂ = some bs →
       xs.map (fun (n, v) => (nameStripHash n, dataValueStripHash v)) =
         ys.map (fun (n, v) => (nameStripHash n, dataValueStripHash v)) ∧ t₁ = t₂
-  | [], [], _, _, _, h => ⟨rfl, h⟩
-  | (n₁, v₁) :: xs, (n₂, v₂) :: ys, t₁, t₂, hlen, h => by
-    obtain ⟨hn, hr1⟩ := encodeNameAcc_inj_prefix n₁ n₂ _ _ h
-    obtain ⟨hv, hr2⟩ := encodeDataValueAcc_inj_prefix v₁ v₂ _ _ hr1
-    obtain ⟨hxs, ht⟩ := encodeMDataListAcc_inj_prefix xs ys t₁ t₂ (by simp at hlen; exact hlen) hr2
+  | [], [], _, _, _, _, h1, h2 => by
+    simp only [encodeMDataListAcc?, Option.some.injEq] at h1 h2
+    exact ⟨rfl, h1.trans h2.symm⟩
+  | (n₁, v₁) :: xs, (n₂, v₂) :: ys, t₁, t₂, bs, hlen, h1, h2 => by
+    simp only [encodeMDataListAcc?] at h1 h2
+    cases hr1 : encodeMDataListAcc? xs t₁ with | none => simp only [hr1] at h1; cases h1 | some bsR1 =>
+    simp only [hr1] at h1
+    cases hv1 : encodeDataValueAcc? v₁ bsR1 with | none => simp only [hv1] at h1; cases h1 | some bsV1 =>
+    simp only [hv1] at h1
+    cases hr2 : encodeMDataListAcc? ys t₂ with | none => simp only [hr2] at h2; cases h2 | some bsR2 =>
+    simp only [hr2] at h2
+    cases hv2 : encodeDataValueAcc? v₂ bsR2 with | none => simp only [hv2] at h2; cases h2 | some bsV2 =>
+    simp only [hv2] at h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    obtain ⟨hn, hbsV⟩ := encodeNameAcc_inj_prefix n₁ n₂ bsV1 bsV2 heq; subst hbsV
+    obtain ⟨hv, hbsR⟩ := encodeDataValueAcc?_inj_prefix v₁ v₂ bsR1 bsR2 bsV1 hv1 hv2; subst hbsR
+    obtain ⟨hxs, ht⟩ := encodeMDataListAcc?_inj_prefix xs ys t₁ t₂ bsR1 (by simp at hlen; exact hlen) hr1 hr2
     exact ⟨by simp [hn, hv, hxs], ht⟩
-  | [], _ :: _, _, _, hlen, _ | _ :: _, [], _, _, hlen, _ => by simp at hlen
+  | [], _ :: _, _, _, _, hlen, _, _ | _ :: _, [], _, _, _, hlen, _, _ => by simp at hlen
 
 theorem encodeBinderInfoTag_inj {bi₁ bi₂ : Lean.BinderInfo}
     (h : encodeBinderInfoTag bi₁ = encodeBinderInfoTag bi₂) : bi₁ = bi₂ := by
   cases bi₁ <;> cases bi₂ <;> simp [encodeBinderInfoTag] at h <;> rfl
 
-theorem encodeExprAcc_inj_prefix :
-    ∀ (e₁ e₂ : Ix.Expr) (t₁ t₂ : ByteList),
-      encodeExprAcc e₁ t₁ = encodeExprAcc e₂ t₂ →
+/-- Helper: every `some bs` returned by `encodeExprAcc?` starts with a deterministic tag byte. -/
+private theorem encodeExprAcc?_head_tag :
+    ∀ (e : Ix.Expr) (t bs : ByteList),
+      encodeExprAcc? e t = some bs →
+      match e with
+      | .bvar .. => ∃ r, bs = .cons 0 r
+      | .sort .. => ∃ r, bs = .cons 1 r
+      | .const .. => ∃ r, bs = .cons 2 r
+      | .app .. => ∃ r, bs = .cons 3 r
+      | .lam .. => ∃ r, bs = .cons 4 r
+      | .forallE .. => ∃ r, bs = .cons 5 r
+      | .letE .. => ∃ r, bs = .cons 6 r
+      | .lit (.natVal _) _ => ∃ r, bs = .cons 7 r
+      | .lit (.strVal _) _ => ∃ r, bs = .cons 8 r
+      | .mdata .. => ∃ r, bs = .cons 9 r
+      | .proj .. => ∃ r, bs = .cons 10 r
+      | .fvar .. => ∃ r, bs = .cons 11 r
+      | .mvar .. => ∃ r, bs = .cons 12 r
+  | .bvar .., _, _, h => by simp only [encodeExprAcc?, Option.some.injEq] at h; exact ⟨_, h.symm⟩
+  | .sort .., _, _, h => by simp only [encodeExprAcc?, Option.some.injEq] at h; exact ⟨_, h.symm⟩
+  | .const .., _, _, h => by simp only [encodeExprAcc?, Option.some.injEq] at h; exact ⟨_, h.symm⟩
+  | .app .., _, _, h => by
+    simp only [encodeExprAcc?] at h
+    split at h; · cases h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  | .lam .., _, _, h => by
+    simp only [encodeExprAcc?] at h
+    split at h; · cases h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  | .forallE .., _, _, h => by
+    simp only [encodeExprAcc?] at h
+    split at h; · cases h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  | .letE .., _, _, h => by
+    simp only [encodeExprAcc?] at h
+    split at h; · cases h
+    split at h; · cases h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  | .lit (.natVal _) _, _, _, h => by simp only [encodeExprAcc?, Option.some.injEq] at h; exact ⟨_, h.symm⟩
+  | .lit (.strVal _) _, _, _, h => by simp only [encodeExprAcc?, Option.some.injEq] at h; exact ⟨_, h.symm⟩
+  | .mdata .., _, _, h => by
+    simp only [encodeExprAcc?] at h
+    split at h; · cases h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  | .proj .., _, _, h => by
+    simp only [encodeExprAcc?] at h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  | .fvar .., _, _, h => by simp only [encodeExprAcc?, Option.some.injEq] at h; exact ⟨_, h.symm⟩
+  | .mvar .., _, _, h => by simp only [encodeExprAcc?, Option.some.injEq] at h; exact ⟨_, h.symm⟩
+
+theorem encodeExprAcc?_inj_prefix :
+    ∀ (e₁ e₂ : Ix.Expr) (t₁ t₂ bs : ByteList),
+      encodeExprAcc? e₁ t₁ = some bs →
+      encodeExprAcc? e₂ t₂ = some bs →
       exprAlphaCanon e₁ = exprAlphaCanon e₂ ∧ t₁ = t₂
-  | .bvar i₁ _, .bvar i₂ _, t₁, t₂, h => by
-    injection h with _ hr
+  | .bvar i₁ _, .bvar i₂ _, t₁, t₂, _, h1, h2 => by
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hi, ht⟩ := encodeVarNat_inj_prefix i₁ i₂ t₁ t₂ hr
     exact ⟨by simp [exprAlphaCanon, hi], ht⟩
-  | .sort u₁ _, .sort u₂ _, t₁, t₂, h => by
-    injection h with _ hr
+  | .sort u₁ _, .sort u₂ _, t₁, t₂, _, h1, h2 => by
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hu, ht⟩ := encodeLevelAcc_inj_prefix u₁ u₂ t₁ t₂ hr
     exact ⟨by simp [exprAlphaCanon, hu], ht⟩
-  | .const n₁ us₁ _, .const n₂ us₂ _, t₁, t₂, h => by
-    injection h with _ hr
+  | .const n₁ us₁ _, .const n₂ us₂ _, t₁, t₂, _, h1, h2 => by
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hn, hr1⟩ := encodeNameAcc_inj_prefix n₁ n₂ _ _ hr
     obtain ⟨hus, ht⟩ := encodeLevelsAcc_inj_prefix us₁ us₂ t₁ t₂ hr1
     exact ⟨by simp [exprAlphaCanon, hn, hus], ht⟩
-  | .app f₁ a₁ _, .app f₂ a₂ _, t₁, t₂, h => by
-    injection h with _ hr
-    obtain ⟨hf, hr1⟩ := encodeExprAcc_inj_prefix f₁ f₂ _ _ hr
-    obtain ⟨ha, ht⟩ := encodeExprAcc_inj_prefix a₁ a₂ t₁ t₂ hr1
+  | .app f₁ a₁ _, .app f₂ a₂ _, t₁, t₂, _, h1, h2 => by
+    simp only [encodeExprAcc?] at h1 h2
+    cases ha1 : encodeExprAcc? a₁ t₁ with | none => simp only [ha1] at h1; cases h1 | some bsA1 =>
+    simp only [ha1] at h1
+    cases hf1 : encodeExprAcc? f₁ bsA1 with | none => simp only [hf1] at h1; cases h1 | some bsF1 =>
+    simp only [hf1] at h1
+    cases ha2 : encodeExprAcc? a₂ t₂ with | none => simp only [ha2] at h2; cases h2 | some bsA2 =>
+    simp only [ha2] at h2
+    cases hf2 : encodeExprAcc? f₂ bsA2 with | none => simp only [hf2] at h2; cases h2 | some bsF2 =>
+    simp only [hf2] at h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hbsF; subst hbsF
+    obtain ⟨hf, hbsA⟩ := encodeExprAcc?_inj_prefix f₁ f₂ bsA1 bsA2 bsF1 hf1 hf2
+    subst hbsA
+    obtain ⟨ha, ht⟩ := encodeExprAcc?_inj_prefix a₁ a₂ t₁ t₂ bsA1 ha1 ha2
     exact ⟨by simp [exprAlphaCanon, hf, ha], ht⟩
-  | .lam _ a₁ b₁ bi₁ _, .lam _ a₂ b₂ bi₂ _, t₁, t₂, h => by
-    injection h with _ hr
-    injection hr with hbi hr1
-    obtain ⟨ha, hr2⟩ := encodeExprAcc_inj_prefix a₁ a₂ _ _ hr1
-    obtain ⟨hb, ht⟩ := encodeExprAcc_inj_prefix b₁ b₂ t₁ t₂ hr2
+  | .lam _ a₁ b₁ bi₁ _, .lam _ a₂ b₂ bi₂ _, t₁, t₂, _, h1, h2 => by
+    simp only [encodeExprAcc?] at h1 h2
+    cases hb1 : encodeExprAcc? b₁ t₁ with | none => simp only [hb1] at h1; cases h1 | some bsB1 =>
+    simp only [hb1] at h1
+    cases ha1 : encodeExprAcc? a₁ bsB1 with | none => simp only [ha1] at h1; cases h1 | some bsA1 =>
+    simp only [ha1] at h1
+    cases hb2 : encodeExprAcc? b₂ t₂ with | none => simp only [hb2] at h2; cases h2 | some bsB2 =>
+    simp only [hb2] at h2
+    cases ha2 : encodeExprAcc? a₂ bsB2 with | none => simp only [ha2] at h2; cases h2 | some bsA2 =>
+    simp only [ha2] at h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr; injection hr with hbi hbsA; subst hbsA
+    obtain ⟨ha, hbsB⟩ := encodeExprAcc?_inj_prefix a₁ a₂ bsB1 bsB2 bsA1 ha1 ha2
+    subst hbsB
+    obtain ⟨hb, ht⟩ := encodeExprAcc?_inj_prefix b₁ b₂ t₁ t₂ bsB1 hb1 hb2
     exact ⟨by simp [exprAlphaCanon, ha, hb, encodeBinderInfoTag_inj hbi], ht⟩
-  | .forallE _ a₁ b₁ bi₁ _, .forallE _ a₂ b₂ bi₂ _, t₁, t₂, h => by
-    injection h with _ hr
-    injection hr with hbi hr1
-    obtain ⟨ha, hr2⟩ := encodeExprAcc_inj_prefix a₁ a₂ _ _ hr1
-    obtain ⟨hb, ht⟩ := encodeExprAcc_inj_prefix b₁ b₂ t₁ t₂ hr2
+  | .forallE _ a₁ b₁ bi₁ _, .forallE _ a₂ b₂ bi₂ _, t₁, t₂, _, h1, h2 => by
+    simp only [encodeExprAcc?] at h1 h2
+    cases hb1 : encodeExprAcc? b₁ t₁ with | none => simp only [hb1] at h1; cases h1 | some bsB1 =>
+    simp only [hb1] at h1
+    cases ha1 : encodeExprAcc? a₁ bsB1 with | none => simp only [ha1] at h1; cases h1 | some bsA1 =>
+    simp only [ha1] at h1
+    cases hb2 : encodeExprAcc? b₂ t₂ with | none => simp only [hb2] at h2; cases h2 | some bsB2 =>
+    simp only [hb2] at h2
+    cases ha2 : encodeExprAcc? a₂ bsB2 with | none => simp only [ha2] at h2; cases h2 | some bsA2 =>
+    simp only [ha2] at h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr; injection hr with hbi hbsA; subst hbsA
+    obtain ⟨ha, hbsB⟩ := encodeExprAcc?_inj_prefix a₁ a₂ bsB1 bsB2 bsA1 ha1 ha2
+    subst hbsB
+    obtain ⟨hb, ht⟩ := encodeExprAcc?_inj_prefix b₁ b₂ t₁ t₂ bsB1 hb1 hb2
     exact ⟨by simp [exprAlphaCanon, ha, hb, encodeBinderInfoTag_inj hbi], ht⟩
-  | .letE _ ty₁ v₁ b₁ nd₁ _, .letE _ ty₂ v₂ b₂ nd₂ _, t₁, t₂, h => by
-    injection h with _ hr
-    obtain ⟨hnd, hr1⟩ := encodeBool_inj_prefix nd₁ nd₂ _ _ hr
-    obtain ⟨hty, hr2⟩ := encodeExprAcc_inj_prefix ty₁ ty₂ _ _ hr1
-    obtain ⟨hv, hr3⟩ := encodeExprAcc_inj_prefix v₁ v₂ _ _ hr2
-    obtain ⟨hb, ht⟩ := encodeExprAcc_inj_prefix b₁ b₂ t₁ t₂ hr3
+  | .letE _ ty₁ v₁ b₁ nd₁ _, .letE _ ty₂ v₂ b₂ nd₂ _, t₁, t₂, _, h1, h2 => by
+    simp only [encodeExprAcc?] at h1 h2
+    cases hb1 : encodeExprAcc? b₁ t₁ with | none => simp only [hb1] at h1; cases h1 | some bsB1 =>
+    simp only [hb1] at h1
+    cases hv1 : encodeExprAcc? v₁ bsB1 with | none => simp only [hv1] at h1; cases h1 | some bsV1 =>
+    simp only [hv1] at h1
+    cases hty1 : encodeExprAcc? ty₁ bsV1 with | none => simp only [hty1] at h1; cases h1 | some bsT1 =>
+    simp only [hty1] at h1
+    cases hb2 : encodeExprAcc? b₂ t₂ with | none => simp only [hb2] at h2; cases h2 | some bsB2 =>
+    simp only [hb2] at h2
+    cases hv2 : encodeExprAcc? v₂ bsB2 with | none => simp only [hv2] at h2; cases h2 | some bsV2 =>
+    simp only [hv2] at h2
+    cases hty2 : encodeExprAcc? ty₂ bsV2 with | none => simp only [hty2] at h2; cases h2 | some bsT2 =>
+    simp only [hty2] at h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
+    obtain ⟨hnd, hbsT⟩ := encodeBool_inj_prefix nd₁ nd₂ bsT1 bsT2 hr; subst hbsT
+    obtain ⟨hty, hbsV⟩ := encodeExprAcc?_inj_prefix ty₁ ty₂ bsV1 bsV2 bsT1 hty1 hty2; subst hbsV
+    obtain ⟨hv, hbsB⟩ := encodeExprAcc?_inj_prefix v₁ v₂ bsB1 bsB2 bsV1 hv1 hv2; subst hbsB
+    obtain ⟨hb, ht⟩ := encodeExprAcc?_inj_prefix b₁ b₂ t₁ t₂ bsB1 hb1 hb2
     exact ⟨by simp [exprAlphaCanon, hnd, hty, hv, hb], ht⟩
-  | .lit (.natVal n₁) _, .lit (.natVal n₂) _, t₁, t₂, h => by
-    injection h with _ hr
+  | .lit (.natVal n₁) _, .lit (.natVal n₂) _, t₁, t₂, _, h1, h2 => by
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hn, ht⟩ := encodeVarNat_inj_prefix n₁ n₂ t₁ t₂ hr
     exact ⟨by simp [exprAlphaCanon, hn], ht⟩
-  | .lit (.strVal s₁) _, .lit (.strVal s₂) _, t₁, t₂, h => by
-    injection h with _ hr
+  | .lit (.strVal s₁) _, .lit (.strVal s₂) _, t₁, t₂, _, h1, h2 => by
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hs, ht⟩ := encodeStringAcc_inj_prefix s₁ s₂ t₁ t₂ hr
     exact ⟨by simp [exprAlphaCanon, hs], ht⟩
-  | .mdata d₁ e₁ _, .mdata d₂ e₂ _, t₁, t₂, h => by
-    injection h with _ hr
-    obtain ⟨hlen, hr1⟩ := encodeVarNat_inj_prefix d₁.toList.length d₂.toList.length _ _ hr
-    obtain ⟨hd, hr2⟩ := encodeMDataListAcc_inj_prefix d₁.toList d₂.toList _ _ hlen hr1
-    obtain ⟨he, ht⟩ := encodeExprAcc_inj_prefix e₁ e₂ t₁ t₂ hr2
+  | .mdata d₁ e₁ _, .mdata d₂ e₂ _, t₁, t₂, _, h1, h2 => by
+    simp only [encodeExprAcc?] at h1 h2
+    cases he1 : encodeExprAcc? e₁ t₁ with | none => simp only [he1] at h1; cases h1 | some bsE1 =>
+    simp only [he1] at h1
+    cases hm1 : encodeMDataListAcc? d₁.toList bsE1 with | none => simp only [hm1] at h1; cases h1 | some bsM1 =>
+    simp only [hm1] at h1
+    cases he2 : encodeExprAcc? e₂ t₂ with | none => simp only [he2] at h2; cases h2 | some bsE2 =>
+    simp only [he2] at h2
+    cases hm2 : encodeMDataListAcc? d₂.toList bsE2 with | none => simp only [hm2] at h2; cases h2 | some bsM2 =>
+    simp only [hm2] at h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
+    obtain ⟨hlen, hbsM⟩ := encodeVarNat_inj_prefix d₁.toList.length d₂.toList.length bsM1 bsM2 hr; subst hbsM
+    obtain ⟨hd, hbsE⟩ := encodeMDataListAcc?_inj_prefix d₁.toList d₂.toList bsE1 bsE2 bsM1 hlen hm1 hm2; subst hbsE
+    obtain ⟨he, ht⟩ := encodeExprAcc?_inj_prefix e₁ e₂ t₁ t₂ bsE1 he1 he2
     exact ⟨by simp [exprAlphaCanon, hd, he], ht⟩
-  | .proj n₁ i₁ e₁ _, .proj n₂ i₂ e₂ _, t₁, t₂, h => by
-    injection h with _ hr
+  | .proj n₁ i₁ e₁ _, .proj n₂ i₂ e₂ _, t₁, t₂, _, h1, h2 => by
+    simp only [encodeExprAcc?] at h1 h2
+    cases he1 : encodeExprAcc? e₁ t₁ with | none => simp only [he1] at h1; cases h1 | some bsE1 =>
+    simp only [he1] at h1
+    cases he2 : encodeExprAcc? e₂ t₂ with | none => simp only [he2] at h2; cases h2 | some bsE2 =>
+    simp only [he2] at h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hn, hr1⟩ := encodeNameAcc_inj_prefix n₁ n₂ _ _ hr
-    obtain ⟨hi, hr2⟩ := encodeVarNat_inj_prefix i₁ i₂ _ _ hr1
-    obtain ⟨he, ht⟩ := encodeExprAcc_inj_prefix e₁ e₂ t₁ t₂ hr2
+    obtain ⟨hi, hbsE⟩ := encodeVarNat_inj_prefix i₁ i₂ bsE1 bsE2 hr1; subst hbsE
+    obtain ⟨he, ht⟩ := encodeExprAcc?_inj_prefix e₁ e₂ t₁ t₂ bsE1 he1 he2
     exact ⟨by simp [exprAlphaCanon, hn, hi, he], ht⟩
-  | .fvar n₁ _, .fvar n₂ _, t₁, t₂, h => by
-    injection h with _ hr
+  | .fvar n₁ _, .fvar n₂ _, t₁, t₂, _, h1, h2 => by
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hn, ht⟩ := encodeNameAcc_inj_prefix n₁ n₂ t₁ t₂ hr
     exact ⟨by simp [exprAlphaCanon, hn], ht⟩
-  | .mvar n₁ _, .mvar n₂ _, t₁, t₂, h => by
-    injection h with _ hr
+  | .mvar n₁ _, .mvar n₂ _, t₁, t₂, _, h1, h2 => by
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hr
     obtain ⟨hn, ht⟩ := encodeNameAcc_inj_prefix n₁ n₂ t₁ t₂ hr
     exact ⟨by simp [exprAlphaCanon, hn], ht⟩
-  | .bvar .., .sort .., _, _, h | .bvar .., .const .., _, _, h | .bvar .., .app .., _, _, h
-  | .bvar .., .lam .., _, _, h | .bvar .., .forallE .., _, _, h | .bvar .., .letE .., _, _, h
-  | .bvar .., .lit (.natVal _) _, _, _, h | .bvar .., .lit (.strVal _) _, _, _, h
-  | .bvar .., .mdata .., _, _, h | .bvar .., .proj .., _, _, h | .bvar .., .fvar .., _, _, h | .bvar .., .mvar .., _, _, h
-  | .sort .., .bvar .., _, _, h | .sort .., .const .., _, _, h | .sort .., .app .., _, _, h
-  | .sort .., .lam .., _, _, h | .sort .., .forallE .., _, _, h | .sort .., .letE .., _, _, h
-  | .sort .., .lit (.natVal _) _, _, _, h | .sort .., .lit (.strVal _) _, _, _, h
-  | .sort .., .mdata .., _, _, h | .sort .., .proj .., _, _, h | .sort .., .fvar .., _, _, h | .sort .., .mvar .., _, _, h
-  | .const .., .bvar .., _, _, h | .const .., .sort .., _, _, h | .const .., .app .., _, _, h
-  | .const .., .lam .., _, _, h | .const .., .forallE .., _, _, h | .const .., .letE .., _, _, h
-  | .const .., .lit (.natVal _) _, _, _, h | .const .., .lit (.strVal _) _, _, _, h
-  | .const .., .mdata .., _, _, h | .const .., .proj .., _, _, h | .const .., .fvar .., _, _, h | .const .., .mvar .., _, _, h
-  | .app .., .bvar .., _, _, h | .app .., .sort .., _, _, h | .app .., .const .., _, _, h
-  | .app .., .lam .., _, _, h | .app .., .forallE .., _, _, h | .app .., .letE .., _, _, h
-  | .app .., .lit (.natVal _) _, _, _, h | .app .., .lit (.strVal _) _, _, _, h
-  | .app .., .mdata .., _, _, h | .app .., .proj .., _, _, h | .app .., .fvar .., _, _, h | .app .., .mvar .., _, _, h
-  | .lam .., .bvar .., _, _, h | .lam .., .sort .., _, _, h | .lam .., .const .., _, _, h
-  | .lam .., .app .., _, _, h | .lam .., .forallE .., _, _, h | .lam .., .letE .., _, _, h
-  | .lam .., .lit (.natVal _) _, _, _, h | .lam .., .lit (.strVal _) _, _, _, h
-  | .lam .., .mdata .., _, _, h | .lam .., .proj .., _, _, h | .lam .., .fvar .., _, _, h | .lam .., .mvar .., _, _, h
-  | .forallE .., .bvar .., _, _, h | .forallE .., .sort .., _, _, h | .forallE .., .const .., _, _, h
-  | .forallE .., .app .., _, _, h | .forallE .., .lam .., _, _, h | .forallE .., .letE .., _, _, h
-  | .forallE .., .lit (.natVal _) _, _, _, h | .forallE .., .lit (.strVal _) _, _, _, h
-  | .forallE .., .mdata .., _, _, h | .forallE .., .proj .., _, _, h | .forallE .., .fvar .., _, _, h | .forallE .., .mvar .., _, _, h
-  | .letE .., .bvar .., _, _, h | .letE .., .sort .., _, _, h | .letE .., .const .., _, _, h
-  | .letE .., .app .., _, _, h | .letE .., .lam .., _, _, h | .letE .., .forallE .., _, _, h
-  | .letE .., .lit (.natVal _) _, _, _, h | .letE .., .lit (.strVal _) _, _, _, h
-  | .letE .., .mdata .., _, _, h | .letE .., .proj .., _, _, h | .letE .., .fvar .., _, _, h | .letE .., .mvar .., _, _, h
-  | .lit (.natVal _) _, .bvar .., _, _, h | .lit (.natVal _) _, .sort .., _, _, h | .lit (.natVal _) _, .const .., _, _, h
-  | .lit (.natVal _) _, .app .., _, _, h | .lit (.natVal _) _, .lam .., _, _, h | .lit (.natVal _) _, .forallE .., _, _, h
-  | .lit (.natVal _) _, .letE .., _, _, h | .lit (.natVal _) _, .lit (.strVal _) _, _, _, h
-  | .lit (.natVal _) _, .mdata .., _, _, h | .lit (.natVal _) _, .proj .., _, _, h | .lit (.natVal _) _, .fvar .., _, _, h | .lit (.natVal _) _, .mvar .., _, _, h
-  | .lit (.strVal _) _, .bvar .., _, _, h | .lit (.strVal _) _, .sort .., _, _, h | .lit (.strVal _) _, .const .., _, _, h
-  | .lit (.strVal _) _, .app .., _, _, h | .lit (.strVal _) _, .lam .., _, _, h | .lit (.strVal _) _, .forallE .., _, _, h
-  | .lit (.strVal _) _, .letE .., _, _, h | .lit (.strVal _) _, .lit (.natVal _) _, _, _, h
-  | .lit (.strVal _) _, .mdata .., _, _, h | .lit (.strVal _) _, .proj .., _, _, h | .lit (.strVal _) _, .fvar .., _, _, h | .lit (.strVal _) _, .mvar .., _, _, h
-  | .mdata .., .bvar .., _, _, h | .mdata .., .sort .., _, _, h | .mdata .., .const .., _, _, h
-  | .mdata .., .app .., _, _, h | .mdata .., .lam .., _, _, h | .mdata .., .forallE .., _, _, h
-  | .mdata .., .letE .., _, _, h | .mdata .., .lit (.natVal _) _, _, _, h | .mdata .., .lit (.strVal _) _, _, _, h
-  | .mdata .., .proj .., _, _, h | .mdata .., .fvar .., _, _, h | .mdata .., .mvar .., _, _, h
-  | .proj .., .bvar .., _, _, h | .proj .., .sort .., _, _, h | .proj .., .const .., _, _, h
-  | .proj .., .app .., _, _, h | .proj .., .lam .., _, _, h | .proj .., .forallE .., _, _, h
-  | .proj .., .letE .., _, _, h | .proj .., .lit (.natVal _) _, _, _, h | .proj .., .lit (.strVal _) _, _, _, h
-  | .proj .., .mdata .., _, _, h | .proj .., .fvar .., _, _, h | .proj .., .mvar .., _, _, h
-  | .fvar .., .bvar .., _, _, h | .fvar .., .sort .., _, _, h | .fvar .., .const .., _, _, h
-  | .fvar .., .app .., _, _, h | .fvar .., .lam .., _, _, h | .fvar .., .forallE .., _, _, h
-  | .fvar .., .letE .., _, _, h | .fvar .., .lit (.natVal _) _, _, _, h | .fvar .., .lit (.strVal _) _, _, _, h
-  | .fvar .., .mdata .., _, _, h | .fvar .., .proj .., _, _, h | .fvar .., .mvar .., _, _, h
-  | .mvar .., .bvar .., _, _, h | .mvar .., .sort .., _, _, h | .mvar .., .const .., _, _, h
-  | .mvar .., .app .., _, _, h | .mvar .., .lam .., _, _, h | .mvar .., .forallE .., _, _, h
-  | .mvar .., .letE .., _, _, h | .mvar .., .lit (.natVal _) _, _, _, h | .mvar .., .lit (.strVal _) _, _, _, h
-  | .mvar .., .mdata .., _, _, h | .mvar .., .proj .., _, _, h | .mvar .., .fvar .., _, _, h => by
-    cases h
+  | .bvar .., .sort .., _, _, _, h1, h2 | .bvar .., .const .., _, _, _, h1, h2 | .bvar .., .app .., _, _, _, h1, h2
+  | .bvar .., .lam .., _, _, _, h1, h2 | .bvar .., .forallE .., _, _, _, h1, h2 | .bvar .., .letE .., _, _, _, h1, h2
+  | .bvar .., .lit (.natVal _) _, _, _, _, h1, h2 | .bvar .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .bvar .., .mdata .., _, _, _, h1, h2 | .bvar .., .proj .., _, _, _, h1, h2 | .bvar .., .fvar .., _, _, _, h1, h2 | .bvar .., .mvar .., _, _, _, h1, h2
+  | .sort .., .bvar .., _, _, _, h1, h2 | .sort .., .const .., _, _, _, h1, h2 | .sort .., .app .., _, _, _, h1, h2
+  | .sort .., .lam .., _, _, _, h1, h2 | .sort .., .forallE .., _, _, _, h1, h2 | .sort .., .letE .., _, _, _, h1, h2
+  | .sort .., .lit (.natVal _) _, _, _, _, h1, h2 | .sort .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .sort .., .mdata .., _, _, _, h1, h2 | .sort .., .proj .., _, _, _, h1, h2 | .sort .., .fvar .., _, _, _, h1, h2 | .sort .., .mvar .., _, _, _, h1, h2
+  | .const .., .bvar .., _, _, _, h1, h2 | .const .., .sort .., _, _, _, h1, h2 | .const .., .app .., _, _, _, h1, h2
+  | .const .., .lam .., _, _, _, h1, h2 | .const .., .forallE .., _, _, _, h1, h2 | .const .., .letE .., _, _, _, h1, h2
+  | .const .., .lit (.natVal _) _, _, _, _, h1, h2 | .const .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .const .., .mdata .., _, _, _, h1, h2 | .const .., .proj .., _, _, _, h1, h2 | .const .., .fvar .., _, _, _, h1, h2 | .const .., .mvar .., _, _, _, h1, h2
+  | .app .., .bvar .., _, _, _, h1, h2 | .app .., .sort .., _, _, _, h1, h2 | .app .., .const .., _, _, _, h1, h2
+  | .app .., .lam .., _, _, _, h1, h2 | .app .., .forallE .., _, _, _, h1, h2 | .app .., .letE .., _, _, _, h1, h2
+  | .app .., .lit (.natVal _) _, _, _, _, h1, h2 | .app .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .app .., .mdata .., _, _, _, h1, h2 | .app .., .proj .., _, _, _, h1, h2 | .app .., .fvar .., _, _, _, h1, h2 | .app .., .mvar .., _, _, _, h1, h2
+  | .lam .., .bvar .., _, _, _, h1, h2 | .lam .., .sort .., _, _, _, h1, h2 | .lam .., .const .., _, _, _, h1, h2
+  | .lam .., .app .., _, _, _, h1, h2 | .lam .., .forallE .., _, _, _, h1, h2 | .lam .., .letE .., _, _, _, h1, h2
+  | .lam .., .lit (.natVal _) _, _, _, _, h1, h2 | .lam .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .lam .., .mdata .., _, _, _, h1, h2 | .lam .., .proj .., _, _, _, h1, h2 | .lam .., .fvar .., _, _, _, h1, h2 | .lam .., .mvar .., _, _, _, h1, h2
+  | .forallE .., .bvar .., _, _, _, h1, h2 | .forallE .., .sort .., _, _, _, h1, h2 | .forallE .., .const .., _, _, _, h1, h2
+  | .forallE .., .app .., _, _, _, h1, h2 | .forallE .., .lam .., _, _, _, h1, h2 | .forallE .., .letE .., _, _, _, h1, h2
+  | .forallE .., .lit (.natVal _) _, _, _, _, h1, h2 | .forallE .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .forallE .., .mdata .., _, _, _, h1, h2 | .forallE .., .proj .., _, _, _, h1, h2 | .forallE .., .fvar .., _, _, _, h1, h2 | .forallE .., .mvar .., _, _, _, h1, h2
+  | .letE .., .bvar .., _, _, _, h1, h2 | .letE .., .sort .., _, _, _, h1, h2 | .letE .., .const .., _, _, _, h1, h2
+  | .letE .., .app .., _, _, _, h1, h2 | .letE .., .lam .., _, _, _, h1, h2 | .letE .., .forallE .., _, _, _, h1, h2
+  | .letE .., .lit (.natVal _) _, _, _, _, h1, h2 | .letE .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .letE .., .mdata .., _, _, _, h1, h2 | .letE .., .proj .., _, _, _, h1, h2 | .letE .., .fvar .., _, _, _, h1, h2 | .letE .., .mvar .., _, _, _, h1, h2
+  | .lit (.natVal _) _, .bvar .., _, _, _, h1, h2 | .lit (.natVal _) _, .sort .., _, _, _, h1, h2 | .lit (.natVal _) _, .const .., _, _, _, h1, h2
+  | .lit (.natVal _) _, .app .., _, _, _, h1, h2 | .lit (.natVal _) _, .lam .., _, _, _, h1, h2 | .lit (.natVal _) _, .forallE .., _, _, _, h1, h2
+  | .lit (.natVal _) _, .letE .., _, _, _, h1, h2 | .lit (.natVal _) _, .lit (.strVal _) _, _, _, _, h1, h2
+  | .lit (.natVal _) _, .mdata .., _, _, _, h1, h2 | .lit (.natVal _) _, .proj .., _, _, _, h1, h2 | .lit (.natVal _) _, .fvar .., _, _, _, h1, h2 | .lit (.natVal _) _, .mvar .., _, _, _, h1, h2
+  | .lit (.strVal _) _, .bvar .., _, _, _, h1, h2 | .lit (.strVal _) _, .sort .., _, _, _, h1, h2 | .lit (.strVal _) _, .const .., _, _, _, h1, h2
+  | .lit (.strVal _) _, .app .., _, _, _, h1, h2 | .lit (.strVal _) _, .lam .., _, _, _, h1, h2 | .lit (.strVal _) _, .forallE .., _, _, _, h1, h2
+  | .lit (.strVal _) _, .letE .., _, _, _, h1, h2 | .lit (.strVal _) _, .lit (.natVal _) _, _, _, _, h1, h2
+  | .lit (.strVal _) _, .mdata .., _, _, _, h1, h2 | .lit (.strVal _) _, .proj .., _, _, _, h1, h2 | .lit (.strVal _) _, .fvar .., _, _, _, h1, h2 | .lit (.strVal _) _, .mvar .., _, _, _, h1, h2
+  | .mdata .., .bvar .., _, _, _, h1, h2 | .mdata .., .sort .., _, _, _, h1, h2 | .mdata .., .const .., _, _, _, h1, h2
+  | .mdata .., .app .., _, _, _, h1, h2 | .mdata .., .lam .., _, _, _, h1, h2 | .mdata .., .forallE .., _, _, _, h1, h2
+  | .mdata .., .letE .., _, _, _, h1, h2 | .mdata .., .lit (.natVal _) _, _, _, _, h1, h2 | .mdata .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .mdata .., .proj .., _, _, _, h1, h2 | .mdata .., .fvar .., _, _, _, h1, h2 | .mdata .., .mvar .., _, _, _, h1, h2
+  | .proj .., .bvar .., _, _, _, h1, h2 | .proj .., .sort .., _, _, _, h1, h2 | .proj .., .const .., _, _, _, h1, h2
+  | .proj .., .app .., _, _, _, h1, h2 | .proj .., .lam .., _, _, _, h1, h2 | .proj .., .forallE .., _, _, _, h1, h2
+  | .proj .., .letE .., _, _, _, h1, h2 | .proj .., .lit (.natVal _) _, _, _, _, h1, h2 | .proj .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .proj .., .mdata .., _, _, _, h1, h2 | .proj .., .fvar .., _, _, _, h1, h2 | .proj .., .mvar .., _, _, _, h1, h2
+  | .fvar .., .bvar .., _, _, _, h1, h2 | .fvar .., .sort .., _, _, _, h1, h2 | .fvar .., .const .., _, _, _, h1, h2
+  | .fvar .., .app .., _, _, _, h1, h2 | .fvar .., .lam .., _, _, _, h1, h2 | .fvar .., .forallE .., _, _, _, h1, h2
+  | .fvar .., .letE .., _, _, _, h1, h2 | .fvar .., .lit (.natVal _) _, _, _, _, h1, h2 | .fvar .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .fvar .., .mdata .., _, _, _, h1, h2 | .fvar .., .proj .., _, _, _, h1, h2 | .fvar .., .mvar .., _, _, _, h1, h2
+  | .mvar .., .bvar .., _, _, _, h1, h2 | .mvar .., .sort .., _, _, _, h1, h2 | .mvar .., .const .., _, _, _, h1, h2
+  | .mvar .., .app .., _, _, _, h1, h2 | .mvar .., .lam .., _, _, _, h1, h2 | .mvar .., .forallE .., _, _, _, h1, h2
+  | .mvar .., .letE .., _, _, _, h1, h2 | .mvar .., .lit (.natVal _) _, _, _, _, h1, h2 | .mvar .., .lit (.strVal _) _, _, _, _, h1, h2
+  | .mvar .., .mdata .., _, _, _, h1, h2 | .mvar .., .proj .., _, _, _, h1, h2 | .mvar .., .fvar .., _, _, _, h1, h2 => by
+    obtain ⟨_, hr1⟩ := encodeExprAcc?_head_tag _ _ _ h1
+    obtain ⟨_, hr2⟩ := encodeExprAcc?_head_tag _ _ _ h2
+    rw [hr1] at hr2; cases hr2
 
 theorem encodeHintsAcc_inj_prefix :
     ∀ (h₁ h₂ : Lean.ReducibilityHints) (t₁ t₂ : ByteList),
@@ -2193,76 +2554,196 @@ theorem encodeSafetyByte_inj {s₁ s₂ : Lean.DefinitionSafety}
     (h : encodeSafetyByte s₁ = encodeSafetyByte s₂) : s₁ = s₂ := by
   cases s₁ <;> cases s₂ <;> simp [encodeSafetyByte] at h <;> rfl
 
-theorem encodeRulesListAcc_inj_prefix :
-    ∀ (xs ys : List Ix.RecursorRule) (t₁ t₂ : ByteList),
+theorem encodeRulesListAcc?_inj_prefix :
+    ∀ (xs ys : List Ix.RecursorRule) (t₁ t₂ bs : ByteList),
       xs.length = ys.length →
-      encodeRulesListAcc xs t₁ = encodeRulesListAcc ys t₂ →
+      encodeRulesListAcc? xs t₁ = some bs →
+      encodeRulesListAcc? ys t₂ = some bs →
       xs.map recursorRuleAlphaCanon = ys.map recursorRuleAlphaCanon ∧ t₁ = t₂
-  | [], [], _, _, _, h => ⟨rfl, h⟩
-  | x :: xs, y :: ys, t₁, t₂, hlen, h => by
-    obtain ⟨hc, hr1⟩ := encodeNameAcc_inj_prefix x.ctor y.ctor _ _ h
-    obtain ⟨hf, hr2⟩ := encodeVarNat_inj_prefix x.nfields y.nfields _ _ hr1
-    obtain ⟨he, hr3⟩ := encodeExprAcc_inj_prefix x.rhs y.rhs _ _ hr2
-    obtain ⟨hxs, ht⟩ := encodeRulesListAcc_inj_prefix xs ys t₁ t₂ (by simp at hlen; exact hlen) hr3
+  | [], [], _, _, _, _, h1, h2 => by
+    simp only [encodeRulesListAcc?, Option.some.injEq] at h1 h2
+    exact ⟨rfl, h1.trans h2.symm⟩
+  | x :: xs, y :: ys, t₁, t₂, _, hlen, h1, h2 => by
+    simp only [encodeRulesListAcc?] at h1 h2
+    cases hrs1 : encodeRulesListAcc? xs t₁ with | none => simp only [hrs1] at h1; cases h1 | some bsRs1 =>
+    simp only [hrs1] at h1
+    cases he1 : encodeExprAcc? x.rhs bsRs1 with | none => simp only [he1] at h1; cases h1 | some bsE1 =>
+    simp only [he1] at h1
+    cases hrs2 : encodeRulesListAcc? ys t₂ with | none => simp only [hrs2] at h2; cases h2 | some bsRs2 =>
+    simp only [hrs2] at h2
+    cases he2 : encodeExprAcc? y.rhs bsRs2 with | none => simp only [he2] at h2; cases h2 | some bsE2 =>
+    simp only [he2] at h2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    obtain ⟨hc, hr1⟩ := encodeNameAcc_inj_prefix x.ctor y.ctor _ _ heq
+    obtain ⟨hf, hbsE⟩ := encodeVarNat_inj_prefix x.nfields y.nfields bsE1 bsE2 hr1; subst hbsE
+    obtain ⟨he, hbsRs⟩ := encodeExprAcc?_inj_prefix x.rhs y.rhs bsRs1 bsRs2 bsE1 he1 he2; subst hbsRs
+    obtain ⟨hxs, ht⟩ := encodeRulesListAcc?_inj_prefix xs ys t₁ t₂ bsRs1 (by simp at hlen; exact hlen) hrs1 hrs2
     exact ⟨by simp [recursorRuleAlphaCanon, hc, hf, he, hxs], ht⟩
-  | [], _ :: _, _, _, hlen, _ | _ :: _, [], _, _, hlen, _ => by simp at hlen
+  | [], _ :: _, _, _, _, hlen, _, _ | _ :: _, [], _, _, _, hlen, _, _ => by simp at hlen
 
-theorem encodeRulesAcc_inj_prefix (a₁ a₂ : Array Ix.RecursorRule) (t₁ t₂ : ByteList)
-    (h : encodeRulesAcc a₁ t₁ = encodeRulesAcc a₂ t₂) :
+theorem encodeRulesAcc?_inj_prefix (a₁ a₂ : Array Ix.RecursorRule) (t₁ t₂ bs : ByteList)
+    (h1 : encodeRulesAcc? a₁ t₁ = some bs) (h2 : encodeRulesAcc? a₂ t₂ = some bs) :
     a₁.toList.map recursorRuleAlphaCanon = a₂.toList.map recursorRuleAlphaCanon ∧ t₁ = t₂ := by
-  unfold encodeRulesAcc at h
-  obtain ⟨hlen, hr⟩ := encodeVarNat_inj_prefix a₁.toList.length a₂.toList.length _ _ h
-  exact encodeRulesListAcc_inj_prefix a₁.toList a₂.toList t₁ t₂ hlen hr
+  simp only [encodeRulesAcc?] at h1 h2
+  cases hr1 : encodeRulesListAcc? a₁.toList t₁ with | none => simp only [hr1] at h1; cases h1 | some bs1 =>
+  simp only [hr1] at h1
+  cases hr2 : encodeRulesListAcc? a₂.toList t₂ with | none => simp only [hr2] at h2; cases h2 | some bs2 =>
+  simp only [hr2] at h2
+  have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+  obtain ⟨hlen, hbs⟩ := encodeVarNat_inj_prefix a₁.toList.length a₂.toList.length bs1 bs2 heq; subst hbs
+  exact encodeRulesListAcc?_inj_prefix a₁.toList a₂.toList t₁ t₂ bs1 hlen hr1 hr2
 
-theorem encodeConstValAcc_inj_prefix (c₁ c₂ : Ix.ConstantVal) (t₁ t₂ : ByteList)
-    (h : encodeConstValAcc c₁ t₁ = encodeConstValAcc c₂ t₂) :
+theorem encodeConstValAcc?_inj_prefix (c₁ c₂ : Ix.ConstantVal) (t₁ t₂ bs : ByteList)
+    (h1 : encodeConstValAcc? c₁ t₁ = some bs) (h2 : encodeConstValAcc? c₂ t₂ = some bs) :
     constValAlphaCanon c₁ = constValAlphaCanon c₂ ∧ t₁ = t₂ := by
-  unfold encodeConstValAcc at h
-  obtain ⟨hn, hr1⟩ := encodeNameAcc_inj_prefix c₁.name c₂.name _ _ h
-  obtain ⟨hl, hr2⟩ := encodeNamesAcc_inj_prefix c₁.levelParams c₂.levelParams _ _ hr1
-  obtain ⟨he, ht⟩ := encodeExprAcc_inj_prefix c₁.type c₂.type t₁ t₂ hr2
+  simp only [encodeConstValAcc?] at h1 h2
+  cases he1 : encodeExprAcc? c₁.type t₁ with | none => simp only [he1] at h1; cases h1 | some bs1 =>
+  simp only [he1] at h1
+  cases he2 : encodeExprAcc? c₂.type t₂ with | none => simp only [he2] at h2; cases h2 | some bs2 =>
+  simp only [he2] at h2
+  have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+  obtain ⟨hn, hr1⟩ := encodeNameAcc_inj_prefix c₁.name c₂.name _ _ heq
+  obtain ⟨hl, hbs⟩ := encodeNamesAcc_inj_prefix c₁.levelParams c₂.levelParams bs1 bs2 hr1; subst hbs
+  obtain ⟨he, ht⟩ := encodeExprAcc?_inj_prefix c₁.type c₂.type t₁ t₂ bs1 he1 he2
   exact ⟨by simp [constValAlphaCanon, hn, hl, he], ht⟩
 
-theorem encodeConstantAcc_inj_prefix (c₁ c₂ : Ix.ConstantInfo) (t₁ t₂ : ByteList)
-    (h : encodeConstantAcc c₁ t₁ = encodeConstantAcc c₂ t₂) :
+private theorem encodeConstantAcc?_head_tag (ci : Ix.ConstantInfo) (t bs : ByteList)
+    (h : encodeConstantAcc? ci t = some bs) :
+    match ci with
+    | .axiomInfo _ => ∃ r, bs = .cons 100 r
+    | .defnInfo _ => ∃ r, bs = .cons 101 r
+    | .thmInfo _ => ∃ r, bs = .cons 102 r
+    | .opaqueInfo _ => ∃ r, bs = .cons 103 r
+    | .quotInfo _ => ∃ r, bs = .cons 104 r
+    | .inductInfo _ => ∃ r, bs = .cons 105 r
+    | .ctorInfo _ => ∃ r, bs = .cons 106 r
+    | .recInfo _ => ∃ r, bs = .cons 107 r := by
+  cases ci
+  case axiomInfo v =>
+    simp only [encodeConstantAcc?] at h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  case defnInfo v =>
+    simp only [encodeConstantAcc?] at h
+    split at h; · cases h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  case thmInfo v =>
+    simp only [encodeConstantAcc?] at h
+    split at h; · cases h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  case opaqueInfo v =>
+    simp only [encodeConstantAcc?] at h
+    split at h; · cases h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  case quotInfo v =>
+    simp only [encodeConstantAcc?] at h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  case inductInfo v =>
+    simp only [encodeConstantAcc?] at h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  case ctorInfo v =>
+    simp only [encodeConstantAcc?] at h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+  case recInfo v =>
+    simp only [encodeConstantAcc?] at h
+    split at h; · cases h
+    split at h; · cases h
+    exact ⟨_, (Option.some.inj h).symm⟩
+
+theorem encodeConstantAcc?_inj_prefix (c₁ c₂ : Ix.ConstantInfo) (t₁ t₂ bs : ByteList)
+    (h1 : encodeConstantAcc? c₁ t₁ = some bs) (h2 : encodeConstantAcc? c₂ t₂ = some bs) :
     constantInfoAlphaCanon c₁ = constantInfoAlphaCanon c₂ ∧ t₁ = t₂ := by
-  cases c₁ <;> cases c₂ <;> unfold encodeConstantAcc at h
+  cases c₁ <;> cases c₂
   case axiomInfo.axiomInfo v₁ v₂ =>
-    injection h with _ hr
-    obtain ⟨hc, hr1⟩ := encodeConstValAcc_inj_prefix v₁.cnst v₂.cnst _ _ hr
+    simp only [encodeConstantAcc?] at h1 h2
+    split at h1; · cases h1
+    rename_i bs1 hc1
+    split at h2; · cases h2
+    rename_i bs2 hc2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hbs; subst hbs
+    obtain ⟨hc, hr1⟩ := encodeConstValAcc?_inj_prefix v₁.cnst v₂.cnst _ _ bs1 hc1 hc2
     obtain ⟨hu, ht⟩ := encodeBool_inj_prefix v₁.isUnsafe v₂.isUnsafe t₁ t₂ hr1
     exact ⟨by simp [constantInfoAlphaCanon, hc, hu], ht⟩
   case defnInfo.defnInfo v₁ v₂ =>
-    injection h with _ hr
-    obtain ⟨hc, hr1⟩ := encodeConstValAcc_inj_prefix v₁.cnst v₂.cnst _ _ hr
-    obtain ⟨hv, hr2⟩ := encodeExprAcc_inj_prefix v₁.value v₂.value _ _ hr1
+    simp only [encodeConstantAcc?] at h1 h2
+    split at h1; · cases h1
+    rename_i bsV1 hv1
+    split at h1; · cases h1
+    rename_i bs1 hc1
+    split at h2; · cases h2
+    rename_i bsV2 hv2
+    split at h2; · cases h2
+    rename_i bs2 hc2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hbs; subst hbs
+    obtain ⟨hc, hbsV⟩ := encodeConstValAcc?_inj_prefix v₁.cnst v₂.cnst bsV1 bsV2 bs1 hc1 hc2; subst hbsV
+    obtain ⟨hv, hr2⟩ := encodeExprAcc?_inj_prefix v₁.value v₂.value _ _ bsV1 hv1 hv2
     obtain ⟨hh, hr3⟩ := encodeHintsAcc_inj_prefix v₁.hints v₂.hints _ _ hr2
     injection hr3 with hs hr4
     obtain ⟨ha, ht⟩ := encodeNamesAcc_inj_prefix v₁.all v₂.all t₁ t₂ hr4
     exact ⟨by simp [constantInfoAlphaCanon, hc, hv, hh, encodeSafetyByte_inj hs, ha], ht⟩
   case thmInfo.thmInfo v₁ v₂ =>
-    injection h with _ hr
-    obtain ⟨hc, hr1⟩ := encodeConstValAcc_inj_prefix v₁.cnst v₂.cnst _ _ hr
-    obtain ⟨hv, hr2⟩ := encodeExprAcc_inj_prefix v₁.value v₂.value _ _ hr1
+    simp only [encodeConstantAcc?] at h1 h2
+    split at h1; · cases h1
+    rename_i bsV1 hv1
+    split at h1; · cases h1
+    rename_i bs1 hc1
+    split at h2; · cases h2
+    rename_i bsV2 hv2
+    split at h2; · cases h2
+    rename_i bs2 hc2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hbs; subst hbs
+    obtain ⟨hc, hbsV⟩ := encodeConstValAcc?_inj_prefix v₁.cnst v₂.cnst bsV1 bsV2 bs1 hc1 hc2; subst hbsV
+    obtain ⟨hv, hr2⟩ := encodeExprAcc?_inj_prefix v₁.value v₂.value _ _ bsV1 hv1 hv2
     obtain ⟨ha, ht⟩ := encodeNamesAcc_inj_prefix v₁.all v₂.all t₁ t₂ hr2
     exact ⟨by simp [constantInfoAlphaCanon, hc, hv, ha], ht⟩
   case opaqueInfo.opaqueInfo v₁ v₂ =>
-    injection h with _ hr
-    obtain ⟨hc, hr1⟩ := encodeConstValAcc_inj_prefix v₁.cnst v₂.cnst _ _ hr
-    obtain ⟨hv, hr2⟩ := encodeExprAcc_inj_prefix v₁.value v₂.value _ _ hr1
+    simp only [encodeConstantAcc?] at h1 h2
+    split at h1; · cases h1
+    rename_i bsV1 hv1
+    split at h1; · cases h1
+    rename_i bs1 hc1
+    split at h2; · cases h2
+    rename_i bsV2 hv2
+    split at h2; · cases h2
+    rename_i bs2 hc2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hbs; subst hbs
+    obtain ⟨hc, hbsV⟩ := encodeConstValAcc?_inj_prefix v₁.cnst v₂.cnst bsV1 bsV2 bs1 hc1 hc2; subst hbsV
+    obtain ⟨hv, hr2⟩ := encodeExprAcc?_inj_prefix v₁.value v₂.value _ _ bsV1 hv1 hv2
     obtain ⟨hu, hr3⟩ := encodeBool_inj_prefix v₁.isUnsafe v₂.isUnsafe _ _ hr2
     obtain ⟨ha, ht⟩ := encodeNamesAcc_inj_prefix v₁.all v₂.all t₁ t₂ hr3
     exact ⟨by simp [constantInfoAlphaCanon, hc, hv, hu, ha], ht⟩
   case quotInfo.quotInfo v₁ v₂ =>
-    injection h with _ hr
-    obtain ⟨hc, hr1⟩ := encodeConstValAcc_inj_prefix v₁.cnst v₂.cnst _ _ hr
+    simp only [encodeConstantAcc?] at h1 h2
+    split at h1; · cases h1
+    rename_i bs1 hc1
+    split at h2; · cases h2
+    rename_i bs2 hc2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hbs; subst hbs
+    obtain ⟨hc, hr1⟩ := encodeConstValAcc?_inj_prefix v₁.cnst v₂.cnst _ _ bs1 hc1 hc2
     injection hr1 with hk ht
     have hkeq : v₁.kind = v₂.kind := by
       cases hk1 : v₁.kind <;> cases hk2 : v₂.kind <;> rw [hk1, hk2] at hk <;> first | rfl | cases hk
     exact ⟨by simp [constantInfoAlphaCanon, hc, hkeq], ht⟩
   case inductInfo.inductInfo v₁ v₂ =>
-    injection h with _ hr
-    obtain ⟨hc, hr1⟩ := encodeConstValAcc_inj_prefix v₁.cnst v₂.cnst _ _ hr
+    simp only [encodeConstantAcc?] at h1 h2
+    split at h1; · cases h1
+    rename_i bs1 hc1
+    split at h2; · cases h2
+    rename_i bs2 hc2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hbs; subst hbs
+    obtain ⟨hc, hr1⟩ := encodeConstValAcc?_inj_prefix v₁.cnst v₂.cnst _ _ bs1 hc1 hc2
     obtain ⟨hnp, hr2⟩ := encodeVarNat_inj_prefix v₁.numParams v₂.numParams _ _ hr1
     obtain ⟨hni, hr3⟩ := encodeVarNat_inj_prefix v₁.numIndices v₂.numIndices _ _ hr2
     obtain ⟨ha, hr4⟩ := encodeNamesAcc_inj_prefix v₁.all v₂.all _ _ hr3
@@ -2273,8 +2754,14 @@ theorem encodeConstantAcc_inj_prefix (c₁ c₂ : Ix.ConstantInfo) (t₁ t₂ : 
     obtain ⟨hix, ht⟩ := encodeBool_inj_prefix v₁.isReflexive v₂.isReflexive t₁ t₂ hr8
     exact ⟨by simp [constantInfoAlphaCanon, hc, hnp, hni, ha, hct, hnn, hir, hiu, hix], ht⟩
   case ctorInfo.ctorInfo v₁ v₂ =>
-    injection h with _ hr
-    obtain ⟨hc, hr1⟩ := encodeConstValAcc_inj_prefix v₁.cnst v₂.cnst _ _ hr
+    simp only [encodeConstantAcc?] at h1 h2
+    split at h1; · cases h1
+    rename_i bs1 hc1
+    split at h2; · cases h2
+    rename_i bs2 hc2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hbs; subst hbs
+    obtain ⟨hc, hr1⟩ := encodeConstValAcc?_inj_prefix v₁.cnst v₂.cnst _ _ bs1 hc1 hc2
     obtain ⟨hi, hr2⟩ := encodeNameAcc_inj_prefix v₁.induct v₂.induct _ _ hr1
     obtain ⟨hcx, hr3⟩ := encodeVarNat_inj_prefix v₁.cidx v₂.cidx _ _ hr2
     obtain ⟨hnp, hr4⟩ := encodeVarNat_inj_prefix v₁.numParams v₂.numParams _ _ hr3
@@ -2282,42 +2769,69 @@ theorem encodeConstantAcc_inj_prefix (c₁ c₂ : Ix.ConstantInfo) (t₁ t₂ : 
     obtain ⟨hiu, ht⟩ := encodeBool_inj_prefix v₁.isUnsafe v₂.isUnsafe t₁ t₂ hr5
     exact ⟨by simp [constantInfoAlphaCanon, hc, hi, hcx, hnp, hnf, hiu], ht⟩
   case recInfo.recInfo v₁ v₂ =>
-    injection h with _ hr
-    obtain ⟨hc, hr1⟩ := encodeConstValAcc_inj_prefix v₁.cnst v₂.cnst _ _ hr
-    obtain ⟨ha, hr2⟩ := encodeNamesAcc_inj_prefix v₁.all v₂.all _ _ hr1
-    obtain ⟨hnp, hr3⟩ := encodeVarNat_inj_prefix v₁.numParams v₂.numParams _ _ hr2
-    obtain ⟨hni, hr4⟩ := encodeVarNat_inj_prefix v₁.numIndices v₂.numIndices _ _ hr3
-    obtain ⟨hnm, hr5⟩ := encodeVarNat_inj_prefix v₁.numMotives v₂.numMotives _ _ hr4
-    obtain ⟨hnr, hr6⟩ := encodeVarNat_inj_prefix v₁.numMinors v₂.numMinors _ _ hr5
-    obtain ⟨hrl, hr7⟩ := encodeRulesAcc_inj_prefix v₁.rules v₂.rules _ _ hr6
-    obtain ⟨hk, hr8⟩ := encodeBool_inj_prefix v₁.k v₂.k _ _ hr7
-    obtain ⟨hiu, ht⟩ := encodeBool_inj_prefix v₁.isUnsafe v₂.isUnsafe t₁ t₂ hr8
+    simp only [encodeConstantAcc?] at h1 h2
+    split at h1; · cases h1
+    rename_i bsR1 hr1
+    split at h1; · cases h1
+    rename_i bs1 hc1
+    split at h2; · cases h2
+    rename_i bsR2 hr2
+    split at h2; · cases h2
+    rename_i bs2 hc2
+    have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+    injection heq with _ hbs; subst hbs
+    obtain ⟨hc, h1a⟩ := encodeConstValAcc?_inj_prefix v₁.cnst v₂.cnst _ _ bs1 hc1 hc2
+    obtain ⟨ha, h2a⟩ := encodeNamesAcc_inj_prefix v₁.all v₂.all _ _ h1a
+    obtain ⟨hnp, h3a⟩ := encodeVarNat_inj_prefix v₁.numParams v₂.numParams _ _ h2a
+    obtain ⟨hni, h4a⟩ := encodeVarNat_inj_prefix v₁.numIndices v₂.numIndices _ _ h3a
+    obtain ⟨hnm, h5a⟩ := encodeVarNat_inj_prefix v₁.numMotives v₂.numMotives _ _ h4a
+    obtain ⟨hnr, hbsR⟩ := encodeVarNat_inj_prefix v₁.numMinors v₂.numMinors bsR1 bsR2 h5a; subst hbsR
+    obtain ⟨hrl, h7a⟩ := encodeRulesAcc?_inj_prefix v₁.rules v₂.rules _ _ bsR1 hr1 hr2
+    obtain ⟨hk, h8a⟩ := encodeBool_inj_prefix v₁.k v₂.k _ _ h7a
+    obtain ⟨hiu, ht⟩ := encodeBool_inj_prefix v₁.isUnsafe v₂.isUnsafe t₁ t₂ h8a
     exact ⟨by simp [constantInfoAlphaCanon, hc, ha, hnp, hni, hnm, hnr, hrl, hk, hiu], ht⟩
-  all_goals cases h
+  all_goals
+    obtain ⟨_, ht1⟩ := encodeConstantAcc?_head_tag _ _ _ h1
+    obtain ⟨_, ht2⟩ := encodeConstantAcc?_head_tag _ _ _ h2
+    rw [ht1] at ht2; cases ht2
 
-theorem encodeConstListAcc_inj_prefix :
-    ∀ (xs ys : List Ix.ConstantInfo) (t₁ t₂ : ByteList),
+theorem encodeConstListAcc?_inj_prefix :
+    ∀ (xs ys : List Ix.ConstantInfo) (t₁ t₂ bs : ByteList),
       xs.length = ys.length →
-      encodeConstListAcc xs t₁ = encodeConstListAcc ys t₂ →
+      encodeConstListAcc? xs t₁ = some bs →
+      encodeConstListAcc? ys t₂ = some bs →
       xs.map constantInfoAlphaCanon = ys.map constantInfoAlphaCanon ∧ t₁ = t₂
-  | [], [], _, _, _, h => ⟨rfl, h⟩
-  | x :: xs, y :: ys, t₁, t₂, hlen, h => by
-    obtain ⟨hc, hr⟩ := encodeConstantAcc_inj_prefix x y _ _ h
-    obtain ⟨hxs, ht⟩ := encodeConstListAcc_inj_prefix xs ys t₁ t₂ (by simp at hlen; exact hlen) hr
+  | [], [], _, _, _, _, h1, h2 => by
+    simp only [encodeConstListAcc?, Option.some.injEq] at h1 h2
+    exact ⟨rfl, h1.trans h2.symm⟩
+  | x :: xs, y :: ys, t₁, t₂, bs, hlen, h1, h2 => by
+    simp only [encodeConstListAcc?] at h1 h2
+    cases hr1 : encodeConstListAcc? xs t₁ with | none => simp only [hr1] at h1; cases h1 | some bsR1 =>
+    simp only [hr1] at h1
+    cases hr2 : encodeConstListAcc? ys t₂ with | none => simp only [hr2] at h2; cases h2 | some bsR2 =>
+    simp only [hr2] at h2
+    obtain ⟨hc, hbsR⟩ := encodeConstantAcc?_inj_prefix x y bsR1 bsR2 bs h1 h2; subst hbsR
+    obtain ⟨hxs, ht⟩ := encodeConstListAcc?_inj_prefix xs ys t₁ t₂ bsR1 (by simp at hlen; exact hlen) hr1 hr2
     exact ⟨by simp [hc, hxs], ht⟩
-  | [], _ :: _, _, _, hlen, _ | _ :: _, [], _, _, hlen, _ => by simp at hlen
+  | [], _ :: _, _, _, _, hlen, _, _ | _ :: _, [], _, _, _, hlen, _, _ => by simp at hlen
 
-/-- **Injectivity of `encodeAlphaEnv`:** two `IxElabEnv`s with identical wire bytes have
-    identical alpha-canonical sorted constant sequences (0 `sorry`, standard axioms). -/
-theorem encodeAlphaEnv_injective (e₁ e₂ : IxElabEnv)
-    (h : encodeAlphaEnv e₁ = encodeAlphaEnv e₂) :
+/-- **Unconditional Injectivity of `encodeAlphaEnv?`:** two `IxElabEnv`s whose fail-closed
+    alpha-canonical wire serialization produces identical bytes `some bs` have identical
+    alpha-canonical sorted constant sequences (0 `sorry`, standard axioms). -/
+theorem encodeAlphaEnv?_injective (e₁ e₂ : IxElabEnv) (bs : ByteList)
+    (h1 : encodeAlphaEnv? e₁ = some bs) (h2 : encodeAlphaEnv? e₂ = some bs) :
     (envSortedConsts e₁).map constantInfoAlphaCanon =
       (envSortedConsts e₂).map constantInfoAlphaCanon := by
-  unfold encodeAlphaEnv at h
-  injection h with _ hr
-  obtain ⟨hlen, hrest⟩ :=
-    encodeVarNat_inj_prefix (envSortedConsts e₁).length (envSortedConsts e₂).length _ _ hr
-  exact (encodeConstListAcc_inj_prefix _ _ .nil .nil hlen hrest).1
+  simp only [encodeAlphaEnv?] at h1 h2
+  cases hc1 : encodeConstListAcc? (envSortedConsts e₁) .nil with | none => simp only [hc1] at h1; cases h1 | some bs1 =>
+  simp only [hc1] at h1
+  cases hc2 : encodeConstListAcc? (envSortedConsts e₂) .nil with | none => simp only [hc2] at h2; cases h2 | some bs2 =>
+  simp only [hc2] at h2
+  have heq := (Option.some.inj h1).trans (Option.some.inj h2).symm
+  injection heq with _ hr
+  obtain ⟨hlen, hbs⟩ := encodeVarNat_inj_prefix (envSortedConsts e₁).length (envSortedConsts e₂).length bs1 bs2 hr
+  subst hbs
+  exact (encodeConstListAcc?_inj_prefix _ _ .nil .nil bs1 hlen hc1 hc2).1
 
 end Ix.Frontend.Circuit.Wire
 

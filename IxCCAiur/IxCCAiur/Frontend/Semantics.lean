@@ -4,10 +4,11 @@ import IxCCAiur.IxVM.PartitionGlue
 
 /-! # Pure Semantic Soundness & Compositional Gluing for `IxCCAiur.Frontend` (`E11`)
 
-Proves pure-Lean semantic soundness for all three `VerifyParams`-based certified frontend
-entrypoints (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`), composes them with
+Proves pure-Lean semantic soundness for all four `VerifyParams`-based certified frontend
+entrypoints (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, and
+`verifyElabIxonLitePure`), composes them with
 the wire-codec injectivity theorems from `Ix.Frontend.Circuit.Wire` (`encodeSyntaxAcc_injective`,
-`encodeAlphaEnv_injective`), and proves compositional parse-then-elaborate gluing modulo
+`encodeAlphaEnv?_injective`), and proves compositional parse-then-elaborate gluing modulo
 BLAKE3 collision.
 
 Zero `sorry`, zero extra axioms (`[propext, Classical.choice, Quot.sound]`). -/
@@ -28,12 +29,14 @@ open IxCCAiur.Frontend
 theorem toIxvmByteList_ofIxvmByteList :
     ∀ bs : IxCCAiur.IxVM.Wire.ByteList, toIxvmByteList (ofIxvmByteList bs) = bs
   | .nil => rfl
-  | .cons b rest => congrArg (IxCCAiur.IxVM.Wire.ByteList.cons b) (toIxvmByteList_ofIxvmByteList rest)
+  | .cons b rest => by
+    simp [toIxvmByteList, ofIxvmByteList, toIxvmByteList_ofIxvmByteList rest]
 
 theorem ofIxvmByteList_toIxvmByteList :
     ∀ bs : Ix.Frontend.Circuit.Wire.ByteList, ofIxvmByteList (toIxvmByteList bs) = bs
   | .nil => rfl
-  | .cons b rest => congrArg (Ix.Frontend.Circuit.Wire.ByteList.cons b) (ofIxvmByteList_toIxvmByteList rest)
+  | .cons b rest => by
+    simp [toIxvmByteList, ofIxvmByteList, ofIxvmByteList_toIxvmByteList rest]
 
 theorem toIxvmByteList_inj {a b : Ix.Frontend.Circuit.Wire.ByteList}
     (h : toIxvmByteList a = toIxvmByteList b) : a = b := by
@@ -47,7 +50,10 @@ theorem ofIxvmByteList_inj {a b : IxCCAiur.IxVM.Wire.ByteList}
 
 theorem ofFeDigest_inj {a b : Ix.Frontend.Circuit.Wire.DigestWords}
     (h : ofFeDigest a = ofFeDigest b) : a = b := by
-  cases a; cases b; cases h; rfl
+  cases a; cases b
+  simp only [ofFeDigest, IxCCAiur.IxVM.Wire.DigestWords.mk.injEq] at h
+  rcases h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  rfl
 
 private theorem feDigestWordsEq_eq_true {a b : Ix.Frontend.Circuit.Wire.DigestWords}
     (h : Ix.Frontend.Circuit.Wire.digestWordsEq a b = true) : a = b := by
@@ -105,11 +111,13 @@ def ElabClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
      (claim.kind = 1 ∧
       (claim.hasSyntax = true →
         blake3FeWords (encodeSyntaxAcc stx .nil) = ofFeDigest claim.syntaxAddr) ∧
-      ∃ elabEnv : IxElabEnv,
+      ∃ (elabEnv : IxElabEnv) (alphaBytes : Ix.Frontend.Circuit.Wire.ByteList),
         elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude = .ok elabEnv ∧
-        blake3FeWords (encodeAlphaEnv elabEnv) = ofFeDigest claim.outputAddr ∧
+        encodeAlphaEnv? elabEnv = some alphaBytes ∧
+        blake3FeWords alphaBytes = ofFeDigest claim.outputAddr ∧
         (claim.hasExports = true →
-          blake3FeWords (encodeExportsPure elabEnv) = ofFeDigest claim.exportsAddr)))
+          ∃ expBytes, encodeExportsPure? elabEnv = some expBytes ∧
+            blake3FeWords expBytes = ofFeDigest claim.exportsAddr)))
 
 /-- Pure semantic conclusion of an accepted `verifyElabStxPure` run at public claim digest `d`. -/
 def ElabStxClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
@@ -121,14 +129,50 @@ def ElabStxClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
   claim.hasSyntax = true ∧
   claim.hasImports = false ∧
   claim.sourceAddr = zeroDigestWords ∧
-  ∃ (stxIxvm : IxCCAiur.IxVM.Wire.ByteList) (stx : Stx) (elabEnv : IxElabEnv),
+  ∃ (stxIxvm : IxCCAiur.IxVM.Wire.ByteList) (stx : Stx) (elabEnv : IxElabEnv)
+    (alphaBytes : Ix.Frontend.Circuit.Wire.ByteList),
     (ofFeDigest claim.syntaxAddr, stxIxvm) ∈ p.blobs ∧
     blake3PureWords stxIxvm = ofFeDigest claim.syntaxAddr ∧
     decodeSyntax (ofIxvmByteList stxIxvm) = some stx ∧
     elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude = .ok elabEnv ∧
-    blake3FeWords (encodeAlphaEnv elabEnv) = ofFeDigest claim.outputAddr ∧
+    encodeAlphaEnv? elabEnv = some alphaBytes ∧
+    blake3FeWords alphaBytes = ofFeDigest claim.outputAddr ∧
     (claim.hasExports = true →
-      blake3FeWords (encodeExportsPure elabEnv) = ofFeDigest claim.exportsAddr)
+      ∃ expBytes, encodeExportsPure? elabEnv = some expBytes ∧
+        blake3FeWords expBytes = ofFeDigest claim.exportsAddr)
+
+/-- Pure semantic conclusion of an accepted `verifyElabIxonLitePure` run at public claim digest `d`.
+    Binds authenticated UTF-8 Lean surface source all the way to canonical `Ixon` v5 content
+    addresses composable with `IxVM` `CheckEnv` (`kind = 2`, canonical `AssumptionTree` Merkle
+    root) and `Check` (`kind = 3`, final named declaration's `Ixon.Constant` content address). -/
+def ElabIxonLiteClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
+    (d : IxCCAiur.IxVM.Wire.DigestWords) : Prop :=
+  blake3PureWords p.claim = d ∧
+  let claim := parseElabClaim (ofIxvmByteList p.claim)
+  claim.ok = true ∧
+  claim.hasImports = false ∧
+  ∃ (srcIxvm : IxCCAiur.IxVM.Wire.ByteList) (stx : Stx) (pEnv' : IxParserEnv)
+    (elabEnv : IxElabEnv) (liteEnv : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv),
+    (ofFeDigest claim.sourceAddr, srcIxvm) ∈ p.blobs ∧
+    blake3PureWords srcIxvm = ofFeDigest claim.sourceAddr ∧
+    Sym.validateUtf8 (ixvmWireToSym srcIxvm) = true ∧
+    parseModuleBytesRaw (ixvmWireToSym srcIxvm) defaultParserEnv = some (stx, pEnv') ∧
+    (claim.hasSyntax = true →
+      blake3FeWords (encodeSyntaxAcc stx .nil) = ofFeDigest claim.syntaxAddr) ∧
+    elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude = .ok elabEnv ∧
+    Ix.Frontend.Circuit.IxonLite.compileClosedEnvLiteWith blake3FeDigest elabEnv = .ok liteEnv ∧
+    ((claim.kind = 2 ∧
+      ∃ rootDig,
+        Ix.Frontend.Circuit.IxonLite.canonicalMerkleRootWith blake3FeDigest liteEnv.claimable = some rootDig ∧
+        ofFeDigest rootDig = ofFeDigest claim.outputAddr ∧
+        (claim.hasExports = true →
+          ∃ expBytes, encodeExportsPure? elabEnv = some expBytes ∧
+            blake3FeWords expBytes = ofFeDigest claim.exportsAddr)) ∨
+     (claim.kind = 3 ∧
+      claim.hasExports = false ∧
+      ∃ (targetName : Ix.Name) (targetAddr : Ix.Frontend.Circuit.Wire.DigestWords),
+        Ix.Frontend.Circuit.IxonLite.resolveSingleConstTarget stx liteEnv = some (targetName, targetAddr) ∧
+        ofFeDigest targetAddr = ofFeDigest claim.outputAddr))
 
 /-! ## Section 3: Pure Soundness Theorems (`verify*Pure = 1 → *Semantic`) -/
 
@@ -241,21 +285,32 @@ theorem verifyElabPure_sound {p : IxCCAiur.IxVM.VerifyParams}
                   | ok elabEnv =>
                     rw [he] at hElabBody
                     dsimp only at hElabBody
-                    rcases ite_nat_eq_one_elim hElabBody with ⟨_, h0⟩ | ⟨hOutOk, hExpBody⟩
-                    · cases h0
-                    · simp only [Bool.not_eq_false'] at hOutOk
-                      have hOutEq := digestWordsEq_eq_true hOutOk
-                      have hExpSound : claim.hasExports = true →
-                          blake3FeWords (encodeExportsPure elabEnv) = ofFeDigest claim.exportsAddr := by
-                        intro hexp
-                        rw [hexp] at hExpBody
-                        simp only [↓reduceIte] at hExpBody
-                        rcases ite_nat_eq_one_elim hExpBody with ⟨hEq, _⟩ | ⟨_, h0⟩
-                        · exact digestWordsEq_eq_true hEq
-                        · cases h0
-                      exact ⟨hClaimHash, hOk, hImp, srcIxvm, stx, pEnv',
-                        hBlobMem, hSrcHash, hUtf8, hp,
-                        Or.inr ⟨hk1', hStxSound, elabEnv, he, hOutEq, hExpSound⟩⟩
+                    cases ha : encodeAlphaEnv? elabEnv with
+                    | none => rw [ha] at hElabBody; cases hElabBody
+                    | some alphaBytes =>
+                      rw [ha] at hElabBody
+                      dsimp only at hElabBody
+                      rcases ite_nat_eq_one_elim hElabBody with ⟨_, h0⟩ | ⟨hOutOk, hExpBody⟩
+                      · cases h0
+                      · simp only [Bool.not_eq_false'] at hOutOk
+                        have hOutEq := digestWordsEq_eq_true hOutOk
+                        have hExpSound : claim.hasExports = true →
+                            ∃ expBytes, encodeExportsPure? elabEnv = some expBytes ∧
+                              blake3FeWords expBytes = ofFeDigest claim.exportsAddr := by
+                          intro hexp
+                          rw [hexp] at hExpBody
+                          simp only [↓reduceIte] at hExpBody
+                          cases hex : encodeExportsPure? elabEnv with
+                          | none => rw [hex] at hExpBody; cases hExpBody
+                          | some expBytes =>
+                            rw [hex] at hExpBody
+                            dsimp only at hExpBody
+                            rcases ite_nat_eq_one_elim hExpBody with ⟨hEq, _⟩ | ⟨_, h0⟩
+                            · exact ⟨expBytes, rfl, digestWordsEq_eq_true hEq⟩
+                            · cases h0
+                        exact ⟨hClaimHash, hOk, hImp, srcIxvm, stx, pEnv',
+                          hBlobMem, hSrcHash, hUtf8, hp,
+                          Or.inr ⟨hk1', hStxSound, elabEnv, alphaBytes, he, ha, hOutEq, hExpSound⟩⟩
               · cases h0
 
 theorem verifyElabStxPure_sound {p : IxCCAiur.IxVM.VerifyParams}
@@ -299,20 +354,141 @@ theorem verifyElabStxPure_sound {p : IxCCAiur.IxVM.VerifyParams}
           | ok elabEnv =>
             rw [he] at hBody
             dsimp only at hBody
-            rcases ite_nat_eq_one_elim hBody with ⟨_, h0⟩ | ⟨hOutOk, hExpBody⟩
+            cases ha : encodeAlphaEnv? elabEnv with
+            | none => rw [ha] at hBody; cases hBody
+            | some alphaBytes =>
+              rw [ha] at hBody
+              dsimp only at hBody
+              rcases ite_nat_eq_one_elim hBody with ⟨_, h0⟩ | ⟨hOutOk, hExpBody⟩
+              · cases h0
+              · simp only [Bool.not_eq_false'] at hOutOk
+                have hOutEq := digestWordsEq_eq_true hOutOk
+                have hExpSound : claim.hasExports = true →
+                    ∃ expBytes, encodeExportsPure? elabEnv = some expBytes ∧
+                      blake3FeWords expBytes = ofFeDigest claim.exportsAddr := by
+                  intro hexp
+                  rw [hexp] at hExpBody
+                  simp only [↓reduceIte] at hExpBody
+                  cases hex : encodeExportsPure? elabEnv with
+                  | none => rw [hex] at hExpBody; cases hExpBody
+                  | some expBytes =>
+                    rw [hex] at hExpBody
+                    dsimp only at hExpBody
+                    rcases ite_nat_eq_one_elim hExpBody with ⟨hEq, _⟩ | ⟨_, h0⟩
+                    · exact ⟨expBytes, rfl, digestWordsEq_eq_true hEq⟩
+                    · cases h0
+                exact ⟨hClaimHash, hOk, hKind1, hHasStx, hImp, hSrc0,
+                  stxIxvm, stx, elabEnv, alphaBytes, hBlobMem, hStxHash, hdec, he, ha, hOutEq, hExpSound⟩
+
+theorem verifyElabIxonLitePure_sound {p : IxCCAiur.IxVM.VerifyParams}
+    {d : IxCCAiur.IxVM.Wire.DigestWords}
+    (h : verifyElabIxonLitePure p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+    ElabIxonLiteClaimSemantic p d := by
+  unfold verifyElabIxonLitePure at h
+  dsimp only at h
+  cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
+  | none => rw [hrc] at h; cases h
+  | some claimIxvm =>
+    rw [hrc] at h
+    dsimp only at h
+    obtain ⟨hClaimEq, hClaimHash⟩ := readClaim_sound hrc
+    have hClaimEq' : claimIxvm = p.claim := hClaimEq
+    subst hClaimEq'
+    have hdEq : (⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ : IxCCAiur.IxVM.Wire.DigestWords) = d := by
+      cases d; rfl
+    rw [hdEq] at hClaimHash
+    set claim := parseElabClaim (ofIxvmByteList p.claim)
+    rcases ite_nat_eq_one_elim h with ⟨_, h0⟩ | ⟨hFlags1, hRest1⟩
+    · cases h0
+    · simp only [Bool.or_eq_false_iff, Bool.not_eq_false'] at hFlags1
+      obtain ⟨hOk, hImp⟩ := hFlags1
+      rcases ite_nat_eq_one_elim hRest1 with ⟨_, h0⟩ | ⟨hKindOk, hRest2⟩
+      · cases h0
+      · rcases ite_nat_eq_one_elim hRest2 with ⟨_, h0⟩ | ⟨hKind3Exp, hBody⟩
+        · cases h0
+        · cases hrb : p.index.readBlob (ofFeDigest claim.sourceAddr) with
+          | none => rw [hrb] at hBody; cases hBody
+          | some srcIxvm =>
+            rw [hrb] at hBody
+            dsimp only at hBody
+            obtain ⟨hLookup, hSrcHash⟩ := readAuth_sound hrb
+            have hBlobMem := index_blobs_mem hLookup
+            rcases ite_nat_eq_one_elim hBody with ⟨_, h0⟩ | ⟨hUtf8, hParse⟩
             · cases h0
-            · simp only [Bool.not_eq_false'] at hOutOk
-              have hOutEq := digestWordsEq_eq_true hOutOk
-              have hExpSound : claim.hasExports = true →
-                  blake3FeWords (encodeExportsPure elabEnv) = ofFeDigest claim.exportsAddr := by
-                intro hexp
-                rw [hexp] at hExpBody
-                simp only [↓reduceIte] at hExpBody
-                rcases ite_nat_eq_one_elim hExpBody with ⟨hEq, _⟩ | ⟨_, h0⟩
-                · exact digestWordsEq_eq_true hEq
+            · simp only [Bool.not_eq_false'] at hUtf8
+              cases hp : parseModuleBytesRaw (ixvmWireToSym srcIxvm) defaultParserEnv with
+              | none => rw [hp] at hParse; cases hParse
+              | some res =>
+                rcases res with ⟨stx, pEnv'⟩
+                rw [hp] at hParse
+                dsimp only at hParse
+                rcases ite_nat_eq_one_elim hParse with ⟨_, h0⟩ | ⟨hStxOk, hElabBody⟩
                 · cases h0
-              exact ⟨hClaimHash, hOk, hKind1, hHasStx, hImp, hSrc0,
-                stxIxvm, stx, elabEnv, hBlobMem, hStxHash, hdec, he, hOutEq, hExpSound⟩
+                · simp only [Bool.not_eq_false'] at hStxOk
+                  have hStxSound : claim.hasSyntax = true →
+                      blake3FeWords (encodeSyntaxAcc stx .nil) = ofFeDigest claim.syntaxAddr := by
+                    intro hs
+                    rw [hs] at hStxOk
+                    exact digestWordsEq_eq_true hStxOk
+                  cases he : elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude with
+                  | error _ => rw [he] at hElabBody; cases hElabBody
+                  | ok elabEnv =>
+                    rw [he] at hElabBody
+                    dsimp only at hElabBody
+                    cases hl : Ix.Frontend.Circuit.IxonLite.compileClosedEnvLiteWith blake3FeDigest elabEnv with
+                    | error _ => rw [hl] at hElabBody; cases hElabBody
+                    | ok liteEnv =>
+                      rw [hl] at hElabBody
+                      dsimp only at hElabBody
+                      rcases ite_nat_eq_one_elim hElabBody with ⟨hk2, hK2Body⟩ | ⟨hk2False, hK3Body⟩
+                      · have hk2' : claim.kind = 2 := Nat.eq_of_beq_eq_true hk2
+                        cases hm : Ix.Frontend.Circuit.IxonLite.canonicalMerkleRootWith blake3FeDigest liteEnv.claimable with
+                        | none => rw [hm] at hK2Body; cases hK2Body
+                        | some rootDig =>
+                          rw [hm] at hK2Body
+                          dsimp only at hK2Body
+                          rcases ite_nat_eq_one_elim hK2Body with ⟨_, h0⟩ | ⟨hOutOk, hExpBody⟩
+                          · cases h0
+                          · simp only [Bool.not_eq_false'] at hOutOk
+                            have hOutEq := digestWordsEq_eq_true hOutOk
+                            have hExpSound : claim.hasExports = true →
+                                ∃ expBytes, encodeExportsPure? elabEnv = some expBytes ∧
+                                  blake3FeWords expBytes = ofFeDigest claim.exportsAddr := by
+                              intro hexp
+                              rw [hexp] at hExpBody
+                              simp only [↓reduceIte] at hExpBody
+                              cases hex : encodeExportsPure? elabEnv with
+                              | none => rw [hex] at hExpBody; cases hExpBody
+                              | some expBytes =>
+                                rw [hex] at hExpBody
+                                dsimp only at hExpBody
+                                rcases ite_nat_eq_one_elim hExpBody with ⟨hEq, _⟩ | ⟨_, h0⟩
+                                · exact ⟨expBytes, rfl, digestWordsEq_eq_true hEq⟩
+                                · cases h0
+                            exact ⟨hClaimHash, hOk, hImp, srcIxvm, stx, pEnv', elabEnv, liteEnv,
+                              hBlobMem, hSrcHash, hUtf8, hp, hStxSound, he, hl,
+                              Or.inl ⟨hk2', rootDig, hm, hOutEq, hExpSound⟩⟩
+                      · have hk3B : Nat.beq claim.kind 3 = true := by
+                          rw [hk2False] at hKindOk
+                          simp only [Bool.not_false, Bool.true_and, Bool.not_eq_false'] at hKindOk
+                          exact hKindOk
+                        have hk3' : claim.kind = 3 := Nat.eq_of_beq_eq_true hk3B
+                        have hNoExp : claim.hasExports = false := by
+                          rw [hk3B] at hKind3Exp
+                          simp only [Bool.true_and] at hKind3Exp
+                          exact hKind3Exp
+                        cases hlast : Ix.Frontend.Circuit.IxonLite.resolveSingleConstTarget stx liteEnv with
+                        | none => rw [hlast] at hK3Body; cases hK3Body
+                        | some pair =>
+                          rcases pair with ⟨targetName, targetAddr⟩
+                          rw [hlast] at hK3Body
+                          dsimp only at hK3Body
+                          rcases ite_nat_eq_one_elim hK3Body with ⟨hOutOk, _⟩ | ⟨_, h0⟩
+                          · exact ⟨hClaimHash, hOk, hImp, srcIxvm, stx, pEnv', elabEnv, liteEnv,
+                              hBlobMem, hSrcHash, hUtf8, hp, hStxSound, he, hl,
+                              Or.inr ⟨hk3', hNoExp, targetName, targetAddr, hlast,
+                                digestWordsEq_eq_true hOutOk⟩⟩
+                          · cases h0
 
 /-! ## Section 4: Wire-Injectivity Uniqueness & Compositional Parse+Elab Gluing -/
 
@@ -332,15 +508,21 @@ theorem parse_output_unique_modulo_blake3 {s₁ s₂ : Stx}
   · exact Or.inr (encodeSyntaxAcc_injective hw₁ hw₂ (toIxvmByteList_inj hEq))
   · exact Or.inl ⟨hEq, hHash⟩
 
-/-- Two `IxElabEnv`s with identical `blake3FeWords (encodeAlphaEnv ·)` either exhibit a concrete
-    BLAKE3 collision or have identical alpha-canonical sorted constant sequences. -/
+/-- Two `IxElabEnv`s whose fail-closed `encodeAlphaEnv?` streams produce identical BLAKE3 digests
+    either exhibit a concrete BLAKE3 collision or have identical alpha-canonical sorted constant
+    sequences. -/
 theorem alphaEnv_output_unique_modulo_blake3 {e₁ e₂ : IxElabEnv}
-    (hHash : blake3FeWords (encodeAlphaEnv e₁) = blake3FeWords (encodeAlphaEnv e₂)) :
-    Blake3Collision (toIxvmByteList (encodeAlphaEnv e₁)) (toIxvmByteList (encodeAlphaEnv e₂)) ∨
+    {b₁ b₂ : Ix.Frontend.Circuit.Wire.ByteList}
+    (hEnc₁ : encodeAlphaEnv? e₁ = some b₁)
+    (hEnc₂ : encodeAlphaEnv? e₂ = some b₂)
+    (hHash : blake3FeWords b₁ = blake3FeWords b₂) :
+    Blake3Collision (toIxvmByteList b₁) (toIxvmByteList b₂) ∨
     (envSortedConsts e₁).map constantInfoAlphaCanon =
       (envSortedConsts e₂).map constantInfoAlphaCanon := by
-  by_cases hEq : toIxvmByteList (encodeAlphaEnv e₁) = toIxvmByteList (encodeAlphaEnv e₂)
-  · exact Or.inr (encodeAlphaEnv_injective e₁ e₂ (toIxvmByteList_inj hEq))
+  by_cases hEq : toIxvmByteList b₁ = toIxvmByteList b₂
+  · have hbEq := toIxvmByteList_inj hEq
+    subst hbEq
+    exact Or.inr (encodeAlphaEnv?_injective e₁ e₂ b₁ hEnc₁ hEnc₂)
   · exact Or.inl ⟨hEq, hHash⟩
 
 /-- **Compositional Parse-then-Elab Gluing (`verifyParsePure` + `verifyElabStxPure`):**
@@ -357,21 +539,23 @@ theorem compositional_parse_then_elab_sound
     (hLink : (parseElabClaim (ofIxvmByteList pP.claim)).outputAddr =
              (parseElabClaim (ofIxvmByteList pE.claim)).syntaxAddr) :
     ∃ (srcIxvm stxIxvm : IxCCAiur.IxVM.Wire.ByteList) (stxP stxE : Stx)
-      (pEnv' : IxParserEnv) (elabEnv : IxElabEnv),
+      (pEnv' : IxParserEnv) (elabEnv : IxElabEnv)
+      (alphaBytes : Ix.Frontend.Circuit.Wire.ByteList),
       (ofFeDigest (parseElabClaim (ofIxvmByteList pP.claim)).sourceAddr, srcIxvm) ∈ pP.blobs ∧
       Sym.validateUtf8 (ixvmWireToSym srcIxvm) = true ∧
       parseModuleBytesRaw (ixvmWireToSym srcIxvm) defaultParserEnv = some (stxP, pEnv') ∧
       decodeSyntax (ofIxvmByteList stxIxvm) = some stxE ∧
       elabModuleSyntaxCorePure stxE IxElabEnv.empty
         (parseElabClaim (ofIxvmByteList pE.claim)).seedPrelude = .ok elabEnv ∧
-      blake3FeWords (encodeAlphaEnv elabEnv) =
+      encodeAlphaEnv? elabEnv = some alphaBytes ∧
+      blake3FeWords alphaBytes =
         ofFeDigest (parseElabClaim (ofIxvmByteList pE.claim)).outputAddr ∧
       (Blake3Collision (toIxvmByteList (encodeSyntaxAcc stxP .nil)) stxIxvm ∨
        ofIxvmByteList stxIxvm = encodeSyntaxAcc stxP .nil) := by
   obtain ⟨_, _, _, _, _, _, _, srcIxvm, stxP, pEnv', hSrcMem, _, hUtf8, hParse, hOutP⟩ := hP
-  obtain ⟨_, _, _, _, _, _, stxIxvm, stxE, elabEnv, _, hStxHashE, hDec, hElab, hOutE, _⟩ := hE
-  refine ⟨srcIxvm, stxIxvm, stxP, stxE, pEnv', elabEnv,
-    hSrcMem, hUtf8, hParse, hDec, hElab, hOutE, ?_⟩
+  obtain ⟨_, _, _, _, _, _, stxIxvm, stxE, elabEnv, alphaBytes, _, hStxHashE, hDec, hElab, hEnc, hOutE, _⟩ := hE
+  refine ⟨srcIxvm, stxIxvm, stxP, stxE, pEnv', elabEnv, alphaBytes,
+    hSrcMem, hUtf8, hParse, hDec, hElab, hEnc, hOutE, ?_⟩
   by_cases hEq : toIxvmByteList (encodeSyntaxAcc stxP .nil) = stxIxvm
   · right
     rw [← hEq, ofIxvmByteList_toIxvmByteList]
@@ -455,7 +639,50 @@ private def feFixtureElabStxParams : IxCCAiur.IxVM.VerifyParams :=
   { claim := feFixtureElabStxClaim
     blobs := [(feFixtureStxAddr, feFixtureStxBytes)] }
 
--- Positive & negative controls on `verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`
+private def feFixtureIxonLiteEnv : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv :=
+  match Ix.Frontend.Circuit.IxonLite.compileClosedEnvLiteWith blake3FeDigest feFixtureElabEnv with
+  | .ok e => e
+  | .error _ => Ix.Frontend.Circuit.IxonLite.IxonLiteEnv.empty
+
+private def feFixtureIxonRootAddr : IxCCAiur.IxVM.Wire.DigestWords :=
+  match Ix.Frontend.Circuit.IxonLite.canonicalMerkleRootWith blake3FeDigest feFixtureIxonLiteEnv.claimable with
+  | some r => ofFeDigest r
+  | none => IxCCAiur.IxVM.Wire.zeroDigestWords
+
+private def feFixtureSingleConstAddr : IxCCAiur.IxVM.Wire.DigestWords :=
+  match Ix.Frontend.Circuit.IxonLite.lastElem? feFixtureIxonLiteEnv.named with
+  | some (_, a) => ofFeDigest a
+  | none => IxCCAiur.IxVM.Wire.zeroDigestWords
+
+private def feFixtureIxonEnvClaim : IxCCAiur.IxVM.Wire.ByteList :=
+  IxCCAiur.IxVM.Wire.byteListAppend
+    (IxCCAiur.IxVM.Wire.byteListOfNatList [0xE8, 0x0B, 0x04, 0x03, 0x02, 0x00])
+    (IxCCAiur.IxVM.Wire.byteListAppend
+      (IxCCAiur.IxVM.Wire.digestWordsToByteList feFixtureSrcAddr)
+      (IxCCAiur.IxVM.Wire.digestWordsToByteList feFixtureIxonRootAddr))
+
+private def feFixtureIxonEnvDigest : IxCCAiur.IxVM.Wire.DigestWords :=
+  blake3PureWords feFixtureIxonEnvClaim
+
+private def feFixtureIxonEnvParams : IxCCAiur.IxVM.VerifyParams :=
+  { claim := feFixtureIxonEnvClaim
+    blobs := [(feFixtureSrcAddr, feFixtureSrcBytes)] }
+
+private def feFixtureSingleConstClaim : IxCCAiur.IxVM.Wire.ByteList :=
+  IxCCAiur.IxVM.Wire.byteListAppend
+    (IxCCAiur.IxVM.Wire.byteListOfNatList [0xE8, 0x0B, 0x04, 0x03, 0x03, 0x00])
+    (IxCCAiur.IxVM.Wire.byteListAppend
+      (IxCCAiur.IxVM.Wire.digestWordsToByteList feFixtureSrcAddr)
+      (IxCCAiur.IxVM.Wire.digestWordsToByteList feFixtureSingleConstAddr))
+
+private def feFixtureSingleConstDigest : IxCCAiur.IxVM.Wire.DigestWords :=
+  blake3PureWords feFixtureSingleConstClaim
+
+private def feFixtureSingleConstParams : IxCCAiur.IxVM.VerifyParams :=
+  { claim := feFixtureSingleConstClaim
+    blobs := [(feFixtureSrcAddr, feFixtureSrcBytes)] }
+
+-- Positive & negative controls on `verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`
 #guard verifyParsePure feFixtureParseParams
   feFixtureParseDigest.w0 feFixtureParseDigest.w1 feFixtureParseDigest.w2 feFixtureParseDigest.w3
   feFixtureParseDigest.w4 feFixtureParseDigest.w5 feFixtureParseDigest.w6 feFixtureParseDigest.w7 == 1
@@ -480,6 +707,22 @@ private def feFixtureElabStxParams : IxCCAiur.IxVM.VerifyParams :=
   (feFixtureElabStxDigest.w0 + 1) feFixtureElabStxDigest.w1 feFixtureElabStxDigest.w2 feFixtureElabStxDigest.w3
   feFixtureElabStxDigest.w4 feFixtureElabStxDigest.w5 feFixtureElabStxDigest.w6 feFixtureElabStxDigest.w7 == 0
 
+#guard verifyElabIxonLitePure feFixtureIxonEnvParams
+  feFixtureIxonEnvDigest.w0 feFixtureIxonEnvDigest.w1 feFixtureIxonEnvDigest.w2 feFixtureIxonEnvDigest.w3
+  feFixtureIxonEnvDigest.w4 feFixtureIxonEnvDigest.w5 feFixtureIxonEnvDigest.w6 feFixtureIxonEnvDigest.w7 == 1
+
+#guard verifyElabIxonLitePure feFixtureIxonEnvParams
+  (feFixtureIxonEnvDigest.w0 + 1) feFixtureIxonEnvDigest.w1 feFixtureIxonEnvDigest.w2 feFixtureIxonEnvDigest.w3
+  feFixtureIxonEnvDigest.w4 feFixtureIxonEnvDigest.w5 feFixtureIxonEnvDigest.w6 feFixtureIxonEnvDigest.w7 == 0
+
+#guard verifyElabIxonLitePure feFixtureSingleConstParams
+  feFixtureSingleConstDigest.w0 feFixtureSingleConstDigest.w1 feFixtureSingleConstDigest.w2 feFixtureSingleConstDigest.w3
+  feFixtureSingleConstDigest.w4 feFixtureSingleConstDigest.w5 feFixtureSingleConstDigest.w6 feFixtureSingleConstDigest.w7 == 1
+
+#guard verifyElabIxonLitePure feFixtureSingleConstParams
+  (feFixtureSingleConstDigest.w0 + 1) feFixtureSingleConstDigest.w1 feFixtureSingleConstDigest.w2 feFixtureSingleConstDigest.w3
+  feFixtureSingleConstDigest.w4 feFixtureSingleConstDigest.w5 feFixtureSingleConstDigest.w6 feFixtureSingleConstDigest.w7 == 0
+
 /-- info: 'IxCCAiur.Frontend.Semantics.verifyParsePure_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyParsePure_sound
@@ -491,6 +734,10 @@ private def feFixtureElabStxParams : IxCCAiur.IxVM.VerifyParams :=
 /-- info: 'IxCCAiur.Frontend.Semantics.verifyElabStxPure_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyElabStxPure_sound
+
+/-- info: 'IxCCAiur.Frontend.Semantics.verifyElabIxonLitePure_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyElabIxonLitePure_sound
 
 /-- info: 'IxCCAiur.Frontend.Semantics.parse_output_unique_modulo_blake3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

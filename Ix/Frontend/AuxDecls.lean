@@ -347,10 +347,88 @@ def buildRecursorRulesLoop
         paramFVarsList prefixDecls minorByCtor rest
         ({ ctor := ctor.cnst.name, nfields := ctor.numFields, rhs } :: revRules)
 
+/-- Peel leading `∀` binders from an expression (bounded by `fuel`). -/
+def peelForallsAux : Nat → Ix.Expr → Ix.Expr
+  | 0, e => e
+  | fuel + 1, e =>
+    match stripMData e with
+    | .forallE _ _ b _ _ => peelForallsAux fuel b
+    | other => other
+
+/-- Check whether `e` contains `.fvar fvId` anywhere. -/
+def exprMentionsFVar (fvId : Ix.Name) : Ix.Expr → Bool
+  | .fvar n _ => n == fvId
+  | .app f a _ => exprMentionsFVar fvId f || exprMentionsFVar fvId a
+  | .lam _ d b _ _ => exprMentionsFVar fvId d || exprMentionsFVar fvId b
+  | .forallE _ d b _ _ => exprMentionsFVar fvId d || exprMentionsFVar fvId b
+  | .letE _ t v b _ _ => exprMentionsFVar fvId t || exprMentionsFVar fvId v || exprMentionsFVar fvId b
+  | .mdata _ e _ => exprMentionsFVar fvId e
+  | .proj _ _ e _ => exprMentionsFVar fvId e
+  | _ => false
+
+/-- Check whether `idxArgs` contains `.fvar fvId _` as a direct (bare) index argument
+    (matching Lean 4's subsingleton large-elimination check: a non-`Prop` field must be
+    directly exposed as an index argument, not buried inside a potentially non-injective
+    compound expression). -/
+def idxArgListHasBareFVar (fvId : Ix.Name) : List Ix.Expr → Bool
+  | [] => false
+  | e :: rest =>
+    match stripMData e with
+    | .fvar n _ => n == fvId || idxArgListHasBareFVar fvId rest
+    | _ => idxArgListHasBareFVar fvId rest
+
+/-- Conservative soundness predicate: returns `true` only when `u` is guaranteed strictly
+    nonzero under every universe-parameter assignment (so `Sort u` can never instantiate
+    to `Prop = Sort 0`). Universe parameters (`Sort u`) and `imax a u` may instantiate to
+    `0` and therefore return `false` (`mayBeZero = true`). -/
+def levelIsAlwaysNonZero : Ix.Level → Bool
+  | .zero _ => false
+  | .succ _ _ => true
+  | .max a b _ => levelIsAlwaysNonZero a || levelIsAlwaysNonZero b
+  | .imax _ b _ => levelIsAlwaysNonZero b
+  | .param _ _ => false
+  | .mvar _ _ => false
+
+def lookupAuxDeclDomain (fvId : Ix.Name) : List AuxLocalDecl → Option Ix.Expr
+  | [] => none
+  | d :: rest => if d.fvarId == fvId then some d.domain else lookupAuxDeclDomain fvId rest
+
+/-- Check whether a type expression `ty` lives in `Prop` (`ty : Prop`), used for Lean's
+    subsingleton large-elimination rule on 1-constructor `Prop` (or `mayBeZero`) inductives. -/
+def isPropTypeExpr (env : IxElabEnv) (localDecls : List AuxLocalDecl) (ty : Ix.Expr) : Bool :=
+  let body := peelForallsAux 64 ty
+  let (hd, _) := getAppFnArgs (stripMData body)
+  match hd with
+  | .const nm _ _ =>
+    match env.find? nm with
+    | some ci =>
+      match stripMData (peelForallsAux 64 ci.getCnst.type) with
+      | .sort (.zero _) _ => true
+      | _ => false
+    | none => false
+  | .fvar fvId _ =>
+    match lookupAuxDeclDomain fvId localDecls with
+    | some dom =>
+      match stripMData (peelForallsAux 64 dom) with
+      | .sort (.zero _) _ => true
+      | _ => false
+    | none => false
+  | _ => false
+
+/-- Every field of a 1-constructor `Prop` / `mayBeZero` inductive supporting large elimination
+    must either appear as a bare `.fvar` in the constructor's return-type index arguments or
+    live in `Prop`. -/
+def fieldsAllowLargeElim (env : IxElabEnv) (localDecls : List AuxLocalDecl)
+    (idxArgs : List Ix.Expr) : List AuxLocalDecl → Bool
+  | [] => true
+  | d :: rest =>
+    (idxArgListHasBareFVar d.fvarId idxArgs || isPropTypeExpr env localDecls d.domain) &&
+    fieldsAllowLargeElim env localDecls idxArgs rest
+
 /-- Generate the canonical recursor (`Ix.RecursorVal`) for target inductive `targetIdx`
     in a canonicalized mutual inductive block `items : Array (Ix.InductiveVal × Array Ix.ConstructorVal)`. -/
 def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.ConstructorVal))
-    (targetIdx : Nat) : Option Ix.RecursorVal :=
+    (targetIdx : Nat) (env : IxElabEnv := IxElabEnv.empty) : Option Ix.RecursorVal :=
   let itemsList := items.toList
   match listGet? itemsList targetIdx with
   | none => none
@@ -376,9 +454,23 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
     let isPropInd : Bool := match indSortLvl with
       | .zero _ => true
       | _       => false
+    let mayBeZero : Bool := !levelIsAlwaysNonZero indSortLvl
 
     let totalCtors := countTotalCtors itemsList 0
-    let elimIntoAnySort : Bool := !isPropInd || totalCtors ≤ 1
+    let elimIntoAnySort : Bool :=
+      if !mayBeZero then true
+      else if totalCtors == 0 then true
+      else if totalCtors == 1 then
+        match targetCtors.toList with
+        | [c0] =>
+          let c0AfterParams := applyParamsToType paramFVarsList c0.cnst.type
+          let (_, c0FieldDecls, c0RetTy) :=
+            openForallTelescope c0.numFields c0AfterParams (str% "le") 0 #[] #[]
+          let (_, c0RetArgs) := getAppFnArgs c0RetTy
+          let c0IdxArgs := (arraySlice c0RetArgs nParams c0RetArgs.size).toList
+          fieldsAllowLargeElim env (paramDecls.toList ++ c0FieldDecls.toList) c0IdxArgs c0FieldDecls.toList
+        | _ => false
+      else false
     let uMotiveBase := Name.simple (str% "u_motive")
     let uMotiveName : Ix.Name :=
       if listHasName uMotiveBase baseLevelParams.toList then Name.simple (str% "u_motive_1")
@@ -675,7 +767,7 @@ def addAuxsLoop (canonItems : Array (Ix.InductiveVal × Array Ix.ConstructorVal)
   | [], _, env => env
   | (iv, ctors) :: rest, idx, env =>
     let env' :=
-      match generateBlockRecursor canonItems idx with
+      match generateBlockRecursor canonItems idx env with
       | none => env
       | some recVal =>
         let env := env.addConst (.recInfo recVal)

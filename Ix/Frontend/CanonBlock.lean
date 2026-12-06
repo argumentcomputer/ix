@@ -137,7 +137,55 @@ def exprCtorTag : Ix.Expr → Nat
   | .proj ..    => 10
   | .mdata ..   => 11
 
-/-- Structurally recursive core of `compareExpr` (zero `WellFounded.fix`, zero tuple `match_*`). -/
+/-- Pure first-order `ix.contract` metadata helpers for canonical ordering (zero `Lean.Name` / `Array.forIn'`). -/
+def canonContractKey : Ix.Name := Name.mkStr2 (str% "ix") (str% "contract")
+def canonContractKindKey : Ix.Name := Name.mkStr canonContractKey (str% "kind")
+def canonContractCodeKey : Ix.Name := Name.mkStr canonContractKey (str% "code")
+
+def canonNameHasContractPrefix : Ix.Name → Bool
+  | .anonymous _ => false
+  | n@(.str pre _ _) => if n == canonContractKey then true else canonNameHasContractPrefix pre
+  | .num pre _ _ => canonNameHasContractPrefix pre
+
+def canonHasContractMetaLoop : List (Ix.Name × Ix.DataValue) → Bool
+  | [] => false
+  | (nm, _) :: rest => if canonNameHasContractPrefix nm then true else canonHasContractMetaLoop rest
+
+def canonHasContractMeta (data : Array (Ix.Name × Ix.DataValue)) : Bool :=
+  canonHasContractMetaLoop data.toList
+
+def canonValidContractCode (kind code : Nat) : Bool :=
+  if !Nat.blt code 256 then false
+  else match kind with
+  | 0 => Nat.blt code 7
+  | 1 => Nat.blt code 32 && Nat.blt (Nat.mod code 8) 7
+  | 2 => Nat.blt code 8
+  | 3 => Nat.blt code 2
+  | 4 => Nat.blt code 8 && Nat.blt (Nat.mod code 4) 3
+  | _ => false
+
+def canonReadContractOrderKeyLoop :
+    List (Ix.Name × Ix.DataValue) → Option Nat → Option Nat → Option Nat → Option Nat
+  | [], some 4, some k, some c =>
+    if canonValidContractCode k c then some (Nat.add (Nat.mul k 64) c) else none
+  | [], _, _, _ => none
+  | (nm, val) :: rest, ver?, kind?, code? =>
+    match val with
+    | .ofNat n =>
+      if nm == canonContractKey && ver?.isNone then
+        canonReadContractOrderKeyLoop rest (some n) kind? code?
+      else if nm == canonContractKindKey && kind?.isNone then
+        canonReadContractOrderKeyLoop rest ver? (some n) code?
+      else if nm == canonContractCodeKey && code?.isNone then
+        canonReadContractOrderKeyLoop rest ver? kind? (some n)
+      else none
+    | _ => none
+
+def canonReadContractOrderKey (data : Array (Ix.Name × Ix.DataValue)) : Option Nat :=
+  if !Nat.beq data.size 3 then none
+  else canonReadContractOrderKeyLoop data.toList none none none
+
+/-- Structurally recursive core of `compareExpr` (zero `WellFounded.fix`, zero tuple `match_*`, zero `Array.forIn'`). -/
 def compareExprGo (c : CanonCmpCtx) (xl yl : List Ix.Name) : Nat → Ix.Expr → Ix.Expr → SOrder
   | 0, _, _ => ⟨true, .eq⟩
   | fuel + 1, x, y =>
@@ -145,25 +193,25 @@ def compareExprGo (c : CanonCmpCtx) (xl yl : List Ix.Name) : Nat → Ix.Expr →
     | .mdata dx xi hx =>
       match y with
       | .mdata dy yi hy =>
-        if SemanticContract.hasMetadata dx then
-          if SemanticContract.hasMetadata dy then
-            match SemanticContract.read dx with
-            | .ok cx =>
-              match SemanticContract.read dy with
-              | .ok cy =>
-                let o := compare cx.orderKey cy.orderKey
+        if canonHasContractMeta dx then
+          if canonHasContractMeta dy then
+            match canonReadContractOrderKey dx with
+            | some ox =>
+              match canonReadContractOrderKey dy with
+              | some oy =>
+                let o := compare ox oy
                 if o != .eq then ⟨true, o⟩ else compareExprGo c xl yl fuel xi yi
-              | .error _ => compareExprGo c xl yl fuel xi yi
-            | .error _ => compareExprGo c xl yl fuel xi yi
+              | none => compareExprGo c xl yl fuel xi yi
+            | none => compareExprGo c xl yl fuel xi yi
           else compareExprGo c xl yl fuel (.mdata dx xi hx) yi
         else compareExprGo c xl yl fuel xi (.mdata dy yi hy)
       | _ =>
-        if SemanticContract.hasMetadata dx then ⟨true, .gt⟩
+        if canonHasContractMeta dx then ⟨true, .gt⟩
         else compareExprGo c xl yl fuel xi y
     | _ =>
       match y with
       | .mdata dy yi _ =>
-        if SemanticContract.hasMetadata dy then ⟨true, .lt⟩
+        if canonHasContractMeta dy then ⟨true, .lt⟩
         else compareExprGo c xl yl fuel x yi
       | _ =>
         let tx := exprCtorTag x
@@ -263,12 +311,30 @@ def compareCtorSkeleton (c : CanonCmpCtx) (xl yl : List Ix.Name)
   if o3.ord != .eq then o3 else
   compareExpr c xl yl x.cnst.type y.cnst.type
 
-/-- Pure, total insertion sort on `Array α` (avoids `Array.qsort`'s `partial` helper). -/
-def sortArrayBy (xs : Array α) (lt : α → α → Bool) : Array α :=
-  let rec insert (x : α) : List α → List α
-    | []      => [x]
-    | y :: ys => if lt y x then y :: insert x ys else x :: y :: ys
-  (xs.foldl (fun acc x => insert x acc) []).toArray
+/-- First-order insertion sort for `ConstructorVal` lists by `compareCtorSkeleton` (breaking α-ties by `cidx`). -/
+def ctorLtCanon (c : CanonCmpCtx) (lvlList : List Ix.Name) (a b : ConstructorVal) : Bool :=
+  match (compareCtorSkeleton c lvlList lvlList a b).ord with
+  | .lt => true
+  | .gt => false
+  | .eq => a.cidx < b.cidx
+
+def insertCtorSorted (c : CanonCmpCtx) (lvlList : List Ix.Name) (x : ConstructorVal) :
+    List ConstructorVal → List ConstructorVal
+  | [] => [x]
+  | y :: ys => if ctorLtCanon c lvlList y x then y :: insertCtorSorted c lvlList x ys else x :: y :: ys
+
+def sortCtorList (c : CanonCmpCtx) (lvlList : List Ix.Name) :
+    List ConstructorVal → List ConstructorVal → List ConstructorVal
+  | [], acc => acc
+  | x :: xs, acc => sortCtorList c lvlList xs (insertCtorSorted c lvlList x acc)
+
+def reindexCtorList : Nat → List ConstructorVal → List ConstructorVal
+  | _, [] => []
+  | idx, cv :: rest => { cv with cidx := idx } :: reindexCtorList (idx + 1) rest
+
+def ctorNamesList : List ConstructorVal → List Ix.Name
+  | [] => []
+  | cv :: rest => cv.cnst.name :: ctorNamesList rest
 
 /-- Canonicalize the constructors of a single inductive `indVal` under `c : CanonCmpCtx`:
     - Sorts constructors by `compareCtorSkeleton`
@@ -277,19 +343,14 @@ def sortArrayBy (xs : Array α) (lt : α → α → Bool) : Array α :=
 def sortInductiveCtors (c : CanonCmpCtx) (indVal : Ix.InductiveVal)
     (ctors : Array ConstructorVal) : Ix.InductiveVal × Array ConstructorVal :=
   if ctors.size ≤ 1 then
-    let ctors' := ctors.mapIdx fun idx cv => { cv with cidx := idx }
-    ({ indVal with ctors := ctors'.map (·.cnst.name) }, ctors')
+    let reindexed := reindexCtorList 0 ctors.toList
+    ({ indVal with ctors := Array.mk (ctorNamesList reindexed) }, Array.mk reindexed)
   else
     let lvlList := indVal.cnst.levelParams.toList
-    let sorted := sortArrayBy ctors fun a b =>
-      let so := compareCtorSkeleton c lvlList lvlList a b
-      match so.ord with
-      | .lt => true
-      | .gt => false
-      | .eq => a.cidx < b.cidx
-    let reindexed := sorted.mapIdx fun newIdx cv => { cv with cidx := newIdx }
-    let indVal' := { indVal with ctors := reindexed.map (·.cnst.name) }
-    (indVal', reindexed)
+    let sorted := sortCtorList c lvlList ctors.toList []
+    let reindexed := reindexCtorList 0 sorted
+    let indVal' := { indVal with ctors := Array.mk (ctorNamesList reindexed) }
+    (indVal', Array.mk reindexed)
 
 /-! ## Mutual Inductive & Mutual Definition Partition Refinement -/
 
@@ -358,31 +419,46 @@ def buildClassesMutCtx (classes : List (List (Nat × MutConst))) : NameMap Nat :
       insertClasses rest (clsIdx + 1) ctorSlot' ctx'
   insertClasses classes 0 classes.length NameMap.empty
 
+def mutConstPairLt (c : CanonCmpCtx) (a b : Nat × MutConst) : Bool :=
+  match (compareMutConst c a.2 b.2).ord with
+  | .lt => true
+  | .gt => false
+  | .eq => a.1 < b.1
+
+def insertMutPairSorted (c : CanonCmpCtx) (x : Nat × MutConst) :
+    List (Nat × MutConst) → List (Nat × MutConst)
+  | [] => [x]
+  | y :: ys => if mutConstPairLt c y x then y :: insertMutPairSorted c x ys else x :: y :: ys
+
+def sortMutPairList (c : CanonCmpCtx) :
+    List (Nat × MutConst) → List (Nat × MutConst) → List (Nat × MutConst)
+  | [], acc => acc
+  | x :: xs, acc => sortMutPairList c xs (insertMutPairSorted c x acc)
+
+def groupEqMutPairs (c : CanonCmpCtx) :
+    List (Nat × MutConst) → List (Nat × MutConst) → List (List (Nat × MutConst))
+  | [], [] => []
+  | [], revCur => [revCur.reverse]
+  | elem :: rest, [] => groupEqMutPairs c rest [elem]
+  | elem :: rest, revCur@(rep :: _) =>
+    if (compareMutConst c rep.2 elem.2).ord == .eq then
+      groupEqMutPairs c rest (elem :: revCur)
+    else
+      revCur.reverse :: groupEqMutPairs c rest [elem]
+
 /-- Refine a single equivalence class of `(sourceIdx, MutConst)` pairs under `c : CanonCmpCtx`,
-    breaking ties among structurally α-equivalent members by original `sourceIdx`. -/
+    breaking ties among structurally α-equivalent members by original `sourceIdx` (100% first-order). -/
 def refineOneClass (c : CanonCmpCtx) (cls : List (Nat × MutConst)) : List (List (Nat × MutConst)) :=
   match cls with
   | []  => []
   | [x] => [[x]]
   | xs  =>
-    let arr := sortArrayBy xs.toArray fun (i, a) (j, b) =>
-      match (compareMutConst c a b).ord with
-      | .lt => true
-      | .gt => false
-      | .eq => i < j
-    -- Group adjacent structurally equal members (`ord == .eq`)
-    let groups : Array (Array (Nat × MutConst)) := arr.foldl (fun acc elem =>
-      if acc.isEmpty then
-        #[#[elem]]
-      else
-        let lastGroup := acc.back?.getD #[elem]
-        let (_, rep) := lastGroup.getD 0 elem
-        if (compareMutConst c rep elem.2).ord == .eq then
-          acc.pop.push (lastGroup.push elem)
-        else
-          acc.push #[elem]
-    ) #[]
-    groups.toList.map Array.toList
+    let sorted := sortMutPairList c xs []
+    groupEqMutPairs c sorted []
+
+def refineAllClasses (c : CanonCmpCtx) : List (List (Nat × MutConst)) → List (List (Nat × MutConst))
+  | [] => []
+  | cls :: rest => refineOneClass c cls ++ refineAllClasses c rest
 
 /-- Partition-refinement loop (`sortClasses`) until the class partition stabilizes. -/
 def refineClassesLoop (importMap : IxImportMap) :
@@ -391,46 +467,62 @@ def refineClassesLoop (importMap : IxImportMap) :
   | fuel + 1, classes =>
     let mutCtx := buildClassesMutCtx classes
     let c : CanonCmpCtx := { importMap, mutCtx }
-    let refined := classes.flatMap (refineOneClass c)
+    let refined := refineAllClasses c classes
     if refined.length == classes.length then refined
     else refineClassesLoop importMap fuel refined
 
-/-- Canonicalize a mutual inductive block `(indVal, ctors)` array:
-    1. Canonicalizes each inductive's constructor order (breaking ties by source declaration order).
-    2. Canonicalizes the mutual inductive member order via partition refinement.
-    3. Updates `all` on every `InductiveVal` in the block to the canonical member name order. -/
+def flattenClassIdxs : List (List (Nat × MutConst)) → List Nat
+  | [] => []
+  | cls :: rest =>
+    let rec goCls : List (Nat × MutConst) → List Nat → List Nat
+      | [], tail => tail
+      | (i, _) :: xs, tail => i :: goCls xs tail
+    goCls cls (flattenClassIdxs rest)
+
+/-- Canonicalize a mutual inductive block `(indVal, ctors)` array (100% first-order). -/
 def canonicalizeInductiveBlock (importMap : IxImportMap)
     (items : Array (Ix.InductiveVal × Array ConstructorVal)) :
     Array (Ix.InductiveVal × Array ConstructorVal) :=
   if items.isEmpty then #[]
   else
-    -- Build initial `mutCtx` where all inductives in the block share class 0
-    let initMutCtx : NameMap Nat := items.foldl (fun ctx (iv, _) => ctx.insert iv.cnst.name 0) NameMap.empty
+    let rec buildInitCtx : List (Ix.InductiveVal × Array ConstructorVal) → NameMap Nat → NameMap Nat
+      | [], m => m
+      | (iv, _) :: rest, m => buildInitCtx rest (m.insert iv.cnst.name 0)
+    let initMutCtx := buildInitCtx items.toList NameMap.empty
     let initCmpCtx : CanonCmpCtx := { importMap, mutCtx := initMutCtx }
-    -- Step 1: Canonicalize each inductive's constructors under `initCmpCtx`
-    let itemsWithSortedCtors := items.map fun (iv, ctors) =>
-      sortInductiveCtors initCmpCtx iv ctors
+    let rec sortAllCtors (cmpCtx : CanonCmpCtx) :
+        List (Ix.InductiveVal × Array ConstructorVal) → List (Ix.InductiveVal × Array ConstructorVal)
+      | [] => []
+      | (iv, ctors) :: rest => sortInductiveCtors cmpCtx iv ctors :: sortAllCtors cmpCtx rest
+    let itemsWithSortedCtors := Array.mk (sortAllCtors initCmpCtx items.toList)
     if itemsWithSortedCtors.size == 1 then
       match itemsWithSortedCtors[0]? with
-      | some (iv, ctors) =>
-        let iv' := { iv with all := #[iv.cnst.name] }
-        #[(iv', ctors)]
+      | some (iv, ctors) => #[({ iv with all := #[iv.cnst.name] }, ctors)]
       | none => #[]
     else
-      -- Step 2: Run partition refinement on the inductives in the mutual block
-      let seed : List (Nat × MutConst) := (itemsWithSortedCtors.mapIdx fun idx (iv, ctors) =>
-        (idx, MutConst.fromInductiveVal iv ctors)).toList
+      let rec mkIndSeed : Nat → List (Ix.InductiveVal × Array ConstructorVal) → List (Nat × MutConst)
+        | _, [] => []
+        | idx, (iv, ctors) :: rest => (idx, MutConst.fromInductiveVal iv ctors) :: mkIndSeed (idx + 1) rest
+      let seed := mkIndSeed 0 itemsWithSortedCtors.toList
       let refined := refineClassesLoop importMap (seed.length + 2) [seed]
       let finalMutCtx := buildClassesMutCtx refined
       let finalCmpCtx : CanonCmpCtx := { importMap, mutCtx := finalMutCtx }
-      let orderedIdxs : Array Nat := (refined.flatMap (fun cls => cls.map (·.1))).toArray
-      let orderedItems := orderedIdxs.filterMap fun idx =>
-        match itemsWithSortedCtors[idx]? with
-        | some (iv, ctors) => some (sortInductiveCtors finalCmpCtx iv ctors)
-        | none             => none
-      let canonAll : Array Ix.Name := orderedItems.map (·.1.cnst.name)
-      orderedItems.map fun (iv, ctors) =>
-        ({ iv with all := canonAll }, ctors)
+      let orderedIdxs := flattenClassIdxs refined
+      let rec reorderItems : List Nat → List (Ix.InductiveVal × Array ConstructorVal)
+        | [] => []
+        | idx :: rest =>
+          match itemsWithSortedCtors[idx]? with
+          | some (iv, ctors) => sortInductiveCtors finalCmpCtx iv ctors :: reorderItems rest
+          | none => reorderItems rest
+      let orderedList := reorderItems orderedIdxs
+      let rec collectIndNames : List (Ix.InductiveVal × Array ConstructorVal) → List Ix.Name
+        | [] => []
+        | (iv, _) :: rest => iv.cnst.name :: collectIndNames rest
+      let canonAll := Array.mk (collectIndNames orderedList)
+      let rec stampAll : List (Ix.InductiveVal × Array ConstructorVal) → List (Ix.InductiveVal × Array ConstructorVal)
+        | [] => []
+        | (iv, ctors) :: rest => ({ iv with all := canonAll }, ctors) :: stampAll rest
+      Array.mk (stampAll orderedList)
 
 /-! ## Post-Elaboration Minimal SCC Splitting & Canonicalization for Definitions -/
 
@@ -460,9 +552,13 @@ def emptyCanonDef : Def := {
   all         := #[]
 }
 
+def mergeNameSetInto : NameSet → NameSet → NameSet
+  | dst, .leaf => dst
+  | dst, .node _ k l r => mergeNameSetInto (mergeNameSetInto (dst.insert k) l) r
+
 /-- Given an array of elaborated value declarations (`Def`), split them into minimal
     strongly connected components based on their actual elaborated `type` and `value`
-    constant references, and canonically order each SCC via partition refinement! -/
+    constant references, and canonically order each SCC via partition refinement (100% first-order). -/
 def canonicalizeElaboratedDefs (importMap : IxImportMap)
     (defs : Array Def) : Array (Array Def) :=
   if defs.isEmpty then #[]
@@ -470,33 +566,55 @@ def canonicalizeElaboratedDefs (importMap : IxImportMap)
     let d := arrayGetD defs 0 emptyCanonDef
     #[#[{ d with all := #[d.name] }]]
   else
-    let nameSet : NameSet := defs.foldl (fun s d => s.insert d.name) NameSet.empty
-    let nameToIdx : NameMap Nat := (defs.mapIdx fun i d => (d.name, i)).foldl
-      (fun m (nm, i) => m.insert nm i) NameMap.empty
-    let adj : Array (Array Nat) := defs.mapIdx fun i d =>
-      let refs := collectRefsInSet nameSet d.type
-      let refs := (collectRefsInSet nameSet d.value).foldl (fun s n => s.insert n) refs
-      refs.toList.filterMap (fun nm =>
+    let rec buildNameSetAndIdx : Nat → List Def → NameSet → NameMap Nat → NameSet × NameMap Nat
+      | _, [], ns, n2i => (ns, n2i)
+      | i, d :: rest, ns, n2i => buildNameSetAndIdx (i + 1) rest (ns.insert d.name) (n2i.insert d.name i)
+    let (nameSet, nameToIdx) := buildNameSetAndIdx 0 defs.toList NameSet.empty NameMap.empty
+    let rec refsToEdges (selfIdx : Nat) : List Ix.Name → List Nat
+      | [] => []
+      | nm :: rest =>
         match nameToIdx.get? nm with
-        | some j => if i == j then none else some j
-        | none   => none) |>.toArray
-    match tarjanCondensation adj with
+        | some j => if selfIdx == j then refsToEdges selfIdx rest else j :: refsToEdges selfIdx rest
+        | none => refsToEdges selfIdx rest
+    let rec buildAdj : Nat → List Def → List (Array Nat)
+      | _, [] => []
+      | i, d :: rest =>
+        let refs := mergeNameSetInto (collectRefsInSet nameSet d.type) (collectRefsInSet nameSet d.value)
+        Array.mk (refsToEdges i refs.toList) :: buildAdj (i + 1) rest
+    let adj := Array.mk (buildAdj 0 defs.toList)
+    let rec collectDefNames : List Def → List Ix.Name
+      | [] => []
+      | d :: rest => d.name :: collectDefNames rest
+    let rec stampDefAll (allNames : Array Ix.Name) : List Def → List Def
+      | [] => []
+      | d :: rest => { d with all := allNames } :: stampDefAll allNames rest
+    match tarjanCondensationPure adj with
     | none =>
-      let allNames := defs.map (·.name)
-      #[defs.map fun d => { d with all := allNames }]
+      let allNames := Array.mk (collectDefNames defs.toList)
+      #[Array.mk (stampDefAll allNames defs.toList)]
     | some cond =>
-      cond.comps.map fun comp =>
-        if comp.size == 1 then
-          let idx := comp.getD 0 0
-          let d := defs.getD idx emptyCanonDef
-          #[{ d with all := #[d.name] }]
-        else
-          let seed : List (Nat × MutConst) := (comp.map fun idx =>
-            (idx, MutConst.defn (defs.getD idx emptyCanonDef))).toList
-          let refined := refineClassesLoop importMap (seed.length + 2) [seed]
-          let orderedIdxs := (refined.flatMap (fun cls => cls.map (·.1))).toArray
-          let orderedDefs := orderedIdxs.map fun idx => defs.getD idx emptyCanonDef
-          let canonAll := orderedDefs.map (·.name)
-          orderedDefs.map fun d => { d with all := canonAll }
+      let rec mkDefSeed : List Nat → List (Nat × MutConst)
+        | [] => []
+        | idx :: rest => (idx, MutConst.defn (arrayGetD defs idx emptyCanonDef)) :: mkDefSeed rest
+      let rec fetchDefs : List Nat → List Def
+        | [] => []
+        | idx :: rest => arrayGetD defs idx emptyCanonDef :: fetchDefs rest
+      let rec canonComps : List (Array Nat) → List (Array Def)
+        | [] => []
+        | comp :: rest =>
+          let sccArr : Array Def :=
+            if comp.size == 1 then
+              let idx := arrayGetD comp 0 0
+              let d := arrayGetD defs idx emptyCanonDef
+              #[{ d with all := #[d.name] }]
+            else
+              let seed := mkDefSeed comp.toList
+              let refined := refineClassesLoop importMap (seed.length + 2) [seed]
+              let orderedIdxs := flattenClassIdxs refined
+              let orderedDefs := fetchDefs orderedIdxs
+              let canonAll := Array.mk (collectDefNames orderedDefs)
+              Array.mk (stampDefAll canonAll orderedDefs)
+          sccArr :: canonComps rest
+      Array.mk (canonComps cond.comps.toList)
 
 end Ix.Frontend.Canon

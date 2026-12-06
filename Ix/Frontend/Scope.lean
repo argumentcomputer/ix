@@ -220,9 +220,10 @@ def parseHexBytesAux : List Char → List UInt8 → Nat → Option ByteArray
     | _, _ => none
   | _, _, _ => none
 
-def parseHexAddress (hex : String) : Option Address := do
-  let ba ← parseHexBytesAux hex.toList [] 0
-  return ⟨ba⟩
+def parseHexAddress (hex : String) : Option Address :=
+  match parseHexBytesAux hex.toList [] 0 with
+  | some ba => some ⟨ba⟩
+  | none => none
 
 /-- First-class programmable `Name -> Address` mapping and content-hash import table
     extracted from `.ix` files (`map Foo.Bar := #<hash>`, `import #<hash>`, `import Mod @ #<hash>`). -/
@@ -257,11 +258,25 @@ def addImportedEnv (m : IxImportMap) (addr : Address) : IxImportMap :=
 def lookupName? (m : IxImportMap) (name : Ix.Name) : Option Address :=
   m.nameToAddr.get? name
 
+def mergeNameMapAddr : NameMap Address → NameMap Address → NameMap Address
+  | dst, .leaf => dst
+  | dst, .node _ k v l r =>
+    mergeNameMapAddr (mergeNameMapAddr (dst.insert k v) l) r
+
+def addrInList (t : Address) : List Address → Bool
+  | [] => false
+  | a :: rest => if a == t then true else addrInList t rest
+
+def mergeAddrArrayLoop : List Address → Array Address → Array Address
+  | [], acc => acc
+  | a :: rest, acc =>
+    if addrInList a acc.toList then mergeAddrArrayLoop rest acc
+    else mergeAddrArrayLoop rest (acc.push a)
+
 def merge (m1 m2 : IxImportMap) : IxImportMap :=
-  let nameToAddr := m2.nameToAddr.foldl (fun acc k v => acc.insert k v) m1.nameToAddr
-  let modulePins := m2.modulePins.foldl (fun acc k v => acc.insert k v) m1.modulePins
-  let importedEnvs := m2.importedEnvs.foldl (fun acc a =>
-    if acc.contains a then acc else acc.push a) m1.importedEnvs
+  let nameToAddr := mergeNameMapAddr m1.nameToAddr m2.nameToAddr
+  let modulePins := mergeNameMapAddr m1.modulePins m2.modulePins
+  let importedEnvs := mergeAddrArrayLoop m2.importedEnvs.toList m1.importedEnvs
   nameToAddr.bindMap fun nameToAddr' =>
   modulePins.bindMap fun modulePins' =>
     { nameToAddr := nameToAddr', modulePins := modulePins', importedEnvs }
@@ -378,11 +393,16 @@ end ModuleIndex
 
 /-! ## Pass 1: Extracting Declarations, Constructors, Fields, and Build Maps -/
 
-/-- Extract modifier flags `(isPrivate, isProtected)` from a `modifiersKind` syntax node. -/
+/-- Extract modifier flags `(isPrivate, isProtected)` from a `modifiersKind` syntax node (100% first-order). -/
 def extractModifierFlags (modStx : Stx) : Bool × Bool :=
-  (Syntax.getArgs modStx).toList.foldl (fun (priv, prot) atom =>
-    let v := Syntax.getAtomVal atom
-    (priv || v == (str% "private"), prot || v == (str% "protected"))) (false, false)
+  let rec go : Stx → Bool → Bool → Bool × Bool
+    | .scons (.atom _ val) rest, priv, prot =>
+      go rest (priv || Sym.beq val (s% "private")) (prot || Sym.beq val (s% "protected"))
+    | .scons _ rest, priv, prot => go rest priv prot
+    | _, priv, prot => (priv, prot)
+  match modStx with
+  | .node _ _ args => go args false false
+  | _ => (false, false)
 
 /-- Extract safety modifier flags `(isUnsafe, isPartial)` from a `modifiersKind` syntax node
     (pure first-order traversal directly over `Stx`/`Sym`, zero `String` allocation). -/
@@ -396,39 +416,60 @@ def extractSafetyModifiers (modStx : Stx) : Bool × Bool :=
   | .node _ _ args => go args false false
   | _ => (false, false)
 
-/-- Extract explicit `.{u, v}` universe parameter names from a `univParamsKind` syntax node. -/
+/-- Extract explicit `.{u, v}` universe parameter names from a `univParamsKind` syntax node (100% first-order). -/
 def extractUnivParams (uStx : Stx) : List Ix.Name :=
-  (Syntax.getArgs uStx).toList.map Syntax.getId |>.filter (!Name.isAnonymous ·)
+  let rec go : List Stx → List Ix.Name
+    | [] => []
+    | s :: rest =>
+      let nm := Syntax.getId s
+      if Name.isAnonymous nm then go rest else nm :: go rest
+  go (Syntax.getArgs uStx).toList
 
-/-- Extract constructor full names `fullIndName ++ ctorShortName` from a `null` node of `ctorDecl`s. -/
+/-- Extract constructor full names `fullIndName ++ ctorShortName` from a `null` node of `ctorDecl`s (100% first-order). -/
 def extractCtorNames (fullIndName : Ix.Name) (ctorsStx : Stx) : List Ix.Name :=
-  (Syntax.getArgs ctorsStx).toList.filterMap fun ctorStx =>
-    if Syntax.isOfKind ctorStx SyntaxKind.ctorDecl then
-      let shortId := Syntax.getId (Syntax.getArg ctorStx 1)
-      if Name.isAnonymous shortId then none
-      else some (Name.append fullIndName shortId)
-    else
-      none
+  let rec go : List Stx → List Ix.Name
+    | [] => []
+    | ctorStx :: rest =>
+      if Syntax.isOfKind ctorStx SyntaxKind.ctorDecl then
+        let shortId := Syntax.getId (Syntax.getArg ctorStx 1)
+        if Name.isAnonymous shortId then go rest
+        else Name.append fullIndName shortId :: go rest
+      else go rest
+  go (Syntax.getArgs ctorsStx).toList
 
-/-- Extract structure/class field full names `fullStructName ++ fieldShortName` from a `null` node of `fieldDecl`s. -/
+/-- Extract structure/class field full names `fullStructName ++ fieldShortName` from a `null` node of `fieldDecl`s (100% first-order). -/
 def extractFieldNames (fullStructName : Ix.Name) (fieldsStx : Stx) : List Ix.Name :=
-  (Syntax.getArgs fieldsStx).toList.flatMap fun fieldStx =>
-    if Syntax.isOfKind fieldStx SyntaxKind.fieldDecl then
-      let args := Syntax.getArgs fieldStx
-      -- For `(bPref ids : vPref ty)` args[0] is `(`, args[2] is `ids`; for bare `bPref ids : ...`, args[1] is `ids`
-      let idsNode := match args[0]? with
-        | some (.atom _ (s% "(")) | some (.atom _ (s% "{")) => Syntax.getArg fieldStx 2
-        | _ => Syntax.getArg fieldStx 1
-      (Syntax.getArgs idsNode).toList.filterMap fun idStx =>
-        let shortId := Syntax.getId idStx
-        if Name.isAnonymous shortId then none
-        else some (Name.append fullStructName shortId)
-    else
-      []
+  let rec goIds : List Stx → List Ix.Name → List Ix.Name
+    | [], tail => tail
+    | idStx :: rest, tail =>
+      let shortId := Syntax.getId idStx
+      if Name.isAnonymous shortId then goIds rest tail
+      else Name.append fullStructName shortId :: goIds rest tail
+  let rec goFields : List Stx → List Ix.Name
+    | [] => []
+    | fieldStx :: rest =>
+      let tail := goFields rest
+      if Syntax.isOfKind fieldStx SyntaxKind.fieldDecl then
+        let args := Syntax.getArgs fieldStx
+        let idsNode := match args[0]? with
+          | some (.atom _ (s% "(")) | some (.atom _ (s% "{")) => Syntax.getArg fieldStx 2
+          | _ => Syntax.getArg fieldStx 1
+        goIds (Syntax.getArgs idsNode).toList tail
+      else tail
+  goFields (Syntax.getArgs fieldsStx).toList
 
 /-- Standard reserved auxiliary suffixes generated for every inductive/structure/class `T`. -/
 def standardIndAuxSuffixes : List String :=
   [(str% "rec"), (str% "recOn"), (str% "casesOn"), (str% "below"), (str% "brecOn"), (str% "noConfusion"), (str% "noConfusionType"), (str% "_ctorIdx"), (str% "_sizeOf_inst")]
+
+def insertNamePairList (val : Ix.Name × Nat) : List Ix.Name → NameMap (Ix.Name × Nat) → NameMap (Ix.Name × Nat)
+  | [], m => m
+  | k :: rest, m => insertNamePairList val rest (m.insert k val)
+
+def insertAuxSuffixes (fullName : Ix.Name) (val : Ix.Name × Nat) :
+    List String → NameMap (Ix.Name × Nat) → NameMap (Ix.Name × Nat)
+  | [], m => m
+  | suf :: rest, m => insertAuxSuffixes fullName val rest (m.insert (Name.mkStr fullName suf) val)
 
 /-- Register a `ModuleDecl` at index `dIdx` and its constructors, fields, and auxiliaries
     into `ModuleIndex`'s `NameMap` tables (deferring `Array.mk revDecls.reverse` to `buildModuleIndex`). -/
@@ -440,12 +481,10 @@ def ModuleIndex.registerDeclMaps (idx : ModuleIndex) (dIdx : Nat) (d : ModuleDec
       declByName.bindMap fun declByName' =>
         ⟨decls, declByName', ctorToInd0, fieldToStruct0, auxToInd0, importMap, macroRules⟩
     else
-      let ctorToInd := d.ctorNames.foldl (fun acc c => acc.insert c (d.fullName, dIdx)) ctorToInd0
-      let fieldToStruct := d.fieldNames.foldl (fun acc f => acc.insert f (d.fullName, dIdx)) fieldToStruct0
-      let auxToInd :=
-        standardIndAuxSuffixes.foldl
-          (fun acc suf => acc.insert (Name.mkStr d.fullName suf) (d.fullName, dIdx))
-          auxToInd0
+      let val := (d.fullName, dIdx)
+      let ctorToInd := insertNamePairList val d.ctorNames ctorToInd0
+      let fieldToStruct := insertNamePairList val d.fieldNames fieldToStruct0
+      let auxToInd := insertAuxSuffixes d.fullName val standardIndAuxSuffixes auxToInd0
       declByName.bindMap fun declByName' =>
       ctorToInd.bindMap fun ctorToInd' =>
       fieldToStruct.bindMap fun fieldToStruct' =>
@@ -503,177 +542,183 @@ def mapRewriteMergeArms : List Stx → List Stx
   | [] => []
   | arm :: rest => rewriteMergeArmCmd arm :: mapRewriteMergeArms rest
 
-/-- Process a single non-container top-level command in Pass 1 (non-recursive, 100% first-order). -/
-def processLeafCommandPass1 (cmd : Stx) (st : ScopePassState) : Except String ScopePassState :=
-    match st with
-    | ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩ =>
-      let k := Syntax.getKind cmd
-      -- 1. `import #<hash>`
-      if k == SyntaxKind.hashImport then
-        let hashNode := Syntax.getArg cmd 1
-        let hexStr := Syntax.getAtomVal (Syntax.getArg hashNode 0)
+def processImportCmdPass1 (k : Ix.Name) (cmd : Stx) (st : ScopePassState) : Except String ScopePassState :=
+  match st with
+  | ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩ =>
+    if k == SyntaxKind.hashImport then
+      let hashNode := Syntax.getArg cmd 1
+      let hexStr := Syntax.getAtomVal (Syntax.getArg hashNode 0)
+      match parseHexAddress hexStr with
+      | some addr =>
+        match modIdx with
+        | ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap, macroRules⟩ =>
+          .ok ⟨currScope, frames,
+            ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap.addImportedEnv addr, macroRules⟩,
+            revDecls, declCount, anonCount⟩
+      | none =>
+        .error (str% "invalid 64-hex-char content address in import")
+    else if k == SyntaxKind.importDecl then
+      let modName := Syntax.getId (Syntax.getArg cmd 1)
+      let pinNode := Syntax.getArg cmd 2
+      if Syntax.isOfKind pinNode SyntaxKind.hashRef then
+        let hexStr := Syntax.getAtomVal (Syntax.getArg pinNode 0)
         match parseHexAddress hexStr with
         | some addr =>
           match modIdx with
           | ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap, macroRules⟩ =>
             .ok ⟨currScope, frames,
-              ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap.addImportedEnv addr, macroRules⟩,
+              ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap.insertModulePin modName addr, macroRules⟩,
               revDecls, declCount, anonCount⟩
         | none =>
-          .error (str% "invalid 64-hex-char content address in import")
-      -- 2. `import Mod [@ #<hash>]`
-      else if k == SyntaxKind.importDecl then
-        let modName := Syntax.getId (Syntax.getArg cmd 1)
-        let pinNode := Syntax.getArg cmd 2
-        if Syntax.isOfKind pinNode SyntaxKind.hashRef then
-          let hexStr := Syntax.getAtomVal (Syntax.getArg pinNode 0)
-          match parseHexAddress hexStr with
-          | some addr =>
-            match modIdx with
-            | ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap, macroRules⟩ =>
-              .ok ⟨currScope, frames,
-                ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap.insertModulePin modName addr, macroRules⟩,
-                revDecls, declCount, anonCount⟩
-          | none =>
-            .error (str% "invalid 64-hex-char content address in import pin")
-        else
-          .ok ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩
-      -- 3. `map Foo.Bar := #<hash>`
-      else if k == SyntaxKind.buildMapDecl then
-        let symName := Syntax.getId (Syntax.getArg cmd 1)
-        let hashNode := Syntax.getArg cmd 3
-        let hexStr := Syntax.getAtomVal (Syntax.getArg hashNode 0)
-        match parseHexAddress hexStr with
-        | some addr =>
-          match modIdx with
-          | ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap, macroRules⟩ =>
-            .ok ⟨currScope, frames,
-              ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap.insertName symName addr, macroRules⟩,
-              revDecls, declCount, anonCount⟩
-        | none =>
-          .error (str% "invalid 64-hex-char content address in map declaration")
-      -- 4. `namespace Foo.Bar`
-      else if k == SyntaxKind.namespaceDecl then
-        let ns := Syntax.getId (Syntax.getArg cmd 1)
-        let newNs := Name.append currScope.currNamespace ns
-        let frame : ScopeFrame := { header := ns, isNamespace := true, savedScope := currScope }
-        let newOpen : OpenDecl := .simple newNs []
-        let newScope : ScopeSnapshot := { currScope with
-          currNamespace := newNs
-          openDecls := newOpen :: currScope.openDecls }
-        .ok ⟨newScope, frame :: frames, modIdx, revDecls, declCount, anonCount⟩
-      -- 5. `section [Foo]`
-      else if k == SyntaxKind.sectionDecl then
-        let secId := match Syntax.getOptional? (Syntax.getArg cmd 1) with
-          | some idStx => Syntax.getId idStx
-          | none => Name.mkAnon
-        let frame : ScopeFrame := { header := secId, isNamespace := false, savedScope := currScope }
-        .ok ⟨currScope, frame :: frames, modIdx, revDecls, declCount, anonCount⟩
-      -- 6. `end [Foo]`
-      else if k == SyntaxKind.endDecl then
-        match frames with
-        | [] => .error (str% "unmatched 'end' command")
-        | frame :: rest =>
-          .ok ⟨frame.savedScope, rest, modIdx, revDecls, declCount, anonCount⟩
-      -- 7. `universe u v`
-      else if k == SyntaxKind.universeDecl then
-        let uIds := mapStxGetId (Syntax.getArgs (Syntax.getArg cmd 1)).toList
-        let newLvls := dedupNamesRev [] (currScope.levelNames ++ uIds)
-        .ok ⟨{ currScope with levelNames := newLvls }, frames, modIdx, revDecls, declCount, anonCount⟩
-      -- 8. `variable (x : A) ...`
-      else if k == SyntaxKind.variableDecl then
-        let newVars := Syntax.getArgs (Syntax.getArg cmd 1)
-        .ok ⟨{ currScope with varBinders := currScope.varBinders ++ newVars }, frames, modIdx, revDecls, declCount, anonCount⟩
-      -- 9. `open Foo.Bar [(a b)]`
-      else if k == SyntaxKind.openDecl then
-        let nss := mapStxGetId (Syntax.getArgs (Syntax.getArg cmd 1)).toList
-        let onlyIds : List Ix.Name := match Syntax.getOptional? (Syntax.getArg cmd 2) with
-          | some parenNode =>
-            mapStxGetId (Syntax.getArgs (Syntax.getArg parenNode 1)).toList
-          | none => []
-        let newOpens := mkOpenDeclsFor onlyIds nss
-        .ok ⟨{ currScope with openDecls := newOpens ++ currScope.openDecls }, frames, modIdx, revDecls, declCount, anonCount⟩
-      -- 11. Top-level declarations (`def`, `abbrev`, `theorem`, `axiom`, `opaque`, `instance`, `inductive`, `structure`, `class`)
-      else if k == SyntaxKind.defDecl || k == SyntaxKind.abbrevDecl || k == SyntaxKind.theoremDecl ||
-              k == SyntaxKind.opaqueDecl || k == SyntaxKind.axiomDecl || k == SyntaxKind.instanceDecl ||
-              k == SyntaxKind.inductiveDecl || k == SyntaxKind.structureDecl || k == SyntaxKind.classDecl then
-        let (isPriv, isProt) := extractModifierFlags (Syntax.getArg cmd 0)
-        let rawId := Syntax.getId (Syntax.getArg cmd 2)
-        let (shortName, anonCount') :=
-          if Name.isAnonymous rawId then
-            (Name.mkStr Name.mkAnon (strAppendPure (str% "_inst_") (Nat.repr anonCount)), anonCount + 1)
-          else
-            (rawId, anonCount)
-        let fullName := Name.append currScope.currNamespace shortName
-        let explicitUnivs := extractUnivParams (Syntax.getArg cmd 3)
-        let declScope := { currScope with isPrivate := isPriv, isProtected := isProt }
-        let declKind : DeclKind :=
-          if k == SyntaxKind.defDecl then .defn
-          else if k == SyntaxKind.abbrevDecl then .abbrev
-          else if k == SyntaxKind.theoremDecl then .thm
-          else if k == SyntaxKind.axiomDecl then .axiomDecl
-          else if k == SyntaxKind.opaqueDecl then .opaqueDecl
-          else if k == SyntaxKind.instanceDecl then .inst
-          else if k == SyntaxKind.inductiveDecl then .ind
-          else if k == SyntaxKind.structureDecl then .struct
-          else .cls
-        let (ctorNames, fieldNames) :=
-          if k == SyntaxKind.inductiveDecl then
-            let ctorsNode := Syntax.getArg cmd 7
-            (extractCtorNames fullName ctorsNode, [])
-          else if k == SyntaxKind.structureDecl || k == SyntaxKind.classDecl then
-            let customCtorNode := Syntax.getArg cmd 8
-            let fieldsOrCtorsNode := Syntax.getArg cmd 9
-            let firstChild? := (Syntax.getArgs fieldsOrCtorsNode)[0]?
-            match firstChild? with
-            | some c0 =>
-              if Syntax.isOfKind c0 SyntaxKind.ctorDecl then
-                (extractCtorNames fullName fieldsOrCtorsNode, [])
-              else
-                let ctorShort :=
-                  let cid := Syntax.getId customCtorNode
-                  if Name.isAnonymous cid then Name.simple (str% "mk") else cid
-                let ctorFull := Name.append fullName ctorShort
-                ([ctorFull], extractFieldNames fullName fieldsOrCtorsNode)
-            | none =>
-              let ctorShort :=
-                let cid := Syntax.getId customCtorNode
-                if Name.isAnonymous cid then Name.simple (str% "mk") else cid
-              let ctorFull := Name.append fullName ctorShort
-              ([ctorFull], [])
-          else
-            ([], [])
-        let decl : ModuleDecl :=
-          { idx        := declCount
-            kind       := declKind
-            shortName  := shortName
-            fullName   := fullName
-            univParams := explicitUnivs
-            scope      := declScope
-            stx        := cmd
-            ctorNames  := ctorNames
-            fieldNames := fieldNames }
-        let modIdx' := modIdx.registerDeclMaps declCount decl
-        InputContext.bindNat (declCount + 1) fun nextDeclCount' =>
-          .ok ⟨currScope, frames, modIdx', decl :: revDecls, nextDeclCount', anonCount'⟩
-      else if k == SyntaxKind.notationDecl || k == SyntaxKind.macroDecl then
-        let (_, mRules) := decodeNotationOrMacroDecl cmd
-        if mRules.isEmpty then
-          .ok ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩
-        else
-          match modIdx with
-          | ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap, macroRules⟩ =>
-            .ok ⟨currScope, frames,
-              ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap, macroRules ++ Array.mk mRules⟩,
-              revDecls, declCount, anonCount⟩
+          .error (str% "invalid 64-hex-char content address in import pin")
       else
         .ok ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩
+    else
+      let symName := Syntax.getId (Syntax.getArg cmd 1)
+      let hashNode := Syntax.getArg cmd 3
+      let hexStr := Syntax.getAtomVal (Syntax.getArg hashNode 0)
+      match parseHexAddress hexStr with
+      | some addr =>
+        match modIdx with
+        | ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap, macroRules⟩ =>
+          .ok ⟨currScope, frames,
+            ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap.insertName symName addr, macroRules⟩,
+            revDecls, declCount, anonCount⟩
+      | none =>
+        .error (str% "invalid 64-hex-char content address in map declaration")
+
+def processScopeDirectivePass1 (k : Ix.Name) (cmd : Stx) (st : ScopePassState) : Except String ScopePassState :=
+  match st with
+  | ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩ =>
+    if k == SyntaxKind.namespaceDecl then
+      let ns := Syntax.getId (Syntax.getArg cmd 1)
+      let newNs := Name.append currScope.currNamespace ns
+      let frame : ScopeFrame := { header := ns, isNamespace := true, savedScope := currScope }
+      let newOpen : OpenDecl := .simple newNs []
+      let newScope : ScopeSnapshot := { currScope with
+        currNamespace := newNs
+        openDecls := newOpen :: currScope.openDecls }
+      .ok ⟨newScope, frame :: frames, modIdx, revDecls, declCount, anonCount⟩
+    else if k == SyntaxKind.sectionDecl then
+      let secId := match Syntax.getOptional? (Syntax.getArg cmd 1) with
+        | some idStx => Syntax.getId idStx
+        | none => Name.mkAnon
+      let frame : ScopeFrame := { header := secId, isNamespace := false, savedScope := currScope }
+      .ok ⟨currScope, frame :: frames, modIdx, revDecls, declCount, anonCount⟩
+    else if k == SyntaxKind.endDecl then
+      match frames with
+      | [] => .error (str% "unmatched 'end' command")
+      | frame :: rest =>
+        .ok ⟨frame.savedScope, rest, modIdx, revDecls, declCount, anonCount⟩
+    else if k == SyntaxKind.universeDecl then
+      let uIds := mapStxGetId (Syntax.getArgs (Syntax.getArg cmd 1)).toList
+      let newLvls := dedupNamesRev [] (currScope.levelNames ++ uIds)
+      .ok ⟨{ currScope with levelNames := newLvls }, frames, modIdx, revDecls, declCount, anonCount⟩
+    else if k == SyntaxKind.variableDecl then
+      let newVars := Syntax.getArgs (Syntax.getArg cmd 1)
+      .ok ⟨{ currScope with varBinders := currScope.varBinders ++ newVars }, frames, modIdx, revDecls, declCount, anonCount⟩
+    else
+      let nss := mapStxGetId (Syntax.getArgs (Syntax.getArg cmd 1)).toList
+      let onlyIds : List Ix.Name := match Syntax.getOptional? (Syntax.getArg cmd 2) with
+        | some parenNode =>
+          mapStxGetId (Syntax.getArgs (Syntax.getArg parenNode 1)).toList
+        | none => []
+      let newOpens := mkOpenDeclsFor onlyIds nss
+      .ok ⟨{ currScope with openDecls := newOpens ++ currScope.openDecls }, frames, modIdx, revDecls, declCount, anonCount⟩
+
+def processDeclCmdPass1 (k : Ix.Name) (cmd : Stx) (st : ScopePassState) : Except String ScopePassState :=
+  match st with
+  | ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩ =>
+    let (isPriv, isProt) := extractModifierFlags (Syntax.getArg cmd 0)
+    let rawId := Syntax.getId (Syntax.getArg cmd 2)
+    let (shortName, anonCount') :=
+      if Name.isAnonymous rawId then
+        (Name.mkStr Name.mkAnon (strAppendPure (str% "_inst_") (Sym.toString (Sym.ofNat anonCount))), anonCount + 1)
+      else
+        (rawId, anonCount)
+    let fullName := Name.append currScope.currNamespace shortName
+    let explicitUnivs := extractUnivParams (Syntax.getArg cmd 3)
+    let declScope := { currScope with isPrivate := isPriv, isProtected := isProt }
+    let declKind : DeclKind :=
+      if k == SyntaxKind.defDecl then .defn
+      else if k == SyntaxKind.abbrevDecl then .abbrev
+      else if k == SyntaxKind.theoremDecl then .thm
+      else if k == SyntaxKind.axiomDecl then .axiomDecl
+      else if k == SyntaxKind.opaqueDecl then .opaqueDecl
+      else if k == SyntaxKind.instanceDecl then .inst
+      else if k == SyntaxKind.inductiveDecl then .ind
+      else if k == SyntaxKind.structureDecl then .struct
+      else .cls
+    let (ctorNames, fieldNames) :=
+      if k == SyntaxKind.inductiveDecl then
+        let ctorsNode := Syntax.getArg cmd 7
+        (extractCtorNames fullName ctorsNode, [])
+      else if k == SyntaxKind.structureDecl || k == SyntaxKind.classDecl then
+        let customCtorNode := Syntax.getArg cmd 8
+        let fieldsOrCtorsNode := Syntax.getArg cmd 9
+        let firstChild? := (Syntax.getArgs fieldsOrCtorsNode)[0]?
+        match firstChild? with
+        | some c0 =>
+          if Syntax.isOfKind c0 SyntaxKind.ctorDecl then
+            (extractCtorNames fullName fieldsOrCtorsNode, [])
+          else
+            let ctorShort :=
+              let cid := Syntax.getId customCtorNode
+              if Name.isAnonymous cid then Name.simple (str% "mk") else cid
+            let ctorFull := Name.append fullName ctorShort
+            ([ctorFull], extractFieldNames fullName fieldsOrCtorsNode)
+        | none =>
+          let ctorShort :=
+            let cid := Syntax.getId customCtorNode
+            if Name.isAnonymous cid then Name.simple (str% "mk") else cid
+          let ctorFull := Name.append fullName ctorShort
+          ([ctorFull], [])
+      else
+        ([], [])
+    let decl : ModuleDecl :=
+      { idx        := declCount
+        kind       := declKind
+        shortName  := shortName
+        fullName   := fullName
+        univParams := explicitUnivs
+        scope      := declScope
+        stx        := cmd
+        ctorNames  := ctorNames
+        fieldNames := fieldNames }
+    let modIdx' := modIdx.registerDeclMaps declCount decl
+    InputContext.bindNat (declCount + 1) fun nextDeclCount' =>
+      .ok ⟨currScope, frames, modIdx', decl :: revDecls, nextDeclCount', anonCount'⟩
+
+/-- Process a single non-container top-level command in Pass 1 (non-recursive, 100% first-order, split for narrow chips). -/
+def processLeafCommandPass1 (cmd : Stx) (st : ScopePassState) : Except String ScopePassState :=
+  let k := Syntax.getKind cmd
+  if k == SyntaxKind.hashImport || k == SyntaxKind.importDecl || k == SyntaxKind.buildMapDecl then
+    processImportCmdPass1 k cmd st
+  else if k == SyntaxKind.namespaceDecl || k == SyntaxKind.sectionDecl || k == SyntaxKind.endDecl ||
+          k == SyntaxKind.universeDecl || k == SyntaxKind.variableDecl || k == SyntaxKind.openDecl then
+    processScopeDirectivePass1 k cmd st
+  else if k == SyntaxKind.defDecl || k == SyntaxKind.abbrevDecl || k == SyntaxKind.theoremDecl ||
+          k == SyntaxKind.opaqueDecl || k == SyntaxKind.axiomDecl || k == SyntaxKind.instanceDecl ||
+          k == SyntaxKind.inductiveDecl || k == SyntaxKind.structureDecl || k == SyntaxKind.classDecl then
+    processDeclCmdPass1 k cmd st
+  else if k == SyntaxKind.notationDecl || k == SyntaxKind.macroDecl then
+    let (_, mRules) := decodeNotationOrMacroDecl cmd
+    if mRules.isEmpty then .ok st
+    else
+      match st with
+      | ⟨currScope, frames, ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap, macroRules⟩,
+          revDecls, declCount, anonCount⟩ =>
+        .ok ⟨currScope, frames,
+          ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap, macroRules ++ Array.mk mRules⟩,
+          revDecls, declCount, anonCount⟩
+  else
+    .ok st
 
 /-- Process a queue of top-level commands in Pass 1 (strictly structural on `fuel : Nat`,
     100% first-order, zero `WellFounded.fix` / `_mutual`, kernel-reducible!). -/
 def processCommandListPass1 : Nat → List Stx → ScopePassState → Except String ScopePassState
   | _, [], st => .ok st
-  | 0, _ :: _, st => .ok st
+  | 0, _ :: _, _ => .error (str% "pass1 command fuel exhausted")
   | fuel + 1, cmd :: rest, st =>
     let k := Syntax.getKind cmd
     if k == SyntaxKind.mutualDecl then
@@ -695,7 +740,7 @@ def processCommandPass1 (fuel : Nat) (cmd : Stx) (st : ScopePassState) :
 /-- Run Pass 1 over a parsed module `Syntax` node (`SyntaxKind.moduleKind`) to build `ModuleIndex`. -/
 def buildModuleIndex (moduleStx : Stx) : Except String ModuleIndex :=
   let cmds := Syntax.getArgs moduleStx
-  let fuel := Nat.add (Stx.size moduleStx) 64
+  let fuel := Nat.add (Stx.totalNodes moduleStx) 64
   match processCommandListPass1 fuel cmds.toList {} with
   | .error e => .error e
   | .ok finalState =>

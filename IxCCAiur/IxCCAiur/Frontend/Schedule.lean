@@ -2,7 +2,7 @@ import Ix.Compile.CircuitContract
 import Ix.Frontend.Circuit.Schedule
 import IxCCAiur.Frontend.Entry
 
-/-! # Sidecar `Ix.Circuit` Schedule for `IxCCAiur.Frontend.{verifyParsePure, verifyElabPure, verifyElabStxPure}`
+/-! # Sidecar `Ix.Circuit` Schedule for `IxCCAiur.Frontend.{verifyParsePure, verifyElabPure, verifyElabStxPure, verifyElabIxonLitePure}`
 
 Applies certified `Ix.Circuit` intrinsic bindings (`blake3.hash_words` on
 `IxCCAiur.IxVM.blake3PureWords`, `ixvm.bytes.digest_words_eq` on `IxCCAiur.IxVM.Wire.digestWordsEq`,
@@ -61,6 +61,7 @@ attribute [circuit_inline]
   IxCCAiur.Frontend.ofFeDigest
   IxCCAiur.Frontend.toFeDigest
   IxCCAiur.Frontend.blake3FeWords
+  IxCCAiur.Frontend.blake3FeDigest
 
 /-! ## Hot Singleton Groups for Frontend Bridge Loops -/
 
@@ -69,4 +70,4 @@ attribute [circuit_group "ixfe_bridge_bytelist"]
   IxCCAiur.Frontend.ofIxvmByteList
 
 attribute [circuit_group "ixfe_bridge_to_sym"]    IxCCAiur.Frontend.ixvmWireToSym
-attribute [circuit_group "ixfe_bridge_exports"]   IxCCAiur.Frontend.encodeExportsListPure
+attribute [circuit_group "ixfe_bridge_exports"]   IxCCAiur.Frontend.encodeExportsListPure?

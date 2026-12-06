@@ -412,24 +412,30 @@ def letPrefixFn : ParserFn := modePrefixFn 2 SyntaxKindF.binderPrefix false
 def fieldPrefixFn (atomicFirst : Bool := false) : ParserFn :=
   modePrefixFn 3 SyntaxKindF.binderPrefix atomicFirst
 
+def decodeContractPrefixLoop (acc : ParsedBinderContract) : List Stx → ParsedBinderContract
+  | [] => acc
+  | arg :: rest =>
+    let sym := Syntax.getAtomSym arg
+    let acc' :=
+      if Sym.beq sym (s% "erased") then { acc with uses := some .erased }
+      else if Sym.beq sym (s% "once") then { acc with uses := some .linear }
+      else if Sym.beq sym (s% "unique") then { acc with owned := some .unique }
+      else if Sym.beq sym (s% "borrowed") then { acc with locality := some .local }
+      else if Sym.beq sym (s% "borrow") then { acc with locality := some .local, isBorrow := true }
+      else if Sym.beq sym (s% "shared") then { acc with owned := some .shared }
+      else acc
+    decodeContractPrefixLoop acc' rest
+
 /-- Decode a `SyntaxKindF.binderPrefix` or `SyntaxKindF.valuePrefix` syntax node
     into a `ParsedBinderContract`. -/
 def decodeContractPrefix (stx : Stx) : ParsedBinderContract :=
-  (Syntax.getArgs stx).foldl (fun acc arg =>
-    let sym := Syntax.getAtomSym arg
-    if Sym.beq sym (s% "erased") then { acc with uses := some .erased }
-    else if Sym.beq sym (s% "once") then { acc with uses := some .linear }
-    else if Sym.beq sym (s% "unique") then { acc with owned := some .unique }
-    else if Sym.beq sym (s% "borrowed") then { acc with locality := some .local }
-    else if Sym.beq sym (s% "borrow") then { acc with locality := some .local, isBorrow := true }
-    else if Sym.beq sym (s% "shared") then { acc with owned := some .shared }
-    else acc) {}
+  decodeContractPrefixLoop {} (Syntax.getArgs stx).toList
 
 /-- Merge two `ParsedBinderContract`s (e.g., binder-level prefix and domain-type prefix). -/
 def mergeParsedContracts (a b : ParsedBinderContract) : ParsedBinderContract :=
-  { uses     := b.uses.orElse (fun _ => a.uses)
-    owned    := b.owned.orElse (fun _ => a.owned)
-    locality := b.locality.orElse (fun _ => a.locality)
+  { uses     := match b.uses with | some u => some u | none => a.uses
+    owned    := match b.owned with | some o => some o | none => a.owned
+    locality := match b.locality with | some l => some l | none => a.locality
     isBorrow := a.isBorrow || b.isBorrow }
 
 /-! ## Binders, Tactics, and Pratt Expression Grammar -/

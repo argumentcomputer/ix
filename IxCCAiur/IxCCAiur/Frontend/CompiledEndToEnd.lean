@@ -5,8 +5,19 @@ import IxCCAiur.IxVM.CompiledChain
 /-! # End-to-End Certified Soundness for Compiled `Ix.Frontend` (`E11`)
 
 Instantiates the full certified compiler + `.ixa`/VK-pinning + CertiFRI probabilistic
-random-oracle soundness stack for all three `VerifyParams`-based frontend circuits
-(`IxCCAiur.Frontend.verifyParsePure`, `verifyElabPure`, and `verifyElabStxPure`):
+random-oracle soundness stack for all four `VerifyParams`-based frontend circuits
+(`IxCCAiur.Frontend.verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, and
+`verifyElabIxonLitePure`):
+
+### Trust Boundary (Certified Elaboration Claim vs Kernel Soundness)
+Each theorem below certifies **computational integrity of Lean-surface-syntax elaboration**:
+an accepted STARK proof proves that the exact pure frontend verifier (`parseModuleBytesRaw`,
+`elabModuleSyntaxCorePure`, and for `verifyElabIxonLitePure`, `IxonLite.compileClosedEnvLiteWith`)
+mapped the BLAKE3-authenticated UTF-8 source text (or canonical syntax tree) to the committed
+output digest. Just as in Lean's own TCB (where the elaborator is untrusted and only the kernel
+establishes logical consistency), logical soundness and type-checking of the elaborated `Ixon`
+terms are guaranteed by composing the `verifyElabIxonLitePure` output commitment (`outputAddr`)
+directly into `IxVM` / `IxCK` (`Check` for `kind = 3`, `CheckEnv` for `kind = 2`).
 
 1. **Compiler-to-Pure-Verifier Bridge (`FrontFrontendAgreement`, `CertifiedFrontendLinked`):**
    - Parameterized over any 9-argument `VerifyParams` frontend verifier `fn` (reusing
@@ -16,18 +27,17 @@ random-oracle soundness stack for all three `VerifyParams`-based frontend circui
      `[digest8Value d8]` directly to `fn (toPureVerifyParams p) d.w0..d.w7 = 1` with all-channel
      `ByteListOk`.
 2. **Unified Non-Vacuous Frontend Conclusions (`CompiledParseConclusion`,
-   `CompiledElabConclusion`, `CompiledElabStxConclusion`):**
-   - Discharges `ParseClaimSemantic`, `ElabClaimSemantic`, and `ElabStxClaimSemantic`
-     directly from `verify*Pure = 1`, composing with `Ix.Frontend.Circuit.Wire` injectivity
-     (`encodeSyntaxAcc_injective`, `encodeAlphaEnv_injective`) and
-     `CertifiedBindings23.blake3PureWords_eq_hashModel`.
+   `CompiledElabConclusion`, `CompiledElabStxConclusion`, `CompiledElabIxonLiteConclusion`):**
+   - Discharges `ParseClaimSemantic`, `ElabClaimSemantic`, `ElabStxClaimSemantic`, and
+     `ElabIxonLiteClaimSemantic` directly from `verify*Pure = 1`, composing with
+     `Ix.Frontend.Circuit.Wire` injectivity (`encodeSyntaxAcc_injective`,
+     `encodeAlphaEnv?_injective`) and `CertifiedBindings23.blake3PureWords_eq_hashModel`.
 3. **Probabilistic Single-Run Certified Soundness (CertiFRI + `.ixa`/VK Pinning):**
-   - `compiled_frontend_certified_single_run_soundness` (generic over `fn` & semantic `P`),
+   - `compiled_frontend_package_single_run_soundness` (generic over `verFn` & semantic `P`),
    - `compiled_frontend_parse_certified_soundness` (for `verifyParsePure`),
    - `compiled_frontend_elab_certified_soundness` (for `verifyElabPure`),
    - `compiled_frontend_elab_stx_certified_soundness` (for `verifyElabStxPure`),
-   - `compiled_frontend_modules_certified_soundness` (lifting `Aiur.Modules.Prepared` with
-     `Nonempty (Aiur.Optimized.ModulesArtifact prepared)`).
+   - `compiled_frontend_elab_ixon_lite_certified_soundness` (for `verifyElabIxonLitePure`).
 
 Zero `sorry`, zero deterministic extraction, standard axioms `[propext, Classical.choice, Quot.sound]`. -/
 
@@ -112,7 +122,7 @@ theorem frontend_eq_one_of_fir_run_one
     ⟨kSrc, vSrc, hSrcRun, hRb⟩ hrun
 
 /-- Whole-entry certified compiler certificate for a 9-argument frontend verifier `verFn`
-(`verifyParsePure`, `verifyElabPure`, or `verifyElabStxPure`), reusing the exact
+(`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, or `verifyElabIxonLitePure`), reusing the exact
 `ParamsEntrySound` + `BigNatBoundChain` + `FirChain` backend gate of `CertifiedIxVMLinked`. -/
 structure CertifiedFrontendLinked (verFn : PureFrontendFn)
     (front : IxCC.AiurBackend.Driver.Front) (idx : Nat) where
@@ -270,6 +280,15 @@ def CompiledElabStxConclusion (d8 : Digest8) : Prop :=
     ParamsByteListOk p ∧
     verifyElabStxPure p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
     ElabStxClaimSemantic p d
+
+/-- Non-vacuous semantic conclusion for an accepted compiled `verifyElabIxonLitePure` proof at `d8`
+    (composable with `IxVM` `Check` / `CheckEnv`). -/
+def CompiledElabIxonLiteConclusion (d8 : Digest8) : Prop :=
+  let d := digestWordsOfDigest8 d8
+  ∃ p : IxCCAiur.IxVM.VerifyParams,
+    ParamsByteListOk p ∧
+    verifyElabIxonLitePure p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
+    ElabIxonLiteClaimSemantic p d
 
 /-! ## Section 3: Probabilistic CertiFRI Single-Run Soundness (with `.ixa` + VK Pinning) -/
 
@@ -630,6 +649,80 @@ theorem compiled_frontend_elab_stx_certified_soundness
     (verifiedFrontendProgram_of_certified c hbud hDepth)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
+/-- **End-to-End Certified `verifyElabIxonLitePure` Single-Run Soundness (`E11` + `E12-lite`):**
+composes `CertifiedFrontendLinked verifyElabIxonLitePure`, `.ixa`/VK pinning, and CertiFRI
+random-oracle extraction directly into `CompiledElabIxonLiteConclusion d`, binding Lean surface
+syntax to canonical `Ixon.Constant` (`Check`) / `AssumptionTree` Merkle root (`CheckEnv`). -/
+theorem compiled_frontend_elab_ixon_lite_certified_soundness
+    {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    (c : CertifiedFrontendLinked verifyElabIxonLitePure front idx)
+    {ptrSlope ptrSlack valCap : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    (hDepth : ∀ (d : Fields8) (hBig' : Heap Fp),
+      EvalFn c.wBig c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig' →
+      ∃ (depth : Nat) (H : Heap Fp),
+        Heap.Extends hBig' H ∧
+        (∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue Fp),
+          (bigFast (functionsOnly c.P4) c.shape).isPtrData dId = true →
+          BTVR (functionsOnly c.P4) c.shape c.linked.bigNatPlan
+            (bigFast (functionsOnly c.P4) c.shape) H
+            (.base (.data dId)) v w →
+          firValCtorDepth v ≤ valCap) ∧
+        (c.bindSlope + 1) * depth + Nat.max c.bindSlack (ptrSlope * valCap + ptrSlack) ≤ c.minFuel ∧
+        EvalFnN c.wBig depth c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig')
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf c.linked.prepared.environment.source c.publicEntry groups = .ok ⟨id, cert⟩)
+    (hex : c.linked.prepared.environment.source.exportExecution [c.publicEntry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksOfB cert [8]
+      (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          prob (fun r l =>
+              AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ CompiledElabIxonLiteConclusion d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
+  compiled_frontend_package_single_run_soundness
+    (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabIxonLitePure_sound hv⟩)
+    (verifiedFrontendProgram_of_certified c hbud hDepth)
+    hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+
 /-! ## Section 4: Axiom Audit Fences -/
 
 /-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.CertifiedFrontendLinked.verify_eq_one_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -647,5 +740,9 @@ theorem compiled_frontend_elab_stx_certified_soundness
 /-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_stx_certified_soundness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_frontend_elab_stx_certified_soundness
+
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_ixon_lite_certified_soundness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_elab_ixon_lite_certified_soundness
 
 end IxCCAiur.Frontend.CompiledEndToEnd

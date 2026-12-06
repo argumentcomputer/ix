@@ -83,11 +83,17 @@ def verifyParse (claimBytes srcBytes : Wire.ByteList) : Nat :=
             match elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude with
             | .error _ => 0
             | .ok elabEnv =>
-              let outOk := digestWordsEq (hashWords (encodeAlphaEnv elabEnv)) claim.outputAddr
-              if !outOk then 0
-              else if claim.hasExports then
-                if digestWordsEq (hashWords (encodeExportsWith hashWords elabEnv)) claim.exportsAddr then 1 else 0
-              else 1
+              match encodeAlphaEnv? elabEnv with
+              | none => 0
+              | some alphaBytes =>
+                let outOk := digestWordsEq (hashWords alphaBytes) claim.outputAddr
+                if !outOk then 0
+                else if claim.hasExports then
+                  match encodeExportsWith? hashWords elabEnv with
+                  | none => 0
+                  | some expBytes =>
+                    if digestWordsEq (hashWords expBytes) claim.exportsAddr then 1 else 0
+                else 1
         else
           0
 
@@ -116,11 +122,17 @@ def verifyElab (claimBytes srcBytes : Wire.ByteList) : Nat :=
       match elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude with
       | .error _ => 0
       | .ok elabEnv =>
-        let outOk := digestWordsEq (hashWords (encodeAlphaEnv elabEnv)) claim.outputAddr
-        if !outOk then 0
-        else if claim.hasExports then
-          if digestWordsEq (hashWords (encodeExportsWith hashWords elabEnv)) claim.exportsAddr then 1 else 0
-        else 1
+        match encodeAlphaEnv? elabEnv with
+        | none => 0
+        | some alphaBytes =>
+          let outOk := digestWordsEq (hashWords alphaBytes) claim.outputAddr
+          if !outOk then 0
+          else if claim.hasExports then
+            match encodeExportsWith? hashWords elabEnv with
+            | none => 0
+            | some expBytes =>
+              if digestWordsEq (hashWords expBytes) claim.exportsAddr then 1 else 0
+          else 1
 
 /-- **Compositional elaboration-from-syntax pure verifier (`IxFrontend::verify_elab_stx`)**:
     Verifies serialized `ElabClaim` bytes (`claimBytes`) and canonical `Stx` bytes (`stxBytes`)

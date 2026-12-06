@@ -358,13 +358,17 @@ def kabstract (fuel : Nat) (pat : Ix.Expr) (e : Ix.Expr) : IxElabM (Bool × Ix.E
 
 /-! ## Pure Beta-Reduction & Eliminator Helpers for `cases` / `induction` -/
 
+def mkAppList (fn : Ix.Expr) : List Ix.Expr → Ix.Expr
+  | [] => fn
+  | a :: rest => mkAppList (Expr.mkApp fn a) rest
+
 /-- Apply `fn` to `args`, beta-reducing up to `steps` leading `.lam` binders. -/
 def applyBetaSteps : Nat → Ix.Expr → List Ix.Expr → Ix.Expr
-  | 0, fn, args => args.foldl Expr.mkApp fn
+  | 0, fn, args => mkAppList fn args
   | k + 1, fn, arg :: rest =>
     match stripMData fn with
     | .lam _ _ b _ _ => applyBetaSteps k (instantiate1 b arg) rest
-    | _              => (arg :: rest).foldl Expr.mkApp fn
+    | _              => mkAppList fn (arg :: rest)
   | _, fn, [] => fn
 
 /-- Beta-reduce any `(fun x => b) a` redexes throughout `e` (used after substituting `motiveLam`). -/

@@ -81,14 +81,17 @@ def verifyElabClaimAnyKind (claimBytes : ByteArray) (srcText : String)
       if let some expStx := claim.syntaxAddr then
         if hashSyntax stx != expStx then
           return false
-      let elabEnv ← elabModuleSyntax stx IxElabEnv.empty claim.seedPrelude
-      let (ixonEnv, _cenv) ← compileElabEnvToIxon elabEnv
-      match elabEnv.constOrder.head? with
+      let modIdx ← buildModuleIndex stx
+      match lastElem? modIdx.decls.toList with
       | none => pure false
-      | some lastName =>
-        match ixonEnv.getAddr? (Ix.Frontend.Name.rehash lastName) with
+      | some lastDecl =>
+        let elabEnv ← elabModuleSyntax stx IxElabEnv.empty claim.seedPrelude
+        let (ixonEnv, _cenv) ← compileElabEnvToIxon elabEnv
+        match ixonEnv.getAddr? (Ix.Frontend.Name.rehash lastDecl.fullName) with
         | none => pure false
-        | some addr => pure (addr == claim.outputAddr)
+        | some addr =>
+          let claimable := IxVM.ClaimHarness.claimableConsts ixonEnv
+          pure (claimable.contains addr && addr == claim.outputAddr)
 
 /-- Build a canonical `Ixon.ElabClaim` plus optional compiled `Ixon.Env` and `Stx` wire bytes. -/
 def buildElabArtifacts (srcText : String) (fileName : String)
@@ -103,6 +106,8 @@ def buildElabArtifacts (srcText : String) (fileName : String)
   let stxAddr := Address.blake3Pure stxBytes
   match kind with
   | .parseOnly =>
+    if withSyntax || withExports then
+      throw "elab: --with-syntax and --with-exports are unsupported for --kind parse"
     let claim : Ixon.ElabClaim := {
       kind := .parseOnly
       seedPrelude := false
@@ -118,10 +123,16 @@ def buildElabArtifacts (srcText : String) (fileName : String)
       match Ix.Frontend.Elab.elabModuleSyntaxCorePure stx IxElabEnv.empty seedPrelude with
       | .ok env => .ok env
       | .error err => .error s!"elab (CorePure): {err}"
-    let alphaBytes := byteListToByteArray (encodeAlphaEnv elabEnv)
+    let some alphaWire := encodeAlphaEnv? elabEnv
+      | throw "elab: failed to encode canonical alphaEnv wire stream"
+    let alphaBytes := byteListToByteArray alphaWire
     let outputAddr := Address.blake3Pure alphaBytes
-    let exportsAddr :=
-      if withExports then some (hashExportsHost elabEnv) else none
+    let exportsAddr ←
+      if withExports then
+        match hashExportsHost? elabEnv with
+        | some a => pure (some a)
+        | none => throw "elab: failed to encode canonical exports table"
+      else pure none
     let claim : Ixon.ElabClaim := {
       kind := .alphaEnv
       seedPrelude
@@ -142,8 +153,12 @@ def buildElabArtifacts (srcText : String) (fileName : String)
       let some rootDig := canonicalMerkleRoot liteEnv.claimable
         | throw "elab: no claimable constants in E12-lite environment"
       let outputAddr := addressOfDigestWords rootDig
-      let exportsAddr :=
-        if withExports then some (hashExportsHost elabEnv) else none
+      let exportsAddr ←
+        if withExports then
+          match hashExportsHost? elabEnv with
+          | some a => pure (some a)
+          | none => throw "elab: failed to encode canonical exports table"
+        else pure none
       let claim : Ixon.ElabClaim := {
         kind := .ixonEnv
         seedPrelude
@@ -155,11 +170,11 @@ def buildElabArtifacts (srcText : String) (fileName : String)
       }
       return (claim, stxBytes, none, liteEnv.consts.length)
     else
+      if withExports then
+        throw "elab: --with-exports is unsupported for non-lite --kind ixon (pass --lite or omit --with-exports)"
       let elabEnv ← elabModuleSyntax stx IxElabEnv.empty seedPrelude
       let (ixonEnv, _cenv) ← compileElabEnvToIxon elabEnv
       let outputAddr ← hashIxonEnv ixonEnv
-      let exportsAddr :=
-        if withExports then some (hashExportsHost elabEnv) else none
       let claim : Ixon.ElabClaim := {
         kind := .ixonEnv
         seedPrelude
@@ -167,19 +182,21 @@ def buildElabArtifacts (srcText : String) (fileName : String)
         outputAddr
         importsAddr := none
         syntaxAddr := if withSyntax then some stxAddr else none
-        exportsAddr
+        exportsAddr := none
       }
       return (claim, stxBytes, some ixonEnv, ixonEnv.consts.size)
   | .singleConst =>
+    if withExports then
+      throw "elab: --with-exports is unsupported for --kind single"
     if useLite then
       let elabEnv ←
         match Ix.Frontend.Elab.elabModuleSyntaxCorePure stx IxElabEnv.empty seedPrelude with
         | .ok env => .ok env
         | .error err => .error s!"elab (CorePure): {err}"
       let liteEnv ← compileClosedEnvLite elabEnv
-      let some (_, lastDig) := lastElem? liteEnv.named
-        | throw "elab: no named constants in E12-lite environment"
-      let outputAddr := addressOfDigestWords lastDig
+      let some (_, targetDig) := resolveSingleConstTarget stx liteEnv
+        | throw "elab: no claimable final user declaration in E12-lite environment"
+      let outputAddr := addressOfDigestWords targetDig
       let claim : Ixon.ElabClaim := {
         kind := .singleConst
         seedPrelude
@@ -191,12 +208,16 @@ def buildElabArtifacts (srcText : String) (fileName : String)
       }
       return (claim, stxBytes, none, liteEnv.consts.length)
     else
+      let modIdx ← buildModuleIndex stx
+      let some lastDecl := lastElem? modIdx.decls.toList
+        | throw "elab: no user declarations in module"
       let elabEnv ← elabModuleSyntax stx IxElabEnv.empty seedPrelude
       let (ixonEnv, _cenv) ← compileElabEnvToIxon elabEnv
-      let some lastName := elabEnv.constOrder.head?
-        | throw "elab: no constants elaborated"
-      let some outputAddr := ixonEnv.getAddr? (Ix.Frontend.Name.rehash lastName)
-        | throw s!"elab: constant '{lastName}' missing from compiled Ixon.Env"
+      let some outputAddr := ixonEnv.getAddr? (Ix.Frontend.Name.rehash lastDecl.fullName)
+        | throw s!"elab: constant '{lastDecl.fullName}' missing from compiled Ixon.Env"
+      let claimable := IxVM.ClaimHarness.claimableConsts ixonEnv
+      if !claimable.contains outputAddr then
+        throw s!"elab: constant '{lastDecl.fullName}' is not claimable (unsafe/partial/inert)"
       let claim : Ixon.ElabClaim := {
         kind := .singleConst
         seedPrelude

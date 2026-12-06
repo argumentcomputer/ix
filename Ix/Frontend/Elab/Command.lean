@@ -182,51 +182,53 @@ def seedCoreEq (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
 def seedCoreBasic (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
   seedCoreEq (seedCorePUnitUnit (seedCoreBoolNat env modIdx) modIdx) modIdx
 
-/-- Part 2a of core prelude: `True`, `False`, `Not`, `Ne`. -/
-def seedCoreTrueFalseNotNe (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.run do
-  let mut env := env
+/-- Part 2a of core prelude: `True`, `False`, `Not`, `Ne` (100% first-order, zero `Id.run do`). -/
+def seedCoreTrueFalseNotNe (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
   let uName := Name.simple (str% "u")
   let uLvl := Level.mkParam uName
   let sortU := Expr.mkSort uLvl
   let eqName := Name.simple (str% "Eq")
   let prop := Expr.mkProp
   let truePropName := Name.simple (str% "True")
-  if !env.contains truePropName && !modIdx.declByName.contains truePropName then
-    let introName := Name.mkStr2 (str% "True") (str% "intro")
-    let iv : Ix.InductiveVal := {
-      cnst := { name := truePropName, levelParams := #[], type := prop }
-      numParams := 0, numIndices := 0, all := #[truePropName]
-      ctors := #[introName], numNested := 0
-      isRec := false, isUnsafe := false, isReflexive := false
-    }
-    let cIntro : Ix.ConstructorVal := {
-      cnst := { name := introName, levelParams := #[], type := Expr.mkConst truePropName #[] }
-      induct := truePropName, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false
-    }
-    env := registerCanonicalInductiveBlock env #[(iv, #[cIntro])]
-
-  let falsePropName := Name.simple (str% "False")
-  if !env.contains falsePropName && !modIdx.declByName.contains falsePropName then
-    let iv : Ix.InductiveVal := {
-      cnst := { name := falsePropName, levelParams := #[], type := prop }
-      numParams := 0, numIndices := 0, all := #[falsePropName]
-      ctors := #[], numNested := 0
-      isRec := false, isUnsafe := false, isReflexive := false
-    }
-    env := registerCanonicalInductiveBlock env #[(iv, #[])]
-
-  let notName := Name.simple (str% "Not")
-  if !env.contains notName && !modIdx.declByName.contains notName then
-    env := env.addConst (.defnInfo {
-      cnst := {
-        name := notName, levelParams := #[]
-        type := Expr.mkForallE (Name.simple (str% "a")) prop prop .default
+  let env :=
+    if !env.contains truePropName && !modIdx.declByName.contains truePropName then
+      let introName := Name.mkStr2 (str% "True") (str% "intro")
+      let iv : Ix.InductiveVal := {
+        cnst := { name := truePropName, levelParams := #[], type := prop }
+        numParams := 0, numIndices := 0, all := #[truePropName]
+        ctors := #[introName], numNested := 0
+        isRec := false, isUnsafe := false, isReflexive := false
       }
-      value := Expr.mkLam (Name.simple (str% "a")) prop
-        (Expr.mkForallE Name.mkAnon (Expr.mkBVar 0) (Expr.mkConst falsePropName #[]) .default) .default
-      hints := .abbrev, safety := .safe, all := #[notName]
-    })
-
+      let cIntro : Ix.ConstructorVal := {
+        cnst := { name := introName, levelParams := #[], type := Expr.mkConst truePropName #[] }
+        induct := truePropName, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false
+      }
+      registerCanonicalInductiveBlock env #[(iv, #[cIntro])]
+    else env
+  let falsePropName := Name.simple (str% "False")
+  let env :=
+    if !env.contains falsePropName && !modIdx.declByName.contains falsePropName then
+      let iv : Ix.InductiveVal := {
+        cnst := { name := falsePropName, levelParams := #[], type := prop }
+        numParams := 0, numIndices := 0, all := #[falsePropName]
+        ctors := #[], numNested := 0
+        isRec := false, isUnsafe := false, isReflexive := false
+      }
+      registerCanonicalInductiveBlock env #[(iv, #[])]
+    else env
+  let notName := Name.simple (str% "Not")
+  let env :=
+    if !env.contains notName && !modIdx.declByName.contains notName then
+      env.addConst (.defnInfo {
+        cnst := {
+          name := notName, levelParams := #[]
+          type := Expr.mkForallE (Name.simple (str% "a")) prop prop .default
+        }
+        value := Expr.mkLam (Name.simple (str% "a")) prop
+          (Expr.mkForallE Name.mkAnon (Expr.mkBVar 0) (Expr.mkConst falsePropName #[]) .default) .default
+        hints := .abbrev, safety := .safe, all := #[notName]
+      })
+    else env
   let neName := Name.simple (str% "Ne")
   if !env.contains neName && !modIdx.declByName.contains neName then
     let neType :=
@@ -241,49 +243,49 @@ def seedCoreTrueFalseNotNe (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv 
             (Expr.mkApp (Expr.mkConst notName #[])
               (Expr.mkAppN (Expr.mkConst eqName #[uLvl]) #[Expr.mkBVar 2, Expr.mkBVar 1, Expr.mkBVar 0]))
             .default) .default) .implicit
-    env := env.addConst (.defnInfo {
+    env.addConst (.defnInfo {
       cnst := { name := neName, levelParams := #[uName], type := neType }
       value := neVal, hints := .abbrev, safety := .safe, all := #[neName]
     })
-  return env
+  else env
 
-/-- Part 2b of core prelude: `And`, `Or`. -/
-def seedCoreAndOr (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.run do
-  let mut env := env
+/-- Part 2b of core prelude: `And`, `Or` (100% first-order, zero `Id.run do`). -/
+def seedCoreAndOr (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
   let prop := Expr.mkProp
   let andName := Name.simple (str% "And")
-  if !env.contains andName && !modIdx.declByName.contains andName then
-    let andIntro := Name.mkStr2 (str% "And") (str% "intro")
-    let andLeft  := Name.mkStr2 (str% "And") (str% "left")
-    let andRight := Name.mkStr2 (str% "And") (str% "right")
-    let andType  := Expr.mkForallE (Name.simple (str% "a")) prop (Expr.mkForallE (Name.simple (str% "b")) prop prop .default) .default
-    let andApp   := Expr.mkAppN (Expr.mkConst andName #[]) #[Expr.mkBVar 3, Expr.mkBVar 2]
-    let andIntroTy :=
-      Expr.mkForallE (Name.simple (str% "a")) prop
-        (Expr.mkForallE (Name.simple (str% "b")) prop
-          (Expr.mkForallE (Name.simple (str% "left")) (Expr.mkBVar 1)
-            (Expr.mkForallE (Name.simple (str% "right")) (Expr.mkBVar 1) andApp .default) .default)
-          .implicit) .implicit
-    let iv : Ix.InductiveVal := {
-      cnst := { name := andName, levelParams := #[], type := andType }
-      numParams := 2, numIndices := 0, all := #[andName]
-      ctors := #[andIntro], numNested := 0
-      isRec := false, isUnsafe := false, isReflexive := false
-    }
-    let cIntro : Ix.ConstructorVal := {
-      cnst := { name := andIntro, levelParams := #[], type := andIntroTy }
-      induct := andName, cidx := 0, numParams := 2, numFields := 2, isUnsafe := false
-    }
-    env := registerCanonicalInductiveBlock env #[(iv, #[cIntro])]
-    env := addDefnsToEnv env (generateStructProjections iv cIntro #[andLeft, andRight] true).toList
-    env := env.addStructInfo {
-      structName := andName, ctorName := andIntro, numParams := 2
-      fields := #[
-        { fieldName := Name.simple (str% "left"),  projFnName := andLeft,  fieldIdx := 0 },
-        { fieldName := Name.simple (str% "right"), projFnName := andRight, fieldIdx := 1 }
-      ]
-    }
-
+  let env :=
+    if !env.contains andName && !modIdx.declByName.contains andName then
+      let andIntro := Name.mkStr2 (str% "And") (str% "intro")
+      let andLeft  := Name.mkStr2 (str% "And") (str% "left")
+      let andRight := Name.mkStr2 (str% "And") (str% "right")
+      let andType  := Expr.mkForallE (Name.simple (str% "a")) prop (Expr.mkForallE (Name.simple (str% "b")) prop prop .default) .default
+      let andApp   := Expr.mkAppN (Expr.mkConst andName #[]) #[Expr.mkBVar 3, Expr.mkBVar 2]
+      let andIntroTy :=
+        Expr.mkForallE (Name.simple (str% "a")) prop
+          (Expr.mkForallE (Name.simple (str% "b")) prop
+            (Expr.mkForallE (Name.simple (str% "left")) (Expr.mkBVar 1)
+              (Expr.mkForallE (Name.simple (str% "right")) (Expr.mkBVar 1) andApp .default) .default)
+            .implicit) .implicit
+      let iv : Ix.InductiveVal := {
+        cnst := { name := andName, levelParams := #[], type := andType }
+        numParams := 2, numIndices := 0, all := #[andName]
+        ctors := #[andIntro], numNested := 0
+        isRec := false, isUnsafe := false, isReflexive := false
+      }
+      let cIntro : Ix.ConstructorVal := {
+        cnst := { name := andIntro, levelParams := #[], type := andIntroTy }
+        induct := andName, cidx := 0, numParams := 2, numFields := 2, isUnsafe := false
+      }
+      let env := registerCanonicalInductiveBlock env #[(iv, #[cIntro])]
+      let env := addDefnsToEnv env (generateStructProjections iv cIntro #[andLeft, andRight] true).toList
+      env.addStructInfo {
+        structName := andName, ctorName := andIntro, numParams := 2
+        fields := #[
+          { fieldName := Name.simple (str% "left"),  projFnName := andLeft,  fieldIdx := 0 },
+          { fieldName := Name.simple (str% "right"), projFnName := andRight, fieldIdx := 1 }
+        ]
+      }
+    else env
   let orName := Name.simple (str% "Or")
   if !env.contains orName && !modIdx.declByName.contains orName then
     let orInl := Name.mkStr2 (str% "Or") (str% "inl")
@@ -312,51 +314,51 @@ def seedCoreAndOr (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.run
       cnst := { name := orInr, levelParams := #[], type := inrTy }
       induct := orName, cidx := 1, numParams := 2, numFields := 1, isUnsafe := false
     }
-    env := registerCanonicalInductiveBlock env #[(iv, #[cInl, cInr])]
-  return env
+    registerCanonicalInductiveBlock env #[(iv, #[cInl, cInr])]
+  else env
 
-/-- Part 2c of core prelude: `Iff`, `Exists`. -/
-def seedCoreIffExists (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.run do
-  let mut env := env
+/-- Part 2c of core prelude: `Iff`, `Exists` (100% first-order, zero `Id.run do`). -/
+def seedCoreIffExists (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
   let uName := Name.simple (str% "u")
   let uLvl := Level.mkParam uName
   let sortU := Expr.mkSort uLvl
   let prop := Expr.mkProp
   let iffName := Name.simple (str% "Iff")
-  if !env.contains iffName && !modIdx.declByName.contains iffName then
-    let iffIntro := Name.mkStr2 (str% "Iff") (str% "intro")
-    let iffMp    := Name.mkStr2 (str% "Iff") (str% "mp")
-    let iffMpr   := Name.mkStr2 (str% "Iff") (str% "mpr")
-    let iffType  := Expr.mkForallE (Name.simple (str% "a")) prop (Expr.mkForallE (Name.simple (str% "b")) prop prop .default) .default
-    let iffApp   := Expr.mkAppN (Expr.mkConst iffName #[]) #[Expr.mkBVar 3, Expr.mkBVar 2]
-    let mpDom    := Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) (Expr.mkBVar 1) .default
-    let mprDom   := Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) (Expr.mkBVar 3) .default
-    let iffIntroTy :=
-      Expr.mkForallE (Name.simple (str% "a")) prop
-        (Expr.mkForallE (Name.simple (str% "b")) prop
-          (Expr.mkForallE (Name.simple (str% "mp")) mpDom
-            (Expr.mkForallE (Name.simple (str% "mpr")) mprDom iffApp .default) .default)
-          .implicit) .implicit
-    let iv : Ix.InductiveVal := {
-      cnst := { name := iffName, levelParams := #[], type := iffType }
-      numParams := 2, numIndices := 0, all := #[iffName]
-      ctors := #[iffIntro], numNested := 0
-      isRec := false, isUnsafe := false, isReflexive := false
-    }
-    let cIntro : Ix.ConstructorVal := {
-      cnst := { name := iffIntro, levelParams := #[], type := iffIntroTy }
-      induct := iffName, cidx := 0, numParams := 2, numFields := 2, isUnsafe := false
-    }
-    env := registerCanonicalInductiveBlock env #[(iv, #[cIntro])]
-    env := addDefnsToEnv env (generateStructProjections iv cIntro #[iffMp, iffMpr] true).toList
-    env := env.addStructInfo {
-      structName := iffName, ctorName := iffIntro, numParams := 2
-      fields := #[
-        { fieldName := Name.simple (str% "mp"),  projFnName := iffMp,  fieldIdx := 0 },
-        { fieldName := Name.simple (str% "mpr"), projFnName := iffMpr, fieldIdx := 1 }
-      ]
-    }
-
+  let env :=
+    if !env.contains iffName && !modIdx.declByName.contains iffName then
+      let iffIntro := Name.mkStr2 (str% "Iff") (str% "intro")
+      let iffMp    := Name.mkStr2 (str% "Iff") (str% "mp")
+      let iffMpr   := Name.mkStr2 (str% "Iff") (str% "mpr")
+      let iffType  := Expr.mkForallE (Name.simple (str% "a")) prop (Expr.mkForallE (Name.simple (str% "b")) prop prop .default) .default
+      let iffApp   := Expr.mkAppN (Expr.mkConst iffName #[]) #[Expr.mkBVar 3, Expr.mkBVar 2]
+      let mpDom    := Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) (Expr.mkBVar 1) .default
+      let mprDom   := Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) (Expr.mkBVar 3) .default
+      let iffIntroTy :=
+        Expr.mkForallE (Name.simple (str% "a")) prop
+          (Expr.mkForallE (Name.simple (str% "b")) prop
+            (Expr.mkForallE (Name.simple (str% "mp")) mpDom
+              (Expr.mkForallE (Name.simple (str% "mpr")) mprDom iffApp .default) .default)
+            .implicit) .implicit
+      let iv : Ix.InductiveVal := {
+        cnst := { name := iffName, levelParams := #[], type := iffType }
+        numParams := 2, numIndices := 0, all := #[iffName]
+        ctors := #[iffIntro], numNested := 0
+        isRec := false, isUnsafe := false, isReflexive := false
+      }
+      let cIntro : Ix.ConstructorVal := {
+        cnst := { name := iffIntro, levelParams := #[], type := iffIntroTy }
+        induct := iffName, cidx := 0, numParams := 2, numFields := 2, isUnsafe := false
+      }
+      let env := registerCanonicalInductiveBlock env #[(iv, #[cIntro])]
+      let env := addDefnsToEnv env (generateStructProjections iv cIntro #[iffMp, iffMpr] true).toList
+      env.addStructInfo {
+        structName := iffName, ctorName := iffIntro, numParams := 2
+        fields := #[
+          { fieldName := Name.simple (str% "mp"),  projFnName := iffMp,  fieldIdx := 0 },
+          { fieldName := Name.simple (str% "mpr"), projFnName := iffMpr, fieldIdx := 1 }
+        ]
+      }
+    else env
   let existsName := Name.simple (str% "Exists")
   if !env.contains existsName && !modIdx.declByName.contains existsName then
     let exIntro := Name.mkStr2 (str% "Exists") (str% "intro")
@@ -381,8 +383,8 @@ def seedCoreIffExists (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id
       cnst := { name := exIntro, levelParams := #[uName], type := exIntroTy }
       induct := existsName, cidx := 0, numParams := 2, numFields := 2, isUnsafe := false
     }
-    env := registerCanonicalInductiveBlock env #[(iv, #[cIntro])]
-  return env
+    registerCanonicalInductiveBlock env #[(iv, #[cIntro])]
+  else env
 
 /-- Part 2 of core prelude: `True`, `False`, `Not`, `Ne`, `And`, `Or`, `Iff`, `Exists`. -/
 def seedCoreLogic (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
@@ -565,48 +567,41 @@ def seedCorePrimAxioms (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
 def seedCoreData (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
   seedCorePrimAxioms (seedCoreString (seedCoreList (seedCoreProd env modIdx) modIdx) modIdx) modIdx
 
-/-- Outlined body of `seedCoreClasses` so modules that do not reference
-    `Inhabited`/`BEq`/`Coe` never activate its wide registration circuits. -/
-def seedCoreClassesBody (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.run do
-  let mut env := env
+/-- Part 4a of core prelude: `Inhabited` + `default` + Nat/Bool instances. -/
+def seedCoreInhabited (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
   let uName := Name.simple (str% "u")
-  let vName := Name.simple (str% "v")
   let uLvl := Level.mkParam uName
-  let vLvl := Level.mkParam vName
   let typeU := Expr.mkSort (Level.mkSucc uLvl)
-  let boolName := Name.simple (str% "Bool")
-  let boolConst := Expr.mkConst boolName #[]
-  let natName := Name.simple (str% "Nat")
-  let natConst := Expr.mkConst natName #[]
-  if true then
-    -- 10a. `Inhabited.{u} (α : Type u) : Type u`, `Inhabited.mk`, `Inhabited.default`, `default`, `instInhabitedNat`, `instInhabitedBool`
-    let inhName := Name.simple (str% "Inhabited")
-    if !env.contains inhName && !modIdx.declByName.contains inhName then
-      let inhMk := Name.mkStr2 (str% "Inhabited") (str% "mk")
-      let inhDef := Name.mkStr2 (str% "Inhabited") (str% "default")
-      let inhTy := Expr.mkForallE (Name.simple (str% "α")) typeU typeU .default
-      let inhApp0 := Expr.mkApp (Expr.mkConst inhName #[uLvl]) (Expr.mkBVar 0)
-      let inhApp1 := Expr.mkApp (Expr.mkConst inhName #[uLvl]) (Expr.mkBVar 1)
-      let inhMkTy :=
-        Expr.mkForallE (Name.simple (str% "α")) typeU
-          (Expr.mkForallE (Name.simple (str% "default")) (Expr.mkBVar 0) inhApp1 .default) .implicit
-      let iv : Ix.InductiveVal := {
-        cnst := { name := inhName, levelParams := #[uName], type := inhTy }
-        numParams := 1, numIndices := 0, all := #[inhName]
-        ctors := #[inhMk], numNested := 0
-        isRec := false, isUnsafe := false, isReflexive := false
-      }
-      let cMk : Ix.ConstructorVal := {
-        cnst := { name := inhMk, levelParams := #[uName], type := inhMkTy }
-        induct := inhName, cidx := 0, numParams := 1, numFields := 1, isUnsafe := false
-      }
-      env := registerCanonicalInductiveBlock env #[(iv, #[cMk])]
-      env := addDefnsToEnv env (generateStructProjections iv cMk #[inhDef] true).toList
-      env := env.addStructInfo {
-        structName := inhName, ctorName := inhMk, numParams := 1, isClass := true
-        fields := #[{ fieldName := Name.simple (str% "default"), projFnName := inhDef, fieldIdx := 0 }]
-      }
-      let topDefName := Name.simple (str% "default")
+  let boolConst := Expr.mkConst (Name.simple (str% "Bool")) #[]
+  let natConst := Expr.mkConst (Name.simple (str% "Nat")) #[]
+  let inhName := Name.simple (str% "Inhabited")
+  if !env.contains inhName && !modIdx.declByName.contains inhName then
+    let inhMk := Name.mkStr2 (str% "Inhabited") (str% "mk")
+    let inhDef := Name.mkStr2 (str% "Inhabited") (str% "default")
+    let inhTy := Expr.mkForallE (Name.simple (str% "α")) typeU typeU .default
+    let inhApp0 := Expr.mkApp (Expr.mkConst inhName #[uLvl]) (Expr.mkBVar 0)
+    let inhApp1 := Expr.mkApp (Expr.mkConst inhName #[uLvl]) (Expr.mkBVar 1)
+    let inhMkTy :=
+      Expr.mkForallE (Name.simple (str% "α")) typeU
+        (Expr.mkForallE (Name.simple (str% "default")) (Expr.mkBVar 0) inhApp1 .default) .implicit
+    let iv : Ix.InductiveVal := {
+      cnst := { name := inhName, levelParams := #[uName], type := inhTy }
+      numParams := 1, numIndices := 0, all := #[inhName]
+      ctors := #[inhMk], numNested := 0
+      isRec := false, isUnsafe := false, isReflexive := false
+    }
+    let cMk : Ix.ConstructorVal := {
+      cnst := { name := inhMk, levelParams := #[uName], type := inhMkTy }
+      induct := inhName, cidx := 0, numParams := 1, numFields := 1, isUnsafe := false
+    }
+    let env := registerCanonicalInductiveBlock env #[(iv, #[cMk])]
+    let env := addDefnsToEnv env (generateStructProjections iv cMk #[inhDef] true).toList
+    let env := env.addStructInfo {
+      structName := inhName, ctorName := inhMk, numParams := 1, isClass := true
+      fields := #[{ fieldName := Name.simple (str% "default"), projFnName := inhDef, fieldIdx := 0 }]
+    }
+    let topDefName := Name.simple (str% "default")
+    let env :=
       if !env.contains topDefName && !modIdx.declByName.contains topDefName then
         let topDefTy :=
           Expr.mkForallE (Name.simple (str% "α")) typeU
@@ -615,29 +610,41 @@ def seedCoreClassesBody (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := 
           Expr.mkLam (Name.simple (str% "α")) typeU
             (Expr.mkLam (Name.simple (str% "self")) inhApp0
               (Expr.mkProj inhName 0 (Expr.mkBVar 0)) .instImplicit) .implicit
-        env := env.addConst (.defnInfo {
+        env.addConst (.defnInfo {
           cnst := { name := topDefName, levelParams := #[uName], type := topDefTy }
           value := topDefVal, hints := .abbrev, safety := .safe, all := #[topDefName]
         })
-      let instInhNat := Name.simple (str% "instInhabitedNat")
+      else env
+    let instInhNat := Name.simple (str% "instInhabitedNat")
+    let env :=
       if !env.contains instInhNat && !modIdx.declByName.contains instInhNat then
-        env := env.addConst (.defnInfo {
+        let env := env.addConst (.defnInfo {
           cnst := { name := instInhNat, levelParams := #[], type := Expr.mkApp (Expr.mkConst inhName #[Level.mkZero]) natConst }
           value := Expr.mkAppN (Expr.mkConst inhMk #[Level.mkZero]) #[natConst, Expr.mkConst (Name.mkStr2 (str% "Nat") (str% "zero")) #[]]
           hints := .abbrev, safety := .safe, all := #[instInhNat]
         })
-        env := env.addInstance { instName := instInhNat, className := inhName }
-      let instInhBool := Name.simple (str% "instInhabitedBool")
-      if !env.contains instInhBool && !modIdx.declByName.contains instInhBool then
-        env := env.addConst (.defnInfo {
-          cnst := { name := instInhBool, levelParams := #[], type := Expr.mkApp (Expr.mkConst inhName #[Level.mkZero]) boolConst }
-          value := Expr.mkAppN (Expr.mkConst inhMk #[Level.mkZero]) #[boolConst, Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "false")) #[]]
-          hints := .abbrev, safety := .safe, all := #[instInhBool]
-        })
-        env := env.addInstance { instName := instInhBool, className := inhName }
+        env.addInstance { instName := instInhNat, className := inhName }
+      else env
+    let instInhBool := Name.simple (str% "instInhabitedBool")
+    if !env.contains instInhBool && !modIdx.declByName.contains instInhBool then
+      let env := env.addConst (.defnInfo {
+        cnst := { name := instInhBool, levelParams := #[], type := Expr.mkApp (Expr.mkConst inhName #[Level.mkZero]) boolConst }
+        value := Expr.mkAppN (Expr.mkConst inhMk #[Level.mkZero]) #[boolConst, Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "false")) #[]]
+        hints := .abbrev, safety := .safe, all := #[instInhBool]
+      })
+      env.addInstance { instName := instInhBool, className := inhName }
+    else env
+  else env
 
-    -- 10b. `BEq.{u} (α : Type u) : Type u`, `BEq.mk`, `BEq.beq`, `and`, `instBEqNat`, `instBEqBool`
-    let andBoolName := Name.simple (str% "and")
+/-- Part 4b of core prelude: `and` + `BEq` + Nat/Bool instances. -/
+def seedCoreBEq (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
+  let uName := Name.simple (str% "u")
+  let uLvl := Level.mkParam uName
+  let typeU := Expr.mkSort (Level.mkSucc uLvl)
+  let boolConst := Expr.mkConst (Name.simple (str% "Bool")) #[]
+  let natConst := Expr.mkConst (Name.simple (str% "Nat")) #[]
+  let andBoolName := Name.simple (str% "and")
+  let env :=
     if !env.contains andBoolName && !modIdx.declByName.contains andBoolName then
       let andVal :=
         Expr.mkLam (Name.simple (str% "x")) boolConst
@@ -648,118 +655,137 @@ def seedCoreClassesBody (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := 
                 Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "false")) #[],
                 Expr.mkBVar 0]) .default) .default
       let boolBinTy := Expr.mkForallE (Name.simple (str% "x")) boolConst (Expr.mkForallE (Name.simple (str% "y")) boolConst boolConst .default) .default
-      env := env.addConst (.defnInfo {
+      env.addConst (.defnInfo {
         cnst := { name := andBoolName, levelParams := #[], type := boolBinTy }
         value := andVal, hints := .abbrev, safety := .safe, all := #[andBoolName]
       })
-    let beqClsName := Name.simple (str% "BEq")
-    if !env.contains beqClsName && !modIdx.declByName.contains beqClsName then
-      let beqMk := Name.mkStr2 (str% "BEq") (str% "mk")
-      let beqFn := Name.mkStr2 (str% "BEq") (str% "beq")
-      let beqClsTy := Expr.mkForallE (Name.simple (str% "α")) typeU typeU .default
-      let beqFnDom :=
-        Expr.mkForallE Name.mkAnon (Expr.mkBVar 0)
-          (Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) boolConst .default) .default
-      let beqApp1 := Expr.mkApp (Expr.mkConst beqClsName #[uLvl]) (Expr.mkBVar 1)
-      let beqMkTy :=
-        Expr.mkForallE (Name.simple (str% "α")) typeU
-          (Expr.mkForallE (Name.simple (str% "beq")) beqFnDom beqApp1 .default) .implicit
-      let iv : Ix.InductiveVal := {
-        cnst := { name := beqClsName, levelParams := #[uName], type := beqClsTy }
-        numParams := 1, numIndices := 0, all := #[beqClsName]
-        ctors := #[beqMk], numNested := 0
-        isRec := false, isUnsafe := false, isReflexive := false
-      }
-      let cMk : Ix.ConstructorVal := {
-        cnst := { name := beqMk, levelParams := #[uName], type := beqMkTy }
-        induct := beqClsName, cidx := 0, numParams := 1, numFields := 1, isUnsafe := false
-      }
-      env := registerCanonicalInductiveBlock env #[(iv, #[cMk])]
-      env := addDefnsToEnv env (generateStructProjections iv cMk #[beqFn] true).toList
-      env := env.addStructInfo {
-        structName := beqClsName, ctorName := beqMk, numParams := 1, isClass := true
-        fields := #[{ fieldName := Name.simple (str% "beq"), projFnName := beqFn, fieldIdx := 0 }]
-      }
-      let instBEqNat := Name.simple (str% "instBEqNat")
+    else env
+  let beqClsName := Name.simple (str% "BEq")
+  if !env.contains beqClsName && !modIdx.declByName.contains beqClsName then
+    let beqMk := Name.mkStr2 (str% "BEq") (str% "mk")
+    let beqFn := Name.mkStr2 (str% "BEq") (str% "beq")
+    let beqClsTy := Expr.mkForallE (Name.simple (str% "α")) typeU typeU .default
+    let beqFnDom :=
+      Expr.mkForallE Name.mkAnon (Expr.mkBVar 0)
+        (Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) boolConst .default) .default
+    let beqApp1 := Expr.mkApp (Expr.mkConst beqClsName #[uLvl]) (Expr.mkBVar 1)
+    let beqMkTy :=
+      Expr.mkForallE (Name.simple (str% "α")) typeU
+        (Expr.mkForallE (Name.simple (str% "beq")) beqFnDom beqApp1 .default) .implicit
+    let iv : Ix.InductiveVal := {
+      cnst := { name := beqClsName, levelParams := #[uName], type := beqClsTy }
+      numParams := 1, numIndices := 0, all := #[beqClsName]
+      ctors := #[beqMk], numNested := 0
+      isRec := false, isUnsafe := false, isReflexive := false
+    }
+    let cMk : Ix.ConstructorVal := {
+      cnst := { name := beqMk, levelParams := #[uName], type := beqMkTy }
+      induct := beqClsName, cidx := 0, numParams := 1, numFields := 1, isUnsafe := false
+    }
+    let env := registerCanonicalInductiveBlock env #[(iv, #[cMk])]
+    let env := addDefnsToEnv env (generateStructProjections iv cMk #[beqFn] true).toList
+    let env := env.addStructInfo {
+      structName := beqClsName, ctorName := beqMk, numParams := 1, isClass := true
+      fields := #[{ fieldName := Name.simple (str% "beq"), projFnName := beqFn, fieldIdx := 0 }]
+    }
+    let instBEqNat := Name.simple (str% "instBEqNat")
+    let env :=
       if !env.contains instBEqNat && !modIdx.declByName.contains instBEqNat then
-        env := env.addConst (.defnInfo {
+        let env := env.addConst (.defnInfo {
           cnst := { name := instBEqNat, levelParams := #[], type := Expr.mkApp (Expr.mkConst beqClsName #[Level.mkZero]) natConst }
           value := Expr.mkAppN (Expr.mkConst beqMk #[Level.mkZero]) #[natConst, Expr.mkConst (Name.mkStr2 (str% "Nat") (str% "beq")) #[]]
           hints := .abbrev, safety := .safe, all := #[instBEqNat]
         })
-        env := env.addInstance { instName := instBEqNat, className := beqClsName }
-      let instBEqBool := Name.simple (str% "instBEqBool")
-      if !env.contains instBEqBool && !modIdx.declByName.contains instBEqBool then
-        let boolBeqVal :=
-          Expr.mkLam (Name.simple (str% "a")) boolConst
-            (Expr.mkLam (Name.simple (str% "b")) boolConst
-              (Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "casesOn")) #[Level.mkSucc Level.mkZero])
-                #[Expr.mkLam (Name.simple (str% "_")) boolConst boolConst .default,
-                  Expr.mkBVar 1,
-                  Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "casesOn")) #[Level.mkSucc Level.mkZero])
-                    #[Expr.mkLam (Name.simple (str% "_")) boolConst boolConst .default,
-                      Expr.mkBVar 0,
-                      Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "true")) #[],
-                      Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "false")) #[]],
-                  Expr.mkBVar 0]) .default) .default
-        env := env.addConst (.defnInfo {
-          cnst := { name := instBEqBool, levelParams := #[], type := Expr.mkApp (Expr.mkConst beqClsName #[Level.mkZero]) boolConst }
-          value := Expr.mkAppN (Expr.mkConst beqMk #[Level.mkZero]) #[boolConst, boolBeqVal]
-          hints := .abbrev, safety := .safe, all := #[instBEqBool]
-        })
-        env := env.addInstance { instName := instBEqBool, className := beqClsName }
+        env.addInstance { instName := instBEqNat, className := beqClsName }
+      else env
+    let instBEqBool := Name.simple (str% "instBEqBool")
+    if !env.contains instBEqBool && !modIdx.declByName.contains instBEqBool then
+      let boolBeqVal :=
+        Expr.mkLam (Name.simple (str% "a")) boolConst
+          (Expr.mkLam (Name.simple (str% "b")) boolConst
+            (Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "casesOn")) #[Level.mkSucc Level.mkZero])
+              #[Expr.mkLam (Name.simple (str% "_")) boolConst boolConst .default,
+                Expr.mkBVar 1,
+                Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "casesOn")) #[Level.mkSucc Level.mkZero])
+                  #[Expr.mkLam (Name.simple (str% "_")) boolConst boolConst .default,
+                    Expr.mkBVar 0,
+                    Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "true")) #[],
+                    Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "false")) #[]],
+                Expr.mkBVar 0]) .default) .default
+      let env := env.addConst (.defnInfo {
+        cnst := { name := instBEqBool, levelParams := #[], type := Expr.mkApp (Expr.mkConst beqClsName #[Level.mkZero]) boolConst }
+        value := Expr.mkAppN (Expr.mkConst beqMk #[Level.mkZero]) #[boolConst, boolBeqVal]
+        hints := .abbrev, safety := .safe, all := #[instBEqBool]
+      })
+      env.addInstance { instName := instBEqBool, className := beqClsName }
+    else env
+  else env
 
-    -- 10c. `Coe.{u, v} (α : Type u) (β : Type v) : Type (max u v)`, `Coe.mk`, `Coe.coe`
-    let coeClsName := Name.simple (str% "Coe")
-    if !env.contains coeClsName && !modIdx.declByName.contains coeClsName then
-      let coeMk := Name.mkStr2 (str% "Coe") (str% "mk")
-      let coeFn := Name.mkStr2 (str% "Coe") (str% "coe")
-      let typeV := Expr.mkSort (Level.mkSucc vLvl)
-      let typeMaxUV := Expr.mkSort (Level.mkSucc (Level.mkMax uLvl vLvl))
-      let coeClsTy :=
-        Expr.mkForallE (Name.simple (str% "α")) typeU
-          (Expr.mkForallE (Name.simple (str% "β")) typeV typeMaxUV .default) .default
-      let coeFnDom := Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) (Expr.mkBVar 1) .default
-      let coeApp := Expr.mkAppN (Expr.mkConst coeClsName #[uLvl, vLvl]) #[Expr.mkBVar 2, Expr.mkBVar 1]
-      let coeMkTy :=
-        Expr.mkForallE (Name.simple (str% "α")) typeU
-          (Expr.mkForallE (Name.simple (str% "β")) typeV
-            (Expr.mkForallE (Name.simple (str% "coe")) coeFnDom coeApp .default)
-            .implicit) .implicit
-      let iv : Ix.InductiveVal := {
-        cnst := { name := coeClsName, levelParams := #[uName, vName], type := coeClsTy }
-        numParams := 2, numIndices := 0, all := #[coeClsName]
-        ctors := #[coeMk], numNested := 0
-        isRec := false, isUnsafe := false, isReflexive := false
-      }
-      let cMk : Ix.ConstructorVal := {
-        cnst := { name := coeMk, levelParams := #[uName, vName], type := coeMkTy }
-        induct := coeClsName, cidx := 0, numParams := 2, numFields := 1, isUnsafe := false
-      }
-      env := registerCanonicalInductiveBlock env #[(iv, #[cMk])]
-      env := addDefnsToEnv env (generateStructProjections iv cMk #[coeFn] true).toList
-      env := env.addStructInfo {
-        structName := coeClsName, ctorName := coeMk, numParams := 2, isClass := true
-        fields := #[{ fieldName := Name.simple (str% "coe"), projFnName := coeFn, fieldIdx := 0 }]
-      }
-  return env
+/-- Part 4c of core prelude: `Coe` class. -/
+def seedCoreCoe (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
+  let uName := Name.simple (str% "u")
+  let vName := Name.simple (str% "v")
+  let uLvl := Level.mkParam uName
+  let vLvl := Level.mkParam vName
+  let typeU := Expr.mkSort (Level.mkSucc uLvl)
+  let coeClsName := Name.simple (str% "Coe")
+  if !env.contains coeClsName && !modIdx.declByName.contains coeClsName then
+    let coeMk := Name.mkStr2 (str% "Coe") (str% "mk")
+    let coeFn := Name.mkStr2 (str% "Coe") (str% "coe")
+    let typeV := Expr.mkSort (Level.mkSucc vLvl)
+    let typeMaxUV := Expr.mkSort (Level.mkSucc (Level.mkMax uLvl vLvl))
+    let coeClsTy :=
+      Expr.mkForallE (Name.simple (str% "α")) typeU
+        (Expr.mkForallE (Name.simple (str% "β")) typeV typeMaxUV .default) .default
+    let coeFnDom := Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) (Expr.mkBVar 1) .default
+    let coeApp := Expr.mkAppN (Expr.mkConst coeClsName #[uLvl, vLvl]) #[Expr.mkBVar 2, Expr.mkBVar 1]
+    let coeMkTy :=
+      Expr.mkForallE (Name.simple (str% "α")) typeU
+        (Expr.mkForallE (Name.simple (str% "β")) typeV
+          (Expr.mkForallE (Name.simple (str% "coe")) coeFnDom coeApp .default)
+          .implicit) .implicit
+    let iv : Ix.InductiveVal := {
+      cnst := { name := coeClsName, levelParams := #[uName, vName], type := coeClsTy }
+      numParams := 2, numIndices := 0, all := #[coeClsName]
+      ctors := #[coeMk], numNested := 0
+      isRec := false, isUnsafe := false, isReflexive := false
+    }
+    let cMk : Ix.ConstructorVal := {
+      cnst := { name := coeMk, levelParams := #[uName, vName], type := coeMkTy }
+      induct := coeClsName, cidx := 0, numParams := 2, numFields := 1, isUnsafe := false
+    }
+    let env := registerCanonicalInductiveBlock env #[(iv, #[cMk])]
+    let env := addDefnsToEnv env (generateStructProjections iv cMk #[coeFn] true).toList
+    env.addStructInfo {
+      structName := coeClsName, ctorName := coeMk, numParams := 2, isClass := true
+      fields := #[{ fieldName := Name.simple (str% "coe"), projFnName := coeFn, fieldIdx := 0 }]
+    }
+  else env
 
-/-- Part 4 of core prelude: on-demand `Inhabited`, `BEq`, `Coe`. -/
+/-- Outlined body of `seedCoreClasses` (100% first-order, split for narrow Aiur chips). -/
+def seedCoreClassesBody (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
+  let env := seedCoreInhabited env modIdx
+  let env := seedCoreBEq env modIdx
+  seedCoreCoe env modIdx
+
+/-- Part 4 of core prelude: on-demand `Inhabited`, `BEq`, `Coe` (100% first-order, structural on `Stx`). -/
+def stxHasCoreClassRef : Stx → Bool
+  | .ident _ _ idF =>
+    let c := (Name.components (FName.toIxName idF)).headD (str% "")
+    c == (str% "Inhabited") || c == (str% "default") || c == (str% "BEq") || c == (str% "DecidableEq") || c == (str% "Coe")
+  | .atom _ v => Sym.beq v (s% "==") || Sym.beq v (s% "!=") || Sym.beq v (s% "&&")
+  | .node _ _ as => stxHasCoreClassRef as
+  | .scons h t => if stxHasCoreClassRef h then true else stxHasCoreClassRef t
+  | _ => false
+
 def seedCoreClasses (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
-  let rec stxHasRefOrOp : Nat → Stx → Bool
-    | 0, _ => false
-    | _ + 1, .ident _ _ idF =>
-      let c := (Name.components (FName.toIxName idF)).headD (str% "")
-      c == (str% "Inhabited") || c == (str% "default") || c == (str% "BEq") || c == (str% "DecidableEq") || c == (str% "Coe")
-    | _, .atom _ v => Sym.beq v (s% "==") || Sym.beq v (s% "!=") || Sym.beq v (s% "&&")
-    | f + 1, .node _ _ as => as.any (stxHasRefOrOp f)
-    | _, _ => false
-  let needsCoreClasses := modIdx.decls.any fun d => stxHasRefOrOp 64 d.stx
-  if needsCoreClasses then seedCoreClassesBody env modIdx else env
+  let rec anyDeclNeeds : List ModuleDecl → Bool
+    | [] => false
+    | d :: rest => if stxHasCoreClassRef d.stx then true else anyDeclNeeds rest
+  if anyDeclNeeds modIdx.decls.toList then seedCoreClassesBody env modIdx else env
 
-/-- Part 5a of core prelude: on-demand `LE`, `LT`, `GE`, `GT`. -/
-def seedCoreOrderRel (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.run do
-  let mut env := env
+/-- Part 5a of core prelude: on-demand `LE`, `LT`, `GE`, `GT` (100% first-order). -/
+def seedCoreOrderRel (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
   let uName := Name.simple (str% "u")
   let uLvl := Level.mkParam uName
   let typeU := Expr.mkSort (Level.mkSucc uLvl)
@@ -767,21 +793,22 @@ def seedCoreOrderRel (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.
   let natConst := Expr.mkConst (Name.simple (str% "Nat")) #[]
   let zLvl := Level.mkZero
   let leName := Name.simple (str% "LE")
-  if !env.contains leName && !modIdx.declByName.contains leName then
-    let leApp0 := Expr.mkApp (Expr.mkConst leName #[uLvl]) (Expr.mkBVar 0)
-    let leRelTy :=
-      Expr.mkForallE (Name.simple (str% "α")) typeU
-        (Expr.mkForallE (Name.simple (str% "self")) leApp0
-          (Expr.mkForallE (Name.simple (str% "a")) (Expr.mkBVar 1)
-            (Expr.mkForallE (Name.simple (str% "b")) (Expr.mkBVar 2) prop .default) .default)
-          .instImplicit) .implicit
-    env := env.addConst (.axiomInfo { cnst := { name := leName, levelParams := #[uName], type := Expr.mkForallE (Name.simple (str% "α")) typeU typeU .default }, isUnsafe := false })
-    env := env.addConst (.axiomInfo { cnst := { name := Name.mkStr2 (str% "LE") (str% "le"), levelParams := #[uName], type := leRelTy }, isUnsafe := false })
-    env := env.addConst (.axiomInfo { cnst := { name := Name.mkStr2 (str% "GE") (str% "ge"), levelParams := #[uName], type := leRelTy }, isUnsafe := false })
-    let instLENat := Name.simple (str% "instLENat")
-    env := env.addConst (.axiomInfo { cnst := { name := instLENat, levelParams := #[], type := Expr.mkApp (Expr.mkConst leName #[zLvl]) natConst }, isUnsafe := false })
-    env := env.addInstance { instName := instLENat, className := leName }
-
+  let env :=
+    if !env.contains leName && !modIdx.declByName.contains leName then
+      let leApp0 := Expr.mkApp (Expr.mkConst leName #[uLvl]) (Expr.mkBVar 0)
+      let leRelTy :=
+        Expr.mkForallE (Name.simple (str% "α")) typeU
+          (Expr.mkForallE (Name.simple (str% "self")) leApp0
+            (Expr.mkForallE (Name.simple (str% "a")) (Expr.mkBVar 1)
+              (Expr.mkForallE (Name.simple (str% "b")) (Expr.mkBVar 2) prop .default) .default)
+            .instImplicit) .implicit
+      let env := env.addConst (.axiomInfo { cnst := { name := leName, levelParams := #[uName], type := Expr.mkForallE (Name.simple (str% "α")) typeU typeU .default }, isUnsafe := false })
+      let env := env.addConst (.axiomInfo { cnst := { name := Name.mkStr2 (str% "LE") (str% "le"), levelParams := #[uName], type := leRelTy }, isUnsafe := false })
+      let env := env.addConst (.axiomInfo { cnst := { name := Name.mkStr2 (str% "GE") (str% "ge"), levelParams := #[uName], type := leRelTy }, isUnsafe := false })
+      let instLENat := Name.simple (str% "instLENat")
+      let env := env.addConst (.axiomInfo { cnst := { name := instLENat, levelParams := #[], type := Expr.mkApp (Expr.mkConst leName #[zLvl]) natConst }, isUnsafe := false })
+      env.addInstance { instName := instLENat, className := leName }
+    else env
   let ltName := Name.simple (str% "LT")
   if !env.contains ltName && !modIdx.declByName.contains ltName then
     let ltApp0 := Expr.mkApp (Expr.mkConst ltName #[uLvl]) (Expr.mkBVar 0)
@@ -791,84 +818,81 @@ def seedCoreOrderRel (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.
           (Expr.mkForallE (Name.simple (str% "a")) (Expr.mkBVar 1)
             (Expr.mkForallE (Name.simple (str% "b")) (Expr.mkBVar 2) prop .default) .default)
           .instImplicit) .implicit
-    env := env.addConst (.axiomInfo { cnst := { name := ltName, levelParams := #[uName], type := Expr.mkForallE (Name.simple (str% "α")) typeU typeU .default }, isUnsafe := false })
-    env := env.addConst (.axiomInfo { cnst := { name := Name.mkStr2 (str% "LT") (str% "lt"), levelParams := #[uName], type := ltRelTy }, isUnsafe := false })
-    env := env.addConst (.axiomInfo { cnst := { name := Name.mkStr2 (str% "GT") (str% "gt"), levelParams := #[uName], type := ltRelTy }, isUnsafe := false })
+    let env := env.addConst (.axiomInfo { cnst := { name := ltName, levelParams := #[uName], type := Expr.mkForallE (Name.simple (str% "α")) typeU typeU .default }, isUnsafe := false })
+    let env := env.addConst (.axiomInfo { cnst := { name := Name.mkStr2 (str% "LT") (str% "lt"), levelParams := #[uName], type := ltRelTy }, isUnsafe := false })
+    let env := env.addConst (.axiomInfo { cnst := { name := Name.mkStr2 (str% "GT") (str% "gt"), levelParams := #[uName], type := ltRelTy }, isUnsafe := false })
     let instLTNat := Name.simple (str% "instLTNat")
-    env := env.addConst (.axiomInfo { cnst := { name := instLTNat, levelParams := #[], type := Expr.mkApp (Expr.mkConst ltName #[zLvl]) natConst }, isUnsafe := false })
-    env := env.addInstance { instName := instLTNat, className := ltName }
-  return env
+    let env := env.addConst (.axiomInfo { cnst := { name := instLTNat, levelParams := #[], type := Expr.mkApp (Expr.mkConst ltName #[zLvl]) natConst }, isUnsafe := false })
+    env.addInstance { instName := instLTNat, className := ltName }
+  else env
 
-/-- Part 5b of core prelude: on-demand `Decidable`, `dite`, `ite`, and decidability instances. -/
-def seedCoreDecidable (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.run do
-  let mut env := env
+/-- Part 5b-1: `Decidable`, `dite`, and `ite` definitions. -/
+def seedCoreDecidableBase (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
   let uName := Name.simple (str% "u")
   let uLvl := Level.mkParam uName
   let type0 := Expr.mkSort (Level.mkSucc Level.mkZero)
   let sortU := Expr.mkSort uLvl
   let prop := Expr.mkProp
-  let natConst := Expr.mkConst (Name.simple (str% "Nat")) #[]
-  let eqName := Name.simple (str% "Eq")
   let notName := Name.simple (str% "Not")
-  let truePropName := Name.simple (str% "True")
-  let falsePropName := Name.simple (str% "False")
   let decName := Name.simple (str% "Decidable")
   let isTrueName  := Name.mkStr2 (str% "Decidable") (str% "isTrue")
   let isFalseName := Name.mkStr2 (str% "Decidable") (str% "isFalse")
-  if !env.contains decName && !modIdx.declByName.contains decName then
-    let decTy := Expr.mkForallE (Name.simple (str% "p")) prop type0 .default
-    let decApp1 := Expr.mkApp (Expr.mkConst decName #[]) (Expr.mkBVar 1)
-    let isTrueTy :=
-      Expr.mkForallE (Name.simple (str% "p")) prop
-        (Expr.mkForallE (Name.simple (str% "h")) (Expr.mkBVar 0) decApp1 .default) .implicit
-    let isFalseTy :=
-      Expr.mkForallE (Name.simple (str% "p")) prop
-        (Expr.mkForallE (Name.simple (str% "h")) (Expr.mkApp (Expr.mkConst notName #[]) (Expr.mkBVar 0)) decApp1 .default) .implicit
-    let ivDec : Ix.InductiveVal := {
-      cnst := { name := decName, levelParams := #[], type := decTy }
-      numParams := 1, numIndices := 0, all := #[decName]
-      ctors := #[isTrueName, isFalseName], numNested := 0
-      isRec := false, isUnsafe := false, isReflexive := false
-    }
-    let cTrue : Ix.ConstructorVal := {
-      cnst := { name := isTrueName, levelParams := #[], type := isTrueTy }
-      induct := decName, cidx := 0, numParams := 1, numFields := 1, isUnsafe := false
-    }
-    let cFalse : Ix.ConstructorVal := {
-      cnst := { name := isFalseName, levelParams := #[], type := isFalseTy }
-      induct := decName, cidx := 1, numParams := 1, numFields := 1, isUnsafe := false
-    }
-    env := registerCanonicalInductiveBlock env #[(ivDec, #[cTrue, cFalse])]
-    env := { env with classSet := env.classSet.insert decName }
-
+  let env :=
+    if !env.contains decName && !modIdx.declByName.contains decName then
+      let decTy := Expr.mkForallE (Name.simple (str% "p")) prop type0 .default
+      let decApp1 := Expr.mkApp (Expr.mkConst decName #[]) (Expr.mkBVar 1)
+      let isTrueTy :=
+        Expr.mkForallE (Name.simple (str% "p")) prop
+          (Expr.mkForallE (Name.simple (str% "h")) (Expr.mkBVar 0) decApp1 .default) .implicit
+      let isFalseTy :=
+        Expr.mkForallE (Name.simple (str% "p")) prop
+          (Expr.mkForallE (Name.simple (str% "h")) (Expr.mkApp (Expr.mkConst notName #[]) (Expr.mkBVar 0)) decApp1 .default) .implicit
+      let ivDec : Ix.InductiveVal := {
+        cnst := { name := decName, levelParams := #[], type := decTy }
+        numParams := 1, numIndices := 0, all := #[decName]
+        ctors := #[isTrueName, isFalseName], numNested := 0
+        isRec := false, isUnsafe := false, isReflexive := false
+      }
+      let cTrue : Ix.ConstructorVal := {
+        cnst := { name := isTrueName, levelParams := #[], type := isTrueTy }
+        induct := decName, cidx := 0, numParams := 1, numFields := 1, isUnsafe := false
+      }
+      let cFalse : Ix.ConstructorVal := {
+        cnst := { name := isFalseName, levelParams := #[], type := isFalseTy }
+        induct := decName, cidx := 1, numParams := 1, numFields := 1, isUnsafe := false
+      }
+      let env := registerCanonicalInductiveBlock env #[(ivDec, #[cTrue, cFalse])]
+      { env with classSet := env.classSet.insert decName }
+    else env
   let diteName := Name.simple (str% "dite")
-  if !env.contains diteName && !modIdx.declByName.contains diteName then
-    let decC := Expr.mkApp (Expr.mkConst decName #[]) (Expr.mkBVar 0)
-    let tDom := Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) (Expr.mkBVar 3) .default
-    let eDom := Expr.mkForallE Name.mkAnon (Expr.mkApp (Expr.mkConst notName #[]) (Expr.mkBVar 2)) (Expr.mkBVar 4) .default
-    let diteTy :=
-      Expr.mkForallE (Name.simple (str% "α")) sortU
-        (Expr.mkForallE (Name.simple (str% "c")) prop
-          (Expr.mkForallE (Name.simple (str% "h")) decC
-            (Expr.mkForallE (Name.simple (str% "t")) tDom
-              (Expr.mkForallE (Name.simple (str% "e")) eDom (Expr.mkBVar 4) .default) .default)
-            .instImplicit) .default) .implicit
-    let decOnC := Expr.mkApp (Expr.mkConst decName #[]) (Expr.mkBVar 3)
-    let motive := Expr.mkLam (Name.simple (str% "_")) decOnC (Expr.mkBVar 5) .default
-    let casesCall := Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "Decidable") (str% "casesOn")) #[uLvl])
-      #[Expr.mkBVar 3, motive, Expr.mkBVar 2, Expr.mkBVar 1, Expr.mkBVar 0]
-    let diteVal :=
-      Expr.mkLam (Name.simple (str% "α")) sortU
-        (Expr.mkLam (Name.simple (str% "c")) prop
-          (Expr.mkLam (Name.simple (str% "h")) decC
-            (Expr.mkLam (Name.simple (str% "t")) tDom
-              (Expr.mkLam (Name.simple (str% "e")) eDom casesCall .default) .default)
-            .instImplicit) .default) .implicit
-    env := env.addConst (.defnInfo {
-      cnst := { name := diteName, levelParams := #[uName], type := diteTy }
-      value := diteVal, hints := .abbrev, safety := .safe, all := #[diteName]
-    })
-
+  let env :=
+    if !env.contains diteName && !modIdx.declByName.contains diteName then
+      let decC := Expr.mkApp (Expr.mkConst decName #[]) (Expr.mkBVar 0)
+      let tDom := Expr.mkForallE Name.mkAnon (Expr.mkBVar 1) (Expr.mkBVar 3) .default
+      let eDom := Expr.mkForallE Name.mkAnon (Expr.mkApp (Expr.mkConst notName #[]) (Expr.mkBVar 2)) (Expr.mkBVar 4) .default
+      let diteTy :=
+        Expr.mkForallE (Name.simple (str% "α")) sortU
+          (Expr.mkForallE (Name.simple (str% "c")) prop
+            (Expr.mkForallE (Name.simple (str% "h")) decC
+              (Expr.mkForallE (Name.simple (str% "t")) tDom
+                (Expr.mkForallE (Name.simple (str% "e")) eDom (Expr.mkBVar 4) .default) .default)
+              .instImplicit) .default) .implicit
+      let decOnC := Expr.mkApp (Expr.mkConst decName #[]) (Expr.mkBVar 3)
+      let motive := Expr.mkLam (Name.simple (str% "_")) decOnC (Expr.mkBVar 5) .default
+      let casesCall := Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "Decidable") (str% "casesOn")) #[uLvl])
+        #[Expr.mkBVar 3, motive, Expr.mkBVar 2, Expr.mkBVar 1, Expr.mkBVar 0]
+      let diteVal :=
+        Expr.mkLam (Name.simple (str% "α")) sortU
+          (Expr.mkLam (Name.simple (str% "c")) prop
+            (Expr.mkLam (Name.simple (str% "h")) decC
+              (Expr.mkLam (Name.simple (str% "t")) tDom
+                (Expr.mkLam (Name.simple (str% "e")) eDom casesCall .default) .default)
+              .instImplicit) .default) .implicit
+      env.addConst (.defnInfo {
+        cnst := { name := diteName, levelParams := #[uName], type := diteTy }
+        value := diteVal, hints := .abbrev, safety := .safe, all := #[diteName]
+      })
+    else env
   let iteName := Name.simple (str% "ite")
   if !env.contains iteName && !modIdx.declByName.contains iteName then
     let decC := Expr.mkApp (Expr.mkConst decName #[]) (Expr.mkBVar 0)
@@ -890,31 +914,45 @@ def seedCoreDecidable (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id
             (Expr.mkLam (Name.simple (str% "t")) (Expr.mkBVar 2)
               (Expr.mkLam (Name.simple (str% "e")) (Expr.mkBVar 3) diteCall .default) .default)
             .instImplicit) .default) .implicit
-    env := env.addConst (.defnInfo {
+    env.addConst (.defnInfo {
       cnst := { name := iteName, levelParams := #[uName], type := iteTy }
       value := iteVal, hints := .abbrev, safety := .safe, all := #[iteName]
     })
+  else env
 
+/-- Part 5b-2: `Decidable` instances and `Classical.propDecidable`. -/
+def seedCoreDecidableInsts (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
+  let prop := Expr.mkProp
+  let natConst := Expr.mkConst (Name.simple (str% "Nat")) #[]
+  let eqName := Name.simple (str% "Eq")
+  let notName := Name.simple (str% "Not")
+  let truePropName := Name.simple (str% "True")
+  let falsePropName := Name.simple (str% "False")
+  let decName := Name.simple (str% "Decidable")
+  let isTrueName  := Name.mkStr2 (str% "Decidable") (str% "isTrue")
+  let isFalseName := Name.mkStr2 (str% "Decidable") (str% "isFalse")
   let instDecTrue := Name.simple (str% "instDecidableTrue")
-  if !env.contains instDecTrue && !modIdx.declByName.contains instDecTrue then
-    let trueC := Expr.mkConst truePropName #[]
-    env := env.addConst (.defnInfo {
-      cnst := { name := instDecTrue, levelParams := #[], type := Expr.mkApp (Expr.mkConst decName #[]) trueC }
-      value := Expr.mkAppN (Expr.mkConst isTrueName #[]) #[trueC, Expr.mkConst (Name.mkStr2 (str% "True") (str% "intro")) #[]]
-      hints := .abbrev, safety := .safe, all := #[instDecTrue]
-    })
-    env := env.addInstance { instName := instDecTrue, className := decName }
-
+  let env :=
+    if !env.contains instDecTrue && !modIdx.declByName.contains instDecTrue then
+      let trueC := Expr.mkConst truePropName #[]
+      let env := env.addConst (.defnInfo {
+        cnst := { name := instDecTrue, levelParams := #[], type := Expr.mkApp (Expr.mkConst decName #[]) trueC }
+        value := Expr.mkAppN (Expr.mkConst isTrueName #[]) #[trueC, Expr.mkConst (Name.mkStr2 (str% "True") (str% "intro")) #[]]
+        hints := .abbrev, safety := .safe, all := #[instDecTrue]
+      })
+      env.addInstance { instName := instDecTrue, className := decName }
+    else env
   let instDecFalse := Name.simple (str% "instDecidableFalse")
-  if !env.contains instDecFalse && !modIdx.declByName.contains instDecFalse then
-    let falseC := Expr.mkConst falsePropName #[]
-    env := env.addConst (.defnInfo {
-      cnst := { name := instDecFalse, levelParams := #[], type := Expr.mkApp (Expr.mkConst decName #[]) falseC }
-      value := Expr.mkAppN (Expr.mkConst isFalseName #[]) #[falseC, Expr.mkLam (Name.simple (str% "h")) falseC (Expr.mkBVar 0) .default]
-      hints := .abbrev, safety := .safe, all := #[instDecFalse]
-    })
-    env := env.addInstance { instName := instDecFalse, className := decName }
-
+  let env :=
+    if !env.contains instDecFalse && !modIdx.declByName.contains instDecFalse then
+      let falseC := Expr.mkConst falsePropName #[]
+      let env := env.addConst (.defnInfo {
+        cnst := { name := instDecFalse, levelParams := #[], type := Expr.mkApp (Expr.mkConst decName #[]) falseC }
+        value := Expr.mkAppN (Expr.mkConst isFalseName #[]) #[falseC, Expr.mkLam (Name.simple (str% "h")) falseC (Expr.mkBVar 0) .default]
+        hints := .abbrev, safety := .safe, all := #[instDecFalse]
+      })
+      env.addInstance { instName := instDecFalse, className := decName }
+    else env
   let zLvl := Level.mkZero
   let oneLvl := Level.mkSucc zLvl
   let mkNatRelDecTy (relConst : Ix.Expr) : Ix.Expr :=
@@ -940,17 +978,19 @@ def seedCoreDecidable (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id
     (Name.simple (str% "instDecidableLTNat"), mkNatRelDecTy ltNatRel),
     (Name.simple (str% "instDecidableGTNat"), mkNatRelDecTy gtNatRel)
   ]
-  env := addDecInstAxiomsIfMissing modIdx decName env decInstAxioms
-
+  let env := addDecInstAxiomsIfMissing modIdx decName env decInstAxioms
   let classDecName := Name.mkStr2 (str% "Classical") (str% "propDecidable")
   if !env.contains classDecName && !modIdx.declByName.contains classDecName then
     let classDecTy := Expr.mkForallE (Name.simple (str% "p")) prop (Expr.mkApp (Expr.mkConst decName #[]) (Expr.mkBVar 0)) .default
-    env := env.addConst (.axiomInfo { cnst := { name := classDecName, levelParams := #[], type := classDecTy }, isUnsafe := false })
-  return env
+    env.addConst (.axiomInfo { cnst := { name := classDecName, levelParams := #[], type := classDecTy }, isUnsafe := false })
+  else env
 
-/-- Part 5c of core prelude: on-demand `Subtype` and `Sigma`. -/
-def seedCoreSubSigma (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.run do
-  let mut env := env
+/-- Part 5b of core prelude: on-demand `Decidable`, `dite`, `ite`, and instances (split for narrow chips). -/
+def seedCoreDecidable (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
+  seedCoreDecidableInsts (seedCoreDecidableBase env modIdx) modIdx
+
+/-- Part 5c of core prelude: on-demand `Subtype` and `Sigma` (100% first-order). -/
+def seedCoreSubSigma (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
   let uName := Name.simple (str% "u")
   let vName := Name.simple (str% "v")
   let uLvl := Level.mkParam uName
@@ -959,42 +999,43 @@ def seedCoreSubSigma (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.
   let sortU := Expr.mkSort uLvl
   let prop := Expr.mkProp
   let subName := Name.simple (str% "Subtype")
-  if !env.contains subName && !modIdx.declByName.contains subName then
-    let subMk   := Name.mkStr2 (str% "Subtype") (str% "mk")
-    let subVal  := Name.mkStr2 (str% "Subtype") (str% "val")
-    let subProp := Name.mkStr2 (str% "Subtype") (str% "property")
-    let sortMax1U := Expr.mkSort (Level.mkMax (Level.mkSucc Level.mkZero) uLvl)
-    let predDom := Expr.mkForallE Name.mkAnon (Expr.mkBVar 0) prop .default
-    let subType :=
-      Expr.mkForallE (Name.simple (str% "α")) sortU
-        (Expr.mkForallE (Name.simple (str% "p")) predDom sortMax1U .default) .implicit
-    let subApp := Expr.mkAppN (Expr.mkConst subName #[uLvl]) #[Expr.mkBVar 3, Expr.mkBVar 2]
-    let subMkTy :=
-      Expr.mkForallE (Name.simple (str% "α")) sortU
-        (Expr.mkForallE (Name.simple (str% "p")) predDom
-          (Expr.mkForallE (Name.simple (str% "val")) (Expr.mkBVar 1)
-            (Expr.mkForallE (Name.simple (str% "property")) (Expr.mkApp (Expr.mkBVar 1) (Expr.mkBVar 0)) subApp .default)
-            .default) .implicit) .implicit
-    let ivSub : Ix.InductiveVal := {
-      cnst := { name := subName, levelParams := #[uName], type := subType }
-      numParams := 2, numIndices := 0, all := #[subName]
-      ctors := #[subMk], numNested := 0
-      isRec := false, isUnsafe := false, isReflexive := false
-    }
-    let cSubMk : Ix.ConstructorVal := {
-      cnst := { name := subMk, levelParams := #[uName], type := subMkTy }
-      induct := subName, cidx := 0, numParams := 2, numFields := 2, isUnsafe := false
-    }
-    env := registerCanonicalInductiveBlock env #[(ivSub, #[cSubMk])]
-    env := addDefnsToEnv env (generateStructProjections ivSub cSubMk #[subVal, subProp] false).toList
-    env := env.addStructInfo {
-      structName := subName, ctorName := subMk, numParams := 2
-      fields := #[
-        { fieldName := Name.simple (str% "val"),      projFnName := subVal,  fieldIdx := 0 },
-        { fieldName := Name.simple (str% "property"), projFnName := subProp, fieldIdx := 1 }
-      ]
-    }
-
+  let env :=
+    if !env.contains subName && !modIdx.declByName.contains subName then
+      let subMk   := Name.mkStr2 (str% "Subtype") (str% "mk")
+      let subVal  := Name.mkStr2 (str% "Subtype") (str% "val")
+      let subProp := Name.mkStr2 (str% "Subtype") (str% "property")
+      let sortMax1U := Expr.mkSort (Level.mkMax (Level.mkSucc Level.mkZero) uLvl)
+      let predDom := Expr.mkForallE Name.mkAnon (Expr.mkBVar 0) prop .default
+      let subType :=
+        Expr.mkForallE (Name.simple (str% "α")) sortU
+          (Expr.mkForallE (Name.simple (str% "p")) predDom sortMax1U .default) .implicit
+      let subApp := Expr.mkAppN (Expr.mkConst subName #[uLvl]) #[Expr.mkBVar 3, Expr.mkBVar 2]
+      let subMkTy :=
+        Expr.mkForallE (Name.simple (str% "α")) sortU
+          (Expr.mkForallE (Name.simple (str% "p")) predDom
+            (Expr.mkForallE (Name.simple (str% "val")) (Expr.mkBVar 1)
+              (Expr.mkForallE (Name.simple (str% "property")) (Expr.mkApp (Expr.mkBVar 1) (Expr.mkBVar 0)) subApp .default)
+              .default) .implicit) .implicit
+      let ivSub : Ix.InductiveVal := {
+        cnst := { name := subName, levelParams := #[uName], type := subType }
+        numParams := 2, numIndices := 0, all := #[subName]
+        ctors := #[subMk], numNested := 0
+        isRec := false, isUnsafe := false, isReflexive := false
+      }
+      let cSubMk : Ix.ConstructorVal := {
+        cnst := { name := subMk, levelParams := #[uName], type := subMkTy }
+        induct := subName, cidx := 0, numParams := 2, numFields := 2, isUnsafe := false
+      }
+      let env := registerCanonicalInductiveBlock env #[(ivSub, #[cSubMk])]
+      let env := addDefnsToEnv env (generateStructProjections ivSub cSubMk #[subVal, subProp] false).toList
+      env.addStructInfo {
+        structName := subName, ctorName := subMk, numParams := 2
+        fields := #[
+          { fieldName := Name.simple (str% "val"),      projFnName := subVal,  fieldIdx := 0 },
+          { fieldName := Name.simple (str% "property"), projFnName := subProp, fieldIdx := 1 }
+        ]
+      }
+    else env
   let sigName := Name.simple (str% "Sigma")
   if !env.contains sigName && !modIdx.declByName.contains sigName then
     let sigMk  := Name.mkStr2 (str% "Sigma") (str% "mk")
@@ -1023,44 +1064,48 @@ def seedCoreSubSigma (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv := Id.
       cnst := { name := sigMk, levelParams := #[uName, vName], type := sigMkTy }
       induct := sigName, cidx := 0, numParams := 2, numFields := 2, isUnsafe := false
     }
-    env := registerCanonicalInductiveBlock env #[(ivSig, #[cSigMk])]
-    env := addDefnsToEnv env (generateStructProjections ivSig cSigMk #[sigFst, sigSnd] false).toList
-    env := env.addStructInfo {
+    let env := registerCanonicalInductiveBlock env #[(ivSig, #[cSigMk])]
+    let env := addDefnsToEnv env (generateStructProjections ivSig cSigMk #[sigFst, sigSnd] false).toList
+    env.addStructInfo {
       structName := sigName, ctorName := sigMk, numParams := 2
       fields := #[
         { fieldName := Name.simple (str% "fst"), projFnName := sigFst, fieldIdx := 0 },
         { fieldName := Name.simple (str% "snd"), projFnName := sigSnd, fieldIdx := 1 }
       ]
     }
-  return env
+  else env
 
-/-- Scan syntax to decide which wave-2 prelude parts (`Order`, `Decidable`, `Subtype`/`Sigma`) are needed. -/
-def stxNeedsWave2Prelude : Nat → Stx → Bool × Bool × Bool
-  | 0, _ => (false, false, false)
-  | _ + 1, .ident _ _ idF =>
+/-- Scan syntax to decide which wave-2 prelude parts (`Order`, `Decidable`, `Subtype`/`Sigma`) are needed (100% first-order, structural on `Stx`). -/
+def stxNeedsWave2Prelude : Stx → Bool × Bool × Bool
+  | .ident _ _ idF =>
     let c := (Name.components (FName.toIxName idF)).headD (str% "")
     let ord := c == (str% "LE") || c == (str% "LT") || c == (str% "GE") || c == (str% "GT")
     let dec := c == (str% "Decidable") || c == (str% "DecidableEq") || c == (str% "dite") || c == (str% "ite")
     let sub := c == (str% "Subtype") || c == (str% "Sigma")
     (ord, dec, sub)
-  | _, .atom _ v =>
+  | .atom _ v =>
     let ord := Sym.beq v (s% "<") || Sym.beq v (s% "≤") || Sym.beq v (s% "<=") ||
                Sym.beq v (s% ">") || Sym.beq v (s% "≥") || Sym.beq v (s% ">=")
     let dec := Sym.beq v (s% "if")
     (ord, dec, false)
-  | f + 1, .node _ k as =>
+  | .node _ k as =>
     let isIf := k == SyntaxKindF.ifTerm
-    as.foldl (fun (o1, d1, s1) child =>
-      let (o2, d2, s2) := stxNeedsWave2Prelude f child
-      (o1 || o2, d1 || d2, s1 || s2)) (isIf, isIf, false)
-  | _, _ => (false, false, false)
+    let (o, d, s) := stxNeedsWave2Prelude as
+    (isIf || o, isIf || d, s)
+  | .scons child rest =>
+    let (o1, d1, s1) := stxNeedsWave2Prelude child
+    let (o2, d2, s2) := stxNeedsWave2Prelude rest
+    (o1 || o2, d1 || d2, s1 || s2)
+  | _ => (false, false, false)
 
-/-- Part 5 of core prelude: on-demand Order (`LE`, `LT`, `GE`, `GT`), `Decidable`/`dite`/`ite`, `Subtype`, `Sigma`. -/
+/-- Part 5 of core prelude: on-demand Order (`LE`, `LT`, `GE`, `GT`), `Decidable`/`dite`/`ite`, `Subtype`, `Sigma` (100% first-order). -/
 def seedCoreOrder (env : IxElabEnv) (modIdx : ModuleIndex) : IxElabEnv :=
-  let (needsOrder, needsDecidable, needsSubSigma) :=
-    modIdx.decls.foldl (fun (o1, d1, s1) decl =>
-      let (o2, d2, s2) := stxNeedsWave2Prelude 64 decl.stx
-      (o1 || o2, d1 || d2, s1 || s2)) (false, false, false)
+  let rec goDecls : List ModuleDecl → Bool → Bool → Bool → Bool × Bool × Bool
+    | [], o1, d1, s1 => (o1, d1, s1)
+    | decl :: rest, o1, d1, s1 =>
+      let (o2, d2, s2) := stxNeedsWave2Prelude decl.stx
+      goDecls rest (o1 || o2) (d1 || d2) (s1 || s2)
+  let (needsOrder, needsDecidable, needsSubSigma) := goDecls modIdx.decls.toList false false false
   let env1 := if needsOrder || needsDecidable then seedCoreOrderRel env modIdx else env
   let env2 := if needsDecidable then seedCoreDecidable env1 modIdx else env1
   if needsSubSigma then seedCoreSubSigma env2 modIdx else env2
@@ -1276,14 +1321,19 @@ def seedLeanInitArith (env : IxElabEnv) : IxElabEnv := Id.run do
 
 /-! ## Auto-Bound Implicit Parameters & Attributes -/
 
-/-- Extract `@[attr₁, attr₂, ...]` attribute names from a declaration's `modifiers` node. -/
-def extractDeclAttributes (modsNode : Stx) : Array Ix.Name :=
-  (Syntax.getArgs modsNode).filterMap fun child =>
+def extractDeclAttributesLoop : List Stx → List Ix.Name → Array Ix.Name
+  | [], rev => Array.mk rev.reverse
+  | child :: rest, rev =>
     match child with
     | .ident _ _ idF =>
       let id := FName.toIxName idF
-      if Name.isAnonymous id then none else some id
-    | _               => none
+      if Name.isAnonymous id then extractDeclAttributesLoop rest rev
+      else extractDeclAttributesLoop rest (id :: rev)
+    | _ => extractDeclAttributesLoop rest rev
+
+/-- Extract `@[attr₁, attr₂, ...]` attribute names from a declaration's `modifiers` node. -/
+def extractDeclAttributes (modsNode : Stx) : Array Ix.Name :=
+  extractDeclAttributesLoop (Syntax.getArgs modsNode).toList []
 
 /-- True if `id` is a single-component Greek (`α..ω`) or single lowercase ASCII (`a..z`) identifier
     eligible for Lean 4 auto-implicit parameter binding (`{α : _}`). -/
@@ -1302,75 +1352,97 @@ def insertNameListSet (s : NameSet) : List Ix.Name → NameSet
   | [] => s
   | n :: rest => insertNameListSet (s.insert n) rest
 
-def scanAutoImplicitBindersWith (recScan : NameSet → Stx → List Ix.Name → List Ix.Name) :
-    NameSet → List Ix.Name → List Stx → NameSet × List Ix.Name
-  | bSet, a, [] => (bSet, a)
-  | bSet, a, bs :: rest =>
-    let g := decodeBinderNode bs
-    let a' := match g.typeStx? with
-      | some ts => recScan bSet ts a
-      | none => a
-    scanAutoImplicitBindersWith recScan (insertNameListSet bSet g.names.toList) a' rest
+inductive AutoImpWork where
+  | stx (bound : NameSet) (s : Stx)
+  | binders (bound : NameSet) (bs : List Stx) (body : Stx)
+  | letBinders (outerBound : NameSet) (isRec : Bool) (letId : Ix.Name)
+      (bound : NameSet) (bs : List Stx) (optTy val body : Stx)
 
-def scanAutoImplicitArgsWith (recScan : NameSet → Stx → List Ix.Name → List Ix.Name)
-    (bound : NameSet) : List Ix.Name → List Stx → List Ix.Name
-  | a, [] => a
-  | a, child :: rest => scanAutoImplicitArgsWith recScan bound (recScan bound child a) rest
+def prependStxWork (bound : NameSet) : List Stx → List AutoImpWork → List AutoImpWork
+  | [], tail => tail
+  | child :: rest, tail => AutoImpWork.stx bound child :: prependStxWork bound rest tail
 
-/-- Structurally recursive syntax scanner for auto-implicit candidates (non-mutual `Nat.rec`,
-    zero `WellFounded.fix`, zero `Nat.brecOn`, O(1) kernel reduction). -/
+/-- Structurally recursive worklist syntax scanner for auto-implicit candidates
+    (100% first-order, single `Nat.rec`, zero `let rec`/`WellFounded.fix`/`opaqueId`). -/
+def scanAutoImplicitWork (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (env : IxElabEnv) : Nat → List AutoImpWork → List Ix.Name → List Ix.Name
+  | 0, _, acc => acc
+  | _, [], acc => acc
+  | f + 1, item :: rest, acc =>
+    match item with
+    | .binders bound bs body =>
+      match bs with
+      | [] => scanAutoImplicitWork scope modIdx env f (.stx bound body :: rest) acc
+      | b :: moreBs =>
+        let g := decodeBinderNode b
+        let bound' := insertNameListSet bound g.names.toList
+        let next := AutoImpWork.binders bound' moreBs body :: rest
+        match g.typeStx? with
+        | some ts => scanAutoImplicitWork scope modIdx env f (.stx bound ts :: next) acc
+        | none => scanAutoImplicitWork scope modIdx env f next acc
+    | .letBinders outerBound isRec letId bound bs optTy val body =>
+      match bs with
+      | [] =>
+        let boundVal := if isRec && !Name.isAnonymous letId then bound.insert letId else bound
+        let boundBody := if Name.isAnonymous letId then outerBound else outerBound.insert letId
+        scanAutoImplicitWork scope modIdx env f
+          (.stx bound optTy :: .stx boundVal val :: .stx boundBody body :: rest) acc
+      | b :: moreBs =>
+        let g := decodeBinderNode b
+        let bound' := insertNameListSet bound g.names.toList
+        let next := AutoImpWork.letBinders outerBound isRec letId bound' moreBs optTy val body :: rest
+        match g.typeStx? with
+        | some ts => scanAutoImplicitWork scope modIdx env f (.stx bound ts :: next) acc
+        | none => scanAutoImplicitWork scope modIdx env f next acc
+    | .stx bound stx =>
+      match stx with
+      | .ident _ _ idF =>
+        let id := FName.toIxName idF
+        let acc' :=
+          if isAutoImplicitCandidate id && !bound.contains id && !acc.contains id then
+            let res := resolveIdentInScopeMap scope modIdx env.consts id
+            let isKnown := env.contains res || modIdx.declByName.contains res ||
+                           env.isCtor res || modIdx.isModuleCtor res
+            if isKnown then acc else acc ++ [id]
+          else acc
+        scanAutoImplicitWork scope modIdx env f rest acc'
+      | .node _ kF args =>
+        let k := FName.toIxName kF
+        if k == SyntaxKind.typeTerm || k == SyntaxKind.sortTerm ||
+           k == SyntaxKind.explicitTerm || k == SyntaxKind.projTerm then
+          if k == SyntaxKind.projTerm then
+            scanAutoImplicitWork scope modIdx env f (.stx bound (args.getD 0 .missing) :: rest) acc
+          else scanAutoImplicitWork scope modIdx env f rest acc
+        else if k == SyntaxKind.forallTerm then
+          let isKw := match args[0]? with
+            | some (.atom _ kw) => Sym.beq kw (s% "forall") || Sym.beq kw (s% "∀")
+            | _ => false
+          let bNode := if isKw then args.getD 1 .missing else args.getD 0 .missing
+          let body  := if isKw then args.getD 4 .missing else args.getD 3 .missing
+          scanAutoImplicitWork scope modIdx env f
+            (.binders bound (Syntax.getArgs bNode).toList body :: rest) acc
+        else if k == SyntaxKind.funTerm then
+          let bNode := args.getD 1 .missing
+          let body  := args.getD 3 .missing
+          scanAutoImplicitWork scope modIdx env f
+            (.binders bound (Syntax.getArgs bNode).toList body :: rest) acc
+        else if k == SyntaxKind.letTerm || k == SyntaxKind.letBorrowTerm || k == SyntaxKind.letRecTerm then
+          let isLong := k != SyntaxKind.letTerm
+          let idStx  := if isLong then args.getD 3 .missing else args.getD 2 .missing
+          let bNode  := if isLong then args.getD 4 .missing else args.getD 3 .missing
+          let optTy  := if isLong then args.getD 5 .missing else args.getD 4 .missing
+          let val    := if isLong then args.getD 7 .missing else args.getD 6 .missing
+          let body   := if isLong then args.getD 9 .missing else args.getD 8 .missing
+          let letId  := Syntax.getId idStx
+          scanAutoImplicitWork scope modIdx env f
+            (.letBinders bound (k == SyntaxKind.letRecTerm) letId bound (Syntax.getArgs bNode).toList optTy val body :: rest) acc
+        else
+          scanAutoImplicitWork scope modIdx env f (prependStxWork bound args.toList rest) acc
+      | _ => scanAutoImplicitWork scope modIdx env f rest acc
+
 def scanAutoImplicitStx (scope : ScopeSnapshot) (modIdx : ModuleIndex)
-    (env : IxElabEnv) : Nat → NameSet → Stx → List Ix.Name → List Ix.Name
-  | 0, _, _, acc => acc
-  | f + 1, bound, stx, acc =>
-    let recScan := scanAutoImplicitStx scope modIdx env f
-    match stx with
-    | .ident _ _ idF =>
-      let id := FName.toIxName idF
-      if isAutoImplicitCandidate id && !bound.contains id && !acc.contains id then
-        let res := resolveIdentInScopeMap scope modIdx env.consts id
-        let isKnown := env.contains res || modIdx.declByName.contains res ||
-                       env.isCtor res || modIdx.isModuleCtor res
-        if isKnown then acc else acc ++ [id]
-      else
-        acc
-    | .node _ kF args =>
-      let k := FName.toIxName kF
-      if k == SyntaxKind.typeTerm || k == SyntaxKind.sortTerm ||
-         k == SyntaxKind.explicitTerm || k == SyntaxKind.projTerm then
-        if k == SyntaxKind.projTerm then
-          recScan bound (args.getD 0 .missing) acc
-        else acc
-      else if k == SyntaxKind.forallTerm then
-        let isKw := match args[0]? with
-          | some (.atom _ kw) => Sym.beq kw (s% "forall") || Sym.beq kw (s% "∀")
-          | _ => false
-        let bNode := if isKw then args.getD 1 .missing else args.getD 0 .missing
-        let body  := if isKw then args.getD 4 .missing else args.getD 3 .missing
-        let (bound', acc') := scanAutoImplicitBindersWith recScan bound acc (Syntax.getArgs bNode).toList
-        recScan bound' body acc'
-      else if k == SyntaxKind.funTerm then
-        let bNode := args.getD 1 .missing
-        let body  := args.getD 3 .missing
-        let (bound', acc') := scanAutoImplicitBindersWith recScan bound acc (Syntax.getArgs bNode).toList
-        recScan bound' body acc'
-      else if k == SyntaxKind.letTerm || k == SyntaxKind.letBorrowTerm || k == SyntaxKind.letRecTerm then
-        let isLong := k != SyntaxKind.letTerm
-        let idStx  := if isLong then args.getD 3 .missing else args.getD 2 .missing
-        let bNode  := if isLong then args.getD 4 .missing else args.getD 3 .missing
-        let optTy  := if isLong then args.getD 5 .missing else args.getD 4 .missing
-        let val    := if isLong then args.getD 7 .missing else args.getD 6 .missing
-        let body   := if isLong then args.getD 9 .missing else args.getD 8 .missing
-        let letId  := Syntax.getId idStx
-        let (boundB, acc1) := scanAutoImplicitBindersWith recScan bound acc (Syntax.getArgs bNode).toList
-        let acc2 := recScan boundB optTy acc1
-        let boundVal := if k == SyntaxKind.letRecTerm && !Name.isAnonymous letId then boundB.insert letId else boundB
-        let acc3 := recScan boundVal val acc2
-        let boundBody := if Name.isAnonymous letId then bound else bound.insert letId
-        recScan boundBody body acc3
-      else
-        scanAutoImplicitArgsWith recScan bound acc args.toList
-    | _ => acc
+    (env : IxElabEnv) (fuel : Nat) (bound : NameSet) (stx : Stx) (acc : List Ix.Name) : List Ix.Name :=
+  scanAutoImplicitWork scope modIdx env (Nat.add (Stx.totalNodes stx) (Nat.mul fuel 8)) [.stx bound stx] acc
 
 /-- Scan `paramGroups` and `optTypeNode` for unbound auto-implicit candidates, returning
     implicit `{id : _}` `ParsedBinderGroup`s in left-to-right appearance order.
@@ -1439,6 +1511,103 @@ def elabInductiveHeaderWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
       let lvlParams := Array.mk (decl.univParams ++ decl.scope.levelNames ++ st.autoBoundUnivs).eraseDups
       return (paramFVars.size, nIndices, lvlParams, fullType)
 
+/-! ## Soundness Validation Helpers (Constructor Targets, Unresolved Recursion, Transitive Safety) -/
+
+/-- Strip up to `fuel` leading `.forallE` binders (modulo `.mdata`) to expose the result type. -/
+def stripForallBody : Nat → Ix.Expr → Ix.Expr
+  | 0, e => e
+  | fuel + 1, e =>
+    match stripMData e with
+    | .forallE _ _ body _ _ => stripForallBody fuel body
+    | other => other
+
+/-- Check that the first `numParams` arguments in a constructor's return type are the exact
+    parameter De Bruijn variables `bvar (numFields + numParams - 1 - j)`. -/
+def checkCtorParamArgsLoop (args : Array Ix.Expr) (numParams numFields : Nat) : Nat → Nat → Bool
+  | 0, _ => true
+  | rem + 1, j =>
+    let expectedBVar := numFields + (numParams - 1 - j)
+    match stripMData (arrayGetD args j Expr.mkProp) with
+    | .bvar k _ =>
+      if Nat.beq k expectedBVar then checkCtorParamArgsLoop args numParams numFields rem (j + 1)
+      else false
+    | _ => false
+
+/-- Validate that a constructor's closed type returns an application of `indName` applied to its
+    `numParams` parameter variables (preventing e.g. `inductive Fake : Prop | proof : False`). -/
+def checkCtorReturnType (indName : Ix.Name) (numParams numFields : Nat) (ctorFullType : Ix.Expr) : Bool :=
+  let retBody := stripForallBody 256 ctorFullType
+  let (head, args) := getAppFnArgs retBody
+  match head with
+  | .const nm _ _ =>
+    nm == indName && args.size >= numParams &&
+    checkCtorParamArgsLoop args numParams numFields numParams 0
+  | _ => false
+
+def nameInList (target : Ix.Name) : List Ix.Name → Bool
+  | [] => false
+  | n :: rest => if n == target then true else nameInList target rest
+
+def collectModuleDeclNames : List ModuleDecl → List Ix.Name
+  | [] => []
+  | d :: rest => d.fullName :: collectModuleDeclNames rest
+
+/-- First-order check whether `e` contains any `.const nm _` with `nm ∈ names`. -/
+def exprMentionsNameInList (names : List Ix.Name) : Ix.Expr → Bool
+  | .const nm _ _ => nameInList nm names
+  | .app f a _ => exprMentionsNameInList names f || exprMentionsNameInList names a
+  | .lam _ d b _ _ => exprMentionsNameInList names d || exprMentionsNameInList names b
+  | .forallE _ d b _ _ => exprMentionsNameInList names d || exprMentionsNameInList names b
+  | .letE _ t v b _ _ =>
+    exprMentionsNameInList names t || exprMentionsNameInList names v || exprMentionsNameInList names b
+  | .proj _ _ s _ => exprMentionsNameInList names s
+  | .mdata _ b _ => exprMentionsNameInList names b
+  | _ => false
+
+def constInfoIsUnsafe : Ix.ConstantInfo → Bool
+  | .axiomInfo a  => a.isUnsafe
+  | .defnInfo d   => match d.safety with | .unsafe => true | _ => false
+  | .opaqueInfo o => o.isUnsafe
+  | .inductInfo i => i.isUnsafe
+  | .ctorInfo c   => c.isUnsafe
+  | .recInfo r    => r.isUnsafe
+  | .thmInfo _    => false
+  | .quotInfo _   => false
+
+def constInfoIsNonSafe : Ix.ConstantInfo → Bool
+  | .axiomInfo a  => a.isUnsafe
+  | .defnInfo d   => match d.safety with | .safe => false | _ => true
+  | .opaqueInfo o => o.isUnsafe
+  | .inductInfo i => i.isUnsafe
+  | .ctorInfo c   => c.isUnsafe
+  | .recInfo r    => r.isUnsafe
+  | .thmInfo _    => false
+  | .quotInfo _   => false
+
+/-- Check whether `e` references any constant disallowed at `(declIsUnsafe, declIsPartial)`.
+    - `unsafe` decls may reference anything.
+    - `partial` decls may reference `safe` or `partial`, but NOT `unsafe`.
+    - `safe` decls may ONLY reference `safe` constants (neither `unsafe` nor `partial`). -/
+def exprViolatesSafety (env : IxElabEnv) (declIsUnsafe declIsPartial : Bool) : Ix.Expr → Bool :=
+  if declIsUnsafe then fun _ => false
+  else
+    let rec go : Ix.Expr → Bool
+      | .const nm _ _ =>
+        match env.find? nm with
+        | some ci => if declIsPartial then constInfoIsUnsafe ci else constInfoIsNonSafe ci
+        | none => false
+      | .app f a _ => go f || go a
+      | .lam _ d b _ _ => go d || go b
+      | .forallE _ d b _ _ => go d || go b
+      | .letE _ t v b _ _ => go t || go v || go b
+      | .proj nm _ s _ =>
+        (match env.find? nm with
+         | some ci => if declIsPartial then constInfoIsUnsafe ci else constInfoIsNonSafe ci
+         | none => false) || go s
+      | .mdata _ b _ => go b
+      | _ => false
+    go
+
 /-- Elaborate a single constructor `| shortId binders [: optType]` of an inductive `decl`. -/
 def elabOneConstructorWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix.Expr)
     (decl : ModuleDecl) (lvlParams : Array Ix.Name)
@@ -1478,7 +1647,13 @@ def elabOneConstructorWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxEl
         let fullCtorTy := defaultUnassignedExprLevelMVars fullCtorTy
         if hasExprMVar fullCtorTy then
           throwElabError (str% "unsolved metavariables in constructor type") (some ctorStx)
+        let numFields := fieldFVars.size + extraFields
+        if !checkCtorReturnType decl.fullName paramFVars.size numFields fullCtorTy then
+          throwElabError (str% "constructor return type must target the inductive type being declared") (some ctorStx)
         let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
+        let stNow ← get
+        if exprViolatesSafety stNow.env isUnsafe false fullCtorTy then
+          throwElabError (str% "safe constructor cannot reference unsafe or partial declaration") (some ctorStx)
         let ctxNow ← read
         let bcs : Array Ixon.BinderContract := allFVars.filterMap fun fv =>
           (ctxNow.lctx.findFVar? fv).map (·.contract)
@@ -1491,7 +1666,7 @@ def elabOneConstructorWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxEl
           induct    := decl.fullName
           cidx      := cidx
           numParams := paramFVars.size
-          numFields := fieldFVars.size + extraFields
+          numFields := numFields
           isUnsafe  := isUnsafe
         }
         return (cval, bcs, retContract)
@@ -1652,6 +1827,9 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
         if hasExprMVar ctorTy then
           throwElabError (str% "unsolved metavariables in structure constructor type") (some decl.stx)
         let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
+        let stNow ← get
+        if exprViolatesSafety stNow.env isUnsafe false ctorTy then
+          throwElabError (str% "safe structure cannot reference unsafe or partial declaration") (some decl.stx)
         let tpSafety : Lean.DefinitionSafety := if isUnsafe then .unsafe else .safe
         let ctxNow ← read
         let bcs : Array Ixon.BinderContract := allFVars.filterMap fun fv =>
@@ -1894,6 +2072,9 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
       let (nParams, nIndices, lvlParams, indType) ← elabInductiveHeaderWith elabTermFn decl fuel
       if hasExprMVar indType then
         throwElabError (str% "unsolved metavariables in inductive header type") (some decl.stx)
+      let stHdr ← get
+      if exprViolatesSafety stHdr.env isUnsafe false indType then
+        throwElabError (str% "safe inductive cannot reference unsafe or partial declaration") (some decl.stx)
       let tempIndVal : Ix.InductiveVal := {
         cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
         numParams := nParams, numIndices := nIndices, all := allNames
@@ -1941,7 +2122,7 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
         let ctors ← elabCtorsList decl lvlParams paramGroups ctorStxs.toList 0 []
         let isRec := ctors.any fun cv =>
           let (_, fieldDecls, _) := openForallTelescope (cv.numParams + cv.numFields) cv.cnst.type (str% "rc") 0 #[] #[]
-          (fieldDecls.extract cv.numParams fieldDecls.size).any fun fd =>
+          (Stx.arraySlice fieldDecls cv.numParams fieldDecls.size).any fun fd =>
             !(collectRefsInSet indNameSet fd.domain).isEmpty
         let indVal : Ix.InductiveVal := {
           cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
@@ -1960,7 +2141,7 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
           let ctors ← elabCtorsList decl lvlParams paramGroups children.toList 0 []
           let isRec := ctors.any fun cv =>
             let (_, fieldDecls, _) := openForallTelescope (cv.numParams + cv.numFields) cv.cnst.type (str% "rc") 0 #[] #[]
-            (fieldDecls.extract cv.numParams fieldDecls.size).any fun fd =>
+            (Stx.arraySlice fieldDecls cv.numParams fieldDecls.size).any fun fd =>
               !(collectRefsInSet indNameSet fd.domain).isEmpty
           let indVal : Ix.InductiveVal := {
             cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
@@ -2098,6 +2279,8 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
 
   let sigInfos ← elabSigsLoop decls.toList []
 
+  let sccNames := collectModuleDeclNames decls.toList
+
   -- Step 2: Elaborate bodies for all non-axiom declarations in the SCC
   let rec elabValueBodiesLoop :
       List (ModuleDecl × Array Ix.Name × Ix.Expr × Array Ixon.BinderContract × Ixon.ValueContract) →
@@ -2112,6 +2295,10 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
       if k == SyntaxKind.axiomDecl then
         if hasExprMVar sigFullType then
           throwElabError (str% "unsolved metavariables in axiom type") (some cmd)
+        let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg cmd 0)
+        let stAx ← get
+        if exprViolatesSafety stAx.env isUnsafe false sigFullType then
+          throwElabError (str% "safe axiom cannot reference unsafe or partial declaration") (some cmd)
         elabValueBodiesLoop rest revDefs
       else
         modify fun st => match st with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, initLvlParams.toList, #[]⟩
@@ -2227,9 +2414,15 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
 
         -- If this is a single recursive definition, try lowering structural `casesOn` self-recursion to `recOn`
         let stNow ← get
+        let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg cmd 0)
         let finalVal :=
           if isRecursive && decls.size == 1 then tryLowerStructuralRecToRecOn stNow.env decl.fullName finalVal
           else finalVal
+        if !isUnsafe && !isPartial && exprMentionsNameInList sccNames finalVal then
+          throwElabError (str% "unresolved recursion in non-partial/non-unsafe declaration") (some cmd)
+        if exprViolatesSafety stNow.env isUnsafe isPartial finalType ||
+           exprViolatesSafety stNow.env isUnsafe isPartial finalVal then
+          throwElabError (str% "declaration references unsafe or partial constant") (some cmd)
 
         modifyEnv (·.addContracts decl.fullName finalBcs retContract finalLcs)
 
@@ -2248,7 +2441,6 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
           if decl.kind == .abbrev || attrs.contains (Name.simple (str% "reducible")) || attrs.contains (Name.simple (str% "inline")) then .abbrev
           else if decl.kind == .thm || decl.kind == .opaqueDecl || attrs.contains (Name.simple (str% "irreducible")) then .opaque
           else .regular 1
-        let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg cmd 0)
         let safety : Ix.DefinitionSafety :=
           if isUnsafe then .unsaf
           else if isPartial then .part

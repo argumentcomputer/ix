@@ -327,8 +327,8 @@ attribute [circuit_group "ixfe_hot_enc_fname"]   Ix.Frontend.Circuit.Wire.encode
 attribute [circuit_group "ixfe_hot_enc_varnat"]  Ix.Frontend.Circuit.Wire.encodeVarNatFuel
 attribute [circuit_group "ixfe_hot_enc_u8"]      Ix.Frontend.Circuit.Wire.u8ListEncodeAcc
 attribute [circuit_group "ixfe_hot_enc_name"]    Ix.Frontend.Circuit.Wire.encodeNameAcc
-attribute [circuit_group "ixfe_hot_enc_expr"]    Ix.Frontend.Circuit.Wire.encodeExprAcc
-attribute [circuit_group "ixfe_hot_enc_const"]   Ix.Frontend.Circuit.Wire.encodeConstantAcc
+attribute [circuit_group "ixfe_hot_enc_expr"]    Ix.Frontend.Circuit.Wire.encodeExprAcc?
+attribute [circuit_group "ixfe_hot_enc_const"]   Ix.Frontend.Circuit.Wire.encodeConstantAcc?
 attribute [circuit_group "ixfe_hot_dec_stx"]     Ix.Frontend.Circuit.Wire.decodeSyntaxFuel
 attribute [circuit_group "ixfe_hot_dec_fname"]   Ix.Frontend.Circuit.Wire.decodeFNameFuel
 attribute [circuit_group "ixfe_hot_dec_varnat"]  Ix.Frontend.Circuit.Wire.decodeVarNatLoop

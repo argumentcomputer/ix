@@ -1494,12 +1494,12 @@ theorem test_wire_injectivity_linked :
     (∀ n₁ n₂, encodeVarNat n₁ .nil = encodeVarNat n₂ .nil → n₁ = n₂) ∧
     (∀ s₁ s₂, Stx.WellFormed s₁ → Stx.WellFormed s₂ →
       encodeSyntaxAcc s₁ .nil = encodeSyntaxAcc s₂ .nil → Stx.stripInfo s₁ = Stx.stripInfo s₂) ∧
-    (∀ e₁ e₂, encodeAlphaEnv e₁ = encodeAlphaEnv e₂ →
+    (∀ e₁ e₂ bs, encodeAlphaEnv? e₁ = some bs → encodeAlphaEnv? e₂ = some bs →
       (envSortedConsts e₁).map constantInfoAlphaCanon =
         (envSortedConsts e₂).map constantInfoAlphaCanon) :=
   ⟨fun _ _ h => encodeVarNat_injective h,
    fun _ _ h1 h2 h => encodeSyntaxAcc_injective h1 h2 h,
-   fun e₁ e₂ h => encodeAlphaEnv_injective e₁ e₂ h⟩
+   fun e₁ e₂ bs h1 h2 => encodeAlphaEnv?_injective e₁ e₂ bs h1 h2⟩
 
 def testE3WireCodecResult : Except String Bool := do
   -- 1. Arbitrary-precision `encodeVarNat` / `decodeVarNat` round-trip (including ≥ 2^119 and 256-bit BN254 prime)
@@ -1545,11 +1545,11 @@ def testE3WireCodecResult : Except String Bool := do
   if !utf8Dec.ok || utf8Dec.val != utf8Sym || utf8Dec.rest != .nil then
     throw "E3 decodeSym failed to round-trip valid UTF-8 '∀α→ℕ'"
 
-  -- 4. Faithful distinct encoding of `DataValue.ofSyntax`
+  -- 4. Fail-closed refusal of `DataValue.ofSyntax` (never silently collapsed)
   let dv1 : Ix.DataValue := .ofSyntax (.atom .none "alpha")
   let dv2 : Ix.DataValue := .ofSyntax (.atom .none "beta")
-  if encodeDataValueAcc dv1 .nil == encodeDataValueAcc dv2 .nil then
-    throw "E3 encodeDataValueAcc collapsed distinct DataValue.ofSyntax payloads!"
+  if (encodeDataValueAcc? dv1 .nil).isSome || (encodeDataValueAcc? dv2 .nil).isSome then
+    throw "E3 encodeDataValueAcc? must fail closed (none) on DataValue.ofSyntax!"
 
   -- 5. `Stx` encode/decode round-trip
   let (stx, _) ← parseSource "def f (x : Nat) : Nat := x" "<e3.ix>"
@@ -1867,10 +1867,318 @@ def testE12LiteAndElabCmdResult : Except String Bool := do
     let badOk ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind badBytes propSrc useLite
     if badOk then
       throw s!"ElabCmd: verifyElabClaimAnyKind accepted tampered claim for kind={repr kind} lite={useLite}"
+
+  -- 3b. ElabCmd: inductive-ending module `--kind single` round-trip (non-lite & lite),
+  --     empty-module `--kind single` rejection, and non-lite `--kind ixon --with-exports` refusal
+  let indEndSrc := "inductive SoloCli : Type\n  | x : SoloCli\n  | y : SoloCli"
+  for useLite in [false, true] do
+    let (cl, _, _, _) ← Ix.Cli.ElabCmd.buildElabArtifacts indEndSrc "<cli-ind>" .singleConst false false false useLite
+    let ok ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind (Ixon.ElabClaim.ser cl) indEndSrc useLite
+    if !ok then
+      throw s!"ElabCmd: singleConst round-trip failed on inductive-ending module (lite={useLite})"
+    match Ix.Cli.ElabCmd.buildElabArtifacts "" "<empty>" .singleConst true false false useLite with
+    | .ok _ => throw s!"ElabCmd: accepted empty module for --kind single (lite={useLite})"
+    | .error _ => pure ()
+    let fakeEmpty : Ixon.ElabClaim := {
+      kind := .singleConst, seedPrelude := true,
+      sourceAddr := Address.blake3Pure "".toUTF8,
+      outputAddr := Address.blake3Pure "zero".toUTF8
+    }
+    let emptyOk ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind (Ixon.ElabClaim.ser fakeEmpty) "" useLite
+    if emptyOk then
+      throw s!"ElabCmd: verifyElabClaimAnyKind accepted empty module for --kind single (lite={useLite})"
+  match Ix.Cli.ElabCmd.buildElabArtifacts propSrc "<cli-ixon-exp>" .ixonEnv false false true false with
+  | .ok _ => throw "ElabCmd: accepted unsupported non-lite --kind ixon --with-exports"
+  | .error _ => pure ()
   return true
 
 def testE12LiteAndElabCmd : Bool :=
   match testE12LiteAndElabCmdResult with
+  | .ok b => b
+  | .error _ => false
+
+/-! ## 24. Red-Team Soundness, >64-Command Fuel, and E12-Lite Fail-Closed Hardening -/
+
+def testRedTeamHardeningResult : Except String Bool := do
+  -- 1. > 64 commands (80 defs) must ALL elaborate with zero silent tail truncation
+  let defs80 := String.intercalate "\n" ((List.range 80).map fun i => s!"def d{i} : Nat := {i}")
+  let (stx80, _) ← parseModuleWithEnv defs80 "<80cmds>"
+  let env80M ← elabModuleSyntax stx80 IxElabEnv.empty true
+  let env80P ← elabModuleSyntaxCorePure stx80 IxElabEnv.empty true
+  for i in [0, 63, 64, 79] do
+    let nm := Name.simple s!"d{i}"
+    if !env80M.contains nm then
+      throw s!"80-cmd monadic elab silently dropped {nm}"
+    if !env80P.contains nm then
+      throw s!"80-cmd CorePure elab silently dropped {nm}"
+  -- Verify Pass 1 fuel exhaustion fails closed (returns `.error`, never `.ok`)
+  let oneStx := Syntax.mkNode SyntaxKind.defDecl #[]
+  match Ix.Frontend.processCommandListPass1 0 [oneStx] {} with
+  | .ok _ => throw "processCommandListPass1 returned .ok on fuel = 0!"
+  | .error _ => pure ()
+
+  -- 2. Concrete soundness escapes must be refused by BOTH monadic & CorePure elaborators
+  let badProgs : List (String × String) := [
+    ("non-function app (0 : Nat) 0",
+      "theorem bogus : False := (0 : Nat) 0"),
+    ("proj head args ignored in isDefEq",
+      "structure Box : Type where\n  f : Nat → Nat\ntheorem bogus (b : Box) : Eq (b.f 0) (b.f 1) := by rfl"),
+    ("unresolved self recursion theorem",
+      "theorem bogus : False := bogus"),
+    ("unresolved self recursion def",
+      "def loop (n : Nat) : Nat := loop n"),
+    ("unresolved mutual recursion",
+      "def mutA : False := mutB\ndef mutB : False := mutA"),
+    ("unresolved let rec recursion",
+      "theorem bogus : False := let rec loop : False := loop; loop"),
+    ("bogus constructor return type (False)",
+      "inductive Fake : Prop\n  | proof : False"),
+    ("bogus constructor parameter argument",
+      "inductive FakeP (α : Type) : Prop\n  | proof : FakeP Nat"),
+    ("safe def referencing unsafe def",
+      "unsafe def uVal : Nat := 1\ndef sVal : Nat := uVal"),
+    ("safe theorem referencing partial def",
+      "partial def pFalse : False := pFalse\ntheorem bogus : False := pFalse"),
+    ("partial def referencing unsafe def",
+      "unsafe def uVal : Nat := 1\npartial def pVal : Nat := uVal"),
+    ("safe inductive referencing unsafe def",
+      "unsafe axiom UType : Type\ninductive BadInd : Type\n  | mk (x : UType) : BadInd")
+  ]
+  for (label, src) in badProgs do
+    let (stx, _) ← parseModuleWithEnv src s!"<{label}>"
+    match elabModuleSyntax stx IxElabEnv.empty true with
+    | .ok _ => throw s!"monadic elab ACCEPTED soundness escape: {label}"
+    | .error _ => pure ()
+    match elabModuleSyntaxCorePure stx IxElabEnv.empty true with
+    | .ok _ => throw s!"CorePure elab ACCEPTED soundness escape: {label}"
+    | .error _ => pure ()
+
+  -- Positive control: partial def referencing partial def IS allowed
+  let partialChainSrc := "partial def p1 : Nat := 1\npartial def p2 : Nat := p1"
+  let (stxPC, _) ← parseModuleWithEnv partialChainSrc "<partial-chain>"
+  let _ ← elabModuleSyntax stxPC IxElabEnv.empty true
+  let _ ← elabModuleSyntaxCorePure stxPC IxElabEnv.empty true
+
+  -- 3. Large elimination check: 1-ctor Prop inductive with non-Prop field MUST NOT get motive universe
+  let propIndSrc := "
+    inductive WrapNat : Prop
+      | mk (n : Nat) : WrapNat
+
+    inductive PropUnit : Prop
+      | unit : PropUnit
+  "
+  let (stxPI, _) ← parseModuleWithEnv propIndSrc "<prop-elim>"
+  let envPI ← elabModuleSyntaxCorePure stxPI IxElabEnv.empty true
+  match envPI.find? (Name.mkStr2 "WrapNat" "rec") with
+  | some (.recInfo rval) =>
+    if rval.cnst.levelParams.size != 0 then
+      throw s!"WrapNat.rec illegally allowed large elimination (levelParams = {rval.cnst.levelParams.size})"
+  | _ => throw "WrapNat.rec missing"
+  match envPI.find? (Name.mkStr2 "PropUnit" "rec") with
+  | some (.recInfo rval) =>
+    if rval.cnst.levelParams.size != 1 then
+      throw s!"PropUnit.rec should allow large elimination (levelParams = {rval.cnst.levelParams.size})"
+  | _ => throw "PropUnit.rec missing"
+
+  -- 4. IxonLite hardening: TagN >= 2^64 overflow refusal, unsupported construct refusal,
+  --    and explicit singleConst target resolution (never prelude or auxiliary .casesOn!)
+  if (Ix.Frontend.Circuit.IxonLite.encodeTagNAcc? 0 0 (2 ^ 64) .nil).isSome then
+    throw "IxonLite: encodeTagNAcc? accepted 2^64 overflow!"
+  if (Ix.Frontend.Circuit.IxonLite.encodeTagNAcc? 0 0 (2 ^ 64 - 1) .nil).isNone then
+    throw "IxonLite: encodeTagNAcc? rejected valid 2^64 - 1!"
+
+  -- Reject non-contract .mdata in IxonLite
+  let propSort := Ix.Frontend.Expr.mkSort Ix.Frontend.Level.mkZero
+  let badMDataExpr := Ix.Expr.mdata #[(Name.simple "unknown.tag", .ofNat 1)] propSort ⟨ByteArray.empty⟩
+  let badMDataEnv := IxElabEnv.empty.addConst (.axiomInfo {
+    cnst := { name := Name.simple "badM", levelParams := #[], type := badMDataExpr }
+    isUnsafe := false
+  })
+  match Ix.Frontend.Circuit.IxonLite.compileClosedEnvLite badMDataEnv with
+  | .ok _ => throw "IxonLite: accepted non-contract .mdata!"
+  | .error _ => pure ()
+
+  -- Reject non-ordinary lam semantic contract in IxonLite
+  let badContractEnv := IxElabEnv.empty.addConst (.defnInfo {
+    cnst := {
+      name := Name.simple "badC", levelParams := #[]
+      type := Ix.Frontend.Expr.mkForallE (Name.simple "x") propSort propSort .default
+    }
+    value := Ix.Frontend.Expr.mkLamContract (Name.simple "x") propSort (Ix.Frontend.Expr.mkBVar 0) .default { uses := .linear }
+    hints := .abbrev, safety := .safe, all := #[Name.simple "badC"]
+  })
+  match Ix.Frontend.Circuit.IxonLite.compileClosedEnvLite badContractEnv with
+  | .ok _ => throw "IxonLite: accepted non-ordinary lam contract!"
+  | .error _ => pure ()
+
+  -- Reject mutual inductive in IxonLite
+  let mutSrc := "inductive EvenM : Type\n  | zero : EvenM\n  | s : OddM → EvenM\ninductive OddM : Type\n  | s : EvenM → OddM"
+  let (mutStx, _) ← parseModuleWithEnv mutSrc "<mut>"
+  let mutEnv ← elabModuleSyntaxCorePure mutStx IxElabEnv.empty false
+  match Ix.Frontend.Circuit.IxonLite.compileClosedEnvLite mutEnv with
+  | .ok _ => throw "IxonLite: accepted mutual inductive!"
+  | .error _ => pure ()
+
+  -- Explicit singleConst resolution: empty module rejected; inductive-ending module selects `MyInd` (not `MyInd.casesOn`)
+  let emptySrc := ""
+  let emptyClaim : Ixon.ElabClaim := {
+    kind := .singleConst, seedPrelude := true,
+    sourceAddr := Address.blake3Pure emptySrc.toUTF8,
+    outputAddr := Address.blake3Pure "zero".toUTF8
+  }
+  if Ix.Frontend.Circuit.IxonLite.verifyElabSingleConstLite
+      (byteListOfByteArray (Ixon.ElabClaim.ser emptyClaim)) (byteListOfByteArray emptySrc.toUTF8) != 0 then
+    throw "IxonLite: verifyElabSingleConstLite accepted empty module with seedPrelude=true!"
+
+  let indOnlySrc := "inductive SoloInd : Type\n  | a : SoloInd\n  | b : SoloInd"
+  let (indOnlyStx, _) ← parseModuleWithEnv indOnlySrc "<solo>"
+  let indOnlyEnv ← elabModuleSyntaxCorePure indOnlyStx IxElabEnv.empty false
+  let indOnlyLite ← Ix.Frontend.Circuit.IxonLite.compileClosedEnvLite indOnlyEnv
+  match Ix.Frontend.Circuit.IxonLite.resolveSingleConstTarget indOnlyStx indOnlyLite with
+  | none => throw "IxonLite: resolveSingleConstTarget failed on SoloInd"
+  | some (nm, dig) =>
+    if nm != Name.simple "SoloInd" then
+      throw s!"IxonLite: resolveSingleConstTarget picked {nm} instead of SoloInd"
+    let soloClaim : Ixon.ElabClaim := {
+      kind := .singleConst, seedPrelude := false,
+      sourceAddr := Address.blake3Pure indOnlySrc.toUTF8,
+      outputAddr := Ix.Frontend.Circuit.IxonLite.addressOfDigestWords dig
+    }
+    let soloClaimW := byteListOfByteArray (Ixon.ElabClaim.ser soloClaim)
+    let soloSrcW := byteListOfByteArray indOnlySrc.toUTF8
+    if Ix.Frontend.Circuit.IxonLite.verifyElabSingleConstLite soloClaimW soloSrcW != 1 then
+      throw "IxonLite: verifyElabSingleConstLite rejected valid SoloInd claim"
+    if Ix.Frontend.Circuit.IxonLite.verifyElabNamedConstLite (Name.simple "SoloInd") soloClaimW soloSrcW != 1 then
+      throw "IxonLite: verifyElabNamedConstLite rejected valid SoloInd claim"
+    if Ix.Frontend.Circuit.IxonLite.verifyElabNamedConstLite (Name.mkStr2 "SoloInd" "a") soloClaimW soloSrcW != 0 then
+      throw "IxonLite: verifyElabNamedConstLite accepted wrong target name"
+
+  -- 5. AuxDecls large-elimination hardening (#121 P2 #1):
+  --    (a) 1-ctor Prop inductive whose non-Prop field appears only inside a compound index expr
+  --    (b) Universe-polymorphic multi-ctor inductive (`Sort u`, mayBeZero=true)
+  let polyElimSrc := "
+    inductive BoxedIdx : Nat → Prop
+      | mk (n : Nat) : BoxedIdx (Nat.succ n)
+
+    inductive PolyTwo.{u} : Sort u
+      | a : PolyTwo
+      | b : PolyTwo
+  "
+  let (stxPE, _) ← parseModuleWithEnv polyElimSrc "<poly-elim>"
+  let envPE ← elabModuleSyntaxCorePure stxPE IxElabEnv.empty true
+  match envPE.find? (Name.mkStr2 "BoxedIdx" "rec") with
+  | some (.recInfo rval) =>
+    if rval.cnst.levelParams.size != 0 then
+      throw s!"BoxedIdx.rec illegally allowed large elimination on non-bare index arg (levelParams = {rval.cnst.levelParams.size})"
+  | _ => throw "BoxedIdx.rec missing"
+  match envPE.find? (Name.mkStr2 "PolyTwo" "rec") with
+  | some (.recInfo rval) =>
+    if rval.cnst.levelParams.size != 1 then
+      throw s!"PolyTwo.rec illegally allowed large elimination on Sort u (levelParams = {rval.cnst.levelParams.size})"
+  | _ => throw "PolyTwo.rec missing"
+
+  -- 6. IxonLite inertUsers exclusion (#122 P1 #2):
+  --    `sorryAx`, `Lean.trustCompiler`, `Lean.ofReduceBool`, and transitive users excluded from `claimable`
+  let propType := Ix.Frontend.Expr.mkSort Ix.Frontend.Level.mkZero
+  let u0 := Ix.Frontend.Level.mkParam (Name.simple "u")
+  let sorryTy := Ix.Frontend.Expr.mkForallE (Name.simple "α") (Ix.Frontend.Expr.mkSort u0)
+    (Ix.Frontend.Expr.mkForallE (Name.simple "synthetic") propType (Ix.Frontend.Expr.mkBVar 1) .default) .default
+  let trustTy := Ix.Frontend.Expr.mkForallE (Name.simple "a") propType propType .default
+  let reduceTy := Ix.Frontend.Expr.mkForallE (Name.simple "a") propType trustTy .default
+  let inertEnv := IxElabEnv.empty
+    |>.addConst (.axiomInfo {
+      cnst := { name := Name.simple "sorryAx", levelParams := #[Name.simple "u"], type := sorryTy }
+      isUnsafe := false
+    })
+    |>.addConst (.axiomInfo {
+      cnst := { name := Name.mkStr2 "Lean" "trustCompiler", levelParams := #[], type := trustTy }
+      isUnsafe := false
+    })
+    |>.addConst (.axiomInfo {
+      cnst := { name := Name.mkStr2 "Lean" "ofReduceBool", levelParams := #[], type := reduceTy }
+      isUnsafe := false
+    })
+    |>.addConst (.axiomInfo {
+      cnst := { name := Name.simple "GoodProp", levelParams := #[], type := propType }
+      isUnsafe := false
+    })
+    |>.addConst (.thmInfo {
+      cnst := { name := Name.simple "badSorryUser", levelParams := #[], type := Ix.Frontend.Expr.mkConst (Name.simple "GoodProp") #[] }
+      value := Ix.Frontend.Expr.mkApp
+        (Ix.Frontend.Expr.mkApp (Ix.Frontend.Expr.mkConst (Name.simple "sorryAx") #[Ix.Frontend.Level.mkZero])
+          (Ix.Frontend.Expr.mkConst (Name.simple "GoodProp") #[]))
+        (Ix.Frontend.Expr.mkConst (Name.simple "GoodProp") #[])
+      all := #[Name.simple "badSorryUser"]
+    })
+    |>.addConst (.thmInfo {
+      cnst := { name := Name.simple "badTransitiveUser", levelParams := #[], type := Ix.Frontend.Expr.mkConst (Name.simple "GoodProp") #[] }
+      value := Ix.Frontend.Expr.mkConst (Name.simple "badSorryUser") #[]
+      all := #[Name.simple "badTransitiveUser"]
+    })
+    |>.addConst (.defnInfo {
+      cnst := {
+        name := Name.simple "cleanId", levelParams := #[],
+        type := Ix.Frontend.Expr.mkForallE (Name.simple "p") propType propType .default
+      }
+      value := Ix.Frontend.Expr.mkLam (Name.simple "p") propType (Ix.Frontend.Expr.mkBVar 0) .default
+      hints := .abbrev, safety := .safe, all := #[Name.simple "cleanId"]
+    })
+  let inertLite ← Ix.Frontend.Circuit.IxonLite.compileClosedEnvLite inertEnv
+  let isClaimable (nm : Ix.Name) : Bool :=
+    match Ix.Frontend.Circuit.IxonLite.lookupNameAddr nm inertLite.named with
+    | none => false
+    | some a => Ix.Frontend.Circuit.IxonLite.digestInList a inertLite.claimable
+  for badNm in [Name.simple "sorryAx", Name.mkStr2 "Lean" "trustCompiler",
+                Name.mkStr2 "Lean" "ofReduceBool", Name.simple "badSorryUser",
+                Name.simple "badTransitiveUser"] do
+    if isClaimable badNm then
+      throw s!"IxonLite: inert axiom or transitive user '{badNm}' leaked into claimable!"
+  for goodNm in [Name.simple "GoodProp", Name.simple "cleanId"] do
+    if !isClaimable goodNm then
+      throw s!"IxonLite: clean constant '{goodNm}' missing from claimable!"
+
+  -- 7. IxonLite `canonLiteUniv?` parity against `Ixon.canonUniv` (#122 P1 #2)
+  let rec liteToIxonUniv : Ix.Frontend.Circuit.IxonLite.LiteUniv → Ixon.Univ
+    | .zero => .zero
+    | .succ u => .succ (liteToIxonUniv u)
+    | .max a b => .max (liteToIxonUniv a) (liteToIxonUniv b)
+    | .imax a b => .imax (liteToIxonUniv a) (liteToIxonUniv b)
+    | .var i => .var i.toUInt64
+  let univVectors : List Ix.Frontend.Circuit.IxonLite.LiteUniv := [
+    .max (.succ .zero) (.var 0),
+    .max (.var 0) (.succ .zero),
+    .max (.succ .zero) (.succ (.var 0)),
+    .max (.succ (.succ .zero)) (.succ (.var 0)),
+    .max (.succ (.var 0)) (.succ (.var 1)),
+    .max (.var 1) (.var 0),
+    .max (.var 2) (.max (.var 0) (.var 1)),
+    .succ (.max (.var 0) (.var 1)),
+    .imax (.succ .zero) (.var 0),
+    .imax (.succ (.succ .zero)) (.var 0),
+    .imax (.var 0) (.var 0),
+    .imax (.succ (.var 0)) (.var 0),
+    .imax (.var 0) (.var 1),
+    .imax (.var 0) (.succ (.var 1))
+  ]
+  for u in univVectors do
+    match Ix.Frontend.Circuit.IxonLite.canonLiteUniv? u with
+    | none => throw s!"IxonLite: canonLiteUniv? unexpectedly rejected standard univ {repr u}"
+    | some cu =>
+      let got := liteToIxonUniv cu
+      let expected := Ixon.canonUniv (liteToIxonUniv u)
+      if got != expected then
+        throw s!"IxonLite: canonLiteUniv? mismatch on {repr u}: got {repr got}, expected {repr expected}"
+  -- Unsupported nested polymorphic patterns must fail closed (`none`)
+  for badU in [
+    Ix.Frontend.Circuit.IxonLite.LiteUniv.imax (.max (.var 0) (.var 1)) (.var 2),
+    Ix.Frontend.Circuit.IxonLite.LiteUniv.succ (.imax (.var 0) (.var 1))
+  ] do
+    if (Ix.Frontend.Circuit.IxonLite.canonLiteUniv? badU).isSome then
+      throw s!"IxonLite: canonLiteUniv? failed to reject unsupported nested univ {repr badU}"
+  return true
+
+def testRedTeamHardening : Bool :=
+  match testRedTeamHardeningResult with
   | .ok b => b
   | .error _ => false
 
@@ -1917,6 +2225,8 @@ def Tests.Ix.Frontend.suite : LSpec.Spec := do
     testCorePureMonadicParity
   itBool "23. E12-lite Ixon v5 serializer, AssumptionTree root parity, & ElabCmd round-trip"
     testE12LiteAndElabCmd
+  itBool "24. Red-team soundness, >64-command fuel, & E12-lite fail-closed hardening"
+    testRedTeamHardening
 
 run_meta do
   unless testParserBasic do
@@ -1995,9 +2305,13 @@ run_meta do
   | .ok true => pure ()
   | .ok false => throwError "testE12LiteAndElabCmd returned false"
   | .error msg => throwError s!"testE12LiteAndElabCmd failed: {msg}"
+  match testRedTeamHardeningResult with
+  | .ok true => pure ()
+  | .ok false => throwError "testRedTeamHardening returned false"
+  | .error msg => throwError s!"testRedTeamHardening failed: {msg}"
   let env ← Lean.getEnv
   let (gateOk, gateSummary) := checkClosureCertification env
   IO.println gateSummary
   unless gateOk do
     throwError "Closure Certification Gate failed!"
-  IO.println "✓ All 23 Ix.Frontend test suites + Step 1 Closure Certification Gate passed!"
+  IO.println "✓ All 24 Ix.Frontend test suites + Step 1 Closure Certification Gate passed!"
