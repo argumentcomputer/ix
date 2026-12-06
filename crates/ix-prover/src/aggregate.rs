@@ -584,6 +584,7 @@ struct DeferredProver {
   kind: ChildKind,
   system: System,
   device: Option<i32>,
+  gpu_use: Arc<Mutex<()>>,
   cell: OnceLock<Result<Prover, String>>,
   init: Mutex<ProverInitState>,
 }
@@ -593,7 +594,14 @@ impl DeferredProver {
     lane: usize,
     system: &System,
     device: Option<i32>,
+    gpu_use: &Mutex<()>,
   ) -> Result<Prover, String> {
+    let _gpu_guard = device.map(|_| {
+      let guard = gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+      guard
+    });
     system.prover(device).map_err(|e| format!("lane {lane}: {e}"))
   }
 
@@ -602,6 +610,7 @@ impl DeferredProver {
     kind: ChildKind,
     system: System,
     device: Option<i32>,
+    gpu_use: Arc<Mutex<()>>,
   ) -> Result<JoinHandle<Result<Prover, String>>, String> {
     let tag = match kind {
       ChildKind::Ixvm => "ixvm",
@@ -609,7 +618,7 @@ impl DeferredProver {
     };
     thread::Builder::new()
       .name(format!("prover-init-{tag}-{lane}"))
-      .spawn(move || Self::build_for(lane, &system, device))
+      .spawn(move || Self::build_for(lane, &system, device, &gpu_use))
       .map_err(|e| {
         format!("lane {lane}: failed to spawn {tag} prover init thread: {e}")
       })
@@ -620,13 +629,21 @@ impl DeferredProver {
     kind: ChildKind,
     system: System,
     device: Option<i32>,
+    gpu_use: Arc<Mutex<()>>,
   ) -> Result<Self, String> {
-    let handle = Self::spawn_thread(lane, kind, system.clone(), device)?;
+    let handle = Self::spawn_thread(
+      lane,
+      kind,
+      system.clone(),
+      device,
+      Arc::clone(&gpu_use),
+    )?;
     Ok(Self {
       lane,
       kind,
       system,
       device,
+      gpu_use,
       cell: OnceLock::new(),
       init: Mutex::new(ProverInitState::Spawning(handle)),
     })
@@ -637,12 +654,14 @@ impl DeferredProver {
     kind: ChildKind,
     system: System,
     device: Option<i32>,
+    gpu_use: Arc<Mutex<()>>,
   ) -> Self {
     Self {
       lane,
       kind,
       system,
       device,
+      gpu_use,
       cell: OnceLock::new(),
       init: Mutex::new(ProverInitState::Idle),
     }
@@ -657,9 +676,13 @@ impl DeferredProver {
     if !matches!(*guard, ProverInitState::Idle) || self.cell.get().is_some() {
       return;
     }
-    if let Ok(handle) =
-      Self::spawn_thread(self.lane, self.kind, self.system.clone(), self.device)
-    {
+    if let Ok(handle) = Self::spawn_thread(
+      self.lane,
+      self.kind,
+      self.system.clone(),
+      self.device,
+      Arc::clone(&self.gpu_use),
+    ) {
       *guard = ProverInitState::Spawning(handle);
     }
   }
@@ -684,9 +707,10 @@ impl DeferredProver {
           };
           ("overlapped", res)
         },
-        ProverInitState::Idle | ProverInitState::Taken => {
-          ("on-demand", Self::build_for(self.lane, &self.system, self.device))
-        },
+        ProverInitState::Idle | ProverInitState::Taken => (
+          "on-demand",
+          Self::build_for(self.lane, &self.system, self.device, &self.gpu_use),
+        ),
       };
       if res.is_ok() {
         eprintln!(
@@ -740,6 +764,13 @@ pub struct Lane {
   pool: rayon::ThreadPool,
   feed: ShardFeed,
   device: Option<i32>,
+  /// Serializes GPU prover initialization against active GPU proving on this
+  /// lane's device so lazy `Aggr` setup never collides with an in-flight `Ixvm`
+  /// proof.
+  gpu_use: Arc<Mutex<()>>,
+  /// Last fixed prover kind that executed on this lane's device, used to trim
+  /// cached CUDA memory pools cleanly on `Ixvm` ↔ `Aggr` switches.
+  last_prover: Mutex<Option<ChildKind>>,
 }
 
 impl Lane {
@@ -748,16 +779,35 @@ impl Lane {
   }
 
   fn warm_prover(&self, kind: ChildKind) {
+    // On a CUDA device, skip background warming of a second prover while the
+    // lane is actively proving with the first prover: concurrent multi-thread
+    // CUDA default-pool allocations on one GPU fragment VRAM and risk OOM.
+    if self.device.is_some() {
+      return;
+    }
     self.provers[index(kind)].warm();
   }
 
   /// Wait for `Ixvm` prover readiness, then start background `Aggr`
-  /// initialization so it overlaps with leaf proving instead of stalling the
-  /// first join on this lane.
+  /// initialization on CPU lanes (on GPU lanes `Aggr` initializes lazily on
+  /// the lane thread after `Ixvm` releases its device pool).
   fn ensure_ixvm_and_warm_aggr(&self) -> Result<&Prover, String> {
     let prover = self.prover(ChildKind::Ixvm)?;
     self.warm_prover(ChildKind::Aggr);
     Ok(prover)
+  }
+
+  /// Trim retained CUDA device memory pools when switching between `Ixvm` and
+  /// `Aggr` provers on the same GPU device.
+  fn prepare_for_prover(&self, kind: ChildKind) {
+    let mut last = self.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
+    let switched = last.is_some_and(|prev| prev != kind);
+    *last = Some(kind);
+    drop(last);
+    if switched && self.device.is_some() {
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+    }
   }
 
   /// The lane's per-device LRU cache of dynamic `ixcc-aiur` provers.
@@ -1192,6 +1242,10 @@ impl Formal {
     verify: bool,
   ) -> Result<FormalProof, String> {
     let prover = lane.prover(kind)?;
+    let _gpu_guard = lane
+      .device
+      .map(|_| lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner));
+    lane.prepare_for_prover(kind);
     let options = self.lane_options(lane, single_shard, workspace);
     let proof = prove_prepared_with_verify(
       prover,
@@ -1640,13 +1694,26 @@ impl Backend for Formal {
           })
           .transpose()?;
         validate_lane_device(lane, device)?;
+        let gpu_use = Arc::new(Mutex::new(()));
         let make_deferred =
           |kind: ChildKind| -> Result<DeferredProver, String> {
             let system = self.systems[index(kind)].clone();
             if kind == self.eager_prover {
-              DeferredProver::spawn_background(lane, kind, system, device)
+              DeferredProver::spawn_background(
+                lane,
+                kind,
+                system,
+                device,
+                Arc::clone(&gpu_use),
+              )
             } else {
-              Ok(DeferredProver::lazy(lane, kind, system, device))
+              Ok(DeferredProver::lazy(
+                lane,
+                kind,
+                system,
+                device,
+                Arc::clone(&gpu_use),
+              ))
             }
           };
         let provers =
@@ -1658,7 +1725,15 @@ impl Backend for Formal {
           .build()
           .map_err(|e| e.to_string())?;
         let feed = ShardFeed::new(self.threads_per_prover)?;
-        Ok(Lane { provers, dynamic_provers, pool, feed, device })
+        Ok(Lane {
+          provers,
+          dynamic_provers,
+          pool,
+          feed,
+          device,
+          gpu_use,
+          last_prover: Mutex::new(None),
+        })
       })
       .collect()
   }
@@ -2451,6 +2526,15 @@ impl Backend for Formal {
     proof: &FormalProof,
   ) -> Result<(), String> {
     self.verify(kind, outer, proof)
+  }
+
+  fn release_device_memory(&self, lane: &Lane) {
+    if lane.device.is_some() {
+      let _gpu_guard =
+        lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+    }
   }
 
   fn trace_shards(&self, proof: &FormalProof) -> usize {

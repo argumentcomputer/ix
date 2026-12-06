@@ -29,7 +29,7 @@ formal-generated = { path = "../formal-generated", optional = true }
 [features]
 default = ["parallel"]
 parallel = ["aiur/parallel", "ixvm/parallel", "stark-verifier/parallel"]
-cuda = ["aiur/cuda", "ixvm/cuda", "stark-verifier/cuda"]
+cuda = ["aiur/cuda", "ixvm/cuda", "stark-verifier/cuda", "multi-stark/cuda"]
 # The compiled CUDA trace writers for IxVM (crates/formal-generated),
 # selected at run time with AIUR_GPU_TRACE=compiled. Programs without a
 # bundle stay on their other population providers.
