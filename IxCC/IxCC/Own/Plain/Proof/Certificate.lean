@@ -1,4 +1,5 @@
 import IxCC.Own.Plain.Certificate
+import IxCC.Own.Plain.Proof.Auto
 import IxCC.Own.Plain.Proof.Owned.Program
 import IxCC.Own.Plain.Proof.OwnedAccepts
 
@@ -101,7 +102,7 @@ theorem admit_ok {F : Fir.Program} {j : Json} {budget params : Nat} {P : Program
     (accepted : admit F j budget params = .ok P) :
     ∃ bodies borrows uniqs, paramTotal F ≤ params ∧
       decodeFull F j = .ok (bodies, borrows, uniqs) ∧
-      capturedWork bodies ≤ budget ∧ checkOwned F bodies borrows uniqs = true ∧
+      capturedWork bodies ≤ budget ∧ checkOwnedAuto F bodies borrows uniqs = true ∧
       P = { source := F, bodies, borrows, uniqs } := by
   unfold admit at accepted
   cases hp : checkParamTotal params F with
@@ -123,14 +124,21 @@ theorem admit_ok {F : Fir.Program} {j : Json} {budget params : Nat} {P : Program
           exact ⟨bodies, borrows, uniqs, checkParamTotal_ok.mp hp, rfl, checkBudget_ok.mp hb, checked, rfl⟩
         · cases accepted
 
-theorem admit_of_full {F : Fir.Program} {j : Json} {budget params : Nat}
+theorem admit_of_full_auto {F : Fir.Program} {j : Json} {budget params : Nat}
     {bodies : Src.NatMap Code} {borrows : BorrowSigs} {uniqs : UniqSigs}
     (hp : paramTotal F ≤ params) (hd : decodeFull F j = .ok (bodies, borrows, uniqs))
-    (hw : capturedWork bodies ≤ budget) (hc : checkOwned F bodies borrows uniqs = true) :
+    (hw : capturedWork bodies ≤ budget) (hc : checkOwnedAuto F bodies borrows uniqs = true) :
     admit F j budget params = .ok { source := F, bodies, borrows, uniqs } := by
   have hq : checkParamTotal params F = .ok () := checkParamTotal_ok.mpr hp
   have hb : checkBudget budget bodies = .ok () := checkBudget_ok.mpr hw
   simp [admit, hq, hd, hb, hc, bind, Except.bind, pure, Except.pure]
+
+theorem admit_of_full {F : Fir.Program} {j : Json} {budget params : Nat}
+    {bodies : Src.NatMap Code} {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (hp : paramTotal F ≤ params) (hd : decodeFull F j = .ok (bodies, borrows, uniqs))
+    (hw : capturedWork bodies ≤ budget) (hc : checkOwned F bodies borrows uniqs = true) :
+    admit F j budget params = .ok { source := F, bodies, borrows, uniqs } :=
+  admit_of_full_auto hp hd hw (checkOwnedAuto_of_checkOwned hc)
 
 theorem admit_of_with {F : Fir.Program} {j : Json} {budget params : Nat}
     {bodies : Src.NatMap Code} {borrows : BorrowSigs}
@@ -150,7 +158,7 @@ theorem admit_mono {F : Fir.Program} {j : Json} {budget budget' params : Nat} {P
     (le : budget ≤ budget') (accepted : admit F j budget params = .ok P) :
     admit F j budget' params = .ok P := by
   obtain ⟨bodies, borrows, uniqs, hp, hd, hw, hc, rfl⟩ := admit_ok accepted
-  exact admit_of_full hp hd (Nat.le_trans hw le) hc
+  exact admit_of_full_auto hp hd (Nat.le_trans hw le) hc
 
 /-- **Acceptance is monotone in the parameter limit**: any certificate admitted under a limit is
 admitted, as the same program, under a larger one. -/
@@ -158,7 +166,7 @@ theorem admit_params_mono {F : Fir.Program} {j : Json} {budget params params' : 
     (le : params ≤ params') (accepted : admit F j budget params = .ok P) :
     admit F j budget params' = .ok P := by
   obtain ⟨bodies, borrows, uniqs, hp, hd, hw, hc, rfl⟩ := admit_ok accepted
-  exact admit_of_full (Nat.le_trans hp le) hd hw hc
+  exact admit_of_full_auto (Nat.le_trans hp le) hd hw hc
 
 /-- An admitted map is within the budget it was admitted under. -/
 theorem admit_budget {F : Fir.Program} {j : Json} {budget params : Nat} {P : Program}
@@ -176,7 +184,7 @@ theorem admitContract_ok {F : Fir.Program} {j : Json} {budget params : Nat} {P :
     (accepted : admitContract F j budget params = .ok P) :
     ∃ bodies borrows uniqs, paramTotal F ≤ params ∧
       decodeFull F j = .ok (bodies, borrows, uniqs) ∧
-      capturedWork bodies ≤ budget ∧ checkContractOwned F bodies borrows uniqs = true ∧
+      capturedWork bodies ≤ budget ∧ checkContractOwnedAuto F bodies borrows uniqs = true ∧
       P = { source := F, bodies, borrows, uniqs } := by
   unfold admitContract at accepted
   cases hp : checkParamTotal params F with
@@ -198,14 +206,21 @@ theorem admitContract_ok {F : Fir.Program} {j : Json} {budget params : Nat} {P :
           exact ⟨bodies, borrows, uniqs, checkParamTotal_ok.mp hp, rfl, checkBudget_ok.mp hb, checked, rfl⟩
         · cases accepted
 
-theorem admitContract_of_full {F : Fir.Program} {j : Json} {budget params : Nat}
+theorem admitContract_of_full_auto {F : Fir.Program} {j : Json} {budget params : Nat}
     {bodies : Src.NatMap Code} {borrows : BorrowSigs} {uniqs : UniqSigs}
     (hp : paramTotal F ≤ params) (hd : decodeFull F j = .ok (bodies, borrows, uniqs))
-    (hw : capturedWork bodies ≤ budget) (hc : checkContractOwned F bodies borrows uniqs = true) :
+    (hw : capturedWork bodies ≤ budget) (hc : checkContractOwnedAuto F bodies borrows uniqs = true) :
     admitContract F j budget params = .ok { source := F, bodies, borrows, uniqs } := by
   have hq : checkParamTotal params F = .ok () := checkParamTotal_ok.mpr hp
   have hb : checkBudget budget bodies = .ok () := checkBudget_ok.mpr hw
   simp [admitContract, hq, hd, hb, hc, bind, Except.bind, pure, Except.pure]
+
+theorem admitContract_of_full {F : Fir.Program} {j : Json} {budget params : Nat}
+    {bodies : Src.NatMap Code} {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (hp : paramTotal F ≤ params) (hd : decodeFull F j = .ok (bodies, borrows, uniqs))
+    (hw : capturedWork bodies ≤ budget) (hc : checkContractOwned F bodies borrows uniqs = true) :
+    admitContract F j budget params = .ok { source := F, bodies, borrows, uniqs } :=
+  admitContract_of_full_auto hp hd hw (checkContractOwnedAuto_of_checkContractOwned hc)
 
 theorem admitContract_of_with {F : Fir.Program} {j : Json} {budget params : Nat}
     {bodies : Src.NatMap Code} {borrows : BorrowSigs}
@@ -225,14 +240,14 @@ theorem admitContract_mono {F : Fir.Program} {j : Json} {budget budget' params :
     (le : budget ≤ budget') (accepted : admitContract F j budget params = .ok P) :
     admitContract F j budget' params = .ok P := by
   obtain ⟨bodies, borrows, uniqs, hp, hd, hw, hc, rfl⟩ := admitContract_ok accepted
-  exact admitContract_of_full hp hd (Nat.le_trans hw le) hc
+  exact admitContract_of_full_auto hp hd (Nat.le_trans hw le) hc
 
 /-- **Acceptance is monotone in the parameter limit** (contract-aware admission). -/
 theorem admitContract_params_mono {F : Fir.Program} {j : Json} {budget params params' : Nat}
     {P : Program} (le : params ≤ params') (accepted : admitContract F j budget params = .ok P) :
     admitContract F j budget params' = .ok P := by
   obtain ⟨bodies, borrows, uniqs, hp, hd, hw, hc, rfl⟩ := admitContract_ok accepted
-  exact admitContract_of_full (Nat.le_trans hp le) hd hw hc
+  exact admitContract_of_full_auto (Nat.le_trans hp le) hd hw hc
 
 /-- An admitted program is within the parameter limit it was admitted under (contract-aware
 admission). -/
@@ -258,14 +273,14 @@ theorem admitContract_of_checkContractPlainMap {F : Fir.Program} {j : Json} {bud
 /-- The only authority of decoded data is the ownership checker. -/
 theorem admit_parts {F : Fir.Program} {j : Json} {P : Program}
     (accepted : admit F j = .ok P) :
-    P.source = F ∧ checkOwned F P.bodies P.borrows P.uniqs = true := by
+    P.source = F ∧ checkOwnedAuto F P.bodies P.borrows P.uniqs = true := by
   obtain ⟨bodies, borrows, uniqs, _, _, _, hc, rfl⟩ := admit_ok accepted
   exact ⟨rfl, hc⟩
 
-/-- The only authority of contract-aware decoded data is `checkContractOwned`. -/
+/-- The only authority of contract-aware decoded data is `checkContractOwnedAuto`. -/
 theorem admitContract_parts {F : Fir.Program} {j : Json} {P : Program}
     (accepted : admitContract F j = .ok P) :
-    P.source = F ∧ checkContractOwned F P.bodies P.borrows P.uniqs = true := by
+    P.source = F ∧ checkContractOwnedAuto F P.bodies P.borrows P.uniqs = true := by
   obtain ⟨bodies, borrows, uniqs, _, _, _, hc, rfl⟩ := admitContract_ok accepted
   exact ⟨rfl, hc⟩
 
@@ -273,17 +288,17 @@ theorem admit_implies_admitContract {F : Fir.Program} {j : Json} {P : Program}
     (accepted : admit F j = .ok P) :
     admitContract F j = .ok P := by
   obtain ⟨bodies, borrows, uniqs, hp, hd, hw, checked, rfl⟩ := admit_ok accepted
-  exact admitContract_of_full hp hd hw (checkOwned_contract checked)
+  exact admitContract_of_full_auto hp hd hw (checkOwnedAuto_contract checked)
 
 theorem admit_parts_contract {F : Fir.Program} {j : Json} {P : Program}
     (accepted : admit F j = .ok P) :
-    P.source = F ∧ checkContractOwned F P.bodies P.borrows P.uniqs = true :=
+    P.source = F ∧ checkContractOwnedAuto F P.bodies P.borrows P.uniqs = true :=
   admitContract_parts (admit_implies_admitContract accepted)
 
 theorem ofText_parts {F : Fir.Program} {text : String} {P : Program}
     (accepted : ofText F text = .ok P) :
     ∃ j, Json.parse text = .ok j ∧ admit F j = .ok P ∧
-      P.source = F ∧ checkOwned F P.bodies P.borrows P.uniqs = true := by
+      P.source = F ∧ checkOwnedAuto F P.bodies P.borrows P.uniqs = true := by
   unfold ofText at accepted
   cases hc : Src.Hints.checkJsonText text with
   | error e =>
@@ -302,7 +317,7 @@ theorem ofText_parts {F : Fir.Program} {text : String} {P : Program}
 theorem ofTextContract_parts {F : Fir.Program} {text : String} {P : Program}
     (accepted : ofTextContract F text = .ok P) :
     ∃ j, Json.parse text = .ok j ∧ admitContract F j = .ok P ∧
-      P.source = F ∧ checkContractOwned F P.bodies P.borrows P.uniqs = true := by
+      P.source = F ∧ checkContractOwnedAuto F P.bodies P.borrows P.uniqs = true := by
   unfold ofTextContract at accepted
   cases hc : Src.Hints.checkJsonText text with
   | error e =>

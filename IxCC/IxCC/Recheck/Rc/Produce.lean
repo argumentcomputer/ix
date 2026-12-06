@@ -483,13 +483,13 @@ def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Prog
   let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
   let candidate := Cfg.Rc.Raw.withLayout front.fir candidate₀
-  unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
+  unless Cfg.Rc.checkScopedProgramAuto front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
   if !(Rt.lowerStrs candidate.base).isEmpty then
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the Phase 1 RC path requires DR3/DR4 Rt.lowerRep" }
-  let lowered ← (Cfg.Rc.Public.lower { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs).mapError
+  let lowered ← (Cfg.Rc.Public.lowerAuto { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
@@ -748,6 +748,20 @@ def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced
     throw { stage := .cert, code := "own.plain",
             message := "own.cert.check: ownership proposal or source domain refused" }
   let enriched := Own.Plain.enrichFirContracts front.src front.fir
+  let (deepBodies, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep front.fir
+  let deepOwn : Own.Plain.Program :=
+    { source := enriched, bodies := deepBodies, borrows := deepBorrows, uniqs := deepUniqs }
+  let deepAttempt : Except Err Produced := do
+    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork deepOwn.bodies).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    let ownJson := Own.Plain.Certificate.encodeFull front.fir deepOwn.bodies deepOwn.borrows deepOwn.uniqs
+    unless ownJsonFitsLimits ownJson do
+      throw { stage := .cert, code := "cert.parse",
+              message := "deep-unique FBIP ownership exceeds certificate text/depth limits" }
+    finishPlainRcWith cfg front deepOwn (some ownJson)
+  match deepAttempt with
+  | .ok produced => pure produced
+  | .error _ =>
   let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
   let fbipOwn : Own.Plain.Program :=
     { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }

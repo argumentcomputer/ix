@@ -8,15 +8,8 @@ theorem loaded_root_shape {cfg : Config} {P : Src.Program} {cert : Cert} {f : Fr
     (accepted : runFront cfg P cert = .ok f) :
     f.lowered.roots.map Prod.fst = f.fir.exports := by
   obtain ⟨_, _, _, _, _, generated, _⟩ := runFront_spec accepted
-  obtain ⟨original, native, equal, _⟩ := Cfg.Rc.Public.Spec.lower_parts (runFront_native accepted).2
-  obtain ⟨main, pairs, functions, _, _, _, _, _, _, _, _, _, _, _, _, roots, _⟩ :=
-    Cfg.Rc.Native.Spec.lower_parts native
-  have shape : f.lowered.roots.map Prod.fst = f.cfg.base.exports := by
-    have lowered := congrArg (fun value : Cfg.Rc.Public.Lowered => value.runtime.roots.map Prod.fst) equal
-    change f.lowered.roots.map Prod.fst = original.roots.map Prod.fst at lowered
-    rw [lowered, roots]
-    simp [Cfg.Rc.Native.Spec.rootsOf, List.map_map, Function.comp_def]
-  exact shape.trans (Cfg.Rc.generate_exports generated)
+  exact (Cfg.Rc.Public.Spec.public_roots_auto (runFront_native accepted).2).trans
+    (Cfg.Rc.generate_exports generated)
 
 /-- The whole driver entry convention: exact arguments execute the physical
 call, partial applications preserve the unobserved value, and extra inputs
@@ -31,8 +24,7 @@ theorem loaded_run_sim {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front
   obtain ⟨root, numbers⟩ := input
   change Sim (ViewedFirRel f root) (Cfg.Rc.Inline.inlineEntryClock f.lowered.program) (Fir.firRun f.fir (root, numbers))
     (fun clock => Rt.Loaded.run (f.loaded model) (root, numbers) clock)
-  obtain ⟨_, _, _, _, _, _, checked⟩ := runFront_spec accepted
-  have basic := (Cfg.Rc.checkScopedProgram_parts checked).1
+  obtain ⟨_, _, _, _, _, hgen, checked⟩ := runFront_spec accepted
   unfold Fir.firRun
   cases rootLookup : f.fir.exports[root]? with
   | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
@@ -41,9 +33,9 @@ theorem loaded_run_sim {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front
     cases sourceLookup : f.fir.fun? fn with
     | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
     | some source =>
-      have range := Cfg.Rc.checked_source_dense checked sourceLookup
+      have range := Cfg.Rc.checkScopedProgramAuto_dense checked sourceLookup
       obtain ⟨target, table, targetLookup, _, actual, body, actualLookup, _, lowering, _, _⟩ :=
-        Cfg.Rc.checked_entry basic range
+        Cfg.Rc.generate_entry hgen range
       have same : actual = source := Option.some.inj (actualLookup.symm.trans sourceLookup)
       subst actual
       have mapped : (f.lowered.roots[root]?).map Prod.fst = some fn := by

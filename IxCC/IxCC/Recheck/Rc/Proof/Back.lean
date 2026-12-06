@@ -41,9 +41,9 @@ theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backen
       (fun k => (a.linkedAt D s).call (rootOf a r fn sym) ns k) := by
   obtain ⟨hf, xv, xl, hs, hv, he, hapart⟩ := run_parts h
   have hlow := (runFront_native hf).2
-  have hshape := public_roots hlow
+  have hshape := Cfg.Rc.Public.Spec.public_roots_auto hlow
   obtain ⟨left, mem', base, limit, hinit, hpost, _⟩ :=
-    Cfg.Rc.Public.Spec.initialize_heap hlow [] (budget := D.budget)
+    Cfg.Rc.Public.Spec.initialize_heap_auto hlow [] (budget := D.budget)
       (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD)
   obtain ⟨xi, hxi, hxic, hxip, initReps⟩ := run_init h hs hv
   obtain ⟨xf, hxf, hxfc, hxfp, hfn, notDrop, rootReps⟩ := run_root h hs hv hr

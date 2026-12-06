@@ -241,7 +241,7 @@ def admitRaw (F : Fir.Program) (c : RcRawCert)
   let borrows ← decodeRawBorrows c.borrows
   let uniqs ← decodeRawUniqs c.uniqs
   unless Own.Plain.Certificate.capturedWork bodies ≤ budget do throw .capturedBudget
-  if Own.Plain.checkOwned F bodies borrows uniqs then
+  if Own.Plain.checkOwnedAuto F bodies borrows uniqs then
     pure { source := F, bodies, borrows, uniqs }
   else
     throw .ownCheck
@@ -263,11 +263,11 @@ def runFrontRaw (cfg : Config) (P : Src.Program) (c : RcRawCert) :
   let own ← admitRaw fir c
   let some candidate₀ := Cfg.Rc.generate fir own.bodies | throw .rcGenerate
   let candidate := if fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout fir candidate₀
-  unless Cfg.Rc.checkScopedProgram fir own.bodies candidate own.borrows own.uniqs do
+  unless Cfg.Rc.checkScopedProgramAuto fir own.bodies candidate own.borrows own.uniqs do
     throw .rcScope
   unless checkParamsRaw candidate.base candidate.base.exports do
     throw .rootParams
-  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } fir own.bodies candidate
+  let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } fir own.bodies candidate
     own.borrows own.uniqs).mapError fun _ => .rcLower
   pure {
     src, checked, lam, anf, fir, own, cfg := candidate
@@ -800,7 +800,7 @@ theorem admitRaw_to_admit {F : Fir.Program} {c : RcRawCert} {budget params : Nat
                   decodeRawBorrows_to_borrowMap? hbrw,
                   decodeRawUniqs_to_uniqMap? huni,
                   bind, Except.bind, pure, Except.pure]
-              exact Own.Plain.Certificate.admit_of_full hpar hdec hbud hchk
+              exact Own.Plain.Certificate.admit_of_full_auto hpar hdec hbud hchk
             · cases h
           · cases h
   · cases h
@@ -880,7 +880,7 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
               generalize hlay :
                 (if (Own.Plain.FirOpt.run rawFir).hasArrPrim then cand₀
                  else Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run rawFir) cand₀) = cand at h
-              cases hsc : Cfg.Rc.checkScopedProgram (Own.Plain.FirOpt.run rawFir) own.bodies cand
+              cases hsc : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run rawFir) own.bodies cand
                   own.borrows own.uniqs with
               | false => simp [hsc] at h
               | true =>
@@ -889,7 +889,7 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
                 | false => simp [hpar] at h
                 | true =>
                   simp only [hpar, ↓reduceIte] at h
-                  cases hlow : Cfg.Rc.Public.lowerUnified { names := cfg.names }
+                  cases hlow : Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names }
                       (Own.Plain.FirOpt.run rawFir) own.bodies cand own.borrows own.uniqs with
                   | error e => simp [hlow] at h
                   | ok lowered =>

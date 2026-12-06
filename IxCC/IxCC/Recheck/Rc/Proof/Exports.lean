@@ -1,6 +1,7 @@
 import IxCC.Recheck.Rc.Proof.Parts
 import IxCC.Recheck.Rc.Proof.FrontParts
 import IxCC.Recheck.Rc.Proof.Replay
+import IxCC.Cfg.Rc.Proof.Deep.Auto
 import IxCC.Cfg.Rc.Proof.Native.Public
 import IxCC.Cfg.Rc.Proof.Native.Consume
 import IxCC.Cfg.Rc.Proof.Prune
@@ -177,10 +178,10 @@ theorem run_root {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
   have front := (run_parts accepted).1
   have native := (runFront_native front).2
   have member : fn ∈ a.front.cfg.base.exports := by
-    rw [← public_roots native]
+    rw [← Cfg.Rc.Public.Spec.public_roots_auto native]
     exact List.mem_map.mpr ⟨(fn, symbol), List.mem_of_getElem? root, rfl⟩
   obtain ⟨fd, function, fdLookup, functionLookup, convention, params, notInit, notDrop⟩ :=
-    public_root native root (runFront_exports_lt front fn member)
+    Cfg.Rc.Public.Spec.public_root_auto native root (runFront_exports_lt front fn member)
   obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func selected validated functionLookup
   refine ⟨xf, xfLookup, xfConv.trans convention, ?_, notInit, notDrop, ?_⟩
   · rw [xfParams, params]
@@ -196,7 +197,7 @@ theorem run_init {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
       xf.conv = .sysvExport Rt.Procs.initSymbol ∧ xf.params.length = 2 ∧
       (emittedConfig cfg a.front c.base).reps a.front.lowered.init = some [.word, .word] := by
   have native := (runFront_native (run_parts accepted).1).2
-  obtain ⟨function, lookup, convention, params, notDrop⟩ := public_init native
+  obtain ⟨function, lookup, convention, params, notDrop⟩ := Cfg.Rc.Public.Spec.public_init_auto native
   obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func selected validated lookup
   refine ⟨xf, xfLookup, xfConv.trans convention, xfParams.trans params, ?_⟩
   simp [emittedConfig, Front.reps, Cfg.Rc.Public.Lowered.reps, Rt.Lowered.reps, notDrop]
@@ -210,7 +211,7 @@ theorem run_drop {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
     ∃ xf, xl.funcs[a.front.drop]? = some xf ∧ xf.conv = .sysvExport "cx_drop" ∧
       xf.params.length = 1 ∧ (emittedConfig cfg a.front c.base).reps a.front.drop = some [.word] := by
   have native := (runFront_native (run_parts accepted).1).2
-  have lookup := Cfg.Rc.Public.Spec.accepted_drop native
+  have lookup := Cfg.Rc.Public.Spec.accepted_drop_auto native
   obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func selected validated lookup
   exact ⟨xf, xfLookup, xfConv, xfParams, emittedConfig_drop cfg a.front c.base⟩
 

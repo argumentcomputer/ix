@@ -85,7 +85,7 @@ theorem roots_entry {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
     Recheck.rootsOf_get entry
   simp only [List.getElem?_zip_eq_some] at row
   obtain ⟨_, source, exported, lowered⟩ := row
-  have shape := public_roots (runFront_native (run_parts accepted).1).2
+  have shape := Cfg.Rc.Public.Spec.public_roots_auto (runFront_native (run_parts accepted).1).2
   have equal : fn = fx := by
     have same := congrArg (·[index]?) shape
     simp only [List.getElem?_map, lowered, exported, Option.map_some, Option.some.injEq] at same

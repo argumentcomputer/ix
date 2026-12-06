@@ -1,4 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Language
+import IxCC.Cfg.Rc.Proof.Deep.AbstractSim
 import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Proof.Middle
 import IxCC.Own.Plain.Proof.Certificate
@@ -19,7 +20,7 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
     (∃ rawFir, Fir.lower f.anf = .ok rawFir ∧ Own.Plain.FirOpt.run rawFir = f.fir) ∧
     Own.Plain.Certificate.admit f.fir c.own = .ok f.own ∧
     Cfg.Rc.generate f.fir f.own.bodies f.cfg.raw = some f.cfg ∧
-    Cfg.Rc.checkScopedProgram f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs = true := by
+    Cfg.Rc.checkScopedProgramAuto f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs = true := by
   unfold runFront at accepted
   cases hfront : Recheck.front cfg P c.base with
   | error e => rw [hfront] at accepted; cases accepted
@@ -50,7 +51,7 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
               simp only [hgen] at accepted
               generalize hlayout : Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run rawFir) candidate₀ =
                 candidate at accepted
-              cases hscope : Cfg.Rc.checkScopedProgram (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
+              cases hscope : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
               | false => simp [hscope] at accepted
               | true =>
                 simp only [hscope, Bool.true_eq_false, ↓reduceIte, pure, Except.pure,
@@ -61,7 +62,7 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
                 | ok unit =>
                   cases unit
                   simp only [hparams, bind, Except.bind] at accepted
-                  cases hnative : Cfg.Rc.Public.lower { names := cfg.names }
+                  cases hnative : Cfg.Rc.Public.lowerAuto { names := cfg.names }
                       (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
                   | error e => rw [hnative] at accepted; cases accepted
                   | ok lowered =>
@@ -81,13 +82,13 @@ theorem source_refines_cfg {cfg : Config} {P : Src.Program} {c : Cert} {f : Fron
     Sem.RefinesOn (f.Covered c) (⟨f.src, f.checked⟩ : Lam.Erase.Proof.CheckedProgram) f.cfg := by
   obtain ⟨_, ⟨st, herase⟩, hanf, ⟨rawFir, hfir, hsink⟩, _, _, hscope⟩ := runFront_spec accepted
   have hown : Sem.Refines f.fir f.cfg :=
-    (Own.Plain.owned_refines_lang
-      (Cfg.Rc.checkProgram_parts (Cfg.Rc.checkScopedProgram_parts hscope).1).1
+    (Own.Plain.checkOwnedAuto_refines_lang
+      (Cfg.Rc.checkProgramAuto_parts (Cfg.Rc.checkScopedProgramAuto_parts hscope).1).1
       (by rw [← hsink, Own.Plain.FirOpt.run_exports]
           intro g hg
           exact Nat.lt_of_lt_of_le (Own.Plain.exports_of_lower hfir g hg)
             (Own.Plain.FirOpt.run_size_le rawFir))).trans
-      (Cfg.Rc.checked_refines_lang hscope)
+      (Cfg.Rc.checked_refines_lang_auto hscope)
   have hmid : Sem.Refines f.anf f.cfg :=
     ((Fir.Proof.lower_refines hfir).trans (Own.Plain.FirOpt.run_refines rawFir)).trans
       (hsink ▸ hown)

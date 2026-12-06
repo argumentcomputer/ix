@@ -3,6 +3,7 @@ import IxCC.Own.Plain.Sink
 import IxCC.Own.Plain.FirOpt
 import IxCC.Cfg.Rc.Public
 import IxCC.Cfg.Rc.ArrayPublic
+import IxCC.Cfg.Rc.Auto
 import IxCC.Cfg.Rc.Scoped
 import IxCC.Recheck.Run
 
@@ -83,10 +84,10 @@ def runFront (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Front := d
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
   let candidate := Cfg.Rc.Raw.withLayout fir candidate₀
-  unless Cfg.Rc.checkScopedProgram fir own.bodies candidate own.borrows own.uniqs do
+  unless Cfg.Rc.checkScopedProgramAuto fir own.bodies candidate own.borrows own.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  let lowered ← (Cfg.Rc.Public.lower { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs).mapError fun message =>
+  let lowered ← (Cfg.Rc.Public.lowerAuto { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
   return {
     src, checked, lam, anf, fir, own, cfg := candidate
@@ -179,10 +180,10 @@ def runArrFirFront (cfg : Config) (fir : Fir.Program) (ownJson : Json)
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
   let candidate := if fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout fir candidate₀
-  unless Cfg.Rc.checkScopedProgram fir own.bodies candidate own.borrows own.uniqs do
+  unless Cfg.Rc.checkScopedProgramAuto fir own.bodies candidate own.borrows own.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs ll).mapError
+  let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs ll).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   return { fir, own, cfg := candidate, lowered := lowered.runtime, drop := lowered.drop }
 
@@ -227,10 +228,10 @@ def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
   let candidate := if fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout fir candidate₀
-  unless Cfg.Rc.checkScopedProgram fir own.bodies candidate own.borrows own.uniqs do
+  unless Cfg.Rc.checkScopedProgramAuto fir own.bodies candidate own.borrows own.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs ll).mapError
+  let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs ll).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   return {
     src, checked, lam, anf, fir, own, cfg := candidate

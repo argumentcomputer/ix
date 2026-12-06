@@ -1,6 +1,7 @@
 import IxCC.Recheck.Rc.Proof.FrontLanguage
 import IxCC.Cfg.Rc.Proof.Physical.PublicEntry
 import IxCC.Cfg.Rc.Proof.Physical.NumericEntry
+import IxCC.Cfg.Rc.Proof.Deep.ControlSteps
 import IxCC.Recheck.Rc.Proof.FrontParts
 
 /-! Exact-arity loaded calls, including actual initialization, numeric
@@ -47,26 +48,52 @@ theorem loaded_call_sim {cfg : Config} {P : Src.Program} {cert : Cert} {f : Fron
     have native := (runFront_native accepted).2
     have exported' : fn ∈ f.cfg.base.exports := by
       rw [Cfg.Rc.generate_exports (runFront_spec accepted).2.2.2.2.2.1]; exact exported
-    obtain ⟨pairs, functions, left, initialized, base, limit, admission, init, post, heap, _⟩ :=
-      numeric_entry checked native sourceLookup encoded arity exported' region readable
-    obtain ⟨den, balance, represented, compatible⟩ :=
-      numeric_inputs (P := f.cfg) pairs encoded
-    have simulation := public_entry_eval_sim admission native sourceLookup den
-      (numeric_selectOwned_balance _ numbers balance)
-      (fun v hv => numeric_selectBorrowed_reachable {} _ _ numbers v hv)
-      (fun v hv => numeric_selectUnique_uniq f.fir.ctors {} _ _ _ _ numbers v hv)
-      represented (entry_of_export admission.rawOk exported') compatible
-      (by simpa only [Own.litArgs, List.length_map] using arity)
-      (heap.numeric_selectOwned _ numbers)
-    have observed := simulation.map_right fun output =>
-      entry.observe model.fuel output.1 output.2
-    refine Sim.ofEq (observed.mono ?_) (fun _ => rfl) ?_
-    · rintro logical observation ⟨output, retained, rfl⟩
-      obtain ⟨returned, rfl⟩ := retained
-      exact returned_view returned entry rfl
-    · intro clock
-      simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.Loaded.call, encoded]
-      rw [init clock, Result.bind_ok]
+    rcases Cfg.Rc.checkScopedProgramAuto_cases checked with hsh | ⟨_, hdeep⟩
+    · have nativeSh : Cfg.Rc.Public.lower {names := cfg.names} f.fir f.own.bodies f.cfg
+          f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
+        rw [← Cfg.Rc.Public.Spec.lowerAuto_eq_lower (Cfg.Rc.checkScopedProgram_parts hsh).1]
+        exact native
+      obtain ⟨pairs, functions, left, initialized, base, limit, admission, init, post, heap, _⟩ :=
+        numeric_entry hsh nativeSh sourceLookup encoded arity exported' region readable
+      obtain ⟨den, balance, represented, compatible⟩ :=
+        numeric_inputs (P := f.cfg) pairs encoded
+      have simulation := public_entry_eval_sim admission nativeSh sourceLookup den
+        (numeric_selectOwned_balance _ numbers balance)
+        (fun v hv => numeric_selectBorrowed_reachable {} _ _ numbers v hv)
+        (fun v hv => numeric_selectUnique_uniq f.fir.ctors {} _ _ _ _ numbers v hv)
+        represented (entry_of_export admission.rawOk exported') compatible
+        (by simpa only [Own.litArgs, List.length_map] using arity)
+        (heap.numeric_selectOwned _ numbers)
+      have observed := simulation.map_right fun output =>
+        entry.observe model.fuel output.1 output.2
+      refine Sim.ofEq (observed.mono ?_) (fun _ => rfl) ?_
+      · rintro logical observation ⟨output, retained, rfl⟩
+        obtain ⟨returned, rfl⟩ := retained
+        exact returned_view returned entry rfl
+      · intro clock
+        simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.Loaded.call, encoded]
+        rw [init clock, Result.bind_ok]
+    · obtain ⟨pairs, functions, left, initialized, base, limit, admission, init, post, heap⟩ :=
+        deep_numeric_entry hdeep native sourceLookup encoded arity exported' region readable
+      obtain ⟨den, balance, represented, compatible⟩ :=
+        numeric_inputs (P := f.cfg) pairs encoded
+      have simulation := deep_public_entry_eval_sim admission native sourceLookup den
+        (numeric_selectOwned_balance _ numbers balance)
+        (fun v hv => numeric_selectBorrowed_reachable {} _ _ numbers v hv)
+        (fun v hv => numeric_selectUnique_uniq f.fir.ctors {} _ _ _ _ numbers v hv)
+        (fun v hv => numeric_selectUnique_dun f.fir.ctors {} _ _ _ _ numbers v hv)
+        represented (entry_of_export admission.rawOk exported') compatible
+        (by simpa only [Own.litArgs, List.length_map] using arity)
+        (heap.numeric_selectOwned _ numbers)
+      have observed := simulation.map_right fun output =>
+        entry.observe model.fuel output.1 output.2
+      refine Sim.ofEq (observed.mono ?_) (fun _ => rfl) ?_
+      · rintro logical observation ⟨output, retained, rfl⟩
+        obtain ⟨returned, rfl⟩ := retained
+        exact returned_view returned entry rfl
+      · intro clock
+        simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.Loaded.call, encoded]
+        rw [init clock, Result.bind_ok]
 
 
 

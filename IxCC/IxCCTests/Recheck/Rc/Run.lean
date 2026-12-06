@@ -56,11 +56,11 @@ def verifyContractsAndPolicy : IO Unit := do
       s!"canonicalForSrc PSigs mismatch: got {repr (contractOwn.funParamSigs rootFun)}")
   unless Own.Plain.bodyMapEq contractOwn.bodies canonicalOwn.bodies do
     throw (IO.userError "canonicalForSrc bodies differ from canonical bodies")
-  let (wantBodies, wantBorrows, wantUniqs) := Own.Plain.Live.liveMapFull p.front.fir
+  let (wantBodies, wantBorrows, wantUniqs, _, _, _) := Own.Plain.Live.liveMapDeep p.front.fir
   unless Own.Plain.bodyMapEq p.own.bodies wantBodies do
-    throw (IO.userError "produceWith did not emit liveness/FBIP ownership bodies")
-  unless Own.Plain.checkOwned p.front.fir p.own.bodies wantBorrows wantUniqs do
-    throw (IO.userError "produceWith liveness/FBIP bodies failed checkOwned")
+    throw (IO.userError "produceWith did not emit deep-unique liveness/FBIP ownership bodies")
+  unless Own.Plain.checkOwnedAuto p.front.fir p.own.bodies wantBorrows wantUniqs do
+    throw (IO.userError "produceWith deep-unique liveness/FBIP bodies failed checkOwnedAuto")
   let pol ← IO.ofExcept ((Recheck.RcReplay.selectPolicy cfg input).mapError (·.message))
   unless pol == .plainRc do
     throw (IO.userError s!"reverseList selectPolicy expected .plainRc, got {repr pol}")

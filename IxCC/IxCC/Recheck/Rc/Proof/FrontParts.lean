@@ -7,7 +7,7 @@ namespace IxCC.Recheck.RcReplay
 theorem runFront_native {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
     (accepted : runFront cfg P c = .ok f) :
     Recheck.checkParams cfg f.cfg.base (f.cfg.base.exports.zipIdx.map fun (g, i) => (i, g)) = .ok () ∧
-    Cfg.Rc.Public.lower {names := cfg.names} f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs =
+    Cfg.Rc.Public.lowerAuto {names := cfg.names} f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs =
       .ok ⟨f.lowered, f.drop⟩ := by
   unfold runFront at accepted
   cases hfront : Recheck.front cfg P c.base with
@@ -39,7 +39,7 @@ theorem runFront_native {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
               simp only [hgen] at accepted
               generalize hlayout : Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run rawFir) candidate₀ =
                 candidate at accepted
-              cases hscope : Cfg.Rc.checkScopedProgram (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
+              cases hscope : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
               | false => simp [hscope] at accepted
               | true =>
                 simp only [hscope, Bool.true_eq_false, ↓reduceIte, pure, Except.pure,
@@ -50,7 +50,7 @@ theorem runFront_native {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
                 | ok unit =>
                   cases unit
                   simp only [hparams, bind, Except.bind] at accepted
-                  cases hnative : Cfg.Rc.Public.lower { names := cfg.names }
+                  cases hnative : Cfg.Rc.Public.lowerAuto { names := cfg.names }
                       (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
                   | error e => rw [hnative] at accepted; cases accepted
                   | ok lowered =>

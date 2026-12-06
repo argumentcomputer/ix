@@ -2,6 +2,11 @@ import IxCC.Own.Plain.Live
 import IxCC.Own.Plain.Certificate
 import IxCC.Own.Plain.Proof.Owned.DeepSimulation
 import IxCC.Own.Plain.Proof.Certificate
+import IxCC.Own.Plain.Proof.Auto
+import IxCC.Own.Plain.Proof.NoRcEval
+import IxCC.Cfg.Rc.Proof.Deep.ControlSteps
+import IxCC.Recheck.Rc.Proof.UnifiedSound
+import IxCC.Recheck.Rc.RawReplay
 
 /-! # Ownership Contracts (O1), Deep Uniqueness & Semantic `@[no_rc]` Tests (O2, A1–A4)
 
@@ -576,5 +581,99 @@ private def arrExtractDunBody : Code :=
   .ret (.var 0)
 #guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
   arrExtractDunBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
+
+/-! ## Phase 1B: End-to-End Live Wiring (`checkOwnedAuto`, `Certificate.admit`,
+`Cfg.Rc.checkScopedProgramAuto`, `Cfg.Rc.Public.lowerAuto`, `RcReplay.admitRaw`) -/
+
+/-- info: 'IxCC.Own.Plain.checkOwnedAuto_export_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkOwnedAuto_export_refines
+
+/-- info: 'IxCC.Own.Plain.checkOwnedAuto_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkOwnedAuto_export_reclaims
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.deep_public_entry_eval_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.deep_public_entry_eval_sim
+
+/-- info: 'IxCC.Recheck.RcReplay.loaded_run_refines_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.loaded_run_refines_unified
+
+/-- info: 'IxCC.Recheck.RcReplay.runFrontRaw_to_runFront' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontRaw_to_runFront
+
+/-- info: 'IxCC.Own.Plain.checkSemanticNoRc_eval_export' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkSemanticNoRc_eval_export
+
+/-- info: 'IxCC.Own.Plain.checkSemanticNoRc_eval_export_refines_reclaims' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkSemanticNoRc_eval_export_refines_reclaims
+
+private def stripContracts (F : Fir.Program) : Fir.Program :=
+  { F with
+    funs := Src.NatMap.ofList <| F.funs.toList.map fun (id, fd) =>
+      (id, { fd with contracts := [], result := .shared, vars := max fd.vars 32 }) }
+
+private def listRevPlainProg : Fir.Program := stripContracts listRevProg
+private def treePlainProg : Fir.Program := stripContracts treeProg
+
+private def deepPipelineOk (F : Fir.Program) : Bool :=
+  let (bodies, borrows, uniqs, _, _, _) := Live.liveMapDeep F
+  let stats := mapResetStats bodies
+  let json := Certificate.encodeFull F bodies borrows uniqs
+  match Certificate.admit F json with
+  | .error _ => false
+  | .ok P =>
+    match Cfg.Rc.generate F P.bodies with
+    | none => false
+    | some cand₀ =>
+      let cand := Cfg.Rc.Raw.withLayout F cand₀
+      let scopedOk := Cfg.Rc.checkScopedProgramAuto F P.bodies cand P.borrows P.uniqs
+      let loweredOk := (Cfg.Rc.Public.lowerAuto { names := ["entry"] } F P.bodies cand P.borrows P.uniqs).isOk
+      -- Strictly promoted by deep uniqueness: 0 dynamic resets, ≥ 1 static-unique reset/reuse,
+      -- rejected by shallow `checkOwned` (proving the deep path actually fired!), accepted end-to-end.
+      stats.1 == 0 && stats.2.1 == 0 && stats.2.2.1 ≥ 1 && stats.2.2.2.1 == 0 && stats.2.2.2.2 ≥ 1 &&
+        !checkOwned F P.bodies P.borrows P.uniqs &&
+        scopedOk && loweredOk
+
+#guard deepPipelineOk listRevPlainProg == true
+#guard deepPipelineOk treePlainProg == true
+
+-- Negative control M15: Forged static `resetU` on a non-`dun` (shared/exported) parameter is
+-- rejected by `checkOwnedAuto`, `Certificate.admit`, and `Cfg.Rc.checkScopedProgramAuto`!
+private def forgedPlainFun : Fir.Fun :=
+  { key := .const 960 []
+    params := [(0, .tobj)]
+    vars := 2
+    body :=
+      .case 0
+        [ .mk stateKey (.bind 1 (.proj 0 stateKey 0) <| .ret (.var 1)) ]
+        none }
+
+private def forgedPlainProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [forgedPlainFun]
+    size := 1, exports := [0], ctors := commonCtors, known := commonKnown }
+
+private def forgedPlainBodies : Src.NatMap Code :=
+  Src.NatMap.insert .leaf 0 forgedResetBody
+
+#guard checkOwnedAuto forgedPlainProg forgedPlainBodies .leaf .leaf == false
+#guard (Certificate.admit forgedPlainProg
+  (Certificate.encodeFull forgedPlainProg forgedPlainBodies .leaf .leaf)).isOk == false
+
+-- Negative control M16: On array-using programs (`hasArrPrim = true`), `checkOwnedAuto` never
+-- falls back to `checkDeepOwned` (`checkOwnedAuto_arr_iff`).
+private def arrStubFun : Fir.Fun :=
+  { key := .const 961 []
+    params := [(0, .tobj)]
+    vars := 2
+    body := .bind 1 (.prim (.arr .size) [.var 0]) (.ret (.var 1)) }
+
+private def arrPlainProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [forgedPlainFun, arrStubFun]
+    size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
+
+#guard arrPlainProg.hasArrPrim == true
+#guard checkOwnedAuto arrPlainProg forgedPlainBodies .leaf .leaf ==
+  checkOwned arrPlainProg forgedPlainBodies .leaf .leaf
 
 end IxCCTests.Own.Plain.ContractTests

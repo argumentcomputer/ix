@@ -1,5 +1,6 @@
 import IxCC.Own.Plain.Check
 import IxCC.Own.Plain.Owned
+import IxCC.Own.Plain.Auto
 import IxCC.Recheck.Json
 import IxCC.Src.Hints
 import IxCC.Anf.Budget
@@ -532,7 +533,7 @@ def admit (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
   checkParamTotal params F
   let (bodies, borrows, uniqs) ← decodeFull F j
   checkBudget budget bodies
-  if checkOwned F bodies borrows uniqs then return { source := F, bodies, borrows, uniqs }
+  if checkOwnedAuto F bodies borrows uniqs then return { source := F, bodies, borrows, uniqs }
   else throw (checkRefusal (programDomain F) F bodies borrows uniqs)
 
 def ofText (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWork)
@@ -541,14 +542,14 @@ def ofText (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWor
   admit F (← Json.parse text) budget params
 
 /-- Contract-aware certificate admission: the same, with the checker's contract-aware domain
-(`checkContractOwned`), admitting all frontend binder and let contract annotations (`0`, `1`,
-`&`, `*`, `!`, `~`, `let borrow`). -/
+(`checkContractOwnedAuto`), admitting all frontend binder and let contract annotations (`0`, `1`,
+`&`, `*`, `!`, `~`, `let borrow`) and array-free deep uniqueness. -/
 def admitContract (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
   let (bodies, borrows, uniqs) ← decodeFull F j
   checkBudget budget bodies
-  if checkContractOwned F bodies borrows uniqs then return { source := F, bodies, borrows, uniqs }
+  if checkContractOwnedAuto F bodies borrows uniqs then return { source := F, bodies, borrows, uniqs }
   else throw (checkRefusal (contractProgramDomain F) F bodies borrows uniqs)
 
 def ofTextContract (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWork)

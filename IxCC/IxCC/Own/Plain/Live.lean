@@ -2707,11 +2707,231 @@ def liveBodyDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : Borr
     (placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns .leaf owned' .leaf pbrw
       (VSet.inter uniq owned') (VSet.inter dun owned') [] 0 ab).1)
 
-/-- Full deep-uniqueness ownership producer (O2): liveness + contract-honouring `@borrowed` +
-interprocedural/join-point deep uniqueness `dun ⊆ uniq` + static-unique `reset`/`reuse`. -/
+/-! ### Immediate-aware borrow inference for deep uniqueness (`inferBorrowsDeep`) -/
+
+private def setBorrowFlag (m : BorrowSigs) (f idx : Nat) : BorrowSigs :=
+  match m.get? f with
+  | none => m
+  | some bs => m.insert f (bs.set idx true)
+
+mutual
+private def collectImmMovedKept (imm : VSet) (st : BorrowSigs × BorrowSigs) :
+    ACode → BorrowSigs × BorrowSigs
+  | .bind x r k liveK =>
+    let (imm', st1) := match r with
+      | .call g args =>
+        let st' := (args.zipIdx).foldl (fun acc (a, idx) =>
+          match a with
+          | .var v =>
+            if imm.contains v then acc
+            else if liveK.contains v then (acc.1, setBorrowFlag acc.2 g idx)
+            else (setBorrowFlag acc.1 g idx, acc.2)
+          | _ => acc) st
+        (imm, st')
+      | .prim (.arr op) _ =>
+        let imm1 := match (arrSig op).result with | .imm => Src.NatSet.insert imm x | _ => imm
+        (imm1, st)
+      | .prim op args =>
+        (Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args imm) x, st)
+      | .arg (.var y) =>
+        (if imm.contains y then Src.NatSet.insert imm x else imm, st)
+      | .arg _ => (Src.NatSet.insert imm x, st)
+      | .ctor c _ =>
+        (if c.arity == 0 then Src.NatSet.insert imm x else imm, st)
+      | .proj y _ _ =>
+        (if imm.contains y then Src.NatSet.insert imm x else imm, st)
+    collectImmMovedKept imm' st1 k
+  | .jp _ _ _ body k _ _ _ =>
+    let st1 := collectImmMovedKept imm st body
+    collectImmMovedKept imm st1 k
+  | .case _ alts d =>
+    let st1 := collectImmMovedKeptAlts imm st alts
+    collectImmMovedKeptOpt imm st1 d
+  | .jmp .. | .ret .. | .tcall .. | .trap => st
+
+private def collectImmMovedKeptAlts (imm : VSet) (st : BorrowSigs × BorrowSigs) :
+    List AAlt → BorrowSigs × BorrowSigs
+  | [] => st
+  | .mk _ ab _ :: rest =>
+    collectImmMovedKeptAlts imm (collectImmMovedKept imm st ab) rest
+
+private def collectImmMovedKeptOpt (imm : VSet) (st : BorrowSigs × BorrowSigs) :
+    Option (ACode × VSet) → BorrowSigs × BorrowSigs
+  | none => st
+  | some (ad, _) => collectImmMovedKept imm st ad
+end
+
+private def clearArgsBorrowsImm (f : FunId) (_imm : VSet) (pbrwSrc : Src.NatMap Nat)
+    (directOnly : Bool) (direct : VSet) (onlyMoved : Bool) (fMoved : List Bool)
+    (args : List Arg) (st : BorrowSigs × Bool) : BorrowSigs × Bool :=
+  args.foldl (fun acc a =>
+    match a with
+    | .var v =>
+      match pbrwSrc.get? v with
+      | some i =>
+        if (!directOnly || direct.contains v) && (!onlyMoved || fMoved.getD i false) then
+          clearBorrow acc.1 f i |>.map id (acc.2 || ·)
+        else acc
+      | none => acc
+    | _ => acc) st
+
+private def checkCallArgsBorrowImm (f g : FunId) (isTail : Bool) (fMoved : List Bool)
+    (imm direct : VSet) (pbrwSrc : Src.NatMap Nat) (args : List Arg)
+    (st : BorrowSigs × Bool) : BorrowSigs × Bool :=
+  let gbs := st.1.getD g []
+  (args.zipIdx).foldl (fun acc (a, k) =>
+    let isCalleeBrw := gbs.getD k false
+    if isCalleeBrw then
+      if isTail then
+        match a with
+        | .var v =>
+          if !imm.contains v && !pbrwSrc.contains v then
+            let (b', ch) := clearBorrow acc.1 g k
+            (b', acc.2 || ch)
+          else acc
+        | _ => acc
+      else acc
+    else
+      match a with
+      | .var v =>
+        if imm.contains v then acc
+        else clearVarBorrow f pbrwSrc false direct true fMoved v acc
+      | _ => acc) st
+
+mutual
+private def refineBorrowCodeDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
+    (fMoved : List Bool) (imm direct : VSet) (pbrwSrc : Src.NatMap Nat)
+    (st : BorrowSigs × Bool) : Fir.Code → BorrowSigs × Bool
+  | .bind x r k =>
+    match r with
+    | .arg (.var y) =>
+      if imm.contains y then
+        refineBorrowCodeDeep ctors known f fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
+      else
+        let pbrwSrc' := match pbrwSrc.get? y with
+          | some i => pbrwSrc.insert x i
+          | none => pbrwSrc
+        let direct' := if direct.contains y then Src.NatSet.insert direct x else direct
+        refineBorrowCodeDeep ctors known f fMoved imm direct' pbrwSrc' st k
+    | .arg _ =>
+      refineBorrowCodeDeep ctors known f fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
+    | .ctor c args =>
+      if c.arity == 0 then
+        refineBorrowCodeDeep ctors known f fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
+      else
+        let st := clearArgsBorrowsImm f imm pbrwSrc false direct true fMoved args st
+        refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st k
+    | .call g args =>
+      let st := checkCallArgsBorrowImm f g false fMoved imm direct pbrwSrc args st
+      refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st k
+    | .proj y _ _ =>
+      if imm.contains y then
+        refineBorrowCodeDeep ctors known f fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
+      else
+        let pbrwSrc' := match pbrwSrc.get? y with
+          | some i => pbrwSrc.insert x i
+          | none => pbrwSrc
+        refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc' st k
+    | .prim (.arr op) args =>
+      let sig := arrSig op
+      let consumeArgs := selectArrUse .consume sig.args args
+      let st := clearArgsBorrowsImm f imm pbrwSrc false direct false fMoved consumeArgs st
+      let imm' := match sig.result with
+        | .imm => Src.NatSet.insert imm x
+        | _ => imm
+      refineBorrowCodeDeep ctors known f fMoved imm' direct pbrwSrc st k
+    | .prim op args =>
+      let imm' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args imm) x
+      refineBorrowCodeDeep ctors known f fMoved imm' direct pbrwSrc st k
+  | .jp _ _ _ body k =>
+    let st := refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st body
+    refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st k
+  | .jmp _ args =>
+    clearArgsBorrowsImm f imm pbrwSrc false direct true fMoved args st
+  | .case x alts d =>
+    let st := if caseCanReset ctors known x alts then
+      clearVarBorrow f pbrwSrc true direct true fMoved x st else st
+    let st := refineBorrowAltsDeep ctors known f fMoved imm direct pbrwSrc st alts
+    refineBorrowOptDeep ctors known f fMoved imm direct pbrwSrc st d
+  | .ret a =>
+    clearArgsBorrowsImm f imm pbrwSrc false direct true fMoved [a] st
+  | .tcall g args =>
+    checkCallArgsBorrowImm f g true fMoved imm direct pbrwSrc args st
+  | .trap => st
+
+private def refineBorrowAltsDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
+    (fMoved : List Bool) (imm direct : VSet) (pbrwSrc : Src.NatMap Nat)
+    (st : BorrowSigs × Bool) : List Fir.Alt → BorrowSigs × Bool
+  | [] => st
+  | .mk _ body :: rest =>
+    let st := refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st body
+    refineBorrowAltsDeep ctors known f fMoved imm direct pbrwSrc st rest
+
+private def refineBorrowOptDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
+    (fMoved : List Bool) (imm direct : VSet) (pbrwSrc : Src.NatMap Nat)
+    (st : BorrowSigs × Bool) : Option Fir.Code → BorrowSigs × Bool
+  | none => st
+  | some c => refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st c
+end
+
+/-- Immediate-aware borrow inference for `liveMapDeep`: avoids pinning scalar/immediate arguments
+as `@borrowed` when the callee consumes them in constructors/tail-calls (preventing spurious `inc`s
+that would invalidate deep uniqueness across recursive data structures), while strictly honouring
+every written `@borrowed` and `@unique` contract. -/
+def inferBorrowsDeep (F : Fir.Program) : BorrowSigs :=
+  let expSet := VSet.ofVars F.exports
+  let initFlag : BorrowSigs := (List.range F.size).foldl (fun m f =>
+    match F.fun? f with
+    | none => m
+    | some fd => m.insert f (List.replicate fd.params.length false)) .leaf
+  let (dm, dk) := (List.range F.size).foldl (fun st f =>
+    match F.fun? f with
+    | none => st
+    | some fd => collectImmMovedKept .leaf st (annotate .leaf fd.body).1) (initFlag, initFlag)
+  let (moved', kept') := propTailMovedLoop F 16 dm dk
+  let moved : BorrowSigs := (List.range F.size).foldl (fun m f =>
+    match F.fun? f with
+    | none => m
+    | some fd =>
+      if expSet.contains f then m.insert f (List.replicate fd.params.length true)
+      else
+        let fm := moved'.getD f []
+        let fk := kept'.getD f []
+        let res := (List.range fd.params.length).map fun i =>
+          let c := fd.contracts.getD i .many
+          if c.isBorrowed then false
+          else fm.getD i false || !fk.getD i false
+        m.insert f res) .leaf
+  let init : BorrowSigs := (List.range F.size).foldl (fun m f =>
+    match F.fun? f with
+    | none => m
+    | some fd =>
+      let isExp := expSet.contains f
+      let bs := (List.range fd.params.length).map fun i =>
+        let c := fd.contracts.getD i .many
+        !isExp && !(c.isUnique && !c.isBorrowed)
+      m.insert f bs) .leaf
+  let rec go : Nat → BorrowSigs → BorrowSigs
+    | 0, borrows => borrows
+    | fuel + 1, borrows =>
+      let (borrows', ch) := (List.range F.size).foldl (fun st f =>
+        match F.fun? f with
+        | none => st
+        | some fd =>
+          let bs := st.1.getD f []
+          let fMoved := moved.getD f []
+          let (pbrwSrc, direct) := (fd.params.zipIdx).foldl (fun (pm, dm) ((p, _), i) =>
+            if bs.getD i false then (pm.insert p i, Src.NatSet.insert dm p) else (pm, dm)) (.leaf, .leaf)
+          refineBorrowCodeDeep F.ctors F.known f fMoved .leaf direct pbrwSrc st fd.body) (borrows, false)
+      if ch then go fuel borrows' else borrows'
+  go 64 init
+
+/-- Full deep-uniqueness ownership producer (O2): liveness + immediate-aware contract-honouring
+`@borrowed` + interprocedural/join-point deep uniqueness `dun ⊆ uniq` + static-unique
+`reset`/`reuse`. -/
 def liveMapDeep (F : Fir.Program) :
     Src.NatMap Code × BorrowSigs × UniqSigs × DunSigs × Src.NatMap JUniq × Src.NatMap JDun :=
-  let borrows := inferBorrows F
+  let borrows := inferBorrowsDeep F
   let annotatedPairs : Src.NatMap (ACode × VSet) := F.funs.map fun fd => annotate .leaf fd.body
   let (uniqs, duns, jUniqsMap, jDunsMap) := inferDeepUniqs F borrows annotatedPairs
   let bodies := mapWithKeyAux (fun f fd =>

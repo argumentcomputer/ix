@@ -51,9 +51,9 @@ theorem source_retained {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
     intro g hg
     exact Nat.lt_of_lt_of_le (Own.Plain.exports_of_lower fir g hg)
       (Own.Plain.FirOpt.run_size_le rawFir)
-  have heap := Own.Plain.owned_retained
-    (Cfg.Rc.checkProgram_parts (Cfg.Rc.checkScopedProgram_parts checked).1).1 hexp i
-  have tailCfg := Sem.Sim.comp (Lang.mono f.cfg i) heap (Cfg.Rc.checked_retained checked i)
+  have heap := Own.Plain.checkOwnedAuto_retained
+    (Cfg.Rc.checkProgramAuto_parts (Cfg.Rc.checkScopedProgramAuto_parts checked).1).1 hexp i
+  have tailCfg := Sem.Sim.comp (Lang.mono f.cfg i) heap (Cfg.Rc.checked_retained_auto checked i)
   have sinkTail := Sem.Sim.comp (Lang.mono f.cfg i)
     (hsink ▸ Own.Plain.FirOpt.run_sim rawFir i) tailCfg
   have all := Sem.Sim.comp (Lang.mono f.cfg i) (Fir.Proof.lower_retained fir i) sinkTail
