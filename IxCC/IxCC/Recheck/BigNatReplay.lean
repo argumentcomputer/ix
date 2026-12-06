@@ -81,6 +81,12 @@ theorem checkBigNatLibNoOvf_sound {lib : Rt.BigNat.CompiledBigNatLib}
   intro fn hfn
   exact checkLirFuncNoOvf_sound (List.all_eq_true.mp h fn hfn)
 
+/-- Soundness of the executable program zero-`natOverflow` checker (`checkLirProgramNoOvf`). -/
+theorem checkLirProgramNoOvf_sound {p : Lir.Program} (h : checkLirProgramNoOvf p = true) :
+    Rt.BigNat.LirProgramNoOvf p := by
+  intro fn hfn
+  exact checkLirFuncNoOvf_sound (List.all_eq_true.mp h fn hfn)
+
 /-! ## Structural & Zero-`natOverflow` Lemmas -/
 
 private theorem except_bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
@@ -617,6 +623,7 @@ theorem run_parts {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     (h : run cfg lib P cert = .ok a) :
     runFront cfg lib P cert = .ok a.front ∧
     checkOptPart a.front.lowered.program cert.optLir cert.optPlan = .ok a.finalLir ∧
+    checkLirProgramNoOvf a.finalLir = true ∧
     Xv.Select.select a.finalLir = .ok a.xv ∧
     Xv.Validate.run (Recheck.replayEnv cfg cert.base) a.xv cert.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (bigNatBackendConfig cfg a.front cert) = .ok a.backend ∧
@@ -631,47 +638,51 @@ theorem run_parts {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     | error e => simp [ho] at h
     | ok finalLir =>
       simp only [ho] at h
-      cases hs : Xv.Select.select finalLir with
-      | error e => simp [hs] at h
-      | ok xv =>
-        simp only [hs] at h
-        cases hv : Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc with
-        | error e => simp [hv] at h
-        | ok u =>
-          simp only [hv] at h
-          cases ha : Xv.Alloc.applyProgram xv cert.base.alloc with
-          | error e => simp [ha] at h
-          | ok xl =>
-            simp only [ha] at h
-            cases hl : Backend.lay xl (bigNatBackendConfig cfg f cert) with
-            | error e => simp [hl] at h
-            | ok r =>
-              obtain ⟨stacked, program, exports⟩ := r
-              simp only [hl] at h
-              cases hsym : Recheck.checkSymbols stacked.exports with
-              | error e => simp [hsym] at h
-              | ok u' =>
-                simp only [hsym] at h
-                cases hfin : Backend.finish xl.main stacked program exports
-                    (bigNatProvenance cfg f cert.optLir.isSome) with
-                | error e => simp [hfin] at h
-                | ok backend =>
-                  simp only [hfin, pure, Except.pure, Except.ok.injEq] at h
-                  subst h
-                  refine ⟨rfl, ho, hs, ?_, ?_, ?_⟩
-                  · unfold Xv.Validate.run; rw [hv]; exact ha
-                  · have hsym' : Backend.checkSymbols stacked.exports = .ok () := by
-                      unfold Recheck.checkSymbols at hsym
-                      unfold Backend.checkSymbols
-                      split at hsym
-                      · rename_i hs0; simp only [Recheck.sharedSymbol?] at hs0; rw [hs0]; rfl
-                      · cases hsym
-                    exact Backend.emit_of_lay_finish rfl hl hsym' hfin
-                  · have hnd := Recheck.checkSymbols_ok hsym
-                    have hst := Recheck.finish_stacked hfin
-                    show (backend.stacked.exports.map (·.symbol)).Nodup
-                    rw [hst]
-                    exact hnd
+      cases hfinOvf : checkLirProgramNoOvf finalLir with
+      | false => simp [hfinOvf, throw, throwThe, MonadExceptOf.throw] at h
+      | true =>
+        simp only [hfinOvf, ↓reduceIte, pure, Except.pure] at h
+        cases hs : Xv.Select.select finalLir with
+        | error e => simp [hs] at h
+        | ok xv =>
+          simp only [hs] at h
+          cases hv : Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc with
+          | error e => simp [hv] at h
+          | ok u =>
+            simp only [hv] at h
+            cases ha : Xv.Alloc.applyProgram xv cert.base.alloc with
+            | error e => simp [ha] at h
+            | ok xl =>
+              simp only [ha] at h
+              cases hl : Backend.lay xl (bigNatBackendConfig cfg f cert) with
+              | error e => simp [hl] at h
+              | ok r =>
+                obtain ⟨stacked, program, exports⟩ := r
+                simp only [hl] at h
+                cases hsym : Recheck.checkSymbols stacked.exports with
+                | error e => simp [hsym] at h
+                | ok u' =>
+                  simp only [hsym] at h
+                  cases hfin : Backend.finish xl.main stacked program exports
+                      (bigNatProvenance cfg f cert.optLir.isSome) with
+                  | error e => simp [hfin] at h
+                  | ok backend =>
+                    simp only [hfin, Except.ok.injEq] at h
+                    subst h
+                    refine ⟨rfl, ho, hfinOvf, hs, ?_, ?_, ?_⟩
+                    · unfold Xv.Validate.run; rw [hv]; exact ha
+                    · have hsym' : Backend.checkSymbols stacked.exports = .ok () := by
+                        unfold Recheck.checkSymbols at hsym
+                        unfold Backend.checkSymbols
+                        split at hsym
+                        · rename_i hs0; simp only [Recheck.sharedSymbol?] at hs0; rw [hs0]; rfl
+                        · cases hsym
+                      exact Backend.emit_of_lay_finish rfl hl hsym' hfin
+                    · have hnd := Recheck.checkSymbols_ok hsym
+                      have hst := Recheck.finish_stacked hfin
+                      show (backend.stacked.exports.map (·.symbol)).Nodup
+                      rw [hst]
+                      exact hnd
 
 /-- Every ELF64 object accepted by `BigNatReplay.run` has a valid driver satisfying
 `X86.Driver.Ok`. -/
@@ -679,7 +690,7 @@ theorem run_driver_exists {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     {P : Src.Program} {cert : BigNatReplayCert} {a : BigNatArtifact}
     (h : run cfg lib P cert = .ok a) :
     ∃ D : Driver, D.Ok a.backend.encoded.text.size := by
-  obtain ⟨-, -, -, -, he, -⟩ := run_parts h
+  obtain ⟨-, -, -, -, -, he, -⟩ := run_parts h
   obtain ⟨_, em⟩ := Backend.emit_parts he
   apply X86.Driver.exists_ok
   rw [← em.encoded, em.stream.textLength]
@@ -691,7 +702,7 @@ theorem run_init {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     (h : run cfg lib P cert = .ok a) :
     ∃ xf, a.xl.funcs[a.front.lowered.init]? = some xf ∧
       xf.conv = .sysvExport Rt.Procs.initSymbol ∧ xf.params.length = 2 := by
-  obtain ⟨hf, ho, hs, hv, -, -⟩ := run_parts h
+  obtain ⟨hf, ho, -, hs, hv, -, -⟩ := run_parts h
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hlow, hsplit, -⟩ := runFront_spec hf
   obtain ⟨-, -, hinit0, -⟩ := lowerRepBig_shape hlow
   obtain ⟨hsp, hspConv, hspPar, -⟩ := splitCriticalEdges_func hinit0
@@ -711,7 +722,7 @@ theorem run_root {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     (hlt : fn < a.front.cfg.size) :
     ∃ xf, a.xl.funcs[fn]? = some xf ∧ xf.conv = .sysvExport sym ∧
       xf.params.length = Recheck.cfgParams a.front.cfg fn ∧ fn ≠ a.front.lowered.init := by
-  obtain ⟨hf, ho, hs, hv, -, -⟩ := run_parts h
+  obtain ⟨hf, ho, -, hs, hv, -, -⟩ := run_parts h
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hlow, hsplit, -⟩ := runFront_spec hf
   obtain ⟨hinitEq, -, -, hroot0⟩ := lowerRepBig_shape hlow
   have hr0 : a.front.lowered0.roots[r]? = some (fn, sym) := by
@@ -729,9 +740,10 @@ theorem run_root {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
   · rw [hsplit]; dsimp only; rw [hinitEq]; exact Nat.ne_of_lt hlt
 
 /-- **Unconditional zero-`natOverflow` guarantee for `BigNatReplay.run`**: lifts
-`runFront_noNatOverflow` to `BigNatArtifact`, proving both `LirProgramNoOvf` and
-`Lir.eval ≠ .resource .natOverflow` at every entry `g` of `a.front.lowered.program`
-(and of `a.finalLir` when unoptimized), with zero unchecked library hypotheses. -/
+`runFront_noNatOverflow` and `checkLirProgramNoOvf_sound` to `BigNatArtifact`,
+proving both `LirProgramNoOvf` and `Lir.eval ≠ .resource .natOverflow` at every
+entry `g` of **both** `a.front.lowered.program` **and** `a.finalLir`
+unconditionally (even when `cert.optLir.isSome`), with zero unchecked hypotheses. -/
 theorem run_noNatOverflow {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     {P : Src.Program} {cert : BigNatReplayCert} {a : BigNatArtifact}
     (h : run cfg lib P cert = .ok a) :
@@ -739,16 +751,17 @@ theorem run_noNatOverflow {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     BigNat.Bootstrap.checkLirHasNoNatOverflow a.front.lowered.program = [] ∧
     (∀ g k args mem ctx,
       Lir.eval { a.front.lowered.program with main := g } k args mem ctx ≠ .resource .natOverflow) ∧
-    (cert.optLir = none →
-      Rt.BigNat.LirProgramNoOvf a.finalLir ∧
-      ∀ g k args mem ctx,
-        Lir.eval { a.finalLir with main := g } k args mem ctx ≠ .resource .natOverflow) := by
-  obtain ⟨hf, ho, -, -, -, -⟩ := run_parts h
+    Rt.BigNat.LirProgramNoOvf a.finalLir ∧
+    BigNat.Bootstrap.checkLirHasNoNatOverflow a.finalLir = [] ∧
+    (∀ g k args mem ctx,
+      Lir.eval { a.finalLir with main := g } k args mem ctx ≠ .resource .natOverflow) := by
+  obtain ⟨hf, -, hfinOvf, -, -, -, -⟩ := run_parts h
   obtain ⟨-, h1, hchk, hev⟩ := runFront_noNatOverflow hf
-  refine ⟨h1, hchk, hev, fun hnone => ?_⟩
-  rcases checkOptPart_spec ho with ⟨-, -, hq⟩ | ⟨_, hsome, -⟩
-  · rw [hq]; exact ⟨h1, hev⟩
-  · rw [hnone] at hsome; cases hsome
+  have hfin : Rt.BigNat.LirProgramNoOvf a.finalLir := checkLirProgramNoOvf_sound hfinOvf
+  refine ⟨h1, hchk, hev, hfin, (Rt.BigNat.lirProgramNoOvf_iff_checkEmpty _).mp hfin, ?_⟩
+  intro g k args mem ctx
+  have hg : Rt.BigNat.LirProgramNoOvf { a.finalLir with main := g } := hfin
+  exact Rt.BigNat.lirEval_ne_natOverflow hg k args mem ctx
 
 /-- **Backend call simulation for `BigNatReplay.run`**: for ANY exported function `g`
 (`cx_init` or any root), calling `sym` in the emitted x86-64 ELF64 object simulates
@@ -767,7 +780,7 @@ theorem call_sim_export {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     Sim (Lifted Backend.StackFinal) (fun k => (a.blocks + 1) * (2 * k + 1))
       (fun k => Lir.eval { a.front.lowered.program with main := g } k args mem ctx)
       (call a.object sym base core₀ flags) := by
-  obtain ⟨-, ho, hs, hv, he, hapart⟩ := run_parts h
+  obtain ⟨-, ho, -, hs, hv, he, hapart⟩ := run_parts h
   have hv' : Xv.Validate.run (bigNatBackendConfig cfg a.front cert).env a.xv cert.base.alloc =
       .ok a.xl := hv
   have h1 := checkOptPart_sim_at ho g args mem ctx
@@ -790,9 +803,10 @@ theorem call_sim_export {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
    AND `Fir.Rep.check a.front.fir cert.rep = true`.
 5. **Unconditional zero-`natOverflow` arbitrary-precision LIR (`Rt.BigNat.LowerBigProof`)**:
    `a.front.lowered.program.wellFormed = true`, `Rt.BigNat.LirProgramNoOvf a.front.lowered.program`,
-   and for EVERY entry `g`, clock `k`,
-   `Lir.eval { a.front.lowered.program with main := g } k args mem ctx ≠ .resource .natOverflow`
-   (with ZERO unchecked hypothesis on `lib.funcs` — discharged by `checkBigNatLibNoOvf`).
+   `Rt.BigNat.LirProgramNoOvf a.finalLir`, and for EVERY entry `g`, clock `k`,
+   `Lir.eval ≠ .resource .natOverflow` on **both** `a.front.lowered.program` **and**
+   `a.finalLir` unconditionally (even when `cert.optLir.isSome`), with ZERO unchecked
+   hypotheses (discharged by `checkBigNatLibNoOvf` + `checkLirProgramNoOvf`).
 6. **Certified LIR-to-ELF64 call simulation (`Backend.call_sim_export` + optional `OptReplay`)**:
    for every exported function `g` (`cx_init` or any root `fn`), calling `sym` in
    `a.object` simulates `Lir.eval { a.front.lowered.program with main := g }`. -/
@@ -808,8 +822,11 @@ theorem run_sound {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
       Fir.Rep.check a.front.fir cert.rep = true) ∧
     a.front.lowered.program.wellFormed = true ∧
     (Rt.BigNat.LirProgramNoOvf a.front.lowered.program ∧
-      ∀ g k args mem ctx,
+      (∀ g k args mem ctx,
         Lir.eval { a.front.lowered.program with main := g } k args mem ctx ≠ .resource .natOverflow) ∧
+      Rt.BigNat.LirProgramNoOvf a.finalLir ∧
+      (∀ g k args mem ctx,
+        Lir.eval { a.finalLir with main := g } k args mem ctx ≠ .resource .natOverflow)) ∧
     (∀ (g : Lir.FunId) (f : Xv.Func Xv.Loc) (sym : String)
         (args : List X86.Word) (mem : X86.Memory) (ctx : X86.Word)
         (core₀ : X86.Core) (base retAddr : X86.Word) (flags : X86.ByteEval.Flags),
@@ -821,12 +838,12 @@ theorem run_sound {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
       Sim (Lifted Backend.StackFinal) (fun k => (a.blocks + 1) * (2 * k + 1))
         (fun k => Lir.eval { a.front.lowered.program with main := g } k args mem ctx)
         (call a.object sym base core₀ flags)) := by
-  obtain ⟨hf, -, -, -, -, -⟩ := run_parts h
+  obtain ⟨hf, -, -, -, -, -, -⟩ := run_parts h
   obtain ⟨hdig, -, -, -, -, -, hrep, -, -, -, -, -, -, hwf⟩ := runFront_spec hf
-  obtain ⟨-, h1, -, hev⟩ := runFront_noNatOverflow hf
+  obtain ⟨h1, -, hev, hfin, -, hevFin⟩ := run_noNatOverflow h
   refine ⟨hdig, fun hnone => bigNatProvenance_uncertified cfg a.front cert.optLir.isSome hnone,
     run_driver_exists h, fun hnoArr => ⟨front_fir_refines hf hnoArr, by rw [hnoArr] at hrep; exact hrep⟩,
-    hwf, ⟨h1, hev⟩,
+    hwf, ⟨h1, hev, hfin, hevFin⟩,
     fun g f sym args mem ctx core₀ base retAddr flags hg hconv inv hout =>
       call_sim_export h hg hconv args mem ctx core₀ base retAddr flags inv hout⟩
 

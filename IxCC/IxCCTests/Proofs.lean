@@ -34,7 +34,9 @@ import IxCCTests.Fences.IxMP
 import IxCCTests.Fences.IxMPGuards
 import IxCCTests.Own.Plain.Suite
 import IxCCTests.Cfg.Rc.Proofs
+import IxCCTests.Recheck.Audit
 
 /-! Complete proof and fence collection: elaboration-time proofs of the kept
-foundations and every exact axiom fence. Built explicitly; the production
+foundations, every exact axiom fence, and the kernel-evaluable/runtime-closure
+recheck audit (`IxCCTests.Recheck.Audit`). Built explicitly; the production
 library does not import it. -/

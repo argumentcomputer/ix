@@ -295,20 +295,34 @@ def cfgHasRc (cfgSize : Nat) (fd : Cfg.Fun) (actions? : Option Cfg.Rc.ActionTabl
     blk.body.any fun i => Cfg.Rc.reserved cfgSize i || Cfg.Rc.isEnsureUniqOp cfgSize i
   hasAction || hasMarker
 
+/-- Whether a LIR statement writes to an object's 32-bit reference-count header
+slot (`[v + 4]`), excluding immortal header initialization (`Rt.immortalRc`) used
+only by bump allocation on zero-RC/immortal routes. -/
+def stmtWritesRcHeader : Lir.Stmt → Bool
+  | .store .w32 { base := some (.v _), index := none, disp := 4 } (.imm w) =>
+    w != UInt64.ofNat Rt.immortalRc
+  | .store .w32 { base := some (.v _), index := none, disp := 4 } _ => true
+  | _ => false
+
+/-- Whether a LIR function `fn` contains any inlined RC header store (`[v + 4]`)
+in any block (including `cold` blocks). -/
+def lirHasRcHeaderStore (fn : Lir.Func) : Bool :=
+  fn.blocks.toList.any fun blk => blk.body.toList.any stmtWritesRcHeader
+
 /-- Whether a LIR function `fn` invokes any RC runtime procedure (`incWrapper`,
 `decWrapper`, `incProc`, `decProc`, `drop`). -/
 def lirHasRcCall (rcProcs : List Lir.FunId) (fn : Lir.Func) : Bool :=
   (callees fn).any rcProcs.contains
 
-/-- Whether a function `g` performs any RC operation (either in Cfg/RC or by
-calling an RC runtime procedure in LIR). -/
+/-- Whether a function `g` performs any RC operation (either in Cfg/RC, by
+calling an RC runtime procedure in LIR, or via an inlined RC header store). -/
 def funcHasRc (cfg : Cfg.Program) (rcActions : Option (NatMap Cfg.Rc.ActionTable))
     (rcProcs : List Lir.FunId) (P : Lir.Program) (g : Lir.FunId) : Bool :=
   let inCfg := match cfg.fun? g with
     | some fd => cfgHasRc cfg.size fd (rcActions.bind (·.get? g))
     | none => false
   let inLir := match P.funcs[g]? with
-    | some fn => rcProcs.contains g || lirHasRcCall rcProcs fn
+    | some fn => rcProcs.contains g || lirHasRcCall rcProcs fn || lirHasRcHeaderStore fn
     | none => true
   inCfg || inLir
 
@@ -471,6 +485,8 @@ def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
   else if (cfgFn.map fun fd => cfgHasRc ctx.rcCfg.size fd none).getD false then
     s!"function {g} has a reserved count or ensureUnique marker in Cfg"
   else if !rcCallees.isEmpty then s!"function {g} calls reference-counting procedure(s) {rcCallees}"
+  else if (ctx.lir.funcs[g]?.map lirHasRcHeaderStore).getD false then
+    s!"function {g} writes an object reference-count header slot"
   else if !alloc then s!"function {g}"
   else if ctx.allocProcs.contains g then s!"function {g} is an allocation procedure"
   else if (cfgFn.map cfgHasAlloc).getD false then s!"function {g} allocates a constructor in Cfg"

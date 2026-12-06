@@ -1563,8 +1563,11 @@ theorem verifyExeBytes_bignat_sound {exeBytes : ByteArray} {extEnv? extEq? : Opt
         Fir.Rep.check bnArt.front.fir cert.rep = true) ∧
       bnArt.front.lowered.program.wellFormed = true ∧
       (Rt.BigNat.LirProgramNoOvf bnArt.front.lowered.program ∧
-        ∀ g k args mem ctx,
+        (∀ g k args mem ctx,
           Lir.eval { bnArt.front.lowered.program with main := g } k args mem ctx ≠ .resource .natOverflow) ∧
+        Rt.BigNat.LirProgramNoOvf bnArt.finalLir ∧
+        (∀ g k args mem ctx,
+          Lir.eval { bnArt.finalLir with main := g } k args mem ctx ≠ .resource .natOverflow)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
       (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →

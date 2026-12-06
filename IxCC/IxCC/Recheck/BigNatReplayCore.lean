@@ -783,10 +783,19 @@ private def blockPlanJson? (j : Json) : Dec Lir.Opt.BlockPlan := do
   | _ => throw s!"bad BlockPlan: {j.compress}"
 
 private def funcPlanJson (fp : Lir.Opt.FuncPlan) : Json :=
-  arr (fp.blocks.toList.map (optJson blockPlanJson))
+  let blocksJ := arr (fp.blocks.toList.map (optJson blockPlanJson))
+  if fp.extra.isEmpty then blocksJ
+  else
+    let extraJ := arr (fp.extra.map fun (lbl, bp) => arr [nat lbl, blockPlanJson bp])
+    arr [str "v2", blocksJ, extraJ]
 
 private def funcPlanJson? (j : Json) : Dec Lir.Opt.FuncPlan := do
-  return { blocks := (← listOf (optJson? blockPlanJson?) j).toArray }
+  match ← getArr j with
+  | [.str "v2", blocksJ, extraJ] =>
+    return { blocks := (← listOf (optJson? blockPlanJson?) blocksJ).toArray
+             extra := ← listOf (pair getNat blockPlanJson?) extraJ }
+  | _ =>
+    return { blocks := (← listOf (optJson? blockPlanJson?) j).toArray }
 
 def progPlanJson (p : Lir.Opt.ProgPlan) : Json :=
   arr (p.funcs.toList.map (optJson funcPlanJson))
@@ -952,6 +961,10 @@ def checkLirFuncNoOvf (fn : Lir.Func) : Bool :=
 def checkBigNatLibNoOvf (lib : Rt.BigNat.CompiledBigNatLib) : Bool :=
   lib.funcs.all checkLirFuncNoOvf
 
+/-- Executable check that every function in `p.funcs` satisfies `LirFuncNoOvf`. -/
+def checkLirProgramNoOvf (p : Lir.Program) : Bool :=
+  p.funcs.toList.all checkLirFuncNoOvf
+
 /-- Backend configuration for certified `--bignat` replay (replaying `cert.base.allowRbp`
 via `Recheck.replayEnv`). -/
 def bigNatBackendConfig (cfg : Config) (f : BigNatFront) (cert : BigNatReplayCert) : Backend.Config :=
@@ -1027,6 +1040,9 @@ def run (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib) (P : Src.Program)
     (cert : BigNatReplayCert) : Except Err BigNatArtifact := do
   let f ← runFront cfg lib P cert
   let finalLir ← checkOptPart f.lowered.program cert.optLir cert.optPlan
+  unless checkLirProgramNoOvf finalLir do
+    throw { stage := .cert, code := "bignat.no_ovf",
+            message := "bignat.replay: optimized final LIR contains .fail .natOverflow" }
   let xv ← (Xv.Select.select finalLir).mapError Err.ofSelect
   (Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun msg =>
@@ -1163,5 +1179,30 @@ def compile (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib) (inp : Recheck.In
   let cert ← produce cfg lib inp opt withPlan embedLib
   let art ← run cfg lib inp.program cert
   pure (cert, art)
+
+/-! ## Codec self-checks (`"v2"` `fp.extra` round-trip) -/
+
+#guard
+  let plan : Lir.Opt.ProgPlan := {
+    funcs := #[some {
+      blocks := #[some {
+        target := 0
+        entryInv := { srcDef := [0], tgtOf := [(0, .reg 0)] }
+      }, none]
+      extra := [(1, {
+        target := 2
+        entryInv := {
+          srcDef := [0]
+          tgtOf := [(0, .reg 0)]
+          facts := [{ cond := .ult, width := .w64, lhs := .reg 0, rhs := .imm 16, result := true }]
+        }
+      })]
+    }]
+  }
+  (Codec.progPlanJson? (Codec.progPlanJson plan)).toOption == some plan
+
+#guard
+  let planEmpty : Lir.Opt.ProgPlan := { funcs := #[some { blocks := #[none] }] }
+  (Codec.progPlanJson? (Codec.progPlanJson planEmpty)).toOption == some planEmpty
 
 end IxCC.Recheck.BigNatReplay

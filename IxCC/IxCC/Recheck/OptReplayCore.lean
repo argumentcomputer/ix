@@ -641,10 +641,20 @@ def runOptWithContracts (cfg : Config) (P : Src.Program) (cert : OptReplayCert)
     throw { stage := .cert, code := "own.plain", message := "contract ownership domain check failed" }
 
 /-- Enforce decoded Ixon v5 `Definition.asserts` on an optimized zero-RC / immortal
-`OptArtifact` (against its optimized `optLir` and post-opt frame layouts `cert.base.frames`). -/
+`OptArtifact` against both pre-`Lir.Opt` `art.front.lowered.program` and post-`Lir.Opt`
+`art.optLir` (with post-opt frame layouts `cert.base.frames`). -/
 def checkOptWithReading (rd : Src.KernelFront.Reading) (art : OptArtifact)
-    (cert : OptReplayCert) (witness? : Option DefAsserts.StackWitness := none) : Except Err Unit :=
-  DefAsserts.checkWithReading rd art.toRecheckArtifact cert.base witness?
+    (cert : OptReplayCert) (witness? : Option DefAsserts.StackWitness := none) : Except Err Unit := do
+  let asserts := rd.assertsMap art.front.src
+  DefAsserts.checkMidNoUnsafeInline asserts art.front.src art.front.lam cert.base.mid
+  let preCtx : DefAsserts.CheckCtx :=
+    { cfg := art.front.cfg, lir := art.front.lowered.program,
+      frames := cert.base.frames, lam := some art.front.lam }
+  DefAsserts.check preCtx asserts none
+  let postCtx : DefAsserts.CheckCtx :=
+    { cfg := art.front.cfg, lir := art.optLir,
+      frames := cert.base.frames, lam := some art.front.lam }
+  DefAsserts.check postCtx asserts witness?
 
 /-- Direct replay calling `Recheck.runLir`, `Lir.Opt.run`, and `Backend.compileWithOptCert`
 (using `Backend.compile`'s validated allocator and `cert.base` frame/order hints). -/
@@ -725,15 +735,19 @@ def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
   pure { front := f, optLir, xv, xl, backend, roots }
 
 /-- Enforce decoded Ixon v5 `Definition.asserts` on an optimized plain-RC
-`RcOptArtifact` (against its optimized `optLir` and post-opt frame layouts),
-using `DefAsserts.ctxOfRcFront` so array-using programs resolve exact
-`Cfg.Rc.ArrayNative` RC/allocation `FunId`s. -/
+`RcOptArtifact` against **both** pre-`Lir.Opt` `art.front.lowered.program`
+(preserving pre-inlining `Cfg` call-graph reachability so an inlined helper
+cannot erase a call edge) **and** post-`Lir.Opt` `art.optLir` (and post-opt
+frame layouts), using `DefAsserts.ctxOfRcFront` so array-using programs resolve
+exact `Cfg.Rc.ArrayNative` RC/allocation `FunId`s. -/
 def checkRcOptWithReading (rd : Src.KernelFront.Reading) (art : RcOptArtifact)
     (cert : RcOptReplayCert) (witness? : Option DefAsserts.StackWitness := none) : Except Err Unit := do
   let asserts := rd.assertsMap art.front.src
   DefAsserts.checkMidNoUnsafeInline asserts art.front.src art.front.lam cert.rc.base.mid
-  let ctx := DefAsserts.ctxOfRcFront art.front art.optLir cert.rc.base.frames
-  DefAsserts.check ctx asserts witness?
+  let preCtx := DefAsserts.ctxOfRcFront art.front art.front.lowered.program cert.rc.base.frames
+  DefAsserts.check preCtx asserts none
+  let postCtx := DefAsserts.ctxOfRcFront art.front art.optLir cert.rc.base.frames
+  DefAsserts.check postCtx asserts witness?
 
 /-- Direct plain-RC replay calling `RcReplay.runFrontUnified`, `Lir.Opt.run`,
 and `Backend.compileWithOptCert`. -/

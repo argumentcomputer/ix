@@ -1,4 +1,5 @@
 import IxCC.Recheck.DefAsserts
+import IxCC.Recheck.OptReplayCore
 import IxCCTests.Recheck.Rc.CodecIO
 import IxCCTests.Recheck.Rc.ReplayIO
 import IxCCTests.Recheck.Rc.FreshIO
@@ -156,6 +157,85 @@ def verifyContractsAndPolicy : IO Unit := do
       throw (IO.userError s!"M-1: arrBase+{off} (FunId {pid}) classified as {got}, expected {want}")
   IO.println s!"PASS M-1: DefAsserts.rcProcIds exhaustively verified across all {nArrProcs} ArrayNative FunIds (+0..{nArrProcs - 1})"
 
+  -- P0 #2 regression: `@[no_rc]` under `--rc on --opt` (`OptReplay.checkRcOptWithReading`) MUST
+  -- reject both (a) a real plain-RC `--opt` root carrying `@[no_rc]` and (b) an `@[no_rc]` caller
+  -- calling a small leaf helper whose zero-call inlined RC `inc` gets inlined by `Lir.Opt.run`
+  -- (erasing the call edge `f → g` in `art.optLir`).
+  let optCert ← IO.ofExcept ((Recheck.OptReplay.produceOptRc cfg14 input).mapError (·.message))
+  let optArt ← IO.ofExcept ((Recheck.OptReplay.runOptRc cfg14 input.program optCert).mapError (·.message))
+  let noRcOnly : _root_.Ixon.DefAsserts := { alloc := .noRc, boundedStack := false }
+  let patchRd (rd : Src.KernelFront.Reading) (src : Src.Program) (cid : Src.CId)
+      (da : _root_.Ixon.DefAsserts) : Src.KernelFront.Reading :=
+    let sources' := rd.sources.modify cid fun rs =>
+      let info' := match rs.constant.info with
+        | .defn d => .defn { d with asserts := da }
+        | .muts ms =>
+          match src.cref cid with
+          | .member _ idx =>
+            .muts (ms.modify idx fun
+              | .defn d => .defn { d with asserts := da }
+              | m => m)
+          | _ => .muts ms
+        | other => other
+      { rs with constant := { rs.constant with info := info' } }
+    { rd with sources := sources' }
+  let rdNoRc := patchRd input.kernel.rd input.program rootCId noRcOnly
+  match Recheck.OptReplay.checkRcOptWithReading rdNoRc optArt optCert with
+  | .error e =>
+    unless e.code == "assert.no_rc" do
+      throw (IO.userError s!"P0 #2: expected assert.no_rc on --rc on --opt reverseList, got {e.code}: {e.message}")
+  | .ok () =>
+    throw (IO.userError "P0 #2: checkRcOptWithReading bypassed @[no_rc] on plain-RC --opt reverseList!")
+  -- Exact inlined-inc helper bypass scenario: `f` (FunId 0, `@[no_rc]`) tail-calls `g` (FunId 1),
+  -- where `g` performs a 0-call inlined RC `inc` (`.store .w32 [v0+4] v2`) and `Lir.Opt.run`
+  -- inlines `g` into `f`, erasing call edge `0 → 1` in `optLir`.
+  let callerFn : Lir.Func :=
+    { name := "f_no_rc", params := [0], results := 1, conv := .sysvExport "f_no_rc",
+      blocks := #[{ term := .tail 1 [.v 0] }] }
+  let helperIncFn : Lir.Func :=
+    { name := "g_inline_inc", params := [0], results := 1,
+      blocks := #[
+        { term := .br .tnz .w64 (.v 0) (.imm 1) { target := 4 } { target := 1 } },
+        { body := #[.assign 1 (.load .w32 .zero { base := some (.v 0), index := none, disp := 4 })],
+          term := .br .slt .w32 (.v 1) (.imm 0) { target := 4 } { target := 2 } },
+        { body := #[.assign 2 (.bin .add .w32 (.v 1) (.imm 1))],
+          term := .br .eq .w32 (.v 2) (.imm 0) { target := 3 } { target := 5 } },
+        { term := .fail .heap, cold := true },
+        { term := .ret [.v 0] },
+        { body := #[.store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 2)],
+          term := .jump { target := 4 } }
+      ] }
+  let preProg : Lir.Program := ({ funcs := #[callerFn, helperIncFn], main := 0 } : Lir.Program).splitCriticalEdges
+  let postProg : Lir.Program := Lir.Opt.run preProg
+  unless (Recheck.DefAsserts.computeReach preProg 0).map (·.contains 1) == some true do
+    throw (IO.userError "P0 #2 setup: pre-opt program must contain call edge 0 -> 1")
+  unless Recheck.DefAsserts.computeReach postProg 0 == some [0] do
+    throw (IO.userError "P0 #2 setup: Lir.Opt.run must inline helper 1 into caller 0 (erasing edge 0 -> 1)")
+  let synCfg : Cfg.Program :=
+    { funs := Src.NatMap.empty
+        |>.insert 0 { key := .const rootCId [], sig := default, blocks := [{ body := [], term := .ret (.var 0) }] }
+        |>.insert 1 { key := .const (rootCId + 1) [], sig := default, blocks := [{ body := [], term := .ret (.var 0) }] }
+      size := 2, exports := [0], ctors := [], known := {} }
+  let synFront : Recheck.RcReplay.Front :=
+    { optArt.front with
+      cfg := { base := synCfg, actions := .leaf }
+      lowered := { optArt.front.lowered with program := preProg } }
+  let synArt : Recheck.OptReplay.RcOptArtifact :=
+    { optArt with front := synFront, optLir := postProg }
+  let synCert : Recheck.OptReplay.RcOptReplayCert :=
+    { optCert with
+      rc := { optCert.rc with
+        base := { optCert.rc.base with
+          frames := [{ size := 16, slotOff := [], saveOff := [], outArgs := 0 },
+                     { size := 16, slotOff := [], saveOff := [], outArgs := 0 }] } } }
+  match Recheck.OptReplay.checkRcOptWithReading rdNoRc synArt synCert with
+  | .error e =>
+    unless e.code == "assert.no_rc" do
+      throw (IO.userError s!"P0 #2: expected assert.no_rc on inlined-inc helper, got {e.code}: {e.message}")
+  | .ok () =>
+    throw (IO.userError "P0 #2: checkRcOptWithReading bypassed @[no_rc] via inlined RC inc helper!")
+  IO.println "PASS P0 #2: checkRcOptWithReading rejects @[no_rc] calling inlined-inc helper under --rc on --opt"
+
 def run (args : List String) : IO Unit := do
   Fixtures.verify
   match args with
@@ -221,5 +301,75 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
     (List.range nArrProcs).all fun off =>
       let pid := arrBase + off
       (rcProcs.contains pid, allocProcs.contains pid) == expectedArrProcClass off
+
+-- Compile-time `#guard` negative controls for P0 #2 (`DefAsserts.stmtWritesRcHeader`,
+-- `lirHasRcHeaderStore` across hot and cold blocks, immortal-header exclusion, and
+-- `Lir.Opt.run` inlining a zero-call RC `inc` helper into an `@[no_rc]` caller).
+#guard
+  let hotRcStore : Lir.Stmt := .store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 2)
+  let fastDecStore : Lir.Stmt := .store .w32 { base := some (.v 0), index := none, disp := 4 } (.imm 1)
+  let immortalInit : Lir.Stmt :=
+    .store .w32 { base := some (.v 0), index := none, disp := 4 } (.imm (UInt64.ofNat Rt.immortalRc))
+  let fieldStore : Lir.Stmt := .store .w64 { base := some (.v 0), index := none, disp := 8 } (.v 2)
+  let fnHot : Lir.Func :=
+    { name := "hot", params := [0, 2], results := 1,
+      blocks := #[{ body := #[hotRcStore], term := .ret [.v 0], cold := false }] }
+  let fnCold : Lir.Func :=
+    { name := "cold", params := [0, 2], results := 1,
+      blocks := #[{ body := #[hotRcStore], term := .ret [.v 0], cold := true }] }
+  let fnImm : Lir.Func :=
+    { name := "imm", params := [0], results := 1,
+      blocks := #[{ body := #[immortalInit, fieldStore], term := .ret [.v 0] }] }
+  Recheck.DefAsserts.stmtWritesRcHeader hotRcStore &&
+  Recheck.DefAsserts.stmtWritesRcHeader fastDecStore &&
+  !Recheck.DefAsserts.stmtWritesRcHeader immortalInit &&
+  !Recheck.DefAsserts.stmtWritesRcHeader fieldStore &&
+  Recheck.DefAsserts.lirHasRcHeaderStore fnHot &&
+  Recheck.DefAsserts.lirHasRcHeaderStore fnCold &&
+  !Recheck.DefAsserts.lirHasRcHeaderStore fnImm
+
+#guard
+  let callerFn : Lir.Func :=
+    { name := "f_no_rc", params := [0], results := 1, conv := .sysvExport "f_no_rc",
+      blocks := #[{ term := .tail 1 [.v 0] }] }
+  let helperIncFn : Lir.Func :=
+    { name := "g_inline_inc", params := [0], results := 1,
+      blocks := #[
+        { term := .br .tnz .w64 (.v 0) (.imm 1) { target := 4 } { target := 1 } },
+        { body := #[.assign 1 (.load .w32 .zero { base := some (.v 0), index := none, disp := 4 })],
+          term := .br .slt .w32 (.v 1) (.imm 0) { target := 4 } { target := 2 } },
+        { body := #[.assign 2 (.bin .add .w32 (.v 1) (.imm 1))],
+          term := .br .eq .w32 (.v 2) (.imm 0) { target := 3 } { target := 5 } },
+        { term := .fail .heap, cold := true },
+        { term := .ret [.v 0] },
+        { body := #[.store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 2)],
+          term := .jump { target := 4 } }
+      ] }
+  let preProg : Lir.Program := ({ funcs := #[callerFn, helperIncFn], main := 0 } : Lir.Program).splitCriticalEdges
+  let postProg : Lir.Program := Lir.Opt.run preProg
+  let cfg : Cfg.Program :=
+    { funs := Src.NatMap.empty
+        |>.insert 0 { key := .const 10 [], sig := default, blocks := [{ body := [], term := .ret (.var 0) }] }
+        |>.insert 1 { key := .const 11 [], sig := default, blocks := [{ body := [], term := .ret (.var 0) }] }
+      size := 2, exports := [0], ctors := [], known := {} }
+  let frames : List Xv.Stacking.FrameLayout :=
+    [{ size := 16, slotOff := [], saveOff := [], outArgs := 0 },
+     { size := 16, slotOff := [], saveOff := [], outArgs := 0 }]
+  let asserts : Src.NatMap _root_.Ixon.DefAsserts :=
+    Src.NatMap.empty.insert 10 { alloc := .noRc, boundedStack := false }
+  let preCtx : Recheck.DefAsserts.CheckCtx := { cfg, rcProcs := [], lir := preProg, frames }
+  let postCtx : Recheck.DefAsserts.CheckCtx := { cfg, rcProcs := [], lir := postProg, frames }
+  -- 1. Confirm Lir.Opt.run really inlined helper 1 into caller 0 (erasing edge 0 -> 1).
+  let edgeErased :=
+    (Recheck.DefAsserts.computeReach preProg 0).map (·.contains 1) == some true &&
+    Recheck.DefAsserts.computeReach postProg 0 == some [0]
+  -- 2. Confirm BOTH pre-opt and post-opt DefAsserts.check reject @[no_rc] with assert.no_rc.
+  let preRejected := match Recheck.DefAsserts.check preCtx asserts none with
+    | .error e => e.code == "assert.no_rc"
+    | .ok () => false
+  let postRejected := match Recheck.DefAsserts.check postCtx asserts none with
+    | .error e => e.code == "assert.no_rc"
+    | .ok () => false
+  edgeErased && preRejected && postRejected
 
 end IxCCTests.Recheck.Rc
