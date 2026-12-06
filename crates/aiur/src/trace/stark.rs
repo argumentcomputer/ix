@@ -1604,6 +1604,24 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     &self.system
   }
 
+  /// Enable or disable disk-backed LDE spilling on this backend's `multi-stark`
+  /// PCS configuration. Proofs produced with spilling enabled are byte-identical
+  /// to in-memory proofs and temporary files are unlinked on creation on Unix.
+  pub fn set_spill_dir(&mut self, dir: Option<std::path::PathBuf>) {
+    let config = std::mem::replace(
+      &mut self.system.config,
+      self.parameters.config(None, false),
+    );
+    self.system.config = match dir {
+      Some(dir) => config.with_disk_spill(dir),
+      None => config.without_disk_spill(),
+    };
+  }
+
+  pub fn spill_dir(&self) -> Option<&std::path::Path> {
+    self.system.config.spill_dir()
+  }
+
   pub const fn rom_layout(&self) -> RomLayout {
     self.rom.layout
   }

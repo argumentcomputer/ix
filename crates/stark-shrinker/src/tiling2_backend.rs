@@ -2412,12 +2412,37 @@ struct WideUnitLookupInfo {
   emits: Vec<(bool, u64, bool, usize, Vec<usize>)>,
 }
 
+fn trim_chunked_payload_nodes(
+  nodes: &mut Vec<usize>,
+  g: &V2WideGraph,
+  expected_len: usize,
+  ctx: &str,
+) -> Result<(), String> {
+  if nodes.len() < expected_len {
+    return Err(format!(
+      "{ctx}: chunked payload has {} nodes < expected arity {expected_len}",
+      nodes.len()
+    ));
+  }
+  for (i, &node_idx) in nodes[expected_len..].iter().enumerate() {
+    if !matches!(g.nodes[node_idx], V2WideNode::Const(k) if k == Val::ZERO) {
+      return Err(format!(
+        "{ctx}: non-zero trailing pad node at offset {}",
+        expected_len + i
+      ));
+    }
+  }
+  nodes.truncate(expected_len);
+  Ok(())
+}
+
 fn analyze_wide_unit_lookups(
   wu: &WideUnitSpec,
   callable_id: usize,
   n_funcs: usize,
   base_wide_width: usize,
   code_to_bus: &FxHashMap<u64, (u64, u64, bool)>,
+  callable_payload_len: &impl Fn(usize) -> Result<usize, String>,
 ) -> Result<WideUnitLookupInfo, String> {
   let g = &wu.eval_graph;
   let id_col = g.width; // fixed column 0 is variable `mainWidth`
@@ -2454,12 +2479,11 @@ fn analyze_wide_unit_lookups(
       let chunk_idx = usize::try_from(sub / CHUNK_STRIDE - 1)
         .map_err(|e| format!("chunk idx overflow: {e}"))?;
       let key_var = args.get(1).and_then(|&a| var_col(a));
-      let payload_nodes: Vec<usize> = args
-        .iter()
-        .skip(2)
-        .copied()
-        .take_while(|&a| !matches!(g.nodes[a], V2WideNode::Const(k) if k == Val::ZERO))
-        .collect();
+      // Keep every payload slot of the chunk verbatim (including interior
+      // `Const(0)` arguments such as `Blake3::compress` calling `g_function`
+      // with zeroed counter words) and trim only trailing chunk padding to the
+      // callee's exact arity once all chunks are reassembled.
+      let payload_nodes: Vec<usize> = args.iter().skip(2).copied().collect();
       if key_var == Some(id_col) && base_sub == callable_id {
         recv_chunks.push((chunk_idx, mult_node, payload_nodes));
         continue;
@@ -2495,6 +2519,13 @@ fn analyze_wide_unit_lookups(
       }
       nodes.extend(part);
     }
+    let plen = callable_payload_len(callable_id)?;
+    trim_chunked_payload_nodes(
+      &mut nodes,
+      g,
+      plen,
+      &format!("wide unit {} receive", wu.chip),
+    )?;
     Some((mult0, nodes))
   } else {
     None
@@ -2514,6 +2545,13 @@ fn analyze_wide_unit_lookups(
       }
       nodes.extend(part);
     }
+    let plen = callable_payload_len(base_sub0)?;
+    trim_chunked_payload_nodes(
+      &mut nodes,
+      g,
+      plen,
+      &format!("wide unit {} send(key_col={key_col}, callee={base_sub0})", wu.chip),
+    )?;
     chunked_sends.push((key_col, base_sub0, mult0, nodes));
   }
   chunked_sends.sort_by_key(|x| x.0);
@@ -2630,12 +2668,23 @@ pub fn pack_tiling2_witness_parallel(
       rows_vec.push(row);
     }
     wide_unit_rows.push(rows_vec);
+    let checked_prog = plan.program();
+    let callable_payload_len = |sub: usize| -> Result<usize, String> {
+      let in_w = checked_prog.input_width(sub).ok_or_else(|| {
+        format!("wide unit {}: unknown callable id {sub} input width", wu.chip)
+      })?;
+      let out_w = checked_prog.output_width(sub).ok_or_else(|| {
+        format!("wide unit {}: unknown callable id {sub} output width", wu.chip)
+      })?;
+      Ok(in_w + out_w)
+    };
     wide_unit_infos.push(analyze_wide_unit_lookups(
       wu,
       cid,
       n_funcs,
       base_w,
       &layout.code_to_bus,
+      &callable_payload_len,
     )?);
   }
 
@@ -3383,7 +3432,7 @@ impl Tiling2OuterBackend {
   /// loaded [`Tiling2FixedMatrices`].
   pub fn new(
     layout: Tiling2Layout,
-    fixed: Tiling2FixedMatrices,
+    mut fixed: Tiling2FixedMatrices,
     config: Tiling2OuterConfig,
   ) -> Result<Self, String> {
     if config.enforce_security_floor {
@@ -3562,11 +3611,28 @@ impl Tiling2OuterBackend {
       },
     }
 
-    let fixed_retained: Vec<(usize, RowMajorMatrix<Val>)> = inputs
-      .iter()
-      .enumerate()
-      .filter_map(|(ci, input)| input.preprocessed.clone().map(|m| (ci, m)))
-      .collect();
+    // Only retain padded preprocessed copies when building a verifier-only
+    // backend (`FullBackend::fixed_traces`). During proving (`keep_prover_key`)
+    // those matrices are already owned by `ProverKey` (and spilled to disk when
+    // `spill_dir` is set), so cloning them here would needlessly pin tens of
+    // GiB of duplicate fixed traces in host RAM.
+    let fixed_retained: Vec<(usize, RowMajorMatrix<Val>)> =
+      if config.keep_prover_key {
+        Vec::new()
+      } else {
+        inputs
+          .iter()
+          .enumerate()
+          .filter_map(|(ci, input)| input.preprocessed.clone().map(|m| (ci, m)))
+          .collect()
+      };
+    // Witness packing for `MixedCompact` only consults `compact_fixed` (never
+    // `shard_fixed`), so release `shard_fixed` immediately after `inputs` has
+    // consumed it.
+    if let Tiling2FixedMatrices::MixedCompact { shard_fixed, .. } = &mut fixed {
+      shard_fixed.values = Vec::new();
+      shard_fixed.values.shrink_to_fit();
+    }
     let device = if config.keep_prover_key { config.device } else { None };
     let cache = config.prover_cache_dir.as_ref().map(ProverKeyCache::new);
 
@@ -3709,17 +3775,17 @@ impl Tiling2OuterBackend {
     }
   }
 
-  /// Pack witness traces in parallel using Rayon and prove the outer `v6` or
-  /// `v6-zk` STARK, returning `(narrow_claims, proof, circuit_dims)`.
-  pub fn prove_execution(
-    &mut self,
+  /// Pack witness traces in parallel using Rayon without launching the STARK
+  /// prover, allowing callers to drop `trace` / `record` / `plan` before GPU
+  /// proving starts to minimize peak host RAM.
+  pub fn pack_witness(
+    &self,
     plan: &TracePlan<'_, NativeField<Val>>,
     record: &Execution<NativeField<Val>>,
     trace: &Trace<Val>,
     wide_claim: &[Val],
-    drop_key_after_prove: bool,
-  ) -> Result<(Vec<Vec<Val>>, WideOuterProof, Vec<(usize, usize)>), String> {
-    let (traces, narrow_claims) = pack_tiling2_witness_parallel(
+  ) -> Result<(Vec<RowMajorMatrix<Val>>, Vec<Vec<Val>>), String> {
+    pack_tiling2_witness_parallel(
       &self.layout,
       &self.fixed,
       &self.target_heights,
@@ -3727,7 +3793,37 @@ impl Tiling2OuterBackend {
       record,
       trace,
       wide_claim,
-    )?;
+    )
+  }
+
+  fn release_fixed_witness_tables(&mut self) {
+    match &mut self.fixed {
+      Tiling2FixedMatrices::SingleCircuit(m) => {
+        m.values = Vec::new();
+        m.values.shrink_to_fit();
+      },
+      Tiling2FixedMatrices::MixedCompact { shard_fixed, compact_fixed } => {
+        shard_fixed.values = Vec::new();
+        shard_fixed.values.shrink_to_fit();
+        for c in compact_fixed {
+          c.values = Vec::new();
+          c.values.shrink_to_fit();
+        }
+      },
+    }
+  }
+
+  /// Prove pre-packed witness traces (`v6` or `v6-zk`), optionally dropping the
+  /// prover key and fixed witness lookup tables right away to minimize peak RAM.
+  pub fn prove_packed(
+    &mut self,
+    traces: Vec<RowMajorMatrix<Val>>,
+    narrow_claims: Vec<Vec<Val>>,
+    drop_key_after_prove: bool,
+  ) -> Result<(Vec<Vec<Val>>, WideOuterProof, Vec<(usize, usize)>), String> {
+    if drop_key_after_prove {
+      self.release_fixed_witness_tables();
+    }
     let dims: Vec<(usize, usize)> =
       traces.iter().map(|t| (t.height(), t.width())).collect();
     let claim_refs: Vec<&[Val]> =
@@ -3779,6 +3875,93 @@ impl Tiling2OuterBackend {
     Ok((narrow_claims, proof, dims))
   }
 
+  /// Pack witness traces in parallel using Rayon and prove the outer `v6` or
+  /// `v6-zk` STARK, returning `(narrow_claims, proof, circuit_dims)`.
+  pub fn prove_execution(
+    &mut self,
+    plan: &TracePlan<'_, NativeField<Val>>,
+    record: &Execution<NativeField<Val>>,
+    trace: &Trace<Val>,
+    wide_claim: &[Val],
+    drop_key_after_prove: bool,
+  ) -> Result<(Vec<Vec<Val>>, WideOuterProof, Vec<(usize, usize)>), String> {
+    let (traces, narrow_claims) =
+      self.pack_witness(plan, record, trace, wide_claim)?;
+    self.prove_packed(traces, narrow_claims, drop_key_after_prove)
+  }
+
+  /// Prove pre-packed witness traces as a 1-shard Protocol `v6` `BatchProof`
+  /// (requiring `config.stage_1_pinning == true` and transparent
+  /// `ShrinkMode::Stark128`), suitable as an intermediate `LeanTiling2V1` hop.
+  pub fn prove_batch_packed(
+    &mut self,
+    traces: Vec<RowMajorMatrix<Val>>,
+    narrow_claims: Vec<Vec<Val>>,
+    drop_key_after_prove: bool,
+  ) -> Result<
+    (
+      Vec<Vec<Val>>,
+      multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>,
+      Vec<(usize, usize)>,
+    ),
+    String,
+  > {
+    if !self.config.stage_1_pinning {
+      return Err(
+        "prove_batch_execution requires Tiling2OuterConfig::stage_1_pinning = true"
+          .into(),
+      );
+    }
+    if drop_key_after_prove {
+      self.release_fixed_witness_tables();
+    }
+    let dims: Vec<(usize, usize)> =
+      traces.iter().map(|t| (t.height(), t.width())).collect();
+    let claim_refs: Vec<&[Val]> =
+      narrow_claims.iter().map(Vec::as_slice).collect();
+    let batch = match &mut self.system {
+      Tiling2OuterSystem::Transparent { system, key, .. } => {
+        // Use streaming Stage-1 commitment + `prove_one_shard` instead of
+        // `SystemWitness::from_stage_1` + `prove_batch`, avoiding
+        // materializing multi-circuit lookup value tables in anonymous host
+        // RAM and enabling disk-backed Stage-1 LDE spilling.
+        let stage1 = system.prove_stage_1_streaming(traces);
+        let b = if drop_key_after_prove {
+          let k = key
+            .take()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          let b = system
+            .prove_one_shard(&k, &claim_refs, stage1)
+            .map_err(|e| {
+              format!("tiling2 intermediate prove_one_shard failed: {e}")
+            })?;
+          drop(k);
+          #[cfg(feature = "cuda")]
+          multi_stark::cuda::release_device_memory();
+          b
+        } else {
+          let k = key
+            .as_ref()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          system.prove_one_shard(k, &claim_refs, stage1).map_err(|e| {
+            format!("tiling2 intermediate prove_one_shard failed: {e}")
+          })?
+        };
+        system
+          .verify_batch(&b)
+          .map_err(|e| format!("tiling2 intermediate batch self-verify failed: {e:?}"))?;
+        b
+      },
+      Tiling2OuterSystem::Zk { .. } => {
+        return Err(
+          "prove_batch_execution is only supported for transparent v6 intermediate hops"
+            .into(),
+        );
+      },
+    };
+    Ok((narrow_claims, batch, dims))
+  }
+
   /// Pack witness traces in parallel and prove a 1-shard Protocol `v6`
   /// `BatchProof` (requiring `config.stage_1_pinning == true` and transparent
   /// `ShrinkMode::Stark128`), suitable as an intermediate `LeanTiling2V1` hop
@@ -3804,55 +3987,9 @@ impl Tiling2OuterBackend {
           .into(),
       );
     }
-    let (traces, narrow_claims) = pack_tiling2_witness_parallel(
-      &self.layout,
-      &self.fixed,
-      &self.target_heights,
-      plan,
-      record,
-      trace,
-      wide_claim,
-    )?;
-    let dims: Vec<(usize, usize)> =
-      traces.iter().map(|t| (t.height(), t.width())).collect();
-    let batch = match &mut self.system {
-      Tiling2OuterSystem::Transparent { system, key, .. } => {
-        let witness = multi_stark::system::SystemWitness::from_stage_1(
-          traces,
-          system,
-        );
-        let shard = multi_stark::batch::ShardInput {
-          claims: narrow_claims.clone(),
-          witness,
-        };
-        let b = if drop_key_after_prove {
-          let k = key
-            .take()
-            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
-          let b = system.prove_batch(&k, vec![shard], vec![]);
-          drop(k);
-          #[cfg(feature = "cuda")]
-          multi_stark::cuda::release_device_memory();
-          b
-        } else {
-          let k = key
-            .as_ref()
-            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
-          system.prove_batch(k, vec![shard], vec![])
-        };
-        system
-          .verify_batch(&b)
-          .map_err(|e| format!("tiling2 intermediate batch self-verify failed: {e:?}"))?;
-        b
-      },
-      Tiling2OuterSystem::Zk { .. } => {
-        return Err(
-          "prove_batch_execution is only supported for transparent v6 intermediate hops"
-            .into(),
-        );
-      },
-    };
-    Ok((narrow_claims, batch, dims))
+    let (traces, narrow_claims) =
+      self.pack_witness(plan, record, trace, wide_claim)?;
+    self.prove_batch_packed(traces, narrow_claims, drop_key_after_prove)
   }
 
   /// Encode `proof` using `compact_codec::encode_v6{,_zk}` and compute its
@@ -4575,5 +4712,63 @@ mod tests {
       "unexpected error: {err}"
     );
     assert!(check_all_preprocessed_active(&sys, &[true]).is_err());
+  }
+
+  #[test]
+  fn analyze_wide_unit_lookups_preserves_interior_const_zero_args() {
+    let mut code_to_bus = FxHashMap::default();
+    let bus_c0 = 100u64;
+    let bus_c1 = 101u64;
+    code_to_bus.insert(bus_c0, (CALL_TAG, CHUNK_STRIDE + 5, false));
+    code_to_bus.insert(bus_c1, (CALL_TAG, 2 * CHUNK_STRIDE + 5, false));
+
+    // Nodes: 0=bus_c0, 1=bus_c1, 2=mult(1), 3=key(var 4), 4=var 0, 5=const 0, 6=var 1, 7=var 2
+    let nodes = vec![
+      V2WideNode::Const(Val::from_u64(bus_c0)),
+      V2WideNode::Const(Val::from_u64(bus_c1)),
+      V2WideNode::Const(Val::ONE),
+      V2WideNode::Var(4),
+      V2WideNode::Var(0),
+      V2WideNode::Const(Val::ZERO),
+      V2WideNode::Var(1),
+      V2WideNode::Var(2),
+    ];
+    let eval_graph = V2WideGraph {
+      width: 5,
+      fixed_width: 1,
+      nodes,
+      lookups: vec![
+        // Chunk 0 has an interior Const(0) at slot 1 followed by Var(1) at slot 2.
+        (2, vec![0, 3, 4, 5, 6]),
+        // Chunk 1 has Var(2) at slot 0 followed by 2 trailing padding Const(0)s.
+        (2, vec![1, 3, 7, 5, 5]),
+      ],
+    };
+    let wu = WideUnitSpec {
+      chip: "Blake3::compress".into(),
+      cap: 16,
+      key_base: 10,
+      circuit: ParsedCircuit {
+        main_width: 5,
+        fixed_width: 1,
+        constraints: vec![],
+        lookups: vec![],
+      },
+      eval_graph,
+    };
+    let info = analyze_wide_unit_lookups(
+      &wu,
+      4,
+      10,
+      4,
+      &code_to_bus,
+      &|sub| {
+        assert_eq!(sub, 5);
+        Ok(4)
+      },
+    )
+    .unwrap();
+    assert_eq!(info.chunked_sends.len(), 1);
+    assert_eq!(info.chunked_sends[0], (4, 5, 2, vec![4, 5, 6, 7]));
   }
 }

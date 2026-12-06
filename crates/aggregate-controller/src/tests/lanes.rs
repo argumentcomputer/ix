@@ -441,6 +441,10 @@ impl Backend for Fake {
     self.verify(kind, outer, proof)
   }
 
+  fn release_device_memory(&self, _lane: &usize) {
+    self.record("release_device_memory".into());
+  }
+
   fn trace_shards(&self, proof: &FakeProof) -> usize {
     proof.shards
   }
@@ -1107,4 +1111,15 @@ fn tampered_join_proof_fails_closed_before_caching_or_root() {
   let cache_entry =
     dir.0.join("cache").join("aggregate").join(tampered[0].hex());
   assert!(!cache_entry.exists());
+}
+
+#[test]
+fn prover_switch_releases_device_memory_on_lane() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1], &dir.0);
+  let backend = Fake::new();
+  let cfg = Config { lanes: 1, exec_jobs: 1, fresh: true, ..config(&dir.0) };
+  lanes::run(&cfg, &backend, &env, &manifest).unwrap();
+  // Single lane proves 2 claims (Ixvm) then 1 root (Aggr): exactly 1 switch.
+  assert_eq!(backend.entries("release_device_memory"), 1);
 }

@@ -327,6 +327,11 @@ pub trait Backend: Identity + Sync {
     proof: &Self::Proof,
   ) -> Result<(), String>;
 
+  /// Release idle GPU device memory retained by `lane`'s allocator pool when
+  /// switching between distinct resident provers (e.g. `IxVM` ↔ `ix_aggr`) on
+  /// the same device. No-op for CPU backends.
+  fn release_device_memory(&self, _lane: &Self::Lane) {}
+
   /// The trace shards `proof` consists of.
   fn trace_shards(&self, proof: &Self::Proof) -> usize;
 

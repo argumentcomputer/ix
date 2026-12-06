@@ -17,7 +17,7 @@
 use super::{
   batch, build_system, check_system_shape,
   tables::pair_lookups,
-  witness::{LookupPlan, trace_lookups},
+  witness::LookupPlan,
   *,
 };
 use crate::trace::FunctionCircuit;
@@ -25,7 +25,6 @@ use multi_stark::{
   config::ProofConfig,
   expr::{RowOffset, Source as Column},
   graph::{ConstraintGraph, Node},
-  lookup::LookupValues,
   p3_adapter::{domain_blake3::Blake3Domain, zk::ZK_RANDOMIZER_WIDTH},
   system::compute_vk_digest_with_domain,
   types::GoldilocksBlake3V6ZkConfig,
@@ -371,7 +370,6 @@ pub struct WideBackend<'p, 'a, B: WitnessField = PrimeField> {
   key: ProverKey<GoldilocksBlake3V6Config>,
   names: Vec<String>,
   sources: Vec<Source>,
-  lookup_plans: Vec<LookupPlan>,
   request: Vec<Val>,
   bound: u64,
 }
@@ -496,18 +494,12 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
       device,
       rust.system.config.stage_1_pinning(),
     )?;
-    let lookup_plans = system
-      .circuits
-      .iter()
-      .map(|circuit| LookupPlan::compile(&circuit.graph))
-      .collect::<Result<_, _>>()?;
     Ok(Self {
       rust,
       system,
       key,
       names,
       sources,
-      lookup_plans,
       request: export.request,
       bound: export.bound,
     })
@@ -515,6 +507,23 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
 
   pub const fn parameters(&self) -> Parameters {
     self.rust.parameters
+  }
+
+  /// Enable or disable disk-backed LDE spilling on this wide backend's
+  /// `multi-stark` PCS configuration.
+  pub fn set_spill_dir(&mut self, dir: Option<std::path::PathBuf>) {
+    let config = std::mem::replace(
+      &mut self.system.config,
+      self.rust.parameters.config(None, false),
+    );
+    self.system.config = match dir {
+      Some(dir) => config.with_disk_spill(dir),
+      None => config.without_disk_spill(),
+    };
+  }
+
+  pub fn spill_dir(&self) -> Option<&Path> {
+    self.system.config.spill_dir()
   }
 
   /// The row generator.
@@ -708,32 +717,6 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     Ok(RowMajorMatrix::new(values, width))
   }
 
-  fn witness(&self, traces: Vec<RowMajorMatrix<Val>>) -> SystemWitness<Val> {
-    let lookups = if self.rust.gpu_lookup_only {
-      traces
-        .iter()
-        .zip(&self.lookup_plans)
-        .map(|(trace, plan)| {
-          LookupValues::shape_only(trace.height(), plan.widths())
-        })
-        .collect()
-    } else {
-      let lookups = |(ci, trace): (usize, &RowMajorMatrix<Val>)| {
-        trace_lookups(
-          &self.lookup_plans[ci],
-          trace,
-          self.system.circuits[ci].preprocessed.as_ref(),
-        )
-      };
-      #[cfg(feature = "parallel")]
-      let lookups = traces.par_iter().enumerate().map(lookups).collect();
-      #[cfg(not(feature = "parallel"))]
-      let lookups = traces.iter().enumerate().map(lookups).collect();
-      lookups
-    };
-    SystemWitness { traces, lookups }
-  }
-
   /// Prove a single-shard execution padded to `log_heights` (every circuit
   /// active, fixed tables at their height), with no boundary messages.
   pub fn prove_normalized(
@@ -808,16 +791,11 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
       .map(convert)
       .collect::<Result<Vec<_>, String>>()?;
     drop(generated);
-    let mut witness = Some(self.witness(traces));
+    let claim_slices = [claim.as_slice()];
+    let stage1 = self.system.prove_stage_1_streaming(traces);
     let proof = self
       .system
-      .prove_batch_with(
-        &self.key,
-        &[vec![claim.clone()]],
-        vec![],
-        multi_stark::batch::Retention::Retain,
-        |_| witness.take().expect("a retained shard is built once"),
-      )
+      .prove_one_shard(&self.key, &claim_slices, stage1)
       .map_err(|e| e.to_string())?;
     self.verify_batch(entry, args, output, &proof)?;
     Ok((claim, proof))
@@ -1051,7 +1029,7 @@ pub const fn min_outer_log_height(fri: FriParameters, is_zk: bool) -> usize {
 /// Configuration for [`WideOuterBackend`]: generalized Protocol `v6` / `v6-zk`
 /// outer FRI proving over Lean-exported `WideExport` (`lean-wide-v1`) or
 /// standalone `.ixa` circuits.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct WideOuterConfig {
   pub commitment: CommitmentParameters,
   pub fri: FriParameters,
@@ -1073,6 +1051,10 @@ pub struct WideOuterConfig {
   /// 100% witness-independent.
   pub fixed_outer_shape: bool,
   pub device: Option<i32>,
+  /// Optional directory for disk-backed LDE matrix spilling (`with_disk_spill`)
+  /// during proving (`keep_prover_key == true`). Ignored for verifier-only
+  /// backends (`keep_prover_key == false`).
+  pub spill_dir: Option<std::path::PathBuf>,
   /// Retain the [`ProverKey`] for proving (`true`) or drop it immediately for
   /// lightweight CPU verification (`false`).
   pub keep_prover_key: bool,
@@ -1248,7 +1230,7 @@ impl WideOuterSystem {
   fn build(
     inputs: Vec<CircuitInputs<Val>>,
     names: &[String],
-    config: WideOuterConfig,
+    config: &WideOuterConfig,
   ) -> Result<Self, String> {
     check_degree_bounds(
       &inputs,
@@ -1258,6 +1240,11 @@ impl WideOuterSystem {
     )?;
     let blowup = 1usize << config.commitment.log_blowup;
     let device = if config.keep_prover_key { config.device } else { None };
+    let spill_dir = if config.keep_prover_key {
+      config.spill_dir.clone()
+    } else {
+      None
+    };
     let fixed: Vec<(usize, RowMajorMatrix<Val>)> = inputs
       .iter()
       .enumerate()
@@ -1267,13 +1254,16 @@ impl WideOuterSystem {
       let ext_degree =
         multi_stark::system::extension_params::<GoldilocksBlake3V6ZkConfig>()
           .degree;
-      let sc = GoldilocksBlake3V6ZkConfig::with_options(
+      let mut sc = GoldilocksBlake3V6ZkConfig::with_options(
         config.commitment,
         config.fri,
         FriBatching::Tensor,
         ZK_RANDOMIZER_WIDTH,
         device,
       );
+      if let Some(dir) = spill_dir {
+        sc = sc.with_disk_spill(dir);
+      }
       let (mut system, key) = System::new(sc, inputs);
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, true);
@@ -1292,12 +1282,15 @@ impl WideOuterSystem {
       let ext_degree =
         multi_stark::system::extension_params::<GoldilocksBlake3V6Config>()
           .degree;
-      let sc = GoldilocksBlake3V6Config::with_device(
+      let mut sc = GoldilocksBlake3V6Config::with_device(
         config.commitment,
         config.fri,
         FriBatching::Tensor,
         device,
       );
+      if let Some(dir) = spill_dir {
+        sc = sc.with_disk_spill(dir);
+      }
       let (mut system, key) = System::new(sc, inputs);
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
@@ -1716,7 +1709,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       capacities.push(table_rows);
     }
 
-    let system = WideOuterSystem::build(inputs, &names, config)?;
+    let system = WideOuterSystem::build(inputs, &names, &config)?;
     Ok(Self {
       rows: OuterRowGen::Exported {
         rust: Box::new(rust),
@@ -1798,7 +1791,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       }
     }
 
-    let system = WideOuterSystem::build(inputs, &names, config)?;
+    let system = WideOuterSystem::build(inputs, &names, &config)?;
     let lookup_plans = system
       .circuits()
       .iter()
@@ -1836,8 +1829,8 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     })
   }
 
-  pub const fn config(&self) -> WideOuterConfig {
-    self.config
+  pub const fn config(&self) -> &WideOuterConfig {
+    &self.config
   }
 
   pub const fn is_zk(&self) -> bool {

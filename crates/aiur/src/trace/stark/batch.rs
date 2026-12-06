@@ -2225,15 +2225,39 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         memseg_args(width, Val::from_usize(entries)).to_vec(),
       ));
     }
-    let witness = self.witness_from_main(traces);
-    let proof = self.system.prove_batch(
-      &self.key,
-      vec![multi_stark::batch::ShardInput {
-        claims: vec![claim.clone()],
-        witness,
-      }],
+    let claim_slices = [claim.as_slice()];
+    let stage1 = self.system.prove_stage_1_streaming(traces);
+    let preamble = multi_stark::batch::BatchPreamble {
+      headers: vec![stage1.header(&claim_slices)],
       messages,
-    );
+    };
+    let pinning = self.system.pinning_transcript(&preamble);
+    let retained = [Some(stage1)];
+    let pins = self
+      .system
+      .batch_pins(
+        &self.key,
+        &preamble,
+        pinning.point(),
+        &retained,
+        |_| -> Result<PreparedWitness<Val>, String> {
+          unreachable!("shard 0 is retained")
+        },
+      )
+      .map_err(|e| format!("prove_normalized batch_pins failed: {e}"))?;
+    let transcript = pinning.absorb(pins.values());
+    let [Some(stage1)] = retained else {
+      unreachable!("shard 0 is retained");
+    };
+    let shard_proof = self
+      .system
+      .prove_batch_shard(&self.key, stage1, &claim_slices, &transcript, &pins, 0)
+      .map_err(|e| format!("prove_normalized shard failed: {e}"))?;
+    let proof = BatchProof {
+      preamble,
+      proofs: vec![shard_proof],
+      pinned: pins.into_values(),
+    };
     self.verify_normalized(entry, args, output, &proof)?;
     Ok((claim, proof))
   }

@@ -193,6 +193,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
   device: u32,
   wide_export_bin: LeanString<LeanBorrowed<'_>>,
   wide_export_cache: LeanString<LeanBorrowed<'_>>,
+  spill_dir: LeanString<LeanBorrowed<'_>>,
   pins: LeanString<LeanBorrowed<'_>>,
   dev_keys: bool,
 ) -> LeanIOResult<LeanOwned> {
@@ -201,6 +202,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
     let layout_str = hop1_layout_path.to_string();
     let wide_bin = wide_export_bin.to_string();
     let wide_cache = wide_export_cache.to_string();
+    let spill_str = spill_dir.to_string();
     require_dev_keys_for_custom_inputs(
       dev_keys,
       &[
@@ -222,10 +224,14 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
     } else {
       None
     };
+    let mut options = AiurShrinkerOptions::default();
+    if !spill_str.is_empty() {
+      options.spill_dir = Some(PathBuf::from(spill_str));
+    }
     let config = AiurProveConfig {
       mode: if is_zk { ShrinkMode::Stark128Zk } else { ShrinkMode::Stark128 },
       params: aiur_outer_params(compact, fast_pow_requested()),
-      options: AiurShrinkerOptions::default(),
+      options,
       device: device_index(has_device, device)?,
       exporter: exporter_tool.as_ref().map(|tool| tool as &dyn WideExporter),
       keys: keys_of(pins.as_ref()),

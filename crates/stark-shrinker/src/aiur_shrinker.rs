@@ -105,9 +105,9 @@ pub const AIUR_CODEC_COMPACT_V1: u8 = 1;
 const AIUR_SHRINKER_VK_CONTEXT: &str = "ix/stark-shrinker/aiur-wide/v3/vk";
 
 /// Maximum supported recursion hops for the v3 Aiur STARK shrinker (up to
-/// 4-hop Track C4 `<500 KiB` pipeline: Hop 1..3 intermediate compression +
-/// Hop 4 `LeanTiling2V1` / `WideExport` outer proof).
-pub const MAX_AIUR_HOPS: u8 = 4;
+/// 8-hop `<500 KiB` chains, including 4-hop synthetic/compact chains and
+/// 5–6-hop real-root `11.9 MiB` `IXAGGR2` chains ending in `LeanTiling2V1`).
+pub const MAX_AIUR_HOPS: u8 = 8;
 
 /// Default outer FRI parameters for `ix compress --stark` / `--stark-zk`
 /// (`lb=4, q=58, qpow=28, mla=3, lfp=8`: 141.39b Johnson, 80.90b UD, 260b conj).
@@ -1003,6 +1003,53 @@ pub struct AiurShrinkerOptions {
   pub enforce_security_floor: bool,
 }
 
+/// Default disk-spill directory under `~/.ix/cache/stark-spill` (falling back
+/// to `$TMPDIR/ix-stark-spill` if `HOME` is unset).
+fn default_auto_spill_dir() -> PathBuf {
+  match std::env::var_os("HOME") {
+    Some(home) if !home.is_empty() => {
+      PathBuf::from(home).join(".ix").join("cache").join("stark-spill")
+    },
+    _ => std::env::temp_dir().join("ix-stark-spill"),
+  }
+}
+
+/// Resolve the effective disk-spill directory for STARK proving:
+/// 1. Explicit `explicit` (`--spill-dir` / `AiurShrinkerOptions::spill_dir`)
+///    always wins when `Some`.
+/// 2. Otherwise honor `IX_SHRINK_SPILL_DIR` (`"0"`/`"off"`/`"none"` disables
+///    automatic spilling; a path enables spilling to that directory).
+/// 3. Otherwise, when `auto_default` is `true` (production `log_blowup >= 4`
+///    proving where 16× blowup wide LDEs can exceed 235 GiB host RAM), default
+///    to `~/.ix/cache/stark-spill` so `ix compress --stark` never OOMs under
+///    default flags.
+///
+/// Creates the selected directory if needed. Proofs produced with disk
+/// spilling are byte-identical to in-memory proofs and temp files are unlinked
+/// immediately upon creation on Unix.
+pub fn resolve_effective_spill_dir(
+  explicit: Option<&Path>,
+  auto_default: bool,
+) -> Result<Option<PathBuf>, String> {
+  if let Some(dir) = explicit {
+    std::fs::create_dir_all(dir).map_err(|err| {
+      format!("create spill directory {}: {err}", dir.display())
+    })?;
+    return Ok(Some(dir.to_path_buf()));
+  }
+  if let Some(env_choice) = compress_wrap::spill_dir_from_env()? {
+    return Ok(env_choice);
+  }
+  if auto_default {
+    let dir = default_auto_spill_dir();
+    std::fs::create_dir_all(&dir).map_err(|err| {
+      format!("create default spill directory {}: {err}", dir.display())
+    })?;
+    return Ok(Some(dir));
+  }
+  Ok(None)
+}
+
 impl AiurShrinkerOptions {
   /// Effective `fixed_outer_shape` setting for `mode` (`true` by default under
   /// `--stark-zk`, closing the active-circuit bitmap privacy leak).
@@ -1779,6 +1826,14 @@ impl OuterCircuit {
       OuterRole::Prover { device } => (device, true),
       OuterRole::Verifier => (None, false),
     };
+    let spill_dir = if keep_prover_key {
+      resolve_effective_spill_dir(
+        options.spill_dir.as_deref(),
+        options.enforce_security_floor && params.log_blowup >= 4,
+      )?
+    } else {
+      None
+    };
     let config = WideOuterConfig {
       commitment: params.commitment(),
       fri: params.fri(),
@@ -1788,6 +1843,7 @@ impl OuterCircuit {
       max_align_cells: options.max_align_cells,
       fixed_outer_shape: options.effective_fixed_outer_shape(mode),
       device,
+      spill_dir,
       keep_prover_key,
       enforce_security_floor: options.enforce_security_floor,
     };
@@ -2624,13 +2680,19 @@ pub fn shrink_aiur_2hop_with_packages(
 
   // Stage 1: Hop-1 CompressWrap normalization.
   let t_hop1 = Instant::now();
+  let hop1_spill = resolve_effective_spill_dir(
+    config.options.spill_dir.as_deref(),
+    config.options.enforce_security_floor
+      && config.options.hop1_params.log_blowup >= 4,
+  )?;
   let wrapper = build_hop1_wrapper(
     Package::decode(hop1_package)?,
     config.options.hop1_params,
     hop1_layout,
     config.device,
     config.exporter,
-  )?;
+  )?
+  .with_spill_dir(hop1_spill)?;
   let hop1_pin = Hop1Pin::from_wrapper(&wrapper)?;
   let root_input = compress_wrap::Input::from_bytes(
     root.key,
@@ -2985,12 +3047,16 @@ impl AiurTiling2Shrinker {
       ));
     }
 
+    let spill_dir = resolve_effective_spill_dir(
+      options.spill_dir.as_deref(),
+      options.enforce_security_floor && params.log_blowup >= 4,
+    )?;
     let backend_cfg = Tiling2OuterConfig {
       mode,
       params,
       lookup_group_size: options.lookup_group_size,
       device,
-      spill_dir: options.spill_dir.clone(),
+      spill_dir,
       prover_cache_dir: options.prover_cache_dir.clone(),
       keep_prover_key: true,
       enforce_security_floor: options.enforce_security_floor,
@@ -3181,11 +3247,13 @@ impl AiurTiling2Shrinker {
     )?;
     let trace =
       self.plan.generate(&record, self.entrypoint.name(), &args, false)?;
-    let (narrow_claims, proof, dims) = self.backend.prove_execution(
-      &self.plan,
-      &record,
-      &trace,
-      &wide_claim,
+    let (packed_traces, packed_claims) =
+      self.backend.pack_witness(&self.plan, &record, &trace, &wide_claim)?;
+    drop(trace);
+    drop(record);
+    let (narrow_claims, proof, dims) = self.backend.prove_packed(
+      packed_traces,
+      packed_claims,
       drop_key_after_prove,
     )?;
     let outer_prove_ms = t_outer.elapsed().as_secs_f64() * 1000.0;
@@ -3305,6 +3373,12 @@ pub fn shrink_aiur_nhop_tiling2(
 
   for (hop_idx, spec) in intermediate_hops.iter().enumerate() {
     let t_hop = Instant::now();
+    let hop_log_blowup =
+      spec.outer_fri.map_or(spec.params.log_blowup, |f| f.log_blowup);
+    let hop_spill = resolve_effective_spill_dir(
+      config.options.spill_dir.as_deref(),
+      config.options.enforce_security_floor && hop_log_blowup >= 4,
+    )?;
     let wrapper = if let Some(outer_fri) = spec.outer_fri {
       if spec.exporter.is_some() {
         return Err(format!(
@@ -3318,7 +3392,8 @@ pub fn shrink_aiur_nhop_tiling2(
         outer_fri.fri(),
         crate::params::OUTER_SHAPE_LIMITS,
         config.device,
-      )?;
+      )?
+      .with_spill_dir(hop_spill)?;
       if let Some(layout) = spec.layout {
         w.validate_layout(layout)?;
       }
@@ -3331,6 +3406,7 @@ pub fn shrink_aiur_nhop_tiling2(
         config.device,
         spec.exporter,
       )?
+      .with_spill_dir(hop_spill)?
     };
     let pin = HopPin::from_wrapper(&wrapper)?;
     let input = compress_wrap::Input::from_bytes_with_shape(
@@ -4187,13 +4263,13 @@ mod tests {
           assert!(peek_aiur_header(&bad).unwrap_err().contains("codec"));
         }
 
-        // Invalid hops (0 or > MAX_AIUR_HOPS=4) rejected; 3 and 4 accepted
-        for ok_hops in [3u8, 4u8] {
+        // Invalid hops (0 or > MAX_AIUR_HOPS=8) rejected; 3..=8 accepted
+        for ok_hops in [3u8, 4u8, 6u8, MAX_AIUR_HOPS] {
           let mut ok = good.clone();
           ok[18] = ok_hops;
           assert_eq!(peek_aiur_header(&ok).unwrap().hops, ok_hops);
         }
-        for bad_hops in [0u8, 5u8] {
+        for bad_hops in [0u8, MAX_AIUR_HOPS + 1] {
           let mut bad = good.clone();
           bad[18] = bad_hops;
           assert!(peek_aiur_header(&bad).unwrap_err().contains("hop"));
@@ -5271,7 +5347,7 @@ mod tests {
     assert!(!opts.effective_fixed_outer_shape(ShrinkMode::Stark128));
     assert!(opts.effective_fixed_outer_shape(ShrinkMode::Stark128Zk));
     assert_eq!(opts.lookup_group_size, DEFAULT_TILING2_LOOKUP_GROUP_SIZE);
-    assert_eq!(MAX_AIUR_HOPS, 4);
+    assert_eq!(MAX_AIUR_HOPS, 8);
 
     // 2. 4-hop `HopPin` statement chaining + injective VK digests (both wide
     //    and `LeanTiling2V1` intermediate hops).
@@ -6276,5 +6352,18 @@ mod tests {
       backend_b.circuit_names(),
       vk_b.len()
     );
+  }
+
+  #[test]
+  fn resolve_effective_spill_dir_prefers_explicit_and_creates_directory() {
+    let tmp = std::env::temp_dir().join(format!(
+      "ix-spill-dir-test-{}",
+      std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let resolved = resolve_effective_spill_dir(Some(&tmp), false).unwrap();
+    assert_eq!(resolved.as_deref(), Some(tmp.as_path()));
+    assert!(tmp.is_dir());
+    let _ = std::fs::remove_dir_all(&tmp);
   }
 }

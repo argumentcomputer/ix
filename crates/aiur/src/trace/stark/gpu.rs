@@ -291,6 +291,15 @@ fn device_free(device: i32) -> u64 {
   if status == 0 { free as u64 } else { 0 }
 }
 
+/// CUDA runtime status code for `cudaErrorMemoryAllocation`.
+const CUDA_ERROR_MEMORY_ALLOCATION: i32 = 2;
+
+/// Maximum GPU scratch tile size used when downloading host-requested rows in
+/// [`DeviceTrace::write_rows`]. Keeping each tile bounded (64 MiB) avoids
+/// multi-GiB temporary device allocations when multi-stark falls back to host
+/// `write_rows` under tight VRAM pressure.
+const WRITE_ROWS_TILE_BYTES: usize = 64 << 20;
+
 /// A device allocation, freed on drop.
 struct Buffer {
   device: i32,
@@ -303,10 +312,16 @@ impl Buffer {
   fn new(device: i32, bytes: usize) -> Result<Self, String> {
     let mut pointer = std::ptr::null_mut();
     // SAFETY: the out-pointer is valid for writing.
-    check(
-      unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) },
-      "GPU population allocation",
-    )?;
+    let mut status = unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) };
+    if status == CUDA_ERROR_MEMORY_ALLOCATION {
+      // Return idle default-pool pages retained by other streams/provers to
+      // the driver before retrying the allocation once.
+      multi_stark::cuda::release_device_memory();
+      pointer = std::ptr::null_mut();
+      // SAFETY: the out-pointer is valid for writing.
+      status = unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) };
+    }
+    check(status, "GPU population allocation")?;
     Ok(Self { device, pointer })
   }
   fn upload<T: Copy>(device: i32, data: &[T]) -> Result<Self, String> {
@@ -5091,31 +5106,57 @@ impl TraceGenerator<Val> for DeviceTrace {
     let width = self.width();
     assert_eq!(output.len() % width, 0, "partial generated row");
     let rows = output.len() / width;
+    if rows == 0 {
+      return;
+    }
+    let row_bytes = width.checked_mul(8).expect("generated row byte overflow");
+    let mut chunk_rows =
+      (WRITE_ROWS_TILE_BYTES / row_bytes.max(1)).max(1).min(rows);
     let mut run = || -> Result<(), String> {
-      let tile = Buffer::new(self.record.device, output.len().max(1) * 8)?;
-      self.record.populate(
-        self.circuit,
-        self.rows.as_ref(),
-        tile.as_ptr(),
-        self.base,
-        first % self.height,
-        rows,
-        self.height,
-        self.real_rows,
-      )?;
-      // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`; the tile
-      // holds `output.len()` canonical words.
-      check(
-        unsafe {
-          aiur_gpu_download(
-            self.record.device,
-            output.as_mut_ptr().cast(),
-            tile.as_ptr(),
-            output.len() * 8,
-          )
-        },
-        "GPU population download",
-      )
+      // Allocate a bounded GPU download tile (<= 64 MiB), shrinking the chunk
+      // size on OOM after releasing cached device pool pages so tight-VRAM
+      // fallback never panics on a single huge temporary tile.
+      let tile = loop {
+        match Buffer::new(self.record.device, chunk_rows * row_bytes) {
+          Ok(buf) => break buf,
+          Err(err) if chunk_rows > 1 => {
+            chunk_rows = (chunk_rows / 2).max(1);
+            multi_stark::cuda::release_device_memory();
+            let _ = err;
+          },
+          Err(err) => return Err(err),
+        }
+      };
+      let mut done = 0usize;
+      while done < rows {
+        let take = chunk_rows.min(rows - done);
+        self.record.populate(
+          self.circuit,
+          self.rows.as_ref(),
+          tile.as_ptr(),
+          self.base,
+          (first + done) % self.height,
+          take,
+          self.height,
+          self.real_rows,
+        )?;
+        let out_slice = &mut output[done * width..(done + take) * width];
+        // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`; the tile
+        // holds `out_slice.len()` canonical words.
+        check(
+          unsafe {
+            aiur_gpu_download(
+              self.record.device,
+              out_slice.as_mut_ptr().cast(),
+              tile.as_ptr(),
+              out_slice.len() * 8,
+            )
+          },
+          "GPU population download",
+        )?;
+        done += take;
+      }
+      Ok(())
     };
     run().unwrap_or_else(|error| panic!("{error}"));
   }

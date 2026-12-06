@@ -641,7 +641,16 @@ fn prove_loop<B: Backend>(
   trimmer: &BackgroundTrimmer,
   events: &mpsc::Sender<BackendEvent<B>>,
 ) {
+  let mut last_kind: Option<ChildKind> = None;
   while let Some(item) = items.pop() {
+    let kind = match item {
+      Item::Claim { .. } => ChildKind::Ixvm,
+      Item::Join { .. } | Item::Root { .. } => ChildKind::Aggr,
+    };
+    if last_kind.is_some_and(|prev| prev != kind) {
+      backend.release_device_memory(lane);
+    }
+    last_kind = Some(kind);
     let _ = events.send(Event::Proving { worker, work: item.work() });
     match item {
       Item::Claim { shard, record } => {
@@ -1348,6 +1357,44 @@ fn startup_exec_jobs_from_env(
   }
 }
 
+/// Default per-lane CPU executor thread cap when `--exec-jobs` is omitted (`0`).
+///
+/// Caps concurrent executors per GPU to [`ixon::shard::EXECUTIONS_PER_GPU`]
+/// (matching the fixed record-share sizing) rather than spawning one executor
+/// per logical CPU core, preventing 24+-core / 235 GiB hosts from launching
+/// 5+ simultaneous claim/join executions whose combined transient/allocator
+/// overhead exceeds host RAM. Explicit `--exec-jobs N` overrides this cap.
+fn default_exec_jobs_per_lane(cores: usize, lanes: usize) -> usize {
+  let per_lane = (cores / lanes.max(1)).max(1);
+  per_lane.min(ixon::shard::EXECUTIONS_PER_GPU)
+}
+
+/// Minimum host budget (1 GiB) above which the live OS `VmRSS` admission guard
+/// activates (synthetic byte-sized mock budgets in unit tests skip it).
+const LIVE_RSS_GUARD_MIN_BUDGET: usize = 1usize << 30;
+
+/// Live OS `VmRSS` safety guard checked before admitting additional concurrent
+/// executions beyond the first active executor.
+///
+/// Always admits when `busy_executors == 0` so the pipeline can never deadlock,
+/// and skips synthetic sub-GiB test budgets. When real OS RSS plus the next
+/// execution's predicted record would exceed `host_limit`, defers admission
+/// until an active proof/execution drains and releases host memory.
+fn rss_admits(
+  current_rss: Option<usize>,
+  prediction_bytes: usize,
+  host_limit: usize,
+  busy_executors: usize,
+) -> bool {
+  if busy_executors == 0 || host_limit < LIVE_RSS_GUARD_MIN_BUDGET {
+    return true;
+  }
+  match current_rss {
+    Some(rss) => rss.saturating_add(prediction_bytes) <= host_limit,
+    None => true,
+  }
+}
+
 /// One pass over a manifest: the plan, the host budget it runs under, and
 /// a resident prover pair per device.
 struct Pass<B: Backend> {
@@ -1372,6 +1419,8 @@ struct Pass<B: Backend> {
   /// Optional cap on concurrent executions until the first prepared item
   /// enters the prover queue, reducing Claim-0 CPU/DRAM contention at startup.
   startup_exec_cap: Option<usize>,
+  /// Process-wide host RAM budget (`--max-ram`, or `MemTotal` less reserve).
+  host_limit: usize,
   /// The record share `s` `ix shard` sizes claims for.
   share: usize,
   /// Calibrated overshoot buffer kept free by predicted admission.
@@ -1478,7 +1527,7 @@ fn plan_pass<B: Backend>(
   }
   let exec_jobs = if cfg.exec_jobs == 0 {
     let cores = thread::available_parallelism().map_or(1, usize::from);
-    (cores / cfg.lanes).max(1)
+    default_exec_jobs_per_lane(cores, cfg.lanes)
   } else {
     cfg.exec_jobs
   };
@@ -1589,6 +1638,7 @@ fn plan_pass<B: Backend>(
     fresh: cfg.fresh,
     executions,
     startup_exec_cap,
+    host_limit: host.limit,
     share,
     buffer,
     guaranteed,
@@ -2325,10 +2375,33 @@ fn run_manifest<B: Backend>(
           break;
         };
         let mut prediction = scheduler.predict(work);
+        let live_rss = memory_trace::current_rss_bytes();
+        let busy = scheduler.busy_executors();
+        if !rss_admits(live_rss, prediction.bytes, pass.host_limit, busy) {
+          // If a heavy backfilled join would push OS RSS past `host_limit`,
+          // fall back to checking whether the next queued claim fits.
+          let fallback = matches!(work, Work::Join(_))
+            .then(|| scheduler.claim_queue.front().copied())
+            .flatten()
+            .map(Work::Claim)
+            .filter(|&claim_work| {
+              rss_admits(
+                live_rss,
+                scheduler.predict(claim_work).bytes,
+                pass.host_limit,
+                busy,
+              )
+            });
+          let Some(claim_work) = fallback else {
+            break;
+          };
+          work = claim_work;
+          prediction = scheduler.predict(work);
+        }
         let guaranteed_limit =
           pass.guaranteed.saturating_add(cfg.lanes.saturating_mul(2));
-        let guaranteed = scheduler.busy_executors() < pass.guaranteed
-          && scheduler.in_flight < guaranteed_limit;
+        let guaranteed =
+          busy < pass.guaranteed && scheduler.in_flight < guaranteed_limit;
         let reservation = match pass
           .pool
           .admit(prediction.bytes, guaranteed)
@@ -2449,9 +2522,33 @@ fn run_manifest<B: Backend>(
 mod tests {
   use super::{
     Basis, PlanOp, Prediction, ScheduleState, Work, WorkQueue,
-    order_claim_queue, parse_reshape_top_tree_levels, parse_startup_exec_jobs,
-    prepared_queue_capacity, select_next_work, slot_levels,
+    default_exec_jobs_per_lane, order_claim_queue,
+    parse_reshape_top_tree_levels, parse_startup_exec_jobs,
+    prepared_queue_capacity, rss_admits, select_next_work, slot_levels,
   };
+
+  #[test]
+  fn default_exec_jobs_caps_at_executions_per_gpu() {
+    assert_eq!(default_exec_jobs_per_lane(24, 1), 3);
+    assert_eq!(default_exec_jobs_per_lane(64, 2), 3);
+    assert_eq!(default_exec_jobs_per_lane(4, 2), 2);
+    assert_eq!(default_exec_jobs_per_lane(1, 4), 1);
+  }
+
+  #[test]
+  fn live_rss_guard_bounds_concurrency_without_deadlock() {
+    let gib = 1usize << 30;
+    let limit = 188 * gib;
+    // First executor is always admitted even if RSS already exceeds host_limit.
+    assert!(rss_admits(Some(200 * gib), 40 * gib, limit, 0));
+    // Subsequent executors are admitted only while RSS + prediction <= limit.
+    assert!(rss_admits(Some(120 * gib), 40 * gib, limit, 1));
+    assert!(!rss_admits(Some(155 * gib), 40 * gib, limit, 2));
+    // Synthetic sub-GiB test budgets bypass the live RSS guard.
+    assert!(rss_admits(Some(200 * gib), 512, 1024, 2));
+    // Hosts without /proc/self/status RSS data allow admission.
+    assert!(rss_admits(None, 40 * gib, limit, 2));
+  }
 
   #[test]
   fn startup_exec_jobs_parser_defaults_and_overrides() {
