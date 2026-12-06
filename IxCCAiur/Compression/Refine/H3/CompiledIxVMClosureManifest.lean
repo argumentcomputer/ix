@@ -2,6 +2,7 @@ import IxCK.Kernel.Audit.ClosureManifest
 import IxCCAiur.Compression.Refine.H3.CompiledIxVM128
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMAggrE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E
+import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowRefines
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMQrom
 import IxCCAiur.Compression.Refine.H3.FrontendOuterE2E
 import IxCCAiur.Frontend.CompiledEndToEnd
@@ -99,6 +100,12 @@ def roots : Array Lean.Name := #[
   ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_single_pinnedVk_outer_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_outer_vset_e2e_bits_123_strict_withCap,
+  -- Constructive, bridge-free LeanTiling2V1 (MultiStark.StarkShrinkNarrow.recursionProgram) E2E + refinement root
+  ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_single_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_mixed_strict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_single_pinnedVk_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap,
+  ``Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient,
   -- 4-Stage Frontend -> IxonLite -> Compiled IxVM -> Aggregation -> Outer STARK E2E (Transparent & ZK)
   ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap,
   ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap,
@@ -140,7 +147,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "67772a45db8f588b6639494179e1de150da491542b8e6aace212b51d06267608"
+def pinnedDigest : String := "74feabbda7bfcdefcc7c2d136f942ca15e2c012dca0820e4b4d85b88e6ab2f81"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>
