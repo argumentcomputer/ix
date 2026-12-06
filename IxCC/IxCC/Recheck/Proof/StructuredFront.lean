@@ -1,5 +1,6 @@
 import IxCC.Recheck.Proof.RunFir
 import IxCC.Anf.Proof.Pass.Closures
+import IxCC.Anf.Proof.FirstOrderInput
 import IxCC.Sem.SimConst
 import IxCC.Src.Readback
 
@@ -47,105 +48,11 @@ namespace IxCC.Anf
 open IxCC.Sem (Result Behaviour ClockMono Sim SimUpTo Obs later behaviour)
 open IxCC.Anf.Rel (Pw)
 
-/-! ## Section 1: First-Order ANF Values and Middle-End Refinement -/
+/-! ## Section 1: Non-lossy First-Order Observation (`BoxObs`) and Middle-End Refinement
 
-/-- A first-order ANF value built purely from literals, erased `.box`, and source
-constructors `.con (.src c)`. -/
-def isFirstOrderVal : Val → Bool
-  | .lit _ => true
-  | .box => true
-  | .con (.src _) fs => fs.attach.all fun ⟨v, _⟩ => isFirstOrderVal v
-  | .con _ _ => false
-  | .clos .. => false
-
-theorem isFirstOrderVal_con_src {c : Src.CId} {fs : List Val} :
-    isFirstOrderVal (.con (.src c) fs) = true ↔ ∀ v ∈ fs, isFirstOrderVal v = true := by
-  simp only [isFirstOrderVal, List.all_eq_true, List.mem_attach, true_implies, Subtype.forall]
-
-/-- The `Lam.Val` mirroring a first-order ANF value. -/
-def lamOfFO : Val → Lam.Val
-  | .lit l => .lit l
-  | .box => .box
-  | .con c fs => .con c (fs.attach.map fun ⟨v, _⟩ => lamOfFO v)
-  | .clos .. => .box
-
-theorem lamOfFO_con (c : Key.CtorKey) (fs : List Val) :
-    lamOfFO (.con c fs) = .con c (fs.map lamOfFO) := by
-  simp only [lamOfFO]
-  congr 1
-  induction fs with
-  | nil => rfl
-  | cons x xs _ =>
-    simp only [List.attach_cons, List.map_cons, List.map_map, Function.comp_def]
-    exact congrArg (lamOfFO x :: ·) (by simp [List.attach])
-
-/-- Any relation with `.lit`, `.box`, and `.con` relates every first-order
-value to itself. -/
-theorem firstOrderVal_rel {R : Val → Val → Prop}
-    (hlit : ∀ l, R (.lit l) (.lit l)) (hbox : R .box .box)
-    (hcon : ∀ c fs, Pw R fs fs → R (.con c fs) (.con c fs)) :
-    ∀ v, isFirstOrderVal v = true → R v v
-  | .lit l, _ => hlit l
-  | .box, _ => hbox
-  | .con (.src c) fs, h => by
-    have hfs : ∀ v ∈ fs, isFirstOrderVal v = true := isFirstOrderVal_con_src.1 h
-    refine hcon (.src c) fs ?_
-    exact aux fs fun v hv => firstOrderVal_rel hlit hbox hcon v (hfs v hv)
-  | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
-  | .clos .., h => by simp [isFirstOrderVal] at h
-where
-  aux : ∀ (fs : List Val), (∀ v ∈ fs, R v v) → Pw R fs fs
-    | [], _ => .nil
-    | x :: xs, h => .cons (h x List.mem_cons_self) (aux xs fun v hv => h v (List.mem_cons_of_mem _ hv))
-
-theorem firstOrderVals_pw {R : Val → Val → Prop}
-    (hlit : ∀ l, R (.lit l) (.lit l)) (hbox : R .box .box)
-    (hcon : ∀ c fs, Pw R fs fs → R (.con c fs) (.con c fs)) :
-    ∀ {xs : List Val}, (∀ v ∈ xs, isFirstOrderVal v = true) → Pw R xs xs
-  | [], _ => .nil
-  | x :: _, h =>
-    .cons (firstOrderVal_rel hlit hbox hcon x (h x List.mem_cons_self))
-      (firstOrderVals_pw hlit hbox hcon fun v hv => h v (List.mem_cons_of_mem _ hv))
-
-/-- Lifting first-order ANF values into `Convert.Proof.VR`. -/
-theorem firstOrderVal_convertVR {A : Convert.Arities} {G : Src.NatMap Lam.ModesOk.GInfo} :
-    ∀ v, isFirstOrderVal v = true → Convert.Proof.VR A G (lamOfFO v) v
-  | .lit l, _ => by simp only [lamOfFO]; exact .lit
-  | .box, _ => by simp only [lamOfFO]; exact .box
-  | .con (.src c) fs, h => by
-    have hfs : ∀ v ∈ fs, isFirstOrderVal v = true := isFirstOrderVal_con_src.1 h
-    rw [lamOfFO_con]
-    exact .con (aux fs fun v hv => firstOrderVal_convertVR v (hfs v hv))
-  | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
-  | .clos .., h => by simp [isFirstOrderVal] at h
-where
-  aux : ∀ (fs : List Val), (∀ v ∈ fs, Convert.Proof.VR A G (lamOfFO v) v) →
-      Convert.Proof.VRs A G (fs.map lamOfFO) fs
-    | [], _ => .nil
-    | x :: xs, h =>
-      .cons (h x List.mem_cons_self) (aux xs fun v hv => h v (List.mem_cons_of_mem _ hv))
-
-theorem firstOrderVals_convertVRs {A : Convert.Arities} {G : Src.NatMap Lam.ModesOk.GInfo} :
-    ∀ {xs : List Val}, (∀ v ∈ xs, isFirstOrderVal v = true) →
-      Convert.Proof.VRs A G (xs.map lamOfFO) xs
-  | [], _ => .nil
-  | x :: _, h =>
-    .cons (firstOrderVal_convertVR x (h x List.mem_cons_self))
-      (firstOrderVals_convertVRs fun v hv => h v (List.mem_cons_of_mem _ hv))
-
-/-- Run root `idx` of ANF program `P` on value arguments `xs`. -/
-def runAt (P : Program) (idx : Nat) (xs : List Val) (k : Nat) : Result Val :=
-  match P.roots[idx]? with
-  | some r => Anf.run P k r xs
-  | none => .stuck
-
-theorem runAt_mono (P : Program) (idx : Nat) (xs : List Val) : ClockMono (runAt P idx xs) := by
-  unfold runAt
-  cases P.roots[idx]? with
-  | none => exact ClockMono.const _
-  | some r => exact run_mono P r xs
+Basic first-order ANF definitions (`isFirstOrderVal`, `lamOfFO`, `runAt`, `behavAt`,
+`lamRunAt`, `lamBehavAt`, `RefinesFOAt`, and the lossy `*_refines_fo` theorems) are
+imported from `IxCC.Anf.Proof.FirstOrderInput`. -/
 
 /-! ### Non-lossy First-Order Observation (`BoxObs`) -/
 
@@ -651,40 +558,14 @@ theorem lamEraseKeptR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalI
 
 end
 
-/-- Observable behaviour of ANF program `P` at root `idx` on `xs`. -/
-noncomputable def behavAt (P : Program) (idx : Nat) (xs : List Val) : Behaviour (Option Obs) :=
-  behaviour fun k => (runAt P idx xs k).map obsV
-
 /-- Non-lossy (`BoxObs`) observable behaviour of ANF program `P` at root `idx` on `xs`. -/
 noncomputable def behavBoxAt (P : Program) (idx : Nat) (xs : List Val) : Behaviour (Option BoxObs) :=
   behaviour fun k => (runAt P idx xs k).map anfBoxObs
-
-/-- Run root `idx` of `Lam.Program` `L` on value arguments `xs`. -/
-def lamRunAt (L : Lam.Program) (idx : Nat) (xs : List Lam.Val) (k : Nat) : Result Lam.Val :=
-  match L.roots[idx]? with
-  | some r => Lam.run L k r xs
-  | none => .stuck
-
-theorem lamRunAt_mono (L : Lam.Program) (idx : Nat) (xs : List Lam.Val) :
-    ClockMono (lamRunAt L idx xs) := by
-  unfold lamRunAt
-  cases L.roots[idx]? with
-  | none => exact ClockMono.const _
-  | some r => exact Lam.run_mono (P := L) r xs
-
-/-- Observable behaviour of `Lam.Program` `L` at root `idx` on `xs`. -/
-noncomputable def lamBehavAt (L : Lam.Program) (idx : Nat) (xs : List Lam.Val) :
-    Behaviour (Option Obs) :=
-  behaviour fun k => (lamRunAt L idx xs k).map Lam.Erase.Proof.obsV
 
 /-- Non-lossy (`BoxObs`) observable behaviour of `Lam.Program` `L` at root `idx` on `xs`. -/
 noncomputable def lamBehavBoxAt (L : Lam.Program) (idx : Nat) (xs : List Lam.Val) :
     Behaviour (Option BoxObs) :=
   behaviour fun k => (lamRunAt L idx xs k).map lamBoxObs
-
-/-- Refinement between ANF programs at root `idx` on argument values `xs`. -/
-def RefinesFOAt (P Q : Program) (idx : Nat) (xs : List Val) : Prop :=
-  Behaviour.Refines Eq (behavAt P idx xs) (behavAt Q idx xs)
 
 /-- Non-lossy (`BoxObs`) refinement between ANF programs at root `idx` on argument values `xs`. -/
 def RefinesFOBoxAt (P Q : Program) (idx : Nat) (xs : List Val) : Prop :=
@@ -753,13 +634,6 @@ private theorem behaviour_map_refines {α β γ δ : Type}
     rw [(Sem.behaviour_eq_resource_iff hmg₂).2 ⟨k₂, (hmap_res _ _ _).2 ((hmap_res _ _ _).1 hk₂)⟩]
     exact .resource fl
 
-theorem RefinesFOAt.refl (P : Program) (idx : Nat) (xs : List Val) : RefinesFOAt P P idx xs :=
-  Behaviour.Refines.refl (fun _ => rfl)
-
-theorem RefinesFOAt.trans {P Q R : Program} {idx : Nat} {xs : List Val}
-    (h1 : RefinesFOAt P Q idx xs) (h2 : RefinesFOAt Q R idx xs) : RefinesFOAt P R idx xs :=
-  (Behaviour.Refines.trans h1 h2).mono fun _ _ ⟨_, h1', h2'⟩ => h1'.trans h2'
-
 theorem RefinesFOBoxAt.refl (P : Program) (idx : Nat) (xs : List Val) : RefinesFOBoxAt P P idx xs :=
   Behaviour.Refines.refl (fun _ => rfl)
 
@@ -797,15 +671,6 @@ theorem lamBehavBoxAt_refines_to_obs {L : Lam.Program} {Q : Program} {idx : Nat}
   rw [heq₁, heq₂]
   exact hm
 
-theorem refinesFOAt_of_sim {P Q : Program} {idx : Nat} {xs : List Val}
-    {R : Val → Val → Prop} {f : Nat → Nat}
-    (hobs : ∀ v w, R v w → obsV v = obsV w)
-    (hsim : Sim R f (runAt P idx xs) (runAt Q idx xs)) :
-    RefinesFOAt P Q idx xs :=
-  (hsim.map_eq hobs).refines
-    (ClockMono.bind (runAt_mono P idx xs) fun _ => ClockMono.const _)
-    (ClockMono.bind (runAt_mono Q idx xs) fun _ => ClockMono.const _)
-
 theorem refinesFOBoxAt_of_sim {P Q : Program} {idx : Nat} {xs : List Val}
     {R : Val → Val → Prop} {f : Nat → Nat}
     (hobs : ∀ v w, R v w → anfBoxObs v = anfBoxObs w)
@@ -837,11 +702,6 @@ theorem convert_refines_fo_box {L : Lam.Program} {Q : Program} (h : convert L = 
     (ClockMono.bind (lamRunAt_mono S.L idx (xs.map lamOfFO)) fun _ => ClockMono.const _)
     (ClockMono.bind (runAt_mono S.Q idx xs) fun _ => ClockMono.const _)
 
-theorem convert_refines_fo {L : Lam.Program} {Q : Program} (h : convert L = .ok Q)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Behaviour.Refines Eq (lamBehavAt L idx (xs.map lamOfFO)) (behavAt Q idx xs) :=
-  lamBehavBoxAt_refines_to_obs (convert_refines_fo_box h idx xs hfo)
-
 /-! ### Walk-based Passes (`Shrink`, `Inline`, `Specialize`) -/
 
 theorem walkProof_refines_fo_box {P Q : Program} {Valid Xc}
@@ -861,21 +721,10 @@ theorem walkProof_refines_fo_box {P Q : Program} {Valid Xc}
     exact SimUpTo.sim fun n =>
       Rel.run_simUpTo WalkProof.structural (WalkProof.levels H n).2.2.2 (WalkProof.levels H n).2.1 r hxs
 
-theorem walkProof_refines_fo {P Q : Program} {Valid Xc}
-    (H : WalkProof.Hyp P Q Valid Xc) (hroots : Q.roots = P.roots)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    RefinesFOAt P Q idx xs :=
-  (walkProof_refines_fo_box H hroots idx xs hfo).toRefinesFOAt
-
 theorem walkProg_refines_fo_box {P Q : Program} {Valid} (H : WalkProof.WalkProg P Q Valid)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
     RefinesFOBoxAt P Q idx xs :=
   walkProof_refines_fo_box H.hyp H.roots idx xs hfo
-
-theorem walkProg_refines_fo {P Q : Program} {Valid} (H : WalkProof.WalkProg P Q Valid)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    RefinesFOAt P Q idx xs :=
-  (walkProg_refines_fo_box H idx xs hfo).toRefinesFOAt
 
 theorem refines_of_globals_fo_box {P Q : Program} (hroots : Q.roots = P.roots)
     (hknown : Q.known = P.known) (hg : ∀ g, Q.global? g = P.global? g)
@@ -888,12 +737,6 @@ theorem refines_of_globals_fo_box {P Q : Program} (hroots : Q.roots = P.roots)
       cglob := fun _ _ _ _ h => h.elim, cbody := fun _ _ _ _ h => h.elim
       cdisp := fun _ _ _ _ h => h.elim, inl := fun _ _ _ _ _ h => h.elim
       noRed := fun _ _ _ _ h => h.elim } idx xs hfo
-
-theorem refines_of_globals_fo {P Q : Program} (hroots : Q.roots = P.roots)
-    (hknown : Q.known = P.known) (hg : ∀ g, Q.global? g = P.global? g)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    RefinesFOAt P Q idx xs :=
-  (refines_of_globals_fo_box hroots hknown hg idx xs hfo).toRefinesFOAt
 
 private theorem shrink_stage_refines_fo_box {P0 : Program} {p : Shrink.Params}
     (h0 : P0.GlobalsBelow) {cert : Shrink.Cert} (idx : Nat) (xs : List Val)
@@ -919,13 +762,6 @@ theorem shrink_run_refines_fo_box {P0 Q : Program} {p : Shrink.Params} {cert : S
             Nat.min_eq_right (Shrink.Proof.getD_le_foldr cert g)])
         idx xs hfo)⟩
 
-theorem shrink_run_refines_fo {P0 Q : Program} {p : Shrink.Params} {cert : Shrink.Cert}
-    (h0 : P0.WF) (h : Shrink.run p cert P0 = .ok Q)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Q.WF ∧ RefinesFOAt P0 Q idx xs :=
-  let ⟨hw, hr⟩ := shrink_run_refines_fo_box h0 h idx xs hfo
-  ⟨hw, hr.toRefinesFOAt⟩
-
 theorem inline_round_refines_fo_box {P Q : Program} {r : Inline.Round} {f : Walk.Fires}
     (h0 : P.WF) (h : Inline.round P r = .ok (Q, f))
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
@@ -944,13 +780,6 @@ theorem inline_round_refines_fo_box {P Q : Program} {r : Inline.Round} {f : Walk
       inl := fun _ _ _ _ _ hV => ⟨hV.1, rfl⟩
       noRed := fun _ _ _ _ hV => hV.2 } idx xs hfo⟩
 
-theorem inline_round_refines_fo {P Q : Program} {r : Inline.Round} {f : Walk.Fires}
-    (h0 : P.WF) (h : Inline.round P r = .ok (Q, f))
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Q.WF ∧ RefinesFOAt P Q idx xs :=
-  let ⟨hw, hr⟩ := inline_round_refines_fo_box h0 h idx xs hfo
-  ⟨hw, hr.toRefinesFOAt⟩
-
 theorem spec_run_refines_fo_box {P Q : Program} {cert : Specialize.Cert}
     (hw : P.WF) (h : Specialize.run cert P = .ok Q)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
@@ -958,13 +787,6 @@ theorem spec_run_refines_fo_box {P Q : Program} {cert : Specialize.Cert}
   obtain ⟨st, hi, hQ⟩ := Specialize.Proof.run_inv hw h
   exact ⟨by rw [hQ]; exact hi.ok.1,
     walkProof_refines_fo_box (Specialize.Proof.hyp hw hi hQ) (by rw [hQ]; exact hi.roots) idx xs hfo⟩
-
-theorem spec_run_refines_fo {P Q : Program} {cert : Specialize.Cert}
-    (hw : P.WF) (h : Specialize.run cert P = .ok Q)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Q.WF ∧ RefinesFOAt P Q idx xs :=
-  let ⟨hw', hr⟩ := spec_run_refines_fo_box hw h idx xs hfo
-  ⟨hw', hr.toRefinesFOAt⟩
 
 /-! ### Pruning (`Prune.run`) -/
 
@@ -997,12 +819,6 @@ theorem prune_run_refines_fo_box {P : Program} (hw : P.WF)
     exact (SimUpTo.bind (evalBind_mono X.Q [] _) (fun g => applyN_mono X.Q g _)
       ((hg r hrS).congr (fun k => evalBind_glob X.P k [] r) (fun k => evalBind_glob X.Q k [] _))
       fun _ _ hfg => ha hfg hxs).congr (fun k => run_eq X.P k r _) (fun k => run_eq X.Q k _ _)
-
-theorem prune_run_refines_fo {P : Program} (hw : P.WF)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    (Prune.run P).WF ∧ RefinesFOAt P (Prune.run P) idx xs :=
-  let ⟨hw', hr⟩ := prune_run_refines_fo_box hw idx xs hfo
-  ⟨hw', hr.toRefinesFOAt⟩
 
 /-! ### Middle-End Pipeline (`Anf.Pipeline.run`) -/
 
@@ -1074,13 +890,6 @@ theorem Pipeline.Proof.run_refines_fo_box {cert : Pipeline.Cert} {L : Lam.Progra
     (Pipeline.Proof.convert_wf h0) h2).2
   exact (hconv.trans hst).mono fun _ _ ⟨_, h1', h2'⟩ => h1'.trans h2'
 
-/-- **`Anf.Pipeline.run` refines on all first-order arguments**. -/
-theorem Pipeline.Proof.run_refines_fo {cert : Pipeline.Cert} {L : Lam.Program} {Q : Program}
-    {cap : Nat} (h : Pipeline.run cert L cap = .ok Q) (idx : Nat) (xs : List Val)
-    (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Behaviour.Refines Eq (lamBehavAt L idx (xs.map lamOfFO)) (behavAt Q idx xs) :=
-  lamBehavBoxAt_refines_to_obs (Pipeline.Proof.run_refines_fo_box h idx xs hfo)
-
 /-! ### Entries, Defunctionalization, Narrowing, Dead Parameters, and `Pipeline.closures` -/
 
 theorem entry_run_refines_fo_box {decl : List Nat} {P E : Program}
@@ -1109,13 +918,6 @@ theorem entry_run_refines_fo_box {decl : List Nat} {P E : Program}
     · exact hs
     · exact (SimUpTo.laterR (run_mono E r _) hs).congr (fun _ => rfl)
         (fun k => Entry.Proof.run_entry he rfl (hdecl n hd) k)
-
-theorem entry_run_refines_fo {decl : List Nat} {P E : Program}
-    (hw : P.WF) (h : Entry.run decl P = .ok E)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
-    (hdecl : ∀ n, decl[idx]? = some n → xs.length = n) :
-    RefinesFOAt P E idx xs :=
-  (entry_run_refines_fo_box hw h idx xs hfo hdecl).toRefinesFOAt
 
 theorem defun_run_refines_fo_box {P Q : Program} {cap : Nat}
     (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (h : Anf.defun P cap = .ok Q)
@@ -1168,20 +970,13 @@ theorem defun_run_refines_fo_box {P Q : Program} {cap : Nat}
           rw [Defun.Proof.globVal_fn hne', Result.bind_ok,
             Defun.Proof.applyN_exact (by rw [hxl, hps]) (by rw [hps]; exact hN)]
 
-theorem defun_run_refines_fo {P Q : Program} {cap : Nat}
-    (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (h : Anf.defun P cap = .ok Q)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
-    (har : ∀ r gd, P.roots[idx]? = some r → P.global? r = some gd → xs.length = gd.ps.length) :
-    RefinesFOAt P Q idx xs :=
-  (defun_run_refines_fo_box hwf h idx xs hfo har).toRefinesFOAt
-
 private theorem firstOrderVal_closOk (a : Defun.Narrow.KAbs) :
     ∀ v, isFirstOrderVal v = true → Defun.Narrow.Proof.ClosOk a v
   | .lit l, _ => Defun.Narrow.Proof.ClosOk.lit a l
   | .box, _ => Defun.Narrow.Proof.ClosOk.box a
   | .con (.src s) fs, _ => Defun.Narrow.Proof.ClosOk.src a s fs
+  | .con .arr _, _ => trivial
   | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
   | .clos .., h => by simp [isFirstOrderVal] at h
 
 private theorem firstOrderVal_valOk (dc : Defun.Narrow.DecCert) :
@@ -1195,8 +990,14 @@ private theorem firstOrderVal_valOk (dc : Defun.Narrow.DecCert) :
     exact .con (.src s) fs
       (fun _ v hv => hall v (List.mem_of_getElem? hv))
       (fun _ v hv => firstOrderVal_closOk _ v (hfs v (List.mem_of_getElem? hv)))
+  | .con .arr fs, h => by
+    have hfs := isFirstOrderVal_con_arr.1 h
+    have hall : ∀ v ∈ fs, Defun.Narrow.Proof.ValOk dc v :=
+      aux fs fun v hv => firstOrderVal_valOk dc v (hfs v hv)
+    exact .con .arr fs
+      (fun _ v hv => hall v (List.mem_of_getElem? hv))
+      (fun _ v hv => firstOrderVal_closOk _ v (hfs v (List.mem_of_getElem? hv)))
   | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
   | .clos .., h => by simp [isFirstOrderVal] at h
 where
   aux : ∀ (fs : List Val), (∀ v ∈ fs, Defun.Narrow.Proof.ValOk dc v) →
@@ -1349,12 +1150,6 @@ theorem narrow_run_refines_fo_box {c : Defun.Narrow.Cert} {P : Program} (hw : P.
   · rw [h]; exact ⟨hw, RefinesFOBoxAt.refl _ _ _⟩
   · exact ⟨hw', narrow_closed_refines_fo_box hcl (Defun.Narrow.Proof.run_tables c P).2.2 idx xs hfo⟩
 
-theorem narrow_run_refines_fo {c : Defun.Narrow.Cert} {P : Program} (hw : P.WF)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    (Defun.Narrow.run c P).WF ∧ RefinesFOAt P (Defun.Narrow.run c P) idx xs :=
-  let ⟨hw', hr⟩ := narrow_run_refines_fo_box hw idx xs hfo
-  ⟨hw', hr.toRefinesFOAt⟩
-
 theorem deadParam_run_refines_fo_box {P : Program} (hw : P.WF)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
     (DeadParam.run P).WF ∧ RefinesFOBoxAt P (DeadParam.run P) idx xs := by
@@ -1378,12 +1173,6 @@ theorem deadParam_run_refines_fo_box {P : Program} (hw : P.WF)
           (fun k => evalBind_glob X.Q k [] r))
         fun _ _ hvw => (DeadParam.Proof.levels X n).2.1 hvw hxs).congr
         (fun k => run_eq X.P k r xs) (fun k => run_eq X.Q k r xs)
-
-theorem deadParam_run_refines_fo {P : Program} (hw : P.WF)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    (DeadParam.run P).WF ∧ RefinesFOAt P (DeadParam.run P) idx xs :=
-  let ⟨hw', hr⟩ := deadParam_run_refines_fo_box hw idx xs hfo
-  ⟨hw', hr.toRefinesFOAt⟩
 
 private theorem postStep_refines_fo_box (prm : Shrink.Params) {cap : Nat} (idx : Nat) (xs : List Val)
     (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) (s : Pipeline.PostStep) (P Q : Program)
@@ -1475,16 +1264,6 @@ theorem Pipeline.Proof.closures_refines_fo_box {decl : List Nat} {P Q : Program}
     have hw8 := (Defun.Proof.step_correct hwE h8).1
     have hpost := (runPost_refines_fo_box hw8 hr idx xs hfo).2
     exact (hE.trans h8ref).trans hpost
-
-/-- **`Anf.Pipeline.closures` refines on all first-order arguments** matching
-the root's declared parameter count. -/
-theorem Pipeline.Proof.closures_refines_fo {decl : List Nat} {P Q : Program}
-    {post : Option Pipeline.PostCert} {cap : Nat}
-    (hw : P.WF) (h : Pipeline.closures decl P post cap = .ok Q)
-    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
-    (hdecl : ∀ n, decl[idx]? = some n → xs.length = n) :
-    RefinesFOAt P Q idx xs :=
-  (Pipeline.Proof.closures_refines_fo_box hw h idx xs hfo hdecl).toRefinesFOAt
 
 end IxCC.Anf
 

@@ -1074,8 +1074,8 @@ private theorem fo_closOk (a : Defun.Narrow.KAbs) :
   | .lit l, _ => Defun.Narrow.Proof.ClosOk.lit a l
   | .box, _ => Defun.Narrow.Proof.ClosOk.box a
   | .con (.src s) fs, _ => Defun.Narrow.Proof.ClosOk.src a s fs
+  | .con .arr _, _ => trivial
   | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
   | .clos .., h => by simp [isFirstOrderVal] at h
 
 private theorem fo_valOk (dc : Defun.Narrow.DecCert) :
@@ -1087,14 +1087,19 @@ private theorem fo_valOk (dc : Defun.Narrow.DecCert) :
     exact .con (.src s) fs
       (fun _ v hv => fo_valOk dc v (hfs v (List.mem_of_getElem? hv)))
       (fun _ v hv => fo_closOk _ v (hfs v (List.mem_of_getElem? hv)))
+  | .con .arr fs, h => by
+    have hfs := isFirstOrderVal_con_arr.1 h
+    exact .con .arr fs
+      (fun _ v hv => fo_valOk dc v (hfs v (List.mem_of_getElem? hv)))
+      (fun _ v hv => fo_closOk _ v (hfs v (List.mem_of_getElem? hv)))
   | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
   | .clos .., h => by simp [isFirstOrderVal] at h
 termination_by v => v
 decreasing_by
-  have hlt := List.sizeOf_lt_of_mem (List.mem_of_getElem? hv)
-  simp only [Val.con.sizeOf_spec]
-  omega
+  all_goals
+    have hlt := List.sizeOf_lt_of_mem (List.mem_of_getElem? hv)
+    simp only [Val.con.sizeOf_spec]
+    omega
 
 private theorem applyN_valOk_sim_box' {P Q : Program} {dc : Defun.Narrow.DecCert}
     {rflow : Defun.Narrow.KAbs} {n : Nat} {v w : Val}
