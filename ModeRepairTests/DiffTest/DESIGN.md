@@ -1,10 +1,10 @@
 # Differential tester for the mode checker: design (MT, 2026-11-13, draft 2)
 
 Object under test: `checkBodies {}` against `runR`, unmodified, at `6db9089a7`, imported from
-`~/runs/ixcc/mo-mt`'s kernel package. The tester is a Lake package of ours (`probes/MT/difftest`,
-source `IxCC/plans/mt/difftest/`) with `require «ix-ck» from "../../../mo-mt/IxCK"`, reusing the
-built `.lake/kernel` and linking one executable. If Lake will not reuse those artifacts, the fallback
-is interpreted, as `Findings.lean` was. Jobs go through `run.sh MT-dt-*`, capped at 8 GB.
+the `IxCK` kernel package. The tester is a Lake package (`ModeRepairTests/DiffTest`)
+with `require «ix-ck» from "../IxCK"`, reusing the built `.lake/kernel` and linking one executable.
+If Lake will not reuse those artifacts, the fallback is interpreted, as `Findings.lean` was.
+Runs are capped at 8 GB per process.
 
 **1. Grammar, bounds, staying defined.**
 - Types:
@@ -118,9 +118,8 @@ Reach of the grammar, honestly:
 beyond Lean's start-up, interpreted. Estimate per program: 1 check plus about 3 seeds × 3 inputs × 70
 fuels ≈ 600 runs. That is about 1 minute per thousand programs interpreted, and a few seconds compiled;
 it will be measured on the first job and reported. Output:
-- box `~/runs/ixcc/logs/MT-dt-<seed>.log` (configuration echoed, tallies);
-- `probes/MT/difftest/out/<seed>/` (one Lean file per shrunk hit, a tally file), copied to
-  `IxCC/plans/mt/difftest/out/`;
+- per-seed log `logs/MT-dt-<seed>.log` (configuration echoed, tallies);
+- `out/<seed>/` (one Lean file per shrunk hit, a tally file);
 - a section "Differential tester" in `resource-cert/mode/RUNS.md`.
 
 Disk under 300 MB.

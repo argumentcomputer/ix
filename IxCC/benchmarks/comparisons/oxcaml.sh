@@ -6,7 +6,7 @@
 # the compiler at DIR/opam/ox/bin/ocamlfind.
 #
 #   nix-shell IxCC/benchmarks/comparisons/shell.nix --run \
-#     'IxCC/benchmarks/comparisons/oxcaml.sh ~/runs/bench-peers/tools'
+#     'IxCC/benchmarks/comparisons/oxcaml.sh /tmp/bench-peers/tools'
 set -euo pipefail
 
 DIR=$(realpath -m "${1:?usage: oxcaml.sh DIR [JOBS]}")

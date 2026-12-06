@@ -20,8 +20,8 @@ binder-data sections (Ixon v5). On the findings branch the statement version (`s
 I and K) was a per-tree shim written by `dt.sh sync`. Here it is fixed to this tree's statement
 (`Hyp.lean`).
 
-On the box (`~/runs/ixcc`), jobs go through `run.sh NAME on.sh fix-n . …`, under the shared
-`heavy.lock`, capped at 8 GB per process.
+When running long differential-testing batches, cap memory to 8 GB per process (e.g., via
+`systemd-run --user --scope -p MemoryMax=8G`).
 
 ## Where this branch differs from note 12
 

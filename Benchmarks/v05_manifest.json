@@ -345,7 +345,7 @@
   },
   "ixcc_native_k1_k5_benchmarks": {
     "host": "AWS r8i.16xlarge (Intel Xeon 6975P-C, Linux 7.0.0-1018-aws)",
-    "provenance": "7-compiler peer measurements from ~/runs/bench-peers/out/check.json (ix @ fbecd6b153, 2026-11-30; CompCert 3.16, CakeML 3479, Lean 4.34.1 leanc -O3, OCaml 5.4.0 flambda, OxCaml 5.4.0+ox, GCC 14.3.0 -O2, Clang 21.1.2 -O2) combined with RC-on+FBIP (K2/K3) and pure-Lean BigNat (K4/K5) medians from ~/runs/ixcc-bench-final/{k1,k23,k45} (ix @ cf5b16663c, 2026-11-24).",
+    "provenance": "7-compiler peer measurements from bench-peers out/check.json (ix @ fbecd6b153, 2026-11-30; CompCert 3.16, CakeML 3479, Lean 4.34.1 leanc -O3, OCaml 5.4.0 flambda, OxCaml 5.4.0+ox, GCC 14.3.0 -O2, Clang 21.1.2 -O2) combined with RC-on+FBIP (K2/K3) and pure-Lean BigNat (K4/K5) medians from ixcc-bench-final {k1,k23,k45} (ix @ cf5b16663c, 2026-11-24).",
     "rungs": {
       "K1": {
         "fixtures": 9,
