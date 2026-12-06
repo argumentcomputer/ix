@@ -826,17 +826,20 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
                                 | _ => m'
                           | none => m
                         else m
-              -- Map `r` defined inside the loop as `r := ivReg >>> 1`
-              let ivShr1 : Src.NatSet :=
-                loopList.foldl (init := .leaf) fun acc b =>
+              -- Map `r` defined inside the loop as `r := ivReg >>> 1` or `r := ivReg + 2`
+              let (ivShr1, ivPlus2) : Src.NatSet × Src.NatSet :=
+                loopList.foldl (init := (.leaf, .leaf)) fun (s1, s2) b =>
                   match F.blocks[b]? with
                   | some blk =>
-                      blk.body.foldl (init := acc) fun s st =>
+                      blk.body.foldl (init := (s1, s2)) fun (a1, a2) st =>
                         match st with
                         | .assign r (.bin .shr .w64 (.v x) (.imm 1)) =>
-                            if x == ivReg then s.insert r else s
-                        | _ => s
-                  | none => acc
+                            (if x == ivReg then a1.insert r else a1, a2)
+                        | .assign r (.bin .add .w64 (.v x) (.imm 2))
+                        | .assign r (.bin .add .w64 (.imm 2) (.v x)) =>
+                            (a1, if x == ivReg then a2.insert r else a2)
+                        | _ => (a1, a2)
+                  | none => (s1, s2)
               let hasScaledStore : Bool :=
                 loopList.any fun b =>
                   match F.blocks[b]? with
@@ -845,9 +848,10 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
                         | .store _ m _ => m.disp ≥ 24 && m.index.isSome
                         | _ => false
                   | none => false
-              -- Step 2: Find bounds checks `(guardLen, isTagged, need258)` in the loop
-              -- (both `.trap` bounds checks and in-loop tagged diamond checks `iv < 2*len + 1`).
-              let rawTrapCands : List (Arg × Bool × Bool) :=
+              -- Step 2: Find bounds checks `(guardLen, mode, need258)` in the loop:
+              -- mode 0 = raw/tag `iv < guardLen`, mode 1 = tagged `iv >>> 1 < guardLen`,
+              -- mode 2 = strict offset `iv + 2 < guardLen` (requires `limit + 1 < guardLen` + `limit < 2^58`).
+              let rawTrapCands : List (Arg × Nat × Bool) :=
                 loopList.filterMap fun b =>
                   match F.blocks[b]? with
                   | none => none
@@ -855,23 +859,23 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
                       match extractTrapBound F blk.term with
                       | none => none
                       | some (idxArg, lenArg, _) =>
-                          let isTagged? : Option Bool :=
-                            if idxArg == .v ivReg then some false
+                          let mode? : Option Nat :=
+                            if idxArg == .v ivReg then some 0
                             else match idxArg with
-                              | .v r => if ivShr1.contains r then some true else none
+                              | .v r => if ivShr1.contains r then some 1 else none
                               | _ => none
-                          match isTagged? with
+                          match mode? with
                           | none => none
-                          | some isTagged =>
+                          | some mode =>
                               if domStrictHArg lenArg then
-                                some (lenArg, isTagged, false)
+                                some (lenArg, mode, false)
                               else match lenArg with
                               | .v lr =>
                                   match inLoopLenArr.get? lr >>= domLenLoad.get? with
-                                  | some len0 => some (.v len0, isTagged, true)
+                                  | some len0 => some (.v len0, mode, true)
                                   | none => none
                               | _ => none
-              let rawDiamondCands : List (Arg × Bool × Bool) :=
+              let rawDiamondCands : List (Arg × Nat × Bool) :=
                 loopList.filterMap fun b =>
                   if b == guardBlk then none
                   else match F.blocks[b]? with
@@ -880,17 +884,23 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
                       match blk.term with
                       | .br c .w64 a b' t f =>
                           if loopNodes.contains t.target && loopNodes.contains f.target then
-                            let tagR? : Option VReg := match c, a, b' with
-                              | .ult, .v x, .v tr | .uge, .v x, .v tr => if x == ivReg then some tr else none
-                              | .ugt, .v tr, .v x | .ule, .v tr, .v x => if x == ivReg then some tr else none
+                            let matchPair? : Option (Nat × VReg) := match c, a, b' with
+                              | .ult, .v x, .v tr | .uge, .v x, .v tr
+                              | .ugt, .v tr, .v x | .ule, .v tr, .v x =>
+                                  if x == ivReg then some (0, tr)
+                                  else if isStrict && ivPlus2.contains x then some (2, tr)
+                                  else none
                               | _, _, _ => none
-                            match tagR? >>= inLoopTagArr.get? >>= domTagLen.get? with
-                            | some tag0 => some (.v tag0, false, true)
+                            match matchPair? with
+                            | some (mode, tr) =>
+                                match inLoopTagArr.get? tr >>= domTagLen.get? with
+                                | some tag0 => some (.v tag0, mode, true)
+                                | none => none
                             | none => none
                           else none
                       | _ => none
               let rawCands := rawTrapCands ++ rawDiamondCands
-              let hasTaggedStrict := isStrict && rawCands.any (·.2.1)
+              let hasTaggedStrict := isStrict && rawCands.any (fun p => p.2.1 == 1)
               let limitIsEvenImm := match limitArg with | .imm k => k &&& 1 == 0 | .v _ => false
               let (taggedParityOk, pCache1) : Bool × Option (Array (Option (Src.NatMap Parity))) :=
                 if !hasTaggedStrict || limitIsEvenImm then (true, parityCache)
@@ -910,7 +920,7 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
                   (ok, some pms)
               -- Only keep tagged strict candidates when `iv` is proven odd or `limit` even
               -- (matching `Check.ultTrans` so the fast copy genuinely folds the bounds check).
-              let cands := (rawCands.filter fun (_, isTagged, _) => !isTagged || taggedParityOk).eraseDups.take 2
+              let cands := (rawCands.filter fun (_, mode, _) => mode != 1 || taggedParityOk).eraseDups.take 2
               if cands.isEmpty then ([], freshStart, pCache1)
               else
                 let limitLt258 : Bool :=
@@ -920,14 +930,18 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
                 let need258 := (!limitLt258) && (cands.any (·.2.2) || hasScaledStore)
                 let (guardsRev, fr1) := cands.foldl
                   (init := (([] : List (List Stmt × Cond × Arg × Arg)), freshStart))
-                  fun (gs, fr) (guardLen, isTagged, _) =>
-                    if !isTagged then
+                  fun (gs, fr) (guardLen, mode, _) =>
+                    if mode == 0 then
                       if isStrict && limitArg == guardLen then (gs, fr)
                       else (([], if isStrict then .ule else .ult, limitArg, guardLen) :: gs, fr)
-                    else
+                    else if mode == 1 then
                       let limRaw := fr
                       let st := Stmt.assign limRaw (.bin .shr .w64 limitArg (.imm 1))
                       (([st], if isStrict then .ule else .ult, .v limRaw, guardLen) :: gs, fr + 1)
+                    else
+                      let limP1 := fr
+                      let st := Stmt.assign limP1 (.bin .add .w64 limitArg (.imm 1))
+                      (([st], .ult, .v limP1, guardLen) :: gs, fr + 1)
                 let guards0 := guardsRev.reverse
                 let gsFinal :=
                   if need258 && guards0.length < 3 then
@@ -1369,7 +1383,7 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
           (F.blocks[b]?.map (·.term.edges.length)).getD 0 == 1
         if outsidePreds.isEmpty || loopList.length > 20 || hasCall ||
            !loopList.all (h ≤ ·) || !backsSingleSucc ||
-           n + 2 * loopList.length + 16 > 220 then none
+           n + 2 * loopList.length + 16 > 650 then none
         else
           let hdr := F.blocks[h]!
           -- Defer peeling when the loop still tests odd-fixnum tags on a non-array parameter
@@ -1411,27 +1425,78 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                         | _ => s
                   | none => acc
                 else acc
-            -- Find a loop-invariant array `arr` tested by `br tnz/tz arr, 1` and loaded at `[arr + 8]`
-            let candArr? : Option (VReg × Label) :=
-              loopList.findSome? fun bTag =>
+            -- Map loop-invariant header params `p ↦ outer` when every backedge passes `.v p`
+            -- and every outside predecessor passes the same strictly-dominating `.v outer`.
+            let invParamOuter : Src.NatMap VReg :=
+              hdr.params.zipIdx.foldl (init := .leaf) fun acc (p, idx) =>
+                let backSame := backSrcs.all fun b =>
+                  match F.blocks[b]? with
+                  | some blk => blk.term.edges.all fun e => e.target != h || e.args[idx]? == some (.v p)
+                  | none => false
+                if !backSame then acc
+                else
+                  let outArgs : List Arg := outsidePreds.flatMap fun pr =>
+                    match F.blocks[pr]? with
+                    | some blk => blk.term.edges.filterMap fun e => if e.target == h then e.args[idx]? else none
+                    | none => []
+                  match outArgs with
+                  | .v outer :: rest =>
+                      if domStrictH outer && rest.all (· == .v outer) then acc.insert p outer else acc
+                  | _ => acc
+            -- Arrays already known even (`arr & 1 == 0`) from a dominating tag check outside `h`
+            let domArrEven : Src.NatSet :=
+              (List.range n).foldl (init := .leaf) fun acc b =>
+                if b != h && Lir.Func.dominates doms b h then
+                  match F.blocks[b]? >>= (fun blk => extractArrTagCheck blk.term) with
+                  | some (arr, evenE) =>
+                      if Lir.Func.dominates doms evenE.target h then acc.insert arr else acc
+                  | none => acc
+                else acc
+            -- Find a loop-invariant array `arr` (either strictly dominating `h` or an invariant
+            -- header parameter) tested by `br tnz/tz arr, 1` (inside `loopList` or already
+            -- dominating `h`) and loaded at `[arr + 8]`.
+            let candArr? : Option (VReg × VReg × Label) :=
+              (loopList.findSome? fun bTag =>
                 match F.blocks[bTag]? >>= (fun blk => extractArrTagCheck blk.term) with
                 | none => none
                 | some (arr, evenE) =>
-                    if !domStrictH arr || domLenArrays.contains arr || !loopNodes.contains evenE.target then none
-                    else
-                      -- Find a block `bLoad` in `loopList` loading `[arr + 8]`
-                      loopList.findSome? fun bLoad =>
-                        match F.blocks[bLoad]? with
-                        | none => none
-                        | some lBlk =>
-                            let loadsArr := lBlk.body.any fun
-                              | .assign _ (.load .w64 .zero { base := some (.v a), index := none, disp := 8 }) =>
-                                  a == arr
-                              | _ => false
-                            if loadsArr then some (arr, bLoad) else none
+                    let guardReg? : Option VReg :=
+                      if domStrictH arr then some arr else invParamOuter.get? arr
+                    match guardReg? with
+                    | none => none
+                    | some arrGuard =>
+                        if domLenArrays.contains arr || domLenArrays.contains arrGuard ||
+                           !loopNodes.contains evenE.target then none
+                        else
+                          -- Find a block `bLoad` in `loopList` loading `[arr + 8]`
+                          loopList.findSome? fun bLoad =>
+                            match F.blocks[bLoad]? with
+                            | none => none
+                            | some lBlk =>
+                                let loadsArr := lBlk.body.any fun
+                                  | .assign _ (.load .w64 .zero { base := some (.v a), index := none, disp := 8 }) =>
+                                      a == arr
+                                  | _ => false
+                                if loadsArr then some (arr, arrGuard, bLoad) else none).orElse fun _ =>
+                loopList.findSome? fun bLoad =>
+                  match F.blocks[bLoad]? with
+                  | none => none
+                  | some lBlk =>
+                      lBlk.body.findSome? fun
+                        | .assign _ (.load .w64 .zero { base := some (.v arr), index := none, disp := 8 }) =>
+                            let guardReg? : Option VReg :=
+                              if domStrictH arr then some arr else invParamOuter.get? arr
+                            match guardReg? with
+                            | none => none
+                            | some arrGuard =>
+                                if (domArrEven.contains arr || domArrEven.contains arrGuard) &&
+                                   !domLenArrays.contains arr && !domLenArrays.contains arrGuard then
+                                  some (arr, arrGuard, bLoad)
+                                else none
+                        | _ => none
             match candArr? with
             | none => none
-            | some (arr, bLoad) =>
+            | some (arr, arrGuard, bLoad) =>
                 -- Fold `br tnz/tz arr, 1` inside `loopList` and find reachable loop blocks `peelList`
                 let foldedEdges (b : Label) : List Edge :=
                   match F.blocks[b]? with
@@ -1460,26 +1525,54 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                       if peelSet.contains b && !reachWithoutLoad.contains b then s.insert b else s
                   if hotBackSet.toList.isEmpty then none
                   else
-                    -- Check if scaled stores require `limit < 2^58` before peeling
-                    let hasScaledStore : Bool :=
+                    -- Check if scaled stores with non-narrow indices require `limit < 2^58` before peeling
+                    let narrowConsts : Src.NatSet :=
+                      (List.range n).foldl (init := .leaf) fun acc b =>
+                        match F.blocks[b]? with
+                        | none => acc
+                        | some blk =>
+                            blk.body.foldl (init := acc) fun s st =>
+                              match st with
+                              | .assign r (.arg (.imm k)) => if k.toNat < 2 ^ 58 then s.insert r else s
+                              | _ => s
+                    let narrowDefs : Src.NatSet :=
+                      peelList.foldl (init := .leaf) fun acc b =>
+                        match F.blocks[b]? with
+                        | none => acc
+                        | some blk =>
+                            blk.body.foldl (init := acc) fun s st =>
+                              match st with
+                              | .assign r (.load w .zero _) => if w != .w64 then s.insert r else s
+                              | .assign r (.bin .and .w64 _ (.imm k))
+                              | .assign r (.bin .and .w64 (.imm k) _) =>
+                                  if k.toNat < 2 ^ 58 then s.insert r else s
+                              | .assign r (.bin .and .w64 (.v a) (.v b)) =>
+                                  if narrowConsts.contains a || narrowConsts.contains b then s.insert r else s
+                              | .assign r (.bin _ w _ _) => if w != .w64 then s.insert r else s
+                              | _ => s
+                    let hasUnboundedScaledStore : Bool :=
                       peelList.any fun b =>
                         match F.blocks[b]? with
                         | some blk =>
                             blk.body.any fun
-                              | .store _ m _ => m.disp ≥ 24 && m.index.isSome
+                              | .store _ m _ =>
+                                  m.disp ≥ 24 &&
+                                  match m.index with
+                                  | some (idx, _) => !narrowDefs.contains idx
+                                  | none => false
                               | _ => false
                         | none => false
                     let guards? : Option (List (Cond × Arg × Arg)) :=
-                      if !hasScaledStore then
-                        some [(.tz, .v arr, .imm 1)]
+                      if !hasUnboundedScaledStore then
+                        some [(.tz, .v arrGuard, .imm 1)]
                       else
                         match findLoopUpper F preds loopNodes domStrictHArg h 3 with
                         | none => none
                         | some (ivReg, _, limitArg, _) =>
                             let limOk : Bool := match limitArg with | .imm k => decide (k.toNat < 2 ^ 58) | .v _ => false
                             let baseGuards :=
-                              if limOk then [(.tz, .v arr, .imm 1)]
-                              else [(.tz, .v arr, .imm 1), (.ult, limitArg, .imm (UInt64.ofNat (2 ^ 58)))]
+                              if limOk then [(.tz, .v arrGuard, .imm 1)]
+                              else [(.tz, .v arrGuard, .imm 1), (.ult, limitArg, .imm (UInt64.ofNat (2 ^ 58)))]
                             let ovfStep? : Option VReg :=
                               peelList.findSome? fun b =>
                                 match F.blocks[b]? with
@@ -1532,15 +1625,26 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                             match F.blocks[u]? with
                             | some blk => (blockAllUses blk).any loopDefSet.contains
                             | none => false)
-                        let exitTarget? : Option Label :=
-                          if outsideUses.isEmpty || cloneAllExits then some 0
-                          else match nonTrapExits with
-                            | [ex] => if (preds[ex]!).all loopNodes.contains then some ex else none
-                            | _ => none
-                        let addExitParams : Bool := !outsideUses.isEmpty && !cloneAllExits
-                        match exitTarget? with
+                        let exitSpecs? : Option (List (Label × List VReg)) :=
+                          if outsideUses.isEmpty || cloneAllExits then some []
+                          else if !nonTrapExits.isEmpty && nonTrapExits.all (fun ex => (preds[ex]!).all loopNodes.contains) then
+                            let uniqueDomOk := (List.range n).all fun u =>
+                              loopNodes.contains u ||
+                              !((F.blocks[u]?.map blockAllUses).getD []).any loopDefSet.contains ||
+                              (nonTrapExits.filter fun ex => Lir.Func.dominates doms ex u).length == 1
+                            if uniqueDomOk then
+                              let specs := nonTrapExits.filterMap fun ex =>
+                                let us := outsideUses.filter fun v =>
+                                  (List.range n).any fun u =>
+                                    !loopNodes.contains u && Lir.Func.dominates doms ex u &&
+                                    ((F.blocks[u]?.map blockAllUses).getD []).contains v
+                                if us.isEmpty then none else some (ex, us)
+                              some specs
+                            else none
+                          else none
+                        match exitSpecs? with
                         | none => none
-                        | some exRaw =>
+                        | some exitSpecs =>
                             -- Ensure a dedicated preheader `ph < h`
                             let uniqueOutside := outsidePreds.eraseDups
                             let dedicatedPh? : Option Label :=
@@ -1553,15 +1657,15 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                       | _ => none
                                   | none => none
                               | _ => none
-                            let (F2, ph, h2, loopList2, peelList2, hotBackList2, ex2) :=
+                            let (F2, ph, h2, loopList2, peelList2, hotBackList2, rmFn) :=
                               match dedicatedPh? with
                               | some ph =>
-                                  (F, ph, h, loopList, peelList, hotBackSet.toList.map Prod.fst, exRaw)
+                                  (F, ph, h, loopList, peelList, hotBackSet.toList.map Prod.fst, (fun l : Label => l))
                               | none =>
                                   let (Fins, phNew) := insertPreheader F h loopNodes
                                   let rm (l : Label) : Label := if l ≥ h then l + 1 else l
                                   (Fins, phNew, h + 1, loopList.map rm, peelList.map rm,
-                                   (hotBackSet.toList.map Prod.fst).map rm, rm exRaw)
+                                   (hotBackSet.toList.map Prod.fst).map rm, rm)
                             let phBlk := F2.blocks[ph]!
                             match phBlk.term with
                             | .jump eToH =>
@@ -1572,7 +1676,6 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                 let n2 := F2.blocks.size
                                 let nShifted := n2 + delta
                                 let hOrig := shift h2
-                                let exShifted := shift ex2
                                 let loopList3 := loopList2.map shift
                                 let loopSet3 := Src.NatSet.ofList loopList3
                                 let peelList3 := peelList2.map shift
@@ -1596,18 +1699,26 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                 let hEven := evenMap.getD hOrig evenBase
                                 let hPeel := peelMap.getD hOrig peelBase
                                 let eToHPeel : Edge := { eToHOrig with target := hPeel }
-                                -- Fresh VRegs for `h_even`, `h_peel`, and optional `exitParams`
+                                -- Fresh VRegs for `h_even`, `h_peel`, and optional per-exit `exitParams`
                                 let fr0 := nextFreshVReg F2
                                 let (renameEven, fr1) := loopDefs.foldl (init := (.leaf, fr0)) fun (m, fr) v =>
                                   (m.insert v fr, fr + 1)
                                 let (renamePeel, fr2) := loopDefs.foldl (init := (.leaf, fr1)) fun (m, fr) v =>
                                   (m.insert v fr, fr + 1)
-                                let (exitParams, outSub, _) :=
-                                  if addExitParams then
-                                    outsideUses.foldl
-                                      (init := ([], (.leaf : Src.NatMap Arg), fr2)) fun (ps, sub, fr) v =>
-                                        (ps ++ [fr], sub.insert v (.v fr), fr + 1)
-                                  else ([], .leaf, fr2)
+                                let (exParamsMap, exUsesMap, domSubMap, _) :=
+                                  exitSpecs.foldl
+                                    (init := ((.leaf : Src.NatMap (List VReg)), (.leaf : Src.NatMap (List VReg)),
+                                              (.leaf : Src.NatMap (Src.NatMap Arg)), fr2))
+                                    fun (pm, um, dm, fr) (exOrig, us) =>
+                                      let (ps, sub, fr') := us.foldl
+                                        (init := ([], (.leaf : Src.NatMap Arg), fr)) fun (pAcc, sAcc, frC) v =>
+                                          (pAcc ++ [frC], sAcc.insert v (.v frC), frC + 1)
+                                      let exSh := shift (rmFn exOrig)
+                                      let dm' := (List.range n).foldl (init := dm) fun acc u =>
+                                        if !loopNodes.contains u && Lir.Func.dominates doms exOrig u then
+                                          acc.insert (shift (rmFn u)) sub
+                                        else acc
+                                      (pm.insert exSh ps, um.insert exSh us, dm', fr')
                                 let gLabel (i : Nat) : Label := if i == 0 then ph else cut + i - 1
                                 let hopOrigLabel (i : Nat) : Label := cut + (k - 1) + i
                                 let mkGuardBlock (i : Nat) (baseBody : Array Stmt) (baseParams : List VReg)
@@ -1628,11 +1739,13 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                 let shiftBlk (oldIdx : Label) (blk : Block) : Block :=
                                   let newIdx := shift oldIdx
                                   let blk1 := { blk with term := shiftTermTargets cut delta blk.term }
-                                  if addExitParams && !loopSet3.contains newIdx then
-                                    let blk2 := substBlock outSub blk1
-                                    if newIdx == exShifted then
-                                      { blk2 with params := blk2.params ++ exitParams }
-                                    else blk2
+                                  if !loopSet3.contains newIdx then
+                                    let blk2 := match domSubMap.get? newIdx with
+                                      | some sub => substBlock sub blk1
+                                      | none => blk1
+                                    match exParamsMap.get? newIdx with
+                                    | some ps => { blk2 with params := blk2.params ++ ps }
+                                    | none => blk2
                                   else blk1
                                 let before := (List.range cut).filterMap fun i =>
                                   if i == ph then some phNewBlk
@@ -1644,12 +1757,9 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                   (before ++ extraGuards ++ origHops ++ after).toArray
                                 let hopPeelBlk : Block :=
                                   { params := [], body := #[], term := .jump eToHPeel, cold := phBlk.cold }
-                                let origExtraArgs : List Arg := outsideUses.map .v
-                                let evenExtraArgs : List Arg := outsideUses.map fun v => .v (renameV renameEven v)
-                                let peelExtraArgs : List Arg := outsideUses.map fun v => .v (renameV renamePeel v)
                                 -- Rewrite edges for `mode = 0 (orig) | 1 (even) | 2 (peel)`
                                 let rewriteEdges (mode : Nat) (bOrig : Label) (rmap : Src.NatMap VReg)
-                                    (extraArgs : List Arg) (bsAcc : Array Block) (auxAcc : List Block)
+                                    (bsAcc : Array Block) (auxAcc : List Block)
                                     (term : Term) : Term × List Block :=
                                   let edges := term.edges
                                   let isMultiSucc := edges.length > 1
@@ -1667,9 +1777,13 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                       ({ e with target := tgt' } :: es, aux)
                                     else
                                       let eAdj :=
-                                        if addExitParams && tgt == exShifted then
-                                          { e with args := e.args ++ extraArgs }
-                                        else e
+                                        match exUsesMap.get? tgt with
+                                        | some us =>
+                                            let extraArgs :=
+                                              if mode == 0 then us.map .v
+                                              else us.map fun v => .v (renameV rmap v)
+                                            { e with args := e.args ++ extraArgs }
+                                        | none => e
                                       let isCloneableTerm := match bsAcc[tgt]? with
                                         | some tb =>
                                             e.args.isEmpty && tb.params.isEmpty && tb.body.isEmpty &&
@@ -1693,7 +1807,7 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                 let (baseBlocks2, aux1) := loopList3.foldl (init := (baseBlocks, ([] : List Block)))
                                   fun (bs, aux) b =>
                                     let blk := bs[b]!
-                                    let (t', aux') := rewriteEdges 0 b .leaf origExtraArgs bs aux blk.term
+                                    let (t', aux') := rewriteEdges 0 b .leaf bs aux blk.term
                                     let c' := if b == hOrig then true else blk.cold
                                     (bs.set! b { blk with term := t', cold := c' }, aux')
                                 -- Helper to fold `br tnz/tz arr, 1` to `.jump evenEdge` in cloned copies
@@ -1711,7 +1825,7 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                         body := blk.body.map (renameStmt renameEven)
                                         term := foldTagTerm renameEven blk.term
                                         cold := blk.cold }
-                                    let (t', aux') := rewriteEdges 1 b renameEven evenExtraArgs baseBlocks2 aux rBlk.term
+                                    let (t', aux') := rewriteEdges 1 b renameEven baseBlocks2 aux rBlk.term
                                     ({ rBlk with term := t' } :: acc, aux')
                                 -- 3. Build `h_peel` blocks
                                 let (peelBlksRev, aux3) := peelList3.foldl (init := (([] : List Block), aux2))
@@ -1722,7 +1836,7 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                         body := blk.body.map (renameStmt renamePeel)
                                         term := foldTagTerm renamePeel blk.term
                                         cold := blk.cold }
-                                    let (t', aux') := rewriteEdges 2 b renamePeel peelExtraArgs baseBlocks2 aux rBlk.term
+                                    let (t', aux') := rewriteEdges 2 b renamePeel baseBlocks2 aux rBlk.term
                                     ({ rBlk with term := t' } :: acc, aux')
                                 let allBlocks :=
                                   baseBlocks2 ++ evenBlksRev.reverse.toArray ++ #[hopPeelBlk] ++
@@ -1934,10 +2048,123 @@ private def hoistDiamondBceOnce (F : Func) : Option Func :=
         let bs1 := F.blocks.set! L0 blk0'
         some { F with blocks := bs1 ++ #[g2Blk, origHopBlk, origHop2Blk] ++ fastBlks.toArray }
 
+/-- Version one acyclic `.br`-terminated constant-index diamond-BCE site: a hot non-cold block
+`L0` ending in `br ult k0, r` or `br ugt r, k0` whose in-bounds strictly-forward DAG `R`
+performs `≥ 4` constant-index checks against `r` (max constant `maxK > k0`, `maxK < 512`).
+Inserts a single guard `br uge r, (maxK + 1) -> fastStart, origRelay`, where `fastStart` clones
+`R` directly and `origRelay` (`cold := true`) runs `L0`'s original branch. Validated fail-closed
+by `Check.checkBrSplitArm`. -/
+private def hoistBrDiamondBceOnce (F : Func) : Option Func :=
+  let n := F.blocks.size
+  if n ≤ 4 || n > 2000 then none
+  else
+    let hotReach := hotReachable F
+    let collectDag (start : Label) : Option (List Label) :=
+      let rec bfs : Nat → List Label → Src.NatSet → Nat → Option Src.NatSet
+        | 0, _, _, _ => none
+        | _, [], seen, _ => some seen
+        | fuel + 1, b :: work, seen, cnt =>
+            if seen.contains b then bfs fuel work seen cnt
+            else if cnt ≥ 1000 then none
+            else match F.blocks[b]? with
+            | none => none
+            | some blk =>
+                let es := blk.term.edges
+                if es.any (fun e => e.target ≤ b) then none
+                else bfs fuel ((es.map (·.target)) ++ work) (seen.insert b) (cnt + 1)
+      match bfs 3000 [start] .leaf 0 with
+      | none => none
+      | some s => some ((s.toList.map Prod.fst).mergeSort (· ≤ ·))
+    let matchConstGt (t : Term) : Option (Nat × VReg × Edge × Edge) :=
+      match t with
+      | .br .ult .w64 (.imm k) (.v r) te fe
+      | .br .ugt .w64 (.v r) (.imm k) te fe =>
+          if k.toNat < 512 then some (k.toNat, r, te, fe) else none
+      | _ => none
+    let scoreCand (L0 : Label) : Option (Nat × Label × VReg × List Label × Nat) :=
+      if !hotReach.contains L0 then none
+      else match F.blocks[L0]? with
+      | none => none
+      | some blk0 =>
+          if blk0.cold then none
+          else match matchConstGt blk0.term with
+          | none => none
+          | some (k0, r0, tEdge, fEdge) =>
+              if !tEdge.args.isEmpty || !fEdge.args.isEmpty ||
+                 tEdge.target ≤ L0 || fEdge.target ≤ L0 then none
+              else match collectDag tEdge.target with
+              | none => none
+              | some dag =>
+                  if n + dag.length + 4 > 2500 then none
+                  else
+                    let rSet := dag.foldl (init := Src.NatSet.ofList [r0]) fun rs b =>
+                      match F.blocks[b]? with
+                      | none => rs
+                      | some blk =>
+                          let rs1 := blk.body.foldl (init := rs) fun s st =>
+                            match st with
+                            | .assign r (.arg (.v x)) => if s.contains x then s.insert r else s
+                            | _ => s
+                          blk.term.edges.foldl (init := rs1) fun s e =>
+                            match F.blocks[e.target]? with
+                            | none => s
+                            | some tb =>
+                                (tb.params.zip e.args).foldl (init := s) fun s' (p, arg) =>
+                                  match arg with
+                                  | .v x => if s'.contains x then s'.insert p else s'
+                                  | _ => s'
+                    let (cnt, maxK) := dag.foldl (init := (0, k0)) fun (c, mk) b =>
+                      match F.blocks[b]? with
+                      | none => (c, mk)
+                      | some blk =>
+                          match matchConstGt blk.term with
+                          | some (kv, r, _, _) =>
+                              if rSet.contains r then (c + 1, max mk kv) else (c, mk)
+                          | none => (c, mk)
+                    if cnt ≥ 4 && maxK > k0 && maxK < 512 then
+                      some (cnt, L0, r0, dag, maxK)
+                    else none
+    let best? := (List.range n).foldl (init := (none : Option (Nat × Label × VReg × List Label × Nat)))
+      fun acc L0 =>
+        match scoreCand L0 with
+        | none => acc
+        | some cand =>
+            match acc with
+            | none => some cand
+            | some prev => if cand.1 > prev.1 then some cand else acc
+    match best? with
+    | none => none
+    | some (_, L0, r0, dag, maxK) =>
+        let origRelayIdx := n
+        let fastStart := n + 1
+        let fastMap : Src.NatMap Label :=
+          dag.zipIdx.foldl (init := .leaf) fun m (b, i) => m.insert b (fastStart + i)
+        let dagDefs := (dag.flatMap fun b =>
+          match F.blocks[b]? with | some blk => blockAllDefs blk | none => []).eraseDups
+        let fr0 := nextFreshVReg F
+        let (renameMap, _) := dagDefs.foldl (init := (.leaf, fr0)) fun (m, fr) v =>
+          (m.insert v fr, fr + 1)
+        let blk0 := F.blocks[L0]!
+        let blk0' : Block :=
+          { blk0 with
+            term := .br .uge .w64 (.v r0) (.imm (UInt64.ofNat (maxK + 1)))
+              { target := fastStart, args := [] } { target := origRelayIdx, args := [] } }
+        let origRelayBlk : Block := { params := [], body := #[], term := blk0.term, cold := true }
+        let fastBlks : List Block := dag.map fun b =>
+          let blk := F.blocks[b]!
+          let t1 := renameTerm renameMap blk.term
+          let t2 := t1.setEdges (t1.edges.map fun e => { e with target := fastMap.getD e.target e.target })
+          { params := blk.params.map (renameV renameMap)
+            body := blk.body.map (renameStmt renameMap)
+            term := t2
+            cold := blk.cold }
+        let bs1 := F.blocks.set! L0 blk0'
+        some { F with blocks := bs1 ++ #[origRelayBlk] ++ fastBlks.toArray }
+
 /-- Run entry diamond-BCE versioning once per `licmFunc` call (subsequent passes after GVN pruning
 can version a second array if needed without inflating intermediate block counts). -/
 def hoistDiamondBceFunc (F : Func) : Func :=
-  (hoistDiamondBceOnce F).getD F
+  ((hoistDiamondBceOnce F).orElse fun _ => hoistBrDiamondBceOnce F).getD F
 
 /-- Run LICM across all natural loops of `F` (innermost first, by descending header index),
 followed by 1-iteration array-loop peeling, 2-way preheader BCE loop versioning,

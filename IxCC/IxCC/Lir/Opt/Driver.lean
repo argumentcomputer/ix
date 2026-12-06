@@ -188,7 +188,7 @@ def sameFuncs (p q : Program) : Src.NatSet :=
 
 /-- Fuel bounds for structural optimization passes. -/
 def versionOddFuncFuel : Nat := 16
-def mergeJumpFuel : Nat := 128
+def mergeJumpFuel : Nat := 512
 def mergeJumpPassFuel : Nat := 96
 def tailInlineFuel : Nat := 4
 def helperInlineFuel : Nat := 8

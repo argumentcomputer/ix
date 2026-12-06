@@ -370,12 +370,12 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
           let m := foldConstIndex sc.copyMap m0
           let eRaw := (addrToSym (symOf sc) m).norm
           let e := eRaw.normFacts sc.facts
-          match e with
-          | .imm k =>
-              let sc' := { sc with copyMap := sc.copyMap.insert x (.imm k), symMap := sc.symMap.insert x e }
-              ([.assign x (.arg (.imm k))], sc', sg, fresh)
-          | _ =>
-              match (lookupGvn sc e).orElse (fun _ => lookupGvn sc eRaw) with
+          match symAsArg sc sg e with
+          | some aRes =>
+              let sc' := { sc with copyMap := sc.copyMap.insert x aRes, symMap := sc.symMap.insert x e }
+              ([.assign x (.arg aRes)], sc', sg, fresh)
+          | none =>
+              match lookupGvn sc eRaw with
               | some prev =>
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)

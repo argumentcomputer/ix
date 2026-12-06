@@ -759,16 +759,21 @@ def unswitchFunc (F : Func) : Func :=
       let ok1 := G1.blocks.size ≤ maxFuncBlocks && checkFuncWithPlan F G1 (inferFuncPlan F G1)
       if !ok1 then F
       else if hs.isEmpty then
-        -- Follow straight-line entry unswitching with hot constant-index length-guard
-        -- specialization + GVN (folding constant-index bounds checks and enabling straight-line
-        -- store-to-load forwarding across unswitched regions).
-        let cand := hoistDiamondBceFunc G1
-        if cand == G1 || cand.blocks.size > maxFuncBlocks then G1
-        else
-          let cand' := gvnFunc cand
-          if cand' != G1 && cand'.blocks.size ≤ maxFuncBlocks &&
-             checkFuncWithPlan F cand' (inferFuncPlan F cand') then cand'
-          else G1
+        -- Follow straight-line entry unswitching with up to 2 rounds of hot constant-index
+        -- length-guard specialization + GVN (folding constant-index bounds checks and enabling
+        -- straight-line store-to-load forwarding and DSE across unswitched regions).
+        let rec specializeEntry : Nat → Func → Func
+          | 0, cur => cur
+          | fuel + 1, cur =>
+              let cand := hoistDiamondBceFunc cur
+              if cand == cur || cand.blocks.size > maxFuncBlocks then cur
+              else
+                let cand' := gvnFunc cand
+                if cand' != cur && cand'.blocks.size ≤ maxFuncBlocks &&
+                   checkFuncWithPlan F cand' (inferFuncPlan F cand') then
+                  specializeEntry fuel cand'
+                else cur
+        specializeEntry 2 G1
       else
         let G2 := peelAndBceFastLoops G1
         if G2 != G1 && G2.blocks.size ≤ maxFuncBlocks &&

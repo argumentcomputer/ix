@@ -449,6 +449,112 @@ private def oneHopConstBceProg : Program :=
     { body := #[.store .w32 { base := some (.v 0), disp := 40 } (.imm 44)]
       term := .ret [.v 1] }]
 
+/-! ### 13. Odd/even untag-retag roundtrip simplification (`((x>>>1)<<1)+1 → x`, `(x>>>1)<<1 → x`) -/
+
+private def untagRetagProg (guardOdd : Bool) : Program :=
+  mkProg <| mkFunc [0] 1 #[
+    { term := if guardOdd then .br .tnz .w64 (.v 0) (.imm 1) ⟨1, []⟩ ⟨2, []⟩ else .jump ⟨1, []⟩ },
+    { body := #[.assign 1 (.bin .shr .w64 (.v 0) (.imm 1)),
+                .assign 2 (.addr { base := some (.v 1), index := some (1, .one), disp := 1 })]
+      term := .ret [.v 2] },
+    { term := .ret [.imm 0] }]
+
+private def untagRetagFolded (guardOdd : Bool) : Program :=
+  mkProg <| mkFunc [0] 1 #[
+    { term := if guardOdd then .br .tnz .w64 (.v 0) (.imm 1) ⟨1, []⟩ ⟨2, []⟩ else .jump ⟨1, []⟩ },
+    { term := .ret [.v 0] },
+    { term := .ret [.imm 0] }]
+
+/-! ### 14. Offset `x + 2 < hi` transitivity (`x < lim ∧ lim < 2^58 ∧ lim + 1 < hi`) + negative control -/
+
+private def plus2TransProg (guardPlus1 : Bool) : Program :=
+  let lim58 : Word := UInt64.ofNat (2 ^ 58)
+  mkProg <| mkFunc [0, 1, 2] 1 #[
+    { term := .br .ult .w64 (.v 1) (.imm lim58) ⟨1, []⟩ ⟨5, []⟩ },
+    { body := #[.assign 3 (.bin .add .w64 (.v 1) (.imm 1))]
+      term := if guardPlus1 then .br .ult .w64 (.v 3) (.v 2) ⟨2, []⟩ ⟨6, []⟩
+              else .br .ule .w64 (.v 1) (.v 2) ⟨2, []⟩ ⟨6, []⟩ },
+    { term := .br .ult .w64 (.v 0) (.v 1) ⟨3, []⟩ ⟨7, []⟩ },
+    { body := #[.assign 4 (.bin .add .w64 (.v 0) (.imm 2))]
+      term := .br .ult .w64 (.v 4) (.v 2) ⟨8, []⟩ ⟨4, []⟩ },
+    { term := .trap, cold := true },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] },
+    { term := .ret [.v 4] }]
+
+private def plus2TransDropTrap (guardPlus1 : Bool) : Program :=
+  let lim58 : Word := UInt64.ofNat (2 ^ 58)
+  mkProg <| mkFunc [0, 1, 2] 1 #[
+    { term := .br .ult .w64 (.v 1) (.imm lim58) ⟨1, []⟩ ⟨5, []⟩ },
+    { body := #[.assign 3 (.bin .add .w64 (.v 1) (.imm 1))]
+      term := if guardPlus1 then .br .ult .w64 (.v 3) (.v 2) ⟨2, []⟩ ⟨6, []⟩
+              else .br .ule .w64 (.v 1) (.v 2) ⟨2, []⟩ ⟨6, []⟩ },
+    { term := .br .ult .w64 (.v 0) (.v 1) ⟨3, []⟩ ⟨7, []⟩ },
+    { body := #[.assign 4 (.bin .add .w64 (.v 0) (.imm 2))]
+      term := .jump ⟨8, []⟩ },
+    { term := .trap, cold := true },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] },
+    { term := .ret [.v 4] }]
+
+/-! ### 15. Single-guard `.br` constant-index diamond BCE (`hoistBrDiamondBceOnce`) -/
+
+private def brDiamondBceProg : Program :=
+  mkProg <| mkFunc [0, 1] 1 #[
+    -- b0(arr=0, len=1): br ugt len, 0 -> b1, b6; followed by 4 constant-index checks k=1,2,3,4
+    { term := .br .ugt .w64 (.v 1) (.imm 0) ⟨1, []⟩ ⟨6, []⟩ },
+    { body := #[.store .w32 { base := some (.v 0), disp := 24 } (.imm 10)]
+      term := .br .ult .w64 (.imm 1) (.v 1) ⟨2, []⟩ ⟨7, []⟩ },
+    { body := #[.store .w32 { base := some (.v 0), disp := 28 } (.imm 20)]
+      term := .br .ult .w64 (.imm 2) (.v 1) ⟨3, []⟩ ⟨8, []⟩ },
+    { body := #[.store .w32 { base := some (.v 0), disp := 32 } (.imm 30)]
+      term := .br .ult .w64 (.imm 3) (.v 1) ⟨4, []⟩ ⟨9, []⟩ },
+    { body := #[.store .w32 { base := some (.v 0), disp := 36 } (.imm 40)]
+      term := .br .ult .w64 (.imm 4) (.v 1) ⟨5, []⟩ ⟨10, []⟩ },
+    { body := #[.assign 2 (.load .w32 .zero { base := some (.v 0), disp := 24 }),
+                .store .w32 { base := some (.v 0), disp := 24 } (.imm 99)]
+      term := .jump ⟨11, [.v 2]⟩ },
+    { term := .jump ⟨11, [.imm 0]⟩, cold := true },
+    { term := .jump ⟨11, [.imm 0]⟩, cold := true },
+    { term := .jump ⟨11, [.imm 0]⟩, cold := true },
+    { term := .jump ⟨11, [.imm 0]⟩, cold := true },
+    { term := .jump ⟨11, [.imm 0]⟩, cold := true },
+    { params := [3], term := .ret [.v 3] }]
+
+/-! ### 16. Narrow-store `peelArrayLoopOnce` + `.select` `buildEdgeInv` carry -/
+
+private def narrowStorePeelProg : Program :=
+  mkProg <| mkFunc [0, 1] 1 #[
+    -- b0(arr=0, n=1): jump b1(n)
+    { term := .jump ⟨1, [.v 1]⟩ },
+    -- b1(v2): loop with narrow 32-bit masked store index (no linear iv < lim bound)
+    { params := [2], term := .br .eq .w64 (.v 2) (.imm 0) ⟨2, []⟩ ⟨3, []⟩ },
+    { term := .ret [.v 0] },
+    { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨7, []⟩ ⟨4, []⟩ },
+    { body := #[.assign 3 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+                .assign 4 (.bin .and .w64 (.v 2) (.imm 0xff))]
+      term := .br .ult .w64 (.v 4) (.v 3) ⟨5, []⟩ ⟨6, []⟩ },
+    { body := #[.store .w32 { base := some (.v 0), index := some (4, .four), disp := 24 } (.imm 7),
+                .assign 5 (.bin .sub .w64 (.v 2) (.imm 1))]
+      term := .jump ⟨1, [.v 5]⟩ },
+    { body := #[.assign 6 (.bin .sub .w64 (.v 2) (.imm 1))]
+      term := .jump ⟨1, [.v 6]⟩ },
+    { term := .ret [.v 0] }]
+
+private def selectEdgeCarryProg : Program :=
+  mkProg <| mkFunc [0, 1, 2] 1 #[
+    -- b0(x=0, len=1, flag=2): s = select ult x, len ? 3 : 1; br eq flag, 0 -> b1, b2
+    { body := #[.assign 3 (.select .ult .w64 (.v 0) (.v 1) (.imm 3) (.imm 1))]
+      term := .br .eq .w64 (.v 2) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+    { term := .jump ⟨3, [.imm 10]⟩ },
+    { term := .jump ⟨3, [.imm 20]⟩ },
+    -- b3(v4): br eq s, 3 -> b4, b5 (gvnFunc unwraps `br eq s, 3` to `br ult x, len` across merge b3!)
+    { params := [4], term := .br .eq .w64 (.v 3) (.imm 3) ⟨4, []⟩ ⟨5, []⟩ },
+    { term := .ret [.v 4] },
+    { term := .ret [.imm 0] }]
+
 def run : IO Unit := do
   -- 1. redundant store mask
   let p1 := maskStore 0xffffffff
@@ -582,6 +688,47 @@ def run : IO Unit := do
     | .br .uge .w64 _ (.imm 5) _ _ => true | _ => false
   need hasGuard12b "one-hop-const-bce: b0 guards len >= 5 across 1-hop trap relays"
   IO.println "  [ok] 1-pred hoistDiamondBceFunc & 1-hop hoistConstBceFunc accepted"
+  -- 13. odd/even untag-retag roundtrip simplification (`((x>>>1)<<1)+1 → x`)
+  let q13 ← expectAccepted "untag-retag-odd" (untagRetagProg true) [[0], [1], [7], [99], [0xffffffffffffffff]]
+  let addrs13 := q13.funcs[0]!.blocks.toList.foldl (init := 0) fun acc b =>
+    acc + b.body.toList.countP fun | .assign _ (.addr ..) => true | _ => false
+  need (addrs13 == 0) s!"untag-retag-odd: roundtrip addr eliminated (got {addrs13})"
+  need (!check (untagRetagProg false) (untagRetagFolded false))
+    "untag-retag-odd: folding without odd parity guard is rejected"
+  need (!evalSame (untagRetagProg false) (untagRetagFolded false) [[4]])
+    "untag-retag-odd: folding without odd parity is wrong at x=4"
+  IO.println "  [ok] odd untag-retag roundtrip collapses to x; unguarded fold rejected"
+  -- 14. offset `x + 2 < hi` transitivity (`x < lim ∧ lim < 2^58 ∧ lim + 1 < hi`)
+  let q14 ← expectAccepted "plus2-trans-bce" (plus2TransProg true)
+    [[1, 5, 7], [3, 5, 7], [5, 5, 7], [1, 5, 6]]
+  let traps14 := q14.funcs[0]!.blocks.toList.countP fun b => match b.term with | .trap => true | _ => false
+  need (traps14 == 0) s!"plus2-trans-bce: redundant trap eliminated (got {traps14})"
+  need (!check (plus2TransProg false) (plus2TransDropTrap false))
+    "plus2-trans-bce: dropping trap under weak `lim <= hi` guard is rejected"
+  need (!evalSame (plus2TransProg false) (plus2TransDropTrap false) [[4, 5, 5]])
+    "plus2-trans-bce: dropping trap under `lim <= hi` is wrong at x=4, lim=5, hi=5"
+  IO.println "  [ok] offset x+2 < hi transitivity eliminates trap; weak lim <= hi rejected"
+  -- 15. single-guard `.br` constant-index diamond BCE (`hoistBrDiamondBceOnce`) + DSE via `mergeJumpAt`
+  let q15 ← expectAccepted "br-diamond-bce" brDiamondBceProg
+    [[heap, 0], [heap, 2], [heap, 5], [heap, 10]]
+  let hasGuard15 := q15.funcs[0]!.blocks[0]!.term |> fun
+    | .br .uge .w64 _ (.imm 5) _ _ => true | _ => false
+  need hasGuard15 "br-diamond-bce: b0 guards len >= 5"
+  let q15m := mergeJumpAt q15 0
+  need q15m.wellFormed "br-diamond-bce: mergeJumpAt result well formed"
+  need (evalSame brDiamondBceProg q15m [[heap, 0], [heap, 2], [heap, 5], [heap, 10]])
+    "br-diamond-bce: mergeJumpAt Lir.eval parity"
+  IO.println "  [ok] single-guard .br hoistBrDiamondBceOnce + mergeJumpAt accepted"
+  -- 16. narrow-store `peelArrayLoopOnce` + `.select` `buildEdgeInv` carry
+  let q16a ← expectAccepted "narrow-store-peel" narrowStorePeelProg [[heap, 0], [heap, 3], [1, 3]]
+  need (q16a.funcs[0]!.blocks.size > narrowStorePeelProg.funcs[0]!.blocks.size)
+    "narrow-store-peel: loop peeled without linear upper bound"
+  let q16b ← expectAccepted "select-edge-carry" selectEdgeCarryProg
+    [[1, 5, 0], [1, 5, 1], [6, 5, 0], [6, 5, 1]]
+  let sels16b := q16b.funcs[0]!.blocks.toList.foldl (init := 0) fun acc b =>
+    acc + b.body.toList.countP fun | .assign _ (.select ..) => true | _ => false
+  need (sels16b == 0) s!"select-edge-carry: select unwrapped across merge (got {sels16b})"
+  IO.println "  [ok] narrow-store peelArrayLoopOnce & .select buildEdgeInv carry pass"
 
 end IxCCTests.Lir.Opt.Accept
 

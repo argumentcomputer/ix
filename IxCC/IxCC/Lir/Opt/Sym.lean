@@ -1274,6 +1274,10 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
           let b' := b.normFactsFuel fuel facts
           let res := mkBin o w a' b'
           match res with
+          | .bin .add .w64 (.bin .shl .w64 (.bin .shr .w64 x (.imm 1)) (.imm 1)) (.imm 1) =>
+              if parityOf facts x == .odd then x else res
+          | .bin .shl .w64 (.bin .shr .w64 x (.imm 1)) (.imm 1) =>
+              if parityOf facts x == .even then x else res
           | .bin .or .w64 x (.imm 1) =>
               if parityOf facts x == .even then mkAdd64 x (.imm 1) else res
           | .bin .and .w64 x (.imm k) =>
@@ -1310,8 +1314,6 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
       | .select c w a b t f =>
           let a' := a.normFactsFuel fuel facts
           let b' := b.normFactsFuel fuel facts
-          let t' := t.normFactsFuel fuel facts
-          let f' := f.normFactsFuel fuel facts
           let decided : Option Bool :=
             match facts.findSome? (fun pf => factMatches pf c w a' b') with
             | some r => some r
@@ -1320,28 +1322,23 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
                   condFromRanges c (rangeOfCore 2 facts a') (rangeOfCore 2 facts b')
                 else none
           match decided with
-          | some true => t'
-          | some false => f'
-          | none => SymExpr.norm (.select c w a' b' t' f')
+          | some true => t.normFactsFuel fuel facts
+          | some false => f.normFactsFuel fuel facts
+          | none => SymExpr.norm (.select c w a' b' (t.normFactsFuel fuel facts) (f.normFactsFuel fuel facts))
       | .test c w a b =>
           SymExpr.norm (.test c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts))
       | .bsr64 a => SymExpr.norm (.bsr64 (a.normFactsFuel fuel facts))
-      | .mulHi a b => SymExpr.norm (.mulHi (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts))
-      | .divQ hi lo d => SymExpr.norm (.divQ (hi.normFactsFuel fuel facts) (lo.normFactsFuel fuel facts) (d.normFactsFuel fuel facts))
-      | .divR hi lo d => SymExpr.norm (.divR (hi.normFactsFuel fuel facts) (lo.normFactsFuel fuel facts) (d.normFactsFuel fuel facts))
-      | .addCLo a b c => SymExpr.norm (.addCLo (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
-      | .addCHi a b c => SymExpr.norm (.addCHi (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
-      | .subBLo a b c => SymExpr.norm (.subBLo (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
-      | .subBHi a b c => SymExpr.norm (.subBHi (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
+      | .mulHi .. | .divQ .. | .divR .. | .addCLo .. | .addCHi .. | .subBLo .. | .subBHi .. => e
       | .load s w e a => .load s w e (a.normFactsFuel fuel facts)
 
-/-- Fact-aware normalizer bounded to depth 5. -/
+/-- Fact-aware normalizer bounded to depth 4 (O(1) when `facts` is empty). -/
 def SymExpr.normFacts (facts : List PFact) (e : SymExpr) : SymExpr :=
-  e.normFactsFuel 5 facts
+  if facts.isEmpty then e else e.normFactsFuel 4 facts
 
 /-- Fact-aware semantic equivalence check between two `SymExpr`s. -/
 def exprEquivFacts (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
   if exprEquiv e1 e2 then true
+  else if facts.isEmpty then false
   else exprEquiv (e1.normFacts facts) (e2.normFacts facts)
 
 /-- Whether `ult.64 lo hi` is implied by a tagged/untagged bounds check in `facts`:
@@ -1412,8 +1409,12 @@ def condFromFacts (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) : 
   match condFromFactsCore facts c w a' b' with
   | some r => some r
   | none =>
-      let af := a.normFacts facts; let bf := b.normFacts facts
-      match condFromFactsCore facts c w af bf with
+      let res2 :=
+        if facts.isEmpty then none
+        else
+          let af := a'.normFacts facts; let bf := b'.normFacts facts
+          if af == a' && bf == b' then none else condFromFactsCore facts c w af bf
+      match res2 with
       | some r => some r
       | none =>
           match unwrapSelectCond c w a' b' with

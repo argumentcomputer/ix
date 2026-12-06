@@ -126,6 +126,15 @@ def ultTrans (facts : List PFact) (lo hi : SymExpr) : Bool :=
                 x' == x &&
                 condFromFacts facts .ult .w64 (mkBin .shr .w64 m (.imm 1)) hi == some true
             | none => false
+  | .bin .add .w64 x (.imm kw) =>
+      let prev := mkAdd64 x (.imm (kw - 2))
+      facts.any fun f =>
+        match asUltPair f with
+        | some (x', m) =>
+            x' == prev &&
+            condFromFacts facts .ult .w64 m (.imm (UInt64.ofNat (2 ^ 58))) == some true &&
+            condFromFacts facts .ult .w64 (mkAdd64 m (.imm 1)) hi == some true
+        | none => false
   | _ => false
 
 /-- Whether `e` is a narrow-width binary op (`.w8`/`.w16`/`.w32`) whose zero-extended output is
@@ -134,6 +143,14 @@ def narrowBinLe (e : SymExpr) (k : Word) : Bool :=
   match e with
   | .bin _ bw _ _ => bw != .w64 && decide (bw.mask.toNat ≤ k.toNat)
   | _ => false
+
+/-- Check `ultTrans` on `(lo, hi)` first, falling back to `normFacts` only when `facts` is
+non-empty and `normFacts` actually simplifies `lo` or `hi`. -/
+def ultTransFacts (facts : List PFact) (lo hi : SymExpr) : Bool :=
+  ultTrans facts lo hi ||
+  (!facts.isEmpty &&
+    let loF := lo.normFacts facts; let hiF := hi.normFacts facts
+    (loF != lo || hiF != hi) && ultTrans facts loF hiF)
 
 /-- Extended fact decision procedure: `condFromFacts` plus narrow-width ALU upper bounds and
 1-hop unsigned / tagged-to-raw transitivity (`ultTrans`) for preheader BCE. -/
@@ -144,16 +161,16 @@ def condFromFactsEx (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) 
       if w != .w64 then none
       else
         let a' := a.norm; let b' := b.norm
-        let af := a.normFacts facts; let bf := b.normFacts facts
         match c, b' with
         | .ule, .imm k =>
-            if narrowBinLe a' k || narrowBinLe af k then some true
-            else if ultTrans facts b' a' || ultTrans facts bf af then some false
+            if narrowBinLe a' k then some true
+            else if !facts.isEmpty && narrowBinLe (a'.normFacts facts) k then some true
+            else if ultTransFacts facts b' a' then some false
             else none
-        | .ult, _ => if ultTrans facts a' b' || ultTrans facts af bf then some true else none
-        | .uge, _ => if ultTrans facts a' b' || ultTrans facts af bf then some false else none
-        | .ugt, _ => if ultTrans facts b' a' || ultTrans facts bf af then some true else none
-        | .ule, _ => if ultTrans facts b' a' || ultTrans facts bf af then some false else none
+        | .ult, _ => if ultTransFacts facts a' b' then some true else none
+        | .uge, _ => if ultTransFacts facts a' b' then some false else none
+        | .ugt, _ => if ultTransFacts facts b' a' then some true else none
+        | .ule, _ => if ultTransFacts facts b' a' then some false else none
         | _, _ => none
 
 /-- Extended equivalence check: `exprEquivFacts` plus eliding redundant low-width masks
@@ -614,11 +631,17 @@ def isSafeDivWide (st : SegState) (ehi ed : SymExpr) : Bool :=
 
 /-- Whether a target load at `(w, addr)` is guaranteed readable (executed by `F` in this segment). -/
 def isSafeLoad (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
-  st.safeReads.any (fun (w', a') => w' == w && exprEquivFacts st.facts a' addr)
+  st.safeReads.any (fun (w', a') => w' == w && exprEquiv a' addr) ||
+  (!st.facts.isEmpty &&
+    let addrF := addr.normFacts st.facts
+    st.safeReads.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF))
 
 /-- Whether a target store at `(w, addr)` is guaranteed writable (executed by `F` in this segment). -/
 def isSafeStore (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
-  st.safeWrites.any (fun (w', a') => w' == w && exprEquivFacts st.facts a' addr)
+  st.safeWrites.any (fun (w', a') => w' == w && exprEquiv a' addr) ||
+  (!st.facts.isEmpty &&
+    let addrF := addr.normFacts st.facts
+    st.safeWrites.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF))
 
 /-- Symbolically step one non-call target statement, checking full safety.
 Returns `none` if any safety check fails. -/
@@ -1256,22 +1279,29 @@ private def meetInv (a b : BlockInv) : BlockInv :=
   let srcEqFromA := a.srcEq.filter fun (x, e) =>
     b.srcEq.contains (x, e) ||
     (defSet.contains x && e.isTotal && e.isMemFree && !e.vars.contains x && e.vars.all defSet.contains &&
-      (subB x).norm == (e.subst subB).norm)
+      ((subB x).norm == (e.subst subB).norm ||
+       match b.srcEq.find? (fun p => p.1 == x) with
+       | some (_, eb) => (e.subst subB).norm == (eb.subst subB).norm
+       | none => false))
   let srcEqFromB := b.srcEq.filter fun (x, eb) =>
     !(srcEqFromA.any fun p => p.1 == x) &&
     defSet.contains x && eb.isTotal && eb.isMemFree && !eb.vars.contains x && eb.vars.all defSet.contains &&
-    (subA x).norm == (eb.subst subA).norm
+    ((subA x).norm == (eb.subst subA).norm ||
+     match a.srcEq.find? (fun p => p.1 == x) with
+     | some (_, ea) => (eb.subst subA).norm == (ea.subst subA).norm
+     | none => false)
   let srcEqRaw := srcEqFromA ++ srcEqFromB
   let srcEq1 := srcEqRaw.filter fun (x, e) =>
     match e with
     | .reg z => !(z < x && srcEqRaw.contains (z, .reg x))
     | _ => true
-  let flatMeet (xs : List (VReg × SymExpr)) : List (VReg × SymExpr) :=
-    let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
-    xs.map fun (x, e) =>
-      let e' := (e.subst (srcLookup m)).norm
-      if e'.fitsSize 16 && e'.isTotal && e'.isMemFree && !e'.vars.contains x && e'.vars.all defSet.contains then (x, e') else (x, e)
-  let srcEq := flatMeet srcEq1
+  let srcEq :=
+    if srcEq1.length ≤ 1 then srcEq1
+    else
+      let m := Src.NatMap.ofList (srcEq1.map fun (x, e) => (x, e.norm))
+      srcEq1.map fun (x, e) =>
+        let e' := (e.subst (srcLookup m)).norm
+        if e'.fitsSize 16 && e'.isTotal && e'.isMemFree && !e'.vars.contains x && e'.vars.all defSet.contains then (x, e') else (x, e)
   let tgtFromA := a.tgtOf.filter fun (y, e) =>
     b.tgtOf.contains (y, e) ||
     (e.isTotal && e.isMemFree && e.vars.all defSet.contains &&
@@ -1614,7 +1644,7 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (L : L
       | _ => orderedDefs.find? fun x0 => ltOrder x0 x && (srcLookup srcEnv1 x0).norm == e
   let tgtRegOf : List (SymExpr × VReg) :=
     defList.filterMap fun y =>
-      if (tgtEnv1.get? y).isSome then some ((srcLookup srcEnv1 y).norm, y) else none
+      if liveG.contains y && (tgtEnv1.get? y).isSome then some ((srcLookup srcEnv1 y).norm, y) else none
   let findTgtReg (e : SymExpr) : Option VReg :=
     (tgtRegOf.find? fun (se, _) => se == e).map (·.2)
   let rec symSmall : Nat → SymExpr → Option Nat
@@ -1721,6 +1751,16 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (L : L
                 match rewriteSmallBase a x, rewriteSmallBase b x with
                 | some a', some b' => some (x, SymExpr.bin .sub .w64 a' b')
                 | _, _ => rewriteElim x sx
+            | .select c w a b t f =>
+                (rewriteElim x sx).orElse fun _ =>
+                  match rewriteExpr 4 a, rewriteExpr 4 b, rewriteExpr 4 t, rewriteExpr 4 f with
+                  | some a', some b', some t', some f' =>
+                      let en := SymExpr.norm (.select c w a' b' t' f')
+                      if en.isMemFree && en.isTotal && en.vars.all (fun v => ltOrder v x && srcDef1.contains v) &&
+                         exprEquivFactsEx facts sx (en.subst (srcLookup srcEnv1)) then
+                        some (x, en)
+                      else none
+                  | _, _, _, _ => none
             | _ => rewriteElim x sx
   -- Never keep both directions of a register alias (`x ↦ z` and `z ↦ x`): a 2-cycle makes
   -- `SegState.ofInv` swap the two names, so facts stated over one name stop matching the other.
@@ -1729,11 +1769,18 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (L : L
     | .reg z => !(z < x && srcEq0.contains (z, .reg x))
     | _ => true
   let flatStep (xs : List (VReg × SymExpr)) : List (VReg × SymExpr) :=
-    let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
-    xs.map fun (x, e) =>
-      let e' := (e.subst (srcLookup m)).norm
-      if (symSmall 16 e').isSome && e'.isTotal && e'.isMemFree && !e'.vars.contains x then (x, e') else (x, e)
-  let srcEq := flatStep (flatStep (flatStep srcEq0))
+    if xs.length ≤ 1 then xs
+    else
+      let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
+      xs.map fun (x, e) =>
+        let e' := (e.subst (srcLookup m)).norm
+        if (symSmall 16 e').isSome && e'.isTotal && e'.isMemFree && !e'.vars.contains x then (x, e') else (x, e)
+  let srcEq :=
+    let s1 := flatStep srcEq0
+    if s1 == srcEq0 then s1
+    else
+      let s2 := flatStep s1
+      if s2 == s1 then s2 else flatStep s2
   -- Build `facts`: rewrite each fact into post-edge registers and keep only total facts
   -- entailed by `condFromFacts facts`, plus inductive LSB parity facts for `defList`.
   let isTrivialFact (f : PFact) : Bool :=
@@ -2055,11 +2102,18 @@ private def buildAfterCallInv (st : SegState) (rs : List VReg)
     | .reg z => !(z < x && srcEq0.contains (z, .reg x))
     | _ => true
   let flatStep (xs : List (VReg × SymExpr)) : List (VReg × SymExpr) :=
-    let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
-    xs.map fun (x, e) =>
-      let e' := (e.subst (srcLookup m)).norm
-      if (symSmall 16 e').isSome && e'.isTotal && e'.isMemFree && !e'.vars.contains x then (x, e') else (x, e)
-  let srcEq := flatStep (flatStep (flatStep srcEq0))
+    if xs.length ≤ 1 then xs
+    else
+      let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
+      xs.map fun (x, e) =>
+        let e' := (e.subst (srcLookup m)).norm
+        if (symSmall 16 e').isSome && e'.isTotal && e'.isMemFree && !e'.vars.contains x then (x, e') else (x, e)
+  let srcEq :=
+    let s1 := flatStep srcEq0
+    if s1 == srcEq0 then s1
+    else
+      let s2 := flatStep s1
+      if s2 == s1 then s2 else flatStep s2
   let isTrivialFact (f : PFact) : Bool :=
     condFromFacts [] f.cond f.width f.lhs f.rhs == some f.result
   let carriedFacts := st.facts.filterMap fun f =>
