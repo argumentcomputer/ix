@@ -2933,10 +2933,16 @@ mod tests {
   fn deferred_prover_overlaps_and_lazy_inits_once() {
     let params = ProtocolParameters::default();
     let system = load_system(GROUPING_FIXTURE, params);
+    let gpu_use = Arc::new(Mutex::new(()));
 
     // Lazy prover builds nothing until warmed or requested.
-    let lazy =
-      Arc::new(DeferredProver::lazy(0, ChildKind::Aggr, system.clone(), None));
+    let lazy = Arc::new(DeferredProver::lazy(
+      0,
+      ChildKind::Aggr,
+      system.clone(),
+      None,
+      Arc::clone(&gpu_use),
+    ));
     assert!(lazy.cell.get().is_none());
 
     // Warming starts background init; concurrent callers share one Prover.
@@ -2962,6 +2968,7 @@ mod tests {
       ChildKind::Ixvm,
       system.clone(),
       None,
+      Arc::clone(&gpu_use),
     )
     .unwrap();
     assert_eq!(
@@ -2970,9 +2977,14 @@ mod tests {
     );
 
     // Dropping an un-awaited background prover joins cleanly.
-    let dropped =
-      DeferredProver::spawn_background(1, ChildKind::Ixvm, system, None)
-        .unwrap();
+    let dropped = DeferredProver::spawn_background(
+      1,
+      ChildKind::Ixvm,
+      system,
+      None,
+      gpu_use,
+    )
+    .unwrap();
     drop(dropped);
   }
 
@@ -2980,15 +2992,23 @@ mod tests {
   fn aggr_prover_warms_in_background_after_ixvm_ready() {
     let params = ProtocolParameters::default();
     let system = load_system(GROUPING_FIXTURE, params);
+    let gpu_use = Arc::new(Mutex::new(()));
     let provers = [
       DeferredProver::spawn_background(
         0,
         ChildKind::Ixvm,
         system.clone(),
         None,
+        Arc::clone(&gpu_use),
       )
       .unwrap(),
-      DeferredProver::lazy(0, ChildKind::Aggr, system.clone(), None),
+      DeferredProver::lazy(
+        0,
+        ChildKind::Aggr,
+        system.clone(),
+        None,
+        Arc::clone(&gpu_use),
+      ),
     ];
     let lane = Lane {
       provers,
@@ -2996,6 +3016,8 @@ mod tests {
       pool: rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap(),
       feed: ShardFeed::new(1).unwrap(),
       device: None,
+      gpu_use,
+      last_prover: Mutex::new(None),
     };
 
     // Before the first claim proves, `Aggr` stays idle (zero startup contention).
@@ -3026,6 +3048,12 @@ mod tests {
         .as_slice(),
       system.key()
     );
+
+    // Prover-switch tracking records transitions cleanly.
+    lane.prepare_for_prover(ChildKind::Ixvm);
+    assert_eq!(*lane.last_prover.lock().unwrap(), Some(ChildKind::Ixvm));
+    lane.prepare_for_prover(ChildKind::Aggr);
+    assert_eq!(*lane.last_prover.lock().unwrap(), Some(ChildKind::Aggr));
   }
 
   #[test]
