@@ -1848,12 +1848,20 @@ private theorem checkCsimp_withTable (p : Src.Program) (t0 : Src.Table) (f g thm
   simp only [checkAxiomClosure_withTable]
   rfl
 
+private theorem checkStatementWord_withTable (p : Src.Program) (t0 : Src.Table)
+    (f : Src.CId) (op : Src.WordOp) (thm : Src.CId) :
+    Src.Table.checkStatementWord { p with table := t0 } f op thm =
+      Src.Table.checkStatementWord p f op thm := by
+  unfold Src.Table.checkStatementWord
+  simp only [checkAxiomClosure_withTable]
+  rfl
+
 private theorem checkWord_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table)
     (f : Src.CId) (w : Src.Width) (op : Src.WordOp) (thm : Src.CId) :
     Src.Table.checkWord cfg { p with table := t0 } f w op thm =
       Src.Table.checkWord cfg p f w op thm := by
   unfold Src.Table.checkWord
-  simp only [checkAxiomClosure_withTable]
+  simp only [checkAxiomClosure_withTable, checkStatementWord_withTable]
   rfl
 
 private theorem checkLimb_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table)

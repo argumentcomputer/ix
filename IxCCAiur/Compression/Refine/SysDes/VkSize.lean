@@ -13,13 +13,14 @@ open StarkWire
 open WireBridge (sysLookupListToList)
 
 theorem readU16LE_count_lt (s : ByteList) : (readU16LE s).val < 65536 := by
+  rw [readU16LE_eq_readLeNatAux]
   cases s with
   | nil => decide
   | cons a s =>
     cases s with
-    | nil => simp [readU16LE, readLeNatAux]
+    | nil => simp [readLeNatAux]
     | cons b rest =>
-      simp only [readU16LE, readLeNatAux]
+      simp only [readLeNatAux]
       split_ifs <;> dsimp only <;> omega
 
 private theorem readNodes_count (s : ByteList) (n idx : Nat) :

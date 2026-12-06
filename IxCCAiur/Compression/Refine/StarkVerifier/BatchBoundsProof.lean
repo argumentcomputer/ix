@@ -476,26 +476,21 @@ theorem header_claimsOk_of_batch {H : ShardHeaderList} {W : Nat}
       rw [batchClaims_toL, sum_map_flatMap_nat]
     rw [heq]; exact h.2.2
 
-private theorem readLeNatAux_len : ∀ (k : Nat) (s : ByteList) (sh acc : Nat),
-    (readLeNatAux k s sh acc).ok ≠ 0 →
-    byteListLen s = k + byteListLen (readLeNatAux k s sh acc).rest
-  | 0, s, _, _, _ => by simp [readLeNatAux]
-  | k + 1, .nil, _, _, h => by simp [readLeNatAux] at h
-  | k + 1, .cons b rest, sh, acc, h => by
-    simp only [readLeNatAux] at h ⊢
-    split_ifs at h ⊢ with hb
-    · have ih := readLeNatAux_len k rest (sh * 256) (acc + b * sh) h
-      simp only [byteListLen]; omega
-    · exact (h rfl).elim
-
 private theorem readU64LE_len {s : ByteList} (h : (readU64LE s).ok ≠ 0) :
     byteListLen s = 8 + byteListLen (readU64LE s).rest := by
-  unfold readU64LE at h ⊢
-  dsimp only at h ⊢
-  simp only [ne_eq, Nat.mul_eq_zero, not_or] at h
-  have h1 := readLeNatAux_len 4 s 1 0 h.1
-  have h2 := readLeNatAux_len 4 (readLeNatAux 4 s 1 0).rest 1 0 h.2
-  omega
+  rcases s with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6, _ | ⟨b7, rest⟩⟩⟩⟩⟩⟩⟩⟩
+  · simp [readU64LE] at h
+  · simp [readU64LE] at h
+  · simp [readU64LE] at h
+  · simp [readU64LE] at h
+  · simp [readU64LE] at h
+  · simp [readU64LE] at h
+  · simp [readU64LE] at h
+  · simp [readU64LE] at h
+  · simp only [readU64LE] at h ⊢
+    split_ifs at h ⊢
+    · simp only [byteListLen]; omega
+    · exact (h rfl).elim
 
 private theorem readCanonicalU64VecN_val_len : ∀ (n : Nat) (s : ByteList),
     (readCanonicalU64VecN s n).ok = 1 →

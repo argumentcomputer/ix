@@ -2125,15 +2125,7 @@ private theorem normByteList_digestBytesOnto (d : DigestBytes) (rest : ByteList)
 
 private theorem readU8_cons_valid {b : Nat} (hb : b < 256) (rest : ByteList) :
     readU8 (.cons b rest) = { ok := 1, val := b, rest := rest } := by
-  simp only [readU8, readLeNatAux, hb, ↓reduceIte, Nat.zero_add, Nat.mul_one]
-
-private theorem readLeNatAux_four_valid {b0 b1 b2 b3 : Nat}
-    (h0 : b0 < 256) (h1 : b1 < 256) (h2 : b2 < 256) (h3 : b3 < 256) (rest : ByteList) :
-    readLeNatAux 4 (.cons b0 (.cons b1 (.cons b2 (.cons b3 rest)))) 1 0 =
-      { ok := 1, val := b0 + 256 * b1 + 65536 * b2 + 16777216 * b3, rest := rest } := by
-  simp only [readLeNatAux, h0, h1, h2, h3, ↓reduceIte]
-  congr 1
-  omega
+  simp only [readU8, hb, ↓reduceIte]
 
 private theorem readU64LE_u64BytesOnto_valid {u : U64Bytes} (hu : ValidU64Bytes u)
     (rest : ByteList) :
@@ -2141,10 +2133,10 @@ private theorem readU64LE_u64BytesOnto_valid {u : U64Bytes} (hu : ValidU64Bytes 
   rcases u with ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩
   dsimp only [ValidU64Bytes] at hu
   rcases hu with ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
-  unfold readU64LE u64BytesOnto u64BytesOfU32
-  simp only [readLeNatAux_four_valid h0 h1 h2 h3, readLeNatAux_four_valid h4 h5 h6 h7, Nat.mul_one]
-  congr 1
-  congr 1 <;> omega
+  unfold readU64LE u64BytesOnto
+  have hz : b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 +
+      b4 / 256 + b5 / 256 + b6 / 256 + b7 / 256 = 0 := by omega
+  simp only [hz, beq_self_eq_true, ↓reduceIte]
 
 private theorem readDigest_digestBytesOnto_valid {d : DigestBytes} (hd : ValidDigestBytes d)
     (rest : ByteList) :

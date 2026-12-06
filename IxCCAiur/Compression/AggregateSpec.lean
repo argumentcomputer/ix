@@ -1649,7 +1649,7 @@ theorem pathTableLookup_preimages_sub (paths : PathTable) (cand : DigestBytes) :
   induction paths with
   | nil =>
     intro x hx
-    simp [pathTableLookup, aggrDischargeChoicePreimages, readU8, readLeNatAux] at hx
+    simp [pathTableLookup, aggrDischargeChoicePreimages, readU8] at hx
   | cons entry rest ih =>
     unfold pathTableLookup aggrPathTablePreimages
     by_cases heq : digestBytesEq entry.candidate cand = 1
