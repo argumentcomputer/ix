@@ -105,9 +105,9 @@ pub const AIUR_CODEC_COMPACT_V1: u8 = 1;
 const AIUR_SHRINKER_VK_CONTEXT: &str = "ix/stark-shrinker/aiur-wide/v3/vk";
 
 /// Maximum supported recursion hops for the v3 Aiur STARK shrinker (up to
-/// 4-hop Track C4 `<500 KiB` pipeline: Hop 1..3 intermediate compression +
-/// Hop 4 `LeanTiling2V1` / `WideExport` outer proof).
-pub const MAX_AIUR_HOPS: u8 = 4;
+/// 8-hop `<500 KiB` chains, including 4-hop synthetic/compact chains and
+/// 5–6-hop real-root `11.9 MiB` `IXAGGR2` chains ending in `LeanTiling2V1`).
+pub const MAX_AIUR_HOPS: u8 = 8;
 
 /// Default outer FRI parameters for `ix compress --stark` / `--stark-zk`
 /// (`lb=4, q=58, qpow=28, mla=3, lfp=8`: 141.39b Johnson, 80.90b UD, 260b conj).
@@ -4263,13 +4263,13 @@ mod tests {
           assert!(peek_aiur_header(&bad).unwrap_err().contains("codec"));
         }
 
-        // Invalid hops (0 or > MAX_AIUR_HOPS=4) rejected; 3 and 4 accepted
-        for ok_hops in [3u8, 4u8] {
+        // Invalid hops (0 or > MAX_AIUR_HOPS=8) rejected; 3..=8 accepted
+        for ok_hops in [3u8, 4u8, 6u8, MAX_AIUR_HOPS] {
           let mut ok = good.clone();
           ok[18] = ok_hops;
           assert_eq!(peek_aiur_header(&ok).unwrap().hops, ok_hops);
         }
-        for bad_hops in [0u8, 5u8] {
+        for bad_hops in [0u8, MAX_AIUR_HOPS + 1] {
           let mut bad = good.clone();
           bad[18] = bad_hops;
           assert!(peek_aiur_header(&bad).unwrap_err().contains("hop"));
@@ -5347,7 +5347,7 @@ mod tests {
     assert!(!opts.effective_fixed_outer_shape(ShrinkMode::Stark128));
     assert!(opts.effective_fixed_outer_shape(ShrinkMode::Stark128Zk));
     assert_eq!(opts.lookup_group_size, DEFAULT_TILING2_LOOKUP_GROUP_SIZE);
-    assert_eq!(MAX_AIUR_HOPS, 4);
+    assert_eq!(MAX_AIUR_HOPS, 8);
 
     // 2. 4-hop `HopPin` statement chaining + injective VK digests (both wide
     //    and `LeanTiling2V1` intermediate hops).
