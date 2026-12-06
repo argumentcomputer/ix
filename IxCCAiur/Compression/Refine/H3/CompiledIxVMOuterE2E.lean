@@ -7550,6 +7550,1735 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits
   have hSum123 := hUnion.trans (add_le_add h123 le_rfl)
   exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
 
+
+/-! ### 3-Stage Shared-Oracle Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered` E2E Headlines (`OuterCompact` & `OuterZkCompact`) -/
+
+private theorem outer_forall₂_imp {α β : Type} {P Q : α → β → Prop}
+    (himp : ∀ a b, P a b → Q a b) :
+    ∀ {xs : List α} {ys : List β}, List.Forall₂ P xs ys → List.Forall₂ Q xs ys
+  | _, _, List.Forall₂.nil => List.Forall₂.nil
+  | _, _, List.Forall₂.cons h rest => List.Forall₂.cons (himp _ _ h) (outer_forall₂_imp himp rest)
+
+private theorem outer_exists_forall₂_of_forall_mem {α β : Type} {P : α → β → Prop} :
+    ∀ (l : List α), (∀ a ∈ l, ∃ b, P a b) → ∃ bs : List β, List.Forall₂ P l bs
+  | [], _ => ⟨[], List.Forall₂.nil⟩
+  | a :: rest, h => by
+    obtain ⟨b, hb⟩ := h a List.mem_cons_self
+    obtain ⟨bs, hbs⟩ := outer_exists_forall₂_of_forall_mem rest
+      (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    exact ⟨b :: bs, List.Forall₂.cons hb hbs⟩
+
+private theorem outer_forall₂_collision_or_all_verdict
+    {Verdict : _root_.Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {assumed : Bool} {b : _root_.Address} {view : IxVM.Refinement.View}
+    {entries : List CompiledLeaf.CompiledShardEntry}
+    {entryBlobs : List (List ByteArray)}
+    (h : List.Forall₂
+      (fun e blobs =>
+        Ix.Claim.de e.claimBytes = .ok e.claim ∧
+        Ix.Cert.Aggr.InScopeConditionalTyping assumed e.claim ∧
+        (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+        Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds ∧
+        Ix.Cert.Aggr.ShardClaimAssumptions e.claim view e.asms ∧
+        (CompiledLeaf.RunHashedCollision blobs [e.claimBytes] ∨
+          Verdict e.claimDigest e.claimBytes e.claim blobs))
+      entries entryBlobs) :
+    CompiledLeaf.RunHashedCollision entryBlobs.flatten
+        (CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
+      List.Forall₂
+        (fun e blobs =>
+          Ix.Claim.de e.claimBytes = .ok e.claim ∧
+          Ix.Cert.Aggr.InScopeConditionalTyping assumed e.claim ∧
+          (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+          Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds ∧
+          Ix.Cert.Aggr.ShardClaimAssumptions e.claim view e.asms ∧
+          Verdict e.claimDigest e.claimBytes e.claim blobs)
+        entries entryBlobs := by
+  induction h with
+  | nil => exact Or.inr List.Forall₂.nil
+  | @cons e blobs rest restBlobs hhead _ ih =>
+    obtain ⟨hde, hsc, hctx, hseeds, hasms, hcv⟩ := hhead
+    rcases hcv with hcol | hv
+    · refine Or.inl (hcol.mono ?_ ?_)
+      · intro x hx; exact List.mem_append_left restBlobs.flatten hx
+      · intro y hy; simp only [List.mem_singleton] at hy; subst hy; exact List.mem_cons_self
+    · rcases ih with hrestCol | hrestV
+      · refine Or.inl (hrestCol.mono ?_ ?_)
+        · intro x hx; exact List.mem_append_right blobs hx
+        · intro y hy; exact List.mem_cons_of_mem e.claimBytes hy
+      · exact Or.inr (List.Forall₂.cons ⟨hde, hsc, hctx, hseeds, hasms, hv⟩ hrestV)
+
+private theorem outer_pinnedAcceptedAggrTree_catalog_zero_dynamicLinkDischarges_aux
+    {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {stmt} (t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim stmt) :
+    ∀ (members : (_root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop)) → Prop),
+      stmt = .catalogStmt members → t.dynamicLinkDischarges = 0 := by
+  induction t with
+  | wrap _ _ sub ih =>
+    intro members hEq
+    exact ih members hEq
+  | catalogJoin _ _ tL tR hSL hSR _ ihL ihR =>
+    intro _ _
+    have hUL : ∀ m : ValidatorMode _root_.Address,
+        m.isBindingDischarged = true → m.isLinked = false := by
+      intro m hm
+      cases m <;> simp [ValidatorMode.isBindingDischarged, ValidatorMode.isLinked] at hm ⊢
+    have hZeroL : tL.dynamicLinkDischarges = 0 := by
+      rcases hSL with ⟨mode, S, Ax, hEq, hDis, _⟩ | hEq
+      · subst hEq
+        exact tL.unlinked_zero_dynamicLinkDischarges (hUL mode hDis)
+      · exact ihL _ hEq
+    have hZeroR : tR.dynamicLinkDischarges = 0 := by
+      rcases hSR with ⟨mode, S, Ax, hEq, hDis, _⟩ | hEq
+      · subst hEq
+        exact tR.unlinked_zero_dynamicLinkDischarges (hUL mode hDis)
+      · exact ihR _ hEq
+    simp [AggregateSpec.PinnedAcceptedAggrTree.dynamicLinkDischarges, hZeroL, hZeroR]
+  | leaf _ _ | bindingLeaf _ _ | evalDischargerLeaf _ _
+  | pairFlat _ _ _ _ _ _ _ _ _ | pairStructural _ _ _ _ _ _ _ _ _
+  | rangeLeaf _ _ _ | rangeJoin _ _ _ _ | rangeRoot _ _ _ _ _
+  | dischargeBinding _ _ _ _ _ | crossBinding _ _ _ _ _ _ _ _ _ _
+  | dynamicLink _ _ _ _ _ _ | dischargeEvalStep _ _ _ _ _ _ _
+  | dischargeEvalAll _ _ _ _ _ _ _ | dischargeEvalLinkedFinal _ _ _ _ _ _ _
+  | dischargeEvalViaDynamicLink _ _ _ _ _ _ _ _ =>
+    intro _ hEq
+    cases hEq
+
+/-- **Combined Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered`
+Depth-`d` Failure Event for 3-Stage Outer E2E (`OuterCatalogVSetFails`):**
+simultaneously captures:
+1. Full single-leaf and two-run `VSet.{u}` consistency + pure 3-way run-hashed `no-False`
+   (`CompiledIxVMVSetFullConsumerFails`),
+2. Direct `PartitionGlue.gluePartition_actually_hashed_byte_tied` gluing under structural
+   `Sq8PartitionCoherence.TopoShardOrdered` (`ShardedPartitionGluedOutcome`) for EVERY member
+   binding `b` in the tree, AND
+3. General Shape-16 `Catalog` soundness (`AggrDerivation19`, `AggrNodeHolds`,
+   `t.dynamicLinkDischarges = 0`, `∀ b S Ax, members (b, S, Ax) → ∀ x, S x → ValidElem b Ax x`
+   under `WellFounded (fun y x => sem.Dep x y)` and `hStep`) TOGETHER WITH per-member unconditional
+   (`Ax = ∅`) `CompiledLeaf` concrete `VSet.{u}` `Model` + `Consistent` + `SeedStoredAt` +
+   `AllBound` (modulo run/view BLAKE3 collision) for EVERY unconditional catalog member `(b, S, ∅)`
+   whose compiled-IxVM leaves form a `PcdTreeClosedPartition` under `TopoShardOrdered`. -/
+def OuterCatalogVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry)
+    (batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop)
+    (ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop)
+    (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
+  letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l ∨
+  (∃ (bindRef : ByteArray) (b : _root_.Address)
+      (shardSpecs : List (ByteArray × Ix.Claim)),
+      PcdShardedPartitionWitness kA kV idxV ch n₀ d l bindRef b shardSpecs ∧
+      (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
+          (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+        shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+        IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
+        IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pBind b shards) ∧
+      ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
+  (∃ (members : (_root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop)) → Prop)
+      (t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim (.catalogStmt members)),
+      ¬ (_root_.Aggr.AggrDerivation19 sem batchClaim (.catalogStmt members) ∧
+         _root_.Aggr.AggrNodeHolds sem (.catalogStmt members) ∧
+         t.dynamicLinkDischarges = 0 ∧
+         (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → ValidElem b Ax x) ∧
+         (∀ (b : _root_.Address) (S : _root_.Address → Prop)
+            (assumed : Bool) (view : IxVM.Refinement.View)
+            (entries : List CompiledLeaf.CompiledShardEntry),
+           members (b, S, fun _ => False) →
+           PcdTreeClosedPartition kA kV idxV ch n₀ d l b assumed view entries →
+           (∀ x, S x ↔ x ∈ CompiledLeaf.CompiledShardEntry.allSeeds entries) →
+           (∀ (tblBytes : ByteArray) (rtB : IxCCAiur.IxVM.IxonWire.WRoleTable),
+             _root_.Address.blake3Pure tblBytes = b →
+             IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
+             IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
+             IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
+             ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) →
+           (∀ (e : CompiledLeaf.CompiledShardEntry)
+               (p : IxCCAiur.IxVM.VerifyParams) (seeds : List IxCCAiur.IxVM.Wire.DigestWords),
+             e ∈ entries →
+             Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
+             IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
+             ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) →
+           (∀ (e : CompiledLeaf.CompiledShardEntry)
+               (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
+               (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
+               (ms : Array Ixon.MutConst),
+             e ∈ entries → IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p →
+             (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
+              IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
+             p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
+             Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
+             c.info = .muts ms →
+             ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
+             ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) →
+           (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+               (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+             shards.map (fun s => (s.claimBytes, s.claim)) =
+               entries.map (fun e => (e.claimBytes, e.claim)) →
+             IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
+             IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pB b shards) →
+           ∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+             (entryBlobs : List (List ByteArray)),
+             (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
+             PcdLeafRunOk hΩ b (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
+             List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b e.claimDigest blobs) entries entryBlobs ∧
+             (CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
+                 (bindingBytes :: CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
+               ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
+                 tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
+                 _root_.Address.blake3Pure tblBytes = b ∧
+                 Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
+                 tRole.check = .ok () ∧
+                 IxVM.Consistency.AllBound tRole ∧
+                 (∀ s, S s → CompiledLeaf.SeedStoredAt tRole
+                   (bindBlobs ++ entryBlobs.flatten) env s) ∧
+                 Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
+                 @Ix.Kernel.Consistent .anon env))))
+
+private theorem not_outerCatalogVSetFails_of_not_fullFails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → ValidElem b Ax y) → ValidElem b Ax x)
+    {kA kV : Key} {idxV : ℕ}
+    {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) :
+    ¬ OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch n₀ d l := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  rintro (hFull | ⟨bindRef, b, shardSpecs, hPart, hTopo, hNotGlue⟩ | ⟨members, t, hNotCat⟩)
+  · exact hNotFails hFull
+  · exact hNotGlue (shardedPartitionGluedOutcome_of_not_fullFails hΩ hNotFails hPart
+      (fun pBind shards hMap hVP =>
+        IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered
+          Ix.Kernel.VSet.{u} (hTopo pBind shards hMap hVP)))
+  · refine hNotCat ⟨t.toDerivation19, aggrDerivation19_invariant t.toDerivation19,
+      outer_pinnedAcceptedAggrTree_catalog_zero_dynamicLinkDischarges_aux t members rfl,
+      aggrDerivation19_catalog_sound hWf hStep t.toDerivation19, ?_⟩
+    intro b S assumed view entries _ hPart hS hRoleSpecBind hSeedsAlign hCidx hTopo
+    obtain ⟨bindingBytes, bindingSpec, pB, nB, dB, hBindDe, hpB, hnB, hVmB, hclB, hDigB⟩ :=
+      hPart.binding_exists
+    have hbSize := claimDe_binding_b_size hBindDe
+    have hCoh := pcdCompiledPartitionCoherence hΩ hbSize (assumed := assumed)
+      hRoleSpecBind hSeedsAlign hCidx
+      (fun pB' bindingBytes' shards hMap hVP =>
+        IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered
+          Ix.Kernel.VSet.{u} (hTopo pB' bindingBytes' shards hMap hVP))
+    have hLeafB : IxVMVSetFullLeafConclusion hΩ dB :=
+      Classical.byContradiction fun hnot =>
+        hNotFails (Or.inl ⟨pB, nB, dB, hpB, hnB, hVmB, hclB, hnot⟩)
+    obtain ⟨bindBlobs, hBindRun, hBindRes⟩ :=
+      pcdRunOrVerdict_of_leafConclusion hΩ bindingBytes (.binding bindingSpec b) hBindDe hDigB hLeafB
+    have hEntryExists : ∀ e ∈ entries,
+        ∃ blobs : List ByteArray,
+          PcdLeafRunOk hΩ b e.claimDigest blobs ∧
+          Ix.Claim.de e.claimBytes = .ok e.claim ∧
+          Ix.Cert.Aggr.InScopeConditionalTyping assumed e.claim ∧
+          (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+          Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds ∧
+          Ix.Cert.Aggr.ShardClaimAssumptions e.claim view e.asms ∧
+          (CompiledLeaf.RunHashedCollision blobs [e.claimBytes] ∨
+            PcdRawVerdict hΩ b e.claimDigest e.claimBytes e.claim blobs) := by
+      intro e he
+      obtain ⟨hde, hsc, hctx, hseeds, hasms, pS, nS, dS, hpS, hnS, hVmS, hclS, hDigS⟩ :=
+        hPart.entries_valid e he
+      have hLeafS : IxVMVSetFullLeafConclusion hΩ dS :=
+        Classical.byContradiction fun hnot =>
+          hNotFails (Or.inl ⟨pS, nS, dS, hpS, hnS, hVmS, hclS, hnot⟩)
+      obtain ⟨blobs, hrun, hres⟩ :=
+        pcdRunOrVerdict_of_leafConclusion hΩ e.claimBytes e.claim hde hDigS hLeafS
+      exact ⟨blobs, hrun, hde, hsc, hctx, hseeds, hasms, hres⟩
+    obtain ⟨entryBlobs, hAll⟩ := outer_exists_forall₂_of_forall_mem entries hEntryExists
+    have hEntryRuns : List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b e.claimDigest blobs) entries entryBlobs :=
+      outer_forall₂_imp (fun _ _ h => h.1) hAll
+    have hEntryBody := outer_forall₂_imp (fun _ _ h => h.2) hAll
+    refine ⟨bindingBytes, bindBlobs, entryBlobs, ⟨bindingSpec, hBindDe⟩, hBindRun, hEntryRuns, ?_⟩
+    rcases hBindRes with hBindCol | hBindV
+    · refine Or.inl (CompiledLeaf.RunOrViewCollision.of_runHashed (hBindCol.mono ?_ ?_))
+      · intro x hx; exact List.mem_append_left entryBlobs.flatten hx
+      · intro y hy; simp only [List.mem_singleton] at hy; subst hy; exact List.mem_cons_self
+    · rcases outer_forall₂_collision_or_all_verdict hEntryBody with hEntryCol | hAllV
+      · refine Or.inl (CompiledLeaf.RunOrViewCollision.of_runHashed (hEntryCol.mono ?_ ?_))
+        · intro x hx; exact List.mem_append_right bindBlobs hx
+        · intro y hy; exact List.mem_cons_of_mem bindingBytes hy
+      · rcases hCoh.glue bindingBytes bindingSpec bindBlobs entryBlobs hBindDe hBindV hAllV
+            hPart.dag_closed with hCol | hMod
+        · exact Or.inl hCol
+        · obtain ⟨tblBytes, tRole, env, hmem, hhash, hof, hchk, hall, hcov, hmodel, hcons⟩ :=
+            @CompiledLeaf.compiledLeafKernelModel_consistent.{u + 1}
+              Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) _ _ _ hMod
+          exact Or.inr ⟨tblBytes, tRole, env, hmem, hhash, hof, hchk, hall,
+            fun s hs => hcov s ((hS s).mp hs), hmodel, hcons⟩
+
+private theorem not_outerCatalogVSetFails_of_valid
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → ValidElem b Ax y) → ValidElem b Ax x)
+    {kA kV : Key} {idxV : ℕ}
+    {Valid : Log ByteAns → ByteNode → Prop} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {l : Log ByteAns} {n₀ : ByteNode} {d : ℕ}
+    (hall : ∀ p n, p.length ≤ d → nodeAt ch l n₀ p = some n → Valid l n)
+    (hleaf : ∀ l' n, Valid l' n → IsVmNode kA kV n → CompiledIxVMLeafValidFullVSet hΩ kA kV idxV n) :
+    ¬ OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch n₀ d l :=
+  not_outerCatalogVSetFails_of_not_fullFails hΩ hWf hStep
+    (not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf)
+
+/-- **3-Stage Shared-Oracle Transparent `OuterCompact` → Compiled Aggregator → Driver-Certified
+Compiled IxVM Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered`
+(122–123 bits):**
+Composes 124-bit `outerVerify_source_sound_closed` with 123-bit compiled-aggregator + compiled-IxVM
+PCD over ONE shared `ByteAns` oracle (`threeStageJointExp`), ruling out EITHER outer mirror failure
+OR the full 3-way `OuterCatalogVSetFails` event. -/
+theorem compiled_ixvm_outer_compact_aggr_catalog_vset_e2e_bits_123_strict_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → ValidElem b Ax y) → ValidElem b Ax x)
+    {profile : String} {Pf : Profile} {pre : Preset}
+    (hP : outerProfile false profile = some Pf) (hpre : outerPreset profile = some pre)
+    {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
+    (LO : OuterLink recursionSource recursionEntry keyO sysO TO recursionEntryIndex
+      (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
+    (hret : retainedOkB retainedNamesRec LO.cert = true)
+    (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.wireOk = true)
+    (hrootO : keyO.preprocessedCommit = some #[FixedKeygen.fixedRoot sysO TO])
+    (hkcO : Pf.keyChecksOneShardImported pre (encodeKey keyO) TO false true = true)
+    {sourceA : Generic.Source Fp} {entryA : String} {idxA : ℕ}
+    {vkA : ByteArray} {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    (hdecA : decodeKey vkA = some kA)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (linkA : DigestLink sourceA entryA kA sysA TA idxA)
+    (unitA : linkA.result = .tuple [])
+    (hEntryA : CompiledAggrEntrySound sourceA entryA)
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groupsV : List (String × List String)}
+    {idV : String → Except String Nat}
+    {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
+    {exV : Aiur.Execution.Export Fp} {idxV : Nat}
+    {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
+    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+    (hbV : buildExportedOf l.prepared.environment.source l.entry groupsV = .ok ⟨idV, certV⟩)
+    (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
+    (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkV = some kV)
+    (hfixedV : Pinned.noFixedOk kV = false)
+    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
+      CheckedBatch kA sysA TA idxA a b bytes →
+        ∃ w : AggregatePure.AggrStepWitness,
+          CompiledAggrStepWitness sourceA entryA a b w ∧
+          ∀ {tbl : List ByteArray}
+            (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a) tbl)
+            (t : AggregatePure.AggrTreeWitness),
+            t.rootStep = w →
+            AggregateSpec.SubtreesAccepted (digest32OfDigest8 a) t →
+            AggregateSpec.AggrTreeCovered tbl t →
+            AggregateSpec.AllTreeChildrenPinnedAdmissible t →
+            AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
+            Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
+              (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
+            _root_.Aggr.AggrDerivation19 sem batchClaim
+              (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
+            _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
+    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+          OracleComp ByteAns Bool)
+      (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
+        (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+          ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards) vO)
+      (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (execChildren : Digest8 → Digest8 → AggregatePure.AggrStepWitness → List ByteNode → Prop)
+        (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
+        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV Pinned.proofMessagesBytes
+          hvA hvV children calls
+        let specO := (outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt
+          (fun _ cp => OuterMirrorLenientHolds
+            (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble)
+        ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
+        (∀ k Q, 0 ≤ κ k Q) →
+        ChildKnowledgeAfter
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
+          Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+          (CompiledAggrWitnessedRel sourceA entryA execChildren kA kV) κ →
+        ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
+          (∀ p, (adv p).QueryBound Q) →
+          (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+          ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
+            (rootI : (Digest × Digest) × ((Digest × A) × Bool) → ByteNode),
+          Class ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI →
+          ∀ WI : Bool → ℕ,
+          (∀ b p, (adv p).QueryCost (twoKeyLoad (aiurProfile kA) (aiurProfile kV) b) (WI b)) →
+          ∀ d : ℕ,
+          let NS := fixedRootQueries GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries GoldilocksExt3.starkModel (sysV.withFixedCommit default) TV
+          let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
+          let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
+          let Q_in := NTO + Q + (NTO + NO)
+          let W_in : Bool → ℕ := fun b =>
+            NTO * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1) +
+            WI b +
+            (NTO + NO) * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
+          let workO : ℝ := (((NTO + (NS + Q)) + (NTO + NO) + (NS * 2 + WO) : ℕ) : ℝ)
+          let workI : ℝ := (((NS + Q_in) + R.verifier.queries + max (W_in true) (W_in false) : ℕ) : ℝ)
+          ∃ (Valid : Log ByteAns → ByteNode → Prop)
+            (ch : Log ByteAns → ByteNode → List ByteNode),
+            (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+              CompiledAggrWitnessedRel sourceA entryA execChildren kA kV n (ch l n)) ∧
+            (∀ l n, Valid l n → IsAggrNode kA kV n →
+              ∃ (a b : Digest8) (w : AggregatePure.AggrStepWitness),
+                CompiledAggrStepWitness sourceA entryA a b w ∧ execChildren a b w (ch l n) ∧
+                ∀ {tbl : List ByteArray}
+                  (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a) tbl)
+                  (t : AggregatePure.AggrTreeWitness),
+                  t.rootStep = w →
+                  AggregateSpec.SubtreesAccepted (digest32OfDigest8 a) t →
+                  AggregateSpec.AggrTreeCovered tbl t →
+                  AggregateSpec.AllTreeChildrenPinnedAdmissible t →
+                  AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
+                  Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
+                    (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
+                  _root_.Aggr.AggrDerivation19 sem batchClaim
+                    (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
+                  _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
+            (∀ l n, Valid l n → IsVmNode kA kV n → CompiledIxVMLeafValidFullVSet hΩ kA kV idxV n) ∧
+            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+            let p := prob (fun out l =>
+                specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+                out.2 = true ∧
+                (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+                  OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+              (threeStageJointExp
+                (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+                specO adv outerOut R.verifier rootI) []
+            p ≤ workO / 2 ^ 124 + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ (workO + workI) / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in := by
+  obtain ⟨hS1, hFT⟩ := outerLink_fixedTraceOk_of_check hP hsysO hckO hwO hkcO
+  obtain ⟨vO, hvO, htb⟩ :=
+    outerVerify_source_sound_closed hP hpre LO hret hsysO hckO hwO hrootO hkcO
+  obtain ⟨hMod, hpinF, -, -, -, -, htree, vA, hvA, vV, hvV, hpcd⟩ :=
+    compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict_withCap hΩ
+      (sem := sem) (batchClaim := batchClaim)
+      hdecA hchkA hsA linkA unitA hEntryA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+      hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
+  refine ⟨hMod, hpinF, htree, vO, hvO, vA, hvA, vV, hvV, ?_⟩
+  intro execChildren children calls R specO Class κ hκ0 hK A adv Q WO hQ hWO outerOut rootI
+    hCl WI hWI d NS NTO NO Q_in W_in workO workI
+  let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+  have hInnerLB :
+      LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W_in
+        ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI :=
+    jointInnerAdv_loadBounded specO (aiurProfile kA) (aiurProfile kV) hWI outerOut rootI
+  have hInnerQB : ∀ k, (jointInnerAdv specO adv outerOut k).QueryBound Q_in :=
+    jointInnerAdv_queryBound specO hQ outerOut
+  obtain ⟨Valid, ch, hV, hAggrBr, hLeafV, hG, hVm, hInnerProbRaw⟩ :=
+    hpcd execChildren children calls Class κ hκ0 hK ((Digest × A) × Bool)
+      (jointInnerAdv specO adv outerOut) Q_in hInnerQB rootI hCl W_in hInnerLB d
+  have hInnerProb :
+      prob (fun r l => r.2 = true ∧
+          OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI r.1) d l)
+        (experiment R.verifier (afterSetup
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+          (jointInnerAdv specO adv outerOut)) rootI) [] ≤
+      workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in :=
+    (prob_mono (fun r l ⟨hacc, hBad⟩ =>
+      ⟨hacc, Classical.byContradiction fun hNotFails =>
+        not_outerCatalogVSetFails_of_not_fullFails hΩ hWf hStep hNotFails hBad⟩) _ _).trans
+      hInnerProbRaw
+  refine ⟨Valid, ch, hV, hAggrBr, hLeafV, hG, hVm, ?_⟩
+  have hNS_QB :
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV).QueryBound NS :=
+    queryBound_pairSetup
+      (queryBound_keygenRootComp .v6Batch (sysA.withFixedCommit default) TA)
+      (queryBound_keygenRootComp .v6Batch (sysV.withFixedCommit default) TV)
+  have hOuterProb :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.1 (outerOut out.1.2) l ∧
+          ¬ specO.OuterStmt out.1.1 (outerOut out.1.2))
+        (byteExperiment specO.verifyO
+          (specO.setupO.bind fun ko => (jointOuterAdv
+            (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+            adv (specO.vkBytesO ko)).bind fun ka => .pure (ko, ka))
+          (fun p => specO.attemptO p.1 (outerOut p.2))) [] ≤
+      workO / 2 ^ 124 :=
+    TightBound.prob_le_of_min_le
+      (htb ((Digest × Digest) × A)
+        (jointOuterAdv
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) adv)
+        (NS + Q) (NS * 2 + WO)
+        (jointOuterAdv_queryBound hNS_QB hQ)
+        (jointOuterAdv_queryCost_v6Single hNS_QB hWO)
+        outerOut)
+      (outerImported_tightBound_bits_124 hS1 hsysO hwO hFT (NS + Q) (NS * 2 + WO))
+  have hUnion :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+          out.2 = true ∧
+          (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+            OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+        (threeStageJointExp
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+          specO adv outerOut R.verifier rootI) [] ≤
+      workO / 2 ^ 124 + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in := by
+    have hU := prob_threeStageJoint_union_le
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+      specO adv outerOut R.verifier rootI
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch · d ·)
+    exact (hU.trans (add_le_add hOuterProb hInnerProb)).trans_eq (add_assoc _ _ _).symm
+  obtain ⟨h123, h122⟩ := outer124_add_aggr123_le (wO := workO) (wA := workI)
+    (Nat.cast_nonneg _) (Nat.cast_nonneg _)
+  have hSum123 := hUnion.trans (add_le_add h123 le_rfl)
+  exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
+
+/-- **3-Stage Shared-Oracle Transparent `OuterCompact` → Production Handwritten Aggregator
+(`MultiStark.aggregateProgram`) → Driver-Certified Compiled IxVM Multi-Member Shape-16 `Catalog`
+(`.ixc`) + `VSet.{u}` + `TopoShardOrdered` (122–123 bits):**
+Backs shrunk transparent `IXSTARK6` verification of `.ixc` catalog roots under `--ixvm-compiled`! -/
+theorem compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → ValidElem b Ax y) → ValidElem b Ax x)
+    {profile : String} {Pf : Profile} {pre : Preset}
+    (hP : outerProfile false profile = some Pf) (hpre : outerPreset profile = some pre)
+    {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
+    (LO : OuterLink recursionSource recursionEntry keyO sysO TO recursionEntryIndex
+      (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
+    (hret : retainedOkB retainedNamesRec LO.cert = true)
+    (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.wireOk = true)
+    (hrootO : keyO.preprocessedCommit = some #[FixedKeygen.fixedRoot sysO TO])
+    (hkcO : Pf.keyChecksOneShardImported pre (encodeKey keyO) TO false true = true)
+    {vkA : ByteArray} {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    (hdecA : decodeKey vkA = some kA)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groupsV : List (String × List String)}
+    {idV : String → Except String Nat}
+    {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
+    {exV : Aiur.Execution.Export Fp} {idxV : Nat}
+    {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
+    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+    (hbV : buildExportedOf l.prepared.environment.source l.entry groupsV = .ok ⟨idV, certV⟩)
+    (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
+    (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkV = some kV)
+    (hfixedV : Pinned.noFixedOk kV = false)
+    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+          OracleComp ByteAns Bool)
+      (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
+        (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+          ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards) vO)
+      (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (preparedA : Aiur.Modules.Prepared _root_.MultiStark.aggregateProgram)
+        (argsOf : ByteArray → List (Aiur.SourceValue Fp))
+        (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop)
+        (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
+        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV Pinned.proofMessagesBytes
+          hvA hvV children calls
+        let specO := (outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt
+          (fun _ cp => OuterMirrorLenientHolds
+            (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble)
+        ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
+        ChildKnowledgeAfter
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
+          Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+          (Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV) κ →
+        ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
+          (∀ p, (adv p).QueryBound Q) →
+          (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+          ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
+            (rootI : (Digest × Digest) × ((Digest × A) × Bool) → ByteNode),
+          Class ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI →
+          ∀ WI : Bool → ℕ,
+          (∀ b p, (adv p).QueryCost (twoKeyLoad (aiurProfile kA) (aiurProfile kV) b) (WI b)) →
+          ∀ d : ℕ,
+          let NS := fixedRootQueries GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries GoldilocksExt3.starkModel (sysV.withFixedCommit default) TV
+          let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
+          let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
+          let Q_in := NTO + Q + (NTO + NO)
+          let W_in : Bool → ℕ := fun b =>
+            NTO * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1) +
+            WI b +
+            (NTO + NO) * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
+          let workO : ℝ := (((NTO + (NS + Q)) + (NTO + NO) + (NS * 2 + WO) : ℕ) : ℝ)
+          let workI : ℝ := (((NS + Q_in) + R.verifier.queries + max (W_in true) (W_in false) : ℕ) : ℝ)
+          ∃ (Valid : Log ByteAns → ByteNode → Prop)
+            (ch : Log ByteAns → ByteNode → List ByteNode),
+            (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+              Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
+            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+            let p := prob (fun out l =>
+                specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+                out.2 = true ∧
+                (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+                  OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+              (threeStageJointExp
+                (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+                specO adv outerOut R.verifier rootI) []
+            p ≤ workO / 2 ^ 124 + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ (workO + workI) / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in := by
+  obtain ⟨hS1, hFT⟩ := outerLink_fixedTraceOk_of_check hP hsysO hckO hwO hkcO
+  obtain ⟨vO, hvO, htb⟩ :=
+    outerVerify_source_sound_closed hP hpre LO hret hsysO hckO hwO hrootO hkcO
+  obtain ⟨hMod, hpinF, hchkV⟩ :=
+    outer_driver_keyPin_and_artifact hLinkDrv hStrict hsV hdecV hfixedV hpinV
+  let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+  have hLeaf : ∀ n, IsVmNode kA kV n →
+      VmChildStatementWithCap rowCap kA kV sysV TV idxV n →
+      CompiledIxVMLeafValidFullVSet hΩ kA kV idxV n := by
+    let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    exact fun _ _ hStmt hVm dd hcl =>
+      ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ
+        (compiled_ixvm_leaf_sound_driver_strict_withCap.{u + 1} Ix.Kernel.VSet.{u}
+          hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+          hbV hexV hkV hsV hrootV hDepthCap hHfuel (hStmt hVm dd hcl))
+  obtain ⟨hAstA, hAstRec, -, vA, hvA, vV, hvV, hmain⟩ :=
+    Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123
+      hdecA hchkA hsA hdecV hchkV hsV s₀
+  refine ⟨hMod, hAstA, hAstRec, hpinF, vO, hvO, vA, hvA, vV, hvV, ?_⟩
+  intro preparedA argsOf execChildren children calls R specO Class κ hK A adv Q WO hQ hWO
+    outerOut rootI hCl WI hWI d NS NTO NO Q_in W_in workO workI
+  have hInnerLB :
+      LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W_in
+        ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI :=
+    jointInnerAdv_loadBounded specO (aiurProfile kA) (aiurProfile kV) hWI outerOut rootI
+  have hInnerQB : ∀ k, (jointInnerAdv specO adv outerOut k).QueryBound Q_in :=
+    jointInnerAdv_queryBound specO hQ outerOut
+  obtain ⟨Valid, ch, hV, hG, hVm, hInnerProb⟩ :=
+    hmain preparedA argsOf execChildren children calls Class
+      (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+      (CompiledIxVMLeafValidFullVSet hΩ kA kV idxV) κ hK hLeaf
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) d
+      (fun Valid ch l n₀ hall hleaf _ _ =>
+        not_outerCatalogVSetFails_of_valid hΩ hWf hStep hall hleaf)
+      ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) Q_in hInnerQB rootI hCl W_in hInnerLB
+  refine ⟨Valid, ch, hV, hG, hVm, ?_⟩
+  have hNS_QB :
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV).QueryBound NS :=
+    queryBound_pairSetup
+      (queryBound_keygenRootComp .v6Batch (sysA.withFixedCommit default) TA)
+      (queryBound_keygenRootComp .v6Batch (sysV.withFixedCommit default) TV)
+  have hOuterProb :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.1 (outerOut out.1.2) l ∧
+          ¬ specO.OuterStmt out.1.1 (outerOut out.1.2))
+        (byteExperiment specO.verifyO
+          (specO.setupO.bind fun ko => (jointOuterAdv
+            (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+            adv (specO.vkBytesO ko)).bind fun ka => .pure (ko, ka))
+          (fun p => specO.attemptO p.1 (outerOut p.2))) [] ≤
+      workO / 2 ^ 124 :=
+    TightBound.prob_le_of_min_le
+      (htb ((Digest × Digest) × A)
+        (jointOuterAdv
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) adv)
+        (NS + Q) (NS * 2 + WO)
+        (jointOuterAdv_queryBound hNS_QB hQ)
+        (jointOuterAdv_queryCost_v6Single hNS_QB hWO)
+        outerOut)
+      (outerImported_tightBound_bits_124 hS1 hsysO hwO hFT (NS + Q) (NS * 2 + WO))
+  have hUnion :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+          out.2 = true ∧
+          (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+            OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+        (threeStageJointExp
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+          specO adv outerOut R.verifier rootI) [] ≤
+      workO / 2 ^ 124 + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in := by
+    have hU := prob_threeStageJoint_union_le
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+      specO adv outerOut R.verifier rootI
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch · d ·)
+    exact (hU.trans (add_le_add hOuterProb hInnerProb)).trans_eq (add_assoc _ _ _).symm
+  obtain ⟨h123, h122⟩ := outer124_add_aggr123_le (wO := workO) (wA := workI)
+    (Nat.cast_nonneg _) (Nat.cast_nonneg _)
+  have hSum123 := hUnion.trans (add_le_add h123 le_rfl)
+  exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
+
+/-- **3-Stage Shared-Oracle Transparent `OuterCompact` → Production Fixed-Leaf-VK Handwritten
+Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Driver-Certified
+Compiled IxVM Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered`
+(122–123 bits):**
+Backs shrunk transparent `IXSTARK6` verification of `.ixc` catalog roots under
+`--ixvm-compiled --fixed-ixvm-vk`! -/
+theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → ValidElem b Ax y) → ValidElem b Ax x)
+    {profile : String} {Pf : Profile} {pre : Preset}
+    (hP : outerProfile false profile = some Pf) (hpre : outerPreset profile = some pre)
+    {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
+    (LO : OuterLink recursionSource recursionEntry keyO sysO TO recursionEntryIndex
+      (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
+    (hret : retainedOkB retainedNamesRec LO.cert = true)
+    (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.wireOk = true)
+    (hrootO : keyO.preprocessedCommit = some #[FixedKeygen.fixedRoot sysO TO])
+    (hkcO : Pf.keyChecksOneShardImported pre (encodeKey keyO) TO false true = true)
+    {progA : Aiur.Modules.Program Fp}
+    {vkA : ByteArray} {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    (hdecA : decodeKey vkA = some kA)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groupsV : List (String × List String)}
+    {idV : String → Except String Nat}
+    {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
+    {exV : Aiur.Execution.Export Fp} {idxV : Nat}
+    {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
+    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
+    (hbV : buildExportedOf l.prepared.environment.source l.entry groupsV = .ok ⟨idV, certV⟩)
+    (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
+    (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkV = some kV)
+    (hfixedV : Pinned.noFixedOk kV = false)
+    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+          OracleComp ByteAns Bool)
+      (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
+        (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+          ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards) vO)
+      (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (preparedA : Aiur.Modules.Prepared progA)
+        (argsOf : ByteArray → List (Aiur.SourceValue Fp))
+        (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop)
+        (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
+        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV Pinned.proofMessagesBytes
+          hvA hvV children calls
+        let specO := (outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt
+          (fun _ cp => OuterMirrorLenientHolds
+            (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble)
+        ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
+        ChildKnowledgeAfter
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
+          Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+        ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
+          (∀ p, (adv p).QueryBound Q) →
+          (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+          ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
+            (rootI : (Digest × Digest) × ((Digest × A) × Bool) → ByteNode),
+          Class ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI →
+          ∀ WI : Bool → ℕ,
+          (∀ b p, (adv p).QueryCost (twoKeyLoad (aiurProfile kA) (aiurProfile kV) b) (WI b)) →
+          ∀ d : ℕ,
+          let NS := fixedRootQueries GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries GoldilocksExt3.starkModel (sysV.withFixedCommit default) TV
+          let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
+          let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
+          let Q_in := NTO + Q + (NTO + NO)
+          let W_in : Bool → ℕ := fun b =>
+            NTO * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1) +
+            WI b +
+            (NTO + NO) * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
+          let workO : ℝ := (((NTO + (NS + Q)) + (NTO + NO) + (NS * 2 + WO) : ℕ) : ℝ)
+          let workI : ℝ := (((NS + Q_in) + R.verifier.queries + max (W_in true) (W_in false) : ℕ) : ℝ)
+          ∃ (Valid : Log ByteAns → ByteNode → Prop)
+            (ch : Log ByteAns → ByteNode → List ByteNode),
+            (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+            let p := prob (fun out l =>
+                specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+                out.2 = true ∧
+                (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+                  OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+              (threeStageJointExp
+                (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+                specO adv outerOut R.verifier rootI) []
+            p ≤ workO / 2 ^ 124 + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ (workO + workI) / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in := by
+  obtain ⟨hS1, hFT⟩ := outerLink_fixedTraceOk_of_check hP hsysO hckO hwO hkcO
+  obtain ⟨vO, hvO, htb⟩ :=
+    outerVerify_source_sound_closed hP hpre LO hret hsysO hckO hwO hrootO hkcO
+  obtain ⟨hMod, hpinF, hchkV⟩ :=
+    outer_driver_keyPin_and_artifact hLinkDrv hStrict hsV hdecV hfixedV hpinV
+  let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+  have hLeaf : ∀ n, IsVmNode kA kV n →
+      VmChildStatementWithCap rowCap kA kV sysV TV idxV n →
+      CompiledIxVMLeafValidFullVSet hΩ kA kV idxV n := by
+    let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    exact fun _ _ hStmt hVm dd hcl =>
+      ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ
+        (compiled_ixvm_leaf_sound_driver_strict_withCap.{u + 1} Ix.Kernel.VSet.{u}
+          hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+          hbV hexV hkV hsV hrootV hDepthCap hHfuel (hStmt hVm dd hcl))
+  obtain ⟨hAstA, hAstRec, -, vA, hvA, vV, hvV, hmain⟩ :=
+    Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123
+      hprog hdecA hchkA hsA hdecV hchkV hsV s₀
+  refine ⟨hMod, hAstA, hAstRec, hpinF, vO, hvO, vA, hvA, vV, hvV, ?_⟩
+  intro preparedA argsOf execChildren children calls R specO Class κ hK A adv Q WO hQ hWO
+    outerOut rootI hCl WI hWI d NS NTO NO Q_in W_in workO workI
+  have hInnerLB :
+      LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W_in
+        ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI :=
+    jointInnerAdv_loadBounded specO (aiurProfile kA) (aiurProfile kV) hWI outerOut rootI
+  have hInnerQB : ∀ k, (jointInnerAdv specO adv outerOut k).QueryBound Q_in :=
+    jointInnerAdv_queryBound specO hQ outerOut
+  obtain ⟨Valid, ch, hV, hG, hVm, hInnerProb⟩ :=
+    hmain preparedA argsOf execChildren children calls Class
+      (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+      (CompiledIxVMLeafValidFullVSet hΩ kA kV idxV) κ hK hLeaf
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) d
+      (fun Valid ch l n₀ hall hleaf _ _ =>
+        not_outerCatalogVSetFails_of_valid hΩ hWf hStep hall hleaf)
+      ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) Q_in hInnerQB rootI hCl W_in hInnerLB
+  refine ⟨Valid, ch, hV, hG, hVm, ?_⟩
+  have hNS_QB :
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV).QueryBound NS :=
+    queryBound_pairSetup
+      (queryBound_keygenRootComp .v6Batch (sysA.withFixedCommit default) TA)
+      (queryBound_keygenRootComp .v6Batch (sysV.withFixedCommit default) TV)
+  have hOuterProb :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.1 (outerOut out.1.2) l ∧
+          ¬ specO.OuterStmt out.1.1 (outerOut out.1.2))
+        (byteExperiment specO.verifyO
+          (specO.setupO.bind fun ko => (jointOuterAdv
+            (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+            adv (specO.vkBytesO ko)).bind fun ka => .pure (ko, ka))
+          (fun p => specO.attemptO p.1 (outerOut p.2))) [] ≤
+      workO / 2 ^ 124 :=
+    TightBound.prob_le_of_min_le
+      (htb ((Digest × Digest) × A)
+        (jointOuterAdv
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) adv)
+        (NS + Q) (NS * 2 + WO)
+        (jointOuterAdv_queryBound hNS_QB hQ)
+        (jointOuterAdv_queryCost_v6Single hNS_QB hWO)
+        outerOut)
+      (outerImported_tightBound_bits_124 hS1 hsysO hwO hFT (NS + Q) (NS * 2 + WO))
+  have hUnion :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+          out.2 = true ∧
+          (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+            OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+        (threeStageJointExp
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+          specO adv outerOut R.verifier rootI) [] ≤
+      workO / 2 ^ 124 + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in := by
+    have hU := prob_threeStageJoint_union_le
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+      specO adv outerOut R.verifier rootI
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch · d ·)
+    exact (hU.trans (add_le_add hOuterProb hInnerProb)).trans_eq (add_assoc _ _ _).symm
+  obtain ⟨h123, h122⟩ := outer124_add_aggr123_le (wO := workO) (wA := workI)
+    (Nat.cast_nonneg _) (Nat.cast_nonneg _)
+  have hSum123 := hUnion.trans (add_le_add h123 le_rfl)
+  exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
+
+/-- **3-Stage Shared-Oracle Hiding / ZK `OuterZkCompact` (`--stark-zk`) → Compiled Aggregator →
+Driver-Certified Compiled IxVM Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` +
+`TopoShardOrdered` (122–123 bits):**
+ZK parity counterpart to
+`compiled_ixvm_outer_compact_aggr_catalog_vset_e2e_bits_123_strict_withCap`. -/
+theorem compiled_ixvm_outer_zk_aggr_catalog_vset_e2e_bits_123_strict_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → ValidElem b Ax y) → ValidElem b Ax x)
+    {profile : String} {Pf : Profile} {pre : HidingPreset}
+    (hP : outerProfile true profile = some Pf) (hpre : outerHidingPreset profile = some pre)
+    {keyO : ZkKey} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
+    (LO : OuterLink recursionSource recursionEntry keyO.key sysO TO recursionEntryIndex
+      (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
+    (hret : retainedOkB retainedNamesRec LO.cert = true)
+    (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.key.wireOk = true)
+    (hrwO : keyO.randomizerWidth < 65536) (hmlO : keyO.minLogDegree < 65536)
+    (hrootO : keyO.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sysO TO])
+    (hkcO : Pf.zkKeyChecksSingleImported pre (encodeZkKey keyO) TO false true = true)
+    {sourceA : Generic.Source Fp} {entryA : String} {idxA : ℕ}
+    {vkA : ByteArray} {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    (hdecA : decodeKey vkA = some kA)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (linkA : DigestLink sourceA entryA kA sysA TA idxA)
+    (unitA : linkA.result = .tuple [])
+    (hEntryA : CompiledAggrEntrySound sourceA entryA)
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groupsV : List (String × List String)}
+    {idV : String → Except String Nat}
+    {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
+    {exV : Aiur.Execution.Export Fp} {idxV : Nat}
+    {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
+    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+    (hbV : buildExportedOf l.prepared.environment.source l.entry groupsV = .ok ⟨idV, certV⟩)
+    (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
+    (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkV = some kV)
+    (hfixedV : Pinned.noFixedOk kV = false)
+    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
+      CheckedBatch kA sysA TA idxA a b bytes →
+        ∃ w : AggregatePure.AggrStepWitness,
+          CompiledAggrStepWitness sourceA entryA a b w ∧
+          ∀ {tbl : List ByteArray}
+            (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a) tbl)
+            (t : AggregatePure.AggrTreeWitness),
+            t.rootStep = w →
+            AggregateSpec.SubtreesAccepted (digest32OfDigest8 a) t →
+            AggregateSpec.AggrTreeCovered tbl t →
+            AggregateSpec.AllTreeChildrenPinnedAdmissible t →
+            AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
+            Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
+              (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
+            _root_.Aggr.AggrDerivation19 sem batchClaim
+              (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
+            _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
+    ∃ (vO : Digest × ZkSingleAttempt → OracleComp ByteAns Bool)
+      (hvO : ComputesByteVerifier (fixedSingleCheckZkOf Pf keyO sysO TO)
+        (fixedRootQueriesZk GoldilocksExt3.starkModel sysO TO +
+          ByteQueries.byteBatchQueries sysO.fri.numQueries 1) vO)
+      (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (execChildren : Digest8 → Digest8 → AggregatePure.AggrStepWitness → List ByteNode → Prop)
+        (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
+        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV Pinned.proofMessagesBytes
+          hvA hvV children calls
+        let specO := (outerZkImportedSpec Pf keyO sysO TO hvO).withStmt
+          (fun _ cp => OuterMirrorLenientHolds
+            (compactZkSingleOf (KeygenZk.zkKeyWith keyO default).compactShape cp.1 cp.2).preamble)
+        ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
+        (∀ k Q, 0 ≤ κ k Q) →
+        ChildKnowledgeAfter
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
+          Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+          (CompiledAggrWitnessedRel sourceA entryA execChildren kA kV) κ →
+        ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ p, (adv p).QueryBound Q) →
+          ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
+            (rootI : (Digest × Digest) × ((Digest × A) × Bool) → ByteNode),
+          Class ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI →
+          ∀ WI : Bool → ℕ,
+          (∀ b p, (adv p).QueryCost (twoKeyLoad (aiurProfile kA) (aiurProfile kV) b) (WI b)) →
+          ∀ d : ℕ,
+          let NS := fixedRootQueries GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries GoldilocksExt3.starkModel (sysV.withFixedCommit default) TV
+          let NTO := fixedRootQueriesZk GoldilocksExt3.starkModel sysO TO
+          let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries 1
+          let Q_in := NTO + Q + (NTO + NO)
+          let W_in : Bool → ℕ := fun b =>
+            NTO * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1) +
+            WI b +
+            (NTO + NO) * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
+          let workO : ℝ := (((NTO + (NS + Q)) + (NTO + NO) : ℕ) : ℝ)
+          let workI : ℝ := (((NS + Q_in) + R.verifier.queries + max (W_in true) (W_in false) : ℕ) : ℝ)
+          ∃ (Valid : Log ByteAns → ByteNode → Prop)
+            (ch : Log ByteAns → ByteNode → List ByteNode),
+            (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+              CompiledAggrWitnessedRel sourceA entryA execChildren kA kV n (ch l n)) ∧
+            (∀ l n, Valid l n → IsAggrNode kA kV n →
+              ∃ (a b : Digest8) (w : AggregatePure.AggrStepWitness),
+                CompiledAggrStepWitness sourceA entryA a b w ∧ execChildren a b w (ch l n) ∧
+                ∀ {tbl : List ByteArray}
+                  (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a) tbl)
+                  (t : AggregatePure.AggrTreeWitness),
+                  t.rootStep = w →
+                  AggregateSpec.SubtreesAccepted (digest32OfDigest8 a) t →
+                  AggregateSpec.AggrTreeCovered tbl t →
+                  AggregateSpec.AllTreeChildrenPinnedAdmissible t →
+                  AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
+                  Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
+                    (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
+                  _root_.Aggr.AggrDerivation19 sem batchClaim
+                    (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
+                  _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
+            (∀ l n, Valid l n → IsVmNode kA kV n → CompiledIxVMLeafValidFullVSet hΩ kA kV idxV n) ∧
+            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+            let p := prob (fun out l =>
+                specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+                out.2 = true ∧
+                (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+                  OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+              (threeStageJointExp
+                (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+                specO adv outerOut R.verifier rootI) []
+            p ≤ workO / (2 : ℝ) ^ (123.7 : ℝ) + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ (workO + workI) / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in := by
+  obtain ⟨vO, hvO, hOuterBound⟩ :=
+    outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
+  obtain ⟨hMod, hpinF, -, -, -, -, htree, vA, hvA, vV, hvV, hpcd⟩ :=
+    compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict_withCap hΩ
+      (sem := sem) (batchClaim := batchClaim)
+      hdecA hchkA hsA linkA unitA hEntryA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+      hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
+  refine ⟨hMod, hpinF, htree, vO, hvO, vA, hvA, vV, hvV, ?_⟩
+  intro execChildren children calls R specO Class κ hκ0 hK A adv Q hQ outerOut rootI
+    hCl WI hWI d NS NTO NO Q_in W_in workO workI
+  let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+  have hInnerLB :
+      LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W_in
+        ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI :=
+    jointInnerAdv_loadBounded specO (aiurProfile kA) (aiurProfile kV) hWI outerOut rootI
+  have hInnerQB : ∀ k, (jointInnerAdv specO adv outerOut k).QueryBound Q_in :=
+    jointInnerAdv_queryBound specO hQ outerOut
+  obtain ⟨Valid, ch, hV, hAggrBr, hLeafV, hG, hVm, hInnerProbRaw⟩ :=
+    hpcd execChildren children calls Class κ hκ0 hK ((Digest × A) × Bool)
+      (jointInnerAdv specO adv outerOut) Q_in hInnerQB rootI hCl W_in hInnerLB d
+  have hInnerProb :
+      prob (fun r l => r.2 = true ∧
+          OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI r.1) d l)
+        (experiment R.verifier (afterSetup
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+          (jointInnerAdv specO adv outerOut)) rootI) [] ≤
+      workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in :=
+    (prob_mono (fun r l ⟨hacc, hBad⟩ =>
+      ⟨hacc, Classical.byContradiction fun hNotFails =>
+        not_outerCatalogVSetFails_of_not_fullFails hΩ hWf hStep hNotFails hBad⟩) _ _).trans
+      hInnerProbRaw
+  refine ⟨Valid, ch, hV, hAggrBr, hLeafV, hG, hVm, ?_⟩
+  have hNS_QB :
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV).QueryBound NS :=
+    queryBound_pairSetup
+      (queryBound_keygenRootComp .v6Batch (sysA.withFixedCommit default) TA)
+      (queryBound_keygenRootComp .v6Batch (sysV.withFixedCommit default) TV)
+  have hOuterProb :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.1 (outerOut out.1.2) l ∧
+          ¬ specO.OuterStmt out.1.1 (outerOut out.1.2))
+        (byteExperiment specO.verifyO
+          (specO.setupO.bind fun ko => (jointOuterAdv
+            (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+            adv (specO.vkBytesO ko)).bind fun ka => .pure (ko, ka))
+          (fun p => specO.attemptO p.1 (outerOut p.2))) [] ≤
+      workO / (2 : ℝ) ^ (123.7 : ℝ) :=
+    hOuterBound ((Digest × Digest) × A)
+      (jointOuterAdv
+        (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) adv)
+      (NS + Q) (jointOuterAdv_queryBound hNS_QB hQ) outerOut
+  have hUnion :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+          out.2 = true ∧
+          (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+            OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+        (threeStageJointExp
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+          specO adv outerOut R.verifier rootI) [] ≤
+      workO / (2 : ℝ) ^ (123.7 : ℝ) + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in := by
+    have hU := prob_threeStageJoint_union_le
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+      specO adv outerOut R.verifier rootI
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch · d ·)
+    exact (hU.trans (add_le_add hOuterProb hInnerProb)).trans_eq (add_assoc _ _ _).symm
+  have h123 : workO / (2 : ℝ) ^ (123.7 : ℝ) + workI / 2 ^ 123 ≤ (workO + workI) / 2 ^ 123 :=
+    outer123_7_add_aggr123_le (Nat.cast_nonneg _)
+  have h122 : (workO + workI) / (2 : ℝ) ^ 123 ≤ max workO workI / 2 ^ 122 :=
+    outer123_add_aggr123_le.2
+  have hSum123 := hUnion.trans (add_le_add h123 le_rfl)
+  exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
+
+/-- **3-Stage Shared-Oracle Hiding / ZK `OuterZkCompact` (`--stark-zk`) → Production Handwritten
+Aggregator (`MultiStark.aggregateProgram`) → Driver-Certified Compiled IxVM Multi-Member Shape-16
+`Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered` (122–123 bits):**
+Backs shrunk `--stark-zk` `IXSTARK6` verification of `.ixc` catalog roots under `--ixvm-compiled`! -/
+theorem compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → ValidElem b Ax y) → ValidElem b Ax x)
+    {profile : String} {Pf : Profile} {pre : HidingPreset}
+    (hP : outerProfile true profile = some Pf) (hpre : outerHidingPreset profile = some pre)
+    {keyO : ZkKey} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
+    (LO : OuterLink recursionSource recursionEntry keyO.key sysO TO recursionEntryIndex
+      (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
+    (hret : retainedOkB retainedNamesRec LO.cert = true)
+    (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.key.wireOk = true)
+    (hrwO : keyO.randomizerWidth < 65536) (hmlO : keyO.minLogDegree < 65536)
+    (hrootO : keyO.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sysO TO])
+    (hkcO : Pf.zkKeyChecksSingleImported pre (encodeZkKey keyO) TO false true = true)
+    {vkA : ByteArray} {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    (hdecA : decodeKey vkA = some kA)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groupsV : List (String × List String)}
+    {idV : String → Except String Nat}
+    {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
+    {exV : Aiur.Execution.Export Fp} {idxV : Nat}
+    {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
+    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+    (hbV : buildExportedOf l.prepared.environment.source l.entry groupsV = .ok ⟨idV, certV⟩)
+    (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
+    (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkV = some kV)
+    (hfixedV : Pinned.noFixedOk kV = false)
+    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ∃ (vO : Digest × ZkSingleAttempt → OracleComp ByteAns Bool)
+      (hvO : ComputesByteVerifier (fixedSingleCheckZkOf Pf keyO sysO TO)
+        (fixedRootQueriesZk GoldilocksExt3.starkModel sysO TO +
+          ByteQueries.byteBatchQueries sysO.fri.numQueries 1) vO)
+      (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (preparedA : Aiur.Modules.Prepared _root_.MultiStark.aggregateProgram)
+        (argsOf : ByteArray → List (Aiur.SourceValue Fp))
+        (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop)
+        (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
+        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV Pinned.proofMessagesBytes
+          hvA hvV children calls
+        let specO := (outerZkImportedSpec Pf keyO sysO TO hvO).withStmt
+          (fun _ cp => OuterMirrorLenientHolds
+            (compactZkSingleOf (KeygenZk.zkKeyWith keyO default).compactShape cp.1 cp.2).preamble)
+        ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
+        ChildKnowledgeAfter
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
+          Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+          (Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV) κ →
+        ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ p, (adv p).QueryBound Q) →
+          ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
+            (rootI : (Digest × Digest) × ((Digest × A) × Bool) → ByteNode),
+          Class ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI →
+          ∀ WI : Bool → ℕ,
+          (∀ b p, (adv p).QueryCost (twoKeyLoad (aiurProfile kA) (aiurProfile kV) b) (WI b)) →
+          ∀ d : ℕ,
+          let NS := fixedRootQueries GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries GoldilocksExt3.starkModel (sysV.withFixedCommit default) TV
+          let NTO := fixedRootQueriesZk GoldilocksExt3.starkModel sysO TO
+          let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries 1
+          let Q_in := NTO + Q + (NTO + NO)
+          let W_in : Bool → ℕ := fun b =>
+            NTO * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1) +
+            WI b +
+            (NTO + NO) * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
+          let workO : ℝ := (((NTO + (NS + Q)) + (NTO + NO) : ℕ) : ℝ)
+          let workI : ℝ := (((NS + Q_in) + R.verifier.queries + max (W_in true) (W_in false) : ℕ) : ℝ)
+          ∃ (Valid : Log ByteAns → ByteNode → Prop)
+            (ch : Log ByteAns → ByteNode → List ByteNode),
+            (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+              Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
+            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+            let p := prob (fun out l =>
+                specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+                out.2 = true ∧
+                (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+                  OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+              (threeStageJointExp
+                (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+                specO adv outerOut R.verifier rootI) []
+            p ≤ workO / (2 : ℝ) ^ (123.7 : ℝ) + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ (workO + workI) / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in := by
+  obtain ⟨vO, hvO, hOuterBound⟩ :=
+    outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
+  obtain ⟨hMod, hpinF, hchkV⟩ :=
+    outer_driver_keyPin_and_artifact hLinkDrv hStrict hsV hdecV hfixedV hpinV
+  let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+  have hLeaf : ∀ n, IsVmNode kA kV n →
+      VmChildStatementWithCap rowCap kA kV sysV TV idxV n →
+      CompiledIxVMLeafValidFullVSet hΩ kA kV idxV n := by
+    let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    exact fun _ _ hStmt hVm dd hcl =>
+      ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ
+        (compiled_ixvm_leaf_sound_driver_strict_withCap.{u + 1} Ix.Kernel.VSet.{u}
+          hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+          hbV hexV hkV hsV hrootV hDepthCap hHfuel (hStmt hVm dd hcl))
+  obtain ⟨hAstA, hAstRec, -, vA, hvA, vV, hvV, hmain⟩ :=
+    Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123
+      hdecA hchkA hsA hdecV hchkV hsV s₀
+  refine ⟨hMod, hAstA, hAstRec, hpinF, vO, hvO, vA, hvA, vV, hvV, ?_⟩
+  intro preparedA argsOf execChildren children calls R specO Class κ hK A adv Q hQ
+    outerOut rootI hCl WI hWI d NS NTO NO Q_in W_in workO workI
+  have hInnerLB :
+      LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W_in
+        ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI :=
+    jointInnerAdv_loadBounded specO (aiurProfile kA) (aiurProfile kV) hWI outerOut rootI
+  have hInnerQB : ∀ k, (jointInnerAdv specO adv outerOut k).QueryBound Q_in :=
+    jointInnerAdv_queryBound specO hQ outerOut
+  obtain ⟨Valid, ch, hV, hG, hVm, hInnerProb⟩ :=
+    hmain preparedA argsOf execChildren children calls Class
+      (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+      (CompiledIxVMLeafValidFullVSet hΩ kA kV idxV) κ hK hLeaf
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) d
+      (fun Valid ch l n₀ hall hleaf _ _ =>
+        not_outerCatalogVSetFails_of_valid hΩ hWf hStep hall hleaf)
+      ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) Q_in hInnerQB rootI hCl W_in hInnerLB
+  refine ⟨Valid, ch, hV, hG, hVm, ?_⟩
+  have hNS_QB :
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV).QueryBound NS :=
+    queryBound_pairSetup
+      (queryBound_keygenRootComp .v6Batch (sysA.withFixedCommit default) TA)
+      (queryBound_keygenRootComp .v6Batch (sysV.withFixedCommit default) TV)
+  have hOuterProb :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.1 (outerOut out.1.2) l ∧
+          ¬ specO.OuterStmt out.1.1 (outerOut out.1.2))
+        (byteExperiment specO.verifyO
+          (specO.setupO.bind fun ko => (jointOuterAdv
+            (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+            adv (specO.vkBytesO ko)).bind fun ka => .pure (ko, ka))
+          (fun p => specO.attemptO p.1 (outerOut p.2))) [] ≤
+      workO / (2 : ℝ) ^ (123.7 : ℝ) :=
+    hOuterBound ((Digest × Digest) × A)
+      (jointOuterAdv
+        (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) adv)
+      (NS + Q) (jointOuterAdv_queryBound hNS_QB hQ) outerOut
+  have hUnion :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+          out.2 = true ∧
+          (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+            OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+        (threeStageJointExp
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+          specO adv outerOut R.verifier rootI) [] ≤
+      workO / (2 : ℝ) ^ (123.7 : ℝ) + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in := by
+    have hU := prob_threeStageJoint_union_le
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+      specO adv outerOut R.verifier rootI
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch · d ·)
+    exact (hU.trans (add_le_add hOuterProb hInnerProb)).trans_eq (add_assoc _ _ _).symm
+  have h123 : workO / (2 : ℝ) ^ (123.7 : ℝ) + workI / 2 ^ 123 ≤ (workO + workI) / 2 ^ 123 :=
+    outer123_7_add_aggr123_le (Nat.cast_nonneg _)
+  have h122 : (workO + workI) / (2 : ℝ) ^ 123 ≤ max workO workI / 2 ^ 122 :=
+    outer123_add_aggr123_le.2
+  have hSum123 := hUnion.trans (add_le_add h123 le_rfl)
+  exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
+
+/-- **3-Stage Shared-Oracle Hiding / ZK `OuterZkCompact` (`--stark-zk`) → Production Fixed-Leaf-VK
+Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) →
+Driver-Certified Compiled IxVM Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` +
+`TopoShardOrdered` (122–123 bits):**
+Backs shrunk `--stark-zk` `IXSTARK6` verification of `.ixc` catalog roots under
+`--ixvm-compiled --fixed-ixvm-vk`! -/
+theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
+      DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → ValidElem b Ax y) → ValidElem b Ax x)
+    {profile : String} {Pf : Profile} {pre : HidingPreset}
+    (hP : outerProfile true profile = some Pf) (hpre : outerHidingPreset profile = some pre)
+    {keyO : ZkKey} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
+    (LO : OuterLink recursionSource recursionEntry keyO.key sysO TO recursionEntryIndex
+      (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
+    (hret : retainedOkB retainedNamesRec LO.cert = true)
+    (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.key.wireOk = true)
+    (hrwO : keyO.randomizerWidth < 65536) (hmlO : keyO.minLogDegree < 65536)
+    (hrootO : keyO.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sysO TO])
+    (hkcO : Pf.zkKeyChecksSingleImported pre (encodeZkKey keyO) TO false true = true)
+    {progA : Aiur.Modules.Program Fp}
+    {vkA : ByteArray} {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    (hdecA : decodeKey vkA = some kA)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groupsV : List (String × List String)}
+    {idV : String → Except String Nat}
+    {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
+    {exV : Aiur.Execution.Export Fp} {idxV : Nat}
+    {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
+    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
+    (hbV : buildExportedOf l.prepared.environment.source l.entry groupsV = .ok ⟨idV, certV⟩)
+    (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
+    (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkV = some kV)
+    (hfixedV : Pinned.noFixedOk kV = false)
+    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        certV.compiled.inlined.program.functions.length
+        certV.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ∃ (vO : Digest × ZkSingleAttempt → OracleComp ByteAns Bool)
+      (hvO : ComputesByteVerifier (fixedSingleCheckZkOf Pf keyO sysO TO)
+        (fixedRootQueriesZk GoldilocksExt3.starkModel sysO TO +
+          ByteQueries.byteBatchQueries sysO.fri.numQueries 1) vO)
+      (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (preparedA : Aiur.Modules.Prepared progA)
+        (argsOf : ByteArray → List (Aiur.SourceValue Fp))
+        (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop)
+        (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
+        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV Pinned.proofMessagesBytes
+          hvA hvV children calls
+        let specO := (outerZkImportedSpec Pf keyO sysO TO hvO).withStmt
+          (fun _ cp => OuterMirrorLenientHolds
+            (compactZkSingleOf (KeygenZk.zkKeyWith keyO default).compactShape cp.1 cp.2).preamble)
+        ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
+        ChildKnowledgeAfter
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
+          Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+        ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ p, (adv p).QueryBound Q) →
+          ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
+            (rootI : (Digest × Digest) × ((Digest × A) × Bool) → ByteNode),
+          Class ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI →
+          ∀ WI : Bool → ℕ,
+          (∀ b p, (adv p).QueryCost (twoKeyLoad (aiurProfile kA) (aiurProfile kV) b) (WI b)) →
+          ∀ d : ℕ,
+          let NS := fixedRootQueries GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries GoldilocksExt3.starkModel (sysV.withFixedCommit default) TV
+          let NTO := fixedRootQueriesZk GoldilocksExt3.starkModel sysO TO
+          let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries 1
+          let Q_in := NTO + Q + (NTO + NO)
+          let W_in : Bool → ℕ := fun b =>
+            NTO * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1) +
+            WI b +
+            (NTO + NO) * ((bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
+          let workO : ℝ := (((NTO + (NS + Q)) + (NTO + NO) : ℕ) : ℝ)
+          let workI : ℝ := (((NS + Q_in) + R.verifier.queries + max (W_in true) (W_in false) : ℕ) : ℝ)
+          ∃ (Valid : Log ByteAns → ByteNode → Prop)
+            (ch : Log ByteAns → ByteNode → List ByteNode),
+            (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+            let p := prob (fun out l =>
+                specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+                out.2 = true ∧
+                (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+                  OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+              (threeStageJointExp
+                (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+                specO adv outerOut R.verifier rootI) []
+            p ≤ workO / (2 : ℝ) ^ (123.7 : ℝ) + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ (workO + workI) / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
+            p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in := by
+  obtain ⟨vO, hvO, hOuterBound⟩ :=
+    outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
+  obtain ⟨hMod, hpinF, hchkV⟩ :=
+    outer_driver_keyPin_and_artifact hLinkDrv hStrict hsV hdecV hfixedV hpinV
+  let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+  have hLeaf : ∀ n, IsVmNode kA kV n →
+      VmChildStatementWithCap rowCap kA kV sysV TV idxV n →
+      CompiledIxVMLeafValidFullVSet hΩ kA kV idxV n := by
+    let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    exact fun _ _ hStmt hVm dd hcl =>
+      ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ
+        (compiled_ixvm_leaf_sound_driver_strict_withCap.{u + 1} Ix.Kernel.VSet.{u}
+          hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+          hbV hexV hkV hsV hrootV hDepthCap hHfuel (hStmt hVm dd hcl))
+  obtain ⟨hAstA, hAstRec, -, vA, hvA, vV, hvV, hmain⟩ :=
+    Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123
+      hprog hdecA hchkA hsA hdecV hchkV hsV s₀
+  refine ⟨hMod, hAstA, hAstRec, hpinF, vO, hvO, vA, hvA, vV, hvV, ?_⟩
+  intro preparedA argsOf execChildren children calls R specO Class κ hK A adv Q hQ
+    outerOut rootI hCl WI hWI d NS NTO NO Q_in W_in workO workI
+  have hInnerLB :
+      LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W_in
+        ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) rootI :=
+    jointInnerAdv_loadBounded specO (aiurProfile kA) (aiurProfile kV) hWI outerOut rootI
+  have hInnerQB : ∀ k, (jointInnerAdv specO adv outerOut k).QueryBound Q_in :=
+    jointInnerAdv_queryBound specO hQ outerOut
+  obtain ⟨Valid, ch, hV, hG, hVm, hInnerProb⟩ :=
+    hmain preparedA argsOf execChildren children calls Class
+      (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+      (CompiledIxVMLeafValidFullVSet hΩ kA kV idxV) κ hK hLeaf
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) d
+      (fun Valid ch l n₀ hall hleaf _ _ =>
+        not_outerCatalogVSetFails_of_valid hΩ hWf hStep hall hleaf)
+      ((Digest × A) × Bool) (jointInnerAdv specO adv outerOut) Q_in hInnerQB rootI hCl W_in hInnerLB
+  refine ⟨Valid, ch, hV, hG, hVm, ?_⟩
+  have hNS_QB :
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV).QueryBound NS :=
+    queryBound_pairSetup
+      (queryBound_keygenRootComp .v6Batch (sysA.withFixedCommit default) TA)
+      (queryBound_keygenRootComp .v6Batch (sysV.withFixedCommit default) TV)
+  have hOuterProb :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.1 (outerOut out.1.2) l ∧
+          ¬ specO.OuterStmt out.1.1 (outerOut out.1.2))
+        (byteExperiment specO.verifyO
+          (specO.setupO.bind fun ko => (jointOuterAdv
+            (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+            adv (specO.vkBytesO ko)).bind fun ka => .pure (ko, ka))
+          (fun p => specO.attemptO p.1 (outerOut p.2))) [] ≤
+      workO / (2 : ℝ) ^ (123.7 : ℝ) :=
+    hOuterBound ((Digest × Digest) × A)
+      (jointOuterAdv
+        (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) adv)
+      (NS + Q) (jointOuterAdv_queryBound hNS_QB hQ) outerOut
+  have hUnion :
+      prob (fun out l =>
+          specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
+          out.2 = true ∧
+          (¬ specO.OuterStmt out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) ∨
+            OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch (rootI out.1) d l))
+        (threeStageJointExp
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+          specO adv outerOut R.verifier rootI) [] ≤
+      workO / (2 : ℝ) ^ (123.7 : ℝ) + workI / 2 ^ 123 + ∑ k : Fin d, κ k Q_in := by
+    have hU := prob_threeStageJoint_union_le
+      (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
+      specO adv outerOut R.verifier rootI
+      (OuterCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch · d ·)
+    exact (hU.trans (add_le_add hOuterProb hInnerProb)).trans_eq (add_assoc _ _ _).symm
+  have h123 : workO / (2 : ℝ) ^ (123.7 : ℝ) + workI / 2 ^ 123 ≤ (workO + workI) / 2 ^ 123 :=
+    outer123_7_add_aggr123_le (Nat.cast_nonneg _)
+  have h122 : (workO + workI) / (2 : ℝ) ^ 123 ≤ max workO workI / 2 ^ 122 :=
+    outer123_add_aggr123_le.2
+  have hSum123 := hUnion.trans (add_le_add h123 le_rfl)
+  exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
+
 end EndToEndAndCompiledLeafBridges
 
 /-! ## Section 6: Mechanical Axiom Audit Fences -/
@@ -7689,6 +9418,31 @@ section AxiomFences
 /-- info: 'Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+
+
+/-- info: 'Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_aggr_catalog_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_outer_compact_aggr_catalog_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_aggr_catalog_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_outer_zk_aggr_catalog_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
 
 end AxiomFences
 
