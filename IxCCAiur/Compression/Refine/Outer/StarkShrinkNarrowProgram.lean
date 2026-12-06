@@ -75,7 +75,7 @@ verify_bytes_against,bytes_to_addr}`, `StarkVerifier::{verify_shards,verify_batc
 `MultiStark::verify_multi_stark_proof`). -/
 def narrowExcluded : List String :=
   ["MultiStark::verify_multi_stark_proof",
-   "Blake3::g_channel_carrier", "Blake3::finish",
+   "Blake3::g_channel_carrier", "Blake3::compress_channel_carrier", "Blake3::finish",
    "Blake3::compress_chunks", "Blake3::compress_block",
    "Blake3::hash_blocks", "Blake3::hash",
    "Blake3::verify_bytes_against", "Blake3::bytes_to_addr"] ++ narrowObsNames
