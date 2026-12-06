@@ -39,7 +39,7 @@ pub use aiur_shrinker::{
   PINNED_LOWERING, PINNED_TILING2_HOPS, PINNED_TILING2_LOWERING,
   Tiling2ArtifactSet, Tiling2PinnedVkArtifact, WideExportTool,
   admitted_aiur_profile, aiur_profile_name, chain_hop_statements,
-  compute_aiur_shrinker_vk_digest, compute_aiur_shrinker_vk_digest_with_hops,
+  chain_hop_statements_checked, compute_aiur_shrinker_vk_digest, compute_aiur_shrinker_vk_digest_with_hops,
   default_wide_capacities_log, derive_aiur_pins, derive_hop1_pin,
   is_pinned_configuration, peek_aiur_header, read_package, shrink_aiur_1hop_with_package,
   shrink_aiur_2hop_with_packages, shrink_aiur_nhop_tiling2,

@@ -787,8 +787,35 @@ impl HopPin {
     })
   }
 
+  /// Fail-closed validation of this hop pin: checks canonical Goldilocks header
+  /// words (`< Val::ORDER_U64`), and when `tiling2_claim_shape` is present,
+  /// verifies `shape.validate()` and `(entry_call_channel, entry_fn_index) ==
+  /// shape.entry_header_words()`.
+  pub fn validate(&self) -> Result<(), String> {
+    if self.entry_call_channel >= Val::ORDER_U64
+      || self.entry_fn_index >= Val::ORDER_U64
+    {
+      return Err(format!(
+        "hop pin header words ({}, {}) reach Goldilocks modulus",
+        self.entry_call_channel, self.entry_fn_index
+      ));
+    }
+    if let Some(shape) = &self.tiling2_claim_shape {
+      shape.validate()?;
+      let (w0, w1) = shape.entry_header_words();
+      if self.entry_call_channel != w0 || self.entry_fn_index != w1 {
+        return Err(format!(
+          "hop pin header words ({}, {}) disagree with tiling2_claim_shape ({w0}, {w1})",
+          self.entry_call_channel, self.entry_fn_index
+        ));
+      }
+    }
+    Ok(())
+  }
+
   /// Deterministically reconstruct this hop's public claim rows for `prev_stmt`.
   pub fn claims_for(&self, prev_stmt: &Statement) -> Result<Vec<Vec<Val>>, String> {
+    self.validate()?;
     let args: Vec<Val> =
       prev_stmt.arguments().into_iter().map(Val::from_u64).collect();
     match &self.tiling2_claim_shape {
@@ -803,23 +830,35 @@ impl HopPin {
     }
   }
 
+  /// Fallible, panic-free computation of the next hop's statement binding
+  /// `(prev_vk_digest, prev_claims_digest)` through this pinned hop (exact
+  /// mirror of Lean `OuterCompact.chainHopStatementsChecked`).
+  pub fn next_statement_checked(
+    &self,
+    prev_vk_digest: [u8; 32],
+    prev_claims_digest: [u8; 32],
+  ) -> Result<Statement, String> {
+    let prev_stmt = Statement {
+      key_digest: prev_vk_digest,
+      claims_digest: prev_claims_digest,
+    };
+    let hop_claims = self.claims_for(&prev_stmt)?;
+    let hop_claims_bytes = stark_verifier::claims_bytes(&hop_claims);
+    let hop_claims_digest = *blake3::hash(&hop_claims_bytes).as_bytes();
+    Ok(Statement { key_digest: self.vk_digest, claims_digest: hop_claims_digest })
+  }
+
   /// Deterministically compute the next hop's statement binding
   /// `(prev_vk_digest, prev_claims_digest)` through this pinned hop.
+  /// Prefer [`Self::next_statement_checked`] on untrusted inputs.
   pub fn next_statement(
     &self,
     prev_vk_digest: [u8; 32],
     prev_claims_digest: [u8; 32],
   ) -> Statement {
-    let prev_stmt = Statement {
-      key_digest: prev_vk_digest,
-      claims_digest: prev_claims_digest,
-    };
-    let hop_claims = self
-      .claims_for(&prev_stmt)
-      .expect("validated HopPin claim shape encodes 16-word statement");
-    let hop_claims_bytes = stark_verifier::claims_bytes(&hop_claims);
-    let hop_claims_digest = *blake3::hash(&hop_claims_bytes).as_bytes();
-    Statement { key_digest: self.vk_digest, claims_digest: hop_claims_digest }
+    self
+      .next_statement_checked(prev_vk_digest, prev_claims_digest)
+      .expect("validated HopPin claim shape encodes 16-word statement")
   }
 
   /// Legacy alias for [`Self::next_statement`].
@@ -887,22 +926,36 @@ impl Hop1Pin {
   }
 }
 
+/// Fallible, panic-free multi-hop statement chaining (`1..=4` hops, exact
+/// mirror of Lean `OuterCompact.chainHopStatementsChecked`).
+pub fn chain_hop_statements_checked(
+  pins: &[HopPin],
+  root_vk_digest: [u8; 32],
+  root_claims_digest: [u8; 32],
+) -> Result<Statement, String> {
+  let mut stmt = Statement {
+    key_digest: root_vk_digest,
+    claims_digest: root_claims_digest,
+  };
+  for (i, pin) in pins.iter().enumerate() {
+    stmt = pin
+      .next_statement_checked(stmt.key_digest, stmt.claims_digest)
+      .map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+  }
+  Ok(stmt)
+}
+
 /// Deterministically chain `pins` (length `hops - 1`, supporting `1..=4` hops)
 /// starting from `(root_vk_digest, root_claims_digest)` to obtain the exact
 /// inner statement verified by the final outer hop.
+/// Prefer [`chain_hop_statements_checked`] on untrusted inputs.
 pub fn chain_hop_statements(
   pins: &[HopPin],
   root_vk_digest: [u8; 32],
   root_claims_digest: [u8; 32],
 ) -> Statement {
-  let mut stmt = Statement {
-    key_digest: root_vk_digest,
-    claims_digest: root_claims_digest,
-  };
-  for pin in pins {
-    stmt = pin.next_statement(stmt.key_digest, stmt.claims_digest);
-  }
-  stmt
+  chain_hop_statements_checked(pins, root_vk_digest, root_claims_digest)
+    .expect("validated HopPin list chains statement")
 }
 
 /// Tuning options for [`AiurStarkShrinker`], [`AiurStarkShrinkerVerifier`],
@@ -1058,6 +1111,9 @@ pub fn compute_aiur_shrinker_vk_digest_with_hops(
       "hop_pins length ({}) must equal hops - 1 ({expected_pins}) for hops={hops}",
       hop_pins.len()
     ));
+  }
+  for (i, pin) in hop_pins.iter().enumerate() {
+    pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
   }
   if let Some(p1) = hop1_pin
     && (hop_pins.is_empty()
@@ -2905,6 +2961,9 @@ impl AiurTiling2Shrinker {
           hop_pins.len() + 1
         )
       })?;
+    for (i, pin) in hop_pins.iter().enumerate() {
+      pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+    }
     keys.require_configuration(hops, AiurLowering::LeanTiling2V1)?;
     keys.pinned_digest_for(mode, params, hops, AiurLowering::LeanTiling2V1)?;
 
@@ -3058,8 +3117,11 @@ impl AiurTiling2Shrinker {
       prev_hop,
       crate::params::OUTER_SHAPE_LIMITS,
     )?;
-    let expected =
-      chain_hop_statements(&self.hop_pins, root.key_digest, root.claims_digest);
+    let expected = chain_hop_statements_checked(
+      &self.hop_pins,
+      root.key_digest,
+      root.claims_digest,
+    )?;
     if prev_statement.key_digest != expected.key_digest {
       return Err(
         "predecessor hop verifying key digest does not match final HopPin"
@@ -3378,6 +3440,13 @@ impl AiurTiling2Verifier {
           hop_pins.len() + 1
         )
       })?;
+    pinned
+      .claim_shape
+      .validate()
+      .map_err(|e| format!("pinned outer claim_shape invalid: {e}"))?;
+    for (i, pin) in hop_pins.iter().enumerate() {
+      pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+    }
     if hops >= 2 && !pinned.entrypoint.is_statement_root() {
       return Err(format!(
         "{hops}-hop tiling2 verifier requires statement-root entrypoint (got `{}`)",
@@ -3442,6 +3511,9 @@ impl AiurTiling2Verifier {
           hop_pins.len() + 1
         )
       })?;
+    for (i, pin) in hop_pins.iter().enumerate() {
+      pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+    }
     let layout = Tiling2Layout::parse(artifacts.layout_json)?;
     verify_tiling2_artifact_pin(&layout, artifacts.outer_package)?;
     let fixed = Tiling2FixedMatrices::load(
@@ -3577,8 +3649,11 @@ impl AiurTiling2Verifier {
         claim_digest: expected_claim_digest,
       },
     )?;
-    let verified =
-      chain_hop_statements(&self.hop_pins, h.inner_vk_digest, h.claim_digest);
+    let verified = chain_hop_statements_checked(
+      &self.hop_pins,
+      h.inner_vk_digest,
+      h.claim_digest,
+    )?;
     let args = self
       .entrypoint
       .args(&verified.key_digest, &verified.claims_digest);
@@ -5303,6 +5378,139 @@ mod tests {
       .is_err()
     );
 
+    // Malformed `tiling2_claim_shape` must fail closed with `Err` (no panic!)
+    // across `entry_header_words`, `validate`, `chain_hop_statements_checked`,
+    // `compute_aiur_shrinker_vk_digest_with_hops`, and `from_pinned_vk`.
+    let empty_shape = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: Vec::new(),
+    };
+    assert_eq!(empty_shape.entry_header_words(), (0, 0));
+    assert!(empty_shape.validate().is_err());
+
+    let malformed_pins = [
+      // Empty request_template
+      HopPin::tiling2([0x22; 32], empty_shape),
+      // shard_width < 4 (chunked)
+      HopPin::tiling2(
+        [0x22; 32],
+        Tiling2ClaimShape { shard_width: 3, request_template: vec![vec![1, 2, 3]] },
+      ),
+      // Wrong chunk count (2 rows of W=8 only holds 12 args < 16)
+      HopPin::tiling2(
+        [0x22; 32],
+        Tiling2ClaimShape {
+          shard_width: 8,
+          request_template: vec![vec![100, 1, 0, 0, 0, 0, 0, 0]; 2],
+        },
+      ),
+      // Unchunked row too short (16 < 1 + 16)
+      HopPin::tiling2(
+        [0x22; 32],
+        Tiling2ClaimShape {
+          shard_width: 20,
+          request_template: vec![vec![200; 16]],
+        },
+      ),
+      // Non-canonical Goldilocks word (>= Val::ORDER_U64)
+      HopPin::tiling2(
+        [0x22; 32],
+        Tiling2ClaimShape {
+          shard_width: 20,
+          request_template: vec![vec![Val::ORDER_U64; 20]],
+        },
+      ),
+      // Mismatched entry header words vs tiling2_claim_shape
+      HopPin {
+        vk_digest: [0x22; 32],
+        entry_call_channel: 999,
+        entry_fn_index: 1,
+        tiling2_claim_shape: Some(mid_shape.clone()),
+      },
+    ];
+    for (idx, bad_pin) in malformed_pins.iter().enumerate() {
+      assert!(
+        bad_pin.validate().is_err(),
+        "malformed_pins[{idx}] must fail validate"
+      );
+      assert!(
+        chain_hop_statements_checked(
+          &[pin1.clone(), bad_pin.clone(), pin3.clone()],
+          root_vk,
+          root_claims,
+        )
+        .is_err(),
+        "malformed_pins[{idx}] must fail chain_hop_statements_checked without panicking"
+      );
+      assert!(
+        compute_aiur_shrinker_vk_digest_with_hops(
+          &pre4,
+          &[pin1.clone(), bad_pin.clone(), pin3.clone()],
+        )
+        .is_err(),
+        "malformed_pins[{idx}] must fail compute_aiur_shrinker_vk_digest_with_hops"
+      );
+    }
+
+    // Cross-language Rust <-> Lean `OuterTiling2Key.outerTiling2ShrinkerVkDigest`
+    // deterministic vector (chunked W=12 + unchunked W=20 + wide hop).
+    let w12_shape = Tiling2ClaimShape {
+      shard_width: 12,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![101, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let w20_shape = Tiling2ClaimShape {
+      shard_width: 20,
+      request_template: vec![vec![
+        200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ]],
+    };
+    let parity_pre = AiurVkPreimage {
+      mode: ShrinkMode::Stark128,
+      params: AIUR_DEFAULT_PARAMS,
+      hops: 4,
+      lowering: AiurLowering::LeanTiling2V1,
+      key_policy: AiurKeyPolicy::Pinned,
+      zk_randomizer_width: 0,
+      min_log_degree: 0,
+      entry_call_channel: 100,
+      entry_function_index: 1,
+      hop1_pin: None,
+      system_vk_digest: &[0x55; 32],
+      preprocessed_roots: Some(&[[0x66; 32]]),
+    };
+    let parity_wide = compute_aiur_shrinker_vk_digest_with_hops(
+      &parity_pre,
+      &[pin1.clone(), pin2.clone(), pin3.clone()],
+    )
+    .unwrap();
+    let parity_t2 = compute_aiur_shrinker_vk_digest_with_hops(
+      &parity_pre,
+      &[
+        HopPin::tiling2([0x11; 32], w12_shape),
+        HopPin::tiling2([0x22; 32], w20_shape),
+        pin3.clone(),
+      ],
+    )
+    .unwrap();
+    assert_ne!(parity_wide, parity_t2);
+    // Exact byte-for-byte mirror asserted in Lean `Tests/Ix/PureVerifyCli.lean`
+    // (`OuterTiling2Key.outerTiling2ShrinkerVkDigest`).
+    let parity_wide_hex: String =
+      parity_wide.iter().map(|b| format!("{b:02x}")).collect();
+    let parity_t2_hex: String =
+      parity_t2.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+      parity_wide_hex,
+      "e2e821b90e7eb7da18a675b2664189e11bb9bf6ab1ef7387e7977be7b035af23"
+    );
+    assert_eq!(
+      parity_t2_hex,
+      "eff4e6a4c884ca609416314e9b3d6b12a49be422d25f704794bc02ff2e14d4d7"
+    );
+
     // 3. End-to-end 4-hop `LeanTiling2V1` 3-chunk W=8 outer STARK round-trip
     //    + zero-LDE `AiurTiling2Verifier::from_pinned_vk` + tamper tests for
     //    BOTH `--stark` and `--stark-zk` (measuring exact envelope bytes!).
@@ -5526,6 +5734,44 @@ mod tests {
       };
       let expected_stmt =
         Statement { key_digest: root_vk, claims_digest: root_claims };
+
+      // Malformed intermediate hop claim_shape or outer claim_shape must be
+      // rejected with `Err` (no panic!) even under `AiurKeys::Development`.
+      let bad_hop_pins = vec![
+        hop_pins[0].clone(),
+        HopPin::tiling2(
+          [0x22; 32],
+          Tiling2ClaimShape { shard_width: 3, request_template: vec![vec![1, 2, 3]] },
+        ),
+        hop_pins[2].clone(),
+      ];
+      assert!(
+        AiurTiling2Verifier::from_pinned_vk(
+          pinned,
+          (mode, fast),
+          bad_hop_pins,
+          AiurKeyPolicy::Development,
+          true,
+        )
+        .is_err()
+      );
+      let bad_outer_shape =
+        Tiling2ClaimShape { shard_width: 8, request_template: Vec::new() };
+      let bad_pinned = Tiling2PinnedVkArtifact {
+        vk_bytes: &vk_bytes,
+        claim_shape: &bad_outer_shape,
+        entrypoint: AiurEntrypoint::CompressWrapVerifyRoot,
+      };
+      assert!(
+        AiurTiling2Verifier::from_pinned_vk(
+          bad_pinned,
+          (mode, fast),
+          hop_pins.clone(),
+          AiurKeyPolicy::Development,
+          true,
+        )
+        .is_err()
+      );
 
       // Development envelope succeeds under AiurKeys::Development with pin_verified=false.
       let (rep, inputs) = verify_aiur_tiling2_pinned_inputs(

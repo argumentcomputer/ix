@@ -107,9 +107,35 @@ impl Tiling2ClaimShape {
   }
 
   /// Primary `(word0, word1)` header bound into `shrinker_vk_digest`.
+  /// Safely returns `(0, 0)` on an empty template (use [`Self::validate`] to
+  /// reject malformed templates).
   pub fn entry_header_words(&self) -> (u64, u64) {
-    let row0 = &self.request_template[0];
-    (row0.first().copied().unwrap_or(0), row0.get(1).copied().unwrap_or(0))
+    match self.request_template.first() {
+      Some(row0) => (
+        row0.first().copied().unwrap_or(0),
+        row0.get(1).copied().unwrap_or(0),
+      ),
+      None => (0, 0),
+    }
+  }
+
+  /// Validate that `self` has canonical Goldilocks template words (`< Val::ORDER_U64`)
+  /// and deterministically encodes a 16-word public statement without error.
+  pub fn validate(&self) -> Result<(), String> {
+    if self.request_template.is_empty() {
+      return Err("tiling2 claim shape request_template must be non-empty".into());
+    }
+    for (ri, row) in self.request_template.iter().enumerate() {
+      for (ci, &word) in row.iter().enumerate() {
+        if word >= Val::ORDER_U64 {
+          return Err(format!(
+            "tiling2 claim shape request_template[{ri}][{ci}] = {word} reaches Goldilocks modulus"
+          ));
+        }
+      }
+    }
+    self.encode_claims(&[Val::ZERO; 16])?;
+    Ok(())
   }
 
   /// Deterministically encode the 16 public Goldilocks arguments into the
@@ -2591,9 +2617,16 @@ pub fn pack_tiling2_witness_parallel(
     packed_chips.insert(mi);
     let mut rows_vec = Vec::with_capacity(matrix.unpadded_height);
     for r in 0..matrix.unpadded_height {
+      let mult = matrix.multiplicities[r];
+      if mult >= Val::ORDER_U64 {
+        return Err(format!(
+          "wide unit {} row {r}: multiplicity reaches field characteristic",
+          wu.chip
+        ));
+      }
       let mut row = Vec::with_capacity(base_w);
       row.extend_from_slice(matrix.row(r));
-      row.push(Val::from_u64(matrix.multiplicities[r]));
+      row.push(Val::from_u64(mult));
       rows_vec.push(row);
     }
     wide_unit_rows.push(rows_vec);
@@ -2744,7 +2777,7 @@ pub fn pack_tiling2_witness_parallel(
     let per = layout.caps[k];
     let id_base = id_bases[k];
     let ids_per_shard = layout.ids_per_shard;
-    let pairs: Result<Vec<Option<(Vec<Val>, Val, usize)>>, String> = {
+    let pairs: Result<Vec<Option<(Vec<Val>, Val, usize, usize)>>, String> = {
       let wrows = &wide_rows_by_circuit[k];
       instances[k]
         .par_iter()
@@ -2766,7 +2799,7 @@ pub fn pack_tiling2_witness_parallel(
               .and_then(|x| x.checked_add(local))
               .filter(|&x| x < Val::ORDER_U64)
               .ok_or("global invocation id overflow")?;
-            Ok(Some((payload, Val::from_u64(id), row_idxs[0])))
+            Ok(Some((payload, Val::from_u64(id), row_idxs[0], row_idxs.len())))
           } else {
             Ok(None)
           }
@@ -2777,10 +2810,26 @@ pub fn pack_tiling2_witness_parallel(
     let mut map: FxHashMap<Vec<Val>, Val> = FxHashMap::default();
     let mut first_row_by_payload: FxHashMap<Vec<Val>, usize> =
       FxHashMap::default();
-    for (payload, id, row0) in pairs?.into_iter().flatten() {
+    for (payload, id, row0, row_count) in pairs?.into_iter().flatten() {
       if let Some(&first_row) = first_row_by_payload.get(&payload) {
-        let dup_mult = wrows_mut[row0][wide_w - 1];
-        wrows_mut[first_row][wide_w - 1] += dup_mult;
+        if row_count != 1 {
+          return Err(format!(
+            "chip {}: duplicate receive payload on multi-row unrolled instance ({row_count} rows)",
+            layout.circuits[k].chip
+          ));
+        }
+        let first_m = wrows_mut[first_row][wide_w - 1].as_canonical_u64();
+        let dup_m = wrows_mut[row0][wide_w - 1].as_canonical_u64();
+        let sum = first_m
+          .checked_add(dup_m)
+          .filter(|&s| s < Val::ORDER_U64)
+          .ok_or_else(|| {
+            format!(
+              "chip {}: consolidated receive multiplicity overflows Goldilocks modulus",
+              layout.circuits[k].chip
+            )
+          })?;
+        wrows_mut[first_row][wide_w - 1] = Val::from_u64(sum);
         wrows_mut[row0][wide_w - 1] = Val::ZERO;
       } else {
         first_row_by_payload.insert(payload.clone(), row0);
@@ -2820,8 +2869,18 @@ pub fn pack_tiling2_witness_parallel(
     for (payload, id, r) in pairs.into_iter().flatten() {
       if let Some(&first_r) = first_row_by_payload.get(&payload) {
         let m_idx = wu_rows[r].len() - 1;
-        let dup_mult = wu_rows[r][m_idx];
-        wu_rows[first_r][m_idx] += dup_mult;
+        let first_m = wu_rows[first_r][m_idx].as_canonical_u64();
+        let dup_m = wu_rows[r][m_idx].as_canonical_u64();
+        let sum = first_m
+          .checked_add(dup_m)
+          .filter(|&s| s < Val::ORDER_U64)
+          .ok_or_else(|| {
+            format!(
+              "wide unit {}: consolidated receive multiplicity overflows Goldilocks modulus",
+              wu.chip
+            )
+          })?;
+        wu_rows[first_r][m_idx] = Val::from_u64(sum);
         wu_rows[r][m_idx] = Val::ZERO;
       } else {
         first_row_by_payload.insert(payload.clone(), r);
