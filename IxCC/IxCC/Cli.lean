@@ -416,8 +416,8 @@ def parse : List String → Except String Options
     else if cmd == "verify-exe" then do
       let o ← parseRest { command := cmd } rest
       if o.verifyExe.isNone then throw "no executable given"
-      if o.grounded && (o.bignatLib.isSome || o.expectBigNatDigest.isSome) then
-        throw "--grounded refuses uncertified --bignat (--bignat-lib / --expect-bignat-digest)"
+      if o.grounded && (o.bignatLib.isSome || o.expectBigNatDigest.isSome || o.bignatValidatedLib) then
+        throw "--grounded refuses uncertified --bignat (--bignat-lib / --expect-bignat-digest / --bignat-validated-lib)"
       if o.out.isSome || o.exe.isSome || o.cert.isSome || o.emitCert.isSome ||
           o.signatures.isSome || !o.dumps.isEmpty || o.rcExplicit || o.opt ||
           o.bignat || o.layoutGiven ||

@@ -330,24 +330,52 @@ private theorem arity_eq_of_build_head {a : Recheck.Artifact} {layout : Layout}
   subst hrEq
   rw [hinp, hpar]
 
+/-- Exact source evaluation relation of a `VerifiedReplay` (`srcPlainEval` against
+its route-specific front and view: immortal `viewOf` on `.zero`/`.opt`, RC `treeViewOf`
+on `.plainRc`/`.rcOpt`). -/
+def _root_.IxCC.Exe.Cert.VerifiedReplay.srcPlainEval :
+    Exe.Cert.VerifiedReplay → List Nat → Option Obs → Prop
+  | .zero _ a => IxCC.Exe.Plain.srcPlainEval a.src a.checked a.front.view
+  | .opt _ a => IxCC.Exe.Plain.srcPlainEval a.front.src a.front.checked a.front.view
+  | .plainRc _ rcArt _ => IxCC.Exe.Plain.srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view
+  | .rcOpt _ rcOptArt => IxCC.Exe.Plain.srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view
+  | .bigNat _ _ _ => fun _ _ => False
+
+/-- Exact source trap relation of a `VerifiedReplay` (`SourceTraps` against its
+route-specific viewed source). -/
+def _root_.IxCC.Exe.Cert.VerifiedReplay.srcTraps :
+    Exe.Cert.VerifiedReplay → List Nat → Prop
+  | .zero _ a => SourceTraps a.front.source
+  | .opt _ a => SourceTraps a.front.source
+  | .plainRc _ rcArt _ => SourceTraps rcArt.front.source
+  | .rcOpt _ rcOptArt => SourceTraps rcOptArt.front.source
+  | .bigNat _ _ _ => fun _ => False
+
 /-- **End-to-end zero-escape shipped-file soundness for `verify-exe --grounded`**:
 when `IxCC.verifyExeBytesGrounded` accepts a trailered `.ix.cert` plain executable
 (`exeBytes`, Mode `0x01` or `0x02`), establishes directly on the shipped file's mapped
 executable image `exeBytes.extract 0 (alignUp ce.bytes.size 0x1000)` across ALL FOUR
 certified routes (zero-RC/immortal, zero-RC/immortal `--opt`, plain-RC, plain-RC `--opt`):
-1. `KF-4` + `SP-0` + `N5` kernel admission and hardened `.ix.cert` trailer binding;
-2. On `.scalar` (`SrcShape.certOk`): `PlainExeOutcome srcEval (fun _ => False)`
-   (zero `goesWrong` escape), `¬ Unspecified`, and unconditional `Kept` (no escape disjunct);
-3. On `.array` (`SrcShape.certOkT`): `PlainExeOutcomeT srcEval srcTraps (fun _ => False)`
-   (traps honestly reported, zero stuck escape), `¬ Unspecified`, and unconditional `Kept`. -/
+1. `KF-4` + `SP-0` + `N5` kernel admission, `DefAsserts`, `TypedReplayValid`,
+   `ReplayShapeOk`, and hardened `.ix.cert` trailer binding;
+2. On `.scalar` (`SrcShape.certOk`): `PlainExeOutcome rep.srcPlainEval (fun _ => False)`
+   (bound directly to `rep.srcPlainEval` with zero `goesWrong` escape), `¬ Unspecified`,
+   and unconditional `Kept` (no escape disjunct);
+3. On `.array` (`SrcShape.certOkT`): `PlainExeOutcomeT rep.srcPlainEval rep.srcTraps (fun _ => False)`
+   (bound directly to `rep.srcPlainEval`/`rep.srcTraps`, traps honestly reported, zero stuck
+   escape), `¬ Unspecified`, and unconditional `Kept`. -/
 theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {g : GroundedVerifiedExe}
     (h : IxCC.verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g)
     (hkind : g.verified.exeKind = .plain) :
-    ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (tc : Src.Table.TableCert)
+    ∃ (payloadBytes : ByteArray) (certText : String) (inp : Recheck.Input)
+      (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp g.verified.claim.target tc Src.KernelFront.defaultLimits)
-      (rep : Exe.Cert.VerifiedReplay) (inpExe : X86.Exe.Input) (ce : X86.Exe.Certified inpExe)
-      (srcEval : List Nat → Option Obs → Prop) (srcTraps : List Nat → Prop),
+      (rep : Exe.Cert.VerifiedReplay) (inpExe : X86.Exe.Input) (ce : X86.Exe.Certified inpExe),
+      let cfg : Recheck.Config := Recheck.Config.forInput { names := g.verified.rootNames } inp
+      Exe.Cert.TypedReplayValid cfg inp.program g.verified.claim.policy certText {} rep ∧
+      ReplayShapeOk g.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
+      Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText {} = true ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
@@ -363,7 +391,7 @@ theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
           HeaderEquiv s_core s_img →
           (g.shapeMode = .scalar →
             (∀ {σ : List Sys}, Trace shippedImg s_img σ →
-              PlainExeOutcome srcEval (fun _ => False) inpExe.arity inpExe.result
+              PlainExeOutcome rep.srcPlainEval (fun _ => False) inpExe.arity inpExe.result
                 (fileBase + ce.plan.placement.dataOffset) args σ) ∧
             (∀ {σ : List Sys} {t_img : ByteEval.State}, Run shippedImg s_img σ t_img →
               ¬ Unspecified shippedImg t_img ∧
@@ -371,7 +399,7 @@ theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
                 t_img.core.memory.bytes addr = s_img.core.memory.bytes addr)) ∧
           (g.shapeMode = .array →
             (∀ {σ : List Sys}, Trace shippedImg s_img σ →
-              PlainExeOutcomeT srcEval srcTraps (fun _ => False) inpExe.arity inpExe.result
+              PlainExeOutcomeT rep.srcPlainEval rep.srcTraps (fun _ => False) inpExe.arity inpExe.result
                 (fileBase + ce.plan.placement.dataOffset) args σ) ∧
             (∀ {σ : List Sys} {t_img : ByteEval.State}, Run shippedImg s_img σ t_img →
               ¬ Unspecified shippedImg t_img ∧
@@ -379,7 +407,7 @@ theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
                 t_img.core.memory.bytes addr = s_img.core.memory.bytes addr))) := by
   obtain ⟨-, -, inp0, certText0, rep, htyped, hshOk, -, -⟩ := verifyExeBytesGrounded_sound h
   obtain ⟨payloadBytes, _, _, _, certText, inp, tc, cl, expectedCore,
-    htvalid, hrootParams, -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, -, -, -, -,
+    htvalid, hrootParams, -, -, -, -, -, -, -, hacc, hrest, hmod, -, hass, -, hchk, -, -, -, -,
     -, -, -, hPlain, -⟩ := Exe.Cert.verifyExeBytesTyped_sound htyped
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
   subst hceEq
@@ -387,11 +415,13 @@ theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
   have hag := execAgree_trailer hchk
   cases rep with
   | zero cert a =>
+    have htvalid0 := htvalid
     obtain ⟨-, -, hrun⟩ := htvalid
+    have hshOk0 := hshOk
     obtain ⟨hroots, hsc, hscT⟩ := hshOk
-    refine ⟨payloadBytes, inp, tc, cl, .zero cert a, inpExe, ce,
-      srcPlainEval a.src a.checked a.front.view, SourceTraps a.front.source,
-      hacc, hrest, hmod, hb, hchk, fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
+    refine ⟨payloadBytes, certText, inp, tc, cl, .zero cert a, inpExe, ce,
+      htvalid0, hshOk0, hass, hacc, hrest, hmod, hb, hchk,
+      fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
     constructor
     · intro hmode
       have hnw : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ a.front.GoesWrong (0, ns) :=
@@ -428,12 +458,13 @@ theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
         · exact hk
         · exact absurd hst (hns ns ((parseArgsList_ok_length hp).trans hlen))
   | opt cert optArt =>
+    have htvalid0 := htvalid
     obtain ⟨-, -, hrun⟩ := htvalid
+    have hshOk0 := hshOk
     obtain ⟨hroots, hsc, hscT⟩ := hshOk
-    refine ⟨payloadBytes, inp, tc, cl, .opt cert optArt, inpExe, ce,
-      srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
-      SourceTraps optArt.front.source,
-      hacc, hrest, hmod, hb, hchk, fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
+    refine ⟨payloadBytes, certText, inp, tc, cl, .opt cert optArt, inpExe, ce,
+      htvalid0, hshOk0, hass, hacc, hrest, hmod, hb, hchk,
+      fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
     constructor
     · intro hmode
       have hnw : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ optArt.front.GoesWrong (0, ns) :=
@@ -471,12 +502,13 @@ theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
         · exact hk
         · exact absurd hst (hns ns ((parseArgsList_ok_length hp).trans hlen))
   | plainRc cert rcArt a =>
+    have htvalid0 := htvalid
     obtain ⟨-, -, hrun, hto⟩ := htvalid
+    have hshOk0 := hshOk
     obtain ⟨hroots, hsc, hscT⟩ := hshOk
-    refine ⟨payloadBytes, inp, tc, cl, .plainRc cert rcArt a, inpExe, ce,
-      srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
-      SourceTraps rcArt.front.source,
-      hacc, hrest, hmod, hb, hchk, fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
+    refine ⟨payloadBytes, certText, inp, tc, cl, .plainRc cert rcArt a, inpExe, ce,
+      htvalid0, hshOk0, hass, hacc, hrest, hmod, hb, hchk,
+      fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
     constructor
     · intro hmode
       have hnw : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcArt.front.GoesWrong (0, ns) :=
@@ -518,12 +550,13 @@ theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
         · exact hk
         · exact absurd hst (hns ns ((parseArgsList_ok_length hp).trans hlen))
   | rcOpt cert rcOptArt =>
+    have htvalid0 := htvalid
     obtain ⟨-, -, hrun⟩ := htvalid
+    have hshOk0 := hshOk
     obtain ⟨hroots, hsc, hscT⟩ := hshOk
-    refine ⟨payloadBytes, inp, tc, cl, .rcOpt cert rcOptArt, inpExe, ce,
-      srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
-      SourceTraps rcOptArt.front.source,
-      hacc, hrest, hmod, hb, hchk, fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
+    refine ⟨payloadBytes, certText, inp, tc, cl, .rcOpt cert rcOptArt, inpExe, ce,
+      htvalid0, hshOk0, hass, hacc, hrest, hmod, hb, hchk,
+      fun {args} hargs {s_core s_img} hload habNH heq => ?_⟩
     constructor
     · intro hmode
       have hnw : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcOptArt.front.GoesWrong (0, ns) :=

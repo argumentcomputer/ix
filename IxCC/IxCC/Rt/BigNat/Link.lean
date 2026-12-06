@@ -3662,9 +3662,12 @@ non-function-specific LIR compiler passes:
    (`Lir.Opt.checkProgramWithPlan`), plus `Lir.Opt.runLocal` and verified `Lir.Opt.unrollLoopSiteChecked`.
 6. (When `validatedOnly = false`) Append `rt_bignat_compact_limbs` and instrument non-tail
    self-recursive divide-and-conquer functions with LIFO arena compaction.
-When `validatedOnly = true`, EVERY transformation applied to `p0` is validated by the formally
-proved `Lir.Opt` pipeline (`inlineCallSiteChecked`/`inlineTailSiteChecked`,
-`checkProgramWithPlan`, `runLocal`, `unrollLoopSiteChecked`), with zero unvalidated rewrites.
+When `validatedOnly = true`, `compileLibrary` fails closed on any residual `.fail .natOverflow`
+in raw lowered LIR (`rawOvfs != 0`), marks library functions `conv := .internal` for internal
+linking (no `replaceNatOvfFunc` body rewrite), and restricts every LIR body transformation in
+`optimizeBigNatLib` strictly to the formally proved `Lir.Opt` pipeline (`inlineCallSiteChecked` /
+`inlineTailSiteChecked`, `applyLibPassValidated` via `checkProgramWithPlan`, `runLocal`,
+`unrollLoopSiteChecked` + `mergeJumpAt`).
 Every step preserves `Lir.Program.check`, `wellFormed`, and zero `.fail .natOverflow`. -/
 private def optimizeBigNatLib (libUserCount arrBase : Nat)
     (arrayPrims : Src.NatMap Fir.Rep.ArrayPrimSpec) (p0 : Lir.Program)
@@ -3757,7 +3760,10 @@ private def optimizeBigNatLib (libUserCount arrBase : Nat)
       p := withCompact
       p := addRecursiveArenaCompaction libUserCount arrayPrims compactId p
   let finalProg : Lir.Program :=
-    { p with funcs := p.funcs.map fun fn => replaceNatOvfFunc { fn with conv := .internal } }
+    if validatedOnly then
+      p
+    else
+      { p with funcs := p.funcs.map fun fn => replaceNatOvfFunc { fn with conv := .internal } }
   if finalProg.wellFormed && (checkLirHasNoNatOverflow finalProg).isEmpty then
     finalProg
   else
@@ -3766,8 +3772,10 @@ private def optimizeBigNatLib (libUserCount arrBase : Nat)
 /-- Compile a frozen `IxCC.BigNat.Entry` closure (`FrozenLibrary`) through IxCC's own
 DR2+DR3 bootstrap pipeline (`Src → Lam.Erase.Array (limbs + 5 LimbOps) → Anf → Fir →
 Fir.Rep → Own → Cfg → Rt.lowerRep → optimizeBigNatLib`) into a `CompiledBigNatLib`
-(zero C, zero GMP). Pass `validatedOnly := true` to restrict library optimization
-strictly to formally validated `Lir.Opt` passes. -/
+(zero C, zero GMP). Pass `validatedOnly := true` to fail closed on any residual
+`.fail .natOverflow` in raw lowered LIR (`rawOvfs != 0`), mark library functions
+`conv := .internal` without `replaceNatOvfFunc`, and restrict every LIR body rewrite
+in `optimizeBigNatLib` strictly to formally validated `Lir.Opt` passes. -/
 def compileLibrary (lib : FrozenLibrary) (validatedOnly : Bool := false) :
     Except String CompiledBigNatLib := do
   let rootNames := lib.entryAddrs.map (·.1.leanName)
@@ -3820,9 +3828,13 @@ def compileLibrary (lib : FrozenLibrary) (validatedOnly : Bool := false) :
   let entries : List (SlowPathOp × FunId) :=
     (lib.entryAddrs.zip lowered.roots).map fun ((op, _), (fid, _)) => (op, fid)
   let rawOvfs := (checkLirHasNoNatOverflow lowered.program).length
+  if validatedOnly && rawOvfs != 0 then
+    throw s!"bignat link: --bignat-validated-lib refused {rawOvfs} residual .fail .natOverflow site(s) in raw library LIR"
   let noOvfProg : Lir.Program :=
     { lowered.program with
-      funcs := lowered.program.funcs.map fun f => replaceNatOvfFunc { f with conv := .internal } }
+      funcs := lowered.program.funcs.map fun f =>
+        let f' := { f with conv := .internal }
+        if validatedOnly then f' else replaceNatOvfFunc f' }
   let optProg := optimizeBigNatLib cfg.size (cfg.size + 3) cert.arrayPrims noOvfProg validatedOnly
   let funcs := optProg.funcs.toList
   pure
