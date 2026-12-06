@@ -106,7 +106,7 @@ const AIUR_SHRINKER_VK_CONTEXT: &str = "ix/stark-shrinker/aiur-wide/v3/vk";
 
 /// Maximum supported recursion hops for the v3 Aiur STARK shrinker (up to
 /// 8-hop `<500 KiB` chains, including 4-hop synthetic/compact chains and
-/// 5–6-hop real-root `11.9 MiB` `IXAGGR2` chains ending in `LeanTiling2V1`).
+/// up to 8-hop real-root `11.9 MiB` `IXAGGR2` chains ending in `LeanTiling2V1`).
 pub const MAX_AIUR_HOPS: u8 = 8;
 
 /// Default outer FRI parameters for `ix compress --stark` / `--stark-zk`
