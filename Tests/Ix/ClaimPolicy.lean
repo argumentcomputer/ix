@@ -788,32 +788,61 @@ def compiledAggrTests : IO Spec := do
     Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8 ++ ⟨#[2, 0, 0, 0, 0, 0, 2]⟩) == none &&
     Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8) == none
 
-  -- 10. Newly wired CLI flags on `aggregateCmd --dev-keys`, `checkCmd`, `proveBindingCmd`, `shardRefineCmd`, `codegenCmd`
+  -- 10. Newly wired CLI flags & Wave 6 Track 6E `--dev-keys` parity across all compiled-IxVM commands
   let extraCliFlagsOk :=
+    parseOk proveCmd [
+      "--ixvm-compiled", "c.ixa", "--dev-keys"
+    ] &&
     parseOk aggregateCmd [
       "--ixvm-compiled", "c.ixa", "--dev-keys", "--ixe", "e.ixe", "--ixes", "e.ixes"
     ] &&
     parseOk checkCmd [
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
-      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm"
+      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"
     ] &&
     parseOk proveBindingCmd [
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
-      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "e.ixe"
+      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys", "e.ixe"
     ] &&
     parseOk shardRefineCmd [
       "--ixes", "m.ixes", "--out", "o.ixes",
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
-      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "e.ixe"
+      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys", "e.ixe"
     ] &&
     parseOk codegenCmd [
       "--check", "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
-      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm"
+      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"
     ]
+
+  -- 11. Wave 6 Track 6E: `--dev-keys` fails closed without `--ixvm-compiled` (or `--compress` on `prove`),
+  --     and direct `prove --ixvm-compiled --dev-keys` clears the `ProveCmd` guard cleanly.
+  let runExitsNonZero (cmd : Cli.Cmd) (fn : Cli.Parsed → IO UInt32) (args : List String) : IO Bool := do
+    match cmd.parse args with
+    | .ok (_, parsed) => return (← fn parsed) != 0
+    | .error _ => return false
+  let proveDirectDevKeysPassesGuard ← match proveCmd.parse [
+      "--ixvm-compiled", "c.ixa", "--dev-keys", "--plan-only"] with
+    | .ok (_, parsed) =>
+      failsSaying (discard <| Ix.Cli.ProveCmd.runProveCmd parsed) "--plan-only requires --ixe and --ixes"
+    | .error _ => pure false
+  let formalAiurRunRefusesBareDevKeys ← match checkCmd.parse ["--dev-keys"] with
+    | .ok (_, parsed) =>
+      failsSaying (discard <| Ix.Cli.FormalAiur.run parsed false) "--dev-keys requires --ixvm-compiled"
+    | .error _ => pure false
+  let devKeysFailClosedOk :=
+    proveDirectDevKeysPassesGuard &&
+    formalAiurRunRefusesBareDevKeys &&
+    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--dev-keys"]) &&
+    (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--dev-keys", "e.ixe"]) &&
+    (← runExitsNonZero checkCmd Ix.Cli.CheckCmd.runCheckCmd ["--dev-keys"]) &&
+    (← runExitsNonZero aggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--dev-keys"]) &&
+    (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--check", "--dev-keys"]) &&
+    (← runExitsNonZero shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
+      ["--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
 
   return do
     itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned pkg digest with matching baked key"
@@ -845,8 +874,10 @@ def compiledAggrTests : IO Spec := do
       compressCatalogOk
     itBool "StarkShrinker.aiurEnvelopeIsZk extracts mode byte cleanly"
       hdrOk
-    itBool "aggregate --dev-keys, check, prove-binding, shard refine, and codegen accept compiled-IxVM pin flags"
+    itBool "prove, aggregate, check, prove-binding, shard refine, and codegen accept compiled-IxVM and --dev-keys flags"
       extraCliFlagsOk
+    itBool "--dev-keys fails closed without --ixvm-compiled (and direct prove --ixvm-compiled --dev-keys passes ProveCmd guard)"
+      devKeysFailClosedOk
 
 def suite : IO Spec := do
   let standing ← standingTests

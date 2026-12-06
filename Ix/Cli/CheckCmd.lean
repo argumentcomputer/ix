@@ -25,6 +25,8 @@ def texraySink : IO Unit := do
   TracingTexray.jsonSink path
 
 def runCheckCmd (p : Cli.Parsed) : IO UInt32 := do
+  if p.hasFlag "dev-keys" && !FormalAiur.compiledIxvmSelected p then
+    IO.eprintln "--dev-keys requires --ixvm-compiled"; return 1
   texraySink
   FormalAiur.run p false
 
@@ -45,6 +47,7 @@ def checkCmd : Cli.Cmd := `[Cli|
     "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST)."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin)."
     "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact."
+    "dev-keys"; "With --ixvm-compiled: allow an unpinned compiled IxVM artifact when no ixvm-c pin or explicit digest is set (not production-secure)."
     "keep-going";           "Continue past failures and report them at the end instead of halting on the first."
     "ixe"       : String;   "Path to a serialized `.ixe` env. When set, the binary reads the env from disk instead of using the compiled-in Lean env."
     "claim"     : String;   "32-byte hex address of a persisted `Ix.Claim` in `~/.ix/store/`. When set, runs the `verify_claim` entrypoint once over the claim's witness against the `--ixe` env (single execution, skips per-const iteration)."

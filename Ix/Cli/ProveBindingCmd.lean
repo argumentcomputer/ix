@@ -25,6 +25,8 @@ public section
 namespace Ix.Cli.ProveBindingCmd
 
 def runProveBinding (p : Cli.Parsed) : IO UInt32 := do
+  if p.hasFlag "dev-keys" && !FormalAiur.compiledIxvmSelected p then
+    IO.eprintln "--dev-keys requires --ixvm-compiled"; return 1
   let some ixeArg := p.positionalArg? "ixe"
     | p.printError "error: must specify <ixe>"; return 1
   let path := ixeArg.as! String
@@ -80,6 +82,7 @@ def proveBindingCmd : Cli.Cmd := `[Cli|
     "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST)."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin)."
     "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact."
+    "dev-keys"; "With --ixvm-compiled: allow an unpinned compiled IxVM artifact when no ixvm-c pin or explicit digest is set (not production-secure)."
     "gpu-device" : Nat; "Use this CUDA device with the Aiur host (requires a CUDA build)."
     "shard-rows" : Nat; "Maximum rows per function/memory chip per trace shard (power of two; default 0)."
     "retention" : String; "What the batch keeps between its two rounds: auto, retain, or regenerate."

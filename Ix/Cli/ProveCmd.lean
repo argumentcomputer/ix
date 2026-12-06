@@ -55,8 +55,8 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
           IO.eprintln s!"Compression will use {← Ix.Cli.CompressCmd.preflight p opts}."
           pure (some opts)
         catch e => IO.eprintln s!"--compress: {e}"; return 1
-  if p.hasFlag "dev-keys" && compress?.isNone && !(aggregate && FormalAiur.compiledIxvmSelected p) then
-    IO.eprintln "--dev-keys requires --compress (or --ixvm-compiled with --aggregate/--lanes)"; return 1
+  if p.hasFlag "dev-keys" && compress?.isNone && !FormalAiur.compiledIxvmSelected p then
+    IO.eprintln "--dev-keys requires --compress or --ixvm-compiled"; return 1
   if p.hasFlag "lanes" || p.hasFlag "aggregate" || compress?.isSome then
     let onRoot : Address → IO Unit := match compress? with
       | none => fun _ => pure ()
@@ -117,7 +117,7 @@ def proveCmd : Cli.Cmd := `[Cli|
     "skip-proven";      "With --ixes: before executing a leaf, look its claim up in the shard-proof index (`~/.ix/cache/formal-shard-proofs/<claim-digest>`); a recorded proof that decodes, bundles exactly that claim and verifies natively is reused — its address printed, nothing executed — instead of proving again. How a partially proved partition resumes after a refinement. Aggregation always resumes this way."
     "no-index";         "Neither read nor write the shard-proof index (every persisted proof is normally recorded there under its claim digest)."
     "compress" : String; "With --ixe and --ixes: shrink the aggregate root into a transparent STARK, `stark` (v6) or `stark-zk` (hiding v6-zk; `stark-128` and `stark-128-zk` are accepted as aliases), as `ix compress` does, and print the new proof's address after the root's. KZG/SNARK output (`kzg`, `plonk`, `groth16`) is refused: it needs `ix compress --aiur-stages` on the printed root, a legacy pairing endpoint not supported in production."
-    "dev-keys"; "With --compress: shrink with unpinned development keys, as `ix compress --dev-keys` does; only `ix verify --dev-keys` accepts the result."
+    "dev-keys"; "With --compress or --ixvm-compiled: allow unpinned development shrinker keys (as `ix compress --dev-keys` does; only `ix verify --dev-keys` accepts the result) or unpinned compiled IxVM artifacts (not production-secure)."
     "max-ram" : Nat;    "Aiur: the whole process's RAM budget in GiB, across all --jobs or --lanes (default: MemTotal less 20%). Pass it only to prove under less, such as a harness's cgroup limit."
 
   ARGS:

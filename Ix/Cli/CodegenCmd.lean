@@ -43,6 +43,8 @@ def emitRustRoleSpecs (checkOnly : Bool) : IO Bool := do
   return ok
 
 def runCodegenCmd (p : Cli.Parsed) : IO UInt32 := do
+  if p.hasFlag "dev-keys" && !FormalAiur.compiledIxvmSelected p then
+    IO.eprintln "--dev-keys requires --ixvm-compiled"; return 1
   let checkOnly := p.hasFlag "check"
   let ok ← emitRustRoleSpecs checkOnly
   if let some out := p.flag? "out" then
@@ -68,6 +70,7 @@ def codegenCmd : Cli.Cmd := `[Cli|
     "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST)."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin)."
     "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact."
+    "dev-keys"; "With --out and --ixvm-compiled: allow an unpinned compiled IxVM artifact when no ixvm-c pin or explicit digest is set (not production-secure)."
     "aggr-artifact" : String; "With --out, use this trusted aggregation artifact instead of compiling one."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
     "fixed-ixvm-vk"; "With --out, generate the aggregation native executor from the fixed kind=0 IxVM verifying-key circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK (or IX_AGGR_FIXED_IXVM_VK=1)."

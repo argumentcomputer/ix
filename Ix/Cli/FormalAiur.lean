@@ -913,6 +913,9 @@ def checkCompiledProvingIdentity (p : Cli.Parsed) (selected : Selected) : IO Uni
     if let some wantEntry := expectedEntry? then
       unless index == wantEntry do
         throw (IO.userError s!"compiled IxVM entry function index {index} does not match pinned {wantEntry}")
+    if p.hasFlag "dev-keys" && explicitPkg?.isNone && explicitVk?.isNone then
+      IO.eprintln "[aiur] WARNING: proving/checking compiled IxVM artifact without an authoritative \
+        digest pin (--dev-keys); not production-secure"
 
 /-- The programs of `targets`, in order, loaded into `registry` and checked
 against the linked native executors; misses compile concurrently. -/
@@ -1694,6 +1697,8 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
   for flag in #["direct-joins", "structural-above", "range", "no-cache", "aggr-artifact",
       "fixed-ixvm-vk", "binding-proof"] do
     if p.hasFlag flag then throw (IO.userError s!"--{flag} requires --aggregate or --lanes")
+  if p.hasFlag "dev-keys" && !compiledIxvmSelected p then
+    throw (IO.userError "--dev-keys requires --ixvm-compiled")
   if p.hasFlag "texray" && (!prove || p.hasFlag "exec-only") then
     throw (IO.userError "--texray requires proving")
   let ixe := (p.flag? "ixe").map (·.as! String)

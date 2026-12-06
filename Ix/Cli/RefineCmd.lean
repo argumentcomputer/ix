@@ -40,7 +40,8 @@ def checkArgs (ixe manifest out : String) (shards report : Option String)
     (budgetGib concurrent : Nat) (index : Bool) (execRam : Option Nat := none)
     (ixvmCompiled : Option String := none) (ixvmCompiledPin : Option String := none)
     (ixvmCompiledDigest : Option String := none) (ixvmCompiledVkDigest : Option String := none)
-    (ixvmCompiledEntry : Option Nat := none) (allowUncertifiedIxvm : Bool := false) :
+    (ixvmCompiledEntry : Option Nat := none) (allowUncertifiedIxvm : Bool := false)
+    (devKeys : Bool := false) :
     Array String :=
   #["check", "--ixe", ixe, "--ixes", manifest, "--out-ixes", out,
     "--ram-budget", toString budgetGib, "--jobs", toString concurrent,
@@ -55,20 +56,23 @@ def checkArgs (ixe manifest out : String) (shards report : Option String)
     ++ (match ixvmCompiledVkDigest with | some s => #["--ixvm-compiled-vk-digest", s] | none => #[])
     ++ (match ixvmCompiledEntry with | some n => #["--ixvm-compiled-entry", toString n] | none => #[])
     ++ (if allowUncertifiedIxvm then #["--allow-uncertified-ixvm"] else #[])
+    ++ (if devKeys then #["--dev-keys"] else #[])
 
 #guard checkArgs "e.ixe" "m.ixes" "o.ixes" none none 64 3 true ==
   #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
     "--ram-budget", "64", "--jobs", "3", "--keep-going", "--skip-proven"]
 
 #guard checkArgs "e.ixe" "m.ixes" "o.ixes" none none 64 3 true none
-    (some "c.ixa") (some "c.pin") (some "pkghex") (some "vkhex") (some 0) true ==
+    (some "c.ixa") (some "c.pin") (some "pkghex") (some "vkhex") (some 0) true true ==
   #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
     "--ram-budget", "64", "--jobs", "3", "--keep-going", "--skip-proven",
     "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
     "--ixvm-compiled-digest", "pkghex", "--ixvm-compiled-vk-digest", "vkhex",
-    "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm"]
+    "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"]
 
 def runShardRefineCmd (p : Cli.Parsed) : IO UInt32 := do
+  if p.hasFlag "dev-keys" && !FormalAiur.compiledIxvmSelected p then
+    IO.eprintln "--dev-keys requires --ixvm-compiled"; return 1
   let some pathArg := p.positionalArg? "path"
     | p.printError "error: must specify <path> to a .ixe file"; return 1
   let ixePath := pathArg.as! String
@@ -91,6 +95,7 @@ def runShardRefineCmd (p : Cli.Parsed) : IO UInt32 := do
     ((p.flag? "ixvm-compiled-vk-digest").map (·.as! String))
     ((p.flag? "ixvm-compiled-entry").map (·.as! Nat))
     (p.hasFlag "allow-uncertified-ixvm")
+    (p.hasFlag "dev-keys")
   FormalAiur.commandStatus (← IO.appPath).toString args
 
 end Ix.Cli.RefineCmd
@@ -115,6 +120,7 @@ def shardRefineCmd : Cli.Cmd := `[Cli|
     "ixvm-compiled-vk-digest" : String; "Pin the BLAKE3 digest of the compiled IxVM Protocol v6 VK forwarded to `ix check`."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index forwarded to `ix check`."
     "allow-uncertified-ixvm"; "With --ixvm-compiled: forward --allow-uncertified-ixvm to `ix check`."
+    "dev-keys"; "With --ixvm-compiled: forward --dev-keys to `ix check` (not production-secure)."
 
   ARGS:
     path : String; "Path to the serialized `.ixe` environment the manifest partitions."
