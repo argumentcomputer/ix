@@ -20,7 +20,7 @@ Ixon typechecking and evaluation (**IxVM**).
 | **Ixon & Certified Compiler** | `Ix/CompileM.lean`, `Ix/Cert/`, `docs/Ixon.md` | Alpha-invariant content-addressed wire format (v5) and certified Lean-to-Ixon compiler (`Ix.Cert.compileReport`, proved by `Ix.Cert.CompileCorrect`). |
 | **IxCK** | `IxCK/Kernel/`, `docs/kernel.md` | Certified Ixon typechecker derived from [con-leche](https://github.com/leanprover/con-leche). `Ix.Kernel.Admission.checkBytes_has_model` proves every accepted environment has a model in any set theory with an $\omega$-chain of Grothendieck universes (`checkBytes_no_proof_of_False`). |
 | **IxVM & Formal Aiur** | `Aiur/`, `IxVM/`, `MultiStark/`, `crates/aiur/`, `crates/ixvm/`, `crates/ix-prover/` | First-order zkDSL and formal Aiur circuit implementation of Ixon typechecking and evaluation with recursive multi-STARK aggregation (`ix shard`, `ix prove`, `ix verify`) and optional CUDA acceleration. |
-| **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | Pure-Lean and Rust Protocol `v6` STARK verifiers backed by [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`8adc945`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress --stark`, ~361–405 KiB `IXSTARK6` v3, zero trusted setup). |
+| **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | Pure-Lean and Rust Protocol `v6` STARK verifiers backed by [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`927cad7`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress --stark`, ~361–405 KiB `IXSTARK6` v3, zero trusted setup). |
 | **IxCC (Certified x86-64)** | `IxCC/`, [IxCC/README.md](IxCC/README.md) | Certified Ixon-to-x86-64 native compiler with rechecked intermediate certificates (`ixcc compile`, `check-cert`, `verify-exe`). Zero-RC and plain-RC routes carry covered provenance (`provenanceCovered = true`); arbitrary-precision `--bignat` uses lib-pinned partial replay (`uncertifiedPolicyBit` set while `lowerRepBig` refinement remains unproved). |
 | **IxCCAiur (Certified Aiur)** | `IxCCAiur/`, [IxCCAiur/README.md](IxCCAiur/README.md) | Certified Lean-to-Formal-Aiur circuit compiler (`open scoped Ix.Circuit`) compiling IxCC FIR directly to Formal Aiur circuits across Goldilocks, BN254 `Fr`, and BLS12-381 `Fr`. |
 | **P2P Artifact Sharing** | `Ix/Cli/ServeCmd.lean`, `Ix/Cli/ConnectCmd.lean` | Content-addressed Ixon exchange over [iroh](https://www.iroh.computer/) (`ix serve`, `ix connect`). |
@@ -52,7 +52,7 @@ circuit compiler.
   by design. `OuterCompact.outerVerify_zk_sound_bits_123_7` / `outerVerify_zk_sound_bits_123`
   prove 123.7-bit / 123-bit classical ROM soundness on the outer circuit (inner
   verification under the recursive-composition heuristic; QROM is out of 0.5 scope).
-  CertiFRI (`8adc945`) proves an honest-verifier zero-knowledge (HVZK) theorem in the
+  CertiFRI (`927cad7`) proves an honest-verifier zero-knowledge (HVZK) theorem in the
   random-oracle model for a Lean model of `v6-zk`, while no hiding property is proved
   for the shipped Rust prover.
 - **Legacy pairing demonstrations (not supported in production):** BN254 and
