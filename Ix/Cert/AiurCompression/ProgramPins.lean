@@ -1,8 +1,11 @@
 import Blake3.Pure
 import MultiStark.Program
 import MultiStark.CompressGL
+import MultiStark.CompressGLFixed
 import MultiStark.BN.KzgPackedTerminal
+import MultiStark.CompressNarrowFixed
 import MultiStark.CompressFinal
+import MultiStark.CompressFinalNarrow
 import Aiur.Library.Field.BLS12381.Prime
 import Ix.Cert.AiurCompression.StatementBinding
 import Ix.Cert.Aggr.Shapes
@@ -30,17 +33,16 @@ L3 BN254 Aiur compression pipeline:
      compressBN, compressBNPacked, kzgPackedDeserialize}`): pinned verbatim by module/function AST.
    - Pure `MultiStark.Final.source cfg`: `finalSource_ok_spec` proves both `FinalConfigValid cfg`
      and exact function-list AST identity of all 5 `CompressFinal` functions.
-3. **Ready-to-Snap Exact AST Pins for Key-Embedding Templates (`CompressGLFixedExactPinned`,
-   `NarrowFixedExactPinned`, `FinalNarrowExactPinned`):**
-   `MultiStark.{CompressGLFixed,NarrowFixed,FinalNarrow}.source` currently invoke `@[extern]`
-   `Blake3.Rust.hash` (whose Lean definition pulls in a `native_decide` axiom). To keep every
-   audited theorem strictly within `[propext, Classical.choice, Quot.sound]`, this module defines
-   the exact expected function-list ASTs matching `CompressGLFixed.lean`,
-   `CompressNarrowFixed.lean`, and `CompressFinalNarrow.lean` verbatim — ready to instantiate
-   directly once those three modules switch from `Blake3.Rust.hash` to `Blake3.Pure.hash`.
+3. **Direct Exact AST Pins for Key-Embedding Runtime Generators (`CompressGLFixed`,
+   `NarrowFixed`, `FinalNarrow`):**
+   `MultiStark.{CompressGLFixed,NarrowFixed,FinalNarrow}.{source,program}` all use pure-Lean
+   `Blake3.Pure.hash`, so their actual runtime generators are pinned directly against
+   `CompressGLFixedExactPinned`, `NarrowFixedExactPinned`, and `FinalNarrowExactPinned`
+   (`compressGLFixed{Source,Program}_exact_pinned`, `narrowFixed{Source,Program}_exact_pinned`,
+   `finalNarrow{Source,Program}_ok_spec`) strictly within `[propext, Classical.choice, Quot.sound]`.
 4. **Constructive Mutation Rejection (`exactPin_rejects_dropped_anchor_check`):**
    Proves that removing `KzgIO::equal_bytes(anchors, anchor_stream(expected_anchors))` from
-   `CompressFinalNarrow::verify_accumulator_v1` is constructively rejected by `FinalNarrowExactPinned`.
+   `CompressFinalNarrow::folded` is constructively rejected by `FinalNarrowExactPinned`.
 5. **Relation to `IxCCAiur` Compiled Artifacts:**
    For Lean-compiled compression stages emitted through `IxCCAiur`,
    `IxCC.AiurBackend.CompiledCert.Cert` (`IxCCAiur/IxCCAiur/CompiledCert.lean`) pins the
@@ -579,8 +581,8 @@ theorem finalSource_ok_spec {cfg : MultiStark.Final.Configuration} {prog : Modul
 
 /-! ## 5. Exact Expected-AST Pins for Key-Embedding Templates (`CompressGLFixed`, `NarrowFixed`, `FinalNarrow`) -/
 
-/-- Exact canonical template AST of `MultiStark.CompressGLFixed` (ready to pin
-`MultiStark.CompressGLFixed.program` directly once `Blake3.Pure` replaces `Blake3.Rust.hash`). -/
+/-- Exact canonical template AST of `MultiStark.CompressGLFixed`, matched directly against
+`MultiStark.CompressGLFixed.{source,program}`. -/
 def expectedCompressGLFixedTemplate : Modules.Program Nat := aiur⟦
 module CompressGL {
   const KEY_WORDS: Field = 0;
@@ -735,7 +737,7 @@ module CompressFinalNarrow {
     KzgAccumulator::unpack([a0,a1,b0,b1])
   }
 
-  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;18] {
+  fn folded(statement_low:Field,statement_high:Field)->[Field;4] {
     let statement=statement(statement_low,statement_high);
     let (policy_digest,expected_anchors,stage,_last_stage)=configuration();
     let (policy_bytes,policy_length)=KzgIO::sized_channel(4);
@@ -752,7 +754,15 @@ module CompressFinalNarrow {
     let (previous_a,previous_b)=previous(values(claims,0),policy_digest,stage,statement);
     let (transcript,current_a,current_b)=KzgPackedTerminal::verify_key(key,KzgPackedDeserialize::proof(KzgIO::channel(3)),claims);
     let (a,b)=CompressBNPacked::fold(transcript,policy_digest,statement,stage,key_digest,previous_a,previous_b,current_a,current_b);
-    let points=BN254G1Encoding::from_chunks(KzgAccumulator::pack(a,b));
+    KzgAccumulator::pack(a,b)
+  }
+
+  fn verify_v1(statement_low:Field,statement_high:Field)->() {
+    BN254Pairing::check_chunks(folded(statement_low,statement_high))
+  }
+
+  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;18] {
+    let points=BN254G1Encoding::from_chunks(folded(statement_low,statement_high));
     let a=BN254G1::to_raw(points.0);
     let b=BN254G1::to_raw(points.1);
     [a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],
@@ -786,7 +796,7 @@ def FinalNarrowExactPinned {α : Type} [NatCast α] (prog : Modules.Program α) 
     (expectedFinalNarrowFunctions.map (mapAstFunction Nat.cast))
 
 /-- Mutated `CompressFinalNarrow` template with `KzgIO::equal_bytes(anchors, anchor_stream(expected_anchors))`
-deleted (a mutation that call-name/assertion-count lower bounds failed to detect). -/
+deleted from `folded` (a mutation that call-name/assertion-count lower bounds failed to detect). -/
 def mutatedFinalNarrowNoAnchorCheck : Modules.Program Nat := aiur⟦
 module CompressFinalNarrow {
   type Digest=KzgIO::Digest;
@@ -848,7 +858,7 @@ module CompressFinalNarrow {
     KzgAccumulator::unpack([a0,a1,b0,b1])
   }
 
-  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;18] {
+  fn folded(statement_low:Field,statement_high:Field)->[Field;4] {
     let statement=statement(statement_low,statement_high);
     let (policy_digest,expected_anchors,stage,_last_stage)=configuration();
     let (policy_bytes,policy_length)=KzgIO::sized_channel(4);
@@ -865,7 +875,15 @@ module CompressFinalNarrow {
     let (previous_a,previous_b)=previous(values(claims,0),policy_digest,stage,statement);
     let (transcript,current_a,current_b)=KzgPackedTerminal::verify_key(key,KzgPackedDeserialize::proof(KzgIO::channel(3)),claims);
     let (a,b)=CompressBNPacked::fold(transcript,policy_digest,statement,stage,key_digest,previous_a,previous_b,current_a,current_b);
-    let points=BN254G1Encoding::from_chunks(KzgAccumulator::pack(a,b));
+    KzgAccumulator::pack(a,b)
+  }
+
+  fn verify_v1(statement_low:Field,statement_high:Field)->() {
+    BN254Pairing::check_chunks(folded(statement_low,statement_high))
+  }
+
+  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;18] {
+    let points=BN254G1Encoding::from_chunks(folded(statement_low,statement_high));
     let a=BN254G1::to_raw(points.0);
     let b=BN254G1::to_raw(points.1);
     [a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],
@@ -990,9 +1008,8 @@ private theorem mapAstFunction_natCast (f0 : Generic.Function Nat) :
 
 /-- **Constructive Mutation Rejection (`exactPin_rejects_dropped_anchor_check`):**
 Deleting `KzgIO::equal_bytes(anchors, anchor_stream(expected_anchors))` from
-`CompressFinalNarrow::verify_accumulator_v1` (even while still calling `anchor_stream` and
-keeping all other callees and assertions intact!) is constructively rejected by
-`FinalNarrowExactPinned`. -/
+`CompressFinalNarrow::folded` (even while still calling `anchor_stream` and keeping all other
+callees and assertions intact!) is constructively rejected by `FinalNarrowExactPinned`. -/
 theorem exactPin_rejects_dropped_anchor_check :
     ¬ FinalNarrowExactPinned (α := Nat) mutatedFinalNarrowNoAnchorCheck := by
   intro h
@@ -1004,6 +1021,177 @@ theorem exactPin_rejects_dropped_anchor_check :
   have h5 := congrArg (fun o => o.bind fun fs => fs[5]?.map (·.body)) h
   simp [findModuleFunctions?, mutatedFinalNarrowNoAnchorCheck, expectedFinalNarrowFunctions,
     expectedFinalNarrowTemplate, Modules.Program.findModule?] at h5
+
+/-! ## 5b. Direct Runtime-Generator Exact-AST Pins (`CompressGLFixed`, `NarrowFixed`, `FinalNarrow`) -/
+
+private theorem except_bind_ok {ε α β : Type} {ma : Except ε α} {f : α → Except ε β} {b : β}
+    (h : (ma >>= f) = .ok b) : ∃ a, ma = .ok a ∧ f a = .ok b := by
+  cases ma with
+  | error e => simp [bind, Except.bind] at h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem findModule?_append_none_left {α : Type} (p q : Modules.Program α) (modName : String)
+    (hp : p.findModule? modName = none) :
+    (p.append q).findModule? modName = q.findModule? modName := by
+  unfold Modules.Program.findModule? Modules.Program.append at *
+  rw [List.find?_append, hp, Option.none_or]
+
+private theorem findModuleFunctions?_append_none_left {α : Type} (p q : Modules.Program α)
+    (modName : String) (hp : p.findModule? modName = none) :
+    findModuleFunctions? (p.append q) modName = findModuleFunctions? q modName := by
+  unfold findModuleFunctions?
+  rw [findModule?_append_none_left p q modName hp]
+
+private theorem findModule?_map_eq_none {α β : Type} (f : α → β) (p : Modules.Program α)
+    (modName : String) (hp : p.findModule? modName = none) :
+    (p.map f).findModule? modName = none := by
+  unfold Modules.Program.findModule? Modules.Program.map at *
+  rw [list_find?_map_eq _ _ (fun m => m.name == modName) (fun _ => rfl), hp]
+  rfl
+
+private theorem findModule?_toField_eq_none (β : Type) [NatCast β] (p : Modules.Program Nat)
+    (modName : String) (hp : p.findModule? modName = none) :
+    (p.toField β).findModule? modName = none :=
+  findModule?_map_eq_none Nat.cast p modName hp
+
+private theorem findModule?_map_modules_name {α : Type} (p : Modules.Program α)
+    (f : Modules.Module α → Modules.Module α)
+    (hname : ∀ m, (f m).name = m.name) (modName : String)
+    (hp : p.findModule? modName = none) :
+    ({ p with modules := p.modules.map f }).findModule? modName = none := by
+  unfold Modules.Program.findModule? at *
+  rw [list_find?_map_eq f (fun m => m.name == modName) (fun m => m.name == modName)
+    (fun m => by rw [hname m]), hp]
+  rfl
+
+/-- **Stage 2 Key-Embedding Source Pin (`compressGLFixedSource_exact_pinned`):**
+For every `key : ByteArray`, `MultiStark.CompressGLFixed.source key` satisfies exact function-list
+AST identity `CompressGLFixedExactPinned`. -/
+theorem compressGLFixedSource_exact_pinned (key : ByteArray) :
+    CompressGLFixedExactPinned (α := Nat) (MultiStark.CompressGLFixed.source key) := by
+  unfold CompressGLFixedExactPinned moduleFunctionsExactPinned MultiStark.CompressGLFixed.source
+  have hmap : expectedCompressGLFixedFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedCompressGLFixedFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap]
+  refine (findModuleFunctions?_map_modules _ _ _ ?_ ?_ _).trans rfl
+  · intro _; rfl
+  · intro m; cases m.body <;> rfl
+
+private theorem compressGLFixed_prefix_no_compressGL :
+    let libPrefix : Modules.Program MultiStark.CompressGL.F :=
+      (Aiur.Library.Blake3.BN254.program.append
+        (Aiur.Library.Option.declarations.toField MultiStark.CompressGL.F)).append
+        Aiur.Library.Field.Goldilocks.Emulated.program
+    (libPrefix.findModule? "CompressGL").isNone = true ∧
+    (MultiStark.compressWrapSource.findModule? "CompressGL").isNone = true := by
+  refine ⟨by decide, by decide⟩
+
+/-- **Stage 2 Key-Embedding Program Pin (`compressGLFixedProgram_exact_pinned`):**
+For every `key : ByteArray`, the full compiled program `MultiStark.CompressGLFixed.program key`
+contains the exact `CompressGL` function-list AST (`CompressGLFixedExactPinned`). -/
+theorem compressGLFixedProgram_exact_pinned (key : ByteArray) :
+    CompressGLFixedExactPinned (α := MultiStark.CompressGL.F)
+      (MultiStark.CompressGLFixed.program key) := by
+  unfold CompressGLFixedExactPinned moduleFunctionsExactPinned MultiStark.CompressGLFixed.program
+  obtain ⟨hLibB, hWrapB⟩ := compressGLFixed_prefix_no_compressGL
+  have hLib :
+      ((Aiur.Library.Blake3.BN254.program.append
+        (Aiur.Library.Option.declarations.toField MultiStark.CompressGL.F)).append
+        Aiur.Library.Field.Goldilocks.Emulated.program).findModule? "CompressGL" = none :=
+    Option.isNone_iff_eq_none.mp hLibB
+  have hWrap : MultiStark.compressWrapSource.findModule? "CompressGL" = none :=
+    Option.isNone_iff_eq_none.mp hWrapB
+  rw [findModuleFunctions?_append_none_left _ _ "CompressGL" hLib]
+  rw [Modules.Program.toField, findModuleFunctions?_map]
+  rw [findModuleFunctions?_append_none_left _ _ "CompressGL" hWrap]
+  have hsrc := compressGLFixedSource_exact_pinned key
+  unfold CompressGLFixedExactPinned moduleFunctionsExactPinned at hsrc
+  have hmap : expectedCompressGLFixedFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedCompressGLFixedFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap] at hsrc
+  rw [hsrc]
+  rfl
+
+/-- **Stage 3 Key-Embedding Source Pin (`narrowFixedSource_exact_pinned`):**
+For every `key : ByteArray`, `MultiStark.NarrowFixed.source key` satisfies exact function-list AST
+identity `NarrowFixedExactPinned`. -/
+theorem narrowFixedSource_exact_pinned (key : ByteArray) :
+    NarrowFixedExactPinned (α := Nat) (MultiStark.NarrowFixed.source key) := by
+  unfold NarrowFixedExactPinned moduleFunctionsExactPinned MultiStark.NarrowFixed.source
+  have hmap : expectedNarrowFixedFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedNarrowFixedFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap]
+  refine (findModuleFunctions?_map_modules _ _ _ ?_ ?_ _).trans rfl
+  · intro _; rfl
+  · intro m; cases m.body <;> rfl
+
+private theorem packedTerminal_withKey_findModule?_none {key : ByteArray}
+    {wk : Modules.Program Nat} {modName : String}
+    (hok : MultiStark.BN.PackedTerminal.withKey key = .ok wk)
+    (hsrc : MultiStark.Source.kzgPackedTerminal.findModule? modName = none) :
+    wk.findModule? modName = none := by
+  unfold MultiStark.BN.PackedTerminal.withKey at hok
+  obtain ⟨parsed, _, hok⟩ := except_bind_ok hok
+  obtain ⟨templates, _, hok⟩ := except_bind_ok hok
+  obtain ⟨st, _, hok⟩ := except_bind_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  refine findModule?_map_modules_name MultiStark.Source.kzgPackedTerminal _ ?_ modName hsrc
+  intro _; rfl
+
+private theorem packedTerminal_program_no_narrow_or_final :
+    (MultiStark.BN.Packed.program.findModule? "CompressNarrowFixed").isNone = true ∧
+    (MultiStark.Source.kzgPackedTerminal.findModule? "CompressNarrowFixed").isNone = true ∧
+    (MultiStark.BN.Packed.program.findModule? "CompressFinalNarrow").isNone = true ∧
+    (MultiStark.Source.kzgPackedTerminal.findModule? "CompressFinalNarrow").isNone = true := by
+  refine ⟨by decide, by decide, by decide, by decide⟩
+
+private theorem packedTerminal_program_findModule?_none {key : ByteArray}
+    {verifier : Modules.Program MultiStark.BN.F} {modName : String}
+    (hok : MultiStark.BN.PackedTerminal.program key = .ok verifier)
+    (hPacked : MultiStark.BN.Packed.program.findModule? modName = none)
+    (hTerm : MultiStark.Source.kzgPackedTerminal.findModule? modName = none) :
+    verifier.findModule? modName = none := by
+  unfold MultiStark.BN.PackedTerminal.program at hok
+  obtain ⟨wk, hwk, hok⟩ := except_bind_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  rw [findModule?_append_none_left _ _ modName hPacked]
+  exact findModule?_toField_eq_none MultiStark.BN.F _ modName
+    (packedTerminal_withKey_findModule?_none hwk hTerm)
+
+/-- **Stage 3 Key-Embedding Program Pin (`narrowFixedProgram_exact_pinned`):**
+Whenever `MultiStark.NarrowFixed.program key = .ok prog`, the full compiled program `prog`
+contains the exact `CompressNarrowFixed` function-list AST (`NarrowFixedExactPinned`). -/
+theorem narrowFixedProgram_exact_pinned {key : ByteArray}
+    {prog : Modules.Program MultiStark.BN.F}
+    (hok : MultiStark.NarrowFixed.program key = .ok prog) :
+    NarrowFixedExactPinned prog := by
+  unfold MultiStark.NarrowFixed.program at hok
+  obtain ⟨verifier, hver, hok⟩ := except_bind_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  obtain ⟨hP1, hT1, _, _⟩ := packedTerminal_program_no_narrow_or_final
+  have hVerNone : verifier.findModule? "CompressNarrowFixed" = none :=
+    packedTerminal_program_findModule?_none hver
+      (Option.isNone_iff_eq_none.mp hP1) (Option.isNone_iff_eq_none.mp hT1)
+  unfold NarrowFixedExactPinned moduleFunctionsExactPinned
+  rw [findModuleFunctions?_append_none_left _ _ "CompressNarrowFixed" hVerNone]
+  rw [Modules.Program.toField, findModuleFunctions?_map]
+  have hsrc := narrowFixedSource_exact_pinned key
+  unfold NarrowFixedExactPinned moduleFunctionsExactPinned at hsrc
+  have hmap : expectedNarrowFixedFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedNarrowFixedFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap] at hsrc
+  rw [hsrc]
+  rfl
 
 /-! ## 6. Narrow-Terminal Configuration Validation (`validateFinalNarrowConfig`) -/
 
@@ -1081,6 +1269,146 @@ theorem validateFinalNarrowConfig_rejects_wrong_header_width
     validateFinalNarrowConfig cfg headers ≠ .ok () := by
   intro hok
   exact hwidth (validateFinalNarrowConfig_ok_spec hok).headers_cover_step_v1
+
+/-- **Stage 4 Pure Export-Time Soundness + Exact AST Pin for `MultiStark.FinalNarrow.source`:**
+Whenever `MultiStark.FinalNarrow.source cfg headers key = .ok prog`, BOTH
+`FinalNarrowConfigValid cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩)` AND exact
+function-list AST identity `FinalNarrowExactPinned prog` hold! -/
+theorem finalNarrowSource_ok_spec {cfg : MultiStark.Final.Configuration}
+    {headers : List MultiStark.FinalNarrow.Header} {key : ByteArray}
+    {prog : Modules.Program Nat}
+    (hok : MultiStark.FinalNarrow.source cfg headers key = .ok prog) :
+    FinalNarrowConfigValid cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩) ∧
+      FinalNarrowExactPinned prog := by
+  unfold MultiStark.FinalNarrow.source at hok
+  obtain ⟨hpolT, hok⟩ := except_guard_ok hok
+  obtain ⟨hancT, hok⟩ := except_guard_ok hok
+  obtain ⟨hstgT, hok⟩ := except_guard_ok hok
+  obtain ⟨hhdrT, hok⟩ := except_guard_ok hok
+  obtain ⟨hsumT, hok⟩ := except_guard_ok hok
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+    bne_iff_ne] at hpolT hancT hstgT hhdrT hsumT
+  have hValid : FinalNarrowConfigValid cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩) := by
+    refine ⟨hpolT.1, hpolT.2, hancT.1, hancT.2, hstgT.1.1, hstgT.1.2, hstgT.2, ?_, ?_, ?_⟩
+    · simpa using hhdrT.1
+    · intro h hh
+      rcases List.mem_map.mp hh with ⟨h0, hh0, rfl⟩
+      exact ⟨(hhdrT.2 h0 hh0).1.1, (hhdrT.2 h0 hh0).1.2, (hhdrT.2 h0 hh0).2⟩
+    · simpa [List.map_map, Function.comp_def] using hsumT
+  refine ⟨hValid, ?_⟩
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  unfold FinalNarrowExactPinned moduleFunctionsExactPinned
+  have hmap : expectedFinalNarrowFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedFinalNarrowFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap]
+  refine (findModuleFunctions?_map_modules _ _ _ ?_ ?_ _).trans rfl
+  · intro _; rfl
+  · intro m; cases m.body <;> rfl
+
+private theorem bn254_pairing_layers_no_finalNarrow :
+    (Aiur.Library.Field.BN254.Pairing.FqProducts.declarations.findModule?
+      "CompressFinalNarrow").isNone = true ∧
+    (Aiur.Library.Field.BN254.Pairing.Fp2.declarations.findModule?
+      "CompressFinalNarrow").isNone = true ∧
+    (Aiur.Library.Field.BN254.Pairing.Fp6.declarations.findModule?
+      "CompressFinalNarrow").isNone = true ∧
+    (Aiur.Library.Field.BN254.Pairing.Fp12.declarations.findModule?
+      "CompressFinalNarrow").isNone = true ∧
+    (Aiur.Library.Field.BN254.Pairing.signature.findModule?
+      "CompressFinalNarrow").isNone = true := by
+  refine ⟨by decide, by decide, by decide, by decide, by decide⟩
+
+private theorem bn254Pairing_declarations_findModule?_none {lines : List (List Nat)}
+    {pairing : Modules.Program Nat}
+    (hok : Aiur.Library.Field.BN254.Pairing.declarations lines = .ok pairing) :
+    pairing.findModule? "CompressFinalNarrow" = none := by
+  unfold Aiur.Library.Field.BN254.Pairing.declarations at hok
+  obtain ⟨_, hok⟩ := except_guard_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  have hSig : Aiur.Library.Field.BN254.Pairing.signature.findModule? "CompressFinalNarrow" = none :=
+    Option.isNone_iff_eq_none.mp bn254_pairing_layers_no_finalNarrow.2.2.2.2
+  refine findModule?_map_modules_name Aiur.Library.Field.BN254.Pairing.signature _ ?_
+    "CompressFinalNarrow" hSig
+  intro _; rfl
+
+/-- **Stage 4 Full-Program Soundness + Exact AST Pin for `MultiStark.FinalNarrow.program`:**
+Whenever `MultiStark.FinalNarrow.program cfg lines headers key = .ok prog`, BOTH
+`FinalNarrowConfigValid cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩)` AND exact
+function-list AST identity `FinalNarrowExactPinned prog` hold! -/
+theorem finalNarrowProgram_ok_spec {cfg : MultiStark.Final.Configuration}
+    {lines : List (List Nat)} {headers : List MultiStark.FinalNarrow.Header} {key : ByteArray}
+    {prog : Modules.Program MultiStark.BN.F}
+    (hok : MultiStark.FinalNarrow.program cfg lines headers key = .ok prog) :
+    FinalNarrowConfigValid cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩) ∧
+      FinalNarrowExactPinned prog := by
+  unfold MultiStark.FinalNarrow.program at hok
+  obtain ⟨_, _, hok⟩ := except_bind_ok hok
+  obtain ⟨verifier, hver, hok⟩ := except_bind_ok hok
+  obtain ⟨pairing, hpair, hok⟩ := except_bind_ok hok
+  obtain ⟨terminal, hterm, hok⟩ := except_bind_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  obtain ⟨hValid, hSrcPin⟩ := finalNarrowSource_ok_spec hterm
+  refine ⟨hValid, ?_⟩
+  obtain ⟨_, _, hP2, hT2⟩ := packedTerminal_program_no_narrow_or_final
+  obtain ⟨hFq, hFp2, hFp6, hFp12, _⟩ := bn254_pairing_layers_no_finalNarrow
+  have hVerNone : verifier.findModule? "CompressFinalNarrow" = none :=
+    packedTerminal_program_findModule?_none hver
+      (Option.isNone_iff_eq_none.mp hP2) (Option.isNone_iff_eq_none.mp hT2)
+  have hPairNone : pairing.findModule? "CompressFinalNarrow" = none :=
+    bn254Pairing_declarations_findModule?_none hpair
+  have hNonePrefix :
+      ((((((verifier.append
+          (Aiur.Library.Field.BN254.Pairing.FqProducts.declarations.toField MultiStark.BN.F)).append
+          (Aiur.Library.Field.BN254.Pairing.Fp2.declarations.toField MultiStark.BN.F)).append
+          (Aiur.Library.Field.BN254.Pairing.Fp6.declarations.toField MultiStark.BN.F)).append
+          (Aiur.Library.Field.BN254.Pairing.Fp12.declarations.toField MultiStark.BN.F)).append
+          (pairing.toField MultiStark.BN.F)).findModule? "CompressFinalNarrow") = none := by
+    have hFqN := findModule?_toField_eq_none MultiStark.BN.F _ _ (Option.isNone_iff_eq_none.mp hFq)
+    have hFp2N := findModule?_toField_eq_none MultiStark.BN.F _ _ (Option.isNone_iff_eq_none.mp hFp2)
+    have hFp6N := findModule?_toField_eq_none MultiStark.BN.F _ _ (Option.isNone_iff_eq_none.mp hFp6)
+    have hFp12N := findModule?_toField_eq_none MultiStark.BN.F _ _ (Option.isNone_iff_eq_none.mp hFp12)
+    have hPairN := findModule?_toField_eq_none MultiStark.BN.F _ _ hPairNone
+    have h1 : (verifier.append
+        (Aiur.Library.Field.BN254.Pairing.FqProducts.declarations.toField MultiStark.BN.F)).findModule?
+        "CompressFinalNarrow" = none := by
+      rw [findModule?_append_none_left _ _ _ hVerNone]; exact hFqN
+    have h2 : ((verifier.append
+        (Aiur.Library.Field.BN254.Pairing.FqProducts.declarations.toField MultiStark.BN.F)).append
+        (Aiur.Library.Field.BN254.Pairing.Fp2.declarations.toField MultiStark.BN.F)).findModule?
+        "CompressFinalNarrow" = none := by
+      rw [findModule?_append_none_left _ _ _ h1]; exact hFp2N
+    have h3 : (((verifier.append
+        (Aiur.Library.Field.BN254.Pairing.FqProducts.declarations.toField MultiStark.BN.F)).append
+        (Aiur.Library.Field.BN254.Pairing.Fp2.declarations.toField MultiStark.BN.F)).append
+        (Aiur.Library.Field.BN254.Pairing.Fp6.declarations.toField MultiStark.BN.F)).findModule?
+        "CompressFinalNarrow" = none := by
+      rw [findModule?_append_none_left _ _ _ h2]; exact hFp6N
+    have h4 : ((((verifier.append
+        (Aiur.Library.Field.BN254.Pairing.FqProducts.declarations.toField MultiStark.BN.F)).append
+        (Aiur.Library.Field.BN254.Pairing.Fp2.declarations.toField MultiStark.BN.F)).append
+        (Aiur.Library.Field.BN254.Pairing.Fp6.declarations.toField MultiStark.BN.F)).append
+        (Aiur.Library.Field.BN254.Pairing.Fp12.declarations.toField MultiStark.BN.F)).findModule?
+        "CompressFinalNarrow" = none := by
+      rw [findModule?_append_none_left _ _ _ h3]; exact hFp12N
+    rw [findModule?_append_none_left _ _ _ h4]
+    exact hPairN
+  unfold FinalNarrowExactPinned moduleFunctionsExactPinned
+  rw [findModuleFunctions?_append_none_left _ _ "CompressFinalNarrow" hNonePrefix]
+  rw [Modules.Program.toField, findModuleFunctions?_map]
+  unfold FinalNarrowExactPinned moduleFunctionsExactPinned at hSrcPin
+  have hmap : expectedFinalNarrowFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedFinalNarrowFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap] at hSrcPin
+  rw [hSrcPin]
+  rfl
 
 /-! ### Curve-Parameterized Narrow-Terminal Configuration Validation (BN254 & BLS12-381) -/
 

@@ -679,20 +679,106 @@ def compiledAggrTests : IO Spec := do
     aggrMaxValidOk && aggrMaxBadRefused && aggrMaxBadOptInUncert &&
     aggrOptNoneRefused && aggrOptNoneOptIn && aggrOptLowRefused && aggrOptHighOk
 
-  -- 7. P1-2: `CatalogAggregate.catalogTheoremLine` never prints `aggregated_root_catalog_sound` for compiled/uncertified
+  -- 7. P1-2 + Wave 5 Track 5A: `CatalogAggregate.catalogTheoremLine` matrix (raw IXAGGR2 + shrunk IXSTARK6 transparent/ZK, handwritten / certified dynamic / certified --fixed-ixvm-vk / uncertified)
   let contains (hay needle : String) : Bool := (hay.splitOn needle).length > 1
   let lineHand := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand
+  let lineHandCompact := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand true false
+  let lineHandZk := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand true true
   let lineCert := Ix.Cli.CatalogAggregate.catalogTheoremLine vcCert
+  let lineCertCompact := Ix.Cli.CatalogAggregate.catalogTheoremLine vcCert true false
+  let lineCertZk := Ix.Cli.CatalogAggregate.catalogTheoremLine vcCert true true
+  let lineFixed := Ix.Cli.CatalogAggregate.catalogTheoremLine vcFixed
+  let lineFixedCompact := Ix.Cli.CatalogAggregate.catalogTheoremLine vcFixed true false
+  let lineFixedZk := Ix.Cli.CatalogAggregate.catalogTheoremLine vcFixed true true
   let lineUncert := Ix.Cli.CatalogAggregate.catalogTheoremLine vcUncert
+  let lineUncertCompact := Ix.Cli.CatalogAggregate.catalogTheoremLine vcUncert true false
+  let lineUncertZk := Ix.Cli.CatalogAggregate.catalogTheoremLine vcUncert true true
   let catalogLineOk :=
     contains lineHand "aggregated_root_catalog_sound" &&
     !contains lineHand "theorem: none" &&
-    contains lineCert "theorem: none" &&
-    contains lineCert "CompiledIxVMAggrE2E" &&
+    contains lineHandCompact "aggregated_root_catalog_sound" &&
+    contains lineHandCompact "OuterCompact.outerVerify_sound" &&
+    !contains lineHandCompact "outerVerify_zk_sound" &&
+    contains lineHandZk "aggregated_root_catalog_sound" &&
+    contains lineHandZk "outerVerify_zk_sound_bits_123_7" &&
+    !contains lineHandZk "outerVerify_sound" &&
+    contains lineCert "Refine.H3.CompiledIxVMAggrE2E" &&
+    contains lineCert "compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap" &&
+    contains lineCert "HandwrittenAggrPcd" &&
+    !contains lineCert "FixedIxvmKey" &&
+    !contains lineCert "theorem: none" &&
     !contains lineCert "aggregated_root_catalog_sound" &&
+    contains lineFixed "Refine.H3.CompiledIxVMAggrE2E" &&
+    contains lineFixed "compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap" &&
+    contains lineFixed "HandwrittenAggrPcd" &&
+    contains lineFixed "FixedIxvmKey" &&
+    !contains lineFixed "theorem: none" &&
+    contains lineCertCompact "Refine.H3.CompiledIxVMOuterE2E" &&
+    contains lineCertCompact "compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
+    contains lineCertCompact "OuterCompact.outerVerify_sound" &&
+    !contains lineCertCompact "outerVerify_zk_sound" &&
+    !contains lineCertCompact "FixedIxvmKey" &&
+    !contains lineCertCompact "theorem: none" &&
+    contains lineFixedCompact "Refine.H3.CompiledIxVMOuterE2E" &&
+    contains lineFixedCompact "compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
+    contains lineFixedCompact "FixedIxvmKey" &&
+    contains lineFixedCompact "OuterCompact.outerVerify_sound" &&
+    !contains lineFixedCompact "outerVerify_zk_sound" &&
+    !contains lineFixedCompact "theorem: none" &&
+    contains lineCertZk "Refine.H3.CompiledIxVMOuterE2E" &&
+    contains lineCertZk "compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
+    contains lineCertZk "outerVerify_zk_sound_bits_123_7" &&
+    !contains lineCertZk "outerVerify_sound" &&
+    !contains lineCertZk "FixedIxvmKey" &&
+    !contains lineCertZk "theorem: none" &&
+    contains lineFixedZk "Refine.H3.CompiledIxVMOuterE2E" &&
+    contains lineFixedZk "compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
+    contains lineFixedZk "FixedIxvmKey" &&
+    contains lineFixedZk "outerVerify_zk_sound_bits_123_7" &&
+    !contains lineFixedZk "outerVerify_sound" &&
+    !contains lineFixedZk "theorem: none" &&
     contains lineUncert "theorem: none" &&
     contains lineUncert "WARNING" &&
-    !contains lineUncert "aggregated_root_catalog_sound"
+    !contains lineUncert "aggregated_root_catalog_sound" &&
+    !contains lineUncert "CompiledIxVMAggrE2E" &&
+    contains lineUncertCompact "theorem: none" &&
+    contains lineUncertCompact "WARNING" &&
+    !contains lineUncertCompact "CompiledIxVMOuterE2E" &&
+    contains lineUncertZk "theorem: none" &&
+    contains lineUncertZk "WARNING" &&
+    !contains lineUncertZk "CompiledIxVMOuterE2E"
+
+  -- 7b. Wave 5: 3-stage Catalog shrunk-STARK `CompressCmd.checkInput` + `admitForCompress`
+  let catalogClaim : Ix.Claim := .catalog (addr "catalog-members")
+  let dummyCatalogWrapper : Ixon.Proof := { claim := catalogClaim, proof := "IXAGGR2\x00".toUTF8 }
+  let checkCatalogStarkOk ← match ← (Ix.Cli.CompressCmd.checkInput dummyCatalogWrapper true).toBaseIO with
+    | .ok () => pure true
+    | .error _ => pure false
+  let checkCatalogNoStarkRefused ← failsSaying
+    (Ix.Cli.CompressCmd.checkInput dummyCatalogWrapper false)
+    "KZG/SNARK compression requires an aggregate CheckEnv proof"
+  let compressParsedStark ← match compressCmd.parse ["--stark", zeroHex] with
+    | .ok (_, parsed) => pure parsed
+    | .error _ => throw (IO.userError "failed to parse compress --stark")
+  let admitCatalogStarkOk ← match ←
+      (Ix.Cli.CompressCmd.admitForCompress compressParsedStark catalogClaim true
+        (.compiledAggregated false false)).toBaseIO with
+    | .ok stmt => pure (contains stmt "kind: catalog" && contains stmt "ix verify --aggregate --ixc")
+    | .error _ => pure false
+  let admitCatalogNoStarkRefused ← failsSaying
+    (discard <| Ix.Cli.CompressCmd.admitForCompress compressParsedStark catalogClaim false .aggregate)
+    "KZG/SNARK compression requires an aggregate CheckEnv proof"
+  let standaloneAdmitStillRefusesCatalog ← failsSaying
+    (discard <| Ix.Cli.ClaimPolicy.admit compressParsedStark catalogClaim (route := .aggregate))
+    "verify it with --aggregate --ixc"
+  let admitNonCatalogStillEnforced ← failsSaying
+    (discard <| Ix.Cli.CompressCmd.admitForCompress compressParsedStark
+      (.eval (mkCtx ()) (addr "in") (addr "out") none) true .aggregate)
+    "--allow-eval-claim"
+  let compressCatalogOk :=
+    checkCatalogStarkOk && checkCatalogNoStarkRefused &&
+    admitCatalogStarkOk && admitCatalogNoStarkRefused &&
+    standaloneAdmitStillRefusesCatalog && admitNonCatalogStillEnforced
 
   -- 8. P1-5: `StarkShrinker.aiurEnvelopeIsZk` mode byte inspection
   let hdrOk :=
@@ -753,8 +839,10 @@ def compiledAggrTests : IO Spec := do
        vcModifierWithoutSource && vcUnpinnedRefused)
     itBool "FormalAggregate.checkAggregatorRowCapHfuel refuses pins < 2^39 invalid at 2^39 unless --allow-uncertified-ixvm"
       p01Ok
-    itBool "CatalogAggregate.catalogTheoremLine withholds aggregated_root_catalog_sound for compiled/uncertified routes"
+    itBool "CatalogAggregate.catalogTheoremLine cites Track 5A Catalog E2E theorems across raw/shrunk/ZK/fixed-VK routes and withholds for uncertified"
       catalogLineOk
+    itBool "CompressCmd admits Catalog roots for --stark/--stark-zk while keeping standalone ClaimPolicy.admit and KZG fail-closed"
+      compressCatalogOk
     itBool "StarkShrinker.aiurEnvelopeIsZk extracts mode byte cleanly"
       hdrOk
     itBool "aggregate --dev-keys, check, prove-binding, shard refine, and codegen accept compiled-IxVM pin flags"

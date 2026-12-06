@@ -128,6 +128,21 @@ def checkInput (wrapper : Ixon.Proof) (nativeStark : Bool := false) : IO Unit :=
       throw <| IO.userError "KZG/SNARK compression requires an aggregate CheckEnv proof"
   | _ => throw <| IO.userError "compression requires an aggregate CheckEnv proof"
 
+/-- Admit `claim` for `ix compress`: non-catalog claims go through `ClaimPolicy.admit`;
+a `.catalog` root with native STARK shrinking (`--stark` / `--stark-zk`) is formatted via
+`ClaimPolicy.statement` (preserving `ClaimPolicy.admit`'s unconditional refusal for standalone
+verification, since verifying the shrunk catalog proof still requires `ix verify --aggregate --ixc`). -/
+def admitForCompress (p : Cli.Parsed) (claim : Ix.Claim) (nativeStark : Bool)
+    (route : ClaimPolicy.Route) : IO String := do
+  match claim with
+  | .catalog _ =>
+    unless nativeStark do
+      throw <| IO.userError "KZG/SNARK compression requires an aggregate CheckEnv proof"
+    let base ← IO.ofExcept (ClaimPolicy.statement claim (route := route))
+    pure (base ++
+      "\n  note: verifying the shrunk catalog proof requires `ix verify --aggregate --ixc <CATALOG>`")
+  | _ => ClaimPolicy.admit p claim (route := route)
+
 /-- Load the terminal envelope identified by this stage run before publishing its proof. -/
 def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray) := do
   let json ← IO.ofExcept (Lean.Json.parse summary)
@@ -285,7 +300,7 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
         pure (some c, c.route false)
       else
         pure (none, ClaimPolicy.Route.aggregate)
-    let statement ← ClaimPolicy.admit p wrapper.claim (route := route)
+    let statement ← admitForCompress p wrapper.claim stark.isSome route
     if opts.fresh && opts.aiur.isSome then AiurCompression.resetOutput (← outputDirectory opts addr)
     let setup ← match early with
       | some setup => pure setup
