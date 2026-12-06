@@ -42,7 +42,7 @@ open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
 open Aiur.Tiling hiding Circuit Lookup System
 open Aiur.Tiling.Bridge (encode unitCircuit unitOk checkEnables)
 open Aiur.Tiling.SingleCircuit (compactSystemAirs pack sliceMain)
-open Aiur.Generic.SourceSemantics (EvalFn)
+open Aiur.Generic.SourceSemantics (EvalFn ObsFn CallsInROM ClaimTable CallsClaimed FieldArgsBoundedOn)
 
 /-- The base field `Fp` embedded into `Fp3Model`. -/
 local notation "ε" => Ix.Cert.MultiStark.K.embedHom
@@ -563,10 +563,11 @@ private theorem sum_map_zipIdx_eq_range {α M : Type} [AddCommMonoid M]
     simp only [List.getElem_map, List.getElem_range, List.getElem_zipIdx, Nat.zero_add]
     exact h i hi
 
-/-- **Option B (`MixedCompact`) consumer from extracted base-field tables and balance**: shared
-core for both transparent (`OneShardStatementHoldsFieldPlainBase`) and hiding
-(`OneShardStatementHoldsFieldPlainFixedBaseZk`) one-shard statements. -/
-theorem outerTiling2Mixed_evalFn_of_tables
+/-- **Option B (`MixedCompact`) observed/claimed consumer from extracted base-field tables and
+balance**: shared core for both transparent (`OneShardStatementHoldsFieldPlainBase`) and hiding
+(`OneShardStatementHoldsFieldPlainFixedBaseZk`) one-shard statements, delivering `ObsFn`,
+`Represents`, `CallsInROM`, `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)`. -/
+theorem outerTiling2Mixed_obsFn_of_tables
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2MixedLink sys T) (R : Tiling2RootSpec L.base)
     {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
@@ -595,10 +596,17 @@ theorem outerTiling2Mixed_evalFn_of_tables
     (hbal : CertiFri.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
     ∃ (mainT : Nat → Nat → Nat → Fp),
       (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
-        ∃ value heap, EvalFn L.base.source.world R.name R.args [] value heap ∧
-          Represents ((Erasure.typedROM L.base.compiled.system
-            (Periodic.compactRom L.base.S L.base.tables mainT)).decode
-              L.base.specialized.program.enums) heap value R.result := by
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          ObsFn L.base.source.world R.name R.args [] value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) := by
   set nS := L.base.S.shards.length
   set nW := L.wideUnits.length
   set nT := L.base.tables.length
@@ -846,7 +854,7 @@ theorem outerTiling2Mixed_evalFn_of_tables
     rw [hall] at htrim0
     convert htrim0 using 2
     abel
-  exact ⟨mainT, Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported
+  exact ⟨mainT, Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed
     L.base.compiled L.base.prepared L.base.certified L.base.plan L.base.activated
     R.entry R.signed R.rooted R.outside R.entryPlain R.arguments R.decoded
     L.base.idOf L.base.ok L.base.chipsIn L.base.unrolled L.base.circuits L.base.wideEq
@@ -854,6 +862,161 @@ theorem outerTiling2Mixed_evalFn_of_tables
     L.capacity L.base.hbound L.base.tags L.base.codesBound L.base.labels L.base.shadowBound
     L.lookups L.base.ids L.parts L.base.hbits R.req R.req2 L.base.callables L.base.hid
     R.eids L.base.enablesOk L.tall L.tallT hrows hrowsW hbalanced⟩
+
+/-- **Option B (`MixedCompact`) consumer from extracted base-field tables and balance**: shared
+core for both transparent (`OneShardStatementHoldsFieldPlainBase`) and hiding
+(`OneShardStatementHoldsFieldPlainFixedBaseZk`) one-shard statements. -/
+theorem outerTiling2Mixed_evalFn_of_tables
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T) (R : Tiling2RootSpec L.base)
+    {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
+    (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
+    (hact : hdr.active.size = sys.circuits.size)
+    (hfixedAct : Admissible.fixedActiveOk sys pre = true)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (hdeg : ∀ q ∈ shardPairs pre, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root)
+    (w : Selection (K := Fp3Model) sys)
+    (t : ℕ × ShardHeader Goldilocks Digest × (ℕ × ℕ) → ℕ → ℕ → Goldilocks)
+    (heval : ∀ q ∈ shardPairs pre, ∀ r < 2 ^ q.2.1.logDegrees.getD q.2.2.2 0,
+      ∀ i : Fin (w1 (sys.circuits.getD q.2.2.1 default)),
+        (w q.1 q.2.2 i).eval (GoldilocksExt3.starkModel.gen (q.2.1.logDegrees.getD q.2.2.2 0) ^ r) =
+          GoldilocksExt3.starkModel.base.toModel (t q r i))
+    (hfixcol : ∀ q ∈ shardPairs pre, (sys.preprocessedIndices.getD q.2.2.1 none).isSome →
+      ∀ r < 2 ^ q.2.1.logDegrees.getD q.2.2.2 0,
+        ∀ i < (sys.circuits.getD q.2.2.1 default).preprocessedWidth,
+          t q r i = ((fixedRows T q.2.2.1).getD r #[]).getD i 0)
+    (hzeros : ∀ q ∈ shardPairs pre, ∀ r < 2 ^ q.2.1.logDegrees.getD q.2.2.2 0,
+      ∀ z ∈ (sys.circuits.getD q.2.2.1 default).graph.zeros,
+        (sweep Goldilocks.toZMod (sys.circuits.getD q.2.2.1 default).graph.nodes
+          (tableRow (sys.circuits.getD q.2.2.1 default) Goldilocks.toZMod
+            (q.2.1.logDegrees.getD q.2.2.2 0) (t q) r)).getD z 0 = 0)
+    (hbal : CertiFri.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
+    ∃ (mainT : Nat → Nat → Nat → Fp),
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap, EvalFn L.base.source.world R.name R.args [] value heap ∧
+          Represents ((Erasure.typedROM L.base.compiled.system
+            (Periodic.compactRom L.base.S L.base.tables mainT)).decode
+              L.base.specialized.program.enums) heap value R.result := by
+  obtain ⟨mainT, hvalid, value, heap, _, _, hobs, hrep, -, -, -, -⟩ :=
+    outerTiling2Mixed_obsFn_of_tables L R hpre hmsgs hact hfixedAct hheights hdeg hclaims
+      w t heval hfixcol hzeros hbal
+  exact ⟨mainT, hvalid, value, heap, hobs.erase, hrep⟩
+
+/-- **Option B (`MixedCompact`) observed/claimed consumer**: from a one-shard base-field statement
+whose preprocessed circuits are active (`Admissible.fixedActiveOk`), derives `ObsFn`, `CallsInROM`,
+`ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)` via
+`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed`. -/
+theorem outerTiling2Mixed_obsFn_of_fieldPlainBase
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T) (R : Tiling2RootSpec L.base)
+    {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
+    (h : OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B pre)
+    (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
+    (hact : hdr.active.size = sys.circuits.size)
+    (hfixedAct : Admissible.fixedActiveOk sys pre = true)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (hdeg : ∀ q ∈ shardPairs pre, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ (mainT : Nat → Nat → Nat → Fp),
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          ObsFn L.base.source.world R.name R.args [] value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) := by
+  obtain ⟨w, t, hW, hT⟩ := h
+  obtain ⟨-, heval, hfixcol, hzeros⟩ := hT
+  obtain ⟨-, -, -, -, hbal⟩ := hW
+  exact outerTiling2Mixed_obsFn_of_tables L R hpre hmsgs hact hfixedAct hheights hdeg hclaims
+    w t heval hfixcol hzeros hbal
+
+/-- **Option B (`MixedCompact`) hiding (`--stark-zk`) observed/claimed consumer**: from CertiFRI's
+hiding one-shard statement `OneShardStatementHoldsFieldPlainFixedBaseZk` (with
+`Admissible.fixedActiveOk`), derives `ObsFn`, `CallsInROM`, `ClaimTable`, `CallsClaimed`, and
+`FieldArgsBoundedOn (2 ^ 39)` via
+`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed`. -/
+theorem outerTiling2Mixed_obsFn_of_fieldPlainFixedBaseZk
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T) (R : Tiling2RootSpec L.base)
+    {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
+    (h : OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod B pre)
+    (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
+    (hact : hdr.active.size = sys.circuits.size)
+    (hfixedAct : Admissible.fixedActiveOk sys pre = true)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (hdeg : ∀ q ∈ shardPairs pre, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ (mainT : Nat → Nat → Nat → Fp),
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          ObsFn L.base.source.world R.name R.args [] value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) := by
+  obtain ⟨hdr', hpre', V, t, -, -, hW, hT, hFT⟩ := h
+  obtain ⟨-, heval, hzeros⟩ := hT
+  refine outerTiling2Mixed_obsFn_of_tables L R hpre hmsgs hact hfixedAct hheights hdeg hclaims
+    (fun h p => projTuple1 _ (oneShardTuple sys hdr' V h p)) (oneShardTables t)
+    ?_ ?_ ?_ (hW.balanced hpre')
+  · intro q hq r hr j
+    obtain ⟨i, rfl⟩ := mem_shardPairs_of_one hpre' hq
+    simp only [oneShardTables_pair, oneShardTuple_pair]
+    exact heval i r hr j
+  · intro q hq hsome r hr j hj
+    obtain ⟨i, rfl⟩ := mem_shardPairs_of_one hpre' hq
+    simp only [oneShardTables_pair]
+    exact hFT i hsome r hr j hj
+  · intro q hq r hr z hz
+    obtain ⟨i, rfl⟩ := mem_shardPairs_of_one hpre' hq
+    simp only [oneShardTables_pair]
+    exact hzeros i r hr z hz
+
+/-- Option B (`MixedCompact`) observed/claimed consumer from integer-balance
+`OneShardStatementHoldsPlainBase`. -/
+theorem outerTiling2Mixed_obsFn_of_plainBase
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T) (R : Tiling2RootSpec L.base)
+    {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
+    (h : OneShardStatementHoldsPlainBase starkModel sys T Goldilocks.toZMod B pre)
+    (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
+    (hact : hdr.active.size = sys.circuits.size)
+    (hfixedAct : Admissible.fixedActiveOk sys pre = true)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (hdeg : ∀ q ∈ shardPairs pre, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ (mainT : Nat → Nat → Nat → Fp),
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          ObsFn L.base.source.world R.name R.args [] value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) :=
+  outerTiling2Mixed_obsFn_of_fieldPlainBase L R
+    (oneShardStatementHoldsFieldPlainBase_of_plainBase h)
+    hpre hmsgs hact hfixedAct hheights hdeg hclaims
 
 /-- **Option B (`MixedCompact`) consumer**: from a one-shard base-field statement whose
 preprocessed circuits are active (`Admissible.fixedActiveOk`), whose trace heights match the
@@ -969,10 +1132,11 @@ structure OuterTiling2SingleLink (sys : System Goldilocks Digest) (T : FixedTrac
   packedFixed : TilingFixedMatch sys T 0 rows
     (pack (compactSystemAirs base.S H base.tables HT) rows).fixed
 
-/-- **Option C (`SingleCircuit`) consumer from extracted base-field tables and balance**: shared
-core for both transparent (`OneShardStatementHoldsFieldPlainBase`) and hiding
-(`OneShardStatementHoldsFieldPlainFixedBaseZk`) one-shard statements. -/
-theorem outerTiling2Single_evalFn_of_tables
+/-- **Option C (`SingleCircuit`) observed/claimed consumer from extracted base-field tables and
+balance**: shared core for both transparent (`OneShardStatementHoldsFieldPlainBase`) and hiding
+(`OneShardStatementHoldsFieldPlainFixedBaseZk`) one-shard statements, delivering `ObsFn`,
+`Represents`, `CallsInROM`, `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)`. -/
+theorem outerTiling2Single_obsFn_of_tables
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T) (R : Tiling2RootSpec L.base)
     {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
@@ -1002,10 +1166,17 @@ theorem outerTiling2Single_evalFn_of_tables
       let airs := compactSystemAirs L.base.S L.H L.base.tables L.HT
       let mainT := fun t => sliceMain airs main (L.base.S.shards.length + t)
       (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
-        ∃ value heap, EvalFn L.base.source.world R.name R.args [] value heap ∧
-          Represents ((Erasure.typedROM L.base.compiled.system
-            (Periodic.compactRom L.base.S L.base.tables mainT)).decode
-              L.base.specialized.program.enums) heap value R.result := by
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          ObsFn L.base.source.world R.name R.args [] value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) := by
   set packed := pack (compactSystemAirs L.base.S L.H L.base.tables L.HT) L.rows
   have hact1 : hdr.active.size = 1 := hact.trans L.size_eq
   -- Circuit 0 MUST be active; otherwise `Balanced` forces the trimmed request ledger to be zero.
@@ -1091,7 +1262,7 @@ theorem outerTiling2Single_evalFn_of_tables
       itemsLedger_requestClaimRows, hpackedLedger] at htrim0
     convert htrim0 using 2
     abel
-  exact ⟨main, Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported
+  exact ⟨main, Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed
     L.base.compiled L.base.prepared L.base.certified L.base.plan L.base.activated
     R.entry R.signed R.rooted R.outside R.entryPlain R.arguments R.decoded
     L.base.idOf L.base.ok L.base.chipsIn L.base.unrolled L.base.circuits L.base.wideEq
@@ -1099,6 +1270,164 @@ theorem outerTiling2Single_evalFn_of_tables
     L.capacity L.base.hbound L.base.tags L.base.codesBound L.base.labels L.base.shadowBound
     L.lookups L.base.ids L.parts L.base.hbits R.req R.req2 L.base.callables L.base.hid
     R.eids L.base.enablesOk L.tall L.tallT L.shardsFit L.tablesFit hholds hbalanced⟩
+
+/-- **Option C (`SingleCircuit`) consumer from extracted base-field tables and balance**: shared
+core for both transparent (`OneShardStatementHoldsFieldPlainBase`) and hiding
+(`OneShardStatementHoldsFieldPlainFixedBaseZk`) one-shard statements. -/
+theorem outerTiling2Single_evalFn_of_tables
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T) (R : Tiling2RootSpec L.base)
+    {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
+    (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
+    (hact : hdr.active.size = sys.circuits.size)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (hdeg : ∀ q ∈ shardPairs pre, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root)
+    (w : Selection (K := Fp3Model) sys)
+    (t : ℕ × ShardHeader Goldilocks Digest × (ℕ × ℕ) → ℕ → ℕ → Goldilocks)
+    (heval : ∀ q ∈ shardPairs pre, ∀ r < 2 ^ q.2.1.logDegrees.getD q.2.2.2 0,
+      ∀ i : Fin (w1 (sys.circuits.getD q.2.2.1 default)),
+        (w q.1 q.2.2 i).eval (GoldilocksExt3.starkModel.gen (q.2.1.logDegrees.getD q.2.2.2 0) ^ r) =
+          GoldilocksExt3.starkModel.base.toModel (t q r i))
+    (hfixcol : ∀ q ∈ shardPairs pre, (sys.preprocessedIndices.getD q.2.2.1 none).isSome →
+      ∀ r < 2 ^ q.2.1.logDegrees.getD q.2.2.2 0,
+        ∀ i < (sys.circuits.getD q.2.2.1 default).preprocessedWidth,
+          t q r i = ((fixedRows T q.2.2.1).getD r #[]).getD i 0)
+    (hzeros : ∀ q ∈ shardPairs pre, ∀ r < 2 ^ q.2.1.logDegrees.getD q.2.2.2 0,
+      ∀ z ∈ (sys.circuits.getD q.2.2.1 default).graph.zeros,
+        (sweep Goldilocks.toZMod (sys.circuits.getD q.2.2.1 default).graph.nodes
+          (tableRow (sys.circuits.getD q.2.2.1 default) Goldilocks.toZMod
+            (q.2.1.logDegrees.getD q.2.2.2 0) (t q) r)).getD z 0 = 0)
+    (hbal : CertiFri.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
+    ∃ (main : Nat → Nat → Fp),
+      let airs := compactSystemAirs L.base.S L.H L.base.tables L.HT
+      let mainT := fun t => sliceMain airs main (L.base.S.shards.length + t)
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap, EvalFn L.base.source.world R.name R.args [] value heap ∧
+          Represents ((Erasure.typedROM L.base.compiled.system
+            (Periodic.compactRom L.base.S L.base.tables mainT)).decode
+              L.base.specialized.program.enums) heap value R.result := by
+  obtain ⟨main, hvalid, value, heap, _, _, hobs, hrep, -, -, -, -⟩ :=
+    outerTiling2Single_obsFn_of_tables L R hpre hmsgs hact hheights hdeg hclaims
+      w t heval hfixcol hzeros hbal
+  exact ⟨main, hvalid, value, heap, hobs.erase, hrep⟩
+
+/-- **Option C (`SingleCircuit`) observed/claimed consumer**: unconditionally (no
+`Admissible.fixedActiveOk` / `rejectInactivePreprocessed` guard needed!), derives `ObsFn`,
+`CallsInROM`, `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)` via
+`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed`. -/
+theorem outerTiling2Single_obsFn_of_fieldPlainBase
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T) (R : Tiling2RootSpec L.base)
+    {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
+    (h : OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B pre)
+    (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
+    (hact : hdr.active.size = sys.circuits.size)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (hdeg : ∀ q ∈ shardPairs pre, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ (main : Nat → Nat → Fp),
+      let airs := compactSystemAirs L.base.S L.H L.base.tables L.HT
+      let mainT := fun t => sliceMain airs main (L.base.S.shards.length + t)
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          ObsFn L.base.source.world R.name R.args [] value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) := by
+  obtain ⟨w, t, hW, hT⟩ := h
+  obtain ⟨-, heval, hfixcol, hzeros⟩ := hT
+  obtain ⟨-, -, -, -, hbal⟩ := hW
+  exact outerTiling2Single_obsFn_of_tables L R hpre hmsgs hact hheights hdeg hclaims
+    w t heval hfixcol hzeros hbal
+
+/-- **Option C (`SingleCircuit`) hiding (`--stark-zk`) observed/claimed consumer**: unconditionally
+(no `Admissible.fixedActiveOk` / `rejectInactivePreprocessed` guard needed!), derives `ObsFn`,
+`CallsInROM`, `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)` via
+`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed`. -/
+theorem outerTiling2Single_obsFn_of_fieldPlainFixedBaseZk
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T) (R : Tiling2RootSpec L.base)
+    {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
+    (h : OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod B pre)
+    (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
+    (hact : hdr.active.size = sys.circuits.size)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (hdeg : ∀ q ∈ shardPairs pre, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ (main : Nat → Nat → Fp),
+      let airs := compactSystemAirs L.base.S L.H L.base.tables L.HT
+      let mainT := fun t => sliceMain airs main (L.base.S.shards.length + t)
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          ObsFn L.base.source.world R.name R.args [] value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) := by
+  obtain ⟨hdr', hpre', V, t, -, -, hW, hT, hFT⟩ := h
+  obtain ⟨-, heval, hzeros⟩ := hT
+  refine outerTiling2Single_obsFn_of_tables L R hpre hmsgs hact hheights hdeg hclaims
+    (fun h p => projTuple1 _ (oneShardTuple sys hdr' V h p)) (oneShardTables t)
+    ?_ ?_ ?_ (hW.balanced hpre')
+  · intro q hq r hr j
+    obtain ⟨i, rfl⟩ := mem_shardPairs_of_one hpre' hq
+    simp only [oneShardTables_pair, oneShardTuple_pair]
+    exact heval i r hr j
+  · intro q hq hsome r hr j hj
+    obtain ⟨i, rfl⟩ := mem_shardPairs_of_one hpre' hq
+    simp only [oneShardTables_pair]
+    exact hFT i hsome r hr j hj
+  · intro q hq r hr z hz
+    obtain ⟨i, rfl⟩ := mem_shardPairs_of_one hpre' hq
+    simp only [oneShardTables_pair]
+    exact hzeros i r hr z hz
+
+/-- Option C (`SingleCircuit`) observed/claimed consumer from integer-balance
+`OneShardStatementHoldsPlainBase`. -/
+theorem outerTiling2Single_obsFn_of_plainBase
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T) (R : Tiling2RootSpec L.base)
+    {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest} {hdr : ShardHeader Goldilocks Digest}
+    (h : OneShardStatementHoldsPlainBase starkModel sys T Goldilocks.toZMod B pre)
+    (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
+    (hact : hdr.active.size = sys.circuits.size)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (hdeg : ∀ q ∈ shardPairs pre, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ (main : Nat → Nat → Fp),
+      let airs := compactSystemAirs L.base.S L.H L.base.tables L.HT
+      let mainT := fun t => sliceMain airs main (L.base.S.shards.length + t)
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          ObsFn L.base.source.world R.name R.args [] value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) :=
+  outerTiling2Single_obsFn_of_fieldPlainBase L R
+    (oneShardStatementHoldsFieldPlainBase_of_plainBase h)
+    hpre hmsgs hact hheights hdeg hclaims
 
 /-- **Option C (`SingleCircuit`) consumer**: from a one-shard base-field statement of a 1-circuit
 system whose public claims equal `requestClaimRows`, derives `EvalFn` of the source program via
@@ -1198,6 +1527,34 @@ theorem outerTiling2Single_evalFn_of_plainBase
     (oneShardStatementHoldsFieldPlainBase_of_plainBase h)
     hpre hmsgs hact hheights hdeg hclaims
 
+/-- **Every function of `names` is retained** by the `LeanTiling2V1` exported compilation:
+not inlined, and a function of the inlined program (`GenericArtifact.Retained`). -/
+def tiling2RetainedOkB (names : List String) (base : Tiling2ExportBase) : Bool :=
+  names.all fun f =>
+    !base.specialized.inlineNames.contains f &&
+      (base.compiled.inlined.program.findFunction? f).isSome
+
+theorem tiling2RetainedOkB_spec {names : List String} {base : Tiling2ExportBase}
+    (h : tiling2RetainedOkB names base = true) :
+    ∀ f ∈ names, base.compiled.Retained f := by
+  intro f hf
+  simp only [tiling2RetainedOkB, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨hinl, hfind⟩ := h f hf
+  refine ⟨?_, hfind⟩
+  intro hmem
+  rw [List.contains_eq_any_beq] at hinl
+  simp only [List.any_eq_false, beq_iff_eq] at hinl
+  exact hinl _ hmem rfl
+
+/-- Specializes `FieldArgsBoundedOn base.compiled.Retained` to `FieldArgsBoundedOn (· ∈ names)`
+whenever `tiling2RetainedOkB names base = true`. -/
+theorem fieldArgsBoundedOn_of_tiling2RetainedOkB {names : List String} {base : Tiling2ExportBase}
+    (h : tiling2RetainedOkB names base = true)
+    {calls : List (Aiur.Generic.SourceSemantics.Call Fp)} {N : ℕ}
+    (hb : FieldArgsBoundedOn base.compiled.Retained calls N) :
+    FieldArgsBoundedOn (· ∈ names) calls N :=
+  fun name hn => hb name (tiling2RetainedOkB_spec h name hn)
+
 /-! ## Axiom audit -/
 
 /-- info: 'Ix.Cert.ProgramBridge.trimmed_padded2_request_ne_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1227,5 +1584,29 @@ theorem outerTiling2Single_evalFn_of_plainBase
 /-- info: 'Ix.Cert.ProgramBridge.outerTiling2Single_evalFn_of_fieldPlainFixedBaseZk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerTiling2Single_evalFn_of_fieldPlainFixedBaseZk
+
+/-- info: 'Ix.Cert.ProgramBridge.outerTiling2Mixed_obsFn_of_fieldPlainBase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerTiling2Mixed_obsFn_of_fieldPlainBase
+
+/-- info: 'Ix.Cert.ProgramBridge.outerTiling2Mixed_obsFn_of_plainBase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerTiling2Mixed_obsFn_of_plainBase
+
+/-- info: 'Ix.Cert.ProgramBridge.outerTiling2Mixed_obsFn_of_fieldPlainFixedBaseZk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerTiling2Mixed_obsFn_of_fieldPlainFixedBaseZk
+
+/-- info: 'Ix.Cert.ProgramBridge.outerTiling2Single_obsFn_of_fieldPlainBase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerTiling2Single_obsFn_of_fieldPlainBase
+
+/-- info: 'Ix.Cert.ProgramBridge.outerTiling2Single_obsFn_of_plainBase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerTiling2Single_obsFn_of_plainBase
+
+/-- info: 'Ix.Cert.ProgramBridge.outerTiling2Single_obsFn_of_fieldPlainFixedBaseZk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerTiling2Single_obsFn_of_fieldPlainFixedBaseZk
 
 end Ix.Cert.ProgramBridge

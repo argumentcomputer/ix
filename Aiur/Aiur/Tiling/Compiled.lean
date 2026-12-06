@@ -1141,6 +1141,144 @@ theorem mixed_heap_sound_compiled {source : Generic.Source F} {entries : List St
     characteristic (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).1
     (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).2 req req2 enablesOk tall tallT rows rowsW balanced
 
+/-- `Periodic.narrow_heap_sound_compact_claimed` with `shaped` and `context` from the
+compiled artifact (`static_of_compiled`). -/
+theorem narrow_heap_sound_compact_compiled_claimed {source : Generic.Source F} {entries : List String}
+    {specialized : Generic.Specialized source entries} (compiled : GenericArtifact specialized)
+    (prepared : Physical.Prepared compiled.artifact) {cfg : Depth.Config}
+    (certified : Depth.Certified cfg prepared.system) {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id) (activated : plan.WellFormedActivation)
+    {name : String} (entry : name ∈ entries)
+    {args : List (SourceValue F)} {result : Value F} {wires : List (WireValue F)}
+    {output : WireValue F}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message F}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (arguments : DecodesValues specialized.program.enums wires (entryValues args))
+    (decoded : output.decode specialized.program.enums = some result)
+    (idOf : String → Nat) {S : Periodic.Sharded F} (ok : S.check = true)
+    {units : List (Chip F × Option (Unroll F))} (chipsIn : ∀ u ∈ units, u.1 ∈ plan.singles)
+    (unrolled : ∀ u ∈ units, unitOk idOf u = true)
+    {wide : List (Circuit F)} {groups : List (List (List Nat))}
+    (circuits : S.system.circuits = List.zipWith Circuit.mergeBy wide groups)
+    (wideEq : wide = units.map (unitCircuit idOf))
+    (lenG : groups.length = wide.length)
+    (merged : ∀ j (hw : j < wide.length) (hg : j < groups.length), wide[j].checkMerge groups[j] = true)
+    {ν : F → Nat} {tables : List (Periodic.Compact F)}
+    (tablesOk : Periodic.checkTables S ν tables = true)
+    (mapsIn : ∀ T ∈ tables, T.checkMap S = true → ∀ q ∈ T.parts,
+      q.tag :: q.sub :: q.payload ∈ (Depth.system cfg prepared.system).mapClaims.map (encode idOf))
+    (capacity : Bridge.capacityRowsU units S.system ≤ 2 ^ 39)
+    {bound : Nat} (small : SmallCast F bound) (tags : 3 < bound)
+    (codesBound : ∀ e ∈ S.buses, e.2.1 < bound) (labels : Periodic.copyKey S.labelTotal < bound)
+    (shadowBound : ∀ k < S.shards.length, ((S.layout k).shadow S.width).bound ≤ bound)
+    (lookups : Bridge.capacityLookupsU units S.system < bound) (ids : S.system.instances ≤ bound)
+    (parts : (S.system.enumerate S.system.lookupCount).length + 1 +
+      (tables.map (·.parts.length)).sum < bound)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ 2 ^ 39 * 2 ^ cfg.bits → (n : F) ≠ 0)
+    (req : (Part.request S.width (encode idOf root)).checkRequest S.system
+      (encode idOf root) = true)
+    (req2 : S.checkRequest2 (Part.request S.width (encode idOf root)) = true)
+    (chanIds : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root, idOf x = idOf y → x = y)
+    (chanBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root, idOf x < bound)
+    (enablesOk : ∀ c ∈ plan.singles, checkEnables bound c = true)
+    {H : Nat → Nat} {main : Nat → Nat → Nat → F} {HT : Nat → Nat} {mainT : Nat → Nat → Nat → F}
+    (tall : ∀ k < S.shards.length, ((S.layout k).shadow S.width).places.length ≤ H k)
+    (tallT : ∀ t T, tables[t]? = some T → T.rows ≤ HT t)
+    (rows : ∀ k < S.shards.length, ∀ p < H k,
+      Scalar.Circuit.Satisfies (S.circuit k).constraints (S.assign k (main k) p))
+    (balanced : Finsupp.mapDomain trimZeros (S.ledger H main + Periodic.compactLedger S tables HT mainT +
+      S.padded2 (Part.request S.width (encode idOf root))) = 0) :
+    (Periodic.compactRom S tables mainT).Valid ∧
+      ∃ value heap calls, ∃ claimed : String → List (Value F) → Prop,
+        Generic.SourceSemantics.ObsFn source.world name args [] value heap calls ∧
+        Represents (compiled.traceROM (Periodic.compactRom S tables mainT)) heap value result ∧
+        Generic.SourceSemantics.CallsInROM (compiled.traceROM (Periodic.compactRom S tables mainT)) calls ∧
+        Generic.SourceSemantics.ClaimTable compiled.Retained claimed (2 ^ 39) ∧
+        Generic.SourceSemantics.CallsClaimed compiled.Retained
+          (compiled.traceROM (Periodic.compactRom S tables mainT)) claimed calls ∧
+        Generic.SourceSemantics.FieldArgsBoundedOn compiled.Retained calls (2 ^ 39) :=
+  Periodic.narrow_heap_sound_compact_claimed compiled prepared certified plan activated entry signed rooted
+    outside arguments decoded idOf ok chipsIn unrolled circuits wideEq lenG merged tablesOk mapsIn
+    capacity small tags codesBound labels shadowBound lookups ids parts
+    characteristic (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).1
+    (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).2 req req2 enablesOk tall tallT rows balanced
+
+/-- `Periodic.mixed_heap_sound_claimed` with `shaped` and `context` from the
+compiled artifact (`static_of_compiled`). -/
+theorem mixed_heap_sound_compiled_claimed {source : Generic.Source F} {entries : List String}
+    {specialized : Generic.Specialized source entries} (compiled : GenericArtifact specialized)
+    (prepared : Physical.Prepared compiled.artifact) {cfg : Depth.Config}
+    (certified : Depth.Certified cfg prepared.system) {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id) (activated : plan.WellFormedActivation)
+    {name : String} (entry : name ∈ entries)
+    {args : List (SourceValue F)} {result : Value F} {wires : List (WireValue F)}
+    {output : WireValue F}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message F}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (arguments : DecodesValues specialized.program.enums wires (entryValues args))
+    (decoded : output.decode specialized.program.enums = some result)
+    (idOf : String → Nat) {S : Periodic.Sharded F} (ok : S.check = true)
+    {units : List (Chip F × Option (Unroll F))} (chipsIn : ∀ u ∈ units, u.1 ∈ plan.singles)
+    (unrolled : ∀ u ∈ units, unitOk idOf u = true)
+    {wide : List (Circuit F)} {groups : List (List (List Nat))}
+    (circuits : S.system.circuits = List.zipWith Circuit.mergeBy wide groups)
+    (wideEq : wide = units.map (unitCircuit idOf))
+    (lenG : groups.length = wide.length)
+    (merged : ∀ j (hw : j < wide.length) (hg : j < groups.length), wide[j].checkMerge groups[j] = true)
+    {ν : F → Nat} {tables : List (Periodic.Compact F)}
+    (tablesOk : Periodic.checkTables S ν tables = true)
+    (mapsIn : ∀ T ∈ tables, T.checkMap S = true → ∀ q ∈ T.parts,
+      q.tag :: q.sub :: q.payload ∈ (Depth.system cfg prepared.system).mapClaims.map (encode idOf))
+    {wideUnits : List (Periodic.WideUnit F)} (wideIn : ∀ u ∈ wideUnits, u.chip ∈ plan.singles)
+    (wideOk : Periodic.checkMixed S idOf ν tables wideUnits = true)
+    (capacity : Bridge.capacityRowsU units S.system + Periodic.mixedRows wideUnits ≤ 2 ^ 39)
+    {bound : Nat} (small : SmallCast F bound) (tags : 3 < bound)
+    (codesBound : ∀ e ∈ S.buses, e.2.1 < bound) (labels : Periodic.copyKey S.labelTotal < bound)
+    (shadowBound : ∀ k < S.shards.length, ((S.layout k).shadow S.width).bound ≤ bound)
+    (lookups : Bridge.capacityLookupsU units S.system + Periodic.mixedLookups wideUnits < bound)
+    (ids : S.system.instances ≤ bound)
+    (parts : (S.system.enumerate S.system.lookupCount).length + 1 +
+      (tables.map (·.parts.length)).sum + Periodic.mixedPartCount wideUnits < bound)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ 2 ^ 39 * 2 ^ cfg.bits → (n : F) ≠ 0)
+    (req : (Part.request S.width (encode idOf root)).checkRequest S.system
+      (encode idOf root) = true)
+    (req2 : S.checkRequest2 (Part.request S.width (encode idOf root)) = true)
+    (chanIds : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root, idOf x = idOf y → x = y)
+    (chanBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root, idOf x < bound)
+    (enablesOk : ∀ c ∈ plan.singles, checkEnables bound c = true)
+    {H : Nat → Nat} {main : Nat → Nat → Nat → F} {HT : Nat → Nat} {mainT : Nat → Nat → Nat → F}
+    {mainW : Nat → Nat → Nat → F}
+    (tall : ∀ k < S.shards.length, ((S.layout k).shadow S.width).places.length ≤ H k)
+    (tallT : ∀ t T, tables[t]? = some T → T.rows ≤ HT t)
+    (rows : ∀ k < S.shards.length, ∀ p < H k,
+      Scalar.Circuit.Satisfies (S.circuit k).constraints (S.assign k (main k) p))
+    (rowsW : ∀ (t : Nat) (u : Periodic.WideUnit F), wideUnits[t]? = some u → ∀ r < u.rows,
+      Scalar.Circuit.Satisfies (u.circuit idOf S.buses S.width).constraints (u.assign (mainW t) r))
+    (balanced : Finsupp.mapDomain trimZeros (S.ledger H main + Periodic.compactLedger S tables HT mainT +
+      Periodic.mixedLedger S idOf wideUnits mainW + S.padded2 (Part.request S.width (encode idOf root))) = 0) :
+    (Periodic.compactRom S tables mainT).Valid ∧
+      ∃ value heap calls, ∃ claimed : String → List (Value F) → Prop,
+        Generic.SourceSemantics.ObsFn source.world name args [] value heap calls ∧
+        Represents (compiled.traceROM (Periodic.compactRom S tables mainT)) heap value result ∧
+        Generic.SourceSemantics.CallsInROM (compiled.traceROM (Periodic.compactRom S tables mainT)) calls ∧
+        Generic.SourceSemantics.ClaimTable compiled.Retained claimed (2 ^ 39) ∧
+        Generic.SourceSemantics.CallsClaimed compiled.Retained
+          (compiled.traceROM (Periodic.compactRom S tables mainT)) claimed calls ∧
+        Generic.SourceSemantics.FieldArgsBoundedOn compiled.Retained calls (2 ^ 39) :=
+  Periodic.mixed_heap_sound_claimed compiled prepared certified plan activated entry signed rooted
+    outside arguments decoded idOf ok chipsIn unrolled circuits wideEq lenG merged tablesOk mapsIn
+    wideIn wideOk capacity small tags codesBound labels shadowBound lookups ids parts
+    characteristic (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).1
+    (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).2 req req2 enablesOk tall tallT rows rowsW balanced
+
 /-- `WideStage.wide_heap_sound_insts` with `shaped` and `context` from the
 compiled artifact (`static_of_compiled`). -/
 theorem wide_heap_sound_insts_compiled {source : Generic.Source F} {entries : List String}
@@ -1366,6 +1504,146 @@ theorem mixed_heap_sound_goldilocks_compiled {source : Generic.Source GF} {entri
     outside arguments decoded idOf ok chipsIn unrolled circuits wideEq lenG merged tablesOk mapsIn
     wideIn wideOk capacity hbound tags codesBound labels shadowBound lookups ids parts
     hbits (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).1
+    (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).2 req req2 enablesOk tall tallT rows rowsW balanced
+
+/-- `Goldilocks.narrow_heap_sound_compact_goldilocks_claimed` with `shaped` and `context` from
+the compiled artifact (`static_of_compiled`). -/
+theorem narrow_heap_sound_compact_goldilocks_compiled_claimed {source : Generic.Source GF}
+    {entries : List String} {specialized : Generic.Specialized source entries}
+    (compiled : GenericArtifact specialized) (prepared : Physical.Prepared compiled.artifact)
+    {cfg : Depth.Config} (certified : Depth.Certified cfg prepared.system)
+    {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id) (activated : plan.WellFormedActivation)
+    {name : String} (entry : name ∈ entries)
+    {args : List (SourceValue GF)} {result : Value GF} {wires : List (WireValue GF)}
+    {output : WireValue GF}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message GF}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (arguments : DecodesValues specialized.program.enums wires (entryValues args))
+    (decoded : output.decode specialized.program.enums = some result)
+    (idOf : String → Nat) {S : Periodic.Sharded GF} (ok : S.check = true)
+    {units : List (Chip GF × Option (Unroll GF))} (chipsIn : ∀ u ∈ units, u.1 ∈ plan.singles)
+    (unrolled : ∀ u ∈ units, unitOk idOf u = true)
+    {wide : List (Circuit GF)} {groups : List (List (List Nat))}
+    (circuits : S.system.circuits = List.zipWith Circuit.mergeBy wide groups)
+    (wideEq : wide = units.map (unitCircuit idOf))
+    (lenG : groups.length = wide.length)
+    (merged : ∀ j (hw : j < wide.length) (hg : j < groups.length), wide[j].checkMerge groups[j] = true)
+    {ν : GF → Nat} {tables : List (Periodic.Compact GF)}
+    (tablesOk : Periodic.checkTables S ν tables = true)
+    (mapsIn : ∀ T ∈ tables, T.checkMap S = true → ∀ q ∈ T.parts,
+      q.tag :: q.sub :: q.payload ∈ (Depth.system cfg prepared.system).mapClaims.map (encode idOf))
+    (capacity : Bridge.capacityRowsU units S.system ≤ 2 ^ 39)
+    {bound : Nat} (hbound : bound ≤ 2 ^ 63) (tags : 3 < bound)
+    (codesBound : ∀ e ∈ S.buses, e.2.1 < bound) (labels : Periodic.copyKey S.labelTotal < bound)
+    (shadowBound : ∀ k < S.shards.length, ((S.layout k).shadow S.width).bound ≤ bound)
+    (lookups : Bridge.capacityLookupsU units S.system < bound) (ids : S.system.instances ≤ bound)
+    (parts : (S.system.enumerate S.system.lookupCount).length + 1 +
+      (tables.map (·.parts.length)).sum < bound)
+    (hbits : cfg.bits ≤ 24)
+    (req : (Part.request S.width (encode idOf root)).checkRequest S.system
+      (encode idOf root) = true)
+    (req2 : S.checkRequest2 (Part.request S.width (encode idOf root)) = true)
+    (chanIds : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root, idOf x = idOf y → x = y)
+    (chanBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root, idOf x < bound)
+    (enablesOk : ∀ c ∈ plan.singles, checkEnables bound c = true)
+    {H : Nat → Nat} {main : Nat → Nat → Nat → GF} {HT : Nat → Nat} {mainT : Nat → Nat → Nat → GF}
+    (tall : ∀ k < S.shards.length, ((S.layout k).shadow S.width).places.length ≤ H k)
+    (tallT : ∀ t T, tables[t]? = some T → T.rows ≤ HT t)
+    (rows : ∀ k < S.shards.length, ∀ p < H k,
+      Scalar.Circuit.Satisfies (S.circuit k).constraints (S.assign k (main k) p))
+    (balanced : Finsupp.mapDomain trimZeros (S.ledger H main + Periodic.compactLedger S tables HT mainT +
+      S.padded2 (Part.request S.width (encode idOf root))) = 0) :
+    (Periodic.compactRom S tables mainT).Valid ∧
+      ∃ value heap calls, ∃ claimed : String → List (Value GF) → Prop,
+        Generic.SourceSemantics.ObsFn source.world name args [] value heap calls ∧
+        Represents (compiled.traceROM (Periodic.compactRom S tables mainT)) heap value result ∧
+        Generic.SourceSemantics.CallsInROM (compiled.traceROM (Periodic.compactRom S tables mainT)) calls ∧
+        Generic.SourceSemantics.ClaimTable compiled.Retained claimed (2 ^ 39) ∧
+        Generic.SourceSemantics.CallsClaimed compiled.Retained
+          (compiled.traceROM (Periodic.compactRom S tables mainT)) claimed calls ∧
+        Generic.SourceSemantics.FieldArgsBoundedOn compiled.Retained calls (2 ^ 39) :=
+  Goldilocks.narrow_heap_sound_compact_goldilocks_claimed compiled prepared certified plan activated
+    entry signed rooted outside arguments decoded idOf ok chipsIn unrolled circuits wideEq lenG
+    merged tablesOk mapsIn capacity hbound tags codesBound labels shadowBound lookups ids parts
+    hbits (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).1
+    (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).2 req req2 enablesOk tall tallT rows balanced
+
+/-- `Goldilocks.mixed_heap_sound_goldilocks_claimed` with `shaped` and `context` from
+the compiled artifact (`static_of_compiled`). -/
+theorem mixed_heap_sound_goldilocks_compiled_claimed {source : Generic.Source GF}
+    {entries : List String} {specialized : Generic.Specialized source entries}
+    (compiled : GenericArtifact specialized) (prepared : Physical.Prepared compiled.artifact)
+    {cfg : Depth.Config} (certified : Depth.Certified cfg prepared.system)
+    {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id) (activated : plan.WellFormedActivation)
+    {name : String} (entry : name ∈ entries)
+    {args : List (SourceValue GF)} {result : Value GF} {wires : List (WireValue GF)}
+    {output : WireValue GF}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message GF}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (arguments : DecodesValues specialized.program.enums wires (entryValues args))
+    (decoded : output.decode specialized.program.enums = some result)
+    (idOf : String → Nat) {S : Periodic.Sharded GF} (ok : S.check = true)
+    {units : List (Chip GF × Option (Unroll GF))} (chipsIn : ∀ u ∈ units, u.1 ∈ plan.singles)
+    (unrolled : ∀ u ∈ units, unitOk idOf u = true)
+    {wide : List (Circuit GF)} {groups : List (List (List Nat))}
+    (circuits : S.system.circuits = List.zipWith Circuit.mergeBy wide groups)
+    (wideEq : wide = units.map (unitCircuit idOf))
+    (lenG : groups.length = wide.length)
+    (merged : ∀ j (hw : j < wide.length) (hg : j < groups.length), wide[j].checkMerge groups[j] = true)
+    {ν : GF → Nat} {tables : List (Periodic.Compact GF)}
+    (tablesOk : Periodic.checkTables S ν tables = true)
+    (mapsIn : ∀ T ∈ tables, T.checkMap S = true → ∀ q ∈ T.parts,
+      q.tag :: q.sub :: q.payload ∈ (Depth.system cfg prepared.system).mapClaims.map (encode idOf))
+    {wideUnits : List (Periodic.WideUnit GF)} (wideIn : ∀ u ∈ wideUnits, u.chip ∈ plan.singles)
+    (wideOk : Periodic.checkMixed S idOf ν tables wideUnits = true)
+    (capacity : Bridge.capacityRowsU units S.system + Periodic.mixedRows wideUnits ≤ 2 ^ 39)
+    {bound : Nat} (hbound : bound ≤ 2 ^ 63) (tags : 3 < bound)
+    (codesBound : ∀ e ∈ S.buses, e.2.1 < bound) (labels : Periodic.copyKey S.labelTotal < bound)
+    (shadowBound : ∀ k < S.shards.length, ((S.layout k).shadow S.width).bound ≤ bound)
+    (lookups : Bridge.capacityLookupsU units S.system + Periodic.mixedLookups wideUnits < bound)
+    (ids : S.system.instances ≤ bound)
+    (parts : (S.system.enumerate S.system.lookupCount).length + 1 +
+      (tables.map (·.parts.length)).sum + Periodic.mixedPartCount wideUnits < bound)
+    (hbits : cfg.bits ≤ 24)
+    (req : (Part.request S.width (encode idOf root)).checkRequest S.system
+      (encode idOf root) = true)
+    (req2 : S.checkRequest2 (Part.request S.width (encode idOf root)) = true)
+    (chanIds : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root, idOf x = idOf y → x = y)
+    (chanBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) plan.singles root, idOf x < bound)
+    (enablesOk : ∀ c ∈ plan.singles, checkEnables bound c = true)
+    {H : Nat → Nat} {main : Nat → Nat → Nat → GF} {HT : Nat → Nat} {mainT : Nat → Nat → Nat → GF}
+    {mainW : Nat → Nat → Nat → GF}
+    (tall : ∀ k < S.shards.length, ((S.layout k).shadow S.width).places.length ≤ H k)
+    (tallT : ∀ t T, tables[t]? = some T → T.rows ≤ HT t)
+    (rows : ∀ k < S.shards.length, ∀ p < H k,
+      Scalar.Circuit.Satisfies (S.circuit k).constraints (S.assign k (main k) p))
+    (rowsW : ∀ (t : Nat) (u : Periodic.WideUnit GF), wideUnits[t]? = some u → ∀ r < u.rows,
+      Scalar.Circuit.Satisfies (u.circuit idOf S.buses S.width).constraints (u.assign (mainW t) r))
+    (balanced : Finsupp.mapDomain trimZeros (S.ledger H main + Periodic.compactLedger S tables HT mainT +
+      Periodic.mixedLedger S idOf wideUnits mainW + S.padded2 (Part.request S.width (encode idOf root))) = 0) :
+    (Periodic.compactRom S tables mainT).Valid ∧
+      ∃ value heap calls, ∃ claimed : String → List (Value GF) → Prop,
+        Generic.SourceSemantics.ObsFn source.world name args [] value heap calls ∧
+        Represents (compiled.traceROM (Periodic.compactRom S tables mainT)) heap value result ∧
+        Generic.SourceSemantics.CallsInROM (compiled.traceROM (Periodic.compactRom S tables mainT)) calls ∧
+        Generic.SourceSemantics.ClaimTable compiled.Retained claimed (2 ^ 39) ∧
+        Generic.SourceSemantics.CallsClaimed compiled.Retained
+          (compiled.traceROM (Periodic.compactRom S tables mainT)) claimed calls ∧
+        Generic.SourceSemantics.FieldArgsBoundedOn compiled.Retained calls (2 ^ 39) :=
+  Goldilocks.mixed_heap_sound_goldilocks_claimed compiled prepared certified plan activated entry
+    signed rooted outside arguments decoded idOf ok chipsIn unrolled circuits wideEq lenG merged
+    tablesOk mapsIn wideIn wideOk capacity hbound tags codesBound labels shadowBound lookups ids
+    parts hbits (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).1
     (static_of_compiled compiled prepared certified plan entry signed rooted outside entryPlain idOf chanIds chanBound).2 req req2 enablesOk tall tallT rows rowsW balanced
 
 /-- `Goldilocks.wide_heap_sound_insts_goldilocks` with `shaped` and `context` from the

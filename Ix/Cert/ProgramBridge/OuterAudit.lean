@@ -113,7 +113,65 @@ run_cmd do
     ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerify_bits_123,
     ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict,
     ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123_7,
-    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123]
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123,
+    -- Claimed `ObsFn + FieldArgsBoundedOn (2 ^ 39)` `LeanTiling2V1` (`OuterTiling2Link`, `OuterTiling2Sound`)
+    ``Ix.Cert.ProgramBridge.tiling2RetainedOkB_spec,
+    ``Ix.Cert.ProgramBridge.fieldArgsBoundedOn_of_tiling2RetainedOkB,
+    ``Ix.Cert.ProgramBridge.outerTiling2Mixed_obsFn_of_fieldPlainBase,
+    ``Ix.Cert.ProgramBridge.outerTiling2Mixed_obsFn_of_plainBase,
+    ``Ix.Cert.ProgramBridge.outerTiling2Mixed_obsFn_of_fieldPlainFixedBaseZk,
+    ``Ix.Cert.ProgramBridge.outerTiling2Single_obsFn_of_fieldPlainBase,
+    ``Ix.Cert.ProgramBridge.outerTiling2Single_obsFn_of_plainBase,
+    ``Ix.Cert.ProgramBridge.outerTiling2Single_obsFn_of_fieldPlainFixedBaseZk,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_bits_124,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_of_outerCompact,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_of_outerCompactStrict,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_of_outerCompactStrict_bits_124,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_of_outerVerify,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_of_outerVerifyStrict,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_124,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound_bits_124,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound_of_outerCompact,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound_of_outerCompact_bits_124,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound_of_outerVerify,
+    ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound_of_outerVerify_bits_124,
+    ``Ix.Cert.ProgramBridge.verifyEp1BalancedCompiled_tiling2Single_obs_sound_bits_124,
+    ``Ix.Cert.ProgramBridge.verifyEp1BalancedCompiled_tiling2Single_obs_sound_bits_124_ep1,
+    ``Ix.Cert.ProgramBridge.verifyEp1BalancedCompiled_tiling2Single_obs_sound_pinnedVk_bits_124_ep1,
+    ``Ix.Cert.ProgramBridge.verifyEp1BalancedCompiledStrict_tiling2Mixed_obs_sound_bits_124,
+    ``Ix.Cert.ProgramBridge.verifyEp1BalancedCompiledStrict_tiling2Mixed_obs_sound_bits_124_ep1,
+    ``Ix.Cert.ProgramBridge.verifyEp1BalancedCompiledStrict_tiling2Mixed_obs_sound_pinnedVk_bits_124_ep1,
+    ``Ix.Cert.ProgramBridge.verifyEp1BalancedCompiled_tiling2Mixed_obs_sound_guarded_bits_124_ep1,
+    ``Ix.Cert.ProgramBridge.modules_obsFn_of_tiling2Mixed,
+    ``Ix.Cert.ProgramBridge.modules_obsFn_of_tiling2Single,
+    ``Ix.Cert.ProgramBridge.starkShrinkNarrow_recursion_obsFn_of_mixed,
+    ``Ix.Cert.ProgramBridge.starkShrinkNarrow_recursion_obsFn_of_single,
+    ``Ix.Cert.ProgramBridge.starkShrinkNarrow_compressWrap_obsFn_of_single,
+    ``Ix.Cert.ProgramBridge.starkShrinkNarrow_fixedHop_obsFn_of_single,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerCompact,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerCompact_bits_123_7,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerCompact_bits_123,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_pinnedVk_bits_123_7,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_pinnedVk_bits_123,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerVerify,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerVerify_bits_123_7,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerVerify_bits_123,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerCompact,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerCompactStrict,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerCompactStrict_bits_123_7,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerCompactStrict_bits_123,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_pinnedVk_bits_123_7,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_pinnedVk_bits_123,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_pinnedVkStrict_bits_123_7,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_pinnedVkStrict_bits_123,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerify,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerify_bits_123_7,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerify_bits_123,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123_7,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123]
   let allowed : List Name := [``propext, ``Classical.choice, ``Quot.sound]
   for r in roots do
     let axs ← Lean.collectAxioms r
@@ -152,3 +210,59 @@ run_cmd do
 /-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound_bits_124
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound_of_outerVerify_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_tiling2Single_obs_sound_of_outerVerify_bits_124
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_bits_124
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_124
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyEp1BalancedCompiled_tiling2Single_obs_sound_pinnedVk_bits_124_ep1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.verifyEp1BalancedCompiled_tiling2Single_obs_sound_pinnedVk_bits_124_ep1
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyEp1BalancedCompiledStrict_tiling2Mixed_obs_sound_pinnedVk_bits_124_ep1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.verifyEp1BalancedCompiledStrict_tiling2Mixed_obs_sound_pinnedVk_bits_124_ep1
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_pinnedVk_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_pinnedVk_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_pinnedVk_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_pinnedVk_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerVerify_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerVerify_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerVerify_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerVerify_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_pinnedVkStrict_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_pinnedVkStrict_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_pinnedVkStrict_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_pinnedVkStrict_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123
