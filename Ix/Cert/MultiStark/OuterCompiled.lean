@@ -13453,57 +13453,113 @@ private theorem foldCompositionLoop_eq (vals : Array GoldilocksExt3) (alpha : Go
     simp only [Array.getElem_toList]
     exact foldCompositionLoop_eq vals alpha rem (i + 1) _ (by omega)
 
+private theorem goldilocksExt3_zero_eq : GoldilocksExt3.zero = (0 : GoldilocksExt3) := rfl
+private theorem goldilocksExt3_add_eq (a b : GoldilocksExt3) : a.add b = a + b := rfl
+private theorem goldilocksExt3_sub_eq (a b : GoldilocksExt3) : a.sub b = a - b := rfl
+private theorem goldilocksExt3_mul_eq (a b : GoldilocksExt3) : a.mul b = a * b := rfl
+private theorem goldilocksExt3_embed_eq (a : Goldilocks) :
+    GoldilocksExt3.embed a = ExtensionOps.embed a := rfl
+private theorem goldilocks_inv_eq (a : Goldilocks) : a.inv = a⁻¹ := rfl
+
+private theorem fromExtBasis3_of_steps (r : Array E32) (b : Nat) {x1 x2 x3 : E32}
+    (h1 : (if b < r.size then E32.add E32.zero (E32.mul (r.getD b E32.zero) basisE0) else E32.zero) = x1)
+    (h2 : (if b + 1 < r.size then E32.add x1 (E32.mul (r.getD (b + 1) E32.zero) basisE1) else x1) = x2)
+    (h3 : (if b + 2 < r.size then E32.add x2 (E32.mul (r.getD (b + 2) E32.zero) basisE2) else x2) = x3) :
+    fromExtBasis3 r b = x3 := by
+  subst h1; subst h2; exact h3
+
+private theorem fromExtBasis3_step_ofE (row : Array GoldilocksExt3) (s : GoldilocksExt3)
+    (k : Nat) (b : E32) (be : GoldilocksExt3) (hb : b = ofE be) :
+    (if k < (row.map ofE).size then
+      E32.add (ofE s) (E32.mul ((row.map ofE).getD k E32.zero) b)
+    else ofE s) =
+    ofE (if k < row.size then s + row.getD k 0 * be else s) := by
+  rw [Array.size_map]
+  by_cases hk : k < row.size
+  · simp only [hk, ↓reduceIte]
+    rw [array_map_getD_ofE, hb, E32.mul_ofE, E32.add_ofE, goldilocksExt3_mul_eq, goldilocksExt3_add_eq]
+  · simp only [hk, ↓reduceIte]
+
+private theorem fromExtBasis_sz0 {F EF : Type} [FieldOps F] [FieldOps EF] [ExtensionOps F EF]
+    (coords : Array EF) (h : coords.size = 0) :
+    fromExtBasis F coords = 0 := by
+  unfold fromExtBasis
+  rw [h, List.range_zero, List.foldl_nil]
+
+private theorem fromExtBasis_sz1 {F EF : Type} [FieldOps F] [FieldOps EF] [ExtensionOps F EF]
+    (coords : Array EF) (h : coords.size = 1) :
+    fromExtBasis F coords = 0 + coords.getD 0 0 * basisElem F 0 := by
+  unfold fromExtBasis
+  rw [h, show List.range 1 = [0] from rfl]
+  rfl
+
+private theorem fromExtBasis_sz2 {F EF : Type} [FieldOps F] [FieldOps EF] [ExtensionOps F EF]
+    (coords : Array EF) (h : coords.size = 2) :
+    fromExtBasis F coords =
+      (0 + coords.getD 0 0 * basisElem F 0) + coords.getD 1 0 * basisElem F 1 := by
+  unfold fromExtBasis
+  rw [h, show List.range 2 = [0, 1] from rfl]
+  rfl
+
+private theorem fromExtBasis_sz3 {F EF : Type} [FieldOps F] [FieldOps EF] [ExtensionOps F EF]
+    (coords : Array EF) (h : coords.size = 3) :
+    fromExtBasis F coords =
+      ((0 + coords.getD 0 0 * basisElem F 0) + coords.getD 1 0 * basisElem F 1) +
+        coords.getD 2 0 * basisElem F 2 := by
+  unfold fromExtBasis
+  rw [h, show List.range 3 = [0, 1, 2] from rfl]
+  rfl
+
 private theorem fromExtBasis3_eq (row : Array GoldilocksExt3) (i : Nat) :
     fromExtBasis3 (row.map ofE) (i * 3) =
       ofE (fromExtBasis Goldilocks (row.extract (i * 3) ((i + 1) * 3))) := by
-  unfold fromExtBasis3 fromExtBasis
-  dsimp only
+  let s1 : GoldilocksExt3 :=
+    if i * 3 < row.size then (0 : GoldilocksExt3) + row.getD (i * 3) 0 * basisElem Goldilocks 0 else 0
+  have h1 : (if i * 3 < (row.map ofE).size then
+      E32.add E32.zero (E32.mul ((row.map ofE).getD (i * 3) E32.zero) basisE0) else E32.zero) =
+      ofE s1 := by
+    rw [← ofE_zero, goldilocksExt3_zero_eq]
+    exact fromExtBasis3_step_ofE row 0 (i * 3) basisE0 (basisElem Goldilocks 0) basisE0_eq
+  let s2 : GoldilocksExt3 :=
+    if i * 3 + 1 < row.size then s1 + row.getD (i * 3 + 1) 0 * basisElem Goldilocks 1 else s1
+  have h2 : (if i * 3 + 1 < (row.map ofE).size then
+      E32.add (ofE s1) (E32.mul ((row.map ofE).getD (i * 3 + 1) E32.zero) basisE1) else ofE s1) =
+      ofE s2 :=
+    fromExtBasis3_step_ofE row s1 (i * 3 + 1) basisE1 (basisElem Goldilocks 1) basisE1_eq
+  have h3 := fromExtBasis3_step_ofE row s2 (i * 3 + 2) basisE2 (basisElem Goldilocks 2) basisE2_eq
+  rw [fromExtBasis3_of_steps (row.map ofE) (i * 3) h1 h2 h3]
+  apply congrArg ofE
   have hstop : (i + 1) * 3 = i * 3 + 3 := by omega
   rw [hstop]
-  have hexSz : (row.extract (i * 3) (i * 3 + 3)).size = min (i * 3 + 3) row.size - i * 3 := by
-    rw [Array.size_extract]
-  rw [hexSz, Array.size_map]
   have hget : ∀ o, o < min (i * 3 + 3) row.size - i * 3 →
       (row.extract (i * 3) (i * 3 + 3)).getD o 0 = row.getD (i * 3 + o) 0 := fun o ho =>
     extract_getD_eq row (i * 3) (i * 3 + 3) o ho
   by_cases h0 : i * 3 < row.size
-  · by_cases h1 : i * 3 + 1 < row.size
-    · by_cases h2 : i * 3 + 2 < row.size
-      · have hsz3 : min (i * 3 + 3) row.size - i * 3 = 3 := by omega
-        rw [hsz3]
-        have hr3 : List.range 3 = [0, 1, 2] := rfl
-        rw [hr3]
-        simp only [h0, h1, h2, ↓reduceIte, List.foldl_cons, List.foldl_nil,
-          hget 0 (by omega), hget 1 (by omega), hget 2 (by omega), Nat.add_zero]
-        rw [array_map_getD_ofE, array_map_getD_ofE, array_map_getD_ofE,
-          basisE0_eq, basisE1_eq, basisE2_eq, ← ofE_zero,
-          E32.mul_ofE, E32.add_ofE, E32.mul_ofE, E32.add_ofE, E32.mul_ofE, E32.add_ofE]
-        rfl
-      · have hsz2 : min (i * 3 + 3) row.size - i * 3 = 2 := by omega
-        rw [hsz2]
-        have hr2 : List.range 2 = [0, 1] := rfl
-        rw [hr2]
-        simp only [h0, h1, h2, ↓reduceIte, List.foldl_cons, List.foldl_nil,
-          hget 0 (by omega), hget 1 (by omega), Nat.add_zero]
-        rw [array_map_getD_ofE, array_map_getD_ofE,
-          basisE0_eq, basisE1_eq, ← ofE_zero,
-          E32.mul_ofE, E32.add_ofE, E32.mul_ofE, E32.add_ofE]
-        rfl
-    · have h2 : ¬ (i * 3 + 2 < row.size) := by omega
-      have hsz1 : min (i * 3 + 3) row.size - i * 3 = 1 := by omega
-      rw [hsz1]
-      have hr1 : List.range 1 = [0] := rfl
-      rw [hr1]
-      simp only [h0, h1, h2, ↓reduceIte, List.foldl_cons, List.foldl_nil,
-        hget 0 (by omega), Nat.add_zero]
-      rw [array_map_getD_ofE, basisE0_eq, ← ofE_zero, E32.mul_ofE, E32.add_ofE]
-      rfl
-  · have h1 : ¬ (i * 3 + 1 < row.size) := by omega
-    have h2 : ¬ (i * 3 + 2 < row.size) := by omega
-    have hsz0 : min (i * 3 + 3) row.size - i * 3 = 0 := by omega
-    rw [hsz0]
-    simp only [h0, h1, h2, ↓reduceIte, List.range_zero, List.foldl_nil]
-    exact ofE_zero.symm
+  · have hs1 : s1 = (0 : GoldilocksExt3) + row.getD (i * 3) 0 * basisElem Goldilocks 0 := by
+      simp only [s1, h0, ↓reduceIte]
+    by_cases h1' : i * 3 + 1 < row.size
+    · have hs2 : s2 = s1 + row.getD (i * 3 + 1) 0 * basisElem Goldilocks 1 := by
+        simp only [s2, h1', ↓reduceIte]
+      by_cases h2' : i * 3 + 2 < row.size
+      · have hsz : (row.extract (i * 3) (i * 3 + 3)).size = 3 := by rw [Array.size_extract]; omega
+        rw [fromExtBasis_sz3 _ hsz]
+        simp only [h2', ↓reduceIte, hs2, hs1, hget 0 (by omega), hget 1 (by omega),
+          hget 2 (by omega), Nat.add_zero]
+      · have hsz : (row.extract (i * 3) (i * 3 + 3)).size = 2 := by rw [Array.size_extract]; omega
+        rw [fromExtBasis_sz2 _ hsz]
+        simp only [h2', ↓reduceIte, hs2, hs1, hget 0 (by omega), hget 1 (by omega), Nat.add_zero]
+    · have h2' : ¬ (i * 3 + 2 < row.size) := by omega
+      have hs2 : s2 = s1 := by simp only [s2, h1', ↓reduceIte]
+      have hsz : (row.extract (i * 3) (i * 3 + 3)).size = 1 := by rw [Array.size_extract]; omega
+      rw [fromExtBasis_sz1 _ hsz]
+      simp only [h2', ↓reduceIte, hs2, hs1, hget 0 (by omega), Nat.add_zero]
+  · have h1' : ¬ (i * 3 + 1 < row.size) := by omega
+    have h2' : ¬ (i * 3 + 2 < row.size) := by omega
+    have hs1 : s1 = 0 := by simp only [s1, h0, ↓reduceIte]
+    have hs2 : s2 = s1 := by simp only [s2, h1', ↓reduceIte]
+    have hsz : (row.extract (i * 3) (i * 3 + 3)).size = 0 := by rw [Array.size_extract]; omega
+    rw [fromExtBasis_sz0 _ hsz]
+    simp only [h2', ↓reduceIte, hs2, hs1]
 
 private theorem quotientValueLoop32_eq (zetaPowN : GoldilocksExt3) (row : Array GoldilocksExt3) :
     ∀ (rem i : Nat) (acc pow : GoldilocksExt3),
@@ -13642,8 +13698,12 @@ private theorem circuitOk32_eq (c : Circuit Goldilocks) (k : Nat)
       E32.sub_ofE, E32.sub_ofE, E32.sub_ofE,
       E32.mul_ofE, E32.mul_ofE, E32.mul_ofE,
       E32.mul_ofE, E32.mul_ofE, E32.mul_ofE,
-      E32.add_ofE, E32.add_ofE, E32.add_ofE]
-    rfl
+      E32.add_ofE, E32.add_ofE, E32.add_ofE,
+      goldilocks_inv_eq, goldilocksExt3_embed_eq,
+      goldilocksExt3_sub_eq, goldilocksExt3_sub_eq, goldilocksExt3_sub_eq,
+      goldilocksExt3_mul_eq, goldilocksExt3_mul_eq, goldilocksExt3_mul_eq,
+      goldilocksExt3_mul_eq, goldilocksExt3_mul_eq, goldilocksExt3_mul_eq,
+      goldilocksExt3_add_eq, goldilocksExt3_add_eq, goldilocksExt3_add_eq]
   have hpubSz : publics.size = 12 := by
     unfold publics lookupPublics; simp [ExtensionOps.toBasis, GoldilocksExt3.toBasis]
   have hExt3 : ∀ (start : Nat), start + 3 ≤ publics.size →
