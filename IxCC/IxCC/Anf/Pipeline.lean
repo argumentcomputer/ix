@@ -485,7 +485,10 @@ def produceOnce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := d
     if phase > 0 then
       -- P4, then P2
       if steps.size + 3 > maxSteps then break
-      let sc0 := Specialize.produce B.spec (phase - 1) P
+      let specBud : Specialize.Budgets :=
+        if phase == 1 then { B.spec with allowNonRecClosure := false }
+        else { B.spec with minNonRecClosureNodes := max B.spec.minNonRecClosureNodes B.inline.size }
+      let sc0 := Specialize.produce specBud (phase - 1) P
       -- the re-run's step (`Step.run`) in its two halves: the pass, whose
       -- output still holds the originals, so that its size says whether it
       -- added a global; then the step's check, which keeps what the roots reach

@@ -1737,9 +1737,9 @@ private def straightTwoChecksProg : Fir.Program :=
   | some orig, some after => after.vars == orig.vars && after.joins == orig.joins
   | _, _ => false
 
--- (g) Single-use non-ctor variable-bound self-tail-rec helper inlining (`SmallInline`):
--- inlines variable-bound array-returning loop `f1` into `f0`, while keeping constant-bound
--- `2 ≤ N ≤ 16` loop `f2` un-inlined for `LoopUnroll`.
+-- (g) Negative control: non-ctor self-tail-rec helpers (both variable-bound `f1` and
+-- constant-bound `f2`) remain standalone calls under `SmallInline.run` so LIR loop peeling
+-- and `LoopUnroll` can specialize them cleanly without introducing nested `jp rec` blocks.
 private def selfRecVarBoundProg : Fir.Program :=
   let f0 : Fir.Fun := {
     key := .const 1014 [], params := [(0, .tobj), (1, .tobj)], vars := 8
@@ -1783,12 +1783,233 @@ private def selfRecVarBoundProg : Fir.Program :=
     ctors := loopUnrollCtors, known := loopUnrollKnown }
 
 #guard match (SmallInline.run selfRecVarBoundProg).fun? 0 with
-  | some fd0 => countCallsTo 1 fd0.body == 0 && countCallsTo 2 fd0.body == 1
+  | some fd0 => countCallsTo 1 fd0.body == 1 && countCallsTo 2 fd0.body == 1
   | none => false
 
 #guard match Fir.run selfRecVarBoundProg 40 0 [.lit (.nat 6), .lit (.nat 3)],
              Fir.run (SmallInline.run selfRecVarBoundProg) 40 0 [.lit (.nat 6), .lit (.nat 3)] with
   | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
+  | _, _ => false
+
+/-! ## Join-Point Known-Ctor Folding & Projection CSE / Pre-Call Hoisting (`ProjHoist`) -/
+
+private def optNoneKey : Key.CtorKey := .src 1020
+private def optSomeKey : Key.CtorKey := .src 1021
+private def quadKey : Key.CtorKey := .src 1022
+
+private def boolFalseInfo : Fir.CtorInfo := { key := boolFalseKey, tag := 0, nobj := 0, fieldKinds := [] }
+private def boolTrueInfo : Fir.CtorInfo := { key := boolTrueKey, tag := 1, nobj := 0, fieldKinds := [] }
+private def optNoneInfo : Fir.CtorInfo := { key := optNoneKey, tag := 0, nobj := 0, fieldKinds := [] }
+private def optSomeInfo : Fir.CtorInfo := { key := optSomeKey, tag := 1, nobj := 1, fieldKinds := [.shared] }
+private def quadInfo : Fir.CtorInfo :=
+  { key := quadKey, tag := 0, nobj := 4, fieldKinds := [.shared, .shared, .shared, .shared] }
+
+private def projHoistCtors : List Lam.CtorInfo :=
+  loopUnrollCtors ++
+    [ { key := optNoneKey, tag := 0, arity := 0 }
+    , { key := optSomeKey, tag := 1, arity := 1 }
+    , { key := quadKey, tag := 0, arity := 4 } ]
+
+private def postCallUsesVar (x : Var) : Fir.Code → Bool
+  | .bind _ (.call _ _) k => SpecInline.usesVar x k
+  | .bind _ _ k => postCallUsesVar x k
+  | _ => false
+
+mutual
+private def countProjOnVar (x : Var) : Fir.Code → Nat
+  | .bind _ (.proj y _ _) k => (if y == x then 1 else 0) + countProjOnVar x k
+  | .bind _ _ k => countProjOnVar x k
+  | .jp _ _ _ b k => countProjOnVar x b + countProjOnVar x k
+  | .case _ alts d => countProjOnVarAlts x alts + countProjOnVarOpt x d
+  | _ => 0
+
+private def countProjOnVarAlts (x : Var) : List Fir.Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countProjOnVar x b + countProjOnVarAlts x rest
+
+private def countProjOnVarOpt (x : Var) : Option Fir.Code → Nat
+  | none => 0
+  | some c => countProjOnVar x c
+end
+
+-- (h) Positive control (`jpFoldProg`): nested `Bool → Option.some` join-point chain collapses
+-- completely, eliminating `Option.some` heap allocations while preserving exact `Fir.run` parity.
+private def jpFoldNestedOptProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1022 [], params := [(0, .tobj), (1, .tobj)], vars := 20, joins := 3
+    body :=
+      .jp 2 [10] false
+        (.bind 11 (.prim .natAdd [.var 10, .lit (.nat 1)]) (.ret (.var 11)))
+        (.jp 1 [8] false
+          (.case 8
+            [ .mk optNoneKey (.jmp 2 [.lit (.nat 0)])
+            , .mk optSomeKey (.bind 9 (.proj 8 optSomeKey 0) (.jmp 2 [.var 9])) ]
+            none)
+          (.jp 0 [4] false
+            (.case 4
+              [ .mk boolFalseKey (.bind 5 (.ctor optNoneInfo []) (.jmp 1 [.var 5]))
+              , .mk boolTrueKey
+                  (.bind 6 (.prim (.arr .get) [.var 0, .var 1])
+                    (.bind 7 (.ctor optSomeInfo [.var 6]) (.jmp 1 [.var 7]))) ]
+              none)
+            (.bind 2 (.prim (.arr .size) [.var 0])
+              (.bind 3 (.prim .natBlt [.var 1, .var 2])
+                (.case 3
+                  [ .mk boolFalseKey (.bind 12 (.ctor boolFalseInfo []) (.jmp 0 [.var 12]))
+                  , .mk boolTrueKey (.bind 13 (.ctor boolTrueInfo []) (.jmp 0 [.var 13])) ]
+                  none)))))
+  }
+  let fMain : Fir.Fun := {
+    key := .const 1023 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .replicate) [.lit (.nat 4), .lit (.nat 41)])
+        (.bind 2 (.call 0 [.var 1, .var 0]) (.ret (.var 2)))
+  }
+  { funs := Src.NatMap.ofDense [f0, fMain], size := 2, exports := [1],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.jpFoldProg jpFoldNestedOptProg).fun? 0 with
+  | some fd0 => countCtorKeyCode optSomeKey fd0.body == 0 && countCtorKeyCode optNoneKey fd0.body == 0
+  | none => false
+
+#guard match Fir.run jpFoldNestedOptProg 40 1 [.lit (.nat 2)],
+             Fir.run (ProjHoist.run jpFoldNestedOptProg) 40 1 [.lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 42)
+  | _, _ => false
+
+#guard match Fir.run jpFoldNestedOptProg 40 1 [.lit (.nat 9)],
+             Fir.run (ProjHoist.run jpFoldNestedOptProg) 40 1 [.lit (.nat 9)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 1)
+  | _, _ => false
+
+-- (i) Negative control (`foldCaseJpProg`): capture-avoidance — outer variable `v1` used in `j0`'s
+-- arm is rebound before `jmp j0`, so `foldCaseJpProg` must NOT inline `j0`'s arm across the shadow.
+private def jpFoldCaptureNegProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1024 [], params := [(0, .tobj)], vars := 15, joins := 1
+    body :=
+      .bind 1 (.prim .natAdd [.var 0, .lit (.nat 10)])
+        (.jp 0 [2] false
+          (.case 2
+            [ .mk boolTrueKey (.ret (.var 1))
+            , .mk boolFalseKey (.ret (.lit (.nat 0))) ]
+            none)
+          (.bind 1 (.lit (.nat 999) |> .arg)
+            (.bind 3 (.ctor boolTrueInfo []) (.jmp 0 [.var 3]))))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match Fir.run jpFoldCaptureNegProg 20 0 [.lit (.nat 5)],
+             Fir.run (ProjHoist.run jpFoldCaptureNegProg) 20 0 [.lit (.nat 5)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 15)
+  | _, _ => false
+
+-- (j) Positive control (`hoistJpProg` + `foldCaseJpProg` + `unpackTopJpProg`): nested outer `jp j4`
+-- (`Bool`) wrapping inner `jp j5` (`Quad`) unpacks `j5` and eliminates all `Quad` allocations.
+private def jpHoistUnpackQuadProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1025 [], params := [(0, .tobj), (1, .tobj), (2, .tobj), (3, .tobj)], vars := 25, joins := 2
+    body :=
+      .bind 4 (.ctor quadInfo [.var 0, .var 1, .var 2, .var 3])
+        (.jp 4 [5] false
+          (.jp 5 [6] false
+            (.bind 7 (.proj 6 quadKey 0)
+              (.bind 8 (.proj 6 quadKey 3)
+                (.bind 9 (.prim .natAdd [.var 7, .var 8]) (.ret (.var 9)))))
+            (.case 5
+              [ .mk boolFalseKey (.jmp 5 [.var 4])
+              , .mk boolTrueKey
+                  (.bind 10 (.prim .natAdd [.var 0, .lit (.nat 1)])
+                    (.bind 11 (.ctor quadInfo [.var 10, .var 1, .var 2, .var 3])
+                      (.jmp 5 [.var 11]))) ]
+              none))
+          (.bind 12 (.prim .natBlt [.var 0, .lit (.nat 5)])
+            (.case 12
+              [ .mk boolTrueKey (.bind 13 (.ctor boolTrueInfo []) (.jmp 4 [.var 13]))
+              , .mk boolFalseKey (.bind 14 (.ctor boolFalseInfo []) (.jmp 4 [.var 14])) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.jpFoldProg jpHoistUnpackQuadProg).fun? 0 with
+  | some fd0 => countCtorKeyCode quadKey fd0.body == 0
+  | none => false
+
+#guard match Fir.run jpHoistUnpackQuadProg 30 0 [.lit (.nat 2), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)],
+             Fir.run (ProjHoist.run jpHoistUnpackQuadProg) 30 0 [.lit (.nat 2), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 13)
+  | _, _ => false
+
+#guard match Fir.run jpHoistUnpackQuadProg 30 0 [.lit (.nat 7), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)],
+             Fir.run (ProjHoist.run jpHoistUnpackQuadProg) 30 0 [.lit (.nat 7), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 17)
+  | _, _ => false
+
+-- (k) Positive control (`projHoistProg`): dominated `.proj` CSE eliminates duplicate `s.0` after
+-- `call f1`, AND pre-call hoisting lifts `s.3` above `call f1`, leaving 0 post-call uses of `s`
+-- (breaking RC-pinning of `s`'s fields across the call!).
+private def projHoistPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1026 [], params := [(0, .tobj)], vars := 12
+    body :=
+      .bind 1 (.proj 0 quadKey 0)
+        (.bind 2 (.proj 0 quadKey 1)
+          (.bind 3 (.call 1 [.var 1, .var 2])
+            (.bind 4 (.proj 0 quadKey 0)
+              (.bind 5 (.proj 0 quadKey 3)
+                (.bind 6 (.prim .natAdd [.var 3, .var 4])
+                  (.bind 7 (.prim .natAdd [.var 6, .var 5]) (.ret (.var 7))))))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1027 [], params := [(0, .tobj), (1, .tobj)], vars := 6
+    body := .bind 2 (.prim .natAdd [.var 0, .var 1]) (.ret (.var 2))
+  }
+  let fMain : Fir.Fun := {
+    key := .const 1028 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor quadInfo [.var 0, .var 1, .lit (.nat 7), .lit (.nat 100)])
+        (.bind 3 (.call 0 [.var 2]) (.ret (.var 3)))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1, fMain], size := 3, exports := [2],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.projHoistProg projHoistPosProg).fun? 0 with
+  | some fd0 => !postCallUsesVar 0 fd0.body && countProjOnVar 0 fd0.body == 3
+  | none => false
+
+#guard match Fir.run projHoistPosProg 30 2 [.lit (.nat 10), .lit (.nat 20)],
+             Fir.run (ProjHoist.run projHoistPosProg) 30 2 [.lit (.nat 10), .lit (.nat 20)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 140)
+  | _, _ => false
+
+-- (l) Negative control (`projHoistProg`): a post-call `.proj 0 quadKey 3` when `v0` was NOT
+-- previously projected or cased as `quadKey` must NOT be hoisted above `call f1` (preserves
+-- exact trap/stuck ordering if `v0` is not `quadKey`!).
+private def projHoistNegUnprovenProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1029 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.call 1 [.var 1])
+        (.bind 3 (.proj 0 quadKey 3)
+          (.bind 4 (.prim .natAdd [.var 2, .var 3]) (.ret (.var 4))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1030 [], params := [(0, .tobj)], vars := 6
+    body := .trap
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.projHoistProg projHoistNegUnprovenProg).fun? 0 with
+  | some fd0 => postCallUsesVar 0 fd0.body
+  | none => false
+
+-- Even when `v0` is a raw `Nat` (not `quadKey`), `f1` traps BEFORE the post-call `.proj` runs.
+#guard match Fir.run projHoistNegUnprovenProg 20 0 [.lit (.nat 0), .lit (.nat 0)],
+             Fir.run (ProjHoist.run projHoistNegUnprovenProg) 20 0 [.lit (.nat 0), .lit (.nat 0)] with
+  | .trap, .trap => true
   | _, _ => false
 
 end IxCCTests.Own.Plain.PlainTests

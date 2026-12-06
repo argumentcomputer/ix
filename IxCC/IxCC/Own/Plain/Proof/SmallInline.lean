@@ -152,8 +152,7 @@ theorem buildInlineEnvWith_valid (P : Program) (cyclic selfOnly : Src.NatSet) (c
             else env
           else if selfOnly.contains g && !(Src.NatSet.ofList P.exports).contains g && !hasCloCtor fd.body &&
               isSelfTailOnly g fd.params.length fd.body && hasSelfTcall g fd.body && hasRet fd.body &&
-              ((returnsLocalCtor P.known .leaf fd.body && c ≤ maxSelfRecSize && counts.getD g 0 ≤ 2) ||
-               (!isConstCountedLoop fd.body && c ≤ maxSmallSize && counts.getD g 0 == 1)) then
+              returnsLocalCtor P.known .leaf fd.body && c ≤ maxSelfRecSize && counts.getD g 0 ≤ 2 then
             env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, false, c, true⟩
           else env
         else env) acc) by
@@ -186,7 +185,7 @@ theorem buildInlineEnvWith_valid (P : Program) (cyclic selfOnly : Src.NatSet) (c
           · subst hEq; rw [Src.NatMap.get?_insert_self] at hGet; cases hGet
             simp only [Bool.and_eq_true, Bool.not_eq_true'] at hCond hSelf
             exact ⟨hMem (g, fd0) (List.mem_cons_self ..), Nat.le_refl _, Nat.le_refl _,
-              hCond.1, hCond.2, fun h => Bool.false_ne_true h |>.elim, fun _ => hSelf.1.1.1.2⟩
+              hCond.1, hCond.2, fun h => Bool.false_ne_true h |>.elim, fun _ => hSelf.1.1.1.1.1.2⟩
           · rw [Src.NatMap.get?_insert_ne _ _ hEq] at hGet; exact hAcc g ic hGet
         · exact hAcc
     · exact hAcc

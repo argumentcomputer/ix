@@ -577,6 +577,10 @@ def fixedMask (g : GlobalId) (gd : GDef) : List Bool :=
 structure Budgets where
   /-- Specialisations per invocation (Lean's `maxRecSpecialize` is 64). -/
   maxSpecs : Nat := 64
+  /-- Whether to propose non-recursive `closureDecisions`. -/
+  allowNonRecClosure : Bool := true
+  /-- Minimum non-recursive callee node count for `closureDecisions` (0 keeps all). -/
+  minNonRecClosureNodes : Nat := 0
   deriving Repr, Inhabited
 
 /-- The most decisions a certificate's specialisation step may hold (the cap
@@ -735,8 +739,14 @@ def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
       | some mask => if g != f && mask.any id then some { caller := f, callee := g, mask } else none
       | none => none
   let nonRec : Src.NatSet :=
-    P.globalList.foldl (init := .leaf) fun s (g, gd) =>
-      if !gd.ps.isEmpty && !gd.body.sites.contains g then s.insert g else s
+    if !B.allowNonRecClosure then .leaf
+    else
+      P.globalList.foldl (init := .leaf) fun s (g, gd) =>
+        if !gd.ps.isEmpty && !gd.body.sites.contains g &&
+            (B.minNonRecClosureNodes == 0 ||
+              gd.body.nodesUpTo (B.minNonRecClosureNodes + 1) > B.minNonRecClosureNodes) then
+          s.insert g
+        else s
   let recDs := ds.filter (·.mask.length ≤ maxCertMask)
   let (recHoDs, recFoDs) := recDs.partition fun d => hoCallees.contains d.callee
   let cloDs := (closureDecisions P nonRec).filter fun d =>

@@ -186,6 +186,24 @@ def hasSelfTcallOpt (g : FunId) : Option Code → Bool
 end
 
 mutual
+/-- Whether `c` contains any array primitive `.prim (.arr _) _`. Used to avoid inlining
+variable-bound self-tail-recursive array loops as nested `jp rec` (which would disable
+standalone LIR loop peeling and unrolling). -/
+def hasArrPrimCode : Code → Bool
+  | .bind _ (.prim (.arr _) _) _ => true
+  | .bind _ _ k => hasArrPrimCode k
+  | .jp _ _ _ b k => hasArrPrimCode b || hasArrPrimCode k
+  | .case _ alts d => hasArrPrimAlts alts || hasArrPrimOpt d
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+def hasArrPrimAlts : List Alt → Bool
+  | [] => false
+  | .mk _ b :: r => hasArrPrimCode b || hasArrPrimAlts r
+def hasArrPrimOpt : Option Code → Bool
+  | none => false
+  | some c => hasArrPrimCode c
+end
+
+mutual
 def hasRet : Code → Bool
   | .bind _ _ k => hasRet k
   | .jp _ _ _ b k => hasRet b || hasRet k
@@ -280,8 +298,7 @@ def buildInlineEnvWith (P : Program) (cyclic selfOnly : Src.NatSet) (counts : Sr
         else env
       else if selfOnly.contains g && !exportsSet.contains g && !hasCloCtor fd.body &&
           isSelfTailOnly g fd.params.length fd.body && hasSelfTcall g fd.body && hasRet fd.body &&
-          ((returnsLocalCtor P.known .leaf fd.body && c ≤ maxSelfRecSize && counts.getD g 0 ≤ 2) ||
-           (!isConstCountedLoop fd.body && c ≤ maxSmallSize && counts.getD g 0 == 1)) then
+          returnsLocalCtor P.known .leaf fd.body && c ≤ maxSelfRecSize && counts.getD g 0 ≤ 2 then
         env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, false, c, true⟩
       else env
     else env) .leaf
