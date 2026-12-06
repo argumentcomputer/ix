@@ -727,6 +727,573 @@ theorem compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123
     (hbound A adv Q W hQ hW outB outA).trans (two_run_tight_le_bits_123 hsys hkey hT Q W)
   exact ⟨h123, budget_60_of_bits_123 h123, budget_80_of_bits_123 h123⟩
 
+/-! ## Track 3: Parametric `rowCap ≤ 2^39` 124-Bit & 123-Bit Corollaries (`#17 P1 #1`) -/
+
+/-- **Parametric `rowCap` Compiled IxVM Single-Run 124-Bit Soundness (`CertifiedIxVMLinkedBelow`, 8-Field ABI):**
+Parameterizes `compiled_ixvm_certified_single_run_bits_124` by any verifier-enforced
+`rowCap ≤ 2^39` (`AcceptedBatchInWithCap rowCap`), instantiating directly on the shipped
+`2^55`-fuel / `rowCap = 2^30` IxVM artifact. -/
+theorem compiled_ixvm_certified_single_run_bits_124_withCap (V : Type w) [Ix.Kernel.SetTheory V]
+    {rowCap : Nat} {front : Front} {idx : Nat}
+    (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf c.linked.prepared.environment.source c.publicEntry groups = .ok ⟨id, cert⟩)
+    (hex : c.linked.prepared.environment.source.exportExecution [c.publicEntry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert
+      (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap c.minFuel
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
+        0 = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
+          let p := prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ IxVMCompiledConclusion V d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
+          p ≤ work / 2 ^ 124 ∧
+          (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
+          (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) := by
+  obtain ⟨hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
+    compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap V c hbud hb hex hk hsys
+      hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+  refine ⟨hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
+  have h124 := (hbound A adv Q W hQ hW out).trans (single_run_tight_le_bits_124 hsys hkey hT Q W)
+  exact ⟨h124, budget_60_of_bits_124 h124, budget_80_of_bits_124 h124⟩
+
+/-- **Parametric `rowCap` Compiled IxVM Two-Run 123-Bit Soundness (`CertifiedIxVMLinkedBelow`).** -/
+theorem compiled_ixvm_certified_two_run_bits_123_withCap (V : Type w) [Ix.Kernel.SetTheory V]
+    {rowCap : Nat} {front : Front} {idx : Nat}
+    (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
+    (hentries : c.linked.prepared.entries = [c.publicEntry])
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf c.linked.prepared.environment.source c.publicEntry groups = .ok ⟨id, cert⟩)
+    (hex : c.linked.prepared.environment.source.exportExecution [c.publicEntry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert
+      (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap c.minFuel
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
+        0 = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ outB outA : A → ByteArray × ByteArray × ByteArray,
+          let work2 : ℝ := (((NT + (Q + (NT + N))) + (NT + N) +
+            (W + (NT + N) * (prof.bounds.shards + 1)) : ℕ) : ℝ)
+          let p := prob (fun out l =>
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
+              ∃ dB dA : Digest8,
+                ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
+                ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
+                ¬ IxVMTwoRunConclusion V dA dB)
+            (twoBatchExperiment verifyM key sys T adv outB outA) []
+          p ≤ work2 / 2 ^ 123 ∧
+          (work2 ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 63) ∧
+          (work2 ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 43) := by
+  obtain ⟨hMod, hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
+    compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap V c hentries hbud hb hex hk
+      hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+  refine ⟨hMod, hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW outB outA => ?_⟩
+  have h123 :=
+    (hbound A adv Q W hQ hW outB outA).trans (two_run_tight_le_bits_123 hsys hkey hT Q W)
+  exact ⟨h123, budget_60_of_bits_123 h123, budget_80_of_bits_123 h123⟩
+
+/-- **Parametric `rowCap` Driver-Certified `--params-entry` 124-Bit Single-Run Headline:**
+Directly instantiable on the shipped `2^55`-fuel / `rowCap = 2^30` IxVM artifact. -/
+theorem compiled_ixvm_driver_certified_single_run_bits_124_withCap (V : Type w) [Ix.Kernel.SetTheory V]
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf l.prepared.environment.source l.entry groups = .ok ⟨id, cert⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert
+      (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
+          let p := prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ IxVMCompiledConclusion V d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
+          p ≤ work / 2 ^ 124 ∧
+          (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
+          (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) := by
+  obtain ⟨hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
+    compiled_ixvm_driver_single_run_soundness_strict_withCap V hFrontDrv hLinkDrv hStrict hBind
+      hRunTrans c23 hBindFids hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT
+      hDepthCap hHfuel hbl hqn hqpow s₀
+  refine ⟨hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
+  have h124 := (hbound A adv Q W hQ hW out).trans (single_run_tight_le_bits_124 hsys hkey hT Q W)
+  exact ⟨h124, budget_60_of_bits_124 h124, budget_80_of_bits_124 h124⟩
+
+/-- **Parametric `rowCap` Driver-Certified `--params-entry` 123-Bit Two-Run Headline (`ModulesArtifact`).** -/
+theorem compiled_ixvm_driver_certified_two_run_bits_123_withCap (V : Type w) [Ix.Kernel.SetTheory V]
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf l.prepared.environment.source l.entry groups = .ok ⟨id, cert⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert
+      (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ outB outA : A → ByteArray × ByteArray × ByteArray,
+          let work2 : ℝ := (((NT + (Q + (NT + N))) + (NT + N) +
+            (W + (NT + N) * (prof.bounds.shards + 1)) : ℕ) : ℝ)
+          let p := prob (fun out l =>
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
+              ∃ dB dA : Digest8,
+                ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
+                ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
+                ¬ IxVMTwoRunConclusion V dA dB)
+            (twoBatchExperiment verifyM key sys T adv outB outA) []
+          p ≤ work2 / 2 ^ 123 ∧
+          (work2 ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 63) ∧
+          (work2 ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 43) := by
+  obtain ⟨hMod, hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
+    compiled_ixvm_driver_two_run_soundness_strict_withCap V hFrontDrv hLinkDrv hStrict hBind
+      hRunTrans c23 hBindFids hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT
+      hDepthCap hHfuel hbl hqn hqpow s₀
+  refine ⟨hMod, hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW outB outA => ?_⟩
+  have h123 :=
+    (hbound A adv Q W hQ hW outB outA).trans (two_run_tight_le_bits_123 hsys hkey hT Q W)
+  exact ⟨h123, budget_60_of_bits_123 h123, budget_80_of_bits_123 h123⟩
+
+/-- **Parametric `rowCap` Driver-Certified `--params-entry` `VSet.{u}` 124-Bit `no-False` Headline.** -/
+theorem compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf l.prepared.environment.source l.entry groups = .ok ⟨id, cert⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert
+      (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
+          let p := prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+                (rt : WRoleTable) (falseAddr : DigestWords),
+                ClaimsFor entryIdx d (out r.1.2).1 ∧
+                IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
+                ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
+          p ≤ work / 2 ^ 124 ∧
+          (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
+          (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) := by
+  obtain ⟨hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
+    compiled_ixvm_driver_single_run_no_False_prob_strict_withCap hΩ hFrontDrv hLinkDrv hStrict
+      hBind hRunTrans c23 hBindFids hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT
+      hDepthCap hHfuel hbl hqn hqpow s₀
+  refine ⟨hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
+  have h124 := (hbound A adv Q W hQ hW out).trans (single_run_tight_le_bits_124 hsys hkey hT Q W)
+  exact ⟨h124, budget_60_of_bits_124 h124, budget_80_of_bits_124 h124⟩
+
+/-- **Parametric `rowCap` Driver-Certified `--params-entry` `VSet.{u}` 123-Bit Two-Run `no-False` Headline.** -/
+theorem compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
+      l.prepared.environment.source bindSlope bindSlack maxDepth)
+    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf l.prepared.environment.source l.entry groups = .ok ⟨id, cert⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert
+      (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap fuelEraseMin
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        0 = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ outB outA : A → ByteArray × ByteArray × ByteArray,
+          let work2 : ℝ := (((NT + (Q + (NT + N))) + (NT + N) +
+            (W + (NT + N) * (prof.bounds.shards + 1)) : ℕ) : ℝ)
+          let p := prob (fun out l =>
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
+              ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+                (rt : WRoleTable) (falseAddr : DigestWords),
+                ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
+                ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
+                IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
+                ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+                   IxVMNoFalseRunCollision dA refClaim refRoleBytes refConstBytes))
+            (twoBatchExperiment verifyM key sys T adv outB outA) []
+          p ≤ work2 / 2 ^ 123 ∧
+          (work2 ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 63) ∧
+          (work2 ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 43) := by
+  obtain ⟨hMod, hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
+    compiled_ixvm_driver_two_run_no_False_prob_strict_withCap hΩ hFrontDrv hLinkDrv hStrict hBind
+      hRunTrans c23 hBindFids hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT
+      hDepthCap hHfuel hbl hqn hqpow s₀
+  refine ⟨hMod, hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW outB outA => ?_⟩
+  have h123 :=
+    (hbound A adv Q W hQ hW outB outA).trans (two_run_tight_le_bits_123 hsys hkey hT Q W)
+  exact ⟨h123, budget_60_of_bits_123 h123, budget_80_of_bits_123 h123⟩
+
 section AxiomFences
 
 /-- info: 'Refine.H3.CompiledIxVM128.compiled_ixvm_certified_single_run_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -752,6 +1319,30 @@ section AxiomFences
 /-- info: 'Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123
+
+/-- info: 'Refine.H3.CompiledIxVM128.compiled_ixvm_certified_single_run_bits_124_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_certified_single_run_bits_124_withCap
+
+/-- info: 'Refine.H3.CompiledIxVM128.compiled_ixvm_certified_two_run_bits_123_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_certified_two_run_bits_123_withCap
+
+/-- info: 'Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_driver_certified_single_run_bits_124_withCap
+
+/-- info: 'Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_bits_123_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_driver_certified_two_run_bits_123_withCap
+
+/-- info: 'Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_withCap
+
+/-- info: 'Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123_withCap
 
 end AxiomFences
 

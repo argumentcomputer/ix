@@ -651,15 +651,47 @@ def shardRows (k : Key) (h : Stark.ShardHeader Goldilocks Digest) : Nat :=
   ((Stark.activeIndices h.active).zipIdx.map fun (ci, pos) =>
     2 ^ h.logDegrees.getD pos 0 * keyCircuitRowWeight (k.circuits.getD ci default)).sum
 
+/-- The weighted rows of all shards are at most `rowCap`, with `rowCap ≤ MAX_BATCH_ROWS`. -/
+def batchRowsOkWithCap (rowCap : Nat) (k : Key) (pre : Stark.BatchPreamble Goldilocks Digest) : Bool :=
+  decide (rowCap ≤ MAX_BATCH_ROWS) &&
+    decide ((pre.headers.toList.map (shardRows k)).sum ≤ rowCap)
+
 /-- The weighted rows of all shards are at most `MAX_BATCH_ROWS`. -/
 def batchRowsOk (k : Key) (pre : Stark.BatchPreamble Goldilocks Digest) : Bool :=
   decide ((pre.headers.toList.map (shardRows k)).sum ≤ MAX_BATCH_ROWS)
+
+theorem batchRowsOkWithCap_max (k : Key) (pre : Stark.BatchPreamble Goldilocks Digest) :
+    batchRowsOkWithCap MAX_BATCH_ROWS k pre = batchRowsOk k pre := by
+  simp only [batchRowsOkWithCap, batchRowsOk, Nat.le_refl, decide_true, Bool.true_and]
+
+theorem batchRowsOkWithCap_spec {rowCap : Nat} {k : Key}
+    {pre : Stark.BatchPreamble Goldilocks Digest}
+    (h : batchRowsOkWithCap rowCap k pre = true) :
+    rowCap ≤ MAX_BATCH_ROWS ∧ (pre.headers.toList.map (shardRows k)).sum ≤ rowCap := by
+  simpa only [batchRowsOkWithCap, Bool.and_eq_true, decide_eq_true_eq] using h
+
+theorem batchRowsOk_of_withCap {rowCap : Nat} {k : Key}
+    {pre : Stark.BatchPreamble Goldilocks Digest}
+    (h : batchRowsOkWithCap rowCap k pre = true) :
+    batchRowsOk k pre = true := by
+  obtain ⟨hcap, hsum⟩ := batchRowsOkWithCap_spec h
+  simp only [batchRowsOk, decide_eq_true_eq]
+  exact Nat.le_trans hsum hcap
 
 /-- At zero grinding bits, every proof-of-work witness of every shard is zero. -/
 def powWitnessesOk (p : KeyParams) (b : Batch) : Bool :=
   b.proofs.all fun proof =>
     (p.commitPowBits != 0 || proof.openingProof.commitPowWitnesses.all (· == Goldilocks.zero))
       && (p.queryPowBits != 0 || proof.openingProof.queryPowWitness == Goldilocks.zero)
+
+/-- The batch checks Ix makes beyond the profile at an explicit row cap `rowCap ≤ MAX_BATCH_ROWS`:
+the message policy (`messagesOk`) on `messagesBytes`, `batchRowsOkWithCap rowCap`, and
+`powWitnessesOk`. -/
+def batchPolicyOkWithCap (rowCap : Nat) (k : Key) (messagesBytes proofBytes : ByteArray) : Bool :=
+  match Wire.decodeMessages messagesBytes, decodeBatchPinned proofBytes with
+  | some msgs, some pb => messagesOk k pb.batch.preamble.headers.size msgs
+      && batchRowsOkWithCap rowCap k pb.batch.preamble && powWitnessesOk k.params pb.batch
+  | _, _ => false
 
 /-- The batch checks Ix makes beyond the profile: the message policy (`messagesOk`) on the
 expected messages `messagesBytes`, and `batchRowsOk` and `powWitnessesOk` on the batch of
@@ -669,6 +701,27 @@ def batchPolicyOk (k : Key) (messagesBytes proofBytes : ByteArray) : Bool :=
   | some msgs, some pb => messagesOk k pb.batch.preamble.headers.size msgs
       && batchRowsOk k pb.batch.preamble && powWitnessesOk k.params pb.batch
   | _, _ => false
+
+theorem batchPolicyOkWithCap_max (k : Key) (messagesBytes proofBytes : ByteArray) :
+    batchPolicyOkWithCap MAX_BATCH_ROWS k messagesBytes proofBytes =
+      batchPolicyOk k messagesBytes proofBytes := by
+  unfold batchPolicyOkWithCap batchPolicyOk
+  cases Wire.decodeMessages messagesBytes <;> cases decodeBatchPinned proofBytes <;>
+    simp [batchRowsOkWithCap_max]
+
+theorem batchPolicyOk_of_withCap {rowCap : Nat} {k : Key} {messagesBytes proofBytes : ByteArray}
+    (h : batchPolicyOkWithCap rowCap k messagesBytes proofBytes = true) :
+    batchPolicyOk k messagesBytes proofBytes = true := by
+  unfold batchPolicyOkWithCap at h
+  unfold batchPolicyOk
+  cases hm : Wire.decodeMessages messagesBytes with
+  | none => simp [hm] at h
+  | some msgs =>
+    cases hp : decodeBatchPinned proofBytes with
+    | none => simp [hm, hp] at h
+    | some pb =>
+      simp only [hm, hp, Bool.and_eq_true] at h ⊢
+      exact ⟨⟨h.1.1, batchRowsOk_of_withCap h.1.2⟩, h.2⟩
 
 /-! ## The expected messages
 
@@ -722,6 +775,51 @@ theorem verifyBatchBytesPinnedWith_eq_true
   | some key =>
     simp only [hk, Bool.and_eq_true] at h
     exact ⟨key, rfl, h.1.1, h.1.2, h.2⟩
+
+/-- **The pinned batch verifier for a statement at explicit row cap `rowCap ≤ MAX_BATCH_ROWS`**. -/
+def verifyBatchBytesPinnedWithWithCap (rowCap : Nat)
+    (vkBytes claimsBytes messagesBytes proofBytes : ByteArray) : Bool :=
+  match decodeKey vkBytes with
+  | none => false
+  | some key =>
+    keyOk key && batchPolicyOkWithCap rowCap key messagesBytes proofBytes
+      && (aiurProfile key).verifyBytesPinned vkBytes claimsBytes messagesBytes proofBytes
+
+/-- **The pinned batch verifier at explicit row cap `rowCap ≤ MAX_BATCH_ROWS`**. -/
+def verifyBatchBytesPinnedWithCap (rowCap : Nat)
+    (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
+  verifyBatchBytesPinnedWithWithCap rowCap vkBytes claimsBytes
+    (proofMessagesBytes proofBytes) proofBytes
+
+theorem verifyBatchBytesPinnedWithWithCap_eq_true
+    {rowCap : Nat} {vkBytes claimsBytes messagesBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinnedWithWithCap rowCap vkBytes claimsBytes messagesBytes proofBytes = true) :
+    ∃ key, decodeKey vkBytes = some key ∧ keyOk key = true ∧
+      batchPolicyOkWithCap rowCap key messagesBytes proofBytes = true ∧
+      (aiurProfile key).verifyBytesPinned vkBytes claimsBytes messagesBytes proofBytes = true := by
+  unfold verifyBatchBytesPinnedWithWithCap at h
+  cases hk : decodeKey vkBytes with
+  | none => simp [hk] at h
+  | some key =>
+    simp only [hk, Bool.and_eq_true] at h
+    exact ⟨key, rfl, h.1.1, h.1.2, h.2⟩
+
+theorem verifyBatchBytesPinnedWithCap_eq_true
+    {rowCap : Nat} {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinnedWithCap rowCap vkBytes claimsBytes proofBytes = true) :
+    ∃ key, decodeKey vkBytes = some key ∧ keyOk key = true ∧
+      batchPolicyOkWithCap rowCap key (proofMessagesBytes proofBytes) proofBytes = true ∧
+      (aiurProfile key).verifyBytesPinned vkBytes claimsBytes (proofMessagesBytes proofBytes)
+        proofBytes = true :=
+  verifyBatchBytesPinnedWithWithCap_eq_true h
+
+theorem verifyBatchBytesPinned_of_withCap
+    {rowCap : Nat} {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinnedWithCap rowCap vkBytes claimsBytes proofBytes = true) :
+    verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true := by
+  obtain ⟨key, hk, hkey, hpol, hv⟩ := verifyBatchBytesPinnedWithCap_eq_true h
+  unfold verifyBatchBytesPinned verifyBatchBytesPinnedWith
+  simp only [hk, hkey, batchPolicyOk_of_withCap hpol, hv, Bool.and_self]
 
 /-- **What acceptance means**: as `verifyBatchBytesPinnedWith_eq_true`, at the messages the proof
 carries. -/
