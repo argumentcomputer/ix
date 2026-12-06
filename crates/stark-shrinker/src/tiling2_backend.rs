@@ -3917,21 +3917,24 @@ impl Tiling2OuterBackend {
     }
     let dims: Vec<(usize, usize)> =
       traces.iter().map(|t| (t.height(), t.width())).collect();
+    let claim_refs: Vec<&[Val]> =
+      narrow_claims.iter().map(Vec::as_slice).collect();
     let batch = match &mut self.system {
       Tiling2OuterSystem::Transparent { system, key, .. } => {
-        let witness = multi_stark::system::SystemWitness::from_stage_1(
-          traces,
-          system,
-        );
-        let shard = multi_stark::batch::ShardInput {
-          claims: narrow_claims.clone(),
-          witness,
-        };
+        // Use streaming Stage-1 commitment + `prove_one_shard` instead of
+        // `SystemWitness::from_stage_1` + `prove_batch`, avoiding
+        // materializing multi-circuit lookup value tables in anonymous host
+        // RAM and enabling disk-backed Stage-1 LDE spilling.
+        let stage1 = system.prove_stage_1_streaming(traces);
         let b = if drop_key_after_prove {
           let k = key
             .take()
             .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
-          let b = system.prove_batch(&k, vec![shard], vec![]);
+          let b = system
+            .prove_one_shard(&k, &claim_refs, stage1)
+            .map_err(|e| {
+              format!("tiling2 intermediate prove_one_shard failed: {e}")
+            })?;
           drop(k);
           #[cfg(feature = "cuda")]
           multi_stark::cuda::release_device_memory();
@@ -3940,7 +3943,9 @@ impl Tiling2OuterBackend {
           let k = key
             .as_ref()
             .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
-          system.prove_batch(k, vec![shard], vec![])
+          system.prove_one_shard(k, &claim_refs, stage1).map_err(|e| {
+            format!("tiling2 intermediate prove_one_shard failed: {e}")
+          })?
         };
         system
           .verify_batch(&b)
