@@ -6,7 +6,7 @@
   2. Substructural `@[...]` mode contracts (`@[unique]`, `@[erased]`, `@[once]`, `@[borrowed]`, `let @[borrow]`)
   3. Order-free & `mutual`-free declarations via Tarjan SCC (`SccPass.lean`)
   4. In-elaborator block & constructor canonicalization (with source-order tie-breaking for α-identical ctors)
-  5. Surgery-free `AuxDecl` (`.rec`, `.recOn`, `.casesOn`, `._ctorIdx`, structure projections)
+  5. Surgery-free `AuxDecls` (`.rec`, `.recOn`, `.casesOn`, `._ctorIdx`, structure projections)
   6. Structural recursion (`recOn`), tactics, and `String`/`Nat` acceleration
   7. Programmable module mapping (`map Name := #<hash>`) & `ElabClaim` verification
   8. Kernel-level `rfl` reductions (`lexer`, `tarjan`, `parseSource`, `buildModuleIndex`, `elabModuleSyntax`)
@@ -184,9 +184,9 @@ def testConstructorCanonicalization : Bool :=
       | _ => false
     revZeroOk && revSuccOk && revIndOk && boolFalseOk && boolTrueOk
 
-/-! ## 5. Surgery-Free `AuxDecl` & Structure Projections -/
+/-! ## 5. Surgery-Free `AuxDecls` & Structure Projections -/
 
-def testAuxDeclAndStructures : Bool :=
+def testAuxDeclsAndStructures : Bool :=
   let src := "
     structure PairNat : Type where
       fst : Nat
@@ -1867,6 +1867,29 @@ def testE12LiteAndElabCmdResult : Except String Bool := do
     let badOk ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind badBytes propSrc useLite
     if badOk then
       throw s!"ElabCmd: verifyElabClaimAnyKind accepted tampered claim for kind={repr kind} lite={useLite}"
+
+  -- 3b. ElabCmd: inductive-ending module `--kind single` round-trip (non-lite & lite),
+  --     empty-module `--kind single` rejection, and non-lite `--kind ixon --with-exports` refusal
+  let indEndSrc := "inductive SoloCli : Type\n  | x : SoloCli\n  | y : SoloCli"
+  for useLite in [false, true] do
+    let (cl, _, _, _) ← Ix.Cli.ElabCmd.buildElabArtifacts indEndSrc "<cli-ind>" .singleConst false false false useLite
+    let ok ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind (Ixon.ElabClaim.ser cl) indEndSrc useLite
+    if !ok then
+      throw s!"ElabCmd: singleConst round-trip failed on inductive-ending module (lite={useLite})"
+    match Ix.Cli.ElabCmd.buildElabArtifacts "" "<empty>" .singleConst true false false useLite with
+    | .ok _ => throw s!"ElabCmd: accepted empty module for --kind single (lite={useLite})"
+    | .error _ => pure ()
+    let fakeEmpty : Ixon.ElabClaim := {
+      kind := .singleConst, seedPrelude := true,
+      sourceAddr := Address.blake3Pure "".toUTF8,
+      outputAddr := Address.blake3Pure "zero".toUTF8
+    }
+    let emptyOk ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind (Ixon.ElabClaim.ser fakeEmpty) "" useLite
+    if emptyOk then
+      throw s!"ElabCmd: verifyElabClaimAnyKind accepted empty module for --kind single (lite={useLite})"
+  match Ix.Cli.ElabCmd.buildElabArtifacts propSrc "<cli-ixon-exp>" .ixonEnv false false true false with
+  | .ok _ => throw "ElabCmd: accepted unsupported non-lite --kind ixon --with-exports"
+  | .error _ => pure ()
   return true
 
 def testE12LiteAndElabCmd : Bool :=
@@ -2029,6 +2052,129 @@ def testRedTeamHardeningResult : Except String Bool := do
       throw "IxonLite: verifyElabNamedConstLite rejected valid SoloInd claim"
     if Ix.Frontend.Circuit.IxonLite.verifyElabNamedConstLite (Name.mkStr2 "SoloInd" "a") soloClaimW soloSrcW != 0 then
       throw "IxonLite: verifyElabNamedConstLite accepted wrong target name"
+
+  -- 5. AuxDecls large-elimination hardening (#121 P2 #1):
+  --    (a) 1-ctor Prop inductive whose non-Prop field appears only inside a compound index expr
+  --    (b) Universe-polymorphic multi-ctor inductive (`Sort u`, mayBeZero=true)
+  let polyElimSrc := "
+    inductive BoxedIdx : Nat → Prop
+      | mk (n : Nat) : BoxedIdx (Nat.succ n)
+
+    inductive PolyTwo.{u} : Sort u
+      | a : PolyTwo
+      | b : PolyTwo
+  "
+  let (stxPE, _) ← parseModuleWithEnv polyElimSrc "<poly-elim>"
+  let envPE ← elabModuleSyntaxCorePure stxPE IxElabEnv.empty true
+  match envPE.find? (Name.mkStr2 "BoxedIdx" "rec") with
+  | some (.recInfo rval) =>
+    if rval.cnst.levelParams.size != 0 then
+      throw s!"BoxedIdx.rec illegally allowed large elimination on non-bare index arg (levelParams = {rval.cnst.levelParams.size})"
+  | _ => throw "BoxedIdx.rec missing"
+  match envPE.find? (Name.mkStr2 "PolyTwo" "rec") with
+  | some (.recInfo rval) =>
+    if rval.cnst.levelParams.size != 1 then
+      throw s!"PolyTwo.rec illegally allowed large elimination on Sort u (levelParams = {rval.cnst.levelParams.size})"
+  | _ => throw "PolyTwo.rec missing"
+
+  -- 6. IxonLite inertUsers exclusion (#122 P1 #2):
+  --    `sorryAx`, `Lean.trustCompiler`, `Lean.ofReduceBool`, and transitive users excluded from `claimable`
+  let propType := Ix.Frontend.Expr.mkSort Ix.Frontend.Level.mkZero
+  let u0 := Ix.Frontend.Level.mkParam (Name.simple "u")
+  let sorryTy := Ix.Frontend.Expr.mkForallE (Name.simple "α") (Ix.Frontend.Expr.mkSort u0)
+    (Ix.Frontend.Expr.mkForallE (Name.simple "synthetic") propType (Ix.Frontend.Expr.mkBVar 1) .default) .default
+  let trustTy := Ix.Frontend.Expr.mkForallE (Name.simple "a") propType propType .default
+  let reduceTy := Ix.Frontend.Expr.mkForallE (Name.simple "a") propType trustTy .default
+  let inertEnv := IxElabEnv.empty
+    |>.addConst (.axiomInfo {
+      cnst := { name := Name.simple "sorryAx", levelParams := #[Name.simple "u"], type := sorryTy }
+      isUnsafe := false
+    })
+    |>.addConst (.axiomInfo {
+      cnst := { name := Name.mkStr2 "Lean" "trustCompiler", levelParams := #[], type := trustTy }
+      isUnsafe := false
+    })
+    |>.addConst (.axiomInfo {
+      cnst := { name := Name.mkStr2 "Lean" "ofReduceBool", levelParams := #[], type := reduceTy }
+      isUnsafe := false
+    })
+    |>.addConst (.axiomInfo {
+      cnst := { name := Name.simple "GoodProp", levelParams := #[], type := propType }
+      isUnsafe := false
+    })
+    |>.addConst (.thmInfo {
+      cnst := { name := Name.simple "badSorryUser", levelParams := #[], type := Ix.Frontend.Expr.mkConst (Name.simple "GoodProp") #[] }
+      value := Ix.Frontend.Expr.mkApp
+        (Ix.Frontend.Expr.mkApp (Ix.Frontend.Expr.mkConst (Name.simple "sorryAx") #[Ix.Frontend.Level.mkZero])
+          (Ix.Frontend.Expr.mkConst (Name.simple "GoodProp") #[]))
+        (Ix.Frontend.Expr.mkConst (Name.simple "GoodProp") #[])
+      all := #[Name.simple "badSorryUser"]
+    })
+    |>.addConst (.thmInfo {
+      cnst := { name := Name.simple "badTransitiveUser", levelParams := #[], type := Ix.Frontend.Expr.mkConst (Name.simple "GoodProp") #[] }
+      value := Ix.Frontend.Expr.mkConst (Name.simple "badSorryUser") #[]
+      all := #[Name.simple "badTransitiveUser"]
+    })
+    |>.addConst (.defnInfo {
+      cnst := {
+        name := Name.simple "cleanId", levelParams := #[],
+        type := Ix.Frontend.Expr.mkForallE (Name.simple "p") propType propType .default
+      }
+      value := Ix.Frontend.Expr.mkLam (Name.simple "p") propType (Ix.Frontend.Expr.mkBVar 0) .default
+      hints := .abbrev, safety := .safe, all := #[Name.simple "cleanId"]
+    })
+  let inertLite ← Ix.Frontend.Circuit.IxonLite.compileClosedEnvLite inertEnv
+  let isClaimable (nm : Ix.Name) : Bool :=
+    match Ix.Frontend.Circuit.IxonLite.lookupNameAddr nm inertLite.named with
+    | none => false
+    | some a => Ix.Frontend.Circuit.IxonLite.digestInList a inertLite.claimable
+  for badNm in [Name.simple "sorryAx", Name.mkStr2 "Lean" "trustCompiler",
+                Name.mkStr2 "Lean" "ofReduceBool", Name.simple "badSorryUser",
+                Name.simple "badTransitiveUser"] do
+    if isClaimable badNm then
+      throw s!"IxonLite: inert axiom or transitive user '{badNm}' leaked into claimable!"
+  for goodNm in [Name.simple "GoodProp", Name.simple "cleanId"] do
+    if !isClaimable goodNm then
+      throw s!"IxonLite: clean constant '{goodNm}' missing from claimable!"
+
+  -- 7. IxonLite `canonLiteUniv?` parity against `Ixon.canonUniv` (#122 P1 #2)
+  let rec liteToIxonUniv : Ix.Frontend.Circuit.IxonLite.LiteUniv → Ixon.Univ
+    | .zero => .zero
+    | .succ u => .succ (liteToIxonUniv u)
+    | .max a b => .max (liteToIxonUniv a) (liteToIxonUniv b)
+    | .imax a b => .imax (liteToIxonUniv a) (liteToIxonUniv b)
+    | .var i => .var i.toUInt64
+  let univVectors : List Ix.Frontend.Circuit.IxonLite.LiteUniv := [
+    .max (.succ .zero) (.var 0),
+    .max (.var 0) (.succ .zero),
+    .max (.succ .zero) (.succ (.var 0)),
+    .max (.succ (.succ .zero)) (.succ (.var 0)),
+    .max (.succ (.var 0)) (.succ (.var 1)),
+    .max (.var 1) (.var 0),
+    .max (.var 2) (.max (.var 0) (.var 1)),
+    .succ (.max (.var 0) (.var 1)),
+    .imax (.succ .zero) (.var 0),
+    .imax (.succ (.succ .zero)) (.var 0),
+    .imax (.var 0) (.var 0),
+    .imax (.succ (.var 0)) (.var 0),
+    .imax (.var 0) (.var 1),
+    .imax (.var 0) (.succ (.var 1))
+  ]
+  for u in univVectors do
+    match Ix.Frontend.Circuit.IxonLite.canonLiteUniv? u with
+    | none => throw s!"IxonLite: canonLiteUniv? unexpectedly rejected standard univ {repr u}"
+    | some cu =>
+      let got := liteToIxonUniv cu
+      let expected := Ixon.canonUniv (liteToIxonUniv u)
+      if got != expected then
+        throw s!"IxonLite: canonLiteUniv? mismatch on {repr u}: got {repr got}, expected {repr expected}"
+  -- Unsupported nested polymorphic patterns must fail closed (`none`)
+  for badU in [
+    Ix.Frontend.Circuit.IxonLite.LiteUniv.imax (.max (.var 0) (.var 1)) (.var 2),
+    Ix.Frontend.Circuit.IxonLite.LiteUniv.succ (.imax (.var 0) (.var 1))
+  ] do
+    if (Ix.Frontend.Circuit.IxonLite.canonLiteUniv? badU).isSome then
+      throw s!"IxonLite: canonLiteUniv? failed to reject unsupported nested univ {repr badU}"
   return true
 
 def testRedTeamHardening : Bool :=
@@ -2043,7 +2189,7 @@ def Tests.Ix.Frontend.suite : LSpec.Spec := do
   itBool "2. Substructural @[...] mode contracts (@[unique], @[erased], @[once], @[borrowed], let @[borrow])" testSubstructuralContracts
   itBool "3. Order-free & mutual-free declarations via Tarjan SCC" testOrderFreeAndMutualFree
   itBool "4. In-elaborator constructor canonicalization & tie-breaking" testConstructorCanonicalization
-  itBool "5. Surgery-free AuxDecl & structure projections" testAuxDeclAndStructures
+  itBool "5. Surgery-free AuxDecls & structure projections" testAuxDeclsAndStructures
   itBool "6. Structural recursion (recOn), tactics & String/Nat acceleration" testStructuralRecursionAndTactics
   itBool "6b. Pure Tactic Engine (induction, rw, cases, combinators, simp)" testPureTacticEngine
   itBool "7. Programmable module import mapping & ElabClaim verification" testImportMapAndElabClaim
@@ -2091,8 +2237,8 @@ run_meta do
     throwError "testOrderFreeAndMutualFree failed"
   unless testConstructorCanonicalization do
     throwError "testConstructorCanonicalization failed"
-  unless testAuxDeclAndStructures do
-    throwError "testAuxDeclAndStructures failed"
+  unless testAuxDeclsAndStructures do
+    throwError "testAuxDeclsAndStructures failed"
   unless testStructuralRecursionAndTactics do
     throwError "testStructuralRecursionAndTactics failed"
   match testPureTacticEngineResult with

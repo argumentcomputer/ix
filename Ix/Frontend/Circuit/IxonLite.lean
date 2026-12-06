@@ -3,18 +3,25 @@
   (`Ix.ConstantInfo → Ixon.Constant` v5 Wire Serializer + Canonical `AssumptionTree` Root).
 
   Compiles closed elaborated `IxElabEnv` modules produced by
-  `Ix.Frontend.Elab.elabModuleSyntaxCorePure` directly into canonical `Ixon` v5
-  `Constant` wire byte streams (`IxCK/Ixon/Codec.lean`), matching
-  `Ix.CompileM.compileCertified (binderData := false)` / `Ixon.serConstant`
-  byte-for-byte, and computes the canonical `Ix.AssumptionTree` Merkle root
+  `Ix.Frontend.Elab.elabModuleSyntaxCorePure` directly into unshared canonical
+  `Ixon` v5 `Constant` wire byte streams (`IxCK/Ixon/Codec.lean`, `sharing = []`,
+  `binders = []`), accepted directly by `IxVM` / `IxCK` when checking
+  `IxonLite`-emitted `.ixe` environments (note: distinct from `Ix.CompileM`'s
+  K16 tiered subexpression sharing when repeated subterms exist), and computes
+  the canonical `Ix.AssumptionTree` Merkle root
   (`Ix.Merkle.merkleRootCanonical` / `IxVM.ClaimHarness.envCanonicalTree`),
-  composable directly with `IxVM` `Check` and `CheckEnv` claims.
+  excluding unsafe/partial declarations and inert axioms (`sorryAx`,
+  `Lean.trustCompiler`, `Lean.ofReduceBool`, `Lean.ofReduceNat`) along with
+  their transitive users.
 
   ### Supported `E12-lite` Subset (Fail-Closed Outside Subset)
   - Flat `sharing = []`, `binders = []` (`binderData := false`), `asserts = 0`.
   - Standalone (non-mutual) definitions, theorems, opaques, axioms, quotients,
     non-mutual non-nested non-reflexive inductives (`.muts #[.indc ind]` + `.iPrj`/`.cPrj`),
     and non-mutual recursors.
+  - Universe canonicalization matching `Ixon.canonUniv` on flat `max` of
+    `succ^k zero` / `succ^k (var i)` terms and standard `imax` forms
+    (unsupported nested polymorphic `max`/`imax` patterns fail closed).
   - `Ix.SemanticContract` `.letE` modes (`0..7`); ordinary `.lam`/`.all`/`.field`/`.defAsserts`
     contracts only (non-ordinary binder/field/asserts contracts and non-contract `.mdata`
     are rejected fail-closed rather than emitting mismatched wire bytes).
@@ -245,35 +252,118 @@ def liteUnivDepth : LiteUniv → Nat
 def encodeLiteUnivAcc? (u : LiteUniv) (tail : Wire.ByteList) : Option Wire.ByteList :=
   encodeLiteUnivFuel? (liteUnivDepth u + 1) u tail
 
-/-- First-order structural canonicalizer for `LiteUniv` matching `Ixon.canonUniv` on all
-    standard Lean universe expressions (`zero`, `succ^k`, `var`, `max`, `imax`). -/
-def canonLiteUnivMax : LiteUniv → LiteUniv → LiteUniv
-  | .zero, b => b
-  | a, .zero => a
-  | .succ a, .succ b => .succ (canonLiteUnivMax a b)
-  | a, b =>
-    if a == b then a
-    else
-      let ka := (encodeLiteUnivAcc? a .nil).getD .nil
-      let kb := (encodeLiteUnivAcc? b .nil).getD .nil
-      if byteListWireLt kb ka then .max b a else .max a b
+/-- Insert `(idx, off)` into ascending-`idx` sorted variable offset list, max-merging offsets. -/
+def insertVarOffset (idx off : Nat) : List (Nat × Nat) → List (Nat × Nat)
+  | [] => [(idx, off)]
+  | (i, k) :: rest =>
+    if idx < i then (idx, off) :: (i, k) :: rest
+    else if Nat.beq idx i then (i, Nat.max k off) :: rest
+    else (i, k) :: insertVarOffset idx off rest
 
-def canonLiteUniv : LiteUniv → LiteUniv
-  | .zero     => .zero
-  | .var i    => .var i
-  | .succ u   => .succ (canonLiteUniv u)
-  | .max a b  => canonLiteUnivMax (canonLiteUniv a) (canonLiteUniv b)
+def mergeVarOffsets : List (Nat × Nat) → List (Nat × Nat) → List (Nat × Nat)
+  | [], ys => ys
+  | (i, k) :: xs, ys => mergeVarOffsets xs (insertVarOffset i k ys)
+
+def bumpVarOffsets : List (Nat × Nat) → List (Nat × Nat)
+  | [] => []
+  | (i, k) :: rest => (i, k + 1) :: bumpVarOffsets rest
+
+/-- Right-nested `max` chain matching `Ixon.CanonUniv.maxChain`. -/
+def rightMaxChain : List LiteUniv → LiteUniv
+  | [] => .zero
+  | [t] => t
+  | t :: rest => .max t (rightMaxChain rest)
+
+/-- Emit sorted `(i, k)` variable terms followed by `cRoot` LAST unless absorbed by some `k ≥ cRoot`
+    (matching `Ixon.CanonUniv.linearize` in `Ix/IxonUniv.lean:358-385`). -/
+def buildFlatMaxTerms (cRoot : Nat) (absorbed : Bool) : List (Nat × Nat) → List LiteUniv
+  | [] => if cRoot > 0 && !absorbed then [LiteUniv.addSuccs cRoot .zero] else []
+  | (i, k) :: rest =>
+    LiteUniv.addSuccs k (.var i) :: buildFlatMaxTerms cRoot (absorbed || Nat.ble cRoot k) rest
+
+/-- Decompose a flat-`max` `LiteUniv` (no `imax` nodes) into `(sortedVarOffsets, cRoot)`. -/
+def decomposeFlatMax? : LiteUniv → Option (List (Nat × Nat) × Nat)
+  | .zero => some ([], 0)
+  | .var i => some ([(i, 0)], 0)
+  | .succ u =>
+    match decomposeFlatMax? u with
+    | none => none
+    | some ([], c) => some ([], c + 1)
+    | some (vs, c) => some (bumpVarOffsets vs, if c == 0 then 0 else c + 1)
+  | .max a b =>
+    match decomposeFlatMax? a with
+    | none => none
+    | some (va, ca) =>
+      match decomposeFlatMax? b with
+      | none => none
+      | some (vb, cb) => some (mergeVarOffsets va vb, Nat.max ca cb)
+  | .imax _ _ => none
+
+def rebuildFlatMax (vs : List (Nat × Nat)) (cRoot : Nat) : LiteUniv :=
+  rightMaxChain (buildFlatMaxTerms cRoot false vs)
+
+def isSimpleImaxLhs : LiteUniv → Bool
+  | .zero => true
+  | .var _ => true
+  | .succ u => isSimpleImaxLhs u
+  | _ => false
+
+/-- Exact fail-closed canonicalizer for `LiteUniv` matching `Ixon.canonUniv` (`Ix/IxonUniv.lean`):
+    - Flat `max` of `succ^k zero` and `succ^m (var i)` terms: ascending `var` index order,
+      `.succ` kept inside `max`, `cRoot` absorbed when dominated by `m ≥ cRoot`, else emitted LAST,
+      right-nested `max` chain.
+    - `imax a b`: handles `b = zero`, `b = succ _`, and `b = var j` with simple LHS
+      (`imax 0 u = u`, `imax 1 u = u`, `imax u u = u`, `imax (succ^k (var i)) (var j)`).
+    - Nested polymorphic `max`/`imax` patterns requiring full Géran `CNorm` distribution
+      return `none` (fail closed) rather than emitting non-canonical wire bytes. -/
+def canonLiteUnivMax? (a b : LiteUniv) : Option LiteUniv :=
+  match decomposeFlatMax? a with
+  | none => none
+  | some (va, ca) =>
+    match decomposeFlatMax? b with
+    | none => none
+    | some (vb, cb) => some (rebuildFlatMax (mergeVarOffsets va vb) (Nat.max ca cb))
+
+def canonLiteUniv? : LiteUniv → Option LiteUniv
+  | .zero => some .zero
+  | .var i => some (.var i)
+  | .succ u =>
+    match canonLiteUniv? u with
+    | none => none
+    | some u' =>
+      match decomposeFlatMax? u' with
+      | some ([], c) => some (LiteUniv.addSuccs (c + 1) .zero)
+      | some (vs, c) => some (rebuildFlatMax (bumpVarOffsets vs) (if c == 0 then 0 else c + 1))
+      | none => none
+  | .max a b =>
+    match canonLiteUniv? a with
+    | none => none
+    | some a' =>
+      match canonLiteUniv? b with
+      | none => none
+      | some b' => canonLiteUnivMax? a' b'
   | .imax a b =>
-    let b' := canonLiteUniv b
-    match b' with
-    | .zero   => .zero
-    | .succ _ => canonLiteUnivMax (canonLiteUniv a) b'
-    | _       =>
-      let a' := canonLiteUniv a
-      if a' == b' then b'
-      else match a' with
-      | .zero => b'
-      | _     => .imax a' b'
+    match canonLiteUniv? b with
+    | none => none
+    | some b' =>
+      match b' with
+      | .zero => some .zero
+      | .succ _ =>
+        match canonLiteUniv? a with
+        | none => none
+        | some a' => canonLiteUnivMax? a' b'
+      | .var j =>
+        match canonLiteUniv? a with
+        | none => none
+        | some a' =>
+          match a' with
+          | .zero => some (.var j)
+          | .succ .zero => some (.var j)
+          | .var i => if Nat.beq i j then some (.var j) else some (.imax (.var i) (.var j))
+          | _ =>
+            if isSimpleImaxLhs a' then some (.imax a' (.var j))
+            else none
+      | _ => none
 
 /-- Convert an `Ix.Level` to a canonical `LiteUniv` relative to `lvlParams` (100% first-order). -/
 def indexOfName (target : Ix.Name) (idx : Nat) : List Ix.Name → Option Nat
@@ -284,7 +374,7 @@ def levelToLiteUniv (lvlParams : List Ix.Name) : Ix.Level → Option LiteUniv
   | .zero _     => some .zero
   | .succ u _   =>
     match levelToLiteUniv lvlParams u with
-    | some lu => some (.succ lu)
+    | some lu => canonLiteUniv? (.succ lu)
     | none    => none
   | .max a b _  =>
     match levelToLiteUniv lvlParams a with
@@ -292,14 +382,14 @@ def levelToLiteUniv (lvlParams : List Ix.Name) : Ix.Level → Option LiteUniv
     | some la =>
       match levelToLiteUniv lvlParams b with
       | none => none
-      | some lb => some (canonLiteUniv (.max la lb))
+      | some lb => canonLiteUniv? (.max la lb)
   | .imax a b _ =>
     match levelToLiteUniv lvlParams a with
     | none => none
     | some la =>
       match levelToLiteUniv lvlParams b with
       | none => none
-      | some lb => some (canonLiteUniv (.imax la lb))
+      | some lb => canonLiteUniv? (.imax la lb)
   | .param nm _ =>
     match indexOfName nm 0 lvlParams with
     | some i => some (.var i)
@@ -463,9 +553,8 @@ def addLevelListToTables (lvlParams : List Ix.Name) :
   | [], tbl => .ok tbl
   | l :: ls, tbl =>
     match levelToLiteUniv lvlParams l with
-    | none => .error (str% "IxonLite: unresolved universe parameter or level mvar")
-    | some lu =>
-      let cu := canonLiteUniv lu
+    | none => .error (str% "IxonLite: unsupported or unresolved universe level")
+    | some cu =>
       match encodeLiteUnivAcc? cu .nil with
       | none => .error (str% "IxonLite: universe TagN exceeds UInt64 range")
       | some key =>
@@ -576,9 +665,8 @@ def lowerLevelsLite (lvlParams : List Ix.Name) (univs : List (Wire.ByteList × L
   | [] => .ok []
   | l :: ls =>
     match levelToLiteUniv lvlParams l with
-    | none => .error "IxonLite: unresolved universe level"
-    | some lu =>
-      let cu := canonLiteUniv lu
+    | none => .error "IxonLite: unsupported or unresolved universe level"
+    | some cu =>
       match lookupUnivIdx cu 0 univs with
       | none => .error "IxonLite: missing universe table entry"
       | some i =>
@@ -896,20 +984,46 @@ def encodeRecursorInfoAcc? (k isUnsafe : Bool) (lvls params indices motives mino
 
 /-! ## Section 6: Closed Module Compiler (`IxElabEnv → IxonLiteEnv`) -/
 
+/-- Inert Lean axiom names (`Ix.Kernel.Role.inert`: `sorryAx`, `Lean.trustCompiler`,
+    `Lean.ofReduceBool`, `Lean.ofReduceNat`). Excluded along with all transitive users from
+    `IxonLiteEnv.claimable`, matching `IxVM.ClaimHarness.claimableConsts`. -/
+def isInertAxiomName (nm : Ix.Name) : Bool :=
+  nm == Name.simple (str% "sorryAx") ||
+  nm == Name.mkStr2 (str% "Lean") (str% "trustCompiler") ||
+  nm == Name.mkStr2 (str% "Lean") (str% "ofReduceBool") ||
+  nm == Name.mkStr2 (str% "Lean") (str% "ofReduceNat")
+
+def digestInList (target : DigestWords) : List DigestWords → Bool
+  | [] => false
+  | d :: rest => digestWordsEq d target || digestInList target rest
+
+def anyDigestInLoop (inert : List DigestWords) : List DigestWords → Bool
+  | [] => false
+  | r :: rest => digestInList r inert || anyDigestInLoop inert rest
+
+def anyDigestIn (refs inert : List DigestWords) : Bool :=
+  match inert with
+  | [] => false
+  | _ => anyDigestInLoop inert refs
+
 /-- Output of `E12-lite` compilation: canonical `Ixon` v5 constant bytes, name bindings,
-    and literal blobs — ready to decode via `Ixon.deConstantExact` or check in `IxVM`. -/
+    inert-axiom taint set, and literal blobs — ready to decode via `Ixon.deConstantExact`
+    or check in `IxVM`. -/
 structure IxonLiteEnv where
   /-- Emitted `(addr, rawIxonConstantBytes)` pairs in compilation order. -/
   consts   : List (DigestWords × Wire.ByteList)
-  /-- Safe/non-partial constant addresses eligible for `Ix.Claim.checkEnv` (`AssumptionTree`). -/
+  /-- Safe/non-partial/non-inert constant addresses eligible for `Ix.Claim.checkEnv` (`AssumptionTree`). -/
   claimable : List DigestWords
+  /-- Inert axioms (`sorryAx`, `Lean.trustCompiler`, `Lean.ofReduceBool`, `Lean.ofReduceNat`)
+      and all constants that transitively reference them. -/
+  inert    : List DigestWords
   /-- Named declaration bindings `(name, addr)` in elaboration order. -/
   named    : List (Ix.Name × DigestWords)
   /-- Literal blobs `(addr, rawBytes)` referenced by `.nat` / `.str` expressions. -/
   blobs    : List (DigestWords × Wire.ByteList)
 
 def IxonLiteEnv.empty : IxonLiteEnv :=
-  { consts := [], claimable := [], named := [], blobs := [] }
+  { consts := [], claimable := [], inert := [], named := [], blobs := [] }
 
 def mergeBlobs (src dst : List (DigestWords × Wire.ByteList)) :
     List (DigestWords × Wire.ByteList) :=
@@ -962,7 +1076,7 @@ def lowerCtorsLite (hashWords : Wire.ByteList → DigestWords)
                typ := lt } :: ls)
 
 def addCtorProjsLite (hashWords : Wire.ByteList → DigestWords) (blockAddr : DigestWords)
-    (isSafe : Bool) (cidx : Nat) :
+    (isSafe usesInert : Bool) (cidx : Nat) :
     List Ix.ConstructorVal → IxonLiteEnv → Except String IxonLiteEnv
   | [], acc => .ok acc
   | c :: rest, acc =>
@@ -972,11 +1086,12 @@ def addCtorProjsLite (hashWords : Wire.ByteList → DigestWords) (blockAddr : Di
       let pAddr := hashWords pBytes
       let acc1 : IxonLiteEnv := {
         consts := (pAddr, pBytes) :: acc.consts
-        claimable := if isSafe then pAddr :: acc.claimable else acc.claimable
+        claimable := if isSafe && !usesInert then pAddr :: acc.claimable else acc.claimable
+        inert := if usesInert then pAddr :: acc.inert else acc.inert
         named := (c.cnst.name, pAddr) :: acc.named
         blobs := acc.blobs
       }
-      addCtorProjsLite hashWords blockAddr isSafe (cidx + 1) rest acc1
+      addCtorProjsLite hashWords blockAddr isSafe usesInert (cidx + 1) rest acc1
 
 def collectRecRuleTablesLite (hashWords : Wire.ByteList → DigestWords)
     (addrEnv : List (Ix.Name × DigestWords)) (mutCtx : List (Ix.Name × Nat))
@@ -1026,9 +1141,11 @@ def compileDefLikeLiteWith (hashWords : Wire.ByteList → DigestWords)
             | none => .error (str% "IxonLite: TagN value exceeds UInt64 range")
             | some bytes =>
               let addr := hashWords bytes
+              let usesInert := anyDigestIn tbl.refs acc.inert
               .ok {
                 consts := (addr, bytes) :: acc.consts
-                claimable := if isSafe then addr :: acc.claimable else acc.claimable
+                claimable := if isSafe && !usesInert then addr :: acc.claimable else acc.claimable
+                inert := if usesInert then addr :: acc.inert else acc.inert
                 named := (nm, addr) :: acc.named
                 blobs := mergeBlobs tbl.blobs acc.blobs
               }
@@ -1050,9 +1167,11 @@ def compileAxiomLiteWith (hashWords : Wire.ByteList → DigestWords)
         | none => .error (str% "IxonLite: TagN value exceeds UInt64 range")
         | some bytes =>
           let addr := hashWords bytes
+          let usesInert := isInertAxiomName nm || anyDigestIn tbl.refs acc.inert
           .ok {
             consts := (addr, bytes) :: acc.consts
-            claimable := if !a.isUnsafe then addr :: acc.claimable else acc.claimable
+            claimable := if !a.isUnsafe && !usesInert then addr :: acc.claimable else acc.claimable
+            inert := if usesInert then addr :: acc.inert else acc.inert
             named := (nm, addr) :: acc.named
             blobs := mergeBlobs tbl.blobs acc.blobs
           }
@@ -1074,9 +1193,11 @@ def compileQuotLiteWith (hashWords : Wire.ByteList → DigestWords)
         | none => .error (str% "IxonLite: TagN value exceeds UInt64 range")
         | some bytes =>
           let addr := hashWords bytes
+          let usesInert := anyDigestIn tbl.refs acc.inert
           .ok {
             consts := (addr, bytes) :: acc.consts
-            claimable := addr :: acc.claimable
+            claimable := if !usesInert then addr :: acc.claimable else acc.claimable
+            inert := if usesInert then addr :: acc.inert else acc.inert
             named := (nm, addr) :: acc.named
             blobs := mergeBlobs tbl.blobs acc.blobs
           }
@@ -1117,14 +1238,17 @@ def compileInductLiteWith (hashWords : Wire.ByteList → DigestWords)
                   | some indProjBytes =>
                     let indProjAddr := hashWords indProjBytes
                     let isSafe := !ind.isUnsafe
+                    let usesInert := anyDigestIn tbl.refs acc.inert
                     let acc1 : IxonLiteEnv := {
                       consts := (indProjAddr, indProjBytes) :: (blockAddr, blockBytes) :: acc.consts
                       claimable :=
-                        if isSafe then indProjAddr :: blockAddr :: acc.claimable else acc.claimable
+                        if isSafe && !usesInert then indProjAddr :: blockAddr :: acc.claimable else acc.claimable
+                      inert :=
+                        if usesInert then indProjAddr :: blockAddr :: acc.inert else acc.inert
                       named := (nm, indProjAddr) :: acc.named
                       blobs := mergeBlobs tbl.blobs acc.blobs
                     }
-                    addCtorProjsLite hashWords blockAddr isSafe 0 ctorVals acc1
+                    addCtorProjsLite hashWords blockAddr isSafe usesInert 0 ctorVals acc1
 
 def compileRecLiteWith (hashWords : Wire.ByteList → DigestWords)
     (acc : IxonLiteEnv) (nm : Ix.Name) (r : Ix.RecursorVal) : Except String IxonLiteEnv :=
@@ -1153,9 +1277,11 @@ def compileRecLiteWith (hashWords : Wire.ByteList → DigestWords)
               | none => .error (str% "IxonLite: TagN value exceeds UInt64 range")
               | some bytes =>
                 let addr := hashWords bytes
+                let usesInert := anyDigestIn tbl.refs acc.inert
                 .ok {
                   consts := (addr, bytes) :: acc.consts
-                  claimable := if !r.isUnsafe then addr :: acc.claimable else acc.claimable
+                  claimable := if !r.isUnsafe && !usesInert then addr :: acc.claimable else acc.claimable
+                  inert := if usesInert then addr :: acc.inert else acc.inert
                   named := (nm, addr) :: acc.named
                   blobs := mergeBlobs tbl.blobs acc.blobs
                 }
@@ -1203,6 +1329,12 @@ def compileConstOrderLiteLoop (hashWords : Wire.ByteList → DigestWords)
       | .error e => .error e
       | .ok acc1 => compileConstOrderLiteLoop hashWords env rest acc1
 
+def filterNotInert (inert : List DigestWords) : List DigestWords → List DigestWords
+  | [] => []
+  | a :: rest =>
+    if digestInList a inert then filterNotInert inert rest
+    else a :: filterNotInert inert rest
+
 /-- Compile a closed, non-mutual `IxElabEnv` into canonical `Ixon` v5 constants (`E12-lite`).
     `env.constOrder` is prepended on `addConst`, so `env.constOrder.reverse` is topological order. -/
 def compileClosedEnvLiteWith (hashWords : Wire.ByteList → DigestWords)
@@ -1210,8 +1342,13 @@ def compileClosedEnvLiteWith (hashWords : Wire.ByteList → DigestWords)
   match compileConstOrderLiteLoop hashWords env env.constOrder.reverse IxonLiteEnv.empty with
   | .error e => .error e
   | .ok res =>
+    let finalClaimable :=
+      match res.inert with
+      | [] => res.claimable.reverse
+      | _  => filterNotInert res.inert res.claimable.reverse
     .ok { consts := res.consts.reverse
-          claimable := res.claimable.reverse
+          claimable := finalClaimable
+          inert := res.inert.reverse
           named := res.named.reverse
           blobs := res.blobs.reverse }
 

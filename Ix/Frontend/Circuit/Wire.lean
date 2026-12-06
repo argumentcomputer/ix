@@ -155,29 +155,6 @@ def readBytesLEAux : Nat → Nat → Nat → ByteList → ParseU32
   | k + 1, acc, mult, .cons b rest =>
     readBytesLEAux k (Nat.add acc (Nat.mul b mult)) (Nat.mul mult 256) rest
 
-/-- Pure `TagN(0)` varint decoder (`@[circuit_intrinsic "ixvm.codec.read_tag0"]`). -/
-def parseTagN0 (s : ByteList) : ParseTagN :=
-  match s with
-  | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
-  | .cons hdr rest =>
-    if Nat.blt hdr 128 then
-      { ok := true, flag := 0, lo32 := hdr, hi32 := 0, rest }
-    else if Nat.blt hdr 192 then
-      match rest with
-      | .cons b0 r1 =>
-        let v := Nat.add 128 (Nat.add (Nat.mul (Nat.sub hdr 128) 256) b0)
-        { ok := true, flag := 0, lo32 := v, hi32 := 0, rest := r1 }
-      | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
-    else if Nat.blt hdr 224 then
-      match rest with
-      | .cons b0 (.cons b1 r2) =>
-        let v := Nat.add 16512 (Nat.add (Nat.mul (Nat.sub hdr 192) 65536)
-          (Nat.add (Nat.mul b0 256) b1))
-        { ok := true, flag := 0, lo32 := v, hi32 := 0, rest := r2 }
-      | _ => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
-    else
-      { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
-
 /-- Pure `TagN(4)` header decoder (`@[circuit_intrinsic "ixvm.codec.read_tag4"]`). -/
 def parseTagN4 (s : ByteList) : ParseTagN :=
   match s with
@@ -870,7 +847,7 @@ def envSortedConsts (env : IxElabEnv) : List Ix.ConstantInfo :=
   nameMapValsAcc env.consts []
 
 /-- Fail-closed alpha-canonical environment serializer in deterministic `NameMap` order.
-    Returns `none` only if a nested `Ix.DataValue.ofSyntax` exceeds `2^55` nodes. -/
+    Returns `none` if nested `Ix.DataValue.ofSyntax` serialization exhausts fuel. -/
 def encodeAlphaEnv? (env : IxElabEnv) : Option ByteList :=
   let cs := envSortedConsts env
   match encodeConstListAcc? cs .nil with
@@ -933,6 +910,11 @@ def hashSyntaxHost (stx : Stx) : Address :=
 
 def hashAlphaEnvHost (env : IxElabEnv) : Address :=
   hashByteListHost (encodeAlphaEnv env)
+
+def hashExportsHost? (env : IxElabEnv) : Option Address :=
+  match encodeExportsWith? (fun bs => digestWordsOfAddress (hashByteListHost bs)) env with
+  | some bs => some (hashByteListHost bs)
+  | none    => none
 
 def hashExportsHost (env : IxElabEnv) : Address :=
   hashByteListHost (encodeExportsWith (fun bs => digestWordsOfAddress (hashByteListHost bs)) env)

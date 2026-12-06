@@ -2,7 +2,7 @@ import Ix.Compile.CircuitContract
 import Ix.Frontend.Circuit.Schedule
 import IxCCAiur.Frontend.Entry
 
-/-! # Sidecar `Ix.Circuit` Schedule for `IxCCAiur.Frontend.{verifyParsePure, verifyElabPure, verifyElabStxPure}`
+/-! # Sidecar `Ix.Circuit` Schedule for `IxCCAiur.Frontend.{verifyParsePure, verifyElabPure, verifyElabStxPure, verifyElabIxonLitePure}`
 
 Applies certified `Ix.Circuit` intrinsic bindings (`blake3.hash_words` on
 `IxCCAiur.IxVM.blake3PureWords`, `ixvm.bytes.digest_words_eq` on `IxCCAiur.IxVM.Wire.digestWordsEq`,

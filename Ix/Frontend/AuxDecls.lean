@@ -1,5 +1,5 @@
 /-
-  Ix.Frontend.AuxDecl: Surgery-Free Auxiliary Definition Generator for the Ix Frontend.
+  Ix.Frontend.AuxDecls: Surgery-Free Auxiliary Definition Generator for the Ix Frontend.
 
   Because the Ix Frontend canonicalizes mutual inductive blocks and constructor
   orders BEFORE generating recursors and auxiliary definitions (`Ix.Frontend.CanonBlock`),
@@ -8,7 +8,7 @@
   zero post-hoc environment surgery!
 
   Written with pure structural recursion (zero `Id.run do`, `for ... in`, `let mut`,
-  or `Array.forIn'`) so `IxCC` compiles `AuxDecl` cleanly with zero higher-order
+  or `Array.forIn'`) so `IxCC` compiles `AuxDecls` cleanly with zero higher-order
   `ForIn`/`StateT` monomorphization overhead.
 -/
 module
@@ -17,7 +17,7 @@ public import Ix.Frontend.CanonBlock
 
 @[expose] public section
 
-namespace Ix.Frontend.AuxDecl
+namespace Ix.Frontend.AuxDecls
 
 open Ix.Frontend
 open Ix.Frontend.Elab
@@ -47,7 +47,7 @@ def natToStrAux : Nat → Nat → String → String
 def natToStrPure (n : Nat) : String :=
   if n == 0 then str% "0" else natToStrAux 16 n (str% "")
 
-/-- A local binder declaration in pure FVar space for `AuxDecl`. -/
+/-- A local binder declaration in pure FVar space for `AuxDecls`. -/
 structure AuxLocalDecl where
   fvarId     : Ix.Name
   binderName : Ix.Name
@@ -366,16 +366,35 @@ def exprMentionsFVar (fvId : Ix.Name) : Ix.Expr → Bool
   | .proj _ _ e _ => exprMentionsFVar fvId e
   | _ => false
 
-def exprListMentionsFVar (fvId : Ix.Name) : List Ix.Expr → Bool
+/-- Check whether `idxArgs` contains `.fvar fvId _` as a direct (bare) index argument
+    (matching Lean 4's subsingleton large-elimination check: a non-`Prop` field must be
+    directly exposed as an index argument, not buried inside a potentially non-injective
+    compound expression). -/
+def idxArgListHasBareFVar (fvId : Ix.Name) : List Ix.Expr → Bool
   | [] => false
-  | e :: rest => exprMentionsFVar fvId e || exprListMentionsFVar fvId rest
+  | e :: rest =>
+    match stripMData e with
+    | .fvar n _ => n == fvId || idxArgListHasBareFVar fvId rest
+    | _ => idxArgListHasBareFVar fvId rest
+
+/-- Conservative soundness predicate: returns `true` only when `u` is guaranteed strictly
+    nonzero under every universe-parameter assignment (so `Sort u` can never instantiate
+    to `Prop = Sort 0`). Universe parameters (`Sort u`) and `imax a u` may instantiate to
+    `0` and therefore return `false` (`mayBeZero = true`). -/
+def levelIsAlwaysNonZero : Ix.Level → Bool
+  | .zero _ => false
+  | .succ _ _ => true
+  | .max a b _ => levelIsAlwaysNonZero a || levelIsAlwaysNonZero b
+  | .imax _ b _ => levelIsAlwaysNonZero b
+  | .param _ _ => false
+  | .mvar _ _ => false
 
 def lookupAuxDeclDomain (fvId : Ix.Name) : List AuxLocalDecl → Option Ix.Expr
   | [] => none
   | d :: rest => if d.fvarId == fvId then some d.domain else lookupAuxDeclDomain fvId rest
 
 /-- Check whether a type expression `ty` lives in `Prop` (`ty : Prop`), used for Lean's
-    subsingleton large-elimination rule on 1-constructor `Prop` inductives. -/
+    subsingleton large-elimination rule on 1-constructor `Prop` (or `mayBeZero`) inductives. -/
 def isPropTypeExpr (env : IxElabEnv) (localDecls : List AuxLocalDecl) (ty : Ix.Expr) : Bool :=
   let body := peelForallsAux 64 ty
   let (hd, _) := getAppFnArgs (stripMData body)
@@ -396,13 +415,14 @@ def isPropTypeExpr (env : IxElabEnv) (localDecls : List AuxLocalDecl) (ty : Ix.E
     | none => false
   | _ => false
 
-/-- Every field of a 1-constructor `Prop` inductive supporting large elimination must either
-    appear in the constructor's return-type index arguments or live in `Prop`. -/
+/-- Every field of a 1-constructor `Prop` / `mayBeZero` inductive supporting large elimination
+    must either appear as a bare `.fvar` in the constructor's return-type index arguments or
+    live in `Prop`. -/
 def fieldsAllowLargeElim (env : IxElabEnv) (localDecls : List AuxLocalDecl)
     (idxArgs : List Ix.Expr) : List AuxLocalDecl → Bool
   | [] => true
   | d :: rest =>
-    (exprListMentionsFVar d.fvarId idxArgs || isPropTypeExpr env localDecls d.domain) &&
+    (idxArgListHasBareFVar d.fvarId idxArgs || isPropTypeExpr env localDecls d.domain) &&
     fieldsAllowLargeElim env localDecls idxArgs rest
 
 /-- Generate the canonical recursor (`Ix.RecursorVal`) for target inductive `targetIdx`
@@ -434,10 +454,11 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
     let isPropInd : Bool := match indSortLvl with
       | .zero _ => true
       | _       => false
+    let mayBeZero : Bool := !levelIsAlwaysNonZero indSortLvl
 
     let totalCtors := countTotalCtors itemsList 0
     let elimIntoAnySort : Bool :=
-      if !isPropInd then true
+      if !mayBeZero then true
       else if totalCtors == 0 then true
       else if totalCtors == 1 then
         match targetCtors.toList with
@@ -772,4 +793,4 @@ def registerCanonicalInductiveBlock (env : IxElabEnv)
   let env1 := addIndsAndCtorsLoop itemsList env
   addAuxsLoop canonItems itemsList 0 env1
 
-end Ix.Frontend.AuxDecl
+end Ix.Frontend.AuxDecls

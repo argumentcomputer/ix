@@ -4,10 +4,11 @@ import IxCCAiur.IxVM.PartitionGlue
 
 /-! # Pure Semantic Soundness & Compositional Gluing for `IxCCAiur.Frontend` (`E11`)
 
-Proves pure-Lean semantic soundness for all three `VerifyParams`-based certified frontend
-entrypoints (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`), composes them with
+Proves pure-Lean semantic soundness for all four `VerifyParams`-based certified frontend
+entrypoints (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, and
+`verifyElabIxonLitePure`), composes them with
 the wire-codec injectivity theorems from `Ix.Frontend.Circuit.Wire` (`encodeSyntaxAcc_injective`,
-`encodeAlphaEnv_injective`), and proves compositional parse-then-elaborate gluing modulo
+`encodeAlphaEnv?_injective`), and proves compositional parse-then-elaborate gluing modulo
 BLAKE3 collision.
 
 Zero `sorry`, zero extra axioms (`[propext, Classical.choice, Quot.sound]`). -/

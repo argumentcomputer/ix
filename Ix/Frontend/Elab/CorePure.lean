@@ -7,7 +7,7 @@
   and interpolated `s!"..."` error strings so `IxCCAiur` compiles the full `Ix.Frontend`
   elaborator as first-order (`fo = true`) direct-call Aiur chips!
 
-  Shares all data types, `Meta` (`*Pure`), `AuxDecl`, `CanonBlock`, `Scope`, `SccPass`,
+  Shares all data types, `Meta` (`*Pure`), `AuxDecls`, `CanonBlock`, `Scope`, `SccPass`,
   and prelude seeding directly with the main `Ix.Frontend` codebase (0 Ixon/AST changes).
 -/
 module
@@ -23,7 +23,7 @@ namespace Ix.Frontend.Elab
 open Ix.Frontend
 open Ix.Frontend.Parser
 open Ix.Frontend.Canon
-open Ix.Frontend.AuxDecl
+open Ix.Frontend.AuxDecls
 
 /-! ## Section 1: Pure First-Order `ElabRes` Helpers & Error Construction -/
 
