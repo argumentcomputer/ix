@@ -153,7 +153,7 @@ def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlot
   | _ => none
 
 /-- Record a named CLI option preset (resolved order-independently in `finalizeOptions`):
-- `ixvm`: certified by default (`B-5`: `--params-entry`, `--fuel-erase-min >= 2^55`, unfused,
+- `ixvm`: certified by default (`B-5`: `--params-entry`, default `--fuel-erase-min 2^61`, unfused,
   `constFold=false`, `certifiedWordPrimsOnly=true`, passthrough `IxVM::verify_claim` alias).
   Combine with `--uncertified` (before or after `--preset ixvm`) to select the legacy uncertified
   IxVM benchmark preset (`--inline-fuse --const-fold --assert-ok`, stamped `certified_build: false`). -/
@@ -171,11 +171,13 @@ def parseNats (s : String) : Except String (List Nat) :=
 /-- Resolve post-parse certified-by-default (`B-5`) and preset options order-independently:
 - Default (`certifiedBuild = true`, `!uncertified`):
   - `--preset ixvm` or explicit `--certified-build` (without `--no-params-entry`) selects the
-    certified `--params-entry` IxVM cutover pipeline (`fuelEraseMin >= 2^55`, `certifiedWordPrimsOnly`,
+    certified `--params-entry` IxVM cutover pipeline (`--preset ixvm` defaults `fuelEraseMin` to
+    `2^61`, while explicit `--certified-build` without `--preset ixvm` defaults to `2^55`;
+    policy requires `fuelEraseMin >= 2^55`; `certifiedWordPrimsOnly`,
     `IxVM::verify_claim` + `Blake3` + `WitnessIO`).
   - General invocations (`--no-params-entry`, or bare `ixcc-aiur foo.ixe ...`) select the general
-    certified gate (`paramsEntry := false`, `requireShapeCheck := true`, `fuelEraseMin >= 2^55`,
-    `certifiedWordPrimsOnly`, without injecting IxVM-only defaults).
+    certified gate (`paramsEntry := false`, `requireShapeCheck := true`, default
+    `fuelEraseMin = 2^55`, `certifiedWordPrimsOnly`, without injecting IxVM-only defaults).
   - Explicit incompatible flags (`--const-fold`, `--inline-fuse`, `--fuel-erase-min < 2^55`, etc.)
     are preserved so `checkCertifiedPolicy` fails closed with clear `--uncertified` guidance.
 - `--uncertified --preset ixvm` / `--preset ixvm --uncertified`: selects the legacy uncertified IxVM
@@ -1535,6 +1537,34 @@ private def parseSummary (argv : List String) :
     some (true, true, false, false, false, true, false, true)
 #guard parseSummary ["a.ixe", "--params-stream-entry"] ==
     some (true, false, false, false, false, true, true, false)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--fuel-erase-min", toString (2 ^ 55)] ==
+    some (true, true, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--row-cap", toString (2 ^ 39)] ==
+    some (true, true, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--row-cap", toString (2 ^ 39 + 1)] ==
+    some (true, true, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--row-cap", "0"] ==
+    some (true, true, false, false, false, true, false, true)
+
+private def parseFuelEraseMin (argv : List String) : Option Nat :=
+  match parse argv {} with
+  | .ok o => some o.fuelEraseMin
+  | .error _ => none
+
+-- Compile-time `fuelEraseMin` default checks (`--preset ixvm` → `2^61`, general certified → `2^55`).
+#guard parseFuelEraseMin ["a.ixe", "--preset", "ixvm"] == some (2 ^ 61)
+#guard parseFuelEraseMin ["a.ixe", "--certified-build", "--preset", "ixvm"] == some (2 ^ 61)
+#guard parseFuelEraseMin ["a.ixe", "--preset", "ixvm", "--certified-build"] == some (2 ^ 61)
+#guard parseFuelEraseMin ["a.ixe", "--certified-build", "--no-params-entry"] == some (2 ^ 55)
+#guard parseFuelEraseMin ["a.ixe"] == some (2 ^ 55)
+#guard parseFuelEraseMin ["a.ixe", "--certified-build"] == some (2 ^ 55)
+#guard parseFuelEraseMin ["a.ixe", "--preset", "ixvm", "--fuel-erase-min", toString (2 ^ 55)] ==
+    some (2 ^ 55)
+#guard parseFuelEraseMin ["a.ixe", "--preset", "ixvm", "--uncertified"] ==
+    some FuelErase.depthRowBound
+#guard parseFuelEraseMin ["a.ixe", "--uncertified", "--preset", "ixvm"] ==
+    some FuelErase.depthRowBound
+#guard parseFuelEraseMin ["a.ixe", "--uncertified"] == some FuelErase.depthRowBound
 
 end IxCC.AiurBackend.Main
 

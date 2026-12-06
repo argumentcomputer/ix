@@ -5951,6 +5951,42 @@ private def staticRomDepthPerRow {F : Type} (sys : Aiur.Circuit.System F)
   let memTys := Aiur.Circuit.Erasure.memoryTypes sys
   memTys.length * maxMemoryInlineDepth decls memTys
 
+/-- Pure certified trace-plan exporter (`S8-06`): prepares `Physical.Prepared`, exports bytecode
+from `modArt.circuit.inlined`, and delegates directly to `Aiur.Trace.exportPreparedPlanWithEncoding`
+(rejecting active vectorization fail-closed). Mirrors the non-vectorized `maxDegree? = none` path of
+`compileTypedPackageCertifiedIO`, whose depth-plan certification is formally discharged by
+`Driver.exportCertifiedTracePlan_depthCertified`. -/
+def exportCertifiedTracePlan (l : TypedLinked)
+    (modArt : Aiur.Optimized.ModulesArtifact l.prepared)
+    (finalGroups : List (String × List String) := [])
+    (replays : Option (List (Except String (Aiur.Trace.Replay F))) := none)
+    (vectorize : VectorizeOptions := {}) :
+    Except String (Aiur.Execution.Export F × ByteArray) := do
+  if vectorize.isActive then
+    throw "certified trace-plan export forbids active vectorization"
+  let inlinedProg := modArt.circuit.inlined.program
+  let typechecked := modArt.circuit.inlined.valid.1
+  let execution ← l.prepared.exportExecutionFromInlined inlinedProg typechecked
+  let physical ← Aiur.Optimized.Physical.prepare modArt.circuit.artifact
+  Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
+    inlinedProg modArt.circuit.artifact physical execution finalGroups replays
+
+/-- Pure end-to-end certified compile + trace-plan export (`S8-06`): runs
+`Aiur.Trace.compileAndReplayParCertified` followed by `Driver.exportCertifiedTracePlan`
+(forbidding active vectorization), matching the non-vectorized `maxDegree? = none` path of
+`compileTypedPackageCertifiedIO`. -/
+def compileAndExportCertifiedTracePlan (l : TypedLinked)
+    (sched : Schedule.CircuitSchedule := {})
+    (logBlowup : Nat := 2)
+    (finalGroups : List (String × List String) := [])
+    (vectorize : VectorizeOptions := {}) :
+    Except String (Aiur.Optimized.ModulesArtifact l.prepared × Aiur.Execution.Export F × ByteArray × Nat) := do
+  let (modArt, replays, chosenMaxDegree) ←
+    Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
+      true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+  let (execution, trace) ← exportCertifiedTracePlan l modArt finalGroups (some replays) vectorize
+  return (modArt, execution, trace, chosenMaxDegree)
+
 /-- Certified compiler twin of `compileTypedPackageIO`:
 * With `maxDegree? = none`, runs the proved pure per-chip quotient-aware compiler
   **`Aiur.Trace.compileAndReplayParCertified`** directly on `l.prepared`, constructing
@@ -7054,7 +7090,13 @@ def uncertifiedTypeErasureIntrinsics : List String :=
   , "ixvm.bytes.u64_from_stream"
   , "ixvm.map."
   , "ixvm.table.idx16_"
-  , "ixvm.codec." ]
+  , "ixvm.codec."
+  , "goldilocks."
+  , "ixvm.io."
+  , "stark.io."
+  , "kzg.io."
+  , "field."
+  , "blake3.hash_proj" ]
 
 /-- Grounded-fragment proposal filter (matching `IxCC.Ground.Check.noCsimpB`):
 retains only certified `UInt8` `.word` proposals and drops `.array`, `.limb`, `.guess`,
@@ -8988,6 +9030,110 @@ theorem frontAutoGrounded_runFir {bytes : ByteArray} {roots : List String}
     (h : frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr) :
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
   (frontAutoGrounded_spec h).2.2.2.2.2.2.1
+
+/-- **Pure Certified Trace-Plan Export Discharge (`S8-06`):** whenever
+`Driver.exportCertifiedTracePlan l modArt finalGroups replays vectorize = .ok (exp, trace)`,
+active vectorization is disabled (`vectorize.isActive = false`) and the prepared physical system,
+depth configuration `dcfg`, structural measures, callable lookup `id`, and grouping `plan` formally
+satisfy `physical.checkDepthPlan ... = true`, `Physical.Prepared.DepthCertified modArt.circuit
+physical dcfg`, `dcfg.bits ≤ 24`, `plan.WellFormedActivation`, callable and chip/group name
+distinctness, `allMemWidthsBelowModulus modulus`, and `Tiling.Bridge.checkChipEnables`. -/
+theorem exportCertifiedTracePlan_depthCertified
+    {l : TypedLinked} {modArt : Aiur.Optimized.ModulesArtifact l.prepared}
+    {finalGroups : List (String × List String)}
+    {replays : Option (List (Except String (Aiur.Trace.Replay F)))}
+    {vectorize : VectorizeOptions}
+    {exp : Aiur.Execution.Export F} {trace : ByteArray}
+    (h : exportCertifiedTracePlan l modArt finalGroups replays vectorize = .ok (exp, trace)) :
+    vectorize.isActive = false ∧
+    ∃ (execution0 : Aiur.Execution.Export F)
+      (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+      (dcfg : Aiur.Optimized.Depth.Config)
+      (measures : Aiur.Optimized.Depth.Structural.Plan)
+      (bytecode : Aiur.Execution.Bytecode F)
+      (id : String → Except String Nat)
+      (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id),
+      id = (Aiur.Trace.buildCallableLookup bytecode).2.2 ∧
+      l.prepared.exportExecutionFromInlined modArt.circuit.inlined.program
+        modArt.circuit.inlined.valid.1 = .ok execution0 ∧
+      Aiur.Optimized.Physical.prepare modArt.circuit.artifact = .ok physical ∧
+      exp = { execution0 with bytecode } ∧
+      physical.checkDepthPlan modArt.circuit.inlined.program dcfg measures plan = true ∧
+      Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg ∧
+      dcfg.bits ≤ 24 ∧
+      plan.WellFormedActivation ∧
+      Aiur.Trace.allDistinctNames (Aiur.Trace.buildCallableLookup bytecode).1 = true ∧
+      Aiur.Trace.allDistinctNames ((Aiur.Optimized.Depth.system dcfg physical.system).chips.map (·.name) ++
+        plan.groups.map (·.checked.layout.name)) = true ∧
+      Aiur.Trace.allMemWidthsBelowModulus modulus
+        (Aiur.Optimized.Depth.system dcfg physical.system).chips = true ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        Aiur.Tiling.Bridge.checkChipEnables c = true) := by
+  unfold exportCertifiedTracePlan at h
+  cases hv : vectorize.isActive with
+  | true =>
+    simp only [hv, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
+    cases h
+  | false =>
+    simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨execution0, hexec, h1⟩ := except_bind_eq_ok h
+    obtain ⟨physical, hphys, hexp⟩ := except_bind_eq_ok h1
+    obtain ⟨dcfg, measures, bytecode, plan, hexpEq, _, _, _, hdp, hdc, hdg, hmem, hmemLt, hen⟩ :=
+      Aiur.Trace.exportPreparedPlanWithEncoding_safety hexp
+    obtain ⟨hcert, hbits, hact⟩ := physical.checkDepthPlan_sound hdp
+    exact ⟨rfl, execution0, physical, dcfg, measures, bytecode,
+      (Aiur.Trace.buildCallableLookup bytecode).2.2, plan,
+      rfl, hexec, hphys, hexpEq, hdp, hcert, hbits, hact, hdc, hdg, hmem, hmemLt, hen⟩
+
+/-- **End-to-End Pure Certified Compile + Trace-Plan Export Discharge (`S8-06`):** whenever
+`Driver.compileAndExportCertifiedTracePlan l sched logBlowup finalGroups vectorize = .ok
+(modArt, exp, trace, chosenMaxDegree)`, `modArt` carries kernel-checked `ArtifactValid`,
+`vectorize.isActive = false`, and `Driver.exportCertifiedTracePlan_depthCertified` discharges
+`checkDepthPlan`, `DepthCertified`, `dcfg.bits ≤ 24`, `plan.WellFormedActivation`, distinct names,
+memory-width bounds, and boolean lookup enables. -/
+theorem compileAndExportCertifiedTracePlan_depthCertified
+    {l : TypedLinked} {sched : Schedule.CircuitSchedule} {logBlowup : Nat}
+    {finalGroups : List (String × List String)} {vectorize : VectorizeOptions}
+    {modArt : Aiur.Optimized.ModulesArtifact l.prepared}
+    {exp : Aiur.Execution.Export F} {trace : ByteArray} {chosenMaxDegree : Nat}
+    (h : compileAndExportCertifiedTracePlan l sched logBlowup finalGroups vectorize =
+      .ok (modArt, exp, trace, chosenMaxDegree)) :
+    Aiur.Optimized.ArtifactValid modArt.circuit.inlined.program l.prepared.entries
+      modArt.circuit.artifact ∧
+    vectorize.isActive = false ∧
+    ∃ (execution0 : Aiur.Execution.Export F)
+      (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+      (dcfg : Aiur.Optimized.Depth.Config)
+      (measures : Aiur.Optimized.Depth.Structural.Plan)
+      (bytecode : Aiur.Execution.Bytecode F)
+      (id : String → Except String Nat)
+      (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id),
+      id = (Aiur.Trace.buildCallableLookup bytecode).2.2 ∧
+      l.prepared.exportExecutionFromInlined modArt.circuit.inlined.program
+        modArt.circuit.inlined.valid.1 = .ok execution0 ∧
+      Aiur.Optimized.Physical.prepare modArt.circuit.artifact = .ok physical ∧
+      exp = { execution0 with bytecode } ∧
+      physical.checkDepthPlan modArt.circuit.inlined.program dcfg measures plan = true ∧
+      Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg ∧
+      dcfg.bits ≤ 24 ∧
+      plan.WellFormedActivation ∧
+      Aiur.Trace.allDistinctNames (Aiur.Trace.buildCallableLookup bytecode).1 = true ∧
+      Aiur.Trace.allDistinctNames ((Aiur.Optimized.Depth.system dcfg physical.system).chips.map (·.name) ++
+        plan.groups.map (·.checked.layout.name)) = true ∧
+      Aiur.Trace.allMemWidthsBelowModulus modulus
+        (Aiur.Optimized.Depth.system dcfg physical.system).chips = true ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        Aiur.Tiling.Bridge.checkChipEnables c = true) := by
+  unfold compileAndExportCertifiedTracePlan at h
+  obtain ⟨⟨modArt', replays, deg'⟩, _, h1⟩ := except_bind_eq_ok h
+  obtain ⟨⟨exp', trace'⟩, hexp, h2⟩ := except_bind_eq_ok h1
+  dsimp only [pure, Except.pure] at h2
+  cases h2
+  exact ⟨modArt.circuit.valid, exportCertifiedTracePlan_depthCertified hexp⟩
 
 end DriverDischarge
 

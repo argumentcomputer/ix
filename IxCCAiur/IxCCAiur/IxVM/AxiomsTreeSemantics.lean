@@ -1038,6 +1038,154 @@ theorem verify_checkEnv_v10_11_selfContained_semantic (V : Type w) [SetTheory V]
   · intro cv hmem
     exact axiomInfo_policy_of_constOrigin (hOrig (.axiomInfo cv) hmem)
 
+/-- **Unconditional Validator `10`/`11` `Check` `eval_root` Merkle Authentication (`S8-08` part 3):**
+for ANY accepted validator `10` or `11` `Check` claim (self-contained OR compositional, zero
+`SetTheory` hypothesis required), the trailing 32-byte `eval_root` parses cleanly at EOF and
+is a non-empty Merkle-authenticated tree root present in `p.trees` (`AuthATreeIn` and
+`evalLeaves ≠ []`). -/
+theorem verify_check_v10_11_evalRoot_auth
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .check)
+    (hVal : (parseClaimHeader p.claim).validator = 10 ∨
+            (parseClaimHeader p.claim).validator = 11) :
+    let hdr := parseClaimHeader p.claim
+    let pCtx := parseClaimContext hdr.rest
+    let pTarget := parseAddrWords pCtx.rest
+    let pAsm := parseOptAddrWords pTarget.rest
+    let pEval := parseAddrWords pAsm.rest
+    pEval.ok = true ∧
+    pEval.rest = .nil ∧
+    ∃ evalLeaves, AuthATreeIn p pEval.addr evalLeaves ∧ evalLeaves ≠ [] := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, _⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb; subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      unfold verifyCheckStore at h
+      cases hprep : prepareCheckStore p.index hdr.validator hdr.rest with
+      | none => rw [hprep] at h; exact nomatch h
+      | some prep =>
+        unfold prepareCheckStore at hprep
+        cases hv : isCheckValidator hdr.validator with
+        | false => rw [hv] at hprep; exact nomatch hprep
+        | true =>
+          rw [hv] at hprep; dsimp only at hprep
+          set pCtx := parseClaimContext hdr.rest
+          cases hcok : pCtx.ok with
+          | false => rw [hcok] at hprep; exact nomatch hprep
+          | true =>
+            rw [hcok] at hprep; dsimp only at hprep
+            set pTarget := parseAddrWords pCtx.rest
+            cases htok : pTarget.ok with
+            | false => rw [htok] at hprep; exact nomatch hprep
+            | true =>
+              rw [htok] at hprep; dsimp only at hprep
+              set pAsm := parseOptAddrWords pTarget.rest
+              cases haok : pAsm.ok with
+              | false => rw [haok] at hprep; exact nomatch hprep
+              | true =>
+                rw [haok] at hprep; dsimp only at hprep
+                cases htr : checkTrailingEvalRootStore p.index hdr.validator pAsm.rest with
+                | false => rw [htr] at hprep; exact nomatch hprep
+                | true =>
+                  obtain ⟨pEval', evalRes, hpEval, hpEvalOk, hpEvalEnd, hEvalLoad, hEvalOk, hEvalNe⟩ :=
+                    (checkTrailingEvalRootStore_10_11 hVal).mp htr
+                  have hEvalTree :
+                      AuthATreeIn p pEval'.addr (digestWordsListToList evalRes.leaves) :=
+                    loadAssumptionTreeStore_sound hEvalLoad hEvalOk
+                  have hEvalListNe : digestWordsListToList evalRes.leaves ≠ [] := by
+                    cases hl : evalRes.leaves with
+                    | nil => exact absurd hl hEvalNe
+                    | cons _ _ => simp [digestWordsListToList]
+                  dsimp only
+                  rw [hpEval]
+                  exact ⟨hpEvalOk, hpEvalEnd,
+                    digestWordsListToList evalRes.leaves, hEvalTree, hEvalListNe⟩
+
+/-- **Unconditional Validator `10`/`11` `CheckEnv` `eval_root` Merkle Authentication (`S8-08` part 3):**
+for ANY accepted validator `10` or `11` `CheckEnv` claim (self-contained OR compositional, zero
+`SetTheory` hypothesis required), the trailing 32-byte `eval_root` parses cleanly at EOF and
+is a non-empty Merkle-authenticated tree root present in `p.trees` (`AuthATreeIn` and
+`evalLeaves ≠ []`). -/
+theorem verify_checkEnv_v10_11_evalRoot_auth
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
+    (hVal : (parseClaimHeader p.claim).validator = 10 ∨
+            (parseClaimHeader p.claim).validator = 11) :
+    let hdr := parseClaimHeader p.claim
+    let pCtx := parseClaimContext hdr.rest
+    let pRoot := parseAddrWords pCtx.rest
+    let pAsm := parseOptAddrWords pRoot.rest
+    let pEval := parseAddrWords pAsm.rest
+    pEval.ok = true ∧
+    pEval.rest = .nil ∧
+    ∃ evalLeaves, AuthATreeIn p pEval.addr evalLeaves ∧ evalLeaves ≠ [] := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, _⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb; subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      unfold verifyCheckEnvStore at h
+      cases hprep : prepareCheckEnvStore p.index hdr.validator hdr.rest with
+      | none => rw [hprep] at h; exact nomatch h
+      | some prep =>
+        unfold prepareCheckEnvStore at hprep
+        cases hv : isCheckValidator hdr.validator with
+        | false => rw [hv] at hprep; exact nomatch hprep
+        | true =>
+          rw [hv] at hprep; dsimp only at hprep
+          set pCtx := parseClaimContext hdr.rest
+          cases hcok : pCtx.ok with
+          | false => rw [hcok] at hprep; exact nomatch hprep
+          | true =>
+            rw [hcok] at hprep; dsimp only at hprep
+            set pRoot := parseAddrWords pCtx.rest
+            cases hrok : pRoot.ok with
+            | false => rw [hrok] at hprep; exact nomatch hprep
+            | true =>
+              rw [hrok] at hprep; dsimp only at hprep
+              set pAsm := parseOptAddrWords pRoot.rest
+              cases haok : pAsm.ok with
+              | false => rw [haok] at hprep; exact nomatch hprep
+              | true =>
+                rw [haok] at hprep; dsimp only at hprep
+                cases htr : checkTrailingEvalRootStore p.index hdr.validator pAsm.rest with
+                | false => rw [htr] at hprep; exact nomatch hprep
+                | true =>
+                  obtain ⟨pEval', evalRes, hpEval, hpEvalOk, hpEvalEnd, hEvalLoad, hEvalOk, hEvalNe⟩ :=
+                    (checkTrailingEvalRootStore_10_11 hVal).mp htr
+                  have hEvalTree :
+                      AuthATreeIn p pEval'.addr (digestWordsListToList evalRes.leaves) :=
+                    loadAssumptionTreeStore_sound hEvalLoad hEvalOk
+                  have hEvalListNe : digestWordsListToList evalRes.leaves ≠ [] := by
+                    cases hl : evalRes.leaves with
+                    | nil => exact absurd hl hEvalNe
+                    | cons _ _ => simp [digestWordsListToList]
+                  dsimp only
+                  rw [hpEval]
+                  exact ⟨hpEvalOk, hpEvalEnd,
+                    digestWordsListToList evalRes.leaves, hEvalTree, hEvalListNe⟩
+
 /-- **Axioms-tree non-installation theorem for self-contained `Check` (ALL validators `3, 4, 10, 11`,
 ):** when an accepted self-contained `Check` claim carries a non-empty `axioms`
 field (`pCtx.hasAxioms = true`), the axioms tree is Merkle-authenticated (`AuthATreeIn`), `env` is
@@ -2813,6 +2961,14 @@ theorem consumer_no_False_hyps_satisfiable :
 /-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_v10_11_selfContained_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_checkEnv_v10_11_selfContained_semantic
+
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_v10_11_evalRoot_auth' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_check_v10_11_evalRoot_auth
+
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_v10_11_evalRoot_auth' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_checkEnv_v10_11_evalRoot_auth
 
 /-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_axiomsTree_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

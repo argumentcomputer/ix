@@ -4866,6 +4866,31 @@ def ContainsSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
     AuthATreeIn p pTree.addr leaves ∧
     pTarget.addr ∈ leaves
 
+/-- Semantic conclusion for an accepted `Reveal` claim under `IxCCAiur.IxVM.verify p d0..d7 = 1`
+(`S8-08` part 2): authenticates the claim header (`.reveal`, validator `0`), commitment address
+`pComm.addr`, reveal-info payload `pInfo.val`, optional binding address `pBind`, and exhibits a
+genuine BLAKE3 commitment preimage `cBytes` present in `p.consts` (`p.index.readConst pComm.addr =
+some cBytes` and `blake3PureWords cBytes = pComm.addr`) satisfying `verifyRevealStreamWith`. -/
+def RevealSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
+  blake3PureWords p.claim = d ∧
+  ∃ (hdr : ClaimHeader) (pComm : ParseAddrWords) (pInfo : ParseRevealInfo)
+    (pBind : ParseOptAddrWords) (cBytes : ByteList),
+    parseClaimHeader p.claim = hdr ∧
+    hdr.ok = true ∧
+    hdr.kind = .reveal ∧
+    hdr.validator = 0 ∧
+    parseAddrWords hdr.rest = pComm ∧
+    pComm.ok = true ∧
+    parseRevealInfo pComm.rest = pInfo ∧
+    pInfo.ok = true ∧
+    parseOptAddrWords pInfo.rest = pBind ∧
+    pBind.ok = true ∧
+    pBind.rest = .nil ∧
+    (pComm.addr, cBytes) ∈ p.consts ∧
+    p.index.readConst pComm.addr = some cBytes ∧
+    blake3PureWords cBytes = pComm.addr ∧
+    verifyRevealStreamWith blake3PureWords cBytes pInfo.val pBind.hasAddr pBind.addr = true
+
 /-- **Headline Theorem 1: Self-contained `Check` semantic soundness directly on
 `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
 theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
@@ -5465,6 +5490,66 @@ theorem verify_contains_semantic
                   exact wireContains_refines_claimDe hByteOk hhdr.symm hok hKind hvalEq
                     hpTree.symm htok hpTarget.symm htgok hrest
 
+/-- **Headline Theorem 6 (`S8-08` part 2): `Reveal` commitment-preimage semantic soundness directly
+on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+theorem verify_reveal_semantic
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .reveal) :
+    RevealSemantic p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb
+    subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      unfold verifyRevealStore at h
+      cases hval : Nat.beq hdr.validator 0 with
+      | false => rw [hval] at h; exact nomatch h
+      | true =>
+        rw [hval] at h; dsimp only at h
+        have hvalEq : hdr.validator = 0 := Nat.eq_of_beq_eq_true hval
+        set pComm := parseAddrWords hdr.rest with hpComm
+        cases hcok : pComm.ok with
+        | false => rw [hcok] at h; exact nomatch h
+        | true =>
+          rw [hcok] at h; dsimp only at h
+          set pInfo := parseRevealInfo pComm.rest with hpInfo
+          cases hiok : pInfo.ok with
+          | false => rw [hiok] at h; exact nomatch h
+          | true =>
+            rw [hiok] at h; dsimp only at h
+            set pBind := parseOptAddrWords pInfo.rest with hpBind
+            cases hbok : pBind.ok with
+            | false => rw [hbok] at h; exact nomatch h
+            | true =>
+              rw [hbok] at h; dsimp only at h
+              cases hrest : pBind.rest with
+              | cons _ _ => rw [hrest] at h; exact nomatch h
+              | nil =>
+                rw [hrest] at h; dsimp only at h
+                cases hread : p.index.readConst pComm.addr with
+                | none => rw [hread] at h; exact nomatch h
+                | some cBytes =>
+                  rw [hread] at h; dsimp only at h
+                  cases hrev : verifyRevealStreamWith blake3PureWords cBytes pInfo.val pBind.hasAddr pBind.addr with
+                  | false => rw [hrev] at h; exact nomatch h
+                  | true =>
+                    obtain ⟨hlk, hchash⟩ := readAuth_sound hread
+                    exact ⟨hhash, hdr, pComm, pInfo, pBind, cBytes,
+                      hhdr.symm, hok, hKind, hvalEq, hpComm.symm, hcok,
+                      hpInfo.symm, hiok, hpBind.symm, hbok, hrest,
+                      index_consts_mem hlk, hread, hchash, hrev⟩
+
 /-! ## Section 5: Unified Dispatch & Anti-Vacuity Certification -/
 
 /-- Unified non-vacuous semantic conclusion across all four self-contained kernel-checked
@@ -6025,6 +6110,10 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
 /-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_contains_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_contains_semantic
+
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_reveal_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_reveal_semantic
 
 /-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_selfContained_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
