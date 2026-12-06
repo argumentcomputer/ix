@@ -8,6 +8,7 @@ import Ix.Cert.MultiStark.OuterChecks
 import Ix.Cert.MultiStark.OuterZkChecks
 import Ix.Cert.MultiStark.OuterSound
 import Ix.Cert.MultiStark.OuterZkSound
+import Ix.Cert.MultiStark.OuterCompiledSound
 
 /-! # Multi-STARK Soundness Audit Surface (`Ix.Cert.MultiStark.Audit`)
 
@@ -1592,3 +1593,29 @@ example {c : Ix.Cert.MultiStark.SysCircuit}
       vals₁[l.multiplicity]? = vals₂[l.multiplicity]? ∧
       ∀ a ∈ l.args, vals₁[a]? = vals₂[a]? :=
   Ix.Cert.MultiStark.lookup_eval_congr_of_checkLookupsPlain htopo hlp h1 h2
+
+-- Compiled EP1 transparent balanced verifier & Route D 124-bit soundness (`OuterCompiledSound`)
+/--
+info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_eq' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_eq
+/--
+info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_frame_accepts' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_frame_accepts
+/--
+info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_tight_ep1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_tight_ep1
+/--
+info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1

@@ -18,6 +18,25 @@ This module deliberately lives separately from `Ix.Cert.MultiStark.OuterCompiled
 `OuterCompiled.lean` stays Mathlib-free for fast `ix compile` closure freezing while
 `OuterCompiledSound.lean` provides the full `E_thm` soundness certificate for the compiled
 Endpoint 1 transparent `"balanced"` verifier.
+
+## Trust boundary & external consumer premises
+The compiled standalone ELF binary (`verifyEp1BalancedCompiled : ByteArray → Bool`) executes
+`decodeEp1Frame` followed by `OuterCompact.outerAccepts false "balanced"` on the framed
+`(vkBytes, claimsBytes, compactBytes)` triple. Note that key validation (`outerKeyCheck`) and
+claim-commitment validation (`outerClaimOk`) remain external consumer premises outside the
+`ByteArray → Bool` binary: a consumer invoking the binary must independently verify that the
+decoded `vkBytes` passes `outerKeyCheck false "balanced" vkBytes fixed` (binding the outer key
+to the expected system and fixed trace `fixed`, if any) and that `claimsBytes` matches the
+expected program claim commitment (`outerClaimOk`).
+
+## Route D `Ep1Bridge` shape (`*_ep1`)
+`IxCC.Correct.Ep1Bridge.endToEnd_bytes_of` / `endToEnd_bytes_of_decided` require a stored `E_thm`
+theorem whose top-level Pi type is literally
+`∀ (bs : ByteArray), @Eq.{1} Bool (verifyEp1BalancedCompiled bs) Bool.true → P` (no extra binders
+preceding the equality hypothesis). `verifyEp1BalancedCompiled_sound_tight_ep1` and
+`verifyEp1BalancedCompiled_sound_bits_124_ep1` package the exact Route D shape by existentially
+quantifying the decoded `(vkBytes, claimsBytes, compactBytes)` triple and universally quantifying
+`fixed` and `outerKeyCheck` inside the conclusion `P`.
 -/
 
 set_option autoImplicit false
@@ -162,6 +181,62 @@ theorem verifyEp1BalancedCompiled_sound_bits_124 {bs vkBytes claimsBytes compact
         himp
     exact Or.inl ⟨T, k', sys, hT, hd', hks, hs⟩
 
+/-- **Route D `Ep1Bridge`-shaped tight soundness (`E_thm`)** of the compiled EP1 transparent
+`"balanced"` verifier: exact top-level Pi type
+`∀ (bs : ByteArray), verifyEp1BalancedCompiled bs = true → P` required by
+`IxCC.Correct.Ep1Bridge.endToEnd_bytes_of` / `endToEnd_bytes_of_decided`. -/
+theorem verifyEp1BalancedCompiled_sound_tight_ep1
+    (bs : ByteArray)
+    (h : verifyEp1BalancedCompiled bs = true) :
+    ∃ vkBytes claimsBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
+      outerAccepts false "balanced" vkBytes claimsBytes compactBytes = true ∧
+      ∀ fixed : ByteArray, outerKeyCheck false "balanced" vkBytes fixed = true →
+        ∃ P, outerProfile false "balanced" = some P ∧
+          P.verifyCompactSingleBytes vkBytes claimsBytes compactBytes = true ∧
+          ((∃ T k sys, fixedTraceOfBytes fixed = some T ∧ decodeKey vkBytes = some k ∧
+              k.toSystem = some sys ∧ OuterSoundImported P vkBytes k sys T) ∨
+            (∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
+              OuterSoundNoFixed P vkBytes k sys)) := by
+  obtain ⟨vkBytes, claimsBytes, compactBytes, hdec, hacc⟩ :=
+    verifyEp1BalancedCompiled_frame_accepts h
+  exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hacc,
+    fun _ hk => verifyEp1BalancedCompiled_sound_tight h hdec hk⟩
+
+/-- **Route D `Ep1Bridge`-shaped 124-bit soundness (`E_thm`)** of the compiled EP1 transparent
+`"balanced"` verifier: exact top-level Pi type
+`∀ (bs : ByteArray), verifyEp1BalancedCompiled bs = true → P` required by
+`IxCC.Correct.Ep1Bridge.endToEnd_bytes_of` / `endToEnd_bytes_of_decided`. Composed via Route D
+with a verified standalone Linux x86-64 ELF (`verifySoundStdinA`), every run that prints `#1` and
+exits `0` implies in every model of `E_thm` that `stdin` decodes to a valid triple accepted by
+`outerAccepts false "balanced"` and satisfies CertiFRI's 124-bit random-oracle soundness bound
+whenever the consumer's `outerKeyCheck` holds. -/
+theorem verifyEp1BalancedCompiled_sound_bits_124_ep1
+    (bs : ByteArray)
+    (h : verifyEp1BalancedCompiled bs = true) :
+    ∃ vkBytes claimsBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
+      outerAccepts false "balanced" vkBytes claimsBytes compactBytes = true ∧
+      ∀ fixed : ByteArray, outerKeyCheck false "balanced" vkBytes fixed = true →
+        ∃ P, outerProfile false "balanced" = some P ∧
+          P.verifyCompactSingleBytes vkBytes claimsBytes compactBytes = true ∧
+          ((∃ T k sys, fixedTraceOfBytes fixed = some T ∧ decodeKey vkBytes = some k ∧
+              k.toSystem = some sys ∧ OuterSoundImportedBits124 P vkBytes k sys T) ∨
+            (∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
+              OuterSoundNoFixedBits124 P vkBytes k sys)) := by
+  obtain ⟨vkBytes, claimsBytes, compactBytes, hdec, hacc⟩ :=
+    verifyEp1BalancedCompiled_frame_accepts h
+  exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hacc,
+    fun _ hk => verifyEp1BalancedCompiled_sound_bits_124 h hdec hk⟩
+
+/--
+info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_frame_accepts' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms verifyEp1BalancedCompiled_frame_accepts
+
 /--
 info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_tight' depends on axioms: [propext,
  Classical.choice,
@@ -177,5 +252,21 @@ info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124
 -/
 #guard_msgs in
 #print axioms verifyEp1BalancedCompiled_sound_bits_124
+
+/--
+info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_tight_ep1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms verifyEp1BalancedCompiled_sound_tight_ep1
+
+/--
+info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms verifyEp1BalancedCompiled_sound_bits_124_ep1
 
 end Ix.Cert.MultiStark.OuterCompiled
