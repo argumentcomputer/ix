@@ -2,7 +2,9 @@ import IxCC.Sys.Op
 import IxCC.Sys.Prog
 import IxCC.Sys.Programs
 import IxCC.X86.Exe.CallSpec
+import IxCC.X86.Exe.Startup
 import IxCC.X86.Exe.IoShell
+import IxCC.X86.Exe.IoShellProof
 import IxCC.X86.Exe.Validate
 import IxCC.X86.ELF
 import IxCCTests.Sys.RunIO
@@ -379,6 +381,20 @@ private def runWithBrokenStdoutPipe (exe : FilePath) : IO (UInt32 × String) := 
   }
   pure (out.exitCode, out.stderr)
 
+private def runFileArgWithBrokenStdoutPipe (exe argFile : FilePath) : IO (UInt32 × String) := do
+  let out ← IO.Process.output {
+    cmd := "bash"
+    args := #["-c", s!"\"{exe.toString}\" \"{argFile.toString}\" | :; exit $\{PIPESTATUS[0]}"]
+  }
+  pure (out.exitCode, out.stderr)
+
+private def runStdinFileWithBrokenStdoutPipe (exe stdinFile : FilePath) : IO (UInt32 × String) := do
+  let out ← IO.Process.output {
+    cmd := "bash"
+    args := #["-c", s!"\"{exe.toString}\" < \"{stdinFile.toString}\" | :; exit $\{PIPESTATUS[0]}"]
+  }
+  pure (out.exitCode, out.stderr)
+
 /-! ## Test suite entry point -/
 
 def part : Part := fun a o work => do
@@ -533,6 +549,7 @@ def part : Part := fun a o work => do
   let fsBytes ← checkFrame "CallSpec P0 FS ELF (pread64/pwrite64/statx/getdents64)" p0FsFrame
   let sigIgnBytes ← checkFrame "CallSpec SIGPIPE ignore ELF" (sigpipeFrame true)
   let sigDflBytes ← checkFrame "CallSpec SIGPIPE default negative control ELF" (sigpipeFrame false)
+  let auxvBytes ← checkFrame "Startup envp/auxv probe ELF" Startup.startupProbeFrame
 
   -- 6. Certified standalone streaming `cat` & `wc` ELFs (`IoShell`)
   let catStdioElf ← match IoShell.emitStandalone .cat .stdio with
@@ -597,6 +614,13 @@ def part : Part := fun a o work => do
     expect a (cDfl != 0 && eDfl == "")
       s!"live SIGPIPE default negative control: expected kill, got code={cDfl} err={repr eDfl}"
 
+    -- 5e. Live Linux x86-64 `argv`/`envp`/`auxv` startup probe (`AT_PAGESZ == 4096`, `AT_RANDOM != 0`)
+    let auxvPath := work / "startup_auxv_probe"
+    IxCCTests.Exe.writeExe auxvPath auxvBytes
+    let rAuxv ← IxCCTests.Exe.run auxvPath ["arg1", "arg2"]
+    expect a (rAuxv.code == 0 && rAuxv.stdout == "AUXV_OK\n" && rAuxv.stderr == "")
+      s!"live Startup envp/auxv probe ELF: code={rAuxv.code} out={repr rAuxv.stdout} err={repr rAuxv.stderr}"
+
     -- Write certified standalone `cat` and `wc` ELFs
     let catStdioPath := work / "ixcc_cat_stdio"
     let catFilesPath := work / "ixcc_cat_files"
@@ -621,7 +645,16 @@ def part : Part := fun a o work => do
       expect a (code == 0 && outBytes.data == payload.data && errStr == "")
         s!"live IoShell cat(stdio) {label}: code={code} outLen={outBytes.size} expLen={payload.size} err={repr errStr}"
 
-    -- 6b. Live `cat` (.files): stdin fallback, multi-file concat, ENOENT, and /proc/self/status seccomp proof!
+    -- 6b. Live `cat` (.files): stdin fallback, multi-file concat, ENOENT, broken-pipe EPIPE, and /proc/self/status!
+    let big200kPath := work / "big_200k.bin"
+    IO.FS.writeBinFile big200kPath big200k
+    let (cPipeStdio, ePipeStdio) ← runStdinFileWithBrokenStdoutPipe catStdioPath big200kPath
+    expect a (cPipeStdio == 1 && ePipeStdio == "cat: I/O error\n")
+      s!"live IoShell cat(stdio) broken-pipe EPIPE: expected exit 1 & cat: I/O error, got code={cPipeStdio} err={repr ePipeStdio}"
+    let (cPipeFiles, ePipeFiles) ← runFileArgWithBrokenStdoutPipe catFilesPath big200kPath
+    expect a (cPipeFiles == 1 && ePipeFiles == "cat: I/O error\n")
+      s!"live IoShell cat(files) broken-pipe EPIPE: expected exit 1 & cat: I/O error, got code={cPipeFiles} err={repr ePipeFiles}"
+
     let (cFb, oFb, eFb) ← runExeStdin catFilesPath #[] big200k
     expect a (cFb == 0 && oFb.data == big200k.data && eFb == "")
       s!"live IoShell cat(files) stdin fallback: code={cFb} outLen={oFb.size}"

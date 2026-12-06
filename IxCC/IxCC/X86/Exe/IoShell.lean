@@ -1,5 +1,6 @@
 import IxCC.Sys.Programs
 import IxCC.X86.Exe.CallSpec
+import IxCC.X86.Exe.Startup
 import IxCC.X86.Exe.Validate
 import IxCC.X86.ELF
 
@@ -251,22 +252,27 @@ def confineErrorText : String :=
 /-- Read-only shell data placed at absolute address `addr`:
 1. Generated classic-BPF seccomp filter (`CallSpec.seccompFilter (allowedCalls mode)`);
 2. `struct sock_fprog` (`len`, 6 zero padding bytes, pointer to `addr`);
-3. `ioErrorText kind`;
-4. `confineErrorText`;
-5. (for `.wc` only) 256-byte branchless `wcLut`. -/
+3. 32-byte `Startup.sigIgnActionBytes` (`struct kernel_sigaction` with `sa_handler = SIG_IGN`);
+4. `ioErrorText kind`;
+5. `confineErrorText`;
+6. (for `.wc` only) 256-byte branchless `wcLut`. -/
 def ioDataBytes (kind : IoKind) (mode : IoMode) (addr : Nat) : ByteArray :=
   let filt := seccompFilter (allowedCalls mode)
   let filtLen := (seccompBpf (allowedCalls mode)).length
   let ioMsg := (ioErrorText kind).toUTF8.data.toList
   let confMsg := confineErrorText.toUTF8.data.toList
   let tail := match kind with | .cat => [] | .wc => wcLut
-  ⟨(filt ++ le16 filtLen ++ List.replicate 6 (0 : UInt8) ++ le64 addr ++ ioMsg ++ confMsg ++ tail).toArray⟩
+  ⟨(filt ++ le16 filtLen ++ List.replicate 6 (0 : UInt8) ++ le64 addr ++
+    Startup.sigIgnActionBytes ++ ioMsg ++ confMsg ++ tail).toArray⟩
 
 def ioFprogAddr (mode : IoMode) (addr : Nat) : Nat :=
   addr + 8 * (seccompBpf (allowedCalls mode)).length
 
+def ioSigIgnAddr (mode : IoMode) (addr : Nat) : Nat :=
+  ioFprogAddr mode addr + 16
+
 def ioErrorAt (kind : IoKind) (mode : IoMode) (addr : Nat) : Nat × Nat :=
-  (ioFprogAddr mode addr + 16, (ioErrorText kind).utf8ByteSize)
+  (ioSigIgnAddr mode addr + Startup.sigIgnActionBytes.length, (ioErrorText kind).utf8ByteSize)
 
 def confineErrorAt (kind : IoKind) (mode : IoMode) (addr : Nat) : Nat × Nat :=
   let (ioAddr, ioLen) := ioErrorAt kind mode addr
@@ -331,75 +337,84 @@ end Builders
 
 namespace CatB
 def start := 0
-def seccomp := 1
-def dispatch := 2
-def useStdin := 3
-def nextFile := 4
-def openFile := 5
-def openOk := 6
-def readLoop := 7
-def readNeg := 8
-def readZero := 9
-def readCheck := 10
-def writeInit := 11
-def writeLoop := 12
-def writeSys := 13
-def writeNeg := 14
-def writeZero := 15
-def writeCheck := 16
-def writeAdv := 17
-def afterFd := 18
-def closeAndNext := 19
-def closeAndFail := 20
-def doCloseFail := 21
-def failIo := 22
-def failConfine := 23
-def reportLoop := 24
-def reportSys := 25
-def reportCheck := 26
-def reportAdv := 27
-def reportExit := 28
-def doneOk := 29
-def sysPrctl := 30
-def sysSeccomp := 31
-def sysRead := 32
-def sysWrite := 33
-def sysExit := 34
-def sysOpenat := 35
-def sysClose := 36
+def prctl := 1
+def seccomp := 2
+def dispatch := 3
+def useStdin := 4
+def nextFile := 5
+def openFile := 6
+def openOk := 7
+def readLoop := 8
+def readNeg := 9
+def readZero := 10
+def readCheck := 11
+def writeInit := 12
+def writeLoop := 13
+def writeSys := 14
+def writeNeg := 15
+def writeZero := 16
+def writeCheck := 17
+def writeAdv := 18
+def afterFd := 19
+def closeAndNext := 20
+def closeAndFail := 21
+def doCloseFail := 22
+def failIo := 23
+def failConfine := 24
+def reportLoop := 25
+def reportSys := 26
+def reportCheck := 27
+def reportAdv := 28
+def reportExit := 29
+def doneOk := 30
+def sysRtSigaction := 31
+def sysPrctl := 32
+def sysSeccomp := 33
+def sysRead := 34
+def sysWrite := 35
+def sysExit := 36
+def sysOpenat := 37
+def sysClose := 38
 end CatB
 
-/-- Certified standalone streaming `cat` shell built from `CallSpec.emitBlock` and
-`CallSpec.seccompFilter`.
-- In `.stdio` mode: emits ONLY `prctl`, `seccomp`, `read`, `write`, `exit_group` syscall blocks
+/-- Certified standalone streaming `cat` shell built from `CallSpec.emitBlock`,
+`Startup.sigIgnActionBytes`, and `CallSpec.seccompFilter`.
+Startup installs `rt_sigaction(SIGPIPE, SIG_IGN, NULL, 8)` (so broken pipes return `-EPIPE`
+cleanly instead of killing the process), `prctl(PR_SET_NO_NEW_PRIVS, 1, …)`, and `seccomp`.
+- In `.stdio` mode: post-confinement embeds ONLY `read`, `write`, `exit_group` syscall blocks
   (never emits `openat` or `close` syscalls) and streams `stdin` → `stdout` in `L.bufSize` chunks.
 - In `.files` mode: additionally emits `openat` and `close` blocks, opening and streaming each
   `argv[1..]` file in order (or `stdin` if `argc ≤ 1`). -/
 def catShell (mode : IoMode) (L : IoLayout) (dataAddr : Nat) : Shell.Program :=
   let fprog := ioFprogAddr mode dataAddr
+  let sigIgn := ioSigIgnAddr mode dataAddr
   let (ioAddr, ioLen) := ioErrorAt .cat mode dataAddr
   let (confAddr, confLen) := confineErrorAt .cat mode dataAddr
   let coreBlocks : Array Shell.Block := #[
-    -- 0 start: read argc -> r12, &argv[1] -> r13, switch to shell stack, prctl(NO_NEW_PRIVS)
+    -- 0 start: read argc -> r12, &argv[1] -> r13, switch to shell stack, ignore SIGPIPE
     blk #[ld .r12 (at_ .rsp 0), ins (X86.Instr.lea .r13 (at_ .rsp 16)),
           movI .rsp L.shellTop,
-          movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .rcx 0, movI .r8 0,
+          movI .rdi 13, movI .rsi sigIgn, movI .rdx 0, movI .rcx 8,
+          call CatB.sysRtSigaction]
+      (ifNonzero .rax CatB.failConfine CatB.prctl),
+    -- 1 prctl: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+    blk #[movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .rcx 0, movI .r8 0,
           call CatB.sysPrctl]
       (ifNonzero .rax CatB.failConfine CatB.seccomp),
-    -- 1 seccomp: install generated CallSpec seccomp BPF filter
+    -- 2 seccomp: install generated CallSpec seccomp BPF filter
     blk #[movI .rdi 1, movI .rsi 0, movI .rdx fprog, call CatB.sysSeccomp]
       (ifNonzero .rax CatB.failConfine CatB.dispatch),
-    -- 2 dispatch: .stdio always uses stdin; .files uses argv[1..] if argc > 1 else stdin
+    -- 3 dispatch: .stdio always uses stdin; .files uses argv[1..] if argc > 1 else stdin
     match mode with
     | .stdio => blk #[] (jump CatB.useStdin)
     | .files => blk #[] (cmpI .r12 1 .unsignedLe CatB.useStdin CatB.openFile),
-    -- 3 useStdin: r14 := 0 (stdin), r15 := 0 (not opened), r12 := 1
+    -- 4 useStdin: r14 := 0 (stdin), r15 := 0 (not opened), r12 := 1
     blk #[movI .r14 0, movI .r15 0, movI .r12 1] (jump CatB.readLoop),
-    -- 4 nextFile: if r12 <= 1 then exit 0 else open next argv path
+    -- 5 nextFile: if r12 <= 1 then exit 0 else open next argv path
     match mode with
     | .stdio => blk #[] (jump CatB.doneOk)
     | .files => blk #[] (cmpI .r12 1 .unsignedLe CatB.doneOk CatB.openFile),
-    -- 5 openFile: openat(AT_FDCWD, argv[i], O_RDONLY, 0)
+    -- 6 openFile: openat(AT_FDCWD, argv[i], O_RDONLY, 0)
     match mode with
     | .stdio => blk #[] (jump CatB.useStdin)
     | .files =>
@@ -407,62 +422,63 @@ def catShell (mode : IoMode) (L : IoLayout) (dataAddr : Nat) : Shell.Program :=
               movI .rdi atFdcwdWord, movI .rdx 0, movI .rcx 0,
               call CatB.sysOpenat]
           (cmpI .rax 0 .signedLt CatB.failIo CatB.openOk),
-    -- 6 openOk: r14 := fd, r15 := 1 (opened)
+    -- 7 openOk: r14 := fd, r15 := 1 (opened)
     blk #[movR .r14 .rax, movI .r15 1] (jump CatB.readLoop),
-    -- 7 readLoop: read(r14, bufStart, bufSize)
+    -- 8 readLoop: read(r14, bufStart, bufSize)
     blk #[movR .rdi .r14, movI .rsi L.bufStart, movI .rdx L.bufSize, call CatB.sysRead]
       (cmpI .rax 0 .signedLt CatB.readNeg CatB.readZero),
-    -- 8 readNeg: retry on EINTR (-4), else close & fail
+    -- 9 readNeg: retry on EINTR (-4), else close & fail
     blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq CatB.readLoop CatB.closeAndFail),
-    -- 9 readZero: 0 -> EOF
+    -- 10 readZero: 0 -> EOF
     blk #[] (cmpI .rax 0 .eq CatB.afterFd CatB.readCheck),
-    -- 10 readCheck: guard kernel overrun rax > bufSize
+    -- 11 readCheck: guard kernel overrun rax > bufSize
     blk #[movI .rcx L.bufSize] (cmpR .rax .rcx .unsignedGt CatB.closeAndFail CatB.writeInit),
-    -- 11 writeInit: rbp := bufStart, rbx := n
+    -- 12 writeInit: rbp := bufStart, rbx := n
     blk #[movI .rbp L.bufStart, movR .rbx .rax] (jump CatB.writeLoop),
-    -- 12 writeLoop: drain rbx bytes from rbp to stdout
+    -- 13 writeLoop: drain rbx bytes from rbp to stdout
     blk #[] (cmpI .rbx 0 .eq CatB.readLoop CatB.writeSys),
-    -- 13 writeSys: write(1, rbp, rbx)
+    -- 14 writeSys: write(1, rbp, rbx)
     blk #[movI .rdi 1, movR .rsi .rbp, movR .rdx .rbx, call CatB.sysWrite]
       (cmpI .rax 0 .signedLt CatB.writeNeg CatB.writeZero),
-    -- 14 writeNeg: retry on EINTR (-4), else close & fail
+    -- 15 writeNeg: retry on EINTR (-4), else close & fail
     blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq CatB.writeLoop CatB.closeAndFail),
-    -- 15 writeZero: zero-byte write -> EIO
+    -- 16 writeZero: zero-byte write -> EIO
     blk #[] (cmpI .rax 0 .eq CatB.closeAndFail CatB.writeCheck),
-    -- 16 writeCheck: guard kernel overrun rax > rbx
+    -- 17 writeCheck: guard kernel overrun rax > rbx
     blk #[] (cmpR .rax .rbx .unsignedGt CatB.closeAndFail CatB.writeAdv),
-    -- 17 writeAdv: advance write cursor
+    -- 18 writeAdv: advance write cursor
     blk #[addR .rbp .rax, subR .rbx .rax] (jump CatB.writeLoop),
-    -- 18 afterFd: close if opened, else finish
+    -- 19 afterFd: close if opened, else finish
     blk #[] (cmpI .r15 0 .eq CatB.doneOk CatB.closeAndNext),
-    -- 19 closeAndNext: close(r14) and advance to next file
+    -- 20 closeAndNext: close(r14) and advance to next file
     match mode with
     | .stdio => blk #[] (jump CatB.doneOk)
     | .files => blk #[movR .rdi .r14, call CatB.sysClose] (jump CatB.nextFile),
-    -- 20 closeAndFail: close if opened before reporting I/O error
+    -- 21 closeAndFail: close if opened before reporting I/O error
     blk #[] (cmpI .r15 0 .eq CatB.failIo CatB.doCloseFail),
-    -- 21 doCloseFail
+    -- 22 doCloseFail
     match mode with
     | .stdio => blk #[] (jump CatB.failIo)
     | .files => blk #[movR .rdi .r14, call CatB.sysClose] (jump CatB.failIo),
-    -- 22 failIo: write "cat: I/O error\n" to stderr, exit 1
+    -- 23 failIo: write "cat: I/O error\n" to stderr, exit 1
     blk #[movI .rbp ioAddr, movI .rbx ioLen, movI .r15 1] (jump CatB.reportLoop),
-    -- 23 failConfine: write confinement error to stderr, exit 75
+    -- 24 failConfine: write confinement error to stderr, exit 75
     blk #[movI .rbp confAddr, movI .rbx confLen, movI .r15 75] (jump CatB.reportLoop),
-    -- 24 reportLoop: best-effort stderr write loop
+    -- 25 reportLoop: best-effort stderr write loop
     blk #[] (cmpI .rbx 0 .eq CatB.reportExit CatB.reportSys),
-    -- 25 reportSys
+    -- 26 reportSys
     blk #[movI .rdi 2, movR .rsi .rbp, movR .rdx .rbx, call CatB.sysWrite]
       (cmpI .rax 0 .signedLe CatB.reportExit CatB.reportCheck),
-    -- 26 reportCheck
+    -- 27 reportCheck
     blk #[] (cmpR .rax .rbx .unsignedGt CatB.reportExit CatB.reportAdv),
-    -- 27 reportAdv
+    -- 28 reportAdv
     blk #[addR .rbp .rax, subR .rbx .rax] (jump CatB.reportLoop),
-    -- 28 reportExit: exit_group(r15)
+    -- 29 reportExit: exit_group(r15)
     blk #[movR .rdi .r15] (jump CatB.sysExit),
-    -- 29 doneOk: exit_group(0)
+    -- 30 doneOk: exit_group(0)
     blk #[movI .rdi 0] (jump CatB.sysExit),
-    -- 30..34: CallSpec generated syscall procedure blocks
+    -- 31..36: CallSpec generated syscall procedure blocks
+    (p0Spec .rtSigaction).emitBlock,
     (p0Spec .prctl).emitBlock,
     (p0Spec .seccomp).emitBlock,
     (p0Spec .read).emitBlock,
@@ -479,86 +495,95 @@ def catShell (mode : IoMode) (L : IoLayout) (dataAddr : Nat) : Shell.Program :=
 
 namespace WcB
 def start := 0
-def seccomp := 1
-def dispatch := 2
-def useStdin := 3
-def nextFile := 4
-def openFile := 5
-def openOk := 6
-def readLoop := 7
-def readNeg := 8
-def readZero := 9
-def readCheck := 10
-def chunkInit := 11
-def wcByteLoop := 12
-def afterFd := 13
-def closeAndNext := 14
-def renderOut := 15
-def renderDec := 16
-def renderRet := 17
-def writeLoop := 18
-def writeSys := 19
-def writeNeg := 20
-def writeZero := 21
-def writeCheck := 22
-def writeAdv := 23
-def closeAndFail := 24
-def doCloseFail := 25
-def failIo := 26
-def failIoQuiet := 27
-def failConfine := 28
-def reportLoop := 29
-def reportSys := 30
-def reportCheck := 31
-def reportAdv := 32
-def reportExit := 33
-def doneOk := 34
-def sysPrctl := 35
-def sysSeccomp := 36
-def sysRead := 37
-def sysWrite := 38
-def sysExit := 39
-def sysOpenat := 40
-def sysClose := 41
+def prctl := 1
+def seccomp := 2
+def dispatch := 3
+def useStdin := 4
+def nextFile := 5
+def openFile := 6
+def openOk := 7
+def readLoop := 8
+def readNeg := 9
+def readZero := 10
+def readCheck := 11
+def chunkInit := 12
+def wcByteLoop := 13
+def afterFd := 14
+def closeAndNext := 15
+def renderOut := 16
+def renderDec := 17
+def renderRet := 18
+def writeLoop := 19
+def writeSys := 20
+def writeNeg := 21
+def writeZero := 22
+def writeCheck := 23
+def writeAdv := 24
+def closeAndFail := 25
+def doCloseFail := 26
+def failIo := 27
+def failIoQuiet := 28
+def failConfine := 29
+def reportLoop := 30
+def reportSys := 31
+def reportCheck := 32
+def reportAdv := 33
+def reportExit := 34
+def doneOk := 35
+def sysRtSigaction := 36
+def sysPrctl := 37
+def sysSeccomp := 38
+def sysRead := 39
+def sysWrite := 40
+def sysExit := 41
+def sysOpenat := 42
+def sysClose := 43
 end WcB
 
-/-- Certified standalone streaming `wc` shell built from `CallSpec.emitBlock` and
-`CallSpec.seccompFilter`.
-Counts `(lines, words, bytes)` across `stdin` (or `argv[1..]` in `.files` mode) using the
-branchless 256-byte LUT step proved equivalent to `WcCounts.stepByte` (`fastStepByte_eq_stepByte`),
-renders `"<lines> <words> <bytes>\n"` to `stdout`, and exits with status 0 (or 1 on error). -/
+/-- Certified standalone streaming `wc` shell built from `CallSpec.emitBlock`,
+`Startup.sigIgnActionBytes`, and `CallSpec.seccompFilter`.
+Startup installs `rt_sigaction(SIGPIPE, SIG_IGN, NULL, 8)`, `prctl(PR_SET_NO_NEW_PRIVS)`,
+and `seccomp`. Counts `(lines, words, bytes)` across `stdin` (or `argv[1..]` in `.files` mode)
+using the branchless 256-byte LUT step proved equivalent to `WcCounts.stepByte`
+(`fastStepByte_eq_stepByte`), renders `"<lines> <words> <bytes>\n"` to `stdout`, and exits
+with status 0 (or 1 on error). -/
 def wcShell (mode : IoMode) (L : IoLayout) (dataAddr : Nat) : Shell.Program :=
   let fprog := ioFprogAddr mode dataAddr
+  let sigIgn := ioSigIgnAddr mode dataAddr
   let (ioAddr, ioLen) := ioErrorAt .wc mode dataAddr
   let (confAddr, confLen) := confineErrorAt .wc mode dataAddr
   let lutAddr := wcLutAddr mode dataAddr
   let S := L.scratchBase
   let coreBlocks : Array Shell.Block := #[
-    -- 0 start: save argc and &argv[1] into scratch, zero (lines=rbx, words=rbp, bytes=r14, inWord=r15), prctl
+    -- 0 start: save argc and &argv[1] into scratch, zero (lines=rbx, words=rbp, bytes=r14, inWord=r15), ignore SIGPIPE
     blk #[ld .rax (at_ .rsp 0), ins (X86.Instr.lea .rcx (at_ .rsp 16)),
           movI .rsp L.shellTop, movI .r10 S,
           st (at_ .r10 0) .rax, st (at_ .r10 8) .rcx,
           movI .rbx 0, movI .rbp 0, movI .r14 0, movI .r15 0,
-          movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .rcx 0, movI .r8 0,
+          movI .rdi 13, movI .rsi sigIgn, movI .rdx 0, movI .rcx 8,
+          call WcB.sysRtSigaction]
+      (ifNonzero .rax WcB.failConfine WcB.prctl),
+    -- 1 prctl: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+    blk #[movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .rcx 0, movI .r8 0,
           call WcB.sysPrctl]
       (ifNonzero .rax WcB.failConfine WcB.seccomp),
-    -- 1 seccomp: install generated CallSpec seccomp BPF filter
+    -- 2 seccomp: install generated CallSpec seccomp BPF filter
     blk #[movI .rdi 1, movI .rsi 0, movI .rdx fprog, call WcB.sysSeccomp]
       (ifNonzero .rax WcB.failConfine WcB.dispatch),
-    -- 2 dispatch
+    -- 3 dispatch
     match mode with
     | .stdio => blk #[] (jump WcB.useStdin)
     | .files => blk #[movI .r10 S, ld .rax (at_ .r10 0)]
         (cmpI .rax 1 .unsignedLe WcB.useStdin WcB.openFile),
-    -- 3 useStdin: cur_fd := 0, is_opened := 0
+    -- 4 useStdin: cur_fd := 0, is_opened := 0
     blk #[movI .r10 S, movI .rax 0, st (at_ .r10 16) .rax, st (at_ .r10 24) .rax]
       (jump WcB.readLoop),
-    -- 4 nextFile
+    -- 5 nextFile
     match mode with
     | .stdio => blk #[] (jump WcB.renderOut)
     | .files => blk #[movI .r10 S, ld .rax (at_ .r10 0)]
         (cmpI .rax 1 .unsignedLe WcB.renderOut WcB.openFile),
-    -- 5 openFile
+    -- 6 openFile
     match mode with
     | .stdio => blk #[] (jump WcB.useStdin)
     | .files =>
@@ -567,36 +592,36 @@ def wcShell (mode : IoMode) (L : IoLayout) (dataAddr : Nat) : Shell.Program :=
               movI .rdi atFdcwdWord, movI .rdx 0, movI .rcx 0,
               call WcB.sysOpenat]
           (cmpI .rax 0 .signedLt WcB.failIo WcB.openOk),
-    -- 6 openOk: cur_fd := rax, is_opened := 1
+    -- 7 openOk: cur_fd := rax, is_opened := 1
     blk #[movI .r10 S, st (at_ .r10 16) .rax, movI .rax 1, st (at_ .r10 24) .rax]
       (jump WcB.readLoop),
-    -- 7 readLoop: read(cur_fd, bufStart, bufSize)
+    -- 8 readLoop: read(cur_fd, bufStart, bufSize)
     blk #[movI .r10 S, ld .rdi (at_ .r10 16), movI .rsi L.bufStart, movI .rdx L.bufSize,
           call WcB.sysRead]
       (cmpI .rax 0 .signedLt WcB.readNeg WcB.readZero),
-    -- 8 readNeg: retry on EINTR (-4), else close & fail
+    -- 9 readNeg: retry on EINTR (-4), else close & fail
     blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq WcB.readLoop WcB.closeAndFail),
-    -- 9 readZero: 0 -> EOF
+    -- 10 readZero: 0 -> EOF
     blk #[] (cmpI .rax 0 .eq WcB.afterFd WcB.readCheck),
-    -- 10 readCheck: guard kernel overrun rax > bufSize
+    -- 11 readCheck: guard kernel overrun rax > bufSize
     blk #[movI .rcx L.bufSize] (cmpR .rax .rcx .unsignedGt WcB.closeAndFail WcB.chunkInit),
-    -- 11 chunkInit: bytes += rax, r8 := wcLutAddr, ptr := bufStart, endPtr := bufStart + rax
+    -- 12 chunkInit: bytes += rax, r8 := wcLutAddr, ptr := bufStart, endPtr := bufStart + rax
     blk #[addR .r14 .rax, movI .r8 lutAddr, movI .r12 L.bufStart, movI .r13 L.bufStart, addR .r13 .rax]
       (jump WcB.wcByteLoop),
-    -- 12 wcByteLoop: zero-branch LUT step (`fastStepByte_eq_stepByte`)
+    -- 13 wcByteLoop: zero-branch LUT step (`fastStepByte_eq_stepByte`)
     blk #[ld8 .rax (at_ .r12 0),
           ld8 .rcx (at_ .r8 0 (some .rax)),
           movR .rdx .rcx, shrI .rdx 1, addR .rbx .rdx,
           andI .rcx 1, xorI .r15 1, andR .r15 .rcx, addR .rbp .r15, movR .r15 .rcx,
           addI .r12 1]
       (cmpR .r12 .r13 .unsignedLt WcB.wcByteLoop WcB.readLoop),
-    -- 13 afterFd
+    -- 14 afterFd
     blk #[movI .r10 S, ld .rax (at_ .r10 24)] (cmpI .rax 0 .eq WcB.renderOut WcB.closeAndNext),
-    -- 14 closeAndNext
+    -- 15 closeAndNext
     match mode with
     | .stdio => blk #[] (jump WcB.renderOut)
     | .files => blk #[movI .r10 S, ld .rdi (at_ .r10 16), call WcB.sysClose] (jump WcB.nextFile),
-    -- 15 renderOut: format "<lines> <words> <bytes>\n" right-to-left into [S+32..S+96)
+    -- 16 renderOut: format "<lines> <words> <bytes>\n" right-to-left into [S+32..S+96)
     blk #[movI .rsi (S + 95), movI .r8 10, st8 (at_ .rsi 0) .r8,
           movR .rax .r14, call WcB.renderDec,
           subI .rsi 1, movI .r8 32, st8 (at_ .rsi 0) .r8,
@@ -605,51 +630,52 @@ def wcShell (mode : IoMode) (L : IoLayout) (dataAddr : Nat) : Shell.Program :=
           movR .rax .rbx, call WcB.renderDec,
           movR .rbp .rsi, movI .rbx (S + 96), subR .rbx .rsi]
       (jump WcB.writeLoop),
-    -- 16 renderDec: unsigned decimal digits of rax, right-to-left before rsi
+    -- 17 renderDec: unsigned decimal digits of rax, right-to-left before rsi
     blk #[movI .rdx 0, movI .rcx 10, ins (.op (Op.divM .w64) [.reg .rcx]),
           addI .rdx 48, subI .rsi 1, st8 (at_ .rsi 0) .rdx]
       (ifNonzero .rax WcB.renderDec WcB.renderRet),
-    -- 17 renderRet
+    -- 18 renderRet
     blk #[] .ret,
-    -- 18 writeLoop: write rendered counts to stdout
+    -- 19 writeLoop: write rendered counts to stdout
     blk #[] (cmpI .rbx 0 .eq WcB.doneOk WcB.writeSys),
-    -- 19 writeSys
+    -- 20 writeSys
     blk #[movI .rdi 1, movR .rsi .rbp, movR .rdx .rbx, call WcB.sysWrite]
       (cmpI .rax 0 .signedLt WcB.writeNeg WcB.writeZero),
-    -- 20 writeNeg
+    -- 21 writeNeg
     blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq WcB.writeLoop WcB.failIoQuiet),
-    -- 21 writeZero
+    -- 22 writeZero
     blk #[] (cmpI .rax 0 .eq WcB.failIoQuiet WcB.writeCheck),
-    -- 22 writeCheck
+    -- 23 writeCheck
     blk #[] (cmpR .rax .rbx .unsignedGt WcB.failIoQuiet WcB.writeAdv),
-    -- 23 writeAdv
+    -- 24 writeAdv
     blk #[addR .rbp .rax, subR .rbx .rax] (jump WcB.writeLoop),
-    -- 24 closeAndFail
+    -- 25 closeAndFail
     blk #[movI .r10 S, ld .rax (at_ .r10 24)] (cmpI .rax 0 .eq WcB.failIo WcB.doCloseFail),
-    -- 25 doCloseFail
+    -- 26 doCloseFail
     match mode with
     | .stdio => blk #[] (jump WcB.failIo)
     | .files => blk #[movI .r10 S, ld .rdi (at_ .r10 16), call WcB.sysClose] (jump WcB.failIo),
-    -- 26 failIo
+    -- 27 failIo
     blk #[movI .rbp ioAddr, movI .rbx ioLen, movI .r15 1] (jump WcB.reportLoop),
-    -- 27 failIoQuiet
+    -- 28 failIoQuiet
     blk #[movI .rdi 1] (jump WcB.sysExit),
-    -- 28 failConfine
+    -- 29 failConfine
     blk #[movI .rbp confAddr, movI .rbx confLen, movI .r15 75] (jump WcB.reportLoop),
-    -- 29 reportLoop
+    -- 30 reportLoop
     blk #[] (cmpI .rbx 0 .eq WcB.reportExit WcB.reportSys),
-    -- 30 reportSys
+    -- 31 reportSys
     blk #[movI .rdi 2, movR .rsi .rbp, movR .rdx .rbx, call WcB.sysWrite]
       (cmpI .rax 0 .signedLe WcB.reportExit WcB.reportCheck),
-    -- 31 reportCheck
+    -- 32 reportCheck
     blk #[] (cmpR .rax .rbx .unsignedGt WcB.reportExit WcB.reportAdv),
-    -- 32 reportAdv
+    -- 33 reportAdv
     blk #[addR .rbp .rax, subR .rbx .rax] (jump WcB.reportLoop),
-    -- 33 reportExit
+    -- 34 reportExit
     blk #[movR .rdi .r15] (jump WcB.sysExit),
-    -- 34 doneOk
+    -- 35 doneOk
     blk #[movI .rdi 0] (jump WcB.sysExit),
-    -- 35..39: CallSpec generated syscall procedure blocks
+    -- 36..41: CallSpec generated syscall procedure blocks
+    (p0Spec .rtSigaction).emitBlock,
     (p0Spec .prctl).emitBlock,
     (p0Spec .seccomp).emitBlock,
     (p0Spec .read).emitBlock,
@@ -687,12 +713,112 @@ theorem ioShell_valid_default (kind : IoKind) (mode : IoMode) :
   | cat => cases mode with | stdio => exact catShell_stdio_valid_default | files => exact catShell_files_valid_default
   | wc => cases mode with | stdio => exact wcShell_stdio_valid_default | files => exact wcShell_files_valid_default
 
+/-- The startup `P0Call` procedures embedded in `ioShell` prior to seccomp confinement. -/
+def embeddedStartupCalls : List P0Call :=
+  [.rtSigaction, .prctl, .seccomp]
+
 /-- The post-confinement `P0Call` procedure blocks embedded in `ioShell kind mode`.
 Notice that `.stdio` mode embeds ONLY `[.read, .write, .exitGroup]`, matching `allowedCalls .stdio`,
 and `.files` mode embeds `[.read, .write, .exitGroup, .openat, .close]`, matching `allowedCalls .files`. -/
 def embeddedPostConfineCalls : IoMode → List P0Call
   | .stdio => [.read, .write, .exitGroup]
   | .files => [.read, .write, .exitGroup, .openat, .close]
+
+/-- All `P0Call` procedures embedded in `ioShell kind mode` (startup + post-confinement). -/
+def embeddedAllCalls (mode : IoMode) : List P0Call :=
+  embeddedStartupCalls ++ embeddedPostConfineCalls mode
+
+/-- Whether a `Shell.Block` contains any `.syscall` (`0F 05`) instruction. -/
+def blockHasSyscall (b : Shell.Block) : Bool :=
+  b.instructions.any fun
+    | .syscall => true
+    | _ => false
+
+/-- Block `b` is the exact `CallSpec.emitBlock` procedure for `c` (with `exitBlk` self-loop for `exit_group`). -/
+def isEmitOf (exitBlk : Nat) (c : P0Call) (b : Shell.Block) : Prop :=
+  b = (p0Spec c).emitBlock (if c == .exitGroup then exitBlk else 0)
+
+private theorem toArray_toList {α : Type} (xs : List α) : xs.toArray.toList = xs := rfl
+
+/-- **Static AST confinement for `catShell`**: every block in `(catShell mode L dataAddr).blocks`
+containing a `.syscall` instruction is literally `(p0Spec c).emitBlock` for some
+`c ∈ embeddedAllCalls mode` (zero stray syscalls; zero `openat`/`close` in `.stdio` mode). -/
+theorem catShell_syscall_blocks_confined (mode : IoMode) (L : IoLayout) (dataAddr : Nat)
+    {b : Shell.Block} (hb : b ∈ (catShell mode L dataAddr).blocks.toList)
+    (hsys : blockHasSyscall b = true) :
+    ∃ c ∈ embeddedAllCalls mode, isEmitOf CatB.sysExit c b := by
+  cases mode with
+  | stdio =>
+      simp only [catShell, toArray_toList, List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl
+      all_goals try (simp [blockHasSyscall, blk, ins, movI, movR, ld, addR, subR, call] at hsys)
+      · exact ⟨.rtSigaction, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.prctl, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.seccomp, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.read, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.write, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.exitGroup, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+  | files =>
+      simp only [catShell, Array.toList_append, List.mem_append,
+        List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl) | (rfl | rfl)
+      all_goals try (simp [blockHasSyscall, blk, ins, movI, movR, ld, addI, subI, addR, subR, call] at hsys)
+      · exact ⟨.rtSigaction, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.prctl, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.seccomp, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.read, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.write, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.exitGroup, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.openat, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.close, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+
+/-- **Static AST confinement for `wcShell`**: every block in `(wcShell mode L dataAddr).blocks`
+containing a `.syscall` instruction is literally `(p0Spec c).emitBlock` for some
+`c ∈ embeddedAllCalls mode` (zero stray syscalls; zero `openat`/`close` in `.stdio` mode). -/
+theorem wcShell_syscall_blocks_confined (mode : IoMode) (L : IoLayout) (dataAddr : Nat)
+    {b : Shell.Block} (hb : b ∈ (wcShell mode L dataAddr).blocks.toList)
+    (hsys : blockHasSyscall b = true) :
+    ∃ c ∈ embeddedAllCalls mode, isEmitOf WcB.sysExit c b := by
+  cases mode with
+  | stdio =>
+      simp only [wcShell, toArray_toList, List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl
+      all_goals try (simp [blockHasSyscall, blk, ins, movI, movR, ld, ld8, st, st8,
+        addI, subI, andI, xorI, addR, subR, andR, shrI, call] at hsys)
+      · exact ⟨.rtSigaction, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.prctl, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.seccomp, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.read, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.write, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.exitGroup, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+  | files =>
+      simp only [wcShell, Array.toList_append, List.mem_append,
+        List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl) | (rfl | rfl)
+      all_goals try (simp [blockHasSyscall, blk, ins, movI, movR, ld, ld8, st, st8,
+        addI, subI, andI, xorI, addR, subR, andR, shrI, call] at hsys)
+      · exact ⟨.rtSigaction, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.prctl, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.seccomp, by simp [embeddedAllCalls, embeddedStartupCalls], rfl⟩
+      · exact ⟨.read, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.write, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.exitGroup, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.openat, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
+      · exact ⟨.close, by simp [embeddedAllCalls, embeddedPostConfineCalls], rfl⟩
 
 /-- Every post-confinement syscall block embedded in `ioShell kind mode` is allowed by the
 generated seccomp filter `CallSpec.seccompBpf (allowedCalls mode)`. -/
