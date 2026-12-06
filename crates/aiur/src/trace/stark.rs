@@ -1285,13 +1285,18 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let mut names = vec![];
     let placements = grouping::build(&plan, &rom, &mut inputs, &mut names)?;
     let function_circuits = inputs.len();
+    let min_table_height = if fri.log_final_poly_len > 0 {
+      1usize << (fri.log_final_poly_len + 1)
+    } else {
+      0
+    };
     let tables = tables::fixed_tables(
       &plan,
       &mut inputs,
       &mut names,
       parameters.log_blowup,
       commit,
-      0,
+      min_table_height,
       false,
     )?;
     rom.append_circuits(&mut inputs, &mut names, segmented_memory)?;

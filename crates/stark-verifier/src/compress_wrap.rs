@@ -13,14 +13,15 @@ use aiur::{
   trace::{
     TracePlan,
     stark::{
-      Backend, BatchProof, Parameters, RomLayout, VerifyingKey, rom_lanes,
+      Backend, BatchProof, LookupGroupPolicy, Parameters, RomLayout,
+      VerifyingKey, rom_lanes,
       wide::{CrossCheck, Export, WideBackend},
     },
   },
 };
 use multi_stark::{
   p3_field::{PrimeCharacteristicRing, PrimeField64},
-  types::Val,
+  types::{CommitmentParameters, FriParameters, Val},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -88,6 +89,25 @@ impl Input {
     expected_claims: &[Vec<Val>],
     proof: &[u8],
   ) -> Result<Self, String> {
+    Self::new_with_shape(
+      key,
+      expected_key_digest,
+      expected_claims,
+      proof,
+      stark_key::security::ShapeLimits::BINARY,
+    )
+  }
+
+  /// Like [`Self::new`], decoding `key` under an explicit FRI shape limit
+  /// (e.g. 8-ary `max_log_arity <= 3, log_final_poly_len <= 8` for multi-hop
+  /// outer recursion).
+  pub fn new_with_shape(
+    key: &[u8],
+    expected_key_digest: [u8; 32],
+    expected_claims: &[Vec<Val>],
+    proof: &[u8],
+    shape: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
     if blake3::hash(key).as_bytes() != &expected_key_digest {
       return Err(
         "compression wrapper root key differs from the trusted pin".into(),
@@ -96,7 +116,7 @@ impl Input {
     if expected_claims.is_empty() {
       return Err("compression wrapper needs an expected root claim".into());
     }
-    let verifying_key = VerifyingKey::from_bytes(key)?;
+    let verifying_key = VerifyingKey::from_bytes_with_shape(key, shape)?;
     let decoded =
       BatchProof::from_bytes(proof).map_err(|error| error.to_string())?;
     if decoded.to_bytes().map_err(|error| error.to_string())? != proof {
@@ -121,6 +141,22 @@ impl Input {
     proof: &[u8],
   ) -> Result<Self, String> {
     Self::new(key, expected_key_digest, &decode_claims(expected_claims)?, proof)
+  }
+
+  pub fn from_bytes_with_shape(
+    key: &[u8],
+    expected_key_digest: [u8; 32],
+    expected_claims: &[u8],
+    proof: &[u8],
+    shape: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
+    Self::new_with_shape(
+      key,
+      expected_key_digest,
+      &decode_claims(expected_claims)?,
+      proof,
+      shape,
+    )
   }
 
   pub const fn statement(&self) -> &Statement {
@@ -1025,6 +1061,55 @@ impl Wrapper {
     let (artifact_digest, program, plan) = Self::program(package, &entry)?;
     let backend =
       Backend::for_one_shard_batch_on_device(plan, parameters, device)?;
+    Self::finish(
+      program,
+      entry,
+      Circuits::Rust(Box::new(backend)),
+      artifact_digest,
+      parameters,
+      None,
+    )
+  }
+
+  /// Build a `CompressWrap` wrapper under explicit multi-arity FRI parameters
+  /// (e.g. Hop 3 of a 4-hop `LeanTiling2V1` pipeline using 8-ary FRI `lb=4,
+  /// mla=3, lfp=8`), enforcing `stark_key::security::check_with_shape` and
+  /// using [`LookupGroupPolicy::FriAware`] to minimize opened stage-2 columns.
+  pub fn new_with_fri(
+    package: Package,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    Self::new_with_fri_and_entry(package, commitment, fri, shape, device, ENTRY)
+  }
+
+  /// [`Self::new_with_fri`] selecting a custom entry point.
+  pub fn new_with_fri_and_entry(
+    package: Package,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
+    let entry = entry.into();
+    let (artifact_digest, program, plan) = Self::program(package, &entry)?;
+    let backend = Backend::for_batch_on_device_with_fri_and_policy(
+      plan,
+      commitment,
+      fri,
+      shape,
+      device,
+      LookupGroupPolicy::FriAware,
+    )?;
+    let parameters = Parameters {
+      log_blowup: commitment.log_blowup,
+      num_queries: fri.num_queries,
+      commit_proof_of_work_bits: fri.commit_proof_of_work_bits,
+      query_proof_of_work_bits: fri.query_proof_of_work_bits,
+    };
     Self::finish(
       program,
       entry,

@@ -69,7 +69,8 @@ pub const FIXED_MAGIC: &[u8; 8] = b"IXTLFX01";
 
 const CALL_TAG: u64 = 1;
 const ROM_TAG: u64 = 2;
-const CHUNK_STRIDE: u64 = 1 << 20;
+/// Must match `Aiur.Tiling.chunkStride` (`2 ^ 32`, `Aiur/Aiur/Tiling/Shape.lean:269`).
+const CHUNK_STRIDE: u64 = 1 << 32;
 const MAX_BATCH_ROWS: u64 = 1u64 << 39;
 
 /// Default logUp grouping factor for `LeanTiling2V1` circuits (`k = 3`).
@@ -84,7 +85,7 @@ const NO_PREP_INDEX: u16 = u16::MAX;
 /// Compact public claim template extracted from `ix-tiling-v2-layout-1`,
 /// allowing a pinned-VK verifier to reconstruct the exact narrow claim rows
 /// from the 16 public words without loading `LAYOUT.json` or `FIXED.bin`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tiling2ClaimShape {
   /// Narrow shard width `W` (e.g. `8` for Option B/C, or `20` unchunked).
   pub shard_width: usize,
@@ -2725,6 +2726,12 @@ pub fn pack_tiling2_witness_parallel(
 
   // Build receive payload -> global invocation id map for every chunked callee
   // (narrow circuits + Option B wide units), parallelized across instances.
+  // When physical deduplication merges multiple functions onto one chip, two
+  // distinct rows can carry the exact same receive payload with nonzero
+  // multiplicities; consolidate their receive multiplicities onto the first
+  // instance (keeping every duplicate row `is_active = 1` with `mult = 0` so
+  // all outgoing calls/ROMs remain balanced while every caller targets one
+  // unique keyed receiver).
   let mut call_keys_by_callable: FxHashMap<usize, FxHashMap<Vec<Val>, Val>> =
     FxHashMap::default();
   for k in 0..num_circuits {
@@ -2734,51 +2741,63 @@ pub fn pack_tiling2_witness_parallel(
     }
     let t = &layout.templates[k];
     let wide_w = layout.circuits[k].wide_width;
-    let wrows = &wide_rows_by_circuit[k];
     let per = layout.caps[k];
     let id_base = id_bases[k];
     let ids_per_shard = layout.ids_per_shard;
-    let pairs: Result<Vec<Option<(Vec<Val>, Val)>>, String> = instances[k]
-      .par_iter()
-      .enumerate()
-      .map(|(n, row_idxs)| {
-        let refs: Vec<&[Val]> =
-          row_idxs.iter().map(|&r| wrows[r].as_slice()).collect();
-        let vals = v2_eval_slots(t, &refs, wide_w, false)?;
-        if v2_msg_mult(recv.mk, recv.mc, recv.mult_slot, &vals) != Val::ZERO {
-          let payload: Vec<Val> =
-            recv.payload_slots.iter().map(|&s| vals[s]).collect();
-          let shard = u64::try_from(n / per)
-            .map_err(|e| format!("shard overflow: {e}"))?;
-          let local = u64::try_from(n % per)
-            .map_err(|e| format!("local idx overflow: {e}"))?;
-          let id = shard
-            .checked_mul(ids_per_shard)
-            .and_then(|x| x.checked_add(id_base))
-            .and_then(|x| x.checked_add(local))
-            .filter(|&x| x < Val::ORDER_U64)
-            .ok_or("global invocation id overflow")?;
-          Ok(Some((payload, Val::from_u64(id))))
-        } else {
-          Ok(None)
-        }
-      })
-      .collect();
-    let mut map = FxHashMap::default();
-    for entry in pairs?.into_iter().flatten() {
-      map.insert(entry.0, entry.1);
+    let pairs: Result<Vec<Option<(Vec<Val>, Val, usize)>>, String> = {
+      let wrows = &wide_rows_by_circuit[k];
+      instances[k]
+        .par_iter()
+        .enumerate()
+        .map(|(n, row_idxs)| {
+          let refs: Vec<&[Val]> =
+            row_idxs.iter().map(|&r| wrows[r].as_slice()).collect();
+          let vals = v2_eval_slots(t, &refs, wide_w, false)?;
+          if v2_msg_mult(recv.mk, recv.mc, recv.mult_slot, &vals) != Val::ZERO {
+            let payload: Vec<Val> =
+              recv.payload_slots.iter().map(|&s| vals[s]).collect();
+            let shard = u64::try_from(n / per)
+              .map_err(|e| format!("shard overflow: {e}"))?;
+            let local = u64::try_from(n % per)
+              .map_err(|e| format!("local idx overflow: {e}"))?;
+            let id = shard
+              .checked_mul(ids_per_shard)
+              .and_then(|x| x.checked_add(id_base))
+              .and_then(|x| x.checked_add(local))
+              .filter(|&x| x < Val::ORDER_U64)
+              .ok_or("global invocation id overflow")?;
+            Ok(Some((payload, Val::from_u64(id), row_idxs[0])))
+          } else {
+            Ok(None)
+          }
+        })
+        .collect()
+    };
+    let wrows_mut = &mut wide_rows_by_circuit[k];
+    let mut map: FxHashMap<Vec<Val>, Val> = FxHashMap::default();
+    let mut first_row_by_payload: FxHashMap<Vec<Val>, usize> =
+      FxHashMap::default();
+    for (payload, id, row0) in pairs?.into_iter().flatten() {
+      if let Some(&first_row) = first_row_by_payload.get(&payload) {
+        let dup_mult = wrows_mut[row0][wide_w - 1];
+        wrows_mut[first_row][wide_w - 1] += dup_mult;
+        wrows_mut[row0][wide_w - 1] = Val::ZERO;
+      } else {
+        first_row_by_payload.insert(payload.clone(), row0);
+        map.insert(payload, id);
+      }
     }
     call_keys_by_callable.insert(circuit_callables[k], map);
   }
   for (wu, (wu_rows, wu_info)) in wide_unit_specs
     .iter()
-    .zip(wide_unit_rows.iter().zip(&wide_unit_infos))
+    .zip(wide_unit_rows.iter_mut().zip(&wide_unit_infos))
   {
     let Some((mult_node, ref payload_nodes)) = wu_info.chunked_recv else {
       continue;
     };
     let g = &wu.eval_graph;
-    let pairs: Vec<Option<(Vec<Val>, Val)>> = wu_rows
+    let pairs: Vec<Option<(Vec<Val>, Val, usize)>> = wu_rows
       .par_iter()
       .enumerate()
       .map(|(r, base_row)| {
@@ -2789,15 +2808,25 @@ pub fn pack_tiling2_witness_parallel(
         if vals[mult_node] != Val::ZERO {
           let payload: Vec<Val> =
             payload_nodes.iter().map(|&idx| vals[idx]).collect();
-          Some((payload, Val::from_u64(wu.key_base + r as u64)))
+          Some((payload, Val::from_u64(wu.key_base + r as u64), r))
         } else {
           None
         }
       })
       .collect();
-    let mut map = FxHashMap::default();
-    for entry in pairs.into_iter().flatten() {
-      map.insert(entry.0, entry.1);
+    let mut map: FxHashMap<Vec<Val>, Val> = FxHashMap::default();
+    let mut first_row_by_payload: FxHashMap<Vec<Val>, usize> =
+      FxHashMap::default();
+    for (payload, id, r) in pairs.into_iter().flatten() {
+      if let Some(&first_r) = first_row_by_payload.get(&payload) {
+        let m_idx = wu_rows[r].len() - 1;
+        let dup_mult = wu_rows[r][m_idx];
+        wu_rows[first_r][m_idx] += dup_mult;
+        wu_rows[r][m_idx] = Val::ZERO;
+      } else {
+        first_row_by_payload.insert(payload.clone(), r);
+        map.insert(payload, id);
+      }
     }
     call_keys_by_callable.insert(wu_info.callable_id, map);
   }
@@ -3161,6 +3190,10 @@ pub struct Tiling2OuterConfig {
   pub keep_prover_key: bool,
   /// Enforce the 128-bit production FRI security floor (`true` in production).
   pub enforce_security_floor: bool,
+  /// Enable stage-1 pinning for intermediate `LeanTiling2V1` recursion hops
+  /// (producing a `BatchProof` verified by a downstream `StarkVerifierOuterHop`
+  /// circuit; must be `false` for final `compact-v1` outer proofs).
+  pub stage_1_pinning: bool,
 }
 
 impl Tiling2OuterConfig {
@@ -3174,6 +3207,7 @@ impl Tiling2OuterConfig {
       prover_cache_dir: None,
       keep_prover_key: true,
       enforce_security_floor: true,
+      stage_1_pinning: false,
     }
   }
 }
@@ -3353,13 +3387,40 @@ impl Tiling2OuterBackend {
         Tiling2LayoutKind::MixedCompact(mc),
         Tiling2FixedMatrices::MixedCompact { shard_fixed, compact_fixed },
       ) => {
-        let shard_h = layout.places.max(min_height).next_power_of_two();
-        let shard_log = shard_h.ilog2() as usize;
-        if shard_log > max_valid_log {
+        let shard_raw_log =
+          layout.places.max(min_height).next_power_of_two().ilog2() as usize;
+        let wu_raw_logs: Vec<usize> = mc
+          .wide_units
+          .iter()
+          .map(|wu| wu.cap.max(min_height).next_power_of_two().ilog2() as usize)
+          .collect();
+        let compact_raw_logs: Vec<usize> = layout
+          .compact
+          .iter()
+          .map(|meta| meta.rows.max(min_height).next_power_of_two().ilog2() as usize)
+          .collect();
+        let max_log = shard_raw_log
+          .max(wu_raw_logs.iter().copied().max().unwrap_or(min_log))
+          .max(compact_raw_logs.iter().copied().max().unwrap_or(min_log));
+        if max_log > max_valid_log {
           return Err(format!(
-            "mixed-compact shard height 2^{shard_log} exceeds cap 2^{max_valid_log}"
+            "mixed-compact max height 2^{max_log} exceeds cap 2^{max_valid_log}"
           ));
         }
+        // Align every constituent circuit height to `max_log - k * max_log_arity`
+        // so 8-ary FRI folding never inserts forced lower-arity rounds and
+        // nearby table heights coalesce into shared Merkle commitment levels.
+        let mla = fp.max_log_arity.max(1);
+        let align_log = |raw: usize| -> usize {
+          if mla <= 1 || raw >= max_log {
+            raw
+          } else {
+            let rem = (max_log - raw) % mla;
+            if rem == 0 { raw } else { raw + rem }
+          }
+        };
+        let shard_log = align_log(shard_raw_log);
+        let shard_h = 1usize << shard_log;
         let shard_prep = pad_zero_rows(shard_fixed, shard_h);
         for (k, nc) in mc.narrow_circuits.iter().enumerate() {
           let mut ci = CircuitInputs {
@@ -3380,15 +3441,9 @@ impl Tiling2OuterBackend {
           names.push(format!("tiling2_shard_{k}"));
           target_heights.push(shard_h);
         }
-        for wu in &mc.wide_units {
-          let wu_h = wu.cap.max(min_height).next_power_of_two();
-          let wu_log = wu_h.ilog2() as usize;
-          if wu_log > max_valid_log {
-            return Err(format!(
-              "wide unit {} height 2^{wu_log} exceeds cap 2^{max_valid_log}",
-              wu.chip
-            ));
-          }
+        for (wu, &raw_log) in mc.wide_units.iter().zip(&wu_raw_logs) {
+          let wu_log = align_log(raw_log);
+          let wu_h = 1usize << wu_log;
           let mut ci = CircuitInputs {
             main_width: wu.circuit.main_width,
             preprocessed: Some(build_wide_unit_fixed(wu.key_base, wu_h)),
@@ -3407,20 +3462,16 @@ impl Tiling2OuterBackend {
           names.push(format!("tiling2_wide_{}", wu.chip));
           target_heights.push(wu_h);
         }
-        for (i, ((cc, meta), blk)) in mc
+        for (i, (((cc, meta), blk), &raw_log)) in mc
           .compact_circuits
           .iter()
           .zip(&layout.compact)
           .zip(compact_fixed)
+          .zip(&compact_raw_logs)
           .enumerate()
         {
-          let ch = meta.rows.max(min_height).next_power_of_two();
-          let clog = ch.ilog2() as usize;
-          if clog > max_valid_log {
-            return Err(format!(
-              "compact table {i} height 2^{clog} exceeds cap 2^{max_valid_log}"
-            ));
-          }
+          let clog = align_log(raw_log);
+          let ch = 1usize << clog;
           let mut ci = CircuitInputs {
             main_width: cc.main_width,
             preprocessed: Some(pad_zero_rows(blk, ch)),
@@ -3461,6 +3512,11 @@ impl Tiling2OuterBackend {
     let cache = config.prover_cache_dir.as_ref().map(ProverKeyCache::new);
 
     let system = if is_zk {
+      if config.stage_1_pinning {
+        return Err(
+          "v6-zk tiling2 backend does not support stage_1_pinning".into(),
+        );
+      }
       let mut sc = GoldilocksBlake3V6ZkConfig::with_options(
         cp,
         fp,
@@ -3492,6 +3548,9 @@ impl Tiling2OuterBackend {
         FriBatching::Tensor,
         device,
       );
+      if config.stage_1_pinning {
+        sc = sc.with_stage_1_pinning(true);
+      }
       if let Some(dir) = &config.spill_dir {
         sc = sc.with_disk_spill(dir.clone());
       }
@@ -3659,6 +3718,82 @@ impl Tiling2OuterBackend {
       },
     };
     Ok((narrow_claims, proof, dims))
+  }
+
+  /// Pack witness traces in parallel and prove a 1-shard Protocol `v6`
+  /// `BatchProof` (requiring `config.stage_1_pinning == true` and transparent
+  /// `ShrinkMode::Stark128`), suitable as an intermediate `LeanTiling2V1` hop
+  /// verified by a downstream `StarkVerifierOuterHop` circuit.
+  pub fn prove_batch_execution(
+    &mut self,
+    plan: &TracePlan<'_, NativeField<Val>>,
+    record: &Execution<NativeField<Val>>,
+    trace: &Trace<Val>,
+    wide_claim: &[Val],
+    drop_key_after_prove: bool,
+  ) -> Result<
+    (
+      Vec<Vec<Val>>,
+      multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>,
+      Vec<(usize, usize)>,
+    ),
+    String,
+  > {
+    if !self.config.stage_1_pinning {
+      return Err(
+        "prove_batch_execution requires Tiling2OuterConfig::stage_1_pinning = true"
+          .into(),
+      );
+    }
+    let (traces, narrow_claims) = pack_tiling2_witness_parallel(
+      &self.layout,
+      &self.fixed,
+      &self.target_heights,
+      plan,
+      record,
+      trace,
+      wide_claim,
+    )?;
+    let dims: Vec<(usize, usize)> =
+      traces.iter().map(|t| (t.height(), t.width())).collect();
+    let batch = match &mut self.system {
+      Tiling2OuterSystem::Transparent { system, key, .. } => {
+        let witness = multi_stark::system::SystemWitness::from_stage_1(
+          traces,
+          system,
+        );
+        let shard = multi_stark::batch::ShardInput {
+          claims: narrow_claims.clone(),
+          witness,
+        };
+        let b = if drop_key_after_prove {
+          let k = key
+            .take()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          let b = system.prove_batch(&k, vec![shard], vec![]);
+          drop(k);
+          #[cfg(feature = "cuda")]
+          multi_stark::cuda::release_device_memory();
+          b
+        } else {
+          let k = key
+            .as_ref()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          system.prove_batch(k, vec![shard], vec![])
+        };
+        system
+          .verify_batch(&b)
+          .map_err(|e| format!("tiling2 intermediate batch self-verify failed: {e:?}"))?;
+        b
+      },
+      Tiling2OuterSystem::Zk { .. } => {
+        return Err(
+          "prove_batch_execution is only supported for transparent v6 intermediate hops"
+            .into(),
+        );
+      },
+    };
+    Ok((narrow_claims, batch, dims))
   }
 
   /// Encode `proof` using `compact_codec::encode_v6{,_zk}` and compute its
