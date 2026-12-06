@@ -47,8 +47,8 @@ def StackMatch : List Lir.Frame → List Xl.Frame → Prop
   | _, _ => False
 
 /-- The simulation relation between Xv and Xl states. -/
-def Match (s : Lir.State) (t : Xl.State) : Prop :=
-  s.mem = t.mem ∧ s.ctx = t.ctx ∧ t.regs.size = 16 ∧
+def Match (s : Xv.State) (t : Xl.State) : Prop :=
+  s.mem = t.mem ∧ s.ctx = t.ctx ∧ s.xmms = t.xmms ∧ t.regs.size = 16 ∧
   ∃ fr rest fl rest', s.stack = fr :: rest ∧ t.stack = fl :: rest' ∧
     RunMatch env p outs q fr fl t.regs ∧ StackMatch env p outs q rest rest'
 

@@ -94,6 +94,13 @@ def regOnly (o : Operand ρ) : Operand ρ :=
   | .any => { o with con := .reg }
   | _ => o
 
+def VecInst.operands : VecInst ρ → List (Operand ρ)
+  | .vload128 _ src => src.regs.map (useAt .reg)
+  | .vstore128 dst _ => dst.regs.map (useAt .reg)
+  | .vmovdFromGpr _ src | .vmovqFromGpr _ src => [useAt .reg src]
+  | .vmovdToGpr dst _ | .vmovqToGpr dst _ | .vpmovmskb dst _ => [defAt .reg dst]
+  | _ => []
+
 /-- Operands of an instruction; `[]` if its row does not bind (which
 `WellFormed` rejects). -/
 def Inst.operands : Inst ρ → List (Operand ρ)
@@ -108,6 +115,7 @@ def Inst.operands : Inst ρ → List (Operand ρ)
   | .zero x => [defAt .reg x]
   | .vec16 _ dst s1 s2 =>
       (dst.regs ++ (s1.map Amode.regs).getD [] ++ (s2.map Amode.regs).getD []).map (useAt .reg)
+  | .vec vi => vi.operands
   | .call _ args rets => conUses Lir.Conv.argCon args ++ conDefs Lir.Conv.resultCon rets
 
 /-- Operands of a terminator; edge arguments excluded. -/
@@ -190,6 +198,26 @@ def optAmodeSubstitute (m : Option (Amode ρ)) (ls : List σ) : Option (Option (
       let (a', ls) ← a.substitute ls
       pure (some a', ls)
 
+def VecInst.substitute (ls : List σ) : VecInst ρ → Option (VecInst σ)
+  | .vload128 d src => do
+      let (src', rest) ← src.substitute ls
+      guard rest.isEmpty
+      pure (.vload128 d src')
+  | .vstore128 dst s => do
+      let (dst', rest) ← dst.substitute ls
+      guard rest.isEmpty
+      pure (.vstore128 dst' s)
+  | .vmov d s => do guard ls.isEmpty; pure (.vmov d s)
+  | .vzero d => do guard ls.isEmpty; pure (.vzero d)
+  | .vbin op d s => do guard ls.isEmpty; pure (.vbin op d s)
+  | .vshift op d imm => do guard ls.isEmpty; pure (.vshift op d imm)
+  | .vpshufd d s imm => do guard ls.isEmpty; pure (.vpshufd d s imm)
+  | .vmovdFromGpr d _ => match ls with | [x] => some (.vmovdFromGpr d x) | _ => none
+  | .vmovdToGpr _ s => match ls with | [x] => some (.vmovdToGpr x s) | _ => none
+  | .vmovqFromGpr d _ => match ls with | [x] => some (.vmovqFromGpr d x) | _ => none
+  | .vmovqToGpr _ s => match ls with | [x] => some (.vmovqToGpr x s) | _ => none
+  | .vpmovmskb _ s => match ls with | [x] => some (.vpmovmskb x s) | _ => none
+
 def Inst.substitute (ls : List σ) : Inst ρ → Option (Inst σ)
   | .op o defs args => do
       let (args, rest) ← substituteArgs args ls
@@ -217,6 +245,7 @@ def Inst.substitute (ls : List σ) : Inst ρ → Option (Inst σ)
       let (s2', ls) ← optAmodeSubstitute s2 ls
       guard ls.isEmpty
       pure (.vec16 vop dst' s1' s2')
+  | .vec vi => .vec <$> vi.substitute ls
   | .call f args rets =>
       if ls.length == args.length + rets.length then
         some (.call f (ls.take args.length) (ls.drop args.length))

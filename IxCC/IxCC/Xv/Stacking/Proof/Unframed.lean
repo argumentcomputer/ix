@@ -1,13 +1,14 @@
 import IxCC.Xv.Stacking.Proof.CallRun
 
 /-!
-# Unframed invariant for early-return shrink-wrapping
+# Unframed invariant for multi-block prefix early-return shrink-wrapping
 
 When a function `f` with non-empty frame layout `l` satisfies
-`shrinkWrap? f l f.facts = some sw`, its entry at `pl.start` executes block `0`
-and early-return block `sw.fastLbl` **before** any stack check or prologue
-(`rsp` remains at `ret.returnSlot`, no callee-saved register has been modified,
-and no frame cells exist).
+`shrinkWrap? f l f.facts = some sw`, its entry at `pl.start` executes its
+frame-free `.jcc` prefix (`sw.pfx`, starting at `0`) and early-return `.ret`
+blocks (`sw.fastRets`) **before** any stack check or prologue (`rsp` remains
+at `ret.returnSlot`, no callee-saved register has been modified, and no frame
+cells exist).
 
 `UnframedMatch` tracks this unframed header execution; `SimMatch` is the
 disjoint union of framed (`Match`) and unframed (`UnframedMatch`) states.
@@ -16,6 +17,37 @@ disjoint union of framed (`Match`) and unframed (`UnframedMatch`) states.
 namespace IxCC.Xv.Stacking.Proof
 
 open IxCC.X86 IxCC.X86.Stream
+
+/-! ## `idxOf?` helpers -/
+
+theorem idxOf?_some : ∀ {xs : List Lir.Label} {lbl : Lir.Label} {i : Nat},
+    idxOf? xs lbl = some i → xs[i]? = some lbl ∧ i < xs.length
+  | [], _, _, h => by simp [idxOf?] at h
+  | x :: xs, lbl, i, h => by
+      unfold idxOf? at h
+      by_cases hx : (x == lbl) = true
+      · simp only [hx, ↓reduceIte, Option.some.injEq] at h
+        subst h
+        exact ⟨by simp [beq_iff_eq.1 hx], Nat.zero_lt_succ _⟩
+      · rw [ite_eq_right hx] at h
+        simp only [Option.map_eq_some_iff] at h
+        obtain ⟨j, hj, rfl⟩ := h
+        obtain ⟨hg, hlt⟩ := idxOf?_some hj
+        exact ⟨by simpa using hg, Nat.succ_lt_succ hlt⟩
+
+theorem idxOf?_none : ∀ {xs : List Lir.Label} {lbl : Lir.Label},
+    idxOf? xs lbl = none → lbl ∉ xs
+  | [], _, _ => by simp
+  | x :: xs, lbl, h => by
+      unfold idxOf? at h
+      by_cases hx : (x == lbl) = true
+      · simp [hx] at h
+      · rw [ite_eq_right hx] at h
+        simp only [Option.map_eq_none_iff] at h
+        intro hm
+        rcases List.mem_cons.1 hm with rfl | hm
+        · exact hx (beq_self_eq_true _)
+        · exact idxOf?_none h hm
 
 /-- `emptyLayout` has no stack cells, so `FrameCells` holds vacuously for any
 context built on `emptyLayout` with `inArgs = 0`. -/
@@ -34,15 +66,15 @@ theorem swCtx_frameCells (placed : List Placed) (pl : Placed) (mem : Memory) (co
    fun _ _ _ _ hm => False.elim (emptyLayout_cell_err hm)⟩
 
 /-- An unframed execution position inside a shrink-wrapped function's header:
-either entry block `0` (at machine block `pl.start`, emitted from
-`swEntryBlock b sw`) or early-return block `sw.fastLbl` (at machine block
-`pl.start + 1`, emitted from `b`). -/
+either a prefix `.jcc` block `sw.pfx[i]` (at `pl.start + i`, emitted from
+`swEntryBlock b sw`) or an early-return `.ret` block `sw.fastRets[j]` (at
+`pl.start + sw.pfx.length + j`, emitted from `b`). -/
 structure UnframedPos (S : Stk) (fr : Xl.Frame) (f : Func Loc) (l : FrameLayout) (pl : Placed)
     (sw : ShrinkWrap) (b bEmit : Block Loc) (codes : List (List Instr)) (post : List Instr)
     (t : X86.Terminator) (mblk : Nat) : Prop where
   block : f.blocks[fr.label]? = some b
-  case_lbl : (fr.label = 0 ∧ bEmit = swEntryBlock b sw ∧ mblk = pl.start) ∨
-             (fr.label = sw.fastLbl ∧ bEmit = b ∧ mblk = pl.start + 1)
+  case_lbl : (∃ i, sw.pfx[i]? = some fr.label ∧ bEmit = swEntryBlock b sw ∧ mblk = pl.start + i) ∨
+             (∃ j, sw.fastRets[j]? = some fr.label ∧ bEmit = b ∧ mblk = pl.start + sw.pfx.length + j)
   body_eq : bEmit.body = b.body
   found : S.st.program.blocks[mblk]? =
     some { instructions := (codes.flatten ++ post).toArray, terminator := t }
@@ -63,6 +95,7 @@ structure UnframedTop (S : Stk) (W : Wrap) (s : Xl.State) (m : Machine) (holes :
   code : ∃ b bEmit codes post t mblk, UnframedPos S fr f l pl plan b bEmit codes post t mblk ∧
     m.pc = ⟨UInt32.ofNat mblk, UInt32.ofNat (codes.take fr.pos).flatten.length⟩
   agree : Agree (swCtxOf S.placed pl) s.regs fr s.mem W.ctx m.core
+  xmmsEmpty : s.xmms = X86.Xmms.empty
   rsp : m.core.readReg .rsp = ret.returnSlot
   kept : ∀ r, r ∉ a.allow → r ≠ .rsp → m.core.readReg r = a.entry r
   noCells : ∀ x, x.isCell = true → Xl.read s.regs fr x = none
@@ -76,7 +109,7 @@ structure UnframedTop (S : Stk) (W : Wrap) (s : Xl.State) (m : Machine) (holes :
   align : (a.sp.toNat + l.size) % 16 = 8
   high : a.sp.toNat + l.size + 8 ≤ W.entrySp.toNat
   room_ret : W.limit.toNat + slack ≤ ret.returnSlot.toNat + 8
-  noR11 : fr.label = 0 → FrameLayout.checked f.facts l = true → s.regs.get .r11 = none
+  noR11 : fr.label ∈ plan.pfx → FrameLayout.checked f.facts l = true → s.regs.get .r11 = none
 
 /-- A running Xl state in the unframed early-return header of a shrink-wrapped
 function, sharing `Chain` and `Global` verbatim with `Match`. -/
@@ -105,124 +138,92 @@ theorem SimMatch.running {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hole
   | unframed hu => exact hu.running
 
 /-- Structural facts extracted from `shrinkWrap? f l a = some sw`. -/
-structure ShrinkWrapFacts (f : Func Loc) (l : FrameLayout) (a : Facts) (sw : ShrinkWrap) where
+structure ShrinkWrapFacts (f : Func Loc) (l : FrameLayout) (a : Facts) (sw : ShrinkWrap) : Prop where
   size_ne : l.size ≠ 0
   inArgs_zero : a.inArgs = 0
-  b0 : Block Loc
-  bFast : Block Loc
-  hb0 : f.blocks[0]? = some b0
-  hbf : f.blocks[sw.fastLbl]? = some bFast
-  ff0 : blockBodyFrameFree (swEntryForbidden l a) b0 = true
-  ffFast : blockBodyFrameFree l.saved bFast = true
-  p : Op
-  pargs : List (XArg Loc)
-  defs : List Loc
-  cond : Condition
-  eT : Edge Loc
-  eF : Edge Loc
-  hterm0 : b0.term = .jcc p pargs defs cond eT eF
-  eT_empty : eT.args = []
-  eF_empty : eF.args = []
-  targets_ne : eT.target ≠ eF.target
-  eT_lt : eT.target < f.blocks.size
-  eF_lt : eF.target < f.blocks.size
-  term0_nocell : ∀ y ∈ defs, y.isCell = false
-  term0_nosave : ∀ r, Loc.reg r ∈ defs → r ∉ swEntryForbidden l a
-  lbls : (sw.fastOnTrue = true ∧ sw.fastLbl = eT.target ∧ sw.slowLbl = eF.target) ∨
-         (sw.fastOnTrue = false ∧ sw.fastLbl = eF.target ∧ sw.slowLbl = eT.target)
-  vs : List Loc
-  htermFast : bFast.term = .ret vs
+  checked_eq : sw.checked = FrameLayout.checked a l
+  pfx0 : sw.pfx[0]? = some 0
+  pfx_disjoint_fast : ∀ x ∈ sw.pfx, x ∉ sw.fastRets
+  pfx_ok : ∀ lbl ∈ sw.pfx,
+    ∃ b p pargs defs cond eT eF,
+      f.blocks[lbl]? = some b ∧
+      blockBodyFrameFree (swEntryForbidden l a) b = true ∧
+      b.term = .jcc p pargs defs cond eT eF ∧
+      eT.args = [] ∧ eF.args = [] ∧
+      eT.target < f.blocks.size ∧ eF.target < f.blocks.size ∧
+      (∀ y ∈ defs, y.isCell = false) ∧
+      (∀ r, Loc.reg r ∈ defs → r ∉ swEntryForbidden l a) ∧
+      (eT.target ∈ sw.pfx ∨ eT.target ∈ sw.fastRets ∨ eT.target ∈ sw.slows) ∧
+      (eF.target ∈ sw.pfx ∨ eF.target ∈ sw.fastRets ∨ eF.target ∈ sw.slows)
+  fast_ok : ∀ lbl ∈ sw.fastRets,
+    ∃ bf vs, f.blocks[lbl]? = some bf ∧ blockBodyFrameFree l.saved bf = true ∧ bf.term = .ret vs
+  slow_ok : ∀ lbl ∈ sw.slows, lbl < f.blocks.size ∧ lbl ≠ 0
 
-def shrinkWrap_facts {f : Func Loc} {l : FrameLayout} {a : Facts} {sw : ShrinkWrap}
-    (h : shrinkWrap? f l a = some sw) : ShrinkWrapFacts f l a sw := by
+theorem shrinkWrap_valid_of_some {f : Func Loc} {l : FrameLayout} {a : Facts} {sw : ShrinkWrap}
+    (h : shrinkWrap? f l a = some sw) : shrinkWrapValid f l a sw = true := by
   unfold shrinkWrap? at h
   split at h
   · cases h
-  · rename_i hcond
-    simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hcond
-    cases hb0 : f.blocks[0]? with
-    | none => simp [hb0] at h
-    | some b0 =>
-        simp only [hb0] at h
-        split at h
-        · cases h
-        · rename_i hff0
-          have hff0' : blockBodyFrameFree (swEntryForbidden l a) b0 = true := by simpa using hff0
-          cases ht0 : b0.term with
-          | jcc p pargs defs cond eT eF =>
-              simp only [ht0] at h
-              split at h
-              · cases h
-              · rename_i hok
-                simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.eq_false_iff,
-                  beq_iff_eq, not_or] at hok
-                obtain ⟨⟨⟨⟨⟨⟨heT0, heF0⟩, hne⟩, heTlt⟩, heFlt⟩, hnc⟩, hns⟩ := hok
-                have heT0' : eT.args = [] := by simpa using heT0
-                have heF0' : eF.args = [] := by simpa using heF0
-                have hne' : eT.target ≠ eF.target := hne
-                have heTlt' : eT.target < f.blocks.size := by
-                  cases hq : decide (eT.target < f.blocks.size)
-                  · exact absurd (by rw [hq]; decide) heTlt
-                  · exact of_decide_eq_true hq
-                have heFlt' : eF.target < f.blocks.size := by
-                  cases hq : decide (eF.target < f.blocks.size)
-                  · exact absurd (by rw [hq]; decide) heFlt
-                  · exact of_decide_eq_true hq
-                have hnc' : ∀ y ∈ defs, y.isCell = false := by
-                  intro y hy
-                  cases hc : y.isCell
-                  · rfl
-                  · exfalso; apply hnc; intro he
-                    have := List.all_eq_true.1 he y (List.mem_append_right _ (by simp [Term.defs, hy]))
-                    simp [hc] at this
-                have hns' : ∀ r, Loc.reg r ∈ defs → r ∉ swEntryForbidden l a := by
-                  intro r hr hmem
-                  apply hns; intro he
-                  have := List.all_eq_true.1 he (.reg r) (by simp [Term.defs, hr])
-                  simp [hmem] at this
-                have handleF :
-                    (if (match f.blocks[eF.target]? with
-                        | some bf => blockBodyFrameFree l.saved bf &&
-                            match bf.term with | .ret _ => true | _ => false
-                        | none => false) = true
-                     then some { fastLbl := eF.target, slowLbl := eT.target, fastOnTrue := false }
-                     else none) = some sw → ShrinkWrapFacts f l a sw := by
-                  intro hF
-                  cases hbfF : f.blocks[eF.target]? with
-                  | none => simp [hbfF] at hF
-                  | some bfF =>
-                      cases hffF : blockBodyFrameFree l.saved bfF with
-                      | false => simp [hbfF, hffF] at hF
-                      | true =>
-                          cases htfF : bfF.term with
-                          | ret vs =>
-                              simp only [hbfF, hffF, htfF, Bool.and_self, ↓reduceIte, Option.some.injEq] at hF
-                              subst hF
-                              exact ⟨hcond.1, hcond.2, b0, bfF, hb0, hbfF, hff0', hffF,
-                                p, pargs, defs, cond, eT, eF, ht0, heT0', heF0', hne', heTlt', heFlt',
-                                hnc', hns', .inr ⟨rfl, rfl, rfl⟩, vs, htfF⟩
-                          | _ => simp [hbfF, hffF, htfF] at hF
-                cases hbfT : f.blocks[eT.target]? with
-                | none =>
-                    simp only [hbfT, Bool.false_eq_true, ↓reduceIte] at h
-                    exact handleF h
-                | some bfT =>
-                    cases hffT : blockBodyFrameFree l.saved bfT with
-                    | false =>
-                        simp only [hbfT, hffT, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
-                        exact handleF h
-                    | true =>
-                        cases htfT : bfT.term with
-                        | ret vs =>
-                            simp only [hbfT, hffT, htfT, Bool.and_self, ↓reduceIte, Option.some.injEq] at h
-                            subst h
-                            exact ⟨hcond.1, hcond.2, b0, bfT, hb0, hbfT, hff0', hffT,
-                              p, pargs, defs, cond, eT, eF, ht0, heT0', heF0', hne', heTlt', heFlt',
-                              hnc', hns', .inl ⟨rfl, rfl, rfl⟩, vs, htfT⟩
-                        | _ =>
-                            simp only [hbfT, hffT, htfT, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at h
-                            exact handleF h
-          | _ => simp [ht0] at h
+  · dsimp only at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hv; simp only [Option.some.injEq] at h; subst h; exact hv
+      · cases h
+
+theorem shrinkWrap_facts {f : Func Loc} {l : FrameLayout} {a : Facts} {sw : ShrinkWrap}
+    (h : shrinkWrap? f l a = some sw) : ShrinkWrapFacts f l a sw := by
+  have hv := shrinkWrap_valid_of_some h
+  unfold shrinkWrapValid at hv
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, Bool.not_eq_true',
+    List.all_eq_true, decide_eq_true_eq] at hv
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hsz, hin⟩, hchk⟩, hpfx0⟩, _⟩, _⟩, hdisj⟩, hpfx⟩, hfast⟩, hslow⟩ := hv
+  refine ⟨hsz, hin, hchk, hpfx0, ?_, ?_, ?_, ?_⟩
+  · intro x hx hxf
+    have := hdisj x hx
+    rw [List.contains_iff_mem.2 hxf] at this; cases this
+  · intro lbl hlbl
+    obtain ⟨hisp, hmem⟩ := hpfx lbl hlbl
+    unfold isPfxBlock at hisp
+    cases hb : f.blocks[lbl]? with
+    | none => simp [hb] at hisp
+    | some b =>
+        simp only [hb, Bool.and_eq_true] at hisp hmem
+        cases ht : b.term with
+        | jcc p pargs defs cond eT eF =>
+            simp only [ht, Bool.and_eq_true, List.isEmpty_iff, decide_eq_true_eq,
+              List.all_eq_true, Bool.not_eq_true'] at hisp hmem
+            obtain ⟨hff, ⟨⟨⟨⟨⟨heT0, heF0⟩, heTlt⟩, heFlt⟩, hnc⟩, hns⟩⟩ := hisp
+            refine ⟨b, p, pargs, defs, cond, eT, eF, rfl, hff, ht, heT0, heF0, heTlt, heFlt, ?_, ?_, ?_, ?_⟩
+            · intro y hy
+              exact hnc y (List.mem_append_right _ (by simp [Term.defs, hy]))
+            · intro r hr hm
+              have := hns (.reg r) (by simp [Term.defs, hr])
+              simp only [Bool.not_eq_true'] at this
+              rw [List.contains_iff_mem.2 hm] at this; cases this
+            · simp only [Bool.or_eq_true, List.contains_iff_mem] at hmem
+              rcases hmem.1 with (h1 | h2) | h3
+              · exact .inl h1
+              · exact .inr (.inl h2)
+              · exact .inr (.inr h3)
+            · simp only [Bool.or_eq_true, List.contains_iff_mem] at hmem
+              rcases hmem.2 with (h1 | h2) | h3
+              · exact .inl h1
+              · exact .inr (.inl h2)
+              · exact .inr (.inr h3)
+        | _ => simp [ht] at hisp
+  · intro lbl hlbl
+    have hf := hfast lbl hlbl
+    unfold isFastRetBlock at hf
+    cases hb : f.blocks[lbl]? with
+    | none => simp [hb] at hf
+    | some bf =>
+        simp only [hb, Bool.and_eq_true] at hf
+        cases ht : bf.term with
+        | ret vs => exact ⟨bf, vs, rfl, hf.1, ht⟩
+        | _ => simp [ht] at hf
+  · intro lbl hlbl
+    exact hslow lbl hlbl
 
 /-- `Xl.entryRegs` only populates `Lir.Conv.argRegs`, which does not contain `r11`. -/
 theorem entryRegs_r11_none (vals : List Word) : (Xl.entryRegs vals).get .r11 = none := by
@@ -243,33 +244,42 @@ theorem read_cell_none {regs : Xl.Regs} {fr : Xl.Frame}
   | outArg i => simp [Xl.read, h2]
   | inArg i => simp [Xl.read, h3]
 
-/-- Entry position at `pl.start` for a shrink-wrapped function. -/
+/-- Prefix block position at `pl.start + i` for `sw.pfx[i]? = some fr.label`. -/
+theorem unframedPos_pfx {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayout} {pl : Placed}
+    {sw : ShrinkWrap} (hf : FnAt S fr.fn f l pl) (hsw : shrinkWrap? f l f.facts = some sw)
+    {i : Nat} (hi : sw.pfx[i]? = some fr.label) (hpos : fr.pos = 0) :
+    ∃ b codes post t, UnframedPos S fr f l pl sw b (swEntryBlock b sw) codes post t (pl.start + i) := by
+  obtain ⟨pl', b, blk, hpl', -, -, -, -, hb, hblk, hfound⟩ :=
+    sw_at_pfx S hf.func hf.layout hsw hi
+  have e : pl' = pl := Option.some.inj (hpl'.symm.trans hf.placed)
+  subst e
+  obtain ⟨-, codes, post, t, hlen, hinsts, hterm, rfl⟩ := block_ok hblk
+  have hbeq : (swEntryBlock b sw).body = b.body := rfl
+  refine ⟨b, codes, post, t, hb, .inl ⟨i, hi, rfl, rfl⟩, hbeq, by simpa using hfound,
+    by simpa [hbeq] using hlen, fun k x hx => hinsts k x (by simpa [hbeq] using hx),
+    hterm, by rw [hpos]; exact Nat.zero_le _⟩
+
+/-- Entry position at `pl.start` for a shrink-wrapped function (`i = 0`, `fr.label = 0`). -/
 theorem unframedPos_entry {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayout} {pl : Placed}
     {sw : ShrinkWrap} (hf : FnAt S fr.fn f l pl) (hsw : shrinkWrap? f l f.facts = some sw)
     (hlbl : fr.label = 0) (hpos : fr.pos = 0) :
     ∃ b0 codes post t, UnframedPos S fr f l pl sw b0 (swEntryBlock b0 sw) codes post t pl.start := by
-  obtain ⟨pl', b0, bFast, blk0, blkFast, hpl', -, -, -, -, hb0, -, hblk0, -, hfound0, -, -⟩ :=
-    sw_at S hf.func hf.layout hsw
-  have e : pl' = pl := Option.some.inj (hpl'.symm.trans hf.placed)
-  subst e
-  obtain ⟨-, codes, post, t, hlen, hinsts, hterm, rfl⟩ := block_ok hblk0
-  refine ⟨b0, codes, post, t, ?_⟩
-  have hbeq : (swEntryBlock b0 sw).body = b0.body := rfl
-  refine ⟨by rw [hlbl]; exact hb0, .inl ⟨hlbl, rfl, rfl⟩, hbeq, by simpa using hfound0,
-    by simpa [hbeq] using hlen, fun i x hx => hinsts i x (by simpa [hbeq] using hx),
-    hterm, by rw [hpos]; exact Nat.zero_le _⟩
+  have hswf := shrinkWrap_facts hsw
+  have hi : sw.pfx[0]? = some fr.label := by rw [hlbl]; exact hswf.pfx0
+  obtain ⟨b0, codes, post, t, hup⟩ := unframedPos_pfx hf hsw hi hpos
+  exact ⟨b0, codes, post, t, by simpa using hup⟩
 
-/-- Fast-return block position at `pl.start + 1` for a shrink-wrapped function. -/
+/-- Fast-return block position at `pl.start + sw.pfx.length + j` for `sw.fastRets[j]? = some fr.label`. -/
 theorem unframedPos_fast {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayout} {pl : Placed}
     {sw : ShrinkWrap} (hf : FnAt S fr.fn f l pl) (hsw : shrinkWrap? f l f.facts = some sw)
-    (hlbl : fr.label = sw.fastLbl) (hpos : fr.pos = 0) :
-    ∃ bFast codes post t, UnframedPos S fr f l pl sw bFast bFast codes post t (pl.start + 1) := by
-  obtain ⟨pl', b0, bFast, blk0, blkFast, hpl', -, -, -, -, -, hbf, -, hblkF, -, hfoundF, -⟩ :=
-    sw_at S hf.func hf.layout hsw
+    {j : Nat} (hj : sw.fastRets[j]? = some fr.label) (hpos : fr.pos = 0) :
+    ∃ bFast codes post t, UnframedPos S fr f l pl sw bFast bFast codes post t (pl.start + sw.pfx.length + j) := by
+  obtain ⟨pl', bFast, blkF, hpl', -, -, -, -, hbf, hblkF, hfoundF⟩ :=
+    sw_at_fast S hf.func hf.layout hsw hj
   have e : pl' = pl := Option.some.inj (hpl'.symm.trans hf.placed)
   subst e
   obtain ⟨-, codes, post, t, hlen, hinsts, hterm, rfl⟩ := block_ok hblkF
-  refine ⟨bFast, codes, post, t, by rw [hlbl]; exact hbf, .inr ⟨hlbl, rfl, rfl⟩, rfl,
+  refine ⟨bFast, codes, post, t, hbf, .inr ⟨j, hj, rfl, rfl⟩, rfl,
     by simpa using hfoundF, hlen, hinsts, hterm, by rw [hpos]; exact Nat.zero_le _⟩
 
 /-- Every placed function's entry block `pl.start` is a valid block of the
@@ -278,10 +288,12 @@ theorem entry_hasBlock {S : Stk} {k : Lir.FunId} {f : Func Loc} {l : FrameLayout
     (hf : FnAt S k f l pl) : S.cs.program.hasBlock (UInt32.ofNat pl.start) = true := by
   cases hsw : shrinkWrap? f l f.facts with
   | some sw =>
-      obtain ⟨pl', b0, bFast, blk0, blkFast, hpl', -, -, -, -, -, -, -, -, hfound, -, -⟩ :=
-        sw_at S hf.func hf.layout hsw
+      have hswf := shrinkWrap_facts hsw
+      obtain ⟨pl', b0, blk0, hpl', -, -, -, -, -, -, hfound⟩ :=
+        sw_at_pfx S hf.func hf.layout hsw hswf.pfx0
       have e : pl' = pl := Option.some.inj (hpl'.symm.trans hf.placed)
       subst pl'
+      rw [Nat.add_zero] at hfound
       exact hasBlock_of hfound
   | none =>
       by_cases hc : FrameLayout.checked f.facts l = true

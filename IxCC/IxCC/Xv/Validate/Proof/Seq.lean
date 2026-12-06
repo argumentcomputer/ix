@@ -1026,10 +1026,10 @@ theorem chain_sound {c : Ctx} {a a' : AState} {parts : List (X86.Op × List VReg
     {ls : List Loc} {x : Inst Loc}
     (hv : stepInst c a (.chain parts) ls = .ok a')
     (hsub : (Inst.chain parts).substitute ls = some x)
-    {ρ ρ' : Env} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
     (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16) (hin : fr.inArgs.size = c.stackParams)
-    (hxv : (Inst.chain parts).exec ρ mem ctx = some (ρ', mem')) :
-    ∃ regs' fr', Xl.execInst regs fr mem ctx x = some (regs', fr', mem') ∧ regs'.size = 16 ∧
+    (hxv : (Inst.chain parts).execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    ∃ regs' fr', Xl.execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem') ∧ regs'.size = 16 ∧
       Xl.Frame.SameCtl fr fr' ∧ a'.Agree ρ' (Xl.read regs' fr') := by
   simp only [stepInst] at hv
   have hshp : chainShapeOk parts = true := by
@@ -1042,10 +1042,10 @@ theorem chain_sound {c : Ctx} {a a' : AState} {parts : List (X86.Op × List VReg
     · simp [h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hv
     · rfl
   simp only [hsq, ↓reduceIte] at hv
-  simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hxv
+  simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff] at hxv
   obtain ⟨bss, hbss, ⟨ρ₁, mem₁, fl⟩, hrun, he⟩ := hxv
   simp only [pure, Option.some.injEq, Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl⟩ := he
+  obtain ⟨rfl, rfl, rfl⟩ := he
   obtain ⟨pi, hfst, hsnd, hcons⟩ := Inst.pair_of_substitute hsub
   obtain ⟨pparts, rfl, rfl⟩ := Inst.map_eq_chain hfst
   subst hsnd

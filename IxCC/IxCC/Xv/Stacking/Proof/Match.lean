@@ -192,6 +192,8 @@ structure Top (S : Stk) (W : Wrap) (s : Xl.State) (m : Machine) (holes : Holes) 
     (ctxOf S.placed pl).cell x = .ok mm → ReadableData holes (mm.eval m.core) 8
   room : f.facts.calls = true → W.limit.toNat + slack ≤ a.sp.toNat
   inArgs : fr.inArgs.size = f.facts.inArgs
+  xmmsSize : s.xmms.size = 16
+  xmms : ∀ x v, s.xmms.get x = some v → m.core.readXmm x = v
 
 /-- The machine stack and the context cells. -/
 structure Global (W : Wrap) (xm : Memory) (m : Machine) (holes : Holes) : Prop where

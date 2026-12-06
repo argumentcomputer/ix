@@ -55,7 +55,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     (∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes m holes' after ∧
       Exit W.core₀ W.retAddr 2 0 after ∧ ReadableData holes' (after.core.readReg .rsp) 8) ∨
     (∃ n holes' m' a' ret', 1 ≤ n ∧ SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-      SimMatch S W { s with regs := regs', stack := (callee :: Xl.suspend fr s.regs (S.env.clobbers g) rets.length ::
+      SimMatch S W { s with regs := regs', xmms := X86.Xmms.empty, stack := (callee :: Xl.suspend fr s.regs (S.env.clobbers g) rets.length ::
           below.map (·.1)) } m' holes' callee a' ret'
         ((Xl.suspend fr s.regs (S.env.clobbers g) rets.length, { a with regs := m.core.readReg }, ret) :: below)) := by
   -- The callee
@@ -301,7 +301,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
         (offsetOf l fr.label fr.pos codes), by omega, hcall, .unframed ⟨rfl, rfl, by show _ :: m.returns = _; rw [hm.returns]; rfl, hm.ctx,
         ⟨gf, gl, gpl, sw, hfg', hsw, ⟨b0', swEntryBlock b0' sw, codes0', post0', t0', gpl.start, hupos, by
           show (inFrame _ (UInt32.ofNat gpl.start) 0 _).pc = _
-          simp [inFrame, hpos_callee]⟩, hagree,
+          simp [inFrame, hpos_callee]⟩, hagree, rfl,
           by show (callCore _ _ _).readReg .rsp = _; rw [h1rsp]; simp [callFrame, hRsp],
           fun r _ hrsp => h1regs r hrsp, hnoCells, by rw [← hcallee]; simp [hdrop0],
           fun r hr => by rw [hfn] at hr; exact hr,

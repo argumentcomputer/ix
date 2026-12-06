@@ -126,6 +126,12 @@ def Inst.check (i : Inst VReg) : Except String Unit := do
       unless arityOk do throw s!"vec16 {vop.text} operand arity mismatch"
       if dst.hitsProtectedCtx 16 then
         throw "vec16 store may reach the context's entrySp or stackLimit cell"
+  | .vec vi =>
+      match vi with
+      | .vstore128 dst _ =>
+          if dst.hitsProtectedCtx 16 then
+            throw "vec store may reach the context's entrySp or stackLimit cell"
+      | _ => pure ()
   | .move .. | .zero _ | .call .. => pure ()
 
 def Term.check (t : Term VReg) : Except String Unit := do

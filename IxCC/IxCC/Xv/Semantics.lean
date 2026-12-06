@@ -30,7 +30,15 @@ function or block, or an arity mismatch. -/
 
 namespace IxCC.Xv
 
-open IxCC.Lir (VReg Label FunId Word Env Frame State)
+open IxCC.Lir (VReg Label FunId Word Env Frame)
+
+/-- An Xv state: Lir's memory, context word, and activation stack plus the
+orthogonal caller-saved 128-bit XMM register sidecar (dead across calls). -/
+structure State where
+  mem : X86.Memory
+  ctx : Word
+  xmms : X86.Xmms := X86.Xmms.empty
+  stack : List Frame
 
 /-- Registers for one Xv instruction's operands, handed out as its bound
 operands are visited: `free` scratch registers (the instruction's fixed
@@ -140,8 +148,55 @@ def evalAmode (ρ : Env) (ctx : Word) (a : Amode VReg) : Option Word := do
     | some (x, s) => (· * s.word) <$> ρ[x]?
   some (base + index + X86.signExtend32 a.disp.toUInt32)
 
-/-- One instruction other than a call. -/
-def Inst.exec (ρ : Env) (mem : X86.Memory) (ctx : Word) : Inst VReg → Option (Env × X86.Memory)
+/-- Execute one register-resident 128-bit XMM instruction at Xv. -/
+def VecInst.exec (ρ : Env) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word) :
+    VecInst VReg → Option (Env × X86.Xmms × X86.Memory)
+  | .vload128 d src => do
+      let a ← evalAmode ρ ctx src
+      match mem.read128? a with
+      | .ok v => pure (ρ, xmms.set d (some v), mem)
+      | .error _ => none
+  | .vstore128 dst s => do
+      let a ← evalAmode ρ ctx dst
+      let v ← xmms.get s
+      match mem.write128? a v with
+      | .ok mem' => pure (ρ, xmms, mem')
+      | .error _ => none
+  | .vmov d s => do
+      let v ← xmms.get s
+      pure (ρ, xmms.set d (some v), mem)
+  | .vzero d => pure (ρ, xmms.set d (some 0), mem)
+  | .vbin op d s => do
+      let v1 ← xmms.get d
+      let v2 ← xmms.get s
+      pure (ρ, xmms.set d (some (op.apply v1 v2)), mem)
+  | .vshift op d imm => do
+      let v ← xmms.get d
+      pure (ρ, xmms.set d (some (op.apply v imm)), mem)
+  | .vpshufd d s imm => do
+      let v ← xmms.get s
+      pure (ρ, xmms.set d (some (X86.Table.vecShuf32 v (X86.signExtend8 imm))), mem)
+  | .vmovdFromGpr d src => do
+      let w ← ρ[src]?
+      pure (ρ, xmms.set d (some (BitVec.ofNat 128 (w &&& 0xffffffff).toNat)), mem)
+  | .vmovdToGpr dst s => do
+      let v ← xmms.get s
+      let w := X86.Width.w32.truncate (UInt64.ofNat (X86.Table.vecLane32 v 0).toNat)
+      pure (ρ.insert dst w, xmms, mem)
+  | .vmovqFromGpr d src => do
+      let w ← ρ[src]?
+      pure (ρ, xmms.set d (some (X86.Vec128.ofWords w 0)), mem)
+  | .vmovqToGpr dst s => do
+      let v ← xmms.get s
+      pure (ρ.insert dst v.lo, xmms, mem)
+  | .vpmovmskb dst s => do
+      let v ← xmms.get s
+      let w := X86.Width.w32.truncate (X86.Table.vecMovMask8 v)
+      pure (ρ.insert dst w, xmms, mem)
+
+/-- One instruction other than a call or register-resident XMM op (3-argument form). -/
+def Inst.exec (ρ : Env) (mem : X86.Memory) (ctx : Word) :
+    Inst VReg → Option (Env × X86.Memory)
   | .op o defs args => do
       let bs ← bindRow o defs args
       let (ρ', mem', _) ← execBound [(o, bs)] ρ mem ctx
@@ -165,7 +220,101 @@ def Inst.exec (ρ : Env) (mem : X86.Memory) (ctx : Word) : Inst VReg → Option 
       let s2 ← src2.mapM (evalAmode ρ ctx)
       let mem' ← vop.eval mem d s1 s2
       pure (ρ, mem')
+  | .vec _ => none
   | .call .. => none
+
+/-- One instruction other than a call, updating the XMM register file. -/
+def Inst.execXmm (ρ : Env) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word) :
+    Inst VReg → Option (Env × X86.Xmms × X86.Memory)
+  | .op o defs args => do
+      let bs ← bindRow o defs args
+      let (ρ', mem', _) ← execBound [(o, bs)] ρ mem ctx
+      pure (ρ', xmms, mem')
+  | .fused p pargs c defs cargs => do
+      let pb ← bindRow p [] pargs
+      let cb ← bindRow c defs cargs
+      let (ρ', mem', _) ← execBound [(p, pb), (c, cb)] ρ mem ctx
+      pure (ρ', xmms, mem')
+  | .chain parts => do
+      let bss ← bindParts parts
+      let (ρ', mem', _) ← execBound bss ρ mem ctx
+      pure (ρ', xmms, mem')
+  | .move dst src => do pure (ρ.insert dst (← ρ[src]?), xmms, mem)
+  | .zero x => do
+      let (core, _) ← execRows [(zeroRow, [.reg .rax, .reg .rax])] { registers := fun _ => 0, memory := mem }
+      pure (ρ.insert x (core.readReg .rax), xmms, core.memory)
+  | .vec16 vop dst src1 src2 => do
+      let d ← evalAmode ρ ctx dst
+      let s1 ← src1.mapM (evalAmode ρ ctx)
+      let s2 ← src2.mapM (evalAmode ρ ctx)
+      let mem' ← vop.eval mem d s1 s2
+      pure (ρ, (xmms.clear .xmm0).clear .xmm1, mem')
+  | .vec vi => vi.exec ρ xmms mem ctx
+  | .call .. => none
+
+theorem Inst.execXmm_of_exec {ρ : Env} {xmms : X86.Xmms} {mem : X86.Memory} {ctx : Word} {i : Inst VReg}
+    {ρ' : Env} {mem' : X86.Memory} (h : i.exec ρ mem ctx = some (ρ', mem')) :
+    i.execXmm ρ xmms mem ctx =
+      some (ρ', (match i with | .vec16 .. => (xmms.clear .xmm0).clear .xmm1 | _ => xmms), mem') := by
+  cases i with
+  | call => simp [Inst.exec] at h
+  | vec => simp [Inst.exec] at h
+  | op o defs args =>
+    simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨bs, hbs, ⟨ρ₁, mem₁, fl⟩, hb, rfl, rfl⟩ := h
+    simp [Inst.execXmm, hbs, hb]
+  | fused p pargs c defs cargs =>
+    simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨pb, hpb, cb, hcb, ⟨ρ₁, mem₁, fl⟩, hb, rfl, rfl⟩ := h
+    simp [Inst.execXmm, hpb, hcb, hb]
+  | chain parts =>
+    simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨bss, hbss, ⟨ρ₁, mem₁, fl⟩, hb, rfl, rfl⟩ := h
+    simp [Inst.execXmm, hbss, hb]
+  | move dst src =>
+    simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, rfl, rfl⟩ := h
+    simp [Inst.execXmm, hv]
+  | zero x =>
+    simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨⟨core, fl⟩, hr, rfl, rfl⟩ := h
+    simp [Inst.execXmm, hr]
+  | vec16 vop dst s1 s2 =>
+    simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨d, hd, a1, ha1, a2, ha2, mem₁, hm, rfl, rfl⟩ := h
+    simp [Inst.execXmm, hd, ha1, ha2, hm]
+
+theorem Inst.execXmm_none_of_exec_none {ρ : Env} {xmms : X86.Xmms} {mem : X86.Memory} {ctx : Word} {i : Inst VReg}
+    (hnv : ∀ vi, i ≠ .vec vi) (h : i.exec ρ mem ctx = none) :
+    i.execXmm ρ xmms mem ctx = none := by
+  cases i with
+  | call => rfl
+  | vec vi => exact absurd rfl (hnv vi)
+  | op o defs args =>
+    simp only [Inst.exec, Inst.execXmm] at h ⊢
+    cases h1 : bindRow o defs args <;> simp [h1] at h ⊢
+    cases h2 : execBound [(o, _)] ρ mem ctx <;> simp [h2] at h ⊢; exact h
+  | fused p pargs c defs cargs =>
+    simp only [Inst.exec, Inst.execXmm] at h ⊢
+    cases h1 : bindRow p [] pargs <;> simp [h1] at h ⊢
+    cases h2 : bindRow c defs cargs <;> simp [h2] at h ⊢
+    cases h3 : execBound _ ρ mem ctx <;> simp [h3] at h ⊢; exact h
+  | chain parts =>
+    simp only [Inst.exec, Inst.execXmm] at h ⊢
+    cases h1 : bindParts parts <;> simp [h1] at h ⊢
+    cases h2 : execBound _ ρ mem ctx <;> simp [h2] at h ⊢; exact h
+  | move dst src =>
+    simp only [Inst.exec, Inst.execXmm] at h ⊢
+    cases h1 : ρ[src]? <;> simp [h1] at h ⊢
+  | zero x =>
+    simp only [Inst.exec, Inst.execXmm] at h ⊢
+    cases h1 : execRows [(zeroRow, [.reg .rax, .reg .rax])] { registers := fun _ => 0, memory := mem } <;> simp [h1] at h ⊢
+  | vec16 vop dst s1 s2 =>
+    simp only [Inst.exec, Inst.execXmm] at h ⊢
+    cases h1 : evalAmode ρ ctx dst <;> simp [h1] at h ⊢
+    cases h2 : s1.mapM (evalAmode ρ ctx) <;> simp [h2] at h ⊢
+    cases h3 : s2.mapM (evalAmode ρ ctx) <;> simp [h3] at h ⊢
+    cases h4 : vop.eval mem _ _ _ <;> simp [h4] at h ⊢
 
 /-- A `jcc` terminator's producer and decision: the new environment and
 memory, and whether the branch is taken. -/
@@ -215,11 +364,13 @@ def step (p : VProgram) (s : State) : XStep :=
       | .call g args rets =>
           match readAll fr.env args >>= enter p g with
           | some callee =>
-              .next { s with stack := callee :: { fr with pos := fr.pos + 1, dsts := rets } :: rest } true
+              .next { s with xmms := X86.Xmms.empty,
+                             stack := callee :: { fr with pos := fr.pos + 1, dsts := rets } :: rest } true
           | none => .stuck
       | inst =>
-          match inst.exec fr.env s.mem s.ctx with
-          | some (ρ, mem) => .next { s with mem, stack := { fr with pos := fr.pos + 1, env := ρ } :: rest } false
+          match inst.execXmm fr.env s.xmms s.mem s.ctx with
+          | some (ρ, xmms, mem) =>
+              .next { s with mem, xmms, stack := { fr with pos := fr.pos + 1, env := ρ } :: rest } false
           | none => .stuck
     else
       match b.term with
@@ -236,11 +387,13 @@ def step (p : VProgram) (s : State) : XStep :=
               | [] => .done (vals, s.mem)
               | caller :: rest' =>
                   match Lir.bindParams caller.env caller.dsts vals with
-                  | some ρ => .next { s with stack := { caller with env := ρ, dsts := [] } :: rest' } false
+                  | some ρ =>
+                      .next { s with xmms := X86.Xmms.empty,
+                                     stack := { caller with env := ρ, dsts := [] } :: rest' } false
                   | none => .stuck
       | .tail g args =>
           match readAll fr.env args >>= enter p g with
-          | some callee => .next { s with stack := callee :: rest } true
+          | some callee => .next { s with xmms := X86.Xmms.empty, stack := callee :: rest } true
           | none => .stuck
       | .fail r => .fail r
       | .trap => .trap

@@ -574,16 +574,96 @@ theorem move_sim {c : FnCtx} {dst src : Loc} {ins : List Instr} (hm : c.move dst
       subst hacc
       exact .inr ⟨rfl, dst, hdc, m, hcm, rfl⟩
 
+private theorem writeReg_xmms (core : Core) (w : Width) (r : GPR) (v : Word) :
+    (core.writeReg w r v).xmms = core.xmms := by
+  cases w <;> rfl
+
+/-- Scalar `writeSlots` never modifies `core.xmms`. -/
+theorem writeSlots_xmms (before : Core) :
+    ∀ (core : Core) (slots : List Slot) (args : List Arg) (res : List Word) {core' : Core},
+      writeSlots before core slots args res = .ok core' → core'.xmms = core.xmms
+  | core, [], _, _, core', h => by simp [writeSlots, pure, Except.pure] at h; rw [← h]
+  | core, _ :: _, [], _, core', h => by simp [writeSlots, pure, Except.pure] at h; rw [← h]
+  | core, slot :: slots, arg :: args, res, core', h => by
+      simp only [writeSlots] at h
+      cases hrole : slot.role with
+      | read | address =>
+        simp only [hrole] at h
+        exact writeSlots_xmms before core slots args res h
+      | write | readWrite =>
+        simp only [hrole, bind, Except.bind] at h
+        cases hs : arg.store before slot.width (res.headD 0) core with
+        | error e => rw [hs] at h; cases h
+        | ok core₁ =>
+          rw [hs] at h
+          have h1 : core₁.xmms = core.xmms := by
+            cases arg with
+            | reg r => simp [Arg.store, pure, Except.pure] at hs; subst hs; exact writeReg_xmms ..
+            | mem m =>
+              simp only [Arg.store, bind, Except.bind, pure, Except.pure] at hs
+              split at hs
+              · cases hs
+              · simp only [Except.ok.injEq] at hs; subst hs; rfl
+            | imm _ | xmm _ => simp [Arg.store] at hs; subst hs; rfl
+          exact (writeSlots_xmms before core₁ slots args res.tail h).trans h1
+
+/-- Scalar `writeImplicits` never modifies `core.xmms`. -/
+theorem writeImplicits_xmms :
+    ∀ (core : Core) (imps : List Implicit) (res : List Word),
+      (writeImplicits core imps res).xmms = core.xmms
+  | _, [], _ => rfl
+  | core, imp :: imps, res => by
+      simp only [writeImplicits]
+      split
+      · exact (writeImplicits_xmms _ imps res.tail).trans (writeReg_xmms ..)
+      · exact writeImplicits_xmms core imps res
+
+/-- Any scalar row (`vecSem = none`) leaves `core.xmms` unchanged. -/
+theorem Op.exec_xmms_of_vecSem_none {o : Op} (hv : (desc o).vecSem = none)
+    {args : List Arg} {core core' : Core} {fl fl' : ByteEval.Flags}
+    (hex : o.exec args core fl = .ok (core', fl')) :
+    core'.xmms = core.xmms := by
+  simp only [Op.exec, Op.run, hv, bind, Except.bind, pure, Except.pure] at hex
+  cases hi : o.inputs args core with
+  | error e => simp [hi, Except.mapError] at hex
+  | ok inputs =>
+    simp only [hi, Except.mapError] at hex
+    cases hs : (desc o).sem ⟨inputs, ByteEval.Flags.restrict (desc o).flagsIn fl⟩ with
+    | error e => simp [hs] at hex
+    | ok out =>
+      simp only [hs] at hex
+      cases hst : o.stage core out with
+      | error e => simp [hst] at hex
+      | ok staged =>
+        simp only [hst] at hex
+        have hstX : staged.xmms = core.xmms := by
+          unfold Op.stage at hst
+          cases hsk : (desc o).stack with
+          | none => simp [hsk, pure, Except.pure] at hst; subst hst; rfl
+          | pop => simp [hsk, pure, Except.pure] at hst; subst hst; rfl
+          | push =>
+            simp only [hsk, bind, Except.bind, pure, Except.pure] at hst
+            split at hst
+            · cases hst
+            · simp only [Except.ok.injEq] at hst; subst hst; rfl
+        cases hw : writeSlots core staged (desc o).slots args out.results with
+        | error e => simp [hw] at hex
+        | ok final =>
+          simp only [hw, Except.ok.injEq, Prod.mk.injEq] at hex
+          obtain ⟨rfl, -⟩ := hex
+          exact (writeImplicits_xmms final (desc o).implicit out.implicit).trans
+            ((writeSlots_xmms core staged (desc o).slots args out.results hw).trans hstX)
+
 /-- A zeroing: Xl and the stacked `xor r32, r32` both set the register to 0. -/
-theorem zero_sim {regs : Xl.Regs} {fr : Xl.Frame} {mem : Memory} {ctx : Word} {r : GPR}
-    {regs' : Xl.Regs} {fr' : Xl.Frame} {mem' : Memory}
-    (h : Xl.execInst regs fr mem ctx (.zero (.reg r)) = some (regs', fr', mem')) :
-    Xl.reserved r = false ∧ regs' = regs.set r (some 0) ∧ fr' = fr ∧ mem' = mem := by
+theorem zero_sim {regs : Xl.Regs} {fr : Xl.Frame} {xmms : X86.Xmms} {mem : Memory} {ctx : Word} {r : GPR}
+    {regs' : Xl.Regs} {fr' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (h : Xl.execInst regs fr xmms mem ctx (.zero (.reg r)) = some (regs', fr', xmms', mem')) :
+    Xl.reserved r = false ∧ regs' = regs.set r (some 0) ∧ fr' = fr ∧ xmms' = xmms ∧ mem' = mem := by
   obtain ⟨fl, hex⟩ := zero_exec r { registers := fun q => (regs.get q).getD 0, memory := mem } {}
   cases hr : Xl.reserved r
   · simp [Xl.execInst, hr, execRows, execRow, hex, guard] at h
-    obtain ⟨rfl, rfl, rfl⟩ := h
-    exact ⟨rfl, by simp [Validate.readReg_setReg], rfl, rfl⟩
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, by simp [Validate.readReg_setReg], rfl, rfl, rfl⟩
   · simp [Xl.execInst, hr, guard, failure] at h
 
 end IxCC.Xv.Stacking.Proof

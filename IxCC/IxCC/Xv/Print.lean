@@ -78,6 +78,22 @@ def opText (o : X86.Op) : String :=
 def defsText (xs : List ρ) : String :=
   if xs.isEmpty then "" else s!"{commaSep (xs.map OperandText.text)} = "
 
+def xmmText (r : X86.XMM) : String := s!"xmm{X86.xmmIndex r}"
+
+def VecInst.text : VecInst ρ → String
+  | .vload128 d src => s!"vload128 {xmmText d}, {src.text}"
+  | .vstore128 dst s => s!"vstore128 {dst.text}, {xmmText s}"
+  | .vmov d s => s!"vmov {xmmText d}, {xmmText s}"
+  | .vzero d => s!"vzero {xmmText d}"
+  | .vbin op d s => s!"v{op.text} {xmmText d}, {xmmText s}"
+  | .vshift op d imm => s!"v{op.text} {xmmText d}, {imm.toNat}"
+  | .vpshufd d s imm => s!"vpshufd {xmmText d}, {xmmText s}, {imm.toNat}"
+  | .vmovdFromGpr d src => s!"vmovd {xmmText d}, {OperandText.text src}"
+  | .vmovdToGpr dst s => s!"{OperandText.text dst} = vmovd {xmmText s}"
+  | .vmovqFromGpr d src => s!"vmovq {xmmText d}, {OperandText.text src}"
+  | .vmovqToGpr dst s => s!"{OperandText.text dst} = vmovq {xmmText s}"
+  | .vpmovmskb dst s => s!"{OperandText.text dst} = vpmovmskb {xmmText s}"
+
 def Inst.text : Inst ρ → String
   | .op o defs args => s!"{defsText defs}{opText o} {commaSep (args.map XArg.text)}"
   | .fused p pargs c defs cargs =>
@@ -90,6 +106,7 @@ def Inst.text : Inst ρ → String
   | .vec16 vop dst s1 s2 =>
       let srcs := (s1.map Amode.text).toList ++ (s2.map Amode.text).toList
       s!"vec16.{vop.text} {commaSep (dst.text :: srcs)}"
+  | .vec vi => vi.text
   | .call f args rets => s!"{defsText rets}call f{f}({commaSep (args.map OperandText.text)})"
 
 def Edge.text (e : Edge ρ) : String := s!"b{e.target}({commaSep (e.args.map OperandText.text)})"

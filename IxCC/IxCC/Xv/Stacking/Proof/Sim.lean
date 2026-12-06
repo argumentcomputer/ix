@@ -82,7 +82,7 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   obtain ⟨b, codes, post, t, hpos, hpc⟩ := htop.code
   have hfunc := htop.fn.func
   have hblock := hpos.block
-  obtain ⟨smem, sctx, sregs, sstack⟩ := s
+  obtain ⟨smem, sctx, sregs, sxmms, sstack⟩ := s
   have hstk : sstack = fr :: below.map (·.1) := hm.stack
   subst hstk
   unfold Xl.step
@@ -112,44 +112,51 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
     | op o defs args =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         obtain ⟨holes', m', hst, hm'⟩ := step_op hm htop hpos hpc hx hexec
         exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | fused p pargs q defs cargs =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         obtain ⟨n, holes', m', hst, hm'⟩ := step_fused hm htop hpos hpc hx hexec
         exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | chain parts =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         obtain ⟨n, holes', m', hst, hm'⟩ := step_chain hm htop hpos hpc hx hexec
         exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | move dst src =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         obtain ⟨n, holes', m', hst, hm'⟩ := step_move hm htop hpos hpc hx hexec
         exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | zero y =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         obtain ⟨holes', m', hst, hm'⟩ := step_zero hm htop hpos hpc hx hexec
         exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | vec16 op dst s1 s2 =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         obtain ⟨n, holes', m', hst, hm'⟩ := step_vec16 hm htop hpos hpc hx hexec
         exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
+      · trivial
+    | vec vi =>
+      dsimp only
+      split
+      · rename_i regs' fr'' xmms' mem' hexec
+        obtain ⟨holes', m', hst, hm'⟩ := step_vec hm htop hpos hpc hx hexec
+        exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
   · -- The terminator
     rename_i hge
@@ -157,7 +164,7 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
     cases hterm : b.term with
     | jmp e =>
       dsimp only
-      refine (fun st hst => ?_ : ∀ st, Xl.takeEdge f ⟨smem, sctx, sregs, fr :: below.map (·.1)⟩ fr (below.map (·.1)) sregs e = st →
+      refine (fun st hst => ?_ : ∀ st, Xl.takeEdge f ⟨smem, sctx, sregs, sxmms, fr :: below.map (·.1)⟩ fr (below.map (·.1)) sregs e = st →
         StepOk S W m holes st) _ rfl
       cases st with
       | next s' c =>
@@ -175,7 +182,7 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
         obtain ⟨bs, hbs, ⟨regs₁, fr₁, mem₁, flags⟩, hexec, tk, htk, he⟩ := hrun
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl, rfl, rfl⟩ := he
-        refine (fun st hst => ?_ : ∀ st, Xl.takeEdge f ⟨mem₁, sctx, sregs, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁
+        refine (fun st hst => ?_ : ∀ st, Xl.takeEdge f ⟨mem₁, sctx, sregs, sxmms, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁
           (if tk then e₁ else e₂) = st → StepOk S W m holes st) _ rfl
         cases st with
         | next s' c =>

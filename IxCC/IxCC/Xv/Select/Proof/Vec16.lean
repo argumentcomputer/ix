@@ -1,4 +1,6 @@
 import IxCC.Xv.Select.Vec16
+import IxCC.Xv.Select.Proof.SinkJump
+import IxCC.Xv.Select.Proof.RegSimd
 import IxCC.Xv.Select.Proof.XvSteps
 import IxCC.Xv.Validate.Proof.Diagram
 import IxCC.Xv.Validate.Proof.XvRow
@@ -29,7 +31,7 @@ identity clock map (`optProgram_eval_eq`, `optProgram_sim`):
 
 namespace IxCC.Xv.Select.Proof.Vec16
 
-open IxCC.Lir (VReg Label FunId Word Env Frame State)
+open IxCC.Lir (VReg Label FunId Word Env Frame)
 open IxCC.Xv
 open IxCC.Xv.Select
 open IxCC.Xv.Select.Vec16
@@ -1331,6 +1333,7 @@ theorem Inst.exec_congr {D : List VReg} {i : Inst VReg} {ρ σ ρ' : Env} {mem m
     (h : Inst.exec ρ mem ctx i = some (ρ', mem')) :
     ∃ σ', Inst.exec σ mem ctx i = some (σ', mem') ∧ EnvEq D ρ' σ' := by
   cases i with
+  | vec _ => simp [Inst.exec] at h
   | op o defs args =>
       simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨bs, hb, ⟨r1, m1, fl⟩, hex, hret⟩ := h; cases hret
@@ -3789,7 +3792,7 @@ private theorem segOff_add_le_flatten {segs : List (List (Inst VReg))} {i : Nat}
   omega
 
 /-- Block-level relation between an original block `b` and its Pass 1 block `b'`. -/
-structure BlockOptLinear (D : List VReg) (b b' : Block VReg) where
+structure BlockOptLinear (hasVec : Bool) (D : List VReg) (b b' : Block VReg) where
   params : b'.params = b.params
   term : b'.term = b.term
   cold : b'.cold = b.cold
@@ -3797,7 +3800,9 @@ structure BlockOptLinear (D : List VReg) (b b' : Block VReg) where
   segs : List (List (Inst VReg) × List (Inst VReg))
   srcFlat : b.body.toList = (segs.map Prod.fst).flatten
   tgtFlat : b'.body.toList = (segs.map Prod.snd).flatten
-  rel : ∀ k (hk : k < segs.length), SegRel D segs[k].1 segs[k].2
+  rel : ∀ k (hk : k < segs.length),
+    (segs[k].1 = segs[k].2 ∧ segs[k].2.length = 1) ∨
+    (hasVec = false ∧ SegRel D segs[k].1 segs[k].2)
 
 /-- Function-level relation between `f` and `optFuncLinear f`. -/
 structure FuncOptLinear (f f' : Func VReg) where
@@ -3806,7 +3811,7 @@ structure FuncOptLinear (f f' : Func VReg) where
   conv : f'.conv = f.conv
   dead : List VReg
   blocksLen : f'.blocks.size = f.blocks.size
-  block : ∀ l (hl : l < f.blocks.size), BlockOptLinear dead f.blocks[l] (f'.blocks[l]'(by omega))
+  block : ∀ l (hl : l < f.blocks.size), BlockOptLinear (funcHasVec f) dead f.blocks[l] (f'.blocks[l]'(by omega))
 
 private def funcOptLinear_refl (f : Func VReg) : FuncOptLinear f f :=
   ⟨rfl, rfl, rfl, [], rfl, fun l hl =>
@@ -3820,7 +3825,11 @@ noncomputable def optFuncLinear_spec (f : Func VReg) : FuncOptLinear f (optFuncL
   unfold optFuncLinear
   split
   · exact funcOptLinear_refl f
-  · dsimp only
+  · rename_i hcond
+    have hnoVec : funcHasVec f = false := by
+      simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hcond
+      exact Bool.eq_false_iff.mpr (fun h => hcond.2 h)
+    dsimp only
     split
     · rename_i hav
       simp only [List.all_eq_true, List.mem_map] at hav
@@ -3850,7 +3859,7 @@ noncomputable def optFuncLinear_spec (f : Func VReg) : FuncOptLinear f (optFuncL
             { params := f.blocks[l].params, body := out.toArray, term := f.blocks[l].term, cold := f.blocks[l].cold } := by
           unfold optBlock; rw [hopt]
         rwa [← h1]
-      exact ⟨rfl, rfl, rfl, havB', segs, hsegs.1, by simpa using hsegs.2.1, hsegs.2.2⟩
+      exact ⟨rfl, rfl, rfl, havB', segs, hsegs.1, by simpa using hsegs.2.1, fun k hk => .inr ⟨hnoVec, hsegs.2.2 k hk⟩⟩
     · exact funcOptLinear_refl f
 
 private theorem instsAvoid_mem {D : List VReg} {is : List (Inst VReg)} (hav : instsAvoid D is = true) :
@@ -3864,7 +3873,7 @@ private theorem avoids_inst {D : List VReg} {b' : Block VReg} (hav : blockAvoids
   simp only [blockAvoids, Bool.and_eq_true] at hav
   exact instsAvoid_mem hav.1 b'.body[i] (Array.getElem_mem_toList hi)
 
-private theorem avoids_seg {D : List VReg} {b b' : Block VReg} (hbo : BlockOptLinear D b b')
+private theorem avoids_seg {hv : Bool} {D : List VReg} {b b' : Block VReg} (hbo : BlockOptLinear hv D b b')
     {k : Nat} (hk : k < hbo.segs.length) : ∀ x ∈ hbo.segs[k].2, ∀ u ∈ x.uses, u ∉ D := by
   have hav := hbo.avoids
   simp only [blockAvoids, Bool.and_eq_true] at hav
@@ -3895,12 +3904,116 @@ private theorem avoids_term_edges {D : List VReg} {b' : Block VReg} (hav : block
   simp only [blockAvoids, Bool.and_eq_true] at hav
   exact termAvoids_edges hav.2
 
-private theorem step_noncall {q : VProgram} {mem : Memory} {ctx : Word} {fr : Frame} {rest : List Frame}
+private def xmmAfter (i : Inst VReg) (xmms : X86.Xmms) : X86.Xmms :=
+  match i with
+  | .vec16 .. => (xmms.clear .xmm0).clear .xmm1
+  | _ => xmms
+
+private theorem execXmm_of_exec' {ρ : Env} {xmms : X86.Xmms} {mem : Memory} {ctx : Word} {i : Inst VReg}
+    {ρ' : Env} {mem' : Memory} (h : i.exec ρ mem ctx = some (ρ', mem')) :
+    i.execXmm ρ xmms mem ctx = some (ρ', xmmAfter i xmms, mem') := by
+  have h0 := Inst.execXmm_of_exec (xmms := xmms) h
+  cases i <;> exact h0
+
+private theorem funcHasVec_of_vec {f : Func VReg} {l : Label} {b : Block VReg} {pos : Nat} {vi : VecInst VReg}
+    (hb : f.blocks[l]? = some b) (hlt : pos < b.body.size) (hvi : b.body[pos] = .vec vi) :
+    funcHasVec f = true := by
+  have hl : l < f.blocks.size := (Array.getElem?_eq_some_iff.mp hb).1
+  have hbe : f.blocks[l] = b := (Array.getElem?_eq_some_iff.mp hb).2
+  unfold funcHasVec
+  rw [List.any_eq_true]
+  refine ⟨b, ?_, ?_⟩
+  · rw [← hbe]; exact Array.mem_toList_iff.2 (Array.getElem_mem hl)
+  · rw [List.any_eq_true]
+    exact ⟨b.body[pos]'hlt, Array.mem_toList_iff.2 (Array.getElem_mem hlt), by simp [hvi]⟩
+
+private theorem funcHasVec_false_ne_vec {f : Func VReg} (hno : funcHasVec f = false)
+    {l : Label} {b : Block VReg} {pos : Nat} (hb : f.blocks[l]? = some b) (hlt : pos < b.body.size)
+    (vi : VecInst VReg) : b.body[pos] ≠ .vec vi := fun heq => by
+  have := funcHasVec_of_vec hb hlt heq
+  rw [hno] at this; cases this
+
+private theorem vecInst_exec_congr {D : List VReg} {ρ σ ρ' : Env} {xmms xmms' : X86.Xmms}
+    {mem mem' : Memory} {ctx : Word} {vi : VecInst VReg}
+    (heq : EnvEq D ρ σ) (hav : ∀ u ∈ (Inst.vec vi).uses, u ∉ D)
+    (hx : vi.exec ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    ∃ σ', vi.exec σ xmms mem ctx = some (σ', xmms', mem') ∧ EnvEq D ρ' σ' := by
+  cases vi with
+  | vload128 d src =>
+      have havA : ∀ u ∈ src.regs, u ∉ D := fun u hu => hav u (by simp [Inst.uses, VecInst.uses, hu])
+      have hsrc : evalAmode σ ctx src = evalAmode ρ ctx src :=
+        (evalAmode_congr (fun u hu => heq u (havA u hu))).symm
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx ⊢
+      obtain ⟨a, ha, hr⟩ := hx
+      exact ⟨σ, ⟨a, hsrc ▸ ha, by cases hm : mem.read128? a <;> simp_all⟩, by cases hm : mem.read128? a <;> simp_all⟩
+  | vstore128 dst s =>
+      have havA : ∀ u ∈ dst.regs, u ∉ D := fun u hu => hav u (by simp [Inst.uses, VecInst.uses, hu])
+      have hdst : evalAmode σ ctx dst = evalAmode ρ ctx dst :=
+        (evalAmode_congr (fun u hu => heq u (havA u hu))).symm
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx ⊢
+      obtain ⟨a, ha, v, hv, hw⟩ := hx
+      exact ⟨σ, ⟨a, hdst ▸ ha, v, hv, by cases hm : mem.write128? a v <;> simp_all⟩, by cases hm : mem.write128? a v <;> simp_all⟩
+  | vmov d s =>
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨v, hv, rfl, rfl, rfl⟩ := hx
+      exact ⟨σ, ⟨v, hv, rfl, rfl, rfl⟩, heq⟩
+  | vzero d =>
+      simp only [VecInst.exec, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨rfl, rfl, rfl⟩ := hx
+      exact ⟨σ, ⟨rfl, rfl, rfl⟩, heq⟩
+  | vbin op d s =>
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨v1, hv1, v2, hv2, rfl, rfl, rfl⟩ := hx
+      exact ⟨σ, ⟨v1, hv1, v2, hv2, rfl, rfl, rfl⟩, heq⟩
+  | vshift op d imm =>
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨v, hv, rfl, rfl, rfl⟩ := hx
+      exact ⟨σ, ⟨v, hv, rfl, rfl, rfl⟩, heq⟩
+  | vpshufd d s imm =>
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨v, hv, rfl, rfl, rfl⟩ := hx
+      exact ⟨σ, ⟨v, hv, rfl, rfl, rfl⟩, heq⟩
+  | vmovdFromGpr d src =>
+      have hsrc : σ[src]? = ρ[src]? := (heq src (hav src (by simp [Inst.uses, VecInst.uses]))).symm
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨w, hw, rfl, rfl, rfl⟩ := hx
+      exact ⟨σ, ⟨w, hsrc ▸ hw, rfl, rfl, rfl⟩, heq⟩
+  | vmovdToGpr dst s =>
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨v, hv, rfl, rfl, rfl⟩ := hx
+      exact ⟨_, ⟨v, hv, rfl, rfl, rfl⟩, heq.insert dst _⟩
+  | vmovqFromGpr d src =>
+      have hsrc : σ[src]? = ρ[src]? := (heq src (hav src (by simp [Inst.uses, VecInst.uses]))).symm
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨w, hw, rfl, rfl, rfl⟩ := hx
+      exact ⟨σ, ⟨w, hsrc ▸ hw, rfl, rfl, rfl⟩, heq⟩
+  | vmovqToGpr dst s =>
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨v, hv, rfl, rfl, rfl⟩ := hx
+      exact ⟨_, ⟨v, hv, rfl, rfl, rfl⟩, heq.insert dst _⟩
+  | vpmovmskb dst s =>
+      simp only [VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨v, hv, rfl, rfl, rfl⟩ := hx
+      exact ⟨_, ⟨v, hv, rfl, rfl, rfl⟩, heq.insert dst _⟩
+
+private theorem execXmm_to_exec {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
+    {i : Inst VReg} (hnv : ∀ vi, i ≠ .vec vi)
+    (hx : Inst.execXmm ρ xmms mem ctx i = some (ρ', xmms', mem')) :
+    Inst.exec ρ mem ctx i = some (ρ', mem') ∧ xmms' = xmmAfter i xmms := by
+  cases h : Inst.exec ρ mem ctx i with
+  | none =>
+      rw [Inst.execXmm_none_of_exec_none hnv h] at hx; cases hx
+  | some rm =>
+      have hxm := execXmm_of_exec' (xmms := xmms) h
+      rw [hxm] at hx; cases hx
+      exact ⟨rfl, rfl⟩
+
+private theorem step_noncall {q : VProgram} {mem : Memory} {ctx : Word} {xmms : X86.Xmms} {fr : Frame} {rest : List Frame}
     {f : Func VReg} {b : Block VReg} (hfq : q.funcs[fr.fn]? = some f) (hb : f.blocks[fr.label]? = some b)
     (hlt : fr.pos < b.body.size) (hnc : b.body[fr.pos].isCall = false) :
-    Xv.step q { mem, ctx, stack := fr :: rest } =
-      match Inst.exec fr.env mem ctx b.body[fr.pos] with
-      | some (env, mem') => .next { mem := mem', ctx, stack := { fr with pos := fr.pos + 1, env } :: rest } false
+    Xv.step q { mem, ctx, xmms, stack := fr :: rest } =
+      match Inst.execXmm fr.env xmms mem ctx b.body[fr.pos] with
+      | some (env, xmms', mem') => .next { mem := mem', ctx, xmms := xmms', stack := { fr with pos := fr.pos + 1, env } :: rest } false
       | none => .stuck := by
   unfold Xv.step; simp only [hfq, hb, hlt, ↓reduceDIte]
   cases hi : b.body[fr.pos] with
@@ -3911,40 +4024,42 @@ private theorem step_noncall {q : VProgram} {mem : Memory} {ctx : Word} {fr : Fr
   | move _ _ => rfl
   | zero _ => rfl
   | vec16 _ _ _ _ => rfl
+  | vec _ => rfl
 
-private theorem step_body_stuck_or_next {q : VProgram} {mem : Memory} {ctx : Word} {fr : Frame} {rest : List Frame}
+private theorem step_body_stuck_or_next {q : VProgram} {mem : Memory} {ctx : Word} {xmms : X86.Xmms} {fr : Frame} {rest : List Frame}
     {f : Func VReg} {b : Block VReg} (hfq : q.funcs[fr.fn]? = some f) (hb : f.blocks[fr.label]? = some b)
     (hlt : fr.pos < b.body.size) :
-    Xv.step q { mem, ctx, stack := fr :: rest } = .stuck ∨
-    ∃ s b0, Xv.step q { mem, ctx, stack := fr :: rest } = .next s b0 := by
+    Xv.step q { mem, ctx, xmms, stack := fr :: rest } = .stuck ∨
+    ∃ s b0, Xv.step q { mem, ctx, xmms, stack := fr :: rest } = .next s b0 := by
   unfold Xv.step; simp only [hfq, hb, hlt, ↓reduceDIte]
   cases b.body[fr.pos] with
   | call g args rets => cases h : readAll fr.env args >>= Xv.enter q g <;> simp [h]
-  | op o d a => cases h : Inst.exec fr.env mem ctx (.op o d a) <;> simp [h]
-  | fused p pa c d ca => cases h : Inst.exec fr.env mem ctx (.fused p pa c d ca) <;> simp [h]
-  | chain parts => cases h : Inst.exec fr.env mem ctx (.chain parts) <;> simp [h]
-  | move dst src => cases h : Inst.exec fr.env mem ctx (.move dst src) <;> simp [h]
-  | zero x => cases h : Inst.exec fr.env mem ctx (.zero x) <;> simp [h]
-  | vec16 vop dst s1 s2 => cases h : Inst.exec fr.env mem ctx (.vec16 vop dst s1 s2) <;> simp [h]
+  | op o d a => cases h : Inst.execXmm fr.env xmms mem ctx (.op o d a) <;> simp [h]
+  | fused p pa c d ca => cases h : Inst.execXmm fr.env xmms mem ctx (.fused p pa c d ca) <;> simp [h]
+  | chain parts => cases h : Inst.execXmm fr.env xmms mem ctx (.chain parts) <;> simp [h]
+  | move dst src => cases h : Inst.execXmm fr.env xmms mem ctx (.move dst src) <;> simp [h]
+  | zero x => cases h : Inst.execXmm fr.env xmms mem ctx (.zero x) <;> simp [h]
+  | vec16 vop dst s1 s2 => cases h : Inst.execXmm fr.env xmms mem ctx (.vec16 vop dst s1 s2) <;> simp [h]
+  | vec vi => cases h : Inst.execXmm fr.env xmms mem ctx (.vec vi) <;> simp [h]
 
 /-- Execute a contiguous call-free instruction slice inside a block body in `0` clock ticks. -/
 private theorem xv_star_seq {q : VProgram} {f : Func VReg} {b : Block VReg}
     {fr : Frame} {rest : List Frame} {mem' : Memory} {ctx : Word} {env' : Env}
     (hfq : q.funcs[fr.fn]? = some f) (hb : f.blocks[fr.label]? = some b) :
-    ∀ (tseg : List (Inst VReg)) (pos : Nat) (env : Env) (mem0 : Memory)
+    ∀ (tseg : List (Inst VReg)) (pos : Nat) (env : Env) (xmms0 : X86.Xmms) (mem0 : Memory)
       (hle : pos + tseg.length ≤ b.body.size),
       (∀ idx (hidx : idx < tseg.length), b.body[pos + idx]'(by omega) = tseg[idx]) →
       (∀ i ∈ tseg, i.isCall = false) →
       execSeq env mem0 ctx tseg = some (env', mem') →
-      Sem.Star (Xv.step q)
-        { mem := mem0, ctx, stack := { fr with pos, env } :: rest }
+      ∃ xmms', Sem.Star (Xv.step q)
+        { mem := mem0, ctx, xmms := xmms0, stack := { fr with pos, env } :: rest }
         0
-        { mem := mem', ctx, stack := { fr with pos := pos + tseg.length, env := env' } :: rest }
-  | [], pos, env, mem0, _, _, _, hex => by
+        { mem := mem', ctx, xmms := xmms', stack := { fr with pos := pos + tseg.length, env := env' } :: rest }
+  | [], pos, env, xmms0, mem0, _, _, _, hex => by
       simp only [execSeq, Option.some.injEq, Prod.mk.injEq] at hex
       obtain ⟨rfl, rfl⟩ := hex
-      simpa using Sem.Star.refl _
-  | inst :: restSeg, pos, env, mem0, hle, hget, hnc, hex => by
+      exact ⟨xmms0, by simpa using Sem.Star.refl _⟩
+  | inst :: restSeg, pos, env, xmms0, mem0, hle, hget, hnc, hex => by
       simp only [execSeq, Option.bind_eq_bind, Option.bind_eq_some_iff] at hex
       obtain ⟨⟨env1, mem1⟩, h1, hrest⟩ := hex
       have hlt : pos < b.body.size := by simp at hle; omega
@@ -3952,12 +4067,15 @@ private theorem xv_star_seq {q : VProgram} {f : Func VReg} {b : Block VReg}
         have h0 := hget 0 (by simp)
         simpa [Nat.add_zero, List.getElem_cons_zero] using h0
       have hnc0 : (b.body[pos]'hlt).isCall = false := by rw [hbi]; exact hnc inst (by simp)
-      have hstep : Xv.step q { mem := mem0, ctx, stack := { fr with pos, env } :: rest } =
-          .next { mem := mem1, ctx, stack := { fr with pos := pos + 1, env := env1 } :: rest } false := by
-        have hs := step_noncall (q := q) (mem := mem0) (ctx := ctx) (fr := { fr with pos, env }) (rest := rest) hfq hb hlt hnc0
+      have hxm1 := Inst.execXmm_of_exec (xmms := xmms0) h1
+      have hstep : ∃ xmms1, Xv.step q { mem := mem0, ctx, xmms := xmms0, stack := { fr with pos, env } :: rest } =
+          .next { mem := mem1, ctx, xmms := xmms1, stack := { fr with pos := pos + 1, env := env1 } :: rest } false := by
+        have hs := step_noncall (q := q) (mem := mem0) (ctx := ctx) (xmms := xmms0) (fr := { fr with pos, env }) (rest := rest) hfq hb hlt hnc0
         dsimp only at hs
-        rw [hs, hbi, h1]
-      have hih := xv_star_seq (rest := rest) hfq hb restSeg (pos + 1) env1 mem1 (by simp at hle ⊢; omega)
+        rw [hs, hbi, hxm1]
+        exact ⟨_, rfl⟩
+      obtain ⟨xmms1, hstep⟩ := hstep
+      obtain ⟨xmms', hih⟩ := xv_star_seq (rest := rest) hfq hb restSeg (pos + 1) env1 xmms1 mem1 (by simp at hle ⊢; omega)
         (fun idx hidx => by
           have := hget (idx + 1) (by simp; omega)
           have hpos : pos + (idx + 1) = pos + 1 + idx := by omega
@@ -3965,7 +4083,7 @@ private theorem xv_star_seq {q : VProgram} {f : Func VReg} {b : Block VReg}
         (fun i hi => hnc i (by simp [hi])) hrest
       have hposEnd : pos + 1 + restSeg.length = pos + (inst :: restSeg).length := by simp; omega
       rw [hposEnd] at hih
-      exact Sem.Star.free hstep hih
+      exact ⟨xmms', Sem.Star.free hstep hih⟩
 
 private theorem execSeq_take_succ {ρ₀ ρ₁ ρ₂ : Env} {mem₀ mem₁ mem₂ : Memory} {ctx : Word}
     {seg : List (Inst VReg)} {j : Nat} (hj : j < seg.length)
@@ -3982,7 +4100,7 @@ def SyncFrameRelLin (q : VProgram) (fr fr' : Frame) : Prop :=
     ∃ hf : FuncOptLinear f f',
       EnvEq hf.dead fr.env fr'.env ∧
       ∀ b, f.blocks[fr.label]? = some b →
-        ∃ b', f'.blocks[fr'.label]? = some b' ∧ ∃ hbo : BlockOptLinear hf.dead b b',
+        ∃ b', f'.blocks[fr'.label]? = some b' ∧ ∃ hbo : BlockOptLinear (funcHasVec f) hf.dead b b',
           ∃ k, k ≤ hbo.segs.length ∧
             fr.pos = segOff (hbo.segs.map Prod.fst) k ∧
             fr'.pos = segOff (hbo.segs.map Prod.snd) k
@@ -3996,13 +4114,14 @@ def TopRelLin (q : VProgram) (ctx : Word) (mem₁ mem₂ : Memory) (fr fr' : Fra
     ∃ hf : FuncOptLinear f f',
       (mem₁ = mem₂ ∧ EnvEq hf.dead fr.env fr'.env ∧
         ∀ b, f.blocks[fr.label]? = some b →
-          ∃ b', f'.blocks[fr'.label]? = some b' ∧ ∃ hbo : BlockOptLinear hf.dead b b',
+          ∃ b', f'.blocks[fr'.label]? = some b' ∧ ∃ hbo : BlockOptLinear (funcHasVec f) hf.dead b b',
             ∃ k, k ≤ hbo.segs.length ∧
               fr.pos = segOff (hbo.segs.map Prod.fst) k ∧
               fr'.pos = segOff (hbo.segs.map Prod.snd) k)
       ∨
-      (∃ b b', f.blocks[fr.label]? = some b ∧ f'.blocks[fr'.label]? = some b' ∧
-        ∃ (hbo : BlockOptLinear hf.dead b b') (k : Nat) (hk : k < hbo.segs.length) (j : Nat) (ρ₀ : Env),
+      (funcHasVec f = false ∧
+        ∃ b b', f.blocks[fr.label]? = some b ∧ f'.blocks[fr'.label]? = some b' ∧
+        ∃ (hbo : BlockOptLinear (funcHasVec f) hf.dead b b') (k : Nat) (hk : k < hbo.segs.length) (j : Nat) (ρ₀ : Env),
         let seg := hbo.segs[k].1
         let tseg := hbo.segs[k].2
         1 ≤ j ∧ j < seg.length ∧
@@ -4021,12 +4140,15 @@ inductive StackRelLin (q : VProgram) : List Frame → List Frame → Prop where
   | nil : StackRelLin q [] []
   | cons {fr fr' rest rest'} : SyncFrameRelLin q fr fr' → StackRelLin q rest rest' → StackRelLin q (fr :: rest) (fr' :: rest')
 
+def XmmSync (q : VProgram) (fn : FunId) (xmms₁ xmms₂ : X86.Xmms) : Prop :=
+  ∀ f, q.funcs[fn]? = some f → funcHasVec f = true → xmms₂ = xmms₁
+
 def StateRelLin (q : VProgram) (s₁ s₂ : State) : Prop :=
   s₂.ctx = s₁.ctx ∧
   match s₁.stack, s₂.stack with
   | [], [] => s₁.mem = s₂.mem
   | fr :: rest, fr' :: rest' =>
-      TopRelLin q s₁.ctx s₁.mem s₂.mem fr fr' ∧ StackRelLin q rest rest'
+      XmmSync q fr.fn s₁.xmms s₂.xmms ∧ TopRelLin q s₁.ctx s₁.mem s₂.mem fr fr' ∧ StackRelLin q rest rest'
   | _, _ => False
 
 private theorem optProgramLinear_func_get (q : VProgram) {fn : FunId} {f : Func VReg}
@@ -4067,7 +4189,7 @@ private theorem takeEdge_step_rel_lin {q : VProgram} {f f' : Func VReg} {hf : Fu
     {s₁' : State} {b : Bool}
     (hfn : fr'.fn = fr.fn) (hl : fr'.label = fr.label) (hd : fr'.dsts = fr.dsts)
     (hfq : q.funcs[fr.fn]? = some f) (hfq' : (optProgramLinear q).funcs[fr'.fn]? = some f')
-    (hctx : s₂.ctx = s₁.ctx) (hmem : s₁.mem = s₂.mem)
+    (hctx : s₂.ctx = s₁.ctx) (hmem : s₁.mem = s₂.mem) (hxm : XmmSync q fr.fn s₁.xmms s₂.xmms)
     (heq : EnvEq hf.dead ρ σ) (he : ∀ u ∈ e.args, u ∉ hf.dead)
     (hrest : StackRelLin q rest rest')
     (hs : Xv.takeEdge f s₁ fr rest ρ e = .next s₁' b) :
@@ -4095,23 +4217,23 @@ private theorem takeEdge_step_rel_lin {q : VProgram} {f f' : Func VReg} {hf : Fu
                 Array.getElem?_eq_getElem hlt'
               obtain ⟨σ₁, hbp', heq₁⟩ := heq.bindParams hbp
               rw [hra', htb']; dsimp only; rw [hbo.params, hbp', hl]
-              refine ⟨_, rfl, hctx, ?_, hrest⟩
+              refine ⟨_, rfl, hctx, hxm, ?_, hrest⟩
               refine ⟨hfn, rfl, hd, f, f', hfq, hfq', hf, .inl ⟨hmem, heq₁, ?_⟩⟩
               intro b0 hb0
               rw [htb] at hb0; cases hb0
               exact ⟨_, htb', hbo, 0, Nat.zero_le _, by simp [segOff], by simp [segOff]⟩
 
-private theorem tgt_seg_star {q : VProgram} {f' : Func VReg} {b b' : Block VReg} {D : List VReg}
-    {fr' : Frame} {rest' : List Frame} {mem₀ mem' : Memory} {ctx : Word} {σ' : Env}
+private theorem tgt_seg_star {q : VProgram} {f' : Func VReg} {b b' : Block VReg} {hv : Bool} {D : List VReg}
+    {fr' : Frame} {rest' : List Frame} {xmms₀ : X86.Xmms} {mem₀ mem' : Memory} {ctx : Word} {σ' : Env}
     (hfq' : (optProgramLinear q).funcs[fr'.fn]? = some f') (hb' : f'.blocks[fr'.label]? = some b')
-    (hbo : BlockOptLinear D b b') {k : Nat} (hk : k < hbo.segs.length)
+    (hbo : BlockOptLinear hv D b b') {k : Nat} (hk : k < hbo.segs.length)
     (hpos' : fr'.pos = segOff (hbo.segs.map Prod.snd) k)
     (hnc2 : ∀ i ∈ hbo.segs[k].2, i.isCall = false)
     (hexT : execSeq fr'.env mem₀ ctx hbo.segs[k].2 = some (σ', mem')) :
-    Sem.Star (Xv.step (optProgramLinear q))
-      { mem := mem₀, ctx, stack := fr' :: rest' }
+    ∃ xmms', Sem.Star (Xv.step (optProgramLinear q))
+      { mem := mem₀, ctx, xmms := xmms₀, stack := fr' :: rest' }
       0
-      { mem := mem', ctx, stack := { fr' with pos := segOff (hbo.segs.map Prod.snd) (k + 1), env := σ' } :: rest' } := by
+      { mem := mem', ctx, xmms := xmms', stack := { fr' with pos := segOff (hbo.segs.map Prod.snd) (k + 1), env := σ' } :: rest' } := by
   have hkm : k < (hbo.segs.map Prod.snd).length := by simp [hk]
   have hle : segOff (hbo.segs.map Prod.snd) k + hbo.segs[k].2.length ≤ b'.body.size := by
     have h1 := segOff_add_le_flatten hkm
@@ -4123,21 +4245,21 @@ private theorem tgt_seg_star {q : VProgram} {f' : Func VReg} {b b' : Block VReg}
     have h1 : b'.body[segOff (hbo.segs.map Prod.snd) k + idx]'(by omega) =
         b'.body.toList[segOff (hbo.segs.map Prod.snd) k + idx]'(by simp; omega) := rfl
     rw [h1]; simp only [hbo.tgtFlat]; simpa using heq
-  have hstar := xv_star_seq (fr := fr') (rest := rest') hfq' hb' hbo.segs[k].2
-    (segOff (hbo.segs.map Prod.snd) k) fr'.env mem₀ hle hget hnc2 hexT
+  obtain ⟨xmms', hstar⟩ := xv_star_seq (fr := fr') (rest := rest') hfq' hb' hbo.segs[k].2
+    (segOff (hbo.segs.map Prod.snd) k) fr'.env xmms₀ mem₀ hle hget hnc2 hexT
   have hfrEq : ({ fr' with pos := segOff (hbo.segs.map Prod.snd) k, env := fr'.env } : Frame) = fr' := by
     cases fr'; simp_all
   have hsucc : segOff (hbo.segs.map Prod.snd) k + hbo.segs[k].2.length = segOff (hbo.segs.map Prod.snd) (k + 1) := by
     simpa using (segOff_succ hkm).symm
   rw [hfrEq, hsucc] at hstar
-  exact hstar
+  exact ⟨xmms', hstar⟩
 
 theorem optProgramLinear_lockstep (q : VProgram) :
     Validate.LockStep (Xv.step q) (Xv.step (optProgramLinear q)) (StateRelLin q) where
   next := by
     intro s₁ s₁' s₂ ch hm hs
-    obtain ⟨mem₁, ctx₁, stack₁⟩ := s₁
-    obtain ⟨mem₂, ctx₂, stack₂⟩ := s₂
+    obtain ⟨mem₁, ctx₁, xmms₁, stack₁⟩ := s₁
+    obtain ⟨mem₂, ctx₂, xmms₂, stack₂⟩ := s₂
     obtain ⟨hctx, hst⟩ := hm
     dsimp only at hctx hst; subst ctx₂
     cases stack₁ with
@@ -4146,9 +4268,9 @@ theorem optProgramLinear_lockstep (q : VProgram) :
         cases stack₂ with
         | nil => exact False.elim hst
         | cons fr' rest' =>
-            obtain ⟨htop, hrest⟩ := hst
+            obtain ⟨hxm, htop, hrest⟩ := hst
             obtain ⟨hfn, hl, hd, f, f', hfq, hfq', hf, hmode⟩ := htop
-            rcases hmode with ⟨rfl, heq, hblk⟩ | ⟨b, b', hb, hb', hbo, k, hk, j, ρ₀, hj1, hjlt, hpos, hpos', hne2, hnc1, hnc2, hsem, heq0, hexTake⟩
+            rcases hmode with ⟨rfl, heq, hblk⟩ | ⟨hfvF, b, b', hb, hb', hbo, k, hk, j, ρ₀, hj1, hjlt, hpos, hpos', hne2, hnc1, hnc2, hsem, heq0, hexTake⟩
             · -- Synced at segment index `k`
               have hs0 := hs
               unfold Xv.step at hs
@@ -4163,8 +4285,20 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                     have hsegRel := hbo.rel k hk
                     have hkm1 : k < (hbo.segs.map Prod.fst).length := by simp [hk]
                     have hkm2 : k < (hbo.segs.map Prod.snd).length := by simp [hk]
+                    have hsegRel' : (hbo.segs[k].1 = hbo.segs[k].2 ∧ hbo.segs[k].2.length = 1) ∨
+                        (funcHasVec f = false ∧ hbo.segs[k].1 ≠ [] ∧ hbo.segs[k].2 ≠ [] ∧
+                          (∀ i ∈ hbo.segs[k].1, i.isCall = false) ∧ (∀ i ∈ hbo.segs[k].2, i.isCall = false) ∧
+                          (∀ ρ σ mem ctx ρ' mem', EnvEq hf.dead ρ σ →
+                            (∀ i ∈ hbo.segs[k].2, ∀ u ∈ i.uses, u ∉ hf.dead) →
+                            execSeq ρ mem ctx hbo.segs[k].1 = some (ρ', mem') →
+                            ∃ σ', execSeq σ mem ctx hbo.segs[k].2 = some (σ', mem') ∧ EnvEq hf.dead ρ' σ')) := by
+                      rcases hsegRel with h1 | ⟨hfvF, h2⟩
+                      · exact .inl h1
+                      · rcases h2 with h1 | h3
+                        · exact .inl h1
+                        · exact .inr ⟨hfvF, h3⟩
                     have hsegLen : 0 < hbo.segs[k].1.length := by
-                      rcases hsegRel with ⟨heqS, hlen⟩ | ⟨hne1, _, _, _, _⟩
+                      rcases hsegRel' with ⟨heqS, hlen⟩ | ⟨_, hne1, _, _, _, _⟩
                       · rw [heqS]; omega
                       · cases h : hbo.segs[k].1 with
                         | nil => exact absurd h hne1
@@ -4176,7 +4310,7 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                     have hbi : b.body[fr.pos] = hbo.segs[k].1[0] := by
                       have : b.body[fr.pos] = b.body.toList[fr.pos]'(by simp [hposLtB]) := rfl
                       rw [this]; simp only [hbo.srcFlat, hpos]; simpa using hinstEq
-                    rcases hsegRel with ⟨heqS, hlen1⟩ | ⟨hne1, hne2, hnc1, hnc2, hsem⟩
+                    rcases hsegRel' with ⟨heqS, hlen1⟩ | ⟨hfvF, hne1, hne2, hnc1, hnc2, hsem⟩
                     · -- Unchanged singleton instruction
                       have htgtLen : 0 < hbo.segs[k].2.length := by omega
                       obtain ⟨hposLt', hinstEq'⟩ := seg_getElem_eq (segs := hbo.segs.map Prod.snd) (i := k) (j := 0) hkm2 (by simpa using htgtLen)
@@ -4207,10 +4341,10 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                                       avoids_inst hbo.avoids hposLtB' u (by simp [hinst, Inst.uses, hu])
                                     have hread' : readAll fr'.env args = some vals := by rw [← readAll_congr heq havA, hread]
                                     have hent' := enter_optProgramLinear hent
-                                    have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } =
-                                        .next { mem := mem₁, ctx := ctx₁, stack := callee :: { fr' with pos := fr'.pos + 1, dsts := rets } :: rest' } true := by
+                                    have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+                                        .next { mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty, stack := callee :: { fr' with pos := fr'.pos + 1, dsts := rets } :: rest' } true := by
                                       unfold Xv.step; simp [hfq', hb', hposLtB', hinst, hread', hent']
-                                    refine ⟨_, Sem.Star.single hstep', rfl, topRelLin_enter hent, StackRelLin.cons ?_ hrest⟩
+                                    refine ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), topRelLin_enter hent, StackRelLin.cons ?_ hrest⟩
                                     refine ⟨hfn, hl, rfl, f, f', hfq, hfq', hf, heq, fun b0 hb0 => ?_⟩
                                     rw [hb] at hb0; cases hb0
                                     exact ⟨b', hb', hbo, k + 1, by omega, hposNext, hposNext'⟩
@@ -4220,57 +4354,99 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                         | move _ _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
                         | zero _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
                         | vec16 _ _ _ _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
+                        | vec _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
                       · have hnc' : b'.body[fr'.pos].isCall = false := Bool.eq_false_iff.mpr hcall
                         have hncS : b.body[fr.pos].isCall = false := by rw [hbEq]; exact hnc'
-                        have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hposLtB hncS
+                        have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB hncS
                         rw [hbEq] at hs1
-                        have hs' := step_noncall (q := optProgramLinear q) (mem := mem₁) (ctx := ctx₁) (rest := rest') hfq' hb' hposLtB' hnc'
-                        cases hex : Inst.exec fr.env mem₁ ctx₁ b'.body[fr'.pos] with
+                        have hs' := step_noncall (q := optProgramLinear q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₂) (rest := rest') hfq' hb' hposLtB' hnc'
+                        cases hex : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ b'.body[fr'.pos] with
                         | none =>
-                            have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by rw [hs1, hex]
+                            have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by rw [hs1, hex]
                             rw [this] at hs0; cases hs0
                         | some rm =>
-                            have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } =
-                                .next { mem := rm.2, ctx := ctx₁, stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
+                            rcases rm with ⟨ρ₁, xmms₁', mem₁'⟩
+                            have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } =
+                                .next { mem := mem₁', ctx := ctx₁, xmms := xmms₁', stack := { fr with pos := fr.pos + 1, env := ρ₁ } :: rest } false := by
                               rw [hs1, hex]
                             rw [this] at hs0; cases hs0
-                            obtain ⟨σ', hex', heq'⟩ := Inst.exec_congr heq (avoids_inst hbo.avoids hposLtB') hex
-                            have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } =
-                                .next { mem := rm.2, ctx := ctx₁, stack := { fr' with pos := fr'.pos + 1, env := σ' } :: rest' } false := by
-                              rw [hs', hex']
-                            refine ⟨_, Sem.Star.single hstep', rfl, ?_, hrest⟩
-                            refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun b0 hb0 => ?_⟩⟩
-                            rw [hb] at hb0; cases hb0
-                            exact ⟨b', hb', hbo, k + 1, by omega, hposNext, hposNext'⟩
+                            by_cases hfv : funcHasVec f = true
+                            · have hxmEq : xmms₂ = xmms₁ := hxm f hfq hfv
+                              subst hxmEq
+                              cases hinst : b'.body[fr'.pos] with
+                              | vec vi =>
+                                  rw [hinst] at hex
+                                  obtain ⟨σ', hex', heq'⟩ := vecInst_exec_congr heq (by rw [← hinst]; exact avoids_inst hbo.avoids hposLtB') hex
+                                  have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+                                      .next { mem := mem₁', ctx := ctx₁, xmms := xmms₁', stack := { fr' with pos := fr'.pos + 1, env := σ' } :: rest' } false := by
+                                    rw [hs', hinst]; exact congrArg _ rfl |>.trans (by simp [Inst.execXmm, hex'])
+                                  refine ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), ?_, hrest⟩
+                                  refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun b0 hb0 => ?_⟩⟩
+                                  rw [hb] at hb0; cases hb0
+                                  exact ⟨b', hb', hbo, k + 1, by omega, hposNext, hposNext'⟩
+                              | _ =>
+                                  have hnv : ∀ vi, b'.body[fr'.pos] ≠ .vec vi := fun vi h => by rw [hinst] at h; cases h
+                                  obtain ⟨hex0, hxmOut⟩ := execXmm_to_exec hnv hex
+                                  obtain ⟨σ', hex', heq'⟩ := Inst.exec_congr heq (avoids_inst hbo.avoids hposLtB') hex0
+                                  have hxm' := execXmm_of_exec' (xmms := xmms₂) hex'
+                                  rw [← hxmOut] at hxm'
+                                  have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+                                      .next { mem := mem₁', ctx := ctx₁, xmms := xmms₁', stack := { fr' with pos := fr'.pos + 1, env := σ' } :: rest' } false := by
+                                    rw [hs', hxm']
+                                  refine ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), ?_, hrest⟩
+                                  refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun b0 hb0 => ?_⟩⟩
+                                  rw [hb] at hb0; cases hb0
+                                  exact ⟨b', hb', hbo, k + 1, by omega, hposNext, hposNext'⟩
+                            · have hfvF : funcHasVec f = false := Bool.eq_false_iff.mpr hfv
+                              have hnv : ∀ vi, b'.body[fr'.pos] ≠ .vec vi := fun vi h =>
+                                funcHasVec_false_ne_vec hfvF hb hposLtB vi (hbEq.trans h)
+                              obtain ⟨hex0, _⟩ := execXmm_to_exec hnv hex
+                              obtain ⟨σ', hex', heq'⟩ := Inst.exec_congr heq (avoids_inst hbo.avoids hposLtB') hex0
+                              have hxm' := execXmm_of_exec' (xmms := xmms₂) hex'
+                              have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+                                  .next { mem := mem₁', ctx := ctx₁, xmms := xmmAfter b'.body[fr'.pos] xmms₂,
+                                          stack := { fr' with pos := fr'.pos + 1, env := σ' } :: rest' } false := by
+                                rw [hs', hxm']
+                              refine ⟨_, Sem.Star.single hstep', rfl,
+                                (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
+                              refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun b0 hb0 => ?_⟩⟩
+                              rw [hb] at hb0; cases hb0
+                              exact ⟨b', hb', hbo, k + 1, by omega, hposNext, hposNext'⟩
                     · -- First step of a fused window!
+                      have hnv0 : ∀ vi, b.body[fr.pos] ≠ .vec vi := funcHasVec_false_ne_vec hfvF hb hposLtB
                       have hnotCall : b.body[fr.pos].isCall = false := by
                         rw [hbi]; exact hnc1 _ (List.getElem_mem hsegLen)
-                      have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hposLtB hnotCall
+                      have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB hnotCall
                       cases hex0 : Inst.exec fr.env mem₁ ctx₁ b.body[fr.pos] with
                       | none =>
-                          have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by rw [hs1, hex0]
+                          have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by
+                            rw [hs1, Inst.execXmm_none_of_exec_none hnv0 hex0]
                           rw [this] at hs0; cases hs0
                       | some rm =>
-                          have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } =
-                              .next { mem := rm.2, ctx := ctx₁, stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
-                            rw [hs1, hex0]
+                          have hxm0 := execXmm_of_exec' (xmms := xmms₁) hex0
+                          have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } =
+                              .next { mem := rm.2, ctx := ctx₁, xmms := xmmAfter b.body[fr.pos] xmms₁,
+                                      stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
+                            rw [hs1, hxm0]
                           rw [this] at hs0; cases hs0
                           rw [hbi] at hex0
                           have hexTake1 : execSeq fr.env mem₁ ctx₁ (hbo.segs[k].1.take 1) = some (rm.1, rm.2) :=
                             execSeq_take_succ hsegLen rfl hex0
                           by_cases hlen1 : 1 < hbo.segs[k].1.length
                           · -- Enter mid-window (`j = 1`), target stutters (`Star.refl`)!
-                            refine ⟨_, Sem.Star.refl _, rfl, ?_, hrest⟩
+                            refine ⟨_, Sem.Star.refl _, rfl,
+                              (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
                             refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inr ?_⟩
-                            exact ⟨b, b', hb, hb', hbo, k, hk, 1, fr.env, Nat.le_refl 1, hlen1, by simp [hpos],
+                            exact ⟨hfvF, b, b', hb, hb', hbo, k, hk, 1, fr.env, Nat.le_refl 1, hlen1, by simp [hpos],
                               hpos', hne2, hnc1, hnc2, hsem, heq, hexTake1⟩
                           · -- Degenerate length-1 fused window: execute `tseg` in 0 ticks and re-sync!
                             have hlenEq1 : hbo.segs[k].1.length = 1 := by omega
                             have htakeAll : hbo.segs[k].1.take 1 = hbo.segs[k].1 := List.take_of_length_le (by omega)
                             rw [htakeAll] at hexTake1
                             obtain ⟨σ', hexT, heq'⟩ := hsem fr.env fr'.env mem₁ ctx₁ rm.1 rm.2 heq (avoids_seg hbo hk) hexTake1
-                            have hstar := tgt_seg_star (rest' := rest') hfq' hb' hbo hk hpos' hnc2 hexT
-                            refine ⟨_, hstar, rfl, ?_, hrest⟩
+                            obtain ⟨xmms', hstar⟩ := tgt_seg_star (rest' := rest') (xmms₀ := xmms₂) hfq' hb' hbo hk hpos' hnc2 hexT
+                            refine ⟨_, hstar, rfl,
+                              (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
                             refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun b0 hb0 => ?_⟩⟩
                             rw [hb] at hb0; cases hb0
                             refine ⟨b', hb', hbo, k + 1, by omega, ?_, rfl⟩
@@ -4291,7 +4467,7 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                         simp only [ht] at hs
                         have he : ∀ u ∈ e.args, u ∉ hf.dead := fun u hu =>
                           avoids_term_edges hbo.avoids u (by simp [hbo.term, ht, Term.edgeUses, Term.edges, hu])
-                        obtain ⟨s₂', hte', hrel'⟩ := takeEdge_step_rel_lin hfn hl hd hfq hfq' rfl rfl heq he hrest hs
+                        obtain ⟨s₂', hte', hrel'⟩ := takeEdge_step_rel_lin (s₁ := { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest }) (s₂ := { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' }) hfn hl hd hfq hfq' rfl rfl hxm heq he hrest hs
                         refine ⟨s₂', Sem.Star.single ?_, hrel'⟩
                         unfold Xv.step; simp [hfq', hb', hnotLt', hbo.term, ht]; exact hte'
                     | jcc p pargs defs c t e =>
@@ -4309,9 +4485,9 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                               rw [hbo.term, ht]; simp [Term.edgeUses, Term.edges]
                               cases taken <;> simp_all
                             obtain ⟨s₂', hte', hrel'⟩ :=
-                              takeEdge_step_rel_lin (s₁ := { mem := mem₁', ctx := ctx₁, stack := fr :: rest })
-                                (s₂ := { mem := mem₁', ctx := ctx₁, stack := fr' :: rest' })
-                                hfn hl hd hfq hfq' rfl rfl heq₁ he hrest hs
+                              takeEdge_step_rel_lin (s₁ := { mem := mem₁', ctx := ctx₁, xmms := xmms₁, stack := fr :: rest })
+                                (s₂ := { mem := mem₁', ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' })
+                                hfn hl hd hfq hfq' rfl rfl hxm heq₁ he hrest hs
                             refine ⟨s₂', Sem.Star.single ?_, hrel'⟩
                             unfold Xv.step; simp [hfq', hb', hnotLt', hbo.term, ht, hj']; exact hte'
                     | ret vs =>
@@ -4338,10 +4514,10 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                                             have hread' : readAll fr'.env vs = some vals := by rw [← readAll_congr heq havR, hread]
                                             obtain ⟨cfn, chl, chd, cf, cf', chfq, chfq', chf, cheq, chblk⟩ := hcal
                                             obtain ⟨σ₁, hbp', cheq'⟩ := cheq.bindParams hbp
-                                            have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, stack := fr' :: caller' :: rest1' } =
-                                                .next { mem := mem₁, ctx := ctx₁, stack := { caller' with env := σ₁, dsts := [] } :: rest1' } false := by
+                                            have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: caller' :: rest1' } =
+                                                .next { mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty, stack := { caller' with env := σ₁, dsts := [] } :: rest1' } false := by
                                               unfold Xv.step; simp [hfq', hb', hnotLt', hbo.term, ht, hread', chd, hbp']
-                                            refine ⟨_, Sem.Star.single hstep', rfl, ?_, hrest1⟩
+                                            refine ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), ?_, hrest1⟩
                                             exact ⟨cfn, chl, rfl, cf, cf', chfq, chfq', chf, .inl ⟨rfl, cheq', chblk⟩⟩
                     | tail g args =>
                         simp only [ht] at hs
@@ -4357,10 +4533,10 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                                   avoids_term_uses hbo.avoids u (by simp [hbo.term, ht, Term.uses, hu])
                                 have hread' : readAll fr'.env args = some vals := by rw [← readAll_congr heq havT, hread]
                                 have hent' := enter_optProgramLinear hent
-                                have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } =
-                                    .next { mem := mem₁, ctx := ctx₁, stack := callee :: rest' } true := by
+                                have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+                                    .next { mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty, stack := callee :: rest' } true := by
                                   unfold Xv.step; simp [hfq', hb', hnotLt', hbo.term, ht, hread', hent']
-                                exact ⟨_, Sem.Star.single hstep', rfl, topRelLin_enter hent, hrest⟩
+                                exact ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), topRelLin_enter hent, hrest⟩
                     | fail r => rw [ht] at hs; simp at hs
                     | trap => rw [ht] at hs; simp at hs
             · -- Mid-window (`1 ≤ j < seg.length`)
@@ -4371,41 +4547,47 @@ theorem optProgramLinear_lockstep (q : VProgram) :
               have hbi : b.body[fr.pos] = hbo.segs[k].1[j] := by
                 have : b.body[fr.pos] = b.body.toList[fr.pos]'(by simp [hposLtB]) := rfl
                 rw [this]; simp only [hbo.srcFlat, hpos]; simpa using hinstEq
+              have hnvj : ∀ vi, b.body[fr.pos] ≠ .vec vi := funcHasVec_false_ne_vec hfvF hb hposLtB
               have hnotCall : b.body[fr.pos].isCall = false := by
                 rw [hbi]; exact hnc1 _ (List.getElem_mem hjlt)
-              have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hposLtB hnotCall
+              have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB hnotCall
               cases hexj : Inst.exec fr.env mem₁ ctx₁ b.body[fr.pos] with
               | none =>
-                  have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by rw [hs1, hexj]
+                  have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by
+                    rw [hs1, Inst.execXmm_none_of_exec_none hnvj hexj]
                   rw [this] at hs; cases hs
               | some rm =>
-                  have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } =
-                      .next { mem := rm.2, ctx := ctx₁, stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
-                    rw [hs1, hexj]
+                  have hxmj := execXmm_of_exec' (xmms := xmms₁) hexj
+                  have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } =
+                      .next { mem := rm.2, ctx := ctx₁, xmms := xmmAfter b.body[fr.pos] xmms₁,
+                              stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
+                    rw [hs1, hxmj]
                   rw [this] at hs; cases hs
                   rw [hbi] at hexj
                   have hexNext := execSeq_take_succ hjlt hexTake hexj
                   by_cases hmore : j + 1 < hbo.segs[k].1.length
                   · -- Still inside window: target stutters (`Star.refl`)
-                    refine ⟨_, Sem.Star.refl _, rfl, ?_, hrest⟩
+                    refine ⟨_, Sem.Star.refl _, rfl,
+                      (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
                     refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inr ?_⟩
-                    exact ⟨b, b', hb, hb', hbo, k, hk, j + 1, ρ₀, by omega, hmore, by dsimp only; omega, hpos',
+                    exact ⟨hfvF, b, b', hb, hb', hbo, k, hk, j + 1, ρ₀, by omega, hmore, by dsimp only; omega, hpos',
                       hne2, hnc1, hnc2, hsem, heq0, hexNext⟩
                   · -- Final instruction of window: execute `tseg` in 0 ticks and re-sync at `k + 1`!
                     have hlenEq : j + 1 = hbo.segs[k].1.length := by omega
                     have htakeAll : hbo.segs[k].1.take (j + 1) = hbo.segs[k].1 := List.take_of_length_le (by omega)
                     rw [htakeAll] at hexNext
                     obtain ⟨σ', hexT, heq'⟩ := hsem ρ₀ fr'.env mem₂ ctx₁ rm.1 rm.2 heq0 (avoids_seg hbo hk) hexNext
-                    have hstar := tgt_seg_star (rest' := rest') hfq' hb' hbo hk hpos' hnc2 hexT
-                    refine ⟨_, hstar, rfl, ?_, hrest⟩
+                    obtain ⟨xmms', hstar⟩ := tgt_seg_star (rest' := rest') (xmms₀ := xmms₂) hfq' hb' hbo hk hpos' hnc2 hexT
+                    refine ⟨_, hstar, rfl,
+                      (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
                     refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun b0 hb0 => ?_⟩⟩
                     rw [hb] at hb0; cases hb0
                     refine ⟨b', hb', hbo, k + 1, by omega, ?_, rfl⟩
                     dsimp only; rw [segOff_succ hkm1, hpos]; simp [← hlenEq]; omega
   final := by
     intro s₁ s₂ r hm hf hr
-    obtain ⟨mem₁, ctx₁, stack₁⟩ := s₁
-    obtain ⟨mem₂, ctx₂, stack₂⟩ := s₂
+    obtain ⟨mem₁, ctx₁, xmms₁, stack₁⟩ := s₁
+    obtain ⟨mem₂, ctx₂, xmms₂, stack₂⟩ := s₂
     obtain ⟨hctx, hst⟩ := hm
     dsimp only at hctx hst; subst ctx₂
     cases stack₁ with
@@ -4414,13 +4596,13 @@ theorem optProgramLinear_lockstep (q : VProgram) :
         cases stack₂ with
         | nil => exact False.elim hst
         | cons fr' rest' =>
-            obtain ⟨htop, hrest⟩ := hst
+            obtain ⟨hxm, htop, hrest⟩ := hst
             obtain ⟨hfn, hl, hd, f, f', hfq, hfq', hf', hmode⟩ := htop
-            rcases hmode with ⟨rfl, heq, hblk⟩ | ⟨b, b', hb, hb', hbo, k, hk, j, ρ₀, hj1, hjlt, hpos, _, _, _, _, _, _, _⟩
+            rcases hmode with ⟨rfl, heq, hblk⟩ | ⟨_, b, b', hb, hb', hbo, k, hk, j, ρ₀, hj1, hjlt, hpos, _, _, _, _, _, _, _⟩
             · -- Synced
               cases hb : f.blocks[fr.label]? with
               | none =>
-                  have hs : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by
+                  have hs : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by
                     simp [Xv.step, hfq, hb]
                   rw [hs] at hf; cases hf; exact absurd rfl hr
               | some b =>
@@ -4429,14 +4611,16 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                   · have hsegRel := hbo.rel k hk
                     have hkm1 : k < (hbo.segs.map Prod.fst).length := by simp [hk]
                     have hsegLen : 0 < hbo.segs[k].1.length := by
-                      rcases hsegRel with ⟨heqS, hlen⟩ | ⟨hne1, _, _, _, _⟩
+                      rcases hsegRel with ⟨heqS, hlen⟩ | ⟨_, h2⟩
                       · rw [heqS]; omega
-                      · cases h : hbo.segs[k].1 with
-                        | nil => exact absurd h hne1
-                        | cons _ _ => simp
+                      · rcases h2 with ⟨heqS, hlen⟩ | ⟨hne1, _, _, _, _⟩
+                        · rw [heqS]; omega
+                        · cases h : hbo.segs[k].1 with
+                          | nil => exact absurd h hne1
+                          | cons _ _ => simp
                     obtain ⟨hposLt, _⟩ := seg_getElem_eq (segs := hbo.segs.map Prod.fst) (i := k) (j := 0) hkm1 (by simpa using hsegLen)
                     have hposLtB : fr.pos < b.body.size := by rw [hpos, ← Array.length_toList, hbo.srcFlat]; omega
-                    have hst1 := step_body_stuck_or_next (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hposLtB
+                    have hst1 := step_body_stuck_or_next (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB
                     rcases hst1 with hst1 | ⟨_, _, hst1⟩
                     · rw [hst1] at hf; cases hf; exact absurd rfl hr
                     · rw [hst1] at hf; cases hf
@@ -4453,21 +4637,21 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                     refine ⟨_, Sem.Star.refl _, ?_⟩
                     cases ht : b.term with
                     | fail res =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .fail res := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .fail res := by
                           simp [Xv.step, hfq, hb, hnotLt, ht]
-                        have h2 : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } = .fail res := by
+                        have h2 : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } = .fail res := by
                           simp [Xv.step, hfq', hb', hnotLt', hbo.term, ht]
                         rw [h1] at hf; rw [h2]; exact hf
                     | trap =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .trap := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .trap := by
                           simp [Xv.step, hfq, hb, hnotLt, ht]
-                        have h2 : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } = .trap := by
+                        have h2 : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } = .trap := by
                           simp [Xv.step, hfq', hb', hnotLt', hbo.term, ht]
                         rw [h1] at hf; rw [h2]; exact hf
                     | ret vs =>
                         cases hread : readAll fr.env vs with
                         | none =>
-                            have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by
+                            have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by
                               simp [Xv.step, hfq, hb, hnotLt, ht, hread]
                             rw [h1] at hf; cases hf; exact absurd rfl hr
                         | some vals =>
@@ -4479,22 +4663,22 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                                     have havR : ∀ u ∈ vs, u ∉ hf'.dead := fun u hu =>
                                       avoids_term_uses hbo.avoids u (by simp [hbo.term, ht, Term.uses, hu])
                                     have hread' : readAll fr'.env vs = some vals := by rw [← readAll_congr heq havR, hread]
-                                    have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := [fr] } = .done (vals, mem₁) := by
+                                    have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := [fr] } = .done (vals, mem₁) := by
                                       simp [Xv.step, hfq, hb, hnotLt, ht, hread]
-                                    have h2 : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, stack := [fr'] } = .done (vals, mem₁) := by
+                                    have h2 : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := [fr'] } = .done (vals, mem₁) := by
                                       simp [Xv.step, hfq', hb', hnotLt', hbo.term, ht, hread']
                                     rw [h1] at hf; rw [h2]; exact hf
                             | cons caller rest1 =>
-                                have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: caller :: rest1 } = .stuck ∨
-                                    ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: caller :: rest1 } = .next s b0 := by
+                                have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: caller :: rest1 } = .stuck ∨
+                                    ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: caller :: rest1 } = .next s b0 := by
                                   unfold Xv.step; simp only [hfq, hb, hnotLt, ↓reduceDIte, ht, hread]
                                   cases Lir.bindParams caller.env caller.dsts vals <;> simp
                                 rcases h1 with h1 | ⟨_, _, h1⟩
                                 · rw [h1] at hf; cases hf; exact absurd rfl hr
                                 · rw [h1] at hf; cases hf
                     | jmp e =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck ∨
-                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .next s b0 := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck ∨
+                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .next s b0 := by
                           unfold Xv.step Xv.takeEdge; simp only [hfq, hb, hnotLt, ↓reduceDIte, ht]
                           cases readAll fr.env e.args with
                           | none => exact .inl rfl
@@ -4510,8 +4694,8 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                         · rw [h1] at hf; cases hf; exact absurd rfl hr
                         · rw [h1] at hf; cases hf
                     | jcc p pargs defs c t e =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck ∨
-                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .next s b0 := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck ∨
+                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .next s b0 := by
                           unfold Xv.step Xv.takeEdge; simp only [hfq, hb, hnotLt, ↓reduceDIte, ht]
                           cases execJcc p pargs defs c fr.env mem₁ ctx₁ with
                           | none => exact .inl rfl
@@ -4531,8 +4715,8 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                         · rw [h1] at hf; cases hf; exact absurd rfl hr
                         · rw [h1] at hf; cases hf
                     | tail g args =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck ∨
-                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .next s b0 := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck ∨
+                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .next s b0 := by
                           unfold Xv.step; simp only [hfq, hb, hnotLt, ↓reduceDIte, ht]
                           cases readAll fr.env args >>= Xv.enter q g <;> simp
                         rcases h1 with h1 | ⟨_, _, h1⟩
@@ -4542,7 +4726,7 @@ theorem optProgramLinear_lockstep (q : VProgram) :
               have hkm1 : k < (hbo.segs.map Prod.fst).length := by simp [hk]
               obtain ⟨hposLt, _⟩ := seg_getElem_eq (segs := hbo.segs.map Prod.fst) (i := k) (j := j) hkm1 (by simpa using hjlt)
               have hposLtB : fr.pos < b.body.size := by rw [hpos, ← Array.length_toList, hbo.srcFlat]; omega
-              have hst1 := step_body_stuck_or_next (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hposLtB
+              have hst1 := step_body_stuck_or_next (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB
               rcases hst1 with hst1 | ⟨_, _, hst1⟩
               · rw [hst1] at hf; cases hf; exact absurd rfl hr
               · rw [hst1] at hf; cases hf
@@ -4555,7 +4739,7 @@ theorem optProgramLinear_initial {q : VProgram} {args : List Word} {mem : Memory
   obtain ⟨fr, hent, hret⟩ := hi; cases hret
   have hent' := enter_optProgramLinear hent
   have hmain : (optProgramLinear q).main = q.main := rfl
-  refine ⟨?_, rfl, topRelLin_enter hent, StackRelLin.nil⟩
+  refine ⟨?_, rfl, (fun _ _ _ => rfl), topRelLin_enter hent, StackRelLin.nil⟩
   rw [hmain, hent']; rfl
 
 theorem optProgramLinear_eval_eq (q : VProgram) {k : Nat} {args : List Word} {mem : Memory} {ctx : Word}
@@ -7035,6 +7219,7 @@ structure FuncOptGuard (f f' : Func VReg) where
   blockGet : ∀ l (hl : l < f.blocks.size) delta (hd : delta < splitBlockCount (plans[l]'(by omega)).2),
     f'.blocks[off l + delta]? =
       some ((emitSplitBlocks off f.blocks[l] (off l) (freshBase + 8 * l) (plans[l]'(by omega)).2)[delta]'(by rw [emitSplitBlocks_length]; exact hd))
+  whenVec : funcHasVec f = true → ∀ l (hl : l < f.blocks.size), (plans[l]'(by omega)).2 = none
 
 private def funcOptGuard_refl (f : Func VReg) : FuncOptGuard f f where
   params := rfl
@@ -7058,12 +7243,17 @@ private def funcOptGuard_refl (f : Func VReg) : FuncOptGuard f f where
     simp only [id_eq, Nat.add_zero, List.getElem_map, emitSplitBlocks, remapTerm_id,
       List.getElem_cons_zero]
     exact Array.getElem?_eq_getElem hl
+  whenVec := fun _ _ _ => by simp
 
 private def optFuncGuard_spec (f : Func VReg) : FuncOptGuard f (optFuncGuard f) := by
   unfold optFuncGuard
   split
   · exact funcOptGuard_refl f
-  · dsimp only
+  · rename_i hcond
+    have hnoVec : funcHasVec f = false := by
+      simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hcond
+      exact Bool.eq_false_iff.mpr (fun h => hcond.2 h)
+    dsimp only
     split
     · exact funcOptGuard_refl f
     · split
@@ -7196,7 +7386,8 @@ private def optFuncGuard_spec (f : Func VReg) : FuncOptGuard f (optFuncGuard f) 
               change ((plans.zipIdx 0).flatMap fun ((b, sp), idx) =>
                 emitSplitBlocks offFn b (offFn idx) (freshBase + 8 * idx) sp).toArray[offFn l + delta]? = _
               rw [List.getElem?_toArray]
-              exact hfl }
+              exact hfl
+            whenVec := fun hv => by rw [hnoVec] at hv; cases hv }
       · exact funcOptGuard_refl f
 
 /-! ### Pass 2 lock-step simulation (`optProgramGuard_lockstep`, `optProgramGuard_sim`) -/
@@ -7274,7 +7465,7 @@ def StateRelG (q : VProgram) (s₁ s₂ : State) : Prop :=
   match s₁.stack, s₂.stack with
   | [], [] => s₁.mem = s₂.mem
   | fr :: rest, fr' :: rest' =>
-      TopRelG q s₁.ctx s₁.mem s₂.mem fr fr' ∧ StackRelG q rest rest'
+      XmmSync q fr.fn s₁.xmms s₂.xmms ∧ TopRelG q s₁.ctx s₁.mem s₂.mem fr fr' ∧ StackRelG q rest rest'
   | _, _ => False
 
 private theorem topRelG_enter {q : VProgram} {ctx : Word} {mem : Memory} {g : FunId} {vals : List Word} {fr : Frame}
@@ -7293,12 +7484,12 @@ private theorem topRelG_enter {q : VProgram} {ctx : Word} {mem : Memory} {g : Fu
 
 /-- Helper: execute a 0-tick unconditional jump to an internal diamond block with `params = []`. -/
 private theorem xv_step_internal_jmp {q : VProgram} {f' : Func VReg} {b' tb' : Block VReg}
-    {fr' : Frame} {rest' : List Frame} {mem : Memory} {ctx : Word} {tgt : Label}
+    {fr' : Frame} {rest' : List Frame} {xmms : X86.Xmms} {mem : Memory} {ctx : Word} {tgt : Label}
     (hfq' : q.funcs[fr'.fn]? = some f') (hb' : f'.blocks[fr'.label]? = some b')
     (hpos : fr'.pos = b'.body.size) (hterm : b'.term = .jmp { target := tgt, args := [] })
     (htb' : f'.blocks[tgt]? = some tb') (hparams : tb'.params = []) (hfwd : fr'.label < tgt) :
-    Xv.step q { mem, ctx, stack := fr' :: rest' } =
-      .next { mem, ctx, stack := { fr' with label := tgt, pos := 0 } :: rest' } false := by
+    Xv.step q { mem, ctx, xmms, stack := fr' :: rest' } =
+      .next { mem, ctx, xmms, stack := { fr' with label := tgt, pos := 0 } :: rest' } false := by
   have hnotLt : ¬ fr'.pos < b'.body.size := by omega
   have hnotLe : decide (tgt ≤ fr'.label) = false := decide_eq_false (Nat.not_le.mpr hfwd)
   unfold Xv.step Xv.takeEdge
@@ -7306,7 +7497,7 @@ private theorem xv_step_internal_jmp {q : VProgram} {f' : Func VReg} {b' tb' : B
 
 /-- Helper: execute a 0-tick `guardTerm` conditional jump to an internal diamond block with `params = []`. -/
 private theorem xv_step_guard_jcc {q : VProgram} {f' : Func VReg} {b' tb' : Block VReg}
-    {fr' : Frame} {rest' : List Frame} {mem : Memory} {ctx v : Word} {rOff : VReg}
+    {fr' : Frame} {rest' : List Frame} {xmms : X86.Xmms} {mem : Memory} {ctx v : Word} {rOff : VReg}
     {fast slow : Label}
     (hfq' : q.funcs[fr'.fn]? = some f') (hb' : f'.blocks[fr'.label]? = some b')
     (hpos : fr'.pos = b'.body.size) (hterm : b'.term = guardTerm rOff fast slow)
@@ -7314,8 +7505,8 @@ private theorem xv_step_guard_jcc {q : VProgram} {f' : Func VReg} {b' tb' : Bloc
     (htb' : f'.blocks[if decide (31 ≤ v.toNat) then fast else slow]? = some tb')
     (hparams : tb'.params = [])
     (hfwd : fr'.label < (if decide (31 ≤ v.toNat) then fast else slow)) :
-    Xv.step q { mem, ctx, stack := fr' :: rest' } =
-      .next { mem, ctx, stack := { fr' with label := if decide (31 ≤ v.toNat) then fast else slow, pos := 0 } :: rest' } false := by
+    Xv.step q { mem, ctx, xmms, stack := fr' :: rest' } =
+      .next { mem, ctx, xmms, stack := { fr' with label := if decide (31 ≤ v.toNat) then fast else slow, pos := 0 } :: rest' } false := by
   have hnotLt : ¬ fr'.pos < b'.body.size := by omega
   have hj := execJcc_guardTerm (mem := mem) (ctx := ctx) hr
   have hnotLe : decide ((if decide (31 ≤ v.toNat) then fast else slow) ≤ fr'.label) = false :=
@@ -7333,16 +7524,16 @@ private theorem xv_step_guard_jcc {q : VProgram} {f' : Func VReg} {b' tb' : Bloc
 private theorem exec_guard_diamond_star {q : VProgram} {f f' : Func VReg} {hf : FuncOptGuard f f'}
     {l : Label} (hl : l < f.blocks.size) {pfx : List (Inst VReg)} {h : InterleavedHit}
     (hsp : (hf.plans[l]'(by rw [hf.plansLen]; exact hl)).2 = some (pfx, h))
-    {fr' : Frame} {rest' : List Frame} {mem mem' : Memory} {ctx : Word} {ρ₀ ρ' : Env}
+    {fr' : Frame} {rest' : List Frame} {xmms0 : X86.Xmms} {mem mem' : Memory} {ctx : Word} {ρ₀ ρ' : Env}
     (hfq' : (optProgramGuard q).funcs[fr'.fn]? = some f')
     (hlbl : fr'.label = hf.off l) (hpos : fr'.pos = pfx.length)
     (heq : EnvEq hf.dead ρ₀ fr'.env)
     (hex : execSeq ρ₀ mem ctx h.seg = some (ρ', mem')) :
-    ∃ σ',
+    ∃ σ' xmms',
       Sem.Star (Xv.step (optProgramGuard q))
-        { mem, ctx, stack := fr' :: rest' }
+        { mem, ctx, xmms := xmms0, stack := fr' :: rest' }
         0
-        { mem := mem', ctx,
+        { mem := mem', ctx, xmms := xmms',
           stack := { fr' with
             label := match h.checkSrcs with | [] => hf.off l | [_] => hf.off l + 3 | _ => hf.off l + 6,
             pos := match h.checkSrcs with | [] => pfx.length + 1 | _ => 0,
@@ -7368,12 +7559,15 @@ private theorem exec_guard_diamond_star {q : VProgram} {f f' : Func VReg} {hf : 
       simp [List.getElem_append_right]
     have hncV : ((pfx ++ [h.vecInst] ++ h.rest).toArray[pfx.length]'hlt').isCall = false := by
       rw [hgetV]; rfl
-    have hs1 := step_noncall (q := optProgramGuard q) (mem := mem) (ctx := ctx) (fr := fr') (rest := rest')
+    have hs1 := step_noncall (q := optProgramGuard q) (mem := mem) (ctx := ctx) (xmms := xmms0) (fr := fr') (rest := rest')
       hfq' (hlbl ▸ hblk) (by simp [hpos]) (by simpa [hpos] using hncV)
-    have hstep : Xv.step (optProgramGuard q) { mem, ctx, stack := fr' :: rest' } =
-        .next { mem := mem', ctx, stack := { fr' with pos := pfx.length + 1 } :: rest' } false := by
-      simpa [hpos, hgetV, hvec] using hs1
-    refine ⟨fr'.env, ?_, hfrEnvEq fr'.env (fun _ _ => rfl)⟩
+    have hvecX := execXmm_of_exec' (xmms := xmms0) hvec
+    have hstep : Xv.step (optProgramGuard q) { mem, ctx, xmms := xmms0, stack := fr' :: rest' } =
+        .next { mem := mem', ctx, xmms := (xmms0.clear .xmm0).clear .xmm1, stack := { fr' with pos := pfx.length + 1 } :: rest' } false := by
+      simp only [hpos, hgetV] at hs1
+      rw [hvecX] at hs1
+      simpa [InterleavedHit.vecInst, xmmAfter] using hs1
+    refine ⟨fr'.env, (xmms0.clear .xmm0).clear .xmm1, ?_, hfrEnvEq fr'.env (fun _ _ => rfl)⟩
     simp only [hchk0]
     have hfrEq : ({ fr' with label := hf.off l, pos := pfx.length + 1, env := fr'.env } : Frame) =
         { fr' with pos := pfx.length + 1 } := by cases fr'; simp_all
@@ -7399,21 +7593,21 @@ private theorem exec_guard_diamond_star {q : VProgram} {f f' : Func VReg} {hf : 
     have hbJoin := hf.blockGet l hl 3 (by simp [hsp, splitBlockCount, hchk1])
     simp only [hsp, emitSplitBlocks, hchk1, Nat.add_zero, List.getElem_cons_zero, List.getElem_cons_succ] at hbHead hbFast hbSlow hbJoin
     -- Execute `guardInsts` in `head` (4 free steps)
-    have hstarG : Sem.Star (Xv.step (optProgramGuard q))
-        { mem, ctx, stack := fr' :: rest' } 0
-        { mem, ctx, stack := { fr' with pos := pfx.length + 4, env := σ1 } :: rest' } := by
-      have h1 := xv_star_seq (q := optProgramGuard q) (fr := fr') (rest := rest') hfq' (hlbl ▸ hbHead)
-        (guardInsts h.dst s r0 r1 r2 r3) pfx.length fr'.env mem (by simp [guardInsts])
+    obtain ⟨xmmsG, hstarG⟩ : ∃ xmmsG, Sem.Star (Xv.step (optProgramGuard q))
+        { mem, ctx, xmms := xmms0, stack := fr' :: rest' } 0
+        { mem, ctx, xmms := xmmsG, stack := { fr' with pos := pfx.length + 4, env := σ1 } :: rest' } := by
+      obtain ⟨xmmsG, h1⟩ := xv_star_seq (q := optProgramGuard q) (fr := fr') (rest := rest') hfq' (hlbl ▸ hbHead)
+        (guardInsts h.dst s r0 r1 r2 r3) pfx.length fr'.env xmms0 mem (by simp [guardInsts])
         (fun idx hidx => by simp only [List.getElem_toArray, List.getElem_append_right (Nat.le_add_right pfx.length idx), Nat.add_sub_cancel_left]; rfl)
         (guardInsts_isCall _ _ _ _ _ _) hexG
       have hfrEq : ({ fr' with pos := pfx.length, env := fr'.env } : Frame) = fr' := by cases fr'; simp_all
-      simpa [hfrEq, guardInsts] using h1
+      exact ⟨xmmsG, by simpa [hfrEq, guardInsts] using h1⟩
     -- Branch via `guardTerm`
     by_cases htake : 31 ≤ ((d - sv) + 15).toNat
     · -- Fast path (`taken = true`, jump to `hf.off l + 1`)
       have hdec : decide (31 ≤ ((d - sv) + 15).toNat) = true := decide_eq_true htake
       have hstepJcc := xv_step_guard_jcc (q := optProgramGuard q) (fr' := { fr' with pos := pfx.length + 4, env := σ1 })
-        (rest' := rest') (mem := mem) (ctx := ctx) (rOff := r3) (fast := hf.off l + 1) (slow := hf.off l + 2)
+        (rest' := rest') (xmms := xmmsG) (mem := mem) (ctx := ctx) (rOff := r3) (fast := hf.off l + 1) (slow := hf.off l + 2)
         hfq' (by simpa [hlbl] using hbHead) (by simp [guardInsts]) rfl hr3Val
         (by rw [hdec]; exact hbFast) rfl (by rw [hlbl, hdec]; exact Nat.lt_add_of_pos_right (by decide))
       simp only [hdec, ↓reduceIte] at hstepJcc
@@ -7429,41 +7623,45 @@ private theorem exec_guard_diamond_star {q : VProgram} {f f' : Func VReg} {hf : 
           simp only [InterleavedHit.vecInst, Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hex1
           obtain ⟨_, _, _, _, _, _, _, _, hret⟩ := hex1; cases hret; rfl
         rwa [hσ1Eq] at hex1
+      have hvec1X := execXmm_of_exec' (xmms := xmmsG) hvec1
       have hstepFast : Xv.step (optProgramGuard q)
-          { mem, ctx, stack := { fr' with label := hf.off l + 1, pos := 0, env := σ1 } :: rest' } =
-          .next { mem := mem', ctx, stack := { fr' with label := hf.off l + 1, pos := 1, env := σ1 } :: rest' } false := by
-        have hs := step_noncall (q := optProgramGuard q) (mem := mem) (ctx := ctx)
+          { mem, ctx, xmms := xmmsG, stack := { fr' with label := hf.off l + 1, pos := 0, env := σ1 } :: rest' } =
+          .next { mem := mem', ctx, xmms := (xmmsG.clear .xmm0).clear .xmm1, stack := { fr' with label := hf.off l + 1, pos := 1, env := σ1 } :: rest' } false := by
+        have hs := step_noncall (q := optProgramGuard q) (mem := mem) (ctx := ctx) (xmms := xmmsG)
           (fr := { fr' with label := hf.off l + 1, pos := 0, env := σ1 }) (rest := rest')
           hfq' hbFast (by simp) (by rfl)
-        simpa [hvec1] using hs
+        simp only [List.getElem_toArray, List.getElem_singleton] at hs
+        rw [hvec1X] at hs
+        simpa [InterleavedHit.vecInst, xmmAfter] using hs
       have hstepJoin := xv_step_internal_jmp (q := optProgramGuard q)
         (fr' := { fr' with label := hf.off l + 1, pos := 1, env := σ1 }) (rest' := rest')
-        (mem := mem') (ctx := ctx) (tgt := hf.off l + 3) hfq' hbFast (by simp) rfl hbJoin rfl
+        (xmms := (xmmsG.clear .xmm0).clear .xmm1) (mem := mem') (ctx := ctx) (tgt := hf.off l + 3) hfq' hbFast (by simp) rfl hbJoin rfl
         (Nat.add_lt_add_left (by decide) _)
-      refine ⟨σ1, ?_, hfrEnvEq σ1 hfrGDead⟩
+      refine ⟨σ1, (xmmsG.clear .xmm0).clear .xmm1, ?_, hfrEnvEq σ1 hfrGDead⟩
       simp only [hchk1]
       exact hstarG.trans (Sem.Star.free hstepJcc (Sem.Star.free hstepFast (Sem.Star.single hstepJoin)))
     · -- Slow path (`taken = false`, jump to `hf.off l + 2`, run `h.seg`, jump to `hf.off l + 3`)
       have hdec : decide (31 ≤ ((d - sv) + 15).toNat) = false := decide_eq_false htake
       have hstepJcc := xv_step_guard_jcc (q := optProgramGuard q) (fr' := { fr' with pos := pfx.length + 4, env := σ1 })
-        (rest' := rest') (mem := mem) (ctx := ctx) (rOff := r3) (fast := hf.off l + 1) (slow := hf.off l + 2)
+        (rest' := rest') (xmms := xmmsG) (mem := mem) (ctx := ctx) (rOff := r3) (fast := hf.off l + 1) (slow := hf.off l + 2)
         hfq' (by simpa [hlbl] using hbHead) (by simp [guardInsts]) rfl hr3Val
         (by rw [hdec]; exact hbSlow) rfl (by rw [hlbl, hdec]; exact Nat.lt_add_of_pos_right (by decide))
       simp only [hdec, Bool.false_eq_true, ↓reduceIte] at hstepJcc
       have hag1 : ∀ u ∈ h.vecInst.uses, ρ₀[u]? = σ1[u]? := fun u hu => by
         rw [hfrGDead u (hvecAv u hu)]; exact hag u hu
       obtain ⟨_, _, ⟨σ2, hexSlow1, hfrSlow1⟩, _⟩ := hsem ρ₀ σ1 mem ctx ρ' mem' hex hag1
-      have hstarSlow : Sem.Star (Xv.step (optProgramGuard q))
-          { mem, ctx, stack := { fr' with label := hf.off l + 2, pos := 0, env := σ1 } :: rest' } 0
-          { mem := mem', ctx, stack := { fr' with label := hf.off l + 2, pos := h.seg.length, env := σ2 } :: rest' } := by
-        simpa using xv_star_seq (q := optProgramGuard q)
+      obtain ⟨xmmsS, hstarSlow⟩ : ∃ xmmsS, Sem.Star (Xv.step (optProgramGuard q))
+          { mem, ctx, xmms := xmmsG, stack := { fr' with label := hf.off l + 2, pos := 0, env := σ1 } :: rest' } 0
+          { mem := mem', ctx, xmms := xmmsS, stack := { fr' with label := hf.off l + 2, pos := h.seg.length, env := σ2 } :: rest' } := by
+        obtain ⟨xmmsS, h1⟩ := xv_star_seq (q := optProgramGuard q)
           (fr := { fr' with label := hf.off l + 2, pos := 0, env := σ1 }) (rest := rest')
-          hfq' hbSlow h.seg 0 σ1 mem (by simp) (fun idx hidx => by simp) hnc hexSlow1
+          hfq' hbSlow h.seg 0 σ1 xmmsG mem (by simp) (fun idx hidx => by simp) hnc hexSlow1
+        exact ⟨xmmsS, by simpa using h1⟩
       have hstepJoin := xv_step_internal_jmp (q := optProgramGuard q)
         (fr' := { fr' with label := hf.off l + 2, pos := h.seg.length, env := σ2 }) (rest' := rest')
-        (mem := mem') (ctx := ctx) (tgt := hf.off l + 3) hfq' hbSlow (by simp) rfl hbJoin rfl
+        (xmms := xmmsS) (mem := mem') (ctx := ctx) (tgt := hf.off l + 3) hfq' hbSlow (by simp) rfl hbJoin rfl
         (Nat.add_lt_add_left (by decide) _)
-      refine ⟨σ2, ?_, hfrEnvEq σ2 (fun u hu => by rw [hfrSlow1 u (fun hm => hu (hdeadSub u hm))]; exact hfrGDead u hu)⟩
+      refine ⟨σ2, xmmsS, ?_, hfrEnvEq σ2 (fun u hu => by rw [hfrSlow1 u (fun hm => hu (hdeadSub u hm))]; exact hfrGDead u hu)⟩
       simp only [hchk1]
       exact hstarG.trans (Sem.Star.free hstepJcc (hstarSlow.trans (Sem.Star.single hstepJoin)))
   · -- Case 3: `checkSrcs = [s1, s2]` (7-block diamond: check1, check2, fast, slow1, slow2, slow, join)
@@ -7495,20 +7693,20 @@ private theorem exec_guard_diamond_star {q : VProgram} {f f' : Func VReg} {hf : 
     have hbSlow := hf.blockGet l hl 5 (by simp [hsp, splitBlockCount, hchk2])
     have hbJoin := hf.blockGet l hl 6 (by simp [hsp, splitBlockCount, hchk2])
     simp only [hsp, emitSplitBlocks, hchk2, Nat.add_zero, List.getElem_cons_zero, List.getElem_cons_succ] at hbC1 hbC2 hbFast hbS1 hbS2 hbSlow hbJoin
-    have hstarG1 : Sem.Star (Xv.step (optProgramGuard q))
-        { mem, ctx, stack := fr' :: rest' } 0
-        { mem, ctx, stack := { fr' with pos := pfx.length + 4, env := σ1 } :: rest' } := by
-      have h1 := xv_star_seq (q := optProgramGuard q) (fr := fr') (rest := rest') hfq' (hlbl ▸ hbC1)
-        (guardInsts h.dst s1 r0 r1 r2 r3) pfx.length fr'.env mem (by simp [guardInsts])
+    obtain ⟨xmmsG1, hstarG1⟩ : ∃ xmmsG1, Sem.Star (Xv.step (optProgramGuard q))
+        { mem, ctx, xmms := xmms0, stack := fr' :: rest' } 0
+        { mem, ctx, xmms := xmmsG1, stack := { fr' with pos := pfx.length + 4, env := σ1 } :: rest' } := by
+      obtain ⟨xmmsG1, h1⟩ := xv_star_seq (q := optProgramGuard q) (fr := fr') (rest := rest') hfq' (hlbl ▸ hbC1)
+        (guardInsts h.dst s1 r0 r1 r2 r3) pfx.length fr'.env xmms0 mem (by simp [guardInsts])
         (fun idx hidx => by simp only [List.getElem_toArray, List.getElem_append_right (Nat.le_add_right pfx.length idx), Nat.add_sub_cancel_left]; rfl)
         (guardInsts_isCall _ _ _ _ _ _) hexG1
       have hfrEq : ({ fr' with pos := pfx.length, env := fr'.env } : Frame) = fr' := by cases fr'; simp_all
-      simpa [hfrEq, guardInsts] using h1
+      exact ⟨xmmsG1, by simpa [hfrEq, guardInsts] using h1⟩
     by_cases htake1 : 31 ≤ ((d - sv1) + 15).toNat
     · -- First guard passes → `check2` (`hf.off l + 1`)
       have hdec1 : decide (31 ≤ ((d - sv1) + 15).toNat) = true := decide_eq_true htake1
       have hstepJcc1 := xv_step_guard_jcc (q := optProgramGuard q) (fr' := { fr' with pos := pfx.length + 4, env := σ1 })
-        (rest' := rest') (mem := mem) (ctx := ctx) (rOff := r3) (fast := hf.off l + 1) (slow := hf.off l + 3)
+        (rest' := rest') (xmms := xmmsG1) (mem := mem) (ctx := ctx) (rOff := r3) (fast := hf.off l + 1) (slow := hf.off l + 3)
         hfq' (by simpa [hlbl] using hbC1) (by simp [guardInsts]) rfl hr3Val
         (by rw [hdec1]; exact hbC2) rfl (by rw [hlbl, hdec1]; exact Nat.lt_add_of_pos_right (by decide))
       simp only [hdec1, ↓reduceIte] at hstepJcc1
@@ -7524,20 +7722,21 @@ private theorem exec_guard_diamond_star {q : VProgram} {f f' : Func VReg} {hf : 
       have hfrG2Dead : ∀ u, u ∉ hf.dead → σ2[u]? = fr'.env[u]? := fun u hu => by
         rw [hfrG2 u (fun e => hu (e ▸ hr4)) (fun e => hu (e ▸ hr5)) (fun e => hu (e ▸ hr6)) (fun e => hu (e ▸ hr7))]
         exact hfrG1Dead u hu
-      have hstarG2 : Sem.Star (Xv.step (optProgramGuard q))
-          { mem, ctx, stack := { fr' with label := hf.off l + 1, pos := 0, env := σ1 } :: rest' } 0
-          { mem, ctx, stack := { fr' with label := hf.off l + 1, pos := 4, env := σ2 } :: rest' } := by
-        simpa [guardInsts] using xv_star_seq (q := optProgramGuard q)
+      obtain ⟨xmmsG2, hstarG2⟩ : ∃ xmmsG2, Sem.Star (Xv.step (optProgramGuard q))
+          { mem, ctx, xmms := xmmsG1, stack := { fr' with label := hf.off l + 1, pos := 0, env := σ1 } :: rest' } 0
+          { mem, ctx, xmms := xmmsG2, stack := { fr' with label := hf.off l + 1, pos := 4, env := σ2 } :: rest' } := by
+        obtain ⟨xmmsG2, h1⟩ := xv_star_seq (q := optProgramGuard q)
           (fr := { fr' with label := hf.off l + 1, pos := 0, env := σ1 }) (rest := rest')
-          hfq' hbC2 (guardInsts h.dst s2 r4 r5 r6 r7) 0 σ1 mem (by simp [guardInsts])
+          hfq' hbC2 (guardInsts h.dst s2 r4 r5 r6 r7) 0 σ1 xmmsG1 mem (by simp [guardInsts])
           (fun idx hidx => by simp only [List.getElem_toArray, Nat.zero_add]; rfl)
           (guardInsts_isCall _ _ _ _ _ _) hexG2
+        exact ⟨xmmsG2, by simpa [guardInsts] using h1⟩
       by_cases htake2 : 31 ≤ ((d - sv2) + 15).toNat
       · -- Both guards pass → `fast` (`hf.off l + 2`) → `join` (`hf.off l + 6`)
         have hdec2 : decide (31 ≤ ((d - sv2) + 15).toNat) = true := decide_eq_true htake2
         have hstepJcc2 := xv_step_guard_jcc (q := optProgramGuard q)
           (fr' := { fr' with label := hf.off l + 1, pos := 4, env := σ2 })
-          (rest' := rest') (mem := mem) (ctx := ctx) (rOff := r7) (fast := hf.off l + 2) (slow := hf.off l + 4)
+          (rest' := rest') (xmms := xmmsG2) (mem := mem) (ctx := ctx) (rOff := r7) (fast := hf.off l + 2) (slow := hf.off l + 4)
           hfq' hbC2 (by simp [guardInsts]) rfl hr7Val (by rw [hdec2]; exact hbFast) rfl
           (by rw [hdec2]; exact Nat.add_lt_add_left (by decide) _)
         simp only [hdec2, ↓reduceIte] at hstepJcc2
@@ -7555,73 +7754,78 @@ private theorem exec_guard_diamond_star {q : VProgram} {f f' : Func VReg} {hf : 
             simp only [InterleavedHit.vecInst, Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hex2
             obtain ⟨_, _, _, _, _, _, _, _, hret⟩ := hex2; cases hret; rfl
           rwa [hσ2Eq] at hex2
+        have hvec2X := execXmm_of_exec' (xmms := xmmsG2) hvec2
         have hstepFast : Xv.step (optProgramGuard q)
-            { mem, ctx, stack := { fr' with label := hf.off l + 2, pos := 0, env := σ2 } :: rest' } =
-            .next { mem := mem', ctx, stack := { fr' with label := hf.off l + 2, pos := 1, env := σ2 } :: rest' } false := by
-          have hs := step_noncall (q := optProgramGuard q) (mem := mem) (ctx := ctx)
+            { mem, ctx, xmms := xmmsG2, stack := { fr' with label := hf.off l + 2, pos := 0, env := σ2 } :: rest' } =
+            .next { mem := mem', ctx, xmms := (xmmsG2.clear .xmm0).clear .xmm1, stack := { fr' with label := hf.off l + 2, pos := 1, env := σ2 } :: rest' } false := by
+          have hs := step_noncall (q := optProgramGuard q) (mem := mem) (ctx := ctx) (xmms := xmmsG2)
             (fr := { fr' with label := hf.off l + 2, pos := 0, env := σ2 }) (rest := rest')
             hfq' hbFast (by simp) (by rfl)
-          simpa [hvec2] using hs
+          simp only [List.getElem_toArray, List.getElem_singleton] at hs
+          rw [hvec2X] at hs
+          simpa [InterleavedHit.vecInst, xmmAfter] using hs
         have hstepJoin := xv_step_internal_jmp (q := optProgramGuard q)
           (fr' := { fr' with label := hf.off l + 2, pos := 1, env := σ2 }) (rest' := rest')
-          (mem := mem') (ctx := ctx) (tgt := hf.off l + 6) hfq' hbFast (by simp) rfl hbJoin rfl
+          (xmms := (xmmsG2.clear .xmm0).clear .xmm1) (mem := mem') (ctx := ctx) (tgt := hf.off l + 6) hfq' hbFast (by simp) rfl hbJoin rfl
           (Nat.add_lt_add_left (by decide) _)
-        refine ⟨σ2, ?_, hfrEnvEq σ2 hfrG2Dead⟩
+        refine ⟨σ2, (xmmsG2.clear .xmm0).clear .xmm1, ?_, hfrEnvEq σ2 hfrG2Dead⟩
         simp only [hchk2]
         exact hstarG1.trans (Sem.Star.free hstepJcc1 (hstarG2.trans (Sem.Star.free hstepJcc2 (Sem.Star.free hstepFast (Sem.Star.single hstepJoin)))))
       · -- Second guard fails → `slow2` (`hf.off l + 4`) → `slow` (`hf.off l + 5`) → `join` (`hf.off l + 6`)
         have hdec2 : decide (31 ≤ ((d - sv2) + 15).toNat) = false := decide_eq_false htake2
         have hstepJcc2 := xv_step_guard_jcc (q := optProgramGuard q)
           (fr' := { fr' with label := hf.off l + 1, pos := 4, env := σ2 })
-          (rest' := rest') (mem := mem) (ctx := ctx) (rOff := r7) (fast := hf.off l + 2) (slow := hf.off l + 4)
+          (rest' := rest') (xmms := xmmsG2) (mem := mem) (ctx := ctx) (rOff := r7) (fast := hf.off l + 2) (slow := hf.off l + 4)
           hfq' hbC2 (by simp [guardInsts]) rfl hr7Val (by rw [hdec2]; exact hbS2) rfl
           (by rw [hdec2]; exact Nat.add_lt_add_left (by decide) _)
         simp only [hdec2, Bool.false_eq_true, ↓reduceIte] at hstepJcc2
         have hstepS2 := xv_step_internal_jmp (q := optProgramGuard q)
           (fr' := { fr' with label := hf.off l + 4, pos := 0, env := σ2 }) (rest' := rest')
-          (mem := mem) (ctx := ctx) (tgt := hf.off l + 5) hfq' hbS2 rfl rfl hbSlow rfl
+          (xmms := xmmsG2) (mem := mem) (ctx := ctx) (tgt := hf.off l + 5) hfq' hbS2 rfl rfl hbSlow rfl
           (Nat.add_lt_add_left (by decide) _)
         have hag2 : ∀ u ∈ h.vecInst.uses, ρ₀[u]? = σ2[u]? := fun u hu => by
           rw [hfrG2Dead u (hvecAv u hu)]; exact hag u hu
         obtain ⟨_, _, ⟨σ3, hexSlow2, hfrSlow2⟩, _⟩ := hsem ρ₀ σ2 mem ctx ρ' mem' hex hag2
-        have hstarSlow : Sem.Star (Xv.step (optProgramGuard q))
-            { mem, ctx, stack := { fr' with label := hf.off l + 5, pos := 0, env := σ2 } :: rest' } 0
-            { mem := mem', ctx, stack := { fr' with label := hf.off l + 5, pos := h.seg.length, env := σ3 } :: rest' } := by
-          simpa using xv_star_seq (q := optProgramGuard q)
+        obtain ⟨xmmsS, hstarSlow⟩ : ∃ xmmsS, Sem.Star (Xv.step (optProgramGuard q))
+            { mem, ctx, xmms := xmmsG2, stack := { fr' with label := hf.off l + 5, pos := 0, env := σ2 } :: rest' } 0
+            { mem := mem', ctx, xmms := xmmsS, stack := { fr' with label := hf.off l + 5, pos := h.seg.length, env := σ3 } :: rest' } := by
+          obtain ⟨xmmsS, h1⟩ := xv_star_seq (q := optProgramGuard q)
             (fr := { fr' with label := hf.off l + 5, pos := 0, env := σ2 }) (rest := rest')
-            hfq' hbSlow h.seg 0 σ2 mem (by simp) (fun idx hidx => by simp) hnc hexSlow2
+            hfq' hbSlow h.seg 0 σ2 xmmsG2 mem (by simp) (fun idx hidx => by simp) hnc hexSlow2
+          exact ⟨xmmsS, by simpa using h1⟩
         have hstepJoin := xv_step_internal_jmp (q := optProgramGuard q)
           (fr' := { fr' with label := hf.off l + 5, pos := h.seg.length, env := σ3 }) (rest' := rest')
-          (mem := mem') (ctx := ctx) (tgt := hf.off l + 6) hfq' hbSlow (by simp) rfl hbJoin rfl
+          (xmms := xmmsS) (mem := mem') (ctx := ctx) (tgt := hf.off l + 6) hfq' hbSlow (by simp) rfl hbJoin rfl
           (Nat.add_lt_add_left (by decide) _)
-        refine ⟨σ3, ?_, hfrEnvEq σ3 (fun u hu => by rw [hfrSlow2 u (fun hm => hu (hdeadSub u hm))]; exact hfrG2Dead u hu)⟩
+        refine ⟨σ3, xmmsS, ?_, hfrEnvEq σ3 (fun u hu => by rw [hfrSlow2 u (fun hm => hu (hdeadSub u hm))]; exact hfrG2Dead u hu)⟩
         simp only [hchk2]
         exact hstarG1.trans (Sem.Star.free hstepJcc1 (hstarG2.trans (Sem.Star.free hstepJcc2 (Sem.Star.free hstepS2 (hstarSlow.trans (Sem.Star.single hstepJoin))))))
     · -- First guard fails → `slow1` (`hf.off l + 3`) → `slow` (`hf.off l + 5`) → `join` (`hf.off l + 6`)
       have hdec1 : decide (31 ≤ ((d - sv1) + 15).toNat) = false := decide_eq_false htake1
       have hstepJcc1 := xv_step_guard_jcc (q := optProgramGuard q) (fr' := { fr' with pos := pfx.length + 4, env := σ1 })
-        (rest' := rest') (mem := mem) (ctx := ctx) (rOff := r3) (fast := hf.off l + 1) (slow := hf.off l + 3)
+        (rest' := rest') (xmms := xmmsG1) (mem := mem) (ctx := ctx) (rOff := r3) (fast := hf.off l + 1) (slow := hf.off l + 3)
         hfq' (by simpa [hlbl] using hbC1) (by simp [guardInsts]) rfl hr3Val
         (by rw [hdec1]; exact hbS1) rfl (by rw [hlbl, hdec1]; exact Nat.lt_add_of_pos_right (by decide))
       simp only [hdec1, Bool.false_eq_true, ↓reduceIte] at hstepJcc1
       have hstepS1 := xv_step_internal_jmp (q := optProgramGuard q)
         (fr' := { fr' with label := hf.off l + 3, pos := 0, env := σ1 }) (rest' := rest')
-        (mem := mem) (ctx := ctx) (tgt := hf.off l + 5) hfq' hbS1 rfl rfl hbSlow rfl
+        (xmms := xmmsG1) (mem := mem) (ctx := ctx) (tgt := hf.off l + 5) hfq' hbS1 rfl rfl hbSlow rfl
         (Nat.add_lt_add_left (by decide) _)
       have hag1 : ∀ u ∈ h.vecInst.uses, ρ₀[u]? = σ1[u]? := fun u hu => by
         rw [hfrG1Dead u (hvecAv u hu)]; exact hag u hu
       obtain ⟨_, _, ⟨σ2, hexSlow1, hfrSlow1⟩, _⟩ := hsem ρ₀ σ1 mem ctx ρ' mem' hex hag1
-      have hstarSlow : Sem.Star (Xv.step (optProgramGuard q))
-          { mem, ctx, stack := { fr' with label := hf.off l + 5, pos := 0, env := σ1 } :: rest' } 0
-          { mem := mem', ctx, stack := { fr' with label := hf.off l + 5, pos := h.seg.length, env := σ2 } :: rest' } := by
-        simpa using xv_star_seq (q := optProgramGuard q)
+      obtain ⟨xmmsS, hstarSlow⟩ : ∃ xmmsS, Sem.Star (Xv.step (optProgramGuard q))
+          { mem, ctx, xmms := xmmsG1, stack := { fr' with label := hf.off l + 5, pos := 0, env := σ1 } :: rest' } 0
+          { mem := mem', ctx, xmms := xmmsS, stack := { fr' with label := hf.off l + 5, pos := h.seg.length, env := σ2 } :: rest' } := by
+        obtain ⟨xmmsS, h1⟩ := xv_star_seq (q := optProgramGuard q)
           (fr := { fr' with label := hf.off l + 5, pos := 0, env := σ1 }) (rest := rest')
-          hfq' hbSlow h.seg 0 σ1 mem (by simp) (fun idx hidx => by simp) hnc hexSlow1
+          hfq' hbSlow h.seg 0 σ1 xmmsG1 mem (by simp) (fun idx hidx => by simp) hnc hexSlow1
+        exact ⟨xmmsS, by simpa using h1⟩
       have hstepJoin := xv_step_internal_jmp (q := optProgramGuard q)
         (fr' := { fr' with label := hf.off l + 5, pos := h.seg.length, env := σ2 }) (rest' := rest')
-        (mem := mem') (ctx := ctx) (tgt := hf.off l + 6) hfq' hbSlow (by simp) rfl hbJoin rfl
+        (xmms := xmmsS) (mem := mem') (ctx := ctx) (tgt := hf.off l + 6) hfq' hbSlow (by simp) rfl hbJoin rfl
         (Nat.add_lt_add_left (by decide) _)
-      refine ⟨σ2, ?_, hfrEnvEq σ2 (fun u hu => by rw [hfrSlow1 u (fun hm => hu (hdeadSub u hm))]; exact hfrG1Dead u hu)⟩
+      refine ⟨σ2, xmmsS, ?_, hfrEnvEq σ2 (fun u hu => by rw [hfrSlow1 u (fun hm => hu (hdeadSub u hm))]; exact hfrG1Dead u hu)⟩
       simp only [hchk2]
       exact hstarG1.trans (Sem.Star.free hstepJcc1 (Sem.Star.free hstepS1 (hstarSlow.trans (Sem.Star.single hstepJoin))))
 
@@ -7676,7 +7880,7 @@ private theorem takeEdge_step_rel_guard {q : VProgram} {f f' : Func VReg} {hf : 
     (hfn : fr'.fn = fr.fn) (hd : fr'.dsts = fr.dsts)
     (hjlbl : fr'.label = hf.off fr.label + splitBlockCount (hf.plans[fr.label]'(by rw [hf.plansLen]; exact hl)).2 - 1)
     (hfq : q.funcs[fr.fn]? = some f) (hfq' : (optProgramGuard q).funcs[fr'.fn]? = some f')
-    (hctx : s₂.ctx = s₁.ctx) (hmem : s₁.mem = s₂.mem)
+    (hctx : s₂.ctx = s₁.ctx) (hmem : s₁.mem = s₂.mem) (hxm : XmmSync q fr.fn s₁.xmms s₂.xmms)
     (heq : EnvEq hf.dead ρ σ) (he : ∀ u ∈ e.args, u ∉ hf.dead)
     (hrest : StackRelG q rest rest')
     (hs : Xv.takeEdge f s₁ fr rest ρ e = .next s₁' b) :
@@ -7708,7 +7912,7 @@ private theorem takeEdge_step_rel_guard {q : VProgram} {f f' : Func VReg} {hf : 
               obtain ⟨σ₁, hbp', heq₁⟩ := heq.bindParams hbp
               have hch : decide (hf.off e.target ≤ fr'.label) = decide (e.target ≤ fr.label) := by
                 rw [hjlbl]; exact hf.joinCharge fr.label hl e.target htLt
-              refine ⟨{ s₂ with stack := { fr' with label := hf.off e.target, pos := 0, env := σ₁ } :: rest' }, ?_, hctx, ?_, hrest⟩
+              refine ⟨{ s₂ with stack := { fr' with label := hf.off e.target, pos := 0, env := σ₁ } :: rest' }, ?_, hctx, hxm, ?_, hrest⟩
               · simp only [remapEdge, hra', htb0, hparams, hbp']
                 exact congrArg (Sem.Step.next _) hch
               refine ⟨hfn, hd, f, f', hfq, hfq', hf, .inl ⟨hmem, heq₁, fun htLt' => ?_⟩⟩
@@ -7719,7 +7923,7 @@ private theorem takeEdge_step_rel_guard {q : VProgram} {f f' : Func VReg} {hf : 
 
 /-- Helper: execute a single unchanged instruction step (either `call` or non-call) at a synced position. -/
 private theorem guard_step_unchanged {q : VProgram} {f f' : Func VReg} {hf : FuncOptGuard f f'}
-    {mem₁ : Memory} {ctx₁ : Word} {fr fr' : Frame} {rest rest' : List Frame}
+    {mem₁ : Memory} {ctx₁ : Word} {xmms₁ xmms₂ : X86.Xmms} {fr fr' : Frame} {rest rest' : List Frame}
     {s₁' : State} {ch : Bool} {b b' : Block VReg}
     (hl : fr.label < f.blocks.size) (hfn : fr'.fn = fr.fn) (hd : fr'.dsts = fr.dsts)
     (hfq : q.funcs[fr.fn]? = some f) (hfq' : (optProgramGuard q).funcs[fr'.fn]? = some f')
@@ -7727,11 +7931,12 @@ private theorem guard_step_unchanged {q : VProgram} {f f' : Func VReg} {hf : Fun
     (hlt : fr.pos < b.body.size) (hlt' : fr'.pos < b'.body.size)
     (hbiEq : b.body[fr.pos] = b'.body[fr'.pos])
     (havI : ∀ u ∈ b'.body[fr'.pos].uses, u ∉ hf.dead)
+    (hxm : XmmSync q fr.fn xmms₁ xmms₂)
     (heq : EnvEq hf.dead fr.env fr'.env)
     (hrest : StackRelG q rest rest')
     (hsyncNext : SyncPosG hf fr.label hl (fr.pos + 1) fr'.label (fr'.pos + 1))
-    (hs : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .next s₁' ch) :
-    ∃ s₂', Sem.Star (Xv.step (optProgramGuard q)) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } ch.toNat s₂' ∧
+    (hs : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .next s₁' ch) :
+    ∃ s₂', Sem.Star (Xv.step (optProgramGuard q)) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } ch.toNat s₂' ∧
       StateRelG q s₁' s₂' := by
   have hs0 := hs
   unfold Xv.step at hs
@@ -7751,10 +7956,10 @@ private theorem guard_step_unchanged {q : VProgram} {f f' : Func VReg} {hf : Fun
                 have havA : ∀ u ∈ args, u ∉ hf.dead := fun u hu => havI u (by simp [hinst, Inst.uses, hu])
                 have hread' : readAll fr'.env args = some vals := by rw [← readAll_congr heq havA, hread]
                 have hent' := enter_optProgramGuard hent
-                have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } =
-                    .next { mem := mem₁, ctx := ctx₁, stack := callee :: { fr' with pos := fr'.pos + 1, dsts := rets } :: rest' } true := by
+                have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+                    .next { mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty, stack := callee :: { fr' with pos := fr'.pos + 1, dsts := rets } :: rest' } true := by
                   unfold Xv.step; simp [hfq', hb', hlt', hinst, hread', hent']
-                refine ⟨_, Sem.Star.single hstep', rfl, topRelG_enter hent, StackRelG.cons ?_ hrest⟩
+                refine ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), topRelG_enter hent, StackRelG.cons ?_ hrest⟩
                 refine ⟨hfn, rfl, f, f', hfq, hfq', hf, heq, fun _ => hsyncNext⟩
     | op _ _ _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
     | fused _ _ _ _ _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
@@ -7762,33 +7967,65 @@ private theorem guard_step_unchanged {q : VProgram} {f f' : Func VReg} {hf : Fun
     | move _ _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
     | zero _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
     | vec16 _ _ _ _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
+    | vec _ => rw [hinst] at hcall; simp [Inst.isCall] at hcall
   · have hnc' : b'.body[fr'.pos].isCall = false := Bool.eq_false_iff.mpr hcall
     have hncS : b.body[fr.pos].isCall = false := by rw [hbiEq]; exact hnc'
-    have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hlt hncS
+    have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hlt hncS
     rw [hbiEq] at hs1
-    have hs' := step_noncall (q := optProgramGuard q) (mem := mem₁) (ctx := ctx₁) (rest := rest') hfq' hb' hlt' hnc'
-    cases hex : Inst.exec fr.env mem₁ ctx₁ b'.body[fr'.pos] with
+    have hs' := step_noncall (q := optProgramGuard q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₂) (rest := rest') hfq' hb' hlt' hnc'
+    cases hex : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ b'.body[fr'.pos] with
     | none =>
-        have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by rw [hs1, hex]
+        have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by rw [hs1, hex]
         rw [this] at hs0; cases hs0
     | some rm =>
-        have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } =
-            .next { mem := rm.2, ctx := ctx₁, stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
+        rcases rm with ⟨ρ₁, xmms₁', mem₁'⟩
+        have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } =
+            .next { mem := mem₁', ctx := ctx₁, xmms := xmms₁', stack := { fr with pos := fr.pos + 1, env := ρ₁ } :: rest } false := by
           rw [hs1, hex]
         rw [this] at hs0; cases hs0
-        obtain ⟨σ', hex', heq'⟩ := Inst.exec_congr heq havI hex
-        have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } =
-            .next { mem := rm.2, ctx := ctx₁, stack := { fr' with pos := fr'.pos + 1, env := σ' } :: rest' } false := by
-          rw [hs', hex']
-        refine ⟨_, Sem.Star.single hstep', rfl, ?_, hrest⟩
-        exact ⟨hfn, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun _ => hsyncNext⟩⟩
+        by_cases hfv : funcHasVec f = true
+        · have hxmEq : xmms₂ = xmms₁ := hxm f hfq hfv
+          subst hxmEq
+          cases hinst : b'.body[fr'.pos] with
+          | vec vi =>
+              rw [hinst] at hex
+              obtain ⟨σ', hex', heq'⟩ := vecInst_exec_congr heq (by rw [← hinst]; exact havI) hex
+              have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+                  .next { mem := mem₁', ctx := ctx₁, xmms := xmms₁', stack := { fr' with pos := fr'.pos + 1, env := σ' } :: rest' } false := by
+                rw [hs', hinst]; simp [Inst.execXmm, hex']
+              refine ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), ?_, hrest⟩
+              exact ⟨hfn, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun _ => hsyncNext⟩⟩
+          | _ =>
+              have hnv : ∀ vi, b'.body[fr'.pos] ≠ .vec vi := fun vi h => by rw [hinst] at h; cases h
+              obtain ⟨hex0, hxmOut⟩ := execXmm_to_exec hnv hex
+              obtain ⟨σ', hex', heq'⟩ := Inst.exec_congr heq havI hex0
+              have hxm' := execXmm_of_exec' (xmms := xmms₂) hex'
+              rw [← hxmOut] at hxm'
+              have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+                  .next { mem := mem₁', ctx := ctx₁, xmms := xmms₁', stack := { fr' with pos := fr'.pos + 1, env := σ' } :: rest' } false := by
+                rw [hs', hxm']
+              refine ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), ?_, hrest⟩
+              exact ⟨hfn, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun _ => hsyncNext⟩⟩
+        · have hfvF : funcHasVec f = false := Bool.eq_false_iff.mpr hfv
+          have hnv : ∀ vi, b'.body[fr'.pos] ≠ .vec vi := fun vi h =>
+            funcHasVec_false_ne_vec hfvF hb hlt vi (hbiEq.trans h)
+          obtain ⟨hex0, _⟩ := execXmm_to_exec hnv hex
+          obtain ⟨σ', hex', heq'⟩ := Inst.exec_congr heq havI hex0
+          have hxm' := execXmm_of_exec' (xmms := xmms₂) hex'
+          have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+              .next { mem := mem₁', ctx := ctx₁, xmms := xmmAfter b'.body[fr'.pos] xmms₂,
+                      stack := { fr' with pos := fr'.pos + 1, env := σ' } :: rest' } false := by
+            rw [hs', hxm']
+          refine ⟨_, Sem.Star.single hstep', rfl,
+            (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
+          exact ⟨hfn, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun _ => hsyncNext⟩⟩
 
 theorem optProgramGuard_lockstep (q : VProgram) :
     Validate.LockStep (Xv.step q) (Xv.step (optProgramGuard q)) (StateRelG q) where
   next := by
     intro s₁ s₁' s₂ ch hm hs
-    obtain ⟨mem₁, ctx₁, stack₁⟩ := s₁
-    obtain ⟨mem₂, ctx₂, stack₂⟩ := s₂
+    obtain ⟨mem₁, ctx₁, xmms₁, stack₁⟩ := s₁
+    obtain ⟨mem₂, ctx₂, xmms₂, stack₂⟩ := s₂
     obtain ⟨hctx, hst⟩ := hm
     dsimp only at hctx hst; subst ctx₂
     cases stack₁ with
@@ -7797,7 +8034,7 @@ theorem optProgramGuard_lockstep (q : VProgram) :
         cases stack₂ with
         | nil => exact False.elim hst
         | cons fr' rest' =>
-            obtain ⟨htop, hrest⟩ := hst
+            obtain ⟨hxm, htop, hrest⟩ := hst
             obtain ⟨hfn, hd, f, f', hfq, hfq', hf, hmode⟩ := htop
             rcases hmode with ⟨rfl, heq, hsyncAll⟩ | ⟨hl, pfx, h, j, ρ₀, hsp, hj1, hjlt, hpos, hlbl', hpos', heq0, hexTake⟩
             · -- Synced!
@@ -7823,7 +8060,7 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                         have hbiEq : b.body[fr.pos] = b.body[fr'.pos] := by congr 1; omega
                         have havI : ∀ u ∈ b.body[fr'.pos].uses, u ∉ hf.dead :=
                           hav.1 b.body[fr'.pos] (by rw [hbEq]; exact Array.getElem_mem_toList hlt')
-                        exact guard_step_unchanged hl hfn hd hfq hfq' hb hb' hltB hlt' hbiEq havI heq hrest
+                        exact guard_step_unchanged hl hfn hd hfq hfq' hb hb' hltB hlt' hbiEq havI hxm heq hrest
                           (by unfold SyncPosG; rw [hsp]; exact ⟨hlbl', by omega, by rw [hbEq]; omega⟩) hs0
                     | some p =>
                         rcases p with ⟨pfx, h⟩
@@ -7851,22 +8088,27 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                               have hbi' : (pfx ++ [h.vecInst] ++ h.rest).toArray[fr'.pos]'hlt' = pfx[fr.pos] := by
                                 simp only [List.getElem_toArray, List.append_assoc, hpos', List.getElem_append_left hltPfx]
                               exact guard_step_unchanged hl hfn hd hfq hfq' hb hb0 hltB hlt' (hbiPfx.trans hbi'.symm)
-                                (by rw [hbi']; exact havPfx) heq hrest hsyncNext hs0
+                                (by rw [hbi']; exact havPfx) hxm heq hrest hsyncNext hs0
                             · simp only [emitSplitBlocks, hc1, List.getElem_cons_zero] at hb0
                               let r0 := hf.freshBase + 8 * fr.label
                               have hlt' : fr'.pos < (pfx ++ guardInsts h.dst s r0 (r0 + 1) (r0 + 2) (r0 + 3)).toArray.size := by simp; omega
                               have hbi' : (pfx ++ guardInsts h.dst s r0 (r0 + 1) (r0 + 2) (r0 + 3)).toArray[fr'.pos]'hlt' = pfx[fr.pos] := by
                                 simp only [List.getElem_toArray, hpos', List.getElem_append_left hltPfx]
                               exact guard_step_unchanged hl hfn hd hfq hfq' hb hb0 hltB hlt' (hbiPfx.trans hbi'.symm)
-                                (by rw [hbi']; exact havPfx) heq hrest hsyncNext hs0
+                                (by rw [hbi']; exact havPfx) hxm heq hrest hsyncNext hs0
                             · simp only [emitSplitBlocks, hc2, List.getElem_cons_zero] at hb0
                               let r0 := hf.freshBase + 8 * fr.label
                               have hlt' : fr'.pos < (pfx ++ guardInsts h.dst s1 r0 (r0 + 1) (r0 + 2) (r0 + 3)).toArray.size := by simp; omega
                               have hbi' : (pfx ++ guardInsts h.dst s1 r0 (r0 + 1) (r0 + 2) (r0 + 3)).toArray[fr'.pos]'hlt' = pfx[fr.pos] := by
                                 simp only [List.getElem_toArray, hpos', List.getElem_append_left hltPfx]
                               exact guard_step_unchanged hl hfn hd hfq hfq' hb hb0 hltB hlt' (hbiPfx.trans hbi'.symm)
-                                (by rw [hbi']; exact havPfx) heq hrest hsyncNext hs0
+                                (by rw [hbi']; exact havPfx) hxm heq hrest hsyncNext hs0
                           · -- Start of `h.seg` (`fr.pos = pfx.length`)!
+                            have hfvF : funcHasVec f = false := by
+                              cases hfv : funcHasVec f
+                              · rfl
+                              · have hnone := hf.whenVec hfv fr.label hl
+                                rw [hnone] at hsp; cases hsp
                             have hposEq : fr.pos = pfx.length := by omega
                             have hposEq' : fr'.pos = pfx.length := by omega
                             have hsegPos : 0 < h.seg.length := by
@@ -7876,30 +8118,36 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                               rw [this]; simp only [hbodyFull, hposEq]
                               rw [List.getElem_append_left (by simp; omega), List.getElem_append_right (Nat.le_refl _)]
                               simp
+                            have hnv0 : ∀ vi, b.body[fr.pos] ≠ .vec vi := funcHasVec_false_ne_vec hfvF hb hltB
                             have hnotCall : b.body[fr.pos].isCall = false := by rw [hbiSeg]; exact hnc _ (List.getElem_mem hsegPos)
-                            have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hltB hnotCall
+                            have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hltB hnotCall
                             cases hex0 : Inst.exec fr.env mem₁ ctx₁ b.body[fr.pos] with
                             | none =>
-                                have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by rw [hs1, hex0]
+                                have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by
+                                  rw [hs1, Inst.execXmm_none_of_exec_none hnv0 hex0]
                                 rw [this] at hs0; cases hs0
                             | some rm =>
-                                have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } =
-                                    .next { mem := rm.2, ctx := ctx₁, stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
-                                  rw [hs1, hex0]
+                                have hxm0 := execXmm_of_exec' (xmms := xmms₁) hex0
+                                have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } =
+                                    .next { mem := rm.2, ctx := ctx₁, xmms := xmmAfter b.body[fr.pos] xmms₁,
+                                            stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
+                                  rw [hs1, hxm0]
                                 rw [this] at hs0; cases hs0
                                 rw [hbiSeg] at hex0
                                 have hexTake1 : execSeq fr.env mem₁ ctx₁ (h.seg.take 1) = some (rm.1, rm.2) :=
                                   execSeq_take_succ hsegPos rfl hex0
                                 by_cases hlen1 : 1 < h.seg.length
                                 · -- Enter mid-window (`j = 1`), target stutters!
-                                  refine ⟨_, Sem.Star.refl _, rfl, ?_, hrest⟩
+                                  refine ⟨_, Sem.Star.refl _, rfl,
+                                    (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
                                   exact ⟨hfn, hd, f, f', hfq, hfq', hf, .inr ⟨hl, pfx, h, 1, fr.env, hsp, Nat.le_refl 1, hlen1, by dsimp only; omega, hlbl', hposEq', heq, hexTake1⟩⟩
                                 · -- Degenerate length-1 `h.seg`: fire diamond immediately!
                                   have hlenEq1 : h.seg.length = 1 := by omega
                                   have htakeAll : h.seg.take 1 = h.seg := List.take_of_length_le (by omega)
                                   rw [htakeAll] at hexTake1
-                                  obtain ⟨σ', hstar, heq'⟩ := exec_guard_diamond_star (rest' := rest') hl hsp hfq' hlbl' hposEq' heq hexTake1
-                                  refine ⟨_, hstar, rfl, ?_, hrest⟩
+                                  obtain ⟨σ', xmms', hstar, heq'⟩ := exec_guard_diamond_star (rest' := rest') (xmms0 := xmms₂) hl hsp hfq' hlbl' hposEq' heq hexTake1
+                                  refine ⟨_, hstar, rfl,
+                                    (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
                                   refine ⟨hfn, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun _ => ?_⟩⟩
                                   unfold SyncPosG; rw [hsp]
                                   refine .inr ⟨0, Nat.zero_le _, by dsimp only; omega, ?_⟩
@@ -7928,7 +8176,7 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                               rw [List.getElem_append_right (by simp)]
                               congr 1; simp
                             exact guard_step_unchanged hl hfn hd hfq hfq' hb hbJ hltB hlt' (hbiRest.trans hbi'.symm)
-                              (by rw [hbi']; exact havRest) heq hrest
+                              (by rw [hbi']; exact havRest) hxm heq hrest
                               (by unfold SyncPosG; rw [hsp]; exact .inr ⟨r + 1, by omega, by omega, by simp [hc0, hlbl', hpos']; omega⟩) hs0
                           · rw [hc1] at hchkPos; obtain ⟨hlbl', hpos'⟩ := hchkPos
                             have hbJ := hf.blockGet fr.label hl 3 (by simp [hsp, splitBlockCount, hc1])
@@ -7936,7 +8184,7 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                             have hlt' : fr'.pos < h.rest.toArray.size := by simp; omega
                             have hbi' : h.rest.toArray[fr'.pos]'hlt' = h.rest[r] := by simp [hpos']
                             exact guard_step_unchanged hl hfn hd hfq hfq' hb hbJ hltB hlt' (hbiRest.trans hbi'.symm)
-                              (by rw [hbi']; exact havRest) heq hrest
+                              (by rw [hbi']; exact havRest) hxm heq hrest
                               (by unfold SyncPosG; rw [hsp]; exact .inr ⟨r + 1, by omega, by omega, by simp [hc1, hlbl', hpos']⟩) hs0
                           · rw [hc2] at hchkPos; obtain ⟨hlbl', hpos'⟩ := hchkPos
                             have hbJ := hf.blockGet fr.label hl 6 (by simp [hsp, splitBlockCount, hc2])
@@ -7944,7 +8192,7 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                             have hlt' : fr'.pos < h.rest.toArray.size := by simp; omega
                             have hbi' : h.rest.toArray[fr'.pos]'hlt' = h.rest[r] := by simp [hpos']
                             exact guard_step_unchanged hl hfn hd hfq hfq' hb hbJ hltB hlt' (hbiRest.trans hbi'.symm)
-                              (by rw [hbi']; exact havRest) heq hrest
+                              (by rw [hbi']; exact havRest) hxm heq hrest
                               (by unfold SyncPosG; rw [hsp]; exact .inr ⟨r + 1, by omega, by omega, by simp [hc2, hlbl', hpos']⟩) hs0
                   · -- At terminator (`fr.pos = b.body.size`)!
                     have hposSize : fr.pos = f.blocks[fr.label].body.size := by
@@ -7971,7 +8219,7 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                     | jmp e =>
                         simp only [ht] at hs
                         have he : ∀ u ∈ e.args, u ∉ hf.dead := fun u hu => havTE u (by simp [ht, Term.edgeUses, Term.edges, hu])
-                        obtain ⟨s₂', hte', hrel'⟩ := takeEdge_step_rel_guard hl hfn hd hjlbl hfq hfq' rfl rfl heq he hrest hs
+                        obtain ⟨s₂', hte', hrel'⟩ := takeEdge_step_rel_guard (s₁ := { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest }) (s₂ := { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' }) hl hfn hd hjlbl hfq hfq' rfl rfl hxm heq he hrest hs
                         refine ⟨s₂', Sem.Star.single ?_, hrel'⟩
                         unfold Xv.step; simp [hfq', hjb, hnotLt', hjterm, ht, remapTerm]; exact hte'
                     | jcc p pargs defs c t e =>
@@ -7986,9 +8234,9 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                             have he : ∀ u ∈ (if taken then t else e).args, u ∉ hf.dead := fun u hu => by
                               apply havTE u; rw [ht]; simp [Term.edgeUses, Term.edges]; cases taken <;> simp_all
                             obtain ⟨s₂', hte', hrel'⟩ :=
-                              takeEdge_step_rel_guard (s₁ := { mem := mem₁', ctx := ctx₁, stack := fr :: rest })
-                                (s₂ := { mem := mem₁', ctx := ctx₁, stack := fr' :: rest' })
-                                hl hfn hd hjlbl hfq hfq' rfl rfl heq₁ he hrest hs
+                              takeEdge_step_rel_guard (s₁ := { mem := mem₁', ctx := ctx₁, xmms := xmms₁, stack := fr :: rest })
+                                (s₂ := { mem := mem₁', ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' })
+                                hl hfn hd hjlbl hfq hfq' rfl rfl hxm heq₁ he hrest hs
                             refine ⟨s₂', Sem.Star.single ?_, hrel'⟩
                             unfold Xv.step; simp only [hfq', hjb, hnotLt', ↓reduceDIte, hjterm, ht, remapTerm, hj']
                             cases taken <;> simpa using hte'
@@ -8015,10 +8263,10 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                                             have hread' : readAll fr'.env vs = some vals := by rw [← readAll_congr heq havR, hread]
                                             obtain ⟨cfn, chd, cf, cf', chfq, chfq', chf, cheq, chsync⟩ := hcal
                                             obtain ⟨σ₁, hbp', cheq'⟩ := cheq.bindParams hbp
-                                            have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, stack := fr' :: caller' :: rest1' } =
-                                                .next { mem := mem₁, ctx := ctx₁, stack := { caller' with env := σ₁, dsts := [] } :: rest1' } false := by
+                                            have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: caller' :: rest1' } =
+                                                .next { mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty, stack := { caller' with env := σ₁, dsts := [] } :: rest1' } false := by
                                               unfold Xv.step; simp [hfq', hjb, hnotLt', hjterm, ht, remapTerm, hread', chd, hbp']
-                                            refine ⟨_, Sem.Star.single hstep', rfl, ?_, hrest1⟩
+                                            refine ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), ?_, hrest1⟩
                                             exact ⟨cfn, rfl, cf, cf', chfq, chfq', chf, .inl ⟨rfl, cheq', chsync⟩⟩
                     | tail g args =>
                         simp only [ht] at hs
@@ -8033,13 +8281,18 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                                 have havT : ∀ u ∈ args, u ∉ hf.dead := fun u hu => havTU u (by simp [ht, Term.uses, hu])
                                 have hread' : readAll fr'.env args = some vals := by rw [← readAll_congr heq havT, hread]
                                 have hent' := enter_optProgramGuard hent
-                                have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } =
-                                    .next { mem := mem₁, ctx := ctx₁, stack := callee :: rest' } true := by
+                                have hstep' : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
+                                    .next { mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty, stack := callee :: rest' } true := by
                                   unfold Xv.step; simp [hfq', hjb, hnotLt', hjterm, ht, remapTerm, hread', hent']
-                                exact ⟨_, Sem.Star.single hstep', rfl, topRelG_enter hent, hrest⟩
+                                exact ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), topRelG_enter hent, hrest⟩
                     | fail r => rw [ht] at hs; simp at hs
                     | trap => rw [ht] at hs; simp at hs
             · -- Mid-window (`1 ≤ j < h.seg.length`)
+              have hfvF : funcHasVec f = false := by
+                cases hfv : funcHasVec f
+                · rfl
+                · have hnone := hf.whenVec hfv fr.label hl
+                  rw [hnone] at hsp; cases hsp
               have hb : f.blocks[fr.label]? = some f.blocks[fr.label] := Array.getElem?_eq_getElem hl
               obtain ⟨tail, hbodyEq, hmI⟩ := hf.planSpec fr.label hl pfx h hsp
               obtain ⟨htailEq, _, hnc, _, _, _⟩ := matchInterleaved_sound hmI
@@ -8053,30 +8306,36 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                 rw [this]; simp only [hbodyFull, hpos]
                 rw [List.getElem_append_left (by simp; omega), List.getElem_append_right (by omega)]
                 congr 1; omega
+              have hnvj : ∀ vi, f.blocks[fr.label].body[fr.pos] ≠ .vec vi := funcHasVec_false_ne_vec hfvF hb hposLtB
               have hnotCall : f.blocks[fr.label].body[fr.pos].isCall = false := by
                 rw [hbi]; exact hnc _ (List.getElem_mem hjlt)
-              have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hposLtB hnotCall
+              have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB hnotCall
               cases hexj : Inst.exec fr.env mem₁ ctx₁ f.blocks[fr.label].body[fr.pos] with
               | none =>
-                  have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by rw [hs1, hexj]
+                  have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by
+                    rw [hs1, Inst.execXmm_none_of_exec_none hnvj hexj]
                   rw [this] at hs; cases hs
               | some rm =>
-                  have : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } =
-                      .next { mem := rm.2, ctx := ctx₁, stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
-                    rw [hs1, hexj]
+                  have hxmj := execXmm_of_exec' (xmms := xmms₁) hexj
+                  have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } =
+                      .next { mem := rm.2, ctx := ctx₁, xmms := xmmAfter f.blocks[fr.label].body[fr.pos] xmms₁,
+                              stack := { fr with pos := fr.pos + 1, env := rm.1 } :: rest } false := by
+                    rw [hs1, hxmj]
                   rw [this] at hs; cases hs
                   rw [hbi] at hexj
                   have hexNext := execSeq_take_succ hjlt hexTake hexj
                   by_cases hmore : j + 1 < h.seg.length
                   · -- Still inside window: target stutters!
-                    refine ⟨_, Sem.Star.refl _, rfl, ?_, hrest⟩
+                    refine ⟨_, Sem.Star.refl _, rfl,
+                      (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
                     exact ⟨hfn, hd, f, f', hfq, hfq', hf, .inr ⟨hl, pfx, h, j + 1, ρ₀, hsp, by omega, hmore, by dsimp only; omega, hlbl', hpos', heq0, hexNext⟩⟩
                   · -- Final instruction of window: fire guarded diamond in 0 ticks and re-sync at suffix `r = 0`!
                     have hlenEq : j + 1 = h.seg.length := by omega
                     have htakeAll : h.seg.take (j + 1) = h.seg := List.take_of_length_le (by omega)
                     rw [htakeAll] at hexNext
-                    obtain ⟨σ', hstar, heq'⟩ := exec_guard_diamond_star (rest' := rest') hl hsp hfq' hlbl' hpos' heq0 hexNext
-                    refine ⟨_, hstar, rfl, ?_, hrest⟩
+                    obtain ⟨σ', xmms', hstar, heq'⟩ := exec_guard_diamond_star (rest' := rest') (xmms0 := xmms₂) hl hsp hfq' hlbl' hpos' heq0 hexNext
+                    refine ⟨_, hstar, rfl,
+                      (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
                     refine ⟨hfn, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, heq', fun _ => ?_⟩⟩
                     unfold SyncPosG; rw [hsp]
                     refine .inr ⟨0, Nat.zero_le _, by dsimp only; omega, ?_⟩
@@ -8086,8 +8345,8 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                     · simp [hc2]
   final := by
     intro s₁ s₂ r hm hf hr
-    obtain ⟨mem₁, ctx₁, stack₁⟩ := s₁
-    obtain ⟨mem₂, ctx₂, stack₂⟩ := s₂
+    obtain ⟨mem₁, ctx₁, xmms₁, stack₁⟩ := s₁
+    obtain ⟨mem₂, ctx₂, xmms₂, stack₂⟩ := s₂
     obtain ⟨hctx, hst⟩ := hm
     dsimp only at hctx hst; subst ctx₂
     cases stack₁ with
@@ -8096,19 +8355,19 @@ theorem optProgramGuard_lockstep (q : VProgram) :
         cases stack₂ with
         | nil => exact False.elim hst
         | cons fr' rest' =>
-            obtain ⟨htop, hrest⟩ := hst
+            obtain ⟨hxm, htop, hrest⟩ := hst
             obtain ⟨hfn, hd, f, f', hfq, hfq', hf', hmode⟩ := htop
             rcases hmode with ⟨rfl, heq, hsyncAll⟩ | ⟨hl, pfx, h, j, _, hsp, _, hjlt, hpos, _, _, _, _⟩
             · -- Synced
               cases hb : f.blocks[fr.label]? with
               | none =>
-                  have hs : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by simp [Xv.step, hfq, hb]
+                  have hs : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by simp [Xv.step, hfq, hb]
                   rw [hs] at hf; cases hf; exact absurd rfl hr
               | some b =>
                   have hl : fr.label < f.blocks.size := (Array.getElem?_eq_some_iff.mp hb).1
                   have hbEq : f.blocks[fr.label] = b := (Array.getElem?_eq_some_iff.mp hb).2
                   by_cases hltB : fr.pos < b.body.size
-                  · have hst1 := step_body_stuck_or_next (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hltB
+                  · have hst1 := step_body_stuck_or_next (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hltB
                     rcases hst1 with hst1 | ⟨_, _, hst1⟩
                     · rw [hst1] at hf; cases hf; exact absurd rfl hr
                     · rw [hst1] at hf; cases hf
@@ -8133,21 +8392,21 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                     refine ⟨_, Sem.Star.refl _, ?_⟩
                     cases ht : b.term with
                     | fail res =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .fail res := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .fail res := by
                           simp [Xv.step, hfq, hb, hltB, ht]
-                        have h2 : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } = .fail res := by
+                        have h2 : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } = .fail res := by
                           simp [Xv.step, hfq', hjb, hnotLt', hjterm, ht, remapTerm]
                         rw [h1] at hf; rw [h2]; exact hf
                     | trap =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .trap := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .trap := by
                           simp [Xv.step, hfq, hb, hltB, ht]
-                        have h2 : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, stack := fr' :: rest' } = .trap := by
+                        have h2 : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } = .trap := by
                           simp [Xv.step, hfq', hjb, hnotLt', hjterm, ht, remapTerm]
                         rw [h1] at hf; rw [h2]; exact hf
                     | ret vs =>
                         cases hread : readAll fr.env vs with
                         | none =>
-                            have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck := by
+                            have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by
                               simp [Xv.step, hfq, hb, hltB, ht, hread]
                             rw [h1] at hf; cases hf; exact absurd rfl hr
                         | some vals =>
@@ -8158,22 +8417,22 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                                 | nil =>
                                     have havR : ∀ u ∈ vs, u ∉ hf'.dead := fun u hu => havTU u (by simp [ht, Term.uses, hu])
                                     have hread' : readAll fr'.env vs = some vals := by rw [← readAll_congr heq havR, hread]
-                                    have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := [fr] } = .done (vals, mem₁) := by
+                                    have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := [fr] } = .done (vals, mem₁) := by
                                       simp [Xv.step, hfq, hb, hltB, ht, hread]
-                                    have h2 : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, stack := [fr'] } = .done (vals, mem₁) := by
+                                    have h2 : Xv.step (optProgramGuard q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := [fr'] } = .done (vals, mem₁) := by
                                       simp [Xv.step, hfq', hjb, hnotLt', hjterm, ht, remapTerm, hread']
                                     rw [h1] at hf; rw [h2]; exact hf
                             | cons caller rest1 =>
-                                have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: caller :: rest1 } = .stuck ∨
-                                    ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: caller :: rest1 } = .next s b0 := by
+                                have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: caller :: rest1 } = .stuck ∨
+                                    ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: caller :: rest1 } = .next s b0 := by
                                   unfold Xv.step; simp only [hfq, hb, hltB, ↓reduceDIte, ht, hread]
                                   cases Lir.bindParams caller.env caller.dsts vals <;> simp
                                 rcases h1 with h1 | ⟨_, _, h1⟩
                                 · rw [h1] at hf; cases hf; exact absurd rfl hr
                                 · rw [h1] at hf; cases hf
                     | jmp e =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck ∨
-                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .next s b0 := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck ∨
+                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .next s b0 := by
                           unfold Xv.step Xv.takeEdge; simp only [hfq, hb, hltB, ↓reduceDIte, ht]
                           cases readAll fr.env e.args with
                           | none => exact .inl rfl
@@ -8189,8 +8448,8 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                         · rw [h1] at hf; cases hf; exact absurd rfl hr
                         · rw [h1] at hf; cases hf
                     | jcc p pargs defs c t e =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck ∨
-                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .next s b0 := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck ∨
+                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .next s b0 := by
                           unfold Xv.step Xv.takeEdge; simp only [hfq, hb, hltB, ↓reduceDIte, ht]
                           cases execJcc p pargs defs c fr.env mem₁ ctx₁ with
                           | none => exact .inl rfl
@@ -8210,8 +8469,8 @@ theorem optProgramGuard_lockstep (q : VProgram) :
                         · rw [h1] at hf; cases hf; exact absurd rfl hr
                         · rw [h1] at hf; cases hf
                     | tail g args =>
-                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .stuck ∨
-                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, stack := fr :: rest } = .next s b0 := by
+                        have h1 : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck ∨
+                            ∃ s b0, Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .next s b0 := by
                           unfold Xv.step; simp only [hfq, hb, hltB, ↓reduceDIte, ht]
                           cases readAll fr.env args >>= Xv.enter q g <;> simp
                         rcases h1 with h1 | ⟨_, _, h1⟩
@@ -8224,7 +8483,7 @@ theorem optProgramGuard_lockstep (q : VProgram) :
               have hposLtB : fr.pos < f.blocks[fr.label].body.size := by
                 have := congrArg List.length hbodyEq
                 rw [htailEq, List.length_append, List.length_append, Array.length_toList] at this; omega
-              have hst1 := step_body_stuck_or_next (q := q) (mem := mem₁) (ctx := ctx₁) (rest := rest) hfq hb hposLtB
+              have hst1 := step_body_stuck_or_next (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB
               rcases hst1 with hst1 | ⟨_, _, hst1⟩
               · rw [hst1] at hf; cases hf; exact absurd rfl hr
               · rw [hst1] at hf; cases hf
@@ -8237,7 +8496,7 @@ theorem optProgramGuard_initial {q : VProgram} {args : List Word} {mem : Memory}
   obtain ⟨fr, hent, hret⟩ := hi; cases hret
   have hent' := enter_optProgramGuard hent
   have hmain : (optProgramGuard q).main = q.main := rfl
-  refine ⟨?_, rfl, topRelG_enter hent, StackRelG.nil⟩
+  refine ⟨?_, rfl, (fun _ _ _ => rfl), topRelG_enter hent, StackRelG.nil⟩
   rw [hmain, hent']; rfl
 
 theorem optProgramGuard_eval_eq (q : VProgram) {k : Nat} {args : List Word} {mem : Memory} {ctx : Word}
@@ -8260,7 +8519,7 @@ theorem optProgramGuard_sim (q : VProgram) (args : List Word) (mem : Memory) (ct
       obtain ⟨hi', hm⟩ := optProgramGuard_initial hi
       exact (optProgramGuard_lockstep q).sim hm (Xv.runs_eval hi) (Xv.runs_eval hi')
 
-/-! ## Section 7: Combined Pass 1 + Pass 2 entry points (`optFunc_spec`, `optProgram_eval_eq`, `optProgram_sim`) -/
+/-! ## Section 7: Combined Pass 1 + Pass 2 + Pass 3 entry points (`optFunc_spec`, `optProgram_eval_eq`, `optProgram_sim`) -/
 
 /-- Signature preservation witness for `optFunc` (used by `Backend/Proof/Funcs.lean`). -/
 structure FuncOpt (f f' : Func VReg) where
@@ -8271,11 +8530,15 @@ structure FuncOpt (f f' : Func VReg) where
 theorem optFunc_spec (f : Func VReg) : FuncOpt f (optFunc f) :=
   let h1 := optFuncLinear_spec f
   let h2 := optFuncGuard_spec (optFuncLinear f)
-  ⟨h2.params.trans h1.params, h2.results.trans h1.results, h2.conv.trans h1.conv⟩
+  let h3 := SinkJump.optFunc_spec (optFuncGuard (optFuncLinear f))
+  let h4 := RegSimd.optFunc_spec (Select.SinkJump.optFunc (optFuncGuard (optFuncLinear f)))
+  ⟨h4.1.trans (h3.1.trans (h2.params.trans h1.params)),
+   h4.2.1.trans (h3.2.1.trans (h2.results.trans h1.results)),
+   h4.2.2.trans (h3.2.2.trans (h2.conv.trans h1.conv))⟩
 
 private theorem optProgram_eq_compose (q : VProgram) :
-    optProgram q = optProgramGuard (optProgramLinear q) := by
-  unfold optProgram optProgramGuard optProgramLinear optFunc
+    optProgram q = Select.RegSimd.optProgram (Select.SinkJump.optProgram (optProgramGuard (optProgramLinear q))) := by
+  unfold optProgram Select.RegSimd.optProgram Select.SinkJump.optProgram optProgramGuard optProgramLinear optFunc
   cases q
   congr 1
   apply Array.ext'
@@ -8287,7 +8550,11 @@ theorem optProgram_eval_eq (q : VProgram) {k : Nat} {args : List Word} {mem : Me
   rw [optProgram_eq_compose]
   have h1 := optProgramLinear_eval_eq q hk
   have hk1 : Xv.eval (optProgramLinear q) k args mem ctx ≠ .stuck := by rwa [h1]
-  exact (optProgramGuard_eval_eq (optProgramLinear q) hk1).trans h1
+  have h2 := (optProgramGuard_eval_eq (optProgramLinear q) hk1).trans h1
+  have hk2 : Xv.eval (optProgramGuard (optProgramLinear q)) k args mem ctx ≠ .stuck := by rwa [h2]
+  have h3 := (SinkJump.optProgram_eval_eq (optProgramGuard (optProgramLinear q)) hk2).trans h2
+  have hk3 : Xv.eval (Select.SinkJump.optProgram (optProgramGuard (optProgramLinear q))) k args mem ctx ≠ .stuck := by rwa [h3]
+  exact (RegSimd.optProgram_eval_eq (Select.SinkJump.optProgram (optProgramGuard (optProgramLinear q))) hk3).trans h3
 
 theorem optProgram_sim (q : VProgram) (args : List Word) (mem : Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => Xv.eval q k args mem ctx) (fun k => Xv.eval (optProgram q) k args mem ctx) where

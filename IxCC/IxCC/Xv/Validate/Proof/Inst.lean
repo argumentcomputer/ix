@@ -191,10 +191,10 @@ theorem single_sound {c : Ctx} {a a' : AState} {o : X86.Op} {defs : List VReg}
 theorem op_sound {c : Ctx} {a a' : AState} {o : X86.Op} {defs : List VReg} {args : List (XArg VReg)}
     {ls : List Loc} {x : Inst Loc}
     (hv : stepInst c a (.op o defs args) ls = .ok a') (hsub : (Inst.op o defs args).substitute ls = some x)
-    {ρ ρ' : Env} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
     (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16) (hin : fr.inArgs.size = c.stackParams)
-    (hxv : (Inst.op o defs args).exec ρ mem ctx = some (ρ', mem')) :
-    ∃ regs' fr', Xl.execInst regs fr mem ctx x = some (regs', fr', mem') ∧ regs'.size = 16 ∧
+    (hxv : (Inst.op o defs args).execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    ∃ regs' fr', Xl.execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem') ∧ regs'.size = 16 ∧
       Xl.Frame.SameCtl fr fr' ∧ a'.Agree ρ' (Xl.read regs' fr') := by
   simp only [stepInst] at hv
   have hshapeRow : rowShapeOk o defs args false = true := by
@@ -202,10 +202,10 @@ theorem op_sound {c : Ctx} {a a' : AState} {o : X86.Op} {defs : List VReg} {args
     · simp [h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hv
     · rfl
   simp only [hshapeRow, ↓reduceIte] at hv
-  simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hxv
+  simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff] at hxv
   obtain ⟨bs, hbs, ⟨ρ₁, mem₁, fl⟩, hrun, he⟩ := hxv
   simp only [pure, Option.some.injEq, Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl⟩ := he
+  obtain ⟨rfl, rfl, rfl⟩ := he
   obtain ⟨pi, hfst, hsnd, -⟩ := Inst.pair_of_substitute hsub
   obtain ⟨pd, pa, rfl, -, -⟩ := Inst.map_eq_op hfst
   subst hsnd
@@ -221,10 +221,10 @@ theorem fused_sound {c : Ctx} {a a' : AState} {p q : X86.Op} {defs : List VReg}
     {pargs qargs : List (XArg VReg)} {ls : List Loc} {x : Inst Loc}
     (hv : stepInst c a (.fused p pargs q defs qargs) ls = .ok a')
     (hsub : (Inst.fused p pargs q defs qargs).substitute ls = some x)
-    {ρ ρ' : Env} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
     (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16) (hin : fr.inArgs.size = c.stackParams)
-    (hxv : (Inst.fused p pargs q defs qargs).exec ρ mem ctx = some (ρ', mem')) :
-    ∃ regs' fr', Xl.execInst regs fr mem ctx x = some (regs', fr', mem') ∧ regs'.size = 16 ∧
+    (hxv : (Inst.fused p pargs q defs qargs).execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    ∃ regs' fr', Xl.execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem') ∧ regs'.size = 16 ∧
       Xl.Frame.SameCtl fr fr' ∧ a'.Agree ρ' (Xl.read regs' fr') := by
   simp only [stepInst] at hv
   have hshapeRow : (rowShapeOk p [] pargs false && rowShapeOk q defs qargs true) = true := by
@@ -233,10 +233,10 @@ theorem fused_sound {c : Ctx} {a a' : AState} {p q : X86.Op} {defs : List VReg}
     · rfl
   simp only [hshapeRow, ↓reduceIte] at hv
   rw [Bool.and_eq_true] at hshapeRow
-  simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hxv
+  simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff] at hxv
   obtain ⟨pb, hpb, cb, hcb, ⟨ρ₁, mem₁, fl⟩, hrun, he⟩ := hxv
   simp only [pure, Option.some.injEq, Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl⟩ := he
+  obtain ⟨rfl, rfl, rfl⟩ := he
   obtain ⟨pi, hfst, hsnd, hcons⟩ := Inst.pair_of_substitute hsub
   obtain ⟨ppa, pd, pqa, rfl, rfl, rfl, rfl⟩ := Inst.map_eq_fused hfst
   subst hsnd
@@ -303,10 +303,10 @@ theorem fused_sound {c : Ctx} {a a' : AState} {p q : X86.Op} {defs : List VReg}
 
 theorem move_sound {c : Ctx} {a a' : AState} {dst src : VReg} {ls : List Loc} {x : Inst Loc}
     (hv : stepInst c a (.move dst src) ls = .ok a') (hsub : (Inst.move dst src).substitute ls = some x)
-    {ρ ρ' : Env} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
     (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16) (hin : fr.inArgs.size = c.stackParams)
-    (hxv : (Inst.move dst src).exec ρ mem ctx = some (ρ', mem')) :
-    ∃ regs' fr', Xl.execInst regs fr mem ctx x = some (regs', fr', mem') ∧ regs'.size = 16 ∧
+    (hxv : (Inst.move dst src).execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    ∃ regs' fr', Xl.execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem') ∧ regs'.size = 16 ∧
       Xl.Frame.SameCtl fr fr' ∧ a'.Agree ρ' (Xl.read regs' fr') := by
   rcases ls with _ | ⟨ls₁, _ | ⟨ld, _ | ⟨_, _⟩⟩⟩ <;> simp [Inst.substitute] at hsub
   subst hsub
@@ -321,9 +321,9 @@ theorem move_sound {c : Ctx} {a a' : AState} {dst src : VReg} {ls : List Loc} {x
   have hsrc : a.holds ls₁ src = true := by
     simpa [usesHold, usesOf, useAt, defAt] using hholds
   obtain ⟨w, hw, hr⟩ := hagree.holds hsrc
-  simp only [Inst.exec, Option.bind_eq_bind, hw, Option.bind_some, pure, Option.some.injEq,
+  simp only [Inst.execXmm, Option.bind_eq_bind, hw, Option.bind_some, pure, Option.some.injEq,
     Prod.mk.injEq] at hxv
-  obtain ⟨rfl, rfl⟩ := hxv
+  obtain ⟨rfl, rfl, rfl⟩ := hxv
   have hloc := hf.loc (defAt .any dst, ld) (by simp)
   have hok : WriteOk fr ld := by
     cases ld with
@@ -367,10 +367,10 @@ theorem zeroRow_run (core : X86.Core) (r : X86.GPR) :
 
 theorem zero_sound {c : Ctx} {a a' : AState} {y : VReg} {ls : List Loc} {x : Inst Loc}
     (hv : stepInst c a (.zero y) ls = .ok a') (hsub : (Inst.zero y).substitute ls = some x)
-    {ρ ρ' : Env} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
     (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16)
-    (hxv : (Inst.zero y).exec ρ mem ctx = some (ρ', mem')) :
-    ∃ regs' fr', Xl.execInst regs fr mem ctx x = some (regs', fr', mem') ∧ regs'.size = 16 ∧
+    (hxv : (Inst.zero y).execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    ∃ regs' fr', Xl.execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem') ∧ regs'.size = 16 ∧
       Xl.Frame.SameCtl fr fr' ∧ a'.Agree ρ' (Xl.read regs' fr') := by
   rcases ls with _ | ⟨l, _ | ⟨_, _⟩⟩ <;> simp [Inst.substitute] at hsub
   subst hsub
@@ -391,9 +391,9 @@ theorem zero_sound {c : Ctx} {a a' : AState} {y : VReg} {ls : List Loc} {x : Ins
     obtain ⟨core₁, f₁, hrun₁, hr₁, hm₁⟩ := zeroRow_run { registers := fun _ => 0, memory := mem } .rax
     obtain ⟨core₂, f₂, hrun₂, hr₂, hm₂⟩ :=
       zeroRow_run { registers := fun q => (regs.get q).getD 0, memory := mem } r
-    simp only [Inst.exec, hrun₁, Option.bind_eq_bind, Option.bind_some, pure, Option.some.injEq,
+    simp only [Inst.execXmm, hrun₁, Option.bind_eq_bind, Option.bind_some, pure, Option.some.injEq,
       Prod.mk.injEq] at hxv
-    obtain ⟨rfl, rfl⟩ := hxv
+    obtain ⟨rfl, rfl, rfl⟩ := hxv
     refine ⟨regs.set r (some (core₂.readReg r)), fr, ?_, by rw [Xl.Regs.size_set, hsize],
       Xl.Frame.SameCtl.refl _, ?_⟩
     · simp [Xl.execInst, hres, hrun₂, hm₁, hm₂, guard]
@@ -551,10 +551,10 @@ theorem vec16_sound {c : Ctx} {a a' : AState} {op : X86.Vec16Op} {dst : Amode VR
     {s1 s2 : Option (Amode VReg)} {ls : List Loc} {x : Inst Loc}
     (hv : stepInst c a (.vec16 op dst s1 s2) ls = .ok a')
     (hsub : (Inst.vec16 op dst s1 s2).substitute ls = some x)
-    {ρ ρ' : Env} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
     (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16)
-    (hxv : (Inst.vec16 op dst s1 s2).exec ρ mem ctx = some (ρ', mem')) :
-    ∃ regs' fr', Xl.execInst regs fr mem ctx x = some (regs', fr', mem') ∧ regs'.size = 16 ∧
+    (hxv : (Inst.vec16 op dst s1 s2).execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    ∃ regs' fr', Xl.execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem') ∧ regs'.size = 16 ∧
       Xl.Frame.SameCtl fr fr' ∧ a'.Agree ρ' (Xl.read regs' fr') := by
   simp only [Inst.substitute, Option.bind_eq_bind, Option.bind_eq_some_iff] at hsub
   obtain ⟨⟨dst', ls1⟩, hsd, ⟨s1', ls2⟩, hss1, ⟨s2', rest⟩, hss2, hguard⟩ := hsub
@@ -627,9 +627,9 @@ theorem vec16_sound {c : Ctx} {a a' : AState} {op : X86.Vec16Op} {dst : Amode VR
       intro p hp
       rw [← h2eq] at hp
       exact hAllHolds p (by rw [hzip]; exact List.mem_append_right _ hp)
-    simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+    simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
       Prod.mk.injEq] at hxv
-    obtain ⟨d, hd, os1, hos1, os2, hos2, m', hm', rfl, rfl⟩ := hxv
+    obtain ⟨d, hd, os1, hos1, os2, hos2, m', hm', rfl, rfl, rfl⟩ := hxv
     have hd' := evalAmode_sub_sound hagree hsd hcode_d hholds_d hd
     have hs1' := optEvalAmode_sub_sound hagree hss1 hcode_1 hholds_1 hos1
     have hs2' := optEvalAmode_sub_sound hagree hss2 hcode_2 hholds_2 hos2
@@ -648,13 +648,261 @@ theorem vec16_sound {c : Ctx} {a a' : AState} {op : X86.Vec16Op} {dst : Amode VR
     · rw [hdefs]
       exact hagree.define (by simp) (by simp) (by simp)
 
+private theorem vec_amode_sound {c : Ctx} {a a' : AState} {am : Amode VReg} {am' : Amode Loc}
+    {ls : List Loc} (hv : stepOperands c a (am.regs.map (useAt .reg)) ls false = .ok a')
+    (hsub : am.substitute ls = some (am', []))
+    {ρ : Env} {regs : Xl.Regs} {fr : Xl.Frame} {ctx w : Word}
+    (hagree : a.Agree ρ (Xl.read regs fr)) (hev : evalAmode ρ ctx am = some w) :
+    Xl.evalAmode regs ctx am' = some w ∧ a'.Agree ρ (Xl.read regs fr) := by
+  obtain ⟨_, hcode, huses, rfl⟩ := stepOperands_ok hv
+  have hf := operandCode_none hcode
+  have hAllCode : ∀ p ∈ (am.regs.map (useAt .reg)).zip ls, conOk p.1.con p.2 = true ∧ locCode c p.2 = none :=
+    fun p hp => ⟨hf.con p hp, hf.loc p hp⟩
+  have hAllHolds : ∀ p ∈ (am.regs.map (useAt .reg)).zip ls, a.holds p.2 p.1.v = true := by
+    intro p hp
+    have hk : p.1.kind = .use := by
+      have hm := List.of_mem_zip hp
+      simp only [List.mem_map] at hm
+      obtain ⟨_, _, he⟩ := hm.1
+      rw [← he]; rfl
+    exact List.all_eq_true.1 huses p (by simp [usesOf, hp, hk])
+  have hdefs : defsOfPairs ((am.regs.map (useAt .reg)).zip ls) = [] := by
+    have hnone : ∀ p ∈ (am.regs.map (useAt .reg)).zip ls, (p.1.kind == .define) = false := by
+      intro p hp
+      have hm := List.of_mem_zip hp
+      simp only [List.mem_map] at hm
+      obtain ⟨_, _, he⟩ := hm.1
+      rw [← he]; rfl
+    simp only [defsOfPairs, defsOf]
+    rw [List.filter_eq_nil_iff.2 (fun p hp => by simp [hnone p hp])]
+    rfl
+  refine ⟨evalAmode_sub_sound hagree hsub hAllCode hAllHolds hev, ?_⟩
+  rw [hdefs]
+  exact hagree.define (by simp) (by simp) (by simp)
+
+private theorem vec_gprDef_sound {c : Ctx} {a a' : AState} {y : VReg} {l : Loc}
+    (hv : stepOperands c a [defAt .reg y] [l] false = .ok a')
+    {ρ : Env} {regs : Xl.Regs} {fr : Xl.Frame} (w : Word)
+    (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16) :
+    ∃ r, l = .reg r ∧ Xl.reserved r = false ∧
+      (regs.set r (some w)).size = 16 ∧ a'.Agree (ρ.insert y w) (Xl.read (regs.set r (some w)) fr) := by
+  obtain ⟨-, hcode, -, rfl⟩ := stepOperands_ok hv
+  have hf := operandCode_none hcode
+  simp only [List.zip_cons_cons, List.zip_nil_right] at hf ⊢
+  have hcon := hf.con (defAt .reg y, l) (by simp)
+  have hloc := hf.loc (defAt .reg y, l) (by simp)
+  simp only [defAt] at hcon
+  cases l with
+  | reg r =>
+    have hres : Xl.reserved r = false := by
+      simp only [locCode] at hloc
+      split at hloc
+      · rename_i ha; exact reserved_false_of_allocatableIn ha
+      · cases hloc
+    refine ⟨r, rfl, hres, by rw [Xl.Regs.size_set, hsize], ?_⟩
+    simp only [defsOfPairs, defsOf, List.filter_cons, List.filter_nil, defAt, kind_define_beq_define,
+      ↓reduceIte, List.map_cons, List.map_nil]
+    refine hagree.define (fun v l h => ?_) (fun v hv => ?_) (fun l hl _ => ?_)
+    · simp only [List.mem_singleton, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨w, by simp, by rw [Xl.read_reg hres, Xl.Regs.get_set _ hsize, ite_eq_left rfl]⟩
+    · simp only [List.map_cons, List.map_nil, List.mem_singleton] at hv
+      rw [Std.HashMap.getElem?_insert]
+      have : (y == v) = false := by simpa [beq_iff_eq] using fun e => hv e.symm
+      simp [this]
+    · simp only [List.map_cons, List.map_nil, List.mem_singleton] at hl
+      cases l with
+      | reg q =>
+        by_cases hrq : Xl.reserved q = true
+        · simp [Xl.read, hrq]
+        · have hne : q ≠ r := fun e => hl (by subst e; rfl)
+          simp only [Xl.read, hrq, Bool.false_eq_true, ↓reduceIte]
+          rw [Xl.Regs.get_set _ hsize, ite_eq_right hne]
+      | _ => rfl
+  | slot _ | inArg _ | outArg _ => simp [conOk] at hcon
+
+private theorem vec_gprUse_sound {c : Ctx} {a a' : AState} {y : VReg} {l : Loc}
+    (hv : stepOperands c a [useAt .reg y] [l] false = .ok a')
+    {ρ : Env} {regs : Xl.Regs} {fr : Xl.Frame} {w : Word}
+    (hagree : a.Agree ρ (Xl.read regs fr)) (hy : ρ[y]? = some w) :
+    ∃ r, l = .reg r ∧ Xl.reserved r = false ∧ regs.get r = some w ∧ a'.Agree ρ (Xl.read regs fr) := by
+  obtain ⟨-, hcode, huses, ha'⟩ := stepOperands_ok hv
+  have hf := operandCode_none hcode
+  simp only [List.zip_cons_cons, List.zip_nil_right] at hf huses ha' ⊢
+  have hcon := hf.con (useAt .reg y, l) (by simp)
+  have hloc := hf.loc (useAt .reg y, l) (by simp)
+  have hhold : a.holds l y = true := by simpa [usesHold, usesOf, useAt] using huses
+  obtain ⟨w', hw', hr⟩ := hagree.holds hhold
+  rw [hy] at hw'; cases hw'
+  simp only [useAt] at hcon
+  cases l with
+  | reg r =>
+    have hres : Xl.reserved r = false := by
+      simp only [locCode] at hloc
+      split at hloc
+      · rename_i ha; exact reserved_false_of_allocatableIn ha
+      · cases hloc
+    rw [Xl.read_reg hres] at hr
+    refine ⟨r, rfl, hres, hr, ?_⟩
+    rw [ha']
+    simp only [defsOfPairs, defsOf, List.filter_cons, List.filter_nil, useAt,
+      kind_use_beq_define, Bool.false_eq_true, ↓reduceIte, List.map_nil]
+    exact hagree.define (by simp) (by simp) (by simp)
+  | slot _ | inArg _ | outArg _ => simp [conOk] at hcon
+
+theorem vec_sound {c : Ctx} {a a' : AState} {vi : VecInst VReg} {ls : List Loc} {x : Inst Loc}
+    (hv : stepInst c a (.vec vi) ls = .ok a')
+    (hsub : (Inst.vec vi).substitute ls = some x)
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
+    (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16)
+    (hxv : (Inst.vec vi).execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    ∃ regs' fr', Xl.execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem') ∧ regs'.size = 16 ∧
+      Xl.Frame.SameCtl fr fr' ∧ a'.Agree ρ' (Xl.read regs' fr') := by
+  have hv' : stepOperands c a vi.operands ls false = .ok a' := hv
+  simp only [Inst.substitute, Option.map_eq_map, Option.map_eq_some_iff] at hsub
+  obtain ⟨vi', hsub', rfl⟩ := hsub
+  cases vi with
+  | vload128 d src =>
+    simp only [VecInst.substitute, Option.bind_eq_bind, Option.bind_eq_some_iff] at hsub'
+    obtain ⟨⟨src', rest⟩, hs, hg⟩ := hsub'
+    cases rest with
+    | cons _ _ => simp [guard, failure] at hg
+    | nil =>
+      simp [guard] at hg; subst hg
+      simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hxv
+      obtain ⟨addr, haddr, hread⟩ := hxv
+      cases hmr : mem.read128? addr with
+      | error e => rw [hmr] at hread; cases hread
+      | ok v =>
+        rw [hmr] at hread
+        simp only [pure, Option.some.injEq, Prod.mk.injEq] at hread
+        obtain ⟨rfl, rfl, rfl⟩ := hread
+        obtain ⟨haddr', hag⟩ := vec_amode_sound hv' hs hagree haddr
+        exact ⟨regs, fr, by simp [Xl.execInst, Xl.execVecInst, haddr', hmr], hsize, Xl.Frame.SameCtl.refl _, hag⟩
+  | vstore128 dst s =>
+    simp only [VecInst.substitute, Option.bind_eq_bind, Option.bind_eq_some_iff] at hsub'
+    obtain ⟨⟨dst', rest⟩, hs, hg⟩ := hsub'
+    cases rest with
+    | cons _ _ => simp [guard, failure] at hg
+    | nil =>
+      simp [guard] at hg; subst hg
+      simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hxv
+      obtain ⟨addr, haddr, v, hvx, hwrite⟩ := hxv
+      cases hmw : mem.write128? addr v with
+      | error e => rw [hmw] at hwrite; cases hwrite
+      | ok m' =>
+        rw [hmw] at hwrite
+        simp only [pure, Option.some.injEq, Prod.mk.injEq] at hwrite
+        obtain ⟨rfl, rfl, rfl⟩ := hwrite
+        obtain ⟨haddr', hag⟩ := vec_amode_sound hv' hs hagree haddr
+        exact ⟨regs, fr, by simp [Xl.execInst, Xl.execVecInst, haddr', hvx, hmw], hsize, Xl.Frame.SameCtl.refl _, hag⟩
+  | vmov d s =>
+    cases ls with
+    | cons _ _ => simp [VecInst.substitute, guard, failure] at hsub'
+    | nil =>
+      simp [VecInst.substitute, guard] at hsub'; subst hsub'
+      obtain ⟨_, _, _, ha'⟩ := stepOperands_ok hv'
+      simp only [VecInst.operands, List.zip_nil_left, defsOfPairs, defsOf, List.filter_nil, List.map_nil] at ha'
+      simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+        Option.some.injEq, Prod.mk.injEq] at hxv
+      obtain ⟨v, hvx, rfl, rfl, rfl⟩ := hxv
+      exact ⟨regs, fr, by simp [Xl.execInst, Xl.execVecInst, hvx], hsize, Xl.Frame.SameCtl.refl _,
+        by rw [ha']; exact hagree.define (by simp) (by simp) (by simp)⟩
+  | vzero d =>
+    cases ls with
+    | cons _ _ => simp [VecInst.substitute, guard, failure] at hsub'
+    | nil =>
+      simp [VecInst.substitute, guard] at hsub'; subst hsub'
+      obtain ⟨_, _, _, ha'⟩ := stepOperands_ok hv'
+      simp only [VecInst.operands, List.zip_nil_left, defsOfPairs, defsOf, List.filter_nil, List.map_nil] at ha'
+      simp only [Inst.execXmm, VecInst.exec, pure, Option.some.injEq, Prod.mk.injEq] at hxv
+      obtain ⟨rfl, rfl, rfl⟩ := hxv
+      exact ⟨regs, fr, by simp [Xl.execInst, Xl.execVecInst], hsize, Xl.Frame.SameCtl.refl _,
+        by rw [ha']; exact hagree.define (by simp) (by simp) (by simp)⟩
+  | vbin op d s =>
+    cases ls with
+    | cons _ _ => simp [VecInst.substitute, guard, failure] at hsub'
+    | nil =>
+      simp [VecInst.substitute, guard] at hsub'; subst hsub'
+      obtain ⟨_, _, _, ha'⟩ := stepOperands_ok hv'
+      simp only [VecInst.operands, List.zip_nil_left, defsOfPairs, defsOf, List.filter_nil, List.map_nil] at ha'
+      simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+        Option.some.injEq, Prod.mk.injEq] at hxv
+      obtain ⟨v1, hv1, v2, hv2, rfl, rfl, rfl⟩ := hxv
+      exact ⟨regs, fr, by simp [Xl.execInst, Xl.execVecInst, hv1, hv2], hsize, Xl.Frame.SameCtl.refl _,
+        by rw [ha']; exact hagree.define (by simp) (by simp) (by simp)⟩
+  | vshift op d imm =>
+    cases ls with
+    | cons _ _ => simp [VecInst.substitute, guard, failure] at hsub'
+    | nil =>
+      simp [VecInst.substitute, guard] at hsub'; subst hsub'
+      obtain ⟨_, _, _, ha'⟩ := stepOperands_ok hv'
+      simp only [VecInst.operands, List.zip_nil_left, defsOfPairs, defsOf, List.filter_nil, List.map_nil] at ha'
+      simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+        Option.some.injEq, Prod.mk.injEq] at hxv
+      obtain ⟨v, hvx, rfl, rfl, rfl⟩ := hxv
+      exact ⟨regs, fr, by simp [Xl.execInst, Xl.execVecInst, hvx], hsize, Xl.Frame.SameCtl.refl _,
+        by rw [ha']; exact hagree.define (by simp) (by simp) (by simp)⟩
+  | vpshufd d s imm =>
+    cases ls with
+    | cons _ _ => simp [VecInst.substitute, guard, failure] at hsub'
+    | nil =>
+      simp [VecInst.substitute, guard] at hsub'; subst hsub'
+      obtain ⟨_, _, _, ha'⟩ := stepOperands_ok hv'
+      simp only [VecInst.operands, List.zip_nil_left, defsOfPairs, defsOf, List.filter_nil, List.map_nil] at ha'
+      simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+        Option.some.injEq, Prod.mk.injEq] at hxv
+      obtain ⟨v, hvx, rfl, rfl, rfl⟩ := hxv
+      exact ⟨regs, fr, by simp [Xl.execInst, Xl.execVecInst, hvx], hsize, Xl.Frame.SameCtl.refl _,
+        by rw [ha']; exact hagree.define (by simp) (by simp) (by simp)⟩
+  | vmovdFromGpr d src =>
+    rcases ls with _ | ⟨l, _ | ⟨_, _⟩⟩ <;> simp [VecInst.substitute] at hsub'
+    subst hsub'
+    simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hxv
+    obtain ⟨w, hw, rfl, rfl, rfl⟩ := hxv
+    obtain ⟨r, rfl, hres, hr, hag⟩ := vec_gprUse_sound hv' hagree hw
+    exact ⟨regs, fr, by simp [Xl.execInst, Xl.execVecInst, hres, hr, guard], hsize, Xl.Frame.SameCtl.refl _, hag⟩
+  | vmovdToGpr dst s =>
+    rcases ls with _ | ⟨l, _ | ⟨_, _⟩⟩ <;> simp [VecInst.substitute] at hsub'
+    subst hsub'
+    simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hxv
+    obtain ⟨v, hvx, rfl, rfl, rfl⟩ := hxv
+    obtain ⟨r, rfl, hres, hsz', hag⟩ := vec_gprDef_sound hv' _ hagree hsize
+    exact ⟨regs.set r (some _), fr, by simp [Xl.execInst, Xl.execVecInst, hres, hvx, guard], hsz', Xl.Frame.SameCtl.refl _, hag⟩
+  | vmovqFromGpr d src =>
+    rcases ls with _ | ⟨l, _ | ⟨_, _⟩⟩ <;> simp [VecInst.substitute] at hsub'
+    subst hsub'
+    simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hxv
+    obtain ⟨w, hw, rfl, rfl, rfl⟩ := hxv
+    obtain ⟨r, rfl, hres, hr, hag⟩ := vec_gprUse_sound hv' hagree hw
+    exact ⟨regs, fr, by simp [Xl.execInst, Xl.execVecInst, hres, hr, guard], hsize, Xl.Frame.SameCtl.refl _, hag⟩
+  | vmovqToGpr dst s =>
+    rcases ls with _ | ⟨l, _ | ⟨_, _⟩⟩ <;> simp [VecInst.substitute] at hsub'
+    subst hsub'
+    simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hxv
+    obtain ⟨v, hvx, rfl, rfl, rfl⟩ := hxv
+    obtain ⟨r, rfl, hres, hsz', hag⟩ := vec_gprDef_sound hv' _ hagree hsize
+    exact ⟨regs.set r (some _), fr, by simp [Xl.execInst, Xl.execVecInst, hres, hvx, guard], hsz', Xl.Frame.SameCtl.refl _, hag⟩
+  | vpmovmskb dst s =>
+    rcases ls with _ | ⟨l, _ | ⟨_, _⟩⟩ <;> simp [VecInst.substitute] at hsub'
+    subst hsub'
+    simp only [Inst.execXmm, VecInst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hxv
+    obtain ⟨v, hvx, rfl, rfl, rfl⟩ := hxv
+    obtain ⟨r, rfl, hres, hsz', hag⟩ := vec_gprDef_sound hv' _ hagree hsize
+    exact ⟨regs.set r (some _), fr, by simp [Xl.execInst, Xl.execVecInst, hres, hvx, guard], hsz', Xl.Frame.SameCtl.refl _, hag⟩
+
 /-! ## Edits -/
 
 theorem stepEdit_sound {c : Ctx} {a a' : AState} {dst src : Loc}
     (hv : stepEdit c a (.move dst src) = .ok a')
-    {ρ : Env} {regs : Xl.Regs} {fr : Xl.Frame} {mem : X86.Memory} {ctx : Word}
+    {ρ : Env} {xmms : X86.Xmms} {regs : Xl.Regs} {fr : Xl.Frame} {mem : X86.Memory} {ctx : Word}
     (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16) (hin : fr.inArgs.size = c.stackParams) :
-    ∃ regs' fr', Xl.execInst regs fr mem ctx (.move dst src) = some (regs', fr', mem) ∧ regs'.size = 16 ∧
+    ∃ regs' fr', Xl.execInst regs fr xmms mem ctx (.move dst src) = some (regs', fr', xmms, mem) ∧ regs'.size = 16 ∧
       Xl.Frame.SameCtl fr fr' ∧ a'.Agree ρ (Xl.read regs' fr') := by
   simp only [stepEdit, bind, Except.bind] at hv
   cases hd : editLocCode c dst with

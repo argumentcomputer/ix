@@ -45,15 +45,15 @@ theorem step_op {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
     (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
     {o : Op} {defs : List Loc} {args : List (XArg Loc)} (hx : b.body[fr.pos]? = some (.op o defs args))
-    {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
-    (hexec : Xl.execInst s.regs fr s.mem s.ctx (.op o defs args) = some (regs', fr'', mem')) :
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (hexec : Xl.execInst s.regs fr s.xmms s.mem s.ctx (.op o defs args) = some (regs', fr'', xmms', mem')) :
     ∃ holes' m', SafeSteps Runtime.rejecting S.cs 1 holes m holes' m' ∧
-      Match S W { s with mem := mem', regs := regs', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
+      Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
         m' holes' { fr'' with pos := fr.pos + 1 } a ret below := by
   simp only [Xl.execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hexec
   obtain ⟨bs, hbs, ⟨regs₁, fr₁, mem₁, fl⟩, hrun, he⟩ := hexec
   simp only [Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl, rfl⟩ := he
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := he
   rw [hm.ctx] at hrun
   -- The stacked code
   obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
@@ -78,13 +78,18 @@ theorem step_op {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes
     obtain ⟨_, -, _, -, _, -, vs, hread, -⟩ := h
     exact readAll_some hread
   obtain ⟨core', hex, hafter, hfoot, -⟩ := op_sim hbs hxs hshape htop.agree hrun
+  have hvecNone : (desc o).vecSem = none := by
+    simp only [rowShape, Bool.and_eq_true] at hshape
+    exact Option.isNone_iff_eq_none.1 hshape.1.1.1.1.2
+  have hxmmsEq : core'.xmms = m.core.xmms := Op.exec_xmms_of_vecSem_none hvecNone hex
   rw [(bindRow_regs hbs).2] at hafter
   obtain ⟨hseg, hfits⟩ := hpos.segment hcode
   have hsafe := hfoot.safe hm htop rfl fun u hu _ => huses u hu
   have hstep := hseg.safe_op (by simpa using hfits) Runtime.rejecting hsafe hex
   rw [← machine_at hm.running hpc] at hstep
   refine ⟨_, _, hstep, ?_⟩
-  have hb := Match.body hm htop hpos hx (x := .op o defs args) hafter
+  have hb := Match.body hm htop hpos hx (x := .op o defs args) hafter htop.xmmsSize
+    (fun x v hv => by show core'.xmms x = v; rw [hxmmsEq]; exact htop.xmms x v hv)
     (fun y hy => nextHoles_op_sub y hy)
     (fun y hy hc mm hmm => by
       have := hfoot.defs y (by rw [(bindRow_regs hbs).2]; exact hy) hc mm hmm
@@ -103,17 +108,19 @@ theorem step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
     (hfoot : Foot (ctxOf S.placed pl) o xs s.mem m.core U D)
     (hU : ∀ u ∈ U, u.isCell = true → ∃ v, Xl.read s.regs fr u = some v)
     (hD : ∀ y ∈ x.defs, y.isCell = true → y ∈ D)
-    {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
-    (hafter : After (ctxOf S.placed pl) x.defs s.regs fr s.mem m.core regs' fr'' mem' W.ctx core') :
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (hafter : After (ctxOf S.placed pl) x.defs s.regs fr s.mem m.core regs' fr'' mem' W.ctx core')
+    (hxmmsSize : xmms'.size = 16)
+    (hxmms : ∀ q v, xmms'.get q = some v → core'.readXmm q = v) :
     ∃ holes' m', SafeSteps Runtime.rejecting S.cs 1 holes m holes' m' ∧
-      Match S W { s with mem := mem', regs := regs', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
+      Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
         m' holes' { fr'' with pos := fr.pos + 1 } a ret below := by
   obtain ⟨hseg, hfits⟩ := hpos.segment hcode
   have hsafe := hfoot.safe hm htop rfl hU
   have hstep := hseg.safe_op (by simpa using hfits) Runtime.rejecting hsafe hex
   rw [← machine_at hm.running hpc] at hstep
   refine ⟨_, _, hstep, ?_⟩
-  have hb := Match.body hm htop hpos hx hafter (fun y hy => nextHoles_op_sub y hy)
+  have hb := Match.body hm htop hpos hx hafter hxmmsSize hxmms (fun y hy => nextHoles_op_sub y hy)
     (fun y hy hc mm hmm => nextHoles_op_clears (hfoot.defs y (hD y hy hc) hc mm hmm))
   rwa [machine_next hm.running, offsetOf_succ hcode] at hb
 
@@ -124,15 +131,15 @@ theorem step_move {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
     (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
     {dst src : Loc} (hx : b.body[fr.pos]? = some (.move dst src))
-    {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
-    (hexec : Xl.execInst s.regs fr s.mem s.ctx (.move dst src) = some (regs', fr'', mem')) :
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (hexec : Xl.execInst s.regs fr s.xmms s.mem s.ctx (.move dst src) = some (regs', fr'', xmms', mem')) :
     ∃ n holes' m', SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-      Match S W { s with mem := mem', regs := regs', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
+      Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
         m' holes' { fr'' with pos := fr.pos + 1 } a ret below := by
   simp only [Xl.execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hexec
   obtain ⟨v, hv, ⟨regs₁, fr₁⟩, hw, he⟩ := hexec
   simp only [Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl, rfl⟩ := he
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := he
   obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
   simp only [FnCtx.inst] at hinst
   rcases move_sim hinst htop.agree hv hw with ⟨rfl, hafter⟩ | ⟨o, xs, core', fl, rfl, hex, -, hfoot, hafter⟩
@@ -142,15 +149,21 @@ theorem step_move {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       · exact h
       all_goals (obtain ⟨_, _, _, _, _, _, h'⟩ := h; simp at h')
     subst hds
-    have hb := Match.body hm htop hpos hx (x := .move dst dst) hafter (fun _ h => h) (fun y hy hc mm hmm => by
+    have hb := Match.body hm htop hpos hx (x := .move dst dst) hafter htop.xmmsSize htop.xmms (fun _ h => h) (fun y hy hc mm hmm => by
       simp only [Inst.defs, List.mem_singleton] at hy
       subst hy
       exact htop.cellsData _ hc v hv mm hmm)
     have hm' : { m with core := m.core, pc := pcOf S pl fr.label (offsetOf l fr.label (fr.pos + 1) codes) } = m := by
       rw [offsetOf_succ hcode, List.length_nil, Nat.add_zero, ← hpc]
     rwa [hm'] at hb
-  · obtain ⟨holes', m', hstep, hmatch⟩ := step_row hm htop hpos hpc hx hcode hex hfoot
+  · have hvecNone : (desc o).vecSem = none := by
+      rcases move_cases hinst with ⟨-, hc⟩ | ⟨_, _, _, _, _, _, hc⟩ | ⟨_, _, _, _, _, _, hc⟩ | ⟨_, _, _, _, _, _, hc⟩
+      · simp at hc
+      all_goals (simp at hc; obtain ⟨rfl, -⟩ := hc; rfl)
+    have hxmmsEq : core'.xmms = m.core.xmms := Op.exec_xmms_of_vecSem_none hvecNone hex
+    obtain ⟨holes', m', hstep, hmatch⟩ := step_row hm htop hpos hpc hx hcode hex hfoot
       (fun u hu _ => by simp at hu; subst hu; exact ⟨v, hv⟩) (fun y hy _ => hy) hafter
+      htop.xmmsSize (fun q w hw => by show core'.xmms q = w; rw [hxmmsEq]; exact htop.xmms q w hw)
     exact ⟨1, holes', m', hstep, hmatch⟩
 
 /-- A zeroing: one row. -/
@@ -160,15 +173,15 @@ theorem step_zero {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
     (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
     {x : Loc} (hx : b.body[fr.pos]? = some (.zero x))
-    {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
-    (hexec : Xl.execInst s.regs fr s.mem s.ctx (.zero x) = some (regs', fr'', mem')) :
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (hexec : Xl.execInst s.regs fr s.xmms s.mem s.ctx (.zero x) = some (regs', fr'', xmms', mem')) :
     ∃ holes' m', SafeSteps Runtime.rejecting S.cs 1 holes m holes' m' ∧
-      Match S W { s with mem := mem', regs := regs', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
+      Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
         m' holes' { fr'' with pos := fr.pos + 1 } a ret below := by
   cases x with
   | reg r =>
-    obtain ⟨hr, e₁, e₂, e₃⟩ := zero_sim hexec
-    subst regs' fr'' mem'
+    obtain ⟨hr, e₁, e₂, e₃, e₄⟩ := zero_sim hexec
+    subst regs' fr'' xmms' mem'
     obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
     simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
     split at hinst
@@ -186,6 +199,7 @@ theorem step_zero {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
         (fun acc h => by rw [(zero_foot r m.core).2] at h; cases h), (fun _ h => by cases h)⟩
     exact step_row hm htop hpos hpc hx (x := .zero (.reg r)) hcode hex hfoot (fun _ (h : _ ∈ ([] : List Loc)) _ => by cases h)
       (fun y hy hc => by simp only [Inst.defs, List.mem_singleton] at hy; subst hy; simp [Loc.isCell] at hc) hafter
+      htop.xmmsSize htop.xmms
   | _ => simp [Xl.execInst] at hexec
 
 /-! ## Fused pairs -/
@@ -209,6 +223,10 @@ theorem zeroAll_readReg : ∀ (core : Core) (zs : List GPR) (q : GPR),
 theorem zeroAll_memory : ∀ (core : Core) (zs : List GPR), (zeroAll core zs).memory = core.memory
   | _, [] => rfl
   | core, r :: rs => by rw [zeroAll, zeroAll_memory]; rfl
+
+theorem zeroAll_xmms : ∀ (core : Core) (zs : List GPR), (zeroAll core zs).xmms = core.xmms
+  | _, [] => rfl
+  | core, r :: rs => by rw [zeroAll, zeroAll_xmms]; rfl
 
 /-- The zeroing before a fused pair: one checked step per register, no
 memory touched. -/
@@ -258,15 +276,15 @@ theorem step_fused {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
     {p q : Op} {pargs cargs : List (XArg Loc)} {defs : List Loc}
     (hx : b.body[fr.pos]? = some (.fused p pargs q defs cargs))
-    {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
-    (hexec : Xl.execInst s.regs fr s.mem s.ctx (.fused p pargs q defs cargs) = some (regs', fr'', mem')) :
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (hexec : Xl.execInst s.regs fr s.xmms s.mem s.ctx (.fused p pargs q defs cargs) = some (regs', fr'', xmms', mem')) :
     ∃ n holes' m', SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-      Match S W { s with mem := mem', regs := regs', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
+      Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
         m' holes' { fr'' with pos := fr.pos + 1 } a ret below := by
   simp only [Xl.execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hexec
   obtain ⟨pb, hpb, qb, hqb, ⟨regs₁, fr₁, mem₁, fl⟩, hrun, he⟩ := hexec
   simp only [Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl, rfl⟩ := he
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := he
   rw [hm.ctx] at hrun
   obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
   simp only [FnCtx.inst, FnCtx.bind, hpb, hqb, bind, Except.bind, pure, Except.pure] at hinst
@@ -319,6 +337,12 @@ theorem step_fused {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     simp [zeroAll_readReg, hr]
   obtain ⟨core₁, fl₁, core', hp, hq, hafter, footP, footQ, -, -⟩ :=
     fused_sim hpb hqb hpx hqx hps hqs hzs htop.agree hz₁ hz₂ (zeroAll_memory _ _) hrun
+  have hvp : (desc p).vecSem = none := by
+    simp only [rowShape, Bool.and_eq_true] at hps; exact Option.isNone_iff_eq_none.1 hps.1.1.1.1.2
+  have hvq : (desc q).vecSem = none := by
+    simp only [rowShape, Bool.and_eq_true] at hqs; exact Option.isNone_iff_eq_none.1 hqs.1.1.1.1.2
+  have hxmmsEq : core'.xmms = m.core.xmms :=
+    (Op.exec_xmms_of_vecSem_none hvq hq).trans ((Op.exec_xmms_of_vecSem_none hvp hp).trans (zeroAll_xmms _ _))
   rw [(bindRow_regs hqb).2] at hafter
   have hcz : (zeroAll m.core zs).readReg .rsp = m.core.readReg .rsp := hz₂ _ hzsp
   have hpsafe := footP.safe hm htop hcz fun u hu _ => huses u (by rw [List.flatMap_append]; exact List.mem_append_left _ hu)
@@ -331,7 +355,9 @@ theorem step_fused {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   have hsteps := hzero.append hfused
   rw [← machine_at hm.running hpc] at hsteps
   refine ⟨_, _, _, hsteps, ?_⟩
-  have hb := Match.body hm htop hpos hx (x := .fused p pargs q defs cargs) hafter (fun y hy => nextHoles_op_sub y hy)
+  have hb := Match.body hm htop hpos hx (x := .fused p pargs q defs cargs) hafter htop.xmmsSize
+    (fun x v hv => by show core'.xmms x = v; rw [hxmmsEq]; exact htop.xmms x v hv)
+    (fun y hy => nextHoles_op_sub y hy)
     (fun y hy hc mm hmm => by
       have := footQ.defs y (by rw [(bindRow_regs hqb).2]; exact hy) hc mm hmm
       have hcl := nextHoles_op_clears (holes := holes) this
@@ -573,14 +599,14 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
     {op : Vec16Op} {dst : Amode Loc} {src1 src2 : Option (Amode Loc)}
     (hx : b.body[fr.pos]? = some (.vec16 op dst src1 src2))
-    {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
-    (hexec : Xl.execInst s.regs fr s.mem s.ctx (.vec16 op dst src1 src2) = some (regs', fr'', mem')) :
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (hexec : Xl.execInst s.regs fr s.xmms s.mem s.ctx (.vec16 op dst src1 src2) = some (regs', fr'', xmms', mem')) :
     ∃ n holes' m', SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-      Match S W { s with mem := mem', regs := regs', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
+      Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
         m' holes' { fr'' with pos := fr.pos + 1 } a ret below := by
   simp only [Xl.execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
     Prod.mk.injEq] at hexec
-  obtain ⟨d, hd, os1, hos1, os2, hos2, mem1, heval, rfl, rfl, rfl⟩ := hexec
+  obtain ⟨d, hd, os1, hos1, os2, hos2, mem1, heval, rfl, rfl, rfl, rfl⟩ := hexec
   rw [hm.ctx] at hd hos1 hos2
   obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
   simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
@@ -601,23 +627,38 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
           subst hinst
           have hdEq : md.eval m.core = d := amode_eval_agree htop.agree hmd hd
           obtain ⟨hseg, hfits⟩ := hpos.segment hcode
+          have hxmmsSz : ((s.xmms.clear .xmm0).clear .xmm1).size = 16 := by
+            rw [Xmms.size_clear, Xmms.size_clear, htop.xmmsSize]
           have hfin : ∀ {k : Nat} {holes' : Holes} {core' : Core},
               SafeSteps Runtime.rejecting S.cs k holes m holes'
                 (inFrame core' (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
                   (offsetOf l fr.label fr.pos codes + rows.length) m.returns) →
               (∀ y, holes' y → holes y) →
               (∀ r, core'.readReg r = m.core.readReg r) →
+              (∀ x, x ≠ .xmm0 → x ≠ .xmm1 → core'.readXmm x = m.core.readXmm x) →
               Inside mem1 core'.memory →
               mem1.readable = s.mem.readable → mem1.writable = s.mem.writable →
               core'.memory.readable = m.core.memory.readable → core'.memory.writable = m.core.memory.writable →
               (∀ y, s.mem.writable y = false → core'.memory.bytes y = m.core.memory.bytes y) →
               ∃ n holes' m', SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-                Match S W { s with mem := mem1, stack := { fr with pos := fr.pos + 1 } :: below.map (·.1) }
+                Match S W { s with mem := mem1, xmms := (s.xmms.clear .xmm0).clear .xmm1,
+                                   stack := { fr with pos := fr.pos + 1 } :: below.map (·.1) }
                   m' holes' { fr with pos := fr.pos + 1 } a ret below := by
-            intro k holes' core' hsteps hsub hregs hI hp1 hp2 hp3 hp4 hB
+            intro k holes' core' hsteps hsub hregs hxm hI hp1 hp2 hp3 hp4 hB
             refine ⟨k, holes', _, hsteps, ?_⟩
             have hafter := after_mem_only htop.agree hregs hI hp1 hp2 hp3 hp4 hB
-            have hb := Match.body hm htop hpos hx (x := .vec16 op dst src1 src2) hafter hsub
+            have hxmAgree : ∀ x v, ((s.xmms.clear .xmm0).clear .xmm1).get x = some v → core'.readXmm x = v := by
+              intro x v hv
+              rw [Xmms.get_clear _ (by rw [Xmms.size_clear, htop.xmmsSize]),
+                Xmms.get_clear _ htop.xmmsSize] at hv
+              by_cases h1 : x = .xmm1
+              · simp [h1] at hv
+              · by_cases h0 : x = .xmm0
+                · simp [h0] at hv
+                · simp only [h1, h0, ↓reduceIte] at hv
+                  rw [hxm x h0 h1]
+                  exact htop.xmms x v hv
+            have hb := Match.body hm htop hpos hx (x := .vec16 op dst src1 src2) hafter hxmmsSz hxmAgree hsub
               (fun _ hy => by cases hy)
             rw [machine_next hm.running, offsetOf_succ hcode, List.length_map] at hb
             exact hb
@@ -671,7 +712,9 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
                   have hsteps := h1.append h2
                   rw [← machine_at hm.running hpc] at hsteps
                   exact hfin (core' := { c1 with memory := mm' }) (by simpa [Nat.add_assoc] using hsteps)
-                    (fun y hy => nextHoles_op_sub y hy) (fun _ => rfl) hI hp1 hp2 hp3 hp4 hB
+                    (fun y hy => nextHoles_op_sub y hy) (fun _ => rfl)
+                    (fun x h0 _ => by show c1.readXmm x = m.core.readXmm x; simp [c1, Vec16Op.readXmm_setXmm, h0])
+                    hI hp1 hp2 hp3 hp4 hB
           | copy16 =>
             cases src1 with
             | none =>
@@ -728,7 +771,9 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
                     have hsteps := h1.append h2
                     rw [← machine_at hm.running hpc] at hsteps
                     exact hfin (core' := { c1 with memory := mm' }) (by simpa [Nat.add_assoc] using hsteps)
-                      (fun y hy => nextHoles_op_sub y hy) (fun _ => rfl) hI hp1 hp2 hp3 hp4 hB
+                      (fun y hy => nextHoles_op_sub y hy) (fun _ => rfl)
+                      (fun x h0 _ => by show c1.readXmm x = m.core.readXmm x; simp [c1, Vec16Op.readXmm_setXmm, h0])
+                      hI hp1 hp2 hp3 hp4 hB
           | xor16 | and16 | or16 | add8x16 | add32x4 =>
             have hbin : ∀ (bop : Vec16Op),
                 (bop = .xor16 ∨ bop = .and16 ∨ bop = .or16 ∨ bop = .add8x16 ∨ bop = .add32x4) →
@@ -741,15 +786,18 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
                       (offsetOf l fr.label fr.pos codes + rows.length) m.returns) →
                   (∀ y, holes' y → holes y) →
                   (∀ r, core'.readReg r = m.core.readReg r) →
+                  (∀ x, x ≠ .xmm0 → x ≠ .xmm1 → core'.readXmm x = m.core.readXmm x) →
                   Inside mem1 core'.memory →
                   mem1.readable = s.mem.readable → mem1.writable = s.mem.writable →
                   core'.memory.readable = m.core.memory.readable → core'.memory.writable = m.core.memory.writable →
                   (∀ y, s.mem.writable y = false → core'.memory.bytes y = m.core.memory.bytes y) →
                   ∃ n holes' m', SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-                    Match S W { s with mem := mem1, stack := { fr with pos := fr.pos + 1 } :: below.map (·.1) }
+                    Match S W { s with mem := mem1, xmms := (s.xmms.clear .xmm0).clear .xmm1,
+                                       stack := { fr with pos := fr.pos + 1 } :: below.map (·.1) }
                       m' holes' { fr with pos := fr.pos + 1 } a ret below) →
                 ∃ n holes' m', SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-                  Match S W { s with mem := mem1, stack := { fr with pos := fr.pos + 1 } :: below.map (·.1) }
+                  Match S W { s with mem := mem1, xmms := (s.xmms.clear .xmm0).clear .xmm1,
+                                     stack := { fr with pos := fr.pos + 1 } :: below.map (·.1) }
                     m' holes' { fr with pos := fr.pos + 1 } a ret below := by
               intro bop hb hrows' heval' hx' hfin'
               cases src1 with
@@ -849,7 +897,263 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
                         have hsteps := ((h1.append h2).append h3).append h4
                         rw [← machine_at hm.running hpc] at hsteps
                         exact hfin' (core' := { c3 with memory := mm' }) (by simpa [Nat.add_assoc] using hsteps)
-                          (fun y hy => nextHoles_op_sub y hy) (fun _ => rfl) hI hp1 hp2 hp3 hp4 hB
+                          (fun y hy => nextHoles_op_sub y hy) (fun _ => rfl)
+                          (fun x h0 h1 => by
+                            show c3.readXmm x = m.core.readXmm x
+                            simp [c3, c2, c1, Vec16Op.readXmm_setXmm, h0, h1])
+                          hI hp1 hp2 hp3 hp4 hB
             exact hbin _ (by simp) hrows heval hx hfin
+
+/-! ## Register-resident 128-bit XMM operations (`vec`) -/
+
+private theorem xmms_agree_set {xmms : X86.Xmms} {core : Core}
+    (hsz : xmms.size = 16) (ha : ∀ x v, xmms.get x = some v → core.readXmm x = v)
+    (d : XMM) (w : Vec128) :
+    (xmms.set d (some w)).size = 16 ∧
+      ∀ x v, (xmms.set d (some w)).get x = some v → (core.setXmm d w).readXmm x = v := by
+  refine ⟨by rw [Xmms.size_set, hsz], fun x v hv => ?_⟩
+  rw [Xmms.get_set xmms hsz d x (some w)] at hv
+  rw [Vec16Op.readXmm_setXmm]
+  by_cases h : x = d
+  · subst h; simp at hv ⊢; exact hv
+  · simp [h] at hv ⊢; exact ha x v hv
+
+private theorem after_setXmm {c : FnCtx} {regs : Xl.Regs} {fr : Xl.Frame} {mem : Memory}
+    {ctx : Word} {core : Core} (ha : Agree c regs fr mem ctx core) (d : XMM) (w : Vec128) :
+    After c [] regs fr mem core regs fr mem ctx (core.setXmm d w) :=
+  after_mem_only ha (fun _ => rfl) ha.inside rfl rfl rfl rfl (fun _ _ => rfl)
+
+/-- A register-resident 128-bit XMM instruction (`vec`): one checked step. -/
+theorem step_vec {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
+    {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
+    {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
+    {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
+    (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
+    {vi : VecInst Loc} (hx : b.body[fr.pos]? = some (.vec vi))
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (hexec : Xl.execInst s.regs fr s.xmms s.mem s.ctx (.vec vi) = some (regs', fr'', xmms', mem')) :
+    ∃ holes' m', SafeSteps Runtime.rejecting S.cs 1 holes m holes' m' ∧
+      Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
+        m' holes' { fr'' with pos := fr.pos + 1 } a ret below := by
+  obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
+  cases vi with
+  | vload128 d src =>
+    simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff] at hexec
+    obtain ⟨addr, haddr, hread⟩ := hexec
+    rw [hm.ctx] at haddr
+    cases hr : s.mem.read128? addr with
+    | error _ => rw [hr] at hread; cases hread
+    | ok v =>
+      rw [hr] at hread
+      simp only [pure, Option.some.injEq, Prod.mk.injEq] at hread
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := hread
+      simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
+      cases hms : amode src with
+      | error _ => simp [hms] at hinst
+      | ok ms =>
+        simp only [hms, Except.ok.injEq] at hinst; subst hinst
+        have haEq : ms.eval m.core = addr := amode_eval_agree htop.agree hms haddr
+        obtain ⟨hmr, hrd⟩ := inside_read128? htop.agree.inside hr
+        have hex := Vec16Op.exec_movdquLoad d ms m.core {} (by simpa [haEq] using hmr)
+        have hfoot := foot_load16 (c := ctxOf S.placed pl) (r := d) (m := ms) (core := m.core) (by simpa [haEq] using hrd)
+        obtain ⟨hsz', hxm'⟩ := xmms_agree_set htop.xmmsSize htop.xmms d v
+        exact step_row hm htop hpos hpc hx (x := .vec (.vload128 d src)) hcode hex hfoot
+          (fun _ h _ => by cases h) (fun _ h _ => by cases h)
+          (after_setXmm htop.agree d v) hsz' hxm'
+  | vstore128 dst sr =>
+    simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff] at hexec
+    obtain ⟨addr, haddr, v, hv, hwrite⟩ := hexec
+    rw [hm.ctx] at haddr
+    cases hw : s.mem.write128? addr v with
+    | error _ => rw [hw] at hwrite; cases hwrite
+    | ok m' =>
+      rw [hw] at hwrite
+      simp only [pure, Option.some.injEq, Prod.mk.injEq] at hwrite
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := hwrite
+      simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
+      cases hmd : amode dst with
+      | error _ => simp [hmd] at hinst
+      | ok md =>
+        simp only [hmd, Except.ok.injEq] at hinst; subst hinst
+        have haEq : md.eval m.core = addr := amode_eval_agree htop.agree hmd haddr
+        have hvEq : m.core.readXmm sr = v := htop.xmms sr v hv
+        obtain ⟨mm', hmm', hI, hp1, hp2, hp3, hp4, hB, hwr⟩ := inside_write128? htop.agree.inside hw
+        have hex := Vec16Op.exec_movdquStore md sr m.core {} (by simpa [haEq, hvEq] using hmm')
+        have hfoot := foot_store16 (c := ctxOf S.placed pl) (m := md) (r := sr) (core := m.core) (by simpa [haEq] using hwr)
+        have hafter := after_mem_only htop.agree (core' := { m.core with memory := mm' }) (fun _ => rfl) hI hp1 hp2 hp3 hp4 hB
+        exact step_row hm htop hpos hpc hx (x := .vec (.vstore128 dst sr)) hcode hex hfoot
+          (fun _ h _ => by cases h) (fun _ h _ => by cases h) hafter htop.xmmsSize htop.xmms
+  | vmov d sr =>
+    simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hexec
+    obtain ⟨v, hv, rfl, rfl, rfl, rfl⟩ := hexec
+    simp only [FnCtx.inst, pure, Except.pure, Except.ok.injEq] at hinst; subst hinst
+    have hvEq : m.core.readXmm sr = v := htop.xmms sr v hv
+    have hex := VecReg.exec_vmov d sr m.core {}; rw [hvEq] at hex
+    obtain ⟨hsz', hxm'⟩ := xmms_agree_set htop.xmmsSize htop.xmms d v
+    exact step_row hm htop hpos hpc hx (x := .vec (.vmov d sr)) hcode hex
+      (foot_noMem (VecReg.vmov_foot d sr m.core))
+      (fun _ h _ => by cases h) (fun _ h _ => by cases h)
+      (after_setXmm htop.agree d v) hsz' hxm'
+  | vzero d =>
+    simp only [Xl.execInst, Xl.execVecInst, pure, Option.some.injEq, Prod.mk.injEq] at hexec
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := hexec
+    simp only [FnCtx.inst, pure, Except.pure, Except.ok.injEq] at hinst; subst hinst
+    obtain ⟨hsz', hxm'⟩ := xmms_agree_set htop.xmmsSize htop.xmms d 0
+    exact step_row hm htop hpos hpc hx (x := .vec (.vzero d)) hcode (VecReg.exec_vzero d m.core {})
+      (foot_noMem (Vec16Op.pxor_foot d d m.core))
+      (fun _ h _ => by cases h) (fun _ h _ => by cases h)
+      (after_setXmm htop.agree d 0) hsz' hxm'
+  | vbin op d sr =>
+    simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hexec
+    obtain ⟨v1, hv1, v2, hv2, rfl, rfl, rfl, rfl⟩ := hexec
+    simp only [FnCtx.inst, pure, Except.pure, Except.ok.injEq] at hinst; subst hinst
+    have hex := VecReg.exec_vbin op d sr m.core {}
+    rw [htop.xmms d v1 hv1, htop.xmms sr v2 hv2] at hex
+    obtain ⟨hsz', hxm'⟩ := xmms_agree_set htop.xmmsSize htop.xmms d (op.apply v1 v2)
+    exact step_row hm htop hpos hpc hx (x := .vec (.vbin op d sr)) hcode hex
+      (foot_noMem (VecReg.vbin_foot op d sr m.core))
+      (fun _ h _ => by cases h) (fun _ h _ => by cases h)
+      (after_setXmm htop.agree d (op.apply v1 v2)) hsz' hxm'
+  | vshift op d imm =>
+    simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hexec
+    obtain ⟨v, hv, rfl, rfl, rfl, rfl⟩ := hexec
+    simp only [FnCtx.inst, pure, Except.pure, Except.ok.injEq] at hinst; subst hinst
+    have hex := VecReg.exec_vshift op d imm m.core {}
+    rw [htop.xmms d v hv] at hex
+    obtain ⟨hsz', hxm'⟩ := xmms_agree_set htop.xmmsSize htop.xmms d (op.apply v imm)
+    exact step_row hm htop hpos hpc hx (x := .vec (.vshift op d imm)) hcode hex
+      (foot_noMem (VecReg.vshift_foot op d imm m.core))
+      (fun _ h _ => by cases h) (fun _ h _ => by cases h)
+      (after_setXmm htop.agree d (op.apply v imm)) hsz' hxm'
+  | vpshufd d sr imm =>
+    simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hexec
+    obtain ⟨v, hv, rfl, rfl, rfl, rfl⟩ := hexec
+    simp only [FnCtx.inst, pure, Except.pure, Except.ok.injEq] at hinst; subst hinst
+    have hex := VecReg.exec_vpshufd d sr imm m.core {}
+    rw [htop.xmms sr v hv] at hex
+    obtain ⟨hsz', hxm'⟩ := xmms_agree_set htop.xmmsSize htop.xmms d (Table.vecShuf32 v (signExtend8 imm))
+    exact step_row hm htop hpos hpc hx (x := .vec (.vpshufd d sr imm)) hcode hex
+      (foot_noMem (VecReg.vpshufd_foot d sr imm m.core))
+      (fun _ h _ => by cases h) (fun _ h _ => by cases h)
+      (after_setXmm htop.agree d (Table.vecShuf32 v (signExtend8 imm))) hsz' hxm'
+  | vmovdFromGpr d src =>
+    cases src with
+    | reg r =>
+      simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+        Option.some.injEq, Prod.mk.injEq] at hexec
+      obtain ⟨_, hguard, w, hw, rfl, rfl, rfl, rfl⟩ := hexec
+      have hres : Xl.reserved r = false := by
+        cases hr : Xl.reserved r <;> simp [hr, guard, failure] at hguard; rfl
+      simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
+      cases hg : gpr (.reg r) with
+      | error _ => simp [hg] at hinst
+      | ok r' =>
+        rw [hg] at hinst; simp only [Except.ok.injEq] at hinst; subst hinst
+        obtain ⟨-, e⟩ := gpr_ok hg; subst r'
+        have hwEq : m.core.readReg r = w := htop.agree.regsRel r hres w hw
+        have hex := VecReg.exec_vmovdFromGpr d r m.core {}; rw [hwEq] at hex
+        obtain ⟨hsz', hxm'⟩ := xmms_agree_set htop.xmmsSize htop.xmms d (BitVec.ofNat 128 (w &&& 0xffffffff).toNat)
+        exact step_row hm htop hpos hpc hx (x := .vec (.vmovdFromGpr d (.reg r))) hcode hex
+          (foot_noMem (VecReg.vmovdFromGpr_foot d r m.core))
+          (fun _ h _ => by cases h) (fun _ h _ => by cases h)
+          (after_setXmm htop.agree d _) hsz' hxm'
+    | _ => simp [Xl.execInst, Xl.execVecInst] at hexec
+  | vmovdToGpr dst sr =>
+    cases dst with
+    | reg r =>
+      simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+        Option.some.injEq, Prod.mk.injEq] at hexec
+      obtain ⟨_, hguard, v, hv, rfl, rfl, rfl, rfl⟩ := hexec
+      have hres : Xl.reserved r = false := by
+        cases hr : Xl.reserved r <;> simp [hr, guard, failure] at hguard; rfl
+      simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
+      cases hg : gpr (.reg r) with
+      | error _ => simp [hg] at hinst
+      | ok r' =>
+        rw [hg] at hinst; simp only [Except.ok.injEq] at hinst; subst hinst
+        obtain ⟨-, e⟩ := gpr_ok hg; subst r'
+        have hex := VecReg.exec_vmovdToGpr r sr m.core {}
+        rw [htop.xmms sr v hv] at hex
+        let w := Width.w32.truncate (UInt64.ofNat (Table.vecLane32 v 0).toNat)
+        have hwr : Xl.write s.regs fr (.reg r) w = some (s.regs.set r (some w), fr) := by simp [Xl.write, hres]
+        exact step_row hm htop hpos hpc hx (x := .vec (.vmovdToGpr (.reg r) sr)) hcode hex
+          (foot_noMem (VecReg.vmovdToGpr_foot r sr m.core))
+          (fun _ h _ => by cases h)
+          (fun y hy hc => by simp only [Inst.defs, VecInst.defs, List.mem_singleton] at hy; subst hy; simp [Loc.isCell] at hc)
+          (after_reg htop.agree hwr) htop.xmmsSize htop.xmms
+    | _ => simp [Xl.execInst, Xl.execVecInst] at hexec
+  | vmovqFromGpr d src =>
+    cases src with
+    | reg r =>
+      simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+        Option.some.injEq, Prod.mk.injEq] at hexec
+      obtain ⟨_, hguard, w, hw, rfl, rfl, rfl, rfl⟩ := hexec
+      have hres : Xl.reserved r = false := by
+        cases hr : Xl.reserved r <;> simp [hr, guard, failure] at hguard; rfl
+      simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
+      cases hg : gpr (.reg r) with
+      | error _ => simp [hg] at hinst
+      | ok r' =>
+        rw [hg] at hinst; simp only [Except.ok.injEq] at hinst; subst hinst
+        obtain ⟨-, e⟩ := gpr_ok hg; subst r'
+        have hwEq : m.core.readReg r = w := htop.agree.regsRel r hres w hw
+        have hex := VecReg.exec_vmovqFromGpr d r m.core {}; rw [hwEq] at hex
+        obtain ⟨hsz', hxm'⟩ := xmms_agree_set htop.xmmsSize htop.xmms d (Vec128.ofWords w 0)
+        exact step_row hm htop hpos hpc hx (x := .vec (.vmovqFromGpr d (.reg r))) hcode hex
+          (foot_noMem (VecReg.vmovqFromGpr_foot d r m.core))
+          (fun _ h _ => by cases h) (fun _ h _ => by cases h)
+          (after_setXmm htop.agree d _) hsz' hxm'
+    | _ => simp [Xl.execInst, Xl.execVecInst] at hexec
+  | vmovqToGpr dst sr =>
+    cases dst with
+    | reg r =>
+      simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+        Option.some.injEq, Prod.mk.injEq] at hexec
+      obtain ⟨_, hguard, v, hv, rfl, rfl, rfl, rfl⟩ := hexec
+      have hres : Xl.reserved r = false := by
+        cases hr : Xl.reserved r <;> simp [hr, guard, failure] at hguard; rfl
+      simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
+      cases hg : gpr (.reg r) with
+      | error _ => simp [hg] at hinst
+      | ok r' =>
+        rw [hg] at hinst; simp only [Except.ok.injEq] at hinst; subst hinst
+        obtain ⟨-, e⟩ := gpr_ok hg; subst r'
+        have hex := VecReg.exec_vmovqToGpr r sr m.core {}
+        rw [htop.xmms sr v hv] at hex
+        have hwr : Xl.write s.regs fr (.reg r) v.lo = some (s.regs.set r (some v.lo), fr) := by simp [Xl.write, hres]
+        exact step_row hm htop hpos hpc hx (x := .vec (.vmovqToGpr (.reg r) sr)) hcode hex
+          (foot_noMem (VecReg.vmovqToGpr_foot r sr m.core))
+          (fun _ h _ => by cases h)
+          (fun y hy hc => by simp only [Inst.defs, VecInst.defs, List.mem_singleton] at hy; subst hy; simp [Loc.isCell] at hc)
+          (after_reg htop.agree hwr) htop.xmmsSize htop.xmms
+    | _ => simp [Xl.execInst, Xl.execVecInst] at hexec
+  | vpmovmskb dst sr =>
+    cases dst with
+    | reg r =>
+      simp only [Xl.execInst, Xl.execVecInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+        Option.some.injEq, Prod.mk.injEq] at hexec
+      obtain ⟨_, hguard, v, hv, rfl, rfl, rfl, rfl⟩ := hexec
+      have hres : Xl.reserved r = false := by
+        cases hr : Xl.reserved r <;> simp [hr, guard, failure] at hguard; rfl
+      simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
+      cases hg : gpr (.reg r) with
+      | error _ => simp [hg] at hinst
+      | ok r' =>
+        rw [hg] at hinst; simp only [Except.ok.injEq] at hinst; subst hinst
+        obtain ⟨-, e⟩ := gpr_ok hg; subst r'
+        have hex := VecReg.exec_vpmovmskb r sr m.core {}
+        rw [htop.xmms sr v hv] at hex
+        let w := Width.w32.truncate (Table.vecMovMask8 v)
+        have hwr : Xl.write s.regs fr (.reg r) w = some (s.regs.set r (some w), fr) := by simp [Xl.write, hres]
+        exact step_row hm htop hpos hpc hx (x := .vec (.vpmovmskb (.reg r) sr)) hcode hex
+          (foot_noMem (VecReg.vpmovmskb_foot r sr m.core))
+          (fun _ h _ => by cases h)
+          (fun y hy hc => by simp only [Inst.defs, VecInst.defs, List.mem_singleton] at hy; subst hy; simp [Loc.isCell] at hc)
+          (after_reg htop.agree hwr) htop.xmmsSize htop.xmms
+    | _ => simp [Xl.execInst, Xl.execVecInst] at hexec
 
 end IxCC.Xv.Stacking.Proof

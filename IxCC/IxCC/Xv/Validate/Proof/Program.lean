@@ -25,12 +25,12 @@ variable {env : Xl.Env} {p : VProgram} {outs : List Output} {q : LProgram}
 
 /-- The initial states match. -/
 theorem initial_match (hacc : Accepted env p outs q) {args : List Word} {mem : X86.Memory} {ctx : Word}
-    {s : Lir.State} (h : Xv.State.initial p args mem ctx = some s) :
+    {s : Xv.State} (h : Xv.State.initial p args mem ctx = some s) :
     ∃ t, Xl.State.initial q args mem ctx = some t ∧ Match env p outs q s t := by
   simp only [Xv.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
   obtain ⟨fr, he, rfl⟩ := h
   obtain ⟨fl, hent, hrun⟩ := callee_match hacc he
-  refine ⟨{ mem, ctx, regs := Xl.entryRegs args, stack := [fl] }, ?_, rfl, rfl, entryRegs_size args,
+  refine ⟨{ mem, ctx, regs := Xl.entryRegs args, stack := [fl] }, ?_, rfl, rfl, rfl, entryRegs_size args,
     fr, [], fl, [], rfl, rfl, hrun, trivial⟩
   simp [Xl.State.initial, hacc.main, hent]
 

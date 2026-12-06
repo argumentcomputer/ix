@@ -275,10 +275,10 @@ private def swLayout (f : Func Loc) : Stacking.FrameLayout :=
   Stacking.FrameLayout.produce f.facts
 
 #guard Stacking.shrinkWrap? swRecTrue (swLayout swRecTrue) swRecTrue.facts ==
-  some { fastLbl := 1, slowLbl := 2, fastOnTrue := true }
+  some { pfx := [0], fastRets := [1], slows := [2], checked := true }
 #guard Stacking.headerBlocks swRecTrue (swLayout swRecTrue) swRecTrue.facts == 4
 #guard Stacking.shrinkWrap? swRecFalse (swLayout swRecFalse) swRecFalse.facts ==
-  some { fastLbl := 2, slowLbl := 1, fastOnTrue := false }
+  some { pfx := [0], fastRets := [2], slows := [1], checked := true }
 #guard Stacking.headerBlocks swRecFalse (swLayout swRecFalse) swRecFalse.facts == 4
 
 -- Negative controls

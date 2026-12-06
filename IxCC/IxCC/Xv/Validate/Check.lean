@@ -302,7 +302,7 @@ def stepInst (c : Ctx) (a : AState) (inst : Inst VReg) (ls : List Loc) : Except 
       | [src, dst] => if src.isCell && dst.isCell then throw .cellMove
       | _ => pure ()
       stepOperands c a inst.operands ls false
-  | .zero _ | .vec16 .. => stepOperands c a inst.operands ls false
+  | .zero _ | .vec16 .. | .vec .. => stepOperands c a inst.operands ls false
   | .op o defs args => do
       unless rowShapeOk o defs args false do throw .constraint
       stepOperands c a inst.operands ls true
@@ -423,7 +423,7 @@ def stepInstT (c : Ctx) (a : Tracked) (inst : Inst VReg) (ls : List Loc) : Excep
       | [src, dst] => if src.isCell && dst.isCell then throw .cellMove
       | _ => pure ()
       stepOperandsT c a inst.operands ls false
-  | .zero _ | .vec16 .. => stepOperandsT c a inst.operands ls false
+  | .zero _ | .vec16 .. | .vec .. => stepOperandsT c a inst.operands ls false
   | .op o defs args => do
       unless rowShapeOk o defs args false do throw .constraint
       stepOperandsT c a inst.operands ls true

@@ -63,6 +63,7 @@ theorem Match.jump {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     {D : List Loc} (hwrites : ∀ r, Loc.reg r ∈ D → r ∈ f.facts.writes)
     {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory} {core' : Core} {holes' : Holes}
     (hafter : After (ctxOf S.placed pl) D s.regs fr s.mem m.core regs' fr'' mem' W.ctx core')
+    (hxmms : ∀ x v, s.xmms.get x = some v → core'.readXmm x = v)
     (hholes : ∀ y, holes' y → holes y)
     (hdefined : ∀ y ∈ D, y.isCell = true → ∀ mm, (ctxOf S.placed pl).cell y = .ok mm →
       ReadableData holes' (mm.eval m.core) 8)
@@ -72,7 +73,7 @@ theorem Match.jump {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
       { fr'' with label := L, pos := 0 } a ret below := by
   have hf'' : FnAt S fr''.fn f l pl := by rw [hafter.ctl.fn]; exact htop.fn
   obtain ⟨-, codes, post, t, hpos'⟩ := xlPos_start hf'' htb
-  have := Match.update hm htop hwrites hafter hholes hdefined hpos'
+  have := Match.update hm htop hwrites hafter htop.xmmsSize hxmms hholes hdefined hpos'
   have hoff : offsetOf l L 0 codes = 0 := by simp [offsetOf, preOf, hL]
   rwa [machine_next hm.running, hoff] at this
 
@@ -116,7 +117,7 @@ theorem step_jmp {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   have hstep := hcode.safe_jump hvalid Runtime.rejecting m.core m.returns holes
   rw [← machine_at hm.running hpc] at hstep
   refine ⟨_, hstep, by cases decide (e.target ≤ fr.label) <;> simp, ?_⟩
-  have := Match.jump hm htop (D := []) (fun _ h => by cases h) (After.refl htop.agree) (fun _ h => h)
+  have := Match.jump hm htop (D := []) (fun _ h => by cases h) (After.refl htop.agree) htop.xmms (fun _ h => h)
     (fun _ h => by cases h) htb hL
   exact this
 
@@ -159,6 +160,10 @@ theorem step_jcc {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
     · simp [throw, throwThe, MonadExceptOf.throw] at hterm'
   obtain ⟨xs, y, n, hxs, hshape, hy, hn, rfl, rfl⟩ := key
   obtain ⟨core', hex, hafter, hfoot, -⟩ := op_sim hbs hxs hshape htop.agree hrun
+  have hvecNone : (desc p).vecSem = none := by
+    simp only [rowShape, Bool.and_eq_true] at hshape
+    exact Option.isNone_iff_eq_none.1 hshape.1.1.1.1.2
+  have hxmmsEq : core'.xmms = m.core.xmms := Op.exec_xmms_of_vecSem_none hvecNone hex
   rw [(bindRow_regs hbs).2] at hafter
   -- The target
   have hlabels : (ctxOf S.placed pl).labels = f.blocks.size := by simp [ctxOf, htop.fn.pfunc]
@@ -213,7 +218,8 @@ theorem step_jcc {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   refine ⟨_, _, hstep, by cases decide (eT.target ≤ fr''.label) <;> simp, ?_⟩
   exact Match.jump hm htop (D := defs)
     (fun r hr => facts_term (List.mem_of_getElem? (by simpa using hpos.block)) (by rw [hterm]; exact hr))
-    hafter (fun y hy => nextHoles_op_sub y hy)
+    hafter (fun x v hv => by show core'.xmms x = v; rw [hxmmsEq]; exact htop.xmms x v hv)
+    (fun y hy => nextHoles_op_sub y hy)
     (fun y hy hc mm hmm => nextHoles_op_clears (hfoot.defs y (by rw [(bindRow_regs hbs).2]; exact hy) hc mm hmm))
     htb hL
 

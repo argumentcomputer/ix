@@ -382,7 +382,7 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
     refine ⟨1, addRange holes (C.readReg .rsp - 8) 8, _, _, calleeAct S S.p.main mf ml (entrySpOf core₀) C,
       hcall, rfl, .unframed ⟨rfl, rfl, rfl, rfl, ⟨mf, ml, mpl, sw, hfm, hsw,
         ⟨b0', swEntryBlock b0' sw, codes0', post0', t0', mpl.start, hupos, rfl⟩,
-        hagree,
+        hagree, rfl,
         (by show (callCore C blk pre.length).readReg .rsp = _; rw [h1rsp]; simp [callFrame, hC.rsp]),
         fun r _ hrsp => h1regs r hrsp,
         hnoCells, by simp [hdrop], fun r hr => hr,

@@ -171,7 +171,7 @@ theorem UnframedMatch.update {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {
     {L p mblk' : Nat} {b' bEmit' : Block Loc} {codes' : List (List Instr)} {post' : List Instr}
     {t' : X86.Terminator}
     (hpos' : UnframedPos S { fr'' with label := L, pos := p } f l pl sw b' bEmit' codes' post' t' mblk')
-    (hnoR11 : L = 0 → FrameLayout.checked f.facts l = true → Loc.reg .r11 ∉ D ∧ fr.label = 0) :
+    (hnoR11 : L ∈ sw.pfx → FrameLayout.checked f.facts l = true → Loc.reg .r11 ∉ D ∧ fr.label ∈ sw.pfx) :
     UnframedMatch S W
       { s with mem := mem', regs := regs', stack := { fr'' with label := L, pos := p } :: below.map (·.1) }
       { m with core := core', pc := ⟨UInt32.ofNat mblk', UInt32.ofNat (codes'.take p).flatten.length⟩ }
@@ -206,7 +206,7 @@ theorem UnframedMatch.update {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {
   refine ⟨hu.running, rfl, hu.returns, hu.ctx, ⟨f, l, pl, sw, ?_⟩, ?_, ?_⟩
   · refine ⟨by simpa [hctl.fn] using hf, htop.sw,
       ⟨b', bEmit', codes', post', t', mblk', hpos', rfl⟩,
-      ?_, hrsp', ?_, hnoCells', by simpa [hctl.inArgs] using htop.noInArgs,
+      ?_, htop.xmmsEmpty, hrsp', ?_, hnoCells', by simpa [hctl.inArgs] using htop.noInArgs,
       by simpa [hctl.fn] using htop.allowed,
       htop.slot, htop.sp_eq, htop.ret_low, hretKeep, htop.snapshot,
       htop.align, htop.high, htop.room_ret, ?_⟩
@@ -273,7 +273,7 @@ private theorem instFrameFree_props {saved : List GPR} {x : Inst Loc}
   have hparts : (x.uses ++ x.defs).all (!·.isCell) = true ∧
       x.defs.all (fun | .reg r => !saved.contains r | _ => true) = true := by
     cases x with
-    | call _ _ _ | chain _ | vec16 _ _ _ _ => simp [instFrameFree] at h
+    | call _ _ _ | chain _ | vec16 _ _ _ _ | vec _ => simp [instFrameFree] at h
     | op _ _ _ | fused _ _ _ _ _ | move _ _ | zero _ =>
         simp only [instFrameFree, Bool.and_eq_true] at h; exact h
   refine ⟨fun y hy => ?_, fun r hr => ?_⟩
@@ -291,7 +291,7 @@ private theorem unframed_step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
     (hpos : UnframedPos S fr f l pl sw b bEmit codes post t mblk)
     (hpc : m.pc = ⟨UInt32.ofNat mblk, UInt32.ofNat (codes.take fr.pos).flatten.length⟩)
     {x : Inst Loc} (hx : b.body[fr.pos]? = some x)
-    (hff : instFrameFree (if fr.label == 0 then swEntryForbidden l f.facts else l.saved) x = true)
+    (hff : instFrameFree (if sw.pfx.contains fr.label then swEntryForbidden l f.facts else l.saved) x = true)
     {o : Op} {xs : List Arg} (hcode : codes[fr.pos]? = some [.op o xs])
     {core' : Core} {fl : ByteEval.Flags} (hex : o.exec xs m.core {} = .ok (core', fl))
     {U D : List Loc} (hfoot : Foot (swCtxOf S.placed pl) o xs s.mem m.core U D)
@@ -308,10 +308,10 @@ private theorem unframed_step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
   obtain ⟨hnocell, hnoforb⟩ := instFrameFree_props hff
   have hnosave : ∀ r, Loc.reg r ∈ x.defs → r ∉ l.saved := fun r hr hs => by
     have := hnoforb r hr
-    by_cases h0 : fr.label = 0
-    · simp only [h0, beq_self_eq_true, ↓reduceIte] at this
+    by_cases h0 : sw.pfx.contains fr.label = true
+    · simp only [h0, ↓reduceIte] at this
       exact this (saved_sub_forbid hs)
-    · simp only [beq_eq_false_iff_ne.2 h0, Bool.false_eq_true, ↓reduceIte] at this
+    · simp only [h0, Bool.false_eq_true, ↓reduceIte] at this
       exact this hs
   have hlt : fr.pos < b.body.size := (List.getElem?_eq_some_iff.1 (by simpa using hx)).1
   have hpos' : UnframedPos S { fr'' with label := fr.label, pos := fr.pos + 1 } f l pl sw b bEmit codes post t mblk :=
@@ -322,10 +322,11 @@ private theorem unframed_step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
       (List.mem_of_getElem? (by simpa using hx)) hr)
     hnosave hnocell hafter (holes' := nextHoles holes (.op o xs) m.core)
     (fun y hy => nextHoles_op_sub y hy) hpos'
-    (fun hL0 hc => ⟨fun h11 => by
+    (fun hL hc => ⟨fun h11 => by
       have := hnoforb .r11 h11
-      simp only [hL0, beq_self_eq_true, ↓reduceIte] at this
-      exact this (r11_mem_forbid hc), hL0⟩)
+      have hct : sw.pfx.contains fr.label = true := List.contains_iff_mem.2 hL
+      simp only [hct, ↓reduceIte] at this
+      exact this (r11_mem_forbid hc), hL⟩)
   have hlblEq : fr''.label = fr.label := hafter.ctl.label
   have hfrEq : ({ fr'' with label := fr.label, pos := fr.pos + 1 } : Xl.Frame) = { fr'' with pos := fr.pos + 1 } := by
     cases fr''; simp only at hlblEq; subst hlblEq; rfl
@@ -335,9 +336,9 @@ private theorem unframed_step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
 
 /-! ## Slow-path transition: deferred stack check + prologue + jump to framed `slowLbl` -/
 
-/-- After the entry block's branch takes the slow edge to `pl.start + 2`,
-execute the optional deferred stack check and `prologue l`, then jump to
-`labelBase + sw.slowLbl` into framed `Match` (or exit with status 2 on stack
+/-- After a prefix block's branch takes a slow edge `sw.slows[k]? = some slowLbl`
+to `slowStart`, execute the optional deferred stack check and `prologue l`, then
+jump to `labelBase + slowLbl` into framed `Match` (or exit with status 2 on stack
 overflow). -/
 private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes}
     {fr : Xl.Frame} {a : Act} {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)}
@@ -346,20 +347,25 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
     (htop : UnframedTop S W s m holes fr a ret f l pl sw)
     {b0 : Block Loc} {p : Op} {pargs : List (XArg Loc)} {defs : List Loc} {cond : Condition}
     {eT eF : Edge Loc}
-    (hl0 : fr.label = 0)
-    (hb0 : f.blocks[0]? = some b0) (hterm0 : b0.term = .jcc p pargs defs cond eT eF)
+    (hlPfx : fr.label ∈ sw.pfx)
+    (hb0 : f.blocks[fr.label]? = some b0) (hterm0 : b0.term = .jcc p pargs defs cond eT eF)
+    (hnc : ∀ y ∈ defs, y.isCell = false)
+    (hns : ∀ r, Loc.reg r ∈ defs → r ∉ swEntryForbidden l f.facts)
     {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory} {core₁ : Core} {holes₁ : Holes}
     (hafter : After (swCtxOf S.placed pl) defs s.regs fr s.mem m.core regs' fr'' mem' W.ctx core₁)
     (hholes : ∀ y, holes₁ y → holes y)
-    {tb : Block Loc} (htb : f.blocks[sw.slowLbl]? = some tb) (hslowNe : sw.slowLbl ≠ 0) :
+    {k : Nat} {slowLbl : Lir.Label} (hsk : sw.slows[k]? = some slowLbl)
+    {tb : Block Loc} (htb : f.blocks[slowLbl]? = some tb) (hslowNe : slowLbl ≠ 0) :
+    let slowStart := pl.start + sw.pfx.length + sw.fastRets.length + k * sw.slowStride
     (∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes₁
-        (inFrame core₁ (UInt32.ofNat (pl.start + 2)) 0 m.returns) holes' after ∧
+        (inFrame core₁ (UInt32.ofNat slowStart) 0 m.returns) holes' after ∧
       Exit W.core₀ W.retAddr 2 0 after ∧ ReadableData holes' (after.core.readReg .rsp) 8) ∨
     (∃ n holes' m', SafeSteps Runtime.rejecting S.cs n holes₁
-        (inFrame core₁ (UInt32.ofNat (pl.start + 2)) 0 m.returns) holes' m' ∧
+        (inFrame core₁ (UInt32.ofNat slowStart) 0 m.returns) holes' m' ∧
       Match S W
-        { s with mem := mem', regs := regs', stack := { fr'' with label := sw.slowLbl, pos := 0 } :: below.map (·.1) }
-        m' holes' { fr'' with label := sw.slowLbl, pos := 0 } a ret below) := by
+        { s with mem := mem', regs := regs', stack := { fr'' with label := slowLbl, pos := 0 } :: below.map (·.1) }
+        m' holes' { fr'' with label := slowLbl, pos := 0 } a ret below) := by
+  intro slowStart
   have hg := hu.global
   have hf := htop.fn
   have gs := hf.checks.1
@@ -384,18 +390,13 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
   have hperm₄ : core₁.memory.writable = m.core.memory.writable := hafter.writable₂
   have hrsp₁ : core₁.readReg .rsp = ret.returnSlot := by rw [hafter.rsp, htop.rsp]
   have hr15₁ : core₁.readReg .r15 = W.ctx := hafter.agree.ctxReg
-  have hdefsEq : hswf.defs = defs := by
-    have e0 : hswf.b0 = b0 := Option.some.inj (hswf.hb0.symm.trans hb0)
-    have h1 := hswf.hterm0; rw [e0, hterm0] at h1
-    injection h1 with _ _ hdefsEq
-    exact hdefsEq.symm
-  have hnoCells₁ : ∀ x, x.isCell = true → Xl.read regs' { fr'' with label := sw.slowLbl, pos := 0 } x = none := by
+  have hnoCells₁ : ∀ x, x.isCell = true → Xl.read regs' { fr'' with label := slowLbl, pos := 0 } x = none := by
     intro x hx
     have hnotD : x ∉ defs := by
       intro hd
-      have := hswf.term0_nocell x (hdefsEq ▸ hd)
+      have := hnc x hd
       rw [hx] at this; cases this
-    have hreadEq : Xl.read regs' { fr'' with label := sw.slowLbl, pos := 0 } x = Xl.read regs' fr'' x := by
+    have hreadEq : Xl.read regs' { fr'' with label := slowLbl, pos := 0 } x = Xl.read regs' fr'' x := by
       cases x <;> rfl
     rw [hreadEq, hafter.locs x hnotD]
     exact htop.noCells x hx
@@ -405,7 +406,7 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
     · have hw : r ∈ f.facts.writes :=
         facts_term (List.mem_of_getElem? (by simpa using hb0)) (by rw [hterm0]; exact hd)
       rcases write_allowed hf hw with hsv | hal
-      · exact absurd (saved_sub_forbid hsv) (hswf.term0_nosave r (hdefsEq ▸ hd))
+      · exact absurd (saved_sub_forbid hsv) (hns r hd)
       · exact absurd (htop.allowed r hal) hr
     · rw [hafter.regsKept r hd]
       exact htop.kept r hr hrsp
@@ -413,7 +414,7 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
     rw [← htop.retAddr]
     exact read64_keep fun j hj =>
       hkeepStack _ (hu.slot htop (by rw [hu.returns]; exact List.mem_cons_self) j hj)
-  have hG₁ : Global W mem' (inFrame core₁ (UInt32.ofNat (pl.start + 2)) 0 m.returns) holes₁ := by
+  have hG₁ : Global W mem' (inFrame core₁ (UInt32.ofNat slowStart) 0 m.returns) holes₁ := by
     refine ⟨fun z hz => ?_, fun i hi => ?_, hg.apart, fun z hz => ?_, ?_, ?_, ?_, hg.top, hg.low, hg.room⟩
     · show mem'.readable z = false ∧ mem'.writable z = false ∧ core₁.memory.readable z = true ∧ core₁.memory.writable z = true
       rw [hperm₁, hperm₂, hperm₃, hperm₄]; exact hg.stack z hz
@@ -444,7 +445,7 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
           rw [ctx_56, UInt64.add_assoc, ← UInt64.ofNat_add]
         rw [e]; exact hkeepCtx (8 + j) (by omega)
     · exact fun i hi hh => hg.limitData i hi (hholes _ hh)
-  have hchain₁ : Chain S W core₁.memory holes₁ { fr'' with label := sw.slowLbl, pos := 0 } a ret below := by
+  have hchain₁ : Chain S W core₁.memory holes₁ { fr'' with label := slowLbl, pos := 0 } a ret below := by
     refine Chain.mono (B := a.sp.toNat + l.size + 8) htopW
       (fun z h₁ h₂ => hkeepStack z ⟨by simp only [slack] at hroomRet; omega, by omega⟩)
       (fun z hz => .inl (hholes z hz))
@@ -461,7 +462,7 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
       ∀ {pblk : Nat} {coreP : Core}
         (hpblk : S.st.program.blocks[pblk]? =
           some { instructions := (prologue l).toArray,
-                 terminator := .jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + sw.slowLbl)) })
+                 terminator := .jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + slowLbl)) })
         (hp_rsp : coreP.readReg .rsp = ret.returnSlot)
         (hp_regs : ∀ r, r ≠ .r11 → coreP.readReg r = core₁.readReg r)
         (hp_r11 : coreP.readReg .r11 ≠ core₁.readReg .r11 → GPR.r11 ∈ allowedChanges S.env fr.fn f)
@@ -472,16 +473,16 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
       ∃ holes' m', SafeSteps Runtime.rejecting S.cs ((prologue l).length + 1) holes₁
           (inFrame coreP (UInt32.ofNat pblk) 0 m.returns) holes' m' ∧
         Match S W
-          { s with mem := mem', regs := regs', stack := { fr'' with label := sw.slowLbl, pos := 0 } :: below.map (·.1) }
-          m' holes' { fr'' with label := sw.slowLbl, pos := 0 } a ret below := by
+          { s with mem := mem', regs := regs', stack := { fr'' with label := slowLbl, pos := 0 } :: below.map (·.1) }
+          m' holes' { fr'' with label := slowLbl, pos := 0 } a ret below := by
     intro pblk coreP hpblk hp_rsp hp_regs hp_r11 hp_r11_undef hp_mem hlow hroom
     obtain ⟨hpk, hpsz⟩ := block_fits (cs := S.cs) hpblk
     have hpfound : S.cs.program.blocks[(UInt32.ofNat pblk).toNat]? =
         some { instructions := (prologue l).toArray,
-               terminator := .jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + sw.slowLbl)) } := by
+               terminator := .jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + slowLbl)) } := by
       rw [UInt32.toNat_ofNat_of_lt' hpk]; exact hpblk
     have hbcP : BlockCode S.cs (UInt32.ofNat pblk) (prologue l)
-        (.jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + sw.slowLbl))) :=
+        (.jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + slowLbl))) :=
       ⟨hpfound, by simpa using hpsz⟩
     have hsegP : Straight.Segment S.cs (UInt32.ofNat pblk) 0 (prologue l) :=
       Straight.Segment.of_block hpfound (pre := []) (post := []) (by simp)
@@ -510,7 +511,7 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
     let coreF : Core := { coreP.setReg .rsp (ret.returnSlot - UInt64.ofNat l.size) with memory := memP }
     have hfn'' : FnAt S fr''.fn f l pl := by rw [hctl.fn]; exact hf
     obtain ⟨-, codesS, postS, tS, hposS⟩ := xlPos_start hfn'' htb
-    have hvalidS : S.cs.program.hasBlock (UInt32.ofNat ((ctxOf S.placed pl).labelBase + sw.slowLbl)) = true :=
+    have hvalidS : S.cs.program.hasBlock (UInt32.ofNat ((ctxOf S.placed pl).labelBase + slowLbl)) = true :=
       (hposS.blockCode.1).hasBlock
     have hjump := hbcP.safe_jump hvalidS Runtime.rejecting coreF m.returns holes'
     have hsteps := hpro.append hjump
@@ -533,19 +534,19 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
       · exact hns (hInFrame x h₁ h₂)
       · omega
     have hG_F : Global W mem'
-        (inFrame coreF (UInt32.ofNat ((ctxOf S.placed pl).labelBase + sw.slowLbl)) 0 m.returns) holes' := by
+        (inFrame coreF (UInt32.ofNat ((ctxOf S.placed pl).labelBase + slowLbl)) 0 m.returns) holes' := by
       refine Global.mono hG₁ (by show memP.readable = core₁.memory.readable; rw [hrP, hp_mem])
         (by show memP.writable = core₁.memory.writable; rw [hwP', hp_mem])
         (fun x hx => hbF x (hx.imp_right fun h => by omega))
         (fun x hx => .inl (hhP x hx)) hr15F hG₁.entry.outer
-    have hchainF : Chain S W memP holes' { fr'' with label := sw.slowLbl, pos := 0 } a ret below := by
+    have hchainF : Chain S W memP holes' { fr'' with label := slowLbl, pos := 0 } a ret below := by
       refine Chain.mono (B := a.sp.toNat + l.size + 8) htopW
         (fun x h₁ _ => hbF x (.inr (by omega))) (fun x hx => .inl (hhP x hx)) hchain₁ ?_
       · intro fr₁ a₁ ret₁ rest e f₁ l₁ pl₁ hf₁
         have hc := hchain₁; rw [e] at hc; obtain ⟨-, hlink, -⟩ := hc
         have hrm := (hlink f l pl hfn'' f₁ l₁ pl₁ hf₁).1.room
         rw [hswf.inArgs_zero] at hrm; omega
-    have hactF : ActFacts S W memP holes' { fr'' with label := sw.slowLbl, pos := 0 } a ret f l := by
+    have hactF : ActFacts S W memP holes' { fr'' with label := slowLbl, pos := 0 } a ret f l := by
       refine ⟨fun r o hro => ?_, fun r o hro => ?_, by simpa [hctl.fn] using htop.allowed,
         htop.slot, ?_, htop.snapshot, htop.align, hlow, by rw [hswf.inArgs_zero]; omega,
         by rw [hswf.inArgs_zero]; simp⟩
@@ -573,14 +574,16 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
         rw [← hretAddr₁]
         exact read64_keep fun j hj => hbF _ (.inr (by rw [addr_toNat (by omega)]; omega))
     have hspanF := hactF.span htopW
-    have hoffS : offsetOf l sw.slowLbl 0 codesS = 0 := by simp [offsetOf, preOf, hslowNe]
-    have hpcS : (inFrame coreF (UInt32.ofNat ((ctxOf S.placed pl).labelBase + sw.slowLbl)) 0 m.returns).pc =
-        pcOf S pl sw.slowLbl (offsetOf l sw.slowLbl 0 codesS) := by
+    have hoffS : offsetOf l slowLbl 0 codesS = 0 := by simp [offsetOf, preOf, hslowNe]
+    have hpcS : (inFrame coreF (UInt32.ofNat ((ctxOf S.placed pl).labelBase + slowLbl)) 0 m.returns).pc =
+        pcOf S pl slowLbl (offsetOf l slowLbl 0 codesS) := by
       simp [inFrame, pcOf, hoffS]
     refine ⟨holes', _, hsteps, rfl, rfl, hu.returns, hu.ctx, ⟨f, l, pl, ?_⟩, hchainF, hG_F⟩
     refine ⟨hfn'', ⟨tb, codesS, postS, tS, hposS, hpcS⟩, ?_, hrspF, ?_, hactF,
       (fun x hx v hv => by rw [hnoCells₁ x hx] at hv; cases hv),
-      hroom, by rw [hswf.inArgs_zero]; simpa [hctl.inArgs] using htop.noInArgs⟩
+      hroom, by rw [hswf.inArgs_zero]; simpa [hctl.inArgs] using htop.noInArgs,
+      by rw [htop.xmmsEmpty]; exact X86.Xmms.size_empty,
+      fun _ _ hv => by simp [htop.xmmsEmpty, X86.Xmms.get_empty] at hv⟩
     · refine ⟨hafter.agree.size, ?_, hr15F, ?_,
         (fun x hx v hv => by rw [hnoCells₁ x hx] at hv; cases hv),
         frameCells_of hG_F gs hspanF hfn''.play hfn''.pfacts hrspF⟩
@@ -614,24 +617,25 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
         · rw [hch]; exact hkept₁ .r11 hr hrspNe
         · exact absurd (htop.allowed .r11 (hp_r11 hch)) hr
       · rw [hp_regs r h11]; exact hkept₁ r hr hrspNe
-  -- Dispatch on whether `f` has a deferred stack check at `pl.start + 2`.
-  obtain ⟨pl', b0', bF', blk0', blkF', hpl', -, -, -, -, -, -, -, -, -, -, hslow⟩ :=
-    sw_at S hf.func hf.layout htop.sw
+  -- Dispatch on whether `f` has a deferred stack check at `slowStart`.
+  obtain ⟨pl', hpl', -, -, -, -, hslow⟩ :=
+    sw_at_slow S hf.func hf.layout htop.sw hsk
   have e : pl' = pl := Option.some.inj (hpl'.symm.trans hf.placed)
   subst pl'
   have hctxB : ∀ j < 8, W.ctx - 56 + UInt64.ofNat j = W.ctx - 64 + UInt64.ofNat (8 + j) := by
     intro j _; rw [ctx_56, UInt64.add_assoc, ← UInt64.ofNat_add]
   by_cases hc : FrameLayout.checked f.facts l = true
-  · -- Deferred stack check at `pl.start + 2`, prologue+jump at `pl.start + 3`.
-    rw [ite_eq_left hc] at hslow
+  · -- Deferred stack check at `slowStart`, prologue+jump at `slowStart + 1`.
+    have hswChk : sw.checked = true := hswf.checked_eq.trans hc
+    rw [ite_eq_left hswChk] at hslow
     obtain ⟨hchkBlk, hproBlk⟩ := hslow
     obtain ⟨hk2, -⟩ := block_fits (cs := S.cs) hchkBlk
-    have hbc : BlockCode S.cs (UInt32.ofNat (pl.start + 2)) [Instr.lea .r11 (rspBelow (l.size + slack))]
-        (.branch cmpRM [.reg .r11, .mem stackLimitCell] .unsignedLt 1 (UInt32.ofNat (pl.start + 3))) :=
+    have hbc : BlockCode S.cs (UInt32.ofNat slowStart) [Instr.lea .r11 (rspBelow (l.size + slack))]
+        (.branch cmpRM [.reg .r11, .mem stackLimitCell] .unsignedLt 1 (UInt32.ofNat (slowStart + 1))) :=
       ⟨by rw [UInt32.toNat_ofNat_of_lt' (by simpa [UInt32.size] using hk2)]; exact hchkBlk, by simp [UInt32.size]⟩
     have hexit : ExitGroupAt S.cs := fun j hj => exit_at S.ok hj
     have h2 : S.cs.program.hasBlock 1 = true := (hexit.fail (k := 2) (by decide) (by decide)).hasBlock
-    have h3 : S.cs.program.hasBlock (UInt32.ofNat (pl.start + 3)) = true := hasBlock_of hproBlk
+    have h3 : S.cs.program.hasBlock (UInt32.ofNat (slowStart + 1)) = true := hasBlock_of hproBlk
     have hlimOk : core₁.memory.read64? (core₁.readReg .r15 - 56) = .ok W.limit := by
       rw [hr15₁]
       have h := (rangeAllowed_iff core₁.memory.readable (W.ctx - 56) 8).2 fun j hj => by
@@ -658,7 +662,7 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
       rw [hexitE.rsp, hef.rsp0]
       have := hef.savesData 6 (by decide)
       simpa using this
-    · -- Stack check passes: run prologue + jump at `pl.start + 3`
+    · -- Stack check passes: run prologue + jump at `slowStart + 1`
       right
       rw [ite_eq_right hX] at hchk
       have hXn : (ret.returnSlot - UInt64.ofNat (l.size + slack)).toNat = ret.returnSlot.toNat - (l.size + slack) :=
@@ -669,10 +673,10 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
         omega
       have hr11_none : regs'.get .r11 = none := by
         have hnot11 : Loc.reg .r11 ∉ defs := fun hd =>
-          hswf.term0_nosave .r11 (hdefsEq ▸ hd) (r11_mem_forbid hc)
+          hns .r11 hd (r11_mem_forbid hc)
         have hloc := hafter.locs (.reg .r11) hnot11
         simp only [Xl.read, Xl.reserved] at hloc
-        exact hloc.trans (htop.noR11 hl0 hc)
+        exact hloc.trans (htop.noR11 hlPfx hc)
       obtain ⟨holes', m', hpro, hm'⟩ := finishPrologue
         (coreP := core₁.setReg .r11 (ret.returnSlot - UInt64.ofNat (l.size + slack))) hproBlk
         (by rw [Validate.readReg_setReg, ite_eq_right (by decide), hrsp₁])
@@ -680,9 +684,11 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
         (fun _ => r11_allowed hf hc) (fun _ => hr11_none) rfl
         (by simp only [slack] at hspOk; omega) (fun _ => hspOk)
       exact ⟨2 + ((prologue l).length + 1), holes', m', hchk.append hpro, hm'⟩
-  · -- No stack check: run prologue + jump directly at `pl.start + 2`.
+  · -- No stack check: run prologue + jump directly at `slowStart`.
     right
-    rw [ite_eq_right hc] at hslow
+    have hswChk : sw.checked = false := by
+      rw [hswf.checked_eq]; cases h : FrameLayout.checked f.facts l <;> simp_all
+    rw [ite_eq_right (by simp [hswChk])] at hslow
     obtain ⟨hsl, hnc⟩ := unchecked_slack gs hc
     obtain ⟨holes', m', hpro, hm'⟩ := finishPrologue (coreP := core₁) hslow hrsp₁ (fun _ _ => rfl)
       (fun h => absurd rfl h) (fun h => absurd rfl h) rfl
@@ -817,7 +823,7 @@ private theorem unframed_step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
     (hcr : Xl.conventionResults vs = true) {vals : List Word} (hread : Xl.readAll s.regs fr vs = some vals)
     (hres : fr₁.results = vals.length) :
     ∃ n m', SafeSteps Runtime.rejecting S.cs n holes m holes m' ∧
-      Match S W { s with regs := Xl.returnRegs fr₁.saved fr₁.clobber vals, stack := resumed fr₁ :: rest.map (·.1) }
+      Match S W { s with regs := Xl.returnRegs fr₁.saved fr₁.clobber vals, xmms := X86.Xmms.empty, stack := resumed fr₁ :: rest.map (·.1) }
         m' holes (resumed fr₁) a₁ ret₁ rest := by
   have hst := unframed_ret_step hu htop hpos hpc hend (by rw [hbe]; exact hterm)
   have hg := hu.global
@@ -897,7 +903,8 @@ private theorem unframed_step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
   have hchain := Chain.retop (fr := fr₁) (fr' := resumed fr₁) rfl hrest
   refine ⟨1, _, hst, rfl, rfl, by simp, hu.ctx, ⟨f₁, l₁, pl₁, ⟨hf₁,
     ⟨b₁, codes₁, post₁, t₁, ⟨hpos₁.block, hpos₁.found, hpos₁.len, hpos₁.insts, hpos₁.term, hpos₁.pos⟩, hcont⟩,
-    ⟨hsizeR, ?_, h15, ?_, ?_, ?_⟩, hspNew, ?_, ?_, ?_, fun _ => hroom₁, hin₁⟩⟩, hchain, hglob⟩
+    ⟨hsizeR, ?_, h15, ?_, ?_, ?_⟩, hspNew, ?_, ?_, ?_, fun _ => hroom₁, hin₁,
+    X86.Xmms.size_empty, fun _ _ hv => by simp [X86.Xmms.get_empty] at hv⟩⟩, hchain, hglob⟩
   · intro r hr v hv
     rcases hgetR r v hv with ⟨i, hri, hvi⟩ | ⟨hnr, hncl, hsv⟩
     · have hiv : i < vs.length := by rw [← hlenV]; exact (List.getElem?_eq_some_iff.1 hvi).1
@@ -980,50 +987,50 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
   have hswf := shrinkWrap_facts htop.sw
   have hfunc := htop.fn.func
   have hblock := hpos.block
-  have hfastNe0 : sw.fastLbl ≠ 0 := by
-    have hsucc0 := htop.fn.noEntryEdge hswf.b0 (List.mem_of_getElem? (by simpa using hswf.hb0))
-    rw [hswf.hterm0] at hsucc0
-    simp only [Term.succs, Term.edges, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false,
-      not_or] at hsucc0
-    rcases hswf.lbls with ⟨-, h2, -⟩ | ⟨-, h2, -⟩
-    · intro h; exact hsucc0.1 (h2.symm.trans h).symm
-    · intro h; exact hsucc0.2 (h2.symm.trans h).symm
-  have hffB : blockBodyFrameFree (if fr.label == 0 then swEntryForbidden l f.facts else l.saved) b = true := by
-    rcases hpos.case_lbl with ⟨hl0, -, -⟩ | ⟨hlF, -, -⟩
-    · rw [hl0] at hblock ⊢
-      have e : b = hswf.b0 := Option.some.inj (hblock.symm.trans hswf.hb0)
-      subst e; simpa using hswf.ff0
-    · rw [hlF] at hblock ⊢
-      have e : b = hswf.bFast := Option.some.inj (hblock.symm.trans hswf.hbf)
-      subst e; simpa [beq_eq_false_iff_ne.2 hfastNe0] using hswf.ffFast
-  obtain ⟨smem, sctx, sregs, sstack⟩ := s
+  have hffB : blockBodyFrameFree (if sw.pfx.contains fr.label then swEntryForbidden l f.facts else l.saved) b = true := by
+    rcases hpos.case_lbl with ⟨i, hi, -, -⟩ | ⟨j, hj, -, -⟩
+    · have hmem : fr.label ∈ sw.pfx := List.mem_of_getElem? hi
+      obtain ⟨b', _, _, _, _, _, _, hb', hff', -⟩ := hswf.pfx_ok fr.label hmem
+      have e : b = b' := Option.some.inj (hblock.symm.trans hb')
+      subst e; rw [List.contains_iff_mem.2 hmem]; exact hff'
+    · have hmem : fr.label ∈ sw.fastRets := List.mem_of_getElem? hj
+      have hnotPfx : fr.label ∉ sw.pfx := fun hp => hswf.pfx_disjoint_fast fr.label hp hmem
+      have hct : sw.pfx.contains fr.label = false := by
+        cases h : sw.pfx.contains fr.label
+        · rfl
+        · exact absurd (List.contains_iff_mem.1 h) hnotPfx
+      obtain ⟨bf, _, hbf, hffF, -⟩ := hswf.fast_ok fr.label hmem
+      have e : b = bf := Option.some.inj (hblock.symm.trans hbf)
+      subst e; rw [hct]; exact hffF
+  obtain ⟨smem, sctx, sregs, sxmms, sstack⟩ := s
   have hstk : sstack = fr :: below.map (·.1) := hu.stack
   subst hstk
   have hctx : sctx = W.ctx := hu.ctx
   unfold Xl.step
   simp only [hfunc, hblock]
   split
-  · -- Body instruction in `b0` or `bFast`
+  · -- Body instruction in prefix or fast-return block
     rename_i hlt
     obtain ⟨x, hx⟩ : ∃ x, b.body[fr.pos]? = some x := ⟨_, Array.getElem?_eq_getElem hlt⟩
     have hxe : b.body[fr.pos] = x := by
       rw [Array.getElem?_eq_getElem hlt] at hx; exact Option.some.inj hx
     rw [hxe]
-    have hffX : instFrameFree (if fr.label == 0 then swEntryForbidden l f.facts else l.saved) x = true := by
+    have hffX : instFrameFree (if sw.pfx.contains fr.label then swEntryForbidden l f.facts else l.saved) x = true := by
       simp only [blockBodyFrameFree, Bool.and_eq_true, List.all_eq_true] at hffB
       exact hffB.2 x (List.mem_of_getElem? (by simpa using hx))
     cases x with
     | call _ _ _ => simp [instFrameFree] at hffX
     | chain _ => simp [instFrameFree] at hffX
     | vec16 _ _ _ _ => simp [instFrameFree] at hffX
+    | vec _ => simp [instFrameFree] at hffX
     | op o defs args =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         simp only [Xl.execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hexec
         obtain ⟨bs, hbs, ⟨regs₁, fr₁, mem₁, fl⟩, hrun, he⟩ := hexec
         simp only [Prod.mk.injEq] at he
-        obtain ⟨rfl, rfl, rfl⟩ := he
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := he
         rw [hctx] at hrun
         obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
         simp only [FnCtx.inst, FnCtx.bind, hbs, bind, Except.bind, pure, Except.pure] at hinst
@@ -1047,11 +1054,11 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
     | fused p pargs q defs cargs =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         simp only [Xl.execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hexec
         obtain ⟨pb, hpb, qb, hqb, ⟨regs₁, fr₁, mem₁, fl⟩, hrun, he⟩ := hexec
         simp only [Prod.mk.injEq] at he
-        obtain ⟨rfl, rfl, rfl⟩ := he
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := he
         rw [hctx] at hrun
         obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
         simp only [FnCtx.inst, FnCtx.bind, hpb, hqb, bind, Except.bind, pure, Except.pure] at hinst
@@ -1110,9 +1117,9 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
         obtain ⟨hnocell, hnoforb⟩ := instFrameFree_props hffX
         have hnosave : ∀ r, Loc.reg r ∈ (Inst.fused p pargs q defs cargs).defs → r ∉ l.saved := fun r hr hs => by
           have := hnoforb r hr
-          by_cases h0 : fr.label = 0
-          · simp only [h0, beq_self_eq_true, ↓reduceIte] at this; exact this (saved_sub_forbid hs)
-          · simp only [beq_eq_false_iff_ne.2 h0, Bool.false_eq_true, ↓reduceIte] at this; exact this hs
+          by_cases h0 : sw.pfx.contains fr.label = true
+          · simp only [h0, ↓reduceIte] at this; exact this (saved_sub_forbid hs)
+          · simp only [h0, Bool.false_eq_true, ↓reduceIte] at this; exact this hs
         have hpos' : UnframedPos S { fr₁ with label := fr.label, pos := fr.pos + 1 } f l pl sw b bEmit codes post t mblk :=
           ⟨hpos.block, hpos.case_lbl, hpos.body_eq, hpos.found, hpos.len, hpos.insts, hpos.term,
             by show fr.pos + 1 ≤ b.body.size; omega⟩
@@ -1121,9 +1128,11 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
             (List.mem_of_getElem? (by simpa using hx)) hr)
           hnosave hnocell hafter (holes' := nextHoles holes (.op q qxs) (zeroAll m.core zs))
           (fun y hy => nextHoles_op_sub y hy) hpos'
-          (fun hL0 hc => ⟨fun h11 => by
-            have := hnoforb .r11 h11; simp only [hL0, beq_self_eq_true, ↓reduceIte] at this
-            exact this (r11_mem_forbid hc), hL0⟩)
+          (fun hL hc => ⟨fun h11 => by
+            have := hnoforb .r11 h11
+            have hct : sw.pfx.contains fr.label = true := List.contains_iff_mem.2 hL
+            simp only [hct, ↓reduceIte] at this
+            exact this (r11_mem_forbid hc), hL⟩)
         have hlblEq : fr₁.label = fr.label := hafter.ctl.label
         have hfrEq : ({ fr₁ with label := fr.label, pos := fr.pos + 1 } : Xl.Frame) = { fr₁ with pos := fr.pos + 1 } := by
           cases fr₁; simp only at hlblEq; subst hlblEq; rfl
@@ -1135,20 +1144,20 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
     | move dst src =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         simp only [Xl.execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hexec
         obtain ⟨v, hv, ⟨regs₁, fr₁⟩, hw, he⟩ := hexec
         simp only [Prod.mk.injEq] at he
-        obtain ⟨rfl, rfl, rfl⟩ := he
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := he
         obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
         simp only [FnCtx.inst] at hinst
         rcases move_sim hinst htop.agree hv hw with ⟨rfl, hafter⟩ | ⟨o, xs, core', fl, rfl, hex, -, hfoot, hafter⟩
         · obtain ⟨hnocell, hnoforb⟩ := instFrameFree_props hffX
           have hnosave : ∀ r, Loc.reg r ∈ (Inst.move dst src).defs → r ∉ l.saved := fun r hr hs => by
             have := hnoforb r hr
-            by_cases h0 : fr.label = 0
-            · simp only [h0, beq_self_eq_true, ↓reduceIte] at this; exact this (saved_sub_forbid hs)
-            · simp only [beq_eq_false_iff_ne.2 h0, Bool.false_eq_true, ↓reduceIte] at this; exact this hs
+            by_cases h0 : sw.pfx.contains fr.label = true
+            · simp only [h0, ↓reduceIte] at this; exact this (saved_sub_forbid hs)
+            · simp only [h0, Bool.false_eq_true, ↓reduceIte] at this; exact this hs
           have hpos' : UnframedPos S { fr₁ with label := fr.label, pos := fr.pos + 1 } f l pl sw b bEmit codes post t mblk :=
             ⟨hpos.block, hpos.case_lbl, hpos.body_eq, hpos.found, hpos.len, hpos.insts, hpos.term,
               by show fr.pos + 1 ≤ b.body.size; omega⟩
@@ -1156,9 +1165,11 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
             (fun r hr => facts_inst (List.mem_of_getElem? (by simpa using hpos.block))
               (List.mem_of_getElem? (by simpa using hx)) hr)
             hnosave hnocell hafter (fun _ h => h) hpos'
-            (fun hL0 hc => ⟨fun h11 => by
-              have := hnoforb .r11 h11; simp only [hL0, beq_self_eq_true, ↓reduceIte] at this
-              exact this (r11_mem_forbid hc), hL0⟩)
+            (fun hL hc => ⟨fun h11 => by
+              have := hnoforb .r11 h11
+              have hct : sw.pfx.contains fr.label = true := List.contains_iff_mem.2 hL
+              simp only [hct, ↓reduceIte] at this
+              exact this (r11_mem_forbid hc), hL⟩)
           have hlblEq : fr₁.label = fr.label := hafter.ctl.label
           have hfrEq : ({ fr₁ with label := fr.label, pos := fr.pos + 1 } : Xl.Frame) = { fr₁ with pos := fr.pos + 1 } := by
             cases fr₁; simp only at hlblEq; subst hlblEq; rfl
@@ -1173,11 +1184,11 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
     | zero y =>
       dsimp only
       split
-      · rename_i regs' fr'' mem' hexec
+      · rename_i regs' fr'' xmms' mem' hexec
         cases y with
         | reg r =>
-          obtain ⟨hr, e₁, e₂, e₃⟩ := zero_sim hexec
-          subst regs' fr'' mem'
+          obtain ⟨hr, e₁, e₂, e₃, e₄⟩ := zero_sim hexec
+          subst regs' fr'' xmms' mem'
           obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
           simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
           split at hinst
@@ -1197,15 +1208,16 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
           exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, .unframed hu'⟩
         | _ => simp [Xl.execInst] at hexec
       · trivial
-  · -- Terminator in `b0` (`pl.start`) or `bFast` (`pl.start + 1`)
+  · -- Terminator in prefix block (`pl.start + i`) or fast-return block (`pl.start + sw.pfx.length + j`)
     rename_i hge
     have hend : fr.pos = b.body.size := by have := hpos.pos; omega
-    rcases hpos.case_lbl with ⟨hl0, rfl, rfl⟩ | ⟨hlF, hbe, rfl⟩
-    · -- Entry block `b0`: `.jcc` branching to fast (`pl.start + 1`) vs slow (`pl.start + 2`)
-      have hb0' : f.blocks[0]? = some b := by rwa [hl0] at hblock
-      have eb0 : b = hswf.b0 := Option.some.inj (hb0'.symm.trans hswf.hb0)
-      have hterm0 : b.term = .jcc hswf.p hswf.pargs hswf.defs hswf.cond hswf.eT hswf.eF := by
-        rw [eb0]; exact hswf.hterm0
+    rcases hpos.case_lbl with ⟨i, hi, rfl, rfl⟩ | ⟨j, hj, hbe, rfl⟩
+    · -- Prefix block `i`: `.jcc` branching to next prefix block, fast-return block, or slow trampoline
+      have hmemPfx : fr.label ∈ sw.pfx := List.mem_of_getElem? hi
+      obtain ⟨b0, p, pargs, defs, cond, eT, eF, hb0, -, hterm0', heT0, heF0, heTlt, heFlt, hnc, hns, hmemT, hmemF⟩ :=
+        hswf.pfx_ok fr.label hmemPfx
+      have eb0 : b = b0 := Option.some.inj (hblock.symm.trans hb0)
+      have hterm0 : b.term = .jcc p pargs defs cond eT eF := by rw [eb0]; exact hterm0'
       rw [hterm0]
       dsimp only
       split
@@ -1218,10 +1230,10 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
         have hterm' := hpos.term
         simp only [swEntryBlock, hterm0] at hterm'
         simp only [FnCtx.term, FnCtx.bind, hbs, bind, Except.bind, pure, Except.pure] at hterm'
-        have key : ∃ xs y n, (swCtxOf S.placed pl).rowArgs bs = .ok xs ∧ rowShape hswf.p bs xs false = true ∧
-            (swCtxOf S.placed pl).edge (if sw.fastOnTrue then { target := 0, args := [] } else { target := 1, args := [] }) = .ok y ∧
-            (swCtxOf S.placed pl).edge (if sw.fastOnTrue then { target := 1, args := [] } else { target := 0, args := [] }) = .ok n ∧
-            post = [] ∧ t = .branch hswf.p xs hswf.cond y n := by
+        have key : ∃ xs y n, (swCtxOf S.placed pl).rowArgs bs = .ok xs ∧ rowShape p bs xs false = true ∧
+            (swCtxOf S.placed pl).edge { target := sw.targetOffset eT.target, args := [] } = .ok y ∧
+            (swCtxOf S.placed pl).edge { target := sw.targetOffset eF.target, args := [] } = .ok n ∧
+            post = [] ∧ t = .branch p xs cond y n := by
           split at hterm'
           · simp at hterm'
           rename_i xs hxs
@@ -1241,109 +1253,140 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
         obtain ⟨core₁, hex, hafter, hfoot, -⟩ := op_sim hbs hxs hshape htop.agree hexec
         rw [(bindRow_regs hbs).2] at hafter
         have hsafe := hfoot.safe_unframed hu htop
-        have htested : flags.test hswf.cond = some tk := by rw [← jccTaken_eq]; exact htk
+        have htested : flags.test cond = some tk := by rw [← jccTaken_eq]; exact htk
         have hcode := hpos.blockCode
         have hlen : (codes.take fr.pos).flatten.length = (codes.flatten ++ []).length := by
           simp [hend, ← hpos.len, List.take_length]
         rw [hlen] at hpc
         obtain ⟨-, -, ry⟩ := edge_ok hy
         obtain ⟨-, -, rn⟩ := edge_ok hn
-        have hvalidFast : S.cs.program.hasBlock (UInt32.ofNat (pl.start + 1)) = true := by
-          obtain ⟨pl', b0', bF', blk0', blkF', hpl', -, -, -, -, -, -, -, -, -, hfoundF, -⟩ :=
-            sw_at S htop.fn.func htop.fn.layout htop.sw
-          have e : pl' = pl := Option.some.inj (hpl'.symm.trans htop.fn.placed)
-          subst pl'; exact hasBlock_of hfoundF
-        have hvalidSlow : S.cs.program.hasBlock (UInt32.ofNat (pl.start + 2)) = true := by
-          obtain ⟨pl', b0', bF', blk0', blkF', hpl', -, -, -, -, -, -, -, -, -, -, hslow⟩ :=
-            sw_at S htop.fn.func htop.fn.layout htop.sw
-          have e : pl' = pl := Option.some.inj (hpl'.symm.trans htop.fn.placed)
-          subst pl'
-          by_cases hc : FrameLayout.checked f.facts l = true
-          · rw [ite_eq_left hc] at hslow; exact hasBlock_of hslow.1
-          · rw [ite_eq_right hc] at hslow; exact hasBlock_of hslow
-        have htarget_eq : (if tk then y else n) =
-            if (tk == sw.fastOnTrue) then UInt32.ofNat (pl.start + 1) else UInt32.ofNat (pl.start + 2) := by
+        let tgtEdge := if tk then eT else eF
+        have htgtEmpty : tgtEdge.args = [] := by cases tk <;> simp [tgtEdge, heT0, heF0]
+        have htgtMem : tgtEdge.target ∈ sw.pfx ∨ tgtEdge.target ∈ sw.fastRets ∨ tgtEdge.target ∈ sw.slows := by
+          cases tk <;> simp [tgtEdge, hmemT, hmemF]
+        have htarget_eq : (if tk then y else n) = UInt32.ofNat (pl.start + sw.targetOffset tgtEdge.target) := by
           rw [ry, rn]
-          cases tk <;> cases sw.fastOnTrue <;> simp [swCtxOf, Nat.add_assoc]
-        have hvalid : S.cs.program.hasBlock (if tk then y else n) = true := by
-          rw [htarget_eq]
-          split
-          · exact hvalidFast
-          · exact hvalidSlow
-        have hbr := hcode.safe_branch Runtime.rejecting m.core m.returns holes hsafe hex htested hvalid
-        rw [← unframed_machine_at hu.running hpc, htarget_eq] at hbr
-        have hsucc := htop.fn.noEntryEdge b (List.mem_of_getElem? (by simpa using hpos.block))
-        rw [hterm0] at hsucc
-        simp only [Term.succs, Term.edges, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false,
-          not_or] at hsucc
-        by_cases hfast : (tk == sw.fastOnTrue) = true
-        · -- Fast branch taken -> jump to `pl.start + 1` (`sw.fastLbl`), stay in `UnframedMatch`
-          rw [ite_eq_left hfast] at hbr
-          have hEdgeFast : (if tk then hswf.eT else hswf.eF).target = sw.fastLbl ∧
-              (if tk then hswf.eT else hswf.eF).args = [] := by
-            rcases hswf.lbls with ⟨h1, h2, _⟩ | ⟨h1, h2, _⟩
-            · have htkT : tk = true := by rw [h1] at hfast; simpa using hfast
-              rw [htkT]; exact ⟨h2.symm, hswf.eT_empty⟩
-            · have htkF : tk = false := by rw [h1] at hfast; simpa using hfast
-              rw [htkF]; exact ⟨h2.symm, hswf.eF_empty⟩
-          have hparF : hswf.bFast.params = [] := by
-            have := hswf.ffFast
-            simp only [blockBodyFrameFree, Bool.and_eq_true] at this
-            simpa using this.1
-          have htake : Xl.takeEdge f ⟨mem₁, sctx, sregs, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁
-              (if tk then hswf.eT else hswf.eF) =
-              .next { mem := mem₁, ctx := sctx, regs := regs₁,
-                      stack := { fr₁ with label := sw.fastLbl, pos := 0 } :: below.map (·.1) }
-                    (decide (sw.fastLbl ≤ fr₁.label)) := by
-            have h := takeEdge_empty (f := f) (s := ⟨mem₁, sctx, sregs, fr :: below.map (·.1)⟩)
-              (fr := fr₁) (rest := below.map (·.1)) (regs := regs₁) hEdgeFast.2
-              (by rw [hEdgeFast.1]; exact hswf.hbf) hparF
-            simpa [hEdgeFast.1] using h
-          rw [htake]
-          have hfn₁ : FnAt S ({ fr₁ with label := sw.fastLbl, pos := 0 } : Xl.Frame).fn f l pl := by
-            show FnAt S fr₁.fn f l pl; rw [hafter.ctl.fn]; exact htop.fn
-          obtain ⟨bF', codesF', postF', tF', hposF⟩ := unframedPos_fast hfn₁ htop.sw rfl rfl
-          have hup := hu.update htop
-            (fun r hr => facts_term (List.mem_of_getElem? (by simpa using hpos.block)) (by rw [hterm0]; exact hr))
-            (fun r hr hs => hswf.term0_nosave r hr (saved_sub_forbid hs)) hswf.term0_nocell
-            hafter (holes' := nextHoles holes (.op hswf.p xs) m.core)
-            (fun y hy => nextHoles_op_sub y hy) hposF
-            (fun hL0 _ => False.elim (hfastNe0 hL0))
-          rw [unframed_machine_next hu.running, List.take_zero, List.flatten_nil, List.length_nil] at hup
-          exact .inr ⟨1, _, _, _, a, ret, below, by cases decide (sw.fastLbl ≤ fr₁.label) <;> simp, hbr, .unframed hup⟩
-        · -- Slow branch taken -> jump to `pl.start + 2`, deferred stack check + prologue -> framed `Match`
-          rw [ite_eq_right hfast] at hbr
-          have hEdgeSlow : (if tk then hswf.eT else hswf.eF).target = sw.slowLbl ∧
-              (if tk then hswf.eT else hswf.eF).args = [] ∧
-              sw.slowLbl < f.blocks.size ∧ sw.slowLbl ≠ 0 := by
-            rcases hswf.lbls with ⟨h1, _, h3⟩ | ⟨h1, _, h3⟩
-            · have htkF : tk = false := by rw [h1] at hfast; cases tk <;> simp at hfast ⊢
-              rw [htkF]; exact ⟨h3.symm, hswf.eF_empty, by rw [h3]; exact hswf.eF_lt, fun h => hsucc.2 (h3.symm.trans h).symm⟩
-            · have htkT : tk = true := by rw [h1] at hfast; cases tk <;> simp at hfast ⊢
-              rw [htkT]; exact ⟨h3.symm, hswf.eT_empty, by rw [h3]; exact hswf.eT_lt, fun h => hsucc.1 (h3.symm.trans h).symm⟩
-          obtain ⟨tb, htb⟩ : ∃ tb, f.blocks[sw.slowLbl]? = some tb := ⟨_, Array.getElem?_eq_getElem hEdgeSlow.2.2.1⟩
-          obtain ⟨hparS, -⟩ := xlPos_start htop.fn htb
-          have htake : Xl.takeEdge f ⟨mem₁, sctx, sregs, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁
-              (if tk then hswf.eT else hswf.eF) =
-              .next { mem := mem₁, ctx := sctx, regs := regs₁,
-                      stack := { fr₁ with label := sw.slowLbl, pos := 0 } :: below.map (·.1) }
-                    (decide (sw.slowLbl ≤ fr₁.label)) := by
-            have h := takeEdge_empty (f := f) (s := ⟨mem₁, sctx, sregs, fr :: below.map (·.1)⟩)
-              (fr := fr₁) (rest := below.map (·.1)) (regs := regs₁) hEdgeSlow.2.1
-              (by rw [hEdgeSlow.1]; exact htb) hparS
-            simpa [hEdgeSlow.1] using h
-          rw [htake]
-          rcases slow_path_enter hu htop hl0 hb0' hterm0 hafter (fun y hy => nextHoles_op_sub y hy) htb hEdgeSlow.2.2.2 with
-            ⟨n, holes', after, hst, hexit, hdata⟩ | ⟨n, holes', m', hst, hm'⟩
-          · exact .inl ⟨1 + n, holes', after, hbr.append hst, hexit, hdata⟩
-          · exact .inr ⟨1 + n, holes', m', _, a, ret, below,
-              by cases decide (sw.slowLbl ≤ fr₁.label) <;> simp, hbr.append hst, .framed hm'⟩
+          cases tk <;> simp [swCtxOf, tgtEdge]
+        have hfn₁ : FnAt S ({ fr₁ with label := tgtEdge.target, pos := 0 } : Xl.Frame).fn f l pl := by
+          show FnAt S fr₁.fn f l pl; rw [hafter.ctl.fn]; exact htop.fn
+        -- Dispatch on whether `tgtEdge.target` is in `sw.pfx`, `sw.fastRets`, or `sw.slows`
+        cases hidxP : idxOf? sw.pfx tgtEdge.target with
+        | some i' =>
+            have hi' : sw.pfx[i']? = some tgtEdge.target := (idxOf?_some hidxP).1
+            have hoff : sw.targetOffset tgtEdge.target = i' := by simp [ShrinkWrap.targetOffset, hidxP]
+            obtain ⟨pl', b', blk', hpl', -, -, -, -, hb', -, hfound'⟩ :=
+              sw_at_pfx S htop.fn.func htop.fn.layout htop.sw hi'
+            have epl : pl' = pl := Option.some.inj (hpl'.symm.trans htop.fn.placed)
+            subst pl'
+            have hvalid : S.cs.program.hasBlock (if tk then y else n) = true := by
+              rw [htarget_eq, hoff]; exact hasBlock_of hfound'
+            have hbr := hcode.safe_branch Runtime.rejecting m.core m.returns holes hsafe hex htested hvalid
+            rw [← unframed_machine_at hu.running hpc, htarget_eq, hoff] at hbr
+            obtain ⟨bP, _, _, _, _, _, _, hbP, hffP, -⟩ := hswf.pfx_ok tgtEdge.target (List.mem_of_getElem? hi')
+            have hparP : bP.params = [] := by
+              simp only [blockBodyFrameFree, Bool.and_eq_true] at hffP; simpa using hffP.1
+            have htake : Xl.takeEdge f ⟨mem₁, sctx, sregs, sxmms, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁
+                tgtEdge =
+                .next { mem := mem₁, ctx := sctx, regs := regs₁, xmms := sxmms,
+                        stack := { fr₁ with label := tgtEdge.target, pos := 0 } :: below.map (·.1) }
+                      (decide (tgtEdge.target ≤ fr₁.label)) :=
+              takeEdge_empty htgtEmpty hbP hparP
+            change StepOk S W m holes (Xl.takeEdge f ⟨mem₁, sctx, sregs, sxmms, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁ tgtEdge)
+            rw [htake]
+            obtain ⟨bP', codesP', postP', tP', hposP⟩ := unframedPos_pfx hfn₁ htop.sw hi' rfl
+            have hup := hu.update htop
+              (fun r hr => facts_term (List.mem_of_getElem? (by simpa using hpos.block)) (by rw [hterm0]; exact hr))
+              (fun r hr hs => hns r hr (saved_sub_forbid hs)) hnc
+              hafter (holes' := nextHoles holes (.op p xs) m.core)
+              (fun y hy => nextHoles_op_sub y hy) hposP
+              (fun _ hc => ⟨fun h11 => hns .r11 h11 (r11_mem_forbid hc), hmemPfx⟩)
+            rw [unframed_machine_next hu.running, List.take_zero, List.flatten_nil, List.length_nil] at hup
+            exact .inr ⟨1, _, _, _, a, ret, below, by cases decide (tgtEdge.target ≤ fr₁.label) <;> simp, hbr, .unframed hup⟩
+        | none =>
+            have hnotPfx : tgtEdge.target ∉ sw.pfx := idxOf?_none hidxP
+            cases hidxF : idxOf? sw.fastRets tgtEdge.target with
+            | some j' =>
+                have hj' : sw.fastRets[j']? = some tgtEdge.target := (idxOf?_some hidxF).1
+                have hoff : sw.targetOffset tgtEdge.target = sw.pfx.length + j' := by
+                  simp [ShrinkWrap.targetOffset, hidxP, hidxF]
+                obtain ⟨pl', b', blk', hpl', -, -, -, -, -, -, hfound'⟩ :=
+                  sw_at_fast S htop.fn.func htop.fn.layout htop.sw hj'
+                have epl : pl' = pl := Option.some.inj (hpl'.symm.trans htop.fn.placed)
+                subst pl'
+                have hvalid : S.cs.program.hasBlock (if tk then y else n) = true := by
+                  rw [htarget_eq, hoff, ← Nat.add_assoc]; exact hasBlock_of hfound'
+                have hbr := hcode.safe_branch Runtime.rejecting m.core m.returns holes hsafe hex htested hvalid
+                rw [← unframed_machine_at hu.running hpc, htarget_eq, hoff, ← Nat.add_assoc] at hbr
+                obtain ⟨bf, _, hbf, hffF, -⟩ := hswf.fast_ok tgtEdge.target (List.mem_of_getElem? hj')
+                have hparF : bf.params = [] := by
+                  simp only [blockBodyFrameFree, Bool.and_eq_true] at hffF; simpa using hffF.1
+                have htake : Xl.takeEdge f ⟨mem₁, sctx, sregs, sxmms, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁
+                    tgtEdge =
+                    .next { mem := mem₁, ctx := sctx, regs := regs₁, xmms := sxmms,
+                            stack := { fr₁ with label := tgtEdge.target, pos := 0 } :: below.map (·.1) }
+                          (decide (tgtEdge.target ≤ fr₁.label)) :=
+                  takeEdge_empty htgtEmpty hbf hparF
+                change StepOk S W m holes (Xl.takeEdge f ⟨mem₁, sctx, sregs, sxmms, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁ tgtEdge)
+                rw [htake]
+                obtain ⟨bF', codesF', postF', tF', hposF⟩ := unframedPos_fast hfn₁ htop.sw hj' rfl
+                have hup := hu.update htop
+                  (fun r hr => facts_term (List.mem_of_getElem? (by simpa using hpos.block)) (by rw [hterm0]; exact hr))
+                  (fun r hr hs => hns r hr (saved_sub_forbid hs)) hnc
+                  hafter (holes' := nextHoles holes (.op p xs) m.core)
+                  (fun y hy => nextHoles_op_sub y hy) hposF
+                  (fun hL _ => False.elim (hnotPfx hL))
+                rw [unframed_machine_next hu.running, List.take_zero, List.flatten_nil, List.length_nil] at hup
+                exact .inr ⟨1, _, _, _, a, ret, below, by cases decide (tgtEdge.target ≤ fr₁.label) <;> simp, hbr, .unframed hup⟩
+            | none =>
+                have hnotFast : tgtEdge.target ∉ sw.fastRets := idxOf?_none hidxF
+                cases hidxS : idxOf? sw.slows tgtEdge.target with
+                | none =>
+                    have hnotSlow : tgtEdge.target ∉ sw.slows := idxOf?_none hidxS
+                    rcases htgtMem with h | h | h
+                    · exact absurd h hnotPfx
+                    · exact absurd h hnotFast
+                    · exact absurd h hnotSlow
+                | some k' =>
+                    have hk' : sw.slows[k']? = some tgtEdge.target := (idxOf?_some hidxS).1
+                    have hoff : sw.targetOffset tgtEdge.target = sw.pfx.length + sw.fastRets.length + k' * sw.slowStride := by
+                      simp [ShrinkWrap.targetOffset, hidxP, hidxF, hidxS]
+                    obtain ⟨pl', hpl', -, -, -, -, hslow⟩ :=
+                      sw_at_slow S htop.fn.func htop.fn.layout htop.sw hk'
+                    have epl : pl' = pl := Option.some.inj (hpl'.symm.trans htop.fn.placed)
+                    subst pl'
+                    have hslowStartEq : pl.start + sw.targetOffset tgtEdge.target =
+                        pl.start + sw.pfx.length + sw.fastRets.length + k' * sw.slowStride := by
+                      rw [hoff]; omega
+                    have hvalid : S.cs.program.hasBlock (if tk then y else n) = true := by
+                      rw [htarget_eq, hslowStartEq]
+                      cases hc : sw.checked
+                      · rw [ite_eq_right (by simp [hc])] at hslow; exact hasBlock_of hslow
+                      · rw [ite_eq_left hc] at hslow; exact hasBlock_of hslow.1
+                    have hbr := hcode.safe_branch Runtime.rejecting m.core m.returns holes hsafe hex htested hvalid
+                    rw [← unframed_machine_at hu.running hpc, htarget_eq, hslowStartEq] at hbr
+                    obtain ⟨hslowLt, hslowNe0⟩ := hswf.slow_ok tgtEdge.target (List.mem_of_getElem? hk')
+                    obtain ⟨tb, htb⟩ : ∃ tb, f.blocks[tgtEdge.target]? = some tb := ⟨_, Array.getElem?_eq_getElem hslowLt⟩
+                    obtain ⟨hparS, -⟩ := xlPos_start htop.fn htb
+                    have htake : Xl.takeEdge f ⟨mem₁, sctx, sregs, sxmms, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁
+                        tgtEdge =
+                        .next { mem := mem₁, ctx := sctx, regs := regs₁, xmms := sxmms,
+                                stack := { fr₁ with label := tgtEdge.target, pos := 0 } :: below.map (·.1) }
+                              (decide (tgtEdge.target ≤ fr₁.label)) :=
+                      takeEdge_empty htgtEmpty htb hparS
+                    change StepOk S W m holes (Xl.takeEdge f ⟨mem₁, sctx, sregs, sxmms, fr :: below.map (·.1)⟩ fr₁ (below.map (·.1)) regs₁ tgtEdge)
+                    rw [htake]
+                    rcases slow_path_enter hu htop hmemPfx hblock hterm0 hnc hns hafter
+                        (fun y hy => nextHoles_op_sub y hy) hk' htb hslowNe0 with
+                      ⟨n, holes', after, hst, hexit, hdata⟩ | ⟨n, holes', m', hst, hm'⟩
+                    · exact .inl ⟨1 + n, holes', after, hbr.append hst, hexit, hdata⟩
+                    · exact .inr ⟨1 + n, holes', m', _, a, ret, below,
+                        by cases decide (tgtEdge.target ≤ fr₁.label) <;> simp, hbr.append hst, .framed hm'⟩
       · trivial
-    · -- Fast early-return block `bFast`: `.ret vs` (zero epilogue)
+    · -- Fast early-return block `j`: `.ret vs` (zero epilogue)
       subst bEmit
-      have hbF' : f.blocks[sw.fastLbl]? = some b := by rwa [hlF] at hblock
-      have ebF : b = hswf.bFast := Option.some.inj (hbF'.symm.trans hswf.hbf)
-      have htermF : b.term = .ret hswf.vs := by rw [ebF]; exact hswf.htermFast
+      obtain ⟨bf, vs, hbf, -, htermF'⟩ := hswf.fast_ok fr.label (List.mem_of_getElem? hj)
+      have ebF : b = bf := Option.some.inj (hblock.symm.trans hbf)
+      have htermF : b.term = .ret vs := by rw [ebF]; exact htermF'
       rw [htermF]
       dsimp only
       split

@@ -126,7 +126,7 @@ theorem tail_prologue {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes :
     (hroom : gf.facts.calls = true → W.limit.toNat + slack ≤ (ret.returnSlot - UInt64.ofNat gl.size).toNat) :
     ∃ holes' m', SafeSteps Runtime.rejecting S.cs (prologue gl).length holes
         (inFrame core' (UInt32.ofNat ((ctxOf S.placed gpl).labelBase + 0)) 0 m.returns) holes' m' ∧
-      Match S W { s with regs := regs', stack := callee :: below.map (·.1) } m' holes' callee
+      Match S W { s with regs := regs', xmms := X86.Xmms.empty, stack := callee :: below.map (·.1) } m' holes' callee
         (tailAct a ret.returnSlot gl) ret below := by
   have hg := hm.global
   have hf := htop.fn
@@ -206,7 +206,7 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     (∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes m holes' after ∧
       Exit W.core₀ W.retAddr 2 0 after ∧ ReadableData holes' (after.core.readReg .rsp) 8) ∨
     (∃ n holes' m' a', 1 ≤ n ∧ SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-      SimMatch S W { s with regs := regs', stack := callee :: below.map (·.1) } m' holes' callee a' ret below) := by
+      SimMatch S W { s with regs := regs', xmms := X86.Xmms.empty, stack := callee :: below.map (·.1) } m' holes' callee a' ret below) := by
   -- The callee
   have henter' := henter
   simp only [Xl.enter, Option.bind_eq_bind, Option.bind_eq_some_iff] at henter'
@@ -329,7 +329,7 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       hepi.append hjmp, .unframed ⟨rfl, rfl, hm.returns, hm.ctx,
         ⟨gf, gl, gpl, sw, hfg', hsw, ⟨b0', swEntryBlock b0' sw, codes0', post0', t0', gpl.start, hupos, by
           show (inFrame core₁ (UInt32.ofNat gpl.start) 0 m.returns).pc = _
-          simp [inFrame, hpos_callee]⟩, hagree, hr₁, hkeep, hnoCells,
+          simp [inFrame, hpos_callee]⟩, hagree, rfl, hr₁, hkeep, hnoCells,
           by rw [← hcallee]; simp [hdrop0],
           fun r hr => by rw [hfn] at hr; exact hact.allowed r (tail_allowed hf hbmem hterm hfg.func hr),
           by simp only [tailAct]; exact (UInt64.sub_add_cancel _ _).symm,

@@ -1,4 +1,6 @@
 import IxCC.Xv.Select.Basic
+import IxCC.Xv.Select.SinkJump
+import IxCC.Xv.Select.RegSimd
 
 /-!
 # Post-selection 16-byte SSE2 vectorization (`Xv.Select.Vec16`)
@@ -449,10 +451,14 @@ def hasVecCandidate (f : Func VReg) : Bool :=
           | _ => false
     | _ => false
 
+/-- True iff `f` already contains any register-resident 128-bit `vec` instruction. -/
+def funcHasVec (f : Func VReg) : Bool :=
+  f.blocks.toList.any fun b => b.body.toList.any fun | .vec _ => true | _ => false
+
 /-- Pass 1: rewrite a function's straight-line block bodies, committing only if
 no rewritten block reads any eliminated temporary register (`blockAvoids`). -/
 def optFuncLinear (f : Func VReg) : Func VReg :=
-  if !hasVecCandidate f then f
+  if !hasVecCandidate f || funcHasVec f then f
   else
     let uses := xvUseCounts f
     let res := f.blocks.toList.map (optBlock uses)
@@ -755,7 +761,7 @@ def planAvoids (dead : List VReg) : Block VReg × Option (List (Inst VReg) × In
 /-- Pass 2: rewrite interleaved 16-byte windows in a function using forward-only
 runtime non-overlap diamonds (0 clock ticks, no critical edges). -/
 def optFuncGuard (f : Func VReg) : Func VReg :=
-  if !hasVecCandidate f then f
+  if !hasVecCandidate f || funcHasVec f then f
   else
     let uses := xvUseCounts f
     let plans := f.blocks.toList.map fun b => (b, findInterleaved uses b.body.toList)
@@ -778,9 +784,10 @@ def optProgramGuard (p : VProgram) : VProgram :=
 
 /-! ## Combined entry points -/
 
-/-- Rewrite a single function: Pass 1 (straight-line) then Pass 2 (guarded interleaved). -/
+/-- Rewrite a single function: Pass 1 (straight-line), Pass 2 (guarded interleaved),
+Pass 3 (sole-predecessor straight-line block sinking), then Pass 4 (register-resident 128-bit SLP). -/
 def optFunc (f : Func VReg) : Func VReg :=
-  optFuncGuard (optFuncLinear f)
+  RegSimd.optFunc (SinkJump.optFunc (optFuncGuard (optFuncLinear f)))
 
 /-- Rewrite every function of an Xv program. -/
 def optProgram (p : VProgram) : VProgram :=

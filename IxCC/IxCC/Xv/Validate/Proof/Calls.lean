@@ -94,11 +94,11 @@ theorem call_substitute {g : FunId} {args rets : List VReg} {ls : List Loc} {x :
 theorem inst_sound {c : Ctx} {a a' : AState} {inst : Inst VReg} {ls : List Loc} {x : Inst Loc}
     (hnc : ∀ g args rets, inst ≠ .call g args rets)
     (hv : stepInst c a inst ls = .ok a') (hsub : inst.substitute ls = some x)
-    {ρ ρ' : Env} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {regs : Xl.Regs} {fr : Xl.Frame} {mem mem' : X86.Memory} {ctx : Word}
     (hagree : a.Agree ρ (Xl.read regs fr)) (hsize : regs.size = 16) (hin : fr.inArgs.size = c.stackParams)
-    (hxv : inst.exec ρ mem ctx = some (ρ', mem')) :
+    (hxv : inst.execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
     (∀ g args rets, x ≠ .call g args rets) ∧
-    ∃ regs' fr', Xl.execInst regs fr mem ctx x = some (regs', fr', mem') ∧ regs'.size = 16 ∧
+    ∃ regs' fr', Xl.execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem') ∧ regs'.size = 16 ∧
       Xl.Frame.SameCtl fr fr' ∧ a'.Agree ρ' (Xl.read regs' fr') := by
   have hshape : ∀ g args rets, x ≠ .call g args rets := by
     intro g args rets e
@@ -126,6 +126,7 @@ theorem inst_sound {c : Ctx} {a a' : AState} {inst : Inst VReg} {ls : List Loc} 
       obtain ⟨_, -, _, -, _, -, h⟩ := hsub
       simp [guard, pure] at h
       try (split at h <;> simp_all [failure])
+    | vec vi => simp [Inst.substitute] at hsub
   refine ⟨hshape, ?_⟩
   cases inst with
   | call g' a r => exact absurd rfl (hnc g' a r)
@@ -135,5 +136,6 @@ theorem inst_sound {c : Ctx} {a a' : AState} {inst : Inst VReg} {ls : List Loc} 
   | move d s => exact move_sound hv hsub hagree hsize hin hxv
   | zero y => exact zero_sound hv hsub hagree hsize hxv
   | vec16 op dst s1 s2 => exact vec16_sound hv hsub hagree hsize hxv
+  | vec vi => exact vec_sound hv hsub hagree hsize hxv
 
 end IxCC.Xv.Validate

@@ -33,7 +33,7 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
     (hend : fr.pos = b.body.size) {vs : List Loc} (hterm : b.term = .ret vs) (hcr : Xl.conventionResults vs = true)
     {vals : List Word} (hread : Xl.readAll s.regs fr vs = some vals) (hres : fr₁.results = vals.length) :
     ∃ n m', SafeSteps Runtime.rejecting S.cs n holes m holes m' ∧
-      Match S W { s with regs := Xl.returnRegs fr₁.saved fr₁.clobber vals, stack := resumed fr₁ :: rest.map (·.1) }
+      Match S W { s with regs := Xl.returnRegs fr₁.saved fr₁.clobber vals, xmms := X86.Xmms.empty, stack := resumed fr₁ :: rest.map (·.1) }
         m' holes (resumed fr₁) a₁ ret₁ rest := by
   obtain ⟨core₁, hst, hm₁, hslot, hkeep, hk⟩ := ret_steps hm htop hpos hpc hend hterm
   have hg := hm.global
@@ -124,7 +124,8 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   have hchain := Chain.retop (fr := fr₁) (fr' := resumed fr₁) rfl hrest
   rw [← hmem] at hchain hact₁
   refine ⟨_, _, hst, rfl, rfl, by simp, hm.ctx, ⟨f₁, l₁, pl₁, ⟨hf₁, ⟨b₁, codes₁, post₁, t₁, ⟨hpos₁.block, hpos₁.found, hpos₁.len, hpos₁.insts, hpos₁.term, hpos₁.pos⟩, hcont⟩,
-    ⟨hsizeR, ?_, h15, ?_, ?_, ?_⟩, hspNew, ?_, ?_, ?_, fun _ => hroom₁, hin₁⟩⟩, hchain, hglob⟩
+    ⟨hsizeR, ?_, h15, ?_, ?_, ?_⟩, hspNew, ?_, ?_, ?_, fun _ => hroom₁, hin₁,
+    X86.Xmms.size_empty, fun _ _ hv => by simp [X86.Xmms.get_empty] at hv⟩⟩, hchain, hglob⟩
   · -- Registers
     intro r hr v hv
     rcases hgetR r v hv with ⟨i, hri, hvi⟩ | ⟨hnr, hncl, hsv⟩

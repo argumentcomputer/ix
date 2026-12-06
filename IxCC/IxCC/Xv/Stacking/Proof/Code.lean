@@ -86,66 +86,176 @@ theorem check_at (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} (hf 
 
 /-- Unframed entry context of a shrink-wrapped function at `pl.start`. -/
 def swCtxOf (placed : List Placed) (pl : Placed) : FnCtx :=
-  ⟨emptyLayout, 0, pl.start + 1, 2, entriesOf placed, 0⟩
+  ⟨emptyLayout, 0, pl.start, shiftOf pl, entriesOf placed, 0⟩
 
-/-- What a shrink-wrapped function places at `pl.start + 0`, `pl.start + 1`,
-and the deferred stack-check / prologue blocks at `pl.start + 2` (and `+ 3`). -/
-theorem sw_at (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} {sw : ShrinkWrap}
+private theorem sw_header_parts (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} {sw : ShrinkWrap}
     (hf : S.p.funcs[k]? = some f) (hl : S.layouts[k]? = some l)
     (hsw : shrinkWrap? f l f.facts = some sw) :
-    ∃ pl b0 bFast blk0 blkFast, S.placed[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧
-      pl.facts = f.facts ∧ f.blocks[0]? = some b0 ∧ f.blocks[sw.fastLbl]? = some bFast ∧
-      (swCtxOf S.placed pl).block [] (swEntryBlock b0 sw) = .ok blk0 ∧
-      (swCtxOf S.placed pl).block [] bFast = .ok blkFast ∧
-      S.st.program.blocks[pl.start]? = some blk0 ∧
-      S.st.program.blocks[pl.start + 1]? = some blkFast ∧
-      (if FrameLayout.checked f.facts l then
-        S.st.program.blocks[pl.start + 2]? = some (stackCheck l 1 (UInt32.ofNat (pl.start + 3))) ∧
-        S.st.program.blocks[pl.start + 3]? =
-          some { instructions := (prologue l).toArray,
-                 terminator := .jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + sw.slowLbl)) }
-      else
-        S.st.program.blocks[pl.start + 2]? =
-          some { instructions := (prologue l).toArray,
-                 terminator := .jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + sw.slowLbl)) }) := by
+    ∃ pl pfxBlks fastBlks body,
+      S.placed[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧ pl.facts = f.facts ∧
+      sw.pfx.mapM (fun lbl => do
+        let some b := f.blocks[lbl]? | throw "shrink-wrap: missing prefix block"
+        ((swCtxOf S.placed pl).block [] (swEntryBlock b sw)).mapError ("shrink-wrap entry: " ++ ·)) = .ok pfxBlks ∧
+      sw.fastRets.mapM (fun lbl => do
+        let some b := f.blocks[lbl]? | throw "shrink-wrap: missing fast block"
+        ((swCtxOf S.placed pl).block [] b).mapError ("shrink-wrap fast: " ++ ·)) = .ok fastBlks ∧
+      ∀ j < (pfxBlks ++ fastBlks ++
+          (sw.slows.zipIdx.map fun x =>
+            emitSlowTrampoline l sw.checked 1
+              (pl.start + sw.pfx.length + sw.fastRets.length + x.2 * sw.slowStride)
+              ((ctxOf S.placed pl).labelBase + x.1)).flatten ++ body).length,
+        S.st.program.blocks[pl.start + j]? =
+          (pfxBlks ++ fastBlks ++
+            (sw.slows.zipIdx.map fun x =>
+              emitSlowTrampoline l sw.checked 1
+                (pl.start + sw.pfx.length + sw.fastRets.length + x.2 * sw.slowStride)
+                ((ctxOf S.placed pl).labelBase + x.1)).flatten ++ body)[j]? := by
   obtain ⟨pl, blks, hpl, hfunc, hfn, hlay, hfacts, hemit, hat⟩ := func_at S.ok hf hl
   obtain ⟨-, -, -, header, body, hhead, -, rfl⟩ := emitFunc_ok hemit
   unfold emitHeader at hhead
   simp only [hsw, bind, Except.bind, pure, Except.pure] at hhead
-  cases hb0 : f.blocks[0]? with
-  | none => simp [hb0, throw, throwThe, MonadExceptOf.throw] at hhead
-  | some b0 =>
-      simp only [hb0] at hhead
-      cases hbf : f.blocks[sw.fastLbl]? with
-      | none => simp [hbf, throw, throwThe, MonadExceptOf.throw] at hhead
-      | some bFast =>
-          simp only [hbf] at hhead
-          split at hhead
-          · cases hhead
-          · rename_i blk0 h1
-            split at hhead
-            · cases hhead
-            · rename_i blkFast h2
-              simp only [Except.ok.injEq] at hhead
-              subst hhead
-              have hctxBase : (ctxOf S.placed pl).labelBase = pl.start + headerBlocks f l f.facts := by
-                simp [ctxOf, shiftOf, hfunc, hlay, hfacts]
-              refine ⟨pl, b0, bFast, blk0, blkFast, hpl, hfunc, hfn, hlay, hfacts, rfl, rfl,
-                mapError_ok.1 h1, mapError_ok.1 h2, ?_, ?_, ?_⟩
-              · have := hat 0 (by by_cases hc : FrameLayout.checked f.facts l = true <;> simp [hc])
-                rw [Nat.add_zero] at this; exact this
-              · have := hat 1 (by by_cases hc : FrameLayout.checked f.facts l = true <;> simp [hc])
-                simpa using this
-              · by_cases hc : FrameLayout.checked f.facts l = true
-                · simp only [hc, ↓reduceIte, hctxBase]
-                  refine ⟨?_, ?_⟩
-                  · have := hat 2 (by simp [hc])
-                    simpa [hc] using this
-                  · have := hat 3 (by simp [hc])
-                    simpa [hc] using this
-                · simp only [hc, Bool.false_eq_true, ↓reduceIte, hctxBase]
-                  have := hat 2 (by simp [hc])
-                  simpa [hc] using this
+  obtain ⟨pfxBlks, hpfx, h1⟩ := bind_ok.1 hhead
+  obtain ⟨fastBlks, hfast, h2⟩ := bind_ok.1 h1
+  cases h2
+  have hctxBase : (ctxOf S.placed pl).labelBase = pl.start + headerBlocks f l f.facts := by
+    simp [ctxOf, shiftOf, hfunc, hlay, hfacts]
+  have hswCtx : swCtxOf S.placed pl =
+      FnCtx.mk emptyLayout 0 pl.start (headerBlocks f l f.facts)
+        (entriesOf (runPlaced S.p S.layouts S.reps)) 0 := by
+    simp [swCtxOf, shiftOf, hfunc, hlay, hfacts, Stk.placed]
+  refine ⟨pl, pfxBlks, fastBlks, body, hpl, hfunc, hfn, hlay, hfacts, ?_, ?_, ?_⟩
+  · rw [hswCtx]; exact hpfx
+  · rw [hswCtx]; exact hfast
+  · intro j hj
+    rw [hctxBase] at hj ⊢
+    simpa [List.append_assoc] using hat j (by simpa [List.append_assoc] using hj)
+
+/-- Prefix block `i` (`sw.pfx[i]? = some lbl`) placed at `pl.start + i`. -/
+theorem sw_at_pfx (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} {sw : ShrinkWrap}
+    (hf : S.p.funcs[k]? = some f) (hl : S.layouts[k]? = some l)
+    (hsw : shrinkWrap? f l f.facts = some sw) {i : Nat} {lbl : Lir.Label} (hi : sw.pfx[i]? = some lbl) :
+    ∃ pl b blk, S.placed[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧
+      pl.facts = f.facts ∧ f.blocks[lbl]? = some b ∧
+      (swCtxOf S.placed pl).block [] (swEntryBlock b sw) = .ok blk ∧
+      S.st.program.blocks[pl.start + i]? = some blk := by
+  obtain ⟨pl, pfxBlks, fastBlks, body, hpl, hfunc, hfn, hlay, hfacts, hpfx, -, hat⟩ :=
+    sw_header_parts S hf hl hsw
+  obtain ⟨hlenP, hgetP⟩ := mapM_ok hpfx
+  obtain ⟨blk, hblk, hok⟩ := hgetP i lbl hi
+  cases hb : f.blocks[lbl]? with
+  | none => simp [hb, throw, throwThe, MonadExceptOf.throw] at hok
+  | some b =>
+      simp only [hb] at hok
+      have hiLt : i < pfxBlks.length := (List.getElem?_eq_some_iff.1 hblk).1
+      have hfound := hat i (by simp only [List.length_append]; omega)
+      rw [List.getElem?_append_left (by simp only [List.length_append]; omega),
+          List.getElem?_append_left (by simp only [List.length_append]; omega),
+          List.getElem?_append_left hiLt, hblk] at hfound
+      exact ⟨pl, b, blk, hpl, hfunc, hfn, hlay, hfacts, rfl, mapError_ok.1 hok, hfound⟩
+
+/-- Fast-return block `j` (`sw.fastRets[j]? = some lbl`) placed at `pl.start + sw.pfx.length + j`. -/
+theorem sw_at_fast (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} {sw : ShrinkWrap}
+    (hf : S.p.funcs[k]? = some f) (hl : S.layouts[k]? = some l)
+    (hsw : shrinkWrap? f l f.facts = some sw) {j : Nat} {lbl : Lir.Label} (hj : sw.fastRets[j]? = some lbl) :
+    ∃ pl b blk, S.placed[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧
+      pl.facts = f.facts ∧ f.blocks[lbl]? = some b ∧
+      (swCtxOf S.placed pl).block [] b = .ok blk ∧
+      S.st.program.blocks[pl.start + sw.pfx.length + j]? = some blk := by
+  obtain ⟨pl, pfxBlks, fastBlks, body, hpl, hfunc, hfn, hlay, hfacts, hpfx, hfast, hat⟩ :=
+    sw_header_parts S hf hl hsw
+  have hlenP := (mapM_ok hpfx).1
+  obtain ⟨hlenF, hgetF⟩ := mapM_ok hfast
+  obtain ⟨blk, hblk, hok⟩ := hgetF j lbl hj
+  cases hb : f.blocks[lbl]? with
+  | none => simp [hb, throw, throwThe, MonadExceptOf.throw] at hok
+  | some b =>
+      simp only [hb] at hok
+      have hjLt : j < fastBlks.length := (List.getElem?_eq_some_iff.1 hblk).1
+      have hfound := hat (sw.pfx.length + j) (by simp only [List.length_append]; omega)
+      rw [Nat.add_assoc, ← hlenP] at hfound
+      rw [List.getElem?_append_left (by simp only [List.length_append]; omega),
+          List.getElem?_append_left (by simp only [List.length_append]; omega),
+          List.getElem?_append_right (Nat.le_add_right _ _),
+          Nat.add_sub_cancel_left, hblk] at hfound
+      refine ⟨pl, b, blk, hpl, hfunc, hfn, hlay, hfacts, rfl, mapError_ok.1 hok, ?_⟩
+      simpa [hlenP, Nat.add_assoc] using hfound
+
+/-- Slow trampoline `idx` (`sw.slows[idx]? = some lbl`) placed at
+`pl.start + sw.pfx.length + sw.fastRets.length + idx * sw.slowStride`. -/
+theorem sw_at_slow (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} {sw : ShrinkWrap}
+    (hf : S.p.funcs[k]? = some f) (hl : S.layouts[k]? = some l)
+    (hsw : shrinkWrap? f l f.facts = some sw) {idx : Nat} {lbl : Lir.Label} (hidx : sw.slows[idx]? = some lbl) :
+    ∃ pl, S.placed[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧
+      pl.facts = f.facts ∧
+      let slowStart := pl.start + sw.pfx.length + sw.fastRets.length + idx * sw.slowStride
+      (if sw.checked then
+        S.st.program.blocks[slowStart]? = some (stackCheck l 1 (UInt32.ofNat (slowStart + 1))) ∧
+        S.st.program.blocks[slowStart + 1]? =
+          some { instructions := (prologue l).toArray,
+                 terminator := .jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + lbl)) }
+      else
+        S.st.program.blocks[slowStart]? =
+          some { instructions := (prologue l).toArray,
+                 terminator := .jump (UInt32.ofNat ((ctxOf S.placed pl).labelBase + lbl)) }) := by
+  obtain ⟨pl, pfxBlks, fastBlks, body, hpl, hfunc, hfn, hlay, hfacts, hpfx, hfast, hat⟩ :=
+    sw_header_parts S hf hl hsw
+  have hlenP := (mapM_ok hpfx).1
+  have hlenF := (mapM_ok hfast).1
+  let slowStart := pl.start + sw.pfx.length + sw.fastRets.length + idx * sw.slowStride
+  let slowList := sw.slows.zipIdx.map fun x =>
+    emitSlowTrampoline l sw.checked 1
+      (pl.start + sw.pfx.length + sw.fastRets.length + x.2 * sw.slowStride)
+      ((ctxOf S.placed pl).labelBase + x.1)
+  have hallLen : ∀ z ∈ slowList, z.length = sw.slowStride := by
+    intro z hz
+    obtain ⟨⟨lbl', k'⟩, _, rfl⟩ := List.mem_map.1 hz
+    exact emitSlowTrampoline_length l sw.checked _ _ _
+  have hlenS : slowList.flatten.length = sw.slows.length * sw.slowStride := by
+    rw [flatten_const_length slowList hallLen]; simp [slowList]
+  have hlenS' : (sw.slows.zipIdx.map fun x =>
+    emitSlowTrampoline l sw.checked 1
+      (pl.start + sw.pfx.length + sw.fastRets.length + x.2 * sw.slowStride)
+      ((ctxOf S.placed pl).labelBase + x.1)).flatten.length = sw.slows.length * sw.slowStride := hlenS
+  have hidxLt : idx < sw.slows.length := (List.getElem?_eq_some_iff.1 hidx).1
+  have hgetSL : slowList[idx]? =
+      some (emitSlowTrampoline l sw.checked 1 slowStart ((ctxOf S.placed pl).labelBase + lbl)) := by
+    simp [slowList, List.getElem?_map, List.getElem?_zipIdx, hidx, slowStart]
+  have hgetSlow : ∀ off < sw.slowStride,
+      S.st.program.blocks[slowStart + off]? =
+        (emitSlowTrampoline l sw.checked 1 slowStart ((ctxOf S.placed pl).labelBase + lbl))[off]? := by
+    intro off hoff
+    have hposLt : idx * sw.slowStride + off < sw.slows.length * sw.slowStride := by
+      have : (idx + 1) * sw.slowStride ≤ sw.slows.length * sw.slowStride := Nat.mul_le_mul_right _ hidxLt
+      rw [Nat.succ_mul] at this; omega
+    have hfound := hat (sw.pfx.length + sw.fastRets.length + (idx * sw.slowStride + off))
+      (by simp only [List.length_append, hlenP, hlenF, hlenS']; omega)
+    rw [List.getElem?_append_left (by simp only [List.length_append, hlenP, hlenF, hlenS']; omega),
+        List.getElem?_append_right (by simp only [List.length_append, hlenP, hlenF]; omega)] at hfound
+    have hsub : sw.pfx.length + sw.fastRets.length + (idx * sw.slowStride + off) -
+        (pfxBlks ++ fastBlks).length = idx * sw.slowStride + off := by
+      simp only [List.length_append, hlenP, hlenF]; omega
+    rw [hsub, flatten_const_get slowList idx off _ hallLen hgetSL hoff] at hfound
+    have heqPos : pl.start + (sw.pfx.length + sw.fastRets.length + (idx * sw.slowStride + off)) =
+        slowStart + off := by simp [slowStart]; omega
+    rw [heqPos] at hfound
+    exact hfound
+  refine ⟨pl, hpl, hfunc, hfn, hlay, hfacts, ?_⟩
+  cases hc : sw.checked with
+  | true =>
+      have hst : sw.slowStride = 2 := by simp [ShrinkWrap.slowStride, hc]
+      simp only [↓reduceIte]
+      have h0 := hgetSlow 0 (by omega)
+      have h1 := hgetSlow 1 (by omega)
+      simp only [Nat.add_zero, emitSlowTrampoline, hc, ↓reduceIte,
+        List.getElem?_cons_zero, List.getElem?_cons_succ] at h0 h1
+      exact ⟨h0, h1⟩
+  | false =>
+      have hst : sw.slowStride = 1 := by simp [ShrinkWrap.slowStride, hc]
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      have h0 := hgetSlow 0 (by omega)
+      simp only [Nat.add_zero, emitSlowTrampoline, hc, Bool.false_eq_true, ↓reduceIte,
+        List.getElem?_cons_zero] at h0
+      exact h0
 
 /-- A function's first block and arity, as calls find them. -/
 theorem entry_of (S : Stk) (g : Lir.FunId) :

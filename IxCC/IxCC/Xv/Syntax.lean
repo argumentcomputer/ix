@@ -1,6 +1,6 @@
 import IxCC.Lir.Syntax
 import IxCC.X86.Table.Rows
-import IxCC.X86.Vec16
+import IxCC.X86.VecReg
 
 /-!
 # Xv and Xl syntax
@@ -81,6 +81,24 @@ inductive XArg (ρ : Type) where
   | i (w : Word)
   deriving DecidableEq, Repr, Inhabited
 
+/-- Register-resident 128-bit SSE2/SSSE3 vector instruction operating on
+physical `X86.XMM` registers (`xmm0..xmm15`, caller-saved, dead across calls)
+plus optional scalar/memory operand `ρ`. -/
+inductive VecInst (ρ : Type) where
+  | vload128 (dst : X86.XMM) (src : Amode ρ)
+  | vstore128 (dst : Amode ρ) (src : X86.XMM)
+  | vmov (dst src : X86.XMM)
+  | vzero (dst : X86.XMM)
+  | vbin (op : X86.VecBinOp) (dst src : X86.XMM)
+  | vshift (op : X86.VecShiftOp) (dst : X86.XMM) (imm : UInt8)
+  | vpshufd (dst src : X86.XMM) (imm : UInt8)
+  | vmovdFromGpr (dst : X86.XMM) (src : ρ)
+  | vmovdToGpr (dst : ρ) (src : X86.XMM)
+  | vmovqFromGpr (dst : X86.XMM) (src : ρ)
+  | vmovqToGpr (dst : ρ) (src : X86.XMM)
+  | vpmovmskb (dst : ρ) (src : X86.XMM)
+  deriving DecidableEq, Repr, Inhabited
+
 inductive Inst (ρ : Type) where
   /-- One table row, three-address. -/
   | op (o : X86.Op) (defs : List ρ) (args : List (XArg ρ))
@@ -98,6 +116,8 @@ inductive Inst (ρ : Type) where
   | zero (x : ρ)
   /-- Scratch-XMM 16-byte SSE2 memory operation (`xmm0`/`xmm1` only, no GPR defs). -/
   | vec16 (op : X86.Vec16Op) (dst : Amode ρ) (src1 src2 : Option (Amode ρ))
+  /-- Register-resident 128-bit XMM vector instruction. -/
+  | vec (vi : VecInst ρ)
   /-- A call; arguments and results sit where the convention puts them. -/
   | call (f : FunId) (args rets : List ρ)
   deriving DecidableEq, Repr, Inhabited
@@ -160,6 +180,16 @@ def XArg.regs : XArg ρ → List ρ
 
 def xargsRegs (as : List (XArg ρ)) : List ρ := as.flatMap XArg.regs
 
+def VecInst.uses : VecInst ρ → List ρ
+  | .vload128 _ src => src.regs
+  | .vstore128 dst _ => dst.regs
+  | .vmovdFromGpr _ src | .vmovqFromGpr _ src => [src]
+  | _ => []
+
+def VecInst.defs : VecInst ρ → List ρ
+  | .vmovdToGpr dst _ | .vmovqToGpr dst _ | .vpmovmskb dst _ => [dst]
+  | _ => []
+
 /-- The operands an instruction reads, in argument order. -/
 def Inst.uses : Inst ρ → List ρ
   | .op _ _ args => xargsRegs args
@@ -168,6 +198,7 @@ def Inst.uses : Inst ρ → List ρ
   | .move _ src => [src]
   | .zero _ => []
   | .vec16 _ dst s1 s2 => dst.regs ++ (s1.map Amode.regs).getD [] ++ (s2.map Amode.regs).getD []
+  | .vec vi => vi.uses
   | .call _ args _ => args
 
 def Inst.defs : Inst ρ → List ρ
@@ -177,6 +208,7 @@ def Inst.defs : Inst ρ → List ρ
   | .move dst _ => [dst]
   | .zero x => [x]
   | .vec16 .. => []
+  | .vec vi => vi.defs
   | .call _ _ rets => rets
 
 def Term.edges : Term ρ → List (Edge ρ)
