@@ -487,7 +487,15 @@ def produceOnce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := d
       if steps.size + 3 > maxSteps then break
       let specBud : Specialize.Budgets :=
         if phase == 1 then { B.spec with allowNonRecClosure := false }
-        else { B.spec with minNonRecClosureNodes := max B.spec.minNonRecClosureNodes B.inline.size }
+        else
+          { B.spec with
+            minNonRecClosureNodes := max B.spec.minNonRecClosureNodes B.inline.size
+            maxNonRecClosureNodes :=
+              if B.spec.maxNonRecClosureNodes == 0 then 384 else B.spec.maxNonRecClosureNodes
+            maxNonRecClosureArgs :=
+              if B.spec.maxNonRecClosureArgs == 0 then 3 else B.spec.maxNonRecClosureArgs
+            maxNonRecClosureSites :=
+              if B.spec.maxNonRecClosureSites == 0 then 2 else B.spec.maxNonRecClosureSites }
       let sc0 := Specialize.produce specBud (phase - 1) P
       -- the re-run's step (`Step.run`) in its two halves: the pass, whose
       -- output still holds the originals, so that its size says whether it

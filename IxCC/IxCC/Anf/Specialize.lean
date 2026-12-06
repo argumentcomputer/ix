@@ -581,6 +581,13 @@ structure Budgets where
   allowNonRecClosure : Bool := true
   /-- Minimum non-recursive callee node count for `closureDecisions` (0 keeps all). -/
   minNonRecClosureNodes : Nat := 0
+  /-- Maximum non-recursive callee node count for `closureDecisions` (0 = uncapped). -/
+  maxNonRecClosureNodes : Nat := 0
+  /-- Maximum masked closure parameters per `closureDecisions` candidate (0 = uncapped). -/
+  maxNonRecClosureArgs : Nat := 0
+  /-- Maximum closure-passing call sites per `(caller, callee)` pair in `closureDecisions`
+  (0 = uncapped). -/
+  maxNonRecClosureSites : Nat := 0
   deriving Repr, Inhabited
 
 /-- The most decisions a certificate's specialisation step may hold (the cap
@@ -675,17 +682,54 @@ private def orMask : List Bool → List Bool → List Bool
   | m, [] => m
   | a :: as, b :: bs => (a || b) :: orMask as bs
 
-/-- The closure decisions: in every caller, each non-recursive callee (`nonRec`)
-it passes a known closure to, first call first, masked on the arguments that
-are known closures at any of its call sites. -/
-private def closureDecisions (P : Program) (nonRec : Src.NatSet) : List Decision :=
+/-- Whether a global key originates from an erased inductive recursor (`recStar`). -/
+private def isRecStarKey : Key.GKey → Bool
+  | .recStar _ _ => true
+  | .spec k _ | .worker k _ | .lam k _ | .entry k _ => isRecStarKey k
+  | _ => false
+
+/-- Push unseen global IDs onto the reachability worklist. -/
+private def pushUnseen (seen : Src.NatSet) (acc : List GlobalId) :
+    List GlobalId → Src.NatSet × List GlobalId
+  | [] => (seen, acc)
+  | x :: xs =>
+    if seen.contains x then pushUnseen seen acc xs
+    else pushUnseen (seen.insert x) (x :: acc) xs
+
+/-- Bounded call-graph reachability: whether `target` is reachable from `work` in `P`. -/
+private def reachesAux (P : Program) (target : GlobalId) :
+    Nat → Src.NatSet → List GlobalId → Bool
+  | 0, _, _ => false
+  | _, _, [] => false
+  | fuel + 1, seen, g :: rest =>
+    if g == target then true
+    else
+      let sites := match P.global? g with | some gd => gd.body.sites | none => []
+      let (seen', work') := pushUnseen seen rest sites
+      reachesAux P target fuel seen' work'
+
+/-- Whether `g` reaches itself in ≥ 1 call steps in `P` (direct or mutual recursion). -/
+private def reachesSelf (P : Program) (g : GlobalId) : Bool :=
+  match P.global? g with
+  | some gd =>
+    let (seen0, work0) := pushUnseen .leaf [] gd.body.sites
+    reachesAux P g P.size seen0 work0
+  | none => false
+
+/-- The closure decisions: in every caller, each acyclic non-recursive callee (`nonRec`)
+it passes a known closure to (at most `maxSites` closure-passing sites when `maxSites > 0`),
+first call first, masked on the arguments that are known closures at any of its call sites. -/
+private def closureDecisions (P : Program) (nonRec : Src.NatSet) (maxSites : Nat) : List Decision :=
   P.globalList.flatMap fun (f, gd) =>
     let sites := (fnArgSites P nonRec (List.replicate gd.ps.length false) gd.body).filter (·.1 != f)
     let callees := (sites.foldl (init := (Src.NatSet.ofList [], ([] : List GlobalId)))
       fun (seen, acc) (g, _) => if seen.contains g then (seen, acc) else (seen.insert g, g :: acc)).2.reverse
-    callees.map fun g =>
-      { caller := f, callee := g
-        mask := sites.foldl (init := []) fun acc (g', m) => if g' == g then orMask acc m else acc }
+    callees.filterMap fun g =>
+      let gSites := sites.filter (·.1 == g)
+      if maxSites != 0 && gSites.length > maxSites then none
+      else
+        some { caller := f, callee := g
+               mask := gSites.foldl (init := []) fun acc (_, m) => orMask acc m }
 
 mutual
 
@@ -742,15 +786,18 @@ def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
     if !B.allowNonRecClosure then .leaf
     else
       P.globalList.foldl (init := .leaf) fun s (g, gd) =>
-        if !gd.ps.isEmpty && !gd.body.sites.contains g &&
+        if !gd.ps.isEmpty && !isRecStarKey gd.key && !reachesSelf P g &&
             (B.minNonRecClosureNodes == 0 ||
-              gd.body.nodesUpTo (B.minNonRecClosureNodes + 1) > B.minNonRecClosureNodes) then
+              gd.body.nodesUpTo (B.minNonRecClosureNodes + 1) > B.minNonRecClosureNodes) &&
+            (B.maxNonRecClosureNodes == 0 ||
+              gd.body.nodesUpTo (B.maxNonRecClosureNodes + 1) ≤ B.maxNonRecClosureNodes) then
           s.insert g
         else s
   let recDs := ds.filter (·.mask.length ≤ maxCertMask)
   let (recHoDs, recFoDs) := recDs.partition fun d => hoCallees.contains d.callee
-  let cloDs := (closureDecisions P nonRec).filter fun d =>
+  let cloDs := (closureDecisions P nonRec B.maxNonRecClosureSites).filter fun d =>
     d.mask.length ≤ maxCertMask &&
+    (B.maxNonRecClosureArgs == 0 || (d.mask.filter id).length ≤ B.maxNonRecClosureArgs) &&
     match P.global? d.callee with
     | some gd => expAppsMasked d.mask gd.ps.length gd.body
     | none => false
