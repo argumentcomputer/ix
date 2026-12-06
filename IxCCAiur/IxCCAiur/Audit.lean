@@ -5121,4 +5121,60 @@ info: 'IxCC.AiurBackend.Sq7Bridge.typed_circuit_sound_big_of_vectorized_stage2_b
 -/
 #guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.typed_circuit_sound_big_of_vectorized_stage2_bounded_goldilocks
 
+/-! ## 23. Complete Compiled-IxVM `CheckEnv`, True Two-Run `Binding + Check/CheckEnv`, & Parametric `rowCap ≤ 2^39` Headlines -/
+
+/--
+info: 'IxCC.AiurBackend.Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
+
+/--
+info: 'IxCC.AiurBackend.Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_strict' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_strict
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_strict_withCap
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_strict' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_strict
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_strict_withCap
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_strict' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_strict
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_strict_withCap
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p30_hfuel_2p55_ok' depends on axioms: [propext]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p30_hfuel_2p55_ok
+
 end IxCC.AiurBackend.Audit

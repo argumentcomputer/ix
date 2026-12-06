@@ -59,8 +59,8 @@ under the explicit set-theoretic hypothesis `hΩ : Ix.Kernel.VSet.OmegaUniverses
   `noRoleBoundInModelKeys mk4 rt.bound`, unconditionally rejecting any channel-7 advice payload
   that attempts to remap a role-bound address. Consequently `ModelAdviceRemapsAddr` is
   eliminated unconditionally for arbitrary `p.advice` across all `Check`, `CheckEnv`, and
-  two-run `Binding + Check` / `Binding + CheckEnv` `no-False` corollaries (`ixvmC_conclusion_check_no_False_VSet`
-  retains the unreachable 4th disjunct solely as a backward-compatible wrapper for `Sq5BoundHookBelow.lean`).
+  two-run `Binding + Check` / `Binding + CheckEnv` `no-False` corollaries (including
+  `ixvmC_conclusion_check_no_False_VSet`).
 - Remaining non-certified boundaries outside the Lean proof chain remain unchanged: Rust
   Multi-STARK/FRI/LogUp cryptographic soundness, `aiur⟦⟧` DSL elaboration, Rust vs pure-Lean
   BLAKE3 (`@[implemented_by]`), and the explicit compiler/circuit hypotheses of `ixvmC_sound*`.
@@ -571,10 +571,10 @@ theorem ixvmC_conclusion_check_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniverse
     (paramsByteListOk_toPureVerifyParams p) hRef hKind hSC hRoleHash hRoleParse hConstHash
     hFalseConst
 
-/-- **Backward-Compatible Wrapper (`Sq5BoundHookBelow.lean`):** lifts the unconditional pure 3-way
-`ixvmC_conclusion_check_no_False_anyAdvice_VSet` into the legacy 4-way disjunction (the 4th
-`ModelAdviceRemapsAddr` disjunct is unreachable). Prefer
-`ixvmC_conclusion_check_no_False_anyAdvice_VSet` in all new callers. -/
+/-- **Pure 3-Way Run-Hashed `Check` `no-False` Bridge on `IxVMKernelConclusion` (`VSet.{u}`,
+ALL check validators `3, 4, 10, 11`, arbitrary `p.advice`, zero `ModelAdviceRemapsAddr`):**
+alias of `ixvmC_conclusion_check_no_False_anyAdvice_VSet` concluding strictly the pure 3-way
+run-hashed BLAKE3 collision. -/
 theorem ixvmC_conclusion_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : G}
     {refClaim refRoleBytes refConstBytes : ByteArray}
@@ -595,13 +595,9 @@ theorem ixvmC_conclusion_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     RoleTableBytesCollision (toPureVerifyParams p)
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
       refRoleBytes ∨
-    ConstBytesCollision (toPureVerifyParams p) refConstBytes ∨
-    ModelAdviceRemapsAddr (toPureVerifyParams p) falseAddr := by
-  rcases ixvmC_conclusion_check_no_False_anyAdvice_VSet hΩ hRef hConc hKind hSC hRoleHash
-      hRoleParse hConstHash hFalseConst with h1 | h2 | h3
-  · exact Or.inl h1
-  · exact Or.inr (Or.inl h2)
-  · exact Or.inr (Or.inr (Or.inl h3))
+    ConstBytesCollision (toPureVerifyParams p) refConstBytes :=
+  ixvmC_conclusion_check_no_False_anyAdvice_VSet hΩ hRef hConc hKind hSC hRoleHash
+    hRoleParse hConstHash hFalseConst
 
 /-- **Advice-Free (`p.advice = []`) Run-Hashed `no-False` Bridge on `IxVMKernelConclusion`:**
 specialization of `ixvmC_conclusion_check_no_False_anyAdvice_VSet` (which already holds for

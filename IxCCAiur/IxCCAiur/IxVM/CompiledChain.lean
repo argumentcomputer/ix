@@ -356,6 +356,332 @@ theorem ixvmNoFalseRunCollision_of_compiledConclusion_VSet
     hv hOk hRef hKind hSC hRoleHash hRoleParse hConstHash hFalseConst
   exact ⟨p, hOk, hv, hHash, hCol⟩
 
+/-- Consumer-side specification that `(refClaim, refRoleBytes, refConstBytes, rt, falseAddr)`
+describes a self-contained `CheckEnv` claim hashed to `d8` whose role table `rt` classifies
+`refConstBytes` as having literal `False` type (`IsRefFalseConst rt refConstBytes falseAddr`). -/
+def IsFalseCheckEnvClaimFor (d8 : Digest8)
+    (refClaim refRoleBytes refConstBytes : ByteArray)
+    (rt : WRoleTable) (falseAddr : DigestWords) : Prop :=
+  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+    digestWordsOfDigest8 d8 ∧
+  (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).kind = .checkEnv ∧
+  ClaimBytesSelfContained (Wire.byteListOfByteArray refClaim) ∧
+  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).rest).bindingAddr ∧
+  IxonWire.parseWRoleTableExact (Wire.byteListOfByteArray refRoleBytes) = some rt ∧
+  IsRefFalseConst rt refConstBytes falseAddr
+
+/-- Run-tied `CheckEnv` `no-False` conclusion for an accepted compiled IxVM execution on `d8`:
+exhibits a witness `p` accepted by `IxCCAiur.IxVM.verify` at `digestWordsOfDigest8 d8`
+(with `ParamsByteListOk p` and `blake3PureWords p.claim = digestWordsOfDigest8 d8`) such that
+whenever `refConstBytes` lies in the authenticated `CheckEnv` seed tree of `p`, `p` forces a
+pure 3-way run-hashed BLAKE3 collision against `(refClaim, refRoleBytes, refConstBytes)`
+(arbitrary `p.advice`, zero `ModelAdviceRemapsAddr`, zero `∀ p` quantifier). -/
+def IxVMNoFalseCheckEnvRunCollision (d8 : Digest8)
+    (refClaim refRoleBytes refConstBytes : ByteArray) : Prop :=
+  let d := digestWordsOfDigest8 d8
+  let bs := Wire.byteListOfByteArray refClaim
+  let ctx := parseClaimContext (Wire.parseClaimHeader bs).rest
+  let rootAddr := (parseAddrWords ctx.rest).addr
+  ∃ p : IxCCAiur.IxVM.VerifyParams,
+    ParamsByteListOk p ∧
+    IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
+    blake3PureWords p.claim = d ∧
+    ((∀ seeds,
+        AuthATreeIn p rootAddr seeds →
+        WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
+     ClaimBytesCollision p refClaim ∨
+     RoleTableBytesCollision p ctx.bindingAddr refRoleBytes ∨
+     ConstBytesCollision p refConstBytes)
+
+/-- Under `Ix.Kernel.VSet.OmegaUniverses.{u}`, any accepted `IxVMCompiledConclusion VSet.{u} d8`
+for a self-contained `False`-typed `CheckEnv` claim implies `IxVMNoFalseCheckEnvRunCollision`. -/
+theorem ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {d8 : Digest8} {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8)
+    (hFalse : IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr) :
+    IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes := by
+  obtain ⟨p, hOk, hv, hHash, _⟩ := hConc
+  obtain ⟨hRef, hKind, hSC, hRoleHash, hRoleParse, hFalseConst⟩ := hFalse
+  let d := digestWordsOfDigest8 d8
+  exact ⟨p, hOk, hv, hHash, fun hSeedMem =>
+    @verify_checkEnv_no_False_runHashed_anyAdvice.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+      p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 refClaim refRoleBytes refConstBytes rt falseAddr
+      hv hOk hRef hKind hSC hRoleHash hRoleParse hSeedMem hFalseConst⟩
+
+/-- Two-run (`Binding` + `CheckEnv`) semantic conclusion for compiled IxVM: combines an accepted
+`Binding` execution on `dB` and an accepted `CheckEnv` execution on `dA` into BOTH individual
+non-vacuous conclusions AND, whenever `pB` is a byte-valid `Binding` claim and `pA` is a
+byte-valid self-contained `CheckEnv` claim sharing `bindingAddr`, the composed `PrimEqnEnv` +
+`EnvExt` / `EnvExtThmBlind` transport + authenticated role-table agreement + non-empty
+authenticated seed tree (or concrete run-hashed BLAKE3 role-table collision). -/
+def IxVMTwoRunCheckEnvConclusion (V : Type w) [Ix.Kernel.SetTheory V]
+    (dA dB : Digest8) : Prop :=
+  IxVMCompiledConclusion V dB ∧
+  IxVMCompiledConclusion V dA ∧
+  ∀ (pB pA : IxCCAiur.IxVM.VerifyParams),
+    let dBw := digestWordsOfDigest8 dB
+    let dAw := digestWordsOfDigest8 dA
+    ParamsByteListOk pB →
+    ParamsByteListOk pA →
+    IxCCAiur.IxVM.verify pB dBw.w0 dBw.w1 dBw.w2 dBw.w3 dBw.w4 dBw.w5 dBw.w6 dBw.w7 = 1 →
+    IxCCAiur.IxVM.verify pA dAw.w0 dAw.w1 dAw.w2 dAw.w3 dAw.w4 dAw.w5 dAw.w6 dAw.w7 = 1 →
+    (Wire.parseClaimHeader pB.claim).kind = .binding →
+    (Wire.parseClaimHeader pA.claim).kind = .checkEnv →
+    ClaimBytesSelfContained pA.claim →
+    (parseAddrWords (parseAddrWords (Wire.parseClaimHeader pB.claim).rest).rest).addr =
+      (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).bindingAddr →
+    let bindAddr := (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).bindingAddr
+    let rootAddr := (parseAddrWords (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).rest).addr
+    BindingSemantic V pB dBw ∧
+    CheckEnvSelfContainedSemantic V pA dAw ∧
+    (GenuineRoleTableCollisionAt pB pA bindAddr ∨
+      ∃ (rt : WRoleTable) (seeds : List DigestWords) (envB envT : Ix.Kernel.Env .anon),
+        AuthRoleTableIn pB bindAddr rt ∧
+        AuthRoleTableIn pA bindAddr rt ∧
+        AuthATreeIn pA rootAddr seeds ∧
+        seeds ≠ [] ∧
+        allRolesBoundB rt = true ∧
+        PrimEqnsBridge.AllEqnsBound rt ∧
+        PrimEqnsBridge.BindingRoleShapes envB ∧
+        Ix.Kernel.Binding.PrimEqnEnv envB ∧
+        Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals ∧
+        (∀ pe : Ix.Kernel.PrimEnable,
+          Ix.Kernel.PrimEnableValid pe envB ∧ Ix.Kernel.PrimEnableValidND pe envB) ∧
+        (∀ X : Ix.Kernel.Env .anon, Ix.Kernel.EnvExt envB X →
+          ∀ pe : Ix.Kernel.PrimEnable, Ix.Kernel.PrimEnableValid pe X) ∧
+        (∀ X : Ix.Kernel.Env .anon, Ix.Kernel.EnvExtThmBlind envB X →
+          ∀ pe : Ix.Kernel.PrimEnable,
+            Ix.Kernel.PrimEnableValid pe X ∧ Ix.Kernel.PrimEnableValidND pe X) ∧
+        Nonempty (Ix.Kernel.Model V envB) ∧
+        Ix.Kernel.Consistent envB ∧
+        Nonempty (Ix.Kernel.Model V envT) ∧
+        Ix.Kernel.Consistent envT ∧
+        (∀ a ∈ seeds, VerifySemantics.SeedStoredInEnv rt pA envT a))
+
+/-- Compose any two accepted compiled IxVM runs (`dB` and `dA`) into
+`IxVMTwoRunCheckEnvConclusion`. -/
+theorem ixvmTwoRunCheckEnvConclusion_of_conclusions (V : Type w) [Ix.Kernel.SetTheory V]
+    {dA dB : Digest8}
+    (hB : IxVMCompiledConclusion V dB) (hA : IxVMCompiledConclusion V dA) :
+    IxVMTwoRunCheckEnvConclusion V dA dB := by
+  refine ⟨hB, hA, fun pB pA hOkB hOkA hvB hvA hkB hkA hSC hBindEq => ?_⟩
+  have hComp := verify_binding_and_checkEnv_composed_runHashed V hOkB hOkA hvB hkB hvA hkA hSC hBindEq
+  refine ⟨hComp.1, hComp.2.1, ?_⟩
+  rcases hComp.2.2 with hCol | ⟨rt, _, _, seeds, envB, envT, authB, authT, authTree, hne,
+    roles, eqns, shapes, primEqns, primEqnsErase, enabled, extend, extendThmBlind,
+    modelB, consistentB, modelT, consistentT, _, _, _, _, seedAll⟩
+  · exact Or.inl hCol
+  · exact Or.inr ⟨rt, seeds, envB, envT, authB, authT, authTree, hne, roles, eqns, shapes,
+      primEqns, primEqnsErase, enabled, extend, extendThmBlind,
+      modelB, consistentB, modelT, consistentT, seedAll⟩
+
+/-- Consumer-side specification for a true two-run `Binding` (`dB`) + self-contained `Check` (`dA`)
+pair sharing `bindingAddr` (`refRoleBytes`, parsed to `rt`), where `dA` targets a literal
+`False`-typed constant `refConstBytes` under `rt`. -/
+def IsFalseBindingAndCheckClaimFor (dB dA : Digest8)
+    (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+    (rt : WRoleTable) (falseAddr : DigestWords) : Prop :=
+  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
+    digestWordsOfDigest8 dB ∧
+  (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimB)).kind = .binding ∧
+  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimT) =
+    digestWordsOfDigest8 dA ∧
+  (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).kind = .check ∧
+  ClaimBytesSelfContained (Wire.byteListOfByteArray refClaimT) ∧
+  (parseAddrWords (parseAddrWords
+    (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimB)).rest).rest).addr =
+    (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).bindingAddr ∧
+  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).bindingAddr ∧
+  IxonWire.parseWRoleTableExact (Wire.byteListOfByteArray refRoleBytes) = some rt ∧
+  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+    (parseAddrWords (parseClaimContext
+      (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).rest).addr ∧
+  IsRefFalseConst rt refConstBytes falseAddr
+
+/-- Run-tied two-run `Binding + Check` `no-False` conclusion on `(dB, dA)`:
+exhibits BOTH run-tied witnesses `pB` (for `dB`) and `pT` (for `dA`) accepted by
+`IxCCAiur.IxVM.verify`, such that:
+1. `pB` certifies `rt` (`allRolesBoundB`, `AllEqnsBound`, `PrimEqnEnv`, `EnvExt`/`EnvExtThmBlind`
+   transport, concrete model & consistency in `V`) unless `pB` collides on `refClaimB` or
+   `refRoleBytes`; AND
+2. `pT` forces a pure 3-way run-hashed BLAKE3 collision against `(refClaimT, refRoleBytes,
+   refConstBytes)` (arbitrary `pB.advice`/`pT.advice`, zero `ModelAdviceRemapsAddr`). -/
+def IxVMNoFalseBindingAndCheckCollision (V : Type w) [Ix.Kernel.SetTheory V]
+    (dB dA : Digest8)
+    (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+    (rt : WRoleTable) : Prop :=
+  let dBw := digestWordsOfDigest8 dB
+  let dAw := digestWordsOfDigest8 dA
+  let bindAddr :=
+    (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).bindingAddr
+  ∃ pB pT : IxCCAiur.IxVM.VerifyParams,
+    ParamsByteListOk pB ∧
+    IxCCAiur.IxVM.verify pB dBw.w0 dBw.w1 dBw.w2 dBw.w3 dBw.w4 dBw.w5 dBw.w6 dBw.w7 = 1 ∧
+    blake3PureWords pB.claim = dBw ∧
+    ParamsByteListOk pT ∧
+    IxCCAiur.IxVM.verify pT dAw.w0 dAw.w1 dAw.w2 dAw.w3 dAw.w4 dAw.w5 dAw.w6 dAw.w7 = 1 ∧
+    blake3PureWords pT.claim = dAw ∧
+    (ClaimBytesCollision pB refClaimB ∨
+     RoleTableBytesCollision pB bindAddr refRoleBytes ∨
+     (allRolesBoundB rt = true ∧
+      PrimEqnsBridge.AllEqnsBound rt ∧
+      ∃ envB : Ix.Kernel.Env .anon,
+        PrimEqnsBridge.BindingRoleShapes envB ∧
+        Ix.Kernel.Binding.PrimEqnEnv envB ∧
+        Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals ∧
+        (∀ pe : Ix.Kernel.PrimEnable,
+          Ix.Kernel.PrimEnableValid pe envB ∧ Ix.Kernel.PrimEnableValidND pe envB) ∧
+        (∀ X : Ix.Kernel.Env .anon, Ix.Kernel.EnvExt envB X →
+          ∀ pe : Ix.Kernel.PrimEnable, Ix.Kernel.PrimEnableValid pe X) ∧
+        (∀ X : Ix.Kernel.Env .anon, Ix.Kernel.EnvExtThmBlind envB X →
+          ∀ pe : Ix.Kernel.PrimEnable,
+            Ix.Kernel.PrimEnableValid pe X ∧ Ix.Kernel.PrimEnableValidND pe X) ∧
+        Nonempty (Ix.Kernel.Model V envB) ∧
+        Ix.Kernel.Consistent envB)) ∧
+    (ClaimBytesCollision pT refClaimT ∨
+     RoleTableBytesCollision pT bindAddr refRoleBytes ∨
+     ConstBytesCollision pT refConstBytes)
+
+/-- Under `Ix.Kernel.VSet.OmegaUniverses.{u}`, any accepted `IxVMTwoRunConclusion VSet.{u} dA dB`
+for a `Binding + Check` pair targeting a literal `False`-typed constant implies
+`IxVMNoFalseBindingAndCheckCollision`. -/
+theorem ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {dB dA : Digest8} {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (hTwo : @IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB)
+    (hFalse : IsFalseBindingAndCheckClaimFor dB dA
+      refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr) :
+    @IxVMNoFalseBindingAndCheckCollision.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+      dB dA refClaimB refClaimT refRoleBytes refConstBytes rt := by
+  obtain ⟨pB, hBOk, hvB, hHashB, _⟩ := hTwo.1
+  obtain ⟨pT, hTOk, hvT, hHashT, _⟩ := hTwo.2.1
+  obtain ⟨hRefB, hKindB, hRefT, hKindT, hSC, hBindEq, hRoleHash, hRoleParse,
+    hConstHash, hFalseConst⟩ := hFalse
+  let dBw := digestWordsOfDigest8 dB
+  let dAw := digestWordsOfDigest8 dA
+  obtain ⟨hBindRes, hCheckCol⟩ :=
+    @verify_binding_and_check_no_False_runHashed_anyAdvice.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+      pB pT dBw.w0 dBw.w1 dBw.w2 dBw.w3 dBw.w4 dBw.w5 dBw.w6 dBw.w7
+      dAw.w0 dAw.w1 dAw.w2 dAw.w3 dAw.w4 dAw.w5 dAw.w6 dAw.w7
+      refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr
+      hBOk hTOk hvB hRefB hKindB hvT hRefT hKindT hSC hBindEq
+      hRoleHash hRoleParse hConstHash hFalseConst
+  exact ⟨pB, pT, hBOk, hvB, hHashB, hTOk, hvT, hHashT, hBindRes, hCheckCol⟩
+
+/-- Consumer-side specification for a true two-run `Binding` (`dB`) + self-contained `CheckEnv`
+(`dA`) pair sharing `bindingAddr` (`refRoleBytes`, parsed to `rt`), where `refConstBytes` has
+literal `False` type under `rt`. -/
+def IsFalseBindingAndCheckEnvClaimFor (dB dA : Digest8)
+    (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+    (rt : WRoleTable) (falseAddr : DigestWords) : Prop :=
+  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
+    digestWordsOfDigest8 dB ∧
+  (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimB)).kind = .binding ∧
+  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimT) =
+    digestWordsOfDigest8 dA ∧
+  (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).kind = .checkEnv ∧
+  ClaimBytesSelfContained (Wire.byteListOfByteArray refClaimT) ∧
+  (parseAddrWords (parseAddrWords
+    (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimB)).rest).rest).addr =
+    (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).bindingAddr ∧
+  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).bindingAddr ∧
+  IxonWire.parseWRoleTableExact (Wire.byteListOfByteArray refRoleBytes) = some rt ∧
+  IsRefFalseConst rt refConstBytes falseAddr
+
+/-- Run-tied two-run `Binding + CheckEnv` `no-False` conclusion on `(dB, dA)`:
+exhibits BOTH run-tied witnesses `pB` (for `dB`) and `pT` (for `dA`) accepted by
+`IxCCAiur.IxVM.verify`, such that:
+1. `pB` certifies `rt` (`allRolesBoundB`, `AllEqnsBound`, `PrimEqnEnv`, `EnvExt`/`EnvExtThmBlind`
+   transport, concrete model & consistency in `V`) unless `pB` collides on `refClaimB` or
+   `refRoleBytes`; AND
+2. whenever `refConstBytes` lies in the authenticated `CheckEnv` seed tree of `pT`, `pT` forces
+   a pure 3-way run-hashed BLAKE3 collision against `(refClaimT, refRoleBytes, refConstBytes)`
+   (arbitrary `pB.advice`/`pT.advice`, zero `ModelAdviceRemapsAddr`, zero `∀ p` quantifier). -/
+def IxVMNoFalseBindingAndCheckEnvCollision (V : Type w) [Ix.Kernel.SetTheory V]
+    (dB dA : Digest8)
+    (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+    (rt : WRoleTable) : Prop :=
+  let dBw := digestWordsOfDigest8 dB
+  let dAw := digestWordsOfDigest8 dA
+  let bsT := Wire.byteListOfByteArray refClaimT
+  let ctxT := parseClaimContext (Wire.parseClaimHeader bsT).rest
+  let bindAddr := ctxT.bindingAddr
+  let rootAddr := (parseAddrWords ctxT.rest).addr
+  ∃ pB pT : IxCCAiur.IxVM.VerifyParams,
+    ParamsByteListOk pB ∧
+    IxCCAiur.IxVM.verify pB dBw.w0 dBw.w1 dBw.w2 dBw.w3 dBw.w4 dBw.w5 dBw.w6 dBw.w7 = 1 ∧
+    blake3PureWords pB.claim = dBw ∧
+    ParamsByteListOk pT ∧
+    IxCCAiur.IxVM.verify pT dAw.w0 dAw.w1 dAw.w2 dAw.w3 dAw.w4 dAw.w5 dAw.w6 dAw.w7 = 1 ∧
+    blake3PureWords pT.claim = dAw ∧
+    (ClaimBytesCollision pB refClaimB ∨
+     RoleTableBytesCollision pB bindAddr refRoleBytes ∨
+     (allRolesBoundB rt = true ∧
+      PrimEqnsBridge.AllEqnsBound rt ∧
+      ∃ envB : Ix.Kernel.Env .anon,
+        PrimEqnsBridge.BindingRoleShapes envB ∧
+        Ix.Kernel.Binding.PrimEqnEnv envB ∧
+        Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals ∧
+        (∀ pe : Ix.Kernel.PrimEnable,
+          Ix.Kernel.PrimEnableValid pe envB ∧ Ix.Kernel.PrimEnableValidND pe envB) ∧
+        (∀ X : Ix.Kernel.Env .anon, Ix.Kernel.EnvExt envB X →
+          ∀ pe : Ix.Kernel.PrimEnable, Ix.Kernel.PrimEnableValid pe X) ∧
+        (∀ X : Ix.Kernel.Env .anon, Ix.Kernel.EnvExtThmBlind envB X →
+          ∀ pe : Ix.Kernel.PrimEnable,
+            Ix.Kernel.PrimEnableValid pe X ∧ Ix.Kernel.PrimEnableValidND pe X) ∧
+        Nonempty (Ix.Kernel.Model V envB) ∧
+        Ix.Kernel.Consistent envB)) ∧
+    ((∀ seeds,
+        AuthATreeIn pT rootAddr seeds →
+        WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
+     ClaimBytesCollision pT refClaimT ∨
+     RoleTableBytesCollision pT bindAddr refRoleBytes ∨
+     ConstBytesCollision pT refConstBytes)
+
+/-- Under `Ix.Kernel.VSet.OmegaUniverses.{u}`, any accepted
+`IxVMTwoRunCheckEnvConclusion VSet.{u} dA dB` for a `Binding + CheckEnv` pair targeting a
+literal `False`-typed constant implies `IxVMNoFalseBindingAndCheckEnvCollision`. -/
+theorem ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {dB dA : Digest8} {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
+    {rt : WRoleTable} {falseAddr : DigestWords}
+    (hTwo : @IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB)
+    (hFalse : IsFalseBindingAndCheckEnvClaimFor dB dA
+      refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr) :
+    @IxVMNoFalseBindingAndCheckEnvCollision.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+      dB dA refClaimB refClaimT refRoleBytes refConstBytes rt := by
+  obtain ⟨pB, hBOk, hvB, hHashB, _⟩ := hTwo.1
+  obtain ⟨pT, hTOk, hvT, hHashT, _⟩ := hTwo.2.1
+  obtain ⟨hRefB, hKindB, hRefT, hKindT, hSC, hBindEq, hRoleHash, hRoleParse, hFalseConst⟩ := hFalse
+  let dBw := digestWordsOfDigest8 dB
+  let dAw := digestWordsOfDigest8 dA
+  have hBindRes := @verify_binding_refRole_runHashed.{u + 1} Ix.Kernel.VSet.{u}
+    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+    pB dBw.w0 dBw.w1 dBw.w2 dBw.w3 dBw.w4 dBw.w5 dBw.w6 dBw.w7
+    refClaimB refRoleBytes rt hvB hBOk hRefB hKindB (hRoleHash.trans hBindEq.symm) hRoleParse
+  rw [hBindEq] at hBindRes
+  exact ⟨pB, pT, hBOk, hvB, hHashB, hTOk, hvT, hHashT, hBindRes, fun hSeedMem =>
+    (@verify_binding_and_checkEnv_no_False_runHashed_anyAdvice.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+      pB pT dBw.w0 dBw.w1 dBw.w2 dBw.w3 dBw.w4 dBw.w5 dBw.w6 dBw.w7
+      dAw.w0 dAw.w1 dAw.w2 dAw.w3 dAw.w4 dAw.w5 dAw.w6 dAw.w7
+      refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr
+      hBOk hTOk hvB hRefB hKindB hvT hRefT hKindT hSC hBindEq
+      hRoleHash hRoleParse hSeedMem hFalseConst).2⟩
+
 /-! ## Section 3: Bounded Cells Extraction & 8-Scalar-Field Root Checks -/
 
 section BoundedCellsExtraction
@@ -2810,6 +3136,434 @@ theorem compiled_ixvm_fields8_two_run_no_False_prob_withCap
   exact ⟨hAccB, hAccA, dB, dA, hClmB, hClmA, fun hTwo =>
     hNot ⟨hTwo, ixvmNoFalseRunCollision_of_compiledConclusion_VSet hΩ hTwo.2.1 hFalse⟩⟩
 
+/-! ### Probabilistic Byte-ROM `CheckEnv` & True Two-Run `Binding + Check` / `Binding + CheckEnv` `no-False` -/
+
+/-- **Probabilistic Random-Oracle Single-Run `CheckEnv` `no-False` Corollary (`VSet.{u}`,
+8-Scalar-Field ABI, `rowCap = 2^39`):**
+Under `hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}`, bounds the probability that a bounded-query
+byte-ROM adversary produces an accepted proof of ANY self-contained `False`-typed `CheckEnv`
+claim without `IxVMNoFalseCheckEnvRunCollision` (pure 3-way run-hashed BLAKE3 collision whenever
+`refConstBytes` lies in the authenticated seed tree of `p`, zero `ModelAdviceRemapsAddr`). -/
+theorem compiled_ixvm_fields8_single_run_checkEnv_no_False_prob
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf source entry id}
+    (hProg : VerifiedIxVMProgramFields8Bounded source entry cert)
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          prob (fun r l =>
+              AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
+              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+                (rt : WRoleTable) (falseAddr : DigestWords),
+                ClaimsFor entryIdx d (out r.1.2).1 ∧
+                IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
+                ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, verifyM, hcomp, hbound⟩ :=
+    compiled_ixvm_package_fields8_single_run_soundness_bounded.{u + 1} Ix.Kernel.VSet.{u}
+      hProg hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+  refine ⟨hfacts, hcl, himp, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
+  refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
+  obtain ⟨hAcc, d, refClaim, refRoleBytes, refConstBytes, rt, falseAddr, hClm, hFalse, hNoCol⟩ := hE
+  exact ⟨hAcc, d, hClm, fun hConc =>
+    hNoCol (ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet hΩ hConc hFalse)⟩
+
+/-- **Parametric `rowCap` Probabilistic Single-Run `CheckEnv` `no-False` Corollary (`VSet.{u}`,
+8-Scalar-Field ABI).** -/
+theorem compiled_ixvm_fields8_single_run_checkEnv_no_False_prob_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {rowCap : Nat}
+    {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf source entry id}
+    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap source entry cert)
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+                (rt : WRoleTable) (falseAddr : DigestWords),
+                ClaimsFor entryIdx d (out r.1.2).1 ∧
+                IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
+                ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, verifyM, hcomp, hbound⟩ :=
+    compiled_ixvm_package_fields8_single_run_soundness_bounded_withCap.{u + 1} Ix.Kernel.VSet.{u}
+      hProg hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+  refine ⟨hfacts, hcl, himp, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
+  refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
+  obtain ⟨hAcc, d, refClaim, refRoleBytes, refConstBytes, rt, falseAddr, hClm, hFalse, hNoCol⟩ := hE
+  exact ⟨hAcc, d, hClm, fun hConc =>
+    hNoCol (ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet hΩ hConc hFalse)⟩
+
+/-- **Probabilistic Random-Oracle True Two-Run `Binding + Check` `no-False` Corollary (`VSet.{u}`,
+8-Scalar-Field ABI, `rowCap = 2^39`):**
+Genuinely ties `dB`'s `Binding` run and `dA`'s self-contained `Check` run sharing `bindingAddr`
+(`IsFalseBindingAndCheckClaimFor`) into BOTH `IxVMTwoRunConclusion VSet.{u} dA dB` AND
+`IxVMNoFalseBindingAndCheckCollision VSet.{u} dB dA ...` (pure 3-way run-hashed collision,
+zero `ModelAdviceRemapsAddr`). -/
+theorem compiled_ixvm_fields8_two_run_binding_check_no_False_prob
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf source entry id}
+    (hProg : VerifiedIxVMProgramFields8Bounded source entry cert)
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ outB outA : A → ByteArray × ByteArray × ByteArray,
+          prob (fun out l =>
+              AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
+              AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
+              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+                (rt : WRoleTable) (falseAddr : DigestWords),
+                ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
+                ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
+                IsFalseBindingAndCheckClaimFor dB dA
+                  refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+                ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+                   @IxVMNoFalseBindingAndCheckCollision.{u + 1} Ix.Kernel.VSet.{u}
+                    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                    dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))
+            (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
+              min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
+                (W + (NT + N) * (prof.bounds.shards + 1))) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, verifyM, hcomp, hbound⟩ :=
+    compiled_ixvm_package_fields8_two_run_soundness_bounded.{u + 1} Ix.Kernel.VSet.{u}
+      hProg hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+  refine ⟨hfacts, hcl, himp, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
+  refine (prob_mono (fun out l hE => ?_) _ _).trans (hbound A adv Q W hQ hW outB outA)
+  obtain ⟨hAccB, hAccA, dB, dA, refClaimB, refClaimT, refRoleBytes, refConstBytes, rt, falseAddr,
+    hClmB, hClmA, hFalse, hNot⟩ := hE
+  exact ⟨hAccB, hAccA, dB, dA, hClmB, hClmA, fun hTwo =>
+    hNot ⟨hTwo, ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet hΩ hTwo hFalse⟩⟩
+
+/-- **Parametric `rowCap` Probabilistic True Two-Run `Binding + Check` `no-False` Corollary
+(`VSet.{u}`, 8-Scalar-Field ABI).** -/
+theorem compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {rowCap : Nat}
+    {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf source entry id}
+    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap source entry cert)
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ outB outA : A → ByteArray × ByteArray × ByteArray,
+          prob (fun out l =>
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
+              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+                (rt : WRoleTable) (falseAddr : DigestWords),
+                ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
+                ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
+                IsFalseBindingAndCheckClaimFor dB dA
+                  refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+                ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+                   @IxVMNoFalseBindingAndCheckCollision.{u + 1} Ix.Kernel.VSet.{u}
+                    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                    dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))
+            (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
+              min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
+                (W + (NT + N) * (prof.bounds.shards + 1))) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, verifyM, hcomp, hbound⟩ :=
+    compiled_ixvm_package_fields8_two_run_soundness_bounded_withCap.{u + 1} Ix.Kernel.VSet.{u}
+      hProg hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+  refine ⟨hfacts, hcl, himp, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
+  refine (prob_mono (fun out l hE => ?_) _ _).trans (hbound A adv Q W hQ hW outB outA)
+  obtain ⟨hAccB, hAccA, dB, dA, refClaimB, refClaimT, refRoleBytes, refConstBytes, rt, falseAddr,
+    hClmB, hClmA, hFalse, hNot⟩ := hE
+  exact ⟨hAccB, hAccA, dB, dA, hClmB, hClmA, fun hTwo =>
+    hNot ⟨hTwo, ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet hΩ hTwo hFalse⟩⟩
+
+/-- **Probabilistic Random-Oracle True Two-Run `Binding + CheckEnv` `no-False` Corollary
+(`VSet.{u}`, 8-Scalar-Field ABI, `rowCap = 2^39`):**
+Genuinely ties `dB`'s `Binding` run and `dA`'s self-contained `CheckEnv` run sharing `bindingAddr`
+(`IsFalseBindingAndCheckEnvClaimFor`) into BOTH `IxVMTwoRunCheckEnvConclusion VSet.{u} dA dB`
+AND `IxVMNoFalseBindingAndCheckEnvCollision VSet.{u} dB dA ...`. -/
+theorem compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf source entry id}
+    (hProg : VerifiedIxVMProgramFields8Bounded source entry cert)
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ outB outA : A → ByteArray × ByteArray × ByteArray,
+          prob (fun out l =>
+              AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
+              AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
+              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+                (rt : WRoleTable) (falseAddr : DigestWords),
+                ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
+                ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
+                IsFalseBindingAndCheckEnvClaimFor dB dA
+                  refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+                ¬ (@IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+                   @IxVMNoFalseBindingAndCheckEnvCollision.{u + 1} Ix.Kernel.VSet.{u}
+                    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                    dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))
+            (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
+              min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
+                (W + (NT + N) * (prof.bounds.shards + 1))) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, verifyM, hcomp, hbound⟩ :=
+    compiled_ixvm_package_fields8_two_run_soundness_bounded.{u + 1} Ix.Kernel.VSet.{u}
+      hProg hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+  refine ⟨hfacts, hcl, himp, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
+  refine (prob_mono (fun out l hE => ?_) _ _).trans (hbound A adv Q W hQ hW outB outA)
+  obtain ⟨hAccB, hAccA, dB, dA, refClaimB, refClaimT, refRoleBytes, refConstBytes, rt, falseAddr,
+    hClmB, hClmA, hFalse, hNot⟩ := hE
+  refine ⟨hAccB, hAccA, dB, dA, hClmB, hClmA, fun hTwo => ?_⟩
+  have hTwoEnv := ixvmTwoRunCheckEnvConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u}
+    hTwo.1 hTwo.2.1
+  exact hNot ⟨hTwoEnv, ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet hΩ hTwoEnv hFalse⟩
+
+/-- **Parametric `rowCap` Probabilistic True Two-Run `Binding + CheckEnv` `no-False` Corollary
+(`VSet.{u}`, 8-Scalar-Field ABI).** -/
+theorem compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {rowCap : Nat}
+    {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf source entry id}
+    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap source entry cert)
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B cert (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ outB outA : A → ByteArray × ByteArray × ByteArray,
+          prob (fun out l =>
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
+              AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
+              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+                (rt : WRoleTable) (falseAddr : DigestWords),
+                ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
+                ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
+                IsFalseBindingAndCheckEnvClaimFor dB dA
+                  refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+                ¬ (@IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+                   @IxVMNoFalseBindingAndCheckEnvCollision.{u + 1} Ix.Kernel.VSet.{u}
+                    (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                    dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))
+            (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
+              min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
+                (W + (NT + N) * (prof.bounds.shards + 1))) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, verifyM, hcomp, hbound⟩ :=
+    compiled_ixvm_package_fields8_two_run_soundness_bounded_withCap.{u + 1} Ix.Kernel.VSet.{u}
+      hProg hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+  refine ⟨hfacts, hcl, himp, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
+  refine (prob_mono (fun out l hE => ?_) _ _).trans (hbound A adv Q W hQ hW outB outA)
+  obtain ⟨hAccB, hAccA, dB, dA, refClaimB, refClaimT, refRoleBytes, refConstBytes, rt, falseAddr,
+    hClmB, hClmA, hFalse, hNot⟩ := hE
+  refine ⟨hAccB, hAccA, dB, dA, hClmB, hClmA, fun hTwo => ?_⟩
+  have hTwoEnv := ixvmTwoRunCheckEnvConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u}
+    hTwo.1 hTwo.2.1
+  exact hNot ⟨hTwoEnv, ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet hΩ hTwoEnv hFalse⟩
+
 /-! ## Section 5: Concrete Non-Vacuity & Fixture Controls -/
 
 -- Concrete positive & negative `IxCCAiur.IxVM.verify` fixture control: a `Contains` claim
@@ -2953,5 +3707,45 @@ private def fixtureContainsParams : IxCCAiur.IxVM.VerifyParams :=
 /-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_two_run_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_fields8_two_run_no_False_prob_withCap
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmTwoRunCheckEnvConclusion_of_conclusions' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmTwoRunCheckEnvConclusion_of_conclusions
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_single_run_checkEnv_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_fields8_single_run_checkEnv_no_False_prob
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_single_run_checkEnv_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_fields8_single_run_checkEnv_no_False_prob_withCap
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_two_run_binding_check_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_fields8_two_run_binding_check_no_False_prob
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap
 
 end IxCCAiur.IxVM.CompiledChain
