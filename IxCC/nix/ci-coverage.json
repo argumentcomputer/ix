@@ -403,6 +403,7 @@
   "IxCC.Compiler.Proof",
   "IxCC.Exe",
   "IxCC.Exe.Bytes.Exe",
+  "IxCC.Exe.Bytes.Kept",
   "IxCC.Exe.Bytes.RcExe",
   "IxCC.Exe.Cert",
   "IxCC.Exe.Cert.NatCells",
@@ -2174,10 +2175,10 @@
   "IxCCCorrect.VerifySoundStdin",
   "IxCCCorrect.VerifySoundStdinA"],
  "correct_axiom_sha256":
- "b7f01851a026855d57cd92bb0dde9f1ee0f1c732bcdcb1ae3ee6e5b897a1155b",
- "correct_axiom_count": 335,
+ "42eb04ba932c6a0f39042d7e68923451b10cc3f65f73e736f2420b3e7f3ee35e",
+ "correct_axiom_count": 339,
  "baseline":
- "jcb/rel05-ep1-stdin-bridge: V2 stdin stack + plain-RC/opt replay + V3 Route M LetTyped & VerifySoundStdinA + V4 Ep1Bridge",
+ "jcb/rel05-hardening-lean: trailered --stdin Kept + verifyExeBytesGroundedBytes_sound + correctGroundedShipped_of_verifyExeBytesGroundedBytes",
  "axiom_sha256":
- "d09755b0922c2546195c6a345de5e6a6e28862c4c337ab33c07614d146b0217f",
- "axiom_count": 9428}
+ "6769c0db6da2a1c89f720db2487d1de3ce24d188ac66d52c5806d21b7393060d",
+ "axiom_count": 9437}

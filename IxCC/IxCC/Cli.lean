@@ -24,9 +24,9 @@ import IxCK.Host.Limits
 ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o
     [--rc off|on|auto] [--opt] [--bignat [--bignat-lib FILE]]
     [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]
-    [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine] [--stack BYTES] [--region BYTES]]
+    [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine|--stdin] [--stack BYTES] [--region BYTES]]
 ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE
-    [--bignat-lib FILE] [-o OUT.o] [--signatures FILE] [--stats]
+    [--stdin] [--bignat-lib FILE] [-o OUT.o] [--signatures FILE] [--stats]
 ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]
     [--expect-target ADDR] [--expect-env ADDR] [--stats]
 ```
@@ -266,9 +266,9 @@ def usage : String :=
     "      [--rc off|on|auto] [--opt] [--bignat [--bignat-lib FILE]]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
-    "      [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine] [--stack BYTES] [--region BYTES]]",
+    "      [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine|--stdin] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
-    "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [-o OUT.o] [--signatures FILE] [--stats]",
+    "      [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR] [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
     "      [--expect-target ADDR] [--expect-env ADDR]",
@@ -414,9 +414,11 @@ def parse : List String → Except String Options
       if cmd == "compile" && o.out.isNone && o.exe.isNone then throw "no -o or --exe output given"
       if o.layoutGiven && o.exe.isNone then throw "--stack and --region apply to --exe"
       if o.machine && o.exe.isNone then throw "--machine applies to --exe"
-      if o.stdin && o.exe.isNone then throw "--stdin applies to --exe"
+      if o.stdin && cmd != "check-cert" && o.exe.isNone then throw "--stdin applies to --exe (or check-cert)"
       if o.stdin && o.machine then throw "cannot combine --stdin with --machine"
       if o.stdin && o.bignat then throw "cannot combine --stdin with --bignat"
+      if o.stdin && (o.bignatLib.isSome || o.expectBigNatDigest.isSome) then
+        throw "cannot combine --stdin with --bignat-lib or --expect-bignat-digest"
       if o.embedCert && o.exe.isNone then throw "--embed-cert applies to --exe"
       if o.certModeExplicit && !o.embedCert then throw "--cert-mode applies to --embed-cert"
       if o.opt && cmd == "check-cert" then throw "--opt applies only to compile"
