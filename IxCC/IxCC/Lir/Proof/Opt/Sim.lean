@@ -444,7 +444,7 @@ def TopFrameRel (p q : Program) (plan : ProgPlan) (ctx : Word)
 structure CallerFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
     (fr₁ fr₂ : Frame) : Type where
   fnEq : fr₂.fn = fr₁.fn
-  dstsEq : fr₂.dsts = fr₁.dsts
+  dstsLenEq : fr₂.dsts.length = fr₁.dsts.length
   F : Func
   G : Func
   fplan : FuncPlan
@@ -1057,7 +1057,7 @@ private theorem resumeCaller_rel {p q : Program} {plan : ProgPlan}
   rcases hcal with ⟨⟨hcal⟩⟩ | ⟨rfl, hfnSame⟩
   · have hlen_v := bindParams_length_eq hbp1
     obtain ⟨ρc₂, hbp2⟩ := bindParams_exists (ρ := caller₂.env) (ps := caller₂.dsts) (vs := vals)
-      (by rw [hcal.dstsEq]; exact hlen_v)
+      (by rw [hcal.dstsLenEq]; exact hlen_v)
     have hinv_res := hcal.hResume mem vals ρc₁ ρc₂ hbp1 hbp2
     have hFresh_res := bindParams_keys_lt hcal.hFresh₁ hcal.hDstsLt hbp1
     exact ⟨ρc₂, hbp2, .inl
@@ -1417,7 +1417,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                             { fn := fr₁.fn, label := htop.bp.target,
                                               pos := htop.pre₂.length + htop.seg₂.length + 1,
                                               env := ρ₂', dsts := c₂.rs } := .inl
-                                          ⟨{ fnEq := rfl, dstsEq := hrs_eq.symm
+                                          ⟨{ fnEq := rfl, dstsLenEq := hrs_eq.symm
                                              F := htop.F, G := htop.G, fplan := htop.fplan, bp := htop.bp
                                              B₁ := htop.B₁, B₂ := htop.B₂
                                              hF := htop.hF, hG := htop.hG, hFP := htop.hFP, hBP := htop.hBP
@@ -1446,7 +1446,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                                (funcRegBound_block_ge htop.hB₁).2.1 (.call c₁.rs c₁.fn c₁.args)
                                                  (by rw [htop.hBody₁, hcalls1, callsTail]; simp) x (by simpa [Stmt.defs] using hx)
                                              hResume := fun mem' vals' ρa ρb hba hbb =>
-                                               checkAfterCall_sound (mem' := mem') hseg hafter_chk hba (by rw [hrs_eq]; exact hbb)
+                                               checkAfterCall_sound (mem' := mem') hseg hafter_chk hba hbb
                                              st := stNext, hCheckSeg := hcs_next, hCheckRest := hnext_chk }⟩
                                         exact .inl ⟨0 + 1, _, hstar_all, Nat.le_refl _, rfl,
                                           htop_callee, .cons hcaller_new hcallers⟩
@@ -2690,6 +2690,25 @@ private theorem wellFormed_of_sameIfaceAt {p q : Program} {fi : FunId}
   wellFormed_of_sameIface_allFuncWf hwf h.1 fun fj _ =>
     if hne : fj = fi then .inr (hne ▸ hfi) else .inl (h.2 fj hne)
 
+private theorem localOptPair_fst (p : Program) (i : Nat) (hlt : i < p.funcs.size) :
+    (localOptPair p i).1 = p.funcs[i] ∨
+      (((localOptPair p i).1.checkShape p i).toBool &&
+        ((localOptPair p i).1.checkSsa i).toBool) = true := by
+  have hpf : p.funcs[i]? = some p.funcs[i] := Array.getElem?_eq_getElem hlt
+  unfold localOptPair
+  rw [hpf]
+  dsimp only
+  split
+  · exact .inl rfl
+  · split
+    · exact .inl rfl
+    · split
+      · rename_i hacc
+        right
+        simp only [Bool.and_eq_true] at hacc ⊢
+        exact ⟨hacc.1.2, hacc.2⟩
+      · exact .inl rfl
+
 /-- `Lir.Opt.runLocal` preserves `Lir.Program.wellFormed`. -/
 theorem runLocal_wellFormed {p : Program} (hwf : p.wellFormed = true) :
     (Lir.Opt.runLocal p).wellFormed = true := by
@@ -2701,63 +2720,27 @@ theorem runLocal_wellFormed {p : Program} (hwf : p.wellFormed = true) :
     apply wellFormed_of_sameIface_allFuncWf hwf hsi
     intro fi hlt
     have hltp : fi < p.funcs.size := by rw [← hsi.2.1]; exact hlt
-    let pairFn : Nat → Func × Option FuncPlan := fun i =>
-      match p.funcs[i]? with
-      | none => (default, none)
-      | some F =>
-          if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (F, none)
-          else
-            let G := optimizeFunc F
-            if G == F then (F, none)
-            else
-              let pl := inferFuncPlan F G
-              if checkFuncWithPlan F G pl &&
-                 (G.checkShape p i).toBool && (G.checkSsa i).toBool then (G, some pl)
-              else (F, none)
-    have hget : ((((List.range p.funcs.size).toArray.map pairFn).map Prod.fst))[fi]? =
-        some (pairFn fi).1 := by
-      have hsz : (((List.range p.funcs.size).toArray.map pairFn).map Prod.fst).size = p.funcs.size := by
+    have hget : ((((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst))[fi]? =
+        some (localOptPair p fi).1 := by
+      have hsz : (((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst).size = p.funcs.size := by
         simp
       rw [Array.getElem?_eq_getElem (by omega)]
       simp [Array.getElem_map]
     have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
-    change ((((List.range p.funcs.size).toArray.map pairFn).map Prod.fst))[fi]? = p.funcs[fi]? ∨
-      checkFuncWf { funcs := (((List.range p.funcs.size).toArray.map pairFn).map Prod.fst), main := p.main } fi = true
-    by_cases hskip : (isTrivialStub p.funcs[fi] || p.funcs[fi].blocks.size > maxLocalOptBlocks) = true
+    change ((((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst))[fi]? = p.funcs[fi]? ∨
+      checkFuncWf { funcs := (((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst), main := p.main } fi = true
+    rcases localOptPair_fst p fi hltp with h | h
     · left
-      rw [hget, hpf]
-      dsimp only [pairFn]
-      rw [hpf]
-      simp [hskip]
-    · by_cases heqG : (optimizeFunc p.funcs[fi] == p.funcs[fi]) = true
-      · left
-        rw [hget, hpf]
-        dsimp only [pairFn]
-        rw [hpf]
-        simp [hskip, heqG]
-      · by_cases hacc : (checkFuncWithPlan p.funcs[fi] (optimizeFunc p.funcs[fi])
-            (inferFuncPlan p.funcs[fi] (optimizeFunc p.funcs[fi])) &&
-            ((optimizeFunc p.funcs[fi]).checkShape p fi).toBool &&
-            ((optimizeFunc p.funcs[fi]).checkSsa fi).toBool) = true
-        · right
-          unfold checkFuncWf
-          rw [hget]
-          have hsi' : SameIface p
-              { funcs := ((List.range p.funcs.size).toArray.map pairFn).map Prod.fst, main := p.main } := hsi
-          have hcs := func_checkShape_sameIface hsi' fi (optimizeFunc p.funcs[fi])
-          have hpf1 : (pairFn fi).1 = optimizeFunc p.funcs[fi] := by
-            dsimp only [pairFn]; rw [hpf]
-            simp only [hskip, heqG, hacc, Bool.false_eq_true, ↓reduceIte]
-          rw [hpf1]
-          dsimp only
-          rw [hcs]
-          simp only [Bool.and_eq_true] at hacc ⊢
-          exact ⟨hacc.1.2, hacc.2⟩
-        · left
-          rw [hget, hpf]
-          dsimp only [pairFn]
-          rw [hpf]
-          simp [hskip, heqG, hacc]
+      rw [hget, hpf, h]
+    · right
+      unfold checkFuncWf
+      rw [hget]
+      have hsi' : SameIface p
+          { funcs := ((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst, main := p.main } := hsi
+      have hcs := func_checkShape_sameIface hsi' fi (localOptPair p fi).1
+      dsimp only
+      rw [hcs]
+      exact h
   · exact hwf
 
 /-- **Clocked simulation for `Lir.Opt.runLocal`** (`Sem.Sim Eq id`). -/
@@ -3706,6 +3689,41 @@ theorem versionOddLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Progra
               (sim_eq_comp (eval_mono _ args mem ctx) h2m h3))
         · exact Sem.Sim.refl (fun _ => rfl) _
 
+private theorem ifConvFuncLoop_sameIfaceAt : ∀ (fuel : Nat) (p : Program) (fi : FunId),
+    SameIfaceAt p (ifConvFuncLoop fuel p fi) fi
+  | 0, p, fi => SameIfaceAt.refl p fi
+  | fuel + 1, p, fi => by
+      unfold ifConvFuncLoop
+      split
+      · exact SameIfaceAt.refl p fi
+      · split
+        · exact SameIfaceAt.refl p fi
+        · rename_i b _
+          cases h : ifConvDiamondSite p fi b with
+          | none => exact SameIfaceAt.refl p fi
+          | some p1 =>
+              exact (ifConvDiamondSite_sameIfaceAt h).trans (ifConvFuncLoop_sameIfaceAt fuel p1 fi)
+
+private theorem ifConvFuncLoop_sim : ∀ (fuel : Nat) (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word),
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (ifConvFuncLoop fuel p fi) k args mem ctx)
+  | 0, p, _, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
+  | fuel + 1, p, fi, args, mem, ctx => by
+      unfold ifConvFuncLoop
+      split
+      · exact Sem.Sim.refl (fun _ => rfl) _
+      · split
+        · exact Sem.Sim.refl (fun _ => rfl) _
+        · rename_i b _
+          cases h : ifConvDiamondSite p fi b with
+          | none => exact Sem.Sim.refl (fun _ => rfl) _
+          | some p1 =>
+              exact sim_eq_comp (eval_mono _ args mem ctx)
+                (ifConvDiamondSite_sim h args mem ctx)
+                (ifConvFuncLoop_sim fuel p1 fi args mem ctx)
+
 private theorem ifConvDiamondStep_sameIfaceAt (p : Program) (fi : FunId) (b : Label) :
     SameIfaceAt p (ifConvDiamondStep p fi b).1 fi := by
   unfold ifConvDiamondStep
@@ -3713,9 +3731,18 @@ private theorem ifConvDiamondStep_sameIfaceAt (p : Program) (fi : FunId) (b : La
   | none => exact SameIfaceAt.refl p fi
   | some q0 =>
       dsimp only
+      have hloop := (ifConvDiamondSite_sameIfaceAt h).trans (ifConvFuncLoop_sameIfaceAt ifConvFuel q0 fi)
+      generalize ifConvFuncLoop ifConvFuel q0 fi = q1 at hloop ⊢
+      have hpr := hloop.trans (runPruneAt_sameIfaceAt q1 fi)
+      generalize runPruneAt q1 fi = q1p at hpr ⊢
+      have hm1 := hpr.trans (mergeJumpOnlyAt_sameIfaceAt q1p fi)
+      generalize mergeJumpOnlyAt q1p fi = q1m at hm1 ⊢
+      have hloc := hm1.trans (runLocalAt_sameIfaceAt q1m fi)
+      generalize runLocalAt q1m fi = q1l at hloc ⊢
+      have hm2 := hloc.trans (mergeJumpOnlyAt_sameIfaceAt q1l fi)
+      generalize mergeJumpOnlyAt q1l fi = q1m2 at hm2 ⊢
       split
-      · exact (((ifConvDiamondSite_sameIfaceAt h).trans (runLocalAt_sameIfaceAt q0 fi)).trans
-          (mergeJumpAt_sameIfaceAt _ fi)).trans (runCompactAt_sameIfaceAt _ fi)
+      · exact hm2.trans (runCompactAt_sameIfaceAt q1m2 fi)
       · exact SameIfaceAt.refl p fi
 
 theorem ifConvDiamondStep_wellFormed {p : Program} {fi : FunId} {b : Label}
@@ -3725,11 +3752,19 @@ theorem ifConvDiamondStep_wellFormed {p : Program} {fi : FunId} {b : Label}
   | none => exact hwf
   | some q0 =>
       dsimp only
+      have hloop := (ifConvDiamondSite_sameIfaceAt h).trans (ifConvFuncLoop_sameIfaceAt ifConvFuel q0 fi)
+      generalize ifConvFuncLoop ifConvFuel q0 fi = q1 at hloop ⊢
+      have hpr := hloop.trans (runPruneAt_sameIfaceAt q1 fi)
+      generalize runPruneAt q1 fi = q1p at hpr ⊢
+      have hm1 := hpr.trans (mergeJumpOnlyAt_sameIfaceAt q1p fi)
+      generalize mergeJumpOnlyAt q1p fi = q1m at hm1 ⊢
+      have hloc := hm1.trans (runLocalAt_sameIfaceAt q1m fi)
+      generalize runLocalAt q1m fi = q1l at hloc ⊢
+      have hm2 := hloc.trans (mergeJumpOnlyAt_sameIfaceAt q1l fi)
+      generalize mergeJumpOnlyAt q1l fi = q1m2 at hm2 ⊢
       split
       · rename_i hchk
-        exact wellFormed_of_sameIfaceAt hwf
-          ((((ifConvDiamondSite_sameIfaceAt h).trans (runLocalAt_sameIfaceAt q0 fi)).trans
-            (mergeJumpAt_sameIfaceAt _ fi)).trans (runCompactAt_sameIfaceAt _ fi)) hchk
+        exact wellFormed_of_sameIfaceAt hwf (hm2.trans (runCompactAt_sameIfaceAt q1m2 fi)) hchk
       · exact hwf
 
 theorem ifConvDiamondStep_sim (p : Program) (fi : FunId) (b : Label)
@@ -3742,14 +3777,19 @@ theorem ifConvDiamondStep_sim (p : Program) (fi : FunId) (b : Label)
   | none => exact Sem.Sim.refl (fun _ => rfl) _
   | some q0 =>
       dsimp only
+      have hs1 := sim_eq_comp (eval_mono _ args mem ctx) (ifConvDiamondSite_sim h args mem ctx)
+        (ifConvFuncLoop_sim ifConvFuel q0 fi args mem ctx)
+      generalize ifConvFuncLoop ifConvFuel q0 fi = q1 at hs1 ⊢
+      have hs2 := sim_eq_comp (eval_mono _ args mem ctx) hs1 (runPruneAt_sim q1 fi args mem ctx)
+      generalize runPruneAt q1 fi = q1p at hs2 ⊢
+      have hs3 := sim_eq_comp (eval_mono _ args mem ctx) hs2 (mergeJumpOnlyAt_sim q1p fi args mem ctx)
+      generalize mergeJumpOnlyAt q1p fi = q1m at hs3 ⊢
+      have hs4 := sim_eq_comp (eval_mono _ args mem ctx) hs3 (runLocalAt_sim q1m fi args mem ctx)
+      generalize runLocalAt q1m fi = q1l at hs4 ⊢
+      have hs5 := sim_eq_comp (eval_mono _ args mem ctx) hs4 (mergeJumpOnlyAt_sim q1l fi args mem ctx)
+      generalize mergeJumpOnlyAt q1l fi = q1m2 at hs5 ⊢
       split
-      · exact sim_eq_comp (eval_mono _ args mem ctx)
-          (ifConvDiamondSite_sim h args mem ctx)
-          (sim_eq_comp (eval_mono _ args mem ctx)
-            (runLocalAt_sim q0 fi args mem ctx)
-            (sim_eq_comp (eval_mono _ args mem ctx)
-              (mergeJumpAt_sim (runLocalAt q0 fi) fi args mem ctx)
-              (runCompactAt_sim (mergeJumpAt (runLocalAt q0 fi) fi) fi args mem ctx)))
+      · exact sim_eq_comp (eval_mono _ args mem ctx) hs5 (runCompactAt_sim q1m2 fi args mem ctx)
       · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem ifConvLoop_wellFormed : ∀ (fuel : Nat) (skipFns : Src.NatSet) {p : Program},
@@ -4208,26 +4248,22 @@ private theorem acceptFuncStep_withMain {p : Program} {g fi : FunId} {q? : Optio
       simp only [Option.map_some, checkFuncWf_withMain]
       split <;> rfl
 
+private theorem localOptPair_withMain (funcs : Array Func) (main g : FunId) (i : Nat) :
+    localOptPair { funcs, main := g } i = localOptPair { funcs, main } i := by
+  unfold localOptPair
+  simp only [func_checkShape_withMain g main funcs]
+
 private theorem runLocal_withMain {p : Program} {g : FunId} :
     runLocal { p with main := g } = { runLocal p with main := g } := by
   cases p with
   | mk funcs main =>
+      have hpair : localOptPair { funcs, main := g } = localOptPair { funcs, main } :=
+        funext (localOptPair_withMain funcs main g)
       unfold runLocal
       dsimp only
-      simp only [func_checkShape_withMain g main funcs]
-      let pairs : Array (Func × Option FuncPlan) := (List.range funcs.size).toArray.map fun fi =>
-        match funcs[fi]? with
-        | none => (default, none)
-        | some F =>
-            if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (F, none)
-            else
-              let G := optimizeFunc F
-              if G == F then (F, none)
-              else
-                let pl := inferFuncPlan F G
-                if checkFuncWithPlan F G pl &&
-                   (G.checkShape { main := main, funcs } fi).toBool && (G.checkSsa fi).toBool then (G, some pl)
-                else (F, none)
+      simp only [hpair]
+      let pairs : Array (Func × Option FuncPlan) :=
+        (List.range funcs.size).toArray.map (localOptPair { funcs, main })
       have hck := checkProgramWithPlan_withMain_eq
         (p := { main := main, funcs })
         (q := { main := main, funcs := pairs.map Prod.fst })
@@ -4290,13 +4326,14 @@ private theorem runLocalAt_withMain (p : Program) (g fi : FunId) :
           · rfl
           · split
             · rfl
-            · have hck := checkProgramWithPlan_withMain_eq
+            · rename_i G pl _
+              have hck := checkProgramWithPlan_withMain_eq
                 (p := { main := main, funcs })
-                (q := { main := main, funcs := funcs.set! fi (optimizeFunc F) })
+                (q := { main := main, funcs := funcs.set! fi G })
                 rfl
-                { funcs := (Array.replicate funcs.size none).set! fi (some (inferFuncPlan F (optimizeFunc F))) }
+                { funcs := (Array.replicate funcs.size none).set! fi (some pl) }
                 g
-              have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi (optimizeFunc F) } g fi
+              have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi G } g fi
               dsimp only at hck hwf
               rw [hck, hwf]
               split <;> rfl
@@ -4540,7 +4577,7 @@ private theorem mergeJumpFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g f
       | none => simp
       | some F =>
           simp only
-          cases findMergeJumpSite F with
+          cases findMergeJumpSiteDriver F with
           | none => rfl
           | some ab =>
               dsimp only
@@ -4671,6 +4708,25 @@ private theorem sinkLoadPassLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatS
           rw [sinkLoadAt_withMain]
           exact sinkLoadPassLoop_withMain fuel (doneFns.insert fi) (sinkLoadAt p fi) g
 
+private theorem ifConvFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g fi : FunId),
+    ifConvFuncLoop fuel { p with main := g } fi = { ifConvFuncLoop fuel p fi with main := g }
+  | 0, _, _, _ => rfl
+  | fuel + 1, p, g, fi => by
+      unfold ifConvFuncLoop
+      dsimp only
+      cases p.funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          cases hsite : findIfConvDiamondSite F with
+          | none => rfl
+          | some b =>
+              dsimp only
+              rw [ifConvDiamondSite_withMain]
+              cases ifConvDiamondSite p fi b with
+              | none => rfl
+              | some p1 => exact ifConvFuncLoop_withMain fuel p1 g fi
+
 private theorem ifConvDiamondStep_withMain (p : Program) (g fi : FunId) (b : Label) :
     ifConvDiamondStep { p with main := g } fi b =
       ({ (ifConvDiamondStep p fi b).1 with main := g }, (ifConvDiamondStep p fi b).2) := by
@@ -4679,7 +4735,7 @@ private theorem ifConvDiamondStep_withMain (p : Program) (g fi : FunId) (b : Lab
   cases ifConvDiamondSite p fi b with
   | none => rfl
   | some q0 =>
-      simp only [Option.map_some, runLocalAt_withMain, mergeJumpAt_withMain, runCompactAt_withMain, checkFuncWf_withMain]
+      simp only [Option.map_some, ifConvFuncLoop_withMain, runPruneAt_withMain, mergeJumpOnlyAt_withMain, runLocalAt_withMain, runCompactAt_withMain, checkFuncWf_withMain]
       split <;> rfl
 
 private theorem versionOddFuncLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),

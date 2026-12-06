@@ -555,6 +555,123 @@ private def selectEdgeCarryProg : Program :=
     { term := .ret [.v 4] },
     { term := .ret [.imm 0] }]
 
+/-! ## Test 17: Renamed `.call` result VRegs in `checkAfterCall` / `checkCallsAndTerm` -/
+
+private def mkTwoFuncProg (f0 f1 : Func) : Program :=
+  { funcs := #[f0, f1], main := 0 }
+
+private def idHelperFunc : Func :=
+  mkFunc [0] 1 #[{ body := #[.assign 1 (.bin .add .w64 (.v 0) (.imm 7))], term := .ret [.v 1] }]
+
+private def pairHelperFunc : Func :=
+  mkFunc [0] 2 #[
+    { body := #[.assign 1 (.bin .add .w64 (.v 0) (.imm 1)),
+                .assign 2 (.bin .add .w64 (.v 0) (.imm 2))],
+      term := .ret [.v 1, .v 2] }]
+
+private def renamedCallSrc : Program :=
+  mkTwoFuncProg
+    (mkFunc [0] 1 #[{ body := #[.call [1] 1 [.v 0]], term := .ret [.v 1] }])
+    idHelperFunc
+
+private def renamedCallTgt : Program :=
+  mkTwoFuncProg
+    (mkFunc [0] 1 #[{ body := #[.call [42] 1 [.v 0]], term := .ret [.v 42] }])
+    idHelperFunc
+
+private def renamedCallBad : Program :=
+  mkTwoFuncProg
+    (mkFunc [0] 1 #[{ body := #[.call [42] 1 [.v 0]], term := .ret [.v 0] }])
+    idHelperFunc
+
+private def renamedCallDupSrc : Program :=
+  mkTwoFuncProg
+    (mkFunc [0] 1 #[{ body := #[.call [1, 2] 1 [.v 0]], term := .ret [.v 1] }])
+    pairHelperFunc
+
+private def renamedCallDupTgt : Program :=
+  mkTwoFuncProg
+    (mkFunc [0] 1 #[{ body := #[.call [9, 9] 1 [.v 0]], term := .ret [.v 9] }])
+    pairHelperFunc
+
+/-! ## Test 18: OOB-call-tolerant `TagUnswitch.unswitchFunc` (`inBoundsLoopNodes` + `peelAndBceFastLoops`) -/
+
+private def oobCallLoopProg : Program :=
+  mkTwoFuncProg
+    (mkFunc [0] 1 #[
+      -- b0(arr=0): preheader -> b1(iv=1)
+      { term := .jump ⟨1, [.imm 1]⟩ },
+      -- b1(v1=iv): br ult v1, 9 -> b3, b2 (4 iterations: iv = 1, 3, 5, 7)
+      { params := [1], term := .br .ult .w64 (.v 1) (.imm 9) ⟨3, []⟩ ⟨2, []⟩ },
+      -- b2: exit
+      { term := .ret [.v 0] },
+      -- b3: tag check on arr=v0
+      { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨4, []⟩ ⟨5, []⟩ },
+      -- b4: empty array -> tagged length = 1
+      { term := .jump ⟨6, [.imm 1]⟩ },
+      -- b5: heap array -> tagged length = 2*len + 1
+      { body := #[.assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+                  .assign 3 (.addr { base := some (.v 2), index := some (2, .one), disp := 1 })]
+        term := .jump ⟨6, [.v 3]⟩ },
+      -- b6(v4=taggedLen): br uge iv, v4 -> b7 (OOB panic call!), b8 (in-bounds)
+      { params := [4], term := .br .uge .w64 (.v 1) (.v 4) ⟨7, []⟩ ⟨8, []⟩ },
+      -- b7: OOB panic arm calling helper f1 (not on in-bounds path!)
+      { body := #[.call [5] 1 [.v 1], .assign 6 (.bin .add .w64 (.v 1) (.imm 2))]
+        term := .jump ⟨1, [.v 6]⟩ },
+      -- b8: in-bounds untag + redundant tag/bounds check + store
+      { body := #[.assign 7 (.bin .shr .w64 (.v 1) (.imm 1))]
+        term := .br .tnz .w64 (.v 0) (.imm 1) ⟨9, []⟩ ⟨10, []⟩ },
+      -- b9 cold: trap (from b8 tag check)
+      { term := .trap, cold := true },
+      -- b10: bounds check against [v0 + 8]
+      { body := #[.assign 8 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+        term := .br .uge .w64 (.v 7) (.v 8) ⟨12, []⟩ ⟨11, []⟩ },
+      -- b11: store.8 [v0 + v7*1 + 24], 7; iv += 2; jump b1
+      { body := #[.store .w8 { base := some (.v 0), index := some (7, .one), disp := 24 } (.imm 7),
+                  .assign 9 (.bin .add .w64 (.v 1) (.imm 2))]
+        term := .jump ⟨1, [.v 9]⟩ },
+      -- b12 cold: trap (from b10 bounds check)
+      { term := .trap, cold := true }])
+    idHelperFunc
+
+/-! ## Test 19: Large sole-predecessor `findMergeJumpSiteDriver` DSE & batched `ifConvFuncLoop` -/
+
+private def largeMergeDseProg : Program :=
+  -- 35 pure statements + dead store.32 in b0, jumping solely to b1 with 35 pure statements +
+  -- overwriting store.32 (total 72 > 64 and <= 256 stmts).
+  let pad0 : Array Stmt := (List.range 35).toArray.map fun i =>
+    .assign (10 + i) (.bin .xor .w64 (.v 1) (.imm (UInt64.ofNat (i + 1))))
+  let pad1 : Array Stmt := (List.range 35).toArray.map fun i =>
+    .assign (50 + i) (.bin .xor .w64 (.v 2) (.imm (UInt64.ofNat (i + 1))))
+  mkProg <| mkFunc [0, 1, 2] 1 #[
+    { body := pad0.push (.store .w32 { base := some (.v 0), disp := 24 } (.v 1))
+      term := .jump ⟨1, []⟩ },
+    { body := #[.store .w32 { base := some (.v 0), disp := 24 } (.v 2)] ++ pad1
+      term := .ret [.v 0] }]
+
+private def twoDiamondBatchProg : Program :=
+  mkProg <| mkFunc [0, 1] 1 #[
+    -- b0(n=0, flag=1): jump b1(iv=0, acc=0)
+    { term := .jump ⟨1, [.imm 0, .imm 0]⟩ },
+    -- b1(v2=iv, v3=acc): loop header
+    { params := [2, 3], term := .br .ult .w64 (.v 2) (.v 0) ⟨2, []⟩ ⟨9, []⟩ },
+    -- b2: diamond 1 inside loop
+    { term := .br .eq .w64 (.v 2) (.imm 0) ⟨3, []⟩ ⟨4, []⟩ },
+    { term := .jump ⟨5, [.imm 10]⟩ },
+    { term := .jump ⟨5, [.imm 20]⟩ },
+    -- b5(v4): diamond 2 inside loop
+    { params := [4], term := .br .eq .w64 (.v 1) (.imm 0) ⟨6, []⟩ ⟨7, []⟩ },
+    { term := .jump ⟨8, [.imm 3]⟩ },
+    { term := .jump ⟨8, [.imm 7]⟩ },
+    -- b8(v5): acc' = acc + v4 + v5; iv' = iv + 1; jump b1
+    { params := [5]
+      body := #[.assign 6 (.bin .add .w64 (.v 4) (.v 5)),
+                .assign 7 (.bin .add .w64 (.v 3) (.v 6)),
+                .assign 8 (.bin .add .w64 (.v 2) (.imm 1))]
+      term := .jump ⟨1, [.v 8, .v 7]⟩ },
+    -- b9: exit
+    { term := .ret [.v 3] }]
+
 def run : IO Unit := do
   -- 1. redundant store mask
   let p1 := maskStore 0xffffffff
@@ -729,6 +846,56 @@ def run : IO Unit := do
     acc + b.body.toList.countP fun | .assign _ (.select ..) => true | _ => false
   need (sels16b == 0) s!"select-edge-carry: select unwrapped across merge (got {sels16b})"
   IO.println "  [ok] narrow-store peelArrayLoopOnce & .select buildEdgeInv carry pass"
+  -- 17. renamed `.call` return VRegs in `checkAfterCall` / `checkCallsAndTerm`
+  need renamedCallSrc.wellFormed "renamed-call: source well formed"
+  need renamedCallTgt.wellFormed "renamed-call: target well formed"
+  need (check renamedCallSrc renamedCallTgt)
+    "renamed-call: validator accepts renamed call return VReg"
+  need (evalSame renamedCallSrc renamedCallTgt [[0], [5], [99]])
+    "renamed-call: Lir.eval parity"
+  need (!check renamedCallSrc renamedCallBad)
+    "renamed-call: validator rejects returning wrong VReg after renamed call"
+  need (!evalSame renamedCallSrc renamedCallBad [[5]])
+    "renamed-call: wrong return VReg differs under Lir.eval"
+  need (!check renamedCallDupSrc renamedCallDupTgt)
+    "renamed-call: validator rejects duplicate target call return VRegs (noDupVRegs)"
+  IO.println "  [ok] renamed .call return VRegs accepted; wrong return & duplicate return rejected"
+  -- 18. OOB-call-tolerant `TagUnswitch.unswitchFunc` (`inBoundsLoopNodes` + `peelAndBceFastLoops`)
+  need oobCallLoopProg.wellFormed "oob-call-unswitch: source well formed"
+  let q18 := runLoopVersion oobCallLoopProg
+  need q18.wellFormed "oob-call-unswitch: result well formed"
+  need (check oobCallLoopProg q18) "oob-call-unswitch: validated against source"
+  let f18 := q18.funcs[0]!
+  need (f18.blocks.size > oobCallLoopProg.funcs[0]!.blocks.size)
+    "oob-call-unswitch: loop unswitched/peeled despite OOB panic call"
+  let hasZeroCost18 := (TagUnswitch.loopHeaders f18).any fun h =>
+    !(f18.blocks[h]!.cold) && TagUnswitch.loopHeaderTrapCost f18 h == 0
+  need hasZeroCost18 "oob-call-unswitch: fast loop achieves hdrTrapCost = 0"
+  need (evalSame oobCallLoopProg q18 [[heap], [1]])
+    "oob-call-unswitch: Lir.eval parity on heap and empty array"
+  IO.println "  [ok] OOB-call-tolerant TagUnswitch + peelAndBceFastLoops produces 0-cost fast loop"
+  -- 19. large sole-pred `findMergeJumpSiteDriver` DSE (>64 stmts) & batched `ifConvFuncLoop`
+  need largeMergeDseProg.wellFormed "large-merge-dse: source well formed"
+  let q19a := mergeJumpAt largeMergeDseProg 0
+  need q19a.wellFormed "large-merge-dse: result well formed"
+  let st32Count (p : Program) : Nat :=
+    p.funcs[0]!.blocks.toList.foldl (init := 0) fun acc b =>
+      acc + b.body.toList.countP fun | .store .w32 .. => true | _ => false
+  need (st32Count q19a == 1)
+    s!"large-merge-dse: dead 32-bit store eliminated across >64-stmt merge (got {st32Count q19a})"
+  need (evalSame largeMergeDseProg q19a [[heap, 11, 22], [heap, 0, 99]])
+    "large-merge-dse: Lir.eval parity"
+  need twoDiamondBatchProg.wellFormed "batched-ifconv: source well formed"
+  let (q19Step, ch19Step) := ifConvDiamondStep twoDiamondBatchProg 0 2
+  need ch19Step "batched-ifconv: ifConvDiamondStep succeeded (interval widening converged)"
+  need q19Step.wellFormed "batched-ifconv: step result well formed"
+  let q19b := ifConvLoop ifConvFuel .leaf twoDiamondBatchProg
+  need q19b.wellFormed "batched-ifconv: ifConvLoop result well formed"
+  let brs19b := q19b.funcs[0]!.blocks.toList.countP fun b => match b.term with | .br .. => true | _ => false
+  need (brs19b == 1) s!"batched-ifconv: both loop diamonds converted to branchless select (got {brs19b} branches)"
+  need (evalSame twoDiamondBatchProg q19b [[0, 0], [1, 0], [4, 0], [4, 1]])
+    "batched-ifconv: Lir.eval parity"
+  IO.println "  [ok] large sole-pred merge DSE (>64 stmts) & batched ifConvFuncLoop pass"
 
 end IxCCTests.Lir.Opt.Accept
 

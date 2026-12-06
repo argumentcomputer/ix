@@ -32,6 +32,27 @@ namespace IxCC.Lir.Opt
 
 open IxCC.Lir (FunId Label Func Program)
 
+/-- Untrusted optimization pipeline on a single function, returning `(G, some pl)` with the
+already-inferred `FuncPlan` whenever the validator accepts a change (`(F, none)` if unchanged). -/
+def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
+  let F1 := gvnFunc F
+  let F2 := licmFunc F1
+  let F3 := gvnFunc F2
+  let G := hoistLargeConstsFunc F3
+  if G == F then (F, none)
+  else
+    let plG := inferFuncPlan F G
+    if checkFuncWithPlan F G plG then (G, some plG)
+    else if F1 != G then
+      let pl1 := inferFuncPlan F F1
+      if checkFuncWithPlan F F1 pl1 then (F1, some pl1)
+      else
+        let P := pruneUnreachable F
+        if P == F then (F, none) else (P, some (inferFuncPlan F P))
+    else
+      let P := pruneUnreachable F
+      if P == F then (F, none) else (P, some (inferFuncPlan F P))
+
 /-- Untrusted optimization pipeline on a single function:
 1. GVN/CSE + algebraic simplification + div strength reduction + branch/brOvf fold +
    forwarding/load CSE + DSE + DCE + prune unreachable.
@@ -40,14 +61,7 @@ open IxCC.Lir (FunId Label Func Program)
 Falls back to GVN alone (`F1`) if the full pipeline is rejected, avoiding uncleaned
 post-LICM duplicated/peeled loops. -/
 def optimizeFunc (F : Func) : Func :=
-  let F1 := gvnFunc F
-  let F2 := licmFunc F1
-  let F3 := gvnFunc F2
-  let G := hoistLargeConstsFunc F3
-  if G == F then F
-  else if checkFuncWithPlan F G (inferFuncPlan F G) then G
-  else if F1 != G && checkFuncWithPlan F F1 (inferFuncPlan F F1) then F1
-  else pruneUnreachable F
+  (optimizeFuncWithPlan F).1
 
 /-- Untrusted optimization pipeline on a whole program. -/
 def optimize (p : Program) : Program :=
@@ -78,24 +92,25 @@ def acceptFuncStep (p : Program) (fi : FunId) (q? : Option Program) : Program ×
   | none => (p, false)
   | some q => if checkFuncWf q fi then (q, true) else (p, false)
 
+/-- Per-function candidate and inferred `FuncPlan` for `runLocal`. -/
+def localOptPair (p : Program) (fi : Nat) : Func × Option FuncPlan :=
+  match p.funcs[fi]? with
+  | none => (default, none)
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (F, none)
+      else match optimizeFuncWithPlan F with
+      | (_, none) => (F, none)
+      | (G, some pl) =>
+          if checkFuncWithPlan F G pl &&
+             (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then (G, some pl)
+          else (F, none)
+
 /-- Validated per-function local optimization: optimizes each non-trivial function within
 `maxLocalOptBlocks` independently, reusing its inferred `FuncPlan` in a single
 `checkProgramWithPlan` pass and verifying per-function shape/SSA without redundant whole-program
 re-checks. -/
 def runLocal (p : Program) : Program :=
-  let pairs : Array (Func × Option FuncPlan) := (List.range p.funcs.size).toArray.map fun fi =>
-    match p.funcs[fi]? with
-    | none => (default, none)
-    | some F =>
-        if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (F, none)
-        else
-          let G := optimizeFunc F
-          if G == F then (F, none)
-          else
-            let pl := inferFuncPlan F G
-            if checkFuncWithPlan F G pl &&
-               (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then (G, some pl)
-            else (F, none)
+  let pairs : Array (Func × Option FuncPlan) := (List.range p.funcs.size).toArray.map (localOptPair p)
   let cand : Program := { p with funcs := pairs.map Prod.fst }
   let plan : ProgPlan := { funcs := pairs.map Prod.snd }
   if checkProgramWithPlan p cand plan then cand else p
@@ -108,13 +123,12 @@ def runLocalAt (p : Program) (fi : FunId) : Program :=
   | none => p
   | some F =>
       if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
-      else
-        let G := optimizeFunc F
-        if G == F then p
-        else
+      else match optimizeFuncWithPlan F with
+      | (_, none) => p
+      | (G, some pl) =>
           let cand : Program := { p with funcs := p.funcs.set! fi G }
           let plan : ProgPlan :=
-            { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
+            { funcs := (Array.replicate p.funcs.size none).set! fi (some pl) }
           if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
 
 /-- Validated single-function VReg compaction: when `F.defBound > 2048` (e.g. after repeated
@@ -208,13 +222,36 @@ def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :
     | none => none
     | some F => (findVersionOddFuncSite F).map fun ps => (fi, ps)
 
+/-- Extended forward jump-block merge site finder: runs `findMergeJumpSite` first, and also
+allows merging larger sole-predecessor straight-line blocks (up to 256 stmts, zero code
+duplication since the target block is cleared to a dead stub) to expose cross-block forwarding
+and dead-store elimination on unrolled straight-line rounds. -/
+def findMergeJumpSiteDriver (F : Func) : Option (Label × Label) :=
+  (findMergeJumpSite F).orElse fun _ =>
+    let preds := F.preds
+    (List.range F.blocks.size).findSome? fun a =>
+      match F.blocks[a]? with
+      | none => none
+      | some blkA =>
+          if blkA.cold then none
+          else match blkA.term with
+          | .jump { target := b, .. } =>
+              if preds[b]?.getD [] != [a] then none
+              else match F.blocks[b]? with
+              | none => none
+              | some blkB =>
+                  if blkA.body.size + blkB.body.size ≤ 256 && mergeJumpMode F a b == some true then
+                    some (a, b)
+                  else none
+          | _ => none
+
 def findNextMergeJumpFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
   (List.range p.funcs.size).findSome? fun fi =>
     if doneFns.contains fi then none
     else match p.funcs[fi]? with
     | none => none
     | some F =>
-        if F.blocks.size ≤ 2000 && (findMergeJumpSite F).isSome then some fi else none
+        if F.blocks.size ≤ 2000 && (findMergeJumpSiteDriver F).isSome then some fi else none
 
 def findNextSinkLoadFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
   (List.range p.funcs.size).findSome? fun fi =>
@@ -268,7 +305,7 @@ def mergeJumpFuncLoop : Nat → Program → FunId → Program
       match p.funcs[fi]? with
       | none => p
       | some F =>
-          match findMergeJumpSite F with
+          match findMergeJumpSiteDriver F with
           | none => p
           | some (a, b) =>
               match mergeJumpSite p fi a b with
@@ -392,13 +429,31 @@ def versionOddLoop : Nat → Src.NatSet → Program → Program
           let (p1, ch) := acceptFuncStep p fi (versionOddLoopSite p fi h idxs outers)
           if ch then versionOddLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
 
-/-- Apply `ifConvDiamondSite` followed by `runLocalAt` + `mergeJumpAt` + `runCompactAt`, gating on `checkFuncWf`. -/
+/-- Iterated diamond if-conversion on a single function `fi`, converting all ready diamonds before
+running the single post-pass local cleanup in `ifConvDiamondStep`. -/
+def ifConvFuncLoop : Nat → Program → FunId → Program
+  | 0, p, _ => p
+  | fuel + 1, p, fi =>
+      match p.funcs[fi]? with
+      | none => p
+      | some F =>
+          match findIfConvDiamondSite F with
+          | none => p
+          | some b =>
+              match ifConvDiamondSite p fi b with
+              | none => p
+              | some p1 => ifConvFuncLoop fuel p1 fi
+
+/-- Apply `ifConvDiamondSite` (plus any remaining ready diamonds in `fi` via `ifConvFuncLoop`)
+followed by a single `mergeJumpOnlyAt` + `runLocalAt` + `mergeJumpOnlyAt` + `runCompactAt`,
+gating on `checkFuncWf`. -/
 def ifConvDiamondStep (p : Program) (fi : FunId) (b : Label) : Program × Bool :=
   match ifConvDiamondSite p fi b with
   | none => (p, false)
   | some q0 =>
-      let q1 := runCompactAt (mergeJumpAt (runLocalAt q0 fi) fi) fi
-      if checkFuncWf q1 fi then (q1, true) else (p, false)
+      let q1 := runPruneAt (ifConvFuncLoop ifConvFuel q0 fi) fi
+      let q2 := runCompactAt (mergeJumpOnlyAt (runLocalAt (mergeJumpOnlyAt q1 fi) fi) fi) fi
+      if checkFuncWf q2 fi then (q2, true) else (p, false)
 
 /-- Iterated branchless diamond if-conversion, cleaning up with `runLocalAt` + `mergeJumpAt` after each step.
 Functions whose site fails `ifConvDiamondStep` are recorded in `skipFns` so remaining functions still convert. -/

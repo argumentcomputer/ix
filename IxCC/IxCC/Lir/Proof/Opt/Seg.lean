@@ -4179,43 +4179,97 @@ theorem checkEntails_sound {ρ₁₀ ρ₁ ρ₂ : Env} {mem : X86.Memory} {ctx 
     rw [SymExpr.eval_isMemFree (snaps2 := fun _ => emptyMem) hmf_m.2] at hvv
     exact ⟨va, vv, hva, hvv, hrd⟩
 
+private theorem bindParams_mem_some {ρ ρ' : Env} {rs : List VReg} {vals : List Word}
+    (hb : bindParams ρ rs vals = some ρ') {x : VReg} (hx : x ∈ rs) :
+    ∃ v, ρ'[x]? = some v := by
+  induction rs generalizing ρ vals with
+  | nil => cases hx
+  | cons r rs ih =>
+      cases vals with
+      | nil => simp [bindParams] at hb
+      | cons v vs =>
+          simp only [bindParams] at hb
+          by_cases hxt : x ∈ rs
+          · exact ih hb hxt
+          · have hxr : x = r := by
+              rcases List.mem_cons.mp hx with rfl | h
+              · exact rfl
+              · exact absurd h hxt
+            subst hxr
+            rw [bindParams_not_mem hb x hxt]
+            exact ⟨v, by simp⟩
+
+private theorem bindParams_zip_eq {ρ₁ ρ₂ ρ₁' ρ₂' : Env} {rs1 rs2 : List VReg} {vals : List Word}
+    (hb1 : bindParams ρ₁ rs1 vals = some ρ₁') (hb2 : bindParams ρ₂ rs2 vals = some ρ₂')
+    (hnd1 : noDupVRegs rs1 = true) (hnd2 : noDupVRegs rs2 = true)
+    {x y : VReg} (hxy : (x, y) ∈ rs1.zip rs2) :
+    ∃ v, ρ₁'[x]? = some v ∧ ρ₂'[y]? = some v := by
+  induction rs1 generalizing rs2 ρ₁ ρ₂ vals with
+  | nil => simp at hxy
+  | cons r1 rs1 ih =>
+      cases rs2 with
+      | nil => simp at hxy
+      | cons r2 rs2 =>
+          cases vals with
+          | nil => simp [bindParams] at hb1
+          | cons v vs =>
+              simp only [bindParams] at hb1 hb2
+              simp only [noDupVRegs, Bool.and_eq_true, Bool.not_eq_true'] at hnd1 hnd2
+              simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hxy
+              rcases hxy with ⟨rfl, rfl⟩ | htail
+              · have hx1 : x ∉ rs1 := by simpa using hnd1.1
+                have hy2 : y ∉ rs2 := by simpa using hnd2.1
+                rw [bindParams_not_mem hb1 x hx1, bindParams_not_mem hb2 y hy2]
+                exact ⟨v, by simp, by simp⟩
+              · exact ih hb1 hb2 hnd1.2 hnd2.2 htail
+
 theorem checkAfterCall_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ ρ₁' ρ₂' : Env}
     {mem₀ mem₁ mem₂ mem' : X86.Memory} {ctx : Word} {snaps : MemSnaps}
-    {rs : List VReg} {vals : List Word} {postInv : BlockInv}
+    {rs1 rs2 : List VReg} {vals : List Word} {postInv : BlockInv}
     (h : SegInv st ρ₁₀ mem₀ ρ₁ mem₁ ρ₂ mem₂ ctx snaps)
-    (hchk : checkAfterCall st rs postInv = true)
-    (hb1 : bindParams ρ₁ rs vals = some ρ₁')
-    (hb2 : bindParams ρ₂ rs vals = some ρ₂') :
+    (hchk : checkAfterCall st rs1 rs2 postInv = true)
+    (hb1 : bindParams ρ₁ rs1 vals = some ρ₁')
+    (hb2 : bindParams ρ₂ rs2 vals = some ρ₂') :
     postInv.Holds ρ₁' ρ₂' mem' ctx := by
   unfold checkAfterCall at hchk
   simp only [Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at hchk
-  obtain ⟨⟨⟨⟨⟨hmf, hmemNil⟩, hdefChk⟩, htgtChk⟩, hsrcChk⟩, hfactsChk⟩ := hchk
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨_, hnd1⟩, hnd2⟩, hmf⟩, hmemNil⟩, hdefChk⟩, htgtChk⟩, hsrcChk⟩, hfactsChk⟩ := hchk
   have hmf' := hmf
   simp only [BlockInv.isMemFree, Bool.and_eq_true, List.all_eq_true] at hmf'
   obtain ⟨⟨⟨hmfTgt, hmfSrc⟩, hmfFacts⟩, _⟩ := hmf'
-  have hdef' : ∀ x, x ∉ rs → st.srcDef.contains x = true → ρ₁'[x]?.isSome = true := fun x hnr hd => by
+  have hdef' : ∀ x, x ∉ rs1 → st.srcDef.contains x = true → ρ₁'[x]?.isSome = true := fun x hnr hd => by
     rw [bindParams_not_mem hb1 x hnr]; exact h.srcDefOk x hd
   refine ⟨hmf, ?_, ?_, ?_, ?_, fun mf hmf => by rw [hmemNil] at hmf; cases hmf⟩
   · intro x hx
     have hc := hdefChk x hx
     rw [Bool.or_eq_true] at hc
     rcases hc with hmem | hsd
-    · obtain ⟨v, hv1, _⟩ := bindParams_mem_eq hb1 hb2 x (by simpa using hmem)
+    · obtain ⟨v, hv1⟩ := bindParams_mem_some hb1 (by simpa using hmem)
       simp [hv1]
-    · by_cases hmem : x ∈ rs
-      · obtain ⟨v, hv1, _⟩ := bindParams_mem_eq hb1 hb2 x hmem; simp [hv1]
+    · by_cases hmem : x ∈ rs1
+      · obtain ⟨v, hv1⟩ := bindParams_mem_some hb1 hmem; simp [hv1]
       · exact hdef' x hmem hsd
   · intro ⟨y, expr⟩ hmem
     have hck := htgtChk (y, expr) hmem
-    split at hck
-    · rename_i hself
-      simp only [beq_iff_eq] at hself
-      obtain ⟨rfl, hyr⟩ := hself
-      obtain ⟨v, hv1, hv2⟩ := bindParams_mem_eq hb1 hb2 y (by simpa using hyr)
+    dsimp only at hck
+    by_cases hret : ∃ x, expr = .reg x ∧ (x, y) ∈ rs1.zip rs2
+    · obtain ⟨x, rfl, hmemPair⟩ := hret
+      obtain ⟨v, hv1, hv2⟩ := bindParams_zip_eq hb1 hb2 hnd1 hnd2 hmemPair
       exact ⟨v, hv2, hv1⟩
-    · simp only [Bool.and_eq_true, List.all_eq_true] at hck
-      obtain ⟨⟨⟨hynr, htot⟩, hvars⟩, hmatch⟩ := hck
-      have hynr' : y ∉ rs := by simpa using hynr
+    · have hck' : ((!rs2.contains y && expr.isTotal &&
+          expr.vars.all (fun v => !rs1.contains v && st.srcDef.contains v)) &&
+          match st.tgtEnv.get? y with
+          | none => false
+          | some ty => exprEquivFactsEx st.facts (expr.subst (srcLookup st.srcEnv)) ty) = true := by
+        cases expr with
+        | reg x =>
+            cases hc : (rs1.zip rs2).contains (x, y) with
+            | true => exfalso; exact hret ⟨x, rfl, by simpa using hc⟩
+            | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at hck; exact hck
+        | _ => simp only [Bool.false_eq_true, ↓reduceIte] at hck; exact hck
+      simp only [Bool.and_eq_true, List.all_eq_true] at hck'
+      obtain ⟨⟨⟨hynr, htot⟩, hvars⟩, hmatch⟩ := hck'
+      have hynr' : y ∉ rs2 := by simpa using hynr
       cases hg : st.tgtEnv.get? y with
       | none => rw [hg] at hmatch; cases hmatch
       | some ty =>
@@ -4237,7 +4291,7 @@ theorem checkAfterCall_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ ρ₁' ρ₂'
   · intro ⟨x, expr⟩ hmem
     have hck := hsrcChk (x, expr) hmem
     obtain ⟨⟨⟨⟨hxnr, htot⟩, hxdef⟩, hvars⟩, heqChk⟩ := hck
-    have hxnr' : x ∉ rs := by simpa using hxnr
+    have hxnr' : x ∉ rs1 := by simpa using hxnr
     have hx_is : ρ₁[x]?.isSome = true := h.srcDefOk x hxdef
     cases hrx : ρ₁[x]? with
     | none => simp [hrx] at hx_is

@@ -37,9 +37,9 @@ open IxCC.Lir (VReg Label Arg Addr Base Rhs LimbOp Stmt Edge Term Block Func Pro
 open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg insertPreheader shiftEdgeTargets
   shiftTermTargets findLoopUpper gvnFunc hoistDiamondBceFunc checkFuncWithPlan inferFuncPlan)
 
-def maxLoopBlocks : Nat := 64
-def maxRegionBlocks : Nat := 192
-def maxRegionTotal : Nat := 384
+def maxLoopBlocks : Nat := 96
+def maxRegionBlocks : Nat := 320
+def maxRegionTotal : Nat := 512
 def maxEntryBlocks : Nat := 1000
 def maxGuards : Nat := 4
 def maxGrowth : Nat := 160
@@ -138,6 +138,62 @@ def loopHeaders (F : Func) : List Label :=
   ((List.range n).filter fun h =>
     h > 0 && (preds[h]?.getD []).any fun b => Lir.Func.dominates doms h b).reverse
 
+/-- Loop blocks reachable from header `h` along the pointer-even and in-bounds arms of array
+tag/length guards inside `loopNodes`. Any `.call` strictly outside this set lies on an
+out-of-bounds or scalar fallback arm and vanishes once loop versioning folds the guard. -/
+def inBoundsLoopNodes (F : Func) (loopNodes : Src.NatSet) (loopList : List Label) (h : Label) :
+    Src.NatSet :=
+  let rawLens : Src.NatSet := loopList.foldl (init := .leaf) fun acc b =>
+    match F.blocks[b]? with
+    | none => acc
+    | some blk => blk.body.foldl (init := acc) fun s st =>
+        match st with
+        | .assign r (.load .w64 .zero { base := some (.v _), index := none, disp := 8 }) => s.insert r
+        | _ => s
+  let tagLens0 : Src.NatSet := loopList.foldl (init := rawLens) fun acc b =>
+    match F.blocks[b]? with
+    | none => acc
+    | some blk => blk.body.foldl (init := acc) fun s st =>
+        match st with
+        | .assign t (.addr { base := some (.v l1), index := some (l2, .one), disp := 1 }) =>
+            if l1 == l2 && rawLens.contains l1 then s.insert t else s
+        | _ => s
+  let lenRegs : Src.NatSet := loopList.foldl (init := tagLens0) fun acc b =>
+    match F.blocks[b]? with
+    | none => acc
+    | some blk => blk.term.edges.foldl (init := acc) fun s e =>
+        if !loopNodes.contains e.target then s
+        else match F.blocks[e.target]? with
+        | none => s
+        | some tb => (tb.params.zip e.args).foldl (init := s) fun s' (p, a) =>
+            match a with
+            | .v r => if tagLens0.contains r then s'.insert p else s'
+            | _ => s'
+  let rec bfs : Nat → List Label → Src.NatSet → Src.NatSet
+    | 0, _, seen => seen
+    | _, [], seen => seen
+    | fuel + 1, b :: work, seen =>
+        if seen.contains b || !loopNodes.contains b then bfs fuel work seen
+        else
+          let nexts : List Label := match F.blocks[b]? with
+            | none => []
+            | some blk =>
+                match blk.term with
+                | .br .tnz .w64 (.v _) (.imm 1) _ evenE => [evenE.target]
+                | .br .tz .w64 (.v _) (.imm 1) evenE _ => [evenE.target]
+                | .br .ult .w64 _ (.v lr) inB _ =>
+                    if lenRegs.contains lr then [inB.target] else blk.term.edges.map (·.target)
+                | .br .uge .w64 _ (.v lr) _ inB =>
+                    if lenRegs.contains lr then [inB.target] else blk.term.edges.map (·.target)
+                | .br .ugt .w64 (.v lr) _ inB _ =>
+                    if lenRegs.contains lr then [inB.target] else blk.term.edges.map (·.target)
+                | .br .ule .w64 (.v lr) _ _ inB =>
+                    if lenRegs.contains lr then [inB.target] else blk.term.edges.map (·.target)
+                | _ => blk.term.edges.map (·.target)
+          let filt := nexts.filter fun t => t != h && loopNodes.contains t
+          bfs fuel (filt ++ work) (seen.insert b)
+  bfs (loopList.length * 4 + 4) [h] .leaf
+
 /-- Unswitch the loop at header `h`, which must have a dedicated preheader `ph`. Returns the new
 function with `(cut, delta)`: every old label `≥ cut` moved up by `delta`. Errors: `some loopNodes`
 when the loop qualifies but has no dedicated preheader, `none` when it does not qualify. -/
@@ -154,26 +210,30 @@ def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) (Func × Na
     bs.countP fun b => match F.blocks[b]? with
       | some blk => !blk.cold
       | none => true
-  if hotCount loopList > maxLoopBlocks || loopList.length > maxRegionTotal then throw none
+  if loopList.length > maxRegionTotal then throw none
   let some hdr := F.blocks[h]? | throw none
   if hdr.cold then throw none
   let blocksOf : List Block := loopList.filterMap fun b => F.blocks[b]?
   if blocksOf.length != loopList.length then throw none
-  if blocksOf.any (fun blk => blk.body.any fun | .call .. => true | _ => false) then throw none
+  let inBSet := inBoundsLoopNodes F loopNodes loopList h
+  let inBList := loopList.filter inBSet.contains
+  if hotCount inBList > maxLoopBlocks then throw none
+  let inBBlocks : List Block := inBList.filterMap fun b => F.blocks[b]?
+  if inBBlocks.any (fun blk => blk.body.any fun | .call .. => true | _ => false) then throw none
   let defMap := defBlockMap F
   let above (x : VReg) : Bool :=
     match defMap.get? x with
     | some db => db != h && Lir.Func.dominates doms db h
     | none => false
-  let accessed (x : VReg) : Bool := blocksOf.any fun blk => blk.body.any (accessesBase x)
-  let arrs := ((blocksOf.filterMap fun blk => tagTest? blk.term).eraseDups.filter fun a =>
+  let accessed (x : VReg) : Bool := inBBlocks.any fun blk => blk.body.any (accessesBase x)
+  let arrs := ((inBBlocks.filterMap fun blk => tagTest? blk.term).eraseDups.filter fun a =>
     above a && accessed a).take maxGuards
   if arrs.isEmpty then throw none
   -- Profitability: only a loop that writes into one of the arrays it would guard (a kernel over an
   -- array window, which runs the window's length). A read-only loop such as a search usually stops
   -- after a few iterations, where the entry guards cost what the copy saves and the copy only adds
-  -- text, compile time and certificate (`array-qsort`'s `scanRight`/`scanLeft`, notes/loops.md 8).
-  unless arrs.any (fun a => blocksOf.any fun blk => blk.body.any (storesToBase a)) do throw none
+  -- text, compile time and certificate.
+  unless arrs.any (fun a => inBBlocks.any fun blk => blk.body.any (storesToBase a)) do throw none
   -- a dedicated preheader `ph < h` ending in `jump h`
   let outside := ((preds[h]?.getD []).filter fun p => !loopNodes.contains p).eraseDups
   let dedicated? : Option (Label × Edge) :=
@@ -410,14 +470,17 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
   if backSrcs.isEmpty then failure
   let loopNodes := naturalLoopNodes n preds h backSrcs
   let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
-  if loopList.length > maxLoopBlocks then failure
+  if loopList.length > maxRegionBlocks then failure
   let some hdr := F.blocks[h]? | failure
   if hdr.cold || hdr.params.isEmpty then failure
   let loopBlocks := loopList.filterMap fun b => F.blocks[b]?
   if loopBlocks.length != loopList.length then failure
-  -- Only target call-free, already tag-unswitched loops
-  if loopBlocks.any (fun blk => blk.body.any fun | .call .. => true | _ => false) then failure
-  if loopBlocks.any (fun blk => (tagTest? blk.term).isSome) then failure
+  -- Only target loops whose in-bounds hot path is call-free and already tag-unswitched
+  let inBSet := inBoundsLoopNodes F loopNodes loopList h
+  let inBBlocks : List Block := loopList.filterMap fun b =>
+    if inBSet.contains b then F.blocks[b]? else none
+  if inBBlocks.any (fun blk => blk.body.any fun | .call .. => true | _ => false) then failure
+  if inBBlocks.any (fun blk => (tagTest? blk.term).isSome) then failure
   -- Require dedicated empty 0-param preheader `ph < h` ending in `jump h`
   let outside := ((preds[h]?.getD []).filter fun p => !loopNodes.contains p).eraseDups
   let (ph, eToH) ← match outside with
@@ -498,9 +561,9 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
       | .assign r (.bin .shr .w64 (.v x) (.imm 1)) => if x == ivReg then s.insert r else s
       | _ => s
   if ivShr1s == .leaf then failure
-  -- Collect all stores in the loop; require a single `dst` array and single scale with `disp = 24`,
-  -- index in `ivShr1s`, and `w.bytes ≤ scale.word.toNat`.
-  let allStores := loopBlocks.flatMap fun blk =>
+  -- Collect all stores on the in-bounds hot path; require a single `dst` array and single scale
+  -- with `disp = 24`, index in `ivShr1s`, and `w.bytes ≤ scale.word.toNat`.
+  let allStores := inBBlocks.flatMap fun blk =>
     blk.body.toList.filterMap fun | .store w m _ => some (w, m) | _ => none
   if allStores.isEmpty then failure
   let (dst, scale) ← allStores.foldl (init := (none : Option (VReg × X86.Scale))) fun acc (w, m) =>
@@ -514,6 +577,7 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
     | _, _ => none
   -- Identify store-performing hot backedge blocks
   let hotBacks := backSrcs.filter fun b =>
+    inBSet.contains b &&
     match F.blocks[b]? with
     | some blk => blk.body.any fun | .store .. => true | _ => false
     | none => false
@@ -551,15 +615,26 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
             ivShr1s.contains idx && lr == lenR
         | _ => false
       if hasRaw then some lenR else none
+  let tagAliases (tagR : VReg) : Src.NatSet :=
+    loopBlocks.foldl (init := Src.NatSet.ofList [tagR]) fun s blk =>
+      blk.term.edges.foldl (init := s) fun s1 e =>
+        match F.blocks[e.target]? with
+        | none => s1
+        | some tb =>
+            (tb.params.zip e.args).foldl (init := s1) fun s2 (p, arg) =>
+              match arg with
+              | .v v => if s2.contains v then Src.NatSet.insert s2 p else s2
+              | _ => s2
   let tagNeeded : List VReg :=
     hdrLoads.filterMap fun (_, lenR) =>
       match tagOfLen.get? lenR with
       | none => none
       | some tagR =>
+          let tSet := tagAliases tagR
           let hasTag := loopBlocks.any fun blk =>
             match blk.term with
             | .br .ult .w64 (.v iv) (.v tr) _ _ | .br .uge .w64 (.v iv) (.v tr) _ _ =>
-                iv == ivReg && tr == tagR
+                iv == ivReg && tSet.contains tr
             | _ => false
           if hasTag then some tagR else none
   let postGuardsSpec : List (Bool × VReg) :=
@@ -636,8 +711,20 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
   let before : List Block := (List.range cut).filterMap fun b =>
     if b == ph then some phBlk' else F.blocks[b]?.map shifted
   let after : List Block := (List.range (n - cut)).filterMap fun d => F.blocks[cut + d]?.map shifted
+  -- In `fastBlks` (entered only from `peel` after preheader disjointness guards and post-peel
+  -- bounds guards), reuse the peel's already-loaded `[arr + 8]` lengths so GVN can immediately fold
+  -- in-bounds OOB/trap branches even before dead OOB-panic backedges are pruned.
+  let hdrLoadOf : Src.NatMap VReg :=
+    hdrLoads.foldl (init := .leaf) fun m (arr, lenR) => m.insert arr (rv renPeel lenR)
+  let rStmtFast (s : Stmt) : Stmt :=
+    match s with
+    | .assign r (.load .w64 .zero { base := some (.v arr), index := none, disp := 8 }) =>
+        match hdrLoadOf.get? arr with
+        | some peelLen => .assign (rv renFast r) (.arg (.v peelLen))
+        | none => rStmt renFast s
+    | _ => rStmt renFast s
   let fastBlks : List Block := region.filterMap fun b => F.blocks[b]?.map fun blk =>
-    { params := blk.params.map (rv renFast), body := blk.body.map (rStmt renFast)
+    { params := blk.params.map (rv renFast), body := blk.body.map rStmtFast
       term := rTerm renFast labFast (shiftTermTargets cut delta blk.term), cold := blk.cold }
   let mPost := postGuardsSpec.length
   let extraPostStart := peelBase + rLen
