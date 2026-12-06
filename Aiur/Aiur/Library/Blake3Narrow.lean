@@ -332,6 +332,7 @@ module Blake3 {
     match (block_index, chunk_index) {
       (255, _) => {
         let () = g_channel_carrier();
+        let () = compress_channel_carrier();
         layer },
       (0, 0) => {
         match *(chunk_count) {
@@ -387,6 +388,19 @@ module Blake3 {
     let (c, b) = UInt32::add_xor_rotr12(z, d, z);
     let (a, d) = UInt32::add3_xor_rotr8(a, b, z, d);
     let (_c, _b) = UInt32::add_xor_rotr7(c, d, b);
+    ()
+  }
+
+  -- Zero-capacity channel carrier for `Periodic.mixed_heap_sound` (`Option B`)
+  -- when `Blake3::compress` is also laid out wide alongside `Blake3::g_function`:
+  -- keeps `Blake3::g_function`, `UInt8::from_field`, and `UInt32::xor`
+  -- (`UInt8::raw_xor`) present outside `Blake3::compress` so `tiling_export2`'s
+  -- `chooseCarriers` can attach it at `cap = 0` (zero runtime rows).
+  fn compress_channel_carrier() -> () {
+    let z = UInt32::ZERO;
+    let _g = g_function(z, z, z, z, z, z);
+    let _b = UInt8::from_field(0);
+    let _x = UInt32::xor(z, z);
     ()
   }
 
