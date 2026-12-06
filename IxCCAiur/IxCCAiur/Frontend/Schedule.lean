@@ -61,6 +61,7 @@ attribute [circuit_inline]
   IxCCAiur.Frontend.ofFeDigest
   IxCCAiur.Frontend.toFeDigest
   IxCCAiur.Frontend.blake3FeWords
+  IxCCAiur.Frontend.blake3FeDigest
 
 /-! ## Hot Singleton Groups for Frontend Bridge Loops -/
 
@@ -69,4 +70,4 @@ attribute [circuit_group "ixfe_bridge_bytelist"]
   IxCCAiur.Frontend.ofIxvmByteList
 
 attribute [circuit_group "ixfe_bridge_to_sym"]    IxCCAiur.Frontend.ixvmWireToSym
-attribute [circuit_group "ixfe_bridge_exports"]   IxCCAiur.Frontend.encodeExportsListPure
+attribute [circuit_group "ixfe_bridge_exports"]   IxCCAiur.Frontend.encodeExportsListPure?

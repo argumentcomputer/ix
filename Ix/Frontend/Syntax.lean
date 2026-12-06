@@ -179,9 +179,13 @@ instance (priority := 2000) : BEq Ix.Name where
 instance (priority := 2000) : Ord Ix.Name where
   compare := cmpStruct
 
+def fromComponentsAcc (acc : Ix.Name) : List String → Ix.Name
+  | [] => acc
+  | p :: rest => fromComponentsAcc (mkStr acc p) rest
+
 /-- Build a hierarchical `Ix.Name` from a list of string components. -/
 def fromComponents (parts : List String) : Ix.Name :=
-  parts.foldl mkStr mkAnon
+  fromComponentsAcc mkAnon parts
 
 /-- Build a single-component `Ix.Name`. -/
 def simple (s : String) : Ix.Name :=
@@ -213,7 +217,7 @@ where
 def componentsRev : Ix.Name → List String
   | .anonymous _ => []
   | .str p s _   => s :: componentsRev p
-  | .num p n _   => toString n :: componentsRev p
+  | .num p n _   => Sym.toString (Sym.ofNat n) :: componentsRev p
 
 def components (n : Ix.Name) : List String :=
   (componentsRev n).reverse
@@ -241,8 +245,8 @@ def toStringTotal : Ix.Name → String
   | .anonymous _ => str% "[anonymous]"
   | .str (.anonymous _) s _ => s
   | .str p s _ => strAppendPure (strAppendPure (toStringTotal p) (str% ".")) s
-  | .num (.anonymous _) i _ => toString i
-  | .num p i _ => strAppendPure (strAppendPure (toStringTotal p) (str% ".")) (toString i)
+  | .num (.anonymous _) i _ => Sym.toString (Sym.ofNat i)
+  | .num p i _ => strAppendPure (strAppendPure (toStringTotal p) (str% ".")) (Sym.toString (Sym.ofNat i))
 
 /-- Reserved component marker for first-class `IxVCS` merge conflicts (`orig.#merge.<tag>`). -/
 def mergeMarker : String := str% "#merge"
@@ -279,7 +283,7 @@ def isMergeConflict (n : Ix.Name) : Bool :=
 /-- If `n` is `orig.#merge.<tag>[.trailing...]`, return `some (orig[.trailing...])`. -/
 def conflictOrigName? (n : Ix.Name) : Option Ix.Name :=
   match splitMergeVariant? n with
-  | some (orig, _, trailing) => some (trailing.foldl mkStr orig)
+  | some (orig, _, trailing) => some (fromComponentsAcc orig trailing)
   | none => none
 
 end Name
@@ -1103,6 +1107,16 @@ def sizeAux : Stx → Nat → Nat
 def size (s : Stx) : Nat :=
   sizeAux s 0
 
+/-- Total node count of a `Stx` tree (counting `.node` children as well as `.scons` spines).
+    Used to bound Pass-1 command processing so modules with > 64 commands never truncate. -/
+def totalNodesAux : Stx → Nat → Nat
+  | .scons h t, acc => totalNodesAux t (totalNodesAux h (acc + 1))
+  | .node _ _ args, acc => totalNodesAux args (acc + 1)
+  | _, acc => acc + 1
+
+def totalNodes (s : Stx) : Nat :=
+  totalNodesAux s 0
+
 def isEmpty : Stx → Bool
   | .scons _ _ => false
   | _ => true
@@ -1155,8 +1169,23 @@ def filter (p : Stx → Bool) : Stx → Stx
   | .scons h t => if p h then .scons h (filter p t) else filter p t
   | _ => .snil
 
+/-- First-order list slice `[start, stop)` without `Array.extract`. -/
+def listTakeCount {α : Type} : Nat → List α → List α
+  | 0, _ => []
+  | _, [] => []
+  | n + 1, x :: xs => x :: listTakeCount n xs
+
+def listDropCount {α : Type} : Nat → List α → List α
+  | 0, xs => xs
+  | _, [] => []
+  | n + 1, _ :: xs => listDropCount n xs
+
+def arraySlice {α : Type} (a : Array α) (start stop : Nat) : Array α :=
+  if stop <= start then #[]
+  else Array.mk (listTakeCount (stop - start) (listDropCount start a.toList))
+
 def extract (s : Stx) (start stop : Nat) : Array Stx :=
-  (toArray s).extract start stop
+  arraySlice (toArray s) start stop
 
 def toIxSyntax : Stx → Ix.Syntax
   | .missing => .missing
@@ -1331,11 +1360,14 @@ def getAtomVal : Stx → String
   | _           => str% ""
 
 def getHeadInfo? (fuel : Nat := 128) (stx : Stx) : Option Ix.SourceInfo :=
-  (getHeadInfoF? fuel stx).map FSourceInfo.toIxSourceInfo
+  match getHeadInfoF? fuel stx with
+  | some fi => some (FSourceInfo.toIxSourceInfo fi)
+  | none => none
 
-def getPos? (stx : Stx) : Option Nat := do
-  let info ← getHeadInfoF? 128 stx
-  FSourceInfo.startPos? info
+def getPos? (stx : Stx) : Option Nat :=
+  match getHeadInfoF? 128 stx with
+  | some info => FSourceInfo.startPos? info
+  | none => none
 
 /-- Pretty-print a `Stx` tree for debugging and tests (fuel-bounded). -/
 def format (fuel : Nat := 256) (stx : Stx) : String :=

@@ -139,9 +139,10 @@ def addMacroRule (env : IxElabEnv) (rule : MacroRule) : IxElabEnv :=
     Ix.Frontend.Parser.SyntaxStack.bindList (rule :: macroRules) fun macroRules' =>
       ⟨consts, constOrder, binderContracts, letContracts, structTable, classSet, instances, instancesByClass, importMap, macroRules'⟩
 
-/-- Register a list of `MacroRule`s in `env`. -/
-def addMacroRules (env : IxElabEnv) (rules : List MacroRule) : IxElabEnv :=
-  rules.foldl (fun acc r => acc.addMacroRule r) env
+/-- Register a list of `MacroRule`s in `env` (first-order structural loop). -/
+def addMacroRules (env : IxElabEnv) : List MacroRule → IxElabEnv
+  | [] => env
+  | r :: rest => addMacroRules (env.addMacroRule r) rest
 
 /-- Convert `IxElabEnv.consts` into an `Ix.Environment` (`Std.HashMap Ix.Name Ix.ConstantInfo`),
     populating canonical 32-byte `Address` Merkle digests on every exported constant. -/

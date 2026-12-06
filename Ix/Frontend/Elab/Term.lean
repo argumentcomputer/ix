@@ -14,7 +14,7 @@
 -/
 module
 
-public import Ix.Frontend.AuxGen
+public import Ix.Frontend.AuxDecl
 public import Ix.Frontend.Elab.Tactic
 
 @[expose] public section
@@ -23,7 +23,7 @@ namespace Ix.Frontend.Elab
 
 open Ix.Frontend
 open Ix.Frontend.Parser
-open Ix.Frontend.AuxGen
+open Ix.Frontend.AuxDecl
 
 /-! ## Universe Level Elaboration -/
 
@@ -103,6 +103,12 @@ structure ParsedBinderGroup where
   contract   : Ixon.BinderContract
   deriving Repr, Inhabited
 
+def decodeBinderIdsLoop : List Stx → List Ix.Name → Array Ix.Name
+  | [], rev => Array.mk rev.reverse
+  | idStx :: rest, rev =>
+    let nm := if Syntax.getAtomVal idStx == (str% "_") then Name.mkAnon else Syntax.getId idStx
+    decodeBinderIdsLoop rest (nm :: rev)
+
 /-- Decode a single bracketed or simple binder node (`explicitBinder`, `implicitBinder`,
     `strictImplicitBinder`, `instBinder`) into a `ParsedBinderGroup`. -/
 def decodeBinderNode (bStx : Stx) : ParsedBinderGroup :=
@@ -120,9 +126,7 @@ def decodeBinderNode (bStx : Stx) : ParsedBinderGroup :=
     let tyNode    := Syntax.getArg bStx 3
     let parsedContract :=
       mergeParsedContracts (decodeContractPrefix bPrefNode) (decodeContractPrefix vPrefNode)
-    let names := (Syntax.getArgs idsNode).map fun idStx =>
-      if Syntax.getAtomVal idStx == (str% "_") then Name.mkAnon
-      else Syntax.getId idStx
+    let names := decodeBinderIdsLoop (Syntax.getArgs idsNode).toList []
     let names := if names.isEmpty then #[Name.mkAnon] else names
     let typeStx? :=
       if Syntax.isNone tyNode || Syntax.isMissing tyNode then none
@@ -352,9 +356,8 @@ def ensureSortIfNotForall (fuel : Nat) (ty : Ix.Expr) : IxElabM Unit :=
   | .forallE _ _ _ _ _ => return ()
   | _                  => do let _ ← ensureSort fuel ty
 
-/-- Fast pure lookup for built-in binary operators without rebuilding `defaultParserEnv`. -/
-def findBuiltinOpTarget? (sym : String) : Option Ix.Name :=
-  if sym == (str% "=")   then some (Name.simple (str% "Eq"))
+def findBuiltinArithOp? (sym : String) : Option Ix.Name :=
+  if sym == (str% "=")        then some (Name.simple (str% "Eq"))
   else if sym == (str% "≠")   then some (Name.simple (str% "Ne"))
   else if sym == (str% "+")   then some (Name.mkStr2 (str% "HAdd") (str% "hAdd"))
   else if sym == (str% "-")   then some (Name.mkStr2 (str% "HSub") (str% "hSub"))
@@ -364,7 +367,10 @@ def findBuiltinOpTarget? (sym : String) : Option Ix.Name :=
   else if sym == (str% "^")   then some (Name.mkStr2 (str% "HPow") (str% "hPow"))
   else if sym == (str% "++")  then some (Name.mkStr2 (str% "HAppend") (str% "hAppend"))
   else if sym == (str% "::")  then some (Name.mkStr2 (str% "List") (str% "cons"))
-  else if sym == (str% "==")  then some (Name.mkStr2 (str% "BEq") (str% "beq"))
+  else none
+
+def findBuiltinCmpLogicOp? (sym : String) : Option Ix.Name :=
+  if sym == (str% "==")       then some (Name.mkStr2 (str% "BEq") (str% "beq"))
   else if sym == (str% "!=")  then some (Name.mkStr2 (str% "BEq") (str% "bne"))
   else if sym == (str% "<")   then some (Name.mkStr2 (str% "LT") (str% "lt"))
   else if sym == (str% "≤") || sym == (str% "<=") then some (Name.mkStr2 (str% "LE") (str% "le"))
@@ -375,7 +381,10 @@ def findBuiltinOpTarget? (sym : String) : Option Ix.Name :=
   else if sym == (str% "∧") || sym == (str% "/\\") then some (Name.simple (str% "And"))
   else if sym == (str% "∨") || sym == (str% "\\/") then some (Name.simple (str% "Or"))
   else if sym == (str% "↔") || sym == (str% "<->") then some (Name.simple (str% "Iff"))
-  else if sym == (str% "×")   then some (Name.simple (str% "Prod"))
+  else none
+
+def findBuiltinMonadOp? (sym : String) : Option Ix.Name :=
+  if sym == (str% "×")        then some (Name.simple (str% "Prod"))
   else if sym == (str% "∘")   then some (Name.mkStr2 (str% "Function") (str% "comp"))
   else if sym == (str% "<|>") then some (Name.mkStr2 (str% "HOrElse") (str% "hOrElse"))
   else if sym == (str% ">>")  then some (Name.mkStr2 (str% "HAndThen") (str% "hAndThen"))
@@ -383,6 +392,15 @@ def findBuiltinOpTarget? (sym : String) : Option Ix.Name :=
   else if sym == (str% "<$>") then some (Name.mkStr2 (str% "Functor") (str% "map"))
   else if sym == (str% "<*>") then some (Name.mkStr2 (str% "Seq") (str% "seq"))
   else none
+
+/-- Fast pure lookup for built-in binary operators without rebuilding `defaultParserEnv`. -/
+def findBuiltinOpTarget? (sym : String) : Option Ix.Name :=
+  match findBuiltinArithOp? sym with
+  | some n => some n
+  | none =>
+    match findBuiltinCmpLogicOp? sym with
+    | some n => some n
+    | none => findBuiltinMonadOp? sym
 
 /-- Concise, pure pretty-printer for `Ix.Expr` in error messages (avoids `Repr Ix.Expr`). -/
 def ppExprShort : Nat → Ix.Expr → String
@@ -515,11 +533,20 @@ structure FlatBinderItem where
   binderInfo : Lean.BinderInfo
   contract   : Ixon.BinderContract
 
-/-- Flatten a list of `ParsedBinderGroup`s into a flat list of `FlatBinderItem`s. -/
+def flattenBinderGroupNames (grp : ParsedBinderGroup) :
+    List Ix.Name → List FlatBinderItem → List FlatBinderItem
+  | [], rev => rev
+  | nm :: rest, rev =>
+    flattenBinderGroupNames grp rest
+      ({ name := nm, typeStx? := grp.typeStx?, binderInfo := grp.binderInfo, contract := grp.contract } :: rev)
+
+def flattenBinderGroupsAcc : List ParsedBinderGroup → List FlatBinderItem → List FlatBinderItem
+  | [], rev => rev.reverse
+  | grp :: rest, rev => flattenBinderGroupsAcc rest (flattenBinderGroupNames grp grp.names.toList rev)
+
+/-- Flatten a list of `ParsedBinderGroup`s into a flat list of `FlatBinderItem`s (first-order). -/
 def flattenBinderGroups (groups : List ParsedBinderGroup) : List FlatBinderItem :=
-  groups.flatMap fun grp =>
-    grp.names.toList.map fun nm =>
-      { name := nm, typeStx? := grp.typeStx?, binderInfo := grp.binderInfo, contract := grp.contract }
+  flattenBinderGroupsAcc groups []
 
 /-- Non-CPS elaboration of a flat list of `FlatBinderItem`s returning `(fvarIds, extendedCtx)`. -/
 def elabFlatBinderItemsDirect (elabTermRec : Stx → Option Ix.Expr → IxElabM Ix.Expr) :
@@ -552,7 +579,15 @@ def elabFlatBinderItemsDirect (elabTermRec : Stx → Option Ix.Expr → IxElabM 
     | .error e => .error e
     | .ok (fvars, ctx') st' => k fvars ctx' st'
 
-/-- Extract constructor pattern `(ctorName?, boundVarNames)` from a pattern `Syntax`. -/
+def decodePatternVarsLoop : List Stx → List Ix.Name → Array Ix.Name
+  | [], rev => Array.mk rev.reverse
+  | a :: rest, rev =>
+    let nm :=
+      if Syntax.isOfKind a SyntaxKind.holeTerm || Syntax.getAtomVal a == (str% "_") then Name.mkAnon
+      else Syntax.getId a
+    decodePatternVarsLoop rest (nm :: rev)
+
+/-- Extract constructor pattern `(ctorName?, boundVarNames)` from a pattern `Syntax` (first-order). -/
 def decodeConstructorPattern (scope : ScopeSnapshot) (modIdx : ModuleIndex)
     (env : IxElabEnv) (pat : Stx) : Option (Ix.Name × Array Ix.Name) :=
   let (headStx, argStxs) := flattenAppSyntax 256 pat []
@@ -565,28 +600,28 @@ def decodeConstructorPattern (scope : ScopeSnapshot) (modIdx : ModuleIndex)
     match headStx with
     | .ident _ _ idF =>
       let id := FName.toIxName idF
-      let resolved := resolveIdentInScope scope modIdx (fun n => env.contains n) id
+      let resolved := resolveIdentInScopeMap scope modIdx env.consts id
       if env.isCtor resolved || modIdx.isModuleCtor resolved then
-        let varNames := argStxs.map fun a =>
-          if Syntax.isOfKind a SyntaxKind.holeTerm || Syntax.getAtomVal a == (str% "_") then
-            Name.mkAnon
-          else
-            Syntax.getId a
-        some (resolved, varNames)
+        some (resolved, decodePatternVarsLoop argStxs.toList [])
       else
         none
     | _ => none
 
 /-! ## Structural Recursion Lowering (`casesOn` -> `recOn`) -/
 
+def exprListIdxOf? (target : Ix.Expr) : Nat → List Ix.Expr → Option Nat
+  | _, [] => none
+  | idx, x :: rest => if x == target then some idx else exprListIdxOf? target (idx + 1) rest
+
 /-- If a single recursive definition or `let rec` / `where` binding `fnName`'s value is a lambda
     chain whose body calls `<Ind>.casesOn ... minor_0 ... minor_{m-1}` on one of its parameter
     binders, and a minor calls `fnName` (as either `.const fnName` or `.fvar fnName`) on a
     recursive field of that constructor, lower the `<Ind>.casesOn` call into `<Ind>.recOn`
     (generalizing the motive over any trailing accumulator parameters after `majorParamPos`)
-    so that the definition is 100% self-reference-free and reduces in the kernel via ι-reduction (`rfl`)! -/
+    so that the definition is 100% self-reference-free and reduces in the kernel via ι-reduction (`rfl`)!
+    100% first-order (zero `Id.run do` / `idxOf?`). -/
 def tryLowerStructuralRecToRecOn (env : IxElabEnv) (fnName : Ix.Name)
-    (value : Ix.Expr) : Ix.Expr := Id.run do
+    (value : Ix.Expr) : Ix.Expr :=
   -- Peel leading `.lam` binders into fresh FVars via structural recursion on `fuel`
   let rec peelLams : Nat → Nat → Ix.Expr → Array AuxLocalDecl → Array Ix.Expr →
       Ix.Expr × Array AuxLocalDecl × Array Ix.Expr
@@ -603,130 +638,136 @@ def tryLowerStructuralRecToRecOn (env : IxElabEnv) (fnName : Ix.Name)
   let (headFn, headArgs) := getAppFnArgs cur
   match headFn with
   | .const cName cUnivs _ =>
-    -- Check if `cName` is `<Ind>.casesOn`
     let comps := Name.components cName
-    if comps.getLast? != some (str% "casesOn") then return value
+    if comps.getLast? != some (str% "casesOn") then value
+    else
     let indName := Name.fromComponents comps.dropLast
-    let some (.inductInfo ival) := env.find? indName | return value
-    let recOnName := Name.mkStr indName (str% "recOn")
-    if !env.contains recOnName then return value
-    let nParams := ival.numParams
-    let nIndices := ival.numIndices
-    let nCtors := ival.ctors.size
-    let majorPos := nParams + 1 + nIndices
-    if headArgs.size != majorPos + 1 + nCtors then return value
-    let majorArg := headArgs.getD majorPos cur
-    -- Check which lambda parameter `majorArg` corresponds to
-    let some majorParamPos := lamFVars.idxOf? majorArg | return value
-    let extraDecls := lamDecls.extract (majorParamPos + 1) lamDecls.size
-    let extraFVars := lamFVars.extract (majorParamPos + 1) lamFVars.size
-    let origMotive := headArgs.getD nParams cur
-    -- Generalize `origMotive` over any trailing accumulator parameters `extraDecls`
-    let genMotive :=
-      if extraDecls.isEmpty then origMotive
-      else match stripMData origMotive with
-        | .lam nm dom body bi _ =>
-          Expr.mkLam nm dom (closeForalls extraDecls body) bi
-        | _ => origMotive
-    -- Rewrite each constructor minor `minor_i` (pure recursion, zero `ForIn`)
-    let rec peelMinorFields (cidx : Nat) :
-        Nat → Nat → Ix.Expr → List AuxLocalDecl → List Ix.Expr →
-        Ix.Expr × Array AuxLocalDecl × Array Ix.Expr
-      | 0, _, mCur, revDs, revFVs => (mCur, Array.mk revDs.reverse, Array.mk revFVs.reverse)
-      | rem + 1, fIdx, mCur, revDs, revFVs =>
-        match stripMData mCur with
-        | .lam nm dom body bi _ =>
-          let (fvId, fvExpr) := mkAuxFVar (str% "srf") (cidx * 64 + fIdx)
-          peelMinorFields cidx rem (fIdx + 1) (instantiate1 body fvExpr)
-            ({ fvarId := fvId, binderName := nm, domain := dom, binderInfo := bi } :: revDs)
-            (fvExpr :: revFVs)
-        | _ => peelMinorFields cidx rem (fIdx + 1) mCur revDs revFVs
-    let rec collectRecFieldIhs (cidx : Nat) :
-        List AuxLocalDecl → List Ix.Expr → Nat →
-        List AuxLocalDecl → NameMap Ix.Expr →
-        Array AuxLocalDecl × NameMap Ix.Expr
-      | [], _, _, revIhs, rMap => (Array.mk revIhs.reverse, rMap)
-      | fDecl :: restDs, fVars, fIdx, revIhs, rMap =>
-        let (fVar, restFVs) := match fVars with
-          | v :: vs => (v, vs)
-          | [] => (cur, [])
-        let (fDomHead, _) := getAppFnArgs fDecl.domain
-        match fDomHead with
-        | .const dNm _ _ =>
-          if dNm == indName then
-            let (ihId, ihExpr) := mkAuxFVar (str% "srih") (cidx * 64 + fIdx)
-            let ihDom := Expr.mkBeta (Expr.mkApp genMotive fVar)
-            collectRecFieldIhs cidx restDs restFVs (fIdx + 1)
-              ({ fvarId := ihId, binderName := Name.simple (str% "ih"), domain := ihDom } :: revIhs)
-              (rMap.insert fDecl.fvarId ihExpr)
+    match env.find? indName with
+    | some (.inductInfo ival) =>
+      let recOnName := Name.mkStr indName (str% "recOn")
+      if !env.contains recOnName then value
+      else
+      let nParams := ival.numParams
+      let nIndices := ival.numIndices
+      let nCtors := ival.ctors.size
+      let majorPos := nParams + 1 + nIndices
+      if headArgs.size != majorPos + 1 + nCtors then value
+      else
+      let majorArg := headArgs.getD majorPos cur
+      match exprListIdxOf? majorArg 0 lamFVars.toList with
+      | none => value
+      | some majorParamPos =>
+        let extraDecls := Stx.arraySlice lamDecls (majorParamPos + 1) lamDecls.size
+        let extraFVars := Stx.arraySlice lamFVars (majorParamPos + 1) lamFVars.size
+        let origMotive := headArgs.getD nParams cur
+        let genMotive :=
+          if extraDecls.isEmpty then origMotive
+          else match stripMData origMotive with
+            | .lam nm dom body bi _ =>
+              Expr.mkLam nm dom (closeForalls extraDecls body) bi
+            | _ => origMotive
+        let rec peelMinorFields (cidx : Nat) :
+            Nat → Nat → Ix.Expr → List AuxLocalDecl → List Ix.Expr →
+            Ix.Expr × Array AuxLocalDecl × Array Ix.Expr
+          | 0, _, mCur, revDs, revFVs => (mCur, Array.mk revDs.reverse, Array.mk revFVs.reverse)
+          | rem + 1, fIdx, mCur, revDs, revFVs =>
+            match stripMData mCur with
+            | .lam nm dom body bi _ =>
+              let (fvId, fvExpr) := mkAuxFVar (str% "srf") (cidx * 64 + fIdx)
+              peelMinorFields cidx rem (fIdx + 1) (instantiate1 body fvExpr)
+                ({ fvarId := fvId, binderName := nm, domain := dom, binderInfo := bi } :: revDs)
+                (fvExpr :: revFVs)
+            | _ => peelMinorFields cidx rem (fIdx + 1) mCur revDs revFVs
+        let rec collectRecFieldIhs (cidx : Nat) :
+            List AuxLocalDecl → List Ix.Expr → Nat →
+            List AuxLocalDecl → NameMap Ix.Expr →
+            Array AuxLocalDecl × NameMap Ix.Expr
+          | [], _, _, revIhs, rMap => (Array.mk revIhs.reverse, rMap)
+          | fDecl :: restDs, fVars, fIdx, revIhs, rMap =>
+            let (fVar, restFVs) := match fVars with
+              | v :: vs => (v, vs)
+              | [] => (cur, [])
+            let (fDomHead, _) := getAppFnArgs fDecl.domain
+            match fDomHead with
+            | .const dNm _ _ =>
+              if dNm == indName then
+                let (ihId, ihExpr) := mkAuxFVar (str% "srih") (cidx * 64 + fIdx)
+                let ihDom := Expr.mkBeta (Expr.mkApp genMotive fVar)
+                collectRecFieldIhs cidx restDs restFVs (fIdx + 1)
+                  ({ fvarId := ihId, binderName := Name.simple (str% "ih"), domain := ihDom } :: revIhs)
+                  (rMap.insert fDecl.fvarId ihExpr)
+              else
+                collectRecFieldIhs cidx restDs restFVs (fIdx + 1) revIhs rMap
+            | _ =>
+              collectRecFieldIhs cidx restDs restFVs (fIdx + 1) revIhs rMap
+        let rec rewriteSelfCalls (recFieldMap : NameMap Ix.Expr) : Ix.Expr → Bool × Ix.Expr
+          | .app f a _ =>
+            let (c1, f') := rewriteSelfCalls recFieldMap f
+            let (c2, a') := rewriteSelfCalls recFieldMap a
+            let curApp := Expr.mkApp f' a'
+            let (fnH, fnAs) := getAppFnArgs curApp
+            let isSelfHead := match fnH with
+              | .const nm _ _ => nm == fnName
+              | .fvar fvId _  => fvId == fnName
+              | _             => false
+            if isSelfHead && fnAs.size == lamFVars.size then
+              let argAtMaj := fnAs.getD majorParamPos f'
+              match stripMData argAtMaj with
+              | .fvar fvId _ =>
+                match recFieldMap.get? fvId with
+                | some ihExpr =>
+                  let trailingArgs := Stx.arraySlice fnAs (majorParamPos + 1) fnAs.size
+                  (true, Expr.mkAppN ihExpr trailingArgs)
+                | none => (c1 || c2, curApp)
+              | _ => (c1 || c2, curApp)
+            else
+              (c1 || c2, curApp)
+          | .lam nm t b bi _ =>
+            let (c1, t') := rewriteSelfCalls recFieldMap t
+            let (c2, b') := rewriteSelfCalls recFieldMap b
+            (c1 || c2, Expr.mkLam nm t' b' bi)
+          | .forallE nm t b bi _ =>
+            let (c1, t') := rewriteSelfCalls recFieldMap t
+            let (c2, b') := rewriteSelfCalls recFieldMap b
+            (c1 || c2, Expr.mkForallE nm t' b' bi)
+          | .letE nm t v b nd _ =>
+            let (c1, t') := rewriteSelfCalls recFieldMap t
+            let (c2, v') := rewriteSelfCalls recFieldMap v
+            let (c3, b') := rewriteSelfCalls recFieldMap b
+            (c1 || c2 || c3, Expr.mkLetE nm t' v' b' nd)
+          | .proj nm i s _ =>
+            let (c1, s') := rewriteSelfCalls recFieldMap s
+            (c1, Expr.mkProj nm i s')
+          | .mdata md x _ =>
+            let (c1, x') := rewriteSelfCalls recFieldMap x
+            (c1, Expr.mkMData md x')
+          | other => (false, other)
+        let rec rewriteCtorsLoop :
+            List Ix.Name → Nat → Bool → List Ix.Expr → Option (Bool × Array Ix.Expr)
+          | [], _, changed, revMinors => some (changed, Array.mk revMinors.reverse)
+          | ctorName :: restCtors, cidx, changed, revMinors =>
+            let minorExpr := headArgs.getD (majorPos + 1 + cidx) cur
+            match env.find? ctorName with
+            | some (.ctorInfo cval) =>
+              let (mCur, fDecls, fFVars) := peelMinorFields cidx cval.numFields 0 minorExpr [] []
+              let (ihDecls, recFieldMap) := collectRecFieldIhs cidx fDecls.toList fFVars.toList 0 [] NameMap.empty
+              let (didRewrite, mCur') := rewriteSelfCalls recFieldMap mCur
+              let newMinor := closeLambdas (fDecls ++ ihDecls ++ extraDecls) mCur'
+              rewriteCtorsLoop restCtors (cidx + 1) (changed || didRewrite) (newMinor :: revMinors)
+            | _ => none
+        match rewriteCtorsLoop ival.ctors.toList 0 false [] with
+        | none => value
+        | some (changed, newMinors) =>
+          if !changed then value
           else
-            collectRecFieldIhs cidx restDs restFVs (fIdx + 1) revIhs rMap
-        | _ =>
-          collectRecFieldIhs cidx restDs restFVs (fIdx + 1) revIhs rMap
-    let rec rewriteSelfCalls (recFieldMap : NameMap Ix.Expr) : Ix.Expr → Bool × Ix.Expr
-      | .app f a _ =>
-        let (c1, f') := rewriteSelfCalls recFieldMap f
-        let (c2, a') := rewriteSelfCalls recFieldMap a
-        let curApp := Expr.mkApp f' a'
-        let (fnH, fnAs) := getAppFnArgs curApp
-        let isSelfHead := match fnH with
-          | .const nm _ _ => nm == fnName
-          | .fvar fvId _  => fvId == fnName
-          | _             => false
-        if isSelfHead && fnAs.size == lamFVars.size then
-          let argAtMaj := fnAs.getD majorParamPos f'
-          match stripMData argAtMaj with
-          | .fvar fvId _ =>
-            match recFieldMap.get? fvId with
-            | some ihExpr =>
-              let trailingArgs := fnAs.extract (majorParamPos + 1) fnAs.size
-              (true, Expr.mkAppN ihExpr trailingArgs)
-            | none => (c1 || c2, curApp)
-          | _ => (c1 || c2, curApp)
-        else
-          (c1 || c2, curApp)
-      | .lam nm t b bi _ =>
-        let (c1, t') := rewriteSelfCalls recFieldMap t
-        let (c2, b') := rewriteSelfCalls recFieldMap b
-        (c1 || c2, Expr.mkLam nm t' b' bi)
-      | .forallE nm t b bi _ =>
-        let (c1, t') := rewriteSelfCalls recFieldMap t
-        let (c2, b') := rewriteSelfCalls recFieldMap b
-        (c1 || c2, Expr.mkForallE nm t' b' bi)
-      | .letE nm t v b nd _ =>
-        let (c1, t') := rewriteSelfCalls recFieldMap t
-        let (c2, v') := rewriteSelfCalls recFieldMap v
-        let (c3, b') := rewriteSelfCalls recFieldMap b
-        (c1 || c2 || c3, Expr.mkLetE nm t' v' b' nd)
-      | .proj nm i s _ =>
-        let (c1, s') := rewriteSelfCalls recFieldMap s
-        (c1, Expr.mkProj nm i s')
-      | .mdata md x _ =>
-        let (c1, x') := rewriteSelfCalls recFieldMap x
-        (c1, Expr.mkMData md x')
-      | other => (false, other)
-    let rec rewriteCtorsLoop :
-        List Ix.Name → Nat → Bool → List Ix.Expr → Option (Bool × Array Ix.Expr)
-      | [], _, changed, revMinors => some (changed, Array.mk revMinors.reverse)
-      | ctorName :: restCtors, cidx, changed, revMinors =>
-        let minorExpr := headArgs.getD (majorPos + 1 + cidx) cur
-        match env.find? ctorName with
-        | some (.ctorInfo cval) =>
-          let (mCur, fDecls, fFVars) := peelMinorFields cidx cval.numFields 0 minorExpr [] []
-          let (ihDecls, recFieldMap) := collectRecFieldIhs cidx fDecls.toList fFVars.toList 0 [] NameMap.empty
-          let (didRewrite, mCur') := rewriteSelfCalls recFieldMap mCur
-          let newMinor := closeLambdas (fDecls ++ ihDecls ++ extraDecls) mCur'
-          rewriteCtorsLoop restCtors (cidx + 1) (changed || didRewrite) (newMinor :: revMinors)
-        | _ => none
-    let some (changed, newMinors) := rewriteCtorsLoop ival.ctors.toList 0 false [] | return value
-    if !changed then return value
-    let params := headArgs.extract 0 nParams
-    let indicesAndMaj := headArgs.extract (nParams + 1) (majorPos + 1)
-    let prefixArgs := params ++ #[genMotive] ++ indicesAndMaj
-    let recOnCall := Expr.mkAppN (Expr.mkConst recOnName cUnivs) (prefixArgs ++ newMinors)
-    let fullBody := Expr.mkAppN recOnCall extraFVars
-    return closeLambdas (lamDecls.extract 0 (majorParamPos + 1) ++ extraDecls) fullBody
-  | _ => return value
+            let params := Stx.arraySlice headArgs 0 nParams
+            let indicesAndMaj := Stx.arraySlice headArgs (nParams + 1) (majorPos + 1)
+            let prefixArgs := params ++ #[genMotive] ++ indicesAndMaj
+            let recOnCall := Expr.mkAppN (Expr.mkConst recOnName cUnivs) (prefixArgs ++ newMinors)
+            let fullBody := Expr.mkAppN recOnCall extraFVars
+            closeLambdas (Stx.arraySlice lamDecls 0 (majorParamPos + 1) ++ extraDecls) fullBody
+    | _ => value
+  | _ => value
 where
   /-- Beta-reduce a single `(λ x => body) arg` application if `fn` is a lambda. -/
   Expr.mkBeta : Ix.Expr → Ix.Expr
@@ -899,12 +940,16 @@ def elabTermLetRec (fuel : Nat) (elabRec : Stx → Option Ix.Expr → IxElabM Ix
         | some t => pure t
         | none   => inferType fuel vExpr
       let fullTy ← mkForallFVars fvars vTy
-      let _ ← isDefEq fuel letTy fullTy
+      let eqOk ← isDefEq fuel letTy fullTy
+      if !eqOk then
+        throwElabError (str% "type mismatch in 'let rec' definition") (some stx)
       mkLambdaFVars fvars vExpr
     let rawValInst ← instantiateMVars 32 rawVal
     let tyInst ← instantiateMVars 32 letTy
     let stNow ← get
     let lowered := tryLowerStructuralRecToRecOn stNow.env recFvId rawValInst
+    if containsFVar recFvId lowered then
+      throwElabError (str% "unresolved local recursion in 'let rec'") (some stx)
     pure (tyInst, lowered)
   withLetDecl letName letTyInst letVal binderContract .value false fun fvId _ => do
     let bodyExpr ← elabRec bodyStx expectedType?
@@ -1381,7 +1426,9 @@ def elabTermApp (fuel : Nat) (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Ex
         let domMVar ← mkFreshExprMVar (Expr.mkSort u1)
         let codMVar ← mkFreshExprMVar (Expr.mkSort u2)
         let arrowTy := Expr.mkArrow domMVar (liftLooseBVars codMVar 1)
-        let _ ← isDefEq fuel curTyWhnf arrowTy
+        let eqOk ← isDefEq fuel curTyWhnf arrowTy
+        unless eqOk do
+          throwElabError (str% "application function expected") (some argStx)
         let argExpr ← elabRec argStx (some domMVar)
         applyAppArgs rest (Expr.mkApp curFn argExpr) codMVar pending
   let (curFn, curTy, pendingInstGoals) ← applyAppArgs argStxs.toList fnExpr fnTy []

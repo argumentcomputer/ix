@@ -232,12 +232,22 @@ def closeForallDeclsRev (retContract : Ixon.ValueContract) :
     closeForallDeclsRev retContract restDecls outerRevFVars (outerCount - 1) false acc'
   | _, _, _, _, acc => acc
 
+/-- First-order lookup of `fvars` into `(revDecls, revIds, allNoVal)`. -/
+def collectLocalDeclsRev (lctx : LocalContext) :
+    List Ix.Name → List LocalDecl → List Ix.Name → Bool →
+    List LocalDecl × List Ix.Name × Bool
+  | [], revDs, revIds, allNone => (revDs, revIds, allNone)
+  | fv :: rest, revDs, revIds, allNone =>
+    match lctx.findFVar? fv with
+    | none => collectLocalDeclsRev lctx rest revDs revIds allNone
+    | some d =>
+      let isNone := match d.value? with | none => true | some _ => false
+      collectLocalDeclsRev lctx rest (d :: revDs) (d.fvarId :: revIds) (allNone && isNone)
+
 /-- Close a list of FVar IDs into a telescope of `.lam` / `.letE` binders using `lctx`. -/
 def mkLambdaFVarsList (lctx : LocalContext) (fvars : List Ix.Name) (body : Ix.Expr) : Ix.Expr :=
-  let decls := fvars.filterMap lctx.findFVar?
-  if decls.all (·.value?.isNone) then
-    let revDecls := decls.reverse
-    let revIds := revDecls.map (·.fvarId)
+  let (revDecls, revIds, allNone) := collectLocalDeclsRev lctx fvars [] [] true
+  if allNone then
     let k := revIds.length
     let absBody := abstractFVarsRevAt revIds k body 0
     closeLambdaDeclsRev revDecls revIds (k - 1) absBody
@@ -270,10 +280,8 @@ def mkLambdaFVars (fvars : Array Ix.Name) (body : Ix.Expr) : IxElabM Ix.Expr := 
 /-- Close a list of FVar IDs into a telescope of `.forallE` / `.letE` binders using `lctx`. -/
 def mkForallFVarsList (lctx : LocalContext) (retContract : Ixon.ValueContract)
     (fvars : List Ix.Name) (body : Ix.Expr) : Ix.Expr :=
-  let decls := fvars.filterMap lctx.findFVar?
-  if decls.all (·.value?.isNone) then
-    let revDecls := decls.reverse
-    let revIds := revDecls.map (·.fvarId)
+  let (revDecls, revIds, allNone) := collectLocalDeclsRev lctx fvars [] [] true
+  if allNone then
     let k := revIds.length
     let absBody := abstractFVarsRevAt revIds k body 0
     closeForallDeclsRev retContract revDecls revIds (k - 1) true absBody
@@ -626,7 +634,9 @@ def evalNatLit? : Nat → Ix.Expr → Option Nat
       match stripMData fn with
       | .const nm _ _ =>
         if nm == Name.mkStr2 (str% "Nat") (str% "succ") then
-          (evalNatLit? fuel arg).map (· + 1)
+          match evalNatLit? fuel arg with
+          | some n => some (n + 1)
+          | none   => none
         else none
       | _ => none
     | _ => none
@@ -945,7 +955,7 @@ def whnfPure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ix.Expr
               | .const ctorName _ _ =>
                 match findRecRulePure ctorName rval.rules.toList with
                 | some rule =>
-                  if mArgs.size ≥ mArgs.size - rule.nfields then
+                  if mArgs.size ≥ rval.numParams + rule.nfields then
                     let fields := arrExtractMeta mArgs (mArgs.size - rule.nfields) mArgs.size
                     let paramsMotivesMinors := arrExtractMeta allArgs 0 (rval.numParams + rval.numMotives + rval.numMinors)
                     let extraArgs := arrExtractMeta allArgs (majorIdx + 1) allArgs.size
@@ -990,6 +1000,80 @@ def applyPrevProjsPure (ctx : ElabContext) (st : ElabState) (fuelP : Nat)
       applyPrevProjsPure ctx st fuelP structName s rem (i + 1) (instantiate1 b (Expr.mkProj structName i s))
     | _ => applyPrevProjsPure ctx st fuelP structName s rem (i + 1) cur
 
+def inferConstTypePure (ctx : ElabContext) (st : ElabState) (nm : Ix.Name) (us : Array Ix.Level) :
+    ElabRes Ix.Expr :=
+  match st.env.find? nm with
+  | some ci =>
+    let cnst := Expr.ConstantInfo.getCnstPure ci
+    match cnst.levelParams.toList, us.toList with
+    | [], [] => .ok cnst.type st
+    | pList, uList =>
+      if pList.length != uList.length then
+        .error { pos? := ctx.refPos?, msg := str% "universe level count mismatch" }
+      else
+        let us' :=
+          if !st.mctx.lvlAssigns.isEmpty && listAnyLevelMVar uList then
+            Array.mk (instNormLevelsPure st.mctx uList)
+          else us
+        .ok (substExprLevelParams cnst.levelParams us' cnst.type) st
+  | none =>
+    .error { pos? := ctx.refPos?, msg := str% "unknown constant" }
+
+def inferAppFastTyPure (e : Ix.Expr) : Option Ix.Expr :=
+  let (headFn, appArgs) := getAppFnArgs e
+  match headFn with
+  | .const nm _ _ =>
+    if appArgs.size == 6 &&
+       (nm == Name.mkStr2 (str% "HAdd") (str% "hAdd") || nm == Name.mkStr2 (str% "HSub") (str% "hSub") ||
+        nm == Name.mkStr2 (str% "HMul") (str% "hMul") || nm == Name.mkStr2 (str% "HDiv") (str% "hDiv") ||
+        nm == Name.mkStr2 (str% "HMod") (str% "hMod") || nm == Name.mkStr2 (str% "HPow") (str% "hPow")) then
+      some (appArgs.getD 2 e)
+    else if appArgs.size == 3 && nm == Name.mkStr2 (str% "OfNat") (str% "ofNat") then
+      some (appArgs.getD 0 e)
+    else if (appArgs.size == 3 && (nm == Name.simple (str% "Eq") || nm == Name.simple (str% "Ne"))) ||
+            (appArgs.size == 4 &&
+             (nm == Name.mkStr2 (str% "LE") (str% "le") || nm == Name.mkStr2 (str% "LT") (str% "lt") ||
+              nm == Name.mkStr2 (str% "GT") (str% "gt") || nm == Name.mkStr2 (str% "GE") (str% "ge"))) ||
+            (appArgs.size == 2 &&
+             (nm == Name.simple (str% "And") || nm == Name.simple (str% "Or") || nm == Name.simple (str% "Iff"))) ||
+            (appArgs.size == 1 && nm == Name.simple (str% "Not")) then
+      some Expr.mkProp
+    else none
+  | _ => none
+
+def inferProjFieldTypePure (ctx : ElabContext) (st1 : ElabState) (fuel : Nat)
+    (structName : Ix.Name) (idx : Nat) (s sTy : Ix.Expr) : ElabRes Ix.Expr :=
+  let sTyWhnf := whnfPure ctx st1 fuel sTy
+  let (sHead, sArgs) := getAppFnArgs sTyWhnf
+  match sHead with
+  | .const indName us _ =>
+    match st1.env.find? indName with
+    | some (.inductInfo ival) =>
+      match ival.ctors[0]? with
+      | some ctorName =>
+        match st1.env.find? ctorName with
+        | some (.ctorInfo cval) =>
+          let initTy := substExprLevelParams cval.cnst.levelParams us cval.cnst.type
+          let params := sArgs.toList.take ival.numParams
+          let currTy := applyProjParamsPure ctx st1 fuel params initTy
+          let currTy := applyPrevProjsPure ctx st1 fuel structName s idx 0 currTy
+          match stripMData (whnfPure ctx st1 fuel currTy) with
+          | .forallE _ dom _ _ _ => .ok dom st1
+          | _ => .error { pos? := ctx.refPos?, msg := str% "invalid field projection index" }
+        | _ => .error { pos? := ctx.refPos?, msg := str% "constructor not found for projection" }
+      | none => .error { pos? := ctx.refPos?, msg := str% "inductive has no constructors for projection" }
+    | _ => .error { pos? := ctx.refPos?, msg := str% "not an inductive type in projection" }
+  | _ => .error { pos? := ctx.refPos?, msg := str% "cannot infer type of projection" }
+
+def extractSortLevelPure (ctx : ElabContext) (st : ElabState) (fuel : Nat) (ty : Ix.Expr) :
+    Ix.Level × ElabState :=
+  let tyWhnf := whnfPure ctx st fuel ty
+  match stripMData tyWhnf with
+  | .sort u _ =>
+    let u' := if !hasLevelMVar u || st.mctx.lvlAssigns.isEmpty then u else instantiateLevelMVarsPure st.mctx 32 u
+    (normalizeLevel u', st)
+  | _ => mkFreshLevelMVarPure st
+
 /-- Pure first-order type inference (zero `IxElabM` closures, zero CPS `withLocalDecl`, zero `List.mapM`). -/
 def inferTypePure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → ElabRes Ix.Expr
   | 0, _ => .error { pos? := ctx.refPos?, msg := str% "elaborator fuel exhausted in inferType" }
@@ -1016,45 +1100,9 @@ def inferTypePure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ela
       .ok (Expr.mkConst (Name.simple (str% "Nat")) #[]) st
     | .lit (.strVal _) _ =>
       .ok (Expr.mkConst (Name.simple (str% "String")) #[]) st
-    | .const nm us _ =>
-      match st.env.find? nm with
-      | some ci =>
-        let cnst := Expr.ConstantInfo.getCnstPure ci
-        match cnst.levelParams.toList, us.toList with
-        | [], [] => .ok cnst.type st
-        | pList, uList =>
-          if pList.length != uList.length then
-            .error { pos? := ctx.refPos?, msg := str% "universe level count mismatch" }
-          else
-            let us' :=
-              if !st.mctx.lvlAssigns.isEmpty && listAnyLevelMVar uList then
-                Array.mk (instNormLevelsPure st.mctx uList)
-              else us
-            .ok (substExprLevelParams cnst.levelParams us' cnst.type) st
-      | none =>
-        .error { pos? := ctx.refPos?, msg := str% "unknown constant" }
+    | .const nm us _ => inferConstTypePure ctx st nm us
     | .app f a _ =>
-      let (headFn, appArgs) := getAppFnArgs e
-      let fastTy? : Option Ix.Expr := match headFn with
-        | .const nm _ _ =>
-          if appArgs.size == 6 &&
-             (nm == Name.mkStr2 (str% "HAdd") (str% "hAdd") || nm == Name.mkStr2 (str% "HSub") (str% "hSub") ||
-              nm == Name.mkStr2 (str% "HMul") (str% "hMul") || nm == Name.mkStr2 (str% "HDiv") (str% "hDiv") ||
-              nm == Name.mkStr2 (str% "HMod") (str% "hMod") || nm == Name.mkStr2 (str% "HPow") (str% "hPow")) then
-            some (appArgs.getD 2 e)
-          else if appArgs.size == 3 && nm == Name.mkStr2 (str% "OfNat") (str% "ofNat") then
-            some (appArgs.getD 0 e)
-          else if (appArgs.size == 3 && (nm == Name.simple (str% "Eq") || nm == Name.simple (str% "Ne"))) ||
-                  (appArgs.size == 4 &&
-                   (nm == Name.mkStr2 (str% "LE") (str% "le") || nm == Name.mkStr2 (str% "LT") (str% "lt") ||
-                    nm == Name.mkStr2 (str% "GT") (str% "gt") || nm == Name.mkStr2 (str% "GE") (str% "ge"))) ||
-                  (appArgs.size == 2 &&
-                   (nm == Name.simple (str% "And") || nm == Name.simple (str% "Or") || nm == Name.simple (str% "Iff"))) ||
-                  (appArgs.size == 1 && nm == Name.simple (str% "Not")) then
-            some Expr.mkProp
-          else none
-        | _ => none
-      match fastTy? with
+      match inferAppFastTyPure e with
       | some ty => .ok ty st
       | none =>
         match inferTypePure ctx st fuel f with
@@ -1064,9 +1112,12 @@ def inferTypePure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ela
           match stripMData fTypeWhnf with
           | .forallE _ _ body _ _ => .ok (instantiate1 body a) st1
           | _ =>
-            let (codLvl, st2) := mkFreshLevelMVarPure st1
-            let (codTy, st3) := mkFreshExprMVarPure ctx st2 (Expr.mkSort codLvl)
-            .ok codTy st3
+            match getAppFn (stripMData fTypeWhnf) with
+            | .mvar _ _ =>
+              let (codLvl, st2) := mkFreshLevelMVarPure st1
+              let (codTy, st3) := mkFreshExprMVarPure ctx st2 (Expr.mkSort codLvl)
+              .ok codTy st3
+            | _ => .error { pos? := ctx.refPos?, msg := str% "application function expected" }
     | .lam nm dom body bi _ =>
       match inferTypePure ctx st fuel dom with
       | .error err => .error err
@@ -1080,12 +1131,7 @@ def inferTypePure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ela
       match inferTypePure ctx st fuel dom with
       | .error err => .error err
       | .ok domTy st1 =>
-        let domTyWhnf := whnfPure ctx st1 fuel domTy
-        let (u1, st2) := match stripMData domTyWhnf with
-          | .sort u _ =>
-            let u' := if !hasLevelMVar u || st1.mctx.lvlAssigns.isEmpty then u else instantiateLevelMVarsPure st1.mctx 32 u
-            (normalizeLevel u', st1)
-          | _ => mkFreshLevelMVarPure st1
+        let (u1, st2) := extractSortLevelPure ctx st1 fuel domTy
         let resBody :=
           if !hasLooseBVars body then inferTypePure ctx st2 fuel body
           else
@@ -1094,12 +1140,7 @@ def inferTypePure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ela
         match resBody with
         | .error err => .error err
         | .ok bodyTy st4 =>
-          let bodyTyWhnf := whnfPure ctx st4 fuel bodyTy
-          let (u2, st5) := match stripMData bodyTyWhnf with
-            | .sort v _ =>
-              let v' := if !hasLevelMVar v || st4.mctx.lvlAssigns.isEmpty then v else instantiateLevelMVarsPure st4.mctx 32 v
-              (normalizeLevel v', st4)
-            | _ => mkFreshLevelMVarPure st4
+          let (u2, st5) := extractSortLevelPure ctx st4 fuel bodyTy
           .ok (Expr.mkSort (normalizeLevel (Level.mkIMax u1 u2))) st5
     | .letE nm ty val body _ _ =>
       let (_, fvarExpr, ctx', st1) := pushLocalDeclPure ctx st nm ty .default default (some val) (some .value) false
@@ -1107,28 +1148,7 @@ def inferTypePure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ela
     | .proj structName idx s _ =>
       match inferTypePure ctx st fuel s with
       | .error err => .error err
-      | .ok sTy st1 =>
-        let sTyWhnf := whnfPure ctx st1 fuel sTy
-        let (sHead, sArgs) := getAppFnArgs sTyWhnf
-        match sHead with
-        | .const indName us _ =>
-          match st1.env.find? indName with
-          | some (.inductInfo ival) =>
-            match ival.ctors[0]? with
-            | some ctorName =>
-              match st1.env.find? ctorName with
-              | some (.ctorInfo cval) =>
-                let initTy := substExprLevelParams cval.cnst.levelParams us cval.cnst.type
-                let params := sArgs.toList.take ival.numParams
-                let currTy := applyProjParamsPure ctx st1 fuel params initTy
-                let currTy := applyPrevProjsPure ctx st1 fuel structName s idx 0 currTy
-                match stripMData (whnfPure ctx st1 fuel currTy) with
-                | .forallE _ dom _ _ _ => .ok dom st1
-                | _ => .error { pos? := ctx.refPos?, msg := str% "invalid field projection index" }
-              | _ => .error { pos? := ctx.refPos?, msg := str% "constructor not found for projection" }
-            | none => .error { pos? := ctx.refPos?, msg := str% "inductive has no constructors for projection" }
-          | _ => .error { pos? := ctx.refPos?, msg := str% "not an inductive type in projection" }
-        | _ => .error { pos? := ctx.refPos?, msg := str% "cannot infer type of projection" }
+      | .ok sTy st1 => inferProjFieldTypePure ctx st1 fuel structName idx s sTy
     | .mdata _ inner _ =>
       inferTypePure ctx st fuel inner
 
@@ -1161,12 +1181,15 @@ def assignMVarPatternPure (ctx : ElabContext) (st : ElabState)
       | none => st
     (true, { st1 with mctx := st1.mctx.assignExpr mvarId rhs })
   else
+    let rec nameMem (t : Ix.Name) : List Ix.Name → Bool
+      | [] => false
+      | x :: xs => if x == t then true else nameMem t xs
     let rec collectDistinctFVars : List Ix.Expr → List Ix.Name → Option (Array Ix.Name)
       | [], revAcc => some (Array.mk revAcc.reverse)
       | arg :: rest, revAcc =>
         match stripMData arg with
         | .fvar fvId _ =>
-          if revAcc.any (· == fvId) then none
+          if nameMem fvId revAcc then none
           else collectDistinctFVars rest (fvId :: revAcc)
         | _ => none
     match collectDistinctFVars args.toList [] with
@@ -1295,33 +1318,40 @@ def isDefEqStructStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr
       some (recEq ctx' st1 (Expr.mkApp t fv) (instantiate1 b2 fv))
     | _ => none
 
-/-- Split helper for `isDefEqWhnfStep`: compare binder/sort WHNF heads (keeps choices small). -/
+/-- Split helper for `isDefEqWhnfStep`: compare binder/sort WHNF heads (keeps choices small).
+    Requires both spines to have empty arguments so unreduced applications never collide. -/
 def isDefEqWhnfBinderStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr → Bool × ElabState)
     (ctx : ElabContext) (st : ElabState)
-    (twFn swFn : Ix.Expr) : Option (Bool × ElabState) :=
+    (twFn swFn : Ix.Expr) (twArgs swArgs : Array Ix.Expr) : Option (Bool × ElabState) :=
   match twFn with
   | .sort u _ =>
-    match swFn with
-    | .sort v _ => some (isLevelDefEqPure st 32 u v)
-    | _ => some (false, st)
+    if !twArgs.isEmpty || !swArgs.isEmpty then some (false, st)
+    else
+      match swFn with
+      | .sort v _ => some (isLevelDefEqPure st 32 u v)
+      | _ => some (false, st)
   | .lam nm1 d1 b1 bi1 _ =>
-    match swFn with
-    | .lam _ d2 b2 _ _ =>
-      let (domOk, st1) := recEq ctx st d1 d2
-      if !domOk then some (false, st1)
-      else
-        let (_, fv, ctx', st2) := pushLocalDeclPure ctx st1 nm1 d1 bi1 default
-        some (recEq ctx' st2 (instantiate1 b1 fv) (instantiate1 b2 fv))
-    | _ => some (false, st)
+    if !twArgs.isEmpty || !swArgs.isEmpty then some (false, st)
+    else
+      match swFn with
+      | .lam _ d2 b2 _ _ =>
+        let (domOk, st1) := recEq ctx st d1 d2
+        if !domOk then some (false, st1)
+        else
+          let (_, fv, ctx', st2) := pushLocalDeclPure ctx st1 nm1 d1 bi1 default
+          some (recEq ctx' st2 (instantiate1 b1 fv) (instantiate1 b2 fv))
+      | _ => some (false, st)
   | .forallE nm1 d1 b1 bi1 _ =>
-    match swFn with
-    | .forallE _ d2 b2 _ _ =>
-      let (domOk, st1) := recEq ctx st d1 d2
-      if !domOk then some (false, st1)
-      else
-        let (_, fv, ctx', st2) := pushLocalDeclPure ctx st1 nm1 d1 bi1 default
-        some (recEq ctx' st2 (instantiate1 b1 fv) (instantiate1 b2 fv))
-    | _ => some (false, st)
+    if !twArgs.isEmpty || !swArgs.isEmpty then some (false, st)
+    else
+      match swFn with
+      | .forallE _ d2 b2 _ _ =>
+        let (domOk, st1) := recEq ctx st d1 d2
+        if !domOk then some (false, st1)
+        else
+          let (_, fv, ctx', st2) := pushLocalDeclPure ctx st1 nm1 d1 bi1 default
+          some (recEq ctx' st2 (instantiate1 b1 fv) (instantiate1 b2 fv))
+      | _ => some (false, st)
   | _ => none
 
 /-- Split helper for `isDefEqWhnfStep`: compare const/fvar/proj WHNF heads (keeps choices small). -/
@@ -1346,7 +1376,9 @@ def isDefEqWhnfAtomStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Ex
   | .proj sn1 idx1 e1 _ =>
     match swFn with
     | .proj sn2 idx2 e2 _ =>
-      if sn1 == sn2 && idx1 == idx2 then recEq ctx st e1 e2
+      if sn1 == sn2 && idx1 == idx2 then
+        let (eOk, st1) := recEq ctx st e1 e2
+        if eOk then allExprDefEqWith recEq ctx st1 twArgs.toList swArgs.toList else (false, st1)
       else (false, st)
     | _ => (false, st)
   | _ => (false, st)
@@ -1363,7 +1395,7 @@ def isDefEqWhnfStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr �
     match swFn with
     | .mvar mId _ => assignMVarPatternPure ctx st mId swArgs tW
     | _ =>
-      match isDefEqWhnfBinderStep recEq ctx st twFn swFn with
+      match isDefEqWhnfBinderStep recEq ctx st twFn swFn twArgs swArgs with
       | some res => res
       | none => isDefEqWhnfAtomStep recEq ctx st twFn swFn twArgs swArgs
 

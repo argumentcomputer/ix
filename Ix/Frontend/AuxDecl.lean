@@ -1,5 +1,5 @@
 /-
-  Ix.Frontend.AuxGen: Surgery-Free Auxiliary Definition Generator for the Ix Frontend.
+  Ix.Frontend.AuxDecl: Surgery-Free Auxiliary Definition Generator for the Ix Frontend.
 
   Because the Ix Frontend canonicalizes mutual inductive blocks and constructor
   orders BEFORE generating recursors and auxiliary definitions (`Ix.Frontend.CanonBlock`),
@@ -8,7 +8,7 @@
   zero post-hoc environment surgery!
 
   Written with pure structural recursion (zero `Id.run do`, `for ... in`, `let mut`,
-  or `Array.forIn'`) so `IxCC` compiles `AuxGen` cleanly with zero higher-order
+  or `Array.forIn'`) so `IxCC` compiles `AuxDecl` cleanly with zero higher-order
   `ForIn`/`StateT` monomorphization overhead.
 -/
 module
@@ -17,7 +17,7 @@ public import Ix.Frontend.CanonBlock
 
 @[expose] public section
 
-namespace Ix.Frontend.AuxGen
+namespace Ix.Frontend.AuxDecl
 
 open Ix.Frontend
 open Ix.Frontend.Elab
@@ -47,7 +47,7 @@ def natToStrAux : Nat → Nat → String → String
 def natToStrPure (n : Nat) : String :=
   if n == 0 then str% "0" else natToStrAux 16 n (str% "")
 
-/-- A local binder declaration in pure FVar space for `AuxGen`. -/
+/-- A local binder declaration in pure FVar space for `AuxDecl`. -/
 structure AuxLocalDecl where
   fvarId     : Ix.Name
   binderName : Ix.Name
@@ -347,10 +347,68 @@ def buildRecursorRulesLoop
         paramFVarsList prefixDecls minorByCtor rest
         ({ ctor := ctor.cnst.name, nfields := ctor.numFields, rhs } :: revRules)
 
+/-- Peel leading `∀` binders from an expression (bounded by `fuel`). -/
+def peelForallsAux : Nat → Ix.Expr → Ix.Expr
+  | 0, e => e
+  | fuel + 1, e =>
+    match stripMData e with
+    | .forallE _ _ b _ _ => peelForallsAux fuel b
+    | other => other
+
+/-- Check whether `e` contains `.fvar fvId` anywhere. -/
+def exprMentionsFVar (fvId : Ix.Name) : Ix.Expr → Bool
+  | .fvar n _ => n == fvId
+  | .app f a _ => exprMentionsFVar fvId f || exprMentionsFVar fvId a
+  | .lam _ d b _ _ => exprMentionsFVar fvId d || exprMentionsFVar fvId b
+  | .forallE _ d b _ _ => exprMentionsFVar fvId d || exprMentionsFVar fvId b
+  | .letE _ t v b _ _ => exprMentionsFVar fvId t || exprMentionsFVar fvId v || exprMentionsFVar fvId b
+  | .mdata _ e _ => exprMentionsFVar fvId e
+  | .proj _ _ e _ => exprMentionsFVar fvId e
+  | _ => false
+
+def exprListMentionsFVar (fvId : Ix.Name) : List Ix.Expr → Bool
+  | [] => false
+  | e :: rest => exprMentionsFVar fvId e || exprListMentionsFVar fvId rest
+
+def lookupAuxDeclDomain (fvId : Ix.Name) : List AuxLocalDecl → Option Ix.Expr
+  | [] => none
+  | d :: rest => if d.fvarId == fvId then some d.domain else lookupAuxDeclDomain fvId rest
+
+/-- Check whether a type expression `ty` lives in `Prop` (`ty : Prop`), used for Lean's
+    subsingleton large-elimination rule on 1-constructor `Prop` inductives. -/
+def isPropTypeExpr (env : IxElabEnv) (localDecls : List AuxLocalDecl) (ty : Ix.Expr) : Bool :=
+  let body := peelForallsAux 64 ty
+  let (hd, _) := getAppFnArgs (stripMData body)
+  match hd with
+  | .const nm _ _ =>
+    match env.find? nm with
+    | some ci =>
+      match stripMData (peelForallsAux 64 ci.getCnst.type) with
+      | .sort (.zero _) _ => true
+      | _ => false
+    | none => false
+  | .fvar fvId _ =>
+    match lookupAuxDeclDomain fvId localDecls with
+    | some dom =>
+      match stripMData (peelForallsAux 64 dom) with
+      | .sort (.zero _) _ => true
+      | _ => false
+    | none => false
+  | _ => false
+
+/-- Every field of a 1-constructor `Prop` inductive supporting large elimination must either
+    appear in the constructor's return-type index arguments or live in `Prop`. -/
+def fieldsAllowLargeElim (env : IxElabEnv) (localDecls : List AuxLocalDecl)
+    (idxArgs : List Ix.Expr) : List AuxLocalDecl → Bool
+  | [] => true
+  | d :: rest =>
+    (exprListMentionsFVar d.fvarId idxArgs || isPropTypeExpr env localDecls d.domain) &&
+    fieldsAllowLargeElim env localDecls idxArgs rest
+
 /-- Generate the canonical recursor (`Ix.RecursorVal`) for target inductive `targetIdx`
     in a canonicalized mutual inductive block `items : Array (Ix.InductiveVal × Array Ix.ConstructorVal)`. -/
 def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.ConstructorVal))
-    (targetIdx : Nat) : Option Ix.RecursorVal :=
+    (targetIdx : Nat) (env : IxElabEnv := IxElabEnv.empty) : Option Ix.RecursorVal :=
   let itemsList := items.toList
   match listGet? itemsList targetIdx with
   | none => none
@@ -378,7 +436,20 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
       | _       => false
 
     let totalCtors := countTotalCtors itemsList 0
-    let elimIntoAnySort : Bool := !isPropInd || totalCtors ≤ 1
+    let elimIntoAnySort : Bool :=
+      if !isPropInd then true
+      else if totalCtors == 0 then true
+      else if totalCtors == 1 then
+        match targetCtors.toList with
+        | [c0] =>
+          let c0AfterParams := applyParamsToType paramFVarsList c0.cnst.type
+          let (_, c0FieldDecls, c0RetTy) :=
+            openForallTelescope c0.numFields c0AfterParams (str% "le") 0 #[] #[]
+          let (_, c0RetArgs) := getAppFnArgs c0RetTy
+          let c0IdxArgs := (arraySlice c0RetArgs nParams c0RetArgs.size).toList
+          fieldsAllowLargeElim env (paramDecls.toList ++ c0FieldDecls.toList) c0IdxArgs c0FieldDecls.toList
+        | _ => false
+      else false
     let uMotiveBase := Name.simple (str% "u_motive")
     let uMotiveName : Ix.Name :=
       if listHasName uMotiveBase baseLevelParams.toList then Name.simple (str% "u_motive_1")
@@ -675,7 +746,7 @@ def addAuxsLoop (canonItems : Array (Ix.InductiveVal × Array Ix.ConstructorVal)
   | [], _, env => env
   | (iv, ctors) :: rest, idx, env =>
     let env' :=
-      match generateBlockRecursor canonItems idx with
+      match generateBlockRecursor canonItems idx env with
       | none => env
       | some recVal =>
         let env := env.addConst (.recInfo recVal)
@@ -701,4 +772,4 @@ def registerCanonicalInductiveBlock (env : IxElabEnv)
   let env1 := addIndsAndCtorsLoop itemsList env
   addAuxsLoop canonItems itemsList 0 env1
 
-end Ix.Frontend.AuxGen
+end Ix.Frontend.AuxDecl

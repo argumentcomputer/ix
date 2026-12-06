@@ -177,9 +177,9 @@ def buildElabArtifacts (srcText : String) (fileName : String)
         | .ok env => .ok env
         | .error err => .error s!"elab (CorePure): {err}"
       let liteEnv ← compileClosedEnvLite elabEnv
-      let some (_, lastDig) := lastElem? liteEnv.named
-        | throw "elab: no named constants in E12-lite environment"
-      let outputAddr := addressOfDigestWords lastDig
+      let some (_, targetDig) := resolveSingleConstTarget stx liteEnv
+        | throw "elab: no claimable final user declaration in E12-lite environment"
+      let outputAddr := addressOfDigestWords targetDig
       let claim : Ixon.ElabClaim := {
         kind := .singleConst
         seedPrelude
@@ -191,12 +191,13 @@ def buildElabArtifacts (srcText : String) (fileName : String)
       }
       return (claim, stxBytes, none, liteEnv.consts.length)
     else
+      let modIdx ← buildModuleIndex stx
+      let some lastDecl := lastElem? modIdx.decls.toList
+        | throw "elab: no user declarations in module"
       let elabEnv ← elabModuleSyntax stx IxElabEnv.empty seedPrelude
       let (ixonEnv, _cenv) ← compileElabEnvToIxon elabEnv
-      let some lastName := elabEnv.constOrder.head?
-        | throw "elab: no constants elaborated"
-      let some outputAddr := ixonEnv.getAddr? (Ix.Frontend.Name.rehash lastName)
-        | throw s!"elab: constant '{lastName}' missing from compiled Ixon.Env"
+      let some outputAddr := ixonEnv.getAddr? (Ix.Frontend.Name.rehash lastDecl.fullName)
+        | throw s!"elab: constant '{lastDecl.fullName}' missing from compiled Ixon.Env"
       let claim : Ixon.ElabClaim := {
         kind := .singleConst
         seedPrelude

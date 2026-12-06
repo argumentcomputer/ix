@@ -143,9 +143,14 @@ def utf8CharCountAcc : ByteList → Nat → Nat
 
 def utf8CharCount (s : Sym) : Nat := utf8CharCountAcc s 0
 
+/-- First-order conversion from `List UInt8` to `Sym`. -/
+def ofUInt8List : List UInt8 → Sym
+  | [] => .nil
+  | b :: rest => .cons b.toNat (ofUInt8List rest)
+
 /-- Host-only conversion: `String → Sym` (UTF-8 bytes). -/
 def ofString (s : String) : Sym :=
-  s.toUTF8.data.toList.foldr (fun b acc => .cons b.toNat acc) .nil
+  ofUInt8List s.toUTF8.data.toList
 
 /-- Host-only conversion: `Sym → ByteArray`. -/
 def toByteArray (s : Sym) : ByteArray :=
@@ -375,7 +380,7 @@ def toString (s : Sym) : String :=
   if h : validateUtf8 s = true then
     String.ofByteArray (toByteArray s) (validateUtf8_isValidUTF8 s h)
   else
-    String.ofByteArray ByteArray.empty (by decide)
+    String.ofByteArray ByteArray.empty (ByteArray.IsValidUTF8.intro [] rfl)
 
 /-- Exact decimal formatting of any `Nat` into `Sym` (pure `Nat` div/mod, no `String`, no truncation).
     For every `n : Nat`, `n + 1` strictly bounds the decimal digit count (`⌊log₁₀ n⌋ + 1 ≤ n + 1`),
@@ -485,8 +490,8 @@ namespace FSourceInfo
 def toIxSourceInfo : FSourceInfo → Ix.SourceInfo
   | .none => .none
   | .original hasNl startPos stopPos =>
-    let emptyStr := String.ofByteArray (ByteArray.mk (Array.mk [])) (by decide)
-    let nlStr := String.ofByteArray (ByteArray.mk (Array.mk [UInt8.ofNat 10])) (by decide)
+    let emptyStr := Sym.toString .nil
+    let nlStr := Sym.toString (.cons 10 .nil)
     let trailing : Ix.Substring := { str := emptyStr, startPos := 0, stopPos := 0 }
     if hasNl then
       .original { str := nlStr, startPos := 0, stopPos := 1 } startPos trailing stopPos
@@ -538,12 +543,13 @@ meta def mkUInt8ListTerm (bytes : List UInt8) : Term :=
     (fun b acc => Unhygienic.run `(List.cons (UInt8.ofNat $(quote b.toNat)) $acc))
     (Unhygienic.run `(List.nil))
 
-/-- Compile-time constructor-based `String` literal (`String.ofByteArray ... (by decide)`):
-    has type `String` with ZERO `Lit.str` / `Obj::S` in IxCC! -/
+/-- Compile-time constructor-based `String` literal (`Sym.toString (s% "...")`):
+    has type `String` with ZERO `Lit.str` / `Obj::S` AND zero per-callsite `(by decide)`
+    `_proof_*` theorems in IxCC! -/
 syntax "str% " str : term
 macro_rules
   | `(str% $lit:str) =>
-    let xs := mkUInt8ListTerm lit.getString.toUTF8.data.toList
-    `(String.ofByteArray (ByteArray.mk (Array.mk $xs)) (by decide))
+    let symTerm := mkByteListTerm lit.getString.toUTF8.data.toList
+    `(Ix.Frontend.Sym.toString $symTerm)
 
 end Ix.Frontend

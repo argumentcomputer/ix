@@ -991,8 +991,9 @@ def parseModuleWithEnv (input : String) (_fileName : String := "<input>")
 
 /-- Parse a complete `.ix` / `.lean` source string into an `Stx` tree. -/
 def parseModule (input : String) (fileName : String := "<input>")
-    (env : IxParserEnv := defaultParserEnv) : Except String Stx := do
-  let (stx, _) ← parseModuleWithEnv input fileName env
-  return stx
+    (env : IxParserEnv := defaultParserEnv) : Except String Stx :=
+  match parseModuleWithEnv input fileName env with
+  | .ok (stx, _) => .ok stx
+  | .error e => .error e
 
 end Ix.Frontend.Parser
