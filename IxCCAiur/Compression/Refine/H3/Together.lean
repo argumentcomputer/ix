@@ -4,6 +4,7 @@ import IxCCAiur.Compression.Refine.H3.CompiledIxVMAggrE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMQrom
 import IxCCAiur.Compression.Refine.H3.FrontendOuterE2E
+import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowRefines
 import IxCCAiur.Frontend.CompiledEndToEnd
 import IxCCAiur.IxVM.CompiledEndToEnd
 import Ix.Cert.IxVMBridge.EndToEnd
