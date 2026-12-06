@@ -683,17 +683,45 @@ private def closureDecisions (P : Program) (nonRec : Src.NatSet) : List Decision
       { caller := f, callee := g
         mask := sites.foldl (init := []) fun acc (g', m) => if g' == g then orMask acc m else acc }
 
+mutual
+
+/-- Whether `e` directly applies (`.app`) one of the callee parameters marked `true` in `mask`
+(parameter `p` sits at level `p`, i.e., de Bruijn index `d - 1 - p` at depth `d`). -/
+private def expAppsMasked (mask : List Bool) (d : Nat) : Exp → Bool
+  | .bind _ b e => bindAppsMasked mask d b || expAppsMasked mask (d + 1) e
+  | .join n _ b e => expAppsMasked mask (d + n) b || expAppsMasked mask d e
+  | .case _ alts dflt => altsAppsMasked mask d alts || optAppsMasked mask d dflt
+  | .tick e => expAppsMasked mask d e
+  | .jump .. | .ret _ | .trap => false
+
+private def bindAppsMasked (mask : List Bool) (d : Nat) : Bind → Bool
+  | .app (.var i) _ => i < d && mask.getD (d - 1 - i) false
+  | .fn ps b => expAppsMasked mask (d + ps.length) b
+  | _ => false
+
+private def altsAppsMasked (mask : List Bool) (d : Nat) : List Alt → Bool
+  | [] => false
+  | .mk _ n b :: rest => expAppsMasked mask (d + n) b || altsAppsMasked mask d rest
+
+private def optAppsMasked (mask : List Bool) (d : Nat) : Option Exp → Bool
+  | none => false
+  | some e => expAppsMasked mask d e
+
+end
+
 /-- Lean's `@[specialize]` default for fixed instance and higher-order
 arguments: in every caller, specialise each self-recursive callee on the
 parameters it passes unchanged to itself (sites whose masked arguments are
 all unknown are left alone by the pass), and each non-recursive callee on the
-arguments that are known closures (`closureDecisions`: otherwise a callee too
-large to inline keeps them as closure cells after P8). Each caller's callees are taken
-once each, in first-call order, and their masks looked up in a map. Higher-order
-callees (whose bodies contain an unknown `.app`, such as `forIn'.loop` or
-`List.map`) and the closure decisions are ordered ahead of first-order callees so
-budget capping never starves closure-eliminating specializations. The first `maxSpecs` decisions are
-kept (at most `maxCertDecisions`), of callees of at most `maxCertMask` parameters. -/
+arguments that are known closures it directly applies (`closureDecisions`:
+otherwise a callee too large to inline keeps them as closure cells after P8).
+Each caller's callees are taken once each, in first-call order, and their masks
+looked up in a map. Decisions are prioritized in 3 tiers so budget capping never
+starves recursive loop specializations: (1) recursive higher-order callees
+(whose bodies contain an unknown `.app`), (2) non-recursive `closureDecisions`
+whose callee applies a masked parameter, and (3) first-order recursive callees.
+The first `maxSpecs` decisions are kept (at most `maxCertDecisions`), of
+callees of at most `maxCertMask` parameters. -/
 def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
   let masks : Src.NatMap (List Bool) := Src.NatMap.ofList (P.globalList.map fun (g, gd) => (g, fixedMask g gd))
   let hoCallees : Src.NatSet :=
@@ -709,9 +737,14 @@ def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
   let nonRec : Src.NatSet :=
     P.globalList.foldl (init := .leaf) fun s (g, gd) =>
       if !gd.ps.isEmpty && !gd.body.sites.contains g then s.insert g else s
-  let eligible0 := (ds ++ closureDecisions P nonRec).filter (·.mask.length ≤ maxCertMask)
-  let (hoDs, foDs) := eligible0.partition fun d => hoCallees.contains d.callee || nonRec.contains d.callee
-  let eligible := hoDs ++ foDs
+  let recDs := ds.filter (·.mask.length ≤ maxCertMask)
+  let (recHoDs, recFoDs) := recDs.partition fun d => hoCallees.contains d.callee
+  let cloDs := (closureDecisions P nonRec).filter fun d =>
+    d.mask.length ≤ maxCertMask &&
+    match P.global? d.callee with
+    | some gd => expAppsMasked d.mask gd.ps.length gd.body
+    | none => false
+  let eligible := recHoDs ++ cloDs ++ recFoDs
   let cap := min B.maxSpecs maxCertDecisions
   let chosen :=
     if eligible.length ≤ cap then eligible

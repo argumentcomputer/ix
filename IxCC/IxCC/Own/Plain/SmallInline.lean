@@ -259,6 +259,13 @@ structure InlineCallee where
 
 abbrev InlineEnv := Src.NatMap InlineCallee
 
+/-- Whether `c` is a small constant-bound counted loop (`natBlt pi N`, `2 ≤ N ≤ 16`)
+that downstream constant-bound loop unrolling should specialize before inlining. -/
+def isConstCountedLoop : Code → Bool
+  | .bind vc (.prim .natBlt [.var _, .lit (.nat N)]) (.case vc' _ none) =>
+    vc == vc' && 2 ≤ N && N ≤ 16
+  | _ => false
+
 def buildInlineEnvWith (P : Program) (cyclic selfOnly : Src.NatSet) (counts : Src.NatMap Nat) : InlineEnv :=
   let exportsSet := Src.NatSet.ofList P.exports
   P.funList.foldl (fun env (g, fd) =>
@@ -273,8 +280,8 @@ def buildInlineEnvWith (P : Program) (cyclic selfOnly : Src.NatSet) (counts : Sr
         else env
       else if selfOnly.contains g && !exportsSet.contains g && !hasCloCtor fd.body &&
           isSelfTailOnly g fd.params.length fd.body && hasSelfTcall g fd.body && hasRet fd.body &&
-          returnsLocalCtor P.known .leaf fd.body &&
-          c ≤ maxSelfRecSize && counts.getD g 0 ≤ 2 then
+          ((returnsLocalCtor P.known .leaf fd.body && c ≤ maxSelfRecSize && counts.getD g 0 ≤ 2) ||
+           (!isConstCountedLoop fd.body && c ≤ maxSmallSize && counts.getD g 0 == 1)) then
         env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, false, c, true⟩
       else env
     else env) .leaf

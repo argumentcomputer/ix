@@ -1065,12 +1065,15 @@ private def selfRecNestedPairProg : Fir.Program :=
   | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 19)
   | _, _ => false
 
--- (b) Negative control: self-recursive helper returning a scalar `Nat` (not a constructor) must NOT
--- be inlined into a recursive `jp`.
+-- (b) Negative control: multi-use self-recursive helper returning a scalar `Nat` (not a
+-- constructor) must NOT be inlined into recursive `jp`s (avoids duplicating loop bodies).
 private def selfRecScalarProg : Fir.Program :=
   let f0 : Fir.Fun := {
     key := .const 992 [], params := [(0, .tobj)], vars := 10
-    body := .bind 1 (.call 1 [.var 0, .lit (.nat 0)]) (.ret (.var 1))
+    body :=
+      .bind 1 (.call 1 [.var 0, .lit (.nat 0)])
+        (.bind 2 (.call 1 [.var 0, .var 1])
+          (.ret (.var 2)))
   }
   let f1 : Fir.Fun := {
     key := .const 993 [], params := [(0, .tobj), (1, .tobj)], vars := 10
@@ -1087,12 +1090,12 @@ private def selfRecScalarProg : Fir.Program :=
     ctors := elideCtors, known := arrFuseKnown }
 
 #guard match (SmallInline.run selfRecScalarProg).fun? 0 with
-  | some fd0 => countCallsTo 1 fd0.body == 1
+  | some fd0 => countCallsTo 1 fd0.body == 2
   | none => false
 
-#guard match Fir.run selfRecScalarProg 30 0 [.lit (.nat 4)],
-             Fir.run (SmallInline.run selfRecScalarProg) 30 0 [.lit (.nat 4)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 10)
+#guard match Fir.run selfRecScalarProg 40 0 [.lit (.nat 4)],
+             Fir.run (SmallInline.run selfRecScalarProg) 40 0 [.lit (.nat 4)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 20)
   | _, _ => false
 
 -- (c) Negative control: non-recursive `jp` receiving mixed constructors (`pairInfoE` vs `consInfo`)
@@ -1564,7 +1567,11 @@ private def loopInnerJpU8Prog : Fir.Program :=
     startsWithZeroGuard fd1.body &&
     allDistinctIds (collectJpIds fd1.body) &&
     match extractFastPath boolTrueKey 40 fd1.body with
-    | some fast => countCallsTo 1 fast == 0 && countArrOpCode .push fast == 4
+    | some fast =>
+      countCallsTo 1 fast == 0 &&
+      countArrOpCode .replicate fast == 1 &&
+      countArrOpCode .set fast == 3 &&
+      countArrOpCode .push fast == 0
     | none => false
   | none => false
 
@@ -1592,6 +1599,196 @@ private def loopInnerJpU8Prog : Fir.Program :=
 #guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 2), .lit (.nat 6)],
              Fir.run (FirOpt.run loopInnerJpU8Prog) 40 0 [.lit (.nat 2), .lit (.nat 6)] with
   | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+-- (e) Empty-accumulator guard fallback: calling the push loop with a non-empty accumulator array
+-- falls back cleanly via `jSlow` and preserves exact `Fir.run` parity.
+private def loopNonEmptyAccProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1010 [], params := [(0, .tobj)], vars := 12
+    body :=
+      .bind 1 (.prim (.arr .replicate) [.lit (.nat 6), .lit (.nat 9)])
+        (.bind 2 (.prim (.arr .replicate) [.var 0, .lit (.nat 42)])
+          (.bind 3 (.call 1 [.var 1, .var 2, .lit (.nat 0)]) (.ret (.var 3))))
+  }
+  let f1 := (loopInnerJpU8Prog.fun? 1).get!
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match Fir.run loopNonEmptyAccProg 40 0 [.lit (.nat 2)],
+             Fir.run (LoopUnroll.run loopNonEmptyAccProg) 40 0 [.lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+#guard match Fir.run loopNonEmptyAccProg 40 0 [.lit (.nat 0)],
+             Fir.run (LoopUnroll.run loopNonEmptyAccProg) 40 0 [.lit (.nat 0)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+-- (f) Guard-hoisted straight-line constant-index array specialization:
+-- 4 constant-index `arrGet`/`arrSet` checks across nested non-recursive join points collapse
+-- into 1 hoisted length guard + straight-line `arrGet`/`arrSet`, with `jSlow` short-array fallback.
+private def straightConstIdxProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1011 [], params := [(0, .tobj)], vars := 8
+    body :=
+      .bind 1 (.prim (.arr .replicate) [.var 0, .lit (.nat 5)])
+        (.bind 2 (.call 1 [.var 1]) (.ret (.var 2)))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1012 [], params := [(0, .tobj)], vars := 30, joins := 4
+    body :=
+      .bind 1 (.prim (.arr .size) [.var 0])
+        (.bind 2 (.prim .natBlt [.lit (.nat 0), .var 1])
+          (.jp 0 [3, 4] false
+            (.bind 5 (.prim .natBlt [.lit (.nat 1), .var 1])
+              (.jp 1 [6, 7] false
+                (.bind 8 (.prim .natBlt [.lit (.nat 2), .var 1])
+                  (.jp 2 [9, 10] false
+                    (.bind 11 (.prim .natBlt [.lit (.nat 3), .var 1])
+                      (.jp 3 [12, 13] false
+                        (.bind 14 (.prim (.arr .size) [.var 13])
+                          (.bind 15 (.prim .natBlt [.lit (.nat 0), .var 14])
+                            (.case 15
+                              [ .mk boolTrueKey
+                                  (.bind 16 (.prim (.arr .set) [.var 13, .lit (.nat 0), .var 12])
+                                    (.bind 17 (.prim (.arr .size) [.var 16])
+                                      (.bind 18 (.prim .natBlt [.lit (.nat 3), .var 17])
+                                        (.case 18
+                                          [ .mk boolTrueKey
+                                              (.bind 19 (.prim (.arr .set) [.var 16, .lit (.nat 3), .var 3])
+                                                (.ret (.var 19)))
+                                          , .mk boolFalseKey (.ret (.var 16)) ]
+                                          none))))
+                              , .mk boolFalseKey (.ret (.var 13)) ]
+                              none)))
+                        (.case 11
+                          [ .mk boolTrueKey
+                              (.bind 20 (.prim (.arr .get) [.var 10, .lit (.nat 3)])
+                                (.jmp 3 [.var 20, .var 10]))
+                          , .mk boolFalseKey (.jmp 3 [.lit (.nat 0), .var 10]) ]
+                          none)))
+                    (.case 8
+                      [ .mk boolTrueKey
+                          (.bind 21 (.prim (.arr .get) [.var 7, .lit (.nat 2)])
+                            (.jmp 2 [.var 21, .var 7]))
+                      , .mk boolFalseKey (.jmp 2 [.lit (.nat 0), .var 7]) ]
+                      none)))
+                (.case 5
+                  [ .mk boolTrueKey
+                      (.bind 22 (.prim (.arr .get) [.var 4, .lit (.nat 1)])
+                        (.jmp 1 [.var 22, .var 4]))
+                  , .mk boolFalseKey (.jmp 1 [.lit (.nat 0), .var 4]) ]
+                  none)))
+            (.case 2
+              [ .mk boolTrueKey
+                  (.bind 23 (.prim (.arr .get) [.var 0, .lit (.nat 0)])
+                    (.jmp 0 [.var 23, .var 0]))
+              , .mk boolFalseKey (.jmp 0 [.lit (.nat 0), .var 0]) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match (LoopUnroll.run straightConstIdxProg).fun? 1 with
+  | some fd1 =>
+    allDistinctIds (collectJpIds fd1.body) &&
+    match extractFastPath boolTrueKey 30 fd1.body with
+    | some fast =>
+      countArrOpCode .get fast == 4 &&
+      countArrOpCode .set fast == 2 &&
+      collectJpIds fast == []
+    | none => false
+  | none => false
+
+-- In-bounds fast path (`len = 6`) and short-array fallback (`len = 2`) preserve exact `Fir.run` parity.
+#guard match Fir.run straightConstIdxProg 30 0 [.lit (.nat 6)],
+             Fir.run (LoopUnroll.run straightConstIdxProg) 30 0 [.lit (.nat 6)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+#guard match Fir.run straightConstIdxProg 30 0 [.lit (.nat 2)],
+             Fir.run (LoopUnroll.run straightConstIdxProg) 30 0 [.lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+-- Negative control: straight-line function with only 2 constant-index checks (`< minStraightChecks`)
+-- is left untouched.
+private def straightTwoChecksProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1013 [], params := [(0, .tobj)], vars := 12
+    body :=
+      .bind 1 (.prim (.arr .size) [.var 0])
+        (.bind 2 (.prim .natBlt [.lit (.nat 0), .var 1])
+          (.case 2
+            [ .mk boolTrueKey
+                (.bind 3 (.prim .natBlt [.lit (.nat 1), .var 1])
+                  (.case 3
+                    [ .mk boolTrueKey (.bind 4 (.prim (.arr .get) [.var 0, .lit (.nat 1)]) (.ret (.var 4)))
+                    , .mk boolFalseKey (.ret (.lit (.nat 0))) ]
+                    none))
+            , .mk boolFalseKey (.ret (.lit (.nat 0))) ]
+            none))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match straightTwoChecksProg.fun? 0, (LoopUnroll.run straightTwoChecksProg).fun? 0 with
+  | some orig, some after => after.vars == orig.vars && after.joins == orig.joins
+  | _, _ => false
+
+-- (g) Single-use non-ctor variable-bound self-tail-rec helper inlining (`SmallInline`):
+-- inlines variable-bound array-returning loop `f1` into `f0`, while keeping constant-bound
+-- `2 ≤ N ≤ 16` loop `f2` un-inlined for `LoopUnroll`.
+private def selfRecVarBoundProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1014 [], params := [(0, .tobj), (1, .tobj)], vars := 8
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.var 0, .lit (.nat 3)])
+        (.bind 3 (.call 1 [.var 1, .var 2, .lit (.nat 0)])
+          (.bind 4 (.call 2 [.lit (.nat 0), .var 3, .lit (.nat 0)])
+            (.ret (.var 4))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1015 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 12
+    body :=
+      .bind 3 (.prim .natBlt [.var 2, .var 0])
+        (.case 3
+          [ .mk boolFalseKey (.ret (.var 1))
+          , .mk boolTrueKey
+              (.bind 4 (.prim .natAdd [.var 2, .lit (.nat 1)])
+                (.tcall 1 [.var 0, .var 1, .var 4])) ]
+          none)
+  }
+  let f2 : Fir.Fun := {
+    key := .const 1016 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 20
+    body :=
+      .bind 3 (.prim .natBlt [.var 0, .lit (.nat 4)])
+        (.case 3
+          [ .mk boolFalseKey (.ret (.var 2))
+          , .mk boolTrueKey
+              (.bind 4 (.prim (.arr .size) [.var 1])
+                (.bind 5 (.prim .natBlt [.var 0, .var 4])
+                  (.case 5
+                    [ .mk boolTrueKey
+                        (.bind 6 (.prim (.arr .get) [.var 1, .var 0])
+                          (.bind 7 (.prim .natAdd [.var 2, .var 6])
+                            (.bind 8 (.prim .natAdd [.var 0, .lit (.nat 1)])
+                              (.tcall 2 [.var 8, .var 1, .var 7]))))
+                    , .mk boolFalseKey (.ret (.var 2)) ]
+                    none))) ]
+          none)
+  }
+  { funs := Src.NatMap.ofDense [f0, f1, f2], size := 3, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match (SmallInline.run selfRecVarBoundProg).fun? 0 with
+  | some fd0 => countCallsTo 1 fd0.body == 0 && countCallsTo 2 fd0.body == 1
+  | none => false
+
+#guard match Fir.run selfRecVarBoundProg 40 0 [.lit (.nat 6), .lit (.nat 3)],
+             Fir.run (SmallInline.run selfRecVarBoundProg) 40 0 [.lit (.nat 6), .lit (.nat 3)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
   | _, _ => false
 
 end IxCCTests.Own.Plain.PlainTests

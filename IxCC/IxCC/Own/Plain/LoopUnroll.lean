@@ -35,6 +35,15 @@ def maxSpecFuel : Nat := 128
 /-- Maximum number of hoisted array-length guards per specialized loop. -/
 def maxGuards : Nat := 3
 
+/-- Maximum FIR node count of a straight-line function eligible for constant-index guard hoisting. -/
+def maxStraightSize : Nat := 400
+
+/-- Structural fuel bound for specializing a straight-line constant-index array function. -/
+def maxStraightFuel : Nat := 256
+
+/-- Minimum number of constant-index bounds checks on an array parameter to trigger hoisting. -/
+def minStraightChecks : Nat := 3
+
 /-- Clock multiplier for `LoopUnroll.run`: one target call on the fast path performs at most
 `maxUnroll` source loop iterations plus the final exit call. -/
 def clockMap (k : Nat) : Nat := (maxUnroll + 1) * k + maxUnroll
@@ -555,6 +564,276 @@ def wrapGuards (pVars : List Var) (kTrue kFalse : Key.CtorKey) (slowCode : Code)
         (code, nextV1 + 4)
       | _, _ => (slowCode, nextV1)
 
+/-! ## Empty-accumulator push-chain to `arrReplicate` + `arrSet` specialization -/
+
+def argMentions (s : Src.NatSet) : Arg → Bool
+  | .var x => s.contains x
+  | _ => false
+
+def argsMention (s : Src.NatSet) : List Arg → Bool
+  | [] => false
+  | a :: rest => argMentions s a || argsMention s rest
+
+def rhsMentions (s : Src.NatSet) : Rhs → Bool
+  | .arg a => argMentions s a
+  | .ctor _ as | .prim _ as | .call _ as => argsMention s as
+  | .proj x _ _ => s.contains x
+
+def isCallRhs : Rhs → Bool
+  | .call _ _ => true
+  | _ => false
+
+def argBoundIn (vars : List Var) : Arg → Bool
+  | .var x => vars.contains x
+  | _ => true
+
+/-- Split a straight-line `wrapBinds binds (.ret retArg)` code into `(binds, retArg)`. -/
+def splitBinds : Code → Option (List (Var × Rhs) × Arg)
+  | .ret a => some ([], a)
+  | .bind x r k => (splitBinds k).map fun (bs, a) => ((x, r) :: bs, a)
+  | _ => none
+
+/-- Match `.prim (.arr .push) [.var a, e]` without nested primitive case splits in proofs. -/
+def matchPush? : Rhs → Option (Var × Arg)
+  | .prim (.arr .push) [.var a, e] => some (a, e)
+  | _ => none
+
+/-- Split `binds` at the first `arrPush (.var accVar) e0` binding where `accVar ∈ pVars`. -/
+def findFirstPush (pVars : List Var) :
+    List (Var × Rhs) → Option (List (Var × Rhs) × Var × Var × Arg × List (Var × Rhs))
+  | [] => none
+  | (y, r) :: rest =>
+    match matchPush? r with
+    | some (a, e) =>
+      if pVars.contains a then some ([], y, a, e, rest)
+      else (findFirstPush pVars rest).map fun (pre, y0, a0, e0, tail) =>
+        ((y, r) :: pre, y0, a0, e0, tail)
+    | none =>
+      (findFirstPush pVars rest).map fun (pre, y0, a0, e0, tail) =>
+        ((y, r) :: pre, y0, a0, e0, tail)
+
+/-- Rewrite a linear `arrPush` chain starting at `cur` (step `idx ≥ 1`) into `arrSet cur idx e`.
+Every non-chain binding and pushed element must avoid reading `dead ∪ {cur}` and must not shadow
+them; `retArg` is checked afterward to avoid `deadF` (allowing the final chain head `finalCur`). -/
+def rewritePushTail (dead : Src.NatSet) (cur : Var) (idx : Nat) :
+    List (Var × Rhs) → Option (List (Var × Rhs) × Nat × Var × Src.NatSet)
+  | [] => some ([], idx, cur, dead)
+  | (y, r) :: rest =>
+    if dead.contains y || y == cur || isCallRhs r then none
+    else
+      match matchPush? r with
+      | some (a, e) =>
+        if a == cur then
+          if argMentions (dead.insert cur) e then none
+          else
+            (rewritePushTail (dead.insert cur) y (idx + 1) rest).map fun (rest', tot, fin, deadF) =>
+              ((y, .prim (.arr .set) [.var cur, .lit (.nat idx), e]) :: rest', tot, fin, deadF)
+        else
+          if rhsMentions (dead.insert cur) r then none
+          else
+            (rewritePushTail dead cur idx rest).map fun (rest', tot, fin, deadF) =>
+              ((y, r) :: rest', tot, fin, deadF)
+      | none =>
+        if rhsMentions (dead.insert cur) r then none
+        else
+          (rewritePushTail dead cur idx rest).map fun (rest', tot, fin, deadF) =>
+            ((y, r) :: rest', tot, fin, deadF)
+
+/-- If unrolled straight-line `fastCode` builds an array by pushing `K ≥ 2` elements linearly onto
+a parameter `accVar`, guard `arrSize accVar == 0` right before the first push (falling back to
+`jSlow` when non-empty) and replace the `K` pushes with `arrReplicate K e0` + `K - 1` `arrSet`s. -/
+def optEmptyPushCode (pVars : List Var) (kT kF : Key.CtorKey) (jSlow : JoinId)
+    (fastCode : Code) (nextV : Nat) : Code × Nat :=
+  if varBoundCode fastCode > nextV then (fastCode, nextV)
+  else
+    match splitBinds fastCode with
+    | none => (fastCode, nextV)
+    | some (binds, retArg) =>
+      match findFirstPush pVars binds with
+      | none => (fastCode, nextV)
+      | some (preBinds, y0, accVar, e0, tailBinds) =>
+        let dead0 : Src.NatSet := Src.NatSet.insert .leaf accVar
+        if dead0.contains y0 || preBinds.any (fun b => isCallRhs b.2) ||
+            !argBoundIn (pVars ++ preBinds.map Prod.fst) e0 then
+          (fastCode, nextV)
+        else
+          match rewritePushTail dead0 y0 1 tailBinds with
+          | none => (fastCode, nextV)
+          | some (tailBinds', totalCount, _, deadF) =>
+            if totalCount < 2 || argMentions deadF retArg then
+              (fastCode, nextV)
+            else
+              let vSz := nextV
+              let vEq := nextV + 1
+              let fastTail :=
+                .bind y0 (.prim (.arr .replicate) [.lit (.nat totalCount), e0])
+                  (wrapBinds tailBinds' (.ret retArg))
+              let guardedTail :=
+                .bind vSz (.prim (.arr .size) [.var accVar])
+                  (.bind vEq (.prim .natBeq [.var vSz, .lit (.nat 0)])
+                    (.case vEq [.mk kT fastTail, .mk kF (.jmp jSlow [])] none))
+              (wrapBinds preBinds guardedTail, nextV + 2)
+
+/-! ## Guard-hoisted straight-line constant-index array specialization -/
+
+private def bumpStraightStat (aIdx bound : Nat) : List (Nat × Nat × Nat) → List (Nat × Nat × Nat)
+  | [] => [(aIdx, bound, 1)]
+  | (a, b, cnt) :: rest =>
+    if a == aIdx then (a, max b bound, cnt + 1) :: rest
+    else (a, b, cnt) :: bumpStraightStat aIdx bound rest
+
+private def bindStraightJpParams (env : Src.NatMap ScanFact) :
+    List Var → List (Option ScanFact) → Src.NatMap ScanFact
+  | p :: ps, some f :: fs => bindStraightJpParams (env.insert p f) ps fs
+  | p :: ps, none :: fs => bindStraightJpParams (env.erase p) ps fs
+  | p :: ps, [] => bindStraightJpParams (env.erase p) ps []
+  | [], _ => env
+
+mutual
+private def collectStraightGuards (env : Src.NatMap ScanFact)
+    (jpEnv : Src.NatMap (List (Option ScanFact))) (stats : List (Nat × Nat × Nat)) :
+    Code → Src.NatMap (List (Option ScanFact)) × List (Nat × Nat × Nat)
+  | .bind x r k =>
+    let (f?, stats') :=
+      match r with
+      | .arg a => (scanArgFact env a, stats)
+      | .prim (.arr .size) [a] =>
+        match scanArgFact env a with
+        | some (.param aIdx) => (some (.arrSizeOf aIdx), stats)
+        | _ => (none, stats)
+      | .prim (.arr .set) [a, _, _] | .prim (.arr .push) [a, _] =>
+        match scanArgFact env a with
+        | some (.param aIdx) => (some (.param aIdx), stats)
+        | _ => (none, stats)
+      | .prim (.word .w8 .toNat) [_] => (some .u8Nat, stats)
+      | .prim .natAdd [a1, a2] =>
+        match scanArgFact env a1, scanArgFact env a2 with
+        | some (.litNat m), some (.litNat n) => (some (.litNat (m + n)), stats)
+        | _, _ => (none, stats)
+      | .prim .natBlt [a1, a2] =>
+        match scanArgFact env a2, scanArgFact env a1 with
+        | some (.arrSizeOf aIdx), some (.litNat idx) => (none, bumpStraightStat aIdx (idx + 1) stats)
+        | some (.arrSizeOf aIdx), some .u8Nat => (none, bumpStraightStat aIdx 256 stats)
+        | _, _ => (none, stats)
+      | _ => (none, stats)
+    let env' := match f? with | some f => env.insert x f | none => env.erase x
+    collectStraightGuards env' jpEnv stats' k
+  | .jp j ps rec b k =>
+    let (jpEnv1, stats1) := collectStraightGuards env jpEnv stats k
+    if rec then (jpEnv1, stats1)
+    else
+      let envB := bindStraightJpParams env ps (jpEnv1.getD j [])
+      collectStraightGuards envB jpEnv1 stats1 b
+  | .jmp j args =>
+    let jpEnv' := match jpEnv.get? j with
+      | some _ => jpEnv
+      | none => jpEnv.insert j (args.map (scanArgFact env))
+    (jpEnv', stats)
+  | .case _ alts d =>
+    let (jpEnv1, stats1) := collectStraightGuardsAlts env jpEnv stats alts
+    collectStraightGuardsOpt env jpEnv1 stats1 d
+  | .ret _ | .tcall .. | .trap => (jpEnv, stats)
+
+private def collectStraightGuardsAlts (env : Src.NatMap ScanFact)
+    (jpEnv : Src.NatMap (List (Option ScanFact))) (stats : List (Nat × Nat × Nat)) :
+    List Alt → Src.NatMap (List (Option ScanFact)) × List (Nat × Nat × Nat)
+  | [] => (jpEnv, stats)
+  | .mk _ b :: rest =>
+    let (jpEnv1, stats1) := collectStraightGuards env jpEnv stats b
+    collectStraightGuardsAlts env jpEnv1 stats1 rest
+
+private def collectStraightGuardsOpt (env : Src.NatMap ScanFact)
+    (jpEnv : Src.NatMap (List (Option ScanFact))) (stats : List (Nat × Nat × Nat)) :
+    Option Code → Src.NatMap (List (Option ScanFact)) × List (Nat × Nat × Nat)
+  | none => (jpEnv, stats)
+  | some c => collectStraightGuards env jpEnv stats c
+end
+
+/-- Untrusted oracle proposing constant-bound array guards for straight-line functions with at
+least `minStraightChecks` constant-index bounds checks on an array parameter. -/
+def proposeStraightGuards (pVars : List Var) (body : Code) : List ArrGuard :=
+  let initEnv := (pVars.zipIdx).foldl (fun (m : Src.NatMap ScanFact) (v, idx) =>
+    m.insert v (.param idx)) .leaf
+  let (_, stats) := collectStraightGuards initEnv .leaf [] body
+  (stats.filterMap fun (aIdx, bound, cnt) =>
+    if cnt ≥ minStraightChecks && bound ≥ 1 then some (ArrGuard.constBound aIdx bound) else none
+  ).take maxGuards
+
+/-- Specialize a straight-line function body (no calls, no loops, ending in `.ret`) under
+hoisted `guards`, eliding proven in-bounds `natBlt` checks and single-use non-recursive joins. -/
+def specStraight (kTrue : Key.CtorKey) (guards : List ArrGuard) :
+    Nat → Code → Src.NatMap Arg → Src.NatMap Fact → List SpecJ →
+    Nat → Src.NatSet → Nat → List (Var × Rhs) →
+    Option (List (Var × Rhs) × Arg × Nat × Nat)
+  | 0, _, _, _, _, _, _, _, _ => none
+  | fuel + 1, c, vmap, fenv, jEnv, seen, offDem, nextV, acc =>
+    match c with
+    | .bind x r k =>
+      let safeOk := seen == guards.length || rhsSafeBeforeGuard guards fenv seen r
+      if !safeOk then none
+      else
+        match classifyBind 0 guards vmap fenv seen offDem x r with
+        | none => none
+        | some (.skip vmap' fenv' seen') =>
+          specStraight kTrue guards fuel k vmap' fenv' jEnv seen' offDem nextV acc
+        | some (.emit r' fenv' offDem') =>
+          specStraight kTrue guards fuel k
+            (vmap.insert x (.var nextV)) fenv' jEnv seen offDem' (nextV + 1) ((nextV, r') :: acc)
+    | .jp j psJ rec b k =>
+      if rec then none
+      else specStraight kTrue guards fuel k vmap fenv
+        ({ id := j, params := psJ, body := b, vmap, fenv } :: jEnv) seen offDem nextV acc
+    | .jmp j args =>
+      match lookupSpecJ j jEnv with
+      | none => none
+      | some (e, restJ) =>
+        if args.length != e.params.length then none
+        else
+          match substArgs? vmap args with
+          | none => none
+          | some args' =>
+            let facts := args.map (factOfArg fenv)
+            let (vmap', fenv') := bindSpecParams e.params args' facts e.vmap e.fenv
+            specStraight kTrue guards fuel e.body vmap' fenv' restJ seen offDem nextV acc
+    | .case s alts d =>
+      if fenv.get? s == some .boolTrue then
+        match findAlt kTrue alts d with
+        | none => none
+        | some bTrue =>
+          specStraight kTrue guards fuel bTrue vmap fenv jEnv seen offDem nextV acc
+      else none
+    | .ret a =>
+      match substArg? vmap a with
+      | none => none
+      | some a' => some (acc.reverse, a', seen, nextV)
+    | .tcall _ _ | .trap => none
+
+/-- Attempt to hoist constant-index array-length guards for a straight-line non-loop function,
+sharing the original unchanged body via a single non-recursive slow-path join point `jSlow`. -/
+def hoistStraightFun (P : Program) (fd : Fun) : Fun :=
+  match boolKeys? P with
+  | none => fd
+  | some (kTrue, kFalse) =>
+    let pVars := fd.params.map (·.1)
+    if !allDistinct pVars || codeSize fd.body > maxStraightSize then fd
+    else
+      let guards := proposeStraightGuards pVars fd.body
+      if guards.isEmpty || !guardsOk pVars.length pVars.length guards then fd
+      else
+        let initArgs := pVars.map Arg.var
+        let (vmap0, fenv0) := initIterEnv pVars initArgs pVars.length 0 guards
+        let vBase := max fd.vars (varBoundFun fd)
+        match specStraight kTrue guards maxStraightFuel fd.body vmap0 fenv0 [] 0 .leaf vBase [] with
+        | none => fd
+        | some (binds, retArg', seen, v1) =>
+          if seen != guards.length then fd
+          else
+            let jSlow := max fd.joins (joinBoundCode fd.body)
+            let fastCode := wrapBinds binds (.ret retArg')
+            let (guarded, v2) := wrapGuards pVars kTrue kFalse (.jmp jSlow []) guards fastCode v1
+            let newBody := .jp jSlow [] false fd.body guarded
+            { fd with body := newBody, vars := v2, joins := jSlow + 1 }
+
 /-- Extract loop header `(vc, pi, N, alts)` from a counted-loop body
 `.bind vc (.prim .natBlt [.var pi, .lit (.nat N)]) (.case vc alts none)` without nested match blowup. -/
 def matchLoopHeader : Code → Option (Var × Var × Nat × List Alt)
@@ -563,7 +842,8 @@ def matchLoopHeader : Code → Option (Var × Var × Nat × List Alt)
   | _ => none
 
 /-- Attempt to specialize one function `fd` (at ID `f`) if it is a small constant-bound
-counted loop (`natBlt pi N`, `2 ≤ N ≤ maxUnroll`). -/
+counted loop (`natBlt pi N`, `2 ≤ N ≤ maxUnroll`), or a straight-line constant-index array
+function (`hoistStraightFun`). -/
 def unrollFun (P : Program) (f : FunId) (fd : Fun) : Fun :=
   match boolKeys? P with
   | none => fd
@@ -572,7 +852,7 @@ def unrollFun (P : Program) (f : FunId) (fd : Fun) : Fun :=
     if !allDistinct pVars then fd
     else
       match matchLoopHeader fd.body with
-      | none => fd
+      | none => hoistStraightFun P fd
       | some (vc, pi, N, alts) =>
         if pVars.contains vc || N < 2 || N > maxUnroll then fd
         else
@@ -590,7 +870,8 @@ def unrollFun (P : Program) (f : FunId) (fd : Fun) : Fun :=
                 | none => fd
                 | some (fastCode, v1) =>
                   let jSlow := max fd.joins (joinBoundCode fd.body)
-                  let (guarded, v2) := wrapGuards pVars kTrue kFalse (.jmp jSlow []) guards fastCode v1
+                  let (fastCode1, v1') := optEmptyPushCode pVars kTrue kFalse jSlow fastCode v1
+                  let (guarded, v2) := wrapGuards pVars kTrue kFalse (.jmp jSlow []) guards fastCode1 v1'
                   let vZ := v2
                   let newBody :=
                     .jp jSlow [] false fd.body
