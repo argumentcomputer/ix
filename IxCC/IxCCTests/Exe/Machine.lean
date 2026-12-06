@@ -162,7 +162,7 @@ def shellAgainstModel (a : Assert) (o : IxCCTests.Exe.Suite.Options) (arts : Arr
     for (st, rdx, moved, status) in [((1 : X86.Word), (0 : X86.Word), false, 65), (2, 0, false, 66),
         (3, 0, false, 67), (4, 0, false, 68), (5, 0, false, 70), (0, 7, true, 70), (1, 0, true, 70)] do
       let regs := (((MachineProcess.garbage 2).set .rsp (if moved then C - 16 else C)).set .rax st).set .rdx rdx
-      let s : X86.ByteEval.State := { core := ⟨regs, MachineProcess.tableMem tbl base⟩, rip := UInt64.ofNat (retOf call) }
+      let s : X86.ByteEval.State := { core := { registers := regs, memory := MachineProcess.tableMem tbl base }, rip := UInt64.ofNat (retOf call) }
       let run := MachineProcess.simulate image {} 100000 s base tbl
       expect a (run.stop == .exited &&
           run.trace == MachineProcess.report {} status (X86.Exe.Process.messageOf status) 0 1000)
@@ -171,7 +171,7 @@ def shellAgainstModel (a : Assert) (o : IxCCTests.Exe.Suite.Options) (arts : Arr
   for (rdx, want) in [((6 : X86.Word), MachineProcess.report {} IxCC.Exe.Machine.statusNotValue
         (X86.Exe.Process.messageOf IxCC.Exe.Machine.statusNotValue) 0 1000), (7 + 8 * 2048, [.exit 0])] do
     let regs := (((MachineProcess.garbage 2).set .rsp C).set .rax 0).set .rdx rdx
-    let s : X86.ByteEval.State := { core := ⟨regs, MachineProcess.tableMem tbl base⟩, rip := UInt64.ofNat (retOf 1) }
+    let s : X86.ByteEval.State := { core := { registers := regs, memory := MachineProcess.tableMem tbl base }, rip := UInt64.ofNat (retOf 1) }
     let run := MachineProcess.simulate image {} 100000 s base tbl
     expect a (run.stop == .exited && run.trace == want) s!"after the step returns {rdx.toNat}: not what the model says"
     returns := returns + 1
@@ -185,7 +185,7 @@ def shellAgainstModel (a : Assert) (o : IxCCTests.Exe.Suite.Options) (arts : Arr
   for (slot, allowed) in [((UInt64.ofNat (L.regionStart + 16) : X86.Word), false), (0x5000, true)] do
     let t := MachineProcess.put64 (MachineProcess.put64 (MachineProcess.put64 tbl (C + 16) slot) (C + 24) 0x3000) slot 0
     let t := (t.insert 0x3000 90).insert 0x3001 0
-    let s : X86.ByteEval.State := { core := ⟨MachineProcess.garbage 9, MachineProcess.tableMem t base⟩, rip := loopAt }
+    let s : X86.ByteEval.State := { core := { registers := MachineProcess.garbage 9, memory := MachineProcess.tableMem t base }, rip := loopAt }
     let σ := (MachineProcess.simulate image {} 3000000 s base t).trace
     expect a ((σ.length ≤ ρ.length && σ == ρ.take σ.length) == allowed)
       s!"the argument slot at {slot.toNat}: the trace is {if allowed then "not " else ""}one the model allows"

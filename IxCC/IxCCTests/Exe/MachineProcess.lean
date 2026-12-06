@@ -262,7 +262,7 @@ def loaded (image : ByteArray) (shellOffset : Nat) (sp strAt : Word) (args : Lis
     at_ := at_ + 1
     slot := slot + 8
   tbl := put64 tbl slot 0
-  let s : ByteEval.State := { core := ⟨(garbage 7).set .rsp sp, tableMem tbl (fileBytes image)⟩
+  let s : ByteEval.State := { core := { registers := (garbage 7).set .rsp sp, memory := tableMem tbl (fileBytes image) }
                               rip := UInt64.ofNat (fileBase + shellOffset), flags := { zero := some true } }
   return (s, tbl)
 
@@ -326,7 +326,8 @@ def callsOf (L : Machine.Layout) {step : String} {object : ByteArray} (c : Check
     (roots : List Linked.Root) (fuel : Nat := 2000000) : Nat → Nat → Result (Option Obs) :=
   let pl := c.plan.placement
   let D := L.driverWith pl.textOffset (shellAddr L step c Machine.B.loop 12) (fun _ => 0)
-  let site : Driver.Site := ⟨UInt64.ofNat (shellAddr L step c Machine.B.callStep 10), {}, fun _ => 0⟩
+  let site : Driver.Site :=
+    { ret := UInt64.ofNat (shellAddr L step c Machine.B.callStep 10), flags := {}, other := fun _ => 0 }
   fun s e => Lang.run (linkedOf object roots D site) (0, [s, e]) fuel
 
 /-- The exit status a trace ends with. -/
