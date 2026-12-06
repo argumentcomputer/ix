@@ -2110,8 +2110,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
           return u8::try_from(circuit.preprocessed_height.ilog2())
             .map_err(|e| format!("fixed circuit {index} log height: {e}"));
         }
+        let min_rows = if self.fri_parameters.log_final_poly_len > 0 {
+          1usize << (self.fri_parameters.log_final_poly_len + 1)
+        } else {
+          2
+        };
         let base = count
-          .max(2)
+          .max(min_rows)
           .checked_next_power_of_two()
           .ok_or_else(|| {
             format!("circuit {index} row count {count} overflows power of two")

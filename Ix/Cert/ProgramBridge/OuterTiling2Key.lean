@@ -461,12 +461,21 @@ end PlainToField
 /-! ## Multi-hop `LeanTiling2V1` shrinker VK digest (`hops ∈ 1..=4`, `lowering = 3`) -/
 
 /-- A pinned predecessor hop inside a multi-hop (`hops ∈ 2..=4`) shrinker VK preimage,
-mirroring `HopPin` in `crates/stark-shrinker/src/aiur_shrinker.rs`. -/
+mirroring `HopPin` in `crates/stark-shrinker/src/aiur_shrinker.rs`. When `tiling2Spec?` is `none`,
+the hop is a wide 18-word `CompressWrap` / `FixedHop` hop; when `some spec`, it is an intermediate
+`LeanTiling2V1` hop whose `Tiling2ClaimSpec` is bound into the domain-tagged suffix of
+`outerTiling2ShrinkerVkPreimage`. -/
 structure HopPin where
   vkDigest : Digest
   entryCallChannel : Nat
   entryFnIndex : Nat
+  tiling2Spec? : Option Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := none
   deriving DecidableEq, Repr
+
+/-- Domain separation tag appended to `outerTiling2ShrinkerVkPreimage` whenever any predecessor hop
+carries `tiling2Spec? = some _` (mirroring `crates/stark-shrinker/src/aiur_shrinker.rs`). -/
+def hopTiling2ShapesTag : List UInt8 :=
+  "ix.shrinker.hop_tiling2_shapes.v1".toUTF8.toList
 
 /-- **The preimage of the `shrinker_vk_digest` for a transparent `LeanTiling2V1` outer key**
 (`compute_aiur_shrinker_vk_digest_with_hops` in `crates/stark-shrinker/src/aiur_shrinker.rs`):
@@ -475,20 +484,33 @@ batching (`1`), `compact-v1` codec (`1`), `hops` (`1..=4`), `lean-tiling2-v1` lo
 pinned key policy (tag `0`); commitment and FRI parameters plus `zk_randomizer_width = 0` and
 `min_log_degree = 0`; the primary claim header words `(entryWord0, entryWord1)` matching Rust
 `Tiling2ClaimShape::entry_header_words()` (`(bus_code_0, root_key)` chunked, or `(bus_code_0, 0)`
-unchunked); ordered `hopPins` (length `hops - 1`); and the final outer key's digest and
-fixed-trace roots. -/
+unchunked); ordered `hopPins` (length `hops - 1`); the final outer key's digest and fixed-trace
+roots; and (only when at least one predecessor hop has `tiling2Spec? = some _`) the domain-tagged
+per-hop `Tiling2ClaimSpec` suffix (leaving all-wide preimages bit-identical). -/
 def outerTiling2ShrinkerVkPreimage (k : Key) (entryWord0 entryWord1 hops : Nat)
     (hopPins : List HopPin) : List UInt8 :=
-  encU16 3 ++ encU8 1 ++ encU16 6 ++ encU16 3 ++ encU8 1 ++ encU8 1 ++ encU8 hops ++ encU8 3 ++
-    encU8 0 ++
-    ([k.params.logBlowup, k.params.capHeight, k.params.logFinalPolyLen, k.params.maxLogArity,
-      k.params.numQueries, k.params.commitPowBits, k.params.queryPowBits, 0, 0].flatMap encU16) ++
-    encU64 entryWord0 ++ encU64 entryWord1 ++ encU8 hopPins.length ++
-    hopPins.flatMap (fun p => encDigest p.vkDigest ++ encU64 p.entryCallChannel ++ encU64 p.entryFnIndex) ++
-    encDigest k.vkDigest ++
-    (match k.preprocessedCommit with
-      | none => encU8 0
-      | some roots => encU8 1 ++ encU16 roots.size ++ roots.toList.flatMap encDigest)
+  let base :=
+    encU16 3 ++ encU8 1 ++ encU16 6 ++ encU16 3 ++ encU8 1 ++ encU8 1 ++ encU8 hops ++ encU8 3 ++
+      encU8 0 ++
+      ([k.params.logBlowup, k.params.capHeight, k.params.logFinalPolyLen, k.params.maxLogArity,
+        k.params.numQueries, k.params.commitPowBits, k.params.queryPowBits, 0, 0].flatMap encU16) ++
+      encU64 entryWord0 ++ encU64 entryWord1 ++ encU8 hopPins.length ++
+      hopPins.flatMap (fun p => encDigest p.vkDigest ++ encU64 p.entryCallChannel ++ encU64 p.entryFnIndex) ++
+      encDigest k.vkDigest ++
+      (match k.preprocessedCommit with
+        | none => encU8 0
+        | some roots => encU8 1 ++ encU16 roots.size ++ roots.toList.flatMap encDigest)
+  if hopPins.any (fun p => p.tiling2Spec?.isSome) then
+    base ++ hopTiling2ShapesTag ++
+      hopPins.flatMap (fun p =>
+        match p.tiling2Spec? with
+        | none => encU8 0
+        | some spec =>
+          encU8 1 ++ encU64 spec.shardWidth ++ encU64 spec.requestTemplate.size ++
+            spec.requestTemplate.toList.flatMap (fun row =>
+              encU64 row.size ++ row.toList.flatMap encU64))
+  else
+    base
 
 /-- **The `shrinker_vk_digest` of a transparent `LeanTiling2V1` outer key.** -/
 def outerTiling2ShrinkerVkDigest (k : Key) (entryWord0 entryWord1 hops : Nat)

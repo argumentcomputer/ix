@@ -446,10 +446,18 @@ extern "C" fn rs_stark_shrinker_aiur_pins(
 }
 
 #[derive(serde::Deserialize)]
+struct Tiling2ClaimShapeJson {
+  shard_width: usize,
+  request_template: Vec<Vec<u64>>,
+}
+
+#[derive(serde::Deserialize)]
 struct Tiling2HopPinJson {
   vk_digest: String,
   entry_call_channel: u64,
   entry_fn_index: u64,
+  #[serde(default)]
+  tiling2_claim_shape: Option<Tiling2ClaimShapeJson>,
 }
 
 #[derive(serde::Deserialize)]
@@ -505,16 +513,37 @@ fn parse_tiling2_pinned_meta(
     shard_width: meta.shard_width,
     request_template: meta.request_template,
   };
+  claim_shape.validate().map_err(|e| {
+    format!("invalid lean-tiling2-v1 pinned metadata claim shape: {e}")
+  })?;
   let mut hop_pins = Vec::with_capacity(meta.hop_pins.len());
   for (i, hp) in meta.hop_pins.iter().enumerate() {
-    hop_pins.push(HopPin {
-      vk_digest: parse_hex32_str(
-        &format!("hop_pins[{i}].vk_digest"),
-        &hp.vk_digest,
-      )?,
-      entry_call_channel: hp.entry_call_channel,
-      entry_fn_index: hp.entry_fn_index,
-    });
+    let vk_digest = parse_hex32_str(
+      &format!("hop_pins[{i}].vk_digest"),
+      &hp.vk_digest,
+    )?;
+    let pin = match &hp.tiling2_claim_shape {
+      Some(cs) => {
+        let shape = Tiling2ClaimShape {
+          shard_width: cs.shard_width,
+          request_template: cs.request_template.clone(),
+        };
+        shape.validate().map_err(|e| {
+          format!("hop_pins[{i}].tiling2_claim_shape invalid: {e}")
+        })?;
+        let (w0, w1) = shape.entry_header_words();
+        if hp.entry_call_channel != w0 || hp.entry_fn_index != w1 {
+          return Err(format!(
+            "hop_pins[{i}] entry words ({}, {}) disagree with tiling2_claim_shape ({w0}, {w1})",
+            hp.entry_call_channel, hp.entry_fn_index
+          ));
+        }
+        HopPin::tiling2(vk_digest, shape)
+      },
+      None => HopPin::wide(vk_digest, hp.entry_call_channel, hp.entry_fn_index),
+    };
+    pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+    hop_pins.push(pin);
   }
   Ok((entrypoint, claim_shape, hop_pins))
 }
@@ -966,5 +995,83 @@ mod tests {
       validate_external_vk_v6(&weak_bytes).is_err(),
       "below-floor VK must be rejected by production validate_external_vk_v6"
     );
+  }
+
+  #[test]
+  fn parse_tiling2_pinned_meta_rejects_malformed_claim_shapes_without_panic() {
+    let valid_hop_vk = "11".repeat(32);
+    // Valid chunked W=12 outer + chunked W=12 & unchunked W=20 intermediate hops.
+    let valid_json = format!(
+      r#"{{
+        "entrypoint": "FixedHop::verify_root",
+        "shard_width": 12,
+        "request_template": [
+          [100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          [101, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        ],
+        "hop_pins": [
+          {{
+            "vk_digest": "{valid_hop_vk}",
+            "entry_call_channel": 100,
+            "entry_fn_index": 1,
+            "tiling2_claim_shape": {{
+              "shard_width": 12,
+              "request_template": [
+                [100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                [101, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+              ]
+            }}
+          }},
+          {{
+            "vk_digest": "{valid_hop_vk}",
+            "entry_call_channel": 200,
+            "entry_fn_index": 0,
+            "tiling2_claim_shape": {{
+              "shard_width": 20,
+              "request_template": [
+                [200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+              ]
+            }}
+          }}
+        ]
+      }}"#
+    );
+    let (_, _, pins) =
+      parse_tiling2_pinned_meta(&valid_json).expect("valid meta must parse");
+    assert_eq!(pins.len(), 2);
+
+    // Malformed hop_pins[0].tiling2_claim_shape (shard_width=3 < 4, bad chunk count)
+    // must return Err rather than panicking inside FFI.
+    let bad_hop_shape = format!(
+      r#"{{
+        "entrypoint": "FixedHop::verify_root",
+        "shard_width": 12,
+        "request_template": [
+          [100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          [101, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        ],
+        "hop_pins": [
+          {{
+            "vk_digest": "{valid_hop_vk}",
+            "entry_call_channel": 100,
+            "entry_fn_index": 1,
+            "tiling2_claim_shape": {{
+              "shard_width": 3,
+              "request_template": [[100, 1, 0]]
+            }}
+          }}
+        ]
+      }}"#
+    );
+    assert!(parse_tiling2_pinned_meta(&bad_hop_shape).is_err());
+
+    // Malformed outer claim shape (wrong row length) must also return Err.
+    let bad_outer_shape = r#"{
+      "entrypoint": "FixedHop::verify_root",
+      "shard_width": 8,
+      "request_template": [[100, 1, 0, 0]],
+      "hop_pins": []
+    }"#;
+    assert!(parse_tiling2_pinned_meta(bad_outer_shape).is_err());
   }
 }

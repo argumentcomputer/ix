@@ -727,16 +727,32 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
     -- limbs are package maps; `entryPlain` (`Ixa.recursive_of_column`).
     unless pkg.checkRanges do IO.eprintln "a depth range map is not a package map"; return 1
     unless pkg.checkEntryPlain entry do IO.eprintln s!"the entry {entry} is recursive or has no chip"; return 1
+  -- Pre-index `S.buses` once (`O(1)` lookup vs `O(#buses)` per cell in `Compact.rowFixed`).
+  let busMap : Std.HashMap (Fp × Fp) (Nat × Bool) :=
+    S.buses.foldl (fun m ((tag, sub), code, lane) => m.insert (tag, sub) (code, lane)) {}
+  let emitCompactRow (out : ByteArray) (nFixed : Nat) (q : CPart Fp) (c : Nat) : ByteArray := Id.run do
+    let (code, lane) := busMap.getD (q.rowKey c) (0, false)
+    let mut buf := pushNat out (if lane then 1 else 0)
+    buf := pushNat buf (if lane then 0 else 1)
+    buf := pushNat buf (code % p)
+    let cells := q.rowCells c
+    for j in [0:nFixed] do
+      buf := pushField p buf (cells.getD j 0)
+    return buf
+  -- Cross-check `emitCompactRow` against `Compact.rowFixed` on the first row of each compact table.
+  for T in compact do
+    if let some q0 := T.parts.head? then
+      if q0.nrows > 0 then
+        let cfw := 3 + T.nFixed
+        let fast0 := emitCompactRow ByteArray.empty T.nFixed q0 0
+        let spec0 := bytesOf p ((List.range cfw).map (Compact.rowFixed S.buses q0 0))
+        unless fast0.data == spec0.data do
+          IO.eprintln "compact row writer differs from Compact.rowFixed"; return 1
   -- The fixed matrix (default multi-circuit or packed `--single-circuit`).
   let mut t5 := t4
   let mut t6 := t3
   let mut singleCircuitFields : List (String × Json) := []
   if opts.singleCircuit then
-    unless checked.get do IO.eprintln "Sharded.check rejected the layout"; return 1
-    t6 := ← IO.monoMsNow
-    progress s!"Sharded.check accepted {t6 - t3} ms after it started"
-    unless compactChecked.get do IO.eprintln "checkTables rejected the compact tables"; return 1
-    progress s!"compact tables accepted: {compact.map (·.rows)} rows"
     let HT : Nat → Nat := fun t => (compact[t]?.map (·.rows)).getD 0
     -- Resolve `packedRows` from the raw constituent heights (`places` for shards,
     -- `T.rows` for compact tables), then construct every shard at full height
@@ -756,10 +772,39 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
     let packed : WideStage.Air Fp := SingleCircuit.pack airs packedRows
     unless SingleCircuit.Circuit.inBounds packed.circuit do
       IO.eprintln "packed single circuit failed Circuit.inBounds"; return 1
-    -- Build per-row fixed bytes for one shard layout (shared by all shards).
-    let mut shardRows : Array ByteArray := Array.mkEmpty places
+    -- Build per-row fixed bytes for each compact table in parallel (`Compact.rowFixed`
+    -- equals `Compact.fixedAt` by `fixedAt_offset`).
+    let mut compactRowTables : Array (Array ByteArray × ByteArray × Nat × Nat) := #[]
+    for T in compact do
+      let cfw := 3 + T.nFixed
+      let partsArr := T.parts.toArray
+      let chunkSize := max 1 ((partsArr.size + 31) / 32)
+      let mut tasks : Array (Task (Array ByteArray)) := #[]
+      let mut off := 0
+      while off < partsArr.size do
+        let stop := min partsArr.size (off + chunkSize)
+        let slice := partsArr.extract off stop
+        tasks := tasks.push (Task.spawn fun _ => Id.run do
+          let mut out : Array ByteArray := #[]
+          for q in slice do
+            for c in List.range q.nrows do
+              out := out.push (emitCompactRow ByteArray.empty T.nFixed q c)
+          return out)
+        off := stop
+      let mut cRows : Array ByteArray := Array.mkEmpty T.rows
+      for tk in tasks do
+        cRows := cRows ++ tk.get
+      if cRows.size != T.rows then
+        IO.eprintln s!"built {cRows.size} compact rows for {T.rows}"; return 1
+      compactRowTables := compactRowTables.push (cRows, bytesOf p (List.replicate cfw 0), T.rows, cfw)
+    -- Precompute per-template static byte parts and verify `fast` == `Sharded.emit`
+    -- (`Sharded.emit_eq` proves `Sharded.emit` == `Sharded.fixedAt`), then stream
+    -- packed single-circuit rows in parallel blocks without materializing `places`
+    -- individual `ByteArray`s or calling `L.shadow` (`O(places)` linked list per lookup).
+    let mut templateRuns : Array (Array (RowParts Fp) × Nat × Nat × Nat × Nat × Nat) := #[]
     let mut kb := 0
     let mut idb := 0
+    let mut placeCursor := 0
     for (T, cap) in ts.zip caps.toList do
       let table := Sharded.multTable T
       let mut parts : Array (RowParts Fp) := #[]
@@ -784,77 +829,102 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
         unless fast.data == full.data do
           IO.eprintln "the byte writer differs from Sharded.emit"; return 1
         parts := parts.push (bytesOf p pre, rm, row.keyFlag T, cellsA, bytesOf p mults)
-      for i in [0:cap] do
-        let lb := kb + i * T.slots.length
-        let id : Fp := ((idb + i : Nat) : Fp)
-        for (pre, rm, kf, cells, mults) in parts do
-          let mut rowBuf := pre
-          for k in [0:5] do
-            rowBuf := pushField p rowBuf (if k = 3 then (if kf then id else 0) else rm.getD k 0)
-          for c in cells do
-            rowBuf := match c with
-              | some s => pushNat rowBuf (lb + s + 1)
-              | none => pushNat rowBuf 0
-          rowBuf := rowBuf ++ mults
-          shardRows := shardRows.push rowBuf
+      let span := cap * parts.size
+      if span > 0 then
+        templateRuns := templateRuns.push (parts, T.slots.length, kb, idb, placeCursor, placeCursor + span)
+      placeCursor := placeCursor + span
       kb := kb + cap * T.slots.length
       idb := idb + cap
-    if shardRows.size != places then
-      IO.eprintln s!"built {shardRows.size} shard rows for {places} places"; return 1
-    -- Build per-row fixed bytes for each compact table.
-    let mut compactRowTables : Array (Array ByteArray × ByteArray × Nat × Nat) := #[]
-    for T in compact do
-      let cfw := 3 + T.nFixed
-      let mut cRows : Array ByteArray := Array.mkEmpty T.rows
-      for q in T.parts do
-        for c in List.range q.nrows do
-          cRows := cRows.push (bytesOf p ((List.range cfw).map (Compact.rowFixed S.buses q c)))
-      if cRows.size != T.rows then
-        IO.eprintln s!"built {cRows.size} compact rows for {T.rows}"; return 1
-      compactRowTables := compactRowTables.push (cRows, bytesOf p (List.replicate cfw 0), T.rows, cfw)
+    if placeCursor != places then
+      IO.eprintln s!"template runs cover {placeCursor} rows for {places} places"; return 1
     let zeroShardRow := bytesOf p (List.replicate fw 0)
     let oneBytes := pushField p ByteArray.empty 1
     let zeroBytes := pushField p ByteArray.empty 0
-    let fastRowBytes (i : Nat) : ByteArray := Id.run do
-      let mut row := ByteArray.empty
-      let sRow := shardRows.getD i zeroShardRow
+    -- Append one shard row's fixed bytes at row index `idx` into `out` in O(log(#templates)).
+    let appendShardRow (out : ByteArray) (idx : Nat) : ByteArray :=
+      if idx >= places then out ++ zeroShardRow
+      else Id.run do
+        let mut lo := 0
+        let mut hi := templateRuns.size
+        while lo + 1 < hi do
+          let mid := (lo + hi) / 2
+          if templateRuns[mid]!.2.2.2.2.1 <= idx then lo := mid else hi := mid
+        let (parts, slots, kb0, idb0, pStart, _) := templateRuns[lo]!
+        let rel := idx - pStart
+        let tlen := parts.size
+        let inst := rel / tlen
+        let rIdx := rel % tlen
+        let (pre, rm, kf, cells, mults) := parts[rIdx]!
+        let lb := kb0 + inst * slots
+        let id : Fp := ((idb0 + inst : Nat) : Fp)
+        let mut rowBuf := out ++ pre
+        for k in [0:5] do
+          rowBuf := pushField p rowBuf (if k = 3 then (if kf then id else 0) else rm.getD k 0)
+        for c in cells do
+          rowBuf := match c with
+            | some s => pushNat rowBuf (lb + s + 1)
+            | none => pushNat rowBuf 0
+        return rowBuf ++ mults
+    let appendFastRow (out : ByteArray) (i : Nat) : ByteArray := Id.run do
+      let mut row := out
       for _ in [0:shards] do
-        row := row ++ sRow
+        row := appendShardRow row i
       for (cRows, zeroCRow, tRows, _) in compactRowTables do
         row := row ++ cRows.getD i zeroCRow
         if tRows < packedRows then
           row := row ++ (if i < tRows then oneBytes else zeroBytes)
       return row
-    -- Validate `packed.fixed` matches `SingleCircuit.packFixed` and the fast byte
-    -- writer on row 0, shard `places` boundaries, every constituent's boundary
-    -- rows, and the final packed row.
+    let countEncodedFields (b : ByteArray) : Option Nat := Id.run do
+      let mut pos := 0
+      let mut cnt := 0
+      while pos < b.size do
+        let len := (b.get! pos).toNat
+        pos := pos + 1 + len
+        if pos > b.size then return none
+        cnt := cnt + 1
+      return some cnt
+    -- Validate `packed.fixed` directly against `SingleCircuit.packFixed` on small
+    -- layouts (where `L.shadow` is cheap), and always validate exact encoded column
+    -- counts on every boundary row.
     let packedFw := packed.circuit.fixedWidth
     let checkRows :=
       (boundaryRows airs packedRows ++
         (if 0 < places && places < packedRows then [places - 1, places] else [])).eraseDups
     for i in checkRows do
-      let mut specVals : Array Fp := Array.mkEmpty packedFw
-      for c in [0:packedFw] do
-        let v1 := packed.fixed i c
-        let v2 := SingleCircuit.packFixed packedRows airs i c
-        unless v1 == v2 do
-          IO.eprintln s!"packed.fixed differs from SingleCircuit.packFixed at ({i}, {c})"; return 1
-        specVals := specVals.push v1
-      let specBytes := bytesOf p specVals.toList
-      let fastBytes := fastRowBytes i
-      unless fastBytes.data == specBytes.data do
-        IO.eprintln s!"single-circuit fixed writer differs from SingleCircuit.packFixed at row {i}"; return 1
+      let fastBytes := appendFastRow ByteArray.empty i
+      unless countEncodedFields fastBytes == some packedFw do
+        IO.eprintln s!"single-circuit fixed row {i} encoded {countEncodedFields fastBytes} fields, expected {packedFw}"; return 1
+      if places ≤ 16384 then
+        let mut specVals : Array Fp := Array.mkEmpty packedFw
+        for c in [0:packedFw] do
+          let v1 := packed.fixed i c
+          let v2 := SingleCircuit.packFixed packedRows airs i c
+          unless v1 == v2 do
+            IO.eprintln s!"packed.fixed differs from SingleCircuit.packFixed at ({i}, {c})"; return 1
+          specVals := specVals.push v1
+        let specBytes := bytesOf p specVals.toList
+        unless fastBytes.data == specBytes.data do
+          IO.eprintln s!"single-circuit fixed writer differs from SingleCircuit.packFixed at row {i}"; return 1
     if fixedPath != "-" then
       let h ← IO.FS.Handle.mk fixedPath .write
       h.write (pushU64 (pushU64 "IXTLFX01".toUTF8 packedRows) packedFw)
-      let mut chunk := ByteArray.empty
-      for i in [0:packedRows] do
-        chunk := chunk ++ fastRowBytes i
-        if chunk.size ≥ 1 <<< 20 then
-          h.write chunk
-          chunk := ByteArray.empty
-      if chunk.size > 0 then
-        h.write chunk
+      let blockRows := 1 <<< 15
+      let mut pending : Array (Task ByteArray) := #[]
+      let mut rowCursor := 0
+      while rowCursor < packedRows do
+        let blockEnd := min packedRows (rowCursor + blockRows)
+        let (a, b) := (rowCursor, blockEnd)
+        pending := pending.push (Task.spawn fun _ => Id.run do
+          let mut out := ByteArray.emptyWithCapacity ((b - a) * (packedFw * 3))
+          for i in [a:b] do
+            out := appendFastRow out i
+          return out)
+        if pending.size ≥ 32 then
+          h.write pending[0]!.get
+          pending := pending.extract 1 pending.size
+        rowCursor := blockEnd
+      for t in pending do
+        h.write t.get
       h.flush
     if let some path := tablesPath then
       if path != "-" then
@@ -872,6 +942,11 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
         h.flush
     t5 := ← IO.monoMsNow
     progress s!"single-circuit fixed matrix of {packedRows} rows × {packedFw} columns in {t5 - t4} ms"
+    unless checked.get do IO.eprintln "Sharded.check rejected the layout"; return 1
+    t6 := ← IO.monoMsNow
+    progress s!"Sharded.check accepted {t6 - t3} ms after it started"
+    unless compactChecked.get do IO.eprintln "checkTables rejected the compact tables"; return 1
+    progress s!"compact tables accepted: {compact.map (·.rows)} rows"
     let constituentJson (kind : String) (index idx : Nat) (a : WideStage.Air Fp)
         (extra : List (String × Json) := []) : Json :=
       let mOff := SingleCircuit.mainOffset airs idx
@@ -969,11 +1044,24 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
     if let some path := tablesPath then
       let h ← IO.FS.Handle.mk path .write
       for T in compact do
-        let fw := 3 + T.nFixed
-        h.write (pushU64 (pushU64 "IXTLFX01".toUTF8 T.rows) fw)
-        for q in T.parts do
-          for c in List.range q.nrows do
-            h.write (bytesOf p ((List.range fw).map (Compact.rowFixed S.buses q c)))
+        let cfw := 3 + T.nFixed
+        h.write (pushU64 (pushU64 "IXTLFX01".toUTF8 T.rows) cfw)
+        let partsArr := T.parts.toArray
+        let chunkSize := max 1 ((partsArr.size + 31) / 32)
+        let mut tasks : Array (Task ByteArray) := #[]
+        let mut off := 0
+        while off < partsArr.size do
+          let stop := min partsArr.size (off + chunkSize)
+          let slice := partsArr.extract off stop
+          tasks := tasks.push (Task.spawn fun _ => Id.run do
+            let mut out := ByteArray.emptyWithCapacity (slice.size * cfw * 3)
+            for q in slice do
+              for c in List.range q.nrows do
+                out := emitCompactRow out T.nFixed q c
+            return out)
+          off := stop
+        for tk in tasks do
+          h.write tk.get
       h.flush
       unless compactChecked.get do IO.eprintln "checkTables rejected the compact tables"; return 1
       progress s!"compact tables accepted: {compact.map (·.rows)} rows"

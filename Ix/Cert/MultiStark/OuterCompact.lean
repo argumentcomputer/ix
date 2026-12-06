@@ -100,6 +100,11 @@ private def encU64Le (n : Nat) : ByteArray :=
 def serializeSingleClaimWords (words : List Nat) : ByteArray :=
   words.foldl (fun acc w => acc ++ encU64Le w) (encU64Le 1 ++ encU64Le words.length)
 
+/-- Serialize multiple claim rows to bincode `Vec<Vec<Val>>` bytes (`stark_verifier::claims_bytes`). -/
+def serializeMultiClaimWords (rows : Array (Array Nat)) : ByteArray :=
+  rows.foldl (fun acc row =>
+    row.foldl (fun a w => a ++ encU64Le w) (acc ++ encU64Le row.size)) (encU64Le rows.size)
+
 /-- Domain separation prefix of `CompressWrap::verify_root` statements
 (`crates/stark-verifier/src/compress_wrap.rs::STATEMENT_DOMAIN`). -/
 def compressWrapStatementDomain : ByteArray := "ix/compress-wrap/v1\x00".toUTF8
@@ -110,38 +115,7 @@ def compressWrapStatementArgs (vkDigest claimsDigest : ByteArray) : List Nat :=
   let preimage := compressWrapStatementDomain ++ vkDigest ++ claimsDigest
   List.replicate 8 0 ++ digestWords (CertiFri.P3.blake3 preimage)
 
-/-- A pinned predecessor hop for multi-hop (`hops ∈ 2..=4`) `LeanTiling2V1` statement chaining
-(mirroring `HopPin` in `crates/stark-shrinker/src/aiur_shrinker.rs`). -/
-structure OuterHopPin where
-  vkDigest : ByteArray
-  entryCallChannel : Nat
-  entryFnIndex : Nat
-  deriving BEq
-
-/-- Deterministically chain `(rootVk, rootClaims)` through ordered `hopPins`
-(exact byte-for-byte Lean mirror of `stark_shrinker::chain_hop_statements`). -/
-def chainHopStatements (hopPins : List OuterHopPin) (rootVk rootClaims : ByteArray) :
-    ByteArray × ByteArray :=
-  hopPins.foldl (fun (curVk, curClaims) pin =>
-    let hopClaimWords :=
-      [pin.entryCallChannel, pin.entryFnIndex] ++ compressWrapStatementArgs curVk curClaims
-    let hopClaimsDigest := CertiFri.P3.blake3 (serializeSingleClaimWords hopClaimWords)
-    (pin.vkDigest, hopClaimsDigest)) (rootVk, rootClaims)
-
-/-- Expected 16 public Goldilocks arguments for a `LeanTiling2V1` outer circuit across `1..=4`
-hops. Multi-hop (`!hopPins.isEmpty`) requires `statementRoot = true`, matching
-`AiurTiling2Verifier::from_pinned_vk` (`aiur_shrinker.rs:3013`). -/
-def tiling2ExpectedArgs (statementRoot : Bool) (hopPins : List OuterHopPin)
-    (innerVk stmt : ByteArray) : Option (List Nat) :=
-  if innerVk.size != 32 || stmt.size != 32 then none
-  else if !hopPins.all (fun p => p.vkDigest.size == 32) then none
-  else if !hopPins.isEmpty && !statementRoot then none
-  else
-    let (effVk, effStmt) := chainHopStatements hopPins innerVk stmt
-    if statementRoot then some (compressWrapStatementArgs effVk effStmt)
-    else some (digestWords effVk ++ digestWords effStmt)
-
-/-- Pinned narrow claim template for a `LeanTiling2V1` outer circuit (mirroring
+/-- Pinned narrow claim template for a `LeanTiling2V1` circuit (mirroring
 `Tiling2ClaimShape` in `crates/stark-shrinker/src/tiling2_backend.rs`).
 Pins the exact shard width `W`, per-chunk `bus_code` (slot 0), `root_key` (slot 1 for chunked
 claims), and row count. -/
@@ -183,6 +157,60 @@ def tiling2EncodeClaims (spec : Tiling2ClaimSpec) (args : List Nat) :
           let padLen := per - chunk.length
           #[tmpl.getD 0 0, tmpl.getD 1 0] ++ chunk.toArray ++ Array.replicate padLen 0
         some rows
+
+/-- A pinned predecessor hop for multi-hop (`hops ∈ 2..=4`) `LeanTiling2V1` statement chaining
+(mirroring `HopPin` in `crates/stark-shrinker/src/aiur_shrinker.rs`). When `tiling2Spec?` is
+`none`, the hop emits a standard 18-word wide `CompressWrap` claim; when `some spec`, the hop
+is an intermediate `LeanTiling2V1` prover emitting `tiling2EncodeClaims spec args`. -/
+structure OuterHopPin where
+  vkDigest : ByteArray
+  entryCallChannel : Nat
+  entryFnIndex : Nat
+  tiling2Spec? : Option Tiling2ClaimSpec := none
+  deriving BEq
+
+/-- Fail-closed multi-hop statement chaining (`1..=4` hops, exact byte-for-byte Lean mirror of
+`stark_shrinker::chain_hop_statements_checked`):
+* checks canonical Goldilocks word bounds (`< Goldilocks.order`) on every wide header and every
+  `tiling2Spec?` template entry;
+* when `tiling2Spec? = some spec`, verifies `spec.requestTemplate` is non-empty, its primary header
+  words `(row0[0], row0[1])` match `(pin.entryCallChannel, pin.entryFnIndex)`, and
+  `tiling2EncodeClaims spec args` succeeds before hashing `serializeMultiClaimWords`. -/
+def chainHopStatementsChecked (hopPins : List OuterHopPin) (rootVk rootClaims : ByteArray) :
+    Option (ByteArray × ByteArray) :=
+  hopPins.foldlM (fun (curVk, curClaims) pin =>
+    let args := compressWrapStatementArgs curVk curClaims
+    match pin.tiling2Spec? with
+    | none =>
+      if Goldilocks.order ≤ pin.entryCallChannel || Goldilocks.order ≤ pin.entryFnIndex then none
+      else
+        let claimBytes := serializeSingleClaimWords ([pin.entryCallChannel, pin.entryFnIndex] ++ args)
+        some (pin.vkDigest, CertiFri.P3.blake3 claimBytes)
+    | some spec =>
+      if spec.requestTemplate.isEmpty then none
+      else
+        let row0 := spec.requestTemplate.getD 0 #[]
+        let w0 := row0.getD 0 0
+        let w1 := row0.getD 1 0
+        let wordsCanonical := spec.requestTemplate.all fun row =>
+          row.all fun w => w < Goldilocks.order
+        if !wordsCanonical || pin.entryCallChannel != w0 || pin.entryFnIndex != w1 then none
+        else
+          (tiling2EncodeClaims spec args).map fun rows =>
+            (pin.vkDigest, CertiFri.P3.blake3 (serializeMultiClaimWords rows))) (rootVk, rootClaims)
+
+/-- Expected 16 public Goldilocks arguments for a `LeanTiling2V1` outer circuit across `1..=4`
+hops. Multi-hop (`!hopPins.isEmpty`) requires `statementRoot = true`, matching
+`AiurTiling2Verifier::from_pinned_vk` (`aiur_shrinker.rs:3013`). -/
+def tiling2ExpectedArgs (statementRoot : Bool) (hopPins : List OuterHopPin)
+    (innerVk stmt : ByteArray) : Option (List Nat) :=
+  if innerVk.size != 32 || stmt.size != 32 then none
+  else if !hopPins.all (fun p => p.vkDigest.size == 32) then none
+  else if !hopPins.isEmpty && !statementRoot then none
+  else
+    (chainHopStatementsChecked hopPins innerVk stmt).map fun (effVk, effStmt) =>
+      if statementRoot then compressWrapStatementArgs effVk effStmt
+      else digestWords effVk ++ digestWords effStmt
 
 /-- **Full checked `LeanTiling2V1` outer claim check (1..4 hops, chunked or unchunked):**
 deterministically chains `(innerVk, stmt)` through `hopPins`, encodes the exact expected narrow

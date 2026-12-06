@@ -1094,7 +1094,9 @@ mod tests {
     num_queries: 8,
     commit_proof_of_work_bits: 0,
     query_proof_of_work_bits: 0,
-    cap_height: 2,
+    // `multi-stark`'s CUDA backend requires `cap_height = 0`; keep `cap_height = 2`
+    // on CPU builds to continue exercising multi-root cap round-trips.
+    cap_height: if cfg!(feature = "cuda") { 0 } else { 2 },
     max_log_arity: 1,
     log_final_poly_len: 0,
   };
