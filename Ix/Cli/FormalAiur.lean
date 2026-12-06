@@ -1798,7 +1798,8 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
     (loadIxvm : Cli.Parsed → IO (Sys × ByteArray × Nat × Nat))
     (verifyOne : Sys → Ixon.Proof → IO Unit)
     (checkIdentity : ByteArray → Nat → Nat → IO Unit := checkPinnedIxvmIdentity)
-    (directRoute : ClaimPolicy.Route := .direct) :
+    (directRoute : ClaimPolicy.Route := .direct)
+    (shrunkRoute? : Option (Ixon.Proof → IO ClaimPolicy.Route) := none) :
     IO UInt32 := do
   rejectFlags p #["aggregate", "structural-above"]
   let proofs := p.variableArgsAs! String
@@ -1933,13 +1934,20 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
         | _ => pure ()
       -- a whole partition discharges its shards' assumed leaves; the verified binding
       -- proof, the assumed binding of a claim under its table
-      let effectiveRoute :=
+      let effectiveRoute ←
         if packed then
-          let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
-          match directRoute with
-          | .compiledDirect certified => .compiledCompressed (uncertified := !certified) (zk := isZk)
-          | _ => .compressed
-        else directRoute
+          if StarkShrinker.isShrunk wrapper.proof then
+            match shrunkRoute? with
+            | some mkRoute => mkRoute wrapper
+            | none =>
+              let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+              match directRoute with
+              | .compiledDirect certified =>
+                pure (.compiledCompressed (uncertified := !certified) (zk := isZk))
+              | _ => pure .compressed
+          else
+            pure .compressed
+        else pure directRoute
       let statement ← ClaimPolicy.admit p wrapper.claim (bindingProof := effectiveBindingTable?)
         (assumptionsDischarged := !expected.isEmpty && shard.isNone) (envs := pure tableEnvs)
         (route := effectiveRoute)
@@ -2059,7 +2067,8 @@ def checkCompiledIxvmIdentity (pin : CompiledIxvmPin)
 
 def verify (p : Cli.Parsed)
     (verifyShrunk : Address → Ixon.Proof → String → IO UInt32 :=
-      fun _ _ _ => throw (IO.userError "shrunk IXSTARK6 verification requires aggregate context")) :
+      fun _ _ _ => throw (IO.userError "shrunk IXSTARK6 verification requires aggregate context"))
+    (shrunkRoute? : Option (Ixon.Proof → IO ClaimPolicy.Route) := none) :
     IO UInt32 := do
   if compiledIxvmSelected p && productionSelected p .ixvm then
     -- pure-Lean production path for compiled IxVM (`--ixvm-vk` + `--ixvm-compiled-pin`/`-vk-digest`)
@@ -2073,6 +2082,7 @@ def verify (p : Cli.Parsed)
         unless chan == Aiur.functionChannel.n do
           throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {chan}"))
       (directRoute := .compiledDirect certified)
+      (shrunkRoute? := shrunkRoute?)
   else if compiledIxvmSelected p then
     -- full compiled IxVM `.ixa` path (`--ixvm-compiled ARTIFACT.ixa` + `.ixa.pin.json`)
     let some compiledPath := (p.flag? "ixvm-compiled").map (·.as! String)
@@ -2105,6 +2115,7 @@ def verify (p : Cli.Parsed)
         verifyWrapper system wrapper)
       (checkIdentity := checkCompiledIxvmIdentity pin explicitPkg? explicitVk? expectedEntry? allowDevKeys)
       (directRoute := .compiledDirect (!allowUncertified && pin.certifiedOk && hasAuthoritativePin))
+      (shrunkRoute? := shrunkRoute?)
   else if productionSelected p .ixvm then
     -- the pure-Lean production path: the key of `--ixvm-vk`, no `.ixa`, no Rust verifier
     verifyWith p verifyShrunk
@@ -2112,6 +2123,7 @@ def verify (p : Cli.Parsed)
         let (key, index, channel) ← loadPinnedVk p .ixvm
         pure ((key, index), key, index, channel))
       (fun (key, index) wrapper => verifyWrapperPure key index wrapper)
+      (shrunkRoute? := shrunkRoute?)
   else
     verifyWith p verifyShrunk
       (fun p => do
@@ -2121,6 +2133,7 @@ def verify (p : Cli.Parsed)
         let (key, index, channel) ← system.identity false
         pure (system, key, index, channel))
       verifyWrapper
+      (shrunkRoute? := shrunkRoute?)
 
 end Ix.Cli.FormalAiur
 end

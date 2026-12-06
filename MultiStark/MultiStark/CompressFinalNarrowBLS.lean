@@ -3,7 +3,7 @@ import MultiStark.CompressFinal
 import MultiStark.CompressFinalNarrow
 import Aiur.Library.Field.BLS12381.Pairing
 import Aiur.Library.Field.BLS12381.Pairing.Preparation
-import Blake3.Rust
+import Blake3.Pure
 
 /-! Terminal Aiur relations over the narrow last BLS12-381 stage of a
 packed-SHPLONK chain (`IXAUKG01` policy), with two 128-bit public statement
@@ -180,7 +180,7 @@ def source (configuration : Final.Configuration) (headers : List FinalNarrow.Hea
     throw "invalid narrow claim headers"
   unless (headers.map (·.values)).sum == 23 do
     throw "narrow claim headers must cover the BLS12-381 step_v1 call (17 args + 6 chunks)"
-  let keyDigest := BLS.PackedTerminal.digestWords (Blake3.Rust.hash key).val
+  let keyDigest := BLS.PackedTerminal.digestWords (Blake3.Pure.hash key).val
   let row : Generic.Expr Nat := .tuple [
     .array (configuration.policyDigest.map .literal),
     .array (configuration.anchors.map .literal),

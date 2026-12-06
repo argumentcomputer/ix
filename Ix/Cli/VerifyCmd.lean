@@ -187,7 +187,22 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
         IO.eprintln s!"verify: L3 compressed proof {addr} is a legacy pairing proof and requires \
           --allow-legacy --l3-verifier <bundle> --l3-verifier-blake3 <pin>"
         return 1
-  FormalAiur.verify p (FormalAggregate.verifyShrunkProof p)
+  let vctxRef ← IO.mkRef (none : Option FormalAggregate.VerifyContext)
+  let getVerifyCtx : IO FormalAggregate.VerifyContext := do
+    match ← vctxRef.get with
+    | some c => pure c
+    | none =>
+      let c ← FormalAggregate.verifyContext p
+      vctxRef.set (some c)
+      pure c
+  let shrunkRoute (wrapper : Ixon.Proof) : IO ClaimPolicy.Route := do
+    let vctx ← getVerifyCtx
+    let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+    pure (vctx.route true (zk := isZk))
+  let verifyShrunk (addr : Address) (wrapper : Ixon.Proof) (stmt : String) : IO UInt32 := do
+    let vctx ← getVerifyCtx
+    FormalAggregate.verifyShrunkProofWith p addr wrapper stmt (some vctx)
+  FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute)
 
 end Ix.Cli.VerifyCmd
 

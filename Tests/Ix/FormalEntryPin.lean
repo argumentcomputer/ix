@@ -530,7 +530,74 @@ def run : IO UInt32 := do
     | .error _ =>
       throw (IO.userError "formal-entry-pin: failed to parse compress --aiur-stages --ixvm-compiled")
 
-    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, pinned default binding, and compiled-IxVM P0/P1 security controls verified)"
+    -- 7. Wave 4 (#59 Note 2): `FormalAiur.verifyWith` evaluates `shrunkRoute?` on shrunk
+    --    `IXSTARK6` proofs BEFORE `ClaimPolicy.admit`, so `FormalAggregate.verifyContext`
+    --    fail-closed refusals abort before `verifyShrunk`, and its `uncertified` / `fixedIxvmVk`
+    --    route propagates into the printed `ClaimPolicy.statement`.
+    let shrunkV3Bytes : ByteArray :=
+      "IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1]⟩ ++ "wave4-shrunk-test".toUTF8
+    let shrunkWrapper : Ixon.Proof :=
+      { claim := directClaim, proof := shrunkV3Bytes }
+    let shrunkAddr ← StoreIO.toIO (Store.write (Ixon.Proof.ser shrunkWrapper))
+    let shrunkStorePath ← StoreIO.toIO (Store.storePath shrunkAddr)
+    try
+      let shrunkParsed ← parseVerify [toString shrunkAddr]
+      -- (a) Fail-closed refusal in `shrunkRoute?` aborts before `verifyShrunk` is ever called.
+      let shrunkReached ← IO.mkRef false
+      let rcRefused ← verifyWith (Sys := Unit) shrunkParsed
+        (fun _ _ _ => do
+          shrunkReached.set true
+          throw (IO.userError "verifyShrunk reached despite shrunkRoute? refusal"))
+        (fun _ => throw (IO.userError "unexpected loadKey on shrunk proof"))
+        (fun _ _ => throw (IO.userError "unexpected verifyOne on shrunk proof"))
+        (directRoute := .compiledDirect true)
+        (shrunkRoute? := some fun _ =>
+          throw (IO.userError "simulated verifyContext S8-04 refusal"))
+      if ← shrunkReached.get then
+        throw (IO.userError "formal-entry-pin: shrunkRoute? refusal did not abort before verifyShrunk")
+      unless rcRefused == 1 do
+        throw (IO.userError s!"formal-entry-pin: shrunkRoute? refusal expected exit 1, got {rcRefused}")
+
+      -- (b) Uncertified route from `shrunkRoute?` overrides `directRoute := .compiledDirect true`
+      --     and propagates WARNING / `theorem: none` into the `stmt` passed to `verifyShrunk`.
+      let capturedUncertStmt ← IO.mkRef ""
+      let rcUncert ← verifyWith (Sys := Unit) shrunkParsed
+        (fun _ _ stmt => do capturedUncertStmt.set stmt; pure 0)
+        (fun _ => throw (IO.userError "unexpected loadKey on shrunk proof"))
+        (fun _ _ => throw (IO.userError "unexpected verifyOne on shrunk proof"))
+        (directRoute := .compiledDirect true)
+        (shrunkRoute? := some fun _ =>
+          pure (.compiledCompressed (uncertified := true) (zk := false)))
+      unless rcUncert == 0 do
+        throw (IO.userError s!"formal-entry-pin: shrunkRoute? uncertified expected exit 0, got {rcUncert}")
+      let uncertStmt ← capturedUncertStmt.get
+      unless mentions uncertStmt "theorem: none" && mentions uncertStmt "WARNING" &&
+          mentions uncertStmt "UNCERTIFIED" && mentions uncertStmt "outside the proved theorem envelope" do
+        throw (IO.userError s!"formal-entry-pin: shrunkRoute? uncertified statement missing warning:\n{uncertStmt}")
+
+      -- (c) Certified ZK `--fixed-ixvm-vk` route propagates `HandwrittenAggrPcd` + `FixedIxvmKey`
+      --     + `outerVerify_zk_sound_bits_123_7` (and not `outerVerify_sound` or `theorem: none`).
+      let capturedZkFixedStmt ← IO.mkRef ""
+      let rcZkFixed ← verifyWith (Sys := Unit) shrunkParsed
+        (fun _ _ stmt => do capturedZkFixedStmt.set stmt; pure 0)
+        (fun _ => throw (IO.userError "unexpected loadKey on shrunk proof"))
+        (fun _ _ => throw (IO.userError "unexpected verifyOne on shrunk proof"))
+        (directRoute := .compiledDirect true)
+        (shrunkRoute? := some fun _ =>
+          pure (.compiledCompressed (uncertified := false) (zk := true) (fixedIxvmVk := true)))
+      unless rcZkFixed == 0 do
+        throw (IO.userError s!"formal-entry-pin: shrunkRoute? zk-fixed expected exit 0, got {rcZkFixed}")
+      let zkFixedStmt ← capturedZkFixedStmt.get
+      unless mentions zkFixedStmt "Ix.Cert.Aggr.HandwrittenAggrPcd" &&
+          mentions zkFixedStmt "Ix.Cert.Aggr.FixedIxvmKey" &&
+          mentions zkFixedStmt "outerVerify_zk_sound_bits_123_7" &&
+          !mentions zkFixedStmt "theorem: none" &&
+          !mentions zkFixedStmt "outerVerify_sound" do
+        throw (IO.userError s!"formal-entry-pin: shrunkRoute? zk-fixed statement mismatch:\n{zkFixedStmt}")
+    finally
+      if ← shrunkStorePath.pathExists then IO.FS.removeFile shrunkStorePath
+
+    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, pinned default binding, compiled-IxVM P0/P1, and shrunkRoute? S8-04 controls verified)"
     return 0
   catch e =>
     IO.eprintln s!"formal-entry-pin: {e}"
