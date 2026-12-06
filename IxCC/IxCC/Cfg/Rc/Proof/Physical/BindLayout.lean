@@ -36,10 +36,10 @@ theorem bind_layout {F : Fir.Program} {P : Program} {source : Cfg.Frame} {ρ : O
     intro y hy
     exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ x)
 
-theorem checked_binding_real
+theorem checked_binding_realN
     {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {source : Cfg.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
     {x : Fir.Var} {rhs : Fir.Rhs} {code : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
     (before : At F P source ρ saved (.bind x rhs code) rslots)
@@ -50,7 +50,7 @@ theorem checked_binding_real
   obtain ⟨fd, scope, params, acc, next, first, lo, slotBase, lookup, range, layout, cursor,
     sub, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := before
   obtain ⟨terminal, blockLookup⟩ := Cfg.Proof.impl_head layout
-  have checkedFunction := checked_source_bounds checked range sourceLookup lookup
+  have checkedFunction := checked_source_boundsN checked range sourceLookup lookup
   have each := (functionBounds_block checkedFunction blockLookup).2.1
   have member : Cfg.Instr.bind x (Own.immRhs rhs) ∈
       acc.reverse ++ spine (skeleton P.base.size first (.bind x rhs code) F.ctors slotBase) := by
@@ -89,6 +89,19 @@ theorem checked_binding_real
       subst hdst
       simp only [hd, Bool.and_eq_true, decide_eq_true_eq] at bound
       exact bound.1
+
+theorem checked_binding_real
+    {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {source : Cfg.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
+    {x : Fir.Var} {rhs : Fir.Rhs} {code : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
+    (before : At F P source ρ saved (.bind x rhs code) rslots)
+    {sourceFunction : Fir.Fun} (sourceLookup : F.fun? source.fn = some sourceFunction)
+    (unreserved : reserved P.base.size (.bind x (Own.immRhs rhs)) = false)
+    (nonReuse : isReuseOp P.base.size (.bind x (Own.immRhs rhs)) = false) :
+    x < funcFirst bodies source.fn sourceFunction :=
+  checked_binding_realN checked before sourceLookup unreserved nonReuse
 
 
 

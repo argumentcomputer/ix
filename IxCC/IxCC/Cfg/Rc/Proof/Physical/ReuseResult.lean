@@ -11,6 +11,7 @@ import IxCC.Cfg.Rc.Proof.Physical.Admission
 import IxCC.Own.Plain.Proof.Owned.Reset
 import IxCC.Own.Plain.Proof.Owned.Inversion
 import IxCC.Fir.Proof.Unfold
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.NoNatCell
 
 /-! # Physical simulation steps for `dropSlot`, `reuse`, and `reset` (Track A4)
 
@@ -37,16 +38,16 @@ private theorem generate_known {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
     simp only [he, bind, Option.bind, Option.some.injEq] at h
     subst P; rfl
 
-private theorem ctorOk_of_validReuse {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+private theorem ctorOk_of_validReuseN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {ctor : Fir.CtorInfo} {cls : Nat}
     (hct : Fir.CtorInfo.ofKey F.ctors ctor.key = some ctor)
     (hnz : F.known.natZero ≠ some ctor.key) (hns : F.known.natSucc ≠ some ctor.key)
     (hvc : Own.Plain.Ctx.validReuseCtor ctor = some cls) :
     Rt.Proof.CtorOk (tablesOf P pairs) ctor := by
-  have hgen := (checkProgram_parts (checkScopedProgram_parts checked).1).2
+  have hgen := (checkScopedProgramN_generate checked)
   have hctors : P.base.ctors = F.ctors := generate_ctors hgen
   have hknown : P.base.known = F.known := generate_known hgen
   obtain ⟨_, _, _, htag, _, _, _, _, _, _, _, _⟩ := validReuseCtor_full hvc
@@ -383,10 +384,11 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
 
 /-- **Drop a reset slot** (`.dropSlot s k`): executes the lowered `dec (slotBase + s)` marker
 via `decrementWrapper` + `Gen.dec`, matching `Own.Plain.dropSlot_step`. -/
-theorem physical_dropSlot (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+theorem physical_dropSlotN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
     {s : Nat} {k : Own.Plain.Code}
-    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
-    PhysicalCode F P config pairs main clock sourceJoins (.dropSlot s k) borrows bodies uniqs := by
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
+    PhysicalCode F P config pairs main clock sourceJoins (.dropSlot s k) borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -405,7 +407,7 @@ theorem physical_dropSlot (admission : CodeAdmission F bodies P config pairs fun
       (acc.reverse ++ Cfg.Proof.spine (skeleton P.base.size first (.dropSlot s k) F.ctors slotBase)) := by
     simp [skeleton, Cfg.Proof.spine, markerRhs_eq]
   have markerBound : funcFirst bodies source.fn sourceFunction ≤ first :=
-    (checked_marker_bounds admission.scopedProgram range sourceLookup lookup blockLookup
+    (checked_marker_boundsN admission.gate range sourceLookup lookup blockLookup
       member (reserved_marker P.base.size first (.dec (slotBase + s)))
       (decode_marker P.base.size first (.dec (slotBase + s)))).1
   have frameLookup : source.env.get? (slotBase + s) = some sv := slotSub s sv hsv
@@ -520,17 +522,24 @@ theorem physical_dropSlot (admission : CodeAdmission F bodies P config pairs fun
     rw [same] at failure
     exact ResultAt.of_fails failure
 
+theorem physical_dropSlot (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {s : Nat} {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.dropSlot s k) borrows bodies uniqs :=
+  physical_dropSlotN admission next
+
 /-! ## `physical_reuse` -/
 
 /-- **Reuse a reset slot** (`.reuse x s ctor args uniq k`): executes `mkReuseUWrapper` (`uniq = true`)
 or `mkReuseWrapper` (`uniq = false`, in-place on `.loc l` or fallback allocation on `.erased`),
 matching `Own.Plain.reuse_step`. -/
-theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+theorem physical_reuseN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
     {x : Fir.Var} {s : Nat} {ctor : Fir.CtorInfo} {args : List Fir.Arg} {uniq : Bool}
     {k : Own.Plain.Code}
-    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
     PhysicalCode F P config pairs main clock sourceJoins (.reuse x s ctor args uniq k)
-      borrows bodies uniqs := by
+      borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -574,7 +583,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
   have head : source.rest = ins :: tail := cursor
   have xReal : x < funcFirst bodies source.fn sourceFunction := by
     obtain ⟨_, blockLookup⟩ := Cfg.Proof.impl_head layout
-    have hfb := checked_source_bounds admission.scopedProgram range sourceLookup lookup
+    have hfb := checked_source_boundsN admission.gate range sourceLookup lookup
     have heach := (functionBounds_block hfb blockLookup).2.1
     have hmem : ins ∈ acc.reverse ++ Cfg.Proof.spine
         (skeleton P.base.size first (.reuse x s ctor args uniq k) F.ctors slotBase) := by
@@ -589,7 +598,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
       Bool.and_eq_true, decide_eq_true_eq] at hbd
     exact hbd.1.1
   -- Invert `consume` on the reuse marker and obtain runtime wrapper lookups.
-  obtain ⟨row, hrow, htagRow, harityRow⟩ := layout_ctor_at_index admission.scopedProgram hct hpos
+  obtain ⟨row, hrow, htagRow, harityRow⟩ := layout_ctor_at_indexN admission.gate hct hpos
   obtain ⟨actual, _, hcons0, _, _⟩ := before.frame.cursor.next head
   have hactEq := consume_reuse_of hcons0 hrow
   subst hactEq
@@ -657,7 +666,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
     have hliveOnlyArgs : ∀ a ∈ args, Rt.Proof.LiveArg (Rt.Proof.Fused (tablesOf P pairs) function) a :=
       fun a ha => liveArgs a (List.mem_cons_of_mem _ ha)
     have hbodyCtorOk : BodyCtorOk (tablesOf P pairs) { ctor, fields := vs } :=
-      ⟨ctorOk_of_validReuse admission.scopedProgram hct hnz hns hvc,
+      ⟨ctorOk_of_validReuseN admission.gate hct hnz hns hvc,
         by simp [Fir.CtorInfo.fieldless]; omega,
         before.frame.compatible.args hliveOnlyArgs hframeOnlyArgs⟩
     have hscont : Γ.rset.contains s = true := by simp [Src.NatMap.contains, hrs]
@@ -860,17 +869,26 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
     rw [same] at failure
     exact ResultAt.of_fails failure
 
+theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {x : Fir.Var} {s : Nat} {ctor : Fir.CtorInfo} {args : List Fir.Arg} {uniq : Bool}
+    {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.reuse x s ctor args uniq k)
+      borrows bodies uniqs :=
+  physical_reuseN admission next
+
 /-! ## `physical_reset` -/
 
 /-- **Reset a scrutinee into a slot** (`.reset s x ctor fields uniq k`): executes `mkResetUWrapper`
 (`uniq = true`) or `mkResetWrapper` (`uniq = false`, unique / shared / immediate paths),
 matching `Own.Plain.reset_step`. -/
-theorem physical_reset (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+theorem physical_resetN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
     {s : Nat} {x : Fir.Var} {ctor : Fir.CtorInfo} {fields : List (Option Fir.Var)} {uniq : Bool}
     {k : Own.Plain.Code}
-    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
     PhysicalCode F P config pairs main clock sourceJoins (.reset s x ctor fields uniq k)
-      borrows bodies uniqs := by
+      borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -893,7 +911,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
   have head : source.rest = ins :: tail := cursor
   have slotReal : slotBase + s < funcFirst bodies source.fn sourceFunction := by
     obtain ⟨_, blockLookup⟩ := Cfg.Proof.impl_head layout
-    have hfb := checked_source_bounds admission.scopedProgram range sourceLookup lookup
+    have hfb := checked_source_boundsN admission.gate range sourceLookup lookup
     have heach := (functionBounds_block hfb blockLookup).2.1
     have hmem : ins ∈ acc.reverse ++ Cfg.Proof.spine
         (skeleton P.base.size first (.reset s x ctor fields uniq k) F.ctors slotBase) := by
@@ -908,7 +926,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
       Bool.and_eq_true, decide_eq_true_eq] at hbd
     exact hbd.1
   -- Invert `consume` on the reset marker and obtain runtime wrapper lookups.
-  obtain ⟨row, hrow, htagRow, harityRow⟩ := layout_ctor_at_index admission.scopedProgram hct hpos
+  obtain ⟨row, hrow, htagRow, harityRow⟩ := layout_ctor_at_indexN admission.gate hct hpos
   let callee := if uniq then (layoutOf P).resetUWrapper ci else (layoutOf P).resetWrapper ci
   have consuming : consume P (layoutOf P) ins =
       .ok (.bind (slotBase + s) (.fir (.call callee [.var x, .lit (.nat mask)]))) :=
@@ -1054,6 +1072,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
       obtain ⟨vx', _, hvx', hac⟩ := before.owned.ctorOfOk x ctor.key havailX hco
       have hvxEq : vx' = .loc l := Option.some.inj (hvx'.symm.trans hvx)
       subst hvxEq
+      rw [heap.compatible.noNatCell.asCtor_eq] at hac
       cases hcl : H.cell? l with
       | none => simp [RVal.asCtor, hcl] at hac
       | some c =>
@@ -1064,12 +1083,13 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
           subst hmDyn
           -- Derive `b.ctor = ctor` from `heap.compatible` + `hct`!
           have hbkey : b.ctor.key = ctor.key := by
-            simp only [RVal.asCtor, hcl, Option.some.injEq, Prod.mk.injEq] at hac
+            simp only [RVal.asCtor, Own.Heap.toDefault_cell?, hcl, Option.some.injEq,
+              Prod.mk.injEq] at hac
             exact hac.1
           have hbctor : b.ctor = ctor := by
             have hbc := (heap.compatible l rcCell .dyn b hcl).1.table
             have hctors : P.base.ctors = F.ctors :=
-              generate_ctors (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
+              generate_ctors (checkScopedProgramN_generate admission.gate)
             simp only [tablesOf, Rt.Lower.tables, consumed, hctors, hbkey] at hbc
             exact Option.some.inj (hbc.symm.trans hct)
           by_cases hrc1 : rcCell = 1
@@ -1107,7 +1127,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
               refine ⟨by simp [Own.Plain.resetShell], hpos, fun _ hm => ?_⟩
               simp [Own.Plain.resetShell] at hm
             have hshellCtorOk : BodyCtorOk (tablesOf P pairs) (Own.Plain.resetShell ctor) := by
-              refine ⟨ctorOk_of_validReuse admission.scopedProgram hct hnz hns hvc,
+              refine ⟨ctorOk_of_validReuseN admission.gate hct hnz hns hvc,
                 hnotfl, fun u hu => ?_⟩
               simp only [Own.Plain.resetShell, List.mem_replicate] at hu
               rw [hu.2]; trivial
@@ -1226,7 +1246,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
                   have hmem : u ∈ b.fields := Own.Plain.zipIdx_filterMap_mem_fst (Nat.testBit mask) hu
                   exact Own.Plain.BorrowVal.asCtor_field (parent := .loc l)
                     (show RVal.asCtor F.known H (.loc l) = some (b.ctor.key, b.fields) by
-                      simp [RVal.asCtor, hcl]) hmem
+                      rw [heap.compatible.noNatCell.asCtor_eq]; simp [RVal.asCtor, hcl]) hmem
                 obtain ⟨H₁', hi'', hb₁', _, _, _⟩ := Own.Plain.incList_sound (P := fun _ => False) _
                   before.owned.counts hliveBrw (fun _ h => False.elim h) (fun _ h => False.elim h)
                 rw [hi] at hi''; cases hi''
@@ -1272,6 +1292,14 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
       have hr := before.running; cases target; simp_all [Lir.atState]
     rw [same] at failure
     exact ResultAt.of_fails failure
+
+theorem physical_reset (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {s : Nat} {x : Fir.Var} {ctor : Fir.CtorInfo} {fields : List (Option Fir.Var)} {uniq : Bool}
+    {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.reset s x ctor fields uniq k)
+      borrows bodies uniqs :=
+  physical_resetN admission next
 
 end
 

@@ -709,7 +709,7 @@ theorem fire_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
           obtain ⟨cl, hcl, hadm⟩ :=
             H.faith.recs.cls r hSr sf kk' lvls np nmot nmin ni ind rules ty hd
           simp only [admittedClasses, List.mem_cons, List.not_mem_nil, or_false] at hadm
-          rcases hadm with rfl | rfl | rfl | rfl | rfl
+          rcases hadm with rfl | rfl | rfl | rfl | rfl | rfl
           · -- `empty`: the table's kind is `empty`, at every level, and F4 traps
             have hkind := recClassB_empty hcl
             simp [hd, hkind, IxCC.Src.RecKind.atLevels, IxCC.Src.recChosen, Result.bind] at hrun
@@ -946,6 +946,11 @@ theorem fire_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
             exact fire_ordinaryK H (ih k' (Nat.lt_succ_self k')).force
               (ih k' (Nat.lt_succ_self k')).eval hcl (H.faith.recs.ordinary r hSr hcl)
               (H.ordinary r hSr hcl) hrun0 hargs (.recr hSr hlv hfind hOkr) hfit hlen hlast
+          · -- `noParamsRec` (IxMP lane R, class 1): F2 as at `ordinary`, without parameters;
+            -- `fire_noParamsRecK`
+            exact fire_noParamsRecK H (ih k' (Nat.lt_succ_self k')).force
+              (ih k' (Nat.lt_succ_self k')).eval hcl (H.faith.recs.noParamsRec r hSr hcl)
+              (H.noParamsRec r hSr hcl) hrun0 hargs (.recr hSr hlv hfind hOkr) hfit hlen hlast
         | _ => simp [hd] at hrun
   | @prim op _ _ ci hfind hlp _ =>
     -- F6

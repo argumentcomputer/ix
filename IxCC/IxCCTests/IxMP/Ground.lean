@@ -173,6 +173,187 @@ def propStructs (src : Src.Program) (env' : IxCC.Grounding.KEnv) (κFn : Src.CId
     | some (.induct _ _ _ _ _ [c₁]) => Sl.contains c₁
     | _ => false
 
+/-- A kernel term is first-order: applications of constants, variables and literals only. -/
+def firstOrderK : IxCC.Grounding.KExpr → Bool
+  | .app f a => firstOrderK f && firstOrderK a
+  | .const _ _ | .bvar _ | .lit _ | .sort _ => true
+  | _ => false
+
+/-- **Why `corrStrSB` refuses** (the first failing node, for the census): structural on the Src term,
+as `corrStrSB`; at a `let` whose copy is under a binder and fits neither the closure-capture nor the
+witness shape, the path's λ domains (closed constants or not) and whether the copy is first-order. -/
+def corrWhy (κ : Src.CId → IxCC.Grounding.KKey) (lps : List Nat) :
+    IxCC.Grounding.Sig → Src.Term → IxCC.Grounding.KExpr → Option String
+  | σ, .app f a _ _, .app f' a' =>
+    (corrWhy κ lps σ f f').orElse fun _ => corrWhy κ lps σ a a'
+  | σ, .lam _ d b, .lam d' b' _ =>
+    (corrWhy κ lps σ d d').orElse fun _ => corrWhy κ lps (IxCC.Grounding.liftσ σ) b b'
+  | σ, .pi _ d c, .forallE d' c' _ =>
+    (corrWhy κ lps σ d d').orElse fun _ => corrWhy κ lps (IxCC.Grounding.liftσ σ) c c'
+  | σ, .proj s i x, .proj k j x' =>
+    if k == κ s && i == j then corrWhy κ lps σ x x' else some "projection mismatch"
+  | σ, .letE _ _ _ _ v b, e =>
+    match IxCC.Grounding.zcopy b e with
+    | some v' =>
+      let body := fun (_ : Unit) => corrWhy κ lps (some v' :: σ) b e
+      if IxCC.Grounding.subAt0B v' e then (corrWhy κ lps σ v v').orElse body
+      else if IxCC.Grounding.cloShapeB b e v' then
+        (corrWhy κ lps (σ.map (·.map (Ix.Kernel.Expr.liftLooseBVars 1 0))) v
+          (v'.liftLooseBVars 1 0)).orElse body
+      else
+        match IxCC.Grounding.witSite? b e with
+        | some (Δ, cp) =>
+          (corrWhy κ lps (σ.map (·.map (Ix.Kernel.Expr.liftLooseBVars Δ.length 0))) v cp).orElse body
+        | none =>
+          let doms := match IxCC.Grounding.lamPath v' 0 e with
+            | some Δ => s!"{Δ.length} λ(s) on the path, closed-constant domains \
+                {Δ.map IxCC.Grounding.constDomB}"
+            | none => "no λ path (under a ∀ or deeper)"
+          some s!"deep let: copy under a binder, neither closure-capture nor witness shape; {doms}; \
+            copy first-order {firstOrderK v'}"
+    | none => corrWhy κ lps (none :: σ) b e
+  | σ, t, e =>
+    if IxCC.Grounding.corrStrSB κ lps σ t e then none
+    else some s!"node mismatch ({match t with
+      | .var _ => "var" | .sort _ => "sort" | .const .. => "const" | .app .. => "app"
+      | .lam .. => "lam" | .pi .. => "pi" | .letE .. => "let" | .proj .. => "proj"
+      | .natLit _ => "natLit" | .strLit _ => "strLit"} against the kernel term)"
+
+/-! ## The negative control of class `noParamsRec` (IxMP lane R, class 1)
+
+A recursor of a recursive inductive without parameters is admitted with rule bodies that call it
+(`RecBodiesSelf`). The control redirects a recursive call off its recursive field: in one rule, the
+self-call whose major is a field of the inductive's type is made to take a field of another type
+instead (a `Nat` key of a tree node), in the kernel's stored rule and in the program's rule alike
+(so the rule still corresponds, `RecStored`), and once in the program's rule only. The check must
+refuse both (`recShapeB` false). -/
+
+/-- The sub-checks of `recShapeB` at a recursor, by name (diagnostic). -/
+def recParts (src : Src.Program) (env : IxCC.Grounding.KEnv) (κFn : Src.CId → IxCC.Grounding.KKey)
+    (lpsOf : Src.CId → List Nat) (Sl : List Src.CId) (c : Src.CId) : List (String × Bool) :=
+  [("stored", IxCC.Grounding.recStoredB src env κFn lpsOf c),
+   ("tele", IxCC.Grounding.recTeleB env (κFn c)),
+   ("prog", IxCC.Grounding.recProgB src κFn Sl c),
+   ("ctorsRaw", IxCC.Grounding.recCtorsRawB src env κFn c),
+   ("fields", IxCC.Grounding.recFieldsB env (κFn c)),
+   ("bodies", IxCC.Grounding.recBodiesB src env κFn lpsOf c),
+   ("ordRules", IxCC.Grounding.recOrdRulesB env (κFn c)),
+   ("bodiesSelf", IxCC.Grounding.recBodiesSelfB src env κFn lpsOf c),
+   ("sites", IxCC.Grounding.recSitesB src env κFn lpsOf c),
+   ("ctorsNoLevels", IxCC.Grounding.recCtorsNoLevelsB env (κFn c))]
+
+/-- In a kernel term, every call of the recursor `kr` whose last argument is the variable `i` made to
+take the variable `j` (applications only, no binder entered: a generated rule body's recursive calls
+are arguments of the minor premise's application). -/
+def redirK (kr : IxCC.Grounding.KKey) (i j : Nat) : IxCC.Grounding.KExpr → IxCC.Grounding.KExpr
+  | .app f a =>
+    let f' := redirK kr i j f
+    match f.getAppFn, a with
+    | .const k _, .bvar n => if k == kr && n == i then .app f' (.bvar j) else .app f' a
+    | _, _ => .app f' (redirK kr i j a)
+  | e => e
+
+/-- The head of a Src application spine. -/
+def headS : Src.Term → Src.Term
+  | .app f _ _ _ => headS f
+  | t => t
+
+/-- `redirK` on a Src term (the recursor `r`). -/
+def redirS (r : Src.CId) (i j : Nat) : Src.Term → Src.Term
+  | .app f a b rr =>
+    let f' := redirS r i j f
+    match headS f, a with
+    | .const c _, .var n => if c == r && n == i then .app f' (.var j) b rr else .app f' a b rr
+    | _, _ => .app f' (redirS r i j a) b rr
+  | t => t
+
+/-- `g` applied under the first `n` λs of a kernel term. -/
+def underLamsK (g : IxCC.Grounding.KExpr → IxCC.Grounding.KExpr) :
+    Nat → IxCC.Grounding.KExpr → IxCC.Grounding.KExpr
+  | 0, e => g e
+  | n + 1, .lam d b m => .lam d (underLamsK g n b) m
+  | _ + 1, e => e
+
+/-- `g` applied under the first `n` λs of a Src term. -/
+def underLamsS (g : Src.Term → Src.Term) : Nat → Src.Term → Src.Term
+  | 0, t => g t
+  | n + 1, .lam b d t => .lam b d (underLamsS g n t)
+  | _ + 1, t => t
+
+/-- For the recursor `r` (inductive stored at `kind`): the first rule with a field of the inductive's
+type and a field of another type, as (rule index, the recursive field's variable, the other field's
+variable) in the rule body's scope (the last field is variable `0`). -/
+def redirSite? (env : IxCC.Grounding.KEnv) (kr kind : IxCC.Grounding.KKey) :
+    Option (Nat × Nat × Nat) :=
+  match env.find? kr with
+  | some (.recInfo _ _ rP krules) =>
+    (krules.zipIdx).findSome? fun (krl, jr) =>
+      match IxCC.Grounding.lamSplit (rP + krl.nfields) krl.rhs with
+      | some (bs, _) =>
+        let doms := (bs.drop rP).map (·.1)
+        let isRec : IxCC.Grounding.KExpr → Bool := fun d => match d.getAppFn with
+          | .const k _ => k == kind
+          | _ => false
+        let nF := krl.nfields
+        let recF := (List.range nF).find? fun f => (doms[f]?.map isRec).getD false
+        let othF := (List.range nF).find? fun f => (doms[f]?.map (!isRec ·)).getD false
+        match recF, othF with
+        | some fr, some fo => some (jr, nF - 1 - fr, nF - 1 - fo)
+        | _, _ => none
+      | none => none
+  | _ => none
+
+/-- The closure's reading and program with rule `jr` of the recursor `r` redirected (`redirK` and
+`redirS`, variable `i` to `j`), in the kernel's reading too when `kernel`. -/
+def redirectRule (src : Src.Program) (env : IxCC.Grounding.KEnv) (κFn : Src.CId → IxCC.Grounding.KKey)
+    (r : Src.CId) (jr i j : Nat) (kernel : Bool) : Src.Program × IxCC.Grounding.KEnv :=
+  let env' : IxCC.Grounding.KEnv := if !kernel then env else
+    { env with consts := env.consts.map fun ci =>
+        if ci.name == κFn r then
+          match ci with
+          | .recInfo cv mI rP rules =>
+            .recInfo cv mI rP (rules.mapIdx fun k krl =>
+              if k == jr then { krl with rhs := underLamsK (redirK (κFn r) i j) (rP + krl.nfields) krl.rhs }
+              else krl)
+          | ci => ci
+        else ci }
+  let src' := match src.entry? r with
+    | some e =>
+      match e.decl with
+      | .recr sf kk lv np nmot nmin ni ind rules ty =>
+        let rules' := rules.mapIdx fun k rl =>
+          if k == jr then { rl with rhs := underLamsS (redirS r i j) (np + nmot + nmin + rl.fields) rl.rhs }
+          else rl
+        { src with consts := src.consts.insert r { e with decl := .recr sf kk lv np nmot nmin ni ind rules' ty } }
+      | _ => src
+    | none => src
+  (src', env')
+
+/-- **The control**, at every recursor of `Sl` of class `noParamsRec` with a rule that has a field of
+the inductive's type and one of another type: each line, and whether the check accepted a redirected
+rule (a failure). -/
+def selfCallControl (src : Src.Program) (env : IxCC.Grounding.KEnv) (κFn : Src.CId → IxCC.Grounding.KKey)
+    (lpsOf : Src.CId → List Nat) (Sl : List Src.CId) (names : Std.HashMap String Ixon.Address) :
+    List (String × Bool) :=
+  (Sl.filter fun c => IxCC.Grounding.recClassB src env κFn c == some .noParamsRec).flatMap fun r =>
+    match src.decl? r with
+    | some (.recr _ _ _ _ _ _ _ ind _ _) =>
+      match redirSite? env (κFn r) (κFn ind) with
+      | some (jr, i, j) =>
+        [true, false].map fun kernel =>
+          let (src', env') := redirectRule src env κFn r jr i j kernel
+          let ok := IxCC.Grounding.recShapeB src' env' κFn lpsOf Sl r
+          let parts := recParts src' env' κFn lpsOf Sl r
+          (s!"control: {nameOf names src r}'s rule {jr}: the self-call on field variable {i} (the \
+            inductive's type) redirected to field variable {j} (another type), \
+            {if kernel then "kernel rule and program rule alike" else "program rule only"}: class \
+            {repr (IxCC.Grounding.recClassB src' env' κFn r)}, recShape \
+            {if ok then "ACCEPTED (failure)" else "refused"} (false sub-checks \
+            {(parts.filter (!·.2)).map (·.1)})", ok)
+      | none => [(s!"control: {nameOf names src r}: no rule with a field of the inductive's type \
+          and one of another type (not run)", false)]
+    | _ => []
+
 def Verdict.render (label : String) (v : Verdict) : List String :=
   let head := if v.accepted then
       s!"ground {label}: accepted by the grounded verifier (Tier1 ∧ Tier2, relative to the kernel's meaning)"
@@ -230,6 +411,8 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
   let tab := IxCC.Grounding.KTab.of r.kenv
   let lpsOf := lpsMapK tab κFn
   let env' := IxCC.Grounding.selEnv src r.kenv κFn Sl
+  -- class 1's negative control (a recursive call redirected off its recursive field)
+  let recCtl := selfCallControl src env' κFn lpsOf Sl names
   let res? := resTy src root
   let abi : Abi := match res? with
     | some res => abiOf src I view0 root res
@@ -307,8 +490,8 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
         (each with the constants whose run terms name its constructor)"
       return some { accepted := true, stage := "none", detail := ""
                     notes := [s!"route: array (certOkT, NeverStuck; groundPredA)", s!"metrics: {repr m}",
-                      propNote] ++ ctl.map (·.1)
-                    controlFailed := ctl.any (·.2) }
+                      propNote] ++ ctl.map (·.1) ++ recCtl.map (·.1)
+                    controlFailed := ctl.any (·.2) || recCtl.any (·.2) }
   match verifySound claim r out.exe cfg inp.program cert sc κ Sl Inst with
   | some m =>
     let payload := X86.Exe.Cert.encodeMode02Payload
@@ -323,7 +506,9 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
       | none => false
     return some { accepted := shippedOk, stage := if shippedOk then "none" else "shipped"
                   detail := if shippedOk then "" else "verifySound accepted the core, verifySoundShipped refused the trailered file"
-                  notes := [s!"metrics: {repr m}"] }
+                  notes := [s!"route: existing (certOk, NeverWrong; groundShapePred)", s!"metrics: {repr m}"] ++
+                    recCtl.map (·.1)
+                  controlFailed := recCtl.any (·.2) }
   | none =>
     let some rep := replayOne cfg inp.program cert
       | return some { accepted := false, stage := "replay", detail := "replayOne refused the certificate" }
@@ -363,9 +548,30 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
       -- a δ-unfolded definition whose Src body does not correspond to its stored value
       let badValue := Sl.filter fun c => !IxCC.Grounding.valueCorrStrB src env' κFn lpsOf c
       notes := notes ++ [s!"ground: valueCorrStr refuses {(badValue.take 8).map (nameOf names src)}"]
+      notes := notes ++ (badValue.take 8).map fun c =>
+        let why := match src.decl? c, env'.find? (κFn c) with
+          | some (.defn .defn .safe _ _ v), some (.defnInfo _ val _) =>
+            (corrWhy κFn (lpsOf c) [] v val).getD "?"
+          | _, _ => "not a δ value"
+        s!"ground: valueCorrStr at {nameOf names src c}: {why}"
       -- the same for an `eqn` entry's body (a definition by well-founded recursion runs it)
       let badEqn := Sl.filter fun c => !IxCC.Grounding.eqnCorrStrB src env' κFn lpsOf c
       notes := notes ++ [s!"ground: eqnCorrStr refuses {(badEqn.take 8).map (nameOf names src)}"]
+      notes := notes ++ (badEqn.take 8).map fun c =>
+        let why := match src.table.resolveOf c with
+          | some (.eqn thm body) =>
+            match IxCC.Grounding.eqnData? env' (κFn c) (κFn thm) with
+            | some d => (corrWhy κFn (lpsOf c) [] body d.body).getD "?"
+            | none => "no equation data"
+          | _ => "not an eqn entry"
+        s!"ground: eqnCorrStr at {nameOf names src c}: {why}"
+      -- the recursors `recShape` refuses, with their class and the false sub-checks
+      let badRec := Sl.filter fun c => !IxCC.Grounding.recShapeB src env' κFn lpsOf Sl c
+      notes := notes ++ (badRec.take 8).map fun c =>
+        let parts := recParts src env' κFn lpsOf Sl c
+        s!"ground: recShape refuses {nameOf names src c} (class \
+          {repr (IxCC.Grounding.recClassB src env' κFn c)}; false sub-checks \
+          {(parts.filter (!·.2)).map (·.1)})"
       notes := notes ++ wordNotes
       notes := notes ++ arrayFamilyNotes claim r κ Sl Inst src srcChecked ann view0 target root res
       notes := notes ++ arrayNotes
@@ -374,6 +580,7 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
       if !sroot then first := first <|> some ("ground", "shapeRoot")
       if !abiOk then first := first <|> some ("ground", "abi")
     let (stage, detail) := first.getD ("bytes", "the rebuilt executable is not the compiled one")
-    return some { accepted := false, stage, detail, notes }
+    return some { accepted := false, stage, detail, notes := notes ++ recCtl.map (·.1)
+                  controlFailed := recCtl.any (·.2) }
 
 end IxCCTests.IxMP.Ground

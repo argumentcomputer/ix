@@ -2455,3 +2455,21 @@ end ConclusionsW3
 
 /-- info: 'IxCC.Grounding.projSortG_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.projSortG_of
+
+/-! IxMP lane R, class 1: recursors of recursive inductives without parameters (`RecSelfFacts`,
+`RecOrdinary.fire_ordinaryGK`, `fire_noParamsRecK`, `Check.recShapeNoParamsRec_of`). -/
+
+/-- info: 'IxCC.Grounding.recClassB_noParamsRec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.recClassB_noParamsRec
+
+/-- info: 'IxCC.Grounding.recCtorsNoLevels_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.recCtorsNoLevels_of_check
+
+/-- info: 'IxCC.Grounding.fire_ordinaryGK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_ordinaryGK
+
+/-- info: 'IxCC.Grounding.fire_noParamsRecK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_noParamsRecK
+
+/-- info: 'IxCC.Grounding.recShapeNoParamsRec_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.recShapeNoParamsRec_of

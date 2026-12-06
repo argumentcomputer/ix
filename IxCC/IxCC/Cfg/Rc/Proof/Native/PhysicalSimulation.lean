@@ -3,7 +3,7 @@ import IxCC.Cfg.Rc.Proof.Owned.Actions
 import IxCC.Cfg.Rc.Proof.Physical.AllocationResult
 import IxCC.Cfg.Rc.Proof.Physical.CaseResult
 import IxCC.Cfg.Rc.Proof.Physical.JumpResult
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarOutcomes
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarOutcomesN
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ProjectionOutcomes
 import IxCC.Cfg.Rc.Proof.Physical.CallResult
 import IxCC.Cfg.Rc.Proof.Physical.TailResult
@@ -28,42 +28,50 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {uniqs : Own.Plain.UniqSigs}
 
 /-- A binding, by its right-hand side. -/
+theorem bind_resultN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
+    (smaller : ∀ k, k < clock → PhysicalAtClock F P config pairs main k borrows bodies uniqs natCells)
+    {x : Fir.Var} {rhs : Fir.Rhs} {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
+    PhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k) borrows bodies uniqs natCells := by
+  cases rhs with
+  | arg arg => exact argument_resultN admission arg next
+  | ctor ctor args =>
+    by_cases zero : ctor.arity = 0
+    · exact fieldless_resultN admission ctor args zero next
+    · exact allocation_resultN admission (by omega) next
+  | proj y key i => exact projection_resultN admission y key i next
+  | prim op args => exact primitive_resultN admission op args next
+  | call f args => exact call_resultN admission smaller next
+
 theorem bind_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
     (smaller : ∀ k, k < clock → PhysicalAtClock F P config pairs main k borrows bodies uniqs)
     {x : Fir.Var} {rhs : Fir.Rhs} {k : Own.Plain.Code}
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
-    PhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k) borrows bodies uniqs := by
-  cases rhs with
-  | arg arg => exact argument_result admission arg next
-  | ctor ctor args =>
-    by_cases zero : ctor.arity = 0
-    · exact fieldless_result admission ctor args zero next
-    · exact allocation_result admission (by omega) next
-  | proj y key i => exact projection_result admission y key i next
-  | prim op args => exact primitive_result admission op args next
-  | call f args => exact call_result admission smaller next
+    PhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k) borrows bodies uniqs :=
+  bind_resultN admission smaller next
 
 end
 
 /-- **The physical simulation's induction over the typing context.** -/
-theorem eval_physical {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+theorem eval_physicalN {natCells : Bool} {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)}
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs) (main clock : Nat)
-    (smaller : ∀ next, next < clock → PhysicalAtClock F P config pairs main next borrows bodies uniqs)
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells) (main clock : Nat)
+    (smaller : ∀ next, next < clock → PhysicalAtClock F P config pairs main next borrows bodies uniqs natCells)
     (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code) :
-    PhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs := by
+    PhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs natCells := by
   match code with
   | .act (.inc x n) k =>
-    exact physical_inc admission (eval_physical admission main clock smaller sourceJoins k)
+    exact physical_incN admission (eval_physicalN admission main clock smaller sourceJoins k)
   | .act (.dec x) k =>
-    exact physical_dec admission (eval_physical admission main clock smaller sourceJoins k)
+    exact physical_decN admission (eval_physicalN admission main clock smaller sourceJoins k)
   | .reset s x ctor fields uniq k =>
-    exact physical_reset admission (eval_physical admission main clock smaller sourceJoins k)
+    exact physical_resetN admission (eval_physicalN admission main clock smaller sourceJoins k)
   | .reuse x s ctor args uniq k =>
-    exact physical_reuse admission (eval_physical admission main clock smaller sourceJoins k)
+    exact physical_reuseN admission (eval_physicalN admission main clock smaller sourceJoins k)
   | .dropSlot s k =>
-    exact physical_dropSlot admission (eval_physical admission main clock smaller sourceJoins k)
+    exact physical_dropSlotN admission (eval_physicalN admission main clock smaller sourceJoins k)
   | .ensureUnique dst src k =>
     intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv
       roots lex ownedJoins sourceFunction function source target memory context base bump limit
@@ -76,26 +84,26 @@ theorem eval_physical {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     simp [consume, reserved_ensureUniqMarker, isReuseOp_ensureUniqMarker,
       isEnsureUniqOp_ensureUniqMarker, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hcons
   | .bind x rhs k =>
-    exact bind_result admission smaller
-      (eval_physical admission main clock smaller sourceJoins k)
+    exact bind_resultN admission smaller
+      (eval_physicalN admission main clock smaller sourceJoins k)
   | .jp j params captured rec body cont =>
-    apply physical_declare
+    apply physical_declareN
     intro sourceEnv
-    exact eval_physical admission main clock smaller
+    exact eval_physicalN admission main clock smaller
       ({id := j, charged := false, env := sourceEnv, params, body := Own.Plain.eraseCode body,
         isRec := rec} :: sourceJoins) cont
   | .jmp j args =>
-    apply jump_result admission smaller
+    apply jump_resultN admission smaller
     intro entry rest found free body erased
     have := Fir.jump_measure found free
-    exact eval_physical admission main clock smaller (entry.after rest) body
+    exact eval_physicalN admission main clock smaller (entry.after rest) body
   | .case x alts dflt =>
-    apply case_result admission
+    apply case_resultN admission
     intro body smallerBody
-    exact eval_physical admission main clock smaller sourceJoins body
-  | .ret arg => exact physical_return admission arg
-  | .tcall f args => exact tail_result admission smaller
-  | .trap => exact physical_trap admission
+    exact eval_physicalN admission main clock smaller sourceJoins body
+  | .ret arg => exact physical_returnN admission arg
+  | .tcall f args => exact tail_resultN admission smaller
+  | .trap => exact physical_trapN admission
 termination_by ((Own.Plain.eraseCode code).size + Fir.jweight sourceJoins, sizeOf code)
 decreasing_by
   all_goals simp_wf
@@ -109,16 +117,32 @@ decreasing_by
     | (left; simp only [Own.Plain.eraseCode, Fir.Code.size, Fir.jweight, Fir.JEntry.weight,
         Bool.false_eq_true, ↓reduceIte] at *; omega)
 
+theorem eval_physical {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)}
+    {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs) (main clock : Nat)
+    (smaller : ∀ next, next < clock → PhysicalAtClock F P config pairs main next borrows bodies uniqs)
+    (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code) :
+    PhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs :=
+  eval_physicalN admission main clock smaller sourceJoins code
+
 /-- **The physical simulation over the typing context**, at every clock. -/
+theorem checked_physicalN {natCells : Bool} {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)}
+    {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells) (main : Nat) :
+    ∀ clock, PhysicalAtClock F P config pairs main clock borrows bodies uniqs natCells := by
+  intro clock
+  induction clock using Nat.strongRecOn with
+  | ind clock smaller =>
+    exact eval_physicalN admission main clock smaller
+
 theorem checked_physical {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)}
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     (admission : CodeAdmission F bodies P config pairs functions borrows uniqs) (main : Nat) :
-    ∀ clock, PhysicalAtClock F P config pairs main clock borrows bodies uniqs := by
-  intro clock
-  induction clock using Nat.strongRecOn with
-  | ind clock smaller =>
-    exact eval_physical admission main clock smaller
+    ∀ clock, PhysicalAtClock F P config pairs main clock borrows bodies uniqs :=
+  checked_physicalN admission main
 
 
 /-- Successful public admission supplies the complete static contract. The

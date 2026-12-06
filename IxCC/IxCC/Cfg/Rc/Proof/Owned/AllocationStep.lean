@@ -26,7 +26,7 @@ open IxCC.Rt IxCC.Rt.Rc.Procs
 
 /-- `fused_allocation_source_wrapper` with the fields' tokens given directly. -/
 theorem fused_allocation_source_wrapper_of
-    {H : Heap} {external : Nat → Nat} {fields held : List RVal} {ρo : Own.Env}
+    {nc : Bool} {H : Heap nc} {external : Nat → Nat} {fields held : List RVal} {ρo : Own.Env}
     {logical : List Fir.Val}
     (tables : Own.Tables) (ctor : Fir.CtorInfo) (args : List Fir.Arg) (x : Fir.Var)
     (arguments : Own.evalArgs ρo args = some fields)
@@ -70,7 +70,8 @@ theorem fused_allocation_source_wrapper_of
       1 (.resource .heap)) := by
   dsimp only
   obtain ⟨effect, counts, result, preserve⟩ :=
-    Own.Plain.evalRhs_alloc_owned (T := tables) arguments arity positive balance den
+    Own.Plain.evalRhs_alloc_ownedN (T := tables) arguments arity positive balance den
+      (Own.natCellAt_of_ctor_ne (Own.ne_natInfo_of_nscalar nscalar))
   refine ⟨effect, result, counts, preserve, ?_⟩
   have input : holdRoots external (fields ++ held) =
       (fun location => holdRoots external held location + refsIn location fields) := by
@@ -97,7 +98,7 @@ theorem fused_allocation_source_wrapper_of
 
 /-- `fused_allocation_instruction` with the fields' tokens given directly. -/
 theorem fused_allocation_instruction_of
-    {H : Heap} {external : Nat → Nat} {fields held : List RVal} {ρo : Own.Env}
+    {nc : Bool} {H : Heap nc} {external : Nat → Nat} {fields held : List RVal} {ρo : Own.Env}
     {logical : List Fir.Val}
     (tables : Own.Tables) (ctor : Fir.CtorInfo) (args : List Fir.Arg) (x : Fir.Var)
     (arguments : Own.evalArgs ρo args = some fields)
@@ -177,7 +178,7 @@ theorem allocation_step_of
     {kind : Own.Kind} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.alloc ctor args kind) :: tail)
     {function : Cfg.Fun} (sourceLookup : (consumed P pairs).fun? source.fn = some function)
-    {H : Heap} {external : Nat → Nat} {fields held : List RVal} {ρo : Own.Env}
+    {nc : Bool} {H : Heap nc} {external : Nat → Nat} {fields held : List RVal} {ρo : Own.Env}
     {logical : List Fir.Val}
     (arguments : Own.evalArgs ρo args = some fields)
     (den : Sem.Forall2 (Own.Proof.Den H) fields logical)

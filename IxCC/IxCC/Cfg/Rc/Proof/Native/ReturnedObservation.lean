@@ -11,7 +11,7 @@ variable {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
 
 /-- Execute the actual outermost return, using the exact memory produced by
 the physical code. This closes a finite code trace without a new ABI premise. -/
-theorem Returned.finish
+theorem Returned.finish {nc : Bool} {origin : Own.Heap nc}
     (returned : Returned P pairs lp origin originAddresses external context base limit regionBytes logical)
     {initial : Lir.State} {cost : Nat}
     (trace : Sem.Star (Lir.semStep lp) initial cost

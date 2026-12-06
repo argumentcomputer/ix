@@ -6,6 +6,7 @@ import IxCC.Cfg.Rc.Proof.Physical.Admission
 import IxCC.Own.Plain.Proof.Owned.Inversion
 import IxCC.Own.Plain.Proof.Values
 import IxCC.Fir.Proof.Unfold
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.NoNatCell
 
 /-! A `case` over the typing context: every branch was checked from the same context (Own has no
 merge point), so the selected branch starts from the scrutinising activation's state unchanged. -/
@@ -21,13 +22,16 @@ arm or `Γ` on the default arm). -/
 theorem ownCase_erase (x : Fir.Var) (key : Key.CtorKey) {Δ : JCtx} {Γ : Ctx}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {known : Lam.Known}
-    {jUniqs : Own.Plain.JUniq} {allowUniqReset : Bool} :
+    {jUniqs : Own.Plain.JUniq} {allowUniqReset natCells : Bool} :
     ∀ (alts : List Own.Plain.Alt) (d : Option Own.Plain.Code),
-    Own.Plain.checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () →
-    Own.Plain.checkOpt Δ Γ d borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () →
+    Own.Plain.checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset
+      natCells = .ok () →
+    Own.Plain.checkOpt Δ Γ d borrows uniqs retUniq ctors known jUniqs allowUniqReset
+      natCells = .ok () →
     ∀ fbody, firCase key (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt d) = some fbody →
     ∃ body Γb, ownCase key alts d = some body ∧ Own.Plain.eraseCode body = fbody ∧
-      checkCode Δ Γb body borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () ∧
+      checkCode Δ Γb body borrows uniqs retUniq ctors known jUniqs allowUniqReset
+        natCells = .ok () ∧
       (Γb = Γ ∨ Γb = Γ.setCtor x key)
   | [], none, _, _, fbody, h => by simp [Own.Plain.eraseAlts, Own.Plain.eraseOpt, firCase] at h
   | [], some c, _, ho, fbody, h => by
@@ -51,13 +55,14 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {uniqs : Own.Plain.UniqSigs}
 
 /-- **A `case`.** -/
-theorem case_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+theorem case_resultN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
     {x : Fir.Var} {alts : List Own.Plain.Alt} {dflt : Option Own.Plain.Code}
     (next : ∀ body : Own.Plain.Code,
       (Own.Plain.eraseCode body).size < (Own.Plain.eraseCode (.case x alts dflt)).size →
-      PhysicalCode F P config pairs main clock sourceJoins body borrows bodies uniqs) :
+      PhysicalCode F P config pairs main clock sourceJoins body borrows bodies uniqs natCells) :
     PhysicalCode F P config pairs main clock sourceJoins (.case x alts dflt)
-      borrows bodies uniqs := by
+      borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -90,12 +95,12 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
           (Own.Plain.Values.asCtor_den F.known den).1 key fields constructor
         have known : (tablesOf P pairs).known = F.known :=
           congrArg Own.Tables.known
-            (generate_tables (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2)
+            (generate_tables (checkScopedProgramN_generate admission.gate))
         have ctor : value.asCtor (tablesOf P pairs).known H = some (key, ownFields) := by
           rw [known]; exact ownCtor
         obtain ⟨fd, _, _, _, _, _, _, _, fdLookup, range, _⟩ := before.layout
         have programSize : P.base.size = F.size :=
-          generate_size (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
+          generate_size (checkScopedProgramN_generate admission.gate)
         have nativeRange : source.fn < P.base.size := by simpa only [programSize] using range
         obtain ⟨original, actual, originalLookup, receipt, actualLookup⟩ :=
           consumed_entry admission.consuming nativeRange
@@ -104,9 +109,11 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
         have actualEqual : actual = function :=
           Option.some.inj (actualLookup.symm.trans before.frame.lookup)
         subst actual
-        have real := checked_consumed_sup admission.scopedProgram range sourceLookup fdLookup receipt
+        have real := checked_consumed_supN admission.gate range sourceLookup fdLookup receipt
         rcases case_entry admission.consuming admission.switches admission.rawOk before.layout chosen before.frame
-            nativeRange real before.fused ownedLookup ctor heap.ready.idle.live heap.compatible
+            nativeRange real before.fused ownedLookup
+            ((heap.compatible.noNatCell.asCtor_eq _ _).symm.trans ctor)
+            heap.ready.idle.live.toDefault heap.compatible.toDefault
             before.running context callers with success | failure
         · obtain ⟨after, final, cost, layout, frame, trace, running, sameFn, fused⟩ := success
           have caseScope : Own.Plain.scopeOk (Own.Plain.signatures F) live
@@ -128,7 +135,7 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
               external live Γb Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins body
               (funcFirst bodies after.fn sourceFunction) function after final
               borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
-            ⟨ownedB, typed, layout, by simpa only [sameFn] using frame,
+            ⟨ownedB, typed, layout, by simpa only [sameFn, Own.Heap.toDefault_size] using frame,
               by rw [erased]; exact firCase_scope parts.2.1 parts.2.2 selected, running, fused⟩
           have smaller : (Own.Plain.eraseCode body).size <
               (Own.Plain.eraseCode (.case x alts dflt)).size := by
@@ -145,6 +152,15 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
               sourceFunction function after final memory context base bump limit regionBytes slots
               lists callers (by simpa only [sameFn] using sourceLookup) activation heap)
         · exact ResultAt.of_fails failure
+
+theorem case_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {x : Fir.Var} {alts : List Own.Plain.Alt} {dflt : Option Own.Plain.Code}
+    (next : ∀ body : Own.Plain.Code,
+      (Own.Plain.eraseCode body).size < (Own.Plain.eraseCode (.case x alts dflt)).size →
+      PhysicalCode F P config pairs main clock sourceJoins body borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.case x alts dflt)
+      borrows bodies uniqs :=
+  case_resultN admission next
 
 end
 

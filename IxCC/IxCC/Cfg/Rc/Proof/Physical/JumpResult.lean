@@ -24,13 +24,14 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
 
 /-- **A jump**: the body is any Own code that erases to the source entry's (the one the checker
 typed at the declaration). -/
-theorem jump_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
-    (smaller : ∀ k, k < clock → PhysicalAtClock F P config pairs main k borrows bodies uniqs)
+theorem jump_resultN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
+    (smaller : ∀ k, k < clock → PhysicalAtClock F P config pairs main k borrows bodies uniqs natCells)
     {j : Fir.JoinId} {args : List Fir.Arg}
     (next : ∀ entry rest, Fir.lookupJ j sourceJoins = some (entry, rest) → entry.charged = false →
       ∀ body : Own.Plain.Code, Own.Plain.eraseCode body = entry.body →
-        PhysicalCode F P config pairs main clock (entry.after rest) body borrows bodies uniqs) :
-    PhysicalCode F P config pairs main clock sourceJoins (.jmp j args) borrows bodies uniqs := by
+        PhysicalCode F P config pairs main clock (entry.after rest) body borrows bodies uniqs natCells) :
+    PhysicalCode F P config pairs main clock sourceJoins (.jmp j args) borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -62,14 +63,14 @@ theorem jump_result (admission : CodeAdmission F bodies P config pairs functions
         obtain ⟨_, _, _, _, _, _, _, _, _, range, _⟩ := before.layout
         exact range
       have programSize : P.base.size = F.size :=
-        generate_size (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
+        generate_size (checkScopedProgramN_generate admission.gate)
       have nativeRange : source.fn < P.base.size := by simpa only [programSize] using sourceRange
       have arity : vs.length = eo.params.length := by rw [params, lengths]; exact length
       have realParams : ∀ fd, P.base.fun? source.fn = some fd →
           ∀ (label : Nat) (block : Cfg.Block), fd.blocks[label]? = some block →
             ∀ x ∈ block.params.map Prod.fst, x < funcFirst bodies source.fn sourceFunction :=
         fun fd fdLookup label block blockLookup =>
-          checked_block_params admission.scopedProgram sourceRange sourceLookup fdLookup blockLookup
+          checked_block_paramsN admission.gate sourceRange sourceLookup fdLookup blockLookup
       rcases jump_entry admission.consuming admission.rawOk before.layout ownedLookup ownArgs arity before.frame
           nativeRange realParams before.running memory context callers with entered | failure
       · obtain ⟨after, final, cost, afterLayout, afterFrame, trace, costBound, running, sameFn,
@@ -117,6 +118,15 @@ theorem jump_result (admission : CodeAdmission F bodies P config pairs functions
       · exact ResultAt.of_fails failure
     · simp only [Fir.jumpTo, if_neg length]
       trivial
+
+theorem jump_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    (smaller : ∀ k, k < clock → PhysicalAtClock F P config pairs main k borrows bodies uniqs)
+    {j : Fir.JoinId} {args : List Fir.Arg}
+    (next : ∀ entry rest, Fir.lookupJ j sourceJoins = some (entry, rest) → entry.charged = false →
+      ∀ body : Own.Plain.Code, Own.Plain.eraseCode body = entry.body →
+        PhysicalCode F P config pairs main clock (entry.after rest) body borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.jmp j args) borrows bodies uniqs :=
+  jump_resultN admission smaller next
 
 end
 

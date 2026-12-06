@@ -53,10 +53,11 @@ private theorem tail_evalArgs_mem_arg {ρo : Own.Env} :
           exact ⟨a', List.mem_cons_of_mem _ hm'', ha'⟩
 
 /-- **A tail call**: the callee runs at a strictly smaller source clock. -/
-theorem tail_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
-    (smaller : ∀ k, k < clock → PhysicalAtClock F P config pairs main k borrows bodies uniqs)
+theorem tail_resultN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
+    (smaller : ∀ k, k < clock → PhysicalAtClock F P config pairs main k borrows bodies uniqs natCells)
     {f : Fir.FunId} {args : List Fir.Arg} :
-    PhysicalCode F P config pairs main clock sourceJoins (.tcall f args) borrows bodies uniqs := by
+    PhysicalCode F P config pairs main clock sourceJoins (.tcall f args) borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -120,14 +121,14 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
   have blockLookup : fd.blocks[source.blk]? = some sourceBlock := by
     simpa only [skeleton, Cfg.Proof.Impl, Cfg.Fun.block?] using layout
   have programSize : P.base.size = F.size :=
-    generate_size (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
+    generate_size (checkScopedProgramN_generate admission.gate)
   have nativeRange : source.fn < P.base.size := by simpa only [programSize] using sourceRange
   by_cases self : f = source.fn
   · subst f
     have sameCallee : calleeSource = sourceFunction :=
       Option.some.inj (calleeLookup.symm.trans sourceLookup)
     subst calleeSource
-    rcases self_entry_activation admission.scopedProgram admission.consuming admission.rawOk sourceLookup
+    rcases self_entry_activationN admission.gate admission.consuming admission.rawOk sourceLookup
         entryLayout before.frame ownArgs den balance hbrw huniq
         before.owned.privBound before.owned.privNoEdge hprivArgs fieldsArity before.running
         memory context [] callers with entered | failure
@@ -136,7 +137,8 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
       intro next' clockEq
       have execution := smaller next' (by omega) [] body H addresses external retU priv .leaf []
         (Own.Plain.effectiveJUniq sourceFunction body borrows bs uniqs
-          (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+          (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
+            natCells)
         (sourceFunction.params.map Prod.fst)
         (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
@@ -176,7 +178,7 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
         outputLookup, pos, term, evaluated⟩ := success
       obtain ⟨originalFd, block, consumedFd, callee, targetEnv, offset, body, calleeCfgLookup,
         calleeBlockLookup, erased, entered, traceEntry, _, activation⟩ :=
-        entry_activation admission.scopedProgram admission.consuming admission.lowering main
+        entry_activationN admission.gate admission.consuming admission.lowering main
           calleeLookup (priv := priv) den balance hbrw huniq
           before.owned.privBound before.owned.privNoEdge hprivArgs represented compatible
           fieldsArity [] memory context callers
@@ -188,7 +190,8 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
       intro next' clockEq
       have execution := smaller next' (by omega) [] body H addresses external retU priv .leaf []
         (Own.Plain.effectiveJUniq calleeSource body borrows bs uniqs
-          (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+          (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
+            natCells)
         (calleeSource.params.map Prod.fst)
         (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
@@ -203,6 +206,12 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
       rw [erased] at execution
       exact ResultAt.weaken (fun hr => ⟨hretU hr, rfl, rfl⟩) (fun _ h => h) execution
     · exact ResultAt.of_fails failure
+
+theorem tail_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    (smaller : ∀ k, k < clock → PhysicalAtClock F P config pairs main k borrows bodies uniqs)
+    {f : Fir.FunId} {args : List Fir.Arg} :
+    PhysicalCode F P config pairs main clock sourceJoins (.tcall f args) borrows bodies uniqs :=
+  tail_resultN admission smaller
 
 end
 

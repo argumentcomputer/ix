@@ -1,5 +1,5 @@
 import IxCCGrounding.Direct.Check
-import IxCCGrounding.RecOrdFacts
+import IxCCGrounding.RecSelfFacts
 
 /-!
 # The checked facts the theorems consume (`IxCCGrounding.Facts`)
@@ -75,6 +75,11 @@ structure RecFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId �
   ordinary : ∀ r, S r → recClassB p env κ r = some .ordinary →
     RecTele env (κ r) ∧ RecProg p κ S r ∧ RecCtorsRaw p env κ r ∧ RecOrdRules env (κ r) ∧
       RecBodiesSelf p env κ lpsOf r ∧ RecSites p env κ lpsOf r
+  /-- where it is of class `noParamsRec` (IxMP lane R, class 1), `ordinary`'s facts and its rules'
+  constructors stored without level parameters (`RecCtorsNoLevels`) -/
+  noParamsRec : ∀ r, S r → recClassB p env κ r = some .noParamsRec →
+    RecTele env (κ r) ∧ RecProg p κ S r ∧ RecCtorsRaw p env κ r ∧ RecOrdRules env (κ r) ∧
+      RecBodiesSelf p env κ lpsOf r ∧ RecSites p env κ lpsOf r ∧ RecCtorsNoLevels env (κ r)
 
 /-- **The landed clause implies the new one**: with no recursor in `S`, `RecFacts` holds. -/
 theorem recFacts_of_noRecr {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
@@ -96,6 +101,9 @@ theorem recFacts_of_noRecr {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf
     obtain ⟨sf, kk, lvls, np, nmot, nmin, ni, ind, rules, ty, hd⟩ := recClassB_recr hk
     exact absurd hd (h r hr sf kk lvls np nmot nmin ni ind rules ty)
   ordinary r hr hk := by
+    obtain ⟨sf, kk, lvls, np, nmot, nmin, ni, ind, rules, ty, hd⟩ := recClassB_recr hk
+    exact absurd hd (h r hr sf kk lvls np nmot nmin ni ind rules ty)
+  noParamsRec r hr hk := by
     obtain ⟨sf, kk, lvls, np, nmot, nmin, ni, ind, rules, ty, hd⟩ := recClassB_recr hk
     exact absurd hd (h r hr sf kk lvls np nmot nmin ni ind rules ty)
 
@@ -150,6 +158,13 @@ theorem recFacts_of_emptyOnly {p : Program} {env : KEnv} {κ : CId → KKey}
     subst hm
     rw [hk] at hk'
     cases hk'
+  noParamsRec r hr hk := by
+    obtain ⟨sf, kk, lvls, np, nmot, nmin, ni, ind, rules, ty, hd⟩ := recClassB_recr hk
+    obtain ⟨k, hk', hm⟩ := hcls r hr sf kk lvls np nmot nmin ni ind rules ty hd
+    simp only [List.mem_singleton] at hm
+    subst hm
+    rw [hk] at hk'
+    cases hk'
 
 /-- **The recursor facts as part C landed them imply today's** (G3, part D): there every recursor
 of `S` was of class `empty` or `eqRec`, the classes then admitted, with the checked shape and, at
@@ -192,6 +207,12 @@ theorem recFacts_of_eqRecOnly {p : Program} {env : KEnv} {κ : CId → KKey}
     rw [hk] at hk'
     cases hk'
     simp at hm
+  noParamsRec r hr hk := by
+    obtain ⟨sf, kk, lvls, np, nmot, nmin, ni, ind, rules, ty, hd⟩ := recClassB_recr hk
+    obtain ⟨k, hk', hm⟩ := hcls r hr sf kk lvls np nmot nmin ni ind rules ty hd
+    rw [hk] at hk'
+    cases hk'
+    simp at hm
 
 /-- **The recursor facts as part D's first step landed them imply today's** (G3, part E): there every
 recursor of `S` was of class `empty`, `eqRec` or `flat`, the classes then admitted, with the checked
@@ -227,6 +248,12 @@ theorem recFacts_of_flatOnly {p : Program} {env : KEnv} {κ : CId → KKey}
     cases hk'
     simp at hm
   ordinary r hr hk := by
+    obtain ⟨sf, kk, lvls, np, nmot, nmin, ni, ind, rules, ty, hd⟩ := recClassB_recr hk
+    obtain ⟨k, hk', hm⟩ := hcls r hr sf kk lvls np nmot nmin ni ind rules ty hd
+    rw [hk] at hk'
+    cases hk'
+    simp at hm
+  noParamsRec r hr hk := by
     obtain ⟨sf, kk, lvls, np, nmot, nmin, ni, ind, rules, ty, hd⟩ := recClassB_recr hk
     obtain ⟨k, hk', hm⟩ := hcls r hr sf kk lvls np nmot nmin ni ind rules ty hd
     rw [hk] at hk'

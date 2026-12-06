@@ -1,4 +1,5 @@
-import IxCC.Lir.Opt.Driver
+import IxCC.Lir.Opt.Gvn
+import IxCC.Lir.Opt.Licm
 
 /-!
 # Pointer-tag loop unswitching, a certificate producer (`Lir.Opt.TagUnswitch`)
@@ -15,12 +16,11 @@ control enters a copy of the region the loop header dominates, otherwise the ori
 the copy the tests are decided by the guard facts, and `gvnFunc` folds them. Nothing is hoisted
 from memory: the guards read registers only.
 
-**Soundness does not depend on this file.** It is an untrusted producer that runs after the
-replayed pipeline, in `Recheck.OptReplay`'s plain-RC certificate producer: its output is the
-certificate's `optLir`, which the verifier (`Recheck.OptReplay.runOptRc`) validates against its own
-replay of `Lir.Opt.run` with the proved validator (`checkOptCert`, i.e. `checkProgramWithPlan`).
-This file is not replayed and carries no proof. It keeps a function only where
-`checkFuncWithPlan` already accepts the result, so the certificate it produces is accepted.
+**Soundness does not depend on this file.** It is an untrusted producer: `Lir.Opt.runLoopVersion`,
+the last validated stage of `Lir.Opt.run`, keeps its output for a function only where the proved
+validator `checkProgramWithPlan` accepts it (`runLoopVersion_sim`, proved for any producer). This
+file carries no proof. It keeps a function only where `checkFuncWithPlan` already accepts the
+result.
 
 Limits: call-free loops of at most `maxLoopBlocks` hot blocks whose header region has at most
 `maxRegionBlocks` hot blocks (cold blocks, the trap relays and slow paths each array access brings,
@@ -35,7 +35,7 @@ namespace IxCC.Lir.Opt.TagUnswitch
 
 open IxCC.Lir (VReg Label Arg Addr Base Rhs LimbOp Stmt Edge Term Block Func Program)
 open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg insertPreheader shiftEdgeTargets
-  shiftTermTargets findLoopUpper gvnFunc checkFuncWithPlan inferFuncPlan isTrivialStub maxLocalOptBlocks)
+  shiftTermTargets findLoopUpper gvnFunc checkFuncWithPlan inferFuncPlan)
 
 def maxLoopBlocks : Nat := 64
 def maxRegionBlocks : Nat := 192
@@ -43,6 +43,15 @@ def maxRegionTotal : Nat := 384
 def maxEntryBlocks : Nat := 1000
 def maxGuards : Nat := 4
 def maxGrowth : Nat := 160
+
+/-- `Lir.Opt.maxLocalOptBlocks` (`Driver.lean` imports this file, so it cannot be used here;
+`Driver.lean` checks the two are equal). -/
+def maxFuncBlocks : Nat := 2500
+
+/-- `Lir.Opt.isTrivialStub` (same reason; `Driver.lean` checks the two agree). -/
+def trivialStub (F : Func) : Bool :=
+  F.blocks.size == 0 || (F.blocks.size == 1 && F.blocks[0]!.body.isEmpty) ||
+  (F.params.isEmpty && F.blocks.size > 400)
 
 /-! ## Renaming the copied region -/
 
@@ -424,7 +433,7 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
     | _ => none
   let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
   if region.isEmpty || region.length > maxRegionBlocks then failure
-  if n + 2 * region.length + 16 > maxLocalOptBlocks then failure
+  if n + 2 * region.length + 16 > maxFuncBlocks then failure
   let defMap := defBlockMap F
   let domStrictH (x : VReg) : Bool :=
     match defMap.get? x with
@@ -737,7 +746,7 @@ call-free straight-line function, fold the decided tests with `gvnFunc`, optiona
 bounds-version already-unswitched fast loops, and keep the result only if the proved validator
 accepts it against `F`. -/
 def unswitchFunc (F : Func) : Func :=
-  if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then F
+  if trivialStub F || F.blocks.size > maxFuncBlocks then F
   else
     let n := F.blocks.size
     let hs := loopHeaders F
@@ -747,12 +756,12 @@ def unswitchFunc (F : Func) : Func :=
     if G == F then F
     else
       let G1 := gvnFunc G
-      let ok1 := G1.blocks.size ≤ maxLocalOptBlocks && checkFuncWithPlan F G1 (inferFuncPlan F G1)
+      let ok1 := G1.blocks.size ≤ maxFuncBlocks && checkFuncWithPlan F G1 (inferFuncPlan F G1)
       if !ok1 then F
       else if hs.isEmpty then G1
       else
         let G2 := peelAndBceFastLoops G1
-        if G2 != G1 && G2.blocks.size ≤ maxLocalOptBlocks &&
+        if G2 != G1 && G2.blocks.size ≤ maxFuncBlocks &&
            checkFuncWithPlan F G2 (inferFuncPlan F G2) then G2
         else G1
 

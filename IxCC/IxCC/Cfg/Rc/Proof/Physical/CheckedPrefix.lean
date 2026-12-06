@@ -12,10 +12,10 @@ open IxCC.Rt.Rc.Procs
 prefix may choose the original real-name bound because it emits no slots.
 Thus the physical prefix's freshness is derived even when the syntactic
 marker supply is unconstrained by a marker-free continuation. -/
-theorem checked_prefix_cursor
+theorem checked_prefix_cursorN
     {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {source : Cfg.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
     {actions : List Action} {code : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
     (layout : At F P source ρ saved (Own.Plain.actionPrefix actions code) rslots)
@@ -41,10 +41,26 @@ theorem checked_prefix_cursor
           (Own.Plain.actionPrefix (action :: actions) code) F.ctors slotBase')) := by
       rw [← cursor, head]
       simp [encodePrefix]
-    have markerBound := (checked_marker_bounds checked range sourceLookup lookup blockLookup
+    have markerBound := (checked_marker_boundsN checked range sourceLookup lookup blockLookup
       member (reserved_marker P.base.size emitted action) (decode_marker P.base.size emitted action)).1
     exact ⟨emitted, _, head, after,
       fun dummy bound => words.reserved_absent (Nat.le_trans markerBound bound)⟩
+
+theorem checked_prefix_cursor
+    {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {source : Cfg.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
+    {actions : List Action} {code : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
+    (layout : At F P source ρ saved (Own.Plain.actionPrefix actions code) rslots)
+    {sourceFunction : Fir.Fun} (sourceLookup : F.fun? source.fn = some sourceFunction)
+    {addresses : AddressMap} {D : Nat → Prop} {target : Lir.Env}
+    (words : FusedWords addresses D (funcFirst bodies source.fn sourceFunction) source.env target) :
+    ∃ first tail,
+      source.rest = encodePrefix P.base.size first actions ++ tail ∧
+      At F P {source with rest := tail} ρ saved code rslots ∧
+      (∀ dummy, first ≤ dummy → source.env.get? dummy = none) :=
+  checked_prefix_cursorN checked layout sourceLookup words
 
 
 end IxCC.Cfg.Rc.Native

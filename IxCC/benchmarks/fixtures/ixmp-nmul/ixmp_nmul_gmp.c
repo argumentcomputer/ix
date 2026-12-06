@@ -8,7 +8,7 @@
  * (mpz_mul_ui), OP 2 a + a * m (mpz_addmul_ui), OP 3 a + 2 beta W - a * m with W = 2^(64 NA) and
  * beta = ceil((a m - a) / W) when a m > a, else a - a m (the subMul1 window and borrow limb).
  * Raw kernels for timing (REPS > 0 only): OP 110 mpn_mul (NA >= NB >= 1), 111 mpn_mul_1,
- * 112 mpn_addmul_1, 113 mpn_submul_1 (into a destination initialised from a, accumulating), 114 GMP's
+ * 112 mpn_addmul_1, 113 mpn_submul_1 (destination initialised from the current operand for each call), 114 GMP's
  * own schoolbook product __gmpn_mul_basecase (an internal function GMP exports; NA >= NB >= 1), so that
  * a table can separate the basecase gap from the missing Karatsuba and Toom (lane S).
  * REPS = 0 prints the checksum of the result's canonical limbs; REPS > 0 prints the sum of the low
@@ -109,7 +109,6 @@ int main(int argc, char **argv) {
   if (op >= 110 && op <= 114 && reps > 0) {
     if (na < nb || nb == 0 || na == 0) { fprintf(stderr, "mpn ops need NA >= NB >= 1\n"); return 2; }
     mp_limb_t *rp = calloc(na + nb + 1, sizeof(mp_limb_t));
-    memcpy(rp, a, na * sizeof(uint64_t));
     mp_limb_t m = b[0];
     uint64_t acc = 0;
     for (uint64_t i = reps; i-- > 0;) {
@@ -117,8 +116,11 @@ int main(int argc, char **argv) {
       if (op == 110) mpn_mul(rp, x, (mp_size_t)na, (const mp_limb_t *)b, (mp_size_t)nb);
       else if (op == 114) __gmpn_mul_basecase(rp, x, (mp_size_t)na, (const mp_limb_t *)b, (mp_size_t)nb);
       else if (op == 111) rp[na] = mpn_mul_1(rp, x, (mp_size_t)na, m);
-      else if (op == 112) rp[na] = mpn_addmul_1(rp, x, (mp_size_t)na, m);
-      else rp[na] = mpn_submul_1(rp, x, (mp_size_t)na, m);
+      else {
+        memcpy(rp, x, na * sizeof(*rp));
+        if (op == 112) rp[na] = mpn_addmul_1(rp, x, (mp_size_t)na, m);
+        else rp[na] = mpn_submul_1(rp, x, (mp_size_t)na, m);
+      }
       acc += rp[0] & 65535;
     }
     printf("%llu\n", (unsigned long long)acc);

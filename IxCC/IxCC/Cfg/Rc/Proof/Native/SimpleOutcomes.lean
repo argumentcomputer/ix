@@ -19,13 +19,14 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {uniqs : Own.Plain.UniqSigs}
 
 /-- **`ret a`.** -/
-theorem physical_return (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+theorem physical_returnN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
     (arg : Fir.Arg) :
-    PhysicalCode F P config pairs main clock sourceJoins (.ret arg) borrows bodies uniqs := by
+    PhysicalCode F P config pairs main clock sourceJoins (.ret arg) borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
-  rcases before.return_value admission.scopedProgram admission.consuming admission.rawOk
+  rcases before.return_valueN admission.gate admission.consuming admission.rawOk
       (Public.Spec.rawSource config P pairs) main sourceLookup heap callers with success | failure
   · obtain ⟨value, logical, word, _, sourceValue, den, balance, afterState, ret, represented,
       bounded, compatible, retNoPriv, uniqRet⟩ := success
@@ -61,9 +62,15 @@ theorem physical_return (admission : CodeAdmission F bodies P config pairs funct
     exact .inl ⟨returned, 0, .refl _⟩
   · exact ResultAt.of_fails failure
 
+theorem physical_return (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    (arg : Fir.Arg) :
+    PhysicalCode F P config pairs main clock sourceJoins (.ret arg) borrows bodies uniqs :=
+  physical_returnN admission arg
+
 /-- **`trap`**: the tokens held are not released (a trap ends the run). -/
-theorem physical_trap (admission : CodeAdmission F bodies P config pairs functions borrows uniqs) :
-    PhysicalCode F P config pairs main clock sourceJoins .trap borrows bodies uniqs := by
+theorem physical_trapN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells) :
+    PhysicalCode F P config pairs main clock sourceJoins .trap borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -77,10 +84,14 @@ theorem physical_trap (admission : CodeAdmission F bodies P config pairs functio
   have blockLookup : fd.blocks[source.blk]? = some block := by
     simpa only [skeleton, Cfg.Proof.Impl, Cfg.Fun.block?] using layout
   have programSize : P.base.size = F.size :=
-    generate_size (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
+    generate_size (checkScopedProgramN_generate admission.gate)
   have nativeRange : source.fn < P.base.size := by simpa only [programSize] using range
   exact .inl ⟨0, _, .refl _, before.frame.cursor.trap admission.consuming nativeRange lookup
     blockLookup finished rfl before.running memory context callers⟩
+
+theorem physical_trap (admission : CodeAdmission F bodies P config pairs functions borrows uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins .trap borrows bodies uniqs :=
+  physical_trapN admission
 
 end
 
@@ -91,14 +102,15 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {uniqs : Own.Plain.UniqSigs}
 
 /-- **A join declaration.** -/
-theorem physical_declare {j : Fir.JoinId} {params captured : List Fir.Var} {rec : Bool}
+theorem physical_declareN {natCells : Bool}
+    {j : Fir.JoinId} {params captured : List Fir.Var} {rec : Bool}
     {body cont : Own.Plain.Code}
     (next : ∀ sourceEnv : Fir.Env,
       PhysicalCode F P config pairs main clock
         ({id := j, charged := false, env := sourceEnv, params, body := Own.Plain.eraseCode body,
-          isRec := rec} :: sourceJoins) cont borrows bodies uniqs) :
+          isRec := rec} :: sourceJoins) cont borrows bodies uniqs natCells) :
     PhysicalCode F P config pairs main clock sourceJoins
-      (.jp j params captured rec body cont) borrows bodies uniqs := by
+      (.jp j params captured rec body cont) borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -111,6 +123,16 @@ theorem physical_declare {j : Fir.JoinId} {params captured : List Fir.Var} {rec 
     (Δ.insert j captured) sourceEnv ownedEnv roots ((j, live) :: lex) _ sourceFunction function
     source target memory context base bump limit regionBytes slots lists callers sourceLookup
     before.declare heap
+
+theorem physical_declare {j : Fir.JoinId} {params captured : List Fir.Var} {rec : Bool}
+    {body cont : Own.Plain.Code}
+    (next : ∀ sourceEnv : Fir.Env,
+      PhysicalCode F P config pairs main clock
+        ({id := j, charged := false, env := sourceEnv, params, body := Own.Plain.eraseCode body,
+          isRec := rec} :: sourceJoins) cont borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins
+      (.jp j params captured rec body cont) borrows bodies uniqs :=
+  physical_declareN next
 
 end
 

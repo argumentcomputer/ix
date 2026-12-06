@@ -195,7 +195,7 @@ theorem arr_public_init_heap {config : Rt.Config} {F : Fir.Program}
       (∀ clock, Lir.eval { lowered.runtime.program with main := lowered.runtime.init }
         clock [size, budget] memory context = .ok ([left], initialized)) ∧
       Rt.Proof.InitPost context budget memory initialized ∧
-      ArrHeapState P pairs {} (fun _ => none) initialized (fun _ => 0) []
+      ArrHeapState P pairs ({} : Own.Heap) (fun _ => none) initialized (fun _ => 0) []
         context base base limit size.toNat [] (fun _ => []) := by
   obtain ⟨left, initialized, base, limit, execution, post, ready, extent⟩ :=
     Init.cxInit_ready_extent (q := { lowered.runtime.program with main := lowered.runtime.init })

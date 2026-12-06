@@ -160,6 +160,10 @@ structure FundHyps (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : 
   constructor image at the major domain's levels from canonicity, from no level parameter, or from
   level agreement at the `Ok` instances (`OrdLevels`) -/
   ordinary : ∀ r, S r → recClassB p env κ r = some .ordinary → OrdLevels M p κ lpsOf Ok r
+  /-- at every `noParamsRec` recursor of `S` (IxMP lane R, class 1): its `Ok` instances at its
+  level count (its rule bodies' recursive calls read it at its own level variables) -/
+  noParamsRec : ∀ r, S r → recClassB p env κ r = some .noParamsRec →
+    ∀ ls, Ok r ls → ls.length = (lpsOf r).length
   /-- the `Nat` basis the literal reading uses is stored as the kernel's reading stores it -/
   natBasis : NatBasis env
   /-- the stored-shape and program facts (the word clause apart: `words`) -/
@@ -220,6 +224,10 @@ structure FundHypsK (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf :
   constructor image at the major domain's levels from canonicity, from no level parameter, or from
   level agreement at the `Ok` instances (`OrdLevels`) -/
   ordinary : ∀ r, S r → recClassB p env κ r = some .ordinary → OrdLevels M p κ lpsOf Ok r
+  /-- at every `noParamsRec` recursor of `S` (IxMP lane R, class 1): its `Ok` instances at its
+  level count -/
+  noParamsRec : ∀ r, S r → recClassB p env κ r = some .noParamsRec →
+    ∀ ls, Ok r ls → ls.length = (lpsOf r).length
   natBasis : NatBasis env
   faith : FaithWithK (RecFacts p env κ lpsOf S) True (fun _ => True) p env κ lpsOf S
   words : WordFires M p κ lpsOf S Ok
@@ -254,6 +262,7 @@ theorem FundHyps.toK {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf 
   laws := H.laws
   canon := H.canon
   ordinary := H.ordinary
+  noParamsRec := H.noParamsRec
   natBasis := H.natBasis
   faith := FaithWithK.monoK (fun _ _ => trivial) H.faith
   words := H.words

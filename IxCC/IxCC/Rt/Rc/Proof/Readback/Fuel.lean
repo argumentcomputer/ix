@@ -57,8 +57,9 @@ theorem toFirList_of_each {H : Heap nc} {fuel : Nat} {vs : List RVal} {ws : List
       ih (fun v hv => each v (by simp [hv]))]
 
 /-- Readback depth counts only currently live cells. Historical dead locations
-do not consume the fuel bound, even after arbitrarily many recycled calls. -/
-theorem toFir_liveFuel {H : Heap} (ordered : Own.Rc.HeapOk H) :
+do not consume the fuel bound, even after arbitrarily many recycled calls. In either mode: a
+natural's leaf cell (big-`Nat` mode) reads as its literal at any positive fuel. -/
+theorem toFir_liveFuel {H : Heap nc} (ordered : Own.Rc.HeapOk H) :
     ∀ fuel {v : RVal} {w : Fir.Val}, Own.Proof.Den H v w →
       (∀ location, v = .loc location → liveBefore H location < fuel) →
       Own.toFir H fuel v = some w := by
@@ -74,7 +75,10 @@ theorem toFir_liveFuel {H : Heap} (ordered : Own.Rc.HeapOk H) :
     cases v with
     | lit _ | ctor0 _ | erased => simpa [Own.Proof.Den, Heap.value?, Own.toFir] using den
     | loc location =>
-      obtain ⟨refs, mode, body, fields, cell, rfl, values⟩ := Own.Proof.den_loc den
+      obtain ⟨refs, mode, body, cell, ⟨n, natural, rfl⟩ | ⟨natural, fields, rfl, values⟩⟩ :=
+        Own.Proof.den_locN den
+      · rw [Own.toFir_succ_loc, cell]
+        simp only [natural]
       have shape := (ordered location refs mode body cell).2.2
       have denFields := Own.Plain.Values.dens_of_toFirList (by omega : H.size ≤ H.size+1) values
       have fields' : Own.toFirList H fuel body.fields = some fields := by
@@ -83,20 +87,21 @@ theorem toFir_liveFuel {H : Heap} (ordered : Own.Rc.HeapOk H) :
         apply ih den
         intro child he
         subst v
-        obtain ⟨cr, cm, cb, cw, childCell, _, _⟩ := Own.Proof.den_loc den
+        obtain ⟨cr, cm, cb, childCell, _⟩ := Own.Proof.den_locN den
         have older := shape.2.2 child member
         have rank := liveBefore_strict childCell older
         have parentRank := bound location rfl
         omega
-      simp [Own.toFir, cell, fields']
+      rw [Own.toFir_succ_loc, cell]
+      simp only [natural, fields', Option.map_some]
 
-theorem toFir_totalLive {H : Heap} (ordered : Own.Rc.HeapOk H)
+theorem toFir_totalLive {H : Heap nc} (ordered : Own.Rc.HeapOk H)
     {v : RVal} {w : Fir.Val} (den : Own.Proof.Den H v w) :
     Own.toFir H (liveBefore H H.size) v = some w := by
   apply toFir_liveFuel ordered _ den
   intro location he
   subst v
-  obtain ⟨refs, mode, body, fields, cell, _, _⟩ := Own.Proof.den_loc den
+  obtain ⟨refs, mode, body, cell, _⟩ := Own.Proof.den_locN den
   have range := Own.Proof.cell?_some cell
   exact liveBefore_strict cell range
 

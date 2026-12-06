@@ -284,6 +284,7 @@ theorem fundHyps_of_core (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   canon := hcanon.imp_right fun h r hr hk => h r hr (hk.elim .inl fun h => .inr (.inl h))
   ordinary := fun r hr hk => ⟨fun _ hOk => hOk.1.trans (hG.faith.lvls r hr),
     hcanon.elim .inl fun h => .inr (.inl (h r hr (.inr (.inr hk))))⟩
+  noParamsRec := fun r hr _ _ hOk => hOk.1.trans (hG.faith.lvls r hr)
   natBasis := hG.natBasis
   faith := hG.faith.monoW fun _ => trivial
   words := wordFires_of_noWord hG.faith.words

@@ -194,17 +194,14 @@ variable {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf : CId → Li
 private theorem atLevels_ordinaryO (ls : Levels) :
     IxCC.Src.RecKind.atLevels ls .ordinary = .ordinary := rfl
 
-/-- **F2 at a recursor of class `ordinary`** (W-c): the major forced, a constructor value of the
-recursor's inductive (no literal: the pinned `Nat` has no parameter); the rule of its constructor;
-its body (peeled of the prefix's and the fields' λs) evaluated by SrcEval in the slots of the
-arguments before the major and the fields. The body runs (`runs_of_corr`, `runs_peel`) as at
-`noParams`, its recursive calls (`RecBodiesSelf`: the recursor at its own level variables, the
-induction hypothesis of `List.rec`'s `cons` rule) at the head's own `Ok` instance (`HeadAt.recr`,
-at its level count by `OrdLevels`); ι and β by `paramsBlindIotaG` at the constructor's own parameters, the fields bound in
-the rule's λ-domains by the law's spine; the constructor value's image at the major domain's levels
-by `OrdLevels`. Takes `force` and `eval` at the smaller clock (the fundamental lemma's induction
-hypothesis), the class's decided facts, and `OrdLevels`. -/
-theorem fire_ordinaryK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
+/-- **F2 at a recursor with `ordinary`'s facts, its class read off** (IxMP lane R, class 1; the
+proof of `fire_ordinaryK`, which is this at class `ordinary`): the class enters only as what the
+proof reads of it, the table's kind `ordinary`, the declaration with no index, its inductive stored
+as never a proposition, and no literal major (`hlit`: at the pinned `Nat`, the only inductive whose
+major SrcEval may hold as a literal, the recursor has parameters, which it never has). Class
+`ordinary` gives these (`recClassB_ordinary`: parameters), and so does class `noParamsRec`
+(`recClassB_noParamsRec`: not the pinned `Nat`). -/
+theorem fire_ordinaryGK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
     (hforce : ∀ (s : Slot) (v : Value) (X : V), IxCC.Src.force p k' s = .ok v →
       RelSlot M p κ lpsOf S Ok s X → RelV M p κ lpsOf S Ok v X)
     (heval : ∀ (lps : List Nat) (ls : Levels) (φ : LevelParam → Nat) (σ : Sig) (Γ : List KExpr)
@@ -213,7 +210,10 @@ theorem fire_ordinaryK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
       ConstsIn S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
       IxCC.Src.eval p k' ls ρ t = .ok v →
       ∃ X, Denotes M.cval env φ ρk e X ∧ RelV M p κ lpsOf S Ok v X)
-    {r : CId} (hcl : recClassB p env κ r = some .ordinary)
+    {r : CId} {sf kk' : Bool} {lvls np nmot nmin : Nat} {ind : CId} {rules : List IxCC.Src.Rule}
+    {ty : Term} (hkind : p.table.recKindOf r = some .ordinary)
+    (hd : p.decl? r = some (.recr sf kk' lvls np nmot nmin 0 ind rules ty))
+    (hnv : neverPropB env (κ ind) = true) (hlit : some ind = p.known.nat → np ≠ 0)
     (hF : RecTele env (κ r) ∧ RecProg p κ S r ∧ RecCtorsRaw p env κ r ∧ RecOrdRules env (κ r) ∧
       RecBodiesSelf p env κ lpsOf r ∧ RecSites p env κ lpsOf r)
     (hO : OrdLevels M p κ lpsOf Ok r)
@@ -228,8 +228,6 @@ theorem fire_ordinaryK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
   cases hh with
   | @recr _ _ _ ci hSr hlv hfind hOkr =>
   rw [IxCC.Src.fire_recr, later_succ] at hrun
-  obtain ⟨hkind, sf, kk', lvls, np, nmot, nmin, ind, rules, ty, hd, hnv, hnp⟩ :=
-    recClassB_ordinary hcl
   obtain ⟨hTele, hProg, hCtors, hRules, hBodies, hSites⟩ := hF
   -- the checked shape (`RecStored`)
   obtain ⟨⟨_, _, _, np', nmot', nmin', ni', _, rules', _, cvr, krules, hdS, hfS, _, _, hlenS,
@@ -393,7 +391,8 @@ theorem fire_ordinaryK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
     simp only at hsel2
     split at hsel2
     · rename_i hnatc
-      exact absurd (hnat (by simpa using hnatc)).1 hnp
+      have hn' : some ind = p.known.nat := by simpa using hnatc
+      exact absurd (hnat hn').1 (hlit hn')
     · simp at hsel2
   | con c lsc ps fs =>
     simp only at hsel2
@@ -501,6 +500,76 @@ theorem fire_ordinaryK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
         · simp at hsel2
       | _ => simp [hdc] at hsel2
   | _ => simp at hsel2
+
+/-- **F2 at a recursor of class `ordinary`** (W-c): the major forced, a constructor value of the
+recursor's inductive (no literal: the pinned `Nat` has no parameter); the rule of its constructor;
+its body (peeled of the prefix's and the fields' λs) evaluated by SrcEval in the slots of the
+arguments before the major and the fields. The body runs (`runs_of_corr`, `runs_peel`) as at
+`noParams`, its recursive calls (`RecBodiesSelf`: the recursor at its own level variables, the
+induction hypothesis of `List.rec`'s `cons` rule) at the head's own `Ok` instance (`HeadAt.recr`,
+at its level count by `OrdLevels`); ι and β by `paramsBlindIotaG` at the constructor's own parameters, the fields bound in
+the rule's λ-domains by the law's spine; the constructor value's image at the major domain's levels
+by `OrdLevels`. Takes `force` and `eval` at the smaller clock (the fundamental lemma's induction
+hypothesis), the class's decided facts, and `OrdLevels`. -/
+theorem fire_ordinaryK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
+    (hforce : ∀ (s : Slot) (v : Value) (X : V), IxCC.Src.force p k' s = .ok v →
+      RelSlot M p κ lpsOf S Ok s X → RelV M p κ lpsOf S Ok v X)
+    (heval : ∀ (lps : List Nat) (ls : Levels) (φ : LevelParam → Nat) (σ : Sig) (Γ : List KExpr)
+      (t : Term) (e : KExpr), Runs M κ Ok lps ls φ σ Γ t e →
+      ∀ (ρ : IxCC.Src.Env) (ρk : BVarIdx → V) (v : Value),
+      ConstsIn S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
+      IxCC.Src.eval p k' ls ρ t = .ok v →
+      ∃ X, Denotes M.cval env φ ρk e X ∧ RelV M p κ lpsOf S Ok v X)
+    {r : CId} (hcl : recClassB p env κ r = some .ordinary)
+    (hF : RecTele env (κ r) ∧ RecProg p κ S r ∧ RecCtorsRaw p env κ r ∧ RecOrdRules env (κ r) ∧
+      RecBodiesSelf p env κ lpsOf r ∧ RecSites p env κ lpsOf r)
+    (hO : OrdLevels M p κ lpsOf Ok r)
+    {ls : Levels} {args : List Slot} {v : Value} {φ : LevelParam → Nat} {T : KExpr}
+    {ρ σ : BVarIdx → V} {R : KExpr} {As : List V}
+    (hrun : IxCC.Src.fire p (k' + 1) (.recr r) ls args = .ok v)
+    (hargs : RelSlots M p κ lpsOf S Ok args As) (hh : HeadAt M p κ lpsOf S Ok (.recr r) ls φ (κ r) T)
+    (hfit : Fits M.cval env φ ρ T As σ R) (hlen : args.length = p.headArity (.recr r))
+    (hlast : LastSiteOk (M.cval (κ r) φ) As) :
+    RelV M p κ lpsOf S Ok v (As.foldl app (M.cval (κ r) φ)) := by
+  obtain ⟨hkind, sf, kk', lvls, np, nmot, nmin, ind, rules, ty, hd, hnv, hnp⟩ :=
+    recClassB_ordinary hcl
+  exact fire_ordinaryGK H hforce heval hkind hd hnv (fun _ => hnp) hF hO hrun hargs hh hfit hlen
+    hlast
+
+/-- **F2 at a recursor of class `noParamsRec`** (IxMP lane R, class 1): a recursor of a recursive
+inductive without parameters (`Tree.rec`), whose rule bodies call it on the fields. Exactly
+`fire_ordinaryGK` with no parameter: the inductive is not the pinned `Nat` (`recClassB_noParamsRec`),
+so the forced major is never a literal; the recursive calls are read at the head's own `Ok` instance
+at its level count (`hO`, the fundamental lemma's `FundHypsK.noParamsRec`); the constructor value's
+image at the major domain's levels needs no level agreement and no canonicity, because the rules'
+constructors are stored without level parameters (`RecCtorsNoLevels`, decided: `OrdLevels`'
+`RecNoLevels` disjunct). -/
+theorem fire_noParamsRecK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
+    (hforce : ∀ (s : Slot) (v : Value) (X : V), IxCC.Src.force p k' s = .ok v →
+      RelSlot M p κ lpsOf S Ok s X → RelV M p κ lpsOf S Ok v X)
+    (heval : ∀ (lps : List Nat) (ls : Levels) (φ : LevelParam → Nat) (σ : Sig) (Γ : List KExpr)
+      (t : Term) (e : KExpr), Runs M κ Ok lps ls φ σ Γ t e →
+      ∀ (ρ : IxCC.Src.Env) (ρk : BVarIdx → V) (v : Value),
+      ConstsIn S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
+      IxCC.Src.eval p k' ls ρ t = .ok v →
+      ∃ X, Denotes M.cval env φ ρk e X ∧ RelV M p κ lpsOf S Ok v X)
+    {r : CId} (hcl : recClassB p env κ r = some .noParamsRec)
+    (hF : RecTele env (κ r) ∧ RecProg p κ S r ∧ RecCtorsRaw p env κ r ∧ RecOrdRules env (κ r) ∧
+      RecBodiesSelf p env κ lpsOf r ∧ RecSites p env κ lpsOf r ∧ RecCtorsNoLevels env (κ r))
+    (hO : ∀ ls, Ok r ls → ls.length = (lpsOf r).length)
+    {ls : Levels} {args : List Slot} {v : Value} {φ : LevelParam → Nat} {T : KExpr}
+    {ρ σ : BVarIdx → V} {R : KExpr} {As : List V}
+    (hrun : IxCC.Src.fire p (k' + 1) (.recr r) ls args = .ok v)
+    (hargs : RelSlots M p κ lpsOf S Ok args As) (hh : HeadAt M p κ lpsOf S Ok (.recr r) ls φ (κ r) T)
+    (hfit : Fits M.cval env φ ρ T As σ R) (hlen : args.length = p.headArity (.recr r))
+    (hlast : LastSiteOk (M.cval (κ r) φ) As) :
+    RelV M p κ lpsOf S Ok v (As.foldl app (M.cval (κ r) φ)) := by
+  obtain ⟨hkind, sf, kk', lvls, nmot, nmin, ind, rules, ty, hd, hnv, hnn⟩ :=
+    recClassB_noParamsRec hcl
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hF
+  have hNL : RecNoLevels env (κ r) := h7
+  exact fire_ordinaryGK H hforce heval hkind hd hnv (fun h => absurd h hnn)
+    ⟨h1, h2, h3, h4, h5, h6⟩ ⟨hO, .inr (.inl hNL)⟩ hrun hargs hh hfit hlen hlast
 
 end Sem
 

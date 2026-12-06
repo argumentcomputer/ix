@@ -15,14 +15,14 @@ open IxCC.Rt.Rc
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Rt.Rc.Procs IxCC.Own.Rc
 open IxCC.Own.Plain (Ctx JCtx checkCode)
 
-theorem Activation.return_value
+theorem Activation.return_valueN
     {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {pairs : List (Nat × Cfg.Fun)} (consuming : consumeAll P = .ok pairs)
     (rawChecked : Raw.rawOk P.raw (consumed P pairs) = true)
     (functions : Nat → Lir.Func) (main : Nat)
-    {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat} {roots : List Own.RVal}
+    {H : Own.Heap nc} {addresses : AddressMap} {external : Nat → Nat} {roots : List Own.RVal}
     {retUniq : Bool} {priv : Nat → Prop} {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
     {jUniqs : Own.Plain.JUniq} {strictCtor0 : Bool}
     {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
@@ -91,7 +91,7 @@ theorem Activation.return_value
   have blockLookup : fd.blocks[source.blk]? = some block := by
     simpa only [skeleton, Cfg.Proof.Impl, Cfg.Fun.block?] using layout
   have programSize : P.base.size = F.size :=
-    generate_size (checkProgram_parts (checkScopedProgram_parts checked).1).2
+    generate_size (checkScopedProgramN_generate checked)
   have nativeRange : source.fn < P.base.size := by simpa only [programSize] using range
   obtain ⟨original, actual, originalLookup, receipt, consumedLookup⟩ :=
     consumed_entry consuming nativeRange
@@ -124,5 +124,43 @@ theorem Activation.return_value
     exact .inl ⟨value, logical, word, ownValue, sourceValue, den, balance, heap', ret, represented,
       Own.Plain.den_bounded den, compatible, retNoPriv, uniqRet⟩
   · exact .inr failure
+
+theorem Activation.return_value
+    {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {pairs : List (Nat × Cfg.Fun)} (consuming : consumeAll P = .ok pairs)
+    (rawChecked : Raw.rawOk P.raw (consumed P pairs) = true)
+    (functions : Nat → Lir.Func) (main : Nat)
+    {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat} {roots : List Own.RVal}
+    {retUniq : Bool} {priv : Nat → Prop} {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
+    {jUniqs : Own.Plain.JUniq} {strictCtor0 : Bool}
+    {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
+    {lex : Own.Plain.Joins} {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
+    {arg : Fir.Arg} {bound : Nat} {sourceFunction : Fir.Fun} {function : Cfg.Fun}
+    {source : Cfg.Frame} {target : Lir.Frame}
+    (before : Activation F P pairs (Public.Spec.sourceStage P functions main) H addresses
+      external live Γ Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins (.ret arg)
+      bound function source target borrows uniqs retUniq priv rslots slotVals jUniqs strictCtor0)
+    (sourceLookup : F.fun? source.fn = some sourceFunction)
+    {memory : X86.Memory} {context base bump limit : Lir.Word} {regionBytes : Nat}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    (heap : HeapState P pairs H addresses memory external (roots ++ slotVals)
+      context base bump limit regionBytes slots lists)
+    (callers : List Lir.Frame) :
+    (∃ value logical word,
+      Own.evalArg ownedEnv arg = some value ∧ Fir.Arg.eval sourceEnv arg = some logical ∧
+      Own.Proof.Den H value logical ∧ Balance H external [value] ∧
+      HeapState P pairs H addresses memory external [value]
+        context base bump limit regionBytes slots lists ∧
+      Rt.Proof.RetAt (Public.Spec.sourceStage P functions main) target word ∧
+      valueWord addresses value = some word ∧ Own.Plain.Bounded H.size value ∧
+      ValueCtorOk (tablesOf P pairs) value ∧
+      (∀ k, priv k → value ≠ .loc k) ∧
+      (retUniq = true → Own.Plain.UniqVal F.ctors H external [value] value strictCtor0)) ∨
+    Sem.Fails (Lir.semStep (Public.Spec.sourceStage P functions main))
+      {mem := memory, ctx := context, stack := target :: callers} :=
+  Activation.return_valueN checked consuming rawChecked functions main before sourceLookup heap
+    callers
 
 end IxCC.Cfg.Rc.Native.Spec

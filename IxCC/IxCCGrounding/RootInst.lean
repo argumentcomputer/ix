@@ -94,6 +94,7 @@ theorem fundHyps_of_instW (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   canon := hcanon
   ordinary := fun r hr hk => ⟨fun _ hOk => hOk.1.1.trans (hG.faith.lvls r hr),
     .inr (.inr (recLevelAgree_of_mem hU.2 (fun _ _ h => h.2) hk))⟩
+  noParamsRec := fun r hr _ _ hOk => hOk.1.1.trans (hG.faith.lvls r hr)
   natBasis := hG.natBasis
   faith := hG.faith.monoW fun _ => trivial
   words := hW

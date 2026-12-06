@@ -12,8 +12,8 @@ def PhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
     (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code)
     (borrows : Own.Plain.BorrowSigs := .leaf)
     (bodies : Src.NatMap Own.Plain.Code := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) : Prop :=
-  ∀ (H : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
+    (uniqs : Own.Plain.UniqSigs := .leaf) (natCells : Bool := false) : Prop :=
+  ∀ (H : Own.Heap natCells) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
     (jUniqs : Own.Plain.JUniq)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)
@@ -39,19 +39,19 @@ def PhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
 theorem PhysicalAtClock.code {F : Fir.Program} {P : Program} {config : Rt.Config}
     {pairs : List (Nat × Cfg.Fun)} {main clock : Nat}
     {borrows : Own.Plain.BorrowSigs} {bodies : Src.NatMap Own.Plain.Code}
-    {uniqs : Own.Plain.UniqSigs}
-    (all : PhysicalAtClock F P config pairs main clock borrows bodies uniqs)
+    {uniqs : Own.Plain.UniqSigs} {natCells : Bool}
+    (all : PhysicalAtClock F P config pairs main clock borrows bodies uniqs natCells)
     (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code) :
-    PhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs :=
+    PhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs natCells :=
   all sourceJoins code
 
 theorem PhysicalAtClock.of_code {F : Fir.Program} {P : Program} {config : Rt.Config}
     {pairs : List (Nat × Cfg.Fun)} {main clock : Nat}
     {borrows : Own.Plain.BorrowSigs} {bodies : Src.NatMap Own.Plain.Code}
-    {uniqs : Own.Plain.UniqSigs}
+    {uniqs : Own.Plain.UniqSigs} {natCells : Bool}
     (all : ∀ sourceJoins code,
-      PhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs) :
-    PhysicalAtClock F P config pairs main clock borrows bodies uniqs :=
+      PhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs natCells) :
+    PhysicalAtClock F P config pairs main clock borrows bodies uniqs natCells :=
   all
 
 end IxCC.Cfg.Rc.Native.Spec
