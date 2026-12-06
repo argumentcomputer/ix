@@ -132,6 +132,22 @@ def readProven (address : Address) : IO (Except String Proven) := do
     | .error e => return .error e
   return .ok { claim := wrapper.claim, wrapper, address }
 
+/-- Theorem attribution line for `ix verify --aggregate --ixc`: only the standard
+non-uncertified handwritten route states `aggregated_root_catalog_sound`;
+compiled-IxVM and uncertified contexts report `theorem: none` with a scope note. -/
+def catalogTheoremLine (vctx : FormalAggregate.VerifyContext) : String :=
+  if vctx.uncertified then
+    "theorem: none; WARNING — verified under --allow-uncertified-ixvm outside both handwritten \
+      and certified compiled-IxVM theorem envelopes; see each member's statement above"
+  else if vctx.compiledIxvm then
+    "theorem: none; Refine.H3.CompiledIxVMAggrE2E proves CheckEnv compiled-IxVM aggregation \
+      soundness (no catalog end-to-end corollary is proved for compiled IxVM); see each \
+      member's statement above"
+  else
+    "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_catalog_sound (under dependency acyclicity \
+      WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption); see each \
+      member's statement above"
+
 /-- `ix verify --aggregate <root> --ixc <cat.ixc>`: recompute the catalog's
 root claim from its manifest and pieces, check that each proof states it, and
 verify each proof. -/
@@ -147,6 +163,8 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
   if hexes.isEmpty then
     IO.eprintln "error: --aggregate requires at least one aggregate proof address"
     return 1
+  let compiledMode := FormalAiur.compiledIxvmSelected p
+  let vctx? ← if compiledMode then some <$> FormalAggregate.verifyContext p else pure none
   let structuralAbove := ((p.flag? "structural-above").map (·.as! Nat)).getD
     defaultStructuralAbove
   let members ← match ← catalogMembers ixc structuralAbove with
@@ -156,18 +174,21 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
     | .ok r => pure r
     | .error e => IO.eprintln s!"error: {e}"; return 1
   printStatements members plan
+  let route := (vctx?.map (·.route false)).getD .aggregate
   -- The root's conditions are its members': each is admitted under the claim
   -- policy, its table over the member's own piece, read only if needed.
   for (m, _, _) in members do
     let piece := (System.FilePath.mk ixc / s!"{m.label}.ixe").toString
     try
       let statement ← ClaimPolicy.admit p m.claim
-        (envs := do return [← TableAdmission.readEnv piece]) (route := .aggregate)
+        (envs := do return [← TableAdmission.readEnv piece]) (route := route)
       IO.println s!"[catalog] member {m.label} admitted, claim {Ix.Claim.commit m.claim}:\n{statement}"
     catch e =>
       IO.eprintln s!"error: member {m.label}: {e}"
       return 1
-  let vctx ← FormalAggregate.verifyContext p
+  let vctx ← match vctx? with
+    | some c => pure c
+    | none => FormalAggregate.verifyContext p
   let constants := members.foldl (fun n m => n + m.2.2) 0
   let mut rc : UInt32 := 0
   for hex in hexes do
@@ -194,9 +215,7 @@ where
         {count} members, {constants} constants, each member's under its own role binding\n  \
         kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected})\n  \
         subject: the {count} members' claims, as admitted above\n  \
-        theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_catalog_sound (under dependency acyclicity \
-          WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption); see each \
-          member's statement above\n  \
+        {catalogTheoremLine vctx}\n  \
         conditions: each member's, as admitted above"
     catch e =>
       return .error s!"aggregate verification of {address} failed: {e}"

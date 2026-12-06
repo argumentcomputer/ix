@@ -797,6 +797,8 @@ pub struct Formal {
   systems: [System; 2],
   ixvm_entry: &'static str,
   ixvm_vk_mode: IxvmVkMode,
+  ixvm_weights: Vec<u64>,
+  ixvm_row_cap: Option<u64>,
   eager_prover: ChildKind,
   dynamic: DynamicCircuitRegistry,
   identity: WordIdentity,
@@ -847,6 +849,17 @@ impl Formal {
     let ixvm_entry = ixvm::resolve_entry(ixvm.program().checked())?;
     let ixvm_index = function_index(ixvm, ixvm_entry, 8)?;
     let aggr_index = function_index(aggr, AGGR_ENTRY, 16)?;
+    let ixvm_weights =
+      ixvm::pin::circuit_row_weights(&ixvm.verifier().system().circuits);
+    let ixvm_row_cap = ixvm.program().row_cap();
+    if let Some(cap) = ixvm_row_cap
+      && (cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP)
+    {
+      return Err(format!(
+        "S8-04 row_cap {cap} out of valid Goldilocks range 1..={}",
+        ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
+      ));
+    }
     let identity = WordIdentity::new(
       FORMAL_CALL_CHANNEL,
       ixvm.key(),
@@ -900,6 +913,8 @@ impl Formal {
       systems: [ixvm.clone(), aggr.clone()],
       ixvm_entry,
       ixvm_vk_mode,
+      ixvm_weights,
+      ixvm_row_cap,
       eager_prover: ChildKind::Ixvm,
       dynamic,
       identity,
@@ -919,6 +934,24 @@ impl Formal {
   /// `IxVM` VK into `FixedIxvmKey` tables, [`IxvmVkMode::Dynamic`] otherwise).
   pub fn ixvm_vk_mode(&self) -> IxvmVkMode {
     self.ixvm_vk_mode
+  }
+
+  /// Configure the `S8-04` `C6`-weighted trace-row cap enforced on `IxVM` leaf
+  /// proofs produced or verified by this backend (`None` enforces `2^39`).
+  pub fn with_ixvm_row_cap(
+    mut self,
+    row_cap: Option<u64>,
+  ) -> Result<Self, String> {
+    if let Some(cap) = row_cap
+      && (cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP)
+    {
+      return Err(format!(
+        "S8-04 row_cap {cap} out of valid Goldilocks range 1..={}",
+        ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
+      ));
+    }
+    self.ixvm_row_cap = row_cap;
+    Ok(self)
   }
 
   /// Select which fixed system (`Ixvm` or `Aggr`) is warmed on a background
@@ -1207,6 +1240,11 @@ impl Formal {
       verify,
     )?;
     if matches!(kind, ChildKind::Ixvm) {
+      ixvm::pin::check_proof_row_cap_weighted(
+        &self.ixvm_weights,
+        &proof,
+        self.ixvm_row_cap,
+      )?;
       self.claim_trace_shards.fetch_add(proof.proofs.len(), Ordering::Relaxed);
     }
     FormalProof::new(kind, &proof)
@@ -2431,6 +2469,13 @@ impl Backend for Formal {
     let args = system.program().checked().field().decode(args)?;
     let batch =
       BatchProof::from_bytes(&proof.raw).map_err(|e| e.to_string())?;
+    if kind == ChildKind::Ixvm {
+      ixvm::pin::check_proof_row_cap_weighted(
+        &self.ixvm_weights,
+        &batch,
+        self.ixvm_row_cap,
+      )?;
+    }
     let t_verify = Instant::now();
     verifier.verify_batch(entry, &args, &[], &batch)?;
     let batch_verify_s = t_verify.elapsed().as_secs_f64();
@@ -3452,10 +3497,269 @@ mod tests {
       let outer = formal.outer_claim(ChildKind::Ixvm, &proven.claim_bytes);
       formal.verify(ChildKind::Ixvm, &outer, &proven.proof).unwrap();
 
+      let decoded_batch = BatchProof::from_bytes(&proven.proof.raw).unwrap();
+      let weighted_rows = ixvm::pin::batch_proof_trace_rows_weighted(
+        &formal.ixvm_weights,
+        &decoded_batch,
+      )
+      .unwrap();
+      assert_eq!(weighted_rows, 1);
+      let cap_ok = Formal::new(
+        &ixvm_sys,
+        &aggr_sys,
+        1,
+        None,
+        Options { max_ram_bytes: Some(2 << 30), ..Options::default() },
+      )
+      .unwrap()
+      .with_ixvm_row_cap(Some(u64::try_from(weighted_rows).unwrap()))
+      .unwrap();
+      cap_ok.verify(ChildKind::Ixvm, &outer, &proven.proof).unwrap();
+
       let encoded = formal.encode_proof(&proven.proof).unwrap();
       let args = &outer[2..];
       crate::tools::verify(&ixvm_sys, ixvm::IXVM_ENTRY, args, &encoded)
         .unwrap();
     }
+  }
+
+  #[test]
+  fn formal_leaf_verify_enforces_weighted_row_cap_on_vectorized_circuits() {
+    use aiur::{
+      bytecode::{Entry, Function, Instruction, Program as RawProgram, Type, VERSION},
+      trace::{
+        Action, Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial,
+        PopulationStep, Send, TraceArtifact, VectorizedChip,
+      },
+      value::IoType,
+    };
+
+    let mut ixvm_code = Vec::new();
+    let mut reg = 8usize;
+    for _ in 0..4 {
+      ixvm_code.push(Instruction::Call {
+        function: 1,
+        args: vec![0],
+        dest: vec![reg],
+      });
+      reg += 1;
+    }
+    ixvm_code.push(Instruction::Ret { value: vec![] });
+    let ixvm_raw = RawProgram {
+      version: VERSION,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      functions: vec![
+        Function {
+          name: ixvm::IXVM_ENTRY.into(),
+          params: vec![Type::Field; 8],
+          result: Type::Tuple { items: vec![] },
+          registers: reg,
+          code: ixvm_code,
+        },
+        Function {
+          name: "worker".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![Instruction::Ret { value: vec![0] }],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: ixvm::IXVM_ENTRY.into(),
+        function: 0,
+        inputs: vec![IoType::Field; 8],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
+    };
+    let ixvm_trace = TraceArtifact {
+      version: 4,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      limbs: vec![],
+      chips: vec![
+        Chip {
+          name: ixvm::IXVM_ENTRY.into(),
+          width: 13,
+          activation: 12,
+          inputs: (0..8).collect(),
+          output: vec![],
+          constraints: vec![],
+          sends: (0..4)
+            .map(|i| Send {
+              channel: "worker".into(),
+              args: vec![Polynomial::Var(0)],
+              result: vec![8 + i],
+              enable: Polynomial::Var(12),
+            })
+            .collect(),
+          memory: vec![],
+          depth: ChipDepth::default(),
+        },
+        Chip {
+          name: "worker".into(),
+          width: 3,
+          activation: 2,
+          inputs: vec![0],
+          output: vec![Polynomial::Var(1)],
+          constraints: vec![],
+          sends: vec![],
+          memory: vec![],
+          depth: ChipDepth::default(),
+        },
+      ],
+      functions: vec![
+        FunctionPlan {
+          name: ixvm::IXVM_ENTRY.into(),
+          chip: ixvm::IXVM_ENTRY.into(),
+          witnesses: 12,
+          inputs: (0..8).collect(),
+          output: vec![],
+          steps: (0..4)
+            .map(|i| PopulationStep {
+              guard: Polynomial::Const(1),
+              action: Action::Call {
+                name: "worker".into(),
+                args: vec![Polynomial::Var(0)],
+                dest: vec![8 + i],
+              },
+            })
+            .collect(),
+          writes: (0..12)
+            .map(|col| ColumnWrite {
+              column: col,
+              source: col,
+              guard: Polynomial::Const(1),
+            })
+            .collect(),
+        },
+        FunctionPlan {
+          name: "worker".into(),
+          chip: "worker".into(),
+          witnesses: 1,
+          inputs: vec![0],
+          output: vec![0],
+          steps: vec![],
+          writes: vec![
+            ColumnWrite { column: 0, source: 0, guard: Polynomial::Const(1) },
+            ColumnWrite { column: 1, source: 0, guard: Polynomial::Const(1) },
+          ],
+        },
+      ],
+      groups: vec![],
+      vectorized: vec![VectorizedChip { chip: "worker".into(), lanes: 4 }],
+    };
+    let ixvm_prog = crate::system::Program::new(
+      ixvm_raw,
+      ixvm_trace,
+      Digest(*blake3::hash(b"synthetic-vec-ixvm").as_bytes()),
+    )
+    .unwrap()
+    .with_row_cap(Some(4))
+    .unwrap();
+    let ixvm_sys =
+      System::prepare(&ixvm_prog, ProtocolParameters::default()).unwrap();
+
+    let aggr_raw = RawProgram {
+      version: VERSION,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      functions: vec![Function {
+        name: AGGR_ENTRY.into(),
+        params: vec![Type::Field; 16],
+        result: Type::Tuple { items: vec![] },
+        registers: 16,
+        code: vec![Instruction::Ret { value: vec![] }],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: AGGR_ENTRY.into(),
+        function: 0,
+        inputs: vec![IoType::Field; 16],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
+    };
+    let aggr_trace = TraceArtifact {
+      version: 3,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      limbs: vec![],
+      chips: vec![Chip {
+        name: AGGR_ENTRY.into(),
+        width: 17,
+        activation: 16,
+        inputs: (0..16).collect(),
+        output: vec![],
+        constraints: vec![],
+        sends: vec![],
+        memory: vec![],
+        depth: ChipDepth::default(),
+      }],
+      functions: vec![FunctionPlan {
+        name: AGGR_ENTRY.into(),
+        chip: AGGR_ENTRY.into(),
+        witnesses: 16,
+        inputs: (0..16).collect(),
+        output: vec![],
+        steps: vec![],
+        writes: (0..16)
+          .map(|col| ColumnWrite {
+            column: col,
+            source: col,
+            guard: Polynomial::Const(1),
+          })
+          .collect(),
+      }],
+      groups: vec![],
+      vectorized: vec![],
+    };
+    let aggr_prog = crate::system::Program::new(
+      aggr_raw,
+      aggr_trace,
+      Digest(*blake3::hash(b"synthetic-vec-aggr").as_bytes()),
+    )
+    .unwrap();
+    let aggr_sys =
+      System::prepare(&aggr_prog, ProtocolParameters::default()).unwrap();
+
+    let formal = Formal::new(
+      &ixvm_sys,
+      &aggr_sys,
+      1,
+      None,
+      Options { max_ram_bytes: Some(2 << 30), ..Options::default() },
+    )
+    .unwrap();
+    assert_eq!(formal.ixvm_weights, vec![1, 4]);
+    assert_eq!(formal.ixvm_row_cap, Some(4));
+
+    let claim_bytes = vec![0u8; 32];
+    let outer = formal.outer_claim(ChildKind::Ixvm, &claim_bytes);
+    let args: Vec<Element> =
+      outer[2..].iter().copied().map(Element::new).collect();
+    let record =
+      ixvm_prog.checked().execute(ixvm::IXVM_ENTRY, args.clone()).unwrap();
+    let lanes = formal.lanes(1).unwrap();
+    let prover = lanes[0].prover(ChildKind::Ixvm).unwrap();
+    let prepared = prover.prepare_host(record, ixvm::IXVM_ENTRY, &args).unwrap();
+
+    // `prove_within_mode` sees unweighted = 2 <= 4, weighted = 5 > 4 -> MUST fail closed!
+    let prove_err = formal
+      .prove_within_mode(&lanes[0], ChildKind::Ixvm, &prepared, false, formal.workspace, false)
+      .err()
+      .expect("prove_within_mode must refuse weighted row count > row_cap");
+    assert!(prove_err.contains("S8-04 row_cap refused"), "{prove_err}");
+
+    // With higher cap=5, proving succeeds, while `Formal::verify` under cap=4 refuses!
+    let cap_5 =
+      Formal::new(&ixvm_sys, &aggr_sys, 1, None, Options { max_ram_bytes: Some(2 << 30), ..Options::default() })
+        .unwrap()
+        .with_ixvm_row_cap(Some(5))
+        .unwrap();
+    let proven = cap_5.prove(&lanes[0], ChildKind::Ixvm, &prepared).unwrap();
+    cap_5.verify(ChildKind::Ixvm, &outer, &proven).unwrap();
+    let verify_err = formal.verify(ChildKind::Ixvm, &outer, &proven).unwrap_err();
+    assert!(verify_err.contains("S8-04 row_cap refused"), "{verify_err}");
   }
 }

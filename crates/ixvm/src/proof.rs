@@ -990,21 +990,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?,
   };
   if mode == "verify" {
-    let key_bytes_digest = || -> Result<String, Box<dyn Error>> {
-      let key = backend.verifying_key_bytes()?;
-      Ok(blake3::hash(&key).to_hex().to_string())
-    };
+    let vk = VerifyingKey::from_bytes(&backend.verifying_key_bytes()?)?;
+    let vk_digest_hex = blake3::hash(&vk.to_bytes()).to_hex().to_string();
     if let Some(expected_key) =
       verify_pin.as_ref().and_then(|pin| pin.key_digest.as_deref())
     {
-      let derived = key_bytes_digest()?;
-      check_key_digest(&derived, expected_key)?;
+      check_key_digest(&vk_digest_hex, expected_key)?;
     }
     if let Some(expected_key) =
       pin_report.as_ref().and_then(|pin| pin.vk_blake3.as_deref())
     {
-      let derived = key_bytes_digest()?;
-      check_key_digest(&derived, expected_key)?;
+      check_key_digest(&vk_digest_hex, expected_key)?;
     }
     if let Some(expected_entry) =
       verify_pin.as_ref().and_then(|pin| pin.entry_index)
@@ -1041,6 +1037,7 @@ fn main() -> Result<(), Box<dyn Error>> {
       return Err("noncanonical or trailing proof bytes".into());
     }
     let trace_rows = check_proof_row_cap(
+      &vk,
       &proof,
       pin_report.as_ref().and_then(|pin| pin.row_cap),
     )?;
@@ -1176,6 +1173,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let vk = VerifyingKey::from_bytes(&key)?;
   let verify_start = Instant::now();
   check_proof_row_cap(
+    &vk,
     &proof,
     pin_report.as_ref().and_then(|pin| pin.row_cap),
   )?;
@@ -1241,53 +1239,20 @@ struct IxvmPin {
   source: String,
 }
 
-fn batch_proof_trace_rows(proof: &BatchProof) -> Result<u128, String> {
-  if proof.preamble.headers.is_empty() {
-    return Err("batch proof has no shard headers".into());
-  }
-  let mut total: u128 = 0;
-  for (shard_idx, header) in proof.preamble.headers.iter().enumerate() {
-    let active_count = header.active.iter().filter(|&&on| on).count();
-    if active_count != header.log_degrees.len() {
-      return Err(format!(
-        "shard {shard_idx}: active circuit count {active_count} != log_degrees count {}",
-        header.log_degrees.len()
-      ));
-    }
-    for &log in &header.log_degrees {
-      if u32::from(log) > 39 {
-        return Err(format!(
-          "shard {shard_idx}: trace log_degree {log} exceeds Goldilocks ceiling 39"
-        ));
-      }
-      let rows = 1u128 << u32::from(log);
-      total = total
-        .checked_add(rows)
-        .ok_or_else(|| "shard trace row sum overflow".to_owned())?;
-    }
-  }
-  Ok(total)
+#[allow(dead_code)]
+fn batch_proof_trace_rows(
+  vk: &VerifyingKey,
+  proof: &BatchProof,
+) -> Result<u128, String> {
+  ixvm::pin::batch_proof_trace_rows(vk, proof)
 }
 
 fn check_proof_row_cap(
+  vk: &VerifyingKey,
   proof: &BatchProof,
   row_cap: Option<u64>,
 ) -> Result<u128, String> {
-  let total = batch_proof_trace_rows(proof)?;
-  if let Some(cap) = row_cap {
-    if cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP {
-      return Err(format!(
-        "S8-04 row_cap {cap} out of valid Goldilocks range 1..={}",
-        ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
-      ));
-    }
-    if total > u128::from(cap) {
-      return Err(format!(
-        "S8-04 row_cap refused: proof shard trace row sum {total} exceeds pinned row_cap {cap}"
-      ));
-    }
-  }
-  Ok(total)
+  ixvm::pin::check_proof_row_cap(vk, proof, row_cap)
 }
 
 fn is_hex_digest(s: &str) -> bool {
@@ -1615,5 +1580,180 @@ mod tests {
     let comp = parse_program_pin(&combined, "combined", "ixvm-c").unwrap();
     assert_eq!(comp.artifact_digest, "a".repeat(64));
     assert_eq!(comp.key_digest.as_deref(), Some("b".repeat(64).as_str()));
+  }
+
+  #[test]
+  fn check_proof_row_cap_weights_vectorized_circuits_against_vk() {
+    use aiur::{
+      bytecode::{Entry, Function, Instruction, Type, VERSION},
+      trace::{
+        Action, Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial,
+        PopulationStep, Send, TraceArtifact, VectorizedChip,
+      },
+      value::IoType,
+    };
+    use multi_stark::p3_field::PrimeCharacteristicRing;
+
+    let mut code = Vec::new();
+    let mut reg = 1usize;
+    for _ in 0..4 {
+      code.push(Instruction::Call {
+        function: 1,
+        args: vec![0],
+        dest: vec![reg],
+      });
+      reg += 1;
+    }
+    code.push(Instruction::Ret { value: vec![0] });
+    let program = Program {
+      version: VERSION,
+      modulus: 0xffff_ffff_0000_0001,
+      functions: vec![
+        Function {
+          name: "main".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: reg,
+          code,
+        },
+        Function {
+          name: "worker".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![Instruction::Ret { value: vec![0] }],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 0,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    };
+    let steps = (0..4)
+      .map(|i| PopulationStep {
+        guard: Polynomial::Const(1),
+        action: Action::Call {
+          name: "worker".into(),
+          args: vec![Polynomial::Var(0)],
+          dest: vec![1 + i],
+        },
+      })
+      .collect();
+    let trace = TraceArtifact {
+      version: 4,
+      modulus: 0xffff_ffff_0000_0001,
+      limbs: vec![],
+      chips: vec![
+        Chip {
+          name: "main".into(),
+          width: 6,
+          activation: 5,
+          inputs: vec![0],
+          output: vec![Polynomial::Var(0)],
+          constraints: vec![],
+          sends: (0..4)
+            .map(|i| Send {
+              channel: "worker".into(),
+              args: vec![Polynomial::Var(0)],
+              result: vec![1 + i],
+              enable: Polynomial::Var(5),
+            })
+            .collect(),
+          memory: vec![],
+          depth: ChipDepth::default(),
+        },
+        Chip {
+          name: "worker".into(),
+          width: 3,
+          activation: 2,
+          inputs: vec![0],
+          output: vec![Polynomial::Var(1)],
+          constraints: vec![],
+          sends: vec![],
+          memory: vec![],
+          depth: ChipDepth::default(),
+        },
+      ],
+      functions: vec![
+        FunctionPlan {
+          name: "main".into(),
+          chip: "main".into(),
+          witnesses: 5,
+          inputs: vec![0],
+          output: vec![0],
+          steps,
+          writes: (0..5)
+            .map(|col| ColumnWrite {
+              column: col,
+              source: col,
+              guard: Polynomial::Const(1),
+            })
+            .collect(),
+        },
+        FunctionPlan {
+          name: "worker".into(),
+          chip: "worker".into(),
+          witnesses: 1,
+          inputs: vec![0],
+          output: vec![0],
+          steps: vec![],
+          writes: vec![
+            ColumnWrite { column: 0, source: 0, guard: Polynomial::Const(1) },
+            ColumnWrite { column: 1, source: 0, guard: Polynomial::Const(1) },
+          ],
+        },
+      ],
+      groups: vec![],
+      vectorized: vec![VectorizedChip { chip: "worker".into(), lanes: 4 }],
+    };
+
+    let checked = program.check_field::<Val>().unwrap();
+    let plan = TracePlan::new(&checked, trace).unwrap();
+    let params = Parameters::default();
+    let backend = Backend::for_batch_on_device(&plan, params, None).unwrap();
+    let vk =
+      VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap())
+        .unwrap();
+
+    // Expect weight 1 for `main` and weight 4 for vectorized `worker`.
+    let weights = ixvm::pin::circuit_row_weights(&vk.system().circuits);
+    assert_eq!(weights, vec![1, 4]);
+
+    let record = checked.execute("main", vec![Val::ONE]).unwrap();
+    let plan_summary =
+      backend.plan_batch(&record, &Options::default()).unwrap();
+    let layout = plan_summary.layout.as_ref().unwrap();
+    let batch = backend
+      .prove_incremental(
+        &record,
+        "main",
+        &[Val::ONE],
+        &record.output,
+        layout,
+        plan_summary.retention(),
+      )
+      .unwrap();
+
+    // Unweighted rows = 2^0 (`main`) + 2^0 (`worker`) = 2, while C6-weighted rows
+    // = 1*1 + 1*4 = 5. A cap of 4 exceeds unweighted rows (2 <= 4) yet MUST fail
+    // closed under C6 weighting (5 > 4)!
+    let weighted = batch_proof_trace_rows(&vk, &batch).unwrap();
+    assert_eq!(weighted, 5);
+    assert_eq!(check_proof_row_cap(&vk, &batch, Some(5)).unwrap(), 5);
+    assert_eq!(check_proof_row_cap(&vk, &batch, None).unwrap(), 5);
+    let err = check_proof_row_cap(&vk, &batch, Some(4)).unwrap_err();
+    assert!(err.contains("S8-04 row_cap refused"), "{err}");
+
+    // Even with `row_cap = None`, Goldilocks max 2^39 weighted ceiling is enforced.
+    let mut forged = batch;
+    // Set `worker` log_degree = 38 => unweighted 2^1 + 2^38 < 2^39, weighted 2 + 4*2^38 > 2^39!
+    forged.preamble.headers[0].log_degrees[1] = 38;
+    let err_default = check_proof_row_cap(&vk, &forged, None).unwrap_err();
+    assert!(err_default.contains("S8-04 row_cap refused"), "{err_default}");
   }
 }

@@ -72,9 +72,10 @@ def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
     compiledIxvm := ctx.compiledIxvm, uncertified := ctx.uncertified }
 
 /-- The `ClaimPolicy.Route` for `ctx` and whether the proof is compressed / shrunk. -/
-def VerifyContext.route (ctx : VerifyContext) (packed : Bool) : ClaimPolicy.Route :=
+def VerifyContext.route (ctx : VerifyContext) (packed : Bool) (zk : Bool := false) :
+    ClaimPolicy.Route :=
   if ctx.compiledIxvm then
-    if packed then .compiledCompressed (uncertified := ctx.uncertified)
+    if packed then .compiledCompressed (uncertified := ctx.uncertified) (zk := zk)
     else .compiledAggregated (uncertified := ctx.uncertified)
   else
     if packed then .compressed else .aggregate
@@ -93,11 +94,30 @@ private structure AdmittedCompiledIxvm where
   allowDevKeys : Bool
   uncertified : Bool
 
+/-- P0-1 host guard for compiled-IxVM aggregation: `MultiStark::ix_aggr` only
+enforces `MAX_BATCH_ROWS = 2^39` on `kind = 0` child proofs, so an artifact whose
+`S8-04` pin has `row_cap < 2^39` must ALSO satisfy `checkStaticHfuelParametric`
+at `2^39` (`pin.staticHfuelAt2_39Ok`). Fails closed unless `--allow-uncertified-ixvm`
+is explicitly passed (in which case marks `aggrUncertified := true`). -/
+def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool) : IO Bool := do
+  if pin.rowCap? == some compiledIxvmMaxRowCap || pin.staticHfuelAt2_39Ok then
+    return false
+  unless allowUncertified do
+    throw (IO.userError s!"compiled IxVM aggregation refused (S8-04): pin row_cap={pin.rowCap?} < 2^39 \
+      ({compiledIxvmMaxRowCap}) and its fuel_erase_min={pin.fuelEraseMin} fails the static hfuel \
+      bound at MultiStark::ix_aggr's 2^39 child row limit (pass --allow-uncertified-ixvm to \
+      explicitly opt in as uncertified)")
+  IO.eprintln s!"[aiur] WARNING: compiled IxVM pin row_cap={pin.rowCap?} < 2^39 fails static \
+    hfuel bound at MultiStark::ix_aggr's 2^39 child row limit (--allow-uncertified-ixvm); \
+    no compiled-IxVM soundness theorem covers it"
+  return true
+
 /-- Fail-closed S8-04 admission and identity verification of a `--ixvm-compiled`
 artifact for aggregation (`context` and `verifyContext`). Requires an
 authoritative trust anchor (`ixvm-c` in `tools/formal-aiur.keys`,
 `--ixvm-compiled-digest`, or `--ixvm-compiled-vk-digest`) unless `--dev-keys`
-is explicitly passed; respects `--allow-uncertified-ixvm` and marks
+is explicitly passed; respects `--allow-uncertified-ixvm`, checks S8-04 static
+hfuel compatibility with `MultiStark::ix_aggr`'s `2^39` ceiling, and marks
 `uncertified = true` whenever the pin is uncertified or lacks an authoritative
 trust anchor. -/
 private def admitCompiledIxvmSystem (p : Cli.Parsed)
@@ -108,6 +128,7 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
   let explicitPkg? ← FormalAiur.resolveExplicitCompiledPkgDigest p
   let explicitVk? ← FormalAiur.resolveExplicitCompiledVkDigest p
   let allowDevKeys := p.hasFlag "dev-keys"
+  let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
   let hasAuthoritativePin :=
     committedPin?.isSome || explicitPkg?.isSome || explicitVk?.isSome
   unless hasAuthoritativePin || allowDevKeys do
@@ -116,6 +137,7 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
       was supplied (unsigned .ixa.pin.json metadata alone is not a trust anchor; pass an explicit \
       digest pin or --dev-keys for unpinned development verification)")
   let (ixvmPath, pin) ← FormalAiur.admitCompiledIxvmArtifact p compiledPath
+  let aggrUncertified ← checkAggregatorRowCapHfuel pin allowUncertified
   FormalAiur.checkCompiledVkConsistency explicitVk? pin.vkBlake3?
   let expectedEntry? ← FormalAiur.resolveCompiledEntryIndex p pin.entryIndex?
   let registry ← FormalProver.Registry.new
@@ -125,7 +147,7 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
   let (ixvmKey, ixvmIndex, ixvmChannel) ← ixvmSystem.identity false
   FormalAiur.checkCompiledIxvmIdentity pin explicitPkg? explicitVk? expectedEntry? allowDevKeys
     ixvmKey ixvmIndex ixvmChannel
-  let uncertified := !(pin.certifiedOk && hasAuthoritativePin)
+  let uncertified := allowUncertified || !(pin.certifiedOk && hasAuthoritativePin) || aggrUncertified
   return (registry, {
     selected := ixvmSelected
     system := ixvmSystem
@@ -170,10 +192,14 @@ def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
       unless FormalAiur.productionSelected p .ixvm do
         throw (IO.userError "pure-Lean compiled IxVM aggregate verification (--aggr-vk) requires \
           --ixvm-vk <IXVM.vk> alongside compiled IxVM pin flags")
-      let (ixvmKey, ixvmIndex, ixvmChannel, certified, _rowCap?) ← FormalAiur.loadCompiledIxvmVk p
+      let (ixvmKey, ixvmIndex, ixvmChannel, certified, pin?) ← FormalAiur.loadCompiledIxvmVkWithPin p
       unless ixvmChannel == Aiur.functionChannel.n do
         throw (IO.userError s!"unexpected formal call namespace: expected \
           {Aiur.functionChannel.n}, got {ixvmChannel}")
+      let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
+      let aggrUncertified ← match pin? with
+        | some pin => checkAggregatorRowCapHfuel pin allowUncertified
+        | none => pure false
       let (aggrKey, aggrIndex, aggrChannel) ← FormalAiur.loadPinnedVk p .aggregation
       unless aggrChannel == Aiur.functionChannel.n do
         throw (IO.userError s!"unexpected formal call namespace: expected \
@@ -184,12 +210,16 @@ def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
         (explicitVkDigest? := explicitVk?) (explicitEntry? := some ixvmIndex)
         (allowDevKeys := allowDevKeys)
       return { aggr := { key := aggrKey, index := aggrIndex }, allowed, aggrSystem? := none,
-               compiledIxvm := true, uncertified := !certified }
+               compiledIxvm := true, uncertified := !certified || aggrUncertified }
     if FormalAiur.productionSelected p .ixvm then
-      let (ixvmKey, ixvmIndex, ixvmChannel, certified, _rowCap?) ← FormalAiur.loadCompiledIxvmVk p
+      let (ixvmKey, ixvmIndex, ixvmChannel, certified, pin?) ← FormalAiur.loadCompiledIxvmVkWithPin p
       unless ixvmChannel == Aiur.functionChannel.n do
         throw (IO.userError s!"unexpected formal call namespace: expected \
           {Aiur.functionChannel.n}, got {ixvmChannel}")
+      let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
+      let aggrUncertified ← match pin? with
+        | some pin => checkAggregatorRowCapHfuel pin allowUncertified
+        | none => pure false
       let explicitVk? ← FormalAiur.resolveExplicitCompiledVkDigest p
       let allowDevKeys := p.hasFlag "dev-keys"
       let registry ← FormalProver.Registry.new
@@ -208,13 +238,13 @@ def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
           (explicitVkDigest? := explicitVk?) (explicitEntry? := some ixvmIndex)
           (allowDevKeys := allowDevKeys)
         return { aggr, allowed, aggrSystem? := some aggrSystem,
-                 compiledIxvm := true, uncertified := !certified }
+                 compiledIxvm := true, uncertified := !certified || aggrUncertified }
       let (_, aggrSystem, aggr) ← aggrIdentity p registry
       let allowed ← FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey ixvmIndex aggr.key aggr.index
         (explicitVkDigest? := explicitVk?) (explicitEntry? := some ixvmIndex)
         (allowDevKeys := allowDevKeys)
       return { aggr, allowed, aggrSystem? := some aggrSystem,
-               compiledIxvm := true, uncertified := !certified }
+               compiledIxvm := true, uncertified := !certified || aggrUncertified }
     let (registry, c) ← admitCompiledIxvmSystem p
       "compiled IxVM aggregate verification requires --ixvm-compiled <ARTIFACT.ixa> \
        (or --ixvm-vk <VK> on the pure-Lean zero-FFI path)"
@@ -421,7 +451,7 @@ def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := 
 def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
   if kind == .ixvm then
     if ctx.compiledIxvm then
-      FormalAiur.checkCompiledProofRowCap wrapper ctx.rowCap?
+      FormalAiur.checkCompiledProofRowCap ctx.ixvm.key wrapper ctx.rowCap?
     return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
   verifyAggrWrapper (VerifyContext.ofContext ctx) wrapper
 
@@ -531,7 +561,7 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
   unless wrapper.claim == expected do
     throw (IO.userError s!"binding proof {path} states {wrapper.claim}, expected {expected}")
   if ctx.compiledIxvm then
-    FormalAiur.checkCompiledProofRowCap wrapper ctx.rowCap?
+    FormalAiur.checkCompiledProofRowCap ctx.ixvm.key wrapper ctx.rowCap?
   FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
   let bytes := Ixon.Proof.ser wrapper
   unless persist do return some (Address.admissionHash bytes, bytes)
@@ -801,7 +831,8 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
       || isL3Proof wrapper.proof
     let route ← if compiledMode then
         let vctx ← getVerifyCtx
-        pure (vctx.route (StarkShrinker.isShrunk wrapper.proof))
+        let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+        pure (vctx.route (StarkShrinker.isShrunk wrapper.proof) (zk := isZk))
       else
         pure (if packed then .compressed else .aggregate)
     let statement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)

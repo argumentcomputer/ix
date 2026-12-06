@@ -70,6 +70,7 @@ struct ProgramInner {
     Option<Arc<aiur::library::ixcc::PreparedAdviceProgram<Field>>>,
   final_trie_locator: Option<Arc<crate::lazy_assumed::FinalTrieLocator>>,
   fixed_ixvm_key: Option<crate::fixed_ixvm_key::FixedIxvmKeyInfo>,
+  row_cap: Option<u64>,
 }
 
 /// A checked program with its trace artifact. Cloning shares it.
@@ -117,6 +118,7 @@ impl Program {
       prepared_advice: None,
       final_trie_locator,
       fixed_ixvm_key,
+      row_cap: None,
     })))
   }
 
@@ -151,6 +153,38 @@ impl Program {
     self.0.fixed_ixvm_key.as_ref()
   }
 
+  /// Optional `S8-04` compiled-IxVM logical row cap verified from an
+  /// `ixcc-aiur-pin/1` pin at load time (`None` defaults to `2^39` at verify).
+  pub fn row_cap(&self) -> Option<u64> {
+    self.0.row_cap
+  }
+
+  /// Attach a validated `S8-04` compiled-IxVM row cap (`1..=2^39`) to this
+  /// handle, sharing the checked program, trace plan, and advice.
+  pub fn with_row_cap(&self, row_cap: Option<u64>) -> Result<Self, String> {
+    if let Some(cap) = row_cap
+      && (cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP)
+    {
+      return Err(format!(
+        "S8-04 row_cap {cap} out of valid Goldilocks range 1..={}",
+        ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
+      ));
+    }
+    let plan = self.plan()?;
+    Ok(Self(Arc::new(ProgramInner {
+      checked: Arc::clone(&self.0.checked),
+      trace: self.0.trace.clone(),
+      plan: Mutex::new(Some(plan)),
+      executor: self.0.executor,
+      identity: self.0.identity,
+      advice: self.0.advice.clone(),
+      prepared_advice: self.0.prepared_advice.clone(),
+      final_trie_locator: self.0.final_trie_locator.clone(),
+      fixed_ixvm_key: self.0.fixed_ixvm_key.clone(),
+      row_cap,
+    })))
+  }
+
   /// Attach a pre-guess `ixcc-aiur --advice-out` program to this handle,
   /// validating its field modulus and `"ixcc.guess.*"` channel bindings
   /// immediately. Shares the underlying checked program and trace plan.
@@ -174,6 +208,7 @@ impl Program {
       prepared_advice: Some(prepared_advice),
       final_trie_locator: self.0.final_trie_locator.clone(),
       fixed_ixvm_key: self.0.fixed_ixvm_key.clone(),
+      row_cap: self.0.row_cap,
     })))
   }
 

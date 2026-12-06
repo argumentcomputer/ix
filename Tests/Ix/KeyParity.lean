@@ -155,10 +155,15 @@ def compare (names : Array String) (lean : Key) (rustBytes : ByteArray) : IO Boo
   for line in keyDiff names lean rust do IO.println line
   return false
 
+private def isLowerHex64 (s : String) : Bool :=
+  s.length == 64 && s.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+
 /-- The pinned key digest of each program of a pin file (`tools/formal-aiur.keys`): the third
-word of its `<program> <identity> <key> [<entry>]` line. -/
+word of its `<program> <identity> <key> [<entry>]` line. Validates `ixvm-c` lines strictly
+(`ixvm-c <64-lower-hex-id> <64-lower-hex-vk> <entry-nat>`, at most once). -/
 def pinnedKeys (text : String) : Except String (List (String × String)) := do
-  let mut out := []
+  let mut out : List (String × String) := []
+  let mut seen : List String := []
   for raw in text.splitOn "\n" do
     let line := raw.trimAscii.toString
     if line.isEmpty || line.startsWith "#" || line.startsWith "shrinker " ||
@@ -169,7 +174,29 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
       unless line == expected do throw s!"the pins state `{line}`, not `{expected}`"
       continue
     match line.splitOn " " with
-    | program :: _ :: key :: _ => out := out ++ [(program, key)]
+    | ["ixvm-c", identity, key, entry] =>
+      unless isLowerHex64 identity && isLowerHex64 key && entry.toNat?.isSome do
+        throw s!"malformed ixvm-c pin line `{line}`"
+      if seen.contains "ixvm-c" then
+        throw "ixvm-c is pinned twice"
+      seen := "ixvm-c" :: seen
+      out := out ++ [("ixvm-c", key)]
+    | "ixvm-c" :: _ =>
+      throw s!"malformed ixvm-c pin line `{line}` (expected `ixvm-c <64-hex-id> <64-hex-vk> <entry-nat>`)"
+    | [program, identity, key] =>
+      unless isLowerHex64 identity && isLowerHex64 key do
+        throw s!"malformed pin line `{line}`"
+      if seen.contains program then
+        throw s!"{program} is pinned twice"
+      seen := program :: seen
+      out := out ++ [(program, key)]
+    | [program, identity, key, entry] =>
+      unless isLowerHex64 identity && isLowerHex64 key && entry.toNat?.isSome do
+        throw s!"malformed pin line `{line}`"
+      if seen.contains program then
+        throw s!"{program} is pinned twice"
+      seen := program :: seen
+      out := out ++ [(program, key)]
     | _ => throw s!"malformed pin line `{line}`"
   return out
 

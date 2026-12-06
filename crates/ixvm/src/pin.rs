@@ -17,8 +17,9 @@
 //! - no uncertified structured-entry or fragment markers
 //!   (`params_stream_entry`, `recursive_entry`, `bignat_proof_fragment`,
 //!   `aggregation_*`),
-//! - recognized IxVM entrypoint (`IxVM::verify_claim` or `Prog::verify_claim`)
-//!   taking 8 field inputs and returning unit,
+//! - recognized IxVM entrypoint (`IxVM::verify_claim`, or `Prog::verify_claim`
+//!   only under [`PinPolicy::AllowUncertified`]) taking 8 field inputs and
+//!   returning unit,
 //! - all five `ixvm.params.{claim_len,count,key,span,tagkey}` hint channels
 //!   present in the decoded bytecode, and zero `"ixcc.guess.*"` channels.
 //!
@@ -437,10 +438,9 @@ pub fn check_pin_bytes_with_policy(
   if policy == PinPolicy::CertifiedIxvm {
     match entry.as_deref() {
       None => mismatches.push("entry: missing required IxVM entrypoint".into()),
-      Some(got) if !crate::is_ixvm_entry(got) => mismatches.push(format!(
-        "entry: expected {:?} or {:?}, pin {got:?}",
+      Some(got) if got != crate::IXVM_ENTRY => mismatches.push(format!(
+        "entry: expected {:?}, pin {got:?}",
         crate::IXVM_ENTRY,
-        crate::PARAMS_ENTRY,
       )),
       Some(_) => {},
     }
@@ -607,26 +607,251 @@ pub fn check_pin_bytes_with_policy(
   if !mismatches.is_empty() {
     return Err(format!("pin {pin_label} refused: {}", mismatches.join("; ")));
   }
-  Ok(PinReport {
-    pin: pin_label.to_owned(),
-    format: format.to_owned(),
-    entry,
-    package_blake3: package_pin.to_string(),
-    program_blake3: program_pin.to_string(),
-    vk_blake3: vk_pin.map(|d| d.to_string()),
-    entry_index,
-    certified_build,
-    certified_artifact,
-    params_entry,
-    const_fold,
-    inline_fuse,
-    fuel_erase_min,
-    row_cap,
-    static_hfuel_ok,
-    vectorized,
-    certified_policy_enforced: policy == PinPolicy::CertifiedIxvm,
-    checked: true,
-  })
+    Ok(PinReport {
+      pin: pin_label.to_owned(),
+      format: format.to_owned(),
+      entry,
+      package_blake3: package_pin.to_string(),
+      program_blake3: program_pin.to_string(),
+      vk_blake3: vk_pin.map(|d| d.to_string()),
+      entry_index,
+      certified_build,
+      certified_artifact,
+      params_entry,
+      const_fold,
+      inline_fuse,
+      fuel_erase_min,
+      row_cap,
+      static_hfuel_ok,
+      vectorized,
+      certified_policy_enforced: policy == PinPolicy::CertifiedIxvm,
+      checked: true,
+    })
+}
+
+#[cfg(feature = "stark")]
+const STARK_CALL_CHANNEL: u64 = 1;
+#[cfg(feature = "stark")]
+const STARK_ROM_CHANNEL: u64 = 2;
+
+#[cfg(feature = "stark")]
+fn circuit_rom_width(
+  circuit: &multi_stark::system::Circuit<multi_stark::types::Val>,
+) -> Option<u64> {
+  if let Some(w) = aiur::trace::stark::batch::circuit_memseg_width(circuit) {
+    return Some(w);
+  }
+  use multi_stark::{
+    graph::Node,
+    p3_field::{PrimeCharacteristicRing, PrimeField64},
+    types::Val,
+  };
+  if circuit.preprocessed_height != 0 || circuit.graph.lookups.is_empty() {
+    return None;
+  }
+  let mut rom_width: Option<u64> = None;
+  for lookup in &circuit.graph.lookups {
+    let Some(Node::Neg(_)) =
+      circuit.graph.nodes.get(lookup.multiplicity.0 as usize)
+    else {
+      return None;
+    };
+    if lookup.args.len() < 3 {
+      return None;
+    }
+    let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
+    let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
+    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
+      return None;
+    };
+    if *c != Val::from_u64(STARK_ROM_CHANNEL) {
+      return None;
+    }
+    let w_val = width.as_canonical_u64();
+    if usize::try_from(w_val).ok().and_then(|n| n.checked_add(3))
+      != Some(lookup.args.len())
+    {
+      return None;
+    }
+    match rom_width {
+      None => rom_width = Some(w_val),
+      Some(prev) if prev != w_val => return None,
+      Some(_) => {},
+    }
+  }
+  rom_width
+}
+
+/// Logical entry weight per row of `circuit` for `MAX_BATCH_ROWS` (`2^39`)
+/// accounting, matching `crates/aiur/src/trace/stark/batch.rs::circuit_row_weight`:
+/// - `1` for preprocessed fixed-table circuits;
+/// - `K = rom_lanes(w)` for `C6`-vectorized `<ROM:w>` circuits (both segmented
+///   `MEMSEG = 16` and unsegmented `ROM = 2` where `main_width == 1 + K * (w + 2)`);
+/// - `max(call_pulls, 1)` for non-preprocessed, non-ROM function circuits.
+#[cfg(feature = "stark")]
+pub fn circuit_row_weight(
+  circuit: &multi_stark::system::Circuit<multi_stark::types::Val>,
+) -> u64 {
+  if circuit.preprocessed_height != 0 {
+    return 1;
+  }
+  if let Some(w) = circuit_rom_width(circuit) {
+    let Ok(w_usize) = usize::try_from(w) else {
+      return 1;
+    };
+    let k = aiur::trace::stark::rom_lanes(w_usize);
+    let expected_lookups =
+      if aiur::trace::stark::batch::circuit_memseg_width(circuit).is_some() {
+        k + 2
+      } else {
+        k
+      };
+    return if k > 1
+      && circuit.graph.lookups.len() == expected_lookups
+      && w_usize
+        .checked_add(2)
+        .and_then(|s| s.checked_mul(k))
+        .and_then(|n| n.checked_add(1))
+        == Some(circuit.main_width)
+    {
+      k as u64
+    } else {
+      1
+    };
+  }
+  use multi_stark::{
+    expr::{RowOffset, Source as Column},
+    graph::Node,
+    p3_field::PrimeCharacteristicRing,
+    types::Val,
+  };
+  let call_pulls = circuit
+    .graph
+    .lookups
+    .iter()
+    .filter(|lookup| {
+      matches!(
+        circuit.graph.nodes.get(lookup.multiplicity.0 as usize),
+        Some(Node::Neg(inner))
+          if matches!(
+            circuit.graph.nodes.get(inner.0 as usize),
+            Some(Node::Var(col))
+              if col.source == Column::Main && col.offset == RowOffset::Current
+          )
+      ) && matches!(
+        lookup.args.first().and_then(|id| circuit.graph.nodes.get(id.0 as usize)),
+        Some(Node::Const(tag)) if *tag == Val::from_u64(STARK_CALL_CHANNEL)
+      )
+    })
+    .count();
+  (call_pulls as u64).max(1)
+}
+
+/// Precompute [`circuit_row_weight`] for every circuit in `circuits`.
+#[cfg(feature = "stark")]
+pub fn circuit_row_weights(
+  circuits: &[multi_stark::system::Circuit<multi_stark::types::Val>],
+) -> Vec<u64> {
+  circuits.iter().map(circuit_row_weight).collect()
+}
+
+/// Sum `C6`-weighted logical trace rows `∑ 2^ld * weight(c)` across every
+/// shard header of `proof` using precomputed per-circuit `weights`.
+#[cfg(feature = "stark")]
+pub fn batch_proof_trace_rows_weighted(
+  weights: &[u64],
+  proof: &aiur::trace::stark::BatchProof,
+) -> Result<u128, String> {
+  if proof.preamble.headers.is_empty() {
+    return Err("batch proof has no shard headers".into());
+  }
+  let mut total: u128 = 0;
+  for (shard_idx, header) in proof.preamble.headers.iter().enumerate() {
+    if header.active.len() != weights.len() {
+      return Err(format!(
+        "shard {shard_idx}: active circuit count {} != key circuit count {}",
+        header.active.len(),
+        weights.len(),
+      ));
+    }
+    let active_count = header.active.iter().filter(|&&on| on).count();
+    if active_count != header.log_degrees.len() {
+      return Err(format!(
+        "shard {shard_idx}: active circuit count {active_count} != log_degrees count {}",
+        header.log_degrees.len()
+      ));
+    }
+    let mut deg_idx = 0usize;
+    for (circuit_idx, &on) in header.active.iter().enumerate() {
+      if !on {
+        continue;
+      }
+      let &log = header
+        .log_degrees
+        .get(deg_idx)
+        .ok_or_else(|| format!("shard {shard_idx}: missing trace height"))?;
+      deg_idx += 1;
+      if u32::from(log) > 39 {
+        return Err(format!(
+          "shard {shard_idx}: circuit {circuit_idx}: trace log_degree {log} exceeds Goldilocks ceiling 39"
+        ));
+      }
+      let weight = u128::from(weights[circuit_idx]);
+      let weighted_rows = (1u128 << u32::from(log))
+        .checked_mul(weight)
+        .ok_or_else(|| "shard trace row weight overflow".to_owned())?;
+      total = total
+        .checked_add(weighted_rows)
+        .ok_or_else(|| "shard trace row sum overflow".to_owned())?;
+    }
+  }
+  Ok(total)
+}
+
+/// Sum `C6`-weighted logical trace rows across every shard header of `proof`
+/// against `vk`.
+#[cfg(feature = "stark")]
+pub fn batch_proof_trace_rows(
+  vk: &aiur::trace::stark::VerifyingKey,
+  proof: &aiur::trace::stark::BatchProof,
+) -> Result<u128, String> {
+  let weights = circuit_row_weights(&vk.system().circuits);
+  batch_proof_trace_rows_weighted(&weights, proof)
+}
+
+/// Enforce `row_cap` (defaulting to [`GOLDILOCKS_MAX_ROW_CAP`] = `2^39` when
+/// `None`) against `C6`-weighted logical trace rows using `weights`.
+#[cfg(feature = "stark")]
+pub fn check_proof_row_cap_weighted(
+  weights: &[u64],
+  proof: &aiur::trace::stark::BatchProof,
+  row_cap: Option<u64>,
+) -> Result<u128, String> {
+  let total = batch_proof_trace_rows_weighted(weights, proof)?;
+  let cap = row_cap.unwrap_or(GOLDILOCKS_MAX_ROW_CAP);
+  if cap == 0 || cap > GOLDILOCKS_MAX_ROW_CAP {
+    return Err(format!(
+      "S8-04 row_cap {cap} out of valid Goldilocks range 1..={GOLDILOCKS_MAX_ROW_CAP}"
+    ));
+  }
+  if total > u128::from(cap) {
+    return Err(format!(
+      "S8-04 row_cap refused: proof shard trace row sum {total} exceeds pinned row_cap {cap}"
+    ));
+  }
+  Ok(total)
+}
+
+/// Enforce `row_cap` (defaulting to [`GOLDILOCKS_MAX_ROW_CAP`] = `2^39` when
+/// `None`) against `vk`-weighted logical trace rows of `proof`.
+#[cfg(feature = "stark")]
+pub fn check_proof_row_cap(
+  vk: &aiur::trace::stark::VerifyingKey,
+  proof: &aiur::trace::stark::BatchProof,
+  row_cap: Option<u64>,
+) -> Result<u128, String> {
+  let weights = circuit_row_weights(&vk.system().circuits);
+  check_proof_row_cap_weighted(&weights, proof, row_cap)
 }
 
 #[cfg(test)]
@@ -1208,5 +1433,161 @@ mod tests {
       err.contains("uncertified guess hint channel"),
       "unexpected error: {err}"
     );
+  }
+
+  #[test]
+  fn certified_policy_requires_canonical_ixvm_entry_while_uncertified_allows_params_entry()
+   {
+    let mut prog = sample_certified_program();
+    prog.functions[0].name = crate::PARAMS_ENTRY.into();
+    prog.entries[0].name = crate::PARAMS_ENTRY.into();
+    let pkg_bytes = Package { program: prog.clone(), trace: None }.encode();
+    let digest = Digest::of(&pkg_bytes);
+    let pin = make_certified_pin(&pkg_bytes, &prog, crate::PARAMS_ENTRY);
+    let pin_bytes = serde_json::to_vec(&pin).unwrap();
+
+    let err = check_pin_bytes(
+      "params-entry-pin",
+      &pin_bytes,
+      &pkg_bytes,
+      digest,
+      Some(crate::PARAMS_ENTRY),
+    )
+    .unwrap_err();
+    assert!(
+      err.contains("entry: expected \"IxVM::verify_claim\""),
+      "unexpected error: {err}"
+    );
+
+    let report = check_pin_bytes_with_policy(
+      "params-entry-pin",
+      &pin_bytes,
+      &pkg_bytes,
+      digest,
+      Some(crate::PARAMS_ENTRY),
+      PinPolicy::AllowUncertified,
+    )
+    .unwrap();
+    assert!(!report.certified_policy_enforced);
+    assert_eq!(report.entry.as_deref(), Some(crate::PARAMS_ENTRY));
+  }
+
+  #[cfg(feature = "stark")]
+  #[test]
+  fn circuit_row_weight_handles_vectorized_rom_k8() {
+    use aiur::{
+      bytecode::{Entry, Function, Instruction, Program, Type, VERSION},
+      trace::{
+        Action, Chip, ChipDepth, ColumnWrite, FunctionPlan, MemoryLookup,
+        Polynomial, PopulationStep, TraceArtifact, TracePlan,
+        stark::{Backend, Parameters, VerifyingKey, planning::Options},
+      },
+      value::IoType,
+    };
+    use multi_stark::p3_field::PrimeCharacteristicRing;
+
+    let tup3 = Type::Tuple { items: vec![Type::Field; 3] };
+    let program = Program {
+      version: VERSION,
+      modulus: 0xffff_ffff_0000_0001,
+      functions: vec![Function {
+        name: "main".into(),
+        params: vec![Type::Field],
+        result: Type::Field,
+        registers: 2,
+        code: vec![
+          Instruction::Store {
+            r#type: tup3.clone(),
+            value: vec![0, 0, 0],
+            dest: 1,
+          },
+          Instruction::Ret { value: vec![0] },
+        ],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 0,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    };
+    let trace = TraceArtifact {
+      version: 4,
+      modulus: 0xffff_ffff_0000_0001,
+      limbs: vec![],
+      chips: vec![Chip {
+        name: "main".into(),
+        width: 3,
+        activation: 2,
+        inputs: vec![0],
+        output: vec![Polynomial::Var(0)],
+        constraints: vec![],
+        sends: vec![],
+        memory: vec![MemoryLookup {
+          r#type: tup3.clone(),
+          address: Polynomial::Var(1),
+          values: vec![Polynomial::Var(0); 3],
+          enable: Polynomial::Var(2),
+        }],
+        depth: ChipDepth::default(),
+      }],
+      functions: vec![FunctionPlan {
+        name: "main".into(),
+        chip: "main".into(),
+        witnesses: 2,
+        inputs: vec![0],
+        output: vec![0],
+        steps: vec![PopulationStep {
+          guard: Polynomial::Const(1),
+          action: Action::Store {
+            r#type: tup3,
+            values: vec![Polynomial::Var(0); 3],
+            dest: 1,
+          },
+        }],
+        writes: (0..2)
+          .map(|col| ColumnWrite {
+            column: col,
+            source: col,
+            guard: Polynomial::Const(1),
+          })
+          .collect(),
+      }],
+      groups: vec![],
+      vectorized: vec![],
+    };
+
+    let checked = program.check_field::<multi_stark::types::Val>().unwrap();
+    let plan = TracePlan::new(&checked, trace).unwrap();
+    let backend =
+      Backend::for_batch_on_device(&plan, Parameters::default(), None).unwrap();
+    let vk =
+      VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap())
+        .unwrap();
+    let weights = circuit_row_weights(&vk.system().circuits);
+    assert_eq!(weights, vec![1, 8]);
+
+    let record =
+      checked.execute("main", vec![multi_stark::types::Val::ONE]).unwrap();
+    let plan_summary =
+      backend.plan_batch(&record, &Options::default()).unwrap();
+    let layout = plan_summary.layout.as_ref().unwrap();
+    let batch = backend
+      .prove_incremental(
+        &record,
+        "main",
+        &[multi_stark::types::Val::ONE],
+        &record.output,
+        layout,
+        plan_summary.retention(),
+      )
+      .unwrap();
+    let rows = batch_proof_trace_rows(&vk, &batch).unwrap();
+    assert_eq!(rows, 9);
+    let err = check_proof_row_cap_weighted(&weights, &batch, Some(8)).unwrap_err();
+    assert!(err.contains("S8-04 row_cap refused"), "{err}");
   }
 }

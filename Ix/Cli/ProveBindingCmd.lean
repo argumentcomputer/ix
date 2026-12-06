@@ -45,6 +45,7 @@ def runProveBinding (p : Cli.Parsed) : IO UInt32 := do
     | .error e => IO.eprintln s!"binding claim witness: {e}"; return 1
     | .ok w => pure w
   let selected ← FormalAiur.artifact p (← FormalProver.Registry.new)
+  FormalAiur.checkCompiledProvingIdentity p selected
   let options ← FormalAiur.hostOptions p
   IO.println s!"Proving the binding claim for {binding.address}"
   (← IO.getStdout).flush
@@ -76,6 +77,8 @@ def proveBindingCmd : Cli.Cmd := `[Cli|
     "ixvm-compiled" : String; "Use a certified IxCCAiur-compiled IxVM `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed."
     "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`)."
     "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
+    "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST)."
+    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin)."
     "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact."
     "gpu-device" : Nat; "Use this CUDA device with the Aiur host (requires a CUDA build)."
     "shard-rows" : Nat; "Maximum rows per function/memory chip per trace shard (power of two; default 0)."

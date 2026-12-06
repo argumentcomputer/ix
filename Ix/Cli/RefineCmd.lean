@@ -37,7 +37,11 @@ def resolveBudget (p : Cli.Parsed) : IO Nat := do
 
 /-- The destination budget is per leaf, independent of execution concurrency. -/
 def checkArgs (ixe manifest out : String) (shards report : Option String)
-    (budgetGib concurrent : Nat) (index : Bool) (execRam : Option Nat := none) : Array String :=
+    (budgetGib concurrent : Nat) (index : Bool) (execRam : Option Nat := none)
+    (ixvmCompiled : Option String := none) (ixvmCompiledPin : Option String := none)
+    (ixvmCompiledDigest : Option String := none) (ixvmCompiledVkDigest : Option String := none)
+    (ixvmCompiledEntry : Option Nat := none) (allowUncertifiedIxvm : Bool := false) :
+    Array String :=
   #["check", "--ixe", ixe, "--ixes", manifest, "--out-ixes", out,
     "--ram-budget", toString budgetGib, "--jobs", toString concurrent,
     "--keep-going"]
@@ -45,10 +49,24 @@ def checkArgs (ixe manifest out : String) (shards report : Option String)
     ++ (match report with | some r => #["--report", r] | none => #[])
     ++ (match execRam with | some n => #["--exec-ram", toString n] | none => #[])
     ++ (if index then #["--skip-proven"] else #[])
+    ++ (match ixvmCompiled with | some s => #["--ixvm-compiled", s] | none => #[])
+    ++ (match ixvmCompiledPin with | some s => #["--ixvm-compiled-pin", s] | none => #[])
+    ++ (match ixvmCompiledDigest with | some s => #["--ixvm-compiled-digest", s] | none => #[])
+    ++ (match ixvmCompiledVkDigest with | some s => #["--ixvm-compiled-vk-digest", s] | none => #[])
+    ++ (match ixvmCompiledEntry with | some n => #["--ixvm-compiled-entry", toString n] | none => #[])
+    ++ (if allowUncertifiedIxvm then #["--allow-uncertified-ixvm"] else #[])
 
 #guard checkArgs "e.ixe" "m.ixes" "o.ixes" none none 64 3 true ==
   #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
     "--ram-budget", "64", "--jobs", "3", "--keep-going", "--skip-proven"]
+
+#guard checkArgs "e.ixe" "m.ixes" "o.ixes" none none 64 3 true none
+    (some "c.ixa") (some "c.pin") (some "pkghex") (some "vkhex") (some 0) true ==
+  #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
+    "--ram-budget", "64", "--jobs", "3", "--keep-going", "--skip-proven",
+    "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
+    "--ixvm-compiled-digest", "pkghex", "--ixvm-compiled-vk-digest", "vkhex",
+    "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm"]
 
 def runShardRefineCmd (p : Cli.Parsed) : IO UInt32 := do
   let some pathArg := p.positionalArg? "path"
@@ -67,6 +85,12 @@ def runShardRefineCmd (p : Cli.Parsed) : IO UInt32 := do
   let budget ← resolveBudget p
   let args := checkArgs ixePath manifest out shards ((p.flag? "report").map (·.as! String))
     budget concurrent (!p.hasFlag "no-index") ((p.flag? "exec-ram").map (·.as! Nat))
+    ((p.flag? "ixvm-compiled").map (·.as! String))
+    ((p.flag? "ixvm-compiled-pin").map (·.as! String))
+    ((p.flag? "ixvm-compiled-digest").map (·.as! String))
+    ((p.flag? "ixvm-compiled-vk-digest").map (·.as! String))
+    ((p.flag? "ixvm-compiled-entry").map (·.as! Nat))
+    (p.hasFlag "allow-uncertified-ixvm")
   FormalAiur.commandStatus (← IO.appPath).toString args
 
 end Ix.Cli.RefineCmd
@@ -85,6 +109,12 @@ def shardRefineCmd : Cli.Cmd := `[Cli|
     "exec-ram" : Nat;    "Shared execution-memory budget in GiB (default: MemTotal less 20%), independent of the per-leaf --max-ram."
     report     : String; "Write the ix-formal-run/1 report (per-leaf parts, status, plans) to this path."
     "no-index";          "Do not consult the shard-proof index (`~/.ix/cache/formal-shard-proofs`): execute and split leaves even when a verified proof of their claim exists."
+    "ixvm-compiled" : String; "Use a certified IxCCAiur-compiled IxVM `.ixa` artifact forwarded to `ix check`."
+    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file forwarded to `ix check`."
+    "ixvm-compiled-digest" : String; "Pin the BLAKE3 digest of --ixvm-compiled forwarded to `ix check`."
+    "ixvm-compiled-vk-digest" : String; "Pin the BLAKE3 digest of the compiled IxVM Protocol v6 VK forwarded to `ix check`."
+    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index forwarded to `ix check`."
+    "allow-uncertified-ixvm"; "With --ixvm-compiled: forward --allow-uncertified-ixvm to `ix check`."
 
   ARGS:
     path : String; "Path to the serialized `.ixe` environment the manifest partitions."

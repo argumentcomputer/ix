@@ -70,14 +70,21 @@ def parse (text : String) : Except String (Array Pin) := do
         seenBinding := true
         continue
       | _ => throw s!"malformed binding pin line `{line}`"
+    let isLowerHexChar (c : Char) : Bool :=
+      ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+    let isLowerHex64 (s : String) : Bool :=
+      s.length == 64 && s.all isLowerHexChar
     let (program, identity, key, entry) ← match line.splitOn " " with
-      | [program, identity, key] => pure (program, identity, key, (none : Option Nat))
+      | [program, identity, key] =>
+        if program == "ixvm-c" then
+          throw s!"malformed pin for {program}: missing entry index"
+        pure (program, identity, key, (none : Option Nat))
       | [program, identity, key, entry] =>
         match entry.toNat? with
         | some n => pure (program, identity, key, some n)
         | none => throw s!"malformed entry index for {program}"
       | _ => throw s!"malformed pin line `{line}`"
-    unless identity.length == 64 && key.length == 64 do
+    unless isLowerHex64 identity && isLowerHex64 key do
       throw s!"malformed pin for {program}"
     if pins.any (·.program == program) then throw s!"{program} is pinned twice"
     pins := pins.push { program, identity, key, entry }

@@ -174,14 +174,18 @@ def scrubbedEnvVars : Array String := #[
   "IX_AIUR_ADVICE"
 ]
 
+private def isLowerHexChar (c : Char) : Bool :=
+  ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+
+private def isLowerHex64 (s : String) : Bool :=
+  s.length == 64 && s.all isLowerHexChar
+
 /-- Validate the shape of an optional compiled-IxVM pin line:
-`ixvm-c <64-hex-package-blake3> <64-hex-vk-blake3> <entry-nat>`. -/
+`ixvm-c <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
 def isValidCompiledIxvmPinLine (line : String) : Bool :=
   match line.trimAscii.toString.splitOn " " with
   | ["ixvm-c", identity, key, entry] =>
-    identity.length == 64 && identity.all Char.isHexDigit &&
-    key.length == 64 && key.all Char.isHexDigit &&
-    entry.toNat?.isSome
+    isLowerHex64 identity && isLowerHex64 key && entry.toNat?.isSome
   | _ => false
 
 /-- Partition `text` into non-`ixvm-c` lines (preserving trailing newline semantics) and any
@@ -266,10 +270,16 @@ def selfTest : IO Unit := do
     ensure (childEnv.any fun (name, val) => name == k && val.isNone) s!"lakeChildEnv must scrub {k}"
   let hexA := String.ofList (List.replicate 64 'a')
   let hexB := String.ofList (List.replicate 64 'b')
+  let hexUpper := String.ofList (List.replicate 64 'A')
+  let hexBad := String.ofList (List.replicate 64 'g')
   let validLine := s!"ixvm-c {hexA} {hexB} 0"
   ensure (isValidCompiledIxvmPinLine validLine) "valid ixvm-c pin line accepted"
   ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexB}") "ixvm-c pin without entry rejected"
   ensure (!isValidCompiledIxvmPinLine s!"ixvm-c short {hexB} 0") "short ixvm-c digest rejected"
+  ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexUpper} {hexB} 0") "uppercase ixvm-c digest rejected"
+  ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexBad} 0") "non-hex ixvm-c vk digest rejected"
+  ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexB} -1") "negative ixvm-c entry rejected"
+  ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexB} 0 extra") "extra ixvm-c field rejected"
   let sampleBase := s!"parameters log_blowup 2 num_queries 128\nixvm {hexA} {hexB} 0\nverifier {hexA} {hexB}\n"
   let withPin := withOptionalCompiledPin sampleBase (some validLine)
   match splitOptionalCompiledPin withPin with
@@ -280,6 +290,16 @@ def selfTest : IO Unit := do
   match splitOptionalCompiledPin (withPin ++ validLine ++ "\n") with
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "splitOptionalCompiledPin must reject duplicate ixvm-c lines"
+  match splitOptionalCompiledPin (sampleBase ++ s!"ixvm-c {hexA} {hexBad} 0\n") with
+  | .error _ => pure ()
+  | .ok _ => throw <| IO.userError "splitOptionalCompiledPin must reject malformed ixvm-c line"
+  let noIxvmBase := s!"parameters log_blowup 2 num_queries 128\nverifier {hexA} {hexB}\n"
+  let withFallbackPin := withOptionalCompiledPin noIxvmBase (some validLine)
+  match splitOptionalCompiledPin withFallbackPin with
+  | .ok (stripped, some extracted) =>
+    ensure (stripped == noIxvmBase) "splitOptionalCompiledPin restores base without ixvm line"
+    ensure (extracted == validLine) "splitOptionalCompiledPin preserves ixvm-c without ixvm line"
+  | _ => throw <| IO.userError "splitOptionalCompiledPin failed on base without ixvm line"
   let withBoth := withBindingLine (withOptionalCompiledPin sampleBase (some validLine)) (some hex64)
   match splitOptionalCompiledPin withBoth with
   | .ok (noCompiled, some extracted) =>

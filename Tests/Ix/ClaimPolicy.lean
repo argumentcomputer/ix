@@ -9,6 +9,12 @@ public import Ix.Cli.ProveCmd
 public import Ix.Cli.VerifyCmd
 public import Ix.Cli.AggregateCmd
 public import Ix.Cli.CompressCmd
+public import Ix.Cli.CatalogAggregate
+public import Ix.Cli.CheckCmd
+public import Ix.Cli.ProveBindingCmd
+public import Ix.Cli.RefineCmd
+public import Ix.Cli.CodegenCmd
+public import Ix.Cli.StarkShrinker
 public import IxCK.Kernel.Ixon.Prelude
 
 /-! # The claims `ix verify` and `ix compress` refuse by default
@@ -175,27 +181,51 @@ def statementTests : LSpec.Spec := do
      (Route.compiledDirect false).isDirect &&
      !Route.aggregate.isDirect && !Route.compressed.isDirect &&
      !(Route.compiledAggregated false).isDirect && !(Route.compiledAggregated true).isDirect &&
-     !(Route.compiledCompressed false).isDirect && !(Route.compiledCompressed true).isDirect)
+     !(Route.compiledCompressed false false).isDirect && !(Route.compiledCompressed true false).isDirect &&
+     !(Route.compiledCompressed false true).isDirect && !(Route.compiledCompressed true true).isDirect)
   itBool "a certified compiled-IxVM aggregate root cites Refine.H3.CompiledIxVMAggrE2E"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated)
       ["Refine.H3.CompiledIxVMAggrE2E", "123-bit", "depth-d",
        "role binding: not assumed by the root claim"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated)
       ["theorem: none"])
-  itBool "a certified compiled-IxVM compressed root cites CompiledIxVMAggrE2E + outerVerify_sound"
-    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed)
-      ["Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound",
+  itBool "a certified compiled-IxVM transparent compressed root cites CompiledIxVMOuterE2E + CompiledIxVMAggrE2E + outerVerify_sound"
+    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false)
+      ["Refine.H3.CompiledIxVMOuterE2E", "compiled_ixvm_outer_compact_vset_e2e_bits_123_strict",
+       "Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound",
        "123-bit", "depth-d"] &&
-     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed)
-      ["theorem: none"])
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false)
+      ["theorem: none", "outerVerify_zk_sound"])
+  itBool "a certified compiled-IxVM --stark-zk compressed root cites CompiledIxVMOuterE2E + outerVerify_zk_sound (not outerVerify_sound)"
+    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true)
+      ["Refine.H3.CompiledIxVMOuterE2E", "compiled_ixvm_outer_zk_vset_e2e_bits_123_strict",
+       "Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7",
+       "outerVerify_zk_sound_bits_123", "hiding Protocol v6-zk"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true)
+      ["theorem: none", "outerVerify_sound"])
   itBool "an uncertified compiled-IxVM aggregate root reports theorem: none with WARNING"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated true)
       ["theorem: none", "WARNING", "outside the proved theorem envelope",
        "--allow-uncertified-ixvm"])
   itBool "an uncertified compiled-IxVM compressed root reports theorem: none with WARNING"
-    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true)
+    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true false)
       ["theorem: none", "WARNING", "outside the proved theorem envelope",
-       "OuterCompact.outerVerify_sound"])
+       "OuterCompact.outerVerify_sound"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true true)
+      ["theorem: none", "WARNING", "outside the proved theorem envelope",
+       "outerVerify_zk_sound_bits_123_7"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true true)
+      ["outerVerify_sound"])
+  itBool "compiled-IxVM direct and aggregate routes refuse theorem attribution when bindingAssumed is open"
+    (statementSays (.checkEnv { mkCtx () with bindingAssumed := true } (addr "root") none)
+        (route := .compiledDirect true) ["theorem: none", "undischarged assumed-binding claim"] &&
+     statementSays (.checkEnv { mkCtx () with bindingAssumed := true } (addr "root") none)
+        (route := .compiledDirect true) (bindingDischarged := true)
+        ["IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness"] &&
+     statementSays (.checkEnv { mkCtx () with bindingAssumed := true } (addr "root") none)
+        (route := .compiledAggregated false) ["theorem: none", "bindingAssumed=true"] &&
+     statementSays (.checkEnv { mkCtx () with bindingAssumed := true } (addr "root") none)
+        (route := .compiledCompressed false false) ["theorem: none", "bindingAssumed=true"])
   itBool "certified compiled-IxVM aggregate root with user axioms, literal class, or open assumptions reports theorem: none"
     (statementSays (.checkEnv { mkCtx () with axioms := some (addr "ax") } (addr "root") none)
         (route := .compiledAggregated) ["theorem: none", "no user axioms"] &&
@@ -569,6 +599,91 @@ def compiledAggrTests : IO Spec := do
         "unsigned .ixa.pin.json metadata alone is not a trust anchor"
     else pure true
 
+  -- 6. P0-1: `FormalAggregate.checkAggregatorRowCapHfuel` rejects pins < 2^39 that fail static hfuel at 2^39
+  let mkPin (rowCap : Nat) (fuel : Nat) (at239 : Bool) : Ix.Cli.FormalAiur.CompiledIxvmPin := {
+    pinPath := "p.pin.json"
+    entry := "IxVM::verify_claim"
+    packageBlake3 := pkgDigest
+    programBlake3 := pkgDigest
+    certifiedBuild := true
+    certifiedArtifact := true
+    paramsEntry := true
+    constFold := false
+    inlineFuse := false
+    fuelEraseMin := fuel
+    certifiedOk := true
+    rowCap? := some rowCap
+    staticHfuelOk := true
+    staticHfuelAt2_39Ok := at239
+    vectorized := false
+  }
+  let pinLow := mkPin (2 ^ 30) (2 ^ 55) false
+  let pinHigh := mkPin (2 ^ 30) (2 ^ 61) true
+  let pinMax := mkPin (2 ^ 39) (2 ^ 55) false
+  let aggrLowRefused ← failsSaying
+    (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinLow false)
+    "MultiStark::ix_aggr's 2^39 child row limit"
+  let aggrLowOptInUncert ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinLow true).toBaseIO with
+    | .ok b => pure b
+    | .error _ => pure false
+  let aggrHighOk ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinHigh false).toBaseIO with
+    | .ok b => pure (!b)
+    | .error _ => pure false
+  let aggrMaxOk ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinMax false).toBaseIO with
+    | .ok b => pure (!b)
+    | .error _ => pure false
+  let p01Ok := aggrLowRefused && aggrLowOptInUncert && aggrHighOk && aggrMaxOk
+
+  -- 7. P1-2: `CatalogAggregate.catalogTheoremLine` never prints `aggregated_root_catalog_sound` for compiled/uncertified
+  let contains (hay needle : String) : Bool := (hay.splitOn needle).length > 1
+  let lineHand := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand
+  let lineCert := Ix.Cli.CatalogAggregate.catalogTheoremLine vcCert
+  let lineUncert := Ix.Cli.CatalogAggregate.catalogTheoremLine vcUncert
+  let catalogLineOk :=
+    contains lineHand "aggregated_root_catalog_sound" &&
+    !contains lineHand "theorem: none" &&
+    contains lineCert "theorem: none" &&
+    contains lineCert "CompiledIxVMAggrE2E" &&
+    !contains lineCert "aggregated_root_catalog_sound" &&
+    contains lineUncert "theorem: none" &&
+    contains lineUncert "WARNING" &&
+    !contains lineUncert "aggregated_root_catalog_sound"
+
+  -- 8. P1-5: `StarkShrinker.aiurEnvelopeIsZk` mode byte inspection
+  let hdrOk :=
+    Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1]⟩) == some false &&
+    Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 2]⟩) == some true &&
+    Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 9]⟩) == none &&
+    Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8 ++ ⟨#[2, 0, 0, 0, 0, 0, 2]⟩) == none &&
+    Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8) == none
+
+  -- 10. Newly wired CLI flags on `aggregateCmd --dev-keys`, `checkCmd`, `proveBindingCmd`, `shardRefineCmd`, `codegenCmd`
+  let extraCliFlagsOk :=
+    parseOk aggregateCmd [
+      "--ixvm-compiled", "c.ixa", "--dev-keys", "--ixe", "e.ixe", "--ixes", "e.ixes"
+    ] &&
+    parseOk checkCmd [
+      "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
+      "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm"
+    ] &&
+    parseOk proveBindingCmd [
+      "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
+      "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "e.ixe"
+    ] &&
+    parseOk shardRefineCmd [
+      "--ixes", "m.ixes", "--out", "o.ixes",
+      "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
+      "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "e.ixe"
+    ] &&
+    parseOk codegenCmd [
+      "--check", "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
+      "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm"
+    ]
+
   return do
     itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned pkg digest with matching baked key"
       fixedPkgOk
@@ -591,6 +706,14 @@ def compiledAggrTests : IO Spec := do
     itBool "FormalAggregate.verifyContext fails closed on invalid compiled-IxVM flag combinations"
       (vcAggrVkNeedsIxvmVk && vcAggrVkRejectsIxa && vcAggrVkRejectsFixed &&
        vcModifierWithoutSource && vcUnpinnedRefused)
+    itBool "FormalAggregate.checkAggregatorRowCapHfuel refuses pins < 2^39 invalid at 2^39 unless --allow-uncertified-ixvm"
+      p01Ok
+    itBool "CatalogAggregate.catalogTheoremLine withholds aggregated_root_catalog_sound for compiled/uncertified routes"
+      catalogLineOk
+    itBool "StarkShrinker.aiurEnvelopeIsZk extracts mode byte cleanly"
+      hdrOk
+    itBool "aggregate --dev-keys, check, prove-binding, shard refine, and codegen accept compiled-IxVM pin flags"
+      extraCliFlagsOk
 
 def suite : IO Spec := do
   let standing ← standingTests

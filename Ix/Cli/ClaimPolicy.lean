@@ -324,13 +324,13 @@ inductive Route where
   | aggregate
   | compressed
   | compiledAggregated (uncertified : Bool := false)
-  | compiledCompressed (uncertified : Bool := false)
+  | compiledCompressed (uncertified : Bool := false) (zk : Bool := false)
   deriving BEq, Repr, Inhabited
 
 /-- Whether `route` is a direct single-claim IxVM proof (handwritten or compiled). -/
 def Route.isDirect : Route → Bool
   | .direct | .compiledDirect _ => true
-  | .aggregate | .compressed | .compiledAggregated _ | .compiledCompressed _ => false
+  | .aggregate | .compressed | .compiledAggregated _ | .compiledCompressed _ _ => false
 
 /-- A typing claim's conditions under `ctx`, each with what discharges it where
 the claim is verified, or the flag that accepts it open. `spec` is this build's
@@ -403,6 +403,11 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     else if ctx.axioms.isSome || ctx.literalClass then
       "theorem: none; IxCCAiur.IxVM.CompiledEndToEnd / CompiledChain state unconditional model \
         existence only for check and check-env claims with no user axioms and no literal class"
+    else if ctx.bindingAssumed && !bindingDischarged then
+      "theorem: none; claim assumes its role binding meets the specifications \
+        (bindingAssumed=true, accepted only under --allow-assumed-binding without \
+        --binding-proof); no compiled-IxVM soundness theorem covers an undischarged \
+        assumed-binding claim"
     else if asm.isSome then
       "theorem: conditional only; IxCCAiur.IxVM.CompiledChain covers sharded check and check-env \
         claims only under ShardedLeafContract (at ~124b classical byte-ROM via CertiFRI), and no \
@@ -425,11 +430,14 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
         (ix verify --binding-proof)" ++
       (if tableAdmitted then "; the kernel's admission of the table is not such a proof" else "") ++
       "; it states no typing by Lean's kernel"
-  let compiledAggrScope (compressed uncertified : Bool) (ctx : Ix.ClaimContext)
+  let compiledAggrScope (compressed uncertified zk : Bool) (ctx : Ix.ClaimContext)
       (asm : Option Address) : String :=
     let theoremName :=
       if compressed then
-        "Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound"
+        if zk then
+          "Refine.H3.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_vset_e2e_bits_123_strict: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7)"
+        else
+          "Refine.H3.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_vset_e2e_bits_123_strict: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
       else
         "Refine.H3.CompiledIxVMAggrE2E"
     if uncertified then
@@ -441,17 +449,29 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     else if ctx.axioms.isSome || ctx.literalClass then
       s!"theorem: none; {theoremName} states unconditional compiled-IxVM aggregation soundness \
         only for check and check-env claims with no user axioms and no literal class"
+    else if ctx.bindingAssumed then
+      s!"theorem: none; {theoremName} covers only claims whose role binding was validated or \
+        discharged (bindingAssumed=true is accepted only under --allow-assumed-binding)"
     else if asm.isSome then
       s!"theorem: none; {theoremName} states unconditional compiled-IxVM aggregation soundness \
         only for closed check and check-env roots with no undischarged typing assumptions"
     else if compressed then
-      "theorem: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound \
-        (123-bit classical byte-ROM depth-d compiled-IxVM-in-aggregation PCD theorem composed with \
-        CertiFRI's ~124-bit compact outer STARK verifier soundness, under dependency acyclicity \
-        WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption) covers this \
-        compressed/shrunk certified compiled-IxVM aggregation root; it states a BLAKE3 collision \
-        or a valid role table and a non-empty environment with a model in every set theory under \
-        Ix's kernel rules, and states no typing by Lean's kernel"
+      if zk then
+        s!"theorem: {theoremName} (123-bit classical byte-ROM depth-d compiled-IxVM-in-aggregation PCD \
+          theorem composed with CertiFRI's ~123.7-bit (123-bit simplified, outerVerify_zk_sound_bits_123) \
+          hiding Protocol v6-zk compact outer STARK verifier soundness, under dependency acyclicity \
+          WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption) covers this \
+          compressed/shrunk hiding compiled-IxVM aggregation root; it states a BLAKE3 collision or a \
+          valid role table and a non-empty environment with a model in every set theory under Ix's \
+          kernel rules, and states no typing by Lean's kernel"
+      else
+        s!"theorem: {theoremName} \
+          (123-bit classical byte-ROM 3-stage depth-d compiled-IxVM-in-aggregation + compact outer \
+          STARK verifier soundness theorem, under dependency acyclicity WellFounded Dep and the \
+          ChildKnowledgeAfter recursive-composition assumption) covers this compressed/shrunk \
+          certified compiled-IxVM aggregation root; it states a BLAKE3 collision or a valid role \
+          table and a non-empty environment with a model in every set theory under Ix's kernel \
+          rules, and states no typing by Lean's kernel"
     else
       "theorem: Refine.H3.CompiledIxVMAggrE2E (123-bit classical byte-ROM depth-d \
         compiled-IxVM-in-aggregation PCD theorem over Ix.Cert.Aggr.CompiledLeaf and \
@@ -463,8 +483,8 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
   let typingScope (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
     match route with
     | .compiledDirect certified => compiledTypingScope certified ctx asm
-    | .compiledAggregated uncertified => compiledAggrScope false uncertified ctx asm
-    | .compiledCompressed uncertified => compiledAggrScope true uncertified ctx asm
+    | .compiledAggregated uncertified => compiledAggrScope false uncertified false ctx asm
+    | .compiledCompressed uncertified zk => compiledAggrScope true uncertified zk ctx asm
     | .aggregate | .compressed =>
       "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound (Ix.Cert.Aggr.\
         aggregated_root_checkEnv_sound) proves CheckEnv soundness over an accepted 19-shape \

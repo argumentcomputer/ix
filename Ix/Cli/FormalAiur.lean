@@ -204,6 +204,7 @@ structure CompiledIxvmPin where
   fuelEraseMin : Nat
   rowCap? : Option Nat := none
   staticHfuelOk : Bool := false
+  staticHfuelAt2_39Ok : Bool := false
   vectorized : Bool
   vkBlake3? : Option Address := none
   entryIndex? : Option Nat := none
@@ -340,6 +341,15 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     throw s!"compiled IxVM pin {pinPath} failed certified-build policy: \
       {", ".intercalate failures.toList} \
       (pass --allow-uncertified-ixvm to explicitly opt in to an uncertified artifact)"
+  let staticHfuelAt2_39Ok :=
+    match fuelEraseMin?, inlinedFnCount?, maxExpandDepth? with
+    | some mf, some ifc, some med =>
+      if !(inlineFuse?.getD false) && mf ≥ compiledIxvmMinFuelErase && ifc > 0 then
+        checkStaticHfuelParametric false compiledIxvmMaxRowCap mf ifc med
+          (bindSlope?.getD 0) (bindSlack?.getD 0) (ptrSlope?.getD 0) (ptrSlack?.getD 0)
+          (romDepth?.getD 0) (u32D?.getD 0)
+      else false
+    | _, _, _ => false
   return {
     pinPath
     entry
@@ -355,6 +365,7 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     fuelEraseMin := fuelEraseMin?.getD 0
     rowCap?
     staticHfuelOk := staticHfuelOk?.getD false
+    staticHfuelAt2_39Ok
     vectorized := vectorized?.getD false || (vectorizedCount?.getD 0 != 0)
     vkBlake3?
     entryIndex?
@@ -640,6 +651,17 @@ def compiledIxvmSelected (p : Cli.Parsed) : Bool :=
     p.hasFlag "ixvm-compiled-vk-digest" || p.hasFlag "ixvm-compiled-entry" ||
     p.hasFlag "allow-uncertified-ixvm"
 
+/-- Resolve an explicit CLI/env compiled-IxVM package digest pin from `--ixvm-compiled-digest`
+or `IX_IXVM_COMPILED_DIGEST` (never from unsigned `.ixa.pin.json`). -/
+def resolveExplicitCompiledPkgDigest (p : Cli.Parsed) : IO (Option String) := do
+  let raw? ← match (p.flag? "ixvm-compiled-digest").map (·.as! String) with
+    | some s => pure (some s)
+    | none => do
+      match ← IO.getEnv "IX_IXVM_COMPILED_DIGEST" with
+      | some s => pure (if s.isEmpty then none else some s)
+      | none => pure none
+  raw?.mapM (FormalKeys.normalizeHex64 "--ixvm-compiled-digest")
+
 /-- Admit a compiled IxVM `.ixa` artifact at `path` against its `.ixa.pin.json` (or
 `--ixvm-compiled-pin`) and optional `--ixvm-compiled-digest` / `IX_IXVM_COMPILED_DIGEST`.
 Fails closed on missing pin file, digest mismatch, or uncertified provenance unless
@@ -657,10 +679,7 @@ def admitCompiledIxvmArtifact (p : Cli.Parsed) (path : String) : IO (String × C
   let pinText ← IO.FS.readFile pinPath
   let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
   let pin ← IO.ofExcept (checkCompiledIxvmPinBytes pinPath pinText artifactBytes allowUncertified)
-  let expectedDigest? ← AiurArtifact.expected
-    ((p.flag? "ixvm-compiled-digest").map (·.as! String)) "IX_IXVM_COMPILED"
-  if let some expected := expectedDigest? then
-    let normExpected ← FormalKeys.normalizeHex64 "--ixvm-compiled-digest" expected
+  if let some normExpected ← resolveExplicitCompiledPkgDigest p then
     unless toString pin.packageBlake3 == normExpected do
       throw (IO.userError s!"compiled IxVM artifact {path} hashes to {pin.packageBlake3}, \
         but {normExpected} is pinned")
@@ -671,17 +690,6 @@ def admitCompiledIxvmArtifact (p : Cli.Parsed) (path : String) : IO (String × C
     (pin {pinPath}, certified={pin.certifiedOk}, params_entry={pin.paramsEntry}, \
     fuel_erase_min={pin.fuelEraseMin})"
   return (path, pin)
-
-/-- Resolve an explicit CLI/env compiled-IxVM package digest pin from `--ixvm-compiled-digest`
-or `IX_IXVM_COMPILED_DIGEST` (never from unsigned `.ixa.pin.json`). -/
-def resolveExplicitCompiledPkgDigest (p : Cli.Parsed) : IO (Option String) := do
-  let raw? ← match (p.flag? "ixvm-compiled-digest").map (·.as! String) with
-    | some s => pure (some s)
-    | none => do
-      match ← IO.getEnv "IX_IXVM_COMPILED_DIGEST" with
-      | some s => pure (if s.isEmpty then none else some s)
-      | none => pure none
-  raw?.mapM (FormalKeys.normalizeHex64 "--ixvm-compiled-digest")
 
 /-- Resolve an explicit CLI/env compiled-IxVM VK digest pin from `--ixvm-compiled-vk-digest`
 or `IX_IXVM_COMPILED_VK_DIGEST` (never from unsigned `.ixa.pin.json` `vk_blake3`). -/
@@ -718,24 +726,37 @@ def resolveCompiledEntryIndex (p : Cli.Parsed) (pinEntry? : Option Nat) :
   | none, some j => return some j
   | none, none => return none
 
-/-- The package of `target` (`compiledArtifact`), or the certified compiled IxVM artifact
-when `target == .ixvm` and `--ixvm-compiled` was selected. -/
-def targetPath (p : Cli.Parsed) (target : FormalProver.Target) : IO String := do
+/-- `(path, pin?)` of `target`: the compiled artifact, or the certified compiled IxVM
+artifact and its parsed `CompiledIxvmPin` when `target == .ixvm` and `--ixvm-compiled` is set. -/
+def targetPathWithPin (p : Cli.Parsed) (target : FormalProver.Target) :
+    IO (String × Option CompiledIxvmPin) := do
   if target == .ixvm then
     if let some path := (p.flag? "ixvm-compiled").map (·.as! String) then
-      return (← admitCompiledIxvmArtifact p path).1
+      let (resolved, pin) ← admitCompiledIxvmArtifact p path
+      return (resolved, some pin)
     for flag in #["ixvm-compiled-pin", "ixvm-compiled-digest", "ixvm-compiled-vk-digest",
         "ixvm-compiled-entry", "allow-uncertified-ixvm"] do
       if p.hasFlag flag then
         throw (IO.userError s!"--{flag} requires --ixvm-compiled <ARTIFACT.ixa>")
   let (flag, env) := selection target
-  compiledArtifact p flag env target
+  return (← compiledArtifact p flag env target, none)
+
+/-- `(path, pin?)` of `targets`, concurrently. -/
+def targetPathsWithPin (p : Cli.Parsed) (targets : Array FormalProver.Target) :
+    IO (Array (String × Option CompiledIxvmPin)) := do
+  let tasks ← targets.mapM fun target =>
+    IO.asTask (prio := .dedicated) (targetPathWithPin p target)
+  tasks.mapM fun task => do IO.ofExcept (← IO.wait task)
+
+/-- The package of `target` (`compiledArtifact`), or the certified compiled IxVM artifact
+when `target == .ixvm` and `--ixvm-compiled` was selected. -/
+def targetPath (p : Cli.Parsed) (target : FormalProver.Target) : IO String :=
+  return (← targetPathWithPin p target).1
 
 /-- The packages of `targets`, in order, selected concurrently: misses
 compile at the same time. -/
 def targetPaths (p : Cli.Parsed) (targets : Array FormalProver.Target) : IO (Array String) := do
-  let tasks ← targets.mapM fun target => IO.asTask (prio := .dedicated) (targetPath p target)
-  tasks.mapM fun task => do IO.ofExcept (← IO.wait task)
+  return (← targetPathsWithPin p targets).map (·.1)
 
 /-- The certified IxVM claim program with its circuits. -/
 def artifactPath (p : Cli.Parsed) : IO String := targetPath p .ixvm
@@ -819,6 +840,8 @@ structure Selected where
   program : FormalProver.Program
   /-- The package file it was loaded from. -/
   path : String
+  /-- Parsed compiled-IxVM pin metadata when loaded via `--ixvm-compiled`. -/
+  compiledPin? : Option CompiledIxvmPin := none
 
 /-- Load the admitted package at `path` into `registry`. -/
 def Selected.load (registry : FormalProver.Registry) (path : String) : IO Selected := do
@@ -858,13 +881,46 @@ def checkExecutor (target : FormalProver.Target) (s : Selected) : IO Unit := do
     throw (IO.userError s!"IX_FORMAL_NATIVE=1: {message}")
   IO.eprintln s!"[aiur] {message}"
 
+/-- Enforce explicit CLI/env identity pins, unsigned `.ixa.pin.json` `vk_blake3`/`entry_index`,
+`StarkKey.validateV6`, call namespace, and any committed `ixvm-c` pin when proving/checking/codegen
+a `--ixvm-compiled` artifact (`FormalAiur.run`, `ProveBindingCmd`, `writeGenerated`). -/
+def checkCompiledProvingIdentity (p : Cli.Parsed) (selected : Selected) : IO Unit := do
+  let some pin := selected.compiledPin? | return
+  let explicitPkg? ← resolveExplicitCompiledPkgDigest p
+  let explicitVk? ← resolveExplicitCompiledVkDigest p
+  checkCompiledVkConsistency explicitVk? pin.vkBlake3?
+  let expectedEntry? ← resolveCompiledEntryIndex p pin.entryIndex?
+  let system ← selected.system
+  let (key, index, channel) ← system.identity false
+  unless channel == Aiur.functionChannel.n do
+    throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 key then
+    throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean v6 validation: {err}")
+  if (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).isSome then
+    let _ ← FormalKeys.checkCompiledIxvm pin.packageBlake3 key index
+      explicitPkg? explicitVk? (pin.vkBlake3?.map toString) expectedEntry? (p.hasFlag "dev-keys")
+  else
+    if let some wantPkg := explicitPkg? then
+      unless toString pin.packageBlake3 == wantPkg do
+        throw (IO.userError s!"compiled IxVM artifact digest {pin.packageBlake3} does not match pinned {wantPkg}")
+    let derived := FormalKeys.keyDigest key
+    if let some wantVk := explicitVk? then
+      unless derived == wantVk do
+        throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pinned {wantVk}")
+    if let some wantPinVk := pin.vkBlake3?.map toString then
+      unless derived == wantPinVk do
+        throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pin vk_blake3 {wantPinVk}")
+    if let some wantEntry := expectedEntry? then
+      unless index == wantEntry do
+        throw (IO.userError s!"compiled IxVM entry function index {index} does not match pinned {wantEntry}")
+
 /-- The programs of `targets`, in order, loaded into `registry` and checked
 against the linked native executors; misses compile concurrently. -/
 def selectAll (p : Cli.Parsed) (registry : FormalProver.Registry)
     (targets : Array FormalProver.Target) : IO (Array Selected) := do
-  let paths ← targetPaths p targets
-  (targets.zip paths).mapM fun (target, path) => do
-    let selected ← Selected.load registry path
+  let resolved ← targetPathsWithPin p targets
+  (targets.zip resolved).mapM fun (target, path, compiledPin?) => do
+    let selected := { ← Selected.load registry path with compiledPin? }
     checkExecutor target selected
     return selected
 
@@ -907,23 +963,26 @@ generated, CUDA output in a CPU build included, are removed. Prints each
 program's package, native fingerprint and linked executor. -/
 def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool) : IO Unit := do
   let registry ← FormalProver.Registry.new
-  let items : Array (FormalProver.Target × String) ← if ← fixedIxvmVkEnabled p then do
+  let items : Array (FormalProver.Target × String × Option CompiledIxvmPin) ← if ← fixedIxvmVkEnabled p then do
       let baseTargets := #[FormalProver.Target.ixvm, .verifier]
-      let basePaths ← targetPaths p baseTargets
-      let (some ixvmPath, some verifierPath) := (basePaths[0]?, basePaths[1]?)
+      let baseResolved ← targetPathsWithPin p baseTargets
+      let (some (ixvmPath, ixvmPin?), some (verifierPath, _)) := (baseResolved[0]?, baseResolved[1]?)
         | throw (IO.userError "missing selected programs")
-      let ixvmSelected ← Selected.load registry ixvmPath
+      let ixvmSelected := { ← Selected.load registry ixvmPath with compiledPin? := ixvmPin? }
+      checkCompiledProvingIdentity p ixvmSelected
       let ixvmKey ← (← ixvmSelected.system).key
       let aggrPath ← fixedIxvmAggregationArtifactPath p ixvmKey
-      pure #[(.ixvm, ixvmPath), (.verifier, verifierPath), (.aggregation, aggrPath)]
+      pure #[(.ixvm, ixvmPath, ixvmPin?), (.verifier, verifierPath, none), (.aggregation, aggrPath, none)]
     else do
       let targets := #[FormalProver.Target.ixvm, .verifier, .aggregation]
-      let paths ← targetPaths p targets
-      pure (targets.zip paths)
+      let resolved ← targetPathsWithPin p targets
+      pure (targets.zip resolved |>.map fun (t, path, pin?) => (t, path, pin?))
   let mut expected : Array System.FilePath := #[]
-  for (target, path) in items do
+  for (target, path, compiledPin?) in items do
     let name := generatedName target
-    let selected ← Selected.load registry path
+    let selected := { ← Selected.load registry path with compiledPin? }
+    if target == .ixvm then
+      checkCompiledProvingIdentity p selected
     let files ← selected.program.codegen name cuda
     let (executor, fingerprint, _) ← selected.program.executor
     let bytes := files.foldl (fun n (_, contents) => n + contents.utf8ByteSize) 0
@@ -1264,6 +1323,160 @@ def persistClaim (p : Cli.Parsed) (claim : Ix.Claim) (path : System.FilePath) : 
   IO.println s!"verifying-key {keyAddr}"
   return proofAddr
 
+private def romLanesForWeight (w : Nat) : Nat :=
+  if w ≤ 4 then 8 else if w ≤ 12 then 4 else 1
+
+private def sysCircuitMemsegWidth? (c : Ix.Cert.MultiStark.StarkKey.SysCircuit) :
+    Option Nat := Id.run do
+  for lk in c.lookups do
+    if lk.args.size == 3 then
+      match lk.args[0]?, lk.args[1]? with
+      | some a0, some a1 =>
+        match c.nodes[a0]?, c.nodes[a1]? with
+        | some (Ix.Cert.MultiStark.StarkKey.GraphNode.const tv),
+          some (Ix.Cert.MultiStark.StarkKey.GraphNode.const wv) =>
+          if tv.toNat == 16 then return some wv.toNat
+        | _, _ => pure ()
+      | _, _ => pure ()
+  return none
+
+private def sysCircuitRomWidthFull? (c : Ix.Cert.MultiStark.StarkKey.SysCircuit) :
+    Option Nat :=
+  match sysCircuitMemsegWidth? c with
+  | some w => some w
+  | none =>
+    if c.preprocessedHeight != 0 || c.lookups.isEmpty then none
+    else Id.run do
+      let mut romWidth : Option Nat := none
+      for lk in c.lookups do
+        match c.nodes[lk.multiplicity]? with
+        | some (Ix.Cert.MultiStark.StarkKey.GraphNode.neg _) => pure ()
+        | _ => return none
+        if lk.args.size < 3 then return none
+        let some a0 := lk.args[0]? | return none
+        let some a1 := lk.args[1]? | return none
+        match c.nodes[a0]?, c.nodes[a1]? with
+        | some (Ix.Cert.MultiStark.StarkKey.GraphNode.const ch),
+          some (Ix.Cert.MultiStark.StarkKey.GraphNode.const wVal) =>
+          if ch.toNat != 2 then return none
+          let w := wVal.toNat
+          if w + 3 != lk.args.size then return none
+          match romWidth with
+          | none => romWidth := some w
+          | some prev => if prev != w then return none
+        | _, _ => return none
+      return romWidth
+
+private def sysIsCallPullLookup (c : Ix.Cert.MultiStark.StarkKey.SysCircuit)
+    (lk : Ix.Cert.MultiStark.StarkKey.CompiledLookup) : Bool :=
+  let multOk := match c.nodes[lk.multiplicity]? with
+    | some (Ix.Cert.MultiStark.StarkKey.GraphNode.neg inner) =>
+      match c.nodes[inner]? with
+      | some (Ix.Cert.MultiStark.StarkKey.GraphNode.var
+          Ix.Cert.MultiStark.StarkKey.ColSource.main
+          Ix.Cert.MultiStark.StarkKey.RowOffset.current _) => true
+      | _ => false
+    | _ => false
+  let chOk := match lk.args[0]? with
+    | some a0 =>
+      match c.nodes[a0]? with
+      | some (Ix.Cert.MultiStark.StarkKey.GraphNode.const tag) => tag.toNat == 1
+      | _ => false
+    | none => false
+  multOk && chOk
+
+/-- Exact `C6`-weighted logical entry weight per circuit row, matching
+`Ix.Cli.PureStarkVerifierKernel.circuitRowWeightFull` and
+`crates/aiur/src/trace/stark/batch.rs::circuit_row_weight`:
+- `1` for preprocessed fixed-table circuits;
+- `K = romLanes w` for vectorized `<ROM:w>` circuits (`MEMSEG = 16` or unsegmented `ROM = 2`);
+- `max callPulls 1` for non-preprocessed, non-ROM function circuits. -/
+def sysCircuitRowWeightFull (c : Ix.Cert.MultiStark.StarkKey.SysCircuit) : Nat :=
+  if c.preprocessedHeight != 0 then 1
+  else
+    match sysCircuitRomWidthFull? c with
+    | some w =>
+      let k := romLanesForWeight w
+      let expectedLookups := if (sysCircuitMemsegWidth? c).isSome then k + 2 else k
+      if decide (k > 1) && (c.lookups.size == expectedLookups) && (c.mainWidth == 1 + k * (w + 2)) then k
+      else 1
+    | none =>
+      let callPulls := c.lookups.foldl (init := 0) fun acc lk =>
+        if sysIsCallPullLookup c lk then acc + 1 else acc
+      max callPulls 1
+
+/-- Sum `C6`-weighted logical trace rows `∑ 2^ld * sysCircuitRowWeightFull(c)` across all shard
+headers in the Protocol `v6` `BatchPreamble` prefix of a raw (post-`IXAIUR2\0`) batch proof against
+decoded verifying key `vkBytes`. Fails closed on malformed VK, truncated headers, active-circuit
+count mismatch vs `vkBytes`, active/degree length mismatch, or any `log_degree > 39`. -/
+def batchProofShardRowSum (vkBytes rawProof : ByteArray) : Except String Nat := do
+  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw vkBytes
+  let weights := sys.circuits.map sysCircuitRowWeightFull
+  let readU64 (pos : Nat) : Except String (Nat × Nat) :=
+    if pos + 8 ≤ rawProof.size then
+      let v := (List.range 8).foldr
+        (fun i acc => acc * 256 + (rawProof.get! (pos + i)).toNat) 0
+      .ok (v, pos + 8)
+    else .error "truncated Protocol v6 batch proof preamble"
+  let (shardCount, pos0) ← readU64 0
+  if shardCount == 0 || shardCount > rawProof.size then
+    throw s!"invalid Protocol v6 batch proof shard count {shardCount}"
+  let mut pos := pos0
+  let mut totalRows : Nat := 0
+  for shardIdx in [0:shardCount] do
+    let (activeLen, p1) ← readU64 pos
+    if activeLen > rawProof.size || p1 + activeLen > rawProof.size then
+      throw s!"shard {shardIdx}: truncated active mask"
+    unless activeLen == weights.size do
+      throw s!"shard {shardIdx}: active circuit count {activeLen} != key circuit count {weights.size}"
+    let mut activeCircuits : Array Nat := #[]
+    for i in [0:activeLen] do
+      let b := rawProof.get! (p1 + i)
+      if b == 1 then activeCircuits := activeCircuits.push i
+      else if b != 0 then
+        throw s!"shard {shardIdx}: non-boolean active tag {b}"
+    pos := p1 + activeLen
+    let (capLen, p2) ← readU64 pos
+    if capLen > rawProof.size / 32 || p2 + capLen * 32 > rawProof.size then
+      throw s!"shard {shardIdx}: truncated stage1 Merkle cap"
+    pos := p2 + capLen * 32
+    let (degLen, p3) ← readU64 pos
+    if degLen != activeCircuits.size then
+      throw s!"shard {shardIdx}: active circuit count {activeCircuits.size} != log_degrees count {degLen}"
+    if degLen > rawProof.size || p3 + degLen > rawProof.size then
+      throw s!"shard {shardIdx}: truncated log_degrees"
+    for i in [0:degLen] do
+      let ld := (rawProof.get! (p3 + i)).toNat
+      if ld > 39 then
+        throw s!"shard {shardIdx}: trace log_degree {ld} exceeds Goldilocks ceiling 39"
+      let ci := activeCircuits[i]!
+      totalRows := totalRows + (1 <<< ld) * (weights[ci]!)
+    pos := p3 + degLen
+    let (claimCount, p4) ← readU64 pos
+    if claimCount > rawProof.size then
+      throw s!"shard {shardIdx}: claim count {claimCount} exceeds proof size"
+    pos := p4
+    for _ in [0:claimCount] do
+      let (wLen, p5) ← readU64 pos
+      if wLen > rawProof.size / 8 || p5 + wLen * 8 > rawProof.size then
+        throw s!"shard {shardIdx}: truncated header claim"
+      pos := p5 + wLen * 8
+  return totalRows
+
+/-- Enforce `S8-04` `C6`-weighted `row_cap` (defaulting to `compiledIxvmMaxRowCap = 2^39` when
+`rowCap? = none`) against an `IXAIUR2\0` IxVM proof wrapper's shard trace rows using `vkBytes`. -/
+def checkCompiledProofRowCap (vkBytes : ByteArray) (wrapper : Ixon.Proof) (rowCap? : Option Nat) :
+    IO Unit := do
+  let cap := rowCap?.getD compiledIxvmMaxRowCap
+  unless cap > 0 && cap ≤ compiledIxvmMaxRowCap do
+    throw (IO.userError s!"S8-04 row_cap {cap} out of valid Goldilocks range 1..={compiledIxvmMaxRowCap}")
+  unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
+    throw (IO.userError "not a formal Aiur proof")
+  let raw := wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size
+  let totalRows ← IO.ofExcept (batchProofShardRowSum vkBytes raw)
+  unless totalRows ≤ cap do
+    throw (IO.userError s!"S8-04 row_cap refused: proof shard trace row sum {totalRows} exceeds pinned row_cap {cap}")
+
 def one (p : Cli.Parsed) (selected : Selected) (options : HostOptions)
     (mode : String) (claim : Ix.Claim) (request : Unit → IO FormalProver.Request) (label : String)
     (resume : Bool := false) : IO JobResult := do
@@ -1278,7 +1491,10 @@ def one (p : Cli.Parsed) (selected : Selected) (options : HostOptions)
         try
           let wrapper ← readProofAt addr
           unless wrapper.claim == claim do throw (IO.userError "cached claim mismatch")
-          verifyWrapper (← selected.system) wrapper
+          let system ← selected.system
+          if selected.compiledPin?.isSome || compiledIxvmSelected p then
+            checkCompiledProofRowCap (← system.key) wrapper (selected.compiledPin?.bind (·.rowCap?))
+          verifyWrapper system wrapper
           IO.println s!"{label}: verified proof {addr} of this claim in the shard-proof index; reused"
           if mode == "prove" then IO.println (toString addr)
           return { address := some addr, report := Json.mkObj [("reused", toJson (toString addr))] }
@@ -1305,6 +1521,10 @@ def one (p : Cli.Parsed) (selected : Selected) (options : HostOptions)
       let fit := (plan.map (·.fits)).getD false
       if code != 0 || !fit then return { code := if code == 0 then 75 else code, plan, report }
       if mode != "prove" then return { code, plan, report }
+      if selected.compiledPin?.isSome || compiledIxvmSelected p then
+        let freshWrapper : Ixon.Proof := { claim, proof := ← IO.FS.readBinFile path }
+        checkCompiledProofRowCap (← (← selected.system).key) freshWrapper
+          (selected.compiledPin?.bind (·.rowCap?))
       let proofAddr ← persistClaim p claim path
       IO.println (toString proofAddr)
       return { plan, report, address := some proofAddr }
@@ -1455,6 +1675,11 @@ private def proveManifest (p : Cli.Parsed) (ixvm : Selected) (options : HostOpti
     assumeBinding := p.hasFlag "assume-binding" }
   let .claims proven ← FormalProver.proveLanes (← ixvm.system) aggr handle config
     | throw (IO.userError "the controller returned a root for a claims-only run")
+  if ixvm.compiledPin?.isSome || compiledIxvmSelected p then
+    let ixvmKey ← (← ixvm.system).key
+    let rowCap? := ixvm.compiledPin?.bind (·.rowCap?)
+    for (_, addrBytes) in proven do
+      checkCompiledProofRowCap ixvmKey (← readProofAt ⟨addrBytes⟩) rowCap?
   let lines := proven.map fun (id, address) => s!"{id} {(⟨address⟩ : Address)}"
   for line in lines do IO.println line
   if let some flag := p.flag? "report" then
@@ -1486,21 +1711,8 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
   let options ← hostOptions p (if prove && !p.hasFlag "exec-only" then 1 else jobs)
   let registry ← FormalProver.Registry.new
   let selected ← if p.hasFlag "plan-only" then pure none else some <$> artifact p registry
-  if compiledIxvmSelected p then
-    if let some selected := selected then
-      let explicitVk? ← resolveExplicitCompiledVkDigest p
-      let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
-      if explicitVk?.isSome || cliEntry?.isSome then
-        let (key, index, channel) ← (← selected.system).identity false
-        unless channel == Aiur.functionChannel.n do
-          throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
-        if let some wantVk := explicitVk? then
-          let derived := FormalKeys.keyDigest key
-          unless derived == wantVk do
-            throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pinned {wantVk}")
-        if let some wantEntry := cliEntry? then
-          unless index == wantEntry do
-            throw (IO.userError s!"compiled IxVM entry function index {index} does not match pinned {wantEntry}")
+  if let some selected := selected then
+    checkCompiledProvingIdentity p selected
   let mode := if prove && !p.hasFlag "exec-only" then "prove"
     else if prove || p.hasFlag "ram-budget" then "plan" else "execute"
   match ixe, manifest with
@@ -1723,8 +1935,9 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       -- proof, the assumed binding of a claim under its table
       let effectiveRoute :=
         if packed then
+          let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
           match directRoute with
-          | .compiledDirect certified => .compiledCompressed (uncertified := !certified)
+          | .compiledDirect certified => .compiledCompressed (uncertified := !certified) (zk := isZk)
           | _ => .compressed
         else directRoute
       let statement ← ClaimPolicy.admit p wrapper.claim (bindingProof := effectiveBindingTable?)
@@ -1756,79 +1969,14 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
     return 1
   return result
 
-/-- Sum total trace rows `∑ 2^ld` across all shard headers in the Protocol `v6` `BatchPreamble`
-prefix of a raw (post-`IXAIUR2\0`) batch proof. Fails closed on truncated headers, active/degree
-length mismatch, or any `log_degree > 39`. -/
-def batchProofShardRowSum (rawProof : ByteArray) : Except String Nat := do
-  let readU64 (pos : Nat) : Except String (Nat × Nat) :=
-    if pos + 8 ≤ rawProof.size then
-      let v := (List.range 8).foldr
-        (fun i acc => acc * 256 + (rawProof.get! (pos + i)).toNat) 0
-      .ok (v, pos + 8)
-    else .error "truncated Protocol v6 batch proof preamble"
-  let (shardCount, pos0) ← readU64 0
-  if shardCount == 0 || shardCount > rawProof.size then
-    throw s!"invalid Protocol v6 batch proof shard count {shardCount}"
-  let mut pos := pos0
-  let mut totalRows : Nat := 0
-  for shardIdx in [0:shardCount] do
-    let (activeLen, p1) ← readU64 pos
-    if activeLen > rawProof.size || p1 + activeLen > rawProof.size then
-      throw s!"shard {shardIdx}: truncated active mask"
-    let mut activeCount : Nat := 0
-    for i in [0:activeLen] do
-      let b := rawProof.get! (p1 + i)
-      if b == 1 then activeCount := activeCount + 1
-      else if b != 0 then
-        throw s!"shard {shardIdx}: non-boolean active tag {b}"
-    pos := p1 + activeLen
-    let (capLen, p2) ← readU64 pos
-    if capLen > rawProof.size / 32 || p2 + capLen * 32 > rawProof.size then
-      throw s!"shard {shardIdx}: truncated stage1 Merkle cap"
-    pos := p2 + capLen * 32
-    let (degLen, p3) ← readU64 pos
-    if degLen != activeCount then
-      throw s!"shard {shardIdx}: active circuit count {activeCount} != log_degrees count {degLen}"
-    if degLen > rawProof.size || p3 + degLen > rawProof.size then
-      throw s!"shard {shardIdx}: truncated log_degrees"
-    for i in [0:degLen] do
-      let ld := (rawProof.get! (p3 + i)).toNat
-      if ld > 39 then
-        throw s!"shard {shardIdx}: trace log_degree {ld} exceeds Goldilocks ceiling 39"
-      totalRows := totalRows + (1 <<< ld)
-    pos := p3 + degLen
-    let (claimCount, p4) ← readU64 pos
-    if claimCount > rawProof.size then
-      throw s!"shard {shardIdx}: claim count {claimCount} exceeds proof size"
-    pos := p4
-    for _ in [0:claimCount] do
-      let (wLen, p5) ← readU64 pos
-      if wLen > rawProof.size / 8 || p5 + wLen * 8 > rawProof.size then
-        throw s!"shard {shardIdx}: truncated header claim"
-      pos := p5 + wLen * 8
-  return totalRows
-
-/-- Enforce a pinned `S8-04` `row_cap` against an `IXAIUR2\0` IxVM proof wrapper's shard trace
-row sum. -/
-def checkCompiledProofRowCap (wrapper : Ixon.Proof) (rowCap? : Option Nat) : IO Unit := do
-  let some cap := rowCap? | return
-  unless cap > 0 && cap ≤ compiledIxvmMaxRowCap do
-    throw (IO.userError s!"S8-04 row_cap {cap} out of valid Goldilocks range 1..={compiledIxvmMaxRowCap}")
-  unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
-    throw (IO.userError "not a formal Aiur proof")
-  let raw := wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size
-  let totalRows ← IO.ofExcept (batchProofShardRowSum raw)
-  unless totalRows ≤ cap do
-    throw (IO.userError s!"S8-04 row_cap refused: proof shard trace row sum {totalRows} exceeds pinned row_cap {cap}")
-
-/-- Pure-Lean compiled IxVM key loader (`ix verify --ixvm-vk <vk>` paired with
-`--ixvm-compiled-pin` and/or `--ixvm-compiled-vk-digest`). Validates certified pin metadata
-(when supplied), requires an authoritative VK pin (`ixvm-c` in `tools/formal-aiur.keys` or
-explicit `--ixvm-compiled-vk-digest`, or opt-in `--dev-keys`; unsigned `vk_blake3` inside
-`.ixa.pin.json` alone is NEVER accepted as a trust anchor), refuses omitted `entryIndex` rather
-than defaulting to `0`, and enforces `Ix.Cert.MultiStark.StarkKey.validateV6`. Loads no `.ixa`
-and runs no Rust code. -/
-def loadCompiledIxvmVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat × Bool × Option Nat) := do
+/-- Pure-Lean compiled IxVM key loader returning `(vkBytes, entryIndex, channel, certified, pin?)`.
+Validates certified pin metadata (when supplied), requires `--ixvm-compiled-pin` whenever
+`tools/formal-aiur.keys` has no committed `ixvm-c` pin (unless `--allow-uncertified-ixvm` is
+passed, in which case `certified = false`), requires an authoritative VK pin (`ixvm-c` or
+`--ixvm-compiled-vk-digest`, or `--dev-keys`), refuses omitted `entryIndex`, and enforces
+`Ix.Cert.MultiStark.StarkKey.validateV6`. Loads no `.ixa` and runs no Rust code. -/
+def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
+    IO (ByteArray × Nat × Nat × Bool × Option CompiledIxvmPin) := do
   if p.hasFlag "ixvm-compiled" then
     throw (IO.userError "--ixvm-vk loads no .ixa and cannot be combined with --ixvm-compiled \
       (pass --ixvm-compiled-pin and/or --ixvm-compiled-vk-digest instead)")
@@ -1849,7 +1997,19 @@ def loadCompiledIxvmVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat × Bool ×
   let pinVk? := pin?.bind (·.vkBlake3?)
   checkCompiledVkConsistency explicitVk? pinVk?
   let expectedEntry? ← resolveCompiledEntryIndex p (pin?.bind (·.entryIndex?))
-  let committedEntry? := (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).bind (·.entry)
+  let committedPin? ← FormalKeys.pinned? FormalKeys.compiledIxvmProgram
+  let committedEntry? := committedPin?.bind (·.entry)
+  if pin?.isNone && committedPin?.isNone then
+    if !allowUncertified then
+      throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) requires \
+        --ixvm-compiled-pin <FILE.pin.json> when tools/formal-aiur.keys has no committed \
+        `ixvm-c` pin (cannot verify S8-04 certified provenance or row_cap from \
+        --ixvm-compiled-vk-digest alone; pass --allow-uncertified-ixvm to explicitly opt in as \
+        uncertified)")
+    else
+      IO.eprintln "[aiur] WARNING: verifying compiled IxVM key without --ixvm-compiled-pin or \
+        committed ixvm-c pin (--allow-uncertified-ixvm); S8-04 provenance not checked; no \
+        compiled-IxVM soundness theorem covers it"
   let some entryIndex := expectedEntry?.orElse (fun _ => committedEntry?)
     | throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) requires an explicit \
         entry function index: tools/formal-aiur.keys pins no `ixvm-c` entry index, the pin JSON \
@@ -1865,10 +2025,18 @@ def loadCompiledIxvmVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat × Bool ×
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
     throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean v6 validation: {err}")
   let certified :=
+    !allowUncertified &&
+    authoritativePin &&
     (match pin? with
      | some pin => pin.certifiedOk
-     | none => !allowUncertified) && authoritativePin
-  return (vkBytes, entryIndex, Aiur.functionChannel.n, certified, pin?.bind (·.rowCap?))
+     | none => committedPin?.isSome)
+  return (vkBytes, entryIndex, Aiur.functionChannel.n, certified, pin?)
+
+/-- Pure-Lean compiled IxVM key loader (`ix verify --ixvm-vk` paired with
+`--ixvm-compiled-pin` and/or `--ixvm-compiled-vk-digest`). -/
+def loadCompiledIxvmVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat × Bool × Option Nat) := do
+  let (vkBytes, entryIndex, chan, certified, pin?) ← loadCompiledIxvmVkWithPin p
+  return (vkBytes, entryIndex, chan, certified, pin?.bind (·.rowCap?))
 
 /-- Check the derived identity `(key, index, channel)` of a loaded compiled IxVM artifact
 against Protocol `v6` validation (`StarkKey.validateV6`), the committed `ixvm-c` pin (when
@@ -1899,7 +2067,7 @@ def verify (p : Cli.Parsed)
     verifyWith p verifyShrunk
       (fun _ => pure ((key, index), key, index, channel))
       (fun (key, index) wrapper => do
-        checkCompiledProofRowCap wrapper rowCap?
+        checkCompiledProofRowCap key wrapper rowCap?
         verifyWrapperPure key index wrapper)
       (checkIdentity := fun _ _ chan => do
         unless chan == Aiur.functionChannel.n do
@@ -1914,6 +2082,7 @@ def verify (p : Cli.Parsed)
     let explicitPkg? ← resolveExplicitCompiledPkgDigest p
     let explicitVk? ← resolveExplicitCompiledVkDigest p
     let allowDevKeys := p.hasFlag "dev-keys"
+    let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
     let hasAuthoritativePin :=
       committedPin?.isSome || explicitPkg?.isSome || explicitVk?.isSome
     unless hasAuthoritativePin || allowDevKeys do
@@ -1932,10 +2101,10 @@ def verify (p : Cli.Parsed)
         let (key, index, channel) ← system.identity false
         pure (system, key, index, channel))
       (fun system wrapper => do
-        checkCompiledProofRowCap wrapper pin.rowCap?
+        checkCompiledProofRowCap (← system.key) wrapper pin.rowCap?
         verifyWrapper system wrapper)
       (checkIdentity := checkCompiledIxvmIdentity pin explicitPkg? explicitVk? expectedEntry? allowDevKeys)
-      (directRoute := .compiledDirect (pin.certifiedOk && hasAuthoritativePin))
+      (directRoute := .compiledDirect (!allowUncertified && pin.certifiedOk && hasAuthoritativePin))
   else if productionSelected p .ixvm then
     -- the pure-Lean production path: the key of `--ixvm-vk`, no `.ixa`, no Rust verifier
     verifyWith p verifyShrunk

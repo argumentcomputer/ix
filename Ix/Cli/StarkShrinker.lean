@@ -43,6 +43,18 @@ protocol and extension versions, the mode, FRI batching and codec bytes), or
 def aiurEnvelopeHops (proof : ByteArray) : Option UInt8 :=
   if envelopeVersion proof == some 3 then proof.data[magic.size + 9]? else none
 
+/-- Whether a v3 `IXSTARK6\0` envelope uses Protocol `v6-zk` (`mode_tag = 2`,
+hiding) rather than transparent Protocol `v6` (`mode_tag = 1`), or `none` when
+`proof` is not a v3 envelope, is truncated, or carries another mode tag. -/
+def aiurEnvelopeIsZk (proof : ByteArray) : Option Bool :=
+  if envelopeVersion proof == some 3 then
+    match proof.data[magic.size + 6]? with
+    | some 1 => some false
+    | some 2 => some true
+    | _ => none
+  else
+    none
+
 /-- Return the 32-byte BLAKE3 content digest pinned for `verifier` in
 `tools/formal-aiur.keys`. -/
 def pinnedVerifierDigest : IO ByteArray := do

@@ -189,7 +189,9 @@ def finalizeOptions (o : Options) : Options :=
       if o.paramsEntryExplicit then o.paramsEntry
       else isIxvmPreset || o.certifiedBuildExplicit
     let fuelEraseMin :=
-      if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.minFuel55Bound
+      if o.fuelEraseMinExplicit then o.fuelEraseMin
+      else if isIxvmPreset then 2 ^ 61
+      else FuelErase.minFuel55Bound
     let certifiedWordPrimsOnly :=
       if o.certifiedWordPrimsExplicit then o.certifiedWordPrimsOnly else true
     let o := {
@@ -1204,7 +1206,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     let ptrSlack := CertifiedBuild.activePtrEqSlack firLow linked.lowered.cert
       linked.resolvedSched linked.bigNatPlan
     let paramRowCap := o.rowCap.getD
-      (if hasBindings || ptrSlope > 0 then 2 ^ 30 else CertifiedBuild.goldilocksMaxRowCap)
+      (if ptrSlope > 0 || (hasBindings && o.fuelEraseMin < 2 ^ 61) then 2 ^ 30
+       else CertifiedBuild.goldilocksMaxRowCap)
     if o.certifiedBuild && (paramRowCap == 0 || paramRowCap > CertifiedBuild.goldilocksMaxRowCap) then
       IO.eprintln s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {paramRowCap}; no package written"
       return 1

@@ -33,6 +33,7 @@ def aggregateCmd : Cli.Cmd := `[Cli|
     "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST)."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin)."
     "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact (`certified_build: false`, `const_fold: true`, `inline_fuse: true`, `params_entry: false`, or `fuel_erase_min < 2^55`). Not covered by compiled-IxVM soundness theorems."
+    "dev-keys"; "With --ixvm-compiled: allow unpinned compiled IxVM artifacts not matching tools/formal-aiur.keys `ixvm-c` (not production-secure)."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Require the aggregation artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AGGR_ARTIFACT_DIGEST)."
     "fixed-ixvm-vk"; "Use a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK deserialization (or IX_AGGR_FIXED_IXVM_VK=1)."

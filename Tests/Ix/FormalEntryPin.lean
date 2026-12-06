@@ -1,5 +1,7 @@
 import Ix.Cli.FormalAiur
 import Ix.Cli.VerifyCmd
+import Ix.Cli.CompressCmd
+import Ix.Cli.AiurStages
 import IxCK.Kernel.Ixon.Prelude
 
 /-! # IX-54: Entry-index pinning on direct `IXAIUR2` & `--binding-proof` paths
@@ -344,27 +346,106 @@ def run : IO UInt32 := do
     ]
     expectPinErr "wrong entry arity (7 instead of 8)" "must take 8 Field inputs" badAbiPin badAbiPkg
 
-    -- P1 #1 proof-side shard row sum enforcement (`batchProofShardRowSum` / `checkCompiledProofRowCap`)
+    -- P1 #1 proof-side C6-weighted shard row sum enforcement (`batchProofShardRowSum` / `checkCompiledProofRowCap`)
+    let u8b (n : Nat) : ByteArray := ByteArray.mk #[UInt8.ofNat (n % 256)]
+    let u16le (n : Nat) : ByteArray :=
+      ByteArray.mk #[UInt8.ofNat (n % 256), UInt8.ofNat ((n >>> 8) % 256)]
+    let u32le (n : Nat) : ByteArray :=
+      ByteArray.mk #[
+        UInt8.ofNat (n % 256), UInt8.ofNat ((n >>> 8) % 256),
+        UInt8.ofNat ((n >>> 16) % 256), UInt8.ofNat ((n >>> 24) % 256)]
     let u64le (n : Nat) : ByteArray :=
       ⟨(List.range 8).toArray.map fun i => UInt8.ofNat ((n >>> (8 * i)) % 256)⟩
-    -- 1 shard, 2 circuits active with log_degrees = [3, 4] => 2^3 + 2^4 = 24 rows
-    let synthRawProof : ByteArray :=
-      u64le 1 ++ -- 1 shard
-      u64le 2 ++ ByteArray.mk #[1, 1] ++ -- active = [true, true]
-      u64le 0 ++ -- capLen = 0
-      u64le 2 ++ ByteArray.mk #[3, 4] ++ -- logDegrees = [3, 4] -> 8 + 16 = 24 rows
-      u64le 0 -- 0 claims
-    match batchProofShardRowSum synthRawProof with
+    let encodeCircuit (mainWidth prepHeight : Nat)
+        (nodes : List (Nat × Option Nat)) (lookups : List (Nat × List Nat)) : ByteArray :=
+      Id.run do
+        let mut out :=
+          u16le mainWidth ++ u16le 0 ++ u32le prepHeight ++ u16le 2 ++ u8b 1 ++
+          u16le nodes.length ++ u16le 0
+        for (tag, arg?) in nodes do
+          out := out ++ u8b tag
+          if let some arg := arg? then
+            out := out ++ u16le arg
+        out := out ++ u16le 0 -- zeroCount = 0
+        out := out ++ u16le lookups.length
+        for (mult, args) in lookups do
+          out := out ++ u16le mult ++ u16le args.length
+          for a in args do
+            out := out ++ u16le a
+        return out
+    -- Build Protocol v6 raw VK with 3 non-preprocessed circuits matching `StarkKey.decodeRaw`:
+    -- circuit 0: weight 1 (no CALL pulls, no ROM)
+    -- circuit 1: weight 4 (4 CALL-channel lookups)
+    -- circuit 2: weight 8 (vectorized <ROM:3>: mainWidth = 1 + 8*(3+2) = 41, 8 ROM-2 w=3 lookups)
+    let c0Bytes := encodeCircuit 2 0 [] []
+    let c1Nodes := [(12, some 0), (9, some 0), (0, some 1)] -- main[0], neg 0, const 1
+    let c1Lookups := List.replicate 4 (1, [2])
+    let c1Bytes := encodeCircuit 4 0 c1Nodes c1Lookups
+    let c2Nodes := [(12, some 0), (9, some 0), (0, some 2), (0, some 3)] -- main[0], neg 0, const 2 (ROM), const 3 (width)
+    let c2Lookups := List.replicate 8 (1, [2, 3, 0, 0, 0, 0])
+    let c2Bytes := encodeCircuit (1 + 8 * (3 + 2)) 0 c2Nodes c2Lookups
+    let synthVkBytes : ByteArray :=
+      u16le 7 ++ u16le 3 ++ u16le 1 ++ -- protoVer=7, extDeg=3, friBatching=1
+      ByteArray.mk (Array.replicate 32 0) ++ -- vkDigest
+      u16le 2 ++ u16le 0 ++ u16le 8 ++ u16le 3 ++ u16le 128 ++ u16le 0 ++ u16le 20 ++ u16le 0 ++
+      u16le 3 ++ -- 3 circuits
+      c0Bytes ++ c1Bytes ++ c2Bytes ++
+      u8b 0 ++ -- preprocessedCommit = none
+      u16le 0xFFFF ++ u16le 0xFFFF ++ u16le 0xFFFF
+
+    let mkRawProof (active : List Nat) (logDegrees : List Nat) : ByteArray := Id.run do
+      let mut out :=
+        u64le 1 ++ -- 1 shard
+        u64le active.length ++ ByteArray.mk (active.toArray.map UInt8.ofNat) ++
+        u64le 0 ++ -- capLen = 0
+        u64le logDegrees.length ++ ByteArray.mk (logDegrees.toArray.map UInt8.ofNat) ++
+        u64le 0 -- 0 claims
+      return out
+
+    -- Case A: circuits 0 (weight 1, ld=3 => 8) and 1 (weight 4, ld=2 => 16):
+    -- unweighted = 8 + 4 = 12, C6-weighted = 8 + 16 = 24!
+    let synthRawWeighted24 := mkRawProof [1, 1, 0] [3, 2]
+    match batchProofShardRowSum synthVkBytes synthRawWeighted24 with
     | .ok 24 => pure ()
     | .ok n =>
-      throw (IO.userError s!"formal-entry-pin: unexpected shard row sum: {n} (expected 24)")
+      throw (IO.userError s!"formal-entry-pin: unexpected C6-weighted shard row sum: {n} (expected 24)")
     | .error err =>
       throw (IO.userError s!"formal-entry-pin: batchProofShardRowSum failed: {err}")
-    let synthWrapper : Ixon.Proof :=
-      { claim := directClaim, proof := ixvmProofMagic ++ synthRawProof }
-    checkCompiledProofRowCap synthWrapper (some 24)
-    expectFail "proof row sum exceeds row_cap=23" "S8-04 row_cap refused"
-      (checkCompiledProofRowCap synthWrapper (some 23))
+    let synthWrapper24 : Ixon.Proof :=
+      { claim := directClaim, proof := ixvmProofMagic ++ synthRawWeighted24 }
+    checkCompiledProofRowCap synthVkBytes synthWrapper24 (some 24)
+    expectFail "unweighted=12 <= cap=12 < weighted=24 refused" "S8-04 row_cap refused"
+      (checkCompiledProofRowCap synthVkBytes synthWrapper24 (some 12))
+    expectFail "weighted=24 > row_cap=23 refused" "S8-04 row_cap refused"
+      (checkCompiledProofRowCap synthVkBytes synthWrapper24 (some 23))
+
+    -- Case B: vectorized <ROM:3> circuit (weight 8, ld=2 => 32) + circuit 0 (ld=2 => 4) = 36 weighted (unweighted 8)
+    let synthRawRom36 := mkRawProof [1, 0, 1] [2, 2]
+    match batchProofShardRowSum synthVkBytes synthRawRom36 with
+    | .ok 36 => pure ()
+    | .ok n =>
+      throw (IO.userError s!"formal-entry-pin: unexpected ROM-weighted shard row sum: {n} (expected 36)")
+    | .error err =>
+      throw (IO.userError s!"formal-entry-pin: batchProofShardRowSum (ROM) failed: {err}")
+    let synthWrapperRom36 : Ixon.Proof :=
+      { claim := directClaim, proof := ixvmProofMagic ++ synthRawRom36 }
+    checkCompiledProofRowCap synthVkBytes synthWrapperRom36 (some 36)
+    expectFail "ROM weighted=36 > row_cap=35 refused" "S8-04 row_cap refused"
+      (checkCompiledProofRowCap synthVkBytes synthWrapperRom36 (some 35))
+
+    -- Case C: rowCap? = none still enforces Goldilocks ceiling 2^39 weighted!
+    -- circuit 0 (ld=1 => 2) + circuit 2 (weight 8, ld=37 => 8 * 2^37 = 2^40 > 2^39, unweighted = 2 + 2^37 < 2^39)
+    let synthRawOverCeiling := mkRawProof [1, 0, 1] [1, 37]
+    let synthWrapperOverCeiling : Ixon.Proof :=
+      { claim := directClaim, proof := ixvmProofMagic ++ synthRawOverCeiling }
+    expectFail "rowCap?=none enforces 2^39 C6-weighted ceiling" "S8-04 row_cap refused"
+      (checkCompiledProofRowCap synthVkBytes synthWrapperOverCeiling none)
+
+    -- Case D: active mask length mismatch vs VK refused
+    let badActiveWrapper : Ixon.Proof :=
+      { claim := directClaim, proof := ixvmProofMagic ++ mkRawProof [1, 1] [3, 2] }
+    expectFail "active circuit count mismatch vs VK" "active circuit count 2 != key circuit count 3"
+      (checkCompiledProofRowCap synthVkBytes badActiveWrapper (some 24))
 
     -- P0 #2 fail-closed compiled IxVM trust-anchor controls (when `tools/formal-aiur.keys` has no `ixvm-c` pin)
     if (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).isNone then
@@ -405,6 +486,29 @@ def run : IO UInt32 := do
         expectFail "loadCompiledIxvmVk rejects unsigned pin vk_blake3 alone" "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
           (discard <| FormalAiur.loadCompiledIxvmVk pVkPin)
 
+        -- P0-2 (c): `ix verify --ixvm-vk <vk> --ixvm-compiled-vk-digest <hex> --ixvm-compiled-entry 0`
+        -- WITHOUT `--ixvm-compiled-pin` fails closed when no committed `ixvm-c` pin exists!
+        let pVkNoPin ← parseVerify [
+          "--ixvm-vk", vkPath.toString,
+          "--ixvm-compiled-vk-digest", attackerVkDigest,
+          "--ixvm-compiled-entry", "0"
+        ]
+        expectFail "loadCompiledIxvmVk refuses omitted --ixvm-compiled-pin" "requires --ixvm-compiled-pin"
+          (discard <| FormalAiur.loadCompiledIxvmVk pVkNoPin)
+
+        -- With explicit `--allow-uncertified-ixvm` and a valid v6 VK (passing StarkKey.validateV6? Wait:
+        -- attackerVk isn't a valid v6 VK, so test that it reaches v6 validation when --allow-uncertified-ixvm is set
+        -- rather than failing at missing-pin refusal; wait — we already checked `parseVerify` succeeds!).
+        let pVkNoPinAllow ← parseVerify [
+          "--ixvm-vk", vkPath.toString,
+          "--ixvm-compiled-vk-digest", attackerVkDigest,
+          "--ixvm-compiled-entry", "0",
+          "--allow-uncertified-ixvm"
+        ]
+        expectFail "loadCompiledIxvmVk with --allow-uncertified-ixvm bypasses missing-pin block and reaches v6 VK validation"
+          "failed pure-Lean v6 validation"
+          (discard <| FormalAiur.loadCompiledIxvmVk pVkNoPinAllow)
+
         -- P1 #3: `loadCompiledIxvmVk` MUST NOT silently default omitted `entryIndex` to `0`!
         let pNoEntry ← parseVerify [
           "--ixvm-vk", vkPath.toString,
@@ -413,6 +517,18 @@ def run : IO UInt32 := do
         ]
         expectFail "loadCompiledIxvmVk refuses omitted entryIndex" "refusing to default to 0"
           (discard <| FormalAiur.loadCompiledIxvmVk pNoEntry)
+
+    -- 6. P1-1: `AiurStages.runOnProof` refuses compiled IxVM flags (`--aiur-stages` + `--ixvm-compiled`).
+    let zeroHex := String.ofList (List.replicate 64 '0')
+    match compressCmd.parse [
+        "--aiur-stages", "m.json", "--aiur-stages-blake3", zeroHex,
+        "--ixvm-compiled", "c.ixa", zeroHex] with
+    | .ok (_, parsed) =>
+      let rcStages ← Ix.Cli.AiurStages.runOnProof parsed
+      unless rcStages != 0 do
+        throw (IO.userError "formal-entry-pin: AiurStages.runOnProof unexpectedly accepted --ixvm-compiled")
+    | .error _ =>
+      throw (IO.userError "formal-entry-pin: failed to parse compress --aiur-stages --ixvm-compiled")
 
     IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, pinned default binding, and compiled-IxVM P0/P1 security controls verified)"
     return 0

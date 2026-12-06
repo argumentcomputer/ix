@@ -2041,6 +2041,9 @@ structure Compiled where
   romDepthPerRow : Nat := 0
   /-- `true` iff compiled via a proved `ArtifactValid` path (`compileAndReplayParCertified` or `compileParallel`). -/
   certifiedArtifact : Bool := false
+  /-- Resolved `(entryName, fnIdx)` table from `execution.bytecode.entries`, emitted as
+  `entry_index` in `.ixa.pin.json`. -/
+  entryIndices : List (String × Nat) := []
 
 /-- Lowercase hexadecimal BLAKE3 (`Ixon.Address.blake3Pure`). -/
 def blake3Hex (bytes : ByteArray) : String :=
@@ -2063,6 +2066,9 @@ def pinJson (closure : ByteArray) (equations? : Option ByteArray) (roots : List 
     ("roots", Lean.toJson roots),
     ("export", exportIdx),
     ("entry", entry),
+    ("entry_index", match (c.entryIndices.find? (fun p => p.1 == entry)).map Prod.snd with
+      | some idx => Lean.toJson idx
+      | none => .null),
     ("args", Lean.toJson args),
     ("artifact_format_version", c.artifactFormatVersion),
     ("program_bytes", c.programBytes.size),
@@ -2108,6 +2114,7 @@ def compilePackage (l : Linked)
     artifactFormatVersion := Aiur.Artifact.formatVersion
     chosenMaxDegree
     groupCount := groups.length
+    entryIndices := execution.bytecode.entries
   }
 
 /-- Per chip of the compiled circuits: name, columns, call lookups, memory
@@ -5752,6 +5759,7 @@ def compileTypedPackage (l : TypedLinked)
     groupCount := finalGroups.length
     vectorizedCount := vecSpecs.length
     vectorizedSpecs := vecSpecs
+    entryIndices := execution.bytecode.entries
   }
 
 /-- The column budget of a compiled system at `logBlowup` (`DegreeBudget.budgetAnalysis`), as
@@ -5904,6 +5912,7 @@ def compileTypedPackageIO (l : TypedLinked)
     groupCount := finalGroups.length
     vectorizedCount := vecSpecs.length
     vectorizedSpecs := vecSpecs
+    entryIndices := execution.bytecode.entries
   }
 
 mutual
@@ -6103,6 +6112,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       maxExpandDepth
       romDepthPerRow
       certifiedArtifact := vecSpecs.isEmpty && !vectorize.isActive
+      entryIndices := execution.bytecode.entries
     }
   | some d =>
     let t0 ← IO.monoMsNow
@@ -6241,6 +6251,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       maxExpandDepth
       romDepthPerRow
       certifiedArtifact := vecSpecs.isEmpty && !vectorize.isActive
+      entryIndices := execution.bytecode.entries
     }
 
 /-- Prepare, check world, optimize in one parallel pass (with optional per-chip
@@ -6335,6 +6346,7 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
     artifactFormatVersion := fmtVer
     chosenMaxDegree
     groupCount := finalGroups.length
+    entryIndices := execution.bytecode.entries
   }
 
 /-- Compile a typed `LoweredProgram` for any of the 3 target fields
@@ -7510,6 +7522,9 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
       | none => .null),
     ("export", exportIdx),
     ("entry", entry),
+    ("entry_index", match (c.entryIndices.find? (fun p => p.1 == entry)).map Prod.snd with
+      | some idx => Lean.toJson idx
+      | none => .null),
     ("args", Lean.toJson args),
     ("artifact_format_version", c.artifactFormatVersion),
     ("program_bytes", c.programBytes.size),

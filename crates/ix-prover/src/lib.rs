@@ -45,11 +45,14 @@ pub fn load_program(path: &std::path::Path) -> Result<system::Program, String> {
     aiur::library::ixcc::collect_guess_channels(program.checked())?;
   let is_ixvm = ixvm::resolve_entry(program.checked()).is_ok()
     || !guess_channels.is_empty();
+  let mut program = program;
   if is_ixvm
     && let Ok(pin) = std::env::var("IX_AIUR_PIN")
     && !pin.is_empty()
   {
-    ixvm::pin::check_pin(std::path::Path::new(&pin), &raw_bytes, digest, None)?;
+    let report =
+      ixvm::pin::check_pin(std::path::Path::new(&pin), &raw_bytes, digest, None)?;
+    program = program.with_row_cap(report.row_cap)?;
   }
   drop(raw_bytes);
   if guess_channels.is_empty() {
@@ -77,13 +80,16 @@ pub fn load_program_with_options(
   pin_path: Option<&std::path::Path>,
 ) -> Result<system::Program, String> {
   let (raw_bytes, digest) = aiur::artifact::read(path)?;
-  if let Some(pin) = pin_path {
-    ixvm::pin::check_pin(pin, &raw_bytes, digest, None)?;
-  }
+  let row_cap = if let Some(pin) = pin_path {
+    let report = ixvm::pin::check_pin(pin, &raw_bytes, digest, None)?;
+    report.row_cap
+  } else {
+    None
+  };
   let package = aiur::artifact::Package::decode(&raw_bytes)?;
   drop(raw_bytes);
   let (program, trace) = package.traced()?;
-  let program = system::Program::new(program, trace, digest)?;
+  let program = system::Program::new(program, trace, digest)?.with_row_cap(row_cap)?;
   match advice_path {
     Some(adv) => program.with_advice_path(adv),
     None => Ok(program),
