@@ -1,5 +1,6 @@
 import Ix.Cert.ProgramBridge.OuterTiling2Link
 import Ix.Cert.ProgramBridge.OuterSourceSound
+import Ix.Cert.ProgramBridge.OuterZkSourceSound
 import Ix.Cert.MultiStark.OuterCompiledSound
 import Aiur.Modules.Correctness
 
@@ -1409,6 +1410,1252 @@ theorem starkShrinkNarrow_fixedHop_evalFn_of_single (predKey : ByteArray)
     ∃ value heap, prep.EvalFn extName R.args value heap :=
   modules_evalFn_of_tiling2Single prep L hsrc hholds hfind R hname hclaims
 
+/-! ## Hiding (`--stark-zk`, `v6-zk`) End-to-End `LeanTiling2V1` Outer Soundness (Options B & C)
+
+Both live fixed-trace (`outerKeyChecks true`) and Decision #7 pinned-VK
+(`outerZkKeyCheckPinnedVk` + offline-certified `(hT, hRoot)`) paths for hiding `--stark-zk`
+`IXSTARK6` v3 proofs, across Option C (`SingleCircuit`, unconditionally sound without
+`rejectInactivePreprocessed`) and Option B (`MixedCompact`, guarded under `outerProfile true` /
+`outerAccepts true` and unguarded under `outerProfileStrict true` / `outerAcceptsStrict true`),
+with base polynomial, `123.7`-bit, and integer-power `123`-bit classical soundness bounds. -/
+
+section HidingTiling2
+
+open CertiFri.P3.ZkKeyChecksSound VerifyBytesZkSingleSound VerifyBytesZkSingleImported
+  VerifyBytesZkSingleKeyed VerifyBytesZkKeyed CompactZkTransfer
+
+/-- Extends `outerZkAccept_facts` with `Admissible.fixedActiveOk sys a.preamble = true` whenever
+`P.rejectInactivePreprocessed = true`. -/
+theorem outerZkAccept_facts_with_fixedActive {P : Profile} (hma : P.multiArity = true)
+    {k₀ : ZkKey} {sys : System Goldilocks Digest}
+    (hw : k₀.key.wireOk = true) (hrw : k₀.randomizerWidth < 65536)
+    (hml : k₀.minLogDegree < 65536) (hck : (KeygenZk.zkKeyWith k₀ default).check = true)
+    (hks : (KeygenZk.zkKeyWith k₀ default).toSystem = some sys)
+    {G : DomainSep.KeyedInput → Digest} {d : Digest} {claimsBytes compactBytes : ByteArray}
+    (hacc : P.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith k₀ d)) claimsBytes
+      compactBytes = true) :
+    let a := compactZkSingleOf (KeygenZk.zkKeyWith k₀ default).compactShape claimsBytes
+      compactBytes
+    ∃ hdr : ShardHeader Goldilocks Digest, a.preamble.headers = #[hdr] ∧
+      a.preamble.messages = #[] ∧ hdr.active.size = sys.circuits.size ∧
+      (∀ q ∈ shardPairs a.preamble,
+        (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+          2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+            (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
+      (∀ q ∈ shardPairs a.preamble, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree) ∧
+      (P.rejectInactivePreprocessed = true → Admissible.fixedActiveOk sys a.preamble = true) := by
+  intro a
+  obtain ⟨hdr, hpre, hmsgs, hact, hheights, hdeg⟩ :=
+    outerZkAccept_facts hma hw hrw hml hck hks hacc
+  refine ⟨hdr, hpre, hmsgs, hact, hheights, hdeg, fun hrej => ?_⟩
+  have hdec := decodeZkKey_zkKeyWith hw hrw hml hck d
+  have hb := verifyBytesZkSingleOf_zkOutput (key' := KeygenZk.zkKeyWith k₀ default) hdec
+    (compactZkToSingleBytes_zkKeyWith k₀ d) (fun _ : Unit => (claimsBytes, compactBytes)) ()
+    hacc
+  have hzo : zkSingleOf (zkOutput (KeygenZk.zkKeyWith k₀ default)
+      (fun _ : Unit => (claimsBytes, compactBytes)) ()).1
+      (zkOutput (KeygenZk.zkKeyWith k₀ default)
+        (fun _ : Unit => (claimsBytes, compactBytes)) ()).2 = a :=
+    zkSingleOf_zkOutput _ _ ()
+  have hsys := zkKeyWith_toSystem hks d
+  obtain ⟨-, hchk⟩ := verifyBytesZkSingleOf_singleCheck hdec hsys hb
+  rw [hzo] at hchk
+  have hpreChk : P.singleChecksZk (sys.withFixedCommit d) a.claims a.proof = true := by
+    simp only [Profile.singleCheckZkOf, Bool.and_eq_true] at hchk
+    exact hchk.1
+  simp only [Profile.singleChecksZk, hrej, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hpreChk
+  simpa [Admissible.fixedActiveOk, Admissible.hasFixed, System.withFixedCommit,
+    zkSinglePreamble, SAttemptPrunedZk.preamble] using hpreChk.2.1
+
+private theorem outerProfile_true_multiArity {profile : String} {P : Profile}
+    (hP : outerProfile true profile = some P) : P.multiArity = true := by
+  unfold outerProfile at hP
+  split at hP <;> cases hP <;> rfl
+
+private theorem outerProfileStrict_true_multiArity {profile : String} {P : Profile}
+    (hP : outerProfileStrict true profile = some P) : P.multiArity = true := by
+  unfold outerProfileStrict outerProfile at hP
+  split at hP <;> simp at hP <;> subst hP <;> rfl
+
+private theorem outerProfileStrict_true_rejectInactive {profile : String} {P : Profile}
+    (hP : outerProfileStrict true profile = some P) : P.rejectInactivePreprocessed = true := by
+  unfold outerProfileStrict at hP
+  cases hp : outerProfile true profile with
+  | none => simp [hp] at hP
+  | some P0 => simp [hp] at hP; subst hP; rfl
+
+private theorem prob_div_rpow_123_of_123_7 {p : ℝ} {M : ℕ}
+    (h : p ≤ (M : ℝ) / (2 : ℝ) ^ (123.7 : ℝ)) :
+    p ≤ (M : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  refine h.trans ?_
+  have hpow : (2 : ℝ) ^ (123 : ℝ) ≤ (2 : ℝ) ^ (123.7 : ℝ) :=
+    Real.rpow_le_rpow_of_exponent_le (by norm_num) (by norm_num)
+  exact div_le_div_of_nonneg_left (Nat.cast_nonneg _) (Real.rpow_pos_of_pos (by norm_num) _) hpow
+
+private theorem outerVerify_zk_strict_checker {profile : String} {key claims proof fixed : ByteArray}
+    (h : outerAcceptsStrict true profile key claims proof = true)
+    (hk : outerKeyChecks true profile key fixed = true) :
+    ∃ P pre T, outerProfileStrict true profile = some P ∧ outerHidingPreset profile = some pre ∧
+      fixedTraceOfBytes fixed = some T ∧ P.verifyCompactZkBytes key claims proof = true ∧
+      P.zkKeyChecksSingleImported pre key T false true = true := by
+  unfold outerAcceptsStrict outerProfileStrict at h
+  unfold outerKeyChecks outerZkKeyCheck at hk
+  simp only [↓reduceIte] at hk h
+  cases hP : outerProfile true profile with
+  | none => simp [hP] at h
+  | some P0 =>
+    simp only [hP, Option.map_some] at h
+    simp only [hP] at hk
+    cases hpre : outerHidingPreset profile with
+    | none => simp [hpre] at hk
+    | some pre =>
+      cases hT : fixedTraceOfBytes fixed with
+      | none => simp [hpre, hT] at hk
+      | some T =>
+        simp only [hpre, hT] at hk
+        refine ⟨{ P0 with rejectInactivePreprocessed := true }, pre, T, ?_, rfl, rfl, h, ?_⟩
+        · unfold outerProfileStrict; simp [hP]
+        · simpa [zkKeyChecksSingleImported_withRejectInactive] using hk
+
+private theorem outerVerify_zk_tiling2Single_sound_of_check {Pf : Profile} {pre : HidingPreset}
+    {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2SingleLink sys T)
+    (hma : Pf.multiArity = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hchk : Pf.zkKeyChecksSingleImported pre vkBytes T false true = true) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    let SQ := shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2SingleSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+              3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+              hybridLoss 12 (NT + N) (NT + Q) := by
+  intro N NT SQ
+  obtain ⟨kH, sysH, hH⟩ := ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+  have hkH : kH = key := Option.some.inj (hH.hdec.symm.trans hdec)
+  subst kH
+  have hsH : sysH = sys := Option.some.inj (hH.hks.symm.trans hsys)
+  subst sysH
+  obtain ⟨k', sys', hd', hs', -, -, verifyM, hcomp, hbound⟩ :=
+    verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked pre hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  have hself : KeygenZk.zkKeyWith key (KeygenZk.fixedRootZk sys T) = key :=
+    zkKeyWith_eq_self hH.hroot
+  have hck0 : (KeygenZk.zkKeyWith key default).check = true := by
+    rw [zkKeyWith_check key default (KeygenZk.fixedRootZk sys T), hself]
+    exact hH.hck
+  have hks0 : (KeygenZk.zkKeyWith key default).toSystem = some (sys.withFixedCommit default) :=
+    toSystem_zkKeyWith hsys hH.hroot default
+  refine ⟨verifyM, hcomp, fun A adv Q hQ output => ?_⟩
+  refine le_trans (prob_mono (fun out l hE => ?_) _ _) (hbound A adv Q hQ output)
+  obtain ⟨hacc, hns⟩ := hE
+  refine ⟨hacc, fun hst => hns ?_⟩
+  obtain ⟨G, -, hv⟩ := hacc
+  obtain ⟨hdr, hpre', hmsgs, hact, hheights, hdeg⟩ :=
+    outerZkAccept_facts hma hH.hw hH.hrw hH.hml hck0 hks0 hv
+  intro R hclaims
+  exact outerTiling2Single_evalFn_of_fieldPlainFixedBaseZk L R hst hpre' hmsgs hact
+    hheights hdeg hclaims
+
+private theorem outerVerify_zk_tiling2Single_sound_of_check_bits_123_7 {Pf : Profile}
+    {pre : HidingPreset} {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2SingleLink sys T)
+    (hma : Pf.multiArity = true) (hS1 : Pf.bounds.shards = 1)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hchk : Pf.zkKeyChecksSingleImported pre vkBytes T false true = true) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2SingleSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  intro N NT
+  obtain ⟨kH, sysH, hH⟩ := ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+  have hkH : kH = key := Option.some.inj (hH.hdec.symm.trans hdec)
+  subst kH
+  have hsH : sysH = sys := Option.some.inj (hH.hks.symm.trans hsys)
+  subst sysH
+  obtain ⟨k', sys', hd', hs', -, -, verifyM, hcomp, hbound⟩ :=
+    outerZkSoundImportedBits_123_7_of_check hS1 hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  have hself : KeygenZk.zkKeyWith key (KeygenZk.fixedRootZk sys T) = key :=
+    zkKeyWith_eq_self hH.hroot
+  have hck0 : (KeygenZk.zkKeyWith key default).check = true := by
+    rw [zkKeyWith_check key default (KeygenZk.fixedRootZk sys T), hself]
+    exact hH.hck
+  have hks0 : (KeygenZk.zkKeyWith key default).toSystem = some (sys.withFixedCommit default) :=
+    toSystem_zkKeyWith hsys hH.hroot default
+  refine ⟨verifyM, hcomp, fun A adv Q hQ output => ?_⟩
+  refine le_trans (prob_mono (fun out l hE => ?_) _ _) (hbound A adv Q hQ output)
+  obtain ⟨hacc, hns⟩ := hE
+  refine ⟨hacc, fun hst => hns ?_⟩
+  obtain ⟨G, -, hv⟩ := hacc
+  obtain ⟨hdr, hpre', hmsgs, hact, hheights, hdeg⟩ :=
+    outerZkAccept_facts hma hH.hw hH.hrw hH.hml hck0 hks0 hv
+  intro R hclaims
+  exact outerTiling2Single_evalFn_of_fieldPlainFixedBaseZk L R hst hpre' hmsgs hact
+    hheights hdeg hclaims
+
+private theorem outerVerify_zk_tiling2Mixed_sound_of_check_guarded {Pf : Profile}
+    {pre : HidingPreset} {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2MixedLink sys T)
+    (hma : Pf.multiArity = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hchk : Pf.zkKeyChecksSingleImported pre vkBytes T false true = true) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    let SQ := shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceHoldsGuarded L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+              3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+              hybridLoss 12 (NT + N) (NT + Q) := by
+  intro N NT SQ
+  obtain ⟨kH, sysH, hH⟩ := ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+  have hkH : kH = key := Option.some.inj (hH.hdec.symm.trans hdec)
+  subst kH
+  have hsH : sysH = sys := Option.some.inj (hH.hks.symm.trans hsys)
+  subst sysH
+  obtain ⟨k', sys', hd', hs', -, -, verifyM, hcomp, hbound⟩ :=
+    verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked pre hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  have hself : KeygenZk.zkKeyWith key (KeygenZk.fixedRootZk sys T) = key :=
+    zkKeyWith_eq_self hH.hroot
+  have hck0 : (KeygenZk.zkKeyWith key default).check = true := by
+    rw [zkKeyWith_check key default (KeygenZk.fixedRootZk sys T), hself]
+    exact hH.hck
+  have hks0 : (KeygenZk.zkKeyWith key default).toSystem = some (sys.withFixedCommit default) :=
+    toSystem_zkKeyWith hsys hH.hroot default
+  refine ⟨verifyM, hcomp, fun A adv Q hQ output => ?_⟩
+  refine le_trans (prob_mono (fun out l hE => ?_) _ _) (hbound A adv Q hQ output)
+  obtain ⟨hacc, hns⟩ := hE
+  refine ⟨hacc, fun hst => hns ?_⟩
+  obtain ⟨G, -, hv⟩ := hacc
+  obtain ⟨hdr, hpre', hmsgs, hact, hheights, hdeg⟩ :=
+    outerZkAccept_facts hma hH.hw hH.hrw hH.hml hck0 hks0 hv
+  intro hfa R hclaims
+  exact outerTiling2Mixed_evalFn_of_fieldPlainFixedBaseZk L R hst hpre' hmsgs hact hfa
+    hheights hdeg hclaims
+
+private theorem outerVerify_zk_tiling2Mixed_sound_of_check_guarded_bits_123_7 {Pf : Profile}
+    {pre : HidingPreset} {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2MixedLink sys T)
+    (hma : Pf.multiArity = true) (hS1 : Pf.bounds.shards = 1)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hchk : Pf.zkKeyChecksSingleImported pre vkBytes T false true = true) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceHoldsGuarded L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  intro N NT
+  obtain ⟨kH, sysH, hH⟩ := ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+  have hkH : kH = key := Option.some.inj (hH.hdec.symm.trans hdec)
+  subst kH
+  have hsH : sysH = sys := Option.some.inj (hH.hks.symm.trans hsys)
+  subst sysH
+  obtain ⟨k', sys', hd', hs', -, -, verifyM, hcomp, hbound⟩ :=
+    outerZkSoundImportedBits_123_7_of_check hS1 hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  have hself : KeygenZk.zkKeyWith key (KeygenZk.fixedRootZk sys T) = key :=
+    zkKeyWith_eq_self hH.hroot
+  have hck0 : (KeygenZk.zkKeyWith key default).check = true := by
+    rw [zkKeyWith_check key default (KeygenZk.fixedRootZk sys T), hself]
+    exact hH.hck
+  have hks0 : (KeygenZk.zkKeyWith key default).toSystem = some (sys.withFixedCommit default) :=
+    toSystem_zkKeyWith hsys hH.hroot default
+  refine ⟨verifyM, hcomp, fun A adv Q hQ output => ?_⟩
+  refine le_trans (prob_mono (fun out l hE => ?_) _ _) (hbound A adv Q hQ output)
+  obtain ⟨hacc, hns⟩ := hE
+  refine ⟨hacc, fun hst => hns ?_⟩
+  obtain ⟨G, -, hv⟩ := hacc
+  obtain ⟨hdr, hpre', hmsgs, hact, hheights, hdeg⟩ :=
+    outerZkAccept_facts hma hH.hw hH.hrw hH.hml hck0 hks0 hv
+  intro hfa R hclaims
+  exact outerTiling2Mixed_evalFn_of_fieldPlainFixedBaseZk L R hst hpre' hmsgs hact hfa
+    hheights hdeg hclaims
+
+private theorem outerVerify_zk_tiling2Mixed_sound_of_check_strict {Pf : Profile}
+    {pre : HidingPreset} {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2MixedLink sys T)
+    (hma : Pf.multiArity = true) (hrej : Pf.rejectInactivePreprocessed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hchk : Pf.zkKeyChecksSingleImported pre vkBytes T false true = true) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    let SQ := shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+              3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+              hybridLoss 12 (NT + N) (NT + Q) := by
+  intro N NT SQ
+  obtain ⟨kH, sysH, hH⟩ := ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+  have hkH : kH = key := Option.some.inj (hH.hdec.symm.trans hdec)
+  subst kH
+  have hsH : sysH = sys := Option.some.inj (hH.hks.symm.trans hsys)
+  subst sysH
+  obtain ⟨k', sys', hd', hs', -, -, verifyM, hcomp, hbound⟩ :=
+    verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked pre hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  have hself : KeygenZk.zkKeyWith key (KeygenZk.fixedRootZk sys T) = key :=
+    zkKeyWith_eq_self hH.hroot
+  have hck0 : (KeygenZk.zkKeyWith key default).check = true := by
+    rw [zkKeyWith_check key default (KeygenZk.fixedRootZk sys T), hself]
+    exact hH.hck
+  have hks0 : (KeygenZk.zkKeyWith key default).toSystem = some (sys.withFixedCommit default) :=
+    toSystem_zkKeyWith hsys hH.hroot default
+  refine ⟨verifyM, hcomp, fun A adv Q hQ output => ?_⟩
+  refine le_trans (prob_mono (fun out l hE => ?_) _ _) (hbound A adv Q hQ output)
+  obtain ⟨hacc, hns⟩ := hE
+  refine ⟨hacc, fun hst => hns ?_⟩
+  obtain ⟨G, -, hv⟩ := hacc
+  obtain ⟨hdr, hpre', hmsgs, hact, hheights, hdeg, hfa⟩ :=
+    outerZkAccept_facts_with_fixedActive hma hH.hw hH.hrw hH.hml hck0 hks0 hv
+  have hfa' : Admissible.fixedActiveOk sys
+      (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+        (output out.1.2).1 (output out.1.2).2).preamble = true := by
+    simpa [Admissible.fixedActiveOk, Admissible.hasFixed, System.withFixedCommit] using hfa hrej
+  intro R hclaims
+  exact outerTiling2Mixed_evalFn_of_fieldPlainFixedBaseZk L R hst hpre' hmsgs hact hfa'
+    hheights hdeg hclaims
+
+private theorem outerVerify_zk_tiling2Mixed_sound_of_check_strict_bits_123_7 {Pf : Profile}
+    {pre : HidingPreset} {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2MixedLink sys T)
+    (hma : Pf.multiArity = true) (hS1 : Pf.bounds.shards = 1)
+    (hrej : Pf.rejectInactivePreprocessed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hchk : Pf.zkKeyChecksSingleImported pre vkBytes T false true = true) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  intro N NT
+  obtain ⟨kH, sysH, hH⟩ := ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+  have hkH : kH = key := Option.some.inj (hH.hdec.symm.trans hdec)
+  subst kH
+  have hsH : sysH = sys := Option.some.inj (hH.hks.symm.trans hsys)
+  subst sysH
+  obtain ⟨k', sys', hd', hs', -, -, verifyM, hcomp, hbound⟩ :=
+    outerZkSoundImportedBits_123_7_of_check hS1 hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  have hself : KeygenZk.zkKeyWith key (KeygenZk.fixedRootZk sys T) = key :=
+    zkKeyWith_eq_self hH.hroot
+  have hck0 : (KeygenZk.zkKeyWith key default).check = true := by
+    rw [zkKeyWith_check key default (KeygenZk.fixedRootZk sys T), hself]
+    exact hH.hck
+  have hks0 : (KeygenZk.zkKeyWith key default).toSystem = some (sys.withFixedCommit default) :=
+    toSystem_zkKeyWith hsys hH.hroot default
+  refine ⟨verifyM, hcomp, fun A adv Q hQ output => ?_⟩
+  refine le_trans (prob_mono (fun out l hE => ?_) _ _) (hbound A adv Q hQ output)
+  obtain ⟨hacc, hns⟩ := hE
+  refine ⟨hacc, fun hst => hns ?_⟩
+  obtain ⟨G, -, hv⟩ := hacc
+  obtain ⟨hdr, hpre', hmsgs, hact, hheights, hdeg, hfa⟩ :=
+    outerZkAccept_facts_with_fixedActive hma hH.hw hH.hrw hH.hml hck0 hks0 hv
+  have hfa' : Admissible.fixedActiveOk sys
+      (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+        (output out.1.2).1 (output out.1.2).2).preamble = true := by
+    simpa [Admissible.fixedActiveOk, Admissible.hasFixed, System.withFixedCommit] using hfa hrej
+  intro R hclaims
+  exact outerTiling2Mixed_evalFn_of_fieldPlainFixedBaseZk L R hst hpre' hmsgs hact hfa'
+    hheights hdeg hclaims
+
+/-! ### Hiding (`--stark-zk`) Option C (`SingleCircuit`, unguarded) -/
+
+/-- **Hiding (`--stark-zk`) Option C (`SingleCircuit`) unguarded soundness under
+`OuterCompact.outerProfile true` and `OuterCompact.outerZkKeyCheckPinnedVk`** (Decision #7
+pinned-VK + offline `(hT, hRoot)`). -/
+theorem outerVerify_zk_tiling2Single_sound_of_outerCompact {profile : String} {Pf : Profile}
+    (hP : outerProfile true profile = some Pf)
+    {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2SingleLink sys T)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    let SQ := shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2SingleSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+              3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+              hybridLoss 12 (NT + N) (NT + Q) := by
+  obtain ⟨Pf', _, hP', -, hchk⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  rw [hP] at hP'; cases hP'
+  exact outerVerify_zk_tiling2Single_sound_of_check L (outerProfile_true_multiArity hP) hdec hsys
+    hchk
+
+/-- **`123.7`-bit hiding (`--stark-zk`) Option C (`SingleCircuit`) unguarded soundness**
+(pinned-VK profile form). -/
+theorem outerVerify_zk_tiling2Single_sound_of_outerCompact_bits_123_7 {profile : String}
+    {Pf : Profile} (hP : outerProfile true profile = some Pf)
+    {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2SingleLink sys T)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2SingleSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  obtain ⟨Pf', _, hP', -, hchk⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  rw [hP] at hP'; cases hP'
+  exact outerVerify_zk_tiling2Single_sound_of_check_bits_123_7 L (outerProfile_true_multiArity hP)
+    (outerProfile_shards_eq_one hP) hdec hsys hchk
+
+/-- **`123`-bit hiding (`--stark-zk`) Option C (`SingleCircuit`) unguarded soundness**
+(pinned-VK profile form). -/
+theorem outerVerify_zk_tiling2Single_sound_of_outerCompact_bits_123 {profile : String}
+    {Pf : Profile} (hP : outerProfile true profile = some Pf)
+    {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2SingleLink sys T)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2SingleSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Single_sound_of_outerCompact_bits_123_7 hP L hk hdec hsys hT hRoot
+  exact ⟨verifyM, hcomp, fun A adv Q hQ output =>
+    prob_div_rpow_123_of_123_7 (hbound A adv Q hQ output)⟩
+
+/-- **Pinned-VK hiding (`--stark-zk`) Option C (`SingleCircuit`) unguarded soundness**
+composing directly with `outerAccepts true` + `outerZkKeyCheckPinnedVk` (`BatchVerifier.checkOuter`
+with `fixed.isEmpty`), at `123.7` bits. -/
+theorem outerVerify_zk_tiling2Single_sound_pinnedVk_bits_123_7
+    {profile : String} {vkBytes claims proof : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2SingleSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  obtain ⟨Pf, _, hP, -, hchk⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  have hv : Pf.verifyCompactZkBytes vkBytes claims proof = true := by
+    unfold outerAccepts at hacc
+    simpa [hP] using hacc
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Single_sound_of_check_bits_123_7 L (outerProfile_true_multiArity hP)
+      (outerProfile_shards_eq_one hP) hdec hsys hchk
+  exact ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩
+
+/-- **Pinned-VK hiding (`--stark-zk`) Option C (`SingleCircuit`) unguarded soundness**
+composing directly with `outerAccepts true` + `outerZkKeyCheckPinnedVk`, at `123` bits. -/
+theorem outerVerify_zk_tiling2Single_sound_pinnedVk_bits_123
+    {profile : String} {vkBytes claims proof : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2SingleSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  obtain ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Single_sound_pinnedVk_bits_123_7 L hacc hk hdec hsys hT hRoot
+  exact ⟨Pf, hP, hv, verifyM, hcomp, fun A adv Q hQ output =>
+    prob_div_rpow_123_of_123_7 (hbound A adv Q hQ output)⟩
+
+/-- **Live-`fixed` hiding (`--stark-zk`) Option C (`SingleCircuit`) unguarded soundness**
+composing directly with `outerAccepts true` + `outerKeyChecks true` (no offline `hT`/`hRoot`
+needed!), base polynomial bound. -/
+theorem outerVerify_zk_tiling2Single_sound_of_outerVerify
+    {profile : String} {vkBytes claims proof fixed : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerKeyChecks true profile vkBytes fixed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      let SQ := shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2SingleSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+                3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+                hybridLoss 12 (NT + N) (NT + Q) := by
+  obtain ⟨Pf, _, T', hP, -, hT', hv, hchk⟩ := outerVerify_zk_checker hacc hk
+  rw [hfixed] at hT'; cases hT'
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Single_sound_of_check L (outerProfile_true_multiArity hP) hdec hsys hchk
+  exact ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩
+
+/-- **`123.7`-bit live-`fixed` hiding (`--stark-zk`) Option C (`SingleCircuit`) unguarded
+soundness** composing directly with `outerAccepts true` + `outerKeyChecks true`. -/
+theorem outerVerify_zk_tiling2Single_sound_of_outerVerify_bits_123_7
+    {profile : String} {vkBytes claims proof fixed : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerKeyChecks true profile vkBytes fixed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2SingleSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  obtain ⟨Pf, _, T', hP, -, hT', hv, hchk⟩ := outerVerify_zk_checker hacc hk
+  rw [hfixed] at hT'; cases hT'
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Single_sound_of_check_bits_123_7 L (outerProfile_true_multiArity hP)
+      (outerProfile_shards_eq_one hP) hdec hsys hchk
+  exact ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩
+
+/-- **`123`-bit live-`fixed` hiding (`--stark-zk`) Option C (`SingleCircuit`) unguarded soundness**
+composing directly with `outerAccepts true` + `outerKeyChecks true`. -/
+theorem outerVerify_zk_tiling2Single_sound_of_outerVerify_bits_123
+    {profile : String} {vkBytes claims proof fixed : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerKeyChecks true profile vkBytes fixed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2SingleSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  obtain ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Single_sound_of_outerVerify_bits_123_7 L hacc hk hdec hsys hfixed
+  exact ⟨Pf, hP, hv, verifyM, hcomp, fun A adv Q hQ output =>
+    prob_div_rpow_123_of_123_7 (hbound A adv Q hQ output)⟩
+
+/-! ### Hiding (`--stark-zk`) Option B (`MixedCompact`, guarded & strict unguarded) -/
+
+/-- **Hiding (`--stark-zk`) Option B (`MixedCompact`) guarded soundness under `outerProfile true`**
+and `outerZkKeyCheckPinnedVk` (Decision #7 pinned-VK + offline `(hT, hRoot)`). -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerCompact {profile : String} {Pf : Profile}
+    (hP : outerProfile true profile = some Pf)
+    {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2MixedLink sys T)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    let SQ := shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceHoldsGuarded L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+              3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+              hybridLoss 12 (NT + N) (NT + Q) := by
+  obtain ⟨Pf', _, hP', -, hchk⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  rw [hP] at hP'; cases hP'
+  exact outerVerify_zk_tiling2Mixed_sound_of_check_guarded L (outerProfile_true_multiArity hP)
+    hdec hsys hchk
+
+/-- **Hiding (`--stark-zk`) Option B (`MixedCompact`) UNGUARDED soundness under
+`outerProfileStrict true`** (`rejectInactivePreprocessed := true`) and `outerZkKeyCheckPinnedVk`
+(Decision #7 pinned-VK + offline `(hT, hRoot)`). -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict {profile : String} {Pf : Profile}
+    (hP : outerProfileStrict true profile = some Pf)
+    {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2MixedLink sys T)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    let SQ := shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+              3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+              hybridLoss 12 (NT + N) (NT + Q) := by
+  obtain ⟨P0, pre, hP0, -, hchk0⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  have hPeq : Pf = { P0 with rejectInactivePreprocessed := true } := by
+    unfold outerProfileStrict at hP
+    simp only [hP0, Option.map_some, Option.some.injEq] at hP
+    exact hP.symm
+  have hchk : Pf.zkKeyChecksSingleImported pre vkBytes T false true = true := by
+    rw [hPeq]
+    simpa [zkKeyChecksSingleImported_withRejectInactive] using hchk0
+  exact outerVerify_zk_tiling2Mixed_sound_of_check_strict L
+    (outerProfileStrict_true_multiArity hP) (outerProfileStrict_true_rejectInactive hP)
+    hdec hsys hchk
+
+/-- **`123.7`-bit hiding (`--stark-zk`) Option B (`MixedCompact`) UNGUARDED soundness under
+`outerProfileStrict true`** (pinned-VK profile form). -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict_bits_123_7 {profile : String}
+    {Pf : Profile} (hP : outerProfileStrict true profile = some Pf)
+    {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2MixedLink sys T)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  obtain ⟨P0, pre, hP0, -, hchk0⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  have hPeq : Pf = { P0 with rejectInactivePreprocessed := true } := by
+    unfold outerProfileStrict at hP
+    simp only [hP0, Option.map_some, Option.some.injEq] at hP
+    exact hP.symm
+  have hchk : Pf.zkKeyChecksSingleImported pre vkBytes T false true = true := by
+    rw [hPeq]
+    simpa [zkKeyChecksSingleImported_withRejectInactive] using hchk0
+  exact outerVerify_zk_tiling2Mixed_sound_of_check_strict_bits_123_7 L
+    (outerProfileStrict_true_multiArity hP) (outerProfileStrict_shards_eq_one hP)
+    (outerProfileStrict_true_rejectInactive hP) hdec hsys hchk
+
+/-- **`123`-bit hiding (`--stark-zk`) Option B (`MixedCompact`) UNGUARDED soundness under
+`outerProfileStrict true`** (pinned-VK profile form). -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict_bits_123 {profile : String}
+    {Pf : Profile} (hP : outerProfileStrict true profile = some Pf)
+    {vkBytes : ByteArray} {key : ZkKey} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (L : OuterTiling2MixedLink sys T)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict_bits_123_7 hP L hk hdec hsys hT hRoot
+  exact ⟨verifyM, hcomp, fun A adv Q hQ output =>
+    prob_div_rpow_123_of_123_7 (hbound A adv Q hQ output)⟩
+
+/-- **Pinned-VK hiding (`--stark-zk`) Option B (`MixedCompact`) guarded soundness** composing
+`outerAccepts true` + `outerZkKeyCheckPinnedVk` at `123.7` bits. -/
+theorem outerVerify_zk_tiling2Mixed_sound_pinnedVk_bits_123_7
+    {profile : String} {vkBytes claims proof : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHoldsGuarded L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  obtain ⟨Pf, _, hP, -, hchk⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  have hv : Pf.verifyCompactZkBytes vkBytes claims proof = true := by
+    unfold outerAccepts at hacc
+    simpa [hP] using hacc
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_of_check_guarded_bits_123_7 L
+      (outerProfile_true_multiArity hP) (outerProfile_shards_eq_one hP) hdec hsys hchk
+  exact ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩
+
+/-- **Pinned-VK hiding (`--stark-zk`) Option B (`MixedCompact`) guarded soundness** at `123` bits. -/
+theorem outerVerify_zk_tiling2Mixed_sound_pinnedVk_bits_123
+    {profile : String} {vkBytes claims proof : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHoldsGuarded L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  obtain ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_pinnedVk_bits_123_7 L hacc hk hdec hsys hT hRoot
+  exact ⟨Pf, hP, hv, verifyM, hcomp, fun A adv Q hQ output =>
+    prob_div_rpow_123_of_123_7 (hbound A adv Q hQ output)⟩
+
+/-- **Pinned-VK hiding (`--stark-zk`) Option B (`MixedCompact`) UNGUARDED soundness** composing
+`outerAcceptsStrict true` + `outerZkKeyCheckPinnedVk` at `123.7` bits. -/
+theorem outerVerify_zk_tiling2Mixed_sound_pinnedVkStrict_bits_123_7
+    {profile : String} {vkBytes claims proof : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAcceptsStrict true profile vkBytes claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ Pf, outerProfileStrict true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  obtain ⟨P0, _, hP0, -, _⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  let Pf : Profile := { P0 with rejectInactivePreprocessed := true }
+  have hP : outerProfileStrict true profile = some Pf := by
+    unfold outerProfileStrict; simp [hP0, Pf]
+  have hv : Pf.verifyCompactZkBytes vkBytes claims proof = true := by
+    unfold outerAcceptsStrict at hacc
+    simpa [hP] using hacc
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict_bits_123_7 hP L hk hdec hsys hT hRoot
+  exact ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩
+
+/-- **Pinned-VK hiding (`--stark-zk`) Option B (`MixedCompact`) UNGUARDED soundness** at `123` bits. -/
+theorem outerVerify_zk_tiling2Mixed_sound_pinnedVkStrict_bits_123
+    {profile : String} {vkBytes claims proof : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAcceptsStrict true profile vkBytes claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ Pf, outerProfileStrict true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  obtain ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_pinnedVkStrict_bits_123_7 L hacc hk hdec hsys hT hRoot
+  exact ⟨Pf, hP, hv, verifyM, hcomp, fun A adv Q hQ output =>
+    prob_div_rpow_123_of_123_7 (hbound A adv Q hQ output)⟩
+
+/-- **Live-`fixed` hiding (`--stark-zk`) Option B (`MixedCompact`) guarded soundness** composing
+`outerAccepts true` + `outerKeyChecks true`, base bound. -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerVerify
+    {profile : String} {vkBytes claims proof fixed : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerKeyChecks true profile vkBytes fixed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      let SQ := shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHoldsGuarded L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+                3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+                hybridLoss 12 (NT + N) (NT + Q) := by
+  obtain ⟨Pf, _, T', hP, -, hT', hv, hchk⟩ := outerVerify_zk_checker hacc hk
+  rw [hfixed] at hT'; cases hT'
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_of_check_guarded L (outerProfile_true_multiArity hP)
+      hdec hsys hchk
+  exact ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩
+
+/-- **`123.7`-bit live-`fixed` hiding (`--stark-zk`) Option B (`MixedCompact`) guarded soundness**
+composing `outerAccepts true` + `outerKeyChecks true`. -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerVerify_bits_123_7
+    {profile : String} {vkBytes claims proof fixed : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerKeyChecks true profile vkBytes fixed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHoldsGuarded L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  obtain ⟨Pf, _, T', hP, -, hT', hv, hchk⟩ := outerVerify_zk_checker hacc hk
+  rw [hfixed] at hT'; cases hT'
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_of_check_guarded_bits_123_7 L
+      (outerProfile_true_multiArity hP) (outerProfile_shards_eq_one hP) hdec hsys hchk
+  exact ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩
+
+/-- **`123`-bit live-`fixed` hiding (`--stark-zk`) Option B (`MixedCompact`) guarded soundness**
+composing `outerAccepts true` + `outerKeyChecks true`. -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerVerify_bits_123
+    {profile : String} {vkBytes claims proof fixed : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAccepts true profile vkBytes claims proof = true)
+    (hk : outerKeyChecks true profile vkBytes fixed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T) :
+    ∃ Pf, outerProfile true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHoldsGuarded L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  obtain ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_of_outerVerify_bits_123_7 L hacc hk hdec hsys hfixed
+  exact ⟨Pf, hP, hv, verifyM, hcomp, fun A adv Q hQ output =>
+    prob_div_rpow_123_of_123_7 (hbound A adv Q hQ output)⟩
+
+/-- **Live-`fixed` hiding (`--stark-zk`) Option B (`MixedCompact`) UNGUARDED soundness**
+composing `outerAcceptsStrict true` + `outerKeyChecks true`, base bound. -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict
+    {profile : String} {vkBytes claims proof fixed : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAcceptsStrict true profile vkBytes claims proof = true)
+    (hk : outerKeyChecks true profile vkBytes fixed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T) :
+    ∃ Pf, outerProfileStrict true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      let SQ := shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+                3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+                hybridLoss 12 (NT + N) (NT + Q) := by
+  obtain ⟨Pf, _, T', hP, -, hT', hv, hchk⟩ := outerVerify_zk_strict_checker hacc hk
+  rw [hfixed] at hT'; cases hT'
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_of_check_strict L
+      (outerProfileStrict_true_multiArity hP) (outerProfileStrict_true_rejectInactive hP)
+      hdec hsys hchk
+  exact ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩
+
+/-- **`123.7`-bit live-`fixed` hiding (`--stark-zk`) Option B (`MixedCompact`) UNGUARDED
+soundness** composing `outerAcceptsStrict true` + `outerKeyChecks true`. -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123_7
+    {profile : String} {vkBytes claims proof fixed : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAcceptsStrict true profile vkBytes claims proof = true)
+    (hk : outerKeyChecks true profile vkBytes fixed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T) :
+    ∃ Pf, outerProfileStrict true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  obtain ⟨Pf, _, T', hP, -, hT', hv, hchk⟩ := outerVerify_zk_strict_checker hacc hk
+  rw [hfixed] at hT'; cases hT'
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_of_check_strict_bits_123_7 L
+      (outerProfileStrict_true_multiArity hP) (outerProfileStrict_shards_eq_one hP)
+      (outerProfileStrict_true_rejectInactive hP) hdec hsys hchk
+  exact ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩
+
+/-- **`123`-bit live-`fixed` hiding (`--stark-zk`) Option B (`MixedCompact`) UNGUARDED soundness**
+composing `outerAcceptsStrict true` + `outerKeyChecks true`. -/
+theorem outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123
+    {profile : String} {vkBytes claims proof fixed : ByteArray}
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hacc : outerAcceptsStrict true profile vkBytes claims proof = true)
+    (hk : outerKeyChecks true profile vkBytes fixed = true)
+    (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hfixed : fixedTraceOfBytes fixed = some T) :
+    ∃ Pf, outerProfileStrict true profile = some Pf ∧
+      Pf.verifyCompactZkBytes vkBytes claims proof = true ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OuterTiling2MixedSourceHolds L
+                  (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                    (output out.1.2).1 (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  obtain ⟨Pf, hP, hv, verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123_7 L hacc hk hdec hsys hfixed
+  exact ⟨Pf, hP, hv, verifyM, hcomp, fun A adv Q hQ output =>
+    prob_div_rpow_123_of_123_7 (hbound A adv Q hQ output)⟩
+
+end HidingTiling2
+
 /-! ## Axiom audit -/
 
 /-- info: 'Ix.Cert.ProgramBridge.outerAccept_facts_with_fixedActive' depends on axioms: [propext, Quot.sound] -/
@@ -1514,5 +2761,97 @@ theorem starkShrinkNarrow_fixedHop_evalFn_of_single (predKey : ByteArray)
 /-- info: 'Ix.Cert.ProgramBridge.verifyEp1BalancedCompiled_tiling2Mixed_sound_guarded_bits_124_ep1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyEp1BalancedCompiled_tiling2Mixed_sound_guarded_bits_124_ep1
+
+/-- info: 'Ix.Cert.ProgramBridge.outerZkAccept_facts_with_fixedActive' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerZkAccept_facts_with_fixedActive
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_sound_of_outerCompact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Single_sound_of_outerCompact
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_sound_of_outerCompact_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Single_sound_of_outerCompact_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_sound_of_outerCompact_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Single_sound_of_outerCompact_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_sound_pinnedVk_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Single_sound_pinnedVk_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_sound_pinnedVk_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Single_sound_pinnedVk_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_sound_of_outerVerify' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Single_sound_of_outerVerify
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_sound_of_outerVerify_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Single_sound_of_outerVerify_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_sound_of_outerVerify_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Single_sound_of_outerVerify_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerCompact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerCompact
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerCompactStrict_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_pinnedVk_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_pinnedVk_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_pinnedVk_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_pinnedVk_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_pinnedVkStrict_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_pinnedVkStrict_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_pinnedVkStrict_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_pinnedVkStrict_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerify' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerVerify
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerify_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerVerify_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerify_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerVerify_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123
 
 end Ix.Cert.ProgramBridge

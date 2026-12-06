@@ -161,28 +161,120 @@ def OuterZkSoundImportedBits (lam : ℝ) (P : Profile) (vkBytes : ByteArray) (k 
                   (output p.2).1 (output p.2).2)) [] ≤
               (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ lam
 
-/-- **123.7-bit classical soundness of the hiding outer proofs `ix verify` accepts**
-(`--stark-zk`, `v6-zk` compact verifier): in total byte-level query work `M₀ = (NT + Q) + (NT + N)`,
-an adversary with at most `Q` oracle queries produces an accepted hiding compact proof violating
-`OneShardStatementHoldsFieldPlainFixedBaseZk` with probability at most `M₀ / 2 ^ 123.7`.
+/-- Every strict outer profile has shard bound `P.bounds.shards = 1`. -/
+theorem outerProfileStrict_shards_eq_one {zk : Bool} {profile : String} {P : Profile}
+    (hP : outerProfileStrict zk profile = some P) : P.bounds.shards = 1 := by
+  unfold outerProfileStrict outerProfile at hP
+  split at hP <;> simp at hP <;> subst hP <;> rfl
 
-As in `outerVerify_zk_sound`, this covers the outer recursive-verifier system; linking it to the
-inner aggregate proof still rests on the recursive-composition heuristic, and no hiding property
-is proved here for the shipped Rust prover. -/
-theorem outerVerify_zk_sound_bits_123_7 {profile : String} {key claims proof fixed : ByteArray}
+/-- **Pinned-VK hiding key check + offline-certified fixed-trace root discharges CertiFRI's
+`Profile.zkKeyChecksSingleImported`.** Given that the compact hiding key bytes pass the fast
+structural check `outerZkKeyCheckPinnedVk` (the live path `BatchVerifier.checkOuter` executes
+when verifying pinned `--stark-zk` `IXSTARK6` v3 proofs with `fixed.isEmpty`), and given fixed
+traces `T` passing `fixedTraceOkZk sys T = true` whose salted commitment root matches
+`k.key.preprocessedCommit` (`hRoot`, certified offline for the pinned VK), CertiFRI's bundled
+hiding key checker `P.zkKeyChecksSingleImported pre key T false true` returns `true` for both
+`outerProfile true` and `outerProfileStrict true`. -/
+theorem zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk {profile : String} {key : ByteArray}
+    {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hk : outerZkKeyCheckPinnedVk profile key = true)
+    (hdec : decodeZkKey key = some k) (hsys : k.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ P pre, outerProfile true profile = some P ∧ outerHidingPreset profile = some pre ∧
+      P.zkKeyChecksSingleImported pre key T false true = true := by
+  obtain ⟨P, pre, k', sys', hP, hdec', hsys', hw, hrw, hmld, hck, hfix, -, hsysOk, hgate⟩ :=
+    outerZkKeyCheckPinnedVk_spec hk
+  rw [hdec] at hdec'; cases hdec'
+  rw [hsys] at hsys'; cases hsys'
+  have hpre : outerHidingPreset profile = some pre := by
+    have hfri : P.fri = pre.fri := by
+      unfold ZkKeyChecks.sysOk at hsysOk
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hsysOk
+      exact hsysOk.1.1.1.1.1.1.1.1
+    unfold outerProfile at hP
+    split at hP <;> cases hP <;> cases pre <;>
+      first | rfl | (exfalso; revert hfri; decide)
+  refine ⟨P, pre, hP, hpre, ?_⟩
+  unfold Profile.zkKeyChecksSingleImported ZkKeyChecks.keyOk
+  have hT' : KeyChecks.fixedTraceOk (ZkKeyChecks.zkFixedView sys) T = true := hT
+  simp only [hdec, hsys, hw, hrw, hmld, hck, hT', hfix, hRoot, hsysOk, hgate,
+    decide_true, beq_self_eq_true, Bool.and_true]
+
+/-- Changing `rejectInactivePreprocessed` leaves `Profile.zkKeyChecksSingleImported` unchanged
+(`ZkKeyChecks.sysOk` and `ZkKeyChecks.gateOk` do not read `rejectInactivePreprocessed`). -/
+theorem zkKeyChecksSingleImported_withRejectInactive (P : Profile) (pre : HidingPreset)
+    (vkBytes : ByteArray) (T : FixedTrace Goldilocks) (balance plain reject : Bool) :
+    ({ P with rejectInactivePreprocessed := reject } : Profile).zkKeyChecksSingleImported
+        pre vkBytes T balance plain =
+      P.zkKeyChecksSingleImported pre vkBytes T balance plain := rfl
+
+/-- **Soundness of a pinned-VK hiding outer proof (`--stark-zk`, `IXSTARK6` v3 with
+`fixed.isEmpty`)**: composes `outerAccepts true` + `outerZkKeyCheckPinnedVk` (the live path
+`BatchVerifier.checkOuter` executes) with the offline-certified fixed-trace shape `hT` and salted
+root equality `hRoot`, concluding `OuterZkSoundImported P key k sys T`. -/
+theorem outerVerify_zk_sound_pinnedVk {profile : String} {key claims proof : ByteArray}
+    {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (h : outerAccepts true profile key claims proof = true)
-    (hk : outerKeyChecks true profile key fixed = true) :
-    ∃ P T k sys, outerProfile true profile = some P ∧ fixedTraceOfBytes fixed = some T ∧
+    (hk : outerZkKeyCheckPinnedVk profile key = true)
+    (hdec : decodeZkKey key = some k) (hsys : k.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ P, outerProfile true profile = some P ∧
       P.verifyCompactZkBytes key claims proof = true ∧
-      decodeZkKey key = some k ∧ k.toSystem = some sys ∧
+      OuterZkSoundImported P key k sys T := by
+  obtain ⟨P, pre, hP, -, hchk⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  have hv : P.verifyCompactZkBytes key claims proof = true := by
+    unfold outerAccepts at h
+    simpa [hP] using h
+  obtain ⟨k', sys', hd', hs', hsound⟩ :=
+    verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked pre hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  exact ⟨P, hP, hv, hsound⟩
+
+/-- **Strict soundness of a pinned-VK hiding outer proof (`rejectInactivePreprocessed := true`)**:
+same as `outerVerify_zk_sound_pinnedVk` under `outerAcceptsStrict true`. -/
+theorem outerVerify_zk_strict_sound_pinnedVk {profile : String} {key claims proof : ByteArray}
+    {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (h : outerAcceptsStrict true profile key claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile key = true)
+    (hdec : decodeZkKey key = some k) (hsys : k.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ P, outerProfileStrict true profile = some P ∧
+      P.verifyCompactZkBytes key claims proof = true ∧
+      OuterZkSoundImported P key k sys T := by
+  obtain ⟨P0, pre, hP0, -, hchk0⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  let P : Profile := { P0 with rejectInactivePreprocessed := true }
+  have hP : outerProfileStrict true profile = some P := by
+    unfold outerProfileStrict
+    simp [hP0, P]
+  have hv : P.verifyCompactZkBytes key claims proof = true := by
+    unfold outerAcceptsStrict at h
+    simpa [hP] using h
+  have hchk : P.zkKeyChecksSingleImported pre key T false true = true := by
+    simpa [P, zkKeyChecksSingleImported_withRejectInactive] using hchk0
+  obtain ⟨k', sys', hd', hs', hsound⟩ :=
+    verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked pre hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  exact ⟨P, hP, hv, hsound⟩
+
+/-- Shared `123.7`-bit reduction from CertiFRI's bundled `P.zkKeyChecksSingleImported`. -/
+theorem outerZkSoundImportedBits_123_7_of_check {P : Profile} {pre : HidingPreset}
+    {key : ByteArray} {T : FixedTrace Goldilocks}
+    (hS1 : P.bounds.shards = 1)
+    (hchk : P.zkKeyChecksSingleImported pre key T false true = true) :
+    ∃ k sys, decodeZkKey key = some k ∧ k.toSystem = some sys ∧
       OuterZkSoundImportedBits (123.7 : ℝ) P key k sys T := by
-  obtain ⟨P, pre, T, hP, -, hT, hv, hchk⟩ := outerVerify_zk_checker h hk
   obtain ⟨k, sys, hH⟩ := ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
   obtain ⟨k', sys', hd', hs', hfacts, heq, verifyM, hcomp, hbound⟩ :=
     verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked pre hchk
   rw [hH.hdec] at hd'; cases hd'
   rw [hH.hks] at hs'; cases hs'
-  have hS1 : P.bounds.shards = 1 := outerProfile_shards_eq_one hP
   have hNT : fixedRootQueriesZk starkModel sys T ≤ 2 ^ 34 :=
     fixedRootQueriesZk_le_of_fixedTraceOkZk hH.hT
   have hq : sys.fri.numQueries < 2 ^ 16 := by
@@ -201,7 +293,7 @@ theorem outerVerify_zk_sound_bits_123_7 {profile : String} {key claims proof fix
     have h1 := TightBound.unpinnedSQ_le_two_mul sys P.bounds
       (fixedRootQueriesZk starkModel sys T) (by omega)
     simpa only [hS1, one_mul] using h1
-  refine ⟨P, T, k, sys, hP, hT, hv, hH.hdec, hH.hks, hfacts, heq, verifyM, hcomp, ?_⟩
+  refine ⟨k, sys, hH.hdec, hH.hks, hfacts, heq, verifyM, hcomp, ?_⟩
   intro A adv Q hQ output
   have hb := hbound A adv Q hQ output
   rw [outerZkBound_eq_cBoundE] at hb
@@ -211,6 +303,39 @@ theorem outerVerify_zk_sound_bits_123_7 {profile : String} {key claims proof fix
       (ByteQueries.byteBatchQueries sys.fri.numQueries 1)
       (shardQueriesPrunedSponge sys P.bounds.toBounds 32) Q
       (by norm_num) (by norm_num) (by omega) hN48 hSQ)
+
+/-- Weakening `OuterZkSoundImportedBits (123.7)` to the integer-power `123`-bit bound. -/
+theorem outerZkSoundImportedBits_123_of_123_7 {P : Profile} {key : ByteArray}
+    {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (h : OuterZkSoundImportedBits (123.7 : ℝ) P key k sys T) :
+    OuterZkSoundImportedBits (123 : ℝ) P key k sys T := by
+  obtain ⟨hfacts, heq, verifyM, hcomp, hbound⟩ := h
+  refine ⟨hfacts, heq, verifyM, hcomp, ?_⟩
+  intro A adv Q hQ output
+  refine (hbound A adv Q hQ output).trans ?_
+  have hpow : (2 : ℝ) ^ (123 : ℝ) ≤ (2 : ℝ) ^ (123.7 : ℝ) :=
+    Real.rpow_le_rpow_of_exponent_le (by norm_num) (by norm_num)
+  exact div_le_div_of_nonneg_left (Nat.cast_nonneg _) (Real.rpow_pos_of_pos (by norm_num) _) hpow
+
+/-- **123.7-bit classical soundness of the hiding outer proofs `ix verify` accepts**
+(`--stark-zk`, `v6-zk` compact verifier): in total byte-level query work `M₀ = (NT + Q) + (NT + N)`,
+an adversary with at most `Q` oracle queries produces an accepted hiding compact proof violating
+`OneShardStatementHoldsFieldPlainFixedBaseZk` with probability at most `M₀ / 2 ^ 123.7`.
+
+As in `outerVerify_zk_sound`, this covers the outer recursive-verifier system; linking it to the
+inner aggregate proof still rests on the recursive-composition heuristic, and no hiding property
+is proved here for the shipped Rust prover. -/
+theorem outerVerify_zk_sound_bits_123_7 {profile : String} {key claims proof fixed : ByteArray}
+    (h : outerAccepts true profile key claims proof = true)
+    (hk : outerKeyChecks true profile key fixed = true) :
+    ∃ P T k sys, outerProfile true profile = some P ∧ fixedTraceOfBytes fixed = some T ∧
+      P.verifyCompactZkBytes key claims proof = true ∧
+      decodeZkKey key = some k ∧ k.toSystem = some sys ∧
+      OuterZkSoundImportedBits (123.7 : ℝ) P key k sys T := by
+  obtain ⟨P, _, T, hP, -, hT, hv, hchk⟩ := outerVerify_zk_checker h hk
+  obtain ⟨k, sys, hdec, hks, hbits⟩ :=
+    outerZkSoundImportedBits_123_7_of_check (outerProfile_shards_eq_one hP) hchk
+  exact ⟨P, T, k, sys, hP, hT, hv, hdec, hks, hbits⟩
 
 /-- **123-bit integer-power classical soundness of the hiding outer proofs `ix verify` accepts**
 (`≤ M₀ / 2 ^ 123`, plus fixed-budget specializations `≤ 1 / 2 ^ 63` at `M₀ ≤ 2 ^ 60` and
@@ -222,14 +347,97 @@ theorem outerVerify_zk_sound_bits_123 {profile : String} {key claims proof fixed
       P.verifyCompactZkBytes key claims proof = true ∧
       decodeZkKey key = some k ∧ k.toSystem = some sys ∧
       OuterZkSoundImportedBits (123 : ℝ) P key k sys T := by
-  obtain ⟨P, T, k, sys, hP, hT, hv, hd, hs, hfacts, heq, verifyM, hcomp, hbound⟩ :=
-    outerVerify_zk_sound_bits_123_7 h hk
-  refine ⟨P, T, k, sys, hP, hT, hv, hd, hs, hfacts, heq, verifyM, hcomp, ?_⟩
-  intro A adv Q hQ output
-  refine (hbound A adv Q hQ output).trans ?_
-  have hpow : (2 : ℝ) ^ (123 : ℝ) ≤ (2 : ℝ) ^ (123.7 : ℝ) :=
-    Real.rpow_le_rpow_of_exponent_le (by norm_num) (by norm_num)
-  exact div_le_div_of_nonneg_left (Nat.cast_nonneg _) (Real.rpow_pos_of_pos (by norm_num) _) hpow
+  obtain ⟨P, T, k, sys, hP, hT, hv, hd, hs, hbits⟩ := outerVerify_zk_sound_bits_123_7 h hk
+  exact ⟨P, T, k, sys, hP, hT, hv, hd, hs, outerZkSoundImportedBits_123_of_123_7 hbits⟩
+
+/-- **123.7-bit classical soundness of pinned-VK `--stark-zk` outer proofs** (`IXSTARK6` v3 with
+`fixed.isEmpty`, matching `BatchVerifier.checkOuter` via `outerZkKeyCheckPinnedVk`): given
+offline-certified fixed-trace shape `hT` and salted commitment root `hRoot`, an adversary with at
+most `Q` oracle queries produces an accepted hiding compact proof violating
+`OneShardStatementHoldsFieldPlainFixedBaseZk` with probability at most `M₀ / 2 ^ 123.7`, where
+`M₀ = (NT + Q) + (NT + N)`. -/
+theorem outerVerify_zk_sound_pinnedVk_bits_123_7 {profile : String} {key claims proof : ByteArray}
+    {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (h : outerAccepts true profile key claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile key = true)
+    (hdec : decodeZkKey key = some k) (hsys : k.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ P, outerProfile true profile = some P ∧
+      P.verifyCompactZkBytes key claims proof = true ∧
+      OuterZkSoundImportedBits (123.7 : ℝ) P key k sys T := by
+  obtain ⟨P, _, hP, -, hchk⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  have hv : P.verifyCompactZkBytes key claims proof = true := by
+    unfold outerAccepts at h
+    simpa [hP] using h
+  obtain ⟨k', sys', hd', hs', hbits⟩ :=
+    outerZkSoundImportedBits_123_7_of_check (outerProfile_shards_eq_one hP) hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  exact ⟨P, hP, hv, hbits⟩
+
+/-- **123-bit integer-power classical soundness of pinned-VK `--stark-zk` outer proofs**
+(`≤ M₀ / 2 ^ 123`, `outerAccepts true` + `outerZkKeyCheckPinnedVk` + offline `(hT, hRoot)`). -/
+theorem outerVerify_zk_sound_pinnedVk_bits_123 {profile : String} {key claims proof : ByteArray}
+    {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (h : outerAccepts true profile key claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile key = true)
+    (hdec : decodeZkKey key = some k) (hsys : k.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ P, outerProfile true profile = some P ∧
+      P.verifyCompactZkBytes key claims proof = true ∧
+      OuterZkSoundImportedBits (123 : ℝ) P key k sys T := by
+  obtain ⟨P, hP, hv, hbits⟩ := outerVerify_zk_sound_pinnedVk_bits_123_7 h hk hdec hsys hT hRoot
+  exact ⟨P, hP, hv, outerZkSoundImportedBits_123_of_123_7 hbits⟩
+
+/-- **123.7-bit strict classical soundness of pinned-VK `--stark-zk` outer proofs**
+(`outerAcceptsStrict true`, setting `rejectInactivePreprocessed := true`). -/
+theorem outerVerify_zk_strict_sound_pinnedVk_bits_123_7 {profile : String}
+    {key claims proof : ByteArray}
+    {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (h : outerAcceptsStrict true profile key claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile key = true)
+    (hdec : decodeZkKey key = some k) (hsys : k.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ P, outerProfileStrict true profile = some P ∧
+      P.verifyCompactZkBytes key claims proof = true ∧
+      OuterZkSoundImportedBits (123.7 : ℝ) P key k sys T := by
+  obtain ⟨P0, pre, hP0, -, hchk0⟩ :=
+    zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk hk hdec hsys hT hRoot
+  let P : Profile := { P0 with rejectInactivePreprocessed := true }
+  have hP : outerProfileStrict true profile = some P := by
+    unfold outerProfileStrict
+    simp [hP0, P]
+  have hv : P.verifyCompactZkBytes key claims proof = true := by
+    unfold outerAcceptsStrict at h
+    simpa [hP] using h
+  have hchk : P.zkKeyChecksSingleImported pre key T false true = true := by
+    simpa [P, zkKeyChecksSingleImported_withRejectInactive] using hchk0
+  obtain ⟨k', sys', hd', hs', hbits⟩ :=
+    outerZkSoundImportedBits_123_7_of_check (outerProfileStrict_shards_eq_one hP) hchk
+  rw [hdec] at hd'; cases hd'
+  rw [hsys] at hs'; cases hs'
+  exact ⟨P, hP, hv, hbits⟩
+
+/-- **123-bit integer-power strict classical soundness of pinned-VK `--stark-zk` outer proofs**
+(`outerAcceptsStrict true`, setting `rejectInactivePreprocessed := true`). -/
+theorem outerVerify_zk_strict_sound_pinnedVk_bits_123 {profile : String}
+    {key claims proof : ByteArray}
+    {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (h : outerAcceptsStrict true profile key claims proof = true)
+    (hk : outerZkKeyCheckPinnedVk profile key = true)
+    (hdec : decodeZkKey key = some k) (hsys : k.toSystem = some sys)
+    (hT : fixedTraceOkZk sys T = true)
+    (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    ∃ P, outerProfileStrict true profile = some P ∧
+      P.verifyCompactZkBytes key claims proof = true ∧
+      OuterZkSoundImportedBits (123 : ℝ) P key k sys T := by
+  obtain ⟨P, hP, hv, hbits⟩ :=
+    outerVerify_zk_strict_sound_pinnedVk_bits_123_7 h hk hdec hsys hT hRoot
+  exact ⟨P, hP, hv, outerZkSoundImportedBits_123_of_123_7 hbits⟩
 
 /-- Fixed-budget specialization of `outerVerify_zk_sound_bits_123` (`M₀ ≤ 2 ^ k → p ≤ 1 / 2 ^ (123 - k)`). -/
 theorem outerZk_budget_of_bits_123 {p M₀ : ℝ} {k : ℕ}
@@ -241,6 +449,18 @@ theorem outerZk_budget_of_bits_123 {p M₀ : ℝ} {k : ℕ}
 
 /-! ## Axiom Audit Fences -/
 
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_sound_pinnedVk
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_strict_sound_pinnedVk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_strict_sound_pinnedVk
+
 /-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerVerify_zk_sound_bits_123_7
@@ -248,6 +468,22 @@ theorem outerZk_budget_of_bits_123 {p M₀ : ℝ} {k : ℕ}
 /-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerVerify_zk_sound_bits_123
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_sound_pinnedVk_bits_123_7
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_sound_pinnedVk_bits_123
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_strict_sound_pinnedVk_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_strict_sound_pinnedVk_bits_123_7
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_strict_sound_pinnedVk_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_strict_sound_pinnedVk_bits_123
 
 /-- info: 'Ix.Cert.MultiStark.OuterCompact.outerZk_budget_of_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

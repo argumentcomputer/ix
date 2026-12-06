@@ -53,6 +53,12 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.AiurCompression.exactPin_rejects_dropped_anchor_check,
   ``Ix.Cert.AiurCompression.moduleFunctionsExactPinned_implies_digest_eq,
   ``Ix.Cert.AiurCompression.validateFinalNarrowConfig_ok_spec,
+  ``Ix.Cert.AiurCompression.narrowFixedBLSSource_exact_pinned,
+  ``Ix.Cert.AiurCompression.narrowFixedBLSProgram_exact_pinned,
+  ``Ix.Cert.AiurCompression.finalNarrowBLSSource_ok_spec,
+  ``Ix.Cert.AiurCompression.finalNarrowBLSProgram_ok_spec,
+  ``Ix.Cert.AiurCompression.exactPinBLS_rejects_dropped_subgroup_check,
+  ``Ix.Cert.AiurCompression.validateFinalNarrowConfigBLS_ok_spec,
   ``Ix.Cert.AiurCompression.compressWrap_statement_binds_root_or_collision,
   ``Ix.Cert.AiurCompression.rootClaimsBytesOfClaim_binds_or_collision,
   ``Ix.Cert.AiurCompression.WrapPolicySpec.claimsBytes_injective,
@@ -175,7 +181,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/aiur-compression-closure-m
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/aiur-compression-closure-manifest.txt`. -/
-def pinnedDigest : String := "60c14ce70599da4f69ed7fe70b1c67ff3b97b35bb1f592775a24e2b15c4a2279"
+def pinnedDigest : String := "2ae5470fc2a78f9c1cb7c67411fa301ede532ecfdb23727516f95a761c20f1b9"
 
 open Lean Elab Command in
 /-- Mechanical drift check (IX-51): verify that `roots` matches the exact set of constants

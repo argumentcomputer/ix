@@ -6,6 +6,9 @@ import MultiStark.BN.KzgPackedTerminal
 import MultiStark.CompressNarrowFixed
 import MultiStark.CompressFinal
 import MultiStark.CompressFinalNarrow
+import MultiStark.BLS.KzgPackedTerminal
+import MultiStark.CompressNarrowFixedBLS
+import MultiStark.CompressFinalNarrowBLS
 import Aiur.Library.Field.BLS12381.Prime
 import Ix.Cert.AiurCompression.StatementBinding
 import Ix.Cert.Aggr.Shapes
@@ -1490,5 +1493,496 @@ theorem validateFinalNarrowConfigBLS_rejects_wrong_widths
   ⟨fun hne hok => hne (FinalNarrowConfigValidWith.anchors_len (validateFinalNarrowConfigBLS_ok_spec hok)),
    fun hne hok =>
     hne (FinalNarrowConfigValidWith.headers_cover_step_v1 (validateFinalNarrowConfigBLS_ok_spec hok))⟩
+
+/-! ## 7. Direct BLS12-381 Runtime-Generator Exact-AST Pins (`NarrowFixedBLS`, `FinalNarrowBLS`) -/
+
+/-- Exact canonical template AST of `MultiStark.NarrowFixedBLS` (`CompressNarrowFixed` over BLS12-381,
+enforcing `BLS12381G1::assert_subgroup(current_a)` and `BLS12381G1::assert_subgroup(current_b)`). -/
+def expectedNarrowFixedBLSTemplate : Modules.Program Nat := aiur⟦
+module CompressNarrowFixed {
+  type Digest=KzgIO::Digest;
+  table key_digest_inputs: () {}
+  table key_digest_outputs: [Field;8] {}
+  map key_digest()->[Field;8] = key_digest_inputs => key_digest_outputs;
+
+  fn step_v1(policy_digest: Digest, stage: Field, statement: Digest) -> [Field;6] {
+    CompressBN::digest_onto(policy_digest,&(Lists::Node::Nil)); CompressBN::digest_onto(statement,&(Lists::Node::Nil));
+    KzgIO::digest_word(stage);
+    assert_eq!(stage,1,"the fixed-key narrow stage verifies the CompressGL proof");
+    let (policy_bytes,policy_length)=KzgIO::sized_channel(4);
+    assert_eq!(Blake3::pack_digest(KzgBlake3::hash_input(policy_bytes,policy_length)),policy_digest,"compression policy digest mismatch");
+    let policy=KzgPackedDeserialize::chain_policy(policy_bytes);
+    let KzgDeserialize::Policy::Mk(anchors,gl_key,_gl_entry,_bn_key,_bn_entry)=policy;
+    let key_digest=key_digest();
+    assert_eq!(key_digest,gl_key,"unauthorized compression predecessor key");
+    let key=KzgPackedTerminal::key();
+    let KzgPackedDeserialize::Key::Mk(_seed,_max_log,_budget,_generator,key_anchors,_circuits,_fixed)=key;
+    KzgIO::equal_bytes(anchors,key_anchors);
+    let claims=KzgDeserialize::claims(KzgIO::channel(2));
+    let (previous_a,previous_b)=CompressBN::previous(policy,policy_digest,stage,statement,claims);
+    let (transcript,current_a,current_b)=KzgPackedTerminal::verify_key(key,KzgPackedDeserialize::proof(KzgIO::channel(3)),claims);
+    BLS12381G1::assert_subgroup(current_a);
+    BLS12381G1::assert_subgroup(current_b);
+    let (a,b)=CompressBNPacked::fold(transcript,policy_digest,statement,stage,key_digest,previous_a,previous_b,current_a,current_b);
+    KzgAccumulator::pack(a,b)
+  }
+}
+⟧
+
+/-- Exact canonical template AST of `MultiStark.FinalNarrowBLS` (`CompressFinalNarrow` over BLS12-381,
+with 192-byte G2 anchors, 23-word `step_v1` claim header, `BLS12381G1::assert_subgroup(a)` / `b`,
+in-circuit `BLS12381Pairing::check`, and 22-word deferred `verify_accumulator_v1`). -/
+def expectedFinalNarrowBLSTemplate : Modules.Program Nat := aiur⟦
+module CompressFinalNarrow {
+  type Digest=KzgIO::Digest;
+  type Values=Lists::List<Field>;
+  const CHUNKS: Field = 0;
+  table configuration_inputs: () {}
+  table configuration_outputs: ([Field;8],[Field;192],Field,Field) {}
+  map configuration()->([Field;8],[Field;192],Field,Field) = configuration_inputs => configuration_outputs;
+  table key_digest_inputs: () {}
+  table key_digest_outputs: [Field;8] {}
+  map key_digest()->[Field;8] = key_digest_inputs => key_digest_outputs;
+  table header_inputs: (Field,) {}
+  table header_values: [Field;3] {}
+  map header(index: Field)->[Field;3] = header_inputs => header_values;
+
+  inline fn word(bytes:[Field;4])->Field {
+    bytes[0]+256*bytes[1]+65536*bytes[2]+16777216*bytes[3]
+  }
+
+  fn statement(low:Field,high:Field)->Digest {
+    let a=BLS12381G1Encoding::chunk_bytes(low);
+    let b=BLS12381G1Encoding::chunk_bytes(high);
+    [word(a[0 .. 4]),word(a[4 .. 8]),word(a[8 .. 12]),word(a[12 .. 16]),
+     word(b[0 .. 4]),word(b[4 .. 8]),word(b[8 .. 12]),word(b[12 .. 16])]
+  }
+
+  fn anchor_stream(raw:[Field;192])->KzgIO::Input {
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[160 .. 192]),&(Lists::Node::Nil));
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[128 .. 160]),tail);
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[96 .. 128]),tail);
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[64 .. 96]),tail);
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[32 .. 64]),tail);
+    (KzgIO::prepend_words32(Blake3::address_from_fields(raw[0 .. 32]),tail),0)
+  }
+
+  fn values(claims:Lists::List<Values>,index:Field)->Values {
+    match *claims {
+      Lists::Node::Nil=>{assert_eq!(index,CHUNKS,"narrow claim chunk count");&(Lists::Node::Nil)},
+      Lists::Node::Cons(claim,rest)=>{
+        let expected=header(index);
+        let Lists::Node::Cons(tag,claim)=*claim;
+        let Lists::Node::Cons(owner,chunk)=*claim;
+        assert_eq!(tag,expected[0],"narrow claim chunk tag");
+        assert_eq!(owner,expected[1],"narrow claim instance");
+        assert_eq!(Lists::length(chunk),expected[2],"narrow claim chunk width");
+        Lists::concat(chunk,values(rest,index+1))
+      },
+    }
+  }
+
+  fn previous(values:Values,policy_digest:Digest,stage:Field,statement:Digest)->(BLS12381G1::Point,BLS12381G1::Point) {
+    let (claimed_policy,values)=CompressBN::take8(values);
+    assert_eq!(claimed_policy,policy_digest,"narrow predecessor policy");
+    let Lists::Node::Cons(previous_stage,values)=*values;
+    assert_eq!(previous_stage,stage-1,"narrow predecessor stage");
+    let (claimed_statement,values)=CompressBN::take8(values);
+    assert_eq!(claimed_statement,statement,"narrow predecessor statement");
+    let Lists::Node::Cons(a0,values)=*values; let Lists::Node::Cons(a1,values)=*values;
+    let Lists::Node::Cons(a2,values)=*values; let Lists::Node::Cons(b0,values)=*values;
+    let Lists::Node::Cons(b1,values)=*values; let Lists::Node::Cons(b2,values)=*values;
+    let Lists::Node::Nil=*values;
+    KzgAccumulator::unpack([a0,a1,a2,b0,b1,b2])
+  }
+
+  fn folded(statement_low:Field,statement_high:Field)->(BLS12381G1::Point,BLS12381G1::Point) {
+    let statement=statement(statement_low,statement_high);
+    let (policy_digest,expected_anchors,stage,_last_stage)=configuration();
+    let (policy_bytes,policy_length)=KzgIO::sized_channel(4);
+    assert_eq!(Blake3::pack_digest(KzgBlake3::hash_input(policy_bytes,policy_length)),policy_digest,"compression policy digest mismatch");
+    let policy=KzgPackedDeserialize::chain_policy(policy_bytes);
+    let KzgDeserialize::Policy::Mk(anchors,_gl_key,_gl_entry,bn_key,_bn_entry)=policy;
+    let key_digest=key_digest();
+    assert_eq!(key_digest,bn_key,"unauthorized narrow compression predecessor key");
+    let key=KzgPackedTerminal::key();
+    let KzgPackedDeserialize::Key::Mk(_seed,_max_log,_budget,_generator,key_anchors,_circuits,_fixed)=key;
+    KzgIO::equal_bytes(anchors,key_anchors);
+    KzgIO::equal_bytes(anchors,anchor_stream(expected_anchors));
+    let claims=KzgDeserialize::claims(KzgIO::channel(2));
+    let (previous_a,previous_b)=previous(values(claims,0),policy_digest,stage,statement);
+    let (transcript,current_a,current_b)=KzgPackedTerminal::verify_key(key,KzgPackedDeserialize::proof(KzgIO::channel(3)),claims);
+    let (a,b)=CompressBNPacked::fold(transcript,policy_digest,statement,stage,key_digest,previous_a,previous_b,current_a,current_b);
+    BLS12381G1::assert_subgroup(a);
+    BLS12381G1::assert_subgroup(b);
+    (a,b)
+  }
+
+  fn verify_v1(statement_low:Field,statement_high:Field)->() {
+    let (a,b)=folded(statement_low,statement_high);
+    BLS12381Pairing::check(a,b)
+  }
+
+  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;22] {
+    let (a,b)=folded(statement_low,statement_high);
+    let a=BLS12381G1::to_raw(a);
+    let b=BLS12381G1::to_raw(b);
+    [a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],
+     b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b[8],b[9],b[10]]
+  }
+}
+⟧
+
+def expectedNarrowFixedBLSFunctions : List (Generic.Function Nat) :=
+  (findModuleFunctions? expectedNarrowFixedBLSTemplate "CompressNarrowFixed").getD []
+
+def expectedFinalNarrowBLSFunctions : List (Generic.Function Nat) :=
+  (findModuleFunctions? expectedFinalNarrowBLSTemplate "CompressFinalNarrow").getD []
+
+/-- Exact function-list AST pin predicate for BLS12-381 `CompressNarrowFixed` over any field `α`. -/
+def NarrowFixedBLSExactPinned {α : Type} [NatCast α] (prog : Modules.Program α) : Prop :=
+  moduleFunctionsExactPinned prog "CompressNarrowFixed"
+    (expectedNarrowFixedBLSFunctions.map (mapAstFunction Nat.cast))
+
+/-- Exact function-list AST pin predicate for BLS12-381 `CompressFinalNarrow` over any field `α`. -/
+def FinalNarrowBLSExactPinned {α : Type} [NatCast α] (prog : Modules.Program α) : Prop :=
+  moduleFunctionsExactPinned prog "CompressFinalNarrow"
+    (expectedFinalNarrowBLSFunctions.map (mapAstFunction Nat.cast))
+
+/-- Mutated BLS12-381 `CompressFinalNarrow` template dropping `BLS12381G1::assert_subgroup(a)`
+and `BLS12381G1::assert_subgroup(b)` from `folded` (which would admit off-subgroup torsion). -/
+def mutatedFinalNarrowBLSNoSubgroupCheck : Modules.Program Nat := aiur⟦
+module CompressFinalNarrow {
+  type Digest=KzgIO::Digest;
+  type Values=Lists::List<Field>;
+  const CHUNKS: Field = 0;
+  table configuration_inputs: () {}
+  table configuration_outputs: ([Field;8],[Field;192],Field,Field) {}
+  map configuration()->([Field;8],[Field;192],Field,Field) = configuration_inputs => configuration_outputs;
+  table key_digest_inputs: () {}
+  table key_digest_outputs: [Field;8] {}
+  map key_digest()->[Field;8] = key_digest_inputs => key_digest_outputs;
+  table header_inputs: (Field,) {}
+  table header_values: [Field;3] {}
+  map header(index: Field)->[Field;3] = header_inputs => header_values;
+
+  inline fn word(bytes:[Field;4])->Field {
+    bytes[0]+256*bytes[1]+65536*bytes[2]+16777216*bytes[3]
+  }
+
+  fn statement(low:Field,high:Field)->Digest {
+    let a=BLS12381G1Encoding::chunk_bytes(low);
+    let b=BLS12381G1Encoding::chunk_bytes(high);
+    [word(a[0 .. 4]),word(a[4 .. 8]),word(a[8 .. 12]),word(a[12 .. 16]),
+     word(b[0 .. 4]),word(b[4 .. 8]),word(b[8 .. 12]),word(b[12 .. 16])]
+  }
+
+  fn anchor_stream(raw:[Field;192])->KzgIO::Input {
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[160 .. 192]),&(Lists::Node::Nil));
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[128 .. 160]),tail);
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[96 .. 128]),tail);
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[64 .. 96]),tail);
+    let tail=KzgIO::prepend_words32(Blake3::address_from_fields(raw[32 .. 64]),tail);
+    (KzgIO::prepend_words32(Blake3::address_from_fields(raw[0 .. 32]),tail),0)
+  }
+
+  fn values(claims:Lists::List<Values>,index:Field)->Values {
+    match *claims {
+      Lists::Node::Nil=>{assert_eq!(index,CHUNKS,"narrow claim chunk count");&(Lists::Node::Nil)},
+      Lists::Node::Cons(claim,rest)=>{
+        let expected=header(index);
+        let Lists::Node::Cons(tag,claim)=*claim;
+        let Lists::Node::Cons(owner,chunk)=*claim;
+        assert_eq!(tag,expected[0],"narrow claim chunk tag");
+        assert_eq!(owner,expected[1],"narrow claim instance");
+        assert_eq!(Lists::length(chunk),expected[2],"narrow claim chunk width");
+        Lists::concat(chunk,values(rest,index+1))
+      },
+    }
+  }
+
+  fn previous(values:Values,policy_digest:Digest,stage:Field,statement:Digest)->(BLS12381G1::Point,BLS12381G1::Point) {
+    let (claimed_policy,values)=CompressBN::take8(values);
+    assert_eq!(claimed_policy,policy_digest,"narrow predecessor policy");
+    let Lists::Node::Cons(previous_stage,values)=*values;
+    assert_eq!(previous_stage,stage-1,"narrow predecessor stage");
+    let (claimed_statement,values)=CompressBN::take8(values);
+    assert_eq!(claimed_statement,statement,"narrow predecessor statement");
+    let Lists::Node::Cons(a0,values)=*values; let Lists::Node::Cons(a1,values)=*values;
+    let Lists::Node::Cons(a2,values)=*values; let Lists::Node::Cons(b0,values)=*values;
+    let Lists::Node::Cons(b1,values)=*values; let Lists::Node::Cons(b2,values)=*values;
+    let Lists::Node::Nil=*values;
+    KzgAccumulator::unpack([a0,a1,a2,b0,b1,b2])
+  }
+
+  fn folded(statement_low:Field,statement_high:Field)->(BLS12381G1::Point,BLS12381G1::Point) {
+    let statement=statement(statement_low,statement_high);
+    let (policy_digest,expected_anchors,stage,_last_stage)=configuration();
+    let (policy_bytes,policy_length)=KzgIO::sized_channel(4);
+    assert_eq!(Blake3::pack_digest(KzgBlake3::hash_input(policy_bytes,policy_length)),policy_digest,"compression policy digest mismatch");
+    let policy=KzgPackedDeserialize::chain_policy(policy_bytes);
+    let KzgDeserialize::Policy::Mk(anchors,_gl_key,_gl_entry,bn_key,_bn_entry)=policy;
+    let key_digest=key_digest();
+    assert_eq!(key_digest,bn_key,"unauthorized narrow compression predecessor key");
+    let key=KzgPackedTerminal::key();
+    let KzgPackedDeserialize::Key::Mk(_seed,_max_log,_budget,_generator,key_anchors,_circuits,_fixed)=key;
+    KzgIO::equal_bytes(anchors,key_anchors);
+    KzgIO::equal_bytes(anchors,anchor_stream(expected_anchors));
+    let claims=KzgDeserialize::claims(KzgIO::channel(2));
+    let (previous_a,previous_b)=previous(values(claims,0),policy_digest,stage,statement);
+    let (transcript,current_a,current_b)=KzgPackedTerminal::verify_key(key,KzgPackedDeserialize::proof(KzgIO::channel(3)),claims);
+    let (a,b)=CompressBNPacked::fold(transcript,policy_digest,statement,stage,key_digest,previous_a,previous_b,current_a,current_b);
+    (a,b)
+  }
+
+  fn verify_v1(statement_low:Field,statement_high:Field)->() {
+    let (a,b)=folded(statement_low,statement_high);
+    BLS12381Pairing::check(a,b)
+  }
+
+  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;22] {
+    let (a,b)=folded(statement_low,statement_high);
+    let a=BLS12381G1::to_raw(a);
+    let b=BLS12381G1::to_raw(b);
+    [a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],
+     b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b[8],b[9],b[10]]
+  }
+}
+⟧
+
+/-- **Constructive BLS12-381 Mutation Rejection (`exactPinBLS_rejects_dropped_subgroup_check`):**
+Deleting `BLS12381G1::assert_subgroup(a)` / `b` from `CompressFinalNarrow::folded` is
+constructively rejected by `FinalNarrowBLSExactPinned`. -/
+theorem exactPinBLS_rejects_dropped_subgroup_check :
+    ¬ FinalNarrowBLSExactPinned (α := Nat) mutatedFinalNarrowBLSNoSubgroupCheck := by
+  intro h
+  unfold FinalNarrowBLSExactPinned moduleFunctionsExactPinned at h
+  have hmap : expectedFinalNarrowBLSFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedFinalNarrowBLSFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap] at h
+  have h5 := congrArg (fun o => o.bind fun fs => fs[5]?.map (·.body)) h
+  simp [findModuleFunctions?, mutatedFinalNarrowBLSNoSubgroupCheck, expectedFinalNarrowBLSFunctions,
+    expectedFinalNarrowBLSTemplate, Modules.Program.findModule?] at h5
+
+/-- **BLS12-381 Stage 3 Key-Embedding Source Pin (`narrowFixedBLSSource_exact_pinned`):**
+For every `key : ByteArray`, `MultiStark.NarrowFixedBLS.source key` (pure `Blake3.Pure.hash`)
+satisfies exact function-list AST identity `NarrowFixedBLSExactPinned`. -/
+theorem narrowFixedBLSSource_exact_pinned (key : ByteArray) :
+    NarrowFixedBLSExactPinned (α := Nat) (MultiStark.NarrowFixedBLS.source key) := by
+  unfold NarrowFixedBLSExactPinned moduleFunctionsExactPinned MultiStark.NarrowFixedBLS.source
+  have hmap : expectedNarrowFixedBLSFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedNarrowFixedBLSFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap]
+  refine (findModuleFunctions?_map_modules _ _ _ ?_ ?_ _).trans rfl
+  · intro _; rfl
+  · intro m; cases m.body <;> rfl
+
+private theorem blsPackedTerminal_withKey_findModule?_none {key : ByteArray}
+    {wk : Modules.Program Nat} {modName : String}
+    (hok : MultiStark.BLS.PackedTerminal.withKey key = .ok wk)
+    (hsrc : MultiStark.BLS.Source.kzgPackedTerminal.findModule? modName = none) :
+    wk.findModule? modName = none := by
+  unfold MultiStark.BLS.PackedTerminal.withKey at hok
+  obtain ⟨parsed, _, hok⟩ := except_bind_ok hok
+  obtain ⟨templates, _, hok⟩ := except_bind_ok hok
+  obtain ⟨st, _, hok⟩ := except_bind_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  refine findModule?_map_modules_name MultiStark.BLS.Source.kzgPackedTerminal _ ?_ modName hsrc
+  intro _; rfl
+
+private theorem blsPackedTerminal_program_no_narrow_or_final :
+    (MultiStark.BLS.Packed.program.findModule? "CompressNarrowFixed").isNone = true ∧
+    (MultiStark.BLS.Source.kzgPackedTerminal.findModule? "CompressNarrowFixed").isNone = true ∧
+    (MultiStark.BLS.Packed.program.findModule? "CompressFinalNarrow").isNone = true ∧
+    (MultiStark.BLS.Source.kzgPackedTerminal.findModule? "CompressFinalNarrow").isNone = true := by
+  refine ⟨by decide, by decide, by decide, by decide⟩
+
+private theorem blsPackedTerminal_program_findModule?_none {key : ByteArray}
+    {verifier : Modules.Program MultiStark.BLS.F} {modName : String}
+    (hok : MultiStark.BLS.PackedTerminal.program key = .ok verifier)
+    (hPacked : MultiStark.BLS.Packed.program.findModule? modName = none)
+    (hTerm : MultiStark.BLS.Source.kzgPackedTerminal.findModule? modName = none) :
+    verifier.findModule? modName = none := by
+  unfold MultiStark.BLS.PackedTerminal.program at hok
+  obtain ⟨wk, hwk, hok⟩ := except_bind_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  rw [findModule?_append_none_left _ _ modName hPacked]
+  exact findModule?_toField_eq_none MultiStark.BLS.F _ modName
+    (blsPackedTerminal_withKey_findModule?_none hwk hTerm)
+
+/-- **BLS12-381 Stage 3 Key-Embedding Program Pin (`narrowFixedBLSProgram_exact_pinned`):**
+Whenever `MultiStark.NarrowFixedBLS.program key = .ok prog`, the full compiled program `prog`
+contains the exact BLS12-381 `CompressNarrowFixed` function-list AST (`NarrowFixedBLSExactPinned`). -/
+theorem narrowFixedBLSProgram_exact_pinned {key : ByteArray}
+    {prog : Modules.Program MultiStark.BLS.F}
+    (hok : MultiStark.NarrowFixedBLS.program key = .ok prog) :
+    NarrowFixedBLSExactPinned prog := by
+  unfold MultiStark.NarrowFixedBLS.program at hok
+  obtain ⟨verifier, hver, hok⟩ := except_bind_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  obtain ⟨hP1, hT1, _, _⟩ := blsPackedTerminal_program_no_narrow_or_final
+  have hVerNone : verifier.findModule? "CompressNarrowFixed" = none :=
+    blsPackedTerminal_program_findModule?_none hver
+      (Option.isNone_iff_eq_none.mp hP1) (Option.isNone_iff_eq_none.mp hT1)
+  unfold NarrowFixedBLSExactPinned moduleFunctionsExactPinned
+  rw [findModuleFunctions?_append_none_left _ _ "CompressNarrowFixed" hVerNone]
+  rw [Modules.Program.toField, findModuleFunctions?_map]
+  have hsrc := narrowFixedBLSSource_exact_pinned key
+  unfold NarrowFixedBLSExactPinned moduleFunctionsExactPinned at hsrc
+  have hmap : expectedNarrowFixedBLSFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedNarrowFixedBLSFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap] at hsrc
+  rw [hsrc]
+  rfl
+
+/-- **BLS12-381 Stage 4 Pure Export-Time Soundness + Exact AST Pin for
+`MultiStark.FinalNarrowBLS.source`:** Whenever `MultiStark.FinalNarrowBLS.source cfg headers key =
+.ok prog`, BOTH `FinalNarrowConfigValidBLS cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩)`
+AND exact function-list AST identity `FinalNarrowBLSExactPinned prog` hold! -/
+theorem finalNarrowBLSSource_ok_spec {cfg : MultiStark.Final.Configuration}
+    {headers : List MultiStark.FinalNarrow.Header} {key : ByteArray}
+    {prog : Modules.Program Nat}
+    (hok : MultiStark.FinalNarrowBLS.source cfg headers key = .ok prog) :
+    FinalNarrowConfigValidBLS cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩) ∧
+      FinalNarrowBLSExactPinned prog := by
+  unfold MultiStark.FinalNarrowBLS.source at hok
+  obtain ⟨hpolT, hok⟩ := except_guard_ok hok
+  obtain ⟨hancT, hok⟩ := except_guard_ok hok
+  obtain ⟨hstgT, hok⟩ := except_guard_ok hok
+  obtain ⟨hhdrT, hok⟩ := except_guard_ok hok
+  obtain ⟨hsumT, hok⟩ := except_guard_ok hok
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+    bne_iff_ne] at hpolT hancT hstgT hhdrT hsumT
+  have hValid : FinalNarrowConfigValidBLS cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩) := by
+    refine ⟨hpolT.1, hpolT.2, hancT.1, hancT.2, hstgT.1.1, hstgT.1.2, hstgT.2, ?_, ?_, ?_⟩
+    · simpa using hhdrT.1
+    · intro h hh
+      rcases List.mem_map.mp hh with ⟨h0, hh0, rfl⟩
+      exact ⟨(hhdrT.2 h0 hh0).1.1, (hhdrT.2 h0 hh0).1.2, (hhdrT.2 h0 hh0).2⟩
+    · simpa [List.map_map, Function.comp_def] using hsumT
+  refine ⟨hValid, ?_⟩
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  unfold FinalNarrowBLSExactPinned moduleFunctionsExactPinned
+  have hmap : expectedFinalNarrowBLSFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedFinalNarrowBLSFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap]
+  refine (findModuleFunctions?_map_modules _ _ _ ?_ ?_ _).trans rfl
+  · intro _; rfl
+  · intro m; cases m.body <;> rfl
+
+private theorem bls12381_pairing_layers_no_finalNarrow :
+    (Aiur.Library.Field.BLS12381.Pairing.FqProducts.declarations.findModule?
+      "CompressFinalNarrow").isNone = true ∧
+    (Aiur.Library.Field.BLS12381.Pairing.Fp2.declarations.findModule?
+      "CompressFinalNarrow").isNone = true ∧
+    (Aiur.Library.Field.BLS12381.Pairing.Fp6.declarations.findModule?
+      "CompressFinalNarrow").isNone = true ∧
+    (Aiur.Library.Field.BLS12381.Pairing.Fp12.declarations.findModule?
+      "CompressFinalNarrow").isNone = true ∧
+    (Aiur.Library.Field.BLS12381.Pairing.signature.findModule?
+      "CompressFinalNarrow").isNone = true := by
+  refine ⟨by decide, by decide, by decide, by decide, by decide⟩
+
+private theorem bls12381Pairing_declarations_findModule?_none {lines : List (List Nat)}
+    {pairing : Modules.Program Nat}
+    (hok : Aiur.Library.Field.BLS12381.Pairing.declarations lines = .ok pairing) :
+    pairing.findModule? "CompressFinalNarrow" = none := by
+  unfold Aiur.Library.Field.BLS12381.Pairing.declarations at hok
+  obtain ⟨_, hok⟩ := except_guard_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  have hSig : Aiur.Library.Field.BLS12381.Pairing.signature.findModule? "CompressFinalNarrow" = none :=
+    Option.isNone_iff_eq_none.mp bls12381_pairing_layers_no_finalNarrow.2.2.2.2
+  refine findModule?_map_modules_name Aiur.Library.Field.BLS12381.Pairing.signature _ ?_
+    "CompressFinalNarrow" hSig
+  intro _; rfl
+
+/-- **BLS12-381 Stage 4 Full-Program Soundness + Exact AST Pin for
+`MultiStark.FinalNarrowBLS.program`:** Whenever
+`MultiStark.FinalNarrowBLS.program cfg lines headers key = .ok prog`, BOTH
+`FinalNarrowConfigValidBLS cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩)` AND exact
+function-list AST identity `FinalNarrowBLSExactPinned prog` hold! -/
+theorem finalNarrowBLSProgram_ok_spec {cfg : MultiStark.Final.Configuration}
+    {lines : List (List Nat)} {headers : List MultiStark.FinalNarrow.Header} {key : ByteArray}
+    {prog : Modules.Program MultiStark.BLS.F}
+    (hok : MultiStark.FinalNarrowBLS.program cfg lines headers key = .ok prog) :
+    FinalNarrowConfigValidBLS cfg (headers.map fun h => ⟨h.tag, h.key, h.values⟩) ∧
+      FinalNarrowBLSExactPinned prog := by
+  unfold MultiStark.FinalNarrowBLS.program at hok
+  obtain ⟨_, _, hok⟩ := except_bind_ok hok
+  obtain ⟨verifier, hver, hok⟩ := except_bind_ok hok
+  obtain ⟨pairing, hpair, hok⟩ := except_bind_ok hok
+  obtain ⟨terminal, hterm, hok⟩ := except_bind_ok hok
+  simp only [pure, Except.pure] at hok
+  injection hok with hok
+  subst hok
+  obtain ⟨hValid, hSrcPin⟩ := finalNarrowBLSSource_ok_spec hterm
+  refine ⟨hValid, ?_⟩
+  obtain ⟨_, _, hP2, hT2⟩ := blsPackedTerminal_program_no_narrow_or_final
+  obtain ⟨hFq, hFp2, hFp6, hFp12, _⟩ := bls12381_pairing_layers_no_finalNarrow
+  have hVerNone : verifier.findModule? "CompressFinalNarrow" = none :=
+    blsPackedTerminal_program_findModule?_none hver
+      (Option.isNone_iff_eq_none.mp hP2) (Option.isNone_iff_eq_none.mp hT2)
+  have hPairNone : pairing.findModule? "CompressFinalNarrow" = none :=
+    bls12381Pairing_declarations_findModule?_none hpair
+  have hNonePrefix :
+      ((((((verifier.append
+          (Aiur.Library.Field.BLS12381.Pairing.FqProducts.declarations.toField MultiStark.BLS.F)).append
+          (Aiur.Library.Field.BLS12381.Pairing.Fp2.declarations.toField MultiStark.BLS.F)).append
+          (Aiur.Library.Field.BLS12381.Pairing.Fp6.declarations.toField MultiStark.BLS.F)).append
+          (Aiur.Library.Field.BLS12381.Pairing.Fp12.declarations.toField MultiStark.BLS.F)).append
+          (pairing.toField MultiStark.BLS.F)).findModule? "CompressFinalNarrow") = none := by
+    have hFqN := findModule?_toField_eq_none MultiStark.BLS.F _ _ (Option.isNone_iff_eq_none.mp hFq)
+    have hFp2N := findModule?_toField_eq_none MultiStark.BLS.F _ _ (Option.isNone_iff_eq_none.mp hFp2)
+    have hFp6N := findModule?_toField_eq_none MultiStark.BLS.F _ _ (Option.isNone_iff_eq_none.mp hFp6)
+    have hFp12N := findModule?_toField_eq_none MultiStark.BLS.F _ _ (Option.isNone_iff_eq_none.mp hFp12)
+    have hPairN := findModule?_toField_eq_none MultiStark.BLS.F _ _ hPairNone
+    have h1 : (verifier.append
+        (Aiur.Library.Field.BLS12381.Pairing.FqProducts.declarations.toField MultiStark.BLS.F)).findModule?
+        "CompressFinalNarrow" = none := by
+      rw [findModule?_append_none_left _ _ _ hVerNone]; exact hFqN
+    have h2 : ((verifier.append
+        (Aiur.Library.Field.BLS12381.Pairing.FqProducts.declarations.toField MultiStark.BLS.F)).append
+        (Aiur.Library.Field.BLS12381.Pairing.Fp2.declarations.toField MultiStark.BLS.F)).findModule?
+        "CompressFinalNarrow" = none := by
+      rw [findModule?_append_none_left _ _ _ h1]; exact hFp2N
+    have h3 : (((verifier.append
+        (Aiur.Library.Field.BLS12381.Pairing.FqProducts.declarations.toField MultiStark.BLS.F)).append
+        (Aiur.Library.Field.BLS12381.Pairing.Fp2.declarations.toField MultiStark.BLS.F)).append
+        (Aiur.Library.Field.BLS12381.Pairing.Fp6.declarations.toField MultiStark.BLS.F)).findModule?
+        "CompressFinalNarrow" = none := by
+      rw [findModule?_append_none_left _ _ _ h2]; exact hFp6N
+    have h4 : ((((verifier.append
+        (Aiur.Library.Field.BLS12381.Pairing.FqProducts.declarations.toField MultiStark.BLS.F)).append
+        (Aiur.Library.Field.BLS12381.Pairing.Fp2.declarations.toField MultiStark.BLS.F)).append
+        (Aiur.Library.Field.BLS12381.Pairing.Fp6.declarations.toField MultiStark.BLS.F)).append
+        (Aiur.Library.Field.BLS12381.Pairing.Fp12.declarations.toField MultiStark.BLS.F)).findModule?
+        "CompressFinalNarrow" = none := by
+      rw [findModule?_append_none_left _ _ _ h3]; exact hFp12N
+    rw [findModule?_append_none_left _ _ _ h4]
+    exact hPairN
+  unfold FinalNarrowBLSExactPinned moduleFunctionsExactPinned
+  rw [findModuleFunctions?_append_none_left _ _ "CompressFinalNarrow" hNonePrefix]
+  rw [Modules.Program.toField, findModuleFunctions?_map]
+  unfold FinalNarrowBLSExactPinned moduleFunctionsExactPinned at hSrcPin
+  have hmap : expectedFinalNarrowBLSFunctions.map (mapAstFunction (Nat.cast : Nat → Nat)) =
+      expectedFinalNarrowBLSFunctions :=
+    list_map_eq_self (fun f _ => mapAstFunction_natCast f)
+  rw [hmap] at hSrcPin
+  rw [hSrcPin]
+  rfl
 
 end Ix.Cert.AiurCompression
