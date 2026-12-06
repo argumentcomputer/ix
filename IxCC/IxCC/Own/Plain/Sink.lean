@@ -81,18 +81,21 @@ def isSinkableRhs : Rhs → Bool
   | .proj _ _ _ => true
   | _ => false
 
-/-- Whether sinking `x := r0` through zero or more pure bindings reaches a multi-arm
-`case` where `x` is free in exactly one arm. -/
+/-- Whether sinking `x := r0` through zero or more pure bindings and non-capturing join
+declarations reaches a multi-arm `case` where `x` is free in exactly one arm. -/
 def canSinkToCase (x : Var) (r0 : Rhs) : Code → Bool
   | .case s alts dflt =>
     s != x && numArms alts dflt ≥ 2 && countArmUses x alts dflt == 1
   | .bind y r k =>
     isPureSinkable r && y != x && !rhsHas x r && !rhsHas y r0 && canSinkToCase x r0 k
+  | .jp _ ps _ b k =>
+    (ps.contains x || !freeInCode x b) && canSinkToCase x r0 k
   | _ => false
 
 mutual
-/-- Sink `.bind x r0` through pure non-dependent bindings and into the unique arm
-of a multi-arm `case` where `x` occurs free, recursing into nested `case`s inside that arm. -/
+/-- Sink `.bind x r0` through pure non-dependent bindings and non-capturing join declarations
+into the unique arm of a multi-arm `case` where `x` occurs free, recursing into nested `case`s
+inside that arm. -/
 def sinkBind (x : Var) (r0 : Rhs) : Code → Code
   | .case s alts dflt =>
     if s != x && numArms alts dflt ≥ 2 && countArmUses x alts dflt == 1 then
@@ -104,6 +107,11 @@ def sinkBind (x : Var) (r0 : Rhs) : Code → Code
       .bind y r (sinkBind x r0 k)
     else
       .bind x r0 (.bind y r k)
+  | .jp j ps rec b k =>
+    if (ps.contains x || !freeInCode x b) && canSinkToCase x r0 k then
+      .jp j ps rec b (sinkBind x r0 k)
+    else
+      .bind x r0 (.jp j ps rec b k)
   | k => .bind x r0 k
 
 def sinkBindAlts (x : Var) (r0 : Rhs) : List Alt → List Alt
@@ -116,11 +124,26 @@ def sinkBindOpt (x : Var) (r0 : Rhs) : Option Code → Option Code
   | some d => some (if freeInCode x d then sinkBind x r0 d else d)
 end
 
+/-- Reorder an immediately adjacent `y := arrSet a i val; z := arrGet a i` on the same array and
+index into `z := arrGet a i; y := arrSet a i val` so `a` is last-used at `arrSet` (preserving
+uniqueness for in-place mutation). -/
+def reorderArrSetGet (y : Var) (op : Lam.Prim) (as : List Arg) (k : Code) : Code :=
+  match op, as, k with
+  | .arr .set, [a, i, val], .bind z (.prim (.arr .get) [a', i']) k' =>
+    if a == a' && i == i' && y != z && !argHas y a && !argHas y i &&
+        !argHas z a && !argHas z i && !argHas z val then
+      .bind z (.prim (.arr .get) [a, i]) (.bind y (.prim (.arr .set) [a, i, val]) k')
+    else
+      .bind y (.prim op as) k
+  | _, _, _ => .bind y (.prim op as) k
+
 mutual
-/-- Bottom-up dead-arm constructor and projection sinking over `Fir.Code`. -/
+/-- Bottom-up dead-arm constructor and projection sinking and same-index `arrSet`/`arrGet`
+reordering over `Fir.Code`. -/
 def sinkCode : Code → Code
   | .bind x (.ctor c args) k => sinkBind x (.ctor c args) (sinkCode k)
   | .bind x (.proj y ck i) k => sinkBind x (.proj y ck i) (sinkCode k)
+  | .bind x (.prim op args) k => reorderArrSetGet x op args (sinkCode k)
   | .bind x r k => .bind x r (sinkCode k)
   | .jp j ps rec body k => .jp j ps rec (sinkCode body) (sinkCode k)
   | .case s alts dflt => .case s (sinkAlts alts) (sinkOpt dflt)

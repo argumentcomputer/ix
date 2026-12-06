@@ -544,8 +544,38 @@ def wrapHoistedProjs : List HoistCand → Nat → Code → Code
 def callHoistCInfo (cinfo : CInfoEnv) (x : Var) (as' : List Arg) : CInfoEnv :=
   cinfo.filter fun (y, _, _) => y != x && !argsUseVar y as'
 
+/-- Whether every argument in `as` starting at field index `idx` is `.var w` where
+`(w, y, ck, idx)` is recorded in `penv`. -/
+def argsMatchProjFields (penv : ProjEnv) (y : Var) (ck : Key.CtorKey) :
+    Nat → List Arg → Bool
+  | _, [] => true
+  | idx, .var w :: rest =>
+    (penv.any fun (w', y', ck', idx') => w' == w && y' == y && ck' == ck && idx' == idx) &&
+      argsMatchProjFields penv y ck (idx + 1) rest
+  | _, _ :: _ => false
+
+/-- Search `cinfo` for an existing live variable `y` known to hold canonical constructor `ci`
+whose projected fields `0 .. ci.arity - 1` match `as'` in order. -/
+def findCtorEta (penv : ProjEnv) (ci : CtorInfo) (as' : List Arg) : CInfoEnv → Option Var
+  | [] => none
+  | (y, ck, ar) :: rest =>
+    if ck == ci.key && ar == ci.arity && argsMatchProjFields penv y ci.key 0 as' then some y
+    else findCtorEta penv ci as' rest
+
+/-- Canonical constructor reconstruction elimination (ctor-eta): when `as'` reconstructs an
+existing live canonical non-`Nat`, non-array constructor variable `y` from its own projected
+fields `0 .. ci.arity - 1`, return `some y`. -/
+def matchCtorEta (P : Program) (cinfo : CInfoEnv) (penv : ProjEnv) (ci : CtorInfo)
+    (as' : List Arg) : Option Var :=
+  if as'.length == ci.arity && ci.arity ≥ 1 && ci.key != .arr &&
+      P.known.natZero != some ci.key && P.known.natSucc != some ci.key &&
+      P.ctorInfo? ci.key == some ci then
+    findCtorEta penv ci as' cinfo
+  else none
+
 mutual
-/-- Dominated `.proj` CSE and pre-call canonical-constructor `.proj` hoisting. -/
+/-- Dominated `.proj` CSE, canonical constructor reconstruction elimination (ctor-eta), and
+pre-call canonical-constructor `.proj` hoisting. -/
 def projHoistCode (P : Program) (cinfo : CInfoEnv) (penv : ProjEnv) (al : Src.NatMap Var)
     (nextV : Nat) : Code → Code × Nat
   | .bind x (.proj y ck idx) k =>
@@ -566,11 +596,19 @@ def projHoistCode (P : Program) (cinfo : CInfoEnv) (penv : ProjEnv) (al : Src.Na
       (.bind x (.proj y' ck idx) k', v1)
   | .bind x (.ctor ci as) k =>
     let as' := substVarArgs al as
-    let cinfo1 :=
-      if as'.length == ci.arity then addCInfoIfCanonical P (cinfoKill cinfo x) x ci.key
-      else cinfoKill cinfo x
-    let (k', v1) := projHoistCode P cinfo1 (penvKill penv x) (al.erase x) nextV k
-    (.bind x (.ctor ci as') k', v1)
+    match matchCtorEta P cinfo penv ci as' with
+    | some y =>
+      if varNotBound y k then
+        projHoistCode P cinfo penv (al.insert x y) nextV k
+      else
+        let (k', v1) := projHoistCode P (cinfoKill cinfo x) (penvKill penv x) (al.erase x) nextV k
+        (.bind x (.arg (.var y)) k', v1)
+    | none =>
+      let cinfo1 :=
+        if as'.length == ci.arity then addCInfoIfCanonical P (cinfoKill cinfo x) x ci.key
+        else cinfoKill cinfo x
+      let (k', v1) := projHoistCode P cinfo1 (penvKill penv x) (al.erase x) nextV k
+      (.bind x (.ctor ci as') k', v1)
   | .bind x (.call g as) k =>
     let as' := substVarArgs al as
     let eligCInfo := callHoistCInfo cinfo x as'

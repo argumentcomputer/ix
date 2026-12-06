@@ -2012,4 +2012,216 @@ private def projHoistNegUnprovenProg : Fir.Program :=
   | .trap, .trap => true
   | _, _ => false
 
+/-! ## Round 3: `Sink` past `.jp`, `arrSet`/`arrGet` Swap Reordering, and `ProjHoist` Ctor-Eta -/
+
+-- Helper: check whether the top-level body starts with `.jp` (i.e. ctor sank past `jp`).
+private def startsWithJp : Fir.Code → Bool
+  | .jp .. => true
+  | _ => false
+
+-- Helper: check whether `arrGet` precedes `arrSet` anywhere in `Code`.
+mutual
+private def hasGetBeforeSet : Fir.Code → Bool
+  | .bind _ (.prim (.arr .get) _) (.bind _ (.prim (.arr .set) _) _) => true
+  | .bind _ _ k => hasGetBeforeSet k
+  | .jp _ _ _ b k => hasGetBeforeSet b || hasGetBeforeSet k
+  | .case _ alts d => hasGetBeforeSetAlts alts || hasGetBeforeSetOpt d
+  | _ => false
+private def hasGetBeforeSetAlts : List Fir.Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasGetBeforeSet b || hasGetBeforeSetAlts rest
+private def hasGetBeforeSetOpt : Option Fir.Code → Bool
+  | none => false
+  | some c => hasGetBeforeSet c
+end
+
+-- (m) Positive control (`Sink` past `.jp`): `v4 := quadInfo [...]` before `jp j0` (which does
+-- not mention `v4`) sinks past `jp j0` into the single `boolFalseKey` arm, matching `Fir.run`.
+private def sinkPastJpPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1031 [], params := [(0, .tobj), (1, .tobj)], vars := 12, joins := 2
+    body :=
+      .bind 2 (.prim .natBeq [.var 0, .lit (.nat 0)])
+        (.bind 4 (.ctor quadInfo [.var 0, .var 1, .lit (.nat 2), .lit (.nat 3)])
+          (.jp 0 [5] false (.ret (.var 5))
+            (.case 2
+              [ .mk boolTrueKey (.jmp 0 [.var 1])
+              , .mk boolFalseKey (.bind 6 (.proj 4 quadKey 3) (.jmp 0 [.var 6])) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (Sink.run sinkPastJpPosProg).fun? 0 with
+  | some fd0 =>
+    match fd0.body with
+    | .bind 2 (.prim .natBeq _) k => startsWithJp k
+    | _ => false
+  | none => false
+
+#guard match Fir.run sinkPastJpPosProg 20 0 [.lit (.nat 0), .lit (.nat 42)],
+             Fir.run (Sink.run sinkPastJpPosProg) 20 0 [.lit (.nat 0), .lit (.nat 42)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 42)
+  | _, _ => false
+
+#guard match Fir.run sinkPastJpPosProg 20 0 [.lit (.nat 5), .lit (.nat 42)],
+             Fir.run (Sink.run sinkPastJpPosProg) 20 0 [.lit (.nat 5), .lit (.nat 42)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 3)
+  | _, _ => false
+
+-- (n) Negative control (`Sink` past `.jp`): when `v4` IS free in `jp j0`'s body, it MUST NOT
+-- sink past `jp j0` (preserving exact capture semantics!).
+private def sinkPastJpNegProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1032 [], params := [(0, .tobj), (1, .tobj)], vars := 12, joins := 2
+    body :=
+      .bind 2 (.prim .natBeq [.var 0, .lit (.nat 0)])
+        (.bind 4 (.ctor quadInfo [.var 0, .var 1, .lit (.nat 2), .lit (.nat 3)])
+          (.jp 0 [5] false (.bind 7 (.proj 4 quadKey 2) (.bind 8 (.prim .natAdd [.var 5, .var 7]) (.ret (.var 8))))
+            (.case 2
+              [ .mk boolTrueKey (.jmp 0 [.var 1])
+              , .mk boolFalseKey (.bind 6 (.proj 4 quadKey 3) (.jmp 0 [.var 6])) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (Sink.run sinkPastJpNegProg).fun? 0 with
+  | some fd0 =>
+    match fd0.body with
+    | .bind 2 (.prim .natBeq _) (.bind 4 (.ctor _ _) _) => true
+    | _ => false
+  | none => false
+
+#guard match Fir.run sinkPastJpNegProg 20 0 [.lit (.nat 0), .lit (.nat 42)],
+             Fir.run (Sink.run sinkPastJpNegProg) 20 0 [.lit (.nat 0), .lit (.nat 42)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 44)
+  | _, _ => false
+
+-- (o) Positive control (`Sink` same-index `arrSet`/`arrGet` reordering):
+-- `arrSet a i val; arrGet a i` reorders to `arrGet a i; arrSet a i val` while preserving both
+-- normal execution and out-of-bounds `.trap` behavior!
+private def swapReorderPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1033 [], params := [(0, .tobj), (1, .tobj)], vars := 12
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.lit (.nat 2), .lit (.nat 10)])
+        (.bind 3 (.prim (.arr .set) [.var 2, .lit (.nat 1), .lit (.nat 20)])
+          (.bind 4 (.prim (.arr .get) [.var 3, .var 1])
+            (.bind 5 (.prim (.arr .set) [.var 3, .var 0, .var 4])
+              (.bind 6 (.prim (.arr .get) [.var 3, .var 0])
+                (.bind 7 (.prim (.arr .set) [.var 5, .var 1, .var 6])
+                  (.bind 8 (.prim (.arr .get) [.var 7, .lit (.nat 0)])
+                    (.bind 9 (.prim (.arr .get) [.var 7, .lit (.nat 1)])
+                      (.bind 10 (.prim .natMul [.var 8, .lit (.nat 100)])
+                        (.bind 11 (.prim .natAdd [.var 10, .var 9]) (.ret (.var 11)))))))))))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (Sink.run swapReorderPosProg).fun? 0 with
+  | some fd0 => hasGetBeforeSet fd0.body
+  | none => false
+
+#guard match Fir.run swapReorderPosProg 20 0 [.lit (.nat 0), .lit (.nat 1)],
+             Fir.run (Sink.run swapReorderPosProg) 20 0 [.lit (.nat 0), .lit (.nat 1)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 2010)
+  | _, _ => false
+
+#guard match Fir.run swapReorderPosProg 20 0 [.lit (.nat 5), .lit (.nat 1)],
+             Fir.run (Sink.run swapReorderPosProg) 20 0 [.lit (.nat 5), .lit (.nat 1)] with
+  | .trap, .trap => true
+  | _, _ => false
+
+-- (p) Negative control (`Sink` `arrSet`/`arrGet` reordering): different indices `i ≠ j` MUST NOT
+-- reorder (preserves exact trap ordering when `i` is in-bounds and `j` is out-of-bounds or vice versa!).
+private def swapReorderNegProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1034 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.lit (.nat 2), .lit (.nat 10)])
+        (.bind 3 (.prim (.arr .set) [.var 2, .var 0, .lit (.nat 99)])
+          (.bind 4 (.prim (.arr .get) [.var 2, .var 1])
+            (.ret (.var 4))))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (Sink.run swapReorderNegProg).fun? 0 with
+  | some fd0 => !hasGetBeforeSet fd0.body
+  | none => false
+
+-- (q) Positive control (`ProjHoist` ctor-eta + `Sink`): projecting all 4 fields of a canonical
+-- `quadInfo` value and reconstructing `quadInfo [f0, f1, f2, f3]` in the common arm collapses the
+-- reconstruction to an alias of the original variable, leaving 0 `quadInfo` allocations in `f0`
+-- and allowing `Sink.run` to sink unused fields `f1..f3` into the single arm that uses them!
+private def ctorEtaPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1035 [], params := [(0, .tobj)], vars := 14
+    body :=
+      .case 0
+        [ .mk quadKey
+            (.bind 1 (.proj 0 quadKey 0)
+              (.bind 2 (.proj 0 quadKey 1)
+                (.bind 3 (.proj 0 quadKey 2)
+                  (.bind 4 (.proj 0 quadKey 3)
+                    (.bind 5 (.prim .natBeq [.var 1, .lit (.nat 0)])
+                      (.case 5
+                        [ .mk boolTrueKey
+                            (.bind 6 (.prim .natAdd [.var 2, .var 3])
+                              (.bind 7 (.ctor quadInfo [.lit (.nat 1), .var 6, .var 3, .var 4])
+                                (.ret (.var 7))))
+                        , .mk boolFalseKey
+                            (.bind 8 (.ctor quadInfo [.var 1, .var 2, .var 3, .var 4])
+                              (.ret (.var 8))) ]
+                        none)))))) ]
+        none
+  }
+  let fMain : Fir.Fun := {
+    key := .const 1036 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor quadInfo [.var 0, .var 1, .lit (.nat 7), .lit (.nat 9)])
+        (.bind 3 (.call 0 [.var 2])
+          (.bind 4 (.proj 3 quadKey 1) (.ret (.var 4))))
+  }
+  { funs := Src.NatMap.ofDense [f0, fMain], size := 2, exports := [1],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.projHoistProg ctorEtaPosProg).fun? 0 with
+  | some fd0 => countCtorKeyCode quadKey fd0.body == 1
+  | none => false
+
+#guard match Fir.run ctorEtaPosProg 20 1 [.lit (.nat 0), .lit (.nat 10)],
+             Fir.run (Sink.run (ProjHoist.run ctorEtaPosProg)) 20 1 [.lit (.nat 0), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 17)
+  | _, _ => false
+
+#guard match Fir.run ctorEtaPosProg 20 1 [.lit (.nat 5), .lit (.nat 10)],
+             Fir.run (Sink.run (ProjHoist.run ctorEtaPosProg)) 20 1 [.lit (.nat 5), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 10)
+  | _, _ => false
+
+-- (r) Negative control (`ProjHoist` ctor-eta): reordered fields `[f1, f0, f2, f3]` MUST NOT
+-- collapse to an alias of the original variable!
+private def ctorEtaNegProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1037 [], params := [(0, .tobj)], vars := 12
+    body :=
+      .case 0
+        [ .mk quadKey
+            (.bind 1 (.proj 0 quadKey 0)
+              (.bind 2 (.proj 0 quadKey 1)
+                (.bind 3 (.proj 0 quadKey 2)
+                  (.bind 4 (.proj 0 quadKey 3)
+                    (.bind 5 (.ctor quadInfo [.var 2, .var 1, .var 3, .var 4])
+                      (.ret (.var 5))))))) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.projHoistProg ctorEtaNegProg).fun? 0 with
+  | some fd0 => countCtorKeyCode quadKey fd0.body == 1
+  | none => false
+
 end IxCCTests.Own.Plain.PlainTests

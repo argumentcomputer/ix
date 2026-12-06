@@ -510,7 +510,24 @@ theorem eval_sinkBind_eq (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry)
         | timeout | resource _ | trap | stuck => rfl
       | call _ _ => simp [isPureSinkable] at hpure
     · rw [eval_bind_sinkable Q k ρ J x r0 hr0, hv]; rfl
-  | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+  | jp j ps rec b body =>
+    unfold sinkBind
+    split
+    · next hcond =>
+      simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hcond
+      rw [eval_jp, eval_jp]
+      rw [eval_sinkBind_eq Q k ρ _ x r0 hr0 hv body]
+      refine eval_env_congr Q k body (EnvAgreeOn.refl _ _) ?_
+      refine Forall2.cons ?_ (forall2_JEntryAgree_refl J)
+      refine ⟨rfl, rfl, rfl, rfl, rfl, fun y ⟨hnotmem, hy⟩ => ?_⟩
+      have hne : y ≠ x := by
+        intro h; subst h
+        rcases hcond.1 with hmem | hnf
+        · rw [hnotmem] at hmem; cases hmem
+        · rw [hnf] at hy; cases hy
+      exact (Src.NatMap.get?_insert_ne ρ v hne).symm
+    · rw [eval_bind_sinkable Q k ρ J x r0 hr0, hv]; rfl
+  | jmp _ _ | ret _ | tcall _ _ | trap =>
     unfold sinkBind
     rw [eval_bind_sinkable Q k ρ J x r0 hr0, hv]; rfl
 termination_by s.size
@@ -628,6 +645,86 @@ private theorem evalRhs_proj_cases (P : Program) (ρ : Env) (z : Var) (ci : Key.
         | some w => exact .inl ⟨w, rfl⟩
       · exact .inr (by simp [h])
 
+private theorem refines_eq_trans {α : Type} {a b c : Result α}
+    (h1 : Result.Refines Eq a b) (h2 : Result.Refines Eq b c) : Result.Refines Eq a c := by
+  cases h1 with
+  | ok heq => subst heq; exact h2
+  | stuck => exact .stuck
+  | trap => cases h2 with | trap => exact .trap | resource f => exact .resource f
+  | timeout => cases h2 with | timeout => exact .timeout | resource f => exact .resource f
+  | resource _ => cases h2; exact .resource _
+
+private theorem arg_eval_insert_not_has {ρ : Env} {x : Var} {v : Val} {a : Arg}
+    (h : argHas x a = false) : a.eval (ρ.insert x v) = a.eval ρ := by
+  refine arg_eval_congr fun y hy => ?_
+  have hne : y ≠ x := by
+    intro heq; subst heq; dsimp only at hy; rw [h] at hy; cases hy
+  exact Src.NatMap.get?_insert_ne ρ v hne
+
+private theorem eval_reorderArrSetGet_refines (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry)
+    (y : Var) (op : Lam.Prim) (as : List Arg) (c : Code) :
+    Result.Refines Eq
+      (eval Q k ρ J (.bind y (.prim op as) c))
+      (eval Q k ρ J (reorderArrSetGet y op as c)) := by
+  unfold reorderArrSetGet
+  split
+  · next a i val z a' i' k' =>
+    split
+    · next hcond =>
+      simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Bool.not_eq_true'] at hcond
+      obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hyz⟩, hya⟩, hyi⟩, hza⟩, hzi⟩, hzval⟩ := hcond
+      rw [eval_bind_prim, eval_bind_prim]
+      simp only [evalRhs, evalArgs, primResult_arr]
+      cases ha : a.eval ρ with
+      | none => exact .stuck
+      | some va =>
+        cases hi : i.eval ρ with
+        | none => exact .stuck
+        | some vi =>
+          cases hval : val.eval ρ with
+          | none => exact .stuck
+          | some vv =>
+            simp only [Src.ArrOp.eval, modelOf]
+            cases hasA : va.asArr with
+            | none => exact .stuck
+            | some xs =>
+              cases hasN : vi.asNat with
+              | none => exact .stuck
+              | some n =>
+                dsimp only
+                by_cases hlt : n < xs.length
+                · simp only [hlt, ↓reduceIte, Result.bind_ok]
+                  have hget : xs[n]? = some xs[n] := List.getElem?_eq_getElem hlt
+                  simp only [hget, Result.bind_ok]
+                  rw [eval_bind_prim, eval_bind_prim]
+                  simp only [evalRhs, evalArgs, primResult_arr,
+                    arg_eval_insert_not_has hya, arg_eval_insert_not_has hyi,
+                    arg_eval_insert_not_has hza, arg_eval_insert_not_has hzi,
+                    arg_eval_insert_not_has hzval, ha, hi, hval,
+                    Src.ArrOp.eval, modelOf, hasA, hasN, hget, hlt, ↓reduceIte, Result.bind_ok]
+                  have hswap :
+                      eval Q k ((ρ.insert y (.ctor (arrInfo (xs.set n vv).length) (xs.set n vv))).insert z xs[n]) J k' =
+                      eval Q k ((ρ.insert z xs[n]).insert y (.ctor (arrInfo (xs.set n vv).length) (xs.set n vv))) J k' := by
+                    refine eval_env_congr Q k k' (fun u _ => ?_) (forall2_JEntryAgree_refl J)
+                    by_cases huz : u = z
+                    · subst huz
+                      rw [Src.NatMap.get?_insert_self, Src.NatMap.get?_insert_ne _ _ (Ne.symm hyz),
+                        Src.NatMap.get?_insert_self]
+                    · by_cases huy : u = y
+                      · subst huy
+                        rw [Src.NatMap.get?_insert_ne _ _ hyz, Src.NatMap.get?_insert_self,
+                          Src.NatMap.get?_insert_self]
+                      · rw [Src.NatMap.get?_insert_ne _ _ huz, Src.NatMap.get?_insert_ne _ _ huy,
+                          Src.NatMap.get?_insert_ne _ _ huy, Src.NatMap.get?_insert_ne _ _ huz]
+                  rw [hswap]
+                  exact Result.Refines.refl (fun _ => rfl)
+                · simp only [hlt, ↓reduceIte]
+                  have hget : xs[n]? = none := List.getElem?_eq_none (Nat.le_of_not_lt hlt)
+                  simp only [hget]
+                  exact .trap
+    · exact Result.Refines.refl (fun _ => rfl)
+  · exact Result.Refines.refl (fun _ => rfl)
+
 mutual
 
 theorem eval_sinkCode_refines (P : Program) (k : Nat) (ρ : Env) {J₁ J₂ : List JEntry} (c : Code)
@@ -690,6 +787,7 @@ theorem eval_sinkCode_refines (P : Program) (k : Nat) (ρ : Env) {J₁ J₂ : Li
       · rw [hr]; exact .stuck
     | prim op as =>
       simp only [sinkCode]
+      refine refines_eq_trans ?_ (eval_reorderArrSetGet_refines (run P) k ρ J₂ x op as (sinkCode c'))
       rw [eval_bind_prim, eval_bind_prim, evalRhs_run]
       cases evalRhs P ρ (.prim op as) with
       | ok v =>

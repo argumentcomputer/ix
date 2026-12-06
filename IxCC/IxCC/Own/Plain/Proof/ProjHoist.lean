@@ -990,11 +990,20 @@ private theorem projHoistCode_nextV_le_aux {P : Program} :
             simp only [h1, Prod.mk.injEq] at h; exact h.2 ▸ ihn k _ _ _ v0 v' k' hk h1
       | ctor ci as =>
         simp only [projHoistCode] at h
-        let cinfo1 := if ((substVarArgs al as).length == ci.arity) = true then addCInfoIfCanonical P (cinfoKill cinfo x) x ci.key else cinfoKill cinfo x
-        cases h1 : projHoistCode P cinfo1 (penvKill penv x) (al.erase x) v0 k with
-        | mk k' v' =>
-          simp only [cinfo1] at h1
-          simp only [h1, Prod.mk.injEq] at h; exact h.2 ▸ ihn k _ _ _ v0 v' k' hk h1
+        cases hm : matchCtorEta P cinfo penv ci (substVarArgs al as) with
+        | some y =>
+          simp only [hm] at h
+          split at h
+          · exact ihn k cinfo penv (al.insert x y) v0 v1 c' hk h
+          · cases h1 : projHoistCode P (cinfoKill cinfo x) (penvKill penv x) (al.erase x) v0 k with
+            | mk k' v' => simp only [h1, Prod.mk.injEq] at h; exact h.2 ▸ ihn k _ _ _ v0 v' k' hk h1
+        | none =>
+          simp only [hm] at h
+          let cinfo1 := if ((substVarArgs al as).length == ci.arity) = true then addCInfoIfCanonical P (cinfoKill cinfo x) x ci.key else cinfoKill cinfo x
+          cases h1 : projHoistCode P cinfo1 (penvKill penv x) (al.erase x) v0 k with
+          | mk k' v' =>
+            simp only [cinfo1] at h1
+            simp only [h1, Prod.mk.injEq] at h; exact h.2 ▸ ihn k _ _ _ v0 v' k' hk h1
       | call g as =>
         simp only [projHoistCode] at h
         generalize hfold :
@@ -1079,10 +1088,10 @@ private def PEnvOk2 (P : Program) (penv : ProjEnv) (nextV : Nat) (ρ₂ : Env) :
     w < nextV ∧ y < nextV ∧
     ∃ v, ρ₂.get? w = some v ∧ evalRhs P ρ₂ (.proj y ck idx) = .ok v
 
-private def CInfoOk (_P : Program) (cinfo : CInfoEnv) (nextV : Nat) (ρ₂ : Env) : Prop :=
+private def CInfoOk (P : Program) (cinfo : CInfoEnv) (nextV : Nat) (ρ₂ : Env) : Prop :=
   ∀ y ck ar, (y, ck, ar) ∈ cinfo →
     y < nextV ∧
-    ∃ ci fs, ρ₂.get? y = some (.ctor ci fs) ∧ ci.key = ck ∧ fs.length = ar
+    ∃ ci fs, ρ₂.get? y = some (.ctor ci fs) ∧ ci.key = ck ∧ P.ctorInfo? ck = some ci ∧ fs.length = ar
 
 private theorem alOk_mono {al : Src.NatMap Var} {vOrig nv1 nv2 : Nat} {c : Code} {ρ₁ ρ₂ : Env}
     (h : AlOk al vOrig nv1 c ρ₁ ρ₂) (hle : nv1 ≤ nv2) : AlOk al vOrig nv2 c ρ₁ ρ₂ :=
@@ -1129,8 +1138,8 @@ private theorem cinfoOk_kill {P : Program} {cinfo : CInfoEnv} {nv : Nat} {ρ₂ 
   intro y ck ar hm
   simp only [cinfoKill, List.mem_filter, bne_iff_ne] at hm
   obtain ⟨hm0, hyx⟩ := hm
-  obtain ⟨hy, ci, fs, hρy, hkey, hlen⟩ := h y ck ar hm0
-  exact ⟨hy, ci, fs, by rw [nm_get?_insert_ne hyx]; exact hρy, hkey, hlen⟩
+  obtain ⟨hy, ci, fs, hρy, hkey, hci, hlen⟩ := h y ck ar hm0
+  exact ⟨hy, ci, fs, by rw [nm_get?_insert_ne hyx]; exact hρy, hkey, hci, hlen⟩
 
 private theorem cinfoOk_killAll {P : Program} {cinfo : CInfoEnv} {nv : Nat}
     {ps : List Var} {vs : List Val} {ρ₂ : Env}
@@ -1139,8 +1148,8 @@ private theorem cinfoOk_killAll {P : Program} {cinfo : CInfoEnv} {nv : Nat}
   intro y ck ar hm
   simp only [cinfoKillAll, List.mem_filter, Bool.not_eq_true'] at hm
   obtain ⟨hm0, hnp⟩ := hm
-  obtain ⟨hy, ci, fs, hρy, hkey, hlen⟩ := h y ck ar hm0
-  exact ⟨hy, ci, fs, by rw [bindAll_get?_not_mem hnp]; exact hρy, hkey, hlen⟩
+  obtain ⟨hy, ci, fs, hρy, hkey, hci, hlen⟩ := h y ck ar hm0
+  exact ⟨hy, ci, fs, by rw [bindAll_get?_not_mem hnp]; exact hρy, hkey, hci, hlen⟩
 
 private theorem penvOk2_kill {P : Program} {penv : ProjEnv} {nv : Nat} {ρ₂ : Env}
     (h : PEnvOk2 P penv nv ρ₂) (x : Var) (v : Val) :
@@ -1183,7 +1192,7 @@ private theorem addCInfoIfCanonical_ok {P : Program} {cinfo : CInfoEnv} {nv : Na
         intro z ck' ar' hm
         rcases List.mem_cons.mp hm with heq | htail
         · cases heq
-          refine ⟨hylt, ci, fs, ?_, hcond.1, ?_⟩
+          refine ⟨hylt, ci, fs, ?_, hcond.1, hci, ?_⟩
           cases vy with
           | lit l =>
             cases l with
@@ -1251,6 +1260,79 @@ private theorem addCInfoIfCanonical_ok {P : Program} {cinfo : CInfoEnv} {nv : Na
                 exact hlen
         · exact h z ck' ar' (List.mem_filter.mp htail).1
       · exact h
+
+private theorem findCtorEta_mem {penv : ProjEnv} {ci : CtorInfo} {as' : List Arg} {y : Var} :
+    ∀ {cinfo : CInfoEnv}, findCtorEta penv ci as' cinfo = some y →
+      (y, ci.key, ci.arity) ∈ cinfo ∧ argsMatchProjFields penv y ci.key 0 as' = true
+  | [], h => by simp [findCtorEta] at h
+  | (y0, ck0, ar0) :: rest, h => by
+    simp only [findCtorEta] at h
+    split at h
+    · next hcond =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+      obtain ⟨⟨rfl, rfl⟩, hm⟩ := hcond
+      simp only [Option.some.injEq] at h; subst h
+      exact ⟨List.mem_cons_self, hm⟩
+    · obtain ⟨hmem, hm⟩ := findCtorEta_mem h
+      exact ⟨List.mem_cons_of_mem _ hmem, hm⟩
+
+private theorem argsMatchProjFields_eval {P : Program} {penv : ProjEnv} {nv : Nat} {ρ₂ : Env}
+    (hPE : PEnvOk2 P penv nv ρ₂) {y : Var} {ci : CtorInfo} {fs : List Val}
+    (hρy : ρ₂.get? y = some (.ctor ci fs)) :
+    ∀ (idx : Nat) (as : List Arg),
+      argsMatchProjFields penv y ci.key idx as = true →
+      idx + as.length = fs.length →
+      evalArgs ρ₂ as = some (fs.drop idx)
+  | idx, [], _, hlen => by
+    have hEq : idx = fs.length := by simpa using hlen
+    subst hEq; simp [evalArgs]
+  | idx, a :: rest, hm, hlen => by
+    cases a with
+    | lit _ | erased => simp [argsMatchProjFields] at hm
+    | var w =>
+      simp only [argsMatchProjFields, Bool.and_eq_true] at hm
+      obtain ⟨hany, hrest⟩ := hm
+      rw [List.any_eq_true] at hany
+      obtain ⟨⟨w', y', ck', idx'⟩, hmem, heqs⟩ := hany
+      simp only [Bool.and_eq_true, beq_iff_eq] at heqs
+      obtain ⟨⟨⟨hwEq, hyEq⟩, hckEq⟩, hidxEq⟩ := heqs
+      rw [hwEq, hyEq, hckEq, hidxEq] at hmem
+      obtain ⟨_, _, val, hρw, hproj⟩ := hPE w y ci.key idx hmem
+      simp only [evalRhs, hρy, Val.asCtor, ↓reduceIte] at hproj
+      have hidxLt : idx < fs.length := by simp only [List.length_cons] at hlen; omega
+      have hfsGet : fs[idx]? = some val := by
+        cases hfg : fs[idx]? with
+        | none => simp [hfg, Result.ofOption] at hproj
+        | some v0 =>
+          simp only [hfg, Result.ofOption, Result.ok.injEq] at hproj
+          rw [hproj]
+      have hvalEq : fs[idx] = val := by
+        rw [List.getElem?_eq_getElem hidxLt] at hfsGet
+        exact Option.some.inj hfsGet
+      have htail := argsMatchProjFields_eval hPE hρy (idx + 1) rest hrest
+        (by simp only [List.length_cons] at hlen; omega)
+      simp only [evalArgs, Arg.eval, hρw, htail]
+      rw [List.drop_eq_getElem_cons hidxLt, hvalEq]
+
+private theorem matchCtorEta_sound {P : Program} {cinfo : CInfoEnv} {penv : ProjEnv} {nv : Nat}
+    {ρ₂ : Env} (hPE : PEnvOk2 P penv nv ρ₂) (hCI : CInfoOk P cinfo nv ρ₂)
+    {ci : CtorInfo} {as' : List Arg} {y : Var}
+    (hm : matchCtorEta P cinfo penv ci as' = some y) :
+    y < nv ∧
+    ∃ fs, ρ₂.get? y = some (.ctor ci fs) ∧ fs.length = ci.arity ∧ evalArgs ρ₂ as' = some fs := by
+  unfold matchCtorEta at hm
+  split at hm
+  · next hcond =>
+    simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, decide_eq_true_eq] at hcond
+    obtain ⟨⟨⟨⟨⟨hasLen, _⟩, _⟩, _⟩, _⟩, hciInfo⟩ := hcond
+    obtain ⟨hmemCI, hfields⟩ := findCtorEta_mem hm
+    obtain ⟨hyLt, ci', fs, hρy, hkey', hciInfo', hfsLen⟩ := hCI y ci.key ci.arity hmemCI
+    have hciEq : ci' = ci := Option.some.inj (hciInfo'.symm.trans hciInfo)
+    subst hciEq
+    have hev := argsMatchProjFields_eval hPE hρy 0 as' hfields (by omega)
+    simp only [List.drop_zero] at hev
+    exact ⟨hyLt, fs, hρy, hfsLen, hev⟩
+  · cases hm
 
 private theorem evalArg_alOk {al : Src.NatMap Var} {vOrig nv : Nat} {c : Code} {ρ₁ ρ₂ : Env}
     (hAl : AlOk al vOrig nv c ρ₁ ρ₂) {a : Arg} (hb : jpVarBoundArg a ≤ vOrig) :
@@ -1666,35 +1748,79 @@ private theorem projHoistProg_step (P : Program) (hcan : allCtorsCanonical P = t
       | ctor ci as =>
         simp only [codeCtorsCanonical, Bool.and_eq_true] at hcc
         simp only [projHoistCode] at hPH
-        let cinfo1 := if ((substVarArgs al as).length == ci.arity) = true then addCInfoIfCanonical P (cinfoKill cinfo x) x ci.key else cinfoKill cinfo x
-        cases h1 : projHoistCode P cinfo1 (penvKill penv x) (al.erase x) nv0 body with
-        | mk k' v1' =>
-          simp only [cinfo1] at h1
-          simp only [h1, Prod.mk.injEq] at hPH; obtain ⟨rfl, rfl⟩ := hPH
-          have hasEq : evalArgs ρ₂ (substVarArgs al as) = evalArgs ρ₁ as := evalArgs_alOk hAl hBnd.2.1
-          simp only [eval, evalRhs, hasEq]
-          cases has : evalArgs ρ₁ as with
-          | none => rfl
-          | some vs =>
-            dsimp only
-            by_cases hlen : vs.length = ci.arity
-            · simp only [hlen, ↓reduceIte]
-              have hvCan : ValCanonical P (.ctor ci vs) := by
-                have hcc1 := hcc.1; simp only [ctorCanonical, Bool.or_eq_true, beq_iff_eq] at hcc1
-                exact .ctor hlen hcc1 (evalArgs_canonical hEnvC has)
-              have hCI1 : CInfoOk P
-                  (if ((substVarArgs al as).length == ci.arity) = true then
-                    addCInfoIfCanonical P (cinfoKill cinfo x) x ci.key
-                   else cinfoKill cinfo x) nv0 (ρ₂.insert x (.ctor ci vs)) := by
-                split
-                · exact addCInfoIfCanonical_ok (cinfoOk_kill hCI x (.ctor ci vs))
-                    (Nat.lt_of_lt_of_le (Nat.lt_of_succ_le hBnd.1) hLe)
-                    (nm_get?_insert_self ρ₂ x _) hvCan rfl
-                · exact cinfoOk_kill hCI x (.ctor ci vs)
-              exact ih body k' (ρ₁.insert x (.ctor ci vs)) (ρ₂.insert x (.ctor ci vs)) _ (penvKill penv x)
-                (al.erase x) vOrig nv0 v1' J₁ J₂ hbsz (envCanonical_insert hEnvC hvCan) hcc.2 hBnd.2.2 hLe
-                (alOk_bind_erase hAl (.ctor ci vs)) (penvOk2_kill hPE x (.ctor ci vs)) hCI1 h1 hJ
-            · simp only [hlen, ↓reduceIte]
+        have hasEq : evalArgs ρ₂ (substVarArgs al as) = evalArgs ρ₁ as := evalArgs_alOk hAl hBnd.2.1
+        cases hmEta : matchCtorEta P cinfo penv ci (substVarArgs al as) with
+        | some y =>
+          simp only [hmEta] at hPH
+          obtain ⟨hyLt, fs, hρy, hfsLen, hevFs⟩ := matchCtorEta_sound hPE hCI hmEta
+          have has1 : evalArgs ρ₁ as = some fs := hasEq.symm.trans hevFs
+          have hvCan : ValCanonical P (.ctor ci fs) := by
+            have hcc1 := hcc.1; simp only [ctorCanonical, Bool.or_eq_true, beq_iff_eq] at hcc1
+            exact .ctor hfsLen hcc1 (evalArgs_canonical hEnvC has1)
+          have hEvR : eval P k ρ₁ J₁ (.bind x (.ctor ci as) body) =
+              eval P k (ρ₁.insert x (.ctor ci fs)) J₁ body := by
+            simp only [eval, evalRhs, has1, hfsLen, ↓reduceIte]
+          by_cases hNb : varNotBound y body = true
+          · simp only [hNb, ↓reduceIte] at hPH
+            rw [hEvR]
+            refine ih body c' (ρ₁.insert x (.ctor ci fs)) ρ₂ cinfo penv (al.insert x y) vOrig nv0 nv1 J₁ J₂
+              hbsz (envCanonical_insert hEnvC hvCan) hcc.2 hBnd.2.2 hLe ?_ hPE hCI hPH hJ
+            refine ⟨fun z hz => ?_, fun z u hg => ?_⟩
+            · by_cases hzx : z = x
+              · subst hzx; rw [nm_get?_insert_self]
+                simp only [Src.NatMap.getD, nm_get?_insert_self, Option.getD_some, hρy]
+              · rw [nm_get?_insert_ne hzx]
+                simp only [Src.NatMap.getD, nm_get?_insert_ne hzx]
+                exact hAl.1 z hz
+            · by_cases hzx : z = x
+              · subst hzx; rw [nm_get?_insert_self] at hg; cases hg; exact ⟨hyLt, hNb⟩
+              · rw [nm_get?_insert_ne hzx] at hg
+                have ⟨hu, hnbU⟩ := hAl.2 z u hg
+                simp only [varNotBound, Bool.and_eq_true] at hnbU
+                exact ⟨hu, hnbU.2⟩
+          · simp only [hNb] at hPH
+            cases h1 : projHoistCode P (cinfoKill cinfo x) (penvKill penv x) (al.erase x) nv0 body with
+            | mk k' v1' =>
+              simp only [h1] at hPH; obtain ⟨rfl, rfl⟩ := hPH
+              have hEvL : eval (projHoistProg P) k ρ₂ J₂ (.bind x (.arg (.var y)) k') =
+                  eval (projHoistProg P) k (ρ₂.insert x (.ctor ci fs)) J₂ k' := by
+                simp only [eval, evalRhs, Arg.eval, hρy, Result.ofOption]
+              rw [hEvL, hEvR]
+              exact ih body k' (ρ₁.insert x (.ctor ci fs)) (ρ₂.insert x (.ctor ci fs))
+                (cinfoKill cinfo x) (penvKill penv x) (al.erase x) vOrig nv0 nv1 J₁ J₂
+                hbsz (envCanonical_insert hEnvC hvCan) hcc.2 hBnd.2.2 hLe
+                (alOk_bind_erase hAl (.ctor ci fs)) (penvOk2_kill hPE x (.ctor ci fs))
+                (cinfoOk_kill hCI x (.ctor ci fs)) h1 hJ
+        | none =>
+          simp only [hmEta] at hPH
+          let cinfo1 := if ((substVarArgs al as).length == ci.arity) = true then addCInfoIfCanonical P (cinfoKill cinfo x) x ci.key else cinfoKill cinfo x
+          cases h1 : projHoistCode P cinfo1 (penvKill penv x) (al.erase x) nv0 body with
+          | mk k' v1' =>
+            simp only [cinfo1] at h1
+            simp only [h1, Prod.mk.injEq] at hPH; obtain ⟨rfl, rfl⟩ := hPH
+            simp only [eval, evalRhs, hasEq]
+            cases has : evalArgs ρ₁ as with
+            | none => rfl
+            | some vs =>
+              dsimp only
+              by_cases hlen : vs.length = ci.arity
+              · simp only [hlen, ↓reduceIte]
+                have hvCan : ValCanonical P (.ctor ci vs) := by
+                  have hcc1 := hcc.1; simp only [ctorCanonical, Bool.or_eq_true, beq_iff_eq] at hcc1
+                  exact .ctor hlen hcc1 (evalArgs_canonical hEnvC has)
+                have hCI1 : CInfoOk P
+                    (if ((substVarArgs al as).length == ci.arity) = true then
+                      addCInfoIfCanonical P (cinfoKill cinfo x) x ci.key
+                     else cinfoKill cinfo x) nv0 (ρ₂.insert x (.ctor ci vs)) := by
+                  split
+                  · exact addCInfoIfCanonical_ok (cinfoOk_kill hCI x (.ctor ci vs))
+                      (Nat.lt_of_lt_of_le (Nat.lt_of_succ_le hBnd.1) hLe)
+                      (nm_get?_insert_self ρ₂ x _) hvCan rfl
+                  · exact cinfoOk_kill hCI x (.ctor ci vs)
+                exact ih body k' (ρ₁.insert x (.ctor ci vs)) (ρ₂.insert x (.ctor ci vs)) _ (penvKill penv x)
+                  (al.erase x) vOrig nv0 v1' J₁ J₂ hbsz (envCanonical_insert hEnvC hvCan) hcc.2 hBnd.2.2 hLe
+                  (alOk_bind_erase hAl (.ctor ci vs)) (penvOk2_kill hPE x (.ctor ci vs)) hCI1 h1 hJ
+              · simp only [hlen, ↓reduceIte]
       | call g as =>
         simp only [codeCtorsCanonical] at hcc
         simp only [projHoistCode] at hPH
@@ -1713,7 +1839,7 @@ private theorem projHoistProg_step (P : Program) (hcan : allCtorsCanonical P = t
             intro y ck idx hmc
             obtain ⟨ar, hmemElig, hidxLt⟩ := collectHoistCode_sound hmc
             simp only [eligCInfo, callHoistCInfo, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at hmemElig
-            obtain ⟨hyLt, ci, fs, hρy, hkey, hflen⟩ := hCI y ck ar hmemElig.1
+            obtain ⟨hyLt, ci, fs, hρy, hkey, _, hflen⟩ := hCI y ck ar hmemElig.1
             exact ⟨hyLt, hmemElig.2.1, ci, fs, hρy, hkey, hflen.symm ▸ hidxLt⟩
           have hNeX0 : ∀ w y ck idx, (w, y, ck, idx) ∈ penvKill penv x → w ≠ x ∧ y ≠ x := by
             intro w y ck idx hm'
@@ -1760,8 +1886,8 @@ private theorem projHoistProg_step (P : Program) (hcan : allCtorsCanonical P = t
               have hCINext : CInfoOk P (cinfoKill cinfo x) vMid (ρ'.insert x v) := by
                 intro y ck ar hm'
                 simp only [cinfoKill, List.mem_filter, bne_iff_ne] at hm'
-                obtain ⟨hy, ci, fs, hρy, hkey, hflen⟩ := hCI y ck ar hm'.1
-                refine ⟨Nat.lt_of_lt_of_le hy hleMid, ci, fs, ?_, hkey, hflen⟩
+                obtain ⟨hy, ci, fs, hρy, hkey, hci, hflen⟩ := hCI y ck ar hm'.1
+                refine ⟨Nat.lt_of_lt_of_le hy hleMid, ci, fs, ?_, hkey, hci, hflen⟩
                 rw [nm_get?_insert_ne hm'.2, hAg' y hy]; exact hρy
               exact ih body k' (ρ₁.insert x v) (ρ'.insert x v) (cinfoKill cinfo x) peMid
                 (al.erase x) vOrig vMid vEnd J₁ J₂ hbsz (envCanonical_insert hEnvC hvCan) hcc hBnd.2.2

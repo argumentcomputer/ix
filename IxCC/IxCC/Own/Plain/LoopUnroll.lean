@@ -36,10 +36,10 @@ def maxSpecFuel : Nat := 128
 def maxGuards : Nat := 3
 
 /-- Maximum FIR node count of a straight-line function eligible for constant-index guard hoisting. -/
-def maxStraightSize : Nat := 400
+def maxStraightSize : Nat := 1200
 
 /-- Structural fuel bound for specializing a straight-line constant-index array function. -/
-def maxStraightFuel : Nat := 256
+def maxStraightFuel : Nat := 1024
 
 /-- Minimum number of constant-index bounds checks on an array parameter to trigger hoisting. -/
 def minStraightChecks : Nat := 3
