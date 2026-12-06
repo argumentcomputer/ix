@@ -34,8 +34,10 @@ Connects the deployed recursive verifier entry `MultiStark::verify_multi_stark_p
   `outerVerify_zk_source_sound_bits_123_7_closed`, `outerVerify_zk_source_sound_bits_123_closed`:
   end-to-end transparent and hiding outer soundness theorems directly to `OuterMirrorLenientHolds`
   with **zero** external `hMirror : RecursionMirrorH2` hypothesis.
-* `verify_multi_stark_proof_strict64` & `recursionEntryH2_of_strict64`: strict fuel-64
-  specialization into `Refine.Outer.RecursionEntryMirror` (`verifyMultiStarkProofPure = 1`).
+* `verify_multi_stark_proof_strict64` & `outerSource_recursionEntry_strict64_knownClaims`: strict
+  fuel-64 specialization into `Refine.Outer.RecursionEntryMirror` (`verifyMultiStarkProofPure = 1`)
+  with a concrete 256-bit BLAKE3 collision dichotomy for known verifier claims `cb₀`
+  (`cb₀.size < 2 ^ 35`).
 
 ## Circuit-vs-mirror boundary notes
 
@@ -67,35 +69,11 @@ open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
 open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 
-/-! ## Lenient recursion entry mirror -/
+/-! ## Lenient recursion entry mirror
 
-/-- Fuel-parameterized mirror of `MultiStark::verify_multi_stark_proof` with a configurable
-security-floor toggle. Coincides with `RecursionEntryPure.verifyMultiStarkProofWithFloor` at
-`fuel = 64`. -/
-def verifyMultiStarkProofWithFloorF (fuel enforceFloor : Nat)
-    (systemDigest claimsDigest : Digest32Words)
-    (sysBytes claimsBytes proofBytes : ByteList) : Nat :=
-  if digestWordsEqNat (packDigest (blake3HashBytes sysBytes)) systemDigest == 0 then 0
-  else if digestWordsEqNat (packDigest (blake3HashBytes claimsBytes)) claimsDigest == 0 then 0
-  else verifyBatchBytesCoreF fuel enforceFloor sysBytes claimsBytes proofBytes
-
-/-- Fuel-parameterized mirror of `MultiStark::verify_multi_stark_proof` under the production
-security floor (`enforceFloor = 1`). -/
-abbrev verifyMultiStarkProofPureF (fuel : Nat) (systemDigest claimsDigest : Digest32Words)
-    (sysBytes claimsBytes proofBytes : ByteList) : Nat :=
-  verifyMultiStarkProofWithFloorF fuel 1 systemDigest claimsDigest sysBytes claimsBytes proofBytes
-
-theorem verifyMultiStarkProofWithFloorF_64 (ef : Nat) (sd cd : Digest32Words)
-    (kb cb pb : ByteList) :
-    verifyMultiStarkProofWithFloorF 64 ef sd cd kb cb pb =
-      verifyMultiStarkProofWithFloor ef sd cd kb cb pb := by
-  unfold verifyMultiStarkProofWithFloorF verifyMultiStarkProofWithFloor
-  rw [verifyBatchBytesCoreF_64]
-
-theorem verifyMultiStarkProofPureF_64 (sd cd : Digest32Words) (kb cb pb : ByteList) :
-    verifyMultiStarkProofPureF 64 sd cd kb cb pb =
-      verifyMultiStarkProofPure sd cd kb cb pb :=
-  verifyMultiStarkProofWithFloorF_64 1 sd cd kb cb pb
+Reuses the canonical `Refine.Lenient.verifyMultiStarkProofWithFloorF` and
+`Refine.Lenient.verifyMultiStarkProofPureF` definitions from `Refine.Lenient.Mirror` (avoiding
+duplicate definitions). -/
 
 theorem verifyMultiStarkProofWithFloorF_eq_one_iff {fuel ef : Nat} {sd cd : Digest32Words}
     {kb cb pb : ByteList} :
@@ -505,6 +483,7 @@ theorem verify_multi_stark_proof_refinesF {fuel : Nat} {a b : Digest8}
     (Refine.repSys_mono e48 hSysRep) hClRep hClTotal evBat
     (hfb.mono hsub9) (hsamp.mono fun c hc => hsub9 hc)
   refine ⟨pb, ?_⟩
+  unfold verifyMultiStarkProofPureF
   rw [byteArray_of_list_toList, byteArray_of_list_toList, verifyMultiStarkProofWithFloorF_eq_one_iff]
   exact ⟨rfl, rfl, hcore⟩
 
@@ -806,31 +785,44 @@ theorem verify_multi_stark_proof_strict64 {a b : Digest8}
   by_cases heq : cb = cb₀
   · subst heq
     obtain ⟨pb, hp⟩ := hacc hcb₀
-    rw [verifyMultiStarkProofPureF_64] at hp
+    rw [congrFun (congrFun (congrFun (congrFun (congrFun verifyMultiStarkProofPureF_64 sd) cd) _) _) _] at hp
     exact .inl ⟨kb, cb, pb, sd, cd, lt_of_le_of_lt hkb (by decide),
       lt_of_lt_of_le hcb₀ (by decide), hsda, hcdb, hp⟩
   · exact .inr ⟨cb, heq,
       packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)⟩
 
-/-- **Strict `RecursionEntryH2` inhabitant** whenever every execution respects the strict fuel-64
-sampler cap and claims streams below `2 ^ 35` bytes (the exact domain of
-`RecursionEntryPure.verifyMultiStarkProofPure`). -/
-theorem recursionEntryH2_of_strict64
-    (hStrict : ∀ (a b : Digest8) (value : SourceValue Fp) (heap : Heap Fp) (calls : List (Call Fp)),
+/-- **Known-claims strict fuel-64 `OuterSourceHolds` corollary**: replaces any uninstantiable
+universal preimage-size assumption with an explicit verifier-side claims byte array `cb₀`
+(`cb₀.size < 2 ^ 35`, `packDigest8 (Address.blake3Pure cb₀) = b`) and `SampleBound 64` on the
+derived calls, yielding EITHER strict `RecursionEntryMirror a b` (`verifyMultiStarkProofPure = 1`)
+OR a concrete 256-bit BLAKE3 collision with `cb₀`. -/
+theorem outerSource_recursionEntry_strict64_knownClaims {key : Key} {sys : System Goldilocks Digest}
+    {T : FixedKeygen.FixedTrace Goldilocks}
+    {L : OuterLink recursionSource recursionEntry key sys T recursionEntryIndex
+      (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8]))}
+    (hret : retainedOkB retainedNamesRec L.cert = true)
+    {pre : BatchPreamble Goldilocks Digest} (h : OuterSourceHolds L pre) {a b : Digest8}
+    (hclaims : batchClaimsFp pre =
+      [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
+    (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
+    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b)
+    (h64 : ∀ (value : SourceValue Fp) (heap : Heap Fp) (calls : List (Call Fp)),
       ObsFn recursionSource.world recursionEntry
         [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls →
       FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39) →
-      SampleBound 64 calls ∧
-        (∀ cb : ByteArray, packDigest8 (Address.blake3Pure cb) = b → cb.size < 2 ^ 35)) :
-    RecursionEntryH2 (· ∈ retainedNamesRec) := by
-  refine ⟨fun a b value heap calls ob hb => ?_⟩
-  obtain ⟨h64, hsz⟩ := hStrict a b value heap calls ob hb
-  obtain ⟨kb, cb, sd, cd, hkb, hcb, -, -, hsda, -, hcbB, hcdb, -, -, -, hacc⟩ :=
-    verify_multi_stark_proof_refinesF ob hb h64
-  obtain ⟨pb, hp⟩ := hacc (hsz cb hcbB)
-  rw [verifyMultiStarkProofPureF_64] at hp
-  exact ⟨kb, cb, pb, sd, cd, lt_of_le_of_lt hkb (by decide), lt_of_le_of_lt hcb (by decide),
-    hsda, hcdb, hp⟩
+      SampleBound 64 calls) :
+    RecursionEntryMirror a b ∨
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+  have hM : RecursionMirrorH2 L.cert.compiled.Retained (fun a' b' =>
+      (a' = a ∧ b' = b) →
+      RecursionEntryMirror a' b' ∨
+        (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀)) := by
+    refine ⟨fun a' b' value heap calls ob hb hab => ?_⟩
+    rcases hab with ⟨rfl, rfl⟩
+    have hbRec : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39) :=
+      fun name hn j => hb name (retainedOkB_spec hret name hn) j
+    exact verify_multi_stark_proof_strict64 ob hbRec (h64 value heap calls ob hbRec) cb₀ hcb₀ hb₀
+  exact outerSource_mirror hM h hclaims ⟨rfl, rfl⟩
 
 /-! ## Axiom guards -/
 
@@ -874,8 +866,8 @@ theorem recursionEntryH2_of_strict64
 #guard_msgs (whitespace := lax) in
 #print axioms verify_multi_stark_proof_strict64
 
-/-- info: 'Refine.Outer.recursionEntryH2_of_strict64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.Outer.outerSource_recursionEntry_strict64_knownClaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms recursionEntryH2_of_strict64
+#print axioms outerSource_recursionEntry_strict64_knownClaims
 
 end Refine.Outer
