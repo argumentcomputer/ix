@@ -936,9 +936,13 @@ def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan
     finishPlainRcOptWith cfg front arrOwn (some ownJson) withPlan
   else
   let (deepBodies, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep front.fir
-  let deepOwn : Own.Plain.Program :=
-    { source := enriched, bodies := deepBodies, borrows := deepBorrows, uniqs := deepUniqs }
+  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
   let deepAttempt : Except Err ProducedOptRc := do
+    unless RcReplay.preferDeepOverFull deepBodies fbipBodies do
+      throw { stage := .cert, code := "own.plain",
+              message := "deep-unique FBIP did not improve static RC cost over standard FBIP" }
+    let deepOwn : Own.Plain.Program :=
+      { source := enriched, bodies := deepBodies, borrows := deepBorrows, uniqs := deepUniqs }
     (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork deepOwn.bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
     let ownJson := Own.Plain.Certificate.encodeFull front.fir deepOwn.bodies deepOwn.borrows deepOwn.uniqs
@@ -949,7 +953,6 @@ def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan
   match deepAttempt with
   | .ok p => pure p
   | .error _ =>
-  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
   let fbipOwn : Own.Plain.Program :=
     { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
   let fbipAttempt : Except Err ProducedOptRc := do

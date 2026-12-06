@@ -734,6 +734,67 @@ private def finishPlainRcArrayCert (cfg : Config) (front : ProducedFir)
       let arrOwn : Own.Plain.Program := { source := enriched, bodies }
       finishPlainRcArrayWith cfg front arrOwn (Own.Plain.Certificate.encode bodies) ll
 
+/-- Static RC operation counts across an ownership-annotated program, used by
+`preferDeepOverFull` to gate deep-uniqueness ownership against standard FBIP. -/
+structure RcOpCounts where
+  incs : Nat := 0
+  decs : Nat := 0
+  dynResets : Nat := 0
+  uniqResets : Nat := 0
+  dynReuses : Nat := 0
+  uniqReuses : Nat := 0
+  deriving Repr, DecidableEq
+
+def RcOpCounts.add (a b : RcOpCounts) : RcOpCounts :=
+  { incs := a.incs + b.incs
+    decs := a.decs + b.decs
+    dynResets := a.dynResets + b.dynResets
+    uniqResets := a.uniqResets + b.uniqResets
+    dynReuses := a.dynReuses + b.dynReuses
+    uniqReuses := a.uniqReuses + b.uniqReuses }
+
+mutual
+def countCodeRcOps : Own.Plain.Code → RcOpCounts
+  | .act (.inc _ n) k => RcOpCounts.add { incs := n } (countCodeRcOps k)
+  | .act (.dec _) k => RcOpCounts.add { decs := 1 } (countCodeRcOps k)
+  | .bind _ _ k | .dropSlot _ k | .ensureUnique _ _ k => countCodeRcOps k
+  | .reset _ _ _ _ u k =>
+    RcOpCounts.add (if u then { uniqResets := 1 } else { dynResets := 1 }) (countCodeRcOps k)
+  | .reuse _ _ _ _ u k =>
+    RcOpCounts.add (if u then { uniqReuses := 1 } else { dynReuses := 1 }) (countCodeRcOps k)
+  | .jp _ _ _ _ b k => RcOpCounts.add (countCodeRcOps b) (countCodeRcOps k)
+  | .case _ alts d =>
+    RcOpCounts.add (countAltsRcOps alts) (match d with | some c => countCodeRcOps c | none => {})
+  | .jmp .. | .ret .. | .tcall .. | .trap => {}
+
+def countAltsRcOps : List Own.Plain.Alt → RcOpCounts
+  | [] => {}
+  | .mk _ b :: rest => RcOpCounts.add (countCodeRcOps b) (countAltsRcOps rest)
+end
+
+def RcOpCounts.ofMap : Src.NatMap Own.Plain.Code → RcOpCounts
+  | .leaf => {}
+  | .node v z o =>
+    let mv := match v with | some c => countCodeRcOps c | none => {}
+    RcOpCounts.add mv (RcOpCounts.add (ofMap z) (ofMap o))
+
+/-- Cost gate choosing between the deep-uniqueness ownership proposal (`deepBodies`) and
+the standard borrow/FBIP proposal (`fullBodies`). Picks `deep` only when it Pareto-dominates
+`full` on static RC operations: no increase in `inc`, `dec`, or dynamic `reset`/`reuse`
+counts, and at least one strict reduction in dynamic RC ops or strict increase in
+statically-unique `reset`/`reuse` ops. -/
+def preferDeepOverFull (deepBodies fullBodies : Src.NatMap Own.Plain.Code) : Bool :=
+  let d := RcOpCounts.ofMap deepBodies
+  let f := RcOpCounts.ofMap fullBodies
+  let dDyn := d.dynResets + d.dynReuses
+  let fDyn := f.dynResets + f.dynReuses
+  let dUniq := d.uniqResets + d.uniqReuses
+  let fUniq := f.uniqResets + f.uniqReuses
+  d.incs ≤ f.incs &&
+    d.decs ≤ f.decs &&
+    dDyn ≤ fDyn &&
+    (dDyn < fDyn || d.incs < f.incs || d.decs < f.decs || dUniq > fUniq)
+
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate directly from an already-produced
 `ProducedFir` (unified 12/12 array-aware dispatch: array-using programs lower through
 `Own.Plain.Live.liveMapArr` + `Cfg.Rc.Public.lowerUnified`, while array-free programs follow
@@ -749,9 +810,13 @@ def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced
             message := "own.cert.check: ownership proposal or source domain refused" }
   let enriched := Own.Plain.enrichFirContracts front.src front.fir
   let (deepBodies, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep front.fir
-  let deepOwn : Own.Plain.Program :=
-    { source := enriched, bodies := deepBodies, borrows := deepBorrows, uniqs := deepUniqs }
+  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
   let deepAttempt : Except Err Produced := do
+    unless preferDeepOverFull deepBodies fbipBodies do
+      throw { stage := .cert, code := "own.plain",
+              message := "deep-unique FBIP did not improve static RC cost over standard FBIP" }
+    let deepOwn : Own.Plain.Program :=
+      { source := enriched, bodies := deepBodies, borrows := deepBorrows, uniqs := deepUniqs }
     (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork deepOwn.bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
     let ownJson := Own.Plain.Certificate.encodeFull front.fir deepOwn.bodies deepOwn.borrows deepOwn.uniqs
@@ -762,7 +827,6 @@ def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced
   match deepAttempt with
   | .ok produced => pure produced
   | .error _ =>
-  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
   let fbipOwn : Own.Plain.Program :=
     { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
   let fbipAttempt : Except Err Produced := do
