@@ -1,6 +1,8 @@
 import IxCC.X86.Exe.Bytes.Proof.Main
 import IxCC.Exe.Cert.Proof
+import IxCC.Exe.CertShaped
 import IxCC.Exe.Bytes.RcExe
+import IxCC.Exe.Bytes.Kept
 import IxCC.Shape.Src.ByteCheck
 
 /-! The standard-input shell (`X86/Exe/Bytes.lean`): the platform's `read`
@@ -156,3 +158,30 @@ lemmas. Every theorem's axiom set, exactly. -/
 
 /-- info: 'IxCC.SrcShape.byteNotGoesWrong_of_cert_enum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.byteNotGoesWrong_of_cert_enum
+
+/-- info: 'IxCC.Exe.Bytes.byte_shell_kept_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.byte_shell_kept_safe
+
+/-- info: 'IxCC.Exe.Bytes.byte_shell_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.byte_shell_kept
+
+/-- info: 'IxCC.Exe.Bytes.byte_shell_trailer_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.byte_shell_trailer_sound
+
+/-- info: 'IxCC.Exe.Bytes.byte_shell_trailer_unspecified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.byte_shell_trailer_unspecified
+
+/-- info: 'IxCC.Exe.Bytes.byte_exe_trailer_allT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.byte_exe_trailer_allT
+
+/-- info: 'IxCC.Exe.Bytes.Rc.byte_exe_trailer_allT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.Rc.byte_exe_trailer_allT
+
+/-- info: 'IxCC.Exe.Bytes.Opt.byte_exe_trailer_allT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.Opt.byte_exe_trailer_allT
+
+/-- info: 'IxCC.Exe.Bytes.RcOpt.byte_exe_trailer_allT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.RcOpt.byte_exe_trailer_allT
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound

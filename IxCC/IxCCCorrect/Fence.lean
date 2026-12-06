@@ -1103,3 +1103,19 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_bytes_of_decided' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_bytes_of_decided
+
+/-! ## Shipped `--stdin` (`verifyExeBytesGroundedBytes`) `LayoutIs ∧ Tier1Stdin ∧ Tier2` -/
+
+/-- info: 'IxCC.Correct.layoutIs_trailer_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.layoutIs_trailer_bytes
+
+/-- info: 'IxCC.Correct.sysAllowedStdin_of_byteExeOutcomeT' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Correct.sysAllowedStdin_of_byteExeOutcomeT
+
+/-- info: 'IxCC.Correct.groundShapeCheckStdinA_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckStdinA_sound
+
+/-- info: 'IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGroundedBytes' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGroundedBytes

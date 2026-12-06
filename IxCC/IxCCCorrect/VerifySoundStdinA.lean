@@ -775,19 +775,19 @@ theorem tier1StdinClauses_of_outcomeTA {claim : Claim} {addrs : BytesAddrs} {r :
   · exact ⟨.inl (stdout_of_byteTrapReported htrap),
       fun hexit => absurd hexit (exit_ne_zero_of_byteTrapReported htrap)⟩
 
-private theorem view_nat_ne_none_of_viewOf {ctors : List Lam.CtorInfo}
+theorem view_nat_ne_none_of_viewOf {ctors : List Lam.CtorInfo}
     {tys : Nat → Option (Rt.Sig × Rt.FoTy)}
     (hty : tys 0 = some ({}, .nat)) (n : Nat) :
     Rt.viewOf ctors tys 0 (some (.nat n)) ≠ none := by
   simp [Rt.viewOf, hty, Rt.tagify]
 
-private theorem view_nat_ne_none_of_treeViewOf {ctors : List Lam.CtorInfo}
+theorem view_nat_ne_none_of_treeViewOf {ctors : List Lam.CtorInfo}
     {tys : Nat → Option (Rt.Sig × Rt.FoTy)}
     (hty : tys 0 = some ({}, .nat)) (n : Nat) :
     Recheck.RcReplay.treeViewOf ctors tys 0 (some (.nat n)) ≠ none := by
   simp [Recheck.RcReplay.treeViewOf, hty, Rt.Rc.Procs.Readback.treeView]
 
-private theorem byteNotStuck_of_groundShapeRA {r : EnvReading}
+theorem byteNotStuck_of_groundShapeRA {r : EnvReading}
     {src : Program} {checked : Src.Relevance.Checked}
     {view : Nat → Option Obs → Option (Option Obs)}
     {ids : Exe.ByteArrayIds} {target : Ixon.Address} {addrs : BytesAddrs} {abi : Abi}

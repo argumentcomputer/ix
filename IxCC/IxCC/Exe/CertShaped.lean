@@ -1710,4 +1710,161 @@ theorem checkArtifactShapeBytes_notStuck {a : Recheck.Artifact} {sc : SrcShape.C
       · cases h
       · split at h <;> cases h
 
+/-- Unpacks a successful `checkArtifactGroundedBytes` check into non-BigNat, root 0 `ByteArrayIds`,
+extracted relevance annotation, and `IxCC.Correct.groundShapeCheckStdinA = .ok abi`. -/
+theorem checkArtifactGroundedBytes_spec {inp : Recheck.Input} {policy : CompilePolicy}
+    {target : Ixon.Address} {certText : String} {a : Recheck.Artifact} {sc : SrcShape.Cert}
+    {abi : IxCC.Correct.Abi}
+    (h : checkArtifactGroundedBytes inp policy target certText a sc = .ok abi) :
+    BigNatReplay.isBigNatCertText certText = false ∧
+    ∃ (r0 : Recheck.Root) (ids : Exe.ByteArrayIds) (ann : Src.Relevance.Ann),
+      a.roots.head? = some r0 ∧
+      Exe.rootByteArrayIds? a.src r0 = some ids ∧
+      relevanceOfCertText policy certText = .ok ann ∧
+      IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target =
+        .ok abi := by
+  unfold checkArtifactGroundedBytes at h
+  cases hbn : BigNatReplay.isBigNatCertText certText with
+  | true =>
+    simp only [hbn, ↓reduceIte] at h
+    cases h
+  | false =>
+    simp only [hbn, Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨r0, hr0E, h⟩ := except_bind_ok h
+    have hr0 := optionToExcept_ok hr0E
+    obtain ⟨ids, hidsE, h⟩ := except_bind_ok h
+    have hids := optionToExcept_ok hidsE
+    obtain ⟨ann, hann, h⟩ := except_bind_ok h
+    cases hgs : IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target with
+    | error _ => rw [hgs] at h; cases h
+    | ok abi' =>
+      rw [hgs] at h
+      cases h
+      exact ⟨rfl, r0, ids, ann, hr0, hids, hann, hgs⟩
+
+/-- **End-to-end soundness of `verifyExeBytesGroundedBytes` at arbitrary kernel `limits`**
+(Mode `0x01` and Mode `0x02`, across all four certified `--stdin` replay paths: zero-RC/immortal,
+plain-RC, zero-RC `--opt`, and plain-RC `--opt`, both cons-list and native-array layouts):
+matching `verifyExeBytesGrounded_sound`, gives exact trailer verification (`checkTrailer`),
+`StdinReplayAccepted` (`KF-4` seed-closure, canonical relevance, replay), `Exe.buildBytesFor`,
+HOOK (a) `checkArtifactShapeBytes`, AND HOOK (b) `groundShapeCheckStdinA`. -/
+theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {vg : VerifiedExeGrounded}
+    (h : verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits = .ok vg) :
+    vg.verified.isBigNat = false ∧
+    vg.verified.exeKind = .bytes ∧
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (a : Recheck.Artifact) (r0 : Recheck.Root) (ids : Exe.ByteArrayIds)
+      (ann : Src.Relevance.Ann) (inpExe : X86.Exe.Input)
+      (ce : X86.Exe.Bytes.Certified inpExe),
+      let v := vg.verified
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      v.coreSize = ce.checked.bytes.size ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        limits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      StdinReplayAccepted cfg inp v.claim certText a limits ∧
+      Exe.buildBytesFor a v.layout (allowArr := v.claim.policy == .plainRc) = .ok ⟨inpExe, ce⟩ ∧
+      checkTrailer ce.checked.bytes payloadBytes exeBytes = true ∧
+      checkArtifactShapeBytes a = .ok vg.shapeCert ∧
+      a.roots.head? = some r0 ∧
+      Exe.rootByteArrayIds? a.src r0 = some ids ∧
+      relevanceOfCertText v.claim.policy certText = .ok ann ∧
+      IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0)
+        ids vg.shapeCert v.claim.target = .ok vg.abi := by
+  unfold verifyExeBytesGroundedBytes at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  have hext := except_mapError_ok hextM
+  obtain ⟨mode, -, h⟩ := except_bind_ok h
+  cases hm1 : (mode == modeRecheck) with
+  | true =>
+    simp only [hm1, ↓reduceIte] at h
+    obtain ⟨payload, -, h⟩ := except_bind_ok h
+    obtain ⟨_, hkindU, h⟩ := except_bind_ok h
+    have hkind : payload.exeKind = .bytes := by
+      have hk := requireBool_ok hkindU
+      cases hk' : payload.exeKind with
+      | bytes => rfl
+      | plain => rw [hk'] at hk; cases hk
+      | machine => rw [hk'] at hk; cases hk
+    obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+    have hclm := optionToExcept_ok hclmE
+    obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+    obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+    obtain ⟨certText, -, h⟩ := except_bind_ok h
+    obtain ⟨equations, -, h⟩ := except_bind_ok h
+    obtain ⟨inp, hing, h⟩ := except_bind_ok h
+    obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+    have hIdCheck := requireBool_ok hIdU
+    simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+    obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+    obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+    obtain ⟨⟨inpExe, ce⟩, hbuild, h⟩ := except_bind_ok h
+    obtain ⟨_, htrU, h⟩ := except_bind_ok h
+    have htr := requireBool_ok htrU
+    simp only [Bool.and_eq_true, beq_iff_eq] at htr
+    obtain ⟨hcoreEq, hchk⟩ := htr
+    obtain ⟨sc, hshape, h⟩ := except_bind_ok h
+    obtain ⟨abi, hground, h⟩ := except_bind_ok h
+    cases h
+    obtain ⟨-, r0, ids, ann, hr0, hids, hann, hgs⟩ := checkArtifactGroundedBytes_spec hground
+    rw [hcoreEq] at hext
+    exact ⟨rfl, hkind, payloadBytes, payload, envBytes, equations, certText, inp, a, r0, ids, ann,
+      inpExe, ce, hext, rfl, hclm, hing, henvRoot, hroleAddr,
+      verifyCertSinglePassBytes_sound hsingle, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
+  | false =>
+    simp only [hm1, Bool.false_eq_true, ↓reduceIte] at h
+    cases hm2 : (mode == modeSuccinct) with
+    | true =>
+      simp only [hm2, ↓reduceIte] at h
+      obtain ⟨m02, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨payload, -, h⟩ := except_bind_ok h
+      obtain ⟨_, hkindU, h⟩ := except_bind_ok h
+      have hkind : payload.exeKind = .bytes := by
+        have hk := requireBool_ok hkindU
+        cases hk' : payload.exeKind with
+        | bytes => rfl
+        | plain => rw [hk'] at hk; cases hk
+        | machine => rw [hk'] at hk; cases hk
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+      have hclm := optionToExcept_ok hclmE
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+      obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+      obtain ⟨certText, -, h⟩ := except_bind_ok h
+      obtain ⟨equations, -, h⟩ := except_bind_ok h
+      obtain ⟨inp, hing, h⟩ := except_bind_ok h
+      obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+      have hIdCheck := requireBool_ok hIdU
+      simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+      obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+      obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+      obtain ⟨⟨inpExe, ce⟩, hbuild, h⟩ := except_bind_ok h
+      obtain ⟨_, htrU, h⟩ := except_bind_ok h
+      have htr := requireBool_ok htrU
+      simp only [Bool.and_eq_true, beq_iff_eq] at htr
+      obtain ⟨hcoreEq, hchk⟩ := htr
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨sc, hshape, h⟩ := except_bind_ok h
+      obtain ⟨abi, hground, h⟩ := except_bind_ok h
+      cases h
+      obtain ⟨-, r0, ids, ann, hr0, hids, hann, hgs⟩ := checkArtifactGroundedBytes_spec hground
+      rw [hcoreEq] at hext
+      exact ⟨rfl, hkind, payloadBytes, payload, envBytes, equations, certText, inp, a, r0, ids, ann,
+        inpExe, ce, hext, rfl, hclm, hing, henvRoot, hroleAddr,
+        verifyCertSinglePassBytes_sound hsingle, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
+    | false =>
+      simp only [hm2, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
+
 end IxCC.Exe.Cert
