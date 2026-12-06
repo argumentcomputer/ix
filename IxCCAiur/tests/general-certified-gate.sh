@@ -36,7 +36,8 @@ if ! compile_default natCase "$output/natCase.default.ixa" "$output/natCase.defa
    ! grep -Fq 'general-certified-checks: mandatoryOk=true' "$output/natCase.default.log" ||
    ! grep -Fq '"certified_build": true' "$output/natCase.default.ixa.pin.json" ||
    ! grep -Fq '"certified_artifact": true' "$output/natCase.default.ixa.pin.json" ||
-   ! grep -Fq '"ground_check_ok": true' "$output/natCase.default.ixa.pin.json"; then
+   ! grep -Fq '"ground_check_ok": true' "$output/natCase.default.ixa.pin.json" ||
+   ! grep -Fq '"entry_index": 0' "$output/natCase.default.ixa.pin.json"; then
   cat "$output/natCase.default.log" >&2
   if [[ -f "$output/natCase.default.ixa.pin.json" ]]; then
     cat "$output/natCase.default.ixa.pin.json" >&2

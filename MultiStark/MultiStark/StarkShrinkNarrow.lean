@@ -4,7 +4,7 @@ import Aiur.Library.Option
 import Aiur.Library.Field.Goldilocks
 import Aiur.Artifact
 import Aiur.Trace.Export
-import Blake3.Rust
+import Blake3.Pure
 import MultiStark.Program
 import MultiStark.Modules.ProofDeserialize
 import MultiStark.Modules.SystemDeserialize
@@ -217,7 +217,7 @@ def source (key : ByteArray) : Modules.Program Nat :=
   let words := padded.size / 4
   let literal (n : Nat) : Generic.Expr Nat := .literal n
   let row (values : List Nat) : Generic.Expr Nat := .array (values.map literal)
-  let digest := (Blake3.Rust.hash key).val
+  let digest := (Blake3.Pure.hash key).val
   let tables : List (Generic.Table Nat) := [
     ⟨"key_inputs", .tuple [.field], (List.range words).map fun i => .tuple [literal i]⟩,
     ⟨"key_values", .array .field 4, (List.range words).map fun i =>

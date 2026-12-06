@@ -159,6 +159,15 @@ def CompiledLeafConfig.matchesChildClaim (cfg : CompiledLeafConfig) (claimDigest
     (claimsBytes : ByteArray) : Prop :=
   decodeClaims claimsBytes = .ok #[compiledLeafClaimWords cfg.verifyIdx claimDigest]
 
+/-- Bridge from `Ix.Cert.MultiStark.decodeClaims` (`CompiledLeafConfig.matchesChildClaim`) to
+CertiFRI's `CertiFri.P3.Wire.decodeClaims` via `Ix.Cert.MultiStark.decodeClaims_ok_implies_wire`. -/
+theorem CompiledLeafConfig.matchesChildClaim_implies_wire (cfg : CompiledLeafConfig)
+    (claimDigest : Address) (claimsBytes : ByteArray)
+    (h : cfg.matchesChildClaim claimDigest claimsBytes) :
+    CertiFri.P3.Wire.decodeClaims claimsBytes =
+      some #[compiledLeafClaimWords cfg.verifyIdx claimDigest] :=
+  Ix.Cert.MultiStark.decodeClaims_ok_implies_wire claimsBytes _ h
+
 /-- A `VerifiedChildProof` is a compiled-leaf proof matching `cfg` on `claimDigest`. -/
 def CompiledLeafConfig.leafProofMatches (cfg : CompiledLeafConfig) (vp : VerifiedChildProof)
     (claimDigest : Address) : Prop :=
@@ -2345,6 +2354,10 @@ end Ix.Cert.Aggr.CompiledLeaf
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_runOrViewCollision_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_runOrViewCollision_nil
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig.matchesChildClaim_implies_wire' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig.matchesChildClaim_implies_wire
 
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_seedStoredAt_empty_false' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

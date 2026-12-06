@@ -1804,7 +1804,7 @@ theorem circuitRowWeightFixedModel_eq
 For every Protocol `v6` `IxVM` verifying key `vkBytes` accepted by `parseIxvmKey`:
 1. The baked-in digest words `DIGEST_0..7` in `FlatIxvmTables.ofParsed pk (Address.blake3Pure vkBytes).hash`
    equal `packDigest8 (Address.blake3Pure vkBytes)` identically (preserving the `allowed_digest` ABI);
-2. The flat tables have exact sizes (`circuits.size = pk.circuits.size`, `tlimbs.size = 18 + 7 * N`,
+2. The flat tables have exact sizes (`circuits.size = pk.circuits.size`, `tlimbs.size = 19 + 7 * N`,
    `prepCap` matching `pk.preprocessedCommit`);
 3. For every circuit `ci < pk.circuits.size`, the flat `nodes`, `ids`, `lookups`, and 13-field
    `circuits` rows reproduce `pk.circuits[ci]` with exact `stage2Width` and `constraintCount`;
@@ -1864,6 +1864,138 @@ theorem tabledSys_eq_readSystem {vkBytes : ByteArray} {pk : ParsedIxvmKey}
     refine ⟨heq, fun w hw => ?_⟩
     rw [heq] at hw
     exact circuitRowWeightKLane_bounds hw
+
+/-- The longest lookup message length baked into `FixedIxvmKey`'s `MSG_LEN` constant
+(minimum `3`, matching `StarkVerifier::message_len_max(circuits, 3)`). -/
+def fixedMsgLen (pk : ParsedIxvmKey) : Nat :=
+  pk.circuits.foldl (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3
+
+private theorem foldl_max_spec {α : Type} (f : α → Nat) (xs : List α) (init : Nat) :
+    init ≤ xs.foldl (fun a x => max a (f x)) init ∧
+    (∀ x ∈ xs, f x ≤ xs.foldl (fun a x => max a (f x)) init) ∧
+    (xs.foldl (fun a x => max a (f x)) init = init ∨
+      ∃ x ∈ xs, f x = xs.foldl (fun a x => max a (f x)) init) := by
+  induction xs generalizing init with
+  | nil => exact ⟨Nat.le_refl _, fun _ h => by simp at h, Or.inl rfl⟩
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    obtain ⟨h1, h2, h3⟩ := ih (max init (f x))
+    refine ⟨Nat.le_trans (Nat.le_max_left _ _) h1, ?_, ?_⟩
+    · intro y hy
+      rcases List.mem_cons.mp hy with rfl | hy'
+      · exact Nat.le_trans (Nat.le_max_right _ _) h1
+      · exact h2 y hy'
+    · rcases h3 with hEq | ⟨y, hy, hfy⟩
+      · rw [hEq]
+        by_cases hle : f x ≤ init
+        · exact Or.inl (Nat.max_eq_left hle)
+        · exact Or.inr ⟨x, List.mem_cons_self, (Nat.max_eq_right (Nat.le_of_not_le hle)).symm⟩
+      · exact Or.inr ⟨y, List.mem_cons_of_mem _ hy, hfy⟩
+
+private theorem array_foldl_eq_toList_foldl {α β : Type} (f : β → α → β) (init : β) (a : Array α) :
+    a.foldl f init = a.toList.foldl f init := by
+  simp [Array.foldl_toList]
+
+/-- `fixedMsgLen pk` is the exact maximum of `3` and all lookup argument arities across
+`pk.circuits`, and equals the same fold over `pk.circuits.map sysCircuitDataToSysCircuit`. -/
+theorem fixedMsgLen_spec (pk : ParsedIxvmKey) :
+    3 ≤ fixedMsgLen pk ∧
+    (∀ c ∈ pk.circuits, ∀ lk ∈ c.lookups, lk.args.size ≤ fixedMsgLen pk) ∧
+    (fixedMsgLen pk = 3 ∨
+      ∃ c ∈ pk.circuits, ∃ lk ∈ c.lookups, lk.args.size = fixedMsgLen pk) ∧
+    fixedMsgLen pk =
+      (pk.circuits.map sysCircuitDataToSysCircuit).foldl
+        (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3 := by
+  have houter : ∀ (cs : List SysCircuitData) (init : Nat),
+      init ≤ cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init ∧
+      (∀ c ∈ cs, ∀ lk ∈ c.lookups.toList,
+        lk.args.size ≤ cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init) ∧
+      (cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init = init ∨
+        ∃ c ∈ cs, ∃ lk ∈ c.lookups.toList,
+          lk.args.size = cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init) := by
+    intro cs
+    induction cs with
+    | nil => intro init; exact ⟨Nat.le_refl _, fun _ h => by simp at h, Or.inl rfl⟩
+    | cons c cs ih =>
+      intro init
+      simp only [List.foldl_cons]
+      let mid := c.lookups.toList.foldl (fun a lk => max a lk.args.size) init
+      obtain ⟨hm1, hm2, hm3⟩ := foldl_max_spec (fun lk : SysLookupData => lk.args.size) c.lookups.toList init
+      obtain ⟨hr1, hr2, hr3⟩ := ih mid
+      refine ⟨Nat.le_trans hm1 hr1, ?_, ?_⟩
+      · intro c' hc' lk hlk
+        rcases List.mem_cons.mp hc' with rfl | hc''
+        · exact Nat.le_trans (hm2 lk hlk) hr1
+        · exact hr2 c' hc'' lk hlk
+      · rcases hr3 with hEq | ⟨c', hc', lk, hlk, hlkEq⟩
+        · rw [hEq]
+          rcases hm3 with hmEq | ⟨lk, hlk, hlkEq⟩
+          · exact Or.inl hmEq
+          · exact Or.inr ⟨c, List.mem_cons_self, lk, hlk, hlkEq⟩
+        · exact Or.inr ⟨c', List.mem_cons_of_mem _ hc', lk, hlk, hlkEq⟩
+  have hfoldEq : fixedMsgLen pk =
+      pk.circuits.toList.foldl
+        (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) 3 := by
+    unfold fixedMsgLen
+    simp only [array_foldl_eq_toList_foldl]
+  obtain ⟨h1, h2, h3⟩ := houter pk.circuits.toList 3
+  rw [← hfoldEq] at h1 h2 h3
+  refine ⟨h1, fun c hc lk hlk => h2 c (Array.mem_toList_iff.mpr hc) lk (Array.mem_toList_iff.mpr hlk),
+    ?_, ?_⟩
+  · rcases h3 with h3 | ⟨c, hc, lk, hlk, hEq⟩
+    · exact Or.inl h3
+    · exact Or.inr ⟨c, Array.mem_toList_iff.mp hc, lk, Array.mem_toList_iff.mp hlk, hEq⟩
+  · rw [hfoldEq]
+    simp only [array_foldl_eq_toList_foldl, Array.toList_map]
+    have hmap : ∀ (cs : List SysCircuitData) (init : Nat),
+        cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init =
+        (cs.map sysCircuitDataToSysCircuit).foldl
+          (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init := by
+      intro cs
+      induction cs with
+      | nil => intro _; rfl
+      | cons c cs ih =>
+        intro init
+        simp only [List.map_cons, List.foldl_cons, sysCircuitDataToSysCircuit, Array.toList_map]
+        have hinner : ∀ (lks : List SysLookupData) (a0 : Nat),
+            lks.foldl (fun a lk => max a lk.args.size) a0 =
+            (lks.map sysLookupDataToCompiled).foldl (fun a lk => max a lk.args.size) a0 := by
+          intro lks
+          induction lks with
+          | nil => intro _; rfl
+          | cons lk lks ihl =>
+            intro a0
+            simp only [List.map_cons, List.foldl_cons, sysLookupDataToCompiled]
+            exact ihl _
+        rw [hinner c.lookups.toList init]
+        exact ih _
+    exact hmap pk.circuits.toList 3
+
+/-- **Row-budget metadata equivalence (`tabledSys_row_budget_eq`)**:
+for every `vkBytes` accepted by `parseIxvmKey`, the flat `circuits` table row at index `6`
+(`key_circuit(ci)[6]`, read by `FixedIxvmKey::shard_budget_rows_fixed`) equals
+`pk.circuits[ci].lookups.size = (sysCircuitDataToSysCircuit pk.circuits[ci]).lookups.size`,
+and `fixedMsgLen pk` (baked into `FixedIxvmKey`'s `MSG_LEN` constant read by
+`FixedIxvmKey::assert_row_budget_fixed`) equals the maximum of `3` and all lookup arities in
+`pk.circuits.map sysCircuitDataToSysCircuit`. -/
+theorem tabledSys_row_budget_eq {vkBytes digestBytes : ByteArray} {pk : ParsedIxvmKey}
+    (hparse : parseIxvmKey vkBytes = .ok pk) :
+    let tbl := FlatIxvmTables.ofParsed pk digestBytes
+    (∀ (ci : Nat) (hci : ci < pk.circuits.size),
+      ∃ row, tbl.circuits[ci]? = some row ∧
+        row[6]? = some pk.circuits[ci].lookups.size ∧
+        pk.circuits[ci].lookups.size = (sysCircuitDataToSysCircuit pk.circuits[ci]).lookups.size) ∧
+    (3 ≤ fixedMsgLen pk ∧
+      (∀ c ∈ pk.circuits, ∀ lk ∈ c.lookups, lk.args.size ≤ fixedMsgLen pk) ∧
+      fixedMsgLen pk =
+        (pk.circuits.map sysCircuitDataToSysCircuit).foldl
+          (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3) := by
+  obtain ⟨_, hidxSz, _, _⟩ := parseIxvmKey_invariants hparse
+  obtain ⟨h3, hle, _, heq⟩ := fixedMsgLen_spec pk
+  refine ⟨fun ci hci => ?_, h3, hle, heq⟩
+  obtain ⟨sp, _, hrow, _, _, _⟩ := flatTables_circuit_lookup pk digestBytes ci hci
+  refine ⟨_, hrow, rfl, ?_⟩
+  simp [sysCircuitDataToSysCircuit]
 
 /-! ## 5. Universal Kernel-Checked AST Pins (`FixedIxvmAggregateProgramAstPinned`) -/
 
@@ -1950,6 +2082,15 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
   fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_batch_fixed" fixedVerifyBatchRequiredCalls 7 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_batch_bounds_fixed"
     ["lookups_ok_fixed", "circuit_row_weights_fixed", "StarkVerifier::batch_rows"] 1 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "shard_budget_rows_fixed"
+    ["shard_budget_rows_fixed", "StarkVerifier::pow2", "UInt8::to_field", "key_circuit",
+     "StarkVerifier::checked_add", "UInt64::from_field"] 0 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "batch_budget_rows_fixed"
+    ["shard_budget_rows_fixed", "batch_budget_rows_fixed"] 0 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_row_budget_fixed"
+    ["batch_budget_rows_fixed", "StarkVerifier::checked_add", "UInt64::from_field",
+     "StarkVerifier::checked_mul", "StarkVerifier::rows_budget_le",
+     "StarkVerifier::budget_le"] 1 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "circuit_row_weights_fixed"
     ["key_circuit", "circuit_memseg_width_fixed", "circuit_call_pulls_fixed",
      "StarkVerifier::call_pull_weight", "Fields::is_zero",
@@ -2209,6 +2350,18 @@ theorem mutated_fixed_drop_klane_weight_fails_pin :
     FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoKLaneWeight = false := by
   decide
 
+/-- `aggregateSourceFixedTemplate` with `FixedIxvmKey::assert_row_budget_fixed` replaced by a
+constant `1` (dropping the `2^39` fail-closed row/lookup budget assertion). -/
+def mutatedFixedSourceNoRowBudget : Modules.Program Nat :=
+  mutateModuleFn aggregateSourceFixedTemplate "FixedIxvmKey" "assert_row_budget_fixed" (.literal 1)
+
+/-- **Negative Control (Fail-Closed `2^39` Row/Lookup Budget):** Dropping
+`FixedIxvmKey::assert_row_budget_fixed`'s row/lookup budget assertion breaks
+`FixedIxvmAggregateProgramAstPinned`. -/
+theorem mutated_fixed_drop_row_budget_fails_pin :
+    FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoRowBudget = false := by
+  decide
+
 /-! ## 7. Stage-Isolated End-to-End Composition for Fixed-`IxVM`-VK Aggregator -/
 
 /-- **Stage-Isolated Headline Theorem for Fixed-`IxVM`-VK Aggregator (`aggregated_root_sound_fixed_ixvm`):**
@@ -2337,6 +2490,14 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.tabledSys_eq_readSystem
 
+/-- info: 'Ix.Cert.Aggr.fixedMsgLen_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.fixedMsgLen_spec
+
+/-- info: 'Ix.Cert.Aggr.tabledSys_row_budget_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.tabledSys_row_budget_eq
+
 /-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ast_pinned' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceFixedTemplate_ast_pinned
@@ -2384,6 +2545,10 @@ end Ix.Cert.Aggr
 /-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin
+
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin
 
 /-- info: 'Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

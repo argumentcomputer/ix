@@ -1,5 +1,8 @@
 import Ix.Cert.Aggr.EndToEnd
 import Ix.Cert.Aggr.HandwrittenIxvmBridge
+import Ix.Cert.Aggr.CompiledLeaf
+import Ix.Cert.Aggr.FixedIxvmKey
+import Ix.Cert.Aggr.HandwrittenAggrPcd
 
 /-! # Aggregation & Dynamic-Linking Model Audit Surface (`Ix.Cert.Aggr.Audit`)
 
@@ -746,3 +749,40 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_no_axioms_model
 /-- info: 'Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_seeds_inhabited' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_seeds_inhabited
+
+-- 7. CompiledLeaf, FixedIxvmKey, and HandwrittenAggrPcd axiom fences
+-- (NOTE: `#print axioms` only — no new `#check` commands so `StatementClosureManifest` remains intact)
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig.matchesChildClaim_implies_wire' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig.matchesChildClaim_implies_wire
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf128CapCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf128CapCheck_sound
+/-- info: 'Ix.Cert.Aggr.tabledSys_eq_readSystem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.tabledSys_eq_readSystem
+/-- info: 'Ix.Cert.Aggr.tabledSys_row_budget_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.tabledSys_row_budget_eq
+/-- info: 'Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin
+/-- info: 'Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.twoKeyTightErr_sum_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.twoKeyTightErr_sum_bits_123
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.parametric_aggr_pcd_depth_tight_core_capped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.parametric_aggr_pcd_depth_tight_core_capped
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_tight
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_tight
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_ix_aggr_ixvm_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_ix_aggr_ixvm_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.parametric_childKnowledge_of_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.parametric_childKnowledge_of_closed

@@ -77,7 +77,11 @@ private def passingCutover : CertifiedCutoverReport where
 private def refused (r : CertifiedCutoverReport) (reason : String) : Bool :=
   !r.mandatoryOk && r.failedMandatory == [reason]
 
+private def strictRefused (r : CertifiedCutoverReport) (reason : String) : Bool :=
+  !r.strictOk && r.failedStrict == [reason]
+
 #guard passingCutover.mandatoryOk && passingCutover.failedMandatory.isEmpty
+#guard passingCutover.strictOk && passingCutover.failedStrict.isEmpty
 #guard refused { passingCutover with base := { passingBase with noConstFold := false } } "noConstFold"
 #guard refused { passingCutover with unfusedOnlyOk := false } "unfusedOnly(!inlineFuse)"
 #guard refused { passingCutover with fuelFloor55Ok := false } "fuelFloor>=2^55"
@@ -88,6 +92,10 @@ private def refused (r : CertifiedCutoverReport) (reason : String) : Bool :=
 #guard refused { passingCutover with frontPureVerifyRootNameOk := false } "h3:rootNameVerify"
 #guard refused { passingCutover with bytesPrimWorldOk := false } "checkBytesPrimWorld"
 #guard refused { passingCutover with noRecursivePtrEqWrapsOk := false } "noRecursivePtrEqWraps"
+#guard refused { passingCutover with certifiedBindingsAllowlistOk := false } "certifiedBindingsAllowlist"
+#guard strictRefused { passingCutover with certifiedBindingsAllowlistOk := false } "certifiedBindingsAllowlist"
+#guard strictRefused { passingCutover with ptrEqCtorBoundedOk := false } "ptrEqCtorBounded"
+#guard ({ passingCutover with ptrEqCtorBoundedOk := false }).mandatoryOk
 #guard checkNoUncertifiedPasses false false false false
 #guard !checkNoUncertifiedPasses true false false false
 #guard !checkNoUncertifiedPasses false true false false

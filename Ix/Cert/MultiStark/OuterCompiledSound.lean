@@ -229,6 +229,180 @@ theorem verifyEp1BalancedCompiled_sound_bits_124_ep1
   exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hacc,
     fun _ hk => verifyEp1BalancedCompiled_sound_bits_124 h hdec hk⟩
 
+/-! ## Preset-polymorphic 124-bit helpers & strict (`rejectInactivePreprocessed := true`) compiled verifier -/
+
+/-- CertiFRI's 124-bit checked compact single-proof soundness for an imported key, at every outer
+preset (`balanced`, `compact` = `.ultraZk`, `fast`). -/
+theorem outerSoundImportedBits124_of_check {P : Profile} {pre : Preset} {vkBytes : ByteArray}
+    {T : FixedTrace Goldilocks} (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast)
+    (hchk : P.keyChecksOneShardImported pre vkBytes T false true = true) :
+    ∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
+      OuterSoundImportedBits124 P vkBytes k sys T := by
+  rcases hpre with rfl | rfl | rfl
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124
+      hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZk_checked_plain_field_base_bits_124
+      hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Fast_checked_plain_field_base_bits_124
+      hchk
+
+/-- CertiFRI's 124-bit checked compact single-proof soundness for a key without fixed traces, at
+every outer preset (`balanced`, `compact` = `.ultraZk`, `fast`). -/
+theorem outerSoundNoFixedBits124_of_check {P : Profile} {pre : Preset} {vkBytes : ByteArray}
+    {k : Key} (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast)
+    (hdec : decodeKey vkBytes = some k) (hchk : P.keyChecksOneShardNoFixed pre k true = true) :
+    ∃ sys, k.toSystem = some sys ∧ OuterSoundNoFixedBits124 P vkBytes k sys := by
+  rcases hpre with rfl | rfl | rfl
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124
+      hdec hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZk_noFixed_checked_plain_field_base_bits_124
+      hdec hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Fast_noFixed_checked_plain_field_base_bits_124
+      hdec hchk
+
+/-- **124-bit soundness of strict transparent outer acceptance (`outerAcceptsStrict false`)**:
+when `outerAcceptsStrict false profile` accepts and `outerKeyCheck false profile` holds on the
+fixed traces, `OuterSoundImportedBits124` or `OuterSoundNoFixedBits124` holds under
+`outerProfileStrict false` (`rejectInactivePreprocessed = true`). -/
+theorem outerVerify_strict_sound_bits_124 {profile : String} {key claims proof fixed : ByteArray}
+    (h : outerAcceptsStrict false profile key claims proof = true)
+    (hk : outerKeyCheck false profile key fixed = true) :
+    ∃ P, outerProfileStrict false profile = some P ∧
+      P.verifyCompactSingleBytes key claims proof = true ∧
+      ((∃ T k sys, fixedTraceOfBytes fixed = some T ∧ decodeKey key = some k ∧
+          k.toSystem = some sys ∧ OuterSoundImportedBits124 P key k sys T) ∨
+        (∃ k sys, decodeKey key = some k ∧ k.toSystem = some sys ∧
+          OuterSoundNoFixedBits124 P key k sys)) := by
+  obtain ⟨P, pre, k, hP, hpre, hd, hv, hcase⟩ := outerVerify_strict_hypotheses h hk
+  have hcases := outerPreset_cases hpre
+  refine ⟨P, hP, hv, ?_⟩
+  rcases hcase with hnf | ⟨T, hT, himp⟩
+  · obtain ⟨sys, hks, hs⟩ := outerSoundNoFixedBits124_of_check hcases hd hnf
+    exact Or.inr ⟨k, sys, hd, hks, hs⟩
+  · obtain ⟨k', sys, hd', hks, hs⟩ := outerSoundImportedBits124_of_check hcases himp
+    exact Or.inl ⟨T, k', sys, hT, hd', hks, hs⟩
+
+/-- Reference strict specification for a framed EP1 `"balanced"` input: decodes the frame and runs
+`OuterCompact.outerAcceptsStrict false "balanced"` (`rejectInactivePreprocessed := true`). -/
+def verifyEp1BalancedSpecStrict (bs : ByteArray) : Bool :=
+  match decodeEp1Frame bs with
+  | none => false
+  | some (vkBytes, claimsBytes, compactBytes) =>
+    outerAcceptsStrict false "balanced" vkBytes claimsBytes compactBytes
+
+/-- **Strict compiled EP1 `"balanced"` verifier**: composes the compiled verifier
+`verifyEp1BalancedCompiled bs` with the oracle-free preprocessed-activation check
+`outerFixedActiveOk vkBytes compactBytes` on the decoded frame, enforcing
+`Admissible.fixedActiveOk` (required for unguarded Option B `MixedCompact` `LeanTiling2V1`). -/
+def verifyEp1BalancedCompiledStrict (bs : ByteArray) : Bool :=
+  match decodeEp1Frame bs with
+  | none => false
+  | some (vkBytes, _, compactBytes) =>
+    verifyEp1BalancedCompiled bs && outerFixedActiveOk vkBytes compactBytes
+
+/-- Exact semantic equality: `verifyEp1BalancedCompiledStrict` agrees identically with
+`verifyEp1BalancedSpecStrict` (`outerAcceptsStrict false "balanced"`) on every input `ByteArray`. -/
+theorem verifyEp1BalancedCompiledStrict_eq (bs : ByteArray) :
+    verifyEp1BalancedCompiledStrict bs = verifyEp1BalancedSpecStrict bs := by
+  unfold verifyEp1BalancedCompiledStrict verifyEp1BalancedSpecStrict
+  rw [verifyEp1BalancedCompiled_eq]
+  unfold verifyEp1BalancedSpec
+  cases hdec : decodeEp1Frame bs with
+  | none => rfl
+  | some triple =>
+    rcases triple with ⟨vkBytes, claimsBytes, compactBytes⟩
+    simp only [outerAcceptsStrict_eq_and_fixedActiveOk]
+
+/-- If `verifyEp1BalancedCompiledStrict` accepts `bs`, then `bs` decodes to a valid triple
+accepted by `outerAcceptsStrict false "balanced"`. -/
+theorem verifyEp1BalancedCompiledStrict_frame_accepts {bs : ByteArray}
+    (h : verifyEp1BalancedCompiledStrict bs = true) :
+    ∃ vkBytes claimsBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
+      outerAcceptsStrict false "balanced" vkBytes claimsBytes compactBytes = true := by
+  rw [verifyEp1BalancedCompiledStrict_eq] at h
+  unfold verifyEp1BalancedSpecStrict at h
+  cases hdec : decodeEp1Frame bs with
+  | none => simp [hdec] at h
+  | some triple =>
+    rcases triple with ⟨vkBytes, claimsBytes, compactBytes⟩
+    simp only [hdec] at h
+    exact ⟨vkBytes, claimsBytes, compactBytes, rfl, h⟩
+
+/-- **Tight soundness of `verifyEp1BalancedCompiledStrict`** under `outerProfileStrict false "balanced"`
+(`rejectInactivePreprocessed = true`). -/
+theorem verifyEp1BalancedCompiledStrict_sound_tight
+    {bs vkBytes claimsBytes compactBytes fixed : ByteArray}
+    (h : verifyEp1BalancedCompiledStrict bs = true)
+    (hdec : decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes))
+    (hk : outerKeyCheck false "balanced" vkBytes fixed = true) :
+    ∃ P, outerProfileStrict false "balanced" = some P ∧
+      P.verifyCompactSingleBytes vkBytes claimsBytes compactBytes = true ∧
+      ((∃ T k sys, fixedTraceOfBytes fixed = some T ∧ decodeKey vkBytes = some k ∧
+          k.toSystem = some sys ∧ OuterSoundImported P vkBytes k sys T) ∨
+        (∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
+          OuterSoundNoFixed P vkBytes k sys)) := by
+  rw [verifyEp1BalancedCompiledStrict_eq] at h
+  unfold verifyEp1BalancedSpecStrict at h
+  rw [hdec] at h
+  exact outerVerify_strict_sound h hk
+
+/-- **124-bit soundness of `verifyEp1BalancedCompiledStrict`** under
+`outerProfileStrict false "balanced"` (`rejectInactivePreprocessed = true`). -/
+theorem verifyEp1BalancedCompiledStrict_sound_bits_124
+    {bs vkBytes claimsBytes compactBytes fixed : ByteArray}
+    (h : verifyEp1BalancedCompiledStrict bs = true)
+    (hdec : decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes))
+    (hk : outerKeyCheck false "balanced" vkBytes fixed = true) :
+    ∃ P, outerProfileStrict false "balanced" = some P ∧
+      P.verifyCompactSingleBytes vkBytes claimsBytes compactBytes = true ∧
+      ((∃ T k sys, fixedTraceOfBytes fixed = some T ∧ decodeKey vkBytes = some k ∧
+          k.toSystem = some sys ∧ OuterSoundImportedBits124 P vkBytes k sys T) ∨
+        (∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
+          OuterSoundNoFixedBits124 P vkBytes k sys)) := by
+  rw [verifyEp1BalancedCompiledStrict_eq] at h
+  unfold verifyEp1BalancedSpecStrict at h
+  rw [hdec] at h
+  exact outerVerify_strict_sound_bits_124 h hk
+
+/-- **Route D `Ep1Bridge`-shaped tight soundness (`E_thm`)** of `verifyEp1BalancedCompiledStrict`. -/
+theorem verifyEp1BalancedCompiledStrict_sound_tight_ep1
+    (bs : ByteArray)
+    (h : verifyEp1BalancedCompiledStrict bs = true) :
+    ∃ vkBytes claimsBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
+      outerAcceptsStrict false "balanced" vkBytes claimsBytes compactBytes = true ∧
+      ∀ fixed : ByteArray, outerKeyCheck false "balanced" vkBytes fixed = true →
+        ∃ P, outerProfileStrict false "balanced" = some P ∧
+          P.verifyCompactSingleBytes vkBytes claimsBytes compactBytes = true ∧
+          ((∃ T k sys, fixedTraceOfBytes fixed = some T ∧ decodeKey vkBytes = some k ∧
+              k.toSystem = some sys ∧ OuterSoundImported P vkBytes k sys T) ∨
+            (∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
+              OuterSoundNoFixed P vkBytes k sys)) := by
+  obtain ⟨vkBytes, claimsBytes, compactBytes, hdec, hacc⟩ :=
+    verifyEp1BalancedCompiledStrict_frame_accepts h
+  exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hacc,
+    fun _ hk => verifyEp1BalancedCompiledStrict_sound_tight h hdec hk⟩
+
+/-- **Route D `Ep1Bridge`-shaped 124-bit soundness (`E_thm`)** of `verifyEp1BalancedCompiledStrict`. -/
+theorem verifyEp1BalancedCompiledStrict_sound_bits_124_ep1
+    (bs : ByteArray)
+    (h : verifyEp1BalancedCompiledStrict bs = true) :
+    ∃ vkBytes claimsBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
+      outerAcceptsStrict false "balanced" vkBytes claimsBytes compactBytes = true ∧
+      ∀ fixed : ByteArray, outerKeyCheck false "balanced" vkBytes fixed = true →
+        ∃ P, outerProfileStrict false "balanced" = some P ∧
+          P.verifyCompactSingleBytes vkBytes claimsBytes compactBytes = true ∧
+          ((∃ T k sys, fixedTraceOfBytes fixed = some T ∧ decodeKey vkBytes = some k ∧
+              k.toSystem = some sys ∧ OuterSoundImportedBits124 P vkBytes k sys T) ∨
+            (∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
+              OuterSoundNoFixedBits124 P vkBytes k sys)) := by
+  obtain ⟨vkBytes, claimsBytes, compactBytes, hdec, hacc⟩ :=
+    verifyEp1BalancedCompiledStrict_frame_accepts h
+  exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hacc,
+    fun _ hk => verifyEp1BalancedCompiledStrict_sound_bits_124 h hdec hk⟩
+
 /--
 info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_frame_accepts' depends on axioms: [propext,
  Classical.choice,
@@ -268,5 +442,25 @@ info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124
 -/
 #guard_msgs in
 #print axioms verifyEp1BalancedCompiled_sound_bits_124_ep1
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.outerSoundImportedBits124_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerSoundImportedBits124_of_check
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_strict_sound_bits_124
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiledStrict_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1BalancedCompiledStrict_eq
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiledStrict_sound_tight_ep1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1BalancedCompiledStrict_sound_tight_ep1
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiledStrict_sound_bits_124_ep1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1BalancedCompiledStrict_sound_bits_124_ep1
 
 end Ix.Cert.MultiStark.OuterCompiled

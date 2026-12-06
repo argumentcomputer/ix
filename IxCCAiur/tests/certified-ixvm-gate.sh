@@ -63,7 +63,10 @@ if [[ ! -s "$output/natCase.ixa" || ! -s "$output/natCase.ixa.pin.json" ]] ||
    ! grep -Fq '"certified_artifact": true' "$output/natCase.ixa.pin.json" ||
    ! grep -Fq '"const_fold": false' "$output/natCase.ixa.pin.json" ||
    ! grep -Fq '"inline_fuse": false' "$output/natCase.ixa.pin.json" ||
-   ! grep -Fq '"fuel_erase_min": 36028797018963968' "$output/natCase.ixa.pin.json"; then
+   ! grep -Fq '"entry_index": 0' "$output/natCase.ixa.pin.json" ||
+   ! grep -Fq '"fuel_erase_min": 36028797018963968' "$output/natCase.ixa.pin.json" ||
+   ! grep -Fq '"row_cap": 549755813888' "$output/natCase.ixa.pin.json" ||
+   ! grep -Fq '"static_hfuel_ok": true' "$output/natCase.ixa.pin.json"; then
   cat "$output/natCase.log" >&2
   cat "$output/natCase.ixa.pin.json" >&2 || true
   echo 'Expected certified pin metadata on natCase.ixa.pin.json' >&2

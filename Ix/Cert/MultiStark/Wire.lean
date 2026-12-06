@@ -1,6 +1,7 @@
 import Ix.Cert.MultiStark.Types
 import Ix.Cert.MultiStark.LookupsPlain
 import CertiFriP3.DomainSep
+import CertiFriP3.Wire
 
 /-! # Multi-STARK Binary Wire Decoders (`Ix.Cert.MultiStark.Wire`)
 
@@ -854,6 +855,312 @@ def decodeClaims (bytes : ByteArray) : Except String (Array (Array F)) := do
     pure cs
   ).run { bytes, pos := 0 }
   pure claims
+
+private def wireSuf (bs : ByteArray) (pos : Nat) : List UInt8 :=
+  bs.data.toList.drop pos
+
+private theorem wireSuf_cons (bs : ByteArray) {pos : Nat} (h : pos < bs.size) :
+    wireSuf bs pos = bs[pos] :: wireSuf bs (pos + 1) := by
+  unfold wireSuf
+  have hi : pos < bs.data.toList.length := by
+    rw [Array.length_toList]; exact h
+  rw [List.drop_eq_getElem_cons hi]
+  rfl
+
+private theorem wireSuf_eq_nil_of_eq (bs : ByteArray) {pos : Nat} (h : pos = bs.size) :
+    wireSuf bs pos = [] := by
+  unfold wireSuf
+  rw [h]
+  unfold ByteArray.size
+  apply List.drop_eq_nil_of_le
+  rw [Array.length_toList]
+  exact Nat.le_refl _
+
+private def DecodeOk {α : Type} (m : DecodeM α) (d : CertiFri.P3.Wire.Decoder α) : Prop :=
+  ∀ c a c', c.pos ≤ c.bytes.size → m.run c = .ok (a, c') →
+    c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧
+      d (wireSuf c.bytes c.pos) = some (a, wireSuf c.bytes c'.pos)
+
+private theorem decodeM_bind_ok {α β : Type} {m : DecodeM α} {k : α → DecodeM β}
+    {c : Cursor} {b : β} {c' : Cursor}
+    (h : (m >>= k).run c = .ok (b, c')) :
+    ∃ a c₁, m.run c = .ok (a, c₁) ∧ (k a).run c₁ = .ok (b, c') := by
+  change (m.run c >>= fun p => (k p.1).run p.2) = .ok (b, c') at h
+  cases hm : m.run c with
+  | error e => rw [hm] at h; cases h
+  | ok p =>
+    rw [hm] at h
+    exact ⟨p.1, p.2, rfl, h⟩
+
+private theorem readU8_ok {c : Cursor} {b : UInt8} {c' : Cursor}
+    (h : readU8.run c = .ok (b, c')) :
+    c'.bytes = c.bytes ∧ c'.pos = c.pos + 1 ∧ c'.pos ≤ c.bytes.size ∧
+      wireSuf c.bytes c.pos = b :: wireSuf c.bytes c'.pos := by
+  unfold readU8 at h
+  obtain ⟨c0, c0', hget, h⟩ := decodeM_bind_ok h
+  change Except.ok (c, c) = .ok (c0, c0') at hget
+  injection hget with hp; injection hp with hc0 hc0'
+  subst hc0; subst hc0'
+  by_cases hlt : c.pos < c.bytes.size
+  · simp only [hlt, ↓reduceDIte] at h
+    obtain ⟨_, c1, hset, hpure⟩ := decodeM_bind_ok h
+    change Except.ok ((), { c with pos := c.pos + 1 }) = .ok ((), c1) at hset
+    injection hset with hp1; injection hp1 with _ hc1
+    subst hc1
+    change Except.ok (c.bytes[c.pos], { c with pos := c.pos + 1 }) = .ok (b, c') at hpure
+    injection hpure with hp2; injection hp2 with hb hc'
+    subst hb; subst hc'
+    exact ⟨rfl, rfl, hlt, wireSuf_cons c.bytes hlt⟩
+  · simp only [hlt, ↓reduceDIte] at h
+    simp [throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at h
+
+private theorem readU32LE_ok {c : Cursor} {v : Nat} {c' : Cursor}
+    (h : readU32LE.run c = .ok (v, c')) :
+    c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧ v < 2 ^ 32 ∧
+      CertiFri.P3.Wire.u32 (wireSuf c.bytes c.pos) = some (v, wireSuf c.bytes c'.pos) := by
+  unfold readU32LE at h
+  obtain ⟨b0, c1, h0, h⟩ := decodeM_bind_ok h
+  obtain ⟨b1, c2, h1, h⟩ := decodeM_bind_ok h
+  obtain ⟨b2, c3, h2, h⟩ := decodeM_bind_ok h
+  obtain ⟨b3, c4, h3, h⟩ := decodeM_bind_ok h
+  change Except.ok (b0.toNat + (b1.toNat <<< 8) + (b2.toNat <<< 16) + (b3.toNat <<< 24), c4) =
+    .ok (v, c') at h
+  injection h with hp; injection hp with hv hc
+  subst hv; subst hc
+  obtain ⟨hb0, hp0, hle0, hs0⟩ := readU8_ok h0
+  obtain ⟨hb1, hp1, hle1, hs1⟩ := readU8_ok h1
+  obtain ⟨hb2, hp2, hle2, hs2⟩ := readU8_ok h2
+  obtain ⟨hb3, hp3, hle3, hs3⟩ := readU8_ok h3
+  have hb30 : c3.bytes = c.bytes := hb2.trans (hb1.trans hb0)
+  have hbytes : c4.bytes = c.bytes := hb3.trans hb30
+  have hle4 : c4.pos ≤ c.bytes.size := by rw [← hb30]; exact hle3
+  have hsuf : wireSuf c.bytes c.pos = b0 :: b1 :: b2 :: b3 :: wireSuf c4.bytes c4.pos := by
+    rw [hs0, ← hb0, hs1, ← hb1, hs2, ← hb2, hs3, hb3]
+  have hlt0 := b0.toNat_lt
+  have hlt1 := b1.toNat_lt
+  have hlt2 := b2.toNat_lt
+  have hlt3 := b3.toNat_lt
+  refine ⟨hbytes, by omega, hle4, ?_, ?_⟩
+  · simp only [Nat.shiftLeft_eq]; omega
+  · rw [hbytes] at hsuf
+    rw [hsuf]
+    simp only [CertiFri.P3.Wire.u32, CertiFri.P3.Wire.uLE, CertiFri.P3.Wire.uLEAux,
+      Option.some.injEq, Prod.mk.injEq, Nat.shiftLeft_eq]
+    exact ⟨by omega, trivial⟩
+
+private theorem uLEAux8_split (l : List UInt8) :
+    CertiFri.P3.Wire.uLEAux 8 l =
+      match CertiFri.P3.Wire.uLEAux 4 l with
+      | none => none
+      | some (lo, r1) =>
+        match CertiFri.P3.Wire.uLEAux 4 r1 with
+        | none => none
+        | some (hi, r2) => some (lo + 4294967296 * hi, r2) := by
+  cases l with
+  | nil => rfl
+  | cons b0 l1 => cases l1 with
+  | nil => rfl
+  | cons b1 l2 => cases l2 with
+  | nil => rfl
+  | cons b2 l3 => cases l3 with
+  | nil => rfl
+  | cons b3 l4 => cases l4 with
+  | nil => rfl
+  | cons b4 l5 => cases l5 with
+  | nil => rfl
+  | cons b5 l6 => cases l6 with
+  | nil => rfl
+  | cons b6 l7 => cases l7 with
+  | nil => rfl
+  | cons b7 l8 =>
+    simp only [CertiFri.P3.Wire.uLEAux, Option.some.injEq, Prod.mk.injEq]
+    exact ⟨by omega, trivial⟩
+
+private theorem readU64LE_ok {c : Cursor} {w : UInt64} {c' : Cursor}
+    (h : readU64LE.run c = .ok (w, c')) :
+    c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧
+      CertiFri.P3.Wire.u64 (wireSuf c.bytes c.pos) = some (w.toNat, wireSuf c.bytes c'.pos) := by
+  unfold readU64LE at h
+  obtain ⟨lo, c1, hlo, h⟩ := decodeM_bind_ok h
+  obtain ⟨hi, c2, hhi, h⟩ := decodeM_bind_ok h
+  change Except.ok (UInt64.ofNat (lo + (hi <<< 32)), c2) = .ok (w, c') at h
+  injection h with hp; injection hp with hw hc
+  subst hw; subst hc
+  obtain ⟨hb1, hp1, _, hlt1, hu1⟩ := readU32LE_ok hlo
+  obtain ⟨hb2, hp2, hle2, hlt2, hu2⟩ := readU32LE_ok hhi
+  have hbytes : c2.bytes = c.bytes := hb2.trans hb1
+  have hle2' : c2.pos ≤ c.bytes.size := by rw [← hb1]; exact hle2
+  have hwNat : (UInt64.ofNat (lo + (hi <<< 32))).toNat = lo + 4294967296 * hi := by
+    have hlt64 : lo + (hi <<< 32) < 2 ^ 64 := by
+      simp only [Nat.shiftLeft_eq]; omega
+    rw [UInt64.toNat_ofNat_of_lt' hlt64, Nat.shiftLeft_eq]
+    omega
+  refine ⟨hbytes, Nat.le_trans hp1 hp2, hle2', ?_⟩
+  rw [hwNat, CertiFri.P3.Wire.u64, CertiFri.P3.Wire.uLE, uLEAux8_split]
+  change (match CertiFri.P3.Wire.u32 (wireSuf c.bytes c.pos) with
+    | none => none
+    | some (lo', r1) => match CertiFri.P3.Wire.u32 r1 with
+      | none => none
+      | some (hi', r2) => some (lo' + 4294967296 * hi', r2)) = _
+  rw [hu1]
+  dsimp only
+  rw [← hb1, hu2]
+
+private theorem readLen_ok : DecodeOk readLen CertiFri.P3.Wire.u64 := by
+  intro c n c' _ h
+  unfold readLen at h
+  obtain ⟨w, c1, hw, h⟩ := decodeM_bind_ok h
+  change Except.ok (w.toNat, c1) = .ok (n, c') at h
+  injection h with hp; injection hp with hn hc
+  subst hn; subst hc
+  exact readU64LE_ok hw
+
+private theorem readCanonicalF_ok : DecodeOk readCanonicalF CertiFri.P3.Wire.felt := by
+  intro c x c' _ h
+  unfold readCanonicalF at h
+  obtain ⟨w, c1, hw, h⟩ := decodeM_bind_ok h
+  obtain ⟨hb, hle1, hle2, hu⟩ := readU64LE_ok hw
+  cases hcan : Goldilocks.ofCanonical? w with
+  | none => rw [hcan] at h; cases h
+  | some g =>
+    rw [hcan] at h
+    change Except.ok (g, c1) = .ok (x, c') at h
+    injection h with hp; injection hp with hx hc
+    subst hx; subst hc
+    unfold Goldilocks.ofCanonical? at hcan
+    split at hcan
+    · rename_i hltW
+      injection hcan with hg
+      have hltNat : w.toNat < Goldilocks.order := UInt64.lt_iff_toNat_lt.mp hltW
+      have hfelt : CertiFri.P3.Wire.feltOfNat? w.toNat = some g := by
+        rw [← hg]
+        simp only [CertiFri.P3.Wire.feltOfNat?, hltNat, ↓reduceIte, UInt64.ofNat_toNat,
+          Goldilocks.ofCanonical?, hltW, ↓reduceDIte]
+      refine ⟨hb, hle1, hle2, ?_⟩
+      unfold CertiFri.P3.Wire.felt
+      change (CertiFri.P3.Wire.u64 >>= fun n =>
+        match CertiFri.P3.Wire.feltOfNat? n with
+        | some a => pure a
+        | none => CertiFri.P3.Wire.Decoder.fail) (wireSuf c.bytes c.pos) = _
+      simp only [bind, CertiFri.P3.Wire.Decoder.bind, pure]
+      rw [hu]
+      dsimp only
+      rw [hfelt]
+      rfl
+    · cases hcan
+
+private theorem readArray_loop_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.Decoder α}
+    (hf : DecodeOk f d) :
+    ∀ (m s : Nat) (acc : Array α) (c : Cursor) (res : Array α) (c' : Cursor),
+      c.pos ≤ c.bytes.size →
+      (forIn (List.range' s m 1) acc
+        (fun _ out => do let a ← f; pure (ForInStep.yield (out.push a)))).run c =
+        .ok (res, c') →
+      c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧
+        CertiFri.P3.Wire.manyAux d m acc (wireSuf c.bytes c.pos) =
+          some (res, wireSuf c'.bytes c'.pos)
+  | 0, s, acc, c, res, c', hle, h => by
+    simp only [List.range', List.forIn_nil, pure] at h
+    injection h with hp; injection hp with hres hc
+    subst hres; subst hc
+    exact ⟨rfl, Nat.le_refl _, hle, rfl⟩
+  | m + 1, s, acc, c, res, c', hle, h => by
+    rw [List.range', List.forIn_cons] at h
+    obtain ⟨step, c1, hstep, hrest⟩ := decodeM_bind_ok h
+    obtain ⟨a, c1', ha, hstepEq⟩ := decodeM_bind_ok hstep
+    change Except.ok (ForInStep.yield (acc.push a), c1') = .ok (step, c1) at hstepEq
+    injection hstepEq with hp; injection hp with hst hc1
+    subst hst; subst hc1
+    obtain ⟨hb1, hp1, hle1, hd1⟩ := hf c a c1' hle ha
+    obtain ⟨hb2, hp2, hle2, hmany⟩ :=
+      readArray_loop_ok hf m (s + 1) (acc.push a) c1' res c' (by rw [hb1]; exact hle1) hrest
+    have hle2' : c'.pos ≤ c.bytes.size := by rw [← hb1]; exact hle2
+    refine ⟨hb2.trans hb1, Nat.le_trans hp1 hp2, hle2', ?_⟩
+    simp only [CertiFri.P3.Wire.manyAux]
+    rw [hd1]
+    dsimp only
+    rw [← hb1, hmany, hb2, hb1]
+
+private theorem readArray_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.Decoder α}
+    (hf : DecodeOk f d) (n : Nat) :
+    DecodeOk (readArray n f) (CertiFri.P3.Wire.many d n) := by
+  intro c res c' hle h
+  unfold readArray at h
+  obtain ⟨c0, c0', hget, h⟩ := decodeM_bind_ok h
+  change Except.ok (c, c) = .ok (c0, c0') at hget
+  injection hget with hp; injection hp with hc0 hc0'
+  subst hc0; subst hc0'
+  by_cases hgt : n > c.bytes.size - c.pos
+  · simp only [hgt, ↓reduceIte] at h
+    obtain ⟨_, _, hthrow, _⟩ := decodeM_bind_ok h
+    simp [throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at hthrow
+  · simp only [hgt, ↓reduceIte] at h
+    obtain ⟨arr, c1, hloop, hpure⟩ := decodeM_bind_ok h
+    change Except.ok (arr, c1) = .ok (res, c') at hpure
+    injection hpure with hp; injection hp with hres hc
+    subst hres; subst hc
+    rw [Std.Legacy.Range.forIn_eq_forIn_range'] at hloop
+    have hrange : ([:n]).start = 0 ∧ ([:n]).size = n ∧ ([:n]).step = 1 :=
+      ⟨rfl, by simp [Std.Legacy.Range.size], rfl⟩
+    rw [hrange.1, hrange.2.1, hrange.2.2] at hloop
+    have hemp : Array.mkEmpty n = (#[] : Array α) := Array.toList_inj.mp (by simp)
+    rw [hemp] at hloop
+    obtain ⟨hb1, hp1, hle1, hm⟩ := readArray_loop_ok hf n 0 #[] c arr c1 hle hloop
+    rw [hb1] at hm
+    exact ⟨hb1, hp1, hle1, hm⟩
+
+private theorem readVec_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.Decoder α}
+    (hf : DecodeOk f d) :
+    DecodeOk (readVec f) (CertiFri.P3.Wire.vec d) := by
+  intro c res c' hle h
+  unfold readVec at h
+  obtain ⟨n, c1, hn, hrest⟩ := decodeM_bind_ok h
+  obtain ⟨hb1, hp1, hle1, hu⟩ := readLen_ok c n c1 hle hn
+  obtain ⟨hb2, hp2, hle2, hm⟩ := readArray_ok hf n c1 res c' (by rw [hb1]; exact hle1) hrest
+  have hle2' : c'.pos ≤ c.bytes.size := by rw [← hb1]; exact hle2
+  refine ⟨hb2.trans hb1, Nat.le_trans hp1 hp2, hle2', ?_⟩
+  unfold CertiFri.P3.Wire.vec
+  change (CertiFri.P3.Wire.u64 >>= CertiFri.P3.Wire.many d) (wireSuf c.bytes c.pos) = _
+  simp only [bind, CertiFri.P3.Wire.Decoder.bind]
+  rw [hu]
+  dsimp only
+  rw [← hb1, hm, hb1]
+
+/-- Any claim vector accepted by `Ix.Cert.MultiStark.decodeClaims` is also accepted by
+`CertiFri.P3.Wire.decodeClaims` with the identical `Array (Array Goldilocks)` payload. -/
+theorem decodeClaims_ok_implies_wire (bs : ByteArray) (cs : Array (Array Goldilocks))
+    (h : decodeClaims bs = .ok cs) :
+    CertiFri.P3.Wire.decodeClaims bs = some cs := by
+  unfold decodeClaims at h
+  obtain ⟨⟨claims, c_end⟩, hrun, hok⟩ := except_bind_ok h
+  change Except.ok claims = .ok cs at hok
+  injection hok with hcs
+  subst hcs
+  obtain ⟨cs', c1, hvec, hrest⟩ := decodeM_bind_ok hrun
+  obtain ⟨_, c2, heof, hpure⟩ := decodeM_bind_ok hrest
+  change Except.ok (cs', c2) = .ok (claims, c_end) at hpure
+  injection hpure with hp; injection hp with hclaims _
+  subst hclaims
+  obtain ⟨hb1, _, _, hclaimsDec⟩ :=
+    readVec_ok (readVec_ok readCanonicalF_ok) { bytes := bs, pos := 0 } cs' c1 (Nat.zero_le _) hvec
+  have heofPos : c1.pos = bs.size := by
+    unfold ensureEOF at heof
+    obtain ⟨c_get, c_g', hg, hchk⟩ := decodeM_bind_ok heof
+    change Except.ok (c1, c1) = .ok (c_get, c_g') at hg
+    injection hg with hp'; injection hp' with hcg hcg'
+    subst hcg; subst hcg'
+    dsimp only at hb1
+    by_cases he : c1.pos == c1.bytes.size
+    · rw [← hb1]; exact beq_iff_eq.mp he
+    · simp only [he, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        StateT.run] at hchk
+      cases hchk
+  have hsuf0 : wireSuf bs 0 = bs.data.toList := rfl
+  have hsufEnd : wireSuf bs c1.pos = [] := wireSuf_eq_nil_of_eq bs heofPos
+  change CertiFri.P3.Wire.claims (wireSuf bs 0) = some (cs', wireSuf bs c1.pos) at hclaimsDec
+  rw [hsuf0, hsufEnd] at hclaimsDec
+  unfold CertiFri.P3.Wire.decodeClaims CertiFri.P3.Wire.Decoder.run CertiFri.P3.Wire.Decoder.runList
+  rw [hclaimsDec]
 
 private theorem forIn_except_trajectory {α σ : Type} (R : σ → α → σ → Prop) :
     ∀ (l : List α) (init res : σ) (body : α → σ → Except String (ForInStep σ)),
