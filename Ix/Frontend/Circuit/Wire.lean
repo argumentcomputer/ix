@@ -847,7 +847,8 @@ def envSortedConsts (env : IxElabEnv) : List Ix.ConstantInfo :=
   nameMapValsAcc env.consts []
 
 /-- Fail-closed alpha-canonical environment serializer in deterministic `NameMap` order.
-    Returns `none` if nested `Ix.DataValue.ofSyntax` serialization exhausts fuel. -/
+    Returns `none` if encoding encounters `Ix.DataValue.ofSyntax` (unconditionally refused
+    by `encodeDataValueAcc?`). -/
 def encodeAlphaEnv? (env : IxElabEnv) : Option ByteList :=
   let cs := envSortedConsts env
   match encodeConstListAcc? cs .nil with

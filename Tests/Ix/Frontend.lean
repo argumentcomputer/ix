@@ -2157,6 +2157,8 @@ def testRedTeamHardeningResult : Except String Bool := do
     .imax (.succ (.succ .zero)) (.var 0),
     .imax (.var 0) (.var 0),
     .imax (.succ (.var 0)) (.var 0),
+    .imax (.succ (.var 0)) (.var 1),
+    .imax (.succ (.succ (.var 0))) (.var 0),
     .imax (.var 0) (.var 1),
     .imax (.var 0) (.succ (.var 1))
   ]
@@ -2168,10 +2170,12 @@ def testRedTeamHardeningResult : Except String Bool := do
       let expected := Ixon.canonUniv (liteToIxonUniv u)
       if got != expected then
         throw s!"IxonLite: canonLiteUniv? mismatch on {repr u}: got {repr got}, expected {repr expected}"
-  -- Unsupported nested polymorphic patterns must fail closed (`none`)
+  -- Unsupported nested polymorphic patterns (and `imax (succ^k (var i)) (var j)` for `k ≥ 2, i ≠ j`)
+  -- must fail closed (`none`)
   for badU in [
     Ix.Frontend.Circuit.IxonLite.LiteUniv.imax (.max (.var 0) (.var 1)) (.var 2),
-    Ix.Frontend.Circuit.IxonLite.LiteUniv.succ (.imax (.var 0) (.var 1))
+    Ix.Frontend.Circuit.IxonLite.LiteUniv.succ (.imax (.var 0) (.var 1)),
+    Ix.Frontend.Circuit.IxonLite.LiteUniv.imax (.succ (.succ (.var 0))) (.var 1)
   ] do
     if (Ix.Frontend.Circuit.IxonLite.canonLiteUniv? badU).isSome then
       throw s!"IxonLite: canonLiteUniv? failed to reject unsupported nested univ {repr badU}"

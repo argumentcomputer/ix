@@ -302,10 +302,10 @@ def decomposeFlatMax? : LiteUniv → Option (List (Nat × Nat) × Nat)
 def rebuildFlatMax (vs : List (Nat × Nat)) (cRoot : Nat) : LiteUniv :=
   rightMaxChain (buildFlatMaxTerms cRoot false vs)
 
-def isSimpleImaxLhs : LiteUniv → Bool
+def isSimpleImaxLhsFor (j depth : Nat) : LiteUniv → Bool
   | .zero => true
-  | .var _ => true
-  | .succ u => isSimpleImaxLhs u
+  | .var i => Nat.ble depth 1 || Nat.beq i j
+  | .succ u => isSimpleImaxLhsFor j (depth + 1) u
   | _ => false
 
 /-- Exact fail-closed canonicalizer for `LiteUniv` matching `Ixon.canonUniv` (`Ix/IxonUniv.lean`):
@@ -313,9 +313,11 @@ def isSimpleImaxLhs : LiteUniv → Bool
       `.succ` kept inside `max`, `cRoot` absorbed when dominated by `m ≥ cRoot`, else emitted LAST,
       right-nested `max` chain.
     - `imax a b`: handles `b = zero`, `b = succ _`, and `b = var j` with simple LHS
-      (`imax 0 u = u`, `imax 1 u = u`, `imax u u = u`, `imax (succ^k (var i)) (var j)`).
-    - Nested polymorphic `max`/`imax` patterns requiring full Géran `CNorm` distribution
-      return `none` (fail closed) rather than emitting non-canonical wire bytes. -/
+      (`imax 0 u = u`, `imax 1 u = u`, `imax u u = u`, `imax (succ^k 0) v`,
+      `imax (succ u) v`, and `imax (succ^k u) u`).
+    - Nested polymorphic `max`/`imax` patterns (and `imax (succ^k (var i)) (var j)` for `k ≥ 2, i ≠ j`,
+      which require explicit `max` terms under Géran `CNorm`) return `none` (fail closed)
+      rather than emitting non-canonical wire bytes. -/
 def canonLiteUnivMax? (a b : LiteUniv) : Option LiteUniv :=
   match decomposeFlatMax? a with
   | none => none
@@ -361,7 +363,7 @@ def canonLiteUniv? : LiteUniv → Option LiteUniv
           | .succ .zero => some (.var j)
           | .var i => if Nat.beq i j then some (.var j) else some (.imax (.var i) (.var j))
           | _ =>
-            if isSimpleImaxLhs a' then some (.imax a' (.var j))
+            if isSimpleImaxLhsFor j 0 a' then some (.imax a' (.var j))
             else none
       | _ => none
 
