@@ -4,6 +4,7 @@ import Ix.Cli.VerifyCmd
 import Ix.Cli.PureStarkVerifierKernel
 import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.OuterCompact
+import Ix.Cert.ProgramBridge.OuterTiling2Key
 import Ix.IxVM.RecordSections
 import IxCK.Kernel.Ixon.Prelude
 
@@ -178,7 +179,7 @@ def run : IO UInt32 := do
     let ixvmBytes := PureStarkVerifier.ixvmClaimsBytes 0 sampleClaim
     match Ix.Cert.MultiStark.decodeClaims ixvmBytes with
     | .ok cs =>
-      unless cs.size == 1 && cs[0]!.size == 10 && cs[0]![0]!.toNat == Aiur.functionChannel.n && cs[0]![1]!.toNat == 0 do
+      unless cs.size == 1 && cs[0]!.size == 10 && (cs[0]!)[0]!.toNat == Aiur.functionChannel.n && (cs[0]!)[1]!.toNat == 0 do
         throw (IO.userError s!"pure-verify-cli: unexpected decoded IxVM claims shape: {cs.size}")
     | .error e => throw (IO.userError s!"pure-verify-cli: decodeClaims(ixvm) failed: {e}")
 
@@ -187,7 +188,7 @@ def run : IO UInt32 := do
     let aggrBytes := aggrClaimsBytes allowed 0 (Ix.Claim.ser sampleClaim)
     match Ix.Cert.MultiStark.decodeClaims aggrBytes with
     | .ok cs =>
-      unless cs.size == 1 && cs[0]!.size == 18 && cs[0]![0]!.toNat == Aiur.functionChannel.n && cs[0]![1]!.toNat == 0 do
+      unless cs.size == 1 && cs[0]!.size == 18 && (cs[0]!)[0]!.toNat == Aiur.functionChannel.n && (cs[0]!)[1]!.toNat == 0 do
         throw (IO.userError s!"pure-verify-cli: unexpected decoded Aggr claims shape: {cs.size}")
     | .error e => throw (IO.userError s!"pure-verify-cli: decodeClaims(aggr) failed: {e}")
 
@@ -371,6 +372,91 @@ def run : IO UInt32 := do
     let badHopPins := hopPins.set 1 { vkDigest := ⟨Array.replicate 32 0x99⟩, entryCallChannel := 1, entryFnIndex := 0 }
     if Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specChunked true badHopPins claims4Hop innerVk32 stmt32 then
       throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked accepted tampered intermediate hop pin!")
+
+    -- 4-hop `LeanTiling2V1` intermediate hops (`tiling2Spec? = some _`, chunked W=12 + unchunked W=20):
+    let specW12 : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := {
+      shardWidth := 12
+      requestTemplate := #[
+        #[100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        #[101, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      ]
+    }
+    let specW20 : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := {
+      shardWidth := 20
+      requestTemplate := #[
+        #[200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      ]
+    }
+    let hopPinsT2 : List Ix.Cert.MultiStark.OuterCompact.OuterHopPin := [
+      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := 100, entryFnIndex := 1, tiling2Spec? := some specW12 },
+      { vkDigest := ⟨Array.replicate 32 0x22⟩, entryCallChannel := 200, entryFnIndex := 0, tiling2Spec? := some specW20 },
+      { vkDigest := ⟨Array.replicate 32 0x33⟩, entryCallChannel := 1, entryFnIndex := 30 }
+    ]
+    let some args4HopT2 := Ix.Cert.MultiStark.OuterCompact.tiling2ExpectedArgs true hopPinsT2 innerVk32 stmt32
+      | throw (IO.userError "pure-verify-cli: tiling2ExpectedArgs failed for 4-hop intermediate tiling2 hops")
+    if args4HopT2 == args4Hop then
+      throw (IO.userError "pure-verify-cli: intermediate tiling2 hop chaining collided with wide chaining!")
+    let some rows4HopT2 := Ix.Cert.MultiStark.OuterCompact.tiling2EncodeClaims specW12 args4HopT2
+      | throw (IO.userError "pure-verify-cli: tiling2EncodeClaims failed for 4-hop intermediate tiling2")
+    let claims4HopT2 := serClaims rows4HopT2
+    unless Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specW12 true hopPinsT2 claims4HopT2 innerVk32 stmt32 do
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked rejected valid 4-hop intermediate tiling2 claim")
+    -- Cross-hop spec tamper (wide vs tiling2) and invalid `tiling2Spec?` MUST fail closed:
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specW12 true hopPins claims4HopT2 innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked accepted wide hopPins for tiling2 claim!")
+    let badEmptySpec : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := { shardWidth := 12, requestTemplate := #[] }
+    let badWidthSpec : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := { shardWidth := 3, requestTemplate := #[#[100, 1, 0]] }
+    let badCanonSpec : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := {
+      shardWidth := 20
+      requestTemplate := #[Array.replicate 20 CertiFri.P3.Goldilocks.order]
+    }
+    let badT2PinCases : List Ix.Cert.MultiStark.OuterCompact.OuterHopPin := [
+      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := 100, entryFnIndex := 1, tiling2Spec? := some badEmptySpec },
+      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := 100, entryFnIndex := 1, tiling2Spec? := some badWidthSpec },
+      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := 999, entryFnIndex := 1, tiling2Spec? := some specW12 },
+      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := CertiFri.P3.Goldilocks.order, entryFnIndex := CertiFri.P3.Goldilocks.order, tiling2Spec? := some badCanonSpec },
+      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := CertiFri.P3.Goldilocks.order, entryFnIndex := 0 }
+    ]
+    for badPin in badT2PinCases do
+      if (Ix.Cert.MultiStark.OuterCompact.chainHopStatementsChecked [badPin] innerVk32 stmt32).isSome then
+        throw (IO.userError "pure-verify-cli: chainHopStatementsChecked accepted invalid OuterHopPin!")
+      if Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specW12 true [badPin] claims4HopT2 innerVk32 stmt32 then
+        throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked accepted invalid OuterHopPin!")
+
+    -- Byte-exact Rust <-> Lean `OuterTiling2Key.outerTiling2ShrinkerVkDigest` parity check
+    -- against `compute_aiur_shrinker_vk_digest_with_hops` (`aiur_shrinker.rs`) for both
+    -- legacy all-wide 4-hop pins and intermediate `LeanTiling2V1` (`W=12` + `W=20` + wide) pins:
+    let mkDigest (b : UInt8) : CertiFri.P3.Digest :=
+      let w : UInt32 := b.toUInt32 ||| (b.toUInt32 <<< 8) ||| (b.toUInt32 <<< 16) ||| (b.toUInt32 <<< 24)
+      ⟨w, w, w, w, w, w, w, w⟩
+    let parityKey : CertiFri.P3.Wire.Key := {
+      vkDigest := mkDigest 0x55
+      params := {
+        logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3,
+        numQueries := 58, commitPowBits := 0, queryPowBits := 28, stage1Pinning := false
+      }
+      circuits := #[]
+      preprocessedCommit := some #[mkDigest 0x66]
+      preprocessedIndices := #[]
+    }
+    let keyPinsWide : List Ix.Cert.ProgramBridge.HopPin := [
+      { vkDigest := mkDigest 0x11, entryCallChannel := 1, entryFnIndex := 10 },
+      { vkDigest := mkDigest 0x22, entryCallChannel := 1, entryFnIndex := 20 },
+      { vkDigest := mkDigest 0x33, entryCallChannel := 1, entryFnIndex := 30 }
+    ]
+    let keyPinsT2 : List Ix.Cert.ProgramBridge.HopPin := [
+      { vkDigest := mkDigest 0x11, entryCallChannel := 100, entryFnIndex := 1, tiling2Spec? := some specW12 },
+      { vkDigest := mkDigest 0x22, entryCallChannel := 200, entryFnIndex := 0, tiling2Spec? := some specW20 },
+      { vkDigest := mkDigest 0x33, entryCallChannel := 1, entryFnIndex := 30 }
+    ]
+    let leanWideHex := (Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest parityKey 100 1 4 keyPinsWide).toHex
+    let leanT2Hex := (Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest parityKey 100 1 4 keyPinsT2).toHex
+    let rustWideHex := "e2e821b90e7eb7da18a675b2664189e11bb9bf6ab1ef7387e7977be7b035af23"
+    let rustT2Hex := "eff4e6a4c884ca609416314e9b3d6b12a49be422d25f704794bc02ff2e14d4d7"
+    unless leanWideHex == rustWideHex do
+      throw (IO.userError s!"pure-verify-cli: outerTiling2ShrinkerVkDigest wide mismatch: lean={leanWideHex} rust={rustWideHex}")
+    unless leanT2Hex == rustT2Hex do
+      throw (IO.userError s!"pure-verify-cli: outerTiling2ShrinkerVkDigest tiling2 mismatch: lean={leanT2Hex} rust={rustT2Hex}")
 
     IO.println "pure-verify-cli: passed (backend installed, claim parity, security floor, deEnvVerifiedLazy tamper controls, pinned-VK check, OuterCompact claim-binding controls)"
     verifyEp1Fixtures

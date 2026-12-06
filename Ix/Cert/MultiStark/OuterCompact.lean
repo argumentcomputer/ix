@@ -169,34 +169,35 @@ structure OuterHopPin where
   tiling2Spec? : Option Tiling2ClaimSpec := none
   deriving BEq
 
-/-- Deterministically chain `(rootVk, rootClaims)` through ordered `hopPins` (wide 18-word hops;
-exact byte-for-byte Lean mirror of `stark_shrinker::chain_hop_statements`). -/
-def chainHopStatements (hopPins : List OuterHopPin) (rootVk rootClaims : ByteArray) :
-    ByteArray × ByteArray :=
-  hopPins.foldl (fun (curVk, curClaims) pin =>
-    let args := compressWrapStatementArgs curVk curClaims
-    let claimBytes := match pin.tiling2Spec? with
-      | none => serializeSingleClaimWords ([pin.entryCallChannel, pin.entryFnIndex] ++ args)
-      | some spec =>
-        match tiling2EncodeClaims spec args with
-        | some rows => serializeMultiClaimWords rows
-        | none => ByteArray.empty
-    let hopClaimsDigest := CertiFri.P3.blake3 claimBytes
-    (pin.vkDigest, hopClaimsDigest)) (rootVk, rootClaims)
-
-/-- Fail-closed multi-hop chaining returning `none` if any intermediate `LeanTiling2V1`
-`tiling2Spec?` fails `tiling2EncodeClaims`. -/
+/-- Fail-closed multi-hop statement chaining (`1..=4` hops, exact byte-for-byte Lean mirror of
+`stark_shrinker::chain_hop_statements_checked`):
+* checks canonical Goldilocks word bounds (`< Goldilocks.order`) on every wide header and every
+  `tiling2Spec?` template entry;
+* when `tiling2Spec? = some spec`, verifies `spec.requestTemplate` is non-empty, its primary header
+  words `(row0[0], row0[1])` match `(pin.entryCallChannel, pin.entryFnIndex)`, and
+  `tiling2EncodeClaims spec args` succeeds before hashing `serializeMultiClaimWords`. -/
 def chainHopStatementsChecked (hopPins : List OuterHopPin) (rootVk rootClaims : ByteArray) :
     Option (ByteArray × ByteArray) :=
   hopPins.foldlM (fun (curVk, curClaims) pin =>
     let args := compressWrapStatementArgs curVk curClaims
     match pin.tiling2Spec? with
     | none =>
-      let claimBytes := serializeSingleClaimWords ([pin.entryCallChannel, pin.entryFnIndex] ++ args)
-      some (pin.vkDigest, CertiFri.P3.blake3 claimBytes)
+      if Goldilocks.order ≤ pin.entryCallChannel || Goldilocks.order ≤ pin.entryFnIndex then none
+      else
+        let claimBytes := serializeSingleClaimWords ([pin.entryCallChannel, pin.entryFnIndex] ++ args)
+        some (pin.vkDigest, CertiFri.P3.blake3 claimBytes)
     | some spec =>
-      (tiling2EncodeClaims spec args).map fun rows =>
-        (pin.vkDigest, CertiFri.P3.blake3 (serializeMultiClaimWords rows))) (rootVk, rootClaims)
+      if spec.requestTemplate.isEmpty then none
+      else
+        let row0 := spec.requestTemplate.getD 0 #[]
+        let w0 := row0.getD 0 0
+        let w1 := row0.getD 1 0
+        let wordsCanonical := spec.requestTemplate.all fun row =>
+          row.all fun w => w < Goldilocks.order
+        if !wordsCanonical || pin.entryCallChannel != w0 || pin.entryFnIndex != w1 then none
+        else
+          (tiling2EncodeClaims spec args).map fun rows =>
+            (pin.vkDigest, CertiFri.P3.blake3 (serializeMultiClaimWords rows))) (rootVk, rootClaims)
 
 /-- Expected 16 public Goldilocks arguments for a `LeanTiling2V1` outer circuit across `1..=4`
 hops. Multi-hop (`!hopPins.isEmpty`) requires `statementRoot = true`, matching
