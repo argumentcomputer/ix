@@ -74,3 +74,21 @@ import boundary (`IxCC.Tools.BuildGraph`). -/
 
 /-- info: 'IxCC.verifySoundObjExtCore_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.verifySoundObjExtCore_ok
+
+/-- info: 'IxCC.Replayed.checkDefAsserts_plainRc_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Replayed.checkDefAsserts_plainRc_eq
+
+/-- info: 'IxCC.Replayed.checkDefAsserts_rcOpt_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Replayed.checkDefAsserts_rcOpt_eq
+
+/-- info: 'IxCC.verifySoundCoreWithAsserts_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.verifySoundCoreWithAsserts_ok
+
+/-- info: 'IxCC.verifySoundObjExtCoreWithAsserts_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.verifySoundObjExtCoreWithAsserts_ok
+
+/-- info: 'IxCC.checkArtifactShape_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.checkArtifactShape_ok
+
+/-- info: 'IxCC.verifyExeBytesGrounded_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.verifyExeBytesGrounded_sound

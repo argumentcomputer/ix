@@ -933,17 +933,15 @@ def payloadModeOf (payloadBytes : ByteArray) : Except CertError UInt8 := do
   | some m => pure m
   | none => throw .badMagic
 
-/-- Deterministically verify a hardened `.ix.cert` (Mode `0x01` replay OR Mode
-`0x02` replay-backed envelope) certified executable from its raw file bytes (plus
-optional external `.ixe` closure and equations JSON bytes when omitted from or
-cross-checked against `.ix.cert`, and optional verifier-supplied `bigNatTrust`
-required to accept `"ixcc/bignat-cert/1"` certificates). -/
-def verifyExeBytes (exeBytes : ByteArray)
+/-- Core deterministic verifier returning both the `VerifiedExe` summary and the
+exact replayed `Recheck.Artifact` (so `verifyExeBytesGrounded` can verify a
+`SrcShape` certificate in a single pass with zero duplicate replay). -/
+def verifyExeBytesCore (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (bigNatTrust : BigNatTrust := {}) :
-    Except Err VerifiedExe := do
+    Except Err (VerifiedExe × Recheck.Artifact) := do
   let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
     Exe.err "exe.cert.trailer" e.render
   let mode ← (payloadModeOf payloadBytes).mapError fun e =>
@@ -978,7 +976,7 @@ def verifyExeBytes (exeBytes : ByteArray)
         | .ok c => some c.bigNatLibDigest
         | .error _ => none
       else none
-    pure {
+    pure ({
       claim
       exeKind := payload.exeKind
       layout
@@ -989,7 +987,7 @@ def verifyExeBytes (exeBytes : ByteArray)
       certMode := modeRecheck
       isBigNat := isBn
       bigNatLibDigest? := bnDig?
-    }
+    }, a)
   else if mode == modeSuccinct then do
     let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
       Exe.err "exe.cert.payload" e.render
@@ -1036,7 +1034,7 @@ def verifyExeBytes (exeBytes : ByteArray)
         | .ok c => some c.bigNatLibDigest
         | .error _ => none
       else none
-    pure {
+    pure ({
       claim
       exeKind := payload.exeKind
       layout
@@ -1050,8 +1048,21 @@ def verifyExeBytes (exeBytes : ByteArray)
       mode02? := some m02
       isBigNat := isBn
       bigNatLibDigest? := bnDig?
-    }
+    }, a)
   else
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- Deterministically verify a hardened `.ix.cert` (Mode `0x01` replay OR Mode
+`0x02` replay-backed envelope) certified executable from its raw file bytes (plus
+optional external `.ixe` closure and equations JSON bytes when omitted from or
+cross-checked against `.ix.cert`, and optional verifier-supplied `bigNatTrust`
+required to accept `"ixcc/bignat-cert/1"` certificates). -/
+def verifyExeBytes (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (bigNatTrust : BigNatTrust := {}) :
+    Except Err VerifiedExe :=
+  (·.1) <$> verifyExeBytesCore exeBytes extEnv? extEq? limits bigNatTrust
 
 end IxCC.Exe.Cert

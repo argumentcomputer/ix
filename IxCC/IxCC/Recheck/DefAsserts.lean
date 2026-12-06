@@ -315,14 +315,22 @@ def lirHasRcCall (rcProcs : List Lir.FunId) (fn : Lir.Func) : Bool :=
   (callees fn).any rcProcs.contains
 
 /-- Whether a function `g` performs any RC operation (either in Cfg/RC, by
-calling an RC runtime procedure in LIR, or via an inlined RC header store). -/
+calling an RC runtime procedure in LIR, or — on RC-enabled routes where
+`rcActions.isSome || !rcProcs.isEmpty` — via an inlined RC header store).
+Gating the `[v + 4]` header-store heuristic on RC-enabled routes avoids false
+positives on zero-RC/immortal/`--bignat` routes (which emit no RC operations,
+only immortal/limb header writes) while keeping `preCtx` mandatory across all
+`--opt` routes. -/
 def funcHasRc (cfg : Cfg.Program) (rcActions : Option (NatMap Cfg.Rc.ActionTable))
     (rcProcs : List Lir.FunId) (P : Lir.Program) (g : Lir.FunId) : Bool :=
+  let hasRcRuntime := rcActions.isSome || !rcProcs.isEmpty
   let inCfg := match cfg.fun? g with
     | some fd => cfgHasRc cfg.size fd (rcActions.bind (·.get? g))
     | none => false
   let inLir := match P.funcs[g]? with
-    | some fn => rcProcs.contains g || lirHasRcCall rcProcs fn || lirHasRcHeaderStore fn
+    | some fn =>
+      rcProcs.contains g || lirHasRcCall rcProcs fn ||
+        (hasRcRuntime && lirHasRcHeaderStore fn)
     | none => true
   inCfg || inLir
 
@@ -485,7 +493,8 @@ def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
   else if (cfgFn.map fun fd => cfgHasRc ctx.rcCfg.size fd none).getD false then
     s!"function {g} has a reserved count or ensureUnique marker in Cfg"
   else if !rcCallees.isEmpty then s!"function {g} calls reference-counting procedure(s) {rcCallees}"
-  else if (ctx.lir.funcs[g]?.map lirHasRcHeaderStore).getD false then
+  else if (ctx.rcActions.isSome || !ctx.rcProcs.isEmpty) &&
+      (ctx.lir.funcs[g]?.map lirHasRcHeaderStore).getD false then
     s!"function {g} writes an object reference-count header slot"
   else if !alloc then s!"function {g}"
   else if ctx.allocProcs.contains g then s!"function {g} is an allocation procedure"

@@ -3599,24 +3599,79 @@ def addRecursiveArenaCompaction (libUserCount : Nat) (arrayPrims : Src.NatMap Fi
   let cand : Lir.Program := { p with funcs }
   if cand.wellFormed then cand else p
 
+/-- Validate a single-function BigNat library rewrite `fn0 ↦ fn'` through the
+formally proved `Lir.Opt` translation validator (`Lir.Opt.checkFuncWithPlan`),
+trying both `inferFuncPlan` and `inferFuncPlanAllDefs`. -/
+def validateLibFuncRewrite (fn0 fn' : Lir.Func) : Bool :=
+  Lir.Opt.checkFuncWithPlan fn0 fn' (Lir.Opt.inferFuncPlan fn0 fn') ||
+  Lir.Opt.checkFuncWithPlan fn0 fn' (Lir.Opt.inferFuncPlanAllDefs fn0 fn')
+
+/-- Apply a per-function LIR pass `fnPass` across `0 ..< libUserCount`, accepting
+each rewritten function `fn'` ONLY if:
+1. `fn'.checkShape cand i` and `fn'.checkSsa i` succeed,
+2. `validateLibFuncRewrite fn0 fn'` succeeds (proving exact semantic refinement
+   via `Lir.Opt.checkFuncWithPlan`), and
+3. the resulting program satisfies `Lir.Opt.checkProgramWithPlan cur cand progPlan`
+   and `cand.wellFormed`.
+Any unsound or unvalidated rewrite fails closed and preserves `fn0`. -/
+def applyLibPassValidated (libUserCount : Nat) (cur : Lir.Program)
+    (fnPass : Lir.Func → Lir.Func) : Lir.Program := Id.run do
+  let mut funcs := cur.funcs
+  let mut plans : Array (Option Lir.Opt.FuncPlan) := Array.replicate cur.funcs.size none
+  let mut anyChanged := false
+  for i in [0:libUserCount] do
+    if h : i < funcs.size then
+      let fn0 := funcs[i]
+      let fn' := (fnPass fn0).splitCriticalEdges
+      if fn' != fn0 then
+        let cand : Lir.Program := { cur with funcs := funcs.set! i fn' }
+        let shapeOk :=
+          match fn'.checkShape cand i, fn'.checkSsa i with
+          | .ok (), .ok () => true
+          | _, _ => false
+        if shapeOk then
+          let p1 := Lir.Opt.inferFuncPlan fn0 fn'
+          let validPlan? :=
+            if Lir.Opt.checkFuncWithPlan fn0 fn' p1 then some p1
+            else
+              let p2 := Lir.Opt.inferFuncPlanAllDefs fn0 fn'
+              if Lir.Opt.checkFuncWithPlan fn0 fn' p2 then some p2
+              else none
+          if let some vp := validPlan? then
+            funcs := funcs.set! i fn'
+            plans := plans.set! i (some vp)
+            anyChanged := true
+  if !anyChanged then cur
+  else
+    let cand : Lir.Program := { cur with funcs }
+    if cand.wellFormed && Lir.Opt.checkProgramWithPlan cur cand { funcs := plans } then
+      cand
+    else
+      cur
+
 /-- Optimize a bootstrap-compiled `BigNat.Entry` LIR program using strictly general,
 non-function-specific LIR compiler passes:
-1. Split `rt_arr_{set,push,pop}_limbs` into 5-block unique-in-place fast paths + cold slow paths,
-   and simplify `.limbs` `Array.size` wrappers (eliminating dead `> 2^63-1` size guards).
-2. Inline `rt_arr_{size,get,set_limbs,push_limbs,pop_limbs}` into the `arrayPrims` wrappers.
-3. Inline array read/size/pop/leaf wrappers and in-place `set`/`push` fast paths into hot loops.
-4. Recover `Array.mkEmpty` pre-allocation capacities for push loops (`preallocEmptyCapPushLoops`).
-5. Eliminate dead `box64`, collapse double bounds checks (`elimDoubleBoundsCheckFunc`), mark
-   out-of-bounds arms cold (`markOobBlocksColdFunc`), hoist loop-invariant `unbox64`
-   (`hoistLoopUnbox64Func`), collapse Bool/carry diamonds, fuse `.mulAddCarry64`, run
-   `Lir.Opt.runLocal`, and apply general bounded inner-loop unrolling.
-6. Append `rt_bignat_compact_limbs` and instrument non-tail self-recursive divide-and-conquer
-   functions with LIFO arena compaction (`addRecursiveArenaCompaction`).
+1. (When `validatedOnly = false`) Split `rt_arr_{set,push,pop}_limbs` into 5-block unique-in-place
+   fast paths + cold slow paths, and simplify `.limbs` `Array.size` wrappers.
+2. Inline `rt_arr_{size,get,set_limbs,push_limbs,pop_limbs}` into the `arrayPrims` wrappers
+   via formally proved `Lir.Opt.inlineCallSiteChecked`/`inlineTailSiteChecked`.
+3. Inline array read/size/pop/leaf wrappers and in-place `set`/`push` fast paths into hot loops
+   via formally proved `Lir.Opt.inlineCallSiteChecked`/`inlineTailSiteChecked`.
+4. (When `validatedOnly = false`) Recover `Array.mkEmpty` pre-allocation capacities for push loops.
+5. Per-function cleanup passes gated strictly through `applyLibPassValidated`
+   (`Lir.Opt.checkProgramWithPlan`), plus `Lir.Opt.runLocal` and verified `Lir.Opt.unrollLoopSiteChecked`.
+6. (When `validatedOnly = false`) Append `rt_bignat_compact_limbs` and instrument non-tail
+   self-recursive divide-and-conquer functions with LIFO arena compaction.
+When `validatedOnly = true`, EVERY transformation applied to `p0` is validated by the formally
+proved `Lir.Opt` pipeline (`inlineCallSiteChecked`/`inlineTailSiteChecked`,
+`checkProgramWithPlan`, `runLocal`, `unrollLoopSiteChecked`), with zero unvalidated rewrites.
 Every step preserves `Lir.Program.check`, `wellFormed`, and zero `.fail .natOverflow`. -/
 private def optimizeBigNatLib (libUserCount arrBase : Nat)
-    (arrayPrims : Src.NatMap Fir.Rep.ArrayPrimSpec) (p0 : Lir.Program) : Lir.Program := Id.run do
-  let mut p := splitLimbMutProcs arrBase p0
-  p := simplifyLimbsSizeWrapper libUserCount arrayPrims p
+    (arrayPrims : Src.NatMap Fir.Rep.ArrayPrimSpec) (p0 : Lir.Program)
+    (validatedOnly : Bool := false) : Lir.Program := Id.run do
+  let mut p := if validatedOnly then p0 else splitLimbMutProcs arrBase p0
+  if !validatedOnly then
+    p := simplifyLimbsSizeWrapper libUserCount arrayPrims p
   -- 1. Inline runtime array procs into the `arrayPrims` wrapper functions (`0 ..< libUserCount`)
   let rtArrFast : Src.NatSet :=
     Src.NatSet.ofList
@@ -3656,23 +3711,12 @@ private def optimizeBigNatLib (libUserCount arrBase : Nat)
     if (arrayPrims.get? f).isNone then
       let (p1, _) := inlineTargetsInFunc mutTargets 320 f 24 p false
       p := p1
-  -- 3C. Recover pre-allocated capacities at `Array.mkEmpty` -> push-loop sites (kills push_slow!)
-  p := preallocEmptyCapPushLoops libUserCount arrayPrims (arrBase + Rt.Rc.Array.fnEmptyCapLimbs) p
-  -- 3D. Per-function cleanup passes (checked by shape + SSA + wellFormed)
-  let applyLibPass (cur : Lir.Program) (fnPass : Lir.Func → Lir.Func) : Lir.Program := Id.run do
-    let mut funcs := cur.funcs
-    for i in [0:libUserCount] do
-      if h : i < funcs.size then
-        let fn' := (fnPass funcs[i]).splitCriticalEdges
-        let cand : Lir.Program := { cur with funcs := funcs.set! i fn' }
-        let ok :=
-          match fn'.checkShape cand i, fn'.checkSsa i with
-          | .ok (), .ok () => true
-          | _, _ => false
-        if ok then
-          funcs := funcs.set! i fn'
-    let cand : Lir.Program := { cur with funcs }
-    if cand.wellFormed then cand else cur
+  -- 3C. Recover pre-allocated capacities at `Array.mkEmpty` -> push-loop sites (gated off in `validatedOnly`)
+  if !validatedOnly then
+    p := preallocEmptyCapPushLoops libUserCount arrayPrims (arrBase + Rt.Rc.Array.fnEmptyCapLimbs) p
+  -- 3D. Per-function cleanup passes — strictly validated via `Lir.Opt.checkProgramWithPlan`
+  let applyLibPass (cur : Lir.Program) (fnPass : Lir.Func → Lir.Func) : Lir.Program :=
+    applyLibPassValidated libUserCount cur fnPass
   p := applyLibPass p elimDeadBox64Func
   p := applyLibPass p stripDeadParamsAndMergeFunc
   -- 4. Collapse Bool-tag branch diamonds + double bounds checks + loop-invariant unbox + carry fusion
@@ -3705,12 +3749,13 @@ private def optimizeBigNatLib (libUserCount arrBase : Nat)
           if ok then
             p := Lir.Opt.mergeJumpAt (Lir.Opt.runLocalAt p1 f) f
   p := applyLibPass p markOobBlocksColdFunc
-  -- 6. Append `rt_bignat_compact_limbs` and enable LIFO arena compaction on divide-and-conquer recursion
-  let compactId := p.funcs.size
-  let withCompact : Lir.Program := { p with funcs := p.funcs.push compactLimbsFunc }
-  if withCompact.wellFormed then
-    p := withCompact
-    p := addRecursiveArenaCompaction libUserCount arrayPrims compactId p
+  -- 6. Append `rt_bignat_compact_limbs` and enable LIFO arena compaction (gated off in `validatedOnly`)
+  if !validatedOnly then
+    let compactId := p.funcs.size
+    let withCompact : Lir.Program := { p with funcs := p.funcs.push compactLimbsFunc }
+    if withCompact.wellFormed then
+      p := withCompact
+      p := addRecursiveArenaCompaction libUserCount arrayPrims compactId p
   let finalProg : Lir.Program :=
     { p with funcs := p.funcs.map fun fn => replaceNatOvfFunc { fn with conv := .internal } }
   if finalProg.wellFormed && (checkLirHasNoNatOverflow finalProg).isEmpty then
@@ -3721,8 +3766,10 @@ private def optimizeBigNatLib (libUserCount arrBase : Nat)
 /-- Compile a frozen `IxCC.BigNat.Entry` closure (`FrozenLibrary`) through IxCC's own
 DR2+DR3 bootstrap pipeline (`Src → Lam.Erase.Array (limbs + 5 LimbOps) → Anf → Fir →
 Fir.Rep → Own → Cfg → Rt.lowerRep → optimizeBigNatLib`) into a `CompiledBigNatLib`
-(zero C, zero GMP). -/
-def compileLibrary (lib : FrozenLibrary) : Except String CompiledBigNatLib := do
+(zero C, zero GMP). Pass `validatedOnly := true` to restrict library optimization
+strictly to formally validated `Lir.Opt` passes. -/
+def compileLibrary (lib : FrozenLibrary) (validatedOnly : Bool := false) :
+    Except String CompiledBigNatLib := do
   let rootNames := lib.entryAddrs.map (·.1.leanName)
   let inp ← (Recheck.ingress lib.closureBytes lib.equationsJson rootNames).mapError (·.render)
   let ps ← (Recheck.produceSource {} inp).mapError (·.render)
@@ -3776,7 +3823,7 @@ def compileLibrary (lib : FrozenLibrary) : Except String CompiledBigNatLib := do
   let noOvfProg : Lir.Program :=
     { lowered.program with
       funcs := lowered.program.funcs.map fun f => replaceNatOvfFunc { f with conv := .internal } }
-  let optProg := optimizeBigNatLib cfg.size (cfg.size + 3) cert.arrayPrims noOvfProg
+  let optProg := optimizeBigNatLib cfg.size (cfg.size + 3) cert.arrayPrims noOvfProg validatedOnly
   let funcs := optProg.funcs.toList
   pure
     { funcs

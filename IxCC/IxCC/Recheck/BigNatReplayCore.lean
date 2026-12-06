@@ -983,6 +983,18 @@ def checkOptPart (p : Lir.Program) (optLir : Option Lir.Program) (optPlan : Opti
                message := "bignat.replay: optPlan supplied without optLir" }
   | some q, plan => OptReplay.checkOptCert p q plan
 
+/-- Validate an optimized BigNat library LIR program `optLib` against its
+unoptimized lowered program `rawLib` through the formally proved `Lir.Opt`
+translation validator (`OptReplay.checkOptCert`) AND enforce zero
+`.fail .natOverflow` terminators (`checkLirProgramNoOvf`). -/
+def validateBigNatLibOpt (rawLib optLib : Lir.Program)
+    (plan : Option Lir.Opt.ProgPlan := none) : Except Err Lir.Program := do
+  let q ← OptReplay.checkOptCert rawLib optLib plan
+  unless checkLirProgramNoOvf q do
+    throw { stage := .cert, code := "bignat.no_ovf",
+            message := "bignat.replay: optimized BigNat library contains .fail .natOverflow" }
+  pure q
+
 /-- Post-erasure stages of certified `--bignat` front-half replay (`anfOf → Fir.lowerArr →
 Fir.Rep.{check,checkWithArrays} → Own.immortal → Cfg.lower → checkParams →
 checkArrayAnalyses → Rt.BigNat.lowerRepBig → splitCriticalEdges → Lir.Program.check`). -/
@@ -1058,10 +1070,23 @@ def run (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib) (P : Src.Program)
   pure { front := f, finalLir, xv, xl, backend, roots }
 
 /-- Enforce decoded Ixon v5 `Definition.asserts` on a certified `--bignat`
-`BigNatArtifact` (against its final LIR program and frame layouts `cert.base.frames`). -/
+`BigNatArtifact` against **both** pre-`Lir.Opt` `art.front.lowered.program`
+(preserving pre-inlining call-graph reachability so an externally supplied
+`cert.optLir` cannot erase a call edge to an allocating/RC helper) **and**
+post-`Lir.Opt` `art.finalLir` (with frame layouts `cert.base.frames`). -/
 def checkBigNatWithReading (rd : Src.KernelFront.Reading) (art : BigNatArtifact)
-    (cert : BigNatReplayCert) (witness? : Option DefAsserts.StackWitness := none) : Except Err Unit :=
-  DefAsserts.checkWithReading rd art.toRecheckArtifact cert.base witness?
+    (cert : BigNatReplayCert) (witness? : Option DefAsserts.StackWitness := none) :
+    Except Err Unit := do
+  let asserts := rd.assertsMap art.front.src
+  DefAsserts.checkMidNoUnsafeInline asserts art.front.src art.front.lam cert.base.mid
+  let preCtx : DefAsserts.CheckCtx :=
+    { cfg := art.front.cfg, lir := art.front.lowered.program,
+      frames := cert.base.frames, lam := some art.front.lam }
+  DefAsserts.check preCtx asserts none
+  let postCtx : DefAsserts.CheckCtx :=
+    { cfg := art.front.cfg, lir := art.finalLir,
+      frames := cert.base.frames, lam := some art.front.lam }
+  DefAsserts.check postCtx asserts witness?
 
 /-! ## Untrusted Producers (`produceWith`, `produce`, `compile`) -/
 

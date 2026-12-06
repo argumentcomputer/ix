@@ -1,7 +1,12 @@
 import IxCC.Recheck.Rc.RawReplay
 import IxCC.Recheck.Rc.RawOptReplay
+import IxCC.Recheck.DefAsserts
 import IxCC.Shape.Src.Check
+import IxCC.Shape.Src.Produce
+import IxCC.Shape.Src.ProduceT
+import IxCC.Shape.Src.Hook
 import IxCC.Exe
+import IxCC.Exe.Cert.Proof
 import IxCC.X86.ELFCheckK
 import IxCC.X86.Exe.Cert
 
@@ -638,5 +643,388 @@ theorem verifySoundShippedMode02Core_ok
         obtain ⟨rfl, rfl⟩ := h
         exact ⟨rfl, rfl, hchk⟩
       · cases h
+
+/-! ## `DefAsserts`-enforcing verifier cores (`Replayed.checkDefAsserts`)
+
+Closes the gap between `VerifySound*` and `Recheck.DefAsserts`: enforces decoded
+Ixon v5 `Definition.asserts` (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`,
+including middle-end inline preservation and pre/post-`Lir.Opt` checks on
+`--opt` routes) directly on `Replayed` artifacts with zero `Lean.Json`. -/
+
+/-- Enforce decoded Ixon v5 `Definition.asserts` on a `Replayed` artifact across
+all 4 certificate forms (`.zero`, `.plainRc`, `.opt`, `.rcOpt`), requiring zero
+`Lean.Json` even on algebraic plain-RC routes. -/
+def Replayed.checkDefAsserts (rd : Src.KernelFront.Reading)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    Replayed → Except Recheck.Err Unit
+  | .zero c a =>
+    Recheck.DefAsserts.checkWithReading rd a c witness?
+  | .plainRc c full =>
+    let asserts := rd.assertsMap full.artifact.front.src
+    do
+      Recheck.DefAsserts.checkMidNoUnsafeInline asserts
+        full.artifact.front.src full.artifact.front.lam c.base.mid
+      let ctx := Recheck.DefAsserts.ctxOfRcFront
+        full.artifact.front full.artifact.front.lowered.program c.base.frames
+      Recheck.DefAsserts.check ctx asserts witness?
+  | .opt c a =>
+    Recheck.OptReplay.checkOptWithReading rd a c witness?
+  | .rcOpt c a =>
+    let asserts := rd.assertsMap a.front.src
+    do
+      Recheck.DefAsserts.checkMidNoUnsafeInline asserts a.front.src a.front.lam c.rc.base.mid
+      let preCtx := Recheck.DefAsserts.ctxOfRcFront
+        a.front a.front.lowered.program c.rc.base.frames
+      Recheck.DefAsserts.check preCtx asserts none
+      let postCtx := Recheck.DefAsserts.ctxOfRcFront a.front a.optLir c.rc.base.frames
+      Recheck.DefAsserts.check postCtx asserts witness?
+
+/-- `Replayed.checkDefAsserts` on `.plainRc` agrees definitionally with
+`DefAsserts.checkRcWithReading` on the equivalent JSON certificate `c.toCert`. -/
+theorem Replayed.checkDefAsserts_plainRc_eq (rd : Src.KernelFront.Reading)
+    (c : Recheck.RcReplay.RcRawCert) (full : Recheck.RcReplay.RawFull)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    (Replayed.plainRc c full).checkDefAsserts rd witness? =
+      Recheck.DefAsserts.checkRcWithReading rd full.artifact c.toCert witness? := rfl
+
+/-- `Replayed.checkDefAsserts` on `.rcOpt` agrees definitionally with
+`OptReplay.checkRcOptWithReading` on the equivalent JSON certificate `c.toCert`. -/
+theorem Replayed.checkDefAsserts_rcOpt_eq (rd : Src.KernelFront.Reading)
+    (c : Recheck.OptReplay.RcOptRawCert) (a : Recheck.OptReplay.RcOptArtifact)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    (Replayed.rcOpt c a).checkDefAsserts rd witness? =
+      Recheck.OptReplay.checkRcOptWithReading rd a c.toCert witness? := rfl
+
+/-- **Pure soundness verifier core with `DefAsserts` enforcement**: runs
+`replayOne`, enforces `rep.checkDefAsserts rd witness?` (including `@[no_rc]`,
+`@[no_alloc]`, `@[bounded_stack]`, middle-end inline checks, and pre/post-opt
+checks on `--opt`), rebuilds `core` via `buildExeK`, checks byte match,
+`SrcShape.certOk`, and `groundPred`. -/
+def verifySoundCoreWithAsserts
+    (layout : X86.Exe.Layout)
+    (core : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (rd : Src.KernelFront.Reading)
+    (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) : Option QualityMetrics :=
+  match replayOne cfg P cert with
+  | none => none
+  | some rep =>
+    match rep.checkDefAsserts rd witness? with
+    | .error _ => none
+    | .ok () =>
+      match buildExeK rep.artifact layout with
+      | none => none
+      | some ⟨_, ce⟩ =>
+        if X86.ELF.bytesEq core ce.bytes &&
+           SrcShape.certOk rep.src sc &&
+           groundPred rep.src rep.checked rep.ann rep.view0 then
+          some (computeQualityMetrics rep.artifact ce.bytes rep.policyTier)
+        else none
+
+/-- Decomposition of `verifySoundCoreWithAsserts`: implies EVERY guarantee of
+`verifySoundCore` PLUS `rep.checkDefAsserts rd witness? = .ok ()`. -/
+theorem verifySoundCoreWithAsserts_ok
+    {layout : X86.Exe.Layout} {core : ByteArray}
+    {cfg : Recheck.Config} {P : Src.Program} {rd : Src.KernelFront.Reading}
+    {cert : ZeroOrRcRawCert} {sc : SrcShape.Cert}
+    {groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool}
+    {witness? : Option Recheck.DefAsserts.StackWitness}
+    {m : QualityMetrics}
+    (h : verifySoundCoreWithAsserts layout core cfg P rd cert sc groundPred witness? = some m) :
+    verifySoundCore layout core cfg P cert sc groundPred = some m ∧
+    ∃ rep, replayOne cfg P cert = some rep ∧ rep.checkDefAsserts rd witness? = .ok () := by
+  unfold verifySoundCoreWithAsserts at h
+  cases hrep : replayOne cfg P cert with
+  | none => simp [hrep] at h
+  | some rep =>
+    simp only [hrep] at h
+    cases hda : rep.checkDefAsserts rd witness? with
+    | error e => simp [hda] at h
+    | ok u =>
+      cases u
+      simp only [hda] at h
+      exact ⟨by unfold verifySoundCore; simp only [hrep]; exact h, rep, rfl, hda⟩
+
+/-- **Shipped-file production core verifier with `DefAsserts` enforcement**. -/
+def verifySoundShippedCoreWithAsserts
+    (layout : X86.Exe.Layout)
+    (core payload shipped : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (rd : Src.KernelFront.Reading)
+    (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) : Option QualityMetrics :=
+  if X86.Exe.Cert.checkTrailer core payload shipped then
+    verifySoundCoreWithAsserts layout core cfg P rd cert sc groundPred witness?
+  else none
+
+/-- Decomposition of `verifySoundShippedCoreWithAsserts`: implies
+`verifySoundShippedCore` PLUS `rep.checkDefAsserts rd witness? = .ok ()`. -/
+theorem verifySoundShippedCoreWithAsserts_ok
+    {layout : X86.Exe.Layout} {core payload shipped : ByteArray}
+    {cfg : Recheck.Config} {P : Src.Program} {rd : Src.KernelFront.Reading}
+    {cert : ZeroOrRcRawCert} {sc : SrcShape.Cert}
+    {groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool}
+    {witness? : Option Recheck.DefAsserts.StackWitness}
+    {m : QualityMetrics}
+    (h : verifySoundShippedCoreWithAsserts layout core payload shipped cfg P rd cert sc groundPred
+      witness? = some m) :
+    verifySoundShippedCore layout core payload shipped cfg P cert sc groundPred = some m ∧
+    ∃ rep, replayOne cfg P cert = some rep ∧ rep.checkDefAsserts rd witness? = .ok () := by
+  unfold verifySoundShippedCoreWithAsserts at h
+  cases hchk : X86.Exe.Cert.checkTrailer core payload shipped with
+  | false => simp [hchk] at h
+  | true =>
+    simp only [hchk, ↓reduceIte] at h
+    obtain ⟨hcore, hda⟩ := verifySoundCoreWithAsserts_ok h
+    exact ⟨by unfold verifySoundShippedCore; simp [hchk, hcore], hda⟩
+
+/-- **Mode `0x02` shipped-file verifier core with `DefAsserts` enforcement**. -/
+def verifySoundShippedMode02CoreWithAsserts
+    (layout : X86.Exe.Layout)
+    (envAddr roleTableAddr targetAddr : Ixon.Address)
+    (core payload shipped : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (rd : Src.KernelFront.Reading)
+    (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    Option (X86.Exe.Cert.CertMode02Payload × QualityMetrics) :=
+  match verifySoundShippedCoreWithAsserts layout core payload shipped cfg P rd cert sc groundPred
+      witness? with
+  | none => none
+  | some m =>
+    match X86.Exe.Cert.decodeMode02Payload payload with
+    | .error _ => none
+    | .ok p =>
+      if checkMode02Header p core envAddr roleTableAddr targetAddr layout m then
+        some (p, m)
+      else none
+
+/-- Decomposition of `verifySoundShippedMode02CoreWithAsserts`: implies
+`verifySoundShippedMode02Core` PLUS `rep.checkDefAsserts rd witness? = .ok ()`. -/
+theorem verifySoundShippedMode02CoreWithAsserts_ok
+    {layout : X86.Exe.Layout} {envAddr roleTableAddr targetAddr : Ixon.Address}
+    {core payload shipped : ByteArray}
+    {cfg : Recheck.Config} {P : Src.Program} {rd : Src.KernelFront.Reading}
+    {cert : ZeroOrRcRawCert} {sc : SrcShape.Cert}
+    {groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool}
+    {witness? : Option Recheck.DefAsserts.StackWitness}
+    {p : X86.Exe.Cert.CertMode02Payload} {m : QualityMetrics}
+    (h : verifySoundShippedMode02CoreWithAsserts layout envAddr roleTableAddr targetAddr
+      core payload shipped cfg P rd cert sc groundPred witness? = some (p, m)) :
+    verifySoundShippedMode02Core layout envAddr roleTableAddr targetAddr
+      core payload shipped cfg P cert sc groundPred = some (p, m) ∧
+    ∃ rep, replayOne cfg P cert = some rep ∧ rep.checkDefAsserts rd witness? = .ok () := by
+  unfold verifySoundShippedMode02CoreWithAsserts at h
+  cases hvs : verifySoundShippedCoreWithAsserts layout core payload shipped cfg P rd cert sc
+      groundPred witness? with
+  | none => simp [hvs] at h
+  | some m' =>
+    simp only [hvs] at h
+    obtain ⟨hship, hda⟩ := verifySoundShippedCoreWithAsserts_ok hvs
+    exact ⟨by unfold verifySoundShippedMode02Core; simp only [hship]; exact h, hda⟩
+
+/-- **Object-level extended verifier core with `DefAsserts` enforcement**. -/
+def verifySoundObjExtCoreWithAsserts
+    (obj : ByteArray)
+    (sch : ExtRootSchema)
+    (cfg : Recheck.Config) (P : Src.Program) (rd : Src.KernelFront.Reading)
+    (cert : ZeroOrRcRawCert)
+    (groundExtPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      Recheck.Root → List ExtRootTy → ExtRootTy → Bool)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    Option (Recheck.Root × List ExtRootTy × ExtRootTy) :=
+  match replayOne cfg P cert with
+  | none => none
+  | some rep =>
+    match rep.checkDefAsserts rd witness? with
+    | .error _ => none
+    | .ok () =>
+      match fragmentRawExt rep.artifact sch with
+      | none => none
+      | some (root, args, res) =>
+        if X86.ELF.bytesEq obj rep.artifact.object &&
+           groundExtPred rep.src rep.checked rep.ann root args res then
+          some (root, args, res)
+        else none
+
+/-- Decomposition of `verifySoundObjExtCoreWithAsserts`: implies
+`verifySoundObjExtCore` PLUS `rep.checkDefAsserts rd witness? = .ok ()`. -/
+theorem verifySoundObjExtCoreWithAsserts_ok
+    {obj : ByteArray} {sch : ExtRootSchema}
+    {cfg : Recheck.Config} {P : Src.Program} {rd : Src.KernelFront.Reading}
+    {cert : ZeroOrRcRawCert}
+    {groundExtPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      Recheck.Root → List ExtRootTy → ExtRootTy → Bool}
+    {witness? : Option Recheck.DefAsserts.StackWitness}
+    {root : Recheck.Root} {args : List ExtRootTy} {res : ExtRootTy}
+    (h : verifySoundObjExtCoreWithAsserts obj sch cfg P rd cert groundExtPred witness? =
+      some (root, args, res)) :
+    verifySoundObjExtCore obj sch cfg P cert groundExtPred = some (root, args, res) ∧
+    ∃ rep, replayOne cfg P cert = some rep ∧ rep.checkDefAsserts rd witness? = .ok () := by
+  unfold verifySoundObjExtCoreWithAsserts at h
+  cases hrep : replayOne cfg P cert with
+  | none => simp [hrep] at h
+  | some rep =>
+    simp only [hrep] at h
+    cases hda : rep.checkDefAsserts rd witness? with
+    | error e => simp [hda] at h
+    | ok u =>
+      cases u
+      simp only [hda] at h
+      exact ⟨by unfold verifySoundObjExtCore; simp only [hrep]; exact h, rep, rfl, hda⟩
+
+/-! ## Grounded CLI executable verifier (`verifyExeBytesGrounded`)
+
+Connects `ixcc verify-exe --grounded` (`Exe.Cert.verifyExeBytesCore`) with
+`SrcShape.certOk` / `SrcShape.certOkT` + `SrcShape.frontRootsOk` and `DefAsserts`
+in a single replay pass, refusing uncertified `--bignat` executables and
+discharging W3 (`goesWrong`) at the CLI boundary. -/
+
+/-- Which certified `SrcShape` soundness discipline accepted the executable in
+`verifyExeBytesGrounded`:
+* `.scalar`: `SrcShape.certOk a.src sc = true` (proving `NeverWrong`: zero stuck
+  states and zero traps on every covered input, discharging W3 completely);
+* `.array`: `SrcShape.certOkT a.src sc = true` (proving `NeverStuck` on array-using
+  programs where bounds traps are permitted). -/
+inductive ShapeMode where
+  | scalar
+  | array
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Check the `SrcShape` discipline (`certOk` or `certOkT`, plus `frontRootsOk`
+at `arity`) on an already-replayed `Recheck.Artifact`. Runs the untrusted shape
+producer (`produceAll` / `produceAllT`) and verifies its output strictly through
+the formally proved checkers `SrcShape.certOk` / `SrcShape.certOkT` and
+`SrcShape.frontRootsOk`. -/
+def checkArtifactShape (a : Recheck.Artifact) (arity : Nat) :
+    Option (ShapeMode × SrcShape.Cert) :=
+  let roots := a.src.roots.map Prod.snd
+  let sc := SrcShape.Produce.produceAll a.src roots
+  if SrcShape.certOk a.src sc && SrcShape.frontRootsOk a.front sc 0 [arity] then
+    some (.scalar, sc)
+  else
+    let scT := SrcShape.Produce.produceAllT a.src roots
+    if SrcShape.certOkT a.src scT && SrcShape.frontRootsOk a.front scT 0 [arity] then
+      some (.array, scT)
+    else none
+
+/-- Outcome of grounded executable verification (`verifyExeBytesGrounded`): bundles
+`Exe.Cert.VerifiedExe` together with the certified `ShapeMode` and checked
+`SrcShape.Cert`. -/
+structure GroundedVerifiedExe where
+  verified : Exe.Cert.VerifiedExe
+  shapeMode : ShapeMode
+  shapeCert : SrcShape.Cert
+
+/-- **Grounded hardened `.ix.cert` verification (`verify-exe --grounded`)**:
+runs `Exe.Cert.verifyExeBytesCore` with fail-closed empty `BigNatTrust := {}`
+(refusing uncertified `--bignat` executables), enforcing `KF-4` + `SP-0` + `N5`
+kernel admission, canonical relevance, `DefAsserts`, full replay, core rebuild,
+and trailer binding, AND additionally verifies a `SrcShape` certificate
+(`SrcShape.certOk` or `SrcShape.certOkT` + `SrcShape.frontRootsOk`) so W3
+(`goesWrong`) is discharged at the CLI boundary. -/
+def verifyExeBytesGrounded (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Recheck.Err GroundedVerifiedExe := do
+  let (v, a) ← Exe.Cert.verifyExeBytesCore exeBytes extEnv? extEq? limits {}
+  match checkArtifactShape a v.claim.abiArity with
+  | some (shapeMode, shapeCert) => pure { verified := v, shapeMode, shapeCert }
+  | none =>
+    throw (Exe.err "exe.cert.shape"
+      "grounded verification failed: SrcShape certificate (certOk/certOkT + root shape) rejected")
+
+/-- Exact specification of `checkArtifactShape`. -/
+theorem checkArtifactShape_ok {a : Recheck.Artifact} {arity : Nat}
+    {mode : ShapeMode} {sc : SrcShape.Cert}
+    (h : checkArtifactShape a arity = some (mode, sc)) :
+    SrcShape.frontRootsOk a.front sc 0 [arity] = true ∧
+    (mode = .scalar → SrcShape.certOk a.src sc = true) ∧
+    (mode = .array → SrcShape.certOkT a.src sc = true) := by
+  unfold checkArtifactShape at h
+  dsimp only at h
+  split at h
+  · rename_i hsc
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [Bool.and_eq_true] at hsc
+    exact ⟨hsc.2, (fun _ => hsc.1), (fun h => by cases h)⟩
+  · split at h
+    · rename_i hscT
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp only [Bool.and_eq_true] at hscT
+      exact ⟨hscT.2, (fun h => by cases h), (fun _ => hscT.1)⟩
+    · cases h
+
+/-- **Grounded CLI executable soundness (`verify-exe --grounded`)**:
+when `verifyExeBytesGrounded` accepts an executable (`exeBytes`), establishes:
+1. Full `Exe.Cert.verifyExeBytes` acceptance under empty `BigNatTrust := {}`
+   (refusing uncertified `--bignat`: `g.verified.isBigNat = false`);
+2. Full `KF-4` + `SP-0` + `N5` kernel admission, canonical relevance,
+   `checkCertDefAsserts = true`, and hardened `.ix.cert` trailer invariants;
+3. Certified `SrcShape` verification (`SrcShape.certOk` for `.scalar`,
+   `SrcShape.certOkT` for `.array`, plus `SrcShape.frontRootsOk` at `abiArity`);
+4. On `.scalar` zero-RC/immortal replay (`Recheck.run`), **zero `GoesWrong`
+   escape** (`∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong`) via
+   `SrcShape.checkShaped_sound` — discharging W3 directly at the CLI boundary. -/
+theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {g : GroundedVerifiedExe}
+    (h : verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g) :
+    Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} = .ok g.verified ∧
+    g.verified.isBigNat = false ∧
+    ∃ (inp : Recheck.Input) (certText : String) (a : Recheck.Artifact),
+      let cfg : Recheck.Config := Recheck.Config.forInput { names := g.verified.rootNames } inp
+      Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText {} = true ∧
+      SrcShape.frontRootsOk a.front g.shapeCert 0 [g.verified.claim.abiArity] = true ∧
+      (g.shapeMode = .scalar → SrcShape.certOk a.src g.shapeCert = true) ∧
+      (g.shapeMode = .array → SrcShape.certOkT a.src g.shapeCert = true) ∧
+      (g.shapeMode = .scalar → ∀ (cert : Recheck.Cert),
+        Recheck.run cfg inp.program cert = .ok a →
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        ∀ (ns : List Nat), ns.length = g.verified.claim.abiArity →
+        a.front.Covered cert (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          ∃ k' v, Sem.Lang.run (⟨a.src, a.checked⟩ : Lam.Erase.Proof.CheckedProgram) (0, ns) k' = .ok v ∧
+            a.front.view 0 (Sem.Lang.obs v) = some w) ∧
+        (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong)) := by
+  unfold verifyExeBytesGrounded at h
+  simp only [bind, Except.bind] at h
+  cases hcore : Exe.Cert.verifyExeBytesCore exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} with
+  | error e => simp [hcore] at h
+  | ok va =>
+    obtain ⟨v, a⟩ := va
+    simp only [hcore] at h
+    cases hsh : checkArtifactShape a v.claim.abiArity with
+    | none => simp [hsh, throw, throwThe, MonadExceptOf.throw] at h
+    | some p =>
+      obtain ⟨mode, sc⟩ := p
+      simp only [hsh, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      have hv : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} = .ok v := by
+        unfold Exe.Cert.verifyExeBytes
+        simp [hcore, Functor.map, Except.map]
+      have hnoBn : v.isBigNat = false := Exe.Cert.verifyExeBytes_default_noBigNat hv
+      obtain ⟨_, _, _, _, certText, inp, _, _, _,
+        -, -, -, -, -, -, -, -, -, -, -, hass, -, -, -, -, -, -, -, -, -, -, -⟩ :=
+        Exe.Cert.verifyExeBytesCore_sound hcore
+      obtain ⟨hroots, hsc, hscT⟩ := checkArtifactShape_ok hsh
+      refine ⟨hv, hnoBn, inp, certText, a, hass, hroots, hsc, hscT, ?_⟩
+      intro hmode cert hrun D hD ns hlen hcov
+      have hshaped : SrcShape.checkShaped a sc [v.claim.abiArity] = true := by
+        unfold SrcShape.checkShaped
+        simp [hsc hmode, hroots]
+      exact SrcShape.checkShaped_sound hrun hshaped D hD 0 ns (by simp [hlen]) hcov
 
 end IxCC

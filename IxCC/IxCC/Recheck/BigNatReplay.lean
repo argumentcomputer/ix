@@ -617,6 +617,45 @@ theorem checkOptPart_sim_at {p q : Lir.Program} {optLir : Option Lir.Program}
   | some q0 =>
     exact OptReplay.checkOptCert_sim_at h g args mem ctx
 
+/-- **Soundness of `validateBigNatLibOpt`**: any optimized BigNat library
+accepted by `validateBigNatLibOpt rawLib optLib plan = .ok q` satisfies:
+1. `q = optLib` and `q.wellFormed = true`;
+2. `∃ p, Lir.Opt.checkProgramWithPlan rawLib q p = true`;
+3. unconditional zero-`natOverflow` (`LirProgramNoOvf q` and `Lir.eval ≠ .resource .natOverflow`);
+4. exact clocked simulation `Sim Eq id` against `rawLib` at every entry function `g`. -/
+theorem validateBigNatLibOpt_sound {rawLib optLib q : Lir.Program}
+    {plan : Option Lir.Opt.ProgPlan}
+    (h : validateBigNatLibOpt rawLib optLib plan = .ok q) :
+    q = optLib ∧
+    q.wellFormed = true ∧
+    (∃ p, Lir.Opt.checkProgramWithPlan rawLib q p = true) ∧
+    Rt.BigNat.LirProgramNoOvf q ∧
+    (∀ g k args mem ctx,
+      Lir.eval { q with main := g } k args mem ctx ≠ .resource .natOverflow) ∧
+    (∀ g args mem ctx,
+      Sim Eq id
+        (fun k => Lir.eval { rawLib with main := g } k args mem ctx)
+        (fun k => Lir.eval { q with main := g } k args mem ctx)) := by
+  unfold validateBigNatLibOpt at h
+  simp only [bind, Except.bind] at h
+  cases hopt : OptReplay.checkOptCert rawLib optLib plan with
+  | error e => simp [hopt] at h
+  | ok q0 =>
+    simp only [hopt] at h
+    cases hno : checkLirProgramNoOvf q0 with
+    | false => simp [hno, throw, throwThe, MonadExceptOf.throw] at h
+    | true =>
+      simp only [hno, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      obtain ⟨hqEq, hwf, p, hplan⟩ := OptReplay.checkOptCert_spec hopt
+      have hnoOvf : Rt.BigNat.LirProgramNoOvf q0 := checkLirProgramNoOvf_sound hno
+      refine ⟨hqEq, hwf, ⟨p, hplan⟩, hnoOvf, ?_, ?_⟩
+      · intro g k args mem ctx
+        have hg : Rt.BigNat.LirProgramNoOvf { q0 with main := g } := hnoOvf
+        exact Rt.BigNat.lirEval_ne_natOverflow hg k args mem ctx
+      · intro g args mem ctx
+        exact OptReplay.checkOptCert_sim_at hopt g args mem ctx
+
 /-- Exact decomposition of `BigNatReplay.run`. -/
 theorem run_parts {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     {P : Src.Program} {cert : BigNatReplayCert} {a : BigNatArtifact}
