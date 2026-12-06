@@ -2412,12 +2412,37 @@ struct WideUnitLookupInfo {
   emits: Vec<(bool, u64, bool, usize, Vec<usize>)>,
 }
 
+fn trim_chunked_payload_nodes(
+  nodes: &mut Vec<usize>,
+  g: &V2WideGraph,
+  expected_len: usize,
+  ctx: &str,
+) -> Result<(), String> {
+  if nodes.len() < expected_len {
+    return Err(format!(
+      "{ctx}: chunked payload has {} nodes < expected arity {expected_len}",
+      nodes.len()
+    ));
+  }
+  for (i, &node_idx) in nodes[expected_len..].iter().enumerate() {
+    if !matches!(g.nodes[node_idx], V2WideNode::Const(k) if k == Val::ZERO) {
+      return Err(format!(
+        "{ctx}: non-zero trailing pad node at offset {}",
+        expected_len + i
+      ));
+    }
+  }
+  nodes.truncate(expected_len);
+  Ok(())
+}
+
 fn analyze_wide_unit_lookups(
   wu: &WideUnitSpec,
   callable_id: usize,
   n_funcs: usize,
   base_wide_width: usize,
   code_to_bus: &FxHashMap<u64, (u64, u64, bool)>,
+  callable_payload_len: &impl Fn(usize) -> Result<usize, String>,
 ) -> Result<WideUnitLookupInfo, String> {
   let g = &wu.eval_graph;
   let id_col = g.width; // fixed column 0 is variable `mainWidth`
@@ -2454,12 +2479,11 @@ fn analyze_wide_unit_lookups(
       let chunk_idx = usize::try_from(sub / CHUNK_STRIDE - 1)
         .map_err(|e| format!("chunk idx overflow: {e}"))?;
       let key_var = args.get(1).and_then(|&a| var_col(a));
-      let payload_nodes: Vec<usize> = args
-        .iter()
-        .skip(2)
-        .copied()
-        .take_while(|&a| !matches!(g.nodes[a], V2WideNode::Const(k) if k == Val::ZERO))
-        .collect();
+      // Keep every payload slot of the chunk verbatim (including interior
+      // `Const(0)` arguments such as `Blake3::compress` calling `g_function`
+      // with zeroed counter words) and trim only trailing chunk padding to the
+      // callee's exact arity once all chunks are reassembled.
+      let payload_nodes: Vec<usize> = args.iter().skip(2).copied().collect();
       if key_var == Some(id_col) && base_sub == callable_id {
         recv_chunks.push((chunk_idx, mult_node, payload_nodes));
         continue;
@@ -2495,6 +2519,13 @@ fn analyze_wide_unit_lookups(
       }
       nodes.extend(part);
     }
+    let plen = callable_payload_len(callable_id)?;
+    trim_chunked_payload_nodes(
+      &mut nodes,
+      g,
+      plen,
+      &format!("wide unit {} receive", wu.chip),
+    )?;
     Some((mult0, nodes))
   } else {
     None
@@ -2514,6 +2545,13 @@ fn analyze_wide_unit_lookups(
       }
       nodes.extend(part);
     }
+    let plen = callable_payload_len(base_sub0)?;
+    trim_chunked_payload_nodes(
+      &mut nodes,
+      g,
+      plen,
+      &format!("wide unit {} send(key_col={key_col}, callee={base_sub0})", wu.chip),
+    )?;
     chunked_sends.push((key_col, base_sub0, mult0, nodes));
   }
   chunked_sends.sort_by_key(|x| x.0);
@@ -2630,12 +2668,23 @@ pub fn pack_tiling2_witness_parallel(
       rows_vec.push(row);
     }
     wide_unit_rows.push(rows_vec);
+    let checked_prog = plan.program();
+    let callable_payload_len = |sub: usize| -> Result<usize, String> {
+      let in_w = checked_prog.input_width(sub).ok_or_else(|| {
+        format!("wide unit {}: unknown callable id {sub} input width", wu.chip)
+      })?;
+      let out_w = checked_prog.output_width(sub).ok_or_else(|| {
+        format!("wide unit {}: unknown callable id {sub} output width", wu.chip)
+      })?;
+      Ok(in_w + out_w)
+    };
     wide_unit_infos.push(analyze_wide_unit_lookups(
       wu,
       cid,
       n_funcs,
       base_w,
       &layout.code_to_bus,
+      &callable_payload_len,
     )?);
   }
 
@@ -4575,5 +4624,63 @@ mod tests {
       "unexpected error: {err}"
     );
     assert!(check_all_preprocessed_active(&sys, &[true]).is_err());
+  }
+
+  #[test]
+  fn analyze_wide_unit_lookups_preserves_interior_const_zero_args() {
+    let mut code_to_bus = FxHashMap::default();
+    let bus_c0 = 100u64;
+    let bus_c1 = 101u64;
+    code_to_bus.insert(bus_c0, (CALL_TAG, CHUNK_STRIDE + 5, false));
+    code_to_bus.insert(bus_c1, (CALL_TAG, 2 * CHUNK_STRIDE + 5, false));
+
+    // Nodes: 0=bus_c0, 1=bus_c1, 2=mult(1), 3=key(var 4), 4=var 0, 5=const 0, 6=var 1, 7=var 2
+    let nodes = vec![
+      V2WideNode::Const(Val::from_u64(bus_c0)),
+      V2WideNode::Const(Val::from_u64(bus_c1)),
+      V2WideNode::Const(Val::ONE),
+      V2WideNode::Var(4),
+      V2WideNode::Var(0),
+      V2WideNode::Const(Val::ZERO),
+      V2WideNode::Var(1),
+      V2WideNode::Var(2),
+    ];
+    let eval_graph = V2WideGraph {
+      width: 5,
+      fixed_width: 1,
+      nodes,
+      lookups: vec![
+        // Chunk 0 has an interior Const(0) at slot 1 followed by Var(1) at slot 2.
+        (2, vec![0, 3, 4, 5, 6]),
+        // Chunk 1 has Var(2) at slot 0 followed by 2 trailing padding Const(0)s.
+        (2, vec![1, 3, 7, 5, 5]),
+      ],
+    };
+    let wu = WideUnitSpec {
+      chip: "Blake3::compress".into(),
+      cap: 16,
+      key_base: 10,
+      circuit: ParsedCircuit {
+        main_width: 5,
+        fixed_width: 1,
+        constraints: vec![],
+        lookups: vec![],
+      },
+      eval_graph,
+    };
+    let info = analyze_wide_unit_lookups(
+      &wu,
+      4,
+      10,
+      4,
+      &code_to_bus,
+      &|sub| {
+        assert_eq!(sub, 5);
+        Ok(4)
+      },
+    )
+    .unwrap();
+    assert_eq!(info.chunked_sends.len(), 1);
+    assert_eq!(info.chunked_sends[0], (4, 5, 2, vec![4, 5, 6, 7]));
   }
 }
