@@ -1226,10 +1226,42 @@ def rangeOf (facts : List PFact) (e : SymExpr) : URange :=
 
 /-! ## Fact-aware algebraic normalization (`normFacts`, `exprEquivFacts`) -/
 
+/-- Check whether `c.holds w a b` is directly implied by a single fact `f`. -/
+def factMatches (f : PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=
+  if f.width != w then none
+  else if f.lhs == a && f.rhs == b then
+    if f.cond == c then some f.result
+    else if f.cond == condNegate c then some (!f.result)
+    else none
+  else if f.lhs == b && f.rhs == a then
+    if f.cond == condSwap c then some f.result
+    else if f.cond == condNegate (condSwap c) then some (!f.result)
+    else none
+  else none
+
+/-- Decide a 64-bit unsigned comparison from intervals `ra, rb`. -/
+def condFromRanges (c : Cond) (ra rb : URange) : Option Bool :=
+  if ra.hi < ra.lo || rb.hi < rb.lo then none
+  else match c with
+  | .ult => if ra.hi < rb.lo then some true else if rb.hi ≤ ra.lo then some false else none
+  | .ule => if ra.hi ≤ rb.lo then some true else if rb.hi < ra.lo then some false else none
+  | .ugt => if rb.hi < ra.lo then some true else if ra.hi ≤ rb.lo then some false else none
+  | .uge => if rb.hi ≤ ra.lo then some true else if ra.hi < rb.lo then some false else none
+  | .eq =>
+      if ra.lo == ra.hi && rb.lo == rb.hi && ra.lo == rb.lo then some true
+      else if ra.hi < rb.lo || rb.hi < ra.lo then some false
+      else none
+  | .ne =>
+      if ra.hi < rb.lo || rb.hi < ra.lo then some true
+      else if ra.lo == ra.hi && rb.lo == rb.hi && ra.lo == rb.lo then some false
+      else none
+  | _ => none
+
 /-- Depth-bounded fact-aware normalizer: performs `SymExpr.norm` plus parity/range-justified
 rewrites (`even ||| 1 → even + 1`, range-proven redundant bitmask
-narrowing/elimination, untag-of-tag `(2*u+1)>>>1 → u`, and `(even+1)>>>s → even>>>s`) up to
-depth `fuel` (preventing exponential blowup on DAG-shared expressions). -/
+narrowing/elimination, untag-of-tag `(2*u+1)>>>1 → u`, `(even+1)>>>s → even>>>s`,
+and fact/range-decided `.select` folding) up to depth `fuel`
+(preventing exponential blowup on DAG-shared expressions). -/
 def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
   | 0, _, e => e
   | fuel + 1, facts, e =>
@@ -1276,8 +1308,21 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
               | _ => res
           | _ => res
       | .select c w a b t f =>
-          SymExpr.norm (.select c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts)
-            (t.normFactsFuel fuel facts) (f.normFactsFuel fuel facts))
+          let a' := a.normFactsFuel fuel facts
+          let b' := b.normFactsFuel fuel facts
+          let t' := t.normFactsFuel fuel facts
+          let f' := f.normFactsFuel fuel facts
+          let decided : Option Bool :=
+            match facts.findSome? (fun pf => factMatches pf c w a' b') with
+            | some r => some r
+            | none =>
+                if w == .w64 then
+                  condFromRanges c (rangeOfCore 2 facts a') (rangeOfCore 2 facts b')
+                else none
+          match decided with
+          | some true => t'
+          | some false => f'
+          | none => SymExpr.norm (.select c w a' b' t' f')
       | .test c w a b =>
           SymExpr.norm (.test c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts))
       | .bsr64 a => SymExpr.norm (.bsr64 (a.normFactsFuel fuel facts))
@@ -1290,45 +1335,14 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
       | .subBHi a b c => SymExpr.norm (.subBHi (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
       | .load s w e a => .load s w e (a.normFactsFuel fuel facts)
 
-/-- Fact-aware normalizer bounded to depth 3. -/
+/-- Fact-aware normalizer bounded to depth 5. -/
 def SymExpr.normFacts (facts : List PFact) (e : SymExpr) : SymExpr :=
-  e.normFactsFuel 3 facts
+  e.normFactsFuel 5 facts
 
 /-- Fact-aware semantic equivalence check between two `SymExpr`s. -/
 def exprEquivFacts (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
   if exprEquiv e1 e2 then true
   else exprEquiv (e1.normFacts facts) (e2.normFacts facts)
-
-/-- Check whether `c.holds w a b` is directly implied by a single fact `f`. -/
-def factMatches (f : PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=
-  if f.width != w then none
-  else if f.lhs == a && f.rhs == b then
-    if f.cond == c then some f.result
-    else if f.cond == condNegate c then some (!f.result)
-    else none
-  else if f.lhs == b && f.rhs == a then
-    if f.cond == condSwap c then some f.result
-    else if f.cond == condNegate (condSwap c) then some (!f.result)
-    else none
-  else none
-
-/-- Decide a 64-bit unsigned comparison from intervals `ra, rb`. -/
-def condFromRanges (c : Cond) (ra rb : URange) : Option Bool :=
-  if ra.hi < ra.lo || rb.hi < rb.lo then none
-  else match c with
-  | .ult => if ra.hi < rb.lo then some true else if rb.hi ≤ ra.lo then some false else none
-  | .ule => if ra.hi ≤ rb.lo then some true else if rb.hi < ra.lo then some false else none
-  | .ugt => if rb.hi < ra.lo then some true else if ra.hi ≤ rb.lo then some false else none
-  | .uge => if rb.hi ≤ ra.lo then some true else if ra.hi < rb.lo then some false else none
-  | .eq =>
-      if ra.lo == ra.hi && rb.lo == rb.hi && ra.lo == rb.lo then some true
-      else if ra.hi < rb.lo || rb.hi < ra.lo then some false
-      else none
-  | .ne =>
-      if ra.hi < rb.lo || rb.hi < ra.lo then some true
-      else if ra.lo == ra.hi && rb.lo == rb.hi && ra.lo == rb.lo then some false
-      else none
-  | _ => none
 
 /-- Whether `ult.64 lo hi` is implied by a tagged/untagged bounds check in `facts`:
 - untagged `lo < ((hi <<< 1) + 1) >>> 1` or `lo < (hi <<< 1) >>> 1`,
@@ -1406,6 +1420,30 @@ def condFromFacts (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) : 
           | some (c1, w1, a1, b1) => condFromFactsCore facts c1 w1 a1.norm b1.norm
           | none => none
 
+/-- Refine an upper bound `hi0` for `e` using 1-step `e < m` / `e ≤ m` facts where
+`directRangeOf facts m` provides an upper bound. -/
+def transHiOf (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
+  facts.foldl (init := hi0) fun acc f =>
+    if f.width != .w64 then acc
+    else
+      let chk (strict : Bool) (m : SymExpr) : Nat :=
+        let rm := directRangeOf facts m
+        if rm.lo ≤ rm.hi then
+          if strict then
+            if rm.hi > 0 then min acc (rm.hi - 1) else acc
+          else min acc rm.hi
+        else acc
+      match f.cond, f.result with
+      | .ult, true => if f.lhs == e then chk true f.rhs else acc
+      | .ule, true => if f.lhs == e then chk false f.rhs else acc
+      | .ugt, true => if f.rhs == e then chk true f.lhs else acc
+      | .uge, true => if f.rhs == e then chk false f.lhs else acc
+      | .uge, false => if f.lhs == e then chk true f.rhs else acc
+      | .ugt, false => if f.lhs == e then chk false f.rhs else acc
+      | .ule, false => if f.rhs == e then chk true f.lhs else acc
+      | .ult, false => if f.rhs == e then chk false f.lhs else acc
+      | _, _ => acc
+
 /-- Decide whether `o.eval a b` is guaranteed not to overflow (`some false`) from `facts`. -/
 def ovfFromFacts (facts : List PFact) (o : Ovf) (a b : SymExpr) : Option Bool :=
   let a' := a.norm; let b' := b.norm
@@ -1416,9 +1454,15 @@ def ovfFromFacts (facts : List PFact) (o : Ovf) (a b : SymExpr) : Option Bool :=
     let rb := rangeOf facts b'
     if ra.hi < ra.lo || rb.hi < rb.lo then none
     else match o with
-    | .addC => if ra.hi + rb.hi < 2 ^ 64 then some false else none
+    | .addC =>
+        let ha := transHiOf facts a' ra.hi
+        let hb := transHiOf facts b' rb.hi
+        if ha + hb < 2 ^ 64 then some false else none
     | .subB => if rb.hi ≤ ra.lo then some false else none
-    | .mulOvf => if ra.hi * rb.hi < 2 ^ 64 then some false else none
+    | .mulOvf =>
+        let ha := transHiOf facts a' ra.hi
+        let hb := transHiOf facts b' rb.hi
+        if ha * hb < 2 ^ 64 then some false else none
 
 /-! ## Intra-segment symbolic memory (store-to-load forwarding, load CSE, DSE) -/
 

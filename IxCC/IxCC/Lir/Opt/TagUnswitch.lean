@@ -35,7 +35,7 @@ namespace IxCC.Lir.Opt.TagUnswitch
 
 open IxCC.Lir (VReg Label Arg Addr Base Rhs LimbOp Stmt Edge Term Block Func Program)
 open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg insertPreheader shiftEdgeTargets
-  shiftTermTargets findLoopUpper gvnFunc checkFuncWithPlan inferFuncPlan)
+  shiftTermTargets findLoopUpper gvnFunc hoistDiamondBceFunc checkFuncWithPlan inferFuncPlan)
 
 def maxLoopBlocks : Nat := 64
 def maxRegionBlocks : Nat := 192
@@ -758,7 +758,17 @@ def unswitchFunc (F : Func) : Func :=
       let G1 := gvnFunc G
       let ok1 := G1.blocks.size ≤ maxFuncBlocks && checkFuncWithPlan F G1 (inferFuncPlan F G1)
       if !ok1 then F
-      else if hs.isEmpty then G1
+      else if hs.isEmpty then
+        -- Follow straight-line entry unswitching with hot constant-index length-guard
+        -- specialization + GVN (folding constant-index bounds checks and enabling straight-line
+        -- store-to-load forwarding across unswitched regions).
+        let cand := hoistDiamondBceFunc G1
+        if cand == G1 || cand.blocks.size > maxFuncBlocks then G1
+        else
+          let cand' := gvnFunc cand
+          if cand' != G1 && cand'.blocks.size ≤ maxFuncBlocks &&
+             checkFuncWithPlan F cand' (inferFuncPlan F cand') then cand'
+          else G1
       else
         let G2 := peelAndBceFastLoops G1
         if G2 != G1 && G2.blocks.size ≤ maxFuncBlocks &&

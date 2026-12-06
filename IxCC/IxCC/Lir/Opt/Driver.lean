@@ -214,7 +214,7 @@ def findNextMergeJumpFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
     else match p.funcs[fi]? with
     | none => none
     | some F =>
-        if F.blocks.size ≤ 1000 && (findMergeJumpSite F).isSome then some fi else none
+        if F.blocks.size ≤ 2000 && (findMergeJumpSite F).isSome then some fi else none
 
 def findNextSinkLoadFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
   (List.range p.funcs.size).findSome? fun fi =>

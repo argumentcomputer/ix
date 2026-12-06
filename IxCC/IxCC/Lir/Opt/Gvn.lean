@@ -1090,7 +1090,8 @@ private def loopSurvivingMemEq (sc : GvnScope) (headerParities : List PFact)
           let parityOk := !isStrict ||
             parityOf (headerParities ++ sc.facts) (.reg ivReg) == .odd ||
             parityOf sc.facts limSym == .even
-          parityOk && condFromFacts sc.facts cmp .w64 limShr lim58 == some true
+          condFromFacts sc.facts cmp .w64 limSym lim58 == some true ||
+          (parityOk && condFromFacts sc.facts cmp .w64 limShr lim58 == some true)
         else false
   let loopFacts : List PFact :=
     match info.upper? with

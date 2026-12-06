@@ -316,6 +316,139 @@ private def postCallMergeLoopProg : Program :=
     { term := .jump ⟨7, []⟩ }]
   { funcs := #[mainFn, idFn], main := 0 }
 
+/-! ### 9. Tagged-transitivity BCE (`x odd ∧ x < lim ∧ lim ≤ 2*len + 1 → x >>> 1 < len`) + negative controls -/
+
+private def taggedTransBceProg (extra : Word) (guardOdd : Bool := true) : Program :=
+  mkProg <| mkFunc [0, 1, 2] 1 #[
+    -- b0(x=0, lim=1, len=2): guard x odd; tagLen = (len << 1) + extra; br ule lim, tagLen -> b1, b4
+    { term := if guardOdd then .br .tnz .w64 (.v 0) (.imm 1) ⟨1, []⟩ ⟨7, []⟩ else .jump ⟨1, []⟩ },
+    { body := #[.assign 3 (.bin .shl .w64 (.v 2) (.imm 1)),
+                .assign 4 (.bin .add .w64 (.v 3) (.imm extra))]
+      term := .br .ule .w64 (.v 1) (.v 4) ⟨2, []⟩ ⟨5, []⟩ },
+    -- b2: br ult x, lim -> b3, b6
+    { term := .br .ult .w64 (.v 0) (.v 1) ⟨3, []⟩ ⟨6, []⟩ },
+    -- b3: r = x >>> 1; br uge r, len -> b4 (trap), b8 (ret r)
+    { body := #[.assign 5 (.bin .shr .w64 (.v 0) (.imm 1))]
+      term := .br .uge .w64 (.v 5) (.v 2) ⟨4, []⟩ ⟨8, []⟩ },
+    { term := .trap, cold := true },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] },
+    { term := .ret [.v 5] }]
+
+private def taggedTransBceDropTrap (extra : Word) (guardOdd : Bool := true) : Program :=
+  mkProg <| mkFunc [0, 1, 2] 1 #[
+    { term := if guardOdd then .br .tnz .w64 (.v 0) (.imm 1) ⟨1, []⟩ ⟨7, []⟩ else .jump ⟨1, []⟩ },
+    { body := #[.assign 3 (.bin .shl .w64 (.v 2) (.imm 1)),
+                .assign 4 (.bin .add .w64 (.v 3) (.imm extra))]
+      term := .br .ule .w64 (.v 1) (.v 4) ⟨2, []⟩ ⟨5, []⟩ },
+    { term := .br .ult .w64 (.v 0) (.v 1) ⟨3, []⟩ ⟨6, []⟩ },
+    { body := #[.assign 5 (.bin .shr .w64 (.v 0) (.imm 1))]
+      term := .jump ⟨8, []⟩ },
+    { term := .trap, cold := true },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] },
+    { term := .ret [.v 5] }]
+
+/-! ### 10. Transitive `ovfFromFacts` (`x < lim ∧ lim < 2^58 ∧ step < 2^58 → addC` non-overflow) + negative control -/
+
+private def transOvfAddProg (guardStep : Bool) : Program :=
+  let lim58 : Word := UInt64.ofNat (2 ^ 58)
+  mkProg <| mkFunc [0, 1, 2] 1 #[
+    { term := .br .ult .w64 (.v 1) (.imm lim58) ⟨1, []⟩ ⟨5, []⟩ },
+    { term := if guardStep then .br .ult .w64 (.v 2) (.imm lim58) ⟨2, []⟩ ⟨7, []⟩ else .jump ⟨2, []⟩ },
+    { term := .br .ult .w64 (.v 0) (.v 1) ⟨3, []⟩ ⟨8, []⟩ },
+    { term := .brOvf .addC 3 (.v 0) (.v 2) ⟨4, []⟩ ⟨6, []⟩ },
+    { term := .ret [.v 3] },
+    { term := .ret [.imm 0] },
+    { term := .fail .natOverflow, cold := true },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] }]
+
+private def transOvfAddFolded (guardStep : Bool) : Program :=
+  let lim58 : Word := UInt64.ofNat (2 ^ 58)
+  mkProg <| mkFunc [0, 1, 2] 1 #[
+    { term := .br .ult .w64 (.v 1) (.imm lim58) ⟨1, []⟩ ⟨5, []⟩ },
+    { term := if guardStep then .br .ult .w64 (.v 2) (.imm lim58) ⟨2, []⟩ ⟨7, []⟩ else .jump ⟨2, []⟩ },
+    { term := .br .ult .w64 (.v 0) (.v 1) ⟨3, []⟩ ⟨8, []⟩ },
+    { body := #[.assign 3 (.bin .add .w64 (.v 0) (.v 2))]
+      term := .jump ⟨4, []⟩ },
+    { term := .ret [.v 3] },
+    { term := .ret [.imm 0] },
+    { term := .fail .natOverflow, cold := true },
+    { term := .ret [.imm 0] },
+    { term := .ret [.imm 0] }]
+
+/-! ### 11. Fact-decided `.select` folding (`Sym.normFactsFuel`) + negative control -/
+
+private def decidedSelectProg (guardX : Bool) : Program :=
+  mkProg <| mkFunc [0, 1] 1 #[
+    { term := if guardX then .br .uge .w64 (.v 0) (.imm 33) ⟨1, []⟩ ⟨4, []⟩ else .jump ⟨1, []⟩ },
+    { body := #[.assign 2 (.select .ult .w64 (.v 0) (.imm 33) (.v 1) (.imm 0))]
+      term := .br .eq .w64 (.v 2) (.imm 0) ⟨2, []⟩ ⟨3, []⟩ },
+    { term := .ret [.v 2] },
+    { term := .trap, cold := true },
+    { term := .ret [.imm 0] }]
+
+private def decidedSelectDropTrap : Program :=
+  mkProg <| mkFunc [0, 1] 1 #[
+    { term := .jump ⟨1, []⟩ },
+    { body := #[.assign 2 (.select .ult .w64 (.v 0) (.imm 33) (.v 1) (.imm 0))]
+      term := .jump ⟨2, []⟩ },
+    { term := .ret [.v 2] },
+    { term := .trap, cold := true },
+    { term := .ret [.imm 0] }]
+
+/-! ### 12. 1-pred `hoistDiamondBceFunc` + 1-hop `hoistConstBceFunc` (1-hop jump to `.trap`) -/
+
+private def onePredDiamondProg : Program :=
+  mkProg <| mkFunc [0] 1 #[
+    -- b0(arr=0): len = [arr+8]; tagLen = 2*len+1; jump b1() (1-pred)
+    { body := #[.assign 1 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+                .assign 2 (.addr { base := some (.v 1), index := some (1, .one), disp := 1 })]
+      term := .jump ⟨1, []⟩ },
+    -- b1..b8: 4 constant-index checks k = 0,1,2,3 (k=0 stores 42, k=3 loads [arr+24])
+    { term := .br .ult .w64 (.imm 1) (.v 2) ⟨2, []⟩ ⟨9, []⟩ },
+    { body := #[.store .w32 { base := some (.v 0), disp := 24 } (.imm 42)]
+      term := .jump ⟨3, []⟩ },
+    { term := .br .ult .w64 (.imm 3) (.v 2) ⟨4, []⟩ ⟨10, []⟩ },
+    { body := #[.store .w32 { base := some (.v 0), disp := 28 } (.imm 43)]
+      term := .jump ⟨5, []⟩ },
+    { term := .br .ult .w64 (.imm 5) (.v 2) ⟨6, []⟩ ⟨11, []⟩ },
+    { body := #[.store .w32 { base := some (.v 0), disp := 32 } (.imm 44)]
+      term := .jump ⟨7, []⟩ },
+    { term := .br .ult .w64 (.imm 7) (.v 2) ⟨8, []⟩ ⟨12, []⟩ },
+    { body := #[.assign 3 (.load .w32 .zero { base := some (.v 0), disp := 24 })]
+      term := .jump ⟨13, [.v 3]⟩ },
+    { term := .jump ⟨13, [.imm 0]⟩, cold := true },
+    { term := .jump ⟨13, [.imm 0]⟩, cold := true },
+    { term := .jump ⟨13, [.imm 0]⟩, cold := true },
+    { term := .jump ⟨13, [.imm 0]⟩, cold := true },
+    { params := [4], term := .ret [.v 4] }]
+
+private def oneHopConstBceProg : Program :=
+  mkProg <| mkFunc [0] 1 #[
+    -- b0: len = [arr+8]; 4 straight-line constant checks k=1,2,3,4 trapping via 1 empty hop
+    { body := #[.assign 1 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+      term := .br .uge .w64 (.imm 1) (.v 1) ⟨1, []⟩ ⟨3, []⟩ },
+    { term := .jump ⟨2, []⟩, cold := true },
+    { term := .trap, cold := true },
+    { body := #[.store .w32 { base := some (.v 0), disp := 28 } (.imm 11)]
+      term := .br .uge .w64 (.imm 2) (.v 1) ⟨4, []⟩ ⟨6, []⟩ },
+    { term := .jump ⟨5, []⟩, cold := true },
+    { term := .trap, cold := true },
+    { body := #[.store .w32 { base := some (.v 0), disp := 32 } (.imm 22)]
+      term := .br .uge .w64 (.imm 3) (.v 1) ⟨7, []⟩ ⟨9, []⟩ },
+    { term := .jump ⟨8, []⟩, cold := true },
+    { term := .trap, cold := true },
+    { body := #[.store .w32 { base := some (.v 0), disp := 36 } (.imm 33)]
+      term := .br .uge .w64 (.imm 4) (.v 1) ⟨10, []⟩ ⟨12, []⟩ },
+    { term := .jump ⟨11, []⟩, cold := true },
+    { term := .trap, cold := true },
+    { body := #[.store .w32 { base := some (.v 0), disp := 40 } (.imm 44)]
+      term := .ret [.v 1] }]
+
 def run : IO Unit := do
   -- 1. redundant store mask
   let p1 := maskStore 0xffffffff
@@ -405,6 +538,50 @@ def run : IO Unit := do
   let traps8b := q8b.funcs[0]!.blocks.toList.countP fun b => match b.term with | .trap => true | _ => false
   need (traps8b == 0) s!"post-call-alias-merge: redundant post-call trap eliminated (got {traps8b})"
   IO.println "  [ok] tagged-range BCE (k<16 ok, k=16 rejected) & post-call alias-modulo merge pass"
+  -- 9. tagged-transitivity BCE (`x odd ∧ x < lim ∧ lim ≤ 2*len + 1 → x >>> 1 < len`)
+  let q9 ← expectAccepted "tagged-trans-bce" (taggedTransBceProg 1)
+    [[1, 3, 2], [3, 5, 2], [4, 5, 2], [5, 5, 2], [7, 8, 3]]
+  let traps9 := q9.funcs[0]!.blocks.toList.countP fun b => match b.term with | .trap => true | _ => false
+  need (traps9 == 0) s!"tagged-trans-bce: redundant trap eliminated (got {traps9})"
+  need (!check (taggedTransBceProg 1 false) (taggedTransBceDropTrap 1 false))
+    "tagged-trans-bce: dropping trap without odd parity guard on x is rejected"
+  need (!evalSame (taggedTransBceProg 1 false) (taggedTransBceDropTrap 1 false) [[4, 5, 2]])
+    "tagged-trans-bce: dropping trap without odd parity is wrong at x=4, lim=5, len=2"
+  need (!check (taggedTransBceProg 2) (taggedTransBceDropTrap 2))
+    "tagged-trans-bce: dropping trap under weak `lim <= 2*len + 2` guard is rejected"
+  need (!evalSame (taggedTransBceProg 2) (taggedTransBceDropTrap 2) [[7, 8, 3]])
+    "tagged-trans-bce: dropping trap under `lim <= 2*len + 2` is wrong at x=7, lim=8, len=3"
+  IO.println "  [ok] tagged-transitivity BCE eliminates trap; missing parity & `2*len + 2` guards rejected"
+  -- 10. transitive `ovfFromFacts` (`x < lim < 2^58 ∧ step < 2^58 → addC` non-overflow)
+  let q10 ← expectAccepted "trans-ovf-add" (transOvfAddProg true)
+    [[0, 10, 5], [9, 10, 100], [10, 10, 5], [1, 2, 0xffffffffffffffff]]
+  let ovfs10 := q10.funcs[0]!.blocks.toList.countP fun b => match b.term with | .brOvf .. => true | _ => false
+  need (ovfs10 == 0) s!"trans-ovf-add: brOvf addC folded to wrapping add (got {ovfs10})"
+  need (!check (transOvfAddProg false) (transOvfAddFolded false))
+    "trans-ovf-add: folding brOvf addC without step < 2^58 guard is rejected"
+  need (!evalSame (transOvfAddProg false) (transOvfAddFolded false) [[1, 2, 0xffffffffffffffff]])
+    "trans-ovf-add: folding brOvf addC without step guard is wrong at step=2^64-1"
+  IO.println "  [ok] transitive ovfFromFacts folds brOvf addC; missing step guard rejected"
+  -- 11. fact-decided `.select` folding (`Sym.normFactsFuel`)
+  let q11 ← expectAccepted "decided-select-fold" (decidedSelectProg true)
+    [[0, 99], [32, 99], [33, 99], [100, 7]]
+  let traps11 := q11.funcs[0]!.blocks.toList.countP fun b => match b.term with | .trap => true | _ => false
+  need (traps11 == 0) s!"decided-select-fold: redundant trap eliminated (got {traps11})"
+  need (!check (decidedSelectProg false) decidedSelectDropTrap)
+    "decided-select-fold: dropping trap without `x >= 33` guard is rejected"
+  need (!evalSame (decidedSelectProg false) decidedSelectDropTrap [[10, 99]])
+    "decided-select-fold: dropping trap without guard is wrong at x=10, y=99"
+  IO.println "  [ok] fact-decided select folds under guard; unguarded drop rejected"
+  -- 12. 1-pred `hoistDiamondBceFunc` + 1-hop `hoistConstBceFunc`
+  let q12a ← expectAccepted "one-pred-diamond-bce" onePredDiamondProg [[heap]]
+  let hasGuard12a := q12a.funcs[0]!.blocks[0]!.term |> fun
+    | .br .uge .w64 _ (.imm 4) _ _ => true | _ => false
+  need hasGuard12a "one-pred-diamond-bce: b0 guards len >= 4"
+  let q12b ← expectAccepted "one-hop-const-bce" oneHopConstBceProg [[heap]]
+  let hasGuard12b := q12b.funcs[0]!.blocks[0]!.term |> fun
+    | .br .uge .w64 _ (.imm 5) _ _ => true | _ => false
+  need hasGuard12b "one-hop-const-bce: b0 guards len >= 5 across 1-hop trap relays"
+  IO.println "  [ok] 1-pred hoistDiamondBceFunc & 1-hop hoistConstBceFunc accepted"
 
 end IxCCTests.Lir.Opt.Accept
 

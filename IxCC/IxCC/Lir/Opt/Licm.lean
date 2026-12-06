@@ -395,13 +395,22 @@ def optimizeLoop (F : Func) (h : Label) : Func × (Label → Label) :=
 
 /-! ## Preheader BCE loop versioning & straight-line constant-index BCE hoisting -/
 
-/-- Whether edge `e` jumps with no args to an immediate `.trap` block. -/
+/-- Whether edge `e` jumps with no args to a `.trap` block (directly or via 1 empty jump hop). -/
 private def isTrapEdge (F : Func) (e : Edge) : Bool :=
   e.args.isEmpty &&
   match F.blocks[e.target]? with
   | some b =>
       b.params.isEmpty && b.body.isEmpty &&
-      match b.term with | .trap => true | _ => false
+      match b.term with
+      | .trap => true
+      | .jump e2 =>
+          e2.args.isEmpty &&
+          match F.blocks[e2.target]? with
+          | some b2 =>
+              b2.params.isEmpty && b2.body.isEmpty &&
+              match b2.term with | .trap => true | _ => false
+          | none => false
+      | _ => false
   | none => false
 
 /-- Extract `(idx, len, okEdge)` from a 64-bit unsigned bounds check trapping iff `idx ≥ len`. -/
@@ -1166,6 +1175,21 @@ private def extractConstTrapBound (F : Func) (t : Term) : Option (Lir.Word × VR
       if k.toNat < 2 ^ 62 && okEdge.args.isEmpty then some (k, lenReg, okEdge) else none
   | _ => none
 
+/-- Blocks reachable from entry block `0` without traversing `cold` blocks. -/
+private def hotReachable (F : Func) : Src.NatSet :=
+  let n := F.blocks.size
+  let rec go : Nat → List Label → Src.NatSet → Src.NatSet
+    | 0, _, seen => seen
+    | _, [], seen => seen
+    | fuel + 1, b :: work, seen =>
+        if b ≥ n || seen.contains b then go fuel work seen
+        else match F.blocks[b]? with
+        | none => go fuel work seen
+        | some blk =>
+            if blk.cold then go fuel work seen
+            else go fuel ((blk.term.edges.map (·.target)) ++ work) (seen.insert b)
+  go (n * 4 + 1) [0] .leaf
+
 /-- Perform one straight-line constant-index `len ≥ K` 2-way BCE versioning on `F`, returning
 `some F'` when a call-free chain with `≥ 3` constant-index bounds checks on the same `len`
 (and `maxK > k0`) is hoisted. Validated fail-closed by `Lir.Opt.check` via `checkBrSplitArm`. -/
@@ -1174,6 +1198,7 @@ private def hoistConstBceOnce (F : Func) : Option Func :=
   if n ≤ 2 then none
   else
     let preds := F.preds
+    let hotReach := hotReachable F
     -- Walk a straight-line chain starting at `start` collecting `(blkLabel, boundK?, okNext?)`
     let rec walkChain : Nat → Label → Label → VReg → List (Label × Option (Lir.Word × Edge)) →
         List (Label × Option (Lir.Word × Edge))
@@ -1209,7 +1234,8 @@ private def hoistConstBceOnce (F : Func) : Option Func :=
           | [] => []
           | rest' => (b, none) :: rest'
     (List.range n).findSome? fun L0 =>
-      match F.blocks[L0]? with
+      if !hotReach.contains L0 then none
+      else match F.blocks[L0]? with
       | none => none
       | some blk0 =>
           match extractConstTrapBound F blk0.term with
@@ -1449,10 +1475,29 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                       else
                         match findLoopUpper F preds loopNodes domStrictHArg h 3 with
                         | none => none
-                        | some (_, _, limitArg, _) =>
+                        | some (ivReg, _, limitArg, _) =>
                             let limOk : Bool := match limitArg with | .imm k => decide (k.toNat < 2 ^ 58) | .v _ => false
-                            if limOk then some [(.tz, .v arr, .imm 1)]
-                            else some [(.tz, .v arr, .imm 1), (.ult, limitArg, .imm (UInt64.ofNat (2 ^ 58)))]
+                            let baseGuards :=
+                              if limOk then [(.tz, .v arr, .imm 1)]
+                              else [(.tz, .v arr, .imm 1), (.ult, limitArg, .imm (UInt64.ofNat (2 ^ 58)))]
+                            let ovfStep? : Option VReg :=
+                              peelList.findSome? fun b =>
+                                match F.blocks[b]? with
+                                | some blk =>
+                                    match blk.term with
+                                    | .brOvf .addC _ (.v a) (.v s) _ _ =>
+                                        if a == ivReg && domStrictHArg (.v s) then some s
+                                        else if s == ivReg && domStrictHArg (.v a) then some a
+                                        else none
+                                    | _ => none
+                                | none => none
+                            let guards := match ovfStep? with
+                              | some s =>
+                                  if baseGuards.length < 3 then
+                                    baseGuards ++ [(.ult, .v s, .imm (UInt64.ofNat (2 ^ 58)))]
+                                  else baseGuards
+                              | none => baseGuards
+                            some guards
                     match guards? with
                     | none => none
                     | some guards =>
@@ -1703,29 +1748,38 @@ performs `≥ 4` constant-index bounds checks on `arr` (max raw index `maxK < 25
 bounds checks and diamonds fold away, enabling straight-line store-to-load forwarding and DSE! -/
 private def hoistDiamondBceOnce (F : Func) : Option Func :=
   let n := F.blocks.size
-  if n ≤ 4 || n > 1600 then none
+  if n ≤ 4 || n > 2000 then none
   else
     let preds := F.preds
-    -- Extract `(arr, lenReg, tagLen)` from `L0`'s body if it loads `[arr+8]` and tags `2*len+1`
-    let extractTagLenLoad (blk : Block) (argReg : VReg) : Option (VReg × VReg) :=
-      let (lenArr, _, tagOfLen) := blk.body.foldl
-        (init := ((Src.NatMap.leaf : Src.NatMap VReg), (Src.NatMap.leaf : Src.NatMap VReg), (Src.NatMap.leaf : Src.NatMap VReg)))
-        fun (la, sm, tl) st =>
+    let hotReach := hotReachable F
+    -- Scan `blk.body` for `[arr + 8]` length loads and `2*len + 1` tagged length definitions.
+    let scanTagLenLoads (blk : Block) : Src.NatMap VReg × Src.NatMap VReg × Option (VReg × VReg × VReg) :=
+      let (lenArr, _, tagOfLen, lastFound) := blk.body.foldl
+        (init := ((Src.NatMap.leaf : Src.NatMap VReg), (Src.NatMap.leaf : Src.NatMap VReg),
+                  (Src.NatMap.leaf : Src.NatMap VReg), (none : Option (VReg × VReg × VReg))))
+        fun (la, sm, tl, last) st =>
+          let addTag (r l1 : VReg) :=
+            let last' := match la.get? l1 with | some arr => some (arr, l1, r) | none => last
+            (la, sm, tl.insert r l1, last')
           match st with
           | .assign r (.load .w64 .zero { base := some (.v arr), index := none, disp := 8 }) =>
-              (la.insert r arr, sm, tl)
+              (la.insert r arr, sm, tl, last)
           | .assign r (.addr { base := some (.v l1), index := some (l2, .one), disp := 1 }) =>
-              if l1 == l2 then (la, sm, tl.insert r l1) else (la, sm, tl)
+              if l1 == l2 then addTag r l1 else (la, sm, tl, last)
           | .assign r (.bin .shl .w64 (.v l1) (.imm 1)) =>
-              (la, sm.insert r l1, tl)
+              (la, sm.insert r l1, tl, last)
           | .assign r (.bin .or .w64 (.v sh) (.imm 1))
           | .assign r (.bin .or .w64 (.imm 1) (.v sh))
           | .assign r (.bin .add .w64 (.v sh) (.imm 1))
           | .assign r (.bin .add .w64 (.imm 1) (.v sh)) =>
               match sm.get? sh with
-              | some l1 => (la, sm, tl.insert r l1)
-              | none => (la, sm, tl)
-          | _ => (la, sm, tl)
+              | some l1 => addTag r l1
+              | none => (la, sm, tl, last)
+          | _ => (la, sm, tl, last)
+      (lenArr, tagOfLen, lastFound)
+    -- Extract `(arr, lenReg)` from `L0`'s body when `argReg` is `2*len + 1` for `len = [arr+8]`
+    let extractTagLenLoad (blk : Block) (argReg : VReg) : Option (VReg × VReg) :=
+      let (lenArr, tagOfLen, _) := scanTagLenLoads blk
       match tagOfLen.get? argReg with
       | some lenReg =>
           match lenArr.get? lenReg with
@@ -1739,95 +1793,101 @@ private def hoistDiamondBceOnce (F : Func) : Option Func :=
         | _, [], seen, _ => some seen
         | fuel + 1, b :: work, seen, cnt =>
             if seen.contains b then bfs fuel work seen cnt
-            else if cnt ≥ 750 then none
+            else if cnt ≥ 1000 then none
             else match F.blocks[b]? with
             | none => none
             | some blk =>
                 let es := blk.term.edges
                 if es.any (fun e => e.target ≤ b) then none
                 else bfs fuel ((es.map (·.target)) ++ work) (seen.insert b) (cnt + 1)
-      match bfs 2000 [start] .leaf 0 with
+      match bfs 3000 [start] .leaf 0 with
       | none => none
       | some s => some ((s.toList.map Prod.fst).mergeSort (· ≤ ·))
     -- Evaluate candidate sites and pick the one with the most constant-index checks
     let scoreCand (L0 : Label) : Option (Nat × Label × VReg × Edge × List Label × Nat) :=
-      match F.blocks[L0]? with
+      if !hotReach.contains L0 then none
+      else match F.blocks[L0]? with
       | none => none
       | some blk0 =>
           if blk0.cold then none
           else match blk0.term with
           | .jump eToM =>
-              match eToM.args with
-              | [.v tagLen] =>
-                  let M := eToM.target
-                  if M ≤ L0 || (preds[M]?.getD []).length != 2 then none
-                  else match F.blocks[M]? with
+              let M := eToM.target
+              if M ≤ L0 then none
+              else match F.blocks[M]? with
+              | none => none
+              | some mBlk =>
+                  let site? : Option (VReg × VReg × VReg) :=
+                    match eToM.args, mBlk.params with
+                    | [.v tagLen], [tagParam] =>
+                        if (preds[M]?.getD []).length == 2 then
+                          (extractTagLenLoad blk0 tagLen).map fun (arr, lenReg) => (arr, lenReg, tagParam)
+                        else none
+                    | [], [] =>
+                        if (preds[M]?.getD []).length == 1 then
+                          (scanTagLenLoads blk0).2.2
+                        else none
+                    | _, _ => none
+                  match site? with
                   | none => none
-                  | some mBlk =>
-                      match mBlk.params with
-                      | [tagParam] =>
-                          match extractTagLenLoad blk0 tagLen with
-                          | none => none
-                          | some (arr, lenReg) =>
-                              match collectDag M with
-                              | none => none
-                              | some dag =>
-                                  if n + dag.length + 8 > 2200 then none
-                                  else
-                                    -- Propagate `arrFlow`, `tagLenSet`, `rawLenSet` forward along `dag`
-                                    let (_, tagSet, rawSet) := dag.foldl
-                                      (init := (Src.NatSet.ofList [arr], Src.NatSet.ofList [tagParam], Src.NatSet.ofList [lenReg]))
-                                      fun (af, ts, rs) b =>
-                                        match F.blocks[b]? with
-                                        | none => (af, ts, rs)
-                                        | some blk =>
-                                            let (af1, ts1, rs1) := blk.body.foldl (init := (af, ts, rs))
-                                              fun (aS, tS, rS) st =>
-                                                match st with
-                                                | .assign r (.arg (.v x)) =>
-                                                    (if aS.contains x then aS.insert r else aS,
-                                                     if tS.contains x then tS.insert r else tS,
-                                                     if rS.contains x then rS.insert r else rS)
-                                                | .assign r (.bin .shr .w64 (.v x) (.imm 1)) =>
-                                                    (aS, tS, if tS.contains x then rS.insert r else rS)
-                                                | .assign r (.load .w64 .zero { base := some (.v a), index := none, disp := 8 }) =>
-                                                    (aS, tS, if aS.contains a then rS.insert r else rS)
-                                                | .assign r (.addr { base := some (.v l1), index := some (l2, .one), disp := 1 }) =>
-                                                    (aS, if l1 == l2 && rS.contains l1 then tS.insert r else tS, rS)
-                                                | _ => (aS, tS, rS)
-                                            blk.term.edges.foldl (init := (af1, ts1, rs1)) fun (aS, tS, rS) e =>
-                                              match F.blocks[e.target]? with
-                                              | none => (aS, tS, rS)
-                                              | some tb =>
-                                                  (tb.params.zip e.args).foldl (init := (aS, tS, rS)) fun (aS', tS', rS') (p, arg) =>
-                                                    match arg with
-                                                    | .v x =>
-                                                        (if aS'.contains x then aS'.insert p else aS',
-                                                         if tS'.contains x then tS'.insert p else tS',
-                                                         if rS'.contains x then rS'.insert p else rS')
-                                                    | _ => (aS', tS', rS')
-                                    -- Count constant-index checks in `dag`
-                                    let (cnt, maxK) := dag.foldl (init := (0, 0)) fun (c, mk) b =>
-                                      match F.blocks[b]? with
-                                      | none => (c, mk)
-                                      | some blk =>
-                                          let k? : Option Nat := match blk.term with
-                                            | .br .ult .w64 (.imm k) (.v r) _ _
-                                            | .br .ugt .w64 (.v r) (.imm k) _ _ =>
-                                                if tagSet.contains r then some (k.toNat / 2)
-                                                else if rawSet.contains r then some k.toNat
-                                                else none
-                                            | .br .uge .w64 (.imm k) (.v r) _ _
-                                            | .br .ule .w64 (.v r) (.imm k) _ _ =>
-                                                if rawSet.contains r then some k.toNat else none
-                                            | _ => none
-                                          match k? with
-                                          | some kv => if kv < 256 then (c + 1, max mk kv) else (c, mk)
-                                          | none => (c, mk)
-                                    if cnt ≥ 4 && maxK < 256 then some (cnt, L0, lenReg, eToM, dag, maxK)
-                                    else none
-                      | _ => none
-              | _ => none
+                  | some (arr, lenReg, initTag) =>
+                      match collectDag M with
+                      | none => none
+                      | some dag =>
+                          if n + dag.length + 8 > 2500 then none
+                          else
+                            -- Propagate `arrFlow`, `tagLenSet`, `rawLenSet` forward along `dag`
+                            let (_, tagSet, rawSet) := dag.foldl
+                              (init := (Src.NatSet.ofList [arr], Src.NatSet.ofList [initTag], Src.NatSet.ofList [lenReg]))
+                              fun (af, ts, rs) b =>
+                                match F.blocks[b]? with
+                                | none => (af, ts, rs)
+                                | some blk =>
+                                    let (af1, ts1, rs1) := blk.body.foldl (init := (af, ts, rs))
+                                      fun (aS, tS, rS) st =>
+                                        match st with
+                                        | .assign r (.arg (.v x)) =>
+                                            (if aS.contains x then aS.insert r else aS,
+                                             if tS.contains x then tS.insert r else tS,
+                                             if rS.contains x then rS.insert r else rS)
+                                        | .assign r (.bin .shr .w64 (.v x) (.imm 1)) =>
+                                            (aS, tS, if tS.contains x then rS.insert r else rS)
+                                        | .assign r (.load .w64 .zero { base := some (.v a), index := none, disp := 8 }) =>
+                                            (aS, tS, if aS.contains a then rS.insert r else rS)
+                                        | .assign r (.addr { base := some (.v l1), index := some (l2, .one), disp := 1 }) =>
+                                            (aS, if l1 == l2 && rS.contains l1 then tS.insert r else tS, rS)
+                                        | _ => (aS, tS, rS)
+                                    blk.term.edges.foldl (init := (af1, ts1, rs1)) fun (aS, tS, rS) e =>
+                                      match F.blocks[e.target]? with
+                                      | none => (aS, tS, rS)
+                                      | some tb =>
+                                          (tb.params.zip e.args).foldl (init := (aS, tS, rS)) fun (aS', tS', rS') (p, arg) =>
+                                            match arg with
+                                            | .v x =>
+                                                (if aS'.contains x then aS'.insert p else aS',
+                                                 if tS'.contains x then tS'.insert p else tS',
+                                                 if rS'.contains x then rS'.insert p else rS')
+                                            | _ => (aS', tS', rS')
+                            -- Count constant-index checks in `dag`
+                            let (cnt, maxK) := dag.foldl (init := (0, 0)) fun (c, mk) b =>
+                              match F.blocks[b]? with
+                              | none => (c, mk)
+                              | some blk =>
+                                  let k? : Option Nat := match blk.term with
+                                    | .br .ult .w64 (.imm k) (.v r) _ _
+                                    | .br .ugt .w64 (.v r) (.imm k) _ _ =>
+                                        if tagSet.contains r then some (k.toNat / 2)
+                                        else if rawSet.contains r then some k.toNat
+                                        else none
+                                    | .br .uge .w64 (.imm k) (.v r) _ _
+                                    | .br .ule .w64 (.v r) (.imm k) _ _ =>
+                                        if rawSet.contains r then some k.toNat else none
+                                    | _ => none
+                                  match k? with
+                                  | some kv => if kv < 256 then (c + 1, max mk kv) else (c, mk)
+                                  | none => (c, mk)
+                            if cnt ≥ 4 && maxK < 256 then some (cnt, L0, lenReg, eToM, dag, maxK)
+                            else none
           | _ => none
     let best? := (List.range n).foldl (init := (none : Option (Nat × Label × VReg × Edge × List Label × Nat)))
       fun acc L0 =>

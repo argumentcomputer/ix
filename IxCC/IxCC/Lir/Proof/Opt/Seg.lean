@@ -1289,26 +1289,44 @@ private theorem ultTrans_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts
                   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hfCond
                   obtain ⟨⟨rfl, hpar⟩, hle⟩ := hfCond
                   obtain ⟨vm, hm, hlt⟩ := asUltPair_sound hfH hp hx
-                  have hmShr : (mkBin .shr .w64 m (.imm 1)).eval ρ ctx snaps = some (vm >>> (1 : Word)) :=
-                    mkBin_sound hm (o := .shr) (w := .w64) (b := .imm 1) (vb := 1) rfl
-                      (by simp only [Lir.BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
-                  have h2 := condFromFacts_sound hfacts hle hmShr hhi
-                  simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq, UInt64.le_iff_toNat_le, shr1_toNat] at h2
-                  rcases hpar with hpx | hpm
-                  · have hodd := parityOf_sound hfacts hx
-                    rw [hpx] at hodd
-                    simp [Parity.Holds] at hodd
-                    have : vx.toNat % 2 = 1 := by
+                  have hpar_cases : vx.toNat % 2 = 1 ∨ vm.toNat % 2 = 0 := by
+                    rcases hpar with hpx | hpm
+                    · left
+                      have hodd := parityOf_sound hfacts hx
+                      rw [hpx] at hodd
+                      simp [Parity.Holds] at hodd
                       have := congrArg UInt64.toNat hodd
                       simpa [UInt64.toNat_and] using this
-                    omega
-                  · have heven := parityOf_sound hfacts hm
-                    rw [hpm] at heven
-                    simp [Parity.Holds] at heven
-                    have : vm.toNat % 2 = 0 := by
+                    · right
+                      have heven := parityOf_sound hfacts hm
+                      rw [hpm] at heven
+                      simp [Parity.Holds] at heven
                       have := congrArg UInt64.toNat heven
                       simpa [UInt64.toNat_and] using this
-                    omega
+                  rcases hle with hle1 | hle2
+                  · have hmShr : (mkBin .shr .w64 m (.imm 1)).eval ρ ctx snaps = some (vm >>> (1 : Word)) :=
+                      mkBin_sound hm (o := .shr) (w := .w64) (b := .imm 1) (vb := 1) rfl
+                        (by simp only [Lir.BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
+                    have h2 := condFromFacts_sound hfacts hle1 hmShr hhi
+                    simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq, UInt64.le_iff_toNat_le, shr1_toNat] at h2
+                    rcases hpar_cases with hodd | heven <;> omega
+                  · have hshl : (mkBin .shl .w64 hi (.imm 1)).eval ρ ctx snaps = some (vhi <<< (1 : Word)) :=
+                      mkBin_sound hhi (o := .shl) (w := .w64) (b := .imm 1) (vb := 1) rfl
+                        (by simp only [Lir.BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
+                    have htag : (mkAdd64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)).eval ρ ctx snaps = some ((vhi <<< (1 : Word)) + 1) :=
+                      mkAdd64_sound hshl rfl
+                    have h2 := condFromFacts_sound hfacts hle2 hm htag
+                    simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq, UInt64.le_iff_toNat_le] at h2
+                    have hvx_lt : vx.toNat < 2 ^ 64 := vx.toNat_lt_size
+                    by_cases h63 : vhi.toNat < 2 ^ 63
+                    · have htag_nat : ((vhi <<< (1 : Word)) + 1).toNat = 2 * vhi.toNat + 1 := by
+                        rw [UInt64.toNat_add, toNat_shl_word (by decide : (1 : Word).toNat < 64)]
+                        simp only [UInt64.toNat_one, Nat.pow_one]
+                        rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+                        omega
+                      rw [htag_nat] at h2
+                      rcases hpar_cases with hodd | heven <;> omega
+                    · omega
               | none =>
                   rw [hp] at hfCond
                   cases hp2 : asUlePair f with
@@ -3333,7 +3351,7 @@ private theorem isSafeLoad_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {m
   obtain ⟨hw, heq⟩ := hchk
   obtain ⟨va', hva', _, hok⟩ := h.safeReadsOk (w', a') hmem
   rw [hw] at hok
-  have hveq := exprEquiv_sound heq hva' haddr
+  have hveq := exprEquivFacts_sound h.factsHold heq hva' haddr
   have hperms := applyWrites_perms h.smem2Ok
   rw [hperms.1, ← hveq]; exact hok
 
@@ -3349,7 +3367,7 @@ private theorem isSafeStore_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {
   obtain ⟨hw, heq⟩ := hchk
   obtain ⟨va', hva', _, hok⟩ := h.safeWritesOk (w', a') hmem
   rw [hw] at hok
-  have hveq := exprEquiv_sound heq hva' haddr
+  have hveq := exprEquivFacts_sound h.factsHold heq hva' haddr
   have hperms := applyWrites_perms h.smem2Ok
   rw [hperms.2, ← hveq]; exact hok
 
