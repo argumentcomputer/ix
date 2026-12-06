@@ -370,7 +370,7 @@ def controlCase (id : String) (n : Nat) (code : ByteArray) (flags : Word) (write
 
 def formName : OpEn → String
   | .MR => "MR" | .RM => "RM" | .MI => "MI" | .MI8 => "MI8" | .M => "M" | .MC => "MC" | .OI => "OI" | .O => "O"
-  | .RMI => "RMI" | .RMI8 => "RMI8" | .D32 => "D32" | .ZO => "ZO"
+  | .RMI => "RMI" | .RMI8 => "RMI8" | .RMV => "RMV" | .D32 => "D32" | .ZO => "ZO"
 
 def rowName (o : Op) : String :=
   s!"{(desc o).mnemonic}-{formName o.form}-{o.w.bits}" ++ (if o.src != o.w then s!"-{o.src.bits}" else "")
@@ -536,6 +536,51 @@ def cases : Array Case := Id.run do
         out := out.push (rowCase (rowName o ++ "-edge") n o [.reg dst, .reg src] regs)
       n := n + 1
       out := out.push (rowCase (rowName o ++ "-mem") n o [.reg .r9, .mem { base := some .rbx, displacement := 24 }] (registersFor n))
+  -- AES-NI (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`, `aeskeygenassist`):
+  -- low/extended XMM pairs, self-operands, and FIPS-197 round constants.
+  for o in ([Op.aesencRR, Op.aesenclastRR, Op.aesdecRR, Op.aesdeclastRR, Op.aesimcRR] : List Op) do
+    for (dst, src) in ([(.xmm0, .xmm1), (.xmm1, .xmm0), (.xmm7, .xmm8), (.xmm8, .xmm15),
+        (.xmm15, .xmm0), (.xmm0, .xmm0), (.xmm15, .xmm15)] : List (XMM × XMM)) do
+      let args := [.xmm dst, .xmm src]
+      if o.argsOk args then
+        n := n + 1
+        out := out.push (rowCase (rowName o ++ "-edge") n o args (registersFor n))
+  for rcon in ([0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1b, 0x36, 0x80, 0xff] : List Word) do
+    for (dst, src) in ([(.xmm0, .xmm1), (.xmm0, .xmm0), (.xmm8, .xmm7), (.xmm15, .xmm14)] : List (XMM × XMM)) do
+      let args := [.xmm dst, .xmm src, .imm (ImmKind.imm8.norm rcon)]
+      if Op.aeskeygenassistRRI8.argsOk args then
+        n := n + 1
+        out := out.push (rowCase s!"aeskeygenassist-{rcon.toNat}" n Op.aeskeygenassistRRI8 args (registersFor n))
+  -- BMI2 `rorx` (`.w32` and `.w64`) across shift/rotate counts, reg+mem, and flag-preservation (`0` vs `0x8c1`).
+  for o in ([Op.rorxRMI8 .w32, Op.rorxRMI8 .w64] : List Op) do
+    for cnt in ([0, 1, 7, 8, 15, 16, 31, 32, 33, 63, 64, 127, 128, 255] : List Word) do
+      for (dst, src) in ([(.rax, .rbx), (.r8, .r15), (.rcx, .rcx)] : List (GPR × GPR)) do
+        let args := [.reg dst, .reg src, .imm (ImmKind.imm8.norm cnt)]
+        if o.argsOk args then
+          n := n + 1
+          let c := rowCase (rowName o ++ s!"-cnt{cnt.toNat}") n o args (registersFor n)
+          out := out.push { c with flags := if n % 2 == 0 then 0x8c1 else 0 }
+      let margs := [.reg .r9, .mem { base := some .rbx, displacement := 16 }, .imm (ImmKind.imm8.norm cnt)]
+      if o.argsOk margs then
+        n := n + 1
+        let c := rowCase (rowName o ++ s!"-mem-cnt{cnt.toNat}") n o margs (registersFor n)
+        out := out.push { c with flags := 0x8c1 }
+  -- BMI2 `shlx`/`shrx`/`sarx` (`.w32` and `.w64`) across low/extended `vvvv` count regs, aliasing,
+  -- memory sources, edge counts (0/1/31/32/63/64/255), and flag preservation.
+  for o in ([Op.shlxRMV .w32, Op.shlxRMV .w64, Op.shrxRMV .w32, Op.shrxRMV .w64,
+      Op.sarxRMV .w32, Op.sarxRMV .w64] : List Op) do
+    for cntVal in ([0, 1, 7, 15, 31, 32, 33, 63, 64, 255] : List Word) do
+      for (dst, src, cntReg) in ([(.rax, .rbx, .rcx), (.r8, .r15, .r11), (.rcx, .rcx, .rcx),
+          (.rdx, .rax, .r15), (.r12, .r12, .rax)] : List (GPR × GPR × GPR)) do
+        n := n + 1
+        let regs := (registersFor n).set! (registerIndex cntReg) cntVal
+        let c := rowCase (rowName o ++ s!"-cnt{cntVal.toNat}") n o [.reg dst, .reg src, .reg cntReg] regs
+        out := out.push { c with flags := if n % 2 == 0 then 0x8c1 else 0 }
+      n := n + 1
+      let regs := (registersFor n).set! (registerIndex .r14) cntVal
+      let c := rowCase (rowName o ++ s!"-mem-cnt{cntVal.toNat}") n o
+        [.reg .r10, .mem { base := some .rbx, displacement := 24 }, .reg .r14] regs
+      out := out.push { c with flags := 0x8c1 }
   -- Division: zero divisors, quotient overflow and in-range quotients (#DE
   -- is SIGFPE), with the divisor in rax, rdx or elsewhere, or in memory.
   for o in Op.rows.filter (·.mn == .div) do

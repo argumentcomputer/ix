@@ -109,7 +109,7 @@ def exportReps (reps : FunId → Option (List ArgRep)) (fn : FunId) (f : Func Lo
 
 /-- The labels of a function's cold blocks, as program blocks. -/
 def coldBlocks (pl : Placed) : List Nat :=
-  let shift := if FrameLayout.checked pl.facts pl.layout then 1 else 0
+  let shift := headerBlocks pl.func pl.layout pl.facts
   pl.func.blocks.toList.zipIdx.filterMap fun (b, l) => if b.cold then some (pl.start + shift + l) else none
 
 /-- The functions a function calls or tail-calls. -/

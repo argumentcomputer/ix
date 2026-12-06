@@ -37,16 +37,19 @@ inductive Mnemonic where
   | movdqu | movdqa | pxor | por | pand | paddb | paddd | paddq | psubb | psubd
   | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
   | movd | movq | pshufb | popcnt
+  | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist
+  | rorx | shlx | shrx | sarx
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- Hardware ISA tier required to execute a table row:
 - `base`: portable x86-64-v1 + SSE2 (guaranteed on every 64-bit x86 CPU);
 - `ssse3`: Supplemental SSE3 (`pshufb`);
 - `sse42`: SSE4.2 / POPCNT (`popcnt`);
-- `bmi2`: Bit Manipulation 2 (`rorx`/`shlx`/`shrx`);
+- `aesni`: AES-NI 128-bit cryptographic instructions (`aesenc`, `aesdec`, `aesimc`, `aeskeygenassist`);
+- `bmi2`: Bit Manipulation 2 (`rorx`, `shlx`, `shrx`, `sarx`);
 - `avx2`: 256-bit AVX2 (`ymm` vector operations). -/
 inductive IsaTier where
-  | base | ssse3 | sse42 | bmi2 | avx2
+  | base | ssse3 | sse42 | aesni | bmi2 | avx2
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- SDM "Op/En" encoding classes: which operand lives in ModRM.rm, ModRM.reg,
@@ -72,6 +75,8 @@ inductive OpEn where
   | RMI
   /-- `op r, r/m, imm8` (sign-extended) -/
   | RMI8
+  /-- `op r, r/m, vvvv` (VEX 3-operand: ModRM.reg, ModRM.rm, VEX.vvvv) -/
+  | RMV
   /-- `op rel32` -/
   | D32
   /-- no operands -/
@@ -528,6 +533,13 @@ def LegacyPrefix.bytes : LegacyPrefix → List UInt8
   | .pF2 => [0xf2]
   | .pF3 => [0xf3]
 
+/-- VEX `pp` field encoding (`00`=none, `01`=66, `10`=F3, `11`=F2). -/
+@[simp] def LegacyPrefix.vexPP : LegacyPrefix → Nat
+  | .none => 0
+  | .p66 => 1
+  | .pF3 => 2
+  | .pF2 => 3
+
 /-- Value carried by a vector-row semantic input or output slot. -/
 inductive RegVal where
   | word (w : Word)
@@ -563,13 +575,26 @@ def Arg.regOp? : Arg → Option RegOp
   | _ => none
 
 inductive OpMap where
-  | legacy | x0F | x0F38
+  | legacy | x0F | x0F38 | x0F3A | vex0F | vex0F38 | vex0F3A
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+@[simp] def OpMap.isVex : OpMap → Bool
+  | .vex0F | .vex0F38 | .vex0F3A => true
+  | .legacy | .x0F | .x0F38 | .x0F3A => false
+
+/-- VEX `mmmmm` 5-bit map selector (`1`=`0F`, `2`=`0F38`, `3`=`0F3A`). -/
+@[simp] def OpMap.vexMapCode : OpMap → Nat
+  | .vex0F => 1
+  | .vex0F38 => 2
+  | .vex0F3A => 3
+  | _ => 0
 
 @[simp] def OpMap.bytes : OpMap → List UInt8
   | .legacy => []
   | .x0F => [0x0f]
   | .x0F38 => [0x0f, 0x38]
+  | .x0F3A => [0x0f, 0x3a]
+  | .vex0F | .vex0F38 | .vex0F3A => []
 
 inductive ModRMUse where
   | none

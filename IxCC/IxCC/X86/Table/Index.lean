@@ -21,6 +21,10 @@ def OpMap.code : OpMap → Nat
   | .legacy => 0
   | .x0F => 1
   | .x0F38 => 2
+  | .x0F3A => 3
+  | .vex0F => 4
+  | .vex0F38 => 5
+  | .vex0F3A => 6
 
 /-- The ModRM.reg digit of a group row; 8 when the row has none. -/
 def EncDesc.digit (enc : EncDesc) : Nat :=
@@ -38,7 +42,7 @@ namespace Table
 
 /-- One decoder key: legacy prefix, REX.W, map, opcode byte and digit (8: none). -/
 def key (lp : LegacyPrefix) (rexW : Bool) (map : OpMap) (opcode : UInt8) (digit : Nat) : Nat :=
-  ((((lp.code * 2 + (if rexW then 1 else 0)) * 4 + map.code) * 256 + opcode.toNat) * 9) + digit
+  ((((lp.code * 2 + (if rexW then 1 else 0)) * 8 + map.code) * 256 + opcode.toNat) * 9) + digit
 
 def rowKeys (o : Op) : List Nat :=
   let enc := (desc o).enc
@@ -65,11 +69,11 @@ def reachable (o : Op) : Bool :=
 /-- An opcode byte is not mistaken for a prefix or a multi-byte escape. -/
 def opcodeClear (map : OpMap) (opcode : UInt8) : Bool :=
   match map with
-  | .x0F38 => true
-  | .x0F => opcode != 0x38
+  | .x0F38 | .x0F3A | .vex0F | .vex0F38 | .vex0F3A => true
+  | .x0F => opcode != 0x38 && opcode != 0x3a
   | .legacy =>
       opcode != 0x66 && opcode != 0xf2 && opcode != 0xf3 &&
-      opcode != 0x0f && !(0x40 ≤ opcode.toNat && opcode.toNat < 0x50)
+      opcode != 0x0f && opcode != 0xc4 && !(0x40 ≤ opcode.toNat && opcode.toNat < 0x50)
 
 def rmKinds (slot : Slot) : Bool :=
   slot.kinds == [.reg, .mem] || slot.kinds == [.mem] || slot.kinds == [.xmm]
@@ -91,6 +95,7 @@ def shaped (o : Op) : Bool :=
   let enc := d.enc
   enc.opcodes.all (opcodeClear enc.map) &&
   (enc.emb != .regLow3 || (enc.opcode.toNat % 8 == 0 && enc.opcode.toNat < 248)) &&
+  (!enc.map.isVex || enc.emb == .none) &&
   match o.form, d.slots with
   | .MR, [rm, reg] =>
       enc.modrm == .reg && enc.emb == .none && enc.imm == .none && rmKinds rm && regKinds reg
@@ -106,6 +111,9 @@ def shaped (o : Op) : Bool :=
       enc.modrm == .none && enc.emb == .regLow3 && enc.imm == .none && regKinds reg
   | .RMI, [reg, rm, imm] | .RMI8, [reg, rm, imm] =>
       enc.modrm == .reg && enc.emb == .none && regKinds reg && rmKinds rm && immKinds enc.imm imm
+  | .RMV, [reg, rm, vvvv] =>
+      enc.map.isVex && enc.modrm == .reg && enc.emb == .none && enc.imm == .none &&
+      regKinds reg && rmKinds rm && regKinds vvvv
   | .D32, [rel] =>
       (enc.modrm == .none && enc.emb == .none &&
         ((enc.imm == .imm32 && rel.kinds == [.rel32]) || (enc.imm == .imm8 && rel.kinds == [.imm8]))) ||
@@ -118,7 +126,7 @@ def shaped (o : Op) : Bool :=
 SIB and disp32, and the immediate. -/
 def maxLength (o : Op) : Nat :=
   let enc := (desc o).enc
-  enc.lprefix.bytes.length + 1 + enc.map.bytes.length + 1 +
+  (if enc.map.isVex then 3 else enc.lprefix.bytes.length + 1 + enc.map.bytes.length) + 1 +
     (if enc.modrm == .none then 0 else 6) + enc.imm.bytes
 
 end Table

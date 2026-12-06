@@ -113,13 +113,27 @@ def rexByte (w r x b : Bool) : UInt8 :=
   UInt8.ofNat (0x40 + (if w then 8 else 0) + (if r then 4 else 0) +
     (if x then 2 else 0) + (if b then 1 else 0))
 
+def vexVvvvCode : Option RegOp → Nat
+  | some r => (regOpCode r).toNat
+  | none => 0
+
+/-- Second byte of a 3-byte VEX (`0xC4`) prefix: `[~R | ~X | ~B | mmmmm]`. -/
+def vexByte1 (r x b : Bool) (map : OpMap) : UInt8 :=
+  UInt8.ofNat ((if r then 0 else 128) + (if x then 0 else 64) +
+    (if b then 0 else 32) + map.vexMapCode)
+
+/-- Third byte of a 3-byte VEX (`0xC4`) prefix: `[W | ~vvvv | L=0 | pp]`. -/
+def vexByte2 (w : Bool) (vvvv : Option RegOp) (lp : LegacyPrefix) : UInt8 :=
+  UInt8.ofNat ((if w then 128 else 0) + (15 - vexVvvvCode vvvv % 16) * 8 + lp.vexPP)
+
 /-! ## Operand fields -/
 
 /-- Where a row's operands go: the ModRM.reg or opcode register, the
-ModRM.rm operand and the immediate. -/
+ModRM.rm operand, the optional VEX.vvvv register, and the immediate. -/
 structure Fields where
   reg : Option RegOp := none
   rm : Option Arg := none
+  vvvv : Option RegOp := none
   imm : Option Word := none
 
 def fields (form : OpEn) (args : List Arg) : Fields :=
@@ -138,6 +152,10 @@ def fields (form : OpEn) (args : List Arg) : Fields :=
       { reg := some (.gpr reg), rm := some rm, imm := some value }
   | .RMI, [.xmm reg, rm, .imm value] | .RMI8, [.xmm reg, rm, .imm value] =>
       { reg := some (.xmm reg), rm := some rm, imm := some value }
+  | .RMV, [.reg reg, rm, .reg vvvv] => { reg := some (.gpr reg), rm := some rm, vvvv := some (.gpr vvvv) }
+  | .RMV, [.xmm reg, rm, .xmm vvvv] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.xmm vvvv) }
+  | .RMV, [.reg reg, rm, .xmm vvvv] => { reg := some (.gpr reg), rm := some rm, vvvv := some (.xmm vvvv) }
+  | .RMV, [.xmm reg, rm, .reg vvvv] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.gpr vvvv) }
   | .D32, [.imm value] => { imm := some value }
   | .D32, [rm] => { rm := some rm }
   | _, _ => {}
@@ -252,8 +270,14 @@ def immBytes (kind : ImmKind) : Option Word → List UInt8
 def encodeList (o : Op) (args : List Arg) : List UInt8 :=
   let enc := (desc o).enc
   let f := fields o.form args
-  enc.lprefix.bytes ++ rexPrefix enc f ++ opcodeBytes enc f ++
-    (tail enc f).bytes ++ immBytes enc.imm f.imm
+  if enc.map.isVex then
+    let t := tail enc f
+    [0xc4, vexByte1 (rexR enc f) t.rexX t.rexB enc.map,
+      vexByte2 enc.rexW f.vvvv enc.lprefix, enc.opcode] ++
+      t.bytes ++ immBytes enc.imm f.imm
+  else
+    enc.lprefix.bytes ++ rexPrefix enc f ++ opcodeBytes enc f ++
+      (tail enc f).bytes ++ immBytes enc.imm f.imm
 
 def encodeOp (o : Op) (args : List Arg) : ByteArray := bytes (encodeList o args)
 

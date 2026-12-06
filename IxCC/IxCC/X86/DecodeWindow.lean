@@ -157,10 +157,38 @@ theorem rexStage_stable (lp : LegacyPrefix) (first : UInt8) : Stable (rexStage l
   stable
   all_goals first | exact opcodeStage_stable _ _ _ | exact body_stable _ _ _ _
 
+theorem vexVvvv_stable (o : Op) (vvvvCode : Nat) : Stable (vexVvvv o vvvvCode) := by
+  unfold vexVvvv
+  stable
+
+theorem vexOperands_stable (o : Op) (rex : Rex) (vvvvCode : Nat) (opcode : UInt8) (preread : Option UInt8) :
+    Stable (vexOperands o rex vvvvCode opcode preread) := by
+  unfold vexOperands
+  stable
+  all_goals first
+    | exact opcodeFields_stable _ _ _ _
+    | exact modrmFields_stable _ _ _ _ _
+    | exact vexVvvv_stable _ _
+    | exact immediate_stable _
+
+theorem vexBody_stable (lp : LegacyPrefix) (rex : Rex) (vvvvCode : Nat) (map : OpMap) (opcode : UInt8) :
+    Stable (vexBody lp rex vvvvCode map opcode) := by
+  unfold vexBody
+  stable
+  all_goals exact vexOperands_stable _ _ _ _ _
+
+theorem vexStage_stable : Stable vexStage := by
+  unfold vexStage
+  stable
+  all_goals exact vexBody_stable _ _ _ _ _
+
 theorem one_stable : Stable one := by
   unfold one
-  stable
-  all_goals first | exact rexStage_stable _ _ | exact opcodeStage_stable _ _ _ | exact body_stable _ _ _ _
+  refine Stable.bind Stable.byte fun first => ?_
+  refine Stable.ite (Stable.bind Stable.byte fun next => rexStage_stable .p66 next) ?_
+  refine Stable.ite (Stable.bind Stable.byte fun next => rexStage_stable .pF2 next) ?_
+  refine Stable.ite (Stable.bind Stable.byte fun next => rexStage_stable .pF3 next) ?_
+  exact Stable.ite vexStage_stable (rexStage_stable .none first)
 
 private theorem one_prefix {input value rest}
     (accepted : one input = some (value, rest)) : PrefixResult one input value rest :=

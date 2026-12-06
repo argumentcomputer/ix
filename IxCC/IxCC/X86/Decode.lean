@@ -277,6 +277,9 @@ def opcodeStage (lp : LegacyPrefix) (rexByte : Option Rex) (first : UInt8) : Par
     if b1 == 0x38 then do
       let opcode ← byte
       body lp rexByte .x0F38 opcode
+    else if b1 == 0x3a then do
+      let opcode ← byte
+      body lp rexByte .x0F3A opcode
     else
       body lp rexByte .x0F b1
   else body lp rexByte .legacy first
@@ -289,7 +292,78 @@ def rexStage (lp : LegacyPrefix) (first : UInt8) : Parser Operation :=
       opcodeStage lp (some rex) next
   | none => opcodeStage lp none first
 
-/-- Decode one instruction: `[66|F2|F3] [REX] [0F] opcode ...`. -/
+def vexMap? : Nat → Option OpMap
+  | 1 => some .vex0F
+  | 2 => some .vex0F38
+  | 3 => some .vex0F3A
+  | _ => none
+
+def vexPP : Nat → LegacyPrefix
+  | 1 => .p66
+  | 2 => .pF3
+  | 3 => .pF2
+  | _ => .none
+
+/-- Operands in slot order for VEX rows (including 3-operand `.RMV` via `VEX.vvvv`). -/
+def assembleVex (form : OpEn) (reg : Option RegOp) (rm : Option Arg) (vvvv : Option RegOp)
+    (imm : Option Word) : Option (List Arg) :=
+  match form, reg, rm, vvvv, imm with
+  | .RMV, some reg, some rm, some vvvv, none => some [reg.toArg, rm, vvvv.toArg]
+  | _, _, _, none, _ => assemble form reg rm imm
+  | _, _, _, some _, _ => none
+
+/-- Parse the `VEX.vvvv` operand for `.RMV` rows, or enforce `vvvvCode = 0`
+(`~vvvv = 1111b`) for all other VEX rows. -/
+def vexVvvv (o : Op) (vvvvCode : Nat) : Parser (Option RegOp) :=
+  match o.form with
+  | .RMV => do
+      let r ← lift (regOp o.vvvvIsXmm (decide (8 ≤ vvvvCode)) (vvvvCode % 8))
+      pure (some r)
+  | _ => if vvvvCode == 0 then pure none else fail
+
+/-- Parse a VEX row's operands, enforcing `VEX.vvvv = 1111b` (`vvvvCode = 0`)
+when the row does not use `.RMV`. -/
+def vexOperands (o : Op) (rex : Rex) (vvvvCode : Nat) (opcode : UInt8) (preread : Option UInt8) :
+    Parser Operation := do
+  let enc := (desc o).enc
+  let fields ← match enc.modrm with
+    | .none => opcodeFields o.regIsXmm enc.emb rex opcode
+    | .reg | .digit _ => do
+        let modrm ← match preread with
+          | some modrm => pure modrm
+          | none => byte
+        modrmFields o.regIsXmm o.rmIsXmm enc.modrm rex modrm
+  let vvvv ← vexVvvv o vvvvCode
+  let imm ← immediate enc.imm
+  let args ← lift (assembleVex o.form fields.1 fields.2 vvvv imm)
+  if o.argsOk args then pure (.op o args) else fail
+
+/-- Find a VEX row from the parsed VEX fields and opcode, then parse its operands. -/
+def vexBody (lp : LegacyPrefix) (rex : Rex) (vvvvCode : Nat) (map : OpMap) (opcode : UInt8) :
+    Parser Operation :=
+  match Table.lookup (Table.key lp rex.w map opcode 8) with
+  | some o => vexOperands o rex vvvvCode opcode none
+  | none => do
+      let modrm ← byte
+      let o ← lift (Table.lookup (Table.key lp rex.w map opcode (modReg modrm)))
+      vexOperands o rex vvvvCode opcode (some modrm)
+
+/-- Parse a 3-byte VEX (`0xC4`) prefix (`L = 0`), then its opcode and operands. -/
+def vexStage : Parser Operation := do
+  let b1 ← byte
+  let b2 ← byte
+  let map ← lift (vexMap? (b1.toNat % 32))
+  let vexL := b2.toNat / 4 % 2 == 1
+  if vexL then fail
+  else do
+    let rex : Rex := ⟨b2.toNat / 128 == 1, b1.toNat / 128 == 0,
+      b1.toNat / 64 % 2 == 0, b1.toNat / 32 % 2 == 0⟩
+    let vvvvCode := 15 - (b2.toNat / 8 % 16)
+    let lp := vexPP (b2.toNat % 4)
+    let opcode ← byte
+    vexBody lp rex vvvvCode map opcode
+
+/-- Decode one instruction: `[66|F2|F3] [REX] [0F [38|3A]] opcode ...` or `C4 b1 b2 opcode ...`. -/
 def one : Parser Operation := do
   let first ← byte
   if first == 0x66 then do
@@ -301,6 +375,8 @@ def one : Parser Operation := do
   else if first == 0xf3 then do
     let next ← byte
     rexStage .pF3 next
+  else if first == 0xc4 then
+    vexStage
   else rexStage .none first
 
 /-- Decode an explicitly bounded instruction recipe, preserving its suffix. -/

@@ -310,22 +310,132 @@ def block (c : FnCtx) (pre : List X86.Instr) (b : Block Loc) : Except String X86
 
 end FnCtx
 
-/-- The blocks of one function starting at block `start`: the stack check
-(if any), then one block per label. -/
+/-- Empty frame layout (`size = 0`, no slots/saves/outArgs), used to emit
+unframed early-return blocks before a function's prologue runs. -/
+def emptyLayout : FrameLayout := ⟨0, [], [], 0⟩
+
+/-- Early-return shrink-wrapping plan for a function whose entry block (`0`)
+branches to an unframed early-return block (`fastLbl`) vs a slow path (`slowLbl`).
+When active, `emitFunc` places an unframed fast-path entry before the framed blocks:
+- `start + 0`: unframed `b0` branching to `start + 1` (fast) vs `start + 2` (slow)
+- `start + 1`: unframed `bFast` ending in `.ret` (zero prologue/epilogue)
+- `start + 2`: `stackCheck` (if checked, else `prolJump`)
+- `start + 3` (if checked): `prolJump` (`prologue l; .jump (labelBase + slowLbl)`)
+- `labelBase + 0 .. labels - 1`: original framed blocks untouched. -/
+structure ShrinkWrap where
+  fastLbl : Label
+  slowLbl : Label
+  fastOnTrue : Bool
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Whether an instruction touches no stack cells, writes no saved callee-saved
+register, and is a single-frame scalar op (`op`, `fused`, `move`, `zero`). -/
+def instFrameFree (saved : List X86.GPR) : Inst Loc → Bool
+  | .call .. | .chain .. | .vec16 .. => false
+  | i =>
+      (i.uses ++ i.defs).all (!·.isCell) &&
+      i.defs.all fun | .reg r => !saved.contains r | _ => true
+
+def blockBodyFrameFree (saved : List X86.GPR) (b : Block Loc) : Bool :=
+  b.params.isEmpty && b.body.toList.all (instFrameFree saved)
+
+/-- Registers forbidden from being defined in a shrink-wrapped entry block `b0`:
+all callee-saved registers in `l.saved`, plus `r11` whenever a deferred stack
+check runs on the slow path (`stackCheck` clobbers `r11`). -/
+def swEntryForbidden (l : FrameLayout) (a : Facts) : List X86.GPR :=
+  if FrameLayout.checked a l then .r11 :: l.saved else l.saved
+
+def shrinkWrap? (f : Func Loc) (l : FrameLayout) (a : Facts) : Option ShrinkWrap :=
+  if l.size == 0 || a.inArgs != 0 then none
+  else
+    let forbid0 := swEntryForbidden l a
+    match f.blocks[0]? with
+    | none => none
+    | some b0 =>
+        if !blockBodyFrameFree forbid0 b0 then none
+        else
+          match b0.term with
+          | .jcc _ _ _ _ eT eF =>
+              if !eT.args.isEmpty || !eF.args.isEmpty || eT.target == eF.target ||
+                 !(eT.target < f.blocks.size) || !(eF.target < f.blocks.size) ||
+                 !(b0.term.uses ++ b0.term.defs).all (!·.isCell) ||
+                 !(b0.term.defs.all fun | .reg r => !forbid0.contains r | _ => true) then
+                none
+              else
+                let isFast (lbl : Label) : Bool :=
+                  match f.blocks[lbl]? with
+                  | some bf =>
+                      blockBodyFrameFree l.saved bf &&
+                        match bf.term with
+                        | .ret _ => true
+                        | _ => false
+                  | none => false
+                if isFast eT.target then
+                  some { fastLbl := eT.target, slowLbl := eF.target, fastOnTrue := true }
+                else if isFast eF.target then
+                  some { fastLbl := eF.target, slowLbl := eT.target, fastOnTrue := false }
+                else none
+          | _ => none
+
+/-- Number of header blocks `emitFunc` places before `labelBase + 0`. -/
+def headerBlocks (f : Func Loc) (l : FrameLayout) (a : Facts) : Nat :=
+  let chk := if FrameLayout.checked a l then 1 else 0
+  match shrinkWrap? f l a with
+  | none => chk
+  | some _ => 2 + chk + 1
+
+/-- Entry block `b0` with its branch edges redirected to local targets `0` (fast)
+and `1` (slow), for emission at `start + 0` with `labelBase := start + 1`. -/
+def swEntryBlock (b0 : Block Loc) (sw : ShrinkWrap) : Block Loc :=
+  let term' := match b0.term with
+    | .jcc p pargs defs cond _ _ =>
+        let fastEdge : Edge Loc := { target := 0, args := [] }
+        let slowEdge : Edge Loc := { target := 1, args := [] }
+        .jcc p pargs defs cond
+          (if sw.fastOnTrue then fastEdge else slowEdge)
+          (if sw.fastOnTrue then slowEdge else fastEdge)
+    | t => t
+  { b0 with term := term' }
+
+/-- Header blocks of one function before `labelBase + 0`: either the optional
+stack check, or the unframed early-return fast path followed by the deferred
+stack check and prologue jump to `slowLbl`. -/
+def emitHeader (funcs : NatMap (Nat × Nat)) (exit : Nat) (f : Func Loc) (l : FrameLayout) (a : Facts)
+    (start : Nat) : Except String (List X86.Block) :=
+  let chk := FrameLayout.checked a l
+  let fail₂ : X86.BlockId := UInt32.ofNat (exit + 2 - 1)
+  match shrinkWrap? f l a with
+  | none =>
+      pure (if chk then [stackCheck l fail₂ (UInt32.ofNat (start + 1))] else [])
+  | some sw => do
+      let some b0 := f.blocks[0]? | throw "shrink-wrap: missing entry block"
+      let some bFast := f.blocks[sw.fastLbl]? | throw "shrink-wrap: missing fast block"
+      let shift := headerBlocks f l a
+      let c0 : FnCtx := { layout := emptyLayout, inArgs := 0, labelBase := start + 1, labels := 2, funcs, exit }
+      let blk0 ← (c0.block [] (swEntryBlock b0 sw)).mapError ("shrink-wrap entry: " ++ ·)
+      let blkFast ← (c0.block [] bFast).mapError ("shrink-wrap fast: " ++ ·)
+      let prolJump : X86.Block :=
+        { instructions := (prologue l).toArray
+          terminator := .jump (UInt32.ofNat (start + shift + sw.slowLbl)) }
+      let slowHead := if chk then [stackCheck l fail₂ (UInt32.ofNat (start + 3)), prolJump] else [prolJump]
+      pure ([blk0, blkFast] ++ slowHead)
+
+/-- The blocks of one function starting at block `start`: the header blocks
+(optional early-return fast path and/or stack check), then one block per label. -/
 def emitFunc (funcs : NatMap (Nat × Nat)) (exit : Nat) (f : Func Loc) (l : FrameLayout) (a : Facts)
     (start : Nat) : Except String (List X86.Block) := do
   unless f.blocks.size != 0 do throw "no blocks"
   unless a.inArgsUsed ≤ a.inArgs do throw "reads an incoming cell past its parameters"
   unless f.blocks.toList.all (fun b => !b.term.succs.contains 0) do throw "the entry block has a predecessor"
-  let chk := FrameLayout.checked a l
-  let shift := if chk then 1 else 0
+  let shift := headerBlocks f l a
   let c : FnCtx := { layout := l, inArgs := a.inArgs, labelBase := start + shift, labels := f.blocks.size, funcs, exit }
+  let header ← emitHeader funcs exit f l a start
   let body ← f.blocks.toList.zipIdx.mapM fun (b, lbl) =>
     (c.block (if lbl == 0 then prologue l else []) b).mapError (s!"block {lbl}: " ++ ·)
-  pure ((if chk then [stackCheck l (c.failBlock 2) (UInt32.ofNat (start + 1))] else []) ++ body)
+  pure (header ++ body)
 
 /-- How many blocks `emitFunc` produces. -/
 def funcBlocks (f : Func Loc) (l : FrameLayout) (a : Facts) : Nat :=
-  (if FrameLayout.checked a l then 1 else 0) + f.blocks.size
+  headerBlocks f l a + f.blocks.size
 
 end IxCC.Xv.Stacking

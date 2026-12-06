@@ -1,4 +1,4 @@
-import IxCC.Xv.Stacking.Proof.WrapperExit
+import IxCC.Xv.Stacking.Proof.ShrinkWrap
 import IxCC.Sem.Smallstep
 import IxCC.Xv.Stacking.Proof.FlagChain
 
@@ -60,23 +60,6 @@ theorem Outcome.succ {core₀ : Core} {retAddr : Word} {k n : Nat} {holes : Hole
     | timeout => exact ⟨by have := h.1; omega, h.2⟩
     | _ => exact h
 
-/-- What one Xl step's outcome needs of the machine. -/
-def StepOk (S : Stk) (W : Wrap) (m : Machine) (holes : Holes) : Xl.LStep → Prop
-  | .next s' c =>
-      (∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes m holes' after ∧
-        Exit W.core₀ W.retAddr 2 0 after ∧ ReadableData holes' (after.core.readReg .rsp) 8) ∨
-      ∃ n holes' m' fr' a' ret' below', c.toNat ≤ n ∧ SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-        Match S W s' m' holes' fr' a' ret' below'
-  | .done v => ∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes m holes' after ∧
-      ∃ val, Exit W.core₀ W.retAddr 0 val after ∧ Final v val after.core.memory holes' ∧
-        ReadableData holes' (after.core.readReg .rsp) 8
-  | .fail failure => ∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes m holes' after ∧
-      Exit W.core₀ W.retAddr (UInt64.ofNat (statusOf failure)) 0 after ∧
-        ReadableData holes' (after.core.readReg .rsp) 8
-  | .trap => ∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes m holes' after ∧
-      Exit W.core₀ W.retAddr 4 0 after ∧ ReadableData holes' (after.core.readReg .rsp) 8
-  | .stuck => True
-
 /-- The stacked code of a failure or a trap: a jump to the exit group's
 `fail_k`. -/
 theorem term_fail {c : FnCtx} {r : Sem.Resource} {k : Nat} {post : List Instr} {t : X86.Terminator} {x : Term Loc}
@@ -131,42 +114,42 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
       split
       · rename_i regs' fr'' mem' hexec
         obtain ⟨holes', m', hst, hm'⟩ := step_op hm htop hpos hpc hx hexec
-        exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, hm'⟩
+        exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | fused p pargs q defs cargs =>
       dsimp only
       split
       · rename_i regs' fr'' mem' hexec
         obtain ⟨n, holes', m', hst, hm'⟩ := step_fused hm htop hpos hpc hx hexec
-        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, hm'⟩
+        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | chain parts =>
       dsimp only
       split
       · rename_i regs' fr'' mem' hexec
         obtain ⟨n, holes', m', hst, hm'⟩ := step_chain hm htop hpos hpc hx hexec
-        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, hm'⟩
+        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | move dst src =>
       dsimp only
       split
       · rename_i regs' fr'' mem' hexec
         obtain ⟨n, holes', m', hst, hm'⟩ := step_move hm htop hpos hpc hx hexec
-        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, hm'⟩
+        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | zero y =>
       dsimp only
       split
       · rename_i regs' fr'' mem' hexec
         obtain ⟨holes', m', hst, hm'⟩ := step_zero hm htop hpos hpc hx hexec
-        exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, hm'⟩
+        exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
     | vec16 op dst s1 s2 =>
       dsimp only
       split
       · rename_i regs' fr'' mem' hexec
         obtain ⟨n, holes', m', hst, hm'⟩ := step_vec16 hm htop hpos hpc hx hexec
-        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, hm'⟩
+        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
   · -- The terminator
     rename_i hge
@@ -179,7 +162,7 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
       cases st with
       | next s' c =>
         obtain ⟨m', hsteps, hc, hm'⟩ := step_jmp hm htop hpos hpc hend hterm hst
-        exact .inr ⟨1, holes, m', _, a, ret, below, hc, hsteps, hm'⟩
+        exact .inr ⟨1, holes, m', _, a, ret, below, hc, hsteps, .framed hm'⟩
       | stuck => trivial
       | done v => simp [Xl.takeEdge] at hst; split at hst <;> (try split at hst) <;> simp at hst
       | fail r => simp [Xl.takeEdge] at hst; split at hst <;> (try split at hst) <;> simp at hst
@@ -197,7 +180,7 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
         cases st with
         | next s' c =>
           obtain ⟨holes', m', hsteps, hc, hm'⟩ := step_jcc hm htop hpos hpc hend hterm hbs hexec htk hst
-          exact .inr ⟨1, holes', m', _, a, ret, below, hc, hsteps, hm'⟩
+          exact .inr ⟨1, holes', m', _, a, ret, below, hc, hsteps, .framed hm'⟩
         | stuck => trivial
         | done v => simp [Xl.takeEdge] at hst; split at hst <;> (try split at hst) <;> simp at hst
         | fail r => simp [Xl.takeEdge] at hst; split at hst <;> (try split at hst) <;> simp at hst
@@ -225,7 +208,7 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
             · rename_i hres
               simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hres
               obtain ⟨n, m', hst, hm'⟩ := step_ret hm htop hpos hpc hend hterm hcr hread hres
-              exact .inr ⟨n, holes, m', _, a₁, ret₁, rest, by simp, hst, hm'⟩
+              exact .inr ⟨n, holes, m', _, a₁, ret₁, rest, by simp, hst, .framed hm'⟩
     | tail g args =>
       dsimp only
       split
@@ -254,18 +237,26 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
       obtain ⟨n, after, hst, hexit, hdata⟩ := step_fail hm htop hpos hpc hend (by decide) (by decide) ht
       exact ⟨n, holes, after, hst, hexit, hdata⟩
 
+/-- One Xl step from either a framed (`Match`) or unframed (`UnframedMatch`) state. -/
+theorem step_sim_any {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
+    {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : SimMatch S W s m holes fr a ret below)
+    (hwc : WrapCont S W) : StepOk S W m holes (Xl.step S.p S.env s) := by
+  cases hm with
+  | framed h => exact step_sim h hwc
+  | unframed h => exact step_sim_unframed h hwc
+
 /-- **The stacking simulation.** From a state the invariant relates to the
 machine, the machine's checked run ends as Xl's clocked run does. -/
 theorem sim {S : Stk} {W : Wrap} (hwc : WrapCont S W) {s : Xl.State} {k : Nat} {r : Lir.Outcome}
     (hr : Sem.Reaches (Xl.step S.p S.env) s k r) :
     ∀ {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act} {ret : ReturnFrame}
-      {below : List (Xl.Frame × Act × ReturnFrame)}, Match S W s m holes fr a ret below →
+      {below : List (Xl.Frame × Act × ReturnFrame)}, SimMatch S W s m holes fr a ret below →
       ∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes m holes' after ∧
         Outcome W.core₀ W.retAddr k n holes' after r := by
   induction hr with
   | @final s k r hf =>
     intro m holes fr a ret below hm
-    have hstep := step_sim hm hwc
+    have hstep := step_sim_any hm hwc
     generalize Xl.step S.p S.env s = st at hf hstep
     cases hf with
     | done =>
@@ -280,7 +271,7 @@ theorem sim {S : Stk} {W : Wrap} (hwc : WrapCont S W) {s : Xl.State} {k : Nat} {
     | stuck => exact ⟨0, holes, m, .refl _ _, .inr trivial⟩
   | @free s s' k r hs _ ih =>
     intro m holes fr a ret below hm
-    have hstep := step_sim hm hwc
+    have hstep := step_sim_any hm hwc
     rw [hs] at hstep
     rcases hstep with ⟨n, holes', after, hst, hexit, hdata⟩ | ⟨n, holes', m', fr', a', ret', below', -, hst, hm'⟩
     · exact ⟨n, holes', after, hst, .inl ⟨0, hexit, hdata⟩⟩
@@ -288,7 +279,7 @@ theorem sim {S : Stk} {W : Wrap} (hwc : WrapCont S W) {s : Xl.State} {k : Nat} {
       exact ⟨n + n', holes'', after, hst.append hst', hout.mono (by omega)⟩
   | @charge s s' k r hs _ ih =>
     intro m holes fr a ret below hm
-    have hstep := step_sim hm hwc
+    have hstep := step_sim_any hm hwc
     rw [hs] at hstep
     rcases hstep with ⟨n, holes', after, hst, hexit, hdata⟩ | ⟨n, holes', m', fr', a', ret', below', hn, hst, hm'⟩
     · exact ⟨n, holes', after, hst, .inl ⟨0, hexit, hdata⟩⟩

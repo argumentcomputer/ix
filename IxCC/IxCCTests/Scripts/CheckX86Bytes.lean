@@ -36,14 +36,16 @@ private def immediates : List Word :=
    0xffffffff, 0xffffffff80000000, 0xffffffffffffff80, 0x100000000,
    0x8000000000000000, 0xffffffffffffffff]
 
-/-- The rows added for the Phase 1 backend plus SSE2/SSSE3/SSE4.2 SIMD & bit-count rows:
-`test`, shifts, `div`, `setcc`, `cmovcc`, `op r, r/m`, vector/XMM rows, and `popcnt`. -/
+/-- The rows added for the Phase 1 backend plus SSE2/SSSE3/SSE4.2/AES-NI/BMI2 rows:
+`test`, shifts, `div`, `setcc`, `cmovcc`, `op r, r/m`, vector/XMM rows, `popcnt`,
+AES-NI rows, and `rorx` (`shlx`/`shrx`/`sarx` are tested in `instructionMatrix`). -/
 private def phaseOneRow (o : Op) : Bool :=
   match o.mn with
-  | .test | .shl | .shr | .sar | .div | .setcc _ | .cmovcc _ | .popcnt => true
+  | .test | .shl | .shr | .sar | .div | .setcc _ | .cmovcc _ | .popcnt | .rorx => true
   | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq
   | .psubb | .psubd | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd
-  | .pcmpeqb | .pcmpeqd | .pmovmskb | .movd | .movq | .pshufb => true
+  | .pcmpeqb | .pcmpeqd | .pmovmskb | .movd | .movq | .pshufb
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => true
   | .add | .or | .and | .sub | .xor | .cmp => o.form == .RM
   | _ => false
 
@@ -165,6 +167,23 @@ private def instructionMatrix (target : Checked) : Except String Nat := do
   for o in Op.rows.filter phaseOneRow do
     for args in rowArguments (desc o).slots do
       if o.argsOk args then cases := cases.push (.op o args)
+  -- BMI2 VEX `.RMV` rows (`shlx`/`shrx`/`sarx`): cover all 16 `dst` × all 21 `rm` with
+  -- low/extended `vvvv` plus all 16 `vvvv` registers with low/extended `dst` and `rm`.
+  for o in Op.rows.filter (·.form == .RMV) do
+    for dst in registers do
+      for rm in registers.map .reg ++ rowAddresses.map .mem do
+        for cnt in ([.rax, .rcx, .r8, .r15] : List GPR) do
+          let args := [.reg dst, rm, .reg cnt]
+          if o.argsOk args then cases := cases.push (.op o args)
+    for cnt in registers do
+      for dst in ([.rax, .r9] : List GPR) do
+        for rm in ([.reg .rbx, .reg .r14, .mem { base := some .rbx, displacement := 8 }] : List Arg) do
+          let args := [.reg dst, rm, .reg cnt]
+          if o.argsOk args then cases := cases.push (.op o args)
+  -- Negative decoder checks for malformed VEX 3-byte prefixes (`L=1`, non-zero `vvvv` on `rorx`, invalid map).
+  need (Decode.one [0xc4, 0xe2, 0x7d, 0xf7, 0xc3] == none) "decoder accepted VEX L=1 shlx"
+  need (Decode.one [0xc4, 0xe3, 0x73, 0xf0, 0xc3, 0x07] == none) "decoder accepted non-zero VEX.vvvv on rorx"
+  need (Decode.one [0xc4, 0xe0, 0x79, 0xf7, 0xc3] == none) "decoder accepted invalid VEX map 0"
   for instruction in cases do instructionCase target instruction initial
   -- `div` with a zero high half: in-range quotients and zero divisors.
   let mut divisions := 0

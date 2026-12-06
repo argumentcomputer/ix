@@ -253,6 +253,45 @@ theorem popcntSem_rel (w : Width) {x : Option Width} (hx : AtWidth w x) (outs : 
   simp only [Table.popcntSem, ha']
   exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
 
+theorem rorxSem_rel (w : Width) {x y : Option Width} (hx : AtWidth w x) (hy : AtWidth .w8 y)
+    (outs : List Width) {vs₁ vs₂ : List Word} (h : RelW [x, y] vs₁ vs₂) (obs : ByteEval.Flags) :
+    SemRelW outs [] (Table.rorxSem w ⟨vs₁, obs⟩) (Table.rorxSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, b₁, a₂, b₂, rfl, rfl, ha, hb⟩ := h.two
+  have ha' := setWidth_of_truncate (ha.truncate hx)
+  have hb' : shiftCount w b₁ = shiftCount w b₂ := by
+    have h8 := congrArg UInt64.toNat (hb.truncate hy)
+    rw [Encode.truncate_nat, Encode.truncate_nat] at h8
+    unfold shiftCount
+    cases w <;> simp only [Width.bits, beq_iff_eq, reduceCtorEq, ↓reduceIte, UInt64.toNat_and] at h8 ⊢
+    · have := congrArg (· % 2 ^ 5) h8
+      rw [Nat.mod_mod_of_dvd _ (by decide), Nat.mod_mod_of_dvd _ (by decide)] at this
+      rw [show (31 : Word).toNat = 2 ^ 5 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+        Nat.and_two_pow_sub_one_eq_mod, this]
+    · have := congrArg (· % 2 ^ 5) h8
+      rw [Nat.mod_mod_of_dvd _ (by decide), Nat.mod_mod_of_dvd _ (by decide)] at this
+      rw [show (31 : Word).toNat = 2 ^ 5 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+        Nat.and_two_pow_sub_one_eq_mod, this]
+    · have := congrArg (· % 2 ^ 5) h8
+      rw [Nat.mod_mod_of_dvd _ (by decide), Nat.mod_mod_of_dvd _ (by decide)] at this
+      rw [show (31 : Word).toNat = 2 ^ 5 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+        Nat.and_two_pow_sub_one_eq_mod, this]
+    · have := congrArg (· % 2 ^ 6) h8
+      rw [Nat.mod_mod_of_dvd _ (by decide), Nat.mod_mod_of_dvd _ (by decide)] at this
+      rw [show (63 : Word).toNat = 2 ^ 6 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+        Nat.and_two_pow_sub_one_eq_mod, this]
+  simp only [Table.rorxSem, RotateOp.apply, ha', hb']
+  exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
+
+theorem vexShiftSem_rel (op : ShiftOp) (w : Width) {x y : Option Width}
+    (hx : AtWidth w x) (hy : AtWidth w y) (outs : List Width)
+    {vs₁ vs₂ : List Word} (h : RelW [x, y] vs₁ vs₂) (obs : ByteEval.Flags) :
+    SemRelW outs [] (Table.vexShiftSem op w ⟨vs₁, obs⟩) (Table.vexShiftSem op w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, b₁, a₂, b₂, rfl, rfl, ha, hb⟩ := h.two
+  have ha' := setWidth_of_truncate (ha.truncate hx)
+  have hb' := shiftCount_congr w (hb.truncate hy)
+  simp only [Table.vexShiftSem, ShiftOp.apply, ha', hb']
+  exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
+
 theorem cmpSem_rel (w : Width) {x y : Option Width} (hx : AtWidth w x) (hy : AtWidth w y)
     (outs : List Width) {vs₁ vs₂ : List Word} (h : RelW [x, y] vs₁ vs₂) (obs : ByteEval.Flags) :
     SemRelW outs [] (Table.cmpSem w ⟨vs₁, obs⟩) (Table.cmpSem w ⟨vs₂, obs⟩) := by
@@ -545,15 +584,26 @@ theorem sem_rel (o : Op) (hstack : (desc o).stack = .none) {vs₁ vs₂ : List W
   case jcc c => exact jccSem_rel c _ _ vs₁ vs₂ obs
   case movdqu | movdqa | pxor | por | pand | paddb | paddd | paddq | psubb | psubd
       | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
-      | movd | movq | pshufb =>
+      | movd | movq | pshufb
+      | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist =>
     cases form <;> simp only [desc, Table.movdquDesc, Table.movdqaDesc, Table.vecBinDesc,
       Table.vecShift32Desc, Table.pshufdDesc, Table.pmovmskbDesc, Table.movdDesc, Table.movqDesc,
-      Table.pshufbDesc] <;>
+      Table.pshufbDesc, Table.aesBinDesc, Table.aesImcDesc, Table.aesKeygenAssistDesc] <;>
       exact controlSem_rel _ _ vs₁ vs₂ obs
   case popcnt =>
     simp only [rowInWidths, desc, Table.popcntDesc, inWidths, outWidths, implicitOutWidths,
       Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes,
       ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
     exact popcntSem_rel w (aw w) _ h obs
+  case rorx =>
+    simp only [rowInWidths, desc, Table.rorxDesc, inWidths, outWidths, implicitOutWidths,
+      Table.rmSlot, Table.regSlot, Table.immSlot, List.filterMap_cons, List.filterMap_nil,
+      Role.writes, ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
+    exact rorxSem_rel w (aw w) (aw .w8) _ h obs
+  case shlx | shrx | sarx =>
+    simp only [rowInWidths, desc, Table.vexShiftDesc, inWidths, outWidths, implicitOutWidths,
+      Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes,
+      ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
+    exact vexShiftSem_rel _ w (aw w) (aw w) _ h obs
 
 end IxCC.Xv.Stacking.Proof

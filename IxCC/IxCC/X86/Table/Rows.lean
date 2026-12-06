@@ -966,6 +966,193 @@ def popcntDesc (width : Width) : OpDesc :=
     enc := { lprefix := .pF3, rexW := width == .w64, map := .x0F, opcode := 0xb8, modrm := .reg }
     mnemonic := "popcnt" }
 
+/-! ## AES-NI (128-bit XMM, FIPS-197) and BMI2 (VEX 3-byte GPR) rows -/
+
+/-- Multiplication by `x` in `GF(2^8)` modulo `x^8 + x^4 + x^3 + x + 1` (`0x11b`). -/
+def xtime (b : UInt8) : UInt8 :=
+  let s := b <<< 1
+  if (b &&& 0x80) != 0 then s ^^^ 0x1b else s
+
+/-- Multiplication in `GF(2^8)` modulo `0x11b`. -/
+def gfMul (a b : UInt8) : UInt8 :=
+  let rec go : Nat → UInt8 → UInt8 → UInt8 → UInt8
+    | 0, _, _, acc => acc
+    | n + 1, x, y, acc =>
+        let acc' := if (y &&& 1) != 0 then acc ^^^ x else acc
+        go n (xtime x) (y >>> 1) acc'
+  go 8 a b 0
+
+/-- Multiplicative inverse in `GF(2^8)` (`a^254`, with `0 ↦ 0` per FIPS-197). -/
+def gfInv (a : UInt8) : UInt8 :=
+  let a2 := gfMul a a
+  let a3 := gfMul a2 a
+  let a6 := gfMul a3 a3
+  let a12 := gfMul a6 a6
+  let a14 := gfMul a12 a2
+  let a15 := gfMul a14 a
+  let a30 := gfMul a15 a15
+  let a60 := gfMul a30 a30
+  let a120 := gfMul a60 a60
+  let a240 := gfMul a120 a120
+  gfMul a240 a14
+
+def rotl8 (b k : UInt8) : UInt8 :=
+  (b <<< k) ||| (b >>> (8 - k))
+
+/-- FIPS-197 forward AES S-box. -/
+def aesSbox (b : UInt8) : UInt8 :=
+  let x := gfInv b
+  x ^^^ rotl8 x 1 ^^^ rotl8 x 2 ^^^ rotl8 x 3 ^^^ rotl8 x 4 ^^^ 0x63
+
+/-- FIPS-197 inverse AES S-box. -/
+def aesInvSbox (b : UInt8) : UInt8 :=
+  gfInv (rotl8 b 1 ^^^ rotl8 b 3 ^^^ rotl8 b 6 ^^^ 0x05)
+
+def pack16Bytes (f : Nat → UInt8) : Vec128 :=
+  let rec go : Nat → Nat → Nat
+    | 0, acc => acc
+    | k + 1, acc => go k (acc * 256 + (f k).toNat)
+  BitVec.ofNat 128 (go 16 0)
+
+def pack4Bytes (b0 b1 b2 b3 : UInt8) : UInt32 :=
+  UInt32.ofNat (b0.toNat + b1.toNat * 256 + b2.toNat * 65536 + b3.toNat * 16777216)
+
+def aesShiftRows (v : Vec128) : Vec128 :=
+  pack16Bytes fun i =>
+    let col := i / 4
+    let row := i % 4
+    vecByte v (4 * ((col + row) % 4) + row)
+
+def aesInvShiftRows (v : Vec128) : Vec128 :=
+  pack16Bytes fun i =>
+    let col := i / 4
+    let row := i % 4
+    vecByte v (4 * ((col + 4 - row) % 4) + row)
+
+def aesSubBytes (v : Vec128) : Vec128 :=
+  pack16Bytes fun i => aesSbox (vecByte v i)
+
+def aesInvSubBytes (v : Vec128) : Vec128 :=
+  pack16Bytes fun i => aesInvSbox (vecByte v i)
+
+def aesMixCol (a0 a1 a2 a3 : UInt8) : UInt32 :=
+  let m2 := xtime
+  let m3 (x : UInt8) := xtime x ^^^ x
+  pack4Bytes
+    (m2 a0 ^^^ m3 a1 ^^^ a2 ^^^ a3)
+    (a0 ^^^ m2 a1 ^^^ m3 a2 ^^^ a3)
+    (a0 ^^^ a1 ^^^ m2 a2 ^^^ m3 a3)
+    (m3 a0 ^^^ a1 ^^^ a2 ^^^ m2 a3)
+
+def aesInvMixCol (a0 a1 a2 a3 : UInt8) : UInt32 :=
+  let m9 (x : UInt8) := xtime (xtime (xtime x)) ^^^ x
+  let mB (x : UInt8) := xtime (xtime (xtime x)) ^^^ xtime x ^^^ x
+  let mD (x : UInt8) := xtime (xtime (xtime x)) ^^^ xtime (xtime x) ^^^ x
+  let mE (x : UInt8) := xtime (xtime (xtime x)) ^^^ xtime (xtime x) ^^^ xtime x
+  pack4Bytes
+    (mE a0 ^^^ mB a1 ^^^ mD a2 ^^^ m9 a3)
+    (m9 a0 ^^^ mE a1 ^^^ mB a2 ^^^ mD a3)
+    (mD a0 ^^^ m9 a1 ^^^ mE a2 ^^^ mB a3)
+    (mB a0 ^^^ mD a1 ^^^ m9 a2 ^^^ mE a3)
+
+def aesMixColumns (v : Vec128) : Vec128 :=
+  pack4U32
+    (aesMixCol (vecByte v 0) (vecByte v 1) (vecByte v 2) (vecByte v 3))
+    (aesMixCol (vecByte v 4) (vecByte v 5) (vecByte v 6) (vecByte v 7))
+    (aesMixCol (vecByte v 8) (vecByte v 9) (vecByte v 10) (vecByte v 11))
+    (aesMixCol (vecByte v 12) (vecByte v 13) (vecByte v 14) (vecByte v 15))
+
+def aesInvMixColumns (v : Vec128) : Vec128 :=
+  pack4U32
+    (aesInvMixCol (vecByte v 0) (vecByte v 1) (vecByte v 2) (vecByte v 3))
+    (aesInvMixCol (vecByte v 4) (vecByte v 5) (vecByte v 6) (vecByte v 7))
+    (aesInvMixCol (vecByte v 8) (vecByte v 9) (vecByte v 10) (vecByte v 11))
+    (aesInvMixCol (vecByte v 12) (vecByte v 13) (vecByte v 14) (vecByte v 15))
+
+def aesEnc (state rk : Vec128) : Vec128 :=
+  aesMixColumns (aesSubBytes (aesShiftRows state)) ^^^ rk
+
+def aesEncLast (state rk : Vec128) : Vec128 :=
+  aesSubBytes (aesShiftRows state) ^^^ rk
+
+def aesDec (state rk : Vec128) : Vec128 :=
+  aesInvMixColumns (aesInvSubBytes (aesInvShiftRows state)) ^^^ rk
+
+def aesDecLast (state rk : Vec128) : Vec128 :=
+  aesInvSubBytes (aesInvShiftRows state) ^^^ rk
+
+def aesSubWord (w : UInt32) : UInt32 :=
+  pack4Bytes
+    (aesSbox (UInt8.ofNat w.toNat))
+    (aesSbox (UInt8.ofNat (w >>> 8).toNat))
+    (aesSbox (UInt8.ofNat (w >>> 16).toNat))
+    (aesSbox (UInt8.ofNat (w >>> 24).toNat))
+
+def aesRotWord (w : UInt32) : UInt32 :=
+  (w >>> 8) ||| (w <<< 24)
+
+def aesKeygenAssist (src : Vec128) (imm : Word) : Vec128 :=
+  let rcon := UInt32.ofNat imm.toUInt8.toNat
+  let x1 := aesSubWord (vecLane32 src 1)
+  let x3 := aesSubWord (vecLane32 src 3)
+  pack4U32 x1 (aesRotWord x1 ^^^ rcon) x3 (aesRotWord x3 ^^^ rcon)
+
+def vecUnarySem (f : Vec128 → Vec128) : List RegVal → List RegVal
+  | [.vec v] => [.vec (f v)]
+  | _ => []
+
+/-- Register-only 128-bit AES-NI round op (`66 0F 38 DC..DF /r`). -/
+def aesBinDesc (opcode : UInt8) (name : String) (f : Vec128 → Vec128 → Vec128) : OpDesc :=
+  { slots := [xmmSlot .readWrite, xmmSlot .read]
+    sem := controlSem
+    vecSem := some (vecBinSem f)
+    enc := { lprefix := .p66, map := .x0F38, opcode, modrm := .reg }
+    mnemonic := name }
+
+/-- Register-only 128-bit `AESIMC` (`66 0F 38 DB /r`). -/
+def aesImcDesc : OpDesc :=
+  { slots := [xmmSlot .write, xmmSlot .read]
+    sem := controlSem
+    vecSem := some (vecUnarySem aesInvMixColumns)
+    enc := { lprefix := .p66, map := .x0F38, opcode := 0xdb, modrm := .reg }
+    mnemonic := "aesimc" }
+
+/-- Register-only 128-bit `AESKEYGENASSIST` (`66 0F 3A DF /r ib`). -/
+def aesKeygenAssistDesc : OpDesc :=
+  { slots := [xmmSlot .write, xmmSlot .read, immSlot .imm8 .w8]
+    sem := controlSem
+    vecSem := some (vecShiftSem aesKeygenAssist)
+    enc := { lprefix := .p66, map := .x0F3A, opcode := 0xdf, modrm := .reg, imm := .imm8 }
+    mnemonic := "aeskeygenassist" }
+
+/-- `RORX r, r/m, imm8` (BMI2): non-destructive flag-preserving right rotate. -/
+def rorxSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[src, imm], _⟩ =>
+      let count := shiftCount width imm
+      .ok { results := [UInt64.ofNat (RotateOp.ror.apply width src count).toNat] }
+  | _ => .ok { results := [] }
+
+/-- `SHLX`/`SHRX`/`SARX r, r/m, r` (BMI2): non-destructive flag-preserving shift. -/
+def vexShiftSem (op : ShiftOp) (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[src, cnt], _⟩ =>
+      let count := shiftCount width cnt
+      .ok { results := [UInt64.ofNat (op.apply width src count).toNat] }
+  | _ => .ok { results := [] }
+
+/-- `RORX r, r/m, imm8` (`VEX.LZ.F2.0F3A.W0/W1 F0 /r ib`, BMI2). -/
+def rorxDesc (width : Width) : OpDesc :=
+  { slots := [regSlot width .write, rmSlot width .read, immSlot .imm8 .w8]
+    sem := rorxSem width
+    enc := { lprefix := .pF2, rexW := width == .w64, map := .vex0F3A, opcode := 0xf0, modrm := .reg, imm := .imm8 }
+    mnemonic := "rorx" }
+
+/-- `SHLX`/`SHRX`/`SARX r, r/m, r` (`VEX.LZ.{66,F2,F3}.0F38.W0/W1 F7 /r`, BMI2). -/
+def vexShiftDesc (op : ShiftOp) (lp : LegacyPrefix) (name : String) (width : Width) : OpDesc :=
+  { slots := [regSlot width .write, rmSlot width .read, regSlot width .read]
+    sem := vexShiftSem op width
+    enc := { lprefix := lp, rexW := width == .w64, map := .vex0F38, opcode := 0xf7, modrm := .reg }
+    mnemonic := name }
+
 end Table
 
 
@@ -1029,6 +1216,16 @@ def desc (o : Op) : OpDesc :=
   | .movq => movqDesc o.form
   | .pshufb => pshufbDesc
   | .popcnt => popcntDesc o.w
+  | .aesenc => aesBinDesc 0xdc "aesenc" aesEnc
+  | .aesenclast => aesBinDesc 0xdd "aesenclast" aesEncLast
+  | .aesdec => aesBinDesc 0xde "aesdec" aesDec
+  | .aesdeclast => aesBinDesc 0xdf "aesdeclast" aesDecLast
+  | .aesimc => aesImcDesc
+  | .aeskeygenassist => aesKeygenAssistDesc
+  | .rorx => rorxDesc o.w
+  | .shlx => vexShiftDesc .shl .p66 "shlx" o.w
+  | .shrx => vexShiftDesc .shr .pF2 "shrx" o.w
+  | .sarx => vexShiftDesc .sar .pF3 "sarx" o.w
 
 def Condition.all : List Condition :=
   [.eq, .ne, .unsignedLt, .unsignedLe, .unsignedGt, .unsignedGe,
@@ -1111,7 +1308,21 @@ def Op.rows : List Op :=
     { mn := .movq, w := .w64, form := .MR },
     { mn := .pshufb, w := .w64, form := .RM },
     { mn := .popcnt, w := .w32, form := .RM },
-    { mn := .popcnt, w := .w64, form := .RM }]
+    { mn := .popcnt, w := .w64, form := .RM },
+    { mn := .aesenc, w := .w64, form := .RM },
+    { mn := .aesenclast, w := .w64, form := .RM },
+    { mn := .aesdec, w := .w64, form := .RM },
+    { mn := .aesdeclast, w := .w64, form := .RM },
+    { mn := .aesimc, w := .w64, form := .RM },
+    { mn := .aeskeygenassist, w := .w64, form := .RMI8 },
+    { mn := .rorx, w := .w32, form := .RMI8 },
+    { mn := .rorx, w := .w64, form := .RMI8 },
+    { mn := .shlx, w := .w32, form := .RMV },
+    { mn := .shlx, w := .w64, form := .RMV },
+    { mn := .shrx, w := .w32, form := .RMV },
+    { mn := .shrx, w := .w64, form := .RMV },
+    { mn := .sarx, w := .w32, form := .RMV },
+    { mn := .sarx, w := .w64, form := .RMV }]
 
 /-- Baseline SSE2 rows selected by name. -/
 def Op.movdquLoad : Op := { mn := .movdqu, w := .w64, form := .RM }
@@ -1138,16 +1349,28 @@ def Op.movdFromXmm : Op := { mn := .movd, w := .w32, form := .MR }
 def Op.movqToXmm : Op := { mn := .movq, w := .w64, form := .RM }
 def Op.movqFromXmm : Op := { mn := .movq, w := .w64, form := .MR }
 
-/-- SSSE3 / SSE4.2 rows selected by name (`Op.isaTier` = `.ssse3` / `.sse42`). -/
+/-- SSSE3 / SSE4.2 / AES-NI / BMI2 rows selected by name. -/
 def Op.pshufbRR : Op := { mn := .pshufb, w := .w64, form := .RM }
 def Op.popcntRM (w : Width) : Op := { mn := .popcnt, w, form := .RM }
+def Op.aesencRR : Op := { mn := .aesenc, w := .w64, form := .RM }
+def Op.aesenclastRR : Op := { mn := .aesenclast, w := .w64, form := .RM }
+def Op.aesdecRR : Op := { mn := .aesdec, w := .w64, form := .RM }
+def Op.aesdeclastRR : Op := { mn := .aesdeclast, w := .w64, form := .RM }
+def Op.aesimcRR : Op := { mn := .aesimc, w := .w64, form := .RM }
+def Op.aeskeygenassistRRI8 : Op := { mn := .aeskeygenassist, w := .w64, form := .RMI8 }
+def Op.rorxRMI8 (w : Width) : Op := { mn := .rorx, w, form := .RMI8 }
+def Op.shlxRMV (w : Width) : Op := { mn := .shlx, w, form := .RMV }
+def Op.shrxRMV (w : Width) : Op := { mn := .shrx, w, form := .RMV }
+def Op.sarxRMV (w : Width) : Op := { mn := .sarx, w, form := .RMV }
 
 /-- Minimum hardware ISA tier required to execute a table row.
-All portable x86-64/SSE2 rows return `.base`; SSSE3/SSE4.2 extensions return their tier. -/
+All portable x86-64/SSE2 rows return `.base`; extensions return their tier. -/
 def Op.isaTier (o : Op) : IsaTier :=
   match o.mn with
   | .pshufb => .ssse3
   | .popcnt => .sse42
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => .aesni
+  | .rorx | .shlx | .shrx | .sarx => .bmi2
   | _ => .base
 
 /-- Whether a row executes on every portable baseline x86-64/SSE2 processor. -/
@@ -1200,14 +1423,21 @@ def Op.argsOk (o : Op) (args : List Arg) : Bool := slotsAccept (desc o).slots ar
 def Op.regIsXmm (o : Op) : Bool :=
   match o.form, (desc o).slots with
   | .MR, [_, reg] => reg.isXmm
-  | .RM, [reg, _] | .OI, [reg, _] | .O, [reg] | .RMI, [reg, _, _] | .RMI8, [reg, _, _] => reg.isXmm
+  | .RM, [reg, _] | .OI, [reg, _] | .O, [reg] | .RMI, [reg, _, _] | .RMI8, [reg, _, _]
+  | .RMV, [reg, _, _] => reg.isXmm
   | _, _ => false
 
 /-- Whether a row's ModRM.rm register operand (when mod = 3) is an XMM register. -/
 def Op.rmIsXmm (o : Op) : Bool :=
   match o.form, (desc o).slots with
-  | .RM, [_, rm] | .RMI, [_, rm, _] | .RMI8, [_, rm, _] => rm.isXmm
+  | .RM, [_, rm] | .RMI, [_, rm, _] | .RMI8, [_, rm, _] | .RMV, [_, rm, _] => rm.isXmm
   | .MR, [rm, _] | .MI, [rm, _] | .MI8, [rm, _] | .M, [rm] | .MC, [rm] | .D32, [rm] => rm.isXmm
+  | _, _ => false
+
+/-- Whether a VEX `.RMV` row's `VEX.vvvv` register operand is an XMM register. -/
+def Op.vvvvIsXmm (o : Op) : Bool :=
+  match o.form, (desc o).slots with
+  | .RMV, [_, _, vvvv] => vvvv.isXmm
   | _, _ => false
 
 end IxCC.X86

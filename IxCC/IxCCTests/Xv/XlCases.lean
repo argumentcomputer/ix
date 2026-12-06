@@ -1,6 +1,7 @@
 import IxCC.Xv.XlSemantics
 import IxCC.Xv.Operands
 import IxCC.Xv.Select.Basic
+import IxCC.Xv.Stacking.Run
 import IxCCTests.Lir.Region
 
 /-!
@@ -181,5 +182,133 @@ def sameAt (n k : Nat) : Bool :=
   some (sumXl.funcs[0]!.blocks[1]!.term)
 #guard (List.range 12).all fun k => sameAt 10 k
 #guard isStuck (run sumXl [10] (k := 9)) == false
+
+/-! ## Early-return shrink-wrapping -/
+
+private def cmpMI8 : X86.Op := Select.row .cmp .w64 .MI8
+private def subMI8 : X86.Op := Select.row .sub .w64 .MI8
+private def movOI32 : X86.Op := Select.row .mov .w32 .OI
+
+/-- Recursive function `f(n) = if n == 0 then 7 else f(n - 1) + 1`, using
+callee-saved `rbx` on the slow path (`l.size > 0`) while `b0` and `bFast`
+are completely frame-free (`fastOnTrue = true`). -/
+def swRecTrue : Func Loc := {
+  name := "sw_rec_true"
+  params := [r .rdi]
+  results := 1
+  conv := .sysvExport "sw_rec_true"
+  blocks := #[
+    { body := #[], term := .jcc cmpMI8 [.r (r .rdi), .i 0] [] .eq ⟨1, []⟩ ⟨2, []⟩ },
+    { body := #[.op movOI32 [r .rax] [.i 7]], term := .ret [r .rax] },
+    { body := #[
+        .move (r .rbx) (r .rdi),
+        .op subMI8 [r .rdi] [.r (r .rdi), .i 1],
+        .call 0 [r .rdi] [r .rax],
+        .op addMI8 [r .rax] [.r (r .rax), .i 1]],
+      term := .ret [r .rax] }
+  ]
+}
+
+/-- Same semantics with `fastOnTrue = false` (`.ne` branches to slow path 1,
+fall-through to fast return block 2). -/
+def swRecFalse : Func Loc := {
+  name := "sw_rec_false"
+  params := [r .rdi]
+  results := 1
+  conv := .sysvExport "sw_rec_false"
+  blocks := #[
+    { body := #[], term := .jcc cmpMI8 [.r (r .rdi), .i 0] [] .ne ⟨1, []⟩ ⟨2, []⟩ },
+    { body := #[
+        .move (r .rbx) (r .rdi),
+        .op subMI8 [r .rdi] [.r (r .rdi), .i 1],
+        .call 0 [r .rdi] [r .rax],
+        .op addMI8 [r .rax] [.r (r .rax), .i 1]],
+      term := .ret [r .rax] },
+    { body := #[.op movOI32 [r .rax] [.i 7]], term := .ret [r .rax] }
+  ]
+}
+
+/-- Negative control: `bFast` writes callee-saved `rbx`, disqualifying shrink-wrap. -/
+def swNegWritesSaved : Func Loc := {
+  swRecTrue with
+  blocks := #[
+    swRecTrue.blocks[0]!,
+    { body := #[.zero (r .rbx), .op movOI32 [r .rax] [.i 7]], term := .ret [r .rax] },
+    swRecTrue.blocks[2]!
+  ]
+}
+
+/-- Negative control: `b0` touches stack slot `s 0`, disqualifying shrink-wrap. -/
+def swNegUsesSlot : Func Loc := {
+  swRecTrue with
+  blocks := #[
+    { body := #[.move (s 0) (r .rdi)], term := .jcc cmpMI8 [.r (r .rdi), .i 0] [] .eq ⟨1, []⟩ ⟨2, []⟩ },
+    swRecTrue.blocks[1]!,
+    swRecTrue.blocks[2]!
+  ]
+}
+
+/-- Negative control: frameless leaf (`l.size == 0`) needs no shrink-wrap. -/
+def swNegZeroFrame : Func Loc := {
+  name := "sw_zero_frame"
+  params := [r .rdi]
+  results := 1
+  conv := .sysvExport "sw_zero_frame"
+  blocks := #[
+    { body := #[], term := .jcc cmpMI8 [.r (r .rdi), .i 0] [] .eq ⟨1, []⟩ ⟨2, []⟩ },
+    { body := #[.op movOI32 [r .rax] [.i 7]], term := .ret [r .rax] },
+    { body := #[.move (r .rax) (r .rdi)], term := .ret [r .rax] }
+  ]
+}
+
+/-- Negative control: `b0` writes `r11` in a checked function (slow-path `stackCheck` clobbers `r11`). -/
+def swNegWritesR11 : Func Loc := {
+  swRecTrue with
+  blocks := #[
+    { body := #[.zero (r .r11)], term := .jcc cmpMI8 [.r (r .rdi), .i 0] [] .eq ⟨1, []⟩ ⟨2, []⟩ },
+    swRecTrue.blocks[1]!,
+    swRecTrue.blocks[2]!
+  ]
+}
+
+private def swLayout (f : Func Loc) : Stacking.FrameLayout :=
+  Stacking.FrameLayout.produce f.facts
+
+#guard Stacking.shrinkWrap? swRecTrue (swLayout swRecTrue) swRecTrue.facts ==
+  some { fastLbl := 1, slowLbl := 2, fastOnTrue := true }
+#guard Stacking.headerBlocks swRecTrue (swLayout swRecTrue) swRecTrue.facts == 4
+#guard Stacking.shrinkWrap? swRecFalse (swLayout swRecFalse) swRecFalse.facts ==
+  some { fastLbl := 2, slowLbl := 1, fastOnTrue := false }
+#guard Stacking.headerBlocks swRecFalse (swLayout swRecFalse) swRecFalse.facts == 4
+
+-- Negative controls
+#guard Stacking.shrinkWrap? swNegWritesSaved (swLayout swNegWritesSaved) swNegWritesSaved.facts == none
+#guard Stacking.shrinkWrap? swNegUsesSlot (swLayout swNegUsesSlot) swNegUsesSlot.facts == none
+#guard Stacking.shrinkWrap? swNegWritesR11 (swLayout swNegWritesR11) swNegWritesR11.facts == none
+#guard Stacking.shrinkWrap? swNegZeroFrame (swLayout swNegZeroFrame) swNegZeroFrame.facts == none
+#guard Stacking.shrinkWrap? eighth (swLayout eighth) eighth.facts == none
+
+-- Stacking produces a well-formed X86 program whose unframed entry (`start + 0`)
+-- and fast-return block (`start + 1`) have zero prologue/epilogue instructions.
+private def swStackedOk (f : Func Loc) : Bool :=
+  let p : LProgram := prog #[f]
+  match Stacking.run p (Stacking.produce p) with
+  | .ok st =>
+      match st.shape.groups[1]? with
+      | some grp =>
+          let start := grp.start
+          match st.program.blocks[start]?, st.program.blocks[start + 1]? with
+          | some bEntry, some bFast =>
+              bEntry.instructions.isEmpty && bFast.instructions.size == 1 && bFast.terminator == .ret
+          | _, _ => false
+      | none => false
+  | .error _ => false
+
+#guard swStackedOk swRecTrue
+#guard swStackedOk swRecFalse
+#guard values (run (prog #[swRecTrue]) [0]) == some [7]
+#guard values (run (prog #[swRecTrue]) [5]) == some [12]
+#guard values (run (prog #[swRecFalse]) [0]) == some [7]
+#guard values (run (prog #[swRecFalse]) [5]) == some [12]
 
 end IxCCTests.Xv.XlCases

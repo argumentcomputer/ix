@@ -289,6 +289,9 @@ def opcodeStageFast (lp : LegacyPrefix) (rexByte : Option Rex) (first : UInt8) :
     if b1 == 0x38 then do
       let opcode ← byte
       bodyFast lp rexByte .x0F38 opcode
+    else if b1 == 0x3a then do
+      let opcode ← byte
+      bodyFast lp rexByte .x0F3A opcode
     else
       bodyFast lp rexByte .x0F b1
   else bodyFast lp rexByte .legacy first
@@ -300,6 +303,31 @@ def rexStageFast (lp : LegacyPrefix) (first : UInt8) : Parser Operation :=
       let next ← byte
       opcodeStageFast lp (some rex) next
   | none => opcodeStageFast lp none first
+
+/-- `vexBody` using `Table.lookupFast`. -/
+def vexBodyFast (lp : LegacyPrefix) (rex : Rex) (vvvvCode : Nat) (map : OpMap) (opcode : UInt8) :
+    Parser Operation :=
+  match Table.lookupFast (Table.key lp rex.w map opcode 8) with
+  | some o => vexOperands o rex vvvvCode opcode none
+  | none => do
+      let modrm ← byte
+      let o ← lift (Table.lookupFast (Table.key lp rex.w map opcode (modReg modrm)))
+      vexOperands o rex vvvvCode opcode (some modrm)
+
+/-- `vexStage` using `vexBodyFast`. -/
+def vexStageFast : Parser Operation := do
+  let b1 ← byte
+  let b2 ← byte
+  let map ← lift (vexMap? (b1.toNat % 32))
+  let vexL := b2.toNat / 4 % 2 == 1
+  if vexL then fail
+  else do
+    let rex : Rex := ⟨b2.toNat / 128 == 1, b1.toNat / 128 == 0,
+      b1.toNat / 64 % 2 == 0, b1.toNat / 32 % 2 == 0⟩
+    let vvvvCode := 15 - (b2.toNat / 8 % 16)
+    let lp := vexPP (b2.toNat % 4)
+    let opcode ← byte
+    vexBodyFast lp rex vvvvCode map opcode
 
 /-- Fast instruction decoder using `Table.lookupFast` (`oneFast_eq`). -/
 def oneFast : Parser Operation := do
@@ -313,6 +341,8 @@ def oneFast : Parser Operation := do
   else if first == 0xf3 then do
     let next ← byte
     rexStageFast .pF3 next
+  else if first == 0xc4 then
+    vexStageFast
   else rexStageFast .none first
 
 theorem bodyFast_eq (lp : LegacyPrefix) (rexByte : Option Rex) (map : OpMap) (opcode : UInt8) :
@@ -336,7 +366,11 @@ theorem opcodeStageFast_eq (lp : LegacyPrefix) (rexByte : Option Rex) (first : U
     · apply congrArg (Bind.bind byte)
       funext opcode
       exact bodyFast_eq lp rexByte .x0F38 opcode
-    · exact bodyFast_eq lp rexByte .x0F b1
+    · split
+      · apply congrArg (Bind.bind byte)
+        funext opcode
+        exact bodyFast_eq lp rexByte .x0F3A opcode
+      · exact bodyFast_eq lp rexByte .x0F b1
   · exact bodyFast_eq lp rexByte .legacy first
 
 theorem rexStageFast_eq (lp : LegacyPrefix) (first : UInt8) :
@@ -348,6 +382,28 @@ theorem rexStageFast_eq (lp : LegacyPrefix) (first : UInt8) :
     apply congrArg (Bind.bind byte)
     funext next
     exact opcodeStageFast_eq lp (some rex) next
+
+theorem vexBodyFast_eq (lp : LegacyPrefix) (rex : Rex) (vvvvCode : Nat) (map : OpMap) (opcode : UInt8) :
+    vexBodyFast lp rex vvvvCode map opcode = vexBody lp rex vvvvCode map opcode := by
+  unfold vexBodyFast vexBody
+  rw [Table.lookupFast_eq]
+  cases Table.lookup (Table.key lp rex.w map opcode 8) with
+  | some o => rfl
+  | none =>
+    apply congrArg (Bind.bind byte)
+    funext modrm
+    rw [Table.lookupFast_eq]
+
+theorem vexStageFast_eq : vexStageFast = vexStage := by
+  unfold vexStageFast vexStage
+  apply congrArg (Bind.bind byte); funext b1
+  apply congrArg (Bind.bind byte); funext b2
+  apply congrArg (Bind.bind (lift (vexMap? (b1.toNat % 32)))); funext map
+  dsimp only
+  split
+  · rfl
+  · apply congrArg (Bind.bind byte); funext opcode
+    exact vexBodyFast_eq _ _ _ map opcode
 
 theorem oneFast_eq : oneFast = one := by
   unfold oneFast one
@@ -365,6 +421,8 @@ theorem oneFast_eq : oneFast = one := by
       · apply congrArg (Bind.bind byte)
         funext next
         exact rexStageFast_eq .pF3 next
-      · exact rexStageFast_eq .none first
+      · split
+        · exact vexStageFast_eq
+        · exact rexStageFast_eq .none first
 
 end IxCC.X86.Decode

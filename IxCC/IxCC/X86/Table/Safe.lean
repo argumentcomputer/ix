@@ -58,6 +58,15 @@ theorem popcntSem_ok (width : Width) (input : SemIn) : ∃ out, popcntSem width 
   unfold popcntSem
   split <;> exact ⟨_, rfl⟩
 
+theorem rorxSem_ok (width : Width) (input : SemIn) : ∃ out, rorxSem width input = .ok out := by
+  unfold rorxSem
+  split <;> exact ⟨_, rfl⟩
+
+theorem vexShiftSem_ok (op : ShiftOp) (width : Width) (input : SemIn) :
+    ∃ out, vexShiftSem op width input = .ok out := by
+  unfold vexShiftSem
+  split <;> exact ⟨_, rfl⟩
+
 theorem adcSem_ok (width : Width) (input : SemIn) (safe : input.flags.carry.isSome = true) :
     ∃ out, adcSem width input = .ok out := by
   obtain ⟨args, flags⟩ := input
@@ -203,6 +212,12 @@ theorem Op.safe_ok (o : Op) (input : SemIn) (safe : (desc o).safe input = true) 
   | movq => cases hform : o.form <;> simp only [desc, hmn, hform, movqDesc] at safe ⊢ <;> exact ⟨_, rfl⟩
   | pshufb => simp only [desc, hmn, pshufbDesc] at safe ⊢; exact ⟨_, rfl⟩
   | popcnt => simp only [desc, hmn, popcntDesc] at safe ⊢; exact popcntSem_ok _ _
+  | aesenc | aesenclast | aesdec | aesdeclast =>
+      simp only [desc, hmn, aesBinDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | aesimc => simp only [desc, hmn, aesImcDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | aeskeygenassist => simp only [desc, hmn, aesKeygenAssistDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | rorx => simp only [desc, hmn, rorxDesc] at safe ⊢; exact rorxSem_ok _ _
+  | shlx | shrx | sarx => simp only [desc, hmn, vexShiftDesc] at safe ⊢; exact vexShiftSem_ok _ _ _
 
 /-- Every scalar row (`vecSem = none`) has exclusively non-vector slots (`slot.vec = false`). -/
 theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
@@ -266,6 +281,11 @@ theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
   | movq => cases hform : o.form <;> simp [desc, hmn, hform, Table.movqDesc] at h
   | pshufb => simp [desc, hmn, Table.pshufbDesc] at h
   | popcnt => simp [desc, hmn, Table.popcntDesc, Table.regSlot, Table.rmSlot]
+  | aesenc | aesenclast | aesdec | aesdeclast => simp [desc, hmn, Table.aesBinDesc] at h
+  | aesimc => simp [desc, hmn, Table.aesImcDesc] at h
+  | aeskeygenassist => simp [desc, hmn, Table.aesKeygenAssistDesc] at h
+  | rorx => simp [desc, hmn, Table.rorxDesc, Table.regSlot, Table.rmSlot, Table.immSlot]
+  | shlx | shrx | sarx => simp [desc, hmn, Table.vexShiftDesc, Table.regSlot, Table.rmSlot]
 
 /-- Every vector row (`vecSem = some _`) has no stack effect. -/
 theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).vecSem = some f) :
@@ -309,5 +329,10 @@ theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).
   | movq => cases hform : o.form <;> simp [desc, hmn, hform, Table.movqDesc]
   | pshufb => simp [desc, hmn, Table.pshufbDesc]
   | popcnt => simp [desc, hmn, Table.popcntDesc] at h
+  | aesenc | aesenclast | aesdec | aesdeclast => simp [desc, hmn, Table.aesBinDesc]
+  | aesimc => simp [desc, hmn, Table.aesImcDesc]
+  | aeskeygenassist => simp [desc, hmn, Table.aesKeygenAssistDesc]
+  | rorx => simp [desc, hmn, Table.rorxDesc] at h
+  | shlx | shrx | sarx => simp [desc, hmn, Table.vexShiftDesc] at h
 
 end IxCC.X86

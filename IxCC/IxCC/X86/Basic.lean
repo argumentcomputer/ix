@@ -228,7 +228,7 @@ def Form.InV0 : Form → Prop
 floating-point, atomic, indirect-call, system-call or TLS rows. -/
 def Mnemonic.form : Mnemonic → Form
   | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test | .not | .neg | .bswap | .bsr | .popcnt => .arithmetic
-  | .shl | .shr | .sar | .rol | .ror => .shift
+  | .shl | .shr | .sar | .rol | .ror | .rorx | .shlx | .shrx | .sarx => .shift
   | .mov => .move
   | .movzx | .movsx | .movsxd => .load
   | .lea => .address
@@ -243,7 +243,8 @@ def Mnemonic.form : Mnemonic → Form
   | .ret => .ret
   | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd
   | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pcmpeqb | .pcmpeqd | .pmovmskb
-  | .movd | .movq | .pshufb => .simd
+  | .movd | .movq | .pshufb
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => .simd
 
 def Instr.form : Instr → Form
   | .op o _ => o.mn.form

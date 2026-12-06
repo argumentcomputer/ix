@@ -105,8 +105,9 @@ namespace Mnemonic
 def category : Mnemonic → MnemonicCategory
   | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test
   | .not | .neg | .imul | .mul | .div
-  | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd | .pcmpeqb | .pcmpeqd => .alu
-  | .shl | .shr | .sar | .rol | .ror | .bswap | .bsr | .popcnt
+  | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd | .pcmpeqb | .pcmpeqd
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => .alu
+  | .shl | .shr | .sar | .rol | .ror | .bswap | .bsr | .popcnt | .rorx | .shlx | .shrx | .sarx
   | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pmovmskb | .pshufb => .bitShiftRotate
   | .mov | .movzx | .movsx | .movsxd | .lea
   | .movdqu | .movdqa | .movd | .movq => .dataMoveAddress
@@ -130,7 +131,9 @@ def isUnprivileged (m : Mnemonic) : Bool :=
   | .call | .jmp | .jcc _ | .ret
   | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd
   | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pcmpeqb | .pcmpeqd | .pmovmskb
-  | .movd | .movq | .pshufb | .popcnt => true
+  | .movd | .movq | .pshufb | .popcnt
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist
+  | .rorx | .shlx | .shrx | .sarx => true
 
 /-- Every constructor in `X86.Mnemonic` satisfies `isUnprivileged`. -/
 @[simp] theorem all_unprivileged (m : Mnemonic) : m.isUnprivileged = true := by
@@ -157,8 +160,15 @@ system-control, interrupt, or port-I/O opcode in the Intel SDM:
 def EncDesc.isPrivilegedOrSystemOpcode (enc : EncDesc) : Bool :=
   match enc.map with
   | .x0F38 =>
-    -- VMX/TLB invalidation opcodes (`invept`, `invvpid`, `invpcid`).
-    enc.opcode == 0x80 || enc.opcode == 0x81 || enc.opcode == 0x82
+    -- VMX/TLB invalidation opcodes (`invept`, `invvpid`, `invpcid`), plus prefix-disambiguated
+    -- CPL0-only `F3 0F 38 DC` (`LOADIWKEY`), `66 0F 38 F5` (`WRUSS*`), and `F3 0F 38 F8` (`ENQCMDS`).
+    -- Prefix awareness keeps user-mode `66 0F 38 DC` (`AESENC`) permitted while blocking `LOADIWKEY`.
+    enc.opcode == 0x80 || enc.opcode == 0x81 || enc.opcode == 0x82 ||
+    (enc.lprefix == .pF3 && enc.opcode == 0xDC) ||
+    (enc.lprefix == .p66 && enc.opcode == 0xF5) ||
+    (enc.lprefix == .pF3 && enc.opcode == 0xF8)
+  | .x0F3A | .vex0F | .vex0F38 | .vex0F3A =>
+    false
   | .x0F =>
     enc.opcode == 0x00 || enc.opcode == 0x01 ||
     enc.opcode == 0x05 || enc.opcode == 0x06 || enc.opcode == 0x07 ||
@@ -236,10 +246,21 @@ open IxCC.X86 (Word GPR Width Memory Core Registers Op Mnemonic Arg Slot Implici
 /-! ## 1. Instruction-Table Opcode Privilege Absence & Control-Flow Encoding -/
 
 set_option maxRecDepth 32768 in
-/-- No row in the 243-row x86-64 instruction table `X86.Op.rows` has an opcode
+/-- No row in the x86-64 instruction table `X86.Op.rows` has an opcode
 descriptor matching any privileged, system-control, interrupt, or I/O instruction. -/
 theorem op_rows_no_privileged_opcode :
     X86.Op.rows.all (fun o => !(X86.desc o).enc.isPrivilegedOrSystemOpcode) = true := by
+  decide
+
+/-- Prefix-disambiguated `0F 38` privilege checks: `66 0F 38 DC` (`AESENC`) is
+unprivileged, while `F3 0F 38 DC` (`LOADIWKEY`), `66 0F 38 F5` (`WRUSS*`),
+`F3 0F 38 F8` (`ENQCMDS`), and `0F 38 80` (`INVEPT`) are rejected. -/
+theorem enc_prefix_disambiguation_checks :
+    (X86.desc { mn := .aesenc, w := .w64, form := .RM }).enc.isPrivilegedOrSystemOpcode = false ∧
+    ({ lprefix := .pF3, map := .x0F38, opcode := 0xdc } : X86.EncDesc).isPrivilegedOrSystemOpcode = true ∧
+    ({ lprefix := .p66, map := .x0F38, opcode := 0xf5 } : X86.EncDesc).isPrivilegedOrSystemOpcode = true ∧
+    ({ lprefix := .pF3, map := .x0F38, opcode := 0xf8 } : X86.EncDesc).isPrivilegedOrSystemOpcode = true ∧
+    ({ lprefix := .p66, map := .x0F38, opcode := 0x80 } : X86.EncDesc).isPrivilegedOrSystemOpcode = true := by
   decide
 
 set_option maxRecDepth 32768 in
@@ -537,22 +558,81 @@ def verifiedX86Program? (sip : Ring0Sip) (P : Src.Program) : Option X86.Program 
       | .error _ => none
     | .error _ => none
 
-/-- Portable baseline-ISA Ring-0 admission (`Op.isBase = true` on every emitted
-instruction, rejecting SSSE3/SSE4.2/BMI2/AVX2 extensions). -/
-def verifyProgramBaseIsa (sip : Ring0Sip) (P : Src.Program) : Bool :=
-  sip.verifyProgram P &&
-    match sip.verifiedX86Program? P with
-    | some prog => prog.allBaseIsa
-    | none => false
+/-- Verify `sip.claim` against `P` and `sip.certText` in a single certificate
+replay pass and return `some (a.backend.encoded.text.size, a.backend.program)`
+on success, or `none` on failure. -/
+def verifyProgramWithProgram? (sip : Ring0Sip) (P : Src.Program) : Option (Nat × X86.Program) :=
+  if sip.claim.checkWellFormed then
+    match P.roots.head? with
+    | some (rootAddr, _) =>
+      if rootAddr == sip.claim.target then
+        match sip.claim.policy with
+        | .immortal =>
+          match Recheck.Cert.ofText sip.certText with
+          | .ok cert =>
+            match Recheck.run sip.cfg P cert with
+            | .ok a =>
+              match a.roots.head? with
+              | some root =>
+                if CompileClaim.checkImmortalRoot a.src root &&
+                    (root.params == sip.claim.abiArity) &&
+                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) then
+                  some (a.backend.encoded.text.size, a.backend.program)
+                else none
+              | none => none
+            | .error _ => none
+          | .error _ => none
+        | .zeroRc =>
+          match Recheck.Cert.ofText sip.certText with
+          | .ok cert =>
+            match Recheck.runWithContracts sip.cfg P cert with
+            | .ok a =>
+              match a.roots.head? with
+              | some root =>
+                if CompileClaim.checkImmortalRoot a.src root &&
+                    (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
+                    (root.params == sip.claim.abiArity) &&
+                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) then
+                  some (a.backend.encoded.text.size, a.backend.program)
+                else none
+              | none => none
+            | .error _ => none
+          | .error _ => none
+        | .plainRc =>
+          match Recheck.RcReplay.Cert.ofText sip.certText with
+          | .ok cert =>
+            match Recheck.RcReplay.runUnified sip.cfg P cert with
+            | .ok a =>
+              match a.roots.head? with
+              | some root =>
+                if CompileClaim.checkPlainRcRoot a.front.src root &&
+                    (root.params == sip.claim.abiArity) &&
+                    (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash) then
+                  some (a.backend.encoded.text.size, a.backend.program)
+                else none
+              | none => none
+            | .error _ => none
+          | .error _ => none
+      else none
+    | none => none
+  else none
 
-/-- Strict lazy-FPU CPL0 Ring-0 admission: checks `verifyProgram` AND rejects
-every vector/XMM instruction (`Program.isRing0Scalar = true`), guaranteeing
-zero `#NM`/`#UD` SIMD traps under `CR0.TS = 1` and bit-for-bit XMM preservation. -/
+/-- Portable baseline-ISA Ring-0 admission (`Op.isBase = true` on every emitted
+instruction, rejecting SSSE3/SSE4.2/AES-NI/BMI2/AVX2 extensions) in a single
+certificate replay pass. -/
+def verifyProgramBaseIsa (sip : Ring0Sip) (P : Src.Program) : Bool :=
+  match sip.verifyProgramWithProgram? P with
+  | some (textSize, prog) => sip.driver.checkCanonical textSize && prog.allBaseIsa
+  | none => false
+
+/-- Strict lazy-FPU CPL0 Ring-0 admission in a single certificate replay pass:
+checks `verifyProgram` AND rejects every vector/XMM instruction
+(`Program.isRing0Scalar = true`), guaranteeing zero `#NM`/`#UD` SIMD traps under
+`CR0.TS = 1` and bit-for-bit XMM preservation. -/
 def verifyProgramScalarOnly (sip : Ring0Sip) (P : Src.Program) : Bool :=
-  sip.verifyProgram P &&
-    match sip.verifiedX86Program? P with
-    | some prog => prog.isRing0Scalar
-    | none => false
+  match sip.verifyProgramWithProgram? P with
+  | some (textSize, prog) => sip.driver.checkCanonical textSize && prog.isRing0Scalar
+  | none => false
 
 /-- Verify a `Ring0Sip`'s compilation claim and canonical driver contract from
 raw `.ixe` environment bytes and sidecar equations JSON.

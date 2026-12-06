@@ -323,7 +323,7 @@ theorem wrapper_entry {S : Stk} {core₀ : Core} {retAddr ctx : Word} {args : Li
       Exit core₀ retAddr 2 0 after ∧ ReadableData holes (after.core.readReg .rsp) 8) ∨
     (∃ (W : Wrap) (n : Nat) (holes : Holes) (m : Machine) (fr : Xl.Frame) (a : Act) (ret : ReturnFrame), W.core₀ = core₀ ∧ W.retAddr = retAddr ∧ WrapCont S W ∧
       SafeSteps Runtime.rejecting S.cs n (fun _ => False) (Machine.initial S.cs core₀) holes m ∧
-      Match S W s₀ m holes fr a ret []) := by
+      SimMatch S W s₀ m holes fr a ret []) := by
   obtain ⟨mf, ml, mpl, hfm⟩ := main_fnAt S
   obtain ⟨hres, hpre⟩ := wrapper_pre inv.toEntryBase hfm
   rcases hpre with ⟨hbig, -⟩ | ⟨-, blk, pre, n, holes, C, code, hst, hempty, hC⟩
