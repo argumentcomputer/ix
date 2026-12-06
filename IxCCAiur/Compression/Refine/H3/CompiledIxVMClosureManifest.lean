@@ -3,6 +3,7 @@ import IxCCAiur.Compression.Refine.H3.CompiledIxVM128
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMAggrE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMQrom
+import IxCCAiur.Compression.Refine.H3.FrontendOuterE2E
 import IxCCAiur.Frontend.CompiledEndToEnd
 import IxCCAiur.Sq8PartitionCoherence
 import IxCCAiur.Sq8IxVMCert
@@ -78,6 +79,16 @@ def roots : Array Lean.Name := #[
   ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_compiledLeaf_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  -- 4-Stage Frontend -> IxonLite -> Compiled IxVM -> Aggregation -> Outer STARK E2E (Transparent & ZK)
+  ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap,
+  ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap,
+  ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap,
+  ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
   -- Post-Quantum Standard-QRO Compiled IxVM E2E (61.5b full-cap & 64.0b ixvm-2p23)
   ``Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict,
   ``Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict,
@@ -102,7 +113,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "1d737af8e948324b3dcd3cd279d5d1ee768f111e538550a19f74cd7ae9662e21"
+def pinnedDigest : String := "489e8793bc7f9dee5d4813685b845103f3fe333e059097e59bcf45d83f0a4158"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

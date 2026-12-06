@@ -706,6 +706,7 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCCAiur.Compression.Refine.H3.CompiledIxVMAggrE2E",
     "IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E",
     "IxCCAiur.Compression.Refine.H3.CompiledIxVMQrom",
+    "IxCCAiur.Compression.Refine.H3.FrontendOuterE2E",
     "IxCCAiur.Compression.Refine.H3.CompiledIxVMClosureManifest",
     "IxCCAiur.Compression.Refine.H3.Audit",
     "IxCCAiur.Compression.Refine.H3.Together",
