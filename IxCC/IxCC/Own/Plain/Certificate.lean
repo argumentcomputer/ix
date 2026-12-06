@@ -556,4 +556,34 @@ def ofTextContract (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCap
   Src.Hints.checkJsonText text
   admitContract F (← Json.parse text) budget params
 
+/-- Diagnostic refusal for contract-honouring admission (DO-25): reports the exact written
+`@borrowed`/`@unique` contract failure when the ownership map itself is valid, otherwise falls back
+to `checkRefusal`. -/
+def checkContractHonouredRefusal (F : Fir.Program) (bodies : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : String :=
+  if checkContractOwned F bodies borrows uniqs then
+    match writtenHonouredE F borrows uniqs with
+    | .error e => s!"own.cert.check: {e}"
+    | .ok () => "own.cert.check: ownership proposal or source domain refused"
+  else
+    checkRefusal (contractProgramDomain F) F bodies borrows uniqs
+
+/-- Contract-aware certificate admission enforcing written `@borrowed`/`@unique` lower bounds
+(`checkContractOwnedHonoured`, O1 / DO-25): refuses with a named contract diagnostic whenever a
+written annotation is not satisfied by the verified `(borrows, uniqs)` signatures. -/
+def admitContractHonoured (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
+    (params : Nat := Anf.maxParamTotal) : Except String Program := do
+  checkParamTotal params F
+  let (bodies, borrows, uniqs) ← decodeFull F j
+  checkBudget budget bodies
+  if checkContractOwnedHonoured F bodies borrows uniqs then
+    return { source := F, bodies, borrows, uniqs }
+  else
+    throw (checkContractHonouredRefusal F bodies borrows uniqs)
+
+def ofTextContractHonoured (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWork)
+    (params : Nat := Anf.maxParamTotal) : Except String Program := do
+  Src.Hints.checkJsonText text
+  admitContractHonoured F (← Json.parse text) budget params
+
 end IxCC.Own.Plain.Certificate

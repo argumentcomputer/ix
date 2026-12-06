@@ -318,4 +318,90 @@ theorem ofTextContract_parts {F : Fir.Program} {text : String} {P : Program}
       simp only [hp] at accepted
       exact ⟨j, rfl, accepted, admitContract_parts accepted⟩
 
+theorem admitContractHonoured_ok {F : Fir.Program} {j : Json} {budget params : Nat} {P : Program}
+    (accepted : admitContractHonoured F j budget params = .ok P) :
+    ∃ bodies borrows uniqs, paramTotal F ≤ params ∧
+      decodeFull F j = .ok (bodies, borrows, uniqs) ∧
+      capturedWork bodies ≤ budget ∧
+      checkContractOwnedHonoured F bodies borrows uniqs = true ∧
+      P = { source := F, bodies, borrows, uniqs } := by
+  unfold admitContractHonoured at accepted
+  cases hp : checkParamTotal params F with
+  | error e => simp only [hp, bind, Except.bind] at accepted; cases accepted
+  | ok u =>
+    simp only [hp, bind, Except.bind] at accepted
+    cases hd : decodeFull F j with
+    | error e => simp only [hd] at accepted; cases accepted
+    | ok triple =>
+      obtain ⟨bodies, borrows, uniqs⟩ := triple
+      simp only [hd] at accepted
+      cases hb : checkBudget budget bodies with
+      | error e => simp only [hb] at accepted; cases accepted
+      | ok u' =>
+        simp only [hb] at accepted
+        split at accepted
+        · next checked =>
+          cases accepted
+          exact ⟨bodies, borrows, uniqs, checkParamTotal_ok.mp hp, rfl, checkBudget_ok.mp hb, checked, rfl⟩
+        · cases accepted
+
+theorem admitContractHonoured_of_full {F : Fir.Program} {j : Json} {budget params : Nat}
+    {bodies : Src.NatMap Code} {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (hp : paramTotal F ≤ params) (hd : decodeFull F j = .ok (bodies, borrows, uniqs))
+    (hw : capturedWork bodies ≤ budget) (hc : checkContractOwnedHonoured F bodies borrows uniqs = true) :
+    admitContractHonoured F j budget params = .ok { source := F, bodies, borrows, uniqs } := by
+  have hq : checkParamTotal params F = .ok () := checkParamTotal_ok.mpr hp
+  have hb : checkBudget budget bodies = .ok () := checkBudget_ok.mpr hw
+  simp [admitContractHonoured, hq, hd, hb, hc, bind, Except.bind, pure, Except.pure]
+
+theorem admitContractHonoured_mono {F : Fir.Program} {j : Json} {budget budget' params : Nat}
+    {P : Program} (le : budget ≤ budget')
+    (accepted : admitContractHonoured F j budget params = .ok P) :
+    admitContractHonoured F j budget' params = .ok P := by
+  obtain ⟨bodies, borrows, uniqs, hp, hd, hw, hc, rfl⟩ := admitContractHonoured_ok accepted
+  exact admitContractHonoured_of_full hp hd (Nat.le_trans hw le) hc
+
+theorem admitContractHonoured_params_mono {F : Fir.Program} {j : Json} {budget params params' : Nat}
+    {P : Program} (le : params ≤ params')
+    (accepted : admitContractHonoured F j budget params = .ok P) :
+    admitContractHonoured F j budget params' = .ok P := by
+  obtain ⟨bodies, borrows, uniqs, hp, hd, hw, hc, rfl⟩ := admitContractHonoured_ok accepted
+  exact admitContractHonoured_of_full (Nat.le_trans hp le) hd hw hc
+
+theorem admitContractHonoured_parts {F : Fir.Program} {j : Json} {P : Program}
+    (accepted : admitContractHonoured F j = .ok P) :
+    P.source = F ∧ checkContractOwned F P.bodies P.borrows P.uniqs = true ∧
+      writtenHonoured F P.borrows P.uniqs = true := by
+  obtain ⟨bodies, borrows, uniqs, _, _, _, hc, rfl⟩ := admitContractHonoured_ok accepted
+  simp only [checkContractOwnedHonoured, Bool.and_eq_true] at hc
+  exact ⟨rfl, hc.1, hc.2⟩
+
+theorem admitContractHonoured_implies_admitContract {F : Fir.Program} {j : Json} {budget params : Nat}
+    {P : Program} (accepted : admitContractHonoured F j budget params = .ok P) :
+    admitContract F j budget params = .ok P := by
+  obtain ⟨bodies, borrows, uniqs, hp, hd, hw, hc, rfl⟩ := admitContractHonoured_ok accepted
+  simp only [checkContractOwnedHonoured, Bool.and_eq_true] at hc
+  exact admitContract_of_full hp hd hw hc.1
+
+theorem ofTextContractHonoured_parts {F : Fir.Program} {text : String} {P : Program}
+    (accepted : ofTextContractHonoured F text = .ok P) :
+    ∃ j, Json.parse text = .ok j ∧ admitContractHonoured F j = .ok P ∧
+      P.source = F ∧ checkContractOwned F P.bodies P.borrows P.uniqs = true ∧
+      writtenHonoured F P.borrows P.uniqs = true := by
+  unfold ofTextContractHonoured at accepted
+  cases hc : Src.Hints.checkJsonText text with
+  | error e =>
+    simp only [hc, bind, Except.bind] at accepted
+    cases accepted
+  | ok _ =>
+    simp only [hc, bind, Except.bind] at accepted
+    cases hp : Json.parse text with
+    | error e =>
+      simp only [hp] at accepted
+      cases accepted
+    | ok j =>
+      simp only [hp] at accepted
+      obtain ⟨hsrc, hown, hwr⟩ := admitContractHonoured_parts accepted
+      exact ⟨j, rfl, accepted, hsrc, hown, hwr⟩
+
 end IxCC.Own.Plain.Certificate

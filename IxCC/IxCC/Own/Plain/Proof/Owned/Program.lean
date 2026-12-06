@@ -625,4 +625,196 @@ theorem checkOwnedJ_export_reclaims {F : Fir.Program} {candidate : Src.NatMap Co
   obtain ⟨released, dropped, dead⟩ := dropAll_reclaims heapShape balance
   exact ⟨v, after, released, success, den, dropped, dead⟩
 
+/-! ## Contract-admitted refinement, reclamation, and written mode guarantee (O1, T2) -/
+
+/-- Exported entry points own all arguments and assume zero `@unique` preconditions under
+`checkContractOwned`, so contract-annotated programs refine Fir unconditionally at every export. -/
+theorem checkContractOwnedFull_export_refines {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (checked : checkContractOwned F candidate borrows uniqs nc = true) (k : Nat)
+    {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports) {H : Heap nc} {external : Nat → Nat}
+    {vs : List RVal} {ws : List Fir.Val} (hd : Sem.Forall2 (Proof.Den H) vs ws)
+    (hb : Balance H external vs) :
+    ResultRel H external (Fir.evalCall F k f ws)
+      (evalCall { source := F, bodies := candidate, borrows, uniqs } k f vs H) := by
+  obtain ⟨_, _, hbv, huv, _⟩ := checkContractOwnedFull_parts checked
+  have hallB := borrowsValid_export hbv hexp
+  have hallU := uniqsValid_export huv hexp
+  exact checkContractOwnedFull_refines checked k hf hd
+    (by rw [selectOwnedVals_all_false _ _ hallB]; exact hb)
+    (fun _ hm => by rw [selectBorrowedVals_all_false _ _ hallB] at hm; cases hm)
+    (fun _ hm => by rw [selectUniqueVals_all_false _ _ _ hallU] at hm; cases hm)
+
+/-- **Leak-freedom / reclamation for contract-admitted programs** at any exported root. -/
+theorem checkContractOwnedFull_export_reclaims {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (checked : checkContractOwned F candidate borrows uniqs nc = true) (k : Nat)
+    {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports) {H : Heap nc}
+    {vs : List RVal} {ws : List Fir.Val} (hd : Sem.Forall2 (Proof.Den H) vs ws)
+    (hb : Balance H (fun _ => 0) vs) (hh : HeapOk H) {w : Fir.Val}
+    (source : Fir.evalCall F k f ws = .ok w) :
+    ∃ v after released,
+      evalCall { source := F, bodies := candidate, borrows, uniqs } k f vs H = .ok (v, after) ∧
+      Proof.Den after v w ∧ dropAll after [v] = some released ∧
+      ∀ l, l < released.size → released.cell? l = some .dead := by
+  have related := checkContractOwnedFull_export_refines checked k hf hexp hd hb
+  rw [source] at related
+  obtain ⟨v, after, success, den, balance, _⟩ := related.success
+  have shape := call_heap_shape { source := F, bodies := candidate, borrows, uniqs } k f H vs hh (dens_bounded hd)
+  obtain ⟨heapShape, _, _⟩ := shape v after success
+  obtain ⟨released, dropped, dead⟩ := dropAll_reclaims heapShape balance
+  exact ⟨v, after, released, success, den, dropped, dead⟩
+
+private theorem headD_eq_getD_zero {α : Type} (xs : List α) (d : α) :
+    xs.headD d = xs.getD 0 d := by
+  cases xs <;> rfl
+
+private theorem getD_tail_eq_getD_succ {α : Type} (xs : List α) (i : Nat) (d : α) :
+    xs.tail.getD i d = xs.getD (i + 1) d := by
+  cases xs <;> simp [List.getD]
+
+/-- Specification of `writtenParamsHonouredE`: every parameter index `i < ps.length` with written
+`@borrowed` has `bs.getD i false = true`, and every written non-borrowed `@unique` has
+`us.getD i false = true`. -/
+theorem writtenParamsHonouredE_ok {f : Fir.FunId} :
+    ∀ {idx : Nat} {ps : List (Fir.Var × Fir.Rep)} {cs : List Ixon.V3.BinderMode}
+      {bs us : List Bool},
+      writtenParamsHonouredE f idx ps cs bs us = .ok () →
+      ∀ i, i < ps.length →
+        ((cs.getD i .many).isBorrowed = true → bs.getD i false = true) ∧
+        ((cs.getD i .many).isUnique = true → (cs.getD i .many).isBorrowed = false →
+          us.getD i false = true)
+  | _, [], _, _, _, _, i, hi => by simp at hi
+  | idx, (v, rep) :: ps, cs, bs, us, h, i, hi => by
+    unfold writtenParamsHonouredE at h
+    dsimp only at h
+    split at h
+    · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    · next hnb =>
+      simp only [bind, Except.bind] at h
+      split at h
+      · simp [throw, throwThe, MonadExceptOf.throw] at h
+      · next hnu =>
+        cases i with
+        | zero =>
+          rw [← headD_eq_getD_zero cs .many, ← headD_eq_getD_zero bs false, ← headD_eq_getD_zero us false]
+          constructor
+          · intro hcb
+            cases hb0 : bs.headD false
+            · rw [hcb, hb0] at hnb; exact absurd rfl hnb
+            · rfl
+          · intro hcu hnotb
+            cases hu0 : us.headD false
+            · rw [hcu, hnotb, hu0] at hnu; exact absurd rfl hnu
+            · rfl
+        | succ j =>
+          have hj : j < ps.length := by simpa using hi
+          have ih := writtenParamsHonouredE_ok h j hj
+          simpa only [getD_tail_eq_getD_succ] using ih
+
+theorem writtenFunHonouredE_ok {isExport : Bool} {f : Fir.FunId} {fd : Fir.Fun}
+    {bs us : List Bool} {retU : Bool}
+    (h : writtenFunHonouredE isExport f fd bs us retU = .ok ()) :
+    (isExport = false → ∀ i, i < fd.params.length →
+      ((fd.contracts.getD i .many).isBorrowed = true → bs.getD i false = true) ∧
+      ((fd.contracts.getD i .many).isUnique = true → (fd.contracts.getD i .many).isBorrowed = false →
+        us.getD i false = true)) ∧
+    (fd.result.isUnique = true → retU = true) := by
+  unfold writtenFunHonouredE at h
+  cases isExport with
+  | true =>
+    simp only [↓reduceIte, pure, Except.pure] at h
+    refine ⟨(fun hc => by cases hc), ?_⟩
+    intro hr
+    cases hru : retU
+    · simp [hr, hru, throw, throwThe, MonadExceptOf.throw] at h
+    · rfl
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
+    cases hp : writtenParamsHonouredE f 0 fd.params fd.contracts bs us with
+    | error e => simp [hp] at h
+    | ok u =>
+      cases u
+      simp only [hp] at h
+      refine ⟨fun _ => writtenParamsHonouredE_ok hp, ?_⟩
+      intro hr
+      cases hru : retU
+      · simp [hr, hru, throw, throwThe, MonadExceptOf.throw] at h
+      · rfl
+
+theorem writtenFunsHonouredE_ok {F : Fir.Program} {borrows : BorrowSigs} {uniqs : UniqSigs} :
+    ∀ {fs : List Fir.FunId}, writtenFunsHonouredE F borrows uniqs fs = .ok () →
+      ∀ f, f ∈ fs → ∀ fd, F.fun? f = some fd →
+        (f ∉ F.exports → ∀ i, i < fd.params.length →
+          ((fd.contracts.getD i .many).isBorrowed = true → (borrows.getD f []).getD i false = true) ∧
+          ((fd.contracts.getD i .many).isUnique = true → (fd.contracts.getD i .many).isBorrowed = false →
+            (uniqs.getD f ([], false)).1.getD i false = true)) ∧
+        (fd.result.isUnique = true → (uniqs.getD f ([], false)).2 = true)
+  | [], _, _, hm, _, _ => by cases hm
+  | g :: gs, h, f, hm, fd, hfd => by
+    unfold writtenFunsHonouredE at h
+    cases hg : F.fun? g with
+    | none =>
+      simp only [hg] at h
+      rcases List.mem_cons.mp hm with rfl | hm'
+      · rw [hg] at hfd; cases hfd
+      · exact writtenFunsHonouredE_ok h f hm' fd hfd
+    | some gd =>
+      simp only [hg, bind, Except.bind] at h
+      cases hfun : writtenFunHonouredE (F.exports.contains g) g gd (borrows.getD g [])
+          (uniqs.getD g ([], false)).1 (uniqs.getD g ([], false)).2 with
+      | error e => rw [hfun] at h; cases h
+      | ok u =>
+        cases u
+        rw [hfun] at h
+        rcases List.mem_cons.mp hm with rfl | hm'
+        · have : gd = fd := Option.some.inj (hg.symm.trans hfd)
+          subst this
+          obtain ⟨hp, hr⟩ := writtenFunHonouredE_ok hfun
+          refine ⟨fun hnot => hp ?_, hr⟩
+          cases hc : F.exports.contains f
+          · rfl
+          · exact absurd (List.contains_iff_mem.mp hc) hnot
+        · exact writtenFunsHonouredE_ok h f hm' fd hfd
+
+/-- **Theorem T2 (Written modes are honoured):** when `writtenHonoured F borrows uniqs = true`,
+every non-exported function's written `@borrowed` parameters are in `borrows`, its written
+`@unique` parameters are in `uniqs`, and every function's written `@unique` result is in `uniqs`. -/
+theorem writtenHonoured_spec {F : Fir.Program} {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (h : writtenHonoured F borrows uniqs = true) {f : Fir.FunId} (hf : f < F.size)
+    {fd : Fir.Fun} (hfd : F.fun? f = some fd) :
+    (f ∉ F.exports → ∀ i, i < fd.params.length →
+      ((fd.contracts.getD i .many).isBorrowed = true → (borrows.getD f []).getD i false = true) ∧
+      ((fd.contracts.getD i .many).isUnique = true → (fd.contracts.getD i .many).isBorrowed = false →
+        (uniqs.getD f ([], false)).1.getD i false = true)) ∧
+    (fd.result.isUnique = true → (uniqs.getD f ([], false)).2 = true) :=
+  writtenFunsHonouredE_ok (except_isOk h) f (List.mem_range.mpr hf) fd hfd
+
+/-- Refinement for `checkContractOwnedHonoured` at any exported root (T1 + T2). -/
+theorem checkContractOwnedHonoured_export_refines {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (checked : checkContractOwnedHonoured F candidate borrows uniqs nc = true) (k : Nat)
+    {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports) {H : Heap nc} {external : Nat → Nat}
+    {vs : List RVal} {ws : List Fir.Val} (hd : Sem.Forall2 (Proof.Den H) vs ws)
+    (hb : Balance H external vs) :
+    ResultRel H external (Fir.evalCall F k f ws)
+      (evalCall { source := F, bodies := candidate, borrows, uniqs } k f vs H) := by
+  simp only [checkContractOwnedHonoured, Bool.and_eq_true] at checked
+  exact checkContractOwnedFull_export_refines checked.1 k hf hexp hd hb
+
+/-- Reclamation for `checkContractOwnedHonoured` at any exported root (T1 + T2). -/
+theorem checkContractOwnedHonoured_export_reclaims {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (checked : checkContractOwnedHonoured F candidate borrows uniqs nc = true) (k : Nat)
+    {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports) {H : Heap nc}
+    {vs : List RVal} {ws : List Fir.Val} (hd : Sem.Forall2 (Proof.Den H) vs ws)
+    (hb : Balance H (fun _ => 0) vs) (hh : HeapOk H) {w : Fir.Val}
+    (source : Fir.evalCall F k f ws = .ok w) :
+    ∃ v after released,
+      evalCall { source := F, bodies := candidate, borrows, uniqs } k f vs H = .ok (v, after) ∧
+      Proof.Den after v w ∧ dropAll after [v] = some released ∧
+      ∀ l, l < released.size → released.cell? l = some .dead := by
+  simp only [checkContractOwnedHonoured, Bool.and_eq_true] at checked
+  exact checkContractOwnedFull_export_reclaims checked.1 k hf hexp hd hb hh source
+
 end IxCC.Own.Plain

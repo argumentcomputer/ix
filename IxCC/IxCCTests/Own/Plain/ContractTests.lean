@@ -1,0 +1,580 @@
+import IxCC.Own.Plain.Live
+import IxCC.Own.Plain.Certificate
+import IxCC.Own.Plain.Proof.Owned.DeepSimulation
+import IxCC.Own.Plain.Proof.Certificate
+
+/-! # Ownership Contracts (O1), Deep Uniqueness & Semantic `@[no_rc]` Tests (O2, A1–A4)
+
+Verifies:
+1. Axiom fences for O1 (`checkContractOwnedFull_export_{refines,reclaims}`, `writtenHonoured_spec`,
+   `admitContractHonoured_*`) and O2 (`DeepUniqVal.{alloc,reuse,reset_field_after_drop}`,
+   `deepUniq_dropAll_pureFree`, `deepUniq_leaf_freeOne`, `checkSemanticNoRc_sound`).
+2. **A1**: `@[no_rc]` linear state-machine loop (`step (@unique s) (@unique m) : @unique State`)
+   certified by `checkDeepOwnedHonoured` + `checkSemanticNoRc` (0 `inc`, 0 dynamic `reset`/`reuse`,
+   static deep drops, 100% heap reclamation under `Own.Plain.evalCall`).
+3. **A2**: Written `@borrowed` and `@unique` contracts honoured by `Live` and admitted by
+   `Certificate.admitContractHonoured` (including heap readers and in-place updaters).
+4. **A3**: Recursive list reversal and recursive binary-tree update promoted from 0% static-unique
+   (`liveMapFull`) to 100% static-unique `reset`/`reuse` (`liveMapDeep` + `checkDeepOwned` +
+   `checkSemanticNoRc`) with 100% heap reclamation on drop.
+5. **A4**: Mutation controls rejecting unhonoured written contracts (DO-25 diagnostics), non-`dun`
+   drops under `@[no_rc]`, aliased `ctor` forging `dun`, dynamic `reset`/`inc` in `@[no_rc]`,
+   double-free, use-after-free, and forged static `reset uniq=true`. -/
+
+set_option autoImplicit false
+
+namespace IxCCTests.Own.Plain.ContractTests
+
+open IxCC IxCC.Own.Plain
+
+/-! ## Axiom fences (O1 + O2) -/
+
+/-- info: 'IxCC.Own.Plain.checkContractOwnedFull_export_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkContractOwnedFull_export_refines
+
+/-- info: 'IxCC.Own.Plain.checkContractOwnedFull_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkContractOwnedFull_export_reclaims
+
+/-- info: 'IxCC.Own.Plain.writtenHonoured_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.writtenHonoured_spec
+
+/-- info: 'IxCC.Own.Plain.checkContractOwnedHonoured_export_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkContractOwnedHonoured_export_refines
+
+/-- info: 'IxCC.Own.Plain.checkContractOwnedHonoured_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkContractOwnedHonoured_export_reclaims
+
+/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContractHonoured_ok
+
+/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContractHonoured_parts
+
+/-- info: 'IxCC.Own.Plain.DeepUniqVal.alloc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.DeepUniqVal.alloc
+
+/-- info: 'IxCC.Own.Plain.DeepUniqVal.reuse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.DeepUniqVal.reuse
+
+/-- info: 'IxCC.Own.Plain.DeepUniqVal.reset_field_after_drop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.DeepUniqVal.reset_field_after_drop
+
+/-- info: 'IxCC.Own.Plain.deepUniq_dropAll_pureFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.deepUniq_dropAll_pureFree
+
+/-- info: 'IxCC.Own.Plain.deepUniq_leaf_freeOne' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.deepUniq_leaf_freeOne
+
+/-- info: 'IxCC.Own.Plain.checkSemanticNoRc_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkSemanticNoRc_sound
+
+/-- info: 'IxCC.Own.Plain.checkDeepOwned_export_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkDeepOwned_export_refines
+
+/-- info: 'IxCC.Own.Plain.checkDeepOwned_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkDeepOwned_export_reclaims
+
+/-- info: 'IxCC.Own.Plain.checkDeepOwnedHonoured_export_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkDeepOwnedHonoured_export_refines
+
+/-- info: 'IxCC.Own.Plain.checkDeepOwnedHonoured_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkDeepOwnedHonoured_export_reclaims
+
+/-! ## Helpers for counting static vs dynamic resets/reuses and verifying reclamation -/
+
+mutual
+private def countResetStats : Code → Nat × Nat × Nat × Nat × Nat
+  | .act (.inc _ _) k =>
+    let (incs, rDyn, rU, uDyn, uU) := countResetStats k
+    (incs + 1, rDyn, rU, uDyn, uU)
+  | .act (.dec _) k | .bind _ _ k | .dropSlot _ k | .ensureUnique _ _ k => countResetStats k
+  | .reset _ _ _ _ u k =>
+    let (incs, rDyn, rU, uDyn, uU) := countResetStats k
+    if u then (incs, rDyn, rU + 1, uDyn, uU) else (incs, rDyn + 1, rU, uDyn, uU)
+  | .reuse _ _ _ _ u k =>
+    let (incs, rDyn, rU, uDyn, uU) := countResetStats k
+    if u then (incs, rDyn, rU, uDyn, uU + 1) else (incs, rDyn, rU, uDyn + 1, uU)
+  | .jp _ _ _ _ b k =>
+    let (i1, rd1, ru1, ud1, uu1) := countResetStats b
+    let (i2, rd2, ru2, ud2, uu2) := countResetStats k
+    (i1 + i2, rd1 + rd2, ru1 + ru2, ud1 + ud2, uu1 + uu2)
+  | .case _ alts d =>
+    let (i1, rd1, ru1, ud1, uu1) := countResetStatsAlts alts
+    let (i2, rd2, ru2, ud2, uu2) := countResetStatsOpt d
+    (i1 + i2, rd1 + rd2, ru1 + ru2, ud1 + ud2, uu1 + uu2)
+  | .jmp .. | .ret .. | .tcall .. | .trap => (0, 0, 0, 0, 0)
+
+private def countResetStatsAlts : List Alt → Nat × Nat × Nat × Nat × Nat
+  | [] => (0, 0, 0, 0, 0)
+  | .mk _ b :: rest =>
+    let (i1, rd1, ru1, ud1, uu1) := countResetStats b
+    let (i2, rd2, ru2, ud2, uu2) := countResetStatsAlts rest
+    (i1 + i2, rd1 + rd2, ru1 + ru2, ud1 + ud2, uu1 + uu2)
+
+private def countResetStatsOpt : Option Code → Nat × Nat × Nat × Nat × Nat
+  | none => (0, 0, 0, 0, 0)
+  | some c => countResetStats c
+end
+
+private def mapResetStats (m : Src.NatMap Code) : Nat × Nat × Nat × Nat × Nat :=
+  m.toList.foldl (init := (0, 0, 0, 0, 0)) fun (i, rd, ru, ud, uu) (_, c) =>
+    let (i1, rd1, ru1, ud1, uu1) := countResetStats c
+    (i + i1, rd + rd1, ru + ru1, ud + ud1, uu + uu1)
+
+private def allDead (H : Own.Heap) : Bool :=
+  (List.range H.size).all fun l =>
+    match H.cell? l with
+    | some .dead => true
+    | _ => false
+
+private def boolFalseKey : Key.CtorKey := .src 910
+private def boolTrueKey : Key.CtorKey := .src 911
+private def nilKey : Key.CtorKey := .src 912
+private def consKey : Key.CtorKey := .src 913
+private def leafKey : Key.CtorKey := .src 914
+private def nodeKey : Key.CtorKey := .src 915
+private def stateKey : Key.CtorKey := .src 916
+private def msgKey : Key.CtorKey := .src 917
+
+private def nilInfo : Fir.CtorInfo :=
+  { key := nilKey, tag := 0, nobj := 0, nscalar := 0, fieldKinds := [] }
+private def consInfo : Fir.CtorInfo :=
+  { key := consKey, tag := 1, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
+private def leafInfo : Fir.CtorInfo :=
+  { key := leafKey, tag := 0, nobj := 0, nscalar := 0, fieldKinds := [] }
+private def nodeInfo : Fir.CtorInfo :=
+  { key := nodeKey, tag := 1, nobj := 3, nscalar := 0, fieldKinds := [.shared, .shared, .shared] }
+private def stateInfo : Fir.CtorInfo :=
+  { key := stateKey, tag := 0, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
+private def msgInfo : Fir.CtorInfo :=
+  { key := msgKey, tag := 1, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
+
+private def commonCtors : List Lam.CtorInfo :=
+  [ { key := boolFalseKey, tag := 0, arity := 0 },
+    { key := boolTrueKey, tag := 1, arity := 0 },
+    { key := nilKey, tag := 0, arity := 0 },
+    { key := consKey, tag := 1, arity := 2 },
+    { key := leafKey, tag := 0, arity := 0 },
+    { key := nodeKey, tag := 1, arity := 3 },
+    { key := stateKey, tag := 0, arity := 2 },
+    { key := msgKey, tag := 1, arity := 2 } ]
+
+private def commonKnown : Lam.Known :=
+  { boolFalse := some boolFalseKey, boolTrue := some boolTrueKey }
+
+/-! ## A1: `@[no_rc]` State-Machine Loop (`step (@unique s) (@unique m) : @unique State`) -/
+
+-- f1: step (@unique s) (@unique m) : @unique State
+--   case s of stateKey => proj acc, tag; case m of msgKey => proj delta, _ => state(acc + delta, tag + 1)
+private def stepFun : Fir.Fun :=
+  { key := .const 921 []
+    params := [(0, .tobj), (1, .tobj)]
+    contracts := [.unique, .unique]
+    result := .unique
+    body :=
+      .case 0
+        [ .mk stateKey
+            (.bind 2 (.proj 0 stateKey 0) <|
+             .bind 3 (.proj 0 stateKey 1) <|
+             .case 1
+               [ .mk msgKey
+                   (.bind 4 (.proj 1 msgKey 0) <|
+                    .bind 5 (.prim .natAdd [.var 2, .var 4]) <|
+                    .bind 6 (.prim .natAdd [.var 3, .lit (.nat 1)]) <|
+                    .bind 7 (.ctor stateInfo [.var 5, .var 6]) <|
+                    .ret (.var 7)) ]
+               none) ]
+        none }
+
+-- f0 (exported): runLoop n => build State(0, 0), loop n times calling step(s, Msg(1, 0)), return s.0
+private def loopEntryFun : Fir.Fun :=
+  { key := .const 920 []
+    params := [(0, .tobj)]
+    contracts := [.many]
+    result := .shared
+    body :=
+      .bind 1 (.ctor stateInfo [.lit (.nat 0), .lit (.nat 0)]) <|
+      .jp 0 [2, 3] true
+        (.bind 4 (.prim .natBlt [.var 2, .var 0]) <|
+         .case 4
+           [ .mk boolTrueKey
+               (.bind 5 (.ctor msgInfo [.lit (.nat 1), .lit (.nat 0)]) <|
+                .bind 6 (.call 1 [.var 3, .var 5]) <|
+                .bind 7 (.prim .natAdd [.var 2, .lit (.nat 1)]) <|
+                .jmp 0 [.var 7, .var 6]),
+             .mk boolFalseKey
+               (.case 3
+                 [ .mk stateKey
+                     (.bind 8 (.proj 3 stateKey 0) <|
+                      .ret (.var 8)) ]
+                 none) ]
+           none)
+        (.jmp 0 [.lit (.nat 0), .var 1]) }
+
+private def a1Prog : Fir.Program :=
+  { funs := Src.NatMap.ofDense [loopEntryFun, stepFun]
+    size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
+
+private def a1Deep := Live.liveMapDeep a1Prog
+private def a1NoRcSet : Src.NatSet := (Src.NatSet.insert .leaf 0).insert 1
+
+-- A1.1: Written `@unique` contracts on `step` are honoured (`borrows = [false, false]`, `uniqs = ([true, true], true)`).
+#guard writtenHonoured a1Prog a1Deep.2.1 a1Deep.2.2.1 == true
+#guard a1Deep.2.1.getD 1 [] == [false, false]
+#guard a1Deep.2.2.1.getD 1 ([], false) == ([true, true], true)
+#guard a1Deep.2.2.2.1.getD 1 ([], false) == ([true, true], true)
+
+-- A1.2: Deep-uniqueness + semantic `@[no_rc]` both ACCEPT the entire loop + step!
+#guard checkDeepOwnedHonoured a1Prog a1Deep.1 a1Deep.2.1 a1Deep.2.2.1 a1Deep.2.2.2.1 a1Deep.2.2.2.2.1 a1Deep.2.2.2.2.2 == true
+#guard checkSemanticNoRc a1Prog a1Deep.1 a1NoRcSet a1Deep.2.1 a1Deep.2.2.1 a1Deep.2.2.2.1 a1Deep.2.2.2.2.1 a1Deep.2.2.2.2.2 == true
+
+-- A1.3: Zero `.inc`, zero dynamic `reset`/`reuse`, and static-unique `reset`/`reuse` fired on `step`!
+private def a1Stats := mapResetStats a1Deep.1
+#guard a1Stats.1 == 0           -- 0 inc
+#guard a1Stats.2.1 == 0         -- 0 dynamic reset
+#guard a1Stats.2.2.1 ≥ 1        -- ≥ 1 static-unique reset
+#guard a1Stats.2.2.2.1 == 0     -- 0 dynamic reuse
+#guard a1Stats.2.2.2.2 ≥ 1      -- ≥ 1 static-unique reuse
+
+-- A1.4: Operational execution on n = 10 returns 10 and reclaims 100% of cells!
+private def a1EvalOk : Bool :=
+  let P : Own.Plain.Program :=
+    { source := a1Prog, bodies := a1Deep.1, borrows := a1Deep.2.1, uniqs := a1Deep.2.2.1 }
+  match evalCall P 200 0 [.lit (.nat 10)] {} with
+  | .ok (.lit (.nat 10), H') => allDead H'
+  | _ => false
+#guard a1EvalOk == true
+
+/-! ## A2: Written `@borrowed` and `@unique` Contracts Honoured & Admitted (`admitContractHonoured`) -/
+
+-- f1: readState (@borrowed s) : Nat := s.0 + s.1
+private def readStateFun : Fir.Fun :=
+  { key := .const 931 []
+    params := [(0, .tobj)]
+    contracts := [.borrowed]
+    result := .shared
+    body :=
+      .case 0
+        [ .mk stateKey
+            (.bind 1 (.proj 0 stateKey 0) <|
+             .bind 2 (.proj 0 stateKey 1) <|
+             .bind 3 (.prim .natAdd [.var 1, .var 2]) <|
+             .ret (.var 3)) ]
+        none }
+
+-- f2: bumpState (@unique s) : @unique State := state(s.0 + 1, s.1)
+private def bumpStateFun : Fir.Fun :=
+  { key := .const 932 []
+    params := [(0, .tobj)]
+    contracts := [.unique]
+    result := .unique
+    body :=
+      .case 0
+        [ .mk stateKey
+            (.bind 1 (.proj 0 stateKey 0) <|
+             .bind 2 (.proj 0 stateKey 1) <|
+             .bind 3 (.prim .natAdd [.var 1, .lit (.nat 1)]) <|
+             .bind 4 (.ctor stateInfo [.var 3, .var 2]) <|
+             .ret (.var 4)) ]
+        none }
+
+-- f0 (exported): builds state(n, 5), bumps it (@unique), reads it (@borrowed), drops it!
+private def a2EntryFun : Fir.Fun :=
+  { key := .const 930 []
+    params := [(0, .tobj)]
+    contracts := [.many]
+    result := .shared
+    body :=
+      .bind 1 (.ctor stateInfo [.var 0, .lit (.nat 5)]) <|
+      .bind 2 (.call 2 [.var 1]) <|
+      .bind 3 (.call 1 [.var 2]) <|
+      .ret (.var 3) }
+
+private def a2Prog : Fir.Program :=
+  { funs := Src.NatMap.ofDense [a2EntryFun, readStateFun, bumpStateFun]
+    size := 3, exports := [0], ctors := commonCtors, known := commonKnown }
+
+private def a2Full := Live.liveMapFull a2Prog
+private def a2Json := Certificate.encodeFull a2Prog a2Full.1 a2Full.2.1 a2Full.2.2
+
+-- Plain `admit` refuses annotated program, while `admitContractHonoured` ADMITS it!
+#guard (Certificate.admit a2Prog a2Json).isOk == false
+#guard (Certificate.admitContractHonoured a2Prog a2Json).isOk == true
+#guard writtenHonoured a2Prog a2Full.2.1 a2Full.2.2 == true
+#guard a2Full.2.1.getD 1 [] == [true]
+#guard a2Full.2.1.getD 2 [] == [false]
+#guard a2Full.2.2.getD 2 ([], false) == ([true], true)
+
+/-! ## A3: Recursive List Reversal & Recursive Binary Tree — Static-Unique Promotion via `dun` -/
+
+-- Recursive list reverse: mkList (f1), revAcc (f2), entry (f0)
+private def mkListFun : Fir.Fun :=
+  { key := .const 941 []
+    params := [(0, .tobj)]
+    body :=
+      .bind 1 (.prim .natBeq [.var 0, .lit (.nat 0)]) <|
+      .case 1
+        [ .mk boolTrueKey (.bind 2 (.ctor nilInfo []) <| .ret (.var 2)),
+          .mk boolFalseKey
+            (.bind 3 (.prim .natSub [.var 0, .lit (.nat 1)]) <|
+             .bind 4 (.call 1 [.var 3]) <|
+             .bind 5 (.ctor consInfo [.var 0, .var 4]) <|
+             .ret (.var 5)) ]
+        none }
+
+private def revAccFun : Fir.Fun :=
+  { key := .const 942 []
+    params := [(0, .tobj), (1, .tobj)]
+    contracts := [.unique, .unique]
+    result := .unique
+    body :=
+      .case 0
+        [ .mk nilKey (.ret (.var 1)),
+          .mk consKey
+            (.bind 2 (.proj 0 consKey 0) <|
+             .bind 3 (.proj 0 consKey 1) <|
+             .bind 4 (.ctor consInfo [.var 2, .var 1]) <|
+             .tcall 2 [.var 3, .var 4]) ]
+        none }
+
+private def listEntryFun : Fir.Fun :=
+  { key := .const 940 []
+    params := [(0, .tobj)]
+    body :=
+      .bind 1 (.call 1 [.var 0]) <|
+      .bind 2 (.ctor nilInfo []) <|
+      .bind 3 (.call 2 [.var 1, .var 2]) <|
+      .case 3
+        [ .mk nilKey (.ret (.lit (.nat 0))),
+          .mk consKey (.bind 4 (.proj 3 consKey 0) <| .ret (.var 4)) ]
+        none }
+
+private def listRevProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [listEntryFun, mkListFun, revAccFun]
+    size := 3, exports := [0], ctors := commonCtors, known := commonKnown }
+
+private def listRevShallow := Live.liveMapFull listRevProg
+private def listRevDeep := Live.liveMapDeep listRevProg
+private def listRevNoRc : Src.NatSet := ((Src.NatSet.insert .leaf 0).insert 1).insert 2
+
+-- Shallow `liveMapFull` loses uniqueness at `reset` -> 0 static-unique resets in `revAcc`!
+#guard (mapResetStats listRevShallow.1).2.1 ≥ 1
+#guard (mapResetStats listRevShallow.1).2.2.1 == 0
+
+-- Deep `liveMapDeep` promotes `tl` (`v3`) as `dun` -> 100% static-unique `reset`/`reuse` + `@[no_rc]`!
+#guard (mapResetStats listRevDeep.1).1 == 0
+#guard (mapResetStats listRevDeep.1).2.1 == 0
+#guard (mapResetStats listRevDeep.1).2.2.1 ≥ 1
+#guard (mapResetStats listRevDeep.1).2.2.2.1 == 0
+#guard (mapResetStats listRevDeep.1).2.2.2.2 ≥ 1
+#guard checkDeepOwnedHonoured listRevProg listRevDeep.1 listRevDeep.2.1 listRevDeep.2.2.1
+    listRevDeep.2.2.2.1 listRevDeep.2.2.2.2.1 listRevDeep.2.2.2.2.2 == true
+#guard checkSemanticNoRc listRevProg listRevDeep.1 listRevNoRc listRevDeep.2.1 listRevDeep.2.2.1
+    listRevDeep.2.2.2.1 listRevDeep.2.2.2.2.1 listRevDeep.2.2.2.2.2 == true
+
+-- Operational check: build, reverse, inspect head, and drop 10-node list -> returns 1 and 100% dead!
+private def listRevEvalOk : Bool :=
+  let P : Own.Plain.Program :=
+    { source := listRevProg, bodies := listRevDeep.1, borrows := listRevDeep.2.1, uniqs := listRevDeep.2.2.1 }
+  match evalCall P 200 0 [.lit (.nat 10)] {} with
+  | .ok (.lit (.nat 1), H') => allDead H'
+  | _ => false
+#guard listRevEvalOk == true
+
+-- Recursive binary tree in-place increment (models recursive tree FBIP update)
+private def mkTreeFun : Fir.Fun :=
+  { key := .const 951 []
+    params := [(0, .tobj)]
+    body :=
+      .bind 1 (.prim .natBeq [.var 0, .lit (.nat 0)]) <|
+      .case 1
+        [ .mk boolTrueKey (.bind 2 (.ctor leafInfo []) <| .ret (.var 2)),
+          .mk boolFalseKey
+            (.bind 3 (.prim .natSub [.var 0, .lit (.nat 1)]) <|
+             .bind 4 (.call 1 [.var 3]) <|
+             .bind 5 (.call 1 [.var 3]) <|
+             .bind 6 (.ctor nodeInfo [.var 4, .var 0, .var 5]) <|
+             .ret (.var 6)) ]
+        none }
+
+private def incTreeFun : Fir.Fun :=
+  { key := .const 952 []
+    params := [(0, .tobj)]
+    contracts := [.unique]
+    result := .unique
+    body :=
+      .case 0
+        [ .mk leafKey (.bind 1 (.ctor leafInfo []) <| .ret (.var 1)),
+          .mk nodeKey
+            (.bind 2 (.proj 0 nodeKey 0) <|
+             .bind 3 (.proj 0 nodeKey 1) <|
+             .bind 4 (.proj 0 nodeKey 2) <|
+             .bind 5 (.call 2 [.var 2]) <|
+             .bind 6 (.call 2 [.var 4]) <|
+             .bind 7 (.prim .natAdd [.var 3, .lit (.nat 1)]) <|
+             .bind 8 (.ctor nodeInfo [.var 5, .var 7, .var 6]) <|
+             .ret (.var 8)) ]
+        none }
+
+private def treeEntryFun : Fir.Fun :=
+  { key := .const 950 []
+    params := [(0, .tobj)]
+    body :=
+      .bind 1 (.call 1 [.var 0]) <|
+      .bind 2 (.call 2 [.var 1]) <|
+      .case 2
+        [ .mk leafKey (.ret (.lit (.nat 0))),
+          .mk nodeKey (.bind 3 (.proj 2 nodeKey 1) <| .ret (.var 3)) ]
+        none }
+
+private def treeProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [treeEntryFun, mkTreeFun, incTreeFun]
+    size := 3, exports := [0], ctors := commonCtors, known := commonKnown }
+
+private def treeShallow := Live.liveMapFull treeProg
+private def treeDeep := Live.liveMapDeep treeProg
+private def treeNoRc : Src.NatSet := ((Src.NatSet.insert .leaf 0).insert 1).insert 2
+
+-- Shallow `liveMapFull` gets 0 static-unique resets on `incTree`, while `liveMapDeep` gets 100%!
+#guard (mapResetStats treeShallow.1).2.2.1 == 0
+#guard (mapResetStats treeDeep.1).1 == 0
+#guard (mapResetStats treeDeep.1).2.1 == 0
+#guard (mapResetStats treeDeep.1).2.2.1 ≥ 1
+#guard (mapResetStats treeDeep.1).2.2.2.1 == 0
+#guard (mapResetStats treeDeep.1).2.2.2.2 ≥ 1
+#guard checkDeepOwnedHonoured treeProg treeDeep.1 treeDeep.2.1 treeDeep.2.2.1
+    treeDeep.2.2.2.1 treeDeep.2.2.2.2.1 treeDeep.2.2.2.2.2 == true
+#guard checkSemanticNoRc treeProg treeDeep.1 treeNoRc treeDeep.2.1 treeDeep.2.2.1
+    treeDeep.2.2.2.1 treeDeep.2.2.2.2.1 treeDeep.2.2.2.2.2 == true
+
+/-! ## A4: Mutation Controls (all negative cases MUST be rejected!) -/
+
+-- M1: Unhonoured written `@borrowed` contract rejected with DO-25 named diagnostic.
+#guard match writtenHonouredE a2Prog .leaf a2Full.2.2 with
+  | .error msg => (msg.splitOn "contract.written").length > 1 && (msg.splitOn "@borrowed").length > 1
+  | .ok () => false
+
+-- M2: Unhonoured written `@unique` parameter contract rejected with DO-25 named diagnostic.
+#guard match writtenHonouredE a2Prog a2Full.2.1 .leaf with
+  | .error msg => (msg.splitOn "contract.written").length > 1 && (msg.splitOn "@unique").length > 1
+  | .ok () => false
+
+-- M3: Unhonoured written `@unique` result contract rejected with DO-25 named diagnostic.
+private def badRetUniqSigs : UniqSigs := Src.NatMap.insert .leaf 2 ([true], false)
+#guard match writtenHonouredE a2Prog a2Full.2.1 badRetUniqSigs with
+  | .error msg => (msg.splitOn "@unique result").length > 1
+  | .ok () => false
+
+-- M4: `dec` of a shared (non-`dun`) value rejected by `checkNoRcCode`!
+private def sharedDropBody : Code :=
+  .bind 1 (.ctor stateInfo [.lit (.nat 1), .lit (.nat 2)]) <|
+  .act (.inc 1 1) <|
+  .act (.dec 1) <|
+  .act (.dec 1) <|
+  .ret (.lit (.nat 0))
+#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [] [] [])
+  sharedDropBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M5: `dec` of an un-annotated exported (non-`dun`) parameter rejected by `checkNoRcCode`!
+private def dropNonDunBody : Code :=
+  .act (.dec 0) (.ret (.lit (.nat 0)))
+#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+  dropNonDunBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M6: Dynamic `reset` (`uniq = false`) rejected by `checkNoRcCode`!
+private def dynResetBody : Code :=
+  .case 0
+    [ .mk stateKey
+        (.bind 1 (.proj 0 stateKey 0) <|
+         .reset 0 0 stateInfo [some 1, none] false <|
+         .dropSlot 0 <|
+         .ret (.var 1)) ]
+    none
+#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+  dynResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M7: Double-free (`dec 0; dec 0`) rejected by `checkDeepCode`!
+private def doubleFreeBody : Code :=
+  .act (.dec 0) (.act (.dec 0) (.ret (.lit (.nat 0))))
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+  doubleFreeBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M8: Use-after-free (`dec 0; proj 0`) rejected by `checkDeepCode`!
+private def useAfterFreeBody : Code :=
+  .act (.dec 0) (.bind 1 (.proj 0 stateKey 0) (.ret (.var 1)))
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+  useAfterFreeBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M9: Forged static `reset uniq=true` on a non-`uniq` variable rejected by `checkDeepCode`!
+private def forgedResetBody : Code :=
+  .case 0
+    [ .mk stateKey
+        (.bind 1 (.proj 0 stateKey 0) <|
+         .reset 0 0 stateInfo [some 1, none] true <|
+         .dropSlot 0 <|
+         .ret (.var 1)) ]
+    none
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+  forgedResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M10: Aliased `ctor [x, x]` cannot claim deep uniqueness on its return (`retDun = true`)!
+private def aliasedCtorBody : Code :=
+  .bind 1 (.ctor stateInfo [.lit (.nat 1), .lit (.nat 2)]) <|
+  .act (.inc 1 1) <|
+  .bind 2 (.ctor stateInfo [.var 1, .var 1]) <|
+  .ret (.var 2)
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [] [] [] [])
+  aliasedCtorBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M11: `proj v1; proj v2; inc v2 1; reset x [some v1, none] true; reset v1 ... true` MUST be rejected!
+-- (`inc v2 1` increments child `h` to `rc=2` and clears `x` from `dun`, preventing `v1` from being promoted as `uniq`/`dun`!)
+private def projIncResetUafBody : Code :=
+  .case 0
+    [ .mk consKey
+        (.bind 1 (.proj 0 consKey 0) <|
+         .bind 2 (.proj 0 consKey 0) <|
+         .act (.inc 2 1) <|
+         .reset 0 0 consInfo [some 1, none] true <|
+         .dropSlot 0 <|
+         .case 1
+           [ .mk consKey
+               (.reset 1 1 consInfo [none, none] true <|
+                .dropSlot 1 <|
+                .act (.dec 2) <|
+                .ret (.lit (.nat 0))) ]
+           none) ]
+    none
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+  projIncResetUafBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M12: `arr.get` on a `dun` array followed by `inc elem 1` clears `a` from `dun` (`retDun = true` rejected)!
+private def arrGetIncDunBody : Code :=
+  .bind 1 (.prim (.arr .get) [.var 0, .lit (.nat 0)]) <|
+  .act (.inc 1 1) <|
+  .act (.dec 1) <|
+  .ret (.var 0)
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+  arrGetIncDunBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M13: Passing a projected child `v1` of `x ∈ dun` to a `@borrowed` callee clears `x` from `dun`!
+private def projCallBrwDunBody : Code :=
+  .case 0
+    [ .mk consKey
+        (.bind 1 (.proj 0 consKey 0) <|
+         .bind 2 (.call 1 [.var 1]) <|
+         .act (.dec 2) <|
+         .ret (.var 0)) ]
+    none
+private def m13Borrows : BorrowSigs := Src.NatMap.insert .leaf 1 [true]
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+  projCallBrwDunBody m13Borrows .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- M14: Read-sharing array op (`arr.extract`) on a `dun` array clears `a` from `dun`!
+private def arrExtractDunBody : Code :=
+  .bind 1 (.prim (.arr .extract) [.var 0, .lit (.nat 0), .lit (.nat 1)]) <|
+  .act (.dec 1) <|
+  .ret (.var 0)
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+  arrExtractDunBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
+
+end IxCCTests.Own.Plain.ContractTests

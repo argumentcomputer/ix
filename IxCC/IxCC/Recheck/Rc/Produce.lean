@@ -952,4 +952,42 @@ def produceUnified (cfg : Config) (input : Recheck.Input)
   let artifact ← runUnified cfg input.program p.cert ll
   return (p.cert, artifact)
 
+/-- Produce and admit a contract-honouring ownership proposal (`admitContractHonoured`, O1 / DO-25)
+for an already-produced `ProducedFir`, enriching `front.fir` with written modes from `front.src`
+and verifying every written `@borrowed` and `@unique` contract. Returns the admitted
+`Own.Plain.Program` and its encoded ownership certificate JSON. -/
+def produceContractOwn (front : ProducedFir) : Except Err (Own.Plain.Program × Lean.Json) := do
+  let enriched := Own.Plain.enrichFirContracts front.src front.fir
+  (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal enriched).mapError fun message =>
+    { stage := .cert, code := "own.plain", message }
+  let (bodies, borrows, uniqs) :=
+    if enriched.hasArrPrim then Own.Plain.Live.liveMapArr enriched
+    else Own.Plain.Live.liveMapFull enriched
+  let ownJson := Own.Plain.Certificate.encodeFull enriched bodies borrows uniqs
+  match Own.Plain.Certificate.admitContractHonoured enriched ownJson with
+  | .ok admitted => pure (admitted, ownJson)
+  | .error e =>
+    let (bBodies, bBorrows) :=
+      if enriched.hasArrPrim then Own.Plain.Live.liveMapWithArr enriched
+      else Own.Plain.Live.liveMapWith enriched
+    let bJson := Own.Plain.Certificate.encodeWith bBodies bBorrows
+    match Own.Plain.Certificate.admitContractHonoured enriched bJson with
+    | .ok admitted => pure (admitted, bJson)
+    | .error _ => throw { stage := .cert, code := "own.plain", message := e }
+
+/-- Produce and check a contract-honouring deep-uniqueness ownership proposal (`liveMapDeep` +
+`checkDeepOwnedHonoured`, O1 + O2) for `front`. -/
+def produceDeepContractOwn (front : ProducedFir) :
+    Except Err (Own.Plain.Program × Own.Plain.DunSigs ×
+      Src.NatMap Own.Plain.JUniq × Src.NatMap Own.Plain.JDun) := do
+  let enriched := Own.Plain.enrichFirContracts front.src front.fir
+  let (bodies, borrows, uniqs, duns, jUniqsMap, jDunsMap) := Own.Plain.Live.liveMapDeep enriched
+  unless Own.Plain.checkDeepOwnedHonoured enriched bodies borrows uniqs duns jUniqsMap jDunsMap do
+    match Own.Plain.writtenHonouredE enriched borrows uniqs with
+    | .error e => throw { stage := .cert, code := "own.plain", message := s!"own.cert.check: {e}" }
+    | .ok () =>
+      throw { stage := .cert, code := "own.plain",
+              message := "own.cert.check: deep-uniqueness ownership proposal refused" }
+  return ({ source := enriched, bodies, borrows, uniqs }, duns, jUniqsMap, jDunsMap)
+
 end IxCC.Recheck.RcReplay
