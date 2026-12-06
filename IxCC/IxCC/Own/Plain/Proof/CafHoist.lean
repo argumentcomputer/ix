@@ -2917,6 +2917,17 @@ private theorem transformFun_export_params_length (P : Program) (plan : Plan)
     · rfl
     · simp [hexp]
 
+theorem run_export_fun_params (P : Program) {f : FunId} {fd : Fun}
+    (hf : f ∈ P.exports) (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  unfold run
+  cases buildPlan P with
+  | none => exact ⟨fd, hfd, rfl⟩
+  | some plan =>
+    exact ⟨transformFun P plan f fd,
+      by rw [applyPlan_fun?, hfd]; rfl,
+      transformFun_export_params_length P plan f hf fd⟩
+
 theorem run_export_call_sim (P : Program) (f : FunId) (hf : f ∈ P.exports) (vs : List Val) :
     Sim Eq (fun k => k + 1) (fun k => Fir.run P k f vs) (fun k => Fir.run (run P) k f vs) := by
   unfold run

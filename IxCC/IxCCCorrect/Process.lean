@@ -108,6 +108,21 @@ def written (fd : Word) : List Sys → List UInt8
 /-- Standard output. -/
 def stdout (σ : List Sys) : List UInt8 := written 1 σ
 
+/-- The bytes a trace read from file descriptor `fd`, in order (a `read` that
+failed delivered none: `Process.Syscall.read`). -/
+def readFrom (fd : Word) : List Sys → List UInt8
+  | [] => []
+  | .read fd' bytes _ :: σ => (if fd' = fd then bytes else []) ++ readFrom fd σ
+  | _ :: σ => readFrom fd σ
+
+/-- Standard input, as far as the trace read it. -/
+def stdin (σ : List Sys) : List UInt8 := readFrom 0 σ
+
+/-- The trace read standard input to its end: a `read` of file descriptor 0
+returned 0 (end of file, `read(2)`), and no `read` of it follows. -/
+def EndOfInput (σ : List Sys) : Prop :=
+  ∃ σ₁ σ₂ bytes, σ = σ₁ ++ .read 0 bytes 0 :: σ₂ ∧ ∀ fd b r, Sys.read fd b r ∈ σ₂ → fd ≠ 0
+
 /-- The exit status of a trace whose last system call is `exit`. -/
 def exitStatus (σ : List Sys) : Option Word :=
   match σ.getLast? with
@@ -133,7 +148,13 @@ def SysAllowed : Sys → Prop
   | .seccomp operation flags _ _ => operation = seccompSetModeFilter ∧ flags = 0
   | .write fd _ _ => fd = 1 ∨ fd = 2
   | .exit _ => True
+  | .read _ _ _ => False
   | .other _ => False
+
+/-- **The system-call envelope** of the `stdinBytes` convention: `SysAllowed`, and
+`read` from standard input. -/
+def SysAllowedStdin (e : Sys) : Prop :=
+  SysAllowed e ∨ ∃ bytes result, e = .read 0 bytes result
 
 /-- **The writable part of the address space**: the file's zero-filled loadable
 segments (the stack and the region). -/

@@ -85,6 +85,9 @@ inductive Sys where
   /-- `exit(status)` (number 60, `_exit(2)`): the calling thread ends, so the
   process, which has one thread, ends with `status & 0xff`. -/
   | exit (status : Word)
+  /-- `read(fd, buf, count)` (`read(2)`): the bytes the platform delivered,
+  and the result (how many it delivered, or `-errno`). -/
+  | read (fd : Word) (bytes : List UInt8) (result : Word)
   /-- Any other system call, by its number (the theorem shows none occurs). -/
   | other (number : Word)
   deriving DecidableEq, Repr
@@ -101,18 +104,39 @@ def returned (s : ByteEval.State) (result rcx r11 : Word) (flags : ByteEval.Flag
     rip := s.rip + 2
     flags }
 
-/-- The calls this specification describes (the shell's four, with the
-arguments the shell passes to `prctl` and `seccomp`); every other is
-`Syscall.other`. -/
+/-- A memory after a `read` into the `count` bytes at `buf`: the delivered
+bytes `data` from `buf` on, the platform's `fill` at the buffer's other
+addresses, every byte outside the buffer and the permissions as they were. -/
+def readInto (m : Memory) (buf count : Word) (data : List UInt8) (fill : Word → UInt8) : Memory :=
+  { m with
+    bytes := fun a =>
+      if (a - buf).toNat < count.toNat then (data[(a - buf).toNat]?).getD (fill a) else m.bytes a }
+
+/-- After a `read(fd, rsi, rdx)` that returns: as `returned`, with the
+memory `readInto` leaves. -/
+def returnedRead (s : ByteEval.State) (result rcx r11 : Word) (flags : ByteEval.Flags)
+    (data : List UInt8) (fill : Word → UInt8) : ByteEval.State :=
+  { core := { (((s.core.setReg .rax result).setReg .rcx rcx).setReg .r11 r11) with
+      memory := readInto s.core.memory (s.core.readReg .rsi) (s.core.readReg .rdx) data fill }
+    rip := s.rip + 2
+    flags }
+
+/-- The calls the argument shells make (the four, with the arguments the
+shell passes to `prctl` and `seccomp`). With `read` (number 0) they are the
+calls this specification describes; every other is `Syscall.other`. -/
 def Documented (s : ByteEval.State) : Prop :=
   (s.core.readReg .rax = 157 ∧ s.core.readReg .rdi = prSetNoNewPrivs) ∨
   (s.core.readReg .rax = 317 ∧ s.core.readReg .rdi = seccompSetModeFilter ∧ s.core.readReg .rsi = 0) ∨
   s.core.readReg .rax = 1 ∨ s.core.readReg .rax = 60
 
+/-- A documented call of the argument shells is not a `read`. -/
+theorem Documented.rax_ne_zero {s : ByteEval.State} (h : Documented s) : s.core.readReg .rax ≠ 0 := by
+  rcases h with ⟨h, -⟩ | ⟨h, -, -⟩ | h | h <;> rw [h] <;> decide
+
 /-- **The platform's system calls** (Linux x86-64; see the module note): from
 the state at a `syscall`, the event and the state after it (`none`: the
-process ended). The results are unconstrained but for `write`'s, whose
-non-negative value is at most its count. -/
+process ended). The results are unconstrained but for `write`'s and
+`read`'s, whose non-negative value is at most their count. -/
 inductive Syscall : ByteEval.State → Sys → Option ByteEval.State → Prop
   /-- `prctl(PR_SET_NO_NEW_PRIVS, arg2, …)`: any result. -/
   | prctl {s : ByteEval.State} {result rcx r11 : Word} {flags : ByteEval.Flags}
@@ -133,8 +157,19 @@ inductive Syscall : ByteEval.State → Sys → Option ByteEval.State → Prop
         result) (some (returned s result rcx r11 flags))
   /-- `exit(status)`: the process ends. -/
   | exit {s : ByteEval.State} (h : s.core.readReg .rax = 60) : Syscall s (.exit (s.core.readReg .rdi)) none
+  /-- `read(fd, buf, count)`: a non-negative result is the number of bytes
+  delivered, at most `count`, and they are at `buf`; an error delivers none;
+  the rest of the buffer is the platform's (`fill`). -/
+  | read {s : ByteEval.State} {result rcx r11 : Word} {flags : ByteEval.Flags} {data : List UInt8}
+      {fill : Word → UInt8}
+      (h : s.core.readReg .rax = 0)
+      (hcount : result.toNat < 2 ^ 63 →
+        data.length = result.toNat ∧ result.toNat ≤ (s.core.readReg .rdx).toNat)
+      (herr : 2 ^ 63 ≤ result.toNat → data = []) :
+      Syscall s (.read (s.core.readReg .rdi) data result) (some (returnedRead s result rcx r11 flags data fill))
   /-- Any other call: anything. -/
-  | other {s : ByteEval.State} {after : Option ByteEval.State} (h : ¬ Documented s) :
+  | other {s : ByteEval.State} {after : Option ByteEval.State} (h : ¬ Documented s)
+      (hread : s.core.readReg .rax ≠ 0) :
       Syscall s (.other (s.core.readReg .rax)) after
 
 /-! ## Streaming `ByteArray` I/O system calls (`read` + `write` + confinement)
@@ -246,6 +281,7 @@ def IoSys.ofSys : Sys → IoSys
   | .seccomp op fl a r => .seccomp op fl a r
   | .write fd bs r => .write fd bs r
   | .exit st => .exit st
+  | .read fd bs r => .read fd (UInt64.ofNat bs.length) bs r
   | .other n => .other n
 
 /-- Calls documented by `IoSyscall`: `read` (`rax = 0`) plus `Documented`. -/
@@ -292,6 +328,7 @@ theorem IoSyscall.ofSyscall {s : ByteEval.State} {ev : Sys} {after : Option Byte
   | seccomp ha ho hf => exact .seccomp ha ho hf
   | write ha hc => exact .write ha hc
   | exit ha => exact .exit ha
-  | other hnd => exact absurd hdoc hnd
+  | read ha _ _ => exact absurd ha hdoc.rax_ne_zero
+  | other hnd _ => exact absurd hdoc hnd
 
 end IxCC.X86.Exe.Process

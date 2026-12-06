@@ -6,7 +6,9 @@ import IxCC.Recheck.Rc.Replay
 import IxCC.Shape.Src.Hook
 import IxCC.Shape.Src.Produce
 import IxCC.Ground.ExtraCheck
+import IxCC.Ground.ArrayCheck
 import IxCC.Ground.Claim
+import IxCC.Shape.Src.ByteCheckT
 
 /-!
 # Production `Denotes`-free pipeline grounding check (`IxCC.Ground.Pipeline`)
@@ -971,5 +973,233 @@ def groundCheckCsimpQuot (k : Src.KernelFront.Kernel) (src : Program) (ann : Src
         .error "groundCheckCsimpQuot: csimp/Quot grounding check refused"
     else
       .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
+
+/-! ### Standard-input `ByteArray` Route M + Array pipeline dispatcher (`groundShapeCheckStdinA`) -/
+
+/-- Production `ExtSchemaP` built from `ids : Exe.ByteArrayIds` and the pinned `UInt8.ofNat`
+constant (`wordOpId src .w8 .ofNat`). Unused schema slots carry `ids.u8Ind` as a placeholder and
+are never inspected by `.byteArray` / `FoTy` checks. -/
+def byteSchemaOf? (src : Program) (ids : Exe.ByteArrayIds) : Option ExtSchemaP := do
+  let u8OfNat ← wordOpId src .w8 .ofNat
+  let w8 : WordSchemaP := { ind := ids.u8Ind, ofNat := u8OfNat }
+  let dummy := ids.u8Ind
+  pure {
+    word := fun _ => w8
+    opt := { ind := dummy, noneCtor := dummy, someCtor := dummy }
+    pair := { ind := dummy, mkCtor := dummy }
+    list := { ind := ids.listInd, nilCtor := ids.listNil, consCtor := ids.listCons }
+    byteArray := { ind := ids.baInd, mkCtor := ids.baMk,
+                   arrayInd := ids.arrInd, arrayMkCtor := ids.arrMk }
+  }
+
+/-- Boolean check that `env.find? k` is a constructor with `np` parameters and `nf` fields
+(production `Denotes`-free mirror of `ByteRoot.ctorStoredB`). -/
+def ctorStoredPB (env : KEnv) (k : KKey) (np nf : Nat) : Bool :=
+  match env.find? k with
+  | some (.ctorInfo _ np' nf') => np' == np && nf' == nf
+  | _ => false
+
+/-- Production `Denotes`-free check for `ByteArrayCtors` (mirror of `ByteRoot.byteArrayCtorsB`). -/
+def byteArrayCtorsPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (ann : Src.Relevance.Ann) (Sl : List CId)
+    (Inst : List (CId × Levels)) : Bool :=
+  eqBasisB env &&
+  (match towKeys? p κ .w8 with
+   | some tk =>
+     widthB p env κ lpsOf Sl .w8 &&
+     decide (tk.ofNat = κ (sch.word .w8).ofNat)
+   | none => false) &&
+  decide (sch.list.nilCtor ∈ Sl) &&
+  ctorStoredPB env (κ sch.list.nilCtor) 1 0 &&
+  (lpsOf sch.list.nilCtor == [] || okInCtorPB p ann Inst sch.list.nilCtor [0]) &&
+  decide (sch.list.consCtor ∈ Sl) &&
+  ctorStoredPB env (κ sch.list.consCtor) 1 2 &&
+  (lpsOf sch.list.consCtor == [] || okInCtorPB p ann Inst sch.list.consCtor [0]) &&
+  decide (sch.byteArray.arrayMkCtor ∈ Sl) &&
+  ctorStoredPB env (κ sch.byteArray.arrayMkCtor) 1 1 &&
+  (lpsOf sch.byteArray.arrayMkCtor == [] || okInCtorPB p ann Inst sch.byteArray.arrayMkCtor [0]) &&
+  decide (sch.byteArray.mkCtor ∈ Sl) &&
+  ctorStoredPB env (κ sch.byteArray.mkCtor) 0 1 &&
+  (lpsOf sch.byteArray.mkCtor == [])
+
+/-- Addresses of the constants forming a canonical `ByteArray` literal, read from `src` and
+`sch`. -/
+def bytesAddrsOfSchema (src : Program) (sch : ExtSchemaP) : BytesAddrs :=
+  { byteArrayMk := src.addr sch.byteArray.mkCtor
+    arrayMk := src.addr sch.byteArray.arrayMkCtor
+    listNil := src.addr sch.list.nilCtor
+    listCons := src.addr sch.list.consCtor
+    uint8 := src.addr (sch.word .w8).ind
+    uint8OfNat := src.addr (sch.word .w8).ofNat }
+
+/-- Production check that `addrs` resolves under `key` to the exact `KKey`s of `sch` under `κ`. -/
+def bytesAddrsMatchPB (addrs : BytesAddrs) (key : Ixon.Address → Option KKey)
+    (sch : ExtSchemaP) (κ : CId → KKey) : Bool :=
+  decide (key addrs.byteArrayMk = some (κ sch.byteArray.mkCtor)) &&
+  decide (key addrs.arrayMk = some (κ sch.byteArray.arrayMkCtor)) &&
+  decide (key addrs.listNil = some (κ sch.list.nilCtor)) &&
+  decide (key addrs.listCons = some (κ sch.list.consCtor)) &&
+  decide (key addrs.uint8 = some (κ (sch.word .w8).ind)) &&
+  decide (key addrs.uint8OfNat = some (κ (sch.word .w8).ofNat))
+
+/-- Production `Abi` for a `stdinBytes` root. -/
+def abiOfStdinP (src : Program) (I : Lam.Erase.Input) (view : View)
+    (addrs : BytesAddrs) (res : FoTy) : Abi :=
+  { convention := .stdinBytes addrs, params := [], result := resOf src I view res }
+
+/-- Production Route M + F6a (`Array`) grounding decision for a `ByteArray → res` stdin root
+(production `Denotes`-free mirror of `VerifySoundStdinA.groundOkStdinBA`). -/
+def groundOkStdinProdBA (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Input)
+    (view : View) (key : Ixon.Address → Option KKey)
+    (target addr : Ixon.Address) (addrs : BytesAddrs) (root : CId)
+    (sch : ExtSchemaP) (res : FoTy)
+    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
+    (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) : Bool :=
+  rootCheckExtPB src env' sch κ Sl ann root [.byteArray] (FoTy.toExtP res) &&
+  byteArrayCtorsPB src env' sch κ lpsOf ann Sl Inst &&
+  groundCheckArrL src env' κ lpsOf ann Sl aux &&
+  noCanonAB src env' κ Sl &&
+  litDefsB env' &&
+  instCheckB src env' κ lpsOf [root] Inst &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
+  arrOkCtorPB src ann Inst &&
+  decide (addr = target) &&
+  decide (key target = some (κ root)) &&
+  bytesAddrsMatchPB addrs key sch κ &&
+  resultOkB src I view key κ res
+
+/-- First refusal diagnostic for `groundOkStdinProdBA` (evaluated only when it returns `false`). -/
+def groundRefusalStdinA (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Input)
+    (view : View) (key : Ixon.Address → Option KKey)
+    (target addr : Ixon.Address) (addrs : BytesAddrs) (root : CId)
+    (sch : ExtSchemaP) (res : FoTy)
+    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
+    (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) (walked : Bool) : String :=
+  let falseOf := fun (ps : List (String × Bool)) =>
+    ps.filterMap fun x => if x.2 then none else some x.1
+  let parts : List (String × (Unit → Bool) × (Unit → String)) :=
+    [("rootExt", fun _ => rootCheckExtPB src env' sch κ Sl ann root [.byteArray] (FoTy.toExtP res), fun _ => ""),
+     ("byteArrayCtors", fun _ => byteArrayCtorsPB src env' sch κ lpsOf ann Sl Inst,
+        fun _ =>
+          let ps : List (String × Bool) :=
+            [("eqBasis", eqBasisB env'),
+             ("towKeys", (towKeys? src κ .w8).isSome),
+             ("bridgeKeys", (bridgeKeys? src κ .w8).isSome),
+             ("widthB", widthB src env' κ lpsOf Sl .w8),
+             ("nilMem", decide (sch.list.nilCtor ∈ Sl)),
+             ("nilCtor", ctorStoredPB env' (κ sch.list.nilCtor) 1 0),
+             ("nilOk", lpsOf sch.list.nilCtor == [] || okInCtorPB src ann Inst sch.list.nilCtor [0]),
+             ("consMem", decide (sch.list.consCtor ∈ Sl)),
+             ("consCtor", ctorStoredPB env' (κ sch.list.consCtor) 1 2),
+             ("consOk", lpsOf sch.list.consCtor == [] || okInCtorPB src ann Inst sch.list.consCtor [0]),
+             ("arrMem", decide (sch.byteArray.arrayMkCtor ∈ Sl)),
+             ("arrCtor", ctorStoredPB env' (κ sch.byteArray.arrayMkCtor) 1 1),
+             ("arrOk", lpsOf sch.byteArray.arrayMkCtor == [] || okInCtorPB src ann Inst sch.byteArray.arrayMkCtor [0]),
+             ("baMem", decide (sch.byteArray.mkCtor ∈ Sl)),
+             ("baCtor", ctorStoredPB env' (κ sch.byteArray.mkCtor) 0 1),
+             ("baLps", lpsOf sch.byteArray.mkCtor == [])]
+          ",".intercalate (falseOf ps)),
+     ("checkArrL", fun _ => groundCheckArrL src env' κ lpsOf ann Sl aux,
+        fun _ =>
+          let bad := falseOf (checkPartsArrL src env' κ lpsOf ann Sl aux)
+          ",".intercalate (if bad.isEmpty then ["punitSort"] else bad)),
+     ("noCanon", fun _ => noCanonAB src env' κ Sl, fun _ => ""),
+     ("litDefs", fun _ => litDefsB env', fun _ => ""),
+     ("instCheck", fun _ => instCheckB src env' κ lpsOf [root] Inst,
+        fun _ => if walked then "" else "the instance walk ran out of fuel"),
+     ("headRegimeL", fun _ => headRegimeSBL src env' κ lpsOf ann Sl, fun _ => ""),
+     ("arrOk", fun _ => arrOkCtorPB src ann Inst, fun _ => ""),
+     ("target", fun _ => decide (addr = target) && decide (key target = some (κ root)),
+        fun _ => if addr = target then "the reader's key for the target is not the reading's"
+          else "root 0 is not the claimed address"),
+     ("bytesAddrs", fun _ => bytesAddrsMatchPB addrs key sch κ, fun _ => ""),
+     ("result", fun _ => resultOkB src I view key κ res, fun _ => "")]
+  match parts.find? fun x => !x.2.1 () with
+  | some (name, _, detail) =>
+    let d := detail ()
+    if d.isEmpty then name else s!"{name}: {d}"
+  | none => "none"
+
+/-- Closure for a `ByteArray`-input root: `closureOfExt` seeded with the `ByteArray` / `Array` /
+`List` / `UInt8` tower constructors, plus `slWithArraysP` for F6a's materialized constructors. -/
+def closureOfStdin (p : Program) (root : CId) (ids : Exe.ByteArrayIds) : List CId :=
+  let extra :=
+    [ids.baMk, ids.arrMk, ids.listNil, ids.listCons] ++
+    [p.wordCtor? .w8, p.known.bitVecOfFin, p.known.finMk].filterMap id
+  slWithArraysP p (closureOfExt p root extra)
+
+/-- Instance list for a `ByteArray`-input root: `instWalk` extended with `List.{nil,cons}` and
+`Array.mk` at `[0]` (and `instWithArraysP`). -/
+def instOfStdin (p : Program) (ids : Exe.ByteArrayIds) (Inst : List (CId × Levels)) :
+    List (CId × Levels) :=
+  let extra : List (CId × Levels) :=
+    [(ids.listNil, [0]), (ids.listCons, [0]), (ids.arrMk, [0])]
+  instWithArraysP p (Inst ++ extra.filter (!Inst.contains ·))
+
+/-- **Production Route M + F6a (`Array`) grounding check for standard-input `ByteArray` roots**:
+decides `groundOkStdinProdBA` on root 0 of `src` and returns the validated `.stdinBytes` `Abi`. -/
+def groundCheckStdinA (k : Src.KernelFront.Kernel) (src : Program)
+    (checked : Src.Relevance.Checked) (ann : Src.Relevance.Ann) (view : View)
+    (ids : Exe.ByteArrayIds) (target : Ixon.Address) : Except String Abi :=
+  match src.roots.head? with
+  | none => .error "noRoot"
+  | some (addr, root) =>
+    match resTy src root with
+    | none => .error "resultType: the root's declared type does not end in a constant"
+    | some res =>
+      match byteSchemaOf? src ids with
+      | none => .error "byteSchema: UInt8.ofNat pin not present in program"
+      | some sch =>
+        let κ := keyMap k.rd
+        let Sl := closureOfStdin src root ids
+        if budgetB src k.acc.env κ Sl then
+          let lpsOf := lpsMap k.acc.env κ
+          let env' := selEnv src k.acc.env κ Sl
+          let walk := instWalk src [root] instFuel
+          let Inst := instOfStdin src ids (walk.getD [])
+          let cx := k.acc.ctx
+          let key : Ixon.Address → Option KKey :=
+            fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
+          let I := Lam.Erase.Input.ofProgram src checked
+          let addrs := bytesAddrsOfSchema src sch
+          let aux := (arrayAuxOfEnv? k.acc.env key).getD arrayAuxDummy
+          if groundOkStdinProdBA src ann I view key target addr addrs root sch res
+              κ lpsOf Sl env' Inst aux then
+            .ok (abiOfStdinP src I view addrs res)
+          else
+            .error (groundRefusalStdinA src ann I view key target addr addrs root sch res
+              κ lpsOf Sl env' Inst aux walk.isSome)
+        else
+          .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
+
+/-- **Production combined grounding + shape check for standard-input `ByteArray → Nat | Enum`
+roots (Route M `LetTyped` + F6a `Array`)**: validates `SrcShape.certOkT src sc`, locates a
+`ByteArray → res` shape witness via `SrcShape.findByteRootShapeT?`, and runs `groundCheckStdinA`,
+returning the validated `.stdinBytes` `Abi`. -/
+def groundShapeCheckStdinA (k : Src.KernelFront.Kernel) (src : Program)
+    (checked : Src.Relevance.Checked) (ann : Src.Relevance.Ann) (view : View)
+    (ids : Exe.ByteArrayIds) (sc : SrcShape.Cert) (target : Ixon.Address) :
+    Except String Abi :=
+  match src.roots.head? with
+  | none => .error "noRoot"
+  | some (_, root) =>
+    match resTy src root with
+    | none => .error "resultType: the root's declared type does not end in a constant"
+    | some res =>
+      if !SrcShape.certOkT src sc then
+        .error "shape: the trap-allowing shape certificate does not check"
+      else
+        let shapeOk :=
+          match res with
+          | .nat =>
+            (SrcShape.findByteRootShapeT? src sc ids root .nat).isSome &&
+            decide (Recheck.resultTy src root = some .nat)
+          | .enum D =>
+            (SrcShape.findByteRootShapeT? src sc ids root (.enum D)).isSome &&
+            (SrcShape.lookupEnum sc.enums D).isSome
+        if !shapeOk then
+          .error "shape: root 0 does not match the ByteArray -> res shape certificate"
+        else
+          groundCheckStdinA k src checked ann view ids target
 
 end IxCC.Correct

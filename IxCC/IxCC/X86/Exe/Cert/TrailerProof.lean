@@ -1972,6 +1972,8 @@ theorem syscall_headerEquiv_transfer {core img : ByteArray} (hag : ExecAgree cor
       refine ⟨_, rfl, returned s_core _ _ _ _, .sys hnoneCore hsys.2.2.1 ?_, hretEq _ _ _ _, rfl⟩
       rw [← hreg .rdi, ← hreg .rsi, ← hreg .rdx]
       exact .seccomp ((hreg .rax).trans hax) ((hreg .rdi).trans hop) ((hreg .rsi).trans hflags)
+    | read hax _ _ =>
+      exact absurd ((hreg .rax).trans hax) hsys.2.2.2.1.rax_ne_zero
     | other hnd =>
       exfalso
       apply hnd
@@ -2456,6 +2458,7 @@ theorem safeRun_through_sys {core img : ByteArray} {segs : List (Nat × Nat)}
         | prctl _ _ => rfl
         | seccomp _ _ _ => rfl
         | write _ _ => rfl
+        | read h _ _ => exact absurd h hsysS.2.2.2.1.rax_ne_zero
         | other hnd => exact absurd hsysS.2.2.2.1 hnd
     rcases hcont k' ev σ' u_core u_img rfl rfl hsc heqU hbytesU r with
       ⟨⟨t_core, hrc, heqT, hexitT⟩, hnu, hk2⟩ | hp
@@ -2483,6 +2486,7 @@ theorem safeRun_at_exit {core img : ByteArray} {segs : List (Nat × Nat)}
           | prctl h _ => change s_core.core.readReg .rax = 157 at h; rw [hax] at h; cases h
           | seccomp h _ _ => change s_core.core.readReg .rax = 317 at h; rw [hax] at h; cases h
           | write h _ => change s_core.core.readReg .rax = 1 at h; rw [hax] at h; cases h
+          | read h _ _ => change s_core.core.readReg .rax = 0 at h; rw [hax] at h; cases h
           | other hnd => exact absurd hsys.2.2.2.1 hnd
   exact hres.elim id False.elim
 
@@ -3316,6 +3320,7 @@ private theorem m_safe_write_loop {img : ByteArray} (hag : ExecAgree ce.checked.
                 | prctl h _ => change (1 : Word) = 157 at h; cases h
                 | seccomp h _ _ => change (1 : Word) = 317 at h; cases h
                 | @write r rcx r11 flW _ hbd => exact ⟨r, rcx, r11, flW, rfl, hbd⟩
+                | read h _ _ => change (1 : Word) = 0 at h; cases h
                 | other hnd => exact absurd hsys.2.2.2.1 hnd
             subst hu
             have hrip2 : (returned ⟨c1, maddr ce 34 1, f1⟩ r rcx r11 flW).rip = maddr ce 34 2 :=
@@ -3465,6 +3470,7 @@ private theorem m_safe_confine {img : ByteArray} (hag : ExecAgree ce.checked.byt
       | @prctl r1 rcx1 r11_1 fl1 _ _ => exact ⟨r1, rcx1, r11_1, fl1, rfl, rfl⟩
       | seccomp h _ _ => change (157 : Word) = 317 at h; cases h
       | write h _ => change (157 : Word) = 1 at h; cases h
+      | read h _ _ => change (157 : Word) = 0 at h; cases h
       | other hnd => exact absurd hsys1.2.2.2.1 hnd
   subst hu1
   have hrip1 : (returned ⟨k6.withPerms noHeaderR (inSegsW L.segments), maddr ce 0 6, fl⟩ r1 rcx1 r11_1 fl1).rip =
@@ -3507,6 +3513,7 @@ private theorem m_safe_confine {img : ByteArray} (hag : ExecAgree ce.checked.byt
         | prctl h _ => change (317 : Word) = 157 at h; cases h
         | @seccomp r2 rcx2 r11_2 fl2 _ _ _ => exact ⟨r2, rcx2, r11_2, fl2, rfl, rfl⟩
         | write h _ => change (317 : Word) = 1 at h; cases h
+        | read h _ _ => change (317 : Word) = 0 at h; cases h
         | other hnd => exact absurd hsys2.2.2.2.1 hnd
     subst hu2
     have hrip2 : (returned ⟨c4.withPerms noHeaderR (inSegsW L.segments), maddr ce 1 4, f3⟩ r2 rcx2 r11_2 fl2).rip =
@@ -4592,6 +4599,7 @@ private theorem m_safe_loop {roots : List Linked.Root} {sig : Rt.Sig}
                 show Sys.write _ [(c4.memory.withPerms noHeaderR (inSegsW L.segments) |>.writeLittle
                     (cTop L + UInt64.ofNat 32) (c4.readReg .rax) 1).bytes (cTop L + UInt64.ofNat 32 + UInt64.ofNat 0)] rW = _
                 rw [Memory.writeLittle_bytes _ _ _ (by decide) (by decide), byte_of, hp4]
+              | read h _ _ => change (1 : Word) = 0 at h; cases h
               | other hnd => exact absurd hsysW.2.2.2.1 hnd
           subst huW
           have hripW : (returned ⟨wc6.withPerms noHeaderR (inSegsW L.segments), maddr ce 23 5, f6⟩ rW rcxW r11W flW).rip =

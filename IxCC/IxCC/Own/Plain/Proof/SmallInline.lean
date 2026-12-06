@@ -1349,6 +1349,39 @@ theorem firRun_pruneWith (keep : Src.NatSet) (P : Program) (i : Nat × List Nat)
 theorem firRun_pruneUnreachable (P : Program) (i : Nat × List Nat) :
     firRun (pruneUnreachable P) i = firRun P i := firRun_pruneWith _ P i
 
+theorem run_call_pruneWith (keep : Src.NatSet) (P : Program) {f : FunId}
+    (hf : f ∈ P.exports) (args : List Val) (k : Nat) :
+    Fir.run (pruneWith keep P) k f args = Fir.run P k f args := by
+  unfold pruneWith; split
+  · rename_i hCl
+    have hKeep : keep.contains f = true :=
+      (List.all_eq_true.mp (Bool.and_eq_true_iff.mp hCl).1) f hf
+    rw [Fir.run_eq, Fir.run_eq]
+    exact (eval_prune_eq hCl k).1 f args hKeep
+  · rfl
+
+theorem inlineRoundWith_call_sim {P : Program} {hot : Src.NatSet} {fenv : InlineEnv}
+    (hValid : ValidEnv P fenv) (fid : FunId) (args : List Val) :
+    Sim Eq roundClock (fun k => Fir.run P k fid args)
+      (fun k => Fir.run (inlineRoundWith hot fenv P) k fid args) where
+  forward k hk := by
+    have hm : Agrees (Fir.evalCall (inlineRoundWith hot fenv P) k fid args)
+        (Fir.evalCall P k fid args) := (eval_all hValid true k).1 fid args
+    rw [Fir.run_eq] at hk
+    refine ⟨k, ?_⟩
+    rw [Fir.run_eq, Fir.run_eq, hm hk]
+    exact Result.Refines.refl (fun _ => rfl)
+  timeout k' ht := by
+    have hm : Agrees (Fir.evalCall P (roundClock k') fid args)
+        (Fir.evalCall (inlineRoundWith hot fenv P) k' fid args) := (eval_all hValid false k').1 fid args
+    rw [Fir.run_eq] at ht
+    cases hE : Fir.run (inlineRoundWith hot fenv P) k' fid args with
+    | timeout => exact Or.inl rfl
+    | resource f => exact Or.inr ⟨f, rfl⟩
+    | ok v => rw [Fir.run_eq] at hE; have := hm (by simp [hE]); rw [ht, hE] at this; cases this
+    | trap => rw [Fir.run_eq] at hE; have := hm (by simp [hE]); rw [ht, hE] at this; cases this
+    | stuck => rw [Fir.run_eq] at hE; have := hm (by simp [hE]); rw [ht, hE] at this; cases this
+
 /-! ## Top-level `Sim`, `Retained`, and `Refines` -/
 
 theorem inlineRoundWith_sim {P : Program} {hot : Src.NatSet} {fenv : InlineEnv}
@@ -1398,6 +1431,67 @@ theorem inlineRoundWith_sim {P : Program} {hot : Src.NatSet} {fenv : InlineEnv}
           exact Sim.bindStuck (hCall f (litArgs (ns.take fd.params.length))) fun _ _ _ => rfl
 
 def clockMap (k : Nat) : Nat := roundClock (roundClock k)
+
+theorem pruneWith_export_fun? (keep : Src.NatSet) (P : Program) {f : FunId} (hf : f ∈ P.exports) :
+    (pruneWith keep P).fun? f = P.fun? f := by
+  unfold pruneWith
+  split
+  · rename_i hCl
+    have hKeep : keep.contains f = true :=
+      (List.all_eq_true.mp (Bool.and_eq_true_iff.mp hCl).1) f hf
+    exact pruneMap_get? keep P.funs 0 1 f (by simpa using hKeep)
+  · rfl
+
+theorem pruneUnreachable_export_fun? (P : Program) {f : FunId} (hf : f ∈ P.exports) :
+    (pruneUnreachable P).fun? f = P.fun? f :=
+  pruneWith_export_fun? _ P hf
+
+theorem run_export_fun_params (P : Program) {f : FunId} {fd : Fun}
+    (hf : f ∈ P.exports) (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  unfold run
+  let P0 := pruneUnreachable P
+  let P1 := inlineRound P0
+  let P1p := pruneUnreachable P1
+  let P2 := inlineRound P1p
+  have hf0 : f ∈ P0.exports := by simpa [P0, pruneUnreachable_exports] using hf
+  have hf1 : f ∈ P1.exports := by simpa [P1, inlineRound, inlineRoundWith_exports] using hf0
+  have hf1p : f ∈ P1p.exports := by simpa [P1p, pruneUnreachable_exports] using hf1
+  have hf2 : f ∈ P2.exports := by simpa [P2, inlineRound, inlineRoundWith_exports] using hf1p
+  have h0 : P0.fun? f = some fd := (pruneUnreachable_export_fun? P hf).trans hfd
+  obtain ⟨b1, h1⟩ := inlineRoundWith_fun?_some _ _ P0 h0
+  have h1p : P1p.fun? f = some (inlineFun _ f fd b1).1 := (pruneUnreachable_export_fun? P1 hf1).trans h1
+  obtain ⟨b2, h2⟩ := inlineRoundWith_fun?_some _ _ P1p h1p
+  have h2p : (pruneUnreachable P2).fun? f = some (inlineFun _ f (inlineFun _ f fd b1).1 b2).1 :=
+    (pruneUnreachable_export_fun? P2 hf2).trans h2
+  exact ⟨_, h2p, by simp [inlineFun_params]⟩
+
+theorem run_export_call_sim (P : Program) {f : FunId} (hf : f ∈ P.exports) (args : List Val) :
+    Sim Eq clockMap (fun k => Fir.run P k f args) (fun k => Fir.run (run P) k f args) := by
+  unfold run
+  let P0 := pruneUnreachable P
+  let P1 := inlineRound P0
+  let P1p := pruneUnreachable P1
+  let P2 := inlineRound P1p
+  have hf0 : f ∈ P0.exports := by simpa [P0, pruneUnreachable_exports] using hf
+  have hf1 : f ∈ P1.exports := by simpa [P1, inlineRound, inlineRoundWith_exports] using hf0
+  have hf1p : f ∈ P1p.exports := by simpa [P1p, pruneUnreachable_exports] using hf1
+  have hf2 : f ∈ P2.exports := by simpa [P2, inlineRound, inlineRoundWith_exports] using hf1p
+  have s1 : Sim Eq roundClock (fun k => Fir.run P k f args) (fun k => Fir.run P1p k f args) := by
+    have h0 : (fun k => Fir.run P0 k f args) = (fun k => Fir.run P k f args) :=
+      funext fun k => run_call_pruneWith _ P hf args k
+    have h1 : (fun k => Fir.run P1p k f args) = (fun k => Fir.run P1 k f args) :=
+      funext fun k => run_call_pruneWith _ P1 hf1 args k
+    rw [← h0, h1]
+    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid P0 _ _) f args
+  have s2 : Sim Eq roundClock (fun k => Fir.run P1p k f args)
+      (fun k => Fir.run (pruneUnreachable P2) k f args) := by
+    have h2 : (fun k => Fir.run (pruneUnreachable P2) k f args) = (fun k => Fir.run P2 k f args) :=
+      funext fun k => run_call_pruneWith _ P2 hf2 args k
+    rw [h2]
+    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid P1p _ _) f args
+  exact (Sim.comp (Fir.run_mono (pruneUnreachable P2) f args) s1 s2).mono
+    fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 
 theorem inlineRound_sim (P : Program) (i : Nat × List Nat) :
     Sim Eq roundClock (firRun P i) (firRun (inlineRound P) i) :=

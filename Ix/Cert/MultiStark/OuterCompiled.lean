@@ -49,9 +49,19 @@ def nextPow2Fuel : Nat → Nat → Nat → Nat
 
 def nextPow2 (n : Nat) : Nat := nextPow2Fuel 64 n 1
 
-/-- Concatenate two `ByteArray`s using the native `ByteArray.copySlice` primitive. -/
+/-- Append `rem` bytes from `b` starting at offset `i` onto `acc` using only grounded
+`Array` primitives (`push`, `size`, `getD`). -/
+def appendBytesLoop (b : ByteArray) : Nat → Nat → ByteArray → ByteArray
+  | _, 0, acc => acc
+  | i, rem + 1, acc => appendBytesLoop b (i + 1) rem (acc.push (b.data.getD i 0))
+
+/-- Concatenate two `ByteArray`s using only grounded `Array` primitives. -/
 @[inline] def appendBytes (a b : ByteArray) : ByteArray :=
-  ByteArray.copySlice b 0 a a.size b.size
+  appendBytesLoop b 0 b.size a
+
+/-- Extract `len` bytes from `bs` starting at offset `start` using only grounded `Array` primitives. -/
+@[inline] def extractBytes (bs : ByteArray) (start len : Nat) : ByteArray :=
+  appendBytesLoop bs start len (ByteArray.emptyWithCapacity len)
 
 /-- Byte equality loop over `0 .. rem - 1`. -/
 def bytesEqLoop (a b : ByteArray) : Nat → Nat → Bool
@@ -500,8 +510,105 @@ structure Key32 where
   preprocessedIndices : Array (Option Nat)
   deriving Inhabited
 
-abbrev ShardProof32 : Type :=
-  Proof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest)
+/-- 2D matrix of `F32` rows wrapped in a 1-field structure so nested arrays stay ≤ 2D for `SrcShape`. -/
+structure MatF32 where
+  rows : Array (Array F32)
+  deriving Inhabited
+
+def MatF32.empty : MatF32 := ⟨#[]⟩
+
+/-- 2D matrix of `E32` rows wrapped in a 1-field structure so nested arrays stay ≤ 2D for `SrcShape`. -/
+structure MatE32 where
+  rows : Array (Array E32)
+  deriving Inhabited
+
+def MatE32.empty : MatE32 := ⟨#[]⟩
+
+/-- Monomorphic `BatchOpening` using `Array MatF32` (≤ 2D arrays). -/
+structure BatchOpening32 where
+  openedValues : Array MatF32
+  openingProof : PrunedPaths Digest
+
+/-- Monomorphic `FriProof` using `Array BatchOpening32` (≤ 2D arrays). -/
+structure FriProof32 where
+  commitPhaseCommits : Array Digest
+  commitPhaseOpenings : Array (CommitPhaseStep E32 (PrunedPaths Digest))
+  commitPowWitnesses : Array F32
+  queryPowWitness : F32
+  finalPoly : Array E32
+  inputOpenings : Array BatchOpening32
+
+/-- Monomorphic `Proof` using `Array MatE32` and `FriProof32` (≤ 2D arrays). -/
+structure ShardProof32 where
+  active : Array Bool
+  stage1Commit : Digest
+  stage2Commit : Digest
+  quotientCommit : Digest
+  intermediateAccumulators : Array E32
+  logDegrees : Array Nat
+  quotientOpened : Array MatE32
+  preprocessedOpened : Array MatE32
+  stage1Opened : Array MatE32
+  stage2Opened : Array MatE32
+  openingProof : FriProof32
+
+/-- Structural `List.getD` on `List Nat` without `GetElem?` / `panicWithPosWithDecl`. -/
+def listGetDNat : List Nat → Nat → Nat → Nat
+  | [], _, d => d
+  | x :: _, 0, _ => x
+  | _ :: xs, n + 1, d => listGetDNat xs n d
+
+/-- Structural `List.getD` on `ClaimShape` (`List (List MatrixShape)`). -/
+def listGetDMatShapes : List (List MatrixShape) → Nat → List MatrixShape → List MatrixShape
+  | [], _, d => d
+  | x :: _, 0, _ => x
+  | _ :: xs, n + 1, d => listGetDMatShapes xs n d
+
+/-- Structural `List.getD` on `List (Array E32)`. -/
+def listGetDE32Arr : List (Array E32) → Nat → Array E32 → Array E32
+  | [], _, d => d
+  | x :: _, 0, _ => x
+  | _ :: xs, n + 1, d => listGetDE32Arr xs n d
+
+/-- Grounded `Array.toList` for `Array Dimensions` using only `Array.size` and `Array.getInternal`. -/
+def arrayToListDimsRev (xs : Array Dimensions) : Nat → List Dimensions → List Dimensions
+  | 0, acc => acc
+  | rem + 1, acc =>
+    if h : rem < xs.size then arrayToListDimsRev xs rem (xs[rem] :: acc)
+    else arrayToListDimsRev xs rem acc
+
+@[inline] def arrayToListDims (xs : Array Dimensions) : List Dimensions :=
+  arrayToListDimsRev xs xs.size []
+
+/-- Grounded `Array.toList` for `Array Digest` using only `Array.size` and `Array.getInternal`. -/
+def arrayToListDigestRev (xs : Array Digest) : Nat → List Digest → List Digest
+  | 0, acc => acc
+  | rem + 1, acc =>
+    if h : rem < xs.size then arrayToListDigestRev xs rem (xs[rem] :: acc)
+    else arrayToListDigestRev xs rem acc
+
+@[inline] def arrayToListDigest (xs : Array Digest) : List Digest :=
+  arrayToListDigestRev xs xs.size []
+
+/-- Grounded `Array.toList` for `Array (Array F32)` using only `Array.size` and `Array.getInternal`. -/
+def arrayToListF32RowsRev (xs : Array (Array F32)) : Nat → List (Array F32) → List (Array F32)
+  | 0, acc => acc
+  | rem + 1, acc =>
+    if h : rem < xs.size then arrayToListF32RowsRev xs rem (xs[rem] :: acc)
+    else arrayToListF32RowsRev xs rem acc
+
+@[inline] def arrayToListF32Rows (xs : Array (Array F32)) : List (Array F32) :=
+  arrayToListF32RowsRev xs xs.size []
+
+/-- Grounded `Array.toList` for `Array (Array E32)` using only `Array.size` and `Array.getInternal`. -/
+def arrayToListE32RowsRev (xs : Array (Array E32)) : Nat → List (Array E32) → List (Array E32)
+  | 0, acc => acc
+  | rem + 1, acc =>
+    if h : rem < xs.size then arrayToListE32RowsRev xs rem (xs[rem] :: acc)
+    else arrayToListE32RowsRev xs rem acc
+
+@[inline] def arrayToListE32Rows (xs : Array (Array E32)) : List (Array E32) :=
+  arrayToListE32RowsRev xs xs.size []
 
 /-- Exact key parameters admitted by `OuterCompact.outerAccepts false "balanced"`. -/
 def balancedKeyParams : KeyParams where
@@ -532,9 +639,9 @@ def balancedKeyParams : KeyParams where
 
 @[inline] def readU32W (bs : ByteArray) (pos : Nat) : Option (UInt32 × Nat) :=
   if h : pos + 3 < bs.size then
-    let b0 := (bs.get pos (by omega)).toUInt32
-    let b1 := (bs.get (pos + 1) (by omega)).toUInt32
-    let b2 := (bs.get (pos + 2) (by omega)).toUInt32
+    let b0 := (bs.get pos (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt h)))).toUInt32
+    let b1 := (bs.get (pos + 1) (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt h))).toUInt32
+    let b2 := (bs.get (pos + 2) (Nat.lt_of_succ_lt h)).toUInt32
     let b3 := (bs.get (pos + 3) h).toUInt32
     some (b0 ||| (b1 <<< 8) ||| (b2 <<< 16) ||| (b3 <<< 24), pos + 4)
   else none
@@ -1344,11 +1451,11 @@ def readOodMatrix (bs : ByteArray) (width : Nat) :
       | none => none
 
 def readOodRound32 (bs : ByteArray) :
-    List (Nat × Nat) → Nat → Array (Array (Array E32)) → Option (Array (Array (Array E32)) × Nat)
+    List (Nat × Nat) → Nat → Array MatE32 → Option (Array MatE32 × Nat)
   | [], pos, acc => some (acc, pos)
   | (pts, width) :: rest, pos, acc =>
     match readOodMatrix bs width pts pos (Array.emptyWithCapacity pts) with
-    | some (mat, p1) => readOodRound32 bs rest p1 (acc.push mat)
+    | some (mat, p1) => readOodRound32 bs rest p1 (acc.push ⟨mat⟩)
     | none => none
 
 def readPrunedHashes32 (bs : ByteArray) (pos : Nat) : Option (PrunedPaths Digest × Nat) :=
@@ -1372,16 +1479,16 @@ def readQueryInputRows (bs : ByteArray) :
       | none => none
 
 def readBatchOpeningQueries (bs : ByteArray) (ws : List Nat) :
-    Nat → Nat → Array (Array (Array F32)) → Option (Array (Array (Array F32)) × Nat)
+    Nat → Nat → Array MatF32 → Option (Array MatF32 × Nat)
   | 0, pos, acc => some (acc, pos)
   | q + 1, pos, acc =>
     match readQueryInputRows bs ws pos (Array.emptyWithCapacity ws.length) with
-    | some (qRows, p1) => readBatchOpeningQueries bs ws q p1 (acc.push qRows)
+    | some (qRows, p1) => readBatchOpeningQueries bs ws q p1 (acc.push ⟨qRows⟩)
     | none => none
 
 def readInputOpenings32 (bs : ByteArray) (numQueries : Nat) :
-    List (List Nat) → Nat → Array (BatchOpening F32 (PrunedPaths Digest)) →
-    Option (Array (BatchOpening F32 (PrunedPaths Digest)) × Nat)
+    List (List Nat) → Nat → Array BatchOpening32 →
+    Option (Array BatchOpening32 × Nat)
   | [], pos, acc => some (acc, pos)
   | ws :: rest, pos, acc =>
     match readBatchOpeningQueries bs ws numQueries pos (Array.emptyWithCapacity numQueries) with
@@ -1601,11 +1708,11 @@ def pushE32MatLoop (mat : Array (Array E32)) : Nat → Nat → ByteArray → Byt
       pushE32MatLoop mat (i + 1) rem (pushE32ArrayLoop row 0 row.size buf)
     else buf
 
-def pushOodRoundLoop (r : Array (Array (Array E32))) : Nat → Nat → ByteArray → ByteArray
+def pushOodRoundLoop (r : Array MatE32) : Nat → Nat → ByteArray → ByteArray
   | _, 0, buf => buf
   | i, rem + 1, buf =>
     if h : i < r.size then
-      let mat := r[i]
+      let mat := r[i].rows
       pushOodRoundLoop r (i + 1) rem (pushE32MatLoop mat 0 mat.size buf)
     else buf
 
@@ -1617,11 +1724,11 @@ def pushF32MatLoop (mat : Array (Array F32)) : Nat → Nat → ByteArray → Byt
       pushF32MatLoop mat (i + 1) rem (pushF32ArrayLoop row 0 row.size buf)
     else buf
 
-def pushF32CubeLoop (cube : Array (Array (Array F32))) : Nat → Nat → ByteArray → ByteArray
+def pushF32CubeLoop (cube : Array MatF32) : Nat → Nat → ByteArray → ByteArray
   | _, 0, buf => buf
   | i, rem + 1, buf =>
     if h : i < cube.size then
-      let mat := cube[i]
+      let mat := cube[i].rows
       pushF32CubeLoop cube (i + 1) rem (pushF32MatLoop mat 0 mat.size buf)
     else buf
 
@@ -1635,7 +1742,7 @@ def pushStepAritiesLoop (steps : Array (CommitPhaseStep E32 (PrunedPaths Digest)
     if h : i < steps.size then pushStepAritiesLoop steps (i + 1) rem (pushU8 buf steps[i].logArity)
     else buf
 
-def pushInputOpeningsLoop (ops : Array (BatchOpening F32 (PrunedPaths Digest))) :
+def pushInputOpeningsLoop (ops : Array BatchOpening32) :
     Nat → Nat → ByteArray → ByteArray
   | _, 0, buf => buf
   | i, rem + 1, buf =>
@@ -1892,13 +1999,13 @@ def makeLeavesF32 (dims : List Dimensions) (top : Nat) :
     { index, rows, digest := groupDigestF32 dims rows top, below := [(index, [])] } ::
       makeLeavesF32 dims top rest
 
-def zipQueriesF32 (indices : Array Nat) (openedRows : Array (Array (Array F32))) :
+def zipQueriesF32 (indices : Array Nat) (openedRows : Array MatF32) :
     Nat → Nat → List (Nat × List (Array F32))
   | _, 0 => []
   | q, rem + 1 =>
     if h1 : q < indices.size then
       if h2 : q < openedRows.size then
-        (indices[q], openedRows[q].toList) :: zipQueriesF32 indices openedRows (q + 1) rem
+        (indices[q], arrayToListF32Rows openedRows[q].rows) :: zipQueriesF32 indices openedRows (q + 1) rem
       else []
     else []
 
@@ -1909,14 +2016,15 @@ def parentNodeF32 (dims : List Dimensions) (h : Nat) (node : PrunedNodeF32)
   rows := node.rows
   below := addSibling32 sibling node.below ++ belowSibling
 
-def ascendF32 (dims : List Dimensions) (h : Nat) :
-    List PrunedNodeF32 → List Digest → Option (List PrunedNodeF32 × List Digest)
-  | [], supplied => some ([], supplied)
-  | node :: nodes, supplied =>
+def ascendF32Fuel (dims : List Dimensions) (h : Nat) :
+    Nat → List PrunedNodeF32 → List Digest → Option (List PrunedNodeF32 × List Digest)
+  | _, [], supplied => some ([], supplied)
+  | 0, _, _ => none
+  | fuel + 1, node :: nodes, supplied =>
     match nodes with
     | next :: rest =>
       if node.index / 2 == next.index / 2 then
-        match ascendF32 dims h rest supplied with
+        match ascendF32Fuel dims h fuel rest supplied with
         | none => none
         | some (parents, sup') =>
           let below := addSibling32 node.digest next.below
@@ -1925,7 +2033,7 @@ def ascendF32 (dims : List Dimensions) (h : Nat) :
         match supplied with
         | [] => none
         | sibling :: sup1 =>
-          match ascendF32 dims h nodes sup1 with
+          match ascendF32Fuel dims h fuel nodes sup1 with
           | none => none
           | some (parents, sup2) => some (parentNodeF32 dims h node sibling [] :: parents, sup2)
     | [] =>
@@ -1937,7 +2045,7 @@ def walkF32 (dims : List Dimensions) :
     Nat → List PrunedNodeF32 → List Digest → Option (List PrunedNodeF32 × List Digest)
   | 0, nodes, supplied => some (nodes, supplied)
   | h + 1, nodes, supplied =>
-    match ascendF32 dims h nodes supplied with
+    match ascendF32Fuel dims h nodes.length nodes supplied with
     | none => none
     | some (parents, sup') => walkF32 dims h parents sup'
 
@@ -1946,7 +2054,7 @@ def flattenBelowF32 : List PrunedNodeF32 → List (Nat × List Digest)
   | nd :: rest => nd.below ++ flattenBelowF32 rest
 
 def verifyOpeningsF32Loop (root : Digest) (dimsList : List Dimensions) (top : Nat)
-    (indices : Array Nat) (openedRows : Array (Array (Array F32)))
+    (indices : Array Nat) (openedRows : Array MatF32)
     (found : List (Nat × List Digest)) : Nat → Nat → Bool
   | _, 0 => true
   | q, rem + 1 =>
@@ -1957,7 +2065,7 @@ def verifyOpeningsF32Loop (root : Digest) (dimsList : List Dimensions) (top : Na
         | none => false
         | some revPath =>
           let path := revPath.reverse
-          let rowsList := openedRows[q].toList
+          let rowsList := arrayToListF32Rows openedRows[q].rows
           let ok := widthsMatchF32 dimsList rowsList && path.length == top &&
             decide (index < 2 ^ top) &&
             digestBeq (climbF32 dimsList rowsList top index (groupDigestF32 dimsList rowsList top) path) root
@@ -1967,14 +2075,14 @@ def verifyOpeningsF32Loop (root : Digest) (dimsList : List Dimensions) (top : Na
     else false
 
 def verifyInputMmcs32 (root : Digest) (dims : Array Dimensions) (indices : Array Nat)
-    (openedRows : Array (Array (Array F32))) (proof : PrunedPaths Digest) : Bool :=
+    (openedRows : Array MatF32) (proof : PrunedPaths Digest) : Bool :=
   if dims.size == 0 || openedRows.size != indices.size then false
   else
-    let dimsList := dims.toList
+    let dimsList := arrayToListDims dims
     let top := dimsMaxLogHeight dimsList
     let queries := zipQueriesF32 indices openedRows 0 indices.size
     let leaves := makeLeavesF32 dimsList top (eraseRepsF32 (sortQueriesF32 queries))
-    match walkF32 dimsList top leaves proof.siblingHashes.toList with
+    match walkF32 dimsList top leaves (arrayToListDigest proof.siblingHashes) with
     | some (nodes, []) =>
       let found := flattenBelowF32 nodes
       verifyOpeningsF32Loop root dimsList top indices openedRows found 0 indices.size
@@ -2043,13 +2151,13 @@ def makeLeavesE32 (dims : List Dimensions) (top : Nat) :
     { index, rows, digest := groupDigestE32 dims rows top, below := [(index, [])] } ::
       makeLeavesE32 dims top rest
 
-def zipQueriesE32 (indices : Array Nat) (openedRows : Array (Array (Array E32))) :
+def zipQueriesE32 (indices : Array Nat) (openedRows : Array MatE32) :
     Nat → Nat → List (Nat × List (Array E32))
   | _, 0 => []
   | q, rem + 1 =>
     if h1 : q < indices.size then
       if h2 : q < openedRows.size then
-        (indices[q], openedRows[q].toList) :: zipQueriesE32 indices openedRows (q + 1) rem
+        (indices[q], arrayToListE32Rows openedRows[q].rows) :: zipQueriesE32 indices openedRows (q + 1) rem
       else []
     else []
 
@@ -2060,14 +2168,15 @@ def parentNodeE32 (dims : List Dimensions) (h : Nat) (node : PrunedNodeE32)
   rows := node.rows
   below := addSibling32 sibling node.below ++ belowSibling
 
-def ascendE32 (dims : List Dimensions) (h : Nat) :
-    List PrunedNodeE32 → List Digest → Option (List PrunedNodeE32 × List Digest)
-  | [], supplied => some ([], supplied)
-  | node :: nodes, supplied =>
+def ascendE32Fuel (dims : List Dimensions) (h : Nat) :
+    Nat → List PrunedNodeE32 → List Digest → Option (List PrunedNodeE32 × List Digest)
+  | _, [], supplied => some ([], supplied)
+  | 0, _, _ => none
+  | fuel + 1, node :: nodes, supplied =>
     match nodes with
     | next :: rest =>
       if node.index / 2 == next.index / 2 then
-        match ascendE32 dims h rest supplied with
+        match ascendE32Fuel dims h fuel rest supplied with
         | none => none
         | some (parents, sup') =>
           let below := addSibling32 node.digest next.below
@@ -2076,7 +2185,7 @@ def ascendE32 (dims : List Dimensions) (h : Nat) :
         match supplied with
         | [] => none
         | sibling :: sup1 =>
-          match ascendE32 dims h nodes sup1 with
+          match ascendE32Fuel dims h fuel nodes sup1 with
           | none => none
           | some (parents, sup2) => some (parentNodeE32 dims h node sibling [] :: parents, sup2)
     | [] =>
@@ -2088,7 +2197,7 @@ def walkE32 (dims : List Dimensions) :
     Nat → List PrunedNodeE32 → List Digest → Option (List PrunedNodeE32 × List Digest)
   | 0, nodes, supplied => some (nodes, supplied)
   | h + 1, nodes, supplied =>
-    match ascendE32 dims h nodes supplied with
+    match ascendE32Fuel dims h nodes.length nodes supplied with
     | none => none
     | some (parents, sup') => walkE32 dims h parents sup'
 
@@ -2097,7 +2206,7 @@ def flattenBelowE32 : List PrunedNodeE32 → List (Nat × List Digest)
   | nd :: rest => nd.below ++ flattenBelowE32 rest
 
 def verifyOpeningsE32Loop (root : Digest) (dimsList : List Dimensions) (top : Nat)
-    (indices : Array Nat) (openedRows : Array (Array (Array E32)))
+    (indices : Array Nat) (openedRows : Array MatE32)
     (found : List (Nat × List Digest)) : Nat → Nat → Bool
   | _, 0 => true
   | q, rem + 1 =>
@@ -2108,7 +2217,7 @@ def verifyOpeningsE32Loop (root : Digest) (dimsList : List Dimensions) (top : Na
         | none => false
         | some revPath =>
           let path := revPath.reverse
-          let rowsList := openedRows[q].toList
+          let rowsList := arrayToListE32Rows openedRows[q].rows
           let ok := widthsMatchE32 dimsList rowsList && path.length == top &&
             decide (index < 2 ^ top) &&
             digestBeq (climbE32 dimsList rowsList top index (groupDigestE32 dimsList rowsList top) path) root
@@ -2118,14 +2227,14 @@ def verifyOpeningsE32Loop (root : Digest) (dimsList : List Dimensions) (top : Na
     else false
 
 def verifyFriMmcs32 (root : Digest) (dims : Array Dimensions) (indices : Array Nat)
-    (openedRows : Array (Array (Array E32))) (proof : PrunedPaths Digest) : Bool :=
+    (openedRows : Array MatE32) (proof : PrunedPaths Digest) : Bool :=
   if dims.size == 0 || openedRows.size != indices.size then false
   else
-    let dimsList := dims.toList
+    let dimsList := arrayToListDims dims
     let top := dimsMaxLogHeight dimsList
     let queries := zipQueriesE32 indices openedRows 0 indices.size
     let leaves := makeLeavesE32 dimsList top (eraseRepsE32 (sortQueriesE32 queries))
-    match walkE32 dimsList top leaves proof.siblingHashes.toList with
+    match walkE32 dimsList top leaves (arrayToListDigest proof.siblingHashes) with
     | some (nodes, []) =>
       let found := flattenBelowE32 nodes
       verifyOpeningsE32Loop root dimsList top indices openedRows found 0 indices.size
@@ -2438,12 +2547,12 @@ def sampleTensorSchedule32 (s : ChallengerState) (maxW maxO : Nat) :
     TensorSchedule E32 × ChallengerState :=
   let kCol := tensorNumChallenges32 maxW
   let kOpen := tensorNumChallenges32 maxO
-  let (colChals, s1) := sampleExtMany32 kCol s
-  let (openChals, s2) := sampleExtMany32 kOpen s1
-  ({ colChallenges := colChals.toArray
-     openChallenges := openChals.toArray
-     colWeights := tensorWeights32 colChals maxW
-     openWeights := tensorWeights32 openChals maxO }, s2)
+  let p1 := sampleExtMany32 kCol s
+  let p2 := sampleExtMany32 kOpen p1.2
+  ({ colChallenges := p1.1.toArray
+     openChallenges := p2.1.toArray
+     colWeights := tensorWeights32 p1.1 maxW
+     openWeights := tensorWeights32 p2.1 maxO }, p2.2)
 
 def observeE32Array (xs : Array E32) : Nat → Nat → ChallengerState → ChallengerState
   | _, 0, s => s
@@ -2466,20 +2575,20 @@ def commitPhase32 (commitPowBits : Nat) (commits : Array Digest) (witnesses : Ar
 
 def transcriptFromTensorMulti32 (s : ChallengerState) (params : FriParams)
     (shape : ClaimShape) (arities : List Nat) (values : Array E32)
-    (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest)) :
+    (proof : FriProof32) :
     TensorChallenges E32 :=
   let n := logMaxHeight32 params.logBlowup shape
   let s0 := observeE32Array values 0 values.size s
-  let (sched, s1) := sampleTensorSchedule32 s0 (maxWidth32 shape)
+  let pSched := sampleTensorSchedule32 s0 (maxWidth32 shape)
     (maxOpeningsPerHeight32 params.logBlowup shape)
-  let (betas, cOk, s2) := commitPhase32 params.commitPowBits proof.commitPhaseCommits
-    proof.commitPowWitnesses arities.length s1
-  let s3 := observeArities32 arities (observeE32Array proof.finalPoly 0 proof.finalPoly.size s2)
-  let (qOk, s4) := chalCheckWitness s3 params.queryPowBits proof.queryPowWitness
-  { schedule := sched
-    betas := betas
-    powOk := cOk && qOk
-    indices := chalSampleIndices n params.numQueries s4 (Array.emptyWithCapacity params.numQueries) }
+  let pCommit := commitPhase32 params.commitPowBits proof.commitPhaseCommits
+    proof.commitPowWitnesses arities.length pSched.2
+  let s3 := observeArities32 arities (observeE32Array proof.finalPoly 0 proof.finalPoly.size pCommit.2.2)
+  let pQuery := chalCheckWitness s3 params.queryPowBits proof.queryPowWitness
+  { schedule := pSched.1
+    betas := pCommit.1
+    powOk := pCommit.2.1 && pQuery.1
+    indices := chalSampleIndices n params.numQueries pQuery.2 (Array.emptyWithCapacity params.numQueries) }
 
 /-! ### Query Arithmetic & Folding -/
 
@@ -2494,15 +2603,15 @@ def tensorColAccLoop (colWeights values : Array E32) (opened : Array F32) (valSt
     tensorColAccLoop colWeights values opened valStart (c + 1) rem (E32.add acc term)
 
 def reducedOpeningOpsLoop (sched : TensorSchedule E32) (points values : Array E32)
-    (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest)) (t : Nat) (x : E32) :
+    (proof : FriProof32) (t : Nat) (x : E32) :
     List OpeningRef → Nat → E32 → E32
   | [], _, acc => acc
   | o :: rest, oIdx, acc =>
     let z := points.getD o.pointIdx E32.zero
     let opened :=
-      match proof.inputOpenings[o.batch]? with
-      | some bo => (bo.openedValues.getD t #[]).getD o.matrix #[]
-      | none => #[]
+      if hb : o.batch < proof.inputOpenings.size then
+        (proof.inputOpenings[o.batch].openedValues.getD t MatF32.empty).rows.getD o.matrix #[]
+      else #[]
     let n := min o.width opened.size
     let colAcc := tensorColAccLoop sched.colWeights values opened o.valueStart 0 n E32.zero
     let ow := sched.openWeights.getD oIdx E32.zero
@@ -2518,7 +2627,7 @@ def buildLevelArr32 (logBlowup n : Nat) (shape : ClaimShape) (arities : List Nat
 
 def buildReducedOpenings32 (n : Nat) (arities : List Nat) (levelArr : Array (List OpeningRef))
     (sched : TensorSchedule E32) (points values : Array E32)
-    (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest)) (t index : Nat) :
+    (proof : FriProof32) (t index : Nat) :
     Nat → Nat → Array E32 → Array E32
   | _, 0, acc => acc
   | r, rem + 1, acc =>
@@ -2562,19 +2671,18 @@ def foldRowMulti32 (n : Nat) : Nat → Nat → Nat → E32 → Array E32 → E32
     let next := foldRowStepLoop n curLevel groupIdx a beta evals 0 half (Array.emptyWithCapacity half)
     foldRowMulti32 n a (curLevel + 1) groupIdx (E32.mul beta beta) next
 
-def siblingsMulti32 (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest))
-    (i t : Nat) : Array E32 :=
-  match proof.commitPhaseOpenings[i]? with
-  | some o => o.siblingValues.getD t #[]
-  | none => #[]
+def siblingsMulti32 (proof : FriProof32) (i t : Nat) : Array E32 :=
+  if hi : i < proof.commitPhaseOpenings.size then
+    proof.commitPhaseOpenings[i].siblingValues.getD t #[]
+  else #[]
 
 def foldChainMulti32 (n : Nat) (arities : List Nat) (ros : Array E32)
-    (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest))
+    (proof : FriProof32)
     (betas : Array E32) (t index : Nat) : Nat → E32 × List (Array E32)
   | 0 => (ros.getD 0 E32.zero, [])
   | i + 1 =>
     let (prevVal, prevRows) := foldChainMulti32 n arities ros proof betas t index i
-    let a := arities.getD i 1
+    let a := listGetDNat arities i 1
     let cum := cumLogArity32 arities i
     let groupIdx := index >>> (cum + a)
     let idxInGroup := (index >>> cum) % 2 ^ a
@@ -2584,14 +2692,14 @@ def foldChainMulti32 (n : Nat) (arities : List Nat) (ros : Array E32)
       (E32.mul (E32.powTwo beta a) (ros.getD (i + 1) E32.zero))
     (folded, prevRows ++ [row])
 
-def openingWidthsOkLoop (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest))
+def openingWidthsOkLoop (proof : FriProof32)
     (t : Nat) : List OpeningRef → Bool
   | [] => true
   | o :: rest =>
     let opened :=
-      match proof.inputOpenings[o.batch]? with
-      | some bo => (bo.openedValues.getD t #[]).getD o.matrix #[]
-      | none => #[]
+      if hb : o.batch < proof.inputOpenings.size then
+        (proof.inputOpenings[o.batch].openedValues.getD t MatF32.empty).rows.getD o.matrix #[]
+      else #[]
     if opened.size == o.width then openingWidthsOkLoop proof t rest else false
 
 def pointsDistinctLoop (n index : Nat) (points : Array E32) : List PointRef → Nat → Bool
@@ -2603,7 +2711,7 @@ def pointsDistinctLoop (n index : Nat) (points : Array E32) : List PointRef → 
 
 def checkQueryTensorMulti32 (params : FriParams) (shape : ClaimShape) (arities : List Nat)
     (levelArr : Array (List OpeningRef)) (points values : Array E32)
-    (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest))
+    (proof : FriProof32)
     (ch : TensorChallenges E32) (t index : Nat) : QueryResultMulti E32 :=
   let n := logMaxHeight32 params.logBlowup shape
   let rounds := arities.length
@@ -2620,7 +2728,7 @@ def checkQueryTensorMulti32 (params : FriParams) (shape : ClaimShape) (arities :
 
 def checkAllQueriesLoop (params : FriParams) (shape : ClaimShape) (arities : List Nat)
     (levelArr : Array (List OpeningRef)) (points values : Array E32)
-    (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest))
+    (proof : FriProof32)
     (ch : TensorChallenges E32) :
     Nat → Nat → Array (QueryResultMulti E32) → Array (QueryResultMulti E32)
   | _, 0, acc => acc
@@ -2652,43 +2760,49 @@ def shiftIndicesLoop (indices : Array Nat) (shift : Nat) :
     shiftIndicesLoop indices shift (t + 1) rem (acc.push (indices.getD t 0 >>> shift))
 
 def inputChecksLoop32 (params : FriParams) (shape : ClaimShape) (n : Nat)
-    (commitments : Array Digest) (inputOpenings : Array (BatchOpening F32 (PrunedPaths Digest)))
+    (commitments : Array Digest) (inputOpenings : Array BatchOpening32)
     (indices : Array Nat) : Nat → Nat → Bool
   | _, 0 => true
   | b, rem + 1 =>
-    match commitments[b]?, inputOpenings[b]? with
-    | some root, some opening =>
-      let dims := batchDimsLoop params.logBlowup (shape.getD b []) #[]
-      let shift := n - dimsMaxLogHeight dims.toList
-      let shifted := shiftIndicesLoop indices shift 0 params.numQueries
-        (Array.emptyWithCapacity params.numQueries)
-      if verifyInputMmcs32 root dims shifted opening.openedValues opening.openingProof then
-        inputChecksLoop32 params shape n commitments inputOpenings indices (b + 1) rem
+    if h1 : b < commitments.size then
+      if h2 : b < inputOpenings.size then
+        let root := commitments[b]
+        let opening := inputOpenings[b]
+        let dims := batchDimsLoop params.logBlowup (listGetDMatShapes shape b []) #[]
+        let shift := n - dimsMaxLogHeight (arrayToListDims dims)
+        let shifted := shiftIndicesLoop indices shift 0 params.numQueries
+          (Array.emptyWithCapacity params.numQueries)
+        if verifyInputMmcs32 root dims shifted opening.openedValues opening.openingProof then
+          inputChecksLoop32 params shape n commitments inputOpenings indices (b + 1) rem
+        else false
       else false
-    | _, _ => false
+    else false
 
 def collectRoundRows (results : Array (QueryResultMulti E32)) (round : Nat) :
-    Nat → Nat → Array (Array (Array E32)) → Array (Array (Array E32))
+    Nat → Nat → Array MatE32 → Array MatE32
   | _, 0, acc => acc
   | t, rem + 1, acc =>
-    let row := (results.getD t { ok := false, rows := [] }).rows.getD round #[]
-    collectRoundRows results round (t + 1) rem (acc.push #[row])
+    let row := listGetDE32Arr (results.getD t { ok := false, rows := [] }).rows round #[]
+    collectRoundRows results round (t + 1) rem (acc.push ⟨#[row]⟩)
 
 def commitChecksMultiLoop32 (numQueries n : Nat) (arities : List Nat) (commits : Array Digest)
     (openings : Array (CommitPhaseStep E32 (PrunedPaths Digest)))
     (indices : Array Nat) (results : Array (QueryResultMulti E32)) : Nat → Nat → Bool
   | _, 0 => true
   | i, rem + 1 =>
-    match commits[i]?, openings[i]? with
-    | some root, some opening =>
-      let a := arities.getD i 1
-      let cumNext := cumLogArity32 arities (i + 1)
-      let shifted := shiftIndicesLoop indices cumNext 0 numQueries (Array.emptyWithCapacity numQueries)
-      let roundRows := collectRoundRows results i 0 numQueries (Array.emptyWithCapacity numQueries)
-      if verifyFriMmcs32 root #[⟨2 ^ a, n - cumNext⟩] shifted roundRows opening.openingProof then
-        commitChecksMultiLoop32 numQueries n arities commits openings indices results (i + 1) rem
+    if h1 : i < commits.size then
+      if h2 : i < openings.size then
+        let root := commits[i]
+        let opening := openings[i]
+        let a := listGetDNat arities i 1
+        let cumNext := cumLogArity32 arities (i + 1)
+        let shifted := shiftIndicesLoop indices cumNext 0 numQueries (Array.emptyWithCapacity numQueries)
+        let roundRows := collectRoundRows results i 0 numQueries (Array.emptyWithCapacity numQueries)
+        if verifyFriMmcs32 root #[⟨2 ^ a, n - cumNext⟩] shifted roundRows opening.openingProof then
+          commitChecksMultiLoop32 numQueries n arities commits openings indices results (i + 1) rem
+        else false
       else false
-    | _, _ => false
+    else false
 
 def friMatsOk (logBlowup logFinalHeight : Nat) : List MatrixShape → Bool
   | [] => true
@@ -2708,37 +2822,37 @@ def commitOpeningsShapeOk (arities : List Nat) (numQueries : Nat)
     (openings : Array (CommitPhaseStep E32 (PrunedPaths Digest))) : Nat → Nat → Bool
   | _, 0 => true
   | i, rem + 1 =>
-    match openings[i]? with
-    | some o =>
-      let a := arities.getD i 1
+    if hi : i < openings.size then
+      let o := openings[i]
+      let a := listGetDNat arities i 1
       if o.logArity == a && o.siblingValues.size == numQueries &&
           allSibSizesOk o.siblingValues (2 ^ a - 1) 0 o.siblingValues.size then
         commitOpeningsShapeOk arities numQueries openings (i + 1) rem
       else false
-    | none => false
+    else false
 
-def allOpenedMatCountsOk (vals : Array (Array (Array F32))) (want : Nat) : Nat → Nat → Bool
+def allOpenedMatCountsOk (vals : Array MatF32) (want : Nat) : Nat → Nat → Bool
   | _, 0 => true
   | i, rem + 1 =>
     if h : i < vals.size then
-      if vals[i].size == want then allOpenedMatCountsOk vals want (i + 1) rem else false
+      if vals[i].rows.size == want then allOpenedMatCountsOk vals want (i + 1) rem else false
     else true
 
 def inputOpeningsShapeOk (shape : ClaimShape) (numQueries : Nat)
-    (openings : Array (BatchOpening F32 (PrunedPaths Digest))) : Nat → Nat → Bool
+    (openings : Array BatchOpening32) : Nat → Nat → Bool
   | _, 0 => true
   | b, rem + 1 =>
-    match openings[b]? with
-    | some o =>
+    if hb : b < openings.size then
+      let o := openings[b]
       if o.openedValues.size == numQueries &&
-          allOpenedMatCountsOk o.openedValues (shape.getD b []).length 0 o.openedValues.size then
+          allOpenedMatCountsOk o.openedValues (listGetDMatShapes shape b []).length 0 o.openedValues.size then
         inputOpeningsShapeOk shape numQueries openings (b + 1) rem
       else false
-    | none => false
+    else false
 
 def shapeOkMultiArity32 (arities : List Nat) (params : FriParams) (shape : ClaimShape)
     (commitments : Array Digest) (points values : Array E32)
-    (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest)) : Bool :=
+    (proof : FriProof32) : Bool :=
   let n := logMaxHeight32 params.logBlowup shape
   let rounds := arities.length
   let flat := flattenShape32 shape
@@ -2762,7 +2876,7 @@ def shapeOkMultiArity32 (arities : List Nat) (params : FriParams) (shape : Claim
 
 def verifyClaimsFromTensorMultiArity32 (s : ChallengerState) (params : FriParams)
     (claims : Array (CommitmentOpening E32 Digest))
-    (proof : FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest)) : Bool :=
+    (proof : FriProof32) : Bool :=
   if !widthsUniform32Loop claims 0 claims.size then false
   else
     let shape := claimShape32 claims
@@ -2801,7 +2915,7 @@ def rowsOk32 (rows : Array (Array E32)) (count width : Nat) : Bool :=
 def preprocessedRows32 (sys : System F32 Digest) (proof : ShardProof32) (ci : Nat) :
     Array (Array E32) :=
   match sys.preprocessedIndices.getD ci none with
-  | some slot => proof.preprocessedOpened.getD slot #[]
+  | some slot => (proof.preprocessedOpened.getD slot MatE32.empty).rows
   | none => #[]
 
 def countSomePrepLoop (ps : Array (Option Nat)) : Nat → Nat → Nat → Nat
@@ -2829,11 +2943,11 @@ def activeShapeLoop (sys : System F32 Digest) (proof : ShardProof32) : List Nat 
       decide (k ≤ sys.maxLogDegree) &&
       decide (k + natLog2 qd ≤ sys.maxLogDegree) &&
       (c.preprocessedHeight == 0 || 2 ^ k == c.preprocessedHeight) &&
-      rowsOk32 (proof.stage1Opened.getD pos #[]) 2 c.mainWidth &&
-      rowsOk32 (proof.stage2Opened.getD pos #[]) 2 c.stage2Width &&
+      rowsOk32 (proof.stage1Opened.getD pos MatE32.empty).rows 2 c.mainWidth &&
+      rowsOk32 (proof.stage2Opened.getD pos MatE32.empty).rows 2 c.stage2Width &&
       ((sys.preprocessedIndices.getD ci none).isNone ||
         rowsOk32 (preprocessedRows32 sys proof ci) 2 c.preprocessedWidth) &&
-      rowsOk32 (proof.quotientOpened.getD pos #[]) 1 (qd * 3)
+      rowsOk32 (proof.quotientOpened.getD pos MatE32.empty).rows 1 (qd * 3)
     if ok then activeShapeLoop sys proof rest (pos + 1) else false
 
 def shapeOkStark32 (sys : System F32 Digest) (proof : ShardProof32) : Bool :=
@@ -2854,7 +2968,7 @@ def shapeOkStark32 (sys : System F32 Digest) (proof : ShardProof32) : Bool :=
 
 def residual32 (proof : ShardProof32) : E32 :=
   if h : 0 < proof.intermediateAccumulators.size then
-    proof.intermediateAccumulators[proof.intermediateAccumulators.size - 1]
+    proof.intermediateAccumulators[proof.intermediateAccumulators.size - 1]'(Nat.sub_lt h Nat.zero_lt_one)
   else E32.zero
 
 def observeCircuitsShape (cs : Array (Circuit F32)) :
@@ -2956,26 +3070,26 @@ def matrixOpening1 (k : Nat) (p0 : E32) (rows : Array (Array E32)) : MatrixOpeni
 def matrixOpening2 (k : Nat) (p0 p1 : E32) (rows : Array (Array E32)) : MatrixOpening E32 :=
   let pts :=
     if h1 : 1 < rows.size then
-      #[{ point := p0, values := rows[0] }, { point := p1, values := rows[1] }]
+      #[{ point := p0, values := rows[0]'(Nat.lt_trans Nat.zero_lt_one h1) }, { point := p1, values := rows[1] }]
     else if h0 : 0 < rows.size then
       #[{ point := p0, values := rows[0] }]
     else #[]
   { logDegree := k, points := pts }
 
-def traceOpeningsTwo (logDegrees : Array Nat) (opened : Array (Array (Array E32))) (zeta : E32) :
+def traceOpeningsTwo (logDegrees : Array Nat) (opened : Array MatE32) (zeta : E32) :
     Nat → Nat → Array (MatrixOpening E32) → Array (MatrixOpening E32)
   | _, 0, acc => acc
   | pos, rem + 1, acc =>
     let k := logDegrees.getD pos 0
-    let m := matrixOpening2 k zeta (nextPoint32 k zeta) (opened.getD pos #[])
+    let m := matrixOpening2 k zeta (nextPoint32 k zeta) (opened.getD pos MatE32.empty).rows
     traceOpeningsTwo logDegrees opened zeta (pos + 1) rem (acc.push m)
 
-def traceOpeningsOne (logDegrees : Array Nat) (opened : Array (Array (Array E32))) (zeta : E32) :
+def traceOpeningsOne (logDegrees : Array Nat) (opened : Array MatE32) (zeta : E32) :
     Nat → Nat → Array (MatrixOpening E32) → Array (MatrixOpening E32)
   | _, 0, acc => acc
   | pos, rem + 1, acc =>
     let k := logDegrees.getD pos 0
-    let m := matrixOpening1 k zeta (opened.getD pos #[])
+    let m := matrixOpening1 k zeta (opened.getD pos MatE32.empty).rows
     traceOpeningsOne logDegrees opened zeta (pos + 1) rem (acc.push m)
 
 def idxOfNat (target : Nat) : List Nat → Nat → Option Nat
@@ -3270,8 +3384,8 @@ def constraintsOkLoop32 (sys : System F32 Digest) (proof : ShardProof32)
     let outAcc := proof.intermediateAccumulators.getD pos E32.zero
     let ok := circuitOk32 (sys.circuits.getD ci default) (proof.logDegrees.getD pos 0)
       beta gamma inAcc outAcc alpha zeta
-      (preprocessedRows32 sys proof ci) (proof.stage1Opened.getD pos #[])
-      (proof.stage2Opened.getD pos #[]) ((proof.quotientOpened.getD pos #[]).getD 0 #[])
+      (preprocessedRows32 sys proof ci) (proof.stage1Opened.getD pos MatE32.empty).rows
+      (proof.stage2Opened.getD pos MatE32.empty).rows ((proof.quotientOpened.getD pos MatE32.empty).rows.getD 0 #[])
     if ok then constraintsOkLoop32 sys proof beta gamma acc alpha zeta rest (pos + 1) else false
 
 def verifyTensorMultiArity32 (init : ChallengerState) (sys : System F32 Digest)
@@ -3337,21 +3451,21 @@ def decodeEp1Frame (bs : ByteArray) : Option (ByteArray × ByteArray × ByteArra
   | some (vkLen, p1) =>
     if vkLen > bs.size - p1 then none
     else
-      let vkBytes := bs.extract p1 (p1 + vkLen)
+      let vkBytes := extractBytes bs p1 vkLen
       let p2 := p1 + vkLen
       match readU32 bs p2 with
       | none => none
       | some (claimsLen, p3) =>
         if claimsLen > bs.size - p3 then none
         else
-          let claimsBytes := bs.extract p3 (p3 + claimsLen)
+          let claimsBytes := extractBytes bs p3 claimsLen
           let p4 := p3 + claimsLen
           match readU32 bs p4 with
           | none => none
           | some (compactLen, p5) =>
             if compactLen != bs.size - p5 then none
             else
-              let compactBytes := bs.extract p5 (p5 + compactLen)
+              let compactBytes := extractBytes bs p5 compactLen
               some (vkBytes, claimsBytes, compactBytes)
 
 /-- Encode `(vkBytes, claimsBytes, compactBytes)` into the canonical length-prefixed frame. -/
@@ -3485,9 +3599,83 @@ private theorem nextPow2_eq {n : Nat} (hn : n ≤ 2 ^ 64) : nextPow2 n = Nat.nex
     rw [hnpEq, hjEq]
     exact two_pow_unique hmLe hmLt hjLe hjLt
 
+private theorem appendBytesLoop_data (b : ByteArray) :
+    ∀ (rem i : Nat) (acc : ByteArray), i + rem ≤ b.size →
+      (appendBytesLoop b i rem acc).data.toList = acc.data.toList ++ (b.data.toList.drop i).take rem
+  | 0, _, acc, _ => by simp [appendBytesLoop]
+  | rem + 1, i, acc, h => by
+    unfold appendBytesLoop
+    have hi : i < b.data.size := by simp only [ByteArray.size] at h; omega
+    have hiL : i < b.data.toList.length := by simpa using hi
+    rw [appendBytesLoop_data b rem (i + 1) _ (by omega)]
+    rw [List.drop_eq_getElem_cons hiL, List.take_succ_cons]
+    simp only [ByteArray.push, Array.toList_push, Array.getD, hi, ↓reduceDIte,
+      Array.getElem_toList, List.append_assoc, List.singleton_append]
+    rfl
+
 private theorem appendBytes_eq (a b : ByteArray) : appendBytes a b = a ++ b := by
-  change ByteArray.fastAppend a b = ByteArray.append a b
-  rw [ByteArray.append_eq_fastAppend]
+  apply ByteArray.ext
+  apply Array.toList_inj.mp
+  unfold appendBytes
+  have h1 := appendBytesLoop_data b b.size 0 a (by omega)
+  have hsz : b.size = b.data.toList.length := Array.length_toList.symm
+  rw [List.drop_zero, hsz, List.take_length] at h1
+  rw [ByteArray.toList_data_append, hsz]
+  exact h1
+
+private theorem listGetDNat_eq : ∀ (xs : List Nat) (i d : Nat), listGetDNat xs i d = xs.getD i d
+  | [], _, _ => rfl
+  | _ :: _, 0, _ => rfl
+  | _ :: xs, n + 1, d => listGetDNat_eq xs n d
+
+private theorem listGetDMatShapes_eq :
+    ∀ (xs : List (List MatrixShape)) (i : Nat) (d : List MatrixShape),
+      listGetDMatShapes xs i d = xs.getD i d
+  | [], _, _ => rfl
+  | _ :: _, 0, _ => rfl
+  | _ :: xs, n + 1, d => listGetDMatShapes_eq xs n d
+
+private theorem listGetDE32Arr_eq :
+    ∀ (xs : List (Array E32)) (i : Nat) (d : Array E32),
+      listGetDE32Arr xs i d = xs.getD i d
+  | [], _, _ => rfl
+  | _ :: _, 0, _ => rfl
+  | _ :: xs, n + 1, d => listGetDE32Arr_eq xs n d
+
+private theorem arrayToListRev_aux {α : Type} (loop : Array α → Nat → List α → List α)
+    (h0 : ∀ xs acc, loop xs 0 acc = acc)
+    (hs : ∀ xs rem acc, loop xs (rem + 1) acc =
+      if h : rem < xs.size then loop xs rem (xs[rem] :: acc) else loop xs rem acc)
+    (xs : Array α) : ∀ (rem : Nat) (acc : List α), rem ≤ xs.size →
+      loop xs rem acc = xs.toList.take rem ++ acc
+  | 0, acc, _ => by rw [h0]; simp
+  | rem + 1, acc, hle => by
+    rw [hs]
+    have hr : rem < xs.size := by omega
+    have hrL : rem < xs.toList.length := by simpa using hr
+    simp only [hr, ↓reduceDIte]
+    rw [arrayToListRev_aux loop h0 hs xs rem _ (by omega), List.take_succ_eq_append_getElem hrL]
+    simp [List.append_assoc]
+
+private theorem arrayToListDims_eq (xs : Array Dimensions) : arrayToListDims xs = xs.toList := by
+  unfold arrayToListDims
+  rw [arrayToListRev_aux arrayToListDimsRev (fun _ _ => rfl) (fun _ _ _ => rfl) xs xs.size [] (Nat.le_refl _)]
+  simp [← Array.length_toList]
+
+private theorem arrayToListDigest_eq (xs : Array Digest) : arrayToListDigest xs = xs.toList := by
+  unfold arrayToListDigest
+  rw [arrayToListRev_aux arrayToListDigestRev (fun _ _ => rfl) (fun _ _ _ => rfl) xs xs.size [] (Nat.le_refl _)]
+  simp [← Array.length_toList]
+
+private theorem arrayToListF32Rows_eq (xs : Array (Array F32)) : arrayToListF32Rows xs = xs.toList := by
+  unfold arrayToListF32Rows
+  rw [arrayToListRev_aux arrayToListF32RowsRev (fun _ _ => rfl) (fun _ _ _ => rfl) xs xs.size [] (Nat.le_refl _)]
+  simp [← Array.length_toList]
+
+private theorem arrayToListE32Rows_eq (xs : Array (Array E32)) : arrayToListE32Rows xs = xs.toList := by
+  unfold arrayToListE32Rows
+  rw [arrayToListRev_aux arrayToListE32RowsRev (fun _ _ => rfl) (fun _ _ _ => rfl) xs xs.size [] (Nat.le_refl _)]
+  simp [← Array.length_toList]
 
 private theorem bytesEqLoop_eq (a b : ByteArray) :
     ∀ (rem i : Nat), i + rem ≤ a.size → i + rem ≤ b.size →
@@ -7652,9 +7840,15 @@ private theorem keyToSystem32_eq (k : Key) :
 
 /-! ### 10.7 Compact Proof Decoder & Canonical Re-Encoder -/
 
+private def ofMatF (m : Array (Array Goldilocks)) : MatF32 :=
+  ⟨m.map (Array.map ofG)⟩
+
+private def ofMatE (m : Array (Array GoldilocksExt3)) : MatE32 :=
+  ⟨m.map (Array.map ofE)⟩
+
 private def ofBatchOpening (b : BatchOpening Goldilocks (PrunedPaths Digest)) :
-    BatchOpening F32 (PrunedPaths Digest) where
-  openedValues := b.openedValues.map (Array.map (Array.map ofG))
+    BatchOpening32 where
+  openedValues := b.openedValues.map ofMatF
   openingProof := b.openingProof
 
 private def ofCommitPhaseStep (s : CommitPhaseStep GoldilocksExt3 (PrunedPaths Digest)) :
@@ -7664,7 +7858,7 @@ private def ofCommitPhaseStep (s : CommitPhaseStep GoldilocksExt3 (PrunedPaths D
   openingProof := s.openingProof
 
 private def ofFriProof (f : FriProof Goldilocks GoldilocksExt3 Digest (PrunedPaths Digest) (PrunedPaths Digest)) :
-    FriProof F32 E32 Digest (PrunedPaths Digest) (PrunedPaths Digest) where
+    FriProof32 where
   commitPhaseCommits := f.commitPhaseCommits
   commitPowWitnesses := f.commitPowWitnesses.map ofG
   inputOpenings := f.inputOpenings.map ofBatchOpening
@@ -7679,10 +7873,10 @@ private def ofProof (p : ShardProof) : ShardProof32 where
   quotientCommit := p.quotientCommit
   intermediateAccumulators := p.intermediateAccumulators.map ofE
   logDegrees := p.logDegrees
-  quotientOpened := p.quotientOpened.map (Array.map (Array.map ofE))
-  preprocessedOpened := p.preprocessedOpened.map (Array.map (Array.map ofE))
-  stage1Opened := p.stage1Opened.map (Array.map (Array.map ofE))
-  stage2Opened := p.stage2Opened.map (Array.map (Array.map ofE))
+  quotientOpened := p.quotientOpened.map ofMatE
+  preprocessedOpened := p.preprocessedOpened.map ofMatE
+  stage1Opened := p.stage1Opened.map ofMatE
+  stage2Opened := p.stage2Opened.map ofMatE
   openingProof := ofFriProof p.openingProof
 
 private theorem u8_minBytes (l : List UInt8) (a : Nat) (rest : List UInt8)
@@ -7989,18 +8183,42 @@ private theorem readOodMatrix_decAt (bs : ByteArray) (width pts pos : Nat) (hle 
   exact h
 
 private theorem readOodRound32_decAt (bs : ByteArray) (shapes : List (Nat × Nat)) {pos : Nat} (hle : pos ≤ bs.size) :
-    DecAt (Array.map (Array.map (Array.map ofE))) bs pos
+    DecAt (Array.map ofMatE) bs pos
       (readOodRound32 bs shapes pos #[])
       (Wire.oodRound shapes (suf bs pos)) := by
   unfold Wire.oodRound
   rw [array_mapM_decoder_eq_foldlM, List.toList_toArray]
-  have h := decAt_foldlM_push (Array.map (Array.map ofE))
-    (fun bs s p => readOodMatrix bs s.2 s.1 p (Array.emptyWithCapacity s.1))
+  have h := decAt_foldlM_push ofMatE
+    (fun bs s p => (readOodMatrix bs s.2 s.1 p (Array.emptyWithCapacity s.1)).map fun vp => (⟨vp.1⟩, vp.2))
     (fun s => many (many Wire.ext3 s.2) s.1)
-    (fun s bs p hp => readOodMatrix_decAt bs s.2 s.1 p hp)
+    (fun s bs p hp => by
+      have hm := readOodMatrix_decAt bs s.2 s.1 p hp
+      cases hr : readOodMatrix bs s.2 s.1 p (Array.emptyWithCapacity s.1) with
+      | none =>
+        rw [hr] at hm; simp only [Option.map_none]
+        cases hs : many (many Wire.ext3 s.2) s.1 (suf bs p) with
+        | none => trivial | some _ => rw [hs] at hm; exact False.elim hm
+      | some vp =>
+        rcases vp with ⟨v, p1⟩; rw [hr] at hm; simp only [Option.map_some]
+        cases hs : many (many Wire.ext3 s.2) s.1 (suf bs p) with
+        | none => rw [hs] at hm; exact False.elim hm
+        | some br =>
+          rcases br with ⟨b, rest⟩; rw [hs] at hm
+          rcases hm with ⟨rfl, hpos, hle1, rfl⟩
+          exact ⟨rfl, hpos, hle1, rfl⟩)
     readOodRound32 (fun _ _ _ => rfl)
-    (fun bs s gs p acc hh => by conv => lhs; unfold readOodRound32; rw [hh])
-    (fun bs s gs p acc v p1 hh => by conv => lhs; unfold readOodRound32; rw [hh])
+    (fun bs s gs p acc hh => by
+      conv => lhs; unfold readOodRound32
+      cases hr : readOodMatrix bs s.2 s.1 p (Array.emptyWithCapacity s.1) with
+      | none => rfl
+      | some vp => rw [hr] at hh; cases hh)
+    (fun bs s gs p acc v p1 hh => by
+      conv => lhs; unfold readOodRound32
+      cases hr : readOodMatrix bs s.2 s.1 p (Array.emptyWithCapacity s.1) with
+      | none => rw [hr] at hh; cases hh
+      | some vp =>
+        rcases vp with ⟨mat, p1'⟩; rw [hr] at hh; simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hh
+        rcases hh with ⟨rfl, rfl⟩; rfl)
     bs shapes pos #[] hle
   simpa using h
 
@@ -8048,8 +8266,8 @@ private theorem readQueryInputRows_decAt (bs : ByteArray) (ws : List Nat) {pos :
 
 private theorem readBatchOpeningQueries_decAt_direct (bs : ByteArray) (ws : List Nat) :
     ∀ (q pos : Nat) (acc : Array (Array (Array Goldilocks))), pos ≤ bs.size →
-      DecAt (Array.map (Array.map (Array.map ofG))) bs pos
-        (readBatchOpeningQueries bs ws q pos (acc.map (Array.map (Array.map ofG))))
+      DecAt (Array.map ofMatF) bs pos
+        (readBatchOpeningQueries bs ws q pos (acc.map ofMatF))
         (manyAux (ws.toArray.mapM fun w => many Wire.felt w) q acc (suf bs pos))
   | 0, pos, acc, hle => by
     unfold readBatchOpeningQueries manyAux; exact decAt_pure hle acc
@@ -8069,11 +8287,11 @@ private theorem readBatchOpeningQueries_decAt_direct (bs : ByteArray) (ws : List
         rcases br with ⟨b, rest⟩; rw [hs] at h1
         rcases h1 with ⟨rfl, hpos, hle1, rfl⟩
         dsimp only
-        have hpush : (acc.map (Array.map (Array.map ofG))).push (b.map (Array.map ofG)) =
-            (acc.push b).map (Array.map (Array.map ofG)) := by simp [Array.map_push]
+        have hpush : (acc.map ofMatF).push ⟨b.map (Array.map ofG)⟩ =
+            (acc.push b).map ofMatF := by simp [Array.map_push, ofMatF]
         rw [hpush]
         have ih := readBatchOpeningQueries_decAt_direct bs ws q p1 (acc.push b) hle1
-        cases hm : readBatchOpeningQueries bs ws q p1 ((acc.push b).map (Array.map (Array.map ofG))) with
+        cases hm : readBatchOpeningQueries bs ws q p1 ((acc.push b).map ofMatF) with
         | none =>
           rw [hm] at ih
           cases hms : manyAux (ws.toArray.mapM fun w => many Wire.felt w) q (acc.push b) (suf bs p1) with
@@ -8110,7 +8328,7 @@ private theorem readInputOpenings32_decAt (bs : ByteArray) (numQueries : Nat)
           pure ({ openedValues, openingProof } : BatchOpening Goldilocks (PrunedPaths Digest))) (suf bs p)) := by
     intro ws bs' p' hp'
     have hq := readBatchOpeningQueries_decAt_direct bs' ws numQueries p' #[] hp'
-    rw [← array_emptyWithCapacity_map (Array.map (Array.map ofG)) numQueries] at hq
+    rw [← array_emptyWithCapacity_map ofMatF numQueries] at hq
     refine decAt_step hq (fun h => by rw [h]) fun ov p1 _ _ h1 => ?_
     rw [h1]; dsimp only
     refine decAt_step_id (readPrunedHashes32_decRel bs' p1) (fun h => by rw [h]) fun op p2 _ hle2 h2 => ?_
@@ -8533,7 +8751,7 @@ private theorem readCompactProof32_decAt (k : Key) (hsmall : KeySmall k) (bs : B
   refine decAt_step (readOodRound32_decAt bs _ hl8) (fun h => by rw [h]) fun s2o p9 _ hl9 h9 => ?_; rw [h9]; dsimp only
   rw [quotientShapes32_eq k hsmall _ hactLt]
   refine decAt_step (readOodRound32_decAt bs _ hl9) (fun h => by rw [h]) fun qo p10 _ hl10 h10 => ?_; rw [h10]; dsimp only
-  have hprepDec : DecAt (Array.map (Array.map (Array.map ofE))) bs p10
+  have hprepDec : DecAt (Array.map ofMatE) bs p10
       (if (ofKey k).preprocessedCommit.isSome then
          readOodRound32 bs (prepShapesLoop32 (ofKey k) active 0 k.circuits.size) p10 #[]
        else some (#[], p10))
@@ -8543,7 +8761,7 @@ private theorem readCompactProof32_decAt (k : Key) (hsmall : KeySmall k) (bs : B
     cases k.compactShape.hasPreprocessedCommit with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
-      have h0 := decAt_pure (emb := Array.map (Array.map (Array.map ofE))) hl10 (#[] : Array (Array (Array GoldilocksExt3)))
+      have h0 := decAt_pure (emb := Array.map ofMatE) hl10 (#[] : Array (Array (Array GoldilocksExt3)))
       simpa using h0
     | true =>
       simp only [↓reduceIte]
@@ -8902,7 +9120,7 @@ private theorem pushE32MatLoop_toList (mat : Array (Array GoldilocksExt3)) :
 
 private theorem pushOodRoundLoop_toList (r : Array (Array (Array GoldilocksExt3))) :
     ∀ (rem i : Nat) (buf : ByteArray), i + rem = r.size →
-      (pushOodRoundLoop (r.map (Array.map (Array.map ofE))) i rem buf).data.toList =
+      (pushOodRoundLoop (r.map ofMatE) i rem buf).data.toList =
         buf.data.toList ++ (r.toList.drop i).flatMap (encMany (encMany encExt3))
   | 0, i, buf, h => by
     have hge : r.toList.length ≤ i := by rw [Array.length_toList]; omega
@@ -8910,9 +9128,9 @@ private theorem pushOodRoundLoop_toList (r : Array (Array (Array GoldilocksExt3)
   | rem + 1, i, buf, h => by
     unfold pushOodRoundLoop
     have hi : i < r.size := by omega
-    have hiM : i < (r.map (Array.map (Array.map ofE))).size := by simpa using hi
+    have hiM : i < (r.map ofMatE).size := by simpa using hi
     have hiL : i < r.toList.length := by simpa using hi
-    simp only [hiM, ↓reduceDIte, Array.getElem_map]
+    simp only [hiM, ↓reduceDIte, Array.getElem_map, ofMatE]
     rw [List.drop_eq_getElem_cons hiL, List.flatMap_cons]
     simp only [Array.getElem_toList, Array.size_map]
     rw [pushOodRoundLoop_toList r rem (i + 1) _ (by omega),
@@ -8940,7 +9158,7 @@ private theorem pushF32MatLoop_toList (mat : Array (Array Goldilocks)) :
 
 private theorem pushF32CubeLoop_toList (cube : Array (Array (Array Goldilocks))) :
     ∀ (rem i : Nat) (buf : ByteArray), i + rem = cube.size →
-      (pushF32CubeLoop (cube.map (Array.map (Array.map ofG))) i rem buf).data.toList =
+      (pushF32CubeLoop (cube.map ofMatF) i rem buf).data.toList =
         buf.data.toList ++ (cube.toList.drop i).flatMap (encMany (encMany encFelt))
   | 0, i, buf, h => by
     have hge : cube.toList.length ≤ i := by rw [Array.length_toList]; omega
@@ -8948,9 +9166,9 @@ private theorem pushF32CubeLoop_toList (cube : Array (Array (Array Goldilocks)))
   | rem + 1, i, buf, h => by
     unfold pushF32CubeLoop
     have hi : i < cube.size := by omega
-    have hiM : i < (cube.map (Array.map (Array.map ofG))).size := by simpa using hi
+    have hiM : i < (cube.map ofMatF).size := by simpa using hi
     have hiL : i < cube.toList.length := by simpa using hi
-    simp only [hiM, ↓reduceDIte, Array.getElem_map]
+    simp only [hiM, ↓reduceDIte, Array.getElem_map, ofMatF]
     rw [List.drop_eq_getElem_cons hiL, List.flatMap_cons]
     simp only [Array.getElem_toList, Array.size_map]
     rw [pushF32CubeLoop_toList cube rem (i + 1) _ (by omega),
@@ -9488,7 +9706,7 @@ private theorem makeLeavesF32_eq (dims : List Dimensions) (top : Nat)
 
 private theorem zipQueriesF32_eq (indices : Array Nat) (openedRows : Array (Array (Array Goldilocks))) :
     ∀ (rem q : Nat), q + rem = indices.size → openedRows.size = indices.size →
-      zipQueriesF32 indices (openedRows.map (Array.map (Array.map ofG))) q rem =
+      zipQueriesF32 indices (openedRows.map ofMatF) q rem =
         ((indices.toList.zip (openedRows.toList.map (·.toList))).drop q).map
           fun p => (p.1, p.2.map (Array.map ofG))
   | 0, q, hq, hsz => by
@@ -9499,8 +9717,8 @@ private theorem zipQueriesF32_eq (indices : Array Nat) (openedRows : Array (Arra
     unfold zipQueriesF32
     have hq1 : q < indices.size := by omega
     have hq2 : q < openedRows.size := by omega
-    have hq2M : q < (openedRows.map (Array.map (Array.map ofG))).size := by simpa using hq2
-    simp only [hq1, hq2M, ↓reduceDIte, Array.getElem_map]
+    have hq2M : q < (openedRows.map ofMatF).size := by simpa using hq2
+    simp only [hq1, hq2M, ↓reduceDIte, Array.getElem_map, ofMatF, arrayToListF32Rows_eq]
     rw [zipQueriesF32_eq indices openedRows rem (q + 1) (by omega) hsz]
     have hqL : q < (indices.toList.zip (openedRows.toList.map (·.toList))).length := by
       simp [Array.length_toList, hsz]; exact hq1
@@ -9515,22 +9733,24 @@ private theorem parentNodeF32_eq (dims : List Dimensions) (h : Nat)
   dsimp only
   rw [merkleParent32_base_eq, injectF32_eq, addSibling32_eq]
 
-private theorem ascendF32_eq (dims : List Dimensions) (h : Nat) :
-    ∀ (nodes : List (Pruned.Node Goldilocks Digest)) (supplied : List Digest),
-      ascendF32 dims h (nodes.map ofNodeF32) supplied =
+private theorem ascendF32Fuel_eq (dims : List Dimensions) (h : Nat) :
+    ∀ (fuel : Nat) (nodes : List (Pruned.Node Goldilocks Digest)) (supplied : List Digest),
+      nodes.length ≤ fuel →
+      ascendF32Fuel dims h fuel (nodes.map ofNodeF32) supplied =
         (Pruned.ascend (baseHasherSep .v6Batch) dims h nodes supplied).map
           fun p => (p.1.map ofNodeF32, p.2)
-  | [], supplied => by simp [ascendF32, Pruned.ascend]
-  | [node], supplied => by
+  | _, [], supplied, _ => by simp [ascendF32Fuel, Pruned.ascend]
+  | 0, _ :: _, _, hle => by simp at hle
+  | fuel + 1, [node], supplied, _ => by
     simp only [List.map_cons, List.map_nil]
-    unfold ascendF32 Pruned.ascend
+    unfold ascendF32Fuel Pruned.ascend
     cases supplied with
     | nil => rfl
     | cons sib sup1 =>
       simp [pure, parentNodeF32_eq]
-  | node :: next :: rest, supplied => by
+  | fuel + 1, node :: next :: rest, supplied, hle => by
     simp only [List.map_cons]
-    conv => lhs; unfold ascendF32
+    conv => lhs; unfold ascendF32Fuel
     conv => rhs; unfold Pruned.ascend
     dsimp only
     have hidx : (ofNodeF32 node).index = node.index := rfl
@@ -9541,7 +9761,7 @@ private theorem ascendF32_eq (dims : List Dimensions) (h : Nat) :
     rw [hidx, hidx2]
     by_cases hpar : node.index / 2 = next.index / 2
     · simp only [hpar, beq_self_eq_true, ↓reduceIte, bind, Option.bind, pure]
-      rw [ascendF32_eq dims h rest supplied]
+      rw [ascendF32Fuel_eq dims h fuel rest supplied (by simp at hle; omega)]
       cases Pruned.ascend (baseHasherSep .v6Batch) dims h rest supplied with
       | none => rfl
       | some ps =>
@@ -9556,7 +9776,7 @@ private theorem ascendF32_eq (dims : List Dimensions) (h : Nat) :
       | nil => rfl
       | cons sib sup1 =>
         dsimp only
-        have hih := ascendF32_eq dims h (next :: rest) sup1
+        have hih := ascendF32Fuel_eq dims h fuel (next :: rest) sup1 (by simp at hle; omega)
         simp only [List.map_cons] at hih
         rw [hih]
         cases Pruned.ascend (baseHasherSep .v6Batch) dims h (next :: rest) sup1 with
@@ -9575,7 +9795,7 @@ private theorem walkF32_eq (dims : List Dimensions) :
   | 0, _, _ => rfl
   | h + 1, nodes, supplied => by
     unfold walkF32 Pruned.walk
-    rw [ascendF32_eq dims h nodes supplied]
+    rw [List.length_map, ascendF32Fuel_eq dims h nodes.length nodes supplied (Nat.le_refl _)]
     cases Pruned.ascend (baseHasherSep .v6Batch) dims h nodes supplied with
     | none => rfl
     | some ps =>
@@ -9596,7 +9816,7 @@ private theorem verifyOpeningsF32Loop_iff (root : Digest) (dims : Array Dimensio
     (found : List (Nat × List Digest)) (hdims : dims.size ≠ 0) (hsz : openedRows.size = indices.size) :
     ∀ (rem q : Nat), q + rem = indices.size →
       (verifyOpeningsF32Loop root dims.toList (Merkle.maxLogHeight dims.toList) indices
-          (openedRows.map (Array.map (Array.map ofG))) found q rem = true ↔
+          (openedRows.map ofMatF) found q rem = true ↔
         ∀ k, q ≤ k → (hk : k < indices.size) →
           ∃ revPath, found.lookup indices[k] = some revPath ∧
             Merkle.verifyOpening (baseHasherSep .v6Batch) root dims indices[k]
@@ -9607,8 +9827,8 @@ private theorem verifyOpeningsF32Loop_iff (root : Digest) (dims : Array Dimensio
     unfold verifyOpeningsF32Loop
     have hq1 : q < indices.size := by omega
     have hq2 : q < openedRows.size := by omega
-    have hq2M : q < (openedRows.map (Array.map (Array.map ofG))).size := by simpa using hq2
-    simp only [hq1, hq2M, ↓reduceDIte, Array.getElem_map, lookupPath32_eq]
+    have hq2M : q < (openedRows.map ofMatF).size := by simpa using hq2
+    simp only [hq1, hq2M, ↓reduceDIte, Array.getElem_map, ofMatF, arrayToListF32Rows_eq, lookupPath32_eq]
     cases hlu : found.lookup indices[q] with
     | none =>
       simp only [Bool.false_eq_true, false_iff]
@@ -9649,11 +9869,11 @@ private theorem verifyOpeningsF32Loop_iff (root : Digest) (dims : Array Dimensio
 private theorem verifyInputMmcs32_eq (root : Digest) (dims : Array Dimensions)
     (indices : Array Nat) (openedRows : Array (Array (Array Goldilocks)))
     (proof : PrunedPaths Digest) :
-    verifyInputMmcs32 root dims indices (openedRows.map (Array.map (Array.map ofG))) proof =
+    verifyInputMmcs32 root dims indices (openedRows.map ofMatF) proof =
       v6InputMmcs.verifyMultiBatch root dims indices openedRows proof := by
   unfold verifyInputMmcs32 v6InputMmcs prunedMmcs restorePaths
   dsimp only
-  simp only [Array.size_map]
+  simp only [Array.size_map, arrayToListDims_eq, arrayToListDigest_eq]
   have hem : dims.isEmpty = (dims.size == 0) := by
     unfold Array.isEmpty; rfl
   by_cases hbad : (dims.size == 0 || openedRows.size != indices.size) = true
@@ -9839,7 +10059,7 @@ private theorem makeLeavesE32_eq (dims : List Dimensions) (top : Nat)
 
 private theorem zipQueriesE32_eq (indices : Array Nat) (openedRows : Array (Array (Array GoldilocksExt3))) :
     ∀ (rem q : Nat), q + rem = indices.size → openedRows.size = indices.size →
-      zipQueriesE32 indices (openedRows.map (Array.map (Array.map ofE))) q rem =
+      zipQueriesE32 indices (openedRows.map ofMatE) q rem =
         ((indices.toList.zip (openedRows.toList.map (·.toList))).drop q).map
           fun p => (p.1, p.2.map (Array.map ofE))
   | 0, q, hq, hsz => by
@@ -9850,8 +10070,8 @@ private theorem zipQueriesE32_eq (indices : Array Nat) (openedRows : Array (Arra
     unfold zipQueriesE32
     have hq1 : q < indices.size := by omega
     have hq2 : q < openedRows.size := by omega
-    have hq2M : q < (openedRows.map (Array.map (Array.map ofE))).size := by simpa using hq2
-    simp only [hq1, hq2M, ↓reduceDIte, Array.getElem_map]
+    have hq2M : q < (openedRows.map ofMatE).size := by simpa using hq2
+    simp only [hq1, hq2M, ↓reduceDIte, Array.getElem_map, ofMatE, arrayToListE32Rows_eq]
     rw [zipQueriesE32_eq indices openedRows rem (q + 1) (by omega) hsz]
     have hqL : q < (indices.toList.zip (openedRows.toList.map (·.toList))).length := by
       simp [Array.length_toList, hsz]; exact hq1
@@ -9866,22 +10086,24 @@ private theorem parentNodeE32_eq (dims : List Dimensions) (h : Nat)
   dsimp only
   rw [merkleParent32_ext3_eq, injectE32_eq, addSibling32_eq]
 
-private theorem ascendE32_eq (dims : List Dimensions) (h : Nat) :
-    ∀ (nodes : List (Pruned.Node GoldilocksExt3 Digest)) (supplied : List Digest),
-      ascendE32 dims h (nodes.map ofNodeE32) supplied =
+private theorem ascendE32Fuel_eq (dims : List Dimensions) (h : Nat) :
+    ∀ (fuel : Nat) (nodes : List (Pruned.Node GoldilocksExt3 Digest)) (supplied : List Digest),
+      nodes.length ≤ fuel →
+      ascendE32Fuel dims h fuel (nodes.map ofNodeE32) supplied =
         (Pruned.ascend (ext3HasherSep .v6Batch) dims h nodes supplied).map
           fun p => (p.1.map ofNodeE32, p.2)
-  | [], supplied => by simp [ascendE32, Pruned.ascend]
-  | [node], supplied => by
+  | _, [], supplied, _ => by simp [ascendE32Fuel, Pruned.ascend]
+  | 0, _ :: _, _, hle => by simp at hle
+  | fuel + 1, [node], supplied, _ => by
     simp only [List.map_cons, List.map_nil]
-    unfold ascendE32 Pruned.ascend
+    unfold ascendE32Fuel Pruned.ascend
     cases supplied with
     | nil => rfl
     | cons sib sup1 =>
       simp [pure, parentNodeE32_eq]
-  | node :: next :: rest, supplied => by
+  | fuel + 1, node :: next :: rest, supplied, hle => by
     simp only [List.map_cons]
-    conv => lhs; unfold ascendE32
+    conv => lhs; unfold ascendE32Fuel
     conv => rhs; unfold Pruned.ascend
     dsimp only
     have hidx : (ofNodeE32 node).index = node.index := rfl
@@ -9892,7 +10114,7 @@ private theorem ascendE32_eq (dims : List Dimensions) (h : Nat) :
     rw [hidx, hidx2]
     by_cases hpar : node.index / 2 = next.index / 2
     · simp only [hpar, beq_self_eq_true, ↓reduceIte, bind, Option.bind, pure]
-      rw [ascendE32_eq dims h rest supplied]
+      rw [ascendE32Fuel_eq dims h fuel rest supplied (by simp at hle; omega)]
       cases Pruned.ascend (ext3HasherSep .v6Batch) dims h rest supplied with
       | none => rfl
       | some ps =>
@@ -9907,7 +10129,7 @@ private theorem ascendE32_eq (dims : List Dimensions) (h : Nat) :
       | nil => rfl
       | cons sib sup1 =>
         dsimp only
-        have hih := ascendE32_eq dims h (next :: rest) sup1
+        have hih := ascendE32Fuel_eq dims h fuel (next :: rest) sup1 (by simp at hle; omega)
         simp only [List.map_cons] at hih
         rw [hih]
         cases Pruned.ascend (ext3HasherSep .v6Batch) dims h (next :: rest) sup1 with
@@ -9926,7 +10148,7 @@ private theorem walkE32_eq (dims : List Dimensions) :
   | 0, _, _ => rfl
   | h + 1, nodes, supplied => by
     unfold walkE32 Pruned.walk
-    rw [ascendE32_eq dims h nodes supplied]
+    rw [List.length_map, ascendE32Fuel_eq dims h nodes.length nodes supplied (Nat.le_refl _)]
     cases Pruned.ascend (ext3HasherSep .v6Batch) dims h nodes supplied with
     | none => rfl
     | some ps =>
@@ -9947,7 +10169,7 @@ private theorem verifyOpeningsE32Loop_iff (root : Digest) (dims : Array Dimensio
     (found : List (Nat × List Digest)) (hdims : dims.size ≠ 0) (hsz : openedRows.size = indices.size) :
     ∀ (rem q : Nat), q + rem = indices.size →
       (verifyOpeningsE32Loop root dims.toList (Merkle.maxLogHeight dims.toList) indices
-          (openedRows.map (Array.map (Array.map ofE))) found q rem = true ↔
+          (openedRows.map ofMatE) found q rem = true ↔
         ∀ k, q ≤ k → (hk : k < indices.size) →
           ∃ revPath, found.lookup indices[k] = some revPath ∧
             Merkle.verifyOpening (ext3HasherSep .v6Batch) root dims indices[k]
@@ -9958,8 +10180,8 @@ private theorem verifyOpeningsE32Loop_iff (root : Digest) (dims : Array Dimensio
     unfold verifyOpeningsE32Loop
     have hq1 : q < indices.size := by omega
     have hq2 : q < openedRows.size := by omega
-    have hq2M : q < (openedRows.map (Array.map (Array.map ofE))).size := by simpa using hq2
-    simp only [hq1, hq2M, ↓reduceDIte, Array.getElem_map, lookupPath32_eq]
+    have hq2M : q < (openedRows.map ofMatE).size := by simpa using hq2
+    simp only [hq1, hq2M, ↓reduceDIte, Array.getElem_map, ofMatE, arrayToListE32Rows_eq, lookupPath32_eq]
     cases hlu : found.lookup indices[q] with
     | none =>
       simp only [Bool.false_eq_true, false_iff]
@@ -10000,11 +10222,11 @@ private theorem verifyOpeningsE32Loop_iff (root : Digest) (dims : Array Dimensio
 private theorem verifyFriMmcs32_eq (root : Digest) (dims : Array Dimensions)
     (indices : Array Nat) (openedRows : Array (Array (Array GoldilocksExt3)))
     (proof : PrunedPaths Digest) :
-    verifyFriMmcs32 root dims indices (openedRows.map (Array.map (Array.map ofE))) proof =
+    verifyFriMmcs32 root dims indices (openedRows.map ofMatE) proof =
       v6FriMmcs.verifyMultiBatch root dims indices openedRows proof := by
   unfold verifyFriMmcs32 v6FriMmcs prunedMmcs restorePaths
   dsimp only
-  simp only [Array.size_map]
+  simp only [Array.size_map, arrayToListDims_eq, arrayToListDigest_eq]
   have hem : dims.isEmpty = (dims.size == 0) := by
     unfold Array.isEmpty; rfl
   by_cases hbad : (dims.size == 0 || openedRows.size != indices.size) = true
@@ -11004,30 +11226,32 @@ private theorem reducedOpeningOpsLoop_eq (sched : TensorSchedule GoldilocksExt3)
     dsimp only
     rw [List.zipIdx_cons, List.map_cons, List.foldl_cons, openedRow_queryRows]
     have hop :
-        (match (ofFriProof proof).inputOpenings[o.batch]? with
-         | some bo => (bo.openedValues.getD t #[]).getD o.matrix #[]
-         | none => #[]) =
+        (if hb : o.batch < (ofFriProof proof).inputOpenings.size then
+           ((ofFriProof proof).inputOpenings[o.batch].openedValues.getD t MatF32.empty).rows.getD o.matrix #[]
+         else #[]) =
         (match proof.inputOpenings[o.batch]? with
          | some bo => (bo.openedValues.getD t #[]).getD o.matrix #[]
          | none => #[]).map ofG := by
       dsimp only [ofFriProof]
       by_cases hb : o.batch < proof.inputOpenings.size
       · have hbM : o.batch < (proof.inputOpenings.map ofBatchOpening).size := by simpa using hb
-        rw [Array.getElem?_eq_getElem hb, Array.getElem?_eq_getElem hbM, Array.getElem_map]
+        simp only [hbM, ↓reduceDIte, Array.getElem_map, Array.getElem?_eq_getElem hb]
         dsimp only [ofBatchOpening]
         by_cases ht : t < proof.inputOpenings[o.batch].openedValues.size
-        · have htM : t < (proof.inputOpenings[o.batch].openedValues.map (Array.map (Array.map ofG))).size := by simpa using ht
+        · have htM : t < (proof.inputOpenings[o.batch].openedValues.map ofMatF).size := by simpa using ht
           rw [array_getD_lt _ _ ht, array_getD_lt _ _ htM, Array.getElem_map]
+          dsimp only [ofMatF]
           by_cases hm : o.matrix < proof.inputOpenings[o.batch].openedValues[t].size
           · have hmM : o.matrix < (proof.inputOpenings[o.batch].openedValues[t].map (Array.map ofG)).size := by simpa using hm
             rw [array_getD_lt _ _ hm, array_getD_lt _ _ hmM, Array.getElem_map]
           · have hmM : ¬ (o.matrix < (proof.inputOpenings[o.batch].openedValues[t].map (Array.map ofG)).size) := by simpa using hm
             rw [array_getD_ge _ _ hm, array_getD_ge _ _ hmM]; simp
-        · have htM : ¬ (t < (proof.inputOpenings[o.batch].openedValues.map (Array.map (Array.map ofG))).size) := by simpa using ht
+        · have htM : ¬ (t < (proof.inputOpenings[o.batch].openedValues.map ofMatF).size) := by simpa using ht
           rw [array_getD_ge _ _ ht, array_getD_ge _ _ htM]
+          dsimp only [MatF32.empty]
           rw [array_getD_ge _ _ (by simp), array_getD_ge _ _ (by simp)]; simp
       · have hbM : ¬ (o.batch < (proof.inputOpenings.map ofBatchOpening).size) := by simpa using hb
-        rw [Array.getElem?_eq_none (Nat.le_of_not_lt hb), Array.getElem?_eq_none (Nat.le_of_not_lt hbM)]; simp
+        simp only [hbM, ↓reduceDIte, Array.getElem?_eq_none (Nat.le_of_not_lt hb), Array.map_empty]
     have hcw : (ofTensorSchedule sched).colWeights = sched.colWeights.map ofE := rfl
     have how : (ofTensorSchedule sched).openWeights = sched.openWeights.map ofE := rfl
     rw [hop, hcw, how, Array.size_map, array_map_getD_ofE, array_map_getD_ofE,
@@ -11145,7 +11369,7 @@ private theorem siblingsMulti32_eq
   dsimp only
   by_cases hi : i < proof.commitPhaseOpenings.size
   · have hiM : i < (proof.commitPhaseOpenings.map ofCommitPhaseStep).size := by simpa using hi
-    rw [Array.getElem?_eq_getElem hi, Array.getElem?_eq_getElem hiM, Array.getElem_map]
+    simp only [hiM, ↓reduceDIte, Array.getElem_map, Array.getElem?_eq_getElem hi]
     dsimp only [ofCommitPhaseStep]
     by_cases ht : t < proof.commitPhaseOpenings[i].siblingValues.size
     · have htM : t < (proof.commitPhaseOpenings[i].siblingValues.map (Array.map ofE)).size := by simpa using ht
@@ -11153,7 +11377,7 @@ private theorem siblingsMulti32_eq
     · have htM : ¬ (t < (proof.commitPhaseOpenings[i].siblingValues.map (Array.map ofE)).size) := by simpa using ht
       rw [array_getD_ge _ _ ht, array_getD_ge _ _ htM]; simp
   · have hiM : ¬ (i < (proof.commitPhaseOpenings.map ofCommitPhaseStep).size) := by simpa using hi
-    rw [Array.getElem?_eq_none (Nat.le_of_not_lt hi), Array.getElem?_eq_none (Nat.le_of_not_lt hiM)]; simp
+    simp only [hiM, ↓reduceDIte, Array.getElem?_eq_none (Nat.le_of_not_lt hi), Array.map_empty]
 
 private theorem foldChainMulti32_eq (n : Nat) (arities : List Nat) (ros : Array GoldilocksExt3)
     (proof : FriProof Goldilocks GoldilocksExt3 Digest (PrunedPaths Digest) (PrunedPaths Digest))
@@ -11172,6 +11396,7 @@ private theorem foldChainMulti32_eq (n : Nat) (arities : List Nat) (ros : Array 
     rcases prev with ⟨pv, pr⟩; rcases prevS with ⟨pvS, prS⟩
     rcases hprev with ⟨hpv, hpr⟩; rw [hpv, hpr]
     dsimp only
+    rw [listGetDNat_eq]
     have hiL : i < arities.length := by omega
     have hget : arities.getD i 1 = arities[i] := by simp [List.getD, hiL]
     have hcum : cumLogArity arities i + arities.getD i 1 ≤ n := by
@@ -11195,32 +11420,34 @@ private theorem openingWidthsOkLoop_eq
     dsimp only
     rw [List.all_cons, openedRow_queryRows]
     have hsz :
-        (match (ofFriProof proof).inputOpenings[o.batch]? with
-         | some bo => (bo.openedValues.getD t #[]).getD o.matrix #[]
-         | none => #[]).size =
+        (if hb : o.batch < (ofFriProof proof).inputOpenings.size then
+           ((ofFriProof proof).inputOpenings[o.batch].openedValues.getD t MatF32.empty).rows.getD o.matrix #[]
+         else #[]).size =
         (match proof.inputOpenings[o.batch]? with
          | some bo => (bo.openedValues.getD t #[]).getD o.matrix #[]
          | none => #[]).size := by
       dsimp only [ofFriProof]
       by_cases hb : o.batch < proof.inputOpenings.size
       · have hbM : o.batch < (proof.inputOpenings.map ofBatchOpening).size := by simpa using hb
-        rw [Array.getElem?_eq_getElem hb, Array.getElem?_eq_getElem hbM, Array.getElem_map]
+        simp only [hbM, ↓reduceDIte, Array.getElem_map, Array.getElem?_eq_getElem hb]
         dsimp only [ofBatchOpening]
         by_cases ht : t < proof.inputOpenings[o.batch].openedValues.size
-        · have htM : t < (proof.inputOpenings[o.batch].openedValues.map (Array.map (Array.map ofG))).size := by simpa using ht
+        · have htM : t < (proof.inputOpenings[o.batch].openedValues.map ofMatF).size := by simpa using ht
           rw [array_getD_lt _ _ ht, array_getD_lt _ _ htM, Array.getElem_map]
+          dsimp only [ofMatF]
           by_cases hm : o.matrix < proof.inputOpenings[o.batch].openedValues[t].size
           · have hmM : o.matrix < (proof.inputOpenings[o.batch].openedValues[t].map (Array.map ofG)).size := by simpa using hm
             rw [array_getD_lt _ _ hm, array_getD_lt _ _ hmM, Array.getElem_map, Array.size_map]
           · have hmM : ¬ (o.matrix < (proof.inputOpenings[o.batch].openedValues[t].map (Array.map ofG)).size) := by simpa using hm
             rw [array_getD_ge _ _ hm, array_getD_ge _ _ hmM]
             rfl
-        · have htM : ¬ (t < (proof.inputOpenings[o.batch].openedValues.map (Array.map (Array.map ofG))).size) := by simpa using ht
+        · have htM : ¬ (t < (proof.inputOpenings[o.batch].openedValues.map ofMatF).size) := by simpa using ht
           rw [array_getD_ge _ _ ht, array_getD_ge _ _ htM]
+          dsimp only [MatF32.empty]
           rw [array_getD_ge _ _ (by simp), array_getD_ge _ _ (by simp)]
           rfl
       · have hbM : ¬ (o.batch < (proof.inputOpenings.map ofBatchOpening).size) := by simpa using hb
-        rw [Array.getElem?_eq_none (Nat.le_of_not_lt hb), Array.getElem?_eq_none (Nat.le_of_not_lt hbM)]
+        simp only [hbM, ↓reduceDIte, Array.getElem?_eq_none (Nat.le_of_not_lt hb)]
         rfl
     rw [hsz, ih]
     cases ((match proof.inputOpenings[o.batch]? with
@@ -11332,30 +11559,27 @@ private theorem inputChecksLoop32_eq (params : FriParams) (shape : ClaimShape)
   conv => lhs; unfold inputChecksLoop32
   dsimp only
   by_cases h1 : b < commitments.size
-  · rw [Array.getElem?_eq_getElem h1]
-    by_cases h2 : b < inputOpenings.size
+  · by_cases h2 : b < inputOpenings.size
     · have hbM : b < (inputOpenings.map ofBatchOpening).size := by simpa using h2
-      rw [Array.getElem?_eq_getElem hbM, Array.getElem_map]
-      simp only [h1, h2, ↓reduceDIte, ofBatchOpening, batchDimsLoop_eq, dimsMaxLogHeight_eq,
+      simp only [h1, h2, hbM, ↓reduceDIte, Array.getElem_map, ofBatchOpening,
+        listGetDMatShapes_eq, batchDimsLoop_eq, arrayToListDims_eq, dimsMaxLogHeight_eq,
         shiftIndicesLoop_eq, verifyInputMmcs32_eq]
-    · have hbM : ¬ (b < (inputOpenings.map ofBatchOpening).size) := by simpa using h2
-      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hbM)]
-      simp [h1, h2]
-  · rw [Array.getElem?_eq_none (Nat.le_of_not_lt h1)]
-    simp [h1]
+    · simp [h1, h2]
+  · simp [h1]
 
 private theorem collectRoundRows_eq (results : Array (QueryResultMulti GoldilocksExt3))
     (round numQueries : Nat) :
     collectRoundRows (results.map ofQueryResultMulti) round 0 numQueries
         (Array.emptyWithCapacity numQueries) =
       (Array.ofFn (n := numQueries) fun t =>
-        #[((results.map (·.rows)).getD t.val []).getD round #[]]).map (Array.map (Array.map ofE)) := by
+        #[((results.map (·.rows)).getD t.val []).getD round #[]]).map ofMatE := by
   rw [array_map_ofFn]
   exact pushLoop_eq_ofFn _ (collectRoundRows (results.map ofQueryResultMulti) round)
     (fun _ _ => rfl) (fun t rem acc _ => by
       conv => lhs; unfold collectRoundRows
-      dsimp only
+      dsimp only [ofMatE]
       congr 1; congr 1
+      rw [listGetDE32Arr_eq]
       have hrow : ((results.map ofQueryResultMulti).getD t { ok := false, rows := [] }).rows.getD round #[] =
           (((results.map (·.rows)).getD t []).getD round #[]).map ofE := by
         by_cases ht : t < results.size
@@ -11371,7 +11595,7 @@ private theorem collectRoundRows_eq (results : Array (QueryResultMulti Goldilock
           rw [array_getD_ge _ _ ht1, array_getD_ge _ _ ht2]
           simp [List.getD]
       rw [hrow]
-      apply Array.toList_inj.mp; simp) _
+      congr 1; apply Array.toList_inj.mp; simp) _
 
 private theorem commitChecksMultiLoop32_eq (numQueries n : Nat) (arities : List Nat)
     (commits : Array Digest) (openings : Array (CommitPhaseStep GoldilocksExt3 (PrunedPaths Digest)))
@@ -11416,17 +11640,13 @@ private theorem commitChecksMultiLoop32_eq (numQueries n : Nat) (arities : List 
   conv => lhs; unfold commitChecksMultiLoop32
   dsimp only
   by_cases h1 : i < commits.size
-  · rw [Array.getElem?_eq_getElem h1]
-    by_cases h2 : i < openings.size
+  · by_cases h2 : i < openings.size
     · have hiM : i < (openings.map ofCommitPhaseStep).size := by simpa using h2
-      rw [Array.getElem?_eq_getElem hiM, Array.getElem_map]
-      simp only [h1, h2, ↓reduceDIte, ofCommitPhaseStep, cumLogArity32_eq, shiftIndicesLoop_eq,
+      simp only [h1, h2, hiM, ↓reduceDIte, Array.getElem_map, ofCommitPhaseStep,
+        listGetDNat_eq, cumLogArity32_eq, shiftIndicesLoop_eq,
         collectRoundRows_eq, verifyFriMmcs32_eq]
-    · have hiM : ¬ (i < (openings.map ofCommitPhaseStep).size) := by simpa using h2
-      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hiM)]
-      simp [h1, h2]
-  · rw [Array.getElem?_eq_none (Nat.le_of_not_lt h1)]
-    simp [h1]
+    · simp [h1, h2]
+  · simp [h1]
 
 private theorem friMatsOk_eq (logBlowup logFinal : Nat) (ms : List MatrixShape) :
     friMatsOk logBlowup logFinal ms =
@@ -11460,22 +11680,18 @@ private theorem commitOpeningsShapeOk_eq (arities : List Nat) (numQueries : Nat)
       conv => lhs; unfold commitOpeningsShapeOk
       dsimp only
       by_cases hi : i < openings.size
-      · have hiM : i < (openings.map ofCommitPhaseStep).size := by simpa using hi
-        rw [Array.getElem?_eq_getElem hi, Array.getElem?_eq_getElem hiM, Array.getElem_map]
-        dsimp only [ofCommitPhaseStep]
-        simp only [Array.size_map, allSibSizesOk_eq]
-      · have hiM : ¬ (i < (openings.map ofCommitPhaseStep).size) := by simpa using hi
-        rw [Array.getElem?_eq_none (Nat.le_of_not_lt hi), Array.getElem?_eq_none (Nat.le_of_not_lt hiM)]
-        simp)
+      · simp only [Array.size_map, hi, ↓reduceDIte, Array.getElem_map, Array.getElem?_eq_getElem hi,
+          ofCommitPhaseStep, listGetDNat_eq, allSibSizesOk_eq]
+      · simp [Array.size_map, hi])
 
 private theorem allOpenedMatCountsOk_eq (vals : Array (Array (Array Goldilocks))) (want : Nat) :
-    allOpenedMatCountsOk (vals.map (Array.map (Array.map ofG))) want 0 vals.size =
+    allOpenedMatCountsOk (vals.map ofMatF) want 0 vals.size =
       vals.all (·.size == want) :=
   allArrayLoop_eq vals (·.size == want)
-    (allOpenedMatCountsOk (vals.map (Array.map (Array.map ofG))) want)
+    (allOpenedMatCountsOk (vals.map ofMatF) want)
     (fun _ => rfl) (fun i rem hi => by
       conv => lhs; unfold allOpenedMatCountsOk
-      simp only [Array.size_map, hi, ↓reduceDIte, Array.getElem_map])
+      simp only [Array.size_map, hi, ↓reduceDIte, Array.getElem_map, ofMatF])
 
 private theorem inputOpeningsShapeOk_eq (shape : ClaimShape) (numQueries : Nat)
     (openings : Array (BatchOpening Goldilocks (PrunedPaths Digest))) :
@@ -11488,13 +11704,9 @@ private theorem inputOpeningsShapeOk_eq (shape : ClaimShape) (numQueries : Nat)
     (fun _ => rfl) (fun b rem _ => by
       conv => lhs; unfold inputOpeningsShapeOk
       by_cases hb : b < openings.size
-      · have hbM : b < (openings.map ofBatchOpening).size := by simpa using hb
-        rw [Array.getElem?_eq_getElem hb, Array.getElem?_eq_getElem hbM, Array.getElem_map]
-        dsimp only [ofBatchOpening]
-        simp only [Array.size_map, allOpenedMatCountsOk_eq]
-      · have hbM : ¬ (b < (openings.map ofBatchOpening).size) := by simpa using hb
-        rw [Array.getElem?_eq_none (Nat.le_of_not_lt hb), Array.getElem?_eq_none (Nat.le_of_not_lt hbM)]
-        simp)
+      · simp only [Array.size_map, hb, ↓reduceDIte, Array.getElem_map, Array.getElem?_eq_getElem hb,
+          ofBatchOpening, listGetDMatShapes_eq, allOpenedMatCountsOk_eq]
+      · simp [Array.size_map, hb])
 
 private theorem shapeOkMultiArity32_eq (arities : List Nat) (params : FriParams)
     (shape : ClaimShape) (commitments : Array Digest) (points values : Array GoldilocksExt3)
@@ -11688,12 +11900,12 @@ private theorem array_map_getD_ofCircuit (cs : Array (Circuit Goldilocks)) (ci :
     simp [ofCircuit, ofGraph]
 
 private theorem array_map_getD_matE32 (xs : Array (Array (Array GoldilocksExt3))) (i : Nat) :
-    (xs.map (Array.map (Array.map ofE))).getD i #[] = (xs.getD i #[]).map (Array.map ofE) := by
+    ((xs.map ofMatE).getD i MatE32.empty).rows = (xs.getD i #[]).map (Array.map ofE) := by
   by_cases h : i < xs.size
-  · have hM : i < (xs.map (Array.map (Array.map ofE))).size := by simpa using h
-    rw [array_getD_lt _ _ hM, array_getD_lt _ _ h, Array.getElem_map]
-  · have hM : ¬ (i < (xs.map (Array.map (Array.map ofE))).size) := by simpa using h
-    rw [array_getD_ge _ _ hM, array_getD_ge _ _ h, Array.map_empty]
+  · have hM : i < (xs.map ofMatE).size := by simpa using h
+    rw [array_getD_lt _ _ hM, array_getD_lt _ _ h, Array.getElem_map]; rfl
+  · have hM : ¬ (i < (xs.map ofMatE).size) := by simpa using h
+    rw [array_getD_ge _ _ hM, array_getD_ge _ _ h, Array.map_empty]; rfl
 
 private theorem array_map_getD_rowE32 (xs : Array (Array GoldilocksExt3)) (i : Nat) :
     (xs.map (Array.map ofE)).getD i #[] = (xs.getD i #[]).map ofE := by
@@ -11791,9 +12003,9 @@ private theorem activeShapeLoop_eq (sys : System Goldilocks Digest) (p : ShardPr
     have h2 : (ofSystem sys).preprocessedIndices = sys.preprocessedIndices := rfl
     have h3 : (ofSystem sys).maxLogDegree = sys.maxLogDegree := rfl
     have h4 : (ofProof p).logDegrees = p.logDegrees := rfl
-    have h5 : (ofProof p).stage1Opened = p.stage1Opened.map (Array.map (Array.map ofE)) := rfl
-    have h6 : (ofProof p).stage2Opened = p.stage2Opened.map (Array.map (Array.map ofE)) := rfl
-    have h7 : (ofProof p).quotientOpened = p.quotientOpened.map (Array.map (Array.map ofE)) := rfl
+    have h5 : (ofProof p).stage1Opened = p.stage1Opened.map ofMatE := rfl
+    have h6 : (ofProof p).stage2Opened = p.stage2Opened.map ofMatE := rfl
+    have h7 : (ofProof p).quotientOpened = p.quotientOpened.map ofMatE := rfl
     simp only [h1, h2, h3, h4, h5, h6, h7, array_map_getD_ofCircuit, array_map_getD_matE32,
       ofCircuit, hqd_eq, hlog_eq, rowsOk32_eq]
     cases (decide (p.logDegrees.getD pos 0 ≤ sys.maxLogDegree) &&
@@ -11815,10 +12027,10 @@ private theorem shapeOkStark32_eq (sys : System Goldilocks Digest) (p : ShardPro
   have h3 : (ofSystem sys).preprocessedCommit = sys.preprocessedCommit := rfl
   have h4 : (ofProof p).active = p.active := rfl
   have h5 : (ofProof p).logDegrees = p.logDegrees := rfl
-  have h6 : (ofProof p).preprocessedOpened = p.preprocessedOpened.map (Array.map (Array.map ofE)) := rfl
-  have h7 : (ofProof p).stage1Opened = p.stage1Opened.map (Array.map (Array.map ofE)) := rfl
-  have h8 : (ofProof p).stage2Opened = p.stage2Opened.map (Array.map (Array.map ofE)) := rfl
-  have h9 : (ofProof p).quotientOpened = p.quotientOpened.map (Array.map (Array.map ofE)) := rfl
+  have h6 : (ofProof p).preprocessedOpened = p.preprocessedOpened.map ofMatE := rfl
+  have h7 : (ofProof p).stage1Opened = p.stage1Opened.map ofMatE := rfl
+  have h8 : (ofProof p).stage2Opened = p.stage2Opened.map ofMatE := rfl
+  have h9 : (ofProof p).quotientOpened = p.quotientOpened.map ofMatE := rfl
   have h10 : (ofProof p).intermediateAccumulators = p.intermediateAccumulators.map ofE := rfl
   have hd : ExtensionOps.degree (F := Goldilocks) (EF := GoldilocksExt3) = 3 := rfl
   simp only [hd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, Array.size_map, activeIndices32_eq,
@@ -12192,14 +12404,14 @@ private theorem zipIdx_snd_map {α β : Type} (f : Nat → β) :
 
 private theorem traceOpeningsTwo_eq (logDegrees : Array Nat)
     (opened : Array (Array (Array GoldilocksExt3))) (zeta : GoldilocksExt3) (m : Nat) :
-    traceOpeningsTwo logDegrees (opened.map (Array.map (Array.map ofE))) (ofE zeta) 0 m
+    traceOpeningsTwo logDegrees (opened.map ofMatE) (ofE zeta) 0 m
         (Array.emptyWithCapacity m) =
       ((List.range m).map fun pos =>
         ofMatrixOpening (matrixOpening (logDegrees.getD pos 0)
           [zeta, nextPoint (F := Goldilocks) (logDegrees.getD pos 0) zeta]
           (opened.getD pos #[]))).toArray := by
   have haux : ∀ (rem pos : Nat) (acc : Array (MatrixOpening E32)), pos + rem = m →
-      (traceOpeningsTwo logDegrees (opened.map (Array.map (Array.map ofE))) (ofE zeta) pos rem acc).toList =
+      (traceOpeningsTwo logDegrees (opened.map ofMatE) (ofE zeta) pos rem acc).toList =
         acc.toList ++ (List.range' pos rem 1).map fun i =>
           ofMatrixOpening (matrixOpening (logDegrees.getD i 0)
             [zeta, nextPoint (F := Goldilocks) (logDegrees.getD i 0) zeta]
@@ -12219,12 +12431,12 @@ private theorem traceOpeningsTwo_eq (logDegrees : Array Nat)
 
 private theorem traceOpeningsOne_eq (logDegrees : Array Nat)
     (opened : Array (Array (Array GoldilocksExt3))) (zeta : GoldilocksExt3) (m : Nat) :
-    traceOpeningsOne logDegrees (opened.map (Array.map (Array.map ofE))) (ofE zeta) 0 m
+    traceOpeningsOne logDegrees (opened.map ofMatE) (ofE zeta) 0 m
         (Array.emptyWithCapacity m) =
       ((List.range m).map fun pos =>
         ofMatrixOpening (matrixOpening (logDegrees.getD pos 0) [zeta] (opened.getD pos #[]))).toArray := by
   have haux : ∀ (rem pos : Nat) (acc : Array (MatrixOpening E32)), pos + rem = m →
-      (traceOpeningsOne logDegrees (opened.map (Array.map (Array.map ofE))) (ofE zeta) pos rem acc).toList =
+      (traceOpeningsOne logDegrees (opened.map ofMatE) (ofE zeta) pos rem acc).toList =
         acc.toList ++ (List.range' pos rem 1).map fun i =>
           ofMatrixOpening (matrixOpening (logDegrees.getD i 0) [zeta] (opened.getD i #[])) := by
     intro rem
@@ -12311,10 +12523,10 @@ private theorem openingClaims32_eq (sys : System Goldilocks Digest) (p : ShardPr
   have hs2c : (ofProof p).stage2Commit = p.stage2Commit := rfl
   have hqc : (ofProof p).quotientCommit = p.quotientCommit := rfl
   have hldE : (ofProof p).logDegrees = p.logDegrees := rfl
-  have hs1o : (ofProof p).stage1Opened = p.stage1Opened.map (Array.map (Array.map ofE)) := rfl
-  have hs2o : (ofProof p).stage2Opened = p.stage2Opened.map (Array.map (Array.map ofE)) := rfl
-  have hqo : (ofProof p).quotientOpened = p.quotientOpened.map (Array.map (Array.map ofE)) := rfl
-  have ht1 : traceOpeningsTwo p.logDegrees (p.stage1Opened.map (Array.map (Array.map ofE)))
+  have hs1o : (ofProof p).stage1Opened = p.stage1Opened.map ofMatE := rfl
+  have hs2o : (ofProof p).stage2Opened = p.stage2Opened.map ofMatE := rfl
+  have hqo : (ofProof p).quotientOpened = p.quotientOpened.map ofMatE := rfl
+  have ht1 : traceOpeningsTwo p.logDegrees (p.stage1Opened.map ofMatE)
       (ofE zeta) 0 (activeIndices p.active).length (Array.emptyWithCapacity (activeIndices p.active).length) =
       (((activeIndices p.active).zipIdx.map fun (_, pos) =>
         let k := p.logDegrees.getD pos 0
@@ -12334,7 +12546,7 @@ private theorem openingClaims32_eq (sys : System Goldilocks Digest) (p : ShardPr
     rw [hfn, zipIdx_snd_map (f := fun pos => ofMatrixOpening (matrixOpening (p.logDegrees.getD pos 0)
       [zeta, nextPoint (F := Goldilocks) (p.logDegrees.getD pos 0) zeta] (p.stage1Opened.getD pos #[]))),
       List.range_eq_range']
-  have ht2 : traceOpeningsTwo p.logDegrees (p.stage2Opened.map (Array.map (Array.map ofE)))
+  have ht2 : traceOpeningsTwo p.logDegrees (p.stage2Opened.map ofMatE)
       (ofE zeta) 0 (activeIndices p.active).length (Array.emptyWithCapacity (activeIndices p.active).length) =
       (((activeIndices p.active).zipIdx.map fun (_, pos) =>
         let k := p.logDegrees.getD pos 0
@@ -12354,7 +12566,7 @@ private theorem openingClaims32_eq (sys : System Goldilocks Digest) (p : ShardPr
     rw [hfn, zipIdx_snd_map (f := fun pos => ofMatrixOpening (matrixOpening (p.logDegrees.getD pos 0)
       [zeta, nextPoint (F := Goldilocks) (p.logDegrees.getD pos 0) zeta] (p.stage2Opened.getD pos #[]))),
       List.range_eq_range']
-  have ht3 : traceOpeningsOne p.logDegrees (p.quotientOpened.map (Array.map (Array.map ofE)))
+  have ht3 : traceOpeningsOne p.logDegrees (p.quotientOpened.map ofMatE)
       (ofE zeta) 0 (activeIndices p.active).length (Array.emptyWithCapacity (activeIndices p.active).length) =
       (((activeIndices p.active).zipIdx.map fun (_, pos) =>
         let k := p.logDegrees.getD pos 0
@@ -13241,57 +13453,113 @@ private theorem foldCompositionLoop_eq (vals : Array GoldilocksExt3) (alpha : Go
     simp only [Array.getElem_toList]
     exact foldCompositionLoop_eq vals alpha rem (i + 1) _ (by omega)
 
+private theorem goldilocksExt3_zero_eq : GoldilocksExt3.zero = (0 : GoldilocksExt3) := rfl
+private theorem goldilocksExt3_add_eq (a b : GoldilocksExt3) : a.add b = a + b := rfl
+private theorem goldilocksExt3_sub_eq (a b : GoldilocksExt3) : a.sub b = a - b := rfl
+private theorem goldilocksExt3_mul_eq (a b : GoldilocksExt3) : a.mul b = a * b := rfl
+private theorem goldilocksExt3_embed_eq (a : Goldilocks) :
+    GoldilocksExt3.embed a = ExtensionOps.embed a := rfl
+private theorem goldilocks_inv_eq (a : Goldilocks) : a.inv = a⁻¹ := rfl
+
+private theorem fromExtBasis3_of_steps (r : Array E32) (b : Nat) {x1 x2 x3 : E32}
+    (h1 : (if b < r.size then E32.add E32.zero (E32.mul (r.getD b E32.zero) basisE0) else E32.zero) = x1)
+    (h2 : (if b + 1 < r.size then E32.add x1 (E32.mul (r.getD (b + 1) E32.zero) basisE1) else x1) = x2)
+    (h3 : (if b + 2 < r.size then E32.add x2 (E32.mul (r.getD (b + 2) E32.zero) basisE2) else x2) = x3) :
+    fromExtBasis3 r b = x3 := by
+  subst h1; subst h2; exact h3
+
+private theorem fromExtBasis3_step_ofE (row : Array GoldilocksExt3) (s : GoldilocksExt3)
+    (k : Nat) (b : E32) (be : GoldilocksExt3) (hb : b = ofE be) :
+    (if k < (row.map ofE).size then
+      E32.add (ofE s) (E32.mul ((row.map ofE).getD k E32.zero) b)
+    else ofE s) =
+    ofE (if k < row.size then s + row.getD k 0 * be else s) := by
+  rw [Array.size_map]
+  by_cases hk : k < row.size
+  · simp only [hk, ↓reduceIte]
+    rw [array_map_getD_ofE, hb, E32.mul_ofE, E32.add_ofE, goldilocksExt3_mul_eq, goldilocksExt3_add_eq]
+  · simp only [hk, ↓reduceIte]
+
+private theorem fromExtBasis_sz0 {F EF : Type} [FieldOps F] [FieldOps EF] [ExtensionOps F EF]
+    (coords : Array EF) (h : coords.size = 0) :
+    fromExtBasis F coords = 0 := by
+  unfold fromExtBasis
+  rw [h, List.range_zero, List.foldl_nil]
+
+private theorem fromExtBasis_sz1 {F EF : Type} [FieldOps F] [FieldOps EF] [ExtensionOps F EF]
+    (coords : Array EF) (h : coords.size = 1) :
+    fromExtBasis F coords = 0 + coords.getD 0 0 * basisElem F 0 := by
+  unfold fromExtBasis
+  rw [h, show List.range 1 = [0] from rfl]
+  rfl
+
+private theorem fromExtBasis_sz2 {F EF : Type} [FieldOps F] [FieldOps EF] [ExtensionOps F EF]
+    (coords : Array EF) (h : coords.size = 2) :
+    fromExtBasis F coords =
+      (0 + coords.getD 0 0 * basisElem F 0) + coords.getD 1 0 * basisElem F 1 := by
+  unfold fromExtBasis
+  rw [h, show List.range 2 = [0, 1] from rfl]
+  rfl
+
+private theorem fromExtBasis_sz3 {F EF : Type} [FieldOps F] [FieldOps EF] [ExtensionOps F EF]
+    (coords : Array EF) (h : coords.size = 3) :
+    fromExtBasis F coords =
+      ((0 + coords.getD 0 0 * basisElem F 0) + coords.getD 1 0 * basisElem F 1) +
+        coords.getD 2 0 * basisElem F 2 := by
+  unfold fromExtBasis
+  rw [h, show List.range 3 = [0, 1, 2] from rfl]
+  rfl
+
 private theorem fromExtBasis3_eq (row : Array GoldilocksExt3) (i : Nat) :
     fromExtBasis3 (row.map ofE) (i * 3) =
       ofE (fromExtBasis Goldilocks (row.extract (i * 3) ((i + 1) * 3))) := by
-  unfold fromExtBasis3 fromExtBasis
-  dsimp only
+  let s1 : GoldilocksExt3 :=
+    if i * 3 < row.size then (0 : GoldilocksExt3) + row.getD (i * 3) 0 * basisElem Goldilocks 0 else 0
+  have h1 : (if i * 3 < (row.map ofE).size then
+      E32.add E32.zero (E32.mul ((row.map ofE).getD (i * 3) E32.zero) basisE0) else E32.zero) =
+      ofE s1 := by
+    rw [← ofE_zero, goldilocksExt3_zero_eq]
+    exact fromExtBasis3_step_ofE row 0 (i * 3) basisE0 (basisElem Goldilocks 0) basisE0_eq
+  let s2 : GoldilocksExt3 :=
+    if i * 3 + 1 < row.size then s1 + row.getD (i * 3 + 1) 0 * basisElem Goldilocks 1 else s1
+  have h2 : (if i * 3 + 1 < (row.map ofE).size then
+      E32.add (ofE s1) (E32.mul ((row.map ofE).getD (i * 3 + 1) E32.zero) basisE1) else ofE s1) =
+      ofE s2 :=
+    fromExtBasis3_step_ofE row s1 (i * 3 + 1) basisE1 (basisElem Goldilocks 1) basisE1_eq
+  have h3 := fromExtBasis3_step_ofE row s2 (i * 3 + 2) basisE2 (basisElem Goldilocks 2) basisE2_eq
+  rw [fromExtBasis3_of_steps (row.map ofE) (i * 3) h1 h2 h3]
+  apply congrArg ofE
   have hstop : (i + 1) * 3 = i * 3 + 3 := by omega
   rw [hstop]
-  have hexSz : (row.extract (i * 3) (i * 3 + 3)).size = min (i * 3 + 3) row.size - i * 3 := by
-    rw [Array.size_extract]
-  rw [hexSz, Array.size_map]
   have hget : ∀ o, o < min (i * 3 + 3) row.size - i * 3 →
       (row.extract (i * 3) (i * 3 + 3)).getD o 0 = row.getD (i * 3 + o) 0 := fun o ho =>
     extract_getD_eq row (i * 3) (i * 3 + 3) o ho
   by_cases h0 : i * 3 < row.size
-  · by_cases h1 : i * 3 + 1 < row.size
-    · by_cases h2 : i * 3 + 2 < row.size
-      · have hsz3 : min (i * 3 + 3) row.size - i * 3 = 3 := by omega
-        rw [hsz3]
-        have hr3 : List.range 3 = [0, 1, 2] := rfl
-        rw [hr3]
-        simp only [h0, h1, h2, ↓reduceIte, List.foldl_cons, List.foldl_nil,
-          hget 0 (by omega), hget 1 (by omega), hget 2 (by omega), Nat.add_zero]
-        rw [array_map_getD_ofE, array_map_getD_ofE, array_map_getD_ofE,
-          basisE0_eq, basisE1_eq, basisE2_eq, ← ofE_zero,
-          E32.mul_ofE, E32.add_ofE, E32.mul_ofE, E32.add_ofE, E32.mul_ofE, E32.add_ofE]
-        rfl
-      · have hsz2 : min (i * 3 + 3) row.size - i * 3 = 2 := by omega
-        rw [hsz2]
-        have hr2 : List.range 2 = [0, 1] := rfl
-        rw [hr2]
-        simp only [h0, h1, h2, ↓reduceIte, List.foldl_cons, List.foldl_nil,
-          hget 0 (by omega), hget 1 (by omega), Nat.add_zero]
-        rw [array_map_getD_ofE, array_map_getD_ofE,
-          basisE0_eq, basisE1_eq, ← ofE_zero,
-          E32.mul_ofE, E32.add_ofE, E32.mul_ofE, E32.add_ofE]
-        rfl
-    · have h2 : ¬ (i * 3 + 2 < row.size) := by omega
-      have hsz1 : min (i * 3 + 3) row.size - i * 3 = 1 := by omega
-      rw [hsz1]
-      have hr1 : List.range 1 = [0] := rfl
-      rw [hr1]
-      simp only [h0, h1, h2, ↓reduceIte, List.foldl_cons, List.foldl_nil,
-        hget 0 (by omega), Nat.add_zero]
-      rw [array_map_getD_ofE, basisE0_eq, ← ofE_zero, E32.mul_ofE, E32.add_ofE]
-      rfl
-  · have h1 : ¬ (i * 3 + 1 < row.size) := by omega
-    have h2 : ¬ (i * 3 + 2 < row.size) := by omega
-    have hsz0 : min (i * 3 + 3) row.size - i * 3 = 0 := by omega
-    rw [hsz0]
-    simp only [h0, h1, h2, ↓reduceIte, List.range_zero, List.foldl_nil]
-    exact ofE_zero.symm
+  · have hs1 : s1 = (0 : GoldilocksExt3) + row.getD (i * 3) 0 * basisElem Goldilocks 0 := by
+      simp only [s1, h0, ↓reduceIte]
+    by_cases h1' : i * 3 + 1 < row.size
+    · have hs2 : s2 = s1 + row.getD (i * 3 + 1) 0 * basisElem Goldilocks 1 := by
+        simp only [s2, h1', ↓reduceIte]
+      by_cases h2' : i * 3 + 2 < row.size
+      · have hsz : (row.extract (i * 3) (i * 3 + 3)).size = 3 := by rw [Array.size_extract]; omega
+        rw [fromExtBasis_sz3 _ hsz]
+        simp only [h2', ↓reduceIte, hs2, hs1, hget 0 (by omega), hget 1 (by omega),
+          hget 2 (by omega), Nat.add_zero]
+      · have hsz : (row.extract (i * 3) (i * 3 + 3)).size = 2 := by rw [Array.size_extract]; omega
+        rw [fromExtBasis_sz2 _ hsz]
+        simp only [h2', ↓reduceIte, hs2, hs1, hget 0 (by omega), hget 1 (by omega), Nat.add_zero]
+    · have h2' : ¬ (i * 3 + 2 < row.size) := by omega
+      have hs2 : s2 = s1 := by simp only [s2, h1', ↓reduceIte]
+      have hsz : (row.extract (i * 3) (i * 3 + 3)).size = 1 := by rw [Array.size_extract]; omega
+      rw [fromExtBasis_sz1 _ hsz]
+      simp only [h2', ↓reduceIte, hs2, hs1, hget 0 (by omega), Nat.add_zero]
+  · have h1' : ¬ (i * 3 + 1 < row.size) := by omega
+    have h2' : ¬ (i * 3 + 2 < row.size) := by omega
+    have hs1 : s1 = 0 := by simp only [s1, h0, ↓reduceIte]
+    have hs2 : s2 = s1 := by simp only [s2, h1', ↓reduceIte]
+    have hsz : (row.extract (i * 3) (i * 3 + 3)).size = 0 := by rw [Array.size_extract]; omega
+    rw [fromExtBasis_sz0 _ hsz]
+    simp only [h2', ↓reduceIte, hs2, hs1]
 
 private theorem quotientValueLoop32_eq (zetaPowN : GoldilocksExt3) (row : Array GoldilocksExt3) :
     ∀ (rem i : Nat) (acc pow : GoldilocksExt3),
@@ -13430,8 +13698,12 @@ private theorem circuitOk32_eq (c : Circuit Goldilocks) (k : Nat)
       E32.sub_ofE, E32.sub_ofE, E32.sub_ofE,
       E32.mul_ofE, E32.mul_ofE, E32.mul_ofE,
       E32.mul_ofE, E32.mul_ofE, E32.mul_ofE,
-      E32.add_ofE, E32.add_ofE, E32.add_ofE]
-    rfl
+      E32.add_ofE, E32.add_ofE, E32.add_ofE,
+      goldilocks_inv_eq, goldilocksExt3_embed_eq,
+      goldilocksExt3_sub_eq, goldilocksExt3_sub_eq, goldilocksExt3_sub_eq,
+      goldilocksExt3_mul_eq, goldilocksExt3_mul_eq, goldilocksExt3_mul_eq,
+      goldilocksExt3_mul_eq, goldilocksExt3_mul_eq, goldilocksExt3_mul_eq,
+      goldilocksExt3_add_eq, goldilocksExt3_add_eq, goldilocksExt3_add_eq]
   have hpubSz : publics.size = 12 := by
     unfold publics lookupPublics; simp [ExtensionOps.toBasis, GoldilocksExt3.toBasis]
   have hExt3 : ∀ (start : Nat), start + 3 ≤ publics.size →
@@ -13556,9 +13828,9 @@ private theorem constraintsOkLoop32_eq (sys : System Goldilocks Digest) (p : Sha
     have h1 : (ofSystem sys).circuits = sys.circuits.map ofCircuit := rfl
     have h2 : (ofProof p).logDegrees = p.logDegrees := rfl
     have h3 : (ofProof p).intermediateAccumulators = p.intermediateAccumulators.map ofE := rfl
-    have h4 : (ofProof p).stage1Opened = p.stage1Opened.map (Array.map (Array.map ofE)) := rfl
-    have h5 : (ofProof p).stage2Opened = p.stage2Opened.map (Array.map (Array.map ofE)) := rfl
-    have h6 : (ofProof p).quotientOpened = p.quotientOpened.map (Array.map (Array.map ofE)) := rfl
+    have h4 : (ofProof p).stage1Opened = p.stage1Opened.map ofMatE := rfl
+    have h5 : (ofProof p).stage2Opened = p.stage2Opened.map ofMatE := rfl
+    have h6 : (ofProof p).quotientOpened = p.quotientOpened.map ofMatE := rfl
     rw [h1, h2, h3, h4, h5, h6, array_map_getD_ofCircuit, array_map_getD_ofE,
       array_map_getD_matE32, array_map_getD_matE32, array_map_getD_matE32, array_map_getD_rowE32]
     dsimp only

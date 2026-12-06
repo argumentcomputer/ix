@@ -15,6 +15,15 @@ namespace IxCC.Rt
 def Lowered.reps (l : Lowered) (fn : Lir.FunId) : Option (List Xv.Stacking.ArgRep) :=
   if fn == l.init then some [.word, .word] else none
 
+/-- How each export passes its arguments for a standard-input executable
+(`--stdin`): `cx_init` takes its two words, root 0 takes its `ByteArray`
+list word untagged (`.word`), and any further roots default to tagged `Nat`s. -/
+def Lowered.repsBytes (l : Lowered) (fn : Lir.FunId) : Option (List Xv.Stacking.ArgRep) :=
+  if fn == l.init then some [.word, .word]
+  else match l.roots.head? with
+    | some (r0, _) => if fn == r0 then some [.word] else none
+    | none => none
+
 def Lowered.config (l : Lowered) (provenance : X86.ELF.Provenance) : Backend.Config :=
   { provenance, reps := l.reps, env := .withRbp }
 
