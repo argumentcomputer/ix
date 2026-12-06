@@ -17,7 +17,7 @@
 use super::{
   batch, build_system, check_system_shape,
   tables::pair_lookups,
-  witness::{LookupPlan, trace_lookups},
+  witness::LookupPlan,
   *,
 };
 use crate::trace::FunctionCircuit;
@@ -25,7 +25,6 @@ use multi_stark::{
   config::ProofConfig,
   expr::{RowOffset, Source as Column},
   graph::{ConstraintGraph, Node},
-  lookup::LookupValues,
   p3_adapter::{domain_blake3::Blake3Domain, zk::ZK_RANDOMIZER_WIDTH},
   system::compute_vk_digest_with_domain,
   types::GoldilocksBlake3V6ZkConfig,
@@ -371,7 +370,6 @@ pub struct WideBackend<'p, 'a, B: WitnessField = PrimeField> {
   key: ProverKey<GoldilocksBlake3V6Config>,
   names: Vec<String>,
   sources: Vec<Source>,
-  lookup_plans: Vec<LookupPlan>,
   request: Vec<Val>,
   bound: u64,
 }
@@ -496,18 +494,12 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
       device,
       rust.system.config.stage_1_pinning(),
     )?;
-    let lookup_plans = system
-      .circuits
-      .iter()
-      .map(|circuit| LookupPlan::compile(&circuit.graph))
-      .collect::<Result<_, _>>()?;
     Ok(Self {
       rust,
       system,
       key,
       names,
       sources,
-      lookup_plans,
       request: export.request,
       bound: export.bound,
     })
@@ -725,32 +717,6 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     Ok(RowMajorMatrix::new(values, width))
   }
 
-  fn witness(&self, traces: Vec<RowMajorMatrix<Val>>) -> SystemWitness<Val> {
-    let lookups = if self.rust.gpu_lookup_only {
-      traces
-        .iter()
-        .zip(&self.lookup_plans)
-        .map(|(trace, plan)| {
-          LookupValues::shape_only(trace.height(), plan.widths())
-        })
-        .collect()
-    } else {
-      let lookups = |(ci, trace): (usize, &RowMajorMatrix<Val>)| {
-        trace_lookups(
-          &self.lookup_plans[ci],
-          trace,
-          self.system.circuits[ci].preprocessed.as_ref(),
-        )
-      };
-      #[cfg(feature = "parallel")]
-      let lookups = traces.par_iter().enumerate().map(lookups).collect();
-      #[cfg(not(feature = "parallel"))]
-      let lookups = traces.iter().enumerate().map(lookups).collect();
-      lookups
-    };
-    SystemWitness { traces, lookups }
-  }
-
   /// Prove a single-shard execution padded to `log_heights` (every circuit
   /// active, fixed tables at their height), with no boundary messages.
   pub fn prove_normalized(
@@ -825,16 +791,11 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
       .map(convert)
       .collect::<Result<Vec<_>, String>>()?;
     drop(generated);
-    let mut witness = Some(self.witness(traces));
+    let claim_slices = [claim.as_slice()];
+    let stage1 = self.system.prove_stage_1_streaming(traces);
     let proof = self
       .system
-      .prove_batch_with(
-        &self.key,
-        &[vec![claim.clone()]],
-        vec![],
-        multi_stark::batch::Retention::Retain,
-        |_| witness.take().expect("a retained shard is built once"),
-      )
+      .prove_one_shard(&self.key, &claim_slices, stage1)
       .map_err(|e| e.to_string())?;
     self.verify_batch(entry, args, output, &proof)?;
     Ok((claim, proof))
