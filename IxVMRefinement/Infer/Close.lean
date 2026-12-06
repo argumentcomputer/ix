@@ -1,9 +1,9 @@
 import IxVMRefinement.Core.Open
 import IxVMRefinement.Core.Loaded
 import IxVMRefinement.Core.Specs.Infer
-import IxC.Kernel.Rules.Inversion
-import IxC.Kernel.Verify.InstLevels
-import IxC.Kernel.Verify.PropWhen
+import IxCK.Kernel.Rules.Inversion
+import IxCK.Kernel.Verify.InstLevels
+import IxCK.Kernel.Verify.PropWhen
 
 /-! # Closing a binder, and the kernel-term facts inference reads
 
@@ -157,8 +157,7 @@ theorem infer_lam_type {env : Ix.Kernel.Env .anon} {g : Ix.Kernel.Rules.Grade} {
     {ty body t : KExpr} {mb : Ix.Kernel.BinderMeta}
     (h : Ix.Kernel.Rules.Infer env g d (.lam ty body mb) t) :
     ∃ bt : KExpr, t = .forallE ty (bt.abstract1 d) mb := by
-  cases h
-  exact ⟨_, rfl⟩
+  cases h <;> exact ⟨_, rfl⟩
 
 /-- **The sort zero-ness of a λ's type is the λ's datum**: the type is a `∀` carrying the datum,
 whose sort is an `imax` with the codomain sort, and an `imax`'s zero-ness is its right side's. -/

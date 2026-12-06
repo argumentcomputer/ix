@@ -1,0 +1,977 @@
+import IxCCAiur.CodecBytesBoundSound
+import IxCCAiur.KernelPrimSpec
+import IxCCAiur.BoundSound
+import IxCCAiur.BigNatChainBridge
+import IxCCAiur.EvalAbi
+import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.Wire
+import IxCCAiur.Schedule
+import Lean.Data.Json.Basic
+import Lean.Data.Json.Parser
+
+/-! # All 23 Certified-Linked `IxVM` Bindings: Pure Model Equivalences & `hBound` Assembly (`S7-3`)
+
+This module actively imports and wires `IxCCAiur.CodecBytesBoundSound` (resolving its orphan
+status, `C3d-1`) and assembles the complete 23-binding `hBound` contract for the exact 23
+bindings linked under `--preset ixvm --certified-build` (`Driver.lean:5843-5854` +
+`IxVM/Schedule.lean:618-738`):
+
+- **4 BLAKE3 bindings:**
+  1. `blake3.hash` (`IxCCAiur.IxVM.blake3PureBytes`)
+  2. `blake3.hash_words` (`IxCCAiur.IxVM.blake3PureWords`)
+  3. `blake3.hash_leaf33` (`IxCCAiur.IxVM.hashLeaf33Pure`)
+  4. `blake3.hash_node65` (`IxCCAiur.IxVM.hashNode65Pure`)
+- **2 BytesPrim bindings:**
+  5. `ixvm.bytes.digest_words_eq` (`IxCCAiur.IxVM.Wire.digestWordsEq`)
+  6. `ixvm.bytes.byte_crumbs4` (`Ix.Kernel.byteCrumbs4`)
+- **17 KernelPrim bindings (`ixvm.prim.*`):**
+  7–16. `int_{neg,nat_abs,add,sub,mul,ediv,emod,bdiv,bmod,pow}` (`Ix.Kernel.primInt*`)
+  17–18. `bitvec_{to_nat,ult}` (`Ix.Kernel.primBitVec*`)
+  19–23. `str_{eq,append,byte_size,last_char,utf8_encode}` (`Ix.Kernel.primBytes*` / `primUtf8*`)
+
+*(The remaining 15 codec/container/bytes-stream intrinsics are dropped by
+`Driver.uncertifiedTypeErasureIntrinsics` under `--certified-build` and compile as ordinary
+verified Lean code under `BigLoweredWorld`.)*
+
+### Structure & Honest Boundary (`C3d-2`, `C3d-9`)
+
+1. **Section 1 (Exact 23-Binding Inventory):** `CertifiedBindingKind`, `all23CertifiedBindings`,
+   decidable completeness/nodup/length-23 checks.
+2. **Section 2 (Pure Lean ↔ Chip-Model Equivalences):** Proves exact mathematical equivalence
+   between all 4 pure Lean BLAKE3 functions (`blake3PureBytes`, `blake3PureWords`,
+   `hashLeaf33Pure`, `hashNode65Pure`) and `Aiur.Library.Blake3.hashModel` / `Blake3.Pure.digest`
+   (with ZERO `NativeInput` hypothesis on fixed-length `hashLeaf33Pure` and `hashNode65Pure`),
+   plus `Wire.digestWordsEq` and `Ix.Kernel.byteCrumbs4`.
+   *(All 17 `Ix.Kernel.prim*` operational equivalences are already proved in
+   `IxCK/Kernel/Verify/PrimOps.lean` and wired through `KernelPrimIxCKContractsRaw`.)*
+3. **Section 3 (23-Binding `hBound` Assembly):**
+   - `CertifiedBindings23Cert` packages all 23 certified bindings using Section 9 of
+     `CodecBytesBoundSound.lean` with ZERO false universal hypotheses (`hNative`/`hInput`/`hLenBound`).
+   - `certifiedBindings23_bigBoundHookBelow` delivers `BigBoundHookBelow` across ALL 23 bindings
+     for any `maxDepth ≤ natLimit` (`= 2^56`, satisfied by every finite trace with `rows.length ≤ 2^39`).
+   - `certifiedBindings23_bigBoundHook_unconditional22` delivers unconditional
+     `BigNatWholeProof.BigBoundHook` across all 22 non-wrapping bindings (isolating `str_byte_size`'s
+     `d' < natLimit` field-accumulation bound as the sole depth-capped binding).
+   - **Honest per-artifact seam:** Constructing `CertifiedBindings23Cert` for a concrete compiled
+     `Fir.Program` artifact still requires supplying each bound function's Fir-side simulation and
+     clock-bound `hBody` proof (e.g., via `BoundLink.body_spec_of_clock_fn` or
+     `BoundLink.body_spec_of_front_fir_clocked`), because `IxCC.Recheck.front_fir_structured_forward`
+     does not yet emit explicit Fir clock bounds.
+
+Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`. -/
+
+set_option autoImplicit false
+
+namespace IxCC.AiurBackend.CertifiedBindings23
+
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
+open IxCC.Fir (Program FunId Fun CtorInfo)
+open IxCC.Fir.Shape (ShapeCert)
+open IxCC.AiurBackend.Lower (funName qualified qualifyExprF natLimit)
+open IxCC.AiurBackend.Gadgets (WorldHasFn)
+open IxCC.AiurBackend.TypedRep (Rep dataName dataIsPtr scanFeatures)
+open IxCC.AiurBackend.BoundLink (funParamReps funRetRep)
+open IxCC.AiurBackend.BigNatLower (BigNatPlan BigRep)
+open IxCC.AiurBackend.BigNatWholeProof
+  (bigFast paramBigReps retBigRep BigBoundHook)
+open IxCC.AiurBackend.BigNatChainBridge
+  (BigBoundSoundRelative bigBoundHook_of_bigBoundSoundRelative_list)
+open IxCC.AiurBackend.CodecBytesBoundSound
+open IxCC.AiurBackend.KernelPrimSpec (checkKernelPrimWorld)
+open IxCC.AiurBackend.BytesPrimSpec (checkBytesPrimWorld)
+open IxCC.AiurBackend.Blake3Spec (checkBlake3World)
+open IxCCAiur.IxVM (blake3PureBytes blake3PureWords hashLeaf33Pure hashNode65Pure)
+open IxCCAiur.IxVM.Wire
+  (ByteList DigestWords byteListOfUInt8List byteListToUInt8List
+   byteArrayOfByteList byteListOfByteArray digestWordsToByteList
+   digestWordsOfByteList prependDigestWords prependWordLE digestWordsEq)
+
+/-! ## Section 1: Exact Inventory of All 23 Certified-Linked Bindings -/
+
+/-- Exact enumeration of the 23 `@[circuit_intrinsic]` bindings linked under
+`--preset ixvm --certified-build` (`Driver.lean:5843-5854` + `IxVM/Schedule.lean:618-738`). -/
+inductive CertifiedBindingKind where
+  -- 4 BLAKE3 bindings
+  | blake3Hash
+  | blake3HashWords
+  | blake3HashLeaf33
+  | blake3HashNode65
+  -- 2 BytesPrim bindings
+  | bytesDigestWordsEq
+  | bytesByteCrumbs4
+  -- 10 KernelPrim Int bindings
+  | primIntNeg
+  | primIntNatAbs
+  | primIntAdd
+  | primIntSub
+  | primIntMul
+  | primIntEdiv
+  | primIntEmod
+  | primIntBdiv
+  | primIntBmod
+  | primIntPow
+  -- 2 KernelPrim BitVec bindings
+  | primBitVecToNat
+  | primBitVecUlt
+  -- 5 KernelPrim String / UTF-8 bindings
+  | primStrEq
+  | primStrAppend
+  | primStrByteSize
+  | primStrLastChar
+  | primStrUtf8Encode
+  deriving BEq, DecidableEq, Repr
+
+/-- Exact `@[circuit_intrinsic "..."]` symbol string for each of the 23 certified bindings. -/
+def CertifiedBindingKind.symbol : CertifiedBindingKind → String
+  | .blake3Hash         => "blake3.hash"
+  | .blake3HashWords    => "blake3.hash_words"
+  | .blake3HashLeaf33   => "blake3.hash_leaf33"
+  | .blake3HashNode65   => "blake3.hash_node65"
+  | .bytesDigestWordsEq => "ixvm.bytes.digest_words_eq"
+  | .bytesByteCrumbs4   => "ixvm.bytes.byte_crumbs4"
+  | .primIntNeg         => "ixvm.prim.int_neg"
+  | .primIntNatAbs      => "ixvm.prim.int_nat_abs"
+  | .primIntAdd         => "ixvm.prim.int_add"
+  | .primIntSub         => "ixvm.prim.int_sub"
+  | .primIntMul         => "ixvm.prim.int_mul"
+  | .primIntEdiv        => "ixvm.prim.int_ediv"
+  | .primIntEmod        => "ixvm.prim.int_emod"
+  | .primIntBdiv        => "ixvm.prim.int_bdiv"
+  | .primIntBmod        => "ixvm.prim.int_bmod"
+  | .primIntPow         => "ixvm.prim.int_pow"
+  | .primBitVecToNat    => "ixvm.prim.bitvec_to_nat"
+  | .primBitVecUlt      => "ixvm.prim.bitvec_ult"
+  | .primStrEq          => "ixvm.prim.str_eq"
+  | .primStrAppend      => "ixvm.prim.str_append"
+  | .primStrByteSize    => "ixvm.prim.str_byte_size"
+  | .primStrLastChar    => "ixvm.prim.str_last_char"
+  | .primStrUtf8Encode  => "ixvm.prim.str_utf8_encode"
+
+/-- Ordered canonical list of all 23 certified-linked `IxVM` bindings. -/
+def all23CertifiedBindings : List CertifiedBindingKind :=
+  [ .blake3Hash, .blake3HashWords, .blake3HashLeaf33, .blake3HashNode65
+  , .bytesDigestWordsEq, .bytesByteCrumbs4
+  , .primIntNeg, .primIntNatAbs, .primIntAdd, .primIntSub, .primIntMul
+  , .primIntEdiv, .primIntEmod, .primIntBdiv, .primIntBmod, .primIntPow
+  , .primBitVecToNat, .primBitVecUlt
+  , .primStrEq, .primStrAppend, .primStrByteSize, .primStrLastChar, .primStrUtf8Encode ]
+
+#guard all23CertifiedBindings.length == 23
+
+theorem all23CertifiedBindings_nodup : all23CertifiedBindings.Nodup := by decide
+
+theorem all23CertifiedBindings_symbols_nodup :
+    (all23CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
+
+theorem all23CertifiedBindings_complete (k : CertifiedBindingKind) :
+    k ∈ all23CertifiedBindings := by
+  cases k <;> simp [all23CertifiedBindings]
+
+/-- Reverse lookup from `@[circuit_intrinsic "..."]` symbol string to its
+`CertifiedBindingKind` (returns `none` for every non-23 symbol). -/
+def CertifiedBindingKind.ofSymbol? : String → Option CertifiedBindingKind
+  | "blake3.hash"                => some .blake3Hash
+  | "blake3.hash_words"          => some .blake3HashWords
+  | "blake3.hash_leaf33"         => some .blake3HashLeaf33
+  | "blake3.hash_node65"         => some .blake3HashNode65
+  | "ixvm.bytes.digest_words_eq" => some .bytesDigestWordsEq
+  | "ixvm.bytes.byte_crumbs4"    => some .bytesByteCrumbs4
+  | "ixvm.prim.int_neg"          => some .primIntNeg
+  | "ixvm.prim.int_nat_abs"      => some .primIntNatAbs
+  | "ixvm.prim.int_add"          => some .primIntAdd
+  | "ixvm.prim.int_sub"          => some .primIntSub
+  | "ixvm.prim.int_mul"          => some .primIntMul
+  | "ixvm.prim.int_ediv"         => some .primIntEdiv
+  | "ixvm.prim.int_emod"         => some .primIntEmod
+  | "ixvm.prim.int_bdiv"         => some .primIntBdiv
+  | "ixvm.prim.int_bmod"         => some .primIntBmod
+  | "ixvm.prim.int_pow"          => some .primIntPow
+  | "ixvm.prim.bitvec_to_nat"    => some .primBitVecToNat
+  | "ixvm.prim.bitvec_ult"       => some .primBitVecUlt
+  | "ixvm.prim.str_eq"           => some .primStrEq
+  | "ixvm.prim.str_append"       => some .primStrAppend
+  | "ixvm.prim.str_byte_size"    => some .primStrByteSize
+  | "ixvm.prim.str_last_char"    => some .primStrLastChar
+  | "ixvm.prim.str_utf8_encode"  => some .primStrUtf8Encode
+  | _                            => none
+
+theorem CertifiedBindingKind.ofSymbol?_symbol (k : CertifiedBindingKind) :
+    CertifiedBindingKind.ofSymbol? k.symbol = some k := by
+  cases k <;> rfl
+
+theorem CertifiedBindingKind.ofSymbol?_eq_some_iff (s : String) (k : CertifiedBindingKind) :
+    CertifiedBindingKind.ofSymbol? s = some k ↔ s = k.symbol := by
+  constructor
+  · intro h
+    unfold CertifiedBindingKind.ofSymbol? at h
+    split at h <;> cases h <;> rfl
+  · intro h
+    subst h
+    exact CertifiedBindingKind.ofSymbol?_symbol k
+
+/-- Exact canonical list of the 23 certified intrinsic symbol strings. -/
+def certifiedBinding23Symbols : List String :=
+  all23CertifiedBindings.map CertifiedBindingKind.symbol
+
+/-- Decidable predicate: true iff `s` is one of the 23 audited certified-binding symbols. -/
+def isCertifiedBinding23Symbol (s : String) : Bool :=
+  (CertifiedBindingKind.ofSymbol? s).isSome
+
+theorem isCertifiedBinding23Symbol_iff (s : String) :
+    isCertifiedBinding23Symbol s = true ↔ ∃ k : CertifiedBindingKind, k.symbol = s := by
+  unfold isCertifiedBinding23Symbol
+  cases h : CertifiedBindingKind.ofSymbol? s with
+  | none =>
+    simp only [Option.isSome_none, Bool.false_eq_true, false_iff, not_exists]
+    intro k hk
+    rw [← hk, CertifiedBindingKind.ofSymbol?_symbol] at h
+    cases h
+  | some k =>
+    simp only [Option.isSome_some, true_iff]
+    exact ⟨k, ((CertifiedBindingKind.ofSymbol?_eq_some_iff s k).mp h).symm⟩
+
+/-- Audited Lean declaration names bound to each of the 23 certified bindings
+(`IxVM/Schedule.lean`). -/
+def CertifiedBindingKind.leanNames : CertifiedBindingKind → List String
+  | .blake3Hash         => ["IxCCAiur.IxVM.Wire.blake3Hash", "IxCCAiur.IxVM.blake3PureBytes"]
+  | .blake3HashWords    => ["IxCCAiur.IxVM.Wire.blake3HashWords", "IxCCAiur.IxVM.blake3PureWords"]
+  | .blake3HashLeaf33   => ["IxCCAiur.IxVM.ClaimVerify.hashLeaf33Circuit", "IxCCAiur.IxVM.hashLeaf33Pure"]
+  | .blake3HashNode65   => ["IxCCAiur.IxVM.ClaimVerify.hashNode65Circuit", "IxCCAiur.IxVM.hashNode65Pure"]
+  | .bytesDigestWordsEq => ["IxCCAiur.IxVM.Wire.digestWordsEq"]
+  | .bytesByteCrumbs4   => ["Ix.Kernel.byteCrumbs4"]
+  | .primIntNeg         => ["Ix.Kernel.primIntNeg"]
+  | .primIntNatAbs      => ["Ix.Kernel.primIntNatAbs"]
+  | .primIntAdd         => ["Ix.Kernel.primIntAdd"]
+  | .primIntSub         => ["Ix.Kernel.primIntSub"]
+  | .primIntMul         => ["Ix.Kernel.primIntMul"]
+  | .primIntEdiv        => ["Ix.Kernel.primIntEdiv"]
+  | .primIntEmod        => ["Ix.Kernel.primIntEmod"]
+  | .primIntBdiv        => ["Ix.Kernel.primIntBdiv"]
+  | .primIntBmod        => ["Ix.Kernel.primIntBmod"]
+  | .primIntPow         => ["Ix.Kernel.primIntPow"]
+  | .primBitVecToNat    => ["Ix.Kernel.primBitVecToNat"]
+  | .primBitVecUlt      => ["Ix.Kernel.primBitVecUlt"]
+  | .primStrEq          => ["Ix.Kernel.primBytesEq"]
+  | .primStrAppend      => ["Ix.Kernel.primBytesAppend"]
+  | .primStrByteSize    => ["Ix.Kernel.primBytesLen"]
+  | .primStrLastChar    => ["Ix.Kernel.primUtf8LastChar"]
+  | .primStrUtf8Encode  => ["Ix.Kernel.primUtf8EncodePrepend"]
+
+/-! ## Section 1b: Content-Address-Pinned Allowlist & Schedule Contract (`S8-02`) -/
+
+/-- A content-address-pinned authorization entry for a certified intrinsic binding (`S8-02`).
+Authorizes binding the exact 32-byte Ixon content address `addr` to the audited
+`CertifiedBindingKind` `kind` (one of the 23 certified bindings). -/
+structure CertifiedBindingPin where
+  addr : IxCC.Ixon.Address
+  kind : CertifiedBindingKind
+  deriving BEq, DecidableEq, Repr
+
+/-- Explicit content-address-pinned allowlist of authorized certified intrinsic bindings.
+Under `--certified-build`, an empty allowlist (`[]`) is the fail-closed default: any
+unauthenticated `.ixe` §7 `CircuitMeta` intrinsic binding is rejected unless matched here. -/
+abbrev CertifiedBindingAllowlist := List CertifiedBindingPin
+
+/-- True iff `allowlist` contains an exact content-address pin `(addr, kind)` with
+`kind.symbol == sym`. -/
+def allowlistMatches (allowlist : CertifiedBindingAllowlist)
+    (addr : IxCC.Ixon.Address) (sym : String) : Bool :=
+  allowlist.any fun p => p.addr == addr && p.kind.symbol == sym
+
+theorem allowlistMatches_iff (allowlist : CertifiedBindingAllowlist)
+    (addr : IxCC.Ixon.Address) (sym : String) :
+    allowlistMatches allowlist addr sym = true ↔
+      ∃ k : CertifiedBindingKind, { addr := addr, kind := k } ∈ allowlist ∧ k.symbol = sym := by
+  unfold allowlistMatches
+  simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
+  constructor
+  · rintro ⟨p, hp, haddr, hsym⟩
+    cases p with
+    | mk pa pk =>
+      dsimp only at haddr hsym
+      subst haddr
+      exact ⟨pk, hp, hsym⟩
+  · rintro ⟨k, hmem, hsym⟩
+    exact ⟨{ addr := addr, kind := k }, hmem, rfl, hsym⟩
+
+/-- Fail-closed `S8-02` schedule intrinsic allowlist check:
+1. Refuses EVERY raw `byFun` intrinsic binding (unpinned to any content address);
+2. Refuses EVERY `byAddress` intrinsic binding unless its exact `(addr, sym)` pair is
+   present in the content-address-pinned `allowlist` of the 23 certified bindings. -/
+def checkScheduleBindingsAllowlist (sched : Schedule.CircuitSchedule)
+    (allowlist : CertifiedBindingAllowlist) : Bool :=
+  sched.byFun.all (fun (_, fs) => fs.intrinsic.isNone) &&
+  sched.byAddress.all fun (addr, fs) =>
+    match fs.intrinsic with
+    | none => true
+    | some sym => allowlistMatches allowlist addr sym
+
+/-- Human-readable diagnostics listing every unauthenticated intrinsic binding in `sched`
+rejected by `checkScheduleBindingsAllowlist`. -/
+def unauthenticatedScheduleBindings (sched : Schedule.CircuitSchedule)
+    (allowlist : CertifiedBindingAllowlist) : List String :=
+  let badFun := sched.byFun.filterMap fun (fid, fs) =>
+    fs.intrinsic.map fun sym => s!"byFun[{fid}] -> '{sym}' (raw FunId intrinsic forbidden)"
+  let badAddr := sched.byAddress.filterMap fun (addr, fs) =>
+    match fs.intrinsic with
+    | none => none
+    | some sym =>
+      if allowlistMatches allowlist addr sym then none
+      else if isCertifiedBinding23Symbol sym then
+        some s!"byAddress[{addr.toHex}] -> '{sym}' (address not in certified-bindings allowlist)"
+      else
+        some s!"byAddress[{addr.toHex}] -> '{sym}' (not one of the 23 certified bindings)"
+  badFun ++ badAddr
+
+theorem checkScheduleBindingsAllowlist_sound
+    {sched : Schedule.CircuitSchedule} {allowlist : CertifiedBindingAllowlist}
+    (h : checkScheduleBindingsAllowlist sched allowlist = true) :
+    (∀ p ∈ sched.byFun, p.2.intrinsic = none) ∧
+    (∀ p ∈ sched.byAddress, ∀ sym, p.2.intrinsic = some sym →
+      ∃ k : CertifiedBindingKind, { addr := p.1, kind := k } ∈ allowlist ∧ k.symbol = sym) := by
+  unfold checkScheduleBindingsAllowlist at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hFun, hAddr⟩ := h
+  refine ⟨?_, ?_⟩
+  · intro p hp
+    have hNone := hFun p hp
+    cases hi : p.2.intrinsic with
+    | none => rfl
+    | some _ => rw [hi] at hNone; cases hNone
+  · intro p hp sym hsym
+    have hOk := hAddr p hp
+    rw [hsym] at hOk
+    exact (allowlistMatches_iff allowlist p.1 sym).mp hOk
+
+/-- Certified grouping/schedule contract for external `--schedule <FILE>` flags (`S8-02`):
+under `--certified-build`, an external `--schedule` JSON is permitted ONLY when it carries
+purely operational chip grouping/budget/global directives with empty `byAddress`, empty
+`byFun`, and default `aiurConfig` (no unauthenticated intrinsic overrides, static/lane/unroll
+directives, or optimizer tweaks). -/
+def checkCertifiedExternalSchedule (sched : Schedule.CircuitSchedule) : Bool :=
+  sched.byAddress.isEmpty &&
+  sched.byFun.isEmpty &&
+  (sched.aiurConfig == {})
+
+/-- Human-readable diagnostics naming which fields of an external `--schedule` violated
+`checkCertifiedExternalSchedule`. -/
+def diagnoseCertifiedExternalSchedule (sched : Schedule.CircuitSchedule) : List String :=
+  (if sched.byAddress.isEmpty then [] else [s!"byAddress ({sched.byAddress.length} entries)"]) ++
+  (if sched.byFun.isEmpty then [] else [s!"byFun ({sched.byFun.length} entries)"]) ++
+  (if sched.aiurConfig == {} then [] else ["non-default aiurConfig"])
+
+theorem checkCertifiedExternalSchedule_sound {sched : Schedule.CircuitSchedule}
+    (h : checkCertifiedExternalSchedule sched = true) :
+    sched.byAddress = [] ∧ sched.byFun = [] ∧ (sched.aiurConfig == {}) = true ∧
+    ∀ allowlist, checkScheduleBindingsAllowlist sched allowlist = true := by
+  unfold checkCertifiedExternalSchedule at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hAddr, hFun⟩, hCfg⟩ := h
+  have hAddrNil : sched.byAddress = [] := List.isEmpty_iff.mp hAddr
+  have hFunNil : sched.byFun = [] := List.isEmpty_iff.mp hFun
+  refine ⟨hAddrNil, hFunNil, hCfg, fun allowlist => ?_⟩
+  simp [checkScheduleBindingsAllowlist, hAddrNil, hFunNil]
+
+/-- Decidable check that every actually linked intrinsic `(fnName, sym, canInline)` in
+`Driver.TypedLinked.linkedBindings` is one of the 23 audited certified bindings. -/
+def checkLinkedBindingsOnly23 (linkedBindings : List (String × String × Bool)) : Bool :=
+  linkedBindings.all fun (_, sym, _) => isCertifiedBinding23Symbol sym
+
+theorem checkLinkedBindingsOnly23_sound {linkedBindings : List (String × String × Bool)}
+    (h : checkLinkedBindingsOnly23 linkedBindings = true) :
+    ∀ b ∈ linkedBindings, ∃ k : CertifiedBindingKind, k.symbol = b.2.1 := by
+  unfold checkLinkedBindingsOnly23 at h
+  rw [List.all_eq_true] at h
+  intro b hb
+  exact (isCertifiedBinding23Symbol_iff b.2.1).mp (h b hb)
+
+/-- Wire format tag for `--certified-bindings-allowlist <FILE.json>`. -/
+def certifiedBindingsAllowlistFormat : String := "ixcc-aiur-certified-bindings/1"
+
+/-- Serialize a `CertifiedBindingAllowlist` deterministically to JSON
+(`"ixcc-aiur-certified-bindings/1"`). -/
+def CertifiedBindingAllowlist.toJson (allowlist : CertifiedBindingAllowlist) : Lean.Json :=
+  Lean.Json.mkObj [
+    ("format", .str certifiedBindingsAllowlistFormat),
+    ("bindings", Lean.Json.arr (allowlist.map fun p =>
+      Lean.Json.mkObj [
+        ("address", .str p.addr.toHex),
+        ("intrinsic", .str p.kind.symbol)
+      ]).toArray)
+  ]
+
+private def parseAllowlistAddress (hex : String) : Except String IxCC.Ixon.Address :=
+  if hex.length != 64 then
+    .error s!"certified-bindings-allowlist: invalid 64-hex address '{hex}' (length {hex.length})"
+  else
+    match IxCC.Ixon.Address.fromString hex with
+    | some a => .ok a
+    | none => .error s!"certified-bindings-allowlist: invalid hex digit in address '{hex}'"
+
+/-- Fail-closed JSON parser for `--certified-bindings-allowlist <FILE.json>` (`S8-02`).
+Validates `"format" == "ixcc-aiur-certified-bindings/1"`, rejects unknown keys, validates
+every 64-hex 32-byte Ixon address, requires every `"intrinsic"` to be one of the 23
+`CertifiedBindingKind` symbols, and rejects conflicting duplicate addresses. -/
+def parseCertifiedBindingsAllowlistJson (j : Lean.Json) :
+    Except String CertifiedBindingAllowlist := do
+  let obj ← match j.getObj? with
+    | .ok m => .ok m.toList
+    | .error _ => .error "certified-bindings-allowlist: expected top-level JSON object"
+  for (k, _) in obj do
+    if k != "format" && k != "bindings" then
+      throw s!"certified-bindings-allowlist: unknown top-level key '{k}'"
+  let fmt ← match (obj.find? (·.1 == "format")).map Prod.snd with
+    | some (.str s) => .ok s
+    | _ => .error "certified-bindings-allowlist: missing string 'format' field"
+  unless fmt == certifiedBindingsAllowlistFormat do
+    throw s!"certified-bindings-allowlist: unsupported format '{fmt}' (expected '{certifiedBindingsAllowlistFormat}')"
+  let arr ← match (obj.find? (·.1 == "bindings")).map Prod.snd with
+    | some (.arr a) => .ok a
+    | _ => .error "certified-bindings-allowlist: missing array 'bindings' field"
+  let mut acc : List CertifiedBindingPin := []
+  for item in arr.toList do
+    let fields ← match item.getObj? with
+      | .ok m => .ok m.toList
+      | .error _ => .error "certified-bindings-allowlist: binding entry must be a JSON object"
+    for (k, _) in fields do
+      if k != "address" && k != "intrinsic" && k != "lean_name" then
+        throw s!"certified-bindings-allowlist: unknown key '{k}' in binding entry"
+    let addrHex ← match (fields.find? (·.1 == "address")).map Prod.snd with
+      | some (.str s) => .ok s
+      | _ => .error "certified-bindings-allowlist: binding entry missing string 'address'"
+    let sym ← match (fields.find? (·.1 == "intrinsic")).map Prod.snd with
+      | some (.str s) => .ok s
+      | _ => .error "certified-bindings-allowlist: binding entry missing string 'intrinsic'"
+    let addr ← parseAllowlistAddress addrHex
+    let some kind := CertifiedBindingKind.ofSymbol? sym
+      | throw s!"certified-bindings-allowlist: intrinsic '{sym}' is not one of the 23 certified bindings"
+    if let some prev := acc.find? (fun p => p.addr == addr) then
+      if prev.kind != kind then
+        throw s!"certified-bindings-allowlist: conflicting entries for address {addr.toHex} ('{prev.kind.symbol}' vs '{kind.symbol}')"
+    else
+      acc := { addr, kind } :: acc
+  return acc.reverse
+
+/-- Parse raw UTF-8 JSON text into a `CertifiedBindingAllowlist`. -/
+def parseCertifiedBindingsAllowlistString (text : String) :
+    Except String CertifiedBindingAllowlist := do
+  let j ← (Lean.Json.parse text).mapError fun e =>
+    s!"certified-bindings-allowlist: JSON parse error: {e}"
+  parseCertifiedBindingsAllowlistJson j
+
+section AllowlistSelfTests
+
+private def testAddrA : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-addr-a".toUTF8
+private def testAddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-addr-b".toUTF8
+
+#guard checkScheduleBindingsAllowlist {} [] == true
+#guard checkCertifiedExternalSchedule {} == true
+#guard checkCertifiedExternalSchedule { groups := [("g0", ["Prog::f0"])], budget := { maxChips := some 8 } } == true
+
+-- Unauthenticated §7 binding fails closed when allowlist is empty
+#guard checkScheduleBindingsAllowlist
+  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] } [] == false
+
+-- Wrong address in allowlist fails closed
+#guard checkScheduleBindingsAllowlist
+  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] }
+  [{ addr := testAddrB, kind := .blake3Hash }] == false
+
+-- Exact content-address pin succeeds
+#guard checkScheduleBindingsAllowlist
+  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] }
+  [{ addr := testAddrA, kind := .blake3Hash }] == true
+
+-- Non-23 intrinsic symbol fails closed even with populated allowlist
+#guard checkScheduleBindingsAllowlist
+  { byAddress := [(testAddrA, { intrinsic := some "ixvm.io.read_claim" })] }
+  [{ addr := testAddrA, kind := .blake3Hash }] == false
+#guard isCertifiedBinding23Symbol "ixvm.io.read_claim" == false
+#guard isCertifiedBinding23Symbol "blake3.hash_proj" == false
+#guard isCertifiedBinding23Symbol "ixvm.codec.read_tag0" == false
+
+-- Raw byFun intrinsic always fails closed
+#guard checkScheduleBindingsAllowlist
+  { byFun := [(0, { intrinsic := some "blake3.hash" })] }
+  [{ addr := testAddrA, kind := .blake3Hash }] == false
+
+-- Arbitrary external --schedule with byAddress, byFun, or non-default aiurConfig fails closed
+#guard checkCertifiedExternalSchedule
+  { byAddress := [(testAddrA, { group := some "g" })] } == false
+#guard checkCertifiedExternalSchedule
+  { byFun := [(0, { group := some "g" })] } == false
+#guard checkCertifiedExternalSchedule
+  { aiurConfig := { maxDegree := 5 } } == false
+
+-- JSON allowlist round-trip and negative controls
+#guard (match parseCertifiedBindingsAllowlistJson
+    (CertifiedBindingAllowlist.toJson [{ addr := testAddrA, kind := .blake3Hash }]) with
+  | .ok [p] => p.addr == testAddrA && p.kind == .blake3Hash
+  | _ => false) == true
+
+#guard (parseCertifiedBindingsAllowlistJson (Lean.Json.mkObj [
+  ("format", .str certifiedBindingsAllowlistFormat),
+  ("bindings", Lean.Json.arr #[Lean.Json.mkObj [
+    ("address", .str testAddrA.toHex),
+    ("intrinsic", .str "ixvm.io.read_claim")
+  ]])
+])).isOk == false
+
+end AllowlistSelfTests
+
+/-! ## Section 2: Pure Lean ↔ Chip-Model Mathematical Equivalences (`C3d-2`) -/
+
+section PureModelEquivalences
+
+/-- Convert a BLAKE3 8-word chaining value `CV` (`Vector UInt32 8`) into `Wire.DigestWords`. -/
+def digestWordsOfCV (cv : Blake3.Pure.CV) : DigestWords :=
+  { w0 := cv[0].toNat, w1 := cv[1].toNat, w2 := cv[2].toNat, w3 := cv[3].toNat
+    w4 := cv[4].toNat, w5 := cv[5].toNat, w6 := cv[6].toNat, w7 := cv[7].toNat }
+
+theorem byteListToUInt8List_ofUInt8List :
+    ∀ (bs : List UInt8), byteListToUInt8List (byteListOfUInt8List bs) = bs
+  | [] => rfl
+  | b :: rest => by
+    simp only [byteListOfUInt8List, byteListToUInt8List, byteListToUInt8List_ofUInt8List rest]
+    congr 1
+    exact UInt8.ofNat_toNat
+
+theorem byteArrayOfByteList_ofUInt8List (bs : List UInt8) :
+    byteArrayOfByteList (byteListOfUInt8List bs) = ⟨bs.toArray⟩ := by
+  simp only [byteArrayOfByteList, byteListToUInt8List_ofUInt8List]
+
+theorem byteListOfByteArray_ofList (bs : List UInt8) :
+    byteListOfByteArray ⟨bs.toArray⟩ = byteListOfUInt8List bs := by
+  simp [byteListOfByteArray]
+
+/-- **Pure Lean equivalence for `blake3.hash` (`IxCCAiur.IxVM.blake3PureBytes` ↔ `Blake3.Pure.digest`):**
+exact unconditional equality on every `List UInt8`. -/
+theorem blake3PureBytes_eq_digest (bs : List UInt8) :
+    blake3PureBytes (byteListOfUInt8List bs) =
+      byteListOfUInt8List (Blake3.Pure.digest bs).toList := by
+  unfold blake3PureBytes
+  rw [byteArrayOfByteList_ofUInt8List, IxCC.AiurBackend.EvalAbi.blake3Pure_ofList]
+  simp only [IxCC.AiurBackend.EvalAbi.digestToAddress, byteListOfByteArray]
+  rfl
+
+/-- **Pure Lean ↔ Chip Model equivalence for `blake3.hash`:**
+under `Blake3.Pure.NativeInput bs` (`bs.length < 2^64`), `blake3PureBytes` agrees identically
+with `Aiur.Library.Blake3.hashModel`. -/
+theorem blake3PureBytes_eq_hashModel (bs : List UInt8) (hNat : Blake3.Pure.NativeInput bs) :
+    blake3PureBytes (byteListOfUInt8List bs) =
+      byteListOfUInt8List (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bs)).toList := by
+  rw [blake3PureBytes_eq_digest, Aiur.Library.Blake3.hash_model_spec bs hNat]
+
+private theorem wordBytes_toList (w : UInt32) :
+    (Blake3.Pure.wordBytes w).toList =
+      [ (Blake3.Pure.wordBytes w)[0], (Blake3.Pure.wordBytes w)[1]
+      , (Blake3.Pure.wordBytes w)[2], (Blake3.Pure.wordBytes w)[3] ] := by
+  apply List.ext_getElem (by simp)
+  intro i hi1 _
+  have hi : i < 4 := by simpa using hi1
+  interval_cases i <;> rfl
+
+private theorem cvBytes_toList_eq (cv : Blake3.Pure.CV) :
+    (Blake3.Pure.cvBytes cv).toList =
+      (Blake3.Pure.wordBytes cv[0]).toList ++ (Blake3.Pure.wordBytes cv[1]).toList ++
+      (Blake3.Pure.wordBytes cv[2]).toList ++ (Blake3.Pure.wordBytes cv[3]).toList ++
+      (Blake3.Pure.wordBytes cv[4]).toList ++ (Blake3.Pure.wordBytes cv[5]).toList ++
+      (Blake3.Pure.wordBytes cv[6]).toList ++ (Blake3.Pure.wordBytes cv[7]).toList := by
+  apply List.ext_getElem (by simp)
+  intro i hi1 _
+  have hi : i < 32 := by simpa using hi1
+  simp only [wordBytes_toList, List.cons_append, List.nil_append, Vector.getElem_toList,
+    Blake3.Pure.cvBytes, Vector.getElem_ofFn]
+  interval_cases i <;> rfl
+
+private theorem wordBytes_sum_eq (w : UInt32) :
+    (Blake3.Pure.wordBytes w)[0].toNat +
+      256 * ((Blake3.Pure.wordBytes w)[1].toNat +
+        256 * ((Blake3.Pure.wordBytes w)[2].toNat +
+          256 * (Blake3.Pure.wordBytes w)[3].toNat)) = w.toNat := by
+  have h := congrArg UInt32.toNat (Aiur.Library.Blake3.wordOfBytes_wordBytes w)
+  simp only [Aiur.Library.Blake3.wordOfBytes_toNat, Aiur.Library.U32.pack] at h
+  omega
+
+private theorem splitWord4_bytes (b0 b1 b2 b3 : Nat)
+    (h0 : b0 < 256) (h1 : b1 < 256) (h2 : b2 < 256) (h3 : b3 < 256) :
+    let w := b0 + 256 * (b1 + 256 * (b2 + 256 * b3))
+    (IxCCAiur.IxVM.Wire.splitWord4 w).b0 = b0 ∧
+    (IxCCAiur.IxVM.Wire.splitWord4 w).b1 = b1 ∧
+    (IxCCAiur.IxVM.Wire.splitWord4 w).b2 = b2 ∧
+    (IxCCAiur.IxVM.Wire.splitWord4 w).b3 = b3 := by
+  dsimp only [IxCCAiur.IxVM.Wire.splitWord4]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · change (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) % 256 = b0; omega
+  · change ((b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256) % 256 = b1; omega
+  · change (((b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256) / 256) % 256 = b2; omega
+  · change ((((b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256) / 256) / 256) % 256 = b3; omega
+
+private theorem prependWordLE_wordBytes (w : UInt32) (rest : List UInt8) :
+    prependWordLE w.toNat (byteListOfUInt8List rest) =
+      byteListOfUInt8List ((Blake3.Pure.wordBytes w).toList ++ rest) := by
+  rw [wordBytes_toList]
+  have hsum := wordBytes_sum_eq w
+  obtain ⟨hb0, hb1, hb2, hb3⟩ := splitWord4_bytes _ _ _ _
+    (Blake3.Pure.wordBytes w)[0].toNat_lt (Blake3.Pure.wordBytes w)[1].toNat_lt
+    (Blake3.Pure.wordBytes w)[2].toNat_lt (Blake3.Pure.wordBytes w)[3].toNat_lt
+  simp only [prependWordLE, ← hsum, hb0, hb1, hb2, hb3,
+    List.cons_append, List.nil_append, byteListOfUInt8List]
+
+/-- `Wire.prependDigestWords` of `digestWordsOfCV ws` prepends the exact 32 bytes
+`(Blake3.Pure.cvBytes ws).toList`. -/
+theorem prependDigestWords_ofCV (ws : Blake3.Pure.CV) (rest : List UInt8) :
+    prependDigestWords (digestWordsOfCV ws) (byteListOfUInt8List rest) =
+      byteListOfUInt8List ((Blake3.Pure.cvBytes ws).toList ++ rest) := by
+  unfold prependDigestWords digestWordsOfCV
+  rw [cvBytes_toList_eq]
+  simp only [List.append_assoc]
+  rw [prependWordLE_wordBytes, prependWordLE_wordBytes, prependWordLE_wordBytes,
+      prependWordLE_wordBytes, prependWordLE_wordBytes, prependWordLE_wordBytes,
+      prependWordLE_wordBytes, prependWordLE_wordBytes]
+
+/-- `Wire.digestWordsToByteList` of `digestWordsOfCV ws` equals `byteListOfUInt8List (cvBytes ws).toList`. -/
+theorem digestWordsToByteList_ofCV (ws : Blake3.Pure.CV) :
+    digestWordsToByteList (digestWordsOfCV ws) =
+      byteListOfUInt8List (Blake3.Pure.cvBytes ws).toList := by
+  unfold digestWordsToByteList
+  simpa [byteListOfUInt8List] using prependDigestWords_ofCV ws []
+
+private theorem popWordLE_wordBytes (w : UInt32) (rest : ByteList) :
+    IxCCAiur.IxVM.Wire.popWordLE
+      (.cons (Blake3.Pure.wordBytes w)[0].toNat
+        (.cons (Blake3.Pure.wordBytes w)[1].toNat
+          (.cons (Blake3.Pure.wordBytes w)[2].toNat
+            (.cons (Blake3.Pure.wordBytes w)[3].toNat rest)))) =
+      { ok := true, word := w.toNat, rest := rest } := by
+  have hsum := wordBytes_sum_eq w
+  simp only [IxCCAiur.IxVM.Wire.popWordLE, IxCCAiur.IxVM.Wire.packWordLE, hsum]
+
+/-- Exact inverse law: `Wire.digestWordsOfByteList` on the 32 bytes of `cvBytes cv` recovers
+`digestWordsOfCV cv` identically. -/
+theorem digestWordsOfByteList_cvBytes (cv : Blake3.Pure.CV) :
+    digestWordsOfByteList (byteListOfUInt8List (Blake3.Pure.cvBytes cv).toList) =
+      digestWordsOfCV cv := by
+  unfold digestWordsOfByteList IxCCAiur.IxVM.Wire.parseAddrWords
+  rw [cvBytes_toList_eq]
+  simp only [wordBytes_toList, List.cons_append, List.nil_append, byteListOfUInt8List,
+    popWordLE_wordBytes]
+  rfl
+
+/-- **Pure Lean ↔ Chip Model equivalence for `blake3.hash_words` (`IxCCAiur.IxVM.blake3PureWords`):**
+under `Blake3.Pure.NativeInput bs`, `blake3PureWords` equals `digestWordsOfCV (hashModel bs)`. -/
+theorem blake3PureWords_eq_hashModel (bs : List UInt8) (hNat : Blake3.Pure.NativeInput bs) :
+    blake3PureWords (byteListOfUInt8List bs) =
+      digestWordsOfCV (Aiur.Library.Blake3.hashModel bs) := by
+  unfold blake3PureWords
+  rw [blake3PureBytes_eq_hashModel bs hNat, digestWordsOfByteList_cvBytes]
+
+/-- **Unconditional Pure Lean ↔ Chip Model equivalence for `blake3.hash_leaf33`
+(`IxCCAiur.IxVM.hashLeaf33Pure` ↔ `BytesPrim::blake3_hash_leaf33`):**
+requires ZERO `NativeInput` hypothesis (33 < 2^64 is proved unconditionally). -/
+theorem hashLeaf33Pure_eq_hashModel (ws : Vector UInt32 8) :
+    hashLeaf33Pure (digestWordsOfCV ws) =
+      digestWordsOfCV (Aiur.Library.Blake3.hashModel ((0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList)) := by
+  unfold hashLeaf33Pure
+  rw [digestWordsToByteList_ofCV]
+  change blake3PureWords (byteListOfUInt8List ((0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList)) = _
+  exact blake3PureWords_eq_hashModel _ (by show ((0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList).length < 2 ^ 64; simp)
+
+/-- **Unconditional Pure Lean ↔ Chip Model equivalence for `blake3.hash_node65`
+(`IxCCAiur.IxVM.hashNode65Pure` ↔ `BytesPrim::blake3_hash_node65`):**
+requires ZERO `NativeInput` hypothesis (65 < 2^64 is proved unconditionally). -/
+theorem hashNode65Pure_eq_hashModel (wsL wsR : Vector UInt32 8) :
+    hashNode65Pure (digestWordsOfCV wsL) (digestWordsOfCV wsR) =
+      digestWordsOfCV (Aiur.Library.Blake3.hashModel
+        ((1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList))) := by
+  unfold hashNode65Pure
+  rw [digestWordsToByteList_ofCV, prependDigestWords_ofCV]
+  change blake3PureWords
+    (byteListOfUInt8List ((1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList))) = _
+  exact blake3PureWords_eq_hashModel _
+    (by show ((1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList)).length < 2 ^ 64; simp)
+
+/-- **Pure Lean equivalence for `ixvm.bytes.digest_words_eq` (`Wire.digestWordsEq`):**
+reflects exact structural equality `decide (a = b)`. -/
+theorem digestWordsEq_eq_decide (a b : DigestWords) :
+    digestWordsEq a b = decide (a = b) := by
+  cases a with | mk a0 a1 a2 a3 a4 a5 a6 a7 =>
+  cases b with | mk b0 b1 b2 b3 b4 b5 b6 b7 =>
+  apply Bool.eq_iff_iff.mpr
+  simp only [digestWordsEq, Bool.and_eq_true, Nat.beq_eq, decide_eq_true_eq,
+    DigestWords.mk.injEq, and_assoc]
+
+/-- **Pure Lean equivalence for `ixvm.bytes.byte_crumbs4` (`Ix.Kernel.byteCrumbs4`):**
+definitional 2-bit crumb decomposition with every crumb strictly `< 4`. -/
+theorem byteCrumbs4_spec (b : UInt8) :
+    Ix.Kernel.byteCrumbs4 b =
+      ⟨b.toNat % 4, (b.toNat / 4) % 4, (b.toNat / 16) % 4, (b.toNat / 64) % 4⟩ ∧
+    (Ix.Kernel.byteCrumbs4 b).c0 < 4 ∧ (Ix.Kernel.byteCrumbs4 b).c1 < 4 ∧
+    (Ix.Kernel.byteCrumbs4 b).c2 < 4 ∧ (Ix.Kernel.byteCrumbs4 b).c3 < 4 := by
+  refine ⟨rfl, ?_, ?_, ?_, ?_⟩ <;> (unfold Ix.Kernel.byteCrumbs4; dsimp only; omega)
+
+end PureModelEquivalences
+
+/-! ## Section 3: Complete 23-Binding `hBound` Assembly (`C3d-1` + `C3d-2` + `C3d-4` + `C3d-5` + `C3d-6`) -/
+
+section Assembly23
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+/-- Per-binding entry pairing one of the 23 `CertifiedBindingKind`s with its compiled `FunId`,
+target chip symbol, and certified soundness proof at `(slope, slack, maxDepth)`. -/
+structure CertifiedBindingEntry (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
+    (s : Generic.Source F) (slope slack maxDepth : Nat) (kind : CertifiedBindingKind) where
+  fid : FunId
+  chip : String
+  soundBelow : BigBoundSoundRelativeBelow P cert plan s.world fid chip slope slack maxDepth
+
+/-- Complete 23-binding certificate bundle for `--preset ixvm --certified-build`:
+explicitly carries the 3 decidable library world checks, `maxDepth ≤ natLimit` (`= 2^56`),
+and a certified `BigBoundSoundRelativeBelow` proof for EVERY SINGLE ONE of the 23 linked
+bindings (4 BLAKE3 + 2 BytesPrim + 17 KernelPrim), plus unconditional `BigBoundSoundRelative`
+proofs for the 22 non-wrapping bindings (all except `ixvm.prim.str_byte_size`, whose
+`KernelPrim::bytestream_len` chip accumulates in `F` and is certified below `natLimit`). -/
+structure CertifiedBindings23Cert (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
+    (s : Generic.Source F) (slope slack maxDepth : Nat) where
+  hMaxDepth : maxDepth ≤ natLimit
+  hBlake3World : checkBlake3World s = true
+  hBytesPrimWorld : checkBytesPrimWorld s = true
+  hKernelPrimWorld : checkKernelPrimWorld s = true
+  -- 4 BLAKE3 bindings
+  bBlake3Hash       : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3Hash
+  bBlake3HashWords  : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashWords
+  bBlake3HashLeaf33 : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashLeaf33
+  bBlake3HashNode65 : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashNode65
+  -- 2 BytesPrim bindings
+  bDigestWordsEq    : CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesDigestWordsEq
+  bByteCrumbs4      : CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesByteCrumbs4
+  -- 10 KernelPrim Int bindings
+  bIntNeg           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNeg
+  bIntNatAbs        : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNatAbs
+  bIntAdd           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntAdd
+  bIntSub           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntSub
+  bIntMul           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntMul
+  bIntEdiv          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEdiv
+  bIntEmod          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEmod
+  bIntBdiv          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBdiv
+  bIntBmod          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBmod
+  bIntPow           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntPow
+  -- 2 KernelPrim BitVec bindings
+  bBitVecToNat      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecToNat
+  bBitVecUlt        : CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecUlt
+  -- 5 KernelPrim String / UTF-8 bindings
+  bStrEq            : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrEq
+  bStrAppend        : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrAppend
+  bStrByteSize      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrByteSize
+  bStrLastChar      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar
+  bStrUtf8Encode    : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrUtf8Encode
+
+/-- Lookup the certified entry for any `k : CertifiedBindingKind`. -/
+def CertifiedBindings23Cert.entryOf {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) :
+    (k : CertifiedBindingKind) → CertifiedBindingEntry P cert plan s slope slack maxDepth k
+  | .blake3Hash         => c.bBlake3Hash
+  | .blake3HashWords    => c.bBlake3HashWords
+  | .blake3HashLeaf33   => c.bBlake3HashLeaf33
+  | .blake3HashNode65   => c.bBlake3HashNode65
+  | .bytesDigestWordsEq => c.bDigestWordsEq
+  | .bytesByteCrumbs4   => c.bByteCrumbs4
+  | .primIntNeg         => c.bIntNeg
+  | .primIntNatAbs      => c.bIntNatAbs
+  | .primIntAdd         => c.bIntAdd
+  | .primIntSub         => c.bIntSub
+  | .primIntMul         => c.bIntMul
+  | .primIntEdiv        => c.bIntEdiv
+  | .primIntEmod        => c.bIntEmod
+  | .primIntBdiv        => c.bIntBdiv
+  | .primIntBmod        => c.bIntBmod
+  | .primIntPow         => c.bIntPow
+  | .primBitVecToNat    => c.bBitVecToNat
+  | .primBitVecUlt      => c.bBitVecUlt
+  | .primStrEq          => c.bStrEq
+  | .primStrAppend      => c.bStrAppend
+  | .primStrByteSize    => c.bStrByteSize
+  | .primStrLastChar    => c.bStrLastChar
+  | .primStrUtf8Encode  => c.bStrUtf8Encode
+
+/-- Exact 23-element `(FunId × String)` binding table extracted from `CertifiedBindings23Cert`. -/
+def CertifiedBindings23Cert.bindings23 {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) : List (FunId × String) :=
+  all23CertifiedBindings.map fun k => ((c.entryOf k).fid, (c.entryOf k).chip)
+
+theorem CertifiedBindings23Cert.bindings23_length {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) :
+    c.bindings23.length = 23 := by
+  rfl
+
+/-- **Master 23-Binding `hBound` Theorem (`certifiedBindings23_hBoundBelow`):**
+every `(g, chip)` in the 23-binding certified table satisfies `BigBoundSoundRelativeBelow`
+at `(slope, slack, maxDepth)` with zero false universal hypotheses. -/
+theorem certifiedBindings23_hBoundBelow {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) :
+    ∀ g chip, (g, chip) ∈ c.bindings23 →
+      BigBoundSoundRelativeBelow P cert plan s.world g chip slope slack maxDepth := by
+  intro g chip hmem
+  obtain ⟨k, _, hkEq⟩ := List.mem_map.mp hmem
+  injection hkEq with hG hC
+  subst hG; subst hC
+  exact (c.entryOf k).soundBelow
+
+/-- **Master 23-Binding `BigBoundHookBelow` Assembly (`certifiedBindings23_bigBoundHookBelow`):**
+delivers the depth-capped BigNat bound-function hook across ALL 23 certified-linked bindings
+for any `maxDepth ≤ natLimit` (`= 2^56`, automatically satisfied by every finite proof trace
+whose row count satisfies `rows.length ≤ 2^39`). -/
+theorem certifiedBindings23_bigBoundHookBelow {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) :
+    BigBoundHookBelow P cert plan s.world (c.bindings23.map Prod.fst) (some (slope, slack)) maxDepth :=
+  bigBoundHookBelow_of_list (certifiedBindings23_hBoundBelow c)
+
+/-- Unconditional 22-binding companion bundle covering all 22 certified bindings whose chips
+require NO depth cap (all 4 BLAKE3 in `hashModel` form, both BytesPrim, and all 16 KernelPrim
+other than `ixvm.prim.str_byte_size`), producing `BigNatWholeProof.BigBoundHook` directly. -/
+structure CertifiedBindings22UnconditionalCert (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
+    (s : Generic.Source F) (slope slack : Nat) where
+  hBlake3World : checkBlake3World s = true
+  hBytesPrimWorld : checkBytesPrimWorld s = true
+  hKernelPrimWorld : checkKernelPrimWorld s = true
+  entries : List (FunId × String)
+  hLen : entries.length = 22
+  hAll : ∀ g chip, (g, chip) ∈ entries →
+    BigBoundSoundRelative P cert plan s.world g chip slope slack
+
+/-- **Master 22-Binding Unconditional `BigNatWholeProof.BigBoundHook` Assembly:**
+composes directly with `BigNatWholeProof` (`BigBoundHook ... (some (slope, slack))`) without
+modifying `BigNatWholeProof.lean`, isolating `ixvm.prim.str_byte_size`'s `d' < natLimit`
+field-wrap bound as the sole depth-capped binding in `certifiedBindings23_bigBoundHookBelow`. -/
+theorem certifiedBindings23_bigBoundHook_unconditional22 {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {slope slack : Nat}
+    (c : CertifiedBindings22UnconditionalCert P cert plan s slope slack) :
+    BigBoundHook P cert plan s.world (c.entries.map Prod.fst) (some (slope, slack)) :=
+  bigBoundHook_of_bigBoundSoundRelative_list c.hAll
+
+/-- Construct a full 23-binding `CertifiedBindings23Cert` entry from any unconditional
+`BigBoundSoundRelative` proof (used for the 20–22 non-depth-capped bindings). -/
+def CertifiedBindingEntry.ofUnconditional {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {s : Generic.Source F} {slope slack maxDepth : Nat} {k : CertifiedBindingKind}
+    (fid : FunId) (chip : String)
+    (h : BigBoundSoundRelative P cert plan s.world fid chip slope slack) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth k :=
+  { fid, chip, soundBelow := BigBoundSoundRelative.toBelow maxDepth h }
+
+/-- Construct the `.blake3Hash` certified entry directly from Section 9's repaired certified-linker
+template (`blake3_hash_certified_bigBoundSoundRelativeBelow`, ZERO false `hNative`). -/
+def CertifiedBindingEntry.ofBlake3HashCertified {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
+    {slope slack maxDepth : Nat} {rIn : Rep} {dOut idxNil idxCons : Nat}
+    {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
+    (hMax : maxDepth ≤ natLimit)
+    (fc : TypedGadgets.FieldCompatible64 F) (hchk : checkBlake3World s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (sIn : StreamInBridge P cert s.world rIn)
+    (LOut : DataByteListLayout P cert dOut cNil cCons idxNil idxCons eNil eCons)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [argNm]
+      (.letValue (.bind "_b3_fs")
+        (.call "Blake3::address_to_fields" (some [])
+          [.call "Blake3::digest_bytes" (some [])
+            [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]]])
+        (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"))))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hBody : ∀ d' v0 bytes, sIn.firBytes v0 bytes →
+      bytes.length ≤ 64 * (d' + 1) → d' < maxDepth →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [v0] = .ok (firByteList cNil cCons (Blake3.Pure.digest bytes).toList)) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3Hash :=
+  { fid := g
+    chip := qualified (funName g)
+    soundBelow := blake3_hash_certified_bigBoundSoundRelativeBelow
+      (le_trans hMax (by unfold natLimit; omega)) fc hchk hslots sIn LOut hwf hParam hRet hBody }
+
+/-- Construct the `.blake3HashWords` certified entry directly from Section 9's repaired
+certified-linker template (`blake3_hash_words_certified_bigBoundSoundRelativeBelow`, ZERO false `hInput`). -/
+def CertifiedBindingEntry.ofBlake3HashWordsCertified {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
+    {slope slack maxDepth : Nat} {rIn : Rep} {dOut idx b : Nat} {cOut : CtorInfo}
+    {entry : IxCC.Lam.CtorInfo}
+    (hMax : maxDepth ≤ natLimit)
+    (fc : TypedGadgets.FieldCompatible64 F) (hchk : checkBlake3World s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (sIn : StreamInBridge P cert s.world rIn)
+    (hlay : BoundLink.DigestWordsLayout P cert dOut cOut idx entry b)
+    (hUnboxed : dataIsPtr P cert (scanFeatures P) dOut = false)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [argNm]
+      (.letValue (.bind "_b3_ws")
+        (.call "Blake3::pack_digest" (some [])
+          [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]])
+        (qualifyExprF F (WitnessIO.fields8ToDigestWordsExpr
+          { enumName := dataName dOut, mkCtor := Lower.ctorNameOf idx cOut.key } "_b3_ws"))))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hBody : ∀ d' v0 bytes, sIn.firBytes v0 bytes →
+      bytes.length ≤ 64 * (d' + 1) → Blake3.Pure.NativeInput bytes →
+      Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes) = Blake3.Pure.digest bytes →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [v0] = .ok (BoundLink.firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashWords :=
+  { fid := g
+    chip := qualified (funName g)
+    soundBelow := blake3_hash_words_certified_bigBoundSoundRelativeBelow
+      (le_trans hMax (by unfold natLimit; omega)) fc hchk hslots sIn hlay hUnboxed hwf hParam hRet hBody }
+
+/-- Construct the `.primStrByteSize` certified entry directly from Section 9's repaired `.bigNat`
+adapted template (`kernelPrim_str_byte_size_bigNat_adapted_bigBoundSoundRelativeBelow`, ZERO false `hLenBound`). -/
+def CertifiedBindingEntry.ofStrByteSizeBigNat {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {slope slack maxDepth : Nat} {rStream : BigRep}
+    (hMax : maxDepth ≤ natLimit)
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+      (.call "KernelPrim::klimbs_of_field" (some [])
+        [.call "KernelPrim::bytestream_len" (some []) [sA.unwrapExpr aNm]]))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream])
+    (hRet : retBigRep cert plan (bigFast P cert) g = .bigNat)
+    (hBody : ∀ d' vA sa, sA.firBytes vA sa → sa.length ≤ d' →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primBytesLen sa)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrByteSize :=
+  { fid := g
+    chip := qualified (funName g)
+    soundBelow := kernelPrim_str_byte_size_bigNat_adapted_bigBoundSoundRelativeBelow
+      hMax fc hchk sA hwf hParam hRet hBody }
+
+end Assembly23
+
+/-! ## Section 4: Mechanical Axiom Fences (`[propext, Classical.choice, Quot.sound]`) -/
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBlake3HashCertified
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashWordsCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBlake3HashWordsCertified
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrByteSizeBigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofStrByteSizeBigNat
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkScheduleBindingsAllowlist_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkScheduleBindingsAllowlist_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkCertifiedExternalSchedule_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkLinkedBindingsOnly23_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkLinkedBindingsOnly23_sound
+
+end IxCC.AiurBackend.CertifiedBindings23

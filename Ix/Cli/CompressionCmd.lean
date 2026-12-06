@@ -1,104 +1,15 @@
 /-
-  `ix compress layout|normalize|setup` for formal aggregate roots. Every root
-  is normalized to the one layout the bundled release pins, so every root
-  compresses under the same FRI verifier. `layout` derives that layout when a
-  release is cut: one fixed layout holding the root wrap of each given root.
-  `normalize` proves a root's wrap in the release layout and writes the FRI
-  worker's root input. `setup` installs the released Ignition proving
-  parameters and the fixed preprocessing every stage reads.
+  `ix compress setup`: install the public KZG parameters the Aiur compression
+  stages read. For BN254 it downloads the released Aztec Ignition SRS and
+  checks the file against its pinned SHA-256; the stages authenticate the
+  powers they load against the pinned Ignition anchors again.
 -/
 module
 public import Cli
 public import Ix.Cli.Compression
-public import Ix.Cli.FormalCompress
 
 public section
 namespace Ix.Cli.CompressionCmd
-
-private def loadRoot (input : String) : IO (Address × Ixon.Proof) := do
-  let (addr, wrapper) ← Compression.readProofInput input
-  if Compression.isCompressed wrapper.proof then
-    throw <| IO.userError s!"proof {addr} is already compressed"
-  let .checkEnv .. := wrapper.claim
-    | throw <| IO.userError s!"proof {addr} is not an aggregate CheckEnv proof"
-  unless FormalCompress.isFormalRoot wrapper.proof do
-    throw <| IO.userError s!"proof {addr} is not a formal aggregate root (IXAGGR2); legacy Aiur roots are retired"
-  return (addr, wrapper)
-
-def runLayout (p : Cli.Parsed) : IO UInt32 := do
-  try
-    let out := p.positionalArg! "out" |>.as! String
-    let proofs := (p.variableArgsAs! String).toList
-    if proofs.isEmpty then
-      throw <| IO.userError "expected at least one aggregate proof file or address"
-    let headroom := ((p.flag? "headroom").map (·.as! Nat)).getD 0
-    let ctx ← FormalAggregate.context p
-    let mut rows := #[]
-    let mut claimLen := 0
-    for hex in proofs do
-      let (addr, wrapper) ← loadRoot hex
-      IO.eprintln s!"Executing the root wrap of {addr}."
-      let (raw, inv) ← FormalAggregate.wrapInvocation ctx.toKeys wrapper
-      rows := rows.push (← Compression.rootRows ctx.aggrArtifact inv raw)
-      claimLen := (FormalAggregate.outerClaim ctx.toKeys .aggr wrapper.claim).size
-    let layout ← Compression.rootLayout ctx.aggrArtifact
-      ("[" ++ ",".intercalate rows.toList ++ "]") headroom.toUInt32 claimLen.toUInt32
-    IO.FS.writeBinFile out layout
-    IO.println out
-    return 0
-  catch e =>
-    IO.eprintln s!"compress layout: {e}"
-    return 1
-
-def runNormalize (p : Cli.Parsed) : IO UInt32 := do
-  try
-    let (addr, wrapper) ← loadRoot (p.positionalArg! "proof" |>.as! String)
-    let out := p.positionalArg! "out" |>.as! String
-    let ctx ← FormalAggregate.context p
-    let layout ← Compression.releaseRootLayout ctx.aggr.key
-    IO.eprintln s!"Normalizing aggregate root {addr} to the release root layout."
-    let root ← FormalCompress.normalize p ctx wrapper layout
-    let claim := Ix.Claim.ser wrapper.claim
-    Compression.writeRoot ctx.aggr.key root claim
-      (FormalAggregate.statementBytes ctx.toKeys wrapper.claim) layout out
-    IO.println out
-    return 0
-  catch e =>
-    IO.eprintln s!"compress normalize: {e}"
-    return 1
-
-def layoutCmd : Cli.Cmd := `[Cli|
-  layout VIA runLayout;
-  "Derive a release's root layout: one fixed layout that holds the root wrap of every given formal aggregate root. Compression uses only the layout the bundled release pins; this derives it when a release is cut."
-
-  FLAGS:
-    "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
-    "aiur-artifact-digest" : String; "Require the IxVM artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AIUR_ARTIFACT_DIGEST)."
-    "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
-    "aggr-artifact-digest" : String; "Require the aggregation artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AGGR_ARTIFACT_DIGEST)."
-    headroom : Nat; "Extra doublings of every circuit's height beyond the largest execution (default 0)."
-
-  ARGS:
-    out : String; "Output layout file (`.ixl`, Ixon)."
-    ...proofs : String; "Aggregate Ixon.Proof files or content addresses in the ix store."
-]
-
-def normalizeCmd : Cli.Cmd := `[Cli|
-  normalize VIA runNormalize;
-  "Prove a root's wrap in the release root layout and write the FRI worker's root input directory."
-
-  FLAGS:
-    "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
-    "aiur-artifact-digest" : String; "Require the IxVM artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AIUR_ARTIFACT_DIGEST)."
-    "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
-    "aggr-artifact-digest" : String; "Require the aggregation artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AGGR_ARTIFACT_DIGEST)."
-    "max-ram" : Nat; "RAM budget in GiB for proving the normalized root (default MemTotal less 20%)."
-    "gpu-device" : Nat; "Prove the normalized root on this CUDA device (requires a CUDA build)."
-
-  ARGS:
-    proof : String; "Aggregate Ixon.Proof file or content address in the ix store."
-    out : String; "Empty output directory for root-vk.bin, root-proof.bin, root-claims.bin and fixed-root.ixl."
-]
 
 /-- Download `url` to `path` through a `.part` file, resuming a partial one. -/
 private def download (url : String) (path : System.FilePath) : IO Unit := do
@@ -113,19 +24,16 @@ private def download (url : String) (path : System.FilePath) : IO Unit := do
     throw <| IO.userError s!"curl exited with {status} downloading {url}"
   IO.FS.rename part path
 
-/-- The published gnark SRS selected during release preparation. -/
+/-- The published gnark-format SRS selected during release preparation. The
+directory and file names are the ones `IX_PARAMS_DIR` lookup expects
+(`ix_proof_compression::kzg::setup`). -/
 private def ignitionRelease := "bn254-ignition-main-197"
-private def ignitionUrl :=
-  "https://argument-kzg-params-063002298335-us-east-1-an.s3.us-east-1.amazonaws.com/bn254/ignition/main-197"
-private def ignitionFiles := #["srs.bin"]
+private def ignitionFile := "srs.bin"
 
 /-- `IX_PARAMS_DIR`, else `~/.ix/compression/params`. -/
 private def parametersDir : IO System.FilePath := do
   if let some dir ← IO.getEnv "IX_PARAMS_DIR" then return dir
   return (← StoreIO.toIO Store.getHomeDir) / ".ix/compression/params"
-
-private def backendVk (p : Cli.Parsed) : IO ByteArray := do
-  return (← FormalAggregate.aggrIdentity p (← FormalProver.Registry.new)).2.2.key
 
 private def resolveSetupCurve (p : Cli.Parsed) : Except String String := do
   let hasBn := p.hasFlag "bn254"
@@ -151,25 +59,37 @@ private def resolveSetupCurve (p : Cli.Parsed) : Except String String := do
 def runSetup (p : Cli.Parsed) : IO UInt32 := do
   try
     let curve ← IO.ofExcept (resolveSetupCurve p)
-    let devKzgSrs := p.hasFlag "dev-kzg-srs"
-    if devKzgSrs then
+    if p.hasFlag "dev-kzg-srs" then
       IO.eprintln "parameters: development setup, nothing to download"
     else if curve == "bls12-381" then
-      IO.eprintln "parameters: BLS12-381 uses local Filecoin challenge_19 cache (IX_KZG_SRS_CACHE / IX_KZG_SRS_MANIFEST)"
-    else if (← IO.getEnv "IX_KZG_SRS").isSome then
-      IO.eprintln "parameters: IX_KZG_SRS is set and replaces the release SRS"
+      IO.eprintln "parameters: BLS12-381 reads the local Filecoin challenge_19 cache \
+        (IX_KZG_FILECOIN_CACHE / IX_KZG_FILECOIN_MANIFEST), which the stages authenticate \
+        when they load it; nothing to download"
     else
-      let target := (← parametersDir) / ignitionRelease
-      IO.FS.createDirAll target
-      for file in ignitionFiles do
-        let path := target / file
-        if ← path.pathExists then
-          IO.eprintln s!"parameters: {path} present"
-        else
-          IO.eprintln s!"parameters: downloading {ignitionUrl}/{file}"
-          download s!"{ignitionUrl}/{file}" path
-    Compression.prepareForCurve (← backendVk p) (← Compression.cacheDir).toString
-      curve devKzgSrs (p.hasFlag "plonk")
+      let path ← match ← IO.getEnv "IX_KZG_SRS" with
+        | some srs =>
+          IO.eprintln "parameters: IX_KZG_SRS is set and replaces the release SRS"
+          pure (System.FilePath.mk srs)
+        | none =>
+          let target := (← parametersDir) / ignitionRelease
+          IO.FS.createDirAll target
+          let path := target / ignitionFile
+          if ← path.pathExists then
+            IO.eprintln s!"parameters: {path} present"
+          else
+            match ← IO.getEnv "IX_KZG_SRS_URL" with
+            | some baseUrl =>
+              let url := if baseUrl.endsWith "/" then s!"{baseUrl}{ignitionFile}" else s!"{baseUrl}/{ignitionFile}"
+              IO.eprintln s!"parameters: downloading {url}"
+              download url path
+            | none =>
+              throw <| IO.userError s!"legacy BN254 Ignition SRS not found at {path}; \
+                set IX_KZG_SRS to a local copy or IX_KZG_SRS_URL to a mirror base URL \
+                (production proofs use `ix compress --stark` / `--stark-zk` with no SRS)"
+          pure path
+      IO.eprintln s!"parameters: checking {path} against the pinned Ignition SHA-256"
+      Compression.checkIgnitionSrs path.toString
+      IO.eprintln s!"parameters: {path} is the released Ignition SRS"
     return 0
   catch e =>
     IO.eprintln s!"compress setup: {e}"
@@ -177,16 +97,13 @@ def runSetup (p : Cli.Parsed) : IO UInt32 := do
 
 def setupCmd : Cli.Cmd := `[Cli|
   "setup" VIA runSetup;
-  "Prepare this machine for compression: for BN254 (~100b classical / 0b PQ, Ignition SRS), download the released Ignition SRS (4.3 GB, public) into IX_PARAMS_DIR (default ~/.ix/compression/params) if missing and verify its pin; for BLS12-381 (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS), verify the local Filecoin cache; then publish fixed preprocessing to the fixed cache."
+  "Legacy pairing endpoint setup (not supported in production): install the public KZG parameters the legacy Aiur compression stages read. BN254 (~100b classical / 0b PQ): download the released Aztec Ignition SRS (4.3 GB, public) into IX_PARAMS_DIR (default ~/.ix/compression/params) if missing, or use IX_KZG_SRS, and check the file against its pinned SHA-256. BLS12-381 (~113b classical (limited by Cheon on Filecoin setup) / 0b PQ, EIP-2537): the stages read a local Filecoin challenge_19 cache; nothing is downloaded. See docs/legacy-pairing.md."
 
   FLAGS:
-    "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
-    "aggr-artifact-digest" : String; "Require the aggregation artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AGGR_ARTIFACT_DIGEST)."
-    "curve" : String; "Pairing curve backend: bn254 (default) or bls12-381."
-    "bn254"; "Prepare BN254 (~100b classical / 0b PQ, Ignition SRS)."
-    "bls12-381"; "Prepare BLS12-381 (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS)."
-    "dev-kzg-srs"; "Prepare the known-trapdoor development setup instead of ceremony parameters (not production-secure)."
-    "plonk"; "Also build the PLONK circuit, keys and parameter exports into the PLONK cache."
+    "curve" : String; "Legacy pairing curve backend (not supported in production): bn254 (default, ~100b classical / 0b PQ) or bls12-381 (~113b classical (limited by Cheon on Filecoin setup) / 0b PQ)."
+    "bn254"; "Legacy pairing endpoint (not supported in production): install BN254 parameters (Aztec Ignition SRS)."
+    "bls12-381"; "Legacy pairing endpoint (not supported in production): select BLS12-381 (Filecoin challenge_19 SRS, read from a local cache)."
+    "dev-kzg-srs"; "Use a known-trapdoor development setup (not production-secure): nothing to install."
 ]
 
 end Ix.Cli.CompressionCmd

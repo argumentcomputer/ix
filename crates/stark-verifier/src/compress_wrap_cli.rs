@@ -41,10 +41,14 @@ fn read_layout(
 /// against it, and the layout.
 fn layout_wrapper(
   package: Package,
+  digest: &[u8; 32],
   path: &str,
   device: Option<i32>,
 ) -> Result<(Wrapper, Layout), Box<dyn Error>> {
   let (layout, config) = read_layout(path)?;
+  if let Some(config) = &config {
+    config.check_pins(digest)?;
+  }
   let wrapper =
     Wrapper::for_layout(package, Parameters::default(), device, &layout)?;
   if let Some(config) = config {
@@ -101,6 +105,9 @@ pub(crate) fn run(cli: &[String]) -> Result<(), Box<dyn Error>> {
       let proof = fs::read(&args[5])?;
       if let Some(path) = args.get(6) {
         let (layout, config) = read_layout(path)?;
+        if let Some(config) = &config {
+          config.check_pins(&artifact_pin)?;
+        }
         let wrapper = Wrapper::from_bytes_for_layout(
           &bytes,
           &artifact_pin,
@@ -147,7 +154,8 @@ fn profile_or_prove(mode: &str, args: &[String]) -> Result<(), Box<dyn Error>> {
     if prove { args.get(7).map(|x| x.parse()).transpose()? } else { None };
   let start = Instant::now();
   let (wrapper, supplied_layout) = if prove {
-    let (wrapper, layout) = layout_wrapper(package, &args[5], device)?;
+    let (wrapper, layout) =
+      layout_wrapper(package, &artifact_digest.0, &args[5], device)?;
     (wrapper, Some(layout))
   } else {
     (Wrapper::new(package, Parameters::default(), device)?, None)
@@ -246,15 +254,21 @@ fn layout_config(args: &[String]) -> Result<(), Box<dyn Error>> {
   }
   let input = load_input(&args[1..])?;
   let (package, _) = Package::load(args[0].as_ref())?;
-  // With a Rust-lowering layout, the Lean wrapper's ROM tables take its
-  // ROM capacities, and the row bounds are matched by circuit name.
+  // With a layout, the Lean wrapper's ROM tables take its ROM capacities,
+  // and the row bounds are matched by circuit name.
   let lean = args.get(9).map(|path| read_layout(path)).transpose()?;
   let wrapper = match &lean {
-    Some((rust, _)) => Wrapper::lean(
+    Some((layout, _)) => Wrapper::lean(
       package,
       Parameters::default(),
       None,
-      Capacities::Rust(&rust.log_heights),
+      if layout.lowering.as_deref()
+        == Some(stark_verifier::compress_wrap::LEAN_LOWERING)
+      {
+        Capacities::Lean(&layout.log_heights)
+      } else {
+        Capacities::Rust(&layout.log_heights)
+      },
     )?,
     None => Wrapper::new(package, Parameters::default(), None)?,
   };

@@ -1,0 +1,107 @@
+import IxCK.Kernel.Audit.ClosureManifest
+import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.ConsistencyCorollary
+import IxCCAiur.IxVMCertChain
+import IxCCAiur.CertifiedBuild
+import IxCCAiur.CertifiedBindings23
+import IxCCAiur.Translate.PureVerifyBridge
+import IxCCAiur.GeneralDriverSound
+import IxCCAiur.IxVM.CompiledDriverBridge
+
+/-! # The definitional closure of compiled IxVM-C, pinned (`K3` / `F1-05` / `F1b-02` / `A1b-9`)
+
+Pins the kernel-level definitional closure of ALL public compiled IxVM-C subjects, headline
+soundness variants, sharded/partition-glued theorems, and `CD3RootAgreement` front bridges:
+* `IxCCAiur.IxVM.verify` (the single-source pure Lean IxVM verifier),
+* `IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion` (the public kernel-admissibility conclusion),
+* `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound`, `_of_rowCap`, `_of_minFuel55`,
+  `_of_compileAndReplayParCertified` (end-to-end grouped soundness and certified-compile path),
+* `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse`, `_of_rowCap`, `_of_minFuel55`,
+  `ixvmC_sound_inlineFuse_except`, `_of_rowCap`, `_of_minFuel55`,
+  `ixvmC_sound_inlineFuse_except_alias`, `_of_rowCap` (fused, skip-exempt, and canonical
+  `"IxVM::verify_claim"` alias-wrapper headlines),
+* `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_consumer_ref` (run-scoped consumer reference-claim
+  soundness),
+* `IxCC.AiurBackend.IxVMCertChain.ixvmC_partition_glued_sound`, `compiledLeafSound_of_ixvmC`,
+  `ixvmC_aggregated_root_sharded_model`, `ixvmC_partition_glued_of_runOk`,
+  `ixvmC_compiled_partition_glued_sound` (all sharded / compiled-leaf / partition-glued theorems,
+  pinning `IxCK.Kernel.Model.PartitionCoherence`, `IxCCAiur.IxVM.PartitionGlue`, and
+  `Ix.Cert.Aggr.CompiledLeaf`),
+* `IxCC.AiurBackend.Translate.cd3RootAgreement_of_pureVerifyRun`,
+  `cd3RootAgreement_of_frontCtorsOk`, `cd3RootAgreement_of_frontCtorsOk_firChain`
+  (front-to-`P4` `CD3RootAgreement` bridges).
+
+A change to any definition, inductive, constructor, recursor, or statement type reachable
+from these declarations changes the SHA-256 digest and fails the build of this module.
+
+Updating it (only with a reviewed change to the statements' meaning): build this module
+with `IXVM_C_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/ixvm-c-closure-manifest.txt`, then
+update `pinnedDigest` below with the reported SHA-256 digest and commit both. -/
+
+namespace IxCC.AiurBackend.ClosureManifest
+
+/-- All public IxVM-C subjects, headline soundness variants, sharded/partition-glued theorems,
+and `CD3RootAgreement` bridges whose definitional closure is pinned (`F1b-02` / `A1b-9`). -/
+def roots : Array Lean.Name := #[
+  ``IxCCAiur.IxVM.verify,
+  ``IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_rowCap,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_minFuel55,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_compileAndReplayParCertified,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_of_rowCap,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_of_minFuel55,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_of_rowCap,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_of_minFuel55,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_alias,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_alias_of_rowCap,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_consumer_ref,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_partition_glued_sound,
+  ``IxCC.AiurBackend.IxVMCertChain.compiledLeafSound_of_ixvmC,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_aggregated_root_sharded_model,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_partition_glued_of_runOk,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_compiled_partition_glued_sound,
+  ``IxCCAiur.IxVM.PartitionGlue.gluePartition_actually_hashed_byte_tied,
+  ``IxCCAiur.IxVM.PartitionGlue.compiledPartitionCoherence_of_partitionGlue,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_sound_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_certified_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_fused_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_alias_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_partition_glued_sound_VSet,
+  ``IxCC.AiurBackend.CertifiedBuild.certifiedBuildChecks_implies_decidable_hyps,
+  ``IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_implies_hyps,
+  ``IxCC.AiurBackend.CertifiedBindings23.certifiedBindings23_bigBoundHookBelow,
+  ``IxCC.AiurBackend.Translate.ixvmC_sound_alias,
+  ``IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified,
+  ``IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified,
+  ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_pureVerifyRun,
+  ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk,
+  ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk_firChain,
+  ``IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_no_False_runHashed_anyAdvice,
+  ``IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice,
+  ``IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_check_no_False_runHashed_anyAdvice,
+  ``IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_checkEnv_no_False_runHashed_anyAdvice,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_soundness,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_no_False_prob_strict,
+  ``IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet]
+
+/-- The committed text of the manifest, relative to the repository root. -/
+def manifestPath : System.FilePath := "Tests/Fixtures/ixvm-c-closure-manifest.txt"
+
+/-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
+Regenerate with `IXVM_C_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/ixvm-c-closure-manifest.txt`. -/
+def pinnedDigest : String := "4d1f01d8579119046421e03df460c5479b65f55d592b29888fa2c0874c93c328"
+
+open Lean Elab Command in
+elab "#check_closure_manifest" : command =>
+  Ix.Kernel.Audit.ClosureManifest.checkClosureManifest
+    roots manifestPath pinnedDigest "IXVM_C_CLOSURE_MANIFEST_WRITE"
+
+#check_closure_manifest
+
+end IxCC.AiurBackend.ClosureManifest

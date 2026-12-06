@@ -5,31 +5,134 @@ open Circuit
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-/-- Zero-coefficient terms are discarded. The remaining supports deliberately
-ignore cancellation: this heuristic only chooses columns; `silent` checks it. -/
-private def supports : Polynomial F → List (List Nat)
+/-- Fast polynomial simplifier primitives mirroring `Polynomial.simplify` without
+re-traversing already-simplified children. -/
+private def simpAdd : Polynomial F → Polynomial F → Polynomial F
+  | .const a, .const b => .const (a + b)
+  | .const a, b => if a = 0 then b else .add (.const a) b
+  | a, .const b => if b = 0 then a else .add a (.const b)
+  | a, b => .add a b
+
+private def simpSub (a b : Polynomial F) : Polynomial F :=
+  if a == b then .const 0
+  else match a, b with
+  | .const a, .const b => .const (a - b)
+  | a, .const b => if b = 0 then a else .sub a (.const b)
+  | a, b => .sub a b
+
+private def simpMul : Polynomial F → Polynomial F → Polynomial F
+  | .const c, b =>
+      if c = 0 then .const 0
+      else match b with
+      | .const b => .const (c * b)
+      | b => if c = 1 then b else .mul (.const c) b
+  | a, .const b =>
+      if b = 0 then .const 0 else if b = 1 then a else .mul a (.const b)
+  | a, b => .mul a b
+
+private def eraseSet (priv : Std.HashSet Nat) (p : Polynomial F) : Polynomial F :=
+  substSimpPre (fun v => if priv.contains v then .const 0 else .var v) p
+
+private def silentSet (priv : Std.HashSet Nat) (p : Polynomial F) : Bool :=
+  eraseSet priv p == .const 0
+
+private def gateSet (selector : Nat) (priv : Std.HashSet Nat) (p : Polynomial F) : Polynomial F :=
+  if silentSet priv p then p.simplify else Polynomial.simplify (.mul (.var selector) p)
+
+/-- Single-pass O(|p|) bottom-up argument selector returning
+`(erased, simplified, selected)` with O(1) `HashSet` membership and optional
+single extra candidate variable (avoiding `HashSet` copies during greedy search). -/
+private def selectArgumentAux (selector : Nat) (priv : Std.HashSet Nat) (extra : Option Nat) :
+    Polynomial F → Polynomial F × Polynomial F × Polynomial F
+  | .const c =>
+      let b := if c = 0 then .const 0 else simpMul (.var selector) (.const c)
+      (.const c, .const c, b)
+  | .var v =>
+      if priv.contains v || extra == some v then
+        (.const 0, .var v, .var v)
+      else
+        (.var v, .var v, .mul (.var selector) (.var v))
+  | .add a b =>
+      let (ea, sa, ba) := selectArgumentAux selector priv extra a
+      let (eb, sb, bb) := selectArgumentAux selector priv extra b
+      let e := simpAdd ea eb
+      let s := simpAdd sa sb
+      if e == .const 0 then (e, s, s)
+      else
+        let direct := simpMul (.var selector) s
+        if direct.degree ≤ 1 then (e, s, direct)
+        else
+          let cand := simpAdd ba bb
+          (e, s, if cand.degree < direct.degree then cand else direct)
+  | .sub a b =>
+      let (ea, sa, ba) := selectArgumentAux selector priv extra a
+      let (eb, sb, bb) := selectArgumentAux selector priv extra b
+      let e := simpSub ea eb
+      let s := simpSub sa sb
+      if e == .const 0 then (e, s, s)
+      else
+        let direct := simpMul (.var selector) s
+        if direct.degree ≤ 1 then (e, s, direct)
+        else
+          let cand := simpSub ba bb
+          (e, s, if cand.degree < direct.degree then cand else direct)
+  | .mul a b =>
+      let (ea, sa, ba) := selectArgumentAux selector priv extra a
+      let (eb, sb, bb) := selectArgumentAux selector priv extra b
+      let e := simpMul ea eb
+      let s := simpMul sa sb
+      if e == .const 0 then (e, s, s)
+      else
+        let direct := simpMul (.var selector) s
+        if direct.degree ≤ 1 then (e, s, direct)
+        else
+          let left := simpMul ba sb
+          let right := simpMul sa bb
+          let bestRD := if right.degree < direct.degree then right else direct
+          (e, s, if left.degree < bestRD.degree then left else bestRD)
+
+private def selectArgumentSet (selector : Nat) (priv : Std.HashSet Nat)
+    (p : Polynomial F) (extra : Option Nat := none) : Polynomial F :=
+  (selectArgumentAux selector priv extra p).2.2
+
+/-- Bounded monomial-support heuristic for silencing `p` under already-private
+columns `skip`. Short-circuits whenever a factor is already silenced, and avoids
+exponential Cartesian blowup on wide products by silencing whichever factor has
+fewer support terms when the product would exceed `maxSupportTerms`. -/
+private def maxSupportTerms : Nat := 64
+
+private def supportsAvoiding (skip : Std.HashSet Nat) : Polynomial F → List (List Nat)
   | .const x => if x = 0 then [] else [[]]
-  | .var v => [[v]]
-  | .add a b | .sub a b => supports a ++ supports b
-  | .mul a b => (supports a).flatMap fun x => (supports b).map fun y => (x ++ y).dedup
+  | .var v => if skip.contains v then [] else [[v]]
+  | .add a b | .sub a b => supportsAvoiding skip a ++ supportsAvoiding skip b
+  | .mul a b =>
+      let sa := supportsAvoiding skip a
+      if sa.isEmpty then []
+      else
+        let sb := supportsAvoiding skip b
+        if sb.isEmpty then []
+        else if sa.length * sb.length ≤ maxSupportTerms then
+          sa.flatMap fun x => sb.map fun y => (x ++ y).dedup
+        else if sa.length ≤ sb.length then sa
+        else sb
+
+private def dedupPolys (ps : List (Polynomial F)) : List (Polynomial F) := Id.run do
+  let mut seen : Std.HashMap UInt64 (List (Polynomial F)) := {}
+  let mut out : List (Polynomial F) := []
+  for p in ps do
+    let k := equationKey p
+    let bucket := seen.getD k []
+    if !bucket.contains p then
+      seen := seen.insert k (p :: bucket)
+      out := p :: out
+  return out.reverse
 
 /-- Select the smallest-degree form while keeping the original expression
 order. In particular `(1 - branch) * x` can become `(member - branch) * x`
 when `branch` is private, avoiding a cubic lookup and its lifted column.
 The row and packet certificates check the resulting expressions. -/
 def selectArgument (selector : Nat) (privateCols : List Nat) (p : Polynomial F) : Polynomial F :=
-  let direct := (gate selector privateCols p).simplify
-  let better := fun a b : Polynomial F => if a.degree < b.degree then a else b
-  if direct.degree ≤ 1 || silent privateCols p then direct else match p with
-  | .add a b => better (Polynomial.simplify (.add (selectArgument selector privateCols a)
-      (selectArgument selector privateCols b))) direct
-  | .sub a b => better (Polynomial.simplify (.sub (selectArgument selector privateCols a)
-      (selectArgument selector privateCols b))) direct
-  | .mul a b =>
-      let left := Polynomial.simplify (.mul (selectArgument selector privateCols a) b)
-      let right := Polynomial.simplify (.mul a (selectArgument selector privateCols b))
-      better left (better right direct)
-  | _ => direct
+  selectArgumentSet selector (Std.HashSet.ofList privateCols) p
 
 def privateColumns (source : Chip F) (selector : Nat)
     (lookupArgs : List (Polynomial F) := []) (maxConstraintDegree : Nat := 3) :
@@ -37,37 +140,76 @@ def privateColumns (source : Chip F) (selector : Nat)
   let quiet := source.sends.map (·.enable) ++ source.memory.map (·.enable)
   let threshold := maxConstraintDegree - 1
   let required := source.constraints.filter (·.degree > threshold) ++ quiet
-  let mut columns := [selector]
-  let mut terms := (required.flatMap supports).filter fun xs => !xs.contains selector
+  let mut columns : List Nat := [selector]
+  let mut colSet : Std.HashSet Nat := ({} : Std.HashSet Nat).insert selector
+  let mut terms : Array (List Nat) := #[]
+  for p in required do
+    if !silentSet colSet p then
+      for xs in supportsAvoiding colSet p do
+        if !xs.isEmpty then
+          terms := terms.push xs
   for _ in List.range source.numVars do
     if terms.isEmpty then break
-    let candidates := terms.flatten.dedup
-    let best := candidates.foldl (fun (best : Nat × Nat) v =>
-      let score := terms.countP (·.contains v)
-      if score > best.2 then (v, score) else best) (selector, 0)
-    if best.2 == 0 then break
-    columns := best.1 :: columns
-    terms := terms.filter fun xs => !xs.contains best.1
+    let mut counts : Std.HashMap Nat Nat := {}
+    let mut bestVar : Nat := selector
+    let mut bestScore : Nat := 0
+    for xs in terms do
+      for v in xs do
+        if !colSet.contains v then
+          let sc := counts.getD v 0 + 1
+          counts := counts.insert v sc
+          if sc > bestScore || (sc == bestScore && v < bestVar) then
+            bestVar := v
+            bestScore := sc
+    if bestScore == 0 then break
+    columns := bestVar :: columns
+    colSet := colSet.insert bestVar
+    terms := terms.filter fun xs => !xs.contains bestVar
   -- Cancellation can leave an empty support. A conservative fallback is still
   -- cheap for such uncommon chips, and the result is checked independently.
   for p in required do
-    unless silent columns p do columns := (columns ++ Polynomial.vars p).dedup
+    unless silentSet colSet p do
+      for v in Polynomial.vars p do
+        if !colSet.contains v then
+          columns := v :: columns
+          colSet := colSet.insert v
   -- One additional private factor can silence many quadratic arguments.
-  -- Keep only steps that remove at least one distinct materialization: the
-  -- private-plus-lifted width cannot increase, and the shared width can shrink.
-  let mut pending := (lookupArgs.filter fun p => (selectArgument selector columns p).degree > 2).dedup
+  -- Use an inverted variable-to-pending index sorted by upper bound so each
+  -- candidate is evaluated only on the pending arguments that mention it.
+  let mut pending : Array (Polynomial F) :=
+    (dedupPolys (lookupArgs.filter fun p => (selectArgumentSet selector colSet p).degree > 2)).toArray
   for _ in List.range source.numVars do
-    let candidates := (pending.flatMap Polynomial.vars).dedup.filter fun v => !columns.contains v
-    let best := candidates.foldl (fun (best : Nat × Nat) v =>
-      let score := pending.countP fun p => (selectArgument selector (v :: columns) p).degree ≤ 2
-      if score > best.2 then (v, score) else best) (selector, 0)
-    if best.2 == 0 then break
-    let next := best.1 :: columns
-    let remaining := pending.filter fun p => (selectArgument selector next p).degree > 2
-    if remaining.length ≥ pending.length then break
-    columns := next
+    if pending.isEmpty then break
+    let mut varToPending : Std.HashMap Nat (List Nat) := {}
+    for (p, idx) in pending.toList.zipIdx do
+      let mut seenVars : Std.HashSet Nat := {}
+      for v in Polynomial.vars p do
+        if !colSet.contains v && !seenVars.contains v then
+          seenVars := seenVars.insert v
+          varToPending := varToPending.insert v (idx :: varToPending.getD v [])
+    let cands := (varToPending.toList.map fun (v, idxs) => (v, idxs.length, idxs)).mergeSort
+      fun a b => if a.2.1 != b.2.1 then a.2.1 > b.2.1 else a.1 ≤ b.1
+    let mut bestVar : Nat := selector
+    let mut bestScore : Nat := 0
+    for (v, upper, idxs) in cands do
+      if upper < bestScore || (upper == bestScore && bestScore > 0 && v ≥ bestVar) then
+        break
+      let mut sc : Nat := 0
+      for idx in idxs do
+        if let some p := pending[idx]? then
+          if (selectArgumentSet selector colSet p (some v)).degree ≤ 2 then
+            sc := sc + 1
+      if sc > bestScore || (sc == bestScore && sc > 0 && v < bestVar) then
+        bestVar := v
+        bestScore := sc
+    if bestScore == 0 then break
+    let nextSet := colSet.insert bestVar
+    let remaining := pending.filter fun p => (selectArgumentSet selector nextSet p).degree > 2
+    if remaining.size ≥ pending.size then break
+    columns := bestVar :: columns
+    colSet := nextSet
     pending := remaining
-  unless required.all (silent columns) do throw s!"cannot silence group member {source.name}"
+  unless required.all (silentSet colSet) do throw s!"cannot silence group member {source.name}"
   unless columns.all (· < source.numVars) do throw "group private column out of bounds"
   return columns.mergeSort (· ≤ ·)
 
@@ -115,20 +257,23 @@ Returns a partition of `List.range origRequired.length` where every bucket is
 sorted in ascending index order. Deg-1-only buckets that would rise to deg-2
 only merge when `bucket.length ≥ 3` (so `retune` `g=4→2` strictly wins), while
 deg-2 buckets (or merges staying deg ≤ 1) merge freely (`≥ 2`). -/
-private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privateCols : List Nat)
+private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : Std.HashSet Nat)
     (origRequired actRequired : List (Lookup F)) (optimizeLookups : Bool) :
     List (List Nat) := Id.run do
-  let n := origRequired.length
+  let origArr := origRequired.toArray
+  let actArr := actRequired.toArray
+  let n := origArr.size
   if n < 2 then return (List.range n).map fun k => [k]
+  let emptyLk : Lookup F := ⟨.const 0, []⟩
   let ctx := ExclCtx.ofConstraints origin.constraints
   let selFn (p : Polynomial F) : Polynomial F :=
-    if optimizeLookups then selectArgument selector privateCols p
-    else (gate selector privateCols p).simplify
-  let mut eligible : List (Nat × Nat × Nat × Nat) := []
-  let mut singletons : List (List Nat) := []
+    if optimizeLookups then selectArgumentSet selector privSet p
+    else gateSet selector privSet p
+  let mut eligibleRev : List (Nat × Nat × Nat × Nat) := []
+  let mut singletonsRev : List (List Nat) := []
   for k in List.range n do
-    let origL := lookupAt origRequired k
-    let actL := lookupAt actRequired k
+    let origL := origArr[k]?.getD emptyLk
+    let actL := actArr[k]?.getD emptyLk
     let origArgDeg := origL.args.foldl (fun acc w => max acc w.degree) 0
     if ctx.isBool origL.enable then
       let mut ok := true
@@ -143,26 +288,28 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privateCols 
           break
         gDeg := max gDeg sel.degree
       if ok then
-        eligible := eligible ++ [(k, origArgDeg, gDeg, actL.args.length)]
+        eligibleRev := (k, origArgDeg, gDeg, actL.args.length) :: eligibleRev
       else
-        singletons := singletons ++ [[k]]
+        singletonsRev := [k] :: singletonsRev
     else
-      singletons := singletons ++ [[k]]
+      singletonsRev := [k] :: singletonsRev
+  let eligible := eligibleRev.reverse
   if eligible.length < 2 then return (List.range n).map fun k => [k]
   -- Pack deg-2 and wider lookups first so compatible partners join them.
   let sortedElig := eligible.mergeSort fun a b =>
     if a.2.1 != b.2.1 then a.2.1 > b.2.1
     else if a.2.2.2 != b.2.2.2 then a.2.2.2 > b.2.2.2
     else a.1 ≤ b.1
-  let mut buckets : List (List (Nat × Nat × Nat × Nat)) := []
+  let mut buckets : Array (List (Nat × Nat × Nat × Nat)) := #[]
   for item in sortedElig do
     let k := item.1
-    let ek := (lookupAt origRequired k).enable
+    let ek := (origArr[k]?.getD emptyLk).enable
     let mut bestIdx : Option Nat := none
     let mut bestScore : Nat × Nat := (0, 0)
-    for (b, bIdx) in buckets.zipIdx do
+    for bIdx in List.range buckets.size do
+      let b := buckets[bIdx]?.getD []
       let compat := b.all fun prev =>
-        let ep := (lookupAt origRequired prev.1).enable
+        let ep := (origArr[prev.1]?.getD emptyLk).enable
         ctx.isExcl ep ek && ctx.isExcl ek ep
       if compat then
         let curMaxW := b.foldl (fun acc x => max acc x.2.2.2) 0
@@ -180,29 +327,31 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privateCols 
               bestScore := score
     match bestIdx with
     | some idx =>
-        buckets := buckets.modify idx fun b => b ++ [item]
+        buckets := buckets.modify idx fun b => item :: b
     | none =>
-        buckets := buckets ++ [[item]]
-  let mut finalBuckets : List (List Nat) := singletons
+        buckets := buckets.push [item]
+  let mut finalBucketsRev : List (List Nat) := singletonsRev
   for b in buckets do
     let ks := (b.map Prod.fst).mergeSort (· ≤ ·)
     if ks.length ≤ 1 then
-      finalBuckets := finalBuckets ++ [ks]
+      finalBucketsRev := ks :: finalBucketsRev
     else
       let hadDeg2 := b.any fun x => x.2.1 ≥ 2
       let mergedDeg := b.foldl (fun acc x => max acc x.2.2.1) 0
       let profitable := hadDeg2 || mergedDeg ≤ 1 || ks.length ≥ 3
       let certOK := profitable &&
-        ctx.allPairwiseExcl (ks.map fun k => (lookupAt origRequired k).enable)
+        ctx.allPairwiseExcl (ks.map fun k => (origArr[k]?.getD emptyLk).enable)
       if certOK then
-        finalBuckets := finalBuckets ++ [ks]
+        finalBucketsRev := ks :: finalBucketsRev
       else
-        finalBuckets := finalBuckets ++ (ks.map fun k => [k])
-  return finalBuckets
+        for k in ks do
+          finalBucketsRev := [k] :: finalBucketsRev
+  return finalBucketsRev.reverse
 
 /-- Local mirror of `lookup_groups::retune`'s `q = 4` dominance check (at standard
-`blowup = 4`, `extDegree = 2`) used by `C7b` to decide whether a group already
-runs at quotient degree `q = 4` (so allowing constraint degree up to `5` is free). -/
+`blowup = 4`, `extDegree = 3` for MultiSTARK v6 `ExtVal3`) used by `C7b` to decide
+whether a group already runs at quotient degree `q = 4` (so allowing constraint
+degree up to `5` is free). -/
 private def divCeilNat (a b : Nat) : Nat :=
   let b' := max b 1
   (a + b' - 1) / b'
@@ -227,7 +376,7 @@ private def logupDegChunks (degs : List (Nat × Nat)) (groupSize : Nat) : Nat :=
         go fuel (ys.drop step) (max acc (chunkLogupDeg (ys.take step)))
   if degs.isEmpty then 1 else go degs.length degs 0
 
-private def fftCostFor (stage2 quotient : Nat) (blowup : Nat := 4) (extDeg : Nat := 2) :
+private def fftCostFor (stage2 quotient : Nat) (blowup : Nat := 4) (extDeg : Nat := 3) :
     Nat × Nat × Nat × Nat :=
   let logQ := Nat.log2 quotient
   let logB := Nat.log2 blowup
@@ -247,33 +396,59 @@ private def costScoreLt (a b : Nat × Nat × Nat × Nat) : Bool :=
     (a.2.2.1 == b.2.2.1 &&
       (a.2.2.2 < b.2.2.2 || (a.2.2.2 == b.2.2.2 && a.1 < b.1)))
 
-/-- Returns `true` when `lookup_groups::retune` (at standard `blowup = 4`,
-`extDegree = 2`) already selects quotient degree `q ≥ 4` for `layout`. -/
-def layoutUsesQuotientFour (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 2) : Bool :=
+/-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
+(at standard `blowup = 4`, `extDegree = 3` for MultiSTARK v6 `ExtVal3`). -/
+def retuneShape (userMax : Nat) (degs : List (Nat × Nat))
+    (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
+  let n := degs.length
+  let initMaxDeg := max userMax (logupDegChunks degs 1)
+  let initQ := nextPow2Nat (max initMaxDeg 2 - 1)
+  let initS2 := max (divCeilNat n 1) 1 * extDeg
+  let initCost := fftCostFor initS2 initQ blowup extDeg
+  let maxGroup := max 1 (min n 8)
+  let (_, bestS2, bestQ) := (List.range maxGroup).foldl (fun (bestCost, bestS2, bestQ) g0 =>
+    let g := g0 + 1
+    let maxD := max userMax (logupDegChunks degs g)
+    let q := nextPow2Nat (max maxD 2 - 1)
+    if q > blowup then (bestCost, bestS2, bestQ)
+    else
+      let s2 := max (divCeilNat n g) 1 * extDeg
+      let c := fftCostFor s2 q blowup extDeg
+      if costNoWorse c bestCost && costScoreLt c bestCost then (c, s2, q)
+      else (bestCost, bestS2, bestQ)) (initCost, initS2, initQ)
+  (bestS2, bestQ)
+
+/-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
+for a grouped `Layout`. -/
+def layoutRetuneShape (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
   let userMax := max 2 (layout.constraints.foldl (fun acc p => max acc p.degree) 0)
   let recvArgDeg := layout.receive.foldl (fun acc p => max acc p.degree) 0
   let sendDegs := layout.sends.map fun s =>
     (s.enable.degree, s.args.foldl (fun acc p => max acc p.degree) 0)
-  let degs := (1, recvArgDeg) :: sendDegs
-  let n := degs.length
-  let initMaxDeg := max userMax (logupDegChunks degs 1)
-  let initQ := nextPow2Nat (max initMaxDeg 2 - 1)
-  if initQ ≥ 4 then true
-  else
-    let initS2 := max (divCeilNat n 1) 1 * extDeg
-    let initCost := fftCostFor initS2 initQ blowup extDeg
-    let maxGroup := max 1 (min n 8)
-    let (_, bestQ) := (List.range maxGroup).foldl (fun (bestCost, bestQ) g0 =>
-      let g := g0 + 1
-      let maxD := max userMax (logupDegChunks degs g)
-      let q := nextPow2Nat (max maxD 2 - 1)
-      if q > blowup then (bestCost, bestQ)
-      else
-        let s2 := max (divCeilNat n g) 1 * extDeg
-        let c := fftCostFor s2 q blowup extDeg
-        if costNoWorse c bestCost && costScoreLt c bestCost then (c, q)
-        else (bestCost, bestQ)) (initCost, initQ)
-    bestQ ≥ 4
+  retuneShape userMax ((1, recvArgDeg) :: sendDegs) blowup extDeg
+
+omit [Field F] [DecidableEq F] in
+/-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
+for an ungrouped `Chip`. -/
+def chipRetuneShape (c : Chip F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
+  let userMax := max 2 (c.constraints.foldl (fun acc p => max acc p.degree) 0)
+  let recvArgDeg :=
+    let inDeg := if c.inputs.any (fun w => !w.words.isEmpty) then 1 else 0
+    c.output.words.foldl (fun acc p => max acc p.degree) inDeg
+  let sendDegs := c.sends.map fun s =>
+    let resDeg := if s.result.words.isEmpty then 0 else 1
+    let argDeg := s.args.foldl (fun acc w => w.words.foldl (fun d p => max d p.degree) acc) resDeg
+    (s.enable.degree, argDeg)
+  let memDegs := c.memory.map fun m =>
+    let argDeg := m.value.words.foldl (fun d p => max d p.degree) m.address.degree
+    (m.enable.degree, argDeg)
+  retuneShape userMax ((1, recvArgDeg) :: sendDegs ++ memDegs) blowup extDeg
+
+/-- Returns `true` when `lookup_groups::retune` (at standard `blowup = 4`,
+`extDegree = 3` for MultiSTARK v6 `ExtVal3`) already selects quotient degree
+`q ≥ 4` for `layout`. -/
+def layoutUsesQuotientFour (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3) : Bool :=
+  (layoutRetuneShape layout blowup extDeg).2 ≥ 4
 
 /-- Build a candidate grouped layout with an explicit maximum constraint degree
 budget `constraintCap` (normally `3` for `q = 2` groups or `5` for `q = 4` groups). -/
@@ -283,78 +458,99 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
   unless sources.length ≥ 1 do throw "a function group needs at least one member"
   let selected ← sources.mapM fun origin => do
     let chip := Activation.compile origin
-    let (provided, required) ← messages id chip
-    let args := if optimizeLookups then provided ++ required.flatMap (·.args) else []
-    return (origin, ← privateColumns chip origin.numVars args constraintCap)
-  let shared := selected.foldl (fun n (origin, privateCols) =>
+    let (provided, actRequired) ← messages id chip
+    let args := if optimizeLookups then provided ++ actRequired.flatMap (·.args) else []
+    let privCols ← privateColumns chip origin.numVars args constraintCap
+    return (origin, chip, provided, actRequired, privCols)
+  let shared := selected.foldl (fun n (origin, _, _, _, privateCols) =>
     max n (origin.numVars + 1 - privateCols.length)) 0
   let mut next := shared
-  let mut members : List (Member F) := []
+  let mut membersRev : List (Member F) := []
   let mut receive : List (Polynomial F) := []
   let mut sends : List (Lookup F) := []
-  for (origin, privateCols) in selected do
-    let chip := Activation.compile origin
+  for (origin, chip, provided, actRequired, privateCols) in selected do
     let selector := origin.numVars
-    let sharedCols := (List.range chip.numVars).filter fun v => !privateCols.contains v
-    let columns := (List.range chip.numVars).map fun v =>
-      if privateCols.contains v then next + privateCols.idxOf v else sharedCols.idxOf v
+    let privSet := Std.HashSet.ofList privateCols
+    let mut privMap : Std.HashMap Nat Nat := {}
+    let mut privIdx : Nat := 0
+    for v in privateCols do
+      privMap := privMap.insert v (next + privIdx)
+      privIdx := privIdx + 1
+    let mut sharedIdx : Nat := 0
+    let mut colArr : Array Nat := Array.emptyWithCapacity chip.numVars
+    for v in List.range chip.numVars do
+      match privMap[v]? with
+      | some c => colArr := colArr.push c
+      | none =>
+          colArr := colArr.push sharedIdx
+          sharedIdx := sharedIdx + 1
     next := next + privateCols.length
-    let columns := columns.toArray
+    let columns := colArr
     let root := columns[selector]?.getD 0
     let ren := rename columns
     let (_, origRequired) ← messages id origin
-    let (provided, actRequired) ← messages id chip
-    let mut writes : List (Nat × Polynomial F) := []
-    let mut recvOut : List (Polynomial F) := []
+    let mut writesRev : List (Nat × Polynomial F) := []
+    let mut writesMap : Std.HashMap UInt64 (List (Nat × Polynomial F)) := {}
+    let mut recvOutRev : List (Polynomial F) := []
     for p in provided do
       unless p.degree ≤ 2 do throw s!"lookup degree exceeds two in {chip.name}"
-      let sel := if optimizeLookups then selectArgument selector privateCols p
-        else (gate selector privateCols p).simplify
+      let sel := if optimizeLookups then selectArgumentSet selector privSet p
+        else gateSet selector privSet p
       let value ← if sel.degree ≤ 2 then
         pure (ren sel).simplify
       else do
         let rp := ren p
-        if let some (column, _) := writes.find? (fun (_, value) => value == rp) then
+        let rk := equationKey rp
+        let bucket := writesMap.getD rk []
+        if let some (column, _) := bucket.find? (fun (_, value) => value == rp) then
           pure (.var column)
         else
           let column := next
           next := next + 1
-          writes := writes ++ [(column, rp)]
+          writesRev := (column, rp) :: writesRev
+          writesMap := writesMap.insert rk ((column, rp) :: bucket)
           pure (.var column)
-      recvOut := recvOut ++ [value]
-    receive := plusArgs receive recvOut
-    let numLookups := actRequired.length
+      recvOutRev := value :: recvOutRev
+    receive := plusArgs receive recvOutRev.reverse
+    let origArr := origRequired.toArray
+    let actArr := actRequired.toArray
+    let emptyLk : Lookup F := ⟨.const 0, []⟩
+    let numLookups := actArr.size
     let rawBuckets :=
       if compactRaw then
-        buildCompactBuckets origin selector privateCols origRequired actRequired optimizeLookups
+        buildCompactBuckets origin selector privSet origRequired actRequired optimizeLookups
       else
         (List.range numLookups).map fun k => [k]
     let needCtx := rawBuckets.any fun B => B.length > 1
     let ctxOpt : Option (ExclCtx F) :=
       if needCtx then some (ExclCtx.ofConstraints origin.constraints) else none
-    let mut builtBuckets : List (List Nat × Lookup F × BucketSortKey) := []
+    let mut builtBucketsRev : List (List Nat × Lookup F × BucketSortKey) := []
     for B in rawBuckets do
       match B with
       | [] => pure ()
       | [k] =>
-          let actL := lookupAt actRequired k
-          let mut out : List (Polynomial F) := []
+          let actL := actArr[k]?.getD emptyLk
+          let mut outRev : List (Polynomial F) := []
           for p in actL.args do
             unless p.degree ≤ 2 do throw s!"lookup degree exceeds two in {chip.name}"
-            let sel := if optimizeLookups then selectArgument selector privateCols p
-              else (gate selector privateCols p).simplify
+            let sel := if optimizeLookups then selectArgumentSet selector privSet p
+              else gateSet selector privSet p
             let value ← if sel.degree ≤ 2 then
               pure (ren sel).simplify
             else do
               let rp := ren p
-              if let some (column, _) := writes.find? (fun (_, value) => value == rp) then
+              let rk := equationKey rp
+              let bucket := writesMap.getD rk []
+              if let some (column, _) := bucket.find? (fun (_, value) => value == rp) then
                 pure (.var column)
               else
                 let column := next
                 next := next + 1
-                writes := writes ++ [(column, rp)]
+                writesRev := (column, rp) :: writesRev
+                writesMap := writesMap.insert rk ((column, rp) :: bucket)
                 pure (.var column)
-            out := out ++ [value]
+            outRev := value :: outRev
+          let out := outRev.reverse
           let en := (ren actL.enable).simplify
           let lk := Lookup.mk en out
           let (tag, chId) := lookupChannelKey id origin k
@@ -365,36 +561,40 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
             channelTag := tag
             channelId := chId
             origIdx := k }
-          builtBuckets := builtBuckets ++ [([k], lk, key)]
+          builtBucketsRev := ([k], lk, key) :: builtBucketsRev
       | _ =>
           let ctx := ctxOpt.getD (ExclCtx.ofConstraints origin.constraints)
-          let maxW := B.foldl (fun acc k => max acc (lookupAt actRequired k).args.length) 0
-          let mut out : List (Polynomial F) := []
+          let maxW := B.foldl (fun acc k => max acc (actArr[k]?.getD emptyLk).args.length) 0
+          let mut outRev : List (Polynomial F) := []
           for w in List.range maxW do
             let mut accWord : Polynomial F := .const 0
             for k in B do
-              let origL := lookupAt origRequired k
-              let actL := lookupAt actRequired k
+              let origL := origArr[k]?.getD emptyLk
+              let actL := actArr[k]?.getD emptyLk
               let p := word actL.args w
               let raw :=
                 if ctx.isZeroWhenOff origL.enable p then p
                 else Polynomial.simplify (.mul actL.enable p)
-              let sel := if optimizeLookups then selectArgument selector privateCols raw
-                else (gate selector privateCols raw).simplify
+              let sel := if optimizeLookups then selectArgumentSet selector privSet raw
+                else gateSet selector privSet raw
               let value ← if sel.degree ≤ 2 then
                 pure (ren sel).simplify
               else do
                 let rp := ren raw
-                if let some (column, _) := writes.find? (fun (_, value) => value == rp) then
+                let rk := equationKey rp
+                let bucket := writesMap.getD rk []
+                if let some (column, _) := bucket.find? (fun (_, value) => value == rp) then
                   pure (.var column)
                 else
                   let column := next
                   next := next + 1
-                  writes := writes ++ [(column, rp)]
+                  writesRev := (column, rp) :: writesRev
+                  writesMap := writesMap.insert rk ((column, rp) :: bucket)
                   pure (.var column)
               accWord := plus accWord value
-            out := out ++ [accWord]
-          let en := sum (B.map fun k => (ren (lookupAt actRequired k).enable).simplify)
+            outRev := accWord :: outRev
+          let out := outRev.reverse
+          let en := sum (B.map fun k => (ren (actArr[k]?.getD emptyLk).enable).simplify)
           let lk := Lookup.mk en out
           let (tag, chId) := minChannelKey id origin B
           let key : BucketSortKey := {
@@ -404,7 +604,8 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
             channelTag := tag
             channelId := chId
             origIdx := B.headD 0 }
-          builtBuckets := builtBuckets ++ [(B, lk, key)]
+          builtBucketsRev := (B, lk, key) :: builtBucketsRev
+    let builtBuckets := builtBucketsRev.reverse
     -- `C7a`: Sort buckets by `(maxArgDeg desc, enableDeg desc, width desc, channel)`
     -- so degree-2 lookups align across members instead of smearing across degree-1 slots.
     let sortedBuckets :=
@@ -420,12 +621,14 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     let isIdentity := (List.range numLookups).all fun k => slotArr[k]?.getD k == k
     let slotMap := if isIdentity then #[] else slotArr
     let memberLookups := sortedBuckets.map fun (_, lk, _) => lk
-    sends := (List.range (max sends.length memberLookups.length)).map fun i =>
-      let a := sends[i]?.getD ⟨.const 0, []⟩
-      let b := memberLookups[i]?.getD ⟨.const 0, []⟩
+    let sendsArr := sends.toArray
+    let memArr := memberLookups.toArray
+    sends := (List.range (max sendsArr.size memArr.size)).map fun i =>
+      let a := sendsArr[i]?.getD emptyLk
+      let b := memArr[i]?.getD emptyLk
       ⟨plus a.enable b.enable, plusArgs a.args b.args⟩
-    members := members ++ [⟨chip.name, columns, root, writes, origin, privateCols, slotMap⟩]
-  let layout := Layout.mk name next members receive sends
+    membersRev := ⟨chip.name, columns, root, writesRev.reverse, origin, privateCols, slotMap⟩ :: membersRev
+  let layout := Layout.mk name next membersRev.reverse receive sends
   unless layout.constraints.all (fun p => p.degree ≤ constraintCap && p.inBounds next) do
     throw s!"group {name} exceeds degree or column budget"
   unless (receive ++ sends.flatMap (·.args)).all (fun p => p.degree ≤ 2 && p.inBounds next) &&
@@ -435,33 +638,47 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
 
 /-- Members retain their call identities, even when several typed functions
 already share one physical chip. Activate each source before choosing columns.
-When `maxConstraintDegree` is `none` and `optimizeLookups` is enabled, `C7b`
-automatically relaxes the constraint degree budget from `3` to `5` whenever the
-group already runs at quotient degree `q = 4` and the relaxation strictly
-reduces width. -/
+When `maxConstraintDegree` is `none`:
+- If any source carries a constraint of degree `> 3` (for example under
+  `DegreeBudget` with `maxDegree ≥ 5`) and `maxDegree ≥ 5`, compile directly at
+  constraint cap `5` when every source constraint has degree `≤ 5`.
+- Otherwise start at constraint cap `3`, and when `optimizeLookups` is enabled
+  and `C7b` detects the group already runs at quotient degree `q = 4`, relax the
+  constraint degree budget from `3` to `5` whenever that strictly reduces width.
+All emitted layouts are certified downstream by `Grouping.certify`. -/
 def candidate (name : String) (id : String → Except String Nat)
     (sources : List (Chip F)) (optimizeLookups : Bool := true)
-    (compactRaw : Bool := true) (maxConstraintDegree : Option Nat := none) :
+    (compactRaw : Bool := true) (maxConstraintDegree : Option Nat := none)
+    (maxDegree : Nat := 5) :
     Except String (Layout F) := do
   match maxConstraintDegree with
   | some cap =>
       candidateWithCap name id sources optimizeLookups compactRaw cap
   | none =>
-      let base ← candidateWithCap name id sources optimizeLookups compactRaw 3
-      if optimizeLookups && layoutUsesQuotientFour base then
-        match candidateWithCap name id sources optimizeLookups compactRaw 5 with
-        | .ok relaxed =>
-            if relaxed.width < base.width then return relaxed else return base
-        | .error _ => return base
+      let maxRawDeg := sources.foldl (fun acc c =>
+        c.constraints.foldl (fun d p =>
+          if p.degree ≤ 3 then max d p.degree else max d (Polynomial.simplify p).degree) acc) 0
+      if maxRawDeg > 3 then
+        if maxRawDeg ≤ 5 && maxDegree ≥ 5 then
+          candidateWithCap name id sources optimizeLookups compactRaw 5
+        else
+          throw s!"group {name} exceeds degree or column budget"
       else
-        return base
+        let base ← candidateWithCap name id sources optimizeLookups compactRaw 3
+        if optimizeLookups && layoutUsesQuotientFour base then
+          match candidateWithCap name id sources optimizeLookups compactRaw 5 with
+          | .ok relaxed =>
+              if relaxed.width < base.width then return relaxed else return base
+          | .error _ => return base
+        else
+          return base
 
 /-- The compiler returns a proof-bearing result; uncertified layouts cannot
 reach the exporter. Column selection remains an untrusted heuristic. -/
 def compile (name : String) (id : String → Except String Nat) (sources : List (Chip F))
     (optimizeLookups : Bool := true) (compactRaw : Bool := true)
-    (maxConstraintDegree : Option Nat := none) :
+    (maxConstraintDegree : Option Nat := none) (maxDegree : Nat := 5) :
     Except String (Checked sources id) := do
-  certify sources id (← candidate name id sources optimizeLookups compactRaw maxConstraintDegree)
+  certify sources id (← candidate name id sources optimizeLookups compactRaw maxConstraintDegree maxDegree)
 
 end Aiur.Optimized.Grouping

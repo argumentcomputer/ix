@@ -1,5 +1,6 @@
 //! Host advice for the ordinary Aiur recursive verifier. Source and compilation
 //! live in the independent MultiStark Lean package; no generated Rust kernels.
+pub mod aggregation;
 pub mod compress_wrap;
 
 use aiur::{
@@ -87,6 +88,8 @@ fn bind_streams_with<'a, B: FieldBackend>(
   let mut channels = HintChannels::new();
   aiur::library::u32::register(&mut channels, field)?;
   aiur::library::u64::register(&mut channels, field)?;
+  aiur::library::goldilocks::register_ext5(&mut channels, field)?;
+  aiur::library::ixcc::register(&mut channels, field)?;
   register_field(&mut channels, field)?;
   arenas.register_read::<1>("stark.io.read1", false, &mut channels)?;
   arenas.register_read::<8>("stark.io.read8", false, &mut channels)?;

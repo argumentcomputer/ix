@@ -150,9 +150,9 @@ def backendSpecs : List BackendSpec := [
   -- shards for the env row: deterministic, unlike the times. In prove mode the same
   -- `bench-ixvm` process also proves the constant on the aggregate
   -- controller and verifies the root; `prove-trace-shards` counts the trace
-  -- shards of its claim proofs. In compress mode `ix compress` then
-  -- compresses that root to KZG. Env rows default to execution; --env-mode
-  -- explicitly enables whole-environment proving and compression.
+  -- shards of its claim proofs. Constant rows have no compress mode: KZG
+  -- compression needs a stage manifest. Env rows default to execution; --env-mode
+  -- explicitly enables whole-environment proving and Aiur KZG compression.
   { name := "ixvm", testbed := "ixvm",
     constantMetrics := ["execute-time", "throughput", "peak-rss", "fft-cost"],
     envMetrics := ["execute-time", "throughput", "peak-rss", "shards", "fft-cost"],
@@ -165,7 +165,7 @@ def backendSpecs : List BackendSpec := [
       ("prove", ["prove-time", "prove-throughput", "prove-peak-rss", "prove-proof-size", "verify-time"]),
       ("compress", ["compress-time", "compress-peak-rss", "compress-proof-size", "compress-verify-time"]),
       ("e2e", ["e2e-time", "e2e-peak-rss"])] },
-  -- ixvm-ooc: the out-of-circuit IxC kernel (`ix check-lean --anon`). The
+  -- ixvm-ooc: the out-of-circuit IxCK kernel (`ix check-lean --anon`). The
   -- constant rows check each constant's full closure in one process per
   -- env; the env row checks the whole env. The constant rows share
   -- that process, so its peak RSS is the env load, not the constant.
@@ -418,7 +418,8 @@ def addFields (out name : String) (fields : List (String × Lean.Json)) : IO Uni
   let row := (rows.getObjVal? name).toOption.getD (Lean.Json.mkObj [])
   writeEntry out name (fields.foldl (fun r (k, v) => r.setObjVal! k v) row)
 
-/-- Each mode includes the preceding stages: execution, proving, then KZG compression. -/
+/-- Each mode includes the preceding stages: execution, proving, then KZG
+compression (whole-environment rows only, through `--aiur-gl` / `--aiur-chain`). -/
 inductive IxvmMode where
   | execute
   | prove
@@ -438,7 +439,8 @@ def IxvmMode.name : IxvmMode → String
 
 structure EnvProofOptions where
   mode : IxvmMode := .execute
-  compression : String := "plonk"
+  /-- `aiur-gl` or `aiur-bn` with `--env-mode compress`. -/
+  compression : String := ""
   development : Bool := false
   manifest : Option String := none
   root : Option String := none
@@ -450,10 +452,16 @@ def EnvProofOptions.hostArgs (opts : EnvProofOptions) : Array String :=
   (opts.device.map (fun n => #["--gpu-device", toString n])).getD #[] ++
   (opts.maxRam.map (fun n => #["--max-ram", toString n])).getD #[]
 
+def EnvProofOptions.isStark (opts : EnvProofOptions) : Bool :=
+  opts.compression == "stark" || opts.compression == "stark-zk"
+
 def EnvProofOptions.compressArgs (opts : EnvProofOptions) : Array String :=
-  (if opts.compression == "plonk" then #["--plonk"] else #[]) ++
-  (if opts.development then #["--dev-kzg-srs"] ++
-    (if opts.compression == "plonk" then #["--dev-final-srs"] else #[]) else #[]) ++ opts.aiurArgs
+  if opts.compression == "stark" then
+    #["--stark"]
+  else if opts.compression == "stark-zk" then
+    #["--stark-zk"]
+  else
+    (if opts.development then #["--dev-kzg-srs"] else #[]) ++ opts.aiurArgs
 
 def envProofOptions (p : Cli.Parsed) (backend : String) (envRow : Bool) : Except String EnvProofOptions := do
   let name := ((p.flag? "env-mode").map (·.as! String)).getD "execute"
@@ -472,9 +480,14 @@ def envProofOptions (p : Cli.Parsed) (backend : String) (envRow : Bool) : Except
       throw "--env-root requires --env-mode compress, --ixe and the exact refined --ixes manifest"
     unless (Address.fromString address).isSome do
       throw "--env-root requires a stored aggregate proof address"
-  let compression := ((p.flag? "env-compression").map (·.as! String)).getD "plonk"
-  unless compression == "kzg" || compression == "plonk" || compression == "aiur-gl" || compression == "aiur-bn" do
-    throw "--env-compression must be kzg, plonk, aiur-gl or aiur-bn"
+  let compression := ((p.flag? "env-compression").map (·.as! String)).getD "stark"
+  let validModes := #["stark", "stark-zk", "aiur-gl", "aiur-bn"]
+  if mode == .compress && !validModes.contains compression then
+    if compression == "kzg" || compression == "plonk" then
+      throw s!"--env-compression {compression}: {Compression.stagesRequired}; use stark, stark-zk, or legacy aiur-gl / aiur-bn"
+    throw "--env-compression must be stark, stark-zk, aiur-gl, or aiur-bn"
+  if mode == .compress && (compression == "stark" || compression == "stark-zk") && p.hasFlag "env-dev-srs" then
+    throw "--env-dev-srs is only for legacy KZG modes (stark and stark-zk have no trusted setup)"
   let aiurFlags := #["aiur-gl", "aiur-gl-blake3", "aiur-kzg-key", "aiur-kzg-key-blake3"]
   let aiurLimits := #["aiur-max-log-height", "aiur-quotient-degree"]
   if (aiurFlags ++ aiurLimits).any p.hasFlag && (mode != .compress || compression != "aiur-gl") then
@@ -508,7 +521,7 @@ def envProofOptions (p : Cli.Parsed) (backend : String) (envRow : Bool) : Except
 /-- Prove the entire environment with fresh witnesses, verify the root against
 its refined manifest, and optionally compress and verify that same claim.
 Compilation and initial partitioning are setup; `e2e-time` spans proving through
-the final verification, including artifact loading and root normalization.
+the final verification, including artifact loading.
 An explicit root runs only the manifest-bound verification and compression;
 its diagnostic row excludes proving and end-to-end metrics. -/
 def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool := do
@@ -522,10 +535,7 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
     IO.eprintln s!"[bench] env {stage} failed (exit {exit})"
     return false
   writeRow out env "partial" [("scope", .str (if opts.root.isSome then "compression-only" else "full-environment"))]
-  if opts.mode == .compress then
-    let finalProof : UInt8 := if opts.compression == "plonk" then 1 else 0
-    IO.eprintln s!"[bench] env compression setup: {← Compression.describeSetup opts.development opts.development finalProof}"
-  if (opts.compression == "aiur-gl" || opts.compression == "aiur-bn") && opts.mode == .compress then
+  if opts.mode == .compress && !opts.isStark then
     let exit ← runTool ix <| #["compress", "aiur-check"] ++ opts.aiurArgs ++
       (if opts.development then #["--dev-srs"] else #[])
     if exit != 0 then return ← failed "Aiur verifier preflight" exit
@@ -565,14 +575,17 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
   if opts.mode == .compress then
     let (exit, seconds, peak, stdout) ← runCaptured ix <|
       #["compress", root, "--fresh", "--out", dir ++ "/compression"] ++
-        opts.hostArgs ++ opts.compressArgs
+        opts.compressArgs
     if exit != 0 then return ← failed "compress" exit
     let some compressed := lastAddress stdout | return ← failed "missing compressed proof" 1
     addFields out env <| [("compress-time", jsonRound 6 seconds), ("compress-peak-rss", Lean.toJson peak)] ++
       ((← proofSize compressed).map fun n => ("compress-proof-size", Lean.toJson n)).toList
     e2ePeak := max e2ePeak peak
-    let (exit, seconds, peak, _) ← runCaptured ix <|
-      verifyArgs ++ opts.aiurArgs ++ (if opts.development then #["--dev-srs"] else #[]) ++ #[compressed]
+    let verifyCompressedArgs :=
+      if opts.isStark then verifyArgs ++ #[compressed]
+      else verifyArgs ++ #["--allow-legacy"] ++ opts.aiurArgs ++
+        (if opts.development then #["--dev-srs"] else #[]) ++ #[compressed]
+    let (exit, seconds, peak, _) ← runCaptured ix verifyCompressedArgs
     if exit != 0 then return ← failed "verify compressed" exit
     addFields out env [("compress-verify-time", jsonRound 6 seconds),
       ("compression-system", Lean.toJson opts.compression)]
@@ -596,31 +609,6 @@ def runIxvmConstant (benchIxvm ixe out name root : String) (mode : IxvmMode) : I
     ++ (if mode == .execute then #[] else #["--mode", "prove", "--root-out", root])
   if isKill exit then markKilled out name (killStatus exit)
   return exit
-
-/-- Compress the root `bench-ixvm` proved for `name` (its store address in
-    `root`) to KZG with development parameters (`compress-*`), and verify
-    the compressed proof (`compress-verify-time`), each stage its own `ix`
-    spawn timed by its wall clock and the texray tree sampler. A kill marks
-    the row `oom` or `crash`, keeping what was measured; returns whether both
-    stages succeeded. -/
-def runIxvmCompress (ix out name root dir : String) : IO Bool := do
-  let stage : String → UInt32 → IO Bool := fun what exit => do
-    if exit == 0 then return true
-    if isKill exit then markKilled out name (killStatus exit)
-    IO.eprintln s!"[bench] {what} failed on '{name}' (exit {exit})"
-    return false
-  let root := (← IO.FS.readFile root).trimAscii.toString
-  let (exit, seconds, peak, stdout) ← runCaptured ix
-    #["compress", root, "--dev-kzg-srs", "--fresh", "--out", s!"{dir}/compression"]
-  if !(← stage "compress" exit) then return false
-  let some compressed := lastAddress stdout
-    | IO.eprintln s!"[bench] compress printed no proof address for '{name}'"; return false
-  addFields out name <| [("compress-time", jsonRound 6 seconds), ("compress-peak-rss", Lean.toJson peak)]
-    ++ ((← proofSize compressed).map fun n => ("compress-proof-size", Lean.toJson n)).toList
-  let (exit, seconds, _, _) ← runCaptured ix #["verify", "--dev-srs", compressed]
-  if !(← stage "compressed verify" exit) then return false
-  addFields out name [("compress-verify-time", jsonRound 6 seconds)]
-  return true
 
 /-- Parse `--constants`: `all` (the default) is the env's shared
     constants, `none` is no constant rows, anything else a comma list. -/
@@ -651,6 +639,9 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
   let some mode := IxvmMode.parse? modeName
     | p.printError s!"error: unknown mode `{modeName}` (expected execute, prove, or compress)"
       return exitUsage
+  if mode == .compress then
+    p.printError s!"error: --mode compress: {Compression.stagesRequired}; constant rows support execute and prove"
+    return exitUsage
   if mode != .execute && backend != "ixvm" then
     p.printError s!"error: `{modeName}` is only supported by the ixvm backend"
     return exitUsage
@@ -731,8 +722,6 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
       if exit != 0 then
         IO.eprintln s!"[bench] bench-ixvm failed on '{name}' (exit {exit}); aborting the remaining names"
         break
-      if mode == .compress && !(← runIxvmCompress ix out name root dir) then
-        proveFailures := proveFailures + 1
     if envRow then
       if envOptions.mode == .execute then runIxvmEnv ix ixe out env
       else
@@ -769,22 +758,22 @@ def benchRunCmd : Cli.Cmd := `[Cli|
     env          : String; "Benchmark env from the registry (default: InitStd)"
     constants    : String; "Constant rows: `all` (default: the env's shared constants), `none`, or comma-separated names (same grammar as the tools' --consts). Ignored by backends without constant rows."
     "no-env-row";          "Skip the env row (the whole-env measurement)"
-    mode         : String; "ixvm constant rows: execute (default), prove (execution, proving, aggregation and verification), or compress (also KZG compression with development parameters and verification). --env-mode selects whole-environment stages independently."
-    "env-mode"   : String; "Whole ixvm environment: execute (default), prove (fresh aggregate proof and manifest-bound verification), or compress (also compression and verification). Independent of constant-row --mode."
+    mode         : String; "ixvm constant rows: execute (default), prove (execution, proving, aggregation and verification), or compress (refused: KZG compression needs an Aiur stage manifest). --env-mode selects whole-environment stages independently."
+    "env-mode"   : String; "Whole ixvm environment: execute (default), prove (fresh aggregate proof and manifest-bound verification), or compress (also Endpoint 1 STARK or legacy Aiur KZG compression via --env-compression and verification). Independent of constant-row --mode."
     "env-root" : String; "Compression-only diagnostic using this stored aggregate root. Requires --env-mode compress, --ixe and its exact refined --ixes manifest; omits prove/e2e metrics."
-    "env-compression" : String; "With --env-mode compress: plonk (default), kzg, aiur-gl, or the GL-to-BN chain aiur-bn."
-    "aiur-chain" : String; "With --env-compression aiur-bn: trusted chain manifest with artifact/key pins, capacities and resource limits."
+    "env-compression" : String; "With --env-mode compress: stark (default, Endpoint 1 transparent STARK), stark-zk (Endpoint 1 hiding STARK), or legacy pairing modes aiur-gl / aiur-bn (not supported in production); kzg and plonk are refused."
+    "aiur-chain" : String; "With legacy --env-compression aiur-bn: trusted chain manifest with artifact/key pins, capacities and resource limits."
     "aiur-chain-blake3" : String; "Independent BLAKE3 pin for the exact --aiur-chain manifest bytes."
-    "aiur-gl" : String; "With --env-compression aiur-gl: trusted CompressGL compiler artifact."
+    "aiur-gl" : String; "With legacy --env-compression aiur-gl: trusted CompressGL compiler artifact."
     "aiur-gl-blake3" : String; "Independent BLAKE3 pin for --aiur-gl."
     "aiur-kzg-key" : String; "Independently trusted CompressGL KZG verifier key."
     "aiur-kzg-key-blake3" : String; "Independent BLAKE3 pin for --aiur-kzg-key."
     "aiur-max-log-height" : Nat; "Fixed public Aiur trace-height bound (default 24)."
     "aiur-quotient-degree" : Nat; "Fixed public Aiur quotient-degree budget (default 2)."
-    "env-dev-srs"; "With --env-mode compress: use development parameters; otherwise require the configured production setup."
+    "env-dev-srs"; "With legacy --env-mode compress (--env-compression aiur-gl / aiur-bn): use development KZG parameters; refused for stark/stark-zk (no trusted setup)."
     ixes         : String; "With --env-mode prove/compress: initial shard manifest; otherwise partition the environment automatically."
-    "gpu-device" : Nat; "With --env-mode prove/compress: CUDA device for proving and normalization."
-    "max-ram"    : Nat; "With --env-mode prove/compress: native-root RAM budget in GiB; does not cap Aiur KZG workspaces (default: host automatic policy)."
+    "gpu-device" : Nat; "With --env-mode prove/compress: CUDA device for proving."
+    "max-ram"    : Nat; "With --env-mode prove/compress: RAM budget in GiB for proving; does not cap Aiur KZG workspaces (default: host automatic policy)."
     out          : String; "Benchmark results JSON output path (default: bench.json)"
     repo         : String; "Checkout to benchmark: tools resolve from <repo>/.lake/build/bin first, then PATH (default: .)"
     ixe          : String; "Path to an existing .ixe env to use (default: compile <env> fresh; ignored by the compile backend)"

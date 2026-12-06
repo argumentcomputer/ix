@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStark.Types
+import Ix.Cert.MultiStark.Wire
 import CertiFriP3.DomainSep
 import CertiFri.TensorBatching
 import CertiFri.Verifier
@@ -54,9 +55,10 @@ def sampleExtManyStrict : Nat → ChallengerState → Option (Array EF × Challe
     pure (#[r] ++ rs, s2)
 
 /-- Domain-separated initial Protocol `v6` challenger seed (`SystemDeserialize.lean:338-339`,
-`StarkVerifier.lean:87-94`): `b"multi-stark/v6"` followed by `[3, 2, 0, 1]`
-(`ext_deg = 3`, `modulus_tag = 2`, `merkle_mode = 0`, `fri_batching = 1`) and the
-7 protocol parameters as u64 LE. -/
+`StarkVerifier.lean:87-94`, `multi-stark/src/types.rs:build_v6_challenger_seed`):
+`b"multi-stark/v6"` followed by `[3, 2, 0, 1]`
+(`ext_deg = 3`, `modulus_tag = 2` (`CubicTrinomial`), `modulus_param = 0`, `fri_batching = 1`
+(`FriBatching::Tensor`)) and the 7 protocol parameters as u64 LE. -/
 def initialChallenger (p : StarkParams) : ChallengerState :=
   let s := ChallengerState.new "multi-stark/v6".toUTF8
   let s := observeNat s 3
@@ -72,12 +74,12 @@ def initialChallenger (p : StarkParams) : ChallengerState :=
   observeNat s p.queryPowBits
 
 /-- Observe Protocol `v6` system shape (`SystemDeserialize.lean:340-343`):
-`ext_deg = 3`, `modulus_tag = 2`, `vk_digest` (32 bytes), `circuits.size`, and
-7 limbs per circuit. -/
+`ext_deg = 3`, `modulus_tag = 2`, the canonical recomputed `vk_digest` of `sys.circuits`
+(`computeVkDigest sys.circuits`), `circuits.size`, and 7 limbs per circuit. -/
 def observeShape (s : ChallengerState) (sys : StarkSystem) : ChallengerState :=
   let s := observeNat s 3
   let s := observeNat s 2
-  let s := s.observe3 (.digest sys.vkDigest)
+  let s := s.observe3 (.digest (computeVkDigest sys.circuits))
   let s := observeNat s sys.circuits.size
   sys.circuits.foldl (init := s) fun acc c =>
     let acc := observeNat acc c.constraintCount
@@ -146,6 +148,20 @@ structure TensorFriChallenges (EF : Type) where
   powOk : Bool
   indices : Array Nat
 
+/-- Check a PoW witness under `v6Batch`, failing closed on non-zero witnesses when `bits == 0`
+(matching native `multi-stark`'s `pow_witnesses_admissible` and in-circuit `StarkVerifier.lean`). -/
+def checkPowWitnessStrict (st : ChallengerState) (bits : Nat) (wit : F) :
+    Bool × ChallengerState :=
+  let (ok, st') := challenger3V6Batch.checkWitness st bits wit
+  (ok && (bits != 0 || wit == Goldilocks.zero), st')
+
+/-- At zero PoW difficulty, `checkPowWitnessStrict` rejects any non-zero witness fail-closed. -/
+theorem checkPowWitnessStrict_zero_bits_rejects_nonzero
+    (st : ChallengerState) (wit : F) (hne : wit ≠ Goldilocks.zero) :
+    (checkPowWitnessStrict st 0 wit).1 = false := by
+  unfold checkPowWitnessStrict
+  simp [hne]
+
 /-- Derive `FriBatching::Tensor` FRI challenges from the post-`ζ` Multi-STARK challenger state
 (`Pcs.lean:817-850`):
 1. Observe opened values (`stage1`, `stage2`, `quotient`, optional `preprocessed`).
@@ -154,9 +170,10 @@ structure TensorFriChallenges (EF : Type) where
 3. Sample `kCol = tensorNumChallenges maxWidth` column challenges and
    `kOpen = tensorNumChallenges maxOpenings` opening challenges sequentially while threading
    the challenger's output buffer (`sampleExtManyStrict`), and expand `colWeights`, `openWeights`.
-4. Run FRI commit phase (`observe3 (.digest commit)`, `checkWitness`, `sampleExtStrict`).
-5. Observe `Fri.finalMessage rounds proof.finalPoly`, check `queryPowWitness`, and sample
-   `numQueries` domain indices. -/
+4. Run FRI commit phase (`observe3 (.digest commit)`, `checkPowWitnessStrict`, `sampleExtStrict`).
+5. Observe `Fri.finalMessage rounds proof.finalPoly`, check `queryPowWitness` via
+   `checkPowWitnessStrict` (enforcing `witness == 0` when `bits == 0`), and sample `numQueries`
+   domain indices. -/
 def shardFriChallenges (postZeta : ChallengerState) (params : FriParams) (shape : Fri.ClaimShape)
     (values : Array EF) (proof : FriProof F EF D (PrunedPaths D) (PrunedPaths D)) :
     Option (TensorFriChallenges EF) := do
@@ -179,7 +196,7 @@ def shardFriChallenges (postZeta : ChallengerState) (params : FriParams) (shape 
     colWeights := Fri.tensorWeights colChals maxWidth
     openWeights := Fri.tensorWeights openChals maxOpenings
   }
-  -- Commit phase: observe round commit, check PoW witness, sample beta_i (fail-closed).
+  -- Commit phase: observe round commit, check PoW witness (strict zero-witness at 0 bits), sample beta_i.
   let mut betas := Array.mkEmpty rounds
   let mut powOk := true
   let mut st := s2
@@ -187,13 +204,13 @@ def shardFriChallenges (postZeta : ChallengerState) (params : FriParams) (shape 
     let some commit := proof.commitPhaseCommits[i]? | none
     let some wit := proof.commitPowWitnesses[i]? | none
     st := st.observe3 (.digest commit)
-    let (ok, st1) := challenger3V6Batch.checkWitness st params.commitPowBits wit
+    let (ok, st1) := checkPowWitnessStrict st params.commitPowBits wit
     powOk := powOk && ok
     let (beta, st2) ← sampleExtStrict st1
     betas := betas.push beta
     st := st2
   st := challenger3V6Batch.observeAll st (Fri.finalMessage rounds proof.finalPoly)
-  let (qPowOk, stFinal) := challenger3V6Batch.checkWitness st params.queryPowBits proof.queryPowWitness
+  let (qPowOk, stFinal) := checkPowWitnessStrict st params.queryPowBits proof.queryPowWitness
   let indices := (challenger3V6Batch.sampleIndices n params.numQueries stFinal).toArray
   pure {
     schedule := schedule

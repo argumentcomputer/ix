@@ -12,8 +12,9 @@ use ix_proof_compression::{
     Bn254, fq, g1,
     kzg::{Backend, Compiler},
     pairing,
+    plonk::scs,
   },
-  kzg::{KzgConfig, srs::gnark},
+  kzg::{KzgConfig, curve::Bn254 as Bn254Curve, srs::gnark},
 };
 use p3_matrix::Matrix;
 use std::{fs, path::PathBuf, sync::Arc, time::Instant};
@@ -21,10 +22,13 @@ use std::{fs, path::PathBuf, sync::Arc, time::Instant};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   let arguments: Vec<_> = std::env::args().skip(1).collect();
   if arguments.len() < 2 {
-    return Err("usage: aiur_pairing_profile ARTIFACT NEW_OUTPUT [--ignition] [--prove-kzg] [--chunks]".into());
+    return Err("usage: aiur_pairing_profile ARTIFACT NEW_OUTPUT [--ignition] [--prove-kzg] [--chunks] [--stage]".into());
   }
   for flag in &arguments[2..] {
-    if !matches!(flag.as_str(), "--ignition" | "--prove-kzg" | "--chunks") {
+    if !matches!(
+      flag.as_str(),
+      "--ignition" | "--prove-kzg" | "--chunks" | "--stage"
+    ) {
       return Err(format!("unknown pairing profile option: {flag}").into());
     }
   }
@@ -32,7 +36,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let out = PathBuf::from(&arguments[1]);
   fs::create_dir(&out)?;
   let ignition = arguments.iter().any(|arg| arg == "--ignition");
-  let parameters = ix_proof_compression::pipeline::ignition_parameters()?;
+  let parameters =
+    ix_proof_compression::kzg::srs::ignition::ignition_parameters();
   let (powers, anchors) = pairing::verifier_anchors(&parameters);
   let points = if ignition {
     [powers[1], -powers[0]]
@@ -95,6 +100,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   );
   fs::write(out.join("cost.json"), serde_json::to_vec_pretty(&report)?)?;
   drop(traces);
+  // The `plonk_export` stage schema at this execution's capacities.
+  if arguments.iter().any(|arg| arg == "--stage") {
+    let stage =
+      scs::stage_for_plan::<Bn254, Bn254Curve>(&plan, entry, &record, &public)?;
+    fs::write(out.join("stage.json"), serde_json::to_vec_pretty(&stage)?)?;
+  }
   if arguments.iter().any(|arg| arg == "--prove-kzg") {
     let height = *capacities.iter().max().ok_or("empty trace capacity")?;
     let prefix = height.checked_mul(8).ok_or("SRS prefix overflow")?.max(2);

@@ -16,9 +16,9 @@ pub enum RetentionPolicy {
 }
 
 /// Committed cells (stage-one, stage-two and quotient columns over padded
-/// rows) per trace shard that a CUDA prover plans to unless told otherwise.
-/// Larger shards are admitted by a 96 GiB device but prove slower: their
-/// taller rows grow the opening and FRI buffers.
+/// rows) per trace shard that a CUDA prover plans to unless told otherwise
+/// (override with `AIUR_TRACE_SHARD_MAX_CELLS`; 1.5e9 matches CLI help & docs
+/// and leaves headroom for Mathlib and 32–96 GiB hosts without OOM).
 pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
 
 /// Rows per circuit per trace shard that a cell-bounded plan stays within
@@ -26,6 +26,28 @@ pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
 /// cells, the taller one proves slower: on an RTX PRO 6000, Init claim shards
 /// of 1.5e9 cells took 30–32 s at 2^23 rows and 34.5–36 s at 2^24.
 pub const DEFAULT_DEVICE_ROWS: usize = 1 << 23;
+
+/// Minimum spare VRAM headroom required to prefer `ShardedMode::Prefetch`
+/// (which holds two adjacent shard images concurrently) over
+/// `ShardedMode::SingleImage`. Without generous headroom, concurrent shard
+/// images starve multi-stark's resident LDEs and trigger mid-shard spills.
+#[cfg(feature = "cuda")]
+pub(super) fn prefetch_peak_has_headroom(
+  device_peak_bytes: u64,
+  device_budget_bytes: Option<u64>,
+) -> bool {
+  let Some(budget) = device_budget_bytes else { return true };
+  // Require at least 20% of the device budget (and at least 16 GiB on GPUs
+  // whose budget exceeds 32 GiB) of spare headroom above the prefetched peak.
+  let min_headroom =
+    if budget > (32 << 30) { (budget / 5).max(16 << 30) } else { budget / 5 };
+  device_peak_bytes.saturating_add(min_headroom) <= budget
+}
+
+#[cfg(feature = "cuda")]
+fn prefetch_has_headroom(plan: &BatchPlan) -> bool {
+  prefetch_peak_has_headroom(plan.device_peak_bytes, plan.device_budget_bytes)
+}
 
 /// What [`Backend::fit_device_circuits`] found, for its report.
 #[cfg(feature = "cuda")]
@@ -47,10 +69,11 @@ impl DeviceSearch {
     eprintln!(
       "[aiur/gpu] device record of {} circuits ({} B) does not fit at the \
        host layout of {shards} shards ({cells} cells, {rows} rows); \
-       populating {count} of them on the device ({} B, {} candidates, {} \
+       populating {count} of them on the device ({:?}, {} B, {} candidates, {} \
        host stage-one cells); host peak {} of {} B, device peak {} of {:?} B",
       self.device_circuits,
       self.whole_bytes,
+      self.admission.sharded,
       plan.device_record_bytes,
       self.trials,
       plan.host_stage1_cells,
@@ -539,12 +562,13 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   ) -> Result<BatchPlan, String> {
     record.host_population.set(false);
     record.host_population.set_circuits(None);
-    record.host_population.set_sharded(false);
+    record.host_population.set_sharded_mode(crate::execute::ShardedMode::Off);
     #[cfg(feature = "cuda")]
     if self.device_plans_for(record).is_some()
       && options.forced_layout()?.is_none()
       && options.fixed_log_heights.is_none()
     {
+      use crate::execute::ShardedMode;
       record.host_population.set(true);
       let host = self.plan_record_inner(record, options, resident)?;
       record.host_population.set(false);
@@ -555,11 +579,24 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         |plan: &BatchPlan| plan.fits && (plan.pipelined || !host.pipelined);
       let mut device =
         self.plan_forced(record, layout.clone(), options, resident)?;
-      if !keeps(&device) {
-        // The whole record does not fit: upload one shard image at a time
-        // (when the record's references allow it), whose images planning
-        // charges instead.
-        record.host_population.set_sharded(true);
+      if !keeps(&device) && layout.shards.len() > 1 {
+        // The whole record does not fit: allow per-shard prefetch only when
+        // two concurrent shard images still leave generous headroom for
+        // multi-stark's resident LDEs.
+        record.host_population.set_sharded_mode(ShardedMode::Prefetch);
+        let candidate =
+          self.plan_forced(record, layout.clone(), options, resident)?;
+        if keeps(&candidate) && prefetch_has_headroom(&candidate) {
+          device = candidate;
+        } else {
+          record.host_population.set_sharded_mode(ShardedMode::Off);
+        }
+      }
+      if !keeps(&device) && layout.shards.len() > 1 {
+        // Prefer single-image per-shard residency (at most one shard image
+        // resident at a time, reusing unchanged tables across shards) whenever
+        // prefetch would starve multi-stark VRAM.
+        record.host_population.set_sharded_mode(ShardedMode::SingleImage);
         device = self.plan_forced(record, layout.clone(), options, resident)?;
       }
       if !keeps(&device) {
@@ -613,6 +650,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             } else {
               crate::execute::Admission {
                 circuits: vec![false; self.members.len()],
+                sharded: ShardedMode::Off,
               }
             },
           );
@@ -622,11 +660,26 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         }
       }
       if keeps(&device) {
+        if std::env::var_os("AIUR_POPULATION_REPORT").is_some()
+          && record.host_population.circuits().is_none()
+          && record.host_population.sharded()
+        {
+          eprintln!(
+            "[aiur/gpu] all device circuits fit via per-shard device record \
+             ({:?}, {} shards, max shard record {} B, device peak {} of {:?} B)",
+            record.host_population.sharded_mode(),
+            layout.shards.len(),
+            device.device_record_bytes,
+            device.device_peak_bytes,
+            device.device_budget_bytes,
+          );
+        }
         device.forced_layout = false;
         device.candidates = host.candidates;
         return Ok(device);
       }
       record.host_population.set_circuits(None);
+      record.host_population.set_sharded_mode(ShardedMode::Off);
       record.host_population.set(true);
       return Ok(host);
     }
@@ -635,7 +688,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
 
   /// The plan of `admission` for `record`, whose host layout is `layout`,
   /// if `keeps` accepts it. Sets the record's population override to the
-  /// admitted circuits, or clears it when `None`.
+  /// admitted circuits and sharding mode, or clears them when `None`.
   #[cfg(feature = "cuda")]
   pub(super) fn plan_admission(
     &self,
@@ -647,23 +700,30 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     keeps: &impl Fn(&BatchPlan) -> bool,
   ) -> Result<Option<BatchPlan>, String> {
     let chosen = layout.clone();
+    record.host_population.set_sharded_mode(admission.sharded);
     record.host_population.set_circuits(Some(admission.circuits.clone()));
     let plan = self.plan_forced(record, chosen, options, resident)?;
     if keeps(&plan) {
       return Ok(Some(plan));
     }
     record.host_population.set_circuits(None);
+    record.host_population.set_sharded_mode(crate::execute::ShardedMode::Off);
     Ok(None)
   }
 
-  /// When the whole device record does not fit beside the host layout's
-  /// shards, admits the device circuits that save the most host population
-  /// per device byte, as many as `keeps` accepts: circuits are ranked by
-  /// stage-one cells over the bytes admitting them alone holds, and admitted
-  /// greedily in that order, skipping any whose plan `keeps` rejects. The
-  /// host layout, and so the proof host population would make, is kept.
-  /// Everything is planned from the layout's terms and the record's byte
-  /// model, without reading the record again.
+  /// When all device circuits do not fit beside the host layout's shards,
+  /// searches for the admitted subset that minimizes remaining host stage-one
+  /// cells while satisfying `keeps`, comparing:
+  /// 1. Descending stage-one padded cells (heaviest circuits first, run-split
+  ///    so oversized circuits do not block smaller ones behind them), and
+  /// 2. Dynamic marginal cells-per-byte using incremental table refcounts
+  ///    (amortizing shared ROM/callee tables across callers and admitting
+  ///    zero-marginal-table circuits immediately).
+  ///
+  /// For multi-shard layouts, searches in [`ShardedMode::SingleImage`] and
+  /// upgrades the winning subset to [`ShardedMode::Off`] or
+  /// [`ShardedMode::Prefetch`] if `keeps` still accepts it. The host layout,
+  /// and so the proof host population would make, is kept unchanged.
   #[cfg(feature = "cuda")]
   fn fit_device_circuits(
     &self,
@@ -674,30 +734,38 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     resident: u64,
     keeps: &impl Fn(&BatchPlan) -> bool,
   ) -> Result<DeviceSearch, String> {
+    use crate::execute::ShardedMode;
     let mut found = DeviceSearch {
       admission: crate::execute::Admission {
         circuits: vec![false; self.members.len()],
+        sharded: ShardedMode::Off,
       },
       ..DeviceSearch::default()
     };
     let Some(plans) = self.device_plans.as_ref() else { return Ok(found) };
     let rows = self.record_rows(record)?;
-    let model = if record.host_population.sharded() {
-      plans.record_model_for(self, record, layout)?
+    let multi_shard = layout.shards.len() > 1;
+    let search_mode =
+      if multi_shard { ShardedMode::SingleImage } else { ShardedMode::Off };
+    let model = if multi_shard {
+      plans.record_model_for(self, record, layout, false)?
     } else {
       plans.record_model(self, record)?
     };
-    let mut ranked: Vec<(usize, f64)> = (0..plans.circuits.len())
+    let eligible: Vec<(usize, u128)> = (0..plans.circuits.len())
       .filter(|&ci| plans.supports(record, ci) && rows[ci] != 0)
       .map(|ci| {
-        let cells =
-          padded(rows[ci])? as f64 * self.system.circuits[ci].main_width as f64;
-        Ok((ci, cells / model.alone(ci).max(1) as f64))
+        let cells = padded(rows[ci])? as u128
+          * self.system.circuits[ci].main_width as u128;
+        Ok((ci, cells))
       })
       .collect::<Result<_, String>>()?;
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    if eligible.is_empty() {
+      found.host_layout = (host.shard_cells, host.max_rows, host.shards);
+      return Ok(found);
+    }
     let mut whole = vec![false; plans.circuits.len()];
-    for &(ci, _) in &ranked {
+    for &(ci, _) in &eligible {
       whole[ci] = true;
     }
     let generated = |admitted: &[bool]| -> Vec<bool> {
@@ -705,47 +773,127 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         .map(|ci| admitted.get(ci).copied().unwrap_or(false))
         .collect()
     };
-    let plan = |terms: &streaming::LayoutTerms, admitted: &[bool]| {
+    let terms = self.layout_terms(layout);
+    let eval_plan = |m: &gpu::RecordModel, admitted: &[bool]| {
+      let shard_bytes = m.shard_bytes_vec(admitted);
+      let max_bytes = match &shard_bytes {
+        Some(per_shard) => per_shard.iter().copied().max().unwrap_or(0),
+        None => m.bytes(admitted),
+      };
       self.plan_forced_terms(
-        terms,
+        &terms,
         &generated(admitted),
-        model.bytes(admitted),
+        max_bytes,
+        shard_bytes.as_deref(),
         options,
         resident,
       )
     };
-    let mut trials = 0;
-    let mut admit = |terms: &streaming::LayoutTerms| {
-      trials += 1;
-      if keeps(&plan(terms, &whole)?) {
-        return Ok::<_, String>(whole.clone());
-      }
-      // Runs of circuits are tested at once: a run that is accepted joins
-      // whole, a rejected one is split in halves, so one circuit too large
-      // to fit is skipped without giving up the smaller ones ranked after
-      // it.
-      let mut admitted = vec![false; plans.circuits.len()];
-      let mut runs = vec![0..ranked.len()];
+    let mut trials = 1;
+    let admitted = if keeps(&eval_plan(&model, &whole)?) {
+      whole.clone()
+    } else {
+      // Strategy A: descending stage-one cells first, split-run greedy so
+      // shared-table heavy circuits are never starved by tiny leaves.
+      let mut by_cells = eligible.clone();
+      by_cells.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+      let mut admitted_cells = vec![false; plans.circuits.len()];
+      let mut runs = Vec::with_capacity(1);
+      runs.push(0..by_cells.len());
       while let Some(run) = runs.pop() {
+        if run.is_empty() {
+          continue;
+        }
         trials += 1;
-        let mut trial = admitted.clone();
-        for &(ci, _) in &ranked[run.clone()] {
+        let mut trial = admitted_cells.clone();
+        for &(ci, _) in &by_cells[run.clone()] {
           trial[ci] = true;
         }
-        if keeps(&plan(terms, &trial)?) {
-          admitted = trial;
+        if keeps(&eval_plan(&model, &trial)?) {
+          admitted_cells = trial;
         } else if run.len() > 1 {
           let middle = run.start + run.len() / 2;
           runs.push(middle..run.end);
           runs.push(run.start..middle);
         }
       }
-      Ok(admitted)
+      let plan_cells = eval_plan(&model, &admitted_cells)?;
+
+      // Strategy B: dynamic marginal cells-per-byte, recomputing each
+      // candidate's exact incremental byte cost as shared tables are pulled in.
+      let mut admitted_marginal = vec![false; plans.circuits.len()];
+      let mut state = model.marginal_state();
+      let mut remaining = eligible.clone();
+      while !remaining.is_empty() {
+        let best_pos = remaining
+          .iter()
+          .enumerate()
+          .max_by(|&(_, &(ci_a, cells_a)), &(_, &(ci_b, cells_b))| {
+            let da = state.delta_bytes(ci_a).max(1);
+            let db = state.delta_bytes(ci_b).max(1);
+            cells_a
+              .saturating_mul(db)
+              .cmp(&cells_b.saturating_mul(da))
+              .then(cells_a.cmp(&cells_b))
+              .then(ci_b.cmp(&ci_a))
+          })
+          .map(|(idx, _)| idx)
+          .expect("remaining is non-empty");
+        let (ci, _) = remaining.swap_remove(best_pos);
+        admitted_marginal[ci] = true;
+        trials += 1;
+        if keeps(&eval_plan(&model, &admitted_marginal)?) {
+          state.commit(ci);
+        } else {
+          admitted_marginal[ci] = false;
+        }
+      }
+      let plan_marginal = eval_plan(&model, &admitted_marginal)?;
+
+      let ok_cells = admitted_cells.iter().any(|&on| on) && keeps(&plan_cells);
+      let ok_marginal =
+        admitted_marginal.iter().any(|&on| on) && keeps(&plan_marginal);
+      match (ok_cells, ok_marginal) {
+        (true, true) => {
+          let key = |plan: &BatchPlan, adm: &[bool]| {
+            (
+              plan.host_stage1_cells,
+              plan.device_record_bytes,
+              std::cmp::Reverse(adm.iter().filter(|&&on| on).count()),
+            )
+          };
+          if key(&plan_marginal, &admitted_marginal)
+            < key(&plan_cells, &admitted_cells)
+          {
+            admitted_marginal
+          } else {
+            admitted_cells
+          }
+        },
+        (true, false) => admitted_cells,
+        (false, true) => admitted_marginal,
+        (false, false) => vec![false; plans.circuits.len()],
+      }
     };
-    let terms = self.layout_terms(layout);
-    let admitted = admit(&terms)?;
-    found.admission.circuits = admitted;
-    found.device_circuits = ranked.len();
+    let mut chosen_mode = search_mode;
+    if multi_shard && admitted.iter().any(|&on| on) {
+      let whole_model = plans.record_model(self, record)?;
+      trials += 1;
+      if keeps(&eval_plan(&whole_model, &admitted)?) {
+        chosen_mode = ShardedMode::Off;
+      } else {
+        let prefetch_model =
+          plans.record_model_for(self, record, layout, true)?;
+        trials += 1;
+        let prefetch_plan = eval_plan(&prefetch_model, &admitted)?;
+        if keeps(&prefetch_plan) && prefetch_has_headroom(&prefetch_plan) {
+          chosen_mode = ShardedMode::Prefetch;
+        }
+      }
+    }
+    found.admission =
+      crate::execute::Admission { circuits: admitted, sharded: chosen_mode };
+    found.device_circuits = eligible.len();
     found.whole_bytes = model.bytes(&whole);
     found.host_layout = (host.shard_cells, host.max_rows, host.shards);
     found.trials = trials;
@@ -865,10 +1013,10 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   ) -> Result<RecordShape, String> {
     self.plan.validate_record_shape(record)?;
     let mut heights = Vec::new();
-    for members in &self.members {
-      heights.push(padded(
-        members.iter().map(|&i| record.queries.tables[i].len()).sum(),
-      )?);
+    for (ci, members) in self.members.iter().enumerate() {
+      let logical: usize =
+        members.iter().map(|&i| record.queries.tables[i].len()).sum();
+      heights.push(padded(logical.div_ceil(self.circuit_lanes[ci]))?);
     }
     heights.extend(
       self
@@ -998,9 +1146,12 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       } else {
         regenerated_peak
       };
-      // Halving rows also bounds what one shard keeps on the device.
+      // Halving rows also bounds what one shard keeps on the device. It never
+      // lowers the row sums of the batch, so a plan over the key's row
+      // budgets stops here.
+      let within = self.plan_within_budget(heights, rows, shards);
       let fits = generation.max(peak) <= u128::from(budget)
-        && shards <= 65536
+        && within
         && device_budget.is_none_or(|budget| device_peak <= u128::from(budget))
         && device_cells.is_none_or(|limit| shard_cells <= u128::from(limit));
       candidates.push(PlanCandidate {
@@ -1014,7 +1165,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       });
       if fits
         || rows == 1
-        || shards >= 65536
+        || !within
+        || shards >= Self::MAX_SHARDS
         || generation > u128::from(budget)
         || device_budget.is_some_and(|budget| {
           self.device_peak(0, 0, device_record_bytes, 0) > u128::from(budget)
@@ -1058,7 +1210,6 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   }
 
   #[cfg_attr(not(feature = "cuda"), allow(clippy::unnecessary_wraps))]
-
   pub(super) fn device_budget(
     &self,
     options: &Options,
@@ -1118,23 +1269,19 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       // Opening, FRI and Merkle buffers scale with the tallest LDE, even
       // when a narrow circuit consumes few committed cells.
       let opening = height as u128 * blowup * (192 + 160 + 88);
-      let lde = |cells: u128| cells * 8 * (blowup + 1);
-      // No term carries a margin. The record and its workspaces are their
-      // allocations' sizes (`gpu::DevicePlans::record_bytes`, at most 1%
-      // above the device memory an Init upload measurably takes). The
-      // fixed, opening and LDE terms are estimates that bound the measured
-      // device high-water mark from above on an RTX PRO 6000: Init claim
-      // shards of 1.5e9 cells modelled at 74.8 GB used at most 66.7 GB
-      // host-populated, and with their whole 22 GB device record every
-      // multi-stark phase admission left at least 7.2 GB free beyond its
-      // target; a 2.1e9-cell root wrap modelled at 88.1 GB used at most
-      // 71.1 GB. The stage-two (lookup) phase's temporaries are not modelled
-      // beyond the population LDEs: an aggregate shard at 2^22 rows with a
-      // 34 GB record needed 30 GB of them for one circuit, and its record
-      // was released and uploaded again.
-      let generation = population + fixed + opening + lde(population_cells);
+      // During stage-one/two generation, 1× traces coexist with `blowup`×
+      // LDEs. By quotient and FRI opening, 1× traces have been released after
+      // lookup evaluation and quotient chunks are written directly into their
+      // LDE buffers, so resident committed storage is `blowup` words per cell.
+      // This matches the measured 71.1 GB peak of a 2.1e9-cell root wrap
+      // (modelled 71.2 GB vs legacy 88.1 GB) and admits 2.0–2.1e9-cell shards
+      // cleanly on a 96 GiB device without false halving.
+      let generation_lde = |cells: u128| cells * 8 * (blowup + 1);
+      let proving_lde = |cells: u128| cells * 8 * blowup;
+      let generation =
+        population + fixed + opening + generation_lde(population_cells);
       let pinned = if gpu::release_enabled() { 0 } else { population };
-      let proving = pinned + fixed + opening + lde(cells);
+      let proving = pinned + fixed + opening + proving_lde(cells);
       generation.max(proving)
     }
     #[cfg(not(feature = "cuda"))]

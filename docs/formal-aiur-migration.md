@@ -222,9 +222,9 @@ pieces as needed, so the complete stage-one matrices are never allocated. See
 [incremental generation](formal-aiur-orchestration.md#incremental-trace-generation)
 and the [streaming design](formal-aiur-streaming-traces.md).
 
-Proving uses the production STARK parameters (`Parameters::DEFAULT` in
-`crates/aiur/src/trace/stark.rs`): `log_blowup` 2 (blowup factor 4), 100
-queries and 20 query proof-of-work bits, above the enforced security floor
+Proving uses the production Protocol `v6` (`Fp^3`) STARK parameters (`Parameters::DEFAULT` in
+`crates/aiur/src/trace/stark.rs`): `log_blowup` 2 (blowup factor 4), 128
+queries and 20 query proof-of-work bits, above the enforced 128-bit Johnson security floor
 ([STARK parameters](stark-parameters.md)). The aggregate identity and cache key
 include `fri_parameter_bytes`, so caches follow the parameters actually used.
 
@@ -244,7 +244,7 @@ the largest shards that fit the budget. CUDA runs also bound each shard's
 committed cells by `AIUR_TRACE_SHARD_MAX_CELLS` (1.5 billion, sized for a
 96 GB device). An explicit `--shard-rows` caps rows; small caps multiply
 recursive verification work (at 65536 rows the complete pipeline failed on
-both CPU and CUDA; see [GPU validation](formal-aiur-gpu-validation.md)).
+both CPU and CUDA; see [GPU validation](archive/formal-aiur-gpu-validation.md)).
 
 Manifest proving supports `--shard`, `--shards`, `--jobs`, `--exec-jobs`,
 `--skip-proven`, `--out-ixes` and `--report`. A claim whose execution record
@@ -285,7 +285,7 @@ traces; the record tables they read are uploaded once per proof. Circuits
 with memory stores, loads or stream hints, ROMs and fixed tables keep host
 rows. Proofs are byte-identical either way. This halves host RAM in the
 pipeline but does not make it faster
-([GPU validation](formal-aiur-gpu-validation.md)).
+([GPU validation](archive/formal-aiur-gpu-validation.md)).
 The CUDA CI job checks and links the reference drivers and the `ix-prover`
 binary. On a machine with an NVIDIA driver and CUDA toolkit, run this from
 the repository root:
@@ -313,7 +313,7 @@ Logs, proofs, artifact/binary hashes, and a JSON report are saved under
 `.lake/formal-cuda-check.*`. Ordinary CPU CI runs the same gate's CPU
 controls; its report explicitly sets `hardware_validated: false`. Successful
 CUDA builds alone do not validate GPU execution. Hardware results are in
-[GPU validation](formal-aiur-gpu-validation.md).
+[GPU validation](archive/formal-aiur-gpu-validation.md).
 
 CUDA proving derives lookup messages from the committed stage-one rows using
 multi-stark's graph evaluator by default, without host lookup buffers.
@@ -329,7 +329,7 @@ always do and reject `AIUR_TRACE_ONLY_LOOKUPS=1`. CPU verification and key
 export ignore this prover-only setting, so leaving it exported after GPU
 proving does not break those commands. CPU proving still rejects a request
 for graph-derived device lookups. The
-[batch preparation follow-up](formal-aiur-gpu-preparation.md) records the
+[batch preparation follow-up](archive/formal-aiur-gpu-preparation.md) records the
 hardware review and fixes for serial host lookup reconstruction, redundant
 trace copying and unnecessary single-shard commitment regeneration.
 

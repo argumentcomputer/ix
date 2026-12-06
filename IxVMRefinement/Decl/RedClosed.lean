@@ -1,8 +1,8 @@
-import IxC.Kernel.Rules.Inversion
-import IxC.Kernel.Verify.Shift
-import IxC.Kernel.Verify.Subst
-import IxC.Kernel.Verify.EnvWF
-import IxC.Kernel.Verify.InferLemmas
+import IxCK.Kernel.Rules.Inversion
+import IxCK.Kernel.Verify.Shift
+import IxCK.Kernel.Verify.Subst
+import IxCK.Kernel.Verify.EnvWF
+import IxCK.Kernel.Verify.InferLemmas
 
 /-! # Reduction keeps a term free of loose bound variables
 
@@ -283,6 +283,9 @@ theorem infer_full_bclosed {md : Mode} {env : Env md} :
     lbb_forallE_iff.mpr ⟨infer_full_bclosed hs hg,
       lbb_of_instantiate1 (k := 0) (infer_full_bclosed hbs hg)⟩
   | _, _, _, _, .lam hs _ hbt _ _ _ _, hg =>
+    lbb_lam_iff.mpr ⟨infer_full_bclosed (hs hg) rfl,
+      lbb_of_instantiate1 (k := 0) (infer_full_bclosed hbt hg)⟩
+  | _, _, _, _, .lamPW hs _ hbt _ _, hg =>
     lbb_lam_iff.mpr ⟨infer_full_bclosed (hs hg) rfl,
       lbb_of_instantiate1 (k := 0) (infer_full_bclosed hbt hg)⟩
   | _, _, _, _, .app htf _ hta _, hg =>

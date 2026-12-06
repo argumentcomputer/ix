@@ -22,10 +22,13 @@ use super::{
 };
 use crate::trace::FunctionCircuit;
 use multi_stark::{
-  batch::ShardInput,
+  config::ProofConfig,
   expr::{RowOffset, Source as Column},
   graph::{ConstraintGraph, Node},
   lookup::LookupValues,
+  p3_adapter::{domain_blake3::Blake3Domain, zk::ZK_RANDOMIZER_WIDTH},
+  system::compute_vk_digest_with_domain,
+  types::GoldilocksBlake3V6ZkConfig,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -303,6 +306,11 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     entry: &str,
     capacities: &[usize],
   ) -> Result<Value, String> {
+    if self.circuit_lanes.iter().any(|&lanes| lanes > 1) {
+      return Err(
+        "a wide stage does not support horizontally vectorized chips".into(),
+      );
+    }
     let order = self.wide_order()?;
     if capacities.len() != order.len() {
       return Err(format!(
@@ -390,6 +398,14 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     if !rust.segmented_memory {
       return Err("a wide stage is proved as a batch".into());
     }
+    if rust.rom_layout() != RomLayout::Scalar {
+      return Err("a wide stage requires scalar ROM layout".into());
+    }
+    if rust.circuit_lanes.iter().any(|&lanes| lanes > 1) {
+      return Err(
+        "a wide stage does not support horizontally vectorized chips".into(),
+      );
+    }
     let order = rust.wide_order()?;
     if export.tables.len() != order.len() {
       return Err(format!(
@@ -473,7 +489,13 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     let device = Some(rust.device);
     #[cfg(not(feature = "cuda"))]
     let device = None;
-    let (system, key) = build_system(inputs, &names, rust.parameters, device)?;
+    let (system, key) = build_system(
+      inputs,
+      &names,
+      rust.parameters,
+      device,
+      rust.system.config.stage_1_pinning(),
+    )?;
     let lookup_plans = system
       .circuits
       .iter()
@@ -548,11 +570,12 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
   }
 
   pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
-    Ok(stark_key::to_bytes(
+    stark_key::try_to_bytes_named(
       &self.system,
       self.parameters().commitment(),
       self.parameters().fri(),
-    ))
+      Some(&self.names),
+    )
   }
 
   /// Unpadded rows per exported circuit; a map table's are its height and a
@@ -753,7 +776,6 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     }
     check_system_shape(
       &self.system,
-      self.parameters(),
       &vec![true; log_heights.len()],
       log_heights,
     )?;
@@ -786,12 +808,17 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
       .map(convert)
       .collect::<Result<Vec<_>, String>>()?;
     drop(generated);
-    let witness = self.witness(traces);
-    let proof = self.system.prove_batch(
-      &self.key,
-      vec![ShardInput { claims: vec![claim.clone()], witness }],
-      vec![],
-    );
+    let mut witness = Some(self.witness(traces));
+    let proof = self
+      .system
+      .prove_batch_with(
+        &self.key,
+        &[vec![claim.clone()]],
+        vec![],
+        multi_stark::batch::Retention::Retain,
+        |_| witness.take().expect("a retained shard is built once"),
+      )
+      .map_err(|e| e.to_string())?;
     self.verify_batch(entry, args, output, &proof)?;
     Ok((claim, proof))
   }
@@ -977,6 +1004,1357 @@ fn point(
   Ok((zeros, lookups))
 }
 
+/// Smallest power-of-two log height `>= log_h.max(min_log)` and `<= max_log`
+/// satisfying `(max_log - aligned) % max_log_arity == 0` when
+/// `max_log_arity > 1`.
+///
+/// Aligning every active matrix height to `max_log - k * max_log_arity` avoids
+/// forced low-arity FRI commit rounds on `max_log_arity > 1`.
+pub fn align_log_height(
+  log_h: usize,
+  min_log: usize,
+  max_log: usize,
+  max_log_arity: usize,
+) -> usize {
+  let h = log_h.max(min_log);
+  if max_log_arity <= 1 || h >= max_log {
+    return h;
+  }
+  let rem = (max_log - h) % max_log_arity;
+  if rem == 0 { h } else { (h + rem).min(max_log) }
+}
+
+/// Mandatory minimum power-of-two log height for any active outer circuit
+/// under `(fri, is_zk)`:
+/// - `v6-zk` requires `log_h >= min_zk_log_degree_for_arity(num_queries, 3,
+///   max_log_arity)` (each FRI query opens a `2^max_log_arity`-element folding
+///   coset of the blinding polynomial) AND
+///   `effective_log_h = log_h + 1 > log_final_poly_len` (i.e. `log_h >= lfp`).
+/// - Transparent `v6` requires `log_h > log_final_poly_len` whenever `lfp > 0`.
+pub const fn min_outer_log_height(fri: FriParameters, is_zk: bool) -> usize {
+  if is_zk {
+    let zk_min = stark_key::security::min_zk_log_degree_for_arity(
+      fri.num_queries,
+      3,
+      fri.max_log_arity,
+    );
+    let lfp_min = fri.log_final_poly_len;
+    let m = if zk_min >= lfp_min { zk_min } else { lfp_min };
+    if m >= 1 { m } else { 1 }
+  } else if fri.log_final_poly_len > 0 {
+    fri.log_final_poly_len + 1
+  } else {
+    1
+  }
+}
+
+/// Configuration for [`WideOuterBackend`]: generalized Protocol `v6` / `v6-zk`
+/// outer FRI proving over Lean-exported `WideExport` (`lean-wide-v1`) or
+/// standalone `.ixa` circuits.
+#[derive(Clone, Copy)]
+pub struct WideOuterConfig {
+  pub commitment: CommitmentParameters,
+  pub fri: FriParameters,
+  pub is_zk: bool,
+  /// Align fixed and active dynamic trace log-heights to
+  /// `max_log - k * fri.max_log_arity` to eliminate forced low-arity FRI steps.
+  pub align_heights_to_fri_arity: bool,
+  /// Optional explicit alignment anchor `max_log`. When `None`, derived
+  /// deterministically from the export's maximum capacity (or dynamic trace
+  /// peak in standalone mode).
+  pub align_max_log: Option<usize>,
+  /// Optional cell cap (`width * height`) above which dynamic circuits skip
+  /// arity padding (while still obeying the hard `min_outer_log_height` floor)
+  /// so an ultra-wide circuit like `Blake3::compress` is not unnecessarily
+  /// doubled in LDE RAM.
+  pub max_align_cells: Option<usize>,
+  /// When `true` (and backed by a Lean `Export`), every circuit is proven
+  /// active at its exact aligned capacity so outer `active`/`log_degrees` are
+  /// 100% witness-independent.
+  pub fixed_outer_shape: bool,
+  pub device: Option<i32>,
+  /// Retain the [`ProverKey`] for proving (`true`) or drop it immediately for
+  /// lightweight CPU verification (`false`).
+  pub keep_prover_key: bool,
+  /// Enforce the full 128-bit production security floor (`true` in production;
+  /// `false` only for small toy-parameter unit tests).
+  pub enforce_security_floor: bool,
+}
+
+impl WideOuterConfig {
+  pub fn validate(&self) -> Result<(), String> {
+    if !(1..=4).contains(&self.fri.max_log_arity) {
+      return Err(format!(
+        "unsupported outer max_log_arity {}: expected 1..=4",
+        self.fri.max_log_arity
+      ));
+    }
+    if self.commitment.cap_height > 12 {
+      return Err(format!(
+        "unsupported outer cap_height {}: expected <= 12",
+        self.commitment.cap_height
+      ));
+    }
+    if self.fri.log_final_poly_len > 12 {
+      return Err(format!(
+        "unsupported outer log_final_poly_len {}: expected <= 12",
+        self.fri.log_final_poly_len
+      ));
+    }
+    if self.enforce_security_floor {
+      let floor_cp = CommitmentParameters {
+        log_blowup: self.commitment.log_blowup,
+        cap_height: 0,
+      };
+      let floor_fp = FriParameters {
+        log_final_poly_len: 0,
+        max_log_arity: 1,
+        num_queries: self.fri.num_queries,
+        commit_proof_of_work_bits: self.fri.commit_proof_of_work_bits,
+        query_proof_of_work_bits: self.fri.query_proof_of_work_bits,
+      };
+      stark_key::security::check_floor(&floor_cp, &floor_fp)?;
+      // The real outer parameters must be one of the proved Endpoint 1
+      // presets (exactly; the substitute above only carries the numeric floor).
+      stark_key::security::check_proved_preset(&self.commitment, &self.fri)?;
+    } else if !stark_key::security::LOG_BLOWUP_RANGE
+      .contains(&self.commitment.log_blowup)
+      || self.fri.num_queries == 0
+    {
+      return Err(
+        "expected log_blowup in 1..=4 and positive num_queries".into(),
+      );
+    }
+    if self.is_zk && self.commitment.log_blowup < 3 {
+      return Err(format!(
+        "v6-zk outer backend requires log_blowup >= 3 (got {})",
+        self.commitment.log_blowup
+      ));
+    }
+    if self.device.is_some_and(|d| d < 0) {
+      return Err("negative CUDA device".into());
+    }
+    #[cfg(not(feature = "cuda"))]
+    if self.device.is_some() {
+      return Err(
+        "GPU device requested from a CPU build; build with the cuda feature"
+          .into(),
+      );
+    }
+    #[cfg(feature = "cuda")]
+    if self.keep_prover_key && self.commitment.cap_height != 0 {
+      return Err(format!(
+        "CUDA proving requires cap_height = 0 (got {})",
+        self.commitment.cap_height
+      ));
+    }
+    Ok(())
+  }
+}
+
+/// Standalone outer proof produced by [`WideOuterBackend`].
+pub enum WideOuterProof {
+  Transparent(Proof),
+  Zk(ZkProof),
+}
+
+/// Pad a `Kind::Map` preprocessed matrix to `target_rows` by repeating valid
+/// row 0. Repeating a valid map claim preserves table membership while padding
+/// rows receive multiplicity 0 in the main trace.
+fn pad_map_preprocessed(prep: &mut RowMajorMatrix<Val>, target_rows: usize) {
+  let cur_h = prep.height();
+  if target_rows <= cur_h || cur_h == 0 {
+    return;
+  }
+  let w = prep.width;
+  let row0 = prep.values[..w].to_vec();
+  prep.values.reserve((target_rows - cur_h) * w);
+  for _ in cur_h..target_rows {
+    prep.values.extend_from_slice(&row0);
+  }
+}
+
+/// Pad a Lean `romCircuit` preprocessed address matrix `[0, 1, ..., cur_h - 1]`
+/// to `[0, 1, ..., target_rows - 1]`. Every address remains unique, so zero
+/// `MEMSEG` boundary messages are needed.
+fn pad_rom_preprocessed(prep: &mut RowMajorMatrix<Val>, target_rows: usize) {
+  let cur_h = prep.height();
+  if target_rows <= cur_h {
+    return;
+  }
+  debug_assert_eq!(prep.width, 1);
+  prep.values.reserve(target_rows - cur_h);
+  for addr in cur_h..target_rows {
+    prep.values.push(Val::from_usize(addr));
+  }
+}
+
+fn check_degree_bounds(
+  inputs: &[CircuitInputs<Val>],
+  names: &[String],
+  log_blowup: usize,
+  is_zk: bool,
+) -> Result<(), String> {
+  let blowup = 1usize << log_blowup;
+  let max_degree = if is_zk { blowup } else { blowup + 1 };
+  for (input, name) in inputs.iter().zip(names) {
+    let user_degree = input.constraints.iter().map(degree).max().unwrap_or(0);
+    let lookup_degree = input
+      .lookups
+      .iter()
+      .map(|l| {
+        (l.args.iter().map(degree).max().unwrap_or(0) + 1)
+          .max(degree(&l.multiplicity))
+      })
+      .max()
+      .unwrap_or(1);
+    if user_degree.max(lookup_degree) > max_degree {
+      return Err(format!(
+        "{name}: increase log_blowup for {} constraint degree {} (limit {max_degree})",
+        if is_zk { "v6-zk" } else { "v6" },
+        user_degree.max(lookup_degree)
+      ));
+    }
+  }
+  Ok(())
+}
+
+/// The largest log trace height of an outer system: `31 - log_blowup` for the
+/// transparent (unpinned `v6`) configuration, `31 - 1 - log_blowup` for the
+/// hiding one ([`zk::zk_max_log_degree`]).
+fn outer_max_log_degree(config: &WideOuterConfig) -> Result<usize, String> {
+  let log_blowup = config.commitment.log_blowup;
+  if config.is_zk {
+    zk::zk_max_log_degree(log_blowup)
+  } else {
+    Ok(multi_stark::types::v6_max_log_degree(log_blowup, false))
+  }
+}
+
+enum WideOuterSystem {
+  Transparent {
+    system: System<GoldilocksBlake3V6Config>,
+    key: Option<ProverKey<GoldilocksBlake3V6Config>>,
+    fixed: Vec<(usize, RowMajorMatrix<Val>)>,
+  },
+  Zk {
+    system: System<GoldilocksBlake3V6ZkConfig>,
+    key: Option<ProverKey<GoldilocksBlake3V6ZkConfig>>,
+    fixed: Vec<(usize, RowMajorMatrix<Val>)>,
+  },
+}
+
+impl WideOuterSystem {
+  fn build(
+    inputs: Vec<CircuitInputs<Val>>,
+    names: &[String],
+    config: WideOuterConfig,
+  ) -> Result<Self, String> {
+    check_degree_bounds(
+      &inputs,
+      names,
+      config.commitment.log_blowup,
+      config.is_zk,
+    )?;
+    let blowup = 1usize << config.commitment.log_blowup;
+    let device = if config.keep_prover_key { config.device } else { None };
+    let fixed: Vec<(usize, RowMajorMatrix<Val>)> = inputs
+      .iter()
+      .enumerate()
+      .filter_map(|(ci, input)| input.preprocessed.clone().map(|t| (ci, t)))
+      .collect();
+    if config.is_zk {
+      let ext_degree =
+        multi_stark::system::extension_params::<GoldilocksBlake3V6ZkConfig>()
+          .degree;
+      let sc = GoldilocksBlake3V6ZkConfig::with_options(
+        config.commitment,
+        config.fri,
+        FriBatching::Tensor,
+        ZK_RANDOMIZER_WIDTH,
+        device,
+      );
+      let (mut system, key) = System::new(sc, inputs);
+      for circuit in &mut system.circuits {
+        lookup_groups::retune_with_zk(circuit, blowup, ext_degree, true);
+      }
+      system.vk_digest = compute_vk_digest_with_domain::<Val, ExtVal3>(
+        &system.circuits,
+        Blake3Domain::ZkVerifyingKey,
+      );
+      let key = config.keep_prover_key.then_some(key);
+      #[cfg(feature = "cuda")]
+      if key.is_none() {
+        multi_stark::cuda::release_device_memory();
+      }
+      Ok(Self::Zk { system, key, fixed })
+    } else {
+      let ext_degree =
+        multi_stark::system::extension_params::<GoldilocksBlake3V6Config>()
+          .degree;
+      let sc = GoldilocksBlake3V6Config::with_device(
+        config.commitment,
+        config.fri,
+        FriBatching::Tensor,
+        device,
+      );
+      let (mut system, key) = System::new(sc, inputs);
+      for circuit in &mut system.circuits {
+        lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
+      }
+      system.vk_digest = compute_vk_digest::<Val, ExtVal3>(&system.circuits);
+      let key = config.keep_prover_key.then_some(key);
+      #[cfg(feature = "cuda")]
+      if key.is_none() {
+        multi_stark::cuda::release_device_memory();
+      }
+      Ok(Self::Transparent { system, key, fixed })
+    }
+  }
+
+  fn circuits(&self) -> &[multi_stark::system::Circuit<Val>] {
+    match self {
+      Self::Transparent { system, .. } => &system.circuits,
+      Self::Zk { system, .. } => &system.circuits,
+    }
+  }
+
+  fn vk_digest(&self) -> [u8; 32] {
+    match self {
+      Self::Transparent { system, .. } => system.vk_digest,
+      Self::Zk { system, .. } => system.vk_digest,
+    }
+  }
+
+  /// The verifying key in CertiFRI's byte layout: `stark_key::try_to_bytes`
+  /// for the transparent system, `stark_key::try_to_bytes_zk` for the hiding one.
+  fn key_bytes(&self, config: &WideOuterConfig) -> Result<Vec<u8>, String> {
+    match self {
+      Self::Transparent { system, .. } => {
+        stark_key::try_to_bytes(system, config.commitment, config.fri)
+      },
+      Self::Zk { system, .. } => {
+        stark_key::try_to_bytes_zk(system, config.commitment, config.fri)
+      },
+    }
+  }
+
+  fn fixed_traces(&self) -> &[(usize, RowMajorMatrix<Val>)] {
+    match self {
+      Self::Transparent { fixed, .. } | Self::Zk { fixed, .. } => fixed,
+    }
+  }
+
+  fn config_max_log_degree(&self) -> usize {
+    match self {
+      Self::Transparent { system, .. } => system.config.max_log_degree(),
+      Self::Zk { system, .. } => system.config.max_log_degree(),
+    }
+  }
+
+  fn preprocessed_roots(&self) -> Option<Vec<[u8; 32]>> {
+    match self {
+      Self::Transparent { system, .. } => {
+        system.preprocessed_commit.as_ref().map(|c| c.roots().to_vec())
+      },
+      Self::Zk { system, .. } => {
+        system.preprocessed_commit.as_ref().map(|c| c.roots().to_vec())
+      },
+    }
+  }
+
+  fn zk_randomizer_width(&self) -> usize {
+    match self {
+      Self::Transparent { .. } => 0,
+      Self::Zk { system, .. } => system.config.zk_randomizer_width(),
+    }
+  }
+
+  fn min_log_degree(&self) -> usize {
+    match self {
+      Self::Transparent { .. } => 0,
+      Self::Zk { system, .. } => system.config.min_log_degree(),
+    }
+  }
+
+  fn prove_ref(
+    &self,
+    claim: &[Val],
+    traces: Vec<RowMajorMatrix<Val>>,
+  ) -> Result<WideOuterProof, String> {
+    match self {
+      Self::Transparent { system, key, .. } => {
+        let key =
+          key.as_ref().ok_or("verifier-only WideOuterBackend cannot prove")?;
+        let stage1 = system.prove_stage_1_streaming(traces);
+        let proof = system.prove_committed(key, &[claim], stage1);
+        system
+          .verify(claim, &proof)
+          .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
+        Ok(WideOuterProof::Transparent(proof))
+      },
+      Self::Zk { system, key, .. } => {
+        let key =
+          key.as_ref().ok_or("verifier-only WideOuterBackend cannot prove")?;
+        let stage1 = system.prove_stage_1_streaming(traces);
+        let proof = system.prove_committed(key, &[claim], stage1);
+        system.verify(claim, &proof).map_err(|e| {
+          format!("v6-zk outer STARK self-verify failed: {e:?}")
+        })?;
+        Ok(WideOuterProof::Zk(proof))
+      },
+    }
+  }
+
+  fn prove_and_drop_key(
+    &mut self,
+    claim: &[Val],
+    traces: Vec<RowMajorMatrix<Val>>,
+  ) -> Result<WideOuterProof, String> {
+    match self {
+      Self::Transparent { system, key, .. } => {
+        let key =
+          key.take().ok_or("verifier-only WideOuterBackend cannot prove")?;
+        let stage1 = system.prove_stage_1_streaming(traces);
+        let proof = system.prove_committed(&key, &[claim], stage1);
+        drop(key);
+        #[cfg(feature = "cuda")]
+        multi_stark::cuda::release_device_memory();
+        system
+          .verify(claim, &proof)
+          .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
+        Ok(WideOuterProof::Transparent(proof))
+      },
+      Self::Zk { system, key, .. } => {
+        let key =
+          key.take().ok_or("verifier-only WideOuterBackend cannot prove")?;
+        let stage1 = system.prove_stage_1_streaming(traces);
+        let proof = system.prove_committed(&key, &[claim], stage1);
+        drop(key);
+        #[cfg(feature = "cuda")]
+        multi_stark::cuda::release_device_memory();
+        system.verify(claim, &proof).map_err(|e| {
+          format!("v6-zk outer STARK self-verify failed: {e:?}")
+        })?;
+        Ok(WideOuterProof::Zk(proof))
+      },
+    }
+  }
+
+  fn verify_raw(
+    &self,
+    claim: &[Val],
+    proof: &WideOuterProof,
+    log_blowup: usize,
+    max_htensor_volume: u128,
+  ) -> Result<(), String> {
+    match (self, proof) {
+      (Self::Transparent { system, .. }, WideOuterProof::Transparent(p)) => {
+        stark_key::security::check_shard_htensor_cap(
+          system,
+          &p.active,
+          &p.log_degrees,
+          log_blowup,
+          max_htensor_volume,
+        )?;
+        system
+          .verify(claim, p)
+          .map_err(|e| format!("v6 outer STARK verification failed: {e:?}"))
+      },
+      (Self::Zk { system, .. }, WideOuterProof::Zk(p)) => {
+        stark_key::security::check_shard_htensor_cap(
+          system,
+          &p.active,
+          &p.log_degrees,
+          log_blowup,
+          max_htensor_volume,
+        )?;
+        system
+          .verify(claim, p)
+          .map_err(|e| format!("v6-zk outer STARK verification failed: {e:?}"))
+      },
+      _ => Err(
+        "outer proof mode mismatch (cross-mode transparent/ZK replay rejected)"
+          .into(),
+      ),
+    }
+  }
+}
+
+enum OuterRowGen<'p, 'a, B: WitnessField> {
+  Exported {
+    rust: Box<Backend<'p, 'a, B>>,
+    sources: Vec<Source>,
+    capacities: Vec<usize>,
+    request: Vec<Val>,
+    bound: u64,
+  },
+  Standalone {
+    plan: Shared<'p, TracePlan<'a, B>>,
+    tables: Vec<tables::FixedTable>,
+    rom: rom::Rom,
+    lookup_plans: Vec<LookupPlan>,
+    member_lookup_plans: Vec<witness::MemberLookupPlan>,
+    circuit_chips: Vec<Vec<usize>>,
+    circuit_lanes: Vec<usize>,
+    members: Vec<Vec<usize>>,
+    placements: Vec<grouping::Placement>,
+  },
+}
+
+/// Generalized outer Protocol `v6` / `v6-zk` STARK backend for Lean-exported
+/// `WideExport` (`lean-wide-v1`) or standalone `.ixa` circuits.
+///
+/// Supports arbitrary outer FRI parameters (`max_log_arity` up to 4,
+/// `log_final_poly_len` up to 12), FRI-arity height alignment across fixed and
+/// dynamic traces, `v6-zk` hiding PCS with zero `MEMSEG` boundary messages,
+/// and the unified streaming/CUDA spilled prover path.
+pub struct WideOuterBackend<'p, 'a, B: WitnessField = PrimeField> {
+  rows: OuterRowGen<'p, 'a, B>,
+  system: WideOuterSystem,
+  names: Vec<String>,
+  config: WideOuterConfig,
+  align_max_log: Option<usize>,
+}
+
+impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
+  /// Build an outer `v6` or `v6-zk` backend directly from a Lean `wide_export`
+  /// [`Export`] (`lean-wide-v1`). Every circuit (`Unit`, `Group`, shared `Map`,
+  /// fixed-address scalar `Rom`) comes literally from `export`, with fixed
+  /// tables deterministically padded to satisfy `min_outer_log_height` and
+  /// optional FRI-arity height alignment.
+  pub fn from_export(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    export: Export,
+    config: WideOuterConfig,
+  ) -> Result<Self, String> {
+    config.validate()?;
+    let plan: Shared<'p, TracePlan<'a, B>> = plan.into();
+    // `rust` is used strictly as a stage-one row generator and circuit-order
+    // metadata helper; `Parameters::DEFAULT` (lb=2) avoids redundant lb=4
+    // fixed-table LDE work on the helper backend.
+    let rust = Backend::assemble(
+      plan,
+      Parameters::DEFAULT,
+      true,
+      RomLayout::Scalar,
+      None,
+      false,
+      false,
+      config.keep_prover_key,
+    )?;
+
+    let order = rust.wide_order()?;
+    if export.tables.len() != order.len() {
+      return Err(format!(
+        "the export has {} tables, the program {} circuits",
+        export.tables.len(),
+        order.len()
+      ));
+    }
+
+    let min_log = min_outer_log_height(config.fri, config.is_zk);
+    let max_valid_log = outer_max_log_degree(&config)?;
+    if min_log > max_valid_log {
+      return Err(format!(
+        "minimum outer log height ({min_log}) exceeds the height cap ({max_valid_log})"
+      ));
+    }
+
+    let export_max_log = export
+      .tables
+      .iter()
+      .map(|t| t.rows.max(1).next_power_of_two().ilog2() as usize)
+      .max()
+      .unwrap_or(min_log)
+      .max(min_log);
+    let align_max_log =
+      if config.align_heights_to_fri_arity && config.fri.max_log_arity > 1 {
+        Some(
+          config
+            .align_max_log
+            .unwrap_or(export_max_log)
+            .max(min_log)
+            .min(max_valid_log),
+        )
+      } else {
+        None
+      };
+
+    let layout = rust.plan.layout()?;
+    let functions = rust.members.len();
+    let roms = functions + rust.tables.len();
+    let callables = rust.plan.program.program.functions.len();
+    let mut inputs = Vec::with_capacity(order.len());
+    let mut names = Vec::with_capacity(order.len());
+    let mut sources = Vec::with_capacity(order.len());
+    let mut capacities = Vec::with_capacity(order.len());
+
+    for (position, (table, &ci)) in
+      export.tables.into_iter().zip(&order).enumerate()
+    {
+      let name = &rust.names[ci];
+      let mut circuit = table.circuit;
+      let mut table_rows = table.rows;
+      let (expected, source) = if ci < functions {
+        let kind = match layout.circuits[ci] {
+          FunctionCircuit::Chip(c) => {
+            Kind::Unit { chip: rust.plan.artifact.chips[c].name.clone() }
+          },
+          FunctionCircuit::Group(g) => {
+            Kind::Group { group: rust.plan.artifact.groups[g].name.clone() }
+          },
+        };
+        let raw_log = table_rows.max(2).next_power_of_two().ilog2() as usize;
+        let target_log = match align_max_log {
+          Some(anchor) => {
+            align_log_height(raw_log, min_log, anchor, config.fri.max_log_arity)
+          },
+          None => raw_log.max(min_log),
+        };
+        if target_log > max_valid_log {
+          return Err(format!(
+            "wide table {position} ({name}) target height 2^{target_log} exceeds the height cap"
+          ));
+        }
+        table_rows = 1usize << target_log;
+        (kind, Source::Function { ci })
+      } else if ci < roms {
+        let maps = rust.tables[ci - functions].maps();
+        if !table_rows.is_power_of_two() {
+          return Err(format!(
+            "wide map table {position} ({name}) height {table_rows} is not a power of two"
+          ));
+        }
+        let raw_log = table_rows.ilog2() as usize;
+        let target_log = match align_max_log {
+          Some(anchor) => {
+            align_log_height(raw_log, min_log, anchor, config.fri.max_log_arity)
+          },
+          None => raw_log.max(min_log),
+        };
+        if target_log > max_valid_log {
+          return Err(format!(
+            "wide map table {position} ({name}) target height 2^{target_log} exceeds the height cap"
+          ));
+        }
+        let target_rows = 1usize << target_log;
+        if let Some(prep) = circuit.preprocessed.as_mut() {
+          pad_map_preprocessed(prep, target_rows);
+        }
+        table_rows = target_rows;
+        let pair = !config.is_zk
+          && pair_lookups(maps.len(), table_rows, config.commitment.log_blowup);
+        circuit.lookup_group_size = if pair { 2 } else { 1 };
+        let kind = Kind::Map {
+          callables: maps.iter().map(|&m| (callables + m) as u64).collect(),
+        };
+        (kind, Source::Table { ci })
+      } else {
+        let words = rust.rom.widths[ci - roms];
+        let addresses = circuit.preprocessed.as_ref().is_some_and(|f| {
+          f.width == 1
+            && f
+              .values
+              .iter()
+              .enumerate()
+              .all(|(i, &a)| a == Val::from_usize(i))
+        });
+        if circuit.main_width != words + 1
+          || !addresses
+          || !table_rows.is_power_of_two()
+          || !circuit.constraints.is_empty()
+          || circuit.lookups.len() != 1
+        {
+          return Err(format!(
+            "wide table {position} ({name}) is not romCircuit {words}"
+          ));
+        }
+        let raw_log = table_rows.ilog2() as usize;
+        let target_log = match align_max_log {
+          Some(anchor) => {
+            align_log_height(raw_log, min_log, anchor, config.fri.max_log_arity)
+          },
+          None => raw_log.max(min_log),
+        };
+        if target_log > max_valid_log || target_log > 26 {
+          return Err(format!(
+            "wide ROM table {position} ({name}) target height 2^{target_log} exceeds supported capacity"
+          ));
+        }
+        let target_rows = 1usize << target_log;
+        if let Some(prep) = circuit.preprocessed.as_mut() {
+          pad_rom_preprocessed(prep, target_rows);
+        }
+        table_rows = target_rows;
+        (Kind::Rom { words }, Source::Rom { ci, words, rows: table_rows })
+      };
+
+      if table.kind != expected {
+        return Err(format!(
+          "wide table {position} is {:?}, expected {expected:?}",
+          table.kind
+        ));
+      }
+      let rust_circuit = &rust.system.circuits[ci];
+      if !matches!(source, Source::Rom { .. }) {
+        let prep_h = circuit.preprocessed.as_ref().map_or(0, Matrix::height);
+        let prep_ok = match source {
+          Source::Function { .. } => prep_h == rust_circuit.preprocessed_height,
+          Source::Table { .. } => prep_h >= rust_circuit.preprocessed_height,
+          Source::Rom { .. } => unreachable!(),
+        };
+        if circuit.main_width != rust_circuit.main_width || !prep_ok {
+          return Err(format!(
+            "wide table {position} ({name}) differs in shape"
+          ));
+        }
+      }
+      inputs.push(circuit);
+      names.push(name.clone());
+      sources.push(source);
+      capacities.push(table_rows);
+    }
+
+    let system = WideOuterSystem::build(inputs, &names, config)?;
+    Ok(Self {
+      rows: OuterRowGen::Exported {
+        rust: Box::new(rust),
+        sources,
+        capacities,
+        request: export.request,
+        bound: export.bound,
+      },
+      system,
+      names,
+      config,
+      align_max_log,
+    })
+  }
+
+  /// Build an outer `v6` or `v6-zk` backend directly from a Lean-compiled
+  /// `.ixa` [`TracePlan`] using standalone non-segmented ROMs (zero `MEMSEG`
+  /// boundary messages), `OuterFriParams`, and FRI-arity height alignment.
+  pub fn from_plan_standalone(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    config: WideOuterConfig,
+  ) -> Result<Self, String> {
+    config.validate()?;
+    let plan: Shared<'p, TracePlan<'a, B>> = plan.into();
+    if plan.program.field.modulus() != Val::ORDER_U64 {
+      return Err(
+        "multi-stark outer adapter requires the Goldilocks field".into(),
+      );
+    }
+    let min_log = min_outer_log_height(config.fri, config.is_zk);
+    let max_valid_log = outer_max_log_degree(&config)?;
+    if min_log > max_valid_log {
+      return Err(format!(
+        "minimum outer log height ({min_log}) exceeds the height cap ({max_valid_log})"
+      ));
+    }
+    let min_height = 1usize << min_log;
+
+    let rom = rom::Rom::new(&plan, RomLayout::Vectorized);
+    let mut inputs = vec![];
+    let mut names = vec![];
+    let placements = grouping::build(&plan, &rom, &mut inputs, &mut names)?;
+    let function_circuits = inputs.len();
+    let tables = tables::fixed_tables(
+      &plan,
+      &mut inputs,
+      &mut names,
+      config.commitment.log_blowup,
+      true,
+      min_height,
+      config.is_zk,
+    )?;
+    // Standalone (non-segmented) ROM eliminates cleartext MEMSEG count leakage.
+    rom.append_circuits(&mut inputs, &mut names, false)?;
+
+    let align_max_log =
+      if config.align_heights_to_fri_arity && config.fri.max_log_arity > 1 {
+        config.align_max_log.map(|m| m.max(min_log).min(max_valid_log))
+      } else {
+        None
+      };
+
+    if let Some(anchor) = align_max_log {
+      for input in
+        &mut inputs[function_circuits..function_circuits + tables.len()]
+      {
+        if let Some(prep) = input.preprocessed.as_mut() {
+          let cur_log = prep.height().ilog2() as usize;
+          let target_log = align_log_height(
+            cur_log,
+            min_log,
+            anchor,
+            config.fri.max_log_arity,
+          );
+          if target_log <= max_valid_log {
+            pad_map_preprocessed(prep, 1usize << target_log);
+          }
+        }
+      }
+    }
+
+    let system = WideOuterSystem::build(inputs, &names, config)?;
+    let lookup_plans = system
+      .circuits()
+      .iter()
+      .map(|circuit| LookupPlan::compile(&circuit.graph))
+      .collect::<Result<_, _>>()?;
+    let member_lookup_plans =
+      witness::compile_member_lookup_plans(&placements, system.circuits())?;
+    let mut circuit_chips = vec![vec![]; function_circuits];
+    let mut circuit_lanes = vec![1usize; function_circuits];
+    for (chip, placement) in placements.iter().enumerate() {
+      circuit_chips[placement.circuit].push(chip);
+      circuit_lanes[placement.circuit] = placement.lanes;
+    }
+    let mut members = vec![vec![]; function_circuits];
+    for (function, &chip) in plan.members.iter().enumerate() {
+      members[placements[chip].circuit].push(function);
+    }
+
+    Ok(Self {
+      rows: OuterRowGen::Standalone {
+        plan,
+        tables,
+        rom,
+        lookup_plans,
+        member_lookup_plans,
+        circuit_chips,
+        circuit_lanes,
+        members,
+        placements,
+      },
+      system,
+      names,
+      config,
+      align_max_log,
+    })
+  }
+
+  pub const fn config(&self) -> WideOuterConfig {
+    self.config
+  }
+
+  pub const fn is_zk(&self) -> bool {
+    self.config.is_zk
+  }
+
+  pub const fn is_lean_export(&self) -> bool {
+    matches!(self.rows, OuterRowGen::Exported { .. })
+  }
+
+  pub const fn system_v6(&self) -> Option<&System<GoldilocksBlake3V6Config>> {
+    match &self.system {
+      WideOuterSystem::Transparent { system, .. } => Some(system),
+      WideOuterSystem::Zk { .. } => None,
+    }
+  }
+
+  pub const fn system_zk(&self) -> Option<&System<GoldilocksBlake3V6ZkConfig>> {
+    match &self.system {
+      WideOuterSystem::Zk { system, .. } => Some(system),
+      WideOuterSystem::Transparent { .. } => None,
+    }
+  }
+
+  pub fn vk_digest(&self) -> [u8; 32] {
+    self.system.vk_digest()
+  }
+
+  pub fn preprocessed_roots(&self) -> Option<Vec<[u8; 32]>> {
+    self.system.preprocessed_roots()
+  }
+
+  /// The outer verifying key in CertiFRI's byte layout: the `v6` key of
+  /// `stark-key` (layout [`stark_key::KEY_LAYOUT_VERSION`]) for a transparent
+  /// system, the hiding key of [`stark_key::try_to_bytes_zk`] for a hiding one.
+  pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
+    self.system.key_bytes(&self.config)
+  }
+
+  /// The fixed traces of the outer system, by circuit index.
+  pub fn fixed_traces(&self) -> &[(usize, RowMajorMatrix<Val>)] {
+    self.system.fixed_traces()
+  }
+
+  /// The outer system's shape, one line per circuit: main and fixed widths,
+  /// fixed height, constraint and lookup counts and the largest constraint
+  /// degree; then the height caps of the configuration and of the shape check.
+  pub fn shape_report(&self) -> Result<String, String> {
+    use std::fmt::Write as _;
+    let circuits = self.system.circuits();
+    let mut out = String::new();
+    let fixed = circuits.iter().filter(|c| c.preprocessed_height != 0).count();
+    let lookups: usize = circuits.iter().map(|c| c.graph.lookups.len()).sum();
+    let _ = writeln!(
+      out,
+      "circuits {} (fixed {fixed}), lookups {lookups}, zk {}, config max_log_degree {}, shape-check cap {}, min_log_degree {}",
+      circuits.len(),
+      self.config.is_zk,
+      self.system.config_max_log_degree(),
+      outer_max_log_degree(&self.config)?,
+      self.min_log_degree(),
+    );
+    for (ci, (c, name)) in circuits.iter().zip(&self.names).enumerate() {
+      let _ = writeln!(
+        out,
+        "{ci} {name}: main {} fixed {}x{} zeros {} lookups {} max_degree {}",
+        c.main_width,
+        c.preprocessed_height,
+        c.preprocessed_width,
+        c.graph.zeros.len(),
+        c.graph.lookups.len(),
+        c.max_constraint_degree,
+      );
+    }
+    Ok(out)
+  }
+
+  pub fn zk_randomizer_width(&self) -> usize {
+    self.system.zk_randomizer_width()
+  }
+
+  /// Minimum admissible active log height: `0` for transparent `v6`, and for
+  /// `v6-zk` the larger of the config's floor and the FRI-arity-aware floor
+  /// `min_zk_log_degree_for_arity(num_queries, 3, max_log_arity)`.
+  pub fn min_log_degree(&self) -> usize {
+    if !self.config.is_zk {
+      return 0;
+    }
+    let arity_min = stark_key::security::min_zk_log_degree_for_arity(
+      self.config.fri.num_queries,
+      3,
+      self.config.fri.max_log_arity,
+    );
+    self.system.min_log_degree().max(arity_min)
+  }
+
+  pub fn num_circuits(&self) -> usize {
+    self.system.circuits().len()
+  }
+
+  pub const fn bound(&self) -> Option<u64> {
+    match &self.rows {
+      OuterRowGen::Exported { bound, .. } => Some(*bound),
+      OuterRowGen::Standalone { .. } => None,
+    }
+  }
+
+  pub fn statistics(&self) -> Vec<CircuitStatistics> {
+    let is_zk = self.config.is_zk;
+    self
+      .system
+      .circuits()
+      .iter()
+      .zip(&self.names)
+      .map(|(c, name)| CircuitStatistics {
+        name: name.clone(),
+        stage1_width: c.main_width,
+        stage2_width: c.stage_2_width,
+        preprocessed_width: c.preprocessed_width,
+        preprocessed_height: c.preprocessed_height,
+        lookups: c.num_lookups,
+        lookup_group_size: c.lookup_group_size,
+        quotient_degree: c.quotient_degree_for(is_zk),
+      })
+      .collect()
+  }
+
+  pub fn claim(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+  ) -> Result<Vec<Val>, String> {
+    match &self.rows {
+      OuterRowGen::Exported { rust, .. } => rust.claim(entry, args, output),
+      OuterRowGen::Standalone { plan, .. } => {
+        build_claim(plan, entry, args, output)
+      },
+    }
+  }
+
+  /// Validate that `claim` has the exported request's shape `[CALL, id, 0…]`
+  /// when backed by a Lean [`Export`] (no-op in standalone mode).
+  pub fn check_request(&self, claim: &[Val]) -> Result<(), String> {
+    if let OuterRowGen::Exported { request, .. } = &self.rows
+      && (claim.len() != request.len()
+        || claim.get(..2) != request.get(..2)
+        || request.iter().skip(2).any(|&x| x != Val::ZERO))
+    {
+      return Err(
+        "the claim does not have the exported request's shape".into(),
+      );
+    }
+    Ok(())
+  }
+
+  pub fn execution_rows(&self, record: &Execution<B>) -> Vec<usize> {
+    match &self.rows {
+      OuterRowGen::Exported { rust, sources, .. } => {
+        let rows = rust.execution_rows(record);
+        sources.iter().map(|s| rows[s.ci()]).collect()
+      },
+      OuterRowGen::Standalone { members, tables, rom, .. } => {
+        let mut out = Vec::with_capacity(self.system.circuits().len());
+        for group in members {
+          out.push(group.iter().map(|&f| record.queries.tables[f].len()).sum());
+        }
+        for table in tables {
+          out.push(table.height);
+        }
+        for &w in &rom.widths {
+          out.push(
+            rom.row_count_for_entries(w, record.memory.width_cells(w).len()),
+          );
+        }
+        out
+      },
+    }
+  }
+
+  /// Logical entry weight per physical row of outer circuit `ci` (`S7-01`),
+  /// accounting for both `K`-lane horizontally vectorized function chips and
+  /// `C6` vectorized `<ROM:w>` circuits.
+  pub fn circuit_row_weight(&self, ci: usize) -> u64 {
+    let circuit = &self.system.circuits()[ci];
+    if circuit.preprocessed_height != 0 {
+      return 1;
+    }
+    match &self.rows {
+      OuterRowGen::Exported { rust, sources, .. } => {
+        let rust_w = batch::circuit_row_weight(&rust.system.circuits[sources[ci].ci()]);
+        rust_w.max(batch::circuit_row_weight(circuit))
+      },
+      OuterRowGen::Standalone { members, tables, rom, circuit_lanes, .. } => {
+        let rom_start = members.len() + tables.len();
+        let meta_weight = if ci < members.len() {
+          circuit_lanes[ci] as u64
+        } else if ci >= rom_start {
+          rom.lanes_for_width(rom.widths[ci - rom_start]) as u64
+        } else {
+          1u64
+        };
+        meta_weight.max(batch::circuit_row_weight(circuit))
+      },
+    }
+  }
+
+  fn check_outer_shape(
+    &self,
+    active: &[bool],
+    degrees: &[u8],
+  ) -> Result<(), String> {
+    let circuits = self.system.circuits();
+    if active.len() != circuits.len() || !active.contains(&true) {
+      return Err("invalid outer circuit activation".into());
+    }
+    let min_log_degree = self.min_log_degree();
+    let extra_blowup = usize::from(self.config.is_zk);
+    let max_log_degree = outer_max_log_degree(&self.config)?;
+    let lfp = self.config.fri.log_final_poly_len;
+    let mut degrees = degrees.iter();
+    let mut budget = 1u64;
+    let mut rows = 0u64;
+
+    for (ci, (circuit, &on)) in circuits.iter().zip(active).enumerate() {
+      if !on {
+        if circuit.preprocessed_height != 0 {
+          return Err(format!("inactive fixed table at circuit {ci}"));
+        }
+        continue;
+      }
+      let log = *degrees.next().ok_or("missing outer trace height")?;
+      let log_usize = usize::from(log);
+      if log_usize < min_log_degree {
+        return Err(format!(
+          "outer circuit {ci} log degree {log} is below minimum {min_log_degree}"
+        ));
+      }
+      if lfp > 0 && log_usize + extra_blowup <= lfp {
+        return Err(format!(
+          "outer circuit {ci} effective log height {} must exceed log_final_poly_len {lfp}",
+          log_usize + extra_blowup
+        ));
+      }
+      if log_usize > max_log_degree {
+        return Err(format!(
+          "outer circuit {ci} log height {log_usize} exceeds the height cap {max_log_degree}"
+        ));
+      }
+      let height = 1u64 << log;
+      if circuit.preprocessed_height != 0
+        && circuit.preprocessed_height as u64 != height
+      {
+        return Err(format!("outer fixed table {ci} height mismatch"));
+      }
+      let weight = self.circuit_row_weight(ci);
+      rows = height
+        .checked_mul(weight)
+        .and_then(|w| rows.checked_add(w))
+        .filter(|&r| r <= MAX_BATCH_ROWS)
+        .ok_or("outer trace rows exceed the batch row bound (2^39)")?;
+      budget = height
+        .checked_mul(circuit.num_lookups.max(1) as u64)
+        .and_then(|n| budget.checked_add(n))
+        .filter(|&n| n < Val::ORDER_U64)
+        .ok_or("outer lookup count reaches field characteristic")?;
+    }
+    if degrees.next().is_some() {
+      return Err("extra outer trace heights".into());
+    }
+    Ok(())
+  }
+
+  fn build_aligned_traces(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    record: Execution<B>,
+  ) -> Result<(Vec<RowMajorMatrix<Val>>, Vec<(usize, usize)>), String> {
+    let min_log = min_outer_log_height(self.config.fri, self.config.is_zk);
+    let max_valid_log = outer_max_log_degree(&self.config)?;
+    let circuits = self.system.circuits();
+
+    let mut traces = match &self.rows {
+      OuterRowGen::Exported { rust, sources, capacities, .. } => {
+        let mut generated = rust.generate_stage_1(&record, entry, args)?;
+        drop(record);
+        let mut out = Vec::with_capacity(sources.len());
+        for (pos, (source, &cap)) in sources.iter().zip(capacities).enumerate()
+        {
+          let trace = match *source {
+            Source::Function { ci } => {
+              let mut tr = std::mem::replace(
+                &mut generated[ci],
+                RowMajorMatrix::new(vec![], 1),
+              );
+              if self.config.fixed_outer_shape {
+                if tr.height() > cap {
+                  return Err(format!(
+                    "{} trace height {} exceeds fixed outer capacity {cap}",
+                    self.names[pos],
+                    tr.height()
+                  ));
+                }
+                tr.values.resize(tr.width * cap, Val::ZERO);
+              }
+              tr
+            },
+            Source::Table { ci } => {
+              let mut tr = std::mem::replace(
+                &mut generated[ci],
+                RowMajorMatrix::new(vec![], 1),
+              );
+              let target_h = circuits[pos].preprocessed_height;
+              if tr.height() > target_h {
+                return Err(format!(
+                  "{} map trace height {} exceeds fixed height {target_h}",
+                  self.names[pos],
+                  tr.height()
+                ));
+              }
+              tr.values.resize(tr.width * target_h, Val::ZERO);
+              tr
+            },
+            Source::Rom { ci, words, rows } => {
+              WideBackend::<B>::rom_rows(&generated[ci], words, rows)?
+            },
+          };
+          out.push(trace);
+        }
+        out
+      },
+      OuterRowGen::Standalone {
+        plan,
+        tables,
+        rom,
+        lookup_plans,
+        member_lookup_plans,
+        circuit_chips,
+        circuit_lanes,
+        members,
+        placements,
+      } => {
+        let view = witness::WitnessView {
+          plan,
+          circuits,
+          tables,
+          rom,
+          lookup_plans,
+          member_lookup_plans,
+          circuit_chips,
+          circuit_lanes,
+          members,
+          placements,
+        };
+        let min_height = 1usize << min_log;
+        let mut trs = view
+          .generate_with_min_active_height::<false>(
+            &record,
+            Some((entry, args)),
+            min_height,
+          )?
+          .traces;
+        drop(record);
+        for (ci, tr) in trs.iter_mut().enumerate() {
+          let prep_h = circuits[ci].preprocessed_height;
+          if prep_h != 0 && tr.height() < prep_h {
+            tr.values.resize(tr.width * prep_h, Val::ZERO);
+          }
+        }
+        trs
+      },
+    };
+
+    // Determine the alignment anchor `max_log` across all active traces after
+    // enforcing the mandatory `min_log` floor.
+    let mut max_log = self.align_max_log.unwrap_or(min_log);
+    for (ci, tr) in traces.iter().enumerate() {
+      let h = tr.height();
+      if h > 0 {
+        let log_h = (h.ilog2() as usize).max(min_log);
+        if circuits[ci].preprocessed_height != 0 {
+          max_log =
+            max_log.max(circuits[ci].preprocessed_height.ilog2() as usize);
+        } else {
+          max_log = max_log.max(log_h);
+        }
+      }
+    }
+
+    // Pad dynamic traces to enforce `min_log` and optional FRI-arity alignment.
+    for (ci, tr) in traces.iter_mut().enumerate() {
+      if circuits[ci].preprocessed_height != 0 {
+        continue;
+      }
+      let h = tr.height();
+      if h == 0 {
+        continue;
+      }
+      let cur_log = h.ilog2() as usize;
+      let mut target_log = cur_log.max(min_log);
+      if self.config.align_heights_to_fri_arity
+        && self.config.fri.max_log_arity > 1
+        && !self.config.fixed_outer_shape
+      {
+        let aligned = align_log_height(
+          target_log,
+          min_log,
+          max_log,
+          self.config.fri.max_log_arity,
+        );
+        let fits_cells = self.config.max_align_cells.is_none_or(|cap| {
+          tr.width.checked_mul(1usize << aligned).is_some_and(|c| c <= cap)
+        });
+        if aligned <= max_valid_log && fits_cells {
+          target_log = aligned;
+        }
+      }
+      let target_h = 1usize << target_log;
+      if target_h > h {
+        tr.values.resize(tr.width * target_h, Val::ZERO);
+      }
+    }
+
+    let dims: Vec<(usize, usize)> =
+      traces.iter().map(|t| (t.height(), t.width)).collect();
+    let (active, degrees) = trace_shape_for(circuits, &traces, &[])?;
+    self.check_outer_shape(&active, &degrees)?;
+    Ok((traces, dims))
+  }
+
+  /// Prove a standalone outer `v6` or `v6-zk` proof while retaining the
+  /// [`ProverKey`] for reuse across multiple proofs.
+  pub fn prove(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    record: Execution<B>,
+  ) -> Result<(Vec<Val>, WideOuterProof, Vec<(usize, usize)>), String> {
+    let claim = self.claim(entry, args, output)?;
+    self.check_request(&claim)?;
+    let (traces, dims) = self.build_aligned_traces(entry, args, record)?;
+    let proof = self.system.prove_ref(&claim, traces)?;
+    Ok((claim, proof, dims))
+  }
+
+  /// Prove a standalone outer `v6` or `v6-zk` proof and immediately drop the
+  /// [`ProverKey`] (and release CUDA device memory when enabled) to minimize
+  /// peak RAM/VRAM during self-verification.
+  pub fn prove_and_drop_key(
+    &mut self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    record: Execution<B>,
+  ) -> Result<(Vec<Val>, WideOuterProof, Vec<(usize, usize)>), String> {
+    let claim = self.claim(entry, args, output)?;
+    self.check_request(&claim)?;
+    let (traces, dims) = self.build_aligned_traces(entry, args, record)?;
+    let proof = self.system.prove_and_drop_key(&claim, traces)?;
+    Ok((claim, proof, dims))
+  }
+
+  /// Verify a standalone outer `v6` or `v6-zk` proof against `(entry, args, output)`.
+  pub fn verify(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    proof: &WideOuterProof,
+  ) -> Result<(), String> {
+    let claim = self.claim(entry, args, output)?;
+    self.verify_claim(&claim, proof)
+  }
+
+  /// Verify a standalone outer `v6` or `v6-zk` proof against a prebuilt claim,
+  /// enforcing the proved `htensor` cap for the configured FRI profile.
+  pub fn verify_claim(
+    &self,
+    claim: &[Val],
+    proof: &WideOuterProof,
+  ) -> Result<(), String> {
+    let cap = stark_key::security::proved_htensor_cap_for_profile(
+      self.config.commitment.log_blowup,
+      self.config.fri.num_queries,
+      self.config.fri.max_log_arity,
+    );
+    self.verify_claim_with_htensor_cap(claim, proof, cap)
+  }
+
+  /// Verify a standalone outer proof with an explicit `htensor` volume cap
+  /// (`2^(kCol + kOpen) * 2^logMaxHeight <= max_htensor_volume`).
+  pub fn verify_claim_with_htensor_cap(
+    &self,
+    claim: &[Val],
+    proof: &WideOuterProof,
+    max_htensor_volume: u128,
+  ) -> Result<(), String> {
+    self.check_request(claim)?;
+    match proof {
+      WideOuterProof::Transparent(p) => {
+        self.check_outer_shape(&p.active, &p.log_degrees)?;
+      },
+      WideOuterProof::Zk(p) => {
+        self.check_outer_shape(&p.active, &p.log_degrees)?;
+      },
+    }
+    self.system.verify_raw(
+      claim,
+      proof,
+      self.config.commitment.log_blowup,
+      max_htensor_volume,
+    )
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1065,5 +2443,71 @@ mod tests {
     let mut repeated = trace.clone();
     repeated.values[6] = v(0);
     assert!(WideBackend::<PrimeField>::rom_rows(&repeated, 1, 4).is_err());
+  }
+
+  #[test]
+  fn align_log_height_and_fixed_table_padding_preserve_invariants() {
+    // mla = 3, max_log = 20, min_log = 9 (v6 with lfp = 8): aligned grid is {11, 14, 17, 20}.
+    for (raw, expected) in [
+      (1, 11),
+      (8, 11),
+      (9, 11),
+      (10, 11),
+      (11, 11),
+      (12, 14),
+      (16, 17),
+      (19, 20),
+      (20, 20),
+    ] {
+      let got = align_log_height(raw, 9, 20, 3);
+      assert_eq!(got, expected);
+      assert_eq!((20 - got) % 3, 0);
+      assert!(got >= 9 && got >= raw);
+    }
+    // mla = 3, max_log = 20, min_log = 8: aligned grid is {8, 11, 14, 17, 20}.
+    assert_eq!(align_log_height(2, 8, 20, 3), 8);
+    assert_eq!(align_log_height(9, 8, 20, 3), 11);
+
+    let fp = FriParameters {
+      log_final_poly_len: 8,
+      max_log_arity: 3,
+      num_queries: 58,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 28,
+    };
+    assert_eq!(min_outer_log_height(fp, false), 9);
+    // v6-zk: ((q << 3) + 6).next_power_of_two() = 2^9 for q in {55, 58, 62}.
+    for num_queries in [55, 58, 62] {
+      let fp = FriParameters { num_queries, ..fp };
+      assert_eq!(min_outer_log_height(fp, true), 9);
+    }
+
+    // Map table padding repeats row 0.
+    let mut map_prep = RowMajorMatrix::new(
+      vec![Val::ONE, Val::from_u64(7), Val::ONE, Val::from_u64(9)],
+      2,
+    );
+    pad_map_preprocessed(&mut map_prep, 4);
+    assert_eq!(map_prep.height(), 4);
+    assert_eq!(
+      map_prep.values,
+      vec![
+        Val::ONE,
+        Val::from_u64(7),
+        Val::ONE,
+        Val::from_u64(9),
+        Val::ONE,
+        Val::from_u64(7),
+        Val::ONE,
+        Val::from_u64(7),
+      ]
+    );
+
+    // ROM table padding extends unique addresses [0..target_rows).
+    let mut rom_prep =
+      RowMajorMatrix::new(vec![Val::from_u64(0), Val::from_u64(1)], 1);
+    pad_rom_preprocessed(&mut rom_prep, 8);
+    assert_eq!(rom_prep.height(), 8);
+    assert_eq!(rom_prep.values, (0..8).map(Val::from_u64).collect::<Vec<_>>());
   }
 }

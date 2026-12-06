@@ -3,7 +3,7 @@ import IxVM.Obs.Blake3
 
 /-! # BLAKE3's compression function at source level
 
-`Blake3::g_function`, `Blake3::compress_inner_j`, `Blake3::compress` and
+`Blake3::g_function`, `Blake3::compress_inner_j`, `Blake3::permute_state`, `Blake3::compress` and
 `Blake3::compress_init` as the observed source semantics evaluates them, against
 `Blake3.Pure.compress` (through the models of `Aiur.Library.Blake3`: `compressInnerJ`,
 `permute`, `finalizeState`, `compress_spec`).
@@ -28,6 +28,9 @@ namespace IxVM.Refinement.Ingress
 open IxVM (F)
 open IxVM.Refinement.Obs
 open Aiur.Library.Blake3 (wordOfBytes wordOfBytes_toNat)
+
+local macro "find_loc" : tactic =>
+  `(tactic| repeat (first | exact obs_find_head | apply obs_find_tail (by decide)))
 
 /-! ## Vectors of words and the compression state -/
 
@@ -312,25 +315,63 @@ theorem iv_src {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
   | (norm_num; done)
   | rfl
 
+private def gFunctionExpr : Aiur.Generic.Expr F :=
+  .letValue (.tuple [.bind "a", .bind "d"])
+    (.call "UInt32::add3_xor_rotr16" (some []) [.var "a", .var "b", .var "x", .var "d"]) <|
+  .letValue (.tuple [.bind "c", .bind "b"])
+    (.call "UInt32::add_xor_rotr12" (some []) [.var "c", .var "d", .var "b"]) <|
+  .letValue (.tuple [.bind "a", .bind "d"])
+    (.call "UInt32::add3_xor_rotr8" (some []) [.var "a", .var "b", .var "y", .var "d"]) <|
+  .letValue (.tuple [.bind "c", .bind "b"])
+    (.call "UInt32::add_xor_rotr7" (some []) [.var "c", .var "d", .var "b"]) <|
+  .array [.var "a", .var "b", .var "c", .var "d"]
+
 /-- **`Blake3::g_function` computes BLAKE3's `mix`** on words. -/
 theorem g_function_spec {a b c d x y : UInt32} {r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
     (ev : ObsFn W "Blake3::g_function" [wv a, wv b, wv c, wv d, wv x, wv y] h r h' cs) :
     r = vecV (Blake3.Pure.mix a b c d x y) ∧ h' = h := by
-  obtain ⟨v1, m2, cs12, v39, m40, cs50, v53, m55, cs63, v82, m83, cs93, v112, m113, cs123, v142,
-    m143, cs153, v180, m181, cs191, v194, m196, cs204, v223, m224, cs234, v253, m254, cs264, ev14,
-    ev65, ev52, ev95, ev125, ev155, ev206, ev193, ev236, ev266, rfl, rfl, -⟩ :=
-    «Blake3::g_function».obs ev
-  obtain ⟨rfl, rfl⟩ := u32_add3 ev14
-  obtain ⟨rfl, rfl⟩ := u32_xor ev65
-  obtain ⟨rfl, rfl⟩ := u32_rotr16 ev52
-  obtain ⟨rfl, rfl⟩ := u32_add ev95
-  obtain ⟨rfl, rfl⟩ := u32_xor_rotr12 ev125
-  obtain ⟨rfl, rfl⟩ := u32_add3 ev155
-  obtain ⟨rfl, rfl⟩ := u32_xor ev206
-  obtain ⟨rfl, rfl⟩ := u32_rotr8 ev193
-  obtain ⟨rfl, rfl⟩ := u32_add ev236
-  obtain ⟨rfl, rfl⟩ := u32_xor_rotr7 ev266
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.Blake3.g_function.lookup
+    (by simp [IxVM.Blake3.g_function, ControlLower.hasControl]) ev
+  change ObsExpr W []
+    [("a", wv a), ("b", wv b), ("c", wv c), ("d", wv d), ("x", wv x), ("y", wv y)]
+    gFunctionExpr h r h' cs at d0
+  unfold gFunctionExpr at d0
+  obtain ⟨va1, vd1, h1, _, _, dc1, d1⟩ := obsLetTuple2_inv d0
+  obtain ⟨u0, u1, u2, u3, _, _, _, _, _, _, _, _, _, du0, du1, du2, du3, ev1⟩ := obsCall4_inv dc1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) du0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) du1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) du2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) du3
+  obtain ⟨hr1, rfl⟩ := u32_add3_xor_rotr16 ev1
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr1
+  rcases hr1 with ⟨rfl, rfl⟩
+  obtain ⟨vc1, vb1, h2, _, _, dc2, d2⟩ := obsLetTuple2_inv d1
+  obtain ⟨v0, v1, v2, _, _, _, _, _, _, _, dv0, dv1, dv2, ev2⟩ := obsCall3_inv dc2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dv0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dv1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dv2
+  obtain ⟨hr2, rfl⟩ := u32_add_xor_rotr12 ev2
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr2
+  rcases hr2 with ⟨rfl, rfl⟩
+  obtain ⟨va2, vd2, h3, _, _, dc3, d3⟩ := obsLetTuple2_inv d2
+  obtain ⟨w0, w1, w2, w3, _, _, _, _, _, _, _, _, _, dw0, dw1, dw2, dw3, ev3⟩ := obsCall4_inv dc3
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dw0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dw1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dw2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dw3
+  obtain ⟨hr3, rfl⟩ := u32_add3_xor_rotr8 ev3
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr3
+  rcases hr3 with ⟨rfl, rfl⟩
+  obtain ⟨vc2, vb2, h4, _, _, dc4, d4⟩ := obsLetTuple2_inv d3
+  obtain ⟨z0, z1, z2, _, _, _, _, _, _, _, dz0, dz1, dz2, ev4⟩ := obsCall3_inv dc4
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dz0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dz1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dz2
+  obtain ⟨hr4, rfl⟩ := u32_add_xor_rotr7 ev4
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr4
+  rcases hr4 with ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := obsArray4_vars_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc) d4
   exact ⟨rfl, rfl⟩
 
 /-! ## `Blake3::compress_inner_j`, one `g` step at a time -/
@@ -478,138 +519,82 @@ theorem cij_spec {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' : Heap F}
   obtain rfl := (Prod.mk.inj (Option.some.inj (h8.symm.trans l9))).2
   exact ⟨rfl, rfl⟩
 
-/-! ## `Blake3::compress`: seven rounds and the finalization -/
+/-! ## `Blake3::permute_state`, `Blake3::compress`, and `Blake3::compress_init` -/
 
-/-- `n` rounds of `compress` from state `s` and message `m`: a round, then the message
-permutation. -/
-def compressRounds : Nat → Blake3.Pure.Block → Blake3.Pure.Block →
-    Blake3.Pure.Block × Blake3.Pure.Block
-  | 0, s, m => (s, m)
-  | n + 1, s, m =>
-    compressRounds n (Aiur.Library.Blake3.compressInnerJ s m) (Aiur.Library.Blake3.permute m)
+private theorem obsArgs_map_inv {α : Type*} {types : Types} {locals : Environment F Nat}
+    {f : α → Aiur.Generic.Expr F} {g : α → SourceValue F} (xs : List α)
+    (heach : ∀ x ∈ xs, ∀ h r h' cs,
+      ObsExpr W types locals (f x) h r h' cs → r = g x ∧ h' = h)
+    {h h' : Heap F} {vs : List (SourceValue F)} {cs : List (Call F)}
+    (d : ObsArgs W types locals (xs.map f) h vs h' cs) :
+    vs = xs.map g ∧ h' = h := by
+  induction xs generalizing h vs cs with
+  | nil =>
+    obtain ⟨rfl, rfl, rfl⟩ := d.nil_inv
+    exact ⟨rfl, rfl⟩
+  | cons x tl ih =>
+    obtain ⟨v, vt, hm, _, _, rfl, hd, htl, -⟩ := d.cons_inv
+    obtain ⟨rfl, rfl⟩ := heach x List.mem_cons_self _ _ _ _ hd
+    obtain ⟨rfl, rfl⟩ := ih (fun y hy => heach y (List.mem_cons_of_mem _ hy)) htl
+    exact ⟨rfl, rfl⟩
 
-theorem compressRounds_seven (s m : Blake3.Pure.Block) :
-    (compressRounds 7 s m).1 = Aiur.Library.Blake3.compressInnerI s m := rfl
+private theorem obsArray_map_inv {α : Type*} {types : Types} {locals : Environment F Nat}
+    {f : α → Aiur.Generic.Expr F} {g : α → SourceValue F} (xs : List α)
+    (heach : ∀ x ∈ xs, ∀ h r h' cs,
+      ObsExpr W types locals (f x) h r h' cs → r = g x ∧ h' = h)
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W types locals (.array (xs.map f)) h r h' cs) :
+    r = .tuple (xs.map g) ∧ h' = h := by
+  obtain ⟨vs, dargs, rfl⟩ := d.array_inv
+  obtain ⟨rfl, rfl⟩ := obsArgs_map_inv xs heach dargs
+  exact ⟨rfl, rfl⟩
 
-theorem natCast_three_inj {k : Nat} (hk : k < 1024) (h : (k : F) = 3) : k = 3 :=
-  IxVM.natCast_inj hk (by omega) (by simpa using h)
+private theorem obsArgs_append_inv {types : Types} {locals : Environment F Nat}
+    {l1 l2 : List (Aiur.Generic.Expr F)} {h h' : Heap F} {vs : List (SourceValue F)}
+    {cs : List (Call F)}
+    (d : ObsArgs W types locals (l1 ++ l2) h vs h' cs) :
+    ∃ vs1 vs2 hm c1 c2, vs = vs1 ++ vs2 ∧
+      ObsArgs W types locals l1 h vs1 hm c1 ∧
+      ObsArgs W types locals l2 hm vs2 h' c2 := by
+  induction l1 generalizing h vs cs with
+  | nil => exact ⟨[], vs, h, [], cs, rfl, .nil, d⟩
+  | cons e es ih =>
+    obtain ⟨v, vt, h1, c1, c2, rfl, hd, htl, -⟩ := d.cons_inv
+    obtain ⟨vs1, vs2, hm, c1', c2', rfl, d1, d2⟩ := ih htl
+    exact ⟨v :: vs1, vs2, hm, c1 ++ c1', c2', rfl, .cons hd d1, d2⟩
 
-/-- **`Blake3::compress(stage, state)`** runs two rounds per row for `stage = 0, 1, 2` and the
-seventh round plus finalization on `stage = 3`. -/
-theorem compress_spec : ∀ (n : Nat) {k : Nat} {s m : Blake3.Pure.Block} {stage state : SourceValue F}
-    {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
-    k + n = 3 → stage = .field (k : F) → state = stateV s m →
-    ObsFn W "Blake3::compress" [stage, state] h r h' cs →
-    r = vecV (Aiur.Library.Blake3.finalizeState (compressRounds (2 * n + 1) s m).1) ∧ h' = h
-  | 0, k, s, m, stage, state, r, h, h', cs, hk, hst, hs, ev => by
-    subst hst hs
-    match «Blake3::compress».obs ev with
-    | .n3 (ev_dvofuqkd := ev_cij) (pr_njzqpwrp := pr0) (pr_qfwgamjs := pr8) (ev_eivanbct := ev0)
-        (pr_obofuzfz := pr1) (pr_mkyihnzl := pr9) (ev_tntdione := ev1)
-        (pr_hjgthcwx := pr2) (pr_zfjaetll := pr10) (ev_vmctzhlb := ev2)
-        (pr_fioqavae := pr3) (pr_gaktyhno := pr11) (ev_avlhnzjc := ev3)
-        (pr_yjarziwq := pr4) (pr_burzeget := pr12) (ev_ldgkpcww := ev4)
-        (pr_hzyowqlj := pr5) (pr_wzbkbmxq := pr13) (ev_udyyazlz := ev5)
-        (pr_mrczlzpg := pr6) (pr_dfrejsih := pr14) (ev_uezofdbl := ev6)
-        (pr_vkzelvai := pr7) (pr_uzfksbwl := pr15) (ev_traeuqin := ev7)
-        (he_vlxpmxsg := hr) (he_yfauhqhw := hh) .. =>
-      subst hr hh
-      obtain ⟨rfl, rfl⟩ := cij_spec ev_cij
-      let s1 := Aiur.Library.Blake3.compressInnerJ s m
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 0 (by decide)).symm.trans pr0)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 8 (by decide)).symm.trans pr8)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 1 (by decide)).symm.trans pr1)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 9 (by decide)).symm.trans pr9)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 2 (by decide)).symm.trans pr2)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 10 (by decide)).symm.trans pr10)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 3 (by decide)).symm.trans pr3)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 11 (by decide)).symm.trans pr11)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 4 (by decide)).symm.trans pr4)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 12 (by decide)).symm.trans pr12)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 5 (by decide)).symm.trans pr5)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 13 (by decide)).symm.trans pr13)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 6 (by decide)).symm.trans pr6)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 14 (by decide)).symm.trans pr14)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 7 (by decide)).symm.trans pr7)
-      obtain rfl := ok_inj ((proj_stateV_lo s1 m 15 (by decide)).symm.trans pr15)
-      obtain ⟨rfl, rfl⟩ := u32_xor ev0
-      obtain ⟨rfl, rfl⟩ := u32_xor ev1
-      obtain ⟨rfl, rfl⟩ := u32_xor ev2
-      obtain ⟨rfl, rfl⟩ := u32_xor ev3
-      obtain ⟨rfl, rfl⟩ := u32_xor ev4
-      obtain ⟨rfl, rfl⟩ := u32_xor ev5
-      obtain ⟨rfl, rfl⟩ := u32_xor ev6
-      obtain ⟨rfl, rfl⟩ := u32_xor ev7
-      refine ⟨?_, rfl⟩
-      first
-      | rfl
-      | (simp only [vecV, compressRounds, Aiur.Library.Blake3.finalizeState, List.ofFn_succ,
-          List.ofFn_zero, Vector.getElem_ofFn]; rfl)
-      | (simp [vecV, compressRounds, Aiur.Library.Blake3.finalizeState, List.ofFn_succ]; done)
-    | .other (hne_wcyktvnc := hne) .. =>
-      exact absurd (by rw [show k = 3 by omega]; simp) hne
-  | n + 1, k, s, m, stage, state, r, h, h', cs, hk, hst, hs, ev => by
-    subst hst hs
-    match «Blake3::compress».obs ev with
-    | .n3 (hv_gzlcrgnw := hv) .. =>
-      exact absurd (natCast_three_inj (by omega) (Value.field.inj hv)) (by omega)
-    | .other (ev_dvofuqkd := ev_cij1)
-        (pr_sgqwmyus := pr1_0) (up_xzpdfarf := up1_0)
-        (pr_pndutyrr := pr1_1) (up_slfzhdpx := up1_1)
-        (pr_bxpolqud := pr1_2) (up_wsfuzhfm := up1_2)
-        (pr_emizxcqn := pr1_3) (up_xblbnued := up1_3)
-        (pr_xzujbylr := pr1_4) (up_rwahsmou := up1_4)
-        (pr_lnxhnhrd := pr1_5) (up_qqubcvhq := up1_5)
-        (pr_hvjojxdj := pr1_6) (up_jscbfxyw := up1_6)
-        (pr_oaqvodci := pr1_7) (up_moxtlxdi := up1_7)
-        (pr_vvosxcop := pr1_8) (up_qykirevw := up1_8)
-        (pr_bfskddqp := pr1_9) (up_hsuajdsb := up1_9)
-        (pr_wuwpcbuu := pr1_10) (up_vnzlavqv := up1_10)
-        (pr_sfatmnvo := pr1_11) (up_hvltbocb := up1_11)
-        (pr_fdtnsydw := pr1_12) (up_eeiizmdg := up1_12)
-        (pr_gictyovo := pr1_13) (up_bnydasqr := up1_13)
-        (pr_ldnsrrez := pr1_14) (up_axypzgzn := up1_14)
-        (pr_msfffviz := pr1_15) (up_rabiteud := up1_15)
-        (ev_hrylbewr := ev_cij2)
-        (pr_ugxzlhyq := pr2_0) (up_qpqqgspo := up2_0)
-        (pr_usfpkqut := pr2_1) (up_oldrnsbq := up2_1)
-        (pr_bakjnyeb := pr2_2) (up_pibrrdif := up2_2)
-        (pr_jequrpzo := pr2_3) (up_abnsggug := up2_3)
-        (pr_zhctjbrh := pr2_4) (up_zpytthqk := up2_4)
-        (pr_ikgxoafb := pr2_5) (up_xcjesrbn := up2_5)
-        (pr_iibeucwm := pr2_6) (up_kwbjymhb := up2_6)
-        (pr_gkvokumf := pr2_7) (up_eevnwvxd := up2_7)
-        (pr_hgzynked := pr2_8) (up_ufogrewt := up2_8)
-        (pr_iszgjjug := pr2_9) (up_elvfkxvk := up2_9)
-        (pr_wownnrhg := pr2_10) (up_wziwovxw := up2_10)
-        (pr_ldsuuiuo := pr2_11) (up_vadvnjyh := up2_11)
-        (pr_tsswjcdu := pr2_12) (up_djgiyexu := up2_12)
-        (pr_ypkhuztl := pr2_13) (up_lxhluajx := up2_13)
-        (pr_tldtxcku := pr2_14) (up_quardhga := up2_14)
-        (pr_crnndaqj := pr2_15) (up_mtwijpxk := up2_15)
-        (op899 := op899) (ev883 := ev883) .. =>
-      obtain ⟨rfl, rfl⟩ := cij_spec ev_cij1
-      have hst1 := permute16_inv pr1_0 up1_0 pr1_1 up1_1 pr1_2 up1_2 pr1_3 up1_3
-        pr1_4 up1_4 pr1_5 up1_5 pr1_6 up1_6 pr1_7 up1_7
-        pr1_8 up1_8 pr1_9 up1_9 pr1_10 up1_10 pr1_11 up1_11
-        pr1_12 up1_12 pr1_13 up1_13 pr1_14 up1_14 pr1_15 up1_15
-      rw [hst1] at ev_cij2 pr2_0 pr2_1 pr2_2 pr2_3 pr2_4 pr2_5 pr2_6 pr2_7
-      rw [hst1] at pr2_8 pr2_9 pr2_10 pr2_11 pr2_12 pr2_13 pr2_14 pr2_15
-      obtain ⟨rfl, rfl⟩ := cij_spec ev_cij2
-      have hst2 := permute16_inv pr2_0 up2_0 pr2_1 up2_1 pr2_2 up2_2 pr2_3 up2_3
-        pr2_4 up2_4 pr2_5 up2_5 pr2_6 up2_6 pr2_7 up2_7
-        pr2_8 up2_8 pr2_9 up2_9 pr2_10 up2_10 pr2_11 up2_11
-        pr2_12 up2_12 pr2_13 up2_13 pr2_14 up2_14 pr2_15 up2_15
-      obtain rfl := binop_add op899
-      have ih := compress_spec n (k := k + 1)
-        (s := Aiur.Library.Blake3.compressInnerJ (Aiur.Library.Blake3.compressInnerJ s m) (Aiur.Library.Blake3.permute m))
-        (m := Aiur.Library.Blake3.permute (Aiur.Library.Blake3.permute m))
-        (by omega) (by first | simp | (push_cast; rfl)) hst2 ev883
-      have h2 : 2 * (n + 1) + 1 = (2 * n + 1) + 2 := by omega
-      rw [h2]
-      exact ⟨ih.1, ih.2⟩
+private def permuteStateIndices : List Nat :=
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+   18, 22, 19, 26, 23, 16, 20, 29, 17, 27, 28, 21, 25, 30, 31, 24]
 
-/-! ## `Blake3::compress_init` -/
+/-- **`Blake3::permute_state`** keeps the 16 state words and permutes the 16 message words
+by BLAKE3's schedule (`Aiur.Library.Blake3.permute`). -/
+theorem permute_state_spec {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ev : ObsFn W "Blake3::permute_state" [stateV s m] h r h' cs) :
+    r = stateV s (Aiur.Library.Blake3.permute m) ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.Blake3.permute_state.lookup
+    (by simp [IxVM.Blake3.permute_state, ControlLower.hasControl]) ev
+  change ObsExpr W [] [("state", stateV s m)]
+    (.array (permuteStateIndices.map fun i => .index (.var "state") i)) h r h' cs at d0
+  have hi32 : ∀ x ∈ permuteStateIndices, x < 32 := by decide
+  obtain ⟨rfl, rfl⟩ := obsArray_map_inv permuteStateIndices
+    (g := fun i =>
+      if hi : i < 16 then wv s[i]
+      else if hi2 : i - 16 < 16 then wv m[i - 16]
+      else .tuple [])
+    (fun i hi _ _ _ _ de => by
+      obtain ⟨hpr, rfl⟩ := obsIdx_inv obs_find_head de
+      by_cases h16 : i < 16
+      · simp only [h16, ↓reduceDIte]
+        exact ⟨(ok_inj ((proj_stateV_lo s m i h16).symm.trans hpr)).symm, trivial⟩
+      · have hhi : i - 16 < 16 := by have := hi32 i hi; omega
+        have hproj : projectValue (stateV s m : SourceValue F) i = .ok (wv m[i - 16]) := by
+          have h16eq : 16 + (i - 16) = i := by omega
+          simpa only [h16eq] using proj_stateV_hi s m (i - 16) hhi
+        simp only [h16, ↓reduceDIte, hhi]
+        exact ⟨(ok_inj (hproj.symm.trans hpr)).symm, trivial⟩) d0
+  exact ⟨rfl, rfl⟩
 
 /-- Byte `i` of a 64-bit counter. -/
 def u64b (c : UInt64) (i : Nat) : UInt8 := (c.toNat / 256 ^ i).toUInt8
@@ -661,6 +646,277 @@ theorem u8_fromField_lit {x : Nat} (hx : x < 256) {r : SourceValue F} {h h' : He
   obtain ⟨rfl, rfl⟩ := obs_map_row fromField_none (fromField_row hx) ev
   exact ⟨by simp [Constant.toValue, Value.mapAddress], rfl⟩
 
+private theorem byte0_const :
+    W.constant "UInt8::BYTE_0" (Generic.Ty.field.subst []) = .ok (.literal (0 : F)) :=
+  eq_of_isLiteral (by decide +kernel)
+
+private theorem obsSmallWord_inv {locals : Environment F Nat} {vname : String} {n : Nat}
+    (hn : n < 256) (hloc : locals.find? (·.1 == vname) = some (vname, .field (n : F)))
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals
+      (.call "UInt32::from_bytes" (some [])
+        [.array [.call "UInt8::from_field" (some []) [.var vname],
+                 .global "UInt8::BYTE_0" (some .field),
+                 .global "UInt8::BYTE_0" (some .field),
+                 .global "UInt8::BYTE_0" (some .field)]]) h r h' cs) :
+    r = .tuple [.field (n : F), .field 0, .field 0, .field 0] ∧ h' = h := by
+  obtain ⟨va, ha, _, _, darr, evfb⟩ := obsCall1_inv d
+  obtain ⟨vs, dargs, rfl⟩ := darr.array_inv
+  obtain ⟨u0, us0, m0, _, _, rfl, d0, a1, -⟩ := dargs.cons_inv
+  obtain ⟨u1, us1, m1, _, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨u2, us2, m2, _, _, rfl, d2, a3, -⟩ := a2.cons_inv
+  obtain ⟨u3, us3, m3, _, _, rfl, d3, a4, -⟩ := a3.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a4.nil_inv
+  obtain ⟨v0, m0a, _, _, dv0, evff⟩ := obsCall1_inv d0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv hloc dv0
+  obtain ⟨rfl, rfl⟩ := u8_fromField_lit hn evff
+  obtain ⟨rfl, rfl, rfl⟩ := d1.global_literal_inv byte0_const
+  obtain ⟨rfl, rfl, rfl⟩ := d2.global_literal_inv byte0_const
+  obtain ⟨rfl, rfl, rfl⟩ := d3.global_literal_inv byte0_const
+  exact u32_fromBytes evfb
+
+private def finalizeOutputsExpr : Nat → Aiur.Generic.Expr F
+  | 0 => .array ((List.range 8).map fun i => .var s!"output{i}")
+  | k + 1 =>
+    let idx := 8 - (k + 1)
+    .letValue (.bind s!"output{idx}")
+      (.call "UInt32::xor" (some []) [.index (.var "s7") idx, .index (.var "s7") (idx + 8)])
+      (finalizeOutputsExpr k)
+
+private def blake3CompressExpr : Aiur.Generic.Expr F :=
+  .letValue (.bind "IV") (.call "Blake3::iv" (some []) []) <|
+  .letValue (.bind "IV0") (.index (.var "IV") 0) <|
+  .letValue (.bind "IV1") (.index (.var "IV") 1) <|
+  .letValue (.bind "IV2") (.index (.var "IV") 2) <|
+  .letValue (.bind "IV3") (.index (.var "IV") 3) <|
+  .letValue (.bind "counter_low")
+    (.call "UInt32::from_bytes" (some []) [.slice (.var "counter") 0 (some 4)]) <|
+  .letValue (.bind "counter_high")
+    (.call "UInt32::from_bytes" (some []) [.slice (.var "counter") 4 (some 8)]) <|
+  .letValue (.bind "block_len_u32")
+    (.call "UInt32::from_bytes" (some [])
+      [.array [.call "UInt8::from_field" (some []) [.var "block_len"],
+               .global "UInt8::BYTE_0" (some .field),
+               .global "UInt8::BYTE_0" (some .field),
+               .global "UInt8::BYTE_0" (some .field)]]) <|
+  .letValue (.bind "flags_u32")
+    (.call "UInt32::from_bytes" (some [])
+      [.array [.call "UInt8::from_field" (some []) [.var "flags"],
+               .global "UInt8::BYTE_0" (some .field),
+               .global "UInt8::BYTE_0" (some .field),
+               .global "UInt8::BYTE_0" (some .field)]]) <|
+  .letValue (.bind "s0")
+    (.builtin (.ascribe (.array (.array .field 4) 32))
+      [.array
+        ((List.range 8).map (fun i => .index (.var "chaining_value") i) ++
+         [.var "IV0", .var "IV1", .var "IV2", .var "IV3",
+          .var "counter_low", .var "counter_high", .var "block_len_u32", .var "flags_u32"] ++
+         (List.range 16).map (fun i => .index (.var "block_words") i))]) <|
+  .letValue (.bind "s1")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s0"]]) <|
+  .letValue (.bind "s2")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s1"]]) <|
+  .letValue (.bind "s3")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s2"]]) <|
+  .letValue (.bind "s4")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s3"]]) <|
+  .letValue (.bind "s5")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s4"]]) <|
+  .letValue (.bind "s6")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s5"]]) <|
+  .letValue (.bind "s7")
+    (.call "Blake3::compress_inner_j" (some []) [.var "s6"]) <|
+  finalizeOutputsExpr 8
+
+private theorem obsRoundPermuteStep_inv {locals : Environment F Nat}
+    {prev next : String} {s m : Blake3.Pure.Block} {rest : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (hp : locals.find? (·.1 == prev) = some (prev, stateV s m))
+    (ev : ObsExpr W [] locals
+      (.letValue (.bind next)
+        (.call "Blake3::permute_state" (some [])
+          [.call "Blake3::compress_inner_j" (some []) [.var prev]])
+        rest) h r h' cs) :
+    ∃ c', ObsExpr W []
+      ((next, stateV (Aiur.Library.Blake3.compressInnerJ s m) (Aiur.Library.Blake3.permute m)) :: locals)
+      rest h r h' c' := by
+  obtain ⟨vnext, h1, _, c2, dp, dr⟩ := obsLetBind_inv ev
+  obtain ⟨vcij, h2, _, _, dcij, evp⟩ := obsCall1_inv dp
+  obtain ⟨vst, h3, _, _, dvst, evcij⟩ := obsCall1_inv dcij
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv hp dvst
+  obtain ⟨rfl, rfl⟩ := cij_spec evcij
+  obtain ⟨rfl, rfl⟩ := permute_state_spec evp
+  exact ⟨c2, dr⟩
+
+private theorem output_ne_s7 (n : Nat) (hn : n < 8) : (s!"output{n}" == "s7") = false := by
+  rcases (show n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 ∨ n = 5 ∨ n = 6 ∨ n = 7 by omega) with
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+private theorem output_ne_output {m n : Nat} (hm : m < 8) (hn : n < 8) (hne : m ≠ n) :
+    (s!"output{m}" == s!"output{n}") = false := by
+  rcases (show m = 0 ∨ m = 1 ∨ m = 2 ∨ m = 3 ∨ m = 4 ∨ m = 5 ∨ m = 6 ∨ m = 7 by omega) with
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases (show n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 ∨ n = 5 ∨ n = 6 ∨ n = 7 by omega) with
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  first | exact absurd rfl hne | decide
+
+private theorem obsFinalizeOutputs_inv {s7 m : Blake3.Pure.Block} :
+    ∀ (k : Nat) (hk : k ≤ 8) {locals : Environment F Nat} {h h' : Heap F}
+      {r : SourceValue F} {cs : List (Call F)},
+      locals.find? (·.1 == "s7") = some ("s7", stateV s7 m) →
+      (∀ i (hi : i < 8 - k), locals.find? (·.1 == s!"output{i}") =
+        some (s!"output{i}", wv (s7[i]'(by omega) ^^^ s7[i + 8]'(by omega)))) →
+      ObsExpr W [] locals (finalizeOutputsExpr k) h r h' cs →
+      r = vecV (Aiur.Library.Blake3.finalizeState s7) ∧ h' = h
+  | 0, _, locals, h, h', r, cs, _, houts, ev => by
+    simp only [finalizeOutputsExpr] at ev
+    obtain ⟨rfl, rfl⟩ := obsArray_map_inv (List.range 8)
+      (g := fun i => if hi : i < 8 then wv (s7[i]'(by omega) ^^^ s7[i + 8]'(by omega)) else .tuple [])
+      (fun i hi _ _ _ _ de => by
+        have hlt : i < 8 := List.mem_range.mp hi
+        simp only [hlt, ↓reduceDIte]
+        obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (houts i (by omega)) de
+        exact ⟨rfl, rfl⟩) ev
+    refine ⟨?_, rfl⟩
+    simp only [vecV, Aiur.Library.Blake3.finalizeState]
+    congr 1
+  | k + 1, hk, locals, h, h', r, cs, hs7, houts, ev => by
+    simp only [finalizeOutputsExpr] at ev
+    set idx := 8 - (k + 1)
+    obtain ⟨vo, h1, _, _, dc, db⟩ := obsLetBind_inv ev
+    obtain ⟨va, vb, h1a, h1b, _, _, _, da, db', evx⟩ := obsCall2_inv dc
+    obtain ⟨pra, rfl⟩ := obsIdx_inv hs7 da
+    obtain rfl := ok_inj ((proj_stateV_lo s7 m idx (by omega)).symm.trans pra)
+    obtain ⟨prb, rfl⟩ := obsIdx_inv hs7 db'
+    obtain rfl := ok_inj ((proj_stateV_lo s7 m (idx + 8) (by omega)).symm.trans prb)
+    obtain ⟨rfl, rfl⟩ := u32_xor evx
+    have hs7' : ((s!"output{idx}", wv (s7[idx]'(by omega) ^^^ s7[idx + 8]'(by omega))) :: locals).find?
+        (·.1 == "s7") = some ("s7", stateV s7 m) :=
+      obs_find_tail (output_ne_s7 idx (by omega)) hs7
+    have houts' : ∀ i (hi : i < 8 - k),
+        ((s!"output{idx}", wv (s7[idx]'(by omega) ^^^ s7[idx + 8]'(by omega))) :: locals).find?
+          (·.1 == s!"output{i}") =
+          some (s!"output{i}", wv (s7[i]'(by omega) ^^^ s7[i + 8]'(by omega))) := by
+      intro i hi
+      by_cases heq : i = idx
+      · subst heq; exact obs_find_head
+      · exact obs_find_tail (output_ne_output (by omega) (by omega) (Ne.symm heq)) (houts i (by omega))
+    exact obsFinalizeOutputs_inv k (by omega) hs7' houts' db
+
+/-- **`Blake3::compress`** initializes the 16-word state from its inputs, runs all seven
+BLAKE3 rounds in one branchless row, and finalizes the 8 output words. -/
+theorem compress_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
+    {len fl : Nat} (hlen : len < 256) (hfl : fl < 256) {r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ev : ObsFn W "Blake3::compress" [vecV cv, vecV m, u64v c, .field (len : F), .field (fl : F)]
+      h r h' cs) :
+    r = vecV (Blake3.Pure.compress cv m c len.toUInt32 fl.toUInt32) ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.Blake3.compress.lookup
+    (by simp [IxVM.Blake3.compress, ControlLower.hasControl]) ev
+  change ObsExpr W []
+    [("chaining_value", vecV cv), ("block_words", vecV m), ("counter", u64v c),
+     ("block_len", .field (len : F)), ("flags", .field (fl : F))]
+    blake3CompressExpr h r h' cs at d0
+  unfold blake3CompressExpr at d0
+  obtain ⟨vIV, h1, _, _, dIV, d1⟩ := obsLetBind_inv d0
+  obtain ⟨_, evIV⟩ := obsCall0_inv dIV
+  obtain ⟨rfl, rfl⟩ := iv_src evIV
+  obtain ⟨vIV0, h2, _, _, dIV0, d2⟩ := obsLetBind_inv d1
+  obtain ⟨pr0, rfl⟩ := obsIdx_inv (by find_loc) dIV0
+  obtain rfl := ok_inj ((proj_vecV Blake3.Pure.iv 0 (by decide)).symm.trans pr0)
+  obtain ⟨vIV1, h3, _, _, dIV1, d3⟩ := obsLetBind_inv d2
+  obtain ⟨pr1, rfl⟩ := obsIdx_inv (by find_loc) dIV1
+  obtain rfl := ok_inj ((proj_vecV Blake3.Pure.iv 1 (by decide)).symm.trans pr1)
+  obtain ⟨vIV2, h4, _, _, dIV2, d4⟩ := obsLetBind_inv d3
+  obtain ⟨pr2, rfl⟩ := obsIdx_inv (by find_loc) dIV2
+  obtain rfl := ok_inj ((proj_vecV Blake3.Pure.iv 2 (by decide)).symm.trans pr2)
+  obtain ⟨vIV3, h5, _, _, dIV3, d5⟩ := obsLetBind_inv d4
+  obtain ⟨pr3, rfl⟩ := obsIdx_inv (by find_loc) dIV3
+  obtain rfl := ok_inj ((proj_vecV Blake3.Pure.iv 3 (by decide)).symm.trans pr3)
+  obtain ⟨vclo, h6, _, _, dclo, d6⟩ := obsLetBind_inv d5
+  obtain ⟨vsl0, h6a, _, _, dsl0, evclo⟩ := obsCall1_inv dclo
+  obtain ⟨vc0, dvc0, hsl0⟩ := dsl0.slice_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dvc0
+  obtain rfl := ok_inj ((show sliceValue (u64v c : SourceValue F) 0 (some 4) =
+    .ok (w4 (u64b c 0) (u64b c 1) (u64b c 2) (u64b c 3)) from rfl).symm.trans hsl0)
+  obtain ⟨rfl, rfl⟩ := u32_fromBytes evclo
+  obtain ⟨vchi, h7, _, _, dchi, d7⟩ := obsLetBind_inv d6
+  obtain ⟨vsl1, h7a, _, _, dsl1, evchi⟩ := obsCall1_inv dchi
+  obtain ⟨vc1, dvc1, hsl1⟩ := dsl1.slice_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dvc1
+  obtain rfl := ok_inj ((show sliceValue (u64v c : SourceValue F) 4 (some 8) =
+    .ok (w4 (u64b c 4) (u64b c 5) (u64b c 6) (u64b c 7)) from rfl).symm.trans hsl1)
+  obtain ⟨rfl, rfl⟩ := u32_fromBytes evchi
+  obtain ⟨vlen, h8, _, _, dlen, d8⟩ := obsLetBind_inv d7
+  obtain ⟨rfl, rfl⟩ := obsSmallWord_inv hlen (by find_loc) dlen
+  obtain ⟨vfl, h9, _, _, dfl, d9⟩ := obsLetBind_inv d8
+  obtain ⟨rfl, rfl⟩ := obsSmallWord_inv hfl (by find_loc) dfl
+  obtain ⟨vs0, h10, _, _, ds0, d10⟩ := obsLetBind_inv d9
+  obtain ⟨vasc, dasc_args, hap_asc⟩ := ds0.builtin_inv
+  obtain ⟨varr, vasc', hasc, _, _, rfl, darr, dasc_nil, -⟩ := dasc_args.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dasc_nil.nil_inv
+  obtain rfl := Builtin.ascribe_inv hap_asc
+  obtain ⟨vs_all, dargs_all, rfl⟩ := darr.array_inv
+  obtain ⟨vs_lo, vs_hi, h_lo, _, _, rfl, dlo, dhi⟩ := obsArgs_append_inv dargs_all
+  obtain ⟨vs_cv, vs_mid, h_cv, _, _, rfl, dcv, dmid⟩ := obsArgs_append_inv dlo
+  obtain ⟨rfl, rfl⟩ := obsArgs_map_inv (List.range 8)
+    (g := fun i => if hi : i < 8 then wv cv[i] else .field 0)
+    (fun i hi _ _ _ _ di => by
+      have hlt : i < 8 := List.mem_range.mp hi
+      obtain ⟨hpr, rfl⟩ := obsIdx_inv (by find_loc) di
+      simp only [hlt, ↓reduceDIte]
+      exact ⟨(ok_inj ((proj_vecV cv i hlt).symm.trans hpr)).symm, trivial⟩) dcv
+  obtain ⟨v_iv0, _, hm0, _, _, rfl, div0, dm1, -⟩ := dmid.cons_inv
+  obtain ⟨v_iv1, _, hm1, _, _, rfl, div1, dm2, -⟩ := dm1.cons_inv
+  obtain ⟨v_iv2, _, hm2, _, _, rfl, div2, dm3, -⟩ := dm2.cons_inv
+  obtain ⟨v_iv3, _, hm3, _, _, rfl, div3, dm4, -⟩ := dm3.cons_inv
+  obtain ⟨v_clo, _, hm4, _, _, rfl, dclo', dm5, -⟩ := dm4.cons_inv
+  obtain ⟨v_chi, _, hm5, _, _, rfl, dchi', dm6, -⟩ := dm5.cons_inv
+  obtain ⟨v_len, _, hm6, _, _, rfl, dlen', dm7, -⟩ := dm6.cons_inv
+  obtain ⟨v_fl, _, hm7, _, _, rfl, dfl', dm8, -⟩ := dm7.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dm8.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) div0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) div1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) div2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) div3
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dclo'
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dchi'
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dlen'
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dfl'
+  obtain ⟨rfl, rfl⟩ := obsArgs_map_inv (List.range 16)
+    (g := fun i => if hi : i < 16 then wv m[i] else .field 0)
+    (fun i hi _ _ _ _ di => by
+      have hlt : i < 16 := List.mem_range.mp hi
+      obtain ⟨hpr, rfl⟩ := obsIdx_inv (by find_loc) di
+      simp only [hlt, ↓reduceDIte]
+      exact ⟨(ok_inj ((proj_vecV m i hlt).symm.trans hpr)).symm, trivial⟩) dhi
+  have hst : (Value.tuple (
+      ((List.range 8).map fun i => if hi : i < 8 then wv cv[i] else (.field 0 : SourceValue F)) ++
+      [wv Blake3.Pure.iv[0], wv Blake3.Pure.iv[1], wv Blake3.Pure.iv[2], wv Blake3.Pure.iv[3],
+       w4 (u64b c 0) (u64b c 1) (u64b c 2) (u64b c 3), w4 (u64b c 4) (u64b c 5) (u64b c 6) (u64b c 7),
+       .tuple [.field (len : F), .field 0, .field 0, .field 0],
+       .tuple [.field (fl : F), .field 0, .field 0, .field 0]] ++
+      ((List.range 16).map fun i => if hi : i < 16 then wv m[i] else (.field 0 : SourceValue F))) :
+      SourceValue F) =
+      stateV (Blake3.Pure.initialWords cv c len.toUInt32 fl.toUInt32) m := by
+    rw [small_word hlen, small_word hfl, ← wv_wordOfBytes (u64b c 0), lo_word,
+      ← wv_wordOfBytes (u64b c 4), hi_word]
+    simp only [stateV]
+    congr 1
+  rw [hst] at d10
+  obtain ⟨_, d11⟩ := obsRoundPermuteStep_inv obs_find_head d10
+  obtain ⟨_, d12⟩ := obsRoundPermuteStep_inv obs_find_head d11
+  obtain ⟨_, d13⟩ := obsRoundPermuteStep_inv obs_find_head d12
+  obtain ⟨_, d14⟩ := obsRoundPermuteStep_inv obs_find_head d13
+  obtain ⟨_, d15⟩ := obsRoundPermuteStep_inv obs_find_head d14
+  obtain ⟨_, d16⟩ := obsRoundPermuteStep_inv obs_find_head d15
+  obtain ⟨vs7, h17, _, _, dcij7, d17⟩ := obsLetBind_inv d16
+  obtain ⟨vs6, h17a, _, _, dvs6, evcij7⟩ := obsCall1_inv dcij7
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dvs6
+  obtain ⟨rfl, rfl⟩ := cij_spec evcij7
+  obtain ⟨hr, hh⟩ := obsFinalizeOutputs_inv 8 (by decide) obs_find_head (fun _ hi => by omega) d17
+  exact ⟨hr.trans (congrArg vecV (Aiur.Library.Blake3.compress_spec cv m c len.toUInt32 fl.toUInt32)), hh⟩
+
 /-- **`Blake3::compress_init`** is `Blake3.Pure.compress` of its chaining value, block,
 counter, block length and flags (the last two checked bytes). -/
 theorem compress_init_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
@@ -669,65 +925,21 @@ theorem compress_init_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UI
     (ev : ObsFn W "Blake3::compress_init" [vecV cv, vecV m, u64v c, .field (len : F), .field (fl : F)]
       h r h' cs) :
     r = vecV (Blake3.Pure.compress cv m c len.toUInt32 fl.toUInt32) ∧ h' = h := by
-  obtain ⟨v1, m2, cs12, v15, v27, v39, v51, v63, m64, cs74, v77, v88, m89, cs99, v102, v113, m114,
-    cs124, v136, m141, cs149, v178, m179, cs189, v201, m206, cs214, v263, v264, v265, v266, v267,
-    v268, v269, v270, v279, v280, v281, v282, v283, v284, v285, v286, v287, v288, v289, v290, v291,
-    v292, v293, v294, cs595, ev14, pr25, pr37, pr49, pr61, sl86, ev76, sl111, ev101, ev151, ev126,
-    ev216, ev191, pr303, pr313, pr323, pr333, pr343, pr353, pr363, pr373, pr439, pr449, pr459,
-    pr469, pr479, pr489, pr499, pr509, pr519, pr529, pr539, pr549, pr559, pr569, pr579, pr589,
-    ev597, -⟩ := «Blake3::compress_init».obs ev
-  obtain ⟨rfl, rfl⟩ := iv_src ev14
-  obtain rfl := ok_inj ((proj_vecV Blake3.Pure.iv 0 (by decide)).symm.trans pr25)
-  obtain rfl := ok_inj ((proj_vecV Blake3.Pure.iv 1 (by decide)).symm.trans pr37)
-  obtain rfl := ok_inj ((proj_vecV Blake3.Pure.iv 2 (by decide)).symm.trans pr49)
-  obtain rfl := ok_inj ((proj_vecV Blake3.Pure.iv 3 (by decide)).symm.trans pr61)
-  obtain rfl := ok_inj ((show sliceValue (u64v c : SourceValue F) 0 (some 4) =
-    .ok (w4 (u64b c 0) (u64b c 1) (u64b c 2) (u64b c 3)) from rfl).symm.trans sl86)
-  obtain ⟨rfl, rfl⟩ := u32_fromBytes ev76
-  obtain rfl := ok_inj ((show sliceValue (u64v c : SourceValue F) 4 (some 8) =
-    .ok (w4 (u64b c 4) (u64b c 5) (u64b c 6) (u64b c 7)) from rfl).symm.trans sl111)
-  obtain ⟨rfl, rfl⟩ := u32_fromBytes ev101
-  obtain ⟨rfl, rfl⟩ := u8_fromField_lit hlen ev151
-  obtain ⟨rfl, rfl⟩ := u32_fromBytes ev126
-  obtain ⟨rfl, rfl⟩ := u8_fromField_lit hfl ev216
-  obtain ⟨rfl, rfl⟩ := u32_fromBytes ev191
-  obtain rfl := ok_inj ((proj_vecV cv 0 (by decide)).symm.trans pr303)
-  obtain rfl := ok_inj ((proj_vecV cv 1 (by decide)).symm.trans pr313)
-  obtain rfl := ok_inj ((proj_vecV cv 2 (by decide)).symm.trans pr323)
-  obtain rfl := ok_inj ((proj_vecV cv 3 (by decide)).symm.trans pr333)
-  obtain rfl := ok_inj ((proj_vecV cv 4 (by decide)).symm.trans pr343)
-  obtain rfl := ok_inj ((proj_vecV cv 5 (by decide)).symm.trans pr353)
-  obtain rfl := ok_inj ((proj_vecV cv 6 (by decide)).symm.trans pr363)
-  obtain rfl := ok_inj ((proj_vecV cv 7 (by decide)).symm.trans pr373)
-  obtain rfl := ok_inj ((proj_vecV m 0 (by decide)).symm.trans pr439)
-  obtain rfl := ok_inj ((proj_vecV m 1 (by decide)).symm.trans pr449)
-  obtain rfl := ok_inj ((proj_vecV m 2 (by decide)).symm.trans pr459)
-  obtain rfl := ok_inj ((proj_vecV m 3 (by decide)).symm.trans pr469)
-  obtain rfl := ok_inj ((proj_vecV m 4 (by decide)).symm.trans pr479)
-  obtain rfl := ok_inj ((proj_vecV m 5 (by decide)).symm.trans pr489)
-  obtain rfl := ok_inj ((proj_vecV m 6 (by decide)).symm.trans pr499)
-  obtain rfl := ok_inj ((proj_vecV m 7 (by decide)).symm.trans pr509)
-  obtain rfl := ok_inj ((proj_vecV m 8 (by decide)).symm.trans pr519)
-  obtain rfl := ok_inj ((proj_vecV m 9 (by decide)).symm.trans pr529)
-  obtain rfl := ok_inj ((proj_vecV m 10 (by decide)).symm.trans pr539)
-  obtain rfl := ok_inj ((proj_vecV m 11 (by decide)).symm.trans pr549)
-  obtain rfl := ok_inj ((proj_vecV m 12 (by decide)).symm.trans pr559)
-  obtain rfl := ok_inj ((proj_vecV m 13 (by decide)).symm.trans pr569)
-  obtain rfl := ok_inj ((proj_vecV m 14 (by decide)).symm.trans pr579)
-  obtain rfl := ok_inj ((proj_vecV m 15 (by decide)).symm.trans pr589)
-  have hst : (.tuple [wv cv[0], wv cv[1], wv cv[2], wv cv[3], wv cv[4], wv cv[5], wv cv[6], wv cv[7],
-      wv Blake3.Pure.iv[0], wv Blake3.Pure.iv[1], wv Blake3.Pure.iv[2], wv Blake3.Pure.iv[3],
-      w4 (u64b c 0) (u64b c 1) (u64b c 2) (u64b c 3), w4 (u64b c 4) (u64b c 5) (u64b c 6) (u64b c 7),
-      .tuple [.field (len : F), .field 0, .field 0, .field 0],
-      .tuple [.field (fl : F), .field 0, .field 0, .field 0],
-      wv m[0], wv m[1], wv m[2], wv m[3], wv m[4], wv m[5], wv m[6], wv m[7], wv m[8], wv m[9],
-      wv m[10], wv m[11], wv m[12], wv m[13], wv m[14], wv m[15]] : SourceValue F) =
-      stateV (Blake3.Pure.initialWords cv c len.toUInt32 fl.toUInt32) m := by
-    rw [small_word hlen, small_word hfl, ← wv_wordOfBytes (u64b c 0), lo_word,
-      ← wv_wordOfBytes (u64b c 4), hi_word]
-    rfl
-  have spec := compress_spec 3 (k := 0) (by rfl) (by simp) hst ev597
-  refine ⟨?_, spec.2⟩
-  rw [spec.1, compressRounds_seven, Aiur.Library.Blake3.compress_spec]
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.Blake3.compress_init.lookup
+    (by simp [IxVM.Blake3.compress_init, ControlLower.hasControl]) ev
+  change ObsExpr W []
+    [("chaining_value", vecV cv), ("block_words", vecV m), ("counter", u64v c),
+     ("block_len", .field (len : F)), ("flags", .field (fl : F))]
+    (.call "Blake3::compress" (some [])
+      [.var "chaining_value", .var "block_words", .var "counter", .var "block_len", .var "flags"])
+    h r h' cs at d0
+  obtain ⟨v0, v1, v2, v3, v4, _, _, _, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, evc⟩ :=
+    obsCall5_inv d0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) e0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) e1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) e2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) e3
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) e4
+  exact compress_spec hlen hfl evc
 
 end IxVM.Refinement.Ingress

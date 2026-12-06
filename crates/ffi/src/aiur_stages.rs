@@ -6,13 +6,16 @@
 //! `rs_stages_complete_export`, while `rs_stages_run` blocks the calling
 //! thread until every stage has ended. All Lean arguments are borrowed and
 //! copied before the call returns.
-use ix_proof_compression::aiur_backend::stages::{
-  Manifest, Options, Stages,
-  exports::{Broker, Exports, Kind, Runner},
+use ix_proof_compression::aiur_backend::{
+  l3_verifier::{L3VerifierBundle, verify_l3_proof_with_options},
+  stages::{
+    Manifest, Options, Stages,
+    exports::{Broker, Exports, Kind, Runner},
+  },
 };
 use lean_ffi::object::{
-  ExternalClass, LeanBorrowed, LeanExternal, LeanIOResult, LeanOwned,
-  LeanString,
+  ExternalClass, LeanBorrowed, LeanByteArray, LeanExternal, LeanIOResult,
+  LeanOwned, LeanString,
 };
 use serde_json::Value;
 use std::{
@@ -125,6 +128,27 @@ fn open(
   Ok(StagesHandle { stages, broker })
 }
 
+/// `Stages.checkManifest (manifest pin : @& String) : IO String`
+/// Validates the manifest BLAKE3 pin, format, curve, and stage graph before
+/// any output directory is created or modified. Returns the manifest's curve
+/// (`"bn254"` or `"bls12-381"`).
+#[unsafe(no_mangle)]
+extern "C" fn rs_stages_check_manifest(
+  manifest: LeanString<LeanBorrowed<'_>>,
+  pin: LeanString<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  let (manifest_path, pin) = (manifest.to_string(), pin.to_string());
+  io(|| {
+    let manifest_path =
+      std::path::absolute(&manifest_path).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&manifest_path)
+      .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    let base = manifest_path.parent().unwrap_or(Path::new("."));
+    let parsed = Manifest::new(&bytes, &pin, base)?;
+    Ok(LeanString::new(parsed.curve()?.as_str()))
+  })
+}
+
 /// `Stages.open (manifest pin options : @& String) : IO Stages`
 #[unsafe(no_mangle)]
 extern "C" fn rs_stages_open(
@@ -191,4 +215,190 @@ extern "C" fn rs_stages_run(
       &serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?,
     ))
   })
+}
+
+fn verify_l3_bundle_file(
+  proof: &[u8],
+  claim: &[u8],
+  bundle_path: &str,
+  bundle_pin: &str,
+  allow_development: bool,
+) -> Result<String, String> {
+  let pins =
+    L3VerifierBundle::from_pinned_file(Path::new(bundle_path), bundle_pin)?;
+  let setup =
+    verify_l3_proof_with_options(claim, proof, &pins, allow_development)?;
+  Ok(format!("{}\t{}", pins.curve.as_str(), setup.label()))
+}
+
+/// Verify an Aiur L3 proof envelope (`IXL3BN1\0` / `IXL3BL1\0`) against
+/// serialized `claim` bytes and an independently BLAKE3-pinned `ix-l3-verifier-v1`
+/// bundle file. Returns `"<curve>\t<setup>"`.
+#[unsafe(no_mangle)]
+extern "C" fn rs_l3_verify_bundle(
+  proof: LeanByteArray<LeanBorrowed<'_>>,
+  claim: LeanByteArray<LeanBorrowed<'_>>,
+  bundle_path: LeanString<LeanBorrowed<'_>>,
+  bundle_pin: LeanString<LeanBorrowed<'_>>,
+  allow_development: bool,
+) -> LeanIOResult<LeanOwned> {
+  let proof = proof.as_bytes().to_vec();
+  let claim = claim.as_bytes().to_vec();
+  let bundle_path = bundle_path.to_string();
+  let bundle_pin = bundle_pin.to_string();
+  io(move || {
+    let info = verify_l3_bundle_file(
+      &proof,
+      &claim,
+      &bundle_path,
+      &bundle_pin,
+      allow_development,
+    )?;
+    Ok(LeanString::new(&info))
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use ix_proof_compression::aiur_backend::l3_verifier::{
+    L3_BLS12_381_PROOF_TAG, L3_BN254_PROOF_TAG, L3_PROOF_FAMILY_PREFIX,
+    L3ProofEnvelope, L3VerifierPins,
+  };
+  use ix_proof_compression::{
+    aiur_backend::compress_gl::WrapPolicy,
+    kzg::setup::SetupClass,
+    kzg::{Curve, KzgCurve, curve::Bn254},
+  };
+  use sha2::{Digest, Sha256};
+
+  #[test]
+  fn ixon_and_proof_compression_l3_tags_match() {
+    assert_eq!(ixon::proof::L3_PROOF_FAMILY_PREFIX, L3_PROOF_FAMILY_PREFIX);
+    assert_eq!(ixon::proof::L3_BN254_PROOF_TAG, L3_BN254_PROOF_TAG);
+    assert_eq!(ixon::proof::L3_BLS12_381_PROOF_TAG, L3_BLS12_381_PROOF_TAG);
+  }
+
+  #[test]
+  fn ffi_l3_bundle_refuses_unpinned_and_dev_keys_without_opt_in() {
+    use ix_proof_compression::aiur_backend::plonk::{
+      native::{
+        PlonkAccelerator, ScsBuilder, ScsFile, WireHint,
+        scs_file::{PackedGate, SEL_L, SEL_M, SEL_O, SEL_R},
+        setup,
+      },
+      scs::Table,
+    };
+    use ix_proof_compression::kzg::Srs;
+
+    let tmp = std::env::temp_dir().join(format!(
+      "ix-ffi-l3-test-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let srs = Srs::<Bn254>::unsafe_dev_setup(16, b"ffi-l3-dev-test");
+    let builder = ScsBuilder::<Bn254> {
+      publics: 2,
+      wires: 5,
+      pre: 1,
+      gamma: 3,
+      beta: 4,
+      outputs: vec![],
+      coeffs: vec![Bn254::FR_ONE, Bn254::FR_NEG_ONE],
+      gates: vec![
+        PackedGate {
+          a: 0,
+          b: 1,
+          c: 2,
+          sel: SEL_L | SEL_R | SEL_O,
+          alpha_id: 0,
+          beta_id: 0,
+          omega_id: 1,
+          qc: 0,
+        },
+        PackedGate {
+          a: 3,
+          b: 2,
+          c: 4,
+          sel: SEL_M | SEL_O,
+          alpha_id: 0,
+          beta_id: 0,
+          omega_id: 1,
+          qc: 0,
+        },
+      ],
+      commits: vec![2],
+      hints: vec![
+        WireHint::Input,
+        WireHint::Input,
+        WireHint::Input,
+        WireHint::Challenge,
+        WireHint::Solve { gate: 1 },
+      ],
+      tables: vec![
+        Table { name: "root".into(), cell_base: 0, rows: 1, width: 2 },
+        Table { name: "witness".into(), cell_base: 2, rows: 1, width: 1 },
+      ],
+    };
+    let scs = ScsFile::<Bn254>::parse(&builder.encode()).unwrap();
+    let (_, vk_obj) =
+      setup(&scs, &srs, &PlonkAccelerator::<Bn254>::cpu()).unwrap();
+    let vk = vk_obj.to_bytes().unwrap();
+    let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
+    let anchors =
+      Bn254::encode_plonk_anchors(&vk_obj.g1, &vk_obj.g2, &vk_obj.tau_g2);
+    let pins = L3VerifierPins {
+      curve: Curve::Bn254,
+      setup: SetupClass::Development,
+      root_vk_blake3: [0x11; 32],
+      root_statement_prefix: [1, 0, 2, 3, 4, 5, 6, 7, 8, 9],
+      wrap_policy: WrapPolicy {
+        artifact_blake3: "11".repeat(32),
+        key_blake3: "22".repeat(32),
+        layout_blake3: "33".repeat(32),
+        claim_prefix: [1, 0],
+      },
+      terminal_vk_sha256: vk_sha256,
+      terminal_vk: vk,
+      anchors,
+    };
+    let bundle_bytes = serde_json::to_vec(&pins.to_bundle(None)).unwrap();
+    let bundle_path = tmp.join("l3-verifier.json");
+    std::fs::write(&bundle_path, &bundle_bytes).unwrap();
+    let bundle_pin = blake3::hash(&bundle_bytes).to_hex().to_string();
+    let env = L3ProofEnvelope {
+      curve: Curve::Bn254,
+      terminal_vk_sha256: vk_sha256,
+      proof: vec![1, 2, 3, 4],
+    }
+    .encode()
+    .unwrap();
+
+    // Wrong pin refused.
+    assert!(
+      verify_l3_bundle_file(
+        &env,
+        b"claim",
+        bundle_path.to_str().unwrap(),
+        &"00".repeat(32),
+        true
+      )
+      .is_err()
+    );
+    // Development bundle refused when allow_development = false.
+    let err = verify_l3_bundle_file(
+      &env,
+      b"claim",
+      bundle_path.to_str().unwrap(),
+      &bundle_pin,
+      false,
+    )
+    .unwrap_err();
+    assert!(err.contains("development setup"), "unexpected error: {err}");
+    let _ = std::fs::remove_dir_all(&tmp);
+  }
 }

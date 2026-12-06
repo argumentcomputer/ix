@@ -485,6 +485,11 @@ pub struct CheckedProgram<B: FieldBackend = PrimeField> {
   pub(crate) outputs: Vec<Layout>,
   pub(crate) memory_layouts: HashMap<Type, Layout>,
   pub(crate) memory_types: Vec<(Type, Layout)>,
+  pub(crate) memory_layout: std::sync::Arc<crate::memory::MemoryLayout>,
+  pub(crate) memory_needs_check: Vec<bool>,
+  pub(crate) output_needs_check: Vec<bool>,
+  pub(crate) query_templates: Vec<crate::query::QueryTableTemplate>,
+  pub(crate) function_registers: Vec<usize>,
   pub(crate) map_indexes:
     Vec<Option<std::sync::Arc<crate::table::TableIndex<B>>>>,
   pub(crate) tables: std::sync::Arc<Vec<Vec<Vec<B::Element>>>>,
@@ -956,6 +961,29 @@ impl<W: Word> Program<W> {
       .iter()
       .map(|(ty, layout)| (ty.clone(), layout.clone()))
       .collect();
+    let memory_layout = std::sync::Arc::new(crate::memory::MemoryLayout::new(
+      memory_types.iter().map(|(ty, layout)| (ty.clone(), layout.width())),
+    ));
+    let memory_needs_check: Vec<bool> = memory_types
+      .iter()
+      .map(|(_, layout)| layout.has_shape_checks())
+      .collect();
+    let output_needs_check: Vec<bool> =
+      outputs.iter().map(Layout::has_shape_checks).collect();
+    let packable = backend.try_to_u64(backend.neg(backend.one())).is_ok();
+    let mut narrow = Vec::new();
+    let query_templates: Vec<_> = inputs
+      .iter()
+      .zip(&outputs)
+      .map(|(input, output)| {
+        narrow.clear();
+        input.narrow_words(&mut narrow);
+        output.narrow_words(&mut narrow);
+        crate::query::QueryTableTemplate::new(input.width(), &narrow, packable)
+      })
+      .collect();
+    let function_registers: Vec<usize> =
+      self.functions.iter().map(|f| f.registers).collect();
     let memory_ids = memory_types
       .iter()
       .enumerate()
@@ -1008,6 +1036,11 @@ impl<W: Word> Program<W> {
       outputs,
       memory_layouts,
       memory_types,
+      memory_layout,
+      memory_needs_check,
+      output_needs_check,
+      query_templates,
+      function_registers,
       map_indexes,
       tables,
       division_inverses,

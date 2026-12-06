@@ -102,11 +102,39 @@ def Certificate (source target : ScopedChip F) (definitions : List (Definition F
   (∀ cell ∈ target.cells.toList, Supported base definitions cell.scope cell.address ∧
     ∀ polynomial ∈ cell.value.words, Supported base definitions cell.scope polynomial)
 
+omit [Field F] [DecidableEq F] in
+private theorem supported_iff_indexed (base : Nat) (definitions : List (Definition F))
+    (scope : ScopeId) (polynomial : Polynomial F) :
+    Supported base definitions scope polynomial ↔
+      ∀ id ∈ polynomial.vars, id < base ∨
+        ∃ definition ∈ (Index.build (fun d : Definition F => d.2.2) definitions).getD id [],
+          definition.2.2 = id ∧ definition.1 = scope := by
+  unfold Supported
+  apply forall_congr'
+  intro id
+  apply imp_congr_right
+  intro _
+  apply or_congr_right
+  simp only [Index.getD_build, List.mem_filter, beq_iff_eq]
+  constructor
+  · rintro ⟨d, hmem, hid, hsc⟩
+    exact ⟨d, ⟨hmem, hid⟩, hid, hsc⟩
+  · rintro ⟨d, ⟨hmem, _⟩, hid, hsc⟩
+    exact ⟨d, hmem, hid, hsc⟩
+
 set_option synthInstance.maxSize 4096 in
 instance (source target : ScopedChip F) (definitions : List (Definition F)) (values : Array (Polynomial F)) :
     Decidable (Certificate source target definitions values) := by
   letI : BEq (ScopeId × Polynomial F) := instBEqOfDecidableEq
   let replace := replacement values
+  let defById := Index.build (fun d : Definition F => d.2.2) definitions
+  letI (scope : ScopeId) (polynomial : Polynomial F) :
+      Decidable (Supported source.roles.size definitions scope polynomial) :=
+    decidable_of_iff
+      (∀ id ∈ polynomial.vars, id < source.roles.size ∨
+        ∃ definition ∈ defById.getD id [],
+          definition.2.2 = id ∧ definition.1 = scope)
+      (supported_iff_indexed source.roles.size definitions scope polynomial).symm
   let targetRaw := EquationIndex.build target.equations.toList id
   let sourceRaw := EquationIndex.build source.equations.toList id
   let supported := target.equations.toList.filter fun eq =>

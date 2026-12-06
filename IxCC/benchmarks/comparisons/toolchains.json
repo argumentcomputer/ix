@@ -1,0 +1,42 @@
+{
+  "format": "ixcc/benchmark-peer-toolchains/1",
+  "platform": "x86_64-linux",
+  "base": "../toolchains.json",
+  "environment": "shell.nix",
+  "nixpkgs": {
+    "source": "the nixpkgs node of ../../../flake.lock",
+    "revision": "1306659b587dc277866c7b69eb97e5f07864d8c4"
+  },
+  "gcc": {"version": "14.3.0", "nix_attribute": "gcc", "flags": ["-O2", "-fomit-frame-pointer", "-momit-leaf-frame-pointer"], "env": {"NIX_HARDENING_ENABLE": ""}},
+  "clang": {"version": "21.1.2", "nix_attribute": "clang", "flags": ["-O2", "-fomit-frame-pointer", "-momit-leaf-frame-pointer"], "env": {"NIX_HARDENING_ENABLE": ""}},
+  "gmp": {"version": "6.3.0", "nix_attribute": "gmp"},
+  "compcert": {"version": "3.16", "nix_attribute": "compcert", "flags": ["-O", "-fstruct-passing"]},
+  "ocaml": {
+    "version": "5.4.0",
+    "nix_attribute": "ocaml-ng.ocamlPackages_5_4.ocaml, overridden with flambdaSupport = true",
+    "zarith": "1.14",
+    "flags": ["-O3"]
+  },
+  "oxcaml": {
+    "compiler": "ocaml-variants.5.4.0+ox",
+    "compiler_package": "oxcaml-compiler.5.4.0-ox9",
+    "ox_opam_repository": "https://github.com/oxcaml/opam-repository.git",
+    "ox_opam_repository_revision": "b55228f98b66180813286ab3b6719436efb29529",
+    "default_opam_repository_revision": "884e666f91a4e452ae71c9f7512ca7681928366d",
+    "packages": ["ocamlfind", "zarith"],
+    "build": "oxcaml.sh",
+    "flags": ["-O3"]
+  },
+  "cakeml": {
+    "release": "v3479",
+    "bootstrap_url": "https://github.com/CakeML/cakeml/releases/download/v3479/cake-x64-64.tar.gz",
+    "bootstrap_sha256": "e110bfcba19d6524ee4748608a67a275647445a048928cf623c2c9a973e31c9a",
+    "flags": ["--target=x64", "--reg_alg=2", "--gc=simple"],
+    "link": ["gcc", "-O2", "PROG.S", "basis_ffi.c", "-lm"],
+    "runtime_environment": "twins/cakeml/env.json"
+  },
+  "koka": {"version": "3.2.2", "nix_attribute": "koka", "flags": ["-O2"], "note": "Perceus reference counting + FBIP; compiled to C and linked by koka -O2"},
+  "rustc": {"version": "1.98.1", "flags": ["-C", "opt-level=3"], "note": "safe Rc + unique-cell reuse (K2-K3), portable Vec (K4), GMP FFI (K5); K1 uses twins/rust/bench_entry.rs"},
+  "lean": {"toolchain_file": "../../../lean-toolchain", "flags": ["-O3", "-DNDEBUG", "-fomit-frame-pointer", "-momit-leaf-frame-pointer"]},
+  "launcher": {"source": "launch.c", "compiler": "gcc -O2", "timer": "CLOCK_MONOTONIC around fork/wait4", "stack": "soft limit raised to the hard limit"}
+}

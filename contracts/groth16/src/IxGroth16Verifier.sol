@@ -5,7 +5,8 @@ interface IGroth16Verifier {
     function verifyProof(bytes calldata proof, uint256[2] calldata publicInputs) external view;
 }
 
-/// The verifier address and code hash fix the circuit, setup and aggregation program.
+/// Optional Groth16 wrapper contract; the verifier address and code hash fix the external verifier deployed by the caller.
+/// Note: Groth16 verification is retired in the Rust/Lean CLI and no production Groth16 key or ceremony exists in this repository (only an archived test-only 0.5 development key).
 contract IxGroth16Verifier {
     // Malformed pairing inputs can consume all gas forwarded to a precompile.
     uint256 public constant VERIFICATION_GAS = 1_000_000;

@@ -163,6 +163,17 @@ pub struct ProvenClaim<P> {
   pub proof: P,
 }
 
+/// The result of proving an aggregate slot on a lane before background
+/// verification and cache persistence.
+pub enum ProvenAggregate<P> {
+  /// Loaded from the aggregate cache (already verified on load and persisted
+  /// at `address`).
+  Cached { proof: P, address: Address },
+  /// Freshly proven on a lane; MUST pass [`Backend::verify`] before being
+  /// persisted to the cache or published to downstream joins.
+  Unverified(P),
+}
+
 pub trait Backend: Identity + Sync {
   /// One resident prover: a device, or a CPU lane.
   type Lane: Sync;
@@ -226,6 +237,18 @@ pub trait Backend: Identity + Sync {
     record: Self::ClaimRecord,
   ) -> Result<ProvenClaim<Self::Proof>, String>;
 
+  /// Proves an executed claim on `lane` without running inline
+  /// self-verification. The caller MUST verify the returned proof via
+  /// [`Self::verify`] on a background worker before persisting it or making
+  /// it visible to downstream joins.
+  fn prove_claim_unverified(
+    &self,
+    lane: &Self::Lane,
+    record: Self::ClaimRecord,
+  ) -> Result<ProvenClaim<Self::Proof>, String> {
+    self.prove_claim(lane, record)
+  }
+
   /// Proves an executed slot on `lane`, persisting it in the cache.
   fn prove_aggregate(
     &self,
@@ -234,6 +257,24 @@ pub trait Backend: Identity + Sync {
     slot: usize,
     staged: Self::Staged,
   ) -> Result<Arc<BackendSlot<Self>>, String>;
+
+  /// Proves an executed aggregate slot on `lane` without running inline
+  /// self-verification or cache persistence. The caller MUST verify any
+  /// [`ProvenAggregate::Unverified`] proof via [`Self::verify`] before
+  /// persisting it to the cache or publishing it to downstream joins.
+  fn prove_aggregate_unverified(
+    &self,
+    lane: &Self::Lane,
+    run: Run<'_, Self::Claim>,
+    slot: usize,
+    staged: Self::Staged,
+  ) -> Result<ProvenAggregate<Self::Proof>, String> {
+    let done = self.prove_aggregate(lane, run, slot, staged)?;
+    match Arc::try_unwrap(done) {
+      Ok(slot) => Ok(ProvenAggregate::Unverified(slot.proof)),
+      Err(_) => Err("default prove_aggregate returned a shared slot".into()),
+    }
+  }
 
   /// One more aggregation over `proof`, a proof of `root`'s claim, so a
   /// root of several trace shards ends as a smaller proof of the same claim.

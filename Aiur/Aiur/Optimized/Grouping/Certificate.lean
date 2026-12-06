@@ -1,4 +1,6 @@
 import Aiur.Optimized.Grouping.Payload
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 namespace Aiur.Optimized.Grouping
 open Circuit
@@ -32,28 +34,389 @@ def equationKey : Polynomial F → UInt64
   | .sub a b => ((equationKey a * 1099511628211) ^^^ equationKey b) + 7
   | .mul a b => ((equationKey a * 1099511628211) ^^^ equationKey b) + 11
 
+/-- O(1)-lookup HashMap mirror of `replacement bindings`, inserting right-to-left
+so the first matching entry in `bindings` wins identically to `List.find?`. -/
+def replacementMap (bindings : List (Nat × Polynomial F)) : Std.HashMap Nat (Polynomial F) :=
+  bindings.foldr (fun (k, val) acc => acc.insert k val) {}
+
+theorem replacementMap_getElem?_eq (bindings : List (Nat × Polynomial F)) (v : Nat) :
+    (replacementMap bindings)[v]? = (bindings.find? (fun b => b.1 == v)).map Prod.snd := by
+  induction bindings with
+  | nil => simp [replacementMap]
+  | cons b rest ih =>
+      rcases b with ⟨k, val⟩
+      simp only [replacementMap, List.foldr_cons, List.find?_cons]
+      rw [Std.HashMap.getElem?_insert]
+      by_cases hkv : k = v
+      · subst hkv; simp
+      · have h1 : (k == v) = false := beq_false_of_ne hkv
+        simp only [h1, Bool.false_eq_true, ↓reduceIte]
+        exact ih
+
+theorem replacementMap_getD_eq (bindings : List (Nat × Polynomial F)) (v : Nat) :
+    (replacementMap bindings).getD v (.var v) = replacement bindings v := by
+  induction bindings with
+  | nil => simp [replacementMap, replacement]
+  | cons b rest ih =>
+      rcases b with ⟨k, val⟩
+      simp only [replacementMap, List.foldr_cons, replacement, List.find?_cons]
+      rw [Std.HashMap.getD_insert]
+      by_cases hkv : k = v
+      · subst hkv; simp
+      · have h1 : (k == v) = false := beq_false_of_ne hkv
+        simp only [h1, Bool.false_eq_true, ↓reduceIte]
+        exact ih
+
+theorem replacementMap_map_simplify (bindings : List (Nat × Polynomial F)) (v : Nat) :
+    (replacementMap (bindings.map fun (k, p) => (k, p.simplify))).getD v (.var v) =
+      (replacement bindings v).simplify := by
+  induction bindings with
+  | nil => simp [replacementMap, replacement, Polynomial.simplify]
+  | cons b rest ih =>
+      rcases b with ⟨k, val⟩
+      simp only [List.map_cons, replacementMap, List.foldr_cons, replacement, List.find?_cons]
+      rw [Std.HashMap.getD_insert]
+      by_cases hkv : k = v
+      · subst hkv; simp
+      · have h1 : (k == v) = false := beq_false_of_ne hkv
+        simp only [h1, Bool.false_eq_true, ↓reduceIte]
+        exact ih
+
+private theorem replacement_simplify_of_all {bindings : List (Nat × Polynomial F)}
+    (hall : ∀ b ∈ bindings, b.2.simplify = b.2) (v : Nat) :
+    (replacement bindings v).simplify = replacement bindings v := by
+  unfold replacement
+  cases hf : bindings.find? (fun b => b.1 == v) with
+  | none => rfl
+  | some b => exact hall b (List.mem_of_find?_eq_some hf)
+
+/-- Fused `Polynomial.subst` + `Polynomial.simplify` taking a pre-simplified
+replacement `f` (`∀ v, f v = (g v).simplify`) and short-circuiting `0 * b = 0`
+without traversing `b`. -/
+def substSimpPre (f : Nat → Polynomial F) : Polynomial F → Polynomial F
+  | .const value => .const value
+  | .var id => f id
+  | .add a b =>
+      match substSimpPre f a, substSimpPre f b with
+      | .const a, .const b => .const (a + b)
+      | .const a, b => if a = 0 then b else .add (.const a) b
+      | a, .const b => if b = 0 then a else .add a (.const b)
+      | a, b => .add a b
+  | .sub a b =>
+      let a := substSimpPre f a
+      let b := substSimpPre f b
+      if a == b then .const 0 else
+      match a, b with
+      | .const a, .const b => .const (a - b)
+      | a, .const b => if b = 0 then a else .sub a (.const b)
+      | a, b => .sub a b
+  | .mul a b =>
+      let a' := substSimpPre f a
+      match a' with
+      | .const c =>
+          if c = 0 then .const 0
+          else
+            match substSimpPre f b with
+            | .const b => .const (c * b)
+            | b => if c = 1 then b else .mul (.const c) b
+      | _ =>
+          match substSimpPre f b with
+          | .const b => if b = 0 then .const 0 else if b = 1 then a' else .mul a' (.const b)
+          | b => .mul a' b
+
+theorem substSimpPre_eq {f g : Nat → Polynomial F}
+    (h : ∀ v, f v = (g v).simplify) (p : Polynomial F) :
+    substSimpPre f p = (p.subst g).simplify := by
+  induction p with
+  | const _ => rfl
+  | var v => exact h v
+  | add a b iha ihb =>
+      simp only [substSimpPre, Polynomial.subst, Polynomial.simplify, iha, ihb]
+      rfl
+  | sub a b iha ihb =>
+      simp only [substSimpPre, Polynomial.subst, Polynomial.simplify, iha, ihb]
+      rfl
+  | mul a b iha ihb =>
+      simp only [substSimpPre, Polynomial.subst, Polynomial.simplify, iha]
+      cases (Polynomial.subst g a).simplify with
+      | const c =>
+          by_cases hc : c = 0
+          · subst hc
+            cases (Polynomial.subst g b).simplify <;> simp
+          · simp only [hc, ↓reduceIte, ihb]
+            cases (Polynomial.subst g b).simplify <;> simp [hc]
+      | var _ | add _ _ | sub _ _ | mul _ _ =>
+          simp only [ihb]
+          cases (Polynomial.subst g b).simplify <;> rfl
+
+theorem substSimpPre_eq_identical {f g f' g' : Nat → Polynomial F}
+    (hf : ∀ v, f' v = (f v).simplify) (hg : ∀ v, g' v = (g v).simplify)
+    (p q : Polynomial F) :
+    (p.subst f).Identical (q.subst g) ↔ substSimpPre f' p = substSimpPre g' q := by
+  simp only [Polynomial.Identical, Polynomial.normalForm, substSimpPre_eq hf, substSimpPre_eq hg]
+
+theorem substSimpPre_eq_zero {f f' : Nat → Polynomial F}
+    (hf : ∀ v, f' v = (f v).simplify) (p : Polynomial F) :
+    (p.subst f).Identical (.const 0) ↔ substSimpPre f' p = .const 0 := by
+  simp only [Polynomial.Identical, Polynomial.normalForm, substSimpPre_eq hf, Polynomial.simplify]
+
+theorem substSimpPre_mapMessage {f f' : Nat → Polynomial F}
+    (hf : ∀ v, f' v = (f v).simplify) (m : Message (Polynomial F)) :
+    mapMessage Polynomial.simplify (mapMessage (Polynomial.subst f) m) =
+      mapMessage (substSimpPre f') m := by
+  rw [mapMessage_map]
+  congr 1; funext p; exact (substSimpPre_eq hf p).symm
+
+theorem substSimpPre_wireValue {f f' : Nat → Polynomial F}
+    (hf : ∀ v, f' v = (f v).simplify) (v : WireValue (Polynomial F)) :
+    v.map (Polynomial.simplify ∘ Polynomial.subst f) = v.map (substSimpPre f') := by
+  congr 1; funext p; exact (substSimpPre_eq hf p).symm
+
+theorem substSimpPre_payload_identical {f g f' g' : Nat → Polynomial F}
+    (hf : ∀ v, f' v = (f v).simplify) (hg : ∀ v, g' v = (g v).simplify)
+    (p q : Payload (Polynomial F)) :
+    (p.subst f).Identical (q.subst g) ↔ p.map (substSimpPre f') = q.map (substSimpPre g') := by
+  simp only [Payload.Identical, Payload.subst, Payload.map_map]
+  have h1 : Polynomial.simplify ∘ Polynomial.subst f = substSimpPre f' := by
+    funext x; exact (substSimpPre_eq hf x).symm
+  have h2 : Polynomial.simplify ∘ Polynomial.subst g = substSimpPre g' := by
+    funext x; exact (substSimpPre_eq hg x).symm
+  rw [h1, h2]
+
+private theorem mem_hashSet_foldl (xs : List Nat) (s : Std.HashSet Nat) (v : Nat) :
+    (xs.foldl (fun acc x => acc.insert x) s).contains v = (s.contains v || xs.contains v) := by
+  induction xs generalizing s with
+  | nil => simp
+  | cons x rest ih =>
+      simp only [List.foldl_cons, ih, Std.HashSet.contains_insert, List.contains_cons]
+      by_cases hxv : x = v
+      · subst hxv; simp
+      · have h1 : (x == v) = false := beq_false_of_ne hxv
+        have h2 : (v == x) = false := beq_false_of_ne (Ne.symm hxv)
+        simp [h1, h2]
+
+/-- Eagerly precomputed O(1)-lookup HashMap mirror of `g.back mode`, computed once
+per member (returns a data structure so Lean never eta-expands table construction
+inside the per-variable lookup closure). -/
+def Layout.backSimpMap (g : Layout F) (mode : Option Nat) : Std.HashMap Nat (Polynomial F) :=
+  let baseB := g.baseBindings mode
+  let baseMap : Std.HashMap Nat (Polynomial F) := replacementMap baseB
+  let baseFn : Nat → Polynomial F := fun v => baseMap.getD v (.var v)
+  let backB := g.members.flatMap fun m => m.writes.map fun (column, value) =>
+    (column, if mode = some m.selector then substSimpPre baseFn value else .const 0)
+  replacementMap (backB ++ baseB)
+
+theorem Layout.backSimpMap_eq (g : Layout F) (mode : Option Nat) (v : Nat) :
+    (g.backSimpMap mode).getD v (.var v) = (g.back mode v).simplify := by
+  unfold Layout.backSimpMap Layout.back
+  have hbaseAtom : ∀ b ∈ g.baseBindings mode, b.2.simplify = b.2 := by
+    intro b hb
+    unfold Layout.baseBindings at hb
+    obtain ⟨m, _, hb⟩ := List.mem_flatMap.mp hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · rfl
+    · split at hb
+      · cases hb
+      · obtain ⟨_, _, rfl⟩ := List.mem_map.mp hb; rfl
+  have hbaseFn : ∀ u, (replacementMap (g.baseBindings mode)).getD u (.var u) = (g.base mode u).simplify := by
+    intro u
+    unfold Layout.base
+    rw [replacementMap_getD_eq, replacement_simplify_of_all hbaseAtom]
+  have hbackB :
+      (g.members.flatMap fun m => m.writes.map fun (column, value) =>
+        (column, if mode = some m.selector then
+          substSimpPre (fun u => (replacementMap (g.baseBindings mode)).getD u (.var u)) value
+        else .const 0)) =
+      (g.backBindings mode).map (fun (k, p) => (k, p.simplify)) := by
+    unfold Layout.backBindings
+    rw [List.map_flatMap]
+    congr 1; funext m
+    rw [List.map_map]
+    congr 1; funext w
+    rcases w with ⟨col, val⟩
+    dsimp only [Function.comp_def]
+    split
+    · rw [substSimpPre_eq hbaseFn]
+    · rfl
+  have hbaseMapEq : g.baseBindings mode = (g.baseBindings mode).map (fun (k, p) => (k, p.simplify)) := by
+    symm
+    have go : ∀ (xs : List (Nat × Polynomial F)), (∀ b ∈ xs, b.2.simplify = b.2) →
+        xs.map (fun (k, p) => (k, p.simplify)) = xs := by
+      intro xs hx
+      induction xs with
+      | nil => rfl
+      | cons b rest ih =>
+          simp only [List.map_cons, ih (fun y hy => hx y (List.mem_cons_of_mem _ hy))]
+          have hb := hx b List.mem_cons_self
+          rcases b with ⟨k, p⟩
+          simp only [hb]
+    exact go _ hbaseAtom
+  dsimp only
+  conv_lhs => rw [hbackB, hbaseMapEq, ← List.map_append]
+  exact replacementMap_map_simplify (g.backBindings mode ++ g.baseBindings mode) v
+
+/-- Precomputed O(1)-lookup tables for `m.embedding`, stored as a plain structure
+so Lean computes all three hash tables once per member rather than per variable. -/
+structure EmbeddingTable (F : Type) where
+  colSet : Std.HashSet Nat
+  origMap : Std.HashMap Nat (Polynomial F)
+  writesMap : Std.HashMap Nat (Polynomial F)
+
+def EmbeddingTable.eval (t : EmbeddingTable F) (v : Nat) : Polynomial F :=
+  match t.writesMap[v]? with
+  | some p => p
+  | none => if t.colSet.contains v then t.origMap.getD v (.var v) else .const 0
+
+/-- Eagerly precomputed O(1)-lookup table for `m.embedding`, computed once per member. -/
+def Member.embeddingSimpTable (m : Member F) : EmbeddingTable F :=
+  let colSet : Std.HashSet Nat := m.columns.toList.foldl (fun acc x => acc.insert x) {}
+  let origMap : Std.HashMap Nat (Polynomial F) :=
+    replacementMap (((List.range m.origin.numVars).map fun v => (m.columns[v]?.getD 0, .var v)) ++
+      [(m.selector, .const 1)])
+  let baseFn : Nat → Polynomial F :=
+    fun col => if colSet.contains col then origMap.getD col (.var col) else .const 0
+  let writesMap : Std.HashMap Nat (Polynomial F) :=
+    replacementMap (m.writes.map fun (col, val) => (col, substSimpPre baseFn val))
+  { colSet, origMap, writesMap }
+
+theorem Member.embeddingSimpTable_eq (m : Member F) (v : Nat) :
+    m.embeddingSimpTable.eval v = (m.embedding v).simplify := by
+  unfold EmbeddingTable.eval Member.embeddingSimpTable Member.embedding
+  set origB : List (Nat × Polynomial F) :=
+    ((List.range m.origin.numVars).map fun i => (m.columns[i]?.getD 0, (.var i : Polynomial F))) ++
+    [(m.selector, (.const 1 : Polynomial F))]
+  set colSet : Std.HashSet Nat := m.columns.toList.foldl (fun acc x => acc.insert x) {}
+  set baseFn : Nat → Polynomial F :=
+    fun col => if colSet.contains col then (replacementMap origB).getD col (.var col) else .const 0
+  set baseOrig : Nat → Polynomial F :=
+    fun col => if m.columns.toList.contains col then m.embeddingBase col else .const 0
+  have horigAtom : ∀ b ∈ origB, b.2.simplify = b.2 := by
+    intro b hb
+    rcases List.mem_append.mp hb with h1 | h2
+    · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h1; rfl
+    · simp only [List.mem_singleton] at h2; subst h2; rfl
+  have hcolEq : ∀ col, colSet.contains col = m.columns.toList.contains col := by
+    intro col
+    have h := mem_hashSet_foldl m.columns.toList ({} : Std.HashSet Nat) col
+    simpa [colSet] using h
+  have hbaseEq : ∀ col, baseFn col = baseOrig col := by
+    intro col
+    dsimp only [baseFn, baseOrig]
+    rw [hcolEq, replacementMap_getD_eq]
+    rfl
+  have hbaseSimp : ∀ col, baseFn col = (baseOrig col).simplify := by
+    intro col
+    rw [hbaseEq]
+    dsimp only [baseOrig]
+    split
+    · exact (replacement_simplify_of_all horigAtom col).symm
+    · rfl
+  have hfind :
+      ((m.writes.map fun (col, val) => (col, substSimpPre baseFn val)).find? (fun b => b.1 == v)).map Prod.snd =
+      ((m.writes.map fun (col, val) => (col, val.subst baseOrig)).find? (fun b => b.1 == v)).map (fun b => b.2.simplify) := by
+    induction m.writes with
+    | nil => rfl
+    | cons w rest ih =>
+        rcases w with ⟨col, val⟩
+        simp only [List.map_cons, List.find?_cons]
+        by_cases hcv : col = v
+        · subst hcv
+          simp only [beq_self_eq_true, Option.map_some]
+          exact congrArg some (substSimpPre_eq hbaseSimp val)
+        · have h1 : (col == v) = false := beq_false_of_ne hcv
+          simp only [h1]
+          exact ih
+  change (match (replacementMap (m.writes.map fun (w : Nat × Polynomial F) => (w.1, substSimpPre baseFn w.2)))[v]? with
+    | some p => p | none => baseFn v) =
+    (match (m.writes.map fun (w : Nat × Polynomial F) => (w.1, Polynomial.subst baseOrig w.2)).find?
+      (fun b : Nat × Polynomial F => b.1 == v) with
+    | some w => w.2 | none => baseOrig v).simplify
+  rw [replacementMap_getElem?_eq, hfind]
+  cases hf : (m.writes.map fun (w : Nat × Polynomial F) => (w.1, Polynomial.subst baseOrig w.2)).find?
+      (fun b : Nat × Polynomial F => b.1 == v) with
+  | none => exact hbaseSimp v
+  | some w => rfl
+
+private theorem mem_normMap_foldl {cs : List (Polynomial F)}
+    (m : Std.HashMap UInt64 (List (Polynomial F))) (k : UInt64) (p : Polynomial F) :
+    p ∈ (cs.foldl (init := m) fun acc q =>
+      let nq := q.normalForm
+      let key := equationKey nq
+      acc.insert key (nq :: acc.getD key [])).getD k [] ↔
+    p ∈ m.getD k [] ∨ ∃ q ∈ cs, equationKey q.normalForm = k ∧ q.normalForm = p := by
+  induction cs generalizing m with
+  | nil => simp
+  | cons q rest ih =>
+      simp only [List.foldl_cons, ih]
+      rw [Std.HashMap.getD_insert]
+      by_cases hkq : equationKey q.normalForm = k
+      · simp only [hkq, beq_self_eq_true, ↓reduceIte, List.mem_cons]
+        constructor
+        · rintro ((rfl | hm) | ⟨r, hr, hkr, hrp⟩)
+          · exact Or.inr ⟨q, Or.inl rfl, hkq, rfl⟩
+          · exact Or.inl hm
+          · exact Or.inr ⟨r, Or.inr hr, hkr, hrp⟩
+        · rintro (hm | ⟨r, hr, hkr, hrp⟩)
+          · exact Or.inl (Or.inr hm)
+          · rcases hr with rfl | hr'
+            · exact Or.inl (Or.inl hrp.symm)
+            · exact Or.inr ⟨r, hr', hkr, hrp⟩
+      · have hne : (equationKey q.normalForm == k) = false := beq_false_of_ne hkq
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]
+        constructor
+        · rintro (hm | ⟨r, hr, hkr, hrp⟩)
+          · exact Or.inl hm
+          · exact Or.inr ⟨r, List.mem_cons_of_mem _ hr, hkr, hrp⟩
+        · rintro (hm | ⟨r, hr, hkr, hrp⟩)
+          · exact Or.inl hm
+          · rcases List.mem_cons.mp hr with rfl | hr'
+            · exact (hkq hkr).elim
+            · exact Or.inr ⟨r, hr', hkr, hrp⟩
+
+/-- O(1) HashMap-backed, zero-short-circuiting `allImpliedDecidable`. -/
+def allImpliedDecidableFast (cs ps : List (Polynomial F))
+    (repl fastRepl : Nat → Polynomial F)
+    (hfast : ∀ v, fastRepl v = (repl v).simplify) :
+    Decidable (∀ p ∈ ps, Implied cs (p.subst repl)) := by
+  let normMap : Std.HashMap UInt64 (List (Polynomial F)) :=
+    cs.foldl (init := {}) fun acc q =>
+      let nq := q.normalForm
+      let key := equationKey nq
+      acc.insert key (nq :: acc.getD key [])
+  let zeroNF : Polynomial F := Polynomial.normalForm (.const (0 : F))
+  let checkP : Polynomial F → Bool := fun p =>
+    let n := substSimpPre fastRepl p
+    decide (n = zeroNF) || (normMap.getD (equationKey n) []).any (fun q => decide (q = n))
+  apply decidable_of_iff (ps.all checkP = true)
+  simp only [List.all_eq_true, checkP, Bool.or_eq_true, List.any_eq_true, decide_eq_true_eq]
+  constructor
+  · intro h p hp
+    have hsub : substSimpPre fastRepl p = (p.subst repl).normalForm :=
+      substSimpPre_eq hfast p
+    rcases h p hp with h0 | ⟨_, hmem, rfl⟩
+    · exact Or.inl (hsub.symm.trans h0)
+    · have h' := (mem_normMap_foldl ({} : Std.HashMap UInt64 (List (Polynomial F)))
+        (equationKey (substSimpPre fastRepl p)) (substSimpPre fastRepl p)).mp hmem
+      rcases h' with hempty | ⟨q, hq, _, heq⟩
+      · simp at hempty
+      · exact Or.inr ⟨q, hq, hsub.symm.trans heq.symm⟩
+  · intro h p hp
+    have hsub : substSimpPre fastRepl p = (p.subst repl).normalForm :=
+      substSimpPre_eq hfast p
+    rcases h p hp with h0 | ⟨q, hq, heq⟩
+    · exact Or.inl (hsub.trans h0)
+    · right
+      refine ⟨substSimpPre fastRepl p, ?_, rfl⟩
+      apply (mem_normMap_foldl ({} : Std.HashMap UInt64 (List (Polynomial F)))
+        (equationKey (substSimpPre fastRepl p)) (substSimpPre fastRepl p)).mpr
+      right
+      exact ⟨q, hq, congrArg equationKey (heq.symm.trans hsub.symm), heq.symm.trans hsub.symm⟩
+
 /-- Normalize and fingerprint source equations once per member. The key only
 filters comparisons; the proposition remains full polynomial equality. -/
 def allImpliedDecidable (cs ps : List (Polynomial F)) (replacement : Nat → Polynomial F) :
-    Decidable (∀ p ∈ ps, Implied cs (p.subst replacement)) := by
-  let normalized := cs.map fun q => (equationKey q.normalForm, q.normalForm)
-  let wanted := ps.map fun p =>
-    let n := (p.subst replacement).normalForm
-    (equationKey n, n)
-  apply decidable_of_iff (∀ p ∈ wanted,
-    p.2 = Polynomial.normalForm (.const (0 : F)) ∨
-      ∃ q ∈ normalized, p.1 = q.1 ∧ p.2 = q.2)
-  simp only [wanted, List.forall_mem_map]
-  simp [normalized, Implied, Polynomial.Identical, eq_comm]
-  constructor
-  · intro h p hp
-    rcases h p hp with h | ⟨q, hq, _, same⟩
-    · exact Or.inl h
-    · exact Or.inr ⟨q, hq, same⟩
-  · intro h p hp
-    rcases h p hp with h | ⟨q, hq, same⟩
-    · exact Or.inl h
-    · exact Or.inr ⟨q, hq, congrArg equationKey same, same⟩
+    Decidable (∀ p ∈ ps, Implied cs (p.subst replacement)) :=
+  allImpliedDecidableFast cs ps replacement (fun v => (replacement v).simplify) (fun _ => rfl)
 
 /-- Whether any physical slot for member `m` compacts more than one logical lookup. -/
 def Member.hasCompacted (m : Member F) : Bool :=
@@ -405,32 +768,181 @@ structure Certificate (sources : List (Chip F)) (g : Layout F) : Prop where
     (g.activation.subst m.embedding).Identical (.const 1)
   zero_constraints : Satisfies g.constraints (fun _ => 0)
 
+def compactedSlotCheckDecidableFast (ctx : ExclCtx F) (g : Layout F) (m : Member F)
+    (left right leftF rightF : Nat → Polynomial F)
+    (hleft : ∀ v, leftF v = (left v).simplify) (hright : ∀ v, rightF v = (right v).simplify)
+    (idx minLen : Nat) :
+    Decidable (m.CompactedSlotCheck ctx g left right idx minLen) := by
+  let s := m.slotIndex idx
+  let B := m.bucket s
+  let slot := g.slot s
+  apply decidable_of_iff (
+    substSimpPre leftF (rename m.columns (m.rawPayloadAt idx).1) = substSimpPre rightF (m.rawPayloadAt idx).1 ∧
+    (∀ k ∈ B, ctx.isBool (m.rawPayloadAt k).1 = true) ∧
+    ctx.allPairwiseExcl (B.map fun k => (m.rawPayloadAt k).1) = true ∧
+    minLen ≤ slot.args.length ∧
+    ∀ w ∈ List.range minLen, 2 ≤ w →
+      substSimpPre leftF (word slot.args w) =
+        substSimpPre rightF (sum (B.map fun k => ctx.gatedWord (m.rawPayloadAt k).1 (word (m.rawPayloadAt k).2 w))))
+  unfold Member.CompactedSlotCheck
+  simp only [s, B, slot, substSimpPre_eq_identical hleft hright]
+
+def payloadCheckWithDecidableFast (ctx : ExclCtx F) (g : Layout F) (m : Member F)
+    (left right leftF rightF : Nat → Polynomial F)
+    (hleft : ∀ v, leftF v = (left v).simplify) (hright : ∀ v, rightF v = (right v).simplify) :
+    Decidable (m.PayloadCheckWith ctx g left right) := by
+  let source := ofChip m.origin
+  letI (idx minLen : Nat) : Decidable (m.CompactedSlotCheck ctx g left right idx minLen) :=
+    compactedSlotCheckDecidableFast ctx g m left right leftF rightF hleft hright idx minLen
+  letI (entry : (Polynomial F × Message (Polynomial F)) × Nat) : Decidable (
+      let ((origEnable, call), i) := entry
+      let s := m.slotIndex i
+      let slot := g.slot s
+      if (m.bucket s).length ≤ 1 then
+        substSimpPre leftF slot.enable = substSimpPre rightF origEnable ∧
+        mapMessage (substSimpPre leftF) (decodeMessage call slot.args) =
+          mapMessage (substSimpPre rightF) call
+      else
+        m.CompactedSlotCheck ctx g left right i
+          (2 + (call.args.flatMap WireValue.words).length + call.result.words.length)) := by
+    dsimp only; split <;> infer_instance
+  letI (entry : (Polynomial F × Polynomial F × WireValue (Polynomial F)) × Nat) : Decidable (
+      let ((origEnable, addr, value), i) := entry
+      let idx := source.calls.length + i
+      let s := m.slotIndex idx
+      let slot := g.slot s
+      if (m.bucket s).length ≤ 1 then
+        substSimpPre leftF slot.enable = substSimpPre rightF origEnable ∧
+        substSimpPre leftF (word slot.args 2) = substSimpPre rightF addr ∧
+        (WireValue.mk value.type ((slot.args.drop 3).take value.words.length)).map (substSimpPre leftF) =
+          value.map (substSimpPre rightF)
+      else
+        m.CompactedSlotCheck ctx g left right idx (3 + value.words.length)) := by
+    dsimp only; split <;> infer_instance
+  apply decidable_of_iff (
+    mapMessage (substSimpPre leftF) (decodeMessage source.root g.receive) =
+      mapMessage (substSimpPre rightF) source.root ∧
+    (∀ entry ∈ source.calls.zipIdx,
+      let ((origEnable, call), i) := entry
+      let s := m.slotIndex i
+      let slot := g.slot s
+      if (m.bucket s).length ≤ 1 then
+        substSimpPre leftF slot.enable = substSimpPre rightF origEnable ∧
+        mapMessage (substSimpPre leftF) (decodeMessage call slot.args) =
+          mapMessage (substSimpPre rightF) call
+      else
+        m.CompactedSlotCheck ctx g left right i
+          (2 + (call.args.flatMap WireValue.words).length + call.result.words.length)) ∧
+    (∀ entry ∈ source.cells.zipIdx,
+      let ((origEnable, addr, value), i) := entry
+      let idx := source.calls.length + i
+      let s := m.slotIndex idx
+      let slot := g.slot s
+      if (m.bucket s).length ≤ 1 then
+        substSimpPre leftF slot.enable = substSimpPre rightF origEnable ∧
+        substSimpPre leftF (word slot.args 2) = substSimpPre rightF addr ∧
+        (WireValue.mk value.type ((slot.args.drop 3).take value.words.length)).map (substSimpPre leftF) =
+          value.map (substSimpPre rightF)
+      else
+        m.CompactedSlotCheck ctx g left right idx (3 + value.words.length)))
+  unfold Member.PayloadCheckWith
+  simp only [source, substSimpPre_eq_identical hleft hright,
+    substSimpPre_mapMessage hleft, substSimpPre_mapMessage hright,
+    substSimpPre_wireValue hleft, substSimpPre_wireValue hright]
+
+def payloadCheckDecidableFast (g : Layout F) (m : Member F)
+    (left right leftF rightF : Nat → Polynomial F)
+    (hleft : ∀ v, leftF v = (left v).simplify) (hright : ∀ v, rightF v = (right v).simplify)
+    (ctxOpt : Option (ExclCtx F) := none)
+    (hctx : ∀ c, ctxOpt = some c → c = ExclCtx.ofConstraints m.origin.constraints := by intro _ h; cases h) :
+    Decidable (m.PayloadCheck g left right) := by
+  unfold Member.PayloadCheck
+  split
+  · match ctxOpt, hctx with
+    | some ctx, hctx =>
+        rw [← hctx ctx rfl]
+        exact payloadCheckWithDecidableFast ctx g m left right leftF rightF hleft hright
+    | none, _ =>
+        exact payloadCheckWithDecidableFast (ExclCtx.ofConstraints m.origin.constraints)
+          g m left right leftF rightF hleft hright
+  · exact decidable_of_iff
+      ((g.view m).map (substSimpPre leftF) = (ofChip m.origin).map (substSimpPre rightF))
+      (substSimpPre_payload_identical hleft hright (g.view m) (ofChip m.origin)).symm
+
 instance (sources : List (Chip F)) (g : Layout F) : Decidable (Certificate sources g) := by
-  letI (m : Member F) : Decidable (∀ p ∈ g.constraints,
-      Implied m.origin.constraints (p.subst m.embedding)) :=
-    allImpliedDecidable m.origin.constraints g.constraints m.embedding
-  letI : Decidable (Satisfies g.constraints (fun _ => (0 : F))) := by
+  let gcs := g.constraints
+  letI (m : Member F) : Decidable (
+      m.Shape ∧
+      m.name = m.origin.name ∧
+      m.origin.wellFormed = true ∧
+      (∀ n ∈ g.members, m.selector = n.selector → m = n) ∧
+      m.PayloadCheck g (g.back (some m.selector)) m.project ∧
+      m.PayloadCheck g m.embedding (fun v => .var v) ∧
+      (∀ p ∈ gcs, Implied m.origin.constraints (p.subst m.embedding)) ∧
+      (∀ n ∈ g.members, (m.embedding n.selector).Identical (.const (selected (some m.selector) n))) ∧
+      (g.activation.subst m.embedding).Identical (.const 1)) := by
+    let backMap := g.backSimpMap (some m.selector)
+    let backF : Nat → Polynomial F := fun v => backMap.getD v (.var v)
+    let embTbl := m.embeddingSimpTable
+    let embF : Nat → Polynomial F := fun v => embTbl.eval v
+    let projF : Nat → Polynomial F := m.project
+    let idF : Nat → Polynomial F := fun v => .var v
+    let ctxOpt : Option (ExclCtx F) :=
+      if m.hasCompacted then some (ExclCtx.ofConstraints m.origin.constraints) else none
+    have hctx : ∀ c, ctxOpt = some c → c = ExclCtx.ofConstraints m.origin.constraints := by
+      intro c hc
+      dsimp only [ctxOpt] at hc
+      split at hc
+      · injection hc with hc; exact hc.symm
+      · cases hc
+    letI : Decidable (m.PayloadCheck g (g.back (some m.selector)) m.project) :=
+      payloadCheckDecidableFast g m (g.back (some m.selector)) m.project backF projF
+        (g.backSimpMap_eq (some m.selector)) (fun _ => rfl) ctxOpt hctx
+    letI : Decidable (m.PayloadCheck g m.embedding (fun v => .var v)) :=
+      payloadCheckDecidableFast g m m.embedding idF embF idF m.embeddingSimpTable_eq (fun _ => rfl) ctxOpt hctx
+    letI : Decidable (∀ p ∈ gcs, Implied m.origin.constraints (p.subst m.embedding)) :=
+      allImpliedDecidableFast m.origin.constraints gcs m.embedding embF m.embeddingSimpTable_eq
+    letI (n : Member F) : Decidable ((m.embedding n.selector).Identical (.const (selected (some m.selector) n))) :=
+      decidable_of_iff (embF n.selector = .const (selected (some m.selector) n)) (by
+        simp only [embF, embTbl, Polynomial.Identical, Polynomial.normalForm, m.embeddingSimpTable_eq, Polynomial.simplify])
+    letI : Decidable ((g.activation.subst m.embedding).Identical (.const 1)) :=
+      decidable_of_iff (substSimpPre embF g.activation = .const 1) (by
+        simp only [embF, embTbl, Polynomial.Identical, Polynomial.normalForm, substSimpPre_eq m.embeddingSimpTable_eq, Polynomial.simplify])
+    infer_instance
+  letI : Decidable (Satisfies gcs (fun _ => (0 : F))) := by
     unfold Satisfies Scalar.Circuit.Satisfies
     infer_instance
   apply decidable_of_iff ((g.members.map Member.origin = sources) ∧
-    (∀ m ∈ g.members, m.Shape) ∧
-    (∀ m ∈ g.members, m.name = m.origin.name) ∧
-    (∀ m ∈ g.members, m.origin.wellFormed = true) ∧
-    (∀ m ∈ g.members, ∀ n ∈ g.members, m.selector = n.selector → m = n) ∧
-    (∀ m ∈ g.members, m.PayloadCheck g (g.back (some m.selector)) m.project) ∧
-    (∀ m ∈ g.members, m.PayloadCheck g m.embedding (fun v => .var v)) ∧
-    (∀ m ∈ g.members, ∀ p ∈ g.constraints,
-    Implied m.origin.constraints (p.subst m.embedding)) ∧
-    (∀ m ∈ g.members, ∀ n ∈ g.members,
-    (m.embedding n.selector).Identical (.const (selected (some m.selector) n))) ∧
     (∀ m ∈ g.members,
-    (g.activation.subst m.embedding).Identical (.const 1)) ∧
-    (Satisfies g.constraints (fun _ => 0)))
+      m.Shape ∧
+      m.name = m.origin.name ∧
+      m.origin.wellFormed = true ∧
+      (∀ n ∈ g.members, m.selector = n.selector → m = n) ∧
+      m.PayloadCheck g (g.back (some m.selector)) m.project ∧
+      m.PayloadCheck g m.embedding (fun v => .var v) ∧
+      (∀ p ∈ gcs, Implied m.origin.constraints (p.subst m.embedding)) ∧
+      (∀ n ∈ g.members, (m.embedding n.selector).Identical (.const (selected (some m.selector) n))) ∧
+      (g.activation.subst m.embedding).Identical (.const 1)) ∧
+    Satisfies gcs (fun _ => 0))
   constructor
-  · rintro ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
-    exact ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
+  · rintro ⟨h0, hm, h10⟩
+    exact ⟨h0,
+      fun m h => (hm m h).1,
+      fun m h => (hm m h).2.1,
+      fun m h => (hm m h).2.2.1,
+      fun m h => (hm m h).2.2.2.1,
+      fun m h => (hm m h).2.2.2.2.1,
+      fun m h => (hm m h).2.2.2.2.2.1,
+      fun m h => (hm m h).2.2.2.2.2.2.1,
+      fun m h => (hm m h).2.2.2.2.2.2.2.1,
+      fun m h => (hm m h).2.2.2.2.2.2.2.2,
+      h10⟩
   · intro h
-    exact ⟨h.sources_eq, h.shapes, h.names, h.formed, h.unique, h.project_payload, h.extend_payload, h.extend_constraints, h.extend_selectors, h.extend_activation, h.zero_constraints⟩
+    exact ⟨h.sources_eq, fun m hm =>
+      ⟨h.shapes m hm, h.names m hm, h.formed m hm, h.unique m hm,
+       h.project_payload m hm, h.extend_payload m hm, h.extend_constraints m hm,
+       h.extend_selectors m hm, h.extend_activation m hm⟩,
+      h.zero_constraints⟩
 
 namespace Certificate
 variable {sources : List (Chip F)} {g : Layout F}

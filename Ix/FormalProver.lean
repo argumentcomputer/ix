@@ -72,6 +72,12 @@ opaque Registry.system (registry : @& Registry) (program : @& Program)
 @[extern "rs_formal_program_identity"]
 opaque Program.identity (program : @& Program) : IO ByteArray
 
+/-- The 32-byte BLAKE3 digest of the fixed `kind = 0` IxVM verifying key baked
+into `program` (`MultiStark.FixedIxvmKey`), or `none` for dynamic-VK
+aggregation and other programs. -/
+@[extern "rs_formal_program_fixed_ixvm_key"]
+opaque Program.fixedIxvmKey (program : @& Program) : IO (Option ByteArray)
+
 /-- The executor `program` runs on (`interpreter`, or a linked native
 executor such as `native-ixvm`), the fingerprint a native executor generated
 from it carries, and whether it records call heights for depth circuits. -/
@@ -101,6 +107,14 @@ structure Compiler where
   identity : String
   digest : Target → String
   compile : Target → IO ByteArray
+  /-- Lowercase hex digest of the fixed-`IxVM`-VK aggregation compiler code. -/
+  fixedIxvmIdentity : Option String := none
+  /-- Program digest of a fixed-`IxVM`-VK aggregation program for `ixvmVkBytes`. -/
+  fixedIxvmDigest : ByteArray → Except String String :=
+    fun _ => .error "fixed-IxVM-VK compiler not linked"
+  /-- Compile a fixed-`IxVM`-VK aggregation package for `ixvmVkBytes`. -/
+  compileFixedIxvm : ByteArray → IO ByteArray :=
+    fun _ => throw (IO.userError "fixed-IxVM-VK compiler not linked")
 
 initialize compilerRef : IO.Ref (Option Compiler) ← IO.mkRef none
 
@@ -220,11 +234,6 @@ structure CatalogConfig where
   useCache : Bool
   writeOutputs : Bool
 
-/-- `ix compress` normalization as configured. -/
-structure NormalizeConfig where
-  device : Option Nat
-  options : JobOptions
-
 private opaque RequestNonempty : NonemptyType
 /-- What a prover executes: a claim prepared from an environment,
 or an existing witness held as compact advice. -/
@@ -285,6 +294,12 @@ opaque System.verify (system : @& System) (entry : @& String) (args : @& Array U
 @[extern "rs_formal_system_key"]
 opaque System.key (system : @& System) : IO ByteArray
 
+/-- The fixed data of a system's program, from which its fixed traces are built
+(`Ix.Cert.MultiStark.FixedTables.Source.ofBytes`): little-endian `u64`s, the table count, per
+table its row count, row width and rows, the map count, per map its input and output table. -/
+@[extern "rs_formal_system_fixed_source"]
+opaque System.fixedSource (system : @& System) : IO ByteArray
+
 /-- A system's verifying key, function index and call channel. -/
 @[extern "rs_formal_system_identity"]
 opaque System.identity (system : @& System) (recursive : Bool) : IO (ByteArray × Nat × Nat)
@@ -324,14 +339,6 @@ members' roots, and the store address of the root's proof wrapper. The root
 still has to pass the caller's acceptance check. -/
 @[extern "rs_formal_aggregate_catalog"]
 opaque aggregateCatalog (ixvm aggr : @& System) (config : @& CatalogConfig) : IO ByteArray
-
-/-- Wrap the aggregate root `proof` (an encoded `IXAGGR2` proof) of `claim`
-once more with `ix_aggr` and prove the wrap as one all-active trace shard at
-the heights of the fixed layout `layout` (`.ixl` bytes). The root is verified
-first and the normalized proof after; returns the raw normalized proof. -/
-@[extern "rs_formal_normalize_root"]
-opaque normalizeRoot (ixvm aggr : @& System) (config : @& NormalizeConfig)
-  (layout claim proof : @& ByteArray) : IO ByteArray
 
 end Ix.FormalProver
 

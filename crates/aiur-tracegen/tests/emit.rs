@@ -183,3 +183,106 @@ fn fingerprint_covers_depth_sections() {
     original.fingerprint
   );
 }
+
+#[test]
+fn arena_read_circuits_compile_with_device_arenas() {
+  use serde_json::json;
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+  let f = || json!({"kind":"field"});
+  let pair = || json!({"kind":"tuple","items":[f(),f()]});
+  let program: aiur::Program = serde_json::from_value(json!({
+    "version": 1,
+    "modulus": GOLDILOCKS,
+    "enums": [],
+    "maps": [],
+    "tables": [],
+    "functions": [{
+      "name": "root",
+      "params": [f(), f()],
+      "result": f(),
+      "registers": 6,
+      "code": [
+        {"op":"hint","channel":"ixvm.io.read","type":f(),"key_type":pair(),"key":[0,1],"dest":[2]},
+        {"op":"hint","channel":"ixvm.io.read2","type":pair(),"key_type":pair(),"key":[0,1],"dest":[3,4]},
+        {"op":"literal","dest":5,"value":0},
+        {"op":"ret","value":[5]}
+      ]
+    }],
+    "entries": [{"name":"root","function":0,"inputs":[f(),f()],"output":f()}]
+  }))
+  .unwrap();
+  let writes: Vec<_> = (0..6)
+    .map(|i| json!({"column": i, "source": i, "guard": {"const": 1}}))
+    .collect();
+  let artifact: TraceArtifact = serde_json::from_value(json!({
+    "version": 3,
+    "modulus": GOLDILOCKS,
+    "functions": [{
+      "name": "root",
+      "chip": "root",
+      "witnesses": 6,
+      "inputs": [0, 1],
+      "output": [5],
+      "steps": [
+        {
+          "guard": {"const": 1},
+          "action": {
+            "op": "hint",
+            "channel": "ixvm.io.read",
+            "instruction": 0,
+            "type": f(),
+            "key_type": pair(),
+            "key": [{"var": 0}, {"var": 1}],
+            "dest": [2]
+          }
+        },
+        {
+          "guard": {"const": 1},
+          "action": {
+            "op": "hint",
+            "channel": "ixvm.io.read2",
+            "instruction": 1,
+            "type": pair(),
+            "key_type": pair(),
+            "key": [{"var": 0}, {"var": 1}],
+            "dest": [3, 4]
+          }
+        }
+      ],
+      "writes": writes
+    }],
+    "chips": [{
+      "name": "root",
+      "width": 7,
+      "activation": 6,
+      "inputs": [0, 1],
+      "output": [{"var": 5}],
+      "constraints": [{"mul": [{"var": 6}, {"sub": [{"const": 1}, {"var": 6}]}]}],
+      "sends": [],
+      "memory": []
+    }]
+  }))
+  .unwrap();
+  let described = describe((program, artifact));
+  let emitted = emit(&described, &Selection::All, "arena").unwrap();
+  assert!(emitted.skipped.is_empty(), "{:?}", emitted.skipped);
+  assert_eq!(emitted.circuits.len(), 1);
+  let src = &emitted.circuits[0].source;
+  assert!(src.contains("struct AiurArena {"), "{src}");
+  assert!(src.contains("const AiurArena* arenas"), "{src}");
+  assert!(src.contains("uint64_t arena_count"), "{src}");
+  assert!(src.contains("arenas.arenas[channel]"), "{src}");
+  assert!(src.contains("1ull > arena->len - offset"), "{src}");
+  assert!(src.contains("2ull > arena->len - offset"), "{src}");
+  assert!(src.contains("arena->words[offset + 1u]"), "{src}");
+  assert!(src.contains("arena->bytes[offset + 1u]"), "{src}");
+  assert!(src.contains("ERROR_HINT_DOMAIN"), "{src}");
+  let files =
+    aiur_tracegen::bundle::sources(&described, "arena", "// Arena test.\n")
+      .unwrap();
+  let (_, binding) = files.last().unwrap();
+  assert!(
+    binding.contains("arenas: *const ::core::ffi::c_void, arena_count: u64"),
+    "{binding}"
+  );
+}

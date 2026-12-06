@@ -42,17 +42,17 @@ import LSpec
   - `selected`: the selected closure (`collectSelectedDeps`, what
     `ix compile --consts` takes: recursors, whole logical units, checker
     and literal support). Every address must match, and the certified
-    checker (IxC, `rsCheckIxonFFI`) accepts or types the seed in that
+    checker (IxCK, `rsCheckIxonFFI`) accepts or types the seed in that
     artifact.
   - `pack`: `ix pack` (`rsPackEnv`) of the bound reference to each
-    auxiliary seed keeps the seed's address, and IxC accepts or types the
+    auxiliary seed keeps the seed's address, and IxCK accepts or types the
     seed in the bundle.
 
   And `twin` (`twinRecursorCheck`): a closure that is not closed over its
   recursors can meet the compile's recursor check on alpha-equivalent
   families, which refuses it whole; closed over them it compiles.
 
-  Only the `selected` and `pack` artifacts are type-checked. IxC declines an
+  Only the `selected` and `pack` artifacts are type-checked. IxCK declines an
   inductive block without its recursor (a block of several types at the
   reader, `reader: inductive block without a recursor in the input`; a block
   of one type at the checker; `Ix.EnvScope.ClosureOptions.recursors`),
@@ -218,7 +218,7 @@ def compileClosure (env : Lean.Environment) (dir : System.FilePath)
 
 /-- The certified checker's verdict on `seed` in the artifact at `path`
     (`rsCheckIxonFFI`: `ix check-lean`'s selected check), as failure
-    messages: none when IxC accepts or types it. -/
+    messages: none when IxCK accepts or types it. -/
 def checkSeed (path : System.FilePath) (seed : Lean.Name) : IO (Array String) := do
   let results ← rsCheckIxonFFI path.toString #[seed] #[true] true ""
   return match results[0]? with
@@ -439,8 +439,8 @@ def runLeg (env : Lean.Environment) (dir : System.FilePath) (ref : Ixon.Env)
     ({classes.size} distinct closures, {(← IO.monoMsNow) - t0} ms)"
   return failed
 
-def suite : List TestSeq := [
-  .individualIO "aux addresses are closure-invariant" none (do
+def suite : LSpec.Spec := do
+  it "aux addresses are closure-invariant" do
     let env ← get_env!
     let fx := `Tests.Ix.Compile.AuxiliaryClosureCanon.Fx
     let seeds := (env.constants.toList.filterMap fun (n, _) =>
@@ -455,7 +455,7 @@ def suite : List TestSeq := [
     let ref ← match ← compileClosure env dir "ref"
         (Ix.EnvScope.collectSelectedDepsWith env units seeds.toList) (bind := true) with
       | .ok e => pure e
-      | .error e => throw (IO.userError s!"reference compile: {e}")
+      | .error e => fail s!"reference compile: {e}"
     IO.println s!"[canon-closure-aux] reference: {seeds.size} seeds, {ref.named.size} names, \
       bound ({(← IO.monoMsNow) - t0} ms); files in {dir}"
     -- Leg 1, the closure producers (`collectDeps`): every address is the
@@ -467,7 +467,7 @@ def suite : List TestSeq := [
     let f2 ← runLeg env dir ref "raw" seeds (fun s => rawDeps env [s]) (fun _ => none)
       (support? := some support)
     -- Leg 3, the selected closure (`ix compile --consts`), self-contained
-    -- for IxC: every address is the reference's, and the seed type-checks.
+    -- for IxCK: every address is the reference's, and the seed type-checks.
     let f3 ← runLeg env dir ref "selected" seeds
       (fun s => Ix.EnvScope.collectSelectedDepsWith env units [s]) (fun _ => none)
       (check := true) (support? := some support)
@@ -508,12 +508,8 @@ def suite : List TestSeq := [
     let twinErrors := twinRecursorCheck env
     for e in twinErrors do IO.println s!"[canon-closure-aux] FAIL {e}"
     IO.println s!"[canon-closure-aux] twin: {if twinErrors.isEmpty then "ok" else "FAIL"}"
-    let n := 3 * seeds.size + auxSeeds.size + 1
     let failed := f1 + f2 + f3 + f4 + (if twinErrors.isEmpty then 0 else 1)
     if failed == 0 then IO.FS.removeDirAll dir
-    return (failed == 0, n - failed, n,
-      if failed == 0 then none else some s!"{failed} seed check(s) failed"))
-    .done
-]
+    expect (failed == 0) s!"{failed} seed check(s) failed"
 
 end Tests.Ix.Compile.AuxiliaryClosureCanon

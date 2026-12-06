@@ -1,0 +1,116 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `array-qsort`, rung K4.
+
+   Ports ArrayQsortBench.mkArray, scanRight, scanLeft, hoareLoop,
+   partition (median of three, Hoare), qsortAux, qsort, isSorted,
+   checksum and `entry` from
+   IxCC/benchmarks/fixtures/array-qsort/ArrayQsort.lean, with the same
+   fuel arguments; scanRight, scanLeft, hoareLoop and the loops are
+   tail-recursive, and qsortAux makes one non-tail and one tail call, as
+   in Lean.
+
+   Data: Lean's uniquely owned `Array UInt32` is one `int Array.array`
+   updated in place (`swapIfInBounds` is two Array.update; every swap in
+   the program is in bounds). Lean threads the array through hoareLoop,
+   partition and qsortAux and returns it (with the pivot index from the
+   first two); here those functions update the one array and return only
+   the index (or unit), because the returned array would be the same
+   object. mkArray fills a preallocated array where Lean pushes into one
+   with capacity n.
+
+   Numbers: Lean `UInt32` is `int`, reduced mod 2^32 where Lean's
+   arithmetic wraps (the LCG step s * 1664525 + 1013904223, which stays
+   below 2^61 before the reduction); comparisons are on the values, which
+   Lean compares as unsigned. Lean `Nat` is `int`. Every Nat subtraction
+   in the program is on a non-negative difference (hi - i, j - lo, j' - 1,
+   hi - lo, size - 1 at their call sites), so plain `int` subtraction
+   equals Lean's.
+
+   Deviations: only the array threading described above.
+
+   I/O: ./array_qsort N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/array-qsort/array_qsort.cml > array_qsort.S
+     $BENCH_GCC -O2 -o array_qsort array_qsort.S $BENCH_CAKE_FFI -lm *)
+
+fun mk_array_loop arr n i s =
+  if i < n then
+    let val s = (s * 1664525 + 1013904223) mod 4294967296
+    in Array.update arr i s; mk_array_loop arr n (i + 1) s end
+  else arr;
+
+fun mk_array n = mk_array_loop (Array.array n 0) n 0 123456789;
+
+fun swap arr i j =
+  let val x = Array.sub arr i val y = Array.sub arr j
+  in Array.update arr i y; Array.update arr j x end;
+
+fun scan_right arr pivot fuel i =
+  if fuel = 0 then i
+  else if Array.sub arr i < pivot then scan_right arr pivot (fuel - 1) (i + 1)
+  else i;
+
+fun scan_left arr pivot fuel j =
+  if fuel = 0 then j
+  else if Array.sub arr j > pivot then scan_left arr pivot (fuel - 1) (j - 1)
+  else j;
+
+fun hoare_loop arr lo hi pivot fuel i j =
+  if fuel = 0 then j
+  else if i > j then j
+  else
+    let
+      val i' = scan_right arr pivot (hi - i) i
+      val j' = scan_left arr pivot (j - lo) j
+    in
+      if i' >= j' then j'
+      else (swap arr i' j'; hoare_loop arr lo hi pivot (fuel - 1) (i' + 1) (j' - 1))
+    end;
+
+fun partition arr lo hi =
+  let
+    val mid = lo + (hi - lo) div 2
+    val _ = if Array.sub arr mid < Array.sub arr lo then swap arr lo mid else ()
+    val _ = if Array.sub arr hi < Array.sub arr lo then swap arr lo hi else ()
+    val _ = if Array.sub arr hi < Array.sub arr mid then swap arr mid hi else ()
+    val pivot = Array.sub arr mid
+  in hoare_loop arr lo hi pivot (hi - lo + 1) lo hi end;
+
+fun qsort_aux fuel arr lo hi =
+  if fuel = 0 then ()
+  else if lo >= hi then ()
+  else
+    let val p = partition arr lo hi in
+      qsort_aux (fuel - 1) arr lo p;
+      qsort_aux (fuel - 1) arr (p + 1) hi
+    end;
+
+fun qsort arr =
+  let val n = Array.length arr
+  in (if n <= 1 then () else qsort_aux n arr 0 (n - 1)); arr end;
+
+fun is_sorted_loop arr stop i =
+  if i < stop then
+    (if Array.sub arr i > Array.sub arr (i + 1) then False else is_sorted_loop arr stop (i + 1))
+  else True;
+
+fun is_sorted arr =
+  let val n = Array.length arr
+  in if n <= 1 then True else is_sorted_loop arr (n - 1) 0 end;
+
+fun checksum_loop arr n i h =
+  if i < n then checksum_loop arr n (i + 1) ((h * 31 + Array.sub arr i) mod 1000000007)
+  else h;
+
+fun checksum arr = checksum_loop arr (Array.length arr) 0 0;
+
+fun entry n =
+  let val arr = qsort (mk_array n)
+  in if is_sorted arr then Array.length arr * 1000000007 + checksum arr else 0 end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => let val r = entry n in TextIO.print (Int.toString r ^ "\n") end
+       | None => (TextIO.print_err "usage: array-qsort N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: array-qsort N\n"; Runtime.exit 1);

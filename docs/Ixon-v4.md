@@ -21,10 +21,10 @@ v4. The byte-level reference is [Ixon](Ixon.md).
 
 See the [text format](ixon-text-v3.md) and the
 [resource checker](resource-checking.md) for supported behavior and checking
-limits, and the [consumer handoff](compilatrix-ixon-v3.md) for migration
+limits, and the [consumer handoff](archive/compilatrix-ixon-v3.md) for migration
 fixtures. Native resource claims are implemented. IxVM checks erased Lean
 typing and explicitly rejects resource-proof requests. The
-[v3 verification record](ixon-v3-verification.md) lists the gates executed
+[v3 verification record](archive/ixon-v3-verification.md) lists the gates executed
 for the contract model.
 
 The IxVM program has its own codec (`IxVM/IxVM/Source/IxonDeserialize.lean`,
@@ -259,7 +259,7 @@ previous one ends, so the code is bijective. Values below 128, 32 or 8 (for
 `f` = 0, 2 or 4) encode to the same single byte as v3's Tag0, Tag2 or Tag4.
 Larger values encode differently: for example, `Share(8)` is `B8 00`, and the
 Resource claim tag is `E8 01`. The Lean proofs of injectivity, canonicity
-and rejection are in `IxC/Ixon/Verify/TagN.lean`.
+and rejection are in `IxCK/Ixon/Verify/TagN.lean`.
 
 **Canonical sharing.** A constant's sharing table, and every `Share`
 occurrence, is determined by its expanded anonymous expressions. It is the

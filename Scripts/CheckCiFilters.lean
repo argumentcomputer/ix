@@ -5,13 +5,20 @@ import Std.Data.HashSet
 
 Verifies that `.github/workflows/ci.yml`'s `dorny/paths-filter` glob lists cover every
 project source file in the pinned SHA-256 definitional closure manifests, as well as the
-manifest files themselves and the trust-surface root files fenced by `kernel-trust-surface`:
+manifest files themselves, key security-critical Rust/Lean/Solidity paths, and the
+transitive project import closures of CI `leanchecker` roots and compiler/circuit packages:
 
 * `Tests/Fixtures/circuit-composed-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/security-128-closure-manifest.txt` (required) → `refinement:` filter;
+* `Tests/Fixtures/statement-closure-manifest.txt` (required) → `refinement:` filter;
+* `Tests/Fixtures/aiur-compression-closure-manifest.txt` (required) → `refinement:` filter;
+* `Tests/Fixtures/release-05-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/compile-correct-closure-manifest.txt` (checked when present) → `kernel:` filter;
 * `Tests/Fixtures/check-bytes-closure-manifest.txt` (checked when present) → `kernel:` filter;
-* `Ix/Address/Admission.lean` and `Ix/KernelDisplay/Peek.lean` → `kernel:` filter.
+* `Tests/Fixtures/ixvm-c-closure-manifest.txt` (required) → `ixcc-aiur:` filter;
+* `Ix/Address/Admission.lean` and `Ix/KernelDisplay/Peek.lean` → `kernel:` filter;
+* `IxCC`, `IxCCAiur` (including `IxCCAiur.IxVM.{Soundness,Fixtures,Schedule}`), and
+  `crates/ixvm` compiled-ABI paths → `ixcc:`, `ixcc-aiur:`, `rust:`, and `cuda:` filters.
 
 Usage:
   `lean --run Scripts/CheckCiFilters.lean [--self-test]`
@@ -141,12 +148,14 @@ def parseCiFilters (yaml : String) : Except String (Std.HashMap String (Array St
 /-- Top-level module prefixes belonging to this repository (external dependencies such as
 `Init`, `Std`, `Lean`, `Mathlib`, `Batteries`, `Blake3` are excluded). -/
 def projectRoots : List String :=
-  ["Ix", "IxC", "IxSharingVerify", "Aiur", "IxVM", "MultiStark", "IxVMRefinement",
-   "Models", "IxSetTheoryModel", "Tests"]
+  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM", "MultiStark", "IxVMRefinement",
+   "Models", "IxSetTheoryModel", "IxKernelBridge",
+   "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxCCAiur",
+   "Tests"]
 
 /-- Nested workspace packages whose `M.X` modules live under `M/M/X.lean`. -/
 def nestedPackageRoots : List String :=
-  ["Aiur", "IxVM", "MultiStark"]
+  ["Aiur", "IxVM", "MultiStark", "IxCC"]
 
 /-- Whether a Lean module name belongs to this repository. -/
 def isProjectModule (modName : String) : Bool :=
@@ -155,15 +164,25 @@ def isProjectModule (modName : String) : Bool :=
 
 /-- Convert a project Lean module name (`A.B.C`) to its repository-relative `.lean` path,
 accounting for nested packages (`Aiur.X` → `Aiur/Aiur/X.lean`,
-`IxSetTheoryModel.X` → `Models/SetTheory/IxSetTheoryModel/X.lean`, etc.). -/
+`IxCC.X` → `IxCC/IxCC/X.lean`, `IxCCTests.X` → `IxCC/IxCCTests/X.lean`,
+`IxCCAiur.Compression.X` → `IxCCAiur/Compression/X.lean`,
+`IxCCAiur.Examples.X` → `IxCCAiur/Examples/X.lean`,
+`IxCCAiur.X` → `IxCCAiur/IxCCAiur/X.lean`,
+`IxSetTheoryModel.X` → `Models/SetTheory/IxSetTheoryModel/X.lean`,
+`IxKernelBridge.X` → `Models/KernelBridge/IxKernelBridge/X.lean`, etc.). -/
 def moduleToSourcePath (modName : String) : String :=
   let parts := modName.splitOn "."
   let rel := "/".intercalate parts ++ ".lean"
-  match parts.head? with
-  | some "IxSetTheoryModel" => "Models/SetTheory/" ++ rel
-  | some root =>
+  match parts with
+  | "IxSetTheoryModel" :: _ => "Models/SetTheory/" ++ rel
+  | "IxKernelBridge" :: _ => "Models/KernelBridge/" ++ rel
+  | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ | "IxCCTranslate" :: _ => "IxCC/" ++ rel
+  | "IxCCAiur" :: "Compression" :: _ => rel
+  | "IxCCAiur" :: "Examples" :: _ => rel
+  | "IxCCAiur" :: _ => "IxCCAiur/" ++ rel
+  | root :: _ =>
     if nestedPackageRoots.contains root then root ++ "/" ++ rel else rel
-  | none => rel
+  | [] => rel
 
 /-- Extract all imported module names from a Lean source file's header (handling
 nested block comments `/- ... -/`, line comments `-- ...`, `module`,
@@ -272,14 +291,14 @@ def selfCheck : IO Unit := do
   if globMatch "Ix/Claim*.lean" "Ix/Claim/Foo.lean" then
     throw <| IO.userError "self-test failed: `*` crossed `/`"
   -- Trailing `**`
-  unless globMatch "IxC/**" "IxC/Kernel/Admission.lean" do
-    throw <| IO.userError "self-test failed: IxC/** deep match"
-  unless globMatch "IxC/**" "IxC/Kernel.lean" do
-    throw <| IO.userError "self-test failed: IxC/** shallow match"
-  if globMatch "IxC/**" "IxC.lean" then
-    throw <| IO.userError "self-test failed: IxC/** matched sibling file"
-  if globMatch "IxC/**" "IxC" then
-    throw <| IO.userError "self-test failed: IxC/** matched bare directory"
+  unless globMatch "IxCK/**" "IxCK/Kernel/Admission.lean" do
+    throw <| IO.userError "self-test failed: IxCK/** deep match"
+  unless globMatch "IxCK/**" "IxCK/Kernel.lean" do
+    throw <| IO.userError "self-test failed: IxCK/** shallow match"
+  if globMatch "IxCK/**" "IxCK.lean" then
+    throw <| IO.userError "self-test failed: IxCK/** matched sibling file"
+  if globMatch "IxCK/**" "IxCK" then
+    throw <| IO.userError "self-test failed: IxCK/** matched bare directory"
   -- Leading and interior `**`
   unless globMatch "**/*.rs" "lib.rs" && globMatch "**/*.rs" "crates/ix/src/lib.rs" do
     throw <| IO.userError "self-test failed: **/*.rs"
@@ -294,14 +313,28 @@ def selfCheck : IO Unit := do
     ("Ix.Ixon", "Ix/Ixon.lean"),
     ("Ix.Environment", "Ix/Environment.lean"),
     ("Ix.Address.Admission", "Ix/Address/Admission.lean"),
-    ("IxC.Kernel.Admission", "IxC/Kernel/Admission.lean"),
+    ("IxCK.Kernel.Admission", "IxCK/Kernel/Admission.lean"),
     ("Aiur.Generic.AST", "Aiur/Aiur/Generic/AST.lean"),
     ("IxVM.Source", "IxVM/IxVM/Source.lean"),
     ("MultiStark.Basic", "MultiStark/MultiStark/Basic.lean"),
     ("IxVMRefinement.Endpoint.ComposedResidual", "IxVMRefinement/Endpoint/ComposedResidual.lean"),
     ("IxSharingVerify.CanonicalMeaning", "IxSharingVerify/CanonicalMeaning.lean"),
     ("Models.SetTheory.IxSetTheoryModel.Carneiro", "Models/SetTheory/IxSetTheoryModel/Carneiro.lean"),
-    ("IxSetTheoryModel.Audit", "Models/SetTheory/IxSetTheoryModel/Audit.lean")]
+    ("IxSetTheoryModel.Audit", "Models/SetTheory/IxSetTheoryModel/Audit.lean"),
+    ("IxKernelBridge.Audit", "Models/KernelBridge/IxKernelBridge/Audit.lean"),
+    ("IxCC", "IxCC/IxCC.lean"),
+    ("IxCC.Recheck.Run", "IxCC/IxCC/Recheck/Run.lean"),
+    ("IxCC.Anf.Specialize", "IxCC/IxCC/Anf/Specialize.lean"),
+    ("IxCCTests.Recheck.Artifacts.Fib", "IxCC/IxCCTests/Recheck/Artifacts/Fib.lean"),
+    ("IxCCTests.Recheck.Artifacts.Gcd", "IxCC/IxCCTests/Recheck/Artifacts/Gcd.lean"),
+    ("IxCCGrounding.Fence", "IxCC/IxCCGrounding/Fence.lean"),
+    ("IxCCCorrect.Fence", "IxCC/IxCCCorrect/Fence.lean"),
+    ("IxCCTranslate.Core", "IxCC/IxCCTranslate/Core.lean"),
+    ("IxCCAiur.Audit", "IxCCAiur/IxCCAiur/Audit.lean"),
+    ("IxCCAiur.IxVM.Soundness", "IxCCAiur/IxCCAiur/IxVM/Soundness.lean"),
+    ("IxCCAiur.IxVM.Fixtures", "IxCCAiur/IxCCAiur/IxVM/Fixtures.lean"),
+    ("IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur/Compression/CompressWrapSpec.lean"),
+    ("IxCCAiur.Examples.MultiStarkV6Pure", "IxCCAiur/Examples/MultiStarkV6Pure.lean")]
   for (modName, want) in expectedPaths do
     let got := moduleToSourcePath modName
     unless got == want do
@@ -310,10 +343,10 @@ def selfCheck : IO Unit := do
   let sampleLean :=
     "/- block comment import Fake.One -/\n" ++
     "module public import Init.Core import Ix.HostAdmission -- import Fake.Two\n" ++
-    "private meta import all IxC.Kernel.Audit.Roots\n" ++
+    "private meta import all IxCK.Kernel.Audit.Roots\n" ++
     "def body := \"import Fake.Three\"\n"
   let parsedImps := parseLeanImports sampleLean
-  unless parsedImps == #["Init.Core", "Ix.HostAdmission", "IxC.Kernel.Audit.Roots"] do
+  unless parsedImps == #["Init.Core", "Ix.HostAdmission", "IxCK.Kernel.Audit.Roots"] do
     throw <| IO.userError s!"self-test failed: parseLeanImports = {parsedImps}"
   -- YAML filter parser
   let sampleYaml :=
@@ -321,7 +354,7 @@ def selfCheck : IO Unit := do
     "        with:\n" ++
     "          filters: |\n" ++
     "            kernel:\n" ++
-    "              - 'IxC/**'\n" ++
+    "              - 'IxCK/**'\n" ++
     "              - 'Ix/Address/Admission.lean' # hash impl\n" ++
     "            refinement:\n" ++
     "              - 'Aiur/**'\n" ++
@@ -330,7 +363,7 @@ def selfCheck : IO Unit := do
   match parseCiFilters sampleYaml with
   | .error e => throw <| IO.userError s!"self-test failed: parseCiFilters error: {e}"
   | .ok parsed =>
-    unless parsed.getD "kernel" #[] == #["IxC/**", "Ix/Address/Admission.lean"] do
+    unless parsed.getD "kernel" #[] == #["IxCK/**", "Ix/Address/Admission.lean"] do
       throw <| IO.userError s!"self-test failed: unexpected kernel globs: {parsed.getD "kernel" #[]}"
     unless parsed.getD "refinement" #[] == #["Aiur/**", "Ix/Ixon.lean"] do
       throw <| IO.userError s!"self-test failed: unexpected refinement globs: {parsed.getD "refinement" #[]}"
@@ -356,8 +389,6 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("rustfmt.toml", "rust"),
   ("crates/stark-shrinker/Cargo.toml", "rust"),
   ("crates/stark-shrinker/Cargo.toml", "cuda"),
-  ("tools/gnark/circuit.go", "gnark"),
-  ("tools/gnark/circuit.go", "rust"),
   ("contracts/plonk/src/PlonkVerifier.sol", "contracts"),
   ("contracts/groth16/src/IxGroth16Verifier.sol", "contracts"),
   ("c/common.h", "rust"),
@@ -366,14 +397,44 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Aiur/c/execution.c", "formal"),
   ("Scripts/FriSecurity.lean", "host"),
   ("Scripts/FriSecurity.lean", "formal"),
+  ("Scripts/VerifyMultiStark.lean", "host"),
+  ("Scripts/VerifyMultiStark.lean", "formal"),
+  ("Tests/Fixtures/release-05-closure-manifest.txt", "formal"),
+  ("crates/stark-shrinker/tests/param_mirror.rs", "rust"),
+  ("crates/stark-shrinker/tests/param_mirror.rs", "formal"),
   ("Scripts/CheckFormalKeys.lean", "formal"),
   ("Scripts/CheckAiurCompressionFixtures.lean", "formal"),
+  ("Scripts/KernelReplay.lean", "kernel"),
+  ("Scripts/KernelReplay.lean", "refinement"),
+  ("Scripts/KernelReplay.lean", "formal"),
+  ("Scripts/KernelReplay.lean", "ixcc"),
+  ("Scripts/KernelReplay.lean", "ixcc-aiur"),
+  ("Scripts/KernelReplay.lean", "kernel-bridge"),
+  ("ModeRepairTests/lakefile.lean", "kernel"),
+  ("ModeRepairTests/Main.lean", "kernel"),
+  ("IxCC/IxCCTests/Recheck/Artifacts/Fib.lean", "ixcc-aiur"),
+  ("IxCC/IxCCTests/Recheck/Artifacts/Gcd.lean", "ixcc-aiur"),
+  ("IxCC/IxCCTests/Recheck/Artifacts/EvenOdd.lean", "ixcc-aiur"),
+  ("IxCC/IxCCTests/Recheck/Artifacts/Sfib.lean", "ixcc-aiur"),
+  ("IxCC/IxCCTests/Recheck/Artifacts/Tak.lean", "ixcc-aiur"),
+  ("IxCC/IxCCTests/Fixtures/K1.lean", "ixcc-aiur"),
+  ("IxCCAiur/Compression/CompressWrapSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/Compression/KzgPairingSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/Examples/MultiStarkV6Pure.lean", "ixcc-aiur"),
+  (".github/workflows/ci.yml", "ixcc"),
+  (".github/workflows/ci.yml", "ixcc-aiur"),
+  (".github/workflows/ci.yml", "kernel-bridge"),
+  ("Tests/Ix/Kernel/TrustSurface.lean", "kernel"),
+  ("Tests/Ix/Kernel/TrustSurface.lean", "refinement"),
+  ("Tests/Ix/Kernel/TrustSurface.lean", "host"),
+  ("Ix/Aiur/Parameters.lean", "rust"),
   ("Ix/Aiur/Parameters.lean", "formal"),
   ("Ix/Aiur/Parameters.lean", "refinement"),
   ("Ix/MultiStark/Wire.lean", "formal"),
   ("Ix/MultiStark/Wire.lean", "refinement"),
   ("Tests/FormalChecks/Common.lean", "formal"),
   ("Tests/Fixtures/MultiStark/sample.bin", "formal"),
+  ("Tests/Fixtures/fri-security/ixvm-2p23.json", "formal"),
   ("Tests/Ix/Kernel/ModelLaws.lean", "formal"),
   ("Ix/HostAdmission.lean", "kernel"),
   ("Ix/HostAdmission.lean", "refinement"),
@@ -386,14 +447,176 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Ix/Compile/FrontEnd.lean", "refinement"),
   ("Ix/CompileCert/Emission.lean", "refinement"),
   ("Ix/LeanIngress/Expr.lean", "refinement"),
-  ("Ix/Sharing/Canon.lean", "refinement")]
+  ("Ix/Sharing/Canon.lean", "refinement"),
+  ("IxCC/IxCC/Anf/Specialize.lean", "ixcc"),
+  ("IxCC/IxCC/Anf/Specialize.lean", "ixcc-aiur"),
+  ("IxCC/IxCC/Ground/Pipeline.lean", "ixcc"),
+  ("IxCC/IxCC/Ground/Pipeline.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/AxiomsTreeSemantics.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CodecBytesBoundSound.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CertifiedBindings23.lean", "ixcc-aiur"),
+  ("IxCC/IxCC/Anf/Defun.lean", "ixcc"),
+  ("IxCC/IxCC/Anf/Defun.lean", "ixcc-aiur"),
+  ("IxCC/IxCC/Src/Relevance/Check.lean", "ixcc"),
+  ("IxCC/IxCC/Src/Relevance/Check.lean", "ixcc-aiur"),
+  ("IxCCAiur/lakefile.toml", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Wire.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/IxonWire.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/ClaimVerify.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Entry.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Schedule.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Soundness.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/EvalSound.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/PrimEqnsBridge.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/WireLift.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/VerifySemantics.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/ConsistencyCorollary.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/ConditionalSound.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/PartitionGlue.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/RuntimeAudit.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/PureVerify.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Fixtures.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/FirPassCompose.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/InlineFuseCheck.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/InlineFuseDriverBridge.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BoundSound.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CodecBytesBoundSound.lean", "ixcc-aiur"),
+  ("IxCC/IxCC/Recheck/Proof/StructuredFront.lean", "ixcc"),
+  ("IxCC/IxCC/Recheck/Proof/StructuredFront.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/TypedWordBackward.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxonSchedule.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/FuelErase.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/DeadFieldErase.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/SplitFastpath.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/PolyFunSpecialize.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/PolyShapeInfer.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/PtrEqReflect.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/KernelPrimSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/KernelPrimLink.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BytesPrimSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BytesPrimLink.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CodecPrimSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CodecPrimLink.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/ContainerPrimSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/ContainerPrimLink.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BigNatLower.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BigNatProof.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BigNatWholeProof.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BigNatChainBridge.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/ParamsEntrySound.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVMCertChain.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/LinkPasses.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CertifiedBuild.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/ClosureManifest.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/CompiledEndToEnd.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/CompiledDriverBridge.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/GeneralDriverSound.lean", "ixcc-aiur"),
+  ("IxCCAiur/tests/certified-ixvm-gate.sh", "ixcc-aiur"),
+  ("IxCCAiur/tests/certified-ixvm-gate/PolicyCheck.lean", "ixcc-aiur"),
+  ("Tests/Fixtures/ixvm-c-closure-manifest.txt", "ixcc-aiur"),
+  ("Aiur/Aiur/Optimized/Vectorize/Plan.lean", "formal"),
+  ("Aiur/Aiur/Optimized/Vectorize/Plan.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/Blake3KeyedSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CompressionIntrinsicsProof.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Audit/RebaseAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/SilentAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/IndexedAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/TrieAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/FinalAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/DeclWeakenAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/PartitionAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/Utf8NatAudit.lean", "kernel"),
+  ("IxCK/Kernel/Checker/Utf8Nat.lean", "kernel"),
+  ("IxCK/Kernel/Checker/Utf8Nat.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Verify/Utf8Nat.lean", "kernel"),
+  ("IxCK/Kernel/Rules/ThmBlind.lean", "kernel"),
+  ("IxCK/Kernel/Verify/CoreFastThmBlind.lean", "kernel"),
+  ("IxCK/Kernel/Model/PartitionCoherence.lean", "kernel"),
+  ("IxCK/Kernel/Binding/Audit.lean", "kernel"),
+  ("IxCK/Kernel/Binding/Witness.lean", "kernel"),
+  ("IxCK/Kernel/Binding/BitVecEqns.lean", "kernel"),
+  ("IxCK/Kernel/Binding/BitVecEqns.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/EqFast.lean", "kernel"),
+  ("IxCK/Kernel/Checker/EqFast.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/SubstFast.lean", "kernel"),
+  ("IxCK/Kernel/Checker/SubstFast.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/CoreHelpers.lean", "kernel"),
+  ("IxCK/Kernel/Checker/CoreHelpers.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/PrimOps.lean", "kernel"),
+  ("IxCK/Kernel/Checker/PrimOps.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/CoreFinal.lean", "kernel"),
+  ("IxCK/Kernel/Checker/CoreFinal.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/FinalCheck.lean", "kernel"),
+  ("IxCK/Kernel/Checker/FinalCheck.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/TrieCheck.lean", "kernel"),
+  ("IxCK/Kernel/Checker/TrieCheck.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Rules/PrimEqn.lean", "kernel"),
+  ("IxCK/Kernel/Verify/PrimOps.lean", "kernel"),
+  ("IxCK/Kernel/Env/FinalEnv.lean", "kernel"),
+  ("IxCK/Kernel/Env/FinalEnv.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Env/KeyTrie.lean", "kernel"),
+  ("IxCK/Kernel/Env/KeyTrie.lean", "ixcc-aiur"),
+  ("Ix/Ixon/CircuitMeta.lean", "host"),
+  ("Ix/Ixon/CircuitMeta.lean", "kernel"),
+  ("Ix/Ixon/CircuitMeta.lean", "ixcc-aiur"),
+  ("Ix/Compile/CircuitContract/Attr.lean", "ixcc-aiur"),
+  ("Ix/Compile/CircuitContract/IxonMeta.lean", "host"),
+  ("Ix/Compile/CircuitContract/IxonMeta.lean", "ixcc-aiur"),
+  ("MultiStark/MultiStark/FixedIxvmKey.lean", "formal"),
+  ("MultiStark/MultiStark/FixedIxvmKey.lean", "refinement"),
+  ("MultiStark/MultiStark/Modules/FixedIxvmKey.lean", "formal"),
+  ("MultiStark/MultiStark/Modules/FixedIxvmKey.lean", "refinement"),
+  ("Ix/Cert/Aggr/FixedIxvmKey.lean", "formal"),
+  ("Ix/Cert/Aggr/FixedIxvmKey.lean", "refinement"),
+  ("Ix/Cert/Aggr/CompiledLeaf.lean", "formal"),
+  ("Ix/Cert/Aggr/CompiledLeaf.lean", "refinement"),
+  ("Scripts/CheckCiFilters.lean", "ixcc-aiur"),
+  ("crates/ixon/src/circuit_meta.rs", "rust"),
+  ("crates/ixon/src/circuit_meta.rs", "cuda"),
+  ("crates/ixvm/src/pin.rs", "rust"),
+  ("crates/ixvm/src/pin.rs", "cuda"),
+  ("crates/ixvm/src/pin.rs", "ixcc-aiur"),
+  ("crates/ixvm/src/params.rs", "rust"),
+  ("crates/ixvm/src/params.rs", "ixcc-aiur"),
+  ("crates/ixvm/src/proof.rs", "rust"),
+  ("crates/ixvm/src/proof.rs", "ixcc-aiur"),
+  ("crates/ixvm/src/fft.rs", "rust"),
+  ("crates/ixvm/src/fft.rs", "cuda"),
+  ("crates/ixvm/tests/compiled_abi.rs", "rust"),
+  ("crates/ixvm/tests/compiled_abi.rs", "cuda"),
+  ("crates/ixvm/tests/compiled_abi.rs", "ixcc-aiur"),
+  ("crates/ix-prover/src/fft_compare.rs", "rust"),
+  ("crates/ix-prover/src/fft_compare.rs", "cuda"),
+  ("crates/ix-prover/src/lazy_assumed.rs", "rust"),
+  ("crates/ix-prover/src/lazy_assumed.rs", "cuda"),
+  -- `Main.lean` imports the nested packages and the whole CLI, so every job
+  -- that builds or runs `ix` must be triggered by them.
+  ("Aiur/Aiur.lean", "host"),
+  ("IxVM/IxVM.lean", "host"),
+  ("MultiStark/MultiStark.lean", "host"),
+  ("Main.lean", "kernel"),
+  ("Ix/Cli/CompileCmd.lean", "kernel"),
+  ("MultiStark/MultiStark.lean", "kernel"),
+  ("Main.lean", "formal"),
+  ("Ix/Cli/CompileCmd.lean", "formal"),
+  (".github/fixtures/tc-parity-consts.txt", "host"),
+  ("Tests/FFIMain.lean", "ffi")]
 
 /-- `leanchecker` roots and formal-only modules whose entire transitive project
 import closure must be covered by the corresponding CI filter group. -/
 def transitiveImportChecks : Array (String × String × Array String) := #[
   ("certified-kernel leanchecker roots", "kernel", #[
-    "IxC.Kernel.Audit.Roots",
-    "IxC.Kernel.Admission.Audit",
+    "IxCK.Kernel.Audit.Roots",
+    "IxCK.Kernel.Audit.RebaseAudit",
+    "IxCK.Kernel.Audit.SilentAudit",
+    "IxCK.Kernel.Audit.IndexedAudit",
+    "IxCK.Kernel.Audit.TrieAudit",
+    "IxCK.Kernel.Audit.FinalAudit",
+    "IxCK.Kernel.Audit.DeclWeakenAudit",
+    "IxCK.Kernel.Audit.PartitionAudit",
+    "IxCK.Kernel.Audit.Utf8NatAudit",
+    "IxCK.Kernel.Binding.Audit",
+    "IxCK.Kernel.Admission.Audit",
     "Ix.Ixon.Authenticated.Audit",
     "Ix.Ixon.BlockOrder.Audit",
     "Ix.HostAdmission.Audit",
@@ -414,11 +637,27 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.IxVM.Refinement.Audit",
     "Ix.Cert.MultiStark.Security128Audit",
     "Ix.Cert.Aggr.MonolithicRom",
+    "Ix.Cert.Aggr.RecursionAudit",
+    "Ix.Cert.Aggr.RecursionChainAudit",
+    "Ix.Cert.Aggr.FixedIxvmKey",
+    "Ix.Cert.Aggr.CompiledLeaf",
     "Ix.Cert.Aggr.Security128Audit",
     "Ix.Cert.Compression.Bls12381.Audit",
     "Ix.Cert.Compression.StarkShrinkerAudit",
     "Ix.Cert.Compression.Security128Audit",
-    "Ix.Cert.Security128ClosureManifest"]),
+    "Ix.Cert.Security128ClosureManifest",
+    "Ix.Cert.AiurCompression.Audit",
+    "Ix.Cert.StatementClosureManifest",
+    "Ix.Cert.AiurCompressionClosureManifest",
+    "Ix.Cert.Release05.SecurityAudit",
+    "Ix.Cert.Release05.ParamBridge",
+    "Ix.Cert.Release05.ClosureManifest",
+    "Ix.Cert.Crypto.AxiomAudit",
+    "Ix.Cert.IxVMBridge.Audit",
+    "Ix.Cert.IxVMBridge.EndToEnd",
+    "Ix.Cert.MultiStark.FormalKeyAudit",
+    "Ix.Cert.MultiStarkSource.Audit",
+    "Ix.Cert.ProgramBridge.Audit"]),
   ("formal leanchecker roots and formal-only modules", "formal", #[
     "Aiur.Audit",
     "Ix.IxVM.ConsistencyAudit",
@@ -426,23 +665,123 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.IxVM.Refinement.Audit",
     "Ix.Cert.MultiStark.Security128Audit",
     "Ix.Cert.Aggr.MonolithicRom",
+    "Ix.Cert.Aggr.RecursionAudit",
+    "Ix.Cert.Aggr.RecursionChainAudit",
+    "Ix.Cert.Aggr.FixedIxvmKey",
+    "Ix.Cert.Aggr.CompiledLeaf",
     "Ix.Cert.Aggr.Security128Audit",
     "Ix.Cert.Compression.Bls12381.Audit",
     "Ix.Cert.Compression.StarkShrinkerAudit",
     "Ix.Cert.Compression.Security128Audit",
     "Ix.Cert.Security128ClosureManifest",
+    "Ix.Cert.AiurCompression.Audit",
+    "Ix.Cert.StatementClosureManifest",
+    "Ix.Cert.AiurCompressionClosureManifest",
+    "Ix.Cert.Release05.SecurityAudit",
+    "Ix.Cert.Release05.ParamBridge",
+    "Ix.Cert.Release05.ClosureManifest",
     "Tests.FormalPackageMain",
     "Tests.Ix.InstanceSymbols",
     "Tests.Ix.VMSource",
     "Tests.Ix.IxVM.SafeReferencesWalk",
-    "Tests.Ix.Kernel.ModelLaws"])]
+    "Tests.Ix.Kernel.ModelLaws"]),
+  ("ixcc transitive closure", "ixcc", #[
+    "IxCC",
+    "IxCC.Recheck.RunFir",
+    "IxCC.Recheck.Proof.RunFir",
+    "IxCC.Recheck.Proof.StructuredFront",
+    "IxCCGrounding.Fence",
+    "IxCCCorrect.Fence",
+    "IxCCTranslate",
+    "IxCCTranslate.Tools.DumpMain",
+    "IxCCTests.Recheck.Audit"]),
+  ("ixcc-aiur transitive closure", "ixcc-aiur", #[
+    "IxCCAiur",
+    "IxCCAiur.Audit",
+    "IxCCAiur.IxVM.CompiledEndToEnd",
+    "IxCCAiur.IxVM.CompiledDriverBridge",
+    "IxCCAiur.GeneralDriverSound",
+    "IxCCAiur.Compression.Refine.H3.CompiledE2E128",
+    "IxCCAiur.Compression.Refine.H3.CompiledIxVM128",
+    "IxCCAiur.Compression.Refine.H3.Audit",
+    "IxCCAiur.Compression.Refine.H3.Together",
+    "IxCCAiur.IxVM.Soundness",
+    "IxCCAiur.IxVM.EvalSound",
+    "IxCCAiur.IxVM.PrimEqnsBridge",
+    "IxCCAiur.IxVM.WireLift",
+    "IxCCAiur.IxVM.VerifySemantics",
+    "IxCCAiur.IxVM.ConsistencyCorollary",
+    "IxCCAiur.IxVM.ConditionalSound",
+    "IxCCAiur.IxVM.PartitionGlue",
+    "IxCCAiur.IxVM.PureVerify",
+    "IxCCAiur.IxVM.Fixtures",
+    "IxCCAiur.IxVM.RuntimeAudit",
+    "IxCCAiur.IxVM.Schedule",
+    "IxCCAiur.Translate.Front",
+    "IxCCAiur.Translate.PureVerifyBridge",
+    "IxCCAiur.Translate.Tool",
+    "IxCCAiur.Translate.CheckSlice",
+    "IxCCAiur.Translate.Slice.Root",
+    "IxCCAiur.FirPassCompose",
+    "IxCCAiur.InlineFuseCheck",
+    "IxCCAiur.InlineFuseDriverBridge",
+    "IxCCAiur.BoundSound",
+    "IxCCAiur.CodecBytesBoundSound",
+    "IxCCAiur.TypedWordBackward",
+    "IxCCAiur.FuelErase",
+    "IxCCAiur.DeadFieldErase",
+    "IxCCAiur.SplitFastpath",
+    "IxCCAiur.PolyFunSpecialize",
+    "IxCCAiur.PolyShapeInfer",
+    "IxCCAiur.PtrEqReflect",
+    "IxCCAiur.BigNatProof",
+    "IxCCAiur.BigNatWholeProof",
+    "IxCCAiur.BigNatChainBridge",
+    "IxCCAiur.ParamsEntrySound",
+    "IxCCAiur.IxVMCertChain",
+    "IxCCAiur.LinkPasses",
+    "IxCCAiur.CertifiedBuild",
+    "IxCCAiur.ClosureManifest",
+    "IxCCAiur.KernelPrimSpec",
+    "IxCCAiur.KernelPrimLink",
+    "IxCCAiur.BytesPrimSpec",
+    "IxCCAiur.BytesPrimLink",
+    "IxCCAiur.CodecPrimSpec",
+    "IxCCAiur.CodecPrimLink",
+    "IxCCAiur.ContainerPrimSpec",
+    "IxCCAiur.ContainerPrimLink",
+    "IxCCAiur.CompressionIntrinsicsProof",
+    "IxCCAiur.Blake3KeyedSpec",
+    "IxCCAiur.IxonSchedule",
+    "IxCCAiur.Main",
+    "IxCCAiur.Compression.StarkWire",
+    "IxCCAiur.Compression.CompressWrapPure",
+    "IxCCAiur.Compression.CompressWrapSpec",
+    "IxCCAiur.Compression.KzgWire",
+    "IxCCAiur.Compression.KzgPackedPure",
+    "IxCCAiur.Compression.PairingPure",
+    "IxCCAiur.Compression.KzgPairingSpec",
+    "IxCCAiur.Compression.Groth16X86",
+    "IxCCAiur.Examples.Blake3Block",
+    "IxCCAiur.Examples.CurveOpsPure",
+    "IxCCAiur.Examples.FriPure",
+    "IxCCAiur.Examples.KzgAlgebraPure",
+    "IxCCAiur.Examples.MmcsPure",
+    "IxCCAiur.Examples.MultiStarkV6Pure"]),
+  ("kernel-bridge transitive closure", "kernel-bridge", #[
+    "IxKernelBridge",
+    "IxKernelBridge.Audit"])]
 
 /-- Closure manifests to verify: `(manifestPath, ciFilterName, required)`. -/
 def manifestChecks : Array (String × String × Bool) := #[
   ("Tests/Fixtures/circuit-composed-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/security-128-closure-manifest.txt", "refinement", true),
+  ("Tests/Fixtures/statement-closure-manifest.txt", "refinement", true),
+  ("Tests/Fixtures/aiur-compression-closure-manifest.txt", "refinement", true),
+  ("Tests/Fixtures/release-05-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/compile-correct-closure-manifest.txt", "kernel", true),
-  ("Tests/Fixtures/check-bytes-closure-manifest.txt", "kernel", true)]
+  ("Tests/Fixtures/check-bytes-closure-manifest.txt", "kernel", true),
+  ("Tests/Fixtures/ixvm-c-closure-manifest.txt", "ixcc-aiur", true)]
 
 def ciWorkflowPath : System.FilePath := ".github/workflows/ci.yml"
 
@@ -496,7 +835,7 @@ def run : IO UInt32 := do
         unless matchesAny kernelGlobs p do
           IO.eprintln s!"[ci-filters] MISSING from 'kernel:' filter (required trust-surface file): {p}"
           failures := failures + 1
-    -- Required non-Lean security-critical files (Go gnark, Solidity contracts, C headers)
+    -- Required non-Lean security-critical files (Solidity contracts, C headers, Cargo/Rust configs)
     for (p, filterName) in requiredFilterCoverage do
       checkedFiles := checkedFiles + 1
       match filters[filterName]? with

@@ -1,12 +1,29 @@
 import CertiFriProofs.Theory.Oracle.FiatShamir
 import CertiFriProofs.Theory.Oracle.Collision
+import CertiFriProofs.Theory.Oracle.SpongeCommitted
+import CertiFriProofs.Exec.Stark.StateTensor
 import Ix.Cert.Aggr.Shapes
 
 /-! # Monolithic Single-Oracle ROM Extraction for Multi-Node Aggregation (`Ix.Cert.Aggr.MonolithicRom`)
 
-Eliminates the `-log₂ M` union-bound penalty of `Ix.Cert.Aggr.tree_rom_error_bound`
-(`M * Q * ε_max`) by modeling straight-line single-oracle extraction over ONE shared
-random-oracle log `l` (no rewinding, directly within `CertiFri.Oracle.OracleComp`):
+## Scope
+
+Every forgery bound here is conditional on the hypothesis `hExtract`: on an outcome where some
+node forges and no hash bad event occurred, the shared log supports a transcript of some
+instance that starts doomed and ends not doomed. That hypothesis is the extraction argument
+itself; nothing here derives it from a verifier, from an accepted aggregation proof, or from the
+in-circuit verifier, and `NodeForges` is an arbitrary predicate. All nodes are verified against
+one oracle, which identifies the recursive circuit's hash evaluations with oracle queries
+without stating it. The `starkTensor` instance also needs `shards ≤ 2` (at most three digests per
+sponge step). The composition with neither `hExtract` nor a shard limit is
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`: CertiFRI's knowledge
+bound for the root and the recursive-composition assumption for the children; see
+`docs/recursion-soundness.md`.
+
+## Content
+
+Models straight-line single-oracle extraction over ONE shared random-oracle log `l` (no
+rewinding, directly within `CertiFri.Oracle.OracleComp`), under `hExtract`:
 
 1. **Unique Instance Prefixing (`ProofInstance`, `MultiQuery`, `MultiAnswer`):**
    Every challenge query `.chal inst t m` pins a unique `(vkDigest, claims, commitments)`
@@ -20,17 +37,33 @@ random-oracle log `l` (no rewinding, directly within `CertiFri.Oracle.OracleComp
    multi-node forgery probability satisfies:
    $$\Pr[\exists k \in \mathrm{Fin}\; M,\; \text{node } k \text{ forges}] \le
      (Q + M_{\text{verif}}) \cdot \varepsilon_{\max} + \frac{c \cdot N^2}{|D|}$$
-   (with NO `M * Q` factor!).
+   (no `M * Q` factor), under `hExtract`.
 3. **Composition with 19-Shape Aggregation (`monolithic_aggrTree_rom_sound`):**
-   Upgrades `AcceptedAggrTree` soundness with the monolithic single-oracle bound.
-4. **Concrete `GoldilocksExt3` (`|F| ≥ 2^191`) + 48-Byte BLAKE3 XOF (`|D| = 2^384`, `c = 3/2`)
-   128-Bit Bounds, Strict Comparison vs Union Bound, and Negative Controls:**
-   - `monolithic_goldilocksExt3_xof48_rate_128`: `≤ N / 2^128` for all `N = Q + M_verif ≤ 2^128`
-     with `M_verif ≤ 2^20`.
-   - `monolithic_goldilocksExt3_xof48_concrete_prob_128`: literal `≤ 1 / 2^128` bound.
+   Conjoins that conditional bound with the derivation invariants of `AcceptedAggrTree`; the
+   two conjuncts share no hypothesis linking `NodeForges` to the tree.
+4. **Concrete `GoldilocksExt3` (`|F| ≥ 2^191`) Classical ROM Bounds (`c = 3/2`) with
+   64-Byte RFC 7693 `BLAKE2b-512` (`|D| = 2^512`) and 32-Byte `BLAKE3-256` (`|D| = 2^256`):**
+   - `monolithic_goldilocksExt3_blake2b512_rate_128`: literal classical rate `≤ N / 2^128` for
+     all `N = Q + M_verif ≤ 2^128` with `M_verif ≤ 2^20` (requires `b ≥ 259` bits at `c = 3/2`).
+   - `monolithic_goldilocksExt3_blake2b512_concrete_prob_128`: literal `≤ 1 / 2^128` bound.
+   - `monolithic_goldilocksExt3_blake3_256_classical_rate_127`: honest classical ROM bound for
+     shipped 32-byte `BLAKE3-256` (`≤ N / 2^127` for all `N ≤ 2^127`, `127.71 b` collision /
+     `127.27 b` combined).
    - `monolithic_strictly_tighter_than_union_bound` & `monolithic_beats_union_bound_2_pow_20`.
-   - Negative controls rejecting `Fp^2` (`negControl_fp2_below_128`) and 32-byte digests at
-     `N = 2^128` (`negControl_digest32_saturates_at_2_128`).
+   - Negative controls rejecting `Fp^2` (`negControl_fp2_below_128`) and showing 32-byte digests
+     saturate `c * N^2 / 2^256 > 1` at `N = 2^128` (`negControl_digest32_saturates_at_2_128`).
+   - Scope note: all bounds here are **classical ROM** bounds (QROM / Grover Fiat–Shamir is not
+     modeled). Production 128-bit classical deployments use 32-byte `BLAKE3-256`, while 64-byte
+     `BLAKE2b-512` provides a true 512-bit digest space clearing literal `≤ N / 2^128` at `c = 3/2`.
+5. **Log-Interpreted Incremental Sponge Extraction (`MultiSpongeInterpFlips`, `SpongeSettles`,
+   `c = 3/2`) & Direct `CertiFRI` STARK Instantiation:**
+   - Upgrades `MonolithicRom` from static `RbrSound` to log-interpreted `SpongeSettles` +
+     `MultiSpongeInterpFlips` over `CertiFri.Oracle.SpongeMerkleAnswer` and `JointHit` (`c = 3/2`,
+     exact parity with `CertiFriProofs.Theory.Oracle.SpongeCommitted`).
+   - `monolithic_sponge_multiNode_rom_sound`, `monolithic_sponge_aggrTree_rom_sound`, and
+     `monolithic_sponge_starkTensor_rom_sound` instantiate the round-by-round part on
+     `CertiFRI`'s `sdoomedTensor` / `rbrSound_sdoomedTensor`; the link from a forgery to a
+     supported, non-doomed transcript remains the hypothesis `hExtract`.
 
 Zero `sorry`, zero custom `axiom`, zero `native_decide`, zero `bv_decide`,
 strictly `[propext, Classical.choice, Quot.sound]`.
@@ -195,7 +228,7 @@ oracle:
 
 Then the probability that **ANY** node `k : Fin M` forges is bounded by:
 $$(Q + M_{\text{verif}}) \cdot \varepsilon_{\max} + \frac{c \cdot ((Q : \mathbb{R}) + M_{\text{verif}})^2}{|D|}$$
-with **NO `M * Q` factor** (completely eliminating the `-log₂ M` union-bound penalty!). -/
+with no `M * Q` factor. The bound holds under `hExtract`, which is assumed, not derived. -/
 theorem monolithic_multiNode_rom_sound
     [DecidableEq Inst] [DecidableEq Msg] [∀ i, DecidableEq (Chal i)] [DecidableEq X']
     [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
@@ -323,10 +356,12 @@ end MonolithicExtraction
 /-! ## 3. Composition with 19-Shape Aggregation (`AcceptedAggrTree`) -/
 
 /-- **Monolithic ROM Upgrade for `AcceptedAggrTree` (`monolithic_aggrTree_rom_sound`):**
-Replaces the per-node union bound `tree_rom_error_bound` (`M * Q * ε`) in `Ix.Cert.Aggr.EndToEnd`
-with the monolithic single-oracle extraction bound `(Q + M_verif) * εmax + c * N^2 / |D|`,
-while preserving full 19-shape derivation soundness (`AggrNodeHolds sem rootStmt`) and
-verified child proof witness extraction. -/
+Conjoins the conditional single-oracle bound `(Q + M_verif) * εmax + c * N^2 / |D|` of
+`monolithic_multiNode_rom_sound` (under `hExtract`) with the 19-shape derivation invariant
+(`AggrNodeHolds sem rootStmt`) of `acceptedAggrTree_refines_derivation19`. `NodeForges` is not
+related to `t`; the probabilistic composition over the child proofs of `t` is
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 theorem monolithic_aggrTree_rom_sound
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
@@ -364,15 +399,12 @@ theorem monolithic_aggrTree_rom_sound
     prob (fun b l' => ∃ k : Fin t.verificationCount, NodeForges b k l') (adv.bind verifyAll) [] ≤
       ((Q + M_verif : ℕ) : ℝ) * εmax +
         c * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (Fintype.card D : ℝ) ∧
-    _root_.Aggr.AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
+    _root_.Aggr.AggrNodeHolds sem rootStmt := by
   exact ⟨monolithic_multiNode_rom_sound hsound hε h0 hc0 hashBad hHashBad adv hadv verifyAll hver
-    NodeForges hExtract, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩
+    NodeForges hExtract,
+    _root_.Aggr.aggrDerivation19_invariant (Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t)⟩
 
-/-! ## 4. Concrete `GoldilocksExt3` + 48-Byte BLAKE3 XOF (`c = 3 / 2`) 128-Bit Instantiation -/
+/-! ## 4. Concrete `GoldilocksExt3` + RFC 7693 `BLAKE2b-512` (`c = 3 / 2`) Classical 128-Bit ROM Instantiation -/
 
 /-- Goldilocks cubic extension field size `p^3` is strictly above `2^191`. -/
 theorem goldilocksExt3_card_ge_two_pow_191 :
@@ -396,17 +428,18 @@ theorem goldilocksExt3_card_ge_two_pow_191_real :
 noncomputable def monolithicRomBound (Q M_verif : ℕ) (εmax c digestCard : ℝ) : ℝ :=
   ((Q + M_verif : ℕ) : ℝ) * εmax + c * ((Q + M_verif : ℕ) : ℝ) ^ 2 / digestCard
 
-/-- **Concrete 128-Bit Security Rate Bound at `GoldilocksExt3` + 48-Byte BLAKE3 XOF (`c = 3/2`):**
+/-- **Concrete 128-Bit Security Rate Bound at `GoldilocksExt3` + RFC 7693 `BLAKE2b-512` (`c = 3/2`):**
 For ANY `M_verif ≤ 2^20` total verifier queries and `Q ≤ 2^128` adversary queries
-(total `N = Q + M_verif ≤ 2^128`) with 48-byte BLAKE3 XOF (`|D| = 2^384`), incremental sponge
-prefactor `c = 3 / 2`, and per-round RBR error `εmax ≤ (1 / 2) / 2^128`:
-$$\mathrm{monolithicRomBound}\; Q\; M_{\text{verif}}\; \varepsilon_{\max}\; (3/2)\; 2^{384} \le
+(total `N = Q + M_verif ≤ 2^128`) with 64-byte RFC 7693 `BLAKE2b-512` (`|D| = 2^512`, true
+512-bit internal state), incremental sponge prefactor `c = 3 / 2`, and per-round RBR error
+`εmax ≤ (1 / 2) / 2^128`:
+$$\mathrm{monolithicRomBound}\; Q\; M_{\text{verif}}\; \varepsilon_{\max}\; (3/2)\; 2^{512} \le
   \frac{Q + M_{\text{verif}}}{2^{128}}$$
-(full 128-bit ROM security `t / ε ≥ 2^128`, with ZERO `-log₂ M` penalty!). -/
-theorem monolithic_goldilocksExt3_xof48_rate_128
+(arithmetic on `monolithicRomBound`; as a security level it inherits `hExtract`). -/
+theorem monolithic_goldilocksExt3_blake2b512_rate_128
     (Q M_verif : ℕ) (_hM : M_verif ≤ 2 ^ 20) (hN : Q + M_verif ≤ 2 ^ 128)
     {εmax : ℝ} (hε : εmax ≤ (1 / 2 : ℝ) / (2 : ℝ) ^ 128) :
-    monolithicRomBound Q M_verif εmax (3 / 2) ((2 : ℝ) ^ 384) ≤
+    monolithicRomBound Q M_verif εmax (3 / 2) ((2 : ℝ) ^ 512) ≤
       ((Q + M_verif : ℕ) : ℝ) / (2 : ℝ) ^ 128 := by
   unfold monolithicRomBound
   set N : ℝ := ((Q + M_verif : ℕ) : ℝ)
@@ -414,78 +447,84 @@ theorem monolithic_goldilocksExt3_xof48_rate_128
   have hNle : N ≤ (2 : ℝ) ^ 128 := by dsimp only [N]; exact_mod_cast hN
   have hterm1 : N * εmax ≤ N * ((1 / 2 : ℝ) / (2 : ℝ) ^ 128) :=
     mul_le_mul_of_nonneg_left hε hN0
-  have hterm2 : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 384 ≤ N * ((1 / 2 : ℝ) / (2 : ℝ) ^ 128) := by
+  have hterm2 : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 512 ≤ N * ((1 / 2 : ℝ) / (2 : ℝ) ^ 128) := by
     have hpos128 : (0 : ℝ) < (2 : ℝ) ^ 128 := by positivity
-    have hpos384 : (0 : ℝ) < (2 : ℝ) ^ 384 := by positivity
+    have hpos512 : (0 : ℝ) < (2 : ℝ) ^ 512 := by positivity
     have hN2 : N ^ 2 ≤ N * (2 : ℝ) ^ 128 := by
       rw [sq]
       exact mul_le_mul_of_nonneg_left hNle hN0
-    have hstep : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 384 ≤
-        (3 / 2 : ℝ) * (N * (2 : ℝ) ^ 128) / (2 : ℝ) ^ 384 :=
-      div_le_div_of_nonneg_right (mul_le_mul_of_nonneg_left hN2 (by norm_num)) hpos384.le
+    have hstep : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 512 ≤
+        (3 / 2 : ℝ) * (N * (2 : ℝ) ^ 128) / (2 : ℝ) ^ 512 :=
+      div_le_div_of_nonneg_right (mul_le_mul_of_nonneg_left hN2 (by norm_num)) hpos512.le
     refine hstep.trans ?_
-    have hsimp : (3 / 2 : ℝ) * (N * (2 : ℝ) ^ 128) / (2 : ℝ) ^ 384 =
-        N * ((3 / 2 : ℝ) / (2 : ℝ) ^ 256) := by
-      have h384 : (2 : ℝ) ^ 384 = (2 : ℝ) ^ 128 * (2 : ℝ) ^ 256 := by rw [← pow_add]
-      rw [h384]
+    have hsimp : (3 / 2 : ℝ) * (N * (2 : ℝ) ^ 128) / (2 : ℝ) ^ 512 =
+        N * ((3 / 2 : ℝ) / (2 : ℝ) ^ 384) := by
+      have h512 : (2 : ℝ) ^ 512 = (2 : ℝ) ^ 128 * (2 : ℝ) ^ 384 := by rw [← pow_add]
+      rw [h512]
       field_simp [hpos128.ne']
     rw [hsimp]
     apply mul_le_mul_of_nonneg_left _ hN0
-    have h256 : (3 : ℝ) * (2 : ℝ) ^ 128 ≤ (2 : ℝ) ^ 256 := by
-      have h2 : (3 : ℝ) ≤ (2 : ℝ) ^ 128 := by
-        have : (3 : ℕ) ≤ 2 ^ 128 := by decide
+    have h384 : (3 : ℝ) * (2 : ℝ) ^ 128 ≤ (2 : ℝ) ^ 384 := by
+      have h2 : (3 : ℝ) ≤ (2 : ℝ) ^ 256 := by
+        have : (3 : ℕ) ≤ 2 ^ 256 := by decide
         exact_mod_cast this
-      have hmul : (3 : ℝ) * (2 : ℝ) ^ 128 ≤ (2 : ℝ) ^ 128 * (2 : ℝ) ^ 128 :=
+      have hmul : (3 : ℝ) * (2 : ℝ) ^ 128 ≤ (2 : ℝ) ^ 256 * (2 : ℝ) ^ 128 :=
         mul_le_mul_of_nonneg_right h2 hpos128.le
-      have hsq : (2 : ℝ) ^ 128 * (2 : ℝ) ^ 128 = (2 : ℝ) ^ 256 := by rw [← pow_add]
-      linarith
+      have hpow : (2 : ℝ) ^ 256 * (2 : ℝ) ^ 128 = (2 : ℝ) ^ 384 := by rw [← pow_add]
+      rw [hpow] at hmul
+      exact hmul
     rw [div_le_div_iff₀ (by positivity) (by positivity)]
-    linarith
+    calc (3 / 2 : ℝ) * (2 : ℝ) ^ 128
+        = (1 / 2 : ℝ) * ((3 : ℝ) * (2 : ℝ) ^ 128) := by ring
+      _ ≤ (1 / 2 : ℝ) * (2 : ℝ) ^ 384 := mul_le_mul_of_nonneg_left h384 (by norm_num)
   exact (add_le_add hterm1 hterm2).trans_eq (by ring)
 
-/-- **Concrete `≤ 1 / 2^128` Probability Bound at `GoldilocksExt3` + 48-Byte BLAKE3 XOF (`c = 3/2`):**
+/-- **Concrete `≤ 1 / 2^128` Probability Bound at `GoldilocksExt3` + RFC 7693 `BLAKE2b-512` (`c = 3/2`):**
 Whenever `M_verif ≤ 2^20`, `Q ≤ 2^128` with total oracle budget `Q + M_verif ≤ 2^127` and
 `((Q + M_verif : ℕ) : ℝ) * εmax ≤ (1 / 2) / 2^128` (for instance `Q ≤ 2^61, M_verif ≤ 2^20`
 with `GoldilocksExt3` single-round field soundness `εmax = 1 / p^3 ≤ 1 / 2^191`, or any
 `Q + M_verif ≤ 2^127` with `εmax ≤ 1 / 2^256`), the monolithic multi-node forgery
 probability is literally `≤ 1 / 2^128`! -/
-theorem monolithic_goldilocksExt3_xof48_concrete_prob_128
+theorem monolithic_goldilocksExt3_blake2b512_concrete_prob_128
     (Q M_verif : ℕ) (_hM : M_verif ≤ 2 ^ 20) (hN : Q + M_verif ≤ 2 ^ 127)
     {εmax : ℝ} (hε : ((Q + M_verif : ℕ) : ℝ) * εmax ≤ (1 / 2 : ℝ) / (2 : ℝ) ^ 128) :
-    monolithicRomBound Q M_verif εmax (3 / 2) ((2 : ℝ) ^ 384) ≤ 1 / (2 : ℝ) ^ 128 := by
+    monolithicRomBound Q M_verif εmax (3 / 2) ((2 : ℝ) ^ 512) ≤ 1 / (2 : ℝ) ^ 128 := by
   unfold monolithicRomBound
   set N : ℝ := ((Q + M_verif : ℕ) : ℝ)
   have hN0 : 0 ≤ N := Nat.cast_nonneg _
   have hNle : N ≤ (2 : ℝ) ^ 127 := by dsimp only [N]; exact_mod_cast hN
   have hNsq : N ^ 2 ≤ ((2 : ℝ) ^ 127) ^ 2 := by nlinarith
-  have hterm2 : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 384 ≤ (1 / 2 : ℝ) / (2 : ℝ) ^ 128 := by
-    have hstep : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 384 ≤
-        (3 / 2 : ℝ) * ((2 : ℝ) ^ 127) ^ 2 / (2 : ℝ) ^ 384 :=
+  have hterm2 : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 512 ≤ (1 / 2 : ℝ) / (2 : ℝ) ^ 128 := by
+    have hstep : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 512 ≤
+        (3 / 2 : ℝ) * ((2 : ℝ) ^ 127) ^ 2 / (2 : ℝ) ^ 512 :=
       div_le_div_of_nonneg_right (mul_le_mul_of_nonneg_left hNsq (by norm_num)) (by positivity)
     refine hstep.trans ?_
-    have hEq : (3 / 2 : ℝ) * ((2 : ℝ) ^ 127) ^ 2 / (2 : ℝ) ^ 384 = (3 / 8 : ℝ) / (2 : ℝ) ^ 128 := by
-      have h384 : (2 : ℝ) ^ 384 = (2 : ℝ) ^ 254 * 4 * (2 : ℝ) ^ 128 := by
-        have h1 : (2 : ℝ) ^ 384 = (2 : ℝ) ^ 254 * (2 : ℝ) ^ 2 * (2 : ℝ) ^ 128 := by
-          rw [← pow_add, ← pow_add]
-        rw [h1]; norm_num
-      have h254 : ((2 : ℝ) ^ 127) ^ 2 = (2 : ℝ) ^ 254 := by rw [← pow_mul]
-      rw [h384, h254]
-      have hp254 : ((2 : ℝ) ^ 254) ≠ 0 := by positivity
-      have hp128 : ((2 : ℝ) ^ 128) ≠ 0 := by positivity
-      field_simp [hp254, hp128]
-      ring
-    rw [hEq]
-    exact div_le_div_of_nonneg_right (by norm_num) (by positivity)
+    have h254 : ((2 : ℝ) ^ 127) ^ 2 = (2 : ℝ) ^ 254 := by rw [← pow_mul]
+    rw [h254, div_le_div_iff₀ (by positivity) (by positivity)]
+    have hL : (3 / 2 : ℝ) * (2 : ℝ) ^ 254 * (2 : ℝ) ^ 128 = (3 / 2 : ℝ) * (2 : ℝ) ^ 382 := by
+      rw [mul_assoc, ← pow_add]
+    have hR : (1 / 2 : ℝ) * (2 : ℝ) ^ 512 = (2 : ℝ) ^ 511 := by
+      have h512 : (2 : ℝ) ^ 512 = 2 * (2 : ℝ) ^ 511 := by
+        rw [show (512 : ℕ) = 1 + 511 by decide, pow_add, pow_one]
+      rw [h512, ← mul_assoc, show (1 / 2 : ℝ) * 2 = 1 by norm_num, one_mul]
+    rw [hL, hR]
+    have h32 : (3 / 2 : ℝ) * (2 : ℝ) ^ 382 ≤ (2 : ℝ) ^ 383 := by
+      have h383 : (2 : ℝ) ^ 383 = 2 * (2 : ℝ) ^ 382 := by
+        rw [show (383 : ℕ) = 1 + 382 by decide, pow_add, pow_one]
+      rw [h383]
+      exact mul_le_mul_of_nonneg_right (by norm_num) (by positivity)
+    exact h32.trans (pow_le_pow_right₀ (by norm_num) (by decide))
   exact (add_le_add hε hterm2).trans_eq (by ring)
 
 /-- **Concrete `GoldilocksExt3` Single-Field-Challenge Bound (`≤ 1 / 2^128`):**
 With `εmax = 1 / |GoldilocksExt3| = 1 / p^3` (`p^3 ≥ 2^191`), `M_verif ≤ 2^20`, and `Q ≤ 2^61`,
-the total monolithic ROM bound with 48-byte BLAKE3 XOF (`c = 3 / 2`) is strictly `≤ 1 / 2^128`. -/
+the total monolithic ROM bound with RFC 7693 `BLAKE2b-512` (`|D| = 2^512`, `c = 3 / 2`) is
+strictly `≤ 1 / 2^128`. -/
 theorem monolithic_goldilocksExt3_field_128
     (Q M_verif : ℕ) (hQ : Q ≤ 2 ^ 61) (hM : M_verif ≤ 2 ^ 20) :
     monolithicRomBound Q M_verif (1 / (CertiFri.P3.Goldilocks.order : ℝ) ^ 3)
-      (3 / 2) ((2 : ℝ) ^ 384) ≤ 1 / (2 : ℝ) ^ 128 := by
-  apply monolithic_goldilocksExt3_xof48_concrete_prob_128 Q M_verif hM (by omega)
+      (3 / 2) ((2 : ℝ) ^ 512) ≤ 1 / (2 : ℝ) ^ 128 := by
+  apply monolithic_goldilocksExt3_blake2b512_concrete_prob_128 Q M_verif hM (by omega)
   have hp3 : (2 : ℝ) ^ 191 ≤ (CertiFri.P3.Goldilocks.order : ℝ) ^ 3 :=
     goldilocksExt3_card_ge_two_pow_191_real
   have hNle : ((Q + M_verif : ℕ) : ℝ) ≤ (2 : ℝ) ^ 62 := by
@@ -524,10 +563,11 @@ theorem monolithic_strictly_tighter_than_union_bound
 /-- **Concrete `2^20`-Node Separation (`monolithic_beats_union_bound_2_pow_20`):**
 At `M = 2^20`, `Q = 2^108`, `M_verif = 2^20`, and `εmax = 1 / 2^128`:
 - Naive union bound `M * Q * εmax = 1` (completely vacuous — loses all 20 bits of margin!),
-- Monolithic single-oracle ROM bound with 48B BLAKE3 XOF (`c = 3/2`) is `< 1 / 2^19`! -/
+- Monolithic single-oracle ROM bound with RFC 7693 `BLAKE2b-512` (`|D| = 2^512`, `c = 3/2`)
+  is `< 1 / 2^19`! -/
 theorem monolithic_beats_union_bound_2_pow_20 :
     ((2 ^ 20 : ℕ) : ℝ) * ((2 ^ 108 : ℕ) : ℝ) * (1 / (2 : ℝ) ^ 128) = 1 ∧
-    monolithicRomBound (2 ^ 108) (2 ^ 20) (1 / (2 : ℝ) ^ 128) (3 / 2) ((2 : ℝ) ^ 384) <
+    monolithicRomBound (2 ^ 108) (2 ^ 20) (1 / (2 : ℝ) ^ 128) (3 / 2) ((2 : ℝ) ^ 512) <
       1 / (2 : ℝ) ^ 19 := by
   constructor
   · rw [Nat.cast_pow, Nat.cast_pow, Nat.cast_ofNat, ← pow_add]
@@ -556,11 +596,11 @@ theorem monolithic_beats_union_bound_2_pow_20 :
     have hNle : ((2 ^ 108 + 2 ^ 20 : ℕ) : ℝ) ≤ (2 : ℝ) ^ 109 := by
       have : 2 ^ 108 + 2 ^ 20 ≤ 2 ^ 109 := by decide
       exact_mod_cast this
-    have ht2 : (3 / 2 : ℝ) * ((2 ^ 108 + 2 ^ 20 : ℕ) : ℝ) ^ 2 / (2 : ℝ) ^ 384 ≤
+    have ht2 : (3 / 2 : ℝ) * ((2 ^ 108 + 2 ^ 20 : ℕ) : ℝ) ^ 2 / (2 : ℝ) ^ 512 ≤
         (1 / 4 : ℝ) / (2 : ℝ) ^ 19 := by
       have hsq : ((2 ^ 108 + 2 ^ 20 : ℕ) : ℝ) ^ 2 ≤ ((2 : ℝ) ^ 109) ^ 2 := by nlinarith
-      have hstep : (3 / 2 : ℝ) * ((2 ^ 108 + 2 ^ 20 : ℕ) : ℝ) ^ 2 / (2 : ℝ) ^ 384 ≤
-          (3 / 2 : ℝ) * ((2 : ℝ) ^ 109) ^ 2 / (2 : ℝ) ^ 384 :=
+      have hstep : (3 / 2 : ℝ) * ((2 ^ 108 + 2 ^ 20 : ℕ) : ℝ) ^ 2 / (2 : ℝ) ^ 512 ≤
+          (3 / 2 : ℝ) * ((2 : ℝ) ^ 109) ^ 2 / (2 : ℝ) ^ 512 :=
         div_le_div_of_nonneg_right (mul_le_mul_of_nonneg_left hsq (by norm_num)) (by positivity)
       refine hstep.trans ?_
       rw [div_le_div_iff₀ (by positivity) (by positivity)]
@@ -568,11 +608,11 @@ theorem monolithic_beats_union_bound_2_pow_20 :
       rw [h218]
       have hcmp : (3 / 2 : ℝ) * (2 : ℝ) ^ 218 * (2 : ℝ) ^ 19 = (3 / 2 : ℝ) * (2 : ℝ) ^ 237 := by
         rw [mul_assoc, ← pow_add]
-      have hcmp2 : (1 / 4 : ℝ) * (2 : ℝ) ^ 384 = (2 : ℝ) ^ 382 := by
-        have h384 : (2 : ℝ) ^ 384 = (2 : ℝ) ^ 2 * (2 : ℝ) ^ 382 := by rw [← pow_add]
-        rw [h384, ← mul_assoc, show (1 / 4 : ℝ) * (2 : ℝ) ^ 2 = 1 by norm_num, one_mul]
+      have hcmp2 : (1 / 4 : ℝ) * (2 : ℝ) ^ 512 = (2 : ℝ) ^ 510 := by
+        have h512 : (2 : ℝ) ^ 512 = (2 : ℝ) ^ 2 * (2 : ℝ) ^ 510 := by rw [← pow_add]
+        rw [h512, ← mul_assoc, show (1 / 4 : ℝ) * (2 : ℝ) ^ 2 = 1 by norm_num, one_mul]
       rw [hcmp, hcmp2]
-      have hle : (2 : ℝ) ^ 238 ≤ (2 : ℝ) ^ 382 :=
+      have hle : (2 : ℝ) ^ 238 ≤ (2 : ℝ) ^ 510 :=
         pow_le_pow_right₀ (by norm_num) (by decide)
       have h32 : (3 / 2 : ℝ) * (2 : ℝ) ^ 237 ≤ (2 : ℝ) ^ 238 := by
         have : (2 : ℝ) ^ 238 = 2 * (2 : ℝ) ^ 237 := by
@@ -601,10 +641,14 @@ theorem negControl_fp2_below_128 :
   exact one_div_lt_one_div_of_lt hpos hltR
 
 /-- **Constructive Negative Control 2 (`negControl_digest32_saturates_at_2_128`):**
-With a 32-byte digest (`|D| = 2^256`) at `N = 2^128` oracle queries:
-- Incremental sponge collision term `(3/2) * (2^128)^2 / 2^256 = 3 / 2 > 1` (completely vacuous!),
+With a 32-byte digest (`|D| = 2^256`, production classical `BLAKE3-256`) at `N = 2^128`
+oracle queries:
+- Incremental sponge collision term `(3/2) * (2^128)^2 / 2^256 = 3 / 2 > 1` (exceeds `1`!),
 - Even plain birthday collision term `(1/2) * (2^128)^2 / 2^256 = 1 / 2 > 1 / 2^128`!
-Therefore 48-byte BLAKE3 XOF (`|D| = 2^384`) is strictly necessary for 128-bit ROM security. -/
+Therefore achieving a literal classical rate `≤ N / 2^128` across all `N ≤ 2^128` under
+`c = 3/2` requires digest width `b ≥ 259` bits (satisfied with +253 bits margin by 64-byte
+RFC 7693 `BLAKE2b-512`, `|D| = 2^512`), whereas 32-byte `BLAKE3-256` satisfies the honest
+classical ROM rate `≤ N / 2^127` for all `N ≤ 2^127` (`127.71 b` collision / `127.27 b` total). -/
 theorem negControl_digest32_saturates_at_2_128 :
     (3 / 2 : ℝ) * ((2 : ℝ) ^ 128) ^ 2 / (2 : ℝ) ^ 256 = 3 / 2 ∧
     (1 : ℝ) < (3 / 2 : ℝ) * ((2 : ℝ) ^ 128) ^ 2 / (2 : ℝ) ^ 256 ∧
@@ -615,5 +659,471 @@ theorem negControl_digest32_saturates_at_2_128 :
   refine ⟨by field_simp [hne], ?_, by field_simp [hne]⟩
   have h : (3 / 2 : ℝ) * (2 : ℝ) ^ 256 / (2 : ℝ) ^ 256 = 3 / 2 := by field_simp [hne]
   rw [h]; norm_num
+
+/-- **Honest Classical ROM Bound for Shipped 32-Byte `BLAKE3-256` (`|D| = 2^256`, `c = 3/2`):**
+For all `N = Q + M_verif ≤ 2^126` with per-round RBR error `εmax ≤ (3 / 4) / 2^128`, the
+monolithic incremental-sponge ROM bound satisfies `≤ N / 2^127` (`127.27 b` combined /
+`127.71 b` collision classical security, zero `-log₂ M` penalty!). -/
+theorem monolithic_goldilocksExt3_blake3_256_classical_rate_127
+    (Q M_verif : ℕ) (hN : Q + M_verif ≤ 2 ^ 126)
+    {εmax : ℝ} (hε : εmax ≤ (3 / 4 : ℝ) / (2 : ℝ) ^ 128) :
+    monolithicRomBound Q M_verif εmax (3 / 2) ((2 : ℝ) ^ 256) ≤
+      ((Q + M_verif : ℕ) : ℝ) / (2 : ℝ) ^ 127 := by
+  unfold monolithicRomBound
+  set N : ℝ := ((Q + M_verif : ℕ) : ℝ)
+  have hN0 : 0 ≤ N := Nat.cast_nonneg _
+  have hNle : N ≤ (2 : ℝ) ^ 126 := by dsimp only [N]; exact_mod_cast hN
+  have hterm1 : N * εmax ≤ N * ((3 / 4 : ℝ) / (2 : ℝ) ^ 128) :=
+    mul_le_mul_of_nonneg_left hε hN0
+  have hterm2 : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 256 ≤ N * ((3 / 4 : ℝ) / (2 : ℝ) ^ 129) := by
+    have hpos256 : (0 : ℝ) < (2 : ℝ) ^ 256 := by positivity
+    have hN2 : N ^ 2 ≤ N * (2 : ℝ) ^ 126 := by
+      rw [sq]
+      exact mul_le_mul_of_nonneg_left hNle hN0
+    have hstep : (3 / 2 : ℝ) * N ^ 2 / (2 : ℝ) ^ 256 ≤
+        (3 / 2 : ℝ) * (N * (2 : ℝ) ^ 126) / (2 : ℝ) ^ 256 :=
+      div_le_div_of_nonneg_right (mul_le_mul_of_nonneg_left hN2 (by norm_num)) hpos256.le
+    refine hstep.trans_eq ?_
+    have h256 : (2 : ℝ) ^ 256 = (2 : ℝ) ^ 126 * 2 * (2 : ℝ) ^ 129 := by
+      have h1 : (2 : ℝ) ^ 256 = (2 : ℝ) ^ 126 * (2 : ℝ) ^ 1 * (2 : ℝ) ^ 129 := by
+        rw [← pow_add, ← pow_add]
+      simpa using h1
+    rw [h256]
+    have h126 : (2 : ℝ) ^ 126 ≠ 0 := by positivity
+    have h129 : (2 : ℝ) ^ 129 ≠ 0 := by positivity
+    field_simp [h126, h129]
+    ring
+  have hsum : N * ((3 / 4 : ℝ) / (2 : ℝ) ^ 128) + N * ((3 / 4 : ℝ) / (2 : ℝ) ^ 129) ≤
+      N / (2 : ℝ) ^ 127 := by
+    have h128 : (2 : ℝ) ^ 128 = 2 * (2 : ℝ) ^ 127 := by
+      rw [show (128 : ℕ) = 1 + 127 by decide, pow_add, pow_one]
+    have h129 : (2 : ℝ) ^ 129 = 4 * (2 : ℝ) ^ 127 := by
+      rw [show (129 : ℕ) = 2 + 127 by decide, pow_add]; norm_num
+    rw [h128, h129]
+    have h127 : (0 : ℝ) < (2 : ℝ) ^ 127 := by positivity
+    have hfac : N * ((3 / 4 : ℝ) / (2 * (2 : ℝ) ^ 127)) +
+        N * ((3 / 4 : ℝ) / (4 * (2 : ℝ) ^ 127)) = (9 / 16 : ℝ) * (N / (2 : ℝ) ^ 127) := by
+      field_simp [h127.ne']
+      ring
+    rw [hfac]
+    have hdiv : 0 ≤ N / (2 : ℝ) ^ 127 := div_nonneg hN0 h127.le
+    nlinarith
+  exact (add_le_add hterm1 hterm2).trans hsum
+
+/-! ## 6. Log-Interpreted Incremental Sponge Extraction (`MultiSpongeInterpFlips`, `SpongeSettles`, `c = 3 / 2`)
+
+Upgrades `MonolithicRom` from static `RbrSound` over `MultiQuery` to **log-interpreted**
+incremental sponge Fiat–Shamir over `CertiFri.Oracle.SpongeQuery (Inst × Msg) D X'` and
+`CertiFri.Oracle.SpongeMerkleAnswer (Inst × Msg) Chal T D` (`c = 3 / 2` via `JointHit`,
+matching `CertiFriProofs.Theory.Oracle.SpongeCommitted` byte-for-byte), and instantiates
+directly on `CertiFri.Exec.Stark.sdoomedTensor` / `rbrSound_sdoomedTensor`. -/
+
+section MonolithicSpongeExtraction
+
+variable {Inst Msg Msg₂ : Type} {Chal : ℕ → Type} {D T : Type} {X' : Type} {Y' : X' → Type}
+
+/-- Tagging every transcript message with a fixed proof instance `inst` is injective. -/
+theorem Transcript.mapIdx_pair_injective (inst : Inst) :
+    ∀ {i : ℕ} {t₁ t₂ : Transcript Msg Chal i},
+      t₁.mapIdx (fun _ m => (inst, m)) = t₂.mapIdx (fun _ m => (inst, m)) → t₁ = t₂
+  | 0, .nil, .nil, _ => rfl
+  | _ + 1, .snoc t₁ m₁ c₁, .snoc t₂ m₂ c₂, h => by
+    simp only [Transcript.mapIdx_snoc, Transcript.snoc.injEq, Prod.mk.injEq] at h
+    obtain ⟨ht, ⟨_, rfl⟩, rfl⟩ := h
+    rw [Transcript.mapIdx_pair_injective inst ht]
+
+/-- Reading message `j` of an instance-tagged transcript yields `(inst, m)`. -/
+theorem Transcript.msgs_mapIdx_pair (inst : Inst) :
+    ∀ {i : ℕ} (t : Transcript Msg Chal i) {j : ℕ} {m : Msg},
+      t.msgs[j]? = some m →
+      (t.mapIdx (fun _ m' => (inst, m'))).msgs[j]? = some (inst, m)
+  | 0, .nil, _, _, hj => by simp [Transcript.msgs] at hj
+  | i + 1, .snoc t m₀ c, j, m, hj => by
+    rw [Transcript.msgs_snoc] at hj
+    rw [Transcript.mapIdx_snoc, Transcript.msgs_snoc]
+    by_cases hlt : j < t.msgs.length
+    · rw [List.getElem?_append_left hlt] at hj
+      have hlen : (t.mapIdx (fun _ m' => (inst, m'))).msgs.length = t.msgs.length := by
+        rw [Transcript.length_msgs, Transcript.length_msgs]
+      rw [List.getElem?_append_left (hlen ▸ hlt)]
+      exact Transcript.msgs_mapIdx_pair inst t hj
+    · have hge : t.msgs.length ≤ j := Nat.le_of_not_lt hlt
+      rw [List.getElem?_append_right hge] at hj
+      have hlen : (t.mapIdx (fun _ m' => (inst, m'))).msgs.length = t.msgs.length := by
+        rw [Transcript.length_msgs, Transcript.length_msgs]
+      rw [List.getElem?_append_right (hlen ▸ hge), hlen]
+      rcases Nat.eq_or_lt_of_le hge with rfl | hgt
+      · simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hj ⊢
+        rw [hj]
+      · cases hsub : j - t.msgs.length with
+        | zero => omega
+        | succ k => rw [hsub] at hj; simp at hj
+
+/-- **Log-interpreted multi-instance flip predicate (`MultiSpongeInterpFlips`):**
+A sponge query `.chal i prev (inst, m)` pins BOTH the unique proof instance `inst` AND
+(via `prev`) at most one supported transcript `t` of `inst` in `l`, so its bad answer
+fraction is at most `ε inst i ≤ εmax`, independent of the number of nodes. -/
+def MultiSpongeInterpFlips (s₀ : D) (r : Inst → ℕ)
+    (doomed : Inst → ∀ i, Transcript Msg₂ Chal i → Prop)
+    (interp : Log (SpongeAnswer (Msg := Inst × Msg) Chal D Y') → ℕ → Inst × Msg → Msg₂)
+    (l : Log (SpongeAnswer (Msg := Inst × Msg) Chal D Y')) :
+    (x : SpongeQuery (Inst × Msg) D X') → SpongeAnswer Chal D Y' x → Prop
+  | .chal i prev (inst, m), (_, c) =>
+      i < r inst ∧ ∃ t : Transcript Msg Chal i,
+        SpongeSupports s₀ l (t.mapIdx fun _ m' => (inst, m')) prev ∧
+        (∀ t' : Transcript Msg Chal i,
+          SpongeSupports s₀ l (t'.mapIdx fun _ m' => (inst, m')) prev → t' = t) ∧
+        doomed inst i (t.mapIdx fun j m' => interp l j (inst, m')) ∧
+        ¬ doomed inst (i + 1)
+            ((t.mapIdx fun j m' => interp l j (inst, m')).snoc (interp l i (inst, m)) c)
+  | .other _, _ => False
+
+/-- **Zero-Factor Per-Query Fraction Bound (`fractionLE_multiSpongeInterpFlips`):**
+Under `MultiRbrSound` with uniform per-round error `εmax ≥ 0`, every shared sponge query `x`
+triggers `MultiSpongeInterpFlips` with fraction `≤ εmax` (independent of node count `M`!). -/
+theorem fractionLE_multiSpongeInterpFlips [Fintype D] [Nonempty D]
+    [∀ i, Fintype (Chal i)] [∀ q, Fintype (Y' q)]
+    {s₀ : D} {r : Inst → ℕ} {doomed : Inst → ∀ i, Transcript Msg₂ Chal i → Prop}
+    {interp : Log (SpongeAnswer (Msg := Inst × Msg) Chal D Y') → ℕ → Inst × Msg → Msg₂}
+    {ε : Inst → ℕ → ℝ} {εmax : ℝ}
+    (hsound : MultiRbrSound r doomed ε)
+    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax) (h0 : 0 ≤ εmax)
+    (l : Log (SpongeAnswer (Msg := Inst × Msg) Chal D Y')) :
+    ∀ x : SpongeQuery (Inst × Msg) D X',
+      FractionLE (MultiSpongeInterpFlips s₀ r doomed interp l x) εmax
+  | .chal i prev (inst, m) => by
+    by_cases h : i < r inst ∧ ∃ t : Transcript Msg Chal i,
+        SpongeSupports s₀ l (t.mapIdx fun _ m' => (inst, m')) prev ∧
+        (∀ t' : Transcript Msg Chal i,
+          SpongeSupports s₀ l (t'.mapIdx fun _ m' => (inst, m')) prev → t' = t) ∧
+        doomed inst i (t.mapIdx fun j m' => interp l j (inst, m'))
+    · obtain ⟨hi, t, hsup, huniq, hdoom⟩ := h
+      have hbad :=
+        (hsound inst i hi (t.mapIdx fun j m' => interp l j (inst, m')) (interp l i (inst, m)) hdoom).mono_right
+          (hε inst i hi)
+      obtain ⟨S, hScard, hSmem⟩ := hbad
+      refine ⟨(Finset.univ : Finset D) ×ˢ S, ?_, fun y hy => ?_⟩
+      · show (((Finset.univ : Finset D) ×ˢ S).card : ℝ) ≤ εmax * (Fintype.card (D × Chal i) : ℝ)
+        rw [Finset.card_product, Finset.card_univ, Fintype.card_prod]
+        have hD0 : (0 : ℝ) ≤ Fintype.card D := Nat.cast_nonneg _
+        push_cast
+        calc (Fintype.card D : ℝ) * (S.card : ℝ)
+            ≤ (Fintype.card D : ℝ) * (εmax * Fintype.card (Chal i)) :=
+              mul_le_mul_of_nonneg_left hScard hD0
+          _ = εmax * ((Fintype.card D : ℝ) * Fintype.card (Chal i)) := by ring
+      · obtain ⟨_, t', hsup', _, _, hnd⟩ := hy
+        have hteq : t' = t := huniq t' hsup'
+        subst hteq
+        exact Finset.mem_product.mpr ⟨Finset.mem_univ y.1, hSmem y.2 hnd⟩
+    · refine (FractionLE.false.mono_right h0).mono_left fun y hy => ?_
+      obtain ⟨hi, t, hsup, huniq, hdoom, _⟩ := hy
+      exact h ⟨hi, t, hsup, huniq, hdoom⟩
+  | .other _ => (FractionLE.false.mono_right h0).mono_left fun _ hc => hc
+
+/-- Probability bound for `MultiSpongeInterpFlips` over any `Q`-query computation: `≤ Q * εmax`. -/
+theorem prob_hasBad_multiSpongeInterpFlips_le
+    [DecidableEq (SpongeQuery (Inst × Msg) D X')]
+    [Fintype D] [Nonempty D] [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
+    [∀ q, Fintype (Y' q)] [∀ q, Nonempty (Y' q)]
+    {s₀ : D} {r : Inst → ℕ} {doomed : Inst → ∀ i, Transcript Msg₂ Chal i → Prop}
+    {interp : Log (SpongeAnswer (Msg := Inst × Msg) Chal D Y') → ℕ → Inst × Msg → Msg₂}
+    {ε : Inst → ℕ → ℝ} {εmax : ℝ} {α : Type*}
+    (hsound : MultiRbrSound r doomed ε)
+    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax) (h0 : 0 ≤ εmax)
+    {c : OracleComp (SpongeAnswer (Msg := Inst × Msg) Chal D Y') α} {Q : ℕ} (hc : c.QueryBound Q) :
+    prob (fun _ l => HasBad (MultiSpongeInterpFlips s₀ r doomed interp) l) c [] ≤ Q * εmax := by
+  have h := prob_hasBad_le (bad := MultiSpongeInterpFlips s₀ r doomed interp) (ε := fun _ => εmax)
+    (fun _ => h0) (fun l x _ => fractionLE_multiSpongeInterpFlips hsound hε h0 l x) hc
+  rwa [Finset.sum_const, Finset.card_range, nsmul_eq_mul] at h
+
+/-- **Main Inductive Extraction Invariant for Multi-Instance Incremental Sponge Fiat–Shamir:**
+In any shared sponge log `l` without `MultiSpongeInterpFlips`, `SpongeHit s₀`, or `other`,
+EVERY sponge-supported transcript `t` of EVERY instance `inst` (`≤ r inst` rounds, starting
+from `doomed inst 0 .nil`) remains doomed when interpreted against `l` via `SpongeSettles`! -/
+theorem doomed_mapIdx_of_multiSpongeSupports
+    {s₀ : D} {r : Inst → ℕ} {doomed : Inst → ∀ i, Transcript Msg₂ Chal i → Prop}
+    {interp : Log (SpongeAnswer (Msg := Inst × Msg) Chal D Y') → ℕ → Inst × Msg → Msg₂}
+    {other : Log (SpongeAnswer (Msg := Inst × Msg) Chal D Y') →
+      (x : SpongeQuery (Inst × Msg) D X') → SpongeAnswer Chal D Y' x → Prop}
+    (hset : SpongeSettles interp other)
+    {l : Log (SpongeAnswer (Msg := Inst × Msg) Chal D Y')}
+    (hflip : ¬ HasBad (MultiSpongeInterpFlips s₀ r doomed interp) l)
+    (hsponge : ¬ HasBad (SpongeHit s₀) l)
+    (hother : ¬ HasBad other l)
+    (inst : Inst) (hnil : doomed inst 0 .nil) :
+    ∀ {i : ℕ} {t : Transcript Msg Chal i} {s : D},
+      i ≤ r inst →
+      SpongeSupports s₀ l (t.mapIdx fun _ m' => (inst, m')) s →
+      doomed inst i (t.mapIdx fun j m' => interp l j (inst, m'))
+  | 0, .nil, _, _, _ => hnil
+  | i + 1, .snoc t m c, s, hi, hsup => by
+    rw [Transcript.mapIdx_snoc] at hsup
+    cases hsup with
+    | @snoc _ _ prev _ _ _ hsup_prev hmem =>
+      have ht := doomed_mapIdx_of_multiSpongeSupports hset hflip hsponge hother inst hnil
+        (Nat.le_of_succ_le hi) hsup_prev
+      obtain ⟨l₁, l₂, rfl⟩ := List.append_of_mem hmem
+      have hsup₁ : SpongeSupports s₀ l₁ (t.mapIdx fun _ m' => (inst, m')) prev :=
+        spongeSupports_prefix_of_snoc hsponge hsup_prev
+      have hsponge₁ : ¬ HasBad (SpongeHit s₀) l₁ := fun h =>
+        hsponge (by
+          obtain ⟨a, e, b, heq, hbad⟩ := hasBad_iff.mp h
+          exact hasBad_iff.mpr ⟨a, e,
+            b ++ (⟨SpongeQuery.chal i prev (inst, m), (s, c)⟩ :
+              Sigma (SpongeAnswer Chal D Y')) :: l₂,
+            by rw [heq, List.append_assoc, List.cons_append], hbad⟩)
+      have huniq₁ : ∀ t' : Transcript Msg Chal i,
+          SpongeSupports s₀ l₁ (t'.mapIdx fun _ m' => (inst, m')) prev → t' = t := fun t' ht' =>
+        Transcript.mapIdx_pair_injective inst (spongeSupports_unique hsponge₁ ht' hsup₁)
+      let e₀ : Sigma (SpongeAnswer (Msg := Inst × Msg) Chal D Y') :=
+        ⟨.chal i prev (inst, m), (s, c)⟩
+      have hno_other : ¬ HasBadFrom other (l₁ ++ [e₀]).length ((l₁ ++ [e₀]) ++ l₂) := fun h =>
+        hother (by simpa [e₀] using h.hasBad)
+      have hinterp_prev : ∀ j m', t.msgs[j]? = some m' →
+          interp (l₁ ++ ⟨.chal i prev (inst, m), (s, c)⟩ :: l₂) j (inst, m') =
+            interp l₁ j (inst, m') := by
+        intro j m' hj
+        have hment₁ : SpongeMentions l₁ j (inst, m') :=
+          hsup₁.mentions j (inst, m') (Transcript.msgs_mapIdx_pair inst t hj)
+        have hment : SpongeMentions (l₁ ++ [e₀]) j (inst, m') :=
+          hment₁.of_prefix (List.prefix_append l₁ _)
+        rw [← List.singleton_append, ← List.append_assoc]
+        exact (hset.interp_append hno_other hment).trans
+          (hset.chal l₁ prev (inst, m) (s, c) j (inst, m'))
+      have hmap : t.mapIdx (fun j m' => interp (l₁ ++ ⟨.chal i prev (inst, m), (s, c)⟩ :: l₂) j (inst, m')) =
+          t.mapIdx (fun j m' => interp l₁ j (inst, m')) :=
+        Transcript.mapIdx_congr t hinterp_prev
+      have hm : interp (l₁ ++ ⟨.chal i prev (inst, m), (s, c)⟩ :: l₂) i (inst, m) =
+          interp l₁ i (inst, m) := by
+        have hment : SpongeMentions (l₁ ++ [e₀]) i (inst, m) :=
+          ⟨prev, s, c, by simp [e₀]⟩
+        rw [← List.singleton_append, ← List.append_assoc]
+        exact (hset.interp_append hno_other hment).trans
+          (hset.chal l₁ prev (inst, m) (s, c) i (inst, m))
+      rw [Transcript.mapIdx_snoc, hmap, hm]
+      rw [hmap] at ht
+      by_contra hnd
+      exact hflip (hasBad_iff.mpr ⟨l₁, ⟨.chal i prev (inst, m), (s, c)⟩, l₂, rfl,
+        hi, t, hsup₁, huniq₁, ht, hnd⟩)
+
+/-- **Monolithic Log-Interpreted Incremental Sponge Multi-Node ROM Soundness (`c = 3 / 2`):**
+Upgrades `monolithic_multiNode_rom_sound` from static `RbrSound` to log-interpreted Merkle
+commitments (`spongeCommittedRow`) + incremental sponge chaining (`SpongeCommitted`, `JointHit`,
+exact prefactor **`c = 3 / 2`** whenever each step absorbs `M_dig ≤ 3` digests, e.g. `M_dig = 1`
+for single-root absorption or single-shard STARKs!).
+
+Under `hExtract`, with no factor in the number `M` of nodes:
+$$\Pr[\exists k \in \mathrm{Fin}\; M,\; \text{node } k \text{ forges}] \le
+  (Q + M_{\text{verif}}) \cdot \varepsilon_{\max} +
+  \frac{3 \cdot (Q + M_{\text{verif}})^2}{2 \cdot |D|}.$$ -/
+theorem monolithic_sponge_multiNode_rom_sound
+    [DecidableEq (SpongeQuery (Inst × Msg) D (HashQuery T D))]
+    [Fintype D] [Nonempty D] [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
+    {s₀ : D} {r : Inst → ℕ} {rMax : ℕ} (hrMax : ∀ inst, r inst ≤ rMax)
+    {doomed : Inst → ∀ i, Transcript Msg₂ Chal i → Prop}
+    {ε : Inst → ℕ → ℝ} {εmax : ℝ}
+    (hsound : MultiRbrSound r doomed ε)
+    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax) (h0 : 0 ≤ εmax)
+    {stepDigestsOf : ℕ → Inst × Msg → List D} {M_dig : ℕ} (hM3 : M_dig ≤ 3)
+    (hM : ∀ i < rMax, ∀ im, (stepDigestsOf i im).length ≤ M_dig)
+    {read : ℕ → Inst × Msg → (D → Array CertiFri.Dimensions → ℕ → ℕ → Option (Array T)) → Msg₂}
+    (hread : ∀ j im c c', (∀ root ∈ stepDigestsOf j im, c root = c' root) →
+      read j im c = read j im c')
+    {A B : Type*} {M : ℕ}
+    (adv : OracleComp (SpongeMerkleAnswer (Inst × Msg) Chal T D) A)
+    {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
+    (verifyAll : A → OracleComp (SpongeMerkleAnswer (Inst × Msg) Chal T D) B)
+    (hver : ∀ a, (verifyAll a).QueryBound M_verif)
+    (NodeForges : B → Fin M → Log (SpongeMerkleAnswer (Inst × Msg) Chal T D) → Prop)
+    (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
+      (∃ k : Fin M, NodeForges b k l') →
+      ¬ HasBad (JointHit s₀ stepDigestsOf rMax) l' →
+      ∃ (inst : Inst) (t : Transcript Msg Chal (r inst)) (s : D),
+        doomed inst 0 .nil ∧
+        SpongeSupports s₀ l' (t.mapIdx fun _ m => (inst, m)) s ∧
+        ¬ doomed inst (r inst)
+            (t.mapIdx fun j m => read j (inst, m) (spongeCommittedRow l'))) :
+    prob (fun b l' => ∃ k : Fin M, NodeForges b k l') (adv.bind verifyAll) [] ≤
+      ((Q + M_verif : ℕ) : ℝ) * εmax +
+        3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D : ℝ)) := by
+  let interp : Log (SpongeMerkleAnswer (Inst × Msg) Chal T D) → ℕ → Inst × Msg → Msg₂ :=
+    fun l j im => read j im (if j < rMax then spongeCommittedRow l else fun _ _ _ _ => none)
+  have hset := spongeSettles_of_committedRow (Chal := Chal) stepDigestsOf rMax
+    (fun j im c => read j im (if j < rMax then c else fun _ _ _ _ => none))
+    (fun j im c c' hj hc => by simp only [hj, ↓reduceIte]; exact hread j im c c' hc)
+    (fun j im c c' hj => by simp only [Nat.not_lt.mpr hj, ↓reduceIte])
+  have hqb : (adv.bind verifyAll).QueryBound (Q + M_verif) := hadv.bind hver
+  have hflip :
+      prob (fun b l' => (∃ k : Fin M, NodeForges b k l') ∧
+          ¬ HasBad (JointHit s₀ stepDigestsOf rMax) l') (adv.bind verifyAll) [] ≤
+        ((Q + M_verif : ℕ) : ℝ) * εmax := by
+    refine le_trans (prob_mono_of_outcome fun b l' hout ⟨hforge, hno⟩ => ?_)
+      (prob_hasBad_multiSpongeInterpFlips_le (s₀ := s₀) (interp := interp) hsound hε h0 hqb)
+    obtain ⟨inst, t, s, hnil, hsup, hnd⟩ := hExtract b l' hout hforge hno
+    have hsponge : ¬ HasBad (SpongeHit s₀) l' := fun h =>
+      hno (h.imp fun _ _ _ => jointHit_of_spongeHit)
+    have hmerkle : ¬ HasBad (SpongeMerkleHit stepDigestsOf rMax) l' := fun h =>
+      hno (h.imp fun _ _ _ => jointHit_of_spongeMerkleHit)
+    by_contra hnf
+    have hdoom := doomed_mapIdx_of_multiSpongeSupports hset hnf hsponge hmerkle inst hnil le_rfl hsup
+    have hcongr : t.mapIdx (fun j m => interp l' j (inst, m)) =
+        t.mapIdx (fun j m => read j (inst, m) (spongeCommittedRow l')) :=
+      Transcript.mapIdx_congr t fun j m hj => by
+        have hjlt : j < r inst := t.length_msgs ▸ (List.getElem?_eq_some_iff.mp hj).1
+        have hjrMax : j < rMax := lt_of_lt_of_le hjlt (hrMax inst)
+        simp only [interp, hjrMax, ↓reduceIte]
+    rw [hcongr] at hdoom
+    exact hnd hdoom
+  have hhit :
+      prob (fun _ l' => HasBad (JointHit s₀ stepDigestsOf rMax) l') (adv.bind verifyAll) [] ≤
+        3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D : ℝ)) :=
+    prob_hasBad_jointHit_le (s₀ := s₀) hM3 hM hqb
+  exact (prob_le_prob_and_not_add (fun b l' => ∃ k : Fin M, NodeForges b k l')
+    (fun _ l' => HasBad (JointHit s₀ stepDigestsOf rMax) l') _ _).trans
+    (add_le_add hflip hhit)
+
+/-- **Monolithic Incremental-Sponge ROM Upgrade for `AcceptedAggrTree` (`c = 3 / 2`):**
+Composes `monolithic_sponge_multiNode_rom_sound` directly with 19-shape aggregation
+(`AcceptedAggrTree`), yielding log-interpreted `SpongeCommitted` extraction (`c = 3 / 2`)
+with zero `-log₂ M` penalty alongside `AggrNodeHolds sem rootStmt`. `NodeForges` is not related
+to `t`; the probabilistic composition over the child proofs of `t` is
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
+theorem monolithic_sponge_aggrTree_rom_sound
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {rootStmt : _root_.Aggr.AggrNodeStmt _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
+    (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim rootStmt)
+    {Inst Msg Msg₂ : Type} {Chal : ℕ → Type} {D T : Type}
+    [DecidableEq (SpongeQuery (Inst × Msg) D (HashQuery T D))]
+    [Fintype D] [Nonempty D] [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
+    {s₀ : D} {r : Inst → ℕ} {rMax : ℕ} (hrMax : ∀ inst, r inst ≤ rMax)
+    {doomed : Inst → ∀ i, Transcript Msg₂ Chal i → Prop}
+    {ε : Inst → ℕ → ℝ} {εmax : ℝ}
+    (hsound : MultiRbrSound r doomed ε)
+    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax) (h0 : 0 ≤ εmax)
+    {stepDigestsOf : ℕ → Inst × Msg → List D} {M_dig : ℕ} (hM3 : M_dig ≤ 3)
+    (hM : ∀ i < rMax, ∀ im, (stepDigestsOf i im).length ≤ M_dig)
+    {read : ℕ → Inst × Msg → (D → Array CertiFri.Dimensions → ℕ → ℕ → Option (Array T)) → Msg₂}
+    (hread : ∀ j im c c', (∀ root ∈ stepDigestsOf j im, c root = c' root) →
+      read j im c = read j im c')
+    {A B : Type}
+    (adv : OracleComp (SpongeMerkleAnswer (Inst × Msg) Chal T D) A)
+    {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
+    (verifyAll : A → OracleComp (SpongeMerkleAnswer (Inst × Msg) Chal T D) B)
+    (hver : ∀ a, (verifyAll a).QueryBound M_verif)
+    (NodeForges : B → Fin t.verificationCount →
+      Log (SpongeMerkleAnswer (Inst × Msg) Chal T D) → Prop)
+    (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
+      (∃ k : Fin t.verificationCount, NodeForges b k l') →
+      ¬ HasBad (JointHit s₀ stepDigestsOf rMax) l' →
+      ∃ (inst : Inst) (tr : Transcript Msg Chal (r inst)) (s : D),
+        doomed inst 0 .nil ∧
+        SpongeSupports s₀ l' (tr.mapIdx fun _ m => (inst, m)) s ∧
+        ¬ doomed inst (r inst)
+            (tr.mapIdx fun j m => read j (inst, m) (spongeCommittedRow l'))) :
+    prob (fun b l' => ∃ k : Fin t.verificationCount, NodeForges b k l') (adv.bind verifyAll) [] ≤
+      ((Q + M_verif : ℕ) : ℝ) * εmax +
+        3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D : ℝ)) ∧
+    _root_.Aggr.AggrNodeHolds sem rootStmt := by
+  exact ⟨monolithic_sponge_multiNode_rom_sound hrMax hsound hε h0 hM3 hM hread adv hadv verifyAll
+    hver NodeForges hExtract,
+    _root_.Aggr.aggrDerivation19_invariant (Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t)⟩
+
+/-- **Direct `CertiFRI` STARK Instantiation (`monolithic_sponge_starkTensor_rom_sound`, `c = 3 / 2`):**
+Instantiates `monolithic_sponge_multiNode_rom_sound` DIRECTLY on `CertiFRI`'s concrete
+tensor-batched STARK state function `CertiFri.Exec.Stark.sdoomedTensor` and its proved
+`rbrSound_sdoomedTensor`, with `CertiFri.Exec.Stark.readMsg` reading committed Merkle rows
+from `spongeCommittedRow l'`!
+
+Whenever every node instance `inst` has `(B inst).shards ≤ 2` (in particular single-shard
+`B.shards = 1` as in `StarkShrinker` and `ix_aggr` recursive nodes), each sponge step absorbs
+at most `3` digests (`digestsOf (B inst) m`), giving `c = 3 / 2`. The round-by-round soundness
+is CertiFRI's; the link from a forgery to a supported, non-doomed transcript is `hExtract`. -/
+theorem monolithic_sponge_starkTensor_rom_sound
+    {F EF D K : Type} [CertiFri.FieldOps F] [CertiFri.FieldOps EF]
+    [CertiFri.TwoAdicOps F] [CertiFri.ExtensionOps F EF]
+    [Field K] [DecidableEq K] [Fintype K] [Inhabited D] [DecidableEq D] [Fintype D] [Nonempty D]
+    {fslots slots width : ℕ}
+    {Inst : Type}
+    [DecidableEq (SpongeQuery (Inst × CertiFri.Exec.RawMsg F EF D) D (HashQuery K D))]
+    (M : CertiFri.Exec.Stark.StarkModel F EF K)
+    (sys : Inst → CertiFri.Stark.System F D)
+    (V : Inst → CertiFri.Exec.Stark.Variant F EF D)
+    (θ : ℝ)
+    (B : Inst → CertiFri.Exec.Stark.Bounds)
+    (hBshards : ∀ inst, (B inst).shards ≤ 2)
+    (r : Inst → ℕ) {rMax : ℕ} (hrMax : ∀ inst, r inst ≤ rMax)
+    {εpcs : Inst → ℝ} {εmax : ℝ}
+    (hεpcs : ∀ inst, 0 ≤ εpcs inst)
+    (htwo : ∀ inst, (sys inst).maxLogDegree ≤ CertiFri.TwoAdicOps.twoAdicity (F := F))
+    (hfslots : ∀ inst, CertiFri.Exec.Stark.fslotsBound (sys inst) M.extData.d ≤ fslots)
+    (hslots : ∀ inst, (sys inst).fri.numQueries + 1 ≤ slots)
+    (hcommit : ∀ inst, (sys inst).fri.commitPowBits ≤ width)
+    (hquery : ∀ inst, (sys inst).fri.queryPowBits ≤ width)
+    (hwidth : CertiFri.TwoAdicOps.twoAdicity (F := F) ≤ width)
+    (hpcs : ∀ (inst : Inst) (v : CertiFri.Exec.Stark.ShardView F EF D K)
+        (hs : CertiFri.Exec.Stark.Supported M (sys inst) θ v),
+      RbrSound (hs.params.rounds + 2)
+        (CertiFri.PcsRbr.grindDoomed (CertiFri.Exec.powBits (sys inst).fri (v.shape M (sys inst)))
+          (CertiFri.PcsRbr.doomedTensor hs.params.ldt hs.params.shift
+            (CertiFri.Exec.Stark.starkTensorCoord M (sys inst) hs) θ hs.params.queries))
+        fun _ => εpcs inst)
+    (hε : ∀ inst, ∀ i < r inst,
+      CertiFri.Exec.Stark.roundErr M (sys inst) (B inst) (εpcs inst) i ≤ εmax)
+    (h0 : 0 ≤ εmax)
+    {s₀ : D} {A B_out : Type*} {M_nodes : ℕ}
+    (adv : OracleComp (SpongeMerkleAnswer (Inst × CertiFri.Exec.RawMsg F EF D)
+      (CertiFri.Exec.Stark.UTensorChal K fslots slots width) K D) A)
+    {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
+    (verifyAll : A → OracleComp (SpongeMerkleAnswer (Inst × CertiFri.Exec.RawMsg F EF D)
+      (CertiFri.Exec.Stark.UTensorChal K fslots slots width) K D) B_out)
+    (hver : ∀ a, (verifyAll a).QueryBound M_verif)
+    (NodeForges : B_out → Fin M_nodes →
+      Log (SpongeMerkleAnswer (Inst × CertiFri.Exec.RawMsg F EF D)
+        (CertiFri.Exec.Stark.UTensorChal K fslots slots width) K D) → Prop)
+    (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
+      (∃ k : Fin M_nodes, NodeForges b k l') →
+      ¬ HasBad (JointHit s₀ (fun _ im => CertiFri.Exec.Stark.digestsOf (B im.1) im.2) rMax) l' →
+      ∃ (inst : Inst)
+        (t : Transcript (CertiFri.Exec.RawMsg F EF D)
+          (CertiFri.Exec.Stark.UTensorChal K fslots slots width) (r inst)) (s : D),
+        SpongeSupports s₀ l' (t.mapIdx fun _ m => (inst, m)) s ∧
+        ¬ CertiFri.Exec.Stark.sdoomedTensor (fslots := fslots) (slots := slots) (width := width)
+            M (sys inst) (V inst) θ (B inst) (r inst)
+            (t.mapIdx fun _ m => CertiFri.Exec.Stark.readMsg (B inst) m (spongeCommittedRow l'))) :
+    prob (fun b l' => ∃ k : Fin M_nodes, NodeForges b k l') (adv.bind verifyAll) [] ≤
+      ((Q + M_verif : ℕ) : ℝ) * εmax +
+        3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D : ℝ)) := by
+  have hsound : MultiRbrSound r
+      (fun inst => CertiFri.Exec.Stark.sdoomedTensor (fslots := fslots) (slots := slots)
+        (width := width) M (sys inst) (V inst) θ (B inst))
+      (fun inst => CertiFri.Exec.Stark.roundErr M (sys inst) (B inst) (εpcs inst)) :=
+    fun inst => CertiFri.Exec.Stark.rbrSound_sdoomedTensor M (sys inst) (V inst) θ (B inst)
+      (hεpcs inst) (htwo inst) (hfslots inst) (hslots inst) (hcommit inst) (hquery inst)
+      hwidth (hpcs inst) (r inst)
+  refine monolithic_sponge_multiNode_rom_sound (s₀ := s₀) hrMax hsound hε h0
+    (stepDigestsOf := fun _ im => CertiFri.Exec.Stark.digestsOf (B im.1) im.2)
+    (M_dig := 3) (le_refl 3)
+    (fun _ _ im => by
+      unfold CertiFri.Exec.Stark.digestsOf
+      exact (List.length_take_le _ _).trans (by have := hBshards im.1; omega))
+    (read := fun _ im c => CertiFri.Exec.Stark.readMsg (B im.1) im.2 c)
+    (fun _ im c c' hc => by
+      unfold CertiFri.Exec.Stark.readMsg
+      refine congrArg (Prod.mk im.2) (funext fun root => ?_)
+      by_cases hmem : root ∈ CertiFri.Exec.Stark.digestsOf (B im.1) im.2
+      · simp only [hmem, ↓reduceIte, hc root hmem]
+      · simp only [hmem, ↓reduceIte])
+    adv hadv verifyAll hver NodeForges ?_
+  intro b l' hout hforge hno
+  obtain ⟨inst, t, s, hsup, hnd⟩ := hExtract b l' hout hforge hno
+  exact ⟨inst, t, s, CertiFri.Exec.Stark.sdoomedTensor_nil M (sys inst) (V inst) θ (B inst),
+    hsup, hnd⟩
+
+end MonolithicSpongeExtraction
 
 end Ix.Cert.Aggr.MonolithicRom

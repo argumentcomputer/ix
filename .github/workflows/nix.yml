@@ -7,6 +7,11 @@ on:
     # intentionally not short-circuited to `skipped`, because GitHub treats a
     # skipped required check (`nix-gate`) as passing over a prior failure.
     types: [opened, synchronize, reopened, ready_for_review, edited]
+  # A merge-queue entry runs the ready-PR plan against the queue's merge
+  # commit. `nix-gate / pass` is a required check, so it has to report on
+  # `merge_group` too: an entry whose required check never reports waits out
+  # the queue's status-check timeout.
+  merge_group:
   # Pushes to main keep the sticky disk's `main` snapshot and Cachix fresh.
   push:
     branches: [main]
@@ -15,6 +20,8 @@ on:
 permissions:
   contents: read
 
+# `github.head_ref` is set only on `pull_request`, so merge-queue entries,
+# pushes to main and manual dispatches are never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
@@ -23,6 +30,7 @@ jobs:
   changes:
     name: Detect Nix-relevant paths
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
@@ -41,28 +49,38 @@ jobs:
             nix_pkg:
               - 'flake.nix'
               - 'flake.lock'
-              - 'lakefile.lean'
-              - 'lake-manifest.json'
-              - 'lean-toolchain'
+              # Every workspace's Lake files: the flake builds Aiur, IxVM,
+              # MultiStark and IxCK from their own lakefiles and manifests.
+              - '**/lakefile.lean'
+              - '**/lakefile.toml'
+              - '**/lake-manifest.json'
+              - '**/lean-toolchain'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.cargo/**'
               - 'rust-toolchain.toml'
               - '.github/workflows/nix.yml'
+              - '.github/actions/authenticate-github-fetches/**'
             code:
               - 'Ix.lean'
               - 'Ix/**'
-              - 'IxC/**'
+              - 'IxCK/**'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
               - 'Main.lean'
               - 'Apps.lean'
               - 'Apps/**'
               - 'Benchmarks/**'
-              - 'Aiur/Aiur/Ixon.lean'
-              - 'Aiur/Aiur/Ixon/**'
-              - 'IxVM/IxVM/Fixture.lean'
+              # The packaged `ix` compiles Aiur, IxVM and MultiStark modules and
+              # embeds the pinned verifying keys.
+              - 'Aiur/**'
+              - 'IxVM/**'
+              - 'MultiStark/**'
+              - 'FormalAiurKeys.lean'
+              - 'tools/formal-aiur.keys'
+              - 'c/**'
               - 'crates/**'
-              - 'tools/gnark/**'
+              - 'contracts/plonk/**'
               - 'Tests/Fixtures/ixon/**'
               - 'Tests/Fixtures/host-admission-v1/**'
               - 'Tests/Fixtures/role-binding-v2/**'
@@ -108,6 +126,7 @@ jobs:
     env:
       RUSTFLAGS: -Ctarget-cpu=x86-64-v4 -Ctarget-feature=+avx512vbmi2,+gfni
     runs-on: runs-on=${{ github.run_id }}-nix-test-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=150gb/sticky=nix-x86-64-v4:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -143,12 +162,32 @@ jobs:
         run: nix build .#default .#ix --no-link --print-build-logs
       - name: Smoke-test packaged ix CLI
         run: nix run .#ix -- --help
-      # Sandboxed `ix-tests` runs only when Nix/manifest/lockfiles changed (or
-      # via workflow_dispatch / nightly.yml), avoiding a 29m duplicate of
-      # `host-test-primary` on ordinary PRs and pushes to main.
-      - name: Run Nix flake check (ix-tests)
+      # Evaluate all flake checks (including `ixcc-*`), and build the host checks
+      # when Nix/manifest/lockfiles changed (or via workflow_dispatch / nightly.yml).
+      # IxCC's `ixcc-*` checks have their own job (`ixcc.yml` from CI Jobs).
+      - name: Evaluate flake checks
         if: needs.changes.outputs.run_flake_check == 'true'
-        run: nix flake check --print-build-logs
+        run: |
+          # Materialize fileset/IFD source derivations (`IxCC`'s `ix-ck-src`)
+          # before `nix flake check --no-build`, which in Nix 2.34+ rejects
+          # uncached IFD/fileset store paths during read-only evaluation.
+          nix eval --json .#checks.x86_64-linux \
+            --apply 'checks: builtins.mapAttrs (_: v: v.drvPath) checks' >/dev/null
+          nix flake check --no-build
+      - name: Build host flake checks (excluding ixcc-*)
+        if: needs.changes.outputs.run_flake_check == 'true'
+        shell: bash
+        run: |
+          names=$(nix eval --json .#checks.x86_64-linux \
+            --apply 'checks: builtins.filter (name: builtins.substring 0 5 name != "ixcc-") (builtins.attrNames checks)' \
+            | jq -r '.[]')
+          if [ -z "$names" ]; then
+            echo "::error::The flake defines no checks other than IxCC's for x86_64-linux"
+            exit 1
+          fi
+          mapfile -t checks <<< "$names"
+          echo "Checks: ${checks[*]}"
+          nix build --print-build-logs --no-link "${checks[@]/#/.#checks.x86_64-linux.}"
       - name: Smoke-test development shell build
         run: nix develop --command lake build
 
@@ -157,6 +196,7 @@ jobs:
     if: ${{ always() }}
     needs: [changes, nix-test]
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Verify planned Nix job succeeded
         env:

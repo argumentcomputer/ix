@@ -9,6 +9,8 @@ public import Ix.Benchmark.Report
 
 public section
 
+namespace Ix.Benchmark
+
 /-!
 # Benchmarking library modeled after Criterion in Rust and Haskell
 
@@ -18,7 +20,7 @@ Simple benchmark of a pure function:
 
 ```
 import Ix.Benchmark.Bench
-open BgroupM
+open Ix.Benchmark Ix.Benchmark.BgroupM
 
 def main : IO Unit := do
   let _ ← bgroup "sorting" {} do
@@ -30,7 +32,7 @@ With throughput, iterating over input sizes:
 
 ```
 import Ix.Benchmark.Bench
-open BgroupM
+open Ix.Benchmark Ix.Benchmark.BgroupM
 
 def sizes := #[1000, 10000, 100000]
 
@@ -600,5 +602,7 @@ def bgroup (name: String) (config : Config := {})
     IO.FS.createDirAll reportDir
     IO.FS.writeFile (reportDir / "report.md") (mkReportMarkdown name reports)
   return reports
+
+end Ix.Benchmark
 
 end

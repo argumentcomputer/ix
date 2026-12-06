@@ -1,9 +1,9 @@
 import IxVMRefinement.Decl.NativeCommon
-import IxC.Kernel.Model.Inductives.StructRecKit2
-import IxC.Kernel.Model.Inductives.StructEntryFree
-import IxC.Kernel.Semantics.Inductives.DeclStructEta
-import IxC.Kernel.Verify.Rename.Native1
-import IxC.Kernel.Model.Inductives.Scope
+import IxCK.Kernel.Model.Inductives.StructRecKit2
+import IxCK.Kernel.Model.Inductives.StructEntryFree
+import IxCK.Kernel.Semantics.Inductives.DeclStructEta
+import IxCK.Kernel.Verify.Rename.Native1
+import IxCK.Kernel.Model.Inductives.Scope
 
 namespace IxVM.Refinement.Decl
 
@@ -151,6 +151,7 @@ private theorem noProjAt_of_infer_aux {T : KKey} :
     | fvar _ => exact hfv
     | forallE => simp only [nexprDepth] at hdep; omega
     | lam => simp only [nexprDepth] at hdep; omega
+    | lamPW => simp only [nexprDepth] at hdep; omega
     | app => simp only [nexprDepth] at hdep; omega
     | appSkip => nomatch hg
     | proj => simp only [nexprDepth] at hdep; omega
@@ -167,6 +168,14 @@ private theorem noProjAt_of_infer_aux {T : KKey} :
       simp only [noProjAt, Bool.and_eq_true]
       exact ⟨hty_np, noProjAt_of_instantiate1 0 hbo_np⟩
     | lam hty _ hbo _ _ _ _ =>
+      simp only [nexprDepth] at hdep
+      simp only [fvarNoProjAt, Bool.and_eq_true] at hfv
+      have hty_np := noProjAt_of_infer_aux n (by omega) hno (hty hg) rfl hfv.1
+      have hbo_np := noProjAt_of_infer_aux n (by rw [nexprDepth_instantiate1_fvar]; omega)
+        hno hbo hg (fvarNoProjAt_instantiate1 (v := .fvar _ _) hty_np _ 0 hfv.2)
+      simp only [noProjAt, Bool.and_eq_true]
+      exact ⟨hty_np, noProjAt_of_instantiate1 0 hbo_np⟩
+    | lamPW hty _ hbo _ _ =>
       simp only [nexprDepth] at hdep
       simp only [fvarNoProjAt, Bool.and_eq_true] at hfv
       have hty_np := noProjAt_of_infer_aux n (by omega) hno (hty hg) rfl hfv.1
@@ -809,6 +818,7 @@ private theorem litResolve_of_infer_aux {env env₁ : Ix.Kernel.Env .anon} {ci :
     | @strLit _ _ s hs => exact hlit_str s hs
     | forallE => simp only [nexprDepth] at hdep; omega
     | lam => simp only [nexprDepth] at hdep; omega
+    | lamPW => simp only [nexprDepth] at hdep; omega
     | app => simp only [nexprDepth] at hdep; omega
     | appSkip => nomatch hg
     | proj => simp only [nexprDepth] at hdep; omega
@@ -828,6 +838,15 @@ private theorem litResolve_of_infer_aux {env env₁ : Ix.Kernel.Env .anon} {ci :
       simp only [litResolve, Bool.and_eq_true]
       exact ⟨hty_lr, litResolve_of_instantiate1 0 hbo_lr⟩
     | lam hty _ hbo _ _ _ _ =>
+      simp only [nexprDepth] at hdep
+      simp only [fvarLitResolve, Bool.and_eq_true] at hfv
+      have hty_lr := litResolve_of_infer_aux henv₁ hlit_nat hlit_str n (by omega) (hty hg) rfl hfv.1
+      have hbo_lr := litResolve_of_infer_aux henv₁ hlit_nat hlit_str n
+        (by rw [nexprDepth_instantiate1_fvar]; omega) hbo hg
+        (fvarLitResolve_instantiate1 (v := .fvar _ _) hty_lr _ 0 hfv.2)
+      simp only [litResolve, Bool.and_eq_true]
+      exact ⟨hty_lr, litResolve_of_instantiate1 0 hbo_lr⟩
+    | lamPW hty _ hbo _ _ =>
       simp only [nexprDepth] at hdep
       simp only [fvarLitResolve, Bool.and_eq_true] at hfv
       have hty_lr := litResolve_of_infer_aux henv₁ hlit_nat hlit_str n (by omega) (hty hg) rfl hfv.1
@@ -1213,7 +1232,7 @@ theorem infer_openPisAtFvars_sorts {env : Ix.Kernel.Env .anon} :
           rw [show d + 1 + i' = d + (i' + 1) by omega] at hinf' hred'
           exact ⟨fv, sdom', u', hfv, hinf', hred'⟩
       · exact nomatch hop
-    | sort | fvar _ | const _ _ _ | natLit _ | strLit _ | lam _ _ _ _ _ _ _
+    | sort | fvar _ | const _ _ _ | natLit _ | strLit _ | lam _ _ _ _ _ _ _ | lamPW _ _ _ _ _
     | app _ _ _ _ | proj _ _ _ _ _ _ _ =>
       simp [Ix.Kernel.openPisAtFvars] at hop
 

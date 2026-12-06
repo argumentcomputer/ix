@@ -2426,6 +2426,105 @@ impl ShardManifest {
     self
   }
 
+  /// Execution-work proxy for a single shard: measured record bytes when
+  /// present, else measured prover peak bytes, else
+  /// [`predicted_record_bytes`] from `own_size` and `cross_ingress`.
+  #[must_use]
+  pub fn shard_work_estimate(shard: &ShardInfo) -> u64 {
+    if shard.measured_record_bytes != 0 {
+      shard.measured_record_bytes
+    } else if shard.measured_peak_bytes != 0 {
+      shard.measured_peak_bytes
+    } else {
+      predicted_record_bytes(shard.own_size, shard.cross_ingress)
+    }
+  }
+
+  /// Reorder shard IDs so the globally lightest non-empty claim is placed at
+  /// shard `0` (minimizing cold-start latency before GPU proving starts) while
+  /// preserving the exact min-cut aggregation tree topology whenever `tree` is
+  /// present.
+  ///
+  /// When `self.tree` is `Some`, every internal node is oriented bottom-up so
+  /// the subtree containing the lighter minimum leaf goes left, then leaves
+  /// and `self.shards` are densely renumbered `0..num_shards` in left-to-right
+  /// DFS order. When `self.tree` is `None`, shards are sorted ascending by
+  /// work estimate and densely renumbered.
+  ///
+  /// Returns the old shard ID for each new shard ID (`perm[new_id] = old_id`).
+  pub fn order_smallest_first(&mut self) -> Vec<u32> {
+    if self.shards.len() <= 1 {
+      if let Some(first) = self.shards.first_mut() {
+        let old = first.id;
+        first.id = 0;
+        if let Some(tree) = &mut self.tree {
+          *tree = AggNode::Leaf(0);
+        }
+        return vec![old];
+      }
+      return Vec::new();
+    }
+
+    let key_for_shard = |s: &ShardInfo| {
+      (
+        u8::from(s.blocks.is_empty()),
+        Self::shard_work_estimate(s),
+        s.own_size,
+        s.heartbeats,
+        s.id,
+      )
+    };
+    let by_id: FxHashMap<u32, usize> =
+      self.shards.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+
+    if let Some(tree) = &mut self.tree {
+      let mut leaf_ids = Vec::with_capacity(self.shards.len());
+      tree.collect_leaves(&mut leaf_ids);
+      let unique: FxHashSet<u32> = leaf_ids.iter().copied().collect();
+      if leaf_ids.len() == self.shards.len()
+        && unique.len() == self.shards.len()
+        && leaf_ids.iter().all(|id| by_id.contains_key(id))
+      {
+        let key_of = |id: u32| key_for_shard(&self.shards[by_id[&id]]);
+        let _ = orient_smallest_first(tree, &key_of);
+        let mut old_ids = Vec::with_capacity(self.shards.len());
+        tree.collect_leaves(&mut old_ids);
+        let remap: FxHashMap<u32, u32> = old_ids
+          .iter()
+          .enumerate()
+          .map(|(new_id, &old_id)| (old_id, new_id as u32))
+          .collect();
+        *tree = tree
+          .filter_map_leaves(&|id| remap.get(&id).copied())
+          .expect("oriented tree retains every leaf");
+        let mut slots: Vec<Option<ShardInfo>> =
+          self.shards.drain(..).map(Some).collect();
+        for (new_id, &old_id) in old_ids.iter().enumerate() {
+          let mut sh =
+            slots[by_id[&old_id]].take().expect("every shard ID appears once");
+          sh.id = new_id as u32;
+          self.shards.push(sh);
+        }
+        return old_ids;
+      }
+    }
+
+    self.shards.sort_by_key(|s| key_for_shard(s));
+    let mut old_ids = Vec::with_capacity(self.shards.len());
+    for (new_id, sh) in self.shards.iter_mut().enumerate() {
+      old_ids.push(sh.id);
+      sh.id = new_id as u32;
+    }
+    old_ids
+  }
+
+  /// Consuming variant of [`Self::order_smallest_first`].
+  #[must_use]
+  pub fn into_smallest_first(mut self) -> Self {
+    let _ = self.order_smallest_first();
+    self
+  }
+
   /// A human-readable what-if summary line.
   pub fn summary(&self) -> String {
     let hbs: Vec<u64> = self.shards.iter().map(|s| s.heartbeats).collect();
@@ -3235,21 +3334,689 @@ pub fn shard_static(
 }
 
 /// Seal every shard's assumption root (the canonical merkle root over
+/// its foreign blocks).
+fn seal_assumption_roots(manifest: &mut ShardManifest) {
+  for shard in &mut manifest.shards {
+    shard.assumption_root =
+      crate::merkle::merkle_root_canonical(&shard.foreign_blocks);
+  }
+}
+
+/// Seal every shard's assumption root (the canonical merkle root over
 /// its foreign blocks) and write the manifest when a path is given.
 /// Shared tail of every manifest-producing entry point.
 fn seal_and_write(
   manifest: &mut ShardManifest,
   out_path: Option<&str>,
 ) -> Result<(), String> {
-  for shard in &mut manifest.shards {
-    shard.assumption_root =
-      crate::merkle::merkle_root_canonical(&shard.foreign_blocks);
-  }
+  seal_assumption_roots(manifest);
   if let Some(op) = out_path {
     std::fs::write(op, manifest.to_bytes())
       .map_err(|e| format!("write {op}: {e}"))?;
   }
   Ok(())
+}
+
+/// Env-var selecting the default claim ordering policy for `ix shard`
+/// (`"smallest-first"` default, or `"bisection"` for legacy bisection order).
+pub const SHARD_ORDER_ENV: &str = "IX_SHARD_ORDER";
+
+/// Env-var overriding the auto-seeded shard count when `--shards` is not passed
+/// explicitly to `ix shard`.
+pub const TARGET_SHARDS_ENV: &str = "IX_TARGET_SHARDS";
+
+/// Ordering policy for shard IDs in a [`ShardManifest`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShardOrder {
+  /// Preserve the recursive bisection leaf order (legacy default).
+  #[default]
+  Bisection,
+  /// Orient the aggregation tree bottom-up so the lightest subtree is always
+  /// placed left, guaranteeing that shard `0` is the globally lightest claim
+  /// (so GPU proving starts as early as possible) while preserving the exact
+  /// min-cut tree topology and join assumption-discharge boundaries.
+  SmallestFirst,
+}
+
+impl ShardOrder {
+  /// Parse [`SHARD_ORDER_ENV`]: unset or empty defaults to
+  /// [`ShardOrder::SmallestFirst`] so Claim 0 is the globally lightest claim;
+  /// `"bisection"` / `"legacy"` selects [`ShardOrder::Bisection`].
+  pub fn parse(raw: Option<&str>) -> Result<Self, String> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+      None => Ok(Self::SmallestFirst),
+      Some(value)
+        if value.eq_ignore_ascii_case("smallest-first")
+          || value.eq_ignore_ascii_case("smallest_first")
+          || value.eq_ignore_ascii_case("smallest") =>
+      {
+        Ok(Self::SmallestFirst)
+      },
+      Some(value)
+        if value.eq_ignore_ascii_case("bisection")
+          || value.eq_ignore_ascii_case("legacy") =>
+      {
+        Ok(Self::Bisection)
+      },
+      Some(other) => Err(format!(
+        "invalid {SHARD_ORDER_ENV} value {other:?}; expected 'smallest-first' or 'bisection'"
+      )),
+    }
+  }
+}
+
+/// Active [`SHARD_ORDER_ENV`] policy from the process environment (defaults to
+/// [`ShardOrder::SmallestFirst`]).
+pub fn shard_order_from_env() -> Result<ShardOrder, String> {
+  match std::env::var(SHARD_ORDER_ENV) {
+    Ok(value) => ShardOrder::parse(Some(&value)),
+    Err(std::env::VarError::NotPresent) => ShardOrder::parse(None),
+    Err(e) => Err(format!("{SHARD_ORDER_ENV}: {e}")),
+  }
+}
+
+/// Parse an optional [`TARGET_SHARDS_ENV`] string as a positive shard count.
+pub fn parse_target_shards(raw: Option<&str>) -> Result<Option<usize>, String> {
+  match raw.map(str::trim).filter(|s| !s.is_empty()) {
+    None => Ok(None),
+    Some(value) => value
+      .parse::<usize>()
+      .ok()
+      .filter(|&n| n > 0)
+      .map(Some)
+      .ok_or_else(|| {
+        format!(
+          "invalid {TARGET_SHARDS_ENV} value {value:?}; expected a positive integer"
+        )
+      }),
+  }
+}
+
+/// Optional target shard count from [`TARGET_SHARDS_ENV`].
+pub fn target_shards_from_env() -> Result<Option<usize>, String> {
+  match std::env::var(TARGET_SHARDS_ENV) {
+    Ok(value) => parse_target_shards(Some(&value)),
+    Err(std::env::VarError::NotPresent) => Ok(None),
+    Err(e) => Err(format!("{TARGET_SHARDS_ENV}: {e}")),
+  }
+}
+
+/// Configuration for static claim partitioning and claim ordering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShardPlanConfig {
+  /// Explicit target shard count. When `Some(n)`, partitions into `n.max(1)`
+  /// shards (capped at `profile.num_blocks().max(1)`).
+  pub target_shards: Option<usize>,
+  /// Target maximum owned serialized bytes per shard when `target_shards` is
+  /// `None`. Resolves to `ceil(env_bytes / max_owned_bytes_per_shard)`.
+  pub max_owned_bytes_per_shard: Option<u64>,
+  /// Target maximum predicted record bytes per shard (after
+  /// [`RECORD_STORAGE_FACTOR`]) when `target_shards` and
+  /// `max_owned_bytes_per_shard` are `None` — uses [`gpu_seed_shards`].
+  pub max_record_bytes_per_shard: Option<u64>,
+  /// Recursive-bisection balance tolerance `epsilon` (default `0.05`).
+  pub balance: f64,
+  /// Whether to run the [`rebalance_static`] post-pass (default `true`).
+  pub rebalance: bool,
+  /// Claim ID ordering policy (default [`ShardOrder::Bisection`]).
+  pub order: ShardOrder,
+}
+
+impl Default for ShardPlanConfig {
+  fn default() -> Self {
+    Self {
+      target_shards: None,
+      max_owned_bytes_per_shard: None,
+      max_record_bytes_per_shard: None,
+      balance: 0.05,
+      rebalance: true,
+      order: ShardOrder::Bisection,
+    }
+  }
+}
+
+impl ShardPlanConfig {
+  /// Partition into an explicit shard count.
+  #[must_use]
+  pub fn with_target_shards(num_shards: usize) -> Self {
+    Self { target_shards: Some(num_shards.max(1)), ..Self::default() }
+  }
+
+  /// Partition so each shard averages at most `max_owned_bytes` of owned
+  /// serialized declarations.
+  #[must_use]
+  pub fn with_max_owned_bytes(max_owned_bytes: u64) -> Self {
+    Self {
+      max_owned_bytes_per_shard: Some(max_owned_bytes.max(1)),
+      ..Self::default()
+    }
+  }
+
+  /// Partition so each shard is seeded for at most `max_record_bytes` of
+  /// predicted execution record bytes under [`gpu_seed_shards`].
+  #[must_use]
+  pub fn with_max_record_bytes(max_record_bytes: u64) -> Self {
+    Self {
+      max_record_bytes_per_shard: Some(max_record_bytes.max(1)),
+      ..Self::default()
+    }
+  }
+
+  /// Set the recursive-bisection balance tolerance `epsilon`.
+  #[must_use]
+  pub fn with_balance(mut self, balance: f64) -> Self {
+    self.balance = balance;
+    self
+  }
+
+  /// Enable or disable the [`rebalance_static`] post-pass.
+  #[must_use]
+  pub fn with_rebalance(mut self, rebalance: bool) -> Self {
+    self.rebalance = rebalance;
+    self
+  }
+
+  /// Set the shard ID ordering policy.
+  #[must_use]
+  pub fn with_order(mut self, order: ShardOrder) -> Self {
+    self.order = order;
+    self
+  }
+
+  /// Resolve the concrete shard count for `profile`, bounded to
+  /// `1..=profile.num_blocks().max(1)`.
+  #[must_use]
+  pub fn resolve_num_shards(&self, profile: &BlockProfile) -> usize {
+    let max_shards = profile.num_blocks().max(1);
+    let raw = if let Some(n) = self.target_shards {
+      n.max(1)
+    } else if let Some(max_owned) = self.max_owned_bytes_per_shard {
+      let env_bytes = static_env_bytes(profile);
+      (env_bytes / max_owned.max(1) as f64).ceil().max(1.0) as usize
+    } else if let Some(max_record) = self.max_record_bytes_per_shard {
+      let share = usize::try_from(max_record.max(1)).unwrap_or(usize::MAX);
+      gpu_seed_shards(profile, share)
+    } else {
+      1
+    };
+    raw.min(max_shards)
+  }
+}
+
+/// Recursive helper for [`ShardManifest::order_smallest_first`]: orients every
+/// internal node so the subtree containing the lighter minimum leaf is placed
+/// on the left, returning `(min_leaf_key, subtree_work_sum)`.
+fn orient_smallest_first(
+  node: &mut AggNode,
+  key_of: &impl Fn(u32) -> (u8, u64, u64, u64, u32),
+) -> ((u8, u64, u64, u64, u32), u128) {
+  match node {
+    AggNode::Leaf(id) => {
+      let key = key_of(*id);
+      (key, u128::from(key.1))
+    },
+    AggNode::Internal(l, r) => {
+      let (l_min, l_sum) = orient_smallest_first(l, key_of);
+      let (r_min, r_sum) = orient_smallest_first(r, key_of);
+      if (r_min, r_sum) < (l_min, l_sum) {
+        core::mem::swap(l, r);
+      }
+      (l_min.min(r_min), l_sum.saturating_add(r_sum))
+    },
+  }
+}
+
+/// Offline cost and Channel-8 cross-claim boundary cut metrics for a
+/// [`ShardManifest`] evaluated against its [`BlockProfile`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartitionMetrics {
+  /// Total shard entries in the manifest (`manifest.shards.len()`).
+  pub num_shards: usize,
+  /// Shards containing at least one block.
+  pub nonempty_shards: usize,
+  /// Total blocks in the profile.
+  pub total_blocks: usize,
+  /// Total constants across all blocks in the profile.
+  pub total_consts: u64,
+  /// Total serialized bytes owned across all shards.
+  pub total_own_bytes: u64,
+  /// Claim-0 owned serialized bytes.
+  pub claim0_own_bytes: u64,
+  /// Claim-0 cross-shard assumed bytes (Channel-8 frontier).
+  pub claim0_cross_bytes: u64,
+  /// Claim-0 predicted execution record bytes (`predicted_record_bytes`).
+  pub claim0_predicted_record_bytes: u64,
+  /// Claim-0 share of summed predicted record bytes across all shards.
+  pub claim0_record_share: f64,
+  /// Minimum non-empty shard predicted record bytes.
+  pub min_predicted_record_bytes: u64,
+  /// Mean non-empty shard predicted record bytes.
+  pub mean_predicted_record_bytes: f64,
+  /// Maximum shard predicted record bytes.
+  pub max_predicted_record_bytes: u64,
+  /// Ratio `max / min` of predicted record bytes across non-empty shards.
+  pub record_spread: f64,
+  /// Sum of `shard.foreign_blocks.len()` across all shards (Channel-8 assumed
+  /// block copies across claim boundaries).
+  pub total_assumed_block_copies: u64,
+  /// Sum of `const_count` over every shard's `foreign_blocks` (Channel-8
+  /// assumed constant copies across claim boundaries).
+  pub total_assumed_const_copies: u64,
+  /// Sum of `shard.cross_ingress` across all shards (duplicated assumed
+  /// serialized bytes across claims).
+  pub total_cross_ingress_bytes: u64,
+  /// Distinct blocks appearing in at least one shard's `foreign_blocks`.
+  pub distinct_boundary_blocks: usize,
+  /// Distinct constants in `distinct_boundary_blocks`.
+  pub distinct_boundary_consts: u64,
+  /// Distinct serialized bytes of `distinct_boundary_blocks`.
+  pub distinct_boundary_bytes: u64,
+  /// Cross-claim assumed byte overhead ratio:
+  /// `total_cross_ingress_bytes / total_own_bytes`.
+  pub cross_byte_overhead_ratio: f64,
+  /// Cross-claim assumed constant duplication ratio:
+  /// `total_assumed_const_copies / total_consts`.
+  pub cross_const_duplication_ratio: f64,
+  /// Mean number of foreign shards assuming each boundary block
+  /// (`total_assumed_block_copies / distinct_boundary_blocks`).
+  pub mean_boundary_replication: f64,
+  /// Maximum assumed blocks on any single claim.
+  pub max_shard_assumed_blocks: usize,
+  /// Maximum assumed constants on any single claim.
+  pub max_shard_assumed_consts: u64,
+  /// Maximum assumed serialized bytes on any single claim.
+  pub max_shard_cross_bytes: u64,
+  /// Number of internal binary joins in the aggregation tree.
+  pub agg_join_count: usize,
+  /// Sum of `|assumed(left)| + |assumed(right)|` across all binary joins in
+  /// the aggregation tree (join assumption-merge input volume in blocks).
+  pub agg_join_assumed_block_inputs: u64,
+  /// Sum of assumed serialized bytes across all binary join inputs.
+  pub agg_join_assumed_byte_inputs: u64,
+  /// Sum of assumed blocks discharged at internal joins.
+  pub agg_join_discharged_blocks: u64,
+  /// Static predicted FFT cost spread (`max / min`) across non-empty shards.
+  pub static_cost_spread: f64,
+}
+
+/// Partition `profile` according to `config`, sealing assumption roots and
+/// applying [`ShardPlanConfig::order`]. Returns the sealed [`ShardManifest`]
+/// and the number of [`rebalance_static`] moves performed.
+#[must_use]
+pub fn build_static_manifest(
+  profile: &BlockProfile,
+  config: &ShardPlanConfig,
+) -> (ShardManifest, usize) {
+  let num_shards = config.resolve_num_shards(profile);
+  let h = Hypergraph::from_profile(profile);
+  let (mut shard_of, tree) = h.partition_with_tree(num_shards, config.balance);
+  let moves = if config.rebalance {
+    rebalance_static(profile, &mut shard_of, num_shards)
+  } else {
+    0
+  };
+  let mut manifest =
+    ShardManifest::build(profile, &shard_of, num_shards).with_tree(tree);
+  seal_assumption_roots(&mut manifest);
+  if config.order == ShardOrder::SmallestFirst {
+    manifest.order_smallest_first();
+  }
+  (manifest, moves)
+}
+
+/// Configurable version of [`shard_static`]: resolves the shard count from
+/// `config` (explicit count or owned/record size threshold), optionally runs
+/// [`rebalance_static`], applies [`ShardPlanConfig::order`], seals assumption
+/// roots, writes `out_path` if given, and returns the manifest plus a summary
+/// report including Claim-0 and Channel-8 cut overhead metrics.
+pub fn shard_static_with_config(
+  profile: &BlockProfile,
+  config: &ShardPlanConfig,
+  out_path: Option<&str>,
+) -> Result<(ShardManifest, String), String> {
+  let t0 = Instant::now();
+  let (manifest, moves) = build_static_manifest(profile, config);
+  let elapsed = t0.elapsed();
+  if let Some(op) = out_path {
+    std::fs::write(op, manifest.to_bytes())
+      .map_err(|e| format!("write {op}: {e}"))?;
+  }
+  let m = measure_partition_overhead(profile, &manifest);
+  let report = format!(
+    "blocks={} consts={} static_edges={} elapsed={elapsed:.1?} order={:?}\n{}\n\
+     rebalance moves={}  claim0: own={:.2} MB cross={:.2} MB pred_rec={:.2} GiB ({:.1}% of total)  \
+     spread={:.2}x (fft={:.2}x)\n\
+     channel8: assumed_blocks={} assumed_consts={} ({:.1}% dup) distinct_boundary={} ({:.2} MB) \
+     cross_bytes={:.2} MB ({:.1}% of own) joins={} join_in_blocks={}",
+    m.total_blocks,
+    m.total_consts,
+    profile.num_edges(),
+    config.order,
+    manifest.summary(),
+    moves,
+    m.claim0_own_bytes as f64 / 1e6,
+    m.claim0_cross_bytes as f64 / 1e6,
+    m.claim0_predicted_record_bytes as f64 / (1u64 << 30) as f64,
+    m.claim0_record_share * 100.0,
+    m.record_spread,
+    m.static_cost_spread,
+    m.total_assumed_block_copies,
+    m.total_assumed_const_copies,
+    m.cross_const_duplication_ratio * 100.0,
+    m.distinct_boundary_blocks,
+    m.distinct_boundary_bytes as f64 / 1e6,
+    m.total_cross_ingress_bytes as f64 / 1e6,
+    m.cross_byte_overhead_ratio * 100.0,
+    m.agg_join_count,
+    m.agg_join_assumed_block_inputs,
+  );
+  Ok((manifest, report))
+}
+
+#[derive(Default)]
+struct JoinSimStats {
+  join_count: usize,
+  assumed_block_inputs: u64,
+  assumed_byte_inputs: u64,
+  discharged_blocks: u64,
+}
+
+fn simulate_agg_joins(
+  node: &AggNode,
+  leaf_sets: &FxHashMap<u32, (FxHashSet<u32>, FxHashSet<u32>)>,
+  profile: &BlockProfile,
+  stats: &mut JoinSimStats,
+) -> (FxHashSet<u32>, FxHashSet<u32>) {
+  match node {
+    AggNode::Leaf(id) => leaf_sets.get(id).cloned().unwrap_or_default(),
+    AggNode::Internal(l, r) => {
+      let (mut l_proven, l_assumed) =
+        simulate_agg_joins(l, leaf_sets, profile, stats);
+      let (r_proven, r_assumed) =
+        simulate_agg_joins(r, leaf_sets, profile, stats);
+      stats.join_count += 1;
+      stats.assumed_block_inputs = stats
+        .assumed_block_inputs
+        .saturating_add((l_assumed.len() + r_assumed.len()) as u64);
+      let l_bytes: u64 = l_assumed
+        .iter()
+        .map(|&b| u64::from(profile.block(b).serialized_size))
+        .sum();
+      let r_bytes: u64 = r_assumed
+        .iter()
+        .map(|&b| u64::from(profile.block(b).serialized_size))
+        .sum();
+      stats.assumed_byte_inputs =
+        stats.assumed_byte_inputs.saturating_add(l_bytes + r_bytes);
+      let discharged_l =
+        l_assumed.iter().filter(|b| r_proven.contains(b)).count() as u64;
+      let discharged_r =
+        r_assumed.iter().filter(|b| l_proven.contains(b)).count() as u64;
+      stats.discharged_blocks =
+        stats.discharged_blocks.saturating_add(discharged_l + discharged_r);
+      l_proven.extend(r_proven);
+      let mut parent_assumed = FxHashSet::default();
+      for b in l_assumed.into_iter().chain(r_assumed) {
+        if !l_proven.contains(&b) {
+          parent_assumed.insert(b);
+        }
+      }
+      (l_proven, parent_assumed)
+    },
+  }
+}
+
+/// Quantify per-claim cold-start size, record spread, Channel-8 cross-claim
+/// assumed-constant duplication overhead, and aggregation-tree join merge
+/// volume for `manifest` over `profile`.
+#[must_use]
+pub fn measure_partition_overhead(
+  profile: &BlockProfile,
+  manifest: &ShardManifest,
+) -> PartitionMetrics {
+  let block_id_of: FxHashMap<&Address, u32> = profile
+    .blocks()
+    .iter()
+    .enumerate()
+    .map(|(i, b)| (&b.addr, i as u32))
+    .collect();
+  let total_blocks = profile.num_blocks();
+  let total_consts: u64 =
+    profile.blocks().iter().map(|b| u64::from(b.const_count)).sum();
+
+  let mut total_own_bytes = 0u64;
+  let mut total_cross_ingress_bytes = 0u64;
+  let mut total_assumed_block_copies = 0u64;
+  let mut total_assumed_const_copies = 0u64;
+  let mut distinct_boundary = FxHashSet::<u32>::default();
+  let mut max_shard_assumed_blocks = 0usize;
+  let mut max_shard_assumed_consts = 0u64;
+  let mut max_shard_cross_bytes = 0u64;
+  let mut nonempty_shards = 0usize;
+  let mut min_pred = u64::MAX;
+  let mut max_pred = 0u64;
+  let mut sum_pred = 0u128;
+
+  let mut shard_of = vec![0u32; total_blocks];
+  let mut assigned_blocks = 0usize;
+  let mut leaf_sets: FxHashMap<u32, (FxHashSet<u32>, FxHashSet<u32>)> =
+    FxHashMap::default();
+
+  for (idx, sh) in manifest.shards.iter().enumerate() {
+    total_own_bytes = total_own_bytes.saturating_add(sh.own_size);
+    total_cross_ingress_bytes =
+      total_cross_ingress_bytes.saturating_add(sh.cross_ingress);
+    total_assumed_block_copies =
+      total_assumed_block_copies.saturating_add(sh.foreign_blocks.len() as u64);
+    max_shard_assumed_blocks =
+      max_shard_assumed_blocks.max(sh.foreign_blocks.len());
+    max_shard_cross_bytes = max_shard_cross_bytes.max(sh.cross_ingress);
+
+    let mut owned_set = FxHashSet::default();
+    for addr in &sh.blocks {
+      if let Some(&bid) = block_id_of.get(addr) {
+        shard_of[bid as usize] = idx as u32;
+        assigned_blocks += 1;
+        owned_set.insert(bid);
+      }
+    }
+    let mut shard_foreign_consts = 0u64;
+    let mut assumed_set = FxHashSet::default();
+    for addr in &sh.foreign_blocks {
+      if let Some(&bid) = block_id_of.get(addr) {
+        shard_foreign_consts = shard_foreign_consts
+          .saturating_add(u64::from(profile.block(bid).const_count));
+        distinct_boundary.insert(bid);
+        assumed_set.insert(bid);
+      }
+    }
+    total_assumed_const_copies =
+      total_assumed_const_copies.saturating_add(shard_foreign_consts);
+    max_shard_assumed_consts =
+      max_shard_assumed_consts.max(shard_foreign_consts);
+    leaf_sets.insert(sh.id, (owned_set, assumed_set));
+
+    if !sh.blocks.is_empty() {
+      nonempty_shards += 1;
+      let pred = ShardManifest::shard_work_estimate(sh);
+      min_pred = min_pred.min(pred);
+      max_pred = max_pred.max(pred);
+      sum_pred += u128::from(pred);
+    }
+  }
+
+  let (claim0_own_bytes, claim0_cross_bytes, claim0_predicted_record_bytes) =
+    manifest.shards.first().map_or((0, 0, 0), |s0| {
+      (s0.own_size, s0.cross_ingress, ShardManifest::shard_work_estimate(s0))
+    });
+  let claim0_record_share = if sum_pred == 0 {
+    0.0
+  } else {
+    claim0_predicted_record_bytes as f64 / sum_pred as f64
+  };
+  if min_pred == u64::MAX {
+    min_pred = 0;
+  }
+  let mean_predicted_record_bytes = if nonempty_shards == 0 {
+    0.0
+  } else {
+    sum_pred as f64 / nonempty_shards as f64
+  };
+  let record_spread =
+    if min_pred == 0 { 0.0 } else { max_pred as f64 / min_pred as f64 };
+
+  let distinct_boundary_blocks = distinct_boundary.len();
+  let distinct_boundary_consts: u64 = distinct_boundary
+    .iter()
+    .map(|&b| u64::from(profile.block(b).const_count))
+    .sum();
+  let distinct_boundary_bytes: u64 = distinct_boundary
+    .iter()
+    .map(|&b| u64::from(profile.block(b).serialized_size))
+    .sum();
+  let cross_byte_overhead_ratio = if total_own_bytes == 0 {
+    0.0
+  } else {
+    total_cross_ingress_bytes as f64 / total_own_bytes as f64
+  };
+  let cross_const_duplication_ratio = if total_consts == 0 {
+    0.0
+  } else {
+    total_assumed_const_copies as f64 / total_consts as f64
+  };
+  let mean_boundary_replication = if distinct_boundary_blocks == 0 {
+    0.0
+  } else {
+    total_assumed_block_copies as f64 / distinct_boundary_blocks as f64
+  };
+
+  let mut join_stats = JoinSimStats::default();
+  let tree = manifest.tree.clone().or_else(|| {
+    let ids: Vec<u32> = manifest.shards.iter().map(|s| s.id).collect();
+    AggNode::balanced(&ids)
+  });
+  if let Some(tree) = &tree {
+    let _ = simulate_agg_joins(tree, &leaf_sets, profile, &mut join_stats);
+  }
+
+  let static_cost_spread =
+    if assigned_blocks == total_blocks && !manifest.shards.is_empty() {
+      let costs =
+        static_predicted_costs(profile, &shard_of, manifest.shards.len());
+      let mut lo = f64::INFINITY;
+      let mut hi = 0.0f64;
+      for (sh, &c) in manifest.shards.iter().zip(&costs) {
+        if !sh.blocks.is_empty() {
+          lo = lo.min(c);
+          hi = hi.max(c);
+        }
+      }
+      if lo.is_finite() && lo > 0.0 { hi / lo } else { 0.0 }
+    } else {
+      0.0
+    };
+
+  PartitionMetrics {
+    num_shards: manifest.shards.len(),
+    nonempty_shards,
+    total_blocks,
+    total_consts,
+    total_own_bytes,
+    claim0_own_bytes,
+    claim0_cross_bytes,
+    claim0_predicted_record_bytes,
+    claim0_record_share,
+    min_predicted_record_bytes: min_pred,
+    mean_predicted_record_bytes,
+    max_predicted_record_bytes: max_pred,
+    record_spread,
+    total_assumed_block_copies,
+    total_assumed_const_copies,
+    total_cross_ingress_bytes,
+    distinct_boundary_blocks,
+    distinct_boundary_consts,
+    distinct_boundary_bytes,
+    cross_byte_overhead_ratio,
+    cross_const_duplication_ratio,
+    mean_boundary_replication,
+    max_shard_assumed_blocks,
+    max_shard_assumed_consts,
+    max_shard_cross_bytes,
+    agg_join_count: join_stats.join_count,
+    agg_join_assumed_block_inputs: join_stats.assumed_block_inputs,
+    agg_join_assumed_byte_inputs: join_stats.assumed_byte_inputs,
+    agg_join_discharged_blocks: join_stats.discharged_blocks,
+    static_cost_spread,
+  }
+}
+
+/// Partition `profile` across each target shard count in `counts` under
+/// `base_config` (overriding `target_shards` per entry) and measure Channel-8
+/// boundary overhead and Claim-0 startup size for every configuration.
+#[must_use]
+pub fn sweep_shard_counts(
+  profile: &BlockProfile,
+  counts: &[usize],
+  base_config: &ShardPlanConfig,
+) -> Vec<(ShardManifest, PartitionMetrics)> {
+  counts
+    .iter()
+    .map(|&n| {
+      let mut cfg = *base_config;
+      cfg.target_shards = Some(n.max(1));
+      let (manifest, _) = build_static_manifest(profile, &cfg);
+      let metrics = measure_partition_overhead(profile, &manifest);
+      (manifest, metrics)
+    })
+    .collect()
+}
+
+/// Render a human-readable comparison table for a shard-count sweep.
+#[must_use]
+pub fn format_partition_sweep(metrics: &[PartitionMetrics]) -> String {
+  use std::fmt::Write as _;
+  let mut out = String::new();
+  let _ = writeln!(
+    out,
+    "{:>6} | {:>12} | {:>8} | {:>12} | {:>6} | {:>10} | {:>10} | {:>8} | {:>12} | {:>8} | {:>5} | {:>12}",
+    "shards",
+    "c0_rec(GiB)",
+    "c0_share",
+    "max_rec(GiB)",
+    "spread",
+    "ch8_blocks",
+    "ch8_consts",
+    "ch8_dup%",
+    "ch8_MB",
+    "byte_oh%",
+    "joins",
+    "join_in_blks"
+  );
+  let _ = writeln!(
+    out,
+    "{:-<6}-+-{:-<12}-+-{:-<8}-+-{:-<12}-+-{:-<6}-+-{:-<10}-+-{:-<10}-+-{:-<8}-+-{:-<12}-+-{:-<8}-+-{:-<5}-+-{:-<12}",
+    "", "", "", "", "", "", "", "", "", "", "", ""
+  );
+  let gib = (1u64 << 30) as f64;
+  for m in metrics {
+    let _ = writeln!(
+      out,
+      "{:>6} | {:>12.2} | {:>7.1}% | {:>12.2} | {:>5.2}x | {:>10} | {:>10} | {:>7.1}% | {:>12.2} | {:>7.1}% | {:>5} | {:>12}",
+      m.nonempty_shards,
+      m.claim0_predicted_record_bytes as f64 / gib,
+      m.claim0_record_share * 100.0,
+      m.max_predicted_record_bytes as f64 / gib,
+      m.record_spread,
+      m.total_assumed_block_copies,
+      m.total_assumed_const_copies,
+      m.cross_const_duplication_ratio * 100.0,
+      m.total_cross_ingress_bytes as f64 / 1e6,
+      m.cross_byte_overhead_ratio * 100.0,
+      m.agg_join_count,
+      m.agg_join_assumed_block_inputs,
+    );
+  }
+  out
 }
 
 /// One leaf of a source manifest cut into parts: the parts' block lists in
@@ -4670,5 +5437,280 @@ mod tests {
     assert!(sub_native.consts.contains_key(&plain_block));
     assert!(!sub_native.consts.contains_key(&plain_rec));
     assert!(!sub_native.consts.contains_key(&tree_rec_fam));
+  }
+
+  /// Build a synthetic layered environment with `n_blocks` blocks:
+  /// - blocks `0..8` are shared core/base declarations (referenced widely);
+  /// - remaining blocks form `clusters` uneven modules with heavy intra-module
+  ///   edges and sparse cross-module references, mimicking Init+Std.
+  fn layered_modules_profile(n_blocks: u32, clusters: u32) -> BlockProfile {
+    let mut b = ProfileBuilder::new();
+    let core_n = 8u32.min(n_blocks);
+    for i in 0..n_blocks {
+      let cluster = if i < core_n { 0 } else { (i - core_n) % clusters };
+      // Deliberately skewed sizes across clusters so Claim 0 ordering matters.
+      let size = if i < core_n {
+        2_000 + i * 250
+      } else {
+        1_000 * (cluster + 1) + (i % 7) * 300
+      };
+      let consts = 1 + (i % 4);
+      let hb = u64::from(size) * 10;
+      b.block(addr_u32(i), hb, size, consts, ops(hb / 2));
+    }
+    // Core chain
+    for i in 1..core_n {
+      b.delta_edge(addr_u32(i), addr_u32(i - 1));
+    }
+    // Intra-cluster chains + references into shared core + sparse cross-module
+    for i in core_n..n_blocks {
+      let c = (i - core_n) % clusters;
+      // Reference a couple of shared core blocks (Channel-8 boundary hubs)
+      b.delta_edge(addr_u32(i), addr_u32(i % core_n));
+      b.delta_edge(addr_u32(i), addr_u32((i + 3) % core_n));
+      // Dense intra-cluster dependency on previous member of same cluster
+      if i >= core_n + clusters {
+        b.delta_edge(addr_u32(i), addr_u32(i - clusters));
+      }
+      // Sparse dependency on adjacent cluster
+      if c > 0 && i % 5 == 0 {
+        b.delta_edge(addr_u32(i), addr_u32(i - 1));
+      }
+    }
+    b.finish()
+  }
+
+  #[test]
+  fn order_smallest_first_places_lightest_claim_zero_and_preserves_tree() {
+    let profile = layered_modules_profile(48, 4);
+    let bisection_cfg =
+      ShardPlanConfig::with_target_shards(4).with_rebalance(false);
+    let (base, _) = build_static_manifest(&profile, &bisection_cfg);
+    let base_metrics = measure_partition_overhead(&profile, &base);
+
+    let mut ordered = base.clone();
+    let perm = ordered.order_smallest_first();
+    assert_eq!(perm.len(), base.shards.len());
+
+    // Claim 0 must be the globally lightest non-empty shard.
+    let c0_work = ShardManifest::shard_work_estimate(&ordered.shards[0]);
+    for sh in &ordered.shards {
+      assert!(
+        c0_work <= ShardManifest::shard_work_estimate(sh),
+        "claim 0 ({c0_work}) must be <= every shard ({})",
+        ShardManifest::shard_work_estimate(sh)
+      );
+    }
+
+    // Exact bijection of shard payloads & preserved cross-ingress / join cost.
+    assert_eq!(ordered.total_cross_ingress, base.total_cross_ingress);
+    for (new_id, &old_id) in perm.iter().enumerate() {
+      let sh_new = &ordered.shards[new_id];
+      let sh_old = &base.shards[old_id as usize];
+      assert_eq!(sh_new.id, new_id as u32);
+      assert_eq!(sh_new.blocks, sh_old.blocks);
+      assert_eq!(sh_new.foreign_blocks, sh_old.foreign_blocks);
+      assert_eq!(sh_new.own_size, sh_old.own_size);
+      assert_eq!(sh_new.cross_ingress, sh_old.cross_ingress);
+      assert_eq!(sh_new.assumption_root, sh_old.assumption_root);
+    }
+
+    // Tree orientation preserves exact boundary cut and join merge volumes.
+    let ord_metrics = measure_partition_overhead(&profile, &ordered);
+    assert_eq!(
+      ord_metrics.claim0_predicted_record_bytes,
+      ord_metrics.min_predicted_record_bytes
+    );
+    assert_eq!(
+      ord_metrics.total_assumed_block_copies,
+      base_metrics.total_assumed_block_copies
+    );
+    assert_eq!(
+      ord_metrics.total_assumed_const_copies,
+      base_metrics.total_assumed_const_copies
+    );
+    assert_eq!(
+      ord_metrics.total_cross_ingress_bytes,
+      base_metrics.total_cross_ingress_bytes
+    );
+    assert_eq!(ord_metrics.agg_join_count, base_metrics.agg_join_count);
+    assert_eq!(
+      ord_metrics.agg_join_assumed_block_inputs,
+      base_metrics.agg_join_assumed_block_inputs
+    );
+    assert_eq!(
+      ord_metrics.agg_join_assumed_byte_inputs,
+      base_metrics.agg_join_assumed_byte_inputs
+    );
+    assert_eq!(
+      ord_metrics.agg_join_discharged_blocks,
+      base_metrics.agg_join_discharged_blocks
+    );
+
+    // Valid `.ixes` binary round-trip and idempotence.
+    let decoded = ShardManifest::from_bytes(&ordered.to_bytes()).unwrap();
+    assert_eq!(decoded, ordered);
+    let second_perm = ordered.order_smallest_first();
+    assert_eq!(
+      second_perm,
+      (0..ordered.shards.len() as u32).collect::<Vec<_>>()
+    );
+
+    // Tree-less fallback sorts strictly ascending and respects measured record.
+    let mut no_tree = base.clone();
+    no_tree.tree = None;
+    no_tree.shards[2].measured_record_bytes = 10;
+    no_tree.shards[0].measured_record_bytes = 500;
+    no_tree.shards[1].measured_record_bytes = 200;
+    no_tree.shards[3].measured_record_bytes = 50;
+    let no_tree = no_tree.into_smallest_first();
+    assert_eq!(
+      no_tree
+        .shards
+        .iter()
+        .map(ShardManifest::shard_work_estimate)
+        .collect::<Vec<_>>(),
+      vec![10, 50, 200, 500]
+    );
+  }
+
+  #[test]
+  fn shard_plan_config_resolves_count_and_size_thresholds() {
+    let profile = layered_modules_profile(48, 4);
+    let env_bytes = static_env_bytes(&profile) as u64;
+
+    assert_eq!(
+      ShardPlanConfig::with_target_shards(6).resolve_num_shards(&profile),
+      6
+    );
+    // Caps at profile.num_blocks()
+    assert_eq!(
+      ShardPlanConfig::with_target_shards(500).resolve_num_shards(&profile),
+      profile.num_blocks()
+    );
+    // Owned-byte threshold resolves via ceil(env_bytes / threshold)
+    let quarter = (env_bytes / 4).max(1);
+    let by_owned = ShardPlanConfig::with_max_owned_bytes(quarter)
+      .resolve_num_shards(&profile);
+    assert!((4..=5).contains(&by_owned), "got {by_owned}");
+    // Record-byte threshold matches gpu_seed_shards
+    let share = 1usize << 24;
+    assert_eq!(
+      ShardPlanConfig::with_max_record_bytes(share as u64)
+        .resolve_num_shards(&profile),
+      gpu_seed_shards(&profile, share)
+    );
+
+    // End-to-end report with SmallestFirst ordering
+    let cfg = ShardPlanConfig::with_target_shards(6)
+      .with_balance(0.05)
+      .with_order(ShardOrder::SmallestFirst);
+    let (manifest, report) =
+      shard_static_with_config(&profile, &cfg, None).unwrap();
+    assert_eq!(manifest.shards.len(), 6);
+    assert!(report.contains("order=SmallestFirst"));
+    assert!(report.contains("channel8:"));
+    let m = measure_partition_overhead(&profile, &manifest);
+    assert_eq!(m.claim0_predicted_record_bytes, m.min_predicted_record_bytes);
+  }
+
+  #[test]
+  fn partition_overhead_sweep_quantifies_3_6_9_12_channel8_cut() {
+    let profile = layered_modules_profile(60, 6);
+    let cfg = ShardPlanConfig::default()
+      .with_balance(0.05)
+      .with_order(ShardOrder::SmallestFirst);
+    let counts = [3usize, 6, 9, 12];
+    let results = sweep_shard_counts(&profile, &counts, &cfg);
+    assert_eq!(results.len(), 4);
+
+    let total_consts: u64 =
+      profile.blocks().iter().map(|b| u64::from(b.const_count)).sum();
+    let total_bytes: u64 =
+      profile.blocks().iter().map(|b| u64::from(b.serialized_size)).sum();
+
+    let mut all_metrics = Vec::with_capacity(results.len());
+    for (&k, (manifest, m)) in counts.iter().zip(results) {
+      assert_eq!(manifest.shards.len(), k);
+      assert_eq!(m.nonempty_shards, k);
+      assert_eq!(m.total_blocks, profile.num_blocks());
+      assert_eq!(m.total_consts, total_consts);
+      assert_eq!(m.total_own_bytes, total_bytes);
+      assert_eq!(m.claim0_predicted_record_bytes, m.min_predicted_record_bytes);
+      assert_eq!(m.agg_join_count, k - 1);
+      assert!(m.distinct_boundary_blocks <= m.total_blocks);
+      assert!(
+        m.total_assumed_block_copies >= m.distinct_boundary_blocks as u64
+      );
+      assert!(m.total_assumed_const_copies >= m.distinct_boundary_consts);
+      assert!(m.total_cross_ingress_bytes >= m.distinct_boundary_bytes);
+      assert!(m.cross_byte_overhead_ratio >= 0.0);
+      assert!(m.cross_const_duplication_ratio >= 0.0);
+      assert!(m.agg_join_assumed_block_inputs >= m.total_assumed_block_copies);
+      // Every sealed manifest round-trips cleanly.
+      assert_eq!(
+        ShardManifest::from_bytes(&manifest.to_bytes()).unwrap(),
+        manifest
+      );
+      all_metrics.push(m);
+    }
+
+    // Finer partitioning shrinks Claim-0 startup work while increasing joins.
+    assert!(
+      all_metrics[3].claim0_predicted_record_bytes
+        < all_metrics[0].claim0_predicted_record_bytes,
+      "12-shard Claim 0 ({}) should be smaller than 3-shard Claim 0 ({})",
+      all_metrics[3].claim0_predicted_record_bytes,
+      all_metrics[0].claim0_predicted_record_bytes,
+    );
+    assert!(
+      all_metrics[3].total_assumed_const_copies
+        >= all_metrics[0].total_assumed_const_copies
+    );
+
+    let table = format_partition_sweep(&all_metrics);
+    assert!(table.contains("c0_rec(GiB)"));
+    assert!(table.contains("ch8_consts"));
+    for k in counts {
+      assert!(
+        table.contains(&format!("{k:>6} |")),
+        "missing row for {k}:\n{table}"
+      );
+    }
+  }
+
+  #[test]
+  fn shard_order_and_target_shards_env_parsers() {
+    assert_eq!(ShardOrder::parse(None).unwrap(), ShardOrder::SmallestFirst);
+    assert_eq!(ShardOrder::parse(Some("")).unwrap(), ShardOrder::SmallestFirst);
+    assert_eq!(
+      ShardOrder::parse(Some(" smallest-first ")).unwrap(),
+      ShardOrder::SmallestFirst
+    );
+    assert_eq!(
+      ShardOrder::parse(Some("SMALLEST_FIRST")).unwrap(),
+      ShardOrder::SmallestFirst
+    );
+    assert_eq!(
+      ShardOrder::parse(Some("smallest")).unwrap(),
+      ShardOrder::SmallestFirst
+    );
+    assert_eq!(
+      ShardOrder::parse(Some("bisection")).unwrap(),
+      ShardOrder::Bisection
+    );
+    assert_eq!(
+      ShardOrder::parse(Some("LEGACY")).unwrap(),
+      ShardOrder::Bisection
+    );
+    assert!(ShardOrder::parse(Some("random")).is_err());
+
+    assert_eq!(parse_target_shards(None).unwrap(), None);
+    assert_eq!(parse_target_shards(Some("  ")).unwrap(), None);
+    assert_eq!(parse_target_shards(Some("6")).unwrap(), Some(6));
+    assert_eq!(parse_target_shards(Some(" 9 ")).unwrap(), Some(9));
+    assert!(parse_target_shards(Some("0")).is_err());
+    assert!(parse_target_shards(Some("-3")).is_err());
+    assert!(parse_target_shards(Some("abc")).is_err());
   }
 }

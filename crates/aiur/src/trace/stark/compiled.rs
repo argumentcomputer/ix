@@ -11,6 +11,9 @@
 //! equal that of the backend's own population description, which covers the
 //! trace artifact, the certified placements, the seed schema, the hint
 //! contract and the ABI version. A stale bundle is rejected, never ignored.
+//! Under `AIUR_GPU_TRACE=compiled` a program with no matching registered
+//! bundle is rejected as well; under `AIUR_GPU_TRACE=compiled+generated`
+//! it warns and falls back to the interpreter.
 //! Circuits a bundle does not cover keep the CPU provider, or with
 //! `AIUR_GPU_TRACE=compiled+generated` the interpreter.
 use super::*;
@@ -31,6 +34,8 @@ use std::{
 pub type Launch = unsafe extern "C" fn(
   device: i32,
   circuit: *const c_void,
+  arenas: *const c_void,
+  arena_count: u64,
   callees: *const u32,
   callee_count: u32,
   output: *mut u64,
@@ -108,6 +113,46 @@ impl Selection {
   }
 }
 
+/// Selects the registered bundles whose `program` matches `identity`.
+/// Under strict `AIUR_GPU_TRACE=compiled` (`!interpreter`), having registered
+/// bundles with none matching `identity` is a hard error rather than silently
+/// falling back to CPU host population; under `compiled+generated`, it warns
+/// and returns `Ok(None)` so the GPU interpreter fills the program's circuits.
+fn match_program<'a>(
+  bundles: &[&'a Bundle],
+  identity: &str,
+  interpreter: bool,
+) -> Result<Option<Vec<&'a Bundle>>, String> {
+  if bundles.is_empty() {
+    return Err(
+      "AIUR_GPU_TRACE=compiled, but no compiled trace bundle is registered"
+        .into(),
+    );
+  }
+  let candidates: Vec<_> =
+    bundles.iter().copied().filter(|b| b.program == identity).collect();
+  if !candidates.is_empty() {
+    return Ok(Some(candidates));
+  }
+  let registered = bundles
+    .iter()
+    .map(|b| format!("{} ({})", b.tag, b.program))
+    .collect::<Vec<_>>()
+    .join(", ");
+  if !interpreter {
+    return Err(format!(
+      "AIUR_GPU_TRACE=compiled: no registered compiled trace bundle matches \
+       program {identity} (registered: {registered}); rebuild with the \
+       current artifact or use AIUR_GPU_TRACE=compiled+generated"
+    ));
+  }
+  eprintln!(
+    "[aiur/gpu] no registered compiled trace bundle matches program \
+     {identity} (registered: {registered}); falling back to GPU interpreter"
+  );
+  Ok(None)
+}
+
 /// Binds the registered bundle matching `backend` and restricts the device
 /// circuits to those it covers, unless `interpreter` keeps the others. Only
 /// circuits the interpreter's record upload supports (`circuits[ci]`) can be
@@ -119,34 +164,20 @@ pub(super) fn select<B: WitnessField>(
   interpreter: bool,
 ) -> Result<Selection, String> {
   let bundles = BUNDLES.lock().unwrap_or_else(PoisonError::into_inner).clone();
-  if bundles.is_empty() {
-    return Err(
-      "AIUR_GPU_TRACE=compiled, but no compiled trace bundle is registered"
-        .into(),
-    );
-  }
   let identity = program_identity(backend.plan.program().program());
-  let candidates: Vec<_> =
-    bundles.iter().filter(|b| b.program == identity).collect();
-  let Some(&&first) = candidates.first() else {
-    // No bundle is for this program (for instance the recursive verifier
-    // in a session that links only the IxVM bundle): every function
-    // circuit reports `not_compiled` and stays on the host, or on the
-    // interpreter when it is also selected.
-    if !interpreter {
-      callees.clear();
-      circuits.fill(false);
-    }
+  let Some(candidates) = match_program(&bundles, &identity, interpreter)?
+  else {
     return Ok(Selection {
       tag: "none",
       circuits: (0..circuits.len()).map(|_| None).collect(),
     });
   };
+  let first = candidates[0];
   let expected = compiled_fingerprint(&backend.plan.describe()?);
-  let bundle = *candidates
+  let bundle = candidates
     .iter()
-    .find(|b| b.fingerprint == expected && b.abi == COMPILED_ABI_VERSION)
     .copied()
+    .find(|b| b.fingerprint == expected && b.abi == COMPILED_ABI_VERSION)
     .ok_or_else(|| {
       format!(
         "stale compiled trace bundle {}: built for {} (ABI {}), this trace \
@@ -182,7 +213,7 @@ pub(super) fn select<B: WitnessField>(
         compiled.name
       ));
     }
-    if circuits[ci] {
+    if circuits[ci] && backend.circuit_lanes[ci] == 1 {
       chosen[ci] = Some(compiled);
     }
   }
@@ -211,7 +242,9 @@ pub(super) fn select<B: WitnessField>(
           callees.push(source);
           callees.len() - 1
         });
-      slots.push(u32::try_from(slot).map_err(|_| "too many callees")?);
+      slots.push(
+        u32::try_from(slot).map_err(|e| format!("too many callees: {e}"))?,
+      );
     }
     bound.push(Some(Bound { launch: compiled.launch, callees: slots }));
   }
@@ -264,6 +297,8 @@ impl Selection {
     ci: usize,
     device: i32,
     circuit: *const c_void,
+    arenas: *const c_void,
+    arena_count: u64,
     output: *mut u64,
     base: usize,
     first: usize,
@@ -273,16 +308,20 @@ impl Selection {
     status: *mut c_void,
   ) -> Result<(), String> {
     let bound = self.circuits[ci].as_ref().ok_or("not a compiled circuit")?;
-    // SAFETY: the descriptor and its device pointers belong to a live
-    // device record; the caller owns `rows * width` words at `output`, the
-    // device error word and the page-locked status.
+    let callee_count = u32::try_from(bound.callees.len())
+      .map_err(|e| format!("too many callees: {e}"))?;
+    // SAFETY: the descriptor, advice arenas and device pointers belong to a
+    // live device record; the caller owns `rows * width` words at `output`,
+    // the device error word and the page-locked status.
     check(
       unsafe {
         (bound.launch)(
           device,
           circuit,
+          arenas,
+          arena_count,
           bound.callees.as_ptr(),
-          bound.callees.len() as u32,
+          callee_count,
           output,
           base as u64,
           first as u64,
@@ -383,7 +422,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             query,
             (&mut Vec::new(), &mut Vec::new()),
             &mut source,
-            &mut RangeCounts::default(),
+            None,
           )
           .map(|()| {
             for (&column, &value) in placement.columns.iter().zip(&source) {
@@ -452,8 +491,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       // (base, height, real rows, first, rows)
       let tiles = [
         (0, padded, total, 0, padded),
-        (shard_base, shard, shard_real, shard - 5, 65_537),
-        (shard_base, shard, shard_real, 7.min(shard - 1), 1000.min(shard)),
+        (shard_base, shard, shard_real, shard.saturating_sub(5), 65_537),
+        (
+          shard_base,
+          shard,
+          shard_real,
+          7.min(shard.saturating_sub(1)),
+          1000.min(shard),
+        ),
       ];
       const TILE: usize = 1 << 16;
       let tile = TILE.min(padded);
@@ -565,5 +610,53 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       }
     }
     Ok((hosts, checks, timings))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const SAMPLE_BUNDLE: Bundle = Bundle {
+    tag: "ixvm",
+    abi: COMPILED_ABI_VERSION,
+    program: "prog-aaaa",
+    fingerprint: "fp-1111",
+    circuits: &[],
+    skipped: &[],
+    ptxas: "",
+  };
+
+  #[test]
+  fn match_program_errors_when_no_bundle_is_registered() {
+    let Err(err) = match_program(&[], "prog-aaaa", false) else {
+      panic!("expected error when no bundle is registered");
+    };
+    assert!(err.contains("no compiled trace bundle is registered"), "{err}");
+  }
+
+  #[test]
+  fn match_program_strict_rejects_mismatched_program_identity() {
+    let Err(err) = match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", false) else {
+      panic!("expected error when program identity does not match");
+    };
+    assert!(err.contains("AIUR_GPU_TRACE=compiled"), "{err}");
+    assert!(err.contains("prog-bbbb"), "{err}");
+    assert!(err.contains("ixvm (prog-aaaa)"), "{err}");
+  }
+
+  #[test]
+  fn match_program_interpreter_mode_falls_back_on_mismatch() {
+    assert!(
+      match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", true).unwrap().is_none()
+    );
+  }
+
+  #[test]
+  fn match_program_selects_matching_bundle() {
+    let matched =
+      match_program(&[&SAMPLE_BUNDLE], "prog-aaaa", false).unwrap().unwrap();
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].tag, "ixvm");
   }
 }

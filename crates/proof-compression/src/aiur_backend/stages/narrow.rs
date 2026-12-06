@@ -5,18 +5,26 @@
 //! Manifest fields: `artifact`, `config`, `policy`, `key` (the pinned key
 //! file; the key produced must equal it byte for byte), all products;
 //! `commit_cache` (directory of fixed-slot commitments, keyed by layout
-//! digest), `stage` (default 1).
+//! digest), `stage` (default 1); optional `entry` (overrides
+//! `CompressNarrowFixed::step_v1`), optional `advice` (product `.ixa` bound
+//! via `ixcc::register_advice_program`), optional `field` (`"bn254"` default
+//! or `"bls12-381"`).
 //!
 //! Everything the configuration determines is prepared before the
 //! CompressGL proof arrives: the SRS prefix, the Lean export
 //! (`tiling_export2`), the circuits and the fixed-slot commitment.
-use super::{Error, Handoff, Stage, exports::Kind};
+use super::{
+  Error, Handoff, Stage,
+  exports::{Field, Kind, parse_optional_entry, parse_stage_field},
+};
 use crate::{
   aiur_backend::{
+    AiurCurve, AiurField, Bls12381, Bn254,
     compress_bn::{
-      Input, PACKED_NARROW_FIXED_ENTRY, PolicyDigest, PublicInputs,
-      Stage as ChainStage, StatementDigest, Wrapper,
+      Accumulator, Input, PACKED_NARROW_FIXED_ENTRY, PolicyDigest,
+      PublicInputs, Stage as ChainStage, StatementDigest, Wrapper,
     },
+    fq, g1,
     kzg::Compiler,
     kzg_advice as wire, kzg_packed_advice as packed_wire,
     template::{
@@ -24,11 +32,15 @@ use crate::{
       v2::{Backend, Config, lean, program_compress_stages},
     },
   },
+  kzg::setup::{SetupClass, SetupConfig},
   kzg::{
-    Scalar,
+    Curve, CurveScalar, KzgCurve,
     packed_shplonk::{self, PackedShplonkConfig},
-    srs::gnark,
   },
+};
+use aiur::{
+  Execution, artifact::WidePackage, budget::RecordPool, hints::HintChannels,
+  maps::MapOverrides, trace::TracePlan,
 };
 use multi_stark::{
   config::ProofConfig,
@@ -41,10 +53,33 @@ use serde_json::{Value, json};
 use std::{
   collections::BTreeMap,
   fs,
-  path::PathBuf,
+  path::{Path, PathBuf},
   sync::{Arc, Mutex},
   time::Instant,
 };
+
+const NARROW_SRS_SEED: &[u8] = b"ix/aiur-narrow/kzg/v1";
+
+fn blake3_file(path: &Path) -> Result<[u8; 32], Error> {
+  let meta =
+    fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+  let mut hasher = blake3::Hasher::new();
+  if meta.len() >= 1 << 20 {
+    if hasher.update_mmap_rayon(path).is_err() {
+      hasher = blake3::Hasher::new();
+      let mut file =
+        fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+      std::io::copy(&mut file, &mut hasher)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+  } else {
+    let mut file =
+      fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::io::copy(&mut file, &mut hasher)
+      .map_err(|e| format!("{}: {e}", path.display()))?;
+  }
+  Ok(*hasher.finalize().as_bytes())
+}
 
 fn statement_of(claims: &[u8], first_word: usize) -> Result<[u8; 32], Error> {
   let mut s = [0u8; 32];
@@ -77,25 +112,161 @@ fn number(v: &Value, k: &str) -> Result<usize, Error> {
     .ok_or_else(|| format!("config {k}"))
 }
 
+enum NarrowProgram<F: AiurField> {
+  Standard(Wrapper<F>),
+  Custom(TracePlan<'static, F>),
+}
+
+impl<F: AiurField> NarrowProgram<F> {
+  fn plan(&self) -> &TracePlan<'static, F> {
+    match self {
+      Self::Standard(wrapper) => wrapper.plan(),
+      Self::Custom(plan) => plan,
+    }
+  }
+}
+
+enum NarrowExecution<'a, F: AiurField> {
+  Standard(crate::aiur_backend::compress_bn::Executed<'a, F>),
+  Custom(Execution<F>),
+}
+
+impl<F: AiurField> NarrowExecution<'_, F> {
+  fn record(&self) -> &Execution<F> {
+    match self {
+      Self::Standard(executed) => executed.record(),
+      Self::Custom(record) => record,
+    }
+  }
+}
+
+fn execute_custom_for<F: AiurField>(
+  plan: &TracePlan<'static, F>,
+  entry: &str,
+  input: &Input<F::Curve>,
+  advice_bytes: Option<&[u8]>,
+  max_record_bytes: usize,
+) -> Result<Execution<F>, Error> {
+  let field = F::default();
+  let mut hints = HintChannels::new();
+  aiur::library::u32::register(&mut hints, field)?;
+  aiur::library::u64::register(&mut hints, field)?;
+  fq::register_for::<F::Curve>(&mut hints)?;
+  g1::register_for::<F::Curve>(&mut hints)?;
+  wire::register_for::<F::Curve>(&mut hints)?;
+  input.source().register_for::<F::Curve>(&mut hints)?;
+  aiur::library::ixcc::register(&mut hints, field)?;
+  if let Some(bytes) = advice_bytes {
+    let pkg = WidePackage::decode(bytes)?;
+    let mut advice_program = pkg.program.check_with(field)?;
+    if let Some(trace) = &pkg.trace {
+      advice_program.track_depth(trace)?;
+    }
+    aiur::library::ixcc::register_advice_program(
+      &mut hints,
+      plan.program(),
+      advice_program,
+    )?;
+  }
+  let mut maps = MapOverrides::new();
+  aiur::library::u8::register_maps(plan.program(), &mut maps)?;
+  let prepared = plan
+    .program()
+    .prepare_hint_channels(&[], &hints)?
+    .with_map_overrides(&maps)?;
+  let pool = RecordPool::new(max_record_bytes, max_record_bytes);
+  let reservation = pool
+    .try_admit()
+    .map_err(|e| e.to_string())?
+    .ok_or("CompressBN record reservation unavailable")?;
+  let record = prepared
+    .execute_reserved(
+      entry,
+      input.public_inputs().arguments_for::<F::Curve>().to_vec(),
+      &reservation,
+    )
+    .map_err(|e| e.to_string())?;
+  reservation.finish_execution();
+  if record.output.len() == F::Curve::ACCUMULATOR_CHUNKS {
+    let _ = Accumulator::<F::Curve>::from_words(&record.output)?;
+  }
+  Ok(record)
+}
+
 pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
-  let entry: &'static str = PACKED_NARROW_FIXED_ENTRY;
-  let stage_number =
-    u32::try_from(stage.spec.spec["stage"].as_u64().unwrap_or(1))
-      .map_err(|e| e.to_string())?;
+  let spec = &stage.spec.spec;
+  let manifest_curve = stage.stages.manifest.curve()?;
+  let has_manifest_curve =
+    stage.stages.manifest.value.get("curve").is_some_and(|v| !v.is_null());
+  let field = if spec["field"].is_null() {
+    match manifest_curve {
+      Curve::Bn254 => Field::Bn254,
+      Curve::Bls12381 => Field::Bls12381,
+    }
+  } else {
+    let f = parse_stage_field(spec)?;
+    let stage_curve = match f {
+      Field::Bn254 => Curve::Bn254,
+      Field::Bls12381 => Curve::Bls12381,
+      Field::Goldilocks => {
+        return Err(
+          "kzg-verifier stage field must be \"bn254\" or \"bls12-381\"".into(),
+        );
+      },
+    };
+    if has_manifest_curve && stage_curve != manifest_curve {
+      return Err(format!(
+        "kzg-verifier stage field {:?} differs from manifest curve {:?}",
+        stage_curve.as_str(),
+        manifest_curve.as_str()
+      ));
+    }
+    f
+  };
+  let explicit_field = if spec["field"].is_null() { None } else { Some(field) };
+  match field {
+    Field::Bn254 => run_for::<Bn254>(stage, explicit_field),
+    Field::Bls12381 => run_for::<Bls12381>(stage, Some(Field::Bls12381)),
+    Field::Goldilocks => {
+      Err("kzg-verifier stage field must be \"bn254\" or \"bls12-381\"".into())
+    },
+  }
+}
+
+#[allow(clippy::too_many_lines)]
+fn run_for<F: AiurField>(
+  stage: &Stage<'_>,
+  export_field: Option<Field>,
+) -> Result<Handoff, Error> {
+  let field = F::default();
+  let spec = &stage.spec.spec;
+  let entry_override = parse_optional_entry(spec)?;
+  let advice_file = if spec["advice"].is_null() {
+    None
+  } else {
+    Some(stage.product("advice")?)
+  };
+  let entry = entry_override.unwrap_or(PACKED_NARROW_FIXED_ENTRY);
+  let stage_number = u32::try_from(spec["stage"].as_u64().unwrap_or(1))
+    .map_err(|e| e.to_string())?;
   let config_file = stage.product("config")?;
   let fixed_config: Value =
     serde_json::from_slice(&config_file.bytes).map_err(|e| e.to_string())?;
-  let srs_path =
-    PathBuf::from(std::env::var_os("IX_KZG_SRS").ok_or("IX_KZG_SRS")?);
-  let parameters =
-    crate::pipeline::ignition_parameters().map_err(|e| e.to_string())?;
+  let setup = SetupConfig::from_env_for_curve(F::Curve::CURVE, false)
+    .map_err(|e| e.to_string())?;
+  let srs_path: Option<PathBuf> = match &setup {
+    SetupConfig::Ignition { srs } => Some(srs.clone()),
+    SetupConfig::Filecoin { cache, .. } => Some(cache.clone()),
+    SetupConfig::Development { .. } => None,
+  };
   let early_len = 2usize << number(&fixed_config, "log_shard_rows")?;
   let early_srs = {
-    let path = srs_path.clone();
-    let setup = parameters.public_setup();
+    let setup = setup.clone();
     std::thread::spawn(move || {
       let started = Instant::now();
-      gnark::load(&path, early_len, setup)
+      setup
+        .for_stage::<F::Curve>(NARROW_SRS_SEED, early_len)
+        .and_then(|source| source.srs(early_len, false))
         .map(|srs| (srs, started.elapsed().as_secs_f64()))
         .map_err(|e| e.to_string())
     })
@@ -103,10 +274,23 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
 
   let artifact = stage.product("artifact")?;
   let hash = blake3::hash(&artifact.bytes);
-  let wrapper =
-    Wrapper::from_bytes_with_entry(&artifact.bytes, hash.as_bytes(), entry)?;
+  let program = if entry_override.is_none() && advice_file.is_none() {
+    NarrowProgram::Standard(Wrapper::<F>::from_bytes_with_entry_for(
+      &artifact.bytes,
+      hash.as_bytes(),
+      PACKED_NARROW_FIXED_ENTRY,
+    )?)
+  } else {
+    let package = WidePackage::decode(&artifact.bytes)?;
+    let trace =
+      package.trace.ok_or("narrow stage needs a compiler trace artifact")?;
+    let mut checked = package.program.check_with(field)?;
+    checked.track_depth(&trace)?;
+    checked.entry(entry)?;
+    NarrowProgram::Custom(TracePlan::new(Arc::new(checked), trace)?)
+  };
   let policy = stage.product("policy")?;
-  let plan = wrapper.plan();
+  let plan = program.plan();
   let compiler = Compiler::with_lookup_budget(plan, Some(4))?;
   let nf = compiler.function_circuits();
   let compress = compiler.names().iter().position(|n| n == "Blake3::compress");
@@ -138,7 +322,11 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
     hash.to_hex().as_str(),
   )?;
   let input_bytes = serde_json::to_vec(&input2).map_err(|e| e.to_string())?;
-  let exported = stage.stages.exports.export(Kind::Tiling2, &input_bytes)?;
+  let exported = stage.stages.exports.export_with_field(
+    Kind::Tiling2,
+    export_field,
+    &input_bytes,
+  )?;
   stage.write("lean-input.json", &input_bytes)?;
   for (from, to) in [
     (exported.layout(), "lean-layout.json"),
@@ -151,7 +339,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
       .map_err(|e| format!("{}: {e}", target.display()))?;
   }
   let height = 1usize << config.log_shard_rows;
-  let layout = lean::Layout::load_export(
+  let layout = lean::Layout::<F::Curve>::load_export_for(
     &stage.dir.join("lean-layout.json"),
     &exported.fixed(),
     Some(&stage.dir.join("lean-tables.bin")),
@@ -160,7 +348,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   let exporter_s = started.elapsed().as_secs_f64();
   let ms = layout.out["ms"].clone();
   let adopt = Instant::now();
-  let mut backend = Backend::from_lean(&compiler, plan, config, layout)?;
+  let mut backend = Backend::<F>::from_lean(&compiler, plan, config, layout)?;
   let adopt_s = adopt.elapsed().as_secs_f64();
   let layout_source = json!({"lean_exporter": true, "input_format": "ix-tiling-v2-input-2",
     "exporter_seconds": exporter_s, "ready_after_seconds": exporter_s,
@@ -183,7 +371,9 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   } else {
     drop(early_srs);
     Arc::new(
-      gnark::load(&srs_path, 2 * trace_cap, parameters.public_setup())
+      setup
+        .for_stage::<F::Curve>(NARROW_SRS_SEED, 2 * trace_cap)
+        .and_then(|source| source.srs(2 * trace_cap, false))
         .map_err(|e| e.to_string())?,
     )
   };
@@ -191,22 +381,33 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   let started = Instant::now();
   let (inputs, shared) = backend.take_circuit_inputs();
   let fixed_s = started.elapsed().as_secs_f64();
-  let pcs = PackedShplonkConfig::with_max_trace_len(srs, 2 * trace_cap, 2)
-    .with_streaming_lookups()
-    .with_streaming_quotient();
+  let pcs = PackedShplonkConfig::<F::Curve>::with_max_trace_len(
+    Arc::clone(&srs),
+    2 * trace_cap,
+    2,
+  )
+  .with_streaming_lookups()
+  .with_streaming_quotient();
+  let setup_class = SetupClass::of(pcs.pcs().parameters());
   pcs.set_main_next_rows(vec![false; backend.circuit_names().len()]);
   let cache_file = match stage.spec.spec["commit_cache"].as_str() {
     Some(dir) => {
       let dir = stage.stages.manifest.base.join(dir);
       let mut h = blake3::Hasher::new();
-      h.update(b"ix-narrow-fixed-commitment-v1\0");
+      h.update(b"ix-narrow-fixed-commitment-v2\0");
       h.update(hash.as_bytes());
-      let srs_bytes = fs::metadata(&srs_path)
-        .map_err(|e| format!("{}: {e}", srs_path.display()))?
-        .len();
+      if let Some(path) = &srs_path {
+        let srs_digest = blake3_file(path)?;
+        h.update(&srs_digest);
+      } else {
+        h.update(b"development\0");
+        h.update(&srs.public_setup.id);
+      }
+      let fixed_digest = blake3_file(&exported.fixed())?;
+      h.update(&fixed_digest);
       h.update(
         &serde_json::to_vec(&json!({"config": fixed_config, "entry": entry, "trace_cap": trace_cap,
-          "srs": srs_path, "srs_bytes": srs_bytes, "circuits": backend.circuit_names()}))
+          "circuits": backend.circuit_names()}))
         .map_err(|e| e.to_string())?,
       );
       let mut layout: Value = serde_json::from_slice(
@@ -219,9 +420,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
       }
       h.update(&serde_json::to_vec(&layout).map_err(|e| e.to_string())?);
       for file in ["lean-input.json", "lean-tables.bin"] {
-        if let Ok(bytes) = fs::read(stage.dir.join(file)) {
-          h.update(blake3::hash(&bytes).as_bytes());
-        }
+        h.update(&blake3_file(&stage.dir.join(file))?);
       }
       fs::create_dir_all(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -233,8 +432,9 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   if let Some(file) = &cache_file
     && let Ok(bytes) = fs::read(file)
   {
-    ProofConfig::pcs(&pcs)
-      .preload_commitment(packed_shplonk::Commitment::from_bytes(&bytes)?);
+    ProofConfig::pcs(&pcs).preload_commitment(packed_shplonk::Commitment::<
+      F::Curve,
+    >::from_bytes(&bytes)?);
     cache_hit = true;
   }
   let started = Instant::now();
@@ -251,7 +451,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
     stage: ChainStage::new(stage_number)?,
     statement: StatementDigest::new(statement_of(&gl.claims, 10)?),
   };
-  let input = Input::from_packed_source(
+  let input = Input::<F::Curve>::from_packed_source_for(
     public,
     gl.key.clone(),
     gl.claims.clone(),
@@ -259,7 +459,20 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
     policy.bytes.clone(),
   )?;
   let started = Instant::now();
-  let execution = wrapper.execute(&input, 64 << 30)?;
+  let execution = match &program {
+    NarrowProgram::Standard(wrapper) => {
+      NarrowExecution::Standard(wrapper.execute(&input, 64 << 30)?)
+    },
+    NarrowProgram::Custom(plan) => {
+      NarrowExecution::Custom(execute_custom_for::<F>(
+        plan,
+        entry,
+        &input,
+        advice_file.as_ref().map(|p| p.bytes.as_slice()),
+        64 << 30,
+      )?)
+    },
+  };
   let exec_s = started.elapsed().as_secs_f64();
   let record = execution.record();
   let raw = compiler.raw_row_counts(record)?;
@@ -275,7 +488,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
     }
   }
   stage.reserve(2);
-  let call_args = public.arguments();
+  let call_args = public.arguments_for::<F::Curve>();
   let started = Instant::now();
   let wide = compiler.generate(record, entry, &call_args)?;
   let wide_s = started.elapsed().as_secs_f64();
@@ -283,7 +496,15 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   let (traces, key) =
     backend.witness_from_wide(&wide, entry, &call_args, record)?;
   drop(wide);
-  let claim = wrapper.claim(public, execution.accumulator())?;
+  let claim = match (&program, &execution) {
+    (NarrowProgram::Standard(wrapper), NarrowExecution::Standard(executed)) => {
+      wrapper.claim(public, executed.accumulator())?
+    },
+    (_, NarrowExecution::Custom(record)) => {
+      plan.public_claim(entry, &call_args, &record.output)?
+    },
+    _ => unreachable!("narrow program and execution variants always match"),
+  };
   let claims = backend.claims(&claim, key);
   let witness_s = started.elapsed().as_secs_f64();
   backend.check_lean_request(&claims)?;
@@ -292,7 +513,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   drop(execution);
 
   let saved: Mutex<Option<(Vec<u8>, Vec<u8>, Vec<u8>)>> = Mutex::new(None);
-  let mut proof = prove_with(
+  let mut proof = prove_with::<_, F::Curve>(
     stage,
     &system,
     &prover_key,
@@ -304,11 +525,12 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
         && !cache_hit
         && let Some(commitment) = &system.preprocessed_commit
       {
-        fs::write(file, commitment.to_bytes()?).map_err(|e| e.to_string())?;
+        crate::storage::write_atomic(file, &commitment.to_bytes()?)
+          .map_err(|e| e.to_string())?;
       }
-      let key = packed_wire::key_bytes(system)?;
-      let claims_bytes = wire::claims_bytes(&claims)?;
-      let proof_bytes = packed_wire::proof_bytes(proof)?;
+      let key = packed_wire::key_bytes_for::<F::Curve>(system)?;
+      let claims_bytes = wire::claims_bytes_for::<F::Curve>(&claims)?;
+      let proof_bytes = packed_wire::proof_bytes_for::<F::Curve>(proof)?;
       let packs = [
         &proof.commitments.stage_1_trace,
         &proof.commitments.stage_2_trace,
@@ -318,7 +540,9 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
       .map(|c| c.packs.len())
       .sum::<usize>()
         + system.preprocessed_commit.as_ref().map_or(0, |c| c.packs.len());
-      let report = json!({"pcs": "packed SHPLONK", "proof_wire_bytes": proof_bytes.len(),
+      let report = json!({"pcs": "packed SHPLONK", "curve": F::Curve::NAME,
+      "setup": setup_class.label(),
+      "proof_wire_bytes": proof_bytes.len(),
       "packed_commitments": packs,
       "extra_pack_evaluations": proof.opening_proof.extra_values.len(),
       "fixed_commitment_cache": cache_file.as_ref().map(|f| json!({"file": f, "hit": cache_hit}))});
@@ -332,11 +556,13 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
     .unwrap_or_else(std::sync::PoisonError::into_inner)
     .ok_or("the narrow proof was not serialized")?;
   stage.stages.checks.set("narrow_verified_and_rejects_changed_output", true);
-  let text = |v: &Scalar| v.0.to_string();
+  let text = |v: &CurveScalar<F::Curve>| v.0.to_string();
   let statement = *public.statement.as_bytes();
   let narrow_json = json!({
     "format": "ix-template-v2-narrow-stage-v1",
-    "entry": entry, "stage": stage_number, "width": 8,
+    "curve": F::Curve::NAME,
+    "setup": setup_class.label(),
+    "entry": entry, "stage": stage_number, "width": backend.config.width,
     "chunk_values": backend.config.width - 2,
     "claim_headers": claims.iter().map(|c| c[..2].iter().map(text).collect::<Vec<_>>()).collect::<Vec<_>>(),
     "claim_values": claims.iter().map(|c| c.len() - 2).sum::<usize>(),
@@ -350,6 +576,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   stage.write("claims.bin", &claims_bytes)?;
   stage.write("proof.bin", &proof_bytes)?;
   stage.write_json("narrow.json", &narrow_json)?;
+  proof["setup"] = json!(setup_class.label());
   proof["srs"] = json!(srs_path);
   proof["srs_load_seconds"] = json!(srs_s);
   proof["gl_wait_seconds"] = json!(gl_wait_s);
@@ -361,6 +588,8 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   proof["proof_blake3"] = json!(blake3::hash(&proof_bytes).to_hex().as_str());
   let report = json!({
     "format": "ix-template-backend-v2-init",
+    "curve": F::Curve::NAME,
+    "setup": setup_class.label(),
     "artifact": artifact.path, "artifact_blake3": hash.to_hex().as_str(),
     "entry": entry, "stage": stage_number, "width": backend.config.width,
     "execution_seconds": exec_s, "lowering_seconds": lower_s, "wide_trace_seconds": wide_s,
@@ -383,21 +612,22 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
 
 /// Proves with streaming lookups and quotients, verifies, and checks that a
 /// changed output is rejected.
-fn prove_with<SC>(
+fn prove_with<SC, C>(
   stage: &Stage<'_>,
   system: &System<SC>,
   pk: &multi_stark::system::ProverKey<SC>,
   commit_s: f64,
-  traces: Vec<p3_matrix::dense::RowMajorMatrix<Scalar>>,
-  claims: &[Vec<Scalar>],
+  traces: Vec<p3_matrix::dense::RowMajorMatrix<CurveScalar<C>>>,
+  claims: &[Vec<CurveScalar<C>>],
   describe: impl Fn(
     &System<SC>,
     &multi_stark::prover::Proof<SC>,
   ) -> Result<Value, String>,
 ) -> Result<Value, Error>
 where
+  C: AiurCurve,
   SC: ProofConfig,
-  SC::Pcs: multi_stark::traits::Pcs<F = Scalar>,
+  SC::Pcs: multi_stark::traits::Pcs<F = CurveScalar<C>>,
 {
   let lookups = traces
     .iter()
@@ -409,7 +639,7 @@ where
     })
     .collect();
   let witness = SystemWitness { traces, lookups };
-  let refs: Vec<&[Scalar]> = claims.iter().map(Vec::as_slice).collect();
+  let refs: Vec<&[CurveScalar<C>]> = claims.iter().map(Vec::as_slice).collect();
   let started = Instant::now();
   let proof = stage.gpu(|| system.prove_multiple_claims(pk, &refs, witness));
   let prove_s = started.elapsed().as_secs_f64();
@@ -422,8 +652,9 @@ where
   *wrong
     .last_mut()
     .and_then(|c| c.last_mut())
-    .ok_or("empty narrow claims")? += Scalar::ONE;
-  let wrong_refs: Vec<&[Scalar]> = wrong.iter().map(Vec::as_slice).collect();
+    .ok_or("empty narrow claims")? += CurveScalar::<C>::ONE;
+  let wrong_refs: Vec<&[CurveScalar<C>]> =
+    wrong.iter().map(Vec::as_slice).collect();
   if system.verify_multiple_claims(&wrong_refs, &proof).is_ok() {
     stage
       .stages
@@ -466,4 +697,27 @@ where
       .collect::<BTreeMap<_, _>>()
   );
   Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::kzg::curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve};
+  use aiur::field::FieldBackend;
+
+  #[test]
+  fn statement_of_roundtrips_bn254_and_bls12_381_claims() {
+    fn check<C: AiurCurve>(statement: &[u8; 32]) {
+      let mut claim = vec![C::FIELD.one(), C::FIELD.from_u64(7)];
+      claim.extend([C::FIELD.zero(); 8]);
+      claim.extend(wire::digest_words_for::<C>(statement));
+      let encoded = wire::claims_bytes_for::<C>(&[claim]).unwrap();
+      assert_eq!(statement_of(&encoded, 10).unwrap(), *statement);
+    }
+    let statement: [u8; 32] =
+      *blake3::hash(b"narrow-statement-test").as_bytes();
+    check::<Bn254Curve>(&statement);
+    check::<Bls12381Curve>(&statement);
+    assert!(statement_of(&[0u8; 16], 10).is_err());
+  }
 }

@@ -27,14 +27,14 @@ use lean_ffi::object::{
 };
 use records::{
   LeanAggregateConfig, LeanCatalogConfig, LeanJobOptions, LeanLaneConfig,
-  LeanLaneResult, LeanNormalizeConfig, LeanProtocolParameters,
+  LeanLaneResult, LeanProtocolParameters,
 };
 
 struct FormalEnvironment(Arc<Environment>);
 struct FormalRequest(Request);
 struct FormalRegistry(Registry);
 struct FormalProgram(Program);
-struct FormalSystem(System);
+pub(crate) struct FormalSystem(pub(crate) System);
 
 static ENVIRONMENT_CLASS: LazyLock<ExternalClass> =
   LazyLock::new(ExternalClass::register_with_drop::<FormalEnvironment>);
@@ -213,6 +213,25 @@ extern "C" fn rs_formal_program_identity(
   io(|| Ok(LeanByteArray::from_bytes(program.get().0.identity())))
 }
 
+/// `Ix.FormalProver.Program.fixedIxvmKey : @& Program → IO (Option ByteArray)`:
+/// the 32-byte BLAKE3 digest of the fixed `kind = 0` IxVM verifying key baked
+/// into `program` (`MultiStark.FixedIxvmKey`), or `none` for dynamic-VK
+/// aggregation and other programs.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_program_fixed_ixvm_key(
+  program: Borrowed<'_, FormalProgram>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    Ok(records::some_or_none(
+      program
+        .get()
+        .0
+        .fixed_ixvm_key()
+        .map(|info| LeanByteArray::from_bytes(&info.vk_digest)),
+    ))
+  })
+}
+
 /// `Ix.FormalProver.Program.executor : @& Program → IO (String × String × Bool)`:
 /// the executor the program runs on, its native fingerprint, and whether it
 /// records call heights for depth circuits.
@@ -301,6 +320,45 @@ extern "C" fn rs_formal_system_verify(
   })
 }
 
+/// `Ix.FormalProver.System.fixedSource : @& System → IO ByteArray`: the fixed
+/// data of the system's program, from which its fixed traces are built, as
+/// little-endian `u64`s: the table count; per table its row count, row width
+/// and rows; the map count; per map its input and output table.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_system_fixed_source(
+  system: Borrowed<'_, FormalSystem>,
+) -> LeanIOResult<LeanOwned> {
+  fn push(out: &mut Vec<u8>, v: u64) {
+    out.extend_from_slice(&v.to_le_bytes());
+  }
+  io(|| {
+    let program = system.get().0.program().checked().program();
+    let mut out = Vec::new();
+    push(&mut out, program.tables.len() as u64);
+    for table in &program.tables {
+      let width = table.rows.first().map_or(0, Vec::len);
+      push(&mut out, table.rows.len() as u64);
+      push(&mut out, width as u64);
+      for row in &table.rows {
+        if row.len() != width {
+          return Err(format!(
+            "table {} has rows of several widths",
+            table.name
+          ));
+        }
+        for &value in row {
+          push(&mut out, value);
+        }
+      }
+    }
+    push(&mut out, program.maps.len() as u64);
+    for map in &program.maps {
+      push(&mut out, map.input as u64);
+      push(&mut out, map.output as u64);
+    }
+    Ok(LeanByteArray::from_bytes(&out))
+  })
+}
 /// `Ix.FormalProver.System.key : @& System → IO ByteArray`
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_system_key(
@@ -496,35 +554,5 @@ extern "C" fn rs_formal_aggregate_catalog(
       &aggr.get().0,
     )?;
     Ok(records::lean_address(&root))
-  })
-}
-
-/// `Ix.FormalProver.normalizeRoot : (ixvm aggr : @& System) →
-/// @& NormalizeConfig → (layout claim proof : @& ByteArray) → IO ByteArray`:
-/// the raw proof of one more wrap of the aggregate root `proof` of `claim`,
-/// proved at the heights of the fixed layout `layout` (`.ixl` bytes).
-#[unsafe(no_mangle)]
-extern "C" fn rs_formal_normalize_root(
-  ixvm: Borrowed<'_, FormalSystem>,
-  aggr: Borrowed<'_, FormalSystem>,
-  config: LeanNormalizeConfig<LeanBorrowed<'_>>,
-  layout: LeanByteArray<LeanBorrowed<'_>>,
-  claim: LeanByteArray<LeanBorrowed<'_>>,
-  proof: LeanByteArray<LeanBorrowed<'_>>,
-) -> LeanIOResult<LeanOwned> {
-  io(|| {
-    let config = records::normalize_config(config)?;
-    let layout =
-      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let normalized = ix_prover::aggregate::normalize_root(
-      &config,
-      &ixvm.get().0,
-      &aggr.get().0,
-      layout.log_heights(),
-      claim.as_bytes(),
-      proof.as_bytes(),
-    )?;
-    Ok(LeanByteArray::from_bytes(&normalized))
   })
 }

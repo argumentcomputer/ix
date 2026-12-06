@@ -7,10 +7,10 @@ import IxVMRefinement.Nat.Levels
 import IxVMRefinement.Infer.Leaves
 import IxVM.Obs.KernelCheck
 import IxVMRefinement.Lib.Bytes
-import IxC.Kernel.Model.JudgeRules
-import IxC.Kernel.Model.StoreCompanions
-import IxC.Kernel.Model.StoreRecShape
-import IxC.Kernel.Model.StoreFold
+import IxCK.Kernel.Model.JudgeRules
+import IxCK.Kernel.Model.StoreCompanions
+import IxCK.Kernel.Model.StoreRecShape
+import IxCK.Kernel.Model.StoreFold
 
 /-! # Declaration refinement: shared fold invariant and structural helpers
 
@@ -1349,6 +1349,7 @@ private theorem infer_constsResolve_aux :
     | @strLit _ _ s hstr => exact isSome_of_strLitSupported hstr s
     | forallE => simp only [exprDepth] at hdep; omega
     | lam => simp only [exprDepth] at hdep; omega
+    | lamPW => simp only [exprDepth] at hdep; omega
     | app => simp only [exprDepth] at hdep; omega
     | appSkip => nomatch hg
     | proj => simp only [exprDepth] at hdep; omega
@@ -1369,6 +1370,14 @@ private theorem infer_constsResolve_aux :
       simp only [Expr.constsResolve, Bool.and_eq_true]
       exact ⟨hty_res, constsResolve_of_instantiate1 0 hbo_res⟩
     | lam hty _ hbo _ _ _ _ =>
+      simp only [exprDepth] at hdep
+      have hty_res := ih (by omega) (hty hg) rfl hstore hfv.1
+      have hbo_res := ih (by rw [exprDepth_instantiate1_fvar]; omega)
+        hbo hg hstore
+        (fvarConstsResolve_instantiate1 (v := .fvar _ _) ⟨hty_res, hfv.1⟩ 0 hfv.2)
+      simp only [Expr.constsResolve, Bool.and_eq_true]
+      exact ⟨hty_res, constsResolve_of_instantiate1 0 hbo_res⟩
+    | lamPW hty _ hbo _ _ =>
       simp only [exprDepth] at hdep
       have hty_res := ih (by omega) (hty hg) rfl hstore hfv.1
       have hbo_res := ih (by rw [exprDepth_instantiate1_fvar]; omega)

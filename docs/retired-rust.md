@@ -5,7 +5,7 @@ paths that used them: the compiler (`crates/compile`), the kernel
 (`crates/kernel`) and the port of the sharing construction
 (`crates/ixon/src/sharing_exact`). None was certified: no theorem covered
 them, and neither the certified compiler (`Ix.Cert.compileReport`) nor the
-certified checker (IxC, [kernel](kernel.md)) called them. Lean is now the
+certified checker (IxCK, [kernel](kernel.md)) called them. Lean is now the
 only implementation of each.
 
 The code is kept on the branch `jcb/archive-rust-compiler-kernel`, at commit
@@ -36,7 +36,7 @@ kernel's egress to Lean declarations.
   `initstd-reference` through `compile-lean --rust-check`, and the merge-queue
   `--ignored compile` over the test environment).
 - **Performance reference.** It remains the speed to aim at. In the
-  historical runs of [BENCHMARKS.md](../BENCHMARKS.md) ("Compilation", an
+  historical runs of [BENCHMARKS-2026-08-07.md](archive/BENCHMARKS-2026-08-07.md) ("Compilation", an
   older pipeline), it compiled, serialized and wrote Mathlib in 63.6 s, where
   the Lean compile phase took 723.0 s; Init+Std took 4.70 s against 39.9 s.
   At the sharing cutover the Lean compile phase took 556.658 s on Mathlib's
@@ -57,7 +57,7 @@ inference, plus claim builders, role admission and the shard partitioner (the
 partitioner moved to `crates/ixon/src/shard.rs`).
 
 - **Trust.** Uncertified, and never a fallback for the certified entry.
-  IxC is a separate design, derived from con-leche's verified checker, not a
+  IxCK is a separate design, derived from con-leche's verified checker, not a
   port of this kernel. Its tests compared verdicts: the tutorial and
   check-env suites, and on Init+Std the `initstd-reference` fixture, where it
   passed 99,427 of 99,432 constants (the five others are the

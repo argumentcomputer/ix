@@ -78,7 +78,7 @@ and Tag0, which had the same flag widths (4, 2 and 0 bits). For values below
 byte. Larger values are encoded differently.
 
 The implementation is Lean `Ixon.putTagN f flag value` / `Ixon.getTagN f`
-(`IxC/Ixon/Codec.lean`, which documents the bit layout) and Rust
+(`IxCK/Ixon/Codec.lean`, which documents the bit layout) and Rust
 `ixon::tag::TagN::put` / `TagN::get`.
 
 ### Layout
@@ -122,8 +122,8 @@ to reject. A reader rejects only three things:
 - an 8-byte rung whose value would reach `2^64`;
 - truncated input.
 
-The Lean proofs are in `IxC/Ixon/Verify/TagN.lean` (namespace
-`Ixon.Verify.TagN`, built with the codec proofs by `lake -d IxC build`):
+The Lean proofs are in `IxCK/Ixon/Verify/TagN.lean` (namespace
+`Ixon.Verify.TagN`, built with the codec proofs by `lake -d IxCK build`):
 
 - `runGetExact_getTagN_eq`: accepted encodings are canonical;
 - `putTagN_inj`: distinct values or flags have distinct encodings;
@@ -704,7 +704,7 @@ A record with no root (a projection) has the empty section, the single byte
 ### Resource modes
 
 The modes a record gives its binders, its `let`s, its constructors' fields and
-its definitions (Lean `IxC/Ixon/Types/Modes.lean`, Rust `ixon::modes`). Each
+its definitions (Lean `IxCK/Ixon/Types/Modes.lean`, Rust `ixon::modes`). Each
 type is exactly its legal set, with a code that is a bijection onto its legal
 codes and the default at code 0.
 
@@ -786,7 +786,7 @@ implementation; the Rust port was retired in PR #677
   Roots may reference any entry. Expanding each `Share(j)` to entry `j`,
   left to right, reproduces the roots exactly. No de Bruijn index is shifted
   at a `Share`. Readers reject a `Share` index outside the table; the
-  decompiler does not yet check backwardness, and IxC's reader fails on a
+  decompiler does not yet check backwardness, and IxCK's reader fails on a
   self or forward reference only when it uses one (see
   [Sharing in metadata expressions](#sharing-in-metadata-expressions)). The
   canonical construction guarantees it for compiler output.
@@ -929,7 +929,7 @@ claim about components that use the new greedy family.
 
 The following theorems are machine-checked in Lean, in `IxSharingVerify`
 (the `IxSharingVerify` library; the TagN theorems are in
-`IxC/Ixon/Verify/TagN.lean`). They are roots of the audit manifest
+`IxCK/Ixon/Verify/TagN.lean`). They are roots of the audit manifest
 `IxSharingVerify/Audit/Statements.lean` (184 roots including the guarded area evaluator), which
 `lake build --wfail IxSharingVerify` checks: every root uses exactly its
 listed axioms, which are among `propext`, `Classical.choice` and
@@ -1059,7 +1059,7 @@ Not claimed:
   same bytes for every stored constant of Init and Init+Std, a Mathlib
   sample, and every constant of the merge-queue test environment compiled by
   both compilers (sharing-minimum §12.10, §14.4;
-  [performance](sharing-minimum-performance.md)). That evidence is history;
+  [performance](archive/sharing-minimum-performance.md)). That evidence is history;
   a new implementation would have to be held to the Lean one again.
   Lengths are computed in arbitrary-precision `Nat`, so a long unshared
   length is never a refusal.
@@ -1163,14 +1163,14 @@ metadata expression may reference any `metaSharing` entry, including its own,
 and the decompiler does not check that primary entries reference only
 earlier entries. A malformed table of either kind can make it loop instead
 of failing; hardening it against malformed input is follow-up work. Kernel
-ingress (IxC's reader, `MemberReader.mk'`) builds each primary entry against
+ingress (IxCK's reader, `MemberReader.mk'`) builds each primary entry against
 the entries before it, so a self or forward reference it uses is an error.
 
 The primary table is built first and never depends on metadata. No compiler
 emits a `Share` in metadata expressions, and there is no canonical metadata
 construction. On Mathlib, metadata expressions total 42,929 bytes (0.0013%
 of the environment file), and no metadata expression contains a `Share`
-([measurements](sharing-minimum-measurements.md#metasharing)).
+([measurements](archive/sharing-minimum-measurements.md#metasharing)).
 
 
 ---
@@ -1250,7 +1250,7 @@ function an explicit delta `1 − 1 − 0 = 0`.
 
 Name addresses are serialized as indices into a `NameIndex` for
 compactness. Measurements and the design are in
-[`sharing-minimum-arena.md`](sharing-minimum-arena.md).
+[`sharing-minimum-arena.md`](archive/sharing-minimum-arena.md).
 
 ### ConstantMeta
 
@@ -1435,8 +1435,10 @@ byte-level layout.
 
 The .ixe layout starts with an `N4(0xE, envelopeVersion)` header byte,
 a 32-byte canonical merkle root and the bundle header fields. Version 5
-then carries an artifact role binding. Six sections follow (hot data first,
-metadata last); nothing follows the last one.
+then carries an artifact role binding. Six core sections follow (hot data
+first, metadata last), optionally followed by an unhashed Section 7
+circuit-metadata trailer when operational `Ix.Circuit` directives or Tier-2
+`guess` specifications are present; nothing follows the final section.
 
 The checked constant grammar uses the wire format identifier `ixon-v5`.
 Environment readers accept these two envelope versions:
@@ -1634,8 +1636,37 @@ count (N0)
 [Address (32 bytes) + secret_addr (32 bytes) + payload_addr (32 bytes)]*
 ```
 
-Section 6 is the last section in both envelope versions. Full readers reject
-bytes after it.
+**Section 7 (optional): Circuit Metadata** (`Ix.Circuit` schedules & Tier-2 guesses)
+```
+section_tag:    N4(0xE, 24)                  -- wire bytes [0xE8, 0x10]
+payload_len:    N0                           -- exact byte length of payload below
+payload:
+  version:        1 byte (0x01)
+  flags:          1 byte (bits 0..1 rangeCheck: 0=auto, 1=smallTable, 2=pairTable;
+                          bit 2 autoInline; bit 3 filterJpCaptures; bit 4 demandLink)
+  inlineMaxNodes: N0
+  aiurConfig:     maxDegree (N0) + flags (1 byte, 7 optimizer toggles)
+  budget:         mask (1 byte, bits 0..4) + present ceilings (N0 each)
+  byAddress:      count (N0) + [Address (32 bytes) + FnSchedule]*  -- strictly ascending
+  byFun:          count (N0) + [funId (N0) + FnSchedule]*          -- strictly ascending
+  groups:         count (N0) + [name (len N0 + UTF-8) + chipCount (N0) + [chip]*]*
+  guesses:        count (N0) + [subject (32B) + checker (32B) + theorem (32B)
+                                + gflags (1B) + opt compAddr (32B) + opt name]*
+```
+
+Section 7 is **strictly optional and unhashed**: it never enters any constant's
+bytes, constant content address, or the environment's §2 constant merkle root.
+When a closure carries no non-default `Ix.Circuit` attributes or Tier-2 guess
+specifications, Section 7 is omitted completely so plain `.ixe` files end
+immediately after Section 6 and remain byte-for-byte identical. Full readers
+validate Section 7 when present (rejecting trailing bytes after it), while
+anonymous readers (`Env::get_anon`) stop after Section 3 and `IxCC.Ixon.V3.Env`
+retains post-§3 sections as opaque untrusted metadata bytes decoded fail-closed
+by `IxCCAiur.IxonSchedule`. The wire format is kept in bit-exact lockstep
+across Lean ([`Ix/Ixon/CircuitMeta.lean`](../Ix/Ixon/CircuitMeta.lean) +
+[`Ix/Compile/CircuitContract/IxonMeta.lean`](../Ix/Compile/CircuitContract/IxonMeta.lean)),
+Rust ([`crates/ixon/src/circuit_meta.rs`](../crates/ixon/src/circuit_meta.rs)),
+and `IxCCAiur` ([`IxCCAiur/IxCCAiur/IxonSchedule.lean`](../IxCCAiur/IxCCAiur/IxonSchedule.lean)).
 
 ### Anonymous-only loading
 
@@ -1893,11 +1924,21 @@ The typing claims (Eval, Check, CheckEnv) are relative to a
                       --   (or 01 + [32 bytes]: merkle root of their addresses)
 ```
 
-The claim states that its constants are well-typed in Lean's theory over
-the standard axioms (`propext`, `Classical.choice`, `Quot.sound`), with the
-primitives read through the bound roles, each validated against the named
-specifications. The axioms field names further axioms, the leaves of a merkle
-tree, and the claim then holds in that theory extended by them. IxVM accepts
+The claim states that its constants are well-typed under Ix's typing rules
+over the standard axioms (`propext`, `Classical.choice`, `Quot.sound`), with
+the primitives read through the bound roles, each validated against the named
+specifications. These rules (`IxCK/Kernel/Rules/Rel.lean`) are not Lean's
+kernel: they include equality reflection (a closed proof of `a = b` makes `a`
+and `b` convertible), so an accepted constant need not be accepted by Lean.
+What is proved about an accept is a model statement, not typing:
+`IxVM.Refinement.Endpoint.circuitComposed` says that for accepted runs of
+IxVM's circuit model of a typing claim and of a `binding` claim for the same
+table, either a BLAKE3 collision occurred or the claimed closure has a model
+in every set theory. It covers only typing claims with no further axioms, no
+assumptions and no literal class, and says nothing of a typing claim without
+its `binding` claim or of claims reached through aggregation
+(`Ix/IxVM/Consistency/TableValid.lean`). The axioms field names further
+axioms, the leaves of a merkle tree, and the claim then holds in that theory extended by them. IxVM accepts
 a leaf only if it is a stored safe axiom record that the role table does not
 bind, and it typechecks every leaf with its closure, whether or not the
 claim's constants use it, under the claim's assumptions: a leaf the assumption
@@ -1994,11 +2035,12 @@ pub struct ClaimContext {
 pub enum Claim {
     /// `input` evaluates to `output`, optionally modulo `assumptions`.
     Eval { ctx: ClaimContext, input: Address, output: Address, assumptions: Option<Address> },
-    /// The constant at `const_addr` is well-typed, optionally modulo
+    /// The constant at `const_addr` is well-typed under Ix's rules (see
+    /// the context above for what an accept proves), optionally modulo
     /// `assumptions`.
     Check { ctx: ClaimContext, const_addr: Address, assumptions: Option<Address> },
-    /// Every constant in the env merkle-rooted at `root` is well-typed,
-    /// optionally modulo `assumptions`.
+    /// Every constant in the env merkle-rooted at `root` is well-typed
+    /// as for Check, optionally modulo `assumptions`.
     CheckEnv { ctx: ClaimContext, root: Address, assumptions: Option<Address> },
     /// Selective field revelation of a committed constant, optionally
     /// committing to `blake3(put_binders(c.binders))`.

@@ -17,7 +17,7 @@ use std::{
 use super::curve::{Bn254, KzgCurve};
 #[cfg(not(feature = "cuda"))]
 use super::{domain::Radix2Coset, field::CurveScalar};
-use crate::pipeline::storage::{fadvise_dontneed, fadvise_sequential};
+use crate::storage::{fadvise_dontneed, fadvise_sequential};
 use ark_ff::{BigInt, PrimeField, Zero};
 use ark_serialize::SerializationError;
 #[cfg(not(feature = "cuda"))]
@@ -369,25 +369,6 @@ impl<C: KzgCurve> Column<C> {
       digest: hash.finalize(),
       format: DiskFormat::Canonical,
     })
-  }
-
-  /// Construct a disk-backed column from an already-written and hashed span
-  /// in a persistent canonical checkpoint file.
-  #[cfg(not(feature = "cuda"))]
-  pub(super) fn from_disk(
-    file: Arc<Mutex<DiskFile>>,
-    offset: u64,
-    len: usize,
-    digest: blake3::Hash,
-  ) -> Self {
-    Self::Disk {
-      file,
-      offset,
-      len,
-      chunk: CHUNK,
-      digest,
-      format: DiskFormat::Canonical,
-    }
   }
 
   /// Convenience wrapper around [`Self::spill_to_disk_with_chunk`] using the

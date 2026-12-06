@@ -9,14 +9,37 @@ use crate::index::{RowIndex, tag};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 // Arity belongs to the table. Hash field elements rather than their raw memory
 // so equal field values always share a key, even with redundant representations.
-#[inline]
+#[inline(always)]
 pub(crate) fn hash_words<F: Hash>(words: &[F]) -> u64 {
   let mut hash = rustc_hash::FxHasher::default();
-  for word in words {
-    word.hash(&mut hash);
+  match words {
+    [w0] => {
+      w0.hash(&mut hash);
+    },
+    [w0, w1] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+    },
+    [w0, w1, w2] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+      w2.hash(&mut hash);
+    },
+    [w0, w1, w2, w3] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+      w2.hash(&mut hash);
+      w3.hash(&mut hash);
+    },
+    _ => {
+      for word in words {
+        word.hash(&mut hash);
+      }
+    },
   }
   hash.finish()
 }
@@ -57,22 +80,39 @@ pub(crate) const NARROW_OVERFLOW: &str =
 /// of each field-element column in the same order. A column is then read or
 /// compared in one pass in row order, joining its low word with the high
 /// word `high` locates (masked to zero for `u32` columns).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StorageKind {
+  Wide,
+  AllNarrow,
+  Mixed,
+}
+
 #[derive(Clone, Debug)]
 struct Columns {
-  packed: bool,
+  kind: StorageKind,
   // Each column's high word in a packed row and its mask: `u32::MAX` for a
   // field-element column, and for a `u32` column `0` (its slot is then any
-  // valid one).
-  high: Box<[(u32, u32)]>,
-  // Words per packed row.
+  // valid one). Empty when `kind != StorageKind::Mixed`.
+  high: Arc<[(u32, u32)]>,
+  // Words per packed row (0 when `Wide`).
   words: usize,
 }
 
 impl Columns {
   fn new(narrow: &[bool]) -> Self {
     let stride = narrow.len();
+    if !narrow.contains(&true) {
+      return Self { kind: StorageKind::Wide, high: Arc::from([]), words: 0 };
+    }
+    if narrow.iter().all(|&is_narrow| is_narrow) {
+      return Self {
+        kind: StorageKind::AllNarrow,
+        high: Arc::from([]),
+        words: stride,
+      };
+    }
     let mut next = stride;
-    let high = narrow
+    let high: Vec<(u32, u32)> = narrow
       .iter()
       .map(|&narrow| {
         if narrow {
@@ -83,8 +123,36 @@ impl Columns {
         }
       })
       .collect();
-    let packed = narrow.contains(&true);
-    Self { packed, high, words: if packed { next } else { 0 } }
+    Self { kind: StorageKind::Mixed, high: Arc::from(high), words: next }
+  }
+
+  #[inline(always)]
+  fn is_packed(&self) -> bool {
+    self.kind != StorageKind::Wide
+  }
+}
+
+/// Precomputed immutable row layout for one function's [`QueryTable`].
+#[derive(Clone, Debug)]
+pub(crate) struct QueryTableTemplate {
+  input_width: usize,
+  stride: usize,
+  columns: Columns,
+}
+
+impl QueryTableTemplate {
+  pub(crate) fn new(
+    input_width: usize,
+    narrow: &[bool],
+    packable: bool,
+  ) -> Self {
+    let stride = narrow.len();
+    let columns = if packable {
+      Columns::new(narrow)
+    } else {
+      Columns { kind: StorageKind::Wide, high: Arc::from([]), words: 0 }
+    };
+    Self { input_width, stride, columns }
   }
 }
 
@@ -96,6 +164,16 @@ pub(crate) enum Stored<'a, N: ?Sized, W: ?Sized> {
   Narrow(&'a N),
   Wide(&'a W),
   Mixed,
+}
+
+/// Failure modes when bumping a cached query row in [`QueryTable::bump_completed_and_depth`].
+#[cfg(feature = "native")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HitError {
+  /// The row has count 0, so a recursive call hit a pending query.
+  Pending,
+  /// Incrementing the row's multiplicity would overflow `u32`.
+  Overflow,
 }
 
 #[derive(Clone, Debug)]
@@ -128,32 +206,25 @@ pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
 }
 
 impl<B: FieldBackend> QueryTable<B> {
-  /// A table of `input_width` inputs, then outputs, whose columns
-  /// `narrow` marks hold values below 2^32.
-  fn new(input_width: usize, narrow: &[bool], field: B) -> Self {
+  /// A table built from a precomputed [`QueryTableTemplate`] with zero
+  /// layout recomputation or metadata allocation.
+  fn from_template(template: &QueryTableTemplate, field: B) -> Self {
     fn store<T: Copy>(values: usize) -> Chunks<T> {
       let bytes = size_of::<T>().max(1);
       let chunk = (CHUNK_ROWS * values * bytes).next_power_of_two();
       Chunks::new(values, chunk.min(CHUNK_BYTES))
     }
-    let stride = narrow.len();
-    // Packed rows hold a field-element column in two `u32` words, so a
-    // field whose elements exceed 64 bits keeps every row as elements.
-    let packable = field.try_to_u64(field.neg(field.one())).is_ok();
-    let columns = if packable {
-      Columns::new(narrow)
-    } else {
-      Columns::new(&vec![false; stride])
-    };
-    let wide = if columns.packed { 0 } else { stride };
+    let columns = template.columns.clone();
+    let stride = template.stride;
+    let wide = if columns.is_packed() { 0 } else { stride };
     Self {
       budget: Default::default(),
       field,
       track_depth: false,
       meta: Chunks::new(1, CHUNK_BYTES),
       static_map: None,
-      input_width,
-      output_width: stride - input_width,
+      input_width: template.input_width,
+      output_width: stride - template.input_width,
       stride,
       packed: store(columns.words),
       wide: store(wide),
@@ -163,6 +234,15 @@ impl<B: FieldBackend> QueryTable<B> {
       dense_index: vec![],
       refs: None,
     }
+  }
+
+  /// A table of `input_width` inputs, then outputs, whose columns
+  /// `narrow` marks hold values below 2^32.
+  #[cfg(test)]
+  fn new(input_width: usize, narrow: &[bool], field: B) -> Self {
+    let packable = field.try_to_u64(field.neg(field.one())).is_ok();
+    let template = QueryTableTemplate::new(input_width, narrow, packable);
+    Self::from_template(&template, field)
   }
 
   /// A table whose columns all hold field elements.
@@ -180,12 +260,10 @@ impl<B: FieldBackend> QueryTable<B> {
   #[cfg(feature = "cuda")]
   #[inline(always)]
   pub(crate) fn stored(&self, row: usize) -> Stored<'_, [u32], [B::Element]> {
-    if !self.columns.packed {
-      Stored::Wide(self.wide.row(row))
-    } else if self.columns.words == self.stride {
-      Stored::Narrow(self.packed.row(row))
-    } else {
-      Stored::Mixed
+    match self.columns.kind {
+      StorageKind::Wide => Stored::Wide(self.wide.row(row)),
+      StorageKind::AllNarrow => Stored::Narrow(self.packed.row(row)),
+      StorageKind::Mixed => Stored::Mixed,
     }
   }
 
@@ -196,20 +274,18 @@ impl<B: FieldBackend> QueryTable<B> {
   pub(crate) fn row_chunks(
     &self,
   ) -> (Stored<'_, [Vec<u32>], [Vec<B::Element>]>, usize, usize) {
-    if !self.columns.packed {
-      (
+    match self.columns.kind {
+      StorageKind::Wide => (
         Stored::Wide(self.wide.chunks()),
         self.stride,
         self.wide.rows_per_chunk(),
-      )
-    } else if self.columns.words == self.stride {
-      (
+      ),
+      StorageKind::AllNarrow => (
         Stored::Narrow(self.packed.chunks()),
         self.stride,
         self.packed.rows_per_chunk(),
-      )
-    } else {
-      (Stored::Mixed, self.stride, 0)
+      ),
+      StorageKind::Mixed => (Stored::Mixed, self.stride, 0),
     }
   }
 
@@ -258,11 +334,66 @@ impl<B: FieldBackend> QueryTable<B> {
   ) {
     let words = self.packed.row(row);
     let columns = start..start + out.len();
+    if self.columns.kind == StorageKind::AllNarrow {
+      for (out, &low) in out.iter_mut().zip(&words[columns]) {
+        *out = f(u64::from(low));
+      }
+      return;
+    }
     let high = &self.columns.high[columns.clone()];
     for ((out, &low), &(slot, mask)) in
       out.iter_mut().zip(&words[columns]).zip(high)
     {
       *out = f(u64::from(low) | u64::from(words[slot as usize] & mask) << 32);
+    }
+  }
+
+  /// Write `row`'s outputs directly into `regs[dest_regs[i]]` without an
+  /// intermediate buffer.
+  #[inline(always)]
+  pub(crate) fn write_output_to_regs(
+    &self,
+    row: usize,
+    dest_regs: &[u32],
+    regs: &mut [B::Element],
+  ) {
+    debug_assert_eq!(dest_regs.len(), self.output_width);
+    debug_assert!(self.static_map.is_none());
+    let field = self.field;
+    match self.columns.kind {
+      StorageKind::Wide => {
+        let output = &self.wide.row(row)[self.input_width..];
+        if let ([reg], [val]) = (dest_regs, output) {
+          regs[*reg as usize] = *val;
+        } else {
+          for (&reg, &val) in dest_regs.iter().zip(output) {
+            regs[reg as usize] = val;
+          }
+        }
+      },
+      StorageKind::AllNarrow => {
+        let words = &self.packed.row(row)
+          [self.input_width..self.input_width + self.output_width];
+        if let ([reg], [low]) = (dest_regs, words) {
+          regs[*reg as usize] = field.from_canonical_u64(u64::from(*low));
+        } else {
+          for (&reg, &low) in dest_regs.iter().zip(words) {
+            regs[reg as usize] = field.from_canonical_u64(u64::from(low));
+          }
+        }
+      },
+      StorageKind::Mixed => {
+        let words = self.packed.row(row);
+        let columns = self.input_width..self.input_width + self.output_width;
+        let high = &self.columns.high[columns.clone()];
+        for ((&reg, &low), &(slot, mask)) in
+          dest_regs.iter().zip(&words[columns]).zip(high)
+        {
+          regs[reg as usize] = field.from_canonical_u64(
+            u64::from(low) | u64::from(words[slot as usize] & mask) << 32,
+          );
+        }
+      },
     }
   }
 
@@ -279,6 +410,22 @@ impl<B: FieldBackend> QueryTable<B> {
     values: &[B::Element],
   ) -> Result<(), StorageError> {
     let mut overflow = 0;
+    if columns.kind == StorageKind::AllNarrow {
+      for (&value, dst) in
+        values.iter().zip(&mut words[start..start + values.len()])
+      {
+        let value = field
+          .try_to_u64(value)
+          .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
+        *dst = value as u32;
+        overflow |= value >> 32;
+      }
+      return if overflow == 0 {
+        Ok(())
+      } else {
+        Err(StorageError::Invalid(NARROW_OVERFLOW))
+      };
+    }
     let high = &columns.high[start..start + values.len()];
     for ((&value, low), &(slot, mask)) in
       values.iter().zip(start..start + values.len()).zip(high)
@@ -309,7 +456,7 @@ impl<B: FieldBackend> QueryTable<B> {
     B: FieldBackend<Word = u64>,
   {
     debug_assert!(self.static_map.is_none());
-    if self.columns.packed {
+    if self.columns.is_packed() {
       self.unpack(row, 0, out, |value| value);
     } else {
       for (out, &value) in out.iter_mut().zip(self.wide.row(row)) {
@@ -328,7 +475,7 @@ impl<B: FieldBackend> QueryTable<B> {
       output.copy_from_slice(map.binding.output(row));
       return;
     }
-    if self.columns.packed {
+    if self.columns.is_packed() {
       let field = self.field;
       self.unpack(row, 0, out, |value| field.from_canonical_u64(value));
     } else {
@@ -343,7 +490,28 @@ impl<B: FieldBackend> QueryTable<B> {
       out.copy_from_slice(map.binding.output(row));
       return;
     }
-    if self.columns.packed {
+    if self.columns.is_packed() {
+      let field = self.field;
+      self.unpack(row, self.input_width, out, |value| {
+        field.from_canonical_u64(value)
+      });
+    } else {
+      out.copy_from_slice(&self.wide.row(row)[self.input_width..]);
+    }
+  }
+
+  /// Fixed-width output read for non-map function tables, skipping the
+  /// `static_map` branch and exposing constant length `M` to the optimizer.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn read_output_fixed<const M: usize>(
+    &self,
+    row: usize,
+    out: &mut [B::Element; M],
+  ) {
+    debug_assert!(self.static_map.is_none());
+    debug_assert_eq!(M, self.output_width);
+    if self.columns.is_packed() {
       let field = self.field;
       self.unpack(row, self.input_width, out, |value| {
         field.from_canonical_u64(value)
@@ -359,7 +527,7 @@ impl<B: FieldBackend> QueryTable<B> {
     if let Some(map) = &self.static_map {
       return Some(map.binding.input(row));
     }
-    (!self.columns.packed).then(|| &self.wide.row(row)[..self.input_width])
+    (!self.columns.is_packed()).then(|| &self.wide.row(row)[..self.input_width])
   }
 
   /// `row`'s outputs, when stored as field elements (or held by a map).
@@ -368,7 +536,7 @@ impl<B: FieldBackend> QueryTable<B> {
     if let Some(map) = &self.static_map {
       return Some(map.binding.output(row));
     }
-    (!self.columns.packed).then(|| &self.wide.row(row)[self.input_width..])
+    (!self.columns.is_packed()).then(|| &self.wide.row(row)[self.input_width..])
   }
 
   /// `row`'s inputs, borrowed when stored as field elements and otherwise
@@ -439,23 +607,37 @@ impl<B: FieldBackend> QueryTable<B> {
   #[inline(always)]
   #[allow(clippy::cast_possible_truncation)] // Both halves are compared.
   fn matches(&self, row: usize, args: &[B::Element]) -> bool {
-    if !self.columns.packed {
-      return self.wide.row(row)[..self.input_width] == *args;
-    }
-    let words = self.packed.row(row);
-    let high = &self.columns.high[..args.len()];
-    args.iter().zip(words).zip(high).fold(
-      true,
-      |equal, ((&arg, &low), &(slot, mask))| {
-        // A value beyond 64 bits was never packed, so it matches no row.
-        let Ok(value) = self.field.try_to_u64(arg) else {
-          return false;
-        };
-        equal
-          & (low == value as u32)
-          & (words[slot as usize] & mask == (value >> 32) as u32)
+    match self.columns.kind {
+      StorageKind::Wide => self.wide.row(row)[..self.input_width] == *args,
+      StorageKind::AllNarrow => {
+        let words = self.packed.row(row);
+        for (&arg, &low) in args.iter().zip(words) {
+          let Ok(value) = self.field.try_to_u64(arg) else {
+            return false;
+          };
+          if value != u64::from(low) {
+            return false;
+          }
+        }
+        true
       },
-    )
+      StorageKind::Mixed => {
+        let words = self.packed.row(row);
+        let high = &self.columns.high[..args.len()];
+        for ((&arg, &low), &(slot, mask)) in args.iter().zip(words).zip(high) {
+          // A value beyond 64 bits was never packed, so it matches no row.
+          let Ok(value) = self.field.try_to_u64(arg) else {
+            return false;
+          };
+          if low != value as u32
+            || (words[slot as usize] & mask) != (value >> 32) as u32
+          {
+            return false;
+          }
+        }
+        true
+      },
+    }
   }
 
   #[inline(always)]
@@ -480,6 +662,97 @@ impl<B: FieldBackend> QueryTable<B> {
     let found =
       self.index.find(tag(hash), |row| self.matches(row as usize, args));
     (hash, found.map(|row| row as usize))
+  }
+
+  /// Fixed-arity lookup for native execution: eliminates the `dense_index`
+  /// branch at compile time when `N != 1`, and backfills already-allocated
+  /// `dense_index` slots on hash hits for keys inserted before the front
+  /// table grew to cover them.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn lookup_fixed<const N: usize>(
+    &mut self,
+    args: &[B::Element; N],
+  ) -> (u64, Option<usize>) {
+    debug_assert!(
+      self.static_map.is_none(),
+      "static maps use their prepared row index"
+    );
+    debug_assert_eq!(N, self.input_width);
+    if N == 1
+      && let Some(&arg0) = args.first()
+      && let Ok(key) = self.field.try_to_u64(arg0)
+      && let Ok(key) = usize::try_from(key)
+    {
+      if let Some(&row) = self.dense_index.get(key)
+        && row != u32::MAX
+      {
+        return (0, Some(row as usize));
+      }
+      let hash = hash_words(args);
+      let found =
+        self.index.find(tag(hash), |row| self.matches(row as usize, args));
+      if let Some(row) = found {
+        if let Some(slot) = self.dense_index.get_mut(key) {
+          *slot = row;
+        }
+        return (hash, Some(row as usize));
+      }
+      return (hash, None);
+    }
+    let hash = hash_words(args);
+    let found =
+      self.index.find(tag(hash), |row| self.matches(row as usize, args));
+    (hash, found.map(|row| row as usize))
+  }
+
+  /// Check that `row` is completed (non-zero count), increment its
+  /// multiplicity, and read its honest depth in one metadata lookup.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn bump_completed_and_depth(
+    &mut self,
+    row: usize,
+  ) -> Result<u64, HitError> {
+    debug_assert!(self.static_map.is_none());
+    let meta = self.meta.row_mut(row);
+    let count = meta[0];
+    if count == 0 {
+      return Err(HitError::Pending);
+    }
+    let Some(next) = count.checked_add(1) else {
+      return Err(HitError::Overflow);
+    };
+    meta[0] = next;
+    Ok(if self.track_depth { u64::from(meta[1]) } else { 0 })
+  }
+
+  /// Record the outputs of pending `row`, mark it complete (`count = 1`), and
+  /// optionally store its depth in the same metadata lookup.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn finish_with_depth(
+    &mut self,
+    row: usize,
+    output: &[B::Element],
+    depth: Option<u64>,
+  ) -> Result<(), StorageError> {
+    debug_assert_eq!(self.count(row), 0);
+    debug_assert_eq!(output.len(), self.output_width);
+    if self.columns.is_packed() {
+      let words = self.packed.row_mut(row);
+      Self::pack(&self.columns, self.field, words, self.input_width, output)?;
+    } else {
+      self.wide.row_mut(row)[self.input_width..].copy_from_slice(output);
+    }
+    let meta = self.meta.row_mut(row);
+    meta[0] = 1;
+    if self.track_depth
+      && let Some(d) = depth
+    {
+      meta[1] = u32::try_from(d).unwrap_or(u32::MAX);
+    }
+    Ok(())
   }
 
   /// Start loading the index entry [`Self::lookup`] reads first for
@@ -521,13 +794,13 @@ impl<B: FieldBackend> QueryTable<B> {
     );
     let field = self.field;
     let row = self.len();
-    let row_bytes = if self.columns.packed {
+    let row_bytes = if self.columns.is_packed() {
       self.columns.words * size_of::<u32>()
     } else {
       self.stride * size_of::<B::Element>()
     };
     let entry = self.budget.row(row, row_bytes)?;
-    if self.columns.packed {
+    if self.columns.is_packed() {
       self.packed.reserve(&self.budget)?;
     } else {
       self.wide.reserve(&self.budget)?;
@@ -535,7 +808,7 @@ impl<B: FieldBackend> QueryTable<B> {
     self.meta.reserve(&self.budget)?;
     let replaced =
       self.budget.index(self.index.growth(), &mut self.index_bytes)?;
-    if self.columns.packed {
+    if self.columns.is_packed() {
       let words = self.packed.push_row(0);
       if let Err(e) = Self::pack(&self.columns, field, words, 0, args) {
         self.packed.pop();
@@ -595,7 +868,7 @@ impl<B: FieldBackend> QueryTable<B> {
   ) -> Result<(), StorageError> {
     debug_assert_eq!(self.count(row), 0);
     debug_assert_eq!(output.len(), self.output_width);
-    if self.columns.packed {
+    if self.columns.is_packed() {
       let words = self.packed.row_mut(row);
       Self::pack(&self.columns, self.field, words, self.input_width, output)?;
     } else {
@@ -631,6 +904,24 @@ impl<B: FieldBackend> QueryTable<B> {
     self.meta.drop_prefetched(&self.budget);
   }
 
+  /// Drop all recorded rows and indexes for a non-static table, releasing its
+  /// exact charged storage back to `self.budget`. Used only by untrusted
+  /// demand-extraction passes when evicting low-hit-rate non-locator tables.
+  pub(crate) fn clear_storage(&mut self) {
+    debug_assert!(self.static_map.is_none());
+    debug_assert!(self.refs.is_none());
+    self.packed.clear_and_release(&self.budget);
+    self.wide.clear_and_release(&self.budget);
+    self.meta.clear_and_release(&self.budget);
+    let dense_bytes =
+      self.dense_index.capacity().saturating_mul(size_of::<u32>());
+    self.dense_index = Vec::new();
+    self.budget.release(dense_bytes);
+    let index_bytes = std::mem::take(&mut self.index_bytes);
+    self.index = RowIndex::default();
+    self.budget.release(index_bytes);
+  }
+
   pub(crate) fn storage_usage(&self) -> (usize, usize, usize) {
     let payload = self.packed.payload_bytes() + self.wide.payload_bytes();
     let vectors = self.packed.capacity_bytes()
@@ -644,6 +935,9 @@ impl<B: FieldBackend> QueryTable<B> {
   #[inline(always)]
   pub(crate) fn bump(&mut self, row: usize) -> Option<()> {
     if let Some(map) = &mut self.static_map {
+      if !map.track_counts {
+        return Some(());
+      }
       let count = &mut map.counts[row];
       *count = count.checked_add(1)?;
       return Some(());
@@ -666,8 +960,24 @@ pub struct QueryMap<B: FieldBackend = PrimeField> {
 }
 
 impl<B: FieldBackend> QueryMap<B> {
+  /// Tables built from precomputed [`QueryTableTemplate`]s (zero per-execution
+  /// layout recomputation).
+  pub(crate) fn from_templates(
+    templates: &[QueryTableTemplate],
+    field: B,
+  ) -> Self {
+    Self {
+      tables: templates
+        .iter()
+        .map(|template| QueryTable::from_template(template, field))
+        .collect(),
+      budget: Default::default(),
+    }
+  }
+
   /// Tables of the given input widths whose row columns (inputs, then
   /// outputs) are `u32`s where marked, else field elements.
+  #[cfg(test)]
   pub(crate) fn new<'a>(
     tables: impl Iterator<Item = (usize, &'a [bool])>,
     field: B,
@@ -758,6 +1068,19 @@ impl<B: FieldBackend> QueryMap<B> {
   pub fn callable_rows(&self, callable: usize) -> Option<usize> {
     self.tables.get(callable).map(QueryTable::len)
   }
+  /// Iterate over the recorded `(args, output)` rows of one callable without
+  /// scanning other tables. Fixed maps omit unused rows.
+  pub fn callable_iter(
+    &self,
+    callable: usize,
+  ) -> impl Iterator<Item = (Cow<'_, [B::Element]>, QueryOutputRef<'_, B::Element>)>
+  {
+    self.tables.get(callable).into_iter().flat_map(|table| {
+      (0..table.len())
+        .filter(move |&row| table.static_map.is_none() || table.count(row) != 0)
+        .map(move |row| (table.input(row), table.output(row)))
+    })
+  }
   pub fn get(
     &self,
     key: &QueryInput<B::Element>,
@@ -782,11 +1105,23 @@ impl<B: FieldBackend> QueryMap<B> {
   }
   pub(crate) fn bind_maps(
     &mut self,
-    maps: &[std::sync::Arc<crate::maps::PreparedMap<B>>],
+    maps: &[Arc<crate::maps::PreparedMap<B>>],
   ) {
     let offset = self.tables.len() - maps.len();
     for (table, binding) in self.tables[offset..].iter_mut().zip(maps) {
       table.static_map = Some(crate::maps::MapRecord::new(binding.clone()));
+    }
+  }
+  /// Bind static maps without allocating multiplicity count buffers (used by
+  /// pure advice evaluation where only the return value is consumed).
+  pub(crate) fn bind_maps_uncounted(
+    &mut self,
+    maps: &[Arc<crate::maps::PreparedMap<B>>],
+  ) {
+    let offset = self.tables.len() - maps.len();
+    for (table, binding) in self.tables[offset..].iter_mut().zip(maps) {
+      table.static_map =
+        Some(crate::maps::MapRecord::new_uncounted(binding.clone()));
     }
   }
   pub fn iter(
@@ -1024,5 +1359,33 @@ mod tests {
     table.meta.row_mut(first)[0] = u32::MAX;
     assert_eq!(table.bump(first), None);
     assert_eq!(table.count(first), u64::from(u32::MAX));
+  }
+
+  #[test]
+  fn clear_storage_releases_exact_budget_and_allows_reuse() {
+    use crate::budget::{Budget, RecordPool};
+    let pool = RecordPool::new(1 << 24, 8);
+    let reservation = pool.try_admit().unwrap().unwrap();
+    let mut table =
+      QueryTable::new(1, &[true, false], PrimeField::new(97).unwrap());
+    table.budget = Budget(Some(reservation.clone()));
+    for i in 0..2048u64 {
+      let args = [i];
+      let row = table.start(&args, 1, table.lookup(&args).0).unwrap();
+      table.finish(row, &[i % 97]).unwrap();
+    }
+    assert!(reservation.bytes() > 0);
+    assert_eq!(table.len(), 2048);
+    table.clear_storage();
+    assert_eq!(table.len(), 0);
+    assert_eq!(reservation.bytes(), 0);
+    assert_eq!(table.lookup(&[42]).1, None);
+    // Table remains usable if written again.
+    let row = table.start(&[42], 1, table.lookup(&[42]).0).unwrap();
+    table.finish(row, &[7]).unwrap();
+    assert_eq!(table.lookup(&[42]).1, Some(0));
+    assert_eq!(*table.output(0).output, [7]);
+    table.clear_storage();
+    assert_eq!(reservation.bytes(), 0);
   }
 }

@@ -185,3 +185,88 @@ fn executor_names_must_be_identifiers() {
   assert!(aiur_codegen::native_executor(&program, "not valid").is_err());
   assert!(aiur_codegen::native_executor(&program, "9lives").is_err());
 }
+
+#[test]
+fn native_demand_matches_interpreter_demand_and_eager_coverage() {
+  let checked = program().check_field::<Goldilocks>().unwrap();
+  let field = NativeField::<Goldilocks>::new();
+  let prepared = checked.prepare_hints(&hints()).unwrap();
+  let native = prepared.bind_native::<Coverage>().unwrap();
+
+  let retained: Vec<usize> = checked
+    .program()
+    .functions
+    .iter()
+    .enumerate()
+    .filter_map(|(i, f)| matches!(f.name.as_str(), "fib" | "even").then_some(i))
+    .collect();
+  assert_eq!(retained.len(), 2);
+  let plan = aiur::DemandPlan::prepare(&checked, &retained);
+
+  let mut successes = 0;
+  let mut failures = 0;
+  for (entry, inputs) in CASES {
+    for &x in *inputs {
+      let args = vec![field.from_u64(x)];
+      let interp_d = prepared.execute_demand(entry, args.clone(), &plan);
+      let native_d = native.execute_demand(entry, args.clone(), &plan);
+      let eager = native.execute(entry, args);
+      match (interp_d, native_d, eager) {
+        (Ok(a), Ok(b), Ok(e)) => {
+          assert_eq!(a.output, b.output, "{entry}({x}): demand outputs differ");
+          assert_eq!(b.output, e.output, "{entry}({x}): eager output differs");
+          for &fn_id in &retained {
+            let rows_a: Vec<_> = a
+              .queries
+              .callable_iter(fn_id)
+              .map(|(k, v)| {
+                (k.into_owned(), v.output.into_owned(), v.multiplicity)
+              })
+              .collect();
+            let rows_b: Vec<_> = b
+              .queries
+              .callable_iter(fn_id)
+              .map(|(k, v)| {
+                (k.into_owned(), v.output.into_owned(), v.multiplicity)
+              })
+              .collect();
+            let rows_e: Vec<_> = e
+              .queries
+              .callable_iter(fn_id)
+              .map(|(k, v)| {
+                (k.into_owned(), v.output.into_owned(), v.multiplicity)
+              })
+              .collect();
+            assert_eq!(
+              rows_a, rows_b,
+              "{entry}({x}) fn {fn_id}: native vs interp demand retained rows differ"
+            );
+            assert_eq!(
+              rows_b, rows_e,
+              "{entry}({x}) fn {fn_id}: native demand vs eager retained rows differ"
+            );
+          }
+          successes += 1;
+        },
+        (Err(a), Err(b), Err(e)) => {
+          assert!(same_error(&a, &b), "{entry}({x}): demand {a} vs {b}");
+          assert!(
+            same_error(&b, &e),
+            "{entry}({x}): demand vs eager {b} vs {e}"
+          );
+          failures += 1;
+        },
+        (a, b, e) => panic!(
+          "{entry}({x}): mismatch interp_d={:?} native_d={:?} eager={:?}",
+          a.map(|r| r.output),
+          b.map(|r| r.output),
+          e.map(|r| r.output),
+        ),
+      }
+    }
+  }
+  assert!(
+    successes >= 20 && failures >= 9,
+    "{successes} successes, {failures} failures"
+  );
+}

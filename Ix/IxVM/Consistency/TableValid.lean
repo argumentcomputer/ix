@@ -220,10 +220,6 @@ def PreludePinned (t : Ix.Kernel.RoleTable) : Prop :=
     Ix.Kernel.Admission.admitBinding Address.admissionHash b₀ = .ok t₀ ∧
     ∀ r ∈ preludeRoles, t.addressOf? r = t₀.addressOf? r
 
-/-- The table binds every role. -/
-def AllBound (t : Ix.Kernel.RoleTable) : Prop :=
-  ∀ r : Ix.Kernel.Role, (t.addressOf? r).isSome = true
-
 /-- A role of the quotient package. -/
 def quotRole : Ix.Kernel.Role → Bool
   | .quot | .quotMk | .quotLift | .quotInd | .quotSound => true

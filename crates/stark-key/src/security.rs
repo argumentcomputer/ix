@@ -1,4 +1,4 @@
-//! The security floor every Aiur verifying key must meet (Protocol v6, Fp^3).
+//! The query-phase security floor every Aiur verifying key must meet (Protocol v6, Fp^3).
 //!
 //! Every production key must simultaneously satisfy:
 //! - Conjectured ethSTARK query soundness >= `MIN_CONJECTURED_BITS` (220 bits),
@@ -9,13 +9,22 @@
 //! - Explicit per-`log_blowup` minimum query count and PoW cap <= 32 bits.
 //!
 //! The default Protocol v6 parameters (`log_blowup = 2, num_queries = 128,
-//! query_proof_of_work_bits = 20`) provide 142.24 bits finite-`m` Johnson
-//! (+14.24 bits headroom), 106.78 bits provable UD, and 276 bits conjectured.
+//! query_proof_of_work_bits = 20`) give FRI query terms of 142.24 bits
+//! finite-`m` Johnson, 106.78 bits UD, and 276 bits conjectured. These are
+//! query terms only, not soundness levels (the weakest term decides; the
+//! 32-byte digest alone caps the level at about 128 bits), and no
+//! machine-checked theorem covers the shipped Rust tensor-batched v6 verifier
+//! (`CertiFRI` proves Lean-model FRI/STARK soundness separately).
 //!
 //! The Lean mirror lives in `Ix/Aiur/Parameters.lean`; a test in the `aiur`
 //! crate checks that they agree.
 
-use multi_stark::types::{CommitmentParameters, FriParameters};
+use multi_stark::{
+  config::ProofConfig,
+  expr::Source,
+  system::{System, extension_params},
+  types::{CommitmentParameters, FriParameters},
+};
 
 /// The least `log_blowup · num_queries + query_proof_of_work_bits` a key may
 /// carry.
@@ -53,12 +62,67 @@ pub const EXTENSION_DEGREE_V6: usize = 3;
 /// Protocol version tag for the `v6` `Fp^3` + BLAKE3 `derive_key` profile.
 pub const PROTOCOL_VERSION_V6: usize = 6;
 
+/// Stage-1 pinning flag required for production Release 0.5 Protocol `v6` keys
+/// (`1` = enabled, pinning stage-1 & active preprocessed columns at `z0` before
+/// sampling lookup challenges `beta`, `gamma`).
+pub const STAGE_1_PINNING_V6: usize = 1;
+
+/// Extension field degree for the Protocol `v7` / `v7-zk` 128-bit QROM-Q1
+/// post-quantum profile (`Goldilocks^5 = Fp[X]/(X^5 - 3)`, `p^5 ≈ 2^320`).
+pub const EXTENSION_DEGREE_V7: usize = 5;
+
+/// Protocol version tag for Protocol `v7` (`Goldilocks^5` + RFC 7693
+/// `BLAKE2b-512` + chained-absorb/counter-squeeze transcript + Stage-1 pinning).
+pub const PROTOCOL_VERSION_V7: usize = 7;
+
+/// Target 128-bit Post-Quantum security floor in unbounded-depth QROM (Model Q1).
+pub const MIN_QROM_Q1_PQ_BITS: usize = 128;
+
+/// Minimum round-by-round (RBR) soundness exponent `E_rbr` (bits) required for
+/// 128-bit QROM-Q1 security even at conservative CMS19 constants (`C1 = 32, C2 = 128`):
+/// `32 * (2^128)^2 * 2^(-261) = 1`, with `(3/4)/2^261` clearing `< 1` strictly.
+pub const MIN_V7_RBR_BITS: usize = 261;
+
+/// Canonical Protocol `v7` inner-layer FRI parameters (IxVM, Recursion, Aggregation):
+/// `log_blowup = 3`, `num_queries = 174`, `query_proof_of_work_bits = 28`,
+/// binary folding (`max_log_arity = 1`), constant final polynomial (`log_final_poly_len = 0`).
+pub const V7_INNER_LOG_BLOWUP: usize = 3;
+pub const V7_INNER_NUM_QUERIES: usize = 174;
+pub const V7_INNER_QUERY_POW_BITS: usize = 28;
+
+/// Canonical Protocol `v7` Endpoint 1 FRI parameters (`--stark-128` / `--stark-128-zk`):
+/// `log_blowup = 4`, `num_queries = 130`, `query_proof_of_work_bits = 28`,
+/// 8-ary folding (`max_log_arity = 3`), `log_final_poly_len = 8`.
+pub const V7_EP1_LOG_BLOWUP: usize = 4;
+pub const V7_EP1_NUM_QUERIES: usize = 130;
+pub const V7_EP1_QUERY_POW_BITS: usize = 28;
+pub const V7_EP1_MAX_LOG_ARITY: usize = 3;
+pub const V7_EP1_LOG_FINAL_POLY_LEN: usize = 8;
+
 /// Target provable security floor (in bits) for the `v6` 128-bit profile
 /// (both unique-decoding and finite-`m` Johnson list-decoding regimes).
 pub const MIN_PROVABLE_SECURITY_BITS_128: usize = 128;
 
-/// Digest width in bytes for the 48-byte (384-bit) BLAKE3 XOF profile
-/// (`>= 190.5` classical BCS collision bits and exact `128.0` BHT quantum bits).
+/// Digest width in bytes for the production 128-bit classical `BLAKE3-256`
+/// profile (`32` bytes = 256 bits; `127.7` classical BCS collision bits,
+/// `85.3` BHT quantum bits).
+pub const DIGEST_BYTES_BLAKE3_256: usize = 32;
+
+/// Digest width in bytes for the optional 64-byte RFC 7693 `BLAKE2b-512`
+/// hash parameter constant (`64` bytes = 512 bits, 512-bit internal state,
+/// 128-byte block; ~256 classical / ~170.7 BHT quantum collision bits on the
+/// hash alone — not wired into the shipped BLAKE3-256 prover/verifier, and
+/// post-quantum STARK soundness also requires Grover-halved query-phase bounds).
+pub const DIGEST_BYTES_BLAKE2B512: usize = 64;
+
+/// Legacy 48-byte (384-bit) BLAKE3 XOF digest width constant, retained solely
+/// for `Ix/Aiur/Parameters.lean` mirror test compatibility.
+///
+/// **Retired for concrete 128-bit post-quantum security:** BLAKE3's 256-bit
+/// internal chaining value (`cv`) caps concrete collision resistance at `128`
+/// classical / `85.3` BHT quantum bits on every `> 64`-byte input regardless
+/// of XOF output length. Use `DIGEST_BYTES_BLAKE2B512` (64 bytes, RFC 7693
+/// `BLAKE2b-512`) for concrete 128-bit post-quantum security.
 pub const DIGEST_BYTES_XOF48: usize = 48;
 
 /// Conservative integer lower bound on `-1000 · log2((1 + 2^{-log_blowup}) / 2)`
@@ -177,9 +241,64 @@ pub const fn conjectured_bits(
     .saturating_add(fri.query_proof_of_work_bits)
 }
 
+/// The FRI shapes a floor check admits besides the query-phase numbers:
+/// folding arity up to `2^max_log_arity` and a final polynomial of up to
+/// `2^max_log_final_poly_len` coefficients. Every shape requires
+/// `cap_height = 0` (single-root commitments), whatever the limits.
+///
+/// The numeric floors of [`check_with_shape`] count FRI query-phase bits
+/// only; they read `log_blowup`, `num_queries` and `query_proof_of_work_bits`
+/// and do not depend on the arity or the final-polynomial length. No term
+/// for the commit-phase cost of folding by more than two is counted in this
+/// check, and no machine-checked theorem covers the shipped Rust verifier
+/// binary (`CertiFRI` proves Lean-model binary and multi-arity 2/4/8 FRI/STARK
+/// soundness separately).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShapeLimits {
+  pub max_log_arity: usize,
+  pub max_log_final_poly_len: usize,
+}
+
+impl ShapeLimits {
+  /// Binary folding, constant final polynomial: the only shape [`check`]
+  /// admits (higher-arity shapes require [`check_with_shape`]).
+  pub const BINARY: Self = Self { max_log_arity: 1, max_log_final_poly_len: 0 };
+}
+
 /// Reject parameters below the floor. Builders call this before they create
-/// a key, and the codec calls it before it accepts one.
+/// a key, and the codec calls it before it accepts one. Admits only
+/// [`ShapeLimits::BINARY`] with `cap_height = 0`, at the proved inner preset
+/// ([`check_proved_preset`]).
 pub fn check(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+) -> Result<(), String> {
+  check_with_shape(commitment, fri, ShapeLimits::BINARY)
+}
+
+/// The inner preset of the pinned soundness theorems: `log_blowup = 2`.
+pub const INNER_PRESET_LOG_BLOWUP: usize = 2;
+/// The inner preset of the pinned soundness theorems: at least `128` queries.
+pub const INNER_PRESET_MIN_QUERIES: usize = 128;
+/// The inner preset of the pinned soundness theorems: query proof of work `20`.
+pub const INNER_PRESET_QUERY_POW_BITS: usize = 20;
+
+/// The Endpoint 1 presets of the pinned soundness theorems, as
+/// `(log_blowup, log_final_poly_len, max_log_arity, num_queries,
+/// commit_proof_of_work_bits, query_proof_of_work_bits)` with `cap_height = 0`:
+/// `compact400KBBalanced`, `compact400KBFast`, `ultraCompact400KBZk`
+/// (`Aiur.ep1{Balanced,Fast,Compact}FriParameters`).
+pub const EP1_PRESETS: [(usize, usize, usize, usize, usize, usize); 3] =
+  [(4, 8, 3, 58, 0, 28), (4, 8, 3, 62, 0, 24), (4, 8, 3, 55, 0, 30)];
+
+/// Accept exactly the parameter sets a pinned soundness theorem covers
+/// (`Aiur.meetsProvedPreset`): binary folding at the inner preset
+/// (`log_blowup = 2`, at least 128 queries, query proof of work 20; CertiFRI
+/// `friOk .binary`, the preset of `verifyBytesPinned_soundness_v6_569_keyed_checked`
+/// and `_553_keyed_133`), or exactly one of the three Endpoint 1 profiles
+/// ([`EP1_PRESETS`]). The heuristic floor ([`check_floor_with_shape`]) admits
+/// sets no theorem covers, for example `(2, 114, 0, 20)` or `(3, 78, 0, 20)`.
+pub fn check_proved_preset(
   commitment: &CommitmentParameters,
   fri: &FriParameters,
 ) -> Result<(), String> {
@@ -189,17 +308,99 @@ pub fn check(
       commitment.cap_height
     ));
   }
-  if fri.log_final_poly_len != 0 {
+  if fri.max_log_arity == 1 && fri.log_final_poly_len == 0 {
+    if commitment.log_blowup == INNER_PRESET_LOG_BLOWUP
+      && fri.num_queries >= INNER_PRESET_MIN_QUERIES
+      && fri.query_proof_of_work_bits == INNER_PRESET_QUERY_POW_BITS
+      && fri.commit_proof_of_work_bits <= MAX_PROOF_OF_WORK_BITS
+    {
+      return Ok(());
+    }
     return Err(format!(
-      "unsupported log_final_poly_len {}: expected 0",
-      fri.log_final_poly_len
+      "parameters below the proved floor, outside the proved preset: \
+       log_blowup {}, {} queries, \
+       query proof of work {} (the soundness theorems need log_blowup \
+       {INNER_PRESET_LOG_BLOWUP}, at least {INNER_PRESET_MIN_QUERIES} queries \
+       and query proof of work {INNER_PRESET_QUERY_POW_BITS})",
+      commitment.log_blowup, fri.num_queries, fri.query_proof_of_work_bits
     ));
   }
-  if fri.max_log_arity != 1 {
+  let actual = (
+    commitment.log_blowup,
+    fri.log_final_poly_len,
+    fri.max_log_arity,
+    fri.num_queries,
+    fri.commit_proof_of_work_bits,
+    fri.query_proof_of_work_bits,
+  );
+  if EP1_PRESETS.contains(&actual) {
+    return Ok(());
+  }
+  Err(format!(
+    "parameters below the proved floor, outside the proved Endpoint 1 \
+     presets: {actual:?} is none of \
+     {EP1_PRESETS:?}"
+  ))
+}
+
+/// [`check`] for a caller that admits the FRI shapes of `shape`: the
+/// heuristic floor ([`check_floor_with_shape`]) and the proved presets
+/// ([`check_proved_preset`]).
+pub fn check_with_shape(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  shape: ShapeLimits,
+) -> Result<(), String> {
+  check_floor_with_shape(commitment, fri, shape)?;
+  check_proved_preset(commitment, fri)
+}
+
+/// The heuristic floor of [`check`] alone, the mirror of Lean's
+/// `Aiur.meetsSecurityFloor` (`aiur`'s `lean_mirror_matches` compares the two);
+/// it admits parameter sets no soundness theorem covers.
+pub fn check_floor(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+) -> Result<(), String> {
+  check_floor_with_shape(commitment, fri, ShapeLimits::BINARY)
+}
+
+/// The heuristic floor for a caller that admits the FRI shapes of `shape`: the
+/// structural limits and the numeric floors are evaluated on the real
+/// parameter values, never on substitutes. `cap_height` must be 0.
+pub fn check_floor_with_shape(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  shape: ShapeLimits,
+) -> Result<(), String> {
+  if commitment.cap_height != 0 {
     return Err(format!(
-      "unsupported max_log_arity {}: expected 1",
-      fri.max_log_arity
+      "unsupported cap_height {}: expected 0",
+      commitment.cap_height
     ));
+  }
+  if fri.log_final_poly_len > shape.max_log_final_poly_len {
+    return Err(if shape.max_log_final_poly_len == 0 {
+      format!(
+        "unsupported log_final_poly_len {}: expected 0",
+        fri.log_final_poly_len
+      )
+    } else {
+      format!(
+        "unsupported log_final_poly_len {}: expected at most {}",
+        fri.log_final_poly_len, shape.max_log_final_poly_len
+      )
+    });
+  }
+  if !(1..=shape.max_log_arity).contains(&fri.max_log_arity) {
+    return Err(if shape.max_log_arity == 1 {
+      format!("unsupported max_log_arity {}: expected 1", fri.max_log_arity)
+    } else {
+      format!(
+        "unsupported max_log_arity {}: expected 1..={}",
+        fri.max_log_arity, shape.max_log_arity
+      )
+    });
   }
   if !LOG_BLOWUP_RANGE.contains(&commitment.log_blowup) {
     return Err(format!(
@@ -257,7 +458,7 @@ pub fn check(
   let johnson_mb = johnson_millibits(commitment, fri);
   if johnson_mb < MIN_JOHNSON_BITS * 1000 {
     return Err(format!(
-      "FRI parameters below the Johnson security floor: \
+      "FRI parameters below the Johnson query-phase security floor: \
        log_blowup {}, {} queries, {} query PoW gives {}.{:03} Johnson bits, \
        at least {MIN_JOHNSON_BITS}.000 required",
       commitment.log_blowup,
@@ -265,6 +466,68 @@ pub fn check(
       fri.query_proof_of_work_bits,
       johnson_mb / 1000,
       johnson_mb % 1000
+    ));
+  }
+  Ok(())
+}
+
+/// The rule for a batch of `shards` shards under a key **without** stage-1
+/// pinning (`ProofConfig::stage_1_pinning`) with these `circuits`: exactly one
+/// shard, unless the parameters reach `MIN_PROVABLE_SECURITY_BITS_128`
+/// unique-decoding query bits and the key's two lookup rounds hold at
+/// `MAX_BATCH_SHARDS` shards with list size `1`
+/// ([`crate::admission::unpinned_lookup_rounds_ok`]).
+///
+/// Beyond the unique-decoding radius a committed stage-1 matrix may lie close
+/// to several codewords, and the shards of a batch fork after the lookup
+/// challenges `β`, `γ`. Without pinning a prover can choose, shard by shard
+/// and after `β`, `γ`, which codeword each shard follows and solve the one
+/// balance equation of the batch as a subset sum (CertiFRI
+/// `docs/multi-circuit-johnson-balance.md`). With one shard the stage-1
+/// Johnson ball of the whole batch is one list, and CertiFRI proves the
+/// unpinned batch sound (`soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`,
+/// `B.shards = 1`). Within the unique-decoding radius the codeword is unique,
+/// so the list size is `1`, and the `β`, `γ` rounds of `Admissible.numericOk`
+/// at that list size and the full Aiur bounds cover any number of shards. A
+/// pinned key needs no such rule: its batches are bounded by the row budgets
+/// instead ([`crate::admission::check_row_budget`]).
+///
+/// The in-circuit verifier (`StarkVerifier::assert_unpinned_shards`) and the
+/// Lean verifier (`Ix.Cert.MultiStark.unpinnedShardsOk`) enforce the same
+/// rule.
+pub fn check_unpinned_batch<F: multi_stark::traits::Field>(
+  circuits: &[multi_stark::system::Circuit<F>],
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  shards: usize,
+) -> Result<(), String> {
+  if shards <= 1 {
+    return Ok(());
+  }
+  let ud_mb = provable_ud_millibits(commitment, fri).ok_or_else(|| {
+    format!("unsupported log_blowup {}", commitment.log_blowup)
+  })?;
+  if ud_mb < MIN_PROVABLE_SECURITY_BITS_128 * 1000 {
+    return Err(format!(
+      "batch of {shards} shards under a key without stage-1 pinning: \
+       log_blowup {}, {} queries, {} query PoW gives {}.{:03} UD bits, below \
+       the {MIN_PROVABLE_SECURITY_BITS_128}-bit floor that admits more than \
+       one unpinned shard",
+      commitment.log_blowup,
+      fri.num_queries,
+      fri.query_proof_of_work_bits,
+      ud_mb / 1000,
+      ud_mb % 1000
+    ));
+  }
+  if !crate::admission::unpinned_lookup_rounds_ok(
+    circuits,
+    commitment.log_blowup,
+  ) {
+    return Err(format!(
+      "batch of {shards} shards under a key without stage-1 pinning: the \
+       key's lookup rounds exceed the round budget at {} shards",
+      crate::admission::MAX_BATCH_SHARDS
     ));
   }
   Ok(())
@@ -290,7 +553,7 @@ pub fn check_128_ud(
        {PROTOCOL_VERSION_V6}"
     ));
   }
-  check(commitment, fri)?;
+  check_floor(commitment, fri)?;
   let min_q = min_queries_for_log_blowup_128_ud(commitment.log_blowup)
     .ok_or_else(|| {
       format!("unsupported log_blowup {}", commitment.log_blowup)
@@ -341,7 +604,7 @@ pub fn check_128_johnson(
        {PROTOCOL_VERSION_V6}"
     ));
   }
-  check(commitment, fri)?;
+  check_floor(commitment, fri)?;
   let min_q = min_queries_for_log_blowup_128_johnson(commitment.log_blowup)
     .ok_or_else(|| {
       format!("unsupported log_blowup {}", commitment.log_blowup)
@@ -356,7 +619,7 @@ pub fn check_128_johnson(
   let johnson_mb = johnson_millibits(commitment, fri);
   if johnson_mb < MIN_PROVABLE_SECURITY_BITS_128 * 1000 {
     return Err(format!(
-      "FRI parameters below the 128-bit Johnson security floor: \
+      "FRI parameters below the 128-bit Johnson query-phase security floor: \
        log_blowup {}, {} queries, {} query PoW gives {}.{:03} Johnson bits, \
        at least {MIN_PROVABLE_SECURITY_BITS_128}.000 required",
       commitment.log_blowup,
@@ -367,6 +630,437 @@ pub fn check_128_johnson(
     ));
   }
   Ok(())
+}
+
+/// Explicit per-`log_blowup` minimum FRI query count for Protocol `v7` / `v7-zk`
+/// 128-bit QROM-Q1 security (`>= 261.000` finite-`m` Johnson bits with at most
+/// `MAX_PROOF_OF_WORK_BITS = 32` query PoW bits).
+pub const fn min_queries_for_log_blowup_v7_pq(
+  log_blowup: usize,
+) -> Option<usize> {
+  match log_blowup {
+    3 => Some(158), // ceil((261 - 32) * 1000 / 1455) = 158
+    4 => Some(118), // ceil((261 - 32) * 1000 / 1955) = 118
+    _ => None,
+  }
+}
+
+/// Reject parameters below the Protocol `v7` / `v7-zk` 128-bit QROM-Q1
+/// post-quantum security floor:
+/// - `extension_degree >= 5` (`Goldilocks^5`, ~320-bit field),
+/// - `protocol_version >= 7`,
+/// - `digest_bytes >= 64` (512-bit RFC 7693 `BLAKE2b-512` state),
+/// - `stage_1_pinning == true` (multi-shard Johnson-regime LogUp balance),
+/// - `cap_height == 0`, `log_blowup in 3..=4`, `query_pow <= 32`,
+/// - `johnson_millibits >= 261_000` (`>= 128` bits QROM-Q1 even at CMS19 `C1 = 32, C2 = 128`).
+pub fn check_v7_pq_128(
+  extension_degree: usize,
+  protocol_version: usize,
+  digest_bytes: usize,
+  stage_1_pinning: bool,
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  shape: ShapeLimits,
+) -> Result<(), String> {
+  if extension_degree < EXTENSION_DEGREE_V7 {
+    return Err(format!(
+      "extension_degree {extension_degree} below Protocol v7 128-bit PQ floor \
+       {EXTENSION_DEGREE_V7} (Goldilocks^5)"
+    ));
+  }
+  if protocol_version < PROTOCOL_VERSION_V7 {
+    return Err(format!(
+      "protocol_version {protocol_version} below Protocol v7 floor \
+       {PROTOCOL_VERSION_V7}"
+    ));
+  }
+  if digest_bytes < DIGEST_BYTES_BLAKE2B512 {
+    return Err(format!(
+      "digest_bytes {digest_bytes} below Protocol v7 512-bit BLAKE2b floor \
+       {DIGEST_BYTES_BLAKE2B512}"
+    ));
+  }
+  if !stage_1_pinning {
+    return Err(
+      "Protocol v7 128-bit PQ profile requires stage_1_pinning = true".into(),
+    );
+  }
+  // The v7 presets are not the v6 ones: v7 keeps the heuristic v6 floor and adds
+  // its own query and Johnson floors below.
+  check_floor_with_shape(commitment, fri, shape)?;
+  let min_q = min_queries_for_log_blowup_v7_pq(commitment.log_blowup)
+    .ok_or_else(|| {
+      format!(
+        "unsupported v7 PQ log_blowup {}: expected 3 or 4",
+        commitment.log_blowup
+      )
+    })?;
+  if fri.num_queries < min_q {
+    return Err(format!(
+      "FRI parameters below v7 128-bit QROM-Q1 query floor for log_blowup {}: \
+       {} queries < minimum {min_q}",
+      commitment.log_blowup, fri.num_queries
+    ));
+  }
+  let johnson_mb = johnson_millibits(commitment, fri);
+  if johnson_mb < MIN_V7_RBR_BITS * 1000 {
+    return Err(format!(
+      "FRI parameters below v7 128-bit QROM-Q1 floor ({MIN_V7_RBR_BITS}.000 RBR bits): \
+       log_blowup {}, {} queries, {} query PoW gives {}.{:03} Johnson bits",
+      commitment.log_blowup,
+      fri.num_queries,
+      fri.query_proof_of_work_bits,
+      johnson_mb / 1000,
+      johnson_mb % 1000
+    ));
+  }
+  Ok(())
+}
+
+/// Minimum admissible `log2(trace_height)` for Protocol `v6-zk` under
+/// `2^max_log_arity`-ary FRI folding.
+///
+/// In 2x odd-coset blinding (`T(X) = T_0(X) + Z_H(X) b(X)` with `deg(b) < N`),
+/// each of the `num_queries` FRI queries opens a `2^max_log_arity`-element
+/// folding coset while OOD openings at `(zeta, zeta * g)` impose `2 * ext_degree`
+/// base-field equations on `b`. Enforcing
+/// `N >= ((num_queries << max_log_arity) + 2 * ext_degree).next_power_of_two()`
+/// guarantees `logN >= 9` for 8-ary `ultraCompact400KBZk` (`Q = 55, d = 3`,
+/// matching CertiFRI's `goldilocksExt3_ultraCompact400KBZk_hvzk_logN9`).
+#[inline]
+pub const fn min_zk_log_degree_for_arity(
+  num_queries: usize,
+  ext_degree: usize,
+  max_log_arity: usize,
+) -> usize {
+  let min_rows =
+    ((num_queries << max_log_arity) + 2 * ext_degree).next_power_of_two();
+  min_rows.trailing_zeros() as usize
+}
+
+/// Number of independent extension-field challenges sampled for tensor batching
+/// over `count` items: `0` if `count <= 1`, else `ceil(log2(count))`.
+/// Matches `CertiFri.Fri.tensorNumChallenges` and `multi-stark`'s
+/// `tensor_num_challenges`.
+#[inline]
+pub const fn tensor_num_challenges(count: usize) -> usize {
+  if count <= 1 { 0 } else { (count - 1).ilog2() as usize + 1 }
+}
+
+/// Proved Tier-2 tensor-challenge cap: `kCol + kOpen <= 32`.
+///
+/// CertiFRI proves `BatchedLineListCA` from `CurveListCA` with no extra
+/// assumption (`TensorMCA.lean`, `batchedLineListCA_of_curveListCA`). That gives
+/// tensor Johnson soundness that is linear in `kCol + kOpen`, so the old
+/// exponential `2^(kCol + kOpen)` volume hypothesis is gone. The full-Goldilocks
+/// theorems (`*_full`) hold for every shape with `kCol + kOpen <= 32` and
+/// `logMaxHeight <= 32`. This matches CertiFRI's `tensorCapOk` and
+/// `multi-stark`'s `tensor_shape_within_tier2_cap`.
+pub const PROVED_TENSOR_CHALLENGE_CAP: usize = 32;
+
+/// Proved Tier-2 committed log-height cap: `logMaxHeight <= 32` (the Goldilocks
+/// two-adicity).
+pub const PROVED_TENSOR_LOG_MAX_HEIGHT_CAP: usize = 32;
+
+/// `htensor` exponent cap implied by the Tier-2 shape cap:
+/// `kCol + kOpen + logMaxHeight <= 32 + 32`.
+pub const PROVED_HTENSOR_LOG_CAP_TIER2: usize =
+  PROVED_TENSOR_CHALLENGE_CAP + PROVED_TENSOR_LOG_MAX_HEIGHT_CAP;
+
+/// Proved `htensor` exponent cap for Protocol `v6` (`lb=2, q=128, pow=20`).
+/// Tier-2: `rbrSound_pcsTensor_johnson_v6_full`.
+pub const PROVED_HTENSOR_LOG_CAP_V6: usize = PROVED_HTENSOR_LOG_CAP_TIER2;
+
+/// Proved `htensor` exponent cap for Endpoint 1 8-ary `ultraCompact`
+/// (`lb=4, q=55, pow=30`). Tier-2:
+/// `rbrSound_pcsTensorMulti_ultraCompact400KBZk_full`.
+pub const PROVED_HTENSOR_LOG_CAP_EP1_ULTRA: usize =
+  PROVED_HTENSOR_LOG_CAP_TIER2;
+
+/// Proved `htensor` exponent cap for Endpoint 1 8-ary `balanced`
+/// (`lb=4, q=58, pow=28`). Tier-2:
+/// `rbrSound_pcsTensorMulti_compact400KBBalanced_full`.
+pub const PROVED_HTENSOR_LOG_CAP_EP1_BALANCED: usize =
+  PROVED_HTENSOR_LOG_CAP_TIER2;
+
+/// Default `htensor` volume cap (`2^64`). The volume alone does not imply the
+/// proved hypothesis, so `check_htensor_cap` also always checks the Tier-2
+/// shape (`kCol + kOpen <= 32` and `logMaxHeight <= 32`).
+pub const DEFAULT_HTENSOR_CAP: u128 = 1u128 << PROVED_HTENSOR_LOG_CAP_V6;
+
+/// Proved `htensor` volume cap (`2^(kCol + kOpen) * 2^logMaxHeight`) for a
+/// `(log_blowup, num_queries, max_log_arity)` profile.
+#[inline]
+pub const fn proved_htensor_cap_for_profile(
+  log_blowup: usize,
+  num_queries: usize,
+  max_log_arity: usize,
+) -> u128 {
+  let log_cap = if log_blowup == 4 && max_log_arity >= 3 && num_queries >= 58 {
+    PROVED_HTENSOR_LOG_CAP_EP1_BALANCED
+  } else if log_blowup == 4 && max_log_arity >= 3 {
+    PROVED_HTENSOR_LOG_CAP_EP1_ULTRA
+  } else {
+    PROVED_HTENSOR_LOG_CAP_V6
+  };
+  1u128 << log_cap
+}
+
+/// Round-0 tensor-batching volume parameters for one STARK shard, matching
+/// CertiFRI's `htensor` hypothesis:
+/// `2^(k_col + k_open) * 2^log_max_height <= cap`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShardTensorMetrics {
+  pub max_width: usize,
+  pub max_openings_per_height: usize,
+  pub log_max_height: usize,
+  pub k_col: usize,
+  pub k_open: usize,
+  pub log_volume: usize,
+}
+
+impl ShardTensorMetrics {
+  /// Exact tensor-batching volume `2^(k_col + k_open + log_max_height)`, or
+  /// `None` if the exponent overflows `u128`.
+  #[inline]
+  pub const fn volume(&self) -> Option<u128> {
+    if self.log_volume >= 128 { None } else { Some(1u128 << self.log_volume) }
+  }
+}
+
+/// Compute `ShardTensorMetrics` for one shard `(active, log_degrees)` against
+/// `system` at `log_blowup`, matching `multi-stark/src/verifier.rs` and
+/// `CertiFri.Fri.{maxWidth, maxOpeningsPerHeight, logMaxHeight}`.
+///
+/// Under stage-1 pinning (`ProofConfig::stage_1_pinning`) a batch shard opens
+/// every active main matrix and every active fixed matrix at `z₀` as well
+/// (`CertiFri.Stark.openingClaimsPinned`), one more point each; the count
+/// includes it.
+pub fn compute_shard_tensor_metrics<SC: ProofConfig>(
+  system: &System<SC>,
+  active: &[bool],
+  log_degrees: &[u8],
+  log_blowup: usize,
+) -> Result<ShardTensorMetrics, String> {
+  if active.len() != system.circuits.len()
+    || system.preprocessed_indices.len() != system.circuits.len()
+  {
+    return Err(
+      "htensor check: active bitmap or preprocessed index map length mismatch"
+        .into(),
+    );
+  }
+  let mut active_indices = Vec::new();
+  let mut active_pos = vec![None; system.circuits.len()];
+  for (ci, &on) in active.iter().enumerate() {
+    if on {
+      active_pos[ci] = Some(active_indices.len());
+      active_indices.push(ci);
+    }
+  }
+  let num_active = active_indices.len();
+  if num_active == 0 || log_degrees.len() != num_active {
+    return Err(
+      "htensor check: empty shard or log_degrees length mismatch".into(),
+    );
+  }
+
+  let is_zk = system.config.is_zk();
+  let extra_blowup = usize::from(is_zk);
+  let ext_d = extension_params::<SC>().degree;
+  let use_zk_acc_mask = is_zk && num_active > 1;
+  let q_col_mult = if is_zk { 2 * ext_d } else { ext_d };
+  let pin_pts = usize::from(system.config.stage_1_pinning());
+
+  let mut max_width = 0usize;
+  let mut log_max_height = 0usize;
+  let mut openings_by_height = [0usize; 64];
+
+  let mut record =
+    |width: usize, lh: usize, num_points: usize| -> Result<(), String> {
+      if lh >= openings_by_height.len() {
+        return Err(format!(
+          "htensor check: committed log height {lh} exceeds 63"
+        ));
+      }
+      max_width = max_width.max(width);
+      log_max_height = log_max_height.max(lh);
+      openings_by_height[lh] =
+        openings_by_height[lh]
+          .checked_add(num_points)
+          .ok_or("htensor check: opening count overflow")?;
+      Ok(())
+    };
+
+  let mut min_ld = usize::MAX;
+  let mut max_ld = 0usize;
+  for (pos, &ci) in active_indices.iter().enumerate() {
+    let c = &system.circuits[ci];
+    let ld = usize::from(log_degrees[pos]);
+    min_ld = min_ld.min(ld);
+    max_ld = max_ld.max(ld);
+    let lh = ld
+      .checked_add(extra_blowup)
+      .and_then(|v| v.checked_add(log_blowup))
+      .ok_or("htensor check: log height overflow")?;
+
+    let s1_pts =
+      if system.opens_next_row(ci, Source::Main) { 2 } else { 1 } + pin_pts;
+    record(c.main_width, lh, s1_pts)?;
+    record(c.stage_2_width, lh, 2)?;
+    let q_width = c
+      .quotient_degree_for(is_zk)
+      .checked_mul(q_col_mult)
+      .ok_or("htensor check: quotient width overflow")?;
+    record(q_width, lh, 1)?;
+  }
+
+  if use_zk_acc_mask {
+    let lh = min_ld
+      .checked_add(extra_blowup)
+      .and_then(|v| v.checked_add(log_blowup))
+      .ok_or("htensor check: mask log height overflow")?;
+    let mask_width = (num_active - 1)
+      .checked_mul(ext_d)
+      .ok_or("htensor check: mask width overflow")?;
+    record(mask_width, lh, 1)?;
+  }
+  if is_zk {
+    let lh = max_ld
+      .checked_add(extra_blowup)
+      .and_then(|v| v.checked_add(log_blowup))
+      .ok_or("htensor check: randomizer log height overflow")?;
+    record(system.config.zk_randomizer_width(), lh, 1)?;
+  }
+
+  if system.preprocessed_commit.is_some() {
+    let omit_inactive = system.config.omit_inactive_preprocessed_openings();
+    for (ci, slot) in system.preprocessed_indices.iter().enumerate() {
+      if slot.is_some() {
+        let c = &system.circuits[ci];
+        if c.preprocessed_height == 0
+          || !c.preprocessed_height.is_power_of_two()
+        {
+          return Err(format!(
+            "htensor check: circuit {ci} has invalid preprocessed_height {}",
+            c.preprocessed_height
+          ));
+        }
+        let prep_ld = c.preprocessed_height.ilog2() as usize;
+        let prep_lh = prep_ld
+          .checked_add(extra_blowup)
+          .and_then(|v| v.checked_add(log_blowup))
+          .ok_or("htensor check: preprocessed log height overflow")?;
+        match active_pos[ci] {
+          Some(pos) => {
+            let ld = usize::from(log_degrees[pos]);
+            let lh = ld
+              .checked_add(extra_blowup)
+              .and_then(|v| v.checked_add(log_blowup))
+              .ok_or(
+                "htensor check: active preprocessed log height overflow",
+              )?;
+            let pts = if system.opens_next_row(ci, Source::Preprocessed) {
+              2
+            } else {
+              1
+            } + pin_pts;
+            record(c.preprocessed_width, lh, pts)?;
+          },
+          None => {
+            if !omit_inactive {
+              record(c.preprocessed_width, prep_lh, 1)?;
+            }
+          },
+        }
+      }
+    }
+  }
+
+  let max_openings_per_height =
+    openings_by_height.into_iter().max().unwrap_or(0);
+  let k_col = tensor_num_challenges(max_width);
+  let k_open = tensor_num_challenges(max_openings_per_height);
+  let log_volume = k_col
+    .checked_add(k_open)
+    .and_then(|v| v.checked_add(log_max_height))
+    .ok_or("htensor check: log volume overflow")?;
+
+  Ok(ShardTensorMetrics {
+    max_width,
+    max_openings_per_height,
+    log_max_height,
+    k_col,
+    k_open,
+    log_volume,
+  })
+}
+
+/// The proved Tier-2 tensor shape hypothesis:
+/// `k_col + k_open <= 32` and `log_max_height <= 32`.
+#[inline]
+pub const fn tensor_shape_within_tier2_cap(
+  metrics: &ShardTensorMetrics,
+) -> bool {
+  match metrics.k_col.checked_add(metrics.k_open) {
+    Some(k) => {
+      k <= PROVED_TENSOR_CHALLENGE_CAP
+        && metrics.log_max_height <= PROVED_TENSOR_LOG_MAX_HEIGHT_CAP
+    },
+    None => false,
+  }
+}
+
+/// Fail-closed check of the proved Tier-2 shape hypothesis
+/// (`tensor_shape_within_tier2_cap`) and of
+/// `2^(k_col + k_open) * 2^log_max_height <= max_volume`. The volume cap is an
+/// extra limit the caller can tighten; it never replaces the shape check.
+pub fn check_htensor_cap(
+  metrics: &ShardTensorMetrics,
+  max_volume: u128,
+) -> Result<(), String> {
+  if !tensor_shape_within_tier2_cap(metrics) {
+    return Err(format!(
+      "proof exceeds proved htensor cap (Tier-2 shape): kCol={} + kOpen={} must be <= {} and logMaxHeight={} must be <= {} (max_width={}, max_openings_per_height={})",
+      metrics.k_col,
+      metrics.k_open,
+      PROVED_TENSOR_CHALLENGE_CAP,
+      metrics.log_max_height,
+      PROVED_TENSOR_LOG_MAX_HEIGHT_CAP,
+      metrics.max_width,
+      metrics.max_openings_per_height,
+    ));
+  }
+  match metrics.volume() {
+    Some(vol) if vol <= max_volume => Ok(()),
+    Some(vol) => Err(format!(
+      "proof exceeds proved htensor cap: 2^(kCol={} + kOpen={}) * 2^(logMaxHeight={}) = 2^{} ({vol}) > cap {max_volume} (max_width={}, max_openings_per_height={})",
+      metrics.k_col,
+      metrics.k_open,
+      metrics.log_max_height,
+      metrics.log_volume,
+      metrics.max_width,
+      metrics.max_openings_per_height,
+    )),
+    None => Err(format!(
+      "proof exceeds proved htensor cap: 2^(kCol={} + kOpen={} + logMaxHeight={}) = 2^{} overflows u128 (cap {max_volume})",
+      metrics.k_col, metrics.k_open, metrics.log_max_height, metrics.log_volume,
+    )),
+  }
+}
+
+/// Compute `ShardTensorMetrics` and enforce `htensor <= max_volume` in one call.
+pub fn check_shard_htensor_cap<SC: ProofConfig>(
+  system: &System<SC>,
+  active: &[bool],
+  log_degrees: &[u8],
+  log_blowup: usize,
+  max_volume: u128,
+) -> Result<ShardTensorMetrics, String> {
+  let metrics =
+    compute_shard_tensor_metrics(system, active, log_degrees, log_blowup)?;
+  check_htensor_cap(&metrics, max_volume)?;
+  Ok(metrics)
 }
 
 #[cfg(test)]
@@ -405,7 +1099,53 @@ mod tests {
     ] {
       let (cp, fp) = parameters(b, q, c, p);
       assert!(conjectured_bits(&cp, &fp) >= MIN_CONJECTURED_BITS);
+      check_floor(&cp, &fp).unwrap();
+      // Only the proved inner preset passes the full floor.
+      if (b, q, c, p) == (2, 128, 0, 20) {
+        check(&cp, &fp).unwrap();
+      } else {
+        let err =
+          check(&cp, &fp).expect_err("accepted parameters off the preset");
+        assert!(err.contains("proved preset"), "{err}");
+      }
+    }
+  }
+
+  /// The full floor admits exactly the proved presets: the inner preset at any
+  /// number of queries from 128 and any commit proof of work up to 32, and
+  /// each Endpoint 1 profile, exactly.
+  #[test]
+  fn floor_admits_exactly_the_proved_presets() {
+    for (b, q, c, p) in [(2, 128, 0, 20), (2, 160, 0, 20), (2, 128, 32, 20)] {
+      let (cp, fp) = parameters(b, q, c, p);
       check(&cp, &fp).unwrap();
+    }
+    for (b, q, c, p) in [
+      (2, 127, 0, 20),
+      (2, 128, 0, 19),
+      (2, 128, 0, 21),
+      (2, 128, 0, 28),
+      (3, 128, 0, 20),
+      (2, 114, 0, 20),
+      (3, 78, 0, 20),
+      (1, 282, 0, 0),
+    ] {
+      let (cp, fp) = parameters(b, q, c, p);
+      assert!(check(&cp, &fp).is_err(), "accepted {b} {q} {c} {p}");
+    }
+    let wide = ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
+    for &(b, lfp, mla, q, c, p) in &EP1_PRESETS {
+      let (cp, fp) = parameters(b, q, c, p);
+      let shaped =
+        FriParameters { max_log_arity: mla, log_final_poly_len: lfp, ..fp };
+      check_with_shape(&cp, &shaped, wide).unwrap();
+      for (dq, dp) in [(1, 0), (0, 1)] {
+        let (cp, fp) = parameters(b, q + dq, c, p + dp);
+        let off =
+          FriParameters { max_log_arity: mla, log_final_poly_len: lfp, ..fp };
+        let err = check_with_shape(&cp, &off, wide).unwrap_err();
+        assert!(err.contains("Endpoint 1 presets"), "{err}");
+      }
     }
   }
 
@@ -454,6 +1194,52 @@ mod tests {
     }
   }
 
+  /// `check_with_shape` evaluates the shape on the real values: it admits the
+  /// declared arity and final-polynomial limits, still requires a single
+  /// root, and applies the same numeric floors as `check`.
+  #[test]
+  fn shape_limits_are_checked_on_real_values() {
+    let wide = ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
+    let (cp, fp) = parameters(4, 58, 0, 28);
+    let shaped =
+      FriParameters { max_log_arity: 3, log_final_poly_len: 8, ..fp };
+    check_with_shape(&cp, &shaped, wide).unwrap();
+    // `check` is `check_with_shape(.., BINARY)` and still refuses the shape.
+    assert!(check(&cp, &shaped).is_err());
+    // The heuristic floor admits the binary shape at these values; the proved
+    // presets do not (log_blowup 4 binary is no theorem's preset).
+    check_floor_with_shape(&cp, &fp, ShapeLimits::BINARY).unwrap();
+    assert!(check_with_shape(&cp, &fp, ShapeLimits::BINARY).is_err());
+    // A single root is required at every shape.
+    for cap_height in [1, 4, 12] {
+      let capped = CommitmentParameters { cap_height, ..cp };
+      let err = check_with_shape(&capped, &shaped, wide).unwrap_err();
+      assert!(err.contains("cap_height"), "{err}");
+    }
+    // Arity and final length beyond the limits, and arity 0, are refused.
+    for (mla, lfp, needle) in [
+      (4, 8, "max_log_arity"),
+      (0, 8, "max_log_arity"),
+      (3, 9, "log_final_poly_len"),
+      (3, 12, "log_final_poly_len"),
+    ] {
+      let bad =
+        FriParameters { max_log_arity: mla, log_final_poly_len: lfp, ..fp };
+      let err = check_with_shape(&cp, &bad, wide).unwrap_err();
+      assert!(err.contains(needle), "{err}");
+    }
+    // The numeric floors are unchanged by the shape.
+    for (b, q, c, p) in [(4, 58, 0, 20), (4, 52, 0, 32), (3, 74, 0, 20)] {
+      let (cp, fp) = parameters(b, q, c, p);
+      let shaped =
+        FriParameters { max_log_arity: 3, log_final_poly_len: 8, ..fp };
+      assert!(
+        check_with_shape(&cp, &shaped, wide).is_err(),
+        "accepted {b} {q} {c} {p}"
+      );
+    }
+  }
+
   #[test]
   fn finite_m_johnson_accounts_for_proximity_slack() {
     let johnson_m = f64::from(u32::try_from(JOHNSON_M).unwrap());
@@ -489,7 +1275,9 @@ mod tests {
     assert_eq!(johnson_millibits(&cp, &fp), 127_915);
     assert!(johnson_millibits(&cp, &fp) < MIN_JOHNSON_BITS * 1000);
 
-    // Protocol v6 default (2, 128, 0, 20): 142.240b finite-m Johnson (+14.24b headroom).
+    // Protocol v6 default (2, 128, 0, 20): 142.240b finite-m Johnson query-phase
+    // term (not an overall soundness level; 32-byte BLAKE3 caps collision
+    // resistance around ~128b classical).
     let (cp, fp) = parameters(2, 128, 0, 20);
     assert_eq!(johnson_millibits(&cp, &fp), 142_240);
   }
@@ -571,5 +1359,136 @@ mod tests {
         );
       }
     }
+  }
+
+  #[test]
+  fn digest_width_constants_match_classical_and_pq_profiles() {
+    assert_eq!(DIGEST_BYTES_BLAKE3_256, 32);
+    assert_eq!(DIGEST_BYTES_BLAKE2B512, 64);
+    const {
+      assert!(DIGEST_BYTES_BLAKE2B512 > DIGEST_BYTES_XOF48);
+      assert!(DIGEST_BYTES_XOF48 > DIGEST_BYTES_BLAKE3_256);
+    }
+  }
+
+  #[test]
+  fn min_zk_log_degree_for_arity_regression_all_arities() {
+    // 8-ary ultraCompact400KBZk (Q = 55, d = 3, max_log_arity = 3):
+    // 55 * 8 + 6 = 446 -> next_power_of_two = 512 = 2^9 (matches
+    // CertiFRI's goldilocksExt3_ultraCompact400KBZk_hvzk_logN9).
+    assert_eq!(min_zk_log_degree_for_arity(55, EXTENSION_DEGREE_V6, 3), 9);
+    assert!(min_zk_log_degree_for_arity(55, EXTENSION_DEGREE_V6, 3) >= 9);
+    // 8-ary compact400KBBalanced (Q = 58) & fast (Q = 62):
+    assert_eq!(min_zk_log_degree_for_arity(58, EXTENSION_DEGREE_V6, 3), 9);
+    assert_eq!(min_zk_log_degree_for_arity(62, EXTENSION_DEGREE_V6, 3), 9);
+    // 4-ary (max_log_arity = 2):
+    assert_eq!(min_zk_log_degree_for_arity(55, EXTENSION_DEGREE_V6, 2), 8);
+    assert_eq!(min_zk_log_degree_for_arity(78, EXTENSION_DEGREE_V6, 2), 9);
+    // Exact parity with `multi_stark::p3_adapter::zk::min_zk_log_degree` across all arities:
+    for max_log_arity in [1usize, 2, 3] {
+      for q in [55usize, 58, 62, 66, 78, 128] {
+        assert_eq!(
+          min_zk_log_degree_for_arity(q, EXTENSION_DEGREE_V6, max_log_arity),
+          multi_stark::p3_adapter::zk::min_zk_log_degree(
+            q,
+            EXTENSION_DEGREE_V6,
+            max_log_arity,
+          ),
+          "parity mismatch at Q={q}, max_log_arity={max_log_arity}"
+        );
+      }
+    }
+    assert_eq!(min_zk_log_degree_for_arity(55, EXTENSION_DEGREE_V6, 1), 7);
+    assert_eq!(min_zk_log_degree_for_arity(66, EXTENSION_DEGREE_V6, 1), 8);
+    assert_eq!(min_zk_log_degree_for_arity(78, EXTENSION_DEGREE_V6, 1), 8);
+    assert_eq!(min_zk_log_degree_for_arity(128, EXTENSION_DEGREE_V6, 1), 9);
+    // Monotone in max_log_arity across {1, 2, 3}.
+    for q in [55usize, 58, 66, 78, 128] {
+      let a1 = min_zk_log_degree_for_arity(q, EXTENSION_DEGREE_V6, 1);
+      let a2 = min_zk_log_degree_for_arity(q, EXTENSION_DEGREE_V6, 2);
+      let a3 = min_zk_log_degree_for_arity(q, EXTENSION_DEGREE_V6, 3);
+      assert!(a1 <= a2 && a2 <= a3, "arity monotonicity failed at Q={q}");
+    }
+  }
+
+  #[test]
+  fn htensor_guard_accepts_within_cap_and_rejects_oversized() {
+    assert_eq!(tensor_num_challenges(0), 0);
+    assert_eq!(tensor_num_challenges(1), 0);
+    assert_eq!(tensor_num_challenges(2), 1);
+    assert_eq!(tensor_num_challenges(3), 2);
+    assert_eq!(tensor_num_challenges(4), 2);
+    assert_eq!(tensor_num_challenges(5), 3);
+    assert_eq!(tensor_num_challenges(256), 8);
+    assert_eq!(tensor_num_challenges(257), 9);
+
+    // A typical shard, well inside the cap.
+    let small = ShardTensorMetrics {
+      max_width: 256,
+      max_openings_per_height: 16,
+      log_max_height: 25,
+      k_col: 8,
+      k_open: 4,
+      log_volume: 37,
+    };
+    assert_eq!(small.volume(), Some(1u128 << 37));
+    check_htensor_cap(&small, DEFAULT_HTENSOR_CAP).unwrap();
+
+    // Tier-2 admits shapes far past the old Tier-0 2^37 cap: here the full
+    // Tier-2 corner, kCol + kOpen = 32 and logMaxHeight = 32 (IxVM-scale).
+    let tier2_corner = ShardTensorMetrics {
+      max_width: 1 << 16,
+      max_openings_per_height: 1 << 16,
+      log_max_height: 32,
+      k_col: 16,
+      k_open: 16,
+      log_volume: 64,
+    };
+    assert!(tensor_shape_within_tier2_cap(&tier2_corner));
+    check_htensor_cap(&tier2_corner, DEFAULT_HTENSOR_CAP).unwrap();
+    let old_tier0 = ShardTensorMetrics { log_volume: 38, ..small };
+    check_htensor_cap(&old_tier0, DEFAULT_HTENSOR_CAP).unwrap();
+
+    // kCol + kOpen = 33 is rejected even though the volume (2^53) is below the
+    // default 2^64 volume cap: the shape check is what the proof needs.
+    let too_many_challenges = ShardTensorMetrics {
+      max_width: 1 << 17,
+      max_openings_per_height: 1 << 16,
+      log_max_height: 20,
+      k_col: 17,
+      k_open: 16,
+      log_volume: 53,
+    };
+    assert!(!tensor_shape_within_tier2_cap(&too_many_challenges));
+    let err =
+      check_htensor_cap(&too_many_challenges, DEFAULT_HTENSOR_CAP).unwrap_err();
+    assert!(err.contains("htensor cap") && err.contains("Tier-2"), "{err}");
+
+    // logMaxHeight = 33 is rejected.
+    let too_tall = ShardTensorMetrics {
+      max_width: 1,
+      max_openings_per_height: 1,
+      log_max_height: 33,
+      k_col: 0,
+      k_open: 0,
+      log_volume: 33,
+    };
+    let err = check_htensor_cap(&too_tall, DEFAULT_HTENSOR_CAP).unwrap_err();
+    assert!(err.contains("Tier-2"), "{err}");
+
+    // An explicit, tighter volume cap is still enforced.
+    let err = check_htensor_cap(&small, 1u128 << 36).unwrap_err();
+    assert!(err.contains("htensor cap"), "{err}");
+
+    let overflow = ShardTensorMetrics { log_volume: 128, ..small };
+    let err = check_htensor_cap(&overflow, DEFAULT_HTENSOR_CAP).unwrap_err();
+    assert!(err.contains("overflows u128"), "{err}");
+
+    assert_eq!(PROVED_TENSOR_CHALLENGE_CAP, 32);
+    assert_eq!(PROVED_TENSOR_LOG_MAX_HEIGHT_CAP, 32);
+    assert_eq!(DEFAULT_HTENSOR_CAP, 1u128 << 64);
+    assert_eq!(proved_htensor_cap_for_profile(2, 128, 1), 1u128 << 64);
+    assert_eq!(proved_htensor_cap_for_profile(4, 55, 3), 1u128 << 64);
+    assert_eq!(proved_htensor_cap_for_profile(4, 58, 3), 1u128 << 64);
   }
 }

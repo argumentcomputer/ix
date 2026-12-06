@@ -24,6 +24,7 @@
 #include <cuda_runtime.h>
 #include <goldilocks.cuh>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -42,10 +43,11 @@ constexpr uint32_t MAP_FROM_FIELD = 0, MAP_BITS = 1, MAP_RANGE_PAIR = 2,
                    MAP_XOR_SPLIT7 = 11, MAP_SUM_BYTE = 12;
 // Word hints.
 constexpr uint32_t HINT_U32_BYTES = 0, HINT_U32_SUB = 1, HINT_U32_ADD = 2,
-                   HINT_U32_ADD3 = 3, HINT_U32_LT = 4, HINT_BYTES_LE = 5;
+                   HINT_U32_ADD3 = 3, HINT_U32_LT = 4, HINT_BYTES_LE = 5,
+                   HINT_IXCC_DIVMOD = 6, HINT_IXCC_DIVMOD64 = 7;
 // A read of `width` consecutive values of advice arena `key[0]` from offset
 // `key[1]`, failing when they are not all present.
-constexpr uint32_t HINT_ARENA_READ = 6;
+constexpr uint32_t HINT_ARENA_READ = 8;
 // Polynomial tokens of group writes and depth sections.
 constexpr uint32_t POLY_CONST = 0, POLY_VAR = 1, POLY_ADD = 2, POLY_SUB = 3,
                    POLY_MUL = 4;
@@ -64,7 +66,7 @@ constexpr int32_t ERROR_ZERO_INVERSE = 1, ERROR_NO_ARM = 2,
 constexpr uint32_t CONSTANT = 0x80000000u;
 constexpr uint32_t EMPTY = 0;
 constexpr int POLY_STACK = 64;
-// Operands and results of byte maps and word hints (at most 12).
+// Operands and results of byte maps and word hints (at most 16).
 constexpr uint32_t SMALL = 16;
 
 }  // namespace
@@ -119,7 +121,7 @@ struct AiurCircuit {
     uint32_t member_count;
     uint32_t width;
     uint32_t scratch;
-    uint32_t pad;
+    uint32_t lanes;
 };
 
 struct AiurPopulationError {
@@ -290,6 +292,30 @@ __device__ bool evaluate_hint(uint32_t kind, const uint64_t* in, uint32_t nargs,
     case HINT_BYTES_LE:
         for (int i = 0; i < 8; ++i) out[i] = (in[0] >> (8 * i)) & 255;
         return true;
+    case HINT_IXCC_DIVMOD: {
+        if (nargs != 2) return false;
+        const uint64_t x = in[0], y = in[1];
+        out[0] = y == 0 ? 0 : x / y;
+        out[1] = y == 0 ? x : x % y;
+        return true;
+    }
+    case HINT_IXCC_DIVMOD64: {
+        if (nargs != 16) return false;
+        uint64_t x = 0, y = 0;
+        for (int i = 0; i < 8; ++i) {
+            const uint64_t bx = in[i], by = in[8 + i];
+            if ((bx | by) > 255) return false;
+            x |= bx << (8 * i);
+            y |= by << (8 * i);
+        }
+        const uint64_t q = y == 0 ? 0 : x / y;
+        const uint64_t r = y == 0 ? x : x % y;
+        out[0] = q & 0xffffffffull;
+        out[1] = q >> 32;
+        out[2] = r & 0xffffffffull;
+        out[3] = r >> 32;
+        return true;
+    }
     default:
         return false;
     }
@@ -435,12 +461,12 @@ __device__ int32_t fill_depth(const AiurFunction& f, const AiurCallee* callees, 
     return 0;
 }
 
-// Interprets one function's plan for one query into `row`. Returns false on
-// a population failure, which `fail` has recorded. With `ranges`, counts the
-// row's depth range-table uses.
+// Interprets one function's plan for one query into `row` and writes its
+// multiplicity to `*mult_out`. Returns false on a population failure, which
+// `fail` has recorded. With `ranges`, counts the row's depth range-table uses.
 __device__ bool fill_row(const AiurFunction& f, const AiurCallee* callees, AiurArenas arenas,
                          uint64_t query, uint64_t row_index, const Scratch& scratch,
-                         uint64_t* row, uint32_t width, uint64_t* ranges,
+                         uint64_t* row, uint64_t* mult_out, uint64_t* ranges,
                          AiurPopulationError* error) {
     const uint64_t* constants = f.constants;
     const uint64_t* recorded = f.rows + query * f.stride;
@@ -626,34 +652,48 @@ __device__ bool fill_row(const AiurFunction& f, const AiurCallee* callees, AiurA
         if (status != 0) { fail(error, status, g, row_index); return false; }
         row[column] = value;
     }
-    row[width - 1] = f.multiplicities[query];
+    *mult_out = f.multiplicities[query];
     return true;
 }
 
-// Row `r` of the output is circuit row `base + (first + r) % height`: a
-// shard of `height` rows starting at `base`, wrapped for lookup halos. The
-// output starts zeroed, so padding rows and unwritten columns are left as is.
+// Row `r` of the output is physical circuit row `base + (first + r) % height`:
+// a shard of `height` physical rows starting at `base`, wrapped for lookup
+// halos. Each physical row packs `lanes` consecutive logical rows (`1` for
+// scalar chips and groups, `K >= 2` for `K`-lane vectorized ungrouped chips).
+// The output starts zeroed, so padding rows, trailing lanes and unwritten
+// columns are left as is.
 __global__ void populate_kernel(AiurCircuit circuit, AiurArenas arenas, uint64_t* output,
                                 uint64_t base, uint64_t first, uint64_t rows, uint64_t height,
                                 uint64_t* scratch_base, AiurPopulationError* error) {
     const uint64_t threads = uint64_t(gridDim.x) * blockDim.x;
     const uint64_t thread = uint64_t(blockIdx.x) * blockDim.x + threadIdx.x;
     const Scratch scratch{scratch_base + thread, size_t(threads)};
+    const uint32_t lanes = circuit.lanes > 1 ? circuit.lanes : 1;
+    const uint32_t lane_width = circuit.width / lanes - 1;
     for (uint64_t r = thread; r < rows; r += threads) {
         uint64_t* row = output + r * circuit.width;
-        const uint64_t index = base + (first + r) % height;
-        if (index >= circuit.real) continue;
-        uint32_t member = 0;
-        while (member + 1 < circuit.member_count && circuit.members[member + 1].first <= index)
-            ++member;
-        const AiurFunction& f = circuit.members[member];
-        fill_row(f, circuit.callees, arenas, index - f.first - f.offset, index, scratch, row,
-                 circuit.width, nullptr, error);
+        const uint64_t phys_index = base + (first + r) % height;
+        const uint64_t logical_base = phys_index * uint64_t(lanes);
+        if (logical_base >= circuit.real) continue;
+        for (uint32_t lane = 0; lane < lanes; ++lane) {
+            const uint64_t index = logical_base + uint64_t(lane);
+            if (index >= circuit.real) break;
+            uint32_t member = 0;
+            while (member + 1 < circuit.member_count && circuit.members[member + 1].first <= index)
+                ++member;
+            const AiurFunction& f = circuit.members[member];
+            if (!fill_row(f, circuit.callees, arenas, index - f.first - f.offset, index, scratch,
+                          row + uint64_t(lane) * uint64_t(lane_width),
+                          row + uint64_t(lanes) * uint64_t(lane_width) + uint64_t(lane),
+                          nullptr, error))
+                break;
+        }
     }
 }
 
-// Fills each real row `begin..end` of `circuit` once into this thread's row
-// of `rows`, only to count the rows' depth range-table uses into `ranges`.
+// Fills each real logical row `begin..end` of `circuit` once into this
+// thread's row of `rows`, only to count the rows' depth range-table uses into
+// `ranges`.
 __global__ void count_kernel(AiurCircuit circuit, AiurArenas arenas, uint64_t begin,
                              uint64_t end, uint64_t* rows, uint64_t* scratch_base,
                              uint64_t* ranges, AiurPopulationError* error) {
@@ -669,7 +709,7 @@ __global__ void count_kernel(AiurCircuit circuit, AiurArenas arenas, uint64_t be
             ++member;
         const AiurFunction& f = circuit.members[member];
         fill_row(f, circuit.callees, arenas, index - f.first - f.offset, index, scratch, row,
-                 circuit.width, ranges, error);
+                 row + circuit.width - 1, ranges, error);
     }
 }
 
@@ -695,14 +735,53 @@ unsigned blocks_for(uint64_t work, unsigned limit) {
     return unsigned(blocks == 0 ? 1 : (blocks < limit ? blocks : limit));
 }
 
+// Keep pages retained by the device's default stream-ordered memory pool so
+// repeated shard uploads reuse mapped memory without synchronous driver
+// alloc/free traffic, sharing the exact same default pool as multi-stark.
+void retain_default_pool(int device) {
+    constexpr int MAX_DEVICES = 64;
+    static std::atomic<bool> configured[MAX_DEVICES]{};
+    const bool track = device >= 0 && device < MAX_DEVICES;
+    if (track && configured[device].load(std::memory_order_acquire)) return;
+    cudaMemPool_t pool = nullptr;
+    if (cudaDeviceGetDefaultMemPool(&pool, device) == cudaSuccess) {
+        uint64_t threshold = UINT64_MAX;
+        cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &threshold);
+    }
+    if (track) configured[device].store(true, std::memory_order_release);
+}
+
 }  // namespace
 
 extern "C" {
 
 int aiur_gpu_memory_info(int device, size_t* free_bytes, size_t* total_bytes) {
+    if (free_bytes == nullptr || total_bytes == nullptr) {
+        return cudaErrorInvalidValue;
+    }
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess) return status;
-    return cudaMemGetInfo(free_bytes, total_bytes);
+    retain_default_pool(device);
+    status = cudaMemGetInfo(free_bytes, total_bytes);
+    // cudaMemGetInfo excludes pages retained by cudaMallocAsync's default pool
+    // even though subsequent stream allocations reuse them. Count the unused
+    // portion as free, matching multi_stark_cuda_memory_info.
+    if (status == cudaSuccess) {
+        cudaMemPool_t pool = nullptr;
+        uint64_t reserved = 0;
+        uint64_t used = 0;
+        if (cudaDeviceGetDefaultMemPool(&pool, device) == cudaSuccess &&
+            cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemCurrent, &reserved) ==
+                cudaSuccess &&
+            cudaMemPoolGetAttribute(pool, cudaMemPoolAttrUsedMemCurrent, &used) == cudaSuccess &&
+            reserved > used) {
+            const uint64_t reusable = reserved - used;
+            *free_bytes = reusable > SIZE_MAX - *free_bytes
+                              ? SIZE_MAX
+                              : *free_bytes + static_cast<size_t>(reusable);
+        }
+    }
+    return status;
 }
 
 // Threads a population launch uses at most; the caller sizes the scratch
@@ -712,49 +791,97 @@ uint64_t aiur_gpu_population_threads() { return uint64_t(BLOCK) * 512; }
 int aiur_gpu_malloc(int device, size_t bytes, void** output) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess) return status;
-    return cudaMalloc(output, bytes == 0 ? 8 : bytes);
+    retain_default_pool(device);
+    return cudaMallocAsync(output, bytes == 0 ? 8 : bytes, cudaStreamPerThread);
 }
 
 int aiur_gpu_free(int device, void* pointer) {
+    if (pointer == nullptr) return cudaSuccess;
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess) return status;
-    return cudaFree(pointer);
+    return cudaFreeAsync(pointer, cudaStreamPerThread);
 }
 
 int aiur_gpu_upload(int device, void* destination, const void* source, size_t bytes) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess || bytes == 0) return status;
-    return cudaMemcpy(destination, source, bytes, cudaMemcpyHostToDevice);
+    status = cudaMemcpyAsync(destination, source, bytes, cudaMemcpyHostToDevice,
+                             cudaStreamPerThread);
+    if (status != cudaSuccess) return status;
+    return cudaStreamSynchronize(cudaStreamPerThread);
+}
+
+int aiur_gpu_upload_async(int device, void* destination, const void* source, size_t bytes) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess || bytes == 0) return status;
+    return cudaMemcpyAsync(destination, source, bytes, cudaMemcpyHostToDevice,
+                           cudaStreamPerThread);
+}
+
+int aiur_gpu_stream_synchronize(int device) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess) return status;
+    return cudaStreamSynchronize(cudaStreamPerThread);
+}
+
+int aiur_gpu_event_create(int device, void** output) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess) return status;
+    cudaEvent_t event = nullptr;
+    status = cudaEventCreateWithFlags(&event, cudaEventDisableTiming);
+    if (status != cudaSuccess) return status;
+    *output = event;
+    return cudaSuccess;
+}
+
+int aiur_gpu_event_destroy(int device, void* event) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess || event == nullptr) return status;
+    return cudaEventDestroy(static_cast<cudaEvent_t>(event));
+}
+
+int aiur_gpu_event_record(int device, void* event) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess) return status;
+    return cudaEventRecord(static_cast<cudaEvent_t>(event), cudaStreamPerThread);
+}
+
+int aiur_gpu_event_synchronize(int device, void* event) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess) return status;
+    return cudaEventSynchronize(static_cast<cudaEvent_t>(event));
 }
 
 int aiur_gpu_download(int device, void* destination, const void* source, size_t bytes) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess || bytes == 0) return status;
-    return cudaMemcpy(destination, source, bytes, cudaMemcpyDeviceToHost);
-}
-
-int aiur_gpu_canonicalize(int device, uint64_t* words, uint64_t count) {
-    cudaError_t status = cudaSetDevice(device);
-    if (status != cudaSuccess || count == 0) return status;
-    canonicalize_kernel<<<blocks_for(count, 4096), BLOCK>>>(words, count);
-    status = cudaGetLastError();
+    status = cudaMemcpyAsync(destination, source, bytes, cudaMemcpyDeviceToHost,
+                             cudaStreamPerThread);
     if (status != cudaSuccess) return status;
     return cudaStreamSynchronize(cudaStreamPerThread);
 }
 
+// Enqueues in-place Goldilocks canonicalization on the calling thread's
+// per-thread stream; callers synchronize with `aiur_gpu_stream_synchronize`.
+int aiur_gpu_canonicalize(int device, uint64_t* words, uint64_t count) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess || count == 0) return status;
+    canonicalize_kernel<<<blocks_for(count, 4096), BLOCK, 0, cudaStreamPerThread>>>(words, count);
+    return cudaGetLastError();
+}
+
+// Enqueues hash-index clearing and construction on the calling thread's
+// per-thread stream; callers synchronize with `aiur_gpu_stream_synchronize`.
 int aiur_gpu_build_index(int device, const uint64_t* rows, uint64_t count, uint32_t inputs,
                          uint32_t row_stride, uint32_t* index, uint32_t mask) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess) return status;
     status = cudaMemsetAsync(index, 0, (uint64_t(mask) + 1) * sizeof(uint32_t),
                              cudaStreamPerThread);
-    if (status != cudaSuccess || count == 0) {
-        return status != cudaSuccess ? status : cudaStreamSynchronize(cudaStreamPerThread);
-    }
-    index_kernel<<<blocks_for(count, 4096), BLOCK>>>(rows, count, inputs, row_stride, index, mask);
-    status = cudaGetLastError();
-    if (status != cudaSuccess) return status;
-    return cudaStreamSynchronize(cudaStreamPerThread);
+    if (status != cudaSuccess || count == 0) return status;
+    index_kernel<<<blocks_for(count, 4096), BLOCK, 0, cudaStreamPerThread>>>(
+        rows, count, inputs, row_stride, index, mask);
+    return cudaGetLastError();
 }
 
 int aiur_gpu_host_alloc(size_t bytes, void** output) {

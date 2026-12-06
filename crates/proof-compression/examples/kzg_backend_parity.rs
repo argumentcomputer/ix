@@ -217,6 +217,7 @@ fn verify(proof: &Path, verifier: &Path, trusted: &str) -> Result<()> {
     preprocessed_commit: key.fixed,
     preprocessed_indices: key.indices,
     vk_digest: [0u8; 32],
+    vk_digest_64: [0u8; 64],
   };
   let logs = HEIGHTS.map(|h| u8::try_from(h.ilog2()).expect("fixture height"));
   let codec = FixedProofCodec::new(&system, &logs)?;

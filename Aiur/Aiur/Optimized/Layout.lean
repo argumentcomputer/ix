@@ -31,9 +31,17 @@ def resolveAliases [Field F] [DecidableEq F] (chip : ScopedChip F) : Except Stri
 
 namespace Degree
 
+private def exprKey : Polynomial F → Nat
+  | .const _ => 0
+  | .var id => id + 1
+  | .add a b | .sub a b | .mul a b =>
+      let left := exprKey a
+      if left == 0 then exprKey b else left
+
 structure State (F : Type) where
   chip : ScopedChip F
   cache : List (ScopeId × Polynomial F × Witness) := []
+  cacheIndex : Std.HashMap (ScopeId × Nat) (List (Polynomial F × Witness)) := {}
 
 abbrev Build (F : Type) := StateT (State F) (Except String)
 
@@ -44,14 +52,16 @@ def emit [Field F] [DecidableEq F] (scope : ScopeId) (expr : Polynomial F) : Bui
 
 /-- Reuse only definitions of total expressions in the very same scope. -/
 def materialize [Field F] [DecidableEq F] (scope : ScopeId) (expr : Polynomial F) : Build F (Polynomial F) := do
-  if let some (_, _, id) := (← get).cache.find? (fun (owner, value, _) => owner == scope && value == expr) then
-    return .var id
   let state ← get
+  let key := (scope, exprKey expr)
+  if let some (_, id) := (state.cacheIndex.getD key []).find? (fun (value, _) => value == expr) then
+    return .var id
   let id := state.chip.roles.size
   set { state with
     chip.roles := state.chip.roles.push (.auxiliary scope)
     chip.aliases := state.chip.aliases.push none
-    cache := (scope, expr, id) :: state.cache }
+    cache := (scope, expr, id) :: state.cache
+    cacheIndex := state.cacheIndex.insert key ((expr, id) :: state.cacheIndex.getD key []) }
   emit scope (.sub (.var id) expr)
   return .var id
 
@@ -133,6 +143,14 @@ def ScopedChip.canShare (chip : ScopedChip F) (left right : Witness) : Bool :=
       | _, _ => false
   | _, _ => false
 
+private def findShareableCol (cols : Array (Nat × List Path)) (ownerPath : Path)
+    (idx : Nat) : Option Nat :=
+  if h : idx < cols.size then
+    if cols[idx].2.all (ownerPath.exclusive ·) then some idx
+    else findShareableCol cols ownerPath (idx + 1)
+  else none
+termination_by cols.size - idx
+
 def allocateColumns (config : Config) (chip : ScopedChip F) : ColumnLayout := Id.run do
   let mut layout : ColumnLayout := ⟨Array.replicate chip.roles.size none, #[]⟩
   -- Removing an equation can leave its private witnesses in the logical ID
@@ -155,20 +173,54 @@ def allocateColumns (config : Config) (chip : ScopedChip F) : ColumnLayout := Id
             columnOf := layout.columnOf.set! id (some layout.occupants.size)
             occupants := layout.occupants.push [id] }
       | none => pure ()
+  -- Track only shareable (non-root) auxiliary columns as `(colIdx, paths)` and a
+  -- monotone scan cursor per owner scope: columns only grow more restrictive, so
+  -- an incompatible column can never become compatible with the same owner later.
+  let mut shareableCols : Array (Nat × List Path) := #[]
+  let mut nextScan : Std.HashMap ScopeId Nat := {}
   for id in List.range chip.roles.size do
-    if let some (.auxiliary _) := chip.roles[id]? then
+    if let some (.auxiliary owner) := chip.roles[id]? then
       if !live.contains id then continue
-      let candidate := if config.shareAuxiliaries then
-        layout.occupants.toList.findIdx (fun occupants => occupants.all (chip.canShare id))
-        else layout.occupants.size
-      if candidate < layout.occupants.size then
-        layout := {
-          columnOf := layout.columnOf.set! id (some candidate)
-          occupants := layout.occupants.modify candidate (id :: ·) }
-      else
+      if !config.shareAuxiliaries then
         layout := {
           columnOf := layout.columnOf.set! id (some layout.occupants.size)
           occupants := layout.occupants.push [id] }
+      else
+        match chip.scopes[owner]? with
+        | some ownerScope =>
+            let ownerPath := ownerScope.path
+            if ownerPath.isEmpty then
+              layout := {
+                columnOf := layout.columnOf.set! id (some layout.occupants.size)
+                occupants := layout.occupants.push [id] }
+            else
+              let start := nextScan.getD owner 0
+              match findShareableCol shareableCols ownerPath start with
+              | some idx =>
+                  match shareableCols[idx]? with
+                  | some (colIdx, paths) =>
+                      layout := {
+                        columnOf := layout.columnOf.set! id (some colIdx)
+                        occupants := layout.occupants.modify colIdx (id :: ·) }
+                      shareableCols := shareableCols.set! idx (colIdx, ownerPath :: paths)
+                      nextScan := nextScan.insert owner (idx + 1)
+                  | none =>
+                      let colIdx := layout.occupants.size
+                      layout := {
+                        columnOf := layout.columnOf.set! id (some colIdx)
+                        occupants := layout.occupants.push [id] }
+              | none =>
+                  let colIdx := layout.occupants.size
+                  let newIdx := shareableCols.size
+                  layout := {
+                    columnOf := layout.columnOf.set! id (some colIdx)
+                    occupants := layout.occupants.push [id] }
+                  shareableCols := shareableCols.push (colIdx, [ownerPath])
+                  nextScan := nextScan.insert owner (newIdx + 1)
+        | none =>
+            layout := {
+              columnOf := layout.columnOf.set! id (some layout.occupants.size)
+              occupants := layout.occupants.push [id] }
   return layout
 
 def ColumnLayout.column (layout : ColumnLayout) (id : Witness) : Circuit.Var :=

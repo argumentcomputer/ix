@@ -224,6 +224,9 @@ contract PlonkVerifier {
       // evaluation of Z=Xⁿ-1 at ζ, we save this value
       let zeta := mload(add(mem, STATE_ZETA))
       let zeta_power_n_minus_one := addmod(pow(zeta, VK_DOMAIN_SIZE, freeMem), sub(R_MOD, 1), R_MOD)
+      if iszero(zeta_power_n_minus_one) {
+        error_verify()
+      }
       mstore(add(mem, STATE_ZETA_POWER_N_MINUS_ONE), zeta_power_n_minus_one)
 
       // public inputs contribution
@@ -517,7 +520,7 @@ contract PlonkVerifier {
         
         size := add(size, mul(VK_NB_CUSTOM_GATES, 0x60))
         let l_success := staticcall(gas(), SHA2, add(mPtr, 0x1b), size, mPtr, 0x20) //0x1b -> 000.."gamma"
-        if iszero(l_success) {
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_verify()
         }
         gamma_not_reduced := mload(mPtr)
@@ -538,7 +541,7 @@ contract PlonkVerifier {
         mstore(mPtr, FS_BETA) // "beta"
         mstore(add(mPtr, 0x20), gamma_not_reduced)
         let l_success := staticcall(gas(), SHA2, add(mPtr, 0x1c), 0x24, mPtr, 0x20) //0x1b -> 000.."gamma"
-        if iszero(l_success) {
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_verify()
         }
         beta_not_reduced := mload(mPtr)
@@ -574,7 +577,7 @@ contract PlonkVerifier {
         // [Z], the commitment to the grand product polynomial
         calldatacopy(_mPtr, add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X), 0x60)
         let l_success := staticcall(gas(), SHA2, add(mPtr, 0x1b), full_size, mPtr, 0x20)
-        if iszero(l_success) {
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_verify()
         }
 
@@ -597,7 +600,7 @@ contract PlonkVerifier {
         mstore(add(mPtr, 0x20), alpha_not_reduced)
         calldatacopy(add(mPtr, 0x40), add(aproof, PROOF_H_0_COM_X), 0x120)
         let l_success := staticcall(gas(), SHA2, add(mPtr, 0x1c), 0x144, mPtr, 0x20)
-        if iszero(l_success) {
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_verify()
         }
         let zeta_not_reduced := mload(mPtr)
@@ -769,7 +772,7 @@ contract PlonkVerifier {
         mstore8(add(mPtr, 0xae), HASH_FR_SIZE_DOMAIN)
 
         let l_success := staticcall(gas(), SHA2, mPtr, 0xaf, mPtr, 0x20)
-        if iszero(l_success) {
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_verify()
         }
 
@@ -793,7 +796,7 @@ contract PlonkVerifier {
 
         mstore8(add(mPtr, 0x2c), HASH_FR_SIZE_DOMAIN) // size domain
         l_success := staticcall(gas(), SHA2, mPtr, 0x2d, mPtr, 0x20)
-        if iszero(l_success) {
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_verify()
         }
 
@@ -820,7 +823,7 @@ contract PlonkVerifier {
 
         let offset := add(mPtr, 0x20)
         l_success := staticcall(gas(), SHA2, offset, 0x2d, offset, 0x20)
-        if iszero(l_success) {
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_verify()
         }
 
@@ -871,14 +874,21 @@ contract PlonkVerifier {
         // ζ to ensure that the prover cannot control the random number.
         // Note: adding the other point ζω is not needed, as ω is known beforehand.
         
-        mcopy(mPtr, add(state, STATE_FOLDED_DIGESTS), 0x80)
+        mcopy(mPtr, add(state, add(STATE_FOLDED_DIGESTS, 0x10)), 0x30)
+        mcopy(add(mPtr, 0x30), add(state, add(STATE_FOLDED_DIGESTS, 0x50)), 0x30)
+        if iszero(or(
+          or(mload(add(state, STATE_FOLDED_DIGESTS)), mload(add(state, add(STATE_FOLDED_DIGESTS, 0x20)))),
+          or(mload(add(state, add(STATE_FOLDED_DIGESTS, 0x40))), mload(add(state, add(STATE_FOLDED_DIGESTS, 0x60))))
+        )) {
+          mstore8(mPtr, 0x40)
+        }
         calldatacopy(add(mPtr, 0x60), add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X), 0x60)
         calldatacopy(add(mPtr, 0xc0), add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X), 0x60)
         calldatacopy(add(mPtr, 0x120), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X), 0x60)
         mstore(add(mPtr, 0x180), mload(add(state, STATE_ZETA)))
         mstore(add(mPtr, 0x1a0), mload(add(state, STATE_GAMMA_KZG)))
         let random := staticcall(gas(), SHA2, mPtr, 448, mPtr, 0x20)
-        if iszero(random){
+        if iszero(and(random, eq(returndatasize(), 0x20))){
           error_random_generation()
         }
         random := mod(mload(mPtr), R_MOD)
@@ -892,36 +902,47 @@ contract PlonkVerifier {
         store_point_calldata(add(folded_digests, 0xa0), add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X))
         mstore(add(folded_digests, 0x120), random)
         store_point(add(folded_digests, 0x140), G1_SRS_X_hi, G1_SRS_X_lo, G1_SRS_Y_hi, G1_SRS_Y_lo)
-        mstore(add(folded_digests, 0x1c0), sub(R_MOD, mload(folded_evals)))
+        {
+          let neg_eval := mload(folded_evals)
+          if neg_eval { neg_eval := sub(R_MOD, neg_eval) }
+          mstore(add(folded_digests, 0x1c0), neg_eval)
+        }
         store_point_calldata(add(folded_digests, 0x1e0), add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X))
         mstore(add(folded_digests, 0x260), mload(add(state, STATE_ZETA)))
         store_point_calldata(add(folded_digests, 0x280), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X))
         let zeta_omega := mulmod(mload(add(state, STATE_ZETA)), VK_OMEGA, R_MOD)
         mstore(add(folded_digests, 0x300), mulmod(random, zeta_omega, R_MOD))
-        let l_success := staticcall(gas(), BLS12_MSM_G1, folded_digests, 0x320, folded_digests, 0x80)
-        if iszero(l_success){
+        let l_success := staticcall(gas(), BLS12_MSM_G1, folded_digests, 0x320, add(mPtr, 0x320), 0x80)
+        if iszero(and(l_success, eq(returndatasize(), 0x80))){
           error_ec_op()
         }
+        mcopy(folded_digests, add(mPtr, 0x320), 0x80)
 
         let folded_quotients := add(mPtr, 0x180)
         store_point_calldata(folded_quotients, add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X))
         mstore(add(folded_quotients, 0x80), sub(R_MOD, 1))
         store_point_calldata(add(folded_quotients, 0xa0), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X))
-        mstore(add(folded_quotients, 0x120), sub(R_MOD, random))
-        l_success := staticcall(gas(), BLS12_MSM_G1, folded_quotients, 0x140, folded_quotients, 0x80)
-        if iszero(l_success){
+        {
+          let neg_random := random
+          if neg_random { neg_random := sub(R_MOD, neg_random) }
+          mstore(add(folded_quotients, 0x120), neg_random)
+        }
+        l_success := staticcall(gas(), BLS12_MSM_G1, folded_quotients, 0x140, add(mPtr, 0x2c0), 0x80)
+        if iszero(and(l_success, eq(returndatasize(), 0x80))){
           error_ec_op()
         }
+        mcopy(folded_quotients, add(mPtr, 0x2c0), 0x80)
       
         store_point(add(mPtr,  0x80), G2_SRS_0_X_0_hi, G2_SRS_0_X_0_lo, G2_SRS_0_X_1_hi, G2_SRS_0_X_1_lo)
         store_point(add(mPtr, 0x100), G2_SRS_0_Y_0_hi, G2_SRS_0_Y_0_lo, G2_SRS_0_Y_1_hi, G2_SRS_0_Y_1_lo)
         store_point(add(mPtr, 0x200), G2_SRS_1_X_0_hi, G2_SRS_1_X_0_lo, G2_SRS_1_X_1_hi, G2_SRS_1_X_1_lo)
         store_point(add(mPtr, 0x280), G2_SRS_1_Y_0_hi, G2_SRS_1_Y_0_lo, G2_SRS_1_Y_1_hi, G2_SRS_1_Y_1_lo)
-        l_success := staticcall(gas(), BLS12_PAIR, mPtr, 0x300, mPtr, 0x20)
-        if iszero(l_success) {
+        mstore(add(mPtr, 0x300), 0)
+        l_success := staticcall(gas(), BLS12_PAIR, mPtr, 0x300, add(mPtr, 0x300), 0x20)
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_pairing()
         }
-        mstore(add(state, STATE_SUCCESS), mload(mPtr))
+        mstore(add(state, STATE_SUCCESS), eq(mload(add(mPtr, 0x300)), 1))
       }
 
       /// @notice Fold the opening proofs at ζ:
@@ -974,7 +995,7 @@ contract PlonkVerifier {
         
         
         let l_success := staticcall(gas(), BLS12_MSM_G1, mPtr, 0x460, add(state, STATE_FOLDED_DIGESTS), 0x80)
-        if iszero(l_success){
+        if iszero(and(l_success, eq(returndatasize(), 0x80))){
           error_ec_op()
         }
         
@@ -1021,6 +1042,12 @@ contract PlonkVerifier {
         mstore(add(mPtr, 0x20), mload(add(state, STATE_ZETA)))
         mcopy(add(mPtr, 0x40), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x10)), 0x30)
         mcopy(add(mPtr, 0x70), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x50)), 0x30)
+        if iszero(or(
+          or(mload(add(state, STATE_LINEARISED_POLYNOMIAL)), mload(add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x20)))),
+          or(mload(add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x40))), mload(add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x60))))
+        )) {
+          mstore8(add(mPtr, 0x40), 0x40)
+        }
         calldatacopy(add(mPtr, 0xa0), add(aproof, PROOF_L_COM_X), 0x120)
         
         
@@ -1038,7 +1065,7 @@ contract PlonkVerifier {
         let start_input := 0x1b // 00.."gamma"
         
         let check_staticcall := staticcall(gas(), SHA2, add(mPtr,start_input), 0x3c5, add(state, STATE_GAMMA_KZG), 0x20)
-        if iszero(check_staticcall) {
+        if iszero(and(check_staticcall, eq(returndatasize(), 0x20))) {
           error_verify()
         }
         mstore(add(state, STATE_GAMMA_KZG), mod(mload(add(state, STATE_GAMMA_KZG)), R_MOD))
@@ -1138,7 +1165,7 @@ contract PlonkVerifier {
         calldatacopy(add(mPtr, 0x6c0), add(aproof, add(PROOF_QCP_AT_ZETA, 0x0)), 0x20)
         
         let l_success := staticcall(gas(), BLS12_MSM_G1, mPtr, 0x6e0, add(state, STATE_LINEARISED_POLYNOMIAL), 0x80)
-        if iszero(l_success){
+        if iszero(and(l_success, eq(returndatasize(), 0x80))){
           error_ec_op()
         }
 
@@ -1150,6 +1177,21 @@ contract PlonkVerifier {
       /// @param dst destination pointer storing the new point
       /// @param src source pointer (calldata)
       function store_point_calldata(dst, src) {
+        if and(
+          eq(calldataload(src), shl(248, 0x40)),
+          iszero(or(calldataload(add(src, 0x20)), calldataload(add(src, 0x40))))
+        ) {
+          mstore(dst, 0x00)
+          mstore(add(dst, 0x20), 0x00)
+          mstore(add(dst, 0x40), 0x00)
+          mstore(add(dst, 0x60), 0x00)
+          leave
+        }
+        // Reject non-canonical all-zero infinity encoding (`0x00^96`), matching
+        // Rust `Bls12381::decode_g1_raw` which requires the `0x40` infinity flag.
+        if iszero(or(calldataload(src), or(calldataload(add(src, 0x20)), calldataload(add(src, 0x40))))) {
+          error_ec_op()
+        }
         mstore(dst, 0x00)
         calldatacopy(add(dst, 0x10), src, 0x30)
         mstore(add(dst, 0x40), 0x00)
@@ -1217,7 +1259,9 @@ contract PlonkVerifier {
         s2 := mload(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0))
         s2 := sub(R_MOD, s2)
         s1 := addmod(s1, s2, R_MOD)
-        s1 := sub(R_MOD, s1)
+        if s1 {
+          s1 := sub(R_MOD, s1)
+        }
 
         mstore(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA), s1)
       }
@@ -1245,7 +1289,7 @@ contract PlonkVerifier {
         mstore(add(mPtr, 0x80), e)
         mstore(add(mPtr, 0xa0), R_MOD)
         let check_staticcall := staticcall(gas(),MOD_EXP,mPtr,0xc0,mPtr,0x20)
-        if eq(check_staticcall, 0) {
+        if iszero(and(check_staticcall, eq(returndatasize(), 0x20))) {
             error_mod_exp()
         }
         res := mload(mPtr)

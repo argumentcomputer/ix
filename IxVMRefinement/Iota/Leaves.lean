@@ -1,6 +1,6 @@
 import IxVMRefinement.Iota.Basic
-import IxC.Kernel.Verify.InferLeaves
-import IxC.Kernel.Verify.StrLitExpr
+import IxCK.Kernel.Verify.InferLeaves
+import IxCK.Kernel.Verify.StrLitExpr
 
 /-! # Reducts and inferred types add no free-variable leaves; full-grade inference is io-grade
 
@@ -304,6 +304,25 @@ theorem infer_leaves {env : Ix.Kernel.Env .anon} (hs : Ix.Kernel.StoreClosed env
               · exact absurd (congrArg Prod.fst h2) hjd
               · exact .inl (leaves_annot h2 _ hly)
         · exact .inl h1
+  | _, d, _, _, .lamPW (body := body) (bt := bt) _ _ hbt _ _ => fun l hl => by
+    have ih := infer_leaves hs hbt
+    simp only [fvarLeaves, List.mem_append] at hl ⊢
+    rcases hl with hl | hl
+    · exact .inl hl
+    · obtain ⟨hlb, hcase⟩ := leaves_abstract1 d bt 0 l hl
+      rcases fvarLeaves_instantiate1 body 0 (ih l hlb) with h1 | h1
+      · exact .inr h1
+      · simp only [fvarLeaves, List.mem_cons] at h1
+        rcases h1 with rfl | h1
+        · rcases hcase with hne | ⟨j, y, hjy, hjd, hly⟩
+          · exact absurd rfl hne
+          · rcases fvarLeaves_instantiate1 body 0 (ih _ hjy) with h2 | h2
+            · exact .inr (leaves_annot h2 _ hly)
+            · simp only [fvarLeaves, List.mem_cons] at h2
+              rcases h2 with h2 | h2
+              · exact absurd (congrArg Prod.fst h2) hjd
+              · exact .inl (leaves_annot h2 _ hly)
+        · exact .inl h1
   | _, _, _, _, .app htf hw _ _ => fun l hl => by
     simp only [fvarLeaves, List.mem_append]
     rcases fvarLeaves_instantiate1 _ 0 hl with h | h
@@ -371,6 +390,8 @@ theorem infer_toIo {env : Ix.Kernel.Env .anon} :
   | _, _, _, _, .forallE hs hu hbs hv hz => .forallE (infer_toIo hs) hu (infer_toIo hbs) hv hz
   | _, _, _, _, .lam _ _ hbt hpw h5 h6 h7 =>
     .lam (s := .sort .zero) (u := .zero) (fun h => nomatch h) (fun h => nomatch h) (infer_toIo hbt) hpw h5 h6 h7
+  | _, _, _, _, .lamPW _ _ hbt hnone htspw =>
+    .lamPW (s := .sort .zero) (u := .zero) (fun h => nomatch h) (fun h => nomatch h) (infer_toIo hbt) hnone htspw
   | _, _, _, _, .app htf hw hta hde => .app (infer_toIo htf) hw (infer_toIo hta) hde
   | _, _, _, _, .appSkip htf hw hnev => .appSkip htf hw hnev
   | _, _, _, _, .proj htpe hte hhead hent hlen hus hprop =>

@@ -1,0 +1,331 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `aes`, rung K4.
+
+   Ports AesBench from IxCC/benchmarks/fixtures/aes/Aes.lean: FIPS-197 AES-128
+   block cipher (encrypt + decrypt round-trip chain) over Word8Array starting
+   from the FIPS-197 Appendix C.1 key and plaintext.
+
+   Numbers: Lean `ByteArray` is `Word8Array`, `UInt8` is `Word8.word`, `Nat` is
+   `int` (exact). Test n = 1000 (1000158399183), bench n = 200000 (200000581527397).
+
+   I/O: ./aes N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/aes/aes.cml > aes.S
+     $BENCH_GCC -O2 -o aes aes.S $BENCH_CAKE_FFI -lm *)
+
+fun mk_w8_array xs =
+  let
+    val n = List.length xs
+    val a = Word8Array.array n (Word8.fromInt 0)
+    fun fill i ys =
+      case ys of
+        [] => a
+      | y :: rest => (Word8Array.update a i (Word8.fromInt y); fill (i + 1) rest)
+  in
+    fill 0 xs
+  end;
+
+val sbox = mk_w8_array [
+  0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+  0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
+  0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+  0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
+  0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
+  0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+  0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
+  0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
+  0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+  0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
+  0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
+  0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+  0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
+  0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
+  0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+  0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16
+];
+
+val inv_sbox = mk_w8_array [
+  0x52, 0x09, 0x6a, 0xd5, 0x30, 0x36, 0xa5, 0x38, 0xbf, 0x40, 0xa3, 0x9e, 0x81, 0xf3, 0xd7, 0xfb,
+  0x7c, 0xe3, 0x39, 0x82, 0x9b, 0x2f, 0xff, 0x87, 0x34, 0x8e, 0x43, 0x44, 0xc4, 0xde, 0xe9, 0xcb,
+  0x54, 0x7b, 0x94, 0x32, 0xa6, 0xc2, 0x23, 0x3d, 0xee, 0x4c, 0x95, 0x0b, 0x42, 0xfa, 0xc3, 0x4e,
+  0x08, 0x2e, 0xa1, 0x66, 0x28, 0xd9, 0x24, 0xb2, 0x76, 0x5b, 0xa2, 0x49, 0x6d, 0x8b, 0xd1, 0x25,
+  0x72, 0xf8, 0xf6, 0x64, 0x86, 0x68, 0x98, 0x16, 0xd4, 0xa4, 0x5c, 0xcc, 0x5d, 0x65, 0xb6, 0x92,
+  0x6c, 0x70, 0x48, 0x50, 0xfd, 0xed, 0xb9, 0xda, 0x5e, 0x15, 0x46, 0x57, 0xa7, 0x8d, 0x9d, 0x84,
+  0x90, 0xd8, 0xab, 0x00, 0x8c, 0xbc, 0xd3, 0x0a, 0xf7, 0xe4, 0x58, 0x05, 0xb8, 0xb3, 0x45, 0x06,
+  0xd0, 0x2c, 0x1e, 0x8f, 0xca, 0x3f, 0x0f, 0x02, 0xc1, 0xaf, 0xbd, 0x03, 0x01, 0x13, 0x8a, 0x6b,
+  0x3a, 0x91, 0x11, 0x41, 0x4f, 0x67, 0xdc, 0xea, 0x97, 0xf2, 0xcf, 0xce, 0xf0, 0xb4, 0xe6, 0x73,
+  0x96, 0xac, 0x74, 0x22, 0xe7, 0xad, 0x35, 0x85, 0xe2, 0xf9, 0x37, 0xe8, 0x1c, 0x75, 0xdf, 0x6e,
+  0x47, 0xf1, 0x1a, 0x71, 0x1d, 0x29, 0xc5, 0x89, 0x6f, 0xb7, 0x62, 0x0e, 0xaa, 0x18, 0xbe, 0x1b,
+  0xfc, 0x56, 0x3e, 0x4b, 0xc6, 0xd2, 0x79, 0x20, 0x9a, 0xdb, 0xc0, 0xfe, 0x78, 0xcd, 0x5a, 0xf4,
+  0x1f, 0xdd, 0xa8, 0x33, 0x88, 0x07, 0xc7, 0x31, 0xb1, 0x12, 0x10, 0x59, 0x27, 0x80, 0xec, 0x5f,
+  0x60, 0x51, 0x7f, 0xa9, 0x19, 0xb5, 0x4a, 0x0d, 0x2d, 0xe5, 0x7a, 0x9f, 0x93, 0xc9, 0x9c, 0xef,
+  0xa0, 0xe0, 0x3b, 0x4d, 0xae, 0x2a, 0xf5, 0xb0, 0xc8, 0xeb, 0xbb, 0x3c, 0x83, 0x53, 0x99, 0x61,
+  0x17, 0x2b, 0x04, 0x7e, 0xba, 0x77, 0xd6, 0x26, 0xe1, 0x69, 0x14, 0x63, 0x55, 0x21, 0x0c, 0x7d
+];
+
+val rcon = mk_w8_array [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36];
+
+val w8_zero = Word8.fromInt 0;
+val w8_80 = Word8.fromInt 0x80;
+val w8_1b = Word8.fromInt 0x1b;
+
+fun xtime a =
+  let
+    val s = Word8.<< a 1
+  in
+    if Word8.andb a w8_80 <> w8_zero then Word8.xorb s w8_1b else s
+  end;
+
+fun mul2 a = xtime a;
+fun mul3 a = Word8.xorb (xtime a) a;
+
+fun mul9 a =
+  let val x2 = xtime a val x4 = xtime x2 val x8 = xtime x4
+  in Word8.xorb x8 a end;
+
+fun mul11 a =
+  let val x2 = xtime a val x4 = xtime x2 val x8 = xtime x4
+  in Word8.xorb (Word8.xorb x8 x2) a end;
+
+fun mul13 a =
+  let val x2 = xtime a val x4 = xtime x2 val x8 = xtime x4
+  in Word8.xorb (Word8.xorb x8 x4) a end;
+
+fun mul14 a =
+  let val x2 = xtime a val x4 = xtime x2 val x8 = xtime x4
+  in Word8.xorb (Word8.xorb x8 x4) x2 end;
+
+fun expand_rest rk prev dst i =
+  if i = 16 then ()
+  else
+    (Word8Array.update rk (dst + i)
+       (Word8.xorb (Word8Array.sub rk (prev + i)) (Word8Array.sub rk (dst + i - 4)));
+     expand_rest rk prev dst (i + 1));
+
+fun expand_rounds rk r =
+  if r = 10 then rk
+  else
+    let
+      val prev = r * 16
+      val dst = prev + 16
+      val t0 = Word8.xorb (Word8Array.sub sbox (Word8.toInt (Word8Array.sub rk (prev + 13)))) (Word8Array.sub rcon r)
+      val t1 = Word8Array.sub sbox (Word8.toInt (Word8Array.sub rk (prev + 14)))
+      val t2 = Word8Array.sub sbox (Word8.toInt (Word8Array.sub rk (prev + 15)))
+      val t3 = Word8Array.sub sbox (Word8.toInt (Word8Array.sub rk (prev + 12)))
+    in
+      Word8Array.update rk (dst + 0) (Word8.xorb (Word8Array.sub rk (prev + 0)) t0);
+      Word8Array.update rk (dst + 1) (Word8.xorb (Word8Array.sub rk (prev + 1)) t1);
+      Word8Array.update rk (dst + 2) (Word8.xorb (Word8Array.sub rk (prev + 2)) t2);
+      Word8Array.update rk (dst + 3) (Word8.xorb (Word8Array.sub rk (prev + 3)) t3);
+      expand_rest rk prev dst 4;
+      expand_rounds rk (r + 1)
+    end;
+
+fun copy_w8 src dst n i =
+  if i = n then dst
+  else (Word8Array.update dst i (Word8Array.sub src i); copy_w8 src dst n (i + 1));
+
+fun expand_key key =
+  let
+    val rk = Word8Array.array 176 w8_zero
+    val _ = copy_w8 key rk 16 0
+  in
+    expand_rounds rk 0
+  end;
+
+fun add_round_key_loop s rk off i =
+  if i = 16 then ()
+  else
+    (Word8Array.update s i (Word8.xorb (Word8Array.sub s i) (Word8Array.sub rk (off + i)));
+     add_round_key_loop s rk off (i + 1));
+
+fun add_round_key s rk off = add_round_key_loop s rk off 0;
+
+fun sub_bytes_loop tbl s i =
+  if i = 16 then ()
+  else
+    (Word8Array.update s i (Word8Array.sub tbl (Word8.toInt (Word8Array.sub s i)));
+     sub_bytes_loop tbl s (i + 1));
+
+fun sub_bytes s = sub_bytes_loop sbox s 0;
+fun inv_sub_bytes s = sub_bytes_loop inv_sbox s 0;
+
+fun shift_rows s =
+  let
+    val s1 = Word8Array.sub s 1
+    val s5 = Word8Array.sub s 5
+    val s9 = Word8Array.sub s 9
+    val s13 = Word8Array.sub s 13
+    val s2 = Word8Array.sub s 2
+    val s10 = Word8Array.sub s 10
+    val s6 = Word8Array.sub s 6
+    val s14 = Word8Array.sub s 14
+    val s15 = Word8Array.sub s 15
+    val s11 = Word8Array.sub s 11
+    val s7 = Word8Array.sub s 7
+    val s3 = Word8Array.sub s 3
+  in
+    Word8Array.update s 1 s5;
+    Word8Array.update s 5 s9;
+    Word8Array.update s 9 s13;
+    Word8Array.update s 13 s1;
+    Word8Array.update s 2 s10;
+    Word8Array.update s 10 s2;
+    Word8Array.update s 6 s14;
+    Word8Array.update s 14 s6;
+    Word8Array.update s 15 s11;
+    Word8Array.update s 11 s7;
+    Word8Array.update s 7 s3;
+    Word8Array.update s 3 s15
+  end;
+
+fun inv_shift_rows s =
+  let
+    val s13 = Word8Array.sub s 13
+    val s9 = Word8Array.sub s 9
+    val s5 = Word8Array.sub s 5
+    val s1 = Word8Array.sub s 1
+    val s2 = Word8Array.sub s 2
+    val s10 = Word8Array.sub s 10
+    val s6 = Word8Array.sub s 6
+    val s14 = Word8Array.sub s 14
+    val s3 = Word8Array.sub s 3
+    val s7 = Word8Array.sub s 7
+    val s11 = Word8Array.sub s 11
+    val s15 = Word8Array.sub s 15
+  in
+    Word8Array.update s 13 s9;
+    Word8Array.update s 9 s5;
+    Word8Array.update s 5 s1;
+    Word8Array.update s 1 s13;
+    Word8Array.update s 2 s10;
+    Word8Array.update s 10 s2;
+    Word8Array.update s 6 s14;
+    Word8Array.update s 14 s6;
+    Word8Array.update s 3 s7;
+    Word8Array.update s 7 s11;
+    Word8Array.update s 11 s15;
+    Word8Array.update s 15 s3
+  end;
+
+fun xor4 a b c d = Word8.xorb (Word8.xorb a b) (Word8.xorb c d);
+
+fun mix_columns_loop s c =
+  if c = 4 then ()
+  else
+    let
+      val b = c * 4
+      val a0 = Word8Array.sub s b
+      val a1 = Word8Array.sub s (b + 1)
+      val a2 = Word8Array.sub s (b + 2)
+      val a3 = Word8Array.sub s (b + 3)
+    in
+      Word8Array.update s b (xor4 (mul2 a0) (mul3 a1) a2 a3);
+      Word8Array.update s (b + 1) (xor4 a0 (mul2 a1) (mul3 a2) a3);
+      Word8Array.update s (b + 2) (xor4 a0 a1 (mul2 a2) (mul3 a3));
+      Word8Array.update s (b + 3) (xor4 (mul3 a0) a1 a2 (mul2 a3));
+      mix_columns_loop s (c + 1)
+    end;
+
+fun inv_mix_columns_loop s c =
+  if c = 4 then ()
+  else
+    let
+      val b = c * 4
+      val a0 = Word8Array.sub s b
+      val a1 = Word8Array.sub s (b + 1)
+      val a2 = Word8Array.sub s (b + 2)
+      val a3 = Word8Array.sub s (b + 3)
+    in
+      Word8Array.update s b (xor4 (mul14 a0) (mul11 a1) (mul13 a2) (mul9 a3));
+      Word8Array.update s (b + 1) (xor4 (mul9 a0) (mul14 a1) (mul11 a2) (mul13 a3));
+      Word8Array.update s (b + 2) (xor4 (mul13 a0) (mul9 a1) (mul14 a2) (mul11 a3));
+      Word8Array.update s (b + 3) (xor4 (mul11 a0) (mul13 a1) (mul9 a2) (mul14 a3));
+      inv_mix_columns_loop s (c + 1)
+    end;
+
+fun enc_rounds rk s r =
+  if r = 10 then ()
+  else
+    (sub_bytes s; shift_rows s; mix_columns_loop s 0; add_round_key s rk (r * 16);
+     enc_rounds rk s (r + 1));
+
+fun encrypt_block rk src =
+  let
+    val s = copy_w8 src (Word8Array.array 16 w8_zero) 16 0
+  in
+    add_round_key s rk 0;
+    enc_rounds rk s 1;
+    sub_bytes s;
+    shift_rows s;
+    add_round_key s rk 160;
+    s
+  end;
+
+fun dec_rounds rk s r =
+  if r = 0 then ()
+  else
+    (inv_shift_rows s; inv_sub_bytes s; add_round_key s rk (r * 16); inv_mix_columns_loop s 0;
+     dec_rounds rk s (r - 1));
+
+fun decrypt_block rk src =
+  let
+    val s = copy_w8 src (Word8Array.array 16 w8_zero) 16 0
+  in
+    add_round_key s rk 160;
+    dec_rounds rk s 9;
+    inv_shift_rows s;
+    inv_sub_bytes s;
+    add_round_key s rk 0;
+    s
+  end;
+
+fun bytes_eq16_loop a b i =
+  if i = 16 then True
+  else if Word8Array.sub a i <> Word8Array.sub b i then False
+  else bytes_eq16_loop a b (i + 1);
+
+fun poly_hash16_loop b i h =
+  if i = 16 then h
+  else poly_hash16_loop b (i + 1) ((h * 257 + Word8.toInt (Word8Array.sub b i)) mod 1000000007);
+
+val fips_key = mk_w8_array [
+  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+  0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f
+];
+
+val fips_plain = mk_w8_array [
+  0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+  0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff
+];
+
+fun run_blocks rk blocks idx st ok =
+  if idx = blocks then ok * 1000000007 + poly_hash16_loop st 0 0
+  else
+    let
+      val ct = encrypt_block rk st
+      val pt = decrypt_block rk ct
+      val ok' = if bytes_eq16_loop pt st 0 then ok + 1 else ok
+      val _ =
+        if idx + 1 < blocks then
+          Word8Array.update ct 0 (Word8.xorb (Word8Array.sub ct 0) (Word8.fromInt (idx mod 251)))
+        else ()
+    in
+      run_blocks rk blocks (idx + 1) ct ok'
+    end;
+
+fun entry n =
+  let
+    val blocks = if n = 0 then 1 else n
+    val rk = expand_key fips_key
+    val st = copy_w8 fips_plain (Word8Array.array 16 w8_zero) 16 0
+  in
+    run_blocks rk blocks 0 st 0
+  end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => TextIO.print (Int.toString (entry n) ^ "\n")
+       | None => (TextIO.print_err "usage: aes N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: aes N\n"; Runtime.exit 1);

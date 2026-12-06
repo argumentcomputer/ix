@@ -42,8 +42,16 @@ pub(crate) const DEVICE_MAPS: &[&str] = &[
 /// The hint channels device population evaluates, in the order of their
 /// kinds in `cuda/population.cu`.
 #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
-pub(crate) const DEVICE_HINTS: &[&str] =
-  &["u32.bytes", "u32.sub", "u32.add", "u32.add3", "u32.lt", "bytes_le"];
+pub(crate) const DEVICE_HINTS: &[&str] = &[
+  "u32.bytes",
+  "u32.sub",
+  "u32.add",
+  "u32.add3",
+  "u32.lt",
+  "bytes_le",
+  "ixcc.divmod",
+  "ixcc.divmod64",
+];
 
 /// Per function of `trace`: the other functions sharing its representative
 /// chip, in which a depth slot reading one of its rows also looks.
@@ -283,6 +291,20 @@ pub struct ChipDepth {
   pub slots: Vec<DepthSlot>,
 }
 
+/// Maximum horizontal vectorization lane factor `K` (`S7-02`), matching
+/// Lean's `Aiur.Optimized.Vectorize.maxVectorizeLanes`. Keeps every active
+/// circuit's weighted logical row contribution `K * 2^ld <= 16 * 2^32 = 2^36`
+/// far below the Goldilocks modulus inside in-circuit `StarkVerifier` sums.
+pub const MAX_VECTORIZE_LANES: usize = 16;
+
+/// Certified horizontal vectorization entry (`K`-lane packing of an ungrouped
+/// chip, exported in `planVersion = 4` or an `IXAIURV\0` sidecar).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VectorizedChip {
+  pub chip: String,
+  pub lanes: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct TraceArtifact<F = u64> {
   pub version: u32,
@@ -297,6 +319,11 @@ pub struct TraceArtifact<F = u64> {
   /// list selects the identical logical program with singleton circuits.
   #[serde(default)]
   pub groups: Vec<FunctionGroup<F>>,
+  /// Opt-in certified horizontal vectorization entries (`K >= 2` lanes per row
+  /// on ungrouped chips). Clearing this list selects the identical logical
+  /// program with scalar 1-lane chips.
+  #[serde(default)]
+  pub vectorized: Vec<VectorizedChip>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +369,9 @@ pub struct Placement<W = u64> {
   pub columns: Vec<usize>,
   pub selector: usize,
   pub writes: Vec<GroupWrite<W>>,
+  /// Horizontal vectorization lane count (`1` for scalar chips and function
+  /// groups, `K >= 2` for `K`-lane vectorized ungrouped chips).
+  pub lanes: usize,
 }
 
 /// The artifact source of one physical function circuit.
@@ -402,8 +432,13 @@ pub struct TracePlan<'a, B: FieldBackend = PrimeField> {
   callables: FxHashMap<String, usize>,
   members: Vec<usize>,
   fills: Vec<plan::FillPlan<B>>,
+  #[cfg(feature = "stark")]
+  gap_fills: Vec<Option<plan::FillPlan<B>>>,
   depth: depth::DepthPlan<B::Word>,
 }
+
+const CALL_CHANNEL_TAG: u64 = 1;
+const ROM_CHANNEL_TAG: u64 = 2;
 
 fn indices(xs: &[usize], width: usize) -> Result<(), String> {
   if xs.iter().any(|x| *x >= width) {
@@ -413,6 +448,80 @@ fn indices(xs: &[usize], width: usize) -> Result<(), String> {
   }
 }
 
+fn record_ungrouped_arity(
+  arities: &mut FxHashMap<(u64, u64), usize>,
+  tag: u64,
+  id: u64,
+  arity: usize,
+) -> Result<(), String> {
+  if let Some(&prev) = arities.get(&(tag, id)) {
+    if prev != arity {
+      return Err(format!(
+        "inconsistent ungrouped lookup arity for ({tag}, {id}): {prev} vs {arity}"
+      ));
+    }
+  } else {
+    arities.insert((tag, id), arity);
+  }
+  Ok(())
+}
+
+fn constant_tag_id<B: FieldBackend>(
+  field: B,
+  args: &[Polynomial<B::Word>],
+) -> Option<(u64, u64)> {
+  let [Polynomial::Const(tag), Polynomial::Const(id), ..] = args else {
+    return None;
+  };
+  let tag = field.try_to_u64(field.from_word(*tag)).ok()?;
+  let id = field.try_to_u64(field.from_word(*id)).ok()?;
+  Some((tag, id))
+}
+
+/// Validate uniform per-`(tag, id)` message arity across `(is_grouped, args)`
+/// lookups.
+///
+/// LogUp's polynomial fingerprint ignores trailing zeros, so two ungrouped
+/// lookups sharing a constant `(tag, id)` prefix with different arities would
+/// alias when the extra words are zero. Ungrouped lookups must therefore agree
+/// on exact arity per `(tag, id)`, while grouped CALL slots (`is_grouped &&
+/// tag == 1`) may zero-pad to the group's maximum slot width (`arity >=
+/// expected`) and may never truncate below `expected`.
+pub fn check_constant_prefix_lookup_arities<'b, B: FieldBackend>(
+  field: B,
+  arities: &mut FxHashMap<(u64, u64), usize>,
+  lookups: impl IntoIterator<Item = (bool, &'b [Polynomial<B::Word>])>,
+) -> Result<(), String> {
+  let mut grouped_checks = Vec::new();
+  for (is_grouped, args) in lookups {
+    if let Some((tag, id)) = constant_tag_id(field, args) {
+      if is_grouped {
+        grouped_checks.push((tag, id, args.len()));
+      } else {
+        record_ungrouped_arity(arities, tag, id, args.len())?;
+      }
+    }
+  }
+  for (tag, id, arity) in grouped_checks {
+    if let Some(&expected) = arities.get(&(tag, id)) {
+      if tag == CALL_CHANNEL_TAG {
+        if arity < expected {
+          return Err(format!(
+            "truncated grouped CALL lookup arity for ({tag}, {id}): {arity} < {expected}"
+          ));
+        }
+      } else if arity != expected {
+        return Err(format!(
+          "inconsistent grouped lookup arity for ({tag}, {id}): {arity} vs {expected}"
+        ));
+      }
+    } else if tag != CALL_CHANNEL_TAG {
+      record_ungrouped_arity(arities, tag, id, arity)?;
+    }
+  }
+  Ok(())
+}
+
 impl<'a, B: FieldBackend> TracePlan<'a, B> {
   pub fn new(
     program: impl Into<crate::shared::Shared<'a, CheckedProgram<B>>>,
@@ -420,7 +529,9 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
   ) -> Result<Self, String> {
     let shared = program.into();
     let program = &*shared;
-    if artifact.version != 3 || artifact.modulus != program.field.modulus() {
+    if (artifact.version != 3 && artifact.version != 4)
+      || artifact.modulus != program.field.modulus()
+    {
       return Err("trace version or field mismatch".into());
     }
     if artifact.functions.len() != program.program.functions.len() {
@@ -435,6 +546,15 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
     let callables: FxHashMap<_, _> = (0..program.inputs.len())
       .map(|id| (program.callable_name(id).unwrap().to_owned(), id))
       .collect();
+    if callables.len() != program.inputs.len() {
+      return Err("duplicate callable name".into());
+    }
+    let mut group_names = FxHashSet::default();
+    for group in &artifact.groups {
+      if chips.contains_key(&group.name) || !group_names.insert(&group.name) {
+        return Err("duplicate circuit or group name".into());
+      }
+    }
     let field = program.field;
     let mut members = vec![];
     for (id, function) in artifact.functions.iter_mut().enumerate() {
@@ -560,18 +680,51 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
           .is_some_and(|&c| artifact.chips[c].depth.column.is_some()),
       )
     };
+    let mut lookup_arities: FxHashMap<(u64, u64), usize> = FxHashMap::default();
+    for map_id in 0..program.program.maps.len() {
+      let callable = program.program.functions.len() + map_id;
+      let arity = 2
+        + program.inputs[callable].width()
+        + program.outputs[callable].width();
+      record_ungrouped_arity(
+        &mut lookup_arities,
+        CALL_CHANNEL_TAG,
+        callable as u64,
+        arity,
+      )?;
+    }
+    for layout in program.memory_layouts.values() {
+      let width = layout.width();
+      record_ungrouped_arity(
+        &mut lookup_arities,
+        ROM_CHANNEL_TAG,
+        width as u64,
+        3 + width,
+      )?;
+    }
     for chip in &artifact.chips {
       if chip.activation.checked_add(1) != Some(chip.width) {
         return Err("invalid activation column".into());
       }
       let callable =
         *callables.get(&chip.name).ok_or("unknown chip callable")?;
+      if callable >= program.program.functions.len() {
+        return Err(
+          "trace chip names a static map rather than a function".into(),
+        );
+      }
       if chip.inputs.len()
         != program.inputs[callable].width() + depth_words(&chip.name)
         || chip.output.len() != program.outputs[callable].width()
       {
         return Err("circuit interface width mismatch".into());
       }
+      record_ungrouped_arity(
+        &mut lookup_arities,
+        CALL_CHANNEL_TAG,
+        callable as u64,
+        2 + chip.inputs.len() + chip.output.len(),
+      )?;
       indices(&chip.inputs, chip.width)?;
       for p in chip.constraints.iter().chain(&chip.output) {
         p.validate(chip.width, field)?;
@@ -590,6 +743,12 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
         {
           return Err("circuit send shape mismatch".into());
         }
+        record_ungrouped_arity(
+          &mut lookup_arities,
+          CALL_CHANNEL_TAG,
+          id as u64,
+          2 + send.args.len() + send.result.len(),
+        )?;
       }
       for cell in &chip.memory {
         cell.enable.validate(chip.width, field)?;
@@ -602,9 +761,47 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
         {
           return Err("circuit memory shape mismatch".into());
         }
+        record_ungrouped_arity(
+          &mut lookup_arities,
+          ROM_CHANNEL_TAG,
+          cell.values.len() as u64,
+          3 + cell.values.len(),
+        )?;
       }
     }
-    let fills = artifact
+    let zero_word = B::Word::from(0u64);
+    let mut group_lookups = Vec::new();
+    for group in &artifact.groups {
+      if let Some(Polynomial::Const(tag)) = group.receive.first() {
+        let tag = field
+          .try_to_u64(field.from_word(*tag))
+          .map_err(|err| format!("invalid group receive channel tag: {err}"))?;
+        if tag != CALL_CHANNEL_TAG {
+          return Err("group receive has non-CALL channel tag".into());
+        }
+      }
+      let is_grouped = group.members.len() > 1;
+      group_lookups.push((is_grouped, group.receive.as_slice()));
+      for send in &group.sends {
+        if let Some(Polynomial::Const(tag)) = send.args.first()
+          && send.enable != Polynomial::Const(zero_word)
+        {
+          let tag = field
+            .try_to_u64(field.from_word(*tag))
+            .map_err(|err| format!("invalid group send channel tag: {err}"))?;
+          if tag != CALL_CHANNEL_TAG && tag != ROM_CHANNEL_TAG {
+            return Err("group send has invalid channel tag".into());
+          }
+        }
+        group_lookups.push((is_grouped, send.args.as_slice()));
+      }
+    }
+    check_constant_prefix_lookup_arities(
+      field,
+      &mut lookup_arities,
+      group_lookups,
+    )?;
+    let fills: Vec<_> = artifact
       .functions
       .iter()
       .map(|f| plan::FillPlan::compile(f, &callables, program))
@@ -612,6 +809,18 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
     let depth = depth::DepthPlan::compile(
       &artifact, &chips, &callables, &members, program,
     )?;
+    #[cfg(feature = "stark")]
+    let gap_fills = fills
+      .iter()
+      .enumerate()
+      .map(|(f, fill)| {
+        let chip = members[f];
+        let width = artifact.chips[chip].width;
+        depth
+          .gap_columns(chip, width)
+          .map(|needed| fill.prune_for_columns(&needed))
+      })
+      .collect();
     let sccs = depth::function_sccs(&artifact)?;
     if sccs.iter().any(|&s| s != depth::NO_SCC)
       && program.depth.as_deref() != Some(sccs.as_slice())
@@ -622,7 +831,16 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
           .into(),
       );
     }
-    Ok(Self { program: shared, artifact, callables, members, fills, depth })
+    Ok(Self {
+      program: shared,
+      artifact,
+      callables,
+      members,
+      fills,
+      #[cfg(feature = "stark")]
+      gap_fills,
+      depth,
+    })
   }
 
   pub fn artifact(&self) -> &TraceArtifact<B::Word> {
@@ -707,6 +925,25 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
         }
       }
     }
+    let mut vectorized = FxHashMap::default();
+    for entry in &artifact.vectorized {
+      if !(2..=MAX_VECTORIZE_LANES).contains(&entry.lanes) {
+        return Err(format!(
+          "vectorized chip {:?} has invalid lane count {} (expected 2..={MAX_VECTORIZE_LANES})",
+          entry.chip, entry.lanes
+        ));
+      }
+      if vectorized.insert(entry.chip.as_str(), entry.lanes).is_some() {
+        return Err(format!("duplicate vectorized chip {:?}", entry.chip));
+      }
+      if grouped.contains_key(entry.chip.as_str()) {
+        return Err(format!(
+          "vectorized chip {:?} also appears in a function group",
+          entry.chip
+        ));
+      }
+    }
+    let mut matched_vectorized = 0usize;
     let mut placements: Vec<Option<Placement<B::Word>>> =
       (0..artifact.chips.len()).map(|_| None).collect();
     let mut circuits = vec![];
@@ -735,6 +972,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
             columns: member.columns.clone(),
             selector: member.selector,
             writes: member.writes.clone(),
+            lanes: 1,
           });
         }
         circuits.push(FunctionCircuit::Group(gi));
@@ -743,17 +981,40 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
       if chip.width >= u32::MAX as usize {
         return Err("too many circuit columns".into());
       }
+      let lanes = match vectorized.get(chip.name.as_str()) {
+        Some(&k) => {
+          matched_vectorized += 1;
+          k
+        },
+        None => 1,
+      };
+      if lanes > 1
+        && chip
+          .width
+          .checked_add(1)
+          .and_then(|w| w.checked_mul(lanes))
+          .is_none_or(|w| w > usize::from(u16::MAX))
+      {
+        return Err(format!(
+          "vectorized chip {:?} ({lanes} lanes, width {}) exceeds Protocol v6 u16 main_width limit",
+          chip.name, chip.width
+        ));
+      }
       placements[ci] = Some(Placement {
         grouped: false,
         circuit: circuits.len(),
         columns: (0..chip.width).collect(),
         selector: chip.activation,
         writes: vec![],
+        lanes,
       });
       circuits.push(FunctionCircuit::Chip(ci));
     }
     if emitted.contains(&false) {
       return Err("unknown function group members".into());
+    }
+    if matched_vectorized != vectorized.len() {
+      return Err("unknown vectorized chip".into());
     }
     let placements = placements
       .into_iter()
@@ -946,7 +1207,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
                 row,
                 field,
                 &mut buffer,
-                &mut ranges,
+                Some(&mut ranges),
               )
             })
             .map_err(|e| format!("{} query {query}: {e}", plan.name))?;
@@ -1102,7 +1363,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
             row,
             field,
             &mut buffer,
-            &mut ranges,
+            Some(&mut ranges),
           )
           .map_err(|e| format!("{} query {query}, depth: {e}", plan.name))?;
         offsets[self.members[function]] += 1;
@@ -1151,7 +1412,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
                 row,
                 field,
                 &mut state.1,
-                &mut state.2,
+                Some(&mut state.2),
               )
             })
             .map_err(|error| format!("{} query {query}: {error}", plan.name))?;

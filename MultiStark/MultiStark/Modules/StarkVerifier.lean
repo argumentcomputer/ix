@@ -689,6 +689,174 @@ module StarkVerifier {
       1
     }
 
+  -- `x <= ROUND_BUDGET = floor(3 p^3 / 2^130)`: a round of `x` points is within
+  -- the per-query budget (`Ix.Cert.MultiStark.securityOk_iff`).
+  fn budget_le(x: UInt64::U64) -> Field {
+      let budget = [UInt8::BYTE_4, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_192,
+                    UInt8::BYTE_253, UInt8::BYTE_255, UInt8::BYTE_255, UInt8::BYTE_191];
+      let (_d, borrow) = UInt64::sub_with_borrow(budget, x);
+      1 - borrow
+    }
+
+  fn checked_mul(a: UInt64::U64, b: UInt64::U64) -> (UInt64::U64, Field) {
+      let (lo, hi) = UInt64::mul(a, b);
+      (lo, UInt64::is_zero(hi))
+    }
+
+  fn checked_add(a: UInt64::U64, b: UInt64::U64) -> (UInt64::U64, Field) {
+      let (s, carry) = UInt64::add(a, b);
+      (s, 1 - UInt8::to_field(carry))
+    }
+
+  fn lookups_total(circuits: Lists::List<SystemDeserialize::SysCircuit>) -> Field {
+      match (*(circuits)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(circ, rest) => {
+          let SystemDeserialize::SysCircuit::Mk(_nodes, _nc, _zeros, _md, lks, _k, _mw, _pw, _ph, _s2w) = circ;
+          Lists::length(lks) + lookups_total(rest) } ,
+      }
+    }
+
+  fn field_max(a: Field, b: Field) -> Field {
+      a + UInt32::less_than_fields(a, b) * (b - a)
+    }
+
+  fn lookup_args_max(lks: Lists::List<SystemDeserialize::SysLookup>, acc: Field) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  acc } ,
+        Lists::Node::Cons(lk, rest) => {
+          let SystemDeserialize::SysLookup::Mk(_m, args) = lk;
+          lookup_args_max(rest, field_max(acc, Lists::length(args))) } ,
+      }
+    }
+
+  fn message_len_max(circuits: Lists::List<SystemDeserialize::SysCircuit>, acc: Field) -> Field {
+      match (*(circuits)) {
+        Lists::Node::Nil => {  acc } ,
+        Lists::Node::Cons(circ, rest) => {
+          let SystemDeserialize::SysCircuit::Mk(_nodes, _nc, _zeros, _md, lks, _k, _mw, _pw, _ph, _s2w) = circ;
+          message_len_max(rest, lookup_args_max(lks, acc)) } ,
+      }
+    }
+
+  -- `x <= floor(ROUND_BUDGET / 10) = 1383505804561848730`, the row budget of
+  -- every pinned key (`Ix.Cert.MultiStark.rowsBudget`).
+  fn rows_budget_le(x: UInt64::U64) -> Field {
+      let budget = [UInt8::BYTE_154, UInt8::BYTE_153, UInt8::BYTE_153, UInt8::BYTE_249,
+                    UInt8::BYTE_50, UInt8::BYTE_51, UInt8::BYTE_51, UInt8::BYTE_19];
+      let (_d, borrow) = UInt64::sub_with_borrow(budget, x);
+      1 - borrow
+    }
+
+  -- The row sums of one shard added to `(rows, lrows)`: `2^ld` and
+  -- `2^ld * lookups` for every active circuit, in checked `u64` sums (the
+  -- flag is `0` on an overflow). Each term is below `2^32 * 2^24` (`ld <= 32`
+  -- and fewer than `2^24` lookups, checked by `assert_batch_bounds`), so it is
+  -- exact in the field; `UInt64::from_field` of it is the term or the term
+  -- plus `p`, never less, so a forged word only raises the sums.
+  fn shard_budget_rows(circuits: Lists::List<SystemDeserialize::SysCircuit>, active: Lists::List<Field>,
+        lds: Lists::List<UInt8::U8>, rows: UInt64::U64, lrows: UInt64::U64) -> (UInt64::U64, UInt64::U64, Field) {
+      match (*(circuits)) {
+        Lists::Node::Nil => {  (rows, lrows, 1) } ,
+        Lists::Node::Cons(circ, rest) => {
+          let SystemDeserialize::SysCircuit::Mk(_nodes, _nc, _zeros, _md, lks, _k, _mw, _pw, _ph, _s2w) = circ;
+          let &Lists::Node::Cons(b, arest) = active;
+          match b {
+            0 => {  shard_budget_rows(rest, arest, lds, rows, lrows) } ,
+            _ => {
+              let &Lists::Node::Cons(ld, lrest) = lds;
+              let h = pow2(UInt8::to_field(ld));
+              let (r, ok_r) = checked_add(rows, UInt64::from_field(h));
+              let (l, ok_l) = checked_add(lrows, UInt64::from_field(h * Lists::length(lks)));
+              let (r2, l2, ok) = shard_budget_rows(rest, arest, lrest, r, l);
+              (r2, l2, ok_r * ok_l * ok) } ,
+          } } ,
+      }
+    }
+
+  fn batch_budget_rows(circuits: Lists::List<SystemDeserialize::SysCircuit>,
+        headers: Lists::List<ProofDeserialize::ShardHeader>, rows: UInt64::U64,
+        lrows: UInt64::U64) -> (UInt64::U64, UInt64::U64, Field) {
+      match (*(headers)) {
+        Lists::Node::Nil => {  (rows, lrows, 1) } ,
+        Lists::Node::Cons(h, rest) => {
+          let ProofDeserialize::ShardHeader::Mk(active, _cap, lds, _claims) = h;
+          let (r, l, ok) = shard_budget_rows(circuits, active, lds, rows, lrows);
+          let (r2, l2, ok2) = batch_budget_rows(circuits, rest, r, l);
+          (r2, l2, ok * ok2) } ,
+      }
+    }
+
+  -- The row budgets of the key (`Ix.Cert.MultiStark.aiurBoundsOf`,
+  -- `stark_key::admission`), after `assert_batch_bounds`. Under pinning, over
+  -- the pairs (shard, active circuit) of the headers, `rows = sum 2^ld` and
+  -- `lrows = sum 2^ld * lookups` must satisfy `rows <= floor(ROUND_BUDGET / 10)`
+  -- and `(lrows + 2^16 + 2^17) * 2 * len <= ROUND_BUDGET`, `len` the longest
+  -- message (at least `3`) and `2^16 + 2^17` the claims of `2^16` shards and the
+  -- closure messages. The second is `lrows <= floor(ROUND_BUDGET / (2 len)) -
+  -- (2^16 + 2^17)` without a division (`Ix.Cert.MultiStark.circuitBudgetOk_iff`).
+  -- The sums are checked `u64` sums and the products checked `u64` products;
+  -- both budgets are below `2^64`, so an overflow is over the budget. Without
+  -- pinning see `assert_unpinned_shards`.
+  fn assert_row_budget(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>) -> Field {
+      let SystemDeserialize::Sys::Mk(params, _tlimbs, circuits, _commit, _prep_indices) = sys;
+      let SystemDeserialize::SysParams::Mk(_lb, _ch, _lf, _la, _nq, _cp, _qp, pinning) = params;
+      match pinning {
+        0 => {
+          match Fields::is_zero(Lists::length(headers) - 1) {
+            1 => {  1 } ,
+            _ => {  assert_unpinned_shards(params, circuits) } ,
+          } } ,
+        1 => {
+          let len = message_len_max(circuits, 3);
+          let (rows, lrows, ok) = batch_budget_rows(circuits, headers, UInt64::ZERO, UInt64::ZERO);
+          let (items, ok_a) = checked_add(lrows, UInt64::from_field(196608));
+          let (gamma, ok_b) = checked_mul(items, UInt64::from_field(2 * len));
+          assert_eq!(ok * ok_a * ok_b * rows_budget_le(rows) * budget_le(gamma), 1,
+            "batch: over the key's row budget");
+          1 } ,
+      }
+    }
+
+  -- A batch of several shards under a key without stage-1 pinning. A batch of
+  -- one shard needs nothing more (`soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`);
+  -- with several, the shards' transcripts fork after `β`, `γ` and each shard
+  -- may follow any codeword close to its stage-1 matrices, so the key must
+  -- reach unique decoding: `ud_millibits(log_blowup) * num_queries +
+  -- 1000 * query_pow_bits >= 128000` (`stark_key::security`). The key's lookup
+  -- rounds must also hold at `2^16` shards with `L = 1` (`Admissible.numericOk`):
+  -- `2 * (2^16 * a + 2^17)` and `2 * (2^16 * a + 2^17) * len` points,
+  -- `a = 1 + 2^maxLogDegree * lookups`.
+  fn assert_unpinned_shards(params: SystemDeserialize::SysParams,
+        circuits: Lists::List<SystemDeserialize::SysCircuit>) -> Field {
+      let SystemDeserialize::SysParams::Mk(log_blowup, _ch, _lf, _la, num_queries, _cp, query_pow_bits, _pinning) = params;
+      let ud_millibits = match log_blowup {
+        1 => {  415 } ,
+        2 => {  678 } ,
+        3 => {  830 } ,
+        4 => {  912 } ,
+      };
+      assert_eq!(UInt32::less_than_fields(127999, ud_millibits * num_queries + 1000 * query_pow_bits), 1,
+        "batch: several shards without stage-1 pinning need 128-bit unique-decoding query soundness");
+      let len = message_len_max(circuits, 3);
+      let rows = match log_blowup {
+        1 => {  2147483648 } ,
+        2 => {  1073741824 } ,
+        3 => {  536870912 } ,
+        4 => {  268435456 } ,
+      };
+      let (per_shard, ok_a) = checked_mul(UInt64::from_field(rows),
+        UInt64::from_field(lookups_total(circuits)));
+      let (a, ok_b) = checked_add(per_shard, UInt64::ONE);
+      let (shard_items, ok_c) = checked_mul(UInt64::from_field(65536), a);
+      let (items, ok_d) = checked_add(shard_items, UInt64::from_field(131072));
+      let (beta, ok_e) = checked_mul(items, UInt64::from_field(2));
+      let (gamma, ok_f) = checked_mul(beta, UInt64::from_field(len));
+      assert_eq!(ok_a * ok_b * ok_c * ok_d * ok_e * ok_f * budget_le(beta) * budget_le(gamma), 1,
+        "batch: the key's lookup rounds exceed the budget at 2^16 shards");
+      1
+    }
+
   -- `n <= 2^39` for a canonical `n`.
   fn at_most_row_bound(n: Field) -> Field {
       let b = Goldilocks::gl_to_bytes(n);
@@ -749,14 +917,71 @@ module StarkVerifier {
       }
     }
 
+  fn node_is_main_cur(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field) -> Field {
+      match Lists::lookup(nodes, id) {
+        SystemDeserialize::SysNode::Var(src, off, _idx) => {
+          Fields::is_zero(src - 1) * Fields::is_zero(off) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  fn node_is_neg_main_cur(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field) -> Field {
+      match Lists::lookup(nodes, id) {
+        SystemDeserialize::SysNode::Neg(inner) => {  node_is_main_cur(nodes, inner) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  -- True (1) iff `lk` is a lane-level receive pull (`CALL = 1` or unsegmented `ROM = 2`):
+  -- multiplicity is `Neg(Var(Main, Current, _))` and `args[0]` is `Const(1)` or `Const(2)`.
+  fn lookup_is_call_pull(nodes: Lists::List<SystemDeserialize::SysNode>, lk: SystemDeserialize::SysLookup) -> Field {
+      let SystemDeserialize::SysLookup::Mk(mid, args) = lk;
+      match (*(args)) {
+        Lists::Node::Cons(a0, _rest) => {
+          let (is_c0, c0) = node_const_opt(nodes, a0);
+          let mult_ok = node_is_neg_main_cur(nodes, mid);
+          let is_lane_ch = Fields::is_zero(c0 - 1) + Fields::is_zero(c0 - 2);
+          mult_ok * is_c0 * is_lane_ch } ,
+        _ => {  0 } ,
+      }
+    }
+
+  fn circuit_call_pulls(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(lk, rest) => {
+          lookup_is_call_pull(nodes, lk) + circuit_call_pulls(nodes, rest) } ,
+      }
+    }
+
+  -- Logical row weight from `CALL`-channel receive pulls (`S7-01` + `S7-02`):
+  -- `0 => 1`, `1..=16 => pulls`, `> 16 => 0` (rejected fail-closed by caller).
+  fn call_pull_weight(pulls: Field) -> Field {
+      match pulls {
+        0 => {  1 } , 1 => {  1 } , 2 => {  2 } , 3 => {  3 } , 4 => {  4 } ,
+        5 => {  5 } , 6 => {  6 } , 7 => {  7 } , 8 => {  8 } ,
+        9 => {  9 } , 10 => {  10 } , 11 => {  11 } , 12 => {  12 } ,
+        13 => {  13 } , 14 => {  14 } , 15 => {  15 } , 16 => {  16 } ,
+        _ => {  0 } ,
+      }
+    }
+
   fn circuit_row_weights(circuits: Lists::List<SystemDeserialize::SysCircuit>) -> Lists::List<Field> {
       match (*(circuits)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(circ, rest) => {
-          let SystemDeserialize::SysCircuit::Mk(nodes, _nc, _zeros, _md, lks, _k, mw, _pw, _ph, _s2w) = circ;
+          let SystemDeserialize::SysCircuit::Mk(nodes, _nc, _zeros, _md, lks, _k, mw, _pw, ph, _s2w) = circ;
           let (found, w) = circuit_memseg_width(nodes, lks);
           let wt = match found {
-            0 => {  1 } ,
+            0 => {
+              match ph {
+                0 => {
+                  let pulls = circuit_call_pulls(nodes, lks);
+                  let w_fn = call_pull_weight(pulls);
+                  assert_eq!(Fields::is_zero(w_fn), 0, "vk: circuit exceeds max vectorization lanes (16)");
+                  w_fn } ,
+                _ => {  1 } ,
+              } } ,
             _ => {
               let k = rom_lanes_of(w);
               match Fields::is_zero(mw - (1 + k * (w + 2))) {
@@ -940,18 +1165,173 @@ module StarkVerifier {
       1
     }
 
+  fn assert_u64s_zero(ws: Lists::List<UInt64::U64>) -> Field {
+      match (*(ws)) {
+        Lists::Node::Nil => {  1 } ,
+        Lists::Node::Cons(w, rest) => {
+          UInt64::is_zero(w) * assert_u64s_zero(rest) } ,
+      }
+    }
+
+  inline fn sys_pinning(sys: SystemDeserialize::Sys) -> Field {
+      let SystemDeserialize::Sys::Mk(params, _tlimbs, _circuits, _commit, _prep_indices) = sys;
+      let SystemDeserialize::SysParams::Mk(_lb, _ch, _lf, _la, _nq, _cp, _qp, pinning) = params;
+      pinning
+    }
+
+  -- The number of values claimed at `z₀` for an active circuit: its fixed
+  -- width if it has a fixed trace, then its main width.
+  fn pinned_width(circ: SystemDeserialize::SysCircuit, prep: SystemDeserialize::OptIdx) -> Field {
+      let SystemDeserialize::SysCircuit::Mk(_nodes, _nc, _zeros, _md, _lks, _k, mw, pw, _ph, _s2w) = circ;
+      match prep {
+        SystemDeserialize::OptIdx::NoIdx => {  mw } ,
+        SystemDeserialize::OptIdx::SomeIdx(_j) => {  pw + mw } ,
+      }
+    }
+
+  -- One shard's claimed values at `z₀` have one row per active circuit, in
+  -- active order, of `pinned_width` values (`pinsOk`).
+  fn shard_pins_ok(circuits: Lists::List<SystemDeserialize::SysCircuit>, prep_indices: Lists::List<SystemDeserialize::OptIdx>,
+        active: Lists::List<Field>, pins: Lists::List<Lists::List<ProofDeserialize::Ext>>) -> Field {
+      match (*(circuits)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(pins));
+          1 } ,
+        Lists::Node::Cons(circ, crest) => {
+          let &Lists::Node::Cons(prep, prest) = prep_indices;
+          let &Lists::Node::Cons(b, arest) = active;
+          match b {
+            0 => {  shard_pins_ok(crest, prest, arest, pins) } ,
+            _ => {
+              let &Lists::Node::Cons(row, rows) = pins;
+              assert_eq!(Lists::length(row), pinned_width(circ, prep),
+                "pinning: claimed values at z0 do not match the circuit");
+              shard_pins_ok(crest, prest, arest, rows) } ,
+          } } ,
+      }
+    }
+
+  fn pins_ok(circuits: Lists::List<SystemDeserialize::SysCircuit>, prep_indices: Lists::List<SystemDeserialize::OptIdx>,
+        headers: Lists::List<ProofDeserialize::ShardHeader>, pinned: ProofDeserialize::OpenedRound) -> Field {
+      match (*(headers)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(pinned));
+          1 } ,
+        Lists::Node::Cons(h, hrest) => {
+          let &Lists::Node::Cons(pins, prest) = pinned;
+          let ProofDeserialize::ShardHeader::Mk(active, _cap, _lds, _claims) = h;
+          assert_eq!(shard_pins_ok(circuits, prep_indices, active, pins), 1);
+          pins_ok(circuits, prep_indices, hrest, prest) } ,
+      }
+    }
+
+  -- The values at `z₀` of the main matrices (one row per active circuit) and
+  -- of the fixed matrices (one row per active circuit with a fixed trace),
+  -- split off the claimed rows `fixed ‖ main`.
+  fn split_pins(acirc: Lists::List<SystemDeserialize::SysCircuit>, aprep: Lists::List<SystemDeserialize::OptIdx>,
+        pins: Lists::List<Lists::List<ProofDeserialize::Ext>>)
+        -> (Lists::List<Lists::List<ProofDeserialize::Ext>>, Lists::List<Lists::List<ProofDeserialize::Ext>>) {
+      match (*(acirc)) {
+        Lists::Node::Nil => {  ((&(Lists::Node::Nil)), (&(Lists::Node::Nil))) } ,
+        Lists::Node::Cons(circ, crest) => {
+          let &Lists::Node::Cons(prep, prest) = aprep;
+          let &Lists::Node::Cons(row, rows) = pins;
+          let (mains, fixeds) = split_pins(crest, prest, rows);
+          let SystemDeserialize::SysCircuit::Mk(_nodes, _nc, _zeros, _md, _lks, _k, _mw, pw, _ph, _s2w) = circ;
+          match prep {
+            SystemDeserialize::OptIdx::NoIdx => {
+              ((&(Lists::Node::Cons(row, mains))), fixeds) } ,
+            SystemDeserialize::OptIdx::SomeIdx(_j) => {
+              ((&(Lists::Node::Cons(Lists::drop(row, pw), mains))),
+               (&(Lists::Node::Cons(Pcs::take_ext_list(row, pw), fixeds)))) } ,
+          } } ,
+      }
+    }
+
+  fn ext_is_one(e: ProofDeserialize::Ext) -> Field {
+      Pcs::eg3_eq(e, [1, 0, 0])
+    }
+
+  -- `z₀` is usable for a shard (`pinningPointOk`): not zero, and for every
+  -- distinct log trace height `k` (in `lds`, descending), outside the trace
+  -- domain (`z₀^(2^k) ≠ 1`) and outside the committed coset of
+  -- `2^(k + log_blowup)` points with shift 7 (`(z₀/7)^(2^(k + log_blowup)) ≠ 1`;
+  -- `2635249152773512046` is `7⁻¹` in Goldilocks).
+  fn pinning_heights_ok(z0: ProofDeserialize::Ext, lds: Lists::List<Field>, log_blowup: Field) -> Field {
+      match (*(lds)) {
+        Lists::Node::Nil => {  1 } ,
+        Lists::Node::Cons(k, rest) => {
+          assert_eq!(ext_is_one(ext_exp_pow2(z0, k)), 0,
+            "pinning: z0 lies on a trace domain");
+          let unshifted = Pcs::eg3_mul(z0, [2635249152773512046, 0, 0]);
+          assert_eq!(ext_is_one(ext_exp_pow2(unshifted, k + log_blowup)), 0,
+            "pinning: z0 lies on a committed coset");
+          pinning_heights_ok(z0, rest, log_blowup) } ,
+      }
+    }
+
+  inline fn pinning_point_ok(z0: ProofDeserialize::Ext, log_degrees: Lists::List<UInt8::U8>, log_blowup: Field) -> Field {
+      assert_eq!(ext_is_zero(z0), 0, "pinning: z0 is zero");
+      pinning_heights_ok(z0, Pcs::collect_heights_desc(log_degrees, 0, (&(Lists::Node::Nil))), log_blowup)
+    }
+
   fn verify_shard(sys: SystemDeserialize::Sys, header: ProofDeserialize::ShardHeader, shard: Field, proof: ProofDeserialize::Proof,
-        input: Bytes::Stream, lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext) -> ProofDeserialize::Ext {
+        input: Bytes::Stream, lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext,
+        z0: ProofDeserialize::Ext, pins: Lists::List<Lists::List<ProofDeserialize::Ext>>) -> ProofDeserialize::Ext {
       let SystemDeserialize::Sys::Mk(params, _tlimbs, circuits, commit, prep_indices) = sys;
       let SystemDeserialize::SysParams::Mk(log_blowup, cap_height, log_final_poly_len,
                        max_log_arity, num_queries, commit_pow_bits,
-                       query_pow_bits) = params;
+                       query_pow_bits, pinning) = params;
       assert_eq!(cap_height, 0);
       assert_eq!(log_final_poly_len, 0);
       assert_eq!(max_log_arity, 1);
+      assert_eq!(UInt32::less_than_fields(0, log_blowup), 1,
+        "vk: log_blowup must be >= 1");
+      assert_eq!(UInt32::less_than_fields(log_blowup, 5), 1,
+        "vk: log_blowup must be <= 4");
+      assert_eq!(UInt32::less_than_fields(0, num_queries), 1,
+        "vk: num_queries must be >= 1");
+      assert_eq!(UInt32::less_than_fields(commit_pow_bits, 33), 1,
+        "vk: commit_pow_bits exceeds 32");
+      assert_eq!(UInt32::less_than_fields(query_pow_bits, 33), 1,
+        "vk: query_pow_bits exceeds 32");
+      assert_eq!(UInt32::less_than_fields(219, log_blowup * num_queries + query_pow_bits), 1,
+        "vk: security bits below floor 220");
+      let ud_millibits = match log_blowup {
+        1 => {  415 } ,
+        2 => {  678 } ,
+        3 => {  830 } ,
+        4 => {  912 } ,
+      };
+      assert_eq!(UInt32::less_than_fields(79999, ud_millibits * num_queries + 1000 * query_pow_bits), 1,
+        "vk: provable UD query soundness below 80-bit floor");
+      let johnson_millibits = 500 * log_blowup - 45;
+      assert_eq!(UInt32::less_than_fields(127999, johnson_millibits * num_queries + 1000 * query_pow_bits), 1,
+        "vk: finite-m Johnson query soundness below 128-bit floor");
+      -- The proved inner preset (`Aiur.meetsInnerProvedPreset`, `stark_key::security::check_proved_preset`):
+      -- the parameters the pinned soundness theorems are stated for.
+      assert_eq!(log_blowup, 2, "vk: log_blowup outside the proved preset (2)");
+      assert_eq!(UInt32::less_than_fields(127, num_queries), 1,
+        "vk: fewer queries than the proved preset (128)");
+      assert_eq!(query_pow_bits, 20, "vk: query_pow_bits outside the proved preset (20)");
       let ProofDeserialize::ShardHeader::Mk(h_active, h_cap, h_lds, h_claims) = header;
       let ProofDeserialize::Proof::Mk(active, commitments, accs, log_degrees, opening,
                    q_opened, prep_opt, stage1, stage2) = proof;
+      let ProofDeserialize::FriProof::Mk(_f_commits, commit_pow_witnesses, _f_io, _f_cpo, _f_fp, query_pow_witness) = opening;
+      let _cpow_zero_ok = match commit_pow_bits {
+        0 => {
+          assert_eq!(assert_u64s_zero(commit_pow_witnesses), 1,
+            "fri: nonzero commit PoW witness when commit_pow_bits == 0");
+          1 } ,
+        _ => {  1 } ,
+      };
+      let _qpow_zero_ok = match query_pow_bits {
+        0 => {
+          assert_eq!(UInt64::is_zero(query_pow_witness), 1,
+            "fri: nonzero query PoW witness when query_pow_bits == 0");
+          1 } ,
+        _ => {  1 } ,
+      };
       let num_circuits = Lists::length(accs);
       assert_eq!(Fields::is_zero(num_circuits), 0);
       assert_eq!(Lists::length(stage1), num_circuits);
@@ -982,23 +1362,59 @@ module StarkVerifier {
       let acc0 = claims_acc([0, 0, 0], h_claims, lch, fch);
       let _ood = ood_loop(acirc, aprep, log_degrees, accs, stage1, stage2,
                prep_opt, q_opened, acc0, lch, fch, alpha, zeta);
+      let (main_pins, fixed_pins) = match pinning {
+        0 => {  ((&(Lists::Node::Nil)), (&(Lists::Node::Nil))) } ,
+        1 => {
+          assert_eq!(pinning_point_ok(z0, log_degrees, log_blowup), 1);
+          split_pins(acirc, aprep, pins) } ,
+      };
       assert_eq!(Pcs::pcs_fri_verify(post_zeta_input, stage1, stage2, q_opened, prep_opt, opening,
         s1c, s2c, qc, prep_cap, aprep, log_degrees, zeta,
         num_circuits, log_blowup, num_queries, commit_pow_bits,
-        query_pow_bits), 1);
+        query_pow_bits, pinning, z0, main_pins, fixed_pins), 1);
       last_acc(accs)
     }
 
-  fn verify_shards(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>, proofs: Lists::List<ProofDeserialize::Proof>, shard: Field,
-        input: Bytes::Stream, lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext, acc: ProofDeserialize::Ext) -> ProofDeserialize::Ext {
+  -- The claimed values at `z₀` of the next shard, and those of the shards
+  -- after it; none without pinning.
+  fn next_pins(pinned: ProofDeserialize::OpenedRound) -> (Lists::List<Lists::List<ProofDeserialize::Ext>>, ProofDeserialize::OpenedRound) {
+      match (*(pinned)) {
+        Lists::Node::Nil => {  ((&(Lists::Node::Nil)), pinned) } ,
+        Lists::Node::Cons(pins, rest) => {  (pins, rest) } ,
+      }
+    }
+
+  fn verify_shards(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>, proofs: Lists::List<ProofDeserialize::Proof>,
+        pinned: ProofDeserialize::OpenedRound, shard: Field, input: Bytes::Stream, lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext,
+        z0: ProofDeserialize::Ext, acc: ProofDeserialize::Ext) -> ProofDeserialize::Ext {
       match (*(headers)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(proofs));
           acc } ,
         Lists::Node::Cons(h, hrest) => {
           let Lists::Node::Cons(p, prest) = (*(proofs));
-          let r = verify_shard(sys, h, shard, p, input, lch, fch);
-          verify_shards(sys, hrest, prest, shard + 1, input, lch, fch, Pcs::eg3_add(acc, r)) } ,
+          let (pins, pinned_rest) = next_pins(pinned);
+          let r = verify_shard(sys, h, shard, p, input, lch, fch, z0, pins);
+          verify_shards(sys, hrest, prest, pinned_rest, shard + 1, input, lch, fch, z0, Pcs::eg3_add(acc, r)) } ,
+      }
+    }
+
+  -- The batch challenges: `z₀` (zero without pinning), `β`, `γ` and the
+  -- transcript from which every shard forks. Under pinning the claimed
+  -- values at `z₀` must have the layout the headers fix.
+  fn batch_challenges(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>,
+        messages: Lists::List<ProofDeserialize::BatchMessage>, pinned: ProofDeserialize::OpenedRound)
+        -> (ProofDeserialize::Ext, ProofDeserialize::Ext, ProofDeserialize::Ext, Bytes::Stream) {
+      let SystemDeserialize::Sys::Mk(_params, tlimbs, circuits, commit, prep_indices) = sys;
+      let prep_cap = opt_commit_cap(commit);
+      match sys_pinning(sys) {
+        0 => {
+          let Lists::Node::Nil = (*(pinned));
+          let (lch, fch, input) = Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages);
+          ([0, 0, 0], lch, fch, input) } ,
+        1 => {
+          assert_eq!(pins_ok(circuits, prep_indices, headers, pinned), 1);
+          Transcript::pinned_fiat_shamir(tlimbs, prep_cap, headers, messages, pinned) } ,
       }
     }
 
@@ -1012,23 +1428,32 @@ module StarkVerifier {
     }
 
   fn verify_batch(sys: SystemDeserialize::Sys, batch: ProofDeserialize::Batch) -> Lists::List<Lists::List<UInt64::U64>> {
-      let ProofDeserialize::Batch::Mk(headers, messages, proofs) = batch;
+      let ProofDeserialize::Batch::Mk(headers, messages, proofs, pinned) = batch;
       assert_eq!(assert_shard_count_ok(Lists::length(headers)), 1);
       assert_eq!(assert_batch_bounds(sys, headers), 1);
+      assert_eq!(assert_row_budget(sys, headers), 1);
       assert_eq!(Lists::length(proofs), Lists::length(headers));
       assert_eq!(assert_closure_pairs(messages, 0, 0), 1);
-      let SystemDeserialize::Sys::Mk(_params, tlimbs, circuits, commit, _prep_indices) = sys;
+      let SystemDeserialize::Sys::Mk(_params, tlimbs, circuits, commit, prep_indices) = sys;
       assert_eq!(assert_closure_widths_ok(circuits, headers, messages), 1);
       let prep_cap = opt_commit_cap(commit);
-      let (lch, fch, input) = Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages);
+      let (z0, lch, fch, input) = match sys_pinning(sys) {
+        0 => {
+          let Lists::Node::Nil = (*(pinned));
+          let (lch, fch, input) = Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages);
+          ([0, 0, 0], lch, fch, input) } ,
+        1 => {
+          assert_eq!(pins_ok(circuits, prep_indices, headers, pinned), 1);
+          Transcript::pinned_fiat_shamir(tlimbs, prep_cap, headers, messages, pinned) } ,
+      };
       let acc = messages_acc([0, 0, 0], messages, lch, fch);
-      let total = verify_shards(sys, headers, proofs, 0, input, lch, fch, acc);
+      let total = verify_shards(sys, headers, proofs, pinned, 0, input, lch, fch, z0, acc);
       assert_eq!(ext_is_zero(total), 1);
       batch_claims(headers)
     }
 
   inline fn verify_batch_at(sys: SystemDeserialize::Sys, idx: Field, len: Field, claims: Lists::List<Lists::List<UInt64::U64>>) -> Field {
-      let (batch, stop) = ProofDeserialize::read_batch(idx);
+      let (batch, stop) = ProofDeserialize::read_batch(idx, sys_pinning(sys));
       assert_eq!(stop, idx + len);
       let found = verify_batch(sys, batch);
       assert_eq!(assert_same_claims(found, claims), 1);

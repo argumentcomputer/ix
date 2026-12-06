@@ -119,6 +119,26 @@ end Aiur.Generic
 
 namespace Aiur.Modules
 
+/-- Export execution bytecode and public IO interfaces from an already-inlined
+program, avoiding a duplicate `Generic.specialize` + `Inlining.prepare` + `typecheck` pass. -/
+def Prepared.exportExecutionFromInlined [NatCast F] [Zero F] [DecidableEq F]
+    (prepared : Prepared (program : Program F)) (inlined : Aiur.Program F)
+    (htc : typecheck inlined = .ok ()) :
+    Except String (Execution.Export F) := do
+  let code ← prepared.compileExecutionFromInlined inlined htc
+  let (world, _) ← collect program (prepared.selections.map (·.external))
+  let opaqueNames := opaqueNames program world (.mk "" [])
+  let source := prepared.environment.assembly.program
+  let interfaces ← prepared.selections.mapM fun entry => do
+    let some fn := source.findFunction? entry.resolved.name
+      | throw s!"missing source entry {entry.external}"
+    let inputs ← fn.params.mapM fun (_, type) =>
+      Execution.Compiler.need (Execution.IOType.ofSource source opaqueNames 1024 type)
+        s!"entry {entry.external} has no public IO representation"
+    let output := Execution.IOType.ofSource source opaqueNames 1024 fn.result
+    return { name := entry.external, inputs, output : Execution.Interface }
+  return ⟨code, interfaces, Execution.DataTypes.ofSource source opaqueNames⟩
+
 def Prepared.exportExecution [NatCast F] [Zero F] [DecidableEq F]
     (prepared : Prepared (program : Program F)) : Except String (Execution.Export F) := do
   let code ← prepared.compileExecution

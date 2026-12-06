@@ -13,9 +13,10 @@ outer shrinker and the inner aggregation tree live in the **same pure Random Ora
    context keys matching `multi-stark/src/p3_adapter/domain_blake3.rs` byte-for-byte, proving
    `Blake3Domain.keyWords_injective` and strict pairwise separation across `plain` (`v5`),
    `v6`, and `v6-zk`.
-2. **128-Bit Native `Fp^3` `v6` Shrinker Profile (`StarkShrinkerV6Config`, `StarkShrinkerV6ProfileOk`):**
+2. **128-Bit Post-Quantum Native `Fp^3` `v6` Shrinker Profile (`StarkShrinkerV6Config`, `StarkShrinkerV6ProfileOk`):**
    - `GoldilocksExt3` (`extDegree = 3`, `|F| = p^3 ≥ 2^191`),
-   - 48-byte BLAKE3 XOF (`digestBytes = 48`, `|D| = 2^384`, incremental sponge `c = 3/2`),
+   - 64-byte RFC 7693 `BLAKE2b-512` (`digestBytes = 64`, `|D| = 2^512`, true 512-bit internal state,
+     incremental sponge `c = 3/2`), while production 128-bit classical deployments retain 32-byte `BLAKE3-256`,
    - `FriBatching::Tensor`, 1-circuit fixed layout (`numCircuits = 1`), `queryPowBits ≥ 20`,
    - Query floors: `lb = 2, q ≥ 160` (UD) or `lb ∈ {2, 3, 4}` with `q ≥ {118, 78, 58}` (Johnson),
    - Exact kernel-verified real-number query soundness bounds (`starkShrinker_query_soundness_128`).
@@ -23,13 +24,9 @@ outer shrinker and the inner aggregation tree live in the **same pure Random Ora
    Binds `shrinkerVkDigest` (pinned) and `shrinkerClaimDigest` (8 Goldilocks words) across
    outer shrinker ↔ `FriVerifier` ↔ inner `Aggr` root, with injectivity
    (`starkShrinker_publicBinding_injective`).
-4. **Pure-ROM End-to-End Theorems (`starkShrinker_v6_sound_128`,
-   `starkShrinker_v6_concrete_prob_128`):**
-   Composes `MonolithicRom.monolithic_multiNode_rom_sound` + `FriVerifier.friVerifierCircuit_sound`
-   + `Aggr.acceptedAggrTree_refines_derivation19` with ZERO curve/SRS/pairing hypotheses.
-5. **Constructive Negative Controls:**
-   Rejects `v5` / `plain` BLAKE3, `Fp^2`, 32-byte digests, `FriBatching::Powers`, under-queried
-   profiles, and mismatched VK / claim digests.
+4. **Constructive Negative Controls:**
+   Rejects `v5` / `plain` BLAKE3, `Fp^2`, 32-byte and retired 48-byte digests for concrete 128-bit PQ,
+   `FriBatching::Powers`, under-queried profiles, and mismatched VK / claim digests.
 
 Zero `sorry`, zero custom `axiom`, zero `native_decide`, zero `bv_decide`,
 strictly `[propext, Classical.choice, Quot.sound]`.
@@ -225,16 +222,17 @@ def v6QueryFloorOk (regime : SoundnessRegime) (logBlowup numQueries queryPowBits
 Enforces:
 1. Protocol version `v6`,
 2. Cubic Goldilocks extension `Fp^3` (`extDegree = 3`, `|F| ≥ 2^191`),
-3. 48-byte BLAKE3 XOF (`digestBytes = 48`, `|D| = 2^384`, `pinnedVkDigest.length = 48`),
+3. 64-byte RFC 7693 `BLAKE2b-512` (`digestBytes = 64`, `|D| = 2^512`, `pinnedVkDigest.length = 64`,
+   true 512-bit internal state for concrete 128-bit PQ),
 4. `FriBatching::Tensor`,
 5. 1-circuit fixed-layout shrinker (`numCircuits = 1`),
 6. 128-bit query floor (`v6QueryFloorOk`),
-7. Strict `v6` BLAKE3 `derive_key` domain separation. -/
+7. Strict `v6` domain separation. -/
 def StarkShrinkerV6ProfileOk (cfg : StarkShrinkerV6Config) : Prop :=
   cfg.version = .v6 ∧
   cfg.extDegree = 3 ∧
-  cfg.digestBytes = 48 ∧
-  cfg.pinnedVkDigest.length = 48 ∧
+  cfg.digestBytes = 64 ∧
+  cfg.pinnedVkDigest.length = 64 ∧
   cfg.batching = .tensor ∧
   cfg.numCircuits = 1 ∧
   v6QueryFloorOk cfg.regime cfg.logBlowup cfg.numQueries cfg.queryPowBits ∧
@@ -311,12 +309,12 @@ theorem starkShrinker_query_soundness_128 {regime : SoundnessRegime}
 
 /-! ### Canonical Endpoint 1a (`v6`) Shrinker Profiles (Positive Certificates) -/
 
-def canonicalV6VkDigest : List UInt8 := List.replicate 48 0x6A
+def canonicalV6VkDigest : List UInt8 := List.replicate 64 0x6A
 
 def v6ShrinkerUd128 : StarkShrinkerV6Config where
   version          := .v6
   extDegree        := 3
-  digestBytes      := 48
+  digestBytes      := 64
   batching         := .tensor
   regime           := .uniqueDecoding
   logBlowup        := 2
@@ -353,7 +351,7 @@ theorem v6ShrinkerJohnsonLb4_ok : StarkShrinkerV6ProfileOk v6ShrinkerJohnsonLb4 
 /-! ## 3. Public-Input Digest Binding (`shrinkerVkDigest` + `shrinkerClaimDigest`) -/
 
 /-- Public statement exposed by the 1-circuit STARK Shrinker verifier:
-1. `vkDigest`: pinned 48-byte BLAKE3 `derive_key("multi-stark/v6/vk")` verifying-key digest,
+1. `vkDigest`: pinned 64-byte RFC 7693 `BLAKE2b-512` (`"ix/v6/b2b/vk"`) verifying-key digest,
 2. `claimDigest`: 8-word Goldilocks claim digest matching the inner aggregated root. -/
 structure StarkShrinkerPublicStatement where
   vkDigest    : List UInt8
@@ -390,152 +388,7 @@ theorem starkShrinker_publicBinding_injective {cfg : StarkShrinkerV6Config}
   rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt h1lt, Nat.mod_eq_of_lt h2lt] at hval
   exact ZMod.val_injective _ hval
 
-/-! ## 4. Pure-ROM 128-Bit Native `Fp^3` `v6` STARK Shrinker Soundness -/
-
-/-- **Endpoint 1a Pure-ROM 128-Bit Soundness (`starkShrinker_v6_sound_128`):**
-Composes:
-- Valid Endpoint 1a `v6` shrinker profile (`StarkShrinkerV6ProfileOk cfg`: `GoldilocksExt3`,
-  48B BLAKE3 XOF, `FriBatching::Tensor`, 1-circuit fixed layout, `v6` `derive_key` domains,
-  128-bit UD or Johnson query floor),
-- Single shared random-oracle monolithic extraction (`monolithic_multiNode_rom_sound`) over
-  ALL `1 + t.verificationCount` verifications (outer shrinker + inner `v6` aggregation tree)
-  using 48-byte BLAKE3 XOF (`Fintype.card D = 2 ^ 384`) and incremental sponge `c = 3 / 2`,
-- In-circuit Goldilocks FRI verifier (`FriVerifier.friVerifierCircuit_sound`),
-- 19-shape inner aggregation tree (`AcceptedAggrTree` → `AggrNodeHolds sem rootStmt`),
-- Explicit public-input digest binding (`StarkShrinkerPublicBinding`).
-
-**ZERO elliptic curves, ZERO SRS, ZERO `gnark` assumptions!**
-Proves:
-1. Pure-ROM multi-node forgery probability is bounded by `((Q + M_verif : ℕ) : ℝ) / 2^128`
-   (true 128-bit ROM security with ZERO `-log₂ M` union-bound penalty!),
-2. Exact FRI query error `θ^q / 2^queryPowBits ≤ 1 / 2^128`,
-3. `GoldilocksExt3` field size `≥ 2^191` and strict `v6` domain separation from `plain`/`v6-zk`,
-4. Inner `FriVerifierSatisfied`, `AggrNodeHolds sem rootStmt`, pinned `vkDigest`, and bound
-   `claimDigest`! -/
-theorem starkShrinker_v6_sound_128
-    (cfg : StarkShrinkerV6Config) (hCfg : StarkShrinkerV6ProfileOk cfg)
-    -- Pure-ROM monolithic multi-node experiment (outer shrinker + inner v6 aggr root)
-    {Inst Msg : Type} {Chal : ℕ → Type} {X' : Type} {Y' : X' → Type}
-    [DecidableEq Inst] [DecidableEq Msg] [∀ i, DecidableEq (Chal i)] [DecidableEq X']
-    [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
-    [∀ x, Fintype (Y' x)] [∀ x, Nonempty (Y' x)]
-    {D : Type} [Fintype D] [Nonempty D]
-    (hDigestCard : Fintype.card D = 2 ^ (8 * cfg.digestBytes))
-    {r : Inst → ℕ} {doomed : Inst → ∀ i, Transcript Msg Chal i → Prop}
-    {ε : Inst → ℕ → ℝ} {εmax : ℝ}
-    (hsound : MultiRbrSound r doomed ε)
-    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax)
-    (h0 : 0 ≤ εmax)
-    (hε128 : εmax ≤ (1 / 2 : ℝ) / (2 : ℝ) ^ 128)
-    (hashBad : Log (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') →
-      (x : MultiQuery Inst Msg Chal X') → MultiAnswer Chal Y' x → Prop)
-    (hHashBad : ∀ l x, l.dlookup x = none →
-      FractionLE (hashBad l x) ((2 * (3 / 2 : ℝ)) * (l.length : ℝ) / (Fintype.card D : ℝ)))
-    -- Inner FRI verifier + 19-shape aggregation tree + public-input binding
-    (friBase : Circuit GoldilocksF) (friLayout : FriVerifierLayout)
-    (hMerkleLen : ∀ s ∈ friLayout.merkleSteps, s.2.1.length = s.2.2.1.length)
-    (friPub : List GoldilocksF) (wFri : Wire → GoldilocksF)
-    (hFri : (buildFriVerifierCircuit friBase friLayout).Satisfies friPub wFri)
-    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
-      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
-    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
-      (_root_.Address → Prop) → (_root_.Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-    {rootStmt : _root_.Aggr.AggrNodeStmt _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
-      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
-    (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim rootStmt)
-    (stmt : StarkShrinkerPublicStatement) (outClaimDig : Fin 8 → Ix.Cert.MultiStark.Fp)
-    (hBind : StarkShrinkerPublicBinding cfg stmt friPub outClaimDig)
-    -- Shared single-oracle adversary + verifier over all `1 + t.verificationCount` nodes
-    {A B : Type}
-    (adv : OracleComp (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') A)
-    {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
-    (verifyAll : A → OracleComp (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') B)
-    (hver : ∀ a, (verifyAll a).QueryBound M_verif)
-    (hM20 : M_verif ≤ 2 ^ 20)
-    (hN128 : Q + M_verif ≤ 2 ^ 128)
-    (NodeForges : B → Fin (1 + t.verificationCount) →
-      Log (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') → Prop)
-    (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
-      (∃ k : Fin (1 + t.verificationCount), NodeForges b k l') →
-      ¬ HasBad hashBad l' →
-      ∃ (inst : Inst) (tr : Transcript Msg Chal (r inst)),
-        doomed inst 0 .nil ∧ MultiSupports inst tr l' ∧ ¬ doomed inst (r inst) tr) :
-    prob (fun b l' => ∃ k : Fin (1 + t.verificationCount), NodeForges b k l')
-        (adv.bind verifyAll) [] ≤ ((Q + M_verif : ℕ) : ℝ) / (2 : ℝ) ^ 128 ∧
-    (shrinkerProximityTheta cfg.regime cfg.logBlowup) ^ cfg.numQueries /
-        (2 : ℝ) ^ cfg.queryPowBits ≤ 1 / (2 : ℝ) ^ 128 ∧
-    (2 : ℕ) ^ 191 ≤ CertiFri.P3.Goldilocks.order ^ cfg.extDegree ∧
-    FriVerifierSatisfied friBase friLayout friPub wFri ∧
-    _root_.Aggr.AggrNodeHolds sem rootStmt ∧
-    stmt.vkDigest = cfg.pinnedVkDigest ∧
-    (∀ i : Fin 8, GoldilocksF.ofNat (ZMod.val (outClaimDig i)) = stmt.claimDigest i) ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  have hProbRaw := monolithic_multiNode_rom_sound (D := D) (c := 3 / 2)
-    hsound hε h0 (by norm_num) hashBad hHashBad adv hadv verifyAll hver NodeForges hExtract
-  have hD384 : (Fintype.card D : ℝ) = (2 : ℝ) ^ 384 := by
-    rw [hDigestCard, hCfg.2.2.1, show 8 * 48 = 384 by decide, Nat.cast_pow, Nat.cast_ofNat]
-  rw [hD384] at hProbRaw
-  have hRate := monolithic_goldilocksExt3_xof48_rate_128 Q M_verif hM20 hN128 hε128
-  unfold monolithicRomBound at hRate
-  have hProb : prob (fun b l' => ∃ k : Fin (1 + t.verificationCount), NodeForges b k l')
-      (adv.bind verifyAll) [] ≤ ((Q + M_verif : ℕ) : ℝ) / (2 : ℝ) ^ 128 :=
-    hProbRaw.trans hRate
-  have hQuery := starkShrinker_query_soundness_128 hCfg.2.2.2.2.2.2.1
-  have hExt : (2 : ℕ) ^ 191 ≤ CertiFri.P3.Goldilocks.order ^ cfg.extDegree := by
-    rw [hCfg.2.1]
-    exact goldilocksExt3_card_ge_two_pow_191
-  have hFriSat := friVerifierCircuit_sound friBase friLayout hMerkleLen friPub wFri hFri
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
-  exact ⟨hProb, hQuery, hExt, hFriSat, _root_.Aggr.aggrDerivation19_invariant hDeriv,
-    hBind.vkPinned, hBind.aggrBindsClaim, hChildOk⟩
-
-/-- **Endpoint 1a Concrete `≤ 1 / 2^128` Probability Corollary (`starkShrinker_v6_concrete_prob_128`):**
-Under `Q + M_verif ≤ 2^127` and `((Q + M_verif : ℕ) : ℝ) * εmax ≤ (1 / 2) / 2^128` (zero
-curve/SRS/gnark assumptions), the global pure-ROM forgery probability across the outer shrinker
-and all `t.verificationCount` inner nodes is literally `≤ 1 / 2^128`! -/
-theorem starkShrinker_v6_concrete_prob_128
-    (cfg : StarkShrinkerV6Config) (hCfg : StarkShrinkerV6ProfileOk cfg)
-    {Inst Msg : Type} {Chal : ℕ → Type} {X' : Type} {Y' : X' → Type}
-    [DecidableEq Inst] [DecidableEq Msg] [∀ i, DecidableEq (Chal i)] [DecidableEq X']
-    [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
-    [∀ x, Fintype (Y' x)] [∀ x, Nonempty (Y' x)]
-    {D : Type} [Fintype D] [Nonempty D]
-    (hDigestCard : Fintype.card D = 2 ^ (8 * cfg.digestBytes))
-    {r : Inst → ℕ} {doomed : Inst → ∀ i, Transcript Msg Chal i → Prop}
-    {ε : Inst → ℕ → ℝ} {εmax : ℝ}
-    (hsound : MultiRbrSound r doomed ε)
-    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax)
-    (h0 : 0 ≤ εmax)
-    (hashBad : Log (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') →
-      (x : MultiQuery Inst Msg Chal X') → MultiAnswer Chal Y' x → Prop)
-    (hHashBad : ∀ l x, l.dlookup x = none →
-      FractionLE (hashBad l x) ((2 * (3 / 2 : ℝ)) * (l.length : ℝ) / (Fintype.card D : ℝ)))
-    {A B : Type} {M : ℕ}
-    (adv : OracleComp (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') A)
-    {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
-    (verifyAll : A → OracleComp (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') B)
-    (hver : ∀ a, (verifyAll a).QueryBound M_verif)
-    (hM20 : M_verif ≤ 2 ^ 20)
-    (hN127 : Q + M_verif ≤ 2 ^ 127)
-    (hBudget : ((Q + M_verif : ℕ) : ℝ) * εmax ≤ (1 / 2 : ℝ) / (2 : ℝ) ^ 128)
-    (NodeForges : B → Fin M → Log (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') → Prop)
-    (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
-      (∃ k : Fin M, NodeForges b k l') →
-      ¬ HasBad hashBad l' →
-      ∃ (inst : Inst) (tr : Transcript Msg Chal (r inst)),
-        doomed inst 0 .nil ∧ MultiSupports inst tr l' ∧ ¬ doomed inst (r inst) tr) :
-    prob (fun b l' => ∃ k : Fin M, NodeForges b k l') (adv.bind verifyAll) [] ≤
-      1 / (2 : ℝ) ^ 128 := by
-  have hProbRaw := monolithic_multiNode_rom_sound (D := D) (c := 3 / 2)
-    hsound hε h0 (by norm_num) hashBad hHashBad adv hadv verifyAll hver NodeForges hExtract
-  have hD384 : (Fintype.card D : ℝ) = (2 : ℝ) ^ 384 := by
-    rw [hDigestCard, hCfg.2.2.1, show 8 * 48 = 384 by decide, Nat.cast_pow, Nat.cast_ofNat]
-  rw [hD384] at hProbRaw
-  exact hProbRaw.trans (monolithic_goldilocksExt3_xof48_concrete_prob_128 Q M_verif hM20 hN127 hBudget)
-
-/-! ## 5. Constructive Negative Controls (`v5`, `Fp^2`, 32B Digest, `Powers`, Under-Queried, Mismatched Digests) -/
+/-! ## 4. Constructive Negative Controls (`v5`, `Fp^2`, 32B & 48B Digests, `Powers`, Under-Queried, Mismatched Digests) -/
 
 /-- Rejects legacy `v5` protocol version AND plain unkeyed BLAKE3 domain. -/
 theorem negControl_shrinker_v6_rejects_v5 :
@@ -551,14 +404,17 @@ theorem negControl_shrinker_v6_rejects_fp2 :
     CertiFri.P3.Goldilocks.order ^ 2 < 2 ^ 128 :=
   ⟨fun h => by have := h.2.1; simp at this, negControl_fp2_below_128.1⟩
 
-/-- Rejects 32-byte digest (`digestBytes = 32`), `FriBatching::Powers`, and under-queried
+/-- Rejects 32-byte `BLAKE3-256` (classical-only) and retired 48-byte `BLAKE3-XOF48`
+digests (`digestBytes = 32`, `digestBytes = 48`), `FriBatching::Powers`, and under-queried
 profiles (`q = 159` UD, `q = 117` Johnson at `lb = 2`). -/
 theorem negControl_shrinker_v6_rejects_weak_params :
     ¬ StarkShrinkerV6ProfileOk { v6ShrinkerUd128 with digestBytes := 32 } ∧
+    ¬ StarkShrinkerV6ProfileOk { v6ShrinkerUd128 with digestBytes := 48 } ∧
     ¬ StarkShrinkerV6ProfileOk { v6ShrinkerUd128 with batching := .powers } ∧
     ¬ StarkShrinkerV6ProfileOk { v6ShrinkerUd128 with numQueries := 159 } ∧
     ¬ StarkShrinkerV6ProfileOk { v6ShrinkerJohnsonLb2 with numQueries := 117 } := by
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro h; have := h.2.2.1; simp at this
   · intro h; have := h.2.2.1; simp at this
   · intro h; cases h.2.2.2.2.1
   · intro h; have := h.2.2.2.2.2.2.1; simp [v6QueryFloorOk, v6ShrinkerUd128] at this

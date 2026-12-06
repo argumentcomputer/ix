@@ -3,6 +3,7 @@ import Ix.Cert.MultiStark.Wire
 import Ix.Cert.MultiStark.Transcript
 import Ix.Cert.MultiStark.Air
 import Ix.Cert.MultiStark.Preamble
+import Ix.Cert.MultiStark.PinnedVerifier
 import CertiFriP3.DomainSep
 import CertiFriP3.Pruned
 import CertiFri.TensorBatching
@@ -23,6 +24,10 @@ Entrypoints:
   bounds, `MEMSEG` closure pairs, every shard's AIR/LogUp OOD & FRI opening proof,
   global LogUp vanishing (`total == 0`), and returning the concatenated batch claims.
 - `verifyBatchBytes`: end-to-end byte verifier `(vkBytes, claimsBytes, proofBytes) → Bool`.
+  Keys without stage-1 pinning go through `verifyBatch` and the unpinned shard rule
+  (`unpinnedShardsOk`: one shard unless `128` unique-decoding bits and the key's lookup rounds
+  hold at `2^16` shards); keys with it through CertiFRI's pinned byte verifier
+  (`Ix.Cert.MultiStark.PinnedVerifier`).
 -/
 
 namespace Ix.Cert.MultiStark
@@ -335,7 +340,7 @@ on acceptance. When `allowBelowFloor = false` and `allowInactivePrep = false`
 (production defaults), enforces both the full Aiur 128-bit security floor and
 active-preprocessed-circuit parity; the waivers are strictly for test-harness fixtures. -/
 def verifyBatchWithFloor (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup)
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree)
     (allowBelowFloor : Bool := false)
     (allowInactivePrep : Bool := false) : Option (Array (Array F)) := do
   if !validatePreambleWithFloor sys batch maxLogDeg allowBelowFloor allowInactivePrep then none
@@ -354,26 +359,568 @@ def verifyBatchWithFloor (sys : StarkSystem) (batch : BatchProof)
 /-- Verify a full `BatchProof` against `sys` under production security-floor and
 active-preprocessed enforcement, returning the concatenated public claims on acceptance. -/
 def verifyBatch (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup) : Option (Array (Array F)) :=
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree) : Option (Array (Array F)) :=
   verifyBatchWithFloor sys batch maxLogDeg false false
 
-/-- Byte-level Multi-STARK batch verifier with explicit test-harness waivers. -/
+/-- The parameters reach `128` provable unique-decoding query bits
+(`stark_key::security`, `Aiur.provableUdMillibits ≥ 128000`). -/
+def udBits128Ok (p : StarkParams) : Bool :=
+  match Aiur.provableUdMillibits ⟨p.logBlowup, p.capHeight⟩
+      ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩ with
+  | some mb => decide (Aiur.minProvableSecurityBits128 * 1000 ≤ mb)
+  | none => false
+
+/-- The lookups of all circuits of the key (`StarkVerifier::lookups_total`). -/
+def lookupsTotal (sys : StarkSystem) : Nat :=
+  sys.circuits.foldl (fun acc c => acc + c.lookups.size) 0
+
+/-- The longest lookup message of the key, at least `3` (`StarkVerifier::message_len_max`,
+`stark_key::admission`'s `max(3, longest lookup message)`). -/
+def messageLenMax (sys : StarkSystem) : Nat :=
+  sys.circuits.foldl (fun acc c => c.lookups.foldl (fun a l => max a l.args.size) acc) 3
+
+/-- The lookup messages of a batch of `MAX_BATCH_SHARDS` shards at the largest trace height
+`2^(31 - logBlowup)` (`StarkSystem.unpinnedMaxLogDegree`) with every circuit active, one claim per
+shard, and the `2 · MAX_CLOSURE_PAIRS` closure messages: `2^16 · (1 + 2^maxLogDegree · lookups) + 2^17`. -/
+def unpinnedItems (sys : StarkSystem) : Nat :=
+  MAX_BATCH_SHARDS * (1 + 2 ^ sys.unpinnedMaxLogDegree * lookupsTotal sys) +
+    2 * MAX_CLOSURE_PAIRS
+
+/-- The `β`, `γ` lookup rounds of CertiFRI's `Admissible.numericOk` at list size `1` and the
+Aiur bounds (`2^16` shards, one claim each, `2^17` messages, `messageLenMax`): `2 · items` and
+`2 · items · len` points, each at most `Pinned.roundBudget`
+(`StarkVerifier::assert_unpinned_shards`, `stark_key::admission::unpinned_lookup_rounds_ok`). -/
+def unpinnedRoundsOk (sys : StarkSystem) : Bool :=
+  decide (2 * unpinnedItems sys ≤ Pinned.roundBudget) &&
+    decide (2 * unpinnedItems sys * messageLenMax sys ≤ Pinned.roundBudget)
+
+/-- **The rule for batches without stage-1 pinning**: exactly one shard, unless the parameters
+reach `128` unique-decoding query bits and the key's lookup rounds hold at `2^16` shards with list
+size `1` (`unpinnedRoundsOk`). Beyond the unique-decoding radius a stage-1 matrix may be close to
+several codewords; without pinning a prover chooses, per shard and after the lookup challenges,
+which codeword each shard follows, so cross-shard lookup balance needs either one shard or the
+unique-decoding regime, where the list size is `1`. The in-circuit verifier
+(`StarkVerifier::assert_row_budget`, `assert_unpinned_shards`) and `stark_key`
+(`security::check_unpinned_batch`) enforce the same rule. -/
+def unpinnedShardsOk (sys : StarkSystem) (shards : Nat) : Bool :=
+  shards == 1 || (udBits128Ok sys.params && unpinnedRoundsOk sys)
+
+/-- Byte-level Multi-STARK batch verifier for keys without stage-1 pinning, with explicit
+test-harness waivers. A batch is accepted only under `unpinnedShardsOk`. -/
 def verifyBatchBytesWithFloor (vkBytes claimsBytes proofBytes : ByteArray)
     (maxLogDeg? : Option Nat := none)
     (allowBelowFloor : Bool := false)
     (allowInactivePrep : Bool := false) : Bool :=
   match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
   | .ok sys, .ok expectedClaims, .ok batch =>
-    let maxLog := maxLogDeg?.getD (32 - sys.params.logBlowup)
+    let maxLog := maxLogDeg?.getD sys.unpinnedMaxLogDegree
     match verifyBatchWithFloor sys batch maxLog allowBelowFloor allowInactivePrep with
-    | some foundClaims => foundClaims == expectedClaims
+    | some foundClaims =>
+      foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
     | none => false
   | _, _, _ => false
 
-/-- End-to-end production byte-level Multi-STARK batch verifier (`vkBytes`, `claimsBytes`, `proofBytes`),
-strictly enforcing the Aiur 128-bit security floor and rejecting inactive preprocessed circuits. -/
-def verifyBatchBytes (vkBytes claimsBytes proofBytes : ByteArray)
+/-- Production byte-level Multi-STARK batch verifier for keys without stage-1 pinning, strictly
+enforcing the Aiur 128-bit security floor, rejecting inactive preprocessed circuits, and
+accepting several shards only under `unpinnedShardsOk`. -/
+def verifyBatchBytesUnpinned (vkBytes claimsBytes proofBytes : ByteArray)
     (maxLogDeg? : Option Nat := none) : Bool :=
   verifyBatchBytesWithFloor vkBytes claimsBytes proofBytes maxLogDeg? false false
+
+/-- **End-to-end production byte-level Multi-STARK batch verifier** (`vkBytes`, `claimsBytes`,
+`proofBytes`). A key that `StarkSystem.fromBytes` accepts has the stage-1 pinning flag `0` and is
+verified by `verifyBatchBytesUnpinned`; every other key by the pinned verifier
+`Pinned.verifyBatchBytesPinned` (CertiFRI's `Profile.verifyBytesPinned` under the key's Aiur
+profile), which rejects every key without the flag. `maxLogDeg?` applies to the unpinned
+verifier only; the pinned one bounds trace heights by the key's system and row budgets. -/
+def verifyBatchBytes (vkBytes claimsBytes proofBytes : ByteArray)
+    (maxLogDeg? : Option Nat := none) : Bool :=
+  match StarkSystem.fromBytes vkBytes with
+  | .ok _ => verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg?
+  | .error _ => Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes
+
+/-- Compute the PCS `ClaimShape` of shard `p` under `sys` (independent of the OOD point `ζ`). -/
+def shardPcsShape (sys : StarkSystem) (p : ShardProof) : Fri.ClaimShape :=
+  let activeIndices := activeCircuitIndices p.active
+  let s1 := (activeIndices.toList.zipIdx).map fun (ci, pos) =>
+    let c := sys.circuits.getD ci default
+    { logDegree := p.logDegrees.getD pos 0, width := c.mainWidth, numPoints := 2 }
+  let s2 := (activeIndices.toList.zipIdx).map fun (ci, pos) =>
+    let c := sys.circuits.getD ci default
+    { logDegree := p.logDegrees.getD pos 0, width := c.stage2Width, numPoints := 2 }
+  let q := (activeIndices.toList.zipIdx).map fun (ci, pos) =>
+    let c := sys.circuits.getD ci default
+    { logDegree := p.logDegrees.getD pos 0, width := 3 * c.quotientDegree, numPoints := 1 }
+  let base : Fri.ClaimShape := [s1, s2, q]
+  match sys.preprocessedCommit.bind fun cap => cap[0]? with
+  | none => base
+  | some _ =>
+    let prep := (List.range sys.circuits.size).filterMap fun ci =>
+      if (sys.preprocessedIndices.getD ci none).isNone then none
+      else
+        let c := sys.circuits.getD ci default
+        match activeIndices.toList.idxOf? ci with
+        | some pos =>
+          some { logDegree := p.logDegrees.getD pos 0, width := c.preprocessedWidth, numPoints := 2 }
+        | none =>
+          some { logDegree := Nat.log2 c.preprocessedHeight, width := c.preprocessedWidth, numPoints := 1 }
+    base ++ [prep]
+
+/-- Tier-2 tensor challenge cap check (`kCol + kOpen ≤ 32`, matching
+`CertiFri.Stark.defaultTensorChallengeCap`) for one shard proof. -/
+def shardTensorChallengeCapOk (sys : StarkSystem) (p : ShardProof) : Bool :=
+  let shape := shardPcsShape sys p
+  let kCol := Fri.tensorNumChallenges (Fri.maxWidth shape)
+  let kOpen := Fri.tensorNumChallenges (Fri.maxOpeningsPerHeight sys.params.logBlowup shape)
+  decide (kCol + kOpen ≤ 32)
+
+/-- Production batch verifier with explicit Tier-2 tensor challenge cap enforcement
+(`kCol + kOpen ≤ 32` for every shard, matching `CertiFri.Stark.tensorCapOk`). -/
+def verifyBatchTensorCapped (sys : StarkSystem) (batch : BatchProof)
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree) : Option (Array (Array F)) :=
+  if batch.proofs.all (shardTensorChallengeCapOk sys) then
+    verifyBatch sys batch maxLogDeg
+  else
+    none
+
+/-- Byte-level batch verifier for keys without stage-1 pinning with explicit Tier-2 tensor
+challenge cap enforcement (`kCol + kOpen ≤ 32` for every shard) and the unpinned shard rule
+(`unpinnedShardsOk`). -/
+def verifyBatchBytesTensorCappedUnpinned (vkBytes claimsBytes proofBytes : ByteArray)
+    (maxLogDeg? : Option Nat := none) : Bool :=
+  match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
+  | .ok sys, .ok expectedClaims, .ok batch =>
+    let maxLog := maxLogDeg?.getD sys.unpinnedMaxLogDegree
+    match verifyBatchTensorCapped sys batch maxLog with
+    | some foundClaims =>
+      foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
+    | none => false
+  | _, _, _ => false
+
+/-- End-to-end production byte-level batch verifier with explicit Tier-2 tensor challenge cap
+enforcement on keys without stage-1 pinning (`verifyBatchBytesTensorCappedUnpinned`), and the
+pinned verifier `Pinned.verifyBatchBytesPinned` on every other key, as in `verifyBatchBytes`. -/
+def verifyBatchBytesTensorCapped (vkBytes claimsBytes proofBytes : ByteArray)
+    (maxLogDeg? : Option Nat := none) : Bool :=
+  match StarkSystem.fromBytes vkBytes with
+  | .ok _ => verifyBatchBytesTensorCappedUnpinned vkBytes claimsBytes proofBytes maxLogDeg?
+  | .error _ => Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes
+
+private theorem option_bind_eq_some_v {α β : Type} {o : Option α} {f : α → Option β} {b : β}
+    (h : o.bind f = some b) : ∃ a, o = some a ∧ f a = some b := by
+  cases o with
+  | none => cases h
+  | some a => exact ⟨a, rfl, h⟩
+
+private theorem ite_none_bind_eq_some_v {c : Prop} [Decidable c] {α β : Type} {f : α → Option β}
+    {rest : Option β} {r : β} (h : (if c then (none : Option α) >>= f else rest) = some r) :
+    ¬ c ∧ rest = some r := by
+  by_cases hc : c
+  · simp [hc] at h
+  · simp only [hc, ↓reduceIte] at h; exact ⟨hc, h⟩
+
+private theorem pushOpenedRound_toList (vals : Array EF) (round : OpenedRound) :
+    (pushOpenedRound vals round).toList =
+      vals.toList ++ round.toList.flatMap fun mat => mat.toList.flatMap Array.toList := by
+  unfold pushOpenedRound
+  rw [← Array.foldl_toList]
+  have hpt : ∀ (l : List EF) (acc : Array EF),
+      (l.foldl (fun a v => a.push v) acc).toList = acc.toList ++ l := by
+    intro l
+    induction l with
+    | nil => intro acc; simp
+    | cons v vs ih =>
+      intro acc
+      rw [List.foldl_cons, ih, Array.toList_push, List.append_assoc]
+      rfl
+  have hmat : ∀ (l : List (Array EF)) (acc : Array EF),
+      (l.foldl (fun a pt => pt.foldl (fun a' v => a'.push v) a) acc).toList =
+        acc.toList ++ l.flatMap Array.toList := by
+    intro l
+    induction l with
+    | nil => intro acc; simp
+    | cons pt pts ih =>
+      intro acc
+      rw [List.foldl_cons, ih, ← Array.foldl_toList, hpt, List.flatMap_cons, List.append_assoc]
+  have hrnd : ∀ (l : List (Array (Array EF))) (acc : Array EF),
+      (l.foldl (fun a mat => mat.foldl (fun a' pt => pt.foldl (fun a'' v => a''.push v) a') a) acc).toList =
+        acc.toList ++ l.flatMap fun mat => mat.toList.flatMap Array.toList := by
+    intro l
+    induction l with
+    | nil => intro acc; simp
+    | cons mat mats ih =>
+      intro acc
+      rw [List.foldl_cons, ih, ← Array.foldl_toList, hmat, List.flatMap_cons, List.append_assoc]
+  exact hrnd round.toList vals
+
+/-- Exact flattened evaluation list produced by `buildPcsInputsWithOpts?`. -/
+theorem buildPcsInputsWithOpts?_values_toList {sys : StarkSystem} {activeIndices : Array Nat}
+    {proof : ShardProof} {zeta : EF} {allowInactivePrep : Bool}
+    {shape : Fri.ClaimShape} {commits : Array D} {points values : Array EF}
+    (h : buildPcsInputsWithOpts? sys activeIndices proof zeta allowInactivePrep =
+      some (shape, commits, points, values)) :
+    values.toList =
+      (proof.stage1OpenedValues.toList.flatMap fun mat => mat.toList.flatMap Array.toList) ++
+      (proof.stage2OpenedValues.toList.flatMap fun mat => mat.toList.flatMap Array.toList) ++
+      (proof.quotientOpenedValues.toList.flatMap fun mat => mat.toList.flatMap Array.toList) ++
+      match proof.preprocessedOpenedValues with
+      | some prep => prep.toList.flatMap fun mat => mat.toList.flatMap Array.toList
+      | none => [] := by
+  unfold buildPcsInputsWithOpts? at h
+  dsimp only at h
+  obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+  obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+  obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  cases hpc : sys.preprocessedCommit <;> cases hpo : proof.preprocessedOpenedValues <;>
+    simp only [hpc, hpo] at h
+  · have h' := Option.some.inj h
+    simp only [Prod.mk.injEq] at h'
+    obtain ⟨_, _, _, rfl⟩ := h'
+    simp [pushOpenedRound_toList, List.append_assoc]
+  · cases h
+  · cases h
+  · obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+    obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+    obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+    obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+    obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+    have h' := Option.some.inj h
+    simp only [Prod.mk.injEq] at h'
+    obtain ⟨_, _, _, rfl⟩ := h'
+    simp [pushOpenedRound_toList, List.append_assoc]
+
+private theorem claimRefs_length_v (logBlowup : Nat) (shape : Fri.ClaimShape) :
+    (Fri.claimRefs logBlowup shape).length =
+      ((Fri.pointRefs logBlowup shape).map (·.width)).sum := by
+  unfold Fri.claimRefs
+  rw [List.length_map, List.length_zipIdx, List.length_flatMap]
+  have h : ∀ (l : List Fri.PointRef) (k : Nat),
+      ((l.zipIdx k).map (fun x => x.1.width)).sum = (l.map (·.width)).sum := by
+    intro l
+    induction l with
+    | nil => intro _; simp
+    | cons p ps ih =>
+      intro k
+      simp only [List.zipIdx_cons, List.map_cons, List.sum_cons]
+      rw [ih (k + 1)]
+  simpa [List.length_map, List.length_range] using h (Fri.pointRefs logBlowup shape) 0
+
+private theorem openingRefs_go_valueEnd_le :
+    ∀ (ps : List Fri.PointRef) (ptIdx valStart : Nat) (o : Fri.OpeningRef),
+      o ∈ Fri.openingRefs.go ps ptIdx valStart →
+      o.valueStart + o.width ≤ valStart + (ps.map (·.width)).sum
+  | [], _, _, _, h => nomatch h
+  | p :: ps, ptIdx, valStart, o, h => by
+    simp only [Fri.openingRefs.go, List.mem_cons] at h
+    rcases h with rfl | hmem
+    · simp only [List.map_cons, List.sum_cons]
+      omega
+    · have ih := openingRefs_go_valueEnd_le ps (ptIdx + 1) (valStart + p.width) o hmem
+      simp only [List.map_cons, List.sum_cons]
+      omega
+
+private theorem openingRefs_valueEnd_le (logBlowup : Nat) (shape : Fri.ClaimShape)
+    {o : Fri.OpeningRef} (ho : o ∈ Fri.openingRefs logBlowup shape) :
+    o.valueStart + o.width ≤ (Fri.claimRefs logBlowup shape).length := by
+  rw [claimRefs_length_v]
+  simpa using openingRefs_go_valueEnd_le (Fri.pointRefs logBlowup shape) 0 0 o ho
+
+private theorem pointRefEntries_eq_openingRefs (logBlowup : Nat) (shape : Fri.ClaimShape) :
+    pointRefEntries logBlowup shape =
+      (Fri.openingRefs logBlowup shape).map fun o =>
+        (⟨o.batch, o.matrix, o.logHeight, o.width⟩, o.pointIdx, o.valueStart) := by
+  unfold pointRefEntries Fri.openingRefs
+  have hgo : ∀ (ps : List Fri.PointRef) (out : List (Fri.PointRef × Nat × Nat)) (ptIdx valOff : Nat),
+      (Id.run (forIn ps (out, ptIdx, valOff) fun p s =>
+        pure (.yield (s.1 ++ [(p, s.2.1, s.2.2)], s.2.1 + 1, s.2.2 + p.width)))).1 =
+        out ++ (Fri.openingRefs.go ps ptIdx valOff).map fun o =>
+          (⟨o.batch, o.matrix, o.logHeight, o.width⟩, o.pointIdx, o.valueStart) := by
+    intro ps
+    induction ps with
+    | nil => intro out ptIdx valOff; simp [Fri.openingRefs.go]
+    | cons p ps ih =>
+      intro out ptIdx valOff
+      rw [List.forIn_cons]
+      change (Id.run (forIn ps (out ++ [(p, ptIdx, valOff)], ptIdx + 1, valOff + p.width) fun p s =>
+        pure (.yield (s.1 ++ [(p, s.2.1, s.2.2)], s.2.1 + 1, s.2.2 + p.width)))).1 = _
+      rw [ih, Fri.openingRefs.go, List.map_cons, List.append_assoc]
+      rfl
+  simpa using hgo (Fri.pointRefs logBlowup shape) [] 0 0
+
+private theorem extract_eq_claimedRow (values : Array EF) (o : Fri.OpeningRef)
+    (hle : o.valueStart + o.width ≤ values.size) :
+    values.extract o.valueStart (o.valueStart + o.width) = Fri.claimedRow values o := by
+  unfold Fri.claimedRow
+  apply Array.ext
+  · simp [Array.size_extract]; omega
+  · intro i h1 h2
+    have hi : i < o.width := by simpa using h2
+    simp only [Array.getElem_extract, Array.getElem_ofFn, Array.getD_eq_getD_getElem?,
+      Array.getElem?_eq_getElem (by omega : o.valueStart + i < values.size), Option.getD_some]
+
+private theorem zipIdx_map_eq {α β : Type} (f : α → β) :
+    ∀ (l : List α) (k : Nat), (l.map f).zipIdx k = (l.zipIdx k).map fun p => (f p.1, p.2)
+  | [], _ => rfl
+  | _ :: xs, k => by simp [List.zipIdx_cons, zipIdx_map_eq f xs (k + 1)]
+
+private theorem list_foldl_congr_mem {α β : Type} (l : List α) (init : β) (f g : β → α → β)
+    (h : ∀ acc a, a ∈ l → f acc a = g acc a) : l.foldl f init = l.foldl g init := by
+  induction l generalizing init with
+  | nil => rfl
+  | cons a rest ih =>
+    rw [List.foldl_cons, List.foldl_cons, h init a (List.mem_cons_self ..)]
+    exact ih _ (fun acc x hx => h acc x (List.mem_cons_of_mem _ hx))
+
+private theorem reducedOpeningTensorLevel_eq (sched : Fri.TensorSchedule EF) (x : EF)
+    (points values : Array EF) (rows : Array (Array (Array F)))
+    (l : List Fri.OpeningRef)
+    (hbound : ∀ o ∈ l, o.valueStart + o.width ≤ values.size) :
+    reducedOpeningTensorLevel sched x points values rows
+        (l.map fun o => (⟨o.batch, o.matrix, o.logHeight, o.width⟩, o.pointIdx, o.valueStart)) =
+      Fri.reducedOpeningTensor sched x
+        (l.zipIdx.map fun (o, oIdx) =>
+          (oIdx, points.getD o.pointIdx 0, Fri.claimedRow values o,
+            Fri.openedRow rows o.batch o.matrix)) := by
+  unfold reducedOpeningTensorLevel Fri.reducedOpeningTensor
+  rw [zipIdx_map_eq, List.foldl_map, List.foldl_map]
+  apply list_foldl_congr_mem
+  intro acc ⟨o, oIdx⟩ hmem
+  have ho : o ∈ l := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hmem)
+  dsimp only
+  rw [extract_eq_claimedRow values o (hbound o ho)]
+  rfl
+
+/-- Express `verifyFriTensorWith` purely in terms of CertiFRI's public `Fri.levelOpenings`
+and `Fri.reducedOpeningsTensor` (eliminating private helpers), leaving only `widthsOk` as
+the difference from `Fri.verifyWithTensor`. -/
+theorem verifyFriTensorWith_eq_certifri_parts
+    {inputMmcs : Mmcs F D} {friMmcs : Mmcs EF D} {params : FriParams} {shape : Fri.ClaimShape}
+    {commitments : Array D} {points values : Array EF}
+    {proof : FriProof F EF D inputMmcs.MultiProof friMmcs.MultiProof}
+    {ch : TensorFriChallenges EF}
+    (hvals : values.size = (Fri.claimRefs params.logBlowup shape).length) :
+    verifyFriTensorWith inputMmcs friMmcs params shape commitments points values proof ch =
+      let n := Fri.logMaxHeight params.logBlowup shape
+      let rounds := Fri.numRounds params shape
+      let levelArr := Array.ofFn (n := rounds + 1) fun j =>
+        Fri.levelOpenings params.logBlowup shape n j.val
+      let results := Array.ofFn (n := params.numQueries) fun t =>
+        let idx := ch.indices.getD t.val 0
+        let rows := Fri.queryRows proof t.val
+        let ros := Fri.reducedOpeningsTensor (F := F) n rounds (fun j => levelArr.getD j [])
+          ch.schedule points values rows idx
+        let chain := Fri.foldChain (F := F) n ros (fun i => Fri.sibling proof i t.val)
+          ch.betas idx rounds
+        let distinct := (Fri.pointRefs params.logBlowup shape).zipIdx.all fun (p, pointIdx) =>
+          !(points.getD pointIdx 0 -
+            Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
+        let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
+        let finalOk := chain.1 ==
+          CertiFri.horner proof.finalPoly
+            (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
+        ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)
+      ch.powOk && ch.indices.size == params.numQueries
+        && (List.range params.numQueries).all (fun t => decide (ch.indices.getD t 0 < 2 ^ n))
+        && Fri.inputChecks inputMmcs params shape commitments proof.inputOpenings ch.indices
+        && results.all (·.ok)
+        && Fri.commitChecks friMmcs params.numQueries n rounds proof.commitPhaseCommits
+            proof.commitPhaseOpenings ch.indices (results.map (·.rows)) := by
+  unfold verifyFriTensorWith
+  dsimp only
+  let n := Fri.logMaxHeight params.logBlowup shape
+  let rounds := Fri.numRounds params shape
+  let toEntry : Fri.OpeningRef → Fri.PointRef × Nat × Nat := fun o =>
+    (⟨o.batch, o.matrix, o.logHeight, o.width⟩, o.pointIdx, o.valueStart)
+  have hgetD_ofFn : ∀ {α : Type} {m : Nat} (f : Fin m → α) (j : Nat) (d : α),
+      (Array.ofFn f).getD j d = if h : j < m then f ⟨j, h⟩ else d := by
+    intro α m f j d
+    rw [Array.getD_eq_getD_getElem?]
+    by_cases hj : j < m
+    · have hsz : j < (Array.ofFn f).size := by simpa using hj
+      rw [Array.getElem?_eq_getElem hsz, Option.getD_some, Array.getElem_ofFn]
+      simp [hj]
+    · have hsz : (Array.ofFn f).size ≤ j := by simp; omega
+      rw [Array.getElem?_eq_none hsz, Option.getD_none]
+      simp [hj]
+  have hlevel : ∀ j : Nat,
+      (Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+        (pointRefEntries params.logBlowup shape).filter fun (p, _, _) => p.logHeight + k.val == n).getD j [] =
+      ((Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+        Fri.levelOpenings params.logBlowup shape n k.val).getD j []).map toEntry := by
+    intro j
+    rw [hgetD_ofFn, hgetD_ofFn]
+    by_cases hj : j < rounds + 1
+    · simp only [hj, ↓reduceDIte, pointRefEntries_eq_openingRefs, Fri.levelOpenings]
+      rw [List.filter_map]
+      rfl
+    · simp only [hj, ↓reduceDIte, List.map_nil]
+  have hros : ∀ (t : Fin params.numQueries),
+      (Array.ofFn (n := rounds + 1) fun j =>
+        reducedOpeningTensorLevel ch.schedule
+          (Fri.cosetPoint (F := F) n j.val (ch.indices.getD t.val 0 >>> j.val))
+          points values (Fri.queryRows proof t.val)
+          ((Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+            (pointRefEntries params.logBlowup shape).filter fun (p, _, _) =>
+              p.logHeight + k.val == n).getD j.val [])) =
+      Fri.reducedOpeningsTensor (F := F) n rounds
+        (fun j => (Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+          Fri.levelOpenings params.logBlowup shape n k.val).getD j [])
+        ch.schedule points values (Fri.queryRows proof t.val) (ch.indices.getD t.val 0) := by
+    intro t
+    unfold Fri.reducedOpeningsTensor
+    congr 1
+    funext j
+    rw [hlevel j.val]
+    apply reducedOpeningTensorLevel_eq
+    intro o ho
+    rw [hgetD_ofFn] at ho
+    simp only [j.isLt, ↓reduceDIte] at ho
+    have hmem : o ∈ Fri.openingRefs params.logBlowup shape :=
+      (List.mem_filter.mp ho).1
+    rw [hvals]
+    exact openingRefs_valueEnd_le params.logBlowup shape hmem
+  have hres :
+      (Array.ofFn (n := params.numQueries) fun t =>
+        let idx := ch.indices.getD t.val 0
+        let rows := Fri.queryRows proof t.val
+        let ros := Array.ofFn (n := rounds + 1) fun j =>
+          reducedOpeningTensorLevel ch.schedule
+            (Fri.cosetPoint (F := F) n j.val (idx >>> j.val))
+            points values rows
+            ((Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+              (pointRefEntries params.logBlowup shape).filter fun (p, _, _) =>
+                p.logHeight + k.val == n).getD j.val [])
+        let chain := Fri.foldChain (F := F) n ros (fun i => Fri.sibling proof i t.val)
+          ch.betas idx rounds
+        let distinct := (Fri.pointRefs params.logBlowup shape).zipIdx.all fun (p, pointIdx) =>
+          !(points.getD pointIdx 0 -
+            Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
+        let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
+        let finalOk := chain.1 ==
+          CertiFri.horner proof.finalPoly
+            (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
+        ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)) =
+      (Array.ofFn (n := params.numQueries) fun t =>
+        let idx := ch.indices.getD t.val 0
+        let rows := Fri.queryRows proof t.val
+        let ros := Fri.reducedOpeningsTensor (F := F) n rounds
+          (fun j => (Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+            Fri.levelOpenings params.logBlowup shape n k.val).getD j [])
+          ch.schedule points values rows idx
+        let chain := Fri.foldChain (F := F) n ros (fun i => Fri.sibling proof i t.val)
+          ch.betas idx rounds
+        let distinct := (Fri.pointRefs params.logBlowup shape).zipIdx.all fun (p, pointIdx) =>
+          !(points.getD pointIdx 0 -
+            Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
+        let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
+        let finalOk := chain.1 ==
+          CertiFri.horner proof.finalPoly
+            (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
+        ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)) := by
+    congr 1
+    funext t
+    dsimp only
+    rw [hros t]
+  rw [hres]
+
+/-! ## Which verifier runs -/
+
+/-- On a key that `StarkSystem.fromBytes` accepts, `verifyBatchBytes` is the unpinned verifier. -/
+theorem verifyBatchBytes_of_fromBytes_ok {vkBytes : ByteArray} {sys : StarkSystem}
+    (hsys : StarkSystem.fromBytes vkBytes = .ok sys) (claimsBytes proofBytes : ByteArray)
+    (maxLogDeg? : Option Nat) :
+    verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? =
+      verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? := by
+  simp only [verifyBatchBytes, hsys]
+
+/-- **On a key with stage-1 pinning, `verifyBatchBytes` is the pinned verifier**: CertiFRI's key
+decoder and Ix's read the pinning flag at the same place (`Pinned.decodeKey_rawKeyFlagWord`), so
+`StarkSystem.fromBytes` rejects the key. -/
+theorem verifyBatchBytes_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key}
+    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+    (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat) :
+    verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? =
+      Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes := by
+  unfold verifyBatchBytes
+  split
+  · rename_i sys hsys
+    exact absurd hsys (Pinned.fromBytes_error_of_pinned hk hpin sys)
+  · rfl
+
+/-- `verifyBatchBytesTensorCapped` is the pinned verifier on a key with stage-1 pinning. -/
+theorem verifyBatchBytesTensorCapped_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key}
+    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+    (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat) :
+    verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes maxLogDeg? =
+      Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes := by
+  unfold verifyBatchBytesTensorCapped
+  split
+  · rename_i sys hsys
+    exact absurd hsys (Pinned.fromBytes_error_of_pinned hk hpin sys)
+  · rfl
+
+/-- **What acceptance means**: either the key decodes under `StarkSystem.fromBytes` (so its
+pinning flag is `0`) and the unpinned verifier accepts, or it does not and the pinned verifier
+accepts (so CertiFRI's decoder accepts the key with the pinning flag set). -/
+theorem verifyBatchBytes_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
+    {maxLogDeg? : Option Nat}
+    (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    (∃ sys, StarkSystem.fromBytes vkBytes = .ok sys ∧
+        verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) ∨
+      ((∀ sys, StarkSystem.fromBytes vkBytes ≠ .ok sys) ∧
+        Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) := by
+  unfold verifyBatchBytes at h
+  split at h
+  · rename_i sys hsys
+    exact Or.inl ⟨sys, hsys, h⟩
+  · rename_i e hsys
+    exact Or.inr ⟨fun sys hs => (by rw [hsys] at hs; cases hs), h⟩
+
+/-- **Acceptance without pinning**: the key, the claims and the batch decode, `verifyBatch`
+returns the expected claims, and the batch has exactly one shard unless the parameters reach
+`128` unique-decoding bits and the key's lookup rounds hold (`unpinnedRoundsOk`). -/
+theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
+    {maxLogDeg? : Option Nat}
+    (h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    ∃ sys batch expected found, StarkSystem.fromBytes vkBytes = .ok sys ∧
+      decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
+      verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
+      (found == expected) = true ∧
+      (batch.preamble.headers.size = 1 ∨
+        (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) := by
+  unfold verifyBatchBytesUnpinned verifyBatchBytesWithFloor at h
+  split at h
+  · rename_i sys expected batch hsys hcl hb
+    dsimp only at h
+    split at h
+    · rename_i found hfound
+      simp only [Bool.and_eq_true, unpinnedShardsOk, Bool.or_eq_true] at h
+      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1, h.2.imp (fun h1 => beq_iff_eq.mp h1) id⟩
+    · cases h
+  · cases h
+
+/-- **Acceptance with pinning**: on a key with the pinning flag set, `verifyBatchBytes` accepts
+exactly when Ix's key checks hold, the messages the proof carries (`Pinned.proofMessagesBytes`)
+and the batch pass Ix's batch checks, and CertiFRI's pinned byte verifier accepts the claims and
+those messages under the key's Aiur profile. -/
+theorem verifyBatchBytes_pinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
+    {maxLogDeg? : Option Nat} {key : CertiFri.P3.Wire.Key}
+    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+    (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    Pinned.keyOk key = true ∧
+      Pinned.batchPolicyOk key (Pinned.proofMessagesBytes proofBytes) proofBytes = true ∧
+      (Pinned.aiurProfile key).verifyBytesPinned vkBytes claimsBytes
+        (Pinned.proofMessagesBytes proofBytes) proofBytes = true := by
+  rw [verifyBatchBytes_of_pinned hk hpin] at h
+  obtain ⟨key', hk', hkey, hpol, hv⟩ := Pinned.verifyBatchBytesPinned_eq_true h
+  rw [hk] at hk'
+  cases hk'
+  exact ⟨hkey, hpol, hv⟩
 
 end Ix.Cert.MultiStark

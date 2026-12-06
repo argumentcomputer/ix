@@ -70,10 +70,10 @@ impl Curve {
   pub const fn security_label(self) -> &'static str {
     match self {
       Self::Bls12381 => {
-        "~126–128b classical / 0b PQ (EIP-2537, AGM/q-SDH + Filecoin challenge_19 SRS; gnark ZK vs non-ZK final-kzg)"
+        "~113.44b Cheon q-SDH (Filecoin challenge_19 SRS) / ~126–128b exTNFS / 0b PQ (EIP-2537, native PLONK vs non-ZK final-kzg)"
       },
       Self::Bn254 => {
-        "~100b classical / 0b PQ (pre-Pectra EVM, AGM/q-SDH + Ignition SRS; gnark ZK vs non-ZK final-kzg)"
+        "~100b classical / 0b PQ (pre-Pectra EVM, AGM/q-SDH + Ignition SRS; native PLONK vs non-ZK final-kzg)"
       },
     }
   }
@@ -116,8 +116,8 @@ pub type G1ProjectiveOf<C> = Projective<<C as KzgCurve>::G1Config>;
 pub type G2AffineOf<C> = Affine<<C as KzgCurve>::G2Config>;
 pub type G2ProjectiveOf<C> = Projective<<C as KzgCurve>::G2Config>;
 
-/// Sealed curve descriptor unifying BN254 and BLS12-381 across KZG, recursive
-/// verification, and compression pipelines.
+/// Sealed curve descriptor unifying BN254 and BLS12-381 across the KZG backend
+/// and the compression stages.
 pub trait KzgCurve:
   sealed::Sealed
   + CudaCurveSupport
@@ -180,16 +180,10 @@ pub trait KzgCurve:
   const FR_MONT_ONE: [u64; 4];
   const FR_MONT_R2: [u64; 4];
 
-  /// Recursive native-field / curve / pairing geometry.
+  /// Base-field and G1 subgroup geometry.
   const FQ_BYTES: usize = Self::G1_COMPRESSED_BYTES;
-  const FQ_GADGET_LIMBS: usize;
-  const POINT_LIMB_BYTES: usize;
-  const CURVE_B: u64;
   const HAS_COFACTOR: bool;
   const SUBGROUP_CHECK_SEED: u64;
-  const COMPRESSED_BIG_ENDIAN: bool;
-  const COMPRESSED_SIGN_MASK: u8;
-  const COMPRESSED_FLAG_MASK: u8;
 
   /// Domain separation and binary framing constants.
   const VERIFIER_PARAMS_VERSION: u64;
@@ -202,29 +196,10 @@ pub trait KzgCurve:
   const PUBLIC_SETUP_DOMAIN: &'static [u8];
   const DEV_TAU_DOMAIN: &'static [u8];
   const VALIDATION_DOMAIN: &'static [u8];
-  const KZG_VERIFIER_MAGIC: &'static [u8; 8];
-  const RECURSIVE_VERIFIER_MAGIC: &'static [u8; 8];
-  const RECURSIVE_FRONTEND_VERSION: &'static [u8];
-  const FIRST_VK_LABEL: &'static [u8];
-  const FIXED_CACHE_DOMAIN: &'static [u8];
-  const OUTER_SEED: &'static [u8];
-  const OUTER_VK_VERSION: u32;
-  const OUTER_VK_NAMESPACE: &'static str;
-  const RECURSIVE_PROOF_TAG: &'static [u8; 8];
-  const PLONK_PROOF_TAG: &'static [u8; 8];
-  const GROTH16_PROOF_TAG: &'static [u8; 8];
-  const PLONK_SRS_MAGIC: &'static [u8; 8];
-  const PLONK_SRS_FORMAT: &'static str;
-  const PLONK_VK_FORMAT: &'static str;
   const PLONK_ANCHOR_BYTES: usize;
-  const GROTH16_PROOF_BYTES_NO_COMMIT: usize;
-  const GROTH16_PROOF_BYTES_WITH_COMMIT: usize;
 
   /// Endomorphism cube root of unity `beta` in `Fq` when `HAS_COFACTOR` is true.
   fn endo_beta() -> Option<Self::Fq>;
-
-  /// Encode a G1 point in EVM precompile format (64B BN254 / 128B EIP-2537 BLS12-381).
-  fn encode_g1_evm(point: G1AffineOf<Self>) -> Vec<u8>;
 
   /// Encode a G2 point for gnark `vk.json` and PLONK SRS export
   /// (128B uncompressed BE for BN254 / 96B compressed for BLS12-381).
@@ -282,14 +257,8 @@ impl KzgCurve for Bn254 {
   const FR_MONT_ONE: [u64; 4] = <Fr as Field>::ONE.0.0;
   const FR_MONT_R2: [u64; 4] = <ark_bn254::FrConfig as MontConfig<4>>::R2.0;
 
-  const FQ_GADGET_LIMBS: usize = 4;
-  const POINT_LIMB_BYTES: usize = 16;
-  const CURVE_B: u64 = 3;
   const HAS_COFACTOR: bool = false;
   const SUBGROUP_CHECK_SEED: u64 = 0;
-  const COMPRESSED_BIG_ENDIAN: bool = false;
-  const COMPRESSED_SIGN_MASK: u8 = 0x80;
-  const COMPRESSED_FLAG_MASK: u8 = 0x00;
 
   const VERIFIER_PARAMS_VERSION: u64 = 0x424e0001;
   const COMPACT_MAGIC: &'static [u8; 4] = b"KBN1";
@@ -305,37 +274,10 @@ impl KzgCurve for Bn254 {
   const DEV_TAU_DOMAIN: &'static [u8] = b"multi-stark/kzg/bn254/dev-srs";
   const VALIDATION_DOMAIN: &'static [u8] =
     b"multi-stark/kzg/bn254/srs-validate/v4";
-  const KZG_VERIFIER_MAGIC: &'static [u8; 8] = b"IXBNKV02";
-  const RECURSIVE_VERIFIER_MAGIC: &'static [u8; 8] = b"IXBNRV02";
-  const RECURSIVE_FRONTEND_VERSION: &'static [u8] =
-    b"init-kzg-recursive/bn254/frontend/v1";
-  const FIRST_VK_LABEL: &'static [u8] =
-    b"init-fri-kzg-bn254/v1/development-srs/quotient2";
-  const FIXED_CACHE_DOMAIN: &'static [u8] = b"ix/kzg-fixed-cache/bn254/v1";
-  const OUTER_SEED: &'static [u8] = b"init-kzg-recursive-bn254-v1";
-  const OUTER_VK_VERSION: u32 = 7;
-  const OUTER_VK_NAMESPACE: &'static str = "init-kzg-recursive-bn254-profile";
-  const RECURSIVE_PROOF_TAG: &'static [u8; 8] = b"IXBN\0\0\0\x01";
-  const PLONK_PROOF_TAG: &'static [u8; 8] = b"IXBN\0\0\0\x02";
-  const GROTH16_PROOF_TAG: &'static [u8; 8] = b"IXBN\0\0\0\x03";
-  const PLONK_SRS_MAGIC: &'static [u8; 8] = b"IXBPSR01";
-  const PLONK_SRS_FORMAT: &'static str = "ix-bn254-plonk-srs-export-v2";
-  const PLONK_VK_FORMAT: &'static str = "ix-bn254-plonk-vk-v1";
   const PLONK_ANCHOR_BYTES: usize = 320;
-  const GROTH16_PROOF_BYTES_NO_COMMIT: usize = 164;
-  const GROTH16_PROOF_BYTES_WITH_COMMIT: usize = 196;
 
   fn endo_beta() -> Option<Self::Fq> {
     None
-  }
-
-  fn encode_g1_evm(point: G1AffineOf<Self>) -> Vec<u8> {
-    use ark_ec::AffineRepr;
-    if point.is_zero() {
-      return vec![0; 64];
-    }
-    [point.x.into_bigint().to_bytes_be(), point.y.into_bigint().to_bytes_be()]
-      .concat()
   }
 
   fn encode_g2_vk(point: &G2AffineOf<Self>) -> Vec<u8> {
@@ -422,14 +364,8 @@ impl KzgCurve for Bls12381 {
   const FR_MONT_ONE: [u64; 4] = <ark_bls12_381::Fr as Field>::ONE.0.0;
   const FR_MONT_R2: [u64; 4] = <ark_bls12_381::FrConfig as MontConfig<4>>::R2.0;
 
-  const FQ_GADGET_LIMBS: usize = 5;
-  const POINT_LIMB_BYTES: usize = 24;
-  const CURVE_B: u64 = 4;
   const HAS_COFACTOR: bool = true;
   const SUBGROUP_CHECK_SEED: u64 = 0xd201_0000_0001_0000;
-  const COMPRESSED_BIG_ENDIAN: bool = true;
-  const COMPRESSED_SIGN_MASK: u8 = 0x20;
-  const COMPRESSED_FLAG_MASK: u8 = 0x80;
 
   const VERIFIER_PARAMS_VERSION: u64 = 4;
   const COMPACT_MAGIC: &'static [u8; 4] = b"KQP4";
@@ -443,42 +379,10 @@ impl KzgCurve for Bls12381 {
     b"multi-stark/kzg/known-trapdoor-public-degree/v1";
   const DEV_TAU_DOMAIN: &'static [u8] = b"multi-stark/kzg/dev-srs";
   const VALIDATION_DOMAIN: &'static [u8] = b"multi-stark/kzg/srs-validate/v4";
-  const KZG_VERIFIER_MAGIC: &'static [u8; 8] = b"IXKZGV02";
-  const RECURSIVE_VERIFIER_MAGIC: &'static [u8; 8] = b"IXRECV02";
-  const RECURSIVE_FRONTEND_VERSION: &'static [u8] =
-    b"init-kzg-recursive/frontend/v1";
-  const FIRST_VK_LABEL: &'static [u8] =
-    b"init-fri-kzg-ordinary-v1/development-srs/quotient2";
-  const FIXED_CACHE_DOMAIN: &'static [u8] = b"ix/kzg-fixed-cache/v5";
-  const OUTER_SEED: &'static [u8] = b"init-kzg-recursive-v1";
-  const OUTER_VK_VERSION: u32 = 6;
-  const OUTER_VK_NAMESPACE: &'static str = "init-kzg-recursive-profile";
-  const RECURSIVE_PROOF_TAG: &'static [u8; 8] = b"IXCMP\0\0\x04";
-  const PLONK_PROOF_TAG: &'static [u8; 8] = b"IXCMP\0\0\x05";
-  const GROTH16_PROOF_TAG: &'static [u8; 8] = b"IXCMP\0\0\x06";
-  const PLONK_SRS_MAGIC: &'static [u8; 8] = b"IXPSRS01";
-  const PLONK_SRS_FORMAT: &'static str = "ix-bls12-381-plonk-srs-export-v2";
-  const PLONK_VK_FORMAT: &'static str = "ix-bls-plonk-vk-v1";
   const PLONK_ANCHOR_BYTES: usize = 240;
-  const GROTH16_PROOF_BYTES_NO_COMMIT: usize = 244;
-  const GROTH16_PROOF_BYTES_WITH_COMMIT: usize = 292;
 
   fn endo_beta() -> Option<Self::Fq> {
     Some(ark_bls12_381::g1::BETA)
-  }
-
-  fn encode_g1_evm(point: G1AffineOf<Self>) -> Vec<u8> {
-    use ark_ec::AffineRepr;
-    if point.is_zero() {
-      return vec![0; 128];
-    }
-    [
-      vec![0u8; 16],
-      point.x.into_bigint().to_bytes_be(),
-      vec![0u8; 16],
-      point.y.into_bigint().to_bytes_be(),
-    ]
-    .concat()
   }
 
   fn encode_g2_vk(point: &G2AffineOf<Self>) -> Vec<u8> {
@@ -566,6 +470,7 @@ pub(crate) fn read_g1_compressed_for<C: KzgCurve>(
 }
 
 /// Decode one validated BN254 G1 point with a unique compressed representation.
+#[cfg(test)]
 pub(crate) fn read_g1_compressed(
   input: &mut &[u8],
 ) -> Result<G1Affine, SerializationError> {

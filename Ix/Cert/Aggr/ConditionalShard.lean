@@ -1,32 +1,29 @@
-import Ix.IxVM.Consistency.TableValid
+import Ix.IxVM.Refinement.Claim
+import Ix.IxVM.Consistency.Keys
 import Ix.DynamicLink.Soundness
 import Ix.Aggr.Verification
 
-/-! # Conditional Shard Soundness Companion (`Ix.Cert.Aggr.ConditionalShard`)
+/-! # Conditional Shard Predicate Companion (`Ix.Cert.Aggr.ConditionalShard`)
 
-Companion generalization of frozen `IxVM.Consistency.CircuitComposed` (leaving every
-frozen file in `Ix/IxVM/` and `IxC/Kernel/` completely untouched!) that tracks:
-- assumed dependency leaves `A : Address → Prop` (discharged by aggregation Shapes `2–9`, `15`),
-- explicit user axiom sets `Ax : Address → Prop` (merged monotonically via `A7` across
-  pair/wrap/cross-binding/discharge shapes), and
-- Tier 2 `evalAssumptions` `EvalA : Ix.DynamicLink.EvalAssumption → Prop` (discharged leaf by
-  leaf via aggregation Shape `18` using Mode 2 `@Eq` `Claim.check` or Mode 3a Shape `17`
-  `DynamicLinkStatement` recording `LinkedCircuitEntry` under validators `12`/`13`; Mode 1
-  `Claim.eval` is disabled in 0.4).
+Circuit-agnostic predicate companion and shard-claim metadata (with zero dependency on the
+handwritten `IxVM` circuit):
+1. Grounded `EvalAssumption` dischargers (Shape `18` Mode 2 `@Eq` `Claim.check`, Mode 1 helper,
+   and Mode 3a Shape `17` `DynamicLinkStatement`),
+2. Implication-level combinators (`ConditionalChecked`, `ConditionalCheckedWithLinks`) tracking
+   explicit user axiom sets `Ax`, Tier 2 `evalAssumptions`, and Mode-3a `linkedCircuits`, and
+3. Shard-claim predicates (`InScopeConditionalTyping`, `ShardClaimSeeds`, `ShardClaimAssumptions`)
+   over a shared multi-tree `IxVM.Refinement.View`.
 
-When `A = ∅`, `Ax = ∅`, and `EvalA = ∅`, `ConditionalChecked` yields unconditional `TargetValid`,
-specializing directly to frozen `IxVM.Consistency.ComposedSpec` / `ConsistentReadOver` — giving
-a model in every set theory `∀ W [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W (claimedEnv env))`
-and guaranteeing no claimed constant has type `False`.
+(The handwritten-`IxVM` single-run and sharded composition bridges — `ComposedModelConclusion`,
+`ShardedComposedSpec`, `AcceptedCircuitRun`, `CircuitShardedComposed`, etc. — live in
+`Ix.Cert.Aggr.HandwrittenConditionalShardBridge`.)
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 -/
 
-universe u
-
 namespace Ix.Cert.Aggr
 
-open IxVM.Consistency IxVM.Refinement
+open IxVM.Refinement
 open Ix.DynamicLink
 open _root_.Aggr
 
@@ -230,69 +227,41 @@ theorem conditionalCheckedWithLinks_unconditional
     TargetValid b x :=
   hC (fun _ h => h.elim) (fun _ h => h.elim) (fun _ h => h.elim)
 
-/-! ## 3. Companion Bridge to Frozen `IxVM.Consistency.ComposedSpec` (`CircuitComposed`) -/
+/-! ## 3. Conditional Shard Claim Predicates over a Shared Multi-Tree `View` -/
 
-/-- Set-theoretic model conclusion for a set of claimed seeds `seeds : List Address` under
-binding `a : Address`, extracted directly from frozen `IxVM.Consistency.ComposedSpec`.
-Either a BLAKE3 collision occurred in `callsA ++ callsB`, OR there exists a verified role table
-`t` at `a` and a consistent environment extending `envT` that covers `seeds` and has a model in
-every set theory `∀ W [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W (claimedEnv env))`
-(so no claimed seed has type `False`). -/
-def ComposedModelConclusion (callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F))
-    (bytesA bytesB : ByteArray) (V : View) (a : Address) (seeds : List Address) : Prop :=
-  V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
-    ∃ (tb : ByteArray) (t : Ix.Kernel.RoleTable) (R : Ixon.Env)
-      (envT : Ix.Kernel.Env .anon),
-      Hashed callsB tb ∧
-      Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t ∧
-      AllBound t ∧ LoadedBy callsB R ∧ TableShape.{u} t (fun _ => True) R envT ∧
-      ConsistentReadOver.{u} callsA t R envT seeds
+/-- **Conditional typing claims covered by shard partition composition:**
+`check` or `checkEnv` claims with no user axioms (`ctx.axioms = none`), not a literal class
+(`ctx.literalClass = false`), uniform table-validation mode (`ctx.bindingAssumed = assumed`,
+matching validator `3` when `assumed = false` or validator `4` when `assumed = true`), and an
+arbitrary optional assumption tree (`asm : Option Address`). -/
+def InScopeConditionalTyping (assumed : Bool) : Ix.Claim → Prop
+  | .check ctx _ _ =>
+    ctx.axioms = none ∧ ctx.literalClass = false ∧ ctx.bindingAssumed = assumed
+  | .checkEnv ctx _ _ =>
+    ctx.axioms = none ∧ ctx.literalClass = false ∧ ctx.bindingAssumed = assumed
+  | _ => False
 
-/-- **Specialization Theorem (`composedModelConclusion_of_composedSpec`):**
-Any unconditional in-scope `check`/`checkEnv` claim (no user axioms, no assumed leaves, no eval
-assumptions) paired with its `binding` claim under frozen `IxVM.Consistency.ComposedSpec`
-immediately satisfies `ComposedModelConclusion` — and hence `∀ W [SetTheory W], Nonempty (Model W _)`
-and `seeds_not_false`! -/
-theorem composedModelConclusion_of_composedSpec
-    {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {dA dB : Digest}
-    (hComp : ComposedSpec.{u} callsA callsB dA dB)
-    {bytesB : ByteArray} {spec a : Address}
-    (hdeB : Ix.Claim.de bytesB = .ok (.binding spec a))
-    (hdB : packDigest (Address.blake3Pure bytesB) = dB)
-    {bytesA : ByteArray} {cA : Ix.Claim}
-    (hdeA : Ix.Claim.de bytesA = .ok cA)
-    (hdA : packDigest (Address.blake3Pure bytesA) = dA)
-    (hsc : InScopeTyping cA)
-    {ctx : Ix.ClaimContext} (hctx : cA.context? = some ctx) (hba : ctx.binding = a)
-    {V : View} {seeds : List Address} (hseeds : ClaimSeeds cA V seeds) :
-    ComposedModelConclusion.{u} callsA callsB bytesA bytesB V a seeds :=
-  hComp bytesB spec a hdeB hdB bytesA cA hdeA hdA hsc ctx hctx hba V seeds hseeds
+/-- **A shard claim's claimed seeds in a shared multi-tree view `V`:**
+- for `.check _ a _`, `seeds = [a]`;
+- for `.checkEnv _ root _`, `V.trees` holds a tree `t` with `treeRoot t = root` and
+  `seeds = treeLeaves t`. -/
+def ShardClaimSeeds : Ix.Claim → View → List Address → Prop
+  | .check _ a _, _, seeds => seeds = [a]
+  | .checkEnv _ root _, V, seeds =>
+    ∃ t ∈ V.trees, treeRoot t = root ∧ seeds = treeLeaves t
+  | _, _, _ => False
 
-/-- **No Claimed Constant Has Type `False` (via frozen `ConsistentReadOver.seeds_not_false`):**
-From `ComposedModelConclusion` (in the no-collision branch), every set theory `W` models the
-claimed environment and `SeedsNotFalse callsA t R seeds` holds. -/
-theorem composedModelConclusion_no_false (W : Type u) [Ix.Kernel.SetTheory W]
-    {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
-    {bytesA bytesB : ByteArray} {V : View} {a : Address} {seeds : List Address}
-    (h : ComposedModelConclusion.{u} callsA callsB bytesA bytesB V a seeds) :
-    V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
-      ComposedWith.{u} (fun t R _ => SeedsNotFalse callsA t R seeds) callsB a := by
-  rcases h with hcol | ⟨tb, t, R, envT, htb, ht, hall, hload, hshape, hread⟩
-  · exact Or.inl hcol
-  · exact Or.inr ⟨tb, t, R, envT, htb, ht, hall, hload, hshape,
-      ConsistentReadOver.seeds_not_false W hread⟩
-
-/-- **Every Claimed Constant's Stored Type Is Inhabited in Every Model:**
-Via frozen `ConsistentReadOver.seeds_inhabited`. -/
-theorem composedModelConclusion_seeds_inhabited
-    {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
-    {bytesA bytesB : ByteArray} {V : View} {a : Address} {seeds : List Address}
-    (h : ComposedModelConclusion.{u} callsA callsB bytesA bytesB V a seeds) :
-    V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
-      ComposedWith.{u} (fun t R _ => SeedsInhabited.{u} callsA t R seeds) callsB a := by
-  rcases h with hcol | ⟨tb, t, R, envT, htb, ht, hall, hload, hshape, hread⟩
-  · exact Or.inl hcol
-  · exact Or.inr ⟨tb, t, R, envT, htb, ht, hall, hload, hshape,
-      ConsistentReadOver.seeds_inhabited hread⟩
+/-- **A shard claim's assumed leaves in a shared multi-tree view `V`:**
+- when `asm = none`, `asms = []`;
+- when `asm = some root`, `V.trees` holds a tree `t` with `treeRoot t = root` and
+  `asms = treeLeaves t`. -/
+def ShardClaimAssumptions : Ix.Claim → View → List Address → Prop
+  | .check _ _ none, _, asms => asms = []
+  | .check _ _ (some root), V, asms =>
+    ∃ t ∈ V.trees, treeRoot t = root ∧ asms = treeLeaves t
+  | .checkEnv _ _ none, _, asms => asms = []
+  | .checkEnv _ _ (some root), V, asms =>
+    ∃ t ∈ V.trees, treeRoot t = root ∧ asms = treeLeaves t
+  | _, _, _ => False
 
 end Ix.Cert.Aggr

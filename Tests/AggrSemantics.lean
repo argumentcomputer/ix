@@ -20,7 +20,7 @@ open LSpec Aiur
 
 namespace Tests.Aggr
 
-open Tests.ProofHelpers (expectOk expectErr recCommitParams innerFri u64le)
+open Tests.ProofHelpers (recCommitParams innerFri u64le)
 
 private def canonicalTree (leaves : Array Address) : Ix.AssumptionTree :=
   (Ix.AssumptionTree.canonical leaves).get!
@@ -478,7 +478,7 @@ def semanticSuite : IO UInt32 := do
     | .ok _ => false
 
   -- Dynamic circuit linking: Mode 3a isolation, wire round-trips, CodecTag injectivity,
-  -- H2 full-tuple allowlist pinning, M6 bridge.binding & VerifyCmd CLI dispatch.
+  -- full-tuple allowlist pinning, bridge.binding & VerifyCmd CLI dispatch.
   let dlVk := Address.blake3 "dynlink-ext-vk".toUTF8
   let dlOtherVk := Address.blake3 "dynlink-other-vk".toUTF8
   let dlTarget := Address.blake3 "dynlink-target".toUTF8
@@ -576,7 +576,15 @@ def semanticSuite : IO UInt32 := do
     (match Ix.Cli.ClaimPolicy.refusalDynamicBytes defaultPolicy dlStmtBytes none with
       | .ok (some _) => true | _ => false)
   let tier1AllowPolicy : Ix.Cli.ClaimPolicy.Policy :=
-    match Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:7" with
+    match Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:7:2:1" with
+    | .ok entry => { allowedDynamicCircuits := #[entry] }
+    | .error _ => {}
+  let tier1PairAllowPolicy : Ix.Cli.ClaimPolicy.Policy :=
+    match Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:7:8:8" with
+    | .ok entry => { allowedDynamicCircuits := #[entry] }
+    | .error _ => {}
+  let tier1SingleAllowPolicy : Ix.Cli.ClaimPolicy.Policy :=
+    match Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:7:8:0" with
     | .ok entry => { allowedDynamicCircuits := #[entry] }
     | .error _ => {}
   let exactLinkedAllowPolicy : Ix.Cli.ClaimPolicy.Policy :=
@@ -624,18 +632,20 @@ def semanticSuite : IO UInt32 := do
     (Ix.Cli.ClaimPolicy.refusalLinkedClaim exactLinkedAllowPolicy dlLinkedClaim (some #[dlEntry])).toOption == some none &&
     (Ix.Cli.ClaimPolicy.refusalLinkedClaim explicitCodecLinkedAllowPolicy dlLinkedClaim (some #[dlEntry])).toOption == some none &&
     (Ix.Cli.ClaimPolicy.refusalDynamicBytes exactLinkedAllowPolicy dlLinkedBytes (some #[dlEntry])).toOption == some none &&
-    -- H2: VK-wide wildcard `<vk>` is strictly REJECTED by both parsers.
+    -- VK-wide `<vk>` and unpinned-arity `<vk>:<entry>` are strictly REJECTED by both parsers.
     (Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}").isOk == false &&
+    (Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:7").isOk == false &&
+    (Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:7:2").isOk == false &&
     (Ix.Cli.ClaimPolicy.parseAllowedLinkedCircuit s!"{dlVk}").isOk == false &&
     (Ix.Cli.ClaimPolicy.parseAllowedLinkedCircuit s!"{dlVk}:7").isOk == false &&
-    -- H2: Non-ixonAddrPair codecs are rejected by parseAllowedLinkedCircuit.
+    -- Non-ixonAddrPair codecs are rejected by parseAllowedLinkedCircuit.
     (Ix.Cli.ClaimPolicy.parseAllowedLinkedCircuit s!"{dlVk}:7:rawWords:{dlTarget}:{dlCert}:{dlEvalType}").isOk == false &&
     (Ix.Cli.ClaimPolicy.parseAllowedLinkedCircuit s!"{dlVk}:7:0:{dlTarget}:{dlCert}:{dlEvalType}").isOk == false &&
     (Ix.Cli.ClaimPolicy.parseAllowedLinkedCircuit s!"{dlVk}:7:2:{dlTarget}:{dlCert}:{dlEvalType}").isOk == false &&
-    -- H2: Tier-1 `--allow-dynamic-circuit <vk>:<entry>` CANNOT authorize Mode-3a LinkedClaim.
+    -- Tier-1 `--allow-dynamic-circuit <vk>:<entry>` CANNOT authorize Mode-3a LinkedClaim.
     (match Ix.Cli.ClaimPolicy.refusalLinkedClaim tier1AllowPolicy dlLinkedClaim (some #[dlEntry]) with
       | .ok (some msg) => msg.contains "--allow-linked-circuit" | _ => false) &&
-    -- H2: Wrong codec / targetConst / certConst / evalType are ALL rejected even when (vk, entry) matches.
+    -- Wrong codec / targetConst / certConst / evalType are ALL rejected even when (vk, entry) matches.
     (match Ix.Cli.ClaimPolicy.refusalLinkedClaim exactLinkedAllowPolicy wrongCodecClaim (some #[wrongCodecEntry]) with
       | .ok (some msg) => msg.contains "requires ixonAddrPair" | _ => false) &&
     (match Ix.Cli.ClaimPolicy.refusalLinkedClaim exactLinkedAllowPolicy wrongTargetClaim (some #[wrongTargetEntry]) with
@@ -644,7 +654,7 @@ def semanticSuite : IO UInt32 := do
       | .ok (some msg) => msg.contains "is not allowlisted" | _ => false) &&
     (match Ix.Cli.ClaimPolicy.refusalLinkedClaim exactLinkedAllowPolicy forgedMyPropClaim (some #[forgedMyPropEntry]) with
       | .ok (some msg) => msg.contains "is not allowlisted" | _ => false) &&
-    -- H2: Forged (myTrue, myFalse, MyProp) with certConst=Nat.zero cannot pass under either Tier-1 or Mode-3a allowlist.
+    -- Forged (myTrue, myFalse, MyProp) with certConst=Nat.zero cannot pass under either Tier-1 or Mode-3a allowlist.
     (match Ix.Cli.ClaimPolicy.refusalLinkedClaim tier1AllowPolicy forgedMyTrueMyFalseClaim (some #[forgedMyTrueMyFalseEntry]) with
       | .ok (some _) => true | _ => false) &&
     (match Ix.Cli.ClaimPolicy.refusalLinkedClaim exactLinkedAllowPolicy forgedMyTrueMyFalseClaim (some #[forgedMyTrueMyFalseEntry]) with
@@ -668,8 +678,15 @@ def semanticSuite : IO UInt32 := do
       | .ok (some msg) => msg.contains "is not allowlisted" | _ => false) &&
     -- Malformed --allow-dynamic-circuit specifiers fail closed.
     (Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit "not-hex").isOk == false &&
-    (Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:not-a-nat").isOk == false
-  -- M6: refusalDynamicLinkStatement enforces bridge.binding/customBinding and codec arities.
+    (Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:not-a-nat:2:1").isOk == false &&
+    (Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:7:not-a-nat:1").isOk == false &&
+    (Ix.Cli.ClaimPolicy.parseAllowedDynamicCircuit s!"{dlVk}:7:2:not-a-nat").isOk == false
+  -- refusalDynamicLinkStatement enforces bridge.binding/customBinding, codec arities,
+  -- and exact (nin, nout) pinning on both bridged and unbridged statements.
+  let dlStmtUnbridged : Ix.DynamicLink.DynamicLinkStatement :=
+    { dlStmt with bridge? := none }
+  let dlStmtRelabeled : Ix.DynamicLink.DynamicLinkStatement :=
+    { dlStmt with pubInputs := #[1], pubOutputs := #[2, 3], bridge? := none }
   let dlStmtCustomBinding : Ix.DynamicLink.DynamicLinkStatement :=
     { dlStmt with bridge? := some { dlBridge with binding := dlCustomBinding } }
   let dlStmtBadPairArity : Ix.DynamicLink.DynamicLinkStatement :=
@@ -695,131 +712,155 @@ def semanticSuite : IO UInt32 := do
   let tier1CustomBindingAllowPolicy : Ix.Cli.ClaimPolicy.Policy :=
     { tier1AllowPolicy with customBinding := true }
   let dynamicLinkStatementPolicyChecks : Bool :=
-    -- Default role binding + allowlisted (vk, entry) accepted for rawWords, 8+8 ixonAddrPair, 8+0 ixonAddrSingle.
+    -- Default role binding + allowlisted (vk, entry, nin, nout) accepted for rawWords, unbridged, 8+8 ixonAddrPair, 8+0 ixonAddrSingle.
     (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmt).toOption == some none &&
-    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtGoodPairArity).toOption == some none &&
-    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtGoodSingleArity).toOption == some none &&
-    -- Custom bridge.binding rejected without --allow-custom-binding or tableAdmitted.
+    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtUnbridged).toOption == some none &&
+    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1PairAllowPolicy dlStmtGoodPairArity).toOption == some none &&
+    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1SingleAllowPolicy dlStmtGoodSingleArity).toOption == some none &&
+    -- Relabeled (1 in, 2 out) unbridged statement with identical concatenated words [1,2,3] is rejected under (2,1) pin,
+    -- and refusal message does not echo the untrusted proof digest into a ready-to-paste --allow-dynamic-circuit flag.
+    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtRelabeled with
+      | .ok (some msg) =>
+        msg.contains "with 1 inputs, 2 outputs" &&
+        msg.contains "--allow-dynamic-circuit <vk>:<entry>:<nin>:<nout>" &&
+        !msg.contains s!"--allow-dynamic-circuit {dlVk}:7:1:2"
+      | _ => false) &&
+    -- Host VK validation gate (B3): when validatedVkDigests is enforced (as in verifyDynamicInputs),
+    -- an allowlisted VK digest without a host-validated Protocol v6 VK is refused.
+    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmt (validatedVkDigests := some #[]) with
+      | .ok (some msg) => msg.contains "--dynamic-vk"
+      | _ => false) &&
+    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmt (validatedVkDigests := some #[dlVk])).toOption == some none &&
+    -- Mismatched (8,8) statement is rejected under (2,1) pin.
+    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtGoodPairArity with
+      | .ok (some msg) => msg.contains "with 8 inputs, 8 outputs" | _ => false) &&
+    -- Custom bridge.binding rejected without --allow-custom-binding or a verified binding proof
+    -- (kernel tableAdmitted alone does NOT relax --allow-custom-binding).
     (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtCustomBinding with
       | .ok (some msg) => msg.contains "--allow-custom-binding" | _ => false) &&
-    -- Accepted when tableAdmitted or --allow-custom-binding is set.
-    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtCustomBinding (tableAdmitted := true)).toOption == some none &&
+    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtCustomBinding (tableAdmitted := true) with
+      | .ok (some msg) => msg.contains "--allow-custom-binding" | _ => false) &&
+    -- Accepted when bindingDischarged or --allow-custom-binding is set.
+    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtCustomBinding (bindingDischarged := true)).toOption == some none &&
     (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1CustomBindingAllowPolicy dlStmtCustomBinding).toOption == some none &&
     -- Wrong codec arities rejected (16-in/0-out predicate cannot pose as ixonAddrPair; 8-in/1-out cannot pose as ixonAddrSingle).
-    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtBadPairArity with
+    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1PairAllowPolicy dlStmtBadPairArity with
       | .ok (some msg) => msg.contains "8 pubInputs and 8 pubOutputs" | _ => false) &&
-    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtBadSingleArity with
+    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1SingleAllowPolicy dlStmtBadSingleArity with
       | .ok (some msg) => msg.contains "8 pubInputs and 0 pubOutputs" | _ => false)
-  -- M6: VerifyCmd CLI dispatch fails closed on <vk> wildcards and routes --dynamic-claim through ClaimPolicy.
+  -- VerifyCmd CLI dispatch fails closed on <vk> wildcards, unpinned arities, and relabeled I/O splits.
   let verifyCmdDynamicDispatchChecks ← do
     let tmpDir ← IO.FS.createTempDir
     try
       let linkedClaimFile := tmpDir / "linked.claim"
       let evalClaimFile := tmpDir / "eval.claim"
       let customDlFile := tmpDir / "custom-dl.claim"
+      let relabeledDlFile := tmpDir / "relabeled-dl.claim"
       let entryFile := tmpDir / "entry.bin"
       IO.FS.writeBinFile linkedClaimFile dlLinkedBytes
       IO.FS.writeBinFile evalClaimFile dlEvalBytes
       IO.FS.writeBinFile customDlFile (Ix.DynamicLink.serDynamicLink dlStmtCustomBinding)
+      IO.FS.writeBinFile relabeledDlFile (Ix.DynamicLink.serDynamicLink dlStmtRelabeled)
       IO.FS.writeBinFile entryFile dlEntryBytes
       let rcWildcard ← verifyCmd.validate ["--allow-dynamic-circuit", s!"{dlVk}"]
+      let rcUnpinnedArity ← verifyCmd.validate ["--allow-dynamic-circuit", s!"{dlVk}:7"]
       let rcDefaultLinked ← verifyCmd.validate ["--dynamic-claim", linkedClaimFile.toString, "--linked-entry", entryFile.toString]
-      let rcTier1OnLinked ← verifyCmd.validate ["--dynamic-claim", linkedClaimFile.toString, "--linked-entry", entryFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7"]
+      let rcTier1OnLinked ← verifyCmd.validate ["--dynamic-claim", linkedClaimFile.toString, "--linked-entry", entryFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7:2:1"]
       let rcEvalAssumed ← verifyCmd.validate ["--dynamic-claim", evalClaimFile.toString]
-      let rcCustomBinding ← verifyCmd.validate ["--dynamic-claim", customDlFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7"]
-      pure (rcWildcard != 0 && rcDefaultLinked != 0 && rcTier1OnLinked != 0 &&
-        rcEvalAssumed != 0 && rcCustomBinding != 0)
+      let rcCustomBinding ← verifyCmd.validate ["--dynamic-claim", customDlFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7:2:1"]
+      let rcRelabeledArity ← verifyCmd.validate ["--dynamic-claim", relabeledDlFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7:2:1"]
+      pure (rcWildcard != 0 && rcUnpinnedArity != 0 && rcDefaultLinked != 0 && rcTier1OnLinked != 0 &&
+        rcEvalAssumed != 0 && rcCustomBinding != 0 && rcRelabeledArity != 0)
     finally
       IO.FS.removeDirAll tmpDir
 
-  lspecIO (.ofList [("ix-aggr-semantics", [
-    test "recursion FRI cache encoding is the pinned 40-byte layout"
-      defaultFriEncodingStable,
-    test "FRI and commitment overrides independently change recursion identity"
-      recursionParametersIndependent,
-    test "aggregate cache version is 2" (Aggr.aggregateCacheVersion == 2),
-    test "aggregate cache key is stable for identical inputs" cacheKeyStable,
-    test "aggregate cache key binds the uniform outer claim" cacheKeyBindsOuter,
-    test "aggregate cache key binds recursion FRI parameters" cacheKeyBindsFri,
-    test "aggregate cache key binds the recursion verifying key" cacheKeyBindsVk,
-    test "aggregate cache key rejects version-1 entries" cacheKeyBindsVersion,
-    test "Rust and Lean aggregate cache identity share a fixed vector"
-      cacheKeyMatchesRustVector,
-    test "wrap-first specs precompute every uniform claim and cache key"
-      wrapSpecsComplete,
-    test "direct specs retain raw IxVM leaves and one aggregate root"
-      directSpecsUseRawLeaves,
-    test "wrap-first and direct policies derive the same flat root claim"
-      policiesShareRootClaim,
-    test "aggregate outer claims bind the exact CheckEnv value" outerClaimBindsValue,
-    test "aggregate verifier accepts a content-addressed proof wrapper"
-      wrapperContentAddressAccepted,
-    test "aggregate verifier rejects a wrapper stored under the wrong address"
-      wrapperContentAddressRejected,
-    test "flat host fold constructs canonical union/discharge trees" flatHostCorrect,
-    test "structural host fold constructs root-of-roots and survivors"
-      structuralHostCorrect,
-    test "CheckEnvTrees.ofClaim rejects overlapping subjects and assumptions"
-      ofClaimRejectsSelfAssumption,
-    test "host join helpers do not self-discharge assumptions"
-      hostJoinRejectsSelfDischarge,
-    test "manifest tree lowers to post-order binary slots"
-      (manifestPlan == expectedPlan),
-    test "manifest parser exposes its validated bisection tree" parsedManifestPlan,
-    test "manifest parser rejects repeated aggregation leaves"
-      malformedManifestRejected,
-    test "coverage accepts legacy zero-constant manifest leaves" singleCoverage,
-    test "empty manifest leaves contract and retained ids remap densely"
-      emptyPruningCorrect,
-    test "one retained shard reconstructs one value-based root" singletonValueRoot,
-    test "two-shard manifest passes exact environment coverage" pairCoverage,
-    test "aggregate startup prepares every shard from one ownership pass"
-      batchedShardPreparationCorrect,
-    test "flat manifest value equals the canonical environment root"
-      manifestFlatIsCanonical,
-    test "structural manifest value equals the manifest-relative hybrid root"
-      manifestStructuralIsHybrid,
-    test "flat and structural schedules produce distinguishable values"
-      manifestValuesDiffer,
-    test "shard prep preserves trees and one-pass closure semantics"
-      shardPrepPreservesSemantics,
-    test "verified aggregate proof audit certifies every fixture constant"
-      aggregateProofAuditsEveryConstant,
-    test "dated Mathlib Stage 2 proof is pinned and rejected by the current protocol"
-      productionStage2FixturePinnedAndFenced,
-    test "aggregate constant audit rejects an omitted environment constant"
-      missingConstantRejected,
-    test "aggregate constant audit rejects a foreign subject"
-      foreignConstantRejected,
-    test "aggregate constant audit rejects a duplicate subject"
-      duplicateConstantRejected,
-    test "aggregate constant audit rejects residual assumptions"
-      residualAssumptionRejected,
-    test "threshold scheduling is flat below and structural above monotonically"
-      mixedScheduleCorrect,
-    test "flat self-pair RAM reserve is affine in subject leaves"
-      flatWeightAffine,
-    test "aggregate scheduler parses MemTotal for its default budget"
-      memTotalParsing,
-    test "invalid non-post-order schedules are rejected" invalidScheduleRejected,
-    test "CodecTag has no custom aliasing for tags 0/1/2" codecTagNoAliasing,
-    test "DynamicLinkStatement with (spec, binding) BridgeBinding round-trips and is rejected by Claim.de"
-      dlStmtRoundTripsAndDisjoint,
-    test "LinkedCircuitEntry (0xE8 0x0F, with evalType) round-trips and is rejected by Claim.de"
-      dlEntryRoundTripsAndDisjoint,
-    test "Shape 18 Mode 3a cannot emit validator 3/4 or erase linkedCircuits"
-      mode3aCannotEmitValidator3Or4,
-    test "ClaimPolicy rejects linkedCircuits != none (validators 12/13) by default"
-      defaultPolicyRefusesLinked,
-    test "ClaimPolicy.refusalDynamicBytes rejects LinkedClaim, EvalAssumedClaim, and DynamicLinkStatement by default"
-      defaultPolicyRefusesDynamicBytes,
-    test "ClaimPolicy enforces no wildcard, separate Mode-3a allowlist, full tuple pinning, and rejects forged (myTrue, myFalse, MyProp)"
-      allowlistPolicyChecks,
-    test "ClaimPolicy.refusalDynamicLinkStatement enforces bridge.binding/customBinding and codec arities"
-      dynamicLinkStatementPolicyChecks,
-    test "VerifyCmd CLI fails closed on <vk> wildcards and routes --dynamic-claim through ClaimPolicy"
-      verifyCmdDynamicDispatchChecks
-  ])]) []
+  lspecMain (describe "ix-aggr-semantics" do
+    itBool "recursion FRI cache encoding is the pinned 40-byte layout"
+      defaultFriEncodingStable
+    itBool "FRI and commitment overrides independently change recursion identity"
+      recursionParametersIndependent
+    itBool "aggregate cache version is 2" (Aggr.aggregateCacheVersion == 2)
+    itBool "aggregate cache key is stable for identical inputs" cacheKeyStable
+    itBool "aggregate cache key binds the uniform outer claim" cacheKeyBindsOuter
+    itBool "aggregate cache key binds recursion FRI parameters" cacheKeyBindsFri
+    itBool "aggregate cache key binds the recursion verifying key" cacheKeyBindsVk
+    itBool "aggregate cache key rejects version-1 entries" cacheKeyBindsVersion
+    itBool "Rust and Lean aggregate cache identity share a fixed vector"
+      cacheKeyMatchesRustVector
+    itBool "wrap-first specs precompute every uniform claim and cache key"
+      wrapSpecsComplete
+    itBool "direct specs retain raw IxVM leaves and one aggregate root"
+      directSpecsUseRawLeaves
+    itBool "wrap-first and direct policies derive the same flat root claim"
+      policiesShareRootClaim
+    itBool "aggregate outer claims bind the exact CheckEnv value" outerClaimBindsValue
+    itBool "aggregate verifier accepts a content-addressed proof wrapper"
+      wrapperContentAddressAccepted
+    itBool "aggregate verifier rejects a wrapper stored under the wrong address"
+      wrapperContentAddressRejected
+    itBool "flat host fold constructs canonical union/discharge trees" flatHostCorrect
+    itBool "structural host fold constructs root-of-roots and survivors"
+      structuralHostCorrect
+    itBool "CheckEnvTrees.ofClaim rejects overlapping subjects and assumptions"
+      ofClaimRejectsSelfAssumption
+    itBool "host join helpers do not self-discharge assumptions"
+      hostJoinRejectsSelfDischarge
+    itBool "manifest tree lowers to post-order binary slots"
+      (manifestPlan == expectedPlan)
+    itBool "manifest parser exposes its validated bisection tree" parsedManifestPlan
+    itBool "manifest parser rejects repeated aggregation leaves"
+      malformedManifestRejected
+    itBool "coverage accepts legacy zero-constant manifest leaves" singleCoverage
+    itBool "empty manifest leaves contract and retained ids remap densely"
+      emptyPruningCorrect
+    itBool "one retained shard reconstructs one value-based root" singletonValueRoot
+    itBool "two-shard manifest passes exact environment coverage" pairCoverage
+    itBool "aggregate startup prepares every shard from one ownership pass"
+      batchedShardPreparationCorrect
+    itBool "flat manifest value equals the canonical environment root"
+      manifestFlatIsCanonical
+    itBool "structural manifest value equals the manifest-relative hybrid root"
+      manifestStructuralIsHybrid
+    itBool "flat and structural schedules produce distinguishable values"
+      manifestValuesDiffer
+    itBool "shard prep preserves trees and one-pass closure semantics"
+      shardPrepPreservesSemantics
+    itBool "verified aggregate proof audit certifies every fixture constant"
+      aggregateProofAuditsEveryConstant
+    itBool "dated Mathlib Stage 2 proof is pinned and rejected by the current protocol"
+      productionStage2FixturePinnedAndFenced
+    itBool "aggregate constant audit rejects an omitted environment constant"
+      missingConstantRejected
+    itBool "aggregate constant audit rejects a foreign subject"
+      foreignConstantRejected
+    itBool "aggregate constant audit rejects a duplicate subject"
+      duplicateConstantRejected
+    itBool "aggregate constant audit rejects residual assumptions"
+      residualAssumptionRejected
+    itBool "threshold scheduling is flat below and structural above monotonically"
+      mixedScheduleCorrect
+    itBool "flat self-pair RAM reserve is affine in subject leaves"
+      flatWeightAffine
+    itBool "aggregate scheduler parses MemTotal for its default budget"
+      memTotalParsing
+    itBool "invalid non-post-order schedules are rejected" invalidScheduleRejected
+    itBool "CodecTag has no custom aliasing for tags 0/1/2" codecTagNoAliasing
+    itBool "DynamicLinkStatement with (spec, binding) BridgeBinding round-trips and is rejected by Claim.de"
+      dlStmtRoundTripsAndDisjoint
+    itBool "LinkedCircuitEntry (0xE8 0x0F, with evalType) round-trips and is rejected by Claim.de"
+      dlEntryRoundTripsAndDisjoint
+    itBool "Shape 18 Mode 3a cannot emit validator 3/4 or erase linkedCircuits"
+      mode3aCannotEmitValidator3Or4
+    itBool "ClaimPolicy rejects linkedCircuits != none (validators 12/13) by default"
+      defaultPolicyRefusesLinked
+    itBool "ClaimPolicy.refusalDynamicBytes rejects LinkedClaim, EvalAssumedClaim, and DynamicLinkStatement by default"
+      defaultPolicyRefusesDynamicBytes
+    itBool "ClaimPolicy enforces no wildcard, separate Mode-3a allowlist, full tuple pinning, and rejects forged (myTrue, myFalse, MyProp)"
+      allowlistPolicyChecks
+    itBool "ClaimPolicy.refusalDynamicLinkStatement enforces bridge.binding/customBinding and codec arities"
+      dynamicLinkStatementPolicyChecks
+    itBool "VerifyCmd CLI fails closed on <vk> wildcards and routes --dynamic-claim through ClaimPolicy"
+      verifyCmdDynamicDispatchChecks) []
 
 def convergedSuite : IO UInt32 := semanticSuite
 

@@ -1,0 +1,2289 @@
+import IxCC.Lir.Opt.Sym
+import IxCC.Lir.Graph
+import IxCC.Src.NatMap
+
+/-!
+# Validated Lir SSA translation validator (`Lir.Opt.check`)
+
+A small, linear-time, kernel-evaluable translation validator for `Lir`
+optimizations, split cleanly into:
+
+1. **Trusted validator** (`checkFuncWithPlan`, `checkProgramWithPlan`):
+   given a `ProgPlan` (target block map + per-block relational invariants
+   `BlockInv`), verifies every reachable block independently by:
+   - Splitting block bodies at `.call` statements into local straight-line segments.
+   - Symbolically executing each source segment and target segment against a
+     shared `SnapTable`, checking every target operation's safety (defined
+     operands, readable/writable addresses proven by source execution, nonzero
+     divisors/`bsr64`) and final byte-level memory equivalence (`symMemEquiv`).
+   - Verifying terminators (including constant/fact/interval branch folding,
+     non-overflowing `brOvf` folding, and hoisted `.fail` guards) and edges
+     (including preheader / hoisted-guard hops and clock preservation).
+2. **Untrusted plan inference** (`inferFuncPlan`, `inferProgPlan`):
+   reconstructs `ProgPlan` directly from `(p, q)` using a dominator-guided
+   abstract fixpoint so `Lir.Opt.check : Program → Program → Bool` needs no
+   external certificate!
+
+Soundness (`IxCC.Lir.Proof.Opt.Sim`) proves `checkProgramWithPlan_sim` for
+*any* plan accepted by the trusted validator, so `inferProgPlan` is completely
+outside the TCB.
+-/
+
+set_option autoImplicit false
+
+namespace IxCC.Lir.Opt
+
+open IxCC.Lir (VReg Label FunId Width Ext Base Addr Arg Cond BinOp Ovf LimbOp
+  Rhs Stmt Edge Term Block Func Program Word)
+
+/-! ## Block invariants and verification plans -/
+
+/-- Relational invariant at a block entry (or immediately after a `.call`).
+All expressions and facts are memory-free (`isMemFree = true`). -/
+structure BlockInv where
+  /-- Source registers guaranteed defined in `ρ₁`. -/
+  srcDef : List VReg := []
+  /-- Target register bindings `(y, e)`: `e` is total/mem-free and `ρ₂[y] = eval e ρ₁`. -/
+  tgtOf : List (VReg × SymExpr) := []
+  /-- Source register equalities `(x, e)`: `ρ₁[x] = eval e ρ₁`. -/
+  srcEq : List (VReg × SymExpr) := []
+  /-- Known dominating branch facts over `ρ₁`. -/
+  facts : List PFact := []
+  /-- Known memory-contents facts `(w, addr, val)` at block entry (all mem-free). -/
+  memEq : List MemFact := []
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Verification plan for one reachable block of `F`. -/
+structure BlockPlan where
+  target : Label
+  entryInv : BlockInv
+  afterCalls : List BlockInv := []
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Verification plan for one function `F → G`. `blocks[L]` holds the primary plan for
+source block `L`; `extra` holds any additional versioned target blocks for source blocks
+duplicated by 2-way preheader / BCE versioning guards. -/
+structure FuncPlan where
+  blocks : Array (Option BlockPlan)
+  extra : List (Label × BlockPlan) := []
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Look up the `BlockPlan` for source block `srcL` matching target block `tgtL`. -/
+def FuncPlan.findPlan (plan : FuncPlan) (srcL tgtL : Label) : Option BlockPlan :=
+  match plan.blocks[srcL]? with
+  | some (some bp) =>
+      if bp.target == tgtL then some bp
+      else (plan.extra.find? fun (s, bp') => s == srcL && bp'.target == tgtL).map Prod.snd
+  | _ => (plan.extra.find? fun (s, bp') => s == srcL && bp'.target == tgtL).map Prod.snd
+
+/-! ## Extended fact & memory transfer functions (CompCert CSE-style, validated fail-closed) -/
+
+/-- Extract `(lo, hi)` when `f` directly asserts unsigned 64-bit `lo < hi`. -/
+def asUltPair (f : PFact) : Option (SymExpr × SymExpr) :=
+  if f.width != .w64 then none
+  else match f.cond, f.result with
+  | .ult, true | .uge, false => some (f.lhs, f.rhs)
+  | .ugt, true | .ule, false => some (f.rhs, f.lhs)
+  | _, _ => none
+
+/-- Extract `(lo, hi)` when `f` directly asserts unsigned 64-bit `lo ≤ hi`. -/
+def asUlePair (f : PFact) : Option (SymExpr × SymExpr) :=
+  if f.width != .w64 then none
+  else match f.cond, f.result with
+  | .ule, true | .ugt, false => some (f.lhs, f.rhs)
+  | .uge, true | .ult, false => some (f.rhs, f.lhs)
+  | _, _ => none
+
+/-- Whether `lo < hi` (unsigned 64-bit) follows via 1-hop transitivity or tagged-to-raw shift
+monotonicity from `facts`:
+- `lo < m ∧ m ≤ hi` or `lo ≤ m ∧ m < hi`
+- `(x >>> 1) < hi` from `x < m ∧ (odd x ∨ even m) ∧ (m >>> 1) ≤ hi`
+- `(x >>> 1) < hi` from `x ≤ m ∧ (m >>> 1) < hi` -/
+def ultTrans (facts : List PFact) (lo hi : SymExpr) : Bool :=
+  facts.any (fun f =>
+    match asUltPair f with
+    | some (x, m) =>
+        (x == lo && condFromFacts facts .ule .w64 m hi == some true) ||
+        (m == hi && condFromFacts facts .ule .w64 lo x == some true)
+    | none =>
+        match asUlePair f with
+        | some (x, m) =>
+            (x == lo && condFromFacts facts .ult .w64 m hi == some true) ||
+            (m == hi && condFromFacts facts .ult .w64 lo x == some true)
+        | none => false) ||
+  match lo with
+  | .bin .shr .w64 x (.imm 1) =>
+      facts.any fun f =>
+        match asUltPair f with
+        | some (x', m) =>
+            x' == x &&
+            (parityOf facts x == .odd || parityOf facts m == .even) &&
+            condFromFacts facts .ule .w64 (mkBin .shr .w64 m (.imm 1)) hi == some true
+        | none =>
+            match asUlePair f with
+            | some (x', m) =>
+                x' == x &&
+                condFromFacts facts .ult .w64 (mkBin .shr .w64 m (.imm 1)) hi == some true
+            | none => false
+  | _ => false
+
+/-- Whether `e` is a narrow-width binary op (`.w8`/`.w16`/`.w32`) whose zero-extended output is
+always `≤ k`. -/
+def narrowBinLe (e : SymExpr) (k : Word) : Bool :=
+  match e with
+  | .bin _ bw _ _ => bw != .w64 && decide (bw.mask.toNat ≤ k.toNat)
+  | _ => false
+
+/-- Extended fact decision procedure: `condFromFacts` plus narrow-width ALU upper bounds and
+1-hop unsigned / tagged-to-raw transitivity (`ultTrans`) for preheader BCE. -/
+def condFromFactsEx (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=
+  match condFromFacts facts c w a b with
+  | some r => some r
+  | none =>
+      if w != .w64 then none
+      else
+        let a' := a.norm; let b' := b.norm
+        let af := a.normFacts facts; let bf := b.normFacts facts
+        match c, b' with
+        | .ule, .imm k =>
+            if narrowBinLe a' k || narrowBinLe af k then some true
+            else if ultTrans facts b' a' || ultTrans facts bf af then some false
+            else none
+        | .ult, _ => if ultTrans facts a' b' || ultTrans facts af bf then some true else none
+        | .uge, _ => if ultTrans facts a' b' || ultTrans facts af bf then some false else none
+        | .ugt, _ => if ultTrans facts b' a' || ultTrans facts bf af then some true else none
+        | .ule, _ => if ultTrans facts b' a' || ultTrans facts bf af then some false else none
+        | _, _ => none
+
+/-- Extended equivalence check: `exprEquivFacts` plus eliding redundant low-width masks
+`x & w.mask == x` whenever `x ≤ w.mask` holds under `condFromFactsEx`. -/
+def exprEquivFactsEx (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
+  if exprEquivFacts facts e1 e2 then true
+  else
+    let strip (e : SymExpr) : Option SymExpr :=
+      match e.norm with
+      | .bin .and .w64 x (.imm k) =>
+          if (k == 0xff || k == 0xffff || k == 0xffffffff) &&
+             condFromFactsEx facts .ule .w64 x (.imm k) == some true then some x
+          else none
+      | _ => none
+    match strip e1 with
+    | some x1 => exprEquivFacts facts x1 e2 ||
+        (match strip e2 with | some x2 => exprEquivFacts facts x1 x2 | none => false)
+    | none =>
+        match strip e2 with
+        | some x2 => exprEquivFacts facts e1 x2
+        | none => false
+
+/-- The index `x` of an eight-byte element offset `x <<< 3` or `x * 8` (the normaliser writes
+the first). -/
+def scaledIdx8 : SymExpr → Option SymExpr
+  | .bin .shl .w64 x (.imm s) => if s == 3 then some x else none
+  | .bin .mul .w64 x (.imm s) => if s == 8 then some x else none
+  | _ => none
+
+/-- The base `D` and element index `x` of `D + x·8` (either operand order). -/
+def baseScaled8 : SymExpr → Option (SymExpr × SymExpr)
+  | .bin .add .w64 p q =>
+      match scaledIdx8 q with
+      | some x => some (p, x)
+      | none => (scaledIdx8 p).map fun x => (q, x)
+  | _ => none
+
+/-- An element access `a2 = b2 + d2` read as `(D, x, dY)`, its bytes at `(D + dY) + 8·x`: `b2 = D + x·8`
+with `dY = d2`, or `b2 = D` itself with the constant index `x = (d2 - 24) / 8` and `dY = 24` (an
+element at a known index, e.g. a peeled first iteration's store). -/
+def ringGapElem (a2 : SymExpr) : Option (SymExpr × SymExpr × Nat) :=
+  match baseScaled8 (splitAddrOff a2).1 with
+  | some (base, x) => some (base, x, (splitAddrOff a2).2)
+  | none =>
+      if 24 ≤ (splitAddrOff a2).2 && ((splitAddrOff a2).2 - 24) % 8 == 0 then
+        some ((splitAddrOff a2).1, .imm (UInt64.ofNat (((splitAddrOff a2).2 - 24) / 8)), 24)
+      else none
+
+/-- Ring-gap disjointness of an access and an element access with **different bases**: `(w1, a1)`
+and an element access `(w2, (D + dY) + 8·x)` (`ringGapElem`) are byte-disjoint when, with `Y = D + dY`, the facts give some `L` with
+`L <<< 3 ≤ a1 - Y` (one fact, as stated), `w1 ≤ Y - a1`, `x < L` and `L < 2^58`, and `w2 ≤ 8`: on
+the 2^64 ring the elements `[Y, Y + 8·L)` then lie between `a1 + w1` and `a1`. A loop that stores
+into one array and reads the length word of another keeps that word's value across its stores
+under such guards (both differences are computed once, before the loop). -/
+def ringGapDisjoint (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width) (a2 : SymExpr) : Bool :=
+  match ringGapElem a2 with
+  | none => false
+  | some (base, x, dY) =>
+      let y : SymExpr := .bin .add .w64 base (.imm (UInt64.ofNat dY))
+      -- the cheap tests first: most programs have no `_ <<< 3 ≤ _` fact, and then nothing else runs
+      decide (w2.bytes ≤ 8) &&
+      (facts.any fun f =>
+        match asUlePair f with
+        | some (.bin .shl .w64 l (.imm s), g) =>
+            s == 3 && exprEquivFacts facts g (.bin .sub .w64 a1 y) &&
+            condFromFactsEx facts .ult .w64 x l == some true &&
+            condFromFactsEx facts .ult .w64 l (.imm (UInt64.ofNat (2 ^ 58))) == some true
+        | _ => false) &&
+      condFromFactsEx facts .ule .w64 (.imm (UInt64.ofNat w1.bytes)) (.bin .sub .w64 y a1) == some true
+
+/-- Extended byte-disjointness check: `symAddrDisjoint` plus ring-gap disjointness of different
+bases (`ringGapDisjoint`) plus scaled-index header-vs-element
+disjointness (`d1 + w1.bytes ≤ 24 ∧ 24 ≤ d2`, `b2 = b1 + idx`) using `condFromFactsEx` bounds
+(`x < 2^58` for `x << s` / `x * s` with scale `≤ 8`, or `idx < 2^61`). -/
+def symAddrDisjointEx (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width) (a2 : SymExpr) : Bool :=
+  if symAddrDisjoint facts w1 a1 w2 a2 then true
+  else if ringGapDisjoint facts w1 a1 w2 a2 then true
+  else
+    let (b1, d1) := splitAddrOff a1
+    let (b2, d2) := splitAddrOff a2
+    if d1 + w1.bytes ≤ 24 && 24 ≤ d2 then
+      let idx? : Option SymExpr := match b2 with
+        | .bin .add .w64 x y =>
+            if x == b1 then some y else if y == b1 then some x else none
+        | _ => none
+      match idx? with
+      | none => false
+      | some idx =>
+          let lim58 : SymExpr := .imm (UInt64.ofNat (2 ^ 58))
+          let lim61 : SymExpr := .imm (UInt64.ofNat (2 ^ 61))
+          (condFromFactsEx facts .ult .w64 idx lim61 == some true) ||
+          match idx with
+          | .bin .shl .w64 x (.imm s) =>
+              (s &&& 63).toNat ≤ 3 && condFromFactsEx facts .ult .w64 x lim58 == some true
+          | .bin .mul .w64 x (.imm s) =>
+              s.toNat ≤ 8 && condFromFactsEx facts .ult .w64 x lim58 == some true
+          | .bin .mul .w64 (.imm s) x =>
+              s.toNat ≤ 8 && condFromFactsEx facts .ult .w64 x lim58 == some true
+          | _ => false
+    else false
+
+/-- Whether a memory fact `(w, addr)` in `mem₀` survives every write in `sm`. -/
+def memFactSurvivesEx (facts : List PFact) (sm : SymMem) (w : Width) (addr : SymExpr) : Bool :=
+  sm.all fun wr => symAddrDisjointEx facts w addr wr.width wr.addr
+
+/-- Whether a memory fact `(w, a, v)` is established by a write in `sm` (with no subsequent
+may-aliasing store). Supports `.w8`/`.w16`/`.w32`/`.w64` constant-offset store-to-load forwarding
+across blocks! -/
+def memFactFromWrites (facts : List PFact) (w : Width) (a v : SymExpr) : List MemWrite → Bool
+  | [] => false
+  | wr :: rest =>
+      if wr.width == w && exprEquivFacts facts wr.addr a then
+        match forwardVal w .zero wr.val with
+        | some fv => exprEquivFactsEx facts fv v
+        | none => false
+      else if symAddrDisjointEx facts w a wr.width wr.addr then
+        memFactFromWrites facts w a v rest
+      else false
+
+/-- Verification plan for a whole program `p → q` (`none` means the function is identical). -/
+structure ProgPlan where
+  funcs : Array (Option FuncPlan)
+  deriving DecidableEq, Repr, Inhabited
+
+/-! ## Splitting a block body into call-free segments -/
+
+/-- A `.call` statement paired with the non-call segment immediately following it. -/
+structure CallSplit where
+  rs : List VReg
+  fn : FunId
+  args : List Arg
+  after : List Stmt
+  deriving DecidableEq, Repr, Inhabited
+
+def splitByCallsAux (acc : List Stmt) : List Stmt → List Stmt × List CallSplit
+  | [] => (acc.reverse, [])
+  | .call rs f as :: rest =>
+      let (seg1, more) := splitByCallsAux [] rest
+      (acc.reverse, { rs, fn := f, args := as, after := seg1 } :: more)
+  | s :: rest => splitByCallsAux (s :: acc) rest
+
+/-- Split a block body into `(firstSeg, callSplits)`. Every statement in `firstSeg`
+and in each `c.after` is a non-call local statement. -/
+def splitByCalls (stmts : List Stmt) : List Stmt × List CallSplit :=
+  splitByCallsAux [] stmts
+
+/-- Strict upper bound strictly greater than every virtual register defined anywhere in `F`
+(always `≥ 1`), used as the base ID for segment-local hash-consed `SymExpr` atoms. -/
+def maxRegList (acc : VReg) (xs : List VReg) : VReg :=
+  xs.foldl (fun m x => max m (x + 1)) acc
+
+def funcRegBound (F : Func) : VReg :=
+  let m0 := maxRegList 1 F.params
+  F.blocks.foldl (init := m0) fun acc blk =>
+    let acc1 := maxRegList acc blk.params
+    let acc2 := blk.body.foldl (init := acc1) fun a s => maxRegList a s.defs
+    maxRegList acc2 blk.term.defs
+
+/-- Maximum `SymExpr` AST nodes kept un-interned in `SegState.srcEnv`/`tgtEnv`. -/
+def checkMaxSymSize : Nat := 48
+
+/-! ## Segment symbolic state -/
+
+/-- Symbolic state during verification of one straight-line segment. -/
+structure SegState where
+  /-- Source register expressions over segment-entry `ρ₁⁰` (missing key `x` means `.reg x`). -/
+  srcEnv : Src.NatMap SymExpr := .leaf
+  /-- Source registers known defined in current `ρ₁`. -/
+  srcDef : Src.NatSet := .leaf
+  /-- Target register expressions over segment-entry `ρ₁⁰`. -/
+  tgtEnv : Src.NatMap SymExpr := .leaf
+  /-- Dominating facts over segment-entry `ρ₁⁰` (all mem-free). -/
+  facts : List PFact := []
+  /-- Known memory-contents facts at segment entry `mem₀` over `ρ₁⁰` (all mem-free). -/
+  memEq0 : List MemFact := []
+  /-- Normalized write logs for source and target in this segment. -/
+  smem1 : SymMem := []
+  smem2 : SymMem := []
+  /-- Shared append-only snapshot table for this segment. -/
+  snaps : SnapTable := SnapTable.init
+  /-- Memory accesses and partial ops proven safe by `F`'s execution of `seg₁`. -/
+  safeReads : List (Width × SymExpr) := []
+  safeWrites : List (Width × SymExpr) := []
+  safeDivs : List (Width × SymExpr) := []
+  safeBsrs : List SymExpr := []
+  safeDivWides : List (SymExpr × SymExpr) := []
+  /-- Base fresh VReg strictly above all registers defined in `F` (`0` disables interning). -/
+  valOff : VReg := 0
+  /-- Append-only hash-consing table for oversized `SymExpr`s (`!e.fitsSize checkMaxSymSize`),
+  preventing exponential $2^N$ DAG-to-tree blowup on chained `.select`/ALU blocks. -/
+  vals : Array SymExpr := #[]
+
+/-- Intern an oversized `SymExpr` into `st.vals` as atomic `.reg (st.valOff + idx)`. -/
+def SegState.internExpr (st : SegState) (e : SymExpr) : SymExpr × SegState :=
+  if e.fitsSize checkMaxSymSize || st.valOff == 0 then (e, st)
+  else
+    match st.vals.findIdx? (· == e) with
+    | some idx => (.reg (st.valOff + idx), st)
+    | none =>
+        let idx := st.vals.size
+        (.reg (st.valOff + idx), { st with vals := st.vals.push e })
+
+/-- Intern `e` (if oversized) and bind target register `y` to the resulting compact expression. -/
+def SegState.bindTgt (st : SegState) (y : VReg) (e : SymExpr) : SegState :=
+  let (e', st') := st.internExpr e
+  { st' with tgtEnv := st'.tgtEnv.insert y e' }
+
+/-- Look up a source register in `m`, defaulting to `.reg x`. -/
+def srcLookup (m : Src.NatMap SymExpr) (x : VReg) : SymExpr :=
+  m.getD x (.reg x)
+
+/-- Look up a target register in `m` (returns `none` if not guaranteed defined). -/
+def tgtLookup (m : Src.NatMap SymExpr) (y : VReg) : Option SymExpr :=
+  m.get? y
+
+/-- Check if `inv` has only memory-free expressions and facts. -/
+def BlockInv.isMemFree (inv : BlockInv) : Bool :=
+  inv.tgtOf.all (fun (_, e) => e.isMemFree) &&
+  inv.srcEq.all (fun (_, e) => e.isMemFree) &&
+  inv.facts.all PFact.isMemFree &&
+  inv.memEq.all MemFact.isMemFree
+
+/-- Initialize segment symbolic state from a block-entry `BlockInv`.
+Target register expressions, path facts, and memory facts are substituted through `srcEnv`
+(derived from `inv.srcEq`) so source and target symbolic expressions share canonical names
+(essential for loop-invariant block parameters and constant/copy-propagated entries). -/
+def SegState.ofInv (inv : BlockInv) : SegState :=
+  let srcEnv := Src.NatMap.ofList (inv.srcEq.map fun (x, e) => (x, e.norm))
+  let sub := srcLookup srcEnv
+  { srcEnv
+    srcDef := Src.NatSet.ofList inv.srcDef
+    tgtEnv := Src.NatMap.ofList (inv.tgtOf.map fun (y, e) => (y, (e.subst sub).norm))
+    facts := inv.facts.map fun f =>
+      { f with lhs := f.lhs.subst sub, rhs := f.rhs.subst sub }
+    memEq0 := inv.memEq.map fun mf =>
+      { mf with addr := (mf.addr.subst sub).norm, val := (mf.val.subst sub).norm } }
+
+/-! ## Stepping source statements -/
+
+def stepSrcRhs (st : SegState) : Rhs → SymExpr × SegState
+  | .arg a => ((argToSym (srcLookup st.srcEnv) a).norm, st)
+  | .bin o w a b =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      let e := mkBin o w ea eb
+      let safeDivs := if o == .udiv || o == .urem then (w, eb) :: st.safeDivs else st.safeDivs
+      (e, { st with safeDivs })
+  | .load w ext m =>
+      let addr := (addrToSym (srcLookup st.srcEnv) m).norm
+      let ca := toConstAddr (srcLookup st.srcEnv) m
+      let memHit? : Option SymExpr :=
+        if ext == .zero && memFactSurvivesEx st.facts st.smem1 w addr then
+          (st.memEq0.find? fun mf => mf.width == w && exprEquivFacts st.facts mf.addr addr).map
+            fun mf => mf.val.norm
+        else none
+      match memHit? with
+      | some vExpr =>
+          (vExpr, { st with safeReads := (w, addr) :: st.safeReads })
+      | none =>
+          let (e, snaps') := SymMem.read st.smem1 st.snaps w ext addr ca
+          (e.norm, { st with snaps := snaps', safeReads := (w, addr) :: st.safeReads })
+  | .addr m => ((addrToSym (srcLookup st.srcEnv) m).norm, st)
+  | .select c w a b t f =>
+      let e := SymExpr.norm (.select c w
+        (argToSym (srcLookup st.srcEnv) a) (argToSym (srcLookup st.srcEnv) b)
+        (argToSym (srcLookup st.srcEnv) t) (argToSym (srcLookup st.srcEnv) f))
+      (e, st)
+  | .test c w a b =>
+      let e := SymExpr.norm (.test c w
+        (argToSym (srcLookup st.srcEnv) a) (argToSym (srcLookup st.srcEnv) b))
+      (e, st)
+  | .bsr64 a =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      ((SymExpr.bsr64 ea).norm, { st with safeBsrs := ea :: st.safeBsrs })
+
+/-- Canonical symbolic `(lo, hi)` of `mulAddCarry64 a b acc carry`, matching both the 3-stmt
+`mulWide64 + addCarry64(_, _, 0) + add` idiom (when `ecarry == .imm 0`) and the 5-stmt
+`mulWide64 + 2×addCarry64(_, _, 0) + 2×add` idiom (`BigNat.LimbOps.mulAddCarry64`). -/
+def mulAddCarrySym (ea eb eacc ecarry : SymExpr) : SymExpr × SymExpr :=
+  let pLo := mkBin .mul .w64 ea eb
+  let pHi := (SymExpr.mulHi ea eb).norm
+  let s1 := (SymExpr.addCLo pLo eacc (.imm 0)).norm
+  let c1 := (SymExpr.addCHi pLo eacc (.imm 0)).norm
+  if ecarry == .imm 0 then
+    (s1, mkBin .add .w64 pHi c1)
+  else
+    let lo := (SymExpr.addCLo s1 ecarry (.imm 0)).norm
+    let c2 := (SymExpr.addCHi s1 ecarry (.imm 0)).norm
+    (lo, mkBin .add .w64 (mkBin .add .w64 pHi c1) c2)
+
+def stepSrcLimb (st : SegState) : LimbOp → SymExpr × SymExpr × SegState
+  | .mulWide64 a b =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      (mkBin .mul .w64 ea eb, (SymExpr.mulHi ea eb).norm, st)
+  | .divWide64 hi lo d =>
+      let ehi := (argToSym (srcLookup st.srcEnv) hi).norm
+      let elo := (argToSym (srcLookup st.srcEnv) lo).norm
+      let ed := (argToSym (srcLookup st.srcEnv) d).norm
+      ((SymExpr.divQ ehi elo ed).norm, (SymExpr.divR ehi elo ed).norm,
+       { st with safeDivWides := (ehi, ed) :: st.safeDivWides })
+  | .addCarry64 a b c =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      let ec := (argToSym (srcLookup st.srcEnv) c).norm
+      ((SymExpr.addCLo ea eb ec).norm, (SymExpr.addCHi ea eb ec).norm, st)
+  | .subBorrow64 a b c =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      let ec := (argToSym (srcLookup st.srcEnv) c).norm
+      ((SymExpr.subBLo ea eb ec).norm, (SymExpr.subBHi ea eb ec).norm, st)
+  | .mulAddCarry64 a b acc carry =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      let eacc := (argToSym (srcLookup st.srcEnv) acc).norm
+      let ecarry := (argToSym (srcLookup st.srcEnv) carry).norm
+      let (lo, hi) := mulAddCarrySym ea eb eacc ecarry
+      (lo, hi, st)
+
+/-- Symbolically step one non-call source statement. -/
+def stepSrcStmt (st : SegState) : Stmt → SegState
+  | .assign x r =>
+      let (e, st1) := stepSrcRhs st r
+      let (e', st2) := st1.internExpr e
+      { st2 with srcEnv := st2.srcEnv.insert x e', srcDef := st2.srcDef.insert x }
+  | .limb r1 r2 op =>
+      let (e1, e2, st1) := stepSrcLimb st op
+      let (e1', st2) := st1.internExpr e1
+      let (e2', st3) := st2.internExpr e2
+      { st3 with
+        srcEnv := (st3.srcEnv.insert r1 e1').insert r2 e2'
+        srcDef := (st3.srcDef.insert r1).insert r2 }
+  | .store w m a =>
+      let addr := (addrToSym (srcLookup st.srcEnv) m).norm
+      let ca := toConstAddr (srcLookup st.srcEnv) m
+      let val := (argToSym (srcLookup st.srcEnv) a).norm
+      let smem1' :=
+        if isSelfStore st.facts st.memEq0 st.smem1 w addr ca val then st.smem1
+        else SymMem.write st.smem1 w addr ca val
+      { st with
+        smem1 := smem1'
+        safeWrites := (w, addr) :: st.safeWrites }
+  | .call .. => st
+
+def stepSrcList (st : SegState) : List Stmt → SegState
+  | [] => st
+  | s :: rest => stepSrcList (stepSrcStmt st s) rest
+
+/-! ## Stepping target statements (with full safety checks) -/
+
+def evalTgtArg (tgtEnv : Src.NatMap SymExpr) : Arg → Option SymExpr
+  | .v y => tgtEnv.get? y
+  | .imm w => some (.imm w)
+
+def evalTgtArgs (tgtEnv : Src.NatMap SymExpr) : List Arg → Option (List SymExpr)
+  | [] => some []
+  | a :: rest => do
+      let e ← evalTgtArg tgtEnv a
+      let es ← evalTgtArgs tgtEnv rest
+      some (e :: es)
+
+def evalTgtAddr (tgtEnv : Src.NatMap SymExpr) (m : Addr) : Option (SymExpr × Option ConstAddr) := do
+  let baseExpr ← match m.base with
+    | none => some (.imm 0)
+    | some .ctx => some .ctx
+    | some (.v y) => tgtEnv.get? y
+  let idxExpr ← match m.index with
+    | none => some (.imm 0)
+    | some (y, s) => do
+        let ey ← tgtEnv.get? y
+        some (mkBin .mul .w64 ey (.imm s.word))
+  let sum1 := mkBin .add .w64 baseExpr idxExpr
+  let addr := (mkBin .add .w64 sum1 (.imm (dispWord m.disp))).norm
+  let ca : Option ConstAddr :=
+    if m.index.isSome || !decide (-2147483648 ≤ m.disp ∧ m.disp < 2147483648) then none
+    else
+      let mb := match m.base with
+        | none => MemBase.zero
+        | some .ctx => MemBase.ctx
+        | some (.v _) => MemBase.expr baseExpr.norm
+      some ⟨mb, m.disp⟩
+  some (addr, ca)
+
+/-- Whether divisor `eb` at width `w` is guaranteed nonzero. -/
+def isSafeDiv (st : SegState) (w : Width) (eb : SymExpr) : Bool :=
+  (match eb with | .imm k => w.truncate k != 0 | _ => false) ||
+  st.safeDivs.any (fun (w', d') => w' == w && exprEquiv d' eb) ||
+  (w == .w64 && decide (0 < (rangeOf st.facts eb).lo))
+
+/-- Whether `bsr64` operand `ea` is guaranteed nonzero. -/
+def isSafeBsr (st : SegState) (ea : SymExpr) : Bool :=
+  (match ea with | .imm k => k != 0 | _ => false) ||
+  st.safeBsrs.any (fun a' => exprEquiv a' ea) ||
+  decide (0 < (rangeOf st.facts ea).lo)
+
+/-- Whether `divWide64 hi lo d` is guaranteed safe (`d ≠ 0 ∧ hi < d`). -/
+def isSafeDivWide (st : SegState) (ehi ed : SymExpr) : Bool :=
+  (match ehi, ed with
+   | .imm hi, .imm d => d.toNat != 0 && decide (hi.toNat < d.toNat)
+   | _, _ => false) ||
+  st.safeDivWides.any (fun (hi', d') => exprEquiv hi' ehi && exprEquiv d' ed)
+
+/-- Whether a target load at `(w, addr)` is guaranteed readable (executed by `F` in this segment). -/
+def isSafeLoad (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
+  st.safeReads.any (fun (w', a') => w' == w && exprEquiv a' addr)
+
+/-- Whether a target store at `(w, addr)` is guaranteed writable (executed by `F` in this segment). -/
+def isSafeStore (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
+  st.safeWrites.any (fun (w', a') => w' == w && exprEquiv a' addr)
+
+/-- Symbolically step one non-call target statement, checking full safety.
+Returns `none` if any safety check fails. -/
+def stepTgtStmt (st : SegState) : Stmt → Option SegState
+  | .assign y r =>
+      match r with
+      | .arg a => do
+          let ea ← evalTgtArg st.tgtEnv a
+          some (st.bindTgt y ea.norm)
+      | .bin o w a b => do
+          let ea ← evalTgtArg st.tgtEnv a
+          let eb ← evalTgtArg st.tgtEnv b
+          let ea' := ea.norm; let eb' := eb.norm
+          if (o == .udiv || o == .urem) && !isSafeDiv st w eb' then none
+          else some (st.bindTgt y (mkBin o w ea' eb'))
+      | .load w ext m => do
+          let (addr, ca) ← evalTgtAddr st.tgtEnv m
+          if !isSafeLoad st w addr then none
+          else
+            let (e, snaps') := SymMem.read st.smem2 st.snaps w ext addr ca
+            some ({ st with snaps := snaps' }.bindTgt y e.norm)
+      | .addr m => do
+          let (addr, _) ← evalTgtAddr st.tgtEnv m
+          some (st.bindTgt y addr)
+      | .select c w a b t f => do
+          let ea ← evalTgtArg st.tgtEnv a
+          let eb ← evalTgtArg st.tgtEnv b
+          let et ← evalTgtArg st.tgtEnv t
+          let ef ← evalTgtArg st.tgtEnv f
+          some (st.bindTgt y (SymExpr.norm (.select c w ea eb et ef)))
+      | .test c w a b => do
+          let ea ← evalTgtArg st.tgtEnv a
+          let eb ← evalTgtArg st.tgtEnv b
+          some (st.bindTgt y (SymExpr.norm (.test c w ea eb)))
+      | .bsr64 a => do
+          let ea ← evalTgtArg st.tgtEnv a
+          let ea' := ea.norm
+          if !isSafeBsr st ea' then none
+          else some (st.bindTgt y (SymExpr.bsr64 ea').norm)
+  | .limb r1 r2 op =>
+      match op with
+      | .mulWide64 a b => do
+          let ea ← evalTgtArg st.tgtEnv a
+          let eb ← evalTgtArg st.tgtEnv b
+          let ea' := ea.norm; let eb' := eb.norm
+          some ((st.bindTgt r1 (mkBin .mul .w64 ea' eb')).bindTgt r2 (SymExpr.mulHi ea' eb').norm)
+      | .divWide64 hi lo d => do
+          let ehi ← evalTgtArg st.tgtEnv hi
+          let elo ← evalTgtArg st.tgtEnv lo
+          let ed ← evalTgtArg st.tgtEnv d
+          let ehi' := ehi.norm; let elo' := elo.norm; let ed' := ed.norm
+          if !isSafeDivWide st ehi' ed' then none
+          else some ((st.bindTgt r1 (SymExpr.divQ ehi' elo' ed').norm).bindTgt r2 (SymExpr.divR ehi' elo' ed').norm)
+      | .addCarry64 a b c => do
+          let ea ← evalTgtArg st.tgtEnv a
+          let eb ← evalTgtArg st.tgtEnv b
+          let ec ← evalTgtArg st.tgtEnv c
+          let ea' := ea.norm; let eb' := eb.norm; let ec' := ec.norm
+          some ((st.bindTgt r1 (SymExpr.addCLo ea' eb' ec').norm).bindTgt r2 (SymExpr.addCHi ea' eb' ec').norm)
+      | .subBorrow64 a b c => do
+          let ea ← evalTgtArg st.tgtEnv a
+          let eb ← evalTgtArg st.tgtEnv b
+          let ec ← evalTgtArg st.tgtEnv c
+          let ea' := ea.norm; let eb' := eb.norm; let ec' := ec.norm
+          some ((st.bindTgt r1 (SymExpr.subBLo ea' eb' ec').norm).bindTgt r2 (SymExpr.subBHi ea' eb' ec').norm)
+      | .mulAddCarry64 a b acc carry => do
+          let ea ← evalTgtArg st.tgtEnv a
+          let eb ← evalTgtArg st.tgtEnv b
+          let eacc ← evalTgtArg st.tgtEnv acc
+          let ecarry ← evalTgtArg st.tgtEnv carry
+          let (lo, hi) := mulAddCarrySym ea.norm eb.norm eacc.norm ecarry.norm
+          some ((st.bindTgt r1 lo).bindTgt r2 hi)
+  | .store w m a => do
+      let (addr, ca) ← evalTgtAddr st.tgtEnv m
+      let val ← evalTgtArg st.tgtEnv a
+      let valN := val.norm
+      if !isSafeStore st w addr then none
+      else
+        let smem2' :=
+          if isSelfStore st.facts st.memEq0 st.smem2 w addr ca valN then st.smem2
+          else SymMem.write st.smem2 w addr ca valN
+        some { st with smem2 := smem2' }
+  | .call .. => none
+
+def stepTgtList (st : SegState) : List Stmt → Option SegState
+  | [] => some st
+  | s :: rest => do
+      let st' ← stepTgtStmt st s
+      stepTgtList st' rest
+
+/-- Symbolically step one pure total statement in a target preheader block (no calls,
+no stores, no loads, no partial divisions/bsr). -/
+def stepTotalTgtStmt (tgtEnv : Src.NatMap SymExpr) : Stmt → Option (Src.NatMap SymExpr)
+  | .assign y r =>
+      match r with
+      | .arg a => do
+          let ea ← evalTgtArg tgtEnv a
+          some (tgtEnv.insert y ea.norm)
+      | .bin o w a b => do
+          let ea ← evalTgtArg tgtEnv a
+          let eb ← evalTgtArg tgtEnv b
+          let ea' := ea.norm; let eb' := eb.norm
+          let ok := binOpIsTotal o || match eb' with | .imm k => w.truncate k != 0 | _ => false
+          if !ok then none
+          else some (tgtEnv.insert y (mkBin o w ea' eb'))
+      | .addr m => do
+          let (addr, _) ← evalTgtAddr tgtEnv m
+          some (tgtEnv.insert y addr)
+      | .select c w a b t f => do
+          let ea ← evalTgtArg tgtEnv a
+          let eb ← evalTgtArg tgtEnv b
+          let et ← evalTgtArg tgtEnv t
+          let ef ← evalTgtArg tgtEnv f
+          some (tgtEnv.insert y (SymExpr.norm (.select c w ea eb et ef)))
+      | .test c w a b => do
+          let ea ← evalTgtArg tgtEnv a
+          let eb ← evalTgtArg tgtEnv b
+          some (tgtEnv.insert y (SymExpr.norm (.test c w ea eb)))
+      | .bsr64 a => do
+          let ea ← evalTgtArg tgtEnv a
+          match ea.norm with
+          | .imm k => if k != 0 then some (tgtEnv.insert y (.imm (UInt64.ofNat k.toNat.log2))) else none
+          | _ => none
+      | .load .. => none
+  | .limb r1 r2 op =>
+      match op with
+      | .mulWide64 a b => do
+          let ea ← evalTgtArg tgtEnv a
+          let eb ← evalTgtArg tgtEnv b
+          let ea' := ea.norm; let eb' := eb.norm
+          some ((tgtEnv.insert r1 (mkBin .mul .w64 ea' eb')).insert r2 (SymExpr.mulHi ea' eb').norm)
+      | .addCarry64 a b c => do
+          let ea ← evalTgtArg tgtEnv a
+          let eb ← evalTgtArg tgtEnv b
+          let ec ← evalTgtArg tgtEnv c
+          let ea' := ea.norm; let eb' := eb.norm; let ec' := ec.norm
+          some ((tgtEnv.insert r1 (SymExpr.addCLo ea' eb' ec').norm).insert r2 (SymExpr.addCHi ea' eb' ec').norm)
+      | .subBorrow64 a b c => do
+          let ea ← evalTgtArg tgtEnv a
+          let eb ← evalTgtArg tgtEnv b
+          let ec ← evalTgtArg tgtEnv c
+          let ea' := ea.norm; let eb' := eb.norm; let ec' := ec.norm
+          some ((tgtEnv.insert r1 (SymExpr.subBLo ea' eb' ec').norm).insert r2 (SymExpr.subBHi ea' eb' ec').norm)
+      | .mulAddCarry64 a b acc carry => do
+          let ea ← evalTgtArg tgtEnv a
+          let eb ← evalTgtArg tgtEnv b
+          let eacc ← evalTgtArg tgtEnv acc
+          let ecarry ← evalTgtArg tgtEnv carry
+          let (lo, hi) := mulAddCarrySym ea.norm eb.norm eacc.norm ecarry.norm
+          some ((tgtEnv.insert r1 lo).insert r2 hi)
+      | .divWide64 .. => none
+  | .store .. | .call .. => none
+
+def stepTotalTgtList (tgtEnv : Src.NatMap SymExpr) : List Stmt → Option (Src.NatMap SymExpr)
+  | [] => some tgtEnv
+  | s :: rest => do
+      let tgtEnv' ← stepTotalTgtStmt tgtEnv s
+      stepTotalTgtList tgtEnv' rest
+
+/-- Verify one straight-line segment `(seg1, seg2)` starting from `inv`, checking safety
+and exact final memory equivalence. `valOff` is a strict upper bound on registers defined in `F`
+for segment-local hash-consing of oversized `SymExpr`s. Returns the post-segment `SegState` on success. -/
+def checkSeg (valOff : VReg) (inv : BlockInv) (seg1 seg2 : List Stmt) : Option SegState := do
+  let st0 := { SegState.ofInv inv with valOff }
+  let st1 := stepSrcList st0 seg1
+  let st2 ← stepTgtList st1 seg2
+  if symMemEquiv st2.smem1 st2.smem2 then some st2 else none
+
+/-! ## Checking arguments, calls, entailment, edges, and terminators -/
+
+/-- Check that source argument `a1` and target argument `a2` evaluate to the same word. -/
+def checkArgEquiv (st : SegState) (a1 a2 : Arg) : Bool :=
+  match evalTgtArg st.tgtEnv a2 with
+  | none => false
+  | some e2 => exprEquivFactsEx st.facts (argToSym (srcLookup st.srcEnv) a1) e2
+
+/-- Check pairwise equivalence of argument lists. -/
+def checkArgsEquiv (st : SegState) : List Arg → List Arg → Bool
+  | [], [] => true
+  | a1 :: r1, a2 :: r2 => checkArgEquiv st a1 a2 && checkArgsEquiv st r1 r2
+  | _, _ => false
+
+/-- Parallel binding of `params` to `vals` into a `NatMap`. -/
+def bindNatMap (m : Src.NatMap SymExpr) : List VReg → List SymExpr → Src.NatMap SymExpr
+  | [], _ => m
+  | _, [] => m
+  | x :: xs, e :: es => bindNatMap (m.insert x e) xs es
+
+/-- Insert a list of registers into a `NatSet`. -/
+def insertDefs (s : Src.NatSet) : List VReg → Src.NatSet
+  | [] => s
+  | x :: xs => insertDefs (s.insert x) xs
+
+/-- Check that a post-edge state `(srcEnv1, srcDef1, tgtEnv1, allFacts, smem, memEq0)` entails `tgtInv`. -/
+def checkEntails (srcEnv1 : Src.NatMap SymExpr) (srcDef1 : Src.NatSet)
+    (tgtEnv1 : Src.NatMap SymExpr) (allFacts : List PFact)
+    (smem : SymMem) (memEq0 : List MemFact) (tgtInv : BlockInv) : Bool :=
+  tgtInv.isMemFree &&
+  tgtInv.srcDef.all srcDef1.contains &&
+  tgtInv.tgtOf.all (fun (y, expr) =>
+    expr.isTotal &&
+    expr.vars.all srcDef1.contains &&
+    match tgtEnv1.get? y with
+    | none => false
+    | some ty => exprEquivFactsEx allFacts (expr.subst (srcLookup srcEnv1)) ty) &&
+  tgtInv.srcEq.all (fun (x, expr) =>
+    expr.isTotal &&
+    srcDef1.contains x &&
+    expr.vars.all srcDef1.contains &&
+    exprEquivFactsEx allFacts (srcLookup srcEnv1 x) (expr.subst (srcLookup srcEnv1))) &&
+  tgtInv.facts.all (fun f =>
+    f.lhs.isTotal && f.rhs.isTotal &&
+    f.lhs.vars.all srcDef1.contains && f.rhs.vars.all srcDef1.contains &&
+    let lhs' := f.lhs.subst (srcLookup srcEnv1)
+    let rhs' := f.rhs.subst (srcLookup srcEnv1)
+    condFromFactsEx allFacts f.cond f.width lhs' rhs' == some f.result) &&
+  tgtInv.memEq.all (fun mf =>
+    mf.addr.isTotal && mf.val.isTotal &&
+    mf.addr.vars.all srcDef1.contains && mf.val.vars.all srcDef1.contains &&
+    let a1 := (mf.addr.subst (srcLookup srcEnv1)).norm
+    let v1 := (mf.val.subst (srcLookup srcEnv1)).norm
+    (memFactSurvivesEx allFacts smem mf.width a1 &&
+      ((memEq0.any fun m0 =>
+        m0.width == mf.width && exprEquivFacts allFacts m0.addr a1 && exprEquivFactsEx allFacts m0.val v1) ||
+       (v1 == .load 0 mf.width .zero a1))) ||
+    memFactFromWrites allFacts mf.width a1 v1 smem)
+
+/-- Check that a post-call invariant `postInv` holds after `.call rs g as` returns any `vals`
+of length `rs.length` into both `ρ₁` and `ρ₂`. -/
+def checkAfterCall (st : SegState) (rs : List VReg) (postInv : BlockInv) : Bool :=
+  postInv.isMemFree &&
+  postInv.memEq.isEmpty &&
+  postInv.srcDef.all (fun x => rs.contains x || st.srcDef.contains x) &&
+  postInv.tgtOf.all (fun (y, expr) =>
+    if expr == .reg y && rs.contains y then true
+    else
+      !rs.contains y &&
+      expr.isTotal &&
+      expr.vars.all (fun v => !rs.contains v && st.srcDef.contains v) &&
+      match st.tgtEnv.get? y with
+      | none => false
+      | some ty => exprEquivFactsEx st.facts (expr.subst (srcLookup st.srcEnv)) ty) &&
+  postInv.srcEq.all (fun (x, expr) =>
+    !rs.contains x &&
+    expr.isTotal &&
+    st.srcDef.contains x &&
+    expr.vars.all (fun v => !rs.contains v && st.srcDef.contains v) &&
+    exprEquivFactsEx st.facts (srcLookup st.srcEnv x) (expr.subst (srcLookup st.srcEnv))) &&
+  postInv.facts.all (fun f =>
+    f.lhs.isTotal && f.rhs.isTotal &&
+    f.vars.all (fun v => !rs.contains v && st.srcDef.contains v) &&
+    let lhs' := f.lhs.subst (srcLookup st.srcEnv)
+    let rhs' := f.rhs.subst (srcLookup st.srcEnv)
+    condFromFactsEx st.facts f.cond f.width lhs' rhs' == some f.result)
+
+/-- Whether edge `e` jumps with no args to an immediate `.fail r` block (no params, empty body). -/
+def isFailEdge (G : Func) (e : Edge) : Bool :=
+  e.args.isEmpty &&
+  match G.blocks[e.target]? with
+  | some b =>
+      b.params.isEmpty && b.body.isEmpty &&
+      match b.term with | .fail _ => true | _ => false
+  | none => false
+
+/-- Check that source edge `e` (from `L`) is matched by target edge `e'` (from `curL'`),
+possibly traversing pure total preheader blocks, hoisted `.fail` guards, and 2-way versioning
+guards (up to `fuel` hops). `needCharge` tracks whether a back-edge charge is still required. -/
+def checkEdge (F G : Func) (plan : FuncPlan) (srcEnv : Src.NatMap SymExpr) (srcDef : Src.NatSet)
+    (tgtEnv : Src.NatMap SymExpr) (allFacts : List PFact)
+    (smem : SymMem) (memEq0 : List MemFact)
+    (curL' : Label) (needCharge : Bool) (e e' : Edge) : Nat → Bool
+  | 0 => false
+  | fuel + 1 =>
+    match F.blocks[e.target]? with
+    | none => false
+    | some fTgt =>
+        let edgeCharged := decide (e'.target ≤ curL')
+        match plan.findPlan e.target e'.target with
+        | some bp =>
+            match G.blocks[bp.target]?, evalTgtArgs tgtEnv e'.args with
+            | some gTgt, some tArgs =>
+                (!needCharge || edgeCharged) &&
+                e.args.length == fTgt.params.length &&
+                e'.args.length == gTgt.params.length &&
+                let sArgs := e.args.map (fun a => (argToSym (srcLookup srcEnv) a).norm)
+                let srcEnv1 := bindNatMap srcEnv fTgt.params sArgs
+                let srcDef1 := insertDefs srcDef fTgt.params
+                let tgtEnv1 := bindNatMap tgtEnv gTgt.params tArgs
+                checkEntails srcEnv1 srcDef1 tgtEnv1 allFacts smem memEq0 bp.entryInv
+            | _, _ => false
+        | none =>
+            -- Hop through a pure total preheader / hoisted-guard / 2-way versioning block `ph = e'.target`
+            match G.blocks[e'.target]?, evalTgtArgs tgtEnv e'.args with
+            | some phBlk, some tArgs =>
+                if e'.args.length != phBlk.params.length then false
+                else
+                  let tgtEnvPh0 := bindNatMap tgtEnv phBlk.params tArgs
+                  match stepTotalTgtList tgtEnvPh0 phBlk.body.toList with
+                  | none => false
+                  | some tgtEnvPh =>
+                      let need' := needCharge && !edgeCharged
+                      match phBlk.term with
+                      | .jump e'' =>
+                          checkEdge F G plan srcEnv srcDef tgtEnvPh allFacts smem memEq0 e'.target need' e e'' fuel
+                      | .br gc gw ga gb gt gf =>
+                          match evalTgtArg tgtEnvPh ga, evalTgtArg tgtEnvPh gb with
+                          | some ea, some eb =>
+                              let ea' := ea.norm; let eb' := eb.norm
+                              if isFailEdge G gf then
+                                let extra := if ea'.isMemFree && eb'.isMemFree
+                                  then ({ cond := gc, width := gw, lhs := ea', rhs := eb', result := true } : PFact) :: allFacts
+                                  else allFacts
+                                checkEdge F G plan srcEnv srcDef tgtEnvPh extra smem memEq0 e'.target need' e gt fuel
+                              else if isFailEdge G gt then
+                                let extra := if ea'.isMemFree && eb'.isMemFree
+                                  then ({ cond := gc, width := gw, lhs := ea', rhs := eb', result := false } : PFact) :: allFacts
+                                  else allFacts
+                                checkEdge F G plan srcEnv srcDef tgtEnvPh extra smem memEq0 e'.target need' e gf fuel
+                              else
+                                -- 2-way preheader versioning guard: both arms must validly reach `e.target`!
+                                let fsT := ({ cond := gc, width := gw, lhs := ea', rhs := eb', result := true } : PFact) :: allFacts
+                                let fsF := ({ cond := gc, width := gw, lhs := ea', rhs := eb', result := false } : PFact) :: allFacts
+                                checkEdge F G plan srcEnv srcDef tgtEnvPh fsT smem memEq0 e'.target need' e gt fuel &&
+                                checkEdge F G plan srcEnv srcDef tgtEnvPh fsF smem memEq0 e'.target need' e gf fuel
+                          | _, _ => false
+                      | _ => false
+            | _, _ => false
+
+/-- Maximum preheader/guard hop depth allowed on an edge. -/
+def maxEdgeHops : Nat := 16
+
+/-- Direct equivalence check between two branch conditions modulo `facts` (same, negated, or swapped). -/
+def checkCondRelationDirect (facts : List PFact) (c1 : Cond) (w1 : Width) (a1 b1 : SymExpr)
+    (c2 : Cond) (w2 : Width) (a2 b2 : SymExpr) : Option Bool :=
+  if w1 != w2 then none
+  else if exprEquivFacts facts a1 a2 && exprEquivFacts facts b1 b2 then
+    if c1 == c2 then some false
+    else if c1 == condNegate c2 then some true
+    else none
+  else if exprEquivFacts facts a1 b2 && exprEquivFacts facts b1 a2 then
+    if c1 == condSwap c2 then some false
+    else if c1 == condNegate (condSwap c2) then some true
+    else none
+  else none
+
+/-- Check whether two branch conditions `(c1, w1, a1, b1)` and `(c2, w2, a2, b2)` are
+equivalent under `facts` (returning `some false` if identical, `some true` if negated),
+covering `select`/`test` unwrapping and odd `(x & 3) == 1 ↔ tz x 2`. -/
+def checkCondRelation (facts : List PFact) (c1 : Cond) (w1 : Width) (a1 b1 : SymExpr)
+    (c2 : Cond) (w2 : Width) (a2 b2 : SymExpr) : Option Bool :=
+  let tryStep (c1' : Cond) (w1' : Width) (a1' b1' : SymExpr) : Option Bool :=
+    match checkCondRelationDirect facts c1' w1' a1' b1' c2 w2 a2 b2 with
+    | some neg => some neg
+    | none =>
+        match unwrapOddBit2 facts c1' w1' a1' b1' with
+        | some (co, wo, ao, bo) => checkCondRelationDirect facts co wo ao bo c2 w2 a2 b2
+        | none => none
+  match tryStep c1 w1 a1 b1 with
+  | some neg => some neg
+  | none =>
+      match unwrapSelectCond c1 w1 a1 b1 with
+      | some (cs, ws, as_, bs) => tryStep cs ws as_ bs
+      | none => none
+
+/-- Check whether two `brOvf` operations have identical overflow behaviour under `facts`
+(either equivalent operands, or even-operand tagged `addC`: `(ea1 + 1) + eb1` vs `ea1 + eb1`). -/
+def checkOvfCondEquiv (facts : List PFact) (o1 : Ovf) (ea1 eb1 : SymExpr)
+    (o2 : Ovf) (ea2 eb2 : SymExpr) : Bool :=
+  o1 == o2 &&
+  ((exprEquivFacts facts ea1 ea2 && exprEquivFacts facts eb1 eb2) ||
+   (o1 == .addC && parityOf facts ea1 == .even && parityOf facts eb1 == .even &&
+    ((exprEquivFacts facts (mkAdd64 ea1 (.imm 1)) ea2 && exprEquivFacts facts eb1 eb2) ||
+     (exprEquivFacts facts ea1 ea2 && exprEquivFacts facts (mkAdd64 eb1 (.imm 1)) eb2))))
+
+/-- Helper: add a branch fact (normalized; may reference loaded values in `snaps`,
+which `buildEdgeInv` rewrites back to memory-free source registers at block entry). -/
+def addFact (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) (res : Bool) : List PFact :=
+  { cond := c, width := w, lhs := a.norm, rhs := b.norm, result := res } :: facts
+
+/-- Validate one arm `e2` of a 2-way versioning branch `br c2 w2 a2 b2 t2 f2` against source
+branch `br c1 w1 a1 b1 t1 f1` under `fsArm` (containing `c2`'s outcome): either `c1` folds
+statically under `fsArm`, or `e2` enters a pure total relay block whose terminator matches `c1`. -/
+def checkBrSplitArm (F G : Func) (plan : FuncPlan) (L L' : Label)
+    (st : SegState) (fsArm : List PFact)
+    (c1 : Cond) (w1 : Width) (ea1 eb1 : SymExpr) (t1 f1 e2 : Edge) : Bool :=
+  let smem := st.smem1
+  match condFromFactsEx fsArm c1 w1 ea1 eb1 with
+  | some true =>
+      checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fsArm smem st.memEq0 L' (decide (t1.target ≤ L)) t1 e2 maxEdgeHops
+  | some false =>
+      checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fsArm smem st.memEq0 L' (decide (f1.target ≤ L)) f1 e2 maxEdgeHops
+  | none =>
+      let edgeCharged := decide (e2.target ≤ L')
+      match G.blocks[e2.target]?, evalTgtArgs st.tgtEnv e2.args with
+      | some gArm, some tArgs =>
+          if e2.args.length != gArm.params.length then false
+          else
+            let tgtEnv0 := bindNatMap st.tgtEnv gArm.params tArgs
+            match stepTotalTgtList tgtEnv0 gArm.body.toList with
+            | none => false
+            | some tgtEnvArm =>
+                match gArm.term with
+                | .br c3 w3 a3 b3 t3 f3 =>
+                    match evalTgtArg tgtEnvArm a3, evalTgtArg tgtEnvArm b3 with
+                    | some ea3, some eb3 =>
+                        match checkCondRelation fsArm c1 w1 ea1 eb1 c3 w3 ea3 eb3 with
+                        | some false =>
+                            let fsT := addFact (addFact fsArm c1 w1 ea1 eb1 true) c3 w3 ea3 eb3 true
+                            let fsF := addFact (addFact fsArm c1 w1 ea1 eb1 false) c3 w3 ea3 eb3 false
+                            checkEdge F G plan st.srcEnv st.srcDef tgtEnvArm fsT smem st.memEq0 e2.target
+                              (decide (t1.target ≤ L) && !edgeCharged) t1 t3 maxEdgeHops &&
+                            checkEdge F G plan st.srcEnv st.srcDef tgtEnvArm fsF smem st.memEq0 e2.target
+                              (decide (f1.target ≤ L) && !edgeCharged) f1 f3 maxEdgeHops
+                        | some true =>
+                            let fsT := addFact (addFact fsArm c1 w1 ea1 eb1 true) c3 w3 ea3 eb3 false
+                            let fsF := addFact (addFact fsArm c1 w1 ea1 eb1 false) c3 w3 ea3 eb3 true
+                            checkEdge F G plan st.srcEnv st.srcDef tgtEnvArm fsT smem st.memEq0 e2.target
+                              (decide (t1.target ≤ L) && !edgeCharged) t1 f3 maxEdgeHops &&
+                            checkEdge F G plan st.srcEnv st.srcDef tgtEnvArm fsF smem st.memEq0 e2.target
+                              (decide (f1.target ≤ L) && !edgeCharged) f1 t3 maxEdgeHops
+                        | none => false
+                    | _, _ => false
+                | _ => false
+      | _, _ => false
+
+/-- Verify terminator correspondence at the end of block `(L, L')`. -/
+def checkTerm (F G : Func) (plan : FuncPlan) (L L' : Label) (st : SegState)
+    (t1 t2 : Term) : Bool :=
+  let smem := st.smem1
+  match t1, t2 with
+  | .ret as1, .ret as2 => checkArgsEquiv st as1 as2
+  | .tail g1 as1, .tail g2 as2 => g1 == g2 && checkArgsEquiv st as1 as2
+  | .fail r1, .fail r2 => r1 == r2
+  | .trap, .trap => true
+  | .jump e1, .jump e2 =>
+      checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv st.facts smem st.memEq0 L' (decide (e1.target ≤ L)) e1 e2 maxEdgeHops
+  | .jump e1, .br gc gw ga gb gt gf =>
+      -- Hoisted invariant `.fail` guard OR 2-way versioning guard inside an existing preheader block!
+      match evalTgtArg st.tgtEnv ga, evalTgtArg st.tgtEnv gb with
+      | some ea, some eb =>
+          if isFailEdge G gf then
+            let fs := addFact st.facts gc gw ea eb true
+            checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fs smem st.memEq0 L' (decide (e1.target ≤ L)) e1 gt maxEdgeHops
+          else if isFailEdge G gt then
+            let fs := addFact st.facts gc gw ea eb false
+            checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fs smem st.memEq0 L' (decide (e1.target ≤ L)) e1 gf maxEdgeHops
+          else
+            let fsT := addFact st.facts gc gw ea eb true
+            let fsF := addFact st.facts gc gw ea eb false
+            checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fsT smem st.memEq0 L' (decide (e1.target ≤ L)) e1 gt maxEdgeHops &&
+            checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fsF smem st.memEq0 L' (decide (e1.target ≤ L)) e1 gf maxEdgeHops
+      | _, _ => false
+  | .br c1 w1 a1 b1 t1 f1, .br c2 w2 a2 b2 t2 f2 =>
+      match evalTgtArg st.tgtEnv a2, evalTgtArg st.tgtEnv b2 with
+      | some ea2, some eb2 =>
+          let ea1 := (argToSym (srcLookup st.srcEnv) a1).norm
+          let eb1 := (argToSym (srcLookup st.srcEnv) b1).norm
+          match checkCondRelation st.facts c1 w1 ea1 eb1 c2 w2 ea2 eb2 with
+          | some false =>
+              let fsT := addFact (addFact st.facts c1 w1 ea1 eb1 true) c2 w2 ea2 eb2 true
+              let fsF := addFact (addFact st.facts c1 w1 ea1 eb1 false) c2 w2 ea2 eb2 false
+              checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fsT smem st.memEq0 L' (decide (t1.target ≤ L)) t1 t2 maxEdgeHops &&
+              checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fsF smem st.memEq0 L' (decide (f1.target ≤ L)) f1 f2 maxEdgeHops
+          | some true =>
+              let fsT := addFact (addFact st.facts c1 w1 ea1 eb1 true) c2 w2 ea2 eb2 false
+              let fsF := addFact (addFact st.facts c1 w1 ea1 eb1 false) c2 w2 ea2 eb2 true
+              checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fsT smem st.memEq0 L' (decide (t1.target ≤ L)) t1 f2 maxEdgeHops &&
+              checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv fsF smem st.memEq0 L' (decide (f1.target ≤ L)) f1 t2 maxEdgeHops
+          | none =>
+              -- 2-way BCE / loop versioning guard inserted right before `br c1`!
+              let fsT := addFact st.facts c2 w2 ea2 eb2 true
+              let fsF := addFact st.facts c2 w2 ea2 eb2 false
+              checkBrSplitArm F G plan L L' st fsT c1 w1 ea1 eb1 t1 f1 t2 &&
+              checkBrSplitArm F G plan L L' st fsF c1 w1 ea1 eb1 t1 f1 f2
+      | _, _ => false
+  | .br c1 w1 a1 b1 t1 f1, .jump e2 =>
+      let ea1 := (argToSym (srcLookup st.srcEnv) a1).norm
+      let eb1 := (argToSym (srcLookup st.srcEnv) b1).norm
+      match condFromFactsEx st.facts c1 w1 ea1 eb1 with
+      | some true =>
+          checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv st.facts smem st.memEq0 L' (decide (t1.target ≤ L)) t1 e2 maxEdgeHops
+      | some false =>
+          checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv st.facts smem st.memEq0 L' (decide (f1.target ≤ L)) f1 e2 maxEdgeHops
+      | none =>
+          if t1 == f1 then
+            checkEdge F G plan st.srcEnv st.srcDef st.tgtEnv st.facts smem st.memEq0 L' (decide (t1.target ≤ L)) t1 e2 maxEdgeHops
+          else false
+  | .brOvf o1 x1 a1 b1 ok1 ovf1, .brOvf o2 x2 a2 b2 ok2 ovf2 =>
+      match evalTgtArg st.tgtEnv a2, evalTgtArg st.tgtEnv b2 with
+      | some ea2, some eb2 =>
+          let ea1 := (argToSym (srcLookup st.srcEnv) a1).norm
+          let eb1 := (argToSym (srcLookup st.srcEnv) b1).norm
+          checkOvfCondEquiv st.facts o1 ea1 eb1 o2 ea2 eb2 &&
+          let r1 := ovfToSym o1 ea1 eb1
+          let r2 := ovfToSym o2 ea2.norm eb2.norm
+          let srcEnv' := st.srcEnv.insert x1 r1
+          let srcDef' := st.srcDef.insert x1
+          let tgtEnv' := st.tgtEnv.insert x2 r2
+          checkEdge F G plan srcEnv' srcDef' tgtEnv' st.facts smem st.memEq0 L' (decide (ok1.target ≤ L)) ok1 ok2 maxEdgeHops &&
+          checkEdge F G plan srcEnv' srcDef' tgtEnv' st.facts smem st.memEq0 L' (decide (ovf1.target ≤ L)) ovf1 ovf2 maxEdgeHops
+      | _, _ => false
+  | .brOvf o1 x1 a1 b1 ok1 ovf1, .jump e2 =>
+      let ea1 := (argToSym (srcLookup st.srcEnv) a1).norm
+      let eb1 := (argToSym (srcLookup st.srcEnv) b1).norm
+      let r1 := ovfToSym o1 ea1 eb1
+      let srcEnv' := st.srcEnv.insert x1 r1
+      let srcDef' := st.srcDef.insert x1
+      match ovfFromFacts st.facts o1 ea1 eb1 with
+      | some false =>
+          checkEdge F G plan srcEnv' srcDef' st.tgtEnv st.facts smem st.memEq0 L' (decide (ok1.target ≤ L)) ok1 e2 maxEdgeHops
+      | some true =>
+          checkEdge F G plan srcEnv' srcDef' st.tgtEnv st.facts smem st.memEq0 L' (decide (ovf1.target ≤ L)) ovf1 e2 maxEdgeHops
+      | none =>
+          if ok1 == ovf1 then
+            checkEdge F G plan srcEnv' srcDef' st.tgtEnv st.facts smem st.memEq0 L' (decide (ok1.target ≤ L)) ok1 e2 maxEdgeHops
+          else false
+  | _, _ => false
+
+/-- Verify a block's call chain and final terminator starting from segment 0's `st`. -/
+def checkCallsAndTerm (F G : Func) (plan : FuncPlan) (L L' : Label) (t1 t2 : Term)
+    (st : SegState) : List CallSplit → List CallSplit → List BlockInv → Bool
+  | [], [], [] => checkTerm F G plan L L' st t1 t2
+  | c1 :: rest1, c2 :: rest2, inv :: invs =>
+      c1.fn == c2.fn &&
+      c1.rs == c2.rs &&
+      checkArgsEquiv st c1.args c2.args &&
+      checkAfterCall st c1.rs inv &&
+      match checkSeg (funcRegBound F) inv c1.after c2.after with
+      | none => false
+      | some st' => checkCallsAndTerm F G plan L L' t1 t2 st' rest1 rest2 invs
+  | _, _, _ => false
+
+/-- Verify one planned block `L` of `F` against `bp.target` of `G`. -/
+def checkBlock (F G : Func) (plan : FuncPlan) (L : Label) (bp : BlockPlan) : Bool :=
+  match F.blocks[L]?, G.blocks[bp.target]? with
+  | some b1, some b2 =>
+      bp.entryInv.isMemFree &&
+      let (seg1, calls1) := splitByCalls b1.body.toList
+      let (seg2, calls2) := splitByCalls b2.body.toList
+      match checkSeg (funcRegBound F) bp.entryInv seg1 seg2 with
+      | none => false
+      | some st => checkCallsAndTerm F G plan L bp.target b1.term b2.term st calls1 calls2 bp.afterCalls
+  | _, _ => false
+
+/-- Check that `entryInv` is valid for any function entry state `bindParams {} F.params vals`. -/
+def checkEntryInv (params : List VReg) (inv : BlockInv) : Bool :=
+  inv.isMemFree &&
+  inv.srcEq.isEmpty &&
+  inv.facts.isEmpty &&
+  inv.memEq.isEmpty &&
+  inv.srcDef.all params.contains &&
+  inv.tgtOf.all (fun (y, e) => e == .reg y && params.contains y)
+
+/-- Trusted validator for a single function pair `(F, G)` given `plan`. -/
+def checkFuncWithPlan (F G : Func) (plan : FuncPlan) : Bool :=
+  G.params == F.params &&
+  G.results == F.results &&
+  G.conv == F.conv &&
+  plan.blocks.size == F.blocks.size &&
+  (match F.blocks[0]?, G.blocks[0]?, plan.blocks[0]? with
+   | some fb0, some gb0, some (some bp0) =>
+       fb0.params.isEmpty && gb0.params.isEmpty &&
+       bp0.target == 0 && checkEntryInv F.params bp0.entryInv
+   | _, _, _ => false) &&
+  ((List.range F.blocks.size).all fun L =>
+    match plan.blocks[L]? with
+    | some (some bp) => checkBlock F G plan L bp
+    | some none => true
+    | none => false) &&
+  plan.extra.all fun (L, bp) => checkBlock F G plan L bp
+
+/-- Trusted validator for a whole program pair `(p, q)` given `plan`. -/
+def checkProgramWithPlan (p q : Program) (plan : ProgPlan) : Bool :=
+  q.main == p.main &&
+  q.funcs.size == p.funcs.size &&
+  plan.funcs.size == p.funcs.size &&
+  (List.range p.funcs.size).all fun fi =>
+    match p.funcs[fi]?, q.funcs[fi]?, plan.funcs[fi]? with
+    | some F, some G, some none => F == G
+    | some F, some G, some (some fplan) => checkFuncWithPlan F G fplan
+    | _, _, _ => false
+
+/-! ## Untrusted plan inference (outside the TCB) -/
+
+/-- Whether block `L` of `F` has any back-edge predecessor (`p ≥ L` with `L ∈ succs p`). -/
+private def hasBackPred (F : Func) (L : Label) : Bool :=
+  (List.range F.blocks.size).any fun p =>
+    decide (L ≤ p) && (match F.blocks[p]? with | some b => b.term.succs.contains L | none => false)
+
+/-- Follow pure preheader / hoisted-guard blocks in `G` from `start` until reaching a block
+with a back-edge predecessor (or stop if not a pure preheader). -/
+private def skipPreheader (G : Func) (needBack : Bool) : Nat → Label → Label
+  | 0, l => l
+  | fuel + 1, l =>
+      if !needBack || hasBackPred G l then l
+      else match G.blocks[l]? with
+      | some b =>
+          if b.body.any (fun | .store .. | .call .. => true | _ => false) then l
+          else match b.term with
+          | .jump e => if e.target > l then skipPreheader G needBack fuel e.target else l
+          | .br _ _ _ _ t f =>
+              if isFailEdge G f && t.target > l then skipPreheader G needBack fuel t.target
+              else if isFailEdge G t && f.target > l then skipPreheader G needBack fuel f.target
+              else l
+          | _ => l
+      | none => l
+
+/-- Intersect two `BlockInv`s conservatively at a control-flow merge point. -/
+private def meetInv (a b : BlockInv) : BlockInv :=
+  let bDef := Src.NatSet.ofList b.srcDef
+  let srcDef := a.srcDef.filter bDef.contains
+  let tgtOf := a.tgtOf.filter (fun p => b.tgtOf.contains p)
+  let srcEq := a.srcEq.filter (fun p => b.srcEq.contains p)
+  let facts := a.facts.filter (fun f => b.facts.contains f)
+  let memEq := a.memEq.filter (fun m => b.memEq.contains m)
+  { srcDef, tgtOf, srcEq, facts, memEq }
+
+/-- Extract all registers defined in `F` strictly before or at each block (used as a
+fast filter when building `BlockInv`s). -/
+private def dedupList {α : Type} [BEq α] : List α → List α
+  | [] => []
+  | x :: xs => if xs.contains x then dedupList xs else x :: dedupList xs
+
+/-- Compute the set of source registers guaranteed defined on entry to each loop-header block `L`
+(i.e. `F.params`, `F.blocks[L].params`, and all registers defined in strict dominators of `L`).
+Returns `none` for non-loop-header blocks so dead-arm pruning (where a folded branch makes a
+sibling arm dominate a merge block) preserves registers defined along all reachable incoming edges
+(which `joinInv` intersects at multi-predecessor merges). -/
+private def entryDomDefs (F : Func) : Array (Option Src.NatSet) :=
+  let n := F.blocks.size
+  let doms := F.dominators
+  let preds := F.preds
+  let blockDefs : Array (List VReg) := F.blocks.map fun blk =>
+    let stmtDefs := blk.body.toList.flatMap (·.defs)
+    let termDefs := match blk.term with | .brOvf _ x .. => [x] | _ => []
+    blk.params ++ stmtDefs ++ termDefs
+  (List.range n).toArray.map fun L =>
+    let isLoopHdr := (preds[L]?.getD []).any fun pr => Lir.Func.dominates doms L pr
+    if !isLoopHdr then none
+    else
+      let init := Src.NatSet.ofList (F.params ++ (F.blocks[L]?.map (·.params)).getD [])
+      some <| (List.range n).foldl (init := init) fun acc d =>
+        if d != L && Lir.Func.dominates doms d L then
+          (blockDefs[d]?.getD []).foldl (fun s x => Src.NatSet.insert s x) acc
+        else acc
+
+/-- Backward liveness dataflow on `F`: returns `liveIn[b]` (registers live on entry to `b`,
+excluding `b.params` which are defined at entry). 100% untrusted, total, structural fuel. -/
+private def computeLiveIn (F : Func) : Array Src.NatSet :=
+  let n := F.blocks.size
+  if n == 0 then #[]
+  else
+    let revOrder := F.rpo.toList.reverse
+    let blkGenKill : Array (List VReg × Src.NatSet) := (List.range n).toArray.map fun b =>
+      match F.blocks[b]? with
+      | none => ([], .leaf)
+      | some blk =>
+          let defs : Src.NatSet := blk.params.foldl (fun s x => Src.NatSet.insert s x)
+            (blk.body.foldl (fun s st => st.defs.foldl (fun s' x => Src.NatSet.insert s' x) s)
+              (blk.term.defs.foldl (fun s x => Src.NatSet.insert s x) .leaf))
+          let s0 : Src.NatSet := (blk.term.uses ++ blk.term.edgeUses).foldl (fun s x => Src.NatSet.insert s x) .leaf
+          let s1 : Src.NatSet := blk.term.defs.foldl (fun s x => Src.NatMap.erase s x) s0
+          let s2 : Src.NatSet := blk.body.foldr (init := s1) fun st acc =>
+            let acc1 := st.defs.foldl (fun s x => Src.NatMap.erase s x) acc
+            st.uses.foldl (fun s x => Src.NatSet.insert s x) acc1
+          let s3 : Src.NatSet := blk.params.foldl (fun s x => Src.NatMap.erase s x) s2
+          (s3.toList.map Prod.fst, defs)
+    let pass (liveIn : Array Src.NatSet) : Array Src.NatSet × Bool :=
+      revOrder.foldl (init := (liveIn, false)) fun (cur, ch) b =>
+        match F.blocks[b]? with
+        | none => (cur, ch)
+        | some blk =>
+            let (genList, defs) := blkGenKill[b]!
+            let old := cur[b]!
+            let (next, added) := blk.term.edges.foldl (init := (old, false)) fun (acc, c) e =>
+              match cur[e.target]? with
+              | none => (acc, c)
+              | some succLive =>
+                  succLive.toList.foldl (init := (acc, c)) fun (a, c') (x, _) =>
+                    if !defs.contains x && !a.contains x then (a.insert x, true) else (a, c')
+            let (next2, added2) := genList.foldl (init := (next, added)) fun (a, c') x =>
+              if !a.contains x then (a.insert x, true) else (a, c')
+            if added2 then (cur.set! b next2, true) else (cur, ch)
+    let rec fix : Nat → Array Src.NatSet → Array Src.NatSet
+      | 0, cur => cur
+      | fuel + 1, cur =>
+          let (cur', ch) := pass cur
+          if !ch then cur' else fix fuel cur'
+    fix (n + 2) (Array.replicate n .leaf)
+
+/-- Variables live immediately after a `.call` whose remainder is `after`, `restCalls`, and `term`. -/
+private def liveAfterCallSeg (liveOut : Src.NatSet) (term : Term)
+    (after : List Stmt) (restCalls : List CallSplit) : Src.NatSet :=
+  let s0 : Src.NatSet := (term.uses ++ term.edgeUses).foldl (fun s x => Src.NatSet.insert s x)
+    (term.defs.foldl (fun s x => Src.NatMap.erase s x) liveOut)
+  let walkSeg (stmts : List Stmt) (acc : Src.NatSet) : Src.NatSet :=
+    stmts.foldr (init := acc) fun st s =>
+      let s1 := st.defs.foldl (fun a x => Src.NatMap.erase a x) s
+      st.uses.foldl (fun a x => Src.NatSet.insert a x) s1
+  let s1 := restCalls.foldr (init := s0) fun c acc =>
+    let a1 := walkSeg c.after acc
+    let a2 := c.rs.foldl (fun s x => Src.NatMap.erase s x) a1
+    (c.args.flatMap Arg.uses).foldl (fun s x => Src.NatSet.insert s x) a2
+  walkSeg after s1
+
+/-- Collect variables from `e` up to bounded AST depth `fuel` (preventing exponential blowup
+on DAG-shared `.select` / ALU expression trees). -/
+private def addVarsBounded : Nat → Src.NatSet → SymExpr → Src.NatSet
+  | 0, s, _ => s
+  | fuel + 1, s, e =>
+      match e with
+      | .reg x => s.insert x
+      | .imm _ | .ctx => s
+      | .bin _ _ a b | .mulHi a b => addVarsBounded fuel (addVarsBounded fuel s a) b
+      | .test _ _ a b => addVarsBounded fuel (addVarsBounded fuel s a) b
+      | .select _ _ a b t f =>
+          addVarsBounded fuel (addVarsBounded fuel (addVarsBounded fuel (addVarsBounded fuel s a) b) t) f
+      | .bsr64 a | .load _ _ _ a => addVarsBounded fuel s a
+      | .divQ a b c | .divR a b c | .addCLo a b c | .addCHi a b c
+      | .subBLo a b c | .subBHi a b c =>
+          addVarsBounded fuel (addVarsBounded fuel (addVarsBounded fuel s a) b) c
+
+/-- Collect variables referenced by `facts` and `memEq0` (must remain in `srcDef` even if unused
+directly in the successor block). -/
+private def factMemVarSet (facts : List PFact) (memEq0 : List MemFact) : Src.NatSet :=
+  let s1 : Src.NatSet := facts.foldl (init := .leaf) fun s f =>
+    addVarsBounded 6 (addVarsBounded 6 s f.lhs) f.rhs
+  memEq0.foldl (init := s1) fun s mf =>
+    addVarsBounded 6 (addVarsBounded 6 s mf.addr) mf.val
+
+/-- Build a clean `BlockInv` from a post-edge symbolic state `(srcEnv, srcDef, tgtEnv, facts)`
+for target block `L` (whose own `fTgt.params` were just bound), restricted to registers
+dominating `L`'s entry (`domDef`) and live at `(L, L')` (plus variables referenced by carried
+`facts`/`memEq0`) so dead temporaries do not bloat invariants on large functions. -/
+private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (L : Label)
+    (liveInFAt : Src.NatSet) (liveInGAt : Src.NatSet)
+    (srcEnv : Src.NatMap SymExpr) (srcDef : Src.NatSet)
+    (tgtEnv : Src.NatMap SymExpr) (facts : List PFact)
+    (smem : SymMem) (memEq0 : List MemFact)
+    (eArgsF : List Arg) (eArgsG : List Arg) (gParams : List VReg) : BlockInv :=
+  let fParams := (F.blocks[L]?.map (·.params)).getD []
+  let sArgs := eArgsF.map (fun a => (argToSym (srcLookup srcEnv) a).norm)
+  let tArgs := eArgsG.filterMap (evalTgtArg tgtEnv)
+  let srcEnv1 := bindNatMap srcEnv fParams sArgs
+  let srcDefRaw := insertDefs srcDef fParams
+  let liveF := insertDefs liveInFAt fParams
+  let liveG := insertDefs liveInGAt gParams
+  let tgtEnv1 := if tArgs.length == gParams.length then bindNatMap tgtEnv gParams tArgs else tgtEnv
+  let fmVars0 := factMemVarSet facts memEq0
+  let fmVars1 := smem.foldl (init := fmVars0) fun s wr =>
+    addVarsBounded 6 (addVarsBounded 6 s wr.addr) wr.val
+  let fmVars2 := tgtEnv1.toList.foldl (init := fmVars1) fun s (y, ty) =>
+    if liveG.contains y then addVarsBounded 4 s ty else s
+  let storeValNorms : List SymExpr :=
+    if smem.isEmpty then [] else smem.map fun wr => wr.val
+  let extraVars := (srcDefRaw.toList.map Prod.fst).foldl (init := fmVars2) fun s x =>
+    let sx := srcLookup srcEnv1 x
+    let s1 := match sx with
+      | .load 0 w .zero aExpr =>
+          if memFactSurvivesEx facts smem w aExpr.norm then
+            addVarsBounded 6 (Src.NatSet.insert s x) aExpr
+          else s
+      | _ => s
+    if !storeValNorms.isEmpty && storeValNorms.contains sx then Src.NatSet.insert s1 x else s1
+  let keepSrc (x : VReg) : Bool := liveF.contains x || liveG.contains x || extraVars.contains x
+  let defListRaw : List VReg :=
+    match domDefs[L]?.join with
+    | some domDef => (srcDefRaw.toList.map Prod.fst).filter fun x => domDef.contains x && keepSrc x
+    | none => (srcDefRaw.toList.map Prod.fst).filter keepSrc
+  let fParamSet := Src.NatSet.ofList fParams
+  -- Order non-params first (ascending) then params (ascending) so `findSrcReg` picks a
+  -- canonical dominating register consistently across preheader and back-edges!
+  let nonParams := (defListRaw.filter fun x => !fParamSet.contains x).mergeSort (· ≤ ·)
+  let onlyParams := (defListRaw.filter fParamSet.contains).mergeSort (· ≤ ·)
+  let defList : List VReg := nonParams ++ onlyParams
+  let srcDef1 := Src.NatSet.ofList defList
+  -- Map normalized symbolic expression (including loaded values!) back to a canonical source register `x ∈ srcDef1`
+  let exprToSrc : List (SymExpr × VReg) :=
+    defList.map fun x => ((srcLookup srcEnv1 x).norm, x)
+  let findSrcReg (e : SymExpr) : Option VReg :=
+    (exprToSrc.find? fun (se, _) => se == e).map (·.2)
+  let isFixed (x : VReg) : Bool :=
+    srcDef1.contains x && (srcLookup srcEnv1 x) == .reg x &&
+    findSrcReg (.reg x) == some x
+  -- Helper: rewrite a symbolic expression (over old ρ₁⁰) into one over post-edge ρ₁
+  let rec rewriteExpr : Nat → SymExpr → Option SymExpr
+    | 0, _ => none
+    | fuel + 1, e =>
+        match e with
+        | .imm w => some (.imm w)
+        | .ctx => some .ctx
+        | _ =>
+          if e.isMemFree && e.vars.all isFixed then some e
+          else match findSrcReg e with
+          | some x => some (.reg x)
+          | none =>
+              match e with
+              | .bin o w a b =>
+                  if binOpIsTotal o || (match b with | .imm k => w.truncate k != 0 | _ => false) then do
+                    let a' ← rewriteExpr fuel a
+                    let b' ← rewriteExpr fuel b
+                    some (mkBin o w a' b')
+                  else none
+              | .select c w a b t f => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b
+                  let t' ← rewriteExpr fuel t; let f' ← rewriteExpr fuel f
+                  some (SymExpr.norm (.select c w a' b' t' f'))
+              | .test c w a b => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b
+                  some (SymExpr.norm (.test c w a' b'))
+              | .mulHi a b => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b
+                  some (SymExpr.norm (.mulHi a' b'))
+              | .addCLo a b c => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b; let c' ← rewriteExpr fuel c
+                  some (SymExpr.norm (.addCLo a' b' c'))
+              | .addCHi a b c => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b; let c' ← rewriteExpr fuel c
+                  some (SymExpr.norm (.addCHi a' b' c'))
+              | .subBLo a b c => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b; let c' ← rewriteExpr fuel c
+                  some (SymExpr.norm (.subBLo a' b' c'))
+              | .subBHi a b c => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b; let c' ← rewriteExpr fuel c
+                  some (SymExpr.norm (.subBHi a' b' c'))
+              | _ => none
+  -- Build `tgtOf`: for every target register `(y, ty)` in `tgtEnv1`:
+  -- 1. prefer `(y, .reg y)` if `y ∈ srcDef1` and `srcEnv1[y] == ty` (even for loaded/partial values!),
+  -- 2. if `y ∉ srcDef1` and `ty == srcEnv1[x] + 1` for a non-fixed even `x ∈ defList`
+  --    (from even-operand `brOvf .addC` tag cancellation), map `(y, x + 1)`,
+  -- 3. else if `ty` is total, memory-free, and refers only to fixed dominating registers, keep `ty`,
+  -- 4. else rewrite `ty` into post-edge source registers (mapping loaded subexpressions via `exprToSrc`!).
+  -- Pair target block params with matching source block params (handles cloned/versioned loops
+  -- whose params were freshly renamed and initialized to constants on the preheader edge).
+  let paramPairs : List (VReg × VReg) :=
+    if gParams.length == fParams.length then gParams.zip fParams else []
+  let tgtOf := tgtEnv1.toList.filterMap fun (y, ty) =>
+    if !liveG.contains y then none
+    else if srcDef1.contains y && exprEquivFactsEx facts (srcLookup srcEnv1 y) ty then
+      some (y, SymExpr.reg y)
+    else
+      let paired? : Option SymExpr :=
+        match paramPairs.find? (fun (gp, _) => gp == y) with
+        | some (_, fp) =>
+            if srcDef1.contains fp && exprEquivFactsEx facts (srcLookup srcEnv1 fp) ty then
+              some (SymExpr.reg fp)
+            else none
+        | none => none
+      match paired? with
+      | some e => some (y, e)
+      | none =>
+      let tagCancel? : Option VReg :=
+        if srcDef1.contains y then none
+        else defList.find? fun x =>
+          !isFixed x &&
+          parityOf facts (srcLookup srcEnv1 x) == .even &&
+          exprEquivFacts facts (mkAdd64 (srcLookup srcEnv1 x) (.imm 1)) ty
+      match tagCancel? with
+      | some x => some (y, mkAdd64 (.reg x) (.imm 1))
+      | none =>
+          let matchedReg? : Option VReg :=
+            if (domDefs[L]?.join).isNone then findSrcReg ty.norm else none
+          match matchedReg? with
+          | some x => some (y, SymExpr.reg x)
+          | none =>
+              if ty.isTotal && ty.isMemFree && ty.vars.all isFixed then
+                some (y, ty)
+              else
+                match rewriteExpr 6 ty with
+                | some e => if e.isTotal && e.isMemFree && e.vars.all srcDef1.contains then some (y, e) else none
+                | none => none
+  -- Build `srcEq`: capture constants, copies, and invariant block params using a strict
+  -- total order (live target regs before eliminated regs, then `nonParams` < `onlyParams`,
+  -- then ascending VReg) so `srcEq` is 1-step flat, acyclic, and prefers surviving target regs!
+  let ltOrder (a b : VReg) : Bool :=
+    match (tgtEnv1.get? a).isSome, (tgtEnv1.get? b).isSome with
+    | true, false => true
+    | false, true => false
+    | _, _ =>
+        match fParamSet.contains a, fParamSet.contains b with
+        | false, true => true
+        | true, false => false
+        | _, _ => a < b
+  let orderedDefs := defList.mergeSort ltOrder
+  let findRep (e : SymExpr) (x : VReg) : Option VReg :=
+    orderedDefs.find? fun x0 => ltOrder x0 x && (srcLookup srcEnv1 x0).norm == e
+  let tgtRegOf : List (SymExpr × VReg) :=
+    defList.filterMap fun y =>
+      if (tgtEnv1.get? y).isSome then some ((srcLookup srcEnv1 y).norm, y) else none
+  let findTgtReg (e : SymExpr) : Option VReg :=
+    (tgtRegOf.find? fun (se, _) => se == e).map (·.2)
+  let rec symSmall : Nat → SymExpr → Option Nat
+    | 0, _ => none
+    | b + 1, .imm _ | b + 1, .reg _ | b + 1, .ctx => some b
+    | b + 1, .bin _ _ x y => symSmall b x >>= fun r => symSmall r y
+    | b + 1, .test _ _ x y => symSmall b x >>= fun r => symSmall r y
+    | b + 1, .select _ _ x y t f =>
+        symSmall b x >>= fun r1 => symSmall r1 y >>= fun r2 => symSmall r2 t >>= fun r3 => symSmall r3 f
+    | b + 1, .mulHi x y => symSmall b x >>= fun r => symSmall r y
+    | _, _ => none
+  let rec rewriteToTgt : Nat → SymExpr → Option SymExpr
+    | 0, _ => none
+    | fuel + 1, e =>
+        match e with
+        | .imm w => some (.imm w)
+        | .ctx => some .ctx
+        | _ =>
+            match findTgtReg e with
+            | some y => some (.reg y)
+            | none =>
+                match e with
+                | .bin o w a b =>
+                    if binOpIsTotal o || (match b with | .imm k => w.truncate k != 0 | _ => false) then do
+                      let a' ← rewriteToTgt fuel a
+                      let b' ← rewriteToTgt fuel b
+                      some (mkBin o w a' b')
+                    else none
+                | .test c w a b => do
+                    let a' ← rewriteToTgt fuel a
+                    let b' ← rewriteToTgt fuel b
+                    some (SymExpr.norm (.test c w a' b'))
+                | .select c w a b t f => do
+                    let a' ← rewriteToTgt fuel a
+                    let b' ← rewriteToTgt fuel b
+                    let t' ← rewriteToTgt fuel t
+                    let f' ← rewriteToTgt fuel f
+                    some (SymExpr.norm (.select c w a' b' t' f'))
+                | _ => none
+  let rewriteElim (x : VReg) (sx : SymExpr) : Option (VReg × SymExpr) :=
+    if (tgtEnv1.get? x).isSome || (symSmall 16 sx).isNone then none
+    else
+      let tryOne (cand : SymExpr) : Option (VReg × SymExpr) :=
+        match rewriteToTgt 4 cand with
+        | some e' =>
+            let en := e'.norm
+            if (symSmall 10 en).isSome && en.isMemFree && en.isTotal &&
+               en.vars.all (fun y => y != x && (tgtEnv1.get? y).isSome && srcDef1.contains y) &&
+               exprEquivFactsEx facts sx (en.subst (srcLookup srcEnv1)) then
+              some (x, en)
+            else none
+        | none => none
+      (tryOne sx).orElse fun _ => tryOne (sx.normFacts facts)
+  let findBaseRep (e : SymExpr) (x : VReg) : Option VReg :=
+    orderedDefs.find? fun x0 => x0 != x && (srcLookup srcEnv1 x0).norm == e
+  let rewriteSmallBase (base : SymExpr) (x : VReg) : Option SymExpr :=
+    match findBaseRep base x with
+    | some x0 => some (.reg x0)
+    | none =>
+        match rewriteExpr 4 base with
+        | some b' =>
+            let bn := b'.norm
+            if (symSmall 8 bn).isSome && bn.isTotal && bn.isMemFree &&
+               !bn.vars.contains x && bn.vars.all srcDef1.contains then some bn
+            else none
+        | none => none
+  let srcEq0 := defList.filterMap fun x =>
+    let sx := (srcLookup srcEnv1 x).norm
+    match sx with
+    | .imm k => some (x, SymExpr.imm k)
+    | _ =>
+        match findRep sx x with
+        | some x0 => some (x, SymExpr.reg x0)
+        | none =>
+            match sx with
+            | .bin .add .w64 (.bin .shl .w64 base (.imm 1)) (.imm 1) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .add .w64 (.bin .shl .w64 b' (.imm 1)) (.imm 1))
+                | none =>
+                    match findRep (.bin .shl .w64 base (.imm 1)) x with
+                    | some x0 => some (x, SymExpr.bin .add .w64 (.reg x0) (.imm 1))
+                    | none => rewriteElim x sx
+            | .bin .add .w64 base (.imm k) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .add .w64 b' (.imm k))
+                | none => rewriteElim x sx
+            | .bin .shl .w64 base (.imm k) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .shl .w64 b' (.imm k))
+                | none => rewriteElim x sx
+            | .bin .shr .w64 base (.imm k) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .shr .w64 b' (.imm k))
+                | none => rewriteElim x sx
+            | _ => rewriteElim x sx
+  let flatStep (xs : List (VReg × SymExpr)) : List (VReg × SymExpr) :=
+    let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
+    xs.map fun (x, e) =>
+      let e' := (e.subst (srcLookup m)).norm
+      if (symSmall 16 e').isSome && e'.isTotal && e'.isMemFree && !e'.vars.contains x then (x, e') else (x, e)
+  let srcEq := flatStep (flatStep srcEq0)
+  -- Build `facts`: rewrite each fact into post-edge registers and keep only total facts
+  -- entailed by `condFromFacts facts`, plus inductive LSB parity facts for `defList`.
+  let carriedFacts := facts.filterMap fun f =>
+    match rewriteExpr 4 f.lhs, rewriteExpr 4 f.rhs with
+    | some l', some r' =>
+        let ln := l'.norm; let rn := r'.norm
+        if ln.isMemFree && rn.isMemFree && ln.isTotal && rn.isTotal &&
+           ln.vars.all srcDef1.contains && rn.vars.all srcDef1.contains &&
+           condFromFactsEx facts f.cond f.width (ln.subst (srcLookup srcEnv1)) (rn.subst (srcLookup srcEnv1)) == some f.result then
+          some { f with lhs := ln, rhs := rn }
+        else none
+    | _, _ => none
+  let parityFacts := defList.filterMap fun x =>
+    let sx := (srcLookup srcEnv1 x).norm
+    let cand? : Option PFact := match parityOf facts sx with
+      | .odd => some { cond := .tnz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+      | .even => some { cond := .tz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+      | .unknown => none
+    match cand? with
+    | some f => if condFromFacts facts f.cond f.width sx (.imm 1) == some true then some f else none
+    | none => none
+  let rangeFacts :=
+    if carriedFacts.length ≥ 48 then []
+    else
+      (defList.flatMap fun x =>
+        let sx := (srcLookup srcEnv1 x).norm
+        match sx with
+        | .reg _ | .load _ .w16 .sign .. | .load _ .w8 .sign .. | .load _ .w32 .sign .. => []
+        | _ =>
+          let r := rangeOf facts sx
+          let hiNat := match sx with
+            | .bin _ bw _ _ => if bw != .w64 then min r.hi bw.mask.toNat else r.hi
+            | _ => r.hi
+          if hiNat < r.lo then []
+          else
+            let hiF :=
+              if hiNat < 2 ^ 63 then
+                let hiW := UInt64.ofNat hiNat
+                if condFromFactsEx facts .ule .w64 sx (.imm hiW) == some true then
+                  [{ cond := .ule, width := .w64, lhs := .reg x, rhs := .imm hiW, result := true }]
+                else []
+              else []
+            let loF :=
+              if r.lo > 0 then
+                let loW := UInt64.ofNat r.lo
+                if condFromFactsEx facts .uge .w64 sx (.imm loW) == some true then
+                  [{ cond := .uge, width := .w64, lhs := .reg x, rhs := .imm loW, result := true }]
+                else []
+              else []
+            hiF ++ loF).take 48
+  let sumFacts : List PFact :=
+    if fParams.length < 2 || fParams.length > 8 then []
+    else
+      let paramPairs := fParams.flatMap fun pi =>
+        (fParams.filter fun pj => pi < pj).map fun pj => (pi, pj)
+      paramPairs.flatMap fun (pi, pj) =>
+        let si := (srcLookup srcEnv1 pi).norm
+        let sj := (srcLookup srcEnv1 pj).norm
+        let sumE := mkAdd64 si sj
+        let sumK? : Option Word := match sumE with
+          | .imm k => if k.toNat < 2 ^ 63 then some k else none
+          | _ =>
+              facts.findSome? fun f =>
+                if f.width == .w64 && f.cond == .eq && f.result then
+                  match f.lhs, f.rhs with
+                  | l, .imm k => if l == sumE && k.toNat < 2 ^ 63 then some k else none
+                  | .imm k, r => if r == sumE && k.toNat < 2 ^ 63 then some k else none
+                  | _, _ => none
+                else none
+        match sumK? with
+        | none => []
+        | some sW =>
+            if condFromFacts facts .ule .w64 si (.imm sW) == some true &&
+               condFromFacts facts .ule .w64 sj (.imm sW) == some true &&
+               condFromFacts facts .eq .w64 sumE (.imm sW) == some true then
+              let pSum := mkAdd64 (.reg pi) (.reg pj)
+              [ { cond := .eq, width := .w64, lhs := pSum, rhs := .imm sW, result := true },
+                { cond := .ule, width := .w64, lhs := .reg pi, rhs := .imm sW, result := true },
+                { cond := .ule, width := .w64, lhs := .reg pj, rhs := .imm sW, result := true } ]
+            else []
+  let newFacts := (dedupList (carriedFacts ++ parityFacts ++ rangeFacts ++ sumFacts)).take 64
+  let newMemEq : List MemFact :=
+    let carriedMem := memEq0.filterMap fun m0 =>
+      match rewriteExpr 4 m0.addr, rewriteExpr 4 m0.val with
+      | some a', some v' =>
+          let an := a'.norm; let vn := v'.norm
+          if an.isMemFree && vn.isMemFree && an.isTotal && vn.isTotal &&
+             an.vars.all srcDef1.contains && vn.vars.all srcDef1.contains then
+            let a1 := (an.subst (srcLookup srcEnv1)).norm
+            let v1 := (vn.subst (srcLookup srcEnv1)).norm
+            if memFactSurvivesEx facts smem m0.width a1 &&
+               exprEquivFacts facts m0.addr a1 && exprEquivFactsEx facts m0.val v1 then
+              some { width := m0.width, addr := an, val := vn }
+            else none
+          else none
+      | _, _ => none
+    let loadedMem := defList.filterMap fun x =>
+      match (srcLookup srcEnv1 x).norm with
+      | .load 0 w .zero aExpr =>
+          match rewriteExpr 4 aExpr with
+          | some a' =>
+              let an := a'.norm
+              if an.isMemFree && an.isTotal && an.vars.all srcDef1.contains &&
+                 (an.subst (srcLookup srcEnv1)).norm == aExpr.norm &&
+                 memFactSurvivesEx facts smem w aExpr.norm then
+                some { width := w, addr := an, val := .reg x }
+              else none
+          | none => none
+      | _ => none
+    let storedMem := smem.filterMap fun wr =>
+      match forwardVal wr.width .zero wr.val with
+      | none => none
+      | some fv =>
+          let vCand :=
+            if wr.width != .w64 && condFromFactsEx facts .ule .w64 wr.val (.imm wr.width.mask) == some true then
+              wr.val
+            else fv
+          let vRewrite := (findSrcReg vCand.norm).map SymExpr.reg |>.orElse fun _ => rewriteExpr 4 vCand
+          match rewriteExpr 4 wr.addr, vRewrite with
+          | some a', some v' =>
+              let an := a'.norm; let vn := v'.norm
+              if an.isMemFree && vn.isMemFree && an.isTotal && vn.isTotal &&
+                 an.vars.all srcDef1.contains && vn.vars.all srcDef1.contains then
+                let a1 := (an.subst (srcLookup srcEnv1)).norm
+                let v1 := (vn.subst (srcLookup srcEnv1)).norm
+                if memFactFromWrites facts wr.width a1 v1 smem then
+                  some { width := wr.width, addr := an, val := vn }
+                else none
+              else none
+          | _, _ => none
+    (dedupList (storedMem ++ carriedMem ++ loadedMem)).take 32
+  { srcDef := defList, tgtOf, srcEq, facts := newFacts, memEq := newMemEq }
+
+/-- Build a post-call `BlockInv` right after `.call rs g as` from `st`, pruned to registers
+live after the call (plus variables referenced by carried `facts`). -/
+private def buildAfterCallInv (st : SegState) (rs : List VReg)
+    (liveF liveG : Src.NatSet) : BlockInv :=
+  let fmVars0 := factMemVarSet st.facts []
+  let fmVars := st.tgtEnv.toList.foldl (init := fmVars0) fun s (y, ty) =>
+    if !rs.contains y && liveG.contains y then addVarsBounded 4 s ty else s
+  let keepSrc (x : VReg) : Bool := liveF.contains x || liveG.contains x || fmVars.contains x
+  let stDefList : List VReg := (st.srcDef.toList.map Prod.fst).filter keepSrc
+  let srcDef := dedupList (rs ++ stDefList)
+  let retTgt := rs.map fun r => (r, SymExpr.reg r)
+  let defList := (stDefList.filter fun x => !rs.contains x).mergeSort (· ≤ ·)
+  let srcDefKeep := Src.NatSet.ofList defList
+  let exprToSrc : List (SymExpr × VReg) :=
+    defList.map fun x => ((srcLookup st.srcEnv x).norm, x)
+  let findSrcReg (e : SymExpr) : Option VReg :=
+    (exprToSrc.find? fun (se, _) => se == e).map (·.2)
+  let rec rewriteExpr : Nat → SymExpr → Option SymExpr
+    | 0, _ => none
+    | fuel + 1, e =>
+        match e with
+        | .imm w => some (.imm w)
+        | .ctx => some .ctx
+        | _ =>
+          match findSrcReg e with
+          | some x => some (.reg x)
+          | none =>
+              match e with
+              | .bin o w a b =>
+                  if binOpIsTotal o || (match b with | .imm k => w.truncate k != 0 | _ => false) then do
+                    let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b
+                    some (mkBin o w a' b')
+                  else none
+              | .select c w a b t f => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b
+                  let t' ← rewriteExpr fuel t; let f' ← rewriteExpr fuel f
+                  some (SymExpr.norm (.select c w a' b' t' f'))
+              | .test c w a b => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b
+                  some (SymExpr.norm (.test c w a' b'))
+              | .mulHi a b => do
+                  let a' ← rewriteExpr fuel a; let b' ← rewriteExpr fuel b
+                  some (SymExpr.norm (.mulHi a' b'))
+              | _ => none
+  let keptTgt := st.tgtEnv.toList.filterMap fun (y, ty) =>
+    if rs.contains y || !liveG.contains y then none
+    else if srcDefKeep.contains y && exprEquivFactsEx st.facts (srcLookup st.srcEnv y) ty then
+      some (y, SymExpr.reg y)
+    else
+      match rewriteExpr 6 ty with
+      | some e => if e.isTotal && e.isMemFree && e.vars.all (fun v => !rs.contains v && srcDefKeep.contains v)
+                  then some (y, e) else none
+      | none => none
+  let ltOrder (a b : VReg) : Bool :=
+    match (st.tgtEnv.get? a).isSome, (st.tgtEnv.get? b).isSome with
+    | true, false => true
+    | false, true => false
+    | _, _ => a < b
+  let orderedDefs := defList.mergeSort ltOrder
+  let findRep (e : SymExpr) (x : VReg) : Option VReg :=
+    orderedDefs.find? fun x0 => ltOrder x0 x && (srcLookup st.srcEnv x0).norm == e
+  let tgtRegOf : List (SymExpr × VReg) :=
+    defList.filterMap fun y =>
+      if (st.tgtEnv.get? y).isSome then some ((srcLookup st.srcEnv y).norm, y) else none
+  let findTgtReg (e : SymExpr) : Option VReg :=
+    (tgtRegOf.find? fun (se, _) => se == e).map (·.2)
+  let rec symSmall : Nat → SymExpr → Option Nat
+    | 0, _ => none
+    | b + 1, .imm _ | b + 1, .reg _ | b + 1, .ctx => some b
+    | b + 1, .bin _ _ x y => symSmall b x >>= fun r => symSmall r y
+    | b + 1, .test _ _ x y => symSmall b x >>= fun r => symSmall r y
+    | b + 1, .select _ _ x y t f =>
+        symSmall b x >>= fun r1 => symSmall r1 y >>= fun r2 => symSmall r2 t >>= fun r3 => symSmall r3 f
+    | b + 1, .mulHi x y => symSmall b x >>= fun r => symSmall r y
+    | _, _ => none
+  let rec rewriteToTgt : Nat → SymExpr → Option SymExpr
+    | 0, _ => none
+    | fuel + 1, e =>
+        match e with
+        | .imm w => some (.imm w)
+        | .ctx => some .ctx
+        | _ =>
+            match findTgtReg e with
+            | some y => some (.reg y)
+            | none =>
+                match e with
+                | .bin o w a b =>
+                    if binOpIsTotal o || (match b with | .imm k => w.truncate k != 0 | _ => false) then do
+                      let a' ← rewriteToTgt fuel a
+                      let b' ← rewriteToTgt fuel b
+                      some (mkBin o w a' b')
+                    else none
+                | .test c w a b => do
+                    let a' ← rewriteToTgt fuel a
+                    let b' ← rewriteToTgt fuel b
+                    some (SymExpr.norm (.test c w a' b'))
+                | .select c w a b t f => do
+                    let a' ← rewriteToTgt fuel a
+                    let b' ← rewriteToTgt fuel b
+                    let t' ← rewriteToTgt fuel t
+                    let f' ← rewriteToTgt fuel f
+                    some (SymExpr.norm (.select c w a' b' t' f'))
+                | _ => none
+  let rewriteElim (x : VReg) (sx : SymExpr) : Option (VReg × SymExpr) :=
+    if (st.tgtEnv.get? x).isSome || (symSmall 16 sx).isNone then none
+    else
+      let tryOne (cand : SymExpr) : Option (VReg × SymExpr) :=
+        match rewriteToTgt 4 cand with
+        | some e' =>
+            let en := e'.norm
+            if (symSmall 10 en).isSome && en.isMemFree && en.isTotal &&
+               en.vars.all (fun y => y != x && !rs.contains y && (st.tgtEnv.get? y).isSome && srcDefKeep.contains y) &&
+               exprEquivFactsEx st.facts sx (en.subst (srcLookup st.srcEnv)) then
+              some (x, en)
+            else none
+        | none => none
+      (tryOne sx).orElse fun _ => tryOne (sx.normFacts st.facts)
+  let findBaseRep (e : SymExpr) (x : VReg) : Option VReg :=
+    orderedDefs.find? fun x0 => x0 != x && (srcLookup st.srcEnv x0).norm == e
+  let rewriteSmallBase (base : SymExpr) (x : VReg) : Option SymExpr :=
+    match findBaseRep base x with
+    | some x0 => some (.reg x0)
+    | none =>
+        match rewriteExpr 4 base with
+        | some b' =>
+            let bn := b'.norm
+            if (symSmall 8 bn).isSome && bn.isTotal && bn.isMemFree &&
+               !bn.vars.contains x && bn.vars.all (fun v => !rs.contains v && srcDefKeep.contains v) then some bn
+            else none
+        | none => none
+  let srcEq0 := defList.filterMap fun x =>
+    let sx := (srcLookup st.srcEnv x).norm
+    match sx with
+    | .imm k => some (x, SymExpr.imm k)
+    | _ =>
+        match findRep sx x with
+        | some x0 => some (x, SymExpr.reg x0)
+        | none =>
+            match sx with
+            | .bin .add .w64 (.bin .shl .w64 base (.imm 1)) (.imm 1) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .add .w64 (.bin .shl .w64 b' (.imm 1)) (.imm 1))
+                | none =>
+                    match findRep (.bin .shl .w64 base (.imm 1)) x with
+                    | some x0 => some (x, SymExpr.bin .add .w64 (.reg x0) (.imm 1))
+                    | none => rewriteElim x sx
+            | .bin .add .w64 base (.imm k) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .add .w64 b' (.imm k))
+                | none => rewriteElim x sx
+            | .bin .shl .w64 base (.imm k) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .shl .w64 b' (.imm k))
+                | none => rewriteElim x sx
+            | .bin .shr .w64 base (.imm k) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .shr .w64 b' (.imm k))
+                | none => rewriteElim x sx
+            | .bin .and .w64 base (.imm k) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .and .w64 b' (.imm k))
+                | none => rewriteElim x sx
+            | .select c w a b t f =>
+                match rewriteExpr 4 a, rewriteExpr 4 b, rewriteExpr 4 t, rewriteExpr 4 f with
+                | some a', some b', some t', some f' =>
+                    let en := SymExpr.norm (.select c w a' b' t' f')
+                    if en.isMemFree && en.isTotal && en.vars.all (fun v => ltOrder v x && !rs.contains v && srcDefKeep.contains v) &&
+                       exprEquivFactsEx st.facts sx (en.subst (srcLookup st.srcEnv)) then
+                      some (x, en)
+                    else rewriteElim x sx
+                | _, _, _, _ => rewriteElim x sx
+            | _ => rewriteElim x sx
+  let flatStep (xs : List (VReg × SymExpr)) : List (VReg × SymExpr) :=
+    let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
+    xs.map fun (x, e) =>
+      let e' := (e.subst (srcLookup m)).norm
+      if (symSmall 16 e').isSome && e'.isTotal && e'.isMemFree && !e'.vars.contains x then (x, e') else (x, e)
+  let srcEq := flatStep (flatStep srcEq0)
+  let carriedFacts := st.facts.filterMap fun f =>
+    match rewriteExpr 4 f.lhs, rewriteExpr 4 f.rhs with
+    | some l', some r' =>
+        let ln := l'.norm; let rn := r'.norm
+        if ln.isMemFree && rn.isMemFree && ln.isTotal && rn.isTotal &&
+           ln.vars.all (fun v => !rs.contains v && srcDefKeep.contains v) &&
+           rn.vars.all (fun v => !rs.contains v && srcDefKeep.contains v) &&
+           condFromFactsEx st.facts f.cond f.width (ln.subst (srcLookup st.srcEnv)) (rn.subst (srcLookup st.srcEnv)) == some f.result then
+          some { f with lhs := ln, rhs := rn }
+        else none
+    | _, _ => none
+  let parityFacts := defList.filterMap fun x =>
+    let sx := (srcLookup st.srcEnv x).norm
+    let cand? : Option PFact := match parityOf st.facts sx with
+      | .odd => some { cond := .tnz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+      | .even => some { cond := .tz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+      | .unknown => none
+    match cand? with
+    | some f => if condFromFacts st.facts f.cond f.width sx (.imm 1) == some true then some f else none
+    | none => none
+  let rangeFacts :=
+    if carriedFacts.length ≥ 48 then []
+    else
+      (defList.flatMap fun x =>
+        let sx := (srcLookup st.srcEnv x).norm
+        match sx with
+        | .reg _ | .load _ .w16 .sign .. | .load _ .w8 .sign .. | .load _ .w32 .sign .. => []
+        | _ =>
+          let r := rangeOf st.facts sx
+          let hiNat := match sx with
+            | .bin _ bw _ _ => if bw != .w64 then min r.hi bw.mask.toNat else r.hi
+            | _ => r.hi
+          if hiNat < r.lo then []
+          else
+            let hiF :=
+              if hiNat < 2 ^ 63 then
+                let hiW := UInt64.ofNat hiNat
+                if condFromFactsEx st.facts .ule .w64 sx (.imm hiW) == some true then
+                  [{ cond := .ule, width := .w64, lhs := .reg x, rhs := .imm hiW, result := true }]
+                else []
+              else []
+            let loF :=
+              if r.lo > 0 then
+                let loW := UInt64.ofNat r.lo
+                if condFromFactsEx st.facts .uge .w64 sx (.imm loW) == some true then
+                  [{ cond := .uge, width := .w64, lhs := .reg x, rhs := .imm loW, result := true }]
+                else []
+              else []
+            hiF ++ loF).take 48
+  let facts := (dedupList (carriedFacts ++ parityFacts ++ rangeFacts)).take 64
+  { srcDef, tgtOf := retTgt ++ keptTgt, srcEq, facts }
+
+/-- Advance along a single outgoing edge `(e1, e2)` during untrusted plan inference,
+propagating `(targetLabel, edgeInv)` across any pure preheader / hoisted-guard / 2-way versioning hops. -/
+private def inferEdgeTarget (F G : Func) (loopHdrsG : Src.NatSet) (domDefs : Array (Option Src.NatSet))
+    (liveInF liveInG : Array Src.NatSet)
+    (srcEnv : Src.NatMap SymExpr) (srcDef : Src.NatSet)
+    (tgtEnv : Src.NatMap SymExpr) (facts : List PFact)
+    (smem : SymMem) (memEq0 : List MemFact) (e1 e2 : Edge) :
+    Nat → List (Label × BlockInv)
+  | 0 => []
+  | fuel + 1 =>
+      let isBackTrampoline (fn : Func) (l : Label) : Bool :=
+        match fn.blocks[l]? with
+        | some b =>
+            b.params.isEmpty && b.body.isEmpty &&
+            match b.term with | .jump e'' => e''.target < l | _ => false
+        | none => false
+      let isGuardOrHop (fn : Func) (l : Label) : Bool :=
+        match fn.blocks[l]? with
+        | some b =>
+            b.params.isEmpty && b.body.isEmpty &&
+            match b.term with | .jump _ | .br .. => true | _ => false
+        | none => false
+      let needBack := hasBackPred F e1.target
+      let tryHop : Bool :=
+        if loopHdrsG.contains e2.target then false
+        else if !needBack then
+          -- Hop through appended empty 1-succ exit-split trampolines (`e''.target < e2.target`),
+          -- or pure empty 0-param versioning guard hops targeting a parameterized merge block.
+          if isBackTrampoline G e2.target && !isBackTrampoline F e1.target then true
+          else match F.blocks[e1.target]?, G.blocks[e2.target]? with
+          | some fTgt, some b =>
+              e2.target != e1.target && b.params.isEmpty && b.body.isEmpty && !fTgt.params.isEmpty &&
+              match b.term with
+              | .br _ _ _ _ t f =>
+                  t.target > e2.target && f.target > e2.target &&
+                  (isBackTrampoline G t.target || isBackTrampoline G f.target)
+              | _ => false
+          | _, _ => false
+        else match G.blocks[e2.target]? with
+        | some b =>
+            !b.body.any (fun | .store .. | .call .. => true | _ => false) &&
+            match b.term with
+            | .jump e'' => e''.target > e2.target
+            | .br _ _ _ _ t f =>
+                (isFailEdge G f && t.target > e2.target) ||
+                (isFailEdge G t && f.target > e2.target) ||
+                (t.target > e2.target && f.target > e2.target &&
+                  isGuardOrHop G t.target && isGuardOrHop G f.target)
+            | _ => false
+        | none => false
+      if !tryHop then
+        match G.blocks[e2.target]? with
+        | some gTgt =>
+            let lF := liveInF[e1.target]?.getD .leaf
+            let lG := liveInG[e2.target]?.getD .leaf
+            [(e2.target, buildEdgeInv F domDefs e1.target lF lG srcEnv srcDef tgtEnv facts smem memEq0 e1.args e2.args gTgt.params)]
+        | none => []
+      else
+        match G.blocks[e2.target]?, evalTgtArgs tgtEnv e2.args with
+        | some phBlk, some tArgs =>
+            if e2.args.length != phBlk.params.length then []
+            else
+              let tgtEnvPh0 := bindNatMap tgtEnv phBlk.params tArgs
+              match stepTotalTgtList tgtEnvPh0 phBlk.body.toList with
+              | none => []
+              | some tgtEnvPh =>
+                  match phBlk.term with
+                  | .jump e'' => inferEdgeTarget F G loopHdrsG domDefs liveInF liveInG srcEnv srcDef tgtEnvPh facts smem memEq0 e1 e'' fuel
+                  | .br gc gw ga gb gt gf =>
+                      match evalTgtArg tgtEnvPh ga, evalTgtArg tgtEnvPh gb with
+                      | some ea, some eb =>
+                          if isFailEdge G gf then
+                            let fs := addFact facts gc gw ea eb true
+                            inferEdgeTarget F G loopHdrsG domDefs liveInF liveInG srcEnv srcDef tgtEnvPh fs smem memEq0 e1 gt fuel
+                          else if isFailEdge G gt then
+                            let fs := addFact facts gc gw ea eb false
+                            inferEdgeTarget F G loopHdrsG domDefs liveInF liveInG srcEnv srcDef tgtEnvPh fs smem memEq0 e1 gf fuel
+                          else
+                            let fsT := addFact facts gc gw ea eb true
+                            let fsF := addFact facts gc gw ea eb false
+                            inferEdgeTarget F G loopHdrsG domDefs liveInF liveInG srcEnv srcDef tgtEnvPh fsT smem memEq0 e1 gt fuel ++
+                            inferEdgeTarget F G loopHdrsG domDefs liveInF liveInG srcEnv srcDef tgtEnvPh fsF smem memEq0 e1 gf fuel
+                      | _, _ => []
+                  | _ => []
+        | _, _ => []
+
+/-- Compute outgoing `(srcTarget, tgtTarget, edgeInv)` pairs for block `(L, L')` given
+post-segment state `st`. -/
+private def inferTermEdges (F G : Func) (loopHdrsG : Src.NatSet) (domDefs : Array (Option Src.NatSet))
+    (liveInF liveInG : Array Src.NatSet) (st : SegState) (t1 t2 : Term) :
+    List (Label × Label × BlockInv) :=
+  let smem := st.smem1
+  let go (srcEnv : Src.NatMap SymExpr) (srcDef : Src.NatSet) (tgtEnv : Src.NatMap SymExpr)
+      (facts : List PFact) (e1 e2 : Edge) : List (Label × Label × BlockInv) :=
+    (inferEdgeTarget F G loopHdrsG domDefs liveInF liveInG srcEnv srcDef tgtEnv facts smem st.memEq0 e1 e2 maxEdgeHops).map
+      fun (tgt', inv) => (e1.target, tgt', inv)
+  let inferSplitArm (fsArm : List PFact) (c1 : Cond) (w1 : Width) (ea1 eb1 : SymExpr)
+      (t1 f1 e2 : Edge) : List (Label × Label × BlockInv) :=
+    match condFromFactsEx fsArm c1 w1 ea1 eb1 with
+    | some true => go st.srcEnv st.srcDef st.tgtEnv fsArm t1 e2
+    | some false => go st.srcEnv st.srcDef st.tgtEnv fsArm f1 e2
+    | none =>
+        match G.blocks[e2.target]?, evalTgtArgs st.tgtEnv e2.args with
+        | some gArm, some tArgs =>
+            if e2.args.length != gArm.params.length then []
+            else
+              let tgtEnv0 := bindNatMap st.tgtEnv gArm.params tArgs
+              match stepTotalTgtList tgtEnv0 gArm.body.toList with
+              | none => []
+              | some tgtEnvArm =>
+                  match gArm.term with
+                  | .br c3 w3 a3 b3 t3 f3 =>
+                      match evalTgtArg tgtEnvArm a3, evalTgtArg tgtEnvArm b3 with
+                      | some ea3, some eb3 =>
+                          match checkCondRelation fsArm c1 w1 ea1 eb1 c3 w3 ea3 eb3 with
+                          | some false =>
+                              let fsT := addFact (addFact fsArm c1 w1 ea1 eb1 true) c3 w3 ea3 eb3 true
+                              let fsF := addFact (addFact fsArm c1 w1 ea1 eb1 false) c3 w3 ea3 eb3 false
+                              go st.srcEnv st.srcDef tgtEnvArm fsT t1 t3 ++
+                              go st.srcEnv st.srcDef tgtEnvArm fsF f1 f3
+                          | some true =>
+                              let fsT := addFact (addFact fsArm c1 w1 ea1 eb1 true) c3 w3 ea3 eb3 false
+                              let fsF := addFact (addFact fsArm c1 w1 ea1 eb1 false) c3 w3 ea3 eb3 true
+                              go st.srcEnv st.srcDef tgtEnvArm fsT t1 f3 ++
+                              go st.srcEnv st.srcDef tgtEnvArm fsF f1 t3
+                          | none => []
+                      | _, _ => []
+                  | _ => []
+        | _, _ => []
+  match t1, t2 with
+  | .jump e1, .jump e2 => go st.srcEnv st.srcDef st.tgtEnv st.facts e1 e2
+  | .jump e1, .br gc gw ga gb gt gf =>
+      match evalTgtArg st.tgtEnv ga, evalTgtArg st.tgtEnv gb with
+      | some ea, some eb =>
+          if isFailEdge G gf then go st.srcEnv st.srcDef st.tgtEnv (addFact st.facts gc gw ea eb true) e1 gt
+          else if isFailEdge G gt then go st.srcEnv st.srcDef st.tgtEnv (addFact st.facts gc gw ea eb false) e1 gf
+          else
+            go st.srcEnv st.srcDef st.tgtEnv (addFact st.facts gc gw ea eb true) e1 gt ++
+            go st.srcEnv st.srcDef st.tgtEnv (addFact st.facts gc gw ea eb false) e1 gf
+      | _, _ => []
+  | .br c1 w1 a1 b1 t1 f1, .br c2 w2 a2 b2 t2 f2 =>
+      match evalTgtArg st.tgtEnv a2, evalTgtArg st.tgtEnv b2 with
+      | some ea2, some eb2 =>
+          let ea1 := (argToSym (srcLookup st.srcEnv) a1).norm
+          let eb1 := (argToSym (srcLookup st.srcEnv) b1).norm
+          match checkCondRelation st.facts c1 w1 ea1 eb1 c2 w2 ea2 eb2 with
+          | some false =>
+              let fsT := addFact (addFact st.facts c1 w1 ea1 eb1 true) c2 w2 ea2 eb2 true
+              let fsF := addFact (addFact st.facts c1 w1 ea1 eb1 false) c2 w2 ea2 eb2 false
+              go st.srcEnv st.srcDef st.tgtEnv fsT t1 t2 ++
+              go st.srcEnv st.srcDef st.tgtEnv fsF f1 f2
+          | some true =>
+              let fsT := addFact (addFact st.facts c1 w1 ea1 eb1 true) c2 w2 ea2 eb2 false
+              let fsF := addFact (addFact st.facts c1 w1 ea1 eb1 false) c2 w2 ea2 eb2 true
+              go st.srcEnv st.srcDef st.tgtEnv fsT t1 f2 ++
+              go st.srcEnv st.srcDef st.tgtEnv fsF f1 t2
+          | none =>
+              let fsT := addFact st.facts c2 w2 ea2 eb2 true
+              let fsF := addFact st.facts c2 w2 ea2 eb2 false
+              inferSplitArm fsT c1 w1 ea1 eb1 t1 f1 t2 ++
+              inferSplitArm fsF c1 w1 ea1 eb1 t1 f1 f2
+      | _, _ => []
+  | .br c1 w1 a1 b1 t1 f1, .jump e2 =>
+      let ea1 := (argToSym (srcLookup st.srcEnv) a1).norm
+      let eb1 := (argToSym (srcLookup st.srcEnv) b1).norm
+      match condFromFactsEx st.facts c1 w1 ea1 eb1 with
+      | some true => go st.srcEnv st.srcDef st.tgtEnv st.facts t1 e2
+      | some false => go st.srcEnv st.srcDef st.tgtEnv st.facts f1 e2
+      | none => if t1 == f1 then go st.srcEnv st.srcDef st.tgtEnv st.facts t1 e2 else []
+  | .brOvf o1 x1 a1 b1 ok1 ovf1, .brOvf o2 x2 a2 b2 ok2 ovf2 =>
+      match evalTgtArg st.tgtEnv a2, evalTgtArg st.tgtEnv b2 with
+      | some ea2, some eb2 =>
+          let ea1 := (argToSym (srcLookup st.srcEnv) a1).norm
+          let eb1 := (argToSym (srcLookup st.srcEnv) b1).norm
+          let srcEnv' := st.srcEnv.insert x1 (ovfToSym o1 ea1 eb1)
+          let srcDef' := st.srcDef.insert x1
+          let tgtEnv' := st.tgtEnv.insert x2 (ovfToSym o2 ea2.norm eb2.norm)
+          go srcEnv' srcDef' tgtEnv' st.facts ok1 ok2 ++
+          go srcEnv' srcDef' tgtEnv' st.facts ovf1 ovf2
+      | _, _ => []
+  | .brOvf o1 x1 a1 b1 ok1 ovf1, .jump e2 =>
+      let ea1 := (argToSym (srcLookup st.srcEnv) a1).norm
+      let eb1 := (argToSym (srcLookup st.srcEnv) b1).norm
+      let srcEnv' := st.srcEnv.insert x1 (ovfToSym o1 ea1 eb1)
+      let srcDef' := st.srcDef.insert x1
+      match ovfFromFacts st.facts o1 ea1 eb1 with
+      | some false => go srcEnv' srcDef' st.tgtEnv st.facts ok1 e2
+      | some true => go srcEnv' srcDef' st.tgtEnv st.facts ovf1 e2
+      | none => if ok1 == ovf1 then go srcEnv' srcDef' st.tgtEnv st.facts ok1 e2 else []
+  | _, _ => []
+
+/-- Run one block's segments and calls to infer `afterCalls` and the final `SegState`. -/
+private def inferBlockCalls (valOff : VReg) (inv : BlockInv) (liveOutF liveOutG : Src.NatSet)
+    (t1 t2 : Term) (seg1 seg2 : List Stmt)
+    (calls1 calls2 : List CallSplit) : Option (List BlockInv × SegState) :=
+  let rec go (st : SegState) (acc : List BlockInv) :
+      List CallSplit → List CallSplit → Option (List BlockInv × SegState)
+    | [], [] => some (acc.reverse, st)
+    | c1 :: r1, c2 :: r2 =>
+        let liveF := liveAfterCallSeg liveOutF t1 c1.after r1
+        let liveG := liveAfterCallSeg liveOutG t2 c2.after r2
+        let postInv := buildAfterCallInv st c1.rs liveF liveG
+        let st1 := stepSrcList { SegState.ofInv postInv with valOff } c1.after
+        match stepTgtList st1 c2.after with
+        | some st2 => go st2 (postInv :: acc) r1 r2
+        | none => none
+    | _, _ => none
+  let st1 := stepSrcList { SegState.ofInv inv with valOff } seg1
+  match stepTgtList st1 seg2 with
+  | some st2 => go st2 [] calls1 calls2
+  | none => none
+
+/-- Untrusted fixpoint inference of `FuncPlan` directly from `(F, G)`.
+Starts from entry `(0, 0)` with `entryInv = F.params`, iterates over RPO blocks until
+every `(srcL, tgtL)` block invariant reaches a fixpoint (supporting multi-version target
+blocks via `FuncPlan.extra`). `domDefsOf F` gives, per source loop header, the only source
+registers an inferred invariant there may keep (`none`: no filter); see `inferFuncPlan` and
+`inferFuncPlanAllDefs`. -/
+def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Func)
+    (passes : Nat := 12) (sticky : Bool := false) : FuncPlan :=
+  let n := F.blocks.size
+  if n == 0 || G.blocks.size == 0 then { blocks := Array.replicate n none }
+  else
+    let entryInv : BlockInv :=
+      { srcDef := F.params
+        tgtOf := F.params.map fun x => (x, .reg x)
+        srcEq := []
+        facts := [] }
+    let initPlans : Array (List BlockPlan) :=
+      (Array.replicate n []).set! 0 [{ target := 0, entryInv, afterCalls := [] }]
+    let valOff := funcRegBound F
+    let domDefs := domDefsOf F
+    let domsG := G.dominators
+    let predsG := G.preds
+    let loopHdrsG : Src.NatSet :=
+      (List.range G.blocks.size).foldl (init := .leaf) fun s b =>
+        if (predsG[b]?.getD []).any (fun p => Lir.Func.dominates domsG b p) then s.insert b else s
+    let liveInF := computeLiveIn F
+    let liveInG := computeLiveIn G
+    let unionSuccLive (liveIn : Array Src.NatSet) (t : Term) : Src.NatSet :=
+      t.edges.foldl (init := .leaf) fun acc e =>
+        match liveIn[e.target]? with
+        | none => acc
+        | some s => s.toList.foldl (fun a (x, _) => a.insert x) acc
+    let order := F.rpo.toList
+    let rec upsertEdge (xs : List ((Label × Label × Nat) × BlockInv)) (k : Label × Label × Nat) (v : BlockInv) :
+        List ((Label × Label × Nat) × BlockInv) :=
+      match xs with
+      | [] => [(k, v)]
+      | (k', v') :: rest => if k' == k then (k, v) :: rest else (k', v') :: upsertEdge rest k v
+    let meetEdges : List ((Label × Label × Nat) × BlockInv) → BlockInv
+      | [] => { srcDef := [], tgtOf := [], srcEq := [], facts := [] }
+      | (_, inv) :: rest => rest.foldl (fun acc (_, i) => meetInv acc i) inv
+    let rec upsertInBucket (xs : List (Label × List ((Label × Label × Nat) × BlockInv)))
+        (tgt' : Label) (k : Label × Label × Nat) (v : BlockInv) :
+        List (Label × List ((Label × Label × Nat) × BlockInv)) × List ((Label × Label × Nat) × BlockInv) :=
+      match xs with
+      | [] => ([(tgt', [(k, v)])], [(k, v)])
+      | (t, es) :: rest =>
+          if t == tgt' then
+            let es' := upsertEdge es k v
+            ((t, es') :: rest, es')
+          else
+            let (rest', es') := upsertInBucket rest tgt' k v
+            ((t, es) :: rest', es')
+    let rec upsertPlan (ps : List BlockPlan) (tgt' : Label) (inv : BlockInv) : List BlockPlan × Bool :=
+      match ps with
+      | [] => ([{ target := tgt', entryInv := inv, afterCalls := [] }], true)
+      | p :: rest =>
+          if p.target == tgt' then
+            if p.entryInv == inv then (p :: rest, false)
+            else ({ p with entryInv := inv } :: rest, true)
+          else
+            let (rest', ch) := upsertPlan rest tgt' inv
+            (p :: rest', ch)
+    let rec setAfterCalls (ps : List BlockPlan) (tgt' : Label) (ac : List BlockInv) : List BlockPlan × Bool :=
+      match ps with
+      | [] => ([], false)
+      | p :: rest =>
+          if p.target == tgt' then
+            if p.afterCalls == ac then (p :: rest, false)
+            else ({ p with afterCalls := ac } :: rest, true)
+          else
+            let (rest', ch) := setAfterCalls rest tgt' ac
+            (p :: rest', ch)
+    let initInEdges : Array (List (Label × List ((Label × Label × Nat) × BlockInv))) := Array.replicate n []
+    let pass (stk : Bool) (plans : Array (List BlockPlan))
+        (inEdges : Array (List (Label × List ((Label × Label × Nat) × BlockInv)))) :
+        Array (List BlockPlan) × Array (List (Label × List ((Label × Label × Nat) × BlockInv))) × Bool :=
+      order.foldl (init := (plans, inEdges, false)) fun (cur, edges, changed) L =>
+        match F.blocks[L]? with
+        | none => (cur, edges, changed)
+        | some b1 =>
+            let bps := cur[L]?.getD []
+            bps.foldl (init := (cur, edges, changed)) fun (curA, edgesA, chA) bp =>
+              match G.blocks[bp.target]? with
+              | none => (curA, edgesA, chA)
+              | some b2 =>
+                  let (seg1, calls1) := splitByCalls b1.body.toList
+                  let (seg2, calls2) := splitByCalls b2.body.toList
+                  let liveOutF := unionSuccLive liveInF b1.term
+                  let liveOutG := unionSuccLive liveInG b2.term
+                  match inferBlockCalls valOff bp.entryInv liveOutF liveOutG b1.term b2.term seg1 seg2 calls1 calls2 with
+                  | none => (curA, edgesA, chA)
+                  | some (afterCalls, stFinal) =>
+                      let (ps1, chAc) := setAfterCalls curA[L]! bp.target afterCalls
+                      let cur1 := if chAc then curA.set! L ps1 else curA
+                      let ch1 := chA || chAc
+                      let outs := (inferTermEdges F G loopHdrsG domDefs liveInF liveInG stFinal b1.term b2.term).zipIdx
+                      -- `sticky` passes: a pair whose terminator gives no edge while its invariant
+                      -- carries memory facts drops them and is retried (a source load reads a memory
+                      -- fact, a target load reads memory, so equal comparisons can look different)
+                      if stk && outs.isEmpty && !b1.term.edges.isEmpty && !bp.entryInv.memEq.isEmpty then
+                        let (psL, _) := upsertPlan cur1[L]! bp.target { bp.entryInv with memEq := [] }
+                        (cur1.set! L psL, edgesA, true)
+                      else
+                      outs.foldl (init := (cur1, edgesA, ch1)) fun (c, es, ch) ((tgt, tgt', edgeInv), eIdx) =>
+                        if tgt < c.size then
+                          let (buckets', esTgt) := upsertInBucket es[tgt]! tgt' (L, bp.target, eIdx) edgeInv
+                          let es' := es.set! tgt buckets'
+                          let merged0 := meetEdges esTgt
+                          -- `sticky` (from the fifth pass on): a planned invariant only ever weakens (a
+                          -- descending chain; the first passes let the invariants reach their general form), so
+                          -- the passes reach a fixpoint even where range facts would oscillate
+                          let merged := if !stk then merged0 else
+                            match (c[tgt]!).find? (·.target == tgt') with
+                            | some p0 => meetInv p0.entryInv merged0
+                            | none => merged0
+                          let (psTgt, chP) := upsertPlan c[tgt]! tgt' merged
+                          (if chP then c.set! tgt psTgt else c, es', ch || chP)
+                        else (c, es, ch)
+    let rec fix : Nat → Array (List BlockPlan) →
+        Array (List (Label × List ((Label × Label × Nat) × BlockInv))) → Array (List BlockPlan)
+      | 0, bs, _ => bs
+      | fuel + 1, bs, es =>
+          let (bs', es', ch) := pass (sticky && fuel + 1 + 4 ≤ min (8 * n + 8) passes) bs es
+          if !ch then bs' else fix fuel bs' es'
+    let finalPlans := fix (min (8 * n + 8) passes) initPlans initInEdges
+    let blocks : Array (Option BlockPlan) := finalPlans.map List.head?
+    let extra : List (Label × BlockPlan) :=
+      (List.range n).flatMap fun L =>
+        match finalPlans[L]? with
+        | some (_ :: more) => more.map (L, ·)
+        | _ => []
+    { blocks, extra }
+
+/-- `inferFuncPlanWith` keeping, at a source loop header, only the registers defined in its
+strict dominators (`entryDomDefs`). The inference the pipeline and `check` use. -/
+def inferFuncPlan (F G : Func) : FuncPlan :=
+  inferFuncPlanWith entryDomDefs F G
+
+/-- `inferFuncPlanWith` with no filter at loop headers: an invariant keeps every source register
+defined on all incoming edges of its `(source, target)` pair (the meet over those edges decides).
+Needed where a target loop's invariant mentions a register the source loop defined in the
+previous iteration (`Lir.Opt.GuardPeel`). Untrusted like `inferFuncPlan`. -/
+def inferFuncPlanAllDefs (F G : Func) (passes : Nat := 12) : FuncPlan :=
+  inferFuncPlanWith (fun F => Array.replicate F.blocks.size none) F G passes (sticky := true)
+
+/-- Infer a `ProgPlan` for `(p, q)` (skipping unchanged functions in O(1)). -/
+def inferProgPlan (p q : Program) : ProgPlan :=
+  { funcs := (List.range p.funcs.size).toArray.map fun fi =>
+      match p.funcs[fi]?, q.funcs[fi]? with
+      | some F, some G => if F == G then none else some (inferFuncPlan F G)
+      | _, _ => none }
+
+/-- **The formally validated Lir optimization checker.**
+Accepts `(p, q)` only when the trusted validator `checkProgramWithPlan` accepts the
+inferred relational proof plan. -/
+def check (p q : Program) : Bool :=
+  checkProgramWithPlan p q (inferProgPlan p q)
+
+end IxCC.Lir.Opt

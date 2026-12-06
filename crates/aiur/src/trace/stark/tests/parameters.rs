@@ -72,6 +72,25 @@ fn lean_mirror_matches() {
     field("maxProofOfWorkBits"),
     stark_key::security::MAX_PROOF_OF_WORK_BITS
   );
+  assert_eq!(field("stage1PinningV6"), stark_key::security::STAGE_1_PINNING_V6);
+  // Protocol v7 / v7-zk 128-bit PQ QROM-Q1 mirror checks.
+  assert_eq!(
+    field("extensionDegreeV7"),
+    stark_key::security::EXTENSION_DEGREE_V7
+  );
+  assert_eq!(
+    field("protocolVersionV7"),
+    stark_key::security::PROTOCOL_VERSION_V7
+  );
+  assert_eq!(
+    field("digestBytesBlake2b512"),
+    stark_key::security::DIGEST_BYTES_BLAKE2B512
+  );
+  assert_eq!(
+    field("minQromQ1PqBits"),
+    stark_key::security::MIN_QROM_Q1_PQ_BITS
+  );
+  assert_eq!(field("minV7RbrBits"), stark_key::security::MIN_V7_RBR_BITS);
 
   // Extract `| k => some v` tables from `def <fn_name>` in `Parameters.lean`.
   let table_entry = |fn_name: &str, key: usize| -> usize {
@@ -127,6 +146,21 @@ fn lean_mirror_matches() {
     .nth(1)
     .expect("meetsSecurityFloor missing");
   let floor_body = floor_section.split("theorem ").next().unwrap();
+  let preset_section = source
+    .split("def meetsInnerProvedPreset")
+    .nth(1)
+    .expect("meetsInnerProvedPreset missing");
+  let preset_body = preset_section.split("/-- ").next().unwrap();
+  for required in [
+    "commitment.logBlowup == 2",
+    "128 ≤ fri.numQueries",
+    "fri.queryProofOfWorkBits == 20",
+  ] {
+    assert!(
+      preset_body.contains(required),
+      "meetsInnerProvedPreset in {path} is missing {required}"
+    );
+  }
   for required in [
     "commitment.capHeight == 0",
     "fri.logFinalPolyLen == 0",
@@ -183,14 +217,23 @@ fn lean_mirror_matches() {
     (4, 87, 0, 0, false),   // 79.3 UD (rejected)
     (2, 128, 33, 20, false), // commit PoW > 32 (rejected)
   ] {
-    let rust_ok = Parameters {
+    let p = Parameters {
       log_blowup: lb,
       num_queries: q,
       commit_proof_of_work_bits: cpow,
       query_proof_of_work_bits: qpow,
-    }
-    .check()
-    .is_ok();
+    };
+    // The heuristic floor mirrors `meetsSecurityFloor`; the full floor
+    // (`Parameters::check`) also requires the proved inner preset
+    // (`meetsInnerProvedPreset`).
+    let rust_ok =
+      stark_key::security::check_floor(&p.commitment(), &p.fri()).is_ok();
+    let preset = lb == 2 && q >= 128 && qpow == 20 && cpow <= max_pow;
+    assert_eq!(
+      p.check().is_ok(),
+      expected && preset,
+      "Rust proved-preset floor mismatch for ({lb}, {q}, {cpow}, {qpow})"
+    );
     let lean_ok = lean_meets_floor(lb, q, cpow, qpow);
     assert_eq!(
       rust_ok, expected,
@@ -305,7 +348,7 @@ fn backends_reject_parameters_below_the_floor() {
   let weak = [
     // #678's original default, 64 conjectured bits.
     Parameters { log_blowup: 1, num_queries: 64, ..parameters() },
-    Parameters { num_queries: 281, ..parameters() },
+    Parameters { num_queries: 127, ..parameters() },
     // Retired v5 default (115.5b Johnson < 128b).
     Parameters {
       num_queries: 100,
@@ -351,9 +394,13 @@ fn proofs_are_bound_to_their_parameters() {
   let plan = TracePlan::new(&program, activate(artifact)).unwrap();
   let record = program.execute("root", vec![3]).unwrap();
   let base = parameters();
+  // The variants change one parameter each; the `log_blowup` and query proof of
+  // work variants are off the proved preset the key floor admits. This test is
+  // about binding, not the floor, so it builds and decodes with the below-floor
+  // constructors.
   let variants = [
     base,
-    Parameters { log_blowup: 2, num_queries: 135, ..base },
+    Parameters { log_blowup: 1, num_queries: 282, ..base },
     Parameters { num_queries: 283, ..base },
     Parameters { commit_proof_of_work_bits: 1, ..base },
     Parameters { query_proof_of_work_bits: 1, ..base },
@@ -362,13 +409,13 @@ fn proofs_are_bound_to_their_parameters() {
   let mut proofs = vec![];
   let mut backends = vec![];
   for p in variants {
-    let backend = Backend::for_batch(&plan, p).unwrap();
+    let backend = Backend::for_batch_below_floor(&plan, p).unwrap();
     let witness = backend.generate(&record, "root", &[3]).unwrap();
     let proof = backend
       .prove_batch("root", &[3], &[9], witness, 1, Retention::Regenerate)
       .unwrap();
     let bytes = backend.verifying_key_bytes().unwrap();
-    let key = VerifyingKey::from_bytes(&bytes).unwrap();
+    let key = VerifyingKey::from_bytes_below_floor(&bytes).unwrap();
     assert_eq!(key.commitment_parameters().log_blowup, p.log_blowup);
     let fri = key.fri_parameters();
     assert_eq!(
@@ -386,7 +433,7 @@ fn proofs_are_bound_to_their_parameters() {
   }
   let claim = backends[0].claim("root", &[3], &[9]).unwrap();
   for (i, bytes) in keys.iter().enumerate() {
-    let key = VerifyingKey::from_bytes(bytes).unwrap();
+    let key = VerifyingKey::from_bytes_below_floor(bytes).unwrap();
     for (j, proof) in proofs.iter().enumerate() {
       // A mismatch is an error, not a panic.
       let by_key = key.verify(std::slice::from_ref(&claim), proof);
@@ -428,4 +475,40 @@ fn weaker_proofs_do_not_verify_against_default_keys() {
     assert!(key.verify(std::slice::from_ref(&claim), &proof).is_err());
     assert!(default.verify_batch("root", &[3], &[9], &proof).is_err());
   }
+}
+
+/// Deriving a proving backend from a committed verification backend reuses the
+/// compiled/retuned constraint graphs and produces bit-exact verifying keys and
+/// valid proofs without recompiling the system.
+#[test]
+fn to_prover_on_device_matches_vk_and_proves_identically() {
+  let (program, artifact) = fixture();
+  let plan = TracePlan::new(&program, activate(artifact)).unwrap();
+  let record = program.execute("root", vec![3]).unwrap();
+
+  let verifier =
+    Backend::for_batch_verification(&plan, Parameters::DEFAULT).unwrap();
+  let derived = verifier.to_prover_on_device(None).unwrap();
+  let fresh =
+    Backend::for_batch_on_device(&plan, Parameters::DEFAULT, None).unwrap();
+
+  assert_eq!(
+    derived.verifying_key_bytes().unwrap(),
+    verifier.verifying_key_bytes().unwrap()
+  );
+  assert_eq!(
+    derived.verifying_key_bytes().unwrap(),
+    fresh.verifying_key_bytes().unwrap()
+  );
+
+  let witness = derived.generate(&record, "root", &[3]).unwrap();
+  let proof = derived
+    .prove_batch("root", &[3], &[9], witness, 1, Retention::Regenerate)
+    .unwrap();
+  verifier.verify_batch("root", &[3], &[9], &proof).unwrap();
+  fresh.verify_batch("root", &[3], &[9], &proof).unwrap();
+
+  assert!(verifier.to_prover_on_device(Some(-1)).is_err());
+  let stats = Backend::for_statistics(&plan, Parameters::DEFAULT).unwrap();
+  assert!(stats.to_prover_on_device(None).is_err());
 }

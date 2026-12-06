@@ -261,7 +261,7 @@ fn constrained_pairing_checks_cancellation_and_infinity() {
 #[test]
 fn constrained_pairing_binds_released_ignition_tau_anchor() {
   let parameters =
-    ix_proof_compression::pipeline::ignition_parameters().unwrap();
+    ix_proof_compression::kzg::srs::ignition::ignition_parameters();
   let (powers, anchors) = pairing::verifier_anchors(&parameters);
   let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     .join("../aiur/tests/fixtures/bn254-pairing-ignition.ixa");

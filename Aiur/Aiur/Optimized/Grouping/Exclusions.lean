@@ -9,10 +9,11 @@ intra-chip mutually-exclusive raw-packet compaction without trusting the
 compiler's choice metadata or heuristics.
 
 `ExclCtx.ofConstraints` normalizes and fingerprints `cs` once per member and
-extracts certified choice-tree `(child, parent)` edges once per member, so
-checking every compacted slot and argument word is fast even on large chips.
+extracts certified prefix-sum exclusion cliques and choice-tree `(child, parent)`
+edges once per member, so checking every compacted slot and argument word is
+fast even on large chips.
 
-Zero `sorry`, standard axioms only.
+Zero `sorry`, standard axioms only (`[propext, Quot.sound]` for definitions).
 -/
 
 namespace Aiur.Optimized.Grouping
@@ -38,13 +39,239 @@ private theorem denote_eq_of_nf_beq {p q : Polynomial F}
   have hd := congrArg (fun x : Polynomial F => x.denote a) (poly_eq_of_beq h)
   simpa [Polynomial.eval_normalForm] using hd
 
-/-- Pre-normalized constraint, direct boolean, and choice-parent context for one member chip. -/
+/-! ### Constructive Structurally-Recursive Linear Normalizer
+
+Matches `Aiur.Optimized.LinearNormalization.normalize` bit-for-bit on maximal
+affine subexpressions without pulling `WellFounded`/Mathlib tactics into the
+definitional closure of `Grouping.Plan`. -/
+
+private def mergeTermWith (lid : Nat) (lv : F)
+    (recTail : List (Nat × F) → List (Nat × F)) : List (Nat × F) → List (Nat × F)
+  | [] => (lid, lv) :: recTail []
+  | (rid, rv) :: rs =>
+      if lid = rid then
+        if lv + rv = 0 then recTail rs
+        else (lid, lv + rv) :: recTail rs
+      else if lid < rid then
+        (lid, lv) :: recTail ((rid, rv) :: rs)
+      else
+        (rid, rv) :: mergeTermWith lid lv recTail rs
+
+private def mergeTerms : List (Nat × F) → List (Nat × F) → List (Nat × F)
+  | [], right => right
+  | (lid, lv) :: ls, right => mergeTermWith lid lv (mergeTerms ls) right
+
+private def termsDenote (terms : List (Nat × F)) (a : Nat → F) : F :=
+  (terms.map fun (id, c) => c * a id).sum
+
+private theorem termsDenote_nil (a : Nat → F) : termsDenote ([] : List (Nat × F)) a = 0 := rfl
+
+private theorem termsDenote_cons (id : Nat) (c : F) (rest : List (Nat × F)) (a : Nat → F) :
+    termsDenote ((id, c) :: rest) a = c * a id + termsDenote rest a := rfl
+
+private theorem mergeTermWith_denote (lid : Nat) (lv : F)
+    (recTail : List (Nat × F) → List (Nat × F)) (tailVal : F) (a : Nat → F)
+    (hrec : ∀ rs, termsDenote (recTail rs) a = tailVal + termsDenote rs a) :
+    ∀ rs, termsDenote (mergeTermWith lid lv recTail rs) a =
+      lv * a lid + tailVal + termsDenote rs a
+  | [] => by
+      simp only [mergeTermWith, termsDenote_cons, termsDenote_nil, hrec [], add_zero]
+  | (rid, rv) :: rs => by
+      unfold mergeTermWith
+      by_cases hEq : lid = rid
+      · rw [if_pos hEq]
+        subst hEq
+        by_cases hz : lv + rv = 0
+        · rw [if_pos hz, hrec rs, termsDenote_cons]
+          have h0 : lv * a lid + rv * a lid = 0 := by rw [← add_mul, hz, zero_mul]
+          rw [add_assoc (lv * a lid) tailVal, add_left_comm tailVal (rv * a lid),
+              ← add_assoc (lv * a lid) (rv * a lid), h0, zero_add]
+        · rw [if_neg hz, termsDenote_cons, termsDenote_cons, hrec rs, add_mul]
+          exact add_add_add_comm (lv * a lid) (rv * a lid) tailVal (termsDenote rs a)
+      · rw [if_neg hEq]
+        by_cases hlt : lid < rid
+        · rw [if_pos hlt, termsDenote_cons, hrec ((rid, rv) :: rs), add_assoc]
+        · rw [if_neg hlt, termsDenote_cons, termsDenote_cons,
+              mergeTermWith_denote lid lv recTail tailVal a hrec rs]
+          exact add_left_comm (rv * a rid) (lv * a lid + tailVal) (termsDenote rs a)
+
+private theorem mergeTerms_denote (ls rs : List (Nat × F)) (a : Nat → F) :
+    termsDenote (mergeTerms ls rs) a = termsDenote ls a + termsDenote rs a := by
+  induction ls generalizing rs with
+  | nil => simp [mergeTerms, termsDenote]
+  | cons head rest ih =>
+      rcases head with ⟨lid, lv⟩
+      unfold mergeTerms
+      rw [mergeTermWith_denote lid lv (mergeTerms rest) (termsDenote rest a) a ih rs,
+          termsDenote_cons, add_assoc]
+
+private def scaleTerms (c : F) (terms : List (Nat × F)) : List (Nat × F) :=
+  if c = 0 then [] else terms.map fun (id, v) => (id, c * v)
+
+private theorem scaleTerms_denote (c : F) (terms : List (Nat × F)) (a : Nat → F) :
+    termsDenote (scaleTerms c terms) a = c * termsDenote terms a := by
+  by_cases hc : c = 0
+  · simp [scaleTerms, termsDenote, hc]
+  · simp only [scaleTerms, if_neg hc]
+    induction terms with
+    | nil => simp [termsDenote]
+    | cons hd tl ih =>
+        rcases hd with ⟨id, v⟩
+        simp only [List.map_cons, termsDenote, List.sum_cons] at ih ⊢
+        rw [ih, mul_add, mul_assoc]
+
+private def termsExpr : List (Nat × F) → Polynomial F
+  | [] => .const 0
+  | (id, c) :: rest => .add (.mul (.const c) (.var id)) (termsExpr rest)
+
+private theorem termsExpr_denote (terms : List (Nat × F)) (a : Nat → F) :
+    (termsExpr terms).denote a = termsDenote terms a := by
+  induction terms with
+  | nil => simp [termsExpr, termsDenote, Scalar.Circuit.ArithExpr.denote]
+  | cons hd tl ih =>
+      rcases hd with ⟨id, c⟩
+      simpa [termsExpr, termsDenote, Scalar.Circuit.ArithExpr.denote] using
+        congrArg (c * a id + ·) ih
+
+private structure LinAffine (F : Type) where
+  constant : F
+  terms : List (Nat × F)
+
+private def LinAffine.denote (f : LinAffine F) (a : Nat → F) : F :=
+  termsDenote f.terms a + f.constant
+
+private def LinAffine.add (l r : LinAffine F) : LinAffine F :=
+  ⟨l.constant + r.constant, mergeTerms l.terms r.terms⟩
+
+private def LinAffine.scale (c : F) (f : LinAffine F) : LinAffine F :=
+  ⟨c * f.constant, scaleTerms c f.terms⟩
+
+private def LinAffine.expr (f : LinAffine F) : Polynomial F :=
+  Polynomial.simplify (.add (termsExpr f.terms) (.const f.constant))
+
+private theorem LinAffine.denote_add (l r : LinAffine F) (a : Nat → F) :
+    (l.add r).denote a = l.denote a + r.denote a := by
+  simp only [LinAffine.add, LinAffine.denote, mergeTerms_denote]
+  exact add_add_add_comm (termsDenote l.terms a) (termsDenote r.terms a) l.constant r.constant
+
+private theorem LinAffine.denote_scale (c : F) (f : LinAffine F) (a : Nat → F) :
+    (f.scale c).denote a = c * f.denote a := by
+  simp only [LinAffine.scale, LinAffine.denote, scaleTerms_denote]
+  exact (mul_add c (termsDenote f.terms a) f.constant).symm
+
+private theorem LinAffine.expr_denote (f : LinAffine F) (a : Nat → F) :
+    f.expr.denote a = f.denote a := by
+  simp [LinAffine.expr, LinAffine.denote, Polynomial.denote_simplify, termsExpr_denote,
+    Scalar.Circuit.ArithExpr.denote]
+
+private inductive LinRes (F : Type) where
+  | affine (f : LinAffine F)
+  | nonlinear (e : Polynomial F)
+
+private def LinRes.expr : LinRes F → Polynomial F
+  | .affine f => f.expr
+  | .nonlinear e => e
+
+private def LinRes.denote (r : LinRes F) (a : Nat → F) : F :=
+  r.expr.denote a
+
+private def LinRes.add : LinRes F → LinRes F → LinRes F
+  | .affine l, .affine r => .affine (l.add r)
+  | l, r => .nonlinear (.add l.expr r.expr)
+
+private def LinRes.sub : LinRes F → LinRes F → LinRes F
+  | .affine l, .affine r => .affine (l.add (r.scale (-1)))
+  | l, r => .nonlinear (.sub l.expr r.expr)
+
+private def LinRes.mul : LinRes F → LinRes F → LinRes F
+  | .affine l, .affine r =>
+      if l.terms.isEmpty then .affine (r.scale l.constant)
+      else if r.terms.isEmpty then .affine (l.scale r.constant)
+      else .nonlinear (.mul l.expr r.expr)
+  | l, r => .nonlinear (.mul l.expr r.expr)
+
+private theorem LinRes.denote_add (l r : LinRes F) (a : Nat → F) :
+    (l.add r).denote a = l.denote a + r.denote a := by
+  cases l <;> cases r <;>
+    simp [LinRes.add, LinRes.denote, LinRes.expr, LinAffine.expr_denote,
+      LinAffine.denote_add, Scalar.Circuit.ArithExpr.denote]
+
+private theorem LinRes.denote_sub (l r : LinRes F) (a : Nat → F) :
+    (l.sub r).denote a = l.denote a - r.denote a := by
+  cases l <;> cases r <;>
+    simp [LinRes.sub, LinRes.denote, LinRes.expr, LinAffine.expr_denote,
+      LinAffine.denote_add, LinAffine.denote_scale, Scalar.Circuit.ArithExpr.denote,
+      neg_one_mul, sub_eq_add_neg]
+
+private theorem LinRes.denote_mul (l r : LinRes F) (a : Nat → F) :
+    (l.mul r).denote a = l.denote a * r.denote a := by
+  cases l with
+  | nonlinear l => cases r <;> rfl
+  | affine l =>
+      cases r with
+      | nonlinear r => rfl
+      | affine r =>
+          simp only [LinRes.mul]
+          split
+          · rename_i hempty
+            have hnil : l.terms = [] := List.isEmpty_iff.mp hempty
+            simp only [LinRes.denote, LinRes.expr, LinAffine.expr_denote, LinAffine.denote_scale]
+            simp [LinAffine.denote, termsDenote, hnil]
+          · split
+            · rename_i hempty
+              have hnil : r.terms = [] := List.isEmpty_iff.mp hempty
+              simp only [LinRes.denote, LinRes.expr, LinAffine.expr_denote, LinAffine.denote_scale]
+              simp [LinAffine.denote, termsDenote, hnil, mul_comm]
+            · rfl
+
+private def linNormalize : Polynomial F → LinRes F
+  | .const c => .affine ⟨c, []⟩
+  | .var id => .affine ⟨0, [(id, 1)]⟩
+  | .add l r => (linNormalize l).add (linNormalize r)
+  | .sub l r => (linNormalize l).sub (linNormalize r)
+  | .mul l r => (linNormalize l).mul (linNormalize r)
+
+/-- Constructive linear normal form matching `Polynomial.normalizeLinear`
+bit-for-bit without introducing `Classical.choice`. -/
+def linearNorm (p : Polynomial F) : Polynomial F :=
+  (linNormalize p).expr
+
+theorem linearNorm_denote (p : Polynomial F) (a : Nat → F) :
+    (linearNorm p).denote a = p.denote a := by
+  unfold linearNorm
+  change (linNormalize p).denote a = p.denote a
+  induction p with
+  | const c =>
+      simp [linNormalize, LinRes.denote, LinRes.expr, LinAffine.expr_denote,
+        LinAffine.denote, termsDenote, Scalar.Circuit.ArithExpr.denote]
+  | var id =>
+      simp [linNormalize, LinRes.denote, LinRes.expr, LinAffine.expr_denote,
+        LinAffine.denote, termsDenote, Scalar.Circuit.ArithExpr.denote]
+  | add l r ihl ihr =>
+      simpa [linNormalize, LinRes.denote_add, Scalar.Circuit.ArithExpr.denote] using
+        congrArg₂ (· + ·) ihl ihr
+  | sub l r ihl ihr =>
+      simpa [linNormalize, LinRes.denote_sub, Scalar.Circuit.ArithExpr.denote] using
+        congrArg₂ (· - ·) ihl ihr
+  | mul l r ihl ihr =>
+      simpa [linNormalize, LinRes.denote_mul, Scalar.Circuit.ArithExpr.denote] using
+        congrArg₂ (· * ·) ihl ihr
+
+private theorem denote_eq_of_nl_beq {p q : Polynomial F}
+    (h : (linearNorm p == linearNorm q) = true) (a : Nat → F) :
+    p.denote a = q.denote a := by
+  have hd := congrArg (fun x : Polynomial F => x.denote a) (poly_eq_of_beq h)
+  simpa [linearNorm_denote] using hd
+
+/-- Pre-normalized constraint, direct boolean, choice-parent, and certified
+prefix-sum clique context for one member chip. -/
 structure ExclCtx (F : Type) where
   zeroNF : Polynomial F
   oneNF : Polynomial F
   normCs : List (UInt64 × Polynomial F)
   bools : List (UInt64 × Polynomial F)
   parents : List (Polynomial F × Polynomial F)
+  cliques : List (List (UInt64 × Polynomial F))
 
 /-- Soundness invariant of an `ExclCtx` relative to a constraint list `cs`. -/
 def ExclCtx.Valid (ctx : ExclCtx F) (cs : List (Polynomial F)) : Prop :=
@@ -52,7 +279,10 @@ def ExclCtx.Valid (ctx : ExclCtx F) (cs : List (Polynomial F)) : Prop :=
   ctx.oneNF = Polynomial.normalForm (.const (1 : F)) ∧
   (∀ pair ∈ ctx.normCs, ∀ a, Satisfies cs a → pair.2.denote a = 0) ∧
   (∀ pair ∈ ctx.bools, ∀ a, Satisfies cs a → pair.2.denote a = 0 ∨ pair.2.denote a = 1) ∧
-  (∀ pair ∈ ctx.parents, ∀ a, Satisfies cs a → pair.1.denote a ≠ 0 → pair.2.denote a ≠ 0)
+  (∀ pair ∈ ctx.parents, ∀ a, Satisfies cs a → pair.1.denote a ≠ 0 → pair.2.denote a ≠ 0) ∧
+  (∀ clique ∈ ctx.cliques, ∀ a, Satisfies cs a →
+    ∀ i j : Fin clique.length, i ≠ j →
+      (clique[i]).2.denote a * (clique[j]).2.denote a = 0)
 
 /-- Executable check that `p` vanishes on every assignment satisfying `cs`. -/
 def ExclCtx.isZeroOf (ctx : ExclCtx F) (p : Polynomial F) : Bool :=
@@ -60,25 +290,47 @@ def ExclCtx.isZeroOf (ctx : ExclCtx F) (p : Polynomial F) : Bool :=
   if n == ctx.zeroNF then true
   else
     let k := polyKey n
-    ctx.normCs.any fun (qk, qn) => qk == k && qn == n
+    if ctx.normCs.any fun (qk, qn) => qk == k && qn == n then true
+    else
+      let nl := linearNorm p
+      if nl == ctx.zeroNF then true
+      else
+        let kl := polyKey nl
+        ctx.normCs.any fun (qk, qn) => qk == kl && qn == nl
 
 theorem ExclCtx.isZeroOf_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
     (hctx : ctx.Valid cs) {p : Polynomial F} (h : ctx.isZeroOf p = true)
     {a : Nat → F} (valid : Satisfies cs a) : p.denote a = 0 := by
   unfold ExclCtx.isZeroOf at h
   dsimp only at h
-  split at h
-  · rename_i hz
-    have heq : Polynomial.normalForm p = Polynomial.normalForm (.const (0 : F)) :=
-      (poly_eq_of_beq hz).trans hctx.1
+  by_cases hz1 : (Polynomial.normalForm p == ctx.zeroNF) = true
+  · have heq : Polynomial.normalForm p = Polynomial.normalForm (.const (0 : F)) :=
+      (poly_eq_of_beq hz1).trans hctx.1
     have hd := congrArg (fun x : Polynomial F => x.denote a) heq
     simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote] using hd
-  · obtain ⟨pair, hmem, hmatch⟩ := List.any_eq_true.mp h
-    have heq : pair.2 = Polynomial.normalForm p :=
-      poly_eq_of_beq (Bool.and_eq_true_iff.mp hmatch).2
-    have hqz : pair.2.denote a = 0 := hctx.2.2.1 pair hmem a valid
-    have hd := congrArg (fun x : Polynomial F => x.denote a) heq.symm
-    simpa [Polynomial.eval_normalForm, hqz] using hd
+  · rw [if_neg hz1] at h
+    by_cases hm1 : (ctx.normCs.any fun (qk, qn) =>
+        qk == polyKey (Polynomial.normalForm p) && qn == Polynomial.normalForm p) = true
+    · obtain ⟨pair, hmem, hmatch⟩ := List.any_eq_true.mp hm1
+      have heq : pair.2 = Polynomial.normalForm p :=
+        poly_eq_of_beq (Bool.and_eq_true_iff.mp hmatch).2
+      have hqz : pair.2.denote a = 0 := hctx.2.2.1 pair hmem a valid
+      have hd := congrArg (fun x : Polynomial F => x.denote a) heq.symm
+      simpa [Polynomial.eval_normalForm, hqz] using hd
+    · rw [if_neg hm1] at h
+      by_cases hz2 : (linearNorm p == ctx.zeroNF) = true
+      · have heq : linearNorm p = Polynomial.normalForm (.const (0 : F)) :=
+          (poly_eq_of_beq hz2).trans hctx.1
+        have hd := congrArg (fun x : Polynomial F => x.denote a) heq
+        simpa [linearNorm_denote, Polynomial.eval_normalForm,
+          Scalar.Circuit.ArithExpr.denote] using hd
+      · rw [if_neg hz2] at h
+        obtain ⟨pair, hmem, hmatch⟩ := List.any_eq_true.mp h
+        have heq : pair.2 = linearNorm p :=
+          poly_eq_of_beq (Bool.and_eq_true_iff.mp hmatch).2
+        have hqz : pair.2.denote a = 0 := hctx.2.2.1 pair hmem a valid
+        have hd := congrArg (fun x : Polynomial F => x.denote a) heq.symm
+        simpa [linearNorm_denote, hqz] using hd
 
 /-- Direct check that `e` is boolean (`0` or `1`) from `ctx`. -/
 def ExclCtx.isDirectBool (ctx : ExclCtx F) (e : Polynomial F) : Bool :=
@@ -143,18 +395,69 @@ theorem ExclCtx.isDirectBool_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
     · exact Or.inr h1.symm
     · exact Or.inl h0
 
-/-- Direct check that `e₁ * e₂ = 0` follows immediately from `ctx`. -/
+/-- Check whether `e₁` and `e₂` appear as distinct linearly-normalized members
+of a certified mutually-exclusive clique in `ctx.cliques`. -/
+def ExclCtx.isCliqueExcl (ctx : ExclCtx F) (e₁ e₂ : Polynomial F) : Bool :=
+  if ctx.cliques.isEmpty then false
+  else
+    let n₁ := linearNorm e₁
+    let n₂ := linearNorm e₂
+    if n₁ == n₂ then false
+    else
+      let k₁ := polyKey n₁
+      let k₂ := polyKey n₂
+      ctx.cliques.any fun clique =>
+        clique.any (fun (k, n) => k == k₁ && n == n₁) &&
+        clique.any (fun (k, n) => k == k₂ && n == n₂)
+
+theorem ExclCtx.isCliqueExcl_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {e₁ e₂ : Polynomial F} (h : ctx.isCliqueExcl e₁ e₂ = true)
+    {a : Nat → F} (valid : Satisfies cs a) : e₁.denote a * e₂.denote a = 0 := by
+  unfold ExclCtx.isCliqueExcl at h
+  by_cases hempty : ctx.cliques.isEmpty = true
+  · rw [if_pos hempty] at h; cases h
+  · rw [if_neg hempty] at h
+    dsimp only at h
+    by_cases hsame : (linearNorm e₁ == linearNorm e₂) = true
+    · rw [if_pos hsame] at h; cases h
+    · rw [if_neg hsame] at h
+      obtain ⟨clique, hcmem, hboth⟩ := List.any_eq_true.mp h
+      obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp hboth
+      obtain ⟨p₁, hp₁mem, hp₁eq⟩ := List.any_eq_true.mp h1
+      obtain ⟨p₂, hp₂mem, hp₂eq⟩ := List.any_eq_true.mp h2
+      have hEq1 : p₁.2 = linearNorm e₁ :=
+        poly_eq_of_beq (Bool.and_eq_true_iff.mp hp₁eq).2
+      have hEq2 : p₂.2 = linearNorm e₂ :=
+        poly_eq_of_beq (Bool.and_eq_true_iff.mp hp₂eq).2
+      obtain ⟨i, hi, hp₁idx⟩ := List.mem_iff_getElem.mp hp₁mem
+      obtain ⟨j, hj, hp₂idx⟩ := List.mem_iff_getElem.mp hp₂mem
+      have hEq1' : (clique[i]'hi).2 = linearNorm e₁ := by rw [hp₁idx]; exact hEq1
+      have hEq2' : (clique[j]'hj).2 = linearNorm e₂ := by rw [hp₂idx]; exact hEq2
+      have hij : (⟨i, hi⟩ : Fin clique.length) ≠ ⟨j, hj⟩ := by
+        intro heq
+        have hijVal : i = j := congrArg Fin.val heq
+        subst hijVal
+        have hnf : linearNorm e₁ = linearNorm e₂ := hEq1'.symm.trans hEq2'
+        exact hsame ((Polynomial.beq_eq _ _).mpr hnf)
+      have hmul := hctx.2.2.2.2.2 clique hcmem a valid ⟨i, hi⟩ ⟨j, hj⟩ hij
+      simp only [Fin.getElem_fin, hEq1', hEq2', linearNorm_denote] at hmul
+      exact hmul
+
+/-- Direct check that `e₁ * e₂ = 0` follows immediately from `ctx` (either a
+direct constraint or a certified prefix-sum clique). -/
 def ExclCtx.isDirectExcl (ctx : ExclCtx F) (e₁ e₂ : Polynomial F) : Bool :=
-  ctx.isZeroOf (.mul e₁ e₂) || ctx.isZeroOf (.mul e₂ e₁)
+  ctx.isZeroOf (.mul e₁ e₂) || ctx.isZeroOf (.mul e₂ e₁) || ctx.isCliqueExcl e₁ e₂
 
 theorem ExclCtx.isDirectExcl_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
     (hctx : ctx.Valid cs) {e₁ e₂ : Polynomial F} (h : ctx.isDirectExcl e₁ e₂ = true)
     {a : Nat → F} (valid : Satisfies cs a) : e₁.denote a * e₂.denote a = 0 := by
   unfold ExclCtx.isDirectExcl at h
-  rcases Bool.or_eq_true_iff.mp h with h1 | h2
+  simp only [Bool.or_eq_true] at h
+  rcases h with (h1 | h2) | h3
   · simpa [Scalar.Circuit.ArithExpr.denote] using ctx.isZeroOf_sound hctx h1 valid
   · have hz := ctx.isZeroOf_sound hctx h2 valid
     simpa [Scalar.Circuit.ArithExpr.denote, mul_comm] using hz
+  · exact ctx.isCliqueExcl_sound hctx h3 valid
 
 /-- Flatten a sum tree into its non-zero summands. -/
 def flattenAdd : Polynomial F → List (Polynomial F)
@@ -173,6 +476,344 @@ theorem flattenAdd_sum (p : Polynomial F) (a : Nat → F) :
   | add x y ihx ihy =>
       simp [flattenAdd, List.map_append, List.sum_append, ihx, ihy, Scalar.Circuit.ArithExpr.denote]
   | var _ | sub _ _ | mul _ _ => simp [flattenAdd]
+
+/-- Decompose an additive/subtractive polynomial into positive and negative
+summands `(pos, neg)` with `(pos.map denote).sum - (neg.map denote).sum = p.denote a`
+over every field `F` (including characteristic 2). -/
+def splitSignedAdd : Polynomial F → List (Polynomial F) × List (Polynomial F)
+  | .const c => if c = 0 then ([], []) else ([.const c], [])
+  | .add a b =>
+      let (pa, na) := splitSignedAdd a
+      let (pb, nb) := splitSignedAdd b
+      (pa ++ pb, na ++ nb)
+  | .sub a b =>
+      let (pa, na) := splitSignedAdd a
+      let (pb, nb) := splitSignedAdd b
+      (pa ++ nb, na ++ pb)
+  | .mul a b =>
+      match a, b with
+      | .const c, x => if c = -1 then ([], [x]) else ([.mul (.const c) x], [])
+      | x, .const c => if c = -1 then ([], [x]) else ([.mul x (.const c)], [])
+      | x, y => ([.mul x y], [])
+  | .var v => ([.var v], [])
+
+theorem splitSignedAdd_denote (p : Polynomial F) (a : Nat → F) :
+    ((splitSignedAdd p).1.map fun q => q.denote a).sum -
+      ((splitSignedAdd p).2.map fun q => q.denote a).sum = p.denote a := by
+  induction p with
+  | const c =>
+      unfold splitSignedAdd
+      split
+      · rename_i hc; simp [Scalar.Circuit.ArithExpr.denote, hc]
+      · simp [Scalar.Circuit.ArithExpr.denote]
+  | var v =>
+      simp [splitSignedAdd, Scalar.Circuit.ArithExpr.denote]
+  | add x y ihx ihy =>
+      simp only [splitSignedAdd, List.map_append, List.sum_append]
+      calc _ = (((splitSignedAdd x).1.map fun q => q.denote a).sum -
+                ((splitSignedAdd x).2.map fun q => q.denote a).sum) +
+               (((splitSignedAdd y).1.map fun q => q.denote a).sum -
+                ((splitSignedAdd y).2.map fun q => q.denote a).sum) := by
+                simp only [sub_eq_add_neg, neg_add, add_assoc, add_left_comm, add_comm]
+        _ = x.denote a + y.denote a := congrArg₂ (· + ·) ihx ihy
+        _ = _ := rfl
+  | sub x y ihx ihy =>
+      simp only [splitSignedAdd, List.map_append, List.sum_append]
+      calc _ = (((splitSignedAdd x).1.map fun q => q.denote a).sum -
+                ((splitSignedAdd x).2.map fun q => q.denote a).sum) -
+               (((splitSignedAdd y).1.map fun q => q.denote a).sum -
+                ((splitSignedAdd y).2.map fun q => q.denote a).sum) := by
+                simp only [sub_eq_add_neg, neg_add, neg_neg, add_assoc, add_left_comm, add_comm]
+        _ = x.denote a - y.denote a := congrArg₂ (· - ·) ihx ihy
+        _ = _ := rfl
+  | mul x y _ _ =>
+      cases x with
+      | const c =>
+          simp only [splitSignedAdd]
+          split
+          · rename_i hc
+            subst hc
+            simp only [List.map_nil, List.sum_nil, List.map_cons, List.sum_cons, add_zero]
+            change 0 - y.denote a = (-1 : F) * y.denote a
+            rw [zero_sub, neg_one_mul]
+          · simp [Scalar.Circuit.ArithExpr.denote]
+      | var _ | add _ _ | sub _ _ | mul _ _ =>
+          cases y with
+          | const c =>
+              simp only [splitSignedAdd]
+              split
+              · rename_i hc
+                subst hc
+                simp only [List.map_nil, List.sum_nil, List.map_cons, List.sum_cons, add_zero]
+                change 0 - _ = _ * (-1 : F)
+                rw [zero_sub, mul_neg_one]
+              · simp [Scalar.Circuit.ArithExpr.denote]
+          | var _ | add _ _ | sub _ _ | mul _ _ =>
+              simp [splitSignedAdd]
+
+/-- Either every polynomial in `ts` vanishes at `a`, or a unique index evaluates to `1`
+while every other index evaluates to `0`. -/
+private def AtMostOneActive (a : Nat → F) (ts : List (Polynomial F)) : Prop :=
+  (∀ t ∈ ts, t.denote a = 0) ∨
+  (∃ i : Fin ts.length, (ts[i]).denote a = 1 ∧
+    ∀ j : Fin ts.length, j ≠ i → (ts[j]).denote a = 0)
+
+private theorem sum_map_eq_one_of_unique {ts : List (Polynomial F)} {a : Nat → F}
+    {i : Fin ts.length} (hi : (ts[i]).denote a = 1)
+    (hrest : ∀ j : Fin ts.length, j ≠ i → (ts[j]).denote a = 0) :
+    (ts.map fun p => p.denote a).sum = 1 := by
+  induction ts with
+  | nil => exact i.elim0
+  | cons x xs ih =>
+      rcases i with ⟨iVal, hiLt⟩
+      cases iVal with
+      | zero =>
+          have hx1 : x.denote a = 1 := hi
+          have hxs0 : (xs.map fun p => p.denote a).sum = 0 := by
+            apply List.sum_eq_zero
+            intro v hv
+            obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hv
+            obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hq
+            exact hrest ⟨k + 1, Nat.succ_lt_succ hk⟩ (by intro h; cases h)
+          simp [hx1, hxs0]
+      | succ k =>
+          have hx0 : x.denote a = 0 :=
+            hrest ⟨0, Nat.zero_lt_succ _⟩ (by intro h; cases h)
+          have hkLt : k < xs.length := Nat.lt_of_succ_lt_succ hiLt
+          have hxs1 : (xs.map fun p => p.denote a).sum = 1 :=
+            ih (i := ⟨k, hkLt⟩) hi (fun j hj =>
+              hrest ⟨j.val + 1, Nat.succ_lt_succ j.isLt⟩
+                (fun h => hj (Fin.ext (Nat.succ.inj (congrArg Fin.val h)))))
+          simp [hx0, hxs1]
+
+private theorem AtMostOneActive.cons_of_zero {a : Nat → F} {x : Polynomial F}
+    {xs : List (Polynomial F)} (hx0 : x.denote a = 0) (h : AtMostOneActive a xs) :
+    AtMostOneActive a (x :: xs) := by
+  rcases h with hall0 | ⟨i, hi1, hrest⟩
+  · left
+    intro t ht
+    rcases List.mem_cons.mp ht with rfl | ht'
+    · exact hx0
+    · exact hall0 t ht'
+  · right
+    refine ⟨⟨i.val + 1, Nat.succ_lt_succ i.isLt⟩, hi1, fun ⟨jv, jlt⟩ hj => ?_⟩
+    cases jv with
+    | zero => exact hx0
+    | succ k =>
+        exact hrest ⟨k, Nat.lt_of_succ_lt_succ jlt⟩
+          (fun heq => hj (Fin.ext (congrArg (· + 1) (congrArg Fin.val heq))))
+
+private theorem AtMostOneActive.of_cons_zero {a : Nat → F} {x : Polynomial F}
+    {xs : List (Polynomial F)} (hx0 : x.denote a = 0) (h : AtMostOneActive a (x :: xs)) :
+    AtMostOneActive a xs := by
+  rcases h with hall0 | ⟨⟨iv, ilt⟩, hi1, hrest⟩
+  · exact Or.inl fun t ht => hall0 t (List.mem_cons_of_mem _ ht)
+  · cases iv with
+    | zero => exact False.elim (one_ne_zero (hi1.symm.trans hx0))
+    | succ k =>
+        refine Or.inr ⟨⟨k, Nat.lt_of_succ_lt_succ ilt⟩, hi1, fun j hj => ?_⟩
+        exact hrest ⟨j.val + 1, Nat.succ_lt_succ j.isLt⟩
+          (fun heq => hj (Fin.ext (Nat.succ.inj (congrArg Fin.val heq))))
+
+private theorem AtMostOneActive.cons_of_one {a : Nat → F} {x : Polynomial F}
+    {xs : List (Polynomial F)} (hx1 : x.denote a = 1)
+    (hall0 : ∀ t ∈ xs, t.denote a = 0) : AtMostOneActive a (x :: xs) := by
+  refine Or.inr ⟨⟨0, Nat.zero_lt_succ _⟩, hx1, fun ⟨jv, jlt⟩ hj => ?_⟩
+  cases jv with
+  | zero => exact absurd rfl hj
+  | succ k => exact hall0 _ (List.getElem_mem (Nat.lt_of_succ_lt_succ jlt))
+
+private theorem AtMostOneActive.swap {a : Nat → F} {x y : Polynomial F}
+    {zs : List (Polynomial F)} (h : AtMostOneActive a (x :: y :: zs)) :
+    AtMostOneActive a (y :: x :: zs) := by
+  rcases h with hall0 | ⟨⟨iv, ilt⟩, hi1, hrest⟩
+  · left
+    intro t ht
+    simp only [List.mem_cons] at ht
+    rcases ht with rfl | rfl | hz
+    · exact hall0 t (List.mem_cons_of_mem _ List.mem_cons_self)
+    · exact hall0 t List.mem_cons_self
+    · exact hall0 t (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hz))
+  · right
+    match iv, ilt, hi1, hrest with
+    | 0, _, hi1, hrest =>
+        refine ⟨⟨1, by simp⟩, hi1, fun ⟨jv, jlt⟩ hj => ?_⟩
+        match jv, jlt, hj with
+        | 0, _, _ => exact hrest ⟨1, by simp⟩ (by intro heq; cases heq)
+        | 1, _, hj => exact absurd rfl hj
+        | k + 2, jlt, _ =>
+            exact hrest ⟨k + 2, by simpa using jlt⟩ (by intro heq; cases heq)
+    | 1, _, hi1, hrest =>
+        refine ⟨⟨0, by simp⟩, hi1, fun ⟨jv, jlt⟩ hj => ?_⟩
+        match jv, jlt, hj with
+        | 0, _, hj => exact absurd rfl hj
+        | 1, _, _ => exact hrest ⟨0, by simp⟩ (by intro heq; cases heq)
+        | k + 2, jlt, _ =>
+            exact hrest ⟨k + 2, by simpa using jlt⟩ (by intro heq; cases heq)
+    | k + 2, ilt, hi1, hrest =>
+        refine ⟨⟨k + 2, by simpa using ilt⟩, hi1, fun ⟨jv, jlt⟩ hj => ?_⟩
+        match jv, jlt, hj with
+        | 0, _, _ => exact hrest ⟨1, by simp⟩ (by intro heq; cases heq)
+        | 1, _, _ => exact hrest ⟨0, by simp⟩ (by intro heq; cases heq)
+        | m + 2, jlt, hj =>
+            exact hrest ⟨m + 2, by simpa using jlt⟩
+              (fun heq => hj (Fin.ext (congrArg Fin.val heq)))
+
+private theorem AtMostOneActive.of_perm {a : Nat → F} {l₁ l₂ : List (Polynomial F)}
+    (hp : l₁.Perm l₂) : AtMostOneActive a l₁ → AtMostOneActive a l₂ := by
+  induction hp with
+  | nil => exact id
+  | @cons x l₁ l₂ hperm ih =>
+      intro h
+      by_cases hx0 : x.denote a = 0
+      · exact AtMostOneActive.cons_of_zero hx0 (ih (AtMostOneActive.of_cons_zero hx0 h))
+      · rcases h with hall0 | ⟨⟨iv, ilt⟩, hi1, hrest⟩
+        · exact absurd (hall0 x List.mem_cons_self) hx0
+        · match iv, ilt, hi1, hrest with
+          | 0, _, hi1, hrest =>
+              have hall1 : ∀ t ∈ l₁, t.denote a = 0 := by
+                intro t ht
+                obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp ht
+                exact hrest ⟨k + 1, Nat.succ_lt_succ hk⟩ (by intro heq; cases heq)
+              have hall2 : ∀ t ∈ l₂, t.denote a = 0 := fun t ht =>
+                hall1 t (hperm.mem_iff.mpr ht)
+              exact AtMostOneActive.cons_of_one hi1 hall2
+          | k + 1, _, _, hrest =>
+              exact absurd (hrest ⟨0, Nat.zero_lt_succ _⟩ (by intro heq; cases heq)) hx0
+  | swap _ _ _ => exact AtMostOneActive.swap
+  | trans _ _ ih₁ ih₂ => exact fun h => ih₂ (ih₁ h)
+
+private theorem AtMostOneActive.pairwise {a : Nat → F} {ts : List (Polynomial F)}
+    (h : AtMostOneActive a ts) :
+    ∀ i j : Fin ts.length, i ≠ j → (ts[i]).denote a * (ts[j]).denote a = 0 := by
+  intro i j hij
+  rcases h with hall0 | ⟨k, _, hrest⟩
+  · have hi0 : (ts[i]).denote a = 0 := hall0 _ (List.getElem_mem i.isLt)
+    rw [hi0, zero_mul]
+  · by_cases hi : i = k
+    · have hj : j ≠ k := fun hjk => hij (hi.trans hjk.symm)
+      rw [hrest j hj, mul_zero]
+    · rw [hrest i hi, zero_mul]
+
+private theorem AtMostOneActive.sum_eq_of_ne_zero {a : Nat → F} {ts : List (Polynomial F)}
+    (h : AtMostOneActive a ts) :
+    ∀ t ∈ ts, t.denote a ≠ 0 → (ts.map fun q => q.denote a).sum = t.denote a := by
+  intro t ht hne
+  rcases h with hall0 | ⟨i, hi1, hrest⟩
+  · exact absurd (hall0 t ht) hne
+  · obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp ht
+    have hki : (⟨k, hk⟩ : Fin ts.length) = i :=
+      Decidable.byContradiction fun hne' => hne (hrest ⟨k, hk⟩ hne')
+    have ht1 : (ts[k]'hk).denote a = 1 := by
+      rcases i with ⟨iv, ilt⟩
+      have hkEq : k = iv := Fin.mk.inj hki
+      subst hkEq
+      exact hi1
+    rw [sum_map_eq_one_of_unique hi1 hrest, ht1]
+
+private theorem atMostOneActive_peel_head {a : Nat → F} {e : Polynomial F}
+    {rest : List (Polynomial F)}
+    (he : e.denote a = 0 ∨ e.denote a = 1)
+    (hrest : AtMostOneActive a rest)
+    (hexcl : e.denote a * (sum rest).denote a = 0 ∨ ∀ r ∈ rest, e.denote a * r.denote a = 0) :
+    AtMostOneActive a (e :: rest) := by
+  rcases he with he0 | he1
+  · exact AtMostOneActive.cons_of_zero he0 hrest
+  · have hall0 : ∀ r ∈ rest, r.denote a = 0 := by
+      rcases hexcl with hsum | hpair
+      · rw [he1, one_mul, sum_denote] at hsum
+        rcases hrest with hall | ⟨i, hi1, hi0⟩
+        · exact hall
+        · exact False.elim (one_ne_zero ((sum_map_eq_one_of_unique hi1 hi0).symm.trans hsum))
+      · intro r hr
+        simpa [he1] using hpair r hr
+    exact AtMostOneActive.cons_of_one he1 hall0
+
+/-- Single scan step for right-peel prefix-sum / pairwise exclusion: find an
+element `e` in `suf` certified exclusive with either `sum rest` (prefix-sum
+encoding `e * ∑ rest = 0`) or every element of `rest`, and run `cont` on `rest`. -/
+def peelExclScan (excl : Polynomial F → Polynomial F → Bool)
+    (cont : List (Polynomial F) → Bool) :
+    List (Polynomial F) → List (Polynomial F) → Bool
+  | _, [] => false
+  | preRev, e :: suf =>
+      let rest := preRev.reverse ++ suf
+      if excl e (sum rest) || rest.all (excl e) then
+        cont rest
+      else
+        peelExclScan excl cont (e :: preRev) suf
+
+/-- Repeatedly peel an element certified exclusive with the sum of all remaining
+elements (linear `O(K)` prefix-sum exclusion, sound over every `[Field F]`
+including `F₂`) or pairwise with every remaining element. -/
+def peelExclWith (excl : Polynomial F → Polynomial F → Bool) :
+    Nat → List (Polynomial F) → Bool
+  | _, [] => true
+  | _, [_] => true
+  | 0, _ => false
+  | fuel + 1, ts => peelExclScan excl (peelExclWith excl fuel) [] ts
+
+private theorem peelExclScan_sound {excl : Polynomial F → Polynomial F → Bool}
+    {cont : List (Polynomial F) → Bool} {a : Nat → F}
+    (hexcl : ∀ u v, excl u v = true → u.denote a * v.denote a = 0)
+    (hcont : ∀ rest, (∀ t ∈ rest, t.denote a = 0 ∨ t.denote a = 1) →
+      cont rest = true → AtMostOneActive a rest) :
+    ∀ (preRev suf : List (Polynomial F)),
+      (∀ t ∈ preRev.reverse ++ suf, t.denote a = 0 ∨ t.denote a = 1) →
+      peelExclScan excl cont preRev suf = true →
+      AtMostOneActive a (preRev.reverse ++ suf)
+  | _, [], _, h => by simp [peelExclScan] at h
+  | preRev, e :: suf, hbool, h => by
+      unfold peelExclScan at h
+      dsimp only at h
+      by_cases hcond : (excl e (sum (preRev.reverse ++ suf)) ||
+          (preRev.reverse ++ suf).all (excl e)) = true
+      · rw [if_pos hcond] at h
+        have hrestBool : ∀ t ∈ preRev.reverse ++ suf, t.denote a = 0 ∨ t.denote a = 1 := by
+          intro t ht
+          apply hbool t
+          rcases List.mem_append.mp ht with hp | hs
+          · exact List.mem_append_left _ hp
+          · exact List.mem_append_right _ (List.mem_cons_of_mem _ hs)
+        have hrestAMO : AtMostOneActive a (preRev.reverse ++ suf) := hcont _ hrestBool h
+        have heBool : e.denote a = 0 ∨ e.denote a = 1 :=
+          hbool e (List.mem_append_right _ List.mem_cons_self)
+        have heExcl : e.denote a * (sum (preRev.reverse ++ suf)).denote a = 0 ∨
+            ∀ r ∈ preRev.reverse ++ suf, e.denote a * r.denote a = 0 := by
+          rcases Bool.or_eq_true_iff.mp hcond with hs | ha
+          · exact Or.inl (hexcl e _ hs)
+          · exact Or.inr fun r hr => hexcl e r (List.all_eq_true.mp ha r hr)
+        have hhead : AtMostOneActive a (e :: (preRev.reverse ++ suf)) :=
+          atMostOneActive_peel_head heBool hrestAMO heExcl
+        exact AtMostOneActive.of_perm List.perm_middle.symm hhead
+      · rw [if_neg hcond] at h
+        have hEq : (e :: preRev).reverse ++ suf = preRev.reverse ++ (e :: suf) := by
+          simp [List.reverse_cons, List.append_assoc]
+        have hbool' : ∀ t ∈ (e :: preRev).reverse ++ suf, t.denote a = 0 ∨ t.denote a = 1 := by
+          rw [hEq]; exact hbool
+        have hrec := peelExclScan_sound hexcl hcont (e :: preRev) suf hbool' h
+        rwa [hEq] at hrec
+
+private theorem peelExclWith_sound {excl : Polynomial F → Polynomial F → Bool} {a : Nat → F}
+    (hexcl : ∀ u v, excl u v = true → u.denote a * v.denote a = 0) :
+    ∀ (fuel : Nat) (ts : List (Polynomial F)),
+      (∀ t ∈ ts, t.denote a = 0 ∨ t.denote a = 1) →
+      peelExclWith excl fuel ts = true →
+      AtMostOneActive a ts
+  | _, [], _, _ => Or.inl (fun _ h => by cases h)
+  | _, [x], hbool, _ => by
+      rcases hbool x List.mem_cons_self with hx0 | hx1
+      · exact Or.inl (fun t ht => by simp only [List.mem_singleton] at ht; rwa [ht])
+      · refine Or.inr ⟨⟨0, Nat.zero_lt_succ 0⟩, hx1, fun j hj => ?_⟩
+        rcases j with ⟨jv, jlt⟩
+        simp only [List.length_singleton] at jlt
+        have : jv = 0 := by omega
+        exact absurd (Fin.ext this) hj
+  | 0, _ :: _ :: _, _, h => by simp [peelExclWith] at h
+  | fuel + 1, x :: y :: rest, hbool, h => by
+      have hscan : peelExclScan excl (peelExclWith excl fuel) [] (x :: y :: rest) = true := h
+      simpa using peelExclScan_sound hexcl (peelExclWith_sound hexcl fuel) [] (x :: y :: rest)
+        (by simpa using hbool) hscan
 
 /-- Check pairwise direct exclusion across every distinct pair in `ts`. -/
 def allPairwiseDirectExcl (ctx : ExclCtx F) : List (Polynomial F) → Bool
@@ -205,59 +846,284 @@ theorem pairwise_direct_excl_sum_eq {ctx : ExclCtx F} {cs : List (Polynomial F)}
           · exact absurd ht0 hne
         simp [hx0, ih hpw.2 t ht' hne]
 
+private def isConstPoly : Polynomial F → Bool
+  | .const _ => true
+  | _ => false
+
+private def isNonConstSum (ps : List (Polynomial F)) : Bool :=
+  match ps with
+  | [] => false
+  | [p] => !isConstPoly p
+  | _ => true
+
+/-- Check that `ts` (length ≥ 2) is mutually exclusive by either direct pairwise
+products or certified boolean prefix-sum right-peeling. -/
+private def isExclGroup (ctx : ExclCtx F) (ts : List (Polynomial F)) : Bool :=
+  ts.length ≥ 2 &&
+    (allPairwiseDirectExcl ctx ts ||
+      (ts.all ctx.isDirectBool && peelExclWith ctx.isDirectExcl ts.length ts.reverse))
+
+private theorem isExclGroup_sum_eq {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {ts : List (Polynomial F)}
+    (hgrp : isExclGroup ctx ts = true) {a : Nat → F} (valid : Satisfies cs a) :
+    ∀ t ∈ ts, t.denote a ≠ 0 → (ts.map fun q => q.denote a).sum = t.denote a := by
+  unfold isExclGroup at hgrp
+  have hdisj := (Bool.and_eq_true_iff.mp hgrp).2
+  rcases Bool.or_eq_true_iff.mp hdisj with hpw | hpeel
+  · exact pairwise_direct_excl_sum_eq hctx hpw valid
+  · obtain ⟨hbool, hpl⟩ := Bool.and_eq_true_iff.mp hpeel
+    have hboolRev : ∀ t ∈ ts.reverse, t.denote a = 0 ∨ t.denote a = 1 := fun t ht =>
+      ctx.isDirectBool_sound hctx (List.all_eq_true.mp hbool t (List.mem_reverse.mp ht)) valid
+    have hamoRev : AtMostOneActive a ts.reverse :=
+      peelExclWith_sound (fun _ _ h => ctx.isDirectExcl_sound hctx h valid)
+        ts.length ts.reverse hboolRev hpl
+    exact (AtMostOneActive.of_perm (List.reverse_perm ts) hamoRev).sum_eq_of_ne_zero
+
+/-- Untrusted proposal generator for candidate prefix-sum cliques of size ≥ 3
+from linear coverage equations and `.mul` choice constraints. Every accepted
+clique is certified by `addCertifiedClique`. -/
+private def rawCliqueCandidates (cs : List (Polynomial F)) : List (List (Polynomial F)) :=
+  cs.flatMap fun q =>
+    let (pos, neg) := splitSignedAdd q
+    let fromLin :=
+      (if pos.length ≥ 3 then [pos] else []) ++
+      (if neg.length ≥ 3 then [neg] else [])
+    let fromMul :=
+      match q with
+      | .mul u v =>
+          let fu := flattenAdd u
+          let fv := flattenAdd v
+          let c1 := if fu.length ≥ 2 then [fu ++ [v]] else []
+          let c2 := if fv.length ≥ 2 then [fv ++ [u]] else []
+          let (_, nu) := splitSignedAdd u
+          let (_, nv) := splitSignedAdd v
+          let c3 := if nu.length ≥ 2 then [u :: nu] else []
+          let c4 := if nv.length ≥ 2 then [v :: nv] else []
+          c1 ++ c2 ++ c3 ++ c4
+      | _ => []
+    fromLin ++ fromMul
+
+private def addCertifiedClique (base : ExclCtx F)
+    (acc : List (List (UInt64 × Polynomial F))) (ts : List (Polynomial F)) :
+    List (List (UInt64 × Polynomial F)) :=
+  if ts.length ≥ 3 && ts.all base.isDirectBool then
+    let norm := ts.map fun t =>
+      let n := linearNorm t
+      (polyKey n, n)
+    let subsumed := acc.any fun c =>
+      norm.all fun (k, n) => c.any fun (ck, cn) => ck == k && cn == n
+    if subsumed then acc
+    else if peelExclWith base.isDirectExcl ts.length ts.reverse then
+      norm :: acc
+    else acc
+  else acc
+
+private theorem addCertifiedClique_sound {base : ExclCtx F} {cs : List (Polynomial F)}
+    (hbase : base.Valid cs) {acc : List (List (UInt64 × Polynomial F))}
+    (hacc : ∀ clique ∈ acc, ∀ a, Satisfies cs a →
+      ∀ i j : Fin clique.length, i ≠ j → (clique[i]).2.denote a * (clique[j]).2.denote a = 0)
+    (ts : List (Polynomial F)) :
+    ∀ clique ∈ addCertifiedClique base acc ts, ∀ a, Satisfies cs a →
+      ∀ i j : Fin clique.length, i ≠ j → (clique[i]).2.denote a * (clique[j]).2.denote a = 0 := by
+  unfold addCertifiedClique
+  by_cases hpre : (ts.length ≥ 3 && ts.all base.isDirectBool) = true
+  · rw [if_pos hpre]
+    dsimp only
+    split
+    · exact hacc
+    · by_cases hpeel : peelExclWith base.isDirectExcl ts.length ts.reverse = true
+      · rw [if_pos hpeel]
+        intro clique hmem a valid i j hij
+        rcases List.mem_cons.mp hmem with rfl | hrest
+        · have hbool : ts.all base.isDirectBool = true := (Bool.and_eq_true_iff.mp hpre).2
+          have hboolRev : ∀ t ∈ ts.reverse, t.denote a = 0 ∨ t.denote a = 1 := fun t ht =>
+            base.isDirectBool_sound hbase
+              (List.all_eq_true.mp hbool t (List.mem_reverse.mp ht)) valid
+          have hamoRev : AtMostOneActive a ts.reverse :=
+            peelExclWith_sound (fun _ _ h => base.isDirectExcl_sound hbase h valid)
+              ts.length ts.reverse hboolRev hpeel
+          have hamo : AtMostOneActive a ts :=
+            AtMostOneActive.of_perm (List.reverse_perm ts) hamoRev
+          have hiTs : i.val < ts.length := by simpa using i.isLt
+          have hjTs : j.val < ts.length := by simpa using j.isLt
+          have hijTs : (⟨i.val, hiTs⟩ : Fin ts.length) ≠ ⟨j.val, hjTs⟩ :=
+            fun heq => hij (Fin.ext (Fin.mk.inj heq))
+          have hmul := hamo.pairwise ⟨i.val, hiTs⟩ ⟨j.val, hjTs⟩ hijTs
+          simpa [linearNorm_denote] using hmul
+        · exact hacc clique hrest a valid i j hij
+      · rw [if_neg hpeel]
+        exact hacc
+  · rw [if_neg hpre]
+    exact hacc
+
+private def insertByLenDesc (x : List (Polynomial F)) :
+    List (List (Polynomial F)) → List (List (Polynomial F))
+  | [] => [x]
+  | y :: ys => if x.length ≥ y.length then x :: y :: ys else y :: insertByLenDesc x ys
+
+private def sortByLenDesc : List (List (Polynomial F)) → List (List (Polynomial F))
+  | [] => []
+  | x :: xs => insertByLenDesc x (sortByLenDesc xs)
+
+/-- Extract maximal certified prefix-sum mutually-exclusive cliques of size ≥ 3
+from `cs`. -/
+def extractCliques (base : ExclCtx F) (cs : List (Polynomial F)) :
+    List (List (UInt64 × Polynomial F)) :=
+  (sortByLenDesc (rawCliqueCandidates cs)).foldl (addCertifiedClique base) []
+
+theorem extractCliques_sound {base : ExclCtx F} {cs : List (Polynomial F)}
+    (hbase : base.Valid cs) :
+    ∀ clique ∈ extractCliques base cs, ∀ a, Satisfies cs a →
+      ∀ i j : Fin clique.length, i ≠ j → (clique[i]).2.denote a * (clique[j]).2.denote a = 0 := by
+  have hfold : ∀ (cands : List (List (Polynomial F))) (acc : List (List (UInt64 × Polynomial F))),
+      (∀ clique ∈ acc, ∀ a, Satisfies cs a →
+        ∀ i j : Fin clique.length, i ≠ j → (clique[i]).2.denote a * (clique[j]).2.denote a = 0) →
+      ∀ clique ∈ cands.foldl (addCertifiedClique base) acc, ∀ a, Satisfies cs a →
+        ∀ i j : Fin clique.length, i ≠ j → (clique[i]).2.denote a * (clique[j]).2.denote a = 0 := by
+    intro cands
+    induction cands with
+    | nil => intro acc hacc; exact hacc
+    | cons ts rest ih =>
+        intro acc hacc
+        exact ih (addCertifiedClique base acc ts) (addCertifiedClique_sound hbase hacc ts)
+  exact hfold _ [] (fun _ h => by cases h)
+
+private def extractFactorParents (ctx : ExclCtx F) (e : Polynomial F) :
+    List (Polynomial F × Polynomial F) :=
+  let (pe, ne) := splitSignedAdd e
+  if ne.length ≥ 2 && isNonConstSum pe then
+    let ts := e :: ne
+    if isExclGroup ctx ts then
+      let parent := sum pe
+      ts.map fun c => (c, parent)
+    else []
+  else []
+
 /-- Extract certified `(child, parent)` activation edges from coverage equations
-`total - parent = 0` (or `parent - total = 0`) in `cs` where `total` is a sum of
-pairwise directly-exclusive terms (as emitted by `Control.Certificate`). -/
+(`.sub`, linearized `splitSignedAdd`, and eliminated-selector factors in `.mul`)
+in `cs` where the sibling terms form a certified pairwise or prefix-sum exclusive
+group. -/
 def extractParents (ctx : ExclCtx F) (cs : List (Polynomial F)) :
     List (Polynomial F × Polynomial F) :=
   cs.flatMap fun q =>
-    match q with
-    | .sub lhs rhs =>
-        let tsL := flattenAdd lhs
-        let fromL :=
-          if tsL.length ≥ 2 && allPairwiseDirectExcl ctx tsL then
-            tsL.map fun child => (child, rhs)
-          else []
-        let tsR := flattenAdd rhs
-        let fromR :=
-          if tsR.length ≥ 2 && allPairwiseDirectExcl ctx tsR then
-            tsR.map fun child => (child, lhs)
-          else []
-        fromL ++ fromR
-    | _ => []
+    let fromSub :=
+      match q with
+      | .sub lhs rhs =>
+          let tsL := flattenAdd lhs
+          let fromL := if isExclGroup ctx tsL then tsL.map fun c => (c, rhs) else []
+          let tsR := flattenAdd rhs
+          let fromR := if isExclGroup ctx tsR then tsR.map fun c => (c, lhs) else []
+          fromL ++ fromR
+      | _ => []
+    let (pos, neg) := splitSignedAdd q
+    let fromLinPos :=
+      if !neg.isEmpty && isExclGroup ctx pos then
+        let parent := sum neg
+        pos.map fun c => (c, parent)
+      else []
+    let fromLinNeg :=
+      if !pos.isEmpty && isExclGroup ctx neg then
+        let parent := sum pos
+        neg.map fun c => (c, parent)
+      else []
+    let fromElim :=
+      match q with
+      | .mul u v => extractFactorParents ctx u ++ extractFactorParents ctx v
+      | _ => []
+    fromSub ++ fromLinPos ++ fromLinNeg ++ fromElim
+
+private theorem extractParents_fromFactor_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {e child parent : Polynomial F} {a : Nat → F} (valid : Satisfies cs a)
+    (hmem : (child, parent) ∈ extractFactorParents ctx e)
+    (hactive : child.denote a ≠ 0) : parent.denote a ≠ 0 := by
+  unfold extractFactorParents at hmem
+  dsimp only at hmem
+  split at hmem
+  · split at hmem
+    · rename_i hgrp
+      obtain ⟨c, hc, hpair⟩ := List.mem_map.mp hmem
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpair
+      have hsum := isExclGroup_sum_eq hctx hgrp valid c hc hactive
+      have hsplit := splitSignedAdd_denote e a
+      have htot : ((e :: (splitSignedAdd e).2).map fun q => q.denote a).sum =
+          (sum (splitSignedAdd e).1).denote a := by
+        rw [List.map_cons, List.sum_cons, sum_denote, ← hsplit, sub_add_cancel]
+      intro hp0
+      exact hactive (hsum.symm.trans (htot.trans hp0))
+    · cases hmem
+  · cases hmem
 
 theorem extractParents_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
     (hctx : ctx.Valid cs) {child parent : Polynomial F}
     (hmem : (child, parent) ∈ extractParents ctx cs) {a : Nat → F} (valid : Satisfies cs a)
     (hactive : child.denote a ≠ 0) : parent.denote a ≠ 0 := by
   obtain ⟨q, hq, hmemq⟩ := List.mem_flatMap.mp hmem
-  cases q with
-  | sub lhs rhs =>
-      simp only [] at hmemq
-      have hqz : lhs.denote a - rhs.denote a = 0 := valid (.sub lhs rhs) hq
-      have heq : lhs.denote a = rhs.denote a := sub_eq_zero.mp hqz
-      rcases List.mem_append.mp hmemq with hL | hR
-      · split at hL
+  dsimp only at hmemq
+  rcases List.mem_append.mp hmemq with h123 | h4
+  · rcases List.mem_append.mp h123 with h12 | h3
+    · rcases List.mem_append.mp h12 with h1 | h2
+      · cases q with
+        | sub lhs rhs =>
+            dsimp only at h1
+            have hqz : lhs.denote a - rhs.denote a = 0 := valid (.sub lhs rhs) hq
+            have heq : lhs.denote a = rhs.denote a := sub_eq_zero.mp hqz
+            rcases List.mem_append.mp h1 with hL | hR
+            · split at hL
+              · rename_i hgrp
+                obtain ⟨c, hc, hpair⟩ := List.mem_map.mp hL
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpair
+                have hsum := isExclGroup_sum_eq hctx hgrp valid c hc hactive
+                rw [flattenAdd_sum] at hsum
+                intro hr
+                exact hactive (hsum.symm.trans (heq.trans hr))
+              · cases hL
+            · split at hR
+              · rename_i hgrp
+                obtain ⟨c, hc, hpair⟩ := List.mem_map.mp hR
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpair
+                have hsum := isExclGroup_sum_eq hctx hgrp valid c hc hactive
+                rw [flattenAdd_sum] at hsum
+                intro hl
+                exact hactive (hsum.symm.trans (heq.symm.trans hl))
+              · cases hR
+        | const _ | var _ | add _ _ | mul _ _ => simp at h1
+      · split at h2
         · rename_i hcond
-          have hpw := (Bool.and_eq_true_iff.mp hcond).2
-          obtain ⟨c, hc, hpair⟩ := List.mem_map.mp hL
+          have hgrp := (Bool.and_eq_true_iff.mp hcond).2
+          obtain ⟨c, hc, hpair⟩ := List.mem_map.mp h2
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpair
-          have hsum := pairwise_direct_excl_sum_eq hctx hpw valid c hc hactive
-          rw [flattenAdd_sum] at hsum
-          intro hr
-          exact hactive (hsum.symm.trans (heq.trans hr))
-        · cases hL
-      · split at hR
-        · rename_i hcond
-          have hpw := (Bool.and_eq_true_iff.mp hcond).2
-          obtain ⟨c, hc, hpair⟩ := List.mem_map.mp hR
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpair
-          have hsum := pairwise_direct_excl_sum_eq hctx hpw valid c hc hactive
-          rw [flattenAdd_sum] at hsum
-          intro hl
-          exact hactive (hsum.symm.trans (heq.symm.trans hl))
-        · cases hR
-  | const _ | var _ | add _ _ | mul _ _ => simp at hmemq
+          have hsum := isExclGroup_sum_eq hctx hgrp valid c hc hactive
+          have hsplit := splitSignedAdd_denote q a
+          have hqz : q.denote a = 0 := valid q hq
+          have heq : ((splitSignedAdd q).1.map fun p => p.denote a).sum =
+              (sum (splitSignedAdd q).2).denote a := by
+            rw [sum_denote]
+            exact sub_eq_zero.mp (hsplit.trans hqz)
+          intro hp0
+          exact hactive (hsum.symm.trans (heq.trans hp0))
+        · cases h2
+    · split at h3
+      · rename_i hcond
+        have hgrp := (Bool.and_eq_true_iff.mp hcond).2
+        obtain ⟨c, hc, hpair⟩ := List.mem_map.mp h3
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpair
+        have hsum := isExclGroup_sum_eq hctx hgrp valid c hc hactive
+        have hsplit := splitSignedAdd_denote q a
+        have hqz : q.denote a = 0 := valid q hq
+        have heq : ((splitSignedAdd q).2.map fun p => p.denote a).sum =
+            (sum (splitSignedAdd q).1).denote a := by
+          rw [sum_denote]
+          exact (sub_eq_zero.mp (hsplit.trans hqz)).symm
+        intro hp0
+        exact hactive (hsum.symm.trans (heq.trans hp0))
+      · cases h3
+  · cases q with
+    | mul u v =>
+        dsimp only at h4
+        rcases List.mem_append.mp h4 with hU | hV
+        · exact extractParents_fromFactor_sound hctx valid hU hactive
+        · exact extractParents_fromFactor_sound hctx valid hV hactive
+    | const _ | var _ | add _ _ | sub _ _ => simp at h4
 
 /-- Check whether `a` and `b` satisfy `b = a - 1` (covering all affine forms
 emitted by `simplifyConstraints`, including `(x + 1) * x = 0` and
@@ -343,40 +1209,115 @@ theorem extractDirectBools_sound {cs : List (Polynomial F)} {pair : UInt64 × Po
         · rw [if_neg hcond] at hV; cases hV
   | const _ | var _ | add _ _ | sub _ _ => simp at hmemq
 
+private def normEntriesFor (q : Polynomial F) : List (UInt64 × Polynomial F) :=
+  let n1 := Polynomial.normalForm q
+  let n2 := Polynomial.normalForm (.sub (.const 0) q)
+  let nl := linearNorm q
+  let base :=
+    if nl == n1 then [(polyKey n1, n1), (polyKey n2, n2)]
+    else [(polyKey n1, n1), (polyKey n2, n2), (polyKey nl, nl)]
+  match nl with
+  | .mul u v =>
+      let nu := linearNorm (.mul (.const (-1)) u)
+      let nv := linearNorm (.mul (.const (-1)) v)
+      let m1 := linearNorm (.mul nu v)
+      let m2 := linearNorm (.mul u nv)
+      base ++ [(polyKey m1, m1), (polyKey m2, m2)]
+  | _ =>
+      let nNeg := linearNorm (.mul (.const (-1)) nl)
+      base ++ [(polyKey nNeg, nNeg)]
+
+private theorem normEntriesFor_sound {q : Polynomial F} {a : Nat → F}
+    (hq : q.denote a = 0) {pair : UInt64 × Polynomial F}
+    (hmem : pair ∈ normEntriesFor q) : pair.2.denote a = 0 := by
+  unfold normEntriesFor at hmem
+  dsimp only at hmem
+  have hbase : ∀ p ∈ (if linearNorm q == Polynomial.normalForm q then
+      [(polyKey (Polynomial.normalForm q), Polynomial.normalForm q),
+       (polyKey (Polynomial.normalForm (.sub (.const 0) q)),
+        Polynomial.normalForm (.sub (.const 0) q))]
+    else
+      [(polyKey (Polynomial.normalForm q), Polynomial.normalForm q),
+       (polyKey (Polynomial.normalForm (.sub (.const 0) q)),
+        Polynomial.normalForm (.sub (.const 0) q)),
+       (polyKey (linearNorm q), linearNorm q)]), p.2.denote a = 0 := by
+    intro p hp
+    split at hp
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+      rcases hp with rfl | rfl
+      · simpa [Polynomial.eval_normalForm] using hq
+      · simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote, hq]
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+      rcases hp with rfl | rfl | rfl
+      · simpa [Polynomial.eval_normalForm] using hq
+      · simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote, hq]
+      · simpa [linearNorm_denote] using hq
+  cases hnl : linearNorm q with
+  | mul u v =>
+      rw [hnl] at hmem
+      rcases List.mem_append.mp hmem with hB | hM
+      · exact hbase pair (by rwa [hnl])
+      · have hmul : u.denote a * v.denote a = 0 := by
+          have h := linearNorm_denote q a
+          rw [hnl] at h
+          simpa [Scalar.Circuit.ArithExpr.denote, hq] using h
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hM
+        rcases hM with rfl | rfl
+        · rw [linearNorm_denote]
+          change (linearNorm (.mul (.const (-1)) u)).denote a * v.denote a = 0
+          rw [linearNorm_denote]
+          change ((-1 : F) * u.denote a) * v.denote a = 0
+          rw [neg_one_mul, neg_mul, hmul, neg_zero]
+        · rw [linearNorm_denote]
+          change u.denote a * (linearNorm (.mul (.const (-1)) v)).denote a = 0
+          rw [linearNorm_denote]
+          change u.denote a * ((-1 : F) * v.denote a) = 0
+          rw [neg_one_mul, mul_neg, hmul, neg_zero]
+  | const _ | var _ | add _ _ | sub _ _ =>
+      rw [hnl] at hmem
+      rcases List.mem_append.mp hmem with hB | hN
+      · exact hbase pair (by rwa [hnl])
+      · simp only [List.mem_singleton] at hN
+        subst hN
+        have hz : (linearNorm q).denote a = 0 := by
+          simpa [linearNorm_denote] using hq
+        have hmul : (-1 : F) * (linearNorm q).denote a = 0 := by rw [hz, mul_zero]
+        rw [hnl] at hmul
+        rw [linearNorm_denote]
+        exact hmul
+
 /-- Build the pre-normalized exclusion context once for a chip's constraints `cs`. -/
 def ExclCtx.ofConstraints (cs : List (Polynomial F)) : ExclCtx F :=
   let zeroNF := Polynomial.normalForm (.const (0 : F))
   let oneNF := Polynomial.normalForm (.const (1 : F))
-  let normCs := cs.flatMap fun q =>
-    let n1 := Polynomial.normalForm q
-    let n2 := Polynomial.normalForm (.sub (.const 0) q)
-    [(polyKey n1, n1), (polyKey n2, n2)]
+  let normCs := cs.flatMap normEntriesFor
   let bools := extractDirectBools cs
-  let base : ExclCtx F := ⟨zeroNF, oneNF, normCs, bools, []⟩
-  { base with parents := extractParents base cs }
+  let base : ExclCtx F := ⟨zeroNF, oneNF, normCs, bools, [], []⟩
+  let cliques := extractCliques base cs
+  let baseWithCliques : ExclCtx F := { base with cliques := cliques }
+  { baseWithCliques with parents := extractParents baseWithCliques cs }
 
 theorem ExclCtx.ofConstraints_valid (cs : List (Polynomial F)) :
     (ExclCtx.ofConstraints cs).Valid cs := by
-  let normCs := cs.flatMap fun q =>
-    let n1 := Polynomial.normalForm q
-    let n2 := Polynomial.normalForm (.sub (.const 0) q)
-    [(polyKey n1, n1), (polyKey n2, n2)]
+  let normCs := cs.flatMap normEntriesFor
   have hnorm : ∀ pair ∈ normCs, ∀ a, Satisfies cs a → pair.2.denote a = 0 := by
     intro pair hmem a valid
     obtain ⟨q, hq, hpair⟩ := List.mem_flatMap.mp hmem
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hpair
-    rcases hpair with rfl | rfl
-    · simpa [Polynomial.eval_normalForm] using valid q hq
-    · have hqz := valid q hq
-      simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote, hqz]
+    exact normEntriesFor_sound (valid q hq) hpair
   have hbools : ∀ pair ∈ extractDirectBools cs, ∀ a, Satisfies cs a →
       pair.2.denote a = 0 ∨ pair.2.denote a = 1 :=
     fun pair hmem a valid => extractDirectBools_sound hmem valid
-  have hbase : (ExclCtx.mk (Polynomial.normalForm (.const (0 : F)))
-      (Polynomial.normalForm (.const (1 : F))) normCs (extractDirectBools cs) []).Valid cs :=
-    ⟨rfl, rfl, hnorm, hbools, fun _ h => by cases h⟩
-  refine ⟨rfl, rfl, hnorm, hbools, fun pair hmem a valid hne => ?_⟩
-  exact extractParents_sound hbase hmem valid hne
+  let base : ExclCtx F :=
+    ⟨Polynomial.normalForm (.const (0 : F)), Polynomial.normalForm (.const (1 : F)),
+      normCs, extractDirectBools cs, [], []⟩
+  have hbase : base.Valid cs :=
+    ⟨rfl, rfl, hnorm, hbools, (fun _ h => by cases h), (fun _ h => by cases h)⟩
+  have hcliques := extractCliques_sound hbase
+  let baseWithCliques : ExclCtx F := { base with cliques := extractCliques base cs }
+  have hbaseC : baseWithCliques.Valid cs :=
+    ⟨rfl, rfl, hnorm, hbools, (fun _ h => by cases h), hcliques⟩
+  refine ⟨rfl, rfl, hnorm, hbools, (fun pair hmem a valid hne => ?_), hcliques⟩
+  exact extractParents_sound hbaseC hmem valid hne
 
 /-- Walk up certified parent edges from `e` up to `fuel` steps, returning `e`
 and all reached ancestors (every one is nonzero whenever `e` is nonzero). -/
@@ -384,8 +1325,9 @@ def ExclCtx.ancestors (ctx : ExclCtx F) : Nat → Polynomial F → List (Polynom
   | 0, e => [e]
   | fuel + 1, e =>
       let en := Polynomial.normalForm e
+      let enl := linearNorm e
       let next := ctx.parents.filterMap fun (c, p) =>
-        if Polynomial.normalForm c == en then some p else none
+        if Polynomial.normalForm c == en || linearNorm c == enl then some p else none
       e :: next.flatMap (ctx.ancestors fuel)
 
 theorem ExclCtx.ancestors_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
@@ -404,9 +1346,12 @@ theorem ExclCtx.ancestors_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
         · rename_i hcn
           injection hfilt with hpp
           subst hpp
-          have hce : c.denote a = e.denote a := denote_eq_of_nf_beq hcn a
+          have hce : c.denote a = e.denote a := by
+            rcases Bool.or_eq_true_iff.mp hcn with hnf | hnl
+            · exact denote_eq_of_nf_beq hnf a
+            · exact denote_eq_of_nl_beq hnl a
           have hpne : p'.denote a ≠ 0 :=
-            hctx.2.2.2.2 (c, p') hcp a valid (by rwa [hce])
+            hctx.2.2.2.2.1 (c, p') hcp a valid (by rwa [hce])
           exact ctx.ancestors_sound hctx valid fuel p' anc hanc hpne
         · cases hfilt
 
@@ -815,9 +1760,16 @@ theorem ExclCtx.gatedWord_inactive {ctx : ExclCtx F} {cs : List (Polynomial F)}
   · simp [Polynomial.denote_simplify, Scalar.Circuit.ArithExpr.denote, he0]
 
 /-- Check pairwise mutual exclusion across every distinct pair using `ctx.isExcl`. -/
-def ExclCtx.allPairwiseExcl (ctx : ExclCtx F) : List (Polynomial F) → Bool
+def ExclCtx.allPairwiseExclDirect (ctx : ExclCtx F) : List (Polynomial F) → Bool
   | [] => true
-  | x :: xs => xs.all (ctx.isExcl x) && ctx.allPairwiseExcl xs
+  | x :: xs => xs.all (ctx.isExcl x) && ctx.allPairwiseExclDirect xs
+
+/-- Check mutual exclusion across `es`: either every distinct pair satisfies
+`ctx.isExcl`, or `es` reduces by certified boolean prefix-sum / pairwise
+right-peeling (`peelExclWith ctx.isExcl`). Sound over every field `F`
+(including characteristic 2) whenever every element of `es` is boolean. -/
+def ExclCtx.allPairwiseExcl (ctx : ExclCtx F) (es : List (Polynomial F)) : Bool :=
+  ctx.allPairwiseExclDirect es || peelExclWith ctx.isExcl es.length es.reverse
 
 private theorem sum_map_cons_denote (f : Nat → Polynomial F) (k : Nat) (ks : List Nat) (a : Nat → F) :
     (sum ((k :: ks).map f)).denote a = (f k).denote a + (sum (ks.map f)).denote a := by
@@ -832,16 +1784,39 @@ private theorem sum_map_eq_zero_of_all {f : Nat → Polynomial F} {ks : List Nat
   obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hp
   exact h k hk
 
-/-- Master bucket-superposition theorem for `C2` intra-chip raw-packet compaction:
-if every lookup in `B` has a certified boolean enable and all pairs in `B` are
-certified mutually exclusive under `cs`, then on any satisfying assignment `a`,
-either all enables in `B` vanish (and the summed enable and every summed
-`gatedWord` vanish), or a unique `k ∈ B` has enable `1` (and the summed enable
-is `1` and every summed `gatedWord` equals `f k`). -/
-theorem ExclCtx.allPairwiseExcl_cases {ctx : ExclCtx F} {cs : List (Polynomial F)}
+private theorem sum_map_eq_at_unique {B : List Nat} {g : Nat → Polynomial F} {a : Nat → F}
+    {i : Fin B.length} (hrest : ∀ j : Fin B.length, j ≠ i → (g B[j]).denote a = 0) :
+    (sum (B.map g)).denote a = (g B[i]).denote a := by
+  rw [sum_denote]
+  induction B with
+  | nil => exact i.elim0
+  | cons k ks ih =>
+      rcases i with ⟨iVal, hiLt⟩
+      cases iVal with
+      | zero =>
+          have hks0 : ((ks.map g).map fun p => p.denote a).sum = 0 := by
+            apply List.sum_eq_zero
+            intro v hv
+            obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv
+            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
+            obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hm
+            exact hrest ⟨j + 1, Nat.succ_lt_succ hj⟩ (by intro h; cases h)
+          simp only [List.map_cons, List.sum_cons, hks0, add_zero]
+          rfl
+      | succ n =>
+          have hk0 : (g k).denote a = 0 :=
+            hrest ⟨0, Nat.zero_lt_succ _⟩ (by intro h; cases h)
+          have hnLt : n < ks.length := Nat.lt_of_succ_lt_succ hiLt
+          have hih := ih (i := ⟨n, hnLt⟩) (fun j hj =>
+            hrest ⟨j.val + 1, Nat.succ_lt_succ j.isLt⟩
+              (fun h => hj (Fin.ext (Nat.succ.inj (congrArg Fin.val h)))))
+          simp only [List.map_cons, List.sum_cons, hk0, zero_add]
+          exact hih
+
+private theorem ExclCtx.allPairwiseExclDirect_cases {ctx : ExclCtx F} {cs : List (Polynomial F)}
     (hctx : ctx.Valid cs) {enables : Nat → Polynomial F} {B : List Nat}
     (hbool : ∀ k ∈ B, ctx.isBool (enables k) = true)
-    (hexcl : ctx.allPairwiseExcl (B.map enables) = true)
+    (hexcl : ctx.allPairwiseExclDirect (B.map enables) = true)
     {a : Nat → F} (valid : Satisfies cs a) :
     ((∀ k ∈ B, (enables k).denote a = 0) ∧
       (sum (B.map enables)).denote a = 0 ∧
@@ -859,7 +1834,7 @@ theorem ExclCtx.allPairwiseExcl_cases {ctx : ExclCtx F} {cs : List (Polynomial F
       refine ⟨(fun _ h => by cases h), ?_, fun _ => ?_⟩ <;>
         simp [sum_denote]
   | cons k ks ih =>
-      simp only [List.map_cons, ExclCtx.allPairwiseExcl, Bool.and_eq_true, List.all_eq_true,
+      simp only [List.map_cons, ExclCtx.allPairwiseExclDirect, Bool.and_eq_true, List.all_eq_true,
         List.mem_map] at hexcl
       have hhead : ∀ k' ∈ ks, ctx.isExcl (enables k) (enables k') = true := fun k' hk' =>
         hexcl.1 _ ⟨k', hk', rfl⟩
@@ -900,5 +1875,86 @@ theorem ExclCtx.allPairwiseExcl_cases {ctx : ExclCtx F} {cs : List (Polynomial F
           rw [sum_map_cons_denote, ctx.gatedWord_active hk1,
             sum_map_eq_zero_of_all (fun k' hk' => ctx.gatedWord_inactive hctx valid (hks0 k' hk')),
             add_zero]
+
+private theorem atMostOneActive_to_cases {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {enables : Nat → Polynomial F} {B : List Nat}
+    {a : Nat → F} (valid : Satisfies cs a)
+    (hamo : AtMostOneActive a (B.map enables)) :
+    ((∀ k ∈ B, (enables k).denote a = 0) ∧
+      (sum (B.map enables)).denote a = 0 ∧
+      ∀ (f : Nat → Polynomial F),
+        (sum (B.map fun k => ctx.gatedWord (enables k) (f k))).denote a = 0) ∨
+    (∃ k ∈ B,
+      (enables k).denote a = 1 ∧
+      (∀ k' ∈ B, k' ≠ k → (enables k').denote a = 0) ∧
+      (sum (B.map enables)).denote a = 1 ∧
+      ∀ (f : Nat → Polynomial F),
+        (sum (B.map fun k => ctx.gatedWord (enables k) (f k))).denote a = (f k).denote a) := by
+  rcases hamo with hall0 | ⟨i, hi1, hrest⟩
+  · left
+    have hB0 : ∀ k ∈ B, (enables k).denote a = 0 := fun k hk =>
+      hall0 _ (List.mem_map.mpr ⟨k, hk, rfl⟩)
+    refine ⟨hB0, sum_map_eq_zero_of_all hB0, fun f =>
+      sum_map_eq_zero_of_all (fun k hk => ctx.gatedWord_inactive hctx valid (hB0 k hk))⟩
+  · right
+    have hiB : i.val < B.length := by simpa using i.isLt
+    let k0 := B[i.val]'hiB
+    have hk0mem : k0 ∈ B := List.getElem_mem hiB
+    have hk01 : (enables k0).denote a = 1 := by simpa [k0] using hi1
+    have hotherIdx : ∀ j : Fin B.length, j ≠ ⟨i.val, hiB⟩ → (enables B[j]).denote a = 0 := by
+      intro j hj
+      have hj' : (⟨j.val, by simpa using j.isLt⟩ : Fin (B.map enables).length) ≠ i := by
+        intro heq
+        have hv : j.val = i.val := congrArg Fin.val heq
+        exact hj (Fin.ext hv)
+      simpa using hrest ⟨j.val, by simpa using j.isLt⟩ hj'
+    have hrest0 : ∀ k' ∈ B, k' ≠ k0 → (enables k').denote a = 0 := by
+      intro k' hk' hne
+      obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hk'
+      exact hotherIdx ⟨j, hj⟩ (fun heq => hne (by
+        have hv : j = i.val := Fin.mk.inj heq
+        simp [k0, hv]))
+    refine ⟨k0, hk0mem, hk01, hrest0, ?_, ?_⟩
+    · rw [sum_map_eq_at_unique (i := ⟨i.val, hiB⟩) hotherIdx]
+      exact hk01
+    · intro f
+      rw [sum_map_eq_at_unique (i := ⟨i.val, hiB⟩)
+        (fun j hj => ctx.gatedWord_inactive hctx valid (hotherIdx j hj))]
+      exact ctx.gatedWord_active hk01
+
+/-- Master bucket-superposition theorem for `C2` intra-chip raw-packet compaction:
+if every lookup in `B` has a certified boolean enable and all enables in `B` are
+certified mutually exclusive under `cs` (via direct/ancestry pairwise checks or
+certified prefix-sum right-peeling), then on any satisfying assignment `a`,
+either all enables in `B` vanish (and the summed enable and every summed
+`gatedWord` vanish), or a unique `k ∈ B` has enable `1` (and the summed enable
+is `1` and every summed `gatedWord` equals `f k`). -/
+theorem ExclCtx.allPairwiseExcl_cases {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {enables : Nat → Polynomial F} {B : List Nat}
+    (hbool : ∀ k ∈ B, ctx.isBool (enables k) = true)
+    (hexcl : ctx.allPairwiseExcl (B.map enables) = true)
+    {a : Nat → F} (valid : Satisfies cs a) :
+    ((∀ k ∈ B, (enables k).denote a = 0) ∧
+      (sum (B.map enables)).denote a = 0 ∧
+      ∀ (f : Nat → Polynomial F),
+        (sum (B.map fun k => ctx.gatedWord (enables k) (f k))).denote a = 0) ∨
+    (∃ k ∈ B,
+      (enables k).denote a = 1 ∧
+      (∀ k' ∈ B, k' ≠ k → (enables k').denote a = 0) ∧
+      (sum (B.map enables)).denote a = 1 ∧
+      ∀ (f : Nat → Polynomial F),
+        (sum (B.map fun k => ctx.gatedWord (enables k) (f k))).denote a = (f k).denote a) := by
+  unfold ExclCtx.allPairwiseExcl at hexcl
+  rcases Bool.or_eq_true_iff.mp hexcl with hdir | hpeel
+  · exact ctx.allPairwiseExclDirect_cases hctx hbool hdir valid
+  · have hboolRev : ∀ t ∈ (B.map enables).reverse, t.denote a = 0 ∨ t.denote a = 1 := by
+      intro t ht
+      obtain ⟨k, hk, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp ht)
+      exact ctx.isBool_sound hctx (hbool k hk) valid
+    have hamoRev : AtMostOneActive a (B.map enables).reverse :=
+      peelExclWith_sound (fun _ _ h => ctx.isExcl_sound hctx h valid)
+        (B.map enables).length (B.map enables).reverse hboolRev hpeel
+    exact atMostOneActive_to_cases hctx valid
+      (AtMostOneActive.of_perm (List.reverse_perm (B.map enables)) hamoRev)
 
 end Aiur.Optimized.Grouping

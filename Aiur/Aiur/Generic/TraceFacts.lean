@@ -129,9 +129,13 @@ theorem eval_agrees [Field F] [DecidableEq F] (world : World F)
           apply flow_bind (args _ _ _)
           intro values
           cases op with
-          | assertEq message => simpa only [pure_bind] using (flow_lift (Builtin.apply (.assertEq message) values))
-          | ascribe t => simpa only [pure_bind] using (flow_lift (Builtin.apply (.ascribe t) values))
-          | debug message => exact emit_then _ (flow_lift _)
+          | assertEq message =>
+              simpa only [pure_bind] using flow_bind flow_get (fun heap => flow_lift (Builtin.applyWithHeap heap (.assertEq message) values))
+          | ascribe t =>
+              simpa only [pure_bind] using flow_bind flow_get (fun heap => flow_lift (Builtin.applyWithHeap heap (.ascribe t) values))
+          | ptrEq =>
+              simpa only [pure_bind] using flow_bind flow_get (fun heap => flow_lift (Builtin.applyWithHeap heap .ptrEq values))
+          | debug message => exact emit_then _ (flow_bind flow_get (fun heap => flow_lift _))
       | update paths items => exact flow_bind (args _ _ _) (fun values => flow_lift _)
       | record head items | construct name typeArgs ctor items | constructAs params t ctor items =>
           exact flow_bind (args _ _ _) (fun values => flow_pure _)

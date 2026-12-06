@@ -129,39 +129,549 @@ inductive Step where
   | security128Gate (env : Array (String × Option String))
   deriving BEq, Repr
 
-/-- Reference instance `(logTrace=20, columns=200, constraints=200, maxDegree=5,
-lookupRows=1048576, lookupWidth=10)` and positive/negative parameter controls
-exercised by the 128-bit `fri-security` gate: `(label, expectPass, cliArgs)`. -/
+/-- The pinned IxVM program's batch with every circuit at `2^23` rows (a circuit with a
+fixed table at its table's height), the documented IxVM shard height: an upper bound on
+the columns, constraints and lookup rows of any IxVM shard of that height. Written by
+`cargo run --release -p aiur --features stark --example artifact_statistics -- IXVM.ixa 23`
+for the artifact pinned in `tools/formal-aiur.keys` (its BLAKE3 is the file's
+`artifact_blake3`, checked against `tools/formal-aiur.keys` by `checkIxvmGateFixturePin`);
+regenerate it when that pin changes. -/
+def ixvmGateInstance : String := "Tests/Fixtures/fri-security/ixvm-2p23.json"
+
+/-- Repository-relative path to the formal Aiur artifact/VK pin file. -/
+def formalKeysPath : String := "tools/formal-aiur.keys"
+
+def isLowerHex64 (s : String) : Bool :=
+  s.length == 64 && s.toList.all fun c =>
+    ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+
+/-- Extract the pinned `artifact_blake3` (column 2) for `program` from `tools/formal-aiur.keys`. -/
+def parsePinnedProgramDigest (keysText : String) (program : String) : Except String String := do
+  for rawLine in keysText.splitOn "\n" do
+    let line := rawLine.trimAscii.toString
+    if line.isEmpty || line.startsWith "#" then
+      continue
+    let cols := (line.splitOn " ").filter (!·.isEmpty)
+    match cols with
+    | name :: artDigest :: _ =>
+      if name == program then
+        unless isLowerHex64 artDigest do
+          throw s!"malformed artifact_blake3 for '{program}' in {formalKeysPath}: {artDigest}"
+        return artDigest
+    | _ => pure ()
+  throw s!"missing '{program}' entry in {formalKeysPath}"
+
+/-- Extract `artifact_blake3` from a `fri-security` statistics fixture JSON string. -/
+def parseFixtureArtifactDigest (jsonText : String) : Except String String := do
+  let j ← Lean.Json.parse jsonText
+  let digest ← j.getObjValAs? String "artifact_blake3"
+  unless isLowerHex64 digest do
+    throw s!"malformed artifact_blake3 in fixture JSON: {digest}"
+  return digest
+
+/-- Verify that `ixvmGateInstance` was generated from the exact IxVM artifact pinned in
+`tools/formal-aiur.keys` (IX-20 drift gate). -/
+def checkIxvmGateFixturePin (cwd : FilePath) : IO (Except String Unit) := do
+  let keysFile := cwd / formalKeysPath
+  let fixtureFile := cwd / ixvmGateInstance
+  let keysText ← try IO.FS.readFile keysFile catch e =>
+    return .error s!"cannot read {keysFile}: {e}"
+  let fixtureText ← try IO.FS.readFile fixtureFile catch e =>
+    return .error s!"cannot read {fixtureFile}: {e}"
+  let pinned ← match parsePinnedProgramDigest keysText "ixvm" with
+    | .ok d => pure d
+    | .error e => return .error e
+  let actual ← match parseFixtureArtifactDigest fixtureText with
+    | .ok d => pure d
+    | .error e => return .error s!"{ixvmGateInstance}: {e}"
+  if actual != pinned then
+    return .error
+      s!"{ixvmGateInstance} artifact_blake3 ({actual}) != pinned ixvm artifact_blake3 in {formalKeysPath} ({pinned}); regenerate with artifact_statistics"
+  return .ok ()
+
+/-- Strip Lean line/block comments and string literals (preserving newlines) so `#check`
+extraction ignores docstrings and commented examples. -/
+private def stripLeanCommentsAndStrings (s : String) : String := Id.run do
+  let chars := s.toList.toArray
+  let mut out : Array Char := Array.mkEmpty chars.size
+  let mut i := 0
+  let mut blockDepth : Nat := 0
+  let mut inLine := false
+  let mut inStr := false
+  let mut esc := false
+  for _ in [:chars.size] do
+    if h : i < chars.size then
+      let c := chars[i]
+      let next? := chars[i + 1]?
+      if inLine then
+        if c == '\n' then
+          inLine := false
+          out := out.push '\n'
+        else
+          out := out.push ' '
+        i := i + 1
+      else if inStr then
+        if esc then
+          esc := false
+          out := out.push ' '
+        else if c == '\\' then
+          esc := true
+          out := out.push ' '
+        else if c == '"' then
+          inStr := false
+          out := out.push ' '
+        else
+          out := out.push (if c == '\n' then '\n' else ' ')
+        i := i + 1
+      else if blockDepth > 0 then
+        if c == '/' && next? == some '-' then
+          blockDepth := blockDepth + 1
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else if c == '-' && next? == some '/' then
+          blockDepth := blockDepth - 1
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else
+          out := out.push (if c == '\n' then '\n' else ' ')
+          i := i + 1
+      else
+        if c == '-' && next? == some '-' then
+          inLine := true
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else if c == '/' && next? == some '-' then
+          blockDepth := 1
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else if c == '"' then
+          inStr := true
+          out := out.push ' '
+          i := i + 1
+        else
+          out := out.push c
+          i := i + 1
+    else
+      break
+  return String.ofList out.toList
+
+private def splitWhitespace (s : String) : Array String := Id.run do
+  let mut out : Array String := #[]
+  let mut cur : List Char := []
+  for c in s.toList do
+    if c.isWhitespace then
+      if !cur.isEmpty then
+        out := out.push (String.ofList cur.reverse)
+        cur := []
+    else
+      cur := c :: cur
+  if !cur.isEmpty then
+    out := out.push (String.ofList cur.reverse)
+  return out
+
+/-- Extract every constant name pinned by `#check` (with optional leading `@`) outside comments. -/
+def extractAuditCheckNames (text : String) : Array String := Id.run do
+  let toks := splitWhitespace (stripLeanCommentsAndStrings text)
+  let mut out : Array String := #[]
+  let mut i := 0
+  while i < toks.size do
+    if toks[i]! == "#check" then
+      if h : i + 1 < toks.size then
+        let raw := toks[i + 1]
+        let name := match raw.toList with
+          | '@' :: cs => String.ofList cs
+          | _ => raw
+        if !name.isEmpty then
+          out := out.push name
+        i := i + 2
+      else
+        i := i + 1
+    else
+      i := i + 1
+  return out
+
+/-- Extract every `` ``Name `` root entry listed inside `def roots : Array Lean.Name := #[ ... ]`. -/
+def extractManifestRoots (manifestText : String) : Array String := Id.run do
+  let stripped := stripLeanCommentsAndStrings manifestText
+  let mut inRoots := false
+  let mut out : Array String := #[]
+  for rawLine in stripped.splitOn "\n" do
+    let line := rawLine.trimAscii.toString
+    if !inRoots then
+      if line.startsWith "def roots" then
+        inRoots := true
+    else
+      if line == "]" then
+        break
+      for tok in splitWhitespace line do
+        match tok.toList with
+        | '`' :: '`' :: cs =>
+          let cleaned := cs.takeWhile fun c => c != ',' && c != ']'
+          if !cleaned.isEmpty then
+            out := out.push (String.ofList cleaned)
+        | _ => pure ()
+  return out
+
+/-- Extract direct `import <Mod>` module names from a Lean source file. -/
+def extractDirectImports (text : String) : Array String := Id.run do
+  let mut out : Array String := #[]
+  for rawLine in (stripLeanCommentsAndStrings text).splitOn "\n" do
+    let toks := splitWhitespace rawLine
+    if toks.size >= 2 && toks[0]! == "import" then
+      out := out.push toks[1]!
+  return out
+
+/-- Verify that a closure manifest's `roots` match the exact set of constants `#check`ed across
+its imported audit files (IX-51 drift gate). Returns the verified root count on success. -/
+def checkManifestAuditCompleteness (label : String) (manifestText : String)
+    (audits : Array (String × String)) : Except String Nat := do
+  let trackedMods : Std.HashSet String :=
+    audits.foldl (fun s p => s.insert p.1) {}
+  for imp in extractDirectImports manifestText do
+    if imp != "IxCK.Kernel.Audit.ClosureManifest" && !trackedMods.contains imp then
+      throw s!"{label}: imported module '{imp}' is not covered by the manifest-completeness check"
+  let mut audited : Array String := #[]
+  let mut auditedSet : Std.HashSet String := {}
+  for (_, auditText) in audits do
+    for name in extractAuditCheckNames auditText do
+      audited := audited.push name
+      auditedSet := auditedSet.insert name
+  let roots := extractManifestRoots manifestText
+  let mut rootSet : Std.HashSet String := {}
+  let mut dupRoots : Array String := #[]
+  for r in roots do
+    if rootSet.contains r then
+      dupRoots := dupRoots.push r
+    rootSet := rootSet.insert r
+  let missing := audited.filter (!rootSet.contains ·)
+  let extra := roots.filter (!auditedSet.contains ·)
+  if !dupRoots.isEmpty || !missing.isEmpty || !extra.isEmpty then
+    throw s!"{label}: roots drifted from audit #check pins (audited={audited.size}, roots={roots.size}, duplicates={dupRoots.size}, missing={missing.size}: {missing.toList.take 10}, extra={extra.size}: {extra.toList.take 10})"
+  return roots.size
+
+/-- Extract every constant name pinned by `#print axioms <Name>` outside comments. -/
+def extractAuditAxiomNames (text : String) : Array String := Id.run do
+  let toks := splitWhitespace (stripLeanCommentsAndStrings text)
+  let mut out : Array String := #[]
+  let mut i := 0
+  while i < toks.size do
+    if toks[i]! == "#print" then
+      if h : i + 2 < toks.size then
+        if toks[i + 1]! == "axioms" then
+          let name := toks[i + 2]
+          if !name.isEmpty then
+            out := out.push name
+          i := i + 3
+        else
+          i := i + 1
+      else
+        i := i + 1
+    else
+      i := i + 1
+  return out
+
+/-- Verify that an axiom-audited closure manifest's `roots` (such as
+`Ix.Cert.Release05.ClosureManifest`) covers every `#print axioms <Name>` constant across its
+imported audit modules with zero duplicates and no untracked imports. -/
+def checkAxiomManifestCompleteness (label : String) (manifestText : String)
+    (audits : Array (String × String)) : Except String (Nat × Nat) := do
+  let trackedMods : Std.HashSet String :=
+    audits.foldl (fun s p => s.insert p.1) {}
+  for imp in extractDirectImports manifestText do
+    if imp != "IxCK.Kernel.Audit.ClosureManifest" &&
+        imp != "IxCK.Kernel.Audit.Axioms" &&
+        !trackedMods.contains imp then
+      throw s!"{label}: imported module '{imp}' is not covered by the manifest-completeness check"
+  let mut audited : Array String := #[]
+  for (_, auditText) in audits do
+    for name in extractAuditAxiomNames auditText do
+      audited := audited.push name
+  if audited.isEmpty then
+    throw s!"{label}: no `#print axioms` constants found in tracked audit module(s)"
+  let roots := extractManifestRoots manifestText
+  let mut rootSet : Std.HashSet String := {}
+  let mut dupRoots : Array String := #[]
+  for r in roots do
+    if rootSet.contains r then
+      dupRoots := dupRoots.push r
+    rootSet := rootSet.insert r
+  let missing := audited.filter (!rootSet.contains ·)
+  if !dupRoots.isEmpty || !missing.isEmpty then
+    throw s!"{label}: roots drifted from audit `#print axioms` pins (audited={audited.size}, roots={roots.size}, duplicates={dupRoots.size}: {dupRoots.toList.take 10}, missing={missing.size}: {missing.toList.take 10})"
+  return (audited.size, roots.size)
+
+/-- Verify root completeness of `Ix/Cert/StatementClosureManifest.lean`,
+`Ix/Cert/AiurCompressionClosureManifest.lean`, and `Ix/Cert/Release05/ClosureManifest.lean`
+against every imported audit module (IX-51). -/
+def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
+  let specs : Array (String × FilePath × Array (String × FilePath)) := #[
+    ("StatementClosureManifest",
+      "Ix/Cert/StatementClosureManifest.lean",
+      #[
+        ("Ix.Cert.MultiStark.Audit", "Ix/Cert/MultiStark/Audit.lean"),
+        ("Ix.Cert.MultiStarkRefinement.Audit", "Ix/Cert/MultiStarkRefinement/Audit.lean"),
+        ("Ix.Cert.Aggr.Audit", "Ix/Cert/Aggr/Audit.lean"),
+        ("Ix.Cert.Compression.Audit", "Ix/Cert/Compression/Audit.lean"),
+        ("Ix.Cert.Compression.Bls12381.Audit", "Ix/Cert/Compression/Bls12381/Audit.lean"),
+        ("Ix.Cert.Compression.StarkShrinkerAudit", "Ix/Cert/Compression/StarkShrinkerAudit.lean"),
+        ("Aiur.Audit", "Aiur/Aiur/Audit.lean")
+      ]),
+    ("AiurCompressionClosureManifest",
+      "Ix/Cert/AiurCompressionClosureManifest.lean",
+      #[
+        ("Ix.Cert.AiurCompression.Audit", "Ix/Cert/AiurCompression/Audit.lean")
+      ])
+  ]
+  for (label, manifestRel, auditRels) in specs do
+    let manifestText ← try IO.FS.readFile (cwd / manifestRel) catch e =>
+      return .error s!"{label}: cannot read {manifestRel}: {e}"
+    let mut audits : Array (String × String) := #[]
+    for (modName, auditRel) in auditRels do
+      let text ← try IO.FS.readFile (cwd / auditRel) catch e =>
+        return .error s!"{label}: cannot read {auditRel}: {e}"
+      audits := audits.push (modName, text)
+    match checkManifestAuditCompleteness label manifestText audits with
+    | .ok count =>
+      IO.println s!"[check-formal:manifests] OK: {label} covers all {count} audited #check constants."
+    | .error e =>
+      return .error e
+  let axiomSpecs : Array (String × FilePath × Array (String × FilePath)) := #[
+    ("Release05ClosureManifest",
+      "Ix/Cert/Release05/ClosureManifest.lean",
+      #[
+        ("Ix.Cert.Release05.SecurityAudit", "Ix/Cert/Release05/SecurityAudit.lean")
+      ])
+  ]
+  for (label, manifestRel, auditRels) in axiomSpecs do
+    let manifestText ← try IO.FS.readFile (cwd / manifestRel) catch e =>
+      return .error s!"{label}: cannot read {manifestRel}: {e}"
+    let mut audits : Array (String × String) := #[]
+    for (modName, auditRel) in auditRels do
+      let text ← try IO.FS.readFile (cwd / auditRel) catch e =>
+        return .error s!"{label}: cannot read {auditRel}: {e}"
+      audits := audits.push (modName, text)
+    match checkAxiomManifestCompleteness label manifestText audits with
+    | .ok (auditedCount, rootCount) =>
+      IO.println s!"[check-formal:manifests] OK: {label} covers all {auditedCount} audited `#print axioms` constants ({rootCount} total roots)."
+    | .error e =>
+      return .error e
+  return .ok ()
+
+/-- Concrete shape ceilings extracted from `abbrev <shapeName> := InnerV6ShapeBounds sys B ...`
+in `Ix/Cert/Release05/SecurityAudit.lean`. -/
+structure ShapeCeiling where
+  maxDeg : Nat
+  maxCircs : Nat
+  maxWidth : Nat
+  maxC : Nat
+  maxZ : Nat
+  maxCoset : Nat
+  maxRows : Nat
+  maxItems : Nat
+  maxLen : Nat
+  deriving BEq, Repr
+
+/-- Repository-relative path to the Release `0.5` security audit module whose concrete shape
+ceilings (`IxVm2p23_64ShShape`, `IxVm2p23_4096ShShape`) are verified against `ixvmGateInstance`. -/
+def release05AuditPath : String := "Ix/Cert/Release05/SecurityAudit.lean"
+
+/-- Parse the 9 concrete numeric ceilings of `abbrev <shapeName> ... := InnerV6ShapeBounds sys B ...`
+directly from `Ix/Cert/Release05/SecurityAudit.lean`. -/
+def parseInnerV6ShapeCeiling (auditText : String) (shapeName : String) :
+    Except String ShapeCeiling := do
+  let toks := splitWhitespace (stripLeanCommentsAndStrings auditText)
+  let mut i := 0
+  while i + 1 < toks.size do
+    if toks[i]! == "abbrev" && toks[i + 1]! == shapeName then
+      let mut j := i + 2
+      while j < toks.size && toks[j]! != "InnerV6ShapeBounds" do
+        j := j + 1
+      if j + 11 ≥ toks.size then
+        throw s!"{shapeName}: truncated InnerV6ShapeBounds arguments"
+      let parseNatAt (k : Nat) : Except String Nat :=
+        let tok := toks[k]!
+        match tok.toNat? with
+        | some n => .ok n
+        | none => .error s!"{shapeName}: expected Nat at token '{tok}'"
+      return {
+        maxDeg := ← parseNatAt (j + 3)
+        maxCircs := ← parseNatAt (j + 4)
+        maxWidth := ← parseNatAt (j + 5)
+        maxC := ← parseNatAt (j + 6)
+        maxZ := ← parseNatAt (j + 7)
+        maxCoset := ← parseNatAt (j + 8)
+        maxRows := ← parseNatAt (j + 9)
+        maxItems := ← parseNatAt (j + 10)
+        maxLen := ← parseNatAt (j + 11)
+      }
+    i := i + 1
+  throw s!"missing `abbrev {shapeName}` in {release05AuditPath}"
+
+private def tensorNumChallenges (count : Nat) : Nat :=
+  if count ≤ 1 then 0 else Nat.log2 (count - 1) + 1
+
+private def quotientChunks (maxDegree : Nat) : Nat :=
+  let n := max maxDegree 2 - 2
+  2 ^ (if n = 0 then 0 else Nat.log2 n + 1)
+
+private def lookupGroups (lookups groupSize : Nat) : Nat :=
+  let gs := max groupSize 1
+  max ((lookups + (gs - 1)) / gs) 1
+
+/-- Verify that a `fri-security` JSON fixture (e.g. `ixvm-2p23.json`) matches the shipped inner
+`v6` FRI parameters (including `log_final_poly_len = 0`) and satisfies every concrete shape ceiling
+(`maxDeg`, `maxCircs`, `maxWidth`, `maxC`, `maxZ`, `maxCoset`, `maxRows`, `maxItems`, `maxLen`,
+and `kCol + kOpen ≤ 26`) for `shards` shards (with `claimsPerShard = 64` and `batchMessages = 1024`
+headroom). Evaluates `maxZ` and `cosetBound` at full-cap `sysMaxLogDeg = max maxLogDeg (32 - logBlowup)`
+(`2^30` for inner `v6`), matching decoded keys (`Key.toPinnedSystem`). -/
+def checkFixtureAgainstCeiling (label : String) (jsonText : String) (ceiling : ShapeCeiling)
+    (shards : Nat) (claimsPerShard : Nat := 64) (batchMessages : Nat := 1024) :
+    Except String String := do
+  let j ← Lean.Json.parse jsonText
+  let logBlowup ← j.getObjValAs? Nat "log_blowup"
+  let cap ← j.getObjValAs? Nat "cap"
+  let logFinalPolyLen ← match j.getObjVal? "log_final_poly_len" with
+    | .ok v => v.getNat?
+    | .error _ => pure 0
+  let numQueries ← j.getObjValAs? Nat "num_queries"
+  let queryPow ← j.getObjValAs? Nat "query_pow"
+  let commitPow ← j.getObjValAs? Nat "commit_pow"
+  let maxLogArity ← j.getObjValAs? Nat "max_log_arity"
+  let circuits ← j.getObjValAs? (Array Lean.Json) "circuits"
+  let mut maxHeight := 0
+  let mut maxWidth := 0
+  let mut maxC := 0
+  let mut maxZ := 0
+  let mut rows1 := 0
+  let mut lookupRows1 := 0
+  let mut maxLen := 0
+  for cj in circuits do
+    let h ← cj.getObjValAs? Nat "height"
+    if h > maxHeight then maxHeight := h
+  let maxLogDeg := Nat.log2 maxHeight
+  let sysMaxLogDeg := max maxLogDeg (32 - logBlowup)
+  let d := 2 ^ sysMaxLogDeg
+  for cj in circuits do
+    let mainW ← cj.getObjValAs? Nat "main"
+    let preW ← cj.getObjValAs? Nat "pre"
+    let stage2W ← cj.getObjValAs? Nat "stage2"
+    let height ← cj.getObjValAs? Nat "height"
+    let lookups ← cj.getObjValAs? Nat "lookups"
+    let group ← cj.getObjValAs? Nat "group"
+    let maxDeg ← cj.getObjValAs? Nat "max_degree"
+    let zeros ← cj.getObjValAs? Nat "zeros"
+    let maxLWidth ← cj.getObjValAs? Nat "max_lookup_width"
+    let q := quotientChunks maxDeg
+    let w := max (max mainW stage2W) (max (q * 3) preW)
+    if w > maxWidth then maxWidth := w
+    let cVal := zeros + lookupGroups lookups group * 3
+    if cVal > maxC then maxC := cVal
+    let zVal := max ((max group 1 + 1) * (maxDeg * d)) (d * q + d)
+    if zVal > maxZ then maxZ := zVal
+    rows1 := rows1 + height
+    lookupRows1 := lookupRows1 + height * lookups
+    if maxLWidth > maxLen then maxLen := maxLWidth
+  let numCircs := circuits.size
+  let cosetBound := 8 * numCircs * 2 ^ (sysMaxLogDeg + logBlowup)
+  let rows := shards * rows1
+  let rowItems := shards * claimsPerShard + shards * lookupRows1 + batchMessages
+  let kTensor := tensorNumChallenges maxWidth + tensorNumChallenges (9 * numCircs)
+  let checks : List (String × Bool) := [
+    (s!"log_blowup={logBlowup} == 2", logBlowup == 2),
+    (s!"cap={cap} == 0", cap == 0),
+    (s!"log_final_poly_len={logFinalPolyLen} == 0", logFinalPolyLen == 0),
+    (s!"num_queries={numQueries} >= 128", 128 ≤ numQueries),
+    (s!"query_pow={queryPow} == 20", queryPow == 20),
+    (s!"commit_pow={commitPow} == 0", commitPow == 0),
+    (s!"max_log_arity={maxLogArity} == 1", maxLogArity == 1),
+    (s!"maxLogDegree={maxLogDeg} <= {ceiling.maxDeg}", maxLogDeg ≤ ceiling.maxDeg),
+    (s!"circuits={numCircs} <= {ceiling.maxCircs}", numCircs ≤ ceiling.maxCircs),
+    (s!"maxWidth={maxWidth} <= {ceiling.maxWidth}", maxWidth ≤ ceiling.maxWidth),
+    (s!"maxC={maxC} <= {ceiling.maxC}", maxC ≤ ceiling.maxC),
+    (s!"maxZ(2^{sysMaxLogDeg})={maxZ} <= {ceiling.maxZ}", maxZ ≤ ceiling.maxZ),
+    (s!"cosetBound(2^{sysMaxLogDeg})={cosetBound} <= {ceiling.maxCoset}", cosetBound ≤ ceiling.maxCoset),
+    (s!"rows({shards}sh)={rows} <= {ceiling.maxRows}", rows ≤ ceiling.maxRows),
+    (s!"rowItems({shards}sh)={rowItems} <= {ceiling.maxItems}", rowItems ≤ ceiling.maxItems),
+    (s!"maxLen={maxLen} <= {ceiling.maxLen}", maxLen ≤ ceiling.maxLen),
+    (s!"kCol+kOpen={kTensor} <= 26", kTensor ≤ 26)
+  ]
+  let failed := checks.filterMap fun (msg, ok) => if ok then none else some msg
+  if failed.isEmpty then
+    return s!"{label}: deg={maxLogDeg} sysDeg={sysMaxLogDeg} lfp={logFinalPolyLen} circs={numCircs} w={maxWidth} C={maxC} Z={maxZ} coset={cosetBound} rows({shards}sh)={rows} items={rowItems} len={maxLen} k={kTensor}<=26"
+  else
+    throw s!"{label}: shape ceiling mismatch ({", ".intercalate failed})"
+
+/-- Verify `Tests/Fixtures/fri-security/ixvm-2p23.json` against BOTH `IxVm2p23_64ShShape` and
+`IxVm2p23_4096ShShape` parsed directly from `Ix/Cert/Release05/SecurityAudit.lean`. -/
+def checkIxvmShapeCeilings (cwd : FilePath) : IO (Except String Unit) := do
+  let auditFile := cwd / release05AuditPath
+  let fixtureFile := cwd / ixvmGateInstance
+  let auditText ← try IO.FS.readFile auditFile catch e =>
+    return .error s!"cannot read {auditFile}: {e}"
+  let fixtureText ← try IO.FS.readFile fixtureFile catch e =>
+    return .error s!"cannot read {fixtureFile}: {e}"
+  for (shapeName, shards) in #[("IxVm2p23_64ShShape", 64), ("IxVm2p23_4096ShShape", 4096)] do
+    let ceiling ← match parseInnerV6ShapeCeiling auditText shapeName with
+      | .ok c => pure c
+      | .error e => return .error e
+    match checkFixtureAgainstCeiling shapeName fixtureText ceiling shards with
+    | .ok summary =>
+      IO.println s!"[check-formal:shapes] OK: {summary}"
+    | .error e =>
+      return .error e
+  return .ok ()
+
+/-- The 128-bit classical & Release `0.5` PQ (`--pq`) `fri-security` gate's cases on the IxVM
+instance (`ixvmGateInstance`): `(label, expectPass, cliArgs)`. The shipped 32-byte BLAKE3 digest
+is hash-limited at 127.71 bits classically (`collisionBitsFor`): it must reach 127 bits and must
+not reach 128, so a return to a 4-bits-per-byte hash term fails the gate. The 128-bit profiles
+are checked with the 64-byte digest they require, sub-128-bit parameter sets and `Fp^2` must fail,
+and the Release `0.5` `--pq` controls verify that shipped 32B `v6` (`Fp^3`) clears `>= 64b`
+QROM-Q1 while honestly failing `100b` QROM-Q1. -/
 def security128GateCases : Array (String × Bool × Array String) :=
-  let inst := "20,200,200,5,1048576,10"
+  let st := ixvmGateInstance
+  let run (ext digest : Nat) (params : String) (bits : Nat) (regime : String) : Array String :=
+    #[st, "--extension-degree", toString ext, "--digest-bytes", toString digest,
+      "--parameters", params, "--require-min-bits", toString bits, "--regime", regime]
+  let runPq (ext digest : Nat) (params : String) (bits : Nat) (regime : String) : Array String :=
+    #[st, "--extension-degree", toString ext, "--digest-bytes", toString digest,
+      "--parameters", params, "--stage1-pinning", "--pq",
+      "--require-min-bits", toString bits, "--regime", regime]
   #[
-    ("Fp3 v6 UD (2,160,0,20) 48B XOF >= 128b proven", true,
-      #["--instance", inst, "--extension-degree", "3", "--digest-bytes", "48",
-        "--parameters", "2,160,0,20", "--require-min-bits", "128", "--regime", "proven"]),
-    ("Fp3 v6 Johnson (2,128,0,20) 48B XOF >= 128b johnson", true,
-      #["--instance", inst, "--extension-degree", "3", "--digest-bytes", "48",
-        "--parameters", "2,128,0,20", "--require-min-bits", "128", "--regime", "johnson"]),
-    ("Fp3 v6 Johnson (2,118,0,20) 48B XOF >= 128b johnson", true,
-      #["--instance", inst, "--extension-degree", "3", "--digest-bytes", "48",
-        "--parameters", "2,118,0,20", "--require-min-bits", "128", "--regime", "johnson"]),
-    ("NEG: Fp2 (2,160,0,20) rejected at 128b proven", false,
-      #["--instance", inst, "--extension-degree", "2", "--digest-bytes", "48",
-        "--parameters", "2,160,0,20", "--require-min-bits", "128", "--regime", "proven"]),
-    ("NEG: Fp2 (2,160,0,20) rejected at 128b johnson", false,
-      #["--instance", inst, "--extension-degree", "2", "--digest-bytes", "48",
-        "--parameters", "2,160,0,20", "--require-min-bits", "128", "--regime", "johnson"]),
-    ("NEG: Fp3 v5 default (2,100,0,20) rejected at 128b proven", false,
-      #["--instance", inst, "--extension-degree", "3", "--digest-bytes", "48",
-        "--parameters", "2,100,0,20", "--require-min-bits", "128", "--regime", "proven"]),
-    ("NEG: Fp3 v5 default (2,100,0,20) rejected at 128b johnson", false,
-      #["--instance", inst, "--extension-degree", "3", "--digest-bytes", "48",
-        "--parameters", "2,100,0,20", "--require-min-bits", "128", "--regime", "johnson"]),
-    ("NEG: Fp3 deceptive (4,55,0,0) rejected at 128b proven", false,
-      #["--instance", inst, "--extension-degree", "3", "--digest-bytes", "48",
-        "--parameters", "4,55,0,0", "--require-min-bits", "128", "--regime", "proven"]),
-    ("NEG: Fp3 deceptive (4,55,0,0) rejected at 128b johnson", false,
-      #["--instance", inst, "--extension-degree", "3", "--digest-bytes", "48",
-        "--parameters", "4,55,0,0", "--require-min-bits", "128", "--regime", "johnson"])
+    ("IxVM Fp3 v6 default (2,128,0,20), shipped 32B: >= 127b johnson (hash-limited)", true,
+      run 3 32 "2,128,0,20" 127 "johnson"),
+    ("NEG: IxVM Fp3 v6 default (2,128,0,20), shipped 32B: below 128b johnson (127.71)", false,
+      run 3 32 "2,128,0,20" 128 "johnson"),
+    ("IxVM Fp3 v6 default (2,128,0,20) 64B: >= 128b johnson", true,
+      run 3 64 "2,128,0,20" 128 "johnson"),
+    ("IxVM Fp3 UD (2,160,0,20) 64B: >= 128b proven", true,
+      run 3 64 "2,160,0,20" 128 "proven"),
+    ("IxVM Fp3 (2,118,0,20) 64B: >= 128b johnson", true,
+      run 3 64 "2,118,0,20" 128 "johnson"),
+    ("NEG: IxVM Fp2 (2,160,0,20) 64B rejected at 128b proven", false,
+      run 2 64 "2,160,0,20" 128 "proven"),
+    ("NEG: IxVM Fp2 (2,160,0,20) 64B rejected at 128b johnson", false,
+      run 2 64 "2,160,0,20" 128 "johnson"),
+    ("NEG: IxVM Fp3 v5 default (2,100,0,20) 64B rejected at 128b proven", false,
+      run 3 64 "2,100,0,20" 128 "proven"),
+    ("NEG: IxVM Fp3 v5 default (2,100,0,20) 64B rejected at 128b johnson", false,
+      run 3 64 "2,100,0,20" 128 "johnson"),
+    ("NEG: IxVM Fp3 deceptive (4,55,0,0) 64B rejected at 128b proven", false,
+      run 3 64 "4,55,0,0" 128 "proven"),
+    ("NEG: IxVM Fp3 deceptive (4,55,0,0) 64B rejected at 128b johnson", false,
+      run 3 64 "4,55,0,0" 128 "johnson"),
+    ("PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: >= 64b PQ proven-johnson", true,
+      runPq 3 32 "2,128,0,20" 64 "proven-johnson"),
+    ("PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: >= 64b PQ johnson", true,
+      runPq 3 32 "2,128,0,20" 64 "johnson"),
+    ("NEG PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: below 100b PQ proven-johnson", false,
+      runPq 3 32 "2,128,0,20" 100 "proven-johnson"),
+    ("NEG PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: below 100b PQ johnson", false,
+      runPq 3 32 "2,128,0,20" 100 "johnson"),
+    ("NEG PQ: IxVM Fp3 v6 default (2,128,0,20), 64B + pinning: Fp3 below 100b PQ johnson", false,
+      runPq 3 64 "2,128,0,20" 100 "johnson"),
+    ("PQ: fri-security --pq-self-test", true,
+      #["--pq-self-test"])
   ]
 
 /-- Construct the full ordered command plan for the formal gate. -/
@@ -206,7 +716,7 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
 
   -- Wave 1: independent codegen/Aiur unit/fixture checks and any missing `.ixa` exports.
   -- The IxVM and MultiStark modules are Lean source (`aiur⟦ … ⟧`). Only
-  -- IxVM/IxVM/Source/KernelRoleSpec.lean is rendered, from IxC's role specifications.
+  -- IxVM/IxVM/Source/KernelRoleSpec.lean is rendered, from IxCK's role specifications.
   let mut wave1 : Array (String × Array String × Array (String × Option String)) := #[
     (".lake/build/bin/ix", #["codegen", "--check"], env)
   ]
@@ -336,10 +846,11 @@ def formatStep : Step → String
     let eLookup := formatEnv (setEnv env "AIUR_TRACE_ONLY_LOOKUPS" (some "1"))
     s!"{e} .lake/build/bin/ix prove Nat.add_comm > {log}; " ++
     s!"{e} .lake/build/bin/ix verify <last-line>; " ++
-    s!"{eLookup} .lake/build/bin/ix verify <last-line>"
+    s!"{eLookup} .lake/build/bin/ix verify <last-line>; " ++
+    s!"{e} lake env .lake/build/bin/formal-aiur-tests pins"
   | .security128Gate env =>
     let e := formatEnv env
-    let base := s!".lake/build/bin/fri-security --require-min-bits 128 ({security128GateCases.size} cases)"
+    let base := s!".lake/build/bin/fri-security {ixvmGateInstance} ({security128GateCases.size} cases)"
     if e.isEmpty then base else s!"{e} {base}"
 
 /-- Remove entries under Lean's `sysroot` from a colon-separated `LD_LIBRARY_PATH`.
@@ -405,12 +916,31 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
       (setEnv env "AIUR_TRACE_ONLY_LOOKUPS" (some "1")))
   let rc1 ← IO.ofExcept (← IO.wait t1)
   let rc2 ← IO.ofExcept (← IO.wait t2)
-  return if rc1 != 0 then rc1 else rc2
+  if rc1 != 0 then return rc1
+  if rc2 != 0 then return rc2
+  -- Acceptance against the pinned verifying keys and entry indices
+  -- (`tools/formal-aiur.keys`): the pins are accepted, and keys other than the pins and
+  -- other entry indices are refused. `ix prove Nat.add_comm` proves a direct IxVM claim
+  -- (`IXAIUR2`), which `ix verify` checked above against the pinned key; the identity-blob
+  -- half (`formal-aiur-tests pins ROOT`) runs right after the structural `IXAGGR2` aggregate
+  -- root is proved in `formal-checks controller` (`Tests/FormalChecks/Controller.lean`).
+  runExec cwd sysroot "lake" #["env", ".lake/build/bin/formal-aiur-tests", "pins"] env
 
-/-- Run the self-tested 128-bit `fri-security` gate (positive `Fp^3` profiles must exit 0;
-sub-128-bit `Fp^2`, `(2,100,0,20)`, and `(4,55,0,0)` controls must exit non-zero). -/
+/-- Run the self-tested 128-bit `fri-security` gate (verifying first that `ixvmGateInstance`'s
+`artifact_blake3` equals the pinned `ixvm` digest in `tools/formal-aiur.keys`, then running the
+positive `Fp^3` profiles and sub-128-bit negative controls). -/
 def runSecurity128Gate (cwd : FilePath) (sysroot : String)
     (env : Array (String × Option String)) : IO UInt32 := do
+  match ← checkIxvmGateFixturePin cwd with
+  | .error e =>
+    IO.eprintln s!"[check-formal:128b] PIN MISMATCH: {e}"
+    return 1
+  | .ok () => pure ()
+  match ← checkIxvmShapeCeilings cwd with
+  | .error e =>
+    IO.eprintln s!"[check-formal:shapes] CEILING MISMATCH: {e}"
+    return 1
+  | .ok () => pure ()
   let binPath := cwd / ".lake" / "build" / "bin" / "fri-security"
   let useBin ← binPath.pathExists
   let (cmd, baseArgs) :=
@@ -537,7 +1067,71 @@ def selfTest : IO Unit := do
     some "/usr/local/lib") "stripSysrootFromPath removes lean sysroot entries"
   ensure (stripSysrootFromPath "/opt/lean" "/opt/lean/lib/lean:/opt/lean/lib" == none)
     "stripSysrootFromPath unsets empty LD_LIBRARY_PATH"
+  -- IX-20 unit & negative controls for artifact_blake3 pin checking.
+  let sampleKeys := "# comment\nparameters log_blowup 2 num_queries 128\nixvm " ++
+    "5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e " ++
+    "49069013194a6f0ef0a14ca0840a2ca356dd43adb9a4abd822d1911716ee590b 0\n"
+  let sampleGoodJson :=
+    "{\"artifact_blake3\":\"5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e\"}"
+  let sampleStaleJson :=
+    "{\"artifact_blake3\":\"e9021411a98be959540bcb027c08cc1ca5e74ca42654a79de2191615f5e4f026\"}"
+  ensure ((parsePinnedProgramDigest sampleKeys "ixvm").toOption ==
+    some "5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e")
+    "parsePinnedProgramDigest extracts ixvm artifact_blake3"
+  ensure ((parseFixtureArtifactDigest sampleGoodJson).toOption ==
+    (parsePinnedProgramDigest sampleKeys "ixvm").toOption)
+    "matching fixture digest equals pinned ixvm digest"
+  ensure ((parseFixtureArtifactDigest sampleStaleJson).toOption !=
+    (parsePinnedProgramDigest sampleKeys "ixvm").toOption)
+    "stale fixture digest mismatches pinned ixvm digest"
+  -- IX-51 unit & negative controls for closure-manifest root completeness.
+  let sampleManifest :=
+    "import IxCK.Kernel.Audit.ClosureManifest\nimport Foo.Audit\ndef roots : Array Lean.Name := #[\n  ``Foo.bar,\n  ``Foo.baz\n]\n"
+  let sampleAuditOk :=
+    "/-- #check @Foo.ignoredInDoc -/\n-- #check @Foo.ignoredInLine\n#guard_msgs in\n#check @Foo.bar\n#check Foo.baz\n"
+  let sampleAuditMissing := sampleAuditOk ++ "#check @Foo.qux\n"
+  ensure ((checkManifestAuditCompleteness "test-ok" sampleManifest #[("Foo.Audit", sampleAuditOk)]).toOption == some 2)
+    "checkManifestAuditCompleteness accepts exact match and ignores comments"
+  ensure ((checkManifestAuditCompleteness "test-miss" sampleManifest #[("Foo.Audit", sampleAuditMissing)]).toOption.isNone)
+    "checkManifestAuditCompleteness rejects missing audit #check constant"
+  let sampleManifestExtra :=
+    "import IxCK.Kernel.Audit.ClosureManifest\nimport Foo.Audit\ndef roots : Array Lean.Name := #[\n  ``Foo.bar,\n  ``Foo.baz,\n  ``Foo.stale\n]\n"
+  ensure ((checkManifestAuditCompleteness "test-extra" sampleManifestExtra #[("Foo.Audit", sampleAuditOk)]).toOption.isNone)
+    "checkManifestAuditCompleteness rejects stale extra root"
+  -- Release 0.5 axiom-manifest completeness unit & negative controls.
+  let sampleAxiomManifest :=
+    "import IxCK.Kernel.Audit.Axioms\nimport IxCK.Kernel.Audit.ClosureManifest\nimport Bar.Audit\ndef roots : Array Lean.Name := #[\n  ``Bar.thm1,\n  ``Bar.thm2,\n  ``Bar.extra\n]\n"
+  let sampleAxiomAuditOk :=
+    "/-- #print axioms Bar.ignored -/\n#print axioms Bar.thm1\n#print axioms Bar.thm2\n"
+  let sampleAxiomAuditMiss := sampleAxiomAuditOk ++ "#print axioms Bar.thm3\n"
+  ensure ((checkAxiomManifestCompleteness "ax-ok" sampleAxiomManifest #[("Bar.Audit", sampleAxiomAuditOk)]).toOption == some (2, 3))
+    "checkAxiomManifestCompleteness accepts superset of audited #print axioms constants"
+  ensure ((checkAxiomManifestCompleteness "ax-miss" sampleAxiomManifest #[("Bar.Audit", sampleAxiomAuditMiss)]).toOption.isNone)
+    "checkAxiomManifestCompleteness rejects missing #print axioms constant"
+  -- Release 0.5 shape-ceiling parser & negative controls (full-cap `2^30` `maxZ` & `cosetBound`).
+  let sampleAuditShape :=
+    "abbrev TinyShape (sys : System Goldilocks Digest) (B : Bounds) : Prop :=\n  InnerV6ShapeBounds sys B 4 2 16 10 4294967296 34359738368 64 2048 8\n"
+  let sampleFixtureJson :=
+    "{\"cap\":0,\"commit_pow\":0,\"log_blowup\":2,\"log_final_poly_len\":0,\"max_log_arity\":1,\"num_queries\":128,\"query_pow\":20,\"circuits\":[{\"group\":1,\"height\":16,\"lookups\":2,\"main\":8,\"max_degree\":2,\"max_lookup_width\":8,\"pre\":0,\"stage2\":6,\"zeros\":3}]}"
+  match parseInnerV6ShapeCeiling sampleAuditShape "TinyShape" with
+  | .ok c =>
+    ensure ((checkFixtureAgainstCeiling "tiny-ok" sampleFixtureJson c 1 0 0).toOption.isSome)
+      "checkFixtureAgainstCeiling accepts fixture within ceiling"
+    ensure ((checkFixtureAgainstCeiling "tiny-over-circs" sampleFixtureJson { c with maxCircs := 0 } 1 0 0).toOption.isNone)
+      "checkFixtureAgainstCeiling rejects circuit count exceeding ceiling"
+    ensure ((checkFixtureAgainstCeiling "tiny-undercheck-z" sampleFixtureJson { c with maxZ := 256 } 1 0 0).toOption.isNone)
+      "checkFixtureAgainstCeiling rejects fixture-height-only maxZ under-check"
+    let badLfpFixture := sampleFixtureJson.replace "\"log_final_poly_len\":0" "\"log_final_poly_len\":1"
+    ensure ((checkFixtureAgainstCeiling "tiny-bad-lfp" badLfpFixture c 1 0 0).toOption.isNone)
+      "checkFixtureAgainstCeiling rejects non-zero log_final_poly_len"
+    let weakFixture := sampleFixtureJson.replace "\"num_queries\":128" "\"num_queries\":100"
+    ensure ((checkFixtureAgainstCeiling "tiny-weak-q" weakFixture c 1 0 0).toOption.isNone)
+      "checkFixtureAgainstCeiling rejects num_queries below 128"
+  | .error e => throw <| IO.userError s!"parseInnerV6ShapeCeiling self-test failed: {e}"
   let repoRoot ← findRepoRoot (← IO.currentDir)
+  match ← checkClosureManifestRoots repoRoot with
+  | .ok () => pure ()
+  | .error e => throw <| IO.userError s!"closure manifest root completeness failed: {e}"
   let sysroot := (← Lean.findSysroot).toString
   let gateRc ← runSecurity128Gate repoRoot sysroot #[]
   ensure (gateRc == 0) s!"128-bit fri-security gate failed with exit code {gateRc}"
@@ -578,6 +1172,11 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | .ok .run =>
     let repoRoot ← CheckFormal.findRepoRoot (← IO.currentDir)
+    match ← CheckFormal.checkClosureManifestRoots repoRoot with
+    | .ok () => pure ()
+    | .error e =>
+      IO.eprintln s!"[check-formal:manifests] ERROR: {e}"
+      return 1
     let sysroot := (← Lean.findSysroot).toString
     let cfg ← CheckFormal.readEnvConfig
     let (formalTmp, cleanup) ← CheckFormal.prepareWorkDir repoRoot cfg

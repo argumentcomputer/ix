@@ -1094,7 +1094,53 @@ module Aggregation {
       }
     }
 
-  fn aggr_load_preamble(key: Field, d: Bytes::AddressRef) -> (Lists::List<ProofDeserialize::ShardHeader>, Lists::List<ProofDeserialize::BatchMessage>) {
+  fn aggr_read_ext(s: Bytes::Stream) -> (ProofDeserialize::Ext, Bytes::Stream) {
+      let (a, s1) = ProofDeserialize::read_u64(s);
+      let (b, s2) = ProofDeserialize::read_u64(s1);
+      let (c, s3) = ProofDeserialize::read_u64(s2);
+      assert_eq!(Goldilocks::gl_lt_p(a), 1);
+      assert_eq!(Goldilocks::gl_lt_p(b), 1);
+      assert_eq!(Goldilocks::gl_lt_p(c), 1);
+      ([Goldilocks::gl_val(a), Goldilocks::gl_val(b), Goldilocks::gl_val(c)], s3)
+    }
+
+  fn aggr_read_exts_n(s: Bytes::Stream, n: Field) -> (Lists::List<ProofDeserialize::Ext>, Bytes::Stream) {
+      match n {
+        0 => {  ((&(Lists::Node::Nil)), s) } ,
+        _ => {
+          let (x, s1) = aggr_read_ext(s);
+          let (rest, s2) = aggr_read_exts_n(s1, n - 1);
+          ((&(Lists::Node::Cons(x, rest))), s2) } ,
+      }
+    }
+
+  fn aggr_read_pin_rows_n(s: Bytes::Stream, n: Field) -> (Lists::List<Lists::List<ProofDeserialize::Ext>>, Bytes::Stream) {
+      match n {
+        0 => {  ((&(Lists::Node::Nil)), s) } ,
+        _ => {
+          let (m, s1) = ProofDeserialize::read_count(s);
+          let (row, s2) = aggr_read_exts_n(s1, m);
+          let (rest, s3) = aggr_read_pin_rows_n(s2, n - 1);
+          ((&(Lists::Node::Cons(row, rest))), s3) } ,
+      }
+    }
+
+  fn aggr_read_pins_n(s: Bytes::Stream, n: Field) -> (ProofDeserialize::OpenedRound, Bytes::Stream) {
+      match n {
+        0 => {  ((&(Lists::Node::Nil)), s) } ,
+        _ => {
+          let (m, s1) = ProofDeserialize::read_count(s);
+          let (rows, s2) = aggr_read_pin_rows_n(s1, m);
+          let (rest, s3) = aggr_read_pins_n(s2, n - 1);
+          ((&(Lists::Node::Cons(rows, rest))), s3) } ,
+      }
+    }
+
+  -- What fixes the batch challenges (`stark_key::range::preamble_bytes`):
+  -- the headers, the messages and, under stage-1 pinning, the claimed values
+  -- at `z₀`, bound by their BLAKE3 digest.
+  fn aggr_load_preamble(key: Field, d: Bytes::AddressRef, pinning: Field)
+        -> (Lists::List<ProofDeserialize::ShardHeader>, Lists::List<ProofDeserialize::BatchMessage>, ProofDeserialize::OpenedRound) {
       let (idx, len) = hint::<(Field, Field)>("stark.io.info", (0, key));
       let bytes = StarkIO::read_byte_stream(0, idx, len);
       assert_eq!(Bytes::address_eq(Blake3::bytes_to_addr(bytes), d), 1,
@@ -1102,27 +1148,29 @@ module Aggregation {
       let (nh, s1) = ProofDeserialize::read_count(bytes);
       let (headers, s2) = aggr_read_headers_n(s1, nh);
       let (nm, s3) = ProofDeserialize::read_count(s2);
-      let (messages, stop) = aggr_read_messages_n(s3, nm);
+      let (messages, s4) = aggr_read_messages_n(s3, nm);
+      let (pinned, stop) = match pinning {
+        0 => {  ((&(Lists::Node::Nil)), s4) } ,
+        1 => {
+          let (np, s5) = ProofDeserialize::read_count(s4);
+          aggr_read_pins_n(s5, np) } ,
+      };
       let Lists::Node::Nil = (*(stop));
-      (headers, messages)
+      (headers, messages, pinned)
     }
 
-  fn aggr_batch_challenges(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>,
-        messages: Lists::List<ProofDeserialize::BatchMessage>) -> (ProofDeserialize::Ext, ProofDeserialize::Ext, Bytes::Stream) {
-      let SystemDeserialize::Sys::Mk(_params, tlimbs, _circuits, commit, _prep_indices) = sys;
-      let prep_cap = StarkVerifier::opt_commit_cap(commit);
-      Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages)
-    }
-
-  fn aggr_verify_range(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>, i: Field, shard: Field,
-        n: Field, input: Bytes::Stream, lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext, acc: ProofDeserialize::Ext) -> (ProofDeserialize::Ext, Field) {
+  fn aggr_verify_range(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>,
+        pinned: ProofDeserialize::OpenedRound, i: Field, shard: Field, n: Field, input: Bytes::Stream,
+        lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext, z0: ProofDeserialize::Ext,
+        acc: ProofDeserialize::Ext) -> (ProofDeserialize::Ext, Field) {
       match n {
         0 => {  (acc, i) } ,
         _ => {
           let Lists::Node::Cons(h, hrest) = (*(headers));
+          let (pins, pinned_rest) = StarkVerifier::next_pins(pinned);
           let (p, j) = ProofDeserialize::read_proof(i);
-          let r = StarkVerifier::verify_shard(sys, h, shard, p, input, lch, fch);
-          aggr_verify_range(sys, hrest, j, shard + 1, n - 1, input, lch, fch,
+          let r = StarkVerifier::verify_shard(sys, h, shard, p, input, lch, fch, z0, pins);
+          aggr_verify_range(sys, hrest, pinned_rest, j, shard + 1, n - 1, input, lch, fch, z0,
             Pcs::eg3_add(acc, r)) } ,
       }
     }
@@ -1147,8 +1195,9 @@ module Aggregation {
         out_claim_digest: [Field; 8]) -> () {
       let sys = aggr_load_sys(0, ixvm_vk_digest, self_vk_digest);
       let (d, lo_limb, hi_limb, r) = aggr_output_range(out_claim_digest);
-      let (headers, messages) = aggr_load_preamble(0, d);
-      let (lch, fch, input) = aggr_batch_challenges(sys, headers, messages);
+      let pinning = StarkVerifier::sys_pinning(sys);
+      let (headers, messages, pinned) = aggr_load_preamble(0, d, pinning);
+      let (z0, lch, fch, input) = StarkVerifier::batch_challenges(sys, headers, messages, pinned);
       assert_eq!(StarkVerifier::bytes8_le(lo_limb, hi_limb), 1,
         "aggr range: the range ends before it starts");
       let lo = UInt64::to_field(lo_limb);
@@ -1156,8 +1205,12 @@ module Aggregation {
       let (pidx, plen) = hint::<(Field, Field)>("stark.io.info", (0, 1));
       let (count, j) = ProofDeserialize::read_count_at(pidx);
       assert_eq!(count, n, "aggr range: proof count differs from the range");
-      let (total, stop) = aggr_verify_range(sys, Lists::drop(headers, lo), j, lo,
-        n, input, lch, fch, [0, 0, 0]);
+      let range_pins = match pinning {
+        0 => {  pinned } ,
+        1 => {  Lists::drop(pinned, lo) } ,
+      };
+      let (total, stop) = aggr_verify_range(sys, Lists::drop(headers, lo), range_pins, j, lo,
+        n, input, lch, fch, z0, [0, 0, 0]);
       assert_eq!(stop, pidx + plen, "aggr range: trailing bytes after the proofs");
       assert_eq!(Pcs::eg3_eq(total, r), 1,
         "aggr range: residual sum differs from the statement");
@@ -1193,10 +1246,11 @@ module Aggregation {
       let (d, lo, hi, r) = aggr_child_range(0,
         ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
       let sys = aggr_load_sys(0, ixvm_vk_digest, self_vk_digest);
-      let (headers, messages) = aggr_load_preamble(1, d);
+      let (headers, messages, pinned) = aggr_load_preamble(1, d, StarkVerifier::sys_pinning(sys));
       let k = Lists::length(headers);
       assert_eq!(StarkVerifier::assert_shard_count_ok(k), 1);
       assert_eq!(StarkVerifier::assert_batch_bounds(sys, headers), 1);
+      assert_eq!(StarkVerifier::assert_row_budget(sys, headers), 1);
       assert_eq!(UInt64::to_field(lo), 0,
         "aggr range: root range does not start at shard 0");
       assert_eq!(UInt64::to_field(hi), k,
@@ -1204,7 +1258,7 @@ module Aggregation {
       assert_eq!(StarkVerifier::assert_closure_pairs(messages, 0, 0), 1);
       let SystemDeserialize::Sys::Mk(_params, _tlimbs, circuits, _commit, _prep_indices) = sys;
       assert_eq!(StarkVerifier::assert_closure_widths_ok(circuits, headers, messages), 1);
-      let (lch, fch, _input) = aggr_batch_challenges(sys, headers, messages);
+      let (_z0, lch, fch, _input) = StarkVerifier::batch_challenges(sys, headers, messages, pinned);
       let total = StarkVerifier::messages_acc(r, messages, lch, fch);
       assert_eq!(StarkVerifier::ext_is_zero(total), 1, "aggr range: the batch does not balance");
       let claim = aggr_only_claim(StarkVerifier::batch_claims(headers));
@@ -1259,10 +1313,15 @@ module Aggregation {
   -- (`ud_millibits(log_blowup) * num_queries + 1000 * query_pow_bits >= 80000`),
   -- and finite-m Johnson (m = 16, slack 45 millibits/query) query soundness `>= 128` bits
   -- (`(500 * log_blowup - 45) * num_queries + 1000 * query_pow_bits >= 128000`).
+  -- The pinning rule depends on the batch, not only on the key: a batch of
+  -- several shards under a key without stage-1 pinning needs unique-decoding
+  -- query soundness `>= 128` bits, and a pinned batch must fit the key's row
+  -- budgets. `StarkVerifier::verify_batch` checks both on the external batch
+  -- (`StarkVerifier::assert_row_budget`).
   fn aggr_assert_security_envelope(sys: SystemDeserialize::Sys) -> () {
       let SystemDeserialize::Sys::Mk(params, _tlimbs, _circuits, _commit, _prep_indices) = sys;
       let SystemDeserialize::SysParams::Mk(log_blowup, cap_height, log_final_poly_len,
-        max_log_arity, num_queries, commit_pow_bits, query_pow_bits) = params;
+        max_log_arity, num_queries, commit_pow_bits, query_pow_bits, _pinning) = params;
       assert_eq!(cap_height, 0, "aggr dynamic link: cap_height must be 0");
       assert_eq!(log_final_poly_len, 0, "aggr dynamic link: log_final_poly_len must be 0");
       assert_eq!(max_log_arity, 1, "aggr dynamic link: max_log_arity must be 1");
@@ -1289,6 +1348,12 @@ module Aggregation {
       let johnson_millibits = 500 * log_blowup - 45;
       assert_eq!(UInt32::less_than_fields(127999, johnson_millibits * num_queries + 1000 * query_pow_bits), 1,
         "aggr dynamic link: finite-m Johnson query soundness below 128-bit floor");
+      -- The proved inner preset (`Aiur.meetsInnerProvedPreset`, `stark_key::security::check_proved_preset`).
+      assert_eq!(log_blowup, 2, "aggr dynamic link: log_blowup outside the proved preset (2)");
+      assert_eq!(UInt32::less_than_fields(127, num_queries), 1,
+        "aggr dynamic link: fewer queries than the proved preset (128)");
+      assert_eq!(query_pow_bits, 20,
+        "aggr dynamic link: query_pow_bits outside the proved preset (20)");
       ()
     }
 
@@ -1606,8 +1671,8 @@ module Aggregation {
               ((spec, binding, axioms, out_validator), target, assumptions,
                 Options::Option::Some(eval_asm), Options::Option::None) } ,
             _ => {
-              assert_eq!(out_validator, c0_validator - 7,
-                "aggr discharge eval: full unlinked discharge must transition validator 10->3 or 11->4");
+              assert_eq!(out_validator, c0_validator + 4,
+                "aggr discharge eval: full unlinked discharge must transition validator 10->14 or 11->15");
               let Lists::Node::Nil = (*(s));
               ((spec, binding, axioms, out_validator), target, assumptions,
                 Options::Option::None, Options::Option::None) } ,
@@ -1910,7 +1975,9 @@ module Aggregation {
       -- Mode 1 (`tag == 227`, `Claim.eval`) is disabled in 0.4 until `VerifyClaimCircuitSoundIn`
       -- is proved for `KernelEval::run_eval`.
       -- Mode 2 (`tag == 228`, `@Eq` `Claim.check`): sound unconditional discharge; transitions
-      -- `10->3` / `11->4` ONLY when `eval_leaves` becomes empty AND `linkedCircuits == None`.
+      -- `10->14` / `11->15` ONLY when `eval_leaves` becomes empty AND `linkedCircuits == None`,
+      -- preserving a distinct validator marker so Mode 2 roots are never byte-identical to
+      -- direct `InScopeTyping` claims (validators `3`/`4`).
       -- Mode 3a (`tag == 232`, `DynamicLinkStatement`): ALWAYS commits `LinkedCircuitEntry`
       -- (`0xE8 0x0F`) into `out_linked_opt` under validators `12`/`13` (NEVER `3`/`4`).
       match UInt8::to_field(c1_tag) {

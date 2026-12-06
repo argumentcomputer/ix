@@ -51,11 +51,90 @@ def aggrIdentity (p : Cli.Parsed) (registry : FormalProver.Registry) :
   let aggr ← identity aggrSystem true
   return (selected, aggrSystem, aggr)
 
+/-- Aggregation-only verification context: the aggregation key and entry index and the
+identity blob, read without compiling or loading IxVM (the pinned IxVM verifying-key digest and
+entry index come from `FormalKeys`). On the default path it also holds the loaded aggregation
+STARK system, on which the Rust cross-check and the program source of the Lean key check run.
+On the pure-Lean production path (`--aggr-vk`) no `.ixa` is loaded and `aggrSystem?` is
+`none`. -/
+structure VerifyContext where
+  aggr : Identity
+  allowed : ByteArray
+  aggrSystem? : Option FormalProver.System := none
+
+def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
+  { aggr := ctx.aggr, allowed := ctx.allowed, aggrSystem? := some ctx.aggrSystem }
+
+def VerifyContext.statementBytes (ctx : VerifyContext) (claim : Ix.Claim) : ByteArray :=
+  MultiStark.serializeClaims #[Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim]
+
+/-- The aggregation verification context of `ix verify`:
+- with `--aggr-vk`, the pure-Lean production path: the key that flag gives, which must be the
+  pinned one (`FormalAiur.loadPinnedVk`), and no system;
+- with `--fixed-ixvm-vk` (or `IX_AGGR_FIXED_IXVM_VK=1`), the table-backed fixed `kind = 0`
+  IxVM verifying-key aggregation artifact (`MultiStark.FixedIxvmKey`), whose baked-in
+  `FixedIxvmKey` digest must equal the pinned IxVM key digest
+  (`FormalKeys.pinnedAllowedForFixedIxvmAggr`, `FormalKeys.pinnedAllowedFixedIxvm`); such an
+  artifact supplied from outside needs its digest pin (`--aggr-artifact-digest`);
+- otherwise the aggregation system only, with `allowed` bound against the pinned IxVM key digest
+  and entry index (`FormalKeys.pinnedAllowedForAggr`). -/
+def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
+  let fixed ← FormalAiur.fixedIxvmVkEnabled p
+  if FormalAiur.productionSelected p .aggregation then
+    if fixed then
+      throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: fixed-IxVM-VK \
+        aggregation keys are not pinned in tools/formal-aiur.keys")
+    let (key, index, channel) ← FormalAiur.loadPinnedVk p .aggregation
+    unless channel == Aiur.functionChannel.n do
+      throw (IO.userError s!"unexpected formal call namespace: expected \
+        {Aiur.functionChannel.n}, got {channel}")
+    let allowed ← FormalKeys.pinnedAllowedForAggr key index
+    return { aggr := { key, index }, allowed }
+  let registry ← FormalProver.Registry.new
+  if fixed then
+    if let some aggrPath ← FormalAiur.fixedIxvmExternalArtifactPath? p then
+      let aggrSelected ← Selected.load registry aggrPath
+      checkExecutor .aggregation aggrSelected
+      let aggrSystem ← aggrSelected.system
+      let aggr ← identity aggrSystem true
+      let baked ← aggrSelected.program.fixedIxvmKey
+      let allowed ← FormalKeys.pinnedAllowedForFixedIxvmAggr aggr.key aggr.index baked
+      return { aggr, allowed, aggrSystem? := some aggrSystem }
+    let ixvmSelected ← FormalAiur.artifact p registry
+    let ixvmSystem ← ixvmSelected.system
+    let ixvm ← identity ixvmSystem false
+    FormalKeys.check "ixvm" ixvm.key
+    FormalKeys.checkEntry "ixvm" ixvm.index
+    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
+    let aggrSystem ← aggrSelected.system
+    let aggr ← identity aggrSystem true
+    let baked ← aggrSelected.program.fixedIxvmKey
+    let allowed ← FormalKeys.pinnedAllowedFixedIxvm ixvm.key ixvm.index aggr.key aggr.index baked
+    return { aggr, allowed, aggrSystem? := some aggrSystem }
+  let (_, aggrSystem, aggr) ← aggrIdentity p registry
+  let allowed ← FormalKeys.pinnedAllowedForAggr aggr.key aggr.index
+  return { aggr, allowed, aggrSystem? := some aggrSystem }
+
 /-- The certified IxVM and aggregation systems of the command, whose keys
 must be the pinned ones (`FormalKeys.pinnedAllowed`); the identity blob is
-built from the pins. -/
+built from the pins. In `--fixed-ixvm-vk` mode, IxVM is checked against its
+committed pin and the aggregation artifact's baked-in `FixedIxvmKey` digest
+must equal that pinned IxVM key digest (`FormalKeys.pinnedAllowedFixedIxvm`). -/
 def context (p : Cli.Parsed) : IO Context := do
   let registry ← FormalProver.Registry.new
+  if ← FormalAiur.fixedIxvmVkEnabled p then
+    let ixvmSelected ← FormalAiur.artifact p registry
+    let ixvmSystem ← ixvmSelected.system
+    let ixvm ← identity ixvmSystem false
+    FormalKeys.check "ixvm" ixvm.key
+    FormalKeys.checkEntry "ixvm" ixvm.index
+    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
+    let aggrSystem ← aggrSelected.system
+    let aggr ← identity aggrSystem true
+    let baked ← aggrSelected.program.fixedIxvmKey
+    let allowed ← FormalKeys.pinnedAllowedFixedIxvm ixvm.key ixvm.index aggr.key aggr.index baked
+    return { ixvmArtifact := ixvmSelected.path, aggrArtifact := aggrSelected.path, ixvmSystem,
+             aggrSystem, ixvm, aggr, allowed }
   let selected ← selectAll p registry #[.ixvm, .aggregation]
   let (some ixvmSelected, some aggrSelected) := (selected[0]?, selected[1]?)
     | throw (IO.userError "missing selected programs")
@@ -72,23 +151,31 @@ def outerClaim (ctx : Keys) (kind : ChildKind) (claim : Ix.Claim) : Array Aiur.G
   | .ixvm => Aiur.buildClaim ctx.ixvm.index (MultiStark.digestGs (Ix.Claim.ser claim)) #[]
   | .aggr => Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim
 
+/-- 4-byte family prefix shared by all Aiur L3 compressed proof payloads (`IXL3*`). -/
+def l3ProofFamilyPrefix : ByteArray := "IXL3".toUTF8
+
+/-- 8-byte envelope tag for BN254 Aiur L3 PLONK proofs (`IXL3BN1\0`). -/
+def l3Bn254ProofTag : ByteArray := "IXL3BN1\x00".toUTF8
+
+/-- 8-byte envelope tag for BLS12-381 Aiur L3 PLONK proofs (`IXL3BL1\0`). -/
+def l3Bls12381ProofTag : ByteArray := "IXL3BL1\x00".toUTF8
+
+/-- Whether `proof` carries an Aiur L3 compressed proof envelope (`IXL3*`). -/
+def isL3Proof (proof : ByteArray) : Bool :=
+  proof.extract 0 l3ProofFamilyPrefix.size == l3ProofFamilyPrefix
+
+/-- Verify an Aiur L3 proof envelope (`IXL3BN1\0` / `IXL3BL1\0`) against serialized
+claim bytes and an independently BLAKE3-pinned `ix-l3-verifier-v1` bundle file.
+Returns `"<curve>\t<setup>"`. -/
+@[extern "rs_l3_verify_bundle"]
+opaque verifyL3Bundle (proof claim : @& ByteArray)
+  (bundlePath bundlePin : @& String) (allowDevelopment : Bool) : IO String
+
 def rawProof (kind : ChildKind) (proof : ByteArray) : IO ByteArray := do
   let magic := (if kind == .ixvm then "IXAIUR2\x00" else "IXAGGR2\x00").toUTF8
   unless proof.extract 0 magic.size == magic do
     throw (IO.userError "proof belongs to a different backend or recursion kind")
   return proof.extract magic.size proof.size
-
-/-- Build the shape-1 (`(.aggr, none)`) recursive wrap invocation for an
-aggregate root `wrapper`. Returns `(rawProofBytes, invocation)`, the invocation
-in Ixon (`Ix.AiurInvocation`). -/
-def wrapInvocation (ctx : Keys) (wrapper : Ixon.Proof) : IO (ByteArray × ByteArray) := do
-  let raw ← rawProof .aggr wrapper.proof
-  let shape := Aggr.shapeCode (.aggr, none)
-  let io := Aggr.extendChild (Aggr.extendVk (Aggr.extendIdentity default ctx.allowed shape) .aggr ctx.aggr.key) 0 raw
-    (MultiStark.serializeClaims #[outerClaim ctx .aggr wrapper.claim])
-  let claimBytes := Ix.Claim.ser wrapper.claim
-  let inv := FormalAiur.invocation (Aggr.pubInput ctx.allowed claimBytes) io "MultiStark::ix_aggr"
-  return (raw, inv)
 
 /-- The coverage-checked manifest at `path` over `env`, pruned of empty
 shards, with each remaining shard's constant count. -/
@@ -104,19 +191,51 @@ batch claim. -/
 def statementBytes (ctx : Keys) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[outerClaim ctx .aggr claim]
 
-def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
-  if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+/-- Verify an aggregation proof `raw` (without its `IXAGGR2` prefix) of the root statement over
+the claim bytes `outClaimBytes` (`Ix.Claim.ser` of the root claim, or a `--dynamic-claim`'s
+bytes). On the default path (a loaded aggregation system) `Ix.Cli.BatchVerifier.check` decides:
+the Lean verifier on the aggregation key, the root statement and the batch proof, cross-checked
+by the prover library's verifier and by the pure-Lean production verifier
+(`Ix.Cli.PureStarkVerifier.verifyAggrRawProof`), or the prover library's verifier alone; then
+the Lean key check runs on the aggregation key. On the pure-Lean production path (`--aggr-vk`, no system)
+`BatchVerifier.checkProduction` decides with `Ix.Cli.PureStarkVerifier.verifyAggrRawProof`
+and the Lean verifier. -/
+def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : ByteArray) :
+    IO Unit := do
+  let pub := Aggr.pubInput ctx.allowed outClaimBytes
+  let statement := MultiStark.serializeClaims #[Aiur.buildClaim ctx.aggr.index pub #[]]
+  match ctx.aggrSystem? with
+  | some system =>
+    BatchVerifier.check label ctx.aggr.key statement raw
+      (do let _ ← system.verify "MultiStark::ix_aggr" (pub.map (·.val)) raw)
+      (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
+        outClaimBytes raw)
+    BatchVerifier.checkFixed "the aggregation key" BatchVerifier.aggregationClaimLength
+      ctx.aggr.key system.fixedSource
+  | none =>
+    BatchVerifier.checkProduction label ctx.aggr.key statement raw
+      (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
+        outClaimBytes raw)
+
+/-- Verify an aggregation proof of `wrapper.claim` (`verifyAggrRaw` on the root statement
+`VerifyContext.statementBytes`). -/
+def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := do
   match wrapper.claim with
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError "aggregate must carry CheckEnv or Catalog")
   let raw ← rawProof .aggr wrapper.proof
-  let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
-    ((Aggr.pubInput ctx.allowed (Ix.Claim.ser wrapper.claim)).map (·.val)) raw
+  verifyAggrRaw ctx s!"aggregation proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
+    (Ix.Claim.ser wrapper.claim) raw
+
+def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
+  if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+  verifyAggrWrapper (VerifyContext.ofContext ctx) wrapper
 
 def manifest (p : Cli.Parsed) (override : Option String := none) : IO (Ixon.Env × Ix.Shard.IxesManifestView × Array Nat) := do
   let some envPath := (p.flag? "ixe").map (·.as! String) | throw (IO.userError "aggregate requires --ixe")
   let some path := override.orElse (fun _ => (p.flag? "ixes").map (·.as! String)) | throw (IO.userError "aggregate requires --ixes")
-  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile envPath))))
+  let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile envPath))
+  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding parts.env)
   let (view, counts) ← manifestOf env path
   return (env, view, counts)
 
@@ -125,10 +244,10 @@ when the controller did not write it to the store (`--no-write`), read from
 the store otherwise. Either copy is untrusted until `accept` or `acceptSlot`
 checks it; the digest check only ties the bytes to the printed address. -/
 def resultWrapper (address : Address) (bytes : ByteArray := .empty) : IO Ixon.Proof := do
-  let bytes ← if bytes.size == 0 then StoreIO.toIO (Store.read address) else do
-    unless Address.blake3 bytes == address do
-      throw (IO.userError s!"the controller's proof bytes do not hash to {address}")
-    pure bytes
+  let bytes ← if bytes.size == 0 then StoreIO.toIO (Store.read address) else pure bytes
+  let actual := Address.blake3 bytes
+  unless actual == address do
+    throw (IO.userError s!"proof bytes at {address} hash to {actual}")
   IO.ofExcept (Ixon.Proof.de bytes)
 
 /-- The part of `accept` that depends only on the environment and a
@@ -351,108 +470,157 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
   runController p onRoot
 
 /-- Independently verify an Endpoint 1 `IXSTARK6\0` shrunk `Fp^3` STARK proof
-(`--stark-128` transparent `v6` or `--stark-128-zk` hiding `v6-zk`) against the
-pinned aggregate key and statement (v2 compact 1-circuit Plonkish `FixedRoot`
-envelope with zero `.ixa` artifact required, or v1 Aiur `.ixa` envelope for
-backwards compatibility and `Catalog` claims), then print the honest trust/ZK
-metadata banner and claim statement. -/
-def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
-    (statement : String) (ctx? : Option Context := none) : IO UInt32 := do
+(`--stark` transparent `v6` or `--stark-zk` hiding `v6-zk`, a v3
+Lean-compiled Aiur envelope) against the pinned aggregate key and statement,
+then print the honest trust/ZK metadata banner and claim statement. The outer
+proof is one unpinned shard: the Rust verifier accepts it first, then, in Lean
+mode, CertiFRI's compact verifiers (`verifyCompactSingleBytes`,
+`verifyCompactZkBytes`) and outer key checker must accept it too
+(`BatchVerifier.checkOuter`). The envelope's shrinker key must equal its pin in
+`tools/formal-aiur.keys`, and development proofs are refused, unless
+`--dev-keys` is given. v1 (standalone) and v2 (Plonkish `FixedRoot`) envelopes
+are refused: no verifier for them exists. Does not load or compile the IxVM
+system when `vctx?` is `none`. -/
+def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
+    (statement : String) (vctx? : Option VerifyContext := none) : IO UInt32 := do
   match wrapper.claim with
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError s!"shrunk STARK proof {addr} must bundle a CheckEnv or Catalog claim")
-  let ver ← match StarkShrinker.envelopeVersion wrapper.proof with
+  match StarkShrinker.envelopeVersion wrapper.proof with
+    | some 3 => pure ()
     | some 2 =>
-      let .checkEnv .. := wrapper.claim
-        | throw (IO.userError s!"Plonkish v2 shrunk STARK proof {addr} requires a CheckEnv claim")
-      pure (2 : UInt16)
-    | some 1 => pure (1 : UInt16)
+      throw (IO.userError s!"shrunk STARK proof {addr} is an IXSTARK6 v2 (Plonkish) envelope, \
+        which is no longer supported; shrink the aggregate root again with --stark or \
+        --stark-zk")
+    | some 1 =>
+      throw (IO.userError s!"shrunk STARK proof {addr} is an IXSTARK6 v1 (standalone shrinker) \
+        envelope, which is no longer supported; shrink the aggregate root again")
     | some v =>
-      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1 or 2)")
+      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 3)")
     | none =>
       throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
-  let ctx ← match ctx? with
+  let vctx ← match vctx? with
     | some c => pure c
-    | none => context p
-  let stmtBytes := statementBytes ctx.toKeys wrapper.claim
-  let banner ← if ver == 2 then
-      let layout ← Compression.releaseRootLayout ctx.aggr.key
-      StarkShrinker.verifyFixedRootRaw ctx.aggr.key layout wrapper.proof stmtBytes
+    | none => verifyContext p
+  let stmtBytes := vctx.statementBytes wrapper.claim
+  let devKeys := p.hasFlag "dev-keys"
+  let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
+  let expectedClaim := (Address.blake3 stmtBytes).hash
+  let raw ← do
+    let verifierPath ← verifierArtifactPath p
+    if devKeys then
+      -- The hop count comes from the header; the verifier key it implies is
+      -- re-derived from the local packages, with the same package and
+      -- lowering resolution as `ix compress --dev-keys`.
+      let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
+      let (outerPath, hop1Path, hop1Layout) ←
+        StarkShrinker.resolveAiurArtifacts verifierPath twoHop
+      let root? ← try some <$> repoRoot catch _ => pure none
+      let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+      StarkShrinker.verifyAiurInputsRaw outerPath ByteArray.empty hop1Path hop1Layout
+        wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
+        StarkShrinker.pinText true
     else
-      let verifierPath ← verifierArtifactPath p
-      let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
-      let expectedInnerVk := (Address.blake3 ctx.aggr.key).hash
-      let expectedClaim := (Address.blake3 stmtBytes).hash
-      StarkShrinker.verifyRaw verifierPath pinnedDigest wrapper.proof
-        expectedInnerVk expectedClaim
+      -- The pinned configuration over the pinned recursive verifier
+      -- artifact; the key it derives must equal its `shrinker` pin.
+      StarkShrinker.noteIgnoredDevVariables
+      StarkShrinker.verifyAiurInputsRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
+        wrapper.proof expectedInnerVk expectedClaim "" ""
+        StarkShrinker.pinText false
+  let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
+    | throw (IO.userError s!"shrunk STARK proof {addr}: malformed outer verifier inputs")
+  BatchVerifier.checkOuter s!"shrunk STARK proof {addr}" outer.zk outer.profile outer.key
+    outer.claims outer.proof outer.fixed expectedInnerVk expectedClaim
   IO.println s!"ok: shrunk Fp^3 STARK proof {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
   IO.println banner
+  IO.println (if (← BatchVerifier.modeRef.get) != .lean then BatchVerifier.rustOnlyNotice
+    else if outer.zk then BatchVerifier.outerZkNotice else BatchVerifier.outerLeanNotice)
   IO.println statement
   return 0
 
-def verify (p : Cli.Parsed) : IO UInt32 := do
-  rejectFlags p #["shard", "record", "distributed"]
-  -- the expected claim, and the environment whose records the kernel's admission of
-  -- the claim's table reads
-  let (expected, tableEnvs) ← match (p.flag? "ixe").map (·.as! String),
+def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
+    (statement : String) (ctx? : Option Context := none) : IO UInt32 :=
+  verifyShrunkProofWith p addr wrapper statement (ctx?.map VerifyContext.ofContext)
+
+/-- Recompute the optional expected root claim (and table-admission env list)
+from `--ixe` / `--ixes` / `--structural-above` for aggregate and L3 verification. -/
+def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.Env) := do
+  match (p.flag? "ixe").map (·.as! String),
       (p.flag? "ixes").map (·.as! String) with
   | none, none => pure ((none : Option Ix.Claim), ([] : List Ixon.Env))
   | none, some _ => throw (IO.userError "--ixes requires --ixe")
   | some path, none => do
-    let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile path))))
+    let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile path))
+    let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding parts.env)
     let some subjects := IxVM.ClaimHarness.envCanonicalTree env | throw (IO.userError "empty environment")
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
     let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }
-    let _ ← IO.ofExcept (auditAggregateConstants env statement)
+    let covered ← IO.ofExcept (auditAggregateConstants env statement)
+    if covered < env.consts.size then
+      IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
+        ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
     pure (some statement.claim, [env])
   | some _, some _ => do
     let (env, view, _) ← manifest p
     let above := ((p.flag? "structural-above").map (·.as! Nat)).getD defaultStructuralAbove
     let root ← IO.ofExcept (Reference.expectedFromManifest env view above)
-    let _ ← IO.ofExcept (auditAggregateConstants env root)
+    let covered ← IO.ofExcept (auditAggregateConstants env root)
+    if covered < env.consts.size then
+      IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
+        ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
     pure (some root.claim, [env])
+
+def verify (p : Cli.Parsed) : IO UInt32 := do
+  rejectFlags p #["shard", "record", "distributed"]
+  -- Fail closed rather than silently ignoring `--binding-proof`.
+  if p.hasFlag "binding-proof" then
+    throw (IO.userError "--binding-proof is not used when verifying an aggregation root: the \
+      aggregation discharges the binding when it is proved (ix aggregate --binding-proof)")
+  -- the expected claim, and the environment whose records the kernel's admission of
+  -- the claim's table reads
+  let (expected, tableEnvs) ← expectedClaimForVerify p
   let proofs := p.variableArgsAs! String
   if proofs.isEmpty then throw (IO.userError "expected an aggregate proof address")
-  let mut ctx? : Option Context := none
+  let vctxRef ← IO.mkRef (none : Option VerifyContext)
+  let getVerifyCtx : IO VerifyContext := do
+    match ← vctxRef.get with
+    | some c => pure c
+    | none =>
+      let c ← verifyContext p
+      vctxRef.set (some c)
+      pure c
   for hex in proofs do
     let some addr := Address.fromString hex | throw (IO.userError "invalid aggregate address")
     let wrapper ← Compression.readProof addr
     unless expected.all (· == wrapper.claim) do throw (IO.userError "aggregate does not match the requested environment/manifest")
     let statement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
+      (route := if StarkShrinker.isShrunk wrapper.proof || Compression.isCompressed wrapper.proof
+          || isL3Proof wrapper.proof
+        then .compressed else .aggregate)
+    if isL3Proof wrapper.proof then
+      throw (IO.userError s!"L3 compressed proof {addr} is a legacy pairing proof and requires \
+        --allow-legacy --l3-verifier <bundle> --l3-verifier-blake3 <pin>")
     if AiurCompression.selected p && !AiurCompression.isCompressed wrapper.proof then
       throw (IO.userError "expected an Aiur compression envelope for the supplied verifier")
     if StarkShrinker.isShrunk wrapper.proof then
-      let ctx ← match ctx? with
-        | some c => pure c
-        | none =>
-          let c ← context p
-          ctx? := some c
-          pure c
-      let rc ← verifyShrunkProof p addr wrapper statement (some ctx)
+      let vctx ← getVerifyCtx
+      let rc ← verifyShrunkProofWith p addr wrapper statement (some vctx)
       if rc != 0 then return rc
     else if Compression.isCompressed wrapper.proof then
       let .checkEnv .. := wrapper.claim
         | throw (IO.userError s!"aggregate proof {addr} does not bundle a CheckEnv claim")
       if AiurCompression.isCompressed wrapper.proof then
+        unless p.hasFlag "allow-legacy" do
+          throw (IO.userError "refusing legacy pairing proof: pass --allow-legacy to verify")
         let opts ← AiurCompression.options p
-        let ctx ← match ctx? with
-          | some c => pure c
-          | none =>
-            let c ← context p
-            ctx? := some c
-            pure c
-        AiurCompression.verifyProof opts addr wrapper ctx.aggr.key (statementBytes ctx.toKeys wrapper.claim) (p.hasFlag "dev-srs")
+        let vctx ← getVerifyCtx
+        AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") statement
+        IO.println BatchVerifier.rustOnlyNotice
       else
-        let rc ← Compression.verifyProof addr wrapper (p.hasFlag "dev-srs") statement
-        if rc != 0 then return rc
+        Compression.refuse addr wrapper.proof
     else
-      let ctx ← match ctx? with
-        | some c => pure c
-        | none =>
-          let c ← context p
-          ctx? := some c
-          pure c
-      verifyWrapper ctx .aggr wrapper
+      let vctx ← getVerifyCtx
+      verifyAggrWrapper vctx wrapper
       IO.println s!"ok: aggregate {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
       IO.println statement
   return 0

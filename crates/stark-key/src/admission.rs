@@ -1,0 +1,811 @@
+//! Key acceptance and the row budgets of a key: the checks the soundness
+//! theorems take as hypotheses on a verifying key and on the size bounds of a
+//! batch, and the largest row budgets at which they hold.
+//!
+//! It runs CertiFRI's `CertiFri/Stark/Admissible.lean` checks
+//! (`System.admissible`, `Admissible.pinningOk`, `Admissible.mainWidthOk`,
+//! and `Admissible.numericOk` for a key without pinning) at the bounds of an
+//! Aiur batch, as the Lean wrapper of the verifier does:
+//!
+//! * at most `MAX_BATCH_SHARDS = 2^16` shards, one claim per shard,
+//!   `2 · MAX_CLOSURE_PAIRS = 2^17` messages, and messages no longer than
+//!   `max(3, longest lookup message)`;
+//! * the largest log trace height `maxLogDegree = 32 − log_blowup` (the
+//!   system CertiFRI builds from a key);
+//! * Johnson list size `L = 5` for a key with stage-1 pinning.
+//!
+//! A key without pinning is verified without row budgets, on batches of one
+//! shard ([`crate::security::check_unpinned_batch`]): its numeric check is
+//! `numericOk` at `L = 5` and the bounds of one shard without messages
+//! (CertiFRI `Profile.oneShard`, the hypotheses of
+//! `soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`), or, when its
+//! parameters reach 128 unique-decoding query bits and admit batches of any
+//! number of shards, `numericOk` at `L = 1` and the full bounds. A batch of
+//! several shards under such a key also needs the two lookup rounds of that
+//! check ([`unpinned_lookup_rounds_ok`]), whether or not the key is accepted.
+//!
+//! A round of `x` points out of `p³` is within the per-query budget
+//! `(3/4) / 2^128` exactly when `x ≤ ROUND_BUDGET = ⌊3 p³ / 2^130⌋`. Under
+//! pinning the verifier bounds the rows of a batch by what its headers state
+//! (`Admissible.rowBudgetOk`): over the pairs (shard, active circuit),
+//! `Σ 2^log_degree ≤ rows` and `Σ 2^log_degree · lookups(circuit) ≤
+//! lookup_rows`. The budgets enter three rounds of `Admissible.pinningOk`:
+//! the pinning point with `C(5,2) · rows` points, and the lookup rounds with
+//! `2 · items` and `2 · items · λ` points, `items = S·C + lookup_rows + M`
+//! (`λ` the longest message). The largest budgets are therefore
+//!
+//! ```text
+//! rows        = ⌊ROUND_BUDGET / C(5,2)⌋
+//! lookup_rows = ⌊ROUND_BUDGET / (2 · λ)⌋ − (S·C + M)
+//! ```
+//!
+//! A key whose fixed messages `S·C + M` exceed `⌊ROUND_BUDGET / (2 · λ)⌋` is
+//! rejected (its `γ` round fails at any budget).
+//!
+//! Every quantity is computed in `u128` with saturating arithmetic. All
+//! operations are monotone and the budget is below `2^64`, so a saturated
+//! value fails exactly the checks the unbounded one fails.
+
+use multi_stark::{
+  config::{BatchRowBudget, ProofConfig},
+  graph::Node,
+  system::{Circuit, System},
+  types::{CommitmentParameters, GoldilocksBlake3V6Config},
+};
+
+/// `⌊3 p³ / 2^130⌋` for the Goldilocks prime `p`: a round of `x` points out of
+/// `p³` is within `(3/4) / 2^128` exactly when `x ≤ ROUND_BUDGET`.
+pub const ROUND_BUDGET: u128 = 13_835_058_045_618_487_300;
+
+/// The Goldilocks prime.
+const GOLDILOCKS_ORDER: u128 = 0xFFFF_FFFF_0000_0001;
+
+/// The two-adicity of the Goldilocks field: traces are at most
+/// `2^(32 − log_blowup)` rows.
+const TWO_ADICITY: usize = 32;
+
+/// The largest number of shards of a batch.
+pub const MAX_BATCH_SHARDS: u128 = 1 << 16;
+
+/// The public claims of one shard of an Aiur batch.
+pub const SHARD_CLAIMS: u128 = 1;
+
+/// The messages of an Aiur batch: two per `MEMSEG` closure pair.
+pub const BATCH_MESSAGES: u128 = 2 * (1 << 16);
+
+/// The lookup messages of a batch its traces do not send: the claims of
+/// every shard and the batch messages, `S·C + M`.
+pub const FIXED_ITEMS: u128 = MAX_BATCH_SHARDS * SHARD_CLAIMS + BATCH_MESSAGES;
+
+/// The shortest message length the bounds allow (a closure message).
+pub const MIN_MESSAGE_LEN: u128 = 3;
+
+/// The pinned Johnson list size.
+const PINNED_LIST_SIZE: u128 = 5;
+
+/// `C(5, 2)`, the pairs of the pinned Johnson list.
+const PINNED_PAIRS: u128 = PINNED_LIST_SIZE * (PINNED_LIST_SIZE - 1) / 2;
+
+/// The row budget of every pinned key, `⌊ROUND_BUDGET / C(5,2)⌋`.
+pub const ROWS_BUDGET: u128 = ROUND_BUDGET / PINNED_PAIRS;
+
+/// What key acceptance found for a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Admission {
+  /// The largest admissible row budgets of the key (`aiurBoundsOf`).
+  pub budget: BatchRowBudget,
+  /// `System.admissible`: `fixedOk`, `heightOk` and `lookupsPlainOk`.
+  pub admissible: bool,
+  /// `Admissible.numericOk` of a key without pinning: at `L = 1` and the
+  /// full bounds when `unique_decoding_128`, otherwise at `L = 5` and the
+  /// bounds of one shard without messages.
+  pub numeric_ok: bool,
+  /// Whether the parameters reach 128 unique-decoding query bits, so that a
+  /// key without pinning whose lookup rounds hold admits batches of more than
+  /// one shard ([`crate::security::check_unpinned_batch`]).
+  pub unique_decoding_128: bool,
+  /// `Admissible.pinningOk` at `L = 5` and the budgets (pinned keys).
+  pub pinning_ok: bool,
+  /// `Admissible.mainWidthOk`.
+  pub main_width_ok: bool,
+  /// Whether the key carries the stage-1 pinning flag.
+  pub pinned: bool,
+}
+
+impl Admission {
+  /// Key acceptance: an admissible system and, for a pinned key, the pinning
+  /// and main-width checks, for an unpinned key the numeric check.
+  pub const fn accepted(&self) -> bool {
+    self.admissible
+      && if self.pinned {
+        self.pinning_ok && self.main_width_ok
+      } else {
+        self.numeric_ok
+      }
+  }
+}
+
+/// The size bounds of an Aiur batch (`aiurSizeBounds`).
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+  shards: u128,
+  claims: u128,
+  messages: u128,
+  len: u128,
+}
+
+/// The largest lookup-row budget for messages of at most `len_bound`
+/// elements: `⌊ROUND_BUDGET / (2 · len_bound)⌋ − FIXED_ITEMS`, `0` when the
+/// fixed messages do not fit (`lookupRowsBudget`).
+pub fn lookup_rows_budget(len_bound: u128) -> u128 {
+  (ROUND_BUDGET / sat_mul(2, len_bound.max(1))).saturating_sub(FIXED_ITEMS)
+}
+
+fn sat_mul(a: u128, b: u128) -> u128 {
+  a.saturating_mul(b)
+}
+
+fn sat_add(a: u128, b: u128) -> u128 {
+  a.saturating_add(b)
+}
+
+fn pow2(k: usize) -> u128 {
+  u32::try_from(k).ok().and_then(|k| 1u128.checked_shl(k)).unwrap_or(u128::MAX)
+}
+
+/// `x ≤ ROUND_BUDGET` (`Admissible.securityOk` over the cubic extension).
+const fn security_ok(x: u128) -> bool {
+  x <= ROUND_BUDGET
+}
+
+fn as_u128(x: usize) -> u128 {
+  u128::try_from(x).unwrap_or(u128::MAX)
+}
+
+/// `Circuit.quotientDegree`: the least power of two at least
+/// `max(maxConstraintDegree, 2) − 1`.
+fn quotient_degree<F: multi_stark::traits::Field>(c: &Circuit<F>) -> u128 {
+  as_u128((c.max_constraint_degree().max(2) - 1).next_power_of_two())
+}
+
+/// `lookupGroups`: `max(⌈lookups / max(k, 1)⌉, 1)`.
+fn lookup_groups(lookups: usize, group_size: usize) -> u128 {
+  let k = as_u128(group_size.max(1));
+  as_u128(lookups).div_ceil(k).max(1)
+}
+
+/// `maxNodeDeg dcol dsel nodes`: the largest degree bound of a node, for
+/// columns of degree `dcol` and first/last-row selectors of degree `dsel`.
+fn max_node_deg<F>(dcol: u128, dsel: u128, nodes: &[Node<F>]) -> u128 {
+  let mut buf: Vec<u128> = Vec::with_capacity(nodes.len());
+  let at = |buf: &[u128], i: usize| buf.get(i).copied().unwrap_or(0);
+  for node in nodes {
+    let d = match node {
+      Node::Const(_) | Node::Public(_) => 0,
+      Node::Var(_) => dcol,
+      Node::IsFirstRow | Node::IsLastRow => dsel,
+      Node::IsTransition => 1,
+      Node::Add(a, b) | Node::Sub(a, b) => {
+        at(&buf, a.index()).max(at(&buf, b.index()))
+      },
+      Node::Mul(a, b) => sat_add(at(&buf, a.index()), at(&buf, b.index())),
+      Node::Neg(a) => at(&buf, a.index()),
+    };
+    buf.push(d);
+  }
+  buf.into_iter().max().unwrap_or(0)
+}
+
+/// `zetaDegree c n dcol`.
+fn zeta_degree<F: multi_stark::traits::Field>(
+  c: &Circuit<F>,
+  n: u128,
+  dcol: u128,
+) -> u128 {
+  let factors = as_u128(c.lookup_group_size.max(1)) + 1;
+  let node = max_node_deg(dcol, n.saturating_sub(1), &c.graph.nodes);
+  let folded = sat_mul(factors, node.max(dcol.max(n.saturating_sub(1))));
+  folded.max(sat_add(sat_mul(n, quotient_degree(c)), dcol))
+}
+
+/// `constraintBound sys 3`.
+fn constraint_bound<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+) -> u128 {
+  circuits
+    .iter()
+    .map(|c| {
+      sat_add(
+        as_u128(c.graph.zeros.len()),
+        sat_mul(lookup_groups(c.graph.lookups.len(), c.lookup_group_size), 3),
+      )
+    })
+    .max()
+    .unwrap_or(0)
+}
+
+/// `zetaBound sys`.
+fn zeta_bound<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+  max_log_degree: usize,
+) -> u128 {
+  circuits
+    .iter()
+    .map(|c| {
+      (0..=max_log_degree)
+        .map(|k| zeta_degree(c, pow2(k), pow2(k)))
+        .max()
+        .unwrap_or(0)
+    })
+    .max()
+    .unwrap_or(0)
+}
+
+/// `cosetBound sys`.
+fn coset_bound(
+  circuits: usize,
+  max_log_degree: usize,
+  log_blowup: usize,
+) -> u128 {
+  sat_mul(sat_mul(8, as_u128(circuits)), pow2(max_log_degree + log_blowup))
+}
+
+/// `shardItems`: the claims of a shard and one message per row and lookup of
+/// every circuit.
+fn shard_items<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+  max_log_degree: usize,
+  claims: u128,
+) -> u128 {
+  circuits.iter().fold(claims, |acc, c| {
+    sat_add(acc, sat_mul(pow2(max_log_degree), as_u128(c.graph.lookups.len())))
+  })
+}
+
+/// The longest lookup message of the circuits (`maxLookupLen`).
+fn max_lookup_len<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+) -> u128 {
+  circuits
+    .iter()
+    .flat_map(|c| c.graph.lookups.iter().map(|l| as_u128(l.args.len())))
+    .max()
+    .unwrap_or(0)
+}
+
+/// The `β`, `γ` lookup rounds of a key without pinning that admits batches of
+/// several shards: `Admissible.numericOk` at list size `1` and the full Aiur
+/// bounds, `2 · items ≤ ROUND_BUDGET` and `2 · items · len ≤ ROUND_BUDGET`,
+/// with `items = MAX_BATCH_SHARDS · (1 + 2^(32 − log_blowup) · lookups) +
+/// BATCH_MESSAGES`, `lookups` the lookups of all circuits and `len = max(3,
+/// longest lookup message)` (`StarkVerifier::assert_unpinned_shards`,
+/// `Ix.Cert.MultiStark.unpinnedRoundsOk`).
+pub fn unpinned_lookup_rounds_ok<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+  log_blowup: usize,
+) -> bool {
+  let max_log_degree = TWO_ADICITY.saturating_sub(log_blowup);
+  let items = sat_add(
+    sat_mul(
+      MAX_BATCH_SHARDS,
+      shard_items(circuits, max_log_degree, SHARD_CLAIMS),
+    ),
+    BATCH_MESSAGES,
+  );
+  let len = MIN_MESSAGE_LEN.max(max_lookup_len(circuits));
+  security_ok(sat_mul(2, items)) && security_ok(sat_mul(sat_mul(2, items), len))
+}
+
+/// `Admissible.numericOk p 3 L B sys`.
+fn numeric_ok<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+  max_log_degree: usize,
+  log_blowup: usize,
+  list_size: u128,
+  b: Bounds,
+) -> bool {
+  let items = sat_add(
+    sat_mul(b.shards, shard_items(circuits, max_log_degree, b.claims)),
+    b.messages,
+  );
+  let len = b.len.max(max_lookup_len(circuits));
+  security_ok(sat_mul(list_size, constraint_bound(circuits).saturating_sub(1)))
+    && security_ok(sat_add(
+      sat_mul(list_size, zeta_bound(circuits, max_log_degree)),
+      coset_bound(circuits.len(), max_log_degree, log_blowup),
+    ))
+    && security_ok(sat_mul(list_size, sat_mul(2, items)))
+    && security_ok(sat_mul(list_size, sat_mul(sat_mul(2, items), len)))
+    && bounds_max(circuits.len(), max_log_degree, b) < GOLDILOCKS_ORDER
+}
+
+/// `Admissible.boundsMax sys B`.
+fn bounds_max(circuits: usize, max_log_degree: usize, b: Bounds) -> u128 {
+  as_u128(circuits)
+    .max(as_u128(max_log_degree))
+    .max(b.shards)
+    .max(b.claims)
+    .max(b.messages)
+    .max(b.len)
+}
+
+/// `Admissible.pinningOk p 3 5 B sys` at the row budgets `budget`.
+fn pinning_ok<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+  max_log_degree: usize,
+  log_blowup: usize,
+  b: Bounds,
+  budget: BatchRowBudget,
+) -> bool {
+  let l = PINNED_LIST_SIZE;
+  let row_items = sat_add(
+    sat_add(sat_mul(b.shards, b.claims), budget.lookup_rows),
+    b.messages,
+  );
+  let len = b.len.max(max_lookup_len(circuits));
+  security_ok(sat_mul(l, constraint_bound(circuits).saturating_sub(1)))
+    && security_ok(sat_add(
+      sat_mul(l, zeta_bound(circuits, max_log_degree)),
+      coset_bound(circuits.len(), max_log_degree, log_blowup),
+    ))
+    && security_ok(sat_mul(PINNED_PAIRS, budget.rows))
+    && security_ok(sat_mul(2, row_items))
+    && security_ok(sat_mul(sat_mul(2, row_items), len))
+    && bounds_max(circuits.len(), max_log_degree, b) < GOLDILOCKS_ORDER
+}
+
+/// `plainPrefixLen`: the longest prefix of nodes reading neither a stage-2
+/// column nor a public value.
+fn plain_prefix_len<F>(nodes: &[Node<F>]) -> usize {
+  nodes
+    .iter()
+    .position(|n| match n {
+      Node::Var(col) => col.source == multi_stark::expr::Source::Stage2,
+      Node::Public(_) => true,
+      _ => false,
+    })
+    .unwrap_or(nodes.len())
+}
+
+/// `System.admissible`: `fixedOk`, `heightOk` and `lookupsPlainOk`.
+fn admissible<SC: ProofConfig>(
+  sys: &System<SC>,
+  max_log_degree: usize,
+) -> bool {
+  let fixed_ok = sys.circuits.iter().enumerate().all(|(ci, c)| {
+    sys.preprocessed_indices.get(ci).copied().flatten().is_some()
+      || c.preprocessed_width == 0
+  });
+  let height_ok = sys.circuits.iter().all(|c| {
+    let log = c.preprocessed_height.checked_ilog2().unwrap_or(0);
+    usize::try_from(log).is_ok_and(|log| log <= max_log_degree)
+  });
+  let lookups_plain_ok = sys.circuits.iter().all(|c| {
+    let k = plain_prefix_len(&c.graph.nodes);
+    c.graph.lookups.iter().all(|l| {
+      l.multiplicity.index() < k && l.args.iter().all(|a| a.index() < k)
+    })
+  });
+  fixed_ok && height_ok && lookups_plain_ok
+}
+
+/// The largest admissible row budgets of a key with these circuits
+/// (`aiurBoundsOf`): `ROWS_BUDGET`, and `lookup_rows_budget` at the longest
+/// message `max(3, longest lookup message)`. They do not depend on whether
+/// the key is accepted.
+pub fn row_budget<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+) -> BatchRowBudget {
+  BatchRowBudget {
+    rows: ROWS_BUDGET,
+    lookup_rows: lookup_rows_budget(
+      MIN_MESSAGE_LEN.max(max_lookup_len(circuits)),
+    ),
+  }
+}
+
+/// **Key acceptance** of `sys`: the row budgets and the result of every check
+/// at them.
+pub fn admission(sys: &System<GoldilocksBlake3V6Config>) -> Admission {
+  let log_blowup = sys.config.log_blowup();
+  let commitment =
+    CommitmentParameters { log_blowup, cap_height: sys.config.cap_height() };
+  let unique_decoding_128 = crate::security::provable_ud_millibits(
+    &commitment,
+    &sys.config.fri_parameters(),
+  )
+  .is_some_and(|mb| {
+    mb >= crate::security::MIN_PROVABLE_SECURITY_BITS_128 * 1000
+  });
+  let max_log_degree = TWO_ADICITY.saturating_sub(log_blowup);
+  let pinned = sys.config.stage_1_pinning();
+  let circuits = &sys.circuits;
+  let bounds = Bounds {
+    shards: MAX_BATCH_SHARDS,
+    claims: SHARD_CLAIMS,
+    messages: BATCH_MESSAGES,
+    len: MIN_MESSAGE_LEN.max(max_lookup_len(circuits)),
+  };
+  let budget = row_budget(circuits);
+  Admission {
+    budget,
+    admissible: admissible(sys, max_log_degree),
+    numeric_ok: if unique_decoding_128 {
+      numeric_ok(circuits, max_log_degree, log_blowup, 1, bounds)
+    } else {
+      let one_shard = Bounds { shards: 1, messages: 0, ..bounds };
+      numeric_ok(
+        circuits,
+        max_log_degree,
+        log_blowup,
+        PINNED_LIST_SIZE,
+        one_shard,
+      )
+    },
+    unique_decoding_128,
+    pinning_ok: pinning_ok(
+      circuits,
+      max_log_degree,
+      log_blowup,
+      bounds,
+      budget,
+    ),
+    main_width_ok: circuits.iter().all(|c| c.main_width > 0),
+    pinned,
+  }
+}
+
+/// The row budgets of an accepted key, or why the key is not accepted.
+pub fn admitted_budget(
+  sys: &System<GoldilocksBlake3V6Config>,
+) -> Result<BatchRowBudget, String> {
+  let a = admission(sys);
+  if !a.accepted() {
+    return Err(format!(
+      "verifying key not accepted: admissible {}, numeric {}, pinning {}, \
+       main width {}",
+      a.admissible, a.numeric_ok, a.pinning_ok, a.main_width_ok
+    ));
+  }
+  Ok(a.budget)
+}
+
+/// The row sums of a batch over its headers, each an activation bitmap and
+/// the log trace heights of the active circuits (`Admissible.preambleRows`
+/// with weights `1` and the lookups of the circuit): `(Σ 2^k, Σ 2^k ·
+/// lookups)` over the pairs (shard, active circuit). A missing log height
+/// reads `0` and a missing circuit has no lookups, as in Lean. Saturating.
+pub fn row_sums<'h, F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+  headers: impl IntoIterator<Item = (&'h [bool], &'h [u8])>,
+) -> (u128, u128) {
+  let mut rows = 0u128;
+  let mut lookup_rows = 0u128;
+  for (active, log_degrees) in headers {
+    let pairs =
+      active.iter().enumerate().filter_map(|(ci, &on)| on.then_some(ci));
+    for (pos, ci) in pairs.enumerate() {
+      let height =
+        pow2(usize::from(log_degrees.get(pos).copied().unwrap_or(0)));
+      let lookups =
+        circuits.get(ci).map_or(0, |c| as_u128(c.graph.lookups.len()));
+      rows = sat_add(rows, height);
+      lookup_rows = sat_add(lookup_rows, sat_mul(height, lookups));
+    }
+  }
+  (rows, lookup_rows)
+}
+
+/// **The row-budget check of a batch** (`Admissible.rowBudgetOk` at the key's
+/// bounds): for a pinned key, every log trace height of the headers is at
+/// most `32 − log_blowup` and the row sums are within the key's budgets; fails
+/// for a pinned key that is not accepted. A key without pinning has no row
+/// budgets ([`check_batch`]).
+pub fn check_row_budget<'h>(
+  sys: &System<GoldilocksBlake3V6Config>,
+  headers: impl IntoIterator<Item = (&'h [bool], &'h [u8])> + Clone,
+) -> Result<(), String> {
+  if !sys.config.stage_1_pinning() {
+    return Ok(());
+  }
+  let budget = admitted_budget(sys)?;
+  let max_log_degree = TWO_ADICITY.saturating_sub(sys.config.log_blowup());
+  if headers
+    .clone()
+    .into_iter()
+    .any(|(_, lds)| lds.iter().any(|&k| usize::from(k) > max_log_degree))
+  {
+    return Err("batch log trace height exceeds the largest supported".into());
+  }
+  let (rows, lookup_rows) = row_sums(&sys.circuits, headers);
+  if rows > budget.rows || lookup_rows > budget.lookup_rows {
+    return Err(format!(
+      "batch exceeds the key's row budget: rows {rows} (budget {}), lookup \
+       rows {lookup_rows} (budget {})",
+      budget.rows, budget.lookup_rows
+    ));
+  }
+  Ok(())
+}
+
+/// **The size rule of a batch of `sys`**, read off its shard headers: under a
+/// pinned key the row budgets ([`check_row_budget`]), under a key without
+/// pinning one shard unless the parameters reach 128 unique-decoding query
+/// bits and the key's lookup rounds hold at `MAX_BATCH_SHARDS` shards
+/// ([`crate::security::check_unpinned_batch`]).
+pub fn check_batch<'h>(
+  sys: &System<GoldilocksBlake3V6Config>,
+  headers: impl IntoIterator<Item = (&'h [bool], &'h [u8])> + Clone,
+) -> Result<(), String> {
+  if sys.config.stage_1_pinning() {
+    return check_row_budget(sys, headers);
+  }
+  let commitment = CommitmentParameters {
+    log_blowup: sys.config.log_blowup(),
+    cap_height: sys.config.cap_height(),
+  };
+  crate::security::check_unpinned_batch(
+    &sys.circuits,
+    &commitment,
+    &sys.config.fri_parameters(),
+    headers.into_iter().count(),
+  )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  use crate::{from_bytes, to_bytes};
+  use multi_stark::{
+    expr::Expr,
+    lookup::Lookup,
+    system::CircuitInputs,
+    types::{
+      CommitmentParameters, FriParameters, GoldilocksBlake3V6Config, Val,
+    },
+  };
+  use std::path::PathBuf;
+
+  struct VectorKey {
+    bytes: Vec<u8>,
+    system: System<GoldilocksBlake3V6Config>,
+  }
+
+  /// A key of `circuits` circuits with `lookups` lookups of `len` arguments
+  /// each, at `(log_blowup, num_queries, query PoW)`.
+  fn synthetic_key(
+    circuits: usize,
+    lookups: usize,
+    len: usize,
+    (log_blowup, num_queries, query_pow): (usize, usize, usize),
+    pinned: bool,
+  ) -> VectorKey {
+    let cp = CommitmentParameters { log_blowup, cap_height: 0 };
+    let fp = FriParameters {
+      log_final_poly_len: 0,
+      max_log_arity: 1,
+      num_queries,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: query_pow,
+    };
+    let width = 4;
+    let inputs: Vec<CircuitInputs<Val>> = (0..circuits)
+      .map(|ci| CircuitInputs {
+        main_width: width,
+        constraints: vec![Expr::main(0) * Expr::main(1) - Expr::main(2)],
+        lookups: (0..lookups)
+          .map(|li| {
+            Lookup::push(
+              Expr::main(3),
+              (0..len)
+                .map(|ai| {
+                  Expr::main(u32::try_from((ci + li + ai) % width).unwrap())
+                })
+                .collect(),
+            )
+          })
+          .collect(),
+        ..Default::default()
+      })
+      .collect();
+    let system = System::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(pinned),
+      inputs,
+    )
+    .0;
+    let bytes = to_bytes(&system, cp, fp);
+    let system = if pinned {
+      from_bytes(&bytes).expect("decode pinned budget vector").0
+    } else {
+      // Keep testing the generic unpinned budget arithmetic against Lean's
+      // vectors, while checking that recursive key admission rejects them.
+      let error = from_bytes(&bytes).err().expect("accepted unpinned vector");
+      assert!(error.contains("stage-1 pinning flag"), "{error}");
+      system
+    };
+    VectorKey { bytes, system }
+  }
+
+  /// The vector keys; the native Lean suite checks the same keys and
+  /// numbers (`Tests/Fixtures/MultiStark/admission`).
+  fn vectors() -> Vec<(&'static str, VectorKey)> {
+    let v6 = (2, 128, 20);
+    vec![
+      ("one_circuit", synthetic_key(1, 1, 3, v6, true)),
+      ("four_by_256_len16", synthetic_key(4, 256, 16, v6, true)),
+      ("sixteen_by_512_len32", synthetic_key(16, 512, 32, v6, true)),
+      ("four_by_1024_len48", synthetic_key(4, 1024, 48, v6, true)),
+      ("unpinned_ud_160", synthetic_key(4, 256, 16, (2, 160, 20), false)),
+      ("unpinned_johnson", synthetic_key(4, 256, 16, v6, false)),
+      ("unpinned_ud_160_wide", synthetic_key(16, 512, 32, (2, 160, 20), false)),
+    ]
+  }
+
+  fn fixture_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+      .join("../../Tests/Fixtures/MultiStark/admission")
+  }
+
+  fn check_or_regen(path: &std::path::Path, bytes: &[u8], what: &str) {
+    if std::env::var_os("IX_REGEN_FIXTURES").is_some() {
+      std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+      std::fs::write(path, bytes).unwrap();
+    } else {
+      assert_eq!(std::fs::read(path).unwrap(), bytes, "{what}");
+    }
+  }
+
+  /// The admitted row budgets of the vector keys, the same on both sides:
+  /// regenerate with `IX_REGEN_FIXTURES=1`.
+  #[test]
+  fn cross_language_row_budgets() {
+    let dir = fixture_dir();
+    let mut table = String::new();
+    for (name, key) in vectors() {
+      check_or_regen(&dir.join(format!("{name}.bin")), &key.bytes, name);
+      let a = admission(&key.system);
+      table.push_str(&format!(
+        "{name} {} {} {}\n",
+        a.budget.rows,
+        a.budget.lookup_rows,
+        a.accepted()
+      ));
+    }
+    check_or_regen(&dir.join("vectors.txt"), table.as_bytes(), "vectors.txt");
+  }
+
+  /// `(key, shards, log height)`: batches of `shards` headers, each with
+  /// every circuit active at `2^log` rows. `four_by_1024_len48` at `2^30`
+  /// rows admits `32767` shards (`⌊(⌊ROUND_BUDGET / 96⌋ − 196608) / 2^42⌋`),
+  /// so `32768` is over its lookup-row budget.
+  fn batch_vectors() -> Vec<(&'static str, usize, u8)> {
+    vec![
+      ("one_circuit", 65536, 30),
+      ("sixteen_by_512_len32", 1024, 23),
+      ("four_by_1024_len48", 32767, 30),
+      ("four_by_1024_len48", 32768, 30),
+      ("four_by_1024_len48", 2, 31),
+      ("unpinned_ud_160", 65536, 30),
+      ("unpinned_johnson", 1, 30),
+      ("unpinned_johnson", 2, 20),
+      ("unpinned_ud_160_wide", 1, 20),
+      ("unpinned_ud_160_wide", 2, 20),
+    ]
+  }
+
+  /// The row sums and the budget check of `batch_vectors`, the same on both
+  /// sides, including a batch over the budget and one over the largest
+  /// trace height: regenerate with `IX_REGEN_FIXTURES=1`.
+  #[test]
+  fn cross_language_batch_budgets() {
+    let keys: std::collections::HashMap<_, _> = vectors().into_iter().collect();
+    let mut table = String::new();
+    for (name, shards, log) in batch_vectors() {
+      let system = &keys[name].system;
+      let n = system.circuits.len();
+      let headers = vec![(vec![true; n], vec![log; n]); shards];
+      let views = headers.iter().map(|(a, l)| (a.as_slice(), l.as_slice()));
+      let (rows, lookup_rows) = row_sums(&system.circuits, views.clone());
+      let within = check_batch(system, views).is_ok();
+      table.push_str(&format!(
+        "{name} {shards} {log} {rows} {lookup_rows} {within}\n"
+      ));
+    }
+    assert!(table.contains(
+      "four_by_1024_len48 32767 30 140733193388032 144110790029344768 true"
+    ));
+    assert!(table.contains(
+      "four_by_1024_len48 32768 30 140737488355328 144115188075855872 false"
+    ));
+    assert!(
+      table
+        .contains("four_by_1024_len48 2 31 17179869184 17592186044416 false")
+    );
+    let verdict = |prefix: &str| {
+      table
+        .lines()
+        .find(|l| l.starts_with(prefix))
+        .and_then(|l| l.rsplit(' ').next())
+        .map(str::to_owned)
+    };
+    assert_eq!(verdict("unpinned_ud_160 65536 30 ").as_deref(), Some("true"));
+    assert_eq!(verdict("unpinned_johnson 1 30 ").as_deref(), Some("true"));
+    assert_eq!(verdict("unpinned_johnson 2 20 ").as_deref(), Some("false"));
+    assert_eq!(verdict("unpinned_ud_160_wide 1 20 ").as_deref(), Some("true"));
+    assert_eq!(verdict("unpinned_ud_160_wide 2 20 ").as_deref(), Some("false"));
+    check_or_regen(
+      &fixture_dir().join("batches.txt"),
+      table.as_bytes(),
+      "batches.txt",
+    );
+  }
+
+  #[test]
+  fn budgets_are_the_largest_admissible() {
+    assert_eq!(ROWS_BUDGET, 1_383_505_804_561_848_730);
+    for len in [3u128, 16, 48, 163, 1 << 20] {
+      let budget = lookup_rows_budget(len);
+      let items = |lr: u128| FIXED_ITEMS + lr;
+      assert!(2 * items(budget) * len <= ROUND_BUDGET, "{len}");
+      assert!(2 * items(budget + 1) * len > ROUND_BUDGET, "{len}");
+    }
+    const {
+      assert!(PINNED_PAIRS * ROWS_BUDGET <= ROUND_BUDGET);
+      assert!(PINNED_PAIRS * (ROWS_BUDGET + 1) > ROUND_BUDGET);
+    }
+    assert_eq!(lookup_rows_budget(u128::MAX / 4), 0);
+  }
+
+  /// `"field":value` for every occurrence of `field` in a flat JSON text.
+  fn json_numbers(text: &str, field: &str) -> Vec<u128> {
+    let key = format!("\"{field}\":");
+    text
+      .match_indices(&key)
+      .map(|(i, _)| {
+        let rest = &text[i + key.len()..];
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap();
+        rest[..end].parse().unwrap()
+      })
+      .collect()
+  }
+
+  /// The IxVM key's budgets from its statistics at `2^23` rows
+  /// (`Tests/Fixtures/fri-security/ixvm-2p23.json`: 247 circuits, 3871
+  /// lookups, longest message 140), and how many shards of that height they
+  /// admit.
+  #[test]
+  fn ixvm_budgets() {
+    let text = std::fs::read_to_string(
+      PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../Tests/Fixtures/fri-security/ixvm-2p23.json"),
+    )
+    .unwrap();
+    let lookups = json_numbers(&text, "lookups");
+    let heights = json_numbers(&text, "height");
+    let widths = json_numbers(&text, "max_lookup_width");
+    assert_eq!((lookups.len(), heights.len(), widths.len()), (247, 247, 247));
+    assert_eq!(lookups.iter().sum::<u128>(), 3_871);
+    let len = widths.iter().copied().max().unwrap().max(MIN_MESSAGE_LEN);
+    assert_eq!(len, 140);
+    let budget = lookup_rows_budget(len);
+    assert_eq!(ROUND_BUDGET / (2 * len), 49_410_921_591_494_597);
+    assert_eq!(budget, 49_410_921_591_297_989);
+    // Every circuit at `2^23` rows.
+    let full = 3_871u128 << 23;
+    assert_eq!(budget / full, 1_521_632);
+    assert_eq!(ROWS_BUDGET / (247u128 << 23), 667_719_611);
+    // The fixture's heights (fixed tables at their own height).
+    let shard: u128 = lookups.iter().zip(&heights).map(|(l, h)| l * h).sum();
+    let rows: u128 = heights.iter().sum();
+    let fit = (budget / shard).min(ROWS_BUDGET / rows);
+    assert!(fit >= 1_521_632, "{fit}");
+    eprintln!(
+      "ixvm: lookup-row budget {budget}, per full shard {full} (fixture {shard}), \
+       rows {rows}; shards: lookup {}, rows {}, fixture {fit}, MAX_BATCH_ROWS {}",
+      budget / full,
+      ROWS_BUDGET / (247u128 << 23),
+      (1u128 << 39) / rows
+    );
+  }
+}

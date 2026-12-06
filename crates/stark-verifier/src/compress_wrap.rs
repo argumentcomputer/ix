@@ -4,20 +4,24 @@
 //! arguments bind both byte strings, so the compression key can remain fixed
 //! while a caller independently authorizes another root key and statement.
 use aiur::{
-  artifact::Package,
-  bytecode::CheckedProgram,
+  artifact::{EXECUTION_MAGIC, ExecutionPackage, PACKAGE_MAGIC, Package},
+  bytecode::{CheckedProgram, Program as RawProgram, Type},
   field::{FieldBackend, NativeField},
+  hints::{HintChannels, PreparedHints},
+  library::{advice::Advice, io::StreamAdvice},
+  maps::MapOverrides,
   trace::{
     TracePlan,
     stark::{
-      Backend, BatchProof, Parameters, VerifyingKey,
+      Backend, BatchProof, LookupGroupPolicy, Parameters, RomLayout,
+      VerifyingKey, rom_lanes,
       wide::{CrossCheck, Export, WideBackend},
     },
   },
 };
 use multi_stark::{
   p3_field::{PrimeCharacteristicRing, PrimeField64},
-  types::Val,
+  types::{CommitmentParameters, FriParameters, Val},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -85,6 +89,25 @@ impl Input {
     expected_claims: &[Vec<Val>],
     proof: &[u8],
   ) -> Result<Self, String> {
+    Self::new_with_shape(
+      key,
+      expected_key_digest,
+      expected_claims,
+      proof,
+      stark_key::security::ShapeLimits::BINARY,
+    )
+  }
+
+  /// Like [`Self::new`], decoding `key` under an explicit FRI shape limit
+  /// (e.g. 8-ary `max_log_arity <= 3, log_final_poly_len <= 8` for multi-hop
+  /// outer recursion).
+  pub fn new_with_shape(
+    key: &[u8],
+    expected_key_digest: [u8; 32],
+    expected_claims: &[Vec<Val>],
+    proof: &[u8],
+    shape: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
     if blake3::hash(key).as_bytes() != &expected_key_digest {
       return Err(
         "compression wrapper root key differs from the trusted pin".into(),
@@ -93,7 +116,7 @@ impl Input {
     if expected_claims.is_empty() {
       return Err("compression wrapper needs an expected root claim".into());
     }
-    let verifying_key = VerifyingKey::from_bytes(key)?;
+    let verifying_key = VerifyingKey::from_bytes_with_shape(key, shape)?;
     let decoded =
       BatchProof::from_bytes(proof).map_err(|error| error.to_string())?;
     if decoded.to_bytes().map_err(|error| error.to_string())? != proof {
@@ -120,6 +143,22 @@ impl Input {
     Self::new(key, expected_key_digest, &decode_claims(expected_claims)?, proof)
   }
 
+  pub fn from_bytes_with_shape(
+    key: &[u8],
+    expected_key_digest: [u8; 32],
+    expected_claims: &[u8],
+    proof: &[u8],
+    shape: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
+    Self::new_with_shape(
+      key,
+      expected_key_digest,
+      &decode_claims(expected_claims)?,
+      proof,
+      shape,
+    )
+  }
+
   pub const fn statement(&self) -> &Statement {
     &self.statement
   }
@@ -141,9 +180,13 @@ impl Input {
   }
 
   pub fn invocation(&self) -> crate::Invocation {
+    self.invocation_for(ENTRY)
+  }
+
+  pub fn invocation_for(&self, entry: &str) -> crate::Invocation {
     let mut invocation =
       crate::invocation(&self.key, &self.claims_bytes, &self.proof);
-    invocation.entry = ENTRY.into();
+    invocation.entry = entry.into();
     invocation.args = self.statement.arguments().to_vec();
     invocation
   }
@@ -244,24 +287,29 @@ pub struct LayoutConfig {
 }
 
 impl LayoutConfig {
-  /// Check the configuration's internal consistency and that it names this
-  /// wrapper artifact and key.
-  pub fn check(&self, wrapper: &Wrapper) -> Result<(), String> {
+  /// Check the package and layout pins before exporting circuits or building a key.
+  pub fn check_pins(&self, artifact_digest: &[u8; 32]) -> Result<(), String> {
     if self.format != LAYOUT_CONFIG_FORMAT {
       return Err("unknown compression wrapper layout format".into());
     }
-    if self.artifact_blake3
-      != blake3::Hash::from(wrapper.artifact_digest).to_hex().as_str()
-    {
-      return Err(
-        "compression wrapper layout names another wrapper artifact".into(),
-      );
+    let actual = blake3::Hash::from(*artifact_digest);
+    if self.artifact_blake3 != actual.to_hex().as_str() {
+      return Err(format!(
+        "compression wrapper artifact BLAKE3 {actual} differs from the layout pin {}",
+        self.artifact_blake3
+      ));
     }
     if self.layout_blake3
       != blake3::Hash::from(self.layout.blake3()?).to_hex().as_str()
     {
       return Err("compression wrapper layout digest mismatch".into());
     }
+    Ok(())
+  }
+
+  /// Check the pins and the built wrapper's key and geometry.
+  pub fn check(&self, wrapper: &Wrapper) -> Result<(), String> {
+    self.check_pins(wrapper.artifact_digest())?;
     wrapper.validate_layout(&self.layout)
   }
 }
@@ -300,6 +348,8 @@ macro_rules! circuits {
 /// The trusted generic recursion artifact and its proving backend.
 pub struct Wrapper {
   program: Arc<Program>,
+  entry: String,
+  advice_program: Option<RawProgram>,
   backend: Circuits,
   artifact_digest: [u8; 32],
   key: Vec<u8>,
@@ -343,6 +393,91 @@ impl WideExporter for Exporter {
   }
 }
 
+const WIDE_COMPLETE_FORMAT: &str = "ix-wide-export-complete-v1";
+
+static WIDE_STAGING_SEQ: std::sync::atomic::AtomicU64 =
+  std::sync::atomic::AtomicU64::new(0);
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WideCompleteMarker {
+  format: String,
+  key: String,
+  binary_blake3: String,
+  input_blake3: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  artifact_blake3: Option<String>,
+  layout_blake3: String,
+  fixed_blake3: String,
+}
+
+fn sync_path(path: &Path) -> Result<(), String> {
+  let target = if path.as_os_str().is_empty() { Path::new(".") } else { path };
+  std::fs::File::open(target)
+    .and_then(|f| f.sync_all())
+    .map_err(|e| format!("{}: {e}", target.display()))
+}
+
+fn write_synced_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+  use std::io::Write;
+  let mut file = std::fs::OpenOptions::new()
+    .write(true)
+    .create_new(true)
+    .open(path)
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+  file.write_all(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+  file.sync_all().map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn blake3_file(path: &Path) -> Result<String, String> {
+  let mut file = std::fs::File::open(path)
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+  let mut hasher = blake3::Hasher::new();
+  std::io::copy(&mut file, &mut hasher)
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+  Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn check_wide_input_artifact(
+  input: &[u8],
+  base_dir: &Path,
+) -> Result<Option<String>, String> {
+  let Ok(value) = serde_json::from_slice::<serde_json::Value>(input) else {
+    return Ok(None);
+  };
+  let Some(obj) = value.as_object() else {
+    return Ok(None);
+  };
+  let artifact_path_str = obj.get("artifact").and_then(|v| v.as_str());
+  let artifact_pin_str = obj.get("artifact_blake3").and_then(|v| v.as_str());
+  match (artifact_path_str, artifact_pin_str) {
+    (Some(_), None) => Err(
+      "wide export input references an artifact without an artifact_blake3 pin"
+        .into(),
+    ),
+    (_, Some(pin)) => {
+      if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("invalid wide export artifact_blake3 pin: {pin}"));
+      }
+      let normalized = pin.to_ascii_lowercase();
+      if let Some(rel) = artifact_path_str {
+        let p = Path::new(rel);
+        let resolved =
+          if p.is_absolute() { p.to_path_buf() } else { base_dir.join(p) };
+        let actual = blake3_file(&resolved)?;
+        if actual != normalized {
+          return Err(format!(
+            "wide export artifact {} BLAKE3 {actual} differs from pinned {normalized}",
+            resolved.display()
+          ));
+        }
+      }
+      Ok(Some(normalized))
+    },
+    (None, None) => Ok(None),
+  }
+}
+
 impl Exporter {
   pub fn from_env() -> Result<Self, String> {
     let var = |name: &str| {
@@ -358,22 +493,123 @@ impl Exporter {
 
   /// The artifact's bytes at a path named by their digest, for the exporter.
   fn artifact(&self, bytes: &[u8], digest: &str) -> Result<PathBuf, String> {
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+      return Err(format!(
+        "wide export artifact digest must be 64 ASCII hex chars, got {digest:?}"
+      ));
+    }
+    let actual = blake3::hash(bytes).to_hex().to_string();
+    if actual != digest.to_ascii_lowercase() {
+      return Err(format!(
+        "wide export artifact bytes BLAKE3 {actual} differ from declared digest {digest}"
+      ));
+    }
     let directory = self.cache.join("artifacts");
-    let path = directory.join(format!("{digest}.ixa"));
+    let path = directory.join(format!("{actual}.ixa"));
     if std::fs::read(&path).is_ok_and(|stored| stored == bytes) {
-      return Ok(path);
+      return std::path::absolute(&path).map_err(|e| e.to_string());
     }
     std::fs::create_dir_all(&directory)
       .map_err(|e| format!("{}: {e}", directory.display()))?;
-    let staging = directory.join(format!(".{digest}.{}", std::process::id()));
-    std::fs::write(&staging, bytes)
-      .and_then(|()| std::fs::rename(&staging, &path))
-      .map_err(|e| format!("{}: {e}", path.display()))?;
+    let seq =
+      WIDE_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging =
+      directory.join(format!(".{actual}.{}.{seq}", std::process::id()));
+    let write_res = write_synced_new(&staging, bytes).and_then(|()| {
+      std::fs::rename(&staging, &path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+    });
+    if let Err(err) = write_res {
+      let _ = std::fs::remove_file(&staging);
+      return Err(err);
+    }
+    sync_path(&directory)?;
     std::path::absolute(&path).map_err(|e| e.to_string())
   }
 
+  /// Verify an existing cache entry's authenticated `complete` sentinel and
+  /// return the verified `(layout.json, fixed.bin)` bytes. Refuses empty,
+  /// malformed, mismatched, or tampered cache entries fail-closed.
+  fn read_verified_entry(
+    entry: &Path,
+    key: &str,
+    binary_blake3: &str,
+    input_blake3: &str,
+  ) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let read =
+      |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let complete_path = entry.join("complete");
+    let raw = read(&complete_path)?;
+    if raw.is_empty() {
+      return Err(format!(
+        "{}: unauthenticated empty complete marker; refusing stale cache entry",
+        complete_path.display()
+      ));
+    }
+    let marker: WideCompleteMarker =
+      serde_json::from_slice(&raw).map_err(|e| {
+        format!(
+          "{}: malformed complete marker ({e}); refusing cache entry",
+          complete_path.display()
+        )
+      })?;
+    if marker.format != WIDE_COMPLETE_FORMAT {
+      return Err(format!(
+        "{}: unsupported complete marker format {:?}",
+        complete_path.display(),
+        marker.format
+      ));
+    }
+    if marker.key != key
+      || marker.binary_blake3 != binary_blake3
+      || marker.input_blake3 != input_blake3
+    {
+      return Err(format!(
+        "{}: complete marker metadata differs from requested export",
+        complete_path.display()
+      ));
+    }
+    let stored_input = read(&entry.join("input.json"))?;
+    let actual_input = blake3::hash(&stored_input).to_hex().to_string();
+    if actual_input != marker.input_blake3 {
+      return Err(format!(
+        "{}: input.json BLAKE3 {actual_input} differs from complete marker {}",
+        entry.display(),
+        marker.input_blake3
+      ));
+    }
+    let expected_artifact = check_wide_input_artifact(&stored_input, entry)?;
+    if marker.artifact_blake3 != expected_artifact {
+      return Err(format!(
+        "{}: complete marker artifact_blake3 differs from input",
+        complete_path.display()
+      ));
+    }
+    let layout = read(&entry.join("layout.json"))?;
+    let actual_layout = blake3::hash(&layout).to_hex().to_string();
+    if actual_layout != marker.layout_blake3 {
+      return Err(format!(
+        "{}: layout.json BLAKE3 {actual_layout} differs from complete marker {}",
+        entry.display(),
+        marker.layout_blake3
+      ));
+    }
+    let fixed = read(&entry.join("fixed.bin"))?;
+    let actual_fixed = blake3::hash(&fixed).to_hex().to_string();
+    if actual_fixed != marker.fixed_blake3 {
+      return Err(format!(
+        "{}: fixed.bin BLAKE3 {actual_fixed} differs from complete marker {}",
+        entry.display(),
+        marker.fixed_blake3
+      ));
+    }
+    Ok((layout, fixed))
+  }
+
   /// The layout and fixed file of `input`, exported once per exporter
-  /// binary and input.
+  /// binary and input. Cache hits verify BLAKE3 digests of `input.json`,
+  /// referenced `artifact_blake3`, `layout.json`, and `fixed.bin` recorded in
+  /// the `complete` sentinel.
   pub fn export(
     &self,
     input: &serde_json::Value,
@@ -381,50 +617,105 @@ impl Exporter {
     let read =
       |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let input = serde_json::to_vec_pretty(input).map_err(|e| e.to_string())?;
+    let binary_hash = blake3::hash(&read(&self.binary)?);
+    let input_hash = blake3::hash(&input);
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"ix/wide-export-cache/v1\0");
-    hasher.update(blake3::hash(&read(&self.binary)?).as_bytes());
-    hasher.update(blake3::hash(&input).as_bytes());
-    let entry = self.cache.join(hasher.finalize().to_hex().as_str());
-    if entry.join("complete").is_file() {
-      return Ok((
-        read(&entry.join("layout.json"))?,
-        read(&entry.join("fixed.bin"))?,
-      ));
+    hasher.update(binary_hash.as_bytes());
+    hasher.update(input_hash.as_bytes());
+    let key = hasher.finalize().to_hex().to_string();
+    let binary_blake3 = binary_hash.to_hex().to_string();
+    let input_blake3 = input_hash.to_hex().to_string();
+    let entry = self.cache.join(&key);
+    if entry.exists() {
+      return Self::read_verified_entry(
+        &entry,
+        &key,
+        &binary_blake3,
+        &input_blake3,
+      );
     }
     std::fs::create_dir_all(&self.cache)
       .map_err(|e| format!("{}: {e}", self.cache.display()))?;
+    let seq =
+      WIDE_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let staging = self.cache.join(format!(
-      ".tmp-{}-{}",
+      ".tmp-{}-{seq}-{}",
       std::process::id(),
       std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos())
     ));
     let io = |e: std::io::Error| format!("{}: {e}", staging.display());
-    std::fs::create_dir_all(&staging).map_err(io)?;
-    std::fs::write(staging.join("input.json"), &input).map_err(io)?;
-    let log = std::fs::File::create(staging.join("export.log")).map_err(io)?;
-    let status = std::process::Command::new(&self.binary)
-      .arg(staging.join("input.json"))
-      .arg(staging.join("layout.json"))
-      .arg(staging.join("fixed.bin"))
-      .stderr(log)
-      .status()
-      .map_err(|e| format!("{}: {e}", self.binary.display()))?;
-    if !status.success() {
-      return Err(format!(
-        "{} failed ({status}); see {}",
-        self.binary.display(),
-        staging.join("export.log").display()
-      ));
-    }
-    std::fs::write(staging.join("complete"), b"").map_err(io)?;
+    std::fs::create_dir(&staging).map_err(io)?;
+    let staged_res = (|| -> Result<(Vec<u8>, Vec<u8>), String> {
+      let input_path = staging.join("input.json");
+      write_synced_new(&input_path, &input)?;
+      let artifact_blake3 = check_wide_input_artifact(&input, &staging)?;
+      let log_path = staging.join("export.log");
+      let log = std::fs::File::create(&log_path).map_err(io)?;
+      let status = std::process::Command::new(&self.binary)
+        .arg(&input_path)
+        .arg(staging.join("layout.json"))
+        .arg(staging.join("fixed.bin"))
+        .stderr(log)
+        .status()
+        .map_err(|e| format!("{}: {e}", self.binary.display()))?;
+      if !status.success() {
+        let stderr_snippet = std::fs::read(&log_path)
+          .ok()
+          .map(|b| {
+            let take = b.len().min(1024);
+            String::from_utf8_lossy(&b[..take]).trim().to_owned()
+          })
+          .filter(|s| !s.is_empty());
+        return Err(match stderr_snippet {
+          Some(msg) => {
+            format!("{} failed ({status}): {msg}", self.binary.display())
+          },
+          None => format!("{} failed ({status})", self.binary.display()),
+        });
+      }
+      let layout_path = staging.join("layout.json");
+      let fixed_path = staging.join("fixed.bin");
+      let layout = read(&layout_path)?;
+      let fixed = read(&fixed_path)?;
+      sync_path(&layout_path)?;
+      sync_path(&fixed_path)?;
+      let marker = WideCompleteMarker {
+        format: WIDE_COMPLETE_FORMAT.to_owned(),
+        key: key.clone(),
+        binary_blake3: binary_blake3.clone(),
+        input_blake3: input_blake3.clone(),
+        artifact_blake3,
+        layout_blake3: blake3::hash(&layout).to_hex().to_string(),
+        fixed_blake3: blake3::hash(&fixed).to_hex().to_string(),
+      };
+      let marker_bytes =
+        serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?;
+      write_synced_new(&staging.join("complete"), &marker_bytes)?;
+      sync_path(&staging)?;
+      Ok((layout, fixed))
+    })();
+    let (layout, fixed) = match staged_res {
+      Ok(outputs) => outputs,
+      Err(err) => {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(err);
+      },
+    };
     if std::fs::rename(&staging, &entry).is_err() {
-      // Another process published this entry first.
+      // Another thread or process published this entry first; verify its sentinel too.
       let _ = std::fs::remove_dir_all(&staging);
+      return Self::read_verified_entry(
+        &entry,
+        &key,
+        &binary_blake3,
+        &input_blake3,
+      );
     }
-    Ok((read(&entry.join("layout.json"))?, read(&entry.join("fixed.bin"))?))
+    sync_path(&self.cache)?;
+    Ok((layout, fixed))
   }
 }
 
@@ -506,12 +797,33 @@ impl Wrapper {
     parameters: Parameters,
     device: Option<i32>,
   ) -> Result<Self, String> {
+    Self::from_bytes_with_entry(
+      bytes,
+      artifact_pin,
+      key_pin,
+      parameters,
+      device,
+      ENTRY,
+    )
+  }
+
+  /// [`Self::from_bytes`] selecting a custom entry point (e.g., `"Prog::main0"`
+  /// for an `ixcc-aiur` compiled wrapper circuit).
+  pub fn from_bytes_with_entry(
+    bytes: &[u8],
+    artifact_pin: &[u8; 32],
+    key_pin: &[u8; 32],
+    parameters: Parameters,
+    device: Option<i32>,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
     if blake3::hash(bytes).as_bytes() != artifact_pin {
       return Err(
         "compression wrapper artifact differs from the trusted pin".into(),
       );
     }
-    let wrapper = Self::new(Package::decode(bytes)?, parameters, device)?;
+    let wrapper =
+      Self::new_with_entry(Package::decode(bytes)?, parameters, device, entry)?;
     if wrapper.key_digest() != key_pin {
       return Err(
         "compression wrapper key differs from the trusted pin".into(),
@@ -528,17 +840,34 @@ impl Wrapper {
     device: Option<i32>,
     layout: &Layout,
   ) -> Result<Self, String> {
+    Self::for_layout_entry(package, parameters, device, layout, ENTRY)
+  }
+
+  /// [`Self::for_layout`] selecting a custom entry point.
+  pub fn for_layout_entry(
+    package: Package,
+    parameters: Parameters,
+    device: Option<i32>,
+    layout: &Layout,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
     match layout.lowering.as_deref() {
-      Some(LEAN_LOWERING) => Self::for_layout_with(
+      Some(LEAN_LOWERING) => Self::for_layout_with_entry(
         package,
         parameters,
         device,
         layout,
         &Exporter::from_env()?,
+        entry,
       ),
-      _ => {
-        Self::for_layout_with(package, parameters, device, layout, &NoExporter)
-      },
+      _ => Self::for_layout_with_entry(
+        package,
+        parameters,
+        device,
+        layout,
+        &NoExporter,
+        entry,
+      ),
     }
   }
 
@@ -550,14 +879,31 @@ impl Wrapper {
     layout: &Layout,
     exporter: &dyn WideExporter,
   ) -> Result<Self, String> {
+    Self::for_layout_with_entry(
+      package, parameters, device, layout, exporter, ENTRY,
+    )
+  }
+
+  /// [`Self::for_layout_with`] selecting a custom entry point (e.g.,
+  /// `"Prog::main0"` or [`ENTRY`]).
+  pub fn for_layout_with_entry(
+    package: Package,
+    parameters: Parameters,
+    device: Option<i32>,
+    layout: &Layout,
+    exporter: &dyn WideExporter,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
+    let entry = entry.into();
     let wrapper = match layout.lowering.as_deref() {
-      None => Self::new(package, parameters, device)?,
-      Some(LEAN_LOWERING) => Self::lean_with(
+      None => Self::new_with_entry(package, parameters, device, entry)?,
+      Some(LEAN_LOWERING) => Self::lean_with_entry(
         package,
         parameters,
         device,
         Capacities::Lean(&layout.log_heights),
         exporter,
+        entry,
       )?,
       Some(other) => return Err(format!("unknown wrapper lowering {other:?}")),
     };
@@ -574,13 +920,39 @@ impl Wrapper {
     device: Option<i32>,
     layout: &Layout,
   ) -> Result<Self, String> {
+    Self::from_bytes_for_layout_with_entry(
+      bytes,
+      artifact_pin,
+      key_pin,
+      parameters,
+      device,
+      layout,
+      ENTRY,
+    )
+  }
+
+  /// [`Self::from_bytes_for_layout`] selecting a custom entry point.
+  pub fn from_bytes_for_layout_with_entry(
+    bytes: &[u8],
+    artifact_pin: &[u8; 32],
+    key_pin: &[u8; 32],
+    parameters: Parameters,
+    device: Option<i32>,
+    layout: &Layout,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
     if blake3::hash(bytes).as_bytes() != artifact_pin {
       return Err(
         "compression wrapper artifact differs from the trusted pin".into(),
       );
     }
-    let wrapper =
-      Self::for_layout(Package::decode(bytes)?, parameters, device, layout)?;
+    let wrapper = Self::for_layout_entry(
+      Package::decode(bytes)?,
+      parameters,
+      device,
+      layout,
+      entry,
+    )?;
     if wrapper.key_digest() != key_pin {
       return Err(
         "compression wrapper key differs from the trusted pin".into(),
@@ -591,13 +963,14 @@ impl Wrapper {
 
   fn program(
     package: Package,
+    entry: &str,
   ) -> Result<([u8; 32], Arc<Program>, Arc<TracePlan<'static, Field>>), String>
   {
     let artifact_digest = *blake3::hash(&package.encode()).as_bytes();
     let (program, trace) = package.traced()?;
     let mut program = program.check_field::<Val>()?;
     program.track_depth(&trace)?;
-    program.entry(ENTRY)?;
+    program.entry(entry)?;
     let program = Arc::new(program);
     let plan = Arc::new(TracePlan::new(Arc::clone(&program), trace)?);
     Ok((artifact_digest, program, plan))
@@ -605,13 +978,14 @@ impl Wrapper {
 
   fn finish(
     program: Arc<Program>,
+    entry: String,
     backend: Circuits,
     artifact_digest: [u8; 32],
     parameters: Parameters,
     cross_check: Option<CrossCheck>,
   ) -> Result<Self, String> {
     let (claim, key) = circuits!(&backend, b => (
-      b.claim(ENTRY, &[Val::ZERO; 16], &[])?,
+      b.claim(&entry, &[Val::ZERO; 16], &[])?,
       b.verifying_key_bytes()?,
     ));
     if claim.len() != 18 {
@@ -620,6 +994,8 @@ impl Wrapper {
     let key_digest = *blake3::hash(&key).as_bytes();
     Ok(Self {
       program,
+      entry,
+      advice_program: None,
       backend,
       artifact_digest,
       key,
@@ -627,6 +1003,39 @@ impl Wrapper {
       parameters,
       cross_check,
     })
+  }
+
+  /// Attach an unmodified pre-guess `ixcc` advice package (written by
+  /// `ixcc-aiur --advice-out`) so `"ixcc.guess.*"` channels in a compiled
+  /// wrapper circuit are answered automatically during [`Self::execute`].
+  /// Validates the advice program and its guess-channel bindings immediately.
+  pub fn with_advice(mut self, advice: Package) -> Result<Self, String> {
+    let raw = advice.program;
+    let checked = raw.clone().check_field::<Val>()?;
+    let mut probe = HintChannels::new();
+    aiur::library::ixcc::register_advice_program(
+      &mut probe,
+      &self.program,
+      checked,
+    )?;
+    self.advice_program = Some(raw);
+    Ok(self)
+  }
+
+  /// Decode an `ixcc` advice artifact (`IXAIURP\0` or `IXAIURX\0`) and attach
+  /// it via [`Self::with_advice`].
+  pub fn with_advice_bytes(self, bytes: &[u8]) -> Result<Self, String> {
+    let package = if bytes.starts_with(PACKAGE_MAGIC) {
+      Package::decode(bytes)?
+    } else if bytes.starts_with(EXECUTION_MAGIC) {
+      ExecutionPackage::decode(bytes)?.package
+    } else {
+      return Err(
+        "unrecognized advice artifact magic (expected IXAIURP\\0 or IXAIURX\\0)"
+          .into(),
+      );
+    };
+    self.with_advice(package)
   }
 
   /// The Rust lowering of the circuits (layouts without
@@ -638,10 +1047,72 @@ impl Wrapper {
     parameters: Parameters,
     device: Option<i32>,
   ) -> Result<Self, String> {
-    let (artifact_digest, program, plan) = Self::program(package)?;
-    let backend = Backend::for_batch_on_device(plan, parameters, device)?;
+    Self::new_with_entry(package, parameters, device, ENTRY)
+  }
+
+  /// [`Self::new`] selecting a custom entry point (e.g., `"Prog::main0"`).
+  pub fn new_with_entry(
+    package: Package,
+    parameters: Parameters,
+    device: Option<i32>,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
+    let entry = entry.into();
+    let (artifact_digest, program, plan) = Self::program(package, &entry)?;
+    let backend =
+      Backend::for_one_shard_batch_on_device(plan, parameters, device)?;
     Self::finish(
       program,
+      entry,
+      Circuits::Rust(Box::new(backend)),
+      artifact_digest,
+      parameters,
+      None,
+    )
+  }
+
+  /// Build a `CompressWrap` wrapper under explicit multi-arity FRI parameters
+  /// (e.g. Hop 3 of a 4-hop `LeanTiling2V1` pipeline using 8-ary FRI `lb=4,
+  /// mla=3, lfp=8`), enforcing `stark_key::security::check_with_shape` and
+  /// using [`LookupGroupPolicy::FriAware`] to minimize opened stage-2 columns.
+  pub fn new_with_fri(
+    package: Package,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    Self::new_with_fri_and_entry(package, commitment, fri, shape, device, ENTRY)
+  }
+
+  /// [`Self::new_with_fri`] selecting a custom entry point.
+  pub fn new_with_fri_and_entry(
+    package: Package,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
+    let entry = entry.into();
+    let (artifact_digest, program, plan) = Self::program(package, &entry)?;
+    let backend = Backend::for_batch_on_device_with_fri_and_policy(
+      plan,
+      commitment,
+      fri,
+      shape,
+      device,
+      LookupGroupPolicy::FriAware,
+    )?;
+    let parameters = Parameters {
+      log_blowup: commitment.log_blowup,
+      num_queries: fri.num_queries,
+      commit_proof_of_work_bits: fri.commit_proof_of_work_bits,
+      query_proof_of_work_bits: fri.query_proof_of_work_bits,
+    };
+    Self::finish(
+      program,
+      entry,
       Circuits::Rust(Box::new(backend)),
       artifact_digest,
       parameters,
@@ -659,12 +1130,24 @@ impl Wrapper {
     device: Option<i32>,
     capacities: Capacities<'_>,
   ) -> Result<Self, String> {
-    Self::lean_with(
+    Self::lean_entry(package, parameters, device, capacities, ENTRY)
+  }
+
+  /// [`Self::lean`] selecting a custom entry point.
+  pub fn lean_entry(
+    package: Package,
+    parameters: Parameters,
+    device: Option<i32>,
+    capacities: Capacities<'_>,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
+    Self::lean_with_entry(
       package,
       parameters,
       device,
       capacities,
       &Exporter::from_env()?,
+      entry,
     )
   }
 
@@ -676,9 +1159,29 @@ impl Wrapper {
     capacities: Capacities<'_>,
     exporter: &dyn WideExporter,
   ) -> Result<Self, String> {
+    Self::lean_with_entry(
+      package, parameters, device, capacities, exporter, ENTRY,
+    )
+  }
+
+  /// [`Self::lean_with`] selecting a custom entry point.
+  pub fn lean_with_entry(
+    package: Package,
+    parameters: Parameters,
+    device: Option<i32>,
+    capacities: Capacities<'_>,
+    exporter: &dyn WideExporter,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
+    let entry = entry.into();
     let bytes = package.encode();
-    let (artifact_digest, program, plan) = Self::program(package)?;
-    let rows = Backend::for_batch_on_device(plan, parameters, device)?;
+    let (artifact_digest, program, plan) = Self::program(package, &entry)?;
+    let rows = Backend::for_batch_on_device_with_rom_layout(
+      plan,
+      parameters,
+      RomLayout::Scalar,
+      device,
+    )?;
     let order = rows.wide_order()?;
     let heights: Vec<u8> = match capacities {
       Capacities::Lean(heights) => heights.to_vec(),
@@ -686,7 +1189,26 @@ impl Wrapper {
         if heights.len() != order.len() {
           return Err("the Rust layout has another circuit count".into());
         }
-        order.iter().map(|&ci| heights[ci]).collect()
+        // Rust-lowering layouts pack ROM entries across `rom_lanes(width)`
+        // lanes per row, whereas Lean's `romCircuit` stores one entry per row.
+        let rom_extra: std::collections::HashMap<usize, u8> = rows
+          .memory_circuits()
+          .into_iter()
+          .map(|(width, ci)| {
+            let extra = u8::try_from(rom_lanes(width).ilog2())
+              .expect("ROM lane log2 fits in u8");
+            (ci, extra)
+          })
+          .collect();
+        order
+          .iter()
+          .map(|&ci| {
+            let extra = rom_extra.get(&ci).copied().unwrap_or(0);
+            heights[ci]
+              .checked_add(extra)
+              .ok_or_else(|| "ROM capacity overflow".to_string())
+          })
+          .collect::<Result<Vec<_>, _>>()?
       },
     };
     let capacities = heights
@@ -697,19 +1219,31 @@ impl Wrapper {
     let digest = blake3::Hash::from(artifact_digest).to_hex();
     let artifact = exporter.artifact(&bytes, digest.as_str())?;
     let input =
-      rows.wide_input(&artifact, digest.as_str(), ENTRY, &capacities)?;
+      rows.wide_input(&artifact, digest.as_str(), &entry, &capacities)?;
     let (layout, fixed) = exporter.export(&input)?;
     let wide = WideBackend::new(rows, Export::parse(&layout, &fixed)?)?;
-    wide.check_request(&wide.claim(ENTRY, &[Val::ZERO; 16], &[])?)?;
+    wide.check_request(&wide.claim(&entry, &[Val::ZERO; 16], &[])?)?;
     let cross_check =
       if cross_check_requested()? { Some(wide.cross_check(4)?) } else { None };
     Self::finish(
       program,
+      entry,
       Circuits::Lean(Box::new(wide)),
       artifact_digest,
       parameters,
       cross_check,
     )
+  }
+
+  /// Entrypoint name invoked by this wrapper (default [`ENTRY`]).
+  pub fn entry(&self) -> &str {
+    &self.entry
+  }
+
+  /// Whether an `ixcc` advice package is attached for Tier-2 `"ixcc.guess.*"`
+  /// host advice channels.
+  pub const fn has_advice(&self) -> bool {
+    self.advice_program.is_some()
   }
 
   /// The comparison with the Rust lowering, when [`Self::lean`] ran one.
@@ -743,7 +1277,62 @@ impl Wrapper {
 
   pub fn claim_for(&self, statement: &Statement) -> Result<Vec<Val>, String> {
     let args = self.program.field().decode(&statement.arguments())?;
-    circuits!(&self.backend, b => b.claim(ENTRY, &args, &[]))
+    circuits!(&self.backend, b => b.claim(&self.entry, &args, &[]))
+  }
+
+  fn prepare_hints<'a>(
+    &'a self,
+    advice: &Advice<Field>,
+  ) -> Result<PreparedHints<'a, Field>, String> {
+    let field = self.program.field();
+    let mut channels = HintChannels::new();
+    aiur::library::u32::register(&mut channels, field)?;
+    aiur::library::u64::register(&mut channels, field)?;
+    aiur::library::ixcc::register(&mut channels, field)?;
+    channels.insert_fixed::<1, 1>(
+      "goldilocks.inverse",
+      Type::Field,
+      Type::Field,
+      move |[x]| Ok([field.inverse(x).unwrap_or_else(|| field.zero())]),
+    )?;
+    advice.register_read::<1>("stark.io.read1", false, &mut channels)?;
+    advice.register_read::<8>("stark.io.read8", false, &mut channels)?;
+    advice.register_read::<64>("stark.io.read64", false, &mut channels)?;
+    if let Some(adv_raw) = &self.advice_program {
+      let checked_adv = adv_raw.clone().check_field::<Val>()?;
+      aiur::library::ixcc::register_advice_program(
+        &mut channels,
+        &self.program,
+        checked_adv,
+      )?;
+    }
+    let mut data = advice.metadata(
+      "stark.io.info",
+      &Type::Tuple { items: vec![Type::Field; 2] },
+      None,
+      |_, key| key.len() == 1,
+      false,
+    )?;
+    data.extend(advice.metadata(
+      "stark.io.address",
+      &Type::Tuple {
+        items: vec![Type::Field, Type::Tuple { items: vec![Type::Field; 32] }],
+      },
+      None,
+      |_, key| key.len() == 32,
+      false,
+    )?);
+    data.extend(advice.metadata(
+      "stark.io.digest",
+      &Type::Tuple { items: vec![Type::Field; 8] },
+      Some(4),
+      |channel, key| channel == 4 && key.len() == 8,
+      false,
+    )?);
+    let prepared = self.program.prepare_hint_channels(&data, &channels)?;
+    let mut maps = MapOverrides::new();
+    aiur::library::u8::register_maps(&self.program, &mut maps)?;
+    prepared.with_map_overrides(&maps)
   }
 
   pub fn execute<'a>(&self, input: &'a Input) -> Result<Executed<'a>, String> {
@@ -754,8 +1343,9 @@ impl Wrapper {
       &input.claims_bytes,
       &input.proof,
     )?;
-    let record = crate::prepare_advice(&self.program, &advice)?
-      .execute(ENTRY, args.clone())
+    let record = self
+      .prepare_hints(&advice)?
+      .execute(&self.entry, args.clone())
       .map_err(|error| format!("compression wrapper execution: {error}"))?;
     if !record.output.is_empty() {
       return Err("compression wrapper returned a non-unit value".into());
@@ -869,7 +1459,7 @@ impl Wrapper {
     self.check_execution(&execution)?;
     self.validate_layout(layout)?;
     let (claim, proof) = circuits!(&self.backend, b => b.prove_normalized(
-      ENTRY,
+      &self.entry,
       &execution.args,
       &[],
       execution.record,
@@ -931,7 +1521,7 @@ impl Wrapper {
   ) -> Result<(), String> {
     let proof = decode_proof(proof_bytes)?;
     let args = self.program.field().decode(&expected.arguments())?;
-    circuits!(&self.backend, b => b.verify_batch(ENTRY, &args, &[], &proof))
+    circuits!(&self.backend, b => b.verify_batch(&self.entry, &args, &[], &proof))
   }
 
   /// Verify the independently expected statement and the exact geometry used
@@ -946,7 +1536,7 @@ impl Wrapper {
     let proof = decode_proof(proof_bytes)?;
     check_normalized_shape(&proof, layout)?;
     let args = self.program.field().decode(&expected.arguments())?;
-    circuits!(&self.backend, b => b.verify_batch(ENTRY, &args, &[], &proof))
+    circuits!(&self.backend, b => b.verify_batch(&self.entry, &args, &[], &proof))
   }
 
   fn check_execution(&self, execution: &Executed<'_>) -> Result<(), String> {
@@ -1037,8 +1627,10 @@ mod tests {
         lookups: vec![Lookup::pull(one, message)],
         ..Default::default()
       }];
-      let (system, pk) =
-        System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+      let (system, pk) = System::new(
+        GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+        inputs,
+      );
       let mut words = (0..16).map(Val::from_u64).collect::<Vec<_>>();
       words[0] = Val::from_u64(3);
       words[1] = Val::from_u64(9);
@@ -1224,13 +1816,23 @@ mod tests {
         &include_bytes!("../compress-wrap/m16384w64-v3.layout.json")[..],
         Some(LEAN_LOWERING),
       ),
+      (
+        &include_bytes!("../compress-wrap/m16384w64-v4.layout.json")[..],
+        Some(LEAN_LOWERING),
+      ),
+      (
+        &include_bytes!("../compress-wrap/m16384w64-v5.layout.json")[..],
+        Some(LEAN_LOWERING),
+      ),
     ] {
       let config: LayoutConfig = serde_json::from_slice(bytes).unwrap();
       assert_eq!(config.layout.lowering.as_deref(), lowering);
-      assert_eq!(
-        blake3::Hash::from(config.layout.blake3().unwrap()).to_hex().as_str(),
-        config.layout_blake3
-      );
+      let pin = blake3::Hash::from_hex(&config.artifact_blake3).unwrap();
+      config.check_pins(pin.as_bytes()).unwrap();
+      assert!(config.check_pins(&[0; 32]).is_err());
+      let mut altered = config;
+      altered.layout.claim_len += 1;
+      assert!(altered.check_pins(pin.as_bytes()).is_err());
     }
   }
 
@@ -1285,5 +1887,464 @@ mod tests {
     assert!(other.statistics(&execution).is_err());
     assert!(other.plan_layout(&execution, 0).is_err());
     assert!(other.prove_normalized(execution, &layout).is_err());
+  }
+
+  fn compiled_wrapper_fixture(guess_offset: u64) -> (Package, Package) {
+    use aiur::{
+      bytecode::{Binary, Entry, Function, Instruction, VERSION},
+      trace::TraceArtifact,
+      value::IoType,
+    };
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let args_ty = Type::Tuple { items: vec![Type::Field; 16] };
+    let unit_ty = Type::Tuple { items: vec![] };
+    let main_prog = RawProgram {
+      version: VERSION,
+      modulus: Val::ORDER_U64,
+      functions: vec![Function {
+        name: "Prog::main0".into(),
+        params: vec![args_ty],
+        result: unit_ty,
+        registers: 28,
+        code: vec![
+          Instruction::Literal { dest: 16, value: 1 },
+          Instruction::Literal { dest: 17, value: 0 },
+          Instruction::Hint {
+            channel: "stark.io.info".into(),
+            key_type: pair.clone(),
+            r#type: pair.clone(),
+            key: vec![16, 17],
+            dest: vec![18, 19],
+          },
+          Instruction::Literal { dest: 20, value: 7 },
+          Instruction::Hint {
+            channel: "ixcc.divmod".into(),
+            key_type: pair.clone(),
+            r#type: pair,
+            key: vec![8, 20],
+            dest: vec![21, 22],
+          },
+          Instruction::Binary {
+            dest: 23,
+            operator: Binary::Mul,
+            left: 21,
+            right: 20,
+          },
+          Instruction::Binary {
+            dest: 24,
+            operator: Binary::Add,
+            left: 23,
+            right: 22,
+          },
+          Instruction::AssertEq {
+            left: vec![24],
+            right: vec![8],
+            message: Some("divmod check".into()),
+            runtime_check: true,
+          },
+          Instruction::Hint {
+            channel: "ixcc.guess.stmt_check".into(),
+            key_type: Type::Field,
+            r#type: Type::Field,
+            key: vec![8],
+            dest: vec![25],
+          },
+          Instruction::Literal { dest: 26, value: 5 },
+          Instruction::Binary {
+            dest: 27,
+            operator: Binary::Add,
+            left: 8,
+            right: 26,
+          },
+          Instruction::AssertEq {
+            left: vec![25],
+            right: vec![27],
+            message: Some("guess check".into()),
+            runtime_check: true,
+          },
+          Instruction::Ret { value: vec![] },
+        ],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "Prog::main0".into(),
+        function: 0,
+        inputs: vec![IoType::Tuple { items: vec![IoType::Field; 16] }],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
+    };
+    let writes: Vec<serde_json::Value> = (0..16)
+      .map(|i| {
+        serde_json::json!({
+          "column": i,
+          "source": i,
+          "guard": { "const": 1 }
+        })
+      })
+      .collect();
+    let trace: TraceArtifact = serde_json::from_value(serde_json::json!({
+      "version": 3,
+      "modulus": Val::ORDER_U64,
+      "functions": [{
+        "name": "Prog::main0",
+        "chip": "Prog::main0",
+        "witnesses": 16,
+        "inputs": (0..16).collect::<Vec<_>>(),
+        "output": [],
+        "steps": [],
+        "writes": writes
+      }],
+      "chips": [{
+        "name": "Prog::main0",
+        "width": 17,
+        "activation": 16,
+        "inputs": (0..16).collect::<Vec<_>>(),
+        "output": [],
+        "constraints": [{
+          "mul": [
+            { "var": 16 },
+            { "sub": [{ "const": 1 }, { "var": 16 }] }
+          ]
+        }],
+        "sends": [],
+        "memory": []
+      }]
+    }))
+    .unwrap();
+    let advice_prog = RawProgram {
+      version: VERSION,
+      modulus: Val::ORDER_U64,
+      functions: vec![Function {
+        name: "Prog::stmt_check".into(),
+        params: vec![Type::Field],
+        result: Type::Field,
+        registers: 3,
+        code: vec![
+          Instruction::Literal { dest: 1, value: guess_offset },
+          Instruction::Binary {
+            dest: 2,
+            operator: Binary::Add,
+            left: 0,
+            right: 1,
+          },
+          Instruction::Ret { value: vec![2] },
+        ],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "Prog::stmt_check".into(),
+        function: 0,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    };
+    (
+      Package { program: main_prog, trace: Some(trace) },
+      Package { program: advice_prog, trace: None },
+    )
+  }
+
+  #[test]
+  fn custom_entry_with_ixcc_and_guess_advice_proves_and_verifies() {
+    let f = fixture();
+    let pin = *blake3::hash(&f.key).as_bytes();
+    let input = Input::new(&f.key, pin, &f.claims, &f.proof).unwrap();
+    let (pkg, good_advice) = compiled_wrapper_fixture(5);
+    let (_, bad_advice) = compiled_wrapper_fixture(6);
+    // The proved inner preset (the key floor admits no other inner parameters).
+    let params = Parameters::DEFAULT;
+
+    // Without advice attached, execution fails on the unbound guess channel.
+    let no_advice =
+      Wrapper::new_with_entry(pkg.clone(), params, None, "Prog::main0")
+        .unwrap();
+    assert_eq!(no_advice.entry(), "Prog::main0");
+    assert!(!no_advice.has_advice());
+    assert!(no_advice.execute(&input).is_err());
+
+    // Invalid advice magic fails closed.
+    assert!(
+      Wrapper::new_with_entry(pkg.clone(), params, None, "Prog::main0")
+        .unwrap()
+        .with_advice_bytes(b"NOT_AIUR")
+        .is_err()
+    );
+
+    // Wrong advice fails the circuit's verified checker during execution.
+    let bad_wrapper =
+      Wrapper::new_with_entry(pkg.clone(), params, None, "Prog::main0")
+        .unwrap()
+        .with_advice(bad_advice)
+        .unwrap();
+    assert!(bad_wrapper.execute(&input).is_err());
+
+    // Honest advice executes, proves normalized, and verifies via for_layout_with_entry.
+    let advice_bytes = good_advice.encode();
+    let wrapper =
+      Wrapper::new_with_entry(pkg.clone(), params, None, "Prog::main0")
+        .unwrap()
+        .with_advice_bytes(&advice_bytes)
+        .unwrap();
+    assert!(wrapper.has_advice());
+    let execution = wrapper.execute(&input).unwrap();
+    let layout = wrapper.plan_layout(&execution, 0).unwrap();
+    let _admission = wrapper.admit(&execution, &layout).unwrap();
+    let proven = wrapper.prove_normalized(execution, &layout).unwrap();
+    wrapper
+      .verify_normalized(input.statement(), &proven.proof, &layout)
+      .unwrap();
+
+    // Reconstruct through `for_layout_with_entry` and verify + reject forged statement.
+    let reloaded = Wrapper::for_layout_with_entry(
+      pkg,
+      params,
+      None,
+      &layout,
+      &NoExporter,
+      "Prog::main0",
+    )
+    .unwrap()
+    .with_advice_bytes(&advice_bytes)
+    .unwrap();
+    reloaded
+      .verify_normalized(input.statement(), &proven.proof, &layout)
+      .unwrap();
+    let mut wrong_stmt = input.statement().clone();
+    wrong_stmt.claims_digest[0] ^= 1;
+    assert!(
+      reloaded.verify_normalized(&wrong_stmt, &proven.proof, &layout).is_err()
+    );
+  }
+
+  #[test]
+  fn exporter_cache_complete_sentinel_authenticates_layout_and_fixed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = std::env::temp_dir()
+      .join(format!("ix-compress-wrap-exporter-m9-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let cache = base.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+
+    let count_file = base.join("runs.txt");
+    let script = base.join("fake_wide_export.sh");
+    std::fs::write(
+      &script,
+      format!(
+        "#!/bin/sh\nset -e\necho x >> '{}'\nprintf '{{\"ok\":true}}' > \"$2\"\nprintf 'FIXED_BYTES' > \"$3\"\n",
+        count_file.display()
+      ),
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&script).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&script, perms).unwrap();
+
+    let exporter = Exporter { binary: script.clone(), cache: cache.clone() };
+    let req = serde_json::json!({"test": "m9"});
+
+    // First export runs the binary and writes an authenticated JSON `complete` marker.
+    let (layout1, fixed1) = exporter.export(&req).unwrap();
+    assert_eq!(layout1, br#"{"ok":true}"#);
+    assert_eq!(fixed1, b"FIXED_BYTES");
+    assert_eq!(
+      std::fs::read_to_string(&count_file).unwrap().lines().count(),
+      1
+    );
+
+    // Second export hits the verified cache without re-running the binary.
+    let (layout2, fixed2) = exporter.export(&req).unwrap();
+    assert_eq!((layout2, fixed2), (layout1.clone(), fixed1.clone()));
+    assert_eq!(
+      std::fs::read_to_string(&count_file).unwrap().lines().count(),
+      1
+    );
+
+    // Locate the single cache entry directory.
+    let entry = std::fs::read_dir(&cache)
+      .unwrap()
+      .filter_map(Result::ok)
+      .map(|e| e.path())
+      .find(|p| p.join("complete").is_file())
+      .expect("cache entry directory");
+    let orig_complete = std::fs::read(entry.join("complete")).unwrap();
+
+    // Negative control 1: tampered layout.json fails closed.
+    std::fs::write(entry.join("layout.json"), br#"{"ok":false}"#).unwrap();
+    assert!(exporter.export(&req).unwrap_err().contains("layout.json"));
+    std::fs::write(entry.join("layout.json"), &layout1).unwrap();
+
+    // Negative control 2: tampered fixed.bin fails closed.
+    std::fs::write(entry.join("fixed.bin"), b"TAMPERED").unwrap();
+    assert!(exporter.export(&req).unwrap_err().contains("fixed.bin"));
+    std::fs::write(entry.join("fixed.bin"), &fixed1).unwrap();
+
+    // Negative control 3: tampered input.json fails closed.
+    let orig_input = std::fs::read(entry.join("input.json")).unwrap();
+    std::fs::write(entry.join("input.json"), b"{}").unwrap();
+    assert!(exporter.export(&req).unwrap_err().contains("input.json"));
+    std::fs::write(entry.join("input.json"), &orig_input).unwrap();
+
+    // Negative control 4: legacy 0-byte `complete` sentinel fails closed.
+    std::fs::write(entry.join("complete"), b"").unwrap();
+    assert!(exporter.export(&req).unwrap_err().contains("empty complete"));
+
+    // Negative control 5: malformed JSON in `complete` fails closed.
+    std::fs::write(entry.join("complete"), b"not-json").unwrap();
+    assert!(exporter.export(&req).unwrap_err().contains("malformed complete"));
+
+    // Restoring the valid sentinel restores cache hit cleanly.
+    std::fs::write(entry.join("complete"), &orig_complete).unwrap();
+    assert_eq!(exporter.export(&req).unwrap(), (layout1, fixed1));
+
+    let _ = std::fs::remove_dir_all(&base);
+  }
+
+  #[test]
+  fn exporter_artifact_validates_digest_prevents_traversal_and_matches_hit_miss_paths()
+   {
+    let base = std::env::temp_dir()
+      .join(format!("ix-compress-wrap-n4-n5-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+
+    // Use a relative cache path to prove hit & miss return identical absolute paths.
+    let rel_cache = PathBuf::from(format!(
+      "target/ix-compress-wrap-rel-cache-{}",
+      std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&rel_cache);
+    let exporter =
+      Exporter { binary: base.join("unused"), cache: rel_cache.clone() };
+    let payload = b"sample-wrapper-artifact-bytes";
+    let digest = blake3::hash(payload).to_hex().to_string();
+
+    // Reject path traversal, short digests, non-hex ('+'), and wrong BLAKE3.
+    assert!(exporter.artifact(payload, "../escape").is_err());
+    assert!(
+      exporter.artifact(payload, &format!("../{}", "a".repeat(61))).is_err()
+    );
+    let mut plus_digest = digest.clone();
+    plus_digest.replace_range(0..2, "+f");
+    assert!(exporter.artifact(payload, &plus_digest).is_err());
+    assert!(exporter.artifact(payload, &"00".repeat(32)).is_err());
+    assert!(!base.join("escape.ixa").exists());
+
+    // Miss and hit return the exact same absolute path.
+    let miss_path = exporter.artifact(payload, &digest).unwrap();
+    assert!(miss_path.is_absolute());
+    let hit_path = exporter.artifact(payload, &digest).unwrap();
+    assert!(hit_path.is_absolute());
+    assert_eq!(miss_path, hit_path);
+
+    // Concurrent same-PID threads calling artifact() on a fresh digest must not collide.
+    let payload2 = b"concurrent-wrapper-artifact-bytes";
+    let digest2 = blake3::hash(payload2).to_hex().to_string();
+    let shared_cache = base.join("concurrent-cache");
+    let handles: Vec<_> = (0..8)
+      .map(|_| {
+        let cache = shared_cache.clone();
+        let d = digest2.clone();
+        let bin = base.join("unused");
+        std::thread::spawn(move || {
+          let exp = Exporter { binary: bin, cache };
+          exp.artifact(payload2, &d).unwrap()
+        })
+      })
+      .collect();
+    let paths: Vec<_> =
+      handles.into_iter().map(|h| h.join().unwrap()).collect();
+    for p in &paths {
+      assert_eq!(p, &paths[0]);
+      assert!(p.is_absolute());
+    }
+
+    let _ = std::fs::remove_dir_all(&rel_cache);
+    let _ = std::fs::remove_dir_all(&base);
+  }
+
+  #[test]
+  fn exporter_export_pins_artifact_blake3_cleans_failed_staging_and_is_thread_safe()
+   {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = std::env::temp_dir()
+      .join(format!("ix-compress-wrap-n15-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let cache = base.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+
+    let ok_script = base.join("ok_wide_export.sh");
+    std::fs::write(
+      &ok_script,
+      "#!/bin/sh\nset -e\nprintf '{\"ok\":true}' > \"$2\"\nprintf 'FIXED_N15' > \"$3\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+      &ok_script,
+      std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    let fail_script = base.join("fail_wide_export.sh");
+    std::fs::write(&fail_script, "#!/bin/sh\necho boom >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(
+      &fail_script,
+      std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    let exporter = Exporter { binary: ok_script.clone(), cache: cache.clone() };
+    let art_bytes = b"pinned-ixa-bytes";
+    let art_hex = blake3::hash(art_bytes).to_hex().to_string();
+    let art_path = exporter.artifact(art_bytes, &art_hex).unwrap();
+
+    // Unpinned artifact reference fails closed.
+    let unpinned = serde_json::json!({"artifact": art_path});
+    assert!(exporter.export(&unpinned).is_err());
+
+    // Pinned export succeeds concurrently across same-PID threads.
+    let pinned =
+      serde_json::json!({"artifact": art_path, "artifact_blake3": art_hex});
+    let handles: Vec<_> = (0..4)
+      .map(|_| {
+        let bin = ok_script.clone();
+        let c = cache.clone();
+        let req = pinned.clone();
+        std::thread::spawn(move || {
+          Exporter { binary: bin, cache: c }.export(&req).unwrap()
+        })
+      })
+      .collect();
+    for h in handles {
+      assert_eq!(
+        h.join().unwrap(),
+        (br#"{"ok":true}"#.to_vec(), b"FIXED_N15".to_vec())
+      );
+    }
+
+    // Tampering with the referenced artifact fails closed on cache hit.
+    std::fs::write(&art_path, b"corrupted-ixa-bytes").unwrap();
+    assert!(exporter.export(&pinned).is_err());
+    std::fs::write(&art_path, art_bytes).unwrap();
+    assert!(exporter.export(&pinned).is_ok());
+
+    // Failed export cleans up its .tmp-* staging directory.
+    let fail_exporter = Exporter { binary: fail_script, cache: cache.clone() };
+    let err = fail_exporter
+      .export(&serde_json::json!({"trigger": "fail"}))
+      .unwrap_err();
+    assert!(err.contains("boom"), "expected stderr in error: {err}");
+    let lingering_tmp = std::fs::read_dir(&cache)
+      .unwrap()
+      .filter_map(Result::ok)
+      .any(|e| e.file_name().to_string_lossy().starts_with(".tmp-"));
+    assert!(!lingering_tmp, "failed export left .tmp-* staging dir behind");
+
+    let _ = std::fs::remove_dir_all(&base);
   }
 }

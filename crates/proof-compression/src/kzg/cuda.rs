@@ -48,7 +48,8 @@ pub enum PassMode {
 
 /// Runtime selection for the CUDA backend. Install it once with
 /// [`configure`] before the first proving operation; afterwards the defaults
-/// apply. Environment parsing belongs to the command line, not here.
+/// apply. The backend never reads the environment itself; a command line
+/// passes [`Settings::from_env`] or its own selection to [`configure`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
   /// CUDA ordinals to use, in preference order; `None` uses every supported
@@ -76,6 +77,62 @@ impl Default for Settings {
       srs_cache: true,
       passes: PassMode::Fallback,
     }
+  }
+}
+
+impl Settings {
+  /// The settings selected by `IX_KZG_CUDA_DEVICES` (default: device 0),
+  /// `IX_KZG_MSM_CHUNK_POINTS`, `IX_KZG_CUDA_RESIDENT_GIB`,
+  /// `IX_KZG_CUDA_SRS_CACHE` (`1` or `0`) and `IX_KZG_CUDA_PASSES` (`0`, `1`
+  /// or `force`).
+  pub fn from_env() -> Result<Self, String> {
+    let var = |name: &str| std::env::var(name).ok();
+    let devices = match var("IX_KZG_CUDA_DEVICES") {
+      Some(list) => list
+        .split(',')
+        .map(|id| id.trim().parse())
+        .collect::<Result<Vec<i32>, _>>()
+        .map_err(|_error| "IX_KZG_CUDA_DEVICES must list CUDA ordinals")?,
+      None => vec![0],
+    };
+    let mut settings = Self { devices: Some(devices), ..Self::default() };
+    if let Some(value) = var("IX_KZG_MSM_CHUNK_POINTS") {
+      settings.msm_chunk_points = value
+        .parse()
+        .ok()
+        .filter(|points| (1..=1 << 28).contains(points))
+        .ok_or("IX_KZG_MSM_CHUNK_POINTS must be in 1..=2^28")?;
+    }
+    if let Some(value) = var("IX_KZG_CUDA_RESIDENT_GIB") {
+      settings.resident_limit_bytes = Some(
+        value
+          .parse::<usize>()
+          .ok()
+          .and_then(|gib| gib.checked_mul(1 << 30))
+          .ok_or("IX_KZG_CUDA_RESIDENT_GIB must be a whole number of GiB")?,
+      );
+    }
+    match var("IX_KZG_CUDA_SRS_CACHE").as_deref() {
+      None => {},
+      Some("1") => settings.srs_cache = true,
+      Some("0") => settings.srs_cache = false,
+      Some(other) => {
+        return Err(format!(
+          "IX_KZG_CUDA_SRS_CACHE must be 1 or 0, not {other}"
+        ));
+      },
+    }
+    settings.passes = match var("IX_KZG_CUDA_PASSES").as_deref() {
+      None | Some("1") => PassMode::Fallback,
+      Some("0") => PassMode::Off,
+      Some("force") => PassMode::Force,
+      Some(other) => {
+        return Err(format!(
+          "IX_KZG_CUDA_PASSES must be 0, 1 or force, not {other}"
+        ));
+      },
+    };
+    Ok(settings)
   }
 }
 
@@ -400,6 +457,18 @@ pub(super) fn retain<C: KzgCurve>(
   Some(Arc::new(ResidentPolynomial { reservation, context: context as usize }))
 }
 
+/// Host-backed batched FFT/IFFT over the leased sppark CUDA devices.
+pub(crate) fn fft_host_columns<C: KzgCurve>(
+  inputs: &[&[C::Fr]],
+  lg: usize,
+  inverse: bool,
+  shift: C::Fr,
+) -> Vec<Vec<C::Fr>> {
+  let host_inputs: Vec<(&[C::Fr], Option<&ResidentPolynomial<C>>)> =
+    inputs.iter().map(|&col| (col, None)).collect();
+  fft_columns::<C>(&host_inputs, lg, inverse, shift)
+}
+
 /// Assign resident inputs to their owning device, balancing host inputs
 /// across the remaining queues. Each queue has at most two full-size working
 /// buffers.
@@ -612,7 +681,7 @@ pub(super) fn interpolate_columns<C: KzgCurve>(
   (outputs, residents)
 }
 
-pub(super) fn msm<C: KzgCurve>(
+pub(crate) fn msm<C: KzgCurve>(
   points: &[G1AffineOf<C>],
   scalars: &[C::Fr],
 ) -> G1ProjectiveOf<C> {
@@ -627,7 +696,7 @@ fn msm_chunked<C: KzgCurve>(
   msm_columns_chunked::<C>(points, &[scalars], chunk_limit).remove(0)
 }
 
-pub(super) fn msm_columns<C: KzgCurve>(
+pub(crate) fn msm_columns<C: KzgCurve>(
   points: &[G1AffineOf<C>],
   columns: &[&[C::Fr]],
 ) -> Vec<G1ProjectiveOf<C>> {

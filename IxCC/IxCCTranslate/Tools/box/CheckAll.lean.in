@@ -1,0 +1,47 @@
+import IxCCAiur.Translate.Front
+import IxCCAiur.Translate.PureVerifyBridge
+import IxCCTranslate.Closure.Data
+
+/-! # ixvm-translate-check-all
+
+Runs the decided agreement check `Manifest.agrees` of the whole-closure manifest on the certified
+driver's front half (`ixvm-translate-check-all [--uncertified] IXE EQUATIONS ROOT`, matching
+`ixvm-translate` and `ixcc-aiur --preset ixvm --certified-build`), and additionally verifies the two
+decided front-half checks required to instantiate `IxVMCertChain.CD3RootAgreement`:
+- `pureVerifyRootArityOk front.src 0 IxccAll.manifest.root` (root 0 is `IxccAll.manifest.root`
+  with declared parameter arity 9);
+- `pureVerifyFrontCtorsOk front cids` (all 7 `VerifyParams` constructors are non-unboxed, keep all
+  fields, and agree between `front.anf.ctors` and `front.fir.ctors`). -/
+
+open IxCC IxCC.AiurBackend
+
+def main (args : List String) : IO UInt32 := do
+  let uncertified := args.contains "--uncertified"
+  let cleanArgs := args.filter (· != "--uncertified")
+  match cleanArgs with
+  | [ixe, eq, root] =>
+    let t0 ← IO.monoMsNow
+    let (f, _) ←
+      if uncertified then Translate.frontDriverOfFiles ixe eq root
+      else Translate.frontDriverCertifiedOfFiles ixe eq root
+    let front := f.levels
+    let p := front.src
+    let t1 ← IO.monoMsNow
+    let okAgrees := IxccAll.manifest.agrees p
+    let okArity := Translate.pureVerifyRootArityOk p 0 IxccAll.manifest.root
+    let okCtors := match Translate.PureVerifyCIds.ofCidTable? IxccAll.cidTable with
+      | some cids => Translate.pureVerifyFrontCtorsOk front cids
+      | none => false
+    let okBind := match Translate.PureVerifyCIds.ofCidTable? IxccAll.cidTable with
+      | some cids => Translate.checkTranslatorBinding front f.input.env 0 IxccAll.manifest.root cids
+      | none => false
+    IO.println s!"agrees: {okAgrees}"
+    IO.println s!"root_arity_9: {okArity}"
+    IO.println s!"front_ctors_ok: {okCtors}"
+    IO.println s!"translator_binding_ok: {okBind}"
+    let t2 ← IO.monoMsNow
+    IO.println s!"(front {t1 - t0} ms, check {t2 - t1} ms, {p.size} constants)"
+    return if okAgrees && okArity && okCtors && okBind then 0 else 1
+  | _ =>
+    IO.eprintln "usage: ixvm-translate-check-all [--uncertified] IXE EQUATIONS ROOT"
+    return 2

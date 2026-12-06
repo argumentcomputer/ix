@@ -2,6 +2,8 @@ import Aiur.Optimized.PhysicalSemantics
 import Aiur.Optimized.PolynomialIdentity
 import Aiur.Optimized.AffineEquation
 import Aiur.Optimized.LinearNormalization
+import Std.Data.HashMap.Lemmas
+import Std.Data.HashSet.Lemmas
 
 namespace Aiur.Optimized.Propagation
 
@@ -241,17 +243,321 @@ theorem compact_equivalent (chip : Circuit.Chip F) (columns : List Witness)
 
 /-- Renumber surviving columns densely after propagation, including columns
 made irrelevant by constant-folded equations. -/
-def run (source : Circuit.Chip F) : Except String (Checked source) := do
-  let current := propagate source source.numVars (.identity source)
+theorem rewrite_of_soundSub (chip : Circuit.Chip F)
+    (sub : Witness → Polynomial F)
+    (hfixed : ∀ id ∈ fixed chip, sub id = .var id)
+    (hsound : ∀ a, Circuit.Satisfies chip.constraints a → ∀ id, (sub id).denote a = a id) :
+    chip.Equivalent (rewrite chip id sub) := by
+  constructor
+  · intro rom a valid
+    have same : (fun i => (sub i).denote a) = a := funext (hsound a valid.1)
+    refine ⟨a, ?_, ?_, ?_⟩
+    · rw [rewrite_valid, same]; exact valid
+    · rw [(rewrite_claims chip id sub hfixed a).1, same]
+    · rw [(rewrite_claims chip id sub hfixed a).2, same]
+  · intro rom a valid
+    exact ⟨_, (rewrite_valid chip id sub rom a).mp valid,
+      (rewrite_claims chip id sub hfixed a).1.symm,
+      (rewrite_claims chip id sub hfixed a).2.symm⟩
+
+private def mapSub (m : Std.HashMap Witness (Polynomial F)) (id : Witness) : Polynomial F :=
+  match m[id]? with
+  | some p => p
+  | none => .var id
+
+private structure SoundSub (chip : Circuit.Chip F) where
+  map : Std.HashMap Witness (Polynomial F)
+  hfixed : ∀ id ∈ fixed chip, mapSub map id = .var id
+  hsound : ∀ a, Circuit.Satisfies chip.constraints a → ∀ id, (mapSub map id).denote a = a id
+
+private def SoundSub.empty (chip : Circuit.Chip F) : SoundSub chip where
+  map := {}
+  hfixed := fun _ _ => by simp [mapSub]
+  hsound := fun _ _ _ => by simp [mapSub, Scalar.Circuit.ArithExpr.denote]
+
+private def SoundSub.insert {chip : Circuit.Chip F} (sub : SoundSub chip)
+    (id : Witness) (val : Polynomial F)
+    (hunpinned : id ∉ fixed chip)
+    (hval : ∀ a, Circuit.Satisfies chip.constraints a → val.denote a = a id) :
+    SoundSub chip where
+  map := sub.map.insert id val
+  hfixed := by
+    intro x hx
+    have hne : id ≠ x := fun h => hunpinned (h ▸ hx)
+    have hbeq : (id == x) = false := beq_false_of_ne hne
+    simp only [mapSub, Std.HashMap.getElem?_insert, hbeq, Bool.false_eq_true, ↓reduceIte]
+    exact sub.hfixed x hx
+  hsound := by
+    intro a hcons x
+    by_cases h : id = x
+    · subst h
+      simp only [mapSub, Std.HashMap.getElem?_insert, beq_self_eq_true, ↓reduceIte]
+      exact hval a hcons
+    · have hbeq : (id == x) = false := beq_false_of_ne h
+      simp only [mapSub, Std.HashMap.getElem?_insert, hbeq, Bool.false_eq_true, ↓reduceIte]
+      exact sub.hsound a hcons x
+
+private def extractFromVars (chip : Circuit.Chip F)
+    (fixedSet : Std.HashSet Witness)
+    (hfixedSet : ∀ id, fixedSet.contains id = false → id ∉ fixed chip)
+    (elimMap : Std.HashMap Witness (Polynomial F))
+    (p : Polynomial F) :
+    List Witness →
+    Option { cand : Candidate F // cand.id ∉ fixed chip ∧ cand.id ∉ cand.value.vars ∧
+      cand.value.degree ≤ 1 ∧ ∀ a, p.denote a = 0 → cand.value.denote a = a cand.id }
+  | [] => none
+  | id :: rest =>
+      if hfix : fixedSet.contains id = false then
+        if elimMap.contains id then extractFromVars chip fixedSet hfixedSet elimMap p rest
+        else
+          match hiso : p.isolate id with
+          | none => none
+          | some (coeff, rem) =>
+              if hnz : coeff ≠ 0 then
+                let value := Polynomial.simplify (.mul (.const (-coeff⁻¹)) rem)
+                if hocc : id ∉ Polynomial.vars value ∧ value.degree ≤ 1 then
+                  some ⟨⟨id, value⟩, hfixedSet id hfix, hocc.1, hocc.2, fun a hp => by
+                    have hsol : p.solution? id = some value := by
+                      simp [Polynomial.solution?, hiso, hnz, value]
+                    exact (Polynomial.solution?_sound hsol a hp).symm⟩
+                else extractFromVars chip fixedSet hfixedSet elimMap p rest
+              else extractFromVars chip fixedSet hfixedSet elimMap p rest
+      else extractFromVars chip fixedSet hfixedSet elimMap p rest
+
+private def extractLinear (chip : Circuit.Chip F)
+    (fixedSet : Std.HashSet Witness)
+    (hfixedSet : ∀ id, fixedSet.contains id = false → id ∉ fixed chip)
+    (elimMap : Std.HashMap Witness (Polynomial F))
+    (p : Polynomial F) :
+    Option { cand : Candidate F // cand.id ∉ fixed chip ∧ cand.id ∉ Polynomial.vars cand.value ∧
+      cand.value.degree ≤ 1 ∧ ∀ a, p.denote a = 0 → cand.value.denote a = a cand.id } :=
+  let fast : Option { cand : Candidate F // cand.id ∉ fixed chip ∧ cand.id ∉ Polynomial.vars cand.value ∧
+      cand.value.degree ≤ 1 ∧ ∀ a, p.denote a = 0 → cand.value.denote a = a cand.id } :=
+    match p with
+    | .sub (.var id) value =>
+        if h1 : fixedSet.contains id = false ∧ elimMap.contains id = false ∧
+            id ∉ Polynomial.vars value ∧ value.degree ≤ 1 then
+          some ⟨⟨id, value⟩, hfixedSet id h1.1, h1.2.2.1, h1.2.2.2, fun a h0 => by
+            simp only [Scalar.Circuit.ArithExpr.denote] at h0
+            exact (sub_eq_zero.mp h0).symm⟩
+        else
+          match value with
+          | .var other =>
+              if h2 : fixedSet.contains other = false ∧ elimMap.contains other = false ∧
+                  other ∉ Polynomial.vars (.var id : Polynomial F) ∧
+                  (.var id : Polynomial F).degree ≤ 1 then
+                some ⟨⟨other, .var id⟩, hfixedSet other h2.1, h2.2.2.1, h2.2.2.2, fun a h0 => by
+                  simp only [Scalar.Circuit.ArithExpr.denote] at h0 ⊢
+                  exact sub_eq_zero.mp h0⟩
+              else none
+          | _ => none
+    | .sub value (.var id) =>
+        if h1 : fixedSet.contains id = false ∧ elimMap.contains id = false ∧
+            id ∉ Polynomial.vars value ∧ value.degree ≤ 1 then
+          some ⟨⟨id, value⟩, hfixedSet id h1.1, h1.2.2.1, h1.2.2.2, fun a h0 => by
+            simp only [Scalar.Circuit.ArithExpr.denote] at h0
+            exact sub_eq_zero.mp h0⟩
+        else none
+    | .var id =>
+        if h1 : fixedSet.contains id = false ∧ elimMap.contains id = false ∧
+            id ∉ Polynomial.vars (.const (0 : F)) ∧ (.const (0 : F) : Polynomial F).degree ≤ 1 then
+          some ⟨⟨id, .const 0⟩, hfixedSet id h1.1, h1.2.2.1, h1.2.2.2, fun a h0 => by
+            simp only [Scalar.Circuit.ArithExpr.denote] at h0 ⊢
+            exact h0.symm⟩
+        else none
+    | _ => none
+  match fast with
+  | some r => some r
+  | none => extractFromVars chip fixedSet hfixedSet elimMap p (Polynomial.vars p)
+
+private structure SoundEntry (chip : Circuit.Chip F) where
+  id : Witness
+  val : Polynomial F
+  unpinned : id ∉ fixed chip
+  sound : ∀ a, Circuit.Satisfies chip.constraints a → val.denote a = a id
+
+private def collectRoundAux (chip : Circuit.Chip F)
+    (fixedSet : Std.HashSet Witness)
+    (hfixedSet : ∀ id, fixedSet.contains id = false → id ∉ fixed chip) :
+    List { eq : Polynomial F // eq ∈ chip.constraints } →
+    SoundSub chip → List (SoundEntry chip) →
+    SoundSub chip × List (SoundEntry chip)
+  | [], sub, entries => (sub, entries)
+  | eq :: rest, sub, entries =>
+      let needSub := !sub.map.isEmpty && (Polynomial.vars eq.val).any (sub.map.contains ·)
+      let p := if needSub then
+        (eq.val.subst (mapSub sub.map)).simplify.normalizeLinear.simplify
+      else eq.val
+      have hp : ∀ a, Circuit.Satisfies chip.constraints a → p.denote a = 0 := by
+        intro a hcons
+        have h0 : eq.val.denote a = 0 := hcons eq.val eq.property
+        by_cases hcond : needSub = true
+        · rw [show p = (eq.val.subst (mapSub sub.map)).simplify.normalizeLinear.simplify from
+            if_pos hcond]
+          simp only [Polynomial.denote_normalizeLinear, Polynomial.denote_simplify,
+            Polynomial.denote_subst]
+          have hsame : (fun i => (mapSub sub.map i).denote a) = a := funext (sub.hsound a hcons)
+          rw [hsame]; exact h0
+        · rw [show p = eq.val from if_neg hcond]
+          exact h0
+      match extractLinear chip fixedSet hfixedSet sub.map p with
+      | none => collectRoundAux chip fixedSet hfixedSet rest sub entries
+      | some ⟨cand, hunp, _, _, hcand⟩ =>
+          have hval : ∀ a, Circuit.Satisfies chip.constraints a → cand.value.denote a = a cand.id :=
+            fun a hcons => hcand a (hp a hcons)
+          collectRoundAux chip fixedSet hfixedSet rest
+            (sub.insert cand.id cand.value hunp hval)
+            (⟨cand.id, cand.value, hunp, hval⟩ :: entries)
+
+private def resolveEntries (chip : Circuit.Chip F) :
+    List (SoundEntry chip) → SoundSub chip → SoundSub chip
+  | [], acc => acc
+  | e :: rest, acc =>
+      let needSub := !acc.map.isEmpty && (Polynomial.vars e.val).any (acc.map.contains ·)
+      let val' := if needSub then
+        (e.val.subst (mapSub acc.map)).simplify.normalizeLinear.simplify
+      else e.val
+      if val'.degree ≤ 1 && !((Polynomial.vars val').contains e.id) then
+        have hval' : ∀ a, Circuit.Satisfies chip.constraints a → val'.denote a = a e.id := by
+          intro a hcons
+          by_cases hcond : needSub = true
+          · rw [show val' = (e.val.subst (mapSub acc.map)).simplify.normalizeLinear.simplify from
+              if_pos hcond]
+            simp only [Polynomial.denote_normalizeLinear, Polynomial.denote_simplify,
+              Polynomial.denote_subst]
+            have hsame : (fun i => (mapSub acc.map i).denote a) = a := funext (acc.hsound a hcons)
+            rw [hsame]; exact e.sound a hcons
+          · rw [show val' = e.val from if_neg hcond]
+            exact e.sound a hcons
+        resolveEntries chip rest (acc.insert e.id val' e.unpinned hval')
+      else
+        resolveEntries chip rest (acc.insert e.id e.val e.unpinned e.sound)
+
+/-- Certified batched affine propagation: collects all eliminable linear
+definitions across `current.chip.constraints` in one pass, resolves transitive
+chains in reverse order, and performs a single `rewrite` per round. -/
+def propagateBatch (source : Circuit.Chip F) : Nat → (current : Checked source) → Checked source
+  | 0, current => current
+  | fuel + 1, current =>
+      let fixedSet := Std.HashSet.ofList (fixed current.chip)
+      have hfixedSet : ∀ id, fixedSet.contains id = false → id ∉ fixed current.chip := by
+        intro id hfix hmem
+        have h1 := hfix
+        simp only [fixedSet, Std.HashSet.contains_ofList] at h1
+        exact Bool.noConfusion ((List.contains_iff_mem.mpr hmem).symm.trans h1)
+      let (_, entries) := collectRoundAux current.chip fixedSet hfixedSet
+        current.chip.constraints.attach (SoundSub.empty current.chip) []
+      if entries.isEmpty then current
+      else
+        let resolved := resolveEntries current.chip entries (SoundSub.empty current.chip)
+        let next : Checked source := {
+          chip := rewrite current.chip id (mapSub resolved.map)
+          equivalent := current.equivalent.trans
+            (rewrite_of_soundSub current.chip (mapSub resolved.map) resolved.hfixed resolved.hsound)
+          name_eq := current.name_eq
+          inputTypes := by simpa [rewrite, List.map_map, Function.comp_def] using current.inputTypes
+          outputType := current.outputType }
+        propagateBatch source fuel next
+
+private def fastDedup (xs : List Witness) : List Witness :=
+  (xs.foldl (fun (seen, acc) x =>
+    if seen.contains x then (seen, acc)
+    else (seen.insert x, x :: acc)) (({} : Std.HashSet Witness), [])).2
+
+private theorem mem_fastDedup_foldl (xs : List Witness) (seen : Std.HashSet Witness)
+    (acc : List Witness) (hinv : ∀ z, z ∈ acc ↔ seen.contains z = true) (y : Witness) :
+    y ∈ (xs.foldl (fun (seen, acc) x =>
+      if seen.contains x then (seen, acc)
+      else (seen.insert x, x :: acc)) (seen, acc)).2 ↔
+      y ∈ acc ∨ y ∈ xs := by
+  induction xs generalizing seen acc with
+  | nil => simp
+  | cons x rest ih =>
+      simp only [List.foldl_cons, List.mem_cons]
+      by_cases hcont : seen.contains x = true
+      · rw [if_pos hcont, ih seen acc hinv]
+        have hx : x ∈ acc := (hinv x).mpr hcont
+        constructor
+        · rintro (ha | hr)
+          · exact Or.inl ha
+          · exact Or.inr (Or.inr hr)
+        · rintro (ha | rfl | hr)
+          · exact Or.inl ha
+          · exact Or.inl hx
+          · exact Or.inr hr
+      · rw [if_neg hcont]
+        have hinv' : ∀ z, z ∈ x :: acc ↔ (seen.insert x).contains z = true := by
+          intro z
+          simp only [List.mem_cons, Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq,
+            hinv z]
+          tauto
+        rw [ih (seen.insert x) (x :: acc) hinv']
+        simp only [List.mem_cons]
+        tauto
+
+private theorem mem_fastDedup_iff (xs : List Witness) (y : Witness) :
+    y ∈ fastDedup xs ↔ y ∈ xs := by
+  unfold fastDedup
+  have h := mem_fastDedup_foldl xs {} [] (by intro z; simp) y
+  simpa using h
+
+def compactWith (chip : Circuit.Chip F) (columns : List Witness) (colOf : Witness → Witness) :
+    Circuit.Chip F :=
+  { rewrite chip colOf (fun id => .var (colOf id)) with numVars := columns.length }
+
+theorem compactWith_equivalent (chip : Circuit.Chip F) (columns : List Witness)
+    (colOf : Witness → Witness)
+    (inverse : ∀ id ∈ chip.variables, columns[colOf id]? = some id) :
+    chip.Equivalent (compactWith chip columns colOf) := by
+  let replace : Witness → Polynomial F := fun id => Polynomial.var (colOf id)
+  have claims := rewrite_claims chip colOf replace (fun _ _ => rfl)
+  constructor
+  · intro rom a valid
+    let b : Witness → F := fun column => a (columns[column]?.getD 0)
+    have agree : ∀ id ∈ chip.variables, (replace id).denote b = a id := by
+      intro id member
+      simp [replace, Scalar.Circuit.ArithExpr.denote, b, inverse id member]
+    have same := chip.agree agree rom
+    refine ⟨b, (rewrite_valid chip colOf replace rom b).mpr (same.1.mpr valid), ?_, ?_⟩
+    · exact (claims b).1.trans same.2.1
+    · exact (claims b).2.trans same.2.2
+  · intro rom a valid
+    exact ⟨_, (rewrite_valid chip colOf replace rom a).mp valid,
+      (claims a).1.symm, (claims a).2.symm⟩
+
+/-- Certified batched propagation and `O(V + |occ|)` dense column compaction,
+returning both the certified chip and the surviving column list for trace replay. -/
+def runWithColumns (source : Circuit.Chip F) : Except String (Checked source × List Witness) := do
+  let current := propagateBatch source source.numVars (.identity source)
   let used := current.chip.variables
-  let columns := (List.range current.chip.numVars).filter (used.contains ·)
-  if inverse : ∀ id ∈ current.chip.variables, columns[columns.idxOf id]? = some id then
-    return {
-      chip := compact current.chip columns
-      equivalent := current.equivalent.trans (compact_equivalent _ _ inverse)
+  let uniqueUsed := fastDedup used
+  let usedSet := Std.HashSet.ofList uniqueUsed
+  let (colsRev, colArr) := (List.range current.chip.numVars).foldl
+    (fun (acc : List Witness × Array Witness) id =>
+      if usedSet.contains id then
+        (id :: acc.1, acc.2.set! id acc.1.length)
+      else acc)
+    ([], Array.replicate current.chip.numVars current.chip.numVars)
+  let columns := colsRev.reverse
+  let colsArr := columns.toArray
+  let colFn : Witness → Witness := fun id => colArr[id]?.getD columns.length
+  if hcheck : uniqueUsed.all (fun id => colsArr[colFn id]? == some id) then
+    have inverse : ∀ id ∈ current.chip.variables, columns[colFn id]? = some id := by
+      intro id hmem
+      have hu : id ∈ uniqueUsed := (mem_fastDedup_iff used id).mpr hmem
+      have hok := List.all_eq_true.mp hcheck id hu
+      have hget : colsArr[colFn id]? = some id := by simpa only [beq_iff_eq] using hok
+      simpa only [colsArr, List.getElem?_toArray] using hget
+    return ({
+      chip := compactWith current.chip columns colFn
+      equivalent := current.equivalent.trans (compactWith_equivalent _ _ colFn inverse)
       name_eq := current.name_eq
-      inputTypes := by simpa [compact, rewrite, List.map_map, Function.comp_def] using current.inputTypes
-      outputType := current.outputType }
+      inputTypes := by
+        simpa [compactWith, rewrite, List.map_map, Function.comp_def] using current.inputTypes
+      outputType := current.outputType }, columns)
   else throw s!"invalid column compaction in {source.name}"
+
+def run (source : Circuit.Chip F) : Except String (Checked source) :=
+  (runWithColumns source).map Prod.fst
 
 end Aiur.Optimized.Propagation

@@ -1,0 +1,177 @@
+(* Shared prelude for the CakeML K1 twins (untrusted measurement code).
+
+   It gives each K1 twin the two profiles of the C timing driver
+   IxCC/benchmarks/runner/entry/driver.c:
+
+     ./prog A1 [A2 ...]
+       process profile: one call, and the result printed as the fixture's
+       Lean `main` prints it (decimal, newline). Wrong arguments print the
+       Lean usage line to stderr and exit 1.
+
+     ./prog --entry REPS WARMUP A1 [A2 ...]
+       entry profile: the arguments are stored once in a mutable
+       `int Array.array`, and every call reads them from it (`Array.sub`), so
+       no call can be hoisted or merged with another. One untimed call gives
+       the expected result, WARMUP - 1 more untimed calls follow (WARMUP = 0
+       counts as 1, as in driver.c), then REPS calls run in one
+       CLOCK_MONOTONIC interval (the `bench_now` FFI call before and after).
+       Every result is compared with the first (a message on stderr and exit
+       1 on a mismatch) and folded into the order-sensitive sink
+       sink = sink * 31 + v (mod 2^64, starting at the first result, over the
+       warm-up and the timed calls, exactly as driver.c). The sink is a
+       `Word64.word`: this basis has no Word64 multiplication, so
+       sink * 31 is computed as (sink << 5) - sink, which is the same residue
+       mod 2^64 as driver.c's wrapping uint64_t product. The program prints
+
+         REPS RESULT NS_PER_OP SINK HEAP
+
+       in driver.c's format: RESULT and SINK as unsigned decimals, NS_PER_OP
+       = (stop - start) / REPS as "%.3f" (0.000 for REPS = 0; formatted by
+       the `bench_per` FFI call, so the double rounding is driver.c's own),
+       HEAP = 18446744073709551615 ("not observed"). Wrong arguments exit 2,
+       as driver.c.
+
+   Arguments are decimal naturals (`Int.fromNatString`); CakeML's `int` is
+   arbitrary precision, so Lean's `Nat` maps to it exactly, and each twin
+   computes on `int`. Each K1 twin is the concatenation of this file and
+   the twin's own file, whose last declaration calls `bench_main1`,
+   `bench_main2` or `bench_main4` with the Lean usage line and the entry
+   function (curried, of that arity).
+
+   Toolchain: the CakeML v3479 bootstrap compiler (IxCC/benchmarks/
+   toolchains.json, "cakeml"), from the comparison shell
+   (IxCC/benchmarks/comparisons/shell.nix), which exports $BENCH_CAKE,
+   $BENCH_CAKE_FFI (the release's basis_ffi.c) and $BENCH_GCC. Build, from
+   IxCC/benchmarks/comparisons (F the fixture directory, I its name with
+   '-' replaced by '_'):
+
+     cat twins/cakeml/bench_entry.cml twins/F/I.cml > I.full.cml
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < I.full.cml > I.S
+     $BENCH_GCC -O2 -o I I.S $BENCH_CAKE_FFI twins/cakeml/bench_ffi.c -lm
+
+   The non-K1 twins are single files and link without bench_ffi.c:
+
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/F/I.cml > I.S
+     $BENCH_GCC -O2 -o I I.S $BENCH_CAKE_FFI -lm
+
+   The compiler itself runs with CML_HEAP_SIZE=4096 CML_STACK_SIZE=1024
+   (a few seconds per twin). The link line is the release Makefile's
+   (`$(CC) prog.S basis_ffi.c -lm`; the Makefile uses -DEVAL only for the
+   compiler itself). The linker's "missing .note.GNU-stack" warning for
+   the CakeML .S is benign.
+
+   Runtime: CML_HEAP_SIZE and CML_STACK_SIZE, in MiB (basis_ffi.c mallocs
+   heap + stack once at start-up and defaults to 1024 each when unset).
+   twins/cakeml/env.json gives the settings for measured runs (default
+   1024 / 1024, two overrides) and twins/cakeml/STATUS.md each fixture's
+   minimum (1 / 1 for every K1 twin). *)
+
+val bench_heap_unobserved = "18446744073709551615";
+
+(* FFI scratch buffer: 8-byte little-endian fields. *)
+val bench_buf = Word8Array.array 64 (Word8.fromInt 0);
+
+fun bench_get_u64 off =
+  let
+    fun go i acc =
+      if i < 0 then acc
+      else go (i - 1) (acc * 256 + Word8.toInt (Word8Array.sub bench_buf (off + i)))
+  in go 7 0 end;
+
+fun bench_put_u64 off n =
+  let
+    fun go i m =
+      if i = 8 then ()
+      else (Word8Array.update bench_buf (off + i) (Word8.fromInt (m mod 256));
+            go (i + 1) (m div 256))
+  in go 0 n end;
+
+(* CLOCK_MONOTONIC in nanoseconds (bench_ffi.c, ffibench_now). *)
+fun bench_now () = (#(bench_now) "" bench_buf; bench_get_u64 0);
+
+(* (stop - start) / reps formatted "%.3f" by bench_ffi.c (ffibench_per). *)
+fun bench_per start stop reps =
+  let
+    val _ = bench_put_u64 0 start
+    val _ = bench_put_u64 8 stop
+    val _ = bench_put_u64 16 reps
+    val _ = #(bench_per) "" bench_buf
+    fun len i = if Word8.toInt (Word8Array.sub bench_buf i) = 0 then i else len (i + 1)
+  in Word8Array.substring bench_buf 0 (len 0) end;
+
+(* sink * 31 + v mod 2^64, without Word64 multiplication. *)
+fun bench_fold sink v = Word64.+ (Word64.- (Word64.<< sink 5) sink) (Word64.fromInt v);
+
+fun bench_parse ss =
+  case ss of
+    [] => Some []
+  | s :: rest =>
+      (case Int.fromNatString s of
+         None => None
+       | Some n => (case bench_parse rest of None => None | Some ns => Some (n :: ns)));
+
+fun bench_mismatch msg = (TextIO.print_err (msg ^ "\n"); Runtime.exit 1);
+
+fun bench_warm call args expected warmup w sink =
+  if w >= warmup then sink
+  else
+    let
+      val v = call args
+      val _ = if v = expected then ()
+              else bench_mismatch ("warm-up result " ^ Int.toString v ^ " differs from " ^
+                                   Int.toString expected)
+    in bench_warm call args expected warmup (w + 1) (bench_fold sink v) end;
+
+fun bench_timed call args expected reps r sink =
+  if r >= reps then sink
+  else
+    let
+      val v = call args
+      val _ = if v = expected then ()
+              else bench_mismatch ("result " ^ Int.toString v ^ " differs from " ^
+                                   Int.toString expected ^ " at repetition " ^ Int.toString r)
+    in bench_timed call args expected reps (r + 1) (bench_fold sink v) end;
+
+fun bench_entry_mode call args reps warmup0 =
+  let
+    val warmup = if warmup0 = 0 then 1 else warmup0
+    val expected = call args
+    val sink0 = Word64.fromInt expected
+    val sink1 = bench_warm call args expected warmup 1 sink0
+    val start = bench_now ()
+    val sink = bench_timed call args expected reps 0 sink1
+    val stop = bench_now ()
+  in
+    TextIO.print (Int.toString reps ^ " " ^ Int.toString expected ^ " " ^
+                  bench_per start stop reps ^ " " ^ Int.toString (Word64.toInt sink) ^
+                  " " ^ bench_heap_unobserved ^ "\n")
+  end;
+
+(* The entry runner: arity, the Lean usage line, and the entry on an
+   argument array (read with Array.sub before every call). *)
+fun bench_main arity usage call =
+  let
+    fun to_array ns = Array.fromList ns
+  in
+    case CommandLine.arguments () of
+      "--entry" :: rest =>
+        (case bench_parse rest of
+           Some (reps :: warmup :: ns) =>
+             if List.length ns = arity then bench_entry_mode call (to_array ns) reps warmup
+             else (TextIO.print_err ("usage: --entry REPS WARMUP A1 .. A" ^ Int.toString arity ^ "\n");
+                   Runtime.exit 2)
+         | _ => (TextIO.print_err ("usage: --entry REPS WARMUP A1 .. A" ^ Int.toString arity ^ "\n");
+                 Runtime.exit 2))
+    | ss =>
+        (case bench_parse ss of
+           Some ns =>
+             if List.length ns = arity then
+               let val r = call (to_array ns) in TextIO.print (Int.toString r ^ "\n") end
+             else (TextIO.print_err ("usage: " ^ usage ^ "\n"); Runtime.exit 1)
+         | None => (TextIO.print_err ("usage: " ^ usage ^ "\n"); Runtime.exit 1))
+  end;
+
+fun bench_main1 usage f = bench_main 1 usage (fn a => f (Array.sub a 0));
+fun bench_main2 usage f = bench_main 2 usage (fn a => f (Array.sub a 0) (Array.sub a 1));
+fun bench_main4 usage f =
+  bench_main 4 usage (fn a => f (Array.sub a 0) (Array.sub a 1) (Array.sub a 2) (Array.sub a 3));

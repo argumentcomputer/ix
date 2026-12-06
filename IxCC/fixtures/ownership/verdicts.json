@@ -1,0 +1,883 @@
+{
+  "format": "ixcc/own-verdicts/1",
+  "description": "ix's verdict, under the pinned producer and the corpus manifest's anonymous command, on every annotated source of the ownership suite (MT.7): accepted sources are frozen as fixtures of corpus.json, rejected ones are recorded here with the stage and code ix gave.",
+  "source_root": "fixtures/ownership/src",
+  "manifest": "fixtures/ownership/corpus.json",
+  "producer": {
+    "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
+    "command": [
+      "ix",
+      "compile",
+      "--no-build",
+      "--consts",
+      "{consts}",
+      "--equations",
+      "--anon",
+      "--out",
+      "{ixe}",
+      "--equations-out",
+      "{equations}",
+      "{src}"
+    ]
+  },
+  "verdicts": [
+    {
+      "id": "OS-01",
+      "name": "erased-proof-arg",
+      "categories": [
+        "erasure",
+        "equivalence"
+      ],
+      "source": "OS01/Annotated.lean",
+      "sha256": "13752deb591c7db3c2b1ec3a426aed8802c140a29c1dc9cd78018c6da73cd0c0",
+      "consts": [
+        "entry"
+      ],
+      "probe": "P32NonRecErased",
+      "producer": {
+        "verdict": "ok"
+      },
+      "fixture": "OS01-annotated",
+      "twin": "OS01-plain"
+    },
+    {
+      "id": "OS-01b",
+      "name": "erased-proof-prop",
+      "categories": [
+        "erasure"
+      ],
+      "source": "OS01b/Annotated.lean",
+      "sha256": "f443b3e7b1e9c99a69321d8e041b66c903f1bef8ffab202a2e469c8c810835d0",
+      "consts": [
+        "predPos",
+        "entry"
+      ],
+      "producer": {
+        "verdict": "ok"
+      },
+      "note": "a proof argument of a proposition over another argument; the base matrix had no such probe"
+    },
+    {
+      "id": "OS-03",
+      "name": "erased-data",
+      "categories": [
+        "erasure",
+        "negative"
+      ],
+      "source": "OS03/Annotated.lean",
+      "sha256": "391f502063c51ed2a82b2f4462cdb5525453f5fab162da492ee0fa89cd1e4efd",
+      "consts": [
+        "entry"
+      ],
+      "probe": "P34ErasedData",
+      "producer": {
+        "verdict": "ok"
+      },
+      "fixture": "OS03-annotated",
+      "twin": "OS03-plain",
+      "note": "CX-1: IxCC rejected it with relevance-C0 before the annotator honoured 0 binders"
+    },
+    {
+      "id": "OS-03b",
+      "name": "erased-data-dead-work",
+      "categories": [
+        "erasure"
+      ],
+      "source": "OS03b/Annotated.lean",
+      "sha256": "f1a54abf920dcac3daabb455a9aeea41e205a1bcdae9f94e6b9d0d357cbfbf2f",
+      "consts": [
+        "entry"
+      ],
+      "probe": "P34ErasedData",
+      "producer": {
+        "verdict": "ok"
+      },
+      "fixture": "OS03b-annotated",
+      "twin": "OS03b-plain",
+      "note": "OS-03 with an argument that costs work: erased, the work is never done"
+    },
+    {
+      "id": "OS-04",
+      "name": "erased-type-recursive",
+      "categories": [
+        "erasure"
+      ],
+      "source": "OS04/Annotated.lean",
+      "sha256": "097f85f29fd859b0f901575e0c576f56f2287481b56bfa0c05bf45d2eb4a76f5",
+      "consts": [
+        "len",
+        "entry"
+      ],
+      "probe": "P31LenErasedType",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "reading"
+      },
+      "note": "accepted without --equations; the eq_def's brecOn projections have no field rule"
+    },
+    {
+      "id": "OS-05",
+      "name": "erased-index-match",
+      "categories": [
+        "erasure"
+      ],
+      "source": "OS05/Annotated.lean",
+      "sha256": "18272c32524e928e187a5b3ef223fc72254268ba800a004e1b36a0f0c9bc69b6",
+      "consts": [
+        "vhead",
+        "entry"
+      ],
+      "probe": "P26Vec",
+      "producer": {
+        "verdict": "reject",
+        "stage": "elaboration",
+        "code": "misplacedAnnotation"
+      }
+    },
+    {
+      "id": "OS-06",
+      "name": "erased-proof-uses",
+      "categories": [
+        "erasure",
+        "negative"
+      ],
+      "source": "OS06/Annotated.lean",
+      "sha256": "9eb4b702e249bc354923c4162b44ed0d234bf0b085bd25c8638d4978fa42d44b",
+      "consts": [
+        "absurdUse"
+      ],
+      "probe": "P39ErasedAbsurd",
+      "producer": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "id": "OS-06b",
+      "name": "erased-proof-discriminant",
+      "categories": [
+        "erasure",
+        "negative"
+      ],
+      "source": "OS06b/Annotated.lean",
+      "sha256": "f870ae76539b5c96f554d0d71ef08763a790987f84fe022e49028468fdd5de4f",
+      "consts": [
+        "headOr",
+        "entry"
+      ],
+      "probe": "P25HeadProof",
+      "producer": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "id": "OS-07",
+      "name": "erased-proof-recursive",
+      "categories": [
+        "erasure"
+      ],
+      "source": "OS07/Annotated.lean",
+      "sha256": "9eb11f3d840e5f228d3cff2c48177bc6f18f2763f3a27709deb115b6a4ff2674",
+      "consts": [
+        "countdown",
+        "entry"
+      ],
+      "probe": "P23Countdown",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "reading"
+      }
+    },
+    {
+      "id": "OS-07b",
+      "name": "erased-proof-wf",
+      "categories": [
+        "erasure"
+      ],
+      "source": "OS07b/Annotated.lean",
+      "sha256": "84553a1de3b5874589343f09ec94025fadf309c77de2e8fffa02fa8007683901",
+      "consts": [
+        "countdownWF",
+        "entry"
+      ],
+      "probe": "P33CountdownWF",
+      "producer": {
+        "verdict": "reject",
+        "stage": "elaboration",
+        "code": "misplacedAnnotation"
+      }
+    },
+    {
+      "id": "OS-08",
+      "name": "bounds-proof-array",
+      "categories": [
+        "erasure"
+      ],
+      "source": "OS08/Annotated.lean",
+      "sha256": "e893d0b63f9b22b60b463f24f7a349521aeb07ac0119ec39517bc95c68dff6a1",
+      "consts": [
+        "getE"
+      ],
+      "probe": "OS08BoundsArray",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource-decline",
+        "code": "oracleDepthLimit"
+      }
+    },
+    {
+      "id": "OS-09",
+      "name": "linear-add",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS09/Annotated.lean",
+      "sha256": "30abd5316704161a1c9a55f0bce838c3b1cdff5148d6d44901b9816b4ee10ad3",
+      "consts": [
+        "lin"
+      ],
+      "probe": "P14Linear",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "onceReentry",
+        "constant": "d0a92cc80a1a"
+      },
+      "note": "over-conservative: the + reads each linear Nat once"
+    },
+    {
+      "id": "OS-10",
+      "name": "linear-dup",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS10/Annotated.lean",
+      "sha256": "ef3b0e9aeac732624f8ccb194d3794fa1922700abf66fc05c9f32b866d11277c",
+      "consts": [
+        "twice"
+      ],
+      "probe": "P14bLinearDup",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "onceReentry",
+        "constant": "307f87759713"
+      },
+      "note": "true negative"
+    },
+    {
+      "id": "OS-11",
+      "name": "linear-unused",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS11/Annotated.lean",
+      "sha256": "3389b6a3b45b48bcf84e93c54f44c2f2b3e6da297b4eb3e4982033b0618187a0",
+      "consts": [
+        "unused"
+      ],
+      "probe": "P14cLinearUnused",
+      "producer": {
+        "verdict": "ok"
+      },
+      "note": "true negative"
+    },
+    {
+      "id": "OS-12",
+      "name": "affine-dup",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS12/Annotated.lean",
+      "sha256": "ec0e7d95559407d727510e4c50717a47ef329da435cbe1365ccbe3e3286d85e3",
+      "consts": [
+        "twiceA"
+      ],
+      "probe": "P36AffineDup",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "onceReentry",
+        "constant": "307f87759713"
+      },
+      "note": "true negative"
+    },
+    {
+      "id": "OS-13",
+      "name": "linear-identity",
+      "categories": [
+        "equivalence",
+        "negative"
+      ],
+      "source": "OS13/Annotated.lean",
+      "sha256": "b5459da3acd26cea006bb5561dc4cccea6623c0063d040e1f44dd911646dd18d",
+      "consts": [
+        "linId",
+        "entry"
+      ],
+      "probe": "P01Basic",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "onceReentry",
+        "constant": "e60eaffdaac9"
+      }
+    },
+    {
+      "id": "OS-14",
+      "name": "unique-nat-match",
+      "categories": [
+        "equivalence",
+        "negative"
+      ],
+      "source": "OS14/Annotated.lean",
+      "sha256": "a79d2adbec341eaf77216717bfe6e1c19fdeee881261960a924702e4cae8604f",
+      "consts": [
+        "entry"
+      ],
+      "probe": "P15UniqueNatMatch",
+      "producer": {
+        "verdict": "ok"
+      },
+      "fixture": "OS14-annotated",
+      "twin": "OS14-plain"
+    },
+    {
+      "id": "OS-14b",
+      "name": "unique-nat-plain-caller",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS14b/Annotated.lean",
+      "sha256": "548cda6453fc3d856161e3b85b694e39232c6b6b6f4093b92cf119e15e69347f",
+      "consts": [
+        "pred",
+        "entry"
+      ],
+      "probe": "OS14PlainCaller",
+      "producer": {
+        "verdict": "ok"
+      },
+      "note": "OS-14 with a plain caller passing a shared Nat to the unique parameter"
+    },
+    {
+      "id": "OS-15",
+      "name": "unique-reverse-acc",
+      "categories": [
+        "effect",
+        "inference"
+      ],
+      "source": "OS15/Annotated.lean",
+      "sha256": "c86fe9ee4dc8710c973e2a9cefd84920bde80fd0ce59459c312e653645d3d208",
+      "consts": [
+        "revAcc"
+      ],
+      "probe": "P04RevUniqueAcc",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "reading"
+      },
+      "note": "the annotated twin of OS-16"
+    },
+    {
+      "id": "OS-15b",
+      "name": "unique-reverse-both",
+      "categories": [
+        "effect",
+        "inference"
+      ],
+      "source": "OS15b/Annotated.lean",
+      "sha256": "42e743acaff4c0d0db30fbe2522ed1a4d4df2220f4aaf4abf933dc837f2043b5",
+      "consts": [
+        "revAcc"
+      ],
+      "probe": "P03RevUniqueBoth",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "reading"
+      }
+    },
+    {
+      "id": "OS-17",
+      "name": "unique-push",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS17/Annotated.lean",
+      "sha256": "c602ae3fd04567454bafdac2479d0e82ea237fc8358cf7bc5b614266313fd8a6",
+      "consts": [
+        "push"
+      ],
+      "probe": "P05Push",
+      "producer": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "id": "OS-18",
+      "name": "unique-dup",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS18/Annotated.lean",
+      "sha256": "9a4d4f7ba07490dcf799816185e0b6da290dac1d16717fe73651d04a08622488",
+      "consts": [
+        "dupU"
+      ],
+      "probe": "P37UniqueDup",
+      "producer": {
+        "verdict": "ok"
+      },
+      "note": "true negative"
+    },
+    {
+      "id": "OS-19",
+      "name": "unique-tree-node",
+      "categories": [
+        "effect"
+      ],
+      "source": "OS19/Annotated.lean",
+      "sha256": "5d7b39998b459d2175d3a9445e932b49c4a28ee706a54be15b4c269252e36821",
+      "consts": [
+        "swapT"
+      ],
+      "probe": "P28TreeUnique",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "revokedUse",
+        "constant": "046addfb2140"
+      }
+    },
+    {
+      "id": "OS-20",
+      "name": "unique-string",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS20/Annotated.lean",
+      "sha256": "be0f1ee4ed5ab30294df02c9de0f7a11e1c31325a9669d2b039d60c54fccfccd",
+      "consts": [
+        "addExcl"
+      ],
+      "probe": "P18UniqueString",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "revokedUse",
+        "constant": "3bb31426feca"
+      }
+    },
+    {
+      "id": "OS-21",
+      "name": "fresh-unique-result",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS21/Annotated.lean",
+      "sha256": "0728ed62185b250063f0bb2f00eb6e8d8e782a6e425ba69d4a3b4f390b6c968f",
+      "consts": [
+        "single",
+        "idT",
+        "entry"
+      ],
+      "probe": "P35FreshResult",
+      "producer": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "id": "OS-22",
+      "name": "local-forward",
+      "categories": [
+        "equivalence",
+        "negative"
+      ],
+      "source": "OS22/Annotated.lean",
+      "sha256": "abfa2893a41904ac1d7861e152eb24f8fd8705bf8e0cc7e7926f963652c5e77c",
+      "consts": [
+        "entry"
+      ],
+      "probe": "P38LocalForward",
+      "producer": {
+        "verdict": "ok"
+      },
+      "fixture": "OS22-annotated",
+      "twin": "OS22-plain"
+    },
+    {
+      "id": "OS-23",
+      "name": "local-escape",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS23/Annotated.lean",
+      "sha256": "ea601e9a1c8a4bd8ce8c42e676a41082c40bdfcb18526db07a07ddefc0370b95",
+      "consts": [
+        "esc"
+      ],
+      "probe": "P17LocalEscape",
+      "producer": {
+        "verdict": "ok"
+      },
+      "note": "true negative"
+    },
+    {
+      "id": "OS-24",
+      "name": "local-to-library",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS24/Annotated.lean",
+      "sha256": "a2a1508351bf9c9ef926c7cd1f1f5b204fa66f809cf4a0fa12997d3381fe9fad",
+      "consts": [
+        "len"
+      ],
+      "probe": "P09LocalLib",
+      "producer": {
+        "verdict": "ok"
+      },
+      "note": "over-conservative"
+    },
+    {
+      "id": "OS-25",
+      "name": "local-match",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS25/Annotated.lean",
+      "sha256": "45931e3aefa7e886cc1bd5c3d321a4612a5ff591c482360c62919fad7a422892",
+      "consts": [
+        "nonEmpty"
+      ],
+      "probe": "P10LocalMatch",
+      "producer": {
+        "verdict": "ok"
+      },
+      "note": "over-conservative"
+    },
+    {
+      "id": "OS-26",
+      "name": "borrow-match",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS26/Annotated.lean",
+      "sha256": "f044a698c5b2356e87ff593e1990be7e7812de31d53ecab59e29d9f34ee7c07c",
+      "consts": [
+        "viaBorrow"
+      ],
+      "probe": "P11BorrowMatch",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "borrowEscape",
+        "constant": "8507d0f5fe8d"
+      },
+      "note": "a producer bug (R18 moves it past elaboration)"
+    },
+    {
+      "id": "OS-27",
+      "name": "borrow-return",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS27/Annotated.lean",
+      "sha256": "855f084c0d5c8ff6ed6c1a8ac06fc05136252a46ab403817d43d9443b0f98730",
+      "consts": [
+        "sharedLoan",
+        "entry"
+      ],
+      "probe": "P29SharedLoan",
+      "producer": {
+        "verdict": "ok"
+      },
+      "note": "true negative: the view escapes"
+    },
+    {
+      "id": "OS-28",
+      "name": "borrow-accumulate",
+      "categories": [
+        "effect",
+        "inference"
+      ],
+      "source": "OS28/Annotated.lean",
+      "sha256": "27a662b3a1722800389e7356b92253a33deefc1b20ad308ce92a60265a6590f4",
+      "consts": [
+        "lenL",
+        "countAll"
+      ],
+      "probe": "OS28BorrowAccumulate",
+      "producer": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "id": "OS-29",
+      "name": "one-shot-closure",
+      "categories": [
+        "effect"
+      ],
+      "source": "OS29/Annotated.lean",
+      "sha256": "f08fdd8f67af99065e3a2b230af0d9ea4539b813d3cb2e8505ca4a36a2bd67c9",
+      "consts": [
+        "applyOnce",
+        "useIt"
+      ],
+      "probe": "P12OnceClosure",
+      "producer": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "id": "OS-29b",
+      "name": "unique-closure",
+      "categories": [
+        "effect"
+      ],
+      "source": "OS29b/Annotated.lean",
+      "sha256": "9666ab94288d96fd9550ae6667034ec9df432b8d6bdec5bc75b67196067a80bc",
+      "consts": [
+        "applyOnce",
+        "useIt"
+      ],
+      "probe": "OS29bUniqueClosure",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "revokedUse",
+        "constant": "def67e323713"
+      }
+    },
+    {
+      "id": "OS-34",
+      "name": "static-vs-unique",
+      "categories": [
+        "negative"
+      ],
+      "source": "OS34/Annotated.lean",
+      "sha256": "cf217ec2f318887881ee8d7aa0a1837b534e30fb649b62ecf5ce435480d57a52",
+      "consts": [
+        "leafPair",
+        "keep",
+        "entry"
+      ],
+      "probe": "OS34StaticUnique",
+      "producer": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "id": "OS-35",
+      "name": "list-filter-fbip",
+      "categories": [
+        "effect"
+      ],
+      "source": "OS35/Annotated.lean",
+      "sha256": "81c5486316806da59af4e5788a7c1550d6ff9a83203acffea74788375bec092d",
+      "consts": [
+        "filterOdd"
+      ],
+      "probe": "OS35FilterOdd",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "reading"
+      }
+    },
+    {
+      "id": "OS-36",
+      "name": "array-bump-in-place",
+      "categories": [
+        "effect"
+      ],
+      "source": "OS36/Annotated.lean",
+      "sha256": "17f9e45886dbc51f66c485632178339db514b02cfc4423a6db2ce201fc42cde8",
+      "consts": [
+        "bump"
+      ],
+      "probe": "OS36ArrayBump",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource-decline",
+        "code": "oracleDepthLimit"
+      }
+    },
+    {
+      "id": "OS-37",
+      "name": "bytes-builder",
+      "categories": [
+        "effect"
+      ],
+      "source": "OS37/Annotated.lean",
+      "sha256": "753df5d980f34af84b43f3606f6d04dd60eab2077d9f7e786d5a5fef4d3c26eb",
+      "consts": [
+        "emit"
+      ],
+      "probe": "OS37BytesBuilder",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "reading"
+      }
+    },
+    {
+      "id": "N-01",
+      "name": "consume-borrowed",
+      "categories": [
+        "negative"
+      ],
+      "source": "N01/Annotated.lean",
+      "sha256": "62bd9aa1d07cfc7d6082eec2256a9b1cb0cbe7d690eb1269c010fd8c02d293aa",
+      "consts": [
+        "take",
+        "consumeView"
+      ],
+      "probe": "N01ConsumeBorrowed",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "borrowEscape",
+        "constant": "b4a2ff6c2965"
+      }
+    },
+    {
+      "id": "N-02",
+      "name": "move-while-borrowed",
+      "categories": [
+        "negative"
+      ],
+      "source": "N02/Annotated.lean",
+      "sha256": "9a54f5cf154b03c3760c99569065378475f385260e9b890c47290d650aeffc27",
+      "consts": [
+        "lenL",
+        "moveDuringLoan"
+      ],
+      "probe": "N02MoveWhileBorrowed",
+      "producer": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "id": "N-03",
+      "name": "unique-twice",
+      "categories": [
+        "negative"
+      ],
+      "source": "N03/Annotated.lean",
+      "sha256": "e6f913a0d533214aaba5b897502568267af3bf51332774e276035aa732810a4b",
+      "consts": [
+        "take",
+        "twice"
+      ],
+      "probe": "N03UniqueTwice",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "revokedUse",
+        "constant": "fe349725fa46"
+      },
+      "note": "true negative"
+    },
+    {
+      "id": "N-04",
+      "name": "freeze-then-unique",
+      "categories": [
+        "negative"
+      ],
+      "source": "N04/Annotated.lean",
+      "sha256": "d73500bdc805a13671ec87477eac92e38aea37399eb5aa0e8525d8be0d3f47d6",
+      "consts": [
+        "take",
+        "freezeThenTake"
+      ],
+      "probe": "N04FreezeThenUnique",
+      "producer": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "id": "N-05",
+      "name": "local-escape-list",
+      "categories": [
+        "negative"
+      ],
+      "source": "N05/Annotated.lean",
+      "sha256": "0c61074f6df30c6e38935125a6e7f769141856695f5b51457498414481f3b61e",
+      "consts": [
+        "escList"
+      ],
+      "probe": "N05LocalEscapeList",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "borrowEscape",
+        "constant": "06bcd90de2fa"
+      },
+      "note": "true negative"
+    },
+    {
+      "id": "N-06",
+      "name": "local-into-ctor",
+      "categories": [
+        "negative"
+      ],
+      "source": "N06/Annotated.lean",
+      "sha256": "be9c18672f09f5ed53b6349a4f2f8217842087e25689cf862d6e80f1e45420b9",
+      "consts": [
+        "wrap"
+      ],
+      "probe": "N06LocalIntoCtor",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "borrowEscape",
+        "constant": "c79e8175badb"
+      },
+      "note": "true negative"
+    },
+    {
+      "id": "N-07",
+      "name": "linear-into-two-branches",
+      "categories": [
+        "negative"
+      ],
+      "source": "N07/Annotated.lean",
+      "sha256": "e01626bb0e518644982e19aa33b25471595935e0eb9e34e06dc3d616b0944469",
+      "consts": [
+        "pickOne"
+      ],
+      "probe": "N07LinearIntoTwoBranches",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "onceReentry",
+        "constant": "7e3c80fff088"
+      },
+      "note": "true negative at this pin (R19 accepts it until R15)"
+    },
+    {
+      "id": "N-08",
+      "name": "erased-used",
+      "categories": [
+        "negative"
+      ],
+      "source": "N08/Annotated.lean",
+      "sha256": "17959988ca667084989f3ede1534ae688065cd59d2cd33b7048bee53580448a5",
+      "consts": [
+        "useErased"
+      ],
+      "probe": "N08ErasedUsed",
+      "producer": {
+        "verdict": "reject",
+        "stage": "resource",
+        "code": "erasedRead",
+        "constant": "e365b8661c1d"
+      },
+      "note": "true negative: the producer's half of CX-1's negative; IxCC's half (relevance-C1) is tests-own's synthetic case"
+    }
+  ]
+}

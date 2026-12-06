@@ -7,6 +7,7 @@ public import Ix.Meta
 public import Ix.EnvScope
 public import Ix.GraphM
 public import Ix.Compile.Canon
+public import Ix.Compile.CircuitContract
 public import Ix.CondenseM
 public import Ix.CompileM
 public import Ix.CompileCertified
@@ -18,6 +19,7 @@ public import Ix.IxEval
 public import Ix.KernelCheck
 public import Ix.Claim
 public import Ix.Merkle
+public import Ix.Margin
 public import Ix.AssumptionTree
 public import Ix.Commit
 public import Ix.Benchmark.Bench

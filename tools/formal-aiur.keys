@@ -1,12 +1,27 @@
 # Pinned identities and verifying keys of the certified formal Aiur programs.
 #
 # Each line: program, program identity (the content digest of its compiled
-# artifact), BLAKE3 digest of its verifying key under the parameters below.
-# `ix verify` and the aggregate acceptance check require the keys they derive
-# to equal these, and aggregate proofs commit to the IxVM and aggregation keys.
+# artifact), BLAKE3 digest of its verifying key under the parameters below,
+# and, for the IxVM and aggregation programs, the entry function index.
+# `ix verify` and the aggregate acceptance check require the keys and entry
+# indices they derive to equal these, and aggregate proofs commit to the
+# IxVM and aggregation keys and entry indices.
+#
+# Each `shrinker` line: mode, outer FRI profile, hop count, lowering and the
+# IXSTARK6 v3 shrinker_vk_digest the Endpoint 1 STARK shrinker derives from
+# the verifier program in that configuration. `ix compress --stark[-zk]`
+# (with `--aiur-shrinker`) and `ix verify` require the derived key to equal it
+# unless --dev-keys is given; a configuration without a line is refused.
+#
 # A change means the compiled circuits changed: review it, then regenerate
-# with tools/check-formal-keys.sh --update in a commit of its own.
+# with `lake run check-formal-keys --update` in a commit of its own.
 parameters log_blowup 2 num_queries 128
-ixvm e9021411a98be959540bcb027c08cc1ca5e74ca42654a79de2191615f5e4f026 97a251303c984205e13522a1219d9e5252857b4d6adc5be5c1ee1f6d8abf4198
-verifier fa5305019a99fdd61a4c6e4df5a72808b5d99b6cf3415e09efe243ea31835685 f87745c86469c4292f11f2e2d237d3cc35a719711c7d11133a79952f932ed378
-aggregation 96aefd745067a2e2d29b02a12a107b7ff79ed883dc6c92f4ff6330a30d878bfc d3813ae554af0aa6a24c5c72c796e17403756aa1f9cabbb08519ed4d767c9f13
+ixvm d3e932a73b0f3d1cabdba511bd5e313bbfcaa2f502dd4a17856bf70c1de18790 d8d4aa1dcf0313383e85f7b05bf5b77687fb713a0df31debb5ec35dac43f32e3 0
+verifier 1f988eaa85456091d408a7ed32ae5f2bc27b371eee56f5f5321e335ac94cef33 12d38b8f484ccae261de9976190c9d8ddc28a5351cb6af70fbc55e09bc102395
+aggregation 294cb1a87bfa32e4390d326d2522cf6150fc5a50afa888de19fc89e4f4c38179 44b00764940bca8f1ae85c867b6de5629d64d49d3262164d2d19dc74bf457b3b 0
+shrinker stark balanced 1 compiled-trace-v1 e4580494d17e1ab185d6de708760aadc63fd54de8d8450edac4bd016c2d464d8
+shrinker stark fast 1 compiled-trace-v1 5bad9bfed2bc64c96c32acd53e97da262b0a95872a1d5028e3ed5d6e9139327b
+shrinker stark compact 1 compiled-trace-v1 38cdacbf409584bdec69dade964b4a0930073635ba7ed114650280eb8c94511d
+shrinker stark-zk balanced 1 compiled-trace-v1 0a7dea793eb344617a9dfbd8402655c0d4978162256cf8d91ad7d2686339a939
+shrinker stark-zk fast 1 compiled-trace-v1 5935040a22bdd66992c4e787bc109a7fdce7d2edabac8ae117966df0b92ed8d8
+shrinker stark-zk compact 1 compiled-trace-v1 5057782d35e9dac4a162b58259df68aa05893347e44dd2af91c8da04aa322d55

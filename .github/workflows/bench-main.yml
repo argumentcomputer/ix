@@ -66,8 +66,11 @@ jobs:
             bench:
               - 'Ix.lean'
               - 'Ix/**'
-              - 'IxC/**'
+              - 'IxCK/**'
               - 'Main.lean'
+              - 'FormalAiurKeys.lean'
+              - 'FormalCodegen.lean'
+              - 'tools/formal-aiur.keys'
               - 'Aiur/**'
               - 'IxVM/**'
               - 'MultiStark/**'
@@ -79,7 +82,11 @@ jobs:
               - 'rust-toolchain.toml'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.cargo/**'
               - '.github/workflows/bench-main.yml'
+              # The measurement wrappers and the toolchain setup.
+              - '.github/scripts/**'
+              - '.github/actions/**'
       - id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -254,7 +261,7 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: ${{ matrix.mathlib && 'true' || 'false' }}
-      - run: lake build Compile${{ matrix.env }} IxC.Kernel.PinGen.Certs
+      - run: lake build Compile${{ matrix.env }} IxCK.Kernel.PinGen.Certs
         working-directory: ${{ env.COMPILE_DIR }}
       # The measured compile: serializes the env to `<env>.ixe` at the
       # workspace root and writes one results row keyed by the env name.

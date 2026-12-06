@@ -10,6 +10,7 @@ pub mod assumption_tree;
 #[cfg(not(target_arch = "riscv64"))]
 mod binding_support;
 pub mod catalog;
+pub mod circuit_meta;
 pub mod comm;
 pub mod constant;
 pub mod contract;
@@ -40,6 +41,11 @@ pub mod witness;
 pub const WIRE_FORMAT_ID: &str = "ixon-v5";
 
 // Re-export main types
+pub use circuit_meta::{
+  CIRCUIT_META_FLAG, CIRCUIT_META_VARIANT, CIRCUIT_META_VERSION,
+  CircuitAiurConfig, CircuitBudget, CircuitFnSchedule, CircuitGuessMeta,
+  CircuitInlinePolicy, CircuitMeta, CircuitRangeCheckMode, CircuitRepr,
+};
 pub use comm::Comm;
 pub use constant::{
   Axiom, BinderBlock, BinderNode, Constant, ConstantInfo, Constructor,

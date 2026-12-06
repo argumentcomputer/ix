@@ -1,0 +1,4579 @@
+//! Parallel CPU + CUDA backend for `AiurLowering::LeanTiling2V1`
+//! (`ix-tiling-v2-layout-1` exports from `MultiStark`'s `tiling_export2`).
+//!
+//! Supports BOTH tiling2 export shapes:
+//! - **Option B (Mixed compact, e.g. 4 circuits):** periodic narrow shard(s) +
+//!   optional wide unit(s) (such as `Blake3::g_function`) + compact map/ROM
+//!   tables (`narrow_circuits`, `wide_units`, `compact_circuits`).
+//! - **Option C (`SingleCircuit`, 1 circuit):** horizontally packed
+//!   `single_circuit` with zero `active_col` overhead on full-height shards.
+//!
+//! Features:
+//! - Rayon-parallelized witness packing across shard instances, wide-unit rows,
+//!   and compact map/ROM tables.
+//! - `lookup_group_size = 3` by default (reducing stage-2 accumulator columns
+//!   3x while staying well within `lb = 4` degree bounds).
+//! - Unified CPU + CUDA proving via `GoldilocksBlake3V6Config::with_device` and
+//!   `GoldilocksBlake3V6ZkConfig::with_options`, optional NVMe disk spilling
+//!   (`with_disk_spill` / `set_spill_dir`), and `ProverKeyCache`.
+//! - Compact pinned outer VK verification (`Tiling2PinnedVkVerifier`) loading
+//!   serialized `v6` / `v6-zk` verifying keys directly at verify time without
+//!   rebuilding `2^23`-row fixed-trace LDEs or Merkle trees.
+
+use crate::{
+  breakdown::{self, ProofBreakdown},
+  compact_codec,
+  envelope::ShrinkMode,
+  params::OuterFriParams,
+};
+use aiur::{
+  Execution,
+  field::NativeField,
+  trace::{
+    Trace, TracePlan,
+    stark::wide::{WideOuterProof, min_outer_log_height},
+  },
+};
+use multi_stark::{
+  cache::ProverKeyCache,
+  config::ProofConfig,
+  expr::{ColRef, Expr, RowOffset, Source},
+  graph::{ConstraintGraph, Node, NodeId},
+  lookup::{Lookup, MAX_LOOKUP_GROUP, logup_constraint_count, num_publics, stage2_width},
+  p3_adapter::{
+    domain_blake3::Blake3Domain,
+    fri_batching::FriBatching,
+    zk::ZK_RANDOMIZER_WIDTH,
+  },
+  p3_field::{PrimeCharacteristicRing, PrimeField64, TwoAdicField},
+  p3_matrix::{Matrix, dense::RowMajorMatrix},
+  system::{
+    Circuit, CircuitInputs, ProverKey, System, compute_vk_digest,
+    compute_vk_digest_with_domain,
+  },
+  types::{
+    Commitment, CommitmentParameters, ExtVal3, FriParameters,
+    GoldilocksBlake3V6Config, GoldilocksBlake3V6ZkConfig, Val,
+  },
+};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::Value;
+use std::path::PathBuf;
+
+/// Format tag emitted by `tiling_export2 --goldilocks`.
+pub const TILING_V2_LAYOUT_FORMAT: &str = "ix-tiling-v2-layout-1";
+
+/// Binary magic for `IXTLFX01` fixed-matrix blocks.
+pub const FIXED_MAGIC: &[u8; 8] = b"IXTLFX01";
+
+const CALL_TAG: u64 = 1;
+const ROM_TAG: u64 = 2;
+/// Must match `Aiur.Tiling.chunkStride` (`2 ^ 32`, `Aiur/Aiur/Tiling/Shape.lean:269`).
+const CHUNK_STRIDE: u64 = 1 << 32;
+const MAX_BATCH_ROWS: u64 = 1u64 << 39;
+
+/// Default logUp grouping factor for `LeanTiling2V1` circuits (`k = 3`).
+pub const DEFAULT_TILING2_LOOKUP_GROUP_SIZE: usize = 3;
+
+const NO_PREP_INDEX: u16 = u16::MAX;
+
+// ════════════════════════════════════════════════════════════════════════════
+// Minimal claim-shape descriptor for O(1) pinned-VK verification
+// ════════════════════════════════════════════════════════════════════════════
+
+/// Compact public claim template extracted from `ix-tiling-v2-layout-1`,
+/// allowing a pinned-VK verifier to reconstruct the exact narrow claim rows
+/// from the 16 public words without loading `LAYOUT.json` or `FIXED.bin`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Tiling2ClaimShape {
+  /// Narrow shard width `W` (e.g. `8` for Option B/C, or `20` unchunked).
+  pub shard_width: usize,
+  /// Zero-payload request template rows (`[bus_code, (root_key?), 0...]`).
+  pub request_template: Vec<Vec<u64>>,
+}
+
+impl Tiling2ClaimShape {
+  /// Build a [`Tiling2ClaimShape`] from parsed `Val` template rows.
+  pub fn from_vals(shard_width: usize, request: &[Vec<Val>]) -> Result<Self, String> {
+    if request.is_empty() {
+      return Err("tiling2 claim shape requires at least one request row".into());
+    }
+    let request_template = request
+      .iter()
+      .map(|row| row.iter().map(|v| v.as_canonical_u64()).collect())
+      .collect();
+    Ok(Self { shard_width, request_template })
+  }
+
+  /// Primary `(word0, word1)` header bound into `shrinker_vk_digest`.
+  /// Safely returns `(0, 0)` on an empty template (use [`Self::validate`] to
+  /// reject malformed templates).
+  pub fn entry_header_words(&self) -> (u64, u64) {
+    match self.request_template.first() {
+      Some(row0) => (
+        row0.first().copied().unwrap_or(0),
+        row0.get(1).copied().unwrap_or(0),
+      ),
+      None => (0, 0),
+    }
+  }
+
+  /// Validate that `self` has canonical Goldilocks template words (`< Val::ORDER_U64`)
+  /// and deterministically encodes a 16-word public statement without error.
+  pub fn validate(&self) -> Result<(), String> {
+    if self.request_template.is_empty() {
+      return Err("tiling2 claim shape request_template must be non-empty".into());
+    }
+    for (ri, row) in self.request_template.iter().enumerate() {
+      for (ci, &word) in row.iter().enumerate() {
+        if word >= Val::ORDER_U64 {
+          return Err(format!(
+            "tiling2 claim shape request_template[{ri}][{ci}] = {word} reaches Goldilocks modulus"
+          ));
+        }
+      }
+    }
+    self.encode_claims(&[Val::ZERO; 16])?;
+    Ok(())
+  }
+
+  /// Deterministically encode the 16 public Goldilocks arguments into the
+  /// exact narrow claim row(s) expected by the `LeanTiling2V1` circuit.
+  pub fn encode_claims(&self, args: &[Val]) -> Result<Vec<Vec<Val>>, String> {
+    if self.request_template.is_empty() {
+      return Err("empty tiling2 request_template".into());
+    }
+    let w = self.shard_width;
+    if self.request_template.len() == 1 && args.len() < w {
+      let tmpl = &self.request_template[0];
+      if tmpl.len() < 1 + args.len() {
+        return Err(format!(
+          "unchunked tiling2 request template len {} too short for {} args",
+          tmpl.len(),
+          args.len()
+        ));
+      }
+      let mut row = Vec::with_capacity(tmpl.len());
+      row.push(Val::from_u64(tmpl[0]));
+      row.extend_from_slice(args);
+      row.resize(tmpl.len(), Val::ZERO);
+      Ok(vec![row])
+    } else {
+      if w < 4 {
+        return Err(format!("chunked tiling2 shard width {w} < 4"));
+      }
+      let per = w - 2;
+      let chunks: Vec<&[Val]> = args.chunks(per).collect();
+      if chunks.len() != self.request_template.len() {
+        return Err(format!(
+          "chunked tiling2 claim count {} != template count {} (args={}, W={w})",
+          chunks.len(),
+          self.request_template.len(),
+          args.len()
+        ));
+      }
+      let mut out = Vec::with_capacity(chunks.len());
+      for (c, (chunk, tmpl)) in chunks.iter().zip(&self.request_template).enumerate() {
+        if tmpl.len() != w {
+          return Err(format!(
+            "chunked tiling2 request_template[{c}] len {} != shard width {w}",
+            tmpl.len()
+          ));
+        }
+        let mut row = Vec::with_capacity(w);
+        row.push(Val::from_u64(tmpl[0]));
+        row.push(Val::from_u64(tmpl[1]));
+        row.extend_from_slice(chunk);
+        row.resize(w, Val::ZERO);
+        out.push(row);
+      }
+      Ok(out)
+    }
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// `ix-tiling-v2-layout-1` parser (Option B MixedCompact + Option C SingleCircuit)
+// ════════════════════════════════════════════════════════════════════════════
+
+#[derive(Clone, Copy, Debug)]
+enum V2Term {
+  Lin(Val, usize),
+  Prod(Val, usize, usize),
+}
+
+#[derive(Clone, Debug)]
+enum V2Slot {
+  Column(usize),
+  Sum { k: Val, terms: Vec<V2Term> },
+  Key,
+  Invocation,
+}
+
+#[derive(Clone, Debug)]
+enum V2Lane {
+  Empty,
+  Gate { qm: Val, q: [Val; 4], qc: Val, cells: [Option<usize>; 4] },
+  Msg { ts: u64, mk: Val, mc: Val, cells: [Option<usize>; 4] },
+}
+
+#[derive(Clone, Debug)]
+enum V2Row {
+  Gate { lanes: Vec<V2Lane>, spans: Vec<(usize, usize)> },
+  Message { ts: u64, mk: Val, mc: Val, receive_key: bool, cells: Vec<Option<usize>> },
+}
+
+impl V2Row {
+  fn cell(&self, j: usize) -> Option<usize> {
+    match self {
+      Self::Gate { lanes, .. } => match &lanes[j / 4] {
+        V2Lane::Empty => None,
+        V2Lane::Gate { cells, .. } | V2Lane::Msg { cells, .. } => cells[j % 4],
+      },
+      Self::Message { cells, .. } => cells[j],
+    }
+  }
+}
+
+#[derive(Clone, Debug)]
+struct V2Template {
+  slots: Vec<V2Slot>,
+  rows: Vec<V2Row>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum V2WideNode {
+  Const(Val),
+  Var(usize),
+  Add(usize, usize),
+  Sub(usize, usize),
+  Mul(usize, usize),
+  Neg(usize),
+}
+
+#[derive(Clone, Debug)]
+struct V2WideGraph {
+  width: usize,
+  fixed_width: usize,
+  nodes: Vec<V2WideNode>,
+  lookups: Vec<(usize, Vec<usize>)>,
+}
+
+#[derive(Clone, Debug)]
+struct V2CircuitMeta {
+  chip: String,
+  unroll_stages: Option<usize>,
+  wide_width: usize,
+  wide_graph: Option<V2WideGraph>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompactKind {
+  Maps,
+  Roms,
+}
+
+#[derive(Clone, Debug)]
+struct CompactMeta {
+  kind: CompactKind,
+  main_width: usize,
+  fixed_width: usize,
+  rows: usize,
+}
+
+#[derive(Clone, Debug)]
+struct ParsedCircuit {
+  main_width: usize,
+  fixed_width: usize,
+  constraints: Vec<Expr<Val>>,
+  lookups: Vec<Lookup<Expr<Val>>>,
+}
+
+#[derive(Clone, Debug)]
+struct WideUnitSpec {
+  chip: String,
+  key_base: u64,
+  cap: usize,
+  circuit: ParsedCircuit,
+  eval_graph: V2WideGraph,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConstituentKind {
+  Shard { shard_index: usize },
+  CompactMap,
+  CompactRom,
+}
+
+#[derive(Clone, Debug)]
+struct Constituent {
+  kind: ConstituentKind,
+  rows: usize,
+  main_offset: usize,
+  main_width: usize,
+  fixed_offset: usize,
+  active_col: Option<usize>,
+}
+
+/// Option C: single horizontally packed `num_circuits == 1` layout.
+#[derive(Clone, Debug)]
+struct SingleCircuitSpec {
+  rows: usize,
+  main_width: usize,
+  fixed_width: usize,
+  constituents: Vec<Constituent>,
+  circuit: ParsedCircuit,
+}
+
+/// Option B: multi-circuit mixed compact layout (`narrow_circuits` + `wide_units`
+/// + `compact_circuits`).
+#[derive(Clone, Debug)]
+struct MixedCompactSpec {
+  narrow_circuits: Vec<ParsedCircuit>,
+  wide_units: Vec<WideUnitSpec>,
+  compact_circuits: Vec<ParsedCircuit>,
+}
+
+#[derive(Clone, Debug)]
+enum Tiling2LayoutKind {
+  SingleCircuit(SingleCircuitSpec),
+  MixedCompact(MixedCompactSpec),
+}
+
+/// Parsed `ix-tiling-v2-layout-1` layout supporting both Option B (4-circuit
+/// mixed compact) and Option C (1-circuit `SingleCircuit`).
+#[derive(Clone, Debug)]
+pub struct Tiling2Layout {
+  shard_width: usize,
+  shards: usize,
+  shard_fixed_width: usize,
+  caps: Vec<usize>,
+  places: usize,
+  ids_per_shard: u64,
+  bound: u64,
+  request: Vec<Vec<Val>>,
+  code_to_bus: FxHashMap<u64, (u64, u64, bool)>,
+  bus_to_code: FxHashMap<(u64, u64), (u64, bool)>,
+  circuits: Vec<V2CircuitMeta>,
+  templates: Vec<V2Template>,
+  compact: Vec<CompactMeta>,
+  artifact_blake3: Option<String>,
+  kind: Tiling2LayoutKind,
+}
+
+impl Tiling2Layout {
+  /// Optional 64-char hex BLAKE3 digest of the `.ixa` artifact pinned in
+  /// `ix-tiling-v2-layout-1`.
+  pub fn artifact_blake3(&self) -> Option<&str> {
+    self.artifact_blake3.as_deref()
+  }
+
+  /// Whether this layout is Option C (`SingleCircuit`, 1 circuit) or Option B
+  /// (`MixedCompact`, multi-circuit).
+  pub const fn is_single_circuit(&self) -> bool {
+    matches!(self.kind, Tiling2LayoutKind::SingleCircuit(_))
+  }
+
+  pub const fn shard_width(&self) -> usize {
+    self.shard_width
+  }
+
+  pub const fn shards(&self) -> usize {
+    self.shards
+  }
+
+  pub const fn places(&self) -> usize {
+    self.places
+  }
+
+  pub const fn bound(&self) -> u64 {
+    self.bound
+  }
+
+  /// Extract the compact [`Tiling2ClaimShape`] for pinned-VK verification.
+  pub fn claim_shape(&self) -> Result<Tiling2ClaimShape, String> {
+    Tiling2ClaimShape::from_vals(self.shard_width, &self.request)
+  }
+
+  /// Parse a `tiling_export2 --goldilocks` JSON layout (`ix-tiling-v2-layout-1`).
+  pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+    let root: Value = serde_json::from_slice(bytes)
+      .map_err(|e| format!("failed to parse tiling2 layout JSON: {e}"))?;
+    let fmt =
+      root["format"].as_str().ok_or("tiling2 layout missing string \"format\"")?;
+    if fmt != TILING_V2_LAYOUT_FORMAT {
+      return Err(format!(
+        "unexpected tiling2 layout format {fmt:?} (expected {TILING_V2_LAYOUT_FORMAT:?})"
+      ));
+    }
+    let expected_modulus = Val::ORDER_U64.to_string();
+    if root["modulus"].as_str() != Some(expected_modulus.as_str()) {
+      return Err(format!(
+        "tiling2 layout modulus {:?} is not Goldilocks ({expected_modulus})",
+        root["modulus"]
+      ));
+    }
+    if let Some(field_val) = root.get("field")
+      && field_val.as_str() != Some("goldilocks")
+    {
+      return Err(format!(
+        "tiling2 layout field {field_val} is not \"goldilocks\""
+      ));
+    }
+    let bound = root["bound"].as_u64().ok_or("tiling2 layout missing u64 bound")?;
+    let shard_width = natural(&root["width"], "layout.width")?;
+    if shard_width < 8 || !shard_width.is_multiple_of(4) {
+      return Err(format!(
+        "tiling2 shard width {shard_width} must be a multiple of 4 and >= 8"
+      ));
+    }
+    let shards = natural(&root["shards"], "layout.shards")?;
+    if shards == 0 {
+      return Err("tiling2 shards must be positive".into());
+    }
+    let shard_fixed_width =
+      natural(&root["fixed_width"], "layout.fixed_width")?;
+    let places = natural(&root["places"], "layout.places")?;
+    let ids_per_shard = root["ids_per_shard"]
+      .as_u64()
+      .ok_or("tiling2 layout missing u64 ids_per_shard")?;
+    let caps: Vec<usize> = root["caps"]
+      .as_array()
+      .ok_or("tiling2 layout missing caps array")?
+      .iter()
+      .map(|x| natural(x, "caps"))
+      .collect::<Result<_, _>>()?;
+
+    let mut code_to_bus: FxHashMap<u64, (u64, u64, bool)> = FxHashMap::default();
+    let mut bus_to_code: FxHashMap<(u64, u64), (u64, bool)> =
+      FxHashMap::default();
+    for (bi, b) in root["buses"]
+      .as_array()
+      .ok_or("tiling2 layout missing buses array")?
+      .iter()
+      .enumerate()
+    {
+      let arr = b.as_array().ok_or_else(|| format!("bus {bi} not array"))?;
+      if arr.len() != 4 {
+        return Err(format!(
+          "bus {bi} must have 4 elements [tag, sub, code, lane]"
+        ));
+      }
+      let tag = scalar(&arr[0], "bus.tag")?.as_canonical_u64();
+      let sub = scalar(&arr[1], "bus.sub")?.as_canonical_u64();
+      let code = scalar(&arr[2], "bus.code")?.as_canonical_u64();
+      let lane = arr[3]
+        .as_bool()
+        .ok_or_else(|| format!("bus {bi} missing bool lane"))?;
+      if code_to_bus.insert(code, (tag, sub, lane)).is_some() {
+        return Err(format!("duplicate bus code {code}"));
+      }
+      if bus_to_code.insert((tag, sub), (code, lane)).is_some() {
+        return Err(format!("duplicate bus ({tag}, {sub})"));
+      }
+    }
+
+    let request: Vec<Vec<Val>> = root["request"]
+      .as_array()
+      .ok_or("tiling2 layout missing request array")?
+      .iter()
+      .map(|row| {
+        row
+          .as_array()
+          .ok_or("tiling2 request entry not array")?
+          .iter()
+          .map(|x| scalar(x, "request"))
+          .collect::<Result<Vec<_>, _>>()
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    if request.is_empty() {
+      return Err("tiling2 request array must be non-empty".into());
+    }
+
+    let raw_circuits = root["circuits"]
+      .as_array()
+      .ok_or("tiling2 layout missing circuits array")?;
+    let raw_templates = root["templates"]
+      .as_array()
+      .ok_or("tiling2 layout missing templates array")?;
+    if raw_circuits.len() != caps.len() || raw_templates.len() != caps.len() {
+      return Err(format!(
+        "tiling2 mismatch: {} circuits, {} templates, {} caps",
+        raw_circuits.len(),
+        raw_templates.len(),
+        caps.len()
+      ));
+    }
+
+    let mut circuits = Vec::with_capacity(raw_circuits.len());
+    for (ci, c) in raw_circuits.iter().enumerate() {
+      let chip = c["chip"]
+        .as_str()
+        .ok_or_else(|| format!("tiling2 circuit {ci} missing chip name"))?
+        .to_owned();
+      let unroll = c["unroll"].as_bool().unwrap_or(false);
+      let unroll_stages = if unroll {
+        let s = natural(&c["stages"], "circuit.stages")?;
+        if s == 0 {
+          return Err(format!("unrolled circuit {chip} has 0 stages"));
+        }
+        Some(s)
+      } else {
+        None
+      };
+      let wide_width = natural(&c["wide"]["width"], "circuit.wide.width")?;
+      let wide_graph =
+        if unroll { Some(parse_v2_wide_graph(&c["wide"])?) } else { None };
+      circuits.push(V2CircuitMeta {
+        chip,
+        unroll_stages,
+        wide_width,
+        wide_graph,
+      });
+    }
+
+    let mut templates = Vec::with_capacity(raw_templates.len());
+    for (ti, t) in raw_templates.iter().enumerate() {
+      templates.push(parse_v2_template(t, shard_width).map_err(|e| {
+        format!("template {ti} ({}): {e}", circuits[ti].chip)
+      })?);
+    }
+
+    let sum_places: usize = templates
+      .iter()
+      .zip(&caps)
+      .try_fold(0usize, |acc, (t, &cap)| {
+        acc.checked_add(cap.checked_mul(t.rows.len())?)
+      })
+      .ok_or("tiling2 places overflow")?;
+    if sum_places != places {
+      return Err(format!(
+        "tiling2 places mismatch: sum(cap * template.rows)={sum_places} != places={places}"
+      ));
+    }
+    let sum_caps = u64::try_from(caps.iter().sum::<usize>())
+      .map_err(|e| format!("caps sum overflow: {e}"))?;
+    if sum_caps != ids_per_shard {
+      return Err(format!(
+        "tiling2 ids_per_shard mismatch: sum(caps)={sum_caps} != ids_per_shard={ids_per_shard}"
+      ));
+    }
+
+    let raw_compact = root["compact"]
+      .as_array()
+      .ok_or("tiling2 layout missing compact array")?;
+    let mut compact = Vec::with_capacity(raw_compact.len());
+    for (ci, desc) in raw_compact.iter().enumerate() {
+      let n_fixed = natural(&desc["n_fixed"], "compact.n_fixed")?;
+      let main_width = natural(&desc["main_width"], "compact.main_width")?;
+      let fixed_width = natural(&desc["fixed_width"], "compact.fixed_width")?;
+      let rows = natural(&desc["rows"], "compact.rows")?;
+      if fixed_width != n_fixed + 3 {
+        return Err(format!(
+          "compact[{ci}] fixed_width ({fixed_width}) != n_fixed + 3 ({})",
+          n_fixed + 3
+        ));
+      }
+      let kind = if n_fixed == shard_width - 1 && main_width == 1 {
+        CompactKind::Maps
+      } else if n_fixed == 1 && main_width == shard_width - 1 {
+        CompactKind::Roms
+      } else {
+        return Err(format!(
+          "compact[{ci}] unrecognized shape (n_fixed={n_fixed}, main_width={main_width}, W={shard_width})"
+        ));
+      };
+      compact.push(CompactMeta { kind, main_width, fixed_width, rows });
+    }
+
+    let kind = if let Some(sc) =
+      root.get("single_circuit").filter(|v| v.is_object())
+    {
+      let num_circuits =
+        natural(&sc["num_circuits"], "single_circuit.num_circuits")?;
+      if num_circuits != 1 {
+        return Err(format!(
+          "single_circuit.num_circuits must be 1, got {num_circuits}"
+        ));
+      }
+      let rows = natural(&sc["rows"], "single_circuit.rows")?;
+      if rows == 0 || !rows.is_power_of_two() {
+        return Err(format!(
+          "single_circuit.rows ({rows}) must be a positive power of two"
+        ));
+      }
+      if u64::try_from(rows).is_ok_and(|r| r > MAX_BATCH_ROWS) {
+        return Err(format!(
+          "single_circuit.rows ({rows}) exceeds Goldilocks depth bound 2^39"
+        ));
+      }
+      let main_width = natural(&sc["main_width"], "single_circuit.main_width")?;
+      let fixed_width =
+        natural(&sc["fixed_width"], "single_circuit.fixed_width")?;
+      let num_constraints =
+        natural(&sc["num_constraints"], "single_circuit.num_constraints")?;
+      let num_lookups =
+        natural(&sc["num_lookups"], "single_circuit.num_lookups")?;
+      let raw_constituents = sc["constituents"]
+        .as_array()
+        .ok_or("single_circuit missing constituents array")?;
+      let mut constituents = Vec::with_capacity(raw_constituents.len());
+      let mut expected_m_off = 0usize;
+      let mut expected_f_off = 0usize;
+      let mut expected_shard = 0usize;
+      for (idx, c) in raw_constituents.iter().enumerate() {
+        let c_rows = natural(&c["rows"], "constituent.rows")?;
+        let m_off = natural(&c["main_offset"], "constituent.main_offset")?;
+        let m_w = natural(&c["main_width"], "constituent.main_width")?;
+        let f_off = natural(&c["fixed_offset"], "constituent.fixed_offset")?;
+        let f_w = natural(&c["fixed_width"], "constituent.fixed_width")?;
+        let active_col = match c.get("active_col") {
+          Some(v) if !v.is_null() => {
+            Some(natural(v, "constituent.active_col")?)
+          },
+          _ => None,
+        };
+        if c_rows > rows {
+          return Err(format!(
+            "constituent {idx} rows ({c_rows}) exceeds packed rows ({rows})"
+          ));
+        }
+        if m_off != expected_m_off || f_off != expected_f_off {
+          return Err(format!(
+            "constituent {idx} offset mismatch: got (m={m_off}, f={f_off}), expected (m={expected_m_off}, f={expected_f_off})"
+          ));
+        }
+        let needs_act = c_rows < rows;
+        match (needs_act, active_col) {
+          (true, Some(ac)) if ac == f_off + f_w => {},
+          (false, None) => {},
+          _ => {
+            return Err(format!(
+              "constituent {idx} active_col {active_col:?} disagrees with rows={c_rows} vs packed_rows={rows}"
+            ));
+          },
+        }
+        let c_kind = match c["kind"].as_str() {
+          Some("shard") => {
+            let shard_index = natural(&c["index"], "shard.index")?;
+            if shard_index != expected_shard {
+              return Err(format!(
+                "shard constituent {idx} index {shard_index} != expected {expected_shard}"
+              ));
+            }
+            // Accept both full-height shards (`c_rows == rows`, Phase 4.1b fix
+            // with zero active_col) and legacy `c_rows == places` exports.
+            if (c_rows != rows && c_rows != places)
+              || m_w != shard_width
+              || f_w != shard_fixed_width
+            {
+              return Err(format!(
+                "shard constituent {idx} shape ({c_rows} x {m_w} main, {f_w} fixed) disagrees with layout (places={places}, packed={rows}, W={shard_width}, fw={shard_fixed_width})"
+              ));
+            }
+            expected_shard += 1;
+            ConstituentKind::Shard { shard_index }
+          },
+          Some("compact") => {
+            let ci = natural(&c["index"], "compact.index")?;
+            let meta = compact.get(ci).ok_or_else(|| {
+              format!("compact constituent {idx} index {ci} out of range")
+            })?;
+            if c_rows != meta.rows
+              || m_w != meta.main_width
+              || f_w != meta.fixed_width
+            {
+              return Err(format!(
+                "compact constituent {idx} disagrees with compact[{ci}] metadata"
+              ));
+            }
+            match c["compact_kind"].as_str() {
+              Some("maps") => ConstituentKind::CompactMap,
+              Some("roms") => ConstituentKind::CompactRom,
+              other => {
+                return Err(format!(
+                  "compact constituent {idx} unsupported compact_kind {other:?}"
+                ));
+              },
+            }
+          },
+          other => {
+            return Err(format!(
+              "single_circuit constituent {idx} unsupported kind {other:?}"
+            ));
+          },
+        };
+        expected_m_off = expected_m_off
+          .checked_add(m_w)
+          .ok_or("packed main width overflow")?;
+        expected_f_off = expected_f_off
+          .checked_add(f_w + usize::from(needs_act))
+          .ok_or("packed fixed width overflow")?;
+        constituents.push(Constituent {
+          kind: c_kind,
+          rows: c_rows,
+          main_offset: m_off,
+          main_width: m_w,
+          fixed_offset: f_off,
+          active_col,
+        });
+      }
+      if expected_shard != shards {
+        return Err(format!(
+          "single_circuit has {expected_shard} shards, expected {shards}"
+        ));
+      }
+      if expected_m_off != main_width || expected_f_off != fixed_width {
+        return Err(format!(
+          "constituent widths sum to ({expected_m_off}, {expected_f_off}), expected ({main_width}, {fixed_width})"
+        ));
+      }
+      let circuit = parse_circuit_graph(&sc["circuit"])?;
+      if circuit.main_width != main_width || circuit.fixed_width != fixed_width {
+        return Err("single_circuit graph dimensions mismatch".into());
+      }
+      if circuit.constraints.len() != num_constraints
+        || circuit.lookups.len() != num_lookups
+      {
+        return Err("single_circuit constraint/lookup counts mismatch".into());
+      }
+      Tiling2LayoutKind::SingleCircuit(SingleCircuitSpec {
+        rows,
+        main_width,
+        fixed_width,
+        constituents,
+        circuit,
+      })
+    } else {
+      let raw_narrow = root["narrow_circuits"]
+        .as_array()
+        .ok_or("mixed tiling2 layout missing narrow_circuits")?;
+      if raw_narrow.len() != shards {
+        return Err(format!(
+          "narrow_circuits len {} != shards {}",
+          raw_narrow.len(),
+          shards
+        ));
+      }
+      let mut narrow_circuits = Vec::with_capacity(shards);
+      for (k, v) in raw_narrow.iter().enumerate() {
+        let c = parse_circuit_graph(v)?;
+        if c.main_width != shard_width || c.fixed_width != shard_fixed_width {
+          return Err(format!(
+            "narrow_circuits[{k}] shape ({}, {}) disagrees with ({shard_width}, {shard_fixed_width})",
+            c.main_width, c.fixed_width
+          ));
+        }
+        narrow_circuits.push(c);
+      }
+
+      let mut wide_units = Vec::new();
+      if let Some(raw_wide) =
+        root.get("wide_units").and_then(Value::as_array)
+      {
+        for (wi, wu) in raw_wide.iter().enumerate() {
+          let chip = wu["chip"]
+            .as_str()
+            .ok_or_else(|| format!("wide_units[{wi}] missing chip"))?
+            .to_owned();
+          let key_base = wu["key_base"]
+            .as_u64()
+            .ok_or_else(|| format!("wide_units[{wi}] missing u64 key_base"))?;
+          let cap = natural(&wu["cap"], "wide_unit.cap")?;
+          let circuit = parse_circuit_graph(&wu["circuit"])?;
+          let eval_graph = parse_v2_wide_graph(&wu["circuit"])?;
+          if circuit.fixed_width != 1 {
+            return Err(format!(
+              "wide_units[{wi}] ({chip}) fixed_width {} != 1",
+              circuit.fixed_width
+            ));
+          }
+          wide_units.push(WideUnitSpec {
+            chip,
+            key_base,
+            cap,
+            circuit,
+            eval_graph,
+          });
+        }
+      }
+
+      let raw_compact_circuits = root["compact_circuits"]
+        .as_array()
+        .ok_or("mixed tiling2 layout missing compact_circuits")?;
+      if raw_compact_circuits.len() != compact.len() {
+        return Err(format!(
+          "compact_circuits len {} != compact metadata len {}",
+          raw_compact_circuits.len(),
+          compact.len()
+        ));
+      }
+      let mut compact_circuits = Vec::with_capacity(compact.len());
+      for (ci, (v, meta)) in
+        raw_compact_circuits.iter().zip(&compact).enumerate()
+      {
+        let c = parse_circuit_graph(v)?;
+        if c.main_width != meta.main_width || c.fixed_width != meta.fixed_width {
+          return Err(format!(
+            "compact_circuits[{ci}] shape ({}, {}) disagrees with compact[{ci}] ({}, {})",
+            c.main_width, c.fixed_width, meta.main_width, meta.fixed_width
+          ));
+        }
+        compact_circuits.push(c);
+      }
+      Tiling2LayoutKind::MixedCompact(MixedCompactSpec {
+        narrow_circuits,
+        wide_units,
+        compact_circuits,
+      })
+    };
+
+    let artifact_blake3 = match root.get("artifact_blake3") {
+      None | Some(Value::Null) => None,
+      Some(Value::String(s)) => Some(s.to_ascii_lowercase()),
+      Some(other) => {
+        return Err(format!("invalid artifact_blake3 field in layout: {other}"));
+      },
+    };
+
+    Ok(Self {
+      shard_width,
+      shards,
+      shard_fixed_width,
+      caps,
+      places,
+      ids_per_shard,
+      bound,
+      request,
+      code_to_bus,
+      bus_to_code,
+      circuits,
+      templates,
+      compact,
+      artifact_blake3,
+      kind,
+    })
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// `IXTLFX01` binary fixed-matrix loaders
+// ════════════════════════════════════════════════════════════════════════════
+
+/// Parse a single `IXTLFX01` block starting at `bytes[0]`, returning
+/// `(matrix, bytes_consumed)`.
+fn read_fixed_block_prefix(
+  bytes: &[u8],
+) -> Result<(RowMajorMatrix<Val>, usize), String> {
+  if bytes.len() < 24 || &bytes[..8] != FIXED_MAGIC {
+    return Err("fixed matrix block does not begin with IXTLFX01 magic".into());
+  }
+  let read_u64 = |off: usize| -> Result<usize, String> {
+    let raw = u64::from_le_bytes(
+      bytes[off..off + 8].try_into().expect("8-byte header word"),
+    );
+    usize::try_from(raw)
+      .map_err(|e| format!("IXTLFX01 dimension {raw} overflows usize: {e}"))
+  };
+  let rows = read_u64(8)?;
+  let width = read_u64(16)?;
+  let cells = rows.checked_mul(width).ok_or("IXTLFX01 cell count overflow")?;
+  if cells > bytes.len() - 24 {
+    return Err("truncated IXTLFX01 fixed matrix block".into());
+  }
+  let mut values = Vec::with_capacity(cells);
+  let mut p = 24usize;
+  for cell_idx in 0..cells {
+    let len = usize::from(*bytes.get(p).ok_or("truncated IXTLFX01 entry")?);
+    if len > 8 || p + 1 + len > bytes.len() {
+      return Err(format!("malformed IXTLFX01 entry at cell {cell_idx}"));
+    }
+    let mut x = 0u64;
+    for (i, &b) in bytes[p + 1..p + 1 + len].iter().enumerate() {
+      x |= u64::from(b) << (8 * i);
+    }
+    if x >= Val::ORDER_U64 {
+      return Err(format!(
+        "IXTLFX01 entry {x} at cell {cell_idx} is not below Goldilocks modulus"
+      ));
+    }
+    values.push(Val::from_u64(x));
+    p += 1 + len;
+  }
+  Ok((RowMajorMatrix::new(values, width), p))
+}
+
+/// Read exactly one `IXTLFX01` fixed-matrix block enforcing exact EOF and
+/// dimensions.
+pub fn read_single_fixed_block(
+  bytes: &[u8],
+  expected_rows: usize,
+  expected_width: usize,
+) -> Result<RowMajorMatrix<Val>, String> {
+  let (mat, used) = read_fixed_block_prefix(bytes)?;
+  if used != bytes.len() {
+    return Err(format!(
+      "FIXED.bin has {} trailing bytes after IXTLFX01 block",
+      bytes.len() - used
+    ));
+  }
+  if mat.height() != expected_rows || mat.width() != expected_width {
+    return Err(format!(
+      "FIXED.bin dimensions ({} x {}) != expected ({expected_rows} x {expected_width})",
+      mat.height(),
+      mat.width()
+    ));
+  }
+  Ok(mat)
+}
+
+/// Read a sequence of concatenated `IXTLFX01` blocks until exact EOF (used for
+/// `tables.bin` in Option B mixed compact mode).
+pub fn read_fixed_blocks(bytes: &[u8]) -> Result<Vec<RowMajorMatrix<Val>>, String> {
+  let mut out = Vec::new();
+  let mut rest = bytes;
+  while !rest.is_empty() {
+    let (mat, used) = read_fixed_block_prefix(rest)?;
+    out.push(mat);
+    rest = &rest[used..];
+  }
+  Ok(out)
+}
+
+/// Loaded fixed-matrix inputs for a [`Tiling2Layout`].
+pub enum Tiling2FixedMatrices {
+  /// Option C (`SingleCircuit`): one `rows x fixed_width` matrix from `fixed.bin`.
+  SingleCircuit(RowMajorMatrix<Val>),
+  /// Option B (`MixedCompact`): shard fixed matrix (`places x shard_fixed_width`)
+  /// from `fixed.bin` plus per-compact-table matrices from `tables.bin`.
+  MixedCompact {
+    shard_fixed: RowMajorMatrix<Val>,
+    compact_fixed: Vec<RowMajorMatrix<Val>>,
+  },
+}
+
+impl Tiling2FixedMatrices {
+  /// Parse `fixed_bytes` (and `tables_bytes` for Option B) against `layout`.
+  pub fn load(
+    layout: &Tiling2Layout,
+    fixed_bytes: &[u8],
+    tables_bytes: Option<&[u8]>,
+  ) -> Result<Self, String> {
+    match &layout.kind {
+      Tiling2LayoutKind::SingleCircuit(sc) => {
+        let fixed =
+          read_single_fixed_block(fixed_bytes, sc.rows, sc.fixed_width)?;
+        validate_single_circuit_fixed(sc, &fixed)?;
+        Ok(Self::SingleCircuit(fixed))
+      },
+      Tiling2LayoutKind::MixedCompact(_) => {
+        let shard_fixed = read_single_fixed_block(
+          fixed_bytes,
+          layout.places,
+          layout.shard_fixed_width,
+        )?;
+        let compact_fixed = if layout.compact.is_empty() {
+          Vec::new()
+        } else {
+          let tb = tables_bytes.ok_or(
+            "mixed-compact tiling2 layout requires tables.bin bytes",
+          )?;
+          let blocks = read_fixed_blocks(tb)?;
+          if blocks.len() != layout.compact.len() {
+            return Err(format!(
+              "tables.bin has {} blocks, layout expects {} compact tables",
+              blocks.len(),
+              layout.compact.len()
+            ));
+          }
+          for (i, (blk, meta)) in blocks.iter().zip(&layout.compact).enumerate()
+          {
+            if blk.height() != meta.rows || blk.width() != meta.fixed_width {
+              return Err(format!(
+                "tables.bin block {i} shape ({} x {}) != compact[{i}] ({} x {})",
+                blk.height(),
+                blk.width(),
+                meta.rows,
+                meta.fixed_width
+              ));
+            }
+          }
+          blocks
+        };
+        Ok(Self::MixedCompact { shard_fixed, compact_fixed })
+      },
+    }
+  }
+}
+
+fn validate_single_circuit_fixed(
+  sc: &SingleCircuitSpec,
+  fixed: &RowMajorMatrix<Val>,
+) -> Result<(), String> {
+  let fw = sc.fixed_width;
+  for (idx, c) in sc.constituents.iter().enumerate() {
+    if let Some(ac) = c.active_col {
+      for r in 0..sc.rows {
+        let got = fixed.values[r * fw + ac];
+        let want = if r < c.rows { Val::ONE } else { Val::ZERO };
+        if got != want {
+          return Err(format!(
+            "FIXED.bin active_col mismatch at constituent {idx} row {r}: got {}, expected {}",
+            got.as_canonical_u64(),
+            want.as_canonical_u64()
+          ));
+        }
+      }
+    }
+  }
+  Ok(())
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// JSON & template helpers (promoted from single_circuit_prove.rs)
+// ════════════════════════════════════════════════════════════════════════════
+
+fn natural(v: &Value, ctx: &str) -> Result<usize, String> {
+  let n = v
+    .as_u64()
+    .ok_or_else(|| format!("{ctx}: expected non-negative integer, got {v}"))?;
+  usize::try_from(n).map_err(|e| format!("{ctx}: {n} overflows usize: {e}"))
+}
+
+fn scalar(v: &Value, ctx: &str) -> Result<Val, String> {
+  let raw = match v {
+    Value::String(s) => s
+      .parse::<u64>()
+      .map_err(|e| format!("{ctx}: bad field literal {s:?}: {e}"))?,
+    Value::Number(n) => {
+      n.as_u64().ok_or_else(|| format!("{ctx}: bad field number {n}"))?
+    },
+    _ => return Err(format!("{ctx}: expected field element, got {v}")),
+  };
+  if raw >= Val::ORDER_U64 {
+    return Err(format!(
+      "{ctx}: field element {raw} is not below Goldilocks modulus"
+    ));
+  }
+  Ok(Val::from_u64(raw))
+}
+
+fn parse_circuit_graph(v: &Value) -> Result<ParsedCircuit, String> {
+  let width = natural(&v["width"], "circuit.width")?;
+  let fixed_width = natural(&v["fixed_width"], "circuit.fixed_width")?;
+  let column = |x: usize| {
+    u32::try_from(x).map_err(|e| format!("column {x} overflows u32: {e}"))
+  };
+  let raw_nodes =
+    v["nodes"].as_array().ok_or("circuit missing nodes array")?;
+  let mut nodes: Vec<Expr<Val>> = Vec::with_capacity(raw_nodes.len());
+  for (i, n) in raw_nodes.iter().enumerate() {
+    let arr =
+      n.as_array().ok_or_else(|| format!("graph node {i} not array"))?;
+    let op = arr
+      .first()
+      .and_then(Value::as_str)
+      .ok_or_else(|| format!("graph node {i} missing op"))?;
+    let child = |k: usize| -> Result<Expr<Val>, String> {
+      let idx = natural(
+        arr.get(k).ok_or_else(|| {
+          format!("graph node {i} ({op}) missing operand {k}")
+        })?,
+        "graph operand",
+      )?;
+      if idx >= i {
+        return Err(format!(
+          "graph node {i} references non-topological operand {idx}"
+        ));
+      }
+      Ok(nodes[idx].clone())
+    };
+    let expr = match op {
+      "const" => Expr::constant(scalar(
+        arr.get(1).ok_or_else(|| format!("const node {i} missing value"))?,
+        "const node",
+      )?),
+      "var" => {
+        let x = natural(
+          arr.get(1).ok_or_else(|| format!("var node {i} missing index"))?,
+          "var node",
+        )?;
+        if x < width {
+          Expr::main(column(x)?)
+        } else if x < width + fixed_width {
+          Expr::preprocessed(column(x - width)?)
+        } else {
+          return Err(format!(
+            "var {x} outside {width} main + {fixed_width} fixed columns"
+          ));
+        }
+      },
+      "add" => child(1)? + child(2)?,
+      "sub" => child(1)? - child(2)?,
+      "mul" => child(1)? * child(2)?,
+      "neg" => -child(1)?,
+      other => return Err(format!("unknown graph node op {other:?}")),
+    };
+    nodes.push(expr);
+  }
+  let lookup_node = |x: &Value, ctx: &str| -> Result<Expr<Val>, String> {
+    let idx = natural(x, ctx)?;
+    nodes
+      .get(idx)
+      .cloned()
+      .ok_or_else(|| format!("{ctx}: node index {idx} out of range"))
+  };
+  let constraints = v["zeros"]
+    .as_array()
+    .ok_or("circuit missing zeros array")?
+    .iter()
+    .map(|z| lookup_node(z, "zeros"))
+    .collect::<Result<Vec<_>, _>>()?;
+  let lookups = v["lookups"]
+    .as_array()
+    .ok_or("circuit missing lookups array")?
+    .iter()
+    .map(|l| {
+      let arr = l.as_array().ok_or("lookup entry not array")?;
+      let m = lookup_node(
+        arr.first().ok_or("lookup missing multiplicity")?,
+        "lookup.multiplicity",
+      )?;
+      let args = arr
+        .get(1)
+        .and_then(Value::as_array)
+        .ok_or("lookup missing args array")?
+        .iter()
+        .map(|a| lookup_node(a, "lookup.arg"))
+        .collect::<Result<Vec<_>, _>>()?;
+      Ok(Lookup::push(m, args))
+    })
+    .collect::<Result<Vec<_>, String>>()?;
+  Ok(ParsedCircuit {
+    main_width: width,
+    fixed_width,
+    constraints,
+    lookups,
+  })
+}
+
+fn parse_opt_cell(
+  v: &Value,
+  slots: &[V2Slot],
+  ctx: &str,
+) -> Result<Option<usize>, String> {
+  if v.is_null() {
+    return Ok(None);
+  }
+  let s = natural(v, ctx)?;
+  let slot = slots
+    .get(s)
+    .ok_or_else(|| format!("{ctx}: slot index {s} out of range"))?;
+  if matches!(slot, V2Slot::Invocation) {
+    return Err(format!("{ctx}: physical cell references invocation slot {s}"));
+  }
+  Ok(Some(s))
+}
+
+fn parse_v2_wide_graph(v: &Value) -> Result<V2WideGraph, String> {
+  let width = natural(&v["width"], "wide.width")?;
+  let fixed_width =
+    v.get("fixed_width").map(|fv| natural(fv, "wide.fixed_width")).transpose()?.unwrap_or(0);
+  let total_cols = width
+    .checked_add(fixed_width)
+    .ok_or("wide graph total columns overflow")?;
+  let raw_nodes = v["nodes"].as_array().ok_or("wide graph missing nodes")?;
+  let mut nodes = Vec::with_capacity(raw_nodes.len());
+  for (i, n) in raw_nodes.iter().enumerate() {
+    let arr = n.as_array().ok_or_else(|| format!("wide node {i} not array"))?;
+    let op = arr
+      .first()
+      .and_then(Value::as_str)
+      .ok_or_else(|| format!("wide node {i} missing op"))?;
+    let child = |k: usize| -> Result<usize, String> {
+      let idx = natural(
+        arr.get(k).ok_or_else(|| {
+          format!("wide node {i} ({op}) missing operand {k}")
+        })?,
+        "wide operand",
+      )?;
+      if idx >= i {
+        return Err(format!("wide node {i} non-topological operand {idx}"));
+      }
+      Ok(idx)
+    };
+    let node = match op {
+      "const" => V2WideNode::Const(scalar(
+        arr.get(1).ok_or_else(|| format!("wide const {i} missing value"))?,
+        "wide const",
+      )?),
+      "var" => {
+        let x = natural(
+          arr.get(1).ok_or_else(|| format!("wide var {i} missing index"))?,
+          "wide var",
+        )?;
+        if x >= total_cols {
+          return Err(format!("wide var {x} exceeds width {total_cols}"));
+        }
+        V2WideNode::Var(x)
+      },
+      "add" => V2WideNode::Add(child(1)?, child(2)?),
+      "sub" => V2WideNode::Sub(child(1)?, child(2)?),
+      "mul" => V2WideNode::Mul(child(1)?, child(2)?),
+      "neg" => V2WideNode::Neg(child(1)?),
+      other => return Err(format!("unknown wide node op {other:?}")),
+    };
+    nodes.push(node);
+  }
+  let check_node = |x: &Value, ctx: &str| -> Result<usize, String> {
+    let idx = natural(x, ctx)?;
+    if idx >= nodes.len() {
+      return Err(format!("{ctx}: node index {idx} out of range"));
+    }
+    Ok(idx)
+  };
+  let lookups = v["lookups"]
+    .as_array()
+    .ok_or("wide graph missing lookups")?
+    .iter()
+    .map(|l| {
+      let arr = l.as_array().ok_or("wide lookup not array")?;
+      let m = check_node(
+        arr.first().ok_or("wide lookup missing mult")?,
+        "wide lookup.mult",
+      )?;
+      let args = arr
+        .get(1)
+        .and_then(Value::as_array)
+        .ok_or("wide lookup missing args")?
+        .iter()
+        .map(|a| check_node(a, "wide lookup.arg"))
+        .collect::<Result<Vec<_>, _>>()?;
+      Ok((m, args))
+    })
+    .collect::<Result<Vec<_>, String>>()?;
+  Ok(V2WideGraph { width, fixed_width, nodes, lookups })
+}
+
+fn parse_v2_template(v: &Value, width: usize) -> Result<V2Template, String> {
+  let lanes_per_row = width / 4;
+  let raw_slots =
+    v["slots"].as_array().ok_or("template missing slots array")?;
+  let mut slots: Vec<V2Slot> = Vec::with_capacity(raw_slots.len());
+  for (idx, s) in raw_slots.iter().enumerate() {
+    let obj = s.as_object().ok_or_else(|| format!("slot {idx} not object"))?;
+    let slot = if let Some(col_v) = obj.get("column") {
+      V2Slot::Column(natural(col_v, "slot.column")?)
+    } else if let Some(sum_v) = obj.get("sum") {
+      let k = scalar(&sum_v["k"], "slot.sum.k")?;
+      let raw_terms = sum_v["terms"]
+        .as_array()
+        .ok_or_else(|| format!("slot {idx} sum missing terms"))?;
+      let mut terms = Vec::with_capacity(raw_terms.len());
+      let check_ref =
+        |s_idx: usize, cur_slots: &[V2Slot]| -> Result<(), String> {
+          if s_idx >= idx {
+            return Err(format!(
+              "slot {idx} references non-topological slot {s_idx}"
+            ));
+          }
+          if matches!(cur_slots[s_idx], V2Slot::Key | V2Slot::Invocation) {
+            return Err(format!(
+              "slot {idx} sum references key/invocation slot {s_idx}"
+            ));
+          }
+          Ok(())
+        };
+      for t in raw_terms {
+        let arr = t.as_array().ok_or("sum term not array")?;
+        let kind =
+          arr.first().and_then(Value::as_str).ok_or("sum term missing op")?;
+        match kind {
+          "lin" => {
+            let c =
+              scalar(arr.get(1).ok_or("lin missing coeff")?, "lin.coeff")?;
+            let a = natural(arr.get(2).ok_or("lin missing slot")?, "lin.slot")?;
+            check_ref(a, &slots)?;
+            terms.push(V2Term::Lin(c, a));
+          },
+          "prod" => {
+            let c =
+              scalar(arr.get(1).ok_or("prod missing coeff")?, "prod.coeff")?;
+            let a =
+              natural(arr.get(2).ok_or("prod missing slot a")?, "prod.a")?;
+            let b =
+              natural(arr.get(3).ok_or("prod missing slot b")?, "prod.b")?;
+            check_ref(a, &slots)?;
+            check_ref(b, &slots)?;
+            terms.push(V2Term::Prod(c, a, b));
+          },
+          other => return Err(format!("unknown sum term kind {other:?}")),
+        }
+      }
+      V2Slot::Sum { k, terms }
+    } else if obj.contains_key("key") {
+      V2Slot::Key
+    } else if obj.get("invocation").and_then(Value::as_bool) == Some(true) {
+      V2Slot::Invocation
+    } else {
+      return Err(format!("slot {idx} has unrecognized shape: {s}"));
+    };
+    slots.push(slot);
+  }
+
+  let raw_rows = v["rows"].as_array().ok_or("template missing rows array")?;
+  let mut rows = Vec::with_capacity(raw_rows.len());
+  for (ri, r) in raw_rows.iter().enumerate() {
+    let obj = r.as_object().ok_or_else(|| format!("row {ri} not object"))?;
+    if let Some(g) = obj.get("gate") {
+      let raw_lanes = g["lanes"]
+        .as_array()
+        .ok_or_else(|| format!("gate row {ri} missing lanes"))?;
+      if raw_lanes.len() != lanes_per_row {
+        return Err(format!(
+          "gate row {ri} has {} lanes, expected {lanes_per_row}",
+          raw_lanes.len()
+        ));
+      }
+      let mut lanes = Vec::with_capacity(lanes_per_row);
+      for (li, l) in raw_lanes.iter().enumerate() {
+        if l.as_str() == Some("empty") {
+          lanes.push(V2Lane::Empty);
+        } else if let Some(gl) = l.get("gate") {
+          let qm = scalar(&gl["qm"], "lane.gate.qm")?;
+          let qc = scalar(&gl["qc"], "lane.gate.qc")?;
+          let q_arr = gl["q"].as_array().ok_or("lane.gate missing q")?;
+          if q_arr.len() != 4 {
+            return Err("lane.gate q must have 4 entries".into());
+          }
+          let q = [
+            scalar(&q_arr[0], "lane.gate.q[0]")?,
+            scalar(&q_arr[1], "lane.gate.q[1]")?,
+            scalar(&q_arr[2], "lane.gate.q[2]")?,
+            scalar(&q_arr[3], "lane.gate.q[3]")?,
+          ];
+          let c_arr =
+            gl["cells"].as_array().ok_or("lane.gate missing cells")?;
+          if c_arr.len() != 4 {
+            return Err("lane.gate cells must have 4 entries".into());
+          }
+          let cells = [
+            parse_opt_cell(&c_arr[0], &slots, "lane.gate.cells[0]")?,
+            parse_opt_cell(&c_arr[1], &slots, "lane.gate.cells[1]")?,
+            parse_opt_cell(&c_arr[2], &slots, "lane.gate.cells[2]")?,
+            parse_opt_cell(&c_arr[3], &slots, "lane.gate.cells[3]")?,
+          ];
+          lanes.push(V2Lane::Gate { qm, q, qc, cells });
+        } else if let Some(ml) = l.get("msg") {
+          let ts = scalar(&ml["ts"], "lane.msg.ts")?.as_canonical_u64();
+          let mk = scalar(&ml["mk"], "lane.msg.mk")?;
+          let mc = scalar(&ml["mc"], "lane.msg.mc")?;
+          let c_arr = ml["cells"].as_array().ok_or("lane.msg missing cells")?;
+          if c_arr.len() != 4 {
+            return Err("lane.msg cells must have 4 entries".into());
+          }
+          let cells = [
+            parse_opt_cell(&c_arr[0], &slots, "lane.msg.cells[0]")?,
+            parse_opt_cell(&c_arr[1], &slots, "lane.msg.cells[1]")?,
+            parse_opt_cell(&c_arr[2], &slots, "lane.msg.cells[2]")?,
+            parse_opt_cell(&c_arr[3], &slots, "lane.msg.cells[3]")?,
+          ];
+          lanes.push(V2Lane::Msg { ts, mk, mc, cells });
+        } else {
+          return Err(format!("gate row {ri} lane {li} unrecognized: {l}"));
+        }
+      }
+      let raw_spans = g["spans"]
+        .as_array()
+        .ok_or_else(|| format!("gate row {ri} missing spans"))?;
+      let mut spans = Vec::with_capacity(raw_spans.len());
+      for sp in raw_spans {
+        let arr = sp.as_array().ok_or("span not array")?;
+        if arr.len() != 2 {
+          return Err("span must have 2 elements".into());
+        }
+        let start = natural(&arr[0], "span.start")?;
+        let len = natural(&arr[1], "span.len")?;
+        if start + len > lanes_per_row {
+          return Err(format!(
+            "span ({start}, {len}) exceeds {lanes_per_row} lanes"
+          ));
+        }
+        spans.push((start, len));
+      }
+      rows.push(V2Row::Gate { lanes, spans });
+    } else if let Some(m) = obj.get("message") {
+      let ts = scalar(&m["ts"], "row.msg.ts")?.as_canonical_u64();
+      let mk = scalar(&m["mk"], "row.msg.mk")?;
+      let mc = scalar(&m["mc"], "row.msg.mc")?;
+      let receive_key = m["key"].as_bool().ok_or("row.msg missing bool key")?;
+      let raw_cells = m["cells"].as_array().ok_or("row.msg missing cells")?;
+      if raw_cells.len() != width {
+        return Err(format!(
+          "message row {ri} has {} cells, expected {width}",
+          raw_cells.len()
+        ));
+      }
+      let cells = raw_cells
+        .iter()
+        .map(|c| parse_opt_cell(c, &slots, "row.msg.cell"))
+        .collect::<Result<Vec<_>, _>>()?;
+      rows.push(V2Row::Message { ts, mk, mc, receive_key, cells });
+    } else {
+      return Err(format!("template row {ri} unrecognized: {r}"));
+    }
+  }
+  Ok(V2Template { slots, rows })
+}
+
+fn eval_v2_sum(k: Val, terms: &[V2Term], values: &[Val]) -> Val {
+  terms.iter().fold(k, |acc, t| match *t {
+    V2Term::Lin(c, s) => acc + c * values[s],
+    V2Term::Prod(c, a, b) => acc + c * values[a] * values[b],
+  })
+}
+
+fn v2_lane_value(lane: &V2Lane, v: &[Val]) -> Val {
+  match lane {
+    V2Lane::Gate { qm, q, qc, cells } => {
+      let x = |i: usize| cells[i].map_or(Val::ZERO, |s| v[s]);
+      *qm * x(0) * x(1)
+        + q[0] * x(0)
+        + q[1] * x(1)
+        + q[2] * x(2)
+        + q[3] * x(3)
+        + *qc
+    },
+    V2Lane::Empty | V2Lane::Msg { .. } => Val::ZERO,
+  }
+}
+
+fn v2_eval_slots(
+  t: &V2Template,
+  rows: &[&[Val]],
+  wide_width: usize,
+  zero: bool,
+) -> Result<Vec<Val>, String> {
+  let mut v = vec![Val::ZERO; t.slots.len()];
+  for (s, def) in t.slots.iter().enumerate() {
+    v[s] = match def {
+      V2Slot::Column(c) => {
+        if zero {
+          Val::ZERO
+        } else {
+          let body = *c / wide_width;
+          let col = *c % wide_width;
+          let row = rows.get(body).ok_or_else(|| {
+            format!("slot {s} column {c} references missing body {body}")
+          })?;
+          *row.get(col).ok_or_else(|| {
+            format!("slot {s} column {c} out of range for width {wide_width}")
+          })?
+        }
+      },
+      V2Slot::Sum { k, terms } => eval_v2_sum(*k, terms, &v),
+      V2Slot::Key | V2Slot::Invocation => Val::ZERO,
+    };
+  }
+  Ok(v)
+}
+
+fn v2_msg_mult(mk: Val, mc: Val, mult_slot: Option<usize>, v: &[Val]) -> Val {
+  mk + mult_slot.map_or(Val::ZERO, |s| mc * v[s])
+}
+
+fn v2_zero_instance_ok(
+  t: &V2Template,
+  wide_width: usize,
+) -> Result<bool, String> {
+  let v = v2_eval_slots(t, &[], wide_width, true)?;
+  for row in &t.rows {
+    match row {
+      V2Row::Gate { lanes, spans } => {
+        for &(start, len) in spans {
+          let sum = lanes[start..start + len]
+            .iter()
+            .fold(Val::ZERO, |acc, l| acc + v2_lane_value(l, &v));
+          if sum != Val::ZERO {
+            return Ok(false);
+          }
+        }
+        for lane in lanes {
+          if let V2Lane::Msg { mk, mc, cells, .. } = lane
+            && v2_msg_mult(*mk, *mc, cells[0], &v) != Val::ZERO
+          {
+            return Ok(false);
+          }
+        }
+      },
+      V2Row::Message { mk, mc, cells, .. } => {
+        if v2_msg_mult(*mk, *mc, cells[0], &v) != Val::ZERO {
+          return Ok(false);
+        }
+      },
+    }
+  }
+  Ok(true)
+}
+
+fn extract_contiguous_payload(
+  cells: &[Option<usize>],
+  ctx: &str,
+) -> Result<Vec<usize>, String> {
+  let mut out = Vec::with_capacity(cells.len());
+  let mut seen_none = false;
+  for &c in cells {
+    match c {
+      Some(s) => {
+        if seen_none {
+          return Err(format!("{ctx}: non-contiguous payload cells"));
+        }
+        out.push(s);
+      },
+      None => seen_none = true,
+    }
+  }
+  Ok(out)
+}
+
+fn eval_v2_wide_nodes(
+  g: &V2WideGraph,
+  row: &[Val],
+  targets: &[usize],
+) -> Vec<Val> {
+  let last = targets.iter().copied().max().unwrap_or(0);
+  let mut vals: Vec<Val> = Vec::with_capacity(last + 1);
+  for node in &g.nodes[..=last] {
+    let x = match *node {
+      V2WideNode::Const(k) => k,
+      V2WideNode::Var(c) => row[c],
+      V2WideNode::Add(a, b) => vals[a] + vals[b],
+      V2WideNode::Sub(a, b) => vals[a] - vals[b],
+      V2WideNode::Mul(a, b) => vals[a] * vals[b],
+      V2WideNode::Neg(a) => -vals[a],
+    };
+    vals.push(x);
+  }
+  targets.iter().map(|&idx| vals[idx]).collect()
+}
+
+fn eval_v2_wide_all(g: &V2WideGraph, full_row: &[Val]) -> Vec<Val> {
+  let mut vals: Vec<Val> = Vec::with_capacity(g.nodes.len());
+  for node in &g.nodes {
+    let x = match *node {
+      V2WideNode::Const(k) => k,
+      V2WideNode::Var(c) => full_row[c],
+      V2WideNode::Add(a, b) => vals[a] + vals[b],
+      V2WideNode::Sub(a, b) => vals[a] - vals[b],
+      V2WideNode::Mul(a, b) => vals[a] * vals[b],
+      V2WideNode::Neg(a) => -vals[a],
+    };
+    vals.push(x);
+  }
+  vals
+}
+
+fn trim_trailing_zeros(v: &mut Vec<Val>) {
+  while v.last() == Some(&Val::ZERO) {
+    v.pop();
+  }
+}
+
+fn v2_unroll_instances(
+  meta: &V2CircuitMeta,
+  callable_id: usize,
+  wide_rows: &[Vec<Val>],
+) -> Result<Vec<Vec<usize>>, String> {
+  let Some(stages) = meta.unroll_stages else {
+    return Ok((0..wide_rows.len()).map(|r| vec![r]).collect());
+  };
+  let g = meta.wide_graph.as_ref().ok_or_else(|| {
+    format!("unrolled circuit {} missing wide graph", meta.chip)
+  })?;
+  let var_of = |idx: usize| -> Option<usize> {
+    match g.nodes[idx] {
+      V2WideNode::Var(c) => Some(c),
+      V2WideNode::Sub(z, x)
+        if matches!(g.nodes[z], V2WideNode::Const(k) if k == Val::ZERO) =>
+      {
+        match g.nodes[x] {
+          V2WideNode::Var(c) => Some(c),
+          _ => None,
+        }
+      },
+      V2WideNode::Neg(x) => match g.nodes[x] {
+        V2WideNode::Var(c) => Some(c),
+        _ => None,
+      },
+      _ => None,
+    }
+  };
+  let const_of = |idx: usize| -> Option<u64> {
+    match g.nodes[idx] {
+      V2WideNode::Const(k) => Some(k.as_canonical_u64()),
+      _ => None,
+    }
+  };
+  let cid_u64 = u64::try_from(callable_id)
+    .map_err(|e| format!("callable id overflows u64: {e}"))?;
+  let selfcalls: Vec<usize> = (1..g.lookups.len())
+    .filter(|&j| {
+      g.lookups[j].1.get(1).and_then(|&a| const_of(a)) == Some(cid_u64)
+    })
+    .collect();
+  let [selfcall] = selfcalls[..] else {
+    return Err(format!(
+      "unrolled circuit {}: expected 1 self-call, found {}",
+      meta.chip,
+      selfcalls.len()
+    ));
+  };
+  let sel_col = var_of(g.lookups[selfcall].0)
+    .ok_or_else(|| format!("{}: self-call mult not a column", meta.chip))?;
+  let stage_col = var_of(g.lookups[0].1[2])
+    .ok_or_else(|| format!("{}: stage arg not a column", meta.chip))?;
+  let recv_mult_col = var_of(g.lookups[0].0)
+    .ok_or_else(|| format!("{}: receive mult not a column", meta.chip))?;
+  let act_col = meta
+    .wide_width
+    .checked_sub(2)
+    .ok_or_else(|| format!("{}: wide width < 2", meta.chip))?;
+
+  let recv_nodes = &g.lookups[0].1[2..];
+  let call_nodes = &g.lookups[selfcall].1[2..];
+  let mut by_payload: FxHashMap<Vec<Val>, usize> = FxHashMap::default();
+  for (r, row) in wide_rows.iter().enumerate() {
+    by_payload.insert(eval_v2_wide_nodes(g, row, recv_nodes), r);
+  }
+  let mut chains = Vec::new();
+  for (r0, row) in wide_rows.iter().enumerate() {
+    if row[stage_col] == Val::ZERO && row[act_col] == Val::ONE {
+      let mut chain = Vec::with_capacity(stages);
+      chain.push(r0);
+      for s in 0..stages {
+        let r = *chain.last().expect("non-empty chain");
+        let want_sel = if s + 1 < stages { Val::ONE } else { Val::ZERO };
+        if wide_rows[r][sel_col] != want_sel
+          || wide_rows[r][act_col] != Val::ONE
+          || (s > 0 && wide_rows[r][recv_mult_col] != Val::ONE)
+        {
+          return Err(format!(
+            "{}: unrolled stage {s} row {r} does not match expected body flags",
+            meta.chip
+          ));
+        }
+        if s + 1 < stages {
+          let next_payload = eval_v2_wide_nodes(g, &wide_rows[r], call_nodes);
+          let &next_r = by_payload.get(&next_payload).ok_or_else(|| {
+            format!(
+              "{}: unrolled stage {s} self-call has no callee row",
+              meta.chip
+            )
+          })?;
+          chain.push(next_r);
+        }
+      }
+      chains.push(chain);
+    }
+  }
+  Ok(chains)
+}
+
+struct V2ExtractedReceive {
+  chunked: bool,
+  mk: Val,
+  mc: Val,
+  mult_slot: Option<usize>,
+  payload_slots: Vec<usize>,
+}
+
+struct V2ChunkedSend {
+  key_slot: usize,
+  base_sub: usize,
+  mk: Val,
+  mc: Val,
+  mult_slot: Option<usize>,
+  payload_slots: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum V2EmitKind {
+  Map,
+  Rom,
+}
+
+struct V2EmitSpec {
+  kind: V2EmitKind,
+  ts: u64,
+  mk: Val,
+  mc: Val,
+  mult_slot: Option<usize>,
+  is_lane: bool,
+  cells: Vec<Option<usize>>,
+}
+
+struct V2TemplateInfo {
+  receive: V2ExtractedReceive,
+  chunked_sends: Vec<V2ChunkedSend>,
+  emits: Vec<V2EmitSpec>,
+  call_or_rom_mults: Vec<(Val, Val, Option<usize>)>,
+}
+
+fn extract_v2_template_info(
+  chip: &str,
+  callable_id: usize,
+  n_funcs: usize,
+  t: &V2Template,
+  code_to_bus: &FxHashMap<u64, (u64, u64, bool)>,
+) -> Result<V2TemplateInfo, String> {
+  let mut recv_chunks: Vec<(usize, Val, Val, Option<usize>, Vec<usize>)> =
+    Vec::new();
+  let mut unchunked_recv: Option<V2ExtractedReceive> = None;
+  let mut keyed_sends: FxHashMap<
+    usize,
+    Vec<(usize, usize, Val, Val, Option<usize>, Vec<usize>)>,
+  > = FxHashMap::default();
+  let mut emits: Vec<V2EmitSpec> = Vec::new();
+  let mut call_or_rom_mults: Vec<(Val, Val, Option<usize>)> = Vec::new();
+  let neg_one = -Val::ONE;
+
+  for (ri, row) in t.rows.iter().enumerate() {
+    match row {
+      V2Row::Gate { lanes, .. } => {
+        for (li, lane) in lanes.iter().enumerate() {
+          let V2Lane::Msg { ts, mk, mc, cells } = lane else { continue };
+          let &(tag, sub, is_lane) = code_to_bus.get(ts).ok_or_else(|| {
+            format!("{chip} row {ri} lane {li}: unknown bus code {ts}")
+          })?;
+          if !is_lane {
+            return Err(format!(
+              "{chip} row {ri} lane {li}: lane msg uses non-lane bus {ts}"
+            ));
+          }
+          let base_sub = usize::try_from(sub % CHUNK_STRIDE)
+            .map_err(|e| format!("bus sub overflows usize: {e}"))?;
+          if tag == CALL_TAG
+            && sub == u64::try_from(callable_id).unwrap_or(u64::MAX)
+            && *mk == Val::ZERO
+            && *mc == neg_one
+          {
+            let payload_slots =
+              extract_contiguous_payload(&cells[1..], "lane receive")?;
+            if unchunked_recv.is_some() {
+              return Err(format!("{chip}: duplicate unchunked receive"));
+            }
+            unchunked_recv = Some(V2ExtractedReceive {
+              chunked: false,
+              mk: *mk,
+              mc: *mc,
+              mult_slot: cells[0],
+              payload_slots,
+            });
+          } else if tag == CALL_TAG && base_sub < n_funcs {
+            call_or_rom_mults.push((*mk, *mc, cells[0]));
+          } else if tag == CALL_TAG {
+            emits.push(V2EmitSpec {
+              kind: V2EmitKind::Map,
+              ts: *ts,
+              mk: *mk,
+              mc: *mc,
+              mult_slot: cells[0],
+              is_lane: true,
+              cells: cells.to_vec(),
+            });
+          } else if tag == ROM_TAG {
+            call_or_rom_mults.push((*mk, *mc, cells[0]));
+            emits.push(V2EmitSpec {
+              kind: V2EmitKind::Rom,
+              ts: *ts,
+              mk: *mk,
+              mc: *mc,
+              mult_slot: cells[0],
+              is_lane: true,
+              cells: cells.to_vec(),
+            });
+          } else {
+            return Err(format!("{chip}: unsupported bus tag {tag}"));
+          }
+        }
+      },
+      V2Row::Message { ts, mk, mc, receive_key, cells } => {
+        let &(tag, sub, is_lane) = code_to_bus
+          .get(ts)
+          .ok_or_else(|| format!("{chip} row {ri}: unknown bus code {ts}"))?;
+        if is_lane {
+          return Err(format!(
+            "{chip} row {ri}: full-row message uses lane bus {ts}"
+          ));
+        }
+        let base_sub = usize::try_from(sub % CHUNK_STRIDE)
+          .map_err(|e| format!("bus sub overflows usize: {e}"))?;
+        if *receive_key {
+          if tag != CALL_TAG || base_sub != callable_id || sub < CHUNK_STRIDE {
+            return Err(format!(
+              "{chip} row {ri}: malformed chunked receive bus ({tag}, {sub})"
+            ));
+          }
+          if cells[1].is_some() {
+            return Err(format!(
+              "{chip} row {ri}: chunked receive has non-null key cell"
+            ));
+          }
+          let chunk_idx = usize::try_from(sub / CHUNK_STRIDE - 1)
+            .map_err(|e| format!("chunk index overflows usize: {e}"))?;
+          let payload_part =
+            extract_contiguous_payload(&cells[2..], "chunked receive")?;
+          recv_chunks.push((chunk_idx, *mk, *mc, cells[0], payload_part));
+          continue;
+        }
+        if tag == CALL_TAG
+          && sub == u64::try_from(callable_id).unwrap_or(u64::MAX)
+          && *mk == Val::ZERO
+          && *mc == neg_one
+        {
+          let payload_slots =
+            extract_contiguous_payload(&cells[1..], "row receive")?;
+          if unchunked_recv.is_some() {
+            return Err(format!("{chip}: duplicate unchunked receive"));
+          }
+          unchunked_recv = Some(V2ExtractedReceive {
+            chunked: false,
+            mk: *mk,
+            mc: *mc,
+            mult_slot: cells[0],
+            payload_slots,
+          });
+          continue;
+        }
+        if let Some(ks) = cells[1]
+          && matches!(t.slots[ks], V2Slot::Key)
+        {
+          if tag != CALL_TAG || sub < CHUNK_STRIDE {
+            return Err(format!(
+              "{chip} row {ri}: key slot {ks} on non-chunked-call bus ({tag}, {sub})"
+            ));
+          }
+          let chunk_idx = usize::try_from(sub / CHUNK_STRIDE - 1)
+            .map_err(|e| format!("chunk index overflows usize: {e}"))?;
+          let part = extract_contiguous_payload(&cells[2..], "chunked send")?;
+          keyed_sends
+            .entry(ks)
+            .or_default()
+            .push((chunk_idx, base_sub, *mk, *mc, cells[0], part));
+        }
+        if tag == CALL_TAG && base_sub < n_funcs {
+          call_or_rom_mults.push((*mk, *mc, cells[0]));
+        } else if tag == CALL_TAG {
+          emits.push(V2EmitSpec {
+            kind: V2EmitKind::Map,
+            ts: *ts,
+            mk: *mk,
+            mc: *mc,
+            mult_slot: cells[0],
+            is_lane: false,
+            cells: cells.clone(),
+          });
+        } else if tag == ROM_TAG {
+          call_or_rom_mults.push((*mk, *mc, cells[0]));
+          emits.push(V2EmitSpec {
+            kind: V2EmitKind::Rom,
+            ts: *ts,
+            mk: *mk,
+            mc: *mc,
+            mult_slot: cells[0],
+            is_lane: false,
+            cells: cells.clone(),
+          });
+        } else {
+          return Err(format!("{chip}: unsupported bus tag {tag}"));
+        }
+      },
+    }
+  }
+
+  let receive = if !recv_chunks.is_empty() {
+    if unchunked_recv.is_some() {
+      return Err(format!("{chip}: has both chunked and unchunked receive"));
+    }
+    recv_chunks.sort_by_key(|x| x.0);
+    let (_, mk0, mc0, ms0, _) = recv_chunks[0];
+    let mut payload_slots = Vec::new();
+    for (expected_idx, (c_idx, mk, mc, ms, part)) in
+      recv_chunks.into_iter().enumerate()
+    {
+      if c_idx != expected_idx || mk != mk0 || mc != mc0 || ms != ms0 {
+        return Err(format!("{chip}: inconsistent chunked receive rows"));
+      }
+      payload_slots.extend(part);
+    }
+    V2ExtractedReceive {
+      chunked: true,
+      mk: mk0,
+      mc: mc0,
+      mult_slot: ms0,
+      payload_slots,
+    }
+  } else {
+    unchunked_recv
+      .ok_or_else(|| format!("{chip}: template has no receive message"))?
+  };
+
+  let mut chunked_sends = Vec::with_capacity(keyed_sends.len());
+  for (key_slot, mut parts) in keyed_sends {
+    parts.sort_by_key(|x| x.0);
+    let (_, base_sub0, mk0, mc0, ms0, _) = parts[0];
+    let mut payload_slots = Vec::new();
+    for (expected_idx, (c_idx, base_sub, mk, mc, ms, part)) in
+      parts.into_iter().enumerate()
+    {
+      if c_idx != expected_idx
+        || base_sub != base_sub0
+        || mk != mk0
+        || mc != mc0
+        || ms != ms0
+      {
+        return Err(format!(
+          "{chip}: inconsistent chunked send rows for key slot {key_slot}"
+        ));
+      }
+      payload_slots.extend(part);
+    }
+    chunked_sends.push(V2ChunkedSend {
+      key_slot,
+      base_sub: base_sub0,
+      mk: mk0,
+      mc: mc0,
+      mult_slot: ms0,
+      payload_slots,
+    });
+  }
+  chunked_sends.sort_by_key(|s| s.key_slot);
+
+  Ok(V2TemplateInfo { receive, chunked_sends, emits, call_or_rom_mults })
+}
+
+fn encode_v2_claims(
+  layout: &Tiling2Layout,
+  wide_claim: &[Val],
+  root_key: Val,
+) -> Result<Vec<Vec<Val>>, String> {
+  if wide_claim.len() < 2 || wide_claim[0] != Val::from_u64(CALL_TAG) {
+    return Err("wide claim does not start with [CALL, callable, ...]".into());
+  }
+  let w = layout.shard_width;
+  let callable = wide_claim[1].as_canonical_u64();
+  let payload = &wide_claim[2..];
+  let rows = if payload.len() < w {
+    let &(code, is_lane) = layout
+      .bus_to_code
+      .get(&(CALL_TAG, callable))
+      .ok_or_else(|| format!("no v2 bus for entry callable {callable}"))?;
+    let pad_len = if is_lane { 4 } else { w };
+    let mut row = Vec::with_capacity(pad_len);
+    row.push(Val::from_u64(code));
+    row.extend_from_slice(payload);
+    row.resize(pad_len, Val::ZERO);
+    vec![row]
+  } else {
+    let per = w - 2;
+    let mut out = Vec::new();
+    for (c, chunk) in payload.chunks(per).enumerate() {
+      let sub = callable
+        + (u64::try_from(c).map_err(|e| format!("chunk idx overflow: {e}"))?
+          + 1)
+          * CHUNK_STRIDE;
+      let &(code, is_lane) =
+        layout.bus_to_code.get(&(CALL_TAG, sub)).ok_or_else(|| {
+          format!("no v2 bus for entry callable {callable} chunk {c}")
+        })?;
+      if is_lane {
+        return Err(format!(
+          "chunked entry callable {callable} chunk {c} mapped to lane bus"
+        ));
+      }
+      let mut row = Vec::with_capacity(w);
+      row.push(Val::from_u64(code));
+      row.push(root_key);
+      row.extend_from_slice(chunk);
+      row.resize(w, Val::ZERO);
+      out.push(row);
+    }
+    out
+  };
+  if rows.len() != layout.request.len() {
+    return Err(format!(
+      "encoded narrow claim count ({}) disagrees with LAYOUT.json request ({})",
+      rows.len(),
+      layout.request.len()
+    ));
+  }
+  let is_chunked = payload.len() >= w;
+  for (c, (got, tmpl)) in rows.iter().zip(&layout.request).enumerate() {
+    if got.len() != tmpl.len() || got[0] != tmpl[0] {
+      return Err(format!(
+        "encoded narrow claim[{c}] header/len disagrees with LAYOUT.json request"
+      ));
+    }
+    if is_chunked && got[1] != tmpl[1] {
+      return Err(format!(
+        "encoded narrow claim[{c}] root key {} disagrees with LAYOUT.json request key {}",
+        got[1].as_canonical_u64(),
+        tmpl[1].as_canonical_u64()
+      ));
+    }
+  }
+  Ok(rows)
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// Rayon-parallelized witness packing (Option C SingleCircuit + Option B Mixed)
+// ════════════════════════════════════════════════════════════════════════════
+
+#[derive(Default)]
+struct DemandMaps {
+  maps: FxHashMap<Vec<Val>, Val>,
+  roms: FxHashMap<(u64, u64), Val>,
+}
+
+impl DemandMaps {
+  fn merge(mut self, other: Self) -> Self {
+    for (k, v) in other.maps {
+      *self.maps.entry(k).or_insert(Val::ZERO) += v;
+    }
+    for (k, v) in other.roms {
+      *self.roms.entry(k).or_insert(Val::ZERO) += v;
+    }
+    self
+  }
+}
+
+/// Extract chunked map keys `(base_sub, full_payload) -> key` from a compact
+/// map fixed matrix slice (`rows` rows, `fixed_offset` inside stride `fixed_w`).
+fn extract_chunked_map_keys(
+  layout: &Tiling2Layout,
+  prog: &aiur::bytecode::Program,
+  n_funcs: usize,
+  fixed_values: &[Val],
+  fixed_w: usize,
+  c_rows: usize,
+  fixed_offset: usize,
+  out: &mut FxHashMap<(usize, Vec<Val>), Val>,
+) -> Result<(), String> {
+  let w = layout.shard_width;
+  let mut grouped: FxHashMap<(usize, u64), Vec<(usize, Vec<Val>)>> =
+    FxHashMap::default();
+  for r in 0..c_rows {
+    let base = r * fixed_w + fixed_offset;
+    let code = fixed_values[base + 2].as_canonical_u64();
+    let &(tag, sub, _lane) = layout.code_to_bus.get(&code).ok_or_else(|| {
+      format!("compact map row {r} unknown bus code {code}")
+    })?;
+    if tag == CALL_TAG && sub >= CHUNK_STRIDE {
+      let base_sub = usize::try_from(sub % CHUNK_STRIDE)
+        .map_err(|e| format!("map sub overflow: {e}"))?;
+      let chunk_idx = usize::try_from(sub / CHUNK_STRIDE - 1)
+        .map_err(|e| format!("map chunk idx overflow: {e}"))?;
+      let key_u64 = fixed_values[base + 3].as_canonical_u64();
+      let chunk_vals = fixed_values[base + 4..base + 3 + (w - 1)].to_vec();
+      grouped
+        .entry((base_sub, key_u64))
+        .or_default()
+        .push((chunk_idx, chunk_vals));
+    }
+  }
+  for ((base_sub, key_u64), mut parts) in grouped {
+    parts.sort_by_key(|x| x.0);
+    let mi = base_sub
+      .checked_sub(n_funcs)
+      .ok_or("chunked map base_sub precedes maps")?;
+    let map_def = prog
+      .maps
+      .get(mi)
+      .ok_or_else(|| format!("chunked map index {mi} out of range"))?;
+    let in_len = prog.tables[map_def.input].rows.first().map_or(0, Vec::len);
+    let out_len = prog.tables[map_def.output].rows.first().map_or(0, Vec::len);
+    let plen = in_len + out_len;
+    let mut payload = Vec::with_capacity(plen);
+    for (_, chunk) in parts {
+      payload.extend(chunk);
+    }
+    payload.truncate(plen);
+    out.insert((base_sub, payload), Val::from_u64(key_u64));
+  }
+  Ok(())
+}
+
+/// Pack one shard's rows for circuit `k` in parallel across instances `0..per`,
+/// writing directly into disjoint row slices of `shard_buf` (stride `buf_stride`,
+/// column offset `col_offset`) and returning the aggregated map/ROM demand maps.
+fn pack_shard_circuit_parallel(
+  layout: &Tiling2Layout,
+  k: usize,
+  shard_index: usize,
+  n_funcs: usize,
+  wide_rows: &[Vec<Val>],
+  instances: &[Vec<usize>],
+  info: &V2TemplateInfo,
+  copy_pad: bool,
+  rbase: usize,
+  call_keys_by_callable: &FxHashMap<usize, FxHashMap<Vec<Val>, Val>>,
+  chunked_map_keys: &FxHashMap<(usize, Vec<Val>), Val>,
+  shard_buf: &mut [Val],
+  buf_stride: usize,
+  col_offset: usize,
+) -> Result<DemandMaps, String> {
+  let t = &layout.templates[k];
+  let tr = t.rows.len();
+  let per = layout.caps[k];
+  let w = layout.shard_width;
+  let wide_w = layout.circuits[k].wide_width;
+  let chip_name = &layout.circuits[k].chip;
+
+  if per == 0 || tr == 0 {
+    return Ok(DemandMaps::default());
+  }
+
+  // Precompute the single copy-padding slot vector once if needed.
+  let pad_vals: Option<Vec<Val>> = if copy_pad && shard_index * per + per > instances.len() {
+    let first_inst = instances.first().ok_or_else(|| {
+      format!("{chip_name}: copy padding requires at least one real instance")
+    })?;
+    let refs: Vec<&[Val]> =
+      first_inst.iter().map(|&r| wide_rows[r].as_slice()).collect();
+    let mut vals = v2_eval_slots(t, &refs, wide_w, false)?;
+    if let Some(m_slot) = info.receive.mult_slot {
+      vals[m_slot] = Val::ZERO;
+      for (s, def) in t.slots.iter().enumerate() {
+        if let V2Slot::Sum { k: sk, terms } = def {
+          vals[s] = eval_v2_sum(*sk, terms, &vals);
+        }
+      }
+    }
+    if info
+      .call_or_rom_mults
+      .iter()
+      .any(|&(mk, mc, ms)| v2_msg_mult(mk, mc, ms, &vals) != Val::ZERO)
+    {
+      return Err(format!(
+        "{chip_name}: copy padding would emit call/ROM sends"
+      ));
+    }
+    Some(vals)
+  } else {
+    None
+  };
+
+  let zero_vals = v2_eval_slots(t, &[], wide_w, true)?;
+  let inst_stride = tr
+    .checked_mul(buf_stride)
+    .ok_or("shard instance buffer stride overflow")?;
+  let start = rbase
+    .checked_mul(buf_stride)
+    .ok_or("shard row base offset overflow")?;
+  let end = start
+    .checked_add(per.checked_mul(inst_stride).ok_or("shard span overflow")?)
+    .ok_or("shard end offset overflow")?;
+  let region = &mut shard_buf[start..end];
+
+  region
+    .par_chunks_exact_mut(inst_stride)
+    .enumerate()
+    .try_fold(DemandMaps::default, |mut demand, (i, inst_slice)| {
+      let n = shard_index * per + i;
+      let mut v = if n < instances.len() {
+        let refs: Vec<&[Val]> =
+          instances[n].iter().map(|&r| wide_rows[r].as_slice()).collect();
+        v2_eval_slots(t, &refs, wide_w, false)?
+      } else if let Some(pv) = &pad_vals {
+        pv.clone()
+      } else {
+        zero_vals.clone()
+      };
+
+      for send in &info.chunked_sends {
+        if v2_msg_mult(send.mk, send.mc, send.mult_slot, &v) == Val::ZERO {
+          v[send.key_slot] = Val::ZERO;
+          continue;
+        }
+        let payload: Vec<Val> =
+          send.payload_slots.iter().map(|&s| v[s]).collect();
+        v[send.key_slot] = if send.base_sub < n_funcs {
+          *call_keys_by_callable
+            .get(&send.base_sub)
+            .and_then(|m| m.get(&payload))
+            .ok_or_else(|| {
+              format!(
+                "{chip_name}: chunked call to callable {} has no matching callee instance",
+                send.base_sub
+              )
+            })?
+        } else {
+          *chunked_map_keys
+            .get(&(send.base_sub, payload))
+            .ok_or_else(|| {
+              format!(
+                "{chip_name}: chunked map call to callable {} missing from compact map table",
+                send.base_sub
+              )
+            })?
+        };
+      }
+
+      for (r, row) in t.rows.iter().enumerate() {
+        let dst = &mut inst_slice[r * buf_stride + col_offset
+          ..r * buf_stride + col_offset + w];
+        for (j, cell_out) in dst.iter_mut().enumerate() {
+          if let Some(slot) = row.cell(j) {
+            *cell_out = v[slot];
+          }
+        }
+      }
+
+      for emit in &info.emits {
+        let mult = v2_msg_mult(emit.mk, emit.mc, emit.mult_slot, &v);
+        if mult == Val::ZERO {
+          continue;
+        }
+        match emit.kind {
+          V2EmitKind::Map => {
+            let arity = if emit.is_lane { 3 } else { w - 1 };
+            let mut tuple = Vec::with_capacity(1 + arity);
+            tuple.push(Val::from_u64(emit.ts));
+            for j in 0..arity {
+              let val = emit
+                .cells
+                .get(1 + j)
+                .copied()
+                .flatten()
+                .map_or(Val::ZERO, |s| v[s]);
+              tuple.push(val);
+            }
+            trim_trailing_zeros(&mut tuple);
+            *demand.maps.entry(tuple).or_insert(Val::ZERO) += mult;
+          },
+          V2EmitKind::Rom => {
+            let addr = emit
+              .cells
+              .get(1)
+              .copied()
+              .flatten()
+              .map_or(Val::ZERO, |s| v[s])
+              .as_canonical_u64();
+            *demand.roms.entry((emit.ts, addr)).or_insert(Val::ZERO) += mult;
+          },
+        }
+      }
+      Ok::<DemandMaps, String>(demand)
+    })
+    .try_reduce(DemandMaps::default, |a, b| Ok(a.merge(b)))
+}
+
+/// Fill a compact map table's main column (`width = 1`) in parallel and return
+/// the set of satisfied map keys for exact demand accounting.
+fn fill_compact_map_parallel(
+  w: usize,
+  c_rows: usize,
+  fixed_values: &[Val],
+  fixed_w: usize,
+  fixed_offset: usize,
+  main_values: &mut [Val],
+  main_stride: usize,
+  main_offset: usize,
+  map_demand: &FxHashMap<Vec<Val>, Val>,
+) -> FxHashSet<Vec<Val>> {
+  main_values[..c_rows * main_stride]
+    .par_chunks_exact_mut(main_stride)
+    .enumerate()
+    .fold(FxHashSet::default, |mut matched, (r, row_out)| {
+      let f_base = r * fixed_w + fixed_offset;
+      let sel_l = fixed_values[f_base];
+      let sel_w = fixed_values[f_base + 1];
+      let code = fixed_values[f_base + 2];
+      let arity = if sel_l == Val::ONE {
+        3
+      } else if sel_w == Val::ONE {
+        w - 1
+      } else {
+        return matched;
+      };
+      let mut tuple = Vec::with_capacity(1 + arity);
+      tuple.push(code);
+      tuple.extend_from_slice(&fixed_values[f_base + 3..f_base + 3 + arity]);
+      trim_trailing_zeros(&mut tuple);
+      if let Some(&count) = map_demand.get(&tuple) {
+        row_out[main_offset] = count;
+        if count != Val::ZERO {
+          matched.insert(tuple);
+        }
+      }
+      matched
+    })
+    .reduce(FxHashSet::default, |mut a, b| {
+      a.extend(b);
+      a
+    })
+}
+
+/// Fill a compact ROM table's main columns (`width = W - 1`) in parallel and
+/// return the set of satisfied `(code, addr)` keys for exact demand accounting.
+fn fill_compact_rom_parallel(
+  layout: &Tiling2Layout,
+  c_rows: usize,
+  c_main_width: usize,
+  fixed_values: &[Val],
+  fixed_w: usize,
+  fixed_offset: usize,
+  main_values: &mut [Val],
+  main_stride: usize,
+  main_offset: usize,
+  record: &Execution<NativeField<Val>>,
+  rom_demand: &FxHashMap<(u64, u64), Val>,
+) -> Result<FxHashSet<(u64, u64)>, String> {
+  let w = layout.shard_width;
+  main_values[..c_rows * main_stride]
+    .par_chunks_exact_mut(main_stride)
+    .enumerate()
+    .try_fold(FxHashSet::default, |mut matched, (r, row_out)| {
+      let f_base = r * fixed_w + fixed_offset;
+      let sel_l = fixed_values[f_base];
+      let sel_w = fixed_values[f_base + 1];
+      if sel_l == Val::ZERO && sel_w == Val::ZERO {
+        return Ok(matched);
+      }
+      let code = fixed_values[f_base + 2].as_canonical_u64();
+      let addr_u64 = fixed_values[f_base + 3].as_canonical_u64();
+      let &(tag, sub, _lane) =
+        layout.code_to_bus.get(&code).ok_or_else(|| {
+          format!("compact ROM row {r}: unknown bus code {code}")
+        })?;
+      if tag != ROM_TAG {
+        return Err(format!("compact ROM row {r}: non-ROM tag {tag}"));
+      }
+      let width = usize::try_from(sub % CHUNK_STRIDE)
+        .map_err(|e| format!("ROM width overflow: {e}"))?;
+      let chunk_idx = usize::try_from(sub / CHUNK_STRIDE)
+        .map_err(|e| format!("ROM chunk idx overflow: {e}"))?;
+      let addr = usize::try_from(addr_u64)
+        .map_err(|e| format!("ROM addr overflow: {e}"))?;
+      let count = rom_demand.get(&(code, addr_u64)).copied().unwrap_or(Val::ZERO);
+      let dst = &mut row_out[main_offset..main_offset + c_main_width];
+      dst[0] = count;
+      if count != Val::ZERO {
+        matched.insert((code, addr_u64));
+      }
+      if let Some(entry) = record.memory.get_by_width(width, addr) {
+        if entry.address != addr || entry.cell.value.len() != width {
+          return Err(format!(
+            "ROM cell ({width}, {addr}) address/width mismatch"
+          ));
+        }
+        if width + 2 <= w {
+          if chunk_idx != 0 {
+            return Err(format!(
+              "unchunked ROM width {width} has nonzero chunk index {chunk_idx}"
+            ));
+          }
+          dst[1..1 + width].copy_from_slice(entry.cell.value);
+        } else {
+          let per = w - 2;
+          let start = chunk_idx * per;
+          let end = (start + per).min(width);
+          if start >= width {
+            return Err(format!(
+              "ROM width {width} chunk {chunk_idx} starts past width"
+            ));
+          }
+          dst[1..1 + (end - start)]
+            .copy_from_slice(&entry.cell.value[start..end]);
+        }
+      } else if count != Val::ZERO {
+        return Err(format!(
+          "compact ROM row {r} references unallocated cell ({width}, {addr})"
+        ));
+      }
+      Ok::<FxHashSet<(u64, u64)>, String>(matched)
+    })
+    .try_reduce(FxHashSet::default, |mut a, b| {
+      a.extend(b);
+      Ok(a)
+    })
+}
+
+/// Analyzed lookup descriptors of a `WideUnit` (`PeriodicMixed.lean`).
+struct WideUnitLookupInfo {
+  callable_id: usize,
+  /// If this wide unit's receive is chunked: `(mult_node, ordered_payload_nodes)`.
+  chunked_recv: Option<(usize, Vec<usize>)>,
+  /// Chunked sends keyed by main column `key_col >= wide_width`:
+  /// `(key_col, base_sub, mult_node, ordered_payload_nodes)`.
+  chunked_sends: Vec<(usize, usize, usize, Vec<usize>)>,
+  /// All map/ROM lookups emitted by this wide unit: `(is_rom, code, is_lane, mult_node, arg_nodes)`.
+  emits: Vec<(bool, u64, bool, usize, Vec<usize>)>,
+}
+
+fn analyze_wide_unit_lookups(
+  wu: &WideUnitSpec,
+  callable_id: usize,
+  n_funcs: usize,
+  base_wide_width: usize,
+  code_to_bus: &FxHashMap<u64, (u64, u64, bool)>,
+) -> Result<WideUnitLookupInfo, String> {
+  let g = &wu.eval_graph;
+  let id_col = g.width; // fixed column 0 is variable `mainWidth`
+  let const_u64 = |idx: usize| -> Option<u64> {
+    match g.nodes[idx] {
+      V2WideNode::Const(k) => Some(k.as_canonical_u64()),
+      _ => None,
+    }
+  };
+  let var_col = |idx: usize| -> Option<usize> {
+    match g.nodes[idx] {
+      V2WideNode::Var(c) => Some(c),
+      _ => None,
+    }
+  };
+
+  let mut recv_chunks: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+  let mut keyed_sends: FxHashMap<usize, Vec<(usize, usize, usize, Vec<usize>)>> =
+    FxHashMap::default();
+  let mut emits = Vec::new();
+
+  for &(mult_node, ref args) in &g.lookups {
+    let code = args
+      .first()
+      .and_then(|&a| const_u64(a))
+      .ok_or_else(|| format!("wide unit {}: lookup arg[0] is not a constant bus code", wu.chip))?;
+    let &(tag, sub, is_lane) = code_to_bus.get(&code).ok_or_else(|| {
+      format!("wide unit {}: unknown bus code {code}", wu.chip)
+    })?;
+    let base_sub = usize::try_from(sub % CHUNK_STRIDE)
+      .map_err(|e| format!("bus sub overflow: {e}"))?;
+
+    if tag == CALL_TAG && sub >= CHUNK_STRIDE {
+      let chunk_idx = usize::try_from(sub / CHUNK_STRIDE - 1)
+        .map_err(|e| format!("chunk idx overflow: {e}"))?;
+      let key_var = args.get(1).and_then(|&a| var_col(a));
+      let payload_nodes: Vec<usize> = args
+        .iter()
+        .skip(2)
+        .copied()
+        .take_while(|&a| !matches!(g.nodes[a], V2WideNode::Const(k) if k == Val::ZERO))
+        .collect();
+      if key_var == Some(id_col) && base_sub == callable_id {
+        recv_chunks.push((chunk_idx, mult_node, payload_nodes));
+        continue;
+      }
+      if let Some(kc) = key_var
+        && kc >= base_wide_width
+        && kc < g.width
+      {
+        keyed_sends
+          .entry(kc)
+          .or_default()
+          .push((chunk_idx, base_sub, mult_node, payload_nodes));
+      }
+    }
+
+    if tag == CALL_TAG && base_sub >= n_funcs {
+      emits.push((false, code, is_lane, mult_node, args.clone()));
+    } else if tag == ROM_TAG {
+      emits.push((true, code, is_lane, mult_node, args.clone()));
+    }
+  }
+
+  let chunked_recv = if !recv_chunks.is_empty() {
+    recv_chunks.sort_by_key(|x| x.0);
+    let mult0 = recv_chunks[0].1;
+    let mut nodes = Vec::new();
+    for (expected, (ci, m, part)) in recv_chunks.into_iter().enumerate() {
+      if ci != expected || m != mult0 {
+        return Err(format!(
+          "wide unit {}: inconsistent chunked receive lookups",
+          wu.chip
+        ));
+      }
+      nodes.extend(part);
+    }
+    Some((mult0, nodes))
+  } else {
+    None
+  };
+
+  let mut chunked_sends = Vec::with_capacity(keyed_sends.len());
+  for (key_col, mut parts) in keyed_sends {
+    parts.sort_by_key(|x| x.0);
+    let (_, base_sub0, mult0, _) = parts[0];
+    let mut nodes = Vec::new();
+    for (expected, (ci, bs, m, part)) in parts.into_iter().enumerate() {
+      if ci != expected || bs != base_sub0 || m != mult0 {
+        return Err(format!(
+          "wide unit {}: inconsistent chunked send for key col {key_col}",
+          wu.chip
+        ));
+      }
+      nodes.extend(part);
+    }
+    chunked_sends.push((key_col, base_sub0, mult0, nodes));
+  }
+  chunked_sends.sort_by_key(|x| x.0);
+
+  Ok(WideUnitLookupInfo { callable_id, chunked_recv, chunked_sends, emits })
+}
+
+/// Pack all witness traces for `layout` in parallel using Rayon.
+/// Returns `(traces_in_system_order, encoded_narrow_claims)`.
+pub fn pack_tiling2_witness_parallel(
+  layout: &Tiling2Layout,
+  fixed: &Tiling2FixedMatrices,
+  target_heights: &[usize],
+  plan: &TracePlan<'_, NativeField<Val>>,
+  record: &Execution<NativeField<Val>>,
+  trace: &Trace<Val>,
+  wide_claim: &[Val],
+) -> Result<(Vec<RowMajorMatrix<Val>>, Vec<Vec<Val>>), String> {
+  let num_circuits = layout.circuits.len();
+  let prog = plan.program().program();
+  let n_funcs = prog.functions.len();
+
+  let mut chip_index: FxHashMap<&str, usize> = FxHashMap::default();
+  for (i, m) in trace.matrices.iter().enumerate() {
+    chip_index.insert(m.chip.as_str(), i);
+  }
+
+  let mut circuit_callables = Vec::with_capacity(num_circuits);
+  let mut callable_to_circuit: FxHashMap<usize, usize> = FxHashMap::default();
+  let mut packed_chips: FxHashSet<usize> = FxHashSet::default();
+  let mut wide_rows_by_circuit: Vec<Vec<Vec<Val>>> =
+    Vec::with_capacity(num_circuits);
+
+  for (k, meta) in layout.circuits.iter().enumerate() {
+    let &mi = chip_index.get(meta.chip.as_str()).ok_or_else(|| {
+      format!("tiling2 circuit {k}: unknown chip {:?} in package", meta.chip)
+    })?;
+    let matrix = &trace.matrices[mi];
+    if matrix.width + 1 != meta.wide_width {
+      return Err(format!(
+        "chip {}: wide trace width + 1 ({}) != exported wide width ({})",
+        meta.chip,
+        matrix.width + 1,
+        meta.wide_width
+      ));
+    }
+    let cid = plan.callable_id(&meta.chip).ok_or_else(|| {
+      format!("chip {} has no callable id in package", meta.chip)
+    })?;
+    circuit_callables.push(cid);
+    callable_to_circuit.insert(cid, k);
+    packed_chips.insert(mi);
+
+    let mut rows_vec = Vec::with_capacity(matrix.unpadded_height);
+    for r in 0..matrix.unpadded_height {
+      let mult = matrix.multiplicities[r];
+      if mult >= Val::ORDER_U64 {
+        return Err(format!(
+          "chip {} row {r}: multiplicity reaches field characteristic",
+          meta.chip
+        ));
+      }
+      let mut row = Vec::with_capacity(meta.wide_width);
+      row.extend_from_slice(matrix.row(r));
+      row.push(Val::from_u64(mult));
+      rows_vec.push(row);
+    }
+    wide_rows_by_circuit.push(rows_vec);
+  }
+
+  // Register wide unit chips (Option B) so they are recognized as packed.
+  let wide_unit_specs: &[WideUnitSpec] = match &layout.kind {
+    Tiling2LayoutKind::MixedCompact(mc) => &mc.wide_units,
+    Tiling2LayoutKind::SingleCircuit(_) => &[],
+  };
+  let mut wide_unit_rows: Vec<Vec<Vec<Val>>> =
+    Vec::with_capacity(wide_unit_specs.len());
+  let mut wide_unit_infos: Vec<WideUnitLookupInfo> =
+    Vec::with_capacity(wide_unit_specs.len());
+  for wu in wide_unit_specs {
+    let &mi = chip_index.get(wu.chip.as_str()).ok_or_else(|| {
+      format!("wide unit {:?} not found in package trace", wu.chip)
+    })?;
+    let matrix = &trace.matrices[mi];
+    let cid = plan.callable_id(&wu.chip).ok_or_else(|| {
+      format!("wide unit {} has no callable id in package", wu.chip)
+    })?;
+    let base_w = matrix.width + 1;
+    if base_w > wu.circuit.main_width {
+      return Err(format!(
+        "wide unit {}: trace width + 1 ({base_w}) exceeds exported main_width ({})",
+        wu.chip, wu.circuit.main_width
+      ));
+    }
+    if matrix.unpadded_height > wu.cap {
+      return Err(format!(
+        "wide unit {}: execution needs {} rows, exceeding cap {}",
+        wu.chip, matrix.unpadded_height, wu.cap
+      ));
+    }
+    packed_chips.insert(mi);
+    let mut rows_vec = Vec::with_capacity(matrix.unpadded_height);
+    for r in 0..matrix.unpadded_height {
+      let mult = matrix.multiplicities[r];
+      if mult >= Val::ORDER_U64 {
+        return Err(format!(
+          "wide unit {} row {r}: multiplicity reaches field characteristic",
+          wu.chip
+        ));
+      }
+      let mut row = Vec::with_capacity(base_w);
+      row.extend_from_slice(matrix.row(r));
+      row.push(Val::from_u64(mult));
+      rows_vec.push(row);
+    }
+    wide_unit_rows.push(rows_vec);
+    wide_unit_infos.push(analyze_wide_unit_lookups(
+      wu,
+      cid,
+      n_funcs,
+      base_w,
+      &layout.code_to_bus,
+    )?);
+  }
+
+  for (i, m) in trace.matrices.iter().enumerate() {
+    if m.unpadded_height > 0 && !packed_chips.contains(&i) {
+      return Err(format!(
+        "active chip {} ({} rows) is missing from tiling2 layout circuits",
+        m.chip, m.unpadded_height
+      ));
+    }
+  }
+
+  let mut instances: Vec<Vec<Vec<usize>>> = Vec::with_capacity(num_circuits);
+  let mut infos: Vec<V2TemplateInfo> = Vec::with_capacity(num_circuits);
+  let mut copy_padding: Vec<bool> = Vec::with_capacity(num_circuits);
+  let mut id_bases: Vec<u64> = Vec::with_capacity(num_circuits);
+  let mut row_bases: Vec<usize> = Vec::with_capacity(num_circuits);
+  let mut cur_id = 0u64;
+  let mut cur_row = 0usize;
+
+  for k in 0..num_circuits {
+    let inst = v2_unroll_instances(
+      &layout.circuits[k],
+      circuit_callables[k],
+      &wide_rows_by_circuit[k],
+    )?;
+    let total_cap = layout.caps[k]
+      .checked_mul(layout.shards)
+      .ok_or("tiling2 capacity overflow")?;
+    if inst.len() > total_cap {
+      return Err(format!(
+        "chip {}: execution needs {} instance(s), exceeding layout capacity {} ({} x {})",
+        layout.circuits[k].chip,
+        inst.len(),
+        total_cap,
+        layout.caps[k],
+        layout.shards
+      ));
+    }
+    instances.push(inst);
+    infos.push(extract_v2_template_info(
+      &layout.circuits[k].chip,
+      circuit_callables[k],
+      n_funcs,
+      &layout.templates[k],
+      &layout.code_to_bus,
+    )?);
+    copy_padding.push(!v2_zero_instance_ok(
+      &layout.templates[k],
+      layout.circuits[k].wide_width,
+    )?);
+    id_bases.push(cur_id);
+    row_bases.push(cur_row);
+    cur_id = cur_id
+      .checked_add(
+        u64::try_from(layout.caps[k])
+          .map_err(|e| format!("cap overflows u64: {e}"))?,
+      )
+      .ok_or("id_base overflow")?;
+    cur_row = cur_row
+      .checked_add(
+        layout.caps[k]
+          .checked_mul(layout.templates[k].rows.len())
+          .ok_or("row_base overflow")?,
+      )
+      .ok_or("row_base overflow")?;
+  }
+
+  let global_id = |k: usize, n: usize| -> Result<Val, String> {
+    let per = layout.caps[k];
+    let shard =
+      u64::try_from(n / per).map_err(|e| format!("shard overflow: {e}"))?;
+    let local =
+      u64::try_from(n % per).map_err(|e| format!("local idx overflow: {e}"))?;
+    let id = shard
+      .checked_mul(layout.ids_per_shard)
+      .and_then(|x| x.checked_add(id_bases[k]))
+      .and_then(|x| x.checked_add(local))
+      .filter(|&x| x < Val::ORDER_U64)
+      .ok_or("global invocation id overflow")?;
+    Ok(Val::from_u64(id))
+  };
+
+  // Swap root entry instance to index 0 so its invocation id matches `request`.
+  let entry_callable = usize::try_from(wide_claim[1].as_canonical_u64())
+    .map_err(|e| format!("entry callable overflow: {e}"))?;
+  let &entry_k = callable_to_circuit.get(&entry_callable).ok_or_else(|| {
+    format!("entry callable {entry_callable} not found in narrow layout circuits")
+  })?;
+  let entry_recv = &infos[entry_k].receive;
+  let mut root_pos = None;
+  for (n, row_idxs) in instances[entry_k].iter().enumerate() {
+    let refs: Vec<&[Val]> = row_idxs
+      .iter()
+      .map(|&r| wide_rows_by_circuit[entry_k][r].as_slice())
+      .collect();
+    let vals = v2_eval_slots(
+      &layout.templates[entry_k],
+      &refs,
+      layout.circuits[entry_k].wide_width,
+      false,
+    )?;
+    if v2_msg_mult(entry_recv.mk, entry_recv.mc, entry_recv.mult_slot, &vals)
+      != Val::ZERO
+      && entry_recv.payload_slots.len() == wide_claim.len() - 2
+      && entry_recv
+        .payload_slots
+        .iter()
+        .map(|&s| vals[s])
+        .eq(wide_claim[2..].iter().copied())
+    {
+      root_pos = Some(n);
+      break;
+    }
+  }
+  let root_pos = root_pos
+    .ok_or("no instance of the entry chip receives the public claim")?;
+  instances[entry_k].swap(0, root_pos);
+  let root_key = global_id(entry_k, 0)?;
+  let narrow_claims = encode_v2_claims(layout, wide_claim, root_key)?;
+
+  // Build receive payload -> global invocation id map for every chunked callee
+  // (narrow circuits + Option B wide units), parallelized across instances.
+  // When physical deduplication merges multiple functions onto one chip, two
+  // distinct rows can carry the exact same receive payload with nonzero
+  // multiplicities; consolidate their receive multiplicities onto the first
+  // instance (keeping every duplicate row `is_active = 1` with `mult = 0` so
+  // all outgoing calls/ROMs remain balanced while every caller targets one
+  // unique keyed receiver).
+  let mut call_keys_by_callable: FxHashMap<usize, FxHashMap<Vec<Val>, Val>> =
+    FxHashMap::default();
+  for k in 0..num_circuits {
+    let recv = &infos[k].receive;
+    if !recv.chunked {
+      continue;
+    }
+    let t = &layout.templates[k];
+    let wide_w = layout.circuits[k].wide_width;
+    let per = layout.caps[k];
+    let id_base = id_bases[k];
+    let ids_per_shard = layout.ids_per_shard;
+    let pairs: Result<Vec<Option<(Vec<Val>, Val, usize, usize)>>, String> = {
+      let wrows = &wide_rows_by_circuit[k];
+      instances[k]
+        .par_iter()
+        .enumerate()
+        .map(|(n, row_idxs)| {
+          let refs: Vec<&[Val]> =
+            row_idxs.iter().map(|&r| wrows[r].as_slice()).collect();
+          let vals = v2_eval_slots(t, &refs, wide_w, false)?;
+          if v2_msg_mult(recv.mk, recv.mc, recv.mult_slot, &vals) != Val::ZERO {
+            let payload: Vec<Val> =
+              recv.payload_slots.iter().map(|&s| vals[s]).collect();
+            let shard = u64::try_from(n / per)
+              .map_err(|e| format!("shard overflow: {e}"))?;
+            let local = u64::try_from(n % per)
+              .map_err(|e| format!("local idx overflow: {e}"))?;
+            let id = shard
+              .checked_mul(ids_per_shard)
+              .and_then(|x| x.checked_add(id_base))
+              .and_then(|x| x.checked_add(local))
+              .filter(|&x| x < Val::ORDER_U64)
+              .ok_or("global invocation id overflow")?;
+            Ok(Some((payload, Val::from_u64(id), row_idxs[0], row_idxs.len())))
+          } else {
+            Ok(None)
+          }
+        })
+        .collect()
+    };
+    let wrows_mut = &mut wide_rows_by_circuit[k];
+    let mut map: FxHashMap<Vec<Val>, Val> = FxHashMap::default();
+    let mut first_row_by_payload: FxHashMap<Vec<Val>, usize> =
+      FxHashMap::default();
+    for (payload, id, row0, row_count) in pairs?.into_iter().flatten() {
+      if let Some(&first_row) = first_row_by_payload.get(&payload) {
+        if row_count != 1 {
+          return Err(format!(
+            "chip {}: duplicate receive payload on multi-row unrolled instance ({row_count} rows)",
+            layout.circuits[k].chip
+          ));
+        }
+        let first_m = wrows_mut[first_row][wide_w - 1].as_canonical_u64();
+        let dup_m = wrows_mut[row0][wide_w - 1].as_canonical_u64();
+        let sum = first_m
+          .checked_add(dup_m)
+          .filter(|&s| s < Val::ORDER_U64)
+          .ok_or_else(|| {
+            format!(
+              "chip {}: consolidated receive multiplicity overflows Goldilocks modulus",
+              layout.circuits[k].chip
+            )
+          })?;
+        wrows_mut[first_row][wide_w - 1] = Val::from_u64(sum);
+        wrows_mut[row0][wide_w - 1] = Val::ZERO;
+      } else {
+        first_row_by_payload.insert(payload.clone(), row0);
+        map.insert(payload, id);
+      }
+    }
+    call_keys_by_callable.insert(circuit_callables[k], map);
+  }
+  for (wu, (wu_rows, wu_info)) in wide_unit_specs
+    .iter()
+    .zip(wide_unit_rows.iter_mut().zip(&wide_unit_infos))
+  {
+    let Some((mult_node, ref payload_nodes)) = wu_info.chunked_recv else {
+      continue;
+    };
+    let g = &wu.eval_graph;
+    let pairs: Vec<Option<(Vec<Val>, Val, usize)>> = wu_rows
+      .par_iter()
+      .enumerate()
+      .map(|(r, base_row)| {
+        let mut full = vec![Val::ZERO; g.width + g.fixed_width];
+        full[..base_row.len()].copy_from_slice(base_row);
+        full[g.width] = Val::from_u64(wu.key_base + r as u64);
+        let vals = eval_v2_wide_all(g, &full);
+        if vals[mult_node] != Val::ZERO {
+          let payload: Vec<Val> =
+            payload_nodes.iter().map(|&idx| vals[idx]).collect();
+          Some((payload, Val::from_u64(wu.key_base + r as u64), r))
+        } else {
+          None
+        }
+      })
+      .collect();
+    let mut map: FxHashMap<Vec<Val>, Val> = FxHashMap::default();
+    let mut first_row_by_payload: FxHashMap<Vec<Val>, usize> =
+      FxHashMap::default();
+    for (payload, id, r) in pairs.into_iter().flatten() {
+      if let Some(&first_r) = first_row_by_payload.get(&payload) {
+        let m_idx = wu_rows[r].len() - 1;
+        let first_m = wu_rows[first_r][m_idx].as_canonical_u64();
+        let dup_m = wu_rows[r][m_idx].as_canonical_u64();
+        let sum = first_m
+          .checked_add(dup_m)
+          .filter(|&s| s < Val::ORDER_U64)
+          .ok_or_else(|| {
+            format!(
+              "wide unit {}: consolidated receive multiplicity overflows Goldilocks modulus",
+              wu.chip
+            )
+          })?;
+        wu_rows[first_r][m_idx] = Val::from_u64(sum);
+        wu_rows[r][m_idx] = Val::ZERO;
+      } else {
+        first_row_by_payload.insert(payload.clone(), r);
+        map.insert(payload, id);
+      }
+    }
+    call_keys_by_callable.insert(wu_info.callable_id, map);
+  }
+
+  let has_chunked_map_send = infos
+    .iter()
+    .any(|info| info.chunked_sends.iter().any(|s| s.base_sub >= n_funcs))
+    || wide_unit_infos
+      .iter()
+      .any(|wi| wi.chunked_sends.iter().any(|s| s.1 >= n_funcs));
+
+  let mut chunked_map_keys: FxHashMap<(usize, Vec<Val>), Val> =
+    FxHashMap::default();
+
+  match (&layout.kind, fixed) {
+    (
+      Tiling2LayoutKind::SingleCircuit(sc),
+      Tiling2FixedMatrices::SingleCircuit(fixed_mat),
+    ) => {
+      if has_chunked_map_send {
+        for c in &sc.constituents {
+          if matches!(c.kind, ConstituentKind::CompactMap) {
+            extract_chunked_map_keys(
+              layout,
+              prog,
+              n_funcs,
+              &fixed_mat.values,
+              sc.fixed_width,
+              c.rows,
+              c.fixed_offset,
+              &mut chunked_map_keys,
+            )?;
+          }
+        }
+      }
+
+      let main_w = sc.main_width;
+      let total_cells = sc
+        .rows
+        .checked_mul(main_w)
+        .ok_or("packed main trace size overflow")?;
+      let mut packed = Val::zero_vec(total_cells);
+      let mut total_demand = DemandMaps::default();
+
+      for c in &sc.constituents {
+        let ConstituentKind::Shard { shard_index } = c.kind else { continue };
+        for k in 0..num_circuits {
+          let d = pack_shard_circuit_parallel(
+            layout,
+            k,
+            shard_index,
+            n_funcs,
+            &wide_rows_by_circuit[k],
+            &instances[k],
+            &infos[k],
+            copy_padding[k],
+            row_bases[k],
+            &call_keys_by_callable,
+            &chunked_map_keys,
+            &mut packed,
+            main_w,
+            c.main_offset,
+          )?;
+          total_demand = total_demand.merge(d);
+        }
+      }
+
+      let mut matched_maps = FxHashSet::default();
+      let mut matched_roms = FxHashSet::default();
+      for c in &sc.constituents {
+        match c.kind {
+          ConstituentKind::CompactMap => {
+            matched_maps.extend(fill_compact_map_parallel(
+              layout.shard_width,
+              c.rows,
+              &fixed_mat.values,
+              sc.fixed_width,
+              c.fixed_offset,
+              &mut packed,
+              main_w,
+              c.main_offset,
+              &total_demand.maps,
+            ));
+          },
+          ConstituentKind::CompactRom => {
+            matched_roms.extend(fill_compact_rom_parallel(
+              layout,
+              c.rows,
+              c.main_width,
+              &fixed_mat.values,
+              sc.fixed_width,
+              c.fixed_offset,
+              &mut packed,
+              main_w,
+              c.main_offset,
+              record,
+              &total_demand.roms,
+            )?);
+          },
+          ConstituentKind::Shard { .. } => {},
+        }
+      }
+
+      verify_demands_matched(&total_demand, &matched_maps, &matched_roms)?;
+      Ok((vec![RowMajorMatrix::new(packed, main_w)], narrow_claims))
+    },
+
+    (
+      Tiling2LayoutKind::MixedCompact(mc),
+      Tiling2FixedMatrices::MixedCompact { compact_fixed, .. },
+    ) => {
+      if has_chunked_map_send {
+        for (meta, blk) in layout.compact.iter().zip(compact_fixed) {
+          if meta.kind == CompactKind::Maps {
+            extract_chunked_map_keys(
+              layout,
+              prog,
+              n_funcs,
+              &blk.values,
+              meta.fixed_width,
+              meta.rows,
+              0,
+              &mut chunked_map_keys,
+            )?;
+          }
+        }
+      }
+
+      let total_circuits =
+        layout.shards + mc.wide_units.len() + mc.compact_circuits.len();
+      if target_heights.len() != total_circuits {
+        return Err(format!(
+          "mixed-compact target_heights len {} != circuit count {total_circuits}",
+          target_heights.len()
+        ));
+      }
+
+      let mut traces = Vec::with_capacity(total_circuits);
+      let mut total_demand = DemandMaps::default();
+
+      // 1. Narrow shards (`0..shards`)
+      for (shard_index, &target_h) in
+        target_heights.iter().enumerate().take(layout.shards)
+      {
+        let w = layout.shard_width;
+        let mut buf = Val::zero_vec(
+          target_h.checked_mul(w).ok_or("shard main matrix overflow")?,
+        );
+        for k in 0..num_circuits {
+          let d = pack_shard_circuit_parallel(
+            layout,
+            k,
+            shard_index,
+            n_funcs,
+            &wide_rows_by_circuit[k],
+            &instances[k],
+            &infos[k],
+            copy_padding[k],
+            row_bases[k],
+            &call_keys_by_callable,
+            &chunked_map_keys,
+            &mut buf,
+            w,
+            0,
+          )?;
+          total_demand = total_demand.merge(d);
+        }
+        traces.push(RowMajorMatrix::new(buf, w));
+      }
+
+      // 2. Wide units (`shards .. shards + wide_units.len()`)
+      for (wi, (wu, (wu_rows, wu_info))) in mc
+        .wide_units
+        .iter()
+        .zip(wide_unit_rows.iter().zip(&wide_unit_infos))
+        .enumerate()
+      {
+        let target_h = target_heights[layout.shards + wi];
+        let mw = wu.circuit.main_width;
+        let g = &wu.eval_graph;
+        let mut buf = Val::zero_vec(
+          target_h.checked_mul(mw).ok_or("wide unit main matrix overflow")?,
+        );
+        let d = buf[..wu_rows.len() * mw]
+          .par_chunks_exact_mut(mw)
+          .enumerate()
+          .try_fold(DemandMaps::default, |mut demand, (r, row_out)| {
+            let base = &wu_rows[r];
+            row_out[..base.len()].copy_from_slice(base);
+            let mut full = vec![Val::ZERO; g.width + g.fixed_width];
+            full[..mw].copy_from_slice(row_out);
+            full[g.width] = Val::from_u64(wu.key_base + r as u64);
+            let vals = eval_v2_wide_all(g, &full);
+
+            for &(key_col, base_sub, mult_node, ref payload_nodes) in
+              &wu_info.chunked_sends
+            {
+              if vals[mult_node] == Val::ZERO {
+                row_out[key_col] = Val::ZERO;
+                continue;
+              }
+              let payload: Vec<Val> =
+                payload_nodes.iter().map(|&idx| vals[idx]).collect();
+              row_out[key_col] = if base_sub < n_funcs {
+                *call_keys_by_callable
+                  .get(&base_sub)
+                  .and_then(|m| m.get(&payload))
+                  .ok_or_else(|| {
+                    format!(
+                      "wide unit {}: chunked call to callable {base_sub} missing callee",
+                      wu.chip
+                    )
+                  })?
+              } else {
+                *chunked_map_keys
+                  .get(&(base_sub, payload))
+                  .ok_or_else(|| {
+                    format!(
+                      "wide unit {}: chunked map call to {base_sub} missing",
+                      wu.chip
+                    )
+                  })?
+              };
+            }
+
+            // Re-evaluate with key columns populated for emit tallying.
+            full[..mw].copy_from_slice(row_out);
+            let vals = eval_v2_wide_all(g, &full);
+            for &(is_rom, code, _is_lane, mult_node, ref arg_nodes) in
+              &wu_info.emits
+            {
+              let mult = vals[mult_node];
+              if mult == Val::ZERO {
+                continue;
+              }
+              if is_rom {
+                let addr = arg_nodes
+                  .get(1)
+                  .map_or(Val::ZERO, |&idx| vals[idx])
+                  .as_canonical_u64();
+                *demand.roms.entry((code, addr)).or_insert(Val::ZERO) += mult;
+              } else {
+                let mut tuple: Vec<Val> =
+                  arg_nodes.iter().map(|&idx| vals[idx]).collect();
+                trim_trailing_zeros(&mut tuple);
+                *demand.maps.entry(tuple).or_insert(Val::ZERO) += mult;
+              }
+            }
+            Ok::<DemandMaps, String>(demand)
+          })
+          .try_reduce(DemandMaps::default, |a, b| Ok(a.merge(b)))?;
+        total_demand = total_demand.merge(d);
+        traces.push(RowMajorMatrix::new(buf, mw));
+      }
+
+      // 3. Compact tables (`shards + wide_units.len() .. total_circuits`)
+      let mut matched_maps = FxHashSet::default();
+      let mut matched_roms = FxHashSet::default();
+      let compact_base = layout.shards + mc.wide_units.len();
+      for (ci, (meta, blk)) in
+        layout.compact.iter().zip(compact_fixed).enumerate()
+      {
+        let target_h = target_heights[compact_base + ci];
+        let mw = meta.main_width;
+        let mut buf = Val::zero_vec(
+          target_h.checked_mul(mw).ok_or("compact main matrix overflow")?,
+        );
+        match meta.kind {
+          CompactKind::Maps => {
+            matched_maps.extend(fill_compact_map_parallel(
+              layout.shard_width,
+              meta.rows,
+              &blk.values,
+              meta.fixed_width,
+              0,
+              &mut buf,
+              mw,
+              0,
+              &total_demand.maps,
+            ));
+          },
+          CompactKind::Roms => {
+            matched_roms.extend(fill_compact_rom_parallel(
+              layout,
+              meta.rows,
+              mw,
+              &blk.values,
+              meta.fixed_width,
+              0,
+              &mut buf,
+              mw,
+              0,
+              record,
+              &total_demand.roms,
+            )?);
+          },
+        }
+        traces.push(RowMajorMatrix::new(buf, mw));
+      }
+
+      verify_demands_matched(&total_demand, &matched_maps, &matched_roms)?;
+      Ok((traces, narrow_claims))
+    },
+
+    _ => Err(
+      "mismatched Tiling2Layout kind and Tiling2FixedMatrices variant".into(),
+    ),
+  }
+}
+
+fn verify_demands_matched(
+  demand: &DemandMaps,
+  matched_maps: &FxHashSet<Vec<Val>>,
+  matched_roms: &FxHashSet<(u64, u64)>,
+) -> Result<(), String> {
+  let unmatched_maps = demand
+    .maps
+    .iter()
+    .filter(|(k, v)| **v != Val::ZERO && !matched_maps.contains(*k))
+    .count();
+  if unmatched_maps > 0 {
+    return Err(format!(
+      "{unmatched_maps} demanded narrow map tuple(s) missing from compact map table"
+    ));
+  }
+  let unmatched_roms = demand
+    .roms
+    .iter()
+    .filter(|(k, v)| **v != Val::ZERO && !matched_roms.contains(*k))
+    .count();
+  if unmatched_roms > 0 {
+    return Err(format!(
+      "{unmatched_roms} demanded narrow ROM row(s) missing from compact ROM table"
+    ));
+  }
+  Ok(())
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// `Tiling2OuterConfig`, `Tiling2OuterBackend` (CPU + CUDA + spill + cache)
+// ════════════════════════════════════════════════════════════════════════════
+
+/// Configuration for building a [`Tiling2OuterBackend`] (CPU or CUDA, transparent
+/// `v6` or hiding `v6-zk`, with `lookup_group_size = 3`, optional disk spill,
+/// and optional `ProverKeyCache`).
+#[derive(Clone, Debug)]
+pub struct Tiling2OuterConfig {
+  pub mode: ShrinkMode,
+  pub params: OuterFriParams,
+  /// LogUp lookup grouping factor (default `3`, automatically stepped down only
+  /// if a circuit would exceed the blowup degree bound).
+  pub lookup_group_size: usize,
+  /// Optional CUDA device index (`None` selects CPU / default GPU).
+  pub device: Option<i32>,
+  /// Optional NVMe directory for spilling committed LDE matrices (`set_spill_dir`).
+  pub spill_dir: Option<PathBuf>,
+  /// Optional `ProverKeyCache` directory for persisting compiled circuits,
+  /// preprocessed Merkle trees, and LDEs across invocations.
+  pub prover_cache_dir: Option<PathBuf>,
+  /// Retain the [`ProverKey`] for proving (`false` for verifier-only).
+  pub keep_prover_key: bool,
+  /// Enforce the 128-bit production FRI security floor (`true` in production).
+  pub enforce_security_floor: bool,
+  /// Enable stage-1 pinning for intermediate `LeanTiling2V1` recursion hops
+  /// (producing a `BatchProof` verified by a downstream `StarkVerifierOuterHop`
+  /// circuit; must be `false` for final `compact-v1` outer proofs).
+  pub stage_1_pinning: bool,
+}
+
+impl Tiling2OuterConfig {
+  pub fn new(mode: ShrinkMode, params: OuterFriParams) -> Self {
+    Self {
+      mode,
+      params,
+      lookup_group_size: DEFAULT_TILING2_LOOKUP_GROUP_SIZE,
+      device: None,
+      spill_dir: None,
+      prover_cache_dir: None,
+      keep_prover_key: true,
+      enforce_security_floor: true,
+      stage_1_pinning: false,
+    }
+  }
+}
+
+fn expr_degree(expr: &Expr<Val>) -> usize {
+  match expr {
+    Expr::Const(_) | Expr::Public(_) => 0,
+    Expr::Var(_) | Expr::IsFirstRow | Expr::IsLastRow | Expr::IsTransition => 1,
+    Expr::Neg(a) => expr_degree(a),
+    Expr::Add(a, b) | Expr::Sub(a, b) => expr_degree(a).max(expr_degree(b)),
+    Expr::Mul(a, b) => expr_degree(a) + expr_degree(b),
+  }
+}
+
+fn choose_lookup_group_size(
+  input: &CircuitInputs<Val>,
+  desired: usize,
+  log_blowup: usize,
+  is_zk: bool,
+) -> usize {
+  let max_deg = if is_zk { 1usize << log_blowup } else { (1usize << log_blowup) + 1 };
+  let start = desired.clamp(1, MAX_LOOKUP_GROUP);
+  for k in (1..=start).rev() {
+    let mut lookup_deg = 1usize;
+    for group in input.lookups.chunks(k) {
+      let mut m_degs = Vec::with_capacity(group.len());
+      let mut sum = 0usize;
+      for l in group {
+        let md = l.args.iter().map(expr_degree).max().unwrap_or(0);
+        sum += md;
+        m_degs.push(md);
+      }
+      lookup_deg = lookup_deg.max(sum + 1);
+      for (l, &md) in group.iter().zip(&m_degs) {
+        lookup_deg = lookup_deg.max(expr_degree(&l.multiplicity) + (sum - md));
+      }
+    }
+    if lookup_deg <= max_deg {
+      return k;
+    }
+  }
+  1
+}
+
+fn pad_zero_rows(mat: &RowMajorMatrix<Val>, target_rows: usize) -> RowMajorMatrix<Val> {
+  let w = mat.width();
+  let mut values = mat.values.clone();
+  values.resize(target_rows * w, Val::ZERO);
+  RowMajorMatrix::new(values, w)
+}
+
+fn build_wide_unit_fixed(key_base: u64, target_rows: usize) -> RowMajorMatrix<Val> {
+  let values: Vec<Val> = (0..target_rows)
+    .map(|r| Val::from_u64(key_base + r as u64))
+    .collect();
+  RowMajorMatrix::new(values, 1)
+}
+
+enum Tiling2OuterSystem {
+  Transparent {
+    system: System<GoldilocksBlake3V6Config>,
+    key: Option<ProverKey<GoldilocksBlake3V6Config>>,
+    fixed: Vec<(usize, RowMajorMatrix<Val>)>,
+  },
+  Zk {
+    system: System<GoldilocksBlake3V6ZkConfig>,
+    key: Option<ProverKey<GoldilocksBlake3V6ZkConfig>>,
+    fixed: Vec<(usize, RowMajorMatrix<Val>)>,
+  },
+}
+
+/// Complete `LeanTiling2V1` outer STARK prover & verifier backend (Option B
+/// 4-circuit mixed compact OR Option C 1-circuit `SingleCircuit`).
+pub struct Tiling2OuterBackend {
+  layout: Tiling2Layout,
+  fixed: Tiling2FixedMatrices,
+  target_heights: Vec<usize>,
+  names: Vec<String>,
+  config: Tiling2OuterConfig,
+  system: Tiling2OuterSystem,
+}
+
+/// Enforce `Admissible.fixedActiveOk`: every circuit carrying a preprocessed
+/// fixed trace must be active in a `LeanTiling2V1` outer proof (closing the
+/// Option B `MixedCompact` inactive-preprocessed-circuit gap).
+fn check_all_preprocessed_active<C: ProofConfig>(
+  sys: &System<C>,
+  active: &[bool],
+) -> Result<(), String> {
+  if active.len() != sys.circuits.len() {
+    return Err(format!(
+      "tiling2 active mask length {} != circuit count {}",
+      active.len(),
+      sys.circuits.len()
+    ));
+  }
+  for (ci, (circuit, &is_active)) in
+    sys.circuits.iter().zip(active.iter()).enumerate()
+  {
+    if (circuit.preprocessed_height > 0
+      || sys.preprocessed_indices.get(ci).is_some_and(Option::is_some))
+      && !is_active
+    {
+      return Err(format!(
+        "tiling2 outer proof leaves preprocessed circuit {ci} inactive (Admissible.fixedActiveOk violated)"
+      ));
+    }
+  }
+  Ok(())
+}
+
+impl Tiling2OuterBackend {
+  /// Build a [`Tiling2OuterBackend`] from a parsed [`Tiling2Layout`] and its
+  /// loaded [`Tiling2FixedMatrices`].
+  pub fn new(
+    layout: Tiling2Layout,
+    fixed: Tiling2FixedMatrices,
+    config: Tiling2OuterConfig,
+  ) -> Result<Self, String> {
+    if config.enforce_security_floor {
+      config.params.check()?;
+    }
+    if config.mode.is_zk() && config.params.log_blowup < 3 {
+      return Err(format!(
+        "v6-zk tiling2 backend requires log_blowup >= 3 (got {})",
+        config.params.log_blowup
+      ));
+    }
+
+    let is_zk = config.mode.is_zk();
+    let cp = config.params.commitment();
+    let fp = config.params.fri();
+    let min_log = min_outer_log_height(fp, is_zk);
+    let min_height = 1usize << min_log;
+    let max_valid_log = if is_zk {
+      multi_stark::types::v6_zk_max_log_degree(cp.log_blowup).ok_or_else(|| {
+        format!("invalid v6-zk log_blowup {}", cp.log_blowup)
+      })?
+    } else {
+      multi_stark::types::v6_max_log_degree(cp.log_blowup, false)
+    };
+
+    let mut inputs: Vec<CircuitInputs<Val>> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut target_heights: Vec<usize> = Vec::new();
+
+    match (&layout.kind, &fixed) {
+      (
+        Tiling2LayoutKind::SingleCircuit(sc),
+        Tiling2FixedMatrices::SingleCircuit(fmat),
+      ) => {
+        let log_h = sc.rows.ilog2() as usize;
+        if log_h < min_log || log_h > max_valid_log {
+          return Err(format!(
+            "single_circuit height 2^{log_h} outside admissible [{min_log}, {max_valid_log}]"
+          ));
+        }
+        let mut ci = CircuitInputs {
+          main_width: sc.main_width,
+          preprocessed: Some(fmat.clone()),
+          constraints: sc.circuit.constraints.clone(),
+          ext_constraints: Vec::new(),
+          lookups: sc.circuit.lookups.clone(),
+          lookup_group_size: 1,
+        };
+        ci.lookup_group_size = choose_lookup_group_size(
+          &ci,
+          config.lookup_group_size,
+          cp.log_blowup,
+          is_zk,
+        );
+        inputs.push(ci);
+        names.push("tiling2_single_circuit".into());
+        target_heights.push(sc.rows);
+      },
+      (
+        Tiling2LayoutKind::MixedCompact(mc),
+        Tiling2FixedMatrices::MixedCompact { shard_fixed, compact_fixed },
+      ) => {
+        let shard_raw_log =
+          layout.places.max(min_height).next_power_of_two().ilog2() as usize;
+        let wu_raw_logs: Vec<usize> = mc
+          .wide_units
+          .iter()
+          .map(|wu| wu.cap.max(min_height).next_power_of_two().ilog2() as usize)
+          .collect();
+        let compact_raw_logs: Vec<usize> = layout
+          .compact
+          .iter()
+          .map(|meta| meta.rows.max(min_height).next_power_of_two().ilog2() as usize)
+          .collect();
+        let max_log = shard_raw_log
+          .max(wu_raw_logs.iter().copied().max().unwrap_or(min_log))
+          .max(compact_raw_logs.iter().copied().max().unwrap_or(min_log));
+        if max_log > max_valid_log {
+          return Err(format!(
+            "mixed-compact max height 2^{max_log} exceeds cap 2^{max_valid_log}"
+          ));
+        }
+        // Align every constituent circuit height to `max_log - k * max_log_arity`
+        // so 8-ary FRI folding never inserts forced lower-arity rounds and
+        // nearby table heights coalesce into shared Merkle commitment levels.
+        let mla = fp.max_log_arity.max(1);
+        let align_log = |raw: usize| -> usize {
+          if mla <= 1 || raw >= max_log {
+            raw
+          } else {
+            let rem = (max_log - raw) % mla;
+            if rem == 0 { raw } else { raw + rem }
+          }
+        };
+        let shard_log = align_log(shard_raw_log);
+        let shard_h = 1usize << shard_log;
+        let shard_prep = pad_zero_rows(shard_fixed, shard_h);
+        for (k, nc) in mc.narrow_circuits.iter().enumerate() {
+          let mut ci = CircuitInputs {
+            main_width: nc.main_width,
+            preprocessed: Some(shard_prep.clone()),
+            constraints: nc.constraints.clone(),
+            ext_constraints: Vec::new(),
+            lookups: nc.lookups.clone(),
+            lookup_group_size: 1,
+          };
+          ci.lookup_group_size = choose_lookup_group_size(
+            &ci,
+            config.lookup_group_size,
+            cp.log_blowup,
+            is_zk,
+          );
+          inputs.push(ci);
+          names.push(format!("tiling2_shard_{k}"));
+          target_heights.push(shard_h);
+        }
+        for (wu, &raw_log) in mc.wide_units.iter().zip(&wu_raw_logs) {
+          let wu_log = align_log(raw_log);
+          let wu_h = 1usize << wu_log;
+          let mut ci = CircuitInputs {
+            main_width: wu.circuit.main_width,
+            preprocessed: Some(build_wide_unit_fixed(wu.key_base, wu_h)),
+            constraints: wu.circuit.constraints.clone(),
+            ext_constraints: Vec::new(),
+            lookups: wu.circuit.lookups.clone(),
+            lookup_group_size: 1,
+          };
+          ci.lookup_group_size = choose_lookup_group_size(
+            &ci,
+            config.lookup_group_size,
+            cp.log_blowup,
+            is_zk,
+          );
+          inputs.push(ci);
+          names.push(format!("tiling2_wide_{}", wu.chip));
+          target_heights.push(wu_h);
+        }
+        for (i, (((cc, meta), blk), &raw_log)) in mc
+          .compact_circuits
+          .iter()
+          .zip(&layout.compact)
+          .zip(compact_fixed)
+          .zip(&compact_raw_logs)
+          .enumerate()
+        {
+          let clog = align_log(raw_log);
+          let ch = 1usize << clog;
+          let mut ci = CircuitInputs {
+            main_width: cc.main_width,
+            preprocessed: Some(pad_zero_rows(blk, ch)),
+            constraints: cc.constraints.clone(),
+            ext_constraints: Vec::new(),
+            lookups: cc.lookups.clone(),
+            lookup_group_size: 1,
+          };
+          ci.lookup_group_size = choose_lookup_group_size(
+            &ci,
+            config.lookup_group_size,
+            cp.log_blowup,
+            is_zk,
+          );
+          inputs.push(ci);
+          let kind_label = match meta.kind {
+            CompactKind::Maps => "maps",
+            CompactKind::Roms => "roms",
+          };
+          names.push(format!("tiling2_compact_{kind_label}_{i}"));
+          target_heights.push(ch);
+        }
+      },
+      _ => {
+        return Err(
+          "mismatched Tiling2Layout kind and Tiling2FixedMatrices variant"
+            .into(),
+        );
+      },
+    }
+
+    let fixed_retained: Vec<(usize, RowMajorMatrix<Val>)> = inputs
+      .iter()
+      .enumerate()
+      .filter_map(|(ci, input)| input.preprocessed.clone().map(|m| (ci, m)))
+      .collect();
+    let device = if config.keep_prover_key { config.device } else { None };
+    let cache = config.prover_cache_dir.as_ref().map(ProverKeyCache::new);
+
+    let system = if is_zk {
+      if config.stage_1_pinning {
+        return Err(
+          "v6-zk tiling2 backend does not support stage_1_pinning".into(),
+        );
+      }
+      let mut sc = GoldilocksBlake3V6ZkConfig::with_options(
+        cp,
+        fp,
+        FriBatching::Tensor,
+        ZK_RANDOMIZER_WIDTH,
+        device,
+      );
+      if let Some(dir) = &config.spill_dir {
+        sc = sc.with_disk_spill(dir.clone());
+      }
+      let (mut sys, pk) = match &cache {
+        Some(c) => c.new_system(sc, inputs),
+        None => System::new(sc, inputs),
+      };
+      sys.vk_digest = compute_vk_digest_with_domain::<Val, ExtVal3>(
+        &sys.circuits,
+        Blake3Domain::ZkVerifyingKey,
+      );
+      let key = config.keep_prover_key.then_some(pk);
+      #[cfg(feature = "cuda")]
+      if key.is_none() {
+        multi_stark::cuda::release_device_memory();
+      }
+      Tiling2OuterSystem::Zk { system: sys, key, fixed: fixed_retained }
+    } else {
+      let mut sc = GoldilocksBlake3V6Config::with_device(
+        cp,
+        fp,
+        FriBatching::Tensor,
+        device,
+      );
+      if config.stage_1_pinning {
+        sc = sc.with_stage_1_pinning(true);
+      }
+      if let Some(dir) = &config.spill_dir {
+        sc = sc.with_disk_spill(dir.clone());
+      }
+      let (mut sys, pk) = match &cache {
+        Some(c) => c.new_system(sc, inputs),
+        None => System::new(sc, inputs),
+      };
+      sys.vk_digest = compute_vk_digest::<Val, ExtVal3>(&sys.circuits);
+      let key = config.keep_prover_key.then_some(pk);
+      #[cfg(feature = "cuda")]
+      if key.is_none() {
+        multi_stark::cuda::release_device_memory();
+      }
+      Tiling2OuterSystem::Transparent { system: sys, key, fixed: fixed_retained }
+    };
+
+    Ok(Self { layout, fixed, target_heights, names, config, system })
+  }
+
+  pub fn layout(&self) -> &Tiling2Layout {
+    &self.layout
+  }
+
+  pub fn config(&self) -> &Tiling2OuterConfig {
+    &self.config
+  }
+
+  pub fn num_circuits(&self) -> usize {
+    self.names.len()
+  }
+
+  pub fn circuit_names(&self) -> &[String] {
+    &self.names
+  }
+
+  pub fn vk_digest(&self) -> [u8; 32] {
+    match &self.system {
+      Tiling2OuterSystem::Transparent { system, .. } => system.vk_digest,
+      Tiling2OuterSystem::Zk { system, .. } => system.vk_digest,
+    }
+  }
+
+  pub fn preprocessed_roots(&self) -> Option<Vec<[u8; 32]>> {
+    match &self.system {
+      Tiling2OuterSystem::Transparent { system, .. } => {
+        system.preprocessed_commit.as_ref().map(|c| c.roots().to_vec())
+      },
+      Tiling2OuterSystem::Zk { system, .. } => {
+        system.preprocessed_commit.as_ref().map(|c| c.roots().to_vec())
+      },
+    }
+  }
+
+  pub fn zk_randomizer_width(&self) -> usize {
+    match &self.system {
+      Tiling2OuterSystem::Transparent { .. } => 0,
+      Tiling2OuterSystem::Zk { system, .. } => {
+        system.config.randomizer_width()
+      },
+    }
+  }
+
+  pub fn min_log_degree(&self) -> usize {
+    if !self.config.mode.is_zk() {
+      return 0;
+    }
+    let arity_min = stark_key::security::min_zk_log_degree_for_arity(
+      self.config.params.num_queries,
+      3,
+      self.config.params.max_log_arity,
+    );
+    match &self.system {
+      Tiling2OuterSystem::Transparent { .. } => 0,
+      Tiling2OuterSystem::Zk { system, .. } => {
+        system.config.min_log_degree().max(arity_min)
+      },
+    }
+  }
+
+  pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
+    let cp = self.config.params.commitment();
+    let fp = self.config.params.fri();
+    match &self.system {
+      Tiling2OuterSystem::Transparent { system, .. } => {
+        stark_key::try_to_bytes(system, cp, fp)
+      },
+      Tiling2OuterSystem::Zk { system, .. } => {
+        stark_key::try_to_bytes_zk(system, cp, fp)
+      },
+    }
+  }
+
+  pub fn fixed_traces(&self) -> &[(usize, RowMajorMatrix<Val>)] {
+    match &self.system {
+      Tiling2OuterSystem::Transparent { fixed, .. }
+      | Tiling2OuterSystem::Zk { fixed, .. } => fixed,
+    }
+  }
+
+  /// Pack witness traces in parallel using Rayon and prove the outer `v6` or
+  /// `v6-zk` STARK, returning `(narrow_claims, proof, circuit_dims)`.
+  pub fn prove_execution(
+    &mut self,
+    plan: &TracePlan<'_, NativeField<Val>>,
+    record: &Execution<NativeField<Val>>,
+    trace: &Trace<Val>,
+    wide_claim: &[Val],
+    drop_key_after_prove: bool,
+  ) -> Result<(Vec<Vec<Val>>, WideOuterProof, Vec<(usize, usize)>), String> {
+    let (traces, narrow_claims) = pack_tiling2_witness_parallel(
+      &self.layout,
+      &self.fixed,
+      &self.target_heights,
+      plan,
+      record,
+      trace,
+      wide_claim,
+    )?;
+    let dims: Vec<(usize, usize)> =
+      traces.iter().map(|t| (t.height(), t.width())).collect();
+    let claim_refs: Vec<&[Val]> =
+      narrow_claims.iter().map(Vec::as_slice).collect();
+    let proof = match &mut self.system {
+      Tiling2OuterSystem::Transparent { system, key, .. } => {
+        let stage1 = system.prove_stage_1_streaming(traces);
+        let p = if drop_key_after_prove {
+          let k =
+            key.take().ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          let p = system.prove_committed(&k, &claim_refs, stage1);
+          drop(k);
+          #[cfg(feature = "cuda")]
+          multi_stark::cuda::release_device_memory();
+          p
+        } else {
+          let k = key
+            .as_ref()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          system.prove_committed(k, &claim_refs, stage1)
+        };
+        system
+          .verify_multiple_claims(&claim_refs, &p)
+          .map_err(|e| format!("tiling2 v6 self-verify failed: {e:?}"))?;
+        WideOuterProof::Transparent(p)
+      },
+      Tiling2OuterSystem::Zk { system, key, .. } => {
+        let stage1 = system.prove_stage_1_streaming(traces);
+        let p = if drop_key_after_prove {
+          let k =
+            key.take().ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          let p = system.prove_committed(&k, &claim_refs, stage1);
+          drop(k);
+          #[cfg(feature = "cuda")]
+          multi_stark::cuda::release_device_memory();
+          p
+        } else {
+          let k = key
+            .as_ref()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          system.prove_committed(k, &claim_refs, stage1)
+        };
+        system
+          .verify_multiple_claims(&claim_refs, &p)
+          .map_err(|e| format!("tiling2 v6-zk self-verify failed: {e:?}"))?;
+        WideOuterProof::Zk(p)
+      },
+    };
+    Ok((narrow_claims, proof, dims))
+  }
+
+  /// Pack witness traces in parallel and prove a 1-shard Protocol `v6`
+  /// `BatchProof` (requiring `config.stage_1_pinning == true` and transparent
+  /// `ShrinkMode::Stark128`), suitable as an intermediate `LeanTiling2V1` hop
+  /// verified by a downstream `StarkVerifierOuterHop` circuit.
+  pub fn prove_batch_execution(
+    &mut self,
+    plan: &TracePlan<'_, NativeField<Val>>,
+    record: &Execution<NativeField<Val>>,
+    trace: &Trace<Val>,
+    wide_claim: &[Val],
+    drop_key_after_prove: bool,
+  ) -> Result<
+    (
+      Vec<Vec<Val>>,
+      multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>,
+      Vec<(usize, usize)>,
+    ),
+    String,
+  > {
+    if !self.config.stage_1_pinning {
+      return Err(
+        "prove_batch_execution requires Tiling2OuterConfig::stage_1_pinning = true"
+          .into(),
+      );
+    }
+    let (traces, narrow_claims) = pack_tiling2_witness_parallel(
+      &self.layout,
+      &self.fixed,
+      &self.target_heights,
+      plan,
+      record,
+      trace,
+      wide_claim,
+    )?;
+    let dims: Vec<(usize, usize)> =
+      traces.iter().map(|t| (t.height(), t.width())).collect();
+    let batch = match &mut self.system {
+      Tiling2OuterSystem::Transparent { system, key, .. } => {
+        let witness = multi_stark::system::SystemWitness::from_stage_1(
+          traces,
+          system,
+        );
+        let shard = multi_stark::batch::ShardInput {
+          claims: narrow_claims.clone(),
+          witness,
+        };
+        let b = if drop_key_after_prove {
+          let k = key
+            .take()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          let b = system.prove_batch(&k, vec![shard], vec![]);
+          drop(k);
+          #[cfg(feature = "cuda")]
+          multi_stark::cuda::release_device_memory();
+          b
+        } else {
+          let k = key
+            .as_ref()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          system.prove_batch(k, vec![shard], vec![])
+        };
+        system
+          .verify_batch(&b)
+          .map_err(|e| format!("tiling2 intermediate batch self-verify failed: {e:?}"))?;
+        b
+      },
+      Tiling2OuterSystem::Zk { .. } => {
+        return Err(
+          "prove_batch_execution is only supported for transparent v6 intermediate hops"
+            .into(),
+        );
+      },
+    };
+    Ok((narrow_claims, batch, dims))
+  }
+
+  /// Encode `proof` using `compact_codec::encode_v6{,_zk}` and compute its
+  /// exact [`ProofBreakdown`].
+  pub fn encode_proof(
+    &self,
+    proof: &WideOuterProof,
+  ) -> Result<(Vec<u8>, ProofBreakdown), String> {
+    match (&self.system, proof) {
+      (
+        Tiling2OuterSystem::Transparent { system, .. },
+        WideOuterProof::Transparent(p),
+      ) => {
+        let wire = compact_codec::encode_v6(system, p)?;
+        let breakdown = breakdown::analyze_v6(p, wire.len())?;
+        Ok((wire, breakdown))
+      },
+      (Tiling2OuterSystem::Zk { system, .. }, WideOuterProof::Zk(p)) => {
+        let wire = compact_codec::encode_v6_zk(system, p)?;
+        let breakdown = breakdown::analyze_v6_zk(p, wire.len())?;
+        Ok((wire, breakdown))
+      },
+      _ => Err("tiling2 mode/proof mismatch during encode".into()),
+    }
+  }
+
+  /// Decode a canonical `compact-v1` proof and return `(proof, active_count)`.
+  pub fn decode_proof(
+    &self,
+    bytes: &[u8],
+  ) -> Result<(WideOuterProof, usize), String> {
+    match &self.system {
+      Tiling2OuterSystem::Transparent { system, .. } => {
+        let p = compact_codec::decode_v6(system, bytes)?;
+        if compact_codec::encode_v6(system, &p)? != bytes {
+          return Err(
+            "noncanonical compact-v1 encoding in tiling2 v6 proof".into(),
+          );
+        }
+        let active = p.active.iter().filter(|&&a| a).count();
+        Ok((WideOuterProof::Transparent(p), active))
+      },
+      Tiling2OuterSystem::Zk { system, .. } => {
+        let p = compact_codec::decode_v6_zk(system, bytes)?;
+        if compact_codec::encode_v6_zk(system, &p)? != bytes {
+          return Err(
+            "noncanonical compact-v1 encoding in tiling2 v6-zk proof".into(),
+          );
+        }
+        let active = p.active.iter().filter(|&&a| a).count();
+        Ok((WideOuterProof::Zk(p), active))
+      },
+    }
+  }
+
+  /// Verify `proof` against `claims`, enforcing the proved `htensor` cap.
+  pub fn verify_claims(
+    &self,
+    claims: &[Vec<Val>],
+    proof: &WideOuterProof,
+  ) -> Result<(), String> {
+    let claim_refs: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
+    let cap = stark_key::security::proved_htensor_cap_for_profile(
+      self.config.params.log_blowup,
+      self.config.params.num_queries,
+      self.config.params.max_log_arity,
+    );
+    match (&self.system, proof) {
+      (
+        Tiling2OuterSystem::Transparent { system, .. },
+        WideOuterProof::Transparent(p),
+      ) => {
+        check_all_preprocessed_active(system, &p.active)?;
+        stark_key::security::check_shard_htensor_cap(
+          system,
+          &p.active,
+          &p.log_degrees,
+          self.config.params.log_blowup,
+          cap,
+        )?;
+        system
+          .verify_multiple_claims(&claim_refs, p)
+          .map_err(|e| format!("tiling2 v6 verification failed: {e:?}"))
+      },
+      (Tiling2OuterSystem::Zk { system, .. }, WideOuterProof::Zk(p)) => {
+        check_all_preprocessed_active(system, &p.active)?;
+        stark_key::security::check_shard_htensor_cap(
+          system,
+          &p.active,
+          &p.log_degrees,
+          self.config.params.log_blowup,
+          cap,
+        )?;
+        system
+          .verify_multiple_claims(&claim_refs, p)
+          .map_err(|e| format!("tiling2 v6-zk verification failed: {e:?}"))
+      },
+      _ => Err("tiling2 mode/proof mismatch during verify".into()),
+    }
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// Compact pinned outer VK decoder & verifier (zero `2^23` fixed-trace rebuild!)
+// ════════════════════════════════════════════════════════════════════════════
+
+struct Seg<'a> {
+  buf: &'a [u8],
+  pos: usize,
+}
+
+impl<'a> Seg<'a> {
+  fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+    let end = self.pos.checked_add(n).ok_or("vk cursor overflow")?;
+    let slice =
+      self.buf.get(self.pos..end).ok_or("truncated outer verifying key")?;
+    self.pos = end;
+    Ok(slice)
+  }
+
+  fn u8(&mut self) -> Result<u8, String> {
+    Ok(self.take(1)?[0])
+  }
+
+  fn u16(&mut self) -> Result<u16, String> {
+    Ok(u16::from_le_bytes(self.take(2)?.try_into().expect("2 bytes")))
+  }
+
+  fn u32(&mut self) -> Result<u32, String> {
+    Ok(u32::from_le_bytes(self.take(4)?.try_into().expect("4 bytes")))
+  }
+
+  fn u64(&mut self) -> Result<u64, String> {
+    Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("8 bytes")))
+  }
+
+  fn done(&self) -> Result<(), String> {
+    if self.pos != self.buf.len() {
+      return Err(format!(
+        "outer verifying key has {} trailing bytes",
+        self.buf.len() - self.pos
+      ));
+    }
+    Ok(())
+  }
+}
+
+fn decode_circuit_from_seg(r: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
+  let ext_degree = 3usize;
+  let main_width = usize::from(r.u16()?);
+  let preprocessed_width = usize::from(r.u16()?);
+  let preprocessed_height = usize::try_from(r.u32()?)
+    .map_err(|e| format!("preprocessed_height overflow: {e}"))?;
+  let max_constraint_degree = usize::from(r.u16()?);
+  let lookup_group_size = usize::from(r.u8()?);
+  if !(1..=MAX_LOOKUP_GROUP).contains(&lookup_group_size) {
+    return Err(format!("invalid lookup_group_size {lookup_group_size}"));
+  }
+  let node_count = usize::from(r.u16()?);
+  let lookup_prefix_len = usize::from(r.u16()?);
+  let mut nodes = Vec::with_capacity(node_count);
+  let mut degrees: Vec<u32> = Vec::with_capacity(node_count);
+
+  let read_id = |r: &mut Seg<'_>, limit: usize| -> Result<NodeId, String> {
+    let raw = r.u16()?;
+    if usize::from(raw) >= limit {
+      return Err(format!("node id {raw} out of bounds ({limit})"));
+    }
+    Ok(NodeId(u32::from(raw)))
+  };
+
+  for i in 0..node_count {
+    let tag = r.u8()?;
+    let (node, deg) = match tag {
+      0 => {
+        let v = u64::from(r.u16()?);
+        (Node::Const(Val::from_u64(v)), 0u32)
+      },
+      1 => {
+        let v = r.u64()?;
+        if u16::try_from(v).is_ok() || v >= Val::ORDER_U64 {
+          return Err(format!("noncanonical ConstBig {v}"));
+        }
+        (Node::Const(Val::from_u64(v)), 0u32)
+      },
+      2 => (Node::Public(u32::from(r.u8()?)), 0u32),
+      3 => (Node::IsFirstRow, 1u32),
+      4 => (Node::IsLastRow, 1u32),
+      5 => (Node::IsTransition, 0u32),
+      6 => {
+        let a = read_id(r, i)?;
+        let b = read_id(r, i)?;
+        let d = degrees[a.0 as usize].max(degrees[b.0 as usize]);
+        (Node::Add(a, b), d)
+      },
+      7 => {
+        let a = read_id(r, i)?;
+        let b = read_id(r, i)?;
+        let d = degrees[a.0 as usize].max(degrees[b.0 as usize]);
+        (Node::Sub(a, b), d)
+      },
+      8 => {
+        let a = read_id(r, i)?;
+        let b = read_id(r, i)?;
+        let d = degrees[a.0 as usize]
+          .checked_add(degrees[b.0 as usize])
+          .ok_or("node degree overflow")?;
+        (Node::Mul(a, b), d)
+      },
+      9 => {
+        let a = read_id(r, i)?;
+        let d = degrees[a.0 as usize];
+        (Node::Neg(a), d)
+      },
+      10..=15 => {
+        let encoded = tag - 10;
+        let source = match encoded / 2 {
+          0 => Source::Preprocessed,
+          1 => Source::Main,
+          2 => Source::Stage2,
+          _ => unreachable!(),
+        };
+        let offset =
+          if encoded % 2 == 0 { RowOffset::Current } else { RowOffset::Next };
+        let col = u32::from(r.u16()?);
+        (Node::Var(ColRef { source, index: col, offset }), 1u32)
+      },
+      other => return Err(format!("unknown circuit node tag {other}")),
+    };
+    nodes.push(node);
+    degrees.push(deg);
+  }
+
+  let zero_count = usize::from(r.u16()?);
+  let mut zeros = Vec::with_capacity(zero_count);
+  let mut user_max_degree = 0u32;
+  for _ in 0..zero_count {
+    let z = read_id(r, node_count)?;
+    user_max_degree = user_max_degree.max(degrees[z.0 as usize]);
+    zeros.push(z);
+  }
+
+  let num_lookups = usize::from(r.u16()?);
+  let mut lookups = Vec::with_capacity(num_lookups);
+  for _ in 0..num_lookups {
+    let mult = read_id(r, node_count)?;
+    let argc = usize::from(r.u16()?);
+    let mut args = Vec::with_capacity(argc);
+    for _ in 0..argc {
+      args.push(read_id(r, node_count)?);
+    }
+    lookups.push(Lookup { multiplicity: mult, args });
+  }
+
+  let s2w = stage2_width(num_lookups, lookup_group_size, ext_degree);
+  let npub = num_publics(ext_degree);
+  let ccount =
+    zero_count + logup_constraint_count(num_lookups, lookup_group_size, ext_degree);
+  let circuit = Circuit {
+    graph: ConstraintGraph {
+      nodes,
+      degrees,
+      zeros,
+      lookups,
+      lookup_prefix_len,
+      max_constraint_degree: user_max_degree,
+    },
+    main_width,
+    preprocessed: None,
+    preprocessed_width,
+    preprocessed_height,
+    num_lookups,
+    stage_2_width: s2w,
+    num_publics: npub,
+    lookup_group_size,
+    constraint_count: ccount,
+    max_constraint_degree,
+  };
+  circuit
+    .check_well_formed(ext_degree)
+    .map_err(|e| format!("decoded outer circuit ill-formed: {e}"))?;
+  Ok(circuit)
+}
+
+fn decode_trailer(
+  r: &mut Seg<'_>,
+  circuits: &[Circuit<Val>],
+  log_blowup: usize,
+  cap_height: usize,
+) -> Result<(Option<Commitment>, Vec<Option<usize>>), String> {
+  let preprocessed_commit = match r.u8()? {
+    0 => None,
+    1 => {
+      let n = usize::from(r.u16()?);
+      if !n.is_power_of_two() {
+        return Err(format!("preprocessed commitment root count {n} not pow2"));
+      }
+      let mut caps = Vec::with_capacity(n);
+      for _ in 0..n {
+        let d: [u8; 32] = r.take(32)?.try_into().expect("32 bytes");
+        caps.push(d);
+      }
+      Some(Commitment::from(caps))
+    },
+    t => return Err(format!("bad preprocessed_commit option tag {t}")),
+  };
+  let mut preprocessed_indices = Vec::with_capacity(circuits.len());
+  let mut ranked = 0usize;
+  for (ci, circuit) in circuits.iter().enumerate() {
+    let v = r.u16()?;
+    let has_prep = circuit.preprocessed_height > 0;
+    if v == NO_PREP_INDEX {
+      if has_prep {
+        return Err(format!("circuit {ci} missing preprocessed index"));
+      }
+      preprocessed_indices.push(None);
+    } else {
+      if !has_prep || usize::from(v) != ranked {
+        return Err(format!("circuit {ci} bad preprocessed index {v}"));
+      }
+      ranked += 1;
+      preprocessed_indices.push(Some(usize::from(v)));
+    }
+  }
+  match (&preprocessed_commit, ranked > 0) {
+    (Some(commit), true) => {
+      let max_prep_log = circuits
+        .iter()
+        .filter(|c| c.preprocessed_height > 0)
+        .map(|c| c.preprocessed_height.ilog2() as usize)
+        .max()
+        .unwrap_or(0);
+      let shift = u32::try_from(cap_height.min(max_prep_log + log_blowup))
+        .map_err(|_err| "cap shift overflow")?;
+      let expected = 1usize << shift;
+      if commit.roots().len() != expected {
+        return Err(format!(
+          "preprocessed commit root count {} != {expected}",
+          commit.roots().len()
+        ));
+      }
+    },
+    (None, false) => {},
+    _ => return Err("preprocessed commit / index presence mismatch".into()),
+  }
+  r.done()?;
+  Ok((preprocessed_commit, preprocessed_indices))
+}
+
+/// Decode a compact unpinned transparent Protocol `v6` outer verifying key
+/// (`stark_key::try_to_bytes`) without rebuilding any fixed-trace LDEs.
+pub fn decode_outer_vk_v6(
+  bytes: &[u8],
+) -> Result<(System<GoldilocksBlake3V6Config>, CommitmentParameters, FriParameters), String> {
+  let mut r = Seg { buf: bytes, pos: 0 };
+  let ver = r.u16()?;
+  if ver != stark_key::KEY_LAYOUT_VERSION {
+    return Err(format!(
+      "unexpected transparent outer VK layout version {ver} (expected {})",
+      stark_key::KEY_LAYOUT_VERSION
+    ));
+  }
+  if r.u16()? != stark_key::EXTENSION_DEGREE {
+    return Err("outer VK extension_degree != 3".into());
+  }
+  if r.u16()? != stark_key::FRI_BATCHING_TENSOR {
+    return Err("outer VK fri_batching != Tensor (1)".into());
+  }
+  let vk_digest: [u8; 32] = r.take(32)?.try_into().expect("32 bytes");
+  let cp = CommitmentParameters {
+    log_blowup: usize::from(r.u16()?),
+    cap_height: usize::from(r.u16()?),
+  };
+  let fp = FriParameters {
+    log_final_poly_len: usize::from(r.u16()?),
+    max_log_arity: usize::from(r.u16()?),
+    num_queries: usize::from(r.u16()?),
+    commit_proof_of_work_bits: usize::from(r.u16()?),
+    query_proof_of_work_bits: usize::from(r.u16()?),
+  };
+  let pinning = r.u16()?;
+  if pinning != 0 {
+    return Err(format!(
+      "outer transparent VK must be unpinned (stage_1_pinning=0, got {pinning})"
+    ));
+  }
+  if cp.log_blowup == 0 || cp.log_blowup > Val::TWO_ADICITY {
+    return Err(format!("invalid outer VK log_blowup {}", cp.log_blowup));
+  }
+  let n_circuits = usize::from(r.u16()?);
+  let mut circuits = Vec::with_capacity(n_circuits);
+  for _ in 0..n_circuits {
+    circuits.push(decode_circuit_from_seg(&mut r)?);
+  }
+  let computed = compute_vk_digest::<Val, ExtVal3>(&circuits);
+  if computed != vk_digest {
+    return Err("outer v6 VK digest mismatch".into());
+  }
+  let (preprocessed_commit, preprocessed_indices) =
+    decode_trailer(&mut r, &circuits, cp.log_blowup, cp.cap_height)?;
+  let config = GoldilocksBlake3V6Config::with_device(
+    cp,
+    fp,
+    FriBatching::Tensor,
+    None,
+  );
+  let system = System {
+    config,
+    circuits,
+    preprocessed_commit,
+    preprocessed_indices,
+    vk_digest,
+    vk_digest_64: [0u8; 64],
+  };
+  system
+    .check_well_formed()
+    .map_err(|e| format!("outer v6 system ill-formed: {e}"))?;
+  Ok((system, cp, fp))
+}
+
+/// Decode a compact hiding Protocol `v6-zk` outer verifying key
+/// (`stark_key::try_to_bytes_zk`) without rebuilding any fixed-trace LDEs.
+pub fn decode_outer_vk_v6_zk(
+  bytes: &[u8],
+) -> Result<
+  (System<GoldilocksBlake3V6ZkConfig>, CommitmentParameters, FriParameters),
+  String,
+> {
+  let mut r = Seg { buf: bytes, pos: 0 };
+  let ver = r.u16()?;
+  if ver != stark_key::ZK_KEY_PROTOCOL_VERSION {
+    return Err(format!(
+      "unexpected hiding outer VK version {ver} (expected {})",
+      stark_key::ZK_KEY_PROTOCOL_VERSION
+    ));
+  }
+  if r.u16()? != stark_key::EXTENSION_DEGREE {
+    return Err("hiding outer VK extension_degree != 3".into());
+  }
+  if r.u16()? != stark_key::FRI_BATCHING_TENSOR {
+    return Err("hiding outer VK fri_batching != Tensor (1)".into());
+  }
+  let vk_digest: [u8; 32] = r.take(32)?.try_into().expect("32 bytes");
+  let cp = CommitmentParameters {
+    log_blowup: usize::from(r.u16()?),
+    cap_height: usize::from(r.u16()?),
+  };
+  let fp = FriParameters {
+    log_final_poly_len: usize::from(r.u16()?),
+    max_log_arity: usize::from(r.u16()?),
+    num_queries: usize::from(r.u16()?),
+    commit_proof_of_work_bits: usize::from(r.u16()?),
+    query_proof_of_work_bits: usize::from(r.u16()?),
+  };
+  let randomizer_width = usize::from(r.u16()?);
+  let min_log_degree = usize::from(r.u16()?);
+  if randomizer_width != ZK_RANDOMIZER_WIDTH {
+    return Err(format!(
+      "hiding outer VK randomizer_width {randomizer_width} != required {ZK_RANDOMIZER_WIDTH}"
+    ));
+  }
+  if cp.log_blowup < 3 || cp.log_blowup > Val::TWO_ADICITY {
+    return Err(format!("invalid hiding outer VK log_blowup {}", cp.log_blowup));
+  }
+  let n_circuits = usize::from(r.u16()?);
+  let mut circuits = Vec::with_capacity(n_circuits);
+  for _ in 0..n_circuits {
+    circuits.push(decode_circuit_from_seg(&mut r)?);
+  }
+  let computed = compute_vk_digest_with_domain::<Val, ExtVal3>(
+    &circuits,
+    Blake3Domain::ZkVerifyingKey,
+  );
+  if computed != vk_digest {
+    return Err("outer v6-zk VK digest mismatch".into());
+  }
+  let (preprocessed_commit, preprocessed_indices) =
+    decode_trailer(&mut r, &circuits, cp.log_blowup + 1, cp.cap_height)?;
+  let config = GoldilocksBlake3V6ZkConfig::with_options(
+    cp,
+    fp,
+    FriBatching::Tensor,
+    randomizer_width,
+    None,
+  );
+  if config.min_log_degree() != min_log_degree {
+    return Err(format!(
+      "hiding outer VK min_log_degree {min_log_degree} != derived {}",
+      config.min_log_degree()
+    ));
+  }
+  let system = System {
+    config,
+    circuits,
+    preprocessed_commit,
+    preprocessed_indices,
+    vk_digest,
+    vk_digest_64: [0u8; 64],
+  };
+  system
+    .check_well_formed()
+    .map_err(|e| format!("outer v6-zk system ill-formed: {e}"))?;
+  Ok((system, cp, fp))
+}
+
+enum PinnedOuterSystem {
+  Transparent(System<GoldilocksBlake3V6Config>),
+  Zk(System<GoldilocksBlake3V6ZkConfig>),
+}
+
+/// Fast, zero-LDE verifier for `LeanTiling2V1` envelopes loaded directly from
+/// compact pinned outer VK bytes (`try_to_bytes` / `try_to_bytes_zk`) and a
+/// [`Tiling2ClaimShape`].
+pub struct Tiling2PinnedVkVerifier {
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  claim_shape: Tiling2ClaimShape,
+  vk_bytes: Vec<u8>,
+  system: PinnedOuterSystem,
+}
+
+impl Tiling2PinnedVkVerifier {
+  /// Construct a pinned-VK verifier directly from compact outer VK bytes.
+  pub fn from_vk_bytes(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    vk_bytes: Vec<u8>,
+    claim_shape: Tiling2ClaimShape,
+    enforce_security_floor: bool,
+  ) -> Result<Self, String> {
+    if enforce_security_floor {
+      params.check()?;
+    }
+    let expected_cp = params.commitment();
+    let expected_fp = params.fri();
+    let params_match = |cp: CommitmentParameters, fp: FriParameters| {
+      cp.log_blowup == expected_cp.log_blowup
+        && cp.cap_height == expected_cp.cap_height
+        && fp.log_final_poly_len == expected_fp.log_final_poly_len
+        && fp.max_log_arity == expected_fp.max_log_arity
+        && fp.num_queries == expected_fp.num_queries
+        && fp.commit_proof_of_work_bits
+          == expected_fp.commit_proof_of_work_bits
+        && fp.query_proof_of_work_bits == expected_fp.query_proof_of_work_bits
+    };
+    let system = match mode {
+      ShrinkMode::Stark128 => {
+        let (sys, cp, fp) = decode_outer_vk_v6(&vk_bytes)?;
+        if !params_match(cp, fp) {
+          return Err(
+            "compact v6 outer VK parameters disagree with expected OuterFriParams"
+              .into(),
+          );
+        }
+        PinnedOuterSystem::Transparent(sys)
+      },
+      ShrinkMode::Stark128Zk => {
+        let (sys, cp, fp) = decode_outer_vk_v6_zk(&vk_bytes)?;
+        if !params_match(cp, fp) {
+          return Err(
+            "compact v6-zk outer VK parameters disagree with expected OuterFriParams"
+              .into(),
+          );
+        }
+        PinnedOuterSystem::Zk(sys)
+      },
+    };
+    Ok(Self { mode, params, claim_shape, vk_bytes, system })
+  }
+
+  pub fn claim_shape(&self) -> &Tiling2ClaimShape {
+    &self.claim_shape
+  }
+
+  pub fn vk_bytes(&self) -> &[u8] {
+    &self.vk_bytes
+  }
+
+  pub fn num_circuits(&self) -> usize {
+    match &self.system {
+      PinnedOuterSystem::Transparent(s) => s.circuits.len(),
+      PinnedOuterSystem::Zk(s) => s.circuits.len(),
+    }
+  }
+
+  pub fn system_vk_digest(&self) -> [u8; 32] {
+    match &self.system {
+      PinnedOuterSystem::Transparent(s) => s.vk_digest,
+      PinnedOuterSystem::Zk(s) => s.vk_digest,
+    }
+  }
+
+  pub fn preprocessed_roots(&self) -> Option<Vec<[u8; 32]>> {
+    match &self.system {
+      PinnedOuterSystem::Transparent(s) => {
+        s.preprocessed_commit.as_ref().map(|c| c.roots().to_vec())
+      },
+      PinnedOuterSystem::Zk(s) => {
+        s.preprocessed_commit.as_ref().map(|c| c.roots().to_vec())
+      },
+    }
+  }
+
+  pub fn zk_randomizer_width(&self) -> usize {
+    match &self.system {
+      PinnedOuterSystem::Transparent(_) => 0,
+      PinnedOuterSystem::Zk(s) => s.config.randomizer_width(),
+    }
+  }
+
+  pub fn min_log_degree(&self) -> usize {
+    if !self.mode.is_zk() {
+      return 0;
+    }
+    let arity_min = stark_key::security::min_zk_log_degree_for_arity(
+      self.params.num_queries,
+      3,
+      self.params.max_log_arity,
+    );
+    match &self.system {
+      PinnedOuterSystem::Transparent(_) => 0,
+      PinnedOuterSystem::Zk(s) => s.config.min_log_degree().max(arity_min),
+    }
+  }
+
+  /// Decode and verify a `compact-v1` outer proof against `args`, returning
+  /// `(expected_narrow_claims, active_circuit_count)`.
+  pub fn verify_compact_proof(
+    &self,
+    args: &[Val],
+    proof_bytes: &[u8],
+  ) -> Result<(Vec<Vec<Val>>, usize), String> {
+    let claims = self.claim_shape.encode_claims(args)?;
+    let claim_refs: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
+    let cap = stark_key::security::proved_htensor_cap_for_profile(
+      self.params.log_blowup,
+      self.params.num_queries,
+      self.params.max_log_arity,
+    );
+    match &self.system {
+      PinnedOuterSystem::Transparent(sys) => {
+        let p = compact_codec::decode_v6(sys, proof_bytes)?;
+        if compact_codec::encode_v6(sys, &p)? != proof_bytes {
+          return Err(
+            "noncanonical compact-v1 encoding in pinned v6 proof".into(),
+          );
+        }
+        check_all_preprocessed_active(sys, &p.active)?;
+        stark_key::security::check_shard_htensor_cap(
+          sys,
+          &p.active,
+          &p.log_degrees,
+          self.params.log_blowup,
+          cap,
+        )?;
+        sys
+          .verify_multiple_claims(&claim_refs, &p)
+          .map_err(|e| format!("pinned v6 outer verification failed: {e:?}"))?;
+        let active = p.active.iter().filter(|&&a| a).count();
+        Ok((claims, active))
+      },
+      PinnedOuterSystem::Zk(sys) => {
+        let p = compact_codec::decode_v6_zk(sys, proof_bytes)?;
+        if compact_codec::encode_v6_zk(sys, &p)? != proof_bytes {
+          return Err(
+            "noncanonical compact-v1 encoding in pinned v6-zk proof".into(),
+          );
+        }
+        check_all_preprocessed_active(sys, &p.active)?;
+        stark_key::security::check_shard_htensor_cap(
+          sys,
+          &p.active,
+          &p.log_degrees,
+          self.params.log_blowup,
+          cap,
+        )?;
+        sys.verify_multiple_claims(&claim_refs, &p).map_err(|e| {
+          format!("pinned v6-zk outer verification failed: {e:?}")
+        })?;
+        let active = p.active.iter().filter(|&&a| a).count();
+        Ok((claims, active))
+      },
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use multi_stark::p3_field::PrimeCharacteristicRing;
+
+  #[test]
+  fn check_all_preprocessed_active_enforces_fixed_active_ok() {
+    let params = OuterFriParams::COMPACT_400KB_FAST;
+    let cfg = GoldilocksBlake3V6Config::new(params.commitment(), params.fri());
+    let (sys, _pk) = System::new(
+      cfg,
+      [
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 4])),
+          ..Default::default()
+        },
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 4])),
+          ..Default::default()
+        },
+      ],
+    );
+    check_all_preprocessed_active(&sys, &[true, true]).unwrap();
+    let err = check_all_preprocessed_active(&sys, &[true, false]).unwrap_err();
+    assert!(
+      err.contains("leaves preprocessed circuit 1 inactive"),
+      "unexpected error: {err}"
+    );
+    let err = check_all_preprocessed_active(&sys, &[false, true]).unwrap_err();
+    assert!(
+      err.contains("leaves preprocessed circuit 0 inactive"),
+      "unexpected error: {err}"
+    );
+    assert!(check_all_preprocessed_active(&sys, &[true]).is_err());
+  }
+}
