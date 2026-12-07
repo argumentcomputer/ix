@@ -285,8 +285,15 @@ def run (logs : System.FilePath) : IO Unit := do
         if name == "reverseList" then
           check (name ++ ": Track A4 FBIP reuses list cells in place") (c.reuseInPlace ≥ n)
       if n ≥ 2 then
-        check (name ++ ": nonempty projected tail retains a dynamic cell or reuses in place")
-          (c.dynamicIncUnits > 0 || (name != "sharedReverse" && c.reuseInPlace ≥ n))
+        if name == "sharedReverse" then
+          -- With Track A3 interprocedural `@[borrowed]` inference, `List.reverseAux` borrows the
+          -- traversed list `xs`, so projected tails stay borrowed with zero dynamic cell incs and
+          -- zero frees while `xs` and `ys` both escape (`allocations == outputCells == 2 * n + 1`).
+          check (name ++ ": nonempty shared traversal either retains a dynamic cell or borrows with zero frees")
+            (c.dynamicIncUnits > 0 || (c.frees == 0 && c.allocations == outputCells && c.incUnits ≥ n))
+        else
+          check (name ++ ": nonempty projected tail retains a dynamic cell or reuses in place")
+            (c.dynamicIncUnits > 0 || c.reuseInPlace ≥ n)
       -- Clock refusals must agree exactly; no successful event is inferred
       -- from a step whose charge is refused at clock zero.
       for k in [0, 1, 2, 3] do

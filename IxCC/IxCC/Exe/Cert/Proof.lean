@@ -1682,6 +1682,7 @@ theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
       have hproofEmpty : m02.proofBytes.isEmpty = true := requireBool_ok hproofU
       obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
       have hdec := except_mapError_ok hdecM
+      obtain ⟨_, hlvU, h⟩ := except_bind_ok h
       obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
       have hclm := optionToExcept_ok hclmE
       obtain ⟨roleTableAddr, hroleE, h⟩ := except_bind_ok h
@@ -2015,5 +2016,73 @@ theorem verifyExeBytes_bignat_sound {exeBytes : ByteArray} {extEnv? extEq? : Opt
     split <;> rfl
   exact ⟨hpol, payloadBytes, inp, tc, cl, cert, lib, bnArt, expectedCore,
     hacc, hrest, hmod, hlib, hpin, hrun, hdig, hprov hprovNone, hfir, hwf, hnoOvf, hchk, hcore, hsled⟩
+
+/-- `trailerCertLevel` agrees with the `VerifiedExe.certLevel` returned by
+`verifyExeBytesTyped` (for both Mode `0x01` and Mode `0x02`, across arbitrary kernel limits). -/
+theorem verifyExeBytesTyped_certLevel {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {bigNatTrust : BigNatTrust}
+    {v : VerifiedExe} {rep : VerifiedReplay}
+    (h : verifyExeBytesTyped exeBytes extEnv? extEq? limits bigNatTrust = .ok (v, rep)) :
+    trailerCertLevel exeBytes = .ok v.certLevel := by
+  unfold verifyExeBytesTyped at h
+  unfold trailerCertLevel
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
+  rw [except_bind_eq hextM]; dsimp only; rw [except_bind_eq hmodeM]
+  split at h
+  · rename_i hm1
+    simp only [hm1, ↓reduceIte]
+    obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    cases h
+    rw [except_bind_eq hdecM]; rfl
+  · rename_i hm1
+    simp only [hm1]
+    split at h
+    · rename_i hm2
+      simp only [hm2, ↓reduceIte]
+      obtain ⟨m02, hm02M, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+      obtain ⟨_, hlvU, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      cases h
+      rw [except_bind_eq hm02M, except_bind_eq hdecM, except_bind_eq hlvU]; rfl
+    · cases h
+
+/-- `trailerCertLevel` agrees with `VerifiedExe.certLevel` returned by `verifyExeBytes`. -/
+theorem verifyExeBytes_certLevel {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {bigNatTrust : BigNatTrust} {v : VerifiedExe}
+    (h : verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust = .ok v) :
+    trailerCertLevel exeBytes = .ok v.certLevel := by
+  unfold verifyExeBytes verifyExeBytesCore at h
+  cases ht : verifyExeBytesTyped exeBytes extEnv? extEq? limits bigNatTrust with
+  | error e => simp [ht, Functor.map, Except.map] at h
+  | ok vr =>
+    obtain ⟨v', rep⟩ := vr
+    simp only [ht, Functor.map, Except.map, Except.ok.injEq] at h
+    subst h
+    exact verifyExeBytesTyped_certLevel ht
 
 end IxCC.Exe.Cert

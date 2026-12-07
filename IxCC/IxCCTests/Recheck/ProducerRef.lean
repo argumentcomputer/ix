@@ -199,14 +199,35 @@ def inlineProduce (B : Anf.Inline.Budgets) (P : Program) : Anf.Inline.Round :=
         | none => false)
     if cs.isEmpty then none else some (f, cs)
 
+mutual
+private def refBindHasApp : Anf.Bind → Bool
+  | .app .. => true
+  | .fn _ b => refExpHasApp b
+  | _ => false
+private def refExpHasApp : Anf.Exp → Bool
+  | .bind _ b e => refBindHasApp b || refExpHasApp e
+  | .join _ _ b e => refExpHasApp b || refExpHasApp e
+  | .case _ alts d => refAltsHasApp alts || refOptHasApp d
+  | .tick e => refExpHasApp e
+  | .jump .. | .ret _ | .trap => false
+private def refAltsHasApp : List Anf.Alt → Bool
+  | [] => false
+  | .mk _ _ b :: rest => refExpHasApp b || refAltsHasApp rest
+private def refOptHasApp : Option Anf.Exp → Bool
+  | none => false
+  | some e => refExpHasApp e
+end
+
 def specializeProduce (_B : Anf.Specialize.Budgets) (inv : Nat) (P : Program) : Anf.Specialize.Cert :=
   let masks := P.globalList.map fun (g, gd) => (g, Anf.Specialize.fixedMask g gd)
+  let hoCallees := P.globalList.filterMap fun (g, gd) => if refExpHasApp gd.body then some g else none
   let ds := P.globalList.flatMap fun (f, gd) =>
     gd.body.sites.eraseDups.filterMap fun g =>
       match masks.lookup g with
       | some mask => if g != f && mask.any id then some { caller := f, callee := g, mask } else none
       | none => none
-  { inv, decisions := ds }
+  let (hoDs, foDs) := ds.partition fun d => hoCallees.contains d.callee
+  { inv, decisions := hoDs ++ foDs }
 
 /-- `produce`: each global to its fixpoint; the certificate, the program and
 the rule counts. -/

@@ -601,4 +601,68 @@ theorem verifyExeBytesGrounded_plain_trailer_sound {exeBytes : ByteArray}
   | bigNat _ _ _ =>
     exact hshOk.elim
 
+/-- **Anti-downgrade zero-escape shipped-file soundness (`verifyExeBytesCertified`)**:
+whenever `IxCC.verifyExeBytesCertified` accepts a plain `.ix.cert` executable and EITHER
+`minLevel ≠ .replayOnly` OR the embedded `CertLevel` is non-`replayOnly` (anti-downgrade:
+even when called with `minLevel = .replayOnly` and an arbitrary `bigNatTrust`), establishes
+the full zero-escape shipped-file theorem (`verifyExeBytesGrounded_plain_trailer_sound`)
+across all 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`) and both shape modes
+(`.scalar` `PlainExeOutcome`, `.array` `PlainExeOutcomeT`). -/
+theorem verifyExeBytesCertified_plain_trailer_sound
+    {minLevel : X86.Exe.Cert.CertLevel} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {bigNatTrust : Exe.Cert.BigNatTrust}
+    {c : CertifiedVerifiedExe}
+    (h : IxCC.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
+      Src.KernelFront.defaultLimits bigNatTrust = .ok c)
+    (hlevel : minLevel ≠ .replayOnly ∨ c.verified.certLevel ≠ .replayOnly)
+    (hkind : c.verified.exeKind = .plain) :
+    ∃ (g : GroundedVerifiedExe) (payloadBytes : ByteArray) (certText : String)
+      (inp : Recheck.Input) (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp c.verified.claim.target tc Src.KernelFront.defaultLimits)
+      (rep : Exe.Cert.VerifiedReplay) (inpExe : X86.Exe.Input) (ce : X86.Exe.Certified inpExe),
+      g.verified = c.verified ∧
+      c.shape? = some (g.shapeMode, g.shapeCert) ∧
+      let cfg : Recheck.Config := Recheck.Config.forInput { names := c.verified.rootNames } inp
+      Exe.Cert.TypedReplayValid cfg inp.program c.verified.claim.policy certText {} rep ∧
+      ReplayShapeOk c.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
+      Exe.Cert.checkCertDefAsserts cfg inp c.verified.claim.policy certText {} = true ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      Exe.build rep.toRecheckArtifact c.verified.layout = .ok ⟨inpExe, ce⟩ ∧
+      X86.Exe.Cert.checkTrailer ce.bytes payloadBytes exeBytes = true ∧
+      let shippedImg := exeBytes.extract 0 (alignUp ce.bytes.size X86.Exe.Cert.certPageSize)
+      (∀ {args : List (List Nat)}, ArgsOk args →
+        ∀ {s_core s_img : ByteEval.State},
+          Loaded (Certified.checked ce) args s_core →
+          ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+            (fun addr => OutsideSegments inpExe.layout.segments addr ∧ CanonicalUser addr ∧ ¬ HeaderAddr addr) →
+          HeaderEquiv s_core s_img →
+          (g.shapeMode = .scalar →
+            (∀ {σ : List Sys}, Trace shippedImg s_img σ →
+              PlainExeOutcome rep.srcPlainEval (fun _ => False) inpExe.arity inpExe.result
+                (fileBase + ce.plan.placement.dataOffset) args σ) ∧
+            (∀ {σ : List Sys} {t_img : ByteEval.State}, Run shippedImg s_img σ t_img →
+              ¬ Unspecified shippedImg t_img ∧
+              ∀ addr, OutsideSegments inpExe.layout.segments addr →
+                t_img.core.memory.bytes addr = s_img.core.memory.bytes addr)) ∧
+          (g.shapeMode = .array →
+            (∀ {σ : List Sys}, Trace shippedImg s_img σ →
+              PlainExeOutcomeT rep.srcPlainEval rep.srcTraps (fun _ => False) inpExe.arity inpExe.result
+                (fileBase + ce.plan.placement.dataOffset) args σ) ∧
+            (∀ {σ : List Sys} {t_img : ByteEval.State}, Run shippedImg s_img σ t_img →
+              ¬ Unspecified shippedImg t_img ∧
+              ∀ addr, OutsideSegments inpExe.layout.segments addr →
+                t_img.core.memory.bytes addr = s_img.core.memory.bytes addr))) := by
+  obtain ⟨henf, -, -, -, -, hnonReplay⟩ := verifyExeBytesCertified_sound h
+  have hne : c.enforcedLevel ≠ .replayOnly := by
+    rw [henf]
+    exact (X86.Exe.Cert.CertLevel.max_ne_replayOnly_iff minLevel c.verified.certLevel).2 hlevel
+  obtain ⟨g, hg, hgEq, hshEq⟩ := hnonReplay hne
+  have hplain := verifyExeBytesGrounded_plain_trailer_sound hg (hgEq.symm ▸ hkind)
+  rw [hgEq] at hplain
+  obtain ⟨payloadBytes, certText, inp, tc, cl, rep, inpExe, ce, hrest⟩ := hplain
+  exact ⟨g, payloadBytes, certText, inp, tc, cl, rep, inpExe, ce, hgEq, hshEq, hrest⟩
+
 end IxCC.Exe.Plain

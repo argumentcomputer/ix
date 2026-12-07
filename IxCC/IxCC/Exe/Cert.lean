@@ -158,6 +158,7 @@ structure BuiltCertifiedExe where
   payloadSize : Nat
   placement : X86.Exe.Placement
   certMode : UInt8 := modeRecheck
+  certLevel : CertLevel := .replayOnly
   coreHash? : Option Ixon.Address := none
   metrics? : Option IxCC.QualityMetrics := none
   deriving Inhabited
@@ -168,7 +169,8 @@ the `.ixe` / equations bytes to embed in `.ix.cert`. -/
 def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     (policy : CompilePolicy) (certText : String) (a : Recheck.Artifact)
     (exeKind : ExeKind) (layout : X86.Exe.Layout)
-    (envBytes eqBytes : ByteArray) : Except Err BuiltCertifiedExe := do
+    (envBytes eqBytes : ByteArray)
+    (certLevel : CertLevel := .replayOnly) : Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
   let some root := a.roots.head?
@@ -198,18 +200,19 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     certBytes := certText.toUTF8
     envBytes
     eqBytes
+    certLevel
   }
   let payloadBytes := payload.encode
   let bytes ← (attachTrailer core payloadBytes).mapError fun e =>
     Exe.err "exe.cert.attach" e.render
   unless checkTrailer core payloadBytes bytes do
     throw (Exe.err "exe.cert.attach" "certified executable failed trailer self-check")
-  pure { bytes, claim, coreSize := core.size, payloadSize := payloadBytes.size, placement }
+  pure { bytes, claim, coreSize := core.size, payloadSize := payloadBytes.size, placement, certLevel }
 
 /-- Package an already-assembled checked core executable into a hardened
 `.ix.cert` Mode `0x02` succinct envelope (`CertMode02Payload`) carrying
 `coreHash`, `claimEnvAddr`, `roleTableAddr`, `targetAddr`, `layout`, static
-`QualityMetrics`, and the self-contained verification bundle `innerPayload`. -/
+`QualityMetrics`, `certLevel`, and the self-contained verification bundle `innerPayload`. -/
 def buildMode02FromCore (core : ByteArray) (claim : CompileClaim) (a : Recheck.Artifact)
     (layout : X86.Exe.Layout) (innerPayload : Payload)
     (certKind : CertKind := .soundness)
@@ -231,6 +234,7 @@ def buildMode02FromCore (core : ByteArray) (claim : CompileClaim) (a : Recheck.A
     proofProtocol
     proofBytes
     bundleBytes := innerPayload.encode
+    certLevel := innerPayload.certLevel
   }
   let payloadBytes := encodeMode02Payload m02
   let bytes ← (attachTrailer core payloadBytes).mapError fun e =>
@@ -241,7 +245,7 @@ def buildMode02FromCore (core : ByteArray) (claim : CompileClaim) (a : Recheck.A
 
 /-- Build a hardened `.ix.cert` Mode `0x02` (`CertMode02Payload`) certified
 standalone executable binding `coreHash`, `claimEnvAddr`, `roleTableAddr`,
-`targetAddr`, `layout`, static `QualityMetrics`, and the self-contained
+`targetAddr`, `layout`, static `QualityMetrics`, `certLevel`, and the self-contained
 verification bundle. -/
 def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     (policy : CompilePolicy) (certText : String) (a : Recheck.Artifact)
@@ -249,7 +253,8 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     (envBytes eqBytes : ByteArray)
     (certKind : CertKind := .soundness)
     (proofProtocol : ProofProtocol := .goldilocksIxAggr2)
-    (proofBytes : ByteArray := ByteArray.empty) : Except Err BuiltCertifiedExe := do
+    (proofBytes : ByteArray := ByteArray.empty)
+    (certLevel : CertLevel := .replayOnly) : Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
   let some root := a.roots.head?
@@ -279,12 +284,13 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     certBytes := certText.toUTF8
     envBytes
     eqBytes
+    certLevel
   }
   let (bytes, payloadSize, coreHash, metrics) ←
     buildMode02FromCore core claim a layout innerPayload certKind proofProtocol proofBytes
   pure {
     bytes, claim, coreSize := core.size, payloadSize, placement,
-    certMode := modeSuccinct, coreHash? := some coreHash, metrics? := some metrics
+    certMode := modeSuccinct, certLevel, coreHash? := some coreHash, metrics? := some metrics
   }
 
 /-- Verifier-supplied trust anchor for `--bignat` (`ixcc/bignat-cert/1`) certificates.
@@ -358,6 +364,7 @@ structure VerifiedExe where
   payloadSize : Nat
   objectSize : Nat
   certMode : UInt8 := modeRecheck
+  certLevel : CertLevel := .replayOnly
   coreHash? : Option Ixon.Address := none
   metrics? : Option IxCC.QualityMetrics := none
   mode02? : Option CertMode02Payload := none
@@ -1077,6 +1084,30 @@ def payloadModeOf (payloadBytes : ByteArray) : Except CertError UInt8 := do
   | some m => pure m
   | none => throw .badMagic
 
+/-- Peek the certification level recorded in a hardened `.ix.cert` executable's trailer
+(Mode `0x01` byte `[9]` high nibble, or Mode `0x02` header byte `[11]` cross-checked
+against the inner Mode `0x01` bundle byte `[9]` high nibble). -/
+def trailerCertLevel (exeBytes : ByteArray) : Except Err CertLevel := do
+  let (_, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    pure payload.certLevel
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    let () ← requireBool (m02.certLevel == payload.certLevel)
+      (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
+    pure payload.certLevel
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
 /-- Core deterministic verifier returning both the `VerifiedExe` summary and the
 exact typed `VerifiedReplay` witness (so `verifyExeBytesGrounded` can verify a
 route-accurate `SrcShape` certificate — including `Recheck.RcReplay.Front` on
@@ -1131,6 +1162,7 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
       payloadSize := payloadBytes.size
       objectSize := a.object.size
       certMode := modeRecheck
+      certLevel := payload.certLevel
       isBigNat := isBn
       bigNatLibDigest? := bnDig?
     }, rep)
@@ -1145,6 +1177,9 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
         "mode 0x02 non-empty proofBytes rejected until cryptographic proof verification is wired in")
     let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
       Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    let () ← requireBool (m02.certLevel == payload.certLevel)
+      (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
     let claim ← optionToExcept
       (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert mode 0x02 bundle")
       (CompileClaim.ofClaimBytes payload.claimBytes)
@@ -1190,6 +1225,7 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
       payloadSize := payloadBytes.size
       objectSize := a.object.size
       certMode := modeSuccinct
+      certLevel := payload.certLevel
       coreHash? := some m02.coreHash
       metrics? := some metrics
       mode02? := some m02

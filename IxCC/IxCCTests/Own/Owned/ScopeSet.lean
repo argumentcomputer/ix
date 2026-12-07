@@ -136,13 +136,13 @@ def Tally.kind (t : Tally) (k : String) (acc : Bool) : Tally :=
   else { t with byKind := t.byKind ++ [(k, 1, a, 1 - a)] }
 
 /-- The zero-RC route's check of the canonical map (`checkContractPlainMap F (canonical F).bodies`,
-the canonical map computed and compared with itself) against the domain and pins alone, which
-`Recheck.Artifact.checkContractOwn` now runs (`checkContractPlainMap_canonical`). -/
+the canonical map computed and compared with itself) against the domain, pins, and array-freedom
+alone, which `Recheck.Artifact.checkContractOwn` now runs (`checkContractPlainMap_canonical`). -/
 def canonicalAgrees (t : Tally) (label : String) (F : Fir.Program) : Tally :=
   let old := checkContractPlainMap F (Program.canonical F).bodies
-  let new := contractProgramDomain F && checkBoolPins F
+  let new := contractProgramDomain F && checkBoolPins F && programArrFree F
   let t := { t with canonical := t.canonical + 1 }
-  if old != new then t.fail s!"{label}: the canonical map's check {old}, the domain and pins {new}"
+  if old != new then t.fail s!"{label}: the canonical map's check {old}, the domain/pins/arrFree {new}"
   else t
 
 /-- Both forms on `F`, function by function, and on one edit per kind per function; on each, the

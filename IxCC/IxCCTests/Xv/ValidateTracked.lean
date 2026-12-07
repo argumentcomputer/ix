@@ -169,38 +169,48 @@ def checkAlloc (t : Tally) (label : String) (env : Xl.Env) (p : VProgram) (outs 
 def laterDef (b : Block VReg) : Option VReg :=
   b.body.toList.findSome? fun i => (i.operands.find? (·.kind == .define)).map (·.v)
 
-/-- Each way of making a block's certificate or edits wrong, for every block of every function
-(one edit at a time): a fact dropped, a register added to a fact's location, a register the block
-defines later claimed at a fresh slot, an edit dropped, an edit's destination made an outgoing
-cell. -/
-def edits (p : VProgram) (outs : List Output) : List (String × List Output) := Id.run do
-  let mut r := []
+/-- Up to `cap` ways of making a block's certificate or edits wrong, in the exact order of
+iterating functions and blocks (one edit at a time): a fact dropped, a register added to a fact's
+location, a register the block defines later claimed at a fresh slot, an edit dropped, an edit's
+destination made an outgoing cell. Stops as soon as `cap` edits are collected so huge functions
+(e.g. after inline RC fast-path expansion) do not allocate `O(blocks²)` discarded edits. -/
+def editsUpTo (cap : Nat) (p : VProgram) (outs : List Output) : List (String × List Output) := Id.run do
+  if cap == 0 then return []
+  let mut r : Array (String × List Output) := #[]
   for ((f, o), fi) in (p.funcs.toList.zip outs).zipIdx do
+    if r.size ≥ cap then break
     for (bo, l) in o.blocks.zipIdx do
+      if r.size ≥ cap then break
       let b := (f.blocks[l]?).getD { term := .trap }
       let set (bo' : BlockOut) : List Output :=
         outs.modify fi fun o => { o with blocks := o.blocks.modify l fun _ => bo' }
       match bo.cert with
       | (loc, vs) :: rest =>
-        r := r ++ [(s!"f{fi} b{l} fact dropped", set { bo with cert := rest })]
-        let extra := (vs.foldl max 0) + 1
-        r := r ++ [(s!"f{fi} b{l} register added", set { bo with cert := (loc, vs ++ [extra]) :: rest })]
+        if r.size < cap then
+          r := r.push (s!"f{fi} b{l} fact dropped", set { bo with cert := rest })
+        if r.size < cap then
+          let extra := (vs.foldl max 0) + 1
+          r := r.push (s!"f{fi} b{l} register added", set { bo with cert := (loc, vs ++ [extra]) :: rest })
       | [] => pure ()
-      match laterDef b with
-      | some v => r := r ++ [(s!"f{fi} b{l} later definition claimed",
-          set { bo with cert := bo.cert ++ [(.slot 0, [v])] })]
-      | none => pure ()
-      match bo.edits with
-      | (i, e) :: rest =>
-        r := r ++ [(s!"f{fi} b{l} edit dropped", set { bo with edits := rest })]
-        match e with
-        | .move _ src => r := r ++ [(s!"f{fi} b{l} edit to an outgoing cell",
-            set { bo with edits := (i, .move (.outArg 0) src) :: rest })]
-      | [] => pure ()
-  return r
+      if r.size < cap then
+        match laterDef b with
+        | some v => r := r.push (s!"f{fi} b{l} later definition claimed",
+            set { bo with cert := bo.cert ++ [(.slot 0, [v])] })
+        | none => pure ()
+      if r.size < cap then
+        match bo.edits with
+        | (i, e) :: rest =>
+          if r.size < cap then
+            r := r.push (s!"f{fi} b{l} edit dropped", set { bo with edits := rest })
+          if r.size < cap then
+            match e with
+            | .move _ src => r := r.push (s!"f{fi} b{l} edit to an outgoing cell",
+                set { bo with edits := (i, .move (.outArg 0) src) :: rest })
+        | [] => pure ()
+  return r.toList
 
 def checkEdited (t : Tally) (label : String) (env : Xl.Env) (p : VProgram) (outs : List Output) (cap : Nat) : Tally :=
-  (edits p outs).take cap |>.foldl (fun t (what, outs') =>
+  (editsUpTo cap p outs).foldl (fun t (what, outs') =>
     let t := { t with edited := t.edited + 1 }
     checkAlloc t s!"{label} [{what}]" env p outs') t
 

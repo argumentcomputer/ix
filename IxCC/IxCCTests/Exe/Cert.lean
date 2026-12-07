@@ -1,6 +1,7 @@
 import IxCCTests.Exe.Run
 import IxCC.Exe.Cert
 import IxCC.CompileClaim
+import IxCC.VerifySound
 
 /-! # Hardened `.ix.cert` v1, `ixcc verify-exe`, and `KF-4`/`FE-4` Controls
 
@@ -134,6 +135,9 @@ private def tamperControls (a : Assert) (label : String) (bytes : ByteArray)
   n := n + 1
   let badMode03 := bytes.set! (pageEnd + 8) 0x03
   expectRefused a s!"{label}: unsupported .ix.cert mode 0x03" badMode03
+  n := n + 1
+  let badLevel := bytes.set! (pageEnd + 9) ((bytes.get! (pageEnd + 9)) ^^^ 0x40)
+  expectRefused a s!"{label}: invalid .ix.cert certLevel nibble" badLevel
   n := n + 1
   -- 5. Tampered `.ix.cert` payload internals (claim, cert text, embedded .ixe)
   let payloadEnd := pageEnd + v.payloadSize
@@ -320,13 +324,13 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   checkHardenedLayout a "fib_opt_m02_cert" fibM2Bytes vFibM2.coreSize
   let vcm2 ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString]
   expectEq a vcm2 0 "ixcc verify-exe mode 0x02 (fib --opt)"
-  -- Mode 0x02 field-specific byte-tamper negative controls (magic, mode, certKind, proto, reserved,
+  -- Mode 0x02 field-specific byte-tamper negative controls (magic, mode, certKind, proto, certLevel,
   -- coreHash, claimEnvAddr, roleTableAddr, targetAddr, layout, metrics, bundle, core, RX sled)
   let m2PageEnd := X86.Exe.alignUp vFibM2.coreSize certPageSize
   let m2Probes : List (String × Nat) := [
     ("m02 bad mode 0x03", m2PageEnd + 8),
     ("m02 production certKind (M-6 fail closed)", m2PageEnd + 9),
-    ("m02 invalid reserved byte", m2PageEnd + 11),
+    ("m02 tampered certLevel (header vs bundle mismatch)", m2PageEnd + 11),
     ("m02 tampered coreHash", m2PageEnd + 12),
     ("m02 tampered claimEnvAddr", m2PageEnd + 44),
     ("m02 tampered roleTableAddr", m2PageEnd + 76),
@@ -523,6 +527,58 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "fib_bignat_opt_m02_cert 25" fibBnOptM2Exe ["25"] 0 "75025\n" ""
   out := out.push s!"lib-pinned --bignat (Mode 01 & --opt Mode 02) + C-1 forgery & M-6 controls: \
     core {vFibBn.coreSize}/{vFibBnOptM2.coreSize} B, {nBnTamper + 18} negative controls refused"
+
+  -- 9. CertLevel wire encoding (Mode 0x01 byte [9] high nibble + Mode 0x02 byte [11]) &
+  --    `verifyExeBytesCertified` `max minLevel embeddedLevel` anti-downgrade controls
+  let (fibCoreSz, fibPayBytes) ← IO.ofExcept ((extractTrailer fibBytes).mapError (·.render))
+  let fibCore := zeroShdr (fibBytes.extract 0 fibCoreSz)
+  let fibPay ← IO.ofExcept ((Payload.decode fibPayBytes).mapError (·.render))
+  let fibGroundedImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .grounded }.encode).mapError (·.render))
+  let fibShapedImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .shaped }.encode).mapError (·.render))
+  match IxCC.verifyExeBytesCertified .grounded fibGroundedImg with
+  | .ok c =>
+    expect a (c.verified.certLevel == .grounded && c.enforcedLevel == .grounded && c.shape?.isSome)
+      "CertLevel Mode 01: grounded exe accepted by verifyExeBytesCertified .grounded"
+  | .error e => expect a false s!"CertLevel Mode 01: grounded exe refused: {e.render}"
+  match IxCC.verifyExeBytesCertified .replayOnly fibGroundedImg with
+  | .ok c =>
+    expect a (c.verified.certLevel == .grounded && c.enforcedLevel == .grounded && c.shape?.isSome)
+      "CertLevel Mode 01 anti-downgrade: minLevel=.replayOnly still enforces .grounded + shape"
+  | .error e => expect a false s!"CertLevel Mode 01 anti-downgrade: {e.render}"
+  expect a (!(IxCC.verifyExeBytesCertified .grounded fibShapedImg).isOk)
+    "CertLevel Mode 01 anti-downgrade: .shaped exe refused when minLevel=.grounded"
+  expect a (!(IxCC.verifyExeBytesCertified .grounded fibBytes).isOk)
+    "CertLevel Mode 01 anti-downgrade: .replayOnly exe refused when minLevel=.grounded"
+  expect a (!(IxCC.verifyExeBytesCertified .shaped fibBytes).isOk)
+    "CertLevel Mode 01 anti-downgrade: .replayOnly exe refused when minLevel=.shaped"
+  match IxCC.verifyExeBytesCertified .shaped fibShapedImg with
+  | .ok c =>
+    expect a (c.verified.certLevel == .shaped && c.enforcedLevel == .shaped && c.shape?.isSome)
+      "CertLevel Mode 01: .shaped exe accepted by verifyExeBytesCertified .shaped"
+  | .error e => expect a false s!"CertLevel Mode 01: .shaped exe refused: {e.render}"
+  -- Mode 0x02 (`--opt`) with `.grounded` header + inner bundle
+  let fibM2Inner ← IO.ofExcept ((Payload.decode fibM2Payload.bundleBytes).mapError (·.render))
+  let fibM2GroundedPayload : CertMode02Payload :=
+    { fibM2Payload with
+      certLevel := .grounded
+      bundleBytes := { fibM2Inner with certLevel := .grounded }.encode }
+  let fibM2GroundedImg ← IO.ofExcept ((attachTrailer fibM2Core (encodeMode02Payload fibM2GroundedPayload)).mapError (·.render))
+  match IxCC.verifyExeBytesCertified .grounded fibM2GroundedImg with
+  | .ok c =>
+    expect a (c.verified.certMode == modeSuccinct && c.verified.certLevel == .grounded &&
+        c.enforcedLevel == .grounded && c.shape?.isSome)
+      "CertLevel Mode 02 (--opt): grounded exe accepted by verifyExeBytesCertified .grounded"
+  | .error e => expect a false s!"CertLevel Mode 02 (--opt): grounded exe refused: {e.render}"
+  -- Anti-downgrade on `--bignat`: stamping `.grounded` on a BigNat exe MUST be refused even with
+  -- `minLevel = .replayOnly` AND valid `bnTrustDig`!
+  let bnPay ← IO.ofExcept ((Payload.decode bnPayBytes).mapError (·.render))
+  let bnCore := zeroShdr (fibBnBytes.extract 0 vFibBn.coreSize)
+  let bnGroundedImg ← IO.ofExcept ((attachTrailer bnCore { bnPay with certLevel := .grounded }.encode).mapError (·.render))
+  expect a (!(IxCC.verifyExeBytesCertified .replayOnly bnGroundedImg none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
+    "CertLevel anti-downgrade: .grounded-stamped BigNat exe refused even at minLevel=.replayOnly with valid BigNatTrust"
+  expect a ((IxCC.verifyExeBytesCertified .replayOnly fibBnBytes none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
+    "CertLevel control: .replayOnly BigNat exe accepted at minLevel=.replayOnly with valid BigNatTrust"
+  out := out.push "CertLevel anti-downgrade (Mode 01/02, --opt, BigNat floor): positive & negative controls passed"
   return out
 
 end IxCCTests.Exe.Cert

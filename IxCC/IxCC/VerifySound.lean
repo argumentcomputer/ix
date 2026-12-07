@@ -1003,6 +1003,42 @@ def verifyExeBytesGrounded (exeBytes : ByteArray)
     throw (Exe.err "exe.cert.shape"
       "grounded verification failed: SrcShape certificate (certOk/certOkT + root shape) rejected")
 
+/-- Outcome of anti-downgrade certified executable verification (`verifyExeBytesCertified`):
+carries `Exe.Cert.VerifiedExe`, the enforced certification level `enforcedLevel`
+(`= CertLevel.max minLevel verified.certLevel`, with `minLevel.rank ≤ verified.certLevel.rank`),
+and the certified `SrcShape` witness (`shape? = some ...`) whenever `enforcedLevel ≠ .replayOnly`. -/
+structure CertifiedVerifiedExe where
+  verified : Exe.Cert.VerifiedExe
+  enforcedLevel : X86.Exe.Cert.CertLevel
+  shape? : Option (ShapeMode × SrcShape.Cert) := none
+
+/-- **Anti-downgrade hardened `.ix.cert` verifier (`max minLevel embeddedLevel`)**:
+1. Reads the embedded `CertLevel` from the `.ix.cert` trailer (`Exe.Cert.trailerCertLevel`,
+   cross-checking Mode `0x02` header byte `[11]` against inner Mode `0x01` byte `[9]` high nibble).
+2. Refuses fail-closed (`"exe.cert.level"`) if `embedded.rank < minLevel.rank`.
+3. Enforces `effective := CertLevel.max minLevel embedded` (anti-downgrade: an executable
+   stamped `.shaped` or `.grounded` MUST pass single-pass `verifyExeBytesGrounded` — with empty
+   `BigNatTrust := {}` and 8/8 `checkReplayShape` — even when `minLevel = .replayOnly`). -/
+def verifyExeBytesCertified (minLevel : X86.Exe.Cert.CertLevel) (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (bigNatTrust : Exe.Cert.BigNatTrust := {}) :
+    Except Recheck.Err CertifiedVerifiedExe := do
+  let embedded ← Exe.Cert.trailerCertLevel exeBytes
+  if embedded.rank < minLevel.rank then
+    throw (Exe.err "exe.cert.level"
+      s!"executable carries certification level {embedded.render}, below required {minLevel.render}")
+  let effective := X86.Exe.Cert.CertLevel.max minLevel embedded
+  match effective with
+  | .replayOnly =>
+    let v ← Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust
+    pure { verified := v, enforcedLevel := .replayOnly, shape? := none }
+  | .shaped | .grounded =>
+    let g ← verifyExeBytesGrounded exeBytes extEnv? extEq? limits
+    pure { verified := g.verified, enforcedLevel := effective,
+           shape? := some (g.shapeMode, g.shapeCert) }
+
 /-- Exact specification of `checkArtifactShape`. -/
 theorem checkArtifactShape_ok {a : Recheck.Artifact} {arity : Nat}
     {mode : ShapeMode} {sc : SrcShape.Cert}
@@ -1381,5 +1417,107 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray} {extEnv? extEq? : Op
           exact refines_sound_of_neverStuck (Recheck.OptReplay.runOpt_rc_refines hrun D hD) hcov hns
       | bigNat _ _ _ =>
         exact hshOk.elim
+
+/-- `trailerCertLevel` agrees with `g.verified.certLevel` whenever `verifyExeBytesGrounded` succeeds. -/
+theorem verifyExeBytesGrounded_certLevel {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {g : GroundedVerifiedExe}
+    (h : verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok g) :
+    Exe.Cert.trailerCertLevel exeBytes = .ok g.verified.certLevel := by
+  unfold verifyExeBytesGrounded at h
+  simp only [bind, Except.bind] at h
+  cases htyped : Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? limits {} with
+  | error e => simp [htyped] at h
+  | ok vr =>
+    obtain ⟨v, rep⟩ := vr
+    simp only [htyped] at h
+    cases hsh : checkReplayShape rep v.claim.abiArity with
+    | none => simp [hsh, throw, throwThe, MonadExceptOf.throw] at h
+    | some p =>
+      obtain ⟨mode, sc⟩ := p
+      simp only [hsh, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      exact Exe.Cert.verifyExeBytesTyped_certLevel htyped
+
+/-- **Anti-downgrade soundness of `verifyExeBytesCertified`**:
+whenever `verifyExeBytesCertified minLevel exeBytes extEnv? extEq? defaultLimits bigNatTrust = .ok c`:
+1. `c.enforcedLevel = CertLevel.max minLevel c.verified.certLevel`;
+2. `minLevel.rank ≤ c.verified.certLevel.rank` (no downward tamper below `minLevel`);
+3. `minLevel.rank ≤ c.enforcedLevel.rank ∧ c.verified.certLevel.rank ≤ c.enforcedLevel.rank`;
+4. `.replayOnly` is accepted ONLY when BOTH `minLevel = .replayOnly` AND
+   `c.verified.certLevel = .replayOnly`;
+5. Whenever `c.enforcedLevel ≠ .replayOnly` (equivalently `minLevel ≠ .replayOnly ∨
+   c.verified.certLevel ≠ .replayOnly`), full single-pass `verifyExeBytesGrounded` (8/8
+   `VerifiedReplay` + `checkReplayShape` + `DefAsserts` + fail-closed `BigNatTrust := {}`)
+   succeeded on `exeBytes`. -/
+theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
+    {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {bigNatTrust : Exe.Cert.BigNatTrust} {c : CertifiedVerifiedExe}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
+      Src.KernelFront.defaultLimits bigNatTrust = .ok c) :
+    c.enforcedLevel = X86.Exe.Cert.CertLevel.max minLevel c.verified.certLevel ∧
+    minLevel.rank ≤ c.verified.certLevel.rank ∧
+    minLevel.rank ≤ c.enforcedLevel.rank ∧
+    c.verified.certLevel.rank ≤ c.enforcedLevel.rank ∧
+    (c.enforcedLevel = .replayOnly →
+      minLevel = .replayOnly ∧ c.verified.certLevel = .replayOnly ∧
+      Exe.Cert.verifyExeBytes exeBytes extEnv? extEq?
+        Src.KernelFront.defaultLimits bigNatTrust = .ok c.verified) ∧
+    (c.enforcedLevel ≠ .replayOnly →
+      ∃ g : GroundedVerifiedExe,
+        verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g ∧
+        g.verified = c.verified ∧
+        c.shape? = some (g.shapeMode, g.shapeCert)) := by
+  unfold verifyExeBytesCertified at h
+  simp only [bind, Except.bind] at h
+  cases hemb : Exe.Cert.trailerCertLevel exeBytes with
+  | error e => simp [hemb] at h
+  | ok embedded =>
+    simp only [hemb] at h
+    by_cases hlt : embedded.rank < minLevel.rank
+    · simp [hlt, throw, throwThe, MonadExceptOf.throw] at h
+    · have hge : minLevel.rank ≤ embedded.rank := Nat.le_of_not_lt hlt
+      simp only [hlt, ↓reduceIte] at h
+      cases heff : X86.Exe.Cert.CertLevel.max minLevel embedded with
+      | replayOnly =>
+        simp only [heff] at h
+        cases hv : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq?
+            Src.KernelFront.defaultLimits bigNatTrust with
+        | error e => simp [hv] at h
+        | ok v =>
+          simp only [hv, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          have hlv : embedded = v.certLevel :=
+            Except.ok.inj (hemb.symm.trans (Exe.Cert.verifyExeBytes_certLevel hv))
+          subst hlv
+          have ⟨hmin0, hemb0⟩ := (X86.Exe.Cert.CertLevel.max_eq_replayOnly_iff minLevel v.certLevel).1 heff
+          refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel v.certLevel,
+            heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel v.certLevel,
+            (fun _ => ⟨hmin0, hemb0, rfl⟩), (fun hne => absurd rfl hne)⟩
+      | shaped =>
+        simp only [heff] at h
+        cases hg : verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits with
+        | error e => simp [hg] at h
+        | ok g =>
+          simp only [hg, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          have hlv : embedded = g.verified.certLevel :=
+            Except.ok.inj (hemb.symm.trans (verifyExeBytesGrounded_certLevel hg))
+          subst hlv
+          refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel g.verified.certLevel,
+            heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel g.verified.certLevel,
+            (fun heq => by cases heq), (fun _ => ⟨g, rfl, rfl, rfl⟩)⟩
+      | grounded =>
+        simp only [heff] at h
+        cases hg : verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits with
+        | error e => simp [hg] at h
+        | ok g =>
+          simp only [hg, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          have hlv : embedded = g.verified.certLevel :=
+            Except.ok.inj (hemb.symm.trans (verifyExeBytesGrounded_certLevel hg))
+          subst hlv
+          refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel g.verified.certLevel,
+            heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel g.verified.certLevel,
+            (fun heq => by cases heq), (fun _ => ⟨g, rfl, rfl, rfl⟩)⟩
 
 end IxCC

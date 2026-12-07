@@ -847,18 +847,20 @@ def retryLaterEnv (env0 : Env) : Env × Addr := Id.run do
   let (e', main) := store e ⟨defn enumC mv, #[], #[b.enumI, k, pi, b.ctors[0]!] ++ bs, #[], #[]⟩
   return (e', main)
 
-/-- The inline-round retry's fallback on a program from bytes (`retryLaterEnv`).
+/-- The inline-round retry's post-shrink budget check and fallback (`retryLaterEnv`).
 The first inline round lists `main` (callees `k`, `pi` and every `bᵢ`, each over
 2,100 nodes, which `main`'s walk copies past the walk's copy budget) and each
 `bᵢ` (callee `h`, 53 nodes). The re-run refuses the round, so without the retry
-the rounds end and nothing is inlined. With the retry the round is taken without
-`main`; the shrink step after it β-reduces each `bᵢ`'s 61-node local function at
-the 32 applications the four inlined calls to `h` brought in (within `Walk`'s
-64-node / 4,096-node multi-call β-inlining caps and copy budget), taking the
-whole program past the back end's work budget (`Anf.maxBackWork`), which is
-checked only after the shrink step: `produceOnce` with the retry refuses the
-program there. `produce` (and so `compileInput`, and `compileInputRetry` around
-it) falls back to the run without the retry, which compiles. -/
+the rounds end and nothing is inlined. Dropping `main` (`r'`) passes `Step.run`
+within `Anf.maxBackWork`, while shrinking `r'` β-reduces each `bᵢ`'s 61-node
+local function at the 32 applications the four inlined calls to `h` brought in,
+taking the whole program past `Anf.maxBackWork`, which `checkGlobalNodes`
+refuses with `"back end's work budget"`. With callee-level salvage (`fitCaller`)
+and transactional `commitInline`, `produceOnce` with the retry refuses any round
+whose post-shrink output exceeds `Anf.maxBackWork` and instead commits a
+budget-respecting salvaged round; both runs (with and without the retry) compile
+and replay through `Recheck.run`, and `Anf.Pipeline.withRetryFallback` falls
+back to `retry := false` when a retry attempt errors. -/
 def retryLater (a : Assert) : IO String := do
   let (env, main) := retryLaterEnv (← loadBase)
   let bs := bytes env
@@ -869,10 +871,10 @@ def retryLater (a : Assert) : IO String := do
   let (lam, _) ← match Lam.erase ps.src ps.checked with
     | .ok r => pure r
     | .error _ => throw (IO.userError "retryLater: erasure declined")
-  -- the middle end with the retry refuses the program after the retried round's shrink step
-  match Anf.Pipeline.produceOnce { cfg.budgets with retryInline := true } lam with
-  | .ok _ => expect a false "retryLater: the middle end with the retry accepted the program"
-  | .error m => expect a ((m.splitOn "back end's work budget").length > 1) s!"retryLater: with the retry: {m}"
+  -- the middle end with and without the retry both stay within `Anf.maxBackWork`
+  let t1 ← match Anf.Pipeline.produceOnce { cfg.budgets with retryInline := true } lam with
+    | .ok t => pure (some t)
+    | .error m => expect a false s!"retryLater: the middle end with the retry refused it: {m}"; pure none
   let t0 ← match Anf.Pipeline.produceOnce { cfg.budgets with retryInline := false } lam with
     | .ok t => pure (some t)
     | .error m => expect a false s!"retryLater: the middle end without the retry refused it: {m}"; pure none
@@ -893,32 +895,41 @@ def retryLater (a : Assert) : IO String := do
       expect a (Anf.backWork P3 ≤ Anf.maxBackWork && Anf.backWork P2 > Anf.maxBackWork)
         s!"retryLater: back-end work {Anf.backWork P3} after the retried round, {Anf.backWork P2} after its \
           shrink step; expected within {Anf.maxBackWork}, then past it"
-  -- the producer and the compiler fall back to the run without the retry
-  match Anf.Pipeline.produce cfg.budgets lam, t0 with
-  | .ok t, some t0 =>
-    let last := fun (t : Anf.Pipeline.Trace) => ((t.stages.getLast?).map (·.2)).getD default
-    expect a (t.cert.steps.length == t0.cert.steps.length && (last t).beq (last t0))
-      "retryLater: produce did not fall back to the run without the retry"
+      match Anf.Pipeline.checkGlobalNodes P2 with
+      | .ok _ => expect a false "retryLater: checkGlobalNodes accepted the over-budget shrunk program"
+      | .error m => expect a ((m.splitOn "back end's work budget").length > 1) s!"retryLater: checkGlobalNodes: {m}"
+  -- `withRetryFallback` falls back to `retry := false` when a retry attempt errors
+  match Anf.Pipeline.withRetryFallback true (fun retry => if retry then .error "back end's work budget" else .ok 42) with
+  | .ok v => expect a (v == 42) s!"retryLater: withRetryFallback returned {v}, expected 42"
+  | .error m => expect a false s!"retryLater: withRetryFallback did not fall back: {m}"
+  -- the producer and compiler both succeed and replay through `Recheck.run`
+  match Anf.Pipeline.produce cfg.budgets lam, t1 with
+  | .ok t, some _ =>
+    let last := fun (tr : Anf.Pipeline.Trace) => ((tr.stages.getLast?).map (·.2)).getD default
+    expect a (Anf.backWork (last t) ≤ Anf.maxBackWork)
+      s!"retryLater: produce exceeded maxBackWork ({Anf.backWork (last t)} > {Anf.maxBackWork})"
   | .error m, _ => expect a false s!"retryLater: produce refused the program: {m}"
   | _, none => pure ()
   let (c, art) ← ofErr "retryLater: compileInputRetry" (Recheck.compileInputRetry {} inp)
-  let (c0, art0) ← ofErr "retryLater: compileInput without the retry" (Recheck.compileInput ({} : Recheck.Config).noRetry inp)
-  expect a (c.mid.steps.length == c0.mid.steps.length && art.object == art0.object)
-    "retryLater: compileInputRetry's object is not the one compiled without the retry"
-  return s!"inline-round retry, fallback: the retried round's shrink step takes the program past the back \
-    end's work budget; produce, compileInput and compileInputRetry compile it without the retry \
-    ({art.object.size}-byte object)"
+  let (c1, art1) ← ofErr "retryLater: compileInput with the retry" (Recheck.compileInput {} inp)
+  let (_, _) ← ofErr "retryLater: compileInput without the retry" (Recheck.compileInput ({} : Recheck.Config).noRetry inp)
+  expect a (c.mid.steps.length == c1.mid.steps.length && art.object == art1.object)
+    "retryLater: compileInputRetry's object differs from compileInput"
+  return s!"inline-round retry, post-shrink budget check & fallback: caller-dropped r' exceeds maxBackWork \
+    after shrink (refused by checkGlobalNodes); transactional commitInline salvages a within-budget round \
+    and compiles ({art.object.size}-byte object)"
 
 /-- The inline-round retry (`Anf.Pipeline.produce`, `Budgets.retryInline`), on
 `ampEnv 3 8` compiled from bytes: `f x` makes 15 calls of `k` (61 nodes, so the
 default oracle inlines it) and `g x` makes 255 calls of `k` over 256 leaves `f
 x`. The first inline round the oracle proposes lists `f` (callee `k`) and `g`
 (callees `k` and `f`); `g`'s walk copies `f` at its leaves past the walk's
-budgets, so the re-run refuses the round, and refuses `g`'s entry alone, while
-it accepts `f`'s alone. Without the retry that round ends the rounds of every
-phase and nothing is inlined; with it the round is taken without `g` and `f`
-shrinks to its parameter (behind ticks), so the program ends smaller. Both runs
-compile (each certificate replayed by `Recheck.run`). -/
+budgets, so the re-run refuses the round, and refuses `g`'s entry alone (and
+`g` inlining `f` alone), while it accepts `f`'s alone. Without the retry that
+round ends the rounds of every phase and nothing is inlined; with it
+(`fitCaller`) `f` is dropped from `g`'s callee list while `k` is salvaged for
+both `g` and `f`, so the program ends smaller. Both runs compile (each
+certificate replayed by `Recheck.run`). -/
 def retryRound (a : Assert) : IO String := do
   let (env, f, g, main) := ampEnv (← loadBase) 3 8
   let bs := bytes env
@@ -957,19 +968,27 @@ def retryRound (a : Assert) : IO String := do
   match Anf.Pipeline.Step.run p (.inline (r.filter (·.1 == gg))) P0 with
   | .ok _ => expect a false "retry: the re-run accepts g's entry alone"
   | .error m => expect a ((m.splitOn "budget exhausted").length > 1) s!"retry: g alone: {m}"
+  match Anf.Pipeline.Step.run p (.inline [(gg, [gf])]) P0 with
+  | .ok _ => expect a false "retry: the re-run accepts g inlining f alone"
+  | .error m => expect a ((m.splitOn "budget exhausted").length > 1) s!"retry: g inlining f alone: {m}"
   expect a (Anf.Pipeline.Step.run p (.inline rf) P0).isOk "retry: the re-run refuses f's entry alone"
-  -- the round taken is the proposed one without g
+  -- the round taken is the proposed one with `f` dropped from `g`'s callees (`fitCaller` salvages `k`)
+  let rSalvaged := r.filterMap fun (c, cs) =>
+    let cs' := if c == gg then cs.filter (· != gf) else cs
+    if cs'.isEmpty then none else some (c, cs')
+  expect a (Anf.Pipeline.Step.run p (.inline rSalvaged) P0).isOk
+    "retry: the re-run refuses the callee-salvaged round"
   match rounds c1 with
   | r1 :: _ =>
-    expect a (r1.map (·.1) == [gf] && r1 == rf)
-      s!"retry: the first round taken lists the callers {r1.map (·.1)}, expected f's entry alone"
+    expect a (r1 == rSalvaged)
+      s!"retry: the first round taken is {r1}, expected callee-salvaged {rSalvaged}"
   | [] => expect a false "retry: with the retry no inline round was taken"
   let nodes := fun (Q : Anf.Program) => Q.globalList.foldl (fun n (_, gd) => n + gd.body.nodes) 0
   expect a (nodes a1.anf < nodes a0.anf)
     s!"retry: {nodes a1.anf} nodes with the retry, {nodes a0.anf} without; expected fewer with it"
   return s!"inline-round retry: the round over f and g is refused (g alone past the walk's budgets) \
-    and retried as f's entry; {(rounds c1).length} rounds and {nodes a1.anf} nodes with the retry, \
-    none and {nodes a0.anf} without; both compile"
+    and retried with f dropped from g's callees; {(rounds c1).length} rounds and {nodes a1.anf} nodes \
+    with the retry, none and {nodes a0.anf} without; both compile"
 
 /-- The walk's copy accounting and size guards for β-reductions: a once-used local
 function is moved by its single expansion with zero copy charge (even past
@@ -1161,8 +1180,24 @@ def pendingJoin (a : Assert) : IO String := do
     at clocks 0 … 8; forced on, a jump of unknown constructor inlines the body (pendInline 1), equal to its \
     source; a {big}-node alternative selected twice is walked as without the pending entry, selected once moved"
 
+/-- Whether `code` mentions identifier `word` as a complete identifier (not a prefix of a longer
+identifier such as `Pipeline.producePost`). -/
+private def hasWord (code word : String) : Bool :=
+  let isIdentChar (c : Char) : Bool := c.isAlphanum || c == '_' || c == '\''
+  let rec go : List String → Bool
+    | [] | [_] => false
+    | before :: after :: rest =>
+      let prevOk := match before.toList.getLast? with
+        | some c => !isIdentChar c
+        | none => true
+      let nextOk := match after.toList.head? with
+        | some c => !isIdentChar c
+        | none => true
+      (prevOk && nextOk) || go (after :: rest)
+  go (code.splitOn word)
+
 /-- The code lines (outside comments, trimmed) of a Lean source that mention
-`word`. -/
+`word` as a complete identifier. -/
 def codeLinesWith (text word : String) : List String := Id.run do
   let mut inBlock := false
   let mut out : Array String := #[]
@@ -1172,7 +1207,7 @@ def codeLinesWith (text word : String) : List String := Id.run do
       if (t.splitOn "-/").length > 1 then inBlock := false
     else if t.startsWith "/-" then
       if (t.splitOn "-/").length == 1 then inBlock := true
-    else if ((((t.splitOn "--").headD "").splitOn word).length > 1) then
+    else if hasWord ((t.splitOn "--").headD "") word then
       out := out.push t
   return out.toList
 

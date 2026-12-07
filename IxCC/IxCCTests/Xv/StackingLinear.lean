@@ -1,7 +1,7 @@
 import IxCC.Backend
 import IxCC.Rt.Backend
 import IxCC.Cfg.Rc.Public
-import IxCC.Recheck.Rc.Replay
+import IxCC.Recheck.Rc.Produce
 import IxCCTests.Backend.Programs
 
 /-! # Stacking's array reads and one-pass placements against their first forms
@@ -123,9 +123,19 @@ def checkProgram (t : Tally) (label : String) (p : LProgram) (layouts : List Fra
   return t
 
 /-- A program's Lir on the immortal route and on the plain-RC route under `bodies` (when the
-candidate lowering accepts it), with its export passing and clobber sets. -/
+candidate lowering accepts it), with its export passing and clobber sets. Array-using FIR programs
+(`F.hasArrPrim`, enabled by `autoArrays` in `RcReplay.produceFir`) have no Phase-1 immortal lowering
+and instead lower on the unified plain-RC array route (`Cfg.Rc.Public.lowerUnified`). -/
 def lirRoutes (names : List String) (env : Xl.Env) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) :
     Except String (List (String × Lir.Program × (FunId → Option (List ArgRep)) × Xl.Env)) := do
+  if F.hasArrPrim then
+    let (_, _, _, ownJson) := Recheck.RcReplay.ArrLive.proposeArrOwn F
+    let admittedOwn ← Own.Plain.Certificate.admit F ownJson
+    let some cand := Cfg.Rc.generate F admittedOwn.bodies | return []
+    let pub ← Cfg.Rc.Public.lowerUnified { names } F admittedOwn.bodies cand admittedOwn.borrows admittedOwn.uniqs
+    let layout : Cfg.Rc.Native.Layout := ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩
+    return [("plain-RC-array", pub.runtime.program,
+      (⟨pub.runtime, pub.drop⟩ : Cfg.Rc.Public.Lowered).reps, layout.arrEnv env)]
   let lowered ← (Rt.lower { names } (Cfg.lower (Own.immortal F))).mapError fun e => s!"Rt.lower: {e}"
   let some cand := Cfg.Rc.generate F bodies | return [("immortal", lowered.program, lowered.reps, env)]
   let pub ← Cfg.Rc.Public.lower { names } F bodies cand

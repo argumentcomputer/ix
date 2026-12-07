@@ -201,13 +201,15 @@ def runChecks : Array String := Id.run do
       ctors := [{ key := nilKey, tag := 0, arity := 0 }, { key := consKey, tag := 1, arity := 2 }]
       known := {} }
   let (bBodies, bSigs) := IxCC.Own.Plain.Live.liveMapWith borrowProg
-  if bSigs.getD 1 [] != [true, false] then
-    errs := errs.push s!"borrow-unit/infer: expected f1 borrows [true, false], got {repr (bSigs.getD 1 [])}"
+  -- Both `f1` params are inferred borrowed: param 0 is read-only, and param 1 (`acc`) is only
+  -- passed literals and immediate `natAdd` results (`inferMovedParams` sees no moved heap arg).
+  if bSigs.getD 1 [] != [true, true] then
+    errs := errs.push s!"borrow-unit/infer: expected f1 borrows [true, true], got {repr (bSigs.getD 1 [])}"
   if !checkOwned borrowProg bBodies bSigs then
     errs := errs.push "borrow-unit/infer: checkOwned refused liveMapWith output"
   match Certificate.decodeWith borrowProg (Certificate.encodeWith bBodies bSigs) with
   | .ok (backM, backB) =>
-    if !bodyMapEq backM bBodies || backB.getD 1 [] != [true, false] then
+    if !bodyMapEq backM bBodies || backB.getD 1 [] != [true, true] then
       errs := errs.push "borrow-unit/v2-cert: round trip differs"
   | .error e => errs := errs.push s!"borrow-unit/v2-cert: decodeWith failed: {e}"
   -- Negative control 1: owned+borrowed aliasing `f1(v0_owned, v0_borrowed)` with 1 token of v0.
