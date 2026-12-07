@@ -10,7 +10,12 @@ import IxCCAiur.Compression.Refine.H3.CompiledIxVMDlcOuterE2E
 import IxCCAiur.Compression.Refine.H3.FrontendMultiHopE2E
 import IxCCAiur.Compression.Refine.H3.ConstructiveMultiHopAllShapesE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterQrom
+import IxCCAiur.Compression.Refine.H3.CompiledIxVMFullQrom
+import IxCCAiur.Compression.Refine.H3.CompiledIxVMDlcWitness
+import IxCCAiur.Compression.Refine.H3.CompressWrapMultiHopE2E
 import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowRefines
+import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowCompressWrapRefines
+import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowFixedHopRefines
 import IxCCAiur.Frontend.CompiledEndToEnd
 import IxCCAiur.IxVM.CompiledEndToEnd
 import Ix.Cert.IxVMBridge.EndToEnd

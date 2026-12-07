@@ -1,0 +1,3726 @@
+import MultiStark.StarkShrinkNarrow
+import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowRefines
+import IxCCAiur.Compression.Refine.Transcript.Hash
+import IxCCAiur.Compression.Refine.Transcript.Absorb
+import Ix.Cert.MultiStarkSource.Mmcs
+import Ix.Cert.ProgramBridge.OuterTiling2Sound
+
+/-! # Refinement of `MultiStark.StarkShrinkNarrow.FixedHopKey.program` (`Refine.Outer.StarkShrinkNarrowFixedHopRefines`)
+
+Refines the shipped fixed-hop multi-arity narrow-tiling outer shrinker wrapper
+`MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey` for **arbitrary** predecessor verifying
+key `predKey : ByteArray` (`predKey.size < 2 ^ 64`) at BOTH entry points:
+
+* **`FixedHop::verify_root(reserved, statement_digest)`** — checks `reserved = 0^8`, hashes
+  channel-2 claims bytes, checks `statement_digest = BLAKE3("ix/compress-wrap/v1\0" ‖ key_digest ‖ claims_digest)`
+  using the fixed-table digest of `predKey`, streams `predKey` from fixed tables via
+  `FixedHop::skip_bytes(FixedHop::key_stream(0, KEY_WORDS), KEY_OFFSET)`, deserializes system &
+  claims, and calls `StarkVerifier::verify_batch_at`. Refines directly to
+  `FixedHopRootMirrorLenient predKey reserved stmtDig` (and `FixedHopRootMirror`, hitting
+  `CompressWrapPure.verifyRootBytes = 1` at sampler fuel `64`), with `kb = predKey` pinned!
+* **`FixedHop::verify_pinned(inner_vk_digest, claims_digest_words)`** — checks
+  `inner_vk_digest = pack_digest(key_digest)` and `claims_digest_words = pack_digest(hash(claims_bytes))`,
+  streams `predKey` from fixed tables, and calls `StarkVerifier::verify_batch_at`. Refines directly
+  to `FixedHopPinnedMirrorLenient predKey a b` (implying `RecursionEntryMirrorLenient a b` with
+  `kb = predKey` pinned!) and `FixedHopPinnedMirror` / `RecursionEntryMirror` at fuel `64`.
+
+## Architecture
+1. **Section 1 — `NarrowFixedHop` Prepared Program, Static Tables, World, & `Matches`:**
+   Constructs `NarrowFixedHop.program key`, `NarrowFixedHop.coreTables key`, `NarrowFixedHop.W key`,
+   and `NarrowFixedHop.Matches key prepared` extending `Refine.Outer.NarrowRec.program` and
+   `IxVM.coreTables` by the exact 7 added functions (`CompressWrap::{statement_bytes,verify_root}`,
+   `FixedHop::{key_stream,skip_bytes,key_digest,verify_root,verify_pinned}`), 2 fixed maps
+   (`FixedHop::{key_word,key_digest_bytes}`), 4 fixed tables, and 2 constants
+   (`FixedHop::{KEY_WORDS,KEY_OFFSET}`), with zero re-elaboration overhead.
+2. **Section 2 — One-Way `SubWorld` Embedding `NarrowFixedHop.W key → NarrowRec.W`:**
+   Transfers ALL 432 functions of `NarrowRec.W` (including `StarkVerifier::verify_batch_at` and
+   `Blake3::hash`) from `NarrowFixedHop.W key` to `NarrowRec.W` (and onward to
+   `MultiStarkSource.Aggregate.W`) with identical call traces — zero PCS/FRI/StarkVerifier
+   duplication!
+3. **Section 3 — Refinement of Fixed-Hop Helpers (`key_stream`, `skip_bytes`, `key_digest`,
+   `CompressWrap::statement_bytes`, and shared `verify_tail`):**
+   Proves exact fixed-table stream recovery (`skip_bytes(key_stream(0, KEY_WORDS), KEY_OFFSET)`
+   yields `RepBytes` of `predKey.data.toList`), exact digest recovery (`key_digest()` yields
+   `cvV (blake3HashBytes (ofBytes predKey.data.toList))`), and exact 84-byte statement preimage
+   assembly (`statementPreimage`).
+4. **Section 4 — Top-Level Refinements & Constructive `OuterTiling2` Bridges (Options B & C):**
+   Proves `verify_root_fixedHop_narrow_{refinesF,lenient,source_lenient,prepared_lenient,strict64,prepared_strict64}`,
+   `verify_pinned_fixedHop_narrow_{refinesF,lenient,source_lenient,prepared_lenient,strict64,prepared_strict64}`,
+   known-claims dichotomy, and zero-`MirrorBridge` `OuterTiling2{Single,Mixed}SourceObsHolds` bridges
+   for both entry points.
+5. **Section 5 — Mechanical `#guard_msgs (whitespace := lax) in #print axioms` Fences:**
+   Strictly `[propext, Classical.choice, Quot.sound]`, zero `sorry`, zero warnings. -/
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+
+namespace Refine.Outer
+
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
+open MultiStark (F)
+open MultiStarkSource.Transfer (PatAgree selectArm_agree selectArm_mem)
+
+/-! ## Section 1: `NarrowFixedHop` Prepared Program, Static Tables, World & `Matches` -/
+
+namespace NarrowFixedHop
+
+/-- Leading zero-byte pad count making `pad key + key.size` a multiple of 4. -/
+def pad (key : ByteArray) : Nat := (4 - key.size % 4) % 4
+
+/-- Zero-prefixed key bytes padded to a multiple of 4 bytes (matching `FixedHopKey.source`). -/
+def padded (key : ByteArray) : ByteArray :=
+  ByteArray.mk (Array.replicate (pad key) 0) ++ key
+
+/-- Number of 4-byte words in `padded key`. -/
+def words (key : ByteArray) : Nat := (padded key).size / 4
+
+/-- The 32-byte BLAKE3 digest embedded in `FixedHop::key_digest_outputs`. -/
+def keyDigestBytes (key : ByteArray) : ByteArray := (Blake3.Pure.hash key).val
+
+theorem pad_lt_four (key : ByteArray) : pad key < 4 := Nat.mod_lt _ (by decide)
+
+theorem padded_size (key : ByteArray) : (padded key).size = pad key + key.size := by
+  rw [padded, ByteArray.size_append]
+  exact congrArg (· + key.size) Array.size_replicate
+
+theorem padded_size_mod_four (key : ByteArray) : (padded key).size % 4 = 0 := by
+  rw [padded_size, pad]
+  omega
+
+theorem four_mul_words (key : ByteArray) : 4 * words key = pad key + key.size := by
+  have hm := padded_size_mod_four key
+  have hs := padded_size key
+  unfold words
+  omega
+
+theorem padded_data_toList (key : ByteArray) :
+    (padded key).data.toList = List.replicate (pad key) 0 ++ key.data.toList := by
+  simp only [padded, ByteArray.data_append, Array.toList_append, Array.toList_replicate]
+
+theorem padded_drop_pad (key : ByteArray) :
+    (padded key).data.toList.drop (pad key) = key.data.toList := by
+  rw [padded_data_toList, List.drop_append]
+  simp
+
+theorem words_lt_modulus {key : ByteArray} (hsz : key.size < 2 ^ 64) :
+    words key < Refine.p := by
+  have hw := four_mul_words key
+  have hp := pad_lt_four key
+  have hmod : Refine.p = 18446744069414584321 := rfl
+  omega
+
+theorem pad_lt_modulus (key : ByteArray) : pad key < Refine.p := by
+  have hp := pad_lt_four key
+  have hmod : Refine.p = 18446744069414584321 := rfl
+  omega
+
+theorem keyDigestBytes_size (key : ByteArray) : (keyDigestBytes key).size = 32 :=
+  (Blake3.Pure.hash key).property
+
+/-! ### Exact 7 added `Generic.Function F` definitions -/
+
+/-- Shared 7-step verification tail of `FixedHop::verify_root` and `FixedHop::verify_pinned`. -/
+def fixedHopVerifyTail : Generic.Expr F :=
+  .letValue (.tuple [.bind "sys", .bind "srest"])
+    (.call "SystemDeserialize::read_system" (some [])
+      [.call "FixedHop::skip_bytes" (some [])
+        [.call "FixedHop::key_stream" (some [])
+          [.literal 0, .global "FixedHop::KEY_WORDS" (some .field)],
+         .global "FixedHop::KEY_OFFSET" (some .field)]])
+    (.letValue (.construct (.named "Lists::Node" [.field]) "Nil" [])
+      (.load (.var "srest"))
+      (.letValue (.tuple [.bind "claims", .bind "crest"])
+        (.call "StarkVerifier::read_claims" (some []) [.var "claims_bytes"])
+        (.letValue (.construct (.named "Lists::Node" [.field]) "Nil" [])
+          (.load (.var "crest"))
+          (.letValue (.tuple [.bind "idx", .bind "len"])
+            (.hint (.tuple [.field, .field]) (.tuple [.literal 0, .literal 0]) "stark.io.info")
+            (.letValue .wildcard
+              (.builtin (.assertEq { message := none, runtimeCheck := true })
+                [.call "StarkVerifier::verify_batch_at" (some [])
+                  [.var "sys", .var "idx", .var "len", .var "claims"],
+                 .literal 1])
+              (.tuple []))))))
+
+def CompressWrap.statement_bytes : Generic.Function F := {
+  name := "CompressWrap::statement_bytes"
+  typeParams := []
+  params := [
+    ("key_digest", .array (.array .field 4) 8),
+    ("claims_digest", .array (.array .field 4) 8)
+  ]
+  result := .ptr (.named "Lists::Node" [.field])
+  isInline := true
+  body :=
+    .letValue (.bind "tail")
+      (.call "StarkHash::b3_flatten_onto" (some [])
+        [.var "key_digest",
+         .call "StarkHash::b3_flatten_onto" (some [])
+           [.var "claims_digest",
+            .store (.construct "Lists::Node" (some [.field]) "Nil" [])]])
+      (.call "StarkVerifier::b8_onto" (some [])
+        [.array [
+          .global "UInt8::BYTE_105" (some .field), .global "UInt8::BYTE_120" (some .field),
+          .global "UInt8::BYTE_47" (some .field), .global "UInt8::BYTE_99" (some .field),
+          .global "UInt8::BYTE_111" (some .field), .global "UInt8::BYTE_109" (some .field),
+          .global "UInt8::BYTE_112" (some .field), .global "UInt8::BYTE_114" (some .field)],
+         .call "StarkVerifier::b8_onto" (some [])
+           [.array [
+             .global "UInt8::BYTE_101" (some .field), .global "UInt8::BYTE_115" (some .field),
+             .global "UInt8::BYTE_115" (some .field), .global "UInt8::BYTE_45" (some .field),
+             .global "UInt8::BYTE_119" (some .field), .global "UInt8::BYTE_114" (some .field),
+             .global "UInt8::BYTE_97" (some .field), .global "UInt8::BYTE_112" (some .field)],
+            .call "StarkHash::b3_w4_onto" (some [])
+              [.call "UInt32::from_bytes" (some [])
+                [.array [
+                  .global "UInt8::BYTE_47" (some .field), .global "UInt8::BYTE_118" (some .field),
+                  .global "UInt8::BYTE_49" (some .field), .global "UInt8::BYTE_0" (some .field)]],
+               .var "tail"]]])
+}
+
+def CompressWrap.verify_root : Generic.Function F := {
+  name := "CompressWrap::verify_root"
+  typeParams := []
+  params := [("reserved", .array .field 8), ("statement_digest", .array .field 8)]
+  result := .tuple []
+  isInline := false
+  body :=
+    .letValue .wildcard
+      (.builtin (.assertEq
+          ⟨some "compression wrapper reserved words must be zero", true⟩)
+        [.var "reserved", .repeat (.literal 0) 8])
+      (.letValue (.tuple [.bind "sidx", .bind "slen"])
+        (.hint (.tuple [.field, .field]) (.tuple [.literal 1, .literal 0]) "stark.io.info")
+        (.letValue (.bind "system_bytes")
+          (.call "StarkIO::read_byte_stream" (some []) [.literal 1, .var "sidx", .var "slen"])
+          (.letValue (.tuple [.bind "cidx", .bind "clen"])
+            (.hint (.tuple [.field, .field]) (.tuple [.literal 2, .literal 0]) "stark.io.info")
+            (.letValue (.bind "claims_bytes")
+              (.call "StarkIO::read_byte_stream" (some []) [.literal 2, .var "cidx", .var "clen"])
+              (.letValue (.bind "key_digest")
+                (.call "Blake3::hash" (some []) [.var "system_bytes"])
+                (.letValue (.bind "claims_digest")
+                  (.call "Blake3::hash" (some []) [.var "claims_bytes"])
+                  (.letValue (.bind "bytes")
+                    (.call "CompressWrap::statement_bytes" (some [])
+                      [.var "key_digest", .var "claims_digest"])
+                    (.letValue .wildcard
+                      (.builtin (.assertEq {
+                          message := some "compression wrapper statement digest mismatch",
+                          runtimeCheck := true })
+                        [.call "Blake3::pack_digest" (some [])
+                          [.call "Blake3::hash" (some []) [.var "bytes"]],
+                         .var "statement_digest"])
+                      (.letValue .wildcard
+                        (.call "MultiStark::verify_multi_stark_proof" (some [])
+                          [.call "Blake3::pack_digest" (some []) [.var "key_digest"],
+                           .call "Blake3::pack_digest" (some []) [.var "claims_digest"]])
+                        (.tuple []))))))))))
+}
+
+def FixedHop.key_stream : Generic.Function F := {
+  name := "FixedHop::key_stream"
+  typeParams := []
+  params := [("index", .field), ("remaining", .field)]
+  result := .ptr (.named "Lists::Node" [.field])
+  isInline := false
+  body :=
+    .matchValue (.var "remaining") [
+      (.literal 0, .store (.construct "Lists::Node" (some [.field]) "Nil" [])),
+      (.wildcard,
+        .letValue (.bind "w") (.call "FixedHop::key_word" (some []) [.var "index"])
+          (.letValue (.tuple [.bind "b0", .bind "b1"])
+            (.call "UInt8::from_fields" (some []) [.index (.var "w") 0, .index (.var "w") 1])
+            (.letValue (.tuple [.bind "b2", .bind "b3"])
+              (.call "UInt8::from_fields" (some []) [.index (.var "w") 2, .index (.var "w") 3])
+              (.letValue (.bind "tail")
+                (.call "FixedHop::key_stream" (some [])
+                  [.binary .add (.var "index") (.literal 1),
+                   .binary .sub (.var "remaining") (.literal 1)])
+                (.store (.construct "Lists::Node" (some [.field]) "Cons"
+                  [.var "b0",
+                   .store (.construct "Lists::Node" (some [.field]) "Cons"
+                     [.var "b1",
+                      .store (.construct "Lists::Node" (some [.field]) "Cons"
+                        [.var "b2",
+                         .store (.construct "Lists::Node" (some [.field]) "Cons"
+                           [.var "b3", .var "tail"])])])]))))))
+    ]
+}
+
+def FixedHop.skip_bytes : Generic.Function F := {
+  name := "FixedHop::skip_bytes"
+  typeParams := []
+  params := [("stream", .ptr (.named "Lists::Node" [.field])), ("count", .field)]
+  result := .ptr (.named "Lists::Node" [.field])
+  isInline := false
+  body :=
+    .matchValue (.var "count") [
+      (.literal 0, .var "stream"),
+      (.wildcard,
+        .letValue (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "_byte", .bind "rest"])
+          (.load (.var "stream"))
+          (.call "FixedHop::skip_bytes" (some [])
+            [.var "rest", .binary .sub (.var "count") (.literal 1)]))
+    ]
+}
+
+def FixedHop.key_digest : Generic.Function F := {
+  name := "FixedHop::key_digest"
+  typeParams := []
+  params := []
+  result := .array (.array .field 4) 8
+  isInline := true
+  body :=
+    .letValue (.bind "d") (.call "FixedHop::key_digest_bytes" (some []) [])
+      (.array [
+        .call "UInt32::from_fields" (some [])
+          [.array [.index (.var "d") 0, .index (.var "d") 1,
+                   .index (.var "d") 2, .index (.var "d") 3]],
+        .call "UInt32::from_fields" (some [])
+          [.array [.index (.var "d") 4, .index (.var "d") 5,
+                   .index (.var "d") 6, .index (.var "d") 7]],
+        .call "UInt32::from_fields" (some [])
+          [.array [.index (.var "d") 8, .index (.var "d") 9,
+                   .index (.var "d") 10, .index (.var "d") 11]],
+        .call "UInt32::from_fields" (some [])
+          [.array [.index (.var "d") 12, .index (.var "d") 13,
+                   .index (.var "d") 14, .index (.var "d") 15]],
+        .call "UInt32::from_fields" (some [])
+          [.array [.index (.var "d") 16, .index (.var "d") 17,
+                   .index (.var "d") 18, .index (.var "d") 19]],
+        .call "UInt32::from_fields" (some [])
+          [.array [.index (.var "d") 20, .index (.var "d") 21,
+                   .index (.var "d") 22, .index (.var "d") 23]],
+        .call "UInt32::from_fields" (some [])
+          [.array [.index (.var "d") 24, .index (.var "d") 25,
+                   .index (.var "d") 26, .index (.var "d") 27]],
+        .call "UInt32::from_fields" (some [])
+          [.array [.index (.var "d") 28, .index (.var "d") 29,
+                   .index (.var "d") 30, .index (.var "d") 31]]])
+}
+
+def FixedHop.verify_root : Generic.Function F := {
+  name := "FixedHop::verify_root"
+  typeParams := []
+  params := [("reserved", .array .field 8), ("statement_digest", .array .field 8)]
+  result := .tuple []
+  isInline := false
+  body :=
+    .letValue .wildcard
+      (.builtin (.assertEq
+          ⟨some "fixed-hop wrapper reserved words must be zero", true⟩)
+        [.var "reserved", .repeat (.literal 0) 8])
+      (.letValue (.tuple [.bind "cidx", .bind "clen"])
+        (.hint (.tuple [.field, .field]) (.tuple [.literal 2, .literal 0]) "stark.io.info")
+        (.letValue (.bind "claims_bytes")
+          (.call "StarkIO::read_byte_stream" (some []) [.literal 2, .var "cidx", .var "clen"])
+          (.letValue (.bind "claims_digest")
+            (.call "Blake3::hash" (some []) [.var "claims_bytes"])
+            (.letValue (.bind "bytes")
+              (.call "CompressWrap::statement_bytes" (some [])
+                [.call "FixedHop::key_digest" (some []) [], .var "claims_digest"])
+              (.letValue .wildcard
+                (.builtin (.assertEq {
+                    message := some "fixed-hop wrapper statement digest mismatch",
+                    runtimeCheck := true })
+                  [.call "Blake3::pack_digest" (some [])
+                    [.call "Blake3::hash" (some []) [.var "bytes"]],
+                   .var "statement_digest"])
+                fixedHopVerifyTail)))))
+}
+
+def FixedHop.verify_pinned : Generic.Function F := {
+  name := "FixedHop::verify_pinned"
+  typeParams := []
+  params := [("inner_vk_digest", .array .field 8), ("claims_digest_words", .array .field 8)]
+  result := .tuple []
+  isInline := false
+  body :=
+    .letValue .wildcard
+      (.builtin (.assertEq
+          ⟨some "fixed-hop pinned verifying key digest mismatch", true⟩)
+        [.call "Blake3::pack_digest" (some []) [.call "FixedHop::key_digest" (some []) []],
+         .var "inner_vk_digest"])
+      (.letValue (.tuple [.bind "cidx", .bind "clen"])
+        (.hint (.tuple [.field, .field]) (.tuple [.literal 2, .literal 0]) "stark.io.info")
+        (.letValue (.bind "claims_bytes")
+          (.call "StarkIO::read_byte_stream" (some []) [.literal 2, .var "cidx", .var "clen"])
+          (.letValue (.bind "claims_digest")
+            (.call "Blake3::hash" (some []) [.var "claims_bytes"])
+            (.letValue .wildcard
+              (.builtin (.assertEq
+                  ⟨some "fixed-hop claims digest mismatch", true⟩)
+                [.call "Blake3::pack_digest" (some []) [.var "claims_digest"],
+                 .var "claims_digest_words"])
+              fixedHopVerifyTail))))
+}
+
+def addedFunctions : List (Generic.Function F) := [
+  CompressWrap.statement_bytes, CompressWrap.verify_root,
+  FixedHop.key_stream, FixedHop.skip_bytes, FixedHop.key_digest,
+  FixedHop.verify_root, FixedHop.verify_pinned
+]
+
+def functions : List (Generic.Function F) := NarrowRec.functions ++ addedFunctions
+
+def fixedHopGenericMaps : List Generic.MapDecl := [
+  { name := "FixedHop::key_word", params := [("index", .field)], result := .array .field 4,
+    input := "FixedHop::key_inputs", output := "FixedHop::key_values" },
+  { name := "FixedHop::key_digest_bytes", params := [], result := .array .field 32,
+    input := "FixedHop::key_digest_inputs", output := "FixedHop::key_digest_outputs" }
+]
+
+def fixedHopGenericTables (key : ByteArray) : List (Generic.Table F) :=
+  let p := padded key
+  let w := words key
+  let d := keyDigestBytes key
+  [ { name := "FixedHop::key_inputs"
+      rowType := .tuple [.field]
+      rows := (List.range w).map fun (i : Nat) => .tuple [.literal (i : F)] },
+    { name := "FixedHop::key_values"
+      rowType := .array .field 4
+      rows := (List.range w).map fun (i : Nat) =>
+        .array ((List.range 4).map fun j => .literal ((p.get! (4 * i + j)).toNat : F)) },
+    { name := "FixedHop::key_digest_inputs"
+      rowType := .tuple []
+      rows := [.tuple []] },
+    { name := "FixedHop::key_digest_outputs"
+      rowType := .array .field 32
+      rows := [.array (d.data.toList.map fun b => .literal (b.toNat : F))] } ]
+
+def fixedHopConsts (key : ByteArray) : List (Generic.ConstDecl F) := [
+  ⟨"FixedHop::KEY_WORDS", .literal (words key : F)⟩,
+  ⟨"FixedHop::KEY_OFFSET", .literal (pad key : F)⟩
+]
+
+def program (key : ByteArray) : Generic.Program F := {
+  functions := functions
+  enums := MultiStarkSource.Recursion.enums
+  structs := MultiStarkSource.Recursion.structs
+  tables := IxVM.genericTables ++ fixedHopGenericTables key
+  maps := MultiStarkSource.Recursion.maps ++ fixedHopGenericMaps
+  aliases := MultiStarkSource.Recursion.aliases
+  consts := MultiStarkSource.Recursion.consts ++ fixedHopConsts key
+}
+
+def keyInputsRows (key : ByteArray) : List (Aiur.Constant F) :=
+  (List.range (words key)).map fun (i : Nat) => .tuple [.field (i : F)]
+
+def keyValuesRows (key : ByteArray) : List (Aiur.Constant F) :=
+  let p := padded key
+  (List.range (words key)).map fun (i : Nat) =>
+    .tuple ((List.range 4).map fun j => .field ((p.get! (4 * i + j)).toNat : F))
+
+def keyDigestOutputRow (key : ByteArray) : Aiur.Constant F :=
+  .tuple ((keyDigestBytes key).data.toList.map fun b => .field (b.toNat : F))
+
+def fixedHopCoreTables (key : ByteArray) : List (Aiur.Table F) := [
+  { name := "FixedHop::key_inputs"
+    rowType := .tuple [.field]
+    rows := keyInputsRows key },
+  { name := "FixedHop::key_values"
+    rowType := .tuple (List.replicate 4 .field)
+    rows := keyValuesRows key },
+  { name := "FixedHop::key_digest_inputs"
+    rowType := .tuple []
+    rows := [.tuple []] },
+  { name := "FixedHop::key_digest_outputs"
+    rowType := .tuple (List.replicate 32 .field)
+    rows := [keyDigestOutputRow key] }
+]
+
+def keyWordCoreMap : Aiur.MapDecl := {
+  name := "FixedHop::key_word"
+  params := [("index", .field)]
+  result := .tuple (List.replicate 4 .field)
+  input := "FixedHop::key_inputs"
+  output := "FixedHop::key_values"
+}
+
+def keyDigestBytesCoreMap : Aiur.MapDecl := {
+  name := "FixedHop::key_digest_bytes"
+  params := []
+  result := .tuple (List.replicate 32 .field)
+  input := "FixedHop::key_digest_inputs"
+  output := "FixedHop::key_digest_outputs"
+}
+
+def fixedHopCoreMaps : List Aiur.MapDecl := [keyWordCoreMap, keyDigestBytesCoreMap]
+
+def coreTables (key : ByteArray) : Aiur.Program F := {
+  IxVM.coreTables with
+  tables := IxVM.coreTables.tables ++ fixedHopCoreTables key
+  maps := IxVM.coreTables.maps ++ fixedHopCoreMaps
+}
+
+/-- Source semantics world of `FixedHopKey.program key` (definitionally equal to
+`prepared.environment.source.world` under `Matches key prepared`). -/
+def W (key : ByteArray) : SourceSemantics.World F where
+  prepare name args := match (program key).sourceFunction? name with
+    | some f => f.prepare (program key).enum? args
+    | none => return ([], [], constantExpr (← lookupMap (coreTables key) name args))
+  typed t v := hasType (program key).enum? t v
+  constant name t := (elaborateConst (program key) name t).mapError
+    (fun _ => EvalError.unboundVariable ("::" ++ name))
+  constDepth := (program key).consts.length + 1
+
+/-- Deployed preparation matching `NarrowFixedHop.program key` and `NarrowFixedHop.coreTables key`. -/
+def Matches (key : ByteArray)
+    (prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program key)) : Prop :=
+  prepared.environment.source.program = program key ∧
+    prepared.environment.source.tables = coreTables key
+
+theorem Matches.world_eq {key : ByteArray}
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program key)}
+    (m : Matches key prepared) : prepared.environment.source.world = W key := by
+  obtain ⟨hp, ht⟩ := m
+  cases hs : prepared.environment.source with
+  | mk p t c =>
+    rw [hs] at hp ht
+    simp only at hp ht
+    subst hp ht
+    dsimp only [Source.world, sourceWorld, W]
+    congr 1
+    funext name args
+    cases (program key).sourceFunction? name <;> rfl
+
+theorem Matches.evalFn {key : ByteArray}
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program key)}
+    (m : Matches key prepared) {name : String} {args : List (SourceValue F)}
+    {value : SourceValue F} {heap : Heap F} (ev : prepared.EvalFn name args value heap) :
+    ∃ entry, prepared.find? name = some entry ∧
+      SourceSemantics.EvalFn (W key) entry.resolved.name args [] value heap := by
+  obtain ⟨entry, found, ev⟩ := ev
+  exact ⟨entry, found, m.world_eq ▸ ev⟩
+
+theorem Matches.obsFn {key : ByteArray}
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program key)}
+    (m : Matches key prepared) {name : String} {args : List (SourceValue F)}
+    {value : SourceValue F} {heap : Heap F} {calls : List (SourceSemantics.Call F)}
+    (ev : prepared.ObsFn name args value heap calls) :
+    ∃ entry, prepared.find? name = some entry ∧
+      SourceSemantics.ObsFn (W key) entry.resolved.name args [] value heap calls := by
+  obtain ⟨entry, found, ev⟩ := ev
+  exact ⟨entry, found, m.world_eq ▸ ev⟩
+
+/-! ### Function lookup & `Nodup` -/
+
+private theorem added_names_disjoint_narrow :
+    addedFunctions.all (fun f => !(NarrowRec.functions.any fun g => g.name == f.name)) = true := by
+  decide +kernel
+
+private theorem added_names_nodup : (addedFunctions.map (·.name)).Nodup := by
+  decide
+
+theorem functionNames_nodup : (functions.map (·.name)).Nodup := by
+  unfold functions
+  rw [List.map_append, List.nodup_append]
+  refine ⟨NarrowRec.functionNames_nodup, added_names_nodup, ?_⟩
+  intro x hx y hy hxy
+  subst hxy
+  obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hy
+  have hdisj := List.all_eq_true.mp added_names_disjoint_narrow f hf
+  simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at hdisj
+  obtain ⟨g, hg, hgn⟩ := List.mem_map.mp hx
+  exact hdisj g hg hgn
+
+private theorem lookup_added (key : ByteArray) (f : Generic.Function F)
+    (hmem : f ∈ addedFunctions) (htp : f.typeParams = [])
+    (hhead : f.name.toByteArray.data.toList.head? ≠ some 36) :
+    (program key).sourceFunction? f.name =
+      some { types := [], params := f.params.map fun (n, t) => (n, (t.subst []).toCore),
+             body := f.body } :=
+  Program.sourceFunction?_of_mem (p := program key) (f := f) functionNames_nodup
+    (List.mem_append_right _ hmem) (head_ne_of_bytes hhead) htp
+
+theorem statement_bytes_lookup (key : ByteArray) :
+    (program key).sourceFunction? "CompressWrap::statement_bytes" =
+      some { types := [],
+             params := CompressWrap.statement_bytes.params.map fun (n, t) =>
+               (n, (t.subst []).toCore),
+             body := CompressWrap.statement_bytes.body } :=
+  lookup_added key CompressWrap.statement_bytes (by simp [addedFunctions]) rfl (by decide +kernel)
+
+theorem key_stream_lookup (key : ByteArray) :
+    (program key).sourceFunction? "FixedHop::key_stream" =
+      some { types := [],
+             params := FixedHop.key_stream.params.map fun (n, t) => (n, (t.subst []).toCore),
+             body := FixedHop.key_stream.body } :=
+  lookup_added key FixedHop.key_stream (by simp [addedFunctions]) rfl (by decide +kernel)
+
+theorem skip_bytes_lookup (key : ByteArray) :
+    (program key).sourceFunction? "FixedHop::skip_bytes" =
+      some { types := [],
+             params := FixedHop.skip_bytes.params.map fun (n, t) => (n, (t.subst []).toCore),
+             body := FixedHop.skip_bytes.body } :=
+  lookup_added key FixedHop.skip_bytes (by simp [addedFunctions]) rfl (by decide +kernel)
+
+theorem key_digest_lookup (key : ByteArray) :
+    (program key).sourceFunction? "FixedHop::key_digest" =
+      some { types := [],
+             params := FixedHop.key_digest.params.map fun (n, t) => (n, (t.subst []).toCore),
+             body := FixedHop.key_digest.body } :=
+  lookup_added key FixedHop.key_digest (by simp [addedFunctions]) rfl (by decide +kernel)
+
+theorem verify_root_lookup (key : ByteArray) :
+    (program key).sourceFunction? "FixedHop::verify_root" =
+      some { types := [],
+             params := FixedHop.verify_root.params.map fun (n, t) => (n, (t.subst []).toCore),
+             body := FixedHop.verify_root.body } :=
+  lookup_added key FixedHop.verify_root (by simp [addedFunctions]) rfl (by decide +kernel)
+
+theorem verify_pinned_lookup (key : ByteArray) :
+    (program key).sourceFunction? "FixedHop::verify_pinned" =
+      some { types := [],
+             params := FixedHop.verify_pinned.params.map fun (n, t) => (n, (t.subst []).toCore),
+             body := FixedHop.verify_pinned.body } :=
+  lookup_added key FixedHop.verify_pinned (by simp [addedFunctions]) rfl (by decide +kernel)
+
+private theorem keyWord_not_fn :
+    functions.all (fun f => f.name != "FixedHop::key_word") = true := by decide +kernel
+
+private theorem keyDigestBytes_not_fn :
+    functions.all (fun f => f.name != "FixedHop::key_digest_bytes") = true := by decide +kernel
+
+theorem key_word_sourceFunction?_none (key : ByteArray) :
+    (program key).sourceFunction? "FixedHop::key_word" = none := by
+  have hsym : Instance.ofSymbol "FixedHop::key_word" = .ok ⟨"FixedHop::key_word", []⟩ :=
+    Instance.ofSymbol_symbol ⟨"FixedHop::key_word", []⟩ (fun _ => head_ne_of_bytes (by decide +kernel))
+  have hff : (program key).findFunction? "FixedHop::key_word" = none := by
+    unfold Generic.Program.findFunction?
+    rw [List.find?_eq_none]
+    intro f hf
+    simpa [bne_iff_ne] using List.all_eq_true.mp keyWord_not_fn f hf
+  simp [Generic.Program.sourceFunction?, hsym, Except.toOption, hff]
+
+theorem key_digest_bytes_sourceFunction?_none (key : ByteArray) :
+    (program key).sourceFunction? "FixedHop::key_digest_bytes" = none := by
+  have hsym : Instance.ofSymbol "FixedHop::key_digest_bytes" =
+      .ok ⟨"FixedHop::key_digest_bytes", []⟩ :=
+    Instance.ofSymbol_symbol ⟨"FixedHop::key_digest_bytes", []⟩
+      (fun _ => head_ne_of_bytes (by decide +kernel))
+  have hff : (program key).findFunction? "FixedHop::key_digest_bytes" = none := by
+    unfold Generic.Program.findFunction?
+    rw [List.find?_eq_none]
+    intro f hf
+    simpa [bne_iff_ne] using List.all_eq_true.mp keyDigestBytes_not_fn f hf
+  simp [Generic.Program.sourceFunction?, hsym, Except.toOption, hff]
+
+/-! ### Constant agreement & fixed-hop constant lookup -/
+
+private theorem rec_consts_no_keyWords :
+    MultiStarkSource.Recursion.consts.all (fun c => c.name != "FixedHop::KEY_WORDS") = true := by
+  decide +kernel
+
+private theorem rec_consts_no_keyOffset :
+    MultiStarkSource.Recursion.consts.all (fun c => c.name != "FixedHop::KEY_OFFSET") = true := by
+  decide +kernel
+
+private theorem elaborateConst_literal_field (p : Generic.Program F) (name : String) (v : F)
+    (hfind : Consts.lookup p.consts name = .ok (.literal v)) :
+    elaborateConst p name .field = .ok (.literal v) := by
+  unfold elaborateConst
+  rw [hfind]
+  with_unfolding_all rfl
+
+theorem constant_key_words (key : ByteArray) :
+    (W key).constant "FixedHop::KEY_WORDS" .field = .ok (.literal (words key : F)) := by
+  have hfind : Consts.lookup (program key).consts "FixedHop::KEY_WORDS" =
+      .ok (.literal (words key : F)) := by
+    unfold Consts.lookup
+    dsimp only [program]
+    rw [List.find?_append]
+    have hnone : MultiStarkSource.Recursion.consts.find? (·.name == "FixedHop::KEY_WORDS") = none := by
+      rw [List.find?_eq_none]
+      intro c hc
+      simpa [bne_iff_ne] using List.all_eq_true.mp rec_consts_no_keyWords c hc
+    rw [hnone]
+    rfl
+  simp only [W, elaborateConst_literal_field (program key) "FixedHop::KEY_WORDS" _ hfind,
+    Except.mapError]
+
+theorem constant_key_offset (key : ByteArray) :
+    (W key).constant "FixedHop::KEY_OFFSET" .field = .ok (.literal (pad key : F)) := by
+  have hfind : Consts.lookup (program key).consts "FixedHop::KEY_OFFSET" =
+      .ok (.literal (pad key : F)) := by
+    unfold Consts.lookup
+    dsimp only [program]
+    rw [List.find?_append]
+    have hnone : MultiStarkSource.Recursion.consts.find? (·.name == "FixedHop::KEY_OFFSET") = none := by
+      rw [List.find?_eq_none]
+      intro c hc
+      simpa [bne_iff_ne] using List.all_eq_true.mp rec_consts_no_keyOffset c hc
+    rw [hnone]
+    rfl
+  simp only [W, elaborateConst_literal_field (program key) "FixedHop::KEY_OFFSET" _ hfind,
+    Except.mapError]
+
+private def tinyConstProg (fns : List (Generic.Function F)) (tabs : List (Generic.Table F))
+    (mps : List Generic.MapDecl) (consts : List (Generic.ConstDecl F)) : Generic.Program F := {
+  functions := fns
+  enums := MultiStarkSource.Recursion.enums
+  structs := MultiStarkSource.Recursion.structs
+  tables := tabs
+  maps := mps
+  aliases := MultiStarkSource.Recursion.aliases
+  consts := consts
+}
+
+set_option maxHeartbeats 4000000 in
+private theorem narrow_globals_eq_fixedHop (fns1 fns2 : List (Generic.Function F))
+    (t1 t2 : List (Generic.Table F)) (m1 m2 : List Generic.MapDecl)
+    (extraC : List (Generic.ConstDecl F)) :
+    NarrowRec.narrowGlobals.all (fun e =>
+      match elaborateConst (tinyConstProg fns1 t1 m1 (MultiStarkSource.Recursion.consts ++ extraC))
+              e.1 e.2,
+            elaborateConst (tinyConstProg fns2 t2 m2 MultiStarkSource.Recursion.consts)
+              e.1 e.2 with
+      | .ok p, .ok q => p == q
+      | _, _ => false) = true := by
+  with_unfolding_all rfl
+
+theorem constant_narrowGlobals (key : ByteArray) {name : String} {ty : Generic.Ty}
+    (hmem : (name, ty) ∈ NarrowRec.narrowGlobals) :
+    (W key).constant name ty = NarrowRec.W.constant name ty := by
+  have h := List.all_eq_true.mp
+    (narrow_globals_eq_fixedHop functions NarrowRec.functions
+      (IxVM.genericTables ++ fixedHopGenericTables key) IxVM.genericTables
+      (MultiStarkSource.Recursion.maps ++ fixedHopGenericMaps) MultiStarkSource.Recursion.maps
+      (fixedHopConsts key)) (name, ty) hmem
+  cases h1 : elaborateConst (program key) name ty with
+  | error e =>
+    have h1' : elaborateConst (tinyConstProg functions
+        (IxVM.genericTables ++ fixedHopGenericTables key)
+        (MultiStarkSource.Recursion.maps ++ fixedHopGenericMaps)
+        (MultiStarkSource.Recursion.consts ++ fixedHopConsts key)) name ty = .error e := h1
+    simp [h1'] at h
+  | ok p =>
+    have h1' : elaborateConst (tinyConstProg functions
+        (IxVM.genericTables ++ fixedHopGenericTables key)
+        (MultiStarkSource.Recursion.maps ++ fixedHopGenericMaps)
+        (MultiStarkSource.Recursion.consts ++ fixedHopConsts key)) name ty = .ok p := h1
+    cases h2 : elaborateConst NarrowRec.program name ty with
+    | error e =>
+      have h2' : elaborateConst (tinyConstProg NarrowRec.functions IxVM.genericTables
+          MultiStarkSource.Recursion.maps MultiStarkSource.Recursion.consts) name ty = .error e := h2
+      simp [h1', h2'] at h
+    | ok q =>
+      have h2' : elaborateConst (tinyConstProg NarrowRec.functions IxVM.genericTables
+          MultiStarkSource.Recursion.maps MultiStarkSource.Recursion.consts) name ty = .ok q := h2
+      simp only [h1', h2', beq_iff_eq] at h
+      subst h
+      simp only [W, NarrowRec.W, NarrowRec.source, Source.world, sourceWorld, h1, h2]
+
+/-! ### Map lookups in `coreTables key` -/
+
+private theorem ixvm_maps_no_fixedHop :
+    IxVM.coreTables.maps.all
+      (fun m => m.name != "FixedHop::key_word" && m.name != "FixedHop::key_digest_bytes") = true := by
+  decide +kernel
+
+private theorem ixvm_tables_no_fixedHop :
+    IxVM.coreTables.tables.all
+      (fun t => t.name != "FixedHop::key_inputs" && t.name != "FixedHop::key_values" &&
+        t.name != "FixedHop::key_digest_inputs" && t.name != "FixedHop::key_digest_outputs") = true := by
+  decide +kernel
+
+theorem findMap?_ixvm (key : ByteArray) {name : String} {m : Aiur.MapDecl}
+    (h : IxVM.coreTables.findMap? name = some m) :
+    (coreTables key).findMap? name = some m := by
+  unfold Aiur.Program.findMap? at h ⊢
+  dsimp only [coreTables]
+  rw [List.find?_append, h]
+  rfl
+
+theorem findTable?_ixvm (key : ByteArray) {name : String} {t : Aiur.Table F}
+    (h : IxVM.coreTables.findTable? name = some t) :
+    (coreTables key).findTable? name = some t := by
+  unfold Aiur.Program.findTable? at h ⊢
+  dsimp only [coreTables]
+  rw [List.find?_append, h]
+  rfl
+
+theorem findMap?_fixedHop_of_ne (key : ByteArray) {name : String}
+    (h1 : name ≠ "FixedHop::key_word") (h2 : name ≠ "FixedHop::key_digest_bytes") :
+    (coreTables key).findMap? name = IxVM.coreTables.findMap? name := by
+  unfold Aiur.Program.findMap?
+  dsimp only [coreTables, fixedHopCoreMaps, keyWordCoreMap, keyDigestBytesCoreMap]
+  rw [List.find?_append]
+  cases h : IxVM.coreTables.maps.find? (·.name == name) with
+  | some m => rfl
+  | none =>
+    simp [List.find?, beq_false_of_ne h1.symm, beq_false_of_ne h2.symm]
+
+private theorem ixvm_maps_tables_exist :
+    IxVM.coreTables.maps.all (fun m =>
+      (IxVM.coreTables.findTable? m.input).isSome &&
+      (IxVM.coreTables.findTable? m.output).isSome) = true := by
+  decide +kernel
+
+theorem mapRows_ixvm (key : ByteArray) {m : Aiur.MapDecl} (hm : m ∈ IxVM.coreTables.maps) :
+    (coreTables key).mapRows m = IxVM.coreTables.mapRows m := by
+  have h := List.all_eq_true.mp ixvm_maps_tables_exist m hm
+  simp only [Bool.and_eq_true, Option.isSome_iff_exists] at h
+  obtain ⟨⟨tIn, hIn⟩, ⟨tOut, hOut⟩⟩ := h
+  unfold Aiur.Program.mapRows
+  rw [hIn, hOut, findTable?_ixvm key hIn, findTable?_ixvm key hOut]
+
+theorem lookupMap_of_ne_fixedHop (key : ByteArray) {name : String}
+    (h1 : name ≠ "FixedHop::key_word") (h2 : name ≠ "FixedHop::key_digest_bytes")
+    (args : List (SourceValue F)) :
+    lookupMap (coreTables key) name args = lookupMap IxVM.coreTables name args := by
+  unfold lookupMap
+  rw [findMap?_fixedHop_of_ne key h1 h2]
+  cases hfm : IxVM.coreTables.findMap? name with
+  | none => rfl
+  | some m =>
+    have hm : m ∈ IxVM.coreTables.maps := List.mem_of_find?_eq_some hfm
+    have hmr := mapRows_ixvm key hm
+    have henums : (coreTables key).enums = IxVM.coreTables.enums := rfl
+    simp only [hmr, henums]
+
+theorem findMap?_key_word (key : ByteArray) :
+    (coreTables key).findMap? "FixedHop::key_word" = some keyWordCoreMap := by
+  unfold Aiur.Program.findMap?
+  dsimp only [coreTables, fixedHopCoreMaps, keyWordCoreMap]
+  rw [List.find?_append]
+  have hnone : IxVM.coreTables.maps.find? (·.name == "FixedHop::key_word") = none := by
+    rw [List.find?_eq_none]
+    intro m hm
+    have h := (Bool.and_eq_true ..).mp (List.all_eq_true.mp ixvm_maps_no_fixedHop m hm)
+    simpa [bne_iff_ne] using h.1
+  rw [hnone]
+  rfl
+
+theorem findMap?_key_digest_bytes (key : ByteArray) :
+    (coreTables key).findMap? "FixedHop::key_digest_bytes" = some keyDigestBytesCoreMap := by
+  unfold Aiur.Program.findMap?
+  dsimp only [coreTables, fixedHopCoreMaps, keyWordCoreMap, keyDigestBytesCoreMap]
+  rw [List.find?_append]
+  have hnone : IxVM.coreTables.maps.find? (·.name == "FixedHop::key_digest_bytes") = none := by
+    rw [List.find?_eq_none]
+    intro m hm
+    have h := (Bool.and_eq_true ..).mp (List.all_eq_true.mp ixvm_maps_no_fixedHop m hm)
+    simpa [bne_iff_ne] using h.2
+  rw [hnone]
+  rfl
+
+private theorem ixvm_findTable?_none_fixedHop (name : String)
+    (h : name = "FixedHop::key_inputs" ∨ name = "FixedHop::key_values" ∨
+      name = "FixedHop::key_digest_inputs" ∨ name = "FixedHop::key_digest_outputs") :
+    IxVM.coreTables.tables.find? (·.name == name) = none := by
+  rw [List.find?_eq_none]
+  intro t ht
+  have hall := List.all_eq_true.mp ixvm_tables_no_fixedHop t ht
+  simp only [Bool.and_eq_true, bne_iff_ne] at hall
+  rcases h with rfl | rfl | rfl | rfl
+  · simpa using hall.1.1.1
+  · simpa using hall.1.1.2
+  · simpa using hall.1.2
+  · simpa using hall.2
+
+theorem mapRows_key_word (key : ByteArray) :
+    (coreTables key).mapRows keyWordCoreMap = (keyInputsRows key).zip (keyValuesRows key) := by
+  unfold Aiur.Program.mapRows Aiur.Program.findTable?
+  dsimp only [coreTables, fixedHopCoreTables, keyWordCoreMap]
+  rw [List.find?_append, List.find?_append,
+    ixvm_findTable?_none_fixedHop _ (Or.inl rfl),
+    ixvm_findTable?_none_fixedHop _ (Or.inr (Or.inl rfl))]
+  rfl
+
+theorem mapRows_key_digest_bytes (key : ByteArray) :
+    (coreTables key).mapRows keyDigestBytesCoreMap = [(.tuple [], keyDigestOutputRow key)] := by
+  unfold Aiur.Program.mapRows Aiur.Program.findTable?
+  dsimp only [coreTables, fixedHopCoreTables, keyDigestBytesCoreMap]
+  rw [List.find?_append, List.find?_append,
+    ixvm_findTable?_none_fixedHop _ (Or.inr (Or.inr (Or.inl rfl))),
+    ixvm_findTable?_none_fixedHop _ (Or.inr (Or.inr (Or.inr rfl)))]
+  rfl
+
+/-! ## Section 2: One-Way `SubWorld` Embedding `NarrowFixedHop.W key → NarrowRec.W` -/
+
+/-- The 9 symbols added on top of `NarrowRec`: 7 functions and 2 fixed-table maps. -/
+def fixedHopExcluded : List String := [
+  "CompressWrap::statement_bytes", "CompressWrap::verify_root",
+  "FixedHop::key_stream", "FixedHop::skip_bytes", "FixedHop::key_digest",
+  "FixedHop::verify_root", "FixedHop::verify_pinned",
+  "FixedHop::key_word", "FixedHop::key_digest_bytes"
+]
+
+/-- A callee symbol whose underlying name is NOT one of the 9 added `CompressWrap`/`FixedHop`
+symbols (hence belongs to `NarrowRec.W`). Wrapped as a `structure` so `Meta.whnf` never unfolds
+`Instance.ofSymbol` on long concrete symbol names. -/
+structure IsNarrowBase (name : String) : Prop where
+  ok : match (Instance.ofSymbol name).toOption with
+    | some k => k.name ∉ fixedHopExcluded
+    | none => True
+
+theorem isNarrowBase_instanceName {name : String} {types : Types}
+    {typeArgs : Option (List Generic.Ty)}
+    (hne : name ∉ fixedHopExcluded) (hhead : name.toList.head? ≠ some '$') :
+    IsNarrowBase (instanceName types name typeArgs) := by
+  refine ⟨?_⟩
+  unfold instanceName
+  have hsym := Instance.ofSymbol_symbol ⟨name, (typeArgs.getD []).map (Generic.Ty.subst types)⟩
+    (fun _ => hhead)
+  rw [hsym]
+  exact hne
+
+theorem isNarrowBase_of_contains (name : String)
+    (hne : fixedHopExcluded.contains name = false)
+    (hh : name.toByteArray.data.toList.head? ≠ some 36) :
+    IsNarrowBase name := by
+  have h := isNarrowBase_instanceName (types := []) (typeArgs := none)
+    (fun hm => Bool.noConfusion (hne.symm.trans (List.contains_iff_mem.mpr hm)))
+    (head_ne_of_bytes hh)
+  simpa [instanceName, Instance.symbol] using h
+
+private theorem narrow_all_exprOk_fixedHop :
+    NarrowRec.functions.all (fun f => exprOk fixedHopExcluded NarrowRec.narrowGlobals f.body) = true := by
+  decide +kernel
+
+private theorem list_map_congr_id_fh {α : Type} {f : α → α} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = x) → l.map f = l
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.map_cons, h x List.mem_cons_self,
+      list_map_congr_id_fh (fun y hy => h y (List.mem_cons_of_mem _ hy))]
+
+private theorem ty_subst_of_concrete_fh (env : Types) :
+    ∀ t : Generic.Ty, t.concrete = true → t.subst env = t
+  | .field, _ => by simp [Generic.Ty.subst]
+  | .param _, h => by simp [Generic.Ty.concrete, Generic.Ty.parameters] at h
+  | .ptr target, h => by
+    simp only [Generic.Ty.subst]; congr 1
+    exact ty_subst_of_concrete_fh env target
+      (by simpa [Generic.Ty.concrete, Generic.Ty.parameters] using h)
+  | .array target _, h => by
+    simp only [Generic.Ty.subst]; congr 1
+    exact ty_subst_of_concrete_fh env target
+      (by simpa [Generic.Ty.concrete, Generic.Ty.parameters] using h)
+  | .tuple items, h => by
+    simp only [Generic.Ty.concrete, Generic.Ty.parameters, List.isEmpty_iff,
+      List.flatMap_eq_nil_iff] at h
+    simp only [Generic.Ty.subst]; congr 1
+    exact list_map_congr_id_fh fun x hx =>
+      ty_subst_of_concrete_fh env x (by simp [Generic.Ty.concrete, h x hx])
+  | .named _ args, h => by
+    simp only [Generic.Ty.concrete, Generic.Ty.parameters, List.isEmpty_iff,
+      List.flatMap_eq_nil_iff] at h
+    simp only [Generic.Ty.subst]; congr 1
+    exact list_map_congr_id_fh fun x hx =>
+      ty_subst_of_concrete_fh env x (by simp [Generic.Ty.concrete, h x hx])
+termination_by t => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals try omega
+  all_goals have := List.sizeOf_lt_of_mem hx; omega
+
+private theorem patGlobalsOkList_iff_fh {gs : List (String × Generic.Ty)}
+    {ps : List (Generic.Pattern F)} :
+    patGlobalsOkList gs ps = true ↔ ∀ p ∈ ps, patGlobalsOk gs p = true := by
+  induction ps with
+  | nil => simp [patGlobalsOkList]
+  | cons p ps ih =>
+    simp only [patGlobalsOkList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+private theorem exprOkList_iff_fh {excluded : List String} {gs : List (String × Generic.Ty)}
+    {es : List (Generic.Expr F)} :
+    exprOkList excluded gs es = true ↔ ∀ e ∈ es, exprOk excluded gs e = true := by
+  induction es with
+  | nil => simp [exprOkList]
+  | cons e es ih =>
+    simp only [exprOkList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+private theorem exprOkArms_iff_fh {excluded : List String} {gs : List (String × Generic.Ty)}
+    {arms : List (Generic.Pattern F × Generic.Expr F)} :
+    exprOkArms excluded gs arms = true ↔
+      ∀ a ∈ arms, patGlobalsOk gs a.1 = true ∧ exprOk excluded gs a.2 = true := by
+  induction arms with
+  | nil => simp [exprOkArms]
+  | cons a arms ih =>
+    rcases a with ⟨p, b⟩
+    simp only [exprOkArms, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+private theorem matchListWith_congr_fh {α : Type}
+    {f₁ f₂ : α → SourceValue F → Except EvalError (Option (Environment F Nat))}
+    (hf : ∀ a b, f₁ a b = f₂ a b) :
+    ∀ (xs : List α) (ys : List (SourceValue F)),
+      matchListWith f₁ xs ys = matchListWith f₂ xs ys
+  | [], [] => rfl
+  | a :: xs, b :: ys => by simp only [matchListWith, hf a b, matchListWith_congr_fh hf xs ys]
+  | [], _ :: _ | _ :: _, [] => rfl
+
+mutual
+private def patDepthStep (rec : Option (Generic.Pattern F → Bool))
+    (gs : List (String × Generic.Ty)) : Generic.Pattern F → Bool
+  | .literal _ | .wildcard | .bind _ => true
+  | .global name (some ty) =>
+      match rec with
+      | none => false
+      | some f =>
+          ty.concrete && gs.contains (name, ty) &&
+            match NarrowRec.W.constant name ty with
+            | .ok pat => f pat
+            | .error _ => false
+  | .global _ none => false
+  | .load p | .repeat p _ => patDepthStep rec gs p
+  | .tuple ps | .array ps | .construct _ _ ps | .constructAs _ _ _ ps | .record _ ps =>
+      patDepthStepList rec gs ps
+  | .orElse l r _ => patDepthStep rec gs l && patDepthStep rec gs r
+
+private def patDepthStepList (rec : Option (Generic.Pattern F → Bool))
+    (gs : List (String × Generic.Ty)) : List (Generic.Pattern F) → Bool
+  | [] => true
+  | p :: ps => patDepthStep rec gs p && patDepthStepList rec gs ps
+end
+
+private def patDepthOk : Nat → List (String × Generic.Ty) → Generic.Pattern F → Bool
+  | 0, gs, p => patDepthStep none gs p
+  | k + 1, gs, p => patDepthStep (some (patDepthOk k gs)) gs p
+
+private def patDepthOkList : Nat → List (String × Generic.Ty) → List (Generic.Pattern F) → Bool
+  | 0, gs, ps => patDepthStepList none gs ps
+  | k + 1, gs, ps => patDepthStepList (some (patDepthOk k gs)) gs ps
+
+private theorem patDepthStepList_iff {rec : Option (Generic.Pattern F → Bool)}
+    {gs : List (String × Generic.Ty)} {ps : List (Generic.Pattern F)} :
+    patDepthStepList rec gs ps = true ↔ ∀ p ∈ ps, patDepthStep rec gs p = true := by
+  induction ps with
+  | nil => simp [patDepthStepList]
+  | cons p ps ih =>
+    simp only [patDepthStepList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+private theorem patDepthOkList_iff {k : Nat} {gs : List (String × Generic.Ty)}
+    {ps : List (Generic.Pattern F)} :
+    patDepthOkList k gs ps = true ↔ ∀ p ∈ ps, patDepthOk k gs p = true := by
+  cases k <;> exact patDepthStepList_iff
+
+private theorem patDepthOk_load (k : Nat) (gs : List (String × Generic.Ty)) (p : Generic.Pattern F) :
+    patDepthOk k gs (.load p) = patDepthOk k gs p := by cases k <;> rfl
+
+private theorem patDepthOk_repeat (k : Nat) (gs : List (String × Generic.Ty)) (p : Generic.Pattern F) (n : Nat) :
+    patDepthOk k gs (.repeat p n) = patDepthOk k gs p := by cases k <;> rfl
+
+private theorem patDepthOk_tuple (k : Nat) (gs : List (String × Generic.Ty)) (ps : List (Generic.Pattern F)) :
+    patDepthOk k gs (.tuple ps) = patDepthOkList k gs ps := by cases k <;> rfl
+
+private theorem patDepthOk_array (k : Nat) (gs : List (String × Generic.Ty)) (ps : List (Generic.Pattern F)) :
+    patDepthOk k gs (.array ps) = patDepthOkList k gs ps := by cases k <;> rfl
+
+private theorem patDepthOk_construct (k : Nat) (gs : List (String × Generic.Ty))
+    (t : Generic.Ty) (c : String) (ps : List (Generic.Pattern F)) :
+    patDepthOk k gs (.construct t c ps) = patDepthOkList k gs ps := by cases k <;> rfl
+
+private theorem patDepthOk_constructAs (k : Nat) (gs : List (String × Generic.Ty))
+    {e t c} (ps : List (Generic.Pattern F)) :
+    patDepthOk k gs (.constructAs e t c ps) = patDepthOkList k gs ps := by cases k <;> rfl
+
+private theorem patDepthOk_record (k : Nat) (gs : List (String × Generic.Ty))
+    (hd : Generic.RecordHead) (ps : List (Generic.Pattern F)) :
+    patDepthOk k gs (.record hd ps) = patDepthOkList k gs ps := by cases k <;> rfl
+
+private theorem patDepthOk_orElse (k : Nat) (gs : List (String × Generic.Ty))
+    (l r : Generic.Pattern F) {ns} :
+    patDepthOk k gs (.orElse l r ns) = (patDepthOk k gs l && patDepthOk k gs r) := by
+  cases k <;> rfl
+
+set_option maxHeartbeats 2000000 in
+private theorem narrow_globals_depth_ok :
+    NarrowRec.narrowGlobals.all (fun e =>
+      e.2.concrete &&
+        match NarrowRec.W.constant e.1 e.2 with
+        | .ok pat => patDepthOk 8 NarrowRec.narrowGlobals pat
+        | .error _ => false) = true := by
+  decide +kernel
+
+private theorem matchPatternWith_depth_eq (key : ByteArray) :
+    ∀ (k d₁ d₂ : Nat) (types : Types) (p : Generic.Pattern F),
+      k ≤ d₁ → k ≤ d₂ → patDepthOk k NarrowRec.narrowGlobals p = true →
+      ∀ heap v,
+        matchPatternWith (W key).constant d₁ types heap p v =
+          matchPatternWith NarrowRec.W.constant d₂ types heap p v
+  | _, _, _, _, .literal _, _, _, _, _, _ => by simp only [matchPatternWith]
+  | _, _, _, _, .wildcard, _, _, _, _, _ => by simp only [matchPatternWith]
+  | _, _, _, _, .bind _, _, _, _, _, _ => by simp only [matchPatternWith]
+  | 0, _, _, _, .global _ opt, _, _, h, _, _ => by
+    cases opt <;> simp [patDepthOk, patDepthStep] at h
+  | k + 1, d₁, d₂, types, .global name (some ty), hd₁, hd₂, h, heap, v => by
+    simp only [patDepthOk, patDepthStep, Bool.and_eq_true, List.contains_iff_mem] at h
+    obtain ⟨⟨hconc, hmem⟩, hpat⟩ := h
+    obtain ⟨d₁', rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : d₁ ≠ 0)
+    obtain ⟨d₂', rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : d₂ ≠ 0)
+    have hsub := ty_subst_of_concrete_fh types ty hconc
+    cases hN : NarrowRec.W.constant name ty with
+    | error _ => simp [hN] at hpat
+    | ok pat =>
+      rw [hN] at hpat
+      have hF : (W key).constant name ty = .ok pat := (constant_narrowGlobals key hmem).trans hN
+      simp only [matchPatternWith, hsub, hF, hN, bind, Except.bind]
+      exact matchPatternWith_depth_eq key k d₁' d₂' [] pat (by omega) (by omega) hpat heap v
+  | _ + 1, _, _, _, .global _ none, _, _, h, _, _ => by simp [patDepthOk, patDepthStep] at h
+  | k, d₁, d₂, types, .load p, hd₁, hd₂, h, heap, v => by
+    rw [patDepthOk_load] at h
+    simp only [matchPatternWith, matchPatternWith_depth_eq key k d₁ d₂ types p hd₁ hd₂ h]
+  | k, d₁, d₂, types, .repeat p _, hd₁, hd₂, h, heap, v => by
+    rw [patDepthOk_repeat] at h
+    have ih := matchPatternWith_depth_eq key k d₁ d₂ types p hd₁ hd₂ h heap
+    cases v <;> simp only [matchPatternWith, ih]
+  | k, d₁, d₂, types, .tuple ps, hd₁, hd₂, h, heap, v => by
+    rw [patDepthOk_tuple, patDepthOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith (W key).constant d₁ types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_depth_eq key k d₁ d₂ types q.1 hd₁ hd₂ (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | k, d₁, d₂, types, .array ps, hd₁, hd₂, h, heap, v => by
+    rw [patDepthOk_array, patDepthOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith (W key).constant d₁ types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_depth_eq key k d₁ d₂ types q.1 hd₁ hd₂ (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | k, d₁, d₂, types, .construct _ _ ps, hd₁, hd₂, h, heap, v => by
+    rw [patDepthOk_construct, patDepthOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith (W key).constant d₁ types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_depth_eq key k d₁ d₂ types q.1 hd₁ hd₂ (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | k, d₁, d₂, types, .constructAs _ _ _ ps, hd₁, hd₂, h, heap, v => by
+    rw [patDepthOk_constructAs, patDepthOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith (W key).constant d₁ types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_depth_eq key k d₁ d₂ types q.1 hd₁ hd₂ (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | k, d₁, d₂, types, .record head ps, hd₁, hd₂, h, heap, v => by
+    rw [patDepthOk_record, patDepthOkList_iff] at h
+    cases v with
+    | construct name ctor vs =>
+      simp only [matchPatternWith]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      simp only [bind, Except.bind, pure, Except.pure]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      exact matchListWith_congr_fh
+        (fun child u => by
+          cases child with
+          | none => rfl
+          | some q => exact matchPatternWith_depth_eq key k d₁ d₂ types q.1 hd₁ hd₂ (h q.1 q.2) heap u)
+        _ vs
+    | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
+  | k, d₁, d₂, types, .orElse l r _, hd₁, hd₂, h, heap, v => by
+    rw [patDepthOk_orElse, Bool.and_eq_true] at h
+    have ihl := matchPatternWith_depth_eq key k d₁ d₂ types l hd₁ hd₂ h.1 heap v
+    have ihr := matchPatternWith_depth_eq key k d₁ d₂ types r hd₁ hd₂ h.2 heap v
+    simp only [matchPatternWith, ihl, ihr]
+termination_by k _ _ _ p => (k, sizeOf p)
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | (apply Prod.Lex.left; omega)
+    | (apply Prod.Lex.right; omega)
+    | (apply Prod.Lex.right; have := List.sizeOf_lt_of_mem q.2; omega)
+
+private theorem patDepthOk_of_patGlobalsOk :
+    ∀ p : Generic.Pattern F,
+      patGlobalsOk NarrowRec.narrowGlobals p = true →
+      patDepthOk 9 NarrowRec.narrowGlobals p = true
+  | .literal _, _ | .wildcard, _ | .bind _, _ => rfl
+  | .global name (some ty), h => by
+    simp only [patGlobalsOk, Bool.and_eq_true, List.contains_iff_mem] at h
+    have hg := List.all_eq_true.mp narrow_globals_depth_ok (name, ty) h.2
+    simp only [Bool.and_eq_true] at hg
+    simp only [patDepthOk, patDepthStep, Bool.and_eq_true, List.contains_iff_mem]
+    exact ⟨⟨h.1, h.2⟩, hg.2⟩
+  | .global _ none, h => by simp [patGlobalsOk] at h
+  | .load p, h | .repeat p _, h => by
+    simp only [patGlobalsOk] at h
+    exact patDepthOk_of_patGlobalsOk p h
+  | .tuple ps, h | .array ps, h | .construct _ _ ps, h | .constructAs _ _ _ ps, h
+  | .record _ ps, h => by
+    rw [patGlobalsOk, patGlobalsOkList_iff_fh] at h
+    change patDepthOkList 9 NarrowRec.narrowGlobals ps = true
+    rw [patDepthOkList_iff]
+    intro q hq
+    exact patDepthOk_of_patGlobalsOk q (h q hq)
+  | .orElse l r _, h => by
+    simp only [patGlobalsOk, Bool.and_eq_true] at h
+    rw [patDepthOk_orElse, Bool.and_eq_true]
+    exact ⟨patDepthOk_of_patGlobalsOk l h.1, patDepthOk_of_patGlobalsOk r h.2⟩
+termination_by p => sizeOf p
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | (have := List.sizeOf_lt_of_mem hq; omega)
+
+private theorem narrow_constDepth_ge : 9 ≤ NarrowRec.W.constDepth := by decide
+
+private theorem fixedHop_constDepth_ge (key : ByteArray) : 9 ≤ (W key).constDepth := by
+  have h : (W key).constDepth = MultiStarkSource.Recursion.consts.length + 3 := by
+    simp [W, program, fixedHopConsts]
+  have hlen : 9 ≤ MultiStarkSource.Recursion.consts.length + 3 := by decide
+  omega
+
+private theorem patAgree_fh_to_narrow (key : ByteArray) {types : Types} {p : Generic.Pattern F}
+    (hp : patGlobalsOk NarrowRec.narrowGlobals p = true) :
+    PatAgree (W key) NarrowRec.W types p := by
+  intro heap v
+  exact matchPatternWith_depth_eq key 9 (W key).constDepth NarrowRec.W.constDepth types p
+    (fixedHop_constDepth_ge key) narrow_constDepth_ge (patDepthOk_of_patGlobalsOk p hp) heap v
+
+mutual
+private def exprDepthOk (k : Nat) (ex : List String) (gs : List (String × Generic.Ty)) :
+    Generic.Expr F → Bool
+  | .literal _ | .var _ | .global _ none => true
+  | .global name (some ty) =>
+      match k with
+      | 0 => false
+      | k' + 1 =>
+          ty.concrete && gs.contains (name, ty) &&
+            match NarrowRec.W.constant name ty with
+            | .ok pat => patDepthOk k' gs pat
+            | .error _ => false
+  | .tuple es | .array es | .construct _ _ _ es | .constructAs _ _ _ es | .record _ es
+  | .update _ es | .builtin _ es => exprDepthOkList k ex gs es
+  | .repeat e _ | .index e _ | .slice e _ _ | .member e _ | .project e _ | .store e | .load e
+  | .hint _ e _ | .neg e | .control _ e => exprDepthOk k ex gs e
+  | .letValue p e b => patGlobalsOk gs p && exprDepthOk k ex gs e && exprDepthOk k ex gs b
+  | .binary _ l r => exprDepthOk k ex gs l && exprDepthOk k ex gs r
+  | .call name _ es =>
+      !(ex.contains name) && (name.toList.head? != some '$') && exprDepthOkList k ex gs es
+  | .matchValue e arms => exprDepthOk k ex gs e && exprDepthOkArms k ex gs arms
+
+private def exprDepthOkList (k : Nat) (ex : List String) (gs : List (String × Generic.Ty)) :
+    List (Generic.Expr F) → Bool
+  | [] => true
+  | e :: es => exprDepthOk k ex gs e && exprDepthOkList k ex gs es
+
+private def exprDepthOkArms (k : Nat) (ex : List String) (gs : List (String × Generic.Ty)) :
+    List (Generic.Pattern F × Generic.Expr F) → Bool
+  | [] => true
+  | (p, b) :: arms => patGlobalsOk gs p && exprDepthOk k ex gs b && exprDepthOkArms k ex gs arms
+end
+
+private theorem exprDepthOkList_iff {k : Nat} {ex : List String} {gs : List (String × Generic.Ty)}
+    {es : List (Generic.Expr F)} :
+    exprDepthOkList k ex gs es = true ↔ ∀ e ∈ es, exprDepthOk k ex gs e = true := by
+  induction es with
+  | nil => simp [exprDepthOkList]
+  | cons e es ih =>
+    simp only [exprDepthOkList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+private theorem exprDepthOkArms_iff {k : Nat} {ex : List String} {gs : List (String × Generic.Ty)}
+    {arms : List (Generic.Pattern F × Generic.Expr F)} :
+    exprDepthOkArms k ex gs arms = true ↔
+      ∀ a ∈ arms, patGlobalsOk gs a.1 = true ∧ exprDepthOk k ex gs a.2 = true := by
+  induction arms with
+  | nil => simp [exprDepthOkArms]
+  | cons a arms ih =>
+    rcases a with ⟨p, b⟩
+    simp only [exprDepthOkArms, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+mutual
+private theorem exprDepthOk_of_patDepthOk {ex : List String} :
+    ∀ (k : Nat) (p : Generic.Pattern F) (e : Generic.Expr F),
+      patDepthOk k NarrowRec.narrowGlobals p = true →
+      Consts.toExpr p = .ok e →
+      exprDepthOk k ex NarrowRec.narrowGlobals e = true
+  | _, .literal _, e, _, h => by
+    simp only [Consts.toExpr, pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
+  | 0, .global _ opt, _, hp, _ => by
+    cases opt <;> simp [patDepthOk, patDepthStep] at hp
+  | k + 1, .global name (some ty), e, hp, h => by
+    simp only [Consts.toExpr, pure, Except.pure, Except.ok.injEq] at h; subst h
+    simpa [patDepthOk, patDepthStep, exprDepthOk] using hp
+  | _ + 1, .global _ none, _, hp, _ => by simp [patDepthOk, patDepthStep] at hp
+  | k, .load p, e, hp, h => by
+    rw [patDepthOk_load] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hpe : Consts.toExpr p with
+    | error _ => simp [hpe] at h
+    | ok e' =>
+      rw [hpe] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      exact exprDepthOk_of_patDepthOk k p e' hp hpe
+  | k, .repeat p _, e, hp, h => by
+    rw [patDepthOk_repeat] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hpe : Consts.toExpr p with
+    | error _ => simp [hpe] at h
+    | ok e' =>
+      rw [hpe] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      exact exprDepthOk_of_patDepthOk k p e' hp hpe
+  | k, .tuple ps, e, hp, h => by
+    rw [patDepthOk_tuple, patDepthOkList_iff] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hm : ps.mapM Consts.toExpr with
+    | error _ => simp [hm] at h
+    | ok es =>
+      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      rw [exprDepthOk, exprDepthOkList_iff]
+      exact exprDepthOk_of_patDepthOk_list k ps es hp hm
+  | k, .array ps, e, hp, h => by
+    rw [patDepthOk_array, patDepthOkList_iff] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hm : ps.mapM Consts.toExpr with
+    | error _ => simp [hm] at h
+    | ok es =>
+      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      rw [exprDepthOk, exprDepthOkList_iff]
+      exact exprDepthOk_of_patDepthOk_list k ps es hp hm
+  | k, .record _ ps, e, hp, h => by
+    rw [patDepthOk_record, patDepthOkList_iff] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hm : ps.mapM Consts.toExpr with
+    | error _ => simp [hm] at h
+    | ok es =>
+      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      rw [exprDepthOk, exprDepthOkList_iff]
+      exact exprDepthOk_of_patDepthOk_list k ps es hp hm
+  | k, .construct (.named _ _) _ ps, e, hp, h => by
+    rw [patDepthOk_construct, patDepthOkList_iff] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hm : ps.mapM Consts.toExpr with
+    | error _ => simp [hm] at h
+    | ok es =>
+      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      rw [exprDepthOk, exprDepthOkList_iff]
+      exact exprDepthOk_of_patDepthOk_list k ps es hp hm
+  | k, .constructAs _ _ _ ps, e, hp, h => by
+    rw [patDepthOk_constructAs, patDepthOkList_iff] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hm : ps.mapM Consts.toExpr with
+    | error _ => simp [hm] at h
+    | ok es =>
+      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      rw [exprDepthOk, exprDepthOkList_iff]
+      exact exprDepthOk_of_patDepthOk_list k ps es hp hm
+  | _, .construct .field _ _, _, _, h | _, .construct (.param _) _ _, _, _, h
+  | _, .construct (.ptr _) _ _, _, _, h | _, .construct (.array _ _) _ _, _, _, h
+  | _, .construct (.tuple _) _ _, _, _, h | _, .orElse .., _, _, h | _, .wildcard, _, _, h
+  | _, .bind _, _, _, h => by
+    simp [Consts.toExpr, throw, throwThe, MonadExceptOf.throw] at h
+termination_by _ p _ => sizeOf p
+decreasing_by
+  all_goals simp_wf
+  all_goals omega
+
+private theorem exprDepthOk_of_patDepthOk_list {ex : List String} (k : Nat) :
+    ∀ (ps : List (Generic.Pattern F)) (es : List (Generic.Expr F)),
+      (∀ p ∈ ps, patDepthOk k NarrowRec.narrowGlobals p = true) →
+      ps.mapM Consts.toExpr = .ok es →
+      ∀ e ∈ es, exprDepthOk k ex NarrowRec.narrowGlobals e = true
+  | [], es, _, hm => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at hm
+    subst hm; intro _ h; cases h
+  | p :: ps, es, hp, hm => by
+    simp only [List.mapM_cons, bind, Except.bind] at hm
+    cases h1 : Consts.toExpr p with
+    | error _ => simp [h1] at hm
+    | ok e1 =>
+      rw [h1] at hm
+      cases h2 : ps.mapM Consts.toExpr with
+      | error _ => simp [h2] at hm
+      | ok es2 =>
+        rw [h2] at hm; simp only [pure, Except.pure, Except.ok.injEq] at hm; subst hm
+        intro e he
+        rcases List.mem_cons.mp he with rfl | he2
+        · exact exprDepthOk_of_patDepthOk k p e (hp p List.mem_cons_self) h1
+        · exact exprDepthOk_of_patDepthOk_list k ps es2
+            (fun q hq => hp q (List.mem_cons_of_mem _ hq)) h2 e he2
+termination_by ps _ => sizeOf ps
+decreasing_by
+  all_goals simp_wf
+  all_goals omega
+end
+
+private theorem exprDepthOk_of_exprOk {ex : List String} :
+    ∀ e : Generic.Expr F,
+      exprOk ex NarrowRec.narrowGlobals e = true →
+      exprDepthOk 9 ex NarrowRec.narrowGlobals e = true
+  | .literal _, _ | .var _, _ | .global _ none, _ => by simp [exprDepthOk]
+  | .global name (some ty), h => by
+    simp only [exprOk, Bool.and_eq_true, List.contains_iff_mem] at h
+    have hg := List.all_eq_true.mp narrow_globals_depth_ok (name, ty) h.2
+    simp only [Bool.and_eq_true] at hg
+    simp only [exprDepthOk, Bool.and_eq_true, List.contains_iff_mem]
+    exact ⟨⟨h.1, h.2⟩, hg.2⟩
+  | .tuple es, h | .array es, h | .construct _ _ _ es, h | .constructAs _ _ _ es, h
+  | .record _ es, h | .update _ es, h | .builtin _ es, h => by
+    rw [exprOk, exprOkList_iff_fh] at h
+    rw [exprDepthOk, exprDepthOkList_iff]
+    intro x hx; exact exprDepthOk_of_exprOk x (h x hx)
+  | .repeat e _, h | .index e _, h | .slice e _ _, h | .member e _, h | .project e _, h
+  | .store e, h | .load e, h | .hint _ e _, h | .neg e, h | .control _ e, h => by
+    simp only [exprOk] at h
+    simp only [exprDepthOk]
+    exact exprDepthOk_of_exprOk e h
+  | .letValue p e b, h => by
+    simp only [exprOk, Bool.and_eq_true] at h
+    simp only [exprDepthOk, Bool.and_eq_true]
+    exact ⟨⟨h.1.1, exprDepthOk_of_exprOk e h.1.2⟩, exprDepthOk_of_exprOk b h.2⟩
+  | .binary _ l r, h => by
+    simp only [exprOk, Bool.and_eq_true] at h
+    simp only [exprDepthOk, Bool.and_eq_true]
+    exact ⟨exprDepthOk_of_exprOk l h.1, exprDepthOk_of_exprOk r h.2⟩
+  | .call name ta es, h => by
+    simp only [exprOk, Bool.and_eq_true, exprOkList_iff_fh] at h
+    simp only [exprDepthOk, Bool.and_eq_true, exprDepthOkList_iff]
+    exact ⟨h.1, fun x hx => exprDepthOk_of_exprOk x (h.2 x hx)⟩
+  | .matchValue e arms, h => by
+    simp only [exprOk, Bool.and_eq_true, exprOkArms_iff_fh] at h
+    simp only [exprDepthOk, Bool.and_eq_true, exprDepthOkArms_iff]
+    exact ⟨exprDepthOk_of_exprOk e h.1, fun a ha => ⟨(h.2 a ha).1, exprDepthOk_of_exprOk a.2 (h.2 a ha).2⟩⟩
+termination_by e => sizeOf e
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega)
+    | (have := List.sizeOf_lt_of_mem ha; cases a; simp_all only [Prod.mk.sizeOf_spec]; omega)
+
+private theorem subClosed_of_exprDepthOk (key : ByteArray) :
+    ∀ (k : Nat) (types : Types) (e : Generic.Expr F),
+      exprDepthOk k fixedHopExcluded NarrowRec.narrowGlobals e = true →
+      SubClosed (W key) NarrowRec.W IsNarrowBase types e
+  | _, _, .literal _, _ => .literal
+  | _, _, .var _, _ => .var
+  | _, _, .global _ none, _ => .globalNone
+  | 0, _, .global _ (some _), h => by simp [exprDepthOk] at h
+  | k + 1, types, .global name (some ty), h => by
+    simp only [exprDepthOk, Bool.and_eq_true, List.contains_iff_mem] at h
+    obtain ⟨⟨hconc, hmem⟩, hpat⟩ := h
+    have hsub := ty_subst_of_concrete_fh types ty hconc
+    cases hN : NarrowRec.W.constant name ty with
+    | error _ => simp [hN] at hpat
+    | ok pat =>
+      rw [hN] at hpat
+      have hF : (W key).constant name ty = .ok pat := (constant_narrowGlobals key hmem).trans hN
+      refine .global (fun p hp => by rw [hsub] at hp ⊢; rw [hF] at hp; cases hp; exact hN) ?_
+      intro pat' body hp hto
+      rw [hsub, hF] at hp; cases hp
+      exact subClosed_of_exprDepthOk key k [] body (exprDepthOk_of_patDepthOk k pat body hpat hto)
+  | k, types, .tuple es, h => by
+    rw [exprDepthOk, exprDepthOkList_iff] at h
+    exact .tuple fun x hx => subClosed_of_exprDepthOk key k types x (h x hx)
+  | k, types, .array es, h => by
+    rw [exprDepthOk, exprDepthOkList_iff] at h
+    exact .array fun x hx => subClosed_of_exprDepthOk key k types x (h x hx)
+  | k, types, .repeat e _, h => .repeat (subClosed_of_exprDepthOk key k types e h)
+  | k, types, .index e _, h => .index (subClosed_of_exprDepthOk key k types e h)
+  | k, types, .slice e _ _, h => .slice (subClosed_of_exprDepthOk key k types e h)
+  | k, types, .construct _ _ _ es, h => by
+    rw [exprDepthOk, exprDepthOkList_iff] at h
+    exact .construct fun x hx => subClosed_of_exprDepthOk key k types x (h x hx)
+  | k, types, .constructAs _ _ _ es, h => by
+    rw [exprDepthOk, exprDepthOkList_iff] at h
+    exact .constructAs fun x hx => subClosed_of_exprDepthOk key k types x (h x hx)
+  | k, types, .record _ es, h => by
+    rw [exprDepthOk, exprDepthOkList_iff] at h
+    exact .record fun x hx => subClosed_of_exprDepthOk key k types x (h x hx)
+  | k, types, .member e _, h => .member (subClosed_of_exprDepthOk key k types e h)
+  | k, types, .update _ es, h => by
+    rw [exprDepthOk, exprDepthOkList_iff] at h
+    exact .update fun x hx => subClosed_of_exprDepthOk key k types x (h x hx)
+  | k, types, .builtin _ es, h => by
+    rw [exprDepthOk, exprDepthOkList_iff] at h
+    exact .builtin fun x hx => subClosed_of_exprDepthOk key k types x (h x hx)
+  | k, types, .project e _, h => .project (subClosed_of_exprDepthOk key k types e h)
+  | k, types, .letValue p e b, h => by
+    simp only [exprDepthOk, Bool.and_eq_true] at h
+    exact .letValue (patAgree_fh_to_narrow key h.1.1)
+      (subClosed_of_exprDepthOk key k types e h.1.2)
+      (subClosed_of_exprDepthOk key k types b h.2)
+  | k, types, .store e, h => .store (subClosed_of_exprDepthOk key k types e h)
+  | k, types, .load e, h => .load (subClosed_of_exprDepthOk key k types e h)
+  | k, types, .hint _ e _, h => .hint (subClosed_of_exprDepthOk key k types e h)
+  | k, types, .neg e, h => .neg (subClosed_of_exprDepthOk key k types e h)
+  | k, types, .binary _ l r, h => by
+    simp only [exprDepthOk, Bool.and_eq_true] at h
+    exact .binary (subClosed_of_exprDepthOk key k types l h.1)
+      (subClosed_of_exprDepthOk key k types r h.2)
+  | k, types, .call name _ es, h => by
+    simp only [exprDepthOk, Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, exprDepthOkList_iff] at h
+    have hne : name ∉ fixedHopExcluded := fun hm =>
+      Bool.noConfusion (h.1.1.symm.trans (List.contains_iff_mem.mpr hm))
+    exact .call (isNarrowBase_instanceName hne h.1.2)
+      fun x hx => subClosed_of_exprDepthOk key k types x (h.2 x hx)
+  | k, types, .matchValue e arms, h => by
+    simp only [exprDepthOk, Bool.and_eq_true, exprDepthOkArms_iff] at h
+    exact .matchValue (subClosed_of_exprDepthOk key k types e h.1)
+      (fun a ha => patAgree_fh_to_narrow key (h.2 a ha).1)
+      (fun a ha => subClosed_of_exprDepthOk key k types a.2 (h.2 a ha).2)
+  | k, types, .control _ e, h => .control (subClosed_of_exprDepthOk key k types e h)
+termination_by k _ e => (k, sizeOf e)
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | (apply Prod.Lex.left; omega)
+    | (apply Prod.Lex.right; omega)
+    | (apply Prod.Lex.right; have := List.sizeOf_lt_of_mem hx; omega)
+    | (apply Prod.Lex.right; have := List.sizeOf_lt_of_mem ha; cases a; simp_all only [Prod.mk.sizeOf_spec]; omega)
+
+private theorem subClosed_constantExpr (key : ByteArray) :
+    ∀ c : Constant F, SubClosed (W key) NarrowRec.W IsNarrowBase [] (constantExpr c)
+  | .field _ => by simp only [constantExpr]; exact .literal
+  | .ptr _ a => Empty.elim a
+  | .tuple vs => by
+    simp only [constantExpr]
+    refine .tuple fun e he => ?_
+    obtain ⟨v, hv, rfl⟩ := List.mem_map.mp he
+    exact subClosed_constantExpr key v
+  | .construct _ _ vs => by
+    simp only [constantExpr]
+    refine .construct fun e he => ?_
+    obtain ⟨v, hv, rfl⟩ := List.mem_map.mp he
+    exact subClosed_constantExpr key v
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals have := List.sizeOf_lt_of_mem hv; omega
+
+private theorem added_in_excluded :
+    addedFunctions.all (fun f => fixedHopExcluded.contains f.name) = true := by decide +kernel
+
+theorem sourceFunction?_fixedHop_eq_narrow (key : ByteArray) {name : String}
+    (hB : IsNarrowBase name) :
+    (program key).sourceFunction? name = NarrowRec.program.sourceFunction? name := by
+  unfold Generic.Program.sourceFunction?
+  simp only [bind, Option.bind]
+  cases hsym : (Instance.ofSymbol name).toOption with
+  | none => rfl
+  | some k =>
+    have hBk := hB.ok
+    simp only [hsym] at hBk
+    have hff : (program key).findFunction? k.name = NarrowRec.program.findFunction? k.name := by
+      unfold Generic.Program.findFunction?
+      dsimp only [program, functions, NarrowRec.program]
+      rw [List.find?_append]
+      cases h1 : NarrowRec.functions.find? (·.name == k.name) with
+      | some f => rfl
+      | none =>
+        rw [List.find?_eq_none.mpr]
+        · rfl
+        · intro f hf heq
+          have heq' : f.name = k.name := beq_iff_eq.mp heq
+          have hin := List.contains_iff_mem.mp (List.all_eq_true.mp added_in_excluded f hf)
+          exact hBk (heq' ▸ hin)
+    dsimp only
+    rw [hff]
+
+private theorem map_name_ne_fixedHop {name : String} (hB : IsNarrowBase name) :
+    name ≠ "FixedHop::key_word" ∧ name ≠ "FixedHop::key_digest_bytes" := by
+  have hBk := hB.ok
+  constructor <;> intro h <;> subst h
+  · have hsym : Instance.ofSymbol "FixedHop::key_word" = .ok ⟨"FixedHop::key_word", []⟩ :=
+      Instance.ofSymbol_symbol ⟨"FixedHop::key_word", []⟩ (fun _ => head_ne_of_bytes (by decide +kernel))
+    rw [hsym] at hBk
+    simp [Except.toOption, fixedHopExcluded] at hBk
+  · have hsym : Instance.ofSymbol "FixedHop::key_digest_bytes" =
+        .ok ⟨"FixedHop::key_digest_bytes", []⟩ :=
+      Instance.ofSymbol_symbol ⟨"FixedHop::key_digest_bytes", []⟩
+        (fun _ => head_ne_of_bytes (by decide +kernel))
+    rw [hsym] at hBk
+    simp [Except.toOption, fixedHopExcluded] at hBk
+
+/-- **One-way sub-world embedding `NarrowFixedHop.W key → NarrowRec.W`** for EVERY `key : ByteArray`
+on all 432 base functions and 10 base maps (`IsNarrowBase`), preserving call traces identically. -/
+theorem fixedHop_to_narrow_subWorld (key : ByteArray) :
+    SubWorld (W key) NarrowRec.W IsNarrowBase := by
+  refine ⟨?_, fun _ _ h => h, ?_⟩
+  · intro name hB args triple hprep
+    simp only [W, NarrowRec.W, NarrowRec.source, Source.world, sourceWorld] at hprep ⊢
+    rw [sourceFunction?_fixedHop_eq_narrow key hB] at hprep
+    cases hsf : NarrowRec.program.sourceFunction? name with
+    | some sf =>
+      rw [hsf] at hprep
+      exact hprep
+    | none =>
+      rw [hsf] at hprep
+      obtain ⟨h1, h2⟩ := map_name_ne_fixedHop hB
+      rwa [lookupMap_of_ne_fixedHop key h1 h2] at hprep
+  · intro name hB args types locals expr hprep
+    simp only [W] at hprep
+    rw [sourceFunction?_fixedHop_eq_narrow key hB] at hprep
+    cases hsf : NarrowRec.program.sourceFunction? name with
+    | some sf =>
+      rw [hsf] at hprep
+      dsimp only at hprep
+      unfold SourceFunction.prepare at hprep
+      split at hprep
+      · simp only [Except.ok.injEq, Prod.mk.injEq] at hprep
+        obtain ⟨rfl, -, rfl⟩ := hprep
+        simp only [Generic.Program.sourceFunction?, bind, Option.bind] at hsf
+        cases hsym : (Instance.ofSymbol name).toOption with
+        | none => simp [hsym] at hsf
+        | some k =>
+          rw [hsym] at hsf
+          dsimp only at hsf
+          cases hff : NarrowRec.program.findFunction? k.name with
+          | none => simp [hff] at hsf
+          | some f =>
+            rw [hff] at hsf
+            dsimp only at hsf
+            cases hargs : (arguments f.typeParams k.types).toOption with
+            | none => simp [hargs] at hsf
+            | some ts =>
+              simp only [hargs, pure, Option.some.injEq] at hsf
+              have hmem : f ∈ NarrowRec.functions := List.mem_of_find?_eq_some hff
+              have hok := List.all_eq_true.mp narrow_all_exprOk_fixedHop f hmem
+              have hbody : sf.body = f.body := by rw [← hsf]
+              rw [hbody]
+              exact subClosed_of_exprDepthOk key 9 _ f.body (exprDepthOk_of_exprOk f.body hok)
+      · cases hprep
+    | none =>
+      rw [hsf] at hprep
+      dsimp only at hprep
+      cases hl : lookupMap (coreTables key) name args with
+      | error _ => simp [hl, bind, Except.bind] at hprep
+      | ok c =>
+        simp only [hl, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hprep
+        obtain ⟨rfl, -, rfl⟩ := hprep
+        exact subClosed_constantExpr key c
+
+/-- Transfer any observed derivation of a base callee (`IsNarrowBase`, including
+`StarkVerifier::verify_batch_at` and `Blake3::hash`) from `NarrowFixedHop.W key` into `NarrowRec.W`
+with identical call trace `cs`. -/
+theorem fixedHop_to_narrow_obs (key : ByteArray) {name : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn (W key) name args h r h' cs) (hB : IsNarrowBase name) :
+    ObsFn NarrowRec.W name args h r h' cs :=
+  ObsFn.transferSub (fixedHop_to_narrow_subWorld key) ob hB
+
+/-- Transfer any shared callee (`IsNarrowBase` ∧ `IsNarrowShared`) from `NarrowFixedHop.W key`
+directly into `MultiStarkSource.Aggregate.W` with identical call trace `cs`. -/
+theorem fixedHop_to_aggr_obs (key : ByteArray) {name : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn (W key) name args h r h' cs)
+    (hB : IsNarrowBase name) (hS : IsNarrowShared name) :
+    ObsFn MultiStarkSource.Aggregate.W name args h r h' cs :=
+  narrow_to_aggr_obs (fixedHop_to_narrow_obs key ob hB) hS
+
+/-- Transfer `Blake3::hash` from `NarrowFixedHop.W key` directly into
+`MultiStarkSource.Aggregate.W` (closing the `Blake3Narrow` delta via `narrow_blake3_hash_to_aggr`). -/
+theorem fixedHop_blake3_hash_to_aggr (key : ByteArray) {inp r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (ob : ObsFn (W key) "Blake3::hash" [inp] h r h' cs) :
+    ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [inp] h r h' cs :=
+  narrow_blake3_hash_to_aggr (fixedHop_to_narrow_obs key ob
+    (isNarrowBase_of_contains "Blake3::hash" (by decide +kernel) (by decide +kernel)))
+
+end NarrowFixedHop
+
+/-! ## Section 3: Refinement of Fixed-Hop Helpers (`key_stream`, `skip_bytes`, `key_digest`,
+`CompressWrap::statement_bytes`, and shared `fixedHopVerifyTail`) -/
+
+section FixedHopHelpers
+
+open StarkWire CompressWrapPure RecursionEntryPure Refine.Lenient
+open WireBridge (ofBytes byteListLen_ofBytes digest8OfWords packDigest8_blake3Pure_eq)
+open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
+open Ix.Cert.MultiStark (Fp)
+open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
+open MultiStarkSource.Aggregate.Leaf (Stream byteV byteV_ofNat stream_nil_snoc stream_cons_snoc
+  u8_fromFields)
+open MultiStarkSource.Aggregate.Sample (stream_mono)
+open Refine.StarkHash (cvV b3_w4_onto_refines b3_flatten_onto_refines)
+open Refine.StarkVerifier (b8_onto_refines)
+open Refine.Aggregation (digestWV pack_hash_spec)
+
+/-! ### 3.1 Basic `ObsExpr`/`ObsArgs` inversion helpers in `NarrowFixedHop.W key` -/
+
+private theorem fh_obsFn_function_inv {key : ByteArray} {name : String} {sf : SourceFunction F}
+    (hfn : (NarrowFixedHop.program key).sourceFunction? name = some sf)
+    (free : ControlLower.hasControl sf.body = false)
+    {args : List (SourceValue F)} {before after : Heap F} {result : SourceValue F}
+    {calls : List (Call F)}
+    (h : ObsFn (NarrowFixedHop.W key) name args before result after calls) :
+    ObsExpr (NarrowFixedHop.W key) sf.types ((sf.params.map Prod.fst).zip args) sf.body
+      before result after calls := by
+  have hprep : ∀ {t l b}, (NarrowFixedHop.W key).prepare name args = .ok (t, l, b) →
+      t = sf.types ∧ l = (sf.params.map Prod.fst).zip args ∧ b = sf.body := by
+    intro t l b hp
+    simp only [NarrowFixedHop.W, hfn, SourceFunction.prepare] at hp
+    split at hp
+    · simp only [Except.ok.injEq, Prod.mk.injEq] at hp
+      exact ⟨hp.1.symm, hp.2.1.symm, hp.2.2.symm⟩
+    · cases hp
+  cases h with
+  | intro prepared body =>
+    obtain ⟨rfl, rfl, rfl⟩ := hprep prepared
+    exact body
+  | returned prepared body =>
+    obtain ⟨-, -, rfl⟩ := hprep prepared
+    exact (body.hasControl free).elim
+
+private theorem fh_transfer_aggr (key : ByteArray) {name : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn (NarrowFixedHop.W key) name args h r h' cs)
+    (hneF : NarrowFixedHop.fixedHopExcluded.contains name = false := by decide +kernel)
+    (hneN : NarrowRecElab.narrowExcluded.contains name = false := by decide +kernel)
+    (hh : name.toByteArray.data.toList.head? ≠ some 36 := by decide +kernel) :
+    ObsFn MultiStarkSource.Aggregate.W name args h r h' cs :=
+  NarrowFixedHop.fixedHop_to_aggr_obs key ob
+    (NarrowFixedHop.isNarrowBase_of_contains name hneF hh)
+    (isNarrowShared_of_contains name hneN hh)
+
+private theorem fh_obsArgs_cons_lit {key : ByteArray} {locals : Environment F Nat} {x : F}
+    {es : List (Generic.Expr F)} {vs : List (SourceValue F)} {h h' : Heap F} {cs : List (Call F)}
+    (a : ObsArgs (NarrowFixedHop.W key) [] locals (.literal x :: es) h vs h' cs) :
+    ∃ vs', vs = .field x :: vs' ∧ ObsArgs (NarrowFixedHop.W key) [] locals es h vs' h' cs := by
+  obtain ⟨_, vs', _, _, _, rfl, dl, a', rfl⟩ := a.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
+  exact ⟨vs', rfl, a'⟩
+
+private theorem fh_obsArgs_cons_var {key : ByteArray} {locals : Environment F Nat} {x : String}
+    {v : SourceValue F} {es : List (Generic.Expr F)} {vs : List (SourceValue F)}
+    {h h' : Heap F} {cs : List (Call F)}
+    (a : ObsArgs (NarrowFixedHop.W key) [] locals (.var x :: es) h vs h' cs)
+    (hx : locals.find? (·.1 == x) = some (x, v)) :
+    ∃ vs', vs = v :: vs' ∧ ObsArgs (NarrowFixedHop.W key) [] locals es h vs' h' cs := by
+  obtain ⟨_, vs', _, _, _, rfl, dv, a', rfl⟩ := a.cons_inv
+  obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+  rw [hx] at lv
+  obtain ⟨rfl⟩ := Option.some.inj (congrArg (Option.map Prod.snd) lv)
+  exact ⟨vs', rfl, a'⟩
+
+private theorem fh_obsArgs_cons_index_var {key : ByteArray} {locals : Environment F Nat}
+    {x : String} {xs : List (SourceValue F)} {i : Nat} {v : SourceValue F}
+    {es : List (Generic.Expr F)} {vs : List (SourceValue F)} {h h' : Heap F} {cs : List (Call F)}
+    (a : ObsArgs (NarrowFixedHop.W key) [] locals (.index (.var x) i :: es) h vs h' cs)
+    (hx : locals.find? (·.1 == x) = some (x, .tuple xs))
+    (hi : xs[i]? = some v) :
+    ∃ vs', vs = v :: vs' ∧ ObsArgs (NarrowFixedHop.W key) [] locals es h vs' h' cs := by
+  obtain ⟨_, vs', _, _, _, rfl, di, a', rfl⟩ := a.cons_inv
+  obtain ⟨_, dv, hp⟩ := di.index_inv
+  obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+  rw [hx] at lv
+  obtain ⟨rfl⟩ := Option.some.inj (congrArg (Option.map Prod.snd) lv)
+  simp only [projectValue, hi, pure, Except.pure, Except.ok.injEq] at hp
+  subst hp
+  exact ⟨vs', rfl, a'⟩
+
+private theorem fh_constant_u8_byte (key : ByteArray) (name : String) (b : Nat)
+    (hrec : Consts.lookup MultiStarkSource.Recursion.consts name = .ok (.literal (b : F))) :
+    (NarrowFixedHop.W key).constant name .field = .ok (.literal (b : F)) := by
+  have hfind : Consts.lookup (NarrowFixedHop.program key).consts name = .ok (.literal (b : F)) := by
+    unfold Consts.lookup at hrec ⊢
+    dsimp only [NarrowFixedHop.program]
+    rw [List.find?_append]
+    cases hf : MultiStarkSource.Recursion.consts.find? (·.name == name) with
+    | none => simp [hf] at hrec
+    | some c =>
+      rw [hf] at hrec
+      exact hrec
+  unfold NarrowFixedHop.W
+  dsimp only
+  have helab : elaborateConst (NarrowFixedHop.program key) name .field = .ok (.literal (b : F)) := by
+    unfold elaborateConst
+    rw [hfind]
+    with_unfolding_all rfl
+  simp only [helab, Except.mapError]
+
+private theorem fh_obsArgs_cons_global_byte {key : ByteArray} {locals : Environment F Nat}
+    {name : String} {b : Nat} {es : List (Generic.Expr F)} {vs : List (SourceValue F)}
+    {h h' : Heap F} {cs : List (Call F)}
+    (a : ObsArgs (NarrowFixedHop.W key) [] locals (.global name (some .field) :: es) h vs h' cs)
+    (hrec : Consts.lookup MultiStarkSource.Recursion.consts name = .ok (.literal (b : F)) := by
+      simp only [Nat.cast_ofNat, Nat.cast_zero]; rfl) :
+    ∃ vs', vs = .field (b : F) :: vs' ∧
+      ObsArgs (NarrowFixedHop.W key) [] locals es h vs' h' cs := by
+  obtain ⟨_, vs', _, _, _, rfl, dg, a', rfl⟩ := a.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dg.global_literal_inv
+    (by simpa [Generic.Ty.subst] using fh_constant_u8_byte key name b hrec)
+  exact ⟨vs', rfl, a'⟩
+
+private theorem fh_matchPattern_pair_bind_inv {key : ByteArray} {h : Heap F} {n1 n2 : String}
+    {v : SourceValue F} {bs : Environment F Nat}
+    (mt : (NarrowFixedHop.W key).matchPattern [] h (.tuple [.bind n1, .bind n2]) v = .ok (some bs)) :
+    ∃ v1 v2, v = .tuple [v1, v2] ∧ bs = [(n1, v1), (n2, v2)] := by
+  obtain ⟨vs, hv, hlen, ml⟩ := matchPattern_tuple_inv mt
+  rcases vs with _ | ⟨v1, _ | ⟨v2, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml
+  exact ⟨v1, v2, hv, ml.symm⟩
+
+private theorem fh_hint_pair_fields {enums} {c : Aiur.Constant F}
+    (ht : hasType enums (.tuple [.field, .field]) c = true) :
+    ∃ x1 x2 : F, (c.toValue : SourceValue F) = .tuple [.field x1, .field x2] := by
+  have hty : c.type = .tuple [.field, .field] := by
+    simp only [hasType, Bool.and_eq_true, decide_eq_true_eq] at ht
+    exact ht.1
+  cases c with
+  | field _ => simp [Value.type] at hty
+  | ptr _ a => exact Empty.elim a
+  | construct _ _ _ => simp [Value.type] at hty
+  | tuple xs =>
+    rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨_, _⟩⟩⟩ <;> simp [Value.type] at hty
+    cases x with
+    | field a =>
+      cases y with
+      | field b => exact ⟨a, b, by simp [Constant.toValue, Value.mapAddress]⟩
+      | ptr _ e => exact Empty.elim e
+      | tuple _ => simp [Value.type] at hty
+      | construct _ _ _ => simp [Value.type] at hty
+    | ptr _ e => exact Empty.elim e
+    | tuple _ => simp [Value.type] at hty
+    | construct _ _ _ => simp [Value.type] at hty
+
+private theorem fh_let_hint_pair_inv {key : ByteArray} {locals : Environment F Nat}
+    {n1 n2 ch : String} {k0 k1 : F} {rest : Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr (NarrowFixedHop.W key) [] locals
+      (.letValue (.tuple [.bind n1, .bind n2])
+        (.hint (.tuple [.field, .field]) (.tuple [.literal k0, .literal k1]) ch)
+        rest) h r h' cs) :
+    ∃ (x1 x2 : F),
+      ObsExpr (NarrowFixedHop.W key) [] ((n1, .field x1) :: (n2, .field x2) :: locals) rest h r h' cs := by
+  obtain ⟨_, _, _, _, _, dh, mt, drest, hc⟩ := d.letValue_inv
+  obtain ⟨_, c, dk, ht, rfl⟩ := dh.hint_inv
+  obtain ⟨_, ak, rfl⟩ := dk.tuple_inv
+  obtain ⟨_, rfl, ak1⟩ := fh_obsArgs_cons_lit ak
+  obtain ⟨_, rfl, ak2⟩ := fh_obsArgs_cons_lit ak1
+  obtain ⟨rfl, rfl, rfl⟩ := ak2.nil_inv
+  simp only [NarrowFixedHop.W, Generic.Ty.subst, Generic.Ty.toCore, List.map] at ht
+  obtain ⟨x1, x2, hcv⟩ := fh_hint_pair_fields ht
+  rw [hcv] at mt
+  obtain ⟨_, _, hvs, rfl⟩ := fh_matchPattern_pair_bind_inv mt
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hvs
+  obtain ⟨rfl, rfl⟩ := hvs
+  subst hc
+  exact ⟨x1, x2, drest⟩
+
+private theorem fh_let_read_byte_stream_inv {key : ByteArray} {locals : Environment F Nat}
+    {outName idxName lenName : String} {tag xidx xlen : F} {rest : Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr (NarrowFixedHop.W key) [] locals
+      (.letValue (.bind outName)
+        (.call "StarkIO::read_byte_stream" (some []) [.literal tag, .var idxName, .var lenName])
+        rest) h r h' cs)
+    (hIdx : locals.find? (·.1 == idxName) = some (idxName, .field xidx))
+    (hLen : locals.find? (·.1 == lenName) = some (lenName, .field xlen)) :
+    ∃ (bytes : SourceValue F) (m : Heap F) (cs1 cs2 : List (Call F)),
+      ObsFn MultiStarkSource.Aggregate.W "StarkIO::read_byte_stream"
+        [.field tag, .field xidx, .field xlen] h bytes m cs1 ∧
+      ObsExpr (NarrowFixedHop.W key) [] ((outName, bytes) :: locals) rest m r h' cs2 ∧
+      cs1 ⊆ cs ∧ cs2 ⊆ cs := by
+  obtain ⟨bytes, m, _, _, cs2, dc, mt, drest, hc⟩ := d.letValue_inv
+  obtain ⟨_, _, _, cs1, ac, ev, hca⟩ := dc.call_inv
+  obtain ⟨_, rfl, aa1⟩ := fh_obsArgs_cons_lit ac
+  obtain ⟨_, rfl, aa2⟩ := fh_obsArgs_cons_var aa1 hIdx
+  obtain ⟨_, rfl, aa3⟩ := fh_obsArgs_cons_var aa2 hLen
+  obtain ⟨rfl, rfl, rfl⟩ := aa3.nil_inv
+  rw [instanceName_plain_some] at ev
+  have hmt := matchPattern_bind_inv mt
+  subst hmt
+  exact ⟨bytes, m, cs1, cs2, fh_transfer_aggr key ev, drest,
+    fun c hc' => by simp [hc, hca, hc'], fun c hc' => by simp [hc, hc']⟩
+
+private theorem fh_digest8OfWords_of_digestWV_eq {a : Digest8} {w : Digest32Words}
+    (h : IxVM.Refinement.digestValue a = digestWV w) :
+    digest8OfWords w = a := by
+  simp only [IxVM.Refinement.digestValue, digestWV, Refine.natV, List.ofFn_succ,
+    List.ofFn_zero, Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at h
+  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
+  funext i
+  fin_cases i
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h0.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h1.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h2.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h3.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h4.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h5.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h6.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h7.symm
+
+private theorem fh_repBytes_nil_of_load_nil {h : Heap F} {bs : ByteList} {v : SourceValue F}
+    (hb : Refine.RepBytes h bs v)
+    (ld : loadValue h v = .ok (.construct IxVM.Refinement.byteStreamEnum "Nil" [])) :
+    bs = .nil := by
+  obtain ⟨l, rfl, hstr⟩ := hb
+  cases hstr with
+  | nil _ => rfl
+  | cons cell _ _ => simp [loadValue, cell] at ld
+
+private theorem fh_digest8_eq_zero_of_repeat {a : Digest8}
+    (h : IxVM.Refinement.digestValue a = .tuple (List.replicate 8 (.field 0))) :
+    a = fun _ => 0 := by
+  simp only [IxVM.Refinement.digestValue, List.ofFn_succ, List.ofFn_zero, List.replicate,
+    Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at h
+  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
+  funext i
+  fin_cases i <;> assumption
+
+/-! ### 3.2 Fixed-table map call inversions (`FixedHop::key_word`, `FixedHop::key_digest_bytes`) -/
+
+private theorem constantExpr_hasControl :
+    ∀ c : Aiur.Constant F, ControlLower.hasControl (constantExpr c) = false
+  | .field _ => by simp [constantExpr, ControlLower.hasControl]
+  | .ptr _ a => Empty.elim a
+  | .tuple xs => by
+    simp only [constantExpr, ControlLower.hasControl, List.any_eq_false, List.mem_map, id_eq]
+    rintro _ ⟨_, ⟨v, hv, rfl⟩, rfl⟩
+    simp [constantExpr_hasControl v]
+  | .construct _ _ xs => by
+    simp only [constantExpr, ControlLower.hasControl, List.any_eq_false, List.mem_map, id_eq]
+    rintro _ ⟨_, ⟨v, hv, rfl⟩, rfl⟩
+    simp [constantExpr_hasControl v]
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals have := List.sizeOf_lt_of_mem hv; omega
+
+private theorem fh_obs_constant_inv (world : World F) (value : Aiur.Constant F)
+    {types : Types} {locals : Environment F Nat} {before after : Heap F}
+    {result : SourceValue F} {calls : List (Call F)}
+    (h : ObsExpr world types locals (constantExpr value) before result after calls) :
+    result = value.toValue ∧ after = before := by
+  have children (values : List (Aiur.Constant F))
+      (smaller : ∀ v ∈ values, sizeOf v < sizeOf value) :
+      ∀ {results : List (SourceValue F)} {before after : Heap F} {calls : List (Call F)},
+        ObsArgs world types locals (values.map constantExpr) before results after calls →
+          results = values.map (Value.mapAddress Empty.elim) ∧ after = before := by
+    induction values with
+    | nil => intro _ _ _ _ h; obtain ⟨rfl, rfl, _⟩ := h.nil_inv; exact ⟨rfl, rfl⟩
+    | cons v vs ih =>
+      intro _ _ _ _ h
+      rw [List.map_cons] at h
+      obtain ⟨_, _, _, _, _, rfl, head, tail, _⟩ := h.cons_inv
+      obtain ⟨rfl, rfl⟩ := fh_obs_constant_inv world v head
+      obtain ⟨rfl, rfl⟩ := ih (fun x hx => smaller x (by simp [hx])) tail
+      exact ⟨rfl, rfl⟩
+  cases value with
+  | field x =>
+    simp only [constantExpr] at h
+    obtain ⟨rfl, rfl, _⟩ := h.literal_inv
+    exact ⟨by simp [Constant.toValue, Value.mapAddress], rfl⟩
+  | ptr _ a => exact Empty.elim a
+  | tuple values =>
+    simp only [constantExpr] at h
+    obtain ⟨results, items, rfl⟩ := h.tuple_inv
+    obtain ⟨rfl, rfl⟩ := children values
+      (by intros; simp_wf; have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega) items
+    exact ⟨by simp [Constant.toValue, Value.mapAddress], rfl⟩
+  | construct name ctor values =>
+    simp only [constantExpr] at h
+    cases h with
+    | construct items =>
+      obtain ⟨rfl, rfl⟩ := children values
+        (by intros; simp_wf; have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega) items
+      exact ⟨by simp [Constant.toValue, Value.mapAddress, instanceName, Generic.Instance.symbol], rfl⟩
+termination_by sizeOf value
+decreasing_by exact smaller _ (by simp)
+
+private theorem fh_obsFn_map_inv {key : ByteArray} {name : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (hfn : (NarrowFixedHop.program key).sourceFunction? name = none)
+    (ob : ObsFn (NarrowFixedHop.W key) name args h r h' cs) :
+    ∃ row : Aiur.Constant F,
+      lookupMap (NarrowFixedHop.coreTables key) name args = .ok row ∧
+      r = row.toValue ∧ h' = h := by
+  cases ob with
+  | intro hprep d =>
+    simp only [NarrowFixedHop.W, hfn, bind, Except.bind, pure, Except.pure] at hprep
+    cases hl : lookupMap (NarrowFixedHop.coreTables key) name args with
+    | error _ => simp [hl] at hprep
+    | ok row =>
+      simp only [hl, Except.ok.injEq, Prod.mk.injEq] at hprep
+      obtain ⟨rfl, rfl, rfl⟩ := hprep
+      obtain ⟨rfl, rfl⟩ := fh_obs_constant_inv (NarrowFixedHop.W key) row d
+      exact ⟨row, rfl, rfl, rfl⟩
+  | returned hprep d =>
+    simp only [NarrowFixedHop.W, hfn, bind, Except.bind, pure, Except.pure] at hprep
+    cases hl : lookupMap (NarrowFixedHop.coreTables key) name args with
+    | error _ => simp [hl] at hprep
+    | ok row =>
+      simp only [hl, Except.ok.injEq, Prod.mk.injEq] at hprep
+      obtain ⟨rfl, rfl, rfl⟩ := hprep
+      exact (d.hasControl (constantExpr_hasControl row)).elim
+
+private theorem constant_toValue_field (x : F) :
+    Constant.toValue (Value.field x : Aiur.Constant F) = (.field x : SourceValue F) := by
+  simp [Constant.toValue, Value.mapAddress]
+
+private theorem constant_toValue_tuple (xs : List (Aiur.Constant F)) :
+    Constant.toValue (Value.tuple xs : Aiur.Constant F) =
+      (Value.tuple (xs.map Constant.toValue) : SourceValue F) := by
+  simp [Constant.toValue, Value.mapAddress]
+
+/-- **`FixedHop::key_word(i)`** returns the exact 4 bytes of word `i` of `padded key` and leaves
+the heap unchanged (for any `key.size < 2 ^ 64` and `i < words key`). -/
+theorem fixedHop_key_word_spec {key : ByteArray} (hsz : key.size < 2 ^ 64) {i : Nat}
+    (hi : i < NarrowFixedHop.words key) {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn (NarrowFixedHop.W key) "FixedHop::key_word" [.field (i : F)] h r h' cs) :
+    h' = h ∧
+      r = .tuple [
+        byteV ((NarrowFixedHop.padded key).get! (4 * i)),
+        byteV ((NarrowFixedHop.padded key).get! (4 * i + 1)),
+        byteV ((NarrowFixedHop.padded key).get! (4 * i + 2)),
+        byteV ((NarrowFixedHop.padded key).get! (4 * i + 3))] := by
+  obtain ⟨row, hlook, rfl, rfl⟩ :=
+    fh_obsFn_map_inv (NarrowFixedHop.key_word_sourceFunction?_none key) ob
+  obtain ⟨map, k, hfind, -, -, hconst, hmem, -⟩ := Aiur.lookupMap_spec hlook
+  rw [NarrowFixedHop.findMap?_key_word key] at hfind
+  cases hfind
+  rw [NarrowFixedHop.mapRows_key_word key] at hmem
+  have hk : k = .tuple [.field (i : F)] := by
+    have h' : (Constant.toValue (Value.tuple [Value.field (i : F)] : Aiur.Constant F) : SourceValue F).toConstant? =
+        some (.tuple [.field (i : F)]) := Aiur.Constant.toConstant_toValue _
+    simp only [constant_toValue_tuple, constant_toValue_field, List.map] at h'
+    rw [h'] at hconst
+    exact (Option.some.inj hconst).symm
+  subst hk
+  have hzip : (NarrowFixedHop.keyInputsRows key).zip (NarrowFixedHop.keyValuesRows key) =
+      (List.range (NarrowFixedHop.words key)).map (fun (idx : Nat) =>
+        (Value.tuple [.field (idx : F)],
+         Value.tuple ((List.range 4).map fun j =>
+           .field (((NarrowFixedHop.padded key).get! (4 * idx + j)).toNat : F)))) := by
+    unfold NarrowFixedHop.keyInputsRows NarrowFixedHop.keyValuesRows
+    generalize List.range (NarrowFixedHop.words key) = l
+    induction l with
+    | nil => rfl
+    | cons x xs ih => exact congrArg (_ :: ·) ih
+  rw [hzip, List.mem_map] at hmem
+  obtain ⟨idx, hidxMem, hpair⟩ := hmem
+  have hidxW : idx < NarrowFixedHop.words key := List.mem_range.mp hidxMem
+  simp only [Prod.mk.injEq, Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at hpair
+  obtain ⟨hidxEq, rfl⟩ := hpair
+  have hmod := NarrowFixedHop.words_lt_modulus hsz
+  have heqIdx : idx = i :=
+    Refine.natCast_inj (by unfold Refine.Canon; omega) (by unfold Refine.Canon; omega) hidxEq
+  subst heqIdx
+  refine ⟨rfl, ?_⟩
+  simp [constant_toValue_tuple, constant_toValue_field, List.range_succ, byteV]
+
+/-- **`FixedHop::key_digest_bytes()`** returns the exact 32 bytes of `keyDigestBytes key`
+(`(Blake3.Pure.hash key).val`) and leaves the heap unchanged. -/
+theorem fixedHop_key_digest_bytes_spec (key : ByteArray) {h h' : Heap F} {r : SourceValue F}
+    {cs : List (Call F)}
+    (ob : ObsFn (NarrowFixedHop.W key) "FixedHop::key_digest_bytes" [] h r h' cs) :
+    h' = h ∧ r = .tuple ((NarrowFixedHop.keyDigestBytes key).data.toList.map byteV) := by
+  obtain ⟨row, hlook, rfl, rfl⟩ :=
+    fh_obsFn_map_inv (NarrowFixedHop.key_digest_bytes_sourceFunction?_none key) ob
+  obtain ⟨map, k, hfind, -, -, -, hmem, -⟩ := Aiur.lookupMap_spec hlook
+  rw [NarrowFixedHop.findMap?_key_digest_bytes key] at hfind
+  cases hfind
+  rw [NarrowFixedHop.mapRows_key_digest_bytes key] at hmem
+  simp only [List.mem_singleton, Prod.mk.injEq] at hmem
+  obtain ⟨-, rfl⟩ := hmem
+  refine ⟨rfl, ?_⟩
+  simp [NarrowFixedHop.keyDigestOutputRow, constant_toValue_tuple, constant_toValue_field,
+    List.map_map, Function.comp, byteV]
+
+/-! ### 3.3 `UInt32::from_fields` identity spec via `IxVM.source.world` -/
+
+private def u32FromFieldsNames : List String :=
+  multistark_closure% "UInt32::from_fields"
+
+private theorem u32FromFields_agree :
+    MultiStarkSource.Transfer.Agree MultiStarkSource.Aggregate.W IxVM.source.world
+      (· ∈ u32FromFieldsNames) :=
+  MultiStarkSource.Transfer.agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
+
+private theorem u32_from_fields_id_ixvm {v0 v1 v2 v3 r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn IxVM.source.world "UInt32::from_fields" [.tuple [v0, v1, v2, v3]] h r h') :
+    h' = h ∧ r = .tuple [v0, v1, v2, v3] := by
+  have body := ev.function_inv IxVM.UInt32.from_fields.lookup
+    (by simp [IxVM.UInt32.from_fields, ControlLower.hasControl])
+  simp only [IxVM.UInt32.from_fields, List.map, List.zip] at body
+  obtain ⟨_, _, _, d3, mt4, d5⟩ := body.letValue_inv
+  obtain ⟨_, _, args8, callee9⟩ := d3.call_inv
+  obtain ⟨_, _, _, rfl, d13, args14⟩ := args8.cons_inv
+  obtain ⟨_, d15, hp0⟩ := d13.index_inv
+  obtain ⟨l15, rfl⟩ := d15.var_inv
+  simp at l15
+  subst l15
+  simp only [projectValue, List.getElem?_cons_zero, pure, Except.pure, Except.ok.injEq] at hp0
+  subst hp0
+  obtain ⟨_, _, _, rfl, d19, args20⟩ := args14.cons_inv
+  obtain ⟨_, d21, hp1⟩ := d19.index_inv
+  obtain ⟨l21, rfl⟩ := d21.var_inv
+  simp at l21
+  subst l21
+  simp only [projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero, pure, Except.pure,
+    Except.ok.injEq] at hp1
+  subst hp1
+  obtain ⟨rfl, rfl⟩ := args20.nil_inv
+  rw [instanceName_plain_some] at callee9
+  obtain ⟨rfl, rfl, -, -, -, -, -, -⟩ := IxVM.Refinement.Deserialize.u8FromFields_eval_inv callee9
+  obtain ⟨ys22, hp23, hl24, ml25⟩ := matchPattern_tuple_inv mt4
+  rcases ys22 with _ | ⟨y26, _ | ⟨y27, _ | ⟨_, _⟩⟩⟩ <;> simp at hl24
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp23
+  rcases hp23 with ⟨rfl, rfl⟩
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml25
+  subst ml25
+  obtain ⟨_, _, _, d31, mt32, d33⟩ := d5.letValue_inv
+  obtain ⟨_, _, args36, callee37⟩ := d31.call_inv
+  obtain ⟨_, _, _, rfl, d41, args42⟩ := args36.cons_inv
+  obtain ⟨_, d43, hp2⟩ := d41.index_inv
+  obtain ⟨l43, rfl⟩ := d43.var_inv
+  simp at l43
+  subst l43
+  simp only [projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero, pure, Except.pure,
+    Except.ok.injEq] at hp2
+  subst hp2
+  obtain ⟨_, _, _, rfl, d47, args48⟩ := args42.cons_inv
+  obtain ⟨_, d49, hp3⟩ := d47.index_inv
+  obtain ⟨l49, rfl⟩ := d49.var_inv
+  simp at l49
+  subst l49
+  simp only [projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero, pure, Except.pure,
+    Except.ok.injEq] at hp3
+  subst hp3
+  obtain ⟨rfl, rfl⟩ := args48.nil_inv
+  rw [instanceName_plain_some] at callee37
+  obtain ⟨rfl, rfl, -, -, -, -, -, -⟩ := IxVM.Refinement.Deserialize.u8FromFields_eval_inv callee37
+  obtain ⟨ys50, hp51, hl52, ml53⟩ := matchPattern_tuple_inv mt32
+  rcases ys50 with _ | ⟨y54, _ | ⟨y55, _ | ⟨_, _⟩⟩⟩ <;> simp at hl52
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp51
+  rcases hp51 with ⟨rfl, rfl⟩
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml53
+  subst ml53
+  obtain ⟨_, aOut, rfl⟩ := d33.array_inv
+  obtain ⟨_, _, _, rfl, db0, aOut1⟩ := aOut.cons_inv
+  obtain ⟨lb0, rfl⟩ := db0.var_inv
+  simp at lb0
+  obtain ⟨_, _, _, rfl, db1, aOut2⟩ := aOut1.cons_inv
+  obtain ⟨lb1, rfl⟩ := db1.var_inv
+  simp at lb1
+  obtain ⟨_, _, _, rfl, db2, aOut3⟩ := aOut2.cons_inv
+  obtain ⟨lb2, rfl⟩ := db2.var_inv
+  simp at lb2
+  obtain ⟨_, _, _, rfl, db3, aOut4⟩ := aOut3.cons_inv
+  obtain ⟨lb3, rfl⟩ := db3.var_inv
+  simp at lb3
+  obtain ⟨rfl, rfl⟩ := aOut4.nil_inv
+  subst lb0 lb1 lb2 lb3
+  exact ⟨rfl, rfl⟩
+
+private theorem fh_u32_from_fields_id (key : ByteArray) {v0 v1 v2 v3 r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (ob : ObsFn (NarrowFixedHop.W key) "UInt32::from_fields" [.tuple [v0, v1, v2, v3]] h r h' cs) :
+    h' = h ∧ r = .tuple [v0, v1, v2, v3] := by
+  have evA : EvalFn MultiStarkSource.Aggregate.W "UInt32::from_fields" [.tuple [v0, v1, v2, v3]] h r h' :=
+    (fh_transfer_aggr key ob).erase
+  have evI := MultiStarkSource.Transfer.EvalFn.transfer u32FromFields_agree evA (by decide +kernel)
+  exact u32_from_fields_id_ixvm evI
+
+/-! ### 3.4 `FixedHop::key_stream`, `FixedHop::skip_bytes`, and `FixedHop::key_digest` -/
+
+private theorem padded_drop_take_step (key : ByteArray) {idx rem : Nat}
+    (hbd : idx + (rem + 1) ≤ NarrowFixedHop.words key) :
+    ((NarrowFixedHop.padded key).data.toList.drop (4 * idx)).take (4 * (rem + 1)) =
+      (NarrowFixedHop.padded key).get! (4 * idx) ::
+      (NarrowFixedHop.padded key).get! (4 * idx + 1) ::
+      (NarrowFixedHop.padded key).get! (4 * idx + 2) ::
+      (NarrowFixedHop.padded key).get! (4 * idx + 3) ::
+      ((NarrowFixedHop.padded key).data.toList.drop (4 * (idx + 1))).take (4 * rem) := by
+  have hlen : (NarrowFixedHop.padded key).data.toList.length = 4 * NarrowFixedHop.words key := by
+    rw [Array.length_toList]
+    exact (NarrowFixedHop.padded_size key).trans (NarrowFixedHop.four_mul_words key).symm
+  have hget : ∀ k (hk : k < (NarrowFixedHop.padded key).data.toList.length),
+      (NarrowFixedHop.padded key).data.toList[k] = (NarrowFixedHop.padded key).get! k := by
+    intro k hk
+    have hk' : k < (NarrowFixedHop.padded key).data.size := by rwa [Array.length_toList] at hk
+    change (NarrowFixedHop.padded key).data[k]'hk' = (NarrowFixedHop.padded key).get! k
+    unfold ByteArray.get!
+    exact (getElem!_pos (NarrowFixedHop.padded key).data k hk').symm
+  have hstep : ∀ (l : List UInt8) (k n : Nat) (hk : k < l.length),
+      (l.drop k).take (n + 1) = l[k] :: (l.drop (k + 1)).take n := by
+    intro l k n hk
+    rw [List.drop_eq_getElem_cons hk, List.take_succ_cons]
+  have h0 : 4 * idx < (NarrowFixedHop.padded key).data.toList.length := by omega
+  have h1 : 4 * idx + 1 < (NarrowFixedHop.padded key).data.toList.length := by omega
+  have h2 : 4 * idx + 2 < (NarrowFixedHop.padded key).data.toList.length := by omega
+  have h3 : 4 * idx + 3 < (NarrowFixedHop.padded key).data.toList.length := by omega
+  have hrw : 4 * (rem + 1) = 4 * rem + 4 := by omega
+  rw [hrw, hstep _ _ _ h0, hstep _ _ _ h1, hstep _ _ _ h2, hstep _ _ _ h3,
+    hget _ h0, hget _ h1, hget _ h2, hget _ h3]
+  have h4 : 4 * idx + 1 + 1 + 1 + 1 = 4 * (idx + 1) := by omega
+  rw [h4]
+
+private theorem fixedHop_key_stream_noControl :
+    ControlLower.hasControl NarrowFixedHop.FixedHop.key_stream.body = false := by decide +kernel
+
+/-- **`FixedHop::key_stream(idx, rem)`** allocates a valid byte stream holding bytes
+`[4*idx .. 4*(idx+rem))` of `padded key` and extends the heap. -/
+theorem fixedHop_key_stream_spec {key : ByteArray} (hsz : key.size < 2 ^ 64) :
+    ∀ (rem idx : Nat), idx + rem ≤ NarrowFixedHop.words key →
+      ∀ {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)},
+      ObsFn (NarrowFixedHop.W key) "FixedHop::key_stream"
+        [.field (idx : F), .field (rem : F)] h r h' cs →
+      Heap.Extends h h' ∧
+        Stream h' (((NarrowFixedHop.padded key).data.toList.drop (4 * idx)).take (4 * rem)) r
+  | 0, idx, _, h, h', r, cs, ob => by
+    have body := fh_obsFn_function_inv (NarrowFixedHop.key_stream_lookup key)
+      fixedHop_key_stream_noControl ob
+    simp only [NarrowFixedHop.FixedHop.key_stream, List.map, List.zip] at body
+    obtain ⟨_, _, _, _, _, _, dv, hsel, dbr, _⟩ := body.matchValue_inv
+    obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+    simp at lv
+    subst lv
+    rcases selectArm_literal_inv hsel with ⟨_, rfl, rfl⟩ | ⟨hne, _⟩
+    · obtain ⟨_, _, dc, rfl, rfl⟩ := dbr.store_inv
+      obtain ⟨_, ac, rfl⟩ := dc.construct_inv
+      obtain ⟨rfl, rfl, rfl⟩ := ac.nil_inv
+      rw [MultiStarkSource.Aggregate.Leaf.node_instance]
+      refine ⟨Heap.Extends.snoc _ _, ?_⟩
+      simpa using stream_nil_snoc _
+    · exact absurd (by simp) hne
+  | rem + 1, idx, hbd, h, h', r, cs, ob => by
+    have body := fh_obsFn_function_inv (NarrowFixedHop.key_stream_lookup key)
+      fixedHop_key_stream_noControl ob
+    simp only [NarrowFixedHop.FixedHop.key_stream, List.map, List.zip] at body
+    obtain ⟨_, _, _, _, _, _, dv, hsel, dbr, _⟩ := body.matchValue_inv
+    obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+    simp at lv
+    subst lv
+    have hremNe : ((rem : F) + 1) ≠ 0 := by
+      intro hz
+      have hz' : ((rem + 1 : Nat) : F) = ((0 : Nat) : F) := by push_cast; exact hz
+      have hmod := NarrowFixedHop.words_lt_modulus hsz
+      have h0 : rem + 1 = 0 :=
+        Refine.natCast_inj (by unfold Refine.Canon; omega) (by unfold Refine.Canon; decide) hz'
+      omega
+    rcases selectArm_literal_inv hsel with ⟨heq0, _, _⟩ | ⟨_, hsel2⟩
+    · exact absurd (Value.field.inj heq0) hremNe
+    · simp only [SourceSemantics.selectArm, matchPattern_wildcard, bind, Except.bind, pure, Except.pure,
+        Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at hsel2
+      obtain ⟨rfl, rfl⟩ := hsel2
+      -- 1. let w = FixedHop::key_word(index)
+      obtain ⟨wV, m1, _, _, _, dw, mtw, d1, _⟩ := dbr.letValue_inv
+      obtain ⟨_, _, _, _, aw, evKw, _⟩ := dw.call_inv
+      obtain ⟨_, rfl, aw1⟩ := fh_obsArgs_cons_var aw rfl
+      obtain ⟨rfl, rfl, rfl⟩ := aw1.nil_inv
+      rw [instanceName_plain_some] at evKw
+      obtain ⟨rfl, rfl⟩ := fixedHop_key_word_spec hsz (by omega : idx < NarrowFixedHop.words key) evKw
+      have hmtw := matchPattern_bind_inv mtw; subst hmtw
+      -- 2. let (b0, b1) = UInt8::from_fields(w[0], w[1])
+      obtain ⟨_, m2, _, _, _, db01, mtb01, d2, _⟩ := d1.letValue_inv
+      obtain ⟨_, _, _, _, ab01, evU01, _⟩ := db01.call_inv
+      obtain ⟨_, rfl, ab01a⟩ := fh_obsArgs_cons_index_var ab01 rfl rfl
+      obtain ⟨_, rfl, ab01b⟩ := fh_obsArgs_cons_index_var ab01a rfl rfl
+      obtain ⟨rfl, rfl, rfl⟩ := ab01b.nil_inv
+      rw [instanceName_plain_some] at evU01
+      obtain ⟨a0, a1, ha0, ha1, hr01, rfl⟩ := u8_fromFields (fh_transfer_aggr key evU01).erase
+      rw [hr01, ← ha0, ← ha1] at mtb01
+      obtain ⟨_, _, hvs01, rfl⟩ := fh_matchPattern_pair_bind_inv mtb01
+      simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hvs01
+      obtain ⟨rfl, rfl⟩ := hvs01
+      -- 3. let (b2, b3) = UInt8::from_fields(w[2], w[3])
+      obtain ⟨_, m3, _, _, _, db23, mtb23, d3, _⟩ := d2.letValue_inv
+      obtain ⟨_, _, _, _, ab23, evU23, _⟩ := db23.call_inv
+      obtain ⟨_, rfl, ab23a⟩ := fh_obsArgs_cons_index_var ab23 rfl rfl
+      obtain ⟨_, rfl, ab23b⟩ := fh_obsArgs_cons_index_var ab23a rfl rfl
+      obtain ⟨rfl, rfl, rfl⟩ := ab23b.nil_inv
+      rw [instanceName_plain_some] at evU23
+      obtain ⟨a2, a3, ha2, ha3, hr23, rfl⟩ := u8_fromFields (fh_transfer_aggr key evU23).erase
+      rw [hr23, ← ha2, ← ha3] at mtb23
+      obtain ⟨_, _, hvs23, rfl⟩ := fh_matchPattern_pair_bind_inv mtb23
+      simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hvs23
+      obtain ⟨rfl, rfl⟩ := hvs23
+      -- 4. let tail = FixedHop::key_stream(index + 1, remaining - 1)
+      obtain ⟨tailV, m4, _, _, _, dt, mtt, d4, _⟩ := d3.letValue_inv
+      obtain ⟨_, _, _, _, atc, evRec, _⟩ := dt.call_inv
+      obtain ⟨_, _, _, _, _, rfl, dadd, atc1, _⟩ := atc.cons_inv
+      obtain ⟨_, _, _, _, _, daddL, daddR, hopAdd, _⟩ := dadd.binary_inv
+      obtain ⟨lIdx, rfl, rfl⟩ := daddL.var_inv
+      simp at lIdx
+      subst lIdx
+      obtain ⟨rfl, rfl, rfl⟩ := daddR.literal_inv
+      simp only [evalBinOp, Except.ok.injEq] at hopAdd
+      subst hopAdd
+      obtain ⟨_, _, _, _, _, rfl, dsub, atc2, _⟩ := atc1.cons_inv
+      obtain ⟨_, _, _, _, _, dsubL, dsubR, hopSub, _⟩ := dsub.binary_inv
+      obtain ⟨lRem, rfl, rfl⟩ := dsubL.var_inv
+      simp at lRem
+      subst lRem
+      obtain ⟨rfl, rfl, rfl⟩ := dsubR.literal_inv
+      simp only [evalBinOp, Except.ok.injEq] at hopSub
+      subst hopSub
+      obtain ⟨rfl, rfl, rfl⟩ := atc2.nil_inv
+      rw [instanceName_plain_some] at evRec
+      have hidxCast : (idx : F) + 1 = ((idx + 1 : Nat) : F) := by push_cast; ring
+      have hremCast : ((rem : F) + 1) - 1 = (rem : F) := by ring
+      rw [hidxCast, hremCast] at evRec
+      obtain ⟨extRec, hTail⟩ :=
+        fixedHop_key_stream_spec hsz rem (idx + 1) (by omega) evRec
+      have hmtt := matchPattern_bind_inv mtt; subst hmtt
+      -- 5. Four nested `Cons` stores
+      obtain ⟨_, _, dCons0, rfl, rfl⟩ := d4.store_inv
+      obtain ⟨_, aCons0, rfl⟩ := dCons0.construct_inv
+      obtain ⟨_, rfl, aCons0a⟩ := fh_obsArgs_cons_var aCons0 rfl
+      obtain ⟨_, _, _, _, _, rfl, dSt1, aCons0b, _⟩ := aCons0a.cons_inv
+      obtain ⟨rfl, rfl, rfl⟩ := aCons0b.nil_inv
+      obtain ⟨_, _, dCons1, rfl, rfl⟩ := dSt1.store_inv
+      obtain ⟨_, aCons1, rfl⟩ := dCons1.construct_inv
+      obtain ⟨_, rfl, aCons1a⟩ := fh_obsArgs_cons_var aCons1 rfl
+      obtain ⟨_, _, _, _, _, rfl, dSt2, aCons1b, _⟩ := aCons1a.cons_inv
+      obtain ⟨rfl, rfl, rfl⟩ := aCons1b.nil_inv
+      obtain ⟨_, _, dCons2, rfl, rfl⟩ := dSt2.store_inv
+      obtain ⟨_, aCons2, rfl⟩ := dCons2.construct_inv
+      obtain ⟨_, rfl, aCons2a⟩ := fh_obsArgs_cons_var aCons2 rfl
+      obtain ⟨_, _, _, _, _, rfl, dSt3, aCons2b, _⟩ := aCons2a.cons_inv
+      obtain ⟨rfl, rfl, rfl⟩ := aCons2b.nil_inv
+      obtain ⟨_, _, dCons3, rfl, rfl⟩ := dSt3.store_inv
+      obtain ⟨_, aCons3, rfl⟩ := dCons3.construct_inv
+      obtain ⟨_, rfl, aCons3a⟩ := fh_obsArgs_cons_var aCons3 rfl
+      obtain ⟨_, rfl, aCons3b⟩ := fh_obsArgs_cons_var aCons3a rfl
+      obtain ⟨rfl, rfl, rfl⟩ := aCons3b.nil_inv
+      rw [MultiStarkSource.Aggregate.Leaf.node_instance]
+      refine ⟨extRec.trans ((Heap.Extends.snoc _ _).trans ((Heap.Extends.snoc _ _).trans
+        ((Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _)))), ?_⟩
+      rw [padded_drop_take_step key hbd]
+      simp only [Value.type]
+      exact stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc hTail)))
+
+private theorem fixedHop_skip_bytes_noControl :
+    ControlLower.hasControl NarrowFixedHop.FixedHop.skip_bytes.body = false := by decide +kernel
+
+/-- **`FixedHop::skip_bytes(stream, k)`** drops exactly `k` leading bytes from a byte stream
+without modifying the heap (for any `k < Refine.p`). -/
+theorem fixedHop_skip_bytes_spec (key : ByteArray) :
+    ∀ (k : Nat), k < Refine.p →
+      ∀ {l : List UInt8} {s r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      Stream h l s →
+      ObsFn (NarrowFixedHop.W key) "FixedHop::skip_bytes" [s, .field (k : F)] h r h' cs →
+      h' = h ∧ k ≤ l.length ∧ Stream h (l.drop k) r
+  | 0, _, l, s, r, h, h', cs, hs, ob => by
+    have body := fh_obsFn_function_inv (NarrowFixedHop.skip_bytes_lookup key)
+      fixedHop_skip_bytes_noControl ob
+    simp only [NarrowFixedHop.FixedHop.skip_bytes, List.map, List.zip] at body
+    obtain ⟨_, _, _, _, _, _, dv, hsel, dbr, _⟩ := body.matchValue_inv
+    obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+    simp at lv
+    subst lv
+    rcases selectArm_literal_inv hsel with ⟨_, rfl, rfl⟩ | ⟨hne, _⟩
+    · obtain ⟨ls, rfl, rfl⟩ := dbr.var_inv
+      simp at ls
+      subst ls
+      exact ⟨rfl, Nat.zero_le _, by simpa using hs⟩
+    · exact absurd (by simp) hne
+  | k + 1, hk, l, s, r, h, h', cs, hs, ob => by
+    have body := fh_obsFn_function_inv (NarrowFixedHop.skip_bytes_lookup key)
+      fixedHop_skip_bytes_noControl ob
+    simp only [NarrowFixedHop.FixedHop.skip_bytes, List.map, List.zip] at body
+    obtain ⟨_, _, _, _, _, _, dv, hsel, dbr, _⟩ := body.matchValue_inv
+    obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+    simp at lv
+    subst lv
+    have hkNe : ((k : F) + 1) ≠ 0 := by
+      intro hz
+      have hz' : ((k + 1 : Nat) : F) = ((0 : Nat) : F) := by push_cast; exact hz
+      have h0 : k + 1 = 0 :=
+        Refine.natCast_inj (by unfold Refine.Canon; omega) (by unfold Refine.Canon; decide) hz'
+      omega
+    rcases selectArm_literal_inv hsel with ⟨heq0, _, _⟩ | ⟨_, hsel2⟩
+    · exact absurd (Value.field.inj heq0) hkNe
+    · simp only [SourceSemantics.selectArm, matchPattern_wildcard, bind, Except.bind, pure, Except.pure,
+        Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at hsel2
+      obtain ⟨rfl, rfl⟩ := hsel2
+      obtain ⟨_, _, _, _, _, dl, mt, drec, _⟩ := dbr.letValue_inv
+      obtain ⟨_, dvs, hld⟩ := dl.load_inv
+      obtain ⟨lvs, rfl, rfl⟩ := dvs.var_inv
+      simp at lvs
+      subst lvs
+      obtain ⟨vs2, hv2, hlen2, ml2⟩ := matchPattern_construct_inv mt
+      rcases vs2 with _ | ⟨vByte, _ | ⟨vRest, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen2
+      rw [constructorName_named, MultiStarkSource.Aggregate.Leaf.node_instance] at hv2
+      subst hv2
+      simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml2
+      subst ml2
+      cases hs with
+      | nil hcell => simp [loadValue, hcell] at hld
+      | cons hcell hhead htail =>
+        simp only [loadValue, hcell, bind, Except.bind] at hld
+        split at hld
+        · cases hld
+        · simp only [pure, Except.pure, Except.ok.injEq, Value.construct.injEq, List.cons.injEq,
+            true_and, and_true] at hld
+          obtain ⟨_, rfl⟩ := hld
+          obtain ⟨_, _, _, _, arec, evRec, _⟩ := drec.call_inv
+          obtain ⟨_, rfl, arec1⟩ := fh_obsArgs_cons_var arec rfl
+          obtain ⟨_, _, _, _, _, rfl, dsub, arec2, _⟩ := arec1.cons_inv
+          obtain ⟨_, _, _, _, _, dsubL, dsubR, hopSub, _⟩ := dsub.binary_inv
+          obtain ⟨lCnt, rfl, rfl⟩ := dsubL.var_inv
+          simp at lCnt
+          subst lCnt
+          obtain ⟨rfl, rfl, rfl⟩ := dsubR.literal_inv
+          simp only [evalBinOp, Except.ok.injEq] at hopSub
+          subst hopSub
+          obtain ⟨rfl, rfl, rfl⟩ := arec2.nil_inv
+          rw [instanceName_plain_some] at evRec
+          have hkCast : ((k : F) + 1) - 1 = (k : F) := by ring
+          rw [hkCast] at evRec
+          obtain ⟨rfl, hle, hst⟩ := fixedHop_skip_bytes_spec key k (by omega) htail evRec
+          exact ⟨rfl, Nat.succ_le_succ hle, by simpa using hst⟩
+
+/-- **Combined fixed-table key stream recovery**: `FixedHop::skip_bytes(FixedHop::key_stream(0, KEY_WORDS), KEY_OFFSET)`
+yields an exact `Refine.RepBytes` of `key.data.toList` for any `key.size < 2 ^ 64`. -/
+theorem fixedHop_key_bytes_spec {key : ByteArray} (hsz : key.size < 2 ^ 64)
+    {s1 s2 : SourceValue F} {h m1 m2 : Heap F} {cs1 cs2 : List (Call F)}
+    (obStream : ObsFn (NarrowFixedHop.W key) "FixedHop::key_stream"
+      [.field 0, .field (NarrowFixedHop.words key : F)] h s1 m1 cs1)
+    (obSkip : ObsFn (NarrowFixedHop.W key) "FixedHop::skip_bytes"
+      [s1, .field (NarrowFixedHop.pad key : F)] m1 s2 m2 cs2) :
+    Heap.Extends h m2 ∧ m2 = m1 ∧ Refine.RepBytes m2 (ofBytes key.data.toList) s2 := by
+  have obStream' : ObsFn (NarrowFixedHop.W key) "FixedHop::key_stream"
+      [.field ((0 : Nat) : F), .field (NarrowFixedHop.words key : F)] h s1 m1 cs1 := by
+    simpa using obStream
+  obtain ⟨ext1, hst1⟩ := fixedHop_key_stream_spec hsz (NarrowFixedHop.words key) 0 (by omega) obStream'
+  have htake : ((NarrowFixedHop.padded key).data.toList.drop (4 * 0)).take
+      (4 * NarrowFixedHop.words key) = (NarrowFixedHop.padded key).data.toList := by
+    simp only [Nat.mul_zero, List.drop_zero]
+    apply List.take_of_length_le
+    rw [Array.length_toList]
+    have h1 : (NarrowFixedHop.padded key).data.size = NarrowFixedHop.pad key + key.size :=
+      NarrowFixedHop.padded_size key
+    have h2 := NarrowFixedHop.four_mul_words key
+    omega
+  rw [htake] at hst1
+  obtain ⟨rfl, -, hst2⟩ :=
+    fixedHop_skip_bytes_spec key (NarrowFixedHop.pad key) (NarrowFixedHop.pad_lt_modulus key) hst1 obSkip
+  rw [NarrowFixedHop.padded_drop_pad key] at hst2
+  exact ⟨ext1, rfl, key.data.toList, rfl, hst2⟩
+
+/-! ### 3.5 `FixedHop::key_digest` exact recovery of `cvV (blake3HashBytes (ofBytes key.data.toList))` -/
+
+private theorem fh_obsArgs_cons_u32_word {key : ByteArray} {locals : Environment F Nat}
+    {bs : List UInt8} {k : Nat} {es : List (Generic.Expr F)} {vs : List (SourceValue F)}
+    {h h' : Heap F} {cs : List (Call F)}
+    (a : ObsArgs (NarrowFixedHop.W key) [] locals
+      (.call "UInt32::from_fields" (some [])
+        [.array [.index (.var "d") (4 * k), .index (.var "d") (4 * k + 1),
+                 .index (.var "d") (4 * k + 2), .index (.var "d") (4 * k + 3)]] :: es)
+      h vs h' cs)
+    (hd : locals.find? (·.1 == "d") = some ("d", .tuple (bs.map byteV)))
+    (hk : 4 * k + 3 < bs.length) :
+    ∃ vs' cs', vs = .tuple [
+        byteV (bs[4 * k]'(by omega)), byteV (bs[4 * k + 1]'(by omega)),
+        byteV (bs[4 * k + 2]'(by omega)), byteV (bs[4 * k + 3]'(by omega))] :: vs' ∧
+      ObsArgs (NarrowFixedHop.W key) [] locals es h vs' h' cs' := by
+  obtain ⟨_, vs', _, _, cs', rfl, dc, a', _⟩ := a.cons_inv
+  obtain ⟨_, _, _, _, ac, evU32, _⟩ := dc.call_inv
+  obtain ⟨_, _, _, _, _, rfl, darr, ac1, _⟩ := ac.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := ac1.nil_inv
+  obtain ⟨_, aarr, rfl⟩ := darr.array_inv
+  have hget : ∀ j (hj : j < bs.length), (bs.map byteV)[j]? = some (byteV (bs[j]'hj)) := by
+    intro j hj; simp [hj]
+  obtain ⟨_, rfl, aarr1⟩ := fh_obsArgs_cons_index_var aarr hd (hget (4 * k) (by omega))
+  obtain ⟨_, rfl, aarr2⟩ := fh_obsArgs_cons_index_var aarr1 hd (hget (4 * k + 1) (by omega))
+  obtain ⟨_, rfl, aarr3⟩ := fh_obsArgs_cons_index_var aarr2 hd (hget (4 * k + 2) (by omega))
+  obtain ⟨_, rfl, aarr4⟩ := fh_obsArgs_cons_index_var aarr3 hd (hget (4 * k + 3) (by omega))
+  obtain ⟨rfl, rfl, rfl⟩ := aarr4.nil_inv
+  rw [instanceName_plain_some] at evU32
+  obtain ⟨rfl, rfl⟩ := fh_u32_from_fields_id key evU32
+  exact ⟨vs', cs', rfl, a'⟩
+
+private theorem cvV_eq_bytes_words (D : Digest32) :
+    let bs := (CompressWrapSpec.digest32ToBytes D).toList
+    have hbs : bs.length = 32 := by simp [bs]
+    cvV D = .tuple [
+      .tuple [byteV (bs[0]'(by omega)), byteV (bs[1]'(by omega)),
+              byteV (bs[2]'(by omega)), byteV (bs[3]'(by omega))],
+      .tuple [byteV (bs[4]'(by omega)), byteV (bs[5]'(by omega)),
+              byteV (bs[6]'(by omega)), byteV (bs[7]'(by omega))],
+      .tuple [byteV (bs[8]'(by omega)), byteV (bs[9]'(by omega)),
+              byteV (bs[10]'(by omega)), byteV (bs[11]'(by omega))],
+      .tuple [byteV (bs[12]'(by omega)), byteV (bs[13]'(by omega)),
+              byteV (bs[14]'(by omega)), byteV (bs[15]'(by omega))],
+      .tuple [byteV (bs[16]'(by omega)), byteV (bs[17]'(by omega)),
+              byteV (bs[18]'(by omega)), byteV (bs[19]'(by omega))],
+      .tuple [byteV (bs[20]'(by omega)), byteV (bs[21]'(by omega)),
+              byteV (bs[22]'(by omega)), byteV (bs[23]'(by omega))],
+      .tuple [byteV (bs[24]'(by omega)), byteV (bs[25]'(by omega)),
+              byteV (bs[26]'(by omega)), byteV (bs[27]'(by omega))],
+      .tuple [byteV (bs[28]'(by omega)), byteV (bs[29]'(by omega)),
+              byteV (bs[30]'(by omega)), byteV (bs[31]'(by omega))]] := by
+  intro bs hbs
+  simp only [cvV, IxVM.Refinement.Ingress.vecV, IxVM.Refinement.Ingress.wv,
+    IxVM.Refinement.Ingress.w4, List.ofFn_succ, List.ofFn_zero,
+    CompressWrapSpec.digest32ToBytes, _root_.Blake3.Pure.cvBytes,
+    Vector.getElem_toList, Vector.getElem_ofFn, bs, byteV]
+  rfl
+
+private theorem fixedHop_key_digest_noControl :
+    ControlLower.hasControl NarrowFixedHop.FixedHop.key_digest.body = false := by decide +kernel
+
+/-- **`FixedHop::key_digest()`** returns the exact mirror chaining value
+`cvV (blake3HashBytes (ofBytes key.data.toList))` and leaves the heap unchanged. -/
+theorem fixedHop_key_digest_spec {key : ByteArray} (hsz : key.size < 2 ^ 64)
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn (NarrowFixedHop.W key) "FixedHop::key_digest" [] h r h' cs) :
+    h' = h ∧ r = cvV (blake3HashBytes (ofBytes key.data.toList)) := by
+  have body := fh_obsFn_function_inv (NarrowFixedHop.key_digest_lookup key)
+    fixedHop_key_digest_noControl ob
+  simp only [NarrowFixedHop.FixedHop.key_digest, List.map, List.zip] at body
+  obtain ⟨_, _, _, _, _, dd, mtd, darr, _⟩ := body.letValue_inv
+  obtain ⟨_, _, _, _, ad, evKdb, _⟩ := dd.call_inv
+  obtain ⟨rfl, rfl, rfl⟩ := ad.nil_inv
+  rw [instanceName_plain_some] at evKdb
+  obtain ⟨rfl, rfl⟩ := fixedHop_key_digest_bytes_spec key evKdb
+  have hmtd := matchPattern_bind_inv mtd; subst hmtd
+  obtain ⟨_, aOut, rfl⟩ := darr.array_inv
+  have hlen : (NarrowFixedHop.keyDigestBytes key).data.toList.length = 32 := by
+    rw [Array.length_toList]; exact NarrowFixedHop.keyDigestBytes_size key
+  obtain ⟨_, _, rfl, a1⟩ := fh_obsArgs_cons_u32_word (k := 0) aOut rfl (by omega)
+  obtain ⟨_, _, rfl, a2⟩ := fh_obsArgs_cons_u32_word (k := 1) a1 rfl (by omega)
+  obtain ⟨_, _, rfl, a3⟩ := fh_obsArgs_cons_u32_word (k := 2) a2 rfl (by omega)
+  obtain ⟨_, _, rfl, a4⟩ := fh_obsArgs_cons_u32_word (k := 3) a3 rfl (by omega)
+  obtain ⟨_, _, rfl, a5⟩ := fh_obsArgs_cons_u32_word (k := 4) a4 rfl (by omega)
+  obtain ⟨_, _, rfl, a6⟩ := fh_obsArgs_cons_u32_word (k := 5) a5 rfl (by omega)
+  obtain ⟨_, _, rfl, a7⟩ := fh_obsArgs_cons_u32_word (k := 6) a6 rfl (by omega)
+  obtain ⟨_, _, rfl, a8⟩ := fh_obsArgs_cons_u32_word (k := 7) a7 rfl (by omega)
+  obtain ⟨rfl, rfl, rfl⟩ := a8.nil_inv
+  have hpure : (NarrowFixedHop.keyDigestBytes key).data.toList =
+      (CompressWrapSpec.digest32ToBytes (blake3HashBytes (ofBytes key.data.toList))).toList := by
+    have hlenB : byteListLen (ofBytes key.data.toList) ≤ 1024 * 2 ^ 64 := by
+      rw [byteListLen_ofBytes, Array.length_toList]
+      exact Nat.le_trans (le_of_lt hsz) (by decide)
+    have hb3 := CompressWrapSpec.blake3HashBytes_eq_pure
+      (Refine.Transcript.validBytes_ofBytes key.data.toList) hlenB
+    rw [Refine.Transcript.toUInt8List_ofBytes] at hb3
+    rw [hb3]
+    simp [NarrowFixedHop.keyDigestBytes, _root_.Blake3.Pure.hash, Vector.toList]
+  refine ⟨rfl, ?_⟩
+  rw [cvV_eq_bytes_words]
+  simp only [hpure]
+
+/-! ### 3.6 `CompressWrap::statement_bytes` refinement to `StarkWire.statementPreimage` -/
+
+private theorem compressWrap_statement_bytes_noControl :
+    ControlLower.hasControl NarrowFixedHop.CompressWrap.statement_bytes.body = false := by decide +kernel
+
+private theorem statementDomainOnto_eq_b8_b8_w4 (tail : ByteList) :
+    u64BytesOnto ⟨105, 120, 47, 99, 111, 109, 112, 114⟩
+      (u64BytesOnto ⟨101, 115, 115, 45, 119, 114, 97, 112⟩
+        (u32Onto (UInt32.ofNat (47 + 256 * 118 + 65536 * 49 + 16777216 * 0)) tail)) =
+      statementDomainOnto tail := rfl
+
+private theorem wv_domain_tail :
+    IxVM.Refinement.Ingress.wv (UInt32.ofNat (47 + 256 * 118 + 65536 * 49 + 16777216 * 0)) =
+      .tuple [.field ((47 : Nat) : F), .field ((118 : Nat) : F),
+              .field ((49 : Nat) : F), .field ((0 : Nat) : F)] := by
+  simp [IxVM.Refinement.Ingress.wv, IxVM.Refinement.Ingress.w4, _root_.Blake3.Pure.wordBytes]
+
+/-- **`CompressWrap::statement_bytes(key_digest, claims_digest)`** allocates an exact byte stream
+holding the 84-byte `statementPreimage kd cd` (`"ix/compress-wrap/v1\0" ‖ kd ‖ cd`). -/
+theorem compressWrap_statement_bytes_spec (key : ByteArray) {kd cd : Digest32}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn (NarrowFixedHop.W key) "CompressWrap::statement_bytes" [cvV kd, cvV cd] h r h' cs) :
+    Heap.Extends h h' ∧ Refine.RepBytes h' (statementPreimage kd cd) r := by
+  have body := fh_obsFn_function_inv (NarrowFixedHop.statement_bytes_lookup key)
+    compressWrap_statement_bytes_noControl ob
+  simp only [NarrowFixedHop.CompressWrap.statement_bytes, List.map, List.zip] at body
+  -- 1. let tail = b3_flatten_onto(key_digest, b3_flatten_onto(claims_digest, &(Nil)))
+  obtain ⟨tailV, m3, _, _, _, df1, mtt, db8_1, _⟩ := body.letValue_inv
+  obtain ⟨_, _, _, _, af1, evF1, _⟩ := df1.call_inv
+  obtain ⟨_, rfl, af1a⟩ := fh_obsArgs_cons_var af1 rfl
+  obtain ⟨_, _, _, _, _, rfl, df2, af1b, _⟩ := af1a.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := af1b.nil_inv
+  obtain ⟨_, _, _, _, af2, evF2, _⟩ := df2.call_inv
+  obtain ⟨_, rfl, af2a⟩ := fh_obsArgs_cons_var af2 rfl
+  obtain ⟨_, _, _, _, _, rfl, dnil, af2b, _⟩ := af2a.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := af2b.nil_inv
+  obtain ⟨_, mNil, dcnil, rfl, rfl⟩ := dnil.store_inv
+  obtain ⟨_, acnil, rfl⟩ := dcnil.construct_inv
+  obtain ⟨rfl, hmNil, rfl⟩ := acnil.nil_inv
+  rw [hmNil] at evF2
+  rw [MultiStarkSource.Aggregate.Leaf.node_instance] at evF2
+  simp only [Value.type] at evF2
+  have hRepNil : Refine.RepBytes (h ++ [.construct IxVM.Refinement.byteStreamEnum "Nil" []]) .nil
+      (.ptr (.enum IxVM.Refinement.byteStreamEnum) h.length) := ⟨[], rfl, stream_nil_snoc h⟩
+  rw [instanceName_plain_some] at evF2 evF1
+  obtain ⟨eF2, hRepCd⟩ := b3_flatten_onto_refines hRepNil (fh_transfer_aggr key evF2).erase
+  obtain ⟨eF1, hRepKdCd⟩ := b3_flatten_onto_refines hRepCd (fh_transfer_aggr key evF1).erase
+  have hmtt := matchPattern_bind_inv mtt; subst hmtt
+  -- 2. b8_onto(dom0..7, b8_onto(dom8..15, b3_w4_onto(UInt32::from_bytes(dom16..19), tail)))
+  obtain ⟨_, _, _, _, ab8_1, evB8_1, _⟩ := db8_1.call_inv
+  obtain ⟨_, _, _, _, _, rfl, da1, ab8_1a, _⟩ := ab8_1.cons_inv
+  obtain ⟨_, aa1, rfl⟩ := da1.array_inv
+  obtain ⟨_, rfl, aa1_1⟩ := fh_obsArgs_cons_global_byte (b := 105) aa1
+  obtain ⟨_, rfl, aa1_2⟩ := fh_obsArgs_cons_global_byte (b := 120) aa1_1
+  obtain ⟨_, rfl, aa1_3⟩ := fh_obsArgs_cons_global_byte (b := 47) aa1_2
+  obtain ⟨_, rfl, aa1_4⟩ := fh_obsArgs_cons_global_byte (b := 99) aa1_3
+  obtain ⟨_, rfl, aa1_5⟩ := fh_obsArgs_cons_global_byte (b := 111) aa1_4
+  obtain ⟨_, rfl, aa1_6⟩ := fh_obsArgs_cons_global_byte (b := 109) aa1_5
+  obtain ⟨_, rfl, aa1_7⟩ := fh_obsArgs_cons_global_byte (b := 112) aa1_6
+  obtain ⟨_, rfl, aa1_8⟩ := fh_obsArgs_cons_global_byte (b := 114) aa1_7
+  obtain ⟨rfl, rfl, rfl⟩ := aa1_8.nil_inv
+  obtain ⟨_, _, _, _, _, rfl, db8_2, ab8_1b, _⟩ := ab8_1a.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := ab8_1b.nil_inv
+  obtain ⟨_, _, _, _, ab8_2, evB8_2, _⟩ := db8_2.call_inv
+  obtain ⟨_, _, _, _, _, rfl, da2, ab8_2a, _⟩ := ab8_2.cons_inv
+  obtain ⟨_, aa2, rfl⟩ := da2.array_inv
+  obtain ⟨_, rfl, aa2_1⟩ := fh_obsArgs_cons_global_byte (b := 101) aa2
+  obtain ⟨_, rfl, aa2_2⟩ := fh_obsArgs_cons_global_byte (b := 115) aa2_1
+  obtain ⟨_, rfl, aa2_3⟩ := fh_obsArgs_cons_global_byte (b := 115) aa2_2
+  obtain ⟨_, rfl, aa2_4⟩ := fh_obsArgs_cons_global_byte (b := 45) aa2_3
+  obtain ⟨_, rfl, aa2_5⟩ := fh_obsArgs_cons_global_byte (b := 119) aa2_4
+  obtain ⟨_, rfl, aa2_6⟩ := fh_obsArgs_cons_global_byte (b := 114) aa2_5
+  obtain ⟨_, rfl, aa2_7⟩ := fh_obsArgs_cons_global_byte (b := 97) aa2_6
+  obtain ⟨_, rfl, aa2_8⟩ := fh_obsArgs_cons_global_byte (b := 112) aa2_7
+  obtain ⟨rfl, rfl, rfl⟩ := aa2_8.nil_inv
+  obtain ⟨_, _, _, _, _, rfl, dw4, ab8_2b, _⟩ := ab8_2a.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := ab8_2b.nil_inv
+  obtain ⟨_, _, _, _, aw4, evW4, _⟩ := dw4.call_inv
+  obtain ⟨_, _, _, _, _, rfl, dfb, aw4a, _⟩ := aw4.cons_inv
+  obtain ⟨_, _, _, _, afb, evFb, _⟩ := dfb.call_inv
+  obtain ⟨_, _, _, _, _, rfl, da3, afb1, _⟩ := afb.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := afb1.nil_inv
+  obtain ⟨_, aa3, rfl⟩ := da3.array_inv
+  obtain ⟨_, rfl, aa3_1⟩ := fh_obsArgs_cons_global_byte (b := 47) aa3
+  obtain ⟨_, rfl, aa3_2⟩ := fh_obsArgs_cons_global_byte (b := 118) aa3_1
+  obtain ⟨_, rfl, aa3_3⟩ := fh_obsArgs_cons_global_byte (b := 49) aa3_2
+  obtain ⟨_, rfl, aa3_4⟩ := fh_obsArgs_cons_global_byte (b := 0) aa3_3
+  obtain ⟨rfl, rfl, rfl⟩ := aa3_4.nil_inv
+  obtain ⟨_, rfl, aw4b⟩ := fh_obsArgs_cons_var aw4a rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aw4b.nil_inv
+  rw [instanceName_plain_some] at evFb evW4 evB8_2 evB8_1
+  obtain ⟨rfl, rfl⟩ := MultiStarkSource.Aggregate.Mmcs.u32_fromBytes_spec (fh_transfer_aggr key evFb).erase
+  rw [← wv_domain_tail] at evW4
+  obtain ⟨eW4, hRepW4⟩ := b3_w4_onto_refines hRepKdCd (fh_transfer_aggr key evW4).erase
+  have hOk2 : Refine.U64Ok ⟨101, 115, 115, 45, 119, 114, 97, 112⟩ := by
+    refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
+  have hOk1 : Refine.U64Ok ⟨105, 120, 47, 99, 111, 109, 112, 114⟩ := by
+    refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
+  obtain ⟨eB8_2, hRepB8_2⟩ := b8_onto_refines hOk2 hRepW4 (fh_transfer_aggr key evB8_2)
+  obtain ⟨eB8_1, hRepB8_1⟩ := b8_onto_refines hOk1 hRepB8_2 (fh_transfer_aggr key evB8_1)
+  rw [statementDomainOnto_eq_b8_b8_w4] at hRepB8_1
+  exact ⟨((Heap.Extends.snoc h _).trans (eF2.trans eF1)).trans (eW4.trans (eB8_2.trans eB8_1)),
+    hRepB8_1⟩
+
+/-! ### 3.7 Shared verification tail refinement (`fixedHopVerifyTail`) -/
+
+private theorem fh_isNarrowBase_verify_batch_at :
+    NarrowFixedHop.IsNarrowBase "StarkVerifier::verify_batch_at" :=
+  NarrowFixedHop.isNarrowBase_of_contains "StarkVerifier::verify_batch_at"
+    (by decide +kernel) (by decide +kernel)
+
+/-- **Shared refinement of `fixedHopVerifyTail`** (used verbatim by BOTH `FixedHop::verify_root`
+and `FixedHop::verify_pinned`): streams `predKey` from fixed tables via `skip_bytes(key_stream(0, KEY_WORDS), KEY_OFFSET)`,
+deserializes system & claims with empty remainders, and refines `StarkVerifier::verify_batch_at`
+via `NarrowFixedHop.fixedHop_to_narrow_obs` + `verify_batch_at_narrow_coreF`. -/
+theorem fixedHop_verify_tail_spec {fuel : Nat} {predKey cb : ByteArray}
+    (hsz : predKey.size < 2 ^ 64) {locals : Environment F Nat} {cbytes r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (hClBind : locals.find? (·.1 == "claims_bytes") = some ("claims_bytes", cbytes))
+    (hcbRep : Refine.RepBytes h (ofBytes cb.data.toList) cbytes)
+    (d : ObsExpr (NarrowFixedHop.W predKey) [] locals NarrowFixedHop.fixedHopVerifyTail h r h' cs)
+    (hb : Refine.FieldArgsBounded cs Refine.callBound)
+    (hsamp : SampleBound fuel cs) :
+    r = .tuple [] ∧
+    (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+    (cb.size < 2 ^ 35 →
+      ∃ pb : ByteArray,
+        verifyBatchBytesCoreF fuel 1 (ofBytes predKey.data.toList)
+          (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1) := by
+  -- 1. let (sys, srest) = SystemDeserialize::read_system(skip_bytes(key_stream(0, KEY_WORDS), KEY_OFFSET))
+  obtain ⟨_, mSys, _, _, csAfterSys, dSys, mtSys, dLoadS, hcSys⟩ := d.letValue_inv
+  obtain ⟨_, _, _, _, aSys, evSys, _⟩ := dSys.call_inv
+  obtain ⟨sbytes, _, mSkip, _, _, rfl, dSkip, aSys1, _⟩ := aSys.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aSys1.nil_inv
+  obtain ⟨_, _, _, _, aSkip, evSkip, _⟩ := dSkip.call_inv
+  obtain ⟨sraw, _, mStream, _, _, rfl, dStream, aSkip1, _⟩ := aSkip.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dOff, aSkip2, _⟩ := aSkip1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dOff.global_literal_inv
+    (by simpa [Generic.Ty.subst] using NarrowFixedHop.constant_key_offset predKey)
+  obtain ⟨rfl, rfl, rfl⟩ := aSkip2.nil_inv
+  obtain ⟨_, _, _, _, aStream, evStream, _⟩ := dStream.call_inv
+  obtain ⟨_, rfl, aStream1⟩ := fh_obsArgs_cons_lit aStream
+  obtain ⟨_, _, _, _, _, rfl, dWords, aStream2, _⟩ := aStream1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dWords.global_literal_inv
+    (by simpa [Generic.Ty.subst] using NarrowFixedHop.constant_key_words predKey)
+  obtain ⟨rfl, rfl, rfl⟩ := aStream2.nil_inv
+  rw [instanceName_plain_some] at evStream evSkip evSys
+  obtain ⟨extKey, -, hkbRep⟩ := fixedHop_key_bytes_spec hsz evStream evSkip
+  obtain ⟨sysV, srestV, rfl, rfl⟩ := fh_matchPattern_pair_bind_inv mtSys
+  -- 2. let Lists::Node::Nil = *srest
+  obtain ⟨_, mAfterS, _, _, csAfterNilS, dlS, mtNilS, dClLet, hcNilS⟩ := dLoadS.letValue_inv
+  obtain ⟨_, dvsS, hldS⟩ := dlS.load_inv
+  obtain ⟨lvsS, hmS, rfl⟩ := dvsS.var_inv
+  rw [hmS] at hldS dClLet
+  simp at lvsS
+  subst lvsS
+  obtain ⟨vsNilS, hvNilS, hlenNilS, mlNilS⟩ := matchPattern_construct_inv mtNilS
+  rcases vsNilS with _ | ⟨_, _⟩ <;> simp at hlenNilS
+  rw [constructorName_named, MultiStarkSource.Aggregate.Leaf.node_instance] at hvNilS
+  subst hvNilS
+  simp [matchListWith, pure, Except.pure] at mlNilS
+  subst mlNilS
+  obtain ⟨extSys, sysV', srestV', rbS, htupleS, hrbS, hsysNil⟩ :=
+    Refine.SystemDeserialize.read_system_refines (fh_transfer_aggr predKey evSys).erase hkbRep
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupleS
+  obtain ⟨rfl, rfl⟩ := htupleS
+  obtain ⟨hSysOk, hSysRep⟩ := hsysNil (fh_repBytes_nil_of_load_nil hrbS hldS)
+  -- 3. let (claims, crest) = StarkVerifier::read_claims(claims_bytes)
+  obtain ⟨_, mCl, _, _, csAfterCl, dCl, mtCl, dLoadC, hcCl⟩ := dClLet.letValue_inv
+  obtain ⟨_, _, _, _, aCl, evCl, _⟩ := dCl.call_inv
+  have hClBind' : (("sys", sysV) :: ("srest", srestV) :: locals).find? (·.1 == "claims_bytes") =
+      some ("claims_bytes", cbytes) := by
+    simpa [List.find?] using hClBind
+  obtain ⟨_, rfl, aCl1⟩ := fh_obsArgs_cons_var aCl hClBind'
+  obtain ⟨rfl, hmClArg, rfl⟩ := aCl1.nil_inv
+  rw [hmClArg] at evCl
+  rw [instanceName_plain_some] at evCl
+  obtain ⟨claimsV, crestV, rfl, rfl⟩ := fh_matchPattern_pair_bind_inv mtCl
+  -- 4. let Lists::Node::Nil = *crest
+  obtain ⟨_, mAfterC, _, _, csAfterNilC, dlC, mtNilC, dHint, hcNilC⟩ := dLoadC.letValue_inv
+  obtain ⟨_, dvsC, hldC⟩ := dlC.load_inv
+  obtain ⟨lvsC, hmC, rfl⟩ := dvsC.var_inv
+  rw [hmC] at hldC dHint
+  simp at lvsC
+  subst lvsC
+  obtain ⟨vsNilC, hvNilC, hlenNilC, mlNilC⟩ := matchPattern_construct_inv mtNilC
+  rcases vsNilC with _ | ⟨_, _⟩ <;> simp at hlenNilC
+  rw [constructorName_named, MultiStarkSource.Aggregate.Leaf.node_instance] at hvNilC
+  subst hvNilC
+  simp [matchListWith, pure, Except.pure] at mlNilC
+  subst mlNilC
+  have hcbRepM : Refine.RepBytes mSys (ofBytes cb.data.toList) cbytes := by
+    obtain ⟨l, hl, hst⟩ := hcbRep
+    exact ⟨l, hl, stream_mono (extKey.trans extSys) hst⟩
+  obtain ⟨extCl, hClLaxOk, claimsV', crestV', htupleC, hClLaxRep, hrbC⟩ :=
+    Refine.StarkVerifier.read_claims_refines_lax (fh_transfer_aggr predKey evCl) hcbRepM
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupleC
+  obtain ⟨rfl, rfl⟩ := htupleC
+  have hClLaxRest : (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil :=
+    fh_repBytes_nil_of_load_nil hrbC hldC
+  -- 5. let (idx, len) = hint("stark.io.info", (0, 0))
+  obtain ⟨idx, len, dBat⟩ := fh_let_hint_pair_inv dHint
+  -- 6. assert_eq!(StarkVerifier::verify_batch_at(sys, idx, len, claims), 1); ()
+  obtain ⟨_, _, _, _, _, dBatB, mtBat, dUnit, hcBat⟩ := dBat.letValue_inv
+  obtain ⟨_, aBatB, apBat⟩ := dBatB.builtin_inv
+  obtain ⟨_, _, _, _, _, rfl, dBatV, aBatB1, hcBatA⟩ := aBatB.cons_inv
+  obtain ⟨_, _, _, csBat, aBatV, evBat, hcBatV⟩ := dBatV.call_inv
+  obtain ⟨_, rfl, aBatV1⟩ := fh_obsArgs_cons_var aBatV rfl
+  obtain ⟨_, rfl, aBatV2⟩ := fh_obsArgs_cons_var aBatV1 rfl
+  obtain ⟨_, rfl, aBatV3⟩ := fh_obsArgs_cons_var aBatV2 rfl
+  obtain ⟨_, rfl, aBatV4⟩ := fh_obsArgs_cons_var aBatV3 rfl
+  obtain ⟨rfl, hmBatArg, rfl⟩ := aBatV4.nil_inv
+  rw [hmBatArg] at evBat
+  obtain ⟨_, rfl, aBatB2⟩ := fh_obsArgs_cons_lit aBatB1
+  obtain ⟨rfl, hmBatB, rfl⟩ := aBatB2.nil_inv
+  obtain ⟨hbat1, rfl⟩ := Builtin.assertEq_inv apBat
+  subst hbat1
+  rw [instanceName_plain_some] at evBat
+  have hmtBat := matchPattern_wildcard_inv mtBat; subst hmtBat
+  obtain ⟨_, aUnit, rfl⟩ := dUnit.tuple_inv
+  obtain ⟨rfl, hmUnit, rfl⟩ := aUnit.nil_inv
+  rw [← hmBatB, ← hmUnit] at evBat
+  have hsubBat : csBat ⊆ cs := by
+    intro c hc
+    have h1 : c ∈ csAfterNilC := by simp [hcBat, hcBatA, hcBatV, hc]
+    have h2 : c ∈ csAfterCl := by simp [hcNilC, h1]
+    have h3 : c ∈ csAfterNilS := by simp [hcCl, h2]
+    have h4 : c ∈ csAfterSys := by simp [hcNilS, h3]
+    simp [hcSys, h4]
+  have evBatN : ObsFn NarrowRec.W "StarkVerifier::verify_batch_at"
+      [sysV, .field idx, .field len, claimsV] mCl (.field 1) h' csBat :=
+    NarrowFixedHop.fixedHop_to_narrow_obs predKey evBat fh_isNarrowBase_verify_batch_at
+  refine ⟨rfl, hSysOk, hClLaxOk, hClLaxRest, ?_⟩
+  intro hcb35
+  have hcl35 : cb.data.toList.length < 2 ^ 35 := by
+    rw [Array.length_toList]; exact hcb35
+  have hClEq : readClaims (ofBytes cb.data.toList) =
+      Refine.SysDes.readClaimsLax (ofBytes cb.data.toList) :=
+    Refine.SysDes.readClaims_of_lax hClLaxOk hClLaxRest hcl35
+  have hClOk : (readClaims (ofBytes cb.data.toList)).ok = 1 := by rw [hClEq]; exact hClLaxOk
+  have hClRep : Refine.RepU64ListList mCl (readClaims (ofBytes cb.data.toList)).val claimsV := by
+    rw [hClEq]; exact hClLaxRep
+  have hClTotal : Refine.StarkVerifier.ClaimsTotalOk (readClaims (ofBytes cb.data.toList)).val (2 ^ 32) := by
+    rw [hClEq]; exact Refine.StarkVerifier.claimsTotalOk_of_readClaimsLax hClLaxOk hClLaxRest hcl35
+  obtain ⟨-, -, pb, hcore⟩ := verify_batch_at_narrow_coreF (fuel := fuel) hSysOk hClOk
+    (Refine.repSys_mono extCl hSysRep) hClRep hClTotal evBatN
+    (hb.mono hsubBat) (hsamp.mono fun c hc => hsubBat hc)
+  exact ⟨pb, hcore⟩
+
+end FixedHopHelpers
+
+/-! ## Section 4: Top-Level Mirrors, Refinements (`verify_root` & `verify_pinned`), &
+Constructive `OuterTiling2` Bridges (Options B & C, ZERO `MirrorBridge`) -/
+
+section FixedHopTopLevel
+
+open StarkWire CompressWrapPure RecursionEntryPure Refine.Lenient
+open WireBridge (ofBytes byteListLen_ofBytes digest8OfWords packDigest8_blake3Pure_eq)
+open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
+open Ix.Cert.MultiStark (Fp)
+open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
+open MultiStarkSource.Aggregate.Leaf (Stream)
+open MultiStarkSource.Aggregate.Sample (stream_mono)
+open Refine.StarkHash (cvV)
+open Refine.Aggregation (digestWV pack_hash_spec)
+
+/-! ### 4.1 Pure statement-digest helper bridges -/
+
+private theorem packDigest8_compressWrapPreimage_eq {kb cb : ByteArray}
+    (hkb : kb.size < 2 ^ 64) (hcb : cb.size < 2 ^ 64) :
+    packDigest8 (Address.blake3Pure
+      (ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
+        (Address.blake3Pure kb).hash.data.toList
+        (Address.blake3Pure cb).hash.data.toList).toArray)) =
+      digest8OfWords (computeStatementDigest (ofBytes kb.data.toList) (ofBytes cb.data.toList)) := by
+  have hkbL : byteListLen (ofBytes kb.data.toList) ≤ 1024 * 2 ^ 64 := by
+    rw [byteListLen_ofBytes, Array.length_toList]
+    exact Nat.le_trans (le_of_lt hkb) (by decide)
+  have hcbL : byteListLen (ofBytes cb.data.toList) ≤ 1024 * 2 ^ 64 := by
+    rw [byteListLen_ofBytes, Array.length_toList]
+    exact Nat.le_trans (le_of_lt hcb) (by decide)
+  have hpre := CompressWrapSpec.statementPreimage_eq_compressWrapPreimage
+    (blake3HashBytes (ofBytes kb.data.toList)) (blake3HashBytes (ofBytes cb.data.toList))
+  have hkbP := CompressWrapSpec.blake3HashBytes_eq_pure
+    (Refine.Transcript.validBytes_ofBytes kb.data.toList) hkbL
+  have hcbP := CompressWrapSpec.blake3HashBytes_eq_pure
+    (Refine.Transcript.validBytes_ofBytes cb.data.toList) hcbL
+  rw [Refine.Transcript.toUInt8List_ofBytes] at hkbP hcbP
+  let preBA : ByteArray := ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
+    (Address.blake3Pure kb).hash.data.toList (Address.blake3Pure cb).hash.data.toList).toArray
+  have hpreList : preBA.data.toList =
+      CompressWrapSpec.byteListToUInt8List (statementPreimage
+        (blake3HashBytes (ofBytes kb.data.toList)) (blake3HashBytes (ofBytes cb.data.toList))) := by
+    rw [hpre, hkbP, hcbP]
+    simp [preBA, Address.blake3Pure, _root_.Blake3.Pure.hash, Vector.toList]
+  have hpreSize : preBA.size < 2 ^ 64 := by
+    have hlen : preBA.data.toList.length = 84 := by
+      rw [hpreList, CompressWrapSpec.byteListToUInt8List_length,
+        CompressWrapSpec.statementPreimage_length]
+    change preBA.data.size < 2 ^ 64
+    rw [← Array.length_toList, hlen]
+    decide
+  have hofPre : ofBytes preBA.data.toList =
+      statementPreimage (blake3HashBytes (ofBytes kb.data.toList))
+        (blake3HashBytes (ofBytes cb.data.toList)) := by
+    rw [hpreList]
+    exact Refine.Transcript.ofBytes_toUInt8List _
+      (CompressWrapSpec.statementPreimage_validBytes _ _)
+  rw [packDigest8_blake3Pure_eq preBA hpreSize, hofPre]
+  rfl
+
+private theorem verifyRootBytes_of_core64 {kb cb pb : ByteArray} {stmtW : Digest32Words}
+    (hstmt : computeStatementDigest (ofBytes kb.data.toList) (ofBytes cb.data.toList) = stmtW)
+    (hcore : verifyBatchBytesCoreF 64 1 (ofBytes kb.data.toList)
+      (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1) :
+    verifyRootBytes 0 0 0 0 0 0 0 0
+      stmtW.w0 stmtW.w1 stmtW.w2 stmtW.w3 stmtW.w4 stmtW.w5 stmtW.w6 stmtW.w7
+      (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1 := by
+  rw [verifyBatchBytesCoreF_64] at hcore
+  subst hstmt
+  unfold verifyRootBytes verifyRootBytesWithFloor
+  simpa [verifyBatchBytesCore] using hcore
+
+private theorem fh_statementDigest_collision_of_ne {predKey cb cb₀ : ByteArray}
+    (hpk : predKey.size < 2 ^ 64) (hcb : cb.size < 2 ^ 64) (hcb₀ : cb₀.size < 2 ^ 64)
+    (hne : cb ≠ cb₀)
+    (hDigEq : digest8OfWords (computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList)) =
+      digest8OfWords (computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList))) :
+    CompressWrapSpec.StatementDigestCollision
+      (ofBytes predKey.data.toList) (ofBytes cb.data.toList)
+      (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList) := by
+  have hpkL : byteListLen (ofBytes predKey.data.toList) ≤ 1024 * 2 ^ 64 := by
+    rw [byteListLen_ofBytes, Array.length_toList]
+    exact Nat.le_trans (le_of_lt hpk) (by decide)
+  have hcbL : byteListLen (ofBytes cb.data.toList) ≤ 1024 * 2 ^ 64 := by
+    rw [byteListLen_ofBytes, Array.length_toList]
+    exact Nat.le_trans (le_of_lt hcb) (by decide)
+  have hcb0L : byteListLen (ofBytes cb₀.data.toList) ≤ 1024 * 2 ^ 64 := by
+    rw [byteListLen_ofBytes, Array.length_toList]
+    exact Nat.le_trans (le_of_lt hcb₀) (by decide)
+  have hW1 := (CompressWrapSpec.computeStatementDigest_eq_pure
+    (Refine.Transcript.validBytes_ofBytes predKey.data.toList)
+    (Refine.Transcript.validBytes_ofBytes cb.data.toList) hpkL hcbL).2
+  have hW2 := (CompressWrapSpec.computeStatementDigest_eq_pure
+    (Refine.Transcript.validBytes_ofBytes predKey.data.toList)
+    (Refine.Transcript.validBytes_ofBytes cb₀.data.toList) hpkL hcb0L).2
+  have hStmtEq : computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList) =
+      computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList) := by
+    generalize h1 : computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList) = w1
+    generalize h2 : computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList) = w2
+    rw [h1] at hW1 hDigEq; rw [h2] at hW2 hDigEq
+    cases w1 with | mk a0 a1 a2 a3 a4 a5 a6 a7 =>
+    cases w2 with | mk b0 b1 b2 b3 b4 b5 b6 b7 =>
+      have hlt : ∀ {x y : Nat}, x < 2 ^ 32 → y < 2 ^ 32 → (x : F) = (y : F) → x = y :=
+        fun hx hy he => Refine.natCast_inj (lt_trans hx (by decide)) (lt_trans hy (by decide)) he
+      have hw : ∀ k : Fin 8, (digest8OfWords ⟨a0, a1, a2, a3, a4, a5, a6, a7⟩ k : F) =
+          digest8OfWords ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩ k := fun k => congrFun hDigEq k
+      simp only [CompressWrapSpec.digest32WordsToList, List.mem_cons, List.not_mem_nil,
+        or_false, forall_eq_or_imp, forall_eq] at hW1 hW2
+      have e0 := hlt hW1.1 hW2.1 (by simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using hw 0)
+      have e1 := hlt hW1.2.1 hW2.2.1 (by simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using hw 1)
+      have e2 := hlt hW1.2.2.1 hW2.2.2.1 (by simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using hw 2)
+      have e3 := hlt hW1.2.2.2.1 hW2.2.2.2.1 (by simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using hw 3)
+      have e4 := hlt hW1.2.2.2.2.1 hW2.2.2.2.2.1 (by simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using hw 4)
+      have e5 := hlt hW1.2.2.2.2.2.1 hW2.2.2.2.2.2.1 (by simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using hw 5)
+      have e6 := hlt hW1.2.2.2.2.2.2.1 hW2.2.2.2.2.2.2.1 (by simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using hw 6)
+      have e7 := hlt hW1.2.2.2.2.2.2.2 hW2.2.2.2.2.2.2.2 (by simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using hw 7)
+      subst e0 e1 e2 e3 e4 e5 e6 e7; rfl
+  rcases CompressWrapSpec.computeStatementDigest_injective_or_collision
+    (Refine.Transcript.validBytes_ofBytes predKey.data.toList)
+    (Refine.Transcript.validBytes_ofBytes cb.data.toList)
+    (Refine.Transcript.validBytes_ofBytes predKey.data.toList)
+    (Refine.Transcript.validBytes_ofBytes cb₀.data.toList)
+    hpkL hcbL hpkL hcb0L hStmtEq with hcol | ⟨-, hblEq⟩
+  · exact hcol
+  · exfalso
+    apply hne
+    have hlist : cb.data.toList = cb₀.data.toList := by
+      have := congrArg CompressWrapSpec.byteListToUInt8List hblEq
+      simpa [Refine.Transcript.toUInt8List_ofBytes] using this
+    cases cb with | mk d1 => cases cb₀ with | mk d2 =>
+      congr 1; exact Array.ext' hlist
+
+/-! ### 4.2 Public Mirror Predicates & Projections (zero cross-lane name collisions) -/
+
+/-- **Unconditional lenient mirror statement of `FixedHop::verify_root(reserved, stmtDig)`** for
+a fixed predecessor verifying key `predKey : ByteArray`:
+`reserved = 0^8`, concrete claims bytes `cb` (`< 2 ^ 64`) combine with `predKey` under
+`"ix/compress-wrap/v1\0"` to pack to `stmtDig`, both `predKey` and `cb` decode canonically
+(`readSystem` / `readClaimsLax`), and whenever `cb.size < 2 ^ 35` there exist lenient fuel and
+proof bytes `pb` accepted by `verifyMultiStarkProofPureF fuel` with **`kb = predKey` pinned**. -/
+def FixedHopRootMirrorLenient (predKey : ByteArray) (reserved stmtDig : Digest8) : Prop :=
+  reserved = (fun _ => 0) ∧
+  ∃ (cb : ByteArray) (sd cd stmtW : Digest32Words),
+    predKey.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
+    packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
+    packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
+    computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList) = stmtW ∧
+    digest8OfWords stmtW = stmtDig ∧
+    packDigest8 (Address.blake3Pure
+      (ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
+        (Address.blake3Pure predKey).hash.data.toList
+        (Address.blake3Pure cb).hash.data.toList).toArray)) = stmtDig ∧
+    (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+    (cb.size < 2 ^ 35 →
+      ∃ (fuel : Nat) (pb : ByteArray),
+        verifyMultiStarkProofPureF fuel sd cd
+          (ofBytes predKey.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+
+/-- Project `FixedHopRootMirrorLenient predKey reserved stmtDig` directly into the
+`CompressWrap` statement-root lenient mirror shape (with `kb = predKey` pinned). -/
+theorem FixedHopRootMirrorLenient.to_compressWrapStmt {predKey : ByteArray} {reserved stmtDig : Digest8}
+    (h : FixedHopRootMirrorLenient predKey reserved stmtDig) :
+    reserved = (fun _ => 0) ∧
+    ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
+      kb = predKey ∧ kb.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
+      packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
+      packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
+      digest8OfWords (computeStatementDigest (ofBytes kb.data.toList) (ofBytes cb.data.toList)) = stmtDig ∧
+      (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+      (cb.size < 2 ^ 35 →
+        ∃ (fuel : Nat) (pb : ByteArray),
+          verifyMultiStarkProofPureF fuel sd cd
+            (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1) := by
+  obtain ⟨hres, cb, sd, cd, stmtW, hpk, hcb, hsd, hcd, hstmt, hstmtDig, -, hsys, hcl, hcr, hacc⟩ := h
+  exact ⟨hres, predKey, cb, sd, cd, rfl, hpk, hcb, hsd, hcd,
+    (congrArg digest8OfWords hstmt).trans hstmtDig, hsys, hcl, hcr, hacc⟩
+
+/-- Project `FixedHopRootMirrorLenient predKey reserved stmtDig` directly into the
+by-digests `RecursionEntryMirrorLenient` shape (for `CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofByDigests`). -/
+theorem FixedHopRootMirrorLenient.to_byDigests {predKey : ByteArray} {reserved stmtDig : Digest8}
+    (h : FixedHopRootMirrorLenient predKey reserved stmtDig) :
+    reserved = (fun _ => 0) ∧
+    ∃ (kd cd : ByteArray),
+      kd = (Address.blake3Pure predKey).hash ∧ kd.size = 32 ∧ cd.size = 32 ∧
+      packDigest8 (Address.blake3Pure
+        (ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
+          kd.data.toList cd.data.toList).toArray)) = stmtDig ∧
+      RecursionEntryMirrorLenient (packDigest8 ⟨kd⟩) (packDigest8 ⟨cd⟩) := by
+  obtain ⟨hres, cb, sd, cd, -, hpk, hcb, hsd, hcd, -, -, hpreDig, hsys, hcl, hcr, hacc⟩ := h
+  refine ⟨hres, (Address.blake3Pure predKey).hash, (Address.blake3Pure cb).hash, rfl,
+    address_blake3Pure_size predKey, address_blake3Pure_size cb, hpreDig, ?_⟩
+  have hsdDig : digest8OfWords sd = packDigest8 (Address.blake3Pure predKey) := by
+    rw [← hsd, packDigest8_blake3Pure_eq predKey hpk]
+  have hcdDig : digest8OfWords cd = packDigest8 (Address.blake3Pure cb) := by
+    rw [← hcd, packDigest8_blake3Pure_eq cb hcb]
+  exact ⟨predKey, cb, sd, cd, hpk, hcb, hsd, rfl, hsdDig, hcd, rfl, hcdDig, hsys, hcl, hcr, hacc⟩
+
+/-- **Strict fuel-64 mirror statement of `FixedHop::verify_root(reserved, stmtDig)`**:
+hits shipped `CompressWrapPure.verifyRootBytes = 1` with **`kb = predKey` pinned**. -/
+def FixedHopRootMirror (predKey : ByteArray) (reserved stmtDig : Digest8) : Prop :=
+  reserved = (fun _ => 0) ∧
+  ∃ (cb pb : ByteArray) (stmtW : Digest32Words),
+    predKey.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
+    computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList) = stmtW ∧
+    digest8OfWords stmtW = stmtDig ∧
+    verifyRootBytes 0 0 0 0 0 0 0 0
+      stmtW.w0 stmtW.w1 stmtW.w2 stmtW.w3 stmtW.w4 stmtW.w5 stmtW.w6 stmtW.w7
+      (ofBytes predKey.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1
+
+/-- **Unconditional lenient mirror statement of `FixedHop::verify_pinned(a, b)`**:
+`RecursionEntryMirrorLenient a b` with **`kb = predKey` pinned**. -/
+def FixedHopPinnedMirrorLenient (predKey : ByteArray) (a b : Digest8) : Prop :=
+  ∃ (cb : ByteArray) (sd cd : Digest32Words),
+    predKey.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
+    packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
+    packDigest8 (Address.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
+    packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
+    packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+    (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+    (cb.size < 2 ^ 35 →
+      ∃ (fuel : Nat) (pb : ByteArray),
+        verifyMultiStarkProofPureF fuel sd cd
+          (ofBytes predKey.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+
+/-- Project `FixedHopPinnedMirrorLenient predKey a b` directly to `RecursionEntryMirrorLenient a b`. -/
+theorem FixedHopPinnedMirrorLenient.to_recursionEntryMirrorLenient {predKey : ByteArray}
+    {a b : Digest8} (h : FixedHopPinnedMirrorLenient predKey a b) :
+    RecursionEntryMirrorLenient a b := by
+  obtain ⟨cb, sd, cd, rest⟩ := h
+  exact ⟨predKey, cb, sd, cd, rest⟩
+
+/-- **Strict fuel-64 mirror statement of `FixedHop::verify_pinned(a, b)`**:
+`RecursionEntryMirror a b` with **`kb = predKey` pinned**. -/
+def FixedHopPinnedMirror (predKey : ByteArray) (a b : Digest8) : Prop :=
+  ∃ (cb pb : ByteArray) (sd cd : Digest32Words),
+    predKey.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
+    digest8OfWords sd = a ∧ digest8OfWords cd = b ∧
+    verifyMultiStarkProofPure sd cd
+      (ofBytes predKey.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1
+
+/-- Project `FixedHopPinnedMirror predKey a b` directly to `RecursionEntryMirror a b`. -/
+theorem FixedHopPinnedMirror.to_recursionEntryMirror {predKey : ByteArray} {a b : Digest8}
+    (h : FixedHopPinnedMirror predKey a b) :
+    RecursionEntryMirror a b := by
+  obtain ⟨cb, pb, sd, cd, rest⟩ := h
+  exact ⟨predKey, cb, pb, sd, cd, rest⟩
+
+/-! ### 4.3 `FixedHop::verify_root` top-level refinements -/
+
+private theorem fixedHop_verify_root_noControl :
+    ControlLower.hasControl NarrowFixedHop.FixedHop.verify_root.body = false := by decide +kernel
+
+/-- **Core refinement of `FixedHop::verify_root(reserved, stmtDig)` at arbitrary sampler fuel `fuel`**
+for **arbitrary** predecessor verifying key `predKey : ByteArray` (`predKey.size < 2 ^ 64`). -/
+theorem verify_root_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray}
+    (hsz : predKey.size < 2 ^ 64) {reserved stmtDig : Digest8}
+    {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound)
+    (hsamp : SampleBound fuel calls) :
+    reserved = (fun _ => 0) ∧
+    ∃ (cb : ByteArray) (sd cd stmtW : Digest32Words),
+      cb.size ≤ 8 * Refine.callBound + 7 ∧
+      packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
+      packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
+      computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList) = stmtW ∧
+      digest8OfWords stmtW = stmtDig ∧
+      packDigest8 (Address.blake3Pure
+        (ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
+          (Address.blake3Pure predKey).hash.data.toList
+          (Address.blake3Pure cb).hash.data.toList).toArray)) = stmtDig ∧
+      (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+      (cb.size < 2 ^ 35 →
+        ∃ pb : ByteArray,
+          verifyBatchBytesCoreF fuel 1 (ofBytes predKey.data.toList)
+            (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1 ∧
+          verifyMultiStarkProofPureF fuel sd cd
+            (ofBytes predKey.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1) := by
+  have body := fh_obsFn_function_inv (NarrowFixedHop.verify_root_lookup predKey)
+    fixedHop_verify_root_noControl ob
+  simp only [NarrowFixedHop.FixedHop.verify_root, List.map, List.zip] at body
+  -- 1. assert_eq!(reserved, [0; 8])
+  obtain ⟨_, _, _, _, csAfterRes, dRes, mtRes, dHintC, hcRes⟩ := body.letValue_inv
+  obtain ⟨_, aRes, apRes⟩ := dRes.builtin_inv
+  obtain ⟨_, rfl, aRes1⟩ := fh_obsArgs_cons_var aRes rfl
+  obtain ⟨_, _, _, _, _, rfl, dRep0, aRes2, _⟩ := aRes1.cons_inv
+  obtain ⟨_, dLit0, rfl⟩ := dRep0.repeat_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dLit0.literal_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aRes2.nil_inv
+  obtain ⟨hResEq, rfl⟩ := Builtin.assertEq_inv apRes
+  have hResZero : reserved = fun _ => 0 := fh_digest8_eq_zero_of_repeat hResEq
+  have hmtRes := matchPattern_wildcard_inv mtRes; subst hmtRes
+  -- 2. let (cidx, clen) = hint("stark.io.info", (2, 0))
+  obtain ⟨cidx, clen, dRbs⟩ := fh_let_hint_pair_inv dHintC
+  -- 3. let claims_bytes = StarkIO::read_byte_stream(2, cidx, clen)
+  obtain ⟨cbytes, m1, csRbs, csAfterRbs, evRbs, dHashC, hsubRbs, hsubAfterRbs⟩ :=
+    fh_let_read_byte_stream_inv dRbs rfl rfl
+  have hsubRbsAll : csRbs ⊆ calls := fun c hc => by simp [hcRes, hsubRbs hc]
+  obtain ⟨eRbs, lCl, hlClLen, hstCl⟩ := read_byte_stream_bounded evRbs (hb.mono hsubRbsAll)
+  let cb : ByteArray := ⟨lCl.toArray⟩
+  have hcbToList : cb.data.toList = lCl := by simp [cb]
+  have hcbSize : cb.size ≤ 8 * Refine.callBound + 7 := by
+    simpa [cb, ByteArray.size] using hlClLen
+  have hcb64 : cb.size < 2 ^ 64 := lt_of_le_of_lt hcbSize (by decide)
+  have hlCl64 : lCl.length < 2 ^ 64 := lt_of_le_of_lt hlClLen (by decide)
+  -- 4. let claims_digest = Blake3::hash(claims_bytes)
+  obtain ⟨cdV, m2, _, _, csAfterHashC, dHashCExpr, mtHashC, dStmt, hcHashC⟩ := dHashC.letValue_inv
+  obtain ⟨_, _, _, _, aHashC, evHashC, _⟩ := dHashCExpr.call_inv
+  obtain ⟨_, rfl, aHashC1⟩ := fh_obsArgs_cons_var aHashC rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aHashC1.nil_inv
+  rw [instanceName_plain_some] at evHashC
+  have evHashCA := NarrowFixedHop.fixedHop_blake3_hash_to_aggr predKey evHashC
+  obtain ⟨eHashC, rfl⟩ := MultiStarkSource.Aggregate.Hash.hash_spec evHashCA.erase hstCl
+  have hmtHashC := matchPattern_bind_inv mtHashC; subst hmtHashC
+  have hcvCl : IxVM.Refinement.Ingress.vecV (Aiur.Library.Blake3.hashModel lCl) =
+      cvV (blake3HashBytes (ofBytes cb.data.toList)) := by
+    rw [hcbToList, ← Refine.Aggregation.digest32ToCV_blake3HashBytes lCl hlCl64]
+  -- 5. let bytes = CompressWrap::statement_bytes(FixedHop::key_digest(), claims_digest)
+  obtain ⟨bytesV, m3, _, _, csAfterStmt, dStmtExpr, mtStmt, dAssertStmt, hcStmt⟩ := dStmt.letValue_inv
+  obtain ⟨_, _, _, _, aStmt, evStmt, _⟩ := dStmtExpr.call_inv
+  obtain ⟨_, _, _, _, _, rfl, dKd, aStmt1, _⟩ := aStmt.cons_inv
+  obtain ⟨_, _, _, _, aKd, evKd, _⟩ := dKd.call_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aKd.nil_inv
+  rw [instanceName_plain_some] at evKd
+  obtain ⟨rfl, rfl⟩ := fixedHop_key_digest_spec hsz evKd
+  obtain ⟨_, rfl, aStmt2⟩ := fh_obsArgs_cons_var aStmt1 rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aStmt2.nil_inv
+  rw [instanceName_plain_some] at evStmt
+  rw [hcvCl] at evStmt
+  obtain ⟨eStmt, hRepPre⟩ := compressWrap_statement_bytes_spec predKey evStmt
+  have hmtStmt := matchPattern_bind_inv mtStmt; subst hmtStmt
+  -- 6. assert_eq!(Blake3::pack_digest(Blake3::hash(bytes)), statement_digest)
+  obtain ⟨_, m5, _, _, csTail, dAsStmt, mtAsStmt, dTail, hcAsStmt⟩ := dAssertStmt.letValue_inv
+  obtain ⟨_, aAsStmt, apAsStmt⟩ := dAsStmt.builtin_inv
+  obtain ⟨_, _, _, _, _, rfl, dPack, aAsStmt1, _⟩ := aAsStmt.cons_inv
+  obtain ⟨_, _, _, _, aPack, evPack, _⟩ := dPack.call_inv
+  obtain ⟨_, _, _, _, _, rfl, dHashP, aPack1, _⟩ := aPack.cons_inv
+  obtain ⟨_, _, _, _, aHashP, evHashP, _⟩ := dHashP.call_inv
+  obtain ⟨_, rfl, aHashP1⟩ := fh_obsArgs_cons_var aHashP rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aHashP1.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aPack1.nil_inv
+  obtain ⟨_, rfl, aAsStmt2⟩ := fh_obsArgs_cons_var aAsStmt1 rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aAsStmt2.nil_inv
+  obtain ⟨hStmtEq, rfl⟩ := Builtin.assertEq_inv apAsStmt
+  subst hStmtEq
+  rw [instanceName_plain_some] at evHashP evPack
+  obtain ⟨lPre, hlPreEq, hstPre⟩ := hRepPre
+  have hlPre64 : lPre.length < 2 ^ 64 := by
+    have h84 : lPre.length = 84 := by
+      have := congrArg byteListLen hlPreEq
+      rw [byteListLen_ofBytes, CompressWrapSpec.statementPreimage_length] at this
+      exact this.symm
+    omega
+  obtain ⟨ePack, hStmtWV⟩ := pack_hash_spec hstPre hlPre64
+    (NarrowFixedHop.fixedHop_blake3_hash_to_aggr predKey evHashP).erase
+    (fh_transfer_aggr predKey evPack).erase
+  rw [← hlPreEq] at hStmtWV
+  have hStmtDig :
+      digest8OfWords (computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList)) =
+        stmtDig :=
+    fh_digest8OfWords_of_digestWV_eq hStmtWV
+  have hmtAsStmt := matchPattern_wildcard_inv mtAsStmt; subst hmtAsStmt
+  -- 7. Shared `fixedHopVerifyTail`
+  have hsubTail : csTail ⊆ calls := by
+    intro c hc
+    have h1 : c ∈ csAfterStmt := by simp [hcAsStmt, hc]
+    have h2 : c ∈ csAfterHashC := by simp [hcStmt, h1]
+    have h3 : c ∈ csAfterRbs := by simp [hcHashC, h2]
+    have h4 : c ∈ csAfterRes := hsubAfterRbs h3
+    simp [hcRes, h4]
+  have hcbRepM5 : Refine.RepBytes m5 (ofBytes cb.data.toList) cbytes :=
+    ⟨lCl, by rw [hcbToList], stream_mono (eHashC.trans (eStmt.trans ePack)) hstCl⟩
+  obtain ⟨-, hSysOk, hClLaxOk, hClLaxRest, hCore⟩ :=
+    fixedHop_verify_tail_spec (fuel := fuel) hsz (by rfl) hcbRepM5 dTail
+      (hb.mono hsubTail) (hsamp.mono fun c hc => hsubTail hc)
+  let sd := packDigest (blake3HashBytes (ofBytes predKey.data.toList))
+  let cd := packDigest (blake3HashBytes (ofBytes cb.data.toList))
+  let stmtW := computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList)
+  refine ⟨hResZero, cb, sd, cd, stmtW, hcbSize, rfl, rfl, rfl, hStmtDig,
+    (packDigest8_compressWrapPreimage_eq hsz hcb64).trans hStmtDig,
+    hSysOk, hClLaxOk, hClLaxRest, ?_⟩
+  intro hcb35
+  obtain ⟨pb, hcore⟩ := hCore hcb35
+  refine ⟨pb, hcore, ?_⟩
+  unfold verifyMultiStarkProofPureF
+  rw [verifyMultiStarkProofWithFloorF_eq_one_iff]
+  exact ⟨rfl, rfl, hcore⟩
+
+/-- **Unconditional lenient refinement of `FixedHop::verify_root`** (arbitrary `predKey.size < 2 ^ 64`). -/
+theorem verify_root_fixedHop_narrow_lenient {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound) :
+    FixedHopRootMirrorLenient predKey reserved stmtDig := by
+  obtain ⟨hres, cb, sd, cd, stmtW, hcb, hsd, hcd, hstmt, hstmtDig, hpreDig, hsys, hcl, hcr, hacc⟩ :=
+    verify_root_fixedHop_narrow_refinesF hsz ob hb (sampleBound_of_length calls)
+  exact ⟨hres, cb, sd, cd, stmtW, hsz, lt_of_le_of_lt hcb (by decide),
+    hsd, hcd, hstmt, hstmtDig, hpreDig, hsys, hcl, hcr, fun h35 =>
+      let ⟨pb, _, hp⟩ := hacc h35
+      ⟨calls.length + 1, pb, hp⟩⟩
+
+/-- **Source-world lenient refinement of `FixedHop::verify_root`** through `NarrowFixedHop.Matches`. -/
+theorem verify_root_fixedHop_narrow_source_lenient {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)}
+    (hm : NarrowFixedHop.Matches predKey prepared) {reserved stmtDig : Digest8}
+    {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn prepared.environment.source.world MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound) :
+    FixedHopRootMirrorLenient predKey reserved stmtDig :=
+  verify_root_fixedHop_narrow_lenient hsz (hm.world_eq ▸ ob) hb
+
+/-- **Prepared-program lenient refinement of `FixedHop::verify_root`**. -/
+theorem verify_root_fixedHop_narrow_prepared_lenient {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)}
+    (hm : NarrowFixedHop.Matches predKey prepared)
+    (hres : ∀ entry, prepared.find? MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry = some entry →
+      entry.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
+    {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : prepared.ObsFn MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound) :
+    FixedHopRootMirrorLenient predKey reserved stmtDig := by
+  obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
+  rw [hres entry hfind] at obW
+  exact verify_root_fixedHop_narrow_lenient hsz obW hb
+
+/-- **Known-claims dichotomy for `FixedHopRootMirrorLenient`**: given known claims `cb₀`
+(`cb₀.size < 2 ^ 35`) whose `"ix/compress-wrap/v1\0"` digest with `predKey` equals `stmtDig`,
+either `(predKey, cb₀)` is accepted by `verifyMultiStarkProofPureF` OR there is a concrete
+256-bit BLAKE3 `StatementDigestCollision`. -/
+theorem knownClaims_of_fixedHopRoot_lenient {predKey : ByteArray} {reserved stmtDig : Digest8}
+    (hm : FixedHopRootMirrorLenient predKey reserved stmtDig)
+    (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
+    (hstmt₀ : digest8OfWords
+      (computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList)) = stmtDig) :
+    (reserved = (fun _ => 0) ∧
+      ∃ (fuel : Nat) (pb : ByteArray) (sd cd : Digest32Words),
+        packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
+        packDigest (blake3HashBytes (ofBytes cb₀.data.toList)) = cd ∧
+        verifyMultiStarkProofPureF fuel sd cd
+          (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList) (ofBytes pb.data.toList) = 1) ∨
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧
+        CompressWrapSpec.StatementDigestCollision
+          (ofBytes predKey.data.toList) (ofBytes cb.data.toList)
+          (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList)) := by
+  obtain ⟨hres, cb, sd, cd, stmtW, hpk, hcb, hsd, hcd, hstmt, hstmtDig, -, -, -, -, hacc⟩ := hm
+  by_cases heq : cb = cb₀
+  · subst heq
+    obtain ⟨fuel, pb, hp⟩ := hacc hcb₀
+    exact .inl ⟨hres, fuel, pb, sd, cd, hsd, hcd, hp⟩
+  · right
+    exact ⟨cb, heq, fh_statementDigest_collision_of_ne hpk hcb (lt_of_lt_of_le hcb₀ (by decide)) heq
+      (((congrArg digest8OfWords hstmt).trans hstmtDig).trans hstmt₀.symm)⟩
+
+/-- **Strict fuel-64 refinement (`FixedHopRootMirror`, hitting `CompressWrapPure.verifyRootBytes = 1`)**
+of `FixedHop::verify_root` with known claims `cb₀` (`cb₀.size < 2 ^ 35`). -/
+theorem verify_root_fixedHop_narrow_strict64 {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound)
+    (h64 : SampleBound 64 calls)
+    (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
+    (hstmt₀ : digest8OfWords
+      (computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList)) = stmtDig) :
+    FixedHopRootMirror predKey reserved stmtDig ∨
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧
+        CompressWrapSpec.StatementDigestCollision
+          (ofBytes predKey.data.toList) (ofBytes cb.data.toList)
+          (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList)) := by
+  obtain ⟨hres, cb, sd, cd, stmtW, hcb, -, -, hstmt, hstmtDig, -, -, -, -, hacc⟩ :=
+    verify_root_fixedHop_narrow_refinesF hsz ob hb h64
+  by_cases heq : cb = cb₀
+  · subst heq
+    obtain ⟨pb, hcore, -⟩ := hacc hcb₀
+    exact .inl ⟨hres, cb, pb, stmtW, hsz, lt_of_lt_of_le hcb₀ (by decide), hstmt, hstmtDig,
+      verifyRootBytes_of_core64 hstmt hcore⟩
+  · right
+    exact ⟨cb, heq, fh_statementDigest_collision_of_ne hsz (lt_of_le_of_lt hcb (by decide))
+      (lt_of_lt_of_le hcb₀ (by decide)) heq
+      (((congrArg digest8OfWords hstmt).trans hstmtDig).trans hstmt₀.symm)⟩
+
+/-- **Prepared-program strict fuel-64 refinement of `FixedHop::verify_root`**. -/
+theorem verify_root_fixedHop_narrow_prepared_strict64 {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)}
+    (hm : NarrowFixedHop.Matches predKey prepared)
+    (hres : ∀ entry, prepared.find? MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry = some entry →
+      entry.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
+    {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : prepared.ObsFn MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound)
+    (h64 : SampleBound 64 calls)
+    (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
+    (hstmt₀ : digest8OfWords
+      (computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList)) = stmtDig) :
+    FixedHopRootMirror predKey reserved stmtDig ∨
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧
+        CompressWrapSpec.StatementDigestCollision
+          (ofBytes predKey.data.toList) (ofBytes cb.data.toList)
+          (ofBytes predKey.data.toList) (ofBytes cb₀.data.toList)) := by
+  obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
+  rw [hres entry hfind] at obW
+  exact verify_root_fixedHop_narrow_strict64 hsz obW hb h64 cb₀ hcb₀ hstmt₀
+
+/-! ### 4.4 `FixedHop::verify_pinned` top-level refinements -/
+
+private theorem fixedHop_verify_pinned_noControl :
+    ControlLower.hasControl NarrowFixedHop.FixedHop.verify_pinned.body = false := by decide +kernel
+
+/-- **Core refinement of `FixedHop::verify_pinned(a, b)` at arbitrary sampler fuel `fuel`**
+for **arbitrary** predecessor verifying key `predKey : ByteArray` (`predKey.size < 2 ^ 64`). -/
+theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray}
+    (hsz : predKey.size < 2 ^ 64) {a b : Digest8}
+    {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
+      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound)
+    (hsamp : SampleBound fuel calls) :
+    ∃ (cb : ByteArray) (sd cd : Digest32Words),
+      cb.size ≤ 8 * Refine.callBound + 7 ∧
+      packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
+      packDigest8 (Address.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
+      packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
+      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+      (cb.size < 2 ^ 35 →
+        ∃ pb : ByteArray,
+          verifyMultiStarkProofPureF fuel sd cd
+            (ofBytes predKey.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1) := by
+  have body := fh_obsFn_function_inv (NarrowFixedHop.verify_pinned_lookup predKey)
+    fixedHop_verify_pinned_noControl ob
+  simp only [NarrowFixedHop.FixedHop.verify_pinned, List.map, List.zip] at body
+  -- 1. assert_eq!(Blake3::pack_digest(FixedHop::key_digest()), inner_vk_digest)
+  obtain ⟨_, m1, _, _, csAfterVk, dVk, mtVk, dHintC, hcVk⟩ := body.letValue_inv
+  obtain ⟨_, aVk, apVk⟩ := dVk.builtin_inv
+  obtain ⟨_, _, _, _, _, rfl, dPackK, aVk1, _⟩ := aVk.cons_inv
+  obtain ⟨_, _, _, _, aPackK, evPackK, _⟩ := dPackK.call_inv
+  obtain ⟨_, _, _, _, _, rfl, dKd, aPackK1, _⟩ := aPackK.cons_inv
+  obtain ⟨_, _, _, _, aKd, evKd, _⟩ := dKd.call_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aKd.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aPackK1.nil_inv
+  obtain ⟨_, rfl, aVk2⟩ := fh_obsArgs_cons_var aVk1 rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aVk2.nil_inv
+  obtain ⟨hVkEq, rfl⟩ := Builtin.assertEq_inv apVk
+  subst hVkEq
+  rw [instanceName_plain_some] at evKd evPackK
+  obtain ⟨rfl, rfl⟩ := fixedHop_key_digest_spec hsz evKd
+  have evPackKI := MultiStarkSource.Transfer.EvalFn.transfer Refine.Aggregation.packDigest_agree
+    (fh_transfer_aggr predKey evPackK).erase (by decide +kernel)
+  obtain ⟨_, obPackKI⟩ := evPackKI.observe
+  obtain ⟨hVkVal, rfl⟩ := IxVM.Refinement.Claim.pack_digest_spec obPackKI
+  have hVkWV : IxVM.Refinement.digestValue a =
+      digestWV (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) := by
+    rw [hVkVal]
+    simp only [IxVM.Refinement.digestValue, List.ofFn_succ, List.ofFn_zero,
+      Refine.Aggregation.packDigest_cvBytes, digestWV, packDigest, CompressWrapSpec.digest32ToCV]
+    rfl
+  have hsdA : digest8OfWords (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) = a :=
+    fh_digest8OfWords_of_digestWV_eq hVkWV
+  have hpkA : packDigest8 (Address.blake3Pure predKey) = a := by
+    rw [packDigest8_blake3Pure_eq predKey hsz]
+    exact hsdA
+  have hmtVk := matchPattern_wildcard_inv mtVk; subst hmtVk
+  -- 2. let (cidx, clen) = hint("stark.io.info", (2, 0))
+  obtain ⟨cidx, clen, dRbs⟩ := fh_let_hint_pair_inv dHintC
+  -- 3. let claims_bytes = StarkIO::read_byte_stream(2, cidx, clen)
+  obtain ⟨cbytes, m2, csRbs, csAfterRbs, evRbs, dHashC, hsubRbs, hsubAfterRbs⟩ :=
+    fh_let_read_byte_stream_inv dRbs rfl rfl
+  have hsubRbsAll : csRbs ⊆ calls := fun c hc => by simp [hcVk, hsubRbs hc]
+  obtain ⟨eRbs, lCl, hlClLen, hstCl⟩ := read_byte_stream_bounded evRbs (hb.mono hsubRbsAll)
+  let cb : ByteArray := ⟨lCl.toArray⟩
+  have hcbToList : cb.data.toList = lCl := by simp [cb]
+  have hcbSize : cb.size ≤ 8 * Refine.callBound + 7 := by
+    simpa [cb, ByteArray.size] using hlClLen
+  have hcb64 : cb.size < 2 ^ 64 := lt_of_le_of_lt hcbSize (by decide)
+  have hlCl64 : lCl.length < 2 ^ 64 := lt_of_le_of_lt hlClLen (by decide)
+  -- 4. let claims_digest = Blake3::hash(claims_bytes)
+  obtain ⟨cdV, m3, _, _, csAfterHashC, dHashCExpr, mtHashC, dAssertCl, hcHashC⟩ := dHashC.letValue_inv
+  obtain ⟨_, _, _, _, aHashC, evHashC, _⟩ := dHashCExpr.call_inv
+  obtain ⟨_, rfl, aHashC1⟩ := fh_obsArgs_cons_var aHashC rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aHashC1.nil_inv
+  rw [instanceName_plain_some] at evHashC
+  have hmtHashC := matchPattern_bind_inv mtHashC; subst hmtHashC
+  -- 5. assert_eq!(Blake3::pack_digest(claims_digest), claims_digest_words)
+  obtain ⟨_, m4, _, _, csTail, dAsCl, mtAsCl, dTail, hcAsCl⟩ := dAssertCl.letValue_inv
+  obtain ⟨_, aAsCl, apAsCl⟩ := dAsCl.builtin_inv
+  obtain ⟨_, _, _, _, _, rfl, dPackC, aAsCl1, _⟩ := aAsCl.cons_inv
+  obtain ⟨_, _, _, _, aPackC, evPackC, _⟩ := dPackC.call_inv
+  obtain ⟨_, rfl, aPackC1⟩ := fh_obsArgs_cons_var aPackC rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aPackC1.nil_inv
+  obtain ⟨_, rfl, aAsCl2⟩ := fh_obsArgs_cons_var aAsCl1 rfl
+  obtain ⟨rfl, rfl, rfl⟩ := aAsCl2.nil_inv
+  obtain ⟨hClDigEq, rfl⟩ := Builtin.assertEq_inv apAsCl
+  subst hClDigEq
+  rw [instanceName_plain_some] at evPackC
+  obtain ⟨eClHP, hClWV⟩ := pack_hash_spec hstCl hlCl64
+    (NarrowFixedHop.fixedHop_blake3_hash_to_aggr predKey evHashC).erase
+    (fh_transfer_aggr predKey evPackC).erase
+  have hcdB : digest8OfWords (packDigest (blake3HashBytes (ofBytes cb.data.toList))) = b := by
+    rw [hcbToList]; exact fh_digest8OfWords_of_digestWV_eq hClWV
+  have hcbB : packDigest8 (Address.blake3Pure cb) = b := by
+    rw [packDigest8_blake3Pure_eq cb hcb64]; exact hcdB
+  have hmtAsCl := matchPattern_wildcard_inv mtAsCl; subst hmtAsCl
+  -- 6. Shared `fixedHopVerifyTail`
+  have hsubTail : csTail ⊆ calls := by
+    intro c hc
+    have h1 : c ∈ csAfterHashC := by simp [hcAsCl, hc]
+    have h2 : c ∈ csAfterRbs := by simp [hcHashC, h1]
+    have h3 : c ∈ csAfterVk := hsubAfterRbs h2
+    simp [hcVk, h3]
+  have hcbRepM4 : Refine.RepBytes m4 (ofBytes cb.data.toList) cbytes :=
+    ⟨lCl, by rw [hcbToList], stream_mono eClHP hstCl⟩
+  obtain ⟨-, hSysOk, hClLaxOk, hClLaxRest, hCore⟩ :=
+    fixedHop_verify_tail_spec (fuel := fuel) hsz (by rfl) hcbRepM4 dTail
+      (hb.mono hsubTail) (hsamp.mono fun c hc => hsubTail hc)
+  let sd := packDigest (blake3HashBytes (ofBytes predKey.data.toList))
+  let cd := packDigest (blake3HashBytes (ofBytes cb.data.toList))
+  refine ⟨cb, sd, cd, hcbSize, rfl, hpkA, hsdA, rfl, hcbB, hcdB, hSysOk, hClLaxOk, hClLaxRest, ?_⟩
+  intro hcb35
+  obtain ⟨pb, hcore⟩ := hCore hcb35
+  refine ⟨pb, ?_⟩
+  unfold verifyMultiStarkProofPureF
+  rw [verifyMultiStarkProofWithFloorF_eq_one_iff]
+  exact ⟨rfl, rfl, hcore⟩
+
+/-- **Unconditional lenient refinement of `FixedHop::verify_pinned`** (arbitrary `predKey.size < 2 ^ 64`). -/
+theorem verify_pinned_fixedHop_narrow_lenient {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {a b : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
+      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound) :
+    FixedHopPinnedMirrorLenient predKey a b := by
+  obtain ⟨cb, sd, cd, hcb, hsd, hka, hsda, hcd, hcbB, hcdb, hsys, hcl, hcr, hacc⟩ :=
+    verify_pinned_fixedHop_narrow_refinesF hsz ob hb (sampleBound_of_length calls)
+  exact ⟨cb, sd, cd, hsz, lt_of_le_of_lt hcb (by decide),
+    hsd, hka, hsda, hcd, hcbB, hcdb, hsys, hcl, hcr, fun h35 =>
+      let ⟨pb, hp⟩ := hacc h35
+      ⟨calls.length + 1, pb, hp⟩⟩
+
+/-- **Source-world lenient refinement of `FixedHop::verify_pinned`** through `NarrowFixedHop.Matches`. -/
+theorem verify_pinned_fixedHop_narrow_source_lenient {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)}
+    (hm : NarrowFixedHop.Matches predKey prepared) {a b : Digest8}
+    {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn prepared.environment.source.world MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
+      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound) :
+    FixedHopPinnedMirrorLenient predKey a b :=
+  verify_pinned_fixedHop_narrow_lenient hsz (hm.world_eq ▸ ob) hb
+
+/-- **Prepared-program lenient refinement of `FixedHop::verify_pinned`**. -/
+theorem verify_pinned_fixedHop_narrow_prepared_lenient {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)}
+    (hm : NarrowFixedHop.Matches predKey prepared)
+    (hres : ∀ entry, prepared.find? MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry = some entry →
+      entry.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry)
+    {a b : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : prepared.ObsFn MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
+      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound) :
+    FixedHopPinnedMirrorLenient predKey a b := by
+  obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
+  rw [hres entry hfind] at obW
+  exact verify_pinned_fixedHop_narrow_lenient hsz obW hb
+
+/-- **Strict fuel-64 refinement (`FixedHopPinnedMirror`)** of `FixedHop::verify_pinned` with
+known claims `cb₀` (`cb₀.size < 2 ^ 35`). -/
+theorem verify_pinned_fixedHop_narrow_strict64 {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {a b : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
+      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound)
+    (h64 : SampleBound 64 calls)
+    (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
+    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    FixedHopPinnedMirror predKey a b ∨
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+  obtain ⟨cb, sd, cd, -, -, -, hsda, -, hcbB, hcdb, -, -, -, hacc⟩ :=
+    verify_pinned_fixedHop_narrow_refinesF hsz ob hb h64
+  by_cases heq : cb = cb₀
+  · subst heq
+    obtain ⟨pb, hp⟩ := hacc hcb₀
+    rw [congrFun (congrFun (congrFun (congrFun (congrFun verifyMultiStarkProofPureF_64 sd) cd) _) _) _] at hp
+    exact .inl ⟨cb, pb, sd, cd, hsz, lt_of_lt_of_le hcb₀ (by decide), hsda, hcdb, hp⟩
+  · exact .inr ⟨cb, heq,
+      packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)⟩
+
+/-- **Prepared-program strict fuel-64 refinement of `FixedHop::verify_pinned`**. -/
+theorem verify_pinned_fixedHop_narrow_prepared_strict64 {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)}
+    (hm : NarrowFixedHop.Matches predKey prepared)
+    (hres : ∀ entry, prepared.find? MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry = some entry →
+      entry.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry)
+    {a b : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : prepared.ObsFn MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
+      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] value heap calls)
+    (hb : Refine.FieldArgsBounded calls Refine.callBound)
+    (h64 : SampleBound 64 calls)
+    (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
+    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    FixedHopPinnedMirror predKey a b ∨
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+  obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
+  rw [hres entry hfind] at obW
+  exact verify_pinned_fixedHop_narrow_strict64 hsz obW hb h64 cb₀ hcb₀ hb₀
+
+/-! ### 4.5 Constructive Zero-`MirrorBridge` `OuterTiling2` Bridges (Options B & C, Both Entries) -/
+
+open Ix.Cert.ProgramBridge
+open CertiFri.P3 (Goldilocks)
+
+private theorem fh_fieldArgsAt_eq_ss (name : String) (j : Nat) (cs : List (Call F)) :
+    Refine.fieldArgsAt name j cs = SourceSemantics.fieldArgsAt name j cs := by
+  unfold Refine.fieldArgsAt SourceSemantics.fieldArgsAt
+  congr 1; funext c
+  split_ifs
+  · cases c.args[j]? with
+    | none => rfl
+    | some v => cases v <;> rfl
+  · rfl
+
+/-- **Option C (`SingleCircuit`) zero-`MirrorBridge` bridge for `FixedHop::verify_root`**:
+lifts `OuterTiling2SingleSourceObsHolds` on `FixedHopKey.program predKey` directly into
+`FixedHopRootMirrorLenient predKey reserved stmtDig`. -/
+theorem outerTiling2SingleSourceObsHolds_to_fixedHop_root_lenient {predKey : ByteArray}
+    (hsz : predKey.size < 2 ^ 64)
+    (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
+    (hm : NarrowFixedHop.Matches predKey prep)
+    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
+    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T)
+    (hsrc : L.base.source = prep.environment.source)
+    (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
+    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    (hholds : OuterTiling2SingleSourceObsHolds L pre)
+    {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
+      prep.environment.assembly.instances}
+    (hfind : prep.find? MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry = some sel)
+    (hres : sel.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
+    (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
+    {reserved stmtDig : Digest8}
+    (hargs : R.args = [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig])
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    FixedHopRootMirrorLenient predKey reserved stmtDig := by
+  obtain ⟨_, _, _, _, calls, _, hobs, -, -, -, -, hfb⟩ :=
+    modules_obsFn_of_tiling2Single prep L hsrc hholds hfind R hname hclaims
+  rw [hargs] at hobs
+  have hfbRet : Refine.FieldArgsBounded calls Refine.callBound := by
+    intro name hn j
+    rw [fh_fieldArgsAt_eq_ss]
+    exact hfb name (tiling2RetainedOkB_spec hret name hn) j
+  exact verify_root_fixedHop_narrow_prepared_lenient hsz hm
+    (fun entry he => by rw [hfind] at he; cases he; exact hres) hobs hfbRet
+
+/-- **Option B (`MixedCompact`) zero-`MirrorBridge` bridge for `FixedHop::verify_root`**:
+lifts `OuterTiling2MixedSourceObsHolds` on `FixedHopKey.program predKey` directly into
+`FixedHopRootMirrorLenient predKey reserved stmtDig`. -/
+theorem outerTiling2MixedSourceObsHolds_to_fixedHop_root_lenient {predKey : ByteArray}
+    (hsz : predKey.size < 2 ^ 64)
+    (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
+    (hm : NarrowFixedHop.Matches predKey prep)
+    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
+    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hsrc : L.base.source = prep.environment.source)
+    (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
+    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    (hholds : OuterTiling2MixedSourceObsHolds L pre)
+    {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
+      prep.environment.assembly.instances}
+    (hfind : prep.find? MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry = some sel)
+    (hres : sel.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
+    (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
+    {reserved stmtDig : Digest8}
+    (hargs : R.args = [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig])
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    FixedHopRootMirrorLenient predKey reserved stmtDig := by
+  obtain ⟨_, _, _, _, calls, _, hobs, -, -, -, -, hfb⟩ :=
+    modules_obsFn_of_tiling2Mixed prep L hsrc hholds hfind R hname hclaims
+  rw [hargs] at hobs
+  have hfbRet : Refine.FieldArgsBounded calls Refine.callBound := by
+    intro name hn j
+    rw [fh_fieldArgsAt_eq_ss]
+    exact hfb name (tiling2RetainedOkB_spec hret name hn) j
+  exact verify_root_fixedHop_narrow_prepared_lenient hsz hm
+    (fun entry he => by rw [hfind] at he; cases he; exact hres) hobs hfbRet
+
+/-- **Option C (`SingleCircuit`) zero-`MirrorBridge` bridge for `FixedHop::verify_pinned`**:
+lifts `OuterTiling2SingleSourceObsHolds` on `FixedHopKey.program predKey` directly into
+`FixedHopPinnedMirrorLenient predKey a b` (hence `RecursionEntryMirrorLenient a b` with
+`kb = predKey` pinned). -/
+theorem outerTiling2SingleSourceObsHolds_to_fixedHop_pinned_lenient {predKey : ByteArray}
+    (hsz : predKey.size < 2 ^ 64)
+    (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
+    (hm : NarrowFixedHop.Matches predKey prep)
+    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
+    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    (L : OuterTiling2SingleLink sys T)
+    (hsrc : L.base.source = prep.environment.source)
+    (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
+    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    (hholds : OuterTiling2SingleSourceObsHolds L pre)
+    {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
+      prep.environment.assembly.instances}
+    (hfind : prep.find? MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry = some sel)
+    (hres : sel.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry)
+    (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
+    {a b : Digest8}
+    (hargs : R.args = [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b])
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    FixedHopPinnedMirrorLenient predKey a b := by
+  obtain ⟨_, _, _, _, calls, _, hobs, -, -, -, -, hfb⟩ :=
+    modules_obsFn_of_tiling2Single prep L hsrc hholds hfind R hname hclaims
+  rw [hargs] at hobs
+  have hfbRet : Refine.FieldArgsBounded calls Refine.callBound := by
+    intro name hn j
+    rw [fh_fieldArgsAt_eq_ss]
+    exact hfb name (tiling2RetainedOkB_spec hret name hn) j
+  exact verify_pinned_fixedHop_narrow_prepared_lenient hsz hm
+    (fun entry he => by rw [hfind] at he; cases he; exact hres) hobs hfbRet
+
+/-- **Option B (`MixedCompact`) zero-`MirrorBridge` bridge for `FixedHop::verify_pinned`**:
+lifts `OuterTiling2MixedSourceObsHolds` on `FixedHopKey.program predKey` directly into
+`FixedHopPinnedMirrorLenient predKey a b` (hence `RecursionEntryMirrorLenient a b` with
+`kb = predKey` pinned). -/
+theorem outerTiling2MixedSourceObsHolds_to_fixedHop_pinned_lenient {predKey : ByteArray}
+    (hsz : predKey.size < 2 ^ 64)
+    (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
+    (hm : NarrowFixedHop.Matches predKey prep)
+    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
+    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hsrc : L.base.source = prep.environment.source)
+    (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
+    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    (hholds : OuterTiling2MixedSourceObsHolds L pre)
+    {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
+      prep.environment.assembly.instances}
+    (hfind : prep.find? MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry = some sel)
+    (hres : sel.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry)
+    (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
+    {a b : Digest8}
+    (hargs : R.args = [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b])
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    FixedHopPinnedMirrorLenient predKey a b := by
+  obtain ⟨_, _, _, _, calls, _, hobs, -, -, -, -, hfb⟩ :=
+    modules_obsFn_of_tiling2Mixed prep L hsrc hholds hfind R hname hclaims
+  rw [hargs] at hobs
+  have hfbRet : Refine.FieldArgsBounded calls Refine.callBound := by
+    intro name hn j
+    rw [fh_fieldArgsAt_eq_ss]
+    exact hfb name (tiling2RetainedOkB_spec hret name hn) j
+  exact verify_pinned_fixedHop_narrow_prepared_lenient hsz hm
+    (fun entry he => by rw [hfind] at he; cases he; exact hres) hobs hfbRet
+
+end FixedHopTopLevel
+
+/-! ## Section 5: Mechanical `#guard_msgs` Axiom Fences -/
+
+section AxiomAudit
+
+/-- info: 'Refine.Outer.NarrowFixedHop.fixedHop_to_narrow_subWorld' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.NarrowFixedHop.fixedHop_to_narrow_subWorld
+
+/-- info: 'Refine.Outer.fixedHop_key_bytes_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.fixedHop_key_bytes_spec
+
+/-- info: 'Refine.Outer.fixedHop_key_digest_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.fixedHop_key_digest_spec
+
+/-- info: 'Refine.Outer.compressWrap_statement_bytes_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.compressWrap_statement_bytes_spec
+
+/-- info: 'Refine.Outer.fixedHop_verify_tail_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.fixedHop_verify_tail_spec
+
+/-- info: 'Refine.Outer.FixedHopRootMirrorLenient.to_compressWrapStmt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.FixedHopRootMirrorLenient.to_compressWrapStmt
+
+/-- info: 'Refine.Outer.FixedHopRootMirrorLenient.to_byDigests' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.FixedHopRootMirrorLenient.to_byDigests
+
+/-- info: 'Refine.Outer.FixedHopPinnedMirrorLenient.to_recursionEntryMirrorLenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.FixedHopPinnedMirrorLenient.to_recursionEntryMirrorLenient
+
+/-- info: 'Refine.Outer.FixedHopPinnedMirror.to_recursionEntryMirror' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.FixedHopPinnedMirror.to_recursionEntryMirror
+
+/-- info: 'Refine.Outer.verify_root_fixedHop_narrow_refinesF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_root_fixedHop_narrow_refinesF
+
+/-- info: 'Refine.Outer.verify_root_fixedHop_narrow_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_root_fixedHop_narrow_lenient
+
+/-- info: 'Refine.Outer.verify_root_fixedHop_narrow_source_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_root_fixedHop_narrow_source_lenient
+
+/-- info: 'Refine.Outer.verify_root_fixedHop_narrow_prepared_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_root_fixedHop_narrow_prepared_lenient
+
+/-- info: 'Refine.Outer.knownClaims_of_fixedHopRoot_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.knownClaims_of_fixedHopRoot_lenient
+
+/-- info: 'Refine.Outer.verify_root_fixedHop_narrow_strict64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_root_fixedHop_narrow_strict64
+
+/-- info: 'Refine.Outer.verify_root_fixedHop_narrow_prepared_strict64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_root_fixedHop_narrow_prepared_strict64
+
+/-- info: 'Refine.Outer.verify_pinned_fixedHop_narrow_refinesF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_pinned_fixedHop_narrow_refinesF
+
+/-- info: 'Refine.Outer.verify_pinned_fixedHop_narrow_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_pinned_fixedHop_narrow_lenient
+
+/-- info: 'Refine.Outer.verify_pinned_fixedHop_narrow_source_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_pinned_fixedHop_narrow_source_lenient
+
+/-- info: 'Refine.Outer.verify_pinned_fixedHop_narrow_prepared_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_pinned_fixedHop_narrow_prepared_lenient
+
+/-- info: 'Refine.Outer.verify_pinned_fixedHop_narrow_strict64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_pinned_fixedHop_narrow_strict64
+
+/-- info: 'Refine.Outer.verify_pinned_fixedHop_narrow_prepared_strict64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.verify_pinned_fixedHop_narrow_prepared_strict64
+
+/-- info: 'Refine.Outer.outerTiling2SingleSourceObsHolds_to_fixedHop_root_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.outerTiling2SingleSourceObsHolds_to_fixedHop_root_lenient
+
+/-- info: 'Refine.Outer.outerTiling2MixedSourceObsHolds_to_fixedHop_root_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.outerTiling2MixedSourceObsHolds_to_fixedHop_root_lenient
+
+/-- info: 'Refine.Outer.outerTiling2SingleSourceObsHolds_to_fixedHop_pinned_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.outerTiling2SingleSourceObsHolds_to_fixedHop_pinned_lenient
+
+/-- info: 'Refine.Outer.outerTiling2MixedSourceObsHolds_to_fixedHop_pinned_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.outerTiling2MixedSourceObsHolds_to_fixedHop_pinned_lenient
+
+end AxiomAudit
+
+end Refine.Outer

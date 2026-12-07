@@ -3,6 +3,8 @@ import IxCCAiur.Compression.Refine.H3.CompiledIxVM128
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMAggrE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E
 import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowRefines
+import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowCompressWrapRefines
+import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowFixedHopRefines
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMQrom
 import IxCCAiur.Compression.Refine.H3.FrontendOuterE2E
 import IxCCAiur.Compression.Refine.H3.ConstructiveMultiHopE2E
@@ -11,6 +13,9 @@ import IxCCAiur.Compression.Refine.H3.CompiledIxVMDlcOuterE2E
 import IxCCAiur.Compression.Refine.H3.FrontendMultiHopE2E
 import IxCCAiur.Compression.Refine.H3.ConstructiveMultiHopAllShapesE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterQrom
+import IxCCAiur.Compression.Refine.H3.CompiledIxVMFullQrom
+import IxCCAiur.Compression.Refine.H3.CompiledIxVMDlcWitness
+import IxCCAiur.Compression.Refine.H3.CompressWrapMultiHopE2E
 import IxCCAiur.Frontend.CompiledEndToEnd
 import IxCCAiur.Sq8PartitionCoherence
 import IxCCAiur.Sq8IxVMCert
@@ -168,6 +173,40 @@ def roots : Array Lean.Name := #[
   ``Refine.H3.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap,
   ``Refine.H3.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap,
   ``Refine.H3.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap,
+  -- Shipped CompressWrap & FixedHop Narrow Refinements (Wave 11 Lanes 0 & 4)
+  ``Refine.Outer.verify_root_compressWrap_narrow_prepared_lenient,
+  ``Refine.Outer.verify_root_compressWrap_narrow_prepared_strict64,
+  ``Refine.Outer.outerTiling2MixedSourceObsHolds_to_compressWrap_narrow_lenient,
+  ``Refine.Outer.verify_root_fixedHop_narrow_prepared_lenient,
+  ``Refine.Outer.verify_root_fixedHop_narrow_prepared_strict64,
+  ``Refine.Outer.verify_pinned_fixedHop_narrow_prepared_lenient,
+  ``Refine.Outer.verify_pinned_fixedHop_narrow_prepared_strict64,
+  ``Refine.Outer.outerTiling2MixedSourceObsHolds_to_fixedHop_root_lenient,
+  -- Full-Stack Single-QRO: ShardedTopo, 4-Circuit Frontend+IxVM+Aggr+EP1, no-False, & 8-Hop QROM (Wave 11 Lane 1)
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_two_run_ep1_v6hop4_tiling2_single_binding_checkEnv_no_False_VSet_qrom63_5_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_checkEnv_no_False_VSet_qrom64_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_8hop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap,
+  ``Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap,
+  -- Concrete Non-Vacuous Shape-17 DLC Witness (Sq8FibCert / K1.fib) Closed E2E Capstones (Wave 11 Lane 2)
+  ``Refine.H3.CompiledIxVMDlcWitness.compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMDlcWitness.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMDlcWitness.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMDlcWitness.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap,
+  -- CompressWrap Multi-Hop ("ix/compress-wrap/v1\0") 3- & 4-Stage All-Shapes E2E (Wave 11 Lane 3)
+  ``Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_innerRoot,
+  ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap,
   -- Post-Quantum Standard-QRO Compiled IxVM E2E (61.5b full-cap & 64.0b ixvm-2p23)
   ``Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict,
   ``Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict,
@@ -198,7 +237,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "abba184de0e127af29f09d977c292c8f86006a2cdfd91b742937cd2024e83710"
+def pinnedDigest : String := "bf0ccce05fc4a1f137df3aa5ea8a59095a57f36db1fe2ac3ae662cf8f1af0caa"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>
