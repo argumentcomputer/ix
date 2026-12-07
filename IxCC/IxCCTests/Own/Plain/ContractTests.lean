@@ -1196,4 +1196,203 @@ private def mkRetUnboxProg (result : Ixon.V3.ResultMode) : Fir.Program :=
 #guard (UnboxProd.retStep (mkRetUnboxProg .shared)).size > 2
 #guard (UnboxProd.retStep (mkRetUnboxProg .unique)).size == 2
 
+/-! ## Overnight Soundness Regression Controls (P1 #1, P1 #2, P2 #1, P2 #2) -/
+
+-- Helper to construct a minimal `ProducedFir` for testing `--rc auto` contract gates.
+private def mkTestProducedFir (src : Src.Program) (firRawOpt : Fir.Program) :
+    Recheck.RcReplay.ProducedFir :=
+  let fir := plainLowerFir firRawOpt
+  { src
+    checked := default
+    lam := default
+    anf := default
+    fir
+    rawFir := firRawOpt
+    firRawOpt
+    tableCert := default
+    relevance := default
+    mid := default
+    tableDiags := #[]
+    tableStats := default
+    fires := default
+    stages := [] }
+
+-- (a1) P1 #1 (`.zeroRc` bypass): `badUniqZeroRc` has `!codeAllocsOrProjs` so
+-- `selectRcPolicyForSrc` selects `.zeroRc`, yet `f0` passes its shared exported parameter
+-- twice to `f1 (@unique x)`, VIOLATING `@unique`!
+-- `verifyWrittenContractsForZeroRc` and `finishZeroRcCert` MUST refuse fail-closed with
+-- `code == "assert.contract.written"` instead of silently compiling under `.zeroRc`!
+private def badUniqZeroRcProg : Fir.Program :=
+  let f1 : Fir.Fun :=
+    { key := .const 981 []
+      params := [(0, .tobj)]
+      contracts := [.unique]
+      result := .shared
+      vars := 3
+      body := .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) (.ret (.var 1)) }
+  let f0 : Fir.Fun :=
+    { key := .const 980 []
+      params := [(0, .tobj)]
+      contracts := [.many]
+      result := .shared
+      vars := 5
+      body :=
+        .bind 1 (.call 1 [.var 0]) <|
+        .bind 2 (.call 1 [.var 0]) <|
+        .bind 3 (.prim .natAdd [.var 1, .var 2]) <|
+        .ret (.var 3) }
+  { funs := Src.NatMap.ofDense [f0, f1]
+    size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
+
+private def badUniqZeroRcFront : Recheck.RcReplay.ProducedFir :=
+  mkTestProducedFir default badUniqZeroRcProg
+
+#guard selectRcPolicyForSrc badUniqZeroRcFront.src badUniqZeroRcFront.fir == .zeroRc
+#guard match Recheck.RcReplay.verifyWrittenContractsForZeroRc badUniqZeroRcFront with
+  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+  | .ok () => false
+#guard match Recheck.RcReplay.finishZeroRcCert {} badUniqZeroRcFront with
+  | .error e => e.code == "assert.contract.written"
+  | .ok _ => false
+
+-- Positive control for `.zeroRc` with a VALID written `@borrowed` contract:
+-- `f1 (@borrowed s) := s.0 + s.1` passes `verifyWrittenContractsForZeroRc`!
+private def goodBorrowZeroRcFront : Recheck.RcReplay.ProducedFir :=
+  mkTestProducedFir default a2Prog
+
+#guard (Recheck.RcReplay.verifyWrittenContractsForZeroRc goodBorrowZeroRcFront).isOk == true
+
+-- (a2) P1 #1 (`withPlainRcProposal` pre-check immortal fallback):
+-- A program outside `contractProgramDomain` (ctor with `nscalar := 1`) carrying a written
+-- `@unique` contract MUST throw `code == "assert.contract.written"` (so `--rc auto` refuses
+-- fail-closed without immortal fallback), while the same program WITHOUT written contracts
+-- still throws `code == "own.plain"` (permitting immortal fallback).
+private def badDomainCtor : Fir.CtorInfo :=
+  { key := stateKey, tag := 0, nobj := 1, nscalar := 1, fieldKinds := [.shared] }
+
+private def mkBadDomainProg (contracts : List Ixon.V3.BinderMode) : Fir.Program :=
+  let f1 : Fir.Fun :=
+    { key := .const 983 []
+      params := [(0, .tobj)]
+      contracts := contracts
+      result := .shared
+      vars := 4
+      body := .bind 1 (.ctor badDomainCtor [.var 0]) (.ret (.var 1)) }
+  let f0 : Fir.Fun :=
+    { key := .const 982 []
+      params := [(0, .tobj)]
+      contracts := [.many]
+      result := .shared
+      vars := 4
+      body := .bind 1 (.call 1 [.var 0]) (.ret (.var 1)) }
+  { funs := Src.NatMap.ofDense [f0, f1]
+    size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
+
+#guard match Recheck.RcReplay.withPlainRcProposal
+    (mkTestProducedFir default (mkBadDomainProg [.unique])) (fun _ _ => .ok ()) with
+  | .error e => e.code == "assert.contract.written" && e.code.startsWith "assert."
+  | .ok _ => false
+#guard match Recheck.RcReplay.withPlainRcProposal
+    (mkTestProducedFir default (mkBadDomainProg [.many])) (fun _ _ => .ok ()) with
+  | .error e => e.code == "own.plain" && !e.code.startsWith "assert."
+  | .ok _ => false
+
+-- (b) P1 #2: Written `@borrowed`/`@unique` parameter contracts on lifted `.lam` functions
+-- survive `FirOpt.run` (`plainLowerFir`) via `enrichWrittenContractsFrom` using `front.anf`,
+-- so a forged certificate with empty borrows/uniqs is REJECTED fail-closed!
+private def liftedLamAnf : Anf.Program :=
+  let g0 : Anf.GDef :=
+    { key := .const 984 [], ps := [.many], result := .shared, body := .ret (.lit (.nat 0)) }
+  let g1 : Anf.GDef :=
+    { key := .lam (.const 984 []) [0], ps := [.many, .borrowed], result := .shared,
+      body := .ret (.lit (.nat 0)) }
+  let g2 : Anf.GDef :=
+    { key := .lam (.const 984 []) [1], ps := [.unique], result := .shared,
+      body := .ret (.lit (.nat 0)) }
+  { globals := Src.NatMap.ofDense [g0, g1, g2], size := 3, roots := [0],
+    ctors := commonCtors, known := commonKnown }
+
+private def liftedLamFirStripped : Fir.Program :=
+  let f0 : Fir.Fun :=
+    { key := .const 984 [], params := [(0, .tobj)], contracts := [], result := .shared,
+      vars := 2, body := .ret (.lit (.nat 0)) }
+  let f1 : Fir.Fun :=
+    { key := .lam (.const 984 []) [0], params := [(0, .tobj), (1, .tobj)],
+      contracts := [], result := .shared, vars := 3, body := .ret (.lit (.nat 0)) }
+  let f2 : Fir.Fun :=
+    { key := .lam (.const 984 []) [1], params := [(0, .tobj)],
+      contracts := [], result := .shared, vars := 2, body := .ret (.lit (.nat 0)) }
+  { funs := Src.NatMap.ofDense [f0, f1, f2], size := 3, exports := [0],
+    ctors := commonCtors, known := commonKnown }
+
+private def liftedLamEnriched : Fir.Program :=
+  enrichWrittenContractsFrom default liftedLamAnf liftedLamFirStripped
+
+#guard (liftedLamEnriched.fun? 1).map (·.contracts) == some [.many, .borrowed]
+#guard (liftedLamEnriched.fun? 2).map (·.contracts) == some [.unique]
+-- Forged cert omitting lifted `.lam` `@borrowed` is rejected fail-closed!
+#guard match writtenHonouredE liftedLamEnriched .leaf (Src.NatMap.insert .leaf 2 ([true], false)) with
+  | .error msg => (msg.splitOn "f1 param 1").length > 1 && (msg.splitOn "@borrowed").length > 1
+  | .ok () => false
+-- Forged cert omitting lifted `.lam` `@unique` is rejected fail-closed!
+#guard match writtenHonouredE liftedLamEnriched (Src.NatMap.insert .leaf 1 [false, true]) .leaf with
+  | .error msg => (msg.splitOn "f2 param 0").length > 1 && (msg.splitOn "@unique").length > 1
+  | .ok () => false
+-- Honoured lifted `.lam` contracts ARE accepted!
+#guard (writtenHonouredE liftedLamEnriched
+    (Src.NatMap.insert .leaf 1 [false, true])
+    (Src.NatMap.insert .leaf 2 ([true], false))).isOk == true
+
+-- (c) P2 #1: Inner `.lam` nested inside a parent constant with `@unique` return mode does NOT
+-- blindly inherit the parent's `@unique` return (avoiding false rejection of non-unique helpers).
+private def uniqParentSrc : Src.Program :=
+  let uniqRetType : Src.Term :=
+    .pi { mode := { result := .unique } } (.sort .zero) (.sort .zero)
+  let entry : Src.ConstEntry :=
+    { ref := default
+      addr := default
+      decl := .defn .defn .safe 0 uniqRetType (.lam {} (.sort .zero) (.var 0)) }
+  { (default : Src.Program) with consts := Src.NatMap.insert .leaf 985 entry }
+
+private def innerLamInUniqParentFir : Fir.Program :=
+  let parent : Fir.Fun :=
+    { key := .const 985 [], params := [(0, .tobj)], contracts := [], result := .shared,
+      vars := 2, body := .ret (.var 0) }
+  let innerLam : Fir.Fun :=
+    { key := .lam (.const 985 []) [0], params := [(0, .tobj)], contracts := [], result := .shared,
+      vars := 2, body := .ret (.var 0) }
+  { funs := Src.NatMap.ofDense [parent, innerLam], size := 2, exports := [0],
+    ctors := commonCtors, known := commonKnown }
+
+#guard srcKeyResult uniqParentSrc (.const 985 []) == .unique
+#guard srcKeyResult uniqParentSrc (.lam (.const 985 []) [0]) == .shared
+#guard progKeyResult uniqParentSrc innerLamInUniqParentFir (.lam (.const 985 []) [0]) == .shared
+-- Parent has `retU = true`, inner `.lam` has `retU = false` -> MUST be accepted (no false reject)!
+#guard (writtenHonouredE (enrichWrittenContractsFrom uniqParentSrc default innerLamInUniqParentFir)
+    .leaf (Src.NatMap.insert .leaf 0 ([], true))).isOk == true
+
+-- (d) P2 #2: `UnboxProd.makeWorker` assigns `.spec fd.key (unboxSpecArgs ...)` so Pi-type-only
+-- written contracts on shifted parameters remain index-aligned on the worker AND `gkeyOrigin?`
+-- preserves the originating `Src.CId` for `DefAsserts`.
+private def piOnlyContractSrc : Src.Program :=
+  let ty : Src.Term :=
+    .pi {} (.sort .zero)
+      (.pi {} (.sort .zero)
+        (.pi { mode := Ixon.V3.AllMode.unique } (.sort .zero) (.sort .zero)))
+  let entry : Src.ConstEntry :=
+    { ref := default
+      addr := default
+      decl := .defn .defn .safe 0 ty (.sort .zero) }
+  { (default : Src.Program) with consts := Src.NatMap.insert .leaf 975 entry }
+
+private def unboxedPiProg : Fir.Program :=
+  UnboxProd.run (mkUnboxLoopProg [] .shared)
+
+#guard match unboxedPiProg.fun? 2 with
+  | some worker =>
+    worker.params.length == 4 &&
+    srcKeyContracts piOnlyContractSrc worker.key == [.many, .many, .many, .unique] &&
+    Recheck.DefAsserts.gkeyOrigin? worker.key == some 975
+  | none => false
+
 end IxCCTests.Own.Plain.ContractTests

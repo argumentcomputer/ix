@@ -110,7 +110,7 @@ def progKeyContractsBy (src : Src.Program) (look : Key.GKey → Option Fir.Fun) 
 /-- `progKeyResult` with the function of a key read from `look` (`progKeyResultBy_eq`). -/
 def progKeyResultBy (src : Src.Program) (look : Key.GKey → Option Fir.Fun) :
     Key.GKey → V3.ResultMode
-  | .spec g _ | .worker g _ | .lam g _ => progKeyResultBy src look g
+  | .spec g _ | .worker g _ => progKeyResultBy src look g
   | k =>
     let fromSrc := srcKeyResult src k
     if !fromSrc.isDefault then fromSrc
@@ -288,29 +288,6 @@ def produceFir (cfg : Config) (inp : Recheck.Input) : Except Err ProducedFir := 
          mid := trace.cert
          tableDiags, tableStats, fires := trace.fires, stages
          wordHints := Src.Table.wordHints src adm.reached }
-
-/-- Finish a zero-RC (`ixcc/cert/1`) certificate from an already-produced `ProducedFir`. -/
-def finishZeroRcCert (cfg : Config) (front : ProducedFir) : Except Err Recheck.Produced := do
-  let C := Cfg.lower (Own.immortal front.rawFir)
-  Recheck.checkParams cfg C (C.exports.zipIdx.map fun (f, i) => (i, f))
-  if !(Rt.lowerStrs C).isEmpty then
-    throw { stage := .rt, code := "rt.string",
-            message := "surviving string literal on the Phase 1 Rt.lower path requires DR3/DR4 Rt.lowerRep" }
-  let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let (xv, _) ← (Xv.Select.run lowered.program).mapError Err.ofSelect
-  let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
-    { stage := .alloc, code := "alloc.fallback", message := m }
-  let layouts := Xv.Stacking.produce r.program
-  let stacked ← (Xv.Stacking.run r.program layouts lowered.reps cfg.env).mapError
-    (Err.ofBackend ∘ .stacking)
-  let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  -- the certificate as the verifier reads it: its file text, read back (`Recheck.Cert.readBack`)
-  let built : Recheck.Cert := { table := front.tableCert, relevance := front.relevance, mid := front.mid,
-                                alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← Recheck.Cert.readBack built
-  pure { cert, text, read, tableDiags := front.tableDiags, tableStats := front.tableStats
-         fires := front.fires, stages := front.stages, alloc := r.outcomes
-         wordHints := front.wordHints }
 
 /-- What single-pass `RcReplay.produceWith` found beside the certificate. -/
 structure Produced where
@@ -656,12 +633,14 @@ invoking `finish own ownJson` on each candidate in priority order after enforcin
 `OptReplay.finishPlainRcOptCert` (`--rc on --opt`). -/
 def withPlainRcProposal {α : Type} (front : ProducedFir)
     (finish : Own.Plain.Program → Lean.Json → Except Err α) : Except Err α := do
-  (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-  unless Own.Plain.contractProgramDomain front.fir && Own.Plain.checkBoolPins front.fir do
-    throw { stage := .cert, code := "own.plain",
-            message := "own.cert.check: ownership proposal or source domain refused" }
   let enriched := front.enrichedFir
+  let hasWritten := !Own.Plain.writtenHonoured enriched .leaf .leaf
+  let failCode := if hasWritten then "assert.contract.written" else "own.plain"
+  (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
+    { stage := .cert, code := failCode, message }
+  unless Own.Plain.contractProgramDomain front.fir && Own.Plain.checkBoolPins front.fir do
+    throw { stage := .cert, code := failCode,
+            message := "own.cert.check: ownership proposal or source domain refused" }
   let tryProp (own : Own.Plain.Program) (ownJson : Lean.Json) : Except Err α := do
     (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork own.bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
@@ -720,6 +699,45 @@ def withPlainRcProposal {α : Type} (front : ProducedFir)
           let canonicalBodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body
           let canonicalOwn : Own.Plain.Program := { source := enriched, bodies := canonicalBodies }
           tryProp canonicalOwn (Own.Plain.Certificate.encode canonicalBodies)
+
+/-- Verify that any enforced written `@borrowed`/`@unique` contracts on `front` are honoured
+by an admitted plain-RC ownership assignment (`Certificate.admit` + `writtenHonouredE`),
+refusing fail-closed with `code := "assert.contract.written"` if any written contract cannot
+be verified. Instant no-op when `front` carries no enforced written contracts. -/
+def verifyWrittenContractsForZeroRc (front : ProducedFir) : Except Err Unit := do
+  let enriched := front.enrichedFir
+  unless Own.Plain.writtenHonoured enriched .leaf .leaf do
+    withPlainRcProposal front fun _ ownJson => do
+      let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+        { stage := .cert, code := "assert.contract.written", message }
+      (Own.Plain.writtenHonouredE enriched admittedOwn.borrows admittedOwn.uniqs).mapError
+        fun message => { stage := .cert, code := "assert.contract.written", message }
+
+/-- Finish a zero-RC (`ixcc/cert/1`) certificate from an already-produced `ProducedFir`,
+refusing fail-closed (`assert.contract.written`) if `front` carries violated written
+`@borrowed`/`@unique` contracts. -/
+def finishZeroRcCert (cfg : Config) (front : ProducedFir) : Except Err Recheck.Produced := do
+  verifyWrittenContractsForZeroRc front
+  let C := Cfg.lower (Own.immortal front.rawFir)
+  Recheck.checkParams cfg C (C.exports.zipIdx.map fun (f, i) => (i, f))
+  if !(Rt.lowerStrs C).isEmpty then
+    throw { stage := .rt, code := "rt.string",
+            message := "surviving string literal on the Phase 1 Rt.lower path requires DR3/DR4 Rt.lowerRep" }
+  let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
+  let (xv, _) ← (Xv.Select.run lowered.program).mapError Err.ofSelect
+  let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
+    { stage := .alloc, code := "alloc.fallback", message := m }
+  let layouts := Xv.Stacking.produce r.program
+  let stacked ← (Xv.Stacking.run r.program layouts lowered.reps cfg.env).mapError
+    (Err.ofBackend ∘ .stacking)
+  let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
+  -- the certificate as the verifier reads it: its file text, read back (`Recheck.Cert.readBack`)
+  let built : Recheck.Cert := { table := front.tableCert, relevance := front.relevance, mid := front.mid,
+                                alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
+  let ⟨text, cert, read⟩ ← Recheck.Cert.readBack built
+  pure { cert, text, read, tableDiags := front.tableDiags, tableStats := front.tableStats
+         fires := front.fires, stages := front.stages, alloc := r.outcomes
+         wordHints := front.wordHints }
 
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate directly from an already-produced
 `ProducedFir` (unified 12/12 array-aware dispatch: array-using programs lower through

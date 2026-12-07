@@ -598,6 +598,7 @@ def produceTextWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
       let front ← RcReplay.produceFir cfg inp
       match Own.Plain.selectRcPolicyForSrc front.src front.fir with
       | .zeroRc =>
+        RcReplay.verifyWrittenContractsForZeroRc front
         let p ← OptReplay.finishZeroRcOptCert cfg front
         pure (p.text, p.alloc, some "zero-rc", front.wordHints)
       | .plainRc =>
@@ -606,6 +607,7 @@ def produceTextWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
         | .error reason =>
           if reason.code.startsWith "assert." then
             throw reason
+          RcReplay.verifyWrittenContractsForZeroRc front
           let p ← OptReplay.finishZeroRcOptCert cfg front
           pure (p.text, p.alloc,
             some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
@@ -1095,8 +1097,8 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       let g ← IxCC.verifyExeBytesGrounded exeBytes extEnv? extEq? limits
       pure (g.verified, some g.shapeMode)
     else do
-      let v ← Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust
-      pure (v, none)))
+      let c ← IxCC.verifyExeBytesCertified .replayOnly exeBytes extEnv? extEq? limits bigNatTrust
+      pure (c.verified, c.shape?.map (·.1))))
   if let some t := o.expectTarget then
     unless v.claim.target == t do
       failure .rejected (Exe.err "exe.cert.expect"

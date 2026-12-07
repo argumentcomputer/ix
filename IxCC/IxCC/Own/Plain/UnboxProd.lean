@@ -456,6 +456,17 @@ def discoverSpecs (P : Program) : List Spec :=
       | none => go rest nextId
   go (List.range P.size) P.size
 
+/-- Build the P4 specialisation `ArgKey` list describing `makeWorker`'s parameter layout:
+parameter `idx` is unpacked into `ck` with `arity` holes (`idx .. idx + arity - 1`),
+parameters before `idx` keep their indices, and parameters after `idx` shift by `arity - 1`.
+Using `.spec fd.key args` as the worker key preserves `DefAsserts.gkeyOrigin?`, `srcKeyResult`,
+and exact index-aligned `srcKeyContracts` (including Pi-type-only written contracts). -/
+def unboxSpecArgs (n idx : Nat) (ck : Key.CtorKey) (arity : Nat) : List Key.ArgKey :=
+  (List.range n).map fun i =>
+    if i < idx then .hole i
+    else if i == idx then .con ck ((List.range arity).map fun j => .hole (idx + j))
+    else .hole (i + arity - 1)
+
 /-- Build the worker `Fun` for a `Spec` (before call-site rewriting). -/
 def makeWorker (s : Spec) (fd : Fun) : Fun :=
   let base := freshBase fd
@@ -463,6 +474,7 @@ def makeWorker (s : Spec) (fd : Fun) : Fun :=
   let extraParams := (List.range s.ctor.arity).map fun j => (base + j, Fir.Rep.tobj)
   let extraContracts := List.replicate s.ctor.arity Ixon.V3.BinderMode.many
   { fd with
+    key := .spec fd.key (unboxSpecArgs fd.params.length s.idx s.ctor.key s.ctor.arity)
     params := replaceAt s.idx extraParams fd.params
     contracts := replaceAt s.idx extraContracts fd.contracts
     body := unpackCode p s.ctor base .leaf false fd.body

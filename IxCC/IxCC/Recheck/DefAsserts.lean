@@ -952,7 +952,7 @@ def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
     lam := some front.lam
     countCfg := if front.fir.hasArrPrim then some (elideRawCfg L front.cfg.base uniqSets) else none
     rcOwn := some {
-      fir := Own.Plain.enrichWrittenContracts front.src front.fir
+      fir := Own.Plain.enrichWrittenContractsFrom front.src front.anf front.fir
       own := front.own
       dynRcProcs := dynRcProcIds front } }
 

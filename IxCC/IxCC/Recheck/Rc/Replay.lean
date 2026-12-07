@@ -98,11 +98,12 @@ def srcKeyContracts (src : Src.Program) : Key.GKey → List V3.BinderMode
       if k then some (base.getD i .many) else none
   | .lam _ _ | .dispatch _ | .entry _ _ => []
 
-/-- Result mode traced from `src` through `Key.GKey`. -/
+/-- Result mode traced from `src` through `Key.GKey`. Lifted lambdas (`.lam`) do not
+inherit their enclosing parent's `@unique` return mode. -/
 def srcKeyResult (src : Src.Program) : Key.GKey → V3.ResultMode
   | .const c _ | .byName c _ =>
     ((src.decl? c).map (Lam.Erase.lastRes ·.type)).getD .shared
-  | .spec g _ | .worker g _ | .lam g _ => srcKeyResult src g
+  | .spec g _ | .worker g _ => srcKeyResult src g
   | _ => .shared
 
 /-- Binder modes traced from `src` and any parent function already present
@@ -128,9 +129,10 @@ def progKeyContracts (src : Src.Program) (P : Fir.Program) : Key.GKey → List V
       (List.range n).map fun i =>
         mergeBinderMode (fd.contracts.getD i .many) (fromSrc.getD i .many)
 
-/-- Result mode traced from `src` and any parent function in `P`. -/
+/-- Result mode traced from `src` and any parent function in `P`. Lifted lambdas (`.lam`)
+keep only their own written return mode rather than inheriting their parent's `@unique`. -/
 def progKeyResult (src : Src.Program) (P : Fir.Program) : Key.GKey → V3.ResultMode
-  | .spec g _ | .worker g _ | .lam g _ => progKeyResult src P g
+  | .spec g _ | .worker g _ => progKeyResult src P g
   | k =>
     let fromSrc := srcKeyResult src k
     if !fromSrc.isDefault then fromSrc
@@ -181,6 +183,44 @@ returns `P` immediately in `O(P.size)` when neither `P` nor `src` carries writte
 otherwise runs `enrichFirContractsList src P` (zero `Std.HashMap`). -/
 def enrichWrittenContracts (src : Src.Program) (P : Fir.Program) : Fir.Program :=
   if hasWrittenContracts src P then enrichFirContractsList src P else P
+
+/-- Restore pre-`plainLowerFir` written parameter/result modes from `anf` onto `P`
+(matching each function ID `f` whose key and parameter count match `anf.global? f`),
+so written `@borrowed`/`@unique` parameter contracts on lifted `.lam` functions survive
+`FirOpt.run` (`plainLowerFir`) at recheck/verify time. Kernel-evaluable (zero `HashMap`). -/
+def restoreAnfContracts (anf : Anf.Program) (P : Fir.Program) : Fir.Program :=
+  { P with
+    funs := Src.NatMap.ofList (P.funList.map fun (f, fd) =>
+      match anf.global? f with
+      | some gd =>
+        if decide (gd.key = fd.key) && gd.ps.length == fd.params.length then
+          let n := fd.params.length
+          let contracts := (List.range n).map fun i =>
+            mergeBinderMode (fd.contracts.getD i .many) (gd.ps.getD i .many)
+          let result := if !fd.result.isDefault then fd.result else gd.result
+          (f, { fd with contracts, result })
+        else (f, fd)
+      | none => (f, fd)) }
+
+/-- Whether `anf` carries any written `@borrowed` or `@unique` parameter/result contract
+on any global (including lifted `.lam` functions). -/
+def anfHasWrittenContracts (anf : Anf.Program) : Bool :=
+  (List.range anf.size).any fun g =>
+    match anf.global? g with
+    | none => false
+    | some gd =>
+      gd.result.isUnique || gd.ps.any (fun c => c.isBorrowed || c.isUnique)
+
+/-- Kernel-evaluable enrichment of `P` with written `@borrowed`/`@unique` contracts from
+both `anf` (preserving lifted `.lam` written parameter contracts stripped by `FirOpt.run`)
+and `src`: returns `P` immediately when neither `P`, `anf`, nor `src` carries written
+contracts (zero `Std.HashMap`). -/
+def enrichWrittenContractsFrom (src : Src.Program) (anf : Anf.Program) (P : Fir.Program) :
+    Fir.Program :=
+  if anfHasWrittenContracts anf then
+    enrichFirContractsList src (restoreAnfContracts anf P)
+  else
+    enrichWrittenContracts src P
 
 end IxCC.Own.Plain
 
@@ -439,7 +479,7 @@ mode contracts (`Own.Plain.writtenHonouredE`, O1 / DO-25): refuses fail-closed w
 def runUnifiedHonoured (cfg : Config) (P : Src.Program) (c : Cert)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Artifact := do
   let art ← runUnified cfg P c ll
-  let enriched := Own.Plain.enrichWrittenContracts art.front.src art.front.fir
+  let enriched := Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir
   (Own.Plain.writtenHonouredE enriched art.front.own.borrows art.front.own.uniqs).mapError
     fun message => { stage := .cert, code := "assert.contract.written", message }
   return art
@@ -448,7 +488,8 @@ theorem runUnifiedHonoured_ok {cfg : Config} {P : Src.Program} {c : Cert}
     {ll : Rt.Rc.Array.ListLayout} {art : Artifact}
     (h : runUnifiedHonoured cfg P c ll = .ok art) :
     runUnified cfg P c ll = .ok art ∧
-    Own.Plain.writtenHonoured (Own.Plain.enrichWrittenContracts art.front.src art.front.fir)
+    Own.Plain.writtenHonoured
+      (Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir)
       art.front.own.borrows art.front.own.uniqs = true := by
   unfold runUnifiedHonoured at h
   simp only [bind, Except.bind, Except.mapError] at h
@@ -456,7 +497,8 @@ theorem runUnifiedHonoured_ok {cfg : Config} {P : Src.Program} {c : Cert}
   | error e => simp [hr] at h
   | ok a =>
     simp only [hr] at h
-    cases hw : Own.Plain.writtenHonouredE (Own.Plain.enrichWrittenContracts a.front.src a.front.fir)
+    cases hw : Own.Plain.writtenHonouredE
+        (Own.Plain.enrichWrittenContractsFrom a.front.src a.front.anf a.front.fir)
         a.front.own.borrows a.front.own.uniqs with
     | error e => simp [hw] at h
     | ok u =>

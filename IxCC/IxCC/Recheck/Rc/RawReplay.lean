@@ -340,7 +340,7 @@ mode contracts (`Own.Plain.writtenHonoured`, O1 / DO-25). -/
 def runRawFullHonoured (cfg : Config) (P : Src.Program) (c : RcRawCert) :
     Except RawReplayError RawFull := do
   let r ← runRawFull cfg P c
-  let enriched := Own.Plain.enrichWrittenContracts r.artifact.front.src r.artifact.front.fir
+  let enriched := Own.Plain.enrichWrittenContractsFrom r.artifact.front.src r.artifact.front.anf r.artifact.front.fir
   unless Own.Plain.writtenHonoured enriched r.artifact.front.own.borrows r.artifact.front.own.uniqs do
     throw .writtenContract
   pure r
@@ -1025,18 +1025,18 @@ theorem runRawHonoured_to_runUnifiedHonoured {cfg : Config} {P : Src.Program} {c
   | ok full =>
     simp only [hr] at h
     cases hw : Own.Plain.writtenHonoured
-        (Own.Plain.enrichWrittenContracts full.artifact.front.src full.artifact.front.fir)
+        (Own.Plain.enrichWrittenContractsFrom full.artifact.front.src full.artifact.front.anf full.artifact.front.fir)
         full.artifact.front.own.borrows full.artifact.front.own.uniqs with
     | false => simp [hw] at h
     | true =>
       simp only [hw, ↓reduceIte, Except.ok.injEq] at h
       subst h
       have hwe : Own.Plain.writtenHonouredE
-          (Own.Plain.enrichWrittenContracts full.artifact.front.src full.artifact.front.fir)
+          (Own.Plain.enrichWrittenContractsFrom full.artifact.front.src full.artifact.front.anf full.artifact.front.fir)
           full.artifact.front.own.borrows full.artifact.front.own.uniqs = .ok () := by
         unfold Own.Plain.writtenHonoured at hw
         cases he : Own.Plain.writtenHonouredE
-            (Own.Plain.enrichWrittenContracts full.artifact.front.src full.artifact.front.fir)
+            (Own.Plain.enrichWrittenContractsFrom full.artifact.front.src full.artifact.front.anf full.artifact.front.fir)
             full.artifact.front.own.borrows full.artifact.front.own.uniqs with
         | error _ => simp [he, Except.isOk, Except.toBool] at hw
         | ok u => cases u; rfl

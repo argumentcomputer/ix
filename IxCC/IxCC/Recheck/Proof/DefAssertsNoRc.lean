@@ -68,7 +68,7 @@ theorem runUnifiedHonoured_writtenHonoured_spec {cfg : Config} {P : Src.Program}
     {c : RcReplay.Cert} {ll : Rt.Rc.Array.ListLayout} {art : RcReplay.Artifact}
     (h : RcReplay.runUnifiedHonoured cfg P c ll = .ok art) :
     RcReplay.runUnified cfg P c ll = .ok art ∧
-    let F := Own.Plain.enrichWrittenContracts art.front.src art.front.fir
+    let F := Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir
     ∀ (f : Fir.FunId) (_hf : f < F.size) (fd : Fir.Fun) (_hfd : F.fun? f = some fd),
       (f ∉ F.exports →
         ∀ i, i < fd.params.length →
