@@ -180,9 +180,19 @@ structure CertifiedFrontendLinked (verFn : PureFrontendFn)
   hFrontAgree : FrontFrontendAgreement verFn front.cfg front.input.program front.cert
     levels idx srcRoot desc (functionsOnly P4)
 
-/-- Lift any accepted Aiur `EvalFn` on `c.publicEntry [digest8Value d8]` to `verFn = 1`
-with all-channel `ByteListOk` under a depth-bounded `ptrEq` clock budget. -/
-theorem CertifiedFrontendLinked.verify_eq_one_bounded
+/-- Compiler-side soundness contract satisfied by any certified compiled frontend program. -/
+def VerifiedFrontendProgram (verFn : PureFrontendFn)
+    (source : Generic.Source Fp) (entry : String) : Prop :=
+  ∀ (d8 : Digest8) (h' : Heap Fp),
+    EvalFn source.world entry [digest8Value d8] [] (.tuple []) h' →
+    ∃ p : IxCCAiur.IxVM.VerifyParams,
+      let d := digestWordsOfDigest8 d8
+      ParamsByteListOk p ∧
+      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1
+
+section CertifiedFrontendLinkedBounded
+
+variable
     {verFn : PureFrontendFn} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedFrontendLinked verFn front idx)
     {ptrSlope ptrSlack valCap : Nat}
@@ -200,6 +210,11 @@ theorem CertifiedFrontendLinked.verify_eq_one_bounded
           firValCtorDepth v ≤ valCap) ∧
         (c.bindSlope + 1) * depth + Nat.max c.bindSlack (ptrSlope * valCap + ptrSlack) ≤ c.minFuel ∧
         EvalFnN c.wBig depth c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig')
+
+include verFn front idx c ptrSlope ptrSlack valCap hbud hDepth in
+/-- Lift any accepted Aiur `EvalFn` on `c.publicEntry [digest8Value d8]` to `verFn = 1`
+with all-channel `ByteListOk` under a depth-bounded `ptrEq` clock budget. -/
+theorem CertifiedFrontendLinked.verify_eq_one_bounded
     {d8 : Fields8} {h' : Heap Fp}
     (ev : EvalFn c.linked.prepared.environment.source.world
       c.publicEntry [.tuple (List.ofFn fun i => .field (d8 i))] [] (.tuple []) h') :
@@ -225,38 +240,14 @@ theorem CertifiedFrontendLinked.verify_eq_one_bounded
     hKeys hHints hdLt hrun0
   exact ⟨p, hdLt, hKeys, hHints, byteListOk_toPureVerifyParams_all p, hv⟩
 
-/-- Compiler-side soundness contract satisfied by any certified compiled frontend program. -/
-def VerifiedFrontendProgram (verFn : PureFrontendFn)
-    (source : Generic.Source Fp) (entry : String) : Prop :=
-  ∀ (d8 : Digest8) (h' : Heap Fp),
-    EvalFn source.world entry [digest8Value d8] [] (.tuple []) h' →
-    ∃ p : IxCCAiur.IxVM.VerifyParams,
-      let d := digestWordsOfDigest8 d8
-      ParamsByteListOk p ∧
-      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1
-
-theorem verifiedFrontendProgram_of_certified
-    {verFn : PureFrontendFn} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    (c : CertifiedFrontendLinked verFn front idx)
-    {ptrSlope ptrSlack valCap : Nat}
-    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
-      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    (hDepth : ∀ (d : Fields8) (hBig' : Heap Fp),
-      EvalFn c.wBig c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig' →
-      ∃ (depth : Nat) (H : Heap Fp),
-        Heap.Extends hBig' H ∧
-        (∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue Fp),
-          (bigFast (functionsOnly c.P4) c.shape).isPtrData dId = true →
-          BTVR (functionsOnly c.P4) c.shape c.linked.bigNatPlan
-            (bigFast (functionsOnly c.P4) c.shape) H
-            (.base (.data dId)) v w →
-          firValCtorDepth v ≤ valCap) ∧
-        (c.bindSlope + 1) * depth + Nat.max c.bindSlack (ptrSlope * valCap + ptrSlack) ≤ c.minFuel ∧
-        EvalFnN c.wBig depth c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig') :
+include verFn front idx c ptrSlope ptrSlack valCap hbud hDepth in
+theorem verifiedFrontendProgram_of_certified :
     VerifiedFrontendProgram verFn c.linked.prepared.environment.source c.publicEntry := by
   intro d8 h' ev
   obtain ⟨p, _, _, _, hOk, hv⟩ := c.verify_eq_one_bounded hbud hDepth ev
   exact ⟨toPureVerifyParams p, hOk, hv⟩
+
+end CertifiedFrontendLinkedBounded
 
 /-! ## Section 2: Unified Semantic Conclusions (`Parse`, `Elab`, `ElabStx`) -/
 
@@ -295,27 +286,65 @@ def CompiledElabIxonLiteConclusion (d8 : Digest8) : Prop :=
 
 /-! ## Section 3: Probabilistic CertiFRI Single-Run Soundness (with `.ixa` + VK Pinning) -/
 
-private theorem frontend_facts_of_accepted_batch {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} (hks : key.toPinnedSystem = some sys)
+private abbrev AcceptedBatchFacts (rowCap : Nat) (key : Key)
+    (sys : System Goldilocks Digest) (pre : CertiFri.Stark.BatchPreamble Goldilocks Digest) : Prop :=
+  Pinned.messagesOk key pre.headers.size pre.messages = true ∧
+  Pinned.batchRowsOkWithCap rowCap key pre = true ∧
+  (∀ q ∈ shardPairs pre,
+    (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+    2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
+  (∀ q ∈ shardPairs pre,
+    q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+  CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63
+
+private theorem fe_wireOk_of_pinnedKeyOk {k : Key} (hk : Pinned.keyOk k = true) :
+    k.wireOk = true := by
+  unfold Pinned.keyOk at hk
+  simp only [Bool.and_eq_true] at hk
+  exact hk.2
+
+private theorem pinned_key_decode_and_fixedOk {key : Key} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks}
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hsys : key.toPinnedSystem = some sys)
+    (hcommit : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]) :
+    (∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d)) ∧
+    Pinned.familySystem key = some (sys.withFixedCommit default) ∧
+    (keyWith key default).check = true ∧
+    (sys.withFixedCommit default).admissible = true ∧
+    CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5 (Pinned.aiurProfile key).bounds
+      (sys.withFixedCommit default) = true ∧
+    CertiFri.Stark.Admissible.mainWidthOk (sys.withFixedCommit default) = true ∧
+    (∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d)) ∧
+    sys.FixedOk := by
+  have hw := fe_wireOk_of_pinnedKeyOk hkey
+  have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
+  have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
+    simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
+  simp only [Pinned.keyedBaseOk, hfixed, Bool.false_or, hfam, Bool.and_eq_true] at hbase
+  obtain ⟨hckT, ⟨hadm, hpinOk⟩, hmainOk⟩ := hbase
+  have hckT' : (keyWith key default).check = true := by
+    simpa [Pinned.templateKey_eq] using hckT
+  exact ⟨hsysT, hfam, hckT', hadm, hpinOk, hmainOk,
+    VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hckT',
+    (CertiFri.Stark.System.admissible_sound hadm).1⟩
+
+private theorem frontend_facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hks : key.toPinnedSystem = some sys)
     (hroot : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
     (hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d))
     (hfixed : sys.FixedOk)
     {G : DomainSep.KeyedInput → Digest} {d : Digest} {o : ByteArray × ByteArray × ByteArray}
     (hacc : (Pinned.aiurProfile key).verifyBytesPinnedOf G (encodeKey (keyWith key d))
       o.1 o.2.1 o.2.2 = true)
-    (hpol : Pinned.batchPolicyOk key o.2.1 o.2.2 = true) :
+    (hpol : Pinned.batchPolicyOkWithCap rowCap key o.2.1 o.2.2 = true) :
     let pre := (pinnedBatchOf o.2.2).batch.preamble
-    Pinned.messagesOk key pre.headers.size pre.messages = true ∧
-    Pinned.batchRowsOk key pre = true ∧
-    (∀ q ∈ shardPairs pre,
-      (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
-      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
-    (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
+    AcceptedBatchFacts rowCap key sys pre ∧
     (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
-  have hsys : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d) :=
-    VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
+  have hsys := VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
   have hheights := VerifyBytesPinnedKeyed.heights_of_verifyBytesPinnedOf hdecK hsys hacc
   have htwo := VerifyBytesPinnedKeyed.twoAdic_of_verifyBytesPinnedOf hdecK hsys hfixed hacc
   obtain ⟨-, -, key', sys', expected, msgs, pb, hk', hs', -, hc, hm, hb, -, hchk, hcl, hms, -⟩ :=
@@ -325,7 +354,7 @@ private theorem frontend_facts_of_accepted_batch {key : Key} {sys : System Goldi
   rw [hsys d] at hs'
   cases hs'
   have hpb : pinnedBatchOf o.2.2 = pb := by simp [pinnedBatchOf, hb]
-  simp only [Pinned.batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
+  simp only [Pinned.batchPolicyOkWithCap, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
   obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
@@ -334,13 +363,15 @@ private theorem frontend_facts_of_accepted_batch {key : Key} {sys : System Goldi
     split at hks
     · exact hks
     · cases hks
-  refine ⟨?_, ?_, hheights, htwo, ?_, ?_⟩
-  · rw [hpb, hms]; exact hmsg
-  · rw [hpb]; exact hrows
+  refine ⟨⟨?_, ?_, hheights, htwo, ?_⟩, ?_⟩
+  · rw [hpb, hms]
+    exact hmsg
+  · rw [hpb]
+    exact hrows
   · rw [Pinned.aiurProfile_bounds hbs] at hlk
-    have := lookupRowsBudget_lt sys (Pinned.aiurSizeBounds key)
     rw [hpb]
-    exact lt_of_le_of_lt (Nat.add_le_add_right hlk 1) this
+    exact lt_of_le_of_lt (Nat.add_le_add_right hlk 1)
+      (lookupRowsBudget_lt sys (Pinned.aiurSizeBounds key))
   · rintro idx dd ⟨cc, hdc, hcc⟩
     rw [hc] at hdc
     cases hdc
@@ -406,24 +437,15 @@ theorem compiled_frontend_package_single_run_soundness
   obtain ⟨-, -, -, -, verifyM, hcomp, hbound⟩ :=
     Pinned.soundness_verifyBatchBytes_imported_field_base_tight hdec hkey hbase hplain hfixed hsys
       hT hcommit hbl hqn hqpow s₀
-  have hw : key.wireOk = true := by
-    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.2
-  have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
-  have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
-    simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
-  simp only [Pinned.keyedBaseOk, hfixed, Bool.false_or, hfam, Bool.and_eq_true] at hbase
-  obtain ⟨hckT, ⟨hadm, -⟩, -⟩ := hbase
-  have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
-    VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
-      (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
-  refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
-  refine le_min (prob_le_one _ _ _) ?_
-  refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
+  obtain ⟨_, _, _, _, _, _, hdecK, hfixedOk⟩ :=
+    pinned_key_decode_and_fixedOk hkey hbase hfixed hsys hcommit
+  refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out =>
+    le_min (prob_le_one _ _ _) ((prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out))⟩
   obtain ⟨⟨⟨G, hG, hacc⟩, hpol⟩, d, hc, hnot⟩ := hE
   refine ⟨⟨G, hG, hacc⟩, fun hS => ?_⟩
-  obtain ⟨hm, hr, hh, ht, hl, hcl⟩ :=
-    frontend_facts_of_accepted_batch hsys hcommit hdecK hfixedOk hacc hpol
+  obtain ⟨⟨hm, hr, hh, ht, hl⟩, hcl⟩ := frontend_facts_of_accepted_batch_withCap hsys hcommit
+    hdecK hfixedOk hacc (Pinned.batchPolicyOkWithCap_max .. ▸ hpol)
+  rw [Pinned.batchRowsOkWithCap_max] at hr
   obtain ⟨_, _, value, heap, _, _, _, _, hevalB, hrep⟩ :=
     evalFnBounded_of_fieldPlainBase L hS hm hr hh ht hl (hcl entryIdx d hc)
   rw [hUnit] at hrep
@@ -748,6 +770,7 @@ theorem compiled_frontend_elab_ixon_lite_certified_soundness
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_frontend_elab_ixon_lite_certified_soundness
 
+
 /-! ## Section 5: Zero-`hDepth` `CertifiedFrontendLinkedBelow` & Bounded Program Discharges -/
 
 /-- **Depth-Capped Whole-Entry Certified Frontend Certificate (`CertifiedFrontendLinkedBelow`):**
@@ -875,11 +898,59 @@ def CertifiedFrontendLinked.toBelow
   hEntryTransferN := hEntryTransferN
   hFrontAgree := c.hFrontAgree
 
-/-- **Automatic `hDepth`-Free Compiler-to-PureFrontendFn Bridge:**
-lifts any CertiFRI/Aiur-extracted `EvalFnBounded` at `depthCallBound cert rows.length`
-with `HeapInROM (cert.compiled.traceROM rom) h'` and `(cert.compiled.traceROM rom).Valid` to
-`verFn = 1` with all-channel `ByteListOk`. -/
-theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_evalFnBounded
+/-- Depth- and ROM-bounded compiler-side soundness contract at explicit verifier row cap `rowCap`
+(`rowCap ≤ 2^39`) for a compiled frontend verifier `verFn`. -/
+def VerifiedFrontendProgramBoundedArgsWithCap (rowCap : Nat) (verFn : PureFrontendFn)
+    (source : Generic.Source Fp) (entry : String)
+    (argsOf : Digest8 → List (SourceValue Fp))
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) : Prop :=
+  ∀ (d8 : Digest8) (rom : Aiur.WidthROM Fp) (rows : List (Aiur.Circuit.WeightedRow Fp))
+    (heap : Heap Fp),
+    rom.Valid →
+    rom.entries.length ≤ rowCap →
+    rows.length ≤ rowCap →
+    Aiur.HeapInROM (cert.compiled.traceROM rom) heap →
+    (cert.compiled.traceROM rom).Valid →
+    Generic.OpenSource.EvalFnBounded source.world
+      (depthCallBound cert rows.length) entry (argsOf d8) [] (.tuple []) heap →
+    ∃ p : IxCCAiur.IxVM.VerifyParams,
+      let d := digestWordsOfDigest8 d8
+      ParamsByteListOk p ∧
+      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1
+
+/-- Depth- and ROM-bounded compiler-side soundness contract at `rowCap = 2^39`. -/
+abbrev VerifiedFrontendProgramBoundedArgs (verFn : PureFrontendFn)
+    (source : Generic.Source Fp) (entry : String)
+    (argsOf : Digest8 → List (SourceValue Fp))
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) : Prop :=
+  VerifiedFrontendProgramBoundedArgsWithCap (2 ^ 39) verFn source entry argsOf cert
+
+/-- Depth- and ROM-bounded compiler-side contract for the 8-scalar-field `--params-entry` ABI
+at explicit row cap `rowCap`. -/
+abbrev VerifiedFrontendProgramFields8BoundedWithCap (rowCap : Nat) (verFn : PureFrontendFn)
+    (source : Generic.Source Fp) (entry : String)
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) : Prop :=
+  VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn source entry
+    (fun d => (List.ofFn d).map .field) cert
+
+/-- Depth- and ROM-bounded compiler-side contract for the 8-scalar-field `--params-entry` ABI
+at `rowCap = 2^39`. -/
+abbrev VerifiedFrontendProgramFields8Bounded (verFn : PureFrontendFn)
+    (source : Generic.Source Fp) (entry : String)
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) : Prop :=
+  VerifiedFrontendProgramBoundedArgs verFn source entry (fun d => (List.ofFn d).map .field) cert
+
+/-- Any unbounded `VerifiedFrontendProgram` satisfies `VerifiedFrontendProgramBoundedArgs`. -/
+theorem VerifiedFrontendProgram.toBounded {verFn : PureFrontendFn}
+    {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (h : VerifiedFrontendProgram verFn source entry) :
+    VerifiedFrontendProgramBoundedArgs verFn source entry (fun d => [digest8Value d]) cert :=
+  fun d8 _ _ heap _ _ _ _ _ hevalB => h d8 heap hevalB.toEvalFn
+
+section CertifiedBelowNoCap
+
+variable
     {verFn : PureFrontendFn} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     {argsOf : Fields8 → List (SourceValue Fp)}
     (c : CertifiedFrontendLinkedBelow verFn front idx argsOf)
@@ -888,6 +959,13 @@ theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_evalFnBounded
     {ptrSlope ptrSlack : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+
+include verFn front idx argsOf c id cert ptrSlope ptrSlack hbud in
+/-- **Automatic `hDepth`-Free Compiler-to-PureFrontendFn Bridge:**
+lifts any CertiFRI/Aiur-extracted `EvalFnBounded` at `depthCallBound cert rows.length`
+with `HeapInROM (cert.compiled.traceROM rom) h'` and `(cert.compiled.traceROM rom).Valid` to
+`verFn = 1` with all-channel `ByteListOk`. -/
+theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_evalFnBounded
     {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
     {h' : Heap Fp}
     (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
@@ -941,59 +1019,31 @@ theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_evalFnBounded
     hKeys hHints hdLt hrun0
   exact ⟨p, hdLt, hKeys, hHints, byteListOk_toPureVerifyParams_all p, hv⟩
 
-/-- Static parametric `hfuel` discharge for `CertifiedFrontendLinkedBelow` (`rowCap ≤ 2^39`). -/
-theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
-    {rowCap : Nat} {verFn : PureFrontendFn}
-    {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
-    (c : CertifiedFrontendLinkedBelow verFn front idx argsOf)
-    {id : String → Except String Nat}
-    (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
-    {ptrSlope ptrSlack : Nat}
-    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
-      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+include verFn front idx argsOf c id cert ptrSlope ptrSlack hbud in
+/-- Discharge `VerifiedFrontendProgramBoundedArgs` at `rowCap = 2^39`. -/
+theorem verifiedFrontendProgramBoundedArgs_of_certifiedBelow
     (hDepthCap :
-      IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth rowCap
+      IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth (2 ^ 39)
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCap c.minFuel
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false (2 ^ 39) c.minFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
-        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true)
-    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
-    {h' : Heap Fp}
-    (hromLen : rom.entries.length ≤ rowCap)
-    (hrowsLen : rows.length ≤ rowCap)
-    (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
-    (hromValid : (cert.compiled.traceROM rom).Valid)
-    (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
-      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
-      (.tuple []) h') :
-    ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
-      let d := digestWordsOfFields8 d8
-      let p' := toPureVerifyParams p
-      digestAllLt32 d ∧
-      p.allKeysLt32 ∧
-      p.allHintsLt56 ∧
-      ParamsByteListOk p' ∧
-      verFn p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
-  c.verify_eq_one_of_evalFnBounded cert hbud hcells hromValid evB
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
+        0 = true) :
+    VerifiedFrontendProgramBoundedArgs verFn
+      c.linked.prepared.environment.source c.publicEntry argsOf cert := by
+  intro d8 rom rows heap _ hromLen hrowsLen hcells hromValid evB
+  obtain ⟨p, _, _, _, hOk, hv⟩ := c.verify_eq_one_of_evalFnBounded cert hbud hcells hromValid evB
     ((depthCallBound_le_groupedCallDepth cert hrowsLen).trans hDepthCap)
     (groupedClockBoundVal_le_of_checkStaticHfuelParametric_traceROM cert hHfuel hromLen hrowsLen)
+  exact ⟨toPureVerifyParams p, hOk, hv⟩
 
-/-- Static `2^55` `hfuel` discharge for `CertifiedFrontendLinkedBelow`. -/
-theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_checkStaticHfuel55
-    {verFn : PureFrontendFn} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
-    (c : CertifiedFrontendLinkedBelow verFn front idx argsOf)
-    {id : String → Except String Nat}
-    (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
-    {ptrSlope ptrSlack : Nat}
-    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
-      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+section Hfuel55
+
+variable
     (hMaxDepth : 2 ^ 55 + 1 ≤ c.maxDepth)
     (hHfuel55 :
       IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55 false c.minFuel
@@ -1002,6 +1052,10 @@ theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_checkStaticHfuel55
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
         = true)
+
+include verFn front idx argsOf c id cert ptrSlope ptrSlack hbud hMaxDepth hHfuel55 in
+/-- Static `2^55` `hfuel` discharge for `CertifiedFrontendLinkedBelow`. -/
+theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_checkStaticHfuel55
     {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
     {h' : Heap Fp}
     (hromLen : rom.entries.length ≤ 2 ^ 39)
@@ -1023,64 +1077,33 @@ theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_checkStaticHfuel55
     (Nat.le_of_succ_le (depthCallBound_add_one_le_of_checkStaticHfuel55 cert hHfuel55 hrowsLen hMaxDepth))
     (groupedClockBoundVal_le_of_checkStaticHfuel55_traceROM cert hHfuel55 hromLen hrowsLen)
 
-/-- Depth- and ROM-bounded compiler-side soundness contract at explicit verifier row cap `rowCap`
-(`rowCap ≤ 2^39`) for a compiled frontend verifier `verFn`. -/
-def VerifiedFrontendProgramBoundedArgsWithCap (rowCap : Nat) (verFn : PureFrontendFn)
-    (source : Generic.Source Fp) (entry : String)
-    (argsOf : Digest8 → List (SourceValue Fp))
-    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) : Prop :=
-  ∀ (d8 : Digest8) (rom : Aiur.WidthROM Fp) (rows : List (Aiur.Circuit.WeightedRow Fp))
-    (heap : Heap Fp),
-    rom.Valid →
-    rom.entries.length ≤ rowCap →
-    rows.length ≤ rowCap →
-    Aiur.HeapInROM (cert.compiled.traceROM rom) heap →
-    (cert.compiled.traceROM rom).Valid →
-    Generic.OpenSource.EvalFnBounded source.world
-      (depthCallBound cert rows.length) entry (argsOf d8) [] (.tuple []) heap →
-    ∃ p : IxCCAiur.IxVM.VerifyParams,
-      let d := digestWordsOfDigest8 d8
-      ParamsByteListOk p ∧
-      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1
+include verFn front idx argsOf c id cert ptrSlope ptrSlack hbud hMaxDepth hHfuel55 in
+/-- Discharge `VerifiedFrontendProgramBoundedArgs` at `2^55` static fuel gate (`checkStaticHfuel55`). -/
+theorem verifiedFrontendProgramBoundedArgs_of_certifiedBelow_hfuel55 :
+    VerifiedFrontendProgramBoundedArgs verFn
+      c.linked.prepared.environment.source c.publicEntry argsOf cert := by
+  intro d8 rom rows heap _ hromLen hrowsLen hcells hromValid evB
+  obtain ⟨p, _, _, _, hOk, hv⟩ :=
+    c.verify_eq_one_of_checkStaticHfuel55 cert hbud hMaxDepth hHfuel55
+      hromLen hrowsLen hcells hromValid evB
+  exact ⟨toPureVerifyParams p, hOk, hv⟩
 
-/-- Depth- and ROM-bounded compiler-side soundness contract at `rowCap = 2^39`. -/
-abbrev VerifiedFrontendProgramBoundedArgs (verFn : PureFrontendFn)
-    (source : Generic.Source Fp) (entry : String)
-    (argsOf : Digest8 → List (SourceValue Fp))
-    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) : Prop :=
-  VerifiedFrontendProgramBoundedArgsWithCap (2 ^ 39) verFn source entry argsOf cert
+end Hfuel55
 
-/-- Depth- and ROM-bounded compiler-side contract for the 8-scalar-field `--params-entry` ABI
-at explicit row cap `rowCap`. -/
-abbrev VerifiedFrontendProgramFields8BoundedWithCap (rowCap : Nat) (verFn : PureFrontendFn)
-    (source : Generic.Source Fp) (entry : String)
-    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) : Prop :=
-  VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn source entry
-    (fun d => (List.ofFn d).map .field) cert
+end CertifiedBelowNoCap
 
-/-- Depth- and ROM-bounded compiler-side contract for the 8-scalar-field `--params-entry` ABI
-at `rowCap = 2^39`. -/
-abbrev VerifiedFrontendProgramFields8Bounded (verFn : PureFrontendFn)
-    (source : Generic.Source Fp) (entry : String)
-    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) : Prop :=
-  VerifiedFrontendProgramBoundedArgs verFn source entry (fun d => (List.ofFn d).map .field) cert
+section CertifiedBelowWithCap
 
-/-- Any unbounded `VerifiedFrontendProgram` satisfies `VerifiedFrontendProgramBoundedArgs`. -/
-theorem VerifiedFrontendProgram.toBounded {verFn : PureFrontendFn}
-    {source : Generic.Source Fp} {entry : String}
-    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
-    (h : VerifiedFrontendProgram verFn source entry) :
-    VerifiedFrontendProgramBoundedArgs verFn source entry (fun d => [digest8Value d]) cert :=
-  fun d8 _ _ heap _ _ _ _ _ hevalB => h d8 heap hevalB.toEvalFn
-
-/-- Discharge `VerifiedFrontendProgramBoundedArgsWithCap rowCap` from `CertifiedFrontendLinkedBelow`
-and static depth/fuel checks (`groupedCallDepth` and `checkStaticHfuelParametric`), ZERO `hDepth`. -/
-theorem verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow
+variable
     {rowCap : Nat} {verFn : PureFrontendFn} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     {argsOf : Fields8 → List (SourceValue Fp)}
     (c : CertifiedFrontendLinkedBelow verFn front idx argsOf)
     {id : String → Except String Nat}
     (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
+
+section Parametric
+
+variable
     {ptrSlope ptrSlack : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
@@ -1094,7 +1117,36 @@ theorem verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true) :
+        0 = true)
+
+include rowCap verFn front idx argsOf c id cert ptrSlope ptrSlack hbud hDepthCap hHfuel in
+/-- Static parametric `hfuel` discharge for `CertifiedFrontendLinkedBelow` (`rowCap ≤ 2^39`). -/
+theorem CertifiedFrontendLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
+    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {h' : Heap Fp}
+    (hromLen : rom.entries.length ≤ rowCap)
+    (hrowsLen : rows.length ≤ rowCap)
+    (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
+    (hromValid : (cert.compiled.traceROM rom).Valid)
+    (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (.tuple []) h') :
+    ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
+      let d := digestWordsOfFields8 d8
+      let p' := toPureVerifyParams p
+      digestAllLt32 d ∧
+      p.allKeysLt32 ∧
+      p.allHintsLt56 ∧
+      ParamsByteListOk p' ∧
+      verFn p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+  c.verify_eq_one_of_evalFnBounded cert hbud hcells hromValid evB
+    ((depthCallBound_le_groupedCallDepth cert hrowsLen).trans hDepthCap)
+    (groupedClockBoundVal_le_of_checkStaticHfuelParametric_traceROM cert hHfuel hromLen hrowsLen)
+
+include rowCap verFn front idx argsOf c id cert ptrSlope ptrSlack hbud hDepthCap hHfuel in
+/-- Discharge `VerifiedFrontendProgramBoundedArgsWithCap rowCap` from `CertifiedFrontendLinkedBelow`
+and static depth/fuel checks (`groupedCallDepth` and `checkStaticHfuelParametric`), ZERO `hDepth`. -/
+theorem verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow :
     VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn
       c.linked.prepared.environment.source c.publicEntry argsOf cert := by
   intro d8 rom rows heap _ hromLen hrowsLen hcells hromValid evB
@@ -1103,14 +1155,12 @@ theorem verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow
       hromLen hrowsLen hcells hromValid evB
   exact ⟨toPureVerifyParams p, hOk, hv⟩
 
+end Parametric
+
+include rowCap verFn front idx argsOf c id cert in
 /-- Discharge `VerifiedFrontendProgramBoundedArgsWithCap rowCap` and `BigPtrEqClockBudgetRelative`
 from `checkActivePtrEqCtorBounded`, ZERO `hDepth` and ZERO `hbud`. -/
 theorem verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq
-    {rowCap : Nat} {verFn : PureFrontendFn} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
-    (c : CertifiedFrontendLinkedBelow verFn front idx argsOf)
-    {id : String → Except String Nat}
-    (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
     (hPtrEq :
       IxCC.AiurBackend.CertifiedBuild.checkActivePtrEqCtorBounded (functionsOnly c.P4)
         c.shape c.sched c.linked.bigNatPlan = true)
@@ -1138,111 +1188,9 @@ theorem verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_checkActiveP
       (bigCoreProgram_checked c.hBigCore) hPtrEq)
     hDepthCap hHfuel
 
-/-- Discharge `VerifiedFrontendProgramBoundedArgs` at `rowCap = 2^39`. -/
-theorem verifiedFrontendProgramBoundedArgs_of_certifiedBelow
-    {verFn : PureFrontendFn} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
-    (c : CertifiedFrontendLinkedBelow verFn front idx argsOf)
-    {id : String → Except String Nat}
-    (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
-    {ptrSlope ptrSlack : Nat}
-    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
-      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    (hDepthCap :
-      IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth (2 ^ 39)
-        cert.compiled.inlined.program.functions.length
-        cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
-    (hHfuel :
-      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false (2 ^ 39) c.minFuel
-        cert.compiled.inlined.program.functions.length
-        cert.compiled.inlined.maxExpandDepth
-        c.bindSlope c.bindSlack ptrSlope ptrSlack
-        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true) :
-    VerifiedFrontendProgramBoundedArgs verFn
-      c.linked.prepared.environment.source c.publicEntry argsOf cert :=
-  verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow c cert hbud hDepthCap hHfuel
-
-/-- Discharge `VerifiedFrontendProgramBoundedArgs` at `2^55` static fuel gate (`checkStaticHfuel55`). -/
-theorem verifiedFrontendProgramBoundedArgs_of_certifiedBelow_hfuel55
-    {verFn : PureFrontendFn} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
-    (c : CertifiedFrontendLinkedBelow verFn front idx argsOf)
-    {id : String → Except String Nat}
-    (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
-    {ptrSlope ptrSlack : Nat}
-    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
-      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    (hMaxDepth : 2 ^ 55 + 1 ≤ c.maxDepth)
-    (hHfuel55 :
-      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55 false c.minFuel
-        cert.compiled.inlined.program.functions.length
-        cert.compiled.inlined.maxExpandDepth 0
-        c.bindSlope c.bindSlack ptrSlope ptrSlack
-        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        = true) :
-    VerifiedFrontendProgramBoundedArgs verFn
-      c.linked.prepared.environment.source c.publicEntry argsOf cert := by
-  intro d8 rom rows heap _ hromLen hrowsLen hcells hromValid evB
-  obtain ⟨p, _, _, _, hOk, hv⟩ :=
-    c.verify_eq_one_of_checkStaticHfuel55 cert hbud hMaxDepth hHfuel55
-      hromLen hrowsLen hcells hromValid evB
-  exact ⟨toPureVerifyParams p, hOk, hv⟩
+end CertifiedBelowWithCap
 
 /-! ## Section 6: Zero-`hDepth` 8-Field `--params-entry` & 124-Bit Frontend Soundness -/
-
-private theorem frontend_facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
-    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
-    (hks : key.toPinnedSystem = some sys)
-    (hroot : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
-    (hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d))
-    (hfixed : sys.FixedOk)
-    {G : DomainSep.KeyedInput → Digest} {d : Digest} {o : ByteArray × ByteArray × ByteArray}
-    (hacc : (Pinned.aiurProfile key).verifyBytesPinnedOf G (encodeKey (keyWith key d))
-      o.1 o.2.1 o.2.2 = true)
-    (hpol : Pinned.batchPolicyOkWithCap rowCap key o.2.1 o.2.2 = true) :
-    let pre := (pinnedBatchOf o.2.2).batch.preamble
-    Pinned.messagesOk key pre.headers.size pre.messages = true ∧
-    Pinned.batchRowsOkWithCap rowCap key pre = true ∧
-    (∀ q ∈ shardPairs pre,
-      (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
-      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
-    (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
-    (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
-  have hsys : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d) :=
-    VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
-  have hheights := VerifyBytesPinnedKeyed.heights_of_verifyBytesPinnedOf hdecK hsys hacc
-  have htwo := VerifyBytesPinnedKeyed.twoAdic_of_verifyBytesPinnedOf hdecK hsys hfixed hacc
-  obtain ⟨-, -, key', sys', expected, msgs, pb, hk', hs', -, hc, hm, hb, -, hchk, hcl, hms, -⟩ :=
-    Profile.verifyBytesPinnedOf_accepts hacc
-  rw [hdecK d] at hk'
-  cases hk'
-  rw [hsys d] at hs'
-  cases hs'
-  have hpb : pinnedBatchOf o.2.2 = pb := by simp [pinnedBatchOf, hb]
-  simp only [Pinned.batchPolicyOkWithCap, hm, hb, Bool.and_eq_true] at hpol
-  obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
-  simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
-  have hbs : Pinned.pinnedBuild key = some sys := by
-    unfold Key.toPinnedSystem at hks
-    split at hks
-    · exact hks
-    · cases hks
-  refine ⟨?_, ?_, hheights, htwo, ?_, ?_⟩
-  · rw [hpb, hms]; exact hmsg
-  · rw [hpb]; exact hrows
-  · rw [Pinned.aiurProfile_bounds hbs] at hlk
-    have := lookupRowsBudget_lt sys (Pinned.aiurSizeBounds key)
-    rw [hpb]
-    exact lt_of_le_of_lt (Nat.add_le_add_right hlk 1) this
-  · rintro idx dd ⟨cc, hdc, hcc⟩
-    rw [hc] at hdc
-    cases hdc
-    rw [hpb, batchClaimsFp_eq, hcl]
-    simp [hcc]
 
 private theorem frontend_pin_facts_of_checks
     {source : Generic.Source Fp} {entry : String}
@@ -1262,24 +1210,15 @@ private theorem frontend_pin_facts_of_checks
   have hfacts := checkCompiledIxVMKeyPin_spec hpin
   obtain ⟨hprogKey, key', hdec', hclaimLen⟩ :=
     ConsumerKeyCheck.consumerKeyCheck_spec hfacts.consumerChecked
-  have hkeyEq : key' = key := Option.some.inj (hdec'.symm.trans hdec)
-  subst key'
+  cases Option.some.inj (hdec'.symm.trans hdec)
   obtain ⟨key'', hdec'', hbranch⟩ := FixedTables.programKeyCheck_spec hprogKey
-  have hkeyEq2 : key'' = key := Option.some.inj (hdec''.symm.trans hdec)
-  subst key''
-  have himported :
-      (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes
-        (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)
-        false true = true := by
-    rcases hbranch with ⟨hnf, _⟩ | ⟨_, sys', src', hsrc', hsys', himp⟩
-    · rw [hfixed] at hnf; cases hnf
-    · have hsysEq : sys' = sys := Option.some.inj (hsys'.symm.trans hsys)
-      subst hsysEq
-      have hsrcEq : src' = fixedSourceOf ZMod.val (certBytecodeOf cert ex) :=
-        Option.some.inj (hsrc'.symm.trans hfacts.sourceDecoded)
-      subst hsrcEq
-      exact himp
-  exact ⟨hfacts, hclaimLen, himported⟩
+  cases Option.some.inj (hdec''.symm.trans hdec)
+  rcases hbranch with ⟨hnf, _⟩ | ⟨_, sys', src', hsrc', hsys', himp⟩
+  · rw [hfixed] at hnf
+    cases hnf
+  · cases Option.some.inj (hsys'.symm.trans hsys)
+    cases Option.some.inj (hsrc'.symm.trans hfacts.sourceDecoded)
+    exact ⟨hfacts, hclaimLen, himp⟩
 
 private theorem frontend_programLink_of_cert_exact
     {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
@@ -1303,7 +1242,6 @@ private theorem frontend_programLink_of_cert_exact
   obtain ⟨fm', hfm', hroot, hfix⟩ := formalKeyOfCertOf_fixedTableSem hk hsys
   rw [hfm] at hfm'
   cases hfm'
-  have hsem := Ix.Cert.MultiStark.FormalKey.keyGraphSem_of_refines P.refines hsys
   refine ⟨hroot, ⟨{
     id := id
     cert := cert
@@ -1317,17 +1255,8 @@ private theorem frontend_programLink_of_cert_exact
     memWidth := P.memWidth
     enables := P.enables
     keyRom := P.keyRom
-    sem := by
-      unfold Ix.Cert.IxVMBridge.KeyGraphSem Ix.Cert.IxVMBridge.keyNodeVal
-        Ix.Cert.IxVMBridge.loweredExprVal
-      unfold Ix.Cert.MultiStark.FormalKey.keyNodeVal
-        Ix.Cert.MultiStark.FormalKey.loweredExprVal at hsem
-      exact hsem
-    fixedSem := by
-      unfold Ix.Cert.IxVMBridge.FixedTableSem Ix.Cert.IxVMBridge.fixedRowFp
-      unfold Ix.Cert.MultiStark.FormalKey.FixedTableSem
-        Ix.Cert.MultiStark.FormalKey.fixedRowFp at hfix
-      exact hfix
+    sem := Ix.Cert.MultiStark.FormalKey.keyGraphSem_of_refines P.refines hsys
+    fixedSem := hfix
     romLanes := P.romLanes
     rootOf := R.rootOf
     wiresOf := R.wiresOf
@@ -1342,20 +1271,18 @@ private theorem frontend_programLink_of_cert_exact
     shaped := R.shaped
     ctxEmpty := R.ctxEmpty }, rfl, rfl⟩⟩
 
-private theorem verifiedFrontendProgramBoundedArgsWithCap_cast {rowCap : Nat}
-    {verFn : PureFrontendFn} {source : Generic.Source Fp} {entry : String}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+private theorem compiledCert_sigma_cast {source : Generic.Source Fp} {entry : String}
+    {P : ∀ {id : String → Except String Nat}, CompiledCertOf source entry id → Prop}
     {id₁ id₂ : String → Except String Nat}
     {c₁ : CompiledCertOf source entry id₁} {c₂ : CompiledCertOf source entry id₂}
     (hEq : (⟨id₁, c₁⟩ : Σ i, CompiledCertOf source entry i) = ⟨id₂, c₂⟩)
-    (h : VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn source entry argsOf c₂) :
-    VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn source entry argsOf c₁ := by
+    (h : P c₂) : P c₁ := by
   cases hEq
   exact h
 
-/-- Lift `BatchStatementHoldsFieldPlainBase` under `Pinned.batchRowsOkWithCap rowCap` directly
-through `evalFnBoundedCells_of_fieldPlainBase_withCap` and `VerifiedFrontendProgramBoundedArgsWithCap`. -/
-theorem frontendConcl_of_fieldPlainBase_bounded_withCap
+section FrontendPackageWithCap
+
+variable
     {verFn : PureFrontendFn} {Concl : Digest8 → Prop}
     (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest8),
       let d := digestWordsOfDigest8 d8
@@ -1364,6 +1291,11 @@ theorem frontendConcl_of_fieldPlainBase_bounded_withCap
       Concl d8)
     {rowCap : Nat}
     {source : Generic.Source Fp} {entry : String}
+
+include verFn Concl hSem rowCap source entry in
+/-- Lift `BatchStatementHoldsFieldPlainBase` under `Pinned.batchRowsOkWithCap rowCap` directly
+through `evalFnBoundedCells_of_fieldPlainBase_withCap` and `VerifiedFrontendProgramBoundedArgsWithCap`. -/
+theorem frontendConcl_of_fieldPlainBase_bounded_withCap
     {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {entryIdx : Nat}
     {argsOf : Digest8 → List (SourceValue Fp)}
@@ -1393,17 +1325,10 @@ theorem frontendConcl_of_fieldPlainBase_bounded_withCap
   obtain ⟨p, hOk, hv⟩ := hProg d rom rows heap hvalid hromLen hrowsLen hcells hromValid hevalB
   exact hSem p d hOk hv
 
+include verFn Concl hSem rowCap source entry in
 /-- **Parametric `rowCap` Core Bounded Single-Run Frontend Soundness (Arbitrary `argsOf` & `RootFactsOf`):**
 bounds the failure probability under `AcceptedBatchInWithCap rowCap` by `min 1 (tightBound ...)`. -/
 theorem compiled_frontend_package_args_single_run_soundness_bounded_withCap
-    {verFn : PureFrontendFn} {Concl : Digest8 → Prop}
-    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest8),
-      let d := digestWordsOfDigest8 d8
-      ParamsByteListOk p →
-      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
-      Concl d8)
-    {rowCap : Nat}
-    {source : Generic.Source Fp} {entry : String}
     {argsOf : Digest8 → List (SourceValue Fp)}
     {groups : List (String × List String)}
     {id : String → Except String Nat}
@@ -1453,43 +1378,26 @@ theorem compiled_frontend_package_args_single_run_soundness_bounded_withCap
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) := by
   obtain ⟨hfacts, hclaimLen, himported⟩ := frontend_pin_facts_of_checks hsys hdec hfixed hpin
   obtain ⟨hcommit, L, hLres, hLcert⟩ := frontend_programLink_of_cert_exact hb hex hk hsys R
-  have hLUnit : L.result = .tuple [] := hLres.trans hUnit
-  have hProgL : VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn source entry argsOf L.cert :=
-    verifiedFrontendProgramBoundedArgsWithCap_cast hLcert hProg
+  have hProgL := compiledCert_sigma_cast
+    (P := fun c => VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn source entry argsOf c)
+    hLcert hProg
   obtain ⟨-, -, -, -, verifyM, hcomp, hbound⟩ :=
     Pinned.soundness_verifyBatchBytes_imported_field_base_tight hdec hkey hbase hplain hfixed hsys
       hT hcommit hbl hqn hqpow s₀
-  have hw : key.wireOk = true := by
-    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.2
-  have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
-  have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
-    simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
-  simp only [Pinned.keyedBaseOk, hfixed, Bool.false_or, hfam, Bool.and_eq_true] at hbase
-  obtain ⟨hckT, ⟨hadm, -⟩, -⟩ := hbase
-  have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
-    VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
-      (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
-  refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
-  refine le_min (prob_le_one _ _ _) ?_
-  refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
+  obtain ⟨_, _, _, _, _, _, hdecK, hfixedOk⟩ :=
+    pinned_key_decode_and_fixedOk hkey hbase hfixed hsys hcommit
+  refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out =>
+    le_min (prob_le_one _ _ _) ((prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out))⟩
   obtain ⟨⟨⟨G, hG, hacc⟩, hpol⟩, d, hc, hnot⟩ := hE
   refine ⟨⟨G, hG, hacc⟩, fun hS => ?_⟩
-  obtain ⟨hm, hr, hh, ht, hl, hcl⟩ :=
+  obtain ⟨⟨hm, hr, hh, ht, hl⟩, hcl⟩ :=
     frontend_facts_of_accepted_batch_withCap hsys hcommit hdecK hfixedOk hacc hpol
-  exact hnot (frontendConcl_of_fieldPlainBase_bounded_withCap hSem L hProgL hLUnit
+  exact hnot (frontendConcl_of_fieldPlainBase_bounded_withCap hSem L hProgL (hLres.trans hUnit)
     hS hm hr hh ht hl (hcl entryIdx d hc))
 
+include verFn Concl hSem rowCap source entry in
 /-- **Parametric `rowCap` Bounded Single-Run Frontend Soundness (8-Scalar-Field `--params-entry` ABI).** -/
 theorem compiled_frontend_package_fields8_single_run_soundness_bounded_withCap
-    {verFn : PureFrontendFn} {Concl : Digest8 → Prop}
-    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest8),
-      let d := digestWordsOfDigest8 d8
-      ParamsByteListOk p →
-      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
-      Concl d8)
-    {rowCap : Nat}
-    {source : Generic.Source Fp} {entry : String}
     {groups : List (String × List String)}
     {id : String → Except String Nat}
     {cert : CompiledCertOf source entry id}
@@ -1540,10 +1448,40 @@ theorem compiled_frontend_package_fields8_single_run_soundness_bounded_withCap
     hb hex hk hsys hdec hkey hbase hplain hfixed (rootFactsFields8_of_checks hroot)
     (rootFactsFields8_of_checks_result hroot) hpin hT hbl hqn hqpow s₀
 
-/-- **Parametric `rowCap` Zero-`hDepth` Single-Run `verifyElabIxonLitePure` Soundness (8-Field ABI):**
-eliminates open `hDepth` completely via `CertifiedFrontendLinkedBelow`, `rootChecksFields8B`, and
-static `groupedCallDepth` / `checkStaticHfuelParametric`. -/
-theorem compiled_frontend_elab_ixon_lite_certified_fields8_soundness_bounded_withCap
+end FrontendPackageWithCap
+
+private theorem fe_aiurProfile_shards_le (k : Key) :
+    (Pinned.aiurProfile k).bounds.shards ≤ 2 ^ 16 := by
+  unfold Pinned.aiurProfile Pinned.aiurBounds
+  cases Pinned.pinnedBuild k with
+  | none => simp [Pinned.aiurSizeBounds, MAX_BATCH_SHARDS]
+  | some _ => simp [Pinned.aiurBoundsOf, Pinned.aiurSizeBounds, MAX_BATCH_SHARDS]
+
+private theorem fe_budget_of_bits {k lam : ℕ} {p T : ℝ}
+    (hkl : k ≤ lam) (hp : p ≤ T / 2 ^ lam) (hT : T ≤ 2 ^ k) :
+    p ≤ 1 / (2 : ℝ) ^ (lam - k) :=
+  hp.trans (div_two_pow_le_of_le hkl hT)
+
+private theorem fe_single_run_tight_le_bits_124 {key : Key} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (hsys : key.toPinnedSystem = some sys)
+    (hkey : Pinned.keyOk key = true) (hT : fixedTraceOk sys T = true) (Q W : ℕ) :
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
+    min 1 (tightBound prof.bounds.shards NT N SQ Q W) ≤ work / 2 ^ 124 := by
+  have hS : (Pinned.aiurProfile key).bounds.shards ≤ 2 ^ 16 := fe_aiurProfile_shards_le key
+  have hw : key.wireOk = true := fe_wireOk_of_pinnedKeyOk hkey
+  have hN := two_nt_add_pinnedBatchQueries_le_pow48 (fixedRootQueries_le_of_fixedTraceOk hT) hS
+    (numQueries_lt_of_toPinnedSystem hw hsys)
+  have hSQ := pinnedSQ_le_two_mul_16 sys (Pinned.aiurProfile key).bounds
+    (fixedRootQueries GoldilocksExt3.starkModel sys T) hS
+  exact tightBound_bits_124 _ _ _ _ Q W hS hN hSQ
+
+section FrontendElabIxonLiteFields8WithCap
+
+variable
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedFrontendLinkedBelow verifyElabIxonLitePure front idx
       (fun d => (List.ofFn d).map .field))
@@ -1584,7 +1522,15 @@ theorem compiled_frontend_elab_ixon_lite_certified_fields8_soundness_bounded_wit
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
         0 = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
-    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest)
+
+include rowCap front idx c ptrSlope ptrSlack hbud groups id cert ex entryIdx key sys
+  packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest
+  hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ in
+/-- **Parametric `rowCap` Zero-`hDepth` Single-Run `verifyElabIxonLitePure` Soundness (8-Field ABI):**
+eliminates open `hDepth` completely via `CertifiedFrontendLinkedBelow`, `rootChecksFields8B`, and
+static `groupedCallDepth` / `checkStaticHfuelParametric`. -/
+theorem compiled_frontend_elab_ixon_lite_certified_fields8_soundness_bounded_withCap :
     let T := FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
@@ -1613,90 +1559,15 @@ theorem compiled_frontend_elab_ixon_lite_certified_fields8_soundness_bounded_wit
     (verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
-private theorem fe_aiurProfile_shards_le (k : Key) :
-    (Pinned.aiurProfile k).bounds.shards ≤ 2 ^ 16 := by
-  unfold Pinned.aiurProfile Pinned.aiurBounds
-  cases Pinned.pinnedBuild k <;>
-    simp [Pinned.aiurBoundsOf, Pinned.aiurSizeBounds, MAX_BATCH_SHARDS]
-
-private theorem fe_wireOk_of_pinnedKeyOk {k : Key} (hk : Pinned.keyOk k = true) :
-    k.wireOk = true := by
-  unfold Pinned.keyOk at hk
-  simp only [Bool.and_eq_true] at hk
-  exact hk.2
-
-private theorem fe_budget_60_of_bits_124 {p T : ℝ} (hp : p ≤ T / 2 ^ 124) (hT : T ≤ 2 ^ 60) :
-    p ≤ 1 / (2 : ℝ) ^ 64 :=
-  hp.trans (by simpa using div_two_pow_le_of_le (k := 60) (lam := 124) (by omega) hT)
-
-private theorem fe_budget_80_of_bits_124 {p T : ℝ} (hp : p ≤ T / 2 ^ 124) (hT : T ≤ 2 ^ 80) :
-    p ≤ 1 / (2 : ℝ) ^ 44 :=
-  hp.trans (by simpa using div_two_pow_le_of_le (k := 80) (lam := 124) (by omega) hT)
-
-private theorem fe_single_run_tight_le_bits_124 {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} (hsys : key.toPinnedSystem = some sys)
-    (hkey : Pinned.keyOk key = true) (hT : fixedTraceOk sys T = true) (Q W : ℕ) :
-    let prof := Pinned.aiurProfile key
-    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
-    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
-    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
-    let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
-    min 1 (tightBound prof.bounds.shards NT N SQ Q W) ≤ work / 2 ^ 124 := by
-  have hS : (Pinned.aiurProfile key).bounds.shards ≤ 2 ^ 16 := fe_aiurProfile_shards_le key
-  have hw : key.wireOk = true := fe_wireOk_of_pinnedKeyOk hkey
-  have hN := two_nt_add_pinnedBatchQueries_le_pow48 (fixedRootQueries_le_of_fixedTraceOk hT) hS
-    (numQueries_lt_of_toPinnedSystem hw hsys)
-  have hSQ := pinnedSQ_le_two_mul_16 sys (Pinned.aiurProfile key).bounds
-    (fixedRootQueries GoldilocksExt3.starkModel sys T) hS
-  exact tightBound_bits_124 _ _ _ _ Q W hS hN hSQ
-
+include rowCap front idx c ptrSlope ptrSlack hbud groups id cert ex entryIdx key sys
+  packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest
+  hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ in
 /-- **Compiled Frontend `verifyElabIxonLitePure` 124-Bit Soundness (Parametric `rowCap`, Zero `hDepth`,
 8-Field `--params-entry` ABI):**
 matching `Refine.H3.CompiledIxVM128.compiled_ixvm_certified_single_run_bits_124`.
 Bad acceptance probability against `CompiledElabIxonLiteConclusion` is at most
 `work / 2^124` (`≤ 1 / 2^64` at `work ≤ 2^60`, `≤ 1 / 2^44` at `work ≤ 2^80`). -/
-theorem compiled_frontend_elab_ixon_lite_certified_bits_124_withCap
-    {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    (c : CertifiedFrontendLinkedBelow verifyElabIxonLitePure front idx
-      (fun d => (List.ofFn d).map .field))
-    {ptrSlope ptrSlack : Nat}
-    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
-      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    {groups : List (String × List String)}
-    {id : String → Except String Nat}
-    {cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id}
-    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : System Goldilocks Digest}
-    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
-    (hb : buildExportedOf c.linked.prepared.environment.source c.publicEntry groups = .ok ⟨id, cert⟩)
-    (hex : c.linked.prepared.environment.source.exportExecution [c.publicEntry] = .ok ex)
-    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
-    (hsys : key.toPinnedSystem = some sys)
-    (hdec : decodeKey vkBytes = some key)
-    (hkey : Pinned.keyOk key = true)
-    (hbase : Pinned.keyedBaseOk key = true)
-    (hplain : Pinned.keyedPlainOk key = true)
-    (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
-      (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
-    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
-      pinnedPkgDigest pinnedVkDigest = true)
-    (hT : fixedTraceOk sys
-      (FixedTables.fixedTrace sys
-        (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
-    (hDepthCap :
-      IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth rowCap
-        cert.compiled.inlined.program.functions.length
-        cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
-    (hHfuel :
-      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCap c.minFuel
-        cert.compiled.inlined.program.functions.length
-        cert.compiled.inlined.maxExpandDepth
-        c.bindSlope c.bindSlack ptrSlope ptrSlack
-        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true)
-    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
-    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+theorem compiled_frontend_elab_ixon_lite_certified_bits_124_withCap :
     let T := FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
@@ -1728,7 +1599,11 @@ theorem compiled_frontend_elab_ixon_lite_certified_bits_124_withCap
       hbl hqn hqpow s₀
   refine ⟨hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
   have h124 := (hbound A adv Q W hQ hW out).trans (fe_single_run_tight_le_bits_124 hsys hkey hT Q W)
-  exact ⟨h124, fe_budget_60_of_bits_124 h124, fe_budget_80_of_bits_124 h124⟩
+  exact ⟨h124,
+    fe_budget_of_bits (k := 60) (lam := 124) (by omega) h124,
+    fe_budget_of_bits (k := 80) (lam := 124) (by omega) h124⟩
+
+end FrontendElabIxonLiteFields8WithCap
 
 /-- **Compiled Frontend `verifyElabIxonLitePure` 124-Bit Soundness (`rowCap = 2^39`, Zero `hDepth`,
 8-Field `--params-entry` ABI):**
@@ -1900,20 +1775,27 @@ def LiteEnvHashInv (env : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv) : Prop :=
   (∀ a ∈ env.claimable, ∃ cBytes, (a, cBytes) ∈ env.consts ∧ blake3FeDigest cBytes = a) ∧
   (∀ nm a, (nm, a) ∈ env.named → ∃ cBytes, (a, cBytes) ∈ env.consts ∧ blake3FeDigest cBytes = a)
 
-private theorem liteEnvHashInv_prepend {env : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
+private theorem ite_cons_ite {α : Type} (c : Bool) (x y : α) (xs : List α) :
+    (if c then x :: (if c then y :: xs else xs) else (if c then y :: xs else xs)) =
+    (if c then x :: y :: xs else xs) := by
+  cases c
+  · rfl
+  · rfl
+
+private theorem liteEnvHashInv_push {env : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
     (hInv : LiteEnvHashInv env) (bs : Ix.Frontend.Circuit.Wire.ByteList)
-    {claimable' inert' : List Ix.Frontend.Circuit.Wire.DigestWords}
-    {blobs' : List (Ix.Frontend.Circuit.Wire.DigestWords × Ix.Frontend.Circuit.Wire.ByteList)}
-    {named' : List (Ix.Name × Ix.Frontend.Circuit.Wire.DigestWords)}
-    (hClaim : ∀ a ∈ claimable', a = blake3FeDigest bs ∨ a ∈ env.claimable)
-    (hNamed : ∀ nm a, (nm, a) ∈ named' → a = blake3FeDigest bs ∨ (nm, a) ∈ env.named) :
+    (addClaim : Bool) (inert' : List Ix.Frontend.Circuit.Wire.DigestWords)
+    (nm : Option Ix.Name)
+    (blobs' : List (Ix.Frontend.Circuit.Wire.DigestWords × Ix.Frontend.Circuit.Wire.ByteList)) :
     LiteEnvHashInv
       { consts := (blake3FeDigest bs, bs) :: env.consts
-        claimable := claimable'
+        claimable := if addClaim then blake3FeDigest bs :: env.claimable else env.claimable
         inert := inert'
-        named := named'
+        named := match nm with
+          | some n => (n, blake3FeDigest bs) :: env.named
+          | none => env.named
         blobs := blobs' } := by
-  generalize hx : blake3FeDigest bs = x at hClaim hNamed ⊢
+  generalize hx : blake3FeDigest bs = x
   refine ⟨?_, ?_, ?_⟩
   · intro a cBytes hmem
     rcases List.mem_cons.mp hmem with hhead | htail
@@ -1921,17 +1803,27 @@ private theorem liteEnvHashInv_prepend {env : Ix.Frontend.Circuit.IxonLite.IxonL
       rw [hhead.1, hhead.2, hx]
     · exact hInv.1 a cBytes htail
   · intro a hmem
-    cases hClaim a hmem with
-    | inl hEq => exact ⟨bs, by rw [hEq]; exact List.Mem.head env.consts, by rw [hx, hEq]⟩
-    | inr hOld =>
-      obtain ⟨cB, hcB, hhB⟩ := hInv.2.1 a hOld
+    cases addClaim with
+    | true =>
+      rcases List.mem_cons.mp hmem with rfl | hOld
+      · exact ⟨bs, List.Mem.head _, hx⟩
+      · obtain ⟨cB, hcB, hhB⟩ := hInv.2.1 a hOld
+        exact ⟨cB, List.Mem.tail _ hcB, hhB⟩
+    | false =>
+      obtain ⟨cB, hcB, hhB⟩ := hInv.2.1 a hmem
       exact ⟨cB, List.Mem.tail _ hcB, hhB⟩
-  · intro nm a hmem
-    cases hNamed nm a hmem with
-    | inl hEq => exact ⟨bs, by rw [hEq]; exact List.Mem.head env.consts, by rw [hx, hEq]⟩
-    | inr hOld =>
-      obtain ⟨cB, hcB, hhB⟩ := hInv.2.2 nm a hOld
+  · intro nm' a hmem
+    cases nm with
+    | none =>
+      obtain ⟨cB, hcB, hhB⟩ := hInv.2.2 nm' a hmem
       exact ⟨cB, List.Mem.tail _ hcB, hhB⟩
+    | some n =>
+      rcases List.mem_cons.mp hmem with hhd | htl
+      · rw [Prod.mk.injEq] at hhd
+        rw [hhd.2]
+        exact ⟨bs, List.Mem.head _, hx⟩
+      · obtain ⟨cB, hcB, hhB⟩ := hInv.2.2 nm' a htl
+        exact ⟨cB, List.Mem.tail _ hcB, hhB⟩
 
 private theorem addCtorProjsLite_hashInv (blockAddr : Ix.Frontend.Circuit.Wire.DigestWords)
     (isSafe usesInert : Bool) :
@@ -1947,30 +1839,11 @@ private theorem addCtorProjsLite_hashInv (blockAddr : Ix.Frontend.Circuit.Wire.D
     exact hInv
   | c :: rest, cidx, acc, res, hInv, h => by
     unfold Ix.Frontend.Circuit.IxonLite.addCtorProjsLite at h
-    cases henc : Ix.Frontend.Circuit.IxonLite.encodeCtorProjConst? 0 cidx blockAddr with
-    | none => rw [henc] at h; cases h
-    | some pBytes =>
-      rw [henc] at h
-      dsimp only at h
-      have hStep : LiteEnvHashInv
-          { consts := (blake3FeDigest pBytes, pBytes) :: acc.consts
-            claimable := if isSafe && !usesInert then blake3FeDigest pBytes :: acc.claimable
-                         else acc.claimable
-            inert := if usesInert then blake3FeDigest pBytes :: acc.inert else acc.inert
-            named := (c.cnst.name, blake3FeDigest pBytes) :: acc.named
-            blobs := acc.blobs } := by
-        refine liteEnvHashInv_prepend hInv pBytes ?_ ?_
-        · intro a ha
-          split at ha
-          · rcases List.mem_cons.mp ha with rfl | ht
-            · exact Or.inl rfl
-            · exact Or.inr ht
-          · exact Or.inr ha
-        · intro nm a ha
-          rcases List.mem_cons.mp ha with hhd | htl
-          · cases hhd; exact Or.inl rfl
-          · exact Or.inr htl
-      exact addCtorProjsLite_hashInv blockAddr isSafe usesInert rest (cidx + 1) _ res hStep h
+    split at h
+    · cases h
+    · rename_i pBytes _
+      exact addCtorProjsLite_hashInv blockAddr isSafe usesInert rest (cidx + 1) _ res
+        (liteEnvHashInv_push hInv pBytes (isSafe && !usesInert) _ (some c.cnst.name) acc.blobs) h
 
 private theorem compileDefLikeLite_hashInv
     {acc res : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
@@ -1982,169 +1855,20 @@ private theorem compileDefLikeLite_hashInv
     LiteEnvHashInv res := by
   unfold Ix.Frontend.Circuit.IxonLite.compileDefLikeLiteWith at h
   dsimp only at h
-  cases h1 : Ix.Frontend.Circuit.IxonLite.collectExprTablesLite blake3FeDigest acc.named [(nm, 0)] lvls ty
-      Ix.Frontend.Circuit.IxonLite.LiteTables.empty with
-  | error e => rw [h1] at h; cases h
-  | ok tbl0 =>
-    rw [h1] at h; dsimp only at h
-    cases h2 : Ix.Frontend.Circuit.IxonLite.collectExprTablesLite blake3FeDigest acc.named [(nm, 0)] lvls val tbl0 with
-    | error e => rw [h2] at h; cases h
-    | ok tbl =>
-      rw [h2] at h; dsimp only at h
-      cases h3 : Ix.Frontend.Circuit.IxonLite.lowerExprLite blake3FeDigest acc.named [(nm, 0)] lvls tbl ty with
-      | error e => rw [h3] at h; cases h
-      | ok lt =>
-        rw [h3] at h; dsimp only at h
-        cases h4 : Ix.Frontend.Circuit.IxonLite.lowerExprLite blake3FeDigest acc.named [(nm, 0)] lvls tbl val with
-        | error e => rw [h4] at h; cases h
-        | ok lv =>
-          rw [h4] at h; dsimp only at h
-          cases h5 : Ix.Frontend.Circuit.IxonLite.encodeConstantTrailer? tbl with
-          | none => rw [h5] at h; cases h
-          | some tr =>
-            rw [h5] at h; dsimp only at h
-            cases h6 : Ix.Frontend.Circuit.IxonLite.encodeDefInfoAcc?
-                (Ix.Frontend.Circuit.IxonLite.packDefFlagsLite kindTag safety) lvls.length lt lv tr with
-            | none => rw [h6] at h; cases h
-            | some bytes =>
-              rw [h6] at h; dsimp only at h
-              cases h
-              refine liteEnvHashInv_prepend hInv bytes ?_ ?_
-              · intro a ha
-                split at ha
-                · rcases List.mem_cons.mp ha with rfl | ht <;> [exact Or.inl rfl; exact Or.inr ht]
-                · exact Or.inr ha
-              · intro nm' a ha
-                rcases List.mem_cons.mp ha with hhd | htl
-                · cases hhd; exact Or.inl rfl
-                · exact Or.inr htl
-
-private theorem compileAxiomLite_hashInv
-    {acc res : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
-    {nm : Ix.Name} {a : Ix.AxiomVal}
-    (hInv : LiteEnvHashInv acc)
-    (h : Ix.Frontend.Circuit.IxonLite.compileAxiomLiteWith blake3FeDigest acc nm a = .ok res) :
-    LiteEnvHashInv res := by
-  unfold Ix.Frontend.Circuit.IxonLite.compileAxiomLiteWith at h
-  dsimp only at h
-  cases h1 : Ix.Frontend.Circuit.IxonLite.collectExprTablesLite blake3FeDigest acc.named [(nm, 0)]
-      a.cnst.levelParams.toList a.cnst.type Ix.Frontend.Circuit.IxonLite.LiteTables.empty with
-  | error e => rw [h1] at h; cases h
-  | ok tbl =>
-    rw [h1] at h; dsimp only at h
-    cases h2 : Ix.Frontend.Circuit.IxonLite.lowerExprLite blake3FeDigest acc.named [(nm, 0)]
-        a.cnst.levelParams.toList tbl a.cnst.type with
-    | error e => rw [h2] at h; cases h
-    | ok lt =>
-      rw [h2] at h; dsimp only at h
-      cases h3 : Ix.Frontend.Circuit.IxonLite.encodeConstantTrailer? tbl with
-      | none => rw [h3] at h; cases h
-      | some tr =>
-        rw [h3] at h; dsimp only at h
-        cases h4 : Ix.Frontend.Circuit.IxonLite.encodeAxiomInfoAcc?
-            a.isUnsafe a.cnst.levelParams.toList.length lt tr with
-        | none => rw [h4] at h; cases h
-        | some bytes =>
-          rw [h4] at h; dsimp only at h
-          cases h
-          refine liteEnvHashInv_prepend hInv bytes ?_ ?_
-          · intro a' ha
-            split at ha
-            · rcases List.mem_cons.mp ha with rfl | ht <;> [exact Or.inl rfl; exact Or.inr ht]
-            · exact Or.inr ha
-          · intro nm' a' ha
-            rcases List.mem_cons.mp ha with hhd | htl
-            · cases hhd; exact Or.inl rfl
-            · exact Or.inr htl
-
-private theorem compileQuotLite_hashInv
-    {acc res : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
-    {nm : Ix.Name} {q : Ix.QuotVal}
-    (hInv : LiteEnvHashInv acc)
-    (h : Ix.Frontend.Circuit.IxonLite.compileQuotLiteWith blake3FeDigest acc nm q = .ok res) :
-    LiteEnvHashInv res := by
-  unfold Ix.Frontend.Circuit.IxonLite.compileQuotLiteWith at h
-  dsimp only at h
-  cases h1 : Ix.Frontend.Circuit.IxonLite.collectExprTablesLite blake3FeDigest acc.named [(nm, 0)]
-      q.cnst.levelParams.toList q.cnst.type Ix.Frontend.Circuit.IxonLite.LiteTables.empty with
-  | error e => rw [h1] at h; cases h
-  | ok tbl =>
-    rw [h1] at h; dsimp only at h
-    cases h2 : Ix.Frontend.Circuit.IxonLite.lowerExprLite blake3FeDigest acc.named [(nm, 0)]
-        q.cnst.levelParams.toList tbl q.cnst.type with
-    | error e => rw [h2] at h; cases h
-    | ok lt =>
-      rw [h2] at h; dsimp only at h
-      cases h3 : Ix.Frontend.Circuit.IxonLite.encodeConstantTrailer? tbl with
-      | none => rw [h3] at h; cases h
-      | some tr =>
-        rw [h3] at h; dsimp only at h
-        cases h4 : Ix.Frontend.Circuit.IxonLite.encodeQuotInfoAcc?
-            q.kind q.cnst.levelParams.toList.length lt tr with
-        | none => rw [h4] at h; cases h
-        | some bytes =>
-          rw [h4] at h; dsimp only at h
-          cases h
-          refine liteEnvHashInv_prepend hInv bytes ?_ ?_
-          · intro a' ha
-            split at ha
-            · rcases List.mem_cons.mp ha with rfl | ht <;> [exact Or.inl rfl; exact Or.inr ht]
-            · exact Or.inr ha
-          · intro nm' a' ha
-            rcases List.mem_cons.mp ha with hhd | htl
-            · cases hhd; exact Or.inl rfl
-            · exact Or.inr htl
-
-private theorem compileRecLite_hashInv
-    {acc res : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
-    {nm : Ix.Name} {r : Ix.RecursorVal}
-    (hInv : LiteEnvHashInv acc)
-    (h : Ix.Frontend.Circuit.IxonLite.compileRecLiteWith blake3FeDigest acc nm r = .ok res) :
-    LiteEnvHashInv res := by
-  unfold Ix.Frontend.Circuit.IxonLite.compileRecLiteWith at h
   split at h
   · cases h
-  · dsimp only at h
-    cases h1 : Ix.Frontend.Circuit.IxonLite.collectExprTablesLite blake3FeDigest acc.named [(nm, 0)]
-        r.cnst.levelParams.toList r.cnst.type Ix.Frontend.Circuit.IxonLite.LiteTables.empty with
-    | error e => rw [h1] at h; cases h
-    | ok tbl0 =>
-      rw [h1] at h; dsimp only at h
-      cases h2 : Ix.Frontend.Circuit.IxonLite.collectRecRuleTablesLite blake3FeDigest acc.named [(nm, 0)]
-          r.cnst.levelParams.toList r.rules.toList tbl0 with
-      | error e => rw [h2] at h; cases h
-      | ok tbl =>
-        rw [h2] at h; dsimp only at h
-        cases h3 : Ix.Frontend.Circuit.IxonLite.lowerExprLite blake3FeDigest acc.named [(nm, 0)]
-            r.cnst.levelParams.toList tbl r.cnst.type with
-        | error e => rw [h3] at h; cases h
-        | ok lt =>
-          rw [h3] at h; dsimp only at h
-          cases h4 : Ix.Frontend.Circuit.IxonLite.lowerRecRulesLite blake3FeDigest acc.named [(nm, 0)]
-              r.cnst.levelParams.toList tbl r.rules.toList with
-          | error e => rw [h4] at h; cases h
-          | ok lRules =>
-            rw [h4] at h; dsimp only at h
-            cases h5 : Ix.Frontend.Circuit.IxonLite.encodeConstantTrailer? tbl with
-            | none => rw [h5] at h; cases h
-            | some tr =>
-              rw [h5] at h; dsimp only at h
-              cases h6 : Ix.Frontend.Circuit.IxonLite.encodeRecursorInfoAcc?
-                  r.k r.isUnsafe r.cnst.levelParams.toList.length r.numParams r.numIndices
-                  r.numMotives r.numMinors lt lRules tr with
-              | none => rw [h6] at h; cases h
-              | some bytes =>
-                rw [h6] at h; dsimp only at h
-                cases h
-                refine liteEnvHashInv_prepend hInv bytes ?_ ?_
-                · intro a' ha
-                  split at ha
-                  · rcases List.mem_cons.mp ha with rfl | ht <;> [exact Or.inl rfl; exact Or.inr ht]
-                  · exact Or.inr ha
-                · intro nm' a' ha
-                  rcases List.mem_cons.mp ha with hhd | htl
-                  · cases hhd; exact Or.inl rfl
-                  · exact Or.inr htl
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases h
+  exact liteEnvHashInv_push hInv _ _ _ (some nm) _
 
 private theorem compileInductLite_hashInv
     {env : Ix.Frontend.Elab.IxElabEnv} {acc res : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
@@ -2155,96 +1879,38 @@ private theorem compileInductLite_hashInv
   unfold Ix.Frontend.Circuit.IxonLite.compileInductLiteWith at h
   split at h
   · cases h
-  · dsimp only at h
-    cases hc : Ix.Frontend.Circuit.IxonLite.collectIndCtors env ind.ctors.toList with
-    | error e => rw [hc] at h; cases h
-    | ok ctorVals =>
-      rw [hc] at h; dsimp only at h
-      cases ht0 : Ix.Frontend.Circuit.IxonLite.collectExprTablesLite blake3FeDigest acc.named
-          (Ix.Frontend.Circuit.IxonLite.buildIndMutCtx nm ctorVals) ind.cnst.levelParams.toList
-          ind.cnst.type Ix.Frontend.Circuit.IxonLite.LiteTables.empty with
-      | error e => rw [ht0] at h; cases h
-      | ok tbl0 =>
-        rw [ht0] at h; dsimp only at h
-        cases ht : Ix.Frontend.Circuit.IxonLite.collectCtorTablesLite blake3FeDigest acc.named
-            (Ix.Frontend.Circuit.IxonLite.buildIndMutCtx nm ctorVals) ind.cnst.levelParams.toList
-            ctorVals tbl0 with
-        | error e => rw [ht] at h; cases h
-        | ok tbl =>
-          rw [ht] at h; dsimp only at h
-          cases hly : Ix.Frontend.Circuit.IxonLite.lowerExprLite blake3FeDigest acc.named
-              (Ix.Frontend.Circuit.IxonLite.buildIndMutCtx nm ctorVals) ind.cnst.levelParams.toList
-              tbl ind.cnst.type with
-          | error e => rw [hly] at h; cases h
-          | ok lIndTy =>
-            rw [hly] at h; dsimp only at h
-            cases hlc : Ix.Frontend.Circuit.IxonLite.lowerCtorsLite blake3FeDigest acc.named
-                (Ix.Frontend.Circuit.IxonLite.buildIndMutCtx nm ctorVals) ind.cnst.levelParams.toList
-                tbl ctorVals with
-            | error e => rw [hlc] at h; cases h
-            | ok lCtors =>
-              rw [hlc] at h; dsimp only at h
-              cases htr : Ix.Frontend.Circuit.IxonLite.encodeConstantTrailer? tbl with
-              | none => rw [htr] at h; cases h
-              | some tr =>
-                rw [htr] at h; dsimp only at h
-                cases hb : Ix.Frontend.Circuit.IxonLite.encodeMutInductiveInfoAcc?
-                    ind.isUnsafe ind.cnst.levelParams.toList.length ind.numParams ind.numIndices
-                    lIndTy lCtors tr with
-                | none => rw [hb] at h; cases h
-                | some blockBytes =>
-                  rw [hb] at h; dsimp only at h
-                  cases hp : Ix.Frontend.Circuit.IxonLite.encodeIndProjConst? 0
-                      (blake3FeDigest blockBytes) with
-                  | none => rw [hp] at h; cases h
-                  | some indProjBytes =>
-                    rw [hp] at h; dsimp only at h
-                    have hIndInv : LiteEnvHashInv
-                        { consts := (blake3FeDigest indProjBytes, indProjBytes) ::
-                            (blake3FeDigest blockBytes, blockBytes) :: acc.consts
-                          claimable := if (!ind.isUnsafe) &&
-                              !(Ix.Frontend.Circuit.IxonLite.anyDigestIn tbl.refs acc.inert)
-                            then blake3FeDigest indProjBytes :: blake3FeDigest blockBytes :: acc.claimable
-                            else acc.claimable
-                          inert := if Ix.Frontend.Circuit.IxonLite.anyDigestIn tbl.refs acc.inert
-                            then blake3FeDigest indProjBytes :: blake3FeDigest blockBytes :: acc.inert
-                            else acc.inert
-                          named := (nm, blake3FeDigest indProjBytes) :: acc.named
-                          blobs := Ix.Frontend.Circuit.IxonLite.mergeBlobs tbl.blobs acc.blobs } := by
-                      generalize hxInd : blake3FeDigest indProjBytes = xInd
-                      generalize hxBlk : blake3FeDigest blockBytes = xBlk
-                      refine ⟨?_, ?_, ?_⟩
-                      · intro a cB hm
-                        rcases List.mem_cons.mp hm with h1 | hm2
-                        · rw [Prod.mk.injEq] at h1
-                          rw [h1.1, h1.2, hxInd]
-                        · rcases List.mem_cons.mp hm2 with h2 | hOld
-                          · rw [Prod.mk.injEq] at h2
-                            rw [h2.1, h2.2, hxBlk]
-                          · exact hInv.1 a cB hOld
-                      · intro a hm
-                        by_cases hcond : ((!ind.isUnsafe) &&
-                            !(Ix.Frontend.Circuit.IxonLite.anyDigestIn tbl.refs acc.inert)) = true
-                        · simp only [hcond, ↓reduceIte] at hm
-                          rcases List.mem_cons.mp hm with h1 | hm2
-                          · rw [h1]; exact ⟨indProjBytes, List.Mem.head _, hxInd⟩
-                          · rcases List.mem_cons.mp hm2 with h2 | hOld
-                            · rw [h2]; exact ⟨blockBytes, List.Mem.tail _ (List.Mem.head _), hxBlk⟩
-                            · obtain ⟨cB, hcB, hhB⟩ := hInv.2.1 a hOld
-                              exact ⟨cB, List.Mem.tail _ (List.Mem.tail _ hcB), hhB⟩
-                        · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hm
-                          obtain ⟨cB, hcB, hhB⟩ := hInv.2.1 a hm
-                          exact ⟨cB, List.Mem.tail _ (List.Mem.tail _ hcB), hhB⟩
-                      · intro nm' a hm
-                        rcases List.mem_cons.mp hm with hhd | htl
-                        · rw [Prod.mk.injEq] at hhd
-                          rw [hhd.2]
-                          exact ⟨indProjBytes, List.Mem.head _, hxInd⟩
-                        · obtain ⟨cB, hcB, hhB⟩ := hInv.2.2 nm' a htl
-                          exact ⟨cB, List.Mem.tail _ (List.Mem.tail _ hcB), hhB⟩
-                    exact addCtorProjsLite_hashInv (blake3FeDigest blockBytes) (!ind.isUnsafe)
-                      (Ix.Frontend.Circuit.IxonLite.anyDigestIn tbl.refs acc.inert) ctorVals 0 _ res
-                      hIndInv h
+  dsimp only at h
+  split at h
+  · cases h
+  next ctorVals _ =>
+    split at h
+    · cases h
+    split at h
+    · cases h
+    next tbl _ =>
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      next blockBytes _ =>
+        split at h
+        · cases h
+        next indProjBytes _ =>
+          let addClaim :=
+            (!ind.isUnsafe) && !(Ix.Frontend.Circuit.IxonLite.anyDigestIn tbl.refs acc.inert)
+          have hBlk := liteEnvHashInv_push hInv blockBytes addClaim acc.inert none acc.blobs
+          have hInd := liteEnvHashInv_push hBlk indProjBytes addClaim
+            (if Ix.Frontend.Circuit.IxonLite.anyDigestIn tbl.refs acc.inert
+             then blake3FeDigest indProjBytes :: blake3FeDigest blockBytes :: acc.inert
+             else acc.inert)
+            (some nm) (Ix.Frontend.Circuit.IxonLite.mergeBlobs tbl.blobs acc.blobs)
+          rw [ite_cons_ite] at hInd
+          exact addCtorProjsLite_hashInv (blake3FeDigest blockBytes) (!ind.isUnsafe)
+            (Ix.Frontend.Circuit.IxonLite.anyDigestIn tbl.refs acc.inert) ctorVals 0 _ res hInd h
 
 private theorem compileOneConstLite_hashInv
     {env : Ix.Frontend.Elab.IxElabEnv} {acc res : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
@@ -2262,26 +1928,68 @@ private theorem compileOneConstLite_hashInv
   | none =>
     rw [hlu] at h
     cases ci with
-    | axiomInfo a => exact compileAxiomLite_hashInv hInv h
-    | defnInfo d =>
+    | axiomInfo a =>
+      unfold Ix.Frontend.Circuit.IxonLite.compileAxiomLiteWith at h
       dsimp only at h
       split at h
       · cases h
-      · exact compileDefLikeLite_hashInv hInv h
-    | thmInfo t =>
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      cases h
+      exact liteEnvHashInv_push hInv _ _ _ (some a.cnst.name) _
+    | defnInfo _ =>
       dsimp only at h
       split at h
       · cases h
-      · exact compileDefLikeLite_hashInv hInv h
-    | opaqueInfo o =>
+      exact compileDefLikeLite_hashInv hInv h
+    | thmInfo _ =>
       dsimp only at h
       split at h
       · cases h
-      · exact compileDefLikeLite_hashInv hInv h
-    | quotInfo q => exact compileQuotLite_hashInv hInv h
-    | inductInfo ind => exact compileInductLite_hashInv hInv h
+      exact compileDefLikeLite_hashInv hInv h
+    | opaqueInfo _ =>
+      dsimp only at h
+      split at h
+      · cases h
+      exact compileDefLikeLite_hashInv hInv h
+    | quotInfo q =>
+      unfold Ix.Frontend.Circuit.IxonLite.compileQuotLiteWith at h
+      dsimp only at h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      cases h
+      exact liteEnvHashInv_push hInv _ _ _ (some q.cnst.name) _
+    | inductInfo _ => exact compileInductLite_hashInv hInv h
     | ctorInfo _ => cases h
-    | recInfo r => exact compileRecLite_hashInv hInv h
+    | recInfo r =>
+      unfold Ix.Frontend.Circuit.IxonLite.compileRecLiteWith at h
+      dsimp only at h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      split at h
+      · cases h
+      cases h
+      exact liteEnvHashInv_push hInv _ _ _ (some r.cnst.name) _
 
 private theorem compileConstOrderLiteLoop_hashInv
     (env : Ix.Frontend.Elab.IxElabEnv) :
@@ -2295,16 +2003,11 @@ private theorem compileConstOrderLiteLoop_hashInv
     exact hInv
   | nm :: rest, acc, res, hInv, h => by
     unfold Ix.Frontend.Circuit.IxonLite.compileConstOrderLiteLoop at h
-    cases hf : env.find? nm with
-    | none => rw [hf] at h; cases h
-    | some ci =>
-      rw [hf] at h
-      dsimp only at h
-      cases hc : Ix.Frontend.Circuit.IxonLite.compileOneConstLiteWith blake3FeDigest env acc ci with
-      | error e => rw [hc] at h; cases h
-      | ok acc1 =>
-        rw [hc] at h
-        dsimp only at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · rename_i ci _ acc1 hc
         exact compileConstOrderLiteLoop_hashInv env rest acc1 res
           (compileOneConstLite_hashInv hInv hc) h
 
@@ -2321,6 +2024,23 @@ private theorem mem_filterNotInert (inert : List Ix.Frontend.Circuit.Wire.Digest
       · exact List.Mem.head _
       · exact List.Mem.tail _ (mem_filterNotInert inert xs a ht)
 
+private theorem liteEnvHashInv_reverse {res : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
+    (hRes : LiteEnvHashInv res)
+    {claimable' inert' : List Ix.Frontend.Circuit.Wire.DigestWords}
+    {blobs' : List (Ix.Frontend.Circuit.Wire.DigestWords × Ix.Frontend.Circuit.Wire.ByteList)}
+    (hClaim : ∀ a ∈ claimable', a ∈ res.claimable) :
+    LiteEnvHashInv
+      { consts := res.consts.reverse
+        claimable := claimable'
+        inert := inert'
+        named := res.named.reverse
+        blobs := blobs' } := by
+  refine ⟨fun a cB hm => hRes.1 a cB (List.mem_reverse.mp hm), fun a hm => ?_, fun nm a hm => ?_⟩
+  · obtain ⟨cB, hcB, hhB⟩ := hRes.2.1 a (hClaim a hm)
+    exact ⟨cB, List.mem_reverse.mpr hcB, hhB⟩
+  · obtain ⟨cB, hcB, hhB⟩ := hRes.2.2 nm a (List.mem_reverse.mp hm)
+    exact ⟨cB, List.mem_reverse.mpr hcB, hhB⟩
+
 /-- Every environment compiled by `IxonLite.compileClosedEnvLiteWith blake3FeDigest` satisfies
 `LiteEnvHashInv`. -/
 theorem compileClosedEnvLite_hashInv {elabEnv : Ix.Frontend.Elab.IxElabEnv}
@@ -2332,26 +2052,24 @@ theorem compileClosedEnvLite_hashInv {elabEnv : Ix.Frontend.Elab.IxElabEnv}
   unfold Ix.Frontend.Circuit.IxonLite.compileClosedEnvLiteWith at h
   cases hl : Ix.Frontend.Circuit.IxonLite.compileConstOrderLiteLoop
       blake3FeDigest elabEnv elabEnv.constOrder.reverse Ix.Frontend.Circuit.IxonLite.IxonLiteEnv.empty with
-  | error e => rw [hl] at h; cases h
+  | error _ =>
+    rw [hl] at h
+    cases h
   | ok res =>
     rw [hl] at h
     have hRes := compileConstOrderLiteLoop_hashInv elabEnv elabEnv.constOrder.reverse
       Ix.Frontend.Circuit.IxonLite.IxonLiteEnv.empty res hEmptyInv hl
     dsimp only at h
-    cases hin : res.inert <;> rw [hin] at h <;> cases h
-    · refine ⟨fun a cB hm => hRes.1 a cB (List.mem_reverse.mp hm),
-        fun a hm => ?_, fun nm a hm => ?_⟩
-      · obtain ⟨cB, hcB, hhB⟩ := hRes.2.1 a (List.mem_reverse.mp hm)
-        exact ⟨cB, List.mem_reverse.mpr hcB, hhB⟩
-      · obtain ⟨cB, hcB, hhB⟩ := hRes.2.2 nm a (List.mem_reverse.mp hm)
-        exact ⟨cB, List.mem_reverse.mpr hcB, hhB⟩
-    · refine ⟨fun a cB hm => hRes.1 a cB (List.mem_reverse.mp hm),
-        fun a hm => ?_, fun nm a hm => ?_⟩
-      · obtain ⟨cB, hcB, hhB⟩ :=
-          hRes.2.1 a (List.mem_reverse.mp (mem_filterNotInert _ _ _ hm))
-        exact ⟨cB, List.mem_reverse.mpr hcB, hhB⟩
-      · obtain ⟨cB, hcB, hhB⟩ := hRes.2.2 nm a (List.mem_reverse.mp hm)
-        exact ⟨cB, List.mem_reverse.mpr hcB, hhB⟩
+    cases hin : res.inert with
+    | nil =>
+      rw [hin] at h
+      cases h
+      exact liteEnvHashInv_reverse hRes fun _ hm => List.mem_reverse.mp hm
+    | cons _ _ =>
+      rw [hin] at h
+      cases h
+      exact liteEnvHashInv_reverse hRes fun _ hm =>
+        List.mem_reverse.mp (mem_filterNotInert _ _ _ hm)
 
 private theorem lookupNameAddr_mem {target : Ix.Name} {a : Ix.Frontend.Circuit.Wire.DigestWords} :
     ∀ xs : List (Ix.Name × Ix.Frontend.Circuit.Wire.DigestWords),
@@ -2399,22 +2117,30 @@ private theorem blake3Pure_merkleNodeBytes65 (l r : DigestWords) :
   unfold merkleNodeBytes65 IxCCAiur.IxVM.hashNode65Pure
   exact (IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress _).symm
 
+private theorem prependDigestWords_inj {a b : DigestWords} {ta tb : IxCCAiur.IxVM.Wire.ByteList}
+    (ha : IxCCAiur.IxVM.WireLift.DigestWordsOk a)
+    (hb : IxCCAiur.IxVM.WireLift.DigestWordsOk b)
+    (heq : IxCCAiur.IxVM.Wire.prependDigestWords a ta =
+      IxCCAiur.IxVM.Wire.prependDigestWords b tb) :
+    a = b ∧ ta = tb := by
+  have hP := congrArg IxCCAiur.IxVM.Wire.parseAddrWords heq
+  rw [IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords ha ta,
+      IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords hb tb] at hP
+  exact ⟨congrArg IxCCAiur.IxVM.Wire.ParseAddrWords.addr hP,
+    congrArg IxCCAiur.IxVM.Wire.ParseAddrWords.rest hP⟩
+
 private theorem merkleLeafBytes33_inj {a b : DigestWords}
     (ha : IxCCAiur.IxVM.WireLift.DigestWordsOk a)
     (hb : IxCCAiur.IxVM.WireLift.DigestWordsOk b)
     (heq : merkleLeafBytes33 a = merkleLeafBytes33 b) : a = b := by
   unfold merkleLeafBytes33 at heq
-  have hOkA : IxCCAiur.IxVM.WireLift.ByteListOk (.cons 0 (IxCCAiur.IxVM.Wire.digestWordsToByteList a)) :=
+  have hList := IxCCAiur.IxVM.AxiomsTreeSemantics.byteArrayOfByteList_inj_of_ok
+    (xs := .cons 0 (IxCCAiur.IxVM.Wire.digestWordsToByteList a))
+    (ys := .cons 0 (IxCCAiur.IxVM.Wire.digestWordsToByteList b))
     ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList a⟩
-  have hOkB : IxCCAiur.IxVM.WireLift.ByteListOk (.cons 0 (IxCCAiur.IxVM.Wire.digestWordsToByteList b)) :=
-    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList b⟩
-  have hList := IxCCAiur.IxVM.AxiomsTreeSemantics.byteArrayOfByteList_inj_of_ok hOkA hOkB heq
+    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList b⟩ heq
   injection hList with _ hDig
-  unfold IxCCAiur.IxVM.Wire.digestWordsToByteList at hDig
-  have hParsed := congrArg IxCCAiur.IxVM.Wire.parseAddrWords hDig
-  rw [IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords ha .nil,
-      IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords hb .nil] at hParsed
-  exact congrArg IxCCAiur.IxVM.Wire.ParseAddrWords.addr hParsed
+  exact (prependDigestWords_inj ha hb hDig).1
 
 private theorem merkleNodeBytes65_inj {l1 r1 l2 r2 : DigestWords}
     (hl1 : IxCCAiur.IxVM.WireLift.DigestWordsOk l1)
@@ -2423,28 +2149,16 @@ private theorem merkleNodeBytes65_inj {l1 r1 l2 r2 : DigestWords}
     (hr2 : IxCCAiur.IxVM.WireLift.DigestWordsOk r2)
     (heq : merkleNodeBytes65 l1 r1 = merkleNodeBytes65 l2 r2) : l1 = l2 ∧ r1 = r2 := by
   unfold merkleNodeBytes65 at heq
-  have hOk1 : IxCCAiur.IxVM.WireLift.ByteListOk
-      (.cons 1 (IxCCAiur.IxVM.Wire.prependDigestWords l1 (IxCCAiur.IxVM.Wire.digestWordsToByteList r1))) :=
+  have hList := IxCCAiur.IxVM.AxiomsTreeSemantics.byteArrayOfByteList_inj_of_ok
+    (xs := .cons 1 (IxCCAiur.IxVM.Wire.prependDigestWords l1 (IxCCAiur.IxVM.Wire.digestWordsToByteList r1)))
+    (ys := .cons 1 (IxCCAiur.IxVM.Wire.prependDigestWords l2 (IxCCAiur.IxVM.Wire.digestWordsToByteList r2)))
     ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_prependDigestWords l1
       (IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList r1)⟩
-  have hOk2 : IxCCAiur.IxVM.WireLift.ByteListOk
-      (.cons 1 (IxCCAiur.IxVM.Wire.prependDigestWords l2 (IxCCAiur.IxVM.Wire.digestWordsToByteList r2))) :=
     ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_prependDigestWords l2
-      (IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList r2)⟩
-  have hList := IxCCAiur.IxVM.AxiomsTreeSemantics.byteArrayOfByteList_inj_of_ok hOk1 hOk2 heq
+      (IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList r2)⟩ heq
   injection hList with _ hPrep
-  have hP1 := congrArg IxCCAiur.IxVM.Wire.parseAddrWords hPrep
-  rw [IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords hl1 _,
-      IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords hl2 _] at hP1
-  have hlEq : l1 = l2 := congrArg IxCCAiur.IxVM.Wire.ParseAddrWords.addr hP1
-  have hRestEq : IxCCAiur.IxVM.Wire.digestWordsToByteList r1 =
-      IxCCAiur.IxVM.Wire.digestWordsToByteList r2 :=
-    congrArg IxCCAiur.IxVM.Wire.ParseAddrWords.rest hP1
-  unfold IxCCAiur.IxVM.Wire.digestWordsToByteList at hRestEq
-  have hP2 := congrArg IxCCAiur.IxVM.Wire.parseAddrWords hRestEq
-  rw [IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords hr1 .nil,
-      IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords hr2 .nil] at hP2
-  exact ⟨hlEq, congrArg IxCCAiur.IxVM.Wire.ParseAddrWords.addr hP2⟩
+  obtain ⟨hl, hRest⟩ := prependDigestWords_inj hl1 hl2 hPrep
+  exact ⟨hl, (prependDigestWords_inj hr1 hr2 hRest).1⟩
 
 /-- Canonical binary `AssumptionTree` syntax tree matching both `IxonLite.canonicalMerkleRootWith`
 and `PureVerify.parseATreeBodyPure`. -/
@@ -2478,6 +2192,19 @@ theorem hashOk : ∀ t : CanonATree, IxCCAiur.IxVM.WireLift.DigestWordsOk t.hash
   | .leaf _ => IxCCAiur.IxVM.VerifySemantics.digestWordsOk_blake3PureWords _
   | .node _ _ => IxCCAiur.IxVM.VerifySemantics.digestWordsOk_blake3PureWords _
 
+private theorem addr_blake3_merkleLeaf (a : DigestWords) :
+    _root_.Address.blake3Pure (merkleLeafBytes33 a) =
+      IxCCAiur.IxVM.Wire.addressOfDigestWords (CanonATree.leaf a).hash := by
+  have h := congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords (blake3Pure_merkleLeafBytes33 a)
+  rwa [addressOfDigestWords_blake3] at h
+
+private theorem addr_blake3_merkleNode (l r : CanonATree) :
+    _root_.Address.blake3Pure (merkleNodeBytes65 l.hash r.hash) =
+      IxCCAiur.IxVM.Wire.addressOfDigestWords (CanonATree.node l r).hash := by
+  have h := congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords
+    (blake3Pure_merkleNodeBytes65 l.hash r.hash)
+  rwa [addressOfDigestWords_blake3] at h
+
 private theorem rootNonempty_preimage :
     ∀ t : CanonATree,
       t = .empty ∨
@@ -2485,15 +2212,10 @@ private theorem rootNonempty_preimage :
         (ba.size = 33 ∨ ba.size = 65) ∧
         _root_.Address.blake3Pure ba = IxCCAiur.IxVM.Wire.addressOfDigestWords t.hash
   | .empty => Or.inl rfl
-  | .leaf a => Or.inr ⟨merkleLeafBytes33 a, List.Mem.head _, Or.inl (merkleLeafBytes33_size a), by
-    have hDig := blake3Pure_merkleLeafBytes33 a
-    have hArr := congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords hDig
-    rwa [addressOfDigestWords_blake3] at hArr⟩
+  | .leaf a => Or.inr ⟨merkleLeafBytes33 a, List.Mem.head _, Or.inl (merkleLeafBytes33_size a),
+      addr_blake3_merkleLeaf a⟩
   | .node l r => Or.inr ⟨merkleNodeBytes65 l.hash r.hash, List.Mem.head _,
-    Or.inr (merkleNodeBytes65_size l.hash r.hash), by
-    have hDig := blake3Pure_merkleNodeBytes65 l.hash r.hash
-    have hArr := congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords hDig
-    rwa [addressOfDigestWords_blake3] at hArr⟩
+      Or.inr (merkleNodeBytes65_size l.hash r.hash), addr_blake3_merkleNode l r⟩
 
 /-- Pair-wise reduction matching `IxonLite.reduceMerklePairLevel`. -/
 def reducePairLevel : List CanonATree → List CanonATree
@@ -2543,66 +2265,70 @@ def parseBodyWithRest : Nat → IxCCAiur.IxVM.Wire.ByteList →
             | none => none
             | some (ptR, restR) => some (.node ptL ptR, restR)
 
-private theorem reducePairLevel_hash :
+private theorem map_len_eq {α β γ : Type} {f : α → γ} {g : β → γ} {xs : List α} {ys : List β}
+    (h : xs.map f = ys.map g) : xs.length = ys.length := by
+  simpa using congrArg List.length h
+
+private theorem reducePairLevel_spec :
     ∀ (trees : List CanonATree) (level : List Ix.Frontend.Circuit.Wire.DigestWords),
       trees.map CanonATree.hash = level.map ofFeDigest →
-      (reducePairLevel trees).map CanonATree.hash =
-        (Ix.Frontend.Circuit.IxonLite.reduceMerklePairLevel blake3FeDigest level).map ofFeDigest
-  | [], [], _ => rfl
-  | [t], [d], h => by
-    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at h
-    simp only [reducePairLevel, Ix.Frontend.Circuit.IxonLite.reduceMerklePairLevel,
-      List.map_cons, List.map_nil, List.cons.injEq, and_true, hash, h]
-    exact (ofFeDigest_hashMerkleNode d Ix.Frontend.Circuit.Wire.zeroDigestWords).symm
-  | tL :: tR :: trees, dL :: dR :: level, h => by
-    simp only [List.map_cons, List.cons.injEq] at h
-    simp only [reducePairLevel, Ix.Frontend.Circuit.IxonLite.reduceMerklePairLevel,
-      List.map_cons, List.cons.injEq, hash, h.1, h.2.1]
-    exact ⟨(ofFeDigest_hashMerkleNode dL dR).symm, reducePairLevel_hash trees level h.2.2⟩
-  | [], _ :: _, h => by have hL := congrArg List.length h; simp at hL
-  | [_], [], h => by have hL := congrArg List.length h; simp at hL
-  | [_], _ :: _ :: _, h => by have hL := congrArg List.length h; simp at hL
-  | _ :: _ :: _, [], h => by have hL := congrArg List.length h; simp at hL
-  | _ :: _ :: _, [_], h => by have hL := congrArg List.length h; simp at hL
-
-private theorem mem_leaves_reducePairLevel :
-    ∀ (trees : List CanonATree) (t : CanonATree) (a : DigestWords),
-      t ∈ trees → a ∈ t.leaves →
-      ∃ t' ∈ reducePairLevel trees, a ∈ t'.leaves
-  | [], _, _, ht, _ => by cases ht
-  | [t0], t, a, ht, ha => by
-    rw [List.mem_singleton] at ht
-    rw [ht] at ha
-    exact ⟨.node t0 .empty, List.Mem.head _, by simp [leaves, ha]⟩
-  | tL :: tR :: rest, t, a, ht, ha => by
-    rcases List.mem_cons.mp ht with hhd | ht2
-    · rw [hhd] at ha
-      exact ⟨.node tL tR, List.Mem.head _, by simp [leaves, ha]⟩
-    · rcases List.mem_cons.mp ht2 with hhd2 | hrest
-      · rw [hhd2] at ha
-        exact ⟨.node tL tR, List.Mem.head _, by simp [leaves, ha]⟩
-      · obtain ⟨t', ht', ha'⟩ := mem_leaves_reducePairLevel rest t a hrest ha
-        exact ⟨t', List.Mem.tail _ ht', ha'⟩
-
-private theorem leavesOk_reducePairLevel :
-    ∀ trees : List CanonATree,
       (∀ t ∈ trees, t.LeavesOk) →
-      ∀ t' ∈ reducePairLevel trees, t'.LeavesOk
-  | [], _, _, ht' => by cases ht'
-  | [t0], hall, t', ht' => by
-    simp only [reducePairLevel, List.mem_singleton] at ht'
-    subst ht'
-    intro a ha
-    simp only [leaves, List.append_nil] at ha
-    exact hall t0 (List.Mem.head _) a ha
-  | tL :: tR :: rest, hall, t', ht' => by
-    rcases List.mem_cons.mp ht' with rfl | ht''
-    · intro a ha
-      rcases List.mem_append.mp ha with hL | hR
-      · exact hall tL (List.Mem.head _) a hL
-      · exact hall tR (List.Mem.tail _ (List.Mem.head _)) a hR
-    · exact leavesOk_reducePairLevel rest
-        (fun t ht => hall t (List.Mem.tail _ (List.Mem.tail _ ht))) t' ht''
+      (reducePairLevel trees).map CanonATree.hash =
+        (Ix.Frontend.Circuit.IxonLite.reduceMerklePairLevel blake3FeDigest level).map ofFeDigest ∧
+      (∀ t' ∈ reducePairLevel trees, t'.LeavesOk) ∧
+      (∀ t ∈ trees, ∀ a ∈ t.leaves, ∃ t' ∈ reducePairLevel trees, a ∈ t'.leaves)
+  | [], [], _, _ => ⟨rfl, fun _ h => False.elim (List.not_mem_nil h),
+      fun _ h => False.elim (List.not_mem_nil h)⟩
+  | [t0], [d], h, hall => by
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at h
+    refine ⟨?_, ?_, ?_⟩
+    · simp only [reducePairLevel, Ix.Frontend.Circuit.IxonLite.reduceMerklePairLevel,
+        List.map_cons, List.map_nil, List.cons.injEq, and_true, hash, h]
+      exact (ofFeDigest_hashMerkleNode d Ix.Frontend.Circuit.Wire.zeroDigestWords).symm
+    · intro t' ht' a ha
+      simp only [reducePairLevel, List.mem_singleton] at ht'
+      subst ht'
+      simp only [leaves, List.append_nil] at ha
+      exact hall t0 (List.Mem.head _) a ha
+    · intro t ht a ha
+      rw [List.mem_singleton] at ht
+      rw [ht] at ha
+      exact ⟨.node t0 .empty, List.Mem.head _, by simp [leaves, ha]⟩
+  | tL :: tR :: trees, dL :: dR :: level, h, hall => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    obtain ⟨ihH, ihOk, ihMem⟩ := reducePairLevel_spec trees level h.2.2
+      fun t ht => hall t (List.Mem.tail _ (List.Mem.tail _ ht))
+    refine ⟨?_, ?_, ?_⟩
+    · simp only [reducePairLevel, Ix.Frontend.Circuit.IxonLite.reduceMerklePairLevel,
+        List.map_cons, List.cons.injEq, hash, h.1, h.2.1]
+      exact ⟨(ofFeDigest_hashMerkleNode dL dR).symm, ihH⟩
+    · intro t' ht'
+      rcases List.mem_cons.mp ht' with rfl | ht''
+      · intro a ha
+        rcases List.mem_append.mp ha with hL | hR
+        · exact hall tL (List.Mem.head _) a hL
+        · exact hall tR (List.Mem.tail _ (List.Mem.head _)) a hR
+      · exact ihOk t' ht''
+    · intro t ht a ha
+      rcases List.mem_cons.mp ht with hhd | ht2
+      · rw [hhd] at ha
+        exact ⟨.node tL tR, List.Mem.head _, by simp [leaves, ha]⟩
+      · rcases List.mem_cons.mp ht2 with hhd2 | hrest
+        · rw [hhd2] at ha
+          exact ⟨.node tL tR, List.Mem.head _, by simp [leaves, ha]⟩
+        · obtain ⟨t', ht', ha'⟩ := ihMem t hrest a ha
+          exact ⟨t', List.Mem.tail _ ht', ha'⟩
+  | [], _ :: _, h, _ => by cases map_len_eq h
+  | [_], [], h, _ => by cases map_len_eq h
+  | [_], _ :: _ :: _, h, _ => by cases map_len_eq h
+  | _ :: _ :: _, [], h, _ => by cases map_len_eq h
+  | _ :: _ :: _, [_], h, _ => by cases map_len_eq h
+
+private theorem reduceFuel_singleton (fuel : Nat) (t : CanonATree) :
+    reduceFuel fuel [t] = some t := by
+  cases fuel with
+  | zero => rfl
+  | succ _ => rfl
 
 private theorem reduceFuel_spec :
     ∀ (fuel : Nat) (trees : List CanonATree) (level : List Ix.Frontend.Circuit.Wire.DigestWords)
@@ -2616,47 +2342,61 @@ private theorem reduceFuel_spec :
         ct.LeavesOk ∧
         (∀ t ∈ trees, ∀ a ∈ t.leaves, a ∈ ct.leaves)
   | 0, [], [], _, _, _, h => by cases h
-  | 0, [t], [d], rootDig, hEq, hOk, h => by
+  | _ + 1, [], [], _, _, _, h => by cases h
+  | fuel, [t], [d], rootDig, hEq, hOk, h => by
     unfold Ix.Frontend.Circuit.IxonLite.reduceMerkleFuel at h
     cases h
     simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hEq
-    refine ⟨t, rfl, hEq, hOk t (List.Mem.head _), fun t' ht' a ha => ?_⟩
+    refine ⟨t, reduceFuel_singleton fuel t, hEq, hOk t (List.Mem.head _), fun t' ht' a ha => ?_⟩
     rw [List.mem_singleton] at ht'
     rwa [← ht']
   | 0, _ :: _ :: _, _ :: _ :: _, _, _, _, h => by cases h
-  | 0, [], _ :: _, _, hEq, _, _ => by have hL := congrArg List.length hEq; simp at hL
-  | 0, _ :: _, [], _, hEq, _, _ => by have hL := congrArg List.length hEq; simp at hL
-  | 0, [_], _ :: _ :: _, _, hEq, _, _ => by have hL := congrArg List.length hEq; simp at hL
-  | 0, _ :: _ :: _, [_], _, hEq, _, _ => by have hL := congrArg List.length hEq; simp at hL
-  | _ + 1, [], [], _, _, _, h => by cases h
-  | _ + 1, [t], [d], rootDig, hEq, hOk, h => by
-    unfold Ix.Frontend.Circuit.IxonLite.reduceMerkleFuel at h
-    cases h
-    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hEq
-    refine ⟨t, rfl, hEq, hOk t (List.Mem.head _), fun t' ht' a ha => ?_⟩
-    rw [List.mem_singleton] at ht'
-    rwa [← ht']
-  | _ + 1, [], _ :: _, _, hEq, _, _ => by have hL := congrArg List.length hEq; simp at hL
-  | _ + 1, _ :: _, [], _, hEq, _, _ => by have hL := congrArg List.length hEq; simp at hL
-  | _ + 1, [_], _ :: _ :: _, _, hEq, _, _ => by have hL := congrArg List.length hEq; simp at hL
-  | _ + 1, _ :: _ :: _, [_], _, hEq, _, _ => by have hL := congrArg List.length hEq; simp at hL
   | fuel + 1, tL :: tR :: rest, dL :: dR :: dRest, rootDig, hEq, hOk, h => by
     unfold Ix.Frontend.Circuit.IxonLite.reduceMerkleFuel at h
-    obtain ⟨ct, hRed, hHash, hCtOk, hLeaf⟩ := reduceFuel_spec fuel
-      (reducePairLevel (tL :: tR :: rest))
-      (Ix.Frontend.Circuit.IxonLite.reduceMerklePairLevel blake3FeDigest (dL :: dR :: dRest))
-      rootDig (reducePairLevel_hash _ _ hEq) (leavesOk_reducePairLevel _ hOk) h
+    obtain ⟨hPairH, hPairOk, hPairMem⟩ := reducePairLevel_spec _ _ hEq hOk
+    obtain ⟨ct, hRed, hHash, hCtOk, hLeaf⟩ := reduceFuel_spec fuel _ _ rootDig hPairH hPairOk h
     refine ⟨ct, hRed, hHash, hCtOk, fun t ht a ha => ?_⟩
-    obtain ⟨t', ht', ha'⟩ := mem_leaves_reducePairLevel _ t a ht ha
+    obtain ⟨t', ht', ha'⟩ := hPairMem t ht a ha
     exact hLeaf t' ht' a ha'
+  | _, [], _ :: _, _, hEq, _, _ => by cases map_len_eq hEq
+  | _, _ :: _, [], _, hEq, _, _ => by cases map_len_eq hEq
+  | _, [_], _ :: _ :: _, _, hEq, _, _ => by cases map_len_eq hEq
+  | _, _ :: _ :: _, [_], _, hEq, _, _ => by cases map_len_eq hEq
+
+private theorem u32WireByte_eq_of_ite {a b : Nat} {k : Ordering}
+    (h : (if a < b then Ordering.lt else if b < a then Ordering.gt else k) = .eq) :
+    a = b ∧ k = .eq := by
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · exact ⟨by omega, h⟩
 
 private theorem ofFeDigest_eq_of_u32WireCmp_eq {x y : Nat}
     (hx : x < 2 ^ 32) (hy : y < 2 ^ 32)
     (heq : Ix.Frontend.Circuit.IxonLite.u32WireCmp x y = .eq) : x = y := by
   unfold Ix.Frontend.Circuit.IxonLite.u32WireCmp at heq
   dsimp only at heq
-  repeat (split at heq <;> try cases heq)
+  obtain ⟨h0, heq⟩ := u32WireByte_eq_of_ite heq
+  obtain ⟨h1, heq⟩ := u32WireByte_eq_of_ite heq
+  obtain ⟨h2, heq⟩ := u32WireByte_eq_of_ite heq
+  obtain ⟨h3, _⟩ := u32WireByte_eq_of_ite heq
   omega
+
+private theorem u32WireCmp_chain_eq {x y : Nat} {k : Ordering}
+    (hx : x < 2 ^ 32) (hy : y < 2 ^ 32)
+    (h : (match Ix.Frontend.Circuit.IxonLite.u32WireCmp x y with | .eq => k | o => o) = .eq) :
+    x = y ∧ k = .eq := by
+  cases hc : Ix.Frontend.Circuit.IxonLite.u32WireCmp x y with
+  | lt =>
+    rw [hc] at h
+    cases h
+  | gt =>
+    rw [hc] at h
+    cases h
+  | eq =>
+    rw [hc] at h
+    exact ⟨ofFeDigest_eq_of_u32WireCmp_eq hx hy hc, h⟩
 
 private theorem ofFeDigest_eq_of_digestWordsWireCmp_eq
     {a b : Ix.Frontend.Circuit.Wire.DigestWords}
@@ -2664,33 +2404,20 @@ private theorem ofFeDigest_eq_of_digestWordsWireCmp_eq
     (hb : IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest b))
     (heq : Ix.Frontend.Circuit.IxonLite.digestWordsWireCmp a b = .eq) :
     ofFeDigest a = ofFeDigest b := by
+  cases a
+  cases b
   unfold Ix.Frontend.Circuit.IxonLite.digestWordsWireCmp at heq
-  cases h0 : Ix.Frontend.Circuit.IxonLite.u32WireCmp a.w0 b.w0 <;> rw [h0] at heq <;> try cases heq
-  dsimp only at heq
-  cases h1 : Ix.Frontend.Circuit.IxonLite.u32WireCmp a.w1 b.w1 <;> rw [h1] at heq <;> try cases heq
-  dsimp only at heq
-  cases h2 : Ix.Frontend.Circuit.IxonLite.u32WireCmp a.w2 b.w2 <;> rw [h2] at heq <;> try cases heq
-  dsimp only at heq
-  cases h3 : Ix.Frontend.Circuit.IxonLite.u32WireCmp a.w3 b.w3 <;> rw [h3] at heq <;> try cases heq
-  dsimp only at heq
-  cases h4 : Ix.Frontend.Circuit.IxonLite.u32WireCmp a.w4 b.w4 <;> rw [h4] at heq <;> try cases heq
-  dsimp only at heq
-  cases h5 : Ix.Frontend.Circuit.IxonLite.u32WireCmp a.w5 b.w5 <;> rw [h5] at heq <;> try cases heq
-  dsimp only at heq
-  cases h6 : Ix.Frontend.Circuit.IxonLite.u32WireCmp a.w6 b.w6 <;> rw [h6] at heq <;> try cases heq
-  dsimp only at heq
-  cases a; cases b
   simp only [ofFeDigest, IxCCAiur.IxVM.WireLift.DigestWordsOk, Nat.add_eq, Nat.sub_eq,
-    Nat.add_sub_cancel] at ha hb h0 h1 h2 h3 h4 h5 h6 heq
-  have e0 := ofFeDigest_eq_of_u32WireCmp_eq ha.1 hb.1 h0
-  have e1 := ofFeDigest_eq_of_u32WireCmp_eq ha.2.1 hb.2.1 h1
-  have e2 := ofFeDigest_eq_of_u32WireCmp_eq ha.2.2.1 hb.2.2.1 h2
-  have e3 := ofFeDigest_eq_of_u32WireCmp_eq ha.2.2.2.1 hb.2.2.2.1 h3
-  have e4 := ofFeDigest_eq_of_u32WireCmp_eq ha.2.2.2.2.1 hb.2.2.2.2.1 h4
-  have e5 := ofFeDigest_eq_of_u32WireCmp_eq ha.2.2.2.2.2.1 hb.2.2.2.2.2.1 h5
-  have e6 := ofFeDigest_eq_of_u32WireCmp_eq ha.2.2.2.2.2.2.1 hb.2.2.2.2.2.2.1 h6
+    Nat.add_sub_cancel] at ha hb heq ⊢
+  obtain ⟨e0, heq⟩ := u32WireCmp_chain_eq ha.1 hb.1 heq
+  obtain ⟨e1, heq⟩ := u32WireCmp_chain_eq ha.2.1 hb.2.1 heq
+  obtain ⟨e2, heq⟩ := u32WireCmp_chain_eq ha.2.2.1 hb.2.2.1 heq
+  obtain ⟨e3, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.1 hb.2.2.2.1 heq
+  obtain ⟨e4, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.1 hb.2.2.2.2.1 heq
+  obtain ⟨e5, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.2.1 hb.2.2.2.2.2.1 heq
+  obtain ⟨e6, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.2.2.1 hb.2.2.2.2.2.2.1 heq
   have e7 := ofFeDigest_eq_of_u32WireCmp_eq ha.2.2.2.2.2.2.2 hb.2.2.2.2.2.2.2 heq
-  simp only [ofFeDigest, Nat.add_eq, Nat.sub_eq, Nat.add_sub_cancel, e0, e1, e2, e3, e4, e5, e6, e7]
+  simp only [e0, e1, e2, e3, e4, e5, e6, e7]
 
 private theorem digestWordsOk_of_mem_insertSortedDigest
     (a : Ix.Frontend.Circuit.Wire.DigestWords)
@@ -2702,38 +2429,31 @@ private theorem digestWordsOk_of_mem_insertSortedDigest
       (∀ y ∈ xs, ofFeDigest y ∈ (Ix.Frontend.Circuit.IxonLite.insertSortedDigest a xs).map ofFeDigest) ∧
       ofFeDigest a ∈ (Ix.Frontend.Circuit.IxonLite.insertSortedDigest a xs).map ofFeDigest
   | [], _ =>
-    ⟨(fun y hy => by
+    ⟨fun y hy => by
       simp only [Ix.Frontend.Circuit.IxonLite.insertSortedDigest, List.mem_singleton] at hy
-      subst hy
-      exact ha),
-     (fun _ hy => by cases hy),
-     List.Mem.head _⟩
+      exact hy ▸ ha,
+     fun _ hy => False.elim (List.not_mem_nil hy), List.Mem.head _⟩
   | x :: xs, hxs => by
     unfold Ix.Frontend.Circuit.IxonLite.insertSortedDigest
     cases hcmp : Ix.Frontend.Circuit.IxonLite.digestWordsWireCmp a x with
     | lt =>
-      refine ⟨fun y hy => ?_, fun y hy => ?_, List.Mem.head _⟩
-      · cases List.mem_cons.mp hy with
-        | inl hEq => exact hEq ▸ ha
-        | inr hy2 => exact hxs y hy2
-      · rw [List.map_cons]
-        exact List.Mem.tail _ (List.mem_map_of_mem hy)
+      refine ⟨fun y hy => ?_, fun y hy => List.Mem.tail _ (List.mem_map_of_mem hy), List.Mem.head _⟩
+      rcases List.mem_cons.mp hy with rfl | hy2
+      · exact ha
+      · exact hxs y hy2
     | eq =>
-      have hxOk : IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest x) := hxs x (List.Mem.head _)
-      have heq := ofFeDigest_eq_of_digestWordsWireCmp_eq ha hxOk hcmp
-      refine ⟨hxs, fun y hy => List.mem_map_of_mem hy, ?_⟩
-      rw [heq, List.map_cons]
-      exact List.Mem.head _
+      have heq := ofFeDigest_eq_of_digestWordsWireCmp_eq ha (hxs x (List.Mem.head _)) hcmp
+      exact ⟨hxs, fun _ hy => List.mem_map_of_mem hy, heq ▸ List.Mem.head _⟩
     | gt =>
       obtain ⟨ihOk, ihOld, ihNew⟩ := digestWordsOk_of_mem_insertSortedDigest a ha xs
-        (fun y hy => hxs y (List.Mem.tail _ hy))
+        fun y hy => hxs y (List.Mem.tail _ hy)
       refine ⟨fun y hy => ?_, fun y hy => ?_, List.Mem.tail _ ihNew⟩
-      · cases List.mem_cons.mp hy with
-        | inl hEq => exact hEq ▸ hxs x (List.Mem.head _)
-        | inr hy2 => exact ihOk y hy2
-      · cases List.mem_cons.mp hy with
-        | inl hEq => exact hEq ▸ List.Mem.head _
-        | inr hy2 => exact List.Mem.tail _ (ihOld y hy2)
+      · rcases List.mem_cons.mp hy with rfl | hy2
+        · exact hxs _ (List.Mem.head _)
+        · exact ihOk y hy2
+      · rcases List.mem_cons.mp hy with rfl | hy2
+        · exact List.Mem.head _
+        · exact List.Mem.tail _ (ihOld y hy2)
 
 private theorem sortDedupDigests_spec :
     ∀ addrs : List Ix.Frontend.Circuit.Wire.DigestWords,
@@ -2790,7 +2510,9 @@ theorem ofCanonicalList_of_canonicalMerkleRootWith
   unfold Ix.Frontend.Circuit.IxonLite.canonicalMerkleRootWith at hRoot
   unfold ofCanonicalList?
   cases hs : Ix.Frontend.Circuit.IxonLite.sortDedupDigests addrs with
-  | nil => rw [hs] at hRoot; cases hRoot
+  | nil =>
+    rw [hs] at hRoot
+    cases hRoot
   | cons hd tl =>
     rw [hs] at hRoot
     dsimp only at hRoot ⊢
@@ -2813,99 +2535,26 @@ theorem ofCanonicalList_of_canonicalMerkleRootWith
     rw [← hax]
     exact hCtLeaf (.leaf (ofFeDigest x)) (List.mem_map_of_mem hx) (ofFeDigest x) (List.Mem.head _)
 
+
+private theorem byteListOk_popWordLE_rest :
+    ∀ {t : IxCCAiur.IxVM.Wire.ByteList}, IxCCAiur.IxVM.WireLift.ByteListOk t →
+      IxCCAiur.IxVM.WireLift.ByteListOk (IxCCAiur.IxVM.Wire.popWordLE t).rest
+  | .nil, _ => trivial
+  | .cons _ .nil, ht => ht
+  | .cons _ (.cons _ .nil), ht => ht
+  | .cons _ (.cons _ (.cons _ .nil)), ht => ht
+  | .cons _ (.cons _ (.cons _ (.cons _ _))), ht => ht.2.2.2.2
+
 private theorem byteListOk_parseAddrWords_rest {s : IxCCAiur.IxVM.Wire.ByteList}
     (hs : IxCCAiur.IxVM.WireLift.ByteListOk s) :
     IxCCAiur.IxVM.WireLift.ByteListOk (IxCCAiur.IxVM.Wire.parseAddrWords s).rest := by
   unfold IxCCAiur.IxVM.Wire.parseAddrWords
   dsimp only
   split
-  · have popRestOk : ∀ {t : IxCCAiur.IxVM.Wire.ByteList}, IxCCAiur.IxVM.WireLift.ByteListOk t →
-        IxCCAiur.IxVM.WireLift.ByteListOk (IxCCAiur.IxVM.Wire.popWordLE t).rest := by
-      intro t ht
-      cases t with
-      | nil => exact trivial
-      | cons b0 r0 => cases r0 with
-        | nil => exact ht
-        | cons b1 r1 => cases r1 with
-          | nil => exact ht
-          | cons b2 r2 => cases r2 with
-            | nil => exact ht
-            | cons b3 r3 => exact ht.2.2.2.2
-    exact popRestOk (popRestOk (popRestOk (popRestOk (popRestOk (popRestOk (popRestOk (popRestOk hs)))))))
+  · exact byteListOk_popWordLE_rest (byteListOk_popWordLE_rest (byteListOk_popWordLE_rest
+      (byteListOk_popWordLE_rest (byteListOk_popWordLE_rest (byteListOk_popWordLE_rest
+        (byteListOk_popWordLE_rest (byteListOk_popWordLE_rest hs)))))))
   · exact hs
-
-private theorem parseATreeBodyPure_cons_tag0 {fuel tag : Nat} {rest : IxCCAiur.IxVM.Wire.ByteList}
-    (h0 : Nat.beq tag 0 = true)
-    (hok : (IxCCAiur.IxVM.parseATreeBodyPure (fuel + 1) (.cons tag rest)).ok = true) :
-    (IxCCAiur.IxVM.Wire.parseAddrWords rest).ok = true ∧
-    IxCCAiur.IxVM.parseATreeBodyPure (fuel + 1) (.cons tag rest) =
-      { ok := true
-        rootHash := IxCCAiur.IxVM.hashLeaf33Pure (IxCCAiur.IxVM.Wire.parseAddrWords rest).addr
-        leaves := .cons (IxCCAiur.IxVM.Wire.parseAddrWords rest).addr .nil
-        rest := (IxCCAiur.IxVM.Wire.parseAddrWords rest).rest } := by
-  have hdef : IxCCAiur.IxVM.parseATreeBodyPure (fuel + 1) (.cons tag rest) =
-      match (IxCCAiur.IxVM.Wire.parseAddrWords rest).ok with
-      | false => { ok := false, rootHash := IxCCAiur.IxVM.Wire.zeroDigestWords,
-                   leaves := .nil, rest := .cons tag rest }
-      | true => { ok := true, rootHash := IxCCAiur.IxVM.hashLeaf33Pure (IxCCAiur.IxVM.Wire.parseAddrWords rest).addr,
-                  leaves := .cons (IxCCAiur.IxVM.Wire.parseAddrWords rest).addr .nil,
-                  rest := (IxCCAiur.IxVM.Wire.parseAddrWords rest).rest } := by
-    conv => lhs; unfold IxCCAiur.IxVM.parseATreeBodyPure
-    simp only [h0]
-    rfl
-  rw [hdef] at hok ⊢
-  cases hp : (IxCCAiur.IxVM.Wire.parseAddrWords rest).ok with
-  | false => rw [hp] at hok; cases hok
-  | true => exact ⟨rfl, rfl⟩
-
-private theorem parseATreeBodyPure_cons_tag1 {fuel tag : Nat} {rest : IxCCAiur.IxVM.Wire.ByteList}
-    (h0 : Nat.beq tag 0 = false) (h1 : Nat.beq tag 1 = true) :
-    IxCCAiur.IxVM.parseATreeBodyPure (fuel + 1) (.cons tag rest) =
-      { ok := true, rootHash := IxCCAiur.IxVM.Wire.zeroDigestWords, leaves := .nil, rest := rest } := by
-  conv => lhs; unfold IxCCAiur.IxVM.parseATreeBodyPure
-  simp only [h0, h1]
-
-private theorem parseATreeBodyPure_cons_tag2 {fuel tag : Nat} {rest : IxCCAiur.IxVM.Wire.ByteList}
-    (h0 : Nat.beq tag 0 = false) (h1 : Nat.beq tag 1 = false) (h2 : Nat.beq tag 2 = true)
-    (hok : (IxCCAiur.IxVM.parseATreeBodyPure (fuel + 1) (.cons tag rest)).ok = true) :
-    let pL := IxCCAiur.IxVM.parseATreeBodyPure fuel rest
-    let pR := IxCCAiur.IxVM.parseATreeBodyPure fuel pL.rest
-    pL.ok = true ∧ pR.ok = true ∧
-    IxCCAiur.IxVM.parseATreeBodyPure (fuel + 1) (.cons tag rest) =
-      { ok := true
-        rootHash := IxCCAiur.IxVM.hashNode65Pure pL.rootHash pR.rootHash
-        leaves := IxCCAiur.IxVM.Wire.digestWordsListAppend pL.leaves pR.leaves
-        rest := pR.rest } := by
-  let pL := IxCCAiur.IxVM.parseATreeBodyPure fuel rest
-  let pR := IxCCAiur.IxVM.parseATreeBodyPure fuel pL.rest
-  have hdef : IxCCAiur.IxVM.parseATreeBodyPure (fuel + 1) (.cons tag rest) =
-      match pL.ok with
-      | false => { ok := false, rootHash := IxCCAiur.IxVM.Wire.zeroDigestWords,
-                   leaves := .nil, rest := .cons tag rest }
-      | true =>
-        match pR.ok with
-        | false => { ok := false, rootHash := IxCCAiur.IxVM.Wire.zeroDigestWords,
-                     leaves := .nil, rest := .cons tag rest }
-        | true => { ok := true, rootHash := IxCCAiur.IxVM.hashNode65Pure pL.rootHash pR.rootHash,
-                    leaves := IxCCAiur.IxVM.Wire.digestWordsListAppend pL.leaves pR.leaves,
-                    rest := pR.rest } := by
-    conv => lhs; unfold IxCCAiur.IxVM.parseATreeBodyPure
-    simp only [h0, h1, h2]
-    rfl
-  rw [hdef] at hok ⊢
-  cases hLok : pL.ok with
-  | false => rw [hLok] at hok; cases hok
-  | true =>
-    rw [hLok] at hok
-    cases hRok : pR.ok with
-    | false => rw [hRok] at hok; cases hok
-    | true => exact ⟨hLok, hRok, rfl⟩
-
-private theorem parseATreeBodyPure_cons_else {fuel tag : Nat} {rest : IxCCAiur.IxVM.Wire.ByteList}
-    (h0 : Nat.beq tag 0 = false) (h1 : Nat.beq tag 1 = false) (h2 : Nat.beq tag 2 = false) :
-    (IxCCAiur.IxVM.parseATreeBodyPure (fuel + 1) (.cons tag rest)).ok = false := by
-  conv => lhs; unfold IxCCAiur.IxVM.parseATreeBodyPure
-  simp only [h0, h1, h2]
 
 private theorem parseBodyWithRest_of_parseATreeBodyPure :
     ∀ (fuel : Nat) (s : IxCCAiur.IxVM.Wire.ByteList),
@@ -2922,59 +2571,77 @@ private theorem parseBodyWithRest_of_parseATreeBodyPure :
   | _ + 1, .nil, _, h => by cases h
   | fuel + 1, .cons tag rest, hs, h => by
     unfold parseBodyWithRest
+    unfold IxCCAiur.IxVM.parseATreeBodyPure at h ⊢
     cases h0 : Nat.beq tag 0 with
     | true =>
-      obtain ⟨hp, hEq⟩ := parseATreeBodyPure_cons_tag0 h0 h
-      rw [hEq]
-      simp only [hp]
-      refine ⟨.leaf (IxCCAiur.IxVM.Wire.parseAddrWords rest).addr, rfl, rfl, ?_, rfl,
-        byteListOk_parseAddrWords_rest hs.2⟩
-      intro a ha
-      simp only [leaves, List.mem_singleton] at ha
-      subst ha
-      exact IxCCAiur.IxVM.VerifySemantics.digestWordsOk_parseAddrWords hs.2
+      simp only [h0] at h ⊢
+      cases hp : (IxCCAiur.IxVM.Wire.parseAddrWords rest).ok with
+      | false => simp [hp] at h
+      | true =>
+        dsimp only
+        refine ⟨.leaf (IxCCAiur.IxVM.Wire.parseAddrWords rest).addr, rfl, rfl, ?_, rfl,
+          byteListOk_parseAddrWords_rest hs.2⟩
+        intro a ha
+        simp only [leaves, List.mem_singleton] at ha
+        subst ha
+        exact IxCCAiur.IxVM.VerifySemantics.digestWordsOk_parseAddrWords hs.2
     | false =>
+      simp only [h0] at h ⊢
       cases h1 : Nat.beq tag 1 with
       | true =>
-        rw [parseATreeBodyPure_cons_tag1 h0 h1]
-        exact ⟨.empty, rfl, rfl, (fun _ ha => by cases ha), rfl, hs.2⟩
+        exact ⟨.empty, rfl, rfl, (fun _ ha => False.elim (List.not_mem_nil ha)), rfl, hs.2⟩
       | false =>
+        simp only [h1] at h ⊢
         cases h2 : Nat.beq tag 2 with
-        | false =>
-          rw [parseATreeBodyPure_cons_else h0 h1 h2] at h
-          cases h
+        | false => simp [h2] at h
         | true =>
-          obtain ⟨hLok, hRok, hEq⟩ := parseATreeBodyPure_cons_tag2 h0 h1 h2 h
-          rw [hEq]
-          dsimp only
-          obtain ⟨ptL, hEqL, hHashL, hOkL, hLeavesL, hRestOkL⟩ :=
-            parseBodyWithRest_of_parseATreeBodyPure fuel rest hs.2 hLok
-          rw [hEqL]
-          dsimp only
-          obtain ⟨ptR, hEqR, hHashR, hOkR, hLeavesR, hRestOkR⟩ :=
-            parseBodyWithRest_of_parseATreeBodyPure fuel
-              (IxCCAiur.IxVM.parseATreeBodyPure fuel rest).rest hRestOkL hRok
-          rw [hEqR]
-          refine ⟨.node ptL ptR, rfl,
-            congrArg₂ IxCCAiur.IxVM.hashNode65Pure hHashL hHashR, ?_, ?_, hRestOkR⟩
-          · intro a ha
-            rcases List.mem_append.mp ha with haL | haR
-            · exact hOkL a haL
-            · exact hOkR a haR
-          · simp only [leaves, hLeavesL, hLeavesR, fe_digestWordsListToList_append]
+          simp only [h2] at h ⊢
+          cases hLok : (IxCCAiur.IxVM.parseATreeBodyPure fuel rest).ok with
+          | false => simp [hLok] at h
+          | true =>
+            simp only [hLok] at h ⊢
+            cases hRok :
+                (IxCCAiur.IxVM.parseATreeBodyPure fuel
+                  (IxCCAiur.IxVM.parseATreeBodyPure fuel rest).rest).ok with
+            | false => simp [hRok] at h
+            | true =>
+              dsimp only
+              obtain ⟨ptL, hEqL, hHashL, hOkL, hLeavesL, hRestOkL⟩ :=
+                parseBodyWithRest_of_parseATreeBodyPure fuel rest hs.2 hLok
+              rw [hEqL]
+              dsimp only
+              obtain ⟨ptR, hEqR, hHashR, hOkR, hLeavesR, hRestOkR⟩ :=
+                parseBodyWithRest_of_parseATreeBodyPure fuel
+                  (IxCCAiur.IxVM.parseATreeBodyPure fuel rest).rest hRestOkL hRok
+              rw [hEqR]
+              refine ⟨.node ptL ptR, rfl,
+                congrArg₂ IxCCAiur.IxVM.hashNode65Pure hHashL hHashR, ?_, ?_, hRestOkR⟩
+              · intro a ha
+                rcases List.mem_append.mp ha with haL | haR
+                · exact hOkL a haL
+                · exact hOkR a haR
+              · simp only [leaves, hLeavesL, hLeavesR, fe_digestWordsListToList_append]
 
-private theorem addr_blake3_merkleLeaf (a : DigestWords) :
-    _root_.Address.blake3Pure (merkleLeafBytes33 a) =
-      IxCCAiur.IxVM.Wire.addressOfDigestWords (CanonATree.leaf a).hash := by
-  have h := congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords (blake3Pure_merkleLeafBytes33 a)
-  rwa [addressOfDigestWords_blake3] at h
+private theorem not_hash_empty_of_nonempty {tbl : List ByteArray}
+    (hBind : Blake3BindingOn tbl) {t : CanonATree}
+    (hne : t ≠ .empty) (hHash : t.hash = CanonATree.empty.hash)
+    (hPre : ∀ ba ∈ t.preimages, ba ∈ tbl) : False := by
+  rcases CanonATree.rootNonempty_preimage t with h | ⟨ba, hba, hsz, hAddr⟩
+  · exact hne h
+  · exact hBind.no_zero_merkle ba (hPre ba hba) hsz (hAddr.trans (congrArg _ hHash))
 
-private theorem addr_blake3_merkleNode (l r : CanonATree) :
-    _root_.Address.blake3Pure (merkleNodeBytes65 l.hash r.hash) =
-      IxCCAiur.IxVM.Wire.addressOfDigestWords (CanonATree.node l r).hash := by
-  have h := congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords
-    (blake3Pure_merkleNodeBytes65 l.hash r.hash)
-  rwa [addressOfDigestWords_blake3] at h
+private theorem leaf_ne_node_of_blake3Binding {tbl : List ByteArray}
+    (hBind : Blake3BindingOn tbl) {a : DigestWords} {l r : CanonATree}
+    (hHash : (CanonATree.leaf a).hash = (CanonATree.node l r).hash)
+    (hPreL : ∀ ba ∈ (CanonATree.leaf a).preimages, ba ∈ tbl)
+    (hPreN : ∀ ba ∈ (CanonATree.node l r).preimages, ba ∈ tbl) : False := by
+  have hEq := hBind.no_collision (merkleLeafBytes33 a) (hPreL _ (List.Mem.head _))
+    (merkleNodeBytes65 l.hash r.hash) (hPreN _ (List.Mem.head _)) (by
+      rw [addr_blake3_merkleLeaf, addr_blake3_merkleNode]
+      exact congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords hHash)
+  have hSz := congrArg ByteArray.size hEq
+  rw [merkleLeafBytes33_size, merkleNodeBytes65_size] at hSz
+  omega
 
 private theorem leaves_eq_of_blake3Binding {tbl : List ByteArray}
     (hBind : Blake3BindingOn tbl) :
@@ -2990,52 +2657,24 @@ private theorem leaves_eq_of_blake3Binding {tbl : List ByteArray}
     intro pt hHash _ _ _ hPreP
     cases pt with
     | empty => rfl
-    | leaf a =>
-      rcases CanonATree.rootNonempty_preimage (.leaf a) with h | ⟨ba, hba, hsz, hAddr⟩
-      · cases h
-      · exact absurd (by rw [hAddr, ← hHash]; rfl) (hBind.no_zero_merkle ba (hPreP ba hba) hsz)
-    | node l r =>
-      rcases CanonATree.rootNonempty_preimage (.node l r) with h | ⟨ba, hba, hsz, hAddr⟩
-      · cases h
-      · exact absurd (by rw [hAddr, ← hHash]; rfl) (hBind.no_zero_merkle ba (hPreP ba hba) hsz)
+    | leaf _ => exact False.elim (not_hash_empty_of_nonempty hBind CanonATree.noConfusion hHash.symm hPreP)
+    | node _ _ => exact False.elim (not_hash_empty_of_nonempty hBind CanonATree.noConfusion hHash.symm hPreP)
   | leaf a =>
     intro pt hHash hOkC hOkP hPreC hPreP
     cases pt with
-    | empty =>
-      rcases CanonATree.rootNonempty_preimage (.leaf a) with h | ⟨ba, hba, hsz, hAddr⟩
-      · cases h
-      · exact absurd (by rw [hAddr, hHash]; rfl) (hBind.no_zero_merkle ba (hPreC ba hba) hsz)
+    | empty => exact False.elim (not_hash_empty_of_nonempty hBind CanonATree.noConfusion hHash hPreC)
     | leaf b =>
       have hEq := hBind.no_collision (merkleLeafBytes33 a) (hPreC _ (List.Mem.head _))
         (merkleLeafBytes33 b) (hPreP _ (List.Mem.head _)) (by
           rw [addr_blake3_merkleLeaf, addr_blake3_merkleLeaf]
           exact congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords hHash)
-      have ha := hOkC a (List.Mem.head _)
-      have hb := hOkP b (List.Mem.head _)
-      rw [merkleLeafBytes33_inj ha hb hEq]
-    | node l r =>
-      have hEq := hBind.no_collision (merkleLeafBytes33 a) (hPreC _ (List.Mem.head _))
-        (merkleNodeBytes65 l.hash r.hash) (hPreP _ (List.Mem.head _)) (by
-          rw [addr_blake3_merkleLeaf, addr_blake3_merkleNode]
-          exact congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords hHash)
-      have hSz := congrArg ByteArray.size hEq
-      rw [merkleLeafBytes33_size, merkleNodeBytes65_size] at hSz
-      omega
+      rw [merkleLeafBytes33_inj (hOkC a (List.Mem.head _)) (hOkP b (List.Mem.head _)) hEq]
+    | node _ _ => exact False.elim (leaf_ne_node_of_blake3Binding hBind hHash hPreC hPreP)
   | node l1 r1 ihl ihr =>
     intro pt hHash hOkC hOkP hPreC hPreP
     cases pt with
-    | empty =>
-      rcases CanonATree.rootNonempty_preimage (.node l1 r1) with h | ⟨ba, hba, hsz, hAddr⟩
-      · cases h
-      · exact absurd (by rw [hAddr, hHash]; rfl) (hBind.no_zero_merkle ba (hPreC ba hba) hsz)
-    | leaf a =>
-      have hEq := hBind.no_collision (merkleNodeBytes65 l1.hash r1.hash) (hPreC _ (List.Mem.head _))
-        (merkleLeafBytes33 a) (hPreP _ (List.Mem.head _)) (by
-          rw [addr_blake3_merkleNode, addr_blake3_merkleLeaf]
-          exact congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords hHash)
-      have hSz := congrArg ByteArray.size hEq
-      rw [merkleNodeBytes65_size, merkleLeafBytes33_size] at hSz
-      omega
+    | empty => exact False.elim (not_hash_empty_of_nonempty hBind CanonATree.noConfusion hHash hPreC)
+    | leaf _ => exact False.elim (leaf_ne_node_of_blake3Binding hBind hHash.symm hPreP hPreC)
     | node l2 r2 =>
       have hEq := hBind.no_collision (merkleNodeBytes65 l1.hash r1.hash) (hPreC _ (List.Mem.head _))
         (merkleNodeBytes65 l2.hash r2.hash) (hPreP _ (List.Mem.head _)) (by
@@ -3112,39 +2751,36 @@ private theorem mem_mutsProjImagesAux (blk : DigestWords) :
             (IxCCAiur.IxVM.IxonWire.serWProjConstant 7 (base + idx) none blk))) →
       img ∈ mutsProjImagesAux blk base ms
   | [], _, _, _, h => by
-    rcases h with ⟨_, _, hg, _⟩ | ⟨_, hg, _⟩ | ⟨_, hg, _⟩ | ⟨_, hg, _⟩ <;> simp at hg
+    rcases h with ⟨_, _, hg, _⟩ | ⟨_, hg, _⟩ | ⟨_, hg, _⟩ | ⟨_, hg, _⟩
+    · simp at hg
+    · simp at hg
+    · simp at hg
+    · simp at hg
   | m :: rest, base, 0, img, h => by
-    unfold mutsProjImagesAux
     refine List.mem_append_left _ ?_
     rw [Nat.add_zero] at h
-    rcases h with ⟨ind, ct, hm, hct, rfl⟩ | ⟨r, hm, rfl⟩ | ⟨ind, hm, rfl⟩ | ⟨wd, hm, rfl⟩ <;>
-      (simp only [List.getElem?_cons_zero, Option.some.injEq] at hm; subst hm)
-    · exact List.Mem.tail _ (List.mem_map.mpr ⟨ct, hct, rfl⟩)
-    · exact List.Mem.head _
-    · exact List.Mem.head _
-    · exact List.Mem.head _
+    rcases h with ⟨ind, ct, hm, hct, rfl⟩ | ⟨r, hm, rfl⟩ | ⟨ind, hm, rfl⟩ | ⟨wd, hm, rfl⟩
+    · cases Option.some.inj hm
+      exact List.Mem.tail _ (List.mem_map.mpr ⟨ct, hct, rfl⟩)
+    · cases Option.some.inj hm
+      exact List.Mem.head _
+    · cases Option.some.inj hm
+      exact List.Mem.head _
+    · cases Option.some.inj hm
+      exact List.Mem.head _
   | m :: rest, base, idx + 1, img, h => by
-    unfold mutsProjImagesAux
     refine List.mem_append_right _ ?_
     have hShift : base + (idx + 1) = (base + 1) + idx := by omega
     rw [hShift] at h
-    exact mem_mutsProjImagesAux blk rest (base + 1) idx img (by
-      rcases h with ⟨ind, ct, hm, hct, eq⟩ | ⟨r, hm, eq⟩ | ⟨ind, hm, eq⟩ | ⟨wd, hm, eq⟩
-      · exact Or.inl ⟨ind, ct, hm, hct, eq⟩
-      · exact Or.inr (Or.inl ⟨r, hm, eq⟩)
-      · exact Or.inr (Or.inr (Or.inl ⟨ind, hm, eq⟩))
-      · exact Or.inr (Or.inr (Or.inr ⟨wd, hm, eq⟩)))
+    exact mem_mutsProjImagesAux blk rest (base + 1) idx img
+      (by simpa only [List.getElem?_cons_succ] using h)
 
 private theorem mem_blockProjImagesOfParams {pV : IxCCAiur.IxVM.VerifyParams} {img : ByteArray}
     (h : IxCCAiur.IxVM.AxiomsTreeSemantics.BlockProjImageIn pV img) :
     img ∈ blockProjImagesOfParams pV := by
   obtain ⟨blk, blkRaw, blkPC, ms, hMem, _, hParse, hInfo, hCase⟩ := h
   refine List.mem_flatMap.mpr ⟨(blk, blkRaw), hMem, ?_⟩
-  dsimp only
-  rw [hParse]
-  dsimp only
-  rw [hInfo]
-  dsimp only
+  simp only [hParse, hInfo]
   rcases hCase with ⟨idx, ind, ct, hm, hct, rfl⟩ | ⟨idx, r, hm, rfl⟩ |
       ⟨idx, ind, hm, rfl⟩ | ⟨idx, wd, hm, rfl⟩
   · exact mem_mutsProjImagesAux blk ms 0 idx _ (Or.inl ⟨ind, ct, hm, hct, by simp⟩)
@@ -3208,10 +2844,7 @@ private theorem authTree_mem_preimageTbl {pV : IxCCAiur.IxVM.VerifyParams}
   refine List.Mem.tail _ (List.mem_append_left _ (List.mem_append_left _
     (List.mem_append_right _ ?_)))
   refine List.mem_flatMap.mpr ⟨(root, .cons 226 body), hMem, ?_⟩
-  dsimp only
-  simp only [parseATreePreimagesOfRaw]
-  rw [hBodyEq, hRest]
-  exact hba
+  simpa only [parseATreePreimagesOfRaw, hBodyEq, hRest] using hba
 
 private theorem canonRoot_mem_preimageTbl {pV : IxCCAiur.IxVM.VerifyParams}
     {liteEnv : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
@@ -3293,6 +2926,65 @@ private theorem byteArray_eq_of_seedStored_blake3Binding
 
 /-! ### Deterministic Frontend (`verifyElabIxonLitePure`) + Compiled `IxVM` (`Check` & `CheckEnv`) Theorems -/
 
+private theorem resolveSingleConstTarget_mem_named {stx : Ix.Frontend.Stx}
+    {liteEnv : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
+    {targetName : Ix.Name} {targetAddr : Ix.Frontend.Circuit.Wire.DigestWords}
+    (hRes : Ix.Frontend.Circuit.IxonLite.resolveSingleConstTarget stx liteEnv =
+      some (targetName, targetAddr)) :
+    ∃ nm', (nm', targetAddr) ∈ liteEnv.named := by
+  unfold Ix.Frontend.Circuit.IxonLite.resolveSingleConstTarget at hRes
+  split at hRes
+  · cases hRes
+  split at hRes
+  · cases hRes
+  split at hRes
+  · cases hRes
+  rename_i _ _ _ _ _ ta hlu
+  split at hRes
+  · injection hRes with hPair
+    cases (Prod.mk.injEq ..).mp hPair |>.2
+    exact lookupNameAddr_mem _ hlu
+  · cases hRes
+
+private theorem ixvm_noFalse_ref_prep
+    {pV : IxCCAiur.IxVM.VerifyParams} {dV : Digest8}
+    {rawRole : IxCCAiur.IxVM.Wire.ByteList} {bindAddr : DigestWords}
+    (hOkV : ParamsByteListOk pV)
+    (hvV : IxCCAiur.IxVM.verify pV
+      (digestWordsOfDigest8 dV).w0 (digestWordsOfDigest8 dV).w1
+      (digestWordsOfDigest8 dV).w2 (digestWordsOfDigest8 dV).w3
+      (digestWordsOfDigest8 dV).w4 (digestWordsOfDigest8 dV).w5
+      (digestWordsOfDigest8 dV).w6 (digestWordsOfDigest8 dV).w7 = 1)
+    (hRoleMem : (bindAddr, rawRole) ∈ pV.roles)
+    (hRoleHash : IxCCAiur.IxVM.blake3PureWords rawRole = bindAddr) :
+    let refClaim := IxCCAiur.IxVM.Wire.byteArrayOfByteList pV.claim
+    let refRole := IxCCAiur.IxVM.Wire.byteArrayOfByteList rawRole
+    IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      digestWordsOfDigest8 dV ∧
+    IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim = pV.claim ∧
+    IxCCAiur.IxVM.Wire.byteListOfByteArray refRole = rawRole ∧
+    IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRole) = bindAddr := by
+  have hClaimHashV : IxCCAiur.IxVM.blake3PureWords pV.claim = digestWordsOfDigest8 dV := by
+    unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hvV
+    cases hrc : pV.index.readClaim ⟨(digestWordsOfDigest8 dV).w0, (digestWordsOfDigest8 dV).w1,
+        (digestWordsOfDigest8 dV).w2, (digestWordsOfDigest8 dV).w3, (digestWordsOfDigest8 dV).w4,
+        (digestWordsOfDigest8 dV).w5, (digestWordsOfDigest8 dV).w6, (digestWordsOfDigest8 dV).w7⟩ with
+    | none =>
+      rw [hrc] at hvV
+      cases hvV
+    | some _ =>
+      obtain ⟨hcb, hh⟩ := IxCCAiur.IxVM.readClaim_sound hrc
+      have hpeq : pV.index.claim = pV.claim := rfl
+      rw [hpeq] at hcb
+      subst hcb
+      exact hh
+  refine ⟨?_, IxCCAiur.IxVM.WireLift.byteListOfByteArray_ofByteList hOkV.1,
+    IxCCAiur.IxVM.WireLift.byteListOfByteArray_ofByteList (hOkV.2.2.2.1 _ hRoleMem), ?_⟩
+  · rw [← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress]
+    exact hClaimHashV
+  · rw [← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress]
+    exact hRoleHash
+
 /-- **Deterministic Trace-Level Composition (`verifyElabIxonLitePure` `kind = 3` + Compiled `IxVM` `Check`):**
 From an accepted `verifyElabIxonLitePure` run `(pF, dFw)` of kind `3` (single constant target) and an
 accepted self-contained Compiled `IxVM` `Check` run `(pV, dVw)` whose committed `targetAddr` equals
@@ -3370,92 +3062,39 @@ theorem compiled_frontend_ixon_lite_ixvm_check_composed_VSet
   obtain ⟨_, _, _, srcIxvm, stx, pEnv', elabEnv, liteEnv, hSrcMem, hSrcHash, hUtf8, hParse, _,
     hElab, hComp, hKindDisj⟩ := verifyElabIxonLitePure_sound hvF
   rcases hKindDisj with ⟨h2, _⟩ | ⟨_, _, targetName, targetAddr, hRes, hOutF⟩
-  · rw [hKindF] at h2; cases h2
+  · rw [hKindF] at h2
+    cases h2
   have hInv := compileClosedEnvLite_hashInv hComp
-  have hMemNamed : ∃ nm', (nm', targetAddr) ∈ liteEnv.named := by
-    unfold Ix.Frontend.Circuit.IxonLite.resolveSingleConstTarget at hRes
-    cases hbm : Ix.Frontend.buildModuleIndex stx with
-    | error _ => rw [hbm] at hRes; cases hRes
-    | ok modIdx =>
-      rw [hbm] at hRes; dsimp only at hRes
-      cases hle : Ix.Frontend.Circuit.IxonLite.lastElem? modIdx.decls.toList with
-      | none => rw [hle] at hRes; cases hRes
-      | some lastDecl =>
-        rw [hle] at hRes; dsimp only at hRes
-        cases hlu : Ix.Frontend.Circuit.IxonLite.lookupNameAddr lastDecl.fullName liteEnv.named with
-        | none => rw [hlu] at hRes; cases hRes
-        | some ta =>
-          rw [hlu] at hRes; dsimp only at hRes
-          by_cases hc : Ix.Frontend.Circuit.IxonLite.digestWordsInList ta liteEnv.claimable = true
-          · simp only [hc, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hRes
-            rcases hRes with ⟨_, rfl⟩
-            exact lookupNameAddr_mem _ hlu
-          · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hRes
-            cases hRes
-  obtain ⟨nm', hMemNamed'⟩ := hMemNamed
+  obtain ⟨nm', hMemNamed'⟩ := resolveSingleConstTarget_mem_named hRes
   obtain ⟨cBytes, hConstMem, hConstHash⟩ := hInv.2.2 nm' targetAddr hMemNamed'
+  set dVw := digestWordsOfDigest8 dV
   have hNoAsm := @IxCCAiur.IxVM.VerifySemantics.claimStoreFrontier_eq_none_of_claimBytes pV
-    (digestWordsOfDigest8 dV).w0 (digestWordsOfDigest8 dV).w1
-    (digestWordsOfDigest8 dV).w2 (digestWordsOfDigest8 dV).w3
-    (digestWordsOfDigest8 dV).w4 (digestWordsOfDigest8 dV).w5
-    (digestWordsOfDigest8 dV).w6 (digestWordsOfDigest8 dV).w7 hSCV
+    dVw.w0 dVw.w1 dVw.w2 dVw.w3 dVw.w4 dVw.w5 dVw.w6 dVw.w7 hSCV
   obtain ⟨_, hdrV, pCtxV, pTargetV, _, rt, st, env, hHdrV, _, _, _, hpCtxV, _, hpTargetV, _,
     _, _, _, _, _, hRTV, _, _, _, hBundle, hMod, hCons, hSeed, _⟩ :=
     IxCCAiur.IxVM.VerifySemantics.verify_check_selfContained_semantic Ix.Kernel.VSet.{u}
       hvV hKindV hNoAsm
-  have hBindEq : pCtxV.bindingAddr =
-      (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
-        (IxCCAiur.IxVM.Wire.parseClaimHeader pV.claim).rest).bindingAddr := by
-    rw [← hpCtxV, ← hHdrV]
-  have hTgtEq : pTargetV.addr =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
-        (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
-          (IxCCAiur.IxVM.Wire.parseClaimHeader pV.claim).rest).rest).addr := by
-    rw [← hpTargetV, ← hpCtxV, ← hHdrV]
-  rw [hBindEq] at hRTV
+  rw [← hpCtxV, ← hHdrV] at hRTV
   have hSeedAddr : IxCCAiur.IxVM.VerifySemantics.SeedStoredInEnv rt pV env (ofFeDigest targetAddr) := by
-    rw [hOutF, hLink, ← hTgtEq]
+    rw [hOutF, hLink, hHdrV, hpCtxV, hpTargetV]
     exact hSeed
-  have hNeEnv : env.consts ≠ [] :=
-    IxCCAiur.IxVM.VerifySemantics.seedStoredInEnv_env_nonempty hSeedAddr
+  have hNeEnv := IxCCAiur.IxVM.VerifySemantics.seedStoredInEnv_env_nonempty hSeedAddr
   refine ⟨srcIxvm, stx, pEnv', elabEnv, liteEnv, targetName, targetAddr, cBytes, rt, env,
     hSrcMem, hSrcHash, hUtf8, hParse, hElab, hComp, hRes, hConstMem, hConstHash, hOutF,
     hRTV, hNeEnv, hBundle, hMod, hCons, hSeedAddr, fun tbl hSub hBind => ?_⟩
   refine ⟨byteArray_eq_of_seedStored_blake3Binding hSub hBind hConstMem hConstHash hSeedAddr,
     fun falseAddr hFalse => ?_⟩
   obtain ⟨rawRole, hRoleMem, hRoleHash, hRoleParse, _⟩ := hRTV
-  have hClaimHashV : IxCCAiur.IxVM.blake3PureWords pV.claim = digestWordsOfDigest8 dV := by
-    unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hvV
-    cases hrc : pV.index.readClaim ⟨(digestWordsOfDigest8 dV).w0, (digestWordsOfDigest8 dV).w1,
-        (digestWordsOfDigest8 dV).w2, (digestWordsOfDigest8 dV).w3, (digestWordsOfDigest8 dV).w4,
-        (digestWordsOfDigest8 dV).w5, (digestWordsOfDigest8 dV).w6, (digestWordsOfDigest8 dV).w7⟩ with
-    | none => rw [hrc] at hvV; cases hvV
-    | some _ =>
-      obtain ⟨hcb, hh⟩ := IxCCAiur.IxVM.readClaim_sound hrc
-      have hpeq : pV.index.claim = pV.claim := rfl
-      rw [hpeq] at hcb; subst hcb; exact hh
+  obtain ⟨hRefEq, hByteClaim, hByteRole, hRefRole⟩ := ixvm_noFalse_ref_prep hOkV hvV hRoleMem hRoleHash
   set refClaim := IxCCAiur.IxVM.Wire.byteArrayOfByteList pV.claim
   set refRole := IxCCAiur.IxVM.Wire.byteArrayOfByteList rawRole
   set refConst := IxCCAiur.IxVM.Wire.byteArrayOfByteList (toIxvmByteList cBytes)
-  have hRefEq : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      digestWordsOfDigest8 dV := by
-    rw [← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress, hClaimHashV]
-  have hByteClaim : IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim = pV.claim :=
-    IxCCAiur.IxVM.WireLift.byteListOfByteArray_ofByteList hOkV.1
-  have hByteRole : IxCCAiur.IxVM.Wire.byteListOfByteArray refRole = rawRole :=
-    IxCCAiur.IxVM.WireLift.byteListOfByteArray_ofByteList (hOkV.2.2.2.1 _ hRoleMem)
   have hCol := @IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_no_False_runHashed_anyAdvice.{u + 1}
     Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-    pV (digestWordsOfDigest8 dV).w0 (digestWordsOfDigest8 dV).w1
-    (digestWordsOfDigest8 dV).w2 (digestWordsOfDigest8 dV).w3
-    (digestWordsOfDigest8 dV).w4 (digestWordsOfDigest8 dV).w5
-    (digestWordsOfDigest8 dV).w6 (digestWordsOfDigest8 dV).w7
+    pV dVw.w0 dVw.w1 dVw.w2 dVw.w3 dVw.w4 dVw.w5 dVw.w6 dVw.w7
     refClaim refRole refConst rt falseAddr
     hvV hOkV hRefEq (hByteClaim.symm ▸ hKindV) (hByteClaim.symm ▸ hSCV)
-    (by
-      rw [hByteClaim, ← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress]
-      exact hRoleHash)
-    (hByteRole.symm ▸ hRoleParse)
+    (by rw [hByteClaim]; exact hRefRole) (hByteRole.symm ▸ hRoleParse)
     (by
       rw [hByteClaim, ← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress,
         ← ofFeDigest_blake3FeDigest, hConstHash, hOutF, hLink])
@@ -3550,29 +3189,19 @@ theorem compiled_frontend_ixon_lite_ixvm_checkEnv_composed_VSet
     hElab, hComp, hKindDisj⟩ := verifyElabIxonLitePure_sound hvF
   rcases hKindDisj with ⟨_, rootDig, hRoot, hOutF, _⟩ | ⟨h3, _⟩
   swap
-  · rw [hKindF] at h3; cases h3
+  · rw [hKindF] at h3
+    cases h3
   have hInv := compileClosedEnvLite_hashInv hComp
+  set dVw := digestWordsOfDigest8 dV
   have hNoAsm := @IxCCAiur.IxVM.VerifySemantics.claimStoreFrontier_eq_none_of_claimBytes pV
-    (digestWordsOfDigest8 dV).w0 (digestWordsOfDigest8 dV).w1
-    (digestWordsOfDigest8 dV).w2 (digestWordsOfDigest8 dV).w3
-    (digestWordsOfDigest8 dV).w4 (digestWordsOfDigest8 dV).w5
-    (digestWordsOfDigest8 dV).w6 (digestWordsOfDigest8 dV).w7 hSCV
+    dVw.w0 dVw.w1 dVw.w2 dVw.w3 dVw.w4 dVw.w5 dVw.w6 dVw.w7 hSCV
   obtain ⟨_, hdrV, pCtxV, pRootV, _, rt, _, seeds, env, hHdrV, _, _, _, hpCtxV, _, hpRootV, _,
     _, _, _, _, _, hRTV, _, hAuthTree, hSeedsNe, _, hBundle, hMod, hCons, hSeedAll, _⟩ :=
     IxCCAiur.IxVM.VerifySemantics.verify_checkEnv_selfContained_semantic Ix.Kernel.VSet.{u}
       hvV hKindV hNoAsm
-  have hBindEq : pCtxV.bindingAddr =
-      (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
-        (IxCCAiur.IxVM.Wire.parseClaimHeader pV.claim).rest).bindingAddr := by
-    rw [← hpCtxV, ← hHdrV]
-  have hRootEq : pRootV.addr =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
-        (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
-          (IxCCAiur.IxVM.Wire.parseClaimHeader pV.claim).rest).rest).addr := by
-    rw [← hpRootV, ← hpCtxV, ← hHdrV]
-  rw [hBindEq] at hRTV
+  rw [← hpCtxV, ← hHdrV] at hRTV
   have hAuthTree' : IxCCAiur.IxVM.VerifySemantics.AuthATreeIn pV (ofFeDigest rootDig) seeds := by
-    rw [hOutF, hLink, ← hRootEq]
+    rw [hOutF, hLink, hHdrV, hpCtxV, hpRootV]
     exact hAuthTree
   have hNeEnv : env.consts ≠ [] := by
     cases hsd : seeds with
@@ -3586,71 +3215,38 @@ theorem compiled_frontend_ixon_lite_ixvm_checkEnv_composed_VSet
     fun s hs => (hSeedAll s hs).2, fun tbl hSub hBind a ha => ?_⟩
   obtain ⟨cBytes, hConstMem, hConstHash⟩ := hInv.2.1 a ha
   obtain ⟨ct, hCtHash, hCtOk, hCtMem, hCtPre⟩ := canonRoot_mem_preimageTbl (pV := pV) hInv hRoot
-  obtain ⟨pt, hPtHash, hPtOk, hPtLeaves, hPtPre⟩ := authTree_mem_preimageTbl (liteEnv := liteEnv) hOkV hAuthTree'
-  have hLeavesEq : ct.leaves = pt.leaves :=
-    CanonATree.leaves_eq_of_blake3Binding hBind ct pt (hCtHash.trans hPtHash.symm)
-      hCtOk hPtOk (fun ba hba => hSub ba (hCtPre ba hba)) (fun ba hba => hSub ba (hPtPre ba hba))
-  have haInSeeds : ofFeDigest a ∈ seeds := by
-    rw [← hPtLeaves, ← hLeavesEq]
+  have hInAnySeeds : ∀ seeds',
+      IxCCAiur.IxVM.VerifySemantics.AuthATreeIn pV (ofFeDigest rootDig) seeds' →
+      ofFeDigest a ∈ seeds' := by
+    intro seeds' hAuth'
+    obtain ⟨pt', hPtHash', hPtOk', hPtLeaves', hPtPre'⟩ :=
+      authTree_mem_preimageTbl (liteEnv := liteEnv) hOkV hAuth'
+    have hEq' := CanonATree.leaves_eq_of_blake3Binding hBind ct pt' (hCtHash.trans hPtHash'.symm)
+      hCtOk hPtOk' (fun ba hba => hSub ba (hCtPre ba hba)) (fun ba hba => hSub ba (hPtPre' ba hba))
+    rw [← hPtLeaves', ← hEq']
     exact hCtMem a ha
+  have haInSeeds := hInAnySeeds seeds hAuthTree'
   have hSeedA := (hSeedAll (ofFeDigest a) haInSeeds).2
   refine ⟨cBytes, hConstMem, hConstHash, haInSeeds, hSeedA,
     byteArray_eq_of_seedStored_blake3Binding hSub hBind hConstMem hConstHash hSeedA,
     fun falseAddr hFalse => ?_⟩
   obtain ⟨rawRole, hRoleMem, hRoleHash, hRoleParse, _⟩ := hRTV
-  have hClaimHashV : IxCCAiur.IxVM.blake3PureWords pV.claim = digestWordsOfDigest8 dV := by
-    unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hvV
-    cases hrc : pV.index.readClaim ⟨(digestWordsOfDigest8 dV).w0, (digestWordsOfDigest8 dV).w1,
-        (digestWordsOfDigest8 dV).w2, (digestWordsOfDigest8 dV).w3, (digestWordsOfDigest8 dV).w4,
-        (digestWordsOfDigest8 dV).w5, (digestWordsOfDigest8 dV).w6, (digestWordsOfDigest8 dV).w7⟩ with
-    | none => rw [hrc] at hvV; cases hvV
-    | some _ =>
-      obtain ⟨hcb, hh⟩ := IxCCAiur.IxVM.readClaim_sound hrc
-      have hpeq : pV.index.claim = pV.claim := rfl
-      rw [hpeq] at hcb; subst hcb; exact hh
+  obtain ⟨hRefEq, hByteClaim, hByteRole, hRefRole⟩ := ixvm_noFalse_ref_prep hOkV hvV hRoleMem hRoleHash
   set refClaim := IxCCAiur.IxVM.Wire.byteArrayOfByteList pV.claim
   set refRole := IxCCAiur.IxVM.Wire.byteArrayOfByteList rawRole
   set refConst := IxCCAiur.IxVM.Wire.byteArrayOfByteList (toIxvmByteList cBytes)
-  have hRefEq : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      digestWordsOfDigest8 dV := by
-    rw [← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress, hClaimHashV]
-  have hByteClaim : IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim = pV.claim :=
-    IxCCAiur.IxVM.WireLift.byteListOfByteArray_ofByteList hOkV.1
-  have hByteRole : IxCCAiur.IxVM.Wire.byteListOfByteArray refRole = rawRole :=
-    IxCCAiur.IxVM.WireLift.byteListOfByteArray_ofByteList (hOkV.2.2.2.1 _ hRoleMem)
-  have hSeedMemAll : ∀ seeds',
-      IxCCAiur.IxVM.VerifySemantics.AuthATreeIn pV
-        (IxCCAiur.IxVM.Wire.parseAddrWords
-          (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
-            (IxCCAiur.IxVM.Wire.parseClaimHeader
-              (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr
-        seeds' →
-      IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConst) ∈ seeds' := by
-    intro seeds' hAuth'
-    have hAuthRoot : IxCCAiur.IxVM.VerifySemantics.AuthATreeIn pV (ofFeDigest rootDig) seeds' := by
-      rw [hByteClaim, ← hLink, ← hOutF] at hAuth'
-      exact hAuth'
-    obtain ⟨pt', hPtHash', hPtOk', hPtLeaves', hPtPre'⟩ :=
-      authTree_mem_preimageTbl (liteEnv := liteEnv) hOkV hAuthRoot
-    have hEq' := CanonATree.leaves_eq_of_blake3Binding hBind ct pt' (hCtHash.trans hPtHash'.symm)
-      hCtOk hPtOk' (fun ba hba => hSub ba (hCtPre ba hba)) (fun ba hba => hSub ba (hPtPre' ba hba))
-    rw [← hPtLeaves', ← hEq']
-    rw [← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress,
-      ← ofFeDigest_blake3FeDigest, hConstHash]
-    exact hCtMem a ha
   have hCol := @IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice.{u + 1}
     Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-    pV (digestWordsOfDigest8 dV).w0 (digestWordsOfDigest8 dV).w1
-    (digestWordsOfDigest8 dV).w2 (digestWordsOfDigest8 dV).w3
-    (digestWordsOfDigest8 dV).w4 (digestWordsOfDigest8 dV).w5
-    (digestWordsOfDigest8 dV).w6 (digestWordsOfDigest8 dV).w7
+    pV dVw.w0 dVw.w1 dVw.w2 dVw.w3 dVw.w4 dVw.w5 dVw.w6 dVw.w7
     refClaim refRole refConst rt falseAddr
     hvV hOkV hRefEq (hByteClaim.symm ▸ hKindV) (hByteClaim.symm ▸ hSCV)
-    (by
-      rw [hByteClaim, ← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress]
-      exact hRoleHash)
-    (hByteRole.symm ▸ hRoleParse)
-    hSeedMemAll hFalse
+    (by rw [hByteClaim]; exact hRefRole) (hByteRole.symm ▸ hRoleParse)
+    (fun seeds' hAuth' => by
+      rw [hByteClaim, ← hLink, ← hOutF] at hAuth'
+      rw [← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress,
+        ← ofFeDigest_blake3FeDigest, hConstHash]
+      exact hInAnySeeds seeds' hAuth')
+    hFalse
   rw [hByteClaim] at hCol
   exact blake3BindingOn_not_threeWay hSub hBind hRoleMem hConstMem hCol
 
@@ -3819,6 +3415,22 @@ private theorem setup_pinned_queries_le_pow48 {NT₁ NT₂ q S : ℕ}
     Nat.mul_le_mul hS (by omega)
   omega
 
+private abbrev SimBoundHolds (key : Key) (sys : System Goldilocks Digest)
+    (T : FixedTrace Goldilocks)
+    (verifyM : Digest × CertiFri.P3.Wire.PinnedBatch → OracleComp ByteAns Bool) : Prop :=
+  let prof := Pinned.aiurProfile key
+  let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+  let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+  ∀ (A' : Type) (E : OracleComp ByteAns A') (Q' W' : ℕ),
+    E.QueryBound Q' →
+    E.QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W' →
+    prob (fun _ l =>
+        CertiFri.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
+          (fun l d pb =>
+            CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
+              key (sys.withFixedCommit default) T prof.bounds (569 / 1024) l d pb) l)
+      E [] ≤ min 1 (simBound NT SQ Q' W')
+
 private theorem sim_plain_field_base_tight_of_pinned_checks
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (hkey : Pinned.keyOk key = true)
@@ -3836,32 +3448,14 @@ private theorem sim_plain_field_base_tight_of_pinned_checks
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
     let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
-    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
     ∃ verifyM,
       ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
-      ∀ (A : Type) (E : OracleComp ByteAns A) (Q W : ℕ),
-        E.QueryBound Q →
-        E.QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W →
-        prob (fun _ l =>
-            CertiFri.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
-              (fun l d pb =>
-                CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
-                  key (sys.withFixedCommit default) T prof.bounds (569 / 1024) l d pb) l)
-          E [] ≤ min 1 (simBound NT SQ Q W) := by
+      SimBoundHolds key sys T verifyM := by
   obtain ⟨-, hfloor, _, -, _, -, -, -, -⟩ := Pinned.keyOk_checks hkey
-  have hw : key.wireOk = true := fe_wireOk_of_pinnedKeyOk hkey
-  have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
-  have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
-    simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
-  simp only [Pinned.keyedBaseOk, hfixed, Bool.false_or, hfam, Bool.and_eq_true] at hbase
-  obtain ⟨hckT, ⟨hadm, hpinOk⟩, hmainOk⟩ := hbase
-  have hckT' : (keyWith key default).check = true := by
-    simpa [Pinned.templateKey_eq] using hckT
+  obtain ⟨hsysT, hfam, hckT', hadm, hpinOk, hmainOk, hdecK, hfixedOk⟩ :=
+    pinned_key_decode_and_fixedOk hkey hbase hfixed hsys hcommit
   have hpl : CertiFri.Stark.Admissible.constraintsPlainOk (sys.withFixedCommit default) = true := by
     simpa [Pinned.keyedPlainOk, hfam] using hplain
-  have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
-    VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hckT'
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
   have hcpow : (Pinned.aiurProfile key).fri.commitPowBits ≤ 64 := by
     have := (Pinned.keyFloorOk_spec hfloor).2
     show key.params.commitPowBits ≤ 64
@@ -3869,7 +3463,7 @@ private theorem sim_plain_field_base_tight_of_pinned_checks
   obtain ⟨verifyM, hv, hsim⟩ :=
     CertiFri.P3.VerifyBytesPinnedExtractSim.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight
       (P := Pinned.aiurProfile key) (k₀ := key) (sys := sys.withFixedCommit default) (T := T)
-      hw hckT' (hsysT default) hT (Pinned.aiurProfile_multiArity hfloor)
+      (fe_wireOk_of_pinnedKeyOk hkey) hckT' (hsysT default) hT (Pinned.aiurProfile_multiArity hfloor)
       hbl hqn hqpow hcpow hadm hpinOk hmainOk hpl s₀
   exact ⟨hdecK, hsysT, hfixedOk, verifyM, hv, fun A E Q W hQ hW =>
     le_min (prob_le_one _ _ _) (hsim A E Q W hQ hW)⟩
@@ -3886,18 +3480,7 @@ private theorem prob_afterSetup_byteExperiment_simBound
       (fixedRootQueries GoldilocksExt3.starkModel sys T +
         ByteQueries.pinnedBatchQueries sys.fri.numQueries (Pinned.aiurProfile key).bounds.shards)
       verifyM)
-    (hsim : ∀ (A' : Type) (E : OracleComp ByteAns A') (Q' W' : ℕ),
-      E.QueryBound Q' →
-      E.QueryCost (transcriptLoad .v6Batch ((Pinned.aiurProfile key).bounds.shards + 1)) W' →
-      prob (fun _ l =>
-          CertiFri.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted (Pinned.aiurProfile key) key verifyM
-            (fun l d pb =>
-              CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
-                key (sys.withFixedCommit default) T (Pinned.aiurProfile key).bounds (569 / 1024) l d pb) l)
-        E [] ≤
-        min 1 (simBound (fixedRootQueries GoldilocksExt3.starkModel sys T)
-          ((Pinned.aiurProfile key).bounds.shards *
-            shardQueriesPinnedSponge sys (Pinned.aiurProfile key).bounds.toBounds 32) Q' W'))
+    (hsim : SimBoundHolds key sys T verifyM)
     {K A : Type} {setup : OracleComp ByteAns K} {NS : ℕ} (hSetup : setup.QueryBound NS)
     {keyOf : K → Digest} (hGen : CertiFri.P3.SetupKeyed.GenRoots sys T keyOf setup)
     {advK : K → OracleComp ByteAns A} {Q W : ℕ}
@@ -3908,14 +3491,7 @@ private theorem prob_afterSetup_byteExperiment_simBound
     (hLift : ∀ (B : CertiFri.Stark.BatchBounds) (pre : CertiFri.Stark.BatchPreamble Goldilocks Digest)
       (d : Digest8),
       BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre →
-      Pinned.messagesOk key pre.headers.size pre.messages = true →
-      Pinned.batchRowsOkWithCap rowCap key pre = true →
-      (∀ q ∈ shardPairs pre,
-        (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
-        2 ^ (q.2.1.logDegrees.getD q.2.2.2 0) = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) →
-      (∀ q ∈ shardPairs pre,
-        q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) →
-      CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 →
+      AcceptedBatchFacts rowCap key sys pre →
       batchClaimsFp pre = [claimFp entryIdx d] →
       Concl d) :
     let prof := Pinned.aiurProfile key
@@ -3934,19 +3510,13 @@ private theorem prob_afterSetup_byteExperiment_simBound
   let Bexp := CertiFri.P3.SetupKeyed.afterSetup setup advK
   have hB_roots : CertiFri.P3.SetupKeyed.RootsTo (sys.withFixedCommit default) T keyOf Bexp :=
     CertiFri.P3.SetupKeyed.rootsTo_afterSetup hGen advK
-  have hBQ : Bexp.QueryBound (NS + Q) := CertiFri.P3.SetupKeyed.queryBound_afterSetup hSetup hQ
-  have hBW : Bexp.QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1))
-      (NS * (prof.bounds.shards + 1) + W) :=
-    CertiFri.P3.VerifyBytesPinnedExtractSim.queryCost_afterSetup_load hSetup hW
-  have hExpQ : (byteExperiment verifyM Bexp fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2)).QueryBound
-      ((NS + Q) + ND) :=
-    CertiFri.P3.ByteLink.queryBound_byteExperiment hv.queryBound hBQ _
-  have hExpW : (byteExperiment verifyM Bexp fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2)).QueryCost
-      (transcriptLoad .v6Batch (prof.bounds.shards + 1))
-      (NS * (prof.bounds.shards + 1) + W + ND * (prof.bounds.shards + 1)) :=
-    CertiFri.P3.ByteLinkHybrid.queryCost_byteExperiment
-      (fun a => (hv.queryBound a).queryCost (transcriptLoad_le .v6Batch (prof.bounds.shards + 1)))
-      hBW _
+  have hExpQ := CertiFri.P3.ByteLink.queryBound_byteExperiment hv.queryBound
+    (CertiFri.P3.SetupKeyed.queryBound_afterSetup hSetup hQ)
+    (fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2))
+  have hExpW := CertiFri.P3.ByteLinkHybrid.queryCost_byteExperiment
+    (fun a => (hv.queryBound a).queryCost (transcriptLoad_le .v6Batch (prof.bounds.shards + 1)))
+    (CertiFri.P3.VerifyBytesPinnedExtractSim.queryCost_afterSetup_load hSetup hW)
+    (fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2))
   refine (prob_mono_of_outcome (E' := fun _ l =>
       CertiFri.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
         (fun l d pb =>
@@ -3956,12 +3526,30 @@ private theorem prob_afterSetup_byteExperiment_simBound
   obtain ⟨⟨⟨G, hG, hacc⟩, hpol⟩, d, hc, hnot⟩ := hBad
   refine CertiFri.P3.VerifyBytesPinnedExtractSim.logInvalidAccepted_of_byteExperiment
     (sys := sys.withFixedCommit default) hdecK hsysT hv hB_roots hr ⟨G, hG, hacc⟩ fun hValid => ?_
-  have hS : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T
-      Goldilocks.toZMod prof.bounds (pinnedBatchOf (out r.1.2).2.2).batch.preamble :=
-    hValid.holds
-  obtain ⟨hm, hrw, hh, ht, hl, hcl⟩ :=
+  obtain ⟨hFacts, hcl⟩ :=
     frontend_facts_of_accepted_batch_withCap hsys hcommit hdecK hfixedOk hacc hpol
-  exact hnot (hLift prof.bounds _ d hS hm hrw hh ht hl (hcl entryIdx d hc))
+  exact hnot (hLift prof.bounds _ d hValid.holds hFacts (hcl entryIdx d hc))
+
+private theorem setup_query_and_sq_bounds
+    {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {NS : ℕ}
+    (hsys : key.toPinnedSystem = some sys) (hkey : Pinned.keyOk key = true)
+    (hT : fixedTraceOk sys T = true)
+    (hNS : NS ≤ fixedRootQueries GoldilocksExt3.starkModel sys T + 2 ^ 34)
+    (hNTle : fixedRootQueries GoldilocksExt3.starkModel sys T ≤ NS) :
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    prof.bounds.shards ≤ 2 ^ 16 ∧
+    NS + (NT + N) ≤ 2 ^ 48 ∧
+    SQ ≤ 2 * (NS + (NT + N)) := by
+  have hS := fe_aiurProfile_shards_le key
+  have hNT := fixedRootQueries_le_of_fixedTraceOk hT
+  have hq := numQueries_lt_of_toPinnedSystem (fe_wireOk_of_pinnedKeyOk hkey) hsys
+  have h48 := setup_pinned_queries_le_pow48 hNT (le_refl (2 ^ 34)) hS hq
+  have hSQ0 := pinnedSQ_le_two_mul_16 sys (Pinned.aiurProfile key).bounds
+    (fixedRootQueries GoldilocksExt3.starkModel sys T) hS
+  refine ⟨hS, by omega, by omega⟩
 
 /-- **Shared-Byte-ROM Two-Key Experiment (Frontend `verifyElabIxonLitePure` + Compiled `IxVM`):**
 Generates both fixed-trace Merkle commitments `(rF, rV)` via `pairSetup`, feeds the two pinned keys
@@ -3981,34 +3569,6 @@ noncomputable def twoKeyBatchExperiment {A : Type}
       (adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2))).bind fun a =>
         (verifyMF (kd.1, pinnedBatchOf (outF a).2.2)).bind fun bF => .pure (a, bF))
     fun p => (p.1.2, pinnedBatchOf (outV p.2.1).2.2)
-
-private theorem verifiedIxVMProgramBoundedArgsWithCap_cast {rowCap : Nat}
-    {source : Generic.Source Fp} {entry : String}
-    {argsOf : Digest8 → List (SourceValue Fp)}
-    {id₁ id₂ : String → Except String Nat}
-    {c₁ : CompiledCertOf source entry id₁} {c₂ : CompiledCertOf source entry id₂}
-    (hEq : (⟨id₁, c₁⟩ : Σ i, CompiledCertOf source entry i) = ⟨id₂, c₂⟩)
-    (h : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry argsOf c₂) :
-    VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry argsOf c₁ := by
-  cases hEq
-  exact h
-
-private theorem twoKeyBatchExperiment_eq {A : Type}
-    (verifyMF verifyMV : Digest × CertiFri.P3.Wire.PinnedBatch → OracleComp ByteAns Bool)
-    (keyF keyV : Key) (sysF sysV : System Goldilocks Digest)
-    (TF TV : FixedTrace Goldilocks)
-    (adv : ByteArray × ByteArray → OracleComp ByteAns A)
-    (outF outV : A → ByteArray × ByteArray × ByteArray) :
-    twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV =
-      (byteExperiment verifyMF
-          (CertiFri.P3.SetupKeyed.afterSetup
-            (CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV))
-            fun kd => adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
-          fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)).bind fun r =>
-        (verifyMV (r.1.1.2, pinnedBatchOf (outV r.1.2).2.2)).bind fun bV =>
-          .pure ((r.1.1, (r.1.2, r.2)), bV) := by
-  simp only [twoKeyBatchExperiment, byteExperiment, CertiFri.P3.SetupKeyed.afterSetup,
-    OracleComp.bind_assoc, OracleComp.pure_bind]
 
 /-- **End-to-End Frontend (`verifyElabIxonLitePure`) + Compiled `IxVM` 123-Bit Two-Key Soundness
 (Parametric `rowCapF`, `rowCapV`, Zero `hDepth`, Unified 8-Field `--params-entry` ABI, Concrete `VSet.{u}`):**
@@ -4158,29 +3718,20 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hfactsF, hclaimLenF, himpF⟩ := frontend_pin_facts_of_checks hsysF hdecF hfixedF hpinF
   obtain ⟨hfactsV, hclaimLenV, himpV⟩ := frontend_pin_facts_of_checks hsysV hdecV hfixedV hpinV
-  rw [callableIndexFast_eq] at hrootF
-  rw [callableIndexFast_eq] at hrootV
+  rw [callableIndexFast_eq] at hrootF hrootV
   obtain ⟨hcommitF, LF, hLresF, hLcertF⟩ :=
     frontend_programLink_of_cert_exact hbF hexF hkF hsysF (rootFactsFields8_of_checks hrootF)
   obtain ⟨hcommitV, LV, hLresV, hLcertV⟩ :=
     frontend_programLink_of_cert_exact hbV hexV hkV hsysV (rootFactsFields8_of_checks hrootV)
-  have hLUnitF : LF.result = .tuple [] :=
-    hLresF.trans (rootFactsFields8_of_checks_result hrootF)
-  have hLUnitV : LV.result = .tuple [] :=
-    hLresV.trans (rootFactsFields8_of_checks_result hrootV)
-  have hProgF0 :=
-    verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow cF certF hbudF hDepthCapF hHfuelF
-  have hProgF : VerifiedFrontendProgramBoundedArgsWithCap rowCapF verifyElabIxonLitePure
-      cF.linked.prepared.environment.source cF.publicEntry (fun d => (List.ofFn d).map .field)
-      LF.cert :=
-    verifiedFrontendProgramBoundedArgsWithCap_cast hLcertF hProgF0
-  have hProgV0 :=
-    IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow
-      cV certV hbudV hDepthCapV hHfuelV
-  have hProgV : VerifiedIxVMProgramBoundedArgsWithCap rowCapV
-      cV.linked.prepared.environment.source cV.publicEntry (fun d => (List.ofFn d).map .field)
-      LV.cert :=
-    verifiedIxVMProgramBoundedArgsWithCap_cast hLcertV hProgV0
+  have hProgF := compiledCert_sigma_cast
+    (P := fun c => VerifiedFrontendProgramBoundedArgsWithCap rowCapF verifyElabIxonLitePure
+      cF.linked.prepared.environment.source cF.publicEntry (fun d => (List.ofFn d).map .field) c)
+    hLcertF (verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow cF certF hbudF hDepthCapF hHfuelF)
+  have hProgV := compiledCert_sigma_cast
+    (P := fun c => VerifiedIxVMProgramBoundedArgsWithCap rowCapV
+      cV.linked.prepared.environment.source cV.publicEntry (fun d => (List.ofFn d).map .field) c)
+    hLcertV (IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow
+      cV certV hbudV hDepthCapV hHfuelV)
   obtain ⟨hdecKF, hsysTF, hfixedOkF, verifyMF, hvF, hsimF⟩ :=
     sim_plain_field_base_tight_of_pinned_checks hkeyF hbaseF hplainF hfixedF hsysF
       hTF hcommitF hblF hqnF hqpowF s₀
@@ -4201,16 +3752,17 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
   let setup := CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)
   have hSetupQ : setup.QueryBound NS :=
     CertiFri.P3.SetupKeyed.queryBound_pairSetup
-      (queryBound_keygenRootComp .v6Batch sysF TF)
-      (queryBound_keygenRootComp .v6Batch sysV TV)
-  have hWF : ∀ kd : Digest × Digest,
-      (adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2))).QueryCost
-        (transcriptLoad .v6Batch (profF.bounds.shards + 1)) W := fun kd =>
-    (hW _).of_le (transcriptLoad_v6Batch_mono (Nat.succ_le_succ (Nat.le_max_left _ _)))
-  have hWV_adv : ∀ kd : Digest × Digest,
-      (adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2))).QueryCost
-        (transcriptLoad .v6Batch (profV.bounds.shards + 1)) W := fun kd =>
-    (hW _).of_le (transcriptLoad_v6Batch_mono (Nat.succ_le_succ (Nat.le_max_right _ _)))
+      (queryBound_keygenRootComp .v6Batch sysF TF) (queryBound_keygenRootComp .v6Batch sysV TV)
+  set exp := twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV
+  let EF : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+    fun out l => AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
+      ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
+        ¬ CompiledElabIxonLiteConclusion dF
+  let EV : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+    fun out l => AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
+      ∃ dV : Digest8, ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
+        ¬ @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
+          (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dV
   have hSplit :
       prob (fun out l =>
           AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
@@ -4218,64 +3770,48 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
           ∃ dF dV : Digest8,
             ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
             ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
-            ¬ FrontendIxVMComposedConclusion hΩ dF dV)
-        (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) [] ≤
-      prob (fun out l =>
-          AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
-          ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
-            ¬ CompiledElabIxonLiteConclusion dF)
-        (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) [] +
-      prob (fun out l =>
-          AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
-          ∃ dV : Digest8, ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
-            ¬ @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
-              (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dV)
-        (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) [] := by
+            ¬ FrontendIxVMComposedConclusion hΩ dF dV) exp [] ≤
+        prob EF exp [] + prob EV exp [] := by
     refine prob_le_add_of_outcome fun out l _ ⟨hAccF, hAccV, dF, dV, hClmF, hClmV, hNot⟩ => ?_
     by_cases hConclF : CompiledElabIxonLiteConclusion dF
-    · refine Or.inr ⟨hAccV, dV, hClmV, fun hConclV => ?_⟩
-      exact hNot (frontendIxVMComposedConclusion_of_conclusions hΩ hConclF hConclV)
+    · exact Or.inr ⟨hAccV, dV, hClmV, fun hConclV =>
+        hNot (frontendIxVMComposedConclusion_of_conclusions hΩ hConclF hConclV)⟩
     · exact Or.inl ⟨hAccF, dF, hClmF, hConclF⟩
-  have hPF_le :
-      prob (fun out l =>
-          AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
-          ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
-            ¬ CompiledElabIxonLiteConclusion dF)
-        (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) [] ≤
+  have hPF_le : prob EF exp [] ≤
       min 1 (simBound NTF SQF ((NS + Q) + (NTF + NF))
         (NS * (profF.bounds.shards + 1) + W + (NTF + NF) * (profF.bounds.shards + 1))) := by
-    let B_F := CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
-      adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2))
-    have hPre :
-        prob (fun out l =>
-            AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
-            ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
-              ¬ CompiledElabIxonLiteConclusion dF)
-          (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) [] ≤
+    have hPre : prob EF exp [] ≤
         prob (fun r l =>
             AcceptedBatchInWithCap rowCapF keyF l r.1.1.1 (outF r.1.2) ∧
             ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF r.1.2).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF)
-          (byteExperiment verifyMF B_F fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)) [] := by
-      rw [twoKeyBatchExperiment_eq]
+          (byteExperiment verifyMF
+            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+              adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
+            fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)) [] := by
+      have hExpEq : exp =
+          (byteExperiment verifyMF
+            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+              adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
+            fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)).bind fun r =>
+            (verifyMV (r.1.1.2, pinnedBatchOf (outV r.1.2).2.2)).bind fun bV =>
+              .pure ((r.1.1, (r.1.2, r.2)), bV) := by
+        simp only [exp, twoKeyBatchExperiment, byteExperiment, CertiFri.P3.SetupKeyed.afterSetup,
+          setup, OracleComp.bind_assoc, OracleComp.pure_bind]
+      rw [hExpEq]
       refine prob_bind_le_prob fun r lMid outFinal lFinal _ hTail ⟨hAccF, dF, hClmF, hNotF⟩ => ?_
       obtain ⟨bV, l1, hvTail, hpure⟩ := CertiFri.Oracle.OracleComp.outcome_bind.mp hTail
       obtain ⟨rfl, rfl⟩ := hpure
       exact ⟨acceptedBatchInWithCap_of_prefix hvTail.prefix hAccF, dF, hClmF, hNotF⟩
-    refine hPre.trans ?_
-    exact prob_afterSetup_byteExperiment_simBound hsysF hcommitF hdecKF hsysTF hfixedOkF
-      hvF hsimF hSetupQ (genRoots_pairSetup_fst sysF TF sysV TV) (fun _ => hQ _) hWF outF
-      (fun _ _ _ hS hm hrw hh ht hl hcl =>
+    refine hPre.trans (prob_afterSetup_byteExperiment_simBound hsysF hcommitF hdecKF hsysTF
+      hfixedOkF hvF hsimF hSetupQ (genRoots_pairSetup_fst sysF TF sysV TV) (fun _ => hQ _)
+      (fun _ => (hW _).of_le (transcriptLoad_v6Batch_mono (Nat.succ_le_succ (Nat.le_max_left _ _))))
+      outF fun _ _ _ hS ⟨hm, hrw, hh, ht, hl⟩ hcl =>
         frontendConcl_of_fieldPlainBase_bounded_withCap
           (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabIxonLitePure_sound hv⟩)
-          LF hProgF hLUnitF hS hm hrw hh ht hl hcl)
-  have hPV_le :
-      prob (fun out l =>
-          AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
-          ∃ dV : Digest8, ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
-            ¬ @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
-              (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dV)
-        (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) [] ≤
+          LF hProgF (hLresF.trans (rootFactsFields8_of_checks_result hrootF))
+          hS hm hrw hh ht hl hcl)
+  have hPV_le : prob EV exp [] ≤
       min 1 (simBound NTV SQV ((NS + (Q + (NTF + NF))) + (NTV + NV))
         (NS * (profV.bounds.shards + 1) + (W + (NTF + NF) * (profV.bounds.shards + 1)) +
           (NTV + NV) * (profV.bounds.shards + 1))) := by
@@ -4283,84 +3819,43 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
       (adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2))).bind fun a =>
         (verifyMF (kd.1, pinnedBatchOf (outF a).2.2)).bind fun bF => .pure (a, bF)
     have hQV : ∀ kd, (advV kd).QueryBound (Q + (NTF + NF)) := fun kd =>
-      (hQ _).bind fun a =>
-        ((hvF.queryBound _).bind fun _ => CertiFri.Oracle.OracleComp.queryBound_pure _ 0).mono
-          (by omega)
+      (hQ _).bind fun _ =>
+        ((hvF.queryBound _).bind fun _ => CertiFri.Oracle.OracleComp.queryBound_pure _ 0).mono (by omega)
     have hWV : ∀ kd,
         (advV kd).QueryCost (transcriptLoad .v6Batch (profV.bounds.shards + 1))
           (W + (NTF + NF) * (profV.bounds.shards + 1)) := fun kd =>
-      (hWV_adv kd).bind fun a =>
-        (((hvF.queryBound _).queryCost (transcriptLoad_le .v6Batch (profV.bounds.shards + 1))).bind
+      ((hW _).of_le (transcriptLoad_v6Batch_mono (Nat.succ_le_succ (Nat.le_max_right _ _)))).bind
+        fun _ => (((hvF.queryBound _).queryCost (transcriptLoad_le .v6Batch (profV.bounds.shards + 1))).bind
           fun _ => CertiFri.Oracle.OracleComp.queryCost_pure _ 0).mono (by omega)
     exact prob_afterSetup_byteExperiment_simBound hsysV hcommitV hdecKV hsysTV hfixedOkV
       hvV hsimV hSetupQ (CertiFri.P3.SetupKeyed.genRoots_pairSetup (keygenRoot sysF TF))
-      hQV hWV (fun p => outV p.1)
-      (fun _ _ _ hS hm hrw hh ht hl hcl =>
+      hQV hWV (fun p => outV p.1) fun _ _ _ hS ⟨hm, hrw, hh, ht, hl⟩ hcl =>
         @compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap.{u + 1}
           Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) rowCapV
-          _ _ _ _ _ _ _ LV hProgV hLUnitV _ _ _ hS hm hrw hh ht hl hcl)
-  have hSum :
-      prob (fun out l =>
-          AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
-          AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
-          ∃ dF dV : Digest8,
-            ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
-            ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
-            ¬ FrontendIxVMComposedConclusion hΩ dF dV)
-        (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) [] ≤
-      min 1 (simBound NTF SQF ((NS + Q) + (NTF + NF))
-        (NS * (profF.bounds.shards + 1) + W + (NTF + NF) * (profF.bounds.shards + 1))) +
-      min 1 (simBound NTV SQV ((NS + (Q + (NTF + NF))) + (NTV + NV))
-        (NS * (profV.bounds.shards + 1) + (W + (NTF + NF) * (profV.bounds.shards + 1)) +
-          (NTV + NV) * (profV.bounds.shards + 1))) :=
-    hSplit.trans (add_le_add hPF_le hPV_le)
-  have hSF : profF.bounds.shards ≤ 2 ^ 16 := fe_aiurProfile_shards_le keyF
-  have hSV : profV.bounds.shards ≤ 2 ^ 16 := fe_aiurProfile_shards_le keyV
+          _ _ _ _ _ _ _ LV hProgV (hLresV.trans (rootFactsFields8_of_checks_result hrootV))
+          _ _ _ hS hm hrw hh ht hl hcl
+  have hSum := hSplit.trans (add_le_add hPF_le hPV_le)
   have hNTF : NTF ≤ 2 ^ 34 := fixedRootQueries_le_of_fixedTraceOk hTF
   have hNTV : NTV ≤ 2 ^ 34 := fixedRootQueries_le_of_fixedTraceOk hTV
-  have hqF_lt : sysF.fri.numQueries < 2 ^ 16 :=
-    numQueries_lt_of_toPinnedSystem (fe_wireOk_of_pinnedKeyOk hkeyF) hsysF
-  have hqV_lt : sysV.fri.numQueries < 2 ^ 16 :=
-    numQueries_lt_of_toPinnedSystem (fe_wireOk_of_pinnedKeyOk hkeyV) hsysV
-  have hBF : NS + (NTF + NF) ≤ 2 ^ 48 :=
-    setup_pinned_queries_le_pow48 hNTF hNTV hSF hqF_lt
-  have hBV : NS + (NTV + NV) ≤ 2 ^ 48 := by
-    have h0 := setup_pinned_queries_le_pow48 hNTV hNTF hSV hqV_lt
-    omega
-  have hSQF : SQF ≤ 2 * (NS + (NTF + NF)) := by
-    have h0 := pinnedSQ_le_two_mul_16 sysF profF.bounds NTF hSF
-    change SQF ≤ 2 * (NTF + (NTF + NF)) at h0
-    omega
-  have hSQV : SQV ≤ 2 * (NS + (NTV + NV)) := by
-    have h0 := pinnedSQ_le_two_mul_16 sysV profV.bounds NTV hSV
-    change SQV ≤ 2 * (NTV + (NTV + NV)) at h0
-    omega
+  obtain ⟨hSF, hBF, hSQF⟩ :=
+    setup_query_and_sq_bounds (T := TF) (NS := NS) hsysF hkeyF hTF (by omega) (by omega)
+  obtain ⟨hSV, hBV, hSQV⟩ :=
+    setup_query_and_sq_bounds (T := TV) (NS := NS) hsysV hkeyV hTV (by omega) (by omega)
   have hBitsF :
       min 1 (simBound NTF SQF ((NS + Q) + (NTF + NF))
         (NS * (profF.bounds.shards + 1) + W + (NTF + NF) * (profF.bounds.shards + 1))) ≤
       (((NS + (Q + (NTF + NF))) + (NTV + NV) +
-        (W + (NTF + NF) * (profV.bounds.shards + 1)) : ℕ) : ℝ) / 2 ^ 124 := by
-    have h1 := simBound_setup_bits_124 profF.bounds.shards NTF SQF NS (NTF + NF) Q W
-      hSF hBF (by omega) hSQF
-    have hle :
-        (((NS + Q) + (NTF + NF) + W : ℕ) : ℝ) / 2 ^ 124 ≤
-        (((NS + (Q + (NTF + NF))) + (NTV + NV) +
-          (W + (NTF + NF) * (profV.bounds.shards + 1)) : ℕ) : ℝ) / 2 ^ 124 :=
-      div_le_div_of_nonneg_right (by exact_mod_cast (by omega)) (by positivity)
-    exact h1.trans hle
-  have hBitsV :
-      min 1 (simBound NTV SQV ((NS + (Q + (NTF + NF))) + (NTV + NV))
-        (NS * (profV.bounds.shards + 1) + (W + (NTF + NF) * (profV.bounds.shards + 1)) +
-          (NTV + NV) * (profV.bounds.shards + 1))) ≤
-      (((NS + (Q + (NTF + NF))) + (NTV + NV) +
         (W + (NTF + NF) * (profV.bounds.shards + 1)) : ℕ) : ℝ) / 2 ^ 124 :=
-    simBound_setup_bits_124 profV.bounds.shards NTV SQV NS (NTV + NV)
-      (Q + (NTF + NF)) (W + (NTF + NF) * (profV.bounds.shards + 1))
-      hSV hBV (by omega) hSQV
+    (simBound_setup_bits_124 profF.bounds.shards NTF SQF NS (NTF + NF) Q W
+      hSF hBF (by omega) hSQF).trans
+      (div_le_div_of_nonneg_right (by exact_mod_cast (by omega)) (by positivity))
+  have hBitsV := simBound_setup_bits_124 profV.bounds.shards NTV SQV NS (NTV + NV)
+    (Q + (NTF + NF)) (W + (NTF + NF) * (profV.bounds.shards + 1))
+    hSV hBV (by omega) hSQV
   have hBits123 := hSum.trans (add_div_two_pow_124_le_123 hBitsF hBitsV)
   exact ⟨hSum, hBits123,
-    fun hW60 => hBits123.trans (by simpa using div_two_pow_le_of_le (k := 60) (lam := 123) (by omega) hW60),
-    fun hW80 => hBits123.trans (by simpa using div_two_pow_le_of_le (k := 80) (lam := 123) (by omega) hW80)⟩
+    fe_budget_of_bits (k := 60) (lam := 123) (by omega) hBits123,
+    fe_budget_of_bits (k := 80) (lam := 123) (by omega) hBits123⟩
 
 /-- **End-to-End Frontend (`verifyElabIxonLitePure`) + Compiled `IxVM` 123-Bit Two-Key Soundness
 (`rowCapF = rowCapV = 2^39`, Canonical `AcceptedBatchIn`):**

@@ -68,19 +68,36 @@ private def builtinEq : Aiur.Generic.Builtin → Aiur.Generic.Builtin → Bool
   | .ptrEq, .ptrEq => true
   | _, _ => false
 
-private theorem builtinEq_sound {a b : Aiur.Generic.Builtin} (h : builtinEq a b = true) : a = b := by
-  match a, b with
-  | .ascribe x, .ascribe y =>
-    simp only [builtinEq, decide_eq_true_eq] at h; rw [h]
-  | .debug x, .debug y =>
-    simp only [builtinEq, decide_eq_true_eq] at h; rw [h]
-  | .assertEq x, .assertEq y =>
-    simp only [builtinEq, decide_eq_true_eq] at h; rw [h]
-  | .ptrEq, .ptrEq => rfl
-  | .ascribe _, .debug _ | .ascribe _, .assertEq _ | .ascribe _, .ptrEq
-  | .debug _, .ascribe _ | .debug _, .assertEq _ | .debug _, .ptrEq
-  | .assertEq _, .ascribe _ | .assertEq _, .debug _ | .assertEq _, .ptrEq
-  | .ptrEq, .ascribe _ | .ptrEq, .debug _ | .ptrEq, .assertEq _ => cases h
+private theorem listBoolEq_sound {α : Type} {f : List α → List α → Bool} {p : α → α → Bool}
+    (hnn : ∀ b bs, f [] (b :: bs) = false)
+    (hcn : ∀ a as, f (a :: as) [] = false)
+    (hcc : ∀ a as b bs, f (a :: as) (b :: bs) = (p a b && f as bs))
+    {xs ys : List α} (hp : ∀ a ∈ xs, ∀ b, p a b = true → a = b)
+    (h : f xs ys = true) : xs = ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons b bs =>
+      rw [hnn] at h
+      cases h
+  | cons a as ih =>
+    cases ys with
+    | nil =>
+      rw [hcn] at h
+      cases h
+    | cons b bs =>
+      rw [hcc, Bool.and_eq_true] at h
+      rw [hp a (List.mem_cons_self ..) b h.1,
+        ih (fun x hx => hp x (List.mem_cons_of_mem _ hx)) h.2]
+
+private theorem builtinEq_sound {a b : Aiur.Generic.Builtin} (h : builtinEq a b = true) :
+    a = b := by
+  cases a <;> cases b <;> try cases h
+  · exact congrArg _ (of_decide_eq_true h)
+  · exact congrArg _ (of_decide_eq_true h)
+  · exact congrArg _ (of_decide_eq_true h)
+  · rfl
 
 private def patEq {α : Type} [DecidableEq α] : Aiur.Generic.Pattern α → Aiur.Generic.Pattern α → Bool
   | .wildcard, .wildcard => true
@@ -95,58 +112,32 @@ where
     | x :: xs, y :: ys => patEq x y && patListEq xs ys
     | _, _ => false
 
-private theorem patListEq_sound_aux {α : Type} [DecidableEq α]
-    (bound : Nat)
-    (ihPat : ∀ (u v : Aiur.Generic.Pattern α), sizeOf u < bound → patEq u v = true → u = v)
-    {xs ys : List (Aiur.Generic.Pattern α)}
-    (hsz : ∀ x ∈ xs, sizeOf x < bound)
-    (h : patEq.patListEq xs ys = true) : xs = ys := by
-  induction xs generalizing ys with
-  | nil => cases ys <;> first | rfl | cases h
-  | cons u us ih =>
-    cases ys with
-    | nil => cases h
-    | cons v vs =>
-      simp only [patEq.patListEq, Bool.and_eq_true] at h
-      rw [ihPat u v (hsz u (List.mem_cons_self ..)) h.1,
-        ih (fun x hx => hsz x (List.mem_cons_of_mem _ hx)) h.2]
+private theorem patEq_sound_aux {α : Type} [DecidableEq α] :
+    ∀ (n : Nat) (a b : Aiur.Generic.Pattern α), sizeOf a ≤ n → patEq a b = true → a = b
+  | 0, a, _, hsz, _ => by cases a <;> simp at hsz
+  | n + 1, a, b, hsz, h => by
+    have ih : ∀ u v : Aiur.Generic.Pattern α, sizeOf u < sizeOf a → patEq u v = true → u = v :=
+      fun u v hu hEq => patEq_sound_aux n u v (by omega) hEq
+    cases a <;> cases b <;> try cases h
+    · exact congrArg _ (of_decide_eq_true h)
+    · rfl
+    · exact congrArg _ (of_decide_eq_true h)
+    · rename_i xs ys
+      refine congrArg _ (listBoolEq_sound (fun _ _ => rfl) (fun _ _ => rfl)
+        (fun _ _ _ _ => rfl) (fun u hu v hEq => ih u v ?_ hEq) h)
+      have := List.sizeOf_lt_of_mem hu
+      simp [Aiur.Generic.Pattern.tuple.sizeOf_spec]
+      omega
+    · rename_i xs ys
+      refine congrArg _ (listBoolEq_sound (fun _ _ => rfl) (fun _ _ => rfl)
+        (fun _ _ _ _ => rfl) (fun u hu v hEq => ih u v ?_ hEq) h)
+      have := List.sizeOf_lt_of_mem hu
+      simp [Aiur.Generic.Pattern.array.sizeOf_spec]
+      omega
 
 private theorem patEq_sound {α : Type} [DecidableEq α] (a b : Aiur.Generic.Pattern α)
-    (h : patEq a b = true) : a = b := by
-  match a, b with
-  | .wildcard, .wildcard => rfl
-  | .bind x, .bind y => simp only [patEq, decide_eq_true_eq] at h; rw [h]
-  | .literal x, .literal y => simp only [patEq, decide_eq_true_eq] at h; rw [h]
-  | .tuple xs, .tuple ys =>
-    have hl := patListEq_sound_aux (sizeOf (Aiur.Generic.Pattern.tuple xs))
-      (fun u v hu hEq => patEq_sound u v hEq)
-      (fun x hx => by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Generic.Pattern.tuple.sizeOf_spec]; omega) h
-    rw [hl]
-  | .array xs, .array ys =>
-    have hl := patListEq_sound_aux (sizeOf (Aiur.Generic.Pattern.array xs))
-      (fun u v hu hEq => patEq_sound u v hEq)
-      (fun x hx => by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Generic.Pattern.array.sizeOf_spec]; omega) h
-    rw [hl]
-  | .wildcard, .bind _ | .wildcard, .literal _ | .wildcard, .global _ _ | .wildcard, .record _ _
-  | .wildcard, .orElse _ _ _ | .wildcard, .load _ | .wildcard, .tuple _ | .wildcard, .array _
-  | .wildcard, .repeat _ _ | .wildcard, .construct _ _ _ | .wildcard, .constructAs _ _ _ _
-  | .bind _, .wildcard | .bind _, .literal _ | .bind _, .global _ _ | .bind _, .record _ _
-  | .bind _, .orElse _ _ _ | .bind _, .load _ | .bind _, .tuple _ | .bind _, .array _
-  | .bind _, .repeat _ _ | .bind _, .construct _ _ _ | .bind _, .constructAs _ _ _ _
-  | .literal _, .wildcard | .literal _, .bind _ | .literal _, .global _ _ | .literal _, .record _ _
-  | .literal _, .orElse _ _ _ | .literal _, .load _ | .literal _, .tuple _ | .literal _, .array _
-  | .literal _, .repeat _ _ | .literal _, .construct _ _ _ | .literal _, .constructAs _ _ _ _
-  | .tuple _, .wildcard | .tuple _, .bind _ | .tuple _, .literal _ | .tuple _, .global _ _
-  | .tuple _, .record _ _ | .tuple _, .orElse _ _ _ | .tuple _, .load _ | .tuple _, .array _
-  | .tuple _, .repeat _ _ | .tuple _, .construct _ _ _ | .tuple _, .constructAs _ _ _ _
-  | .array _, .wildcard | .array _, .bind _ | .array _, .literal _ | .array _, .global _ _
-  | .array _, .record _ _ | .array _, .orElse _ _ _ | .array _, .load _ | .array _, .tuple _
-  | .array _, .repeat _ _ | .array _, .construct _ _ _ | .array _, .constructAs _ _ _ _
-  | .global _ _, _ | .record _ _, _ | .orElse _ _ _, _ | .load _, _
-  | .repeat _ _, _ | .construct _ _ _, _ | .constructAs _ _ _ _, _ => cases h
-termination_by sizeOf a
-decreasing_by
-  all_goals exact hu
+    (h : patEq a b = true) : a = b :=
+  patEq_sound_aux (sizeOf a) a b (Nat.le_refl _) h
 
 private def exprEq {α : Type} [DecidableEq α] : Aiur.Generic.Expr α → Aiur.Generic.Expr α → Bool
   | .literal a, .literal b => decide (a = b)
@@ -170,60 +161,30 @@ where
     | (p1, e1) :: xs, (p2, e2) :: ys => patEq p1 p2 && exprEq e1 e2 && armListEq xs ys
     | _, _ => false
 
-private theorem exprListEq_sound_aux {α : Type} [DecidableEq α]
-    (bound : Nat)
-    (ihExpr : ∀ (u v : Aiur.Generic.Expr α), sizeOf u < bound → exprEq u v = true → u = v)
-    {xs ys : List (Aiur.Generic.Expr α)}
-    (hsz : ∀ x ∈ xs, sizeOf x < bound)
-    (h : exprEq.exprListEq xs ys = true) : xs = ys := by
-  induction xs generalizing ys with
-  | nil => cases ys <;> first | rfl | cases h
-  | cons u us ih =>
-    cases ys with
-    | nil => cases h
-    | cons v vs =>
-      simp only [exprEq.exprListEq, Bool.and_eq_true] at h
-      rw [ihExpr u v (hsz u (List.mem_cons_self ..)) h.1,
-        ih (fun x hx => hsz x (List.mem_cons_of_mem _ hx)) h.2]
-
-private theorem armListEq_sound_aux {α : Type} [DecidableEq α]
-    (bound : Nat)
-    (ihExpr : ∀ (u v : Aiur.Generic.Expr α), sizeOf u < bound → exprEq u v = true → u = v)
-    {xs ys : List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α)}
-    (hsz : ∀ p ∈ xs, sizeOf p.2 < bound)
-    (h : exprEq.armListEq xs ys = true) : xs = ys := by
-  induction xs generalizing ys with
-  | nil => cases ys <;> first | rfl | cases h
-  | cons u us ih =>
-    cases ys with
-    | nil => cases h
-    | cons v vs =>
-      rcases u with ⟨p1, e1⟩
-      rcases v with ⟨p2, e2⟩
-      simp only [exprEq.armListEq, Bool.and_eq_true] at h
-      rw [patEq_sound p1 p2 h.1.1,
-        ihExpr e1 e2 (hsz (p1, e1) (List.mem_cons_self ..)) h.1.2,
-        ih (fun x hx => hsz x (List.mem_cons_of_mem _ hx)) h.2]
-
 private theorem exprEq_sound_aux {α : Type} [DecidableEq α] :
     ∀ (n : Nat) (a b : Aiur.Generic.Expr α), sizeOf a ≤ n → exprEq a b = true → a = b
   | 0, a, _, hsz, _ => by cases a <;> simp at hsz
   | n + 1, a, b, hsz, h => by
     have ih : ∀ u v : Aiur.Generic.Expr α, sizeOf u < sizeOf a → exprEq u v = true → u = v :=
       fun u v hu hEq => exprEq_sound_aux n u v (by omega) hEq
+    have listSound : ∀ {xs ys : List (Aiur.Generic.Expr α)},
+        (∀ x ∈ xs, sizeOf x < sizeOf a) → exprEq.exprListEq xs ys = true → xs = ys :=
+      fun hlt => listBoolEq_sound (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ _ => rfl)
+        fun u hu v hEq => ih u v (hlt u hu) hEq
     cases a <;> cases b <;> try cases h
-    · simp only [exprEq, decide_eq_true_eq] at h; rw [h]
-    · simp only [exprEq, decide_eq_true_eq] at h; rw [h]
+    · exact congrArg _ (of_decide_eq_true h)
+    · exact congrArg _ (of_decide_eq_true h)
     · rename_i xs ys
-      have hl := exprListEq_sound_aux (sizeOf (Aiur.Generic.Expr.tuple xs)) ih
-        (fun x hx => by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Generic.Expr.tuple.sizeOf_spec]; omega) h
-      rw [hl]
+      refine congrArg _ (listSound (fun x hx => ?_) h)
+      have := List.sizeOf_lt_of_mem hx
+      simp [Aiur.Generic.Expr.tuple.sizeOf_spec]
+      omega
     · rename_i op1 xs op2 ys
       simp only [exprEq, Bool.and_eq_true] at h
-      have hop := builtinEq_sound h.1
-      have hl := exprListEq_sound_aux (sizeOf (Aiur.Generic.Expr.builtin op1 xs)) ih
-        (fun x hx => by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Generic.Expr.builtin.sizeOf_spec]; omega) h.2
-      rw [hop, hl]
+      rw [builtinEq_sound h.1, listSound (fun x hx => ?_) h.2]
+      have := List.sizeOf_lt_of_mem hx
+      simp [Aiur.Generic.Expr.builtin.sizeOf_spec]
+      omega
     · rename_i p1 v1 b1 p2 v2 b2
       simp only [exprEq, Bool.and_eq_true] at h
       rw [patEq_sound p1 p2 h.1.1,
@@ -239,16 +200,24 @@ private theorem exprEq_sound_aux {α : Type} [DecidableEq α] :
         ih b1 b2 (by simp [Aiur.Generic.Expr.binary.sizeOf_spec]) h.2]
     · rename_i f1 t1 xs f2 t2 ys
       simp only [exprEq, Bool.and_eq_true, decide_eq_true_eq] at h
-      have hl := exprListEq_sound_aux (sizeOf (Aiur.Generic.Expr.call f1 t1 xs)) ih
-        (fun x hx => by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Generic.Expr.call.sizeOf_spec]; omega) h.2
-      rw [h.1.1, h.1.2, hl]
+      rw [h.1.1, h.1.2, listSound (fun x hx => ?_) h.2]
+      have := List.sizeOf_lt_of_mem hx
+      simp [Aiur.Generic.Expr.call.sizeOf_spec]
+      omega
     · rename_i s1 a1 s2 a2
       simp only [exprEq, Bool.and_eq_true] at h
       have hs := ih s1 s2 (by simp [Aiur.Generic.Expr.matchValue.sizeOf_spec]; omega) h.1
-      have ha := armListEq_sound_aux (sizeOf (Aiur.Generic.Expr.matchValue s1 a1)) ih
-        (fun p hp => by
-          have := List.sizeOf_lt_of_mem hp
-          cases p; simp [Aiur.Generic.Expr.matchValue.sizeOf_spec] at this ⊢; omega) h.2
+      have ha : a1 = a2 :=
+        listBoolEq_sound (p := fun x y => patEq x.1 y.1 && exprEq x.2 y.2)
+          (fun _ _ => rfl) (fun _ _ => rfl)
+          (fun ⟨_, _⟩ _ ⟨_, _⟩ _ => rfl)
+          (fun ⟨p1, e1⟩ hp ⟨p2, e2⟩ hEq => by
+            rw [Bool.and_eq_true] at hEq
+            have hszp := List.sizeOf_lt_of_mem hp
+            simp only [Prod.mk.sizeOf_spec] at hszp
+            have he := ih e1 e2 (by simp [Aiur.Generic.Expr.matchValue.sizeOf_spec]; omega) hEq.2
+            rw [patEq_sound p1 p2 hEq.1, he])
+          h.2
       rw [hs, ha]
 
 private theorem exprEq_sound {α : Type} [DecidableEq α] (a b : Aiur.Generic.Expr α)
@@ -262,7 +231,8 @@ private def fnEq {α : Type} [DecidableEq α] (a b : Aiur.Generic.Function α) :
 
 private theorem fnEq_sound {α : Type} [DecidableEq α] {a b : Aiur.Generic.Function α}
     (h : fnEq a b = true) : a = b := by
-  cases a; cases b
+  cases a
+  cases b
   simp only [fnEq, Bool.and_eq_true, decide_eq_true_eq] at h
   rcases h with ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hb⟩, rfl⟩
   rw [exprEq_sound _ _ hb]
@@ -277,28 +247,26 @@ private def listEqBy {α : Type} (eq : α → α → Bool) : List α → List α
 
 private theorem listEqBy_sound {α : Type} {eq : α → α → Bool}
     (heq : ∀ a b, eq a b = true → a = b) {xs ys : List α} (h : listEqBy eq xs ys = true) :
-    xs = ys := by
-  induction xs generalizing ys with
-  | nil => cases ys <;> first | rfl | cases h
-  | cons a rest ih =>
-    cases ys with
-    | nil => cases h
-    | cons b rest' =>
-      simp only [listEqBy, Bool.and_eq_true] at h
-      rw [heq a b h.1, ih h.2]
+    xs = ys :=
+  listBoolEq_sound (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ _ => rfl)
+    (fun a _ b hab => heq a b hab) h
 
 private def enumDeclEq (a b : Aiur.Generic.EnumDecl) : Bool :=
   decide (a.name = b.name) && decide (a.typeParams = b.typeParams) &&
   listEqBy ctorDeclEq a.constructors b.constructors
 
-private theorem enumDeclEq_sound {a b : Aiur.Generic.EnumDecl} (h : enumDeclEq a b = true) : a = b := by
-  cases a; cases b
+private theorem enumDeclEq_sound {a b : Aiur.Generic.EnumDecl}
+    (h : enumDeclEq a b = true) : a = b := by
+  cases a
+  cases b
   simp only [enumDeclEq, Bool.and_eq_true, decide_eq_true_eq] at h
   rcases h with ⟨⟨rfl, rfl⟩, hc⟩
   congr 1
-  exact listEqBy_sound (fun x y hxy => by
-    cases x; cases y; simp only [ctorDeclEq, Bool.and_eq_true, decide_eq_true_eq] at hxy
-    rw [hxy.1, hxy.2]) hc
+  refine listEqBy_sound (fun x y hxy => ?_) hc
+  cases x
+  cases y
+  simp only [ctorDeclEq, Bool.and_eq_true, decide_eq_true_eq] at hxy
+  rw [hxy.1, hxy.2]
 
 /-- Exact `Nat`-level Generic Aiur program produced by `TypedLower.lowerProgram` on `K1.fib`. -/
 def fibSpecProgram : Aiur.Generic.Program Nat := {
@@ -377,35 +345,38 @@ private theorem fibTypedLowered_shapeCert_eq :
   generalize Fib.fibTypedLowered.front = f0 at hf ⊢
   conv_lhs => unfold Fib.fibTypedLowered
   split
-  · rename_i heq; exact absurd (heq.symm.trans hf) (by simp)
+  · rename_i heq
+    exact absurd (heq.symm.trans hf) (by simp)
   · rename_i f heq
     have hff : f = f0 := Except.ok.inj (heq.symm.trans hf)
     rw [← hff]
+    have h := Fib.typedLowerSummary_fib
+    rw [heq] at h
+    simp only [Fib.typedLowerSummary, Bool.and_eq_true] at h
     dsimp only
     split
     · split
-      · exfalso; rename_i hnc hlow
-        have h := Fib.typedLowerSummary_fib; rw [heq] at h
-        simp only [Fib.typedLowerSummary, Bool.and_eq_true] at h
+      · rename_i _ hlow
         have h2 := h.2
-        rw [hlow] at h2; cases h2
+        rw [hlow] at h2
+        cases h2
       · split
-        · exfalso; rename_i hnc lp hlow hret
-          have h := Fib.typedLowerSummary_fib; rw [heq] at h
-          simp only [Fib.typedLowerSummary, Bool.and_eq_true] at h
+        · rename_i _ _ hlow hret
           have h2 := h.2
-          rw [hlow] at h2; dsimp only at h2; rw [hret] at h2; cases h2
+          rw [hlow] at h2
+          dsimp only at h2
+          rw [hret] at h2
+          cases h2
         · split
           · dsimp only
-          · exfalso; rename_i hnc lp hlow retRep hret hfn
-            have h := Fib.typedLowerSummary_fib; rw [heq] at h
-            simp only [Fib.typedLowerSummary, Bool.and_eq_true] at h
+          · rename_i _ _ hlow _ hret hfn
             have h2 := h.2
-            rw [hlow] at h2; dsimp only at h2; rw [hret] at h2; exact hfn h2
-    · exfalso; rename_i hnc
-      have h := Fib.typedLowerSummary_fib; rw [heq] at h
-      simp only [Fib.typedLowerSummary, Bool.and_eq_true] at h
-      exact hnc h.1
+            rw [hlow] at h2
+            dsimp only at h2
+            rw [hret] at h2
+            exact absurd h2 hfn
+    · rename_i hnc
+      exact absurd h.1 hnc
 
 theorem fibTypedLowered_tier_and_program :
     Fib.fibTypedLowered.lowered.tier = .byte256 ∧
@@ -452,12 +423,6 @@ private def fibCheckU56GenericBody : Aiur.Generic.Expr Nat :=
                                     (.binary .mul (.literal 281474976710656) (.var "b6"))))))),
                          .var "x"])
                       (.tuple []))))))))))
-
-private theorem checkU56_eq :
-    TypedLower.checkU56Fn false =
-      { name := "check_u56", params := [("x", .field)], result := .tuple [],
-        body := fibCheckU56GenericBody } :=
-  fnEq_sound (by decide +kernel)
 
 private def fibQualFnsNat : List (Aiur.Generic.Function Nat) := [
   { name := "Prog::main0"
@@ -548,13 +513,22 @@ def fibStaticTables : Aiur.Program G := {
   ]
 }
 
+private theorem zmod_val_natCast_lt {n : Nat}
+    (hn : n < Aiur.Library.U32.Goldilocks.modulus) : (n : G).val = n :=
+  ZMod.val_natCast_of_lt hn
+
+private theorem natCast_G_ne_zero {n : Nat} (hpos : 0 < n)
+    (hn : n < Aiur.Library.U32.Goldilocks.modulus) : (n : G) ≠ 0 := by
+  intro h0
+  have hv := congrArg ZMod.val h0
+  rw [ZMod.val_natCast_of_lt hn, ZMod.val_zero] at hv
+  omega
+
 private theorem natCast_G_inj_lt256 {a b : Nat} (ha : a < 256) (hb : b < 256)
     (h : (a : G) = (b : G)) : a = b := by
   have hv := congrArg ZMod.val h
   have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
-  have ha' : a < Aiur.Library.U32.Goldilocks.modulus := by omega
-  have hb' : b < Aiur.Library.U32.Goldilocks.modulus := by omega
-  rw [ZMod.val_natCast_of_lt ha', ZMod.val_natCast_of_lt hb'] at hv
+  rw [zmod_val_natCast_lt (by omega), zmod_val_natCast_lt (by omega)] at hv
   exact hv
 
 private theorem u8ByteRows_nodup : u8ByteInputRows.Nodup := by
@@ -567,7 +541,7 @@ private theorem u8ByteRows_nodup : u8ByteInputRows.Nodup := by
 private theorem mem_of_mem_zipIdx {α : Type} :
     ∀ (xs : List α) (k : Nat) (p : α × Nat), p ∈ xs.zipIdx k → p.1 ∈ xs
   | [], _, _, h => by simp at h
-  | a :: rest, k, p, h => by
+  | _ :: rest, k, p, h => by
     simp only [List.zipIdx_cons, List.mem_cons] at h
     rcases h with rfl | htl
     · exact List.mem_cons_self ..
@@ -576,7 +550,8 @@ private theorem mem_of_mem_zipIdx {α : Type} :
 private theorem checkTable_forIn_ok {α : Type} {xs : List α}
     {f : α → Except Aiur.CheckError Unit}
     (hf : ∀ x ∈ xs, f x = .ok ()) :
-    (forIn xs PUnit.unit fun x _ => do f x; pure (ForInStep.yield PUnit.unit)) = .ok PUnit.unit := by
+    (forIn xs PUnit.unit fun x _ => do f x; pure (ForInStep.yield PUnit.unit)) =
+      .ok PUnit.unit := by
   induction xs with
   | nil => rfl
   | cons a rest ih =>
@@ -584,75 +559,62 @@ private theorem checkTable_forIn_ok {α : Type} {xs : List α}
     rw [hf a (List.mem_cons_self ..)]
     exact ih fun x hx => hf x (List.mem_cons_of_mem _ hx)
 
+private theorem checkTable_fibStaticTables (t : Aiur.Table G)
+    (hpre : (t.rowType.checkNames fibStaticTables.enums).mapError
+      Aiur.CheckError.invalidDeclarations = .ok ())
+    (hpf : Aiur.requirePointerFree fibStaticTables.enums s!"table '{t.name}'" t.rowType = .ok ())
+    (hrow : ∀ row ∈ t.rows, ∀ idx : Nat, Aiur.checkTableRow fibStaticTables t (row, idx) = .ok ()) :
+    Aiur.checkTable fibStaticTables t = .ok () := by
+  unfold Aiur.checkTable
+  have hfor := checkTable_forIn_ok (xs := t.rows.zipIdx)
+    (f := Aiur.checkTableRow fibStaticTables t) fun ⟨row, idx⟩ hentry =>
+      hrow row (mem_of_mem_zipIdx t.rows 0 (row, idx) hentry) idx
+  simp only [bind, Except.bind] at hfor ⊢
+  rw [hpre, hpf]
+  dsimp only
+  rw [hfor]
+  rfl
+
 private theorem fibStaticTables_checkTables : Aiur.checkTables fibStaticTables = .ok () := by
-  have hcnF : Aiur.Ty.checkNames [] .field = .ok () := by unfold Aiur.Ty.checkNames; rfl
+  have hcnF : Aiur.Ty.checkNames [] .field = .ok () := by
+    unfold Aiur.Ty.checkNames
+    rfl
+  have hcnT0 : Aiur.Ty.checkNames [] (.tuple []) = .ok () := by
+    unfold Aiur.Ty.checkNames
+    simp only [List.forIn_nil, bind, Except.bind, pure, Except.pure]
   have hpfT1 : Aiur.Ty.pointerFree [] (.tuple [.field]) = true := by decide +kernel
   have hpfT0 : Aiur.Ty.pointerFree [] (.tuple []) = true := by decide +kernel
   have htab0 : Aiur.checkTable fibStaticTables
-      { name := "U8Byte::byte_inputs", rowType := .tuple [.field], rows := u8ByteInputRows } = .ok () := by
-    unfold Aiur.checkTable
-    have hfor :
-        (forIn (u8ByteInputRows.zipIdx) PUnit.unit fun entry _ => do
-          Aiur.checkTableRow fibStaticTables
-            { name := "U8Byte::byte_inputs", rowType := .tuple [.field], rows := u8ByteInputRows } entry
-          pure (ForInStep.yield PUnit.unit)) = .ok PUnit.unit := by
-      refine checkTable_forIn_ok fun entry hentry => ?_
-      have hmem := mem_of_mem_zipIdx u8ByteInputRows 0 entry hentry
+      { name := "U8Byte::byte_inputs", rowType := .tuple [.field], rows := u8ByteInputRows } =
+      .ok () := by
+    refine checkTable_fibStaticTables _ ?_ ?_ ?_
+    · unfold Aiur.Ty.checkNames
+      simp only [fibStaticTables, List.forIn_cons, List.forIn_nil, hcnF, Except.mapError,
+        bind, Except.bind, pure, Except.pure]
+    · unfold Aiur.requirePointerFree
+      simp only [fibStaticTables, hpfT1, ↓reduceIte]
+    · intro row hmem idx
       simp only [u8ByteInputRows, List.mem_map, List.mem_range] at hmem
-      obtain ⟨x, _, hx⟩ := hmem
-      rcases entry with ⟨row, index⟩
-      dsimp only at hx
-      rw [← hx]
+      obtain ⟨x, _, rfl⟩ := hmem
       unfold Aiur.checkTableRow
       simp only [fibStaticTables, Aiur.Value.type, Aiur.Value.wellFormed,
         List.map_cons, List.map_nil, List.all_cons, List.all_nil, id_eq, Bool.and_true,
         ne_eq, not_true_eq_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
         bind, Except.bind, pure, Except.pure]
-    have hpre : ((Aiur.Ty.tuple [.field]).checkNames fibStaticTables.enums).mapError
-        Aiur.CheckError.invalidDeclarations = .ok () := by
-      unfold Aiur.Ty.checkNames
-      simp only [fibStaticTables, List.forIn_cons, List.forIn_nil, hcnF, Except.mapError,
-        bind, Except.bind, pure, Except.pure]
-    have hpf : Aiur.requirePointerFree fibStaticTables.enums "table 'U8Byte::byte_inputs'"
-        (.tuple [.field]) = .ok () := by
-      unfold Aiur.requirePointerFree
-      simp only [fibStaticTables, hpfT1, ↓reduceIte]
-    simp only [bind, Except.bind] at hfor ⊢
-    rw [show (toString "table '" ++ toString "U8Byte::byte_inputs" ++ toString "'") =
-        "table 'U8Byte::byte_inputs'" from rfl, hpre, hpf]
-    dsimp only
-    rw [hfor]; rfl
   have htab1 : Aiur.checkTable fibStaticTables
-      { name := "U8Byte::byte_units", rowType := .tuple [], rows := u8ByteUnitRows } = .ok () := by
-    unfold Aiur.checkTable
-    have hfor :
-        (forIn (u8ByteUnitRows.zipIdx) PUnit.unit fun entry _ => do
-          Aiur.checkTableRow fibStaticTables
-            { name := "U8Byte::byte_units", rowType := .tuple [], rows := u8ByteUnitRows } entry
-          pure (ForInStep.yield PUnit.unit)) = .ok PUnit.unit := by
-      refine checkTable_forIn_ok fun entry hentry => ?_
-      have hmem := mem_of_mem_zipIdx u8ByteUnitRows 0 entry hentry
+      { name := "U8Byte::byte_units", rowType := .tuple [], rows := u8ByteUnitRows } =
+      .ok () := by
+    refine checkTable_fibStaticTables _ ?_ ?_ ?_
+    · simp only [fibStaticTables, hcnT0, Except.mapError]
+    · unfold Aiur.requirePointerFree
+      simp only [fibStaticTables, hpfT0, ↓reduceIte]
+    · intro row hmem idx
       simp only [u8ByteUnitRows, List.mem_replicate] at hmem
-      rcases entry with ⟨row, index⟩
-      dsimp only at hmem
       rw [hmem.2]
       unfold Aiur.checkTableRow
       simp only [fibStaticTables, Aiur.Value.type, Aiur.Value.wellFormed,
         List.map_nil, List.all_nil, ne_eq, not_true_eq_false, Bool.not_true, Bool.false_eq_true,
         ↓reduceIte, bind, Except.bind, pure, Except.pure]
-    have hpre : ((Aiur.Ty.tuple []).checkNames fibStaticTables.enums).mapError
-        Aiur.CheckError.invalidDeclarations = .ok () := by
-      unfold Aiur.Ty.checkNames
-      simp only [fibStaticTables, List.forIn_nil, Except.mapError, bind, Except.bind, pure, Except.pure]
-    have hpf : Aiur.requirePointerFree fibStaticTables.enums "table 'U8Byte::byte_units'"
-        (.tuple []) = .ok () := by
-      unfold Aiur.requirePointerFree
-      simp only [fibStaticTables, hpfT0, ↓reduceIte]
-    simp only [bind, Except.bind] at hfor ⊢
-    rw [show (toString "table '" ++ toString "U8Byte::byte_units" ++ toString "'") =
-        "table 'U8Byte::byte_units'" from rfl, hpre, hpf]
-    dsimp only
-    rw [hfor]; rfl
   have hmap : Aiur.checkMap fibStaticTables
       { name := "U8Byte::check", params := [("x", .field)], result := .tuple [],
         input := "U8Byte::byte_inputs", output := "U8Byte::byte_units" } = .ok () := by
@@ -661,16 +623,16 @@ private theorem fibStaticTables_checkTables : Aiur.checkTables fibStaticTables =
       rw [Aiur.tableRowsNodup_eq]
       exact decide_eq_true u8ByteRows_nodup
     have hlen : (u8ByteInputRows.length != u8ByteUnitRows.length) = false := by
-      simp only [u8ByteInputRows, u8ByteUnitRows, List.length_map, List.length_range, List.length_replicate]
+      simp only [u8ByteInputRows, u8ByteUnitRows, List.length_map, List.length_range,
+        List.length_replicate]
       decide
-    have hcnT0 : Aiur.Ty.checkNames [] (.tuple []) = .ok () := by
-      unfold Aiur.Ty.checkNames; simp only [List.forIn_nil, bind, Except.bind, pure, Except.pure]
     have hfdX : Aiur.findDuplicate ["x"] [] = none := by decide
     dsimp only [fibStaticTables, Aiur.Program.findTable?, List.find?]
-    simp only [beq_self_eq_true, show ("U8Byte::byte_inputs" == "U8Byte::byte_units") = false from rfl,
+    simp only [beq_self_eq_true,
+      show ("U8Byte::byte_inputs" == "U8Byte::byte_units") = false from rfl,
       List.forIn_cons, List.forIn_nil, hcnF, hcnT0, Except.mapError, Aiur.requirePointerFree,
-      Aiur.requireType, hpfT1, hpfT0, List.map_cons, List.map_nil, hfdX, Bool.false_eq_true, ↓reduceIte,
-      hlen, hnd, Bool.not_true, bind, Except.bind, pure, Except.pure]
+      Aiur.requireType, hpfT1, hpfT0, List.map_cons, List.map_nil, hfdX, Bool.false_eq_true,
+      ↓reduceIte, hlen, hnd, Bool.not_true, bind, Except.bind, pure, Except.pure]
   unfold Aiur.checkTables
   have hdup : Aiur.findDuplicate (fibStaticTables.tables.map (·.name)) [] = none := by decide
   rw [hdup]
@@ -688,7 +650,8 @@ private theorem fibStaticTables_checkTables : Aiur.checkTables fibStaticTables =
     subst hm
     exact hmap
   simp only [bind, Except.bind, pure, Except.pure] at ht01 hm0 ⊢
-  rw [ht01]; dsimp only
+  rw [ht01]
+  dsimp only
   rw [hm0]
 
 theorem fibStaticTables_tc : Aiur.typecheck fibStaticTables = .ok () := by
@@ -719,212 +682,270 @@ private theorem mapM_ok_id {α : Type} {xs : List α} {f : α → Except String 
     (h : ∀ x ∈ xs, f x = .ok x) : xs.mapM f = .ok xs := by
   simpa only [List.map_id] using mapM_ok_eq (g := id) h
 
+private def checkOk {ε α : Type} (e : Except ε α) (p : α → Bool) : Bool :=
+  match e with | .ok a => p a | .error _ => false
+
+private theorem checkOk_eq_ok {ε α : Type} {e : Except ε α} {p : α → Bool} {v : α}
+    (h : checkOk e p = true) (hsound : ∀ a, p a = true → a = v) : e = .ok v := by
+  cases e with
+  | error _ => cases h
+  | ok a => exact congrArg Except.ok (hsound a h)
+
+private theorem checkOk_unit {ε : Type} {e : Except ε Unit}
+    (h : checkOk e (fun _ => true) = true) : e = .ok () :=
+  checkOk_eq_ok h fun ⟨⟩ _ => rfl
+
+private theorem mapM_range_map_eq {β : Type} {xs : List Nat}
+    {f : Aiur.Generic.Expr G → Except String β} {g : Nat → β}
+    (hf : ∀ x ∈ xs, f (.tuple [.literal (x : G)]) = .ok (g x)) :
+    (xs.map fun (x : Nat) =>
+      (Aiur.Generic.Expr.tuple [.literal (x : G)] : Aiur.Generic.Expr G)).mapM f =
+      .ok (xs.map g) := by
+  induction xs with
+  | nil => rfl
+  | cons x rest ih =>
+    simp only [List.map_cons, List.mapM_cons, bind, Except.bind, pure, Except.pure]
+    rw [hf x (List.mem_cons_self ..), ih fun y hy => hf y (List.mem_cons_of_mem _ hy)]
+
+private theorem mapM_u8Inputs_eq {β : Type} {f : Aiur.Generic.Expr G → Except String β}
+    {g : Nat → β} (hf : ∀ x ∈ List.range 256, f (.tuple [.literal (x : G)]) = .ok (g x)) :
+    u8ByteInputExprs.mapM f = .ok ((List.range 256).map g) :=
+  mapM_range_map_eq hf
+
+private theorem mapM_u8Inputs_id {f : Aiur.Generic.Expr G → Except String (Aiur.Generic.Expr G)}
+    (hf : ∀ x ∈ List.range 256,
+      f (.tuple [.literal (x : G)]) = .ok (.tuple [.literal (x : G)])) :
+    u8ByteInputExprs.mapM f = .ok u8ByteInputExprs :=
+  mapM_u8Inputs_eq hf
+
+private theorem mapM_u8Units_eq {β : Type} {f : Aiur.Generic.Expr G → Except String β} {b : β}
+    (hf : f (.tuple []) = .ok b) :
+    u8ByteUnitExprs.mapM f = .ok (List.replicate 256 b) := by
+  rw [mapM_ok_eq (g := fun _ => b) fun _ hr => by
+    simp only [u8ByteUnitExprs, List.mem_replicate] at hr
+    rw [hr.2]
+    exact hf]
+  simp only [u8ByteUnitExprs, List.map_replicate]
+
+private theorem mapM_u8Units_id {f : Aiur.Generic.Expr G → Except String (Aiur.Generic.Expr G)}
+    (hf : f (.tuple []) = .ok (.tuple [])) :
+    u8ByteUnitExprs.mapM f = .ok u8ByteUnitExprs :=
+  mapM_u8Units_eq hf
+
+private theorem aliases_checkSurfaceType_field (enums : List Aiur.Generic.EnumDecl) :
+    Aiur.Generic.Aliases.checkSurfaceType enums [] [] .field = .ok () := by
+  unfold Aiur.Generic.Aliases.checkSurfaceType
+  rfl
+
+private theorem aliases_checkSurfaceType_tuple0 (enums : List Aiur.Generic.EnumDecl) :
+    Aiur.Generic.Aliases.checkSurfaceType enums [] [] (.tuple []) = .ok () := by
+  unfold Aiur.Generic.Aliases.checkSurfaceType
+  simp only [List.forIn_nil, bind, Except.bind, pure, Except.pure]
+
+private theorem aliases_expandType_field :
+    Aiur.Generic.Aliases.expandType [] .field = .ok .field := by
+  unfold Aiur.Generic.Aliases.expandType
+  rfl
+
+private theorem aliases_expandType_tuple0 :
+    Aiur.Generic.Aliases.expandType [] (.tuple []) = .ok (.tuple []) := by
+  unfold Aiur.Generic.Aliases.expandType
+  simp only [List.mapM_nil, bind, Except.bind, pure, Except.pure]
+
 private theorem mapM_elaborate_byte_inputs_of_check (p : Aiur.Generic.Program G)
     (hchk : ((List.range 256).all fun (x : Nat) =>
-      match Aiur.Generic.elaborateExpr p [] [] (.tuple [.literal (x : G)]) (.tuple [.field]) with
-      | .ok e => exprEq e (.tuple [.literal (x : G)])
-      | .error _ => false) = true) :
+      checkOk (Aiur.Generic.elaborateExpr p [] [] (.tuple [.literal (x : G)]) (.tuple [.field]))
+        (fun e => exprEq e (.tuple [.literal (x : G)]))) = true) :
     (u8ByteInputExprs.mapM fun row => Aiur.Generic.elaborateExpr p [] [] row (.tuple [.field])) =
-      .ok u8ByteInputExprs := by
-  have h := mapM_ok_eq
-    (xs := u8ByteInputExprs)
-    (f := fun row => Aiur.Generic.elaborateExpr p [] [] row (.tuple [.field]))
-    (g := id) (by
-      intro row hmem
-      simp only [u8ByteInputExprs, List.mem_map] at hmem
-      obtain ⟨x, hx, rfl⟩ := hmem
-      have h1 := List.all_eq_true.mp hchk x hx
-      cases hres : Aiur.Generic.elaborateExpr p [] [] (.tuple [.literal (x : G)]) (.tuple [.field]) with
-      | error e => rw [hres] at h1; cases h1
-      | ok e =>
-        rw [hres] at h1
-        exact congrArg Except.ok (exprEq_sound _ _ h1))
-  simpa only [List.map_id] using h
+      .ok u8ByteInputExprs :=
+  mapM_u8Inputs_id fun x hx =>
+    checkOk_eq_ok (List.all_eq_true.mp hchk x hx) (fun a => exprEq_sound a _)
 
 private theorem mapM_elaborate_byte_units_of_check (p : Aiur.Generic.Program G)
-    (hchk : (match Aiur.Generic.elaborateExpr p [] [] (.tuple []) (.tuple []) with
-      | .ok e => exprEq e (.tuple [])
-      | .error _ => false) = true) :
+    (hchk : checkOk (Aiur.Generic.elaborateExpr p [] [] (.tuple []) (.tuple []))
+      (fun e => exprEq e (.tuple [])) = true) :
     (u8ByteUnitExprs.mapM fun row => Aiur.Generic.elaborateExpr p [] [] row (.tuple [])) =
-      .ok u8ByteUnitExprs := by
-  have hrow : Aiur.Generic.elaborateExpr p [] [] (.tuple []) (.tuple []) = .ok (.tuple []) := by
-    cases hres : Aiur.Generic.elaborateExpr p [] [] (.tuple []) (.tuple []) with
-    | error e => rw [hres] at hchk; cases hchk
-    | ok e => rw [hres] at hchk; exact congrArg Except.ok (exprEq_sound _ _ hchk)
-  have h := mapM_ok_eq
-    (xs := u8ByteUnitExprs)
-    (f := fun row => Aiur.Generic.elaborateExpr p [] [] row (.tuple []))
-    (g := id) (by intro row hmem; simp only [u8ByteUnitExprs, List.mem_replicate] at hmem; rw [hmem.2]; exact hrow)
-  simpa only [List.map_id] using h
+      .ok u8ByteUnitExprs :=
+  mapM_u8Units_id (checkOk_eq_ok hchk (fun a => exprEq_sound a _))
 
 private theorem elaborate_fibQualProg_fn_all :
     ∀ func ∈ fibQualProg.functions,
-      Aiur.Generic.elaborateExpr fibQualProg func.typeParams func.params func.body func.result true =
-        .ok func.body := by
+      Aiur.Generic.elaborateExpr fibQualProg func.typeParams func.params func.body func.result
+        true = .ok func.body := by
   have hchk :
       (fibQualProg.functions.all fun (func : Aiur.Generic.Function G) =>
-        match Aiur.Generic.elaborateExpr fibQualProg func.typeParams func.params func.body func.result true with
-        | .ok b => exprEq b func.body
-        | .error _ => false) = true := by
+        checkOk (Aiur.Generic.elaborateExpr fibQualProg func.typeParams func.params func.body
+            func.result true)
+          (fun b => exprEq b func.body)) = true := by
     decide +kernel
   intro func hmem
-  have h1 := List.all_eq_true.mp hchk func hmem
-  cases hres : Aiur.Generic.elaborateExpr fibQualProg func.typeParams func.params func.body func.result true with
-  | error e => rw [hres] at h1; cases h1
-  | ok b => rw [hres] at h1; exact congrArg Except.ok (exprEq_sound _ _ h1)
+  exact checkOk_eq_ok (List.all_eq_true.mp hchk func hmem) (fun a => exprEq_sound a _)
 
 private theorem expandAliases_tables_ok (enums : List Aiur.Generic.EnumDecl) :
-    (fibQualProg.tables.mapM (Aiur.Generic.Aliases.expandTable enums [] [])) = .ok fibQualProg.tables := by
+    (fibQualProg.tables.mapM (Aiur.Generic.Aliases.expandTable enums [] [])) =
+      .ok fibQualProg.tables := by
   have hchk0 :
       (u8ByteInputExprs.mapM (Aiur.Generic.Aliases.checkExprTypes enums [] [])) =
-        .ok (u8ByteInputExprs.map fun _ => ()) :=
-    mapM_ok_eq fun row hmem => by
-      simp only [u8ByteInputExprs, List.mem_map] at hmem
-      obtain ⟨x, _, rfl⟩ := hmem
+        .ok ((List.range 256).map fun _ => ()) :=
+    mapM_u8Inputs_eq fun _ _ => by
       simp only [Aiur.Generic.Aliases.checkExprTypes, List.mapM_cons, List.mapM_nil,
         bind, Except.bind, pure, Except.pure]
-  have hexp0 : (u8ByteInputExprs.mapM (Aiur.Generic.Aliases.expandExpr [])) = .ok u8ByteInputExprs := by
-    have h := mapM_ok_eq (xs := u8ByteInputExprs) (f := Aiur.Generic.Aliases.expandExpr []) (g := id) fun row hmem => by
-      simp only [u8ByteInputExprs, List.mem_map] at hmem
-      obtain ⟨x, _, rfl⟩ := hmem
+  have hexp0 : (u8ByteInputExprs.mapM (Aiur.Generic.Aliases.expandExpr [])) =
+      .ok u8ByteInputExprs :=
+    mapM_u8Inputs_id fun _ _ => by
       simp only [Aiur.Generic.Aliases.expandExpr, List.mapM_cons, List.mapM_nil,
-        bind, Except.bind, pure, Except.pure, id]
-    simpa only [List.map_id] using h
+        bind, Except.bind, pure, Except.pure]
   have hchk1 :
       (u8ByteUnitExprs.mapM (Aiur.Generic.Aliases.checkExprTypes enums [] [])) =
-        .ok (u8ByteUnitExprs.map fun _ => ()) :=
-    mapM_ok_eq fun row hmem => by
-      simp only [u8ByteUnitExprs, List.mem_replicate] at hmem
-      rw [hmem.2]
-      simp only [Aiur.Generic.Aliases.checkExprTypes, List.mapM_nil, bind, Except.bind, pure, Except.pure]
-  have hexp1 : (u8ByteUnitExprs.mapM (Aiur.Generic.Aliases.expandExpr [])) = .ok u8ByteUnitExprs := by
-    have h := mapM_ok_eq (xs := u8ByteUnitExprs) (f := Aiur.Generic.Aliases.expandExpr []) (g := id) fun row hmem => by
-      simp only [u8ByteUnitExprs, List.mem_replicate] at hmem
-      rw [hmem.2]
-      simp only [Aiur.Generic.Aliases.expandExpr, List.mapM_nil, bind, Except.bind, pure, Except.pure, id]
-    simpa only [List.map_id] using h
+        .ok (List.replicate 256 ()) :=
+    mapM_u8Units_eq (by
+      simp only [Aiur.Generic.Aliases.checkExprTypes, List.mapM_nil,
+        bind, Except.bind, pure, Except.pure])
+  have hexp1 : (u8ByteUnitExprs.mapM (Aiur.Generic.Aliases.expandExpr [])) =
+      .ok u8ByteUnitExprs :=
+    mapM_u8Units_id (by
+      simp only [Aiur.Generic.Aliases.expandExpr, List.mapM_nil,
+        bind, Except.bind, pure, Except.pure])
   have hcs0 : Aiur.Generic.Aliases.checkSurfaceType enums [] [] (.tuple [.field]) = .ok () := by
     unfold Aiur.Generic.Aliases.checkSurfaceType
-    simp only [List.forIn_cons, List.forIn_nil, Aiur.Generic.Aliases.checkSurfaceType,
+    simp only [List.forIn_cons, List.forIn_nil, aliases_checkSurfaceType_field,
       bind, Except.bind, pure, Except.pure]
-  have hcs1 : Aiur.Generic.Aliases.checkSurfaceType enums [] [] (.tuple []) = .ok () := by
-    unfold Aiur.Generic.Aliases.checkSurfaceType
-    simp only [List.forIn_nil, bind, Except.bind, pure, Except.pure]
   have het0 : Aiur.Generic.Aliases.expandType [] (.tuple [.field]) = .ok (.tuple [.field]) := by
     unfold Aiur.Generic.Aliases.expandType
-    simp only [List.mapM_cons, List.mapM_nil, Aiur.Generic.Aliases.expandType,
+    simp only [List.mapM_cons, List.mapM_nil, aliases_expandType_field,
       bind, Except.bind, pure, Except.pure]
-  have het1 : Aiur.Generic.Aliases.expandType [] (.tuple []) = .ok (.tuple []) := by
-    unfold Aiur.Generic.Aliases.expandType
-    simp only [List.mapM_nil, bind, Except.bind, pure, Except.pure]
   dsimp only [fibQualProg]
   simp only [List.mapM_cons, List.mapM_nil, Aiur.Generic.Aliases.expandTable,
-    hcs0, hcs1, het0, het1, hchk0, hexp0, hchk1, hexp1,
-    bind, Except.bind, pure, Except.pure]
+    hcs0, aliases_checkSurfaceType_tuple0, het0, aliases_expandType_tuple0,
+    hchk0, hexp0, hchk1, hexp1, bind, Except.bind, pure, Except.pure]
 
-private theorem expandAliases_of_pieces {p : Aiur.Generic.Program G}
-    (hFns : (p.functions.mapM (Aiur.Generic.Aliases.expandFunction p.nominals [] [])) = .ok p.functions)
-    (hEnums : p.enums = fibQualProg.enums)
-    (hStructs : p.structs = [])
-    (hTabs : p.tables = fibQualProg.tables)
-    (hMaps : p.maps = fibQualProg.maps)
-    (hAliases : p.aliases = [])
-    (hConsts : p.consts = []) :
-    Aiur.Generic.expandAliases p = .ok p := by
+private theorem expandAliases_withFns (fns : List (Aiur.Generic.Function G))
+    (hFns : (fns.mapM (Aiur.Generic.Aliases.expandFunction fibQualProg.nominals [] [])) =
+      .ok fns) :
+    Aiur.Generic.expandAliases { fibQualProg with functions := fns } =
+      .ok { fibQualProg with functions := fns } := by
+  generalize hpDef : ({ fibQualProg with functions := fns } : Aiur.Generic.Program G) = p
+  have hA : p.aliases = [] := by rw [← hpDef]; rfl
+  have hS : p.structs = [] := by rw [← hpDef]; rfl
+  have hC : p.consts = [] := by rw [← hpDef]; rfl
   have hnom : p.nominals = fibQualProg.enums := by
-    unfold Aiur.Generic.Program.nominals; simp only [hEnums, hStructs, List.map_nil, List.append_nil]
+    rw [← hpDef]
+    unfold Aiur.Generic.Program.nominals
+    simp only [fibQualProg, List.map_nil, List.append_nil]
   have hres : Aiur.Generic.Aliases.resolveDeclarations p = .ok [] := by
     unfold Aiur.Generic.Aliases.resolveDeclarations
-    rw [hnom, hAliases]
+    rw [hnom, hA]
     dsimp only [fibQualProg]
     have hfd : Aiur.findDuplicate (List.map (fun (x : Aiur.Generic.EnumDecl) => x.name)
-        [{ name := "Prog::E33", constructors := [{ name := "C2", fields := [] }] }] ++ []) [] = none := by decide
+        [{ name := "Prog::E33", constructors := [{ name := "C2", fields := [] }] }] ++ []) [] =
+        none := by
+      decide
     simp only [List.map_nil, hfd, List.forIn_nil, bind, Except.bind, pure, Except.pure]
     rfl
+  have he : (p.enums.mapM (Aiur.Generic.Aliases.expandEnum p.nominals [] [])) = .ok p.enums := by
+    rw [show p.enums = [{ name := "Prog::E33", constructors := [{ name := "C2", fields := [] }] }]
+      from by rw [← hpDef]; rfl]
+    simp only [List.mapM_cons, List.mapM_nil, Aiur.Generic.Aliases.expandEnum,
+      List.forM, bind, Except.bind, pure, Except.pure]
+  have hm : (p.maps.mapM (Aiur.Generic.Aliases.expandMap p.nominals [] [])) = .ok p.maps := by
+    rw [show p.maps = [⟨"U8Byte::check", [("x", .field)], .tuple [],
+        "U8Byte::byte_inputs", "U8Byte::byte_units"⟩] from by rw [← hpDef]; rfl]
+    simp only [List.mapM_cons, List.mapM_nil, Aiur.Generic.Aliases.expandMap,
+      List.map_cons, List.map_nil, List.cons_append, List.nil_append, List.forM,
+      aliases_checkSurfaceType_field, aliases_checkSurfaceType_tuple0,
+      aliases_expandType_field, aliases_expandType_tuple0,
+      bind, Except.bind, pure, Except.pure]
+  have ht : (p.tables.mapM (Aiur.Generic.Aliases.expandTable p.nominals [] [])) = .ok p.tables := by
+    rw [show p.tables = fibQualProg.tables from by rw [← hpDef]]
+    exact expandAliases_tables_ok p.nominals
+  have hFns' : (p.functions.mapM (Aiur.Generic.Aliases.expandFunction p.nominals [] [])) =
+      .ok p.functions := by
+    rw [show p.functions = fns from by rw [← hpDef], hnom]
+    simpa only [Aiur.Generic.Program.nominals, fibQualProg, List.map_nil, List.append_nil]
+      using hFns
   unfold Aiur.Generic.expandAliases
   simp only [hres, bind, Except.bind]
   unfold Aiur.Generic.Aliases.expandProgram
-  simp only [hAliases, bind, Except.bind, pure, Except.pure]
-  rw [hFns, hTabs, expandAliases_tables_ok]
-  simp only [hEnums, hStructs, hMaps, hConsts]
-  have he : (fibQualProg.enums.mapM (Aiur.Generic.Aliases.expandEnum p.nominals [] [])) = .ok fibQualProg.enums := by
-    dsimp only [fibQualProg]
-    simp only [List.mapM_cons, List.mapM_nil, Aiur.Generic.Aliases.expandEnum,
-      List.forM, bind, Except.bind, pure, Except.pure]
-  have hm : (fibQualProg.maps.mapM (Aiur.Generic.Aliases.expandMap p.nominals [] [])) = .ok fibQualProg.maps := by
-    have hcsF : Aiur.Generic.Aliases.checkSurfaceType p.nominals [] [] .field = .ok () := by
-      unfold Aiur.Generic.Aliases.checkSurfaceType; rfl
-    have hcs0 : Aiur.Generic.Aliases.checkSurfaceType p.nominals [] [] (.tuple []) = .ok () := by
-      unfold Aiur.Generic.Aliases.checkSurfaceType; simp only [List.forIn_nil, bind, Except.bind, pure, Except.pure]
-    have hetF : Aiur.Generic.Aliases.expandType [] .field = .ok .field := by
-      unfold Aiur.Generic.Aliases.expandType; rfl
-    have het0 : Aiur.Generic.Aliases.expandType [] (.tuple []) = .ok (.tuple []) := by
-      unfold Aiur.Generic.Aliases.expandType; simp only [List.mapM_nil, bind, Except.bind, pure, Except.pure]
-    dsimp only [fibQualProg]
-    simp only [List.mapM_cons, List.mapM_nil, Aiur.Generic.Aliases.expandMap,
-      List.map_cons, List.map_nil, List.cons_append, List.nil_append,
-      List.forM, hcsF, hcs0, hetF, het0,
-      bind, Except.bind, pure, Except.pure]
-  rw [he, hm]
-  simp only [List.mapM_nil]
+  rw [hA, hS, hC]
+  simp only [hFns', ht, he, hm, List.mapM_nil, bind, Except.bind, pure, Except.pure]
   cases p
-  simp only at hEnums hStructs hTabs hMaps hAliases hConsts
-  simp only [hEnums, hStructs, hTabs, hMaps, hAliases, hConsts]
+  dsimp only at hA hS hC
+  subst hA hS hC
   rfl
 
-private theorem elaborate_prog_of_pieces {p : Aiur.Generic.Program G}
-    (hAc : Aiur.Generic.Consts.checkAcyclic p = .ok ())
-    (hExp : Aiur.Generic.expandAliases p = .ok p)
-    (hDup1 : Aiur.findDuplicate (p.functions.map (·.name) ++ p.maps.map (·.name)) [] = none)
-    (hDup2 : Aiur.findDuplicate (p.enums.map (·.name)) [] = none)
-    (hStructs : p.structs = [])
-    (hConsts : p.consts = [])
-    (hEnums : p.enums = [{ name := "Prog::E33", constructors := [{ name := "C2", fields := [] }] }])
+private theorem elaborate_withFns (fns : List (Aiur.Generic.Function G))
+    (hAc : Aiur.Generic.Consts.checkAcyclic { fibQualProg with functions := fns } = .ok ())
+    (hExp : Aiur.Generic.expandAliases { fibQualProg with functions := fns } =
+      .ok { fibQualProg with functions := fns })
+    (hDup1 : Aiur.findDuplicate (fns.map (·.name) ++ fibQualProg.maps.map (·.name)) [] = none)
     (hEnumsRest :
       (do
-        let decls ← Aiur.Generic.collectEnums p [] 1024 [] ["Prog::E33"]
+        let decls ← Aiur.Generic.collectEnums { fibQualProg with functions := fns } [] 1024 []
+          ["Prog::E33"]
         (Aiur.checkDeclarations decls).mapError toString) = .ok ())
-    (hFns : ∀ func ∈ p.functions,
+    (hFns : ∀ func ∈ fns,
       Aiur.Generic.checkIdentifier func.name = .ok () ∧
       Aiur.Generic.checkParams func.typeParams = .ok () ∧
       Aiur.findDuplicate (func.params.map Prod.fst) [] = none ∧
-      (func.params.map Prod.snd ++ [func.result]).forM (Aiur.Generic.checkType p func.typeParams) = .ok () ∧
-      Aiur.Generic.elaborateExpr p func.typeParams func.params func.body func.result true = .ok func.body)
-    (hTabs : p.tables = fibQualProg.tables)
+      (func.params.map Prod.snd ++ [func.result]).forM
+        (Aiur.Generic.checkType { fibQualProg with functions := fns } func.typeParams) = .ok () ∧
+      Aiur.Generic.elaborateExpr { fibQualProg with functions := fns } func.typeParams func.params
+        func.body func.result true = .ok func.body)
     (hT0 : ((List.range 256).all fun (x : Nat) =>
-      match Aiur.Generic.elaborateExpr p [] [] (.tuple [.literal (x : G)]) (.tuple [.field]) with
-      | .ok e => exprEq e (.tuple [.literal (x : G)])
-      | .error _ => false) = true)
-    (hT1 : (match Aiur.Generic.elaborateExpr p [] [] (.tuple []) (.tuple []) with
-      | .ok e => exprEq e (.tuple [])
-      | .error _ => false) = true)
-    (hMaps : p.maps = fibQualProg.maps)
-    (hGC : Aiur.Generic.checkGenericCycles p = .ok ())
-    (hIC : Aiur.Generic.checkInlineCycles p = .ok ()) :
-    Aiur.Generic.elaborate p = .ok p := by
+      checkOk (Aiur.Generic.elaborateExpr { fibQualProg with functions := fns } [] []
+          (.tuple [.literal (x : G)]) (.tuple [.field]))
+        (fun e => exprEq e (.tuple [.literal (x : G)]))) = true)
+    (hT1 : checkOk (Aiur.Generic.elaborateExpr { fibQualProg with functions := fns } [] []
+        (.tuple []) (.tuple []))
+      (fun e => exprEq e (.tuple [])) = true)
+    (hGC : Aiur.Generic.checkGenericCycles { fibQualProg with functions := fns } = .ok ())
+    (hIC : Aiur.Generic.checkInlineCycles { fibQualProg with functions := fns } = .ok ()) :
+    Aiur.Generic.elaborate { fibQualProg with functions := fns } =
+      .ok { fibQualProg with functions := fns } := by
+  revert hAc hExp hEnumsRest hFns hT0 hT1 hGC hIC
+  generalize hpDef : ({ fibQualProg with functions := fns } : Aiur.Generic.Program G) = p
+  intro hAc hExp hEnumsRest hFns hT0 hT1 hGC hIC
+  have hFnsEq : p.functions = fns := by rw [← hpDef]
+  have hEnums : p.enums =
+      [{ name := "Prog::E33", constructors := [{ name := "C2", fields := [] }] }] := by
+    rw [← hpDef]; rfl
+  have hStructs : p.structs = [] := by rw [← hpDef]; rfl
+  have hConsts : p.consts = [] := by rw [← hpDef]; rfl
+  have hTabs : p.tables = [
+      ⟨"U8Byte::byte_inputs", .tuple [.field], u8ByteInputExprs⟩,
+      ⟨"U8Byte::byte_units", .tuple [], u8ByteUnitExprs⟩] := by
+    rw [← hpDef]; rfl
+  have hMaps : p.maps = [⟨"U8Byte::check", [("x", .field)], .tuple [],
+      "U8Byte::byte_inputs", "U8Byte::byte_units"⟩] := by
+    rw [← hpDef]; rfl
   have hIdE : Aiur.Generic.checkIdentifier "Prog::E33" = .ok () := checkId_ok rfl (by decide)
   have hIdC : Aiur.Generic.checkIdentifier "C2" = .ok () := checkId_ok rfl (by decide)
   have hIdChk : Aiur.Generic.checkIdentifier "U8Byte::check" = .ok () := checkId_ok rfl (by decide)
-  have hcp0 : Aiur.Generic.checkParams [] = .ok () := rfl
+  have hDup1' : Aiur.findDuplicate (p.functions.map (·.name) ++ p.maps.map (·.name)) [] = none := by
+    rw [hFnsEq, show p.maps = fibQualProg.maps from by rw [← hpDef]]
+    exact hDup1
+  have hDup2 : Aiur.findDuplicate (p.enums.map (·.name)) [] = none := by rw [hEnums]; decide
   have hfdC : Aiur.findDuplicate ["C2"] [] = none := by decide
-  have hsym : (Aiur.Generic.Instance.mk "Prog::E33" []).symbol = "Prog::E33" := rfl
+  have hctF : Aiur.Generic.checkType p [] .field = .ok () := by
+    unfold Aiur.Generic.checkType
+    rfl
+  have hct0 : Aiur.Generic.checkType p [] (.tuple [.field]) = .ok () := by
+    unfold Aiur.Generic.checkType
+    simp only [List.forIn_cons, List.forIn_nil, hctF, bind, Except.bind, pure, Except.pure]
+  have hct1 : Aiur.Generic.checkType p [] (.tuple []) = .ok () := by
+    unfold Aiur.Generic.checkType
+    simp only [List.forIn_nil, bind, Except.bind, pure, Except.pure]
   have hTabsOk :
       (p.tables.mapM fun (t : Aiur.Generic.Table G) => do
         Aiur.Generic.checkType p [] t.rowType
         Aiur.Generic.checkPointerFree p s!"table '{t.name}'" 1024 [] t.rowType
         let rows ← t.rows.mapM fun row => Aiur.Generic.elaborateExpr p [] [] row t.rowType
         return { t with rows }) = .ok p.tables := by
-    have hctF : Aiur.Generic.checkType p [] .field = .ok () := by
-      unfold Aiur.Generic.checkType; rfl
-    have hct0 : Aiur.Generic.checkType p [] (.tuple [.field]) = .ok () := by
-      unfold Aiur.Generic.checkType
-      simp only [List.forIn_cons, List.forIn_nil, hctF, bind, Except.bind, pure, Except.pure]
-    have hct1 : Aiur.Generic.checkType p [] (.tuple []) = .ok () := by
-      unfold Aiur.Generic.checkType; simp only [List.forIn_nil, bind, Except.bind, pure, Except.pure]
-    have hpf0 : Aiur.Generic.checkPointerFree p "table 'U8Byte::byte_inputs'" 1024 [] (.tuple [.field]) = .ok () := rfl
-    have hpf1 : Aiur.Generic.checkPointerFree p "table 'U8Byte::byte_units'" 1024 [] (.tuple []) = .ok () := rfl
+    have hpf0 : Aiur.Generic.checkPointerFree p "table 'U8Byte::byte_inputs'" 1024 []
+        (.tuple [.field]) = .ok () := rfl
+    have hpf1 : Aiur.Generic.checkPointerFree p "table 'U8Byte::byte_units'" 1024 []
+        (.tuple []) = .ok () := rfl
     rw [hTabs]
-    dsimp only [fibQualProg]
     simp only [List.mapM_cons, List.mapM_nil,
       show (toString "table '" ++ toString "U8Byte::byte_inputs" ++ toString "'") =
         "table 'U8Byte::byte_inputs'" from rfl,
@@ -939,14 +960,9 @@ private theorem elaborate_prog_of_pieces {p : Aiur.Generic.Program G}
       List.map_nil, List.append_nil, List.find?, beq_self_eq_true, Aiur.Generic.arguments,
       List.forIn_cons, List.forIn_nil, bind, Except.bind, pure, Except.pure]
     rfl
-  have hc1 : Aiur.Generic.checkType p [] .field = .ok () := by
-    unfold Aiur.Generic.checkType; rfl
-  have hc2 : Aiur.Generic.checkType p [] (.tuple []) = .ok () := by
-    unfold Aiur.Generic.checkType; simp only [List.forIn_nil, bind, Except.bind, pure, Except.pure]
   have hp1 : Aiur.Generic.checkPointerFree p "map 'U8Byte::check'" 1024 [] .field = .ok () := rfl
-  have hp2 : Aiur.Generic.checkPointerFree p "map 'U8Byte::check'" 1024 [] (.tuple []) = .ok () := rfl
-  have hMaps' : p.maps =
-      [⟨"U8Byte::check", [("x", .field)], .tuple [], "U8Byte::byte_inputs", "U8Byte::byte_units"⟩] := hMaps
+  have hp2 : Aiur.Generic.checkPointerFree p "map 'U8Byte::check'" 1024 [] (.tuple []) = .ok () :=
+    rfl
   have hTabsFind1 :
       p.tables.find? (fun (t : Aiur.Generic.Table G) => t.name == "U8Byte::byte_inputs") =
         some ⟨"U8Byte::byte_inputs", .tuple [.field], u8ByteInputExprs⟩ := by
@@ -957,70 +973,68 @@ private theorem elaborate_prog_of_pieces {p : Aiur.Generic.Program G}
     rw [hTabs]; rfl
   unfold Aiur.Generic.elaborate
   simp only [bind, Except.bind, pure, Except.pure] at hTabsOk ⊢
-  rw [hAc]; dsimp only
-  rw [hExp]; dsimp only
-  rw [hDup1]; dsimp only
-  rw [hDup2]; dsimp only
+  rw [hAc]
+  dsimp only
+  rw [hExp]
+  dsimp only
+  rw [hDup1']
+  dsimp only
+  rw [hDup2]
+  dsimp only
+  have hcp0 : Aiur.Generic.checkParams [] = .ok () := rfl
+  have hsym : (Aiur.Generic.Instance.mk "Prog::E33" []).symbol = "Prog::E33" := rfl
   simp only [hStructs, hConsts, List.forIn_nil, pure, Except.pure]
   rw [hEnums]
   simp only [List.forIn_cons, List.forIn_nil, List.map_cons, List.map_nil, List.forM,
-    hIdE, hIdC, hcp0, hfdC,
-    List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
+    hIdE, hIdC, hcp0, hfdC, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
     show ("Prog::E33" == "Field") = false from rfl, hcit, hsym,
     bind, Except.bind, pure, Except.pure]
   cases hcol : Aiur.Generic.collectEnums p [] 1024 [] ["Prog::E33"] with
-  | error e => simp [hcol, bind, Except.bind] at hEnumsRest
-  | ok decls =>
+  | error _ => simp [hcol, bind, Except.bind] at hEnumsRest
+  | ok _ =>
     simp only [hcol, bind, Except.bind] at hEnumsRest ⊢
-    rw [hEnumsRest]; dsimp only
+    rw [hEnumsRest]
+    dsimp only
     rw [mapM_ok_id (xs := p.functions) fun func hmem => by
+      rw [hFnsEq] at hmem
       rcases hFns func hmem with ⟨h1, h2, h3, h4, h5⟩
       simp only [h1, h2, h3, h4, h5]]
     dsimp only
-    rw [hTabsOk]; dsimp only
-    rw [hMaps']
+    rw [hTabsOk]
+    dsimp only
+    rw [hMaps]
     simp only [List.forIn_cons, List.forIn_nil, List.map_cons, List.map_nil,
-      List.cons_append, List.nil_append, List.forM,
-      hIdChk, hTabsFind1, hTabsFind2,
-      show (toString "map '" ++ toString "U8Byte::check" ++ toString "'") = "map 'U8Byte::check'" from rfl,
-      hc1, hc2, hp1, hp2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+      List.cons_append, List.nil_append, List.forM, hIdChk, hTabsFind1, hTabsFind2,
+      show (toString "map '" ++ toString "U8Byte::check" ++ toString "'") =
+        "map 'U8Byte::check'" from rfl,
+      hctF, hct1, hp1, hp2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
       bind, Except.bind, pure, Except.pure]
     have hpEq :
-        ({ functions := p.functions,
-           enums := [{ name := "Prog::E33", constructors := [{ name := "C2", fields := [] }] }],
-           structs := [], tables := p.tables,
-           maps := [⟨"U8Byte::check", [("x", .field)], .tuple [], "U8Byte::byte_inputs", "U8Byte::byte_units"⟩],
+        ({ functions := p.functions
+           enums := [{ name := "Prog::E33", constructors := [{ name := "C2", fields := [] }] }]
+           structs := [], tables := p.tables
+           maps := [⟨"U8Byte::check", [("x", .field)], .tuple [],
+             "U8Byte::byte_inputs", "U8Byte::byte_units"⟩]
            aliases := p.aliases, consts := [] } : Aiur.Generic.Program G) = p := by
-      rw [← hEnums, ← hStructs, ← hMaps', ← hConsts]
-    rw [hpEq, hGC]; dsimp only
+      rw [← hEnums, ← hStructs, ← hMaps, ← hConsts]
+    rw [hpEq, hGC]
+    dsimp only
     rw [hIC]
 
 private theorem elaborate_fibQualProg_ok : Aiur.Generic.elaborate fibQualProg = .ok fibQualProg := by
-  have hIdM : Aiur.Generic.checkIdentifier "Prog::main0" = .ok () := checkId_ok rfl (by decide)
-  have hIdF0 : Aiur.Generic.checkIdentifier "Prog::f0" = .ok () := checkId_ok rfl (by decide)
-  have hIdF1 : Aiur.Generic.checkIdentifier "Prog::f1" = .ok () := checkId_ok rfl (by decide)
-  have hIdU8 : Aiur.Generic.checkIdentifier "Prog::check_u8" = .ok () := checkId_ok rfl (by decide)
-  have hIdU56 : Aiur.Generic.checkIdentifier "Prog::check_u56" = .ok () := checkId_ok rfl (by decide)
   have hExpFns :
-      (fibQualProg.functions.mapM (Aiur.Generic.Aliases.expandFunction fibQualProg.nominals [] [])) =
-        .ok fibQualProg.functions := by
+      (fibQualFns.mapM (Aiur.Generic.Aliases.expandFunction fibQualProg.nominals [] [])) =
+        .ok fibQualFns := by
     have hchk :
         (fibQualFns.all fun (func : Aiur.Generic.Function G) =>
-          match Aiur.Generic.Aliases.expandFunction fibQualProg.nominals [] [] func with
-          | .ok f' => fnEq f' func
-          | .error _ => false) = true := by
+          checkOk (Aiur.Generic.Aliases.expandFunction fibQualProg.nominals [] [] func)
+            (fun f' => fnEq f' func)) = true := by
       decide +kernel
-    have h := mapM_ok_eq (xs := fibQualFns)
-      (f := Aiur.Generic.Aliases.expandFunction fibQualProg.nominals [] []) (g := id) fun func hmem => by
-      have h1 := List.all_eq_true.mp hchk func hmem
-      cases hr : Aiur.Generic.Aliases.expandFunction fibQualProg.nominals [] [] func with
-      | error e => rw [hr] at h1; cases h1
-      | ok f' => rw [hr] at h1; exact congrArg Except.ok (fnEq_sound h1)
-    change (fibQualFns.mapM (Aiur.Generic.Aliases.expandFunction fibQualProg.nominals [] [])) = .ok fibQualFns
-    simpa only [List.map_id] using h
+    exact mapM_ok_id fun func hmem =>
+      checkOk_eq_ok (List.all_eq_true.mp hchk func hmem) fun _ => fnEq_sound
   have hExp : Aiur.Generic.expandAliases fibQualProg = .ok fibQualProg :=
-    expandAliases_of_pieces hExpFns rfl rfl rfl rfl rfl rfl
-  have hFnsOk : ∀ func ∈ fibQualProg.functions,
+    expandAliases_withFns fibQualFns hExpFns
+  have hFnsOk : ∀ func ∈ fibQualFns,
       Aiur.Generic.checkIdentifier func.name = .ok () ∧
       Aiur.Generic.checkParams func.typeParams = .ok () ∧
       Aiur.findDuplicate (func.params.map Prod.fst) [] = none ∧
@@ -1028,64 +1042,45 @@ private theorem elaborate_fibQualProg_ok : Aiur.Generic.elaborate fibQualProg = 
         (Aiur.Generic.checkType fibQualProg func.typeParams) = .ok () ∧
       Aiur.Generic.elaborateExpr fibQualProg func.typeParams func.params func.body func.result true =
         .ok func.body := by
+    have hall : (fibQualFns.all fun (fn0 : Aiur.Generic.Function G) =>
+        checkOk (do
+          Aiur.Generic.checkParams fn0.typeParams
+          if let some n := Aiur.findDuplicate (fn0.params.map Prod.fst) [] then
+            throw s!"duplicate parameter '{n}'"
+          (fn0.params.map Prod.snd ++ [fn0.result]).forM
+            (Aiur.Generic.checkType fibQualProg fn0.typeParams))
+          (fun _ => true)) = true := by decide +kernel
     intro func hmem
-    have hbody := elaborate_fibQualProg_fn_all func hmem
     have h1 : Aiur.Generic.checkIdentifier func.name = .ok () := by
-      dsimp only [fibQualProg, fibQualFns, fibQualFnsNat] at hmem
+      dsimp only [fibQualFns, fibQualFnsNat] at hmem
       simp only [List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at hmem
-      rcases hmem with ⟨f0, rfl | rfl | rfl | rfl | rfl, rfl⟩
-      · exact hIdM
-      · exact hIdF0
-      · exact hIdF1
-      · exact hIdU8
-      · exact hIdU56
-    have h2 : (do
-        Aiur.Generic.checkParams func.typeParams
-        if let some n := Aiur.findDuplicate (func.params.map Prod.fst) [] then
-          throw s!"duplicate parameter '{n}'"
-        (func.params.map Prod.snd ++ [func.result]).forM
-          (Aiur.Generic.checkType fibQualProg func.typeParams)) = .ok () := by
-      have hall : (fibQualFns.all fun (fn0 : Aiur.Generic.Function G) =>
-          match (do
-            Aiur.Generic.checkParams fn0.typeParams
-            if let some n := Aiur.findDuplicate (fn0.params.map Prod.fst) [] then
-              throw s!"duplicate parameter '{n}'"
-            (fn0.params.map Prod.snd ++ [fn0.result]).forM
-              (Aiur.Generic.checkType fibQualProg fn0.typeParams)) with
-          | .ok () => true | .error _ => false) = true := by decide +kernel
-      have hfn := List.all_eq_true.mp hall func hmem
-      cases hr : (do
-        Aiur.Generic.checkParams func.typeParams
-        if let some n := Aiur.findDuplicate (func.params.map Prod.fst) [] then
-          throw s!"duplicate parameter '{n}'"
-        (func.params.map Prod.snd ++ [func.result]).forM
-          (Aiur.Generic.checkType fibQualProg func.typeParams)) with
-      | ok u => cases u; rfl
-      | error e => rw [hr] at hfn; cases hfn
+      rcases hmem with ⟨_, rfl | rfl | rfl | rfl | rfl, rfl⟩
+      all_goals exact checkId_ok rfl (by decide)
+    have h2 := checkOk_unit (List.all_eq_true.mp hall func hmem)
     simp only [bind, Except.bind] at h2
     cases hp : Aiur.Generic.checkParams func.typeParams with
-    | error e => rw [hp] at h2; cases h2
+    | error _ =>
+      rw [hp] at h2
+      cases h2
     | ok u =>
       cases u
       rw [hp] at h2
       cases hd : Aiur.findDuplicate (func.params.map Prod.fst) [] with
-      | some n => rw [hd] at h2; cases h2
+      | some _ =>
+        rw [hd] at h2
+        cases h2
       | none =>
         rw [hd] at h2
-        exact ⟨h1, rfl, rfl, h2, hbody⟩
-  refine elaborate_prog_of_pieces
-    (by decide +kernel) hExp
-    (by decide) (by decide) rfl rfl rfl (by decide +kernel) hFnsOk rfl
-    (by decide +kernel) (by decide +kernel) rfl (by decide +kernel) (by decide +kernel)
+        exact ⟨h1, rfl, rfl, h2, elaborate_fibQualProg_fn_all func hmem⟩
+  exact elaborate_withFns fibQualFns (by decide +kernel) hExp (by decide) (by decide +kernel)
+    hFnsOk (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 private theorem elaborate_fibQualProg_static_ok :
     Aiur.Generic.elaborate { fibQualProg with functions := [] } =
       .ok { fibQualProg with functions := [] } :=
-  elaborate_prog_of_pieces
-    (by decide +kernel)
-    (expandAliases_of_pieces rfl rfl rfl rfl rfl rfl rfl)
-    (by decide) (by decide) rfl rfl rfl (by decide +kernel) (fun _ h => nomatch h) rfl
-    (by decide +kernel) (by decide +kernel) rfl (by decide +kernel) (by decide +kernel)
+  elaborate_withFns [] (by decide +kernel) (expandAliases_withFns [] rfl) (by decide)
+    (by decide +kernel) (fun _ h => nomatch h) (by decide +kernel) (by decide +kernel)
+    (by decide +kernel) (by decide +kernel)
 
 theorem fibGenericPrepare_ok : Aiur.Generic.prepare fibQualProg = .ok fibSource := by
   unfold Aiur.Generic.prepare
@@ -1099,21 +1094,20 @@ theorem fibGenericPrepare_ok : Aiur.Generic.prepare fibQualProg = .ok fibSource 
     unfold Aiur.Generic.prepareTemplates
     have hEC : Aiur.Generic.expandConsts { fibQualProg with functions := [] } =
         .ok { fibQualProg with functions := [] } := by
-      have hc0 : (u8ByteInputExprs.mapM (Aiur.Generic.Consts.expandExpr [] [])) = .ok u8ByteInputExprs := by
-        have h := mapM_ok_eq (xs := u8ByteInputExprs) (f := Aiur.Generic.Consts.expandExpr [] []) (g := id) fun r hr => by
-          simp only [u8ByteInputExprs, List.mem_map] at hr
-          obtain ⟨x, _, rfl⟩ := hr
+      have hc0 : (u8ByteInputExprs.mapM (Aiur.Generic.Consts.expandExpr [] [])) =
+          .ok u8ByteInputExprs :=
+        mapM_u8Inputs_id fun _ _ => by
           simp only [Aiur.Generic.Consts.expandExpr, List.mapM_cons, List.mapM_nil,
-            bind, Except.bind, pure, Except.pure, id]
-        simpa only [List.map_id] using h
-      have hc1 : (u8ByteUnitExprs.mapM (Aiur.Generic.Consts.expandExpr [] [])) = .ok u8ByteUnitExprs := by
-        have h := mapM_ok_eq (xs := u8ByteUnitExprs) (f := Aiur.Generic.Consts.expandExpr [] []) (g := id) fun r hr => by
-          simp only [u8ByteUnitExprs, List.mem_replicate] at hr
-          rw [hr.2]
-          simp only [Aiur.Generic.Consts.expandExpr, List.mapM_nil, bind, Except.bind, pure, Except.pure, id]
-        simpa only [List.map_id] using h
-      have hcd : Aiur.Generic.Consts.checkDeclarations { fibQualProg with functions := [] } = .ok () := by decide
-      have hrd : Aiur.Generic.Consts.resolveDeclarations { fibQualProg with functions := [] } = .ok [] := by
+            bind, Except.bind, pure, Except.pure]
+      have hc1 : (u8ByteUnitExprs.mapM (Aiur.Generic.Consts.expandExpr [] [])) =
+          .ok u8ByteUnitExprs :=
+        mapM_u8Units_id (by
+          simp only [Aiur.Generic.Consts.expandExpr, List.mapM_nil,
+            bind, Except.bind, pure, Except.pure])
+      have hcd : Aiur.Generic.Consts.checkDeclarations { fibQualProg with functions := [] } =
+          .ok () := by decide
+      have hrd : Aiur.Generic.Consts.resolveDeclarations { fibQualProg with functions := [] } =
+          .ok [] := by
         unfold Aiur.Generic.Consts.resolveDeclarations
         simp only [hcd, bind, Except.bind]
         rfl
@@ -1123,39 +1117,25 @@ theorem fibGenericPrepare_ok : Aiur.Generic.prepare fibQualProg = .ok fibSource 
       dsimp only [fibQualProg]
       simp only [List.mapM_cons, List.mapM_nil, hc0, hc1, bind, Except.bind, pure, Except.pure]
     simp only [bind, Except.bind, pure, Except.pure]
-    rw [hEC]; dsimp only
-    rw [elaborate_fibQualProg_static_ok]; dsimp only
+    rw [hEC]
+    dsimp only
+    rw [elaborate_fibQualProg_static_ok]
     rfl
-  have hSP : Aiur.Generic.staticProgram { fibQualProg with functions := [] } = .ok fibStaticTables := by
+  have hSP : Aiur.Generic.staticProgram { fibQualProg with functions := [] } =
+      .ok fibStaticTables := by
     unfold Aiur.Generic.staticProgram
     have hrows0 :
-        (u8ByteInputExprs.mapM Aiur.Generic.constantOfSource) = .ok u8ByteInputRows := by
-      have h := mapM_ok_eq
-        (xs := u8ByteInputExprs)
-        (f := Aiur.Generic.constantOfSource)
-        (g := fun e => match e with | .tuple [.literal v] => .tuple [.field v] | _ => .tuple [])
-        (by
-          intro row hmem
-          simp only [u8ByteInputExprs, List.mem_map] at hmem
-          obtain ⟨x, _, rfl⟩ := hmem
-          simp only [Aiur.Generic.constantOfSource, List.mapM_cons, List.mapM_nil,
-            bind, Except.bind, pure, Except.pure])
-      rw [h]
-      simp only [u8ByteInputExprs, u8ByteInputRows, List.map_map, Function.comp_def]
+        (u8ByteInputExprs.mapM Aiur.Generic.constantOfSource) = .ok u8ByteInputRows :=
+      mapM_u8Inputs_eq fun _ _ => by
+        simp only [Aiur.Generic.constantOfSource, List.mapM_cons, List.mapM_nil,
+          bind, Except.bind, pure, Except.pure]
     have hrows1 :
-        (u8ByteUnitExprs.mapM Aiur.Generic.constantOfSource) = .ok u8ByteUnitRows := by
-      have h := mapM_ok_eq
-        (xs := u8ByteUnitExprs)
-        (f := Aiur.Generic.constantOfSource)
-        (g := fun _ => (Aiur.Value.tuple [] : Aiur.Constant G))
-        (by
-          intro row hmem
-          simp only [u8ByteUnitExprs, List.mem_replicate] at hmem
-          rw [hmem.2]
-          simp only [Aiur.Generic.constantOfSource, List.mapM_nil, bind, Except.bind, pure, Except.pure])
-      rw [h]
-      simp only [u8ByteUnitExprs, u8ByteUnitRows, List.map_replicate]
-    have hce : Aiur.Generic.collectEnums { fibQualProg with functions := [] } [] 1024 [] [] = .ok [] := rfl
+        (u8ByteUnitExprs.mapM Aiur.Generic.constantOfSource) = .ok u8ByteUnitRows :=
+      mapM_u8Units_eq (by
+        simp only [Aiur.Generic.constantOfSource, List.mapM_nil,
+          bind, Except.bind, pure, Except.pure])
+    have hce : Aiur.Generic.collectEnums { fibQualProg with functions := [] } [] 1024 [] [] =
+        .ok [] := rfl
     dsimp only [fibQualProg, fibStaticTables]
     simp only [List.mapM_cons, List.mapM_nil, hrows0, hrows1,
       List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
@@ -1163,14 +1143,24 @@ theorem fibGenericPrepare_ok : Aiur.Generic.prepare fibQualProg = .ok fibSource 
       bind, Except.bind, pure, Except.pure]
     change (match Aiur.Generic.collectEnums { fibQualProg with functions := [] } [] 1024 [] [] with
       | Except.error err => Except.error err
-      | Except.ok enums => Except.ok { functions := [], enums := enums, tables := fibStaticTables.tables, maps := fibStaticTables.maps }) =
+      | Except.ok enums =>
+        Except.ok ({
+          functions := []
+          enums := enums
+          tables := fibStaticTables.tables
+          maps := fibStaticTables.maps } : Aiur.Program G)) =
       Except.ok fibStaticTables
-    rw [hce]; rfl
+    rw [hce]
+    rfl
   simp only [bind, Except.bind, pure, Except.pure] at hLoad ⊢
-  rw [elaborate_fibQualProg_ok]; dsimp only
-  rw [hLoad]; dsimp only
-  rw [hPT]; dsimp only
-  rw [hSP]; dsimp only
+  rw [elaborate_fibQualProg_ok]
+  dsimp only
+  rw [hLoad]
+  dsimp only
+  rw [hPT]
+  dsimp only
+  rw [hSP]
+  dsimp only
   simp only [fibStaticTables_tc, ↓reduceDIte]
   rfl
 
@@ -1224,50 +1214,36 @@ private def fibU8Lookup : Modules.Access → String → Except String String
 
 private theorem fib_u8_relocated :
     Modules.rewrite (Modules.Ref.mk "U8Byte" []).symbol fibU8Lookup
-      (TypedLower.u8ByteProgram.map Nat.cast : Aiur.Generic.Program G) = Except.ok fibU8ProgQual := by
+      (TypedLower.u8ByteProgram.map Nat.cast : Aiur.Generic.Program G) =
+      Except.ok fibU8ProgQual := by
   have hmap0 :
       (List.map (Aiur.Generic.Expr.map (Nat.cast : Nat → G))
-        (List.map (fun (x : Nat) => (Aiur.Generic.Expr.tuple [.literal x] : Aiur.Generic.Expr Nat)) (List.range 256))) =
-      u8ByteInputExprs := by
-    simp only [u8ByteInputExprs, List.map_map, Function.comp_def, Aiur.Generic.Expr.map, List.map_cons, List.map_nil]
+        (List.map (fun (x : Nat) => (Aiur.Generic.Expr.tuple [.literal x] : Aiur.Generic.Expr Nat))
+          (List.range 256))) = u8ByteInputExprs := by
+    simp only [u8ByteInputExprs, List.map_map, Function.comp_def, Aiur.Generic.Expr.map,
+      List.map_cons, List.map_nil]
   have hmap1 :
       (List.map (Aiur.Generic.Expr.map (Nat.cast : Nat → G))
         (List.replicate 256 (Aiur.Generic.Expr.tuple [] : Aiur.Generic.Expr Nat))) =
       u8ByteUnitExprs := by
     simp only [u8ByteUnitExprs, List.map_replicate, Aiur.Generic.Expr.map, List.map_nil]
   have hre0 :
-      (u8ByteInputExprs.mapM (Modules.reexpr fibU8Lookup [])) =
-      Except.ok u8ByteInputExprs := by
-    have h := mapM_ok_eq
-      (xs := u8ByteInputExprs)
-      (f := Modules.reexpr fibU8Lookup [])
-      (g := id)
-      (by
-        intro r hr
-        simp only [u8ByteInputExprs, List.mem_map] at hr
-        obtain ⟨x, _, rfl⟩ := hr
-        simp only [Modules.reexpr, List.attach_cons, List.attach_nil, List.map_nil,
-          List.mapM_cons, List.mapM_nil, bind, Except.bind, pure, Except.pure, id])
-    simpa only [List.map_id] using h
+      (u8ByteInputExprs.mapM (Modules.reexpr fibU8Lookup [])) = Except.ok u8ByteInputExprs :=
+    mapM_u8Inputs_id fun _ _ => by
+      simp only [Modules.reexpr, List.attach_cons, List.attach_nil, List.map_nil,
+        List.mapM_cons, List.mapM_nil, bind, Except.bind, pure, Except.pure]
   have hre1 :
-      (u8ByteUnitExprs.mapM (Modules.reexpr fibU8Lookup [])) =
-      Except.ok u8ByteUnitExprs := by
-    have h := mapM_ok_eq
-      (xs := u8ByteUnitExprs)
-      (f := Modules.reexpr fibU8Lookup [])
-      (g := id)
-      (by
-        intro r hr
-        simp only [u8ByteUnitExprs, List.mem_replicate] at hr
-        rw [hr.2]
-        simp only [Modules.reexpr, List.attach_nil, List.mapM_nil, bind, Except.bind, pure, Except.pure, id])
-    simpa only [List.map_id] using h
+      (u8ByteUnitExprs.mapM (Modules.reexpr fibU8Lookup [])) = Except.ok u8ByteUnitExprs :=
+    mapM_u8Units_id (by
+      simp only [Modules.reexpr, List.attach_nil, List.mapM_nil,
+        bind, Except.bind, pure, Except.pure])
   have hrtF : Modules.retype (fibU8Lookup .type) .field = .ok .field := by
-    unfold Modules.retype; rfl
+    unfold Modules.retype
+    rfl
   have hrt0 : Modules.retype (fibU8Lookup .type) (.tuple [.field]) = .ok (.tuple [.field]) := by
     unfold Modules.retype
-    simp only [List.attach_cons, List.attach_nil, List.map_nil, List.mapM_cons, List.mapM_nil, hrtF,
-      bind, Except.bind, pure, Except.pure]
+    simp only [List.attach_cons, List.attach_nil, List.map_nil, List.mapM_cons, List.mapM_nil,
+      hrtF, bind, Except.bind, pure, Except.pure]
   have hrt1 : Modules.retype (fibU8Lookup .type) (.tuple []) = .ok (.tuple []) := by
     unfold Modules.retype
     simp only [List.attach_nil, List.mapM_nil, bind, Except.bind, pure, Except.pure]
@@ -1471,30 +1447,25 @@ def fibPreparedMod (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) : Modules.P
   ⟨⟨fibAssembly hRefRefl, fibSource, fibGenericPrepare_ok⟩, [fibMainSelection hRefRefl]⟩
 
 private theorem u8Byte_lookupMap_ok {b : Nat} (hb : b < 256) :
-    Aiur.lookupMap (Address := Nat) fibSource.tables "U8Byte::check" [.field (b : G)] = .ok (.tuple []) := by
-  unfold Aiur.lookupMap
-  dsimp only [fibSource, fibStaticTables, Aiur.Program.findMap?, List.find?]
-  simp only [beq_self_eq_true, List.length_singleton, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
-    List.zip_cons_cons, List.zip_nil_right, List.forIn_cons, List.forIn_nil,
-    Aiur.Value.type, Aiur.Value.wellFormed, ne_eq, not_true_eq_false, Bool.not_true,
-    bind, Except.bind, pure, Except.pure]
-  have hconst : (Aiur.Value.tuple [.field (b : G)] : Aiur.Value G Nat).toConstant? =
-      some (.tuple [.field (b : G)]) := by
-    simp only [Aiur.Value.toConstant?, List.mapM_cons, List.mapM_nil, bind, Option.bind, pure,
-      Functor.map, Option.map]
-  have hrows :
-      fibStaticTables.mapRows
-        { name := "U8Byte::check", params := [("x", .field)], result := .tuple [],
-          input := "U8Byte::byte_inputs", output := "U8Byte::byte_units" } =
-      u8ByteInputRows.zip u8ByteUnitRows := by
+    Aiur.lookupMap (Address := Nat) fibSource.tables "U8Byte::check" [.field (b : G)] =
+      .ok (.tuple []) := by
+  let chkMap : Aiur.MapDecl :=
+    { name := "U8Byte::check", params := [("x", .field)], result := .tuple [],
+      input := "U8Byte::byte_inputs", output := "U8Byte::byte_units" }
+  have hfindMap : fibStaticTables.findMap? "U8Byte::check" = some chkMap := rfl
+  have hrows : fibStaticTables.mapRows chkMap = u8ByteInputRows.zip u8ByteUnitRows := by
     unfold Aiur.Program.mapRows Aiur.Program.findTable?
-    dsimp only [fibStaticTables, List.find?]
-    simp only [beq_self_eq_true, show ("U8Byte::byte_inputs" == "U8Byte::byte_units") = false from rfl]
-  have hmemZip : ((Aiur.Value.tuple [.field (b : G)] : Aiur.Constant G), (Aiur.Value.tuple [] : Aiur.Constant G)) ∈
-      u8ByteInputRows.zip u8ByteUnitRows := by
+    dsimp only [fibStaticTables, chkMap, List.find?]
+    simp only [beq_self_eq_true,
+      show ("U8Byte::byte_inputs" == "U8Byte::byte_units") = false from rfl]
+  have hmemZip :
+      ((Aiur.Value.tuple [.field (b : G)] : Aiur.Constant G),
+        (Aiur.Value.tuple [] : Aiur.Constant G)) ∈
+        u8ByteInputRows.zip u8ByteUnitRows := by
     have hlen : b < (u8ByteInputRows.zip u8ByteUnitRows).length := by
       simp only [List.length_zip, u8ByteInputRows, u8ByteUnitRows, List.length_map,
-        List.length_range, List.length_replicate, Nat.min_self]; exact hb
+        List.length_range, List.length_replicate, Nat.min_self]
+      exact hb
     have hget : (u8ByteInputRows.zip u8ByteUnitRows)[b]'hlen =
         (.tuple [.field (b : G)], .tuple []) := by
       simp only [List.getElem_zip, u8ByteInputRows, u8ByteUnitRows, List.getElem_map,
@@ -1502,41 +1473,37 @@ private theorem u8Byte_lookupMap_ok {b : Nat} (hb : b < 256) :
     rw [← hget]
     exact List.getElem_mem hlen
   have hfind :
-      (u8ByteInputRows.zip u8ByteUnitRows).find? (fun row => decide (row.1 = .tuple [.field (b : G)])) =
+      (u8ByteInputRows.zip u8ByteUnitRows).find?
+        (fun row => decide (row.1 = .tuple [.field (b : G)])) =
         some (.tuple [.field (b : G)], .tuple []) := by
     cases hf : (u8ByteInputRows.zip u8ByteUnitRows).find?
         (fun row => decide (row.1 = .tuple [.field (b : G)])) with
     | none =>
-      exfalso
       have hnone := List.find?_eq_none.mp hf _ hmemZip
       simp at hnone
     | some pair =>
       have hmem := List.mem_of_find?_eq_some hf
-      have hpred := List.find?_some (p := fun row : Aiur.Constant G × Aiur.Constant G =>
-        decide (row.1 = .tuple [.field (b : G)])) hf
-      have h1 : pair.1 = .tuple [.field (b : G)] := of_decide_eq_true hpred
+      have h1 : pair.1 = .tuple [.field (b : G)] :=
+        of_decide_eq_true (List.find?_some (p := fun row : Aiur.Constant G × Aiur.Constant G =>
+          decide (row.1 = .tuple [.field (b : G)])) hf)
       have h2mem := (List.of_mem_zip hmem).2
       simp only [u8ByteUnitRows, List.mem_replicate] at h2mem
       rcases pair with ⟨p1, p2⟩
       dsimp only at h1 h2mem
       rw [h1, h2mem.2]
-  rw [hconst]
+  have hconst : (Aiur.Value.tuple [.field (b : G)] : Aiur.Value G Nat).toConstant? =
+      some (.tuple [.field (b : G)]) := by
+    simp only [Aiur.Value.toConstant?, List.mapM_cons, List.mapM_nil, bind, Option.bind, pure,
+      Functor.map, Option.map]
+  unfold Aiur.lookupMap
+  dsimp only [fibSource]
+  rw [hfindMap]
   dsimp only
-  have hrows' :
-      Aiur.Program.mapRows
-        { functions := [], enums := [],
-          tables := [
-            { name := "U8Byte::byte_inputs", rowType := .tuple [.field], rows := u8ByteInputRows },
-            { name := "U8Byte::byte_units", rowType := .tuple [], rows := u8ByteUnitRows }
-          ],
-          maps := [
-            { name := "U8Byte::check", params := [("x", .field)], result := .tuple [],
-              input := "U8Byte::byte_inputs", output := "U8Byte::byte_units" }
-          ] }
-        { name := "U8Byte::check", params := [("x", .field)], result := .tuple [],
-          input := "U8Byte::byte_inputs", output := "U8Byte::byte_units" } =
-      u8ByteInputRows.zip u8ByteUnitRows := hrows
-  rw [hrows', hfind]
+  simp only [chkMap, List.length_singleton, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+    List.zip_cons_cons, List.zip_nil_right, List.forIn_cons, List.forIn_nil,
+    Aiur.Value.type, Aiur.Value.wellFormed, ne_eq, not_true_eq_false, Bool.not_true,
+    bind, Except.bind, pure, Except.pure, hconst]
+  rw [show fibStaticTables.mapRows chkMap = u8ByteInputRows.zip u8ByteUnitRows from hrows, hfind]
   simp only [Aiur.Value.hasType, Aiur.Value.type, Aiur.Value.wellFormed,
     List.map_nil, List.all_nil, decide_true, Bool.and_self,
     Bool.not_true, Bool.false_eq_true, ↓reduceIte]
@@ -1670,97 +1637,73 @@ private theorem fib_prep_expr_all :
       .ok (fibQualProg.functions[2]).body) ∧
     (Generic.Preparation.expression fibQualProg 1 [] (fibQualProg.functions[4]).body =
       .ok (fibQualProg.functions[4]).body) := by
-  change
-    (Generic.Preparation.expression fibQualProg 1 [] (fibQualFns[0]).body = .ok (fibQualFns[0]).body) ∧
-    (Generic.Preparation.expression fibQualProg 1 [] (fibQualFns[1]).body = .ok (fibQualFns[1]).body) ∧
-    (Generic.Preparation.expression fibQualProg 1 [] (fibQualFns[2]).body = .ok (fibQualFns[2]).body) ∧
-    (Generic.Preparation.expression fibQualProg 1 [] (fibQualFns[4]).body = .ok (fibQualFns[4]).body)
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · simp [fibQualFns, fibQualFnsNat, Aiur.Generic.Expr.map,
-      Aiur.Generic.Pattern.map, Generic.Preparation.expression, Generic.Preparation.pattern,
-      pure, Except.pure, bind, Except.bind]
-  · simp [fibQualFns, fibQualFnsNat, Aiur.Generic.Expr.map,
-      Generic.Preparation.expression, pure, Except.pure, bind, Except.bind]
-  · simp [fibQualFns, fibQualFnsNat, Aiur.Generic.Expr.map,
-      Aiur.Generic.Pattern.map, Generic.Preparation.expression, Generic.Preparation.pattern,
-      pure, Except.pure, bind, Except.bind]
-  · simp [fibQualFns, fibQualFnsNat, fibCheckU56GenericBody,
-      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-      Generic.Preparation.expression, Generic.Preparation.pattern, Generic.Builtin.subst,
-      pure, Except.pure, bind, Except.bind]
+  simp [fibQualProg, fibQualFns, fibQualFnsNat, fibCheckU56GenericBody,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+    Generic.Preparation.expression, Generic.Preparation.pattern, Generic.Builtin.subst,
+    pure, Except.pure, bind, Except.bind]
 
 private theorem fib_ctrl_all :
-    (Generic.ControlLower.function (fibQualProg.functions[0]).body ((fibQualProg.functions[0]).params.map Prod.fst) =
+    (Generic.ControlLower.function (fibQualProg.functions[0]).body
+      ((fibQualProg.functions[0]).params.map Prod.fst) =
       .ok (fibQualProg.functions[0]).body) ∧
-    (Generic.ControlLower.function (fibQualProg.functions[1]).body ((fibQualProg.functions[1]).params.map Prod.fst) =
+    (Generic.ControlLower.function (fibQualProg.functions[1]).body
+      ((fibQualProg.functions[1]).params.map Prod.fst) =
       .ok (fibQualProg.functions[1]).body) ∧
-    (Generic.ControlLower.function (fibQualProg.functions[2]).body ((fibQualProg.functions[2]).params.map Prod.fst) =
+    (Generic.ControlLower.function (fibQualProg.functions[2]).body
+      ((fibQualProg.functions[2]).params.map Prod.fst) =
       .ok (fibQualProg.functions[2]).body) ∧
-    (Generic.ControlLower.function (fibQualProg.functions[4]).body ((fibQualProg.functions[4]).params.map Prod.fst) =
+    (Generic.ControlLower.function (fibQualProg.functions[4]).body
+      ((fibQualProg.functions[4]).params.map Prod.fst) =
       .ok (fibQualProg.functions[4]).body) := by
-  change
-    (Generic.ControlLower.function (fibQualFns[0]).body ((fibQualFns[0]).params.map Prod.fst) = .ok (fibQualFns[0]).body) ∧
-    (Generic.ControlLower.function (fibQualFns[1]).body ((fibQualFns[1]).params.map Prod.fst) = .ok (fibQualFns[1]).body) ∧
-    (Generic.ControlLower.function (fibQualFns[2]).body ((fibQualFns[2]).params.map Prod.fst) = .ok (fibQualFns[2]).body) ∧
-    (Generic.ControlLower.function (fibQualFns[4]).body ((fibQualFns[4]).params.map Prod.fst) = .ok (fibQualFns[4]).body)
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · simp [fibQualFns, fibQualFnsNat, Aiur.Generic.Expr.map,
-      Generic.ControlLower.function, Generic.ControlLower.hasControl, pure, Except.pure]
-  · simp [fibQualFns, fibQualFnsNat, Aiur.Generic.Expr.map,
-      Generic.ControlLower.function, Generic.ControlLower.hasControl, pure, Except.pure]
-  · simp [fibQualFns, fibQualFnsNat, Aiur.Generic.Expr.map,
-      Generic.ControlLower.function, Generic.ControlLower.hasControl, pure, Except.pure]
-  · simp [fibQualFns, fibQualFnsNat, fibCheckU56GenericBody,
-      Aiur.Generic.Expr.map,
-      Generic.ControlLower.function, Generic.ControlLower.hasControl, pure, Except.pure]
+  simp [fibQualProg, fibQualFns, fibQualFnsNat, fibCheckU56GenericBody, Aiur.Generic.Expr.map,
+    Generic.ControlLower.function, Generic.ControlLower.hasControl, pure, Except.pure]
 
 private theorem fib_lowerSafe_all :
     ((fibQualProg.functions[0]).body.lowerSafe []) ∧
     ((fibQualProg.functions[1]).body.lowerSafe []) ∧
     ((fibQualProg.functions[2]).body.lowerSafe []) ∧
     ((fibQualProg.functions[4]).body.lowerSafe []) := by
-  change
-    ((fibQualFns[0]).body.lowerSafe []) ∧
-    ((fibQualFns[1]).body.lowerSafe []) ∧
-    ((fibQualFns[2]).body.lowerSafe []) ∧
-    ((fibQualFns[4]).body.lowerSafe [])
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · simp [fibQualFns, fibQualFnsNat, Aiur.Generic.Expr.map,
-      Aiur.Generic.Pattern.map, Generic.Expr.lowerSafe, Generic.PatternLowering.LetSafe,
-      Generic.Pattern.toCore?]
-  · simp [fibQualFns, fibQualFnsNat, Aiur.Generic.Expr.map,
-      Generic.Expr.lowerSafe]
-  · simp [fibQualFns, fibQualFnsNat, Aiur.Generic.Expr.map,
-      Aiur.Generic.Pattern.map, Generic.Expr.lowerSafe, Generic.PatternLowering.LetSafe,
-      Generic.PatternLowering.MatchSafe, Generic.Pattern.toCore?]
-  · simp [fibQualFns, fibQualFnsNat, fibCheckU56GenericBody,
-      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-      Generic.Expr.lowerSafe, Generic.PatternLowering.LetSafe, Generic.Pattern.toCore?]
+  simp [fibQualProg, fibQualFns, fibQualFnsNat, fibCheckU56GenericBody,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, Generic.Expr.lowerSafe,
+    Generic.PatternLowering.LetSafe, Generic.PatternLowering.MatchSafe, Generic.Pattern.toCore?]
 
 private theorem fib_lowerBody_all :
     ((fibQualProg.functions[0]).body.lower [] = fibMain0Core.body) ∧
     ((fibQualProg.functions[1]).body.lower [] = fibF0Core.body) ∧
     ((fibQualProg.functions[2]).body.lower [] = fibF1Core.body) ∧
     ((fibQualProg.functions[4]).body.lower [] = fibCheckU56Core.body) := by
-  change
-    ((fibQualFns[0]).body.lower [] = fibMain0Core.body) ∧
-    ((fibQualFns[1]).body.lower [] = fibF0Core.body) ∧
-    ((fibQualFns[2]).body.lower [] = fibF1Core.body) ∧
-    ((fibQualFns[4]).body.lower [] = fibCheckU56Core.body)
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · simp [fibQualFns, fibQualFnsNat, fibMain0Core,
-      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, Generic.Expr.lower,
-      Generic.PatternLowering.lowerLet, Generic.Pattern.toCore?, Generic.Instance.symbol]
-  · simp [fibQualFns, fibQualFnsNat, fibF0Core,
-      Aiur.Generic.Expr.map, Generic.Expr.lower, Generic.Instance.symbol]
-  · simp [fibQualFns, fibQualFnsNat, fibF1Core,
-      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, Generic.Expr.lower,
-      Generic.PatternLowering.lowerLet, Generic.PatternLowering.lowerMatch,
-      Generic.Pattern.toCore?, Generic.Instance.symbol]
-  · simp [fibQualFns, fibQualFnsNat, fibCheckU56GenericBody, fibCheckU56Core,
-      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-      Generic.Expr.lower, Generic.PatternLowering.lowerLet, Generic.Pattern.toCore?,
-      Generic.BuiltinLowering.expression, Generic.Instance.symbol, Generic.Ty.toCore]
+  simp [fibQualProg, fibQualFns, fibQualFnsNat, fibCheckU56GenericBody,
+    fibMain0Core, fibF0Core, fibF1Core, fibCheckU56Core,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, Generic.Expr.lower,
+    Generic.PatternLowering.lowerLet, Generic.PatternLowering.lowerMatch,
+    Generic.Pattern.toCore?, Generic.BuiltinLowering.expression,
+    Generic.Instance.symbol, Generic.Ty.toCore]
+
+private theorem fib_compilerFunction_one {nm pnm : String} {i : Nat}
+    {hi : i < fibQualProg.functions.length} (resTy : Aiur.Generic.Ty) {core : Aiur.Function G}
+    (hof : Generic.Instance.ofSymbol nm = .ok ⟨nm, []⟩)
+    (hfind : fibQualProg.findFunction? nm = some fibQualProg.functions[i])
+    (harg : Generic.arguments fibQualProg.functions[i].typeParams [] = .ok [])
+    (hprep : Generic.Preparation.expression fibQualProg 1 [] fibQualProg.functions[i].body =
+      .ok fibQualProg.functions[i].body)
+    (hctrl : Generic.ControlLower.function fibQualProg.functions[i].body
+      (fibQualProg.functions[i].params.map Prod.fst) = .ok fibQualProg.functions[i].body)
+    (hsafe : fibQualProg.functions[i].body.lowerSafe [])
+    (hbody : fibQualProg.functions[i].body.lower [] = core.body)
+    (hparams : fibQualProg.functions[i].params = [(pnm, .field)])
+    (hres : fibQualProg.functions[i].result = resTy)
+    (hcore : ({ name := (Generic.Instance.mk nm []).symbol
+                params := [(pnm, (Generic.Ty.subst [] .field).toCore)]
+                result := (Generic.Ty.subst [] resTy).toCore
+                body := core.body } : Aiur.Function G) = core) :
+    fibSource.compilerFunction? nm = some core := by
+  have hc : fibQualProg.consts.length + 1 = 1 := rfl
+  unfold Generic.Source.compilerFunction? Generic.Preparation.function
+  simp only [fibSource, hof, bind, Except.bind, hfind, hc, harg, hprep, hctrl,
+    decide_eq_true hsafe, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hbody,
+    pure, Except.pure, Except.toOption]
+  simp only [hparams, hres, List.map_cons, List.map_nil]
+  exact congrArg some hcore
 
 private theorem fib_compilerFunction_eq :
     (fibSource.compilerFunction? "Prog::main0" = some fibMain0Core) ∧
@@ -1768,111 +1711,52 @@ private theorem fib_compilerFunction_eq :
     (fibSource.compilerFunction? "Prog::f1" = some fibF1Core) ∧
     (fibSource.compilerFunction? "Prog::check_u56" = some fibCheckU56Core) ∧
     (fibSource.compilerFunction? "U8Byte::check" = none) := by
-  have hc : fibQualProg.consts.length + 1 = 1 := rfl
   have htsF : (Generic.Ty.subst [] Generic.Ty.field).toCore = Aiur.Ty.field := by
     simp only [Generic.Ty.subst, Generic.Ty.toCore]
   have htsU : (Generic.Ty.subst [] (Generic.Ty.tuple [])).toCore = Aiur.Ty.tuple [] := by
     simp only [Generic.Ty.subst, Generic.Ty.toCore, List.map_nil]
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · unfold Generic.Source.compilerFunction? Generic.Preparation.function
-    have hof : Generic.Instance.ofSymbol "Prog::main0" = .ok ⟨"Prog::main0", []⟩ := rfl
-    have hfind : fibQualProg.findFunction? "Prog::main0" = some fibQualProg.functions[0] := rfl
-    simp only [fibSource, hof, bind, Except.bind, hfind, hc]
-    have harg : Generic.arguments fibQualProg.functions[0].typeParams [] = .ok [] := rfl
-    rw [harg]
-    simp only [fib_prep_expr_all.1, fib_ctrl_all.1, decide_eq_true fib_lowerSafe_all.1,
-      Bool.not_true, Bool.false_eq_true, ↓reduceIte, fib_lowerBody_all.1,
-      pure, Except.pure, Except.toOption]
-    change some ({ name := (Generic.Instance.mk "Prog::main0" []).symbol
-                   params := [("x0", (Generic.Ty.subst [] .field).toCore)]
-                   result := (Generic.Ty.subst [] .field).toCore
-                   body := fibMain0Core.body } : Aiur.Function G) = some fibMain0Core
-    rw [htsF]; rfl
-  · unfold Generic.Source.compilerFunction? Generic.Preparation.function
-    have hof : Generic.Instance.ofSymbol "Prog::f0" = .ok ⟨"Prog::f0", []⟩ := rfl
-    have hfind : fibQualProg.findFunction? "Prog::f0" = some fibQualProg.functions[1] := rfl
-    simp only [fibSource, hof, bind, Except.bind, hfind, hc]
-    have harg : Generic.arguments fibQualProg.functions[1].typeParams [] = .ok [] := rfl
-    rw [harg]
-    simp only [fib_prep_expr_all.2.1, fib_ctrl_all.2.1, decide_eq_true fib_lowerSafe_all.2.1,
-      Bool.not_true, Bool.false_eq_true, ↓reduceIte, fib_lowerBody_all.2.1,
-      pure, Except.pure, Except.toOption]
-    change some ({ name := (Generic.Instance.mk "Prog::f0" []).symbol
-                   params := [("l0", (Generic.Ty.subst [] .field).toCore)]
-                   result := (Generic.Ty.subst [] .field).toCore
-                   body := fibF0Core.body } : Aiur.Function G) = some fibF0Core
-    rw [htsF]; rfl
-  · unfold Generic.Source.compilerFunction? Generic.Preparation.function
-    have hof : Generic.Instance.ofSymbol "Prog::f1" = .ok ⟨"Prog::f1", []⟩ := rfl
-    have hfind : fibQualProg.findFunction? "Prog::f1" = some fibQualProg.functions[2] := rfl
-    simp only [fibSource, hof, bind, Except.bind, hfind, hc]
-    have harg : Generic.arguments fibQualProg.functions[2].typeParams [] = .ok [] := rfl
-    rw [harg]
-    simp only [fib_prep_expr_all.2.2.1, fib_ctrl_all.2.2.1, decide_eq_true fib_lowerSafe_all.2.2.1,
-      Bool.not_true, Bool.false_eq_true, ↓reduceIte, fib_lowerBody_all.2.2.1,
-      pure, Except.pure, Except.toOption]
-    change some ({ name := (Generic.Instance.mk "Prog::f1" []).symbol
-                   params := [("l1", (Generic.Ty.subst [] .field).toCore)]
-                   result := (Generic.Ty.subst [] .field).toCore
-                   body := fibF1Core.body } : Aiur.Function G) = some fibF1Core
-    rw [htsF]; rfl
-  · unfold Generic.Source.compilerFunction? Generic.Preparation.function
-    have hof : Generic.Instance.ofSymbol "Prog::check_u56" = .ok ⟨"Prog::check_u56", []⟩ := rfl
-    have hfind : fibQualProg.findFunction? "Prog::check_u56" = some fibQualProg.functions[4] := rfl
-    simp only [fibSource, hof, bind, Except.bind, hfind, hc]
-    have harg : Generic.arguments fibQualProg.functions[4].typeParams [] = .ok [] := rfl
-    rw [harg]
-    simp only [fib_prep_expr_all.2.2.2, fib_ctrl_all.2.2.2, decide_eq_true fib_lowerSafe_all.2.2.2,
-      Bool.not_true, Bool.false_eq_true, ↓reduceIte, fib_lowerBody_all.2.2.2,
-      pure, Except.pure, Except.toOption]
-    change some ({ name := (Generic.Instance.mk "Prog::check_u56" []).symbol
-                   params := [("x", (Generic.Ty.subst [] .field).toCore)]
-                   result := (Generic.Ty.subst [] (.tuple [])).toCore
-                   body := fibCheckU56Core.body } : Aiur.Function G) = some fibCheckU56Core
-    rw [htsF, htsU]; rfl
-  · rfl
+  refine ⟨
+    fib_compilerFunction_one (i := 0) .field rfl rfl rfl fib_prep_expr_all.1 fib_ctrl_all.1
+      fib_lowerSafe_all.1 fib_lowerBody_all.1 rfl rfl (by rw [htsF]; rfl),
+    fib_compilerFunction_one (i := 1) .field rfl rfl rfl fib_prep_expr_all.2.1 fib_ctrl_all.2.1
+      fib_lowerSafe_all.2.1 fib_lowerBody_all.2.1 rfl rfl (by rw [htsF]; rfl),
+    fib_compilerFunction_one (i := 2) .field rfl rfl rfl fib_prep_expr_all.2.2.1 fib_ctrl_all.2.2.1
+      fib_lowerSafe_all.2.2.1 fib_lowerBody_all.2.2.1 rfl rfl (by rw [htsF]; rfl),
+    fib_compilerFunction_one (i := 4) (.tuple []) rfl rfl rfl fib_prep_expr_all.2.2.2
+      fib_ctrl_all.2.2.2 fib_lowerSafe_all.2.2.2 fib_lowerBody_all.2.2.2 rfl rfl
+      (by rw [htsF, htsU]; rfl),
+    rfl⟩
 
-private theorem fib_sourceFn_eq :
-    (fibSource.program.sourceFunction? "Prog::main0" = some ⟨[], [("x0", .field)], fibQualProg.functions[0].body⟩) ∧
-    (fibSource.program.sourceFunction? "Prog::f0" = some ⟨[], [("l0", .field)], fibQualProg.functions[1].body⟩) ∧
-    (fibSource.program.sourceFunction? "Prog::f1" = some ⟨[], [("l1", .field)], fibQualProg.functions[2].body⟩) ∧
-    (fibSource.program.sourceFunction? "Prog::check_u56" = some ⟨[], [("x", .field)], fibQualProg.functions[4].body⟩) ∧
-    (fibSource.program.sourceFunction? "U8Byte::check" = none) := by
+private theorem fib_sourceFn_one {nm pnm : String} {i : Nat}
+    {hi : i < fibQualProg.functions.length}
+    (hof : Generic.Instance.ofSymbol nm = .ok ⟨nm, []⟩)
+    (hfind : fibQualProg.findFunction? nm = some fibQualProg.functions[i])
+    (harg : Generic.arguments fibQualProg.functions[i].typeParams [] = .ok [])
+    (hparams : fibQualProg.functions[i].params = [(pnm, .field)]) :
+    fibSource.program.sourceFunction? nm =
+      some ⟨[], [(pnm, .field)], fibQualProg.functions[i].body⟩ := by
   have htsF : (Generic.Ty.subst [] Generic.Ty.field).toCore = Aiur.Ty.field := by
     simp only [Generic.Ty.subst, Generic.Ty.toCore]
-  refine ⟨?_, ?_, ?_, ?_, rfl⟩
-  · unfold Generic.Program.sourceFunction?
-    have hof : Generic.Instance.ofSymbol "Prog::main0" = .ok ⟨"Prog::main0", []⟩ := rfl
-    have hfind : fibQualProg.findFunction? "Prog::main0" = some fibQualProg.functions[0] := rfl
-    have harg : Generic.arguments fibQualProg.functions[0].typeParams [] = .ok [] := rfl
-    simp only [fibSource, hof, hfind, harg, Except.toOption, bind, Option.bind, pure]
-    change some (Generic.SourceFunction.mk [] [("x0", (Generic.Ty.subst [] .field).toCore)]
-      fibQualProg.functions[0].body) = _
-    rw [htsF]
-  · unfold Generic.Program.sourceFunction?
-    have hof : Generic.Instance.ofSymbol "Prog::f0" = .ok ⟨"Prog::f0", []⟩ := rfl
-    have hfind : fibQualProg.findFunction? "Prog::f0" = some fibQualProg.functions[1] := rfl
-    have harg : Generic.arguments fibQualProg.functions[1].typeParams [] = .ok [] := rfl
-    simp only [fibSource, hof, hfind, harg, Except.toOption, bind, Option.bind, pure]
-    change some (Generic.SourceFunction.mk [] [("l0", (Generic.Ty.subst [] .field).toCore)]
-      fibQualProg.functions[1].body) = _
-    rw [htsF]
-  · unfold Generic.Program.sourceFunction?
-    have hof : Generic.Instance.ofSymbol "Prog::f1" = .ok ⟨"Prog::f1", []⟩ := rfl
-    have hfind : fibQualProg.findFunction? "Prog::f1" = some fibQualProg.functions[2] := rfl
-    have harg : Generic.arguments fibQualProg.functions[2].typeParams [] = .ok [] := rfl
-    simp only [fibSource, hof, hfind, harg, Except.toOption, bind, Option.bind, pure]
-    change some (Generic.SourceFunction.mk [] [("l1", (Generic.Ty.subst [] .field).toCore)]
-      fibQualProg.functions[2].body) = _
-    rw [htsF]
-  · unfold Generic.Program.sourceFunction?
-    have hof : Generic.Instance.ofSymbol "Prog::check_u56" = .ok ⟨"Prog::check_u56", []⟩ := rfl
-    have hfind : fibQualProg.findFunction? "Prog::check_u56" = some fibQualProg.functions[4] := rfl
-    have harg : Generic.arguments fibQualProg.functions[4].typeParams [] = .ok [] := rfl
-    simp only [fibSource, hof, hfind, harg, Except.toOption, bind, Option.bind, pure]
-    change some (Generic.SourceFunction.mk [] [("x", (Generic.Ty.subst [] .field).toCore)]
-      fibQualProg.functions[4].body) = _
-    rw [htsF]
+  unfold Generic.Program.sourceFunction?
+  simp only [fibSource, hof, hfind, harg, hparams, List.map_cons, List.map_nil,
+    Except.toOption, bind, Option.bind, pure]
+  rw [htsF]
+
+private theorem fib_sourceFn_eq :
+    (fibSource.program.sourceFunction? "Prog::main0" =
+      some ⟨[], [("x0", .field)], fibQualProg.functions[0].body⟩) ∧
+    (fibSource.program.sourceFunction? "Prog::f0" =
+      some ⟨[], [("l0", .field)], fibQualProg.functions[1].body⟩) ∧
+    (fibSource.program.sourceFunction? "Prog::f1" =
+      some ⟨[], [("l1", .field)], fibQualProg.functions[2].body⟩) ∧
+    (fibSource.program.sourceFunction? "Prog::check_u56" =
+      some ⟨[], [("x", .field)], fibQualProg.functions[4].body⟩) ∧
+    (fibSource.program.sourceFunction? "U8Byte::check" = none) :=
+  ⟨fib_sourceFn_one (i := 0) rfl rfl rfl rfl,
+   fib_sourceFn_one (i := 1) rfl rfl rfl rfl,
+   fib_sourceFn_one (i := 2) rfl rfl rfl rfl,
+   fib_sourceFn_one (i := 4) rfl rfl rfl rfl,
+   rfl⟩
 
 private theorem fib_checkLowerTypes_all :
     (((fibQualProg.functions[0]).body.checkLowerTypes fibCoreProgram [] [("x0", .field)]).isSome = true) ∧
@@ -1976,174 +1860,118 @@ private theorem map_attach_eq_self {α : Type} {f : α → α} :
       h a (List.mem_cons_self ..)]
     exact congrArg (a :: ·) (map_attach_eq_self rest fun x hx => h x (List.mem_cons_of_mem _ hx))
 
-private theorem exprToTree_target_aux :
-    ∀ (n : Nat) (e : Aiur.Expr G), sizeOf e ≤ n → (exprToTree e).target = e
+private theorem exprToTree_list_props {p : Aiur.Program G} (xs : List (Aiur.Expr G))
+    (hxs : ∀ x ∈ xs, (exprToTree x).target = x ∧ (exprToTree x).source = x ∧
+      (exprToTree x).Safe p []) :
+    (xs.attach.map fun ⟨x, _⟩ => (exprToTree x).target) = xs ∧
+    (xs.attach.map fun ⟨x, _⟩ => (exprToTree x).source) = xs ∧
+    (∀ t ∈ xs.attach.map fun x => exprToTree x.1, t.Safe p []) := by
+  refine ⟨map_attach_eq_self xs fun x hx => (hxs x hx).1,
+    map_attach_eq_self xs fun x hx => (hxs x hx).2.1, ?_⟩
+  simp only [List.mem_map, List.mem_attach, true_and, Subtype.exists]
+  rintro _ ⟨x, hx, rfl⟩
+  exact (hxs x hx).2.2
+
+private theorem exprToTree_props_aux (p : Aiur.Program G) :
+    ∀ (n : Nat) (e : Aiur.Expr G), sizeOf e ≤ n →
+      (exprToTree e).target = e ∧ (exprToTree e).source = e ∧ (exprToTree e).Safe p []
   | 0, e, hsz => by cases e <;> simp at hsz
   | n + 1, e, hsz => by
-    have ih : ∀ u : Aiur.Expr G, sizeOf u < sizeOf e → (exprToTree u).target = u :=
-      fun u hu => exprToTree_target_aux n u (by omega)
+    have ih : ∀ u : Aiur.Expr G, sizeOf u < sizeOf e →
+        (exprToTree u).target = u ∧ (exprToTree u).source = u ∧ (exprToTree u).Safe p [] :=
+      fun u hu => exprToTree_props_aux p n u (by omega)
     cases e with
-    | literal _ | var _ => simp only [exprToTree, Inlining.Tree.target]
+    | literal _ | var _ =>
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        and_self]
     | tuple xs =>
-      simp only [exprToTree, Inlining.Tree.target, List.map_map, Function.comp_def]
-      exact congrArg Aiur.Expr.tuple (map_attach_eq_self xs fun x hx =>
-        ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.tuple.sizeOf_spec]; omega))
+      obtain ⟨ht, hs, hsf⟩ := exprToTree_list_props xs fun x hx =>
+        ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.tuple.sizeOf_spec]; omega)
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        List.map_map, Function.comp_def, ht, hs]
+      exact ⟨trivial, trivial, hsf⟩
     | construct nm c xs =>
-      simp only [exprToTree, Inlining.Tree.target, List.map_map, Function.comp_def]
-      exact congrArg (Aiur.Expr.construct nm c) (map_attach_eq_self xs fun x hx =>
-        ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.construct.sizeOf_spec]; omega))
-    | project x i =>
-      simp only [exprToTree, Inlining.Tree.target, ih x (by simp [Aiur.Expr.project.sizeOf_spec]; omega)]
+      obtain ⟨ht, hs, hsf⟩ := exprToTree_list_props xs fun x hx =>
+        ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.construct.sizeOf_spec]; omega)
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        List.map_map, Function.comp_def, ht, hs]
+      exact ⟨trivial, trivial, hsf⟩
+    | project x _ =>
+      obtain ⟨ht, hs, hsf⟩ := ih x (by simp [Aiur.Expr.project.sizeOf_spec]; omega)
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        ht, hs, hsf, and_self]
     | store x =>
-      simp only [exprToTree, Inlining.Tree.target, ih x (by simp [Aiur.Expr.store.sizeOf_spec])]
+      obtain ⟨ht, hs, hsf⟩ := ih x (by simp [Aiur.Expr.store.sizeOf_spec])
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        ht, hs, hsf, and_self]
     | load x =>
-      simp only [exprToTree, Inlining.Tree.target, ih x (by simp [Aiur.Expr.load.sizeOf_spec])]
-    | hint t x ch =>
-      simp only [exprToTree, Inlining.Tree.target, ih x (by simp [Aiur.Expr.hint.sizeOf_spec]; omega)]
+      obtain ⟨ht, hs, hsf⟩ := ih x (by simp [Aiur.Expr.load.sizeOf_spec])
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        ht, hs, hsf, and_self]
+    | hint _ x _ =>
+      obtain ⟨ht, hs, hsf⟩ := ih x (by simp [Aiur.Expr.hint.sizeOf_spec]; omega)
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        ht, hs, hsf, and_self]
     | neg x =>
-      simp only [exprToTree, Inlining.Tree.target, ih x (by simp [Aiur.Expr.neg.sizeOf_spec])]
-    | binary op x y =>
-      simp only [exprToTree, Inlining.Tree.target,
-        ih x (by simp [Aiur.Expr.binary.sizeOf_spec]; omega),
-        ih y (by simp [Aiur.Expr.binary.sizeOf_spec])]
-    | assertEq a x y =>
-      simp only [exprToTree, Inlining.Tree.target,
-        ih x (by simp [Aiur.Expr.assertEq.sizeOf_spec]; omega),
-        ih y (by simp [Aiur.Expr.assertEq.sizeOf_spec])]
+      obtain ⟨ht, hs, hsf⟩ := ih x (by simp [Aiur.Expr.neg.sizeOf_spec])
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        ht, hs, hsf, and_self]
+    | binary _ x y =>
+      obtain ⟨ht1, hs1, hsf1⟩ := ih x (by simp [Aiur.Expr.binary.sizeOf_spec]; omega)
+      obtain ⟨ht2, hs2, hsf2⟩ := ih y (by simp [Aiur.Expr.binary.sizeOf_spec])
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        ht1, hs1, hsf1, ht2, hs2, hsf2, and_self]
+    | assertEq _ x y =>
+      obtain ⟨ht1, hs1, hsf1⟩ := ih x (by simp [Aiur.Expr.assertEq.sizeOf_spec]; omega)
+      obtain ⟨ht2, hs2, hsf2⟩ := ih y (by simp [Aiur.Expr.assertEq.sizeOf_spec])
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        ht1, hs1, hsf1, ht2, hs2, hsf2, and_self]
     | ptrEq x y =>
-      simp only [exprToTree, Inlining.Tree.target,
-        ih x (by simp [Aiur.Expr.ptrEq.sizeOf_spec]; omega),
-        ih y (by simp [Aiur.Expr.ptrEq.sizeOf_spec])]
-    | letValue p x b =>
-      simp only [exprToTree, Inlining.Tree.target,
-        ih x (by simp [Aiur.Expr.letValue.sizeOf_spec]; omega),
-        ih b (by simp [Aiur.Expr.letValue.sizeOf_spec])]
+      obtain ⟨ht1, hs1, hsf1⟩ := ih x (by simp [Aiur.Expr.ptrEq.sizeOf_spec]; omega)
+      obtain ⟨ht2, hs2, hsf2⟩ := ih y (by simp [Aiur.Expr.ptrEq.sizeOf_spec])
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        ht1, hs1, hsf1, ht2, hs2, hsf2, and_self]
+    | letValue _ x y =>
+      obtain ⟨ht1, hs1, hsf1⟩ := ih x (by simp [Aiur.Expr.letValue.sizeOf_spec]; omega)
+      obtain ⟨ht2, hs2, hsf2⟩ := ih y (by simp [Aiur.Expr.letValue.sizeOf_spec])
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        ht1, hs1, hsf1, ht2, hs2, hsf2, and_self]
     | matchValue x arms =>
-      simp only [exprToTree, Inlining.Tree.target, List.map_map, Function.comp_def,
-        ih x (by simp [Aiur.Expr.matchValue.sizeOf_spec]; omega)]
-      congr 1
-      exact map_attach_eq_self (f := fun (arm : Aiur.Pattern G × Aiur.Expr G) => (arm.1, (exprToTree arm.2).target))
-        arms fun ⟨p, b⟩ hp => by
-          dsimp only
-          rw [ih b (by have := List.sizeOf_lt_of_mem hp; simp [Aiur.Expr.matchValue.sizeOf_spec] at this ⊢; omega)]
+      obtain ⟨htx, hsx, hsfx⟩ := ih x (by simp [Aiur.Expr.matchValue.sizeOf_spec]; omega)
+      have harm : ∀ arm ∈ arms,
+          (exprToTree arm.2).target = arm.2 ∧ (exprToTree arm.2).source = arm.2 ∧
+            (exprToTree arm.2).Safe p [] := fun ⟨pat, b⟩ hb =>
+        ih b (by
+          have := List.sizeOf_lt_of_mem hb
+          simp [Aiur.Expr.matchValue.sizeOf_spec] at this ⊢
+          omega)
+      have hmt : (arms.attach.map fun ⟨arm, _⟩ => (arm.1, (exprToTree arm.2).target)) = arms :=
+        map_attach_eq_self (f := fun arm => (arm.1, (exprToTree arm.2).target)) arms
+          fun ⟨pat, b⟩ hb => by dsimp only; rw [(harm ⟨pat, b⟩ hb).1]
+      have hms : (arms.attach.map fun ⟨arm, _⟩ => (arm.1, (exprToTree arm.2).source)) = arms :=
+        map_attach_eq_self (f := fun arm => (arm.1, (exprToTree arm.2).source)) arms
+          fun ⟨pat, b⟩ hb => by dsimp only; rw [(harm ⟨pat, b⟩ hb).2.1]
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        List.map_map, Function.comp_def, htx, hsx, hsfx, hmt, hms, List.mem_map, List.mem_attach,
+        true_and, Subtype.exists]
+      rintro _ ⟨⟨pat, b⟩, hb, rfl⟩
+      exact (harm ⟨pat, b⟩ hb).2.2
     | call nm xs =>
-      simp only [exprToTree, Inlining.Tree.target, List.map_map, Function.comp_def]
-      exact congrArg (Aiur.Expr.call nm) (map_attach_eq_self xs fun x hx =>
-        ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.call.sizeOf_spec]; omega))
+      obtain ⟨ht, hs, hsf⟩ := exprToTree_list_props xs fun x hx =>
+        ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.call.sizeOf_spec]; omega)
+      simp only [exprToTree, Inlining.Tree.target, Inlining.Tree.source, Inlining.Tree.Safe,
+        List.map_map, Function.comp_def, ht, hs, List.not_mem_nil, not_false_eq_true]
+      exact ⟨trivial, trivial, trivial, hsf⟩
 
 private theorem exprToTree_target (e : Aiur.Expr G) : (exprToTree e).target = e :=
-  exprToTree_target_aux (sizeOf e) e (Nat.le_refl _)
-
-private theorem exprToTree_source_aux :
-    ∀ (n : Nat) (e : Aiur.Expr G), sizeOf e ≤ n → (exprToTree e).source = e
-  | 0, e, hsz => by cases e <;> simp at hsz
-  | n + 1, e, hsz => by
-    have ih : ∀ u : Aiur.Expr G, sizeOf u < sizeOf e → (exprToTree u).source = u :=
-      fun u hu => exprToTree_source_aux n u (by omega)
-    cases e with
-    | literal _ | var _ => simp only [exprToTree, Inlining.Tree.source]
-    | tuple xs =>
-      simp only [exprToTree, Inlining.Tree.source, List.map_map, Function.comp_def]
-      exact congrArg Aiur.Expr.tuple (map_attach_eq_self xs fun x hx =>
-        ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.tuple.sizeOf_spec]; omega))
-    | construct nm c xs =>
-      simp only [exprToTree, Inlining.Tree.source, List.map_map, Function.comp_def]
-      exact congrArg (Aiur.Expr.construct nm c) (map_attach_eq_self xs fun x hx =>
-        ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.construct.sizeOf_spec]; omega))
-    | project x i =>
-      simp only [exprToTree, Inlining.Tree.source, ih x (by simp [Aiur.Expr.project.sizeOf_spec]; omega)]
-    | store x =>
-      simp only [exprToTree, Inlining.Tree.source, ih x (by simp [Aiur.Expr.store.sizeOf_spec])]
-    | load x =>
-      simp only [exprToTree, Inlining.Tree.source, ih x (by simp [Aiur.Expr.load.sizeOf_spec])]
-    | hint t x ch =>
-      simp only [exprToTree, Inlining.Tree.source, ih x (by simp [Aiur.Expr.hint.sizeOf_spec]; omega)]
-    | neg x =>
-      simp only [exprToTree, Inlining.Tree.source, ih x (by simp [Aiur.Expr.neg.sizeOf_spec])]
-    | binary op x y =>
-      simp only [exprToTree, Inlining.Tree.source,
-        ih x (by simp [Aiur.Expr.binary.sizeOf_spec]; omega),
-        ih y (by simp [Aiur.Expr.binary.sizeOf_spec])]
-    | assertEq a x y =>
-      simp only [exprToTree, Inlining.Tree.source,
-        ih x (by simp [Aiur.Expr.assertEq.sizeOf_spec]; omega),
-        ih y (by simp [Aiur.Expr.assertEq.sizeOf_spec])]
-    | ptrEq x y =>
-      simp only [exprToTree, Inlining.Tree.source,
-        ih x (by simp [Aiur.Expr.ptrEq.sizeOf_spec]; omega),
-        ih y (by simp [Aiur.Expr.ptrEq.sizeOf_spec])]
-    | letValue p x b =>
-      simp only [exprToTree, Inlining.Tree.source,
-        ih x (by simp [Aiur.Expr.letValue.sizeOf_spec]; omega),
-        ih b (by simp [Aiur.Expr.letValue.sizeOf_spec])]
-    | matchValue x arms =>
-      simp only [exprToTree, Inlining.Tree.source, List.map_map, Function.comp_def,
-        ih x (by simp [Aiur.Expr.matchValue.sizeOf_spec]; omega)]
-      congr 1
-      exact map_attach_eq_self (f := fun (arm : Aiur.Pattern G × Aiur.Expr G) => (arm.1, (exprToTree arm.2).source))
-        arms fun ⟨p, b⟩ hp => by
-          dsimp only
-          rw [ih b (by have := List.sizeOf_lt_of_mem hp; simp [Aiur.Expr.matchValue.sizeOf_spec] at this ⊢; omega)]
-    | call nm xs =>
-      simp only [exprToTree, Inlining.Tree.source, List.map_map, Function.comp_def]
-      exact congrArg (Aiur.Expr.call nm) (map_attach_eq_self xs fun x hx =>
-        ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.call.sizeOf_spec]; omega))
+  (exprToTree_props_aux fibCoreProgram (sizeOf e) e (Nat.le_refl _)).1
 
 private theorem exprToTree_source (e : Aiur.Expr G) : (exprToTree e).source = e :=
-  exprToTree_source_aux (sizeOf e) e (Nat.le_refl _)
-
-private theorem exprToTree_safe_nil_aux (p : Aiur.Program G) :
-    ∀ (n : Nat) (e : Aiur.Expr G), sizeOf e ≤ n → (exprToTree e).Safe p []
-  | 0, e, hsz => by cases e <;> simp at hsz
-  | n + 1, e, hsz => by
-    have ih : ∀ u : Aiur.Expr G, sizeOf u < sizeOf e → (exprToTree u).Safe p [] :=
-      fun u hu => exprToTree_safe_nil_aux p n u (by omega)
-    cases e with
-    | literal _ | var _ => simp only [exprToTree, Inlining.Tree.Safe]
-    | tuple xs =>
-      simp only [exprToTree, Inlining.Tree.Safe, List.mem_map, List.mem_attach, true_and, Subtype.exists]
-      rintro _ ⟨x, hx, rfl⟩
-      exact ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.tuple.sizeOf_spec]; omega)
-    | construct nm c xs =>
-      simp only [exprToTree, Inlining.Tree.Safe, List.mem_map, List.mem_attach, true_and, Subtype.exists]
-      rintro _ ⟨x, hx, rfl⟩
-      exact ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.construct.sizeOf_spec]; omega)
-    | project x _ =>
-      simp only [exprToTree, Inlining.Tree.Safe]; exact ih x (by simp [Aiur.Expr.project.sizeOf_spec]; omega)
-    | store x =>
-      simp only [exprToTree, Inlining.Tree.Safe]; exact ih x (by simp [Aiur.Expr.store.sizeOf_spec])
-    | load x =>
-      simp only [exprToTree, Inlining.Tree.Safe]; exact ih x (by simp [Aiur.Expr.load.sizeOf_spec])
-    | hint _ x _ =>
-      simp only [exprToTree, Inlining.Tree.Safe]; exact ih x (by simp [Aiur.Expr.hint.sizeOf_spec]; omega)
-    | neg x =>
-      simp only [exprToTree, Inlining.Tree.Safe]; exact ih x (by simp [Aiur.Expr.neg.sizeOf_spec])
-    | binary _ x y =>
-      simp only [exprToTree, Inlining.Tree.Safe]
-      exact ⟨ih x (by simp [Aiur.Expr.binary.sizeOf_spec]; omega), ih y (by simp [Aiur.Expr.binary.sizeOf_spec])⟩
-    | assertEq _ x y =>
-      simp only [exprToTree, Inlining.Tree.Safe]
-      exact ⟨ih x (by simp [Aiur.Expr.assertEq.sizeOf_spec]; omega), ih y (by simp [Aiur.Expr.assertEq.sizeOf_spec])⟩
-    | ptrEq x y =>
-      simp only [exprToTree, Inlining.Tree.Safe]
-      exact ⟨ih x (by simp [Aiur.Expr.ptrEq.sizeOf_spec]; omega), ih y (by simp [Aiur.Expr.ptrEq.sizeOf_spec])⟩
-    | letValue _ x y =>
-      simp only [exprToTree, Inlining.Tree.Safe]
-      exact ⟨ih x (by simp [Aiur.Expr.letValue.sizeOf_spec]; omega), ih y (by simp [Aiur.Expr.letValue.sizeOf_spec])⟩
-    | matchValue x arms =>
-      simp only [exprToTree, Inlining.Tree.Safe, List.mem_map, List.mem_attach, true_and, Subtype.exists]
-      refine ⟨ih x (by simp [Aiur.Expr.matchValue.sizeOf_spec]; omega), ?_⟩
-      rintro _ ⟨⟨pat, b⟩, hb, rfl⟩
-      exact ih b (by have := List.sizeOf_lt_of_mem hb; simp [Aiur.Expr.matchValue.sizeOf_spec] at this ⊢; omega)
-    | call nm xs =>
-      simp only [exprToTree, Inlining.Tree.Safe, List.mem_map, List.mem_attach, true_and, Subtype.exists]
-      refine ⟨by simp, ?_⟩
-      rintro _ ⟨x, hx, rfl⟩
-      exact ih x (by have := List.sizeOf_lt_of_mem hx; simp [Aiur.Expr.call.sizeOf_spec]; omega)
+  (exprToTree_props_aux fibCoreProgram (sizeOf e) e (Nat.le_refl _)).2.1
 
 private theorem exprToTree_safe_nil (p : Aiur.Program G) (e : Aiur.Expr G) :
     (exprToTree e).Safe p [] :=
-  exprToTree_safe_nil_aux p (sizeOf e) e (Nat.le_refl _)
+  (exprToTree_props_aux p (sizeOf e) e (Nat.le_refl _)).2.2
 
 private theorem fibInliningBodies_body {f : Aiur.Function G} (hf : f ∈ fibCoreProgram.functions) :
     fibInliningBodies.body f.name = exprToTree f.body := by
@@ -2365,12 +2193,8 @@ private theorem identity_dedup_cert {sys : Circuit.System G} {entries : List Str
     exact Option.isNone_iff_eq_none.mp (List.all_eq_true.mp hmaps m hm)
 
 private theorem fibCircuitSystem_checkChips :
-    Circuit.checkChips [] fibCircuitSystem.chips = .ok () := by
-  have h : (match Circuit.checkChips [] fibCircuitSystem.chips with | .ok () => true | .error _ => false) = true := by
-    decide +kernel
-  cases hc : Circuit.checkChips [] fibCircuitSystem.chips with
-  | ok u => cases u; rfl
-  | error e => rw [hc] at h; cases h
+    Circuit.checkChips [] fibCircuitSystem.chips = .ok () :=
+  checkOk_unit (by decide +kernel)
 
 /-- Concrete `Aiur.Optimized.Artifact G` for `fibCoreProgram`. -/
 def fibArtifact : Aiur.Optimized.Artifact G where
@@ -2440,13 +2264,8 @@ private theorem checkErasureCompatList_sound {sys : Circuit.System G}
     exact of_decide_eq_true (h.2 c hc lookup hmem)
 
 private theorem fibPhys_checkChips :
-    Circuit.checkChips [] (Circuit.Erasure.system fibCircuitSystem).chips = .ok () := by
-  have h : (match Circuit.checkChips [] (Circuit.Erasure.system fibCircuitSystem).chips with
-      | .ok () => true | .error _ => false) = true := by
-    decide +kernel
-  cases hc : Circuit.checkChips [] (Circuit.Erasure.system fibCircuitSystem).chips with
-  | ok u => cases u; rfl
-  | error e => rw [hc] at h; cases h
+    Circuit.checkChips [] (Circuit.Erasure.system fibCircuitSystem).chips = .ok () :=
+  checkOk_unit (by decide +kernel)
 
 /-- Concrete `Physical.Prepared` certificate for `fibGenericArtifact.artifact`. -/
 def fibPhysicalMod : Physical.Prepared fibGenericArtifact.artifact where
@@ -2522,30 +2341,17 @@ private theorem fibDcfg_exactExclusive (rom : Aiur.WireROM G) :
   rw [fibDcfg_recursive_false] at hrec
   cases hrec
 
-private theorem fibDcfg_maxSccHeight_zero {rom : Aiur.WireROM G} :
-    (∀ {m : Circuit.Message G} (t : Circuit.Derivation fibPhysicalMod.system rom m),
-      Depth.maxSccHeight fibDcfg t = 0) ∧
-    (∀ {ms : List (Circuit.Message G)} (ts : Circuit.Derivations fibPhysicalMod.system rom ms),
-      Depth.forestMaxSccHeight fibDcfg ts = 0) := by
-  refine ⟨?_, ?_⟩
-  · intro m t
-    induction t using Circuit.Derivation.rec
-      (motive_2 := fun ms ts => Depth.forestMaxSccHeight fibDcfg ts = 0) with
-    | table _ => rfl
-    | node chip row lookup valid children ih =>
-      simp [Depth.maxSccHeight, Depth.sccHeight, fibDcfg_recursive_false, ih]
-    | nil => rfl
-    | cons hd tl ih1 ih2 =>
-      simp [Depth.forestMaxSccHeight, ih1, ih2]
-  · intro ms ts
-    induction ts using Circuit.Derivations.rec
-      (motive_1 := fun m t => Depth.maxSccHeight fibDcfg t = 0) with
-    | table _ => rfl
-    | node chip row lookup valid children ih =>
-      simp [Depth.maxSccHeight, Depth.sccHeight, fibDcfg_recursive_false, ih]
-    | nil => rfl
-    | cons hd tl ih1 ih2 =>
-      simp [Depth.forestMaxSccHeight, ih1, ih2]
+private theorem fibDcfg_maxSccHeight_zero {rom : Aiur.WireROM G} {m : Circuit.Message G}
+    (t : Circuit.Derivation fibPhysicalMod.system rom m) :
+    Depth.maxSccHeight fibDcfg t = 0 := by
+  induction t using Circuit.Derivation.rec
+    (motive_2 := fun _ ts => Depth.forestMaxSccHeight fibDcfg ts = 0) with
+  | table _ => rfl
+  | node _ _ _ _ _ ih =>
+    simp [Depth.maxSccHeight, Depth.sccHeight, fibDcfg_recursive_false, ih]
+  | nil => rfl
+  | cons _ _ ih1 ih2 =>
+    simp [Depth.forestMaxSccHeight, ih1, ih2]
 
 private theorem fibDcfg_depthCap (rom : Aiur.WireROM G) {msg : Circuit.Message G}
     (hder : Circuit.Derives fibPhysicalMod.system rom msg) :
@@ -2553,7 +2359,7 @@ private theorem fibDcfg_depthCap (rom : Aiur.WireROM G) {msg : Circuit.Message G
       Depth.maxSccHeight fibDcfg t ≤ 2 ^ fibDcfg.bits := by
   obtain ⟨t⟩ := hder
   refine ⟨t, ?_⟩
-  rw [fibDcfg_maxSccHeight_zero.1 t]
+  rw [fibDcfg_maxSccHeight_zero t]
   exact Nat.zero_le _
 
 private theorem qualified_entry0 : Lower.qualified (Lower.entryName 0) = "Prog::main0" := by
@@ -2579,12 +2385,10 @@ theorem fib_concrete_source_backward_eq_K1_fib
     y.val = K1.fib x.val := by
   obtain ⟨certified, bits, activated⟩ :=
     Physical.Prepared.checkDepthPlan_sound fibDepthPlanMod_ok
-  have hchar : ∀ n : Nat, 0 < n → n ≤ 2 ^ 39 * 2 ^ 24 → (n : G) ≠ 0 := by
-    intro n hpos hle h0
-    have hv := congrArg ZMod.val h0
-    have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
-    rw [ZMod.val_natCast_of_lt (by omega), ZMod.val_zero] at hv
-    omega
+  have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
+  have hnl : natLimit = 2 ^ 56 := rfl
+  have hchar : ∀ n : Nat, 0 < n → n ≤ 2 ^ 39 * 2 ^ 24 → (n : G) ≠ 0 :=
+    fun _ hpos hle => natCast_G_ne_zero hpos (by omega)
   obtain ⟨value, heap, hev, hrep⟩ :=
     fibPhysicalMod.depth_grouped_activated_heap_sound fibGenericArtifact certified bits fibPlanMod
       activated (by simp) valid signed rooted outside bound hchar checked arguments decoded
@@ -2598,14 +2402,8 @@ theorem fib_concrete_source_backward_eq_K1_fib
       Fib.fibTypedLowered.frontEq Fib.fibTypedLowered.natCoreOk Fib.fibTypedLowered.loweredEq
       TypedGadgets.fieldCompatible64_goldilocks fibTypedWorld_source_ok hexp hev'
       (fun ns' hargs' => by
-        have hlen : ns'.length = 1 := by
-          have := congrArg List.length hargs'; simp at this; omega
-        cases ns' with
-        | nil => simp at hlen
-        | cons a rest =>
-          cases rest with
-          | cons _ _ => simp at hlen
-          | nil => exact Fib.neverStuck Fib.fibTypedLowered.frontEq a)
+        match ns', hargs' with
+        | [a], _ => exact Fib.neverStuck Fib.fibTypedLowered.frontEq a)
   have hretEq : TypedRep.repOf Fib.fibTypedLowered.front.fir Fib.fibTypedLowered.shapeCert
       (TypedRep.scanFeatures Fib.fibTypedLowered.front.fir)
       (Fib.fibTypedLowered.shapeCert.fn g).ret = Fib.fibTypedLowered.retRep := by
@@ -2614,26 +2412,19 @@ theorem fib_concrete_source_backward_eq_K1_fib
     exact h1
   rw [hretEq] at htvr
   have hnsEq : ns = [x.val] := by
-    cases ns with
-    | nil => simp at hargs
-    | cons a rest =>
-      cases rest with
-      | cons _ _ => simp at hargs
-      | nil =>
-        simp only [List.map_cons, List.map_nil, List.cons.injEq, Value.field.injEq, and_true] at hargs
-        have ha : a < natLimit := hns a (List.mem_cons_self ..)
-        have hv := congrArg ZMod.val hargs
-        have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
-        have hnl : natLimit = 2 ^ 56 := rfl
-        rw [ZMod.val_natCast_of_lt (by omega)] at hv
-        rw [hv]
+    match ns, hargs with
+    | [a], hargs =>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, Value.field.injEq, and_true] at hargs
+      have ha : a < natLimit := hns a (List.mem_cons_self ..)
+      have hv := congrArg ZMod.val hargs
+      rw [zmod_val_natCast_lt (by omega)] at hv
+      rw [hv]
   subst hnsEq
   obtain ⟨k, v, hrun, hobsEq⟩ := hsrc (hcov x.val)
-  obtain ⟨n, hn, rfl, hny⟩ := TypedClaim.result_fieldNat Fib.fibTypedLowered.retRepFieldNat htvr hrep
+  obtain ⟨n, hn, rfl, hny⟩ :=
+    TypedClaim.result_fieldNat Fib.fibTypedLowered.retRepFieldNat htvr hrep
   have hy : y.val = n := by
-    have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
-    have hnl : natLimit = 2 ^ 56 := rfl
-    rw [← hny, ZMod.val_natCast_of_lt (by omega)]
+    rw [← hny, zmod_val_natCast_lt (by omega)]
   have hobs : Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram) v = some (.nat y.val) := by
     rw [hy]
     exact hobsEq
@@ -2727,71 +2518,34 @@ private theorem selectArm_lit0_miss {v : G} (hne : v ≠ 0) {e0 e1 : Aiur.Generi
   simp [SourceSemantics.selectArm, matchPat_lit0_miss hne, matchPat_wildcard,
     bind, Except.bind, pure, Except.pure]
 
-private def fibMain0BodyG : Aiur.Generic.Expr G :=
-  .call "Prog::f0" (some []) [
-    .letValue .wildcard (.call "Prog::check_u56" (some []) [.var "x0"]) (.var "x0")]
+private theorem let_u8Check_exact {locals : Aiur.Environment G Nat} {varNm : String} {b : Nat}
+    {body : Aiur.Generic.Expr G} {res : Aiur.SourceValue G}
+    (hvar : locals.find? (fun x => x.1 == varNm) = some (varNm, .field (b : G))) (hb : b < 256)
+    (hbody : SourceSemantics.ExactEvalExpr fibSource.world [] locals body [] res []) :
+    SourceSemantics.ExactEvalExpr fibSource.world [] locals
+      (.letValue .wildcard (.call "U8Byte::check" (some []) [.var varNm]) body) [] res [] :=
+  .letValue (call_exact (.cons (.var hvar) .nil) (u8Byte_check_exact hb)) matchPat_wildcard hbody
 
-private def fibF0BodyG : Aiur.Generic.Expr G :=
-  .call "Prog::f1" (some []) [.var "l0"]
+private theorem let_sub_exact {locals : Aiur.Environment G Nat} {bindNm varNm : String}
+    {a k c : G} {body : Aiur.Generic.Expr G} {res : Aiur.SourceValue G}
+    (hvar : locals.find? (fun x => x.1 == varNm) = some (varNm, .field a)) (hsub : a - k = c)
+    (hbody : SourceSemantics.ExactEvalExpr fibSource.world []
+      ((bindNm, .field c) :: locals) body [] res []) :
+    SourceSemantics.ExactEvalExpr fibSource.world [] locals
+      (.letValue (.bind bindNm) (.binary .sub (.var varNm) (.literal k)) body) [] res [] :=
+  .letValue (.binary (.var hvar) .literal (evalBinOp_sub_eq hsub)) matchPat_bind hbody
 
-private def fibF1BodyG : Aiur.Generic.Expr G :=
-  .matchValue (.var "l1") [
-    (.literal 0, .literal 0),
-    (.wildcard,
-      .letValue (.bind "l2") (.binary .sub (.var "l1") (.literal 1))
-        (.matchValue (.var "l2") [
-          (.literal 0, .literal 1),
-          (.wildcard,
-            .letValue (.bind "l3") (.binary .sub (.var "l1") (.literal 2))
-              (.letValue (.bind "l4") (.call "Prog::f1" (some []) [.var "l3"])
-                (.letValue (.bind "l5") (.binary .sub (.var "l1") (.literal 1))
-                  (.letValue (.bind "l6") (.call "Prog::f1" (some []) [.var "l5"])
-                    (.letValue (.bind "l8")
-                      (.letValue (.bind "l7") (.binary .add (.var "l4") (.var "l6"))
-                        (.letValue .wildcard (.call "Prog::check_u56" (some []) [.var "l7"]) (.var "l7")))
-                      (.var "l8"))))))
-        ]))
-  ]
-
-private def fibCheckU56BodyG : Aiur.Generic.Expr G :=
-  .letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3",
-                     .bind "b4", .bind "b5", .bind "b6", .bind "b7"])
-    (.hint (.array .field 8) (.var "x") "bytes_le")
-    (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b0"])
-      (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b1"])
-        (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b2"])
-          (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b3"])
-            (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b4"])
-              (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b5"])
-                (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b6"])
-                  (.letValue .wildcard
-                    (.builtin (.assertEq { message := some "u56: top byte must be zero" }) [.var "b7", .literal 0])
-                    (.letValue .wildcard
-                      (.builtin (.assertEq { message := some "u56: bytes do not recompose" })
-                        [.binary .add (.var "b0")
-                          (.binary .add (.binary .mul (.literal 256) (.var "b1"))
-                            (.binary .add (.binary .mul (.literal 65536) (.var "b2"))
-                              (.binary .add (.binary .mul (.literal 16777216) (.var "b3"))
-                                (.binary .add (.binary .mul (.literal 4294967296) (.var "b4"))
-                                  (.binary .add (.binary .mul (.literal 1099511627776) (.var "b5"))
-                                    (.binary .mul (.literal 281474976710656) (.var "b6"))))))),
-                         .var "x"])
-                      (.tuple []))))))))))
-
-private theorem fibMain0BodyG_eq : fibQualProg.functions[0].body = fibMain0BodyG :=
-  exprEq_sound _ _ (by decide +kernel)
-
-private theorem fibF0BodyG_eq : fibQualProg.functions[1].body = fibF0BodyG :=
-  exprEq_sound _ _ (by decide +kernel)
-
-private theorem fibF1BodyG_eq : fibQualProg.functions[2].body = fibF1BodyG :=
-  exprEq_sound _ _ (by decide +kernel)
-
-private theorem fibCheckU56BodyG_eq : fibQualProg.functions[4].body = fibCheckU56BodyG :=
-  exprEq_sound _ _ (by decide +kernel)
+private theorem horner_step_exact {locals : Aiur.Environment G Nat} {k : G}
+    {varNm : String} {b acc : G} {e : Aiur.Generic.Expr G}
+    (hvar : locals.find? (fun x => x.1 == varNm) = some (varNm, .field b))
+    (he : SourceSemantics.ExactEvalExpr fibSource.world [] locals e [] (.field acc) []) :
+    SourceSemantics.ExactEvalExpr fibSource.world [] locals
+      (.binary .add (.binary .mul (.literal k) (.var varNm)) e) [] (.field (k * b + acc)) [] :=
+  .binary (.binary .literal (.var hvar) rfl) he rfl
 
 private theorem check_u56_exact {n : Nat} (hn : n < 2 ^ 56) :
-    SourceSemantics.ExactEvalFn fibSource.world "Prog::check_u56" [.field (n : G)] [] (.tuple []) [] := by
+    SourceSemantics.ExactEvalFn fibSource.world "Prog::check_u56" [.field (n : G)] []
+      (.tuple []) [] := by
   let b0 : Nat := n % 256
   let b1 : Nat := (n / 256) % 256
   let b2 : Nat := (n / 65536) % 256
@@ -2799,17 +2553,12 @@ private theorem check_u56_exact {n : Nat} (hn : n < 2 ^ 56) :
   let b4 : Nat := (n / 4294967296) % 256
   let b5 : Nat := (n / 1099511627776) % 256
   let b6 : Nat := (n / 281474976710656) % 256
-  have hb0 : b0 < 256 := Nat.mod_lt _ (by omega)
-  have hb1 : b1 < 256 := Nat.mod_lt _ (by omega)
-  have hb2 : b2 < 256 := Nat.mod_lt _ (by omega)
-  have hb3 : b3 < 256 := Nat.mod_lt _ (by omega)
-  have hb4 : b4 < 256 := Nat.mod_lt _ (by omega)
-  have hb5 : b5 < 256 := Nat.mod_lt _ (by omega)
-  have hb6 : b6 < 256 := Nat.mod_lt _ (by omega)
   let hintConst : Aiur.Constant G :=
     .tuple [.field (b0 : G), .field (b1 : G), .field (b2 : G), .field (b3 : G),
             .field (b4 : G), .field (b5 : G), .field (b6 : G), .field (0 : G)]
-  have htyped : fibSource.world.typed ((Aiur.Generic.Ty.array .field 8).subst []).toCore hintConst = true := by
+  have htyped :
+      fibSource.world.typed ((Aiur.Generic.Ty.array .field 8).subst []).toCore hintConst =
+        true := by
     simp [Generic.Source.world, Generic.sourceWorld, Aiur.Generic.Ty.toCore,
       hintConst, Aiur.Generic.hasType, Aiur.Generic.wellFormed, Aiur.Value.type]
   have hmp8 : fibSource.world.matchPattern [] []
@@ -2821,59 +2570,45 @@ private theorem check_u56_exact {n : Nat} (hn : n < 2 ^ 56) :
     simp [hintConst, Aiur.Constant.toValue, Aiur.Value.mapAddress,
       SourceSemantics.World.matchPattern, SourceSemantics.matchPatternWith,
       SourceSemantics.matchListWith, bind, Except.bind, pure, Except.pure]
-  have hprep : fibSource.world.prepare "Prog::check_u56" [.field (n : G)] =
-      .ok ([], [("x", .field (n : G))], fibCheckU56BodyG) := by
-    have hp := fib_prepare_fn "Prog::check_u56" (n : G) fib_sourceFn_eq.2.2.2.1
-    rwa [fibCheckU56BodyG_eq] at hp
-  refine .intro hprep ?_
-  dsimp only [fibCheckU56BodyG]
+  refine .intro (fib_prepare_fn "Prog::check_u56" (n : G) fib_sourceFn_eq.2.2.2.1) ?_
+  simp only [fibQualProg, fibQualFns, fibQualFnsNat, fibCheckU56GenericBody,
+    List.map_cons, List.map_nil, List.getElem_cons_succ, List.getElem_cons_zero,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, Nat.cast_zero]
   refine .letValue (.hint (.var rfl) (value := hintConst) htyped) hmp8 ?_
-  refine .letValue (call_exact (.cons (.var rfl) .nil) (u8Byte_check_exact hb0)) matchPat_wildcard ?_
-  refine .letValue (call_exact (.cons (.var rfl) .nil) (u8Byte_check_exact hb1)) matchPat_wildcard ?_
-  refine .letValue (call_exact (.cons (.var rfl) .nil) (u8Byte_check_exact hb2)) matchPat_wildcard ?_
-  refine .letValue (call_exact (.cons (.var rfl) .nil) (u8Byte_check_exact hb3)) matchPat_wildcard ?_
-  refine .letValue (call_exact (.cons (.var rfl) .nil) (u8Byte_check_exact hb4)) matchPat_wildcard ?_
-  refine .letValue (call_exact (.cons (.var rfl) .nil) (u8Byte_check_exact hb5)) matchPat_wildcard ?_
-  refine .letValue (call_exact (.cons (.var rfl) .nil) (u8Byte_check_exact hb6)) matchPat_wildcard ?_
-  refine .letValue (.builtin (.cons (.var rfl) (.cons .literal .nil)) (assertEq_exact rfl)) matchPat_wildcard ?_
+  refine let_u8Check_exact rfl (Nat.mod_lt _ (by omega)) ?_
+  refine let_u8Check_exact rfl (Nat.mod_lt _ (by omega)) ?_
+  refine let_u8Check_exact rfl (Nat.mod_lt _ (by omega)) ?_
+  refine let_u8Check_exact rfl (Nat.mod_lt _ (by omega)) ?_
+  refine let_u8Check_exact rfl (Nat.mod_lt _ (by omega)) ?_
+  refine let_u8Check_exact rfl (Nat.mod_lt _ (by omega)) ?_
+  refine let_u8Check_exact rfl (Nat.mod_lt _ (by omega)) ?_
+  refine .letValue
+    (.builtin (.cons (.var rfl) (.cons .literal .nil)) (assertEq_exact rfl))
+    matchPat_wildcard ?_
   have hrecompG :
-      ((b0 : G) + ((256 : G) * (b1 : G) + ((65536 : G) * (b2 : G) +
-        ((16777216 : G) * (b3 : G) + ((4294967296 : G) * (b4 : G) +
-          ((1099511627776 : G) * (b5 : G) + (281474976710656 : G) * (b6 : G))))))) = (n : G) := by
-    have hnat :
-        b0 + (256 * b1 + (65536 * b2 + (16777216 * b3 + (4294967296 * b4 +
-          (1099511627776 * b5 + 281474976710656 * b6))))) = n :=
-      nat_u56_bytes_recompose hn
-    have hcast := congrArg (fun k : Nat => (k : G)) hnat
-    simpa only [Nat.cast_add, Nat.cast_mul, Nat.cast_ofNat] using hcast
+      ((b0 : G) + (((256 : Nat) : G) * (b1 : G) + (((65536 : Nat) : G) * (b2 : G) +
+        (((16777216 : Nat) : G) * (b3 : G) + (((4294967296 : Nat) : G) * (b4 : G) +
+          (((1099511627776 : Nat) : G) * (b5 : G) +
+            ((281474976710656 : Nat) : G) * (b6 : G))))))) = (n : G) := by
+    have hcast := congrArg (fun k : Nat => (k : G)) (nat_u56_bytes_recompose hn)
+    simpa only [Nat.cast_add, Nat.cast_mul] using hcast
   refine .letValue (.builtin
     (.cons
       (.binary (.var rfl)
-        (.binary (.binary .literal (.var rfl) rfl)
-          (.binary (.binary .literal (.var rfl) rfl)
-            (.binary (.binary .literal (.var rfl) rfl)
-              (.binary (.binary .literal (.var rfl) rfl)
-                (.binary (.binary .literal (.var rfl) rfl)
-                  (.binary .literal (.var rfl) rfl)
-                  rfl)
-                rfl)
-              rfl)
-            rfl)
-          rfl)
+        (horner_step_exact rfl (horner_step_exact rfl (horner_step_exact rfl
+          (horner_step_exact rfl (horner_step_exact rfl (.binary .literal (.var rfl) rfl))))))
         rfl)
       (.cons (.var rfl) .nil))
-    (assertEq_exact hrecompG)) matchPat_wildcard ?_
-  exact .tuple .nil
+    (assertEq_exact hrecompG)) matchPat_wildcard (.tuple .nil)
 
 private theorem lt_u56_of_fib_lt_u56 {n : Nat} (h : K1.fib n < 2 ^ 56) : n < 2 ^ 56 := by
   by_cases hsmall : n < 100
   · omega
-  · exfalso
-    have hmono : ∀ a b, a ≤ b → K1.fib a ≤ K1.fib b := by
+  · have hmono : ∀ a b, a ≤ b → K1.fib a ≤ K1.fib b := by
       intro a b hab
       induction hab with
       | refl => exact Nat.le_refl _
-      | @step c hle ih =>
+      | @step c _ ih =>
         cases c with
         | zero => exact Nat.le_trans ih (by decide)
         | succ d =>
@@ -2893,68 +2628,53 @@ private theorem fib_f1_exact :
   | ind x ih =>
     intro hbound
     have hlt : x < 2 ^ 56 := lt_u56_of_fib_lt_u56 hbound
-    have hprep : fibSource.world.prepare "Prog::f1" [.field (x : G)] =
-        .ok ([], [("l1", .field (x : G))], fibF1BodyG) := by
-      have hp := fib_prepare_fn "Prog::f1" (x : G) fib_sourceFn_eq.2.2.1
-      rwa [fibF1BodyG_eq] at hp
-    refine .intro hprep ?_
-    dsimp only [fibF1BodyG]
+    refine .intro (fib_prepare_fn "Prog::f1" (x : G) fib_sourceFn_eq.2.2.1) ?_
+    simp only [fibQualProg, fibQualFns, fibQualFnsNat,
+      List.map_cons, List.map_nil, List.getElem_cons_succ, List.getElem_cons_zero,
+      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, Nat.cast_zero, Nat.cast_one]
     match x with
-    | 0 =>
-      refine .matchValue (.var rfl) selectArm_lit0_hit ?_
-      exact .literal
+    | 0 => exact .matchValue (.var rfl) selectArm_lit0_hit .literal
     | 1 =>
       have hne0 : (1 : G) ≠ (0 : G) := by decide
       refine .matchValue (.var rfl) (selectArm_lit0_miss hne0) ?_
-      have hsub : (1 : G) - (1 : G) = (0 : G) := sub_self (1 : G)
-      refine .letValue (.binary (.var rfl) .literal (evalBinOp_sub_eq hsub)) matchPat_bind ?_
-      refine .matchValue (.var rfl) selectArm_lit0_hit ?_
-      exact .literal
+      refine let_sub_exact rfl (sub_self (1 : G)) ?_
+      exact .matchValue (.var rfl) selectArm_lit0_hit .literal
     | m + 2 =>
       have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
-      have hne0 : ((m + 2 : Nat) : G) ≠ (0 : G) := by
-        intro heq
-        have hv := congrArg ZMod.val heq
-        rw [ZMod.val_natCast_of_lt (by omega), ZMod.val_zero] at hv
-        omega
+      have hne0 : ((m + 2 : Nat) : G) ≠ (0 : G) := natCast_G_ne_zero (by omega) (by omega)
+      have hne1 : ((m + 1 : Nat) : G) ≠ (0 : G) := natCast_G_ne_zero (by omega) (by omega)
       have hsub1 : ((m + 2 : Nat) : G) - (1 : G) = ((m + 1 : Nat) : G) := by
-        push_cast; ring
-      have hne1 : ((m + 1 : Nat) : G) ≠ (0 : G) := by
-        intro heq
-        have hv := congrArg ZMod.val heq
-        rw [ZMod.val_natCast_of_lt (by omega), ZMod.val_zero] at hv
-        omega
-      have hsub2 : ((m + 2 : Nat) : G) - (2 : G) = (m : G) := by
-        push_cast; ring
+        push_cast
+        ring
+      have hsub2 : ((m + 2 : Nat) : G) - ((2 : Nat) : G) = (m : G) := by
+        push_cast
+        ring
       have hfEq : K1.fib (m + 2) = K1.fib m + K1.fib (m + 1) := rfl
-      have hm0 : K1.fib m < 2 ^ 56 := by omega
-      have hm1 : K1.fib (m + 1) < 2 ^ 56 := by omega
-      have ev0 := ih m (by omega) hm0
-      have ev1 := ih (m + 1) (by omega) hm1
+      have ev0 := ih m (by omega) (by omega)
+      have ev1 := ih (m + 1) (by omega) (by omega)
       refine .matchValue (.var rfl) (selectArm_lit0_miss hne0) ?_
-      refine .letValue (.binary (.var rfl) .literal (evalBinOp_sub_eq hsub1)) matchPat_bind ?_
+      refine let_sub_exact rfl hsub1 ?_
       refine .matchValue (.var rfl) (selectArm_lit0_miss hne1) ?_
-      refine .letValue (.binary (.var rfl) .literal (evalBinOp_sub_eq hsub2)) matchPat_bind ?_
+      refine let_sub_exact rfl hsub2 ?_
       refine .letValue (call_exact (.cons (.var rfl) .nil) ev0) matchPat_bind ?_
-      refine .letValue (.binary (.var rfl) .literal (evalBinOp_sub_eq hsub1)) matchPat_bind ?_
+      refine let_sub_exact rfl hsub1 ?_
       refine .letValue (call_exact (.cons (.var rfl) .nil) ev1) matchPat_bind ?_
       have hsum : (K1.fib m : G) + (K1.fib (m + 1) : G) = (K1.fib (m + 2) : G) := by
         rw [hfEq, Nat.cast_add]
-      refine .letValue
+      exact .letValue
         (.letValue (.binary (.var rfl) (.var rfl) (evalBinOp_add_eq hsum)) matchPat_bind
-          (.letValue (call_exact (.cons (.var rfl) .nil) (check_u56_exact hbound)) matchPat_wildcard (.var rfl)))
+          (.letValue (call_exact (.cons (.var rfl) .nil) (check_u56_exact hbound))
+            matchPat_wildcard (.var rfl)))
         matchPat_bind
         (.var rfl)
 
 private theorem fib_f0_exact {x : Nat} (hbound : K1.fib x < 2 ^ 56) :
     SourceSemantics.ExactEvalFn fibSource.world "Prog::f0" [.field (x : G)] []
       (.field (K1.fib x : G)) [] := by
-  have hprep : fibSource.world.prepare "Prog::f0" [.field (x : G)] =
-      .ok ([], [("l0", .field (x : G))], fibF0BodyG) := by
-    have hp := fib_prepare_fn "Prog::f0" (x : G) fib_sourceFn_eq.2.1
-    rwa [fibF0BodyG_eq] at hp
-  refine .intro hprep ?_
-  dsimp only [fibF0BodyG]
+  refine .intro (fib_prepare_fn "Prog::f0" (x : G) fib_sourceFn_eq.2.1) ?_
+  simp only [fibQualProg, fibQualFns, fibQualFnsNat,
+    List.map_cons, List.map_nil, List.getElem_cons_succ, List.getElem_cons_zero,
+    Aiur.Generic.Expr.map]
   exact call_exact (.cons (.var rfl) .nil) (fib_f1_exact x hbound)
 
 /-- **100% Unconditional Source-Level Forward Simulation for `K1.fib` (`S8-01`)**:
@@ -2964,14 +2684,13 @@ theorem fib_source_forward_exact_of_K1_fib (x : Nat) (hbound : K1.fib x < 2 ^ 56
     SourceSemantics.ExactEvalFn fibSource.world "Prog::main0" [.field (x : G)] []
       (.field (K1.fib x : G)) [] := by
   have hlt : x < 2 ^ 56 := lt_u56_of_fib_lt_u56 hbound
-  have hprep : fibSource.world.prepare "Prog::main0" [.field (x : G)] =
-      .ok ([], [("x0", .field (x : G))], fibMain0BodyG) := by
-    have hp := fib_prepare_fn "Prog::main0" (x : G) fib_sourceFn_eq.1
-    rwa [fibMain0BodyG_eq] at hp
-  refine .intro hprep ?_
-  dsimp only [fibMain0BodyG]
+  refine .intro (fib_prepare_fn "Prog::main0" (x : G) fib_sourceFn_eq.1) ?_
+  simp only [fibQualProg, fibQualFns, fibQualFnsNat,
+    List.map_cons, List.map_nil, List.getElem_cons_zero,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map]
   exact call_exact
-    (.cons (.letValue (call_exact (.cons (.var rfl) .nil) (check_u56_exact hlt)) matchPat_wildcard (.var rfl)) .nil)
+    (.cons (.letValue (call_exact (.cons (.var rfl) .nil) (check_u56_exact hlt))
+      matchPat_wildcard (.var rfl)) .nil)
     (fib_f0_exact hbound)
 
 /-- **100% Unconditional Forward Simulation into `fibPlanMod.checkMemo` (`S8-01` → Square 7)**:
@@ -3030,10 +2749,8 @@ theorem fib_5_source_checkMemo :
         Depth.erase fibDcfg liftedRoot =
           Circuit.Erasure.message fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ ∧
         liftedRoot.channel ∉ fibDcfg.names ∧
-        fibPlanMod.checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok () := by
-  have h5 : K1.fib 5 = 5 := rfl
-  have h := fib_source_forward_checkMemo_of_K1_fib 5 (by decide)
-  rwa [h5] at h
+        fibPlanMod.checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok () :=
+  fib_source_forward_checkMemo_of_K1_fib 5 (by decide)
 
 /-! ## Bundled Module-Level Transport onto `Fib.fibTypedModule` & `CompiledCert.TypedCert` -/
 
@@ -3149,11 +2866,14 @@ noncomputable def fibTypedCert (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
   artifactDigest := Ixon.Address.blake3Pure bytes
   digestEq := rfl
 
+section FibModuleTheorems
+
+variable (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
+
 /-- **ZERO-COMPILER-HYPOTHESIS Backward Soundness on `(fibCompiled, fibPlan)` (`S8-05` part 3)**:
 given ANY valid `checkMemo` trace accepted by `fibPlan hRefRefl` asserting `Prog::main0(x) = y`,
 **`y.val = K1.fib x.val`** (definitionally matching `(fibTypedCert hRefRefl bytes hBytes)`). -/
 theorem fib_concrete_typedCert_backward_eq_K1_fib
-    (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
     {x y : G}
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
@@ -3178,12 +2898,16 @@ theorem fib_concrete_typedCert_backward_eq_K1_fib
       activated, (fibBackend hRefRefl).selected, (fibBackend hRefRefl).entryNameEq, valid, signed,
       rooted, outside, bound, checked, arguments, decoded⟩
 
+section FibModuleForward
+
+variable (x : Nat) (hbound : K1.fib x < 2 ^ 56)
+
+include hbound
+
 /-- **Concrete Module-Level Forward Simulation for `K1.fib` (exact heap `[]`)**:
 for every `x : Nat` with `K1.fib x < 2 ^ 56`, `fibPrepared` evaluates `Prog::main0(x)`
 to `K1.fib x` with zero heap allocation (`heap = []`). -/
-theorem fib_typed_forward_exact_of_K1_fib
-    (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
-    (x : Nat) (hbound : K1.fib x < 2 ^ 56) :
+theorem fib_typed_forward_exact_of_K1_fib :
     (fibPrepared hRefRefl).ExactEvalFn (Lower.qualified (Lower.entryName 0))
       [.field (x : G)] (.field (K1.fib x : G)) [] :=
   (fibBackend hRefRefl).evalMain x hbound
@@ -3191,9 +2915,7 @@ theorem fib_typed_forward_exact_of_K1_fib
 /-- **Concrete Module-Level Forward Simulation for `K1.fib` (`S8-01`)**:
 for every `x : Nat` with `K1.fib x < 2 ^ 56`, there exists a final heap `h'` such that
 `fibPrepared.ExactEvalFn "Prog::main0" [.field (x : G)] (.field (K1.fib x : G)) h'`. -/
-theorem fib_typed_forward_of_K1_fib
-    (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
-    (x : Nat) (hbound : K1.fib x < 2 ^ 56) :
+theorem fib_typed_forward_of_K1_fib :
     ∃ h', (fibPrepared hRefRefl).ExactEvalFn (Lower.qualified (Lower.entryName 0))
       [.field (x : G)] (.field (K1.fib x : G)) h' :=
   ⟨[], fib_typed_forward_exact_of_K1_fib hRefRefl x hbound⟩
@@ -3203,9 +2925,7 @@ for EVERY `x : Nat` with `K1.fib x < 2 ^ 56` (zero resource-bound hypotheses!),
 produces a valid `WidthROM`, wires, output, lifted root, and trace rows accepted by
 `(fibPlan hRefRefl).checkMemo` (definitionally `(fibTypedCert hRefRefl bytes hBytes).plan.checkMemo`)
 for `Prog::main0(x) = K1.fib x`. -/
-theorem fib_typed_forward_checkMemo_of_K1_fib
-    (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
-    (x : Nat) (hbound : K1.fib x < 2 ^ 56) :
+theorem fib_typed_forward_checkMemo_of_K1_fib :
     ∃ entry, (fibPrepared hRefRefl).find? (Lower.qualified (Lower.entryName 0)) = some entry ∧
       ∃ encode : Nat → G,
         let wrom := WidthROM.ofHeapEncode [] encode (fibCompiled hRefRefl).specialized.program.enums
@@ -3233,16 +2953,16 @@ theorem fib_typed_forward_checkMemo_of_K1_fib
   exact ⟨entry, hfind, encode, wires, output, liftedRoot, rows,
     hdec, by simpa [Value.mapAddress] using hout, hvalid, hsigned, herase, houtCfg, hcheck⟩
 
+end FibModuleForward
+
 /-- **Concrete numeric witness (`K1.fib 5 = 5`) through `fibPrepared.ExactEvalFn`.** -/
-theorem fib_5_exactEvalFn (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
+theorem fib_5_exactEvalFn :
     (fibPrepared hRefRefl).ExactEvalFn (Lower.qualified (Lower.entryName 0))
-      [.field (5 : G)] (.field (5 : G)) [] := by
-  have h5 : K1.fib 5 = 5 := rfl
-  have h := fib_typed_forward_exact_of_K1_fib hRefRefl 5 (by decide)
-  rwa [h5] at h
+      [.field (5 : G)] (.field (5 : G)) [] :=
+  fib_typed_forward_exact_of_K1_fib hRefRefl 5 (by decide)
 
 /-- **Concrete numeric witness (`K1.fib 5 = 5`) through `(fibPlan hRefRefl).checkMemo`.** -/
-theorem fib_5_checkMemo (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
+theorem fib_5_checkMemo :
     ∃ entry, (fibPrepared hRefRefl).find? (Lower.qualified (Lower.entryName 0)) = some entry ∧
       ∃ encode : Nat → G,
         let wrom := WidthROM.ofHeapEncode [] encode (fibCompiled hRefRefl).specialized.program.enums
@@ -3257,10 +2977,10 @@ theorem fib_5_checkMemo (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
             Circuit.Erasure.message (fibCompiled hRefRefl).circuit.system
               ⟨entry.resolved.name, wires, output⟩ ∧
           liftedRoot.channel ∉ fibDcfg.names ∧
-          (fibPlan hRefRefl).checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok () := by
-  have h5 : K1.fib 5 = 5 := rfl
-  have h := fib_typed_forward_checkMemo_of_K1_fib hRefRefl 5 (by decide)
-  rwa [h5] at h
+          (fibPlan hRefRefl).checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok () :=
+  fib_typed_forward_checkMemo_of_K1_fib hRefRefl 5 (by decide)
+
+end FibModuleTheorems
 
 /-! ## Section 5: Axiom Hygiene Fences -/
 
