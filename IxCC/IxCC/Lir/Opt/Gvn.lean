@@ -361,6 +361,25 @@ private def foldConstIndex (env : Src.NatMap Arg) (m : Addr) : Addr :=
       | _ => m
   | none => m
 
+/-- Fold constant index OR small-offset symbolic index `(idx0 + k) * s + disp → idx0 * s + (disp + k * s)`
+(eliminates per-lane `shr` / `add` index temps in unrolled and stencil array loops). -/
+private def foldAddrIndex (sc : GvnScope) (sg : SegOpt) (m0 : Addr) : Addr :=
+  let m := foldConstIndex sc.copyMap m0
+  match m.index with
+  | some (x, s) =>
+      let ex := (symOf sc x).normFacts sc.facts
+      match ex with
+      | .bin .add .w64 baseIdx (.imm k) =>
+          match immAsSmallInt? k, symAsArg sc sg baseIdx with
+          | some ki, some (.v idx0) =>
+              if -16 ≤ ki && ki ≤ 16 then
+                let d' := m.disp + ki * Int.ofNat s.word.toNat
+                if fitsI32 d' then { m with index := some (idx0, s), disp := d' } else m
+              else m
+          | _, _ => m
+      | _ => m
+  | none => m
+
 /-- Optimize one statement within a block, updating `(sc, sg, fresh)` and returning emitted stmts. -/
 private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
     List Stmt × GvnScope × SegOpt × VReg :=
@@ -373,7 +392,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
           let sc' := { sc with copyMap := sc.copyMap.insert x a, symMap := sc.symMap.insert x e }
           ([.assign x (.arg a)], sc', sg, fresh)
       | .addr m0 =>
-          let m := foldConstIndex sc.copyMap m0
+          let m := foldAddrIndex sc sg m0
           let eRaw := (addrToSym (symOf sc) m).norm
           let e := eRaw.normFacts sc.facts
           match symAsArg sc sg e with
@@ -454,7 +473,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
                   ([.assign x (.bsr64 a)], sc', sg, fresh)
       | .load w ext m0 =>
-          let m := foldConstIndex sc.copyMap m0
+          let m := foldAddrIndex sc sg m0
           let addr := (addrToSym (symOf sc) m).norm
           let ca := toConstAddr (symOf sc) m
           -- 1. Try store-to-load forwarding from `sg.storeVals`
@@ -734,7 +753,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
               gvnMap := (e2, r2) :: (e1, r1) :: sc.gvnMap }
           ([.limb r1 r2 op1], sc', sg, fresh)
   | .store w m a =>
-      let m' := foldConstIndex sc.copyMap (substAddr sc.copyMap m)
+      let m' := foldAddrIndex sc sg (substAddr sc.copyMap m)
       let a' := substArg sc.copyMap a
       let addr := (addrToSym (symOf sc) m').norm
       let ca := toConstAddr (symOf sc) m'

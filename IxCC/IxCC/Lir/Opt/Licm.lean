@@ -1505,7 +1505,7 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                 let loopStoresArr : Bool := loopList.any fun b =>
                   match F.blocks[b]? with
                   | some blk => blk.body.any fun
-                      | .store _ m _ => m.base == some (.v arr)
+                      | .store _ m _ => match m.base with | some (.v _) => true | _ => false
                       | _ => false
                   | none => false
                 let loopLoadsOtherHdr : Bool := loopList.any fun b =>

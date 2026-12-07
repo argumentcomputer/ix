@@ -519,4 +519,152 @@ def run : IO Unit := do
     "invariant-param multi-array loop eval parity on distinct, aliased, empty, 0-trip"
   IO.println "  [ok] invariant-param multi-array writing loop: full Lir.Opt.run 0 hdr loads/0 traps/0 tag checks, eval parity"
 
+  -- 11. Full Lir.Opt.run: 2-array limb addCarry64 loop → BCE + 4× strip-mine straight-line block
+  let addCarryLimbLoop : Program := mkProgNoCrit
+    { name := "add_carry_limb", params := [0, 1, 2, 3], results := 1, blocks := #[
+      -- v0=dst, v1=src, v2=lim (odd), v3=carry
+      { term := .br .tnz .w64 (.v 2) (.imm 1) ⟨2, []⟩ ⟨1, []⟩ },
+      { term := .ret [.v 3] },
+      { term := .jump ⟨3, [.imm 1, .v 3]⟩ },
+      { params := [4, 5], term := .br .ult .w64 (.v 4) (.v 2) ⟨5, []⟩ ⟨4, []⟩ },
+      { term := .ret [.v 5] },
+      { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨6, []⟩ ⟨7, []⟩ },
+      { term := .trap, cold := true },
+      { body := #[
+          .assign 6 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+          .assign 7 (.bin .shr .w64 (.v 4) (.imm 1))]
+        term := .br .uge .w64 (.v 7) (.v 6) ⟨6, []⟩ ⟨8, []⟩ },
+      { term := .br .tnz .w64 (.v 1) (.imm 1) ⟨6, []⟩ ⟨9, []⟩ },
+      { body := #[.assign 8 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+        term := .br .uge .w64 (.v 7) (.v 8) ⟨6, []⟩ ⟨10, []⟩ },
+      { body := #[
+          .assign 9 (.load .w64 .zero { base := some (.v 0), index := some (7, .eight), disp := 24 }),
+          .assign 10 (.load .w64 .zero { base := some (.v 1), index := some (7, .eight), disp := 24 }),
+          .limb 11 12 (.addCarry64 (.v 9) (.v 10) (.v 5)),
+          .store .w64 { base := some (.v 0), index := some (7, .eight), disp := 24 } (.v 11),
+          .assign 13 (.bin .add .w64 (.v 4) (.imm 2))]
+        term := .jump ⟨3, [.v 13, .v 12]⟩ }] }
+  need addCarryLimbLoop.wellFormed s!"add_carry_limb source well formed ({addCarryLimbLoop.check})"
+  let qAC := Lir.Opt.run addCarryLimbLoop
+  need qAC.wellFormed s!"add_carry_limb opt well formed ({qAC.check})"
+  let gAC := qAC.funcs[0]!
+  let has4xStraightLineAddCarry (G : Func) : Bool :=
+    let doms := G.dominators
+    let preds := G.preds
+    (TagUnswitch.loopHeaders G).any fun h =>
+      let backs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+      let lnodes := Lir.Opt.naturalLoopNodes G.blocks.size preds h backs
+      let lblks := (lnodes.toList.map Prod.fst).filterMap fun b => G.blocks[b]?
+      lblks.length == 2 &&
+      lblks.any fun blk =>
+        let nAdc := blk.body.toList.countP fun
+          | .limb _ _ (.addCarry64 ..) => true | _ => false
+        let nShr := blk.body.toList.countP fun
+          | .assign _ (.bin .shr .w64 _ (.imm 1)) => true | _ => false
+        let nHdr := blk.body.toList.countP fun
+          | .assign _ (.load .w64 .zero { base := some (.v _), index := none, disp := 8 }) => true | _ => false
+        let hasDisp48 := blk.body.any fun
+          | .store .w64 { base := some (.v _), index := some (_, .eight), disp := 48 } _ => true | _ => false
+        nAdc == 4 && nShr ≤ 1 && nHdr == 0 && hasDisp48
+  need (has4xStraightLineAddCarry gAC)
+    s!"add_carry_limb 4x strip-mine did not produce 1 straight-line 4-addCarry block (blocks={gAC.blocks.size})"
+  let m12 : X86.Memory :=
+    let b0 := w64 (w64 (IxCCTests.Lir.Region.initial 0) (a0 + 8) 12) (a1 + 8) 12
+    (List.range 12).foldl (init := b0) fun m i =>
+      let off := UInt64.ofNat (24 + i * 8)
+      w64 (w64 m (a0 + off) (UInt64.ofNat (100 + i))) (a1 + off) (UInt64.ofNat (0xFFFFFFFFFFFFFFFC + i))
+  let eval12 (p : Program) (args : List Word) :=
+    digest (Lir.eval p 8000 args m12 IxCCTests.Lir.Region.ctx)
+  let acInputs : List (List Word) :=
+    [[a0, a1, 1, 0], [a0, a1, 3, 0], [a0, a1, 5, 1], [a0, a1, 7, 0], [a0, a1, 9, 1],
+     [a0, a1, 11, 0], [a0, a1, 15, 1], [a0, a1, 17, 0], [a0, a1, 19, 1],
+     [a0, a0, 17, 0], [1, a1, 9, 0], [a0, 1, 9, 0]]
+  need (acInputs.all fun args => eval12 addCarryLimbLoop args == eval12 qAC args)
+    "add_carry_limb 4x strip-mine Lir.eval parity on lengths 0..9, aliased, empty"
+  IO.println "  [ok] 4x strip-mine addCarry64 loop: 1 straight-line block with 4 addCarry64, ≤1 shr, disp +24..+48, eval parity"
+  -- 12. 3-point stencil loop (`outerLim` + `outerPlus2` + clamped `i-1`/`i+1`, full Lir.Opt.run)
+  let stencilLoop : Program := mkProgNoCrit
+    { name := "stencil_1d", params := [0, 1, 2, 3], results := 1, blocks := #[
+      -- v0=out, v1=inp, v2=lim (odd), v3=outerLim (odd)
+      { term := .br .tnz .w64 (.v 2) (.imm 1) ⟨2, []⟩ ⟨1, []⟩ },
+      { term := .ret [.v 0] },
+      { term := .br .tnz .w64 (.v 3) (.imm 1) ⟨3, []⟩ ⟨1, []⟩ },
+      { term := .jump ⟨4, [.imm 1]⟩ },
+      -- b4 (header): iv = v4
+      { params := [4], term := .br .ult .w64 (.v 4) (.v 2) ⟨6, []⟩ ⟨5, []⟩ },
+      { term := .ret [.v 0] },
+      -- b6: outerLim check on iv
+      { term := .br .ult .w64 (.v 4) (.v 3) ⟨7, []⟩ ⟨5, []⟩ },
+      -- b7: inp tag + len check at iv
+      { term := .br .tnz .w64 (.v 1) (.imm 1) ⟨8, []⟩ ⟨9, []⟩ },
+      { term := .trap, cold := true },
+      { body := #[
+          .assign 5 (.load .w64 .zero { base := some (.v 1), disp := 8 }),
+          .assign 6 (.bin .shr .w64 (.v 4) (.imm 1))]
+        term := .br .uge .w64 (.v 6) (.v 5) ⟨8, []⟩ ⟨10, []⟩ },
+      -- b10: load inp[i], check iv+2 < outerLim and (iv+2)>>>1 < inp.len
+      { body := #[
+          .assign 7 (.load .w64 .zero { base := some (.v 1), index := some (6, .eight), disp := 24 }),
+          .assign 8 (.bin .add .w64 (.v 4) (.imm 2))]
+        term := .br .ult .w64 (.v 8) (.v 3) ⟨11, []⟩ ⟨5, []⟩ },
+      { body := #[.assign 9 (.bin .shr .w64 (.v 8) (.imm 1))]
+        term := .br .uge .w64 (.v 9) (.v 5) ⟨8, []⟩ ⟨12, []⟩ },
+      -- b12: load inp[i+1], check out tag + len, store out[i] = inp[i] + inp[i+1]
+      { body := #[.assign 10 (.load .w64 .zero { base := some (.v 1), index := some (9, .eight), disp := 24 })]
+        term := .br .tnz .w64 (.v 0) (.imm 1) ⟨8, []⟩ ⟨13, []⟩ },
+      { body := #[.assign 11 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+        term := .br .uge .w64 (.v 6) (.v 11) ⟨8, []⟩ ⟨14, []⟩ },
+      { body := #[
+          .assign 12 (.bin .add .w64 (.v 7) (.v 10)),
+          .store .w64 { base := some (.v 0), index := some (6, .eight), disp := 24 } (.v 12)]
+        term := .jump ⟨4, [.v 8]⟩ }] }
+  need stencilLoop.wellFormed s!"stencil_1d source well formed ({stencilLoop.check})"
+  let qSt := Lir.Opt.run stencilLoop
+  need qSt.wellFormed s!"stencil_1d opt well formed ({qSt.check})"
+  need (hasCleanLoop qSt.funcs[0]!)
+    s!"stencil_1d outerPlus2 fast loop should have 0 hdr loads/0 traps/0 tag checks (blocks={qSt.funcs[0]!.blocks.size})"
+  let stInputs : List (List Word) :=
+    [[a0, a1, 1, 23], [a0, a1, 3, 23], [a0, a1, 9, 23], [a0, a1, 17, 23],
+     [a0, a1, 17, 11], [a0, a0, 17, 23], [1, a1, 9, 23], [a0, 1, 9, 23]]
+  need (stInputs.all fun args => eval12 stencilLoop args == eval12 qSt args)
+    "stencil_1d outerPlus2 Lir.eval parity"
+  IO.println "  [ok] stencil_1d outerLim + outerPlus2 loop: full Lir.Opt.run clean fast loop + eval parity"
+  -- 13. Non-header `br tnz arr, 1 -> b_empty(1) / b_load(2*len+1) -> b_join(lenTag)` loop (`keepNonDom` fix)
+  let nonHdrJoinLoop : Program := mkProgNoCrit
+    { name := "non_hdr_join", params := [0, 1], results := 1, blocks := #[
+      -- v0=dst, v1=src
+      { term := .jump ⟨1, [.imm 1]⟩ },
+      -- b1 (header): iv = v2; compute src.lenTag via non-header join b4(v5)
+      { params := [2], term := .br .tnz .w64 (.v 1) (.imm 1) ⟨2, []⟩ ⟨3, []⟩ },
+      { term := .jump ⟨4, [.imm 1]⟩ },
+      { body := #[
+          .assign 3 (.load .w64 .zero { base := some (.v 1), disp := 8 }),
+          .assign 4 (.addr { base := some (.v 3), index := some (3, .one), disp := 1 })]
+        term := .jump ⟨4, [.v 4]⟩ },
+      -- b4 (non-header join): lenTag = v5
+      { params := [5], term := .br .ult .w64 (.v 2) (.v 5) ⟨6, []⟩ ⟨5, []⟩ },
+      { term := .ret [.v 0] },
+      { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨7, []⟩ ⟨8, []⟩ },
+      { term := .trap, cold := true },
+      { body := #[
+          .assign 6 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+          .assign 7 (.bin .shr .w64 (.v 2) (.imm 1))]
+        term := .br .uge .w64 (.v 7) (.v 6) ⟨7, []⟩ ⟨9, []⟩ },
+      { body := #[
+          .assign 8 (.load .w64 .zero { base := some (.v 0), index := some (7, .eight), disp := 24 }),
+          .assign 9 (.load .w64 .zero { base := some (.v 1), index := some (7, .eight), disp := 24 }),
+          .assign 10 (.bin .add .w64 (.v 8) (.v 9)),
+          .store .w64 { base := some (.v 0), index := some (7, .eight), disp := 24 } (.v 10),
+          .assign 11 (.bin .add .w64 (.v 2) (.imm 2))]
+        term := .jump ⟨1, [.v 11]⟩ }] }
+  need nonHdrJoinLoop.wellFormed s!"non_hdr_join source well formed ({nonHdrJoinLoop.check})"
+  let qNJ := Lir.Opt.run nonHdrJoinLoop
+  need qNJ.wellFormed s!"non_hdr_join opt well formed ({qNJ.check})"
+  need (hasCleanLoop qNJ.funcs[0]!)
+    s!"non_hdr_join fast loop should have 0 hdr loads/0 traps/0 tag checks (blocks={qNJ.funcs[0]!.blocks.size})"
+  let njInputs : List (List Word) := [[a0, a1], [a0, a0], [1, a1], [a0, 1]]
+  need (njInputs.all fun args => eval12 nonHdrJoinLoop args == eval12 qNJ args)
+    "non_hdr_join Lir.eval parity"
+  IO.println "  [ok] non-header join lenTag loop: full Lir.Opt.run clean fast loop + eval parity"
+
 end IxCCTests.Lir.Opt.TagUnswitch

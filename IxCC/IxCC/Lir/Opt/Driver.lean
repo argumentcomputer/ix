@@ -204,6 +204,26 @@ def runLoopVersion (p : Program) : Program :=
   let plan : ProgPlan := { funcs := pairs.map Prod.snd }
   if checkProgramWithPlan p cand plan then cand else p
 
+/-- `runStripMine`'s candidate for function `i` of `p` and its plan: `TagUnswitch.stripMine4Func`,
+kept only if the trusted validator accepts its plan and the result is well formed in `p`. -/
+def stripMinePair (p : Program) (i : Nat) : Func × Option FuncPlan :=
+  match p.funcs[i]? with
+  | none => (default, none)
+  | some F =>
+      match TagUnswitch.stripMine4Func F with
+      | none => (F, none)
+      | some (G, pl) =>
+          if checkFuncWithPlan F G pl && (G.checkShape p i).toBool && (G.checkSsa i).toBool then (G, some pl)
+          else (F, none)
+
+/-- Validated 4× loop strip-mining: every function's `stripMinePair`, checked in one
+`checkProgramWithPlan` pass (as `runLoopVersion`). -/
+def runStripMine (p : Program) : Program :=
+  let pairs : Array (Func × Option FuncPlan) := (List.range p.funcs.size).toArray.map (stripMinePair p)
+  let cand : Program := { p with funcs := pairs.map Prod.fst }
+  let plan : ProgPlan := { funcs := pairs.map Prod.snd }
+  if checkProgramWithPlan p cand plan then cand else p
+
 /-- The functions `q` has unchanged from `p`: the jump coalescing after `runLoopVersion` skips
 them, so a program the versioning leaves alone keeps its code. -/
 def sameFuncs (p q : Program) : Src.NatSet :=
@@ -222,6 +242,7 @@ def versionOddFuel : Nat := 6
 def ifConvFuel : Nat := 128
 def selfInlineFuel : Nat := 16
 def unrollFuel : Nat := 4
+def postUnrollFuel : Nat := 6
 def sinkLoadFuel : Nat := 64
 def sinkLoadPassFuel : Nat := 96
 def selfInlineMaxBlocks : Nat := 96
@@ -517,13 +538,21 @@ def unrollClock : Nat → Nat → Nat
 /-- Composed clock map for `Lir.Opt.run` (independent of input program `p`). -/
 def runClock (k : Nat) : Nat :=
   inlineClock tailInlineFuel
-    (inlineClock helperInlineFuel (inlineClock selfInlineFuel (unrollClock unrollFuel k)))
+    (inlineClock helperInlineFuel
+      (inlineClock selfInlineFuel (unrollClock unrollFuel (unrollClock postUnrollFuel k))))
 
-/-- The last two stages of `run`: `runLoopVersion`, then the forward jump coalescing on the
-functions it changed (the relays its copies leave behind). -/
+/-- Validated loop versioning (`runLoopVersion`), then forward jump coalescing on the functions
+it changed (the relays its copies leave behind). -/
 def loopStages (p : Program) : Program :=
   let q := runLoopVersion p
   mergeJumpPassLoop mergeJumpPassFuel (sameFuncs p q) q
+
+/-- Post-versioning 4× unrolling (on functions cleaned by `loopStages`), guarded 4× strip-mining
+(`runStripMine`), and straight-line block coalescing on strip-mined functions. -/
+def postLoopStages (unchanged : Src.NatSet) (p : Program) : Program :=
+  let q1 := unrollLoop postUnrollFuel unchanged p
+  let q2 := runStripMine q1
+  mergeJumpPassLoop mergeJumpPassFuel (sameFuncs q1 q2) q2
 
 /-- Full verified Lir SSA + structural optimizer (`--opt`):
 1. Local validated SSA opt (`runLocal`: GVN/CSE, algebraic/parity/rotate/LEA simp, LICM, DSE, DCE)
@@ -536,7 +565,9 @@ def loopStages (p : Program) : Program :=
 8. Bounded self-recursive peeling (`inlineSelfLoop`)
 9. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`), then dead-load sinking (`sinkLoadPassLoop`)
 10. Validated loop versioning: pointer-tag unswitching and set-guard peeling (`runLoopVersion`), then
-   forward jump-block coalescing on the functions it changed (`loopStages`) -/
+    forward jump-block coalescing on the functions it changed (`loopStages`)
+11. Post-versioning 4× loop unrolling, guarded 4× strip-mining (`runStripMine`), and straight-line
+    block coalescing (`postLoopStages`) -/
 def run (p : Program) : Program :=
   let p1 := runLocal p
   let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1
@@ -548,7 +579,8 @@ def run (p : Program) : Program :=
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
   let p7 := unrollLoop unrollFuel .leaf p6
   let p8 := sinkLoadPassLoop sinkLoadPassFuel .leaf p7
-  loopStages p8
+  let p9 := loopStages p8
+  postLoopStages (sameFuncs p8 p9) p9
 
 /-- Validate an externally supplied optimized `Lir.Program` certificate `cert`
 against source program `p`, requiring both semantic equivalence (`check p cert`)

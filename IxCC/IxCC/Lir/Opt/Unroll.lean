@@ -923,7 +923,7 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
 (including tight array and BigNat limb loops containing `.store`). -/
 def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 180 then none
+  if n ≤ 1 || n > 400 then none
   else
     -- Prefer innermost hot loops (descending header index)
     (List.range n).reverse.findSome? fun h =>
@@ -940,11 +940,13 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
                   match F.blocks[b]? with
                   | some blk => blk.body.any fun | .call .. => true | _ => false
                   | none => false
-                if hasCall || nodes.length > 6 || loopStmts > 18 then none
+                let isTight := nodes.length ≤ 3 && loopStmts ≤ 14
+                if hasCall || nodes.length > 6 || loopStmts > 18 || (!isTight && n > 180) then none
                 else
-                  let U := if nodes.length ≤ 5 && loopStmts ≤ 12 then 4 else 2
+                  let U := if isTight || (nodes.length ≤ 5 && loopStmts ≤ 12) then 4 else 2
                   let extra := nonLeafExits.length + (U - 1) * (nodes.length + leafExits.length + nonLeafExits.length)
-                  if n + extra > 200 then none
+                  let maxN := if isTight then 450 else 200
+                  if n + extra > maxN then none
                   else
                     let off := nextFreshVReg F
                     let availMap := computeLoopAvail F h nodes leafExits

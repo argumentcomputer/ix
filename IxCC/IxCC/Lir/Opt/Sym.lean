@@ -535,8 +535,13 @@ def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
         match a, b with
         | .imm 0, _ => .imm 0
         | a, .imm k =>
-            if w == .w64 && (k &&& shiftMask .w64) == 0 then a
-            else .bin .shl w a (.imm (k &&& shiftMask w))
+            let s := k &&& shiftMask w
+            if w == .w64 && s == 0 then a
+            else match w, a with
+            | .w64, .bin .add .w64 x (.imm c) =>
+                if s.toNat ≤ 3 then mkAdd64 (.bin .shl .w64 x (.imm s)) (.imm (c <<< s))
+                else .bin .shl .w64 a (.imm s)
+            | _, _ => .bin .shl w a (.imm s)
         | _, _ => .bin .shl w a b
     | .shr =>
         match a, b with
@@ -1264,6 +1269,30 @@ def condFromRanges (c : Cond) (ra rb : URange) : Option Bool :=
       else none
   | _ => none
 
+/-- Refine an upper bound `hi0` for `e` using 1-step `e < m` / `e ≤ m` facts where
+`directRangeOf facts m` provides an upper bound. -/
+def transHiOfCore (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
+  facts.foldl (init := hi0) fun acc f =>
+    if f.width != .w64 then acc
+    else
+      let chk (strict : Bool) (m : SymExpr) : Nat :=
+        let rm := directRangeOf facts m
+        if rm.lo ≤ rm.hi then
+          if strict then
+            if rm.hi > 0 then min acc (rm.hi - 1) else acc
+          else min acc rm.hi
+        else acc
+      match f.cond, f.result with
+      | .ult, true => if f.lhs == e then chk true f.rhs else acc
+      | .ule, true => if f.lhs == e then chk false f.rhs else acc
+      | .ugt, true => if f.rhs == e then chk true f.lhs else acc
+      | .uge, true => if f.rhs == e then chk false f.lhs else acc
+      | .uge, false => if f.lhs == e then chk true f.rhs else acc
+      | .ugt, false => if f.lhs == e then chk false f.rhs else acc
+      | .ule, false => if f.rhs == e then chk true f.lhs else acc
+      | .ult, false => if f.rhs == e then chk false f.lhs else acc
+      | _, _ => acc
+
 /-- Depth-bounded fact-aware normalizer: performs `SymExpr.norm` plus parity/range-justified
 rewrites (`even ||| 1 → even + 1`, range-proven redundant bitmask
 narrowing/elimination, untag-of-tag `(2*u+1)>>>1 → u`, `(even+1)>>>s → even>>>s`,
@@ -1314,8 +1343,20 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
                     let ru := rangeOfCore 3 facts u
                     if ru.lo ≤ ru.hi && ru.hi < 2 ^ 63 then u else res
                   else mkBin .shr .w64 (.bin .shl .w64 u (.imm 1)) (.imm c)
-              | .bin .add .w64 y (.imm 1) =>
-                  if parityOf facts y == .even then mkBin .shr .w64 y (.imm c) else res
+              | .bin .add .w64 y (.imm k) =>
+                  if k == 1 && parityOf facts y == .even then mkBin .shr .w64 y (.imm c)
+                  else if s == 1 && k.toNat ≤ 16 && k.toNat % 2 == 0 then
+                    let ry := rangeOfCore 3 facts y
+                    let hy := transHiOfCore facts y ry.hi
+                    if hy + k.toNat < 2 ^ 64 then
+                      mkAdd64 (mkBin .shr .w64 y (.imm 1)) (.imm (k >>> 1))
+                    else res
+                  else if s == 1 && k == UInt64.ofNat (2 ^ 64 - 2) then
+                    let ry := rangeOfCore 3 facts y
+                    if ry.lo ≤ ry.hi && 2 ≤ ry.lo then
+                      mkAdd64 (mkBin .shr .w64 y (.imm 1)) (.imm (UInt64.ofNat (2 ^ 64 - 1)))
+                    else res
+                  else res
               | _ => res
           | _ => res
       | .select c w a b t f =>
@@ -1338,9 +1379,9 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
       | .mulHi .. | .divQ .. | .divR .. | .addCLo .. | .addCHi .. | .subBLo .. | .subBHi .. => e
       | .load s w e a => .load s w e (a.normFactsFuel fuel facts)
 
-/-- Fact-aware normalizer bounded to depth 4 (O(1) when `facts` is empty). -/
+/-- Fact-aware normalizer bounded to depth 6 (O(1) when `facts` is empty). -/
 def SymExpr.normFacts (facts : List PFact) (e : SymExpr) : SymExpr :=
-  if facts.isEmpty then e else e.normFactsFuel 4 facts
+  if facts.isEmpty then e else e.normFactsFuel 6 facts
 
 /-- Fact-aware semantic equivalence check between two `SymExpr`s. -/
 def exprEquivFacts (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
@@ -1427,30 +1468,6 @@ def condFromFacts (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) : 
           match unwrapSelectCond c w a' b' with
           | some (c1, w1, a1, b1) => condFromFactsCore facts c1 w1 a1.norm b1.norm
           | none => none
-
-/-- Refine an upper bound `hi0` for `e` using 1-step `e < m` / `e ≤ m` facts where
-`directRangeOf facts m` provides an upper bound. -/
-def transHiOfCore (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
-  facts.foldl (init := hi0) fun acc f =>
-    if f.width != .w64 then acc
-    else
-      let chk (strict : Bool) (m : SymExpr) : Nat :=
-        let rm := directRangeOf facts m
-        if rm.lo ≤ rm.hi then
-          if strict then
-            if rm.hi > 0 then min acc (rm.hi - 1) else acc
-          else min acc rm.hi
-        else acc
-      match f.cond, f.result with
-      | .ult, true => if f.lhs == e then chk true f.rhs else acc
-      | .ule, true => if f.lhs == e then chk false f.rhs else acc
-      | .ugt, true => if f.rhs == e then chk true f.lhs else acc
-      | .uge, true => if f.rhs == e then chk false f.lhs else acc
-      | .uge, false => if f.lhs == e then chk true f.rhs else acc
-      | .ugt, false => if f.lhs == e then chk false f.rhs else acc
-      | .ule, false => if f.rhs == e then chk true f.lhs else acc
-      | .ult, false => if f.rhs == e then chk false f.lhs else acc
-      | _, _ => acc
 
 def transHiOf (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
   let base := match e with
