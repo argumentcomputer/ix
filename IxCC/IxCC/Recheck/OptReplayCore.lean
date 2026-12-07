@@ -647,14 +647,42 @@ def checkOptWithReading (rd : Src.KernelFront.Reading) (art : OptArtifact)
     (cert : OptReplayCert) (witness? : Option DefAsserts.StackWitness := none) : Except Err Unit := do
   let asserts := rd.assertsMap art.front.src
   DefAsserts.checkMidNoUnsafeInline asserts art.front.src art.front.lam cert.base.mid
+  let wFir := Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir
   let preCtx : DefAsserts.CheckCtx :=
     { cfg := art.front.cfg, lir := art.front.lowered.program,
-      frames := cert.base.frames, lam := some art.front.lam }
+      frames := cert.base.frames, lam := some art.front.lam, writtenFir := some wFir }
   DefAsserts.check preCtx asserts none
   let postCtx : DefAsserts.CheckCtx :=
     { cfg := art.front.cfg, lir := art.optLir,
-      frames := cert.base.frames, lam := some art.front.lam }
+      frames := cert.base.frames, lam := some art.front.lam, writtenFir := some wFir }
   DefAsserts.check postCtx asserts witness?
+
+/-- **Verifier-side zero-RC written-contract guarantee for `OptReplay.checkOptWithReading`**:
+any `ixcc/opt-cert/1` accepted by `checkOptWithReading` carries no enforced written
+`@borrowed`/`@unique` contract in its contract-enriched FIR. -/
+theorem checkOptWithReading_writtenHonoured_zeroRc {rd : Src.KernelFront.Reading}
+    {art : OptArtifact} {cert : OptReplayCert} {witness? : Option DefAsserts.StackWitness}
+    (h : checkOptWithReading rd art cert witness? = .ok ()) :
+    Own.Plain.writtenHonoured
+      (Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir)
+      .leaf .leaf = true := by
+  unfold checkOptWithReading at h
+  simp only [bind, Except.bind] at h
+  cases hm : DefAsserts.checkMidNoUnsafeInline (rd.assertsMap art.front.src)
+      art.front.src art.front.lam cert.base.mid with
+  | error e => simp [hm] at h
+  | ok u =>
+    cases u
+    simp only [hm] at h
+    cases hp : DefAsserts.check
+        { cfg := art.front.cfg, lir := art.front.lowered.program,
+          frames := cert.base.frames, lam := some art.front.lam,
+          writtenFir := some (Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir) }
+        (rd.assertsMap art.front.src) none with
+    | error e => simp [hp] at h
+    | ok u2 =>
+      cases u2
+      exact DefAsserts.check_writtenHonoured_zeroRc hp rfl rfl
 
 /-- Direct replay calling `Recheck.runLir`, `Lir.Opt.run`, and `Backend.compileWithOptCert`
 (using `Backend.compile`'s validated allocator and `cert.base` frame/order hints). -/
@@ -797,9 +825,12 @@ private def readBackRcOptCert (rc : RcReplay.Cert) (optLir : Lir.Program)
     else .error e
 
 /-- Finish a zero-RC / immortal certified `--opt` certificate from an already-produced
-`RcReplay.ProducedFir` (using `front.rawFir`, matching `RcReplay.finishZeroRcCert`). -/
+`RcReplay.ProducedFir` (using `front.rawFir`, matching `RcReplay.finishZeroRcCert`),
+refusing fail-closed (`assert.contract.written`) whenever `front` carries enforced written
+`@borrowed`/`@unique` contracts. -/
 def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan : Bool := true) :
     Except Err ProducedOpt := do
+  RcReplay.verifyWrittenContractsForZeroRc front
   let C := Cfg.lower (Own.immortal front.rawFir)
   Recheck.checkParams cfg C (C.exports.zipIdx.map fun (f, i) => (i, f))
   if !(Rt.lowerStrs C).isEmpty then

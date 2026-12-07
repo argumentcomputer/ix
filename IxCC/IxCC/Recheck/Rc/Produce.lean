@@ -700,18 +700,25 @@ def withPlainRcProposal {α : Type} (front : ProducedFir)
           let canonicalOwn : Own.Plain.Program := { source := enriched, bodies := canonicalBodies }
           tryProp canonicalOwn (Own.Plain.Certificate.encode canonicalBodies)
 
-/-- Verify that any enforced written `@borrowed`/`@unique` contracts on `front` are honoured
-by an admitted plain-RC ownership assignment (`Certificate.admit` + `writtenHonouredE`),
-refusing fail-closed with `code := "assert.contract.written"` if any written contract cannot
-be verified. Instant no-op when `front` carries no enforced written contracts. -/
-def verifyWrittenContractsForZeroRc (front : ProducedFir) : Except Err Unit := do
-  let enriched := front.enrichedFir
-  unless Own.Plain.writtenHonoured enriched .leaf .leaf do
-    withPlainRcProposal front fun _ ownJson => do
-      let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
-        { stage := .cert, code := "assert.contract.written", message }
-      (Own.Plain.writtenHonouredE enriched admittedOwn.borrows admittedOwn.uniqs).mapError
-        fun message => { stage := .cert, code := "assert.contract.written", message }
+/-- Fail-closed guard for zero-RC / immortal certificate emission (`ixcc/cert/1`,
+`ixcc/opt-cert/1`): refuses with `code := "assert.contract.written"` whenever `front`
+carries any enforced written `@borrowed`/`@unique` contract, matching the verifier's
+`DefAsserts.check` rule (which requires a plain-RC certificate `ixcc/rc-cert/2` or
+`ixcc/rc-opt-cert/1` to certify written contracts). Instant `O(fir.size)` no-op when
+no written contracts are present. -/
+def verifyWrittenContractsForZeroRc (front : ProducedFir) : Except Err Unit :=
+  (Own.Plain.writtenHonouredE front.enrichedFir .leaf .leaf).mapError fun message =>
+    { stage := .cert, code := "assert.contract.written", message }
+
+/-- Policy selected by `--rc auto` on an already-produced `ProducedFir`: routes programs
+carrying enforced written `@borrowed`/`@unique` contracts to `.plainRc` (so they emit a
+verified `ixcc/rc-cert/2` / `ixcc/rc-opt-cert/1` certificate rather than an uncertified
+zero-RC/immortal certificate), and otherwise delegates to `Own.Plain.selectRcPolicyForSrc`. -/
+def autoPolicy (front : ProducedFir) : Own.Plain.RcPolicy :=
+  if Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf then
+    Own.Plain.selectRcPolicyForSrc front.src front.fir
+  else
+    .plainRc
 
 /-- Finish a zero-RC (`ixcc/cert/1`) certificate from an already-produced `ProducedFir`,
 refusing fail-closed (`assert.contract.written`) if `front` carries violated written
@@ -806,7 +813,7 @@ carrying the plain-RC refusal). -/
 def produceAuto (cfg : Config) (input : Recheck.Input) : Except Err AutoCompiled := do
   let cfg := cfg.forInput input
   let front ← produceFir cfg input
-  match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+  match autoPolicy front with
   | .zeroRc =>
     let (p, artifact) ← produceImmortal cfg input front
     return .zeroRc p.cert artifact p.alloc
@@ -814,7 +821,8 @@ def produceAuto (cfg : Config) (input : Recheck.Input) : Except Err AutoCompiled
     match producePlain cfg input front with
     | .ok (p, artifact) => return .plainRc p.cert artifact p.alloc
     | .error reason =>
-      if reason.code.startsWith "assert." then
+      if !Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+          reason.code.startsWith "assert." then
         throw reason
       let (p, artifact) ← produceImmortal cfg input front
       return .immortal p.cert artifact p.alloc reason

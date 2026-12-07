@@ -461,27 +461,25 @@ def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
     | .error _ => false
 
 /-- Verify that any decoded Ixon v5 `Definition.asserts` (`@[no_rc]`, `@[no_alloc]`,
-`@[bounded_stack]`) in `inp.kernel.rd` hold on the verified artifact (`EM-0`).
-Short-circuits when no constant in `inp.program` carries a non-default assertion. -/
+`@[bounded_stack]`) in `inp.kernel.rd` and written `@borrowed`/`@unique` ownership contracts
+(`Own.Plain.writtenHonouredE`, O1) hold on the verified artifact (`EM-0`). -/
 def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (certText : String) : Bool :=
-  if (inp.kernel.rd.assertsMap inp.program).toList.isEmpty then true
-  else
-    match policy with
-    | .immortal | .zeroRc =>
-      match Recheck.Cert.ofText certText with
-      | .ok cert =>
-        match Recheck.run cfg inp.program cert with
-        | .ok a => (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
-        | .error _ => false
+  match policy with
+  | .immortal | .zeroRc =>
+    match Recheck.Cert.ofText certText with
+    | .ok cert =>
+      match Recheck.run cfg inp.program cert with
+      | .ok a => (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
       | .error _ => false
-    | .plainRc =>
-      match Recheck.RcReplay.Cert.ofText certText with
-      | .ok cert =>
-        match Recheck.RcReplay.runUnified cfg inp.program cert with
-        | .ok a => (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd a cert).isOk
-        | .error _ => false
+    | .error _ => false
+  | .plainRc =>
+    match Recheck.RcReplay.Cert.ofText certText with
+    | .ok cert =>
+      match Recheck.RcReplay.runUnified cfg inp.program cert with
+      | .ok a => (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd a cert).isOk
       | .error _ => false
+    | .error _ => false
 
 /-- Extract the `TableCert` from a serialized certificate text according to policy. -/
 def tableCertOfText (policy : CompilePolicy) (certText : String) :
@@ -623,7 +621,7 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
     -- certificate's text
     let cfg := cfg.forInput inp
     let front ← Recheck.RcReplay.produceFir cfg inp
-    match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+    match Recheck.RcReplay.autoPolicy front with
     | .zeroRc =>
       let (p, a) ← Recheck.RcReplay.produceImmortal cfg inp front
       -- the claim's verifier (`Recheck.runWithContracts`) refuses past the parameter limit
@@ -644,7 +642,10 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
         unless checkPlainRcRoot a.front.src root do
           throw { stage := .cert, code := "roots", message := "root parameters must be Nat and result type must be observable for plainRc" }
         return (claimOf .plainRc root.params a.backend.object, p.text, a.backend.object)
-      | .error _ =>
+      | .error reason =>
+        if !Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+            reason.code.startsWith "assert." then
+          throw reason
         -- plain RC was selected but refused: the claim binds the immortal policy it compiled under
         let (p, a) ← Recheck.RcReplay.produceImmortal cfg inp front
         let some root := a.roots.head?

@@ -772,6 +772,22 @@ private def mismatchedArityResetBody : Code :=
 /-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured_spec
 
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc
+
+/-- info: 'IxCC.Recheck.DefAsserts.checkWithReading_writtenHonoured_zeroRc' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkWithReading_writtenHonoured_zeroRc
+
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured_zeroRc_spec
+
+/-- info: 'IxCC.Recheck.OptReplay.checkOptWithReading_writtenHonoured_zeroRc' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.OptReplay.checkOptWithReading_writtenHonoured_zeroRc
+
 /-- Helper: ensure every `Fir.Fun` has tight `vars` bound for `Cfg.Rc.programNames`, while
 preserving all written `@unique`/`@borrowed` contracts (`contracts` and `result`). -/
 private def withTightVars (F : Fir.Program) : Fir.Program :=
@@ -1255,12 +1271,179 @@ private def badUniqZeroRcFront : Recheck.RcReplay.ProducedFir :=
   | .error e => e.code == "assert.contract.written"
   | .ok _ => false
 
--- Positive control for `.zeroRc` with a VALID written `@borrowed` contract:
--- `f1 (@borrowed s) := s.0 + s.1` passes `verifyWrittenContractsForZeroRc`!
+-- Checkpoint 2 P1 #1 + P2 #2 controls:
+-- Any program carrying enforced written `@borrowed`/`@unique` contracts is REFUSED on
+-- zero-RC / immortal certs (`ixcc/cert/1`, `ixcc/opt-cert/1`) by BOTH producer guards
+-- (`verifyWrittenContractsForZeroRc`, `finishZeroRcCert`, `OptReplay.finishZeroRcOptCert`)
+-- AND verifier gates (`DefAsserts.ctxOfArtifact` / `DefAsserts.checkWithReading` /
+-- `OptReplay.checkOptWithReading`), and routed by `RcReplay.autoPolicy` to `.plainRc`!
 private def goodBorrowZeroRcFront : Recheck.RcReplay.ProducedFir :=
   mkTestProducedFir default a2Prog
 
-#guard (Recheck.RcReplay.verifyWrittenContractsForZeroRc goodBorrowZeroRcFront).isOk == true
+#guard Recheck.RcReplay.autoPolicy badUniqZeroRcFront == .plainRc
+#guard Recheck.RcReplay.autoPolicy goodBorrowZeroRcFront == .plainRc
+#guard match Recheck.RcReplay.verifyWrittenContractsForZeroRc goodBorrowZeroRcFront with
+  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@borrowed").length > 1
+  | .ok () => false
+#guard match Recheck.OptReplay.finishZeroRcOptCert {} badUniqZeroRcFront with
+  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+  | .ok _ => false
+#guard match Recheck.OptReplay.finishZeroRcOptCert {} goodBorrowZeroRcFront with
+  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@borrowed").length > 1
+  | .ok _ => false
+
+-- Positive control: unannotated scalar zero-RC program (no written `@borrowed`/`@unique` contracts)
+-- selects `.zeroRc` under `autoPolicy` and passes `verifyWrittenContractsForZeroRc`!
+private def unannotatedZeroRcProg : Fir.Program :=
+  let f0 : Fir.Fun :=
+    { key := .const 986 []
+      params := [(0, .tobj)]
+      contracts := [.many]
+      result := .shared
+      vars := 3
+      body := .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) (.ret (.var 1)) }
+  { funs := Src.NatMap.ofDense [f0]
+    size := 1, exports := [0], ctors := commonCtors, known := commonKnown }
+
+private def unannotatedZeroRcFront : Recheck.RcReplay.ProducedFir :=
+  mkTestProducedFir default unannotatedZeroRcProg
+
+#guard Recheck.RcReplay.autoPolicy unannotatedZeroRcFront == .zeroRc
+#guard (Recheck.RcReplay.verifyWrittenContractsForZeroRc unannotatedZeroRcFront).isOk == true
+
+-- Hostile forged-cert verifier controls (Checkpoint 2 P1 #1):
+-- Violated written `@unique` contract `f (@unique x : Pair) := Pair.mk x x` (aliased duplication),
+-- forged into a zero-RC `Recheck.Artifact` (`ixcc/cert/1`) and `OptReplay.OptArtifact` (`ixcc/opt-cert/1`)
+-- with empty `asserts = .leaf`, MUST be REJECTED fail-closed at verify time (`DefAsserts.checkArtifact`,
+-- `DefAsserts.checkWithReading`, and `OptReplay.checkOptWithReading`) with `code == "assert.contract.written"`!
+private def forgedDupUniquePairProg : Fir.Program :=
+  let dupUnique : Fir.Fun :=
+    { key := .const 988 []
+      params := [(0, .tobj)]
+      contracts := [.unique]
+      result := .shared
+      vars := 3
+      body := .bind 1 (.ctor stateInfo [.var 0, .var 0]) (.ret (.var 1)) }
+  let entry : Fir.Fun :=
+    { key := .const 987 []
+      params := [(0, .tobj)]
+      contracts := [.many]
+      result := .shared
+      vars := 5
+      body :=
+        .bind 1 (.ctor stateInfo [.var 0, .lit (.nat 1)]) <|
+        .bind 2 (.call 1 [.var 1]) <|
+        .bind 3 (.ctor stateInfo [.var 2, .var 1]) <|
+        .ret (.var 3) }
+  { funs := Src.NatMap.ofDense [entry, dupUnique]
+    size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
+
+private def mkForgedZeroRcArtifact? (fir : Fir.Program) : Option Recheck.Artifact :=
+  let own := Own.immortal fir
+  let cfg := Cfg.lower own
+  match Rt.lower { names := ["entry"] } cfg with
+  | .error _ => none
+  | .ok lowered =>
+    match Backend.compile lowered.program (lowered.config (.ixir1Policy default 1 1)) with
+    | .error _ => none
+    | .ok backend =>
+      some {
+        src := default, checked := default, lam := default, anf := default,
+        fir, own, cfg, lowered,
+        xv := { funcs := #[], main := 0 },
+        xl := { funcs := #[], main := 0 },
+        backend, roots := [] }
+
+private def mkForgedZeroRcOptArtifact? (fir : Fir.Program) : Option Recheck.OptReplay.OptArtifact :=
+  let own := Own.immortal fir
+  let cfg := Cfg.lower own
+  match Rt.lower { names := ["entry"] } cfg with
+  | .error _ => none
+  | .ok lowered =>
+    let optLir := Lir.Opt.run lowered.program
+    match Backend.compile optLir (lowered.config (.ixir1Policy default 1 Recheck.optPassPolicy)) with
+    | .error _ => none
+    | .ok backend =>
+      some {
+        front := {
+          src := default, checked := default, lam := default, anf := default,
+          fir, own, cfg, lowered },
+        optLir,
+        xv := { funcs := #[], main := 0 },
+        xl := { funcs := #[], main := 0 },
+        backend, roots := [] }
+
+private def emptyReading : Src.KernelFront.Reading := default
+
+-- Forged `ixcc/cert/1` (`DefAsserts.checkArtifact` + `DefAsserts.checkWithReading`) rejects
+-- `f (@unique x : Pair) := Pair.mk x x`, `badUniqZeroRcProg`, AND `a2Prog` (`@borrowed`)!
+#guard match mkForgedZeroRcArtifact? forgedDupUniquePairProg with
+  | some art =>
+    match Recheck.DefAsserts.checkArtifact .leaf art (some []),
+          Recheck.DefAsserts.checkWithReading emptyReading art default with
+    | .error e1, .error e2 =>
+      e1.code == "assert.contract.written" && (e1.message.splitOn "@unique").length > 1 &&
+      e2.code == "assert.contract.written" && (e2.message.splitOn "@unique").length > 1
+    | _, _ => false
+  | none => false
+#guard match mkForgedZeroRcArtifact? badUniqZeroRcProg with
+  | some art =>
+    match Recheck.DefAsserts.checkWithReading emptyReading art default with
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+    | .ok () => false
+  | none => false
+#guard match mkForgedZeroRcArtifact? a2Prog with
+  | some art =>
+    match Recheck.DefAsserts.checkWithReading emptyReading art default with
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@borrowed").length > 1
+    | .ok () => false
+  | none => false
+
+-- Forged `ixcc/opt-cert/1` (`OptReplay.checkOptWithReading`) rejects ALL THREE fail-closed!
+#guard match mkForgedZeroRcOptArtifact? forgedDupUniquePairProg with
+  | some art =>
+    match Recheck.OptReplay.checkOptWithReading emptyReading art
+        { base := default, optLir := art.optLir } with
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+    | .ok () => false
+  | none => false
+#guard match mkForgedZeroRcOptArtifact? badUniqZeroRcProg with
+  | some art =>
+    match Recheck.OptReplay.checkOptWithReading emptyReading art
+        { base := default, optLir := art.optLir } with
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+    | .ok () => false
+  | none => false
+#guard match mkForgedZeroRcOptArtifact? a2Prog with
+  | some art =>
+    match Recheck.OptReplay.checkOptWithReading emptyReading art
+        { base := default, optLir := art.optLir } with
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@borrowed").length > 1
+    | .ok () => false
+  | none => false
+
+-- Even on plain-RC (`ixcc/rc-cert/2`), `f (@unique x : Pair) := Pair.mk x x` fails `DefAsserts.check`
+-- with `code == "assert.contract.written"` (violated `@unique` is NEVER accepted on ANY route)!
+#guard match buildLiveRcCtxs forgedDupUniquePairProg true with
+  | some (preCtx, postCtx) =>
+    match Recheck.DefAsserts.check preCtx .leaf none,
+          Recheck.DefAsserts.check postCtx .leaf none with
+    | .error e1, .error e2 =>
+      e1.code == "assert.contract.written" && (e1.message.splitOn "@unique").length > 1 &&
+      e2.code == "assert.contract.written" && (e2.message.splitOn "@unique").length > 1
+    | _, _ => false
+  | none => false
+
+-- Positive verifier controls: unannotated zero-RC `ixcc/cert/1` and `ixcc/opt-cert/1` PASS
+-- `DefAsserts.checkWithReading` and `OptReplay.checkOptWithReading`!
+#guard match mkForgedZeroRcArtifact? unannotatedZeroRcProg with
+  | some art => (Recheck.DefAsserts.checkWithReading emptyReading art default).isOk
+  | none => false
+#guard match mkForgedZeroRcOptArtifact? unannotatedZeroRcProg with
+  | some art =>
+    (Recheck.OptReplay.checkOptWithReading emptyReading art
+      { base := default, optLir := art.optLir }).isOk
+  | none => false
 
 -- (a2) P1 #1 (`withPlainRcProposal` pre-check immortal fallback):
 -- A program outside `contractProgramDomain` (ctor with `nscalar := 1`) carrying a written

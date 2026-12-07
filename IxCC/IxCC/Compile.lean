@@ -344,13 +344,14 @@ def certifyOn (cfg : Config) (inp : Input) : Except Err Certified := do
 selected and its certificate is produced and replayed (`RcReplay.producePlain`);
 otherwise the immortal backend, with the refusal as a note. -/
 def certifyAuto (cfg : Config) (inp : Input) (front : RcReplay.ProducedFir) : Except Err Certified :=
-  match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+  match RcReplay.autoPolicy front with
   | .zeroRc => (RcReplay.finishZeroRcCert cfg front) >>= fun p => certifyZero cfg inp p none
   | .plainRc =>
     match RcReplay.producePlain cfg inp front with
     | .ok (p, rc) => certifyPlain cfg inp p rc
     | .error reason =>
-      (if reason.code.startsWith "assert." then .error reason
+      (if !Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+          reason.code.startsWith "assert." then .error reason
        else RcReplay.finishZeroRcCert cfg front) >>= fun p =>
         certifyZero cfg inp p
           (some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})")

@@ -720,13 +720,14 @@ def checkBigNatWithReading (rd : Src.KernelFront.Reading) (art : BigNatArtifact)
     Except Err Unit := do
   let asserts := rd.assertsMap art.front.src
   DefAsserts.checkMidNoUnsafeInline asserts art.front.src art.front.lam cert.base.mid
+  let wFir := Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir
   let preCtx : DefAsserts.CheckCtx :=
     { cfg := art.front.cfg, lir := art.front.lowered.program,
-      frames := cert.base.frames, lam := some art.front.lam }
+      frames := cert.base.frames, lam := some art.front.lam, writtenFir := some wFir }
   DefAsserts.check preCtx asserts none
   let postCtx : DefAsserts.CheckCtx :=
     { cfg := art.front.cfg, lir := art.finalLir,
-      frames := cert.base.frames, lam := some art.front.lam }
+      frames := cert.base.frames, lam := some art.front.lam, writtenFir := some wFir }
   DefAsserts.check postCtx asserts witness?
 
 /-! ## Untrusted Producers (`produceWith`, `produce`, `compile`) -/

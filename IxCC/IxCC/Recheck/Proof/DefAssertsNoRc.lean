@@ -63,6 +63,42 @@ theorem check_writtenHonoured_spec {ctx : CheckCtx} {asserts : Src.NatMap _root_
     (fd.result.isUnique = true → (rcOwn.own.uniqs.getD f ([], false)).2 = true) :=
   writtenHonoured_spec (check_writtenHonoured h hown) hf hfd
 
+/-- **Theorem T2 fail-closed bridge for zero-RC / immortal / BigNat `DefAsserts.check`**:
+whenever `DefAsserts.check` accepts a zero-RC/immortal context (`ctx.rcOwn = none`,
+`ctx.writtenFir = some fir`), NO internal function carries a written `@borrowed` or
+`@unique` parameter contract and NO function carries a written `@unique` result mode. -/
+theorem check_writtenHonoured_zeroRc_spec {ctx : CheckCtx}
+    {asserts : Src.NatMap _root_.Ixon.DefAsserts} {witness? : Option StackWitness}
+    {fir : Fir.Program} (h : check ctx asserts witness? = .ok ())
+    (hown : ctx.rcOwn = none) (hwf : ctx.writtenFir = some fir)
+    {f : Fir.FunId} (hf : f < fir.size) {fd : Fir.Fun} (hfd : fir.fun? f = some fd) :
+    (f ∉ fir.exports →
+      ∀ i, i < fd.params.length →
+        (fd.contracts.getD i .many).isBorrowed = false ∧
+        (fd.contracts.getD i .many).isUnique = false) ∧
+    fd.result.isUnique = false := by
+  have hsp := writtenHonoured_spec (check_writtenHonoured_zeroRc h hown hwf) hf hfd
+  refine ⟨fun hne i hi => ?_, ?_⟩
+  · have ⟨hb, hu⟩ := hsp.1 hne i hi
+    have hnb : (fd.contracts.getD i .many).isBorrowed = false := by
+      cases hcb : (fd.contracts.getD i .many).isBorrowed with
+      | false => rfl
+      | true =>
+        have h1 := hb hcb
+        simp [Src.NatMap.getD, Src.NatMap.get?] at h1
+    have hnu : (fd.contracts.getD i .many).isUnique = false := by
+      cases hcu : (fd.contracts.getD i .many).isUnique with
+      | false => rfl
+      | true =>
+        have h2 := hu hcu hnb
+        simp [Src.NatMap.getD, Src.NatMap.get?] at h2
+    exact ⟨hnb, hnu⟩
+  · cases hr : fd.result.isUnique with
+    | false => rfl
+    | true =>
+      have h3 := hsp.2 hr
+      simp [Src.NatMap.getD, Src.NatMap.get?] at h3
+
 /-- **End-to-end soundness + T2 written-contract guarantee for `RcReplay.runUnifiedHonoured`**. -/
 theorem runUnifiedHonoured_writtenHonoured_spec {cfg : Config} {P : Src.Program}
     {c : RcReplay.Cert} {ll : Rt.Rc.Array.ListLayout} {art : RcReplay.Artifact}

@@ -596,18 +596,17 @@ def produceTextWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
       pure (p.text, p.alloc, none, p.front.wordHints)
     | .auto =>
       let front ← RcReplay.produceFir cfg inp
-      match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+      match RcReplay.autoPolicy front with
       | .zeroRc =>
-        RcReplay.verifyWrittenContractsForZeroRc front
         let p ← OptReplay.finishZeroRcOptCert cfg front
         pure (p.text, p.alloc, some "zero-rc", front.wordHints)
       | .plainRc =>
         match OptReplay.produceOptPlain cfg inp front with
         | .ok (p, _) => pure (p.text, p.alloc, some "plain-rc", front.wordHints)
         | .error reason =>
-          if reason.code.startsWith "assert." then
+          if !Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+              reason.code.startsWith "assert." then
             throw reason
-          RcReplay.verifyWrittenContractsForZeroRc front
           let p ← OptReplay.finishZeroRcOptCert cfg front
           pure (p.text, p.alloc,
             some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
@@ -622,7 +621,7 @@ def produceTextWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
       pure (p.text, p.alloc, none, p.front.wordHints)
     | .auto =>
       let front ← RcReplay.produceFir cfg inp
-      match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+      match RcReplay.autoPolicy front with
       | .zeroRc =>
         let p ← RcReplay.finishZeroRcCert cfg front
         pure (p.text, p.alloc, some "zero-rc", front.wordHints)
@@ -630,7 +629,8 @@ def produceTextWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
         match RcReplay.producePlain cfg inp front with
         | .ok (p, _) => pure (p.text, p.alloc, some "plain-rc", front.wordHints)
         | .error reason =>
-          if reason.code.startsWith "assert." then
+          if !Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+              reason.code.startsWith "assert." then
             throw reason
           let p ← RcReplay.finishZeroRcCert cfg front
           pure (p.text, p.alloc,

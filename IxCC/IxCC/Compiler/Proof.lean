@@ -481,9 +481,14 @@ theorem produceAuto_zeroRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
   | error e => simp [hfront] at accepted
   | ok front =>
     simp only [hfront] at accepted
-    cases hpol : Own.Plain.selectRcPolicyForSrc front.src front.fir with
+    cases hpol : Recheck.RcReplay.autoPolicy front with
     | zeroRc =>
       simp only [hpol] at accepted
+      have hsel : Own.Plain.selectRcPolicyForSrc front.src front.fir = .zeroRc := by
+        unfold Recheck.RcReplay.autoPolicy at hpol
+        split at hpol
+        · exact hpol
+        · cases hpol
       cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
       | error e => simp [hi] at accepted
       | ok r =>
@@ -492,7 +497,7 @@ theorem produceAuto_zeroRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
           Recheck.RcReplay.AutoCompiled.zeroRc.injEq] at accepted
         obtain ⟨rfl, rfl, rfl⟩ := accepted
         obtain ⟨hfin, hrun⟩ := produceImmortal_parts hi
-        exact ⟨front, p, rfl, hpol, hfin, rfl, rfl, hrun⟩
+        exact ⟨front, p, rfl, hsel, hfin, rfl, rfl, hrun⟩
     | plainRc =>
       simp only [hpol] at accepted
       cases hpl : Recheck.RcReplay.producePlain (cfg.forInput inp) inp front with
@@ -501,9 +506,10 @@ theorem produceAuto_zeroRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
         simp [hpl, pure, Except.pure] at accepted
       | error reason =>
         simp only [hpl] at accepted
-        by_cases ha : reason.code.startsWith "assert."
+        by_cases ha : (!Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+            reason.code.startsWith "assert.") = true
         · simp [ha, throw, throwThe, MonadExceptOf.throw] at accepted
-        · simp only [ha, Bool.false_eq_true, ↓reduceIte] at accepted
+        · simp only [ha] at accepted
           cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
           | error e => simp [hi] at accepted
           | ok r =>
@@ -517,7 +523,7 @@ theorem produceAuto_plainRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
     (accepted : Recheck.RcReplay.produceAuto cfg inp = .ok (.plainRc cert artifact alloc)) :
     ∃ front p,
       Recheck.RcReplay.produceFir (cfg.forInput inp) inp = .ok front ∧
-      Own.Plain.selectRcPolicyForSrc front.src front.fir = .plainRc ∧
+      Recheck.RcReplay.autoPolicy front = .plainRc ∧
       Recheck.RcReplay.finishPlainRcCert (cfg.forInput inp) front = .ok p ∧
       p.cert = cert ∧ p.alloc = alloc ∧
       Recheck.RcReplay.runUnified (cfg.forInput inp) inp.program cert = .ok artifact := by
@@ -527,7 +533,7 @@ theorem produceAuto_plainRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
   | error e => simp [hfront] at accepted
   | ok front =>
     simp only [hfront] at accepted
-    cases hpol : Own.Plain.selectRcPolicyForSrc front.src front.fir with
+    cases hpol : Recheck.RcReplay.autoPolicy front with
     | zeroRc =>
       simp only [hpol] at accepted
       cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
@@ -547,9 +553,10 @@ theorem produceAuto_plainRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
         exact ⟨front, p, rfl, hpol, hfin, rfl, rfl, hrun⟩
       | error reason =>
         simp only [hpl] at accepted
-        by_cases ha : reason.code.startsWith "assert."
+        by_cases ha : (!Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+            reason.code.startsWith "assert.") = true
         · simp [ha, throw, throwThe, MonadExceptOf.throw] at accepted
-        · simp only [ha, Bool.false_eq_true, ↓reduceIte] at accepted
+        · simp only [ha] at accepted
           cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
           | error e => simp [hi] at accepted
           | ok r =>
@@ -576,7 +583,7 @@ theorem produceAuto_immortal_parts {cfg : Recheck.Config} {inp : Recheck.Input}
   | error e => simp [hfront] at accepted
   | ok front =>
     simp only [hfront] at accepted
-    cases hpol : Own.Plain.selectRcPolicyForSrc front.src front.fir with
+    cases hpol : Recheck.RcReplay.autoPolicy front with
     | zeroRc =>
       simp only [hpol] at accepted
       cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
@@ -592,18 +599,25 @@ theorem produceAuto_immortal_parts {cfg : Recheck.Config} {inp : Recheck.Input}
         simp [hpl, pure, Except.pure] at accepted
       | error reason' =>
         simp only [hpl] at accepted
-        by_cases ha : reason'.code.startsWith "assert."
+        by_cases ha : (!Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+            reason'.code.startsWith "assert.") = true
         · simp [ha, throw, throwThe, MonadExceptOf.throw] at accepted
-        · simp only [ha, Bool.false_eq_true, ↓reduceIte] at accepted
+        · simp only [ha] at accepted
+          have hwr : Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf = true := by
+            cases hwh : Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf with
+            | true => rfl
+            | false => simp [hwh] at ha
+          have hsel : Own.Plain.selectRcPolicyForSrc front.src front.fir = .plainRc := by
+            unfold Recheck.RcReplay.autoPolicy at hpol
+            simpa [hwr] using hpol
           cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
           | error e => simp [hi] at accepted
           | ok r =>
             obtain ⟨p, a⟩ := r
-            simp only [hi, pure, Except.pure, Except.ok.injEq,
-              Recheck.RcReplay.AutoCompiled.immortal.injEq] at accepted
-            obtain ⟨rfl, rfl, rfl, rfl⟩ := accepted
+            simp only [hi, pure, Except.pure] at accepted
+            cases accepted
             obtain ⟨hfin, hrun⟩ := produceImmortal_parts hi
-            exact ⟨front, p, rfl, hpol, hpl, hfin, rfl, rfl, hrun⟩
+            exact ⟨front, p, rfl, hsel, hpl, hfin, rfl, rfl, hrun⟩
 
 /-- End-to-end soundness of `RcReplay.produceAuto` on the `.zeroRc` path
 (covering both scalar closures and contract-annotated zero-RC heap closures). -/

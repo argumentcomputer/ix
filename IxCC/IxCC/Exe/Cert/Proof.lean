@@ -183,12 +183,8 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
         unfold checkCertCanonicalRelevance; simp only [hbn, ↓reduceIte, hcert]; exact hrel
       have hass' : checkCertDefAsserts cfg inp .immortal certText bigNatTrust = true := by
         unfold checkCertDefAsserts
-        cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-        | true => rfl
-        | false =>
-          simp only [he, Bool.false_or] at hass
-          simp only [Bool.false_eq_true, ↓reduceIte, hbn, hcert, hlib, hrun]
-          exact hass
+        simp only [hbn, ↓reduceIte, hcert, hlib, hrun]
+        exact hass
       have hrep : replayArtifact cfg inp.program .immortal certText bigNatTrust = .ok bnArt.toRecheckArtifact := by
         unfold replayArtifact; simp only [hbn, ↓reduceIte]
         rw [except_bind_eq (except_mapError_eq hcert),
@@ -251,14 +247,10 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
       have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true := by
         unfold checkCertCanonicalRelevance at hrel
         simp only [hbn, ↓reduceIte, hcert] at hrel; exact hrel
-      have hass' : ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert).isOk) = true := by
+      have hass' : (BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert).isOk = true := by
         unfold checkCertDefAsserts at hass
-        cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-        | true => simp
-        | false =>
-          simp only [he, Bool.false_eq_true, ↓reduceIte, hbn, hcert, hlib, hrun] at hass
-          simp [hass]
+        simp only [hbn, ↓reduceIte, hcert, hlib, hrun] at hass
+        exact hass
       have hfld : checkBigNatClaimFields inp.program claim bnArt = true := by
         unfold verifyProgramAny at hvp
         rw [hpol] at hvp
@@ -316,12 +308,8 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
           simp only [hbn, Bool.false_eq_true, ↓reduceIte, hopt, hcert]; exact hrel
         have hass' : checkCertDefAsserts cfg inp .immortal certText bigNatTrust = true := by
           unfold checkCertDefAsserts
-          cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-          | true => rfl
-          | false =>
-            simp only [he, Bool.false_or] at hass
-            simp only [Bool.false_eq_true, ↓reduceIte, hbn, hopt, hcert, hrun]
-            exact hass
+          simp only [hbn, Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrun]
+          exact hass
         have hrep : replayArtifact cfg inp.program .immortal certText bigNatTrust = .ok optArt.toRecheckArtifact := by
           unfold replayArtifact; simp only [hbn, Bool.false_eq_true, ↓reduceIte, hopt]
           rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrun]; rfl
@@ -381,14 +369,10 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
         have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true := by
           unfold checkCertCanonicalRelevance at hrel
           simp only [hbn, Bool.false_eq_true, ↓reduceIte, hopt, hcert] at hrel; exact hrel
-        have hass' : ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-            (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk) = true := by
+        have hass' : (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk = true := by
           unfold checkCertDefAsserts at hass
-          cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-          | true => simp
-          | false =>
-            simp only [he, Bool.false_eq_true, ↓reduceIte, hbn, hopt, hcert, hrun] at hass
-            simp [hass]
+          simp only [hbn, Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrun] at hass
+          exact hass
         have hfld : checkOptImmortalClaimFields inp.program claim optArt = true := by
           unfold verifyProgramAny at hvp
           rw [hpol] at hvp
@@ -443,12 +427,8 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
           simp only [hbn, hopt, Bool.false_eq_true, ↓reduceIte, hcert]; exact hrel
         have hass' : checkCertDefAsserts cfg inp .immortal certText bigNatTrust = true := by
           unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
-          cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-          | true => rfl
-          | false =>
-            simp only [he, Bool.false_or] at hass
-            simp only [Bool.false_eq_true, ↓reduceIte, hbn, hopt, hcert, hrun]
-            exact hass
+          simp only [hbn, hopt, Bool.false_eq_true, ↓reduceIte, hcert, hrun]
+          exact hass
         have hrep : replayArtifact cfg inp.program .immortal certText bigNatTrust = .ok a := by
           unfold replayArtifact; simp only [hbn, hopt, Bool.false_eq_true, ↓reduceIte]
           rw [except_bind_eq hcert]; exact hrun
@@ -505,14 +485,10 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
         have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance = true := by
           unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
           simp only [hbn, hopt, Bool.false_eq_true, ↓reduceIte, hcert] at hrel; exact hrel
-        have hass' : ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-            (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk) = true := by
+        have hass' : (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk = true := by
           unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
-          cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-          | true => simp
-          | false =>
-            simp only [he, Bool.false_eq_true, ↓reduceIte, hbn, hopt, hcert, hrun] at hass
-            simp [hass]
+          simp only [hbn, hopt, Bool.false_eq_true, ↓reduceIte, hcert, hrun] at hass
+          exact hass
         have hfld : checkImmortalClaimFields inp.program claim a = true := by
           unfold verifyProgramAny at hvp
           rw [hpol] at hvp
@@ -576,12 +552,8 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
         unfold checkCertCanonicalRelevance; simp only [hopt, ↓reduceIte, hcert]; exact hrel
       have hass' : checkCertDefAsserts cfg inp .zeroRc certText bigNatTrust = true := by
         unfold checkCertDefAsserts
-        cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-        | true => rfl
-        | false =>
-          simp only [he, Bool.false_or] at hass
-          simp only [Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrun]
-          exact hass
+        simp only [hopt, ↓reduceIte, hcert, hrun]
+        exact hass
       have hrep : replayArtifact cfg inp.program .zeroRc certText bigNatTrust = .ok optArt.toRecheckArtifact := by
         unfold replayArtifact
         simp only [hopt, ↓reduceIte]
@@ -655,14 +627,10 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
         have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true := by
           unfold checkCertCanonicalRelevance at hrel
           simp only [hopt, ↓reduceIte, hcert] at hrel; exact hrel
-        have hass' : ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-            (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk) = true := by
+        have hass' : (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk = true := by
           unfold checkCertDefAsserts at hass
-          cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-          | true => simp
-          | false =>
-            simp only [he, Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrun] at hass
-            simp [hass]
+          simp only [hopt, ↓reduceIte, hcert, hrun] at hass
+          exact hass
         have hfld : checkOptImmortalClaimFields inp.program claim optArt = true := by
           unfold verifyProgramAny at hvp
           rw [hpol] at hvp
@@ -725,12 +693,8 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
         simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert]; exact hrel
       have hass' : checkCertDefAsserts cfg inp .zeroRc certText bigNatTrust = true := by
         unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
-        cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-        | true => rfl
-        | false =>
-          simp only [he, Bool.false_or] at hass
-          simp only [Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrun]
-          exact hass
+        simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert, hrun]
+        exact hass
       have hrep : replayArtifact cfg inp.program .zeroRc certText bigNatTrust = .ok a := by
         unfold replayArtifact
         simp only [hopt, Bool.false_eq_true, ↓reduceIte]
@@ -803,14 +767,10 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
         have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance = true := by
           unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
           simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert] at hrel; exact hrel
-        have hass' : ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-            (Recheck.DefAsserts.checkWithReading inp.kernel.rd art cert).isOk) = true := by
+        have hass' : (Recheck.DefAsserts.checkWithReading inp.kernel.rd art cert).isOk = true := by
           unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
-          cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-          | true => simp
-          | false =>
-            simp only [he, Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrun] at hass
-            simp [hass]
+          simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert, hrun] at hass
+          exact hass
         have hfld : checkImmortalClaimFields inp.program claim art = true := by
           unfold verifyProgramAny at hvp
           rw [hpol] at hvp
@@ -876,12 +836,8 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
         unfold checkCertCanonicalRelevance; simp only [hopt, ↓reduceIte, hcert]; exact hrel
       have hass' : checkCertDefAsserts cfg inp .plainRc certText bigNatTrust = true := by
         unfold checkCertDefAsserts
-        cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-        | true => rfl
-        | false =>
-          simp only [he, Bool.false_or] at hass
-          simp only [Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrunR]
-          exact hass
+        simp only [hopt, ↓reduceIte, hcert, hrunR]
+        exact hass
       have hrep : replayArtifact cfg inp.program .plainRc certText bigNatTrust = .ok rcOptArt.toRecheckArtifact := by
         unfold replayArtifact; simp only [hopt, ↓reduceIte]
         rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrunR]; rfl
@@ -941,14 +897,10 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
       have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance = true := by
         unfold checkCertCanonicalRelevance at hrel
         simp only [hopt, ↓reduceIte, hcert] at hrel; exact hrel
-      have hass' : ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk) = true := by
+      have hass' : (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk = true := by
         unfold checkCertDefAsserts at hass
-        cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-        | true => simp
-        | false =>
-          simp only [he, Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrunR] at hass
-          simp [hass]
+        simp only [hopt, ↓reduceIte, hcert, hrunR] at hass
+        exact hass
       have hfld : checkRcOptClaimFields inp.program claim rcOptArt = true := by
         unfold verifyProgramAny at hvp
         rw [hpol] at hvp
@@ -1004,12 +956,8 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
         simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert]; exact hrel
       have hass' : checkCertDefAsserts cfg inp .plainRc certText bigNatTrust = true := by
         unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
-        cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-        | true => rfl
-        | false =>
-          simp only [he, Bool.false_or] at hass
-          simp only [Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrunR]
-          exact hass
+        simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert, hrunR]
+        exact hass
       have hrep : replayArtifact cfg inp.program .plainRc certText bigNatTrust = .ok a := by
         unfold replayArtifact; simp only [hopt, Bool.false_eq_true, ↓reduceIte]
         rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrunR]; exact hto
@@ -1068,14 +1016,10 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
       have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true := by
         unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
         simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert] at hrel; exact hrel
-      have hass' : ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk) = true := by
+      have hass' : (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk = true := by
         unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
-        cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
-        | true => simp
-        | false =>
-          simp only [he, Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrunR] at hass
-          simp [hass]
+        simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert, hrunR] at hass
+        exact hass
       have hfld : checkPlainRcClaimFields inp.program claim rcArt = true := by
         unfold verifyProgramAny at hvp
         rw [hpol] at hvp

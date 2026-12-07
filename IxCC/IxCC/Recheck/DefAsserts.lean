@@ -526,6 +526,11 @@ structure CheckCtx where
   /-- Optional plain-RC ownership context for O1 written-contract verification and O2 semantic
   `@[no_rc]` checking (`ctxOfRcFront` populates this; zero-RC/immortal routes leave it `none`). -/
   rcOwn : Option RcOwnCtx := none
+  /-- Optional contract-enriched `Fir.Program` on zero-RC / immortal / BigNat routes
+  (where `rcOwn = none`), used by `DefAsserts.check` to enforce written `@borrowed`/`@unique`
+  contracts fail-closed against empty verified signatures `(.leaf, .leaf)` — refusing
+  uncertified zero-RC / immortal certificates whenever written contracts are present. -/
+  writtenFir : Option Fir.Program := none
 
 /-- The Cfg program the `@[no_rc]`/`@[no_alloc]` checks read. -/
 def CheckCtx.rcCfg (ctx : CheckCtx) : Cfg.Program := ctx.countCfg.getD ctx.cfg
@@ -695,7 +700,12 @@ def check (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
   | some rcOwn =>
     (Own.Plain.writtenHonouredE rcOwn.fir rcOwn.own.borrows rcOwn.own.uniqs).mapError
       fun message => { stage := .cert, code := "assert.contract.written", message }
-  | none => pure ()
+  | none =>
+    match ctx.writtenFir with
+    | some fir =>
+      (Own.Plain.writtenHonouredE fir .leaf .leaf).mapError
+        fun message => { stage := .cert, code := "assert.contract.written", message }
+    | none => pure ()
   checkPreAnfAsserts ctx asserts
   let noRcFuns := semanticNoRcSet ctx.cfg asserts
   checkAllLoop ctx asserts witness? noRcFuns ctx.cfg.funList
@@ -710,7 +720,8 @@ def ctxOfArtifact (art : Recheck.Artifact)
     allocProcs := []
     lir := art.lowered.program
     frames := frames?.getD (Xv.Stacking.produce art.xl)
-    lam := some art.lam }
+    lam := some art.lam
+    writtenFir := some (Own.Plain.enrichWrittenContractsFrom art.src art.anf art.fir) }
 
 /-- Whether an array operation wrapper performs reference counting or heap allocation
 (all ops except pure read-only `empty`, `size`, and `get`; the representation primitives of `Nat`
@@ -1280,6 +1291,39 @@ theorem check_writtenHonoured {ctx : CheckCtx} {asserts : NatMap _root_.Ixon.Def
   cases hw : Own.Plain.writtenHonouredE rcOwn.fir rcOwn.own.borrows rcOwn.own.uniqs with
   | error e => simp [hw] at h
   | ok u => simp [Own.Plain.writtenHonoured, hw, Except.isOk, Except.toBool]
+
+/-- **O1 Written-contract fail-closed soundness on zero-RC / immortal / BigNat routes**:
+whenever `DefAsserts.check` accepts a context with `ctx.rcOwn = none` and
+`ctx.writtenFir = some fir`, `fir` carries no enforced written `@borrowed` or `@unique`
+contract (`Own.Plain.writtenHonoured fir .leaf .leaf = true`). -/
+theorem check_writtenHonoured_zeroRc {ctx : CheckCtx} {asserts : NatMap _root_.Ixon.DefAsserts}
+    {witness? : Option StackWitness} {fir : Fir.Program}
+    (h : check ctx asserts witness? = .ok ()) (hown : ctx.rcOwn = none)
+    (hwf : ctx.writtenFir = some fir) :
+    Own.Plain.writtenHonoured fir .leaf .leaf = true := by
+  unfold check at h
+  rw [hown, hwf] at h
+  simp only [bind, Except.bind, Except.mapError] at h
+  cases hw : Own.Plain.writtenHonouredE fir .leaf .leaf with
+  | error e => simp [hw] at h
+  | ok u => simp [Own.Plain.writtenHonoured, hw, Except.isOk, Except.toBool]
+
+/-- **Verifier-side zero-RC written-contract guarantee for `DefAsserts.checkWithReading`**:
+any `ixcc/cert/1` accepted by `checkWithReading` carries no enforced written
+`@borrowed`/`@unique` contract in its contract-enriched FIR. -/
+theorem checkWithReading_writtenHonoured_zeroRc {rd : Src.KernelFront.Reading}
+    {art : Recheck.Artifact} {cert : Recheck.Cert} {witness? : Option StackWitness}
+    (h : checkWithReading rd art cert witness? = .ok ()) :
+    Own.Plain.writtenHonoured
+      (Own.Plain.enrichWrittenContractsFrom art.src art.anf art.fir) .leaf .leaf = true := by
+  unfold checkWithReading checkArtifact at h
+  simp only [bind, Except.bind] at h
+  cases hm : checkMidNoUnsafeInline (rd.assertsMap art.src) art.src art.lam cert.mid with
+  | error e => simp [hm] at h
+  | ok u =>
+    cases u
+    simp only [hm] at h
+    exact check_writtenHonoured_zeroRc h rfl rfl
 
 /-- **Soundness of `checkFunAsserts` on `@[no_rc]`**: acceptance guarantees EITHER
 syntactic RC-freedom (`∀ g, Reach → funcHasRc = false`) OR certified semantic `@[no_rc]`

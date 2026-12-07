@@ -467,53 +467,52 @@ def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
     else
       CompileClaim.checkCertCanonicalRelevance cfg inp policy certText
 
-/-- Verify decoded Ixon v5 `Definition.asserts` (`EM-0`) for any certified certificate format. -/
+/-- Verify decoded Ixon v5 `Definition.asserts` (`EM-0`) and written `@borrowed`/`@unique`
+ownership contracts (`Own.Plain.writtenHonouredE`, O1) for any certified certificate format. -/
 def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (certText : String)
     (bigNatTrust : BigNatTrust := {}) : Bool :=
-  if (inp.kernel.rd.assertsMap inp.program).toList.isEmpty then true
-  else
-    match policy with
-    | .immortal =>
-      if BigNatReplay.isBigNatCertText certText then
-        match BigNatReplay.BigNatReplayCert.ofText certText with
-        | .ok cert =>
-          match resolveBigNatLib bigNatTrust cert with
-          | .ok lib =>
-            match BigNatReplay.run cfg lib inp.program cert with
-            | .ok a => (BigNatReplay.checkBigNatWithReading inp.kernel.rd a cert).isOk
-            | .error _ => false
+  match policy with
+  | .immortal =>
+    if BigNatReplay.isBigNatCertText certText then
+      match BigNatReplay.BigNatReplayCert.ofText certText with
+      | .ok cert =>
+        match resolveBigNatLib bigNatTrust cert with
+        | .ok lib =>
+          match BigNatReplay.run cfg lib inp.program cert with
+          | .ok a => (BigNatReplay.checkBigNatWithReading inp.kernel.rd a cert).isOk
           | .error _ => false
         | .error _ => false
-      else if OptReplay.isOptCertText certText then
-        match OptReplay.OptReplayCert.ofText certText with
-        | .ok cert =>
-          match OptReplay.runOpt cfg inp.program cert with
-          | .ok a => (OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
-          | .error _ => false
+      | .error _ => false
+    else if OptReplay.isOptCertText certText then
+      match OptReplay.OptReplayCert.ofText certText with
+      | .ok cert =>
+        match OptReplay.runOpt cfg inp.program cert with
+        | .ok a => (OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
         | .error _ => false
-      else
-        CompileClaim.checkCertDefAsserts cfg inp policy certText
-    | .zeroRc =>
-      if OptReplay.isOptCertText certText then
-        match OptReplay.OptReplayCert.ofText certText with
-        | .ok cert =>
-          match OptReplay.runOpt cfg inp.program cert with
-          | .ok a => (OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
-          | .error _ => false
+      | .error _ => false
+    else
+      CompileClaim.checkCertDefAsserts cfg inp policy certText
+  | .zeroRc =>
+    if OptReplay.isOptCertText certText then
+      match OptReplay.OptReplayCert.ofText certText with
+      | .ok cert =>
+        match OptReplay.runOpt cfg inp.program cert with
+        | .ok a => (OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
         | .error _ => false
-      else
-        CompileClaim.checkCertDefAsserts cfg inp policy certText
-    | .plainRc =>
-      if OptReplay.isRcOptCertText certText then
-        match OptReplay.RcOptReplayCert.ofText certText with
-        | .ok cert =>
-          match OptReplay.runOptRc cfg inp.program cert with
-          | .ok a => (OptReplay.checkRcOptWithReading inp.kernel.rd a cert).isOk
-          | .error _ => false
+      | .error _ => false
+    else
+      CompileClaim.checkCertDefAsserts cfg inp policy certText
+  | .plainRc =>
+    if OptReplay.isRcOptCertText certText then
+      match OptReplay.RcOptReplayCert.ofText certText with
+      | .ok cert =>
+        match OptReplay.runOptRc cfg inp.program cert with
+        | .ok a => (OptReplay.checkRcOptWithReading inp.kernel.rd a cert).isOk
         | .error _ => false
-      else
-        CompileClaim.checkCertDefAsserts cfg inp policy certText
+      | .error _ => false
+    else
+      CompileClaim.checkCertDefAsserts cfg inp policy certText
 
 /-- Verify a `CompileClaim` against `P` for any certified certificate format
 (`"ixcc/cert/1"`, `"ixcc/rc-cert/2"`, `"ixcc/opt-cert/1"`, `"ixcc/rc-opt-cert/1"`,
@@ -825,8 +824,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let bnArt ← BigNatReplay.run cfg lib inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert).isOk)
+        (BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (checkBigNatClaimFields inp.program claim bnArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
@@ -840,8 +838,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let optArt ← OptReplay.runOpt cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
@@ -855,8 +852,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let a ← Recheck.run cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (checkImmortalClaimFields inp.program claim a)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
@@ -871,8 +867,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let optArt ← OptReplay.runOptWithContracts cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc)
         (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
@@ -888,8 +883,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let a ← Recheck.runWithContracts cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
         (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
@@ -906,8 +900,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let rcOptArt ← OptReplay.runOptRc cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk)
+        (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (checkRcOptClaimFields inp.program claim rcOptArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
@@ -921,8 +914,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let rcArt ← Recheck.RcReplay.runUnified cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk)
+        (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let a ← rcArt.toRecheckArtifact cert
       let () ← requireBool (checkPlainRcClaimFields inp.program claim rcArt)
@@ -953,8 +945,7 @@ def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let bnArt ← BigNatReplay.run cfg lib inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert).isOk)
+        (BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (checkBigNatClaimFields inp.program claim bnArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
@@ -968,8 +959,7 @@ def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let optArt ← OptReplay.runOpt cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
@@ -983,8 +973,7 @@ def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let a ← Recheck.run cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (checkImmortalClaimFields inp.program claim a)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
@@ -999,8 +988,7 @@ def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let optArt ← OptReplay.runOptWithContracts cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc)
         (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
@@ -1016,8 +1004,7 @@ def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let a ← Recheck.runWithContracts cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
         (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
@@ -1034,8 +1021,7 @@ def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let rcOptArt ← OptReplay.runOptRc cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk)
+        (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let () ← requireBool (checkRcOptClaimFields inp.program claim rcOptArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
@@ -1049,8 +1035,7 @@ def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed")
       let rcArt ← Recheck.RcReplay.runUnified cfg inp.program cert
       let () ← requireBool
-        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-          (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk)
+        (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk
         (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
       let a ← rcArt.toRecheckArtifact cert
       let () ← requireBool (checkPlainRcClaimFields inp.program claim rcArt)
