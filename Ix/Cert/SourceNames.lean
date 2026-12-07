@@ -134,12 +134,87 @@ theorem ex_mapM [Safe β] (f : α → Except ε β) (h : ∀ a, ExSafe (f a)) :
     simp only [List.mapM_cons]; apply ex_bind (h x); intro y hy; apply ex_bind ih; intro ys hys
     apply ex_pure; intro z hz; rcases List.mem_cons.mp hz with rfl | hz; exact hy; exact hys z hz
 
+theorem ex_have [Safe α] {γ : Type} (v : γ) (body : γ → Except ε α)
+    (hbody : ∀ x, ExSafe (body x)) :
+    ExSafe ((fun x => body x) v) := hbody v
+
+theorem ex_have_safe [Safe γ] [Safe α] (v : γ) (body : γ → Except ε α)
+    (hv : Safe.holds v) (hbody : ∀ x, Safe.holds x → ExSafe (body x)) :
+    ExSafe ((fun x => body x) v) := hbody v hv
+
+theorem ex_jp1 [Safe γ] [Safe α] (jp : γ → Except ε α) (body : (γ → Except ε α) → Except ε α)
+    (hjp : ∀ r, Safe.holds r → ExSafe (jp r))
+    (hbody : ∀ f : γ → Except ε α, (∀ r, Safe.holds r → ExSafe (f r)) → ExSafe (body f)) :
+    ExSafe (body jp) := hbody jp hjp
+
+theorem ex_jp2 [Safe γ₁] [Safe γ₂] [Safe α] (jp : γ₁ → γ₂ → Except ε α)
+    (body : (γ₁ → γ₂ → Except ε α) → Except ε α)
+    (hjp : ∀ r₁ r₂, Safe.holds r₁ → Safe.holds r₂ → ExSafe (jp r₁ r₂))
+    (hbody : ∀ f : γ₁ → γ₂ → Except ε α, (∀ r₁ r₂, Safe.holds r₁ → Safe.holds r₂ → ExSafe (f r₁ r₂)) → ExSafe (body f)) :
+    ExSafe (body jp) := hbody jp hjp
+
+theorem ex_jp3 [Safe γ₁] [Safe γ₂] [Safe γ₃] [Safe α] (jp : γ₁ → γ₂ → γ₃ → Except ε α)
+    (body : (γ₁ → γ₂ → γ₃ → Except ε α) → Except ε α)
+    (hjp : ∀ r₁ r₂ r₃, Safe.holds r₁ → Safe.holds r₂ → Safe.holds r₃ → ExSafe (jp r₁ r₂ r₃))
+    (hbody : ∀ f : γ₁ → γ₂ → γ₃ → Except ε α, (∀ r₁ r₂ r₃, Safe.holds r₁ → Safe.holds r₂ → Safe.holds r₃ → ExSafe (f r₁ r₂ r₃)) → ExSafe (body f)) :
+    ExSafe (body jp) := hbody jp hjp
+
+theorem ex_jp4 [Safe γ₁] [Safe γ₂] [Safe γ₃] [Safe γ₄] [Safe α] (jp : γ₁ → γ₂ → γ₃ → γ₄ → Except ε α)
+    (body : (γ₁ → γ₂ → γ₃ → γ₄ → Except ε α) → Except ε α)
+    (hjp : ∀ r₁ r₂ r₃ r₄, Safe.holds r₁ → Safe.holds r₂ → Safe.holds r₃ → Safe.holds r₄ → ExSafe (jp r₁ r₂ r₃ r₄))
+    (hbody : ∀ f : γ₁ → γ₂ → γ₃ → γ₄ → Except ε α, (∀ r₁ r₂ r₃ r₄, Safe.holds r₁ → Safe.holds r₂ → Safe.holds r₃ → Safe.holds r₄ → ExSafe (f r₁ r₂ r₃ r₄)) → ExSafe (body f)) :
+    ExSafe (body jp) := hbody jp hjp
+
+theorem safe_done [Safe α] {a : α} (h : Safe.holds a) : Safe.holds (.done a : ForInStep α) := h
+theorem safe_nil [Safe α] : Safe.holds ([] : List α) := fun _ h => nomatch h
+theorem safe_empty [Safe α] : Safe.holds (#[] : Array α) := fun _ h => by simp at h
+theorem safe_cons_ne_nil {α : Type} (a : α) (as : List α) : a :: as ≠ [] := List.cons_ne_nil a as
+
 open Lean Elab Tactic in
 elab "name_step" : tactic => withMainContext do
   let t := (← instantiateMVars (← (← getMainGoal).getType)).consumeMData
   if t.isAppOf ``ExSafe then
     let e := t.getAppArgs.back!.consumeMData
-    if e.isAppOf ``Bind.bind || e.isAppOf ``Except.bind then
+    if let .letE n ty val body _ := e then
+      if n.eraseMacroScopes == `__do_jp then
+        let bodyLam := Lean.Expr.lam n ty body .default
+        let mut arity := 0
+        let mut cur := ty.consumeMData
+        while cur.isForall && !cur.bindingBody!.hasLooseBVars do
+          arity := arity + 1
+          cur := cur.bindingBody!.consumeMData
+        let jpName? : Option Lean.Name := match arity with
+          | 1 => some ``ex_jp1
+          | 2 => some ``ex_jp2
+          | 3 => some ``ex_jp3
+          | 4 => some ``ex_jp4
+          | _ => none
+        if let some jpName := jpName? then
+          let jpApp ← Meta.mkAppM jpName #[val, bodyLam]
+          let goals ← (← getMainGoal).apply jpApp
+          replaceMainGoal goals
+          return
+      let tyC := ty.consumeMData
+      if !tyC.isForall &&
+          (tyC.find? fun e => e.isConstOf ``Ix.Kernel.Declaration || e.isConstOf ``Ix.Kernel.ConstantInfo).isSome then
+        let bodyLam := Lean.Expr.lam n ty body .default
+        let haveApp ← Meta.mkAppM ``ex_have_safe #[val, bodyLam]
+        let goals ← (← getMainGoal).apply haveApp
+        replaceMainGoal goals
+        return
+      if n.eraseMacroScopes == `push then
+        let body' := body.instantiate1 val
+        let newGoalType := mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) body')
+        replaceMainGoal [← (← getMainGoal).change newGoalType]
+        return
+      Meta.withLetDecl n ty val fun fvar => do
+        let body' := body.instantiate1 fvar
+        let newGoalType := mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) body')
+        let newMVar ← Meta.mkFreshExprSyntheticOpaqueMVar newGoalType
+        let proof ← Meta.mkLetFVars #[fvar] newMVar (usedLetOnly := false)
+        (← getMainGoal).assign proof
+        replaceMainGoal [newMVar.mvarId!]
+    else if e.isAppOf ``Bind.bind || e.isAppOf ``Except.bind then
       let a := e.getAppArgs[e.getAppArgs.size - 2]!
       if a.isAppOf ``MonadExcept.throw || a.isAppOf ``MonadExceptOf.throw || a.isAppOf ``Except.error then
         evalTactic (← `(tactic| exact ex_error_bind _ _))
@@ -152,22 +227,69 @@ elab "name_step" : tactic => withMainContext do
     else if e.isAppOf ``Except.ok || e.isAppOf ``Pure.pure then evalTactic (← `(tactic| apply ex_pure))
     else if e.isAppOf ``Except.error || e.isAppOf ``MonadExceptOf.throw || e.isAppOf ``MonadExcept.throw then
       evalTactic (← `(tactic| exact ex_error _))
+    else if e.isApp && e.getAppFn.isFVar then
+      evalTactic (← `(tactic| apply_assumption))
+    else if let some ma ← Meta.matchMatcherApp? e then
+      let mut changed := false
+      let mut newDiscrs := ma.discrs
+      for i in [0:newDiscrs.size] do
+        let d := newDiscrs[i]!
+        if d.isApp && d.getAppFn.isLambda then
+          let d' := d.headBeta
+          if d' != d then
+            newDiscrs := newDiscrs.set! i d'
+            changed := true
+      if changed then
+        let e1 := { ma with discrs := newDiscrs }.toExpr
+        let e2 ← Meta.whnfCore e1
+        let newGoalType := mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) e2)
+        replaceMainGoal [← (← getMainGoal).change newGoalType]
+      else
+        let e' ← Meta.whnfCore e
+        if e' != e then
+          let newGoalType := mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) e')
+          replaceMainGoal [← (← getMainGoal).change newGoalType]
+        else throwError "irreducible match"
     else throwError "not a structural exception step"
   else if t.isAppOf ``Safe.holds then
     let e := t.getAppArgs.back!.consumeMData
-    if e.isAppOf ``Array.push then evalTactic (← `(tactic| apply safe_push))
+    if let .letE n ty val body _ := e then
+      Meta.withLetDecl n ty val fun fvar => do
+        let body' := body.instantiate1 fvar
+        let newGoalType := mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) body')
+        let newMVar ← Meta.mkFreshExprSyntheticOpaqueMVar newGoalType
+        let proof ← Meta.mkLetFVars #[fvar] newMVar (usedLetOnly := false)
+        (← getMainGoal).assign proof
+        replaceMainGoal [newMVar.mvarId!]
+    else if e.isAppOf ``Array.push then evalTactic (← `(tactic| apply safe_push))
     else if e.isAppOf ``Array.toList then evalTactic (← `(tactic| apply safe_toList))
     else if e.isAppOf ``Prod.mk then evalTactic (← `(tactic| apply safe_pair))
     else if e.isAppOf ``Prod.fst then evalTactic (← `(tactic| apply safe_fst))
     else if e.isAppOf ``Prod.snd then evalTactic (← `(tactic| apply safe_snd))
     else if e.isAppOf ``ForInStep.yield then evalTactic (← `(tactic| apply safe_yield))
+    else if e.isAppOf ``ForInStep.done then evalTactic (← `(tactic| apply safe_done))
     else if e.isAppOf ``List.cons then evalTactic (← `(tactic| apply safe_cons))
+    else if e.isAppOf ``List.nil then evalTactic (← `(tactic| exact safe_nil))
     else if e.isAppOf ``HAppend.hAppend || e.isAppOf ``List.append then evalTactic (← `(tactic| apply safe_append))
     else if e.isAppOf ``List.map then evalTactic (← `(tactic| apply safe_ctors))
     else if e.isAppOf ``Ix.Kernel.Declaration.indDecl then evalTactic (← `(tactic| apply safe_ind))
+    else if e.isFVar then
+      let decl ← e.fvarId!.getDecl
+      if let some val := decl.value? then
+        let newGoalType := mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) val)
+        replaceMainGoal [← (← getMainGoal).change newGoalType]
+      else throwError "not a let-bound fvar"
     else throwError "not a structural safe value"
   else if t.isForall then evalTactic (← `(tactic| intro))
   else throwError "not a name-classification goal"
+
+open Lean Elab Tactic in
+elab "name_leaf" : tactic => withMainContext do
+  let t := (← instantiateMVars (← (← getMainGoal).getType)).consumeMData
+  if t.isAppOf ``Safe.holds || t.isAppOf ``Ne then
+    evalTactic (← `(tactic| solve | exact safe_empty | exact safe_cons_ne_nil _ _ | simp [Safe.holds]))
+  else
+    throwError "not a safe leaf goal"
 
 open Lean Elab Tactic in
 elab "name_all" : tactic => withMainContext do
@@ -182,31 +304,47 @@ open Lean Elab Tactic in
 elab "name_repeat " n:num tac:tacticSeq : tactic => do
   setGoals (← Meta.repeat' (evalTacticAtRaw tac) (← getGoals) n.getNat)
 
+open Lean Elab Tactic in
+elab "name_split" : tactic => withMainContext do
+  try
+    evalTactic (← `(tactic| split))
+  catch _ =>
+    let t := (← instantiateMVars (← (← getMainGoal).getType)).consumeMData
+    let e := t.getAppArgs.back!.consumeMData
+    if let some ma ← Meta.matchMatcherApp? e then
+      for d in ma.discrs do
+        if d.isFVar then
+          let decl ← d.fvarId!.getDecl
+          if decl.value?.isSome then
+            let goals ← (← getMainGoal).generalize #[{ expr := d }]
+            replaceMainGoal [goals.2]
+            evalTactic (← `(tactic| split))
+            return
+    throwError "cannot split"
+
 set_option maxHeartbeats 800000 in
 set_option maxRecDepth 3000 in
 theorem genMutual_safe (ctx : Ix.Kernel.Frontend.InModel.Ctx md) (b : BlockRec md) : ExSafe (genMutual ctx b) := by
   unfold genMutual
-  simp only [← Bool.cond_eq_ite]
   name_repeat 10000 first
     | name_all
     | name_step
     | assumption
     | rfl
-    | solve | simp [Safe.holds]
-    | (split)
+    | name_leaf
+    | name_split
 
 set_option maxHeartbeats 1500000 in
 set_option maxRecDepth 4000 in
 theorem genNested_safe (ctx : Ix.Kernel.Frontend.InModel.Ctx md) (b : BlockRec md) : ExSafe (genNested ctx b) := by
   unfold genNested
-  simp only [← Bool.cond_eq_ite]
   name_repeat 20000 first
     | name_all
     | name_step
     | assumption
     | rfl
-    | solve | simp [Safe.holds]
-    | (split)
+    | name_leaf
+    | name_split
 
 end Generated
 

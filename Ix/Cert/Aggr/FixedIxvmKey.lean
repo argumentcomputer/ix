@@ -2109,14 +2109,465 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
   fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 6 &&
   fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 27
 
+private theorem list_find?_map_pred' {α β : Type} (g : α → β) (p : β → Bool) (q : α → Bool)
+    (hpq : ∀ a, p (g a) = q a) (xs : List α) :
+    (xs.map g).find? p = (xs.find? q).map g := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons, List.find?_cons, hpq]
+    cases q x with
+    | true => rfl
+    | false => exact ih
+
+private theorem list_find?_append_some {α : Type} {xs ys : List α} {p : α → Bool} {a : α}
+    (h : xs.find? p = some a) : (xs ++ ys).find? p = some a := by
+  induction xs with
+  | nil => cases h
+  | cons x xs ih =>
+    simp only [List.cons_append, List.find?_cons] at h ⊢
+    cases hp : p x with
+    | true => simp only [hp] at h ⊢; exact h
+    | false => simp only [hp] at h ⊢; exact ih h
+
+private theorem list_find?_append_none {α : Type} {xs ys : List α} {p : α → Bool}
+    (h : xs.find? p = none) : (xs ++ ys).find? p = ys.find? p := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.cons_append, List.find?_cons] at h ⊢
+    cases hp : p x with
+    | true => simp only [hp] at h; cases h
+    | false => simp only [hp] at h ⊢; exact ih h
+
+private theorem list_find?_filter_some {α : Type} {xs : List α} {p q : α → Bool} {a : α}
+    (hf : xs.find? p = some a) (hq : q a = true) : (xs.filter q).find? p = some a := by
+  induction xs with
+  | nil => cases hf
+  | cons x xs ih =>
+    simp only [List.find?_cons] at hf
+    cases hpx : p x with
+    | true =>
+      simp only [hpx] at hf
+      cases hf
+      simp only [List.filter_cons, hq, ↓reduceIte, List.find?_cons, hpx]
+    | false =>
+      simp only [hpx] at hf
+      simp only [List.filter_cons]
+      split
+      · simp only [List.find?_cons, hpx]
+        exact ih hf
+      · exact ih hf
+
+private theorem list_find?_filter_none {α : Type} {xs : List α} {p q : α → Bool}
+    (hf : xs.find? p = none) : (xs.filter q).find? p = none := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.find?_cons] at hf
+    cases hpx : p x with
+    | true => simp [hpx] at hf
+    | false =>
+      simp only [hpx] at hf
+      simp only [List.filter_cons]
+      split
+      · simp only [List.find?_cons, hpx]
+        exact ih hf
+      · exact ih hf
+
+private theorem list_find?_some_aux {α : Type} (p : α → Bool) :
+    ∀ {xs : List α} {a : α}, xs.find? p = some a → p a = true
+  | [], _, h => by cases h
+  | x :: xs, a, h => by
+    simp only [List.find?_cons] at h
+    cases hpx : p x with
+    | true => simp only [hpx] at h; cases h; exact hpx
+    | false => simp only [hpx] at h; exact list_find?_some_aux p h
+
+private theorem list_find?_eq_none_aux {α : Type} (p : α → Bool) :
+    ∀ {xs : List α}, xs.find? p = none → xs.any p = false
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.find?_cons] at h
+    cases hpx : p x with
+    | true => simp only [hpx] at h; cases h
+    | false =>
+      simp only [hpx] at h
+      simp only [List.any_cons, hpx, Bool.false_or]
+      exact list_find?_eq_none_aux p h
+
+private theorem ite_true_eq {α : Type} {c : Prop} [Decidable c] {a b : α} (h : c) :
+    (if c then a else b) = a := by
+  split
+  · rfl
+  · contradiction
+
+private theorem findModuleFunction?_overrideModuleFns_self_none (targetMod fnName : String)
+    (ovs : List (Generic.Function Nat)) (base : Modules.Program Nat)
+    (hnone : ovs.find? (·.name == fnName) = none) :
+    findModuleFunction? (overrideModuleFns targetMod ovs base) targetMod fnName =
+      findModuleFunction? base targetMod fnName := by
+  unfold findModuleFunction? Modules.Program.findModule? overrideModuleFns
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module Nat) => m.name == targetMod) (fun m => by
+    dsimp only; split <;> rfl)]
+  cases hm : base.modules.find? (fun (m : Modules.Module Nat) => m.name == targetMod) with
+  | none => rfl
+  | some m =>
+    have hname : (m.name == targetMod) = true :=
+      list_find?_some_aux (fun (x : Modules.Module Nat) => x.name == targetMod) hm
+    rw [Option.map_some]
+    dsimp only [bind, Option.bind]
+    rw [ite_true_eq hname]
+    cases m.body with
+    | «alias» _ => rfl
+    | definitions d =>
+      unfold Generic.Program.findFunction?
+      dsimp only
+      have hmap_pred : ∀ f : Generic.Function Nat,
+          ((match ovs.find? (fun x : Generic.Function Nat => x.name == f.name) with
+            | some f' => f' | none => f).name == fnName) =
+          (f.name == fnName) := fun f => by
+        cases hof : ovs.find? (fun x : Generic.Function Nat => x.name == f.name) with
+        | none => rfl
+        | some f' =>
+          have hfn : f'.name = f.name :=
+            beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == f.name) hof)
+          rw [hfn]
+      cases hf : d.program.functions.find? (fun f => f.name == fnName) with
+      | none =>
+        rw [list_find?_append_none]
+        · exact list_find?_filter_none hnone
+        · rw [list_find?_map_pred' _ _ (fun f => f.name == fnName) hmap_pred, hf]; rfl
+      | some f =>
+        have hfeq : f.name = fnName :=
+          beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == fnName) hf)
+        apply list_find?_append_some
+        rw [list_find?_map_pred' _ _ (fun f => f.name == fnName) hmap_pred, hf, Option.map_some]
+        rw [hfeq, hnone]
+
+private theorem findModuleFunction?_overrideModuleFns_self_some (targetMod fnName : String)
+    (ovs : List (Generic.Function Nat)) (base : Modules.Program Nat)
+    {f' : Generic.Function Nat} (hfound : ovs.find? (·.name == fnName) = some f')
+    {m : Modules.Module Nat} {d : Modules.Definitions Nat}
+    (hm : base.findModule? targetMod = some m) (hbody : m.body = .definitions d) :
+    findModuleFunction? (overrideModuleFns targetMod ovs base) targetMod fnName = some f' := by
+  unfold Modules.Program.findModule? at hm
+  unfold findModuleFunction? Modules.Program.findModule? overrideModuleFns
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module Nat) => m.name == targetMod) (fun m => by
+    dsimp only; split <;> rfl)]
+  rw [hm, Option.map_some]
+  have hname : (m.name == targetMod) = true :=
+    list_find?_some_aux (fun (x : Modules.Module Nat) => x.name == targetMod) hm
+  dsimp only [bind, Option.bind]
+  rw [ite_true_eq hname]
+  dsimp only
+  rw [hbody]
+  unfold Generic.Program.findFunction?
+  dsimp only
+  have hmap_pred : ∀ f : Generic.Function Nat,
+      ((match ovs.find? (fun x : Generic.Function Nat => x.name == f.name) with
+        | some f' => f' | none => f).name == fnName) =
+      (f.name == fnName) := fun f => by
+    cases hof : ovs.find? (fun x : Generic.Function Nat => x.name == f.name) with
+    | none => rfl
+    | some g =>
+      have hfn : g.name = f.name :=
+        beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == f.name) hof)
+      rw [hfn]
+  cases hf : d.program.functions.find? (fun f => f.name == fnName) with
+  | some f =>
+    have hfeq : f.name = fnName :=
+      beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == fnName) hf)
+    apply list_find?_append_some
+    rw [list_find?_map_pred' _ _ (fun f => f.name == fnName) hmap_pred, hf, Option.map_some]
+    rw [hfeq, hfound]
+  | none =>
+    rw [list_find?_append_none]
+    · have hfeq' : f'.name = fnName :=
+        beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == fnName) hfound)
+      have hany : d.program.functions.any (fun x => x.name == f'.name) = false := by
+        rw [hfeq']
+        exact list_find?_eq_none_aux _ hf
+      exact list_find?_filter_some hfound (by rw [hany]; rfl)
+    · rw [list_find?_map_pred' _ _ (fun f => f.name == fnName) hmap_pred, hf]; rfl
+
+private theorem findModuleFunction?_mutateModuleFn_self {α : Type}
+    (prog : Modules.Program α) (modName fnName : String) (newBody : Generic.Expr α) :
+    findModuleFunction? (mutateModuleFn prog modName fnName newBody) modName fnName =
+      (findModuleFunction? prog modName fnName).map (fun fd => { fd with body := newBody }) := by
+  unfold findModuleFunction? Modules.Program.findModule? mutateModuleFn
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module α) => m.name == modName) (fun m => by
+    dsimp only; split
+    · cases m.body <;> rfl
+    · rfl)]
+  cases hmod : prog.modules.find? (fun (m : Modules.Module α) => m.name == modName) with
+  | none => rfl
+  | some m =>
+    have hm : (m.name == modName) = true :=
+      list_find?_some_aux (fun (x : Modules.Module α) => x.name == modName) hmod
+    rw [Option.map_some]
+    dsimp only [bind, Option.bind]
+    rw [ite_true_eq hm]
+    cases m.body with
+    | «alias» _ => rfl
+    | definitions d =>
+      unfold Generic.Program.findFunction?
+      dsimp only
+      rw [list_find?_map_pred' _ _ (fun (fd : Generic.Function α) => fd.name == fnName) (fun fd => by
+        split <;> rfl)]
+      cases hfn : d.program.functions.find? (fun (fd : Generic.Function α) => fd.name == fnName) with
+      | none => rfl
+      | some fd =>
+        have hfd : (fd.name == fnName) = true :=
+          list_find?_some_aux (fun (x : Generic.Function α) => x.name == fnName) hfn
+        rw [Option.map_some, Option.map_some]
+        rw [ite_true_eq hfd]
+
+private theorem findModule?_overrideModuleFns_ne (targetMod modName : String)
+    (hne : (modName == targetMod) = false)
+    (ovs : List (Generic.Function Nat)) (base : Modules.Program Nat) :
+    (overrideModuleFns targetMod ovs base).findModule? modName = base.findModule? modName := by
+  unfold Modules.Program.findModule? overrideModuleFns
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module Nat) => m.name == modName) (fun m => by
+    dsimp only; split <;> rfl)]
+  cases h : base.modules.find? (fun (m : Modules.Module Nat) => m.name == modName) with
+  | none => rfl
+  | some m =>
+    have hmb : m.name = modName :=
+      beq_iff_eq.mp (list_find?_some_aux (fun (x : Modules.Module Nat) => x.name == modName) h)
+    rw [Option.map_some]
+    dsimp only
+    rw [hmb, hne]
+    rfl
+
+private theorem findModule?_append_left {α : Type} (p q : Modules.Program α) (modName : String)
+    (hsome : (p.findModule? modName).isSome = true) :
+    (p.append q).findModule? modName = p.findModule? modName := by
+  unfold Modules.Program.findModule? at hsome
+  unfold Modules.Program.findModule? Modules.Program.append
+  cases h : p.modules.find? (fun m => m.name == modName) with
+  | none => rw [h] at hsome; cases hsome
+  | some m => exact list_find?_append_some h
+
+private theorem findModule?_append_right_of_none {α : Type} (p q : Modules.Program α) (modName : String)
+    (hnone : p.findModule? modName = none) :
+    (p.append q).findModule? modName = q.findModule? modName := by
+  unfold Modules.Program.findModule? at hnone
+  unfold Modules.Program.findModule? Modules.Program.append
+  exact list_find?_append_none hnone
+
+private theorem findModule?_overrideModuleFns_isSome (targetMod : String)
+    (ovs : List (Generic.Function Nat)) (base : Modules.Program Nat)
+    (hsome : (base.findModule? targetMod).isSome = true) :
+    ((overrideModuleFns targetMod ovs base).findModule? targetMod).isSome = true := by
+  unfold Modules.Program.findModule? at hsome
+  unfold Modules.Program.findModule? overrideModuleFns
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module Nat) => m.name == targetMod) (fun m => by
+    dsimp only; split <;> rfl)]
+  cases h : base.modules.find? (fun (m : Modules.Module Nat) => m.name == targetMod) with
+  | none => rw [h] at hsome; cases hsome
+  | some m => rfl
+
+private theorem template_findModule?_multiStark :
+    aggregateSourceFixedTemplate.findModule? "MultiStark" =
+      MultiStark.aggregateSource.findModule? "MultiStark" := by
+  unfold aggregateSourceFixedTemplate
+  dsimp only
+  rw [findModule?_append_left, findModule?_overrideModuleFns_ne "Aggregation" "MultiStark" rfl]
+  rw [findModule?_overrideModuleFns_ne "Aggregation" "MultiStark" rfl]
+  rfl
+
+private theorem template_findModule?_starkVerifier :
+    aggregateSourceFixedTemplate.findModule? "StarkVerifier" =
+      MultiStark.aggregateSource.findModule? "StarkVerifier" := by
+  unfold aggregateSourceFixedTemplate
+  dsimp only
+  rw [findModule?_append_left, findModule?_overrideModuleFns_ne "Aggregation" "StarkVerifier" rfl]
+  rw [findModule?_overrideModuleFns_ne "Aggregation" "StarkVerifier" rfl]
+  rfl
+
+private theorem aggregateSource_findModule?_starkVerifier :
+    MultiStark.aggregateSource.findModule? "StarkVerifier" =
+      MultiStark.Source.starkVerifier.findModule? "StarkVerifier" := by
+  unfold MultiStark.aggregateSource Modules.Program.findModule?
+  rfl
+
+private theorem template_findModule?_fixedIxvmKey :
+    aggregateSourceFixedTemplate.findModule? "FixedIxvmKey" =
+      MultiStark.Source.fixedIxvmKey.findModule? "FixedIxvmKey" := by
+  unfold aggregateSourceFixedTemplate
+  dsimp only
+  rw [findModule?_append_right_of_none]
+  rw [findModule?_overrideModuleFns_ne "Aggregation" "FixedIxvmKey" rfl]
+  rfl
+
+private theorem findModuleFunction?_template_multiStark (fnName : String) :
+    findModuleFunction? aggregateSourceFixedTemplate "MultiStark" fnName =
+      findModuleFunction? MultiStark.aggregateSource "MultiStark" fnName := by
+  unfold findModuleFunction?; rw [template_findModule?_multiStark]
+
+private theorem findModuleFunction?_template_starkVerifier (fnName : String) :
+    findModuleFunction? aggregateSourceFixedTemplate "StarkVerifier" fnName =
+      findModuleFunction? MultiStark.aggregateSource "StarkVerifier" fnName := by
+  unfold findModuleFunction?; rw [template_findModule?_starkVerifier]
+
+private theorem findModuleFunction?_template_fixedIxvmKey (fnName : String) :
+    findModuleFunction? aggregateSourceFixedTemplate "FixedIxvmKey" fnName =
+      findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" fnName := by
+  unfold findModuleFunction?; rw [template_findModule?_fixedIxvmKey]
+
+private theorem findModuleFunction?_template_aggr_base (fnName : String)
+    (hnone : findModuleFunction? MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName = none) :
+    findModuleFunction? aggregateSourceFixedTemplate "Aggregation" fnName =
+      findModuleFunction? MultiStark.aggregateSource "Aggregation" fnName := by
+  unfold aggregateSourceFixedTemplate findModuleFunction?
+  dsimp only
+  rw [findModule?_append_left _ _ "Aggregation"
+    (findModule?_overrideModuleFns_isSome "Aggregation" _ MultiStark.aggregateSource rfl)]
+  change findModuleFunction? (overrideModuleFns "Aggregation" _ MultiStark.aggregateSource) "Aggregation" fnName =
+    findModuleFunction? MultiStark.aggregateSource "Aggregation" fnName
+  apply findModuleFunction?_overrideModuleFns_self_none
+  unfold findModuleFunction? at hnone
+  cases ho : MultiStark.Source.aggregationFixedOverrides.findModule? "Aggregation" with
+  | none => rfl
+  | some om =>
+    rw [ho] at hnone
+    cases hb : om.body with
+    | «alias» _ => simp only [hb]; rfl
+    | definitions od =>
+      simp only [bind, Option.bind, hb, Generic.Program.findFunction?] at hnone ⊢
+      exact hnone
+
+private theorem aggregateSource_findModule_aggr_is_def :
+    ∃ m d, MultiStark.aggregateSource.findModule? "Aggregation" = some m ∧ m.body = .definitions d := by
+  have hchk : (match MultiStark.aggregateSource.findModule? "Aggregation" with
+    | some m => match m.body with | .definitions _ => true | .alias _ => false
+    | none => false) = true := rfl
+  cases hm : MultiStark.aggregateSource.findModule? "Aggregation" with
+  | none => rw [hm] at hchk; cases hchk
+  | some m =>
+    rw [hm] at hchk
+    dsimp only at hchk
+    cases hb : m.body with
+    | «alias» _ => rw [hb] at hchk; cases hchk
+    | definitions d => exact ⟨m, d, rfl, hb⟩
+
+private theorem findModuleFunction?_template_aggr_override (fnName : String)
+    {f' : Generic.Function Nat}
+    (hfound : findModuleFunction? MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName = some f') :
+    findModuleFunction? aggregateSourceFixedTemplate "Aggregation" fnName = some f' := by
+  unfold aggregateSourceFixedTemplate findModuleFunction?
+  dsimp only
+  rw [findModule?_append_left _ _ "Aggregation"
+    (findModule?_overrideModuleFns_isSome "Aggregation" _ MultiStark.aggregateSource rfl)]
+  change findModuleFunction? (overrideModuleFns "Aggregation" _ MultiStark.aggregateSource) "Aggregation" fnName =
+    some f'
+  obtain ⟨m, d, hm, hbody⟩ := aggregateSource_findModule_aggr_is_def
+  apply findModuleFunction?_overrideModuleFns_self_some _ _ _ _ _ hm hbody
+  unfold findModuleFunction? at hfound
+  cases ho : MultiStark.Source.aggregationFixedOverrides.findModule? "Aggregation" with
+  | none => rw [ho] at hfound; cases hfound
+  | some om =>
+    rw [ho] at hfound
+    cases hb : om.body with
+    | «alias» _ => simp only [bind, Option.bind, hb] at hfound; cases hfound
+    | definitions od =>
+      simp only [bind, Option.bind, hb, Generic.Program.findFunction?] at hfound ⊢
+      exact hfound
+
+private theorem fnHasCallsAndAsserts_template_aggr_override (fnName : String)
+    (callees : List String) (n : Nat)
+    (h : fnHasCallsAndAsserts MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName callees n = true) :
+    fnHasCallsAndAsserts aggregateSourceFixedTemplate "Aggregation" fnName callees n = true := by
+  unfold fnHasCallsAndAsserts at h ⊢
+  cases hf : findModuleFunction? MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName with
+  | none => rw [hf] at h; cases h
+  | some f' =>
+    rw [findModuleFunction?_template_aggr_override fnName hf]
+    simpa only [hf] using h
+
+private theorem fnHasCallsAndAsserts_template_aggr_base (fnName : String)
+    (callees : List String) (n : Nat)
+    (hnone : findModuleFunction? MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName = none)
+    (h : fnHasCallsAndAsserts MultiStark.aggregateSource "Aggregation" fnName callees n = true) :
+    fnHasCallsAndAsserts aggregateSourceFixedTemplate "Aggregation" fnName callees n = true := by
+  unfold fnHasCallsAndAsserts at h ⊢
+  rw [findModuleFunction?_template_aggr_base fnName hnone]
+  exact h
+
+private theorem fnHasCallsAndAsserts_template_fixed (fnName : String)
+    (callees : List String) (n : Nat)
+    (h : fnHasCallsAndAsserts MultiStark.Source.fixedIxvmKey "FixedIxvmKey" fnName callees n = true) :
+    fnHasCallsAndAsserts aggregateSourceFixedTemplate "FixedIxvmKey" fnName callees n = true := by
+  unfold fnHasCallsAndAsserts at h ⊢
+  rw [findModuleFunction?_template_fixedIxvmKey]
+  exact h
+
+private theorem fnHasCallsAndAsserts_template_starkVerifier_single (fnName : String)
+    (callees : List String) (n : Nat)
+    (h : fnHasCallsAndAsserts MultiStark.Source.starkVerifier "StarkVerifier" fnName callees n = true) :
+    fnHasCallsAndAsserts aggregateSourceFixedTemplate "StarkVerifier" fnName callees n = true := by
+  unfold fnHasCallsAndAsserts at h ⊢
+  rw [findModuleFunction?_template_starkVerifier]
+  unfold findModuleFunction?
+  rw [aggregateSource_findModule?_starkVerifier]
+  exact h
+
 /-- Kernel-checked AST pin of `MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate`. -/
 theorem aggregateSourceFixedTemplate_ast_pinned :
     FixedIxvmAggregateProgramAstPinned aggregateSourceFixedTemplate = true := by
-  decide
+  have hbase := aggregateSource_ast_pinned
+  unfold AggregateProgramAstPinned at hbase
+  simp only [Bool.and_eq_true] at hbase
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hIxAggr, hParseRange⟩, _⟩, hSecEnv⟩, hCodec⟩, hBridge⟩, hDynLink⟩, hDisOut⟩,
+    hDisEval⟩, hNoParseEval⟩, hVerBatch⟩, hVerShard⟩ := hbase
+  unfold FixedIxvmAggregateProgramAstPinned
+  simp only [Bool.and_eq_true]
+  repeat' (apply And.intro)
+  · unfold fnHasCallsAndAsserts at hIxAggr ⊢
+    rw [findModuleFunction?_template_multiStark]
+    exact hIxAggr
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_verify_child_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_child_check_env_digest" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_verify_range_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_range_leaf" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_range_root" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_parse_range" _ _ rfl hParseRange
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_assert_security_envelope" _ _ rfl hSecEnv
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_assert_codec_arity" _ _ rfl hCodec
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_verify_bridge_cert" _ _ rfl hBridge
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_dynamic_link" _ _ rfl hDynLink
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_parse_eval_discharge_out" _ _ rfl hDisOut
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_discharge_eval" _ _ rfl hDisEval
+  · unfold hasModuleFunction at hNoParseEval ⊢
+    rw [findModuleFunction?_template_aggr_base "aggr_parse_eval" rfl]
+    exact hNoParseEval
+  · exact fnHasCallsAndAsserts_template_fixed "assert_vk_digest" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "eval_at_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "ood_loop_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "verify_shard_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "verify_batch_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "assert_batch_bounds_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "shard_budget_rows_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "batch_budget_rows_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "assert_row_budget_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "circuit_row_weights_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "circuit_call_pulls_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "lookup_is_call_pull_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "assert_closure_widths_ok_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_starkVerifier_single "circuit_row_weights" _ _ (by decide)
+  · unfold fnHasCallsAndAsserts at hVerBatch ⊢
+    rw [findModuleFunction?_template_starkVerifier]
+    exact hVerBatch
+  · unfold fnHasCallsAndAsserts at hVerShard ⊢
+    rw [findModuleFunction?_template_starkVerifier]
+    exact hVerShard
 
 /-- Kernel-checked fixed-table height binding pin of `FixedIxvmKey::ood_loop_fixed`. -/
 theorem aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights :
     OodLoopFixedBindsFixedHeights aggregateSourceFixedTemplate = true := by
+  unfold OodLoopFixedBindsFixedHeights
+  rw [findModuleFunction?_template_fixedIxvmKey]
   decide
 
 /-- Kernel-checked pin: `MultiStark::ix_aggr` in `aggregateSourceFixedTemplate` retains all 19
@@ -2125,7 +2576,8 @@ theorem aggregateSourceFixedTemplate_exact_19_shape_arms :
     (match findModuleFunction? aggregateSourceFixedTemplate "MultiStark" "ix_aggr" with
      | some fdecl => exprMatchLitArms fdecl.body
      | none => []) = List.range 19 := by
-  decide
+  rw [findModuleFunction?_template_multiStark]
+  exact aggregateSource_exact_19_shape_arms
 
 /-- Kernel-checked pin: `Aggregation::aggr_discharge_eval` in `aggregateSourceFixedTemplate`
 retains exact arms `[228, 232]`. -/
@@ -2133,16 +2585,8 @@ theorem aggregateSourceFixedTemplate_discharge_eval_exact_arms :
     (match findModuleFunction? aggregateSourceFixedTemplate "Aggregation" "aggr_discharge_eval" with
      | some fdecl => exprMatchLitArms fdecl.body
      | none => []) = [228, 232] := by
-  decide
-
-private theorem list_find?_map_pred' {α β : Type} (g : α → β) (p : β → Bool) (q : α → Bool)
-    (hpq : ∀ a, p (g a) = q a) (xs : List α) :
-    (xs.map g).find? p = (xs.find? q).map g := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih =>
-    simp only [List.map_cons, List.find?_cons, hpq]
-    cases q x <;> simp [ih]
+  rw [findModuleFunction?_template_aggr_base "aggr_discharge_eval" rfl]
+  exact aggregateSource_discharge_eval_exact_arms
 
 private theorem findModuleFunction?_patchFixedIxvmModule
     (tables : List (Generic.Table Nat)) (consts : List (String × Nat))
@@ -2326,7 +2770,29 @@ from `FixedIxvmKey::ood_loop_fixed` breaks both `OodLoopFixedBindsFixedHeights` 
 theorem mutated_fixed_drop_fixed_height_fails_pins :
     OodLoopFixedBindsFixedHeights mutatedFixedSourceNoFixedHeight = false ∧
     FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoFixedHeight = false := by
-  decide
+  have hfn : findModuleFunction? mutatedFixedSourceNoFixedHeight "FixedIxvmKey" "ood_loop_fixed" =
+      (findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "ood_loop_fixed").map
+        (fun f => { f with body := exprReplace isFixedHeightAssert (.literal 0) f.body }) := by
+    unfold mutatedFixedSourceNoFixedHeight
+    rw [findModuleFunction?_template_fixedIxvmKey]
+    cases hf : findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "ood_loop_fixed" with
+    | none =>
+      rw [findModuleFunction?_template_fixedIxvmKey, hf]
+      rfl
+    | some f =>
+      rw [findModuleFunction?_mutateModuleFn_self, findModuleFunction?_template_fixedIxvmKey, hf]
+      rfl
+  constructor
+  · unfold OodLoopFixedBindsFixedHeights
+    rw [hfn]
+    decide
+  · have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoFixedHeight
+        "FixedIxvmKey" "ood_loop_fixed" fixedOodLoopRequiredCalls 10 = false := by
+      unfold fnHasCallsAndAsserts
+      rw [hfn]
+      decide
+    unfold FixedIxvmAggregateProgramAstPinned
+    simp only [hfalse, Bool.and_false, Bool.false_and]
 
 /-- `aggregateSourceFixedTemplate` with `FixedIxvmKey::assert_vk_digest` replaced by a no-op. -/
 def mutatedFixedSourceNoDigestAssert : Modules.Program Nat :=
@@ -2336,7 +2802,13 @@ def mutatedFixedSourceNoDigestAssert : Modules.Program Nat :=
 `FixedIxvmKey::assert_vk_digest` breaks `FixedIxvmAggregateProgramAstPinned`. -/
 theorem mutated_fixed_drop_vk_digest_fails_pin :
     FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoDigestAssert = false := by
-  decide
+  have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoDigestAssert
+      "FixedIxvmKey" "assert_vk_digest" [] 8 = false := by
+    unfold fnHasCallsAndAsserts mutatedFixedSourceNoDigestAssert
+    rw [findModuleFunction?_mutateModuleFn_self, findModuleFunction?_template_fixedIxvmKey]
+    cases findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "assert_vk_digest" <;> rfl
+  unfold FixedIxvmAggregateProgramAstPinned
+  simp only [hfalse, Bool.and_false, Bool.false_and]
 
 /-- `aggregateSourceFixedTemplate` with `FixedIxvmKey::circuit_row_weights_fixed` replaced
 by a no-op (dropping K-lane weighting and the `K ≤ 16` fail-closed assertion). -/
@@ -2348,7 +2820,16 @@ def mutatedFixedSourceNoKLaneWeight : Modules.Program Nat :=
 breaks `FixedIxvmAggregateProgramAstPinned`. -/
 theorem mutated_fixed_drop_klane_weight_fails_pin :
     FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoKLaneWeight = false := by
-  decide
+  have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoKLaneWeight
+      "FixedIxvmKey" "circuit_row_weights_fixed"
+      ["key_circuit", "circuit_memseg_width_fixed", "circuit_call_pulls_fixed",
+       "StarkVerifier::call_pull_weight", "Fields::is_zero",
+       "StarkVerifier::rom_lanes_of", "circuit_row_weights_fixed"] 1 = false := by
+    unfold fnHasCallsAndAsserts mutatedFixedSourceNoKLaneWeight
+    rw [findModuleFunction?_mutateModuleFn_self, findModuleFunction?_template_fixedIxvmKey]
+    cases findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "circuit_row_weights_fixed" <;> rfl
+  unfold FixedIxvmAggregateProgramAstPinned
+  simp only [hfalse, Bool.and_false, Bool.false_and]
 
 /-- `aggregateSourceFixedTemplate` with `FixedIxvmKey::assert_row_budget_fixed` replaced by a
 constant `1` (dropping the `2^39` fail-closed row/lookup budget assertion). -/
@@ -2360,7 +2841,16 @@ def mutatedFixedSourceNoRowBudget : Modules.Program Nat :=
 `FixedIxvmAggregateProgramAstPinned`. -/
 theorem mutated_fixed_drop_row_budget_fails_pin :
     FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoRowBudget = false := by
-  decide
+  have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoRowBudget
+      "FixedIxvmKey" "assert_row_budget_fixed"
+      ["batch_budget_rows_fixed", "StarkVerifier::checked_add", "UInt64::from_field",
+       "StarkVerifier::checked_mul", "StarkVerifier::rows_budget_le",
+       "StarkVerifier::budget_le"] 1 = false := by
+    unfold fnHasCallsAndAsserts mutatedFixedSourceNoRowBudget
+    rw [findModuleFunction?_mutateModuleFn_self, findModuleFunction?_template_fixedIxvmKey]
+    cases findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "assert_row_budget_fixed" <;> rfl
+  unfold FixedIxvmAggregateProgramAstPinned
+  simp only [hfalse, Bool.and_false, Bool.false_and]
 
 /-! ## 7. Stage-Isolated End-to-End Composition for Fixed-`IxVM`-VK Aggregator -/
 

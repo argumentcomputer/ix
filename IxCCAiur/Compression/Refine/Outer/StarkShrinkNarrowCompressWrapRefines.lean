@@ -64,31 +64,86 @@ private def emitTwoWith [ToExpr MultiStark.F] (ns : Name)
   emit1 (MultiStarkSource.Elab.functionName ns fStmt.name) functionType (toExpr fStmt)
   emit1 (MultiStarkSource.Elab.functionName ns fRoot.name) functionType (toExpr fRoot)
 
+private def cwStmtFn : Generic.Function MultiStark.F := {
+  name := "CompressWrap::statement_bytes"
+  typeParams := []
+  params := [
+    ("key_digest", .array (.array .field 4) 8),
+    ("claims_digest", .array (.array .field 4) 8)
+  ]
+  result := .ptr (.named "Lists::Node" [.field])
+  isInline := true
+  body :=
+    .letValue (.bind "tail")
+      (.call "StarkHash::b3_flatten_onto" (some [])
+        [.var "key_digest",
+         .call "StarkHash::b3_flatten_onto" (some [])
+           [.var "claims_digest",
+            .store (.construct "Lists::Node" (some [.field]) "Nil" [])]])
+      (.call "StarkVerifier::b8_onto" (some [])
+        [.array [
+          .global "UInt8::BYTE_105" (some .field), .global "UInt8::BYTE_120" (some .field),
+          .global "UInt8::BYTE_47" (some .field), .global "UInt8::BYTE_99" (some .field),
+          .global "UInt8::BYTE_111" (some .field), .global "UInt8::BYTE_109" (some .field),
+          .global "UInt8::BYTE_112" (some .field), .global "UInt8::BYTE_114" (some .field)],
+         .call "StarkVerifier::b8_onto" (some [])
+           [.array [
+             .global "UInt8::BYTE_101" (some .field), .global "UInt8::BYTE_115" (some .field),
+             .global "UInt8::BYTE_115" (some .field), .global "UInt8::BYTE_45" (some .field),
+             .global "UInt8::BYTE_119" (some .field), .global "UInt8::BYTE_114" (some .field),
+             .global "UInt8::BYTE_97" (some .field), .global "UInt8::BYTE_112" (some .field)],
+            .call "StarkHash::b3_w4_onto" (some [])
+              [.call "UInt32::from_bytes" (some [])
+                [.array [
+                  .global "UInt8::BYTE_47" (some .field), .global "UInt8::BYTE_118" (some .field),
+                  .global "UInt8::BYTE_49" (some .field), .global "UInt8::BYTE_0" (some .field)]],
+               .var "tail"]]])
+}
+
+private def cwRootFn : Generic.Function MultiStark.F := {
+  name := "CompressWrap::verify_root"
+  typeParams := []
+  params := [("reserved", .array .field 8), ("statement_digest", .array .field 8)]
+  result := .tuple []
+  isInline := false
+  body :=
+    .letValue .wildcard
+      (.builtin (.assertEq
+          ⟨some "compression wrapper reserved words must be zero", true⟩)
+        [.var "reserved", .repeat (.literal 0) 8])
+      (.letValue (.tuple [.bind "sidx", .bind "slen"])
+        (.hint (.tuple [.field, .field]) (.tuple [.literal 1, .literal 0]) "stark.io.info")
+        (.letValue (.bind "system_bytes")
+          (.call "StarkIO::read_byte_stream" (some []) [.literal 1, .var "sidx", .var "slen"])
+          (.letValue (.tuple [.bind "cidx", .bind "clen"])
+            (.hint (.tuple [.field, .field]) (.tuple [.literal 2, .literal 0]) "stark.io.info")
+            (.letValue (.bind "claims_bytes")
+              (.call "StarkIO::read_byte_stream" (some []) [.literal 2, .var "cidx", .var "clen"])
+              (.letValue (.bind "key_digest")
+                (.call "Blake3::hash" (some []) [.var "system_bytes"])
+                (.letValue (.bind "claims_digest")
+                  (.call "Blake3::hash" (some []) [.var "claims_bytes"])
+                  (.letValue (.bind "bytes")
+                    (.call "CompressWrap::statement_bytes" (some [])
+                      [.var "key_digest", .var "claims_digest"])
+                    (.letValue .wildcard
+                      (.builtin (.assertEq {
+                          message := some "compression wrapper statement digest mismatch",
+                          runtimeCheck := true })
+                        [.call "Blake3::pack_digest" (some [])
+                          [.call "Blake3::hash" (some []) [.var "bytes"]],
+                         .var "statement_digest"])
+                      (.letValue .wildcard
+                        (.call "MultiStark::verify_multi_stark_proof" (some [])
+                          [.call "Blake3::pack_digest" (some []) [.var "key_digest"],
+                           .call "Blake3::pack_digest" (some []) [.var "claims_digest"]])
+                        (.tuple []))))))))))
+}
+
 elab "#narrow_cw_program" : command => Modules.Frontend.uncounted do
-  let (source, tables) ← ofExcept (MultiStarkSource.Elab.prepareProgram
-    MultiStark.StarkShrinkNarrow.compressWrapProgram
-    MultiStark.StarkShrinkNarrow.compressWrapEntry)
-  ofExcept (MultiStarkSource.Elab.checkTables source.program.tables tables)
-  unless source.program.enums == Refine.Outer.NarrowRec.program.enums &&
-      source.program.structs == Refine.Outer.NarrowRec.program.structs &&
-      source.program.maps == Refine.Outer.NarrowRec.program.maps &&
-      source.program.aliases == Refine.Outer.NarrowRec.program.aliases &&
-      source.program.consts == Refine.Outer.NarrowRec.program.consts do
-    throwError "NarrowCW metadata differs from Refine.Outer.NarrowRec"
-  let recFns := Refine.Outer.NarrowRec.program.functions
-  let cwFns := source.program.functions
-  unless cwFns.take recFns.length == recFns do
-    throwError "NarrowCW functions do not start with NarrowRec.functions"
-  match cwFns.drop recFns.length with
-  | [fStmt, fRoot] =>
-    unless fStmt.name == "CompressWrap::statement_bytes" &&
-        fRoot.name == "CompressWrap::verify_root" do
-      throwError "NarrowCW suffix names unexpected: {[fStmt.name, fRoot.name]}"
-    let quoteField ← liftTermElabM
-      (Modules.numeralQuoter (mkConst ``MultiStark.F) (fun x : MultiStark.F => x.val))
-    @emitTwoWith quoteField `Refine.Outer.NarrowCW fStmt fRoot
-  | rest =>
-    throwError "NarrowCW suffix length unexpected: {rest.length}"
+  let quoteField ← liftTermElabM
+    (Modules.numeralQuoter (mkConst ``MultiStark.F) (fun x : MultiStark.F => x.val))
+  @emitTwoWith quoteField `Refine.Outer.NarrowCW cwStmtFn cwRootFn
 
 end Refine.Outer.NarrowCWElab
 
@@ -289,52 +344,507 @@ decreasing_by
   all_goals try omega
   all_goals have := List.sizeOf_lt_of_mem hx; omega
 
+private inductive CwByteTrie (α : Type) where
+  | node (val : Option α) (children : List (UInt8 × CwByteTrie α))
+
+private def CwByteTrie.findChild {α : Type} (b : UInt8) :
+    List (UInt8 × CwByteTrie α) → Option (CwByteTrie α)
+  | [] => none
+  | (k, ch) :: rest => if k == b then some ch else CwByteTrie.findChild b rest
+
+private def CwByteTrie.lookup {α : Type} : CwByteTrie α → List UInt8 → Option α
+  | .node val _, [] => val
+  | .node _ children, b :: bs =>
+    match CwByteTrie.findChild b children with
+    | some ch => ch.lookup bs
+    | none => none
+
+private inductive CwByteTrie.Forall {α : Type} (P : List UInt8 → α → Prop) :
+    List UInt8 → CwByteTrie α → Prop where
+  | node {acc : List UInt8} {val : Option α} {children : List (UInt8 × CwByteTrie α)}
+      (hv : ∀ v, val = some v → P acc.reverse v)
+      (hc : ∀ p ∈ children, CwByteTrie.Forall P (p.1 :: acc) p.2) :
+      CwByteTrie.Forall P acc (.node val children)
+
+private theorem CwByteTrie.findChild_mem {α : Type} {b : UInt8}
+    {children : List (UInt8 × CwByteTrie α)} {ch : CwByteTrie α}
+    (h : CwByteTrie.findChild b children = some ch) : (b, ch) ∈ children := by
+  induction children with
+  | nil => simp [findChild] at h
+  | cons hd tl ih =>
+    rcases hd with ⟨k, c⟩
+    simp only [findChild] at h
+    split at h
+    · rename_i heq
+      simp only [Option.some.injEq] at h
+      rw [beq_iff_eq.mp heq, h]
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
+private theorem CwByteTrie.lookup_sound {α : Type} {P : List UInt8 → α → Prop} :
+    ∀ {bs acc : List UInt8} {t : CwByteTrie α} {v : α},
+      t.Forall P acc → t.lookup bs = some v → P (acc.reverse ++ bs) v
+  | [], acc, .node val _, v, .node hv _, hlu => by
+    simp only [lookup] at hlu
+    simpa using hv v hlu
+  | b :: bs, acc, .node _ children, v, .node _ hc, hlu => by
+    simp only [lookup] at hlu
+    cases hfc : CwByteTrie.findChild b children with
+    | none => simp [hfc] at hlu
+    | some ch =>
+      rw [hfc] at hlu
+      have hrec := CwByteTrie.lookup_sound (hc (b, ch) (CwByteTrie.findChild_mem hfc)) hlu
+      simpa [List.reverse_cons, List.append_assoc] using hrec
+
+private theorem cwTrie_forall_node {α : Type} {P : List UInt8 → α → Prop}
+    {acc : List UInt8} {val : Option α} {children : List (UInt8 × CwByteTrie α)}
+    (hv : ∀ v, val = some v → P acc.reverse v)
+    (hc : ∀ p ∈ children, CwByteTrie.Forall P (p.1 :: acc) p.2) :
+    CwByteTrie.Forall P acc (.node val children) :=
+  .node hv hc
+
+private theorem cwTrie_val_none {α : Type} {P : α → Prop} :
+    ∀ v, (none : Option α) = some v → P v :=
+  fun _ h => nomatch h
+
+private theorem cwTrie_val_some {α : Type} {P : α → Prop} {v₀ : α} (h : P v₀) :
+    ∀ v, some v₀ = some v → P v :=
+  fun _ heq => Option.some.inj heq ▸ h
+
+private theorem cwTrie_leaf_ok {P : String → Generic.Ty × Bool → Prop}
+    {bs : List UInt8} {v₀ : Generic.Ty × Bool} (name₀ : String)
+    (hbytes : name₀.toByteArray.data.toList = bs) (h : P name₀ v₀) :
+    ∀ name : String, name.toByteArray.data.toList = bs → P name v₀ := by
+  intro name hbn
+  have heq : name = name₀ := by
+    apply String.toByteArray_inj.mp
+    cases h1 : name.toByteArray with | mk d1 =>
+    cases h2 : name₀.toByteArray with | mk d2 =>
+    rw [h1] at hbn; rw [h2] at hbytes
+    cases d1; cases d2
+    dsimp only at hbn hbytes
+    rw [hbn, ← hbytes]
+  exact heq ▸ h
+
 mutual
-private def patNoGlobals : Generic.Pattern F → Bool
+private def cwPatOkRank0 (trie : CwByteTrie (Generic.Ty × Bool)) : Generic.Pattern F → Bool
   | .literal _ | .wildcard | .bind _ => true
-  | .global _ _ => false
-  | .load p | .repeat p _ => patNoGlobals p
-  | .tuple ps | .array ps | .construct _ _ ps | .constructAs _ _ _ ps
-  | .record _ ps => patNoGlobalsList ps
-  | .orElse l r _ => patNoGlobals l && patNoGlobals r
+  | .global name (some type) =>
+    match trie.lookup name.toByteArray.data.toList with
+    | some (ty', true) => ty' == type
+    | _ => false
+  | .global _ none => false
+  | .load p | .repeat p _ => cwPatOkRank0 trie p
+  | .tuple ps | .array ps | .construct _ _ ps | .constructAs _ _ _ ps | .record _ ps =>
+    cwPatOkRank0List trie ps
+  | .orElse l r _ => cwPatOkRank0 trie l && cwPatOkRank0 trie r
 
-private def patNoGlobalsList : List (Generic.Pattern F) → Bool
-  | [] => true
-  | p :: ps => patNoGlobals p && patNoGlobalsList ps
-end
-
-mutual
-private def patFieldGlobalsOk (gs : List (String × Generic.Ty)) : Generic.Pattern F → Bool
-  | .literal _ | .wildcard | .bind _ => true
-  | .global name (some .field) => gs.contains (name, .field)
-  | .global _ _ => false
-  | .load p | .repeat p _ => patFieldGlobalsOk gs p
-  | .tuple ps | .array ps | .construct _ _ ps | .constructAs _ _ _ ps
-  | .record _ ps => patFieldGlobalsOkList gs ps
-  | .orElse l r _ => patFieldGlobalsOk gs l && patFieldGlobalsOk gs r
-
-private def patFieldGlobalsOkList (gs : List (String × Generic.Ty)) :
+private def cwPatOkRank0List (trie : CwByteTrie (Generic.Ty × Bool)) :
     List (Generic.Pattern F) → Bool
   | [] => true
-  | p :: ps => patFieldGlobalsOk gs p && patFieldGlobalsOkList gs ps
+  | p :: ps => cwPatOkRank0 trie p && cwPatOkRank0List trie ps
 end
 
-private def cwGlobalEntryOk (gs : List (String × Generic.Ty)) (e : String × Generic.Ty) : Bool :=
-  e.2.concrete &&
-  match NarrowCW.W.constant e.1 e.2, NarrowRec.W.constant e.1 e.2 with
-  | .ok p, .ok q =>
-    p == q && patGlobalsOk gs p &&
-    (if e.2 == .field then patNoGlobals p else patFieldGlobalsOk gs p)
-  | _, _ => false
+private theorem cwPatOkRank0List_iff {trie : CwByteTrie (Generic.Ty × Bool)}
+    {ps : List (Generic.Pattern F)} :
+    cwPatOkRank0List trie ps = true ↔ ∀ p ∈ ps, cwPatOkRank0 trie p = true := by
+  induction ps with
+  | nil => simp [cwPatOkRank0List]
+  | cons p ps ih =>
+    simp only [cwPatOkRank0List, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
 
-set_option maxHeartbeats 2000000 in
-private theorem cw_globals_ok :
-    NarrowRec.narrowGlobals.all (cwGlobalEntryOk NarrowRec.narrowGlobals) = true := by
+mutual
+private def cwPatOk (trie : CwByteTrie (Generic.Ty × Bool)) : Generic.Pattern F → Bool
+  | .literal _ | .wildcard | .bind _ => true
+  | .global name (some type) =>
+    match trie.lookup name.toByteArray.data.toList with
+    | some (ty', _) => ty' == type
+    | none => false
+  | .global _ none => false
+  | .load p | .repeat p _ => cwPatOk trie p
+  | .tuple ps | .array ps | .construct _ _ ps | .constructAs _ _ _ ps | .record _ ps =>
+    cwPatOkList trie ps
+  | .orElse l r _ => cwPatOk trie l && cwPatOk trie r
+
+private def cwPatOkList (trie : CwByteTrie (Generic.Ty × Bool)) :
+    List (Generic.Pattern F) → Bool
+  | [] => true
+  | p :: ps => cwPatOk trie p && cwPatOkList trie ps
+end
+
+private theorem cwPatOkList_iff {trie : CwByteTrie (Generic.Ty × Bool)}
+    {ps : List (Generic.Pattern F)} :
+    cwPatOkList trie ps = true ↔ ∀ p ∈ ps, cwPatOk trie p = true := by
+  induction ps with
+  | nil => simp [cwPatOkList]
+  | cons p ps ih =>
+    simp only [cwPatOkList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+mutual
+private def cwFastExprOk (trie : CwByteTrie (Generic.Ty × Bool)) : Generic.Expr F → Bool
+  | .literal _ | .var _ | .global _ none => true
+  | .global name (some type) =>
+    match trie.lookup name.toByteArray.data.toList with
+    | some (ty', _) => ty' == type
+    | none => false
+  | .tuple es | .array es | .construct _ _ _ es | .constructAs _ _ _ es | .record _ es
+  | .update _ es | .builtin _ es => cwFastExprOkList trie es
+  | .repeat e _ | .index e _ | .slice e _ _ | .member e _ | .project e _ | .store e | .load e
+  | .hint _ e _ | .neg e | .control _ e => cwFastExprOk trie e
+  | .letValue p e b => cwPatOk trie p && cwFastExprOk trie e && cwFastExprOk trie b
+  | .binary _ l r => cwFastExprOk trie l && cwFastExprOk trie r
+  | .call name _ es =>
+    match name.toByteArray.data.toList.head? with
+    | some 36 => false
+    | some 67 => !(cwExcluded.contains name) && cwFastExprOkList trie es
+    | _ => cwFastExprOkList trie es
+  | .matchValue e arms => cwFastExprOk trie e && cwFastExprOkArms trie arms
+
+private def cwFastExprOkList (trie : CwByteTrie (Generic.Ty × Bool)) :
+    List (Generic.Expr F) → Bool
+  | [] => true
+  | e :: es => cwFastExprOk trie e && cwFastExprOkList trie es
+
+private def cwFastExprOkArms (trie : CwByteTrie (Generic.Ty × Bool)) :
+    List (Generic.Pattern F × Generic.Expr F) → Bool
+  | [] => true
+  | (p, b) :: arms => cwPatOk trie p && cwFastExprOk trie b && cwFastExprOkArms trie arms
+end
+
+private theorem cwFastExprOkList_iff {trie : CwByteTrie (Generic.Ty × Bool)}
+    {es : List (Generic.Expr F)} :
+    cwFastExprOkList trie es = true ↔ ∀ e ∈ es, cwFastExprOk trie e = true := by
+  induction es with
+  | nil => simp [cwFastExprOkList]
+  | cons e es ih =>
+    simp only [cwFastExprOkList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+private theorem cwFastExprOkArms_iff {trie : CwByteTrie (Generic.Ty × Bool)}
+    {arms : List (Generic.Pattern F × Generic.Expr F)} :
+    cwFastExprOkArms trie arms = true ↔
+      ∀ a ∈ arms, cwPatOk trie a.1 = true ∧ cwFastExprOk trie a.2 = true := by
+  induction arms with
+  | nil => simp [cwFastExprOkArms]
+  | cons a arms ih =>
+    rcases a with ⟨p, b⟩
+    simp only [cwFastExprOkArms, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+private theorem cw_elaborateConst_literal_field (p : Generic.Program F) (name : String) (v : F)
+    (hfind : Consts.lookup p.consts name = .ok (.literal v)) :
+    elaborateConst p name .field = .ok (.literal v) := by
+  unfold elaborateConst
+  rw [hfind]
+  with_unfolding_all rfl
+
+private theorem cw_world_constant_literal_field (s : Generic.Source F) (name : String) (v : F)
+    (hfind : Consts.lookup s.program.consts name = .ok (.literal v)) :
+    s.world.constant name .field = .ok (.literal v) := by
+  simp only [Source.world, sourceWorld,
+    cw_elaborateConst_literal_field s.program name v hfind, Except.mapError]
+
+private def CwGlobalOk (trie : CwByteTrie (Generic.Ty × Bool)) (name : String) :
+    Generic.Ty × Bool → Prop
+  | (ty, true) =>
+    ty.concrete = true ∧
+    ∃ v : F,
+      NarrowCW.W.constant name ty = .ok (.literal v) ∧
+      NarrowRec.W.constant name ty = .ok (.literal v)
+  | (ty, false) =>
+    ty.concrete = true ∧
+    ∃ pat,
+      NarrowCW.W.constant name ty = .ok pat ∧
+      NarrowRec.W.constant name ty = .ok pat ∧
+      cwPatOkRank0 trie pat = true
+
+private theorem cwGlobalOk_nonLit_of_check (trie : CwByteTrie (Generic.Ty × Bool))
+    (name : String) (ty : Generic.Ty)
+    (h : (ty.concrete &&
+      match NarrowCW.W.constant name ty, NarrowRec.W.constant name ty with
+      | .ok p, .ok q => p == q && cwPatOkRank0 trie p
+      | _, _ => false) = true) :
+    CwGlobalOk trie name (ty, false) := by
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hconc, hm⟩ := h
+  refine ⟨hconc, ?_⟩
+  cases h1 : NarrowCW.W.constant name ty with
+  | error _ => simp [h1] at hm
+  | ok p =>
+    cases h2 : NarrowRec.W.constant name ty with
+    | error _ => simp [h1, h2] at hm
+    | ok q =>
+      simp only [h1, h2, Bool.and_eq_true, beq_iff_eq] at hm
+      obtain ⟨rfl, hpat⟩ := hm
+      exact ⟨p, rfl, rfl, hpat⟩
+
+section CwTrieElab
+open Lean Elab Command
+
+private def cwTrieInsert {α : Type} :
+    CwByteTrie α → List UInt8 → α → CwByteTrie α
+  | .node _ children, [], v => .node (some v) children
+  | .node val children, b :: bs, v =>
+    let rec go : List (UInt8 × CwByteTrie α) → List (UInt8 × CwByteTrie α)
+      | [] => [(b, cwTrieInsert (.node none []) bs v)]
+      | (k, ch) :: rest =>
+        if k == b then (k, cwTrieInsert ch bs v) :: rest
+        else (k, ch) :: go rest
+    .node val (go children)
+
+private partial def cwTrieToExpr {α : Type} (αExpr : Lean.Expr) (valToExpr : α → Lean.Expr) :
+    CwByteTrie α → Lean.Expr
+  | .node val children =>
+    let optVal := match val with
+      | none => mkApp (mkConst ``Option.none [0]) αExpr
+      | some v => mkApp2 (mkConst ``Option.some [0]) αExpr (valToExpr v)
+    let pairTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``UInt8)
+      (mkApp (mkConst ``CwByteTrie) αExpr)
+    let chExpr := children.foldr
+      (fun (k, ch) tail =>
+        let p := mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``UInt8)
+          (mkApp (mkConst ``CwByteTrie) αExpr) (toExpr k) (cwTrieToExpr αExpr valToExpr ch)
+        mkApp3 (mkConst ``List.cons [0]) pairTy p tail)
+      (mkApp (mkConst ``List.nil [0]) pairTy)
+    mkApp3 (mkConst ``CwByteTrie.node) αExpr optVal chExpr
+
+private partial def cwUnpackListExpr (e : Lean.Expr) (acc : Array Lean.Expr := #[]) :
+    Array Lean.Expr :=
+  if e.isAppOfArity ``List.cons 3 then
+    cwUnpackListExpr (e.getArg! 2) (acc.push (e.getArg! 1))
+  else acc
+
+elab "#cw_const_keys_and_trie" : command => do
+  let rKeys := MultiStarkSource.Recursion.consts.map (fun c => nameKey c.name)
+  let natListTy := mkApp (mkConst ``List [0]) (mkConst ``Nat)
+  let kPriv := mkPrivateName (← getEnv) `Refine.Outer.cwConstKeys
+  liftCoreM <| addAndCompile (.defnDecl {
+    name := kPriv, levelParams := [], type := natListTy, value := toExpr rKeys,
+    hints := .regular 0, safety := .safe
+  })
+  let mut trie : CwByteTrie (Generic.Ty × Bool) := .node none []
+  for (n, t) in NarrowRec.narrowGlobals do
+    let isLit : Bool :=
+      t == .field &&
+      match Consts.lookup MultiStarkSource.Recursion.consts n with
+      | .ok (.literal _) => true
+      | _ => false
+    trie := cwTrieInsert trie n.toByteArray.data.toList (t, isLit)
+  let valTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool)
+  let trieTy := mkApp (mkConst ``CwByteTrie) valTy
+  let valToExpr : Generic.Ty × Bool → Lean.Expr := fun (t, b) =>
+    mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool) (toExpr t) (toExpr b)
+  let privTrie := mkPrivateName (← getEnv) `Refine.Outer.cwGlobalTrie
+  liftCoreM <| addAndCompile (.defnDecl {
+    name := privTrie, levelParams := [], type := trieTy,
+    value := cwTrieToExpr valTy valToExpr trie,
+    hints := .regular 0, safety := .safe
+  })
+
+end CwTrieElab
+
+#cw_const_keys_and_trie
+
+private theorem cwConstKeys_eq :
+    MultiStarkSource.Recursion.consts.map (fun c => nameKey c.name) = cwConstKeys := by
   decide +kernel
+
+set_option cbv.maxSteps 1000000 in
+private theorem cwConstKeys_nodup : cwConstKeys.Nodup :=
+  nodup_of_sortedKeys (by cbv; decide +kernel)
+
+private theorem cwConstNames_nodup :
+    (MultiStarkSource.Recursion.consts.map (·.name)).Nodup :=
+  nodup_of_nameKeys (by simpa only [List.map_map, Function.comp_def, cwConstKeys_eq] using cwConstKeys_nodup)
+
+private theorem cwGlobalOk_lit (name : String) (v : F)
+    {d : Generic.ConstDecl F}
+    (h1 : d ∈ MultiStarkSource.Recursion.consts)
+    (hn : d.name = name) (hv : d.value = .literal v) :
+    CwGlobalOk cwGlobalTrie name (.field, true) := by
+  have hl : Consts.lookup MultiStarkSource.Recursion.consts name = .ok (.literal v) := by
+    have h := Consts.lookup_of_mem cwConstNames_nodup h1
+    rwa [hn, hv] at h
+  exact ⟨by simp [Generic.Ty.concrete, Generic.Ty.parameters], v,
+    cw_world_constant_literal_field NarrowCW.source name v hl,
+    cw_world_constant_literal_field NarrowRec.source name v hl⟩
+
+section CwTrieProofElab
+open Lean Elab Command
+
+private partial def buildCwTrieProof
+    (rExprs rMems : Array Lean.Expr)
+    (rIdx : Std.HashMap String Nat)
+    (bytesToName : Std.HashMap (List UInt8) String)
+    (PExpr : Lean.Expr)
+    (acc : List UInt8) (accExpr : Lean.Expr)
+    (t : CwByteTrie (Generic.Ty × Bool)) : MetaM Lean.Expr := do
+  let fieldType := mkConst ``MultiStark.F
+  let valTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool)
+  let trieTy := mkApp (mkConst ``CwByteTrie) valTy
+  let pairChTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``UInt8) trieTy
+  let u8ListTy := mkApp (mkConst ``List [0]) (mkConst ``UInt8)
+  let trieConst := mkConst ``cwGlobalTrie
+  let mkArr (a b : Lean.Expr) : Lean.Expr := Lean.Expr.forallE `_ a b .default
+  let valToExpr : Generic.Ty × Bool → Lean.Expr := fun (t, b) =>
+    mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool) (toExpr t) (toExpr b)
+  let bytesExprOfName (nExpr : Lean.Expr) : Lean.Expr :=
+    mkApp2 (mkConst ``Array.toList [0]) (mkConst ``UInt8)
+      (mkApp (mkConst ``ByteArray.data) (mkApp (mkConst ``String.toByteArray) nExpr))
+  match t with
+  | .node val children =>
+    let revExpr := mkApp2 (mkConst ``List.reverse [0]) (mkConst ``UInt8) accExpr
+    let pAtRev := Lean.Expr.lam `v valTy
+      (Lean.Expr.forallE `name (mkConst ``String)
+        (mkArr
+          (mkApp3 (mkConst ``Eq [1]) u8ListTy (bytesExprOfName (mkBVar 0)) revExpr)
+          (mkApp3 (mkConst ``CwGlobalOk) trieConst (mkBVar 1) (mkBVar 2)))
+        .default)
+      .default
+    let hv : Lean.Expr ← match val with
+      | none => pure (mkApp2 (mkConst ``cwTrie_val_none) valTy pAtRev)
+      | some (ty, isLit) =>
+        let bs := acc.reverse
+        let some name₀ := bytesToName[bs]?
+          | throwError "no const name for trie bytes {bs}"
+        let nameExpr := toExpr name₀
+        let vExpr := valToExpr (ty, isLit)
+        let hOk : Lean.Expr ←
+          if isLit then
+            let some rk := rIdx[name₀]? | throwError "const {name₀} not in Recursion.consts"
+            let d := rExprs[rk]!
+            let litVal := (d.getArg! 2).getArg! 1
+            pure <| mkAppN (mkConst ``cwGlobalOk_lit)
+              #[nameExpr, litVal, d, rMems[rk]!,
+                mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``String) nameExpr,
+                mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``Generic.Pattern) fieldType)
+                  (d.getArg! 2)]
+          else
+            pure <| mkAppN (mkConst ``cwGlobalOk_nonLit_of_check)
+              #[trieConst, nameExpr, toExpr ty,
+                mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)]
+        let hLeaf := mkAppN (mkConst ``cwTrie_leaf_ok)
+          #[mkApp (mkConst ``CwGlobalOk) trieConst, revExpr, vExpr, nameExpr,
+            mkApp2 (mkConst ``Eq.refl [1]) u8ListTy revExpr, hOk]
+        pure <| mkAppN (mkConst ``cwTrie_val_some) #[valTy, pAtRev, vExpr, hLeaf]
+    let childPred := Lean.Expr.lam `p pairChTy
+      (mkAppN (mkConst ``CwByteTrie.Forall)
+        #[valTy, PExpr,
+          mkApp3 (mkConst ``List.cons [0]) (mkConst ``UInt8)
+            (mkProj ``Prod 0 (mkBVar 0)) accExpr,
+          mkProj ``Prod 1 (mkBVar 0)])
+      .default
+    let mut chTailList := mkApp (mkConst ``List.nil [0]) pairChTy
+    let mut chTailProof := mkApp2 (mkConst ``forall_mem_nil_intro) pairChTy childPred
+    for (b, ch) in children.reverse do
+      let bExpr := toExpr b
+      let chAccExpr := mkApp3 (mkConst ``List.cons [0]) (mkConst ``UInt8) bExpr accExpr
+      let chProof ← buildCwTrieProof rExprs rMems rIdx bytesToName PExpr (b :: acc) chAccExpr ch
+      let chExpr := cwTrieToExpr valTy valToExpr ch
+      let pairExpr := mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``UInt8) trieTy bExpr chExpr
+      chTailProof := mkAppN (mkConst ``forall_mem_cons_intro)
+        #[pairChTy, childPred, pairExpr, chTailList, chProof, chTailProof]
+      chTailList := mkApp3 (mkConst ``List.cons [0]) pairChTy pairExpr chTailList
+    let optVal := match val with
+      | none => mkApp (mkConst ``Option.none [0]) valTy
+      | some v => mkApp2 (mkConst ``Option.some [0]) valTy (valToExpr v)
+    return mkAppN (mkConst ``cwTrie_forall_node)
+      #[valTy, PExpr, accExpr, optVal, chTailList, hv, chTailProof]
+
+elab "#cw_global_trie_sound" : command => do
+  let env ← getEnv
+  let some (.defnInfo rInfo) := env.find? ``MultiStarkSource.Recursion.consts
+    | throwError "MultiStarkSource.Recursion.consts not found"
+  let rExprs := cwUnpackListExpr rInfo.value
+  let rConsts := MultiStarkSource.Recursion.consts
+  unless rExprs.size == rConsts.length do
+    throwError "const list expression length mismatch"
+  let mut rIdx : Std.HashMap String Nat := {}
+  for i in [0:rConsts.length] do
+    rIdx := rIdx.insert rConsts[i]!.name i
+  let mut bytesToName : Std.HashMap (List UInt8) String := {}
+  for c in rConsts do
+    bytesToName := bytesToName.insert c.name.toByteArray.data.toList c.name
+  let fieldType := mkConst ``MultiStark.F
+  let cdType := mkApp (mkConst ``Generic.ConstDecl) fieldType
+  let cdListType := mkApp (mkConst ``List [0]) cdType
+  let rConstsConst := mkConst ``MultiStarkSource.Recursion.consts
+  let valTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool)
+  let u8ListTy := mkApp (mkConst ``List [0]) (mkConst ``UInt8)
+  let trieConst := mkConst ``cwGlobalTrie
+  let mkArr (a b : Lean.Expr) : Lean.Expr := Lean.Expr.forallE `_ a b .default
+  let mkMem (ty listTy listVal x : Lean.Expr) : Lean.Expr :=
+    mkAppN (mkConst ``Membership.mem [0, 0])
+      #[ty, listTy, mkApp (mkConst ``List.instMembership [0]) ty, listVal, x]
+  let mkAllMem (ty listTy curList targetList : Lean.Expr) : Lean.Expr :=
+    Lean.Expr.forallE `x ty
+      (mkArr (mkMem ty listTy curList (mkBVar 0)) (mkMem ty listTy targetList (mkBVar 1)))
+      .default
+  let mut rSuf : Array Lean.Expr :=
+    Array.replicate (rExprs.size + 1) (mkApp (mkConst ``List.nil [0]) cdType)
+  for i in [0:rExprs.size] do
+    let j := rExprs.size - 1 - i
+    rSuf := rSuf.set! j (mkApp3 (mkConst ``List.cons [0]) cdType rExprs[j]! rSuf[j + 1]!)
+  let bytesExprOfName (nExpr : Lean.Expr) : Lean.Expr :=
+    mkApp2 (mkConst ``Array.toList [0]) (mkConst ``UInt8)
+      (mkApp (mkConst ``ByteArray.data) (mkApp (mkConst ``String.toByteArray) nExpr))
+  let PExpr : Lean.Expr :=
+    Lean.Expr.lam `bs u8ListTy
+      (Lean.Expr.lam `v valTy
+        (Lean.Expr.forallE `name (mkConst ``String)
+          (mkArr
+            (mkApp3 (mkConst ``Eq [1]) u8ListTy (bytesExprOfName (mkBVar 0)) (mkBVar 2))
+            (mkApp3 (mkConst ``CwGlobalOk) trieConst (mkBVar 1) (mkBVar 2)))
+          .default)
+        .default)
+      .default
+  let proofVal : Lean.Expr ← liftTermElabM do
+    let rec buildRLets (i : Nat) (curH : Lean.Expr) (rMems : Array Lean.Expr) :
+        MetaM Lean.Expr := do
+      if h : i < rExprs.size then
+        let a := rExprs[i]
+        let tail := rSuf[i + 1]!
+        let stepVal := mkAppN (mkConst ``mem_step)
+          #[cdType, a, tail, rConstsConst, curH]
+        let stepTy := mkApp2 (mkConst ``And)
+          (mkMem cdType cdListType rConstsConst a)
+          (mkAllMem cdType cdListType tail rConstsConst)
+        Meta.withLetDecl (`rc ++ Name.mkNum .anonymous i) stepTy stepVal fun p => do
+          let memA := mkAppN (mkConst ``And.left)
+            #[mkMem cdType cdListType rConstsConst a,
+              mkAllMem cdType cdListType tail rConstsConst, p]
+          let nextH := mkAppN (mkConst ``And.right)
+            #[mkMem cdType cdListType rConstsConst a,
+              mkAllMem cdType cdListType tail rConstsConst, p]
+          let body ← buildRLets (i + 1) nextH (rMems.push memA)
+          Meta.mkLetFVars #[p] body
+      else
+        buildCwTrieProof rExprs rMems rIdx bytesToName PExpr
+          [] (mkApp (mkConst ``List.nil [0]) (mkConst ``UInt8)) cwGlobalTrie
+    let rId := Lean.Expr.lam `x cdType
+      (Lean.Expr.lam `hx (mkMem cdType cdListType rConstsConst (mkBVar 0)) (mkBVar 0) .default)
+      .default
+    buildRLets 0 rId #[]
+  let thmType := mkAppN (mkConst ``CwByteTrie.Forall)
+    #[valTy, PExpr, mkApp (mkConst ``List.nil [0]) (mkConst ``UInt8), trieConst]
+  let privName := mkPrivateName (← getEnv) `Refine.Outer.cwGlobalTrie_forall
+  liftCoreM <| addDecl (.thmDecl {
+    name := privName
+    levelParams := []
+    type := thmType
+    value := proofVal
+  })
+
+end CwTrieProofElab
+
+#cw_global_trie_sound
+
+private theorem cwGlobalTrie_lookup_ok {name : String} {v : Generic.Ty × Bool}
+    (h : cwGlobalTrie.lookup name.toByteArray.data.toList = some v) :
+    CwGlobalOk cwGlobalTrie name v :=
+  CwByteTrie.lookup_sound cwGlobalTrie_forall h name rfl
 
 set_option maxHeartbeats 2000000 in
 private theorem narrowRec_cwExprOk_all :
-    NarrowRec.functions.all (fun f => exprOk cwExcluded NarrowRec.narrowGlobals f.body) = true := by
+    NarrowRec.functions.all (fun f => cwFastExprOk cwGlobalTrie f.body) = true := by
   decide +kernel
 
 private theorem cw_typed_eq_rec :
@@ -343,54 +853,7 @@ private theorem cw_typed_eq_rec :
 private theorem cw_constDepth_eq_rec :
     NarrowCW.W.constDepth = NarrowRec.W.constDepth := rfl
 
-private theorem cw_constant_eq_rec {name : String} {type : Generic.Ty} {types : Types}
-    (hmem : (name, type) ∈ NarrowRec.narrowGlobals) :
-    type.subst types = type ∧
-    ∃ pat, NarrowCW.W.constant name type = .ok pat ∧
-      NarrowRec.W.constant name type = .ok pat ∧
-      patGlobalsOk NarrowRec.narrowGlobals pat = true ∧
-      (if type == .field then patNoGlobals pat else patFieldGlobalsOk NarrowRec.narrowGlobals pat) = true := by
-  have h := List.all_eq_true.mp cw_globals_ok (name, type) hmem
-  simp only [cwGlobalEntryOk, Bool.and_eq_true] at h
-  obtain ⟨hconc, hmatch⟩ := h
-  refine ⟨cw_ty_subst_of_concrete types type hconc, ?_⟩
-  cases h1 : NarrowCW.W.constant name type with
-  | error _ => simp [h1] at hmatch
-  | ok p =>
-    cases h2 : NarrowRec.W.constant name type with
-    | error _ => simp [h1, h2] at hmatch
-    | ok q =>
-      simp only [h1, h2, Bool.and_eq_true] at hmatch
-      obtain ⟨⟨hpq, hpat⟩, hrank⟩ := hmatch
-      rw [beq_iff_eq] at hpq
-      subst hpq
-      exact ⟨p, rfl, rfl, hpat, hrank⟩
-
-private theorem cw_patGlobalsOkList_iff {gs : List (String × Generic.Ty)}
-    {ps : List (Generic.Pattern F)} :
-    patGlobalsOkList gs ps = true ↔ ∀ p ∈ ps, patGlobalsOk gs p = true := by
-  induction ps with
-  | nil => simp [patGlobalsOkList]
-  | cons p ps ih =>
-    simp only [patGlobalsOkList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
-
-private theorem cw_exprOkList_iff {excluded : List String} {gs : List (String × Generic.Ty)}
-    {es : List (Generic.Expr F)} :
-    exprOkList excluded gs es = true ↔ ∀ e ∈ es, exprOk excluded gs e = true := by
-  induction es with
-  | nil => simp [exprOkList]
-  | cons e es ih =>
-    simp only [exprOkList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
-
-private theorem cw_exprOkArms_iff {excluded : List String} {gs : List (String × Generic.Ty)}
-    {arms : List (Generic.Pattern F × Generic.Expr F)} :
-    exprOkArms excluded gs arms = true ↔
-      ∀ a ∈ arms, patGlobalsOk gs a.1 = true ∧ exprOk excluded gs a.2 = true := by
-  induction arms with
-  | nil => simp [exprOkArms]
-  | cons a arms ih =>
-    rcases a with ⟨p, b⟩
-    simp only [exprOkArms, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+private theorem cw_constDepth_ge2 : 2 ≤ NarrowRec.W.constDepth := by decide
 
 private theorem cw_matchListWith_congr {α : Type}
     {f₁ f₂ : α → SourceValue F → Except EvalError (Option (Environment F Nat))}
@@ -401,76 +864,62 @@ private theorem cw_matchListWith_congr {α : Type}
   | a :: xs, b :: ys => by simp only [matchListWith, hf a b, cw_matchListWith_congr hf xs ys]
   | [], _ :: _ | _ :: _, [] => rfl
 
-private theorem matchPatternWith_cw_eq_rec :
-    ∀ (d : Nat) (types : Types) (p : Generic.Pattern F),
-      patGlobalsOk NarrowRec.narrowGlobals p = true → ∀ heap v,
+private theorem matchPatternWith_cw_rank0 (d : Nat) (hd : 1 ≤ d) (types : Types) :
+    ∀ p : Generic.Pattern F, cwPatOkRank0 cwGlobalTrie p = true → ∀ heap v,
       matchPatternWith NarrowCW.W.constant d types heap p v =
         matchPatternWith NarrowRec.W.constant d types heap p v
-  | _, _, .literal _, _, _, _ => by simp only [matchPatternWith]
-  | _, _, .wildcard, _, _, _ => by simp only [matchPatternWith]
-  | _, _, .bind _, _, _, _ => by simp only [matchPatternWith]
-  | d, types, .global name (some type), h, heap, v => by
-    simp only [patGlobalsOk, Bool.and_eq_true, List.contains_iff_mem] at h
-    obtain ⟨hsub, pat, h1, h2, hpat, -⟩ := cw_constant_eq_rec (types := types) h.2
-    cases d with
-    | zero => simp only [matchPatternWith]
-    | succ d' =>
-      simp only [matchPatternWith, hsub, h1, h2, bind, Except.bind]
-      exact matchPatternWith_cw_eq_rec d' [] pat hpat heap v
-  | _, _, .global _ none, h, _, _ => by simp [patGlobalsOk] at h
-  | d, types, .load p, h, heap, v => by
-    simp only [patGlobalsOk] at h
-    simp only [matchPatternWith, matchPatternWith_cw_eq_rec d types p h]
-  | d, types, .repeat p _, h, heap, v => by
-    simp only [patGlobalsOk] at h
-    have ih := matchPatternWith_cw_eq_rec d types p h heap
+  | .literal _, _, _, _ | .wildcard, _, _, _ | .bind _, _, _, _ => by simp only [matchPatternWith]
+  | .global name (some ty), h, heap, v => by
+    simp only [cwPatOkRank0] at h
+    cases hlu : cwGlobalTrie.lookup name.toByteArray.data.toList with
+    | none => simp [hlu] at h
+    | some pair =>
+      rcases pair with ⟨ty', isLit⟩
+      cases isLit with
+      | false => simp [hlu] at h
+      | true =>
+        simp only [hlu, beq_iff_eq] at h; subst h
+        obtain ⟨hconc, val, h1, h2⟩ := cwGlobalTrie_lookup_ok hlu
+        obtain ⟨d', rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : d ≠ 0)
+        simp only [matchPatternWith, cw_ty_subst_of_concrete types ty' hconc, h1, h2, bind, Except.bind]
+  | .global _ none, h, _, _ => by simp [cwPatOkRank0] at h
+  | .load p, h, heap, v => by
+    simp only [cwPatOkRank0] at h
+    simp only [matchPatternWith, matchPatternWith_cw_rank0 d hd types p h]
+  | .repeat p _, h, heap, v => by
+    simp only [cwPatOkRank0] at h
+    have ih := matchPatternWith_cw_rank0 d hd types p h heap
     cases v <;> simp only [matchPatternWith, ih]
-  | d, types, .tuple ps, h, heap, v => by
-    rw [patGlobalsOk, cw_patGlobalsOkList_iff] at h
+  | .tuple ps, h, heap, v => by
+    rw [cwPatOkRank0, cwPatOkRank0List_iff] at h
     have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
         matchPatternWith NarrowCW.W.constant d types heap q.1 u =
           matchPatternWith NarrowRec.W.constant d types heap q.1 u :=
-      fun q u => matchPatternWith_cw_eq_rec d types q.1 (h q.1 q.2) heap u
-    cases v with
-    | tuple vs =>
-      simp only [matchPatternWith]
-      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
-      simp only [bind, Except.bind, pure, Except.pure]
-      exact cw_matchListWith_congr hf ps.attach vs
-    | field _ | construct _ _ _ | ptr _ _ => simp only [matchPatternWith]
-  | d, types, .array ps, h, heap, v => by
-    rw [patGlobalsOk, cw_patGlobalsOkList_iff] at h
+      fun q u => matchPatternWith_cw_rank0 d hd types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .array ps, h, heap, v => by
+    rw [cwPatOkRank0, cwPatOkRank0List_iff] at h
     have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
         matchPatternWith NarrowCW.W.constant d types heap q.1 u =
           matchPatternWith NarrowRec.W.constant d types heap q.1 u :=
-      fun q u => matchPatternWith_cw_eq_rec d types q.1 (h q.1 q.2) heap u
-    cases v with
-    | tuple vs =>
-      simp only [matchPatternWith]
-      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
-      simp only [bind, Except.bind, pure, Except.pure]
-      exact cw_matchListWith_congr hf ps.attach vs
-    | field _ | construct _ _ _ | ptr _ _ => simp only [matchPatternWith]
-  | d, types, .construct _ _ ps, h, heap, v => by
-    rw [patGlobalsOk, cw_patGlobalsOkList_iff] at h
-    cases v with
-    | construct name ctor vs =>
-      simp only [matchPatternWith]
-      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
-      exact cw_matchListWith_congr
-        (fun q u => matchPatternWith_cw_eq_rec d types q.1 (h q.1 q.2) heap u) ps.attach vs
-    | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
-  | d, types, .constructAs _ _ _ ps, h, heap, v => by
-    rw [patGlobalsOk, cw_patGlobalsOkList_iff] at h
-    cases v with
-    | construct name ctor vs =>
-      simp only [matchPatternWith]
-      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
-      exact cw_matchListWith_congr
-        (fun q u => matchPatternWith_cw_eq_rec d types q.1 (h q.1 q.2) heap u) ps.attach vs
-    | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
-  | d, types, .record head ps, h, heap, v => by
-    rw [patGlobalsOk, cw_patGlobalsOkList_iff] at h
+      fun q u => matchPatternWith_cw_rank0 d hd types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .construct _ _ ps, h, heap, v => by
+    rw [cwPatOkRank0, cwPatOkRank0List_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith NarrowCW.W.constant d types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d types heap q.1 u :=
+      fun q u => matchPatternWith_cw_rank0 d hd types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .constructAs _ _ _ ps, h, heap, v => by
+    rw [cwPatOkRank0, cwPatOkRank0List_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith NarrowCW.W.constant d types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d types heap q.1 u :=
+      fun q u => matchPatternWith_cw_rank0 d hd types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .record head ps, h, heap, v => by
+    rw [cwPatOkRank0, cwPatOkRank0List_iff] at h
     cases v with
     | construct name ctor vs =>
       simp only [matchPatternWith]
@@ -481,290 +930,320 @@ private theorem matchPatternWith_cw_eq_rec :
         (fun child u => by
           cases child with
           | none => rfl
-          | some q => exact matchPatternWith_cw_eq_rec d types q.1 (h q.1 q.2) heap u)
+          | some q => exact matchPatternWith_cw_rank0 d hd types q.1 (h q.1 q.2) heap u)
         _ vs
     | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
-  | d, types, .orElse l r _, h, heap, v => by
-    simp only [patGlobalsOk, Bool.and_eq_true] at h
-    have ihl := matchPatternWith_cw_eq_rec d types l h.1 heap v
-    have ihr := matchPatternWith_cw_eq_rec d types r h.2 heap v
+  | .orElse l r _, h, heap, v => by
+    simp only [cwPatOkRank0, Bool.and_eq_true] at h
+    have ihl := matchPatternWith_cw_rank0 d hd types l h.1 heap v
+    have ihr := matchPatternWith_cw_rank0 d hd types r h.2 heap v
     simp only [matchPatternWith, ihl, ihr]
-termination_by d _ p => (d, sizeOf p)
+termination_by p => sizeOf p
 decreasing_by
   all_goals simp_wf
-  all_goals first
-    | (apply Prod.Lex.left; omega)
-    | (apply Prod.Lex.right; omega)
-    | (apply Prod.Lex.right; have := List.sizeOf_lt_of_mem q.2; omega)
+  all_goals first | omega | (have := List.sizeOf_lt_of_mem q.2; omega)
+
+private theorem matchPatternWith_cw_eq_rec (d : Nat) (hd : 2 ≤ d) (types : Types) :
+    ∀ p : Generic.Pattern F, cwPatOk cwGlobalTrie p = true → ∀ heap v,
+      matchPatternWith NarrowCW.W.constant d types heap p v =
+        matchPatternWith NarrowRec.W.constant d types heap p v
+  | .literal _, _, _, _ | .wildcard, _, _, _ | .bind _, _, _, _ => by simp only [matchPatternWith]
+  | .global name (some ty), h, heap, v => by
+    simp only [cwPatOk] at h
+    cases hlu : cwGlobalTrie.lookup name.toByteArray.data.toList with
+    | none => simp [hlu] at h
+    | some pair =>
+      rcases pair with ⟨ty', isLit⟩
+      simp only [hlu, beq_iff_eq] at h; subst h
+      obtain ⟨d', rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : d ≠ 0)
+      cases isLit with
+      | true =>
+        obtain ⟨hconc, val, h1, h2⟩ := cwGlobalTrie_lookup_ok hlu
+        simp only [matchPatternWith, cw_ty_subst_of_concrete types ty' hconc, h1, h2, bind, Except.bind]
+      | false =>
+        obtain ⟨hconc, pat, h1, h2, hpat⟩ := cwGlobalTrie_lookup_ok hlu
+        simp only [matchPatternWith, cw_ty_subst_of_concrete types ty' hconc, h1, h2, bind, Except.bind]
+        exact matchPatternWith_cw_rank0 d' (by omega) [] pat hpat heap v
+  | .global _ none, h, _, _ => by simp [cwPatOk] at h
+  | .load p, h, heap, v => by
+    simp only [cwPatOk] at h
+    simp only [matchPatternWith, matchPatternWith_cw_eq_rec d hd types p h]
+  | .repeat p _, h, heap, v => by
+    simp only [cwPatOk] at h
+    have ih := matchPatternWith_cw_eq_rec d hd types p h heap
+    cases v <;> simp only [matchPatternWith, ih]
+  | .tuple ps, h, heap, v => by
+    rw [cwPatOk, cwPatOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith NarrowCW.W.constant d types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d types heap q.1 u :=
+      fun q u => matchPatternWith_cw_eq_rec d hd types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .array ps, h, heap, v => by
+    rw [cwPatOk, cwPatOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith NarrowCW.W.constant d types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d types heap q.1 u :=
+      fun q u => matchPatternWith_cw_eq_rec d hd types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .construct _ _ ps, h, heap, v => by
+    rw [cwPatOk, cwPatOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith NarrowCW.W.constant d types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d types heap q.1 u :=
+      fun q u => matchPatternWith_cw_eq_rec d hd types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .constructAs _ _ _ ps, h, heap, v => by
+    rw [cwPatOk, cwPatOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith NarrowCW.W.constant d types heap q.1 u =
+          matchPatternWith NarrowRec.W.constant d types heap q.1 u :=
+      fun q u => matchPatternWith_cw_eq_rec d hd types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .record head ps, h, heap, v => by
+    rw [cwPatOk, cwPatOkList_iff] at h
+    cases v with
+    | construct name ctor vs =>
+      simp only [matchPatternWith]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      simp only [bind, Except.bind, pure, Except.pure]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      exact cw_matchListWith_congr
+        (fun child u => by
+          cases child with
+          | none => rfl
+          | some q => exact matchPatternWith_cw_eq_rec d hd types q.1 (h q.1 q.2) heap u)
+        _ vs
+    | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
+  | .orElse l r _, h, heap, v => by
+    simp only [cwPatOk, Bool.and_eq_true] at h
+    have ihl := matchPatternWith_cw_eq_rec d hd types l h.1 heap v
+    have ihr := matchPatternWith_cw_eq_rec d hd types r h.2 heap v
+    simp only [matchPatternWith, ihl, ihr]
+termination_by p => sizeOf p
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | (have := List.sizeOf_lt_of_mem q.2; omega)
 
 private theorem cw_patAgree_of_ok {types : Types} {p : Generic.Pattern F}
-    (hp : patGlobalsOk NarrowRec.narrowGlobals p = true) :
+    (hp : cwPatOk cwGlobalTrie p = true) :
     PatAgree NarrowCW.W NarrowRec.W types p := by
   intro heap v
   show matchPatternWith NarrowCW.W.constant NarrowCW.W.constDepth types heap p v = _
   rw [cw_constDepth_eq_rec]
-  exact matchPatternWith_cw_eq_rec NarrowRec.W.constDepth types p hp heap v
+  exact matchPatternWith_cw_eq_rec NarrowRec.W.constDepth cw_constDepth_ge2 types p hp heap v
 
-mutual
-private theorem closed_of_toExpr_noGlobals :
-    ∀ (p : Generic.Pattern F) (e : Generic.Expr F),
-      patNoGlobals p = true → Consts.toExpr p = .ok e →
-      Closed NarrowCW.W NarrowRec.W IsNotCompressWrap [] e
-  | .literal _, _, _, h => by
-    simp only [Consts.toExpr, pure, Except.pure, Except.ok.injEq] at h; subst h; exact .literal
-  | .global _ _, _, hp, _ => by simp [patNoGlobals] at hp
-  | .load p, _, hp, h => by
-    simp only [patNoGlobals] at hp
-    simp only [Consts.toExpr, bind, Except.bind] at h
-    cases hpe : Consts.toExpr p with
-    | error _ => simp [hpe] at h
-    | ok e' =>
-      rw [hpe] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .store (closed_of_toExpr_noGlobals p e' hp hpe)
-  | .repeat p _, _, hp, h => by
-    simp only [patNoGlobals] at hp
-    simp only [Consts.toExpr, bind, Except.bind] at h
-    cases hpe : Consts.toExpr p with
-    | error _ => simp [hpe] at h
-    | ok e' =>
-      rw [hpe] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .repeat (closed_of_toExpr_noGlobals p e' hp hpe)
-  | .tuple ps, _, hp, h => by
-    simp only [patNoGlobals] at hp
-    simp only [Consts.toExpr, bind, Except.bind] at h
-    cases hm : ps.mapM Consts.toExpr with
-    | error _ => simp [hm] at h
-    | ok es =>
-      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .tuple (closed_of_toExpr_noGlobals_list ps es hp hm)
-  | .array ps, _, hp, h => by
-    simp only [patNoGlobals] at hp
-    simp only [Consts.toExpr, bind, Except.bind] at h
-    cases hm : ps.mapM Consts.toExpr with
-    | error _ => simp [hm] at h
-    | ok es =>
-      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .array (closed_of_toExpr_noGlobals_list ps es hp hm)
-  | .record _ ps, _, hp, h => by
-    simp only [patNoGlobals] at hp
-    simp only [Consts.toExpr, bind, Except.bind] at h
-    cases hm : ps.mapM Consts.toExpr with
-    | error _ => simp [hm] at h
-    | ok es =>
-      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .record (closed_of_toExpr_noGlobals_list ps es hp hm)
-  | .construct (.named _ _) _ ps, _, hp, h => by
-    simp only [patNoGlobals] at hp
-    simp only [Consts.toExpr, bind, Except.bind] at h
-    cases hm : ps.mapM Consts.toExpr with
-    | error _ => simp [hm] at h
-    | ok es =>
-      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .construct (closed_of_toExpr_noGlobals_list ps es hp hm)
-  | .constructAs _ _ _ ps, _, hp, h => by
-    simp only [patNoGlobals] at hp
-    simp only [Consts.toExpr, bind, Except.bind] at h
-    cases hm : ps.mapM Consts.toExpr with
-    | error _ => simp [hm] at h
-    | ok es =>
-      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .constructAs (closed_of_toExpr_noGlobals_list ps es hp hm)
-  | .construct .field _ _, _, _, h | .construct (.param _) _ _, _, _, h
-  | .construct (.ptr _) _ _, _, _, h | .construct (.array _ _) _ _, _, _, h
-  | .construct (.tuple _) _ _, _, _, h | .orElse .., _, _, h
-  | .wildcard, _, _, h | .bind _, _, _, h => by
-    simp [Consts.toExpr, throw, throwThe, MonadExceptOf.throw] at h
+private theorem cw_mapM_toExpr_all {P : Generic.Pattern F → Prop} {Q : Generic.Expr F → Prop}
+    (hstep : ∀ p e, P p → Consts.toExpr p = .ok e → Q e) :
+    ∀ {ps : List (Generic.Pattern F)} {es : List (Generic.Expr F)},
+      (∀ p ∈ ps, P p) → ps.mapM Consts.toExpr = .ok es → ∀ e ∈ es, Q e
+  | [], es, _, hm => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at hm
+    subst hm; intro _ h; cases h
+  | p :: ps, es, hp, hm => by
+    simp only [List.mapM_cons, bind, Except.bind] at hm
+    cases h1 : Consts.toExpr p with
+    | error _ => simp [h1] at hm
+    | ok e1 =>
+      rw [h1] at hm
+      cases h2 : ps.mapM Consts.toExpr with
+      | error _ => simp [h2] at hm
+      | ok es2 =>
+        rw [h2] at hm; simp only [pure, Except.pure, Except.ok.injEq] at hm; subst hm
+        intro e he
+        rcases List.mem_cons.mp he with rfl | he2
+        · exact hstep p e (hp p List.mem_cons_self) h1
+        · exact cw_mapM_toExpr_all hstep (fun q hq => hp q (List.mem_cons_of_mem _ hq)) h2 e he2
 
-private theorem closed_of_toExpr_noGlobals_list :
-    ∀ (ps : List (Generic.Pattern F)) (es : List (Generic.Expr F)),
-      patNoGlobalsList ps = true → ps.mapM Consts.toExpr = .ok es →
-      ∀ e ∈ es, Closed NarrowCW.W NarrowRec.W IsNotCompressWrap [] e
-  | [], es, _, h => by
-    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h; subst h; simp
-  | p :: ps, es, hp, h => by
-    simp only [patNoGlobalsList, Bool.and_eq_true] at hp
-    simp only [List.mapM_cons, bind, Except.bind] at h
-    cases hpe : Consts.toExpr p with
-    | error _ => simp [hpe] at h
-    | ok e =>
-      rw [hpe] at h
-      cases hps : ps.mapM Consts.toExpr with
-      | error _ => simp [hps] at h
-      | ok rest =>
-        rw [hps] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-        intro x hx
-        rcases List.mem_cons.mp hx with rfl | hx
-        · exact closed_of_toExpr_noGlobals p x hp.1 hpe
-        · exact closed_of_toExpr_noGlobals_list ps rest hp.2 hps x hx
-end
-
-private theorem closed_of_fieldGlobal {name : String} {types : Types}
-    (hmem : (name, Generic.Ty.field) ∈ NarrowRec.narrowGlobals) :
-    Closed NarrowCW.W NarrowRec.W IsNotCompressWrap types (.global name (some .field)) := by
-  obtain ⟨hsub, pat, h1, h2, -, hno⟩ := cw_constant_eq_rec (types := types) hmem
-  simp only [beq_self_eq_true, ↓reduceIte] at hno
+private theorem closed_of_litGlobal {types : Types} {name : String} {ty : Generic.Ty}
+    (h : CwGlobalOk cwGlobalTrie name (ty, true)) :
+    Closed NarrowCW.W NarrowRec.W IsNotCompressWrap types (.global name (some ty)) := by
+  obtain ⟨hconc, val, h1, h2⟩ := h
+  have hsub := cw_ty_subst_of_concrete types ty hconc
   refine .global (by rw [hsub, h1, h2]) ?_
   intro pat' body hconst hto
-  rw [hsub, h1, Except.ok.injEq] at hconst
-  subst hconst
-  exact closed_of_toExpr_noGlobals pat body hno hto
+  rw [hsub, h1, Except.ok.injEq] at hconst; subst hconst
+  simp only [Consts.toExpr, pure, Except.pure, Except.ok.injEq] at hto; subst hto
+  exact .literal
 
-mutual
-private theorem closed_of_toExpr_fieldGlobals :
+private theorem closed_of_toExpr_rank0 :
     ∀ (p : Generic.Pattern F) (e : Generic.Expr F),
-      patFieldGlobalsOk NarrowRec.narrowGlobals p = true → Consts.toExpr p = .ok e →
+      cwPatOkRank0 cwGlobalTrie p = true → Consts.toExpr p = .ok e →
       Closed NarrowCW.W NarrowRec.W IsNotCompressWrap [] e
   | .literal _, _, _, h => by
     simp only [Consts.toExpr, pure, Except.pure, Except.ok.injEq] at h; subst h; exact .literal
-  | .global n (some .field), _, hp, h => by
-    simp only [patFieldGlobalsOk, List.contains_iff_mem] at hp
+  | .global name (some ty), _, hp, h => by
     simp only [Consts.toExpr, pure, Except.pure, Except.ok.injEq] at h; subst h
-    exact closed_of_fieldGlobal hp
-  | .global _ (some (.param _)), _, hp, _ | .global _ (some (.ptr _)), _, hp, _
-  | .global _ (some (.array _ _)), _, hp, _ | .global _ (some (.tuple _)), _, hp, _
-  | .global _ (some (.named _ _)), _, hp, _ | .global _ none, _, hp, _ => by
-    simp [patFieldGlobalsOk] at hp
+    simp only [cwPatOkRank0] at hp
+    cases hlu : cwGlobalTrie.lookup name.toByteArray.data.toList with
+    | none => simp [hlu] at hp
+    | some pair =>
+      rcases pair with ⟨ty', isLit⟩
+      cases isLit with
+      | false => simp [hlu] at hp
+      | true =>
+        simp only [hlu, beq_iff_eq] at hp; subst hp
+        exact closed_of_litGlobal (cwGlobalTrie_lookup_ok hlu)
+  | .global _ none, _, hp, _ => by simp [cwPatOkRank0] at hp
   | .load p, _, hp, h => by
-    simp only [patFieldGlobalsOk] at hp
+    simp only [cwPatOkRank0] at hp
     simp only [Consts.toExpr, bind, Except.bind] at h
     cases hpe : Consts.toExpr p with
     | error _ => simp [hpe] at h
     | ok e' =>
       rw [hpe] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .store (closed_of_toExpr_fieldGlobals p e' hp hpe)
+      exact .store (closed_of_toExpr_rank0 p e' hp hpe)
   | .repeat p _, _, hp, h => by
-    simp only [patFieldGlobalsOk] at hp
+    simp only [cwPatOkRank0] at hp
     simp only [Consts.toExpr, bind, Except.bind] at h
     cases hpe : Consts.toExpr p with
     | error _ => simp [hpe] at h
     | ok e' =>
       rw [hpe] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .repeat (closed_of_toExpr_fieldGlobals p e' hp hpe)
+      exact .repeat (closed_of_toExpr_rank0 p e' hp hpe)
   | .tuple ps, _, hp, h => by
-    simp only [patFieldGlobalsOk] at hp
+    rw [cwPatOkRank0, cwPatOkRank0List_iff] at hp
     simp only [Consts.toExpr, bind, Except.bind] at h
     cases hm : ps.mapM Consts.toExpr with
     | error _ => simp [hm] at h
     | ok es =>
       rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .tuple (closed_of_toExpr_fieldGlobals_list ps es hp hm)
+      exact .tuple (cw_mapM_toExpr_all (P := fun q => q ∈ ps ∧ cwPatOkRank0 cwGlobalTrie q = true)
+        (fun q b hq hb => closed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
   | .array ps, _, hp, h => by
-    simp only [patFieldGlobalsOk] at hp
+    rw [cwPatOkRank0, cwPatOkRank0List_iff] at hp
     simp only [Consts.toExpr, bind, Except.bind] at h
     cases hm : ps.mapM Consts.toExpr with
     | error _ => simp [hm] at h
     | ok es =>
       rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .array (closed_of_toExpr_fieldGlobals_list ps es hp hm)
+      exact .array (cw_mapM_toExpr_all (P := fun q => q ∈ ps ∧ cwPatOkRank0 cwGlobalTrie q = true)
+        (fun q b hq hb => closed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
   | .record _ ps, _, hp, h => by
-    simp only [patFieldGlobalsOk] at hp
+    rw [cwPatOkRank0, cwPatOkRank0List_iff] at hp
     simp only [Consts.toExpr, bind, Except.bind] at h
     cases hm : ps.mapM Consts.toExpr with
     | error _ => simp [hm] at h
     | ok es =>
       rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .record (closed_of_toExpr_fieldGlobals_list ps es hp hm)
-  | .construct (.named _ _) _ ps, _, hp, h => by
-    simp only [patFieldGlobalsOk] at hp
-    simp only [Consts.toExpr, bind, Except.bind] at h
-    cases hm : ps.mapM Consts.toExpr with
-    | error _ => simp [hm] at h
-    | ok es =>
-      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .construct (closed_of_toExpr_fieldGlobals_list ps es hp hm)
+      exact .record (cw_mapM_toExpr_all (P := fun q => q ∈ ps ∧ cwPatOkRank0 cwGlobalTrie q = true)
+        (fun q b hq hb => closed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
+  | .construct ty _ ps, _, hp, h => by
+    cases ty with
+    | named _ _ =>
+      rw [cwPatOkRank0, cwPatOkRank0List_iff] at hp
+      simp only [Consts.toExpr, bind, Except.bind] at h
+      cases hm : ps.mapM Consts.toExpr with
+      | error _ => simp [hm] at h
+      | ok es =>
+        rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+        exact .construct (cw_mapM_toExpr_all (P := fun q => q ∈ ps ∧ cwPatOkRank0 cwGlobalTrie q = true)
+          (fun q b hq hb => closed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
+    | _ => simp [Consts.toExpr, throw, throwThe, MonadExceptOf.throw] at h
   | .constructAs _ _ _ ps, _, hp, h => by
-    simp only [patFieldGlobalsOk] at hp
+    rw [cwPatOkRank0, cwPatOkRank0List_iff] at hp
     simp only [Consts.toExpr, bind, Except.bind] at h
     cases hm : ps.mapM Consts.toExpr with
     | error _ => simp [hm] at h
     | ok es =>
       rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-      exact .constructAs (closed_of_toExpr_fieldGlobals_list ps es hp hm)
-  | .construct .field _ _, _, _, h | .construct (.param _) _ _, _, _, h
-  | .construct (.ptr _) _ _, _, _, h | .construct (.array _ _) _ _, _, _, h
-  | .construct (.tuple _) _ _, _, _, h | .orElse .., _, _, h
-  | .wildcard, _, _, h | .bind _, _, _, h => by
+      exact .constructAs (cw_mapM_toExpr_all (P := fun q => q ∈ ps ∧ cwPatOkRank0 cwGlobalTrie q = true)
+        (fun q b hq hb => closed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
+  | .orElse .., _, _, h | .wildcard, _, _, h | .bind _, _, _, h => by
     simp [Consts.toExpr, throw, throwThe, MonadExceptOf.throw] at h
-
-private theorem closed_of_toExpr_fieldGlobals_list :
-    ∀ (ps : List (Generic.Pattern F)) (es : List (Generic.Expr F)),
-      patFieldGlobalsOkList NarrowRec.narrowGlobals ps = true → ps.mapM Consts.toExpr = .ok es →
-      ∀ e ∈ es, Closed NarrowCW.W NarrowRec.W IsNotCompressWrap [] e
-  | [], es, _, h => by
-    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h; subst h; simp
-  | p :: ps, es, hp, h => by
-    simp only [patFieldGlobalsOkList, Bool.and_eq_true] at hp
-    simp only [List.mapM_cons, bind, Except.bind] at h
-    cases hpe : Consts.toExpr p with
-    | error _ => simp [hpe] at h
-    | ok e =>
-      rw [hpe] at h
-      cases hps : ps.mapM Consts.toExpr with
-      | error _ => simp [hps] at h
-      | ok rest =>
-        rw [hps] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-        intro x hx
-        rcases List.mem_cons.mp hx with rfl | hx
-        · exact closed_of_toExpr_fieldGlobals p x hp.1 hpe
-        · exact closed_of_toExpr_fieldGlobals_list ps rest hp.2 hps x hx
-end
+termination_by p => sizeOf p
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | (have := List.sizeOf_lt_of_mem hq.1; omega)
 
 private theorem closed_of_cwExprOk :
     ∀ {types : Types} {e : Generic.Expr F},
-      exprOk cwExcluded NarrowRec.narrowGlobals e = true →
+      cwFastExprOk cwGlobalTrie e = true →
       Closed NarrowCW.W NarrowRec.W IsNotCompressWrap types e
   | _, .literal _, _ => .literal
   | _, .var _, _ => .var
   | _, .global _ none, _ => .globalNone
-  | types, .global name (some type), h => by
-    simp only [exprOk, Bool.and_eq_true, List.contains_iff_mem] at h
-    obtain ⟨hsub, pat, h1, h2, -, hrank⟩ := cw_constant_eq_rec (types := types) h.2
-    refine .global (by rw [hsub, h1, h2]) ?_
-    intro pat' body hconst hto
-    rw [hsub, h1, Except.ok.injEq] at hconst
-    subst hconst
-    by_cases hf : type = .field
-    · subst hf
-      simp only [beq_self_eq_true, ↓reduceIte] at hrank
-      exact closed_of_toExpr_noGlobals pat body hrank hto
-    · have hbf : (type == .field) = false := beq_false_of_ne hf
-      simp only [hbf, Bool.false_eq_true, ↓reduceIte] at hrank
-      exact closed_of_toExpr_fieldGlobals pat body hrank hto
-  | _, .tuple es, h => .tuple fun e he => closed_of_cwExprOk ((cw_exprOkList_iff.mp h) e he)
-  | _, .array es, h => .array fun e he => closed_of_cwExprOk ((cw_exprOkList_iff.mp h) e he)
+  | types, .global name (some ty), h => by
+    simp only [cwFastExprOk] at h
+    cases hlu : cwGlobalTrie.lookup name.toByteArray.data.toList with
+    | none => simp [hlu] at h
+    | some pair =>
+      rcases pair with ⟨ty', isLit⟩
+      simp only [hlu, beq_iff_eq] at h; subst h
+      cases isLit with
+      | true => exact closed_of_litGlobal (cwGlobalTrie_lookup_ok hlu)
+      | false =>
+        obtain ⟨hconc, pat, h1, h2, hpat⟩ := cwGlobalTrie_lookup_ok hlu
+        have hsub := cw_ty_subst_of_concrete types ty' hconc
+        refine .global (by rw [hsub, h1, h2]) ?_
+        intro pat' body hconst hto
+        rw [hsub, h1, Except.ok.injEq] at hconst; subst hconst
+        exact closed_of_toExpr_rank0 pat body hpat hto
+  | _, .tuple es, h => .tuple fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h) e he)
+  | _, .array es, h => .array fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h) e he)
   | _, .repeat e _, h => .repeat (closed_of_cwExprOk h)
   | _, .index e _, h => .index (closed_of_cwExprOk h)
   | _, .slice e _ _, h => .slice (closed_of_cwExprOk h)
   | _, .construct _ _ _ es, h =>
-    .construct fun e he => closed_of_cwExprOk ((cw_exprOkList_iff.mp h) e he)
+    .construct fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h) e he)
   | _, .constructAs _ _ _ es, h =>
-    .constructAs fun e he => closed_of_cwExprOk ((cw_exprOkList_iff.mp h) e he)
-  | _, .record _ es, h => .record fun e he => closed_of_cwExprOk ((cw_exprOkList_iff.mp h) e he)
+    .constructAs fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h) e he)
+  | _, .record _ es, h => .record fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h) e he)
   | _, .member e _, h => .member (closed_of_cwExprOk h)
-  | _, .update _ es, h => .update fun e he => closed_of_cwExprOk ((cw_exprOkList_iff.mp h) e he)
-  | _, .builtin _ es, h => .builtin fun e he => closed_of_cwExprOk ((cw_exprOkList_iff.mp h) e he)
+  | _, .update _ es, h => .update fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h) e he)
+  | _, .builtin _ es, h => .builtin fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h) e he)
   | _, .project e _, h => .project (closed_of_cwExprOk h)
   | types, .letValue p e b, h => by
-    simp only [exprOk, Bool.and_eq_true] at h
+    simp only [cwFastExprOk, Bool.and_eq_true] at h
     exact .letValue (cw_patAgree_of_ok h.1.1) (closed_of_cwExprOk h.1.2) (closed_of_cwExprOk h.2)
   | _, .store e, h => .store (closed_of_cwExprOk h)
   | _, .load e, h => .load (closed_of_cwExprOk h)
   | _, .hint _ e _, h => .hint (fun _ => by rw [cw_typed_eq_rec]) (closed_of_cwExprOk h)
   | _, .neg e, h => .neg (closed_of_cwExprOk h)
   | _, .binary _ l r, h => by
-    simp only [exprOk, Bool.and_eq_true] at h
+    simp only [cwFastExprOk, Bool.and_eq_true] at h
     exact .binary (closed_of_cwExprOk h.1) (closed_of_cwExprOk h.2)
   | types, .call name typeArgs es, h => by
-    simp only [exprOk, Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne] at h
-    have hne : name ∉ cwExcluded :=
-      fun hm => Bool.noConfusion (h.1.1.symm.trans (List.contains_iff_mem.mpr hm))
-    exact .call (isNotCompressWrap_instanceName hne h.1.2)
-      fun e he => closed_of_cwExprOk ((cw_exprOkList_iff.mp h.2) e he)
+    simp only [cwFastExprOk] at h
+    have hCWBytes : ∀ s ∈ cwExcluded, s.toByteArray.data.toList.head? = some 67 := by
+      intro s hs
+      simp only [cwExcluded, List.mem_cons, List.not_mem_nil, or_false] at hs
+      rcases hs with rfl | rfl <;> decide +kernel
+    cases hb : name.toByteArray.data.toList.head? with
+    | none =>
+      rw [hb] at h
+      have hne : name ∉ cwExcluded := fun hm => by
+        have := hCWBytes name hm; rw [hb] at this; cases this
+      have hh : name.toList.head? ≠ some '$' := head_ne_of_bytes (by rw [hb]; decide)
+      exact .call (isNotCompressWrap_instanceName hne hh)
+        fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h) e he)
+    | some b =>
+      rw [hb] at h
+      by_cases hb36 : b = 36
+      · subst hb36; simp at h
+      · have hh : name.toList.head? ≠ some '$' := head_ne_of_bytes (by rw [hb]; simp [hb36])
+        by_cases hb67 : b = 67
+        · subst hb67
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+          have hne : name ∉ cwExcluded :=
+            fun hm => Bool.noConfusion (h.1.symm.trans (List.contains_iff_mem.mpr hm))
+          exact .call (isNotCompressWrap_instanceName hne hh)
+            fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h.2) e he)
+        · have hne : name ∉ cwExcluded := fun hm => by
+            have := hCWBytes name hm; rw [hb] at this
+            exact hb67 (Option.some.inj this)
+          have h' : cwFastExprOkList cwGlobalTrie es = true := by
+            split at h
+            · rename_i h36; exact absurd (Option.some.inj h36) hb36
+            · rename_i h67; exact absurd (Option.some.inj h67) hb67
+            · exact h
+          exact .call (isNotCompressWrap_instanceName hne hh)
+            fun e he => closed_of_cwExprOk ((cwFastExprOkList_iff.mp h') e he)
   | types, .matchValue e arms, h => by
-    simp only [exprOk, Bool.and_eq_true] at h
+    simp only [cwFastExprOk, Bool.and_eq_true] at h
     exact .matchValue (closed_of_cwExprOk h.1)
-      (fun a ha => cw_patAgree_of_ok ((cw_exprOkArms_iff.mp h.2) a ha).1)
-      (fun a ha => closed_of_cwExprOk ((cw_exprOkArms_iff.mp h.2) a ha).2)
+      (fun a ha => cw_patAgree_of_ok ((cwFastExprOkArms_iff.mp h.2) a ha).1)
+      (fun a ha => closed_of_cwExprOk ((cwFastExprOkArms_iff.mp h.2) a ha).2)
   | _, .control _ e, h => .control (closed_of_cwExprOk h)
 termination_by _ e _ => sizeOf e
 decreasing_by
@@ -1552,11 +2031,9 @@ private theorem cw_pack_digest_spec {d : Digest32} {r : SourceValue F} {h h' : H
     h' = h ∧ r = Refine.Aggregation.digestWV (packDigest d) := by
   obtain ⟨_, obIx⟩ := (MultiStarkSource.Transfer.EvalFn.transfer Refine.Aggregation.packDigest_agree
     ob.erase (by decide +kernel)).observe
-  obtain ⟨rfl, rfl⟩ := IxVM.Refinement.Claim.pack_digest_spec obIx
+  obtain ⟨rfl, rfl⟩ := Refine.Aggregation.pack_digest_spec_ix obIx
   refine ⟨rfl, ?_⟩
-  simp only [IxVM.Refinement.digestValue, List.ofFn_succ, List.ofFn_zero,
-    Refine.Aggregation.packDigest_cvBytes, Refine.Aggregation.digestWV, packDigest,
-    CompressWrapSpec.digest32ToCV]
+  simp only [Refine.Aggregation.digestWV, packDigest, CompressWrapSpec.digest32ToCV]
   rfl
 
 set_option maxHeartbeats 2000000 in

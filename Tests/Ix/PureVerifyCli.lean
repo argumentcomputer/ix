@@ -457,6 +457,63 @@ def run : IO UInt32 := do
       throw (IO.userError s!"pure-verify-cli: outerTiling2ShrinkerVkDigest wide mismatch: lean={leanWideHex} rust={rustWideHex}")
     unless leanT2Hex == rustT2Hex do
       throw (IO.userError s!"pure-verify-cli: outerTiling2ShrinkerVkDigest tiling2 mismatch: lean={leanT2Hex} rust={rustT2Hex}")
+    -- Bound outermost entrypoint + Tiling2ClaimShape Rust↔Lean parity vectors (Wave 13 P0)
+    let outerBindingCw : Ix.Cert.ProgramBridge.OuterTiling2Binding := {
+      entrypoint := "CompressWrap::verify_root"
+      claimSpec := specW12
+    }
+    let outerBindingMs : Ix.Cert.ProgramBridge.OuterTiling2Binding := {
+      entrypoint := "MultiStark::verify_multi_stark_proof"
+      claimSpec := specW12
+    }
+    let specW12TamperedRow1 : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := {
+      shardWidth := 12
+      requestTemplate := #[
+        #[100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        #[199, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      ]
+    }
+    let specW8 : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := {
+      shardWidth := 8
+      requestTemplate := #[
+        #[100, 1, 0, 0, 0, 0, 0, 0],
+        #[101, 1, 0, 0, 0, 0, 0, 0],
+        #[102, 1, 0, 0, 0, 0, 0, 0]
+      ]
+    }
+    let parityZkKey : CertiFri.P3.Wire.ZkKey := {
+      key := parityKey
+      randomizerWidth := 1
+      minLogDegree := 9
+    }
+    let boundVectors : List (String × String × String) := [
+      ("bound-wide",
+        (Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest parityKey 100 1 4 keyPinsWide (some outerBindingCw)).toHex,
+        "0177e0a4aaf5b5783600d3a84aa01c1b38c0219a9afc97471261b7acf33ab41f"),
+      ("bound-t2",
+        (Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest parityKey 100 1 4 keyPinsT2 (some outerBindingCw)).toHex,
+        "389f66db994aa1f83c75d2be39edadbf86c0934b430a37c4cd6460f80031ae27"),
+      ("bound-zk",
+        (Ix.Cert.ProgramBridge.outerZkTiling2ShrinkerVkDigest parityZkKey 100 1 4 keyPinsT2 (some outerBindingCw)).toHex,
+        "4886b5a7e8a930eb2799abe166b677abc8ea523afec39e2d13249c37d1e4804d"),
+      ("bound-tampered-row1",
+        (Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest parityKey 100 1 4 keyPinsWide
+          (some { entrypoint := "CompressWrap::verify_root", claimSpec := specW12TamperedRow1 })).toHex,
+        "2d93ea4a4e078b69170b44c16573b7910055d6d421156148c395e03653134e39"),
+      ("bound-tampered-w8",
+        (Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest parityKey 100 1 4 keyPinsWide
+          (some { entrypoint := "CompressWrap::verify_root", claimSpec := specW8 })).toHex,
+        "e16c56542014e639c602dfd56ca3457cfbc6a39be5378a6cdfce59c1a0f2ac33"),
+      ("bound-1hop-cw",
+        (Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest parityKey 100 1 1 [] (some outerBindingCw)).toHex,
+        "d9e2d6c0928adf2318204bb2f433513b8a7ae25cbc30101cd0ebdf81ae358692"),
+      ("bound-1hop-ms",
+        (Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest parityKey 100 1 1 [] (some outerBindingMs)).toHex,
+        "c20b241f69f7c4561426535d33bdbb48132fc471238a7d8037a88a7e3f6f0200")
+    ]
+    for (lbl, leanHex, rustHex) in boundVectors do
+      unless leanHex == rustHex do
+        throw (IO.userError s!"pure-verify-cli: outerTiling2ShrinkerVkDigest {lbl} mismatch: lean={leanHex} rust={rustHex}")
 
     IO.println "pure-verify-cli: passed (backend installed, claim parity, security floor, deEnvVerifiedLazy tamper controls, pinned-VK check, OuterCompact claim-binding controls)"
     verifyEp1Fixtures

@@ -921,33 +921,1289 @@ private theorem rec_nominals_ok :
       (fun e => MultiStarkSource.Aggregate.source.program.findEnum? e.name == some e) = true := by
   decide +kernel
 
-private theorem rec_funcs_ok :
-    (MultiStarkSource.Recursion.source.program.functions.filter
-      (·.name != "MultiStark::verify_multi_stark_proof")).all
-      (fun f => MultiStarkSource.Aggregate.source.program.findFunction? f.name == some f) = true := by
+private def RecFnSharedWithAggr (f : Generic.Function F) : Prop :=
+  f.name = "MultiStark::verify_multi_stark_proof" ∨
+  ∃ a ∈ MultiStarkSource.Aggregate.functions, f = a
+
+private theorem rec_mem_step {α : Type} {a : α} {l l₀ : List α}
+    (h : ∀ x ∈ a :: l, x ∈ l₀) : a ∈ l₀ ∧ ∀ x ∈ l, x ∈ l₀ :=
+  ⟨h a List.mem_cons_self, fun x hx => h x (List.mem_cons_of_mem _ hx)⟩
+
+private theorem rec_forall_mem_cons_intro {α : Type} {p : α → Prop} {a : α} {l : List α}
+    (ha : p a) (hl : ∀ x ∈ l, p x) : ∀ x ∈ a :: l, p x :=
+  fun _ hx => (List.mem_cons.mp hx).elim (fun h => h ▸ ha) (hl _)
+
+private theorem rec_forall_mem_nil_intro {α : Type} {p : α → Prop} : ∀ x ∈ ([] : List α), p x :=
+  fun _ hx => nomatch hx
+
+private theorem recFnShared_of_mem {f a : Generic.Function F}
+    (ha : a ∈ MultiStarkSource.Aggregate.functions) (heq : f = a) :
+    RecFnSharedWithAggr f :=
+  .inr ⟨a, ha, heq⟩
+
+private theorem recFnShared_of_entry {f : Generic.Function F}
+    (hn : f.name = "MultiStark::verify_multi_stark_proof") :
+    RecFnSharedWithAggr f :=
+  .inl hn
+
+private inductive RecByteTrie (α : Type) where
+  | node (val : Option α) (children : List (UInt8 × RecByteTrie α))
+
+private def RecByteTrie.findChild {α : Type} (b : UInt8) :
+    List (UInt8 × RecByteTrie α) → Option (RecByteTrie α)
+  | [] => none
+  | (k, ch) :: rest => if k == b then some ch else RecByteTrie.findChild b rest
+
+private def RecByteTrie.lookup {α : Type} : RecByteTrie α → List UInt8 → Option α
+  | .node val _, [] => val
+  | .node _ children, b :: bs =>
+    match RecByteTrie.findChild b children with
+    | some ch => ch.lookup bs
+    | none => none
+
+private inductive RecByteTrie.Forall {α : Type} (P : List UInt8 → α → Prop) :
+    List UInt8 → RecByteTrie α → Prop where
+  | node {acc : List UInt8} {val : Option α} {children : List (UInt8 × RecByteTrie α)}
+      (hv : ∀ v, val = some v → P acc.reverse v)
+      (hc : ∀ p ∈ children, RecByteTrie.Forall P (p.1 :: acc) p.2) :
+      RecByteTrie.Forall P acc (.node val children)
+
+private theorem RecByteTrie.findChild_mem {α : Type} {b : UInt8}
+    {children : List (UInt8 × RecByteTrie α)} {ch : RecByteTrie α}
+    (h : RecByteTrie.findChild b children = some ch) : (b, ch) ∈ children := by
+  induction children with
+  | nil => simp [findChild] at h
+  | cons hd tl ih =>
+    rcases hd with ⟨k, c⟩
+    simp only [findChild] at h
+    split at h
+    · rename_i heq
+      simp only [Option.some.injEq] at h
+      rw [beq_iff_eq.mp heq, h]
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
+private theorem RecByteTrie.lookup_sound {α : Type} {P : List UInt8 → α → Prop} :
+    ∀ {bs acc : List UInt8} {t : RecByteTrie α} {v : α},
+      t.Forall P acc → t.lookup bs = some v → P (acc.reverse ++ bs) v
+  | [], acc, .node val _, v, .node hv _, hlu => by
+    simp only [lookup] at hlu
+    simpa using hv v hlu
+  | b :: bs, acc, .node _ children, v, .node _ hc, hlu => by
+    simp only [lookup] at hlu
+    cases hfc : RecByteTrie.findChild b children with
+    | none => simp [hfc] at hlu
+    | some ch =>
+      rw [hfc] at hlu
+      have hrec := RecByteTrie.lookup_sound (hc (b, ch) (RecByteTrie.findChild_mem hfc)) hlu
+      simpa [List.reverse_cons, List.append_assoc] using hrec
+
+private theorem recTrie_forall_node {α : Type} {P : List UInt8 → α → Prop}
+    {acc : List UInt8} {val : Option α} {children : List (UInt8 × RecByteTrie α)}
+    (hv : ∀ v, val = some v → P acc.reverse v)
+    (hc : ∀ p ∈ children, RecByteTrie.Forall P (p.1 :: acc) p.2) :
+    RecByteTrie.Forall P acc (.node val children) :=
+  .node hv hc
+
+private theorem recTrie_val_none {α : Type} {P : α → Prop} :
+    ∀ v, (none : Option α) = some v → P v :=
+  fun _ h => nomatch h
+
+private theorem recTrie_val_some {α : Type} {P : α → Prop} {v₀ : α} (h : P v₀) :
+    ∀ v, some v₀ = some v → P v :=
+  fun _ heq => Option.some.inj heq ▸ h
+
+private theorem recTrie_leaf_ok {P : String → Generic.Ty × Bool → Prop}
+    {bs : List UInt8} {v₀ : Generic.Ty × Bool} (name₀ : String)
+    (hbytes : name₀.toByteArray.data.toList = bs) (h : P name₀ v₀) :
+    ∀ name : String, name.toByteArray.data.toList = bs → P name v₀ := by
+  intro name hbn
+  have heq : name = name₀ := by
+    apply String.toByteArray_inj.mp
+    cases h1 : name.toByteArray with | mk d1 =>
+    cases h2 : name₀.toByteArray with | mk d2 =>
+    rw [h1] at hbn; rw [h2] at hbytes
+    cases d1; cases d2
+    dsimp only at hbn hbytes
+    rw [hbn, ← hbytes]
+  exact heq ▸ h
+
+mutual
+private def recPatOkRank0 (trie : RecByteTrie (Generic.Ty × Bool)) : Generic.Pattern F → Bool
+  | .literal _ | .wildcard | .bind _ => true
+  | .global name (some type) =>
+    match trie.lookup name.toByteArray.data.toList with
+    | some (ty', true) => ty' == type
+    | _ => false
+  | .global _ none => false
+  | .load p | .repeat p _ => recPatOkRank0 trie p
+  | .tuple ps | .array ps | .construct _ _ ps | .constructAs _ _ _ ps | .record _ ps =>
+    recPatOkRank0List trie ps
+  | .orElse l r _ => recPatOkRank0 trie l && recPatOkRank0 trie r
+
+private def recPatOkRank0List (trie : RecByteTrie (Generic.Ty × Bool)) :
+    List (Generic.Pattern F) → Bool
+  | [] => true
+  | p :: ps => recPatOkRank0 trie p && recPatOkRank0List trie ps
+end
+
+private theorem recPatOkRank0List_iff {trie : RecByteTrie (Generic.Ty × Bool)}
+    {ps : List (Generic.Pattern F)} :
+    recPatOkRank0List trie ps = true ↔ ∀ p ∈ ps, recPatOkRank0 trie p = true := by
+  induction ps with
+  | nil => simp [recPatOkRank0List]
+  | cons p ps ih =>
+    simp only [recPatOkRank0List, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+mutual
+private def recPatOk (trie : RecByteTrie (Generic.Ty × Bool)) : Generic.Pattern F → Bool
+  | .literal _ | .wildcard | .bind _ => true
+  | .global name (some type) =>
+    match trie.lookup name.toByteArray.data.toList with
+    | some (ty', _) => ty' == type
+    | none => false
+  | .global _ none => false
+  | .load p | .repeat p _ => recPatOk trie p
+  | .tuple ps | .array ps | .construct _ _ ps | .constructAs _ _ _ ps | .record _ ps =>
+    recPatOkList trie ps
+  | .orElse l r _ => recPatOk trie l && recPatOk trie r
+
+private def recPatOkList (trie : RecByteTrie (Generic.Ty × Bool)) :
+    List (Generic.Pattern F) → Bool
+  | [] => true
+  | p :: ps => recPatOk trie p && recPatOkList trie ps
+end
+
+private theorem recPatOkList_iff {trie : RecByteTrie (Generic.Ty × Bool)}
+    {ps : List (Generic.Pattern F)} :
+    recPatOkList trie ps = true ↔ ∀ p ∈ ps, recPatOk trie p = true := by
+  induction ps with
+  | nil => simp [recPatOkList]
+  | cons p ps ih =>
+    simp only [recPatOkList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+mutual
+private def recExprOk (trie : RecByteTrie (Generic.Ty × Bool)) : Generic.Expr F → Bool
+  | .literal _ | .var _ | .global _ none => true
+  | .global name (some type) =>
+    match trie.lookup name.toByteArray.data.toList with
+    | some (ty', _) => ty' == type
+    | none => false
+  | .tuple es | .array es | .construct _ _ _ es | .constructAs _ _ _ es | .record _ es
+  | .update _ es | .builtin _ es => recExprOkList trie es
+  | .repeat e _ | .index e _ | .slice e _ _ | .member e _ | .project e _ | .store e | .load e
+  | .hint _ e _ | .neg e | .control _ e => recExprOk trie e
+  | .letValue p e b => recPatOk trie p && recExprOk trie e && recExprOk trie b
+  | .binary _ l r => recExprOk trie l && recExprOk trie r
+  | .call name _ es =>
+    match name.toByteArray.data.toList.head? with
+    | some 36 => false
+    | some 77 => (name != "MultiStark::verify_multi_stark_proof") && recExprOkList trie es
+    | _ => recExprOkList trie es
+  | .matchValue e arms => recExprOk trie e && recExprOkArms trie arms
+
+private def recExprOkList (trie : RecByteTrie (Generic.Ty × Bool)) :
+    List (Generic.Expr F) → Bool
+  | [] => true
+  | e :: es => recExprOk trie e && recExprOkList trie es
+
+private def recExprOkArms (trie : RecByteTrie (Generic.Ty × Bool)) :
+    List (Generic.Pattern F × Generic.Expr F) → Bool
+  | [] => true
+  | (p, b) :: arms => recPatOk trie p && recExprOk trie b && recExprOkArms trie arms
+end
+
+private theorem recExprOkList_iff {trie : RecByteTrie (Generic.Ty × Bool)}
+    {es : List (Generic.Expr F)} :
+    recExprOkList trie es = true ↔ ∀ e ∈ es, recExprOk trie e = true := by
+  induction es with
+  | nil => simp [recExprOkList]
+  | cons e es ih =>
+    simp only [recExprOkList, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+private theorem recExprOkArms_iff {trie : RecByteTrie (Generic.Ty × Bool)}
+    {arms : List (Generic.Pattern F × Generic.Expr F)} :
+    recExprOkArms trie arms = true ↔
+      ∀ a ∈ arms, recPatOk trie a.1 = true ∧ recExprOk trie a.2 = true := by
+  induction arms with
+  | nil => simp [recExprOkArms]
+  | cons a arms ih =>
+    rcases a with ⟨p, b⟩
+    simp only [recExprOkArms, Bool.and_eq_true, ih, List.mem_cons, forall_eq_or_imp]
+
+private theorem rec_elaborateConst_literal_field (p : Generic.Program F) (name : String) (v : F)
+    (hfind : Consts.lookup p.consts name = .ok (.literal v)) :
+    elaborateConst p name .field = .ok (.literal v) := by
+  unfold elaborateConst
+  rw [hfind]
+  with_unfolding_all rfl
+
+private theorem rec_world_constant_literal_field (s : Generic.Source F) (name : String) (v : F)
+    (hfind : Consts.lookup s.program.consts name = .ok (.literal v)) :
+    s.world.constant name .field = .ok (.literal v) := by
+  simp only [Source.world, sourceWorld,
+    rec_elaborateConst_literal_field s.program name v hfind, Except.mapError]
+
+private def RecGlobalOk (trie : RecByteTrie (Generic.Ty × Bool)) (name : String) :
+    Generic.Ty × Bool → Prop
+  | (ty, true) =>
+    ty.concrete = true ∧
+    ∃ v : F,
+      MultiStarkSource.Recursion.W.constant name ty = .ok (.literal v) ∧
+      MultiStarkSource.Aggregate.W.constant name ty = .ok (.literal v)
+  | (ty, false) =>
+    ty.concrete = true ∧
+    ∃ pat,
+      MultiStarkSource.Recursion.W.constant name ty = .ok pat ∧
+      MultiStarkSource.Aggregate.W.constant name ty = .ok pat ∧
+      recPatOkRank0 trie pat = true
+
+private theorem recGlobalOk_nonLit_of_check (trie : RecByteTrie (Generic.Ty × Bool))
+    (name : String) (ty : Generic.Ty)
+    (h : (ty.concrete &&
+      match MultiStarkSource.Recursion.W.constant name ty,
+            MultiStarkSource.Aggregate.W.constant name ty with
+      | .ok p, .ok q => p == q && recPatOkRank0 trie p
+      | _, _ => false) = true) :
+    RecGlobalOk trie name (ty, false) := by
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hconc, hm⟩ := h
+  refine ⟨hconc, ?_⟩
+  cases h1 : MultiStarkSource.Recursion.W.constant name ty with
+  | error _ => simp [h1] at hm
+  | ok p =>
+    cases h2 : MultiStarkSource.Aggregate.W.constant name ty with
+    | error _ => simp [h1, h2] at hm
+    | ok q =>
+      simp only [h1, h2, Bool.and_eq_true, beq_iff_eq] at hm
+      obtain ⟨rfl, hpat⟩ := hm
+      exact ⟨p, rfl, rfl, hpat⟩
+
+section RecTransferElab
+open Lean Elab Command
+
+private def recTrieInsert {α : Type} :
+    RecByteTrie α → List UInt8 → α → RecByteTrie α
+  | .node _ children, [], v => .node (some v) children
+  | .node val children, b :: bs, v =>
+    let rec go : List (UInt8 × RecByteTrie α) → List (UInt8 × RecByteTrie α)
+      | [] => [(b, recTrieInsert (.node none []) bs v)]
+      | (k, ch) :: rest =>
+        if k == b then (k, recTrieInsert ch bs v) :: rest
+        else (k, ch) :: go rest
+    .node val (go children)
+
+private partial def recTrieToExpr {α : Type} (αExpr : Lean.Expr) (valToExpr : α → Lean.Expr) :
+    RecByteTrie α → Lean.Expr
+  | .node val children =>
+    let optVal := match val with
+      | none => mkApp (mkConst ``Option.none [0]) αExpr
+      | some v => mkApp2 (mkConst ``Option.some [0]) αExpr (valToExpr v)
+    let pairTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``UInt8)
+      (mkApp (mkConst ``RecByteTrie) αExpr)
+    let chExpr := children.foldr
+      (fun (k, ch) tail =>
+        let p := mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``UInt8)
+          (mkApp (mkConst ``RecByteTrie) αExpr) (toExpr k) (recTrieToExpr αExpr valToExpr ch)
+        mkApp3 (mkConst ``List.cons [0]) pairTy p tail)
+      (mkApp (mkConst ``List.nil [0]) pairTy)
+    mkApp3 (mkConst ``RecByteTrie.node) αExpr optVal chExpr
+
+private partial def unpackListExpr (e : Lean.Expr) (acc : Array Lean.Expr := #[]) :
+    Array Lean.Expr :=
+  if e.isAppOfArity ``List.cons 3 then
+    unpackListExpr (e.getArg! 2) (acc.push (e.getArg! 1))
+  else acc
+
+mutual
+private def collectRecPatGlobals (acc : Array (String × Generic.Ty)) :
+    Generic.Pattern F → Array (String × Generic.Ty)
+  | .global n (some t) => if acc.contains (n, t) then acc else acc.push (n, t)
+  | .load p | .repeat p _ => collectRecPatGlobals acc p
+  | .tuple ps | .array ps | .construct _ _ ps | .constructAs _ _ _ ps | .record _ ps =>
+    collectRecPatListGlobals acc ps
+  | .orElse l r _ => collectRecPatGlobals (collectRecPatGlobals acc l) r
+  | _ => acc
+
+private def collectRecPatListGlobals (acc : Array (String × Generic.Ty)) :
+    List (Generic.Pattern F) → Array (String × Generic.Ty)
+  | [] => acc
+  | p :: ps => collectRecPatListGlobals (collectRecPatGlobals acc p) ps
+end
+
+mutual
+private def collectRecExprGlobals (acc : Array (String × Generic.Ty)) :
+    Generic.Expr F → Array (String × Generic.Ty)
+  | .global n (some t) => if acc.contains (n, t) then acc else acc.push (n, t)
+  | .tuple es | .array es | .construct _ _ _ es | .constructAs _ _ _ es | .record _ es
+  | .update _ es | .builtin _ es | .call _ _ es => collectRecExprListGlobals acc es
+  | .repeat e _ | .index e _ | .slice e _ _ | .member e _ | .project e _ | .store e | .load e
+  | .hint _ e _ | .neg e | .control _ e => collectRecExprGlobals acc e
+  | .letValue p e b => collectRecExprGlobals (collectRecExprGlobals (collectRecPatGlobals acc p) e) b
+  | .binary _ l r => collectRecExprGlobals (collectRecExprGlobals acc l) r
+  | .matchValue e arms => collectRecArmGlobals (collectRecExprGlobals acc e) arms
+  | _ => acc
+
+private def collectRecExprListGlobals (acc : Array (String × Generic.Ty)) :
+    List (Generic.Expr F) → Array (String × Generic.Ty)
+  | [] => acc
+  | e :: es => collectRecExprListGlobals (collectRecExprGlobals acc e) es
+
+private def collectRecArmGlobals (acc : Array (String × Generic.Ty)) :
+    List (Generic.Pattern F × Generic.Expr F) → Array (String × Generic.Ty)
+  | [] => acc
+  | (p, b) :: arms => collectRecArmGlobals (collectRecExprGlobals (collectRecPatGlobals acc p) b) arms
+end
+
+elab "#rec_shared_facts" : command => do
+  let rFns := MultiStarkSource.Recursion.functions
+  let aFns := MultiStarkSource.Aggregate.functions
+  let mut aIdx : Std.HashMap String Nat := {}
+  let mut idx := 0
+  for a in aFns do
+    aIdx := aIdx.insert a.name idx
+    idx := idx + 1
+  for f in rFns do
+    if f.name != "MultiStark::verify_multi_stark_proof" then
+      match aIdx[f.name]? with
+      | none => throwError "Recursion function {f.name} not found in Aggregate"
+      | some k =>
+        if !(f == aFns[k]!) then
+          throwError "Recursion function {f.name} differs from Aggregate"
+  let fieldType := mkConst ``MultiStark.F
+  let fnType := mkApp (mkConst ``Aiur.Generic.Function) fieldType
+  let fnListType := mkApp (mkConst ``List [0]) fnType
+  let pred := mkConst ``RecFnSharedWithAggr
+  let aggrFnsConst := mkConst ``MultiStarkSource.Aggregate.functions
+  let mkArr (a b : Lean.Expr) : Lean.Expr := Lean.Expr.forallE `_ a b .default
+  let mkMem (ty listTy listVal x : Lean.Expr) : Lean.Expr :=
+    mkAppN (mkConst ``Membership.mem [0, 0])
+      #[ty, listTy, mkApp (mkConst ``List.instMembership [0]) ty, listVal, x]
+  let mkAllMem (ty listTy curList targetList : Lean.Expr) : Lean.Expr :=
+    Lean.Expr.forallE `x ty
+      (mkArr (mkMem ty listTy curList (mkBVar 0)) (mkMem ty listTy targetList (mkBVar 1)))
+      .default
+  let aConsts : Array Lean.Expr := aFns.toArray.map fun a =>
+    mkConst (MultiStarkSource.Elab.functionName `MultiStarkSource.Aggregate a.name)
+  let mut aSuf : Array Lean.Expr :=
+    Array.replicate (aConsts.size + 1) (mkApp (mkConst ``List.nil [0]) fnType)
+  for i in [0:aConsts.size] do
+    let j := aConsts.size - 1 - i
+    aSuf := aSuf.set! j (mkApp3 (mkConst ``List.cons [0]) fnType aConsts[j]! aSuf[j + 1]!)
+  let proofVal : Lean.Expr ← liftTermElabM do
+    let rec buildAggrLets (i : Nat) (curH : Lean.Expr) (aMems : Array Lean.Expr) :
+        MetaM Lean.Expr := do
+      if h : i < aConsts.size then
+        let a := aConsts[i]
+        let tail := aSuf[i + 1]!
+        let stepVal := mkAppN (mkConst ``rec_mem_step)
+          #[fnType, a, tail, aggrFnsConst, curH]
+        let stepTy := mkApp2 (mkConst ``And)
+          (mkMem fnType fnListType aggrFnsConst a)
+          (mkAllMem fnType fnListType tail aggrFnsConst)
+        Meta.withLetDecl (`ap ++ Name.mkNum .anonymous i) stepTy stepVal fun p => do
+          let memA := mkAppN (mkConst ``And.left)
+            #[mkMem fnType fnListType aggrFnsConst a,
+              mkAllMem fnType fnListType tail aggrFnsConst, p]
+          let nextH := mkAppN (mkConst ``And.right)
+            #[mkMem fnType fnListType aggrFnsConst a,
+              mkAllMem fnType fnListType tail aggrFnsConst, p]
+          let body ← buildAggrLets (i + 1) nextH (aMems.push memA)
+          Meta.mkLetFVars #[p] body
+      else
+        let mut tailList := mkApp (mkConst ``List.nil [0]) fnType
+        let mut tailProof := mkApp2 (mkConst ``rec_forall_mem_nil_intro) fnType pred
+        for f in rFns.reverse do
+          let fConst := mkConst (MultiStarkSource.Elab.functionName `MultiStarkSource.Recursion f.name)
+          let fProof : Lean.Expr :=
+            if f.name == "MultiStark::verify_multi_stark_proof" then
+              mkApp2 (mkConst ``recFnShared_of_entry) fConst
+                (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``String)
+                  (toExpr "MultiStark::verify_multi_stark_proof"))
+            else
+              let ak := aIdx[f.name]!
+              let aConst := aConsts[ak]!
+              mkAppN (mkConst ``recFnShared_of_mem)
+                #[fConst, aConst, aMems[ak]!,
+                  mkApp2 (mkConst ``Eq.refl [1]) fnType aConst]
+          tailProof := mkAppN (mkConst ``rec_forall_mem_cons_intro)
+            #[fnType, pred, fConst, tailList, fProof, tailProof]
+          tailList := mkApp3 (mkConst ``List.cons [0]) fnType fConst tailList
+        return tailProof
+    let aggrId := Lean.Expr.lam `x fnType
+      (Lean.Expr.lam `hx (mkMem fnType fnListType aggrFnsConst (mkBVar 0)) (mkBVar 0) .default)
+      .default
+    buildAggrLets 0 aggrId #[]
+  let thmType : Lean.Expr :=
+    Lean.Expr.forallE `f fnType
+      (mkArr (mkMem fnType fnListType (mkConst ``MultiStarkSource.Recursion.functions) (mkBVar 0))
+        (mkApp pred (mkBVar 1)))
+      .default
+  let privName := mkPrivateName (← getEnv) `Refine.Outer.rec_shared_with_aggr
+  liftCoreM <| addDecl (.thmDecl {
+    name := privName
+    levelParams := []
+    type := thmType
+    value := proofVal
+  })
+
+elab "#rec_const_keys" : command => do
+  let rKeys := MultiStarkSource.Recursion.consts.map (fun c => nameKey c.name)
+  let aKeys := MultiStarkSource.Aggregate.consts.map (fun c => nameKey c.name)
+  let natListTy := mkApp (mkConst ``List [0]) (mkConst ``Nat)
+  let rPriv := mkPrivateName (← getEnv) `Refine.Outer.recConstKeys
+  let aPriv := mkPrivateName (← getEnv) `Refine.Outer.aggrConstKeys
+  liftCoreM <| addAndCompile (.defnDecl {
+    name := rPriv, levelParams := [], type := natListTy, value := toExpr rKeys,
+    hints := .regular 0, safety := .safe
+  })
+  liftCoreM <| addAndCompile (.defnDecl {
+    name := aPriv, levelParams := [], type := natListTy, value := toExpr aKeys,
+    hints := .regular 0, safety := .safe
+  })
+
+elab "#rec_global_trie" : command => do
+  let mut gs : Array (String × Generic.Ty) := #[]
+  for f in MultiStarkSource.Recursion.functions do
+    if f.name != "MultiStark::verify_multi_stark_proof" then
+      gs := collectRecExprGlobals gs f.body
+  let mut i := 0
+  while i < gs.size do
+    let (n, t) := gs[i]!
+    let isLit := t == .field &&
+      match Consts.lookup MultiStarkSource.Recursion.consts n with
+      | .ok (.literal _) => true
+      | _ => false
+    if !isLit then
+      if let .ok pat := MultiStarkSource.Recursion.W.constant n t then
+        gs := collectRecPatGlobals gs pat
+    i := i + 1
+  let mut trie : RecByteTrie (Generic.Ty × Bool) := .node none []
+  for (n, t) in gs do
+    let isLit : Bool :=
+      t == .field &&
+      match Consts.lookup MultiStarkSource.Recursion.consts n with
+      | .ok (.literal _) => true
+      | _ => false
+    trie := recTrieInsert trie n.toByteArray.data.toList (t, isLit)
+  let valTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool)
+  let trieTy := mkApp (mkConst ``RecByteTrie) valTy
+  let valToExpr : Generic.Ty × Bool → Lean.Expr := fun (t, b) =>
+    mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool) (toExpr t) (toExpr b)
+  let privTrie := mkPrivateName (← getEnv) `Refine.Outer.recGlobalTrie
+  liftCoreM <| addAndCompile (.defnDecl {
+    name := privTrie, levelParams := [], type := trieTy,
+    value := recTrieToExpr valTy valToExpr trie,
+    hints := .regular 0, safety := .safe
+  })
+
+end RecTransferElab
+
+#rec_shared_facts
+#rec_const_keys
+#rec_global_trie
+
+private theorem recConstKeys_eq :
+    MultiStarkSource.Recursion.consts.map (fun c => nameKey c.name) = recConstKeys := by
   decide +kernel
 
-private theorem rec_maps_ok :
+set_option cbv.maxSteps 1000000 in
+private theorem recConstKeys_nodup : recConstKeys.Nodup :=
+  nodup_of_sortedKeys (by cbv; decide +kernel)
+
+private theorem recConstNames_nodup :
+    (MultiStarkSource.Recursion.consts.map (·.name)).Nodup :=
+  nodup_of_nameKeys (by simpa only [List.map_map, Function.comp_def, recConstKeys_eq] using recConstKeys_nodup)
+
+private theorem aggrConstKeys_eq :
+    MultiStarkSource.Aggregate.consts.map (fun c => nameKey c.name) = aggrConstKeys := by
+  decide +kernel
+
+set_option cbv.maxSteps 1000000 in
+private theorem aggrConstKeys_nodup : aggrConstKeys.Nodup :=
+  nodup_of_sortedKeys (by cbv; decide +kernel)
+
+private theorem aggrConstNames_nodup :
+    (MultiStarkSource.Aggregate.consts.map (·.name)).Nodup :=
+  nodup_of_nameKeys (by simpa only [List.map_map, Function.comp_def, aggrConstKeys_eq] using aggrConstKeys_nodup)
+
+private theorem recGlobalOk_lit (name : String) (v : F)
+    {d₁ d₂ : Generic.ConstDecl F}
+    (h1 : d₁ ∈ MultiStarkSource.Recursion.consts)
+    (h2 : d₂ ∈ MultiStarkSource.Aggregate.consts)
+    (hn1 : d₁.name = name) (hv1 : d₁.value = .literal v)
+    (hn2 : d₂.name = name) (hv2 : d₂.value = .literal v) :
+    RecGlobalOk recGlobalTrie name (.field, true) := by
+  refine ⟨by simp [Generic.Ty.concrete, Generic.Ty.parameters], v, ?_, ?_⟩
+  · apply rec_world_constant_literal_field
+    have hl := Consts.lookup_of_mem recConstNames_nodup h1
+    rwa [hn1, hv1] at hl
+  · apply rec_world_constant_literal_field
+    have hl := Consts.lookup_of_mem aggrConstNames_nodup h2
+    rwa [hn2, hv2] at hl
+
+section RecTrieProofElab
+open Lean Elab Command
+
+private partial def buildRecTrieProof
+    (rExprs aExprs rMems aMems : Array Lean.Expr)
+    (rIdx aIdx : Std.HashMap String Nat)
+    (bytesToName : Std.HashMap (List UInt8) String)
+    (PExpr : Lean.Expr)
+    (acc : List UInt8) (accExpr : Lean.Expr)
+    (t : RecByteTrie (Generic.Ty × Bool)) : MetaM Lean.Expr := do
+  let fieldType := mkConst ``MultiStark.F
+  let valTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool)
+  let trieTy := mkApp (mkConst ``RecByteTrie) valTy
+  let pairChTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``UInt8) trieTy
+  let u8ListTy := mkApp (mkConst ``List [0]) (mkConst ``UInt8)
+  let trieConst := mkConst ``recGlobalTrie
+  let mkArr (a b : Lean.Expr) : Lean.Expr := Lean.Expr.forallE `_ a b .default
+  let valToExpr : Generic.Ty × Bool → Lean.Expr := fun (t, b) =>
+    mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool) (toExpr t) (toExpr b)
+  let bytesExprOfName (nExpr : Lean.Expr) : Lean.Expr :=
+    mkApp2 (mkConst ``Array.toList [0]) (mkConst ``UInt8)
+      (mkApp (mkConst ``ByteArray.data) (mkApp (mkConst ``String.toByteArray) nExpr))
+  match t with
+  | .node val children =>
+    let revExpr := mkApp2 (mkConst ``List.reverse [0]) (mkConst ``UInt8) accExpr
+    let pAtRev := Lean.Expr.lam `v valTy
+      (Lean.Expr.forallE `name (mkConst ``String)
+        (mkArr
+          (mkApp3 (mkConst ``Eq [1]) u8ListTy (bytesExprOfName (mkBVar 0)) revExpr)
+          (mkApp3 (mkConst ``RecGlobalOk) trieConst (mkBVar 1) (mkBVar 2)))
+        .default)
+      .default
+    let hv : Lean.Expr ← match val with
+      | none => pure (mkApp2 (mkConst ``recTrie_val_none) valTy pAtRev)
+      | some (ty, isLit) =>
+        let bs := acc.reverse
+        let some name₀ := bytesToName[bs]?
+          | throwError "no const name for trie bytes {bs}"
+        let nameExpr := toExpr name₀
+        let vExpr := valToExpr (ty, isLit)
+        let hOk : Lean.Expr ←
+          if isLit then
+            let some rk := rIdx[name₀]? | throwError "const {name₀} not in Recursion.consts"
+            let some ak := aIdx[name₀]? | throwError "const {name₀} not in Aggregate.consts"
+            let d₁ := rExprs[rk]!
+            let d₂ := aExprs[ak]!
+            let litVal := (d₁.getArg! 2).getArg! 1
+            pure <| mkAppN (mkConst ``recGlobalOk_lit)
+              #[nameExpr, litVal, d₁, d₂, rMems[rk]!, aMems[ak]!,
+                mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``String) nameExpr,
+                mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``Generic.Pattern) fieldType)
+                  (d₁.getArg! 2),
+                mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``String) nameExpr,
+                mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``Generic.Pattern) fieldType)
+                  (d₁.getArg! 2)]
+          else
+            pure <| mkAppN (mkConst ``recGlobalOk_nonLit_of_check)
+              #[trieConst, nameExpr, toExpr ty,
+                mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)]
+        let hLeaf := mkAppN (mkConst ``recTrie_leaf_ok)
+          #[mkApp (mkConst ``RecGlobalOk) trieConst, revExpr, vExpr, nameExpr,
+            mkApp2 (mkConst ``Eq.refl [1]) u8ListTy revExpr, hOk]
+        pure <| mkAppN (mkConst ``recTrie_val_some) #[valTy, pAtRev, vExpr, hLeaf]
+    let childPred := Lean.Expr.lam `p pairChTy
+      (mkAppN (mkConst ``RecByteTrie.Forall)
+        #[valTy, PExpr,
+          mkApp3 (mkConst ``List.cons [0]) (mkConst ``UInt8)
+            (mkProj ``Prod 0 (mkBVar 0)) accExpr,
+          mkProj ``Prod 1 (mkBVar 0)])
+      .default
+    let mut chTailList := mkApp (mkConst ``List.nil [0]) pairChTy
+    let mut chTailProof := mkApp2 (mkConst ``rec_forall_mem_nil_intro) pairChTy childPred
+    for (b, ch) in children.reverse do
+      let bExpr := toExpr b
+      let chAccExpr := mkApp3 (mkConst ``List.cons [0]) (mkConst ``UInt8) bExpr accExpr
+      let chProof ← buildRecTrieProof rExprs aExprs rMems aMems rIdx aIdx bytesToName PExpr
+        (b :: acc) chAccExpr ch
+      let chExpr := recTrieToExpr valTy valToExpr ch
+      let pairExpr := mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``UInt8) trieTy bExpr chExpr
+      chTailProof := mkAppN (mkConst ``rec_forall_mem_cons_intro)
+        #[pairChTy, childPred, pairExpr, chTailList, chProof, chTailProof]
+      chTailList := mkApp3 (mkConst ``List.cons [0]) pairChTy pairExpr chTailList
+    let optVal := match val with
+      | none => mkApp (mkConst ``Option.none [0]) valTy
+      | some v => mkApp2 (mkConst ``Option.some [0]) valTy (valToExpr v)
+    return mkAppN (mkConst ``recTrie_forall_node)
+      #[valTy, PExpr, accExpr, optVal, chTailList, hv, chTailProof]
+
+elab "#rec_global_trie_sound" : command => do
+  let env ← getEnv
+  let some (.defnInfo rInfo) := env.find? ``MultiStarkSource.Recursion.consts
+    | throwError "MultiStarkSource.Recursion.consts not found"
+  let some (.defnInfo aInfo) := env.find? ``MultiStarkSource.Aggregate.consts
+    | throwError "MultiStarkSource.Aggregate.consts not found"
+  let rExprs := unpackListExpr rInfo.value
+  let aExprs := unpackListExpr aInfo.value
+  let rConsts := MultiStarkSource.Recursion.consts
+  let aConsts := MultiStarkSource.Aggregate.consts
+  unless rExprs.size == rConsts.length && aExprs.size == aConsts.length do
+    throwError "const list expression length mismatch: {rExprs.size}/{rConsts.length}, {aExprs.size}/{aConsts.length}"
+  let mut rIdx : Std.HashMap String Nat := {}
+  for i in [0:rConsts.length] do
+    rIdx := rIdx.insert rConsts[i]!.name i
+  let mut aIdx : Std.HashMap String Nat := {}
+  for i in [0:aConsts.length] do
+    aIdx := aIdx.insert aConsts[i]!.name i
+  let mut bytesToName : Std.HashMap (List UInt8) String := {}
+  for c in rConsts do
+    bytesToName := bytesToName.insert c.name.toByteArray.data.toList c.name
+  let fieldType := mkConst ``MultiStark.F
+  let cdType := mkApp (mkConst ``Generic.ConstDecl) fieldType
+  let cdListType := mkApp (mkConst ``List [0]) cdType
+  let rConstsConst := mkConst ``MultiStarkSource.Recursion.consts
+  let aConstsConst := mkConst ``MultiStarkSource.Aggregate.consts
+  let valTy := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Generic.Ty) (mkConst ``Bool)
+  let u8ListTy := mkApp (mkConst ``List [0]) (mkConst ``UInt8)
+  let trieConst := mkConst ``recGlobalTrie
+  let mkArr (a b : Lean.Expr) : Lean.Expr := Lean.Expr.forallE `_ a b .default
+  let mkMem (ty listTy listVal x : Lean.Expr) : Lean.Expr :=
+    mkAppN (mkConst ``Membership.mem [0, 0])
+      #[ty, listTy, mkApp (mkConst ``List.instMembership [0]) ty, listVal, x]
+  let mkAllMem (ty listTy curList targetList : Lean.Expr) : Lean.Expr :=
+    Lean.Expr.forallE `x ty
+      (mkArr (mkMem ty listTy curList (mkBVar 0)) (mkMem ty listTy targetList (mkBVar 1)))
+      .default
+  let mut rSuf : Array Lean.Expr :=
+    Array.replicate (rExprs.size + 1) (mkApp (mkConst ``List.nil [0]) cdType)
+  for i in [0:rExprs.size] do
+    let j := rExprs.size - 1 - i
+    rSuf := rSuf.set! j (mkApp3 (mkConst ``List.cons [0]) cdType rExprs[j]! rSuf[j + 1]!)
+  let mut aSuf : Array Lean.Expr :=
+    Array.replicate (aExprs.size + 1) (mkApp (mkConst ``List.nil [0]) cdType)
+  for i in [0:aExprs.size] do
+    let j := aExprs.size - 1 - i
+    aSuf := aSuf.set! j (mkApp3 (mkConst ``List.cons [0]) cdType aExprs[j]! aSuf[j + 1]!)
+  let bytesExprOfName (nExpr : Lean.Expr) : Lean.Expr :=
+    mkApp2 (mkConst ``Array.toList [0]) (mkConst ``UInt8)
+      (mkApp (mkConst ``ByteArray.data) (mkApp (mkConst ``String.toByteArray) nExpr))
+  let PExpr : Lean.Expr :=
+    Lean.Expr.lam `bs u8ListTy
+      (Lean.Expr.lam `v valTy
+        (Lean.Expr.forallE `name (mkConst ``String)
+          (mkArr
+            (mkApp3 (mkConst ``Eq [1]) u8ListTy (bytesExprOfName (mkBVar 0)) (mkBVar 2))
+            (mkApp3 (mkConst ``RecGlobalOk) trieConst (mkBVar 1) (mkBVar 2)))
+          .default)
+        .default)
+      .default
+  let proofVal : Lean.Expr ← liftTermElabM do
+    let rec buildRLets (i : Nat) (curH : Lean.Expr) (rMems : Array Lean.Expr) :
+        MetaM Lean.Expr := do
+      if h : i < rExprs.size then
+        let a := rExprs[i]
+        let tail := rSuf[i + 1]!
+        let stepVal := mkAppN (mkConst ``rec_mem_step)
+          #[cdType, a, tail, rConstsConst, curH]
+        let stepTy := mkApp2 (mkConst ``And)
+          (mkMem cdType cdListType rConstsConst a)
+          (mkAllMem cdType cdListType tail rConstsConst)
+        Meta.withLetDecl (`rc ++ Name.mkNum .anonymous i) stepTy stepVal fun p => do
+          let memA := mkAppN (mkConst ``And.left)
+            #[mkMem cdType cdListType rConstsConst a,
+              mkAllMem cdType cdListType tail rConstsConst, p]
+          let nextH := mkAppN (mkConst ``And.right)
+            #[mkMem cdType cdListType rConstsConst a,
+              mkAllMem cdType cdListType tail rConstsConst, p]
+          let body ← buildRLets (i + 1) nextH (rMems.push memA)
+          Meta.mkLetFVars #[p] body
+      else
+        let rec buildALets (j : Nat) (curA : Lean.Expr) (aMems : Array Lean.Expr) :
+            MetaM Lean.Expr := do
+          if h' : j < aExprs.size then
+            let a := aExprs[j]
+            let tail := aSuf[j + 1]!
+            let stepVal := mkAppN (mkConst ``rec_mem_step)
+              #[cdType, a, tail, aConstsConst, curA]
+            let stepTy := mkApp2 (mkConst ``And)
+              (mkMem cdType cdListType aConstsConst a)
+              (mkAllMem cdType cdListType tail aConstsConst)
+            Meta.withLetDecl (`ac ++ Name.mkNum .anonymous j) stepTy stepVal fun p => do
+              let memA := mkAppN (mkConst ``And.left)
+                #[mkMem cdType cdListType aConstsConst a,
+                  mkAllMem cdType cdListType tail aConstsConst, p]
+              let nextA := mkAppN (mkConst ``And.right)
+                #[mkMem cdType cdListType aConstsConst a,
+                  mkAllMem cdType cdListType tail aConstsConst, p]
+              let body ← buildALets (j + 1) nextA (aMems.push memA)
+              Meta.mkLetFVars #[p] body
+          else
+            buildRecTrieProof rExprs aExprs rMems aMems rIdx aIdx bytesToName PExpr
+              [] (mkApp (mkConst ``List.nil [0]) (mkConst ``UInt8)) recGlobalTrie
+        let aId := Lean.Expr.lam `x cdType
+          (Lean.Expr.lam `hx (mkMem cdType cdListType aConstsConst (mkBVar 0)) (mkBVar 0) .default)
+          .default
+        buildALets 0 aId #[]
+    let rId := Lean.Expr.lam `x cdType
+      (Lean.Expr.lam `hx (mkMem cdType cdListType rConstsConst (mkBVar 0)) (mkBVar 0) .default)
+      .default
+    buildRLets 0 rId #[]
+  let thmType := mkAppN (mkConst ``RecByteTrie.Forall)
+    #[valTy, PExpr, mkApp (mkConst ``List.nil [0]) (mkConst ``UInt8), trieConst]
+  let privName := mkPrivateName (← getEnv) `Refine.Outer.recGlobalTrie_forall
+  liftCoreM <| addDecl (.thmDecl {
+    name := privName
+    levelParams := []
+    type := thmType
+    value := proofVal
+  })
+
+end RecTrieProofElab
+
+#rec_global_trie_sound
+
+private theorem recGlobalTrie_lookup_ok {name : String} {v : Generic.Ty × Bool}
+    (h : recGlobalTrie.lookup name.toByteArray.data.toList = some v) :
+    RecGlobalOk recGlobalTrie name v :=
+  RecByteTrie.lookup_sound recGlobalTrie_forall h name rfl
+
+private theorem rec_constDepth_ge2 : 2 ≤ MultiStarkSource.Recursion.W.constDepth := by decide
+private theorem aggr_constDepth_ge2 : 2 ≤ MultiStarkSource.Aggregate.W.constDepth := by decide
+
+private theorem matchPatternWith_rec_rank0 (d₁ d₂ : Nat) (hd₁ : 1 ≤ d₁) (hd₂ : 1 ≤ d₂)
+    (types : Types) :
+    ∀ p : Generic.Pattern F, recPatOkRank0 recGlobalTrie p = true → ∀ heap v,
+      matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap p v =
+        matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap p v
+  | .literal _, _, _, _ | .wildcard, _, _, _ | .bind _, _, _, _ => by simp only [matchPatternWith]
+  | .global name (some ty), h, heap, v => by
+    simp only [recPatOkRank0] at h
+    cases hlu : recGlobalTrie.lookup name.toByteArray.data.toList with
+    | none => simp [hlu] at h
+    | some pair =>
+      rcases pair with ⟨ty', isLit⟩
+      cases isLit with
+      | false => simp [hlu] at h
+      | true =>
+        simp only [hlu, beq_iff_eq] at h
+        subst h
+        obtain ⟨hconc, val, h1, h2⟩ := recGlobalTrie_lookup_ok hlu
+        obtain ⟨d₁', rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : d₁ ≠ 0)
+        obtain ⟨d₂', rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : d₂ ≠ 0)
+        simp only [matchPatternWith, ty_subst_of_concrete types ty' hconc, h1, h2, bind, Except.bind]
+  | .global _ none, h, _, _ => by simp [recPatOkRank0] at h
+  | .load p, h, heap, v => by
+    simp only [recPatOkRank0] at h
+    simp only [matchPatternWith, matchPatternWith_rec_rank0 d₁ d₂ hd₁ hd₂ types p h]
+  | .repeat p _, h, heap, v => by
+    simp only [recPatOkRank0] at h
+    have ih := matchPatternWith_rec_rank0 d₁ d₂ hd₁ hd₂ types p h heap
+    cases v <;> simp only [matchPatternWith, ih]
+  | .tuple ps, h, heap, v => by
+    rw [recPatOkRank0, recPatOkRank0List_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap q.1 u =
+          matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_rec_rank0 d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .array ps, h, heap, v => by
+    rw [recPatOkRank0, recPatOkRank0List_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap q.1 u =
+          matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_rec_rank0 d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .construct _ _ ps, h, heap, v => by
+    rw [recPatOkRank0, recPatOkRank0List_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap q.1 u =
+          matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_rec_rank0 d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .constructAs _ _ _ ps, h, heap, v => by
+    rw [recPatOkRank0, recPatOkRank0List_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap q.1 u =
+          matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_rec_rank0 d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .record head ps, h, heap, v => by
+    rw [recPatOkRank0, recPatOkRank0List_iff] at h
+    cases v with
+    | construct name ctor vs =>
+      simp only [matchPatternWith]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      simp only [bind, Except.bind, pure, Except.pure]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      exact matchListWith_congr
+        (fun child u => by
+          cases child with
+          | none => rfl
+          | some q => exact matchPatternWith_rec_rank0 d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u)
+        _ vs
+    | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
+  | .orElse l r _, h, heap, v => by
+    simp only [recPatOkRank0, Bool.and_eq_true] at h
+    have ihl := matchPatternWith_rec_rank0 d₁ d₂ hd₁ hd₂ types l h.1 heap v
+    have ihr := matchPatternWith_rec_rank0 d₁ d₂ hd₁ hd₂ types r h.2 heap v
+    simp only [matchPatternWith, ihl, ihr]
+termination_by p => sizeOf p
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | (have := List.sizeOf_lt_of_mem q.2; omega)
+
+private theorem matchPatternWith_rec (d₁ d₂ : Nat) (hd₁ : 2 ≤ d₁) (hd₂ : 2 ≤ d₂)
+    (types : Types) :
+    ∀ p : Generic.Pattern F, recPatOk recGlobalTrie p = true → ∀ heap v,
+      matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap p v =
+        matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap p v
+  | .literal _, _, _, _ | .wildcard, _, _, _ | .bind _, _, _, _ => by simp only [matchPatternWith]
+  | .global name (some ty), h, heap, v => by
+    simp only [recPatOk] at h
+    cases hlu : recGlobalTrie.lookup name.toByteArray.data.toList with
+    | none => simp [hlu] at h
+    | some pair =>
+      rcases pair with ⟨ty', isLit⟩
+      simp only [hlu, beq_iff_eq] at h
+      subst h
+      obtain ⟨d₁', rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : d₁ ≠ 0)
+      obtain ⟨d₂', rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : d₂ ≠ 0)
+      cases isLit with
+      | true =>
+        obtain ⟨hconc, val, h1, h2⟩ := recGlobalTrie_lookup_ok hlu
+        simp only [matchPatternWith, ty_subst_of_concrete types ty' hconc, h1, h2, bind, Except.bind]
+      | false =>
+        obtain ⟨hconc, pat, h1, h2, hpat⟩ := recGlobalTrie_lookup_ok hlu
+        simp only [matchPatternWith, ty_subst_of_concrete types ty' hconc, h1, h2, bind, Except.bind]
+        exact matchPatternWith_rec_rank0 d₁' d₂' (by omega) (by omega) [] pat hpat heap v
+  | .global _ none, h, _, _ => by simp [recPatOk] at h
+  | .load p, h, heap, v => by
+    simp only [recPatOk] at h
+    simp only [matchPatternWith, matchPatternWith_rec d₁ d₂ hd₁ hd₂ types p h]
+  | .repeat p _, h, heap, v => by
+    simp only [recPatOk] at h
+    have ih := matchPatternWith_rec d₁ d₂ hd₁ hd₂ types p h heap
+    cases v <;> simp only [matchPatternWith, ih]
+  | .tuple ps, h, heap, v => by
+    rw [recPatOk, recPatOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap q.1 u =
+          matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_rec d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .array ps, h, heap, v => by
+    rw [recPatOk, recPatOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap q.1 u =
+          matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_rec d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .construct _ _ ps, h, heap, v => by
+    rw [recPatOk, recPatOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap q.1 u =
+          matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_rec d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .constructAs _ _ _ ps, h, heap, v => by
+    rw [recPatOk, recPatOkList_iff] at h
+    have hf : ∀ (q : {x // x ∈ ps}) (u : SourceValue F),
+        matchPatternWith MultiStarkSource.Recursion.W.constant d₁ types heap q.1 u =
+          matchPatternWith MultiStarkSource.Aggregate.W.constant d₂ types heap q.1 u :=
+      fun q u => matchPatternWith_rec d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u
+    cases v <;> simp only [matchPatternWith, hf]
+  | .record head ps, h, heap, v => by
+    rw [recPatOk, recPatOkList_iff] at h
+    cases v with
+    | construct name ctor vs =>
+      simp only [matchPatternWith]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      simp only [bind, Except.bind, pure, Except.pure]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      exact matchListWith_congr
+        (fun child u => by
+          cases child with
+          | none => rfl
+          | some q => exact matchPatternWith_rec d₁ d₂ hd₁ hd₂ types q.1 (h q.1 q.2) heap u)
+        _ vs
+    | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
+  | .orElse l r _, h, heap, v => by
+    simp only [recPatOk, Bool.and_eq_true] at h
+    have ihl := matchPatternWith_rec d₁ d₂ hd₁ hd₂ types l h.1 heap v
+    have ihr := matchPatternWith_rec d₁ d₂ hd₁ hd₂ types r h.2 heap v
+    simp only [matchPatternWith, ihl, ihr]
+termination_by p => sizeOf p
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | (have := List.sizeOf_lt_of_mem q.2; omega)
+
+private theorem rec_patAgree_of_ok {types : Types} {p : Generic.Pattern F}
+    (hp : recPatOk recGlobalTrie p = true) :
+    PatAgree MultiStarkSource.Recursion.W MultiStarkSource.Aggregate.W types p :=
+  fun heap v => matchPatternWith_rec _ _ rec_constDepth_ge2 aggr_constDepth_ge2 types p hp heap v
+
+private theorem rec_mapM_toExpr_all {P : Generic.Pattern F → Prop} {Q : Generic.Expr F → Prop}
+    (hstep : ∀ p e, P p → Consts.toExpr p = .ok e → Q e) :
+    ∀ {ps : List (Generic.Pattern F)} {es : List (Generic.Expr F)},
+      (∀ p ∈ ps, P p) → ps.mapM Consts.toExpr = .ok es → ∀ e ∈ es, Q e
+  | [], es, _, hm => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at hm
+    subst hm; intro _ h; cases h
+  | p :: ps, es, hp, hm => by
+    simp only [List.mapM_cons, bind, Except.bind] at hm
+    cases h1 : Consts.toExpr p with
+    | error _ => simp [h1] at hm
+    | ok e1 =>
+      rw [h1] at hm
+      cases h2 : ps.mapM Consts.toExpr with
+      | error _ => simp [h2] at hm
+      | ok es2 =>
+        rw [h2] at hm; simp only [pure, Except.pure, Except.ok.injEq] at hm; subst hm
+        intro e he
+        rcases List.mem_cons.mp he with rfl | he2
+        · exact hstep p e (hp p List.mem_cons_self) h1
+        · exact rec_mapM_toExpr_all hstep (fun q hq => hp q (List.mem_cons_of_mem _ hq)) h2 e he2
+
+private theorem subClosed_of_litGlobal {types : Types} {name : String} {ty : Generic.Ty}
+    (h : RecGlobalOk recGlobalTrie name (ty, true)) :
+    SubClosed MultiStarkSource.Recursion.W MultiStarkSource.Aggregate.W IsRecCallee types
+      (.global name (some ty)) := by
+  obtain ⟨hconc, val, h1, h2⟩ := h
+  have hsub := ty_subst_of_concrete types ty hconc
+  refine .global (fun pat hp => ?_) (fun pat body hp hb => ?_)
+  · rw [hsub, h1, Except.ok.injEq] at hp; subst hp
+    rw [hsub]; exact h2
+  · rw [hsub, h1, Except.ok.injEq] at hp; subst hp
+    simp only [Consts.toExpr, pure, Except.pure, Except.ok.injEq] at hb; subst hb
+    exact .literal
+
+private theorem subClosed_of_toExpr_rank0 :
+    ∀ (p : Generic.Pattern F) (e : Generic.Expr F),
+      recPatOkRank0 recGlobalTrie p = true → Consts.toExpr p = .ok e →
+      SubClosed MultiStarkSource.Recursion.W MultiStarkSource.Aggregate.W IsRecCallee [] e
+  | .literal _, e, _, h => by
+    simp only [Consts.toExpr, pure, Except.pure, Except.ok.injEq] at h; subst h; exact .literal
+  | .global name (some ty), e, hp, h => by
+    simp only [Consts.toExpr, pure, Except.pure, Except.ok.injEq] at h; subst h
+    simp only [recPatOkRank0] at hp
+    cases hlu : recGlobalTrie.lookup name.toByteArray.data.toList with
+    | none => simp [hlu] at hp
+    | some pair =>
+      rcases pair with ⟨ty', isLit⟩
+      cases isLit with
+      | false => simp [hlu] at hp
+      | true =>
+        simp only [hlu, beq_iff_eq] at hp; subst hp
+        exact subClosed_of_litGlobal (recGlobalTrie_lookup_ok hlu)
+  | .global _ none, _, hp, _ => by simp [recPatOkRank0] at hp
+  | .load p, e, hp, h => by
+    simp only [recPatOkRank0] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hpe : Consts.toExpr p with
+    | error _ => simp [hpe] at h
+    | ok e' =>
+      rw [hpe] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      exact .store (subClosed_of_toExpr_rank0 p e' hp hpe)
+  | .repeat p _, e, hp, h => by
+    simp only [recPatOkRank0] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hpe : Consts.toExpr p with
+    | error _ => simp [hpe] at h
+    | ok e' =>
+      rw [hpe] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      exact .«repeat» (subClosed_of_toExpr_rank0 p e' hp hpe)
+  | .tuple ps, e, hp, h => by
+    rw [recPatOkRank0, recPatOkRank0List_iff] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hm : ps.mapM Consts.toExpr with
+    | error _ => simp [hm] at h
+    | ok es =>
+      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      exact .tuple (rec_mapM_toExpr_all (P := fun q => q ∈ ps ∧ recPatOkRank0 recGlobalTrie q = true)
+        (fun q b hq hb => subClosed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
+  | .array ps, e, hp, h => by
+    rw [recPatOkRank0, recPatOkRank0List_iff] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hm : ps.mapM Consts.toExpr with
+    | error _ => simp [hm] at h
+    | ok es =>
+      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      exact .array (rec_mapM_toExpr_all (P := fun q => q ∈ ps ∧ recPatOkRank0 recGlobalTrie q = true)
+        (fun q b hq hb => subClosed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
+  | .record _ ps, e, hp, h => by
+    rw [recPatOkRank0, recPatOkRank0List_iff] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hm : ps.mapM Consts.toExpr with
+    | error _ => simp [hm] at h
+    | ok es =>
+      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      exact .record (rec_mapM_toExpr_all (P := fun q => q ∈ ps ∧ recPatOkRank0 recGlobalTrie q = true)
+        (fun q b hq hb => subClosed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
+  | .construct ty _ ps, e, hp, h => by
+    cases ty with
+    | named _ _ =>
+      rw [recPatOkRank0, recPatOkRank0List_iff] at hp
+      simp only [Consts.toExpr, bind, Except.bind] at h
+      cases hm : ps.mapM Consts.toExpr with
+      | error _ => simp [hm] at h
+      | ok es =>
+        rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+        exact .construct (rec_mapM_toExpr_all (P := fun q => q ∈ ps ∧ recPatOkRank0 recGlobalTrie q = true)
+          (fun q b hq hb => subClosed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
+    | _ => simp [Consts.toExpr, throw, throwThe, MonadExceptOf.throw] at h
+  | .constructAs _ _ _ ps, e, hp, h => by
+    rw [recPatOkRank0, recPatOkRank0List_iff] at hp
+    simp only [Consts.toExpr, bind, Except.bind] at h
+    cases hm : ps.mapM Consts.toExpr with
+    | error _ => simp [hm] at h
+    | ok es =>
+      rw [hm] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+      exact .constructAs (rec_mapM_toExpr_all (P := fun q => q ∈ ps ∧ recPatOkRank0 recGlobalTrie q = true)
+        (fun q b hq hb => subClosed_of_toExpr_rank0 q b hq.2 hb) (fun q hq => ⟨hq, hp q hq⟩) hm)
+  | .orElse .., _, _, h | .wildcard, _, _, h | .bind _, _, _, h => by
+    simp [Consts.toExpr, throw, throwThe, MonadExceptOf.throw] at h
+termination_by p => sizeOf p
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | (have := List.sizeOf_lt_of_mem hq.1; omega)
+
+private theorem subClosed_of_recExprOk {types : Types} :
+    ∀ e : Generic.Expr F, recExprOk recGlobalTrie e = true →
+      SubClosed MultiStarkSource.Recursion.W MultiStarkSource.Aggregate.W IsRecCallee types e
+  | .literal _, _ => .literal
+  | .var _, _ => .var
+  | .global _ none, _ => .globalNone
+  | .global name (some ty), h => by
+    simp only [recExprOk] at h
+    cases hlu : recGlobalTrie.lookup name.toByteArray.data.toList with
+    | none => simp [hlu] at h
+    | some pair =>
+      rcases pair with ⟨ty', isLit⟩
+      simp only [hlu, beq_iff_eq] at h; subst h
+      cases isLit with
+      | true => exact subClosed_of_litGlobal (recGlobalTrie_lookup_ok hlu)
+      | false =>
+        obtain ⟨hconc, pat, h1, h2, hpat⟩ := recGlobalTrie_lookup_ok hlu
+        have hsub := ty_subst_of_concrete types ty' hconc
+        refine .global (fun p hp => ?_) (fun p b hp hb => ?_)
+        · rw [hsub, h1, Except.ok.injEq] at hp; subst hp
+          rw [hsub]; exact h2
+        · rw [hsub, h1, Except.ok.injEq] at hp; subst hp
+          exact subClosed_of_toExpr_rank0 pat b hpat hb
+  | .tuple es, h => by
+    rw [recExprOk, recExprOkList_iff] at h
+    exact .tuple fun x hx => subClosed_of_recExprOk x (h x hx)
+  | .array es, h => by
+    rw [recExprOk, recExprOkList_iff] at h
+    exact .array fun x hx => subClosed_of_recExprOk x (h x hx)
+  | .repeat e _, h => .«repeat» (subClosed_of_recExprOk e h)
+  | .index e _, h => .index (subClosed_of_recExprOk e h)
+  | .slice e _ _, h => .slice (subClosed_of_recExprOk e h)
+  | .construct _ _ _ es, h => by
+    rw [recExprOk, recExprOkList_iff] at h
+    exact .construct fun x hx => subClosed_of_recExprOk x (h x hx)
+  | .constructAs _ _ _ es, h => by
+    rw [recExprOk, recExprOkList_iff] at h
+    exact .constructAs fun x hx => subClosed_of_recExprOk x (h x hx)
+  | .record _ es, h => by
+    rw [recExprOk, recExprOkList_iff] at h
+    exact .record fun x hx => subClosed_of_recExprOk x (h x hx)
+  | .member e _, h => .member (subClosed_of_recExprOk e h)
+  | .update _ es, h => by
+    rw [recExprOk, recExprOkList_iff] at h
+    exact .update fun x hx => subClosed_of_recExprOk x (h x hx)
+  | .builtin _ es, h => by
+    rw [recExprOk, recExprOkList_iff] at h
+    exact .builtin fun x hx => subClosed_of_recExprOk x (h x hx)
+  | .project e _, h => .project (subClosed_of_recExprOk e h)
+  | .letValue p e b, h => by
+    simp only [recExprOk, Bool.and_eq_true] at h
+    exact .letValue (rec_patAgree_of_ok h.1.1) (subClosed_of_recExprOk e h.1.2)
+      (subClosed_of_recExprOk b h.2)
+  | .store e, h => .store (subClosed_of_recExprOk e h)
+  | .load e, h => .load (subClosed_of_recExprOk e h)
+  | .hint _ e _, h => .hint (subClosed_of_recExprOk e h)
+  | .neg e, h => .neg (subClosed_of_recExprOk e h)
+  | .binary _ l r, h => by
+    simp only [recExprOk, Bool.and_eq_true] at h
+    exact .binary (subClosed_of_recExprOk l h.1) (subClosed_of_recExprOk r h.2)
+  | .call name _ es, h => by
+    simp only [recExprOk] at h
+    have hEntryByte :
+        "MultiStark::verify_multi_stark_proof".toByteArray.data.toList.head? = some 77 := by
+      decide +kernel
+    cases hb : name.toByteArray.data.toList.head? with
+    | none =>
+      rw [hb] at h
+      have hne : name ≠ "MultiStark::verify_multi_stark_proof" := by
+        intro heq; subst heq; rw [hEntryByte] at hb; cases hb
+      have hh : name.toList.head? ≠ some '$' := head_ne_of_bytes (by rw [hb]; decide)
+      rw [recExprOkList_iff] at h
+      exact .call (notExcluded_instanceName hne hh) fun x hx => subClosed_of_recExprOk x (h x hx)
+    | some b =>
+      rw [hb] at h
+      by_cases hb36 : b = 36
+      · subst hb36; simp at h
+      · have hh : name.toList.head? ≠ some '$' := head_ne_of_bytes (by rw [hb]; simp [hb36])
+        by_cases hb77 : b = 77
+        · subst hb77
+          simp only [Bool.and_eq_true, bne_iff_ne, recExprOkList_iff] at h
+          exact .call (notExcluded_instanceName h.1 hh) fun x hx =>
+            subClosed_of_recExprOk x (h.2 x hx)
+        · have hne : name ≠ "MultiStark::verify_multi_stark_proof" := by
+            intro heq; subst heq; rw [hEntryByte] at hb
+            exact hb77 (Option.some.inj hb).symm
+          have h' : recExprOkList recGlobalTrie es = true := by
+            split at h
+            · rename_i h36; exact absurd (Option.some.inj h36) hb36
+            · rename_i h77; exact absurd (Option.some.inj h77) hb77
+            · exact h
+          rw [recExprOkList_iff] at h'
+          exact .call (notExcluded_instanceName hne hh) fun x hx => subClosed_of_recExprOk x (h' x hx)
+  | .matchValue e arms, h => by
+    simp only [recExprOk, Bool.and_eq_true, recExprOkArms_iff] at h
+    exact .matchValue (subClosed_of_recExprOk e h.1)
+      (fun a ha => rec_patAgree_of_ok (h.2 a ha).1)
+      (fun a ha => subClosed_of_recExprOk a.2 (h.2 a ha).2)
+  | .control _ e, h => .control (subClosed_of_recExprOk e h)
+termination_by e => sizeOf e
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega)
+    | (have := List.sizeOf_lt_of_mem ha; cases a; simp_all only [Prod.mk.sizeOf_spec]; omega)
+
+private theorem rec_maps_fast_ok :
     MultiStarkSource.Recursion.source.tables.maps.all
-      (fun m => m.name.toList.head? != some '$' &&
-        (MultiStarkSource.Aggregate.source.program.findFunction? m.name).isNone) = true := by
+      (fun m => m.name.toByteArray.data.toList.head? != some 36 &&
+        !(MultiStarkSource.Aggregate.functionKeys.contains (nameKey m.name))) = true := by
   decide +kernel
 
 set_option maxHeartbeats 2000000 in
-private theorem rec_bodies_ok :
-    (MultiStarkSource.Recursion.source.program.functions.filter
-      (·.name != "MultiStark::verify_multi_stark_proof")).all
-      (fun f => bodySubOk MultiStarkSource.Recursion.source.world
-        MultiStarkSource.Aggregate.source.world
-        "MultiStark::verify_multi_stark_proof" 2 f.body) = true := by
+private theorem rec_bodies_fast_ok :
+    MultiStarkSource.Recursion.functions.all (fun f =>
+      (f.name == "MultiStark::verify_multi_stark_proof") ||
+      recExprOk recGlobalTrie f.body) = true := by
   decide +kernel
 
 /-- **The recursive verifier's world embeds into the aggregator's world** on all callees of
 `MultiStark::verify_multi_stark_proof`, preserving every call trace unchanged. -/
 theorem rec_to_aggr_subWorld :
-    SubWorld MultiStarkSource.Recursion.W MultiStarkSource.Aggregate.W IsRecCallee :=
-  subWorld_of_checks (excluded := "MultiStark::verify_multi_stark_proof") (fuel := 2)
-    MultiStarkSource.recursion_tables_eq rec_nominals_ok rec_funcs_ok rec_maps_ok rec_bodies_ok
+    SubWorld MultiStarkSource.Recursion.W MultiStarkSource.Aggregate.W IsRecCallee := by
+  have hEnumMono : ∀ n d, MultiStarkSource.Recursion.program.enum? n = some d →
+      MultiStarkSource.Aggregate.program.enum? n = some d := by
+    intro n d h1
+    simp only [Generic.Program.enum?] at h1 ⊢
+    cases hsym : Instance.ofSymbol n with
+    | error _ => simp [hsym, bind, Except.bind, Except.toOption] at h1
+    | ok key =>
+      simp only [hsym, bind, Except.bind, resolveEnum] at h1 ⊢
+      cases hfe : MultiStarkSource.Recursion.program.findEnum? key.name with
+      | none => simp [hfe, Except.toOption] at h1
+      | some decl =>
+        have hmem := List.mem_of_find?_eq_some hfe
+        have hname : decl.name = key.name := by simpa using List.find?_some hfe
+        have hfe2 : MultiStarkSource.Aggregate.program.findEnum? key.name = some decl := by
+          rw [← hname]
+          exact opt_eq_of_beq enumDecl_eq_of_beq (List.all_eq_true.mp rec_nominals_ok decl hmem)
+        simpa [hfe, hfe2] using h1
+  have hTyped : ∀ T c, MultiStarkSource.Recursion.W.typed T c = true →
+      MultiStarkSource.Aggregate.W.typed T c = true := by
+    intro T c h
+    show hasType MultiStarkSource.Aggregate.program.enum? T c = true
+    have h' : hasType MultiStarkSource.Recursion.program.enum? T c = true := h
+    simp only [hasType, Bool.and_eq_true, decide_eq_true_eq] at h' ⊢
+    exact ⟨h'.1, wellFormed_mono hEnumMono c h'.2⟩
+  have hFuncMono : ∀ name sf, IsRecCallee name →
+      MultiStarkSource.Recursion.program.sourceFunction? name = some sf →
+      MultiStarkSource.Aggregate.program.sourceFunction? name = some sf ∧
+        ∃ f ∈ MultiStarkSource.Recursion.functions,
+          f.name ≠ "MultiStark::verify_multi_stark_proof" ∧ f.body = sf.body := by
+    intro name sf hne h1
+    simp only [Generic.Program.sourceFunction?, bind, Option.bind] at h1 ⊢
+    cases hsym : (Instance.ofSymbol name).toOption with
+    | none => simp [hsym] at h1
+    | some key =>
+      simp only [IsRecCallee, NotExcluded, hsym] at hne
+      simp only [hsym] at h1 ⊢
+      cases hff : MultiStarkSource.Recursion.program.findFunction? key.name with
+      | none => simp [hff] at h1
+      | some f =>
+        have hmem : f ∈ MultiStarkSource.Recursion.functions := List.mem_of_find?_eq_some hff
+        have hfName : f.name = key.name := by simpa using List.find?_some hff
+        have hfNe : f.name ≠ "MultiStark::verify_multi_stark_proof" := by rw [hfName]; exact hne
+        obtain ⟨a, haMem, rfl⟩ := (rec_shared_with_aggr f hmem).resolve_left hfNe
+        have hff2 : MultiStarkSource.Aggregate.program.findFunction? key.name = some f := by
+          rw [← hfName]
+          exact Program.findFunction?_of_mem MultiStarkSource.Aggregate.functionNames_nodup haMem
+        simp only [hff, hff2] at h1 ⊢
+        cases hargs : (arguments f.typeParams key.types).toOption with
+        | none => simp [hargs] at h1
+        | some types =>
+          simp only [hargs] at h1 ⊢
+          have hsf : sf = SourceFunction.mk types
+              (List.map (fun x => (x.1, (Generic.Ty.subst types x.2).toCore)) f.params) f.body := by
+            simp only [pure, Option.some.injEq] at h1
+            exact h1.symm
+          exact ⟨h1, f, hmem, hfNe, by rw [hsf]⟩
+  refine ⟨?_, hTyped, ?_⟩
+  · intro name hne args triple hprep
+    simp only [MultiStarkSource.Recursion.W, MultiStarkSource.Aggregate.W,
+      MultiStarkSource.Recursion.source, MultiStarkSource.Aggregate.source,
+      Source.world, sourceWorld] at hprep ⊢
+    cases h1 : MultiStarkSource.Recursion.program.sourceFunction? name with
+    | some sf =>
+      obtain ⟨h2, -⟩ := hFuncMono name sf hne h1
+      simp only [h1, h2] at hprep ⊢
+      unfold SourceFunction.prepare at hprep ⊢
+      split at hprep
+      · rename_i hok
+        have hwf2 : (args.map (wellFormed MultiStarkSource.Aggregate.program.enum?)).all id = true := by
+          rw [List.all_eq_true]
+          intro b hb
+          obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hb
+          exact wellFormed_mono hEnumMono a
+            (List.all_eq_true.mp hok.2 _ (List.mem_map.mpr ⟨a, ha, rfl⟩))
+        simp [hok.1, hwf2] at hprep ⊢
+        exact hprep
+      · cases hprep
+    | none =>
+      simp only [h1] at hprep
+      cases hl : lookupMap IxVM.coreTables name args with
+      | error _ => simp [hl, bind, Except.bind] at hprep
+      | ok c =>
+        have hfm : ∃ m ∈ MultiStarkSource.Recursion.source.tables.maps, m.name = name := by
+          unfold lookupMap at hl
+          cases hm : IxVM.coreTables.findMap? name with
+          | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at hl
+          | some m =>
+            exact ⟨m, List.mem_of_find?_eq_some hm, by simpa using List.find?_some hm⟩
+        obtain ⟨m, hmMem, rfl⟩ := hfm
+        have hmChk := List.all_eq_true.mp rec_maps_fast_ok m hmMem
+        simp only [Bool.and_eq_true, bne_iff_ne, Bool.not_eq_true'] at hmChk
+        have hkeyNotMem : nameKey m.name ∉
+            MultiStarkSource.Aggregate.program.functions.map (fun f => nameKey f.name) := by
+          change nameKey m.name ∉ MultiStarkSource.Aggregate.functions.map (fun f => nameKey f.name)
+          rw [MultiStarkSource.Aggregate.functionKeys_eq]
+          intro hmem
+          exact Bool.noConfusion (hmChk.2.symm.trans (List.contains_iff_mem.mpr hmem))
+        have h2 : MultiStarkSource.Aggregate.program.sourceFunction? m.name = none :=
+          Program.sourceFunction?_of_key hkeyNotMem (head_ne_of_bytes hmChk.1)
+        rw [h2]
+        simpa [hl] using hprep
+  · intro name hne args types locals expr hprep
+    cases h1 : MultiStarkSource.Recursion.program.sourceFunction? name with
+    | some sf =>
+      obtain ⟨rfl, -, rfl⟩ := Source.world_prepare_of_sourceFunction h1 hprep
+      obtain ⟨-, f, hmem, hfNe, hbodyEq⟩ := hFuncMono name sf hne h1
+      have hbok := List.all_eq_true.mp rec_bodies_fast_ok f hmem
+      simp only [Bool.or_eq_true, beq_iff_eq] at hbok
+      have hok := hbok.resolve_left hfNe
+      rw [← hbodyEq]
+      exact subClosed_of_recExprOk f.body hok
+    | none =>
+      simp only [MultiStarkSource.Recursion.W, MultiStarkSource.Recursion.source,
+        Source.world, sourceWorld, h1] at hprep
+      cases hl : lookupMap IxVM.coreTables name args with
+      | error _ => simp [hl, bind, Except.bind] at hprep
+      | ok c =>
+        simp [hl, bind, Except.bind, pure, Except.pure] at hprep
+        obtain ⟨rfl, rfl, rfl⟩ := hprep
+        exact subClosed_constantExpr c
 
 theorem isRecCallee_plain {name : String}
     (hne : name ≠ "MultiStark::verify_multi_stark_proof")
@@ -1328,8 +2584,10 @@ theorem read_byte_stream_bounded {ch idx len r : SourceValue F} {h h' : Heap F}
   have hkLe : k ≤ Refine.callBound := by
     have h1 : xs.length ≤ (Refine.fieldArgsAt "StarkIO::read_byte_stream" 2 cs).dedup.length :=
       (hnodup.subperm hsub).length_le
+    have hmemRet : "StarkIO::read_byte_stream" ∈ Refine.retainedNames :=
+      List.mem_filter.mpr ⟨by decide +kernel, decide_eq_true (by decide +kernel)⟩
     have h2 : (Refine.fieldArgsAt "StarkIO::read_byte_stream" 2 cs).dedup.length ≤ Refine.callBound :=
-      hb.at (by decide +kernel) 2
+      hb.at hmemRet 2
     simpa [xs] using le_trans h1 h2
   exact ⟨ext, l, by omega, hst⟩
 
@@ -1342,8 +2600,7 @@ theorem verify_multi_stark_proof_lookup :
           (fun p => (p.1, (p.2.subst []).toCore)),
         MultiStarkSource.Recursion.Entry.verify_multi_stark_proof.body⟩ := by
   have hfind : MultiStarkSource.Recursion.program.findFunction? "MultiStark::verify_multi_stark_proof" =
-      some MultiStarkSource.Recursion.Entry.verify_multi_stark_proof :=
-    opt_eq_of_beq function_eq_of_beq (by decide +kernel)
+      some MultiStarkSource.Recursion.Entry.verify_multi_stark_proof := rfl
   have hhead : "MultiStark::verify_multi_stark_proof".toList.head? ≠ some '$' :=
     head_ne_of_bytes (by decide +kernel)
   have hsym : Instance.ofSymbol "MultiStark::verify_multi_stark_proof" =
