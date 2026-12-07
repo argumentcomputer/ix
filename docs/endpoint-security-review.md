@@ -398,7 +398,7 @@ opening check) (`Ix/Cert/MultiStark/VerifierRefinement`).
 
 ### Release `0.5.0` Resolution of the Gaps Above
 
-Release `0.5.0` (`CertiFRI` `927cad7`, **78-root** `Ix/Cert/Release05/{SecurityAudit,ClosureManifest}.lean` [`5,938` constants, `3c6571ba...`], **171-root** `IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` [`53,548` constants, `fea2836a...`], `Ix/Cert/MultiStark/OuterCompact.lean`, and `Ix/Cert/MultiStark/PinnedProductionVerifier.lean`) resolves gaps 1–6 below for shipped Protocol `v6` + Stage-1 pinning and Endpoint 1 (`--stark` / `--stark-zk`):
+Release `0.5.0` (`CertiFRI` `927cad7`, **78-root** `Ix/Cert/Release05/{SecurityAudit,ClosureManifest}.lean` [`5,938` constants, `3c6571ba...`], **180-root** `IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` [`53,693` constants, `e18adb55...`], `Ix/Cert/MultiStark/OuterCompact.lean`, and `Ix/Cert/MultiStark/PinnedProductionVerifier.lean`) resolves gaps 1–6 below for shipped Protocol `v6` + Stage-1 pinning and Endpoint 1 (`--stark` / `--stark-zk`):
 
 1. **Multi-shard Johnson-regime integer LogUp balance is proved** via mandatory Stage-1 pinning (`stage_1_pinning = 1`) at tightened `ε_rbr ≤ (3/4)/2^133` for both inner binary `v6` (`(2, 128, 0, 20)`, `L = 7`) and transparent EP1 `compact400KBBalanced` (`(4, 58, 0, 28)`, 8-ary, `L = 13`).
 2. **Concrete system-size, degree, tensor-challenge-cap, and `< p` balance ceilings are kernel-discharged** across `ixvm-2p23` (64 & 4,096 shards), `aggr-2p22` (16 shards), `rec-2p22` (1 shard), and `ep1-v6-hop4` (1 shard, 8-ary) in `Ix/Cert/Release05/SecurityAudit.lean` (zero `native_decide`, strictly `[propext, Classical.choice, Quot.sound]`).

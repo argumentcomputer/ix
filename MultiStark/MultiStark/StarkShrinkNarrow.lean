@@ -77,10 +77,10 @@ def recursionProgram : Modules.Program F := withLibraries recursionSource
 def compressWrapProgram : Modules.Program F := withLibraries compressWrapSource
 
 /-- Source identity digest of `recursionProgram`. -/
-def recursionDigest : String := MultiStark.hexDigest (reprStr recursionProgram)
+def recursionDigest : String := aiur_eval% MultiStark.hexDigest (reprStr recursionProgram)
 
 /-- Source identity digest of `compressWrapProgram`. -/
-def compressWrapDigest : String := MultiStark.hexDigest (reprStr compressWrapProgram)
+def compressWrapDigest : String := aiur_eval% MultiStark.hexDigest (reprStr compressWrapProgram)
 
 /-- Compile a `StarkShrinkNarrow` program into an `.ixa` package (ungrouped by default
 so `tiling_export2` sees every chip, including `Blake3::g_function`, cleanly). -/

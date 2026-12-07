@@ -25,10 +25,10 @@ import Ix.Cert.MultiStark.OuterCompiledSound
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.HandwrittenAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (171 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (180 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 171 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 180 compiled-IxVM end-to-end headline roots across:
 * `Refine.H3.CompiledIxVM128` (124-bit single-run and 123-bit two-run compiled IxVM `VSet`
   soundness & `no-False` headlines, default `2^39` and parametric `rowCap ≤ 2^39`),
 * `Refine.H3.CompiledIxVMAggrE2E` (123-bit depth-`d` compiled-IxVM-in-aggregation PCD
@@ -225,11 +225,9 @@ def roots : Array Lean.Name := #[
   ``Refine.H3.CompiledIxVMDlcWitness.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompiledIxVMDlcWitness.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompiledIxVMDlcWitness.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap,
-  -- CompressWrap Multi-Hop ("ix/compress-wrap/v1\0") Chaining, Concrete NarrowCW/NarrowFixedHop Providers, & 3-/4-Stage All-Shapes E2E
+  -- CompressWrap Multi-Hop ("ix/compress-wrap/v1\0") Chaining & 3-/4-Stage All-Shapes E2E
   ``Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_of_hopPins,
   ``Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64,
-  ``Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowCW,
-  ``Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowFixedHop,
   ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
@@ -284,7 +282,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "fea2836a2ca5fb29a07a081ea8aafc3aeee787811d87d6774272c56f2f476e88"
+def pinnedDigest : String := "e18adb55ad7bb70c63f21551fc55684dc11ac10224c6c9297ea6155a72f3611b"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

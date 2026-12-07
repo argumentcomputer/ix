@@ -183,7 +183,8 @@ def checkCompiledIxvm (artifactDigest : Address) (key : ByteArray) (index : Nat)
     (explicitVkDigest? : Option String := none)
     (pinVkDigest? : Option String := none)
     (expectedEntry? : Option Nat := none)
-    (allowDevKeys : Bool := false) : IO Bool := do
+    (allowDevKeys : Bool := false)
+    (pinEntry? : Option Nat := none) : IO Bool := do
   let mut authoritativePin := false
   if let some pin ← pinned? compiledIxvmProgram then
     checkCompiledIxvmPin pin artifactDigest key index
@@ -199,7 +200,8 @@ def checkCompiledIxvm (artifactDigest : Address) (key : ByteArray) (index : Nat)
     let derived := keyDigest key
     unless derived == wantVk do
       throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pinned {wantVk}")
-    authoritativePin := true
+    if expectedEntry?.isSome then
+      authoritativePin := true
   if let some rawPinVk := pinVkDigest? then
     let wantPinVk ← normalizeHex64 "pin vk_blake3" rawPinVk
     let derived := keyDigest key
@@ -208,7 +210,16 @@ def checkCompiledIxvm (artifactDigest : Address) (key : ByteArray) (index : Nat)
   if let some wantEntry := expectedEntry? then
     unless index == wantEntry do
       throw (IO.userError s!"compiled IxVM entry function index {index} does not match pinned {wantEntry}")
+  if let some wantPinEntry := pinEntry? then
+    unless index == wantPinEntry do
+      throw (IO.userError s!"compiled IxVM entry function index {index} does not match pin entry_index {wantPinEntry}")
   unless authoritativePin || allowDevKeys do
+    if explicitVkDigest?.isSome && expectedEntry?.isNone then
+      throw (IO.userError "compiled IxVM verification refused: --ixvm-compiled-vk-digest was \
+        supplied without a committed `ixvm-c` pin, --ixvm-compiled-digest, or explicit \
+        --ixvm-compiled-entry (the verifying key does not bind the function-table entry index; \
+        pass --ixvm-compiled-entry <N> or --ixvm-compiled-digest <64-hex>, or --dev-keys for \
+        unpinned development verification)")
     throw (IO.userError "compiled IxVM verification refused: tools/formal-aiur.keys has no \
       committed `ixvm-c` pin and no explicit --ixvm-compiled-digest or --ixvm-compiled-vk-digest \
       was supplied (unsigned .ixa.pin.json metadata alone is not a trust anchor; pass an explicit \

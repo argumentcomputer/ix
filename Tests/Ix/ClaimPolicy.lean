@@ -286,7 +286,16 @@ def statementTests : LSpec.Spec := do
          has s "Refine.H3.CompiledIxVMDlcOuterE2E" &&
          !has s "theorem: none"
        | .error _ => false
-     okDcCheck && okDcEnv && okLcClosed && okLcOpen && okDl)
+     let okUncertDynamic :=
+       (match statementDynamicBytes (Ix.DynamicLink.serLinkedClaim lcClosed)
+           (route := .compiledAggregated true false) with
+         | .ok s => has s "theorem: none" && !has s "aggregated_root_linked_checkEnv_sound"
+         | .error _ => false) &&
+       (match statementDynamicBytes (Ix.DynamicLink.serDynamicLink dlStmt)
+           (route := .compressed true) with
+         | .ok s => has s "theorem: none" && !has s "aggregated_root_dynamicLink_sound"
+         | .error _ => false)
+     okDcCheck && okDcEnv && okLcClosed && okLcOpen && okDl && okUncertDynamic)
   itBool "allowlisted Mode-3a LinkedClaim with kind := .check emits theorem: none while .checkEnv emits linked check-env theorem"
     (let has (hay needle : String) : Bool := (hay.splitOn needle).length > 1
      let ctx := mkCtx ()
@@ -600,8 +609,15 @@ def compiledAggrTests : IO Spec := do
   -- 2. `FormalKeys.pinnedAllowedCompiledIxvm` & `pinnedAllowedForCompiledIxvmAggr` fail-closed controls
   let compiledAggrWrongAggrKeyFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
-      (explicitVkDigest? := some ixvmKeyDigest))
+      (explicitVkDigest? := some ixvmKeyDigest) (explicitEntry? := some 0))
     "aggregation verifying key is not the pinned one"
+  let compiledAggrMissingEntryFail ←
+    if noCommittedCompiled then
+      failsSaying
+        (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
+          (explicitVkDigest? := some ixvmKeyDigest))
+        "without a committed `ixvm-c` pin"
+    else pure true
   let compiledPureWrongAggrKeyFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
       (explicitVkDigest? := some ixvmKeyDigest) (explicitEntry? := some 0))
@@ -720,13 +736,13 @@ def compiledAggrTests : IO Spec := do
     | .ok (_, parsed) => return (← Ix.Cli.VerifyCmd.runVerifyCmd parsed) != 0
     | .error _ => return false
   let verifyIncompatibleRefused :=
-    (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--dynamic-claim", "d.bin", zeroHex]) &&
     (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--l3-verifier", "b.json",
                       "--l3-verifier-blake3", zeroHex, "--allow-legacy", zeroHex]) &&
     (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--aggregate", "--aiur-gl", "g.ixa",
                       "--allow-legacy", zeroHex]) &&
     (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--aggregate", "--aiur-chain", "ch.json",
-                      "--allow-legacy", zeroHex])
+                      "--allow-legacy", zeroHex]) &&
+    parseOk verifyCmd ["--ixvm-compiled", "c.ixa", "--dynamic-claim", "d.bin", zeroHex]
 
   let compressRefusesLegacy ← match compressCmd.parse [
       "--ixvm-compiled", "c.ixa", "--aiur-gl", "g.ixa", zeroHex] with
@@ -1150,7 +1166,8 @@ def compiledAggrTests : IO Spec := do
     itBool "pinnedAllowedForCompiledFixedIxvmAggr rejects mismatched entry index or VK digest"
       (fixedWrongEntryFail && fixedWrongVkFail)
     itBool "pinnedAllowedCompiledIxvm and pinnedAllowedForCompiledIxvmAggr enforce pinned aggregation key and explicit entry index"
-      (compiledAggrWrongAggrKeyFail && compiledPureWrongAggrKeyFail && compiledPureMissingEntryFail)
+      (compiledAggrWrongAggrKeyFail && compiledAggrMissingEntryFail &&
+       compiledPureWrongAggrKeyFail && compiledPureMissingEntryFail)
     itBool "compiled-IxVM aggregation FormalKeys helpers fail closed without authoritative trust anchor"
       unpinnedRefused
     itBool "FormalAggregate.VerifyContext.route maps handwritten, certified, and uncertified compiled routes"

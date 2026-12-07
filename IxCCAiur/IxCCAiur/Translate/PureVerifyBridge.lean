@@ -1021,7 +1021,7 @@ theorem s6PureVerifyCertManifest_fuelCap_ok :
 
 /-- The reference manifest's pinned `rowCap = 2^39`, `fuelEraseMin = 2^61`, `bindSlope = 63`,
 `bindSlack = 256` satisfies `CertifiedBuild.checkStaticHfuelParametric`
-(`1,303,296 * 2^39 + 64 + 256 ≤ 2^61`) and produces a valid full-cap `RowCapPin`. -/
+(`1,303,296 * 2^39 + 320 + 256 ≤ 2^61`) and produces a valid full-cap `RowCapPin`. -/
 theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
     CertifiedBuild.checkStaticHfuelParametric false (2 ^ 39)
       s6PureVerifyCertManifest.fuelEraseMin

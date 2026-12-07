@@ -2492,7 +2492,7 @@
       "IxCC/X86/Memory.lean": "abadae75a53406dc4cbae01128a37bea558903089fef4031d79987e950aaeec9",
       "IxCC/Xv/Stacking/Proof/CallStep.lean": "b8585461c67fc704b9ad19f463794b842ec08597aacc89fb1b47169e281edb33",
       "IxCC/Src/Sort.lean": "fa0595f308f6aa82e6dae4726c36ba3231e1d8b9ef560165f979e3f38122347c",
-      "IxCCTranslate/Tools/box/RootUse.lean.in": "ba77305463d4355f69412fc5e410a7777adbdb083109467131596462fa6f85f9",
+      "IxCCTranslate/Tools/box/RootUse.lean.in": "5d8c5e8ebc994fc54e87edbd42bd9c0bcce6b17682521e4062112f1818f6d6f7",
       "IxCC/X86/DriverSession.lean": "5fb98511be15fcc1236f848b22fb60a3ad1e44fe61c19aacda60de83c8bca7e1",
       "IxCC/X86/ByteFlags.lean": "1357108e5a43c9db7c144eace744f67effccccac1d5026ff8fd68ac694486d4a",
       "IxCC/Rt/Rc/Proof/Recycle.lean": "3fc2200a9363c743b0d405a85bbffc3274ae2d7c41339441e50199c2d51ca2cb",

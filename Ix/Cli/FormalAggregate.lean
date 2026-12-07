@@ -115,6 +115,7 @@ unless `--allow-uncertified-ixvm` (or `--dev-keys` for an unauthenticated pin)
 is explicitly passed (in which case marks `aggrUncertified := true`). -/
 def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool)
     (allowDevKeys : Bool := false) : IO Bool := do
+  let mut uncertified := false
   if !pin.pinAuthenticated then
     unless allowUncertified || allowDevKeys do
       throw (IO.userError s!"compiled IxVM aggregation refused (S8-04): pin file {pin.pinPath} \
@@ -124,18 +125,18 @@ def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool)
     IO.eprintln s!"[aiur] WARNING: compiled IxVM pin {pin.pinPath} has no \
       --ixvm-compiled-pin-digest (--allow-uncertified-ixvm / --dev-keys); MultiStark::ix_aggr's \
       2^39 child row/hfuel bound is unauthenticated; no compiled-IxVM soundness theorem covers it"
-    return true
-  if pin.staticHfuelAt2_39Ok then
-    return false
-  unless allowUncertified do
-    throw (IO.userError s!"compiled IxVM aggregation refused (S8-04): pin row_cap={pin.rowCap?} \
-      (aggregator limit 2^39 = {compiledIxvmMaxRowCap}) and its fuel_erase_min={pin.fuelEraseMin} \
-      fails the static hfuel bound at MultiStark::ix_aggr's 2^39 child row limit (pass \
-      --allow-uncertified-ixvm to explicitly opt in as uncertified)")
-  IO.eprintln s!"[aiur] WARNING: compiled IxVM pin row_cap={pin.rowCap?} fails static \
-    hfuel bound at MultiStark::ix_aggr's 2^39 child row limit (--allow-uncertified-ixvm); \
-    no compiled-IxVM soundness theorem covers it"
-  return true
+    uncertified := true
+  if !pin.staticHfuelAt2_39Ok then
+    unless allowUncertified do
+      throw (IO.userError s!"compiled IxVM aggregation refused (S8-04): pin row_cap={pin.rowCap?} \
+        (aggregator limit 2^39 = {compiledIxvmMaxRowCap}) and its fuel_erase_min={pin.fuelEraseMin} \
+        fails the static hfuel bound at MultiStark::ix_aggr's 2^39 child row limit (pass \
+        --allow-uncertified-ixvm to explicitly opt in as uncertified)")
+    IO.eprintln s!"[aiur] WARNING: compiled IxVM pin row_cap={pin.rowCap?} fails static \
+      hfuel bound at MultiStark::ix_aggr's 2^39 child row limit (--allow-uncertified-ixvm); \
+      no compiled-IxVM soundness theorem covers it"
+    uncertified := true
+  return uncertified
 
 /-- Fail-closed S8-04 host guard on an optional `CompiledIxvmPin` for compiled-IxVM aggregation:
 when `pin? = some pin`, delegates to `checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys`;
@@ -172,11 +173,18 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
   let committedPin? ← FormalKeys.pinned? FormalKeys.compiledIxvmProgram
   let explicitPkg? ← FormalAiur.resolveExplicitCompiledPkgDigest p
   let explicitVk? ← FormalAiur.resolveExplicitCompiledVkDigest p
+  let explicitEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
   let allowDevKeys := p.hasFlag "dev-keys"
   let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
   let hasAuthoritativePin :=
-    committedPin?.isSome || explicitPkg?.isSome || explicitVk?.isSome
+    committedPin?.isSome || explicitPkg?.isSome || (explicitVk?.isSome && explicitEntry?.isSome)
   unless hasAuthoritativePin || allowDevKeys do
+    if explicitVk?.isSome && explicitEntry?.isNone then
+      throw (IO.userError "compiled IxVM aggregation refused: --ixvm-compiled-vk-digest was \
+        supplied without a committed `ixvm-c` pin, --ixvm-compiled-digest, or explicit \
+        --ixvm-compiled-entry (the verifying key does not bind the function-table entry index; \
+        pass --ixvm-compiled-entry <N> or --ixvm-compiled-digest <64-hex>, or --dev-keys for \
+        unpinned development verification)")
     throw (IO.userError "compiled IxVM aggregation refused: tools/formal-aiur.keys has no \
       committed `ixvm-c` pin and no explicit --ixvm-compiled-digest or --ixvm-compiled-vk-digest \
       was supplied (unsigned .ixa.pin.json metadata alone is not a trust anchor; pass an explicit \
@@ -187,11 +195,12 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
   let expectedEntry? ← FormalAiur.resolveCompiledEntryIndex p pin.entryIndex?
   let registry ← FormalProver.Registry.new
   let ixvmSelected ← Selected.load registry ixvmPath
+  let livePkgAddr ← FormalAiur.checkLoadedProgramIdentity ixvmSelected pin
   checkExecutor .ixvm ixvmSelected
   let ixvmSystem ← ixvmSelected.system
   let (ixvmKey, ixvmIndex, ixvmChannel) ← ixvmSystem.identity false
-  FormalAiur.checkCompiledIxvmIdentity pin explicitPkg? explicitVk? expectedEntry? allowDevKeys
-    ixvmKey ixvmIndex ixvmChannel
+  FormalAiur.checkCompiledIxvmIdentity pin explicitPkg? explicitVk? explicitEntry? allowDevKeys
+    ixvmKey ixvmIndex ixvmChannel livePkgAddr
   let uncertified := allowUncertified || allowDevKeys ||
     !(pin.certifiedOk && pin.pinAuthenticated && hasAuthoritativePin) || aggrUncertified
   return (registry, {
@@ -802,7 +811,7 @@ def parseWideHop1PinFromBanner (banner : String) : Except String (ByteArray × N
     | [vkHex, chanField, fnField] =>
       let some vkAddr := Address.fromString vkHex
         | throw s!"malformed Hop-1 VK digest in outer verifier report: '{vkHex}'"
-      unless chanField.startsWith "chan=" && fnField.startsWith "fn=" do
+      unless chanField == "chan=1" && fnField.startsWith "fn=" do
         throw s!"malformed Hop-1 pin fields in outer verifier report: '{rest}'"
       let chanStr := (chanField.drop 5).toString
       let fnStr := (fnField.drop 3).toString

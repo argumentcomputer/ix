@@ -21,7 +21,7 @@ pairing-wrapped pipeline, §12).
 at `927cad7` (`927cad76872db0ee2c67ec04f678a1ea327e5920`, tree-identical to Release 0.5
 `0afd393`; earlier sections below were originally tested against local checkpoint `23b90ca`).
 
-**Release `0.5.0` status note (171-root `CompiledIxVMClosureManifest`):** Building directly on
+**Release `0.5.0` status note (180-root `CompiledIxVMClosureManifest`):** Building directly on
 the recursion model and `ChildKnowledgeAfter` boundary documented here, Release `0.5.0` closes:
 - Direct source refinements of all three shipped narrow outer shrinker circuits
   (`MultiStark.StarkShrinkNarrow.recursionProgram`, `compressWrapProgram`, and
@@ -37,8 +37,8 @@ the recursion model and `ChildKnowledgeAfter` boundary documented here, Release 
   `CompiledIxVMDlcWitness`, and Shape-18 Mode 1/3a `LinkedCheckEnv`) in `CompiledIxVMAggrE2E`,
   `CompiledIxVMOuterE2E`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`,
   `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, and
-  `CompressWrapMultiHopE2E` (all pinned in the 171-root, `53,548`-constant
-  `CompiledIxVMClosureManifest`, `fea2836a...`, standard Lean axioms only);
+  `CompressWrapMultiHopE2E`, and `ShippedCompressWrapMultiHopE2E` (all pinned in the
+  180-root, `53,693`-constant `CompiledIxVMClosureManifest`, `e18adb55...`, standard Lean axioms only);
 - Single-shared-QRO multi-circuit and full-stack post-quantum theorems (`CompiledIxVMOuterQrom`,
   `CompiledIxVMFullQrom`, plus 1-shard transparent & hiding outer compact QRO in the 78-root
   `Release05.ClosureManifest`).
@@ -741,7 +741,7 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
 strict fuel-64) in `IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 171-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 180-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:

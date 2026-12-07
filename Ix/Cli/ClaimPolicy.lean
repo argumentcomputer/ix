@@ -866,13 +866,20 @@ dynamic-claim bytes covering standard `Ix.Claim`, Shape-18 Mode 2 `EvalDischarge
 Shape-17 `DynamicLinkStatement` (`0xE8 0x0D`). -/
 def statementDynamicBytes (bytes : ByteArray)
     (bindingDischarged : Bool := false) (assumptionsDischarged : Bool := false)
-    (tableAdmitted : Bool := false) : Except String String := do
+    (tableAdmitted : Bool := false) (route : Route := .aggregate) : Except String String := do
   let spec ← Ix.SpecDigest.specDigest
   let default ← Ix.Kernel.Reader.defaultTableAddress
   let ixRules := "under Ix's kernel rules, which include equality reflection (a proved \
     equation is a conversion), not Lean's kernel"
+  let routeUncertified := match route with
+    | .compiledDirect false => true
+    | .compiledAggregated true _ => true
+    | .compiledCompressed true _ _ _ => true
+    | .compiledCompressed _ _ _ true => true
+    | .compressed true => true
+    | _ => false
   match Ix.Claim.de bytes with
-  | .ok c => statement c bindingDischarged assumptionsDischarged tableAdmitted .aggregate
+  | .ok c => statement c bindingDischarged assumptionsDischarged tableAdmitted route
   | .error _ =>
     match Ix.DynamicLink.deEvalDischargedClaim bytes with
     | .ok dc =>
@@ -883,7 +890,7 @@ def statementDynamicBytes (bytes : ByteArray)
             s!"the constants of the canonical tree with root {root}")
       let conds :=
         typingConditions spec default dc.ctx dc.assumptions bindingDischarged
-          assumptionsDischarged tableAdmitted .aggregate ++
+          assumptionsDischarged tableAdmitted route ++
         [s!"eval discharge: Shape 18 Mode 2 equality reflection (validator {dc.validator}; \
           accepted under --allow-eval-claim)"]
       let thm :=
@@ -902,13 +909,16 @@ def statementDynamicBytes (bytes : ByteArray)
               s!"the constants of the canonical tree with root {root}")
         let conds :=
           typingConditions spec default lc.ctx lc.assumptions bindingDischarged
-            assumptionsDischarged tableAdmitted .aggregate ++
+            assumptionsDischarged tableAdmitted route ++
           [s!"linked circuits: {lc.linkedCircuits} (validator {lc.validator}; explicitly allowlisted)"]
         let isCheckEnv := match lc.kind with
           | .checkEnv _ => true
           | .check _ => false
         let thm :=
-          if lc.evalAssumptions.isSome then
+          if routeUncertified then
+            "theorem: none; verification ran with an uncertified or unpinned compiled IxVM \
+              artifact or --dev-keys outer keys (not production-secure)"
+          else if lc.evalAssumptions.isSome then
             s!"theorem: none; Shape 18 Mode 3a linked claim (validator {lc.validator}) retains \
               undischarged eval assumptions"
           else if !isCheckEnv then
@@ -939,14 +949,18 @@ def statementDynamicBytes (bytes : ByteArray)
             | none => "none"
             | some b => s!"spec={b.spec}, binding={b.binding}, target={b.targetConst}, codec={repr b.codec}, cert={b.certConst}"
           let thm :=
-            "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_dynamicLink_sound \
-              (and Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap \
-              / compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap / \
-              Refine.H3.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-17 \
-              DynamicLink aggregation soundness (EvalSound -> R x y / PropSound -> P x) under \
-              WellFounded Dep, ChildKnowledgeAfter, and out-of-band TraceRelation + \
-              EvalSound/PropSound specification for the allowlisted --allow-dynamic-circuit \
-              external VK validated via --dynamic-vk"
+            if routeUncertified then
+              "theorem: none; verification ran with an uncertified or unpinned compiled IxVM \
+                artifact or --dev-keys outer keys (not production-secure)"
+            else
+              "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_dynamicLink_sound \
+                (and Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap \
+                / compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap / \
+                Refine.H3.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-17 \
+                DynamicLink aggregation soundness (EvalSound -> R x y / PropSound -> P x) under \
+                WellFounded Dep, ChildKnowledgeAfter, and out-of-band TraceRelation + \
+                EvalSound/PropSound specification for the allowlisted --allow-dynamic-circuit \
+                external VK validated via --dynamic-vk"
           return s!"  kind: dynamic-link (external Multi-STARK circuit execution)\n  \
             subject: {dl.circuit.vkDigest}:{dl.circuit.entryIdx} ({dl.pubInputs.size} inputs, {dl.pubOutputs.size} outputs)\n  \
             {thm}\n  \
@@ -963,7 +977,8 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
     (linkedEntries : Option (Array Ix.DynamicLink.LinkedCircuitEntry) := none)
     (bindingDischarged : Bool := false) (assumptionsDischarged : Bool := false)
     (envs : IO (List Ixon.Env) := pure [])
-    (validatedVkDigests : Option (Array Address) := none) : IO String := do
+    (validatedVkDigests : Option (Array Address) := none)
+    (route : Route := .aggregate) : IO String := do
   let pol ← IO.ofExcept (ofParsedChecked p)
   let ctx? : Option Ix.ClaimContext :=
     match Ix.Claim.de bytes with
@@ -998,7 +1013,7 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
       | some reason => s!" (the kernel's admission of the table is not established: {reason})"
       | none => ""
     throw (IO.userError s!"refused: {why}{detail}")
-  IO.ofExcept (statementDynamicBytes bytes bindingDischarged assumptionsDischarged tableAdmitted)
+  IO.ofExcept (statementDynamicBytes bytes bindingDischarged assumptionsDischarged tableAdmitted route)
 
 end Ix.Cli.ClaimPolicy
 

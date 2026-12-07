@@ -4950,7 +4950,7 @@ mod tests {
       request_template: (1..=8u64).map(|b| vec![b, 0, 0, 0]).collect(),
     };
     let err = too_many_chunks.validate().unwrap_err();
-    assert!(err.contains("outer claim bound 4"), "unexpected error: {err}");
+    assert!(err.contains("outerBounds.claims (4)"), "unexpected error: {err}");
     assert!(too_many_chunks.encode_claims(&args).is_err());
   }
 }

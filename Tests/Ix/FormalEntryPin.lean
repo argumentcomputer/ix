@@ -278,6 +278,10 @@ def run : IO UInt32 := do
         ("max_expand_depth", Lean.toJson (5 : Nat)),
         ("bind_slope", Lean.toJson (63 : Nat)),
         ("bind_slack", Lean.toJson (256 : Nat)),
+        ("ptr_slope", Lean.toJson (0 : Nat)),
+        ("ptr_slack", Lean.toJson (0 : Nat)),
+        ("rom_depth", Lean.toJson (0 : Nat)),
+        ("u32_d", Lean.toJson (0 : Nat)),
         ("vectorized", Lean.toJson false),
         ("vectorized_count", Lean.toJson (0 : Nat))
       ]
@@ -311,6 +315,12 @@ def run : IO UInt32 := do
     expectPinErr "omitted vectorized" "vectorized=none" (mkPinJson [("vectorized", .null)])
     expectPinErr "omitted vectorized_count" "vectorized_count=none" (mkPinJson [("vectorized_count", .null)])
     expectPinErr "inlined_fn_count=0" "inlined_fn_count=0" (mkPinJson [("inlined_fn_count", Lean.toJson (0 : Nat))])
+    expectPinErr "missing bind_slope" "bind_slope=none" (mkPinJson [("bind_slope", .null)])
+    expectPinErr "missing bind_slack" "bind_slack=none" (mkPinJson [("bind_slack", .null)])
+    expectPinErr "missing ptr_slope" "ptr_slope=none" (mkPinJson [("ptr_slope", .null)])
+    expectPinErr "missing ptr_slack" "ptr_slack=none" (mkPinJson [("ptr_slack", .null)])
+    expectPinErr "missing rom_depth" "rom_depth=none" (mkPinJson [("rom_depth", .null)])
+    expectPinErr "missing u32_d" "u32_d=none" (mkPinJson [("u32_d", .null)])
     expectPinErr "aggregation_pair_shape" "aggregation_pair_shape" (mkPinJson [("aggregation_pair_shape", Lean.toJson (1 : Nat))])
     expectPinErr "bignat_proof_fragment" "bignat_proof_fragment" (mkPinJson [("bignat_proof_fragment", Lean.toJson true)])
 
@@ -465,6 +475,15 @@ def run : IO UInt32 := do
       let devOk ← FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none none (some attackerVkDigest) (some 0) true
       if devOk then
         throw (IO.userError "formal-entry-pin: checkCompiledIxvm under dev-keys must report authoritativePin=false")
+      -- Red-team P0-2: `checkCompiledIxvm` with `--ixvm-compiled-vk-digest` alone (omitting explicit `--ixvm-compiled-entry`) refuses!
+      expectFail "checkCompiledIxvm refuses vk digest without explicit entry" "without a committed `ixvm-c` pin"
+        (discard <| FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none (some attackerVkDigest) (some attackerVkDigest) none false (some 0))
+      -- Red-team P1-1: `checkAggregatorRowCapHfuel` under `--dev-keys` WITHOUT `--allow-uncertified-ixvm` STILL refuses pins failing `staticHfuelAt2_39Ok`!
+      match checkCompiledIxvmPinBytes "unauth-2p30.pin.json" validPinStr goodPkg false with
+      | .ok unauthPin =>
+        expectFail "checkAggregatorRowCapHfuel refuses failing 2^39 hfuel even with --dev-keys" "fails the static hfuel bound"
+          (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel { unauthPin with pinAuthenticated := false } false true)
+      | .error e => throw (IO.userError s!"formal-entry-pin: unexpected parse error: {e}")
 
       IO.FS.withTempDir fun dir => do
         let ixaPath := dir / "attacker.ixa"

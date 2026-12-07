@@ -130,11 +130,13 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
       let vkBytes ← readBytesInput vkInput
       let vkAddr ← ClaimPolicy.validateExternalVkBytesForMode vkBytes pureAggr
       validatedVks := validatedVks.push vkAddr
-    let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
-      (validatedVkDigests := some validatedVks)
     let inputs := p.variableArgsAs! String
     if inputs.isEmpty then
       throw <| IO.userError "expected an IXAGGR2 aggregate proof or IXSTARK6 shrunk STARK proof file or store address for --dynamic-claim"
+    -- Enforce dynamic-claim policy before loading proving/verifying keys (fast fail on policy refusal),
+    -- then re-render the theorem statement with the exact live `vctx.route` per proof.
+    let _ ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
+      (validatedVkDigests := some validatedVks)
     let vctx ← FormalAggregate.verifyContext p
     let uncertifiedNote? : Option String :=
       if vctx.compiledIxvm && vctx.uncertified then
@@ -143,7 +145,11 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
     let claimDigest := Address.blake3 claimBytes
     for input in inputs do
       let proofBytes ← readBytesInput input
-      if StarkShrinker.isShrunk proofBytes then
+      let isShrunk := StarkShrinker.isShrunk proofBytes
+      let isZk := isShrunk && (StarkShrinker.aiurEnvelopeIsZk proofBytes == some true)
+      let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
+        (validatedVkDigests := some validatedVks) (route := vctx.route isShrunk isZk)
+      if isShrunk then
         let stmtWithNote := match uncertifiedNote? with
           | some note => s!"{note}\n{statement}"
           | none => statement

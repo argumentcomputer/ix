@@ -1699,7 +1699,8 @@ mod tests {
       )
       .unwrap_err();
       assert!(
-        err.contains(field) && err.contains("missing required S8-04 clock-bound parameter"),
+        err.contains(field)
+          && err.contains("missing required S8-04 clock-bound parameter"),
         "omitting `{field}` should fail closed with explicit error, got: {err}"
       );
     }

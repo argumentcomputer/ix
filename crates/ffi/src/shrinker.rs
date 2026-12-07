@@ -506,8 +506,10 @@ fn parse_tiling2_entrypoint(name: &str) -> Result<AiurEntrypoint, String> {
 fn parse_tiling2_pinned_meta(
   meta_json: &str,
 ) -> Result<(AiurEntrypoint, Tiling2ClaimShape, Vec<HopPin>), String> {
-  let meta: Tiling2PinnedMetaJson = serde_json::from_str(meta_json)
-    .map_err(|e| format!("invalid lean-tiling2-v1 pinned metadata JSON: {e}"))?;
+  let meta: Tiling2PinnedMetaJson =
+    serde_json::from_str(meta_json).map_err(|e| {
+      format!("invalid lean-tiling2-v1 pinned metadata JSON: {e}")
+    })?;
   let entrypoint = parse_tiling2_entrypoint(&meta.entrypoint)?;
   if meta.request_template.is_empty() {
     return Err(
@@ -524,10 +526,8 @@ fn parse_tiling2_pinned_meta(
   })?;
   let mut hop_pins = Vec::with_capacity(meta.hop_pins.len());
   for (i, hp) in meta.hop_pins.iter().enumerate() {
-    let vk_digest = parse_hex32_str(
-      &format!("hop_pins[{i}].vk_digest"),
-      &hp.vk_digest,
-    )?;
+    let vk_digest =
+      parse_hex32_str(&format!("hop_pins[{i}].vk_digest"), &hp.vk_digest)?;
     let pin = match &hp.tiling2_claim_shape {
       Some(cs) => {
         let shape = Tiling2ClaimShape {
@@ -566,12 +566,13 @@ fn verify_aiur_tiling2_pinned_ffi(
   dev_keys: bool,
 ) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
   if !(expected_outer_vk_digest.is_empty() && dev_keys) {
-    let want: [u8; 32] = expected_outer_vk_digest.try_into().map_err(|err| {
-      format!(
-        "outer VK digest must be 32 bytes (got {}): {err}",
-        expected_outer_vk_digest.len()
-      )
-    })?;
+    let want: [u8; 32] =
+      expected_outer_vk_digest.try_into().map_err(|err| {
+        format!(
+          "outer VK digest must be 32 bytes (got {}): {err}",
+          expected_outer_vk_digest.len()
+        )
+      })?;
     let got = *blake3::hash(outer_vk_bytes).as_bytes();
     if got != want {
       return Err("outer VK bytes do not match expected BLAKE3 digest".into());
@@ -946,10 +947,8 @@ mod tests {
     }
     .to_bytes()
     .unwrap();
-    let pins_text = format!(
-      "shrinker stark fast 4 lean-tiling2-v1 {}\n",
-      "55".repeat(32)
-    );
+    let pins_text =
+      format!("shrinker stark fast 4 lean-tiling2-v1 {}\n", "55".repeat(32));
     let err = verify_aiur_tiling2_pinned_ffi(
       vk_bytes,
       &vk_digest,
