@@ -1,5 +1,9 @@
 import IxMP.Nat.DivSmall
 import IxMP.Mpn.DivN
+import IxMP.Nat.MulFast
+import IxMP.Nat.Add
+import IxMP.Nat.Sub
+import IxMP.Nat.Bits
 
 /-!
 # Division of naturals (`IxMP.Nat.Div`)
@@ -149,6 +153,124 @@ def mod22 (x y : Natural) : Natural :=
     else ofLimbs (modLimbsN x.limbs y.limbs)
   else ofLimbs (modLimbsN x.limbs y.limbs)
 
+/-! ## Recursive divide-and-conquer division (Burnikel-Ziegler)
+
+Above `bzThreshold` limbs of the divisor, `divModFast` normalizes `(x, y)` once by `s = clz y_top`
+and runs generalized Burnikel-Ziegler recursive division (`divModBZ`), reducing `2n / n` division to
+`mulFast` (Karatsuba / Toom-3) and half-size divisions, with `bzAddBack` + schoolbook fallback. -/
+
+/-- Monomorphic quotient-remainder pair for recursive division (dedicated constructor signature). -/
+structure QR where
+  /-- The quotient. -/
+  q : Natural
+  /-- The remainder. -/
+  r : Natural
+
+/-- The divisor size (in limbs) from which division dispatches to Burnikel-Ziegler `divModFast`.
+Every value is correct. -/
+def bzThreshold : Nat := 64
+
+/-- Copy limbs `src[i ..< n)` into `dst`. -/
+def takeLimbsLoop (dst src : Array UInt64) (i n : Nat) : Array UInt64 :=
+  if hi : i < n then
+    if hs : i < src.size then takeLimbsLoop (dst.push src[i]) src (i + 1) n else dst
+  else dst
+termination_by n - i
+
+/-- Low `m` limbs of `x` (`x % (2^64)^m`). -/
+def loNat (x : Natural) (m : Nat) : Natural :=
+  let len := min m x.limbs.size
+  ofLimbs (takeLimbsLoop (Array.emptyWithCapacity len) x.limbs 0 len)
+
+/-- Limbs of `x` from `m` upward (`x / (2^64)^m`). -/
+def hiNat (x : Natural) (m : Nat) : Natural :=
+  ofLimbs (appendFrom (Array.emptyWithCapacity (x.limbs.size - m)) x.limbs m)
+
+/-- **`hi * (2^64)^m + lo`** in one linear pass when `lo.limbs.size ≤ m`, using computed zero
+limbs (`zeroPush`, rule R5). -/
+def shiftAddNat (hi lo : Natural) (m : Nat) : Natural :=
+  if hi.limbs.size = 0 then lo
+  else if lo.limbs.size ≤ m then
+    let z : UInt64 := UInt64.ofNat m - UInt64.ofNat m
+    let acc := appendFrom (Array.emptyWithCapacity (m + hi.limbs.size)) lo.limbs 0
+    let acc := zeroPush acc z (m - lo.limbs.size)
+    ofLimbs (appendFrom acc hi.limbs 0)
+  else
+    let z : UInt64 := UInt64.ofNat m - UInt64.ofNat m
+    let shifted := ofLimbs (appendFrom (zeroPush (Array.emptyWithCapacity (m + hi.limbs.size)) z m) hi.limbs 0)
+    Natural.add shifted lo
+
+/-- Schoolbook `(x / y, x % y)` returning a monomorphic `QR`. -/
+def divModSchool (x y : Natural) : QR :=
+  if h0 : y.limbs.size = 0 then
+    ⟨ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size), x⟩
+  else if h1 : y.limbs.size = 1 then
+    ⟨divW x (y.limbs[0]'(by omega)), modW x (y.limbs[0]'(by omega))⟩
+  else if x.limbs.size < y.limbs.size then
+    ⟨ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size), x⟩
+  else if x.limbs.size = 2 then ⟨div22 x y, mod22 x y⟩
+  else
+    let w := divModCore x.limbs y.limbs
+    let q := appendFrom (Array.emptyWithCapacity (x.limbs.size + 1 - y.limbs.size)) w y.limbs.size
+    let t := y.limbs[y.limbs.size - 1]'(by omega)
+    let s := IxMP.Word.clz t
+    let r := Mpn.rshiftPush (popTo w y.limbs.size) s
+    ⟨ofLimbs q, ofLimbs r⟩
+
+/-- Add-back loop for Burnikel-Ziegler: maintains `q * y + r = x + d` and returns `(q, r - d)`
+once `d ≤ r` and `r - d < y`, falling back to `divModSchool` if `fuel` runs out. -/
+def bzAddBack (fuel : Nat) (x y q r d : Natural) : QR :=
+  if Natural.blt r d then
+    match fuel with
+    | 0 => divModSchool x y
+    | fuel' + 1 =>
+      if q.limbs.size = 0 then divModSchool x y
+      else bzAddBack fuel' x y (Natural.pred q) (Natural.addIn r y) d
+  else
+    let rem := Natural.subIn r d
+    if Natural.blt rem y then ⟨q, rem⟩
+    else divModSchool x y
+
+/-- Generalized Burnikel-Ziegler recursive division with depth bound `depth` (rule R15). -/
+def divModBZ : Nat → Natural → Natural → QR
+  | 0, x, y => divModSchool x y
+  | depth + 1, x, y =>
+    if y.limbs.size < bzThreshold || x.limbs.size < y.limbs.size || y.limbs.size < 4 then
+      divModSchool x y
+    else
+      let k := y.limbs.size
+      let m := k / 2
+      if k + m < x.limbs.size then
+        let xHi := hiNat x m
+        let xLo := loNat x m
+        let qr1 := divModBZ depth xHi y
+        let remIn := shiftAddNat qr1.r xLo m
+        let qr2 := divModBZ depth remIn y
+        ⟨shiftAddNat qr1.q qr2.q m, qr2.r⟩
+      else
+        let y1 := hiNat y m
+        let y0 := loNat y m
+        let x1 := hiNat x m
+        let x0 := loNat x m
+        let qr1 := divModBZ depth x1 y1
+        let r := shiftAddNat qr1.r x0 m
+        let d := mulFast qr1.q y0
+        bzAddBack 6 x y qr1.q r d
+
+/-- Normalized entry to Burnikel-Ziegler recursive division: normalizes `y` once by `s = clz y_top`
+so `divModBZ` performs zero bit-shifts internally, then unnormalizes the remainder once. -/
+def divModFast (x y : Natural) : QR :=
+  if hy : 0 < y.limbs.size then
+    let t := y.limbs[y.limbs.size - 1]
+    let s := IxMP.Word.clz t
+    if s = 0 then divModBZ (x.limbs.size + y.limbs.size) x y
+    else
+      let xn := ofLimbs (Mpn.lshiftPush x.limbs s)
+      let yn := ofLimbs (Mpn.lshiftPush y.limbs s)
+      let res := divModBZ (xn.limbs.size + yn.limbs.size) xn yn
+      ⟨res.q, ofLimbs (Mpn.rshiftPush res.r.limbs s)⟩
+  else divModSchool x y
+
 /-- **`x / y`** (`0` when `y = 0`). -/
 def div (x y : Natural) : Natural :=
   if h0 : y.limbs.size = 0 then
@@ -157,6 +279,7 @@ def div (x y : Natural) : Natural :=
   else if x.limbs.size < y.limbs.size then
     ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size)
   else if x.limbs.size = 2 then div22 x y
+  else if bzThreshold ≤ y.limbs.size then (divModFast x y).q
   else ofLimbs (divLimbsN x.limbs y.limbs)
 
 /-- **`x % y`** (`x` when `y = 0`). -/
@@ -165,10 +288,11 @@ def mod (x y : Natural) : Natural :=
   else if h1 : y.limbs.size = 1 then modW x (y.limbs[0]'(by omega))
   else if x.limbs.size < y.limbs.size then x
   else if x.limbs.size = 2 then mod22 x y
+  else if bzThreshold ≤ y.limbs.size then (divModFast x y).r
   else ofLimbs (modLimbsN x.limbs y.limbs)
 
-/-- **`(x / y, x % y)`** with one long division for a divisor of two or more limbs (the quotient and
-the remainder read from the same working array); the other cases as `div` and `mod`. -/
+/-- **`(x / y, x % y)`** with one division (Burnikel-Ziegler from `bzThreshold` limbs of `y`,
+schoolbook long division below). -/
 def divMod (x y : Natural) : Natural × Natural :=
   if h0 : y.limbs.size = 0 then
     (ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size), x)
@@ -177,6 +301,9 @@ def divMod (x y : Natural) : Natural × Natural :=
   else if x.limbs.size < y.limbs.size then
     (ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size), x)
   else if x.limbs.size = 2 then (div22 x y, mod22 x y)
+  else if bzThreshold ≤ y.limbs.size then
+    let res := divModFast x y
+    (res.q, res.r)
   else
     let w := divModCore x.limbs y.limbs
     let q := appendFrom (Array.emptyWithCapacity (x.limbs.size + 1 - y.limbs.size)) w y.limbs.size
