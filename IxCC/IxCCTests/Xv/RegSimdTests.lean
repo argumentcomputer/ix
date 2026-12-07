@@ -206,8 +206,14 @@ private def countVecInsts (p : VProgram) : Nat :=
     f.blocks.foldl (fun n b =>
       b.body.foldl (fun n i => match i with | .vec _ => n + 1 | _ => n) n) n) 0
 
--- Combined `SinkJump` + `RegSimd` fires and emits register-resident SSE2 `VecInst`s
-#guard countVecInsts arxOpt > 40
+private def countPshufd (p : VProgram) : Nat :=
+  p.funcs.foldl (fun n f =>
+    f.blocks.foldl (fun n b =>
+      b.body.foldl (fun n i => match i with | .vec (.vpshufd ..) => n + 1 | _ => n) n) n) 0
+
+-- Combined `SinkJump` + `RegSimd` fires with optimal 6 `pshufd`s (zero load shuffles)
+#guard countVecInsts arxOpt == 62
+#guard countPshufd arxOpt == 6
 -- And lowers cleanly through `Alloc → Validate → Stacking → X86.Encode`
 #guard lowerAndCheck arxOpt == true
 

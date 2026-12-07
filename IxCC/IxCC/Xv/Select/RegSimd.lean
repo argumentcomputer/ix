@@ -582,11 +582,117 @@ def alignCommPair (hs : Array UInt64) (a b : Nat) : Nat × Nat :=
   let hb := hs.getD b 0
   if hb < ha then (b, a) else (a, b)
 
-/-- Bottom-up memoized 4-lane SLP vector DAG builder with `pshufd` reuse. -/
-def buildVec (dag : LaneDag) (hs : Array UInt64) (readMask : Array (Row4 Bool)) :
-    Nat → Row4 Nat → BuildState → Option (Nat × BuildState)
-  | 0, _, _ => none
-  | fuel + 1, target, st =>
+/-- Pure lane origin of a `LaneDag` node: `.pure l` if every `.row` leaf it
+reaches lies in lane `l`, `.const` if it reaches no `.row`, `.mixed` if it
+combines two or more distinct lanes. -/
+inductive LaneOrigin where
+  | pure (l : Fin 4)
+  | const
+  | mixed
+  deriving DecidableEq, BEq, Inhabited
+
+def LaneOrigin.merge : LaneOrigin → LaneOrigin → LaneOrigin
+  | .const, x => x
+  | x, .const => x
+  | .pure a, .pure b => if a == b then .pure a else .mixed
+  | _, _ => .mixed
+
+def computeLaneOrigins (dag : LaneDag) : Array LaneOrigin :=
+  dag.toList.foldl (init := #[]) fun ls nd =>
+    let o := match nd with
+      | .row _ lane => .pure lane
+      | .const _ => .const
+      | .shl a _ | .shr a _ | .ror a _ => ls.getD a .mixed
+      | .bin _ a b => LaneOrigin.merge (ls.getD a .mixed) (ls.getD b .mixed)
+    ls.push o
+
+/-- If all 4 lanes of `target` have pure lane origins forming a non-identity
+permutation of `(0, 1, 2, 3)`, return the natural `(0, 1, 2, 3)` vector and the
+`pshufd` immediate recovering `target`. -/
+def canonicalLaneOrder? (origins : Array LaneOrigin) (target : Row4 Nat) :
+    Option (Row4 Nat × UInt8) :=
+  match origins.getD target.l0 .mixed, origins.getD target.l1 .mixed,
+        origins.getD target.l2 .mixed, origins.getD target.l3 .mixed with
+  | .pure p0, .pure p1, .pure p2, .pure p3 =>
+      if p0.val == 0 && p1.val == 1 && p2.val == 2 && p3.val == 3 then none
+      else
+        let pick (k : Nat) : Option Nat :=
+          if p0.val == k then some target.l0
+          else if p1.val == k then some target.l1
+          else if p2.val == k then some target.l2
+          else if p3.val == k then some target.l3
+          else none
+        do
+          let c0 ← pick 0
+          let c1 ← pick 1
+          let c2 ← pick 2
+          let c3 ← pick 3
+          let imm := UInt8.ofNat (p0.val + 4 * p1.val + 16 * p2.val + 64 * p3.val)
+          some (⟨c0, c1, c2, c3⟩, imm)
+  | _, _, _, _ => none
+
+/-- Direct 4-lane child vectors of `target` (up to 2 children for binary ops). -/
+def targetChildren (dag : LaneDag) (hs : Array UInt64) (target : Row4 Nat) : List (Row4 Nat) :=
+  match dag[target.l0]?, dag[target.l1]?, dag[target.l2]?, dag[target.l3]? with
+  | some (.ror a0 k0), some (.ror a1 k1), some (.ror a2 k2), some (.ror a3 k3) =>
+      if k0 == k1 && k1 == k2 && k2 == k3 && 0 < k0 && k0 < 32 then [⟨a0, a1, a2, a3⟩] else []
+  | some (.shl a0 k0), some (.shl a1 k1), some (.shl a2 k2), some (.shl a3 k3) =>
+      if k0 == k1 && k1 == k2 && k2 == k3 && k0 < 32 then [⟨a0, a1, a2, a3⟩] else []
+  | some (.shr a0 k0), some (.shr a1 k1), some (.shr a2 k2), some (.shr a3 k3) =>
+      if k0 == k1 && k1 == k2 && k2 == k3 && k0 < 32 then [⟨a0, a1, a2, a3⟩] else []
+  | some (.bin op0 a0 b0), some (.bin op1 a1 b1), some (.bin op2 a2 b2), some (.bin op3 a3 b3) =>
+      if op0 == op1 && op1 == op2 && op2 == op3 then
+        let ((x0, y0), (x1, y1), (x2, y2), (x3, y3)) :=
+          if op0.isComm then
+            (alignCommPair hs a0 b0, alignCommPair hs a1 b1,
+             alignCommPair hs a2 b2, alignCommPair hs a3 b3)
+          else
+            ((a0, b0), (a1, b1), (a2, b2), (a3, b3))
+        [⟨x0, x1, x2, x3⟩, ⟨y0, y1, y2, y3⟩]
+      else []
+  | _, _, _, _ => []
+
+/-- If any descendant (within depth 4) of `target` is already cached in
+`st.bySorted` under a rotated lane order `baseVec ≠ ch`, permute `target` to
+align with `baseVec` so all intermediate nodes reuse the cached alignment with
+zero redundant `pshufd`s, emitting a single `pshufd` at the top. -/
+def findCachedAlignment? (dag : LaneDag) (hs : Array UInt64) (origins : Array LaneOrigin)
+    (st : BuildState) (target : Row4 Nat) : Option (Row4 Nat × UInt8) :=
+  let alignFrom (ch : Row4 Nat) : Option (Row4 Nat × UInt8) := do
+    guard (origins.getD ch.l0 .mixed == .mixed)
+    let (_, baseId) ← st.bySorted.find? (·.1 == sort4 ch)
+    let (_, baseVec) ← st.vnodes[baseId]?
+    guard (baseVec != ch)
+    let findIdx (x : Nat) : Option (Fin 4) :=
+      if ch.l0 == x then some ⟨0, by decide⟩
+      else if ch.l1 == x then some ⟨1, by decide⟩
+      else if ch.l2 == x then some ⟨2, by decide⟩
+      else if ch.l3 == x then some ⟨3, by decide⟩
+      else none
+    let j0 ← findIdx baseVec.l0
+    let j1 ← findIdx baseVec.l1
+    let j2 ← findIdx baseVec.l2
+    let j3 ← findIdx baseVec.l3
+    let aligned : Row4 Nat := ⟨target.get j0, target.get j1, target.get j2, target.get j3⟩
+    guard (aligned != target)
+    let permImm ← findPermImm? aligned target
+    some (aligned, permImm)
+  let rec go : Nat → List (Row4 Nat) → Option (Row4 Nat × UInt8)
+    | 0, _ => none
+    | _, [] => none
+    | d + 1, cur =>
+        match cur.findSome? alignFrom with
+        | some hit => some hit
+        | none => go d (cur.flatMap (targetChildren dag hs))
+  go 4 (targetChildren dag hs target)
+
+/-- Bottom-up memoized 4-lane SLP vector DAG builder with `pshufd` reuse and
+canonical lane-order alignment. -/
+def buildVec (dag : LaneDag) (hs : Array UInt64) (origins : Array LaneOrigin)
+    (readMask : Array (Row4 Bool)) :
+    Nat → Bool → Row4 Nat → BuildState → Option (Nat × BuildState)
+  | 0, _, _, _ => none
+  | fuel + 1, allowAlign, target, st =>
       -- 1. Exact cache hit
       match st.byExact.find? (·.1 == target) with
       | some (_, id) => some (id, st)
@@ -601,6 +707,18 @@ def buildVec (dag : LaneDag) (hs : Array UInt64) (readMask : Array (Row4 Bool)) 
               | some imm => some (st.addNode (.vshuf baseId imm) target)
               | none => none
           | none => none
+      | none =>
+      -- 2b. Canonicalize pure lane-aligned vectors to natural `(0, 1, 2, 3)` order
+      match canonicalLaneOrder? origins target with
+      | some (canon, permImm) => do
+          let (baseId, st1) ← buildVec dag hs origins readMask fuel false canon st
+          some (st1.addNode (.vshuf baseId permImm) target)
+      | none =>
+      -- 2c. Align cross-lane vectors once to an already-cached descendant permutation
+      match if allowAlign then findCachedAlignment? dag hs origins st target else none with
+      | some (aligned, permImm) => do
+          let (baseId, st1) ← buildVec dag hs origins readMask fuel false aligned st
+          some (st1.addNode (.vshuf baseId permImm) target)
       | none =>
       -- 3. Inspect all 4 lane nodes
       match dag[target.l0]?, dag[target.l1]?, dag[target.l2]?, dag[target.l3]? with
@@ -623,17 +741,17 @@ def buildVec (dag : LaneDag) (hs : Array UInt64) (readMask : Array (Row4 Bool)) 
           some (st.addNode .vzero target)
       | some (.ror a0 k0), some (.ror a1 k1), some (.ror a2 k2), some (.ror a3 k3) =>
           if k0 == k1 && k1 == k2 && k2 == k3 && 0 < k0 && k0 < 32 then do
-            let (aId, st1) ← buildVec dag hs readMask fuel ⟨a0, a1, a2, a3⟩ st
+            let (aId, st1) ← buildVec dag hs origins readMask fuel true ⟨a0, a1, a2, a3⟩ st
             some (st1.addNode (.vror aId (UInt8.ofNat k0)) target)
           else none
       | some (.shl a0 k0), some (.shl a1 k1), some (.shl a2 k2), some (.shl a3 k3) =>
           if k0 == k1 && k1 == k2 && k2 == k3 && k0 < 32 then do
-            let (aId, st1) ← buildVec dag hs readMask fuel ⟨a0, a1, a2, a3⟩ st
+            let (aId, st1) ← buildVec dag hs origins readMask fuel true ⟨a0, a1, a2, a3⟩ st
             some (st1.addNode (.vshift .pslld aId (UInt8.ofNat k0)) target)
           else none
       | some (.shr a0 k0), some (.shr a1 k1), some (.shr a2 k2), some (.shr a3 k3) =>
           if k0 == k1 && k1 == k2 && k2 == k3 && k0 < 32 then do
-            let (aId, st1) ← buildVec dag hs readMask fuel ⟨a0, a1, a2, a3⟩ st
+            let (aId, st1) ← buildVec dag hs origins readMask fuel true ⟨a0, a1, a2, a3⟩ st
             some (st1.addNode (.vshift .psrld aId (UInt8.ofNat k0)) target)
           else none
       | some (.bin op0 a0 b0), some (.bin op1 a1 b1), some (.bin op2 a2 b2), some (.bin op3 a3 b3) =>
@@ -645,8 +763,8 @@ def buildVec (dag : LaneDag) (hs : Array UInt64) (readMask : Array (Row4 Bool)) 
               else
                 ((a0, b0), (a1, b1), (a2, b2), (a3, b3))
             do
-              let (aId, st1) ← buildVec dag hs readMask fuel ⟨x0, x1, x2, x3⟩ st
-              let (bId, st2) ← buildVec dag hs readMask fuel ⟨y0, y1, y2, y3⟩ st1
+              let (aId, st1) ← buildVec dag hs origins readMask fuel true ⟨x0, x1, x2, x3⟩ st
+              let (bId, st2) ← buildVec dag hs origins readMask fuel true ⟨y0, y1, y2, y3⟩ st1
               some (st2.addNode (.vbin op0 aId bId) target)
           else none
       | _, _, _, _ => none
@@ -771,7 +889,8 @@ def slpSynthesize (base : Option (Base VReg)) (rowOffs : Array Int32)
   let sc ← symExecScalar base rowOffs slice
   let (_, initRows) := initRowsDag rowOffs.size
   let hs := computeShapeHashes sc.dag
-  let fuel := sc.dag.size + 32
+  let origins := computeLaneOrigins sc.dag
+  let fuel := sc.dag.size * 2 + 32
   let mut bst : BuildState := { vnodes := #[], byExact := [], bySorted := [] }
   let mut stores : List (Nat × Nat) := []
   for r in List.range rowOffs.size do
@@ -779,7 +898,7 @@ def slpSynthesize (base : Option (Base VReg)) (rowOffs : Array Int32)
     let some orig := initRows[r]? | none
     if cur != orig then
       guard ((sc.writeMask.getD r ⟨false, false, false, false⟩).allBool)
-      let (nid, bst') ← buildVec sc.dag hs sc.readMask fuel cur bst
+      let (nid, bst') ← buildVec sc.dag hs origins sc.readMask fuel true cur bst
       bst := bst'
       stores := stores ++ [(r, nid)]
   guard (!stores.isEmpty)
