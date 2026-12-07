@@ -60,7 +60,6 @@ theorem padDigits_eq : ∀ (k : Nat) (x : UInt64) (acc : List Char),
       List.append_assoc]
     rfl
 
-
 private theorem div10_toNat (x : UInt64) : (div10 x).toNat = x.toNat / 10 := by
   unfold div10
   have hW := IxMP.Word.mulWide_spec x div10Magic
@@ -142,6 +141,7 @@ private theorem wordDigitsFast_eq_of_lt : ∀ (k : Nat) (w : UInt64) (acc : List
 theorem wordDigitsFast_20_eq (w : UInt64) (acc : List Char) :
     wordDigitsFast 20 w acc = Nat.toDigits 10 w.toNat ++ acc :=
   wordDigitsFast_eq_of_lt 20 w acc (by have := UInt64.toNat_lt w; omega)
+
 theorem padZeros_eq : ∀ (k : Nat) (acc : List Char),
     padZeros k acc = padDigitsNat k 0 ++ acc
   | 0, _ => rfl
@@ -201,12 +201,14 @@ theorem decLoopV_eq (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : L
     dsimp only
     simp only [Nat.add_sub_cancel]
     by_cases h1 : trimLen buf len ≤ 1
-    · rw [dite_eq_left h1, wordDigitsFast_20_eq, ← ht2]
+    · rw [dite_eq_left h1]
       rcases (show trimLen buf len = 0 ∨ trimLen buf len = 1 by omega) with h0 | h0
-      · rw [dite_eq_right (show ¬ (0 < trimLen buf len) by omega), h0, natOfWindow_zero]
+      · rw [dite_eq_right (show ¬ (0 < trimLen buf len) by omega), wordDigitsFast_20_eq,
+          ← ht2, h0, natOfWindow_zero]
         rfl
       · have hb : 0 < buf.size := by omega
         rw [dite_eq_left (show 0 < trimLen buf len by omega), dite_eq_left hb,
+          wordDigitsFast_20_eq, ← ht2,
           show natOfWindow buf 0 (trimLen buf len) = natOfWindow buf 0 (0 + 1) by rw [h0],
           natOfWindow_succ, natOfWindow_zero, Nat.mul_zero, Nat.add_zero, limbAt_of_lt hb]
     · have hs' : trimLen buf len < buf.size := by omega
@@ -217,12 +219,13 @@ theorem decLoopV_eq (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : L
         · exact h
       have hV := base_le_natOfWindow buf (trimLen buf len) (by omega) htop
       obtain ⟨hsz, -, hq, hlt⟩ := divRem1NLoop_chunk_spec buf (trimLen buf len) hs'
-      have hr : (if h : 0 < (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size then
-            (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)[
-              (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size - 1]
-          else 0) =
+      have hqpos : 0 < (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size := by
+        omega
+      rw [dite_eq_left hqpos]
+      have hr : (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)[
+            (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size - 1] =
           limbAt (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0) (buf.size - 1) := by
-        rw [dite_eq_left (by omega), limbAt_of_lt (by omega)]
+        rw [limbAt_of_lt (by omega)]
         simp only [hsz]
       have hbound : natOfWindow (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
           0 (trimLen buf len) < (10 ^ 19) ^ fuel := by
@@ -312,12 +315,13 @@ theorem padLoopV_eq (c : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : List
     · have hs' : trimLen buf len < buf.size := by omega
       rw [dite_eq_right h0, dite_eq_left hs']
       obtain ⟨hsz, -, hq, hlt⟩ := divRem1NLoop_chunk_spec buf (trimLen buf len) hs'
-      have hr : (if h : 0 < (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size then
-            (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)[
-              (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size - 1]
-          else 0) =
+      have hqpos : 0 < (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size := by
+        omega
+      rw [dite_eq_left hqpos]
+      have hr : (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)[
+            (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size - 1] =
           limbAt (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0) (buf.size - 1) := by
-        rw [dite_eq_left (by omega), limbAt_of_lt (by omega)]
+        rw [limbAt_of_lt (by omega)]
         simp only [hsz]
       rw [hr, ih (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
         (trimLen buf len) _ (by omega), padDigitsFast_eq, ← List.append_assoc]
@@ -351,70 +355,233 @@ theorem toNat_chunkPow (k : Nat) : (chunkPow k).toNat = 10 ^ (19 * 2 ^ k) := by
     rw [Nat.pow_succ]
     omega
 
-/-- Invariant of the descending power list `[P_{k-1}, …, P_0]`. -/
-def PowListOk : Nat → PowList → Prop
-  | 0, .nil => True
-  | k + 1, .cons p rest => p.toNat = 10 ^ (19 * 2 ^ k) ∧ PowListOk k rest
-  | _, _ => False
+/-! ## Flat power table (`buildPowTable`, `getPow`) -/
 
-theorem buildPowList_ok : ∀ (m j : Nat) (cur : Natural) (acc : PowList),
-    cur.toNat = 10 ^ (19 * 2 ^ j) → PowListOk j acc →
-    PowListOk (j + m) (buildPowList m cur acc)
-  | 0, _, _, _, _, hacc => hacc
-  | m + 1, j, cur, acc, hcur, hacc => by
-    rw [buildPowList]
-    have hacc' : PowListOk (j + 1) (.cons cur acc) := ⟨hcur, hacc⟩
+/-- Invariant of the flat `Array UInt64` power table holding `P_0, …, P_{k - 1}`. -/
+def PowTableOk (k : Nat) (tab : Array UInt64) : Prop :=
+  2 ^ k - 1 ≤ tab.size ∧
+  ∀ j, j < k → natOfWindow tab (2 ^ j - 1) (2 ^ j) = 10 ^ (19 * 2 ^ j)
+
+private theorem size_le_of_toNat_lt (x : Natural) (w : Nat) (hlt : x.toNat < (2 ^ 64) ^ w) :
+    x.limbs.size ≤ w := by
+  by_cases hs : x.limbs.size ≤ w
+  · exact hs
+  · have hpos : 0 < x.limbs.size := by omega
+    have hge := le_natOfLimbs_of_canonical x.limbs x.canonical hpos
+    have hpow : (2 ^ 64) ^ w ≤ (2 ^ 64) ^ (x.limbs.size - 1) :=
+      Nat.pow_le_pow_right (by decide) (by omega)
+    have hx : x.toNat = natOfLimbs x.limbs.toList := rfl
+    omega
+
+private theorem pow10_19_lt_base (j : Nat) : 10 ^ (19 * 2 ^ j) < (2 ^ 64) ^ (2 ^ j) := by
+  rw [Nat.pow_mul]
+  exact Nat.pow_lt_pow_left (by decide : 10 ^ 19 < 2 ^ 64) (Nat.ne_of_gt (Nat.two_pow_pos j))
+
+private theorem size_zeroPush_dec (acc : Array UInt64) (z : UInt64) : ∀ n,
+    (zeroPush acc z n).size = acc.size + n
+  | 0 => by rw [zeroPush, Nat.add_zero]
+  | n + 1 => by rw [zeroPush, size_zeroPush_dec _ z n, Array.size_push]; omega
+
+private theorem limbAt_zeroPush_dec (acc : Array UInt64) (z : UInt64) : ∀ n k,
+    limbAt (zeroPush acc z n) k =
+      if k < acc.size then limbAt acc k
+      else if k < acc.size + n then z else 0
+  | 0, k => by
+    rw [zeroPush, Nat.add_zero]
+    by_cases hk : k < acc.size
+    · rw [ite_eq_left hk]
+    · rw [ite_eq_right hk, ite_eq_right hk, limbAt_of_le (by omega)]
+  | n + 1, k => by
+    rw [zeroPush, limbAt_zeroPush_dec (acc.push z) z n k, Array.size_push]
+    by_cases hk1 : k < acc.size
+    · rw [ite_eq_left (by omega : k < acc.size + 1), ite_eq_left hk1, limbAt_push,
+        ite_eq_right (by omega : ¬ k = acc.size)]
+    · by_cases hkeq : k = acc.size
+      · rw [ite_eq_left (by omega : k < acc.size + 1), ite_eq_right hk1,
+          ite_eq_left (by omega : k < acc.size + (n + 1)), hkeq, limbAt_push, ite_eq_left rfl]
+      · rw [ite_eq_right (by omega : ¬ k < acc.size + 1), ite_eq_right hk1]
+        by_cases hk2 : k < acc.size + 1 + n
+        · rw [ite_eq_left hk2, ite_eq_left (by omega : k < acc.size + (n + 1))]
+        · rw [ite_eq_right hk2, ite_eq_right (by omega : ¬ k < acc.size + (n + 1))]
+
+private theorem natOfWindow_split_dec (a : Array UInt64) (off l1 : Nat) : ∀ l2,
+    natOfWindow a off (l1 + l2) = natOfWindow a off l1 + (2 ^ 64) ^ l1 * natOfWindow a (off + l1) l2
+  | 0 => by rw [Nat.add_zero, natOfWindow_zero, Nat.mul_zero, Nat.add_zero]
+  | l2 + 1 => by
+    rw [show l1 + (l2 + 1) = (l1 + l2) + 1 by omega, natOfWindow_succ_high, natOfWindow_succ_high,
+      natOfWindow_split_dec a off l1 l2, Nat.mul_add, ← Nat.mul_assoc, ← Nat.pow_add,
+      Nat.add_assoc off l1 l2, Nat.add_assoc]
+
+private theorem natOfWindow_zeros_dec (a : Array UInt64) (off : Nat) : ∀ len,
+    (∀ i, i < len → limbAt a (off + i) = 0) → natOfWindow a off len = 0
+  | 0, _ => natOfWindow_zero a off
+  | len + 1, hz => by
+    rw [natOfWindow_succ_high, hz len (by omega), UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero]
+    exact natOfWindow_zeros_dec a off len (fun i hi => hz i (by omega))
+
+private theorem natOfWindow_zeroPush_low (acc : Array UInt64) (z : UInt64) (n off len : Nat)
+    (h : off + len ≤ acc.size) :
+    natOfWindow (zeroPush acc z n) off len = natOfWindow acc off len :=
+  natOfWindow_congr (fun i hi => by
+    rw [limbAt_zeroPush_dec, ite_eq_left (by omega)])
+
+private theorem natOfWindow_takeLimbsLoop (src : Array UInt64) (off w : Nat)
+    (h : off + w ≤ src.size) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat),
+      i ≤ off + w → (off + w) - i = k →
+      natOfLimbs (takeLimbsLoop dst src i (off + w)).toList =
+        natOfLimbs dst.toList + (2 ^ 64) ^ dst.size * natOfWindow src i k := by
+  intro k
+  induction k with
+  | zero =>
+    intro dst i hi hk
+    rw [takeLimbsLoop, dite_eq_right (show ¬ i < off + w by omega), natOfWindow_zero,
+      Nat.mul_zero, Nat.add_zero]
+  | succ k ih =>
+    intro dst i hi hk
+    have hilt : i < off + w := by omega
+    have hs : i < src.size := by omega
+    rw [takeLimbsLoop, dite_eq_left hilt, dite_eq_left hs,
+      ih (dst.push src[i]) (i + 1) (by omega) (by omega), Array.size_push, Array.toList_push,
+      natOfLimbs_append, natOfLimbs_cons, natOfLimbs_nil, Nat.mul_zero, Nat.add_zero,
+      Array.length_toList, natOfWindow_succ, limbAt_of_lt hs, Nat.pow_succ (2 ^ 64) dst.size,
+      Nat.mul_add, ← Nat.mul_assoc, Nat.add_assoc]
+
+private theorem toNat_getPow (tab : Array UInt64) (k : Nat) (hsz : 2 ^ (k + 1) - 1 ≤ tab.size) :
+    (getPow tab k).toNat = natOfWindow tab (2 ^ k - 1) (2 ^ k) := by
+  unfold getPow
+  dsimp only
+  rw [chunkCount_eq, toNat_ofLimbs]
+  have hpos := Nat.two_pow_pos k
+  have hle : (2 ^ k - 1) + 2 ^ k ≤ tab.size := by rw [Nat.pow_succ] at hsz; omega
+  have h := natOfWindow_takeLimbsLoop tab (2 ^ k - 1) (2 ^ k) hle (2 ^ k)
+    (Array.emptyWithCapacity (2 ^ k)) (2 ^ k - 1) (by omega) (by omega)
+  have hE0 : (Array.emptyWithCapacity (2 ^ k) : Array UInt64).size = 0 := rfl
+  have hEl : (Array.emptyWithCapacity (2 ^ k) : Array UInt64).toList = [] := rfl
+  rw [hE0, hEl, natOfLimbs_nil, Nat.pow_zero, Nat.one_mul, Nat.zero_add] at h
+  exact h
+
+private theorem u64_sub_self_dec (x : UInt64) : x - x = 0 := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_sub, UInt64.toNat_zero]
+  have := UInt64.toNat_lt x
+  omega
+
+theorem buildPowTableLoop_ok : ∀ (m j : Nat) (cur : Natural) (acc : Array UInt64),
+    cur.toNat = 10 ^ (19 * 2 ^ j) →
+    acc.size = 2 ^ j - 1 →
+    PowTableOk j acc →
+    PowTableOk (j + m) (buildPowTableLoop m (2 ^ j) cur acc)
+  | 0, j, _, acc, _, _, hacc => by rw [buildPowTableLoop, Nat.add_zero]; exact hacc
+  | m + 1, j, cur, acc, hcur, hsz, ⟨_, hprev⟩ => by
+    rw [buildPowTableLoop]
+    rw [u64_sub_self_dec]
+    have hpos := Nat.two_pow_pos j
+    have hcurLe : cur.limbs.size ≤ 2 ^ j :=
+      size_le_of_toNat_lt cur (2 ^ j) (by rw [hcur]; exact pow10_19_lt_base j)
+    generalize hA1 : appendFrom acc cur.limbs 0 = a1
+    generalize hA2 : zeroPush a1 0 (2 ^ j - cur.limbs.size) = a2
+    have hsa1 : a1.size = acc.size + cur.limbs.size := by rw [← hA1, size_appendFrom0]
+    have hsa2 : a2.size = 2 ^ (j + 1) - 1 := by
+      rw [← hA2, size_zeroPush_dec, hsa1, hsz, Nat.pow_succ]
+      omega
+    have hok1 : PowTableOk (j + 1) a2 := by
+      refine ⟨by omega, fun i hi => ?_⟩
+      by_cases hij : i < j
+      · have hpi := Nat.two_pow_pos i
+        have hle : (2 ^ i - 1) + 2 ^ i ≤ acc.size := by
+          have : 2 ^ (i + 1) ≤ 2 ^ j := Nat.pow_le_pow_right (by decide) (by omega)
+          rw [Nat.pow_succ] at this; omega
+        rw [← hA2, natOfWindow_zeroPush_low a1 0 _ _ _ (by omega), ← hA1,
+          natOfWindow_appendFrom_low acc cur.limbs _ _ hle, hprev i hij]
+      · have hieq : i = j := by omega
+        subst hieq
+        have hsplit := natOfWindow_split_dec a2 (2 ^ i - 1) cur.limbs.size (2 ^ i - cur.limbs.size)
+        rw [Nat.add_sub_cancel' hcurLe] at hsplit
+        rw [hsplit]
+        have h1 : natOfWindow a2 (2 ^ i - 1) cur.limbs.size = cur.toNat := by
+          rw [← hA2, natOfWindow_zeroPush_low a1 0 _ _ _ (by omega), ← hA1, ← hsz,
+            natOfWindow_appendFrom_high acc cur.limbs]
+          rfl
+        have h2 : natOfWindow a2 ((2 ^ i - 1) + cur.limbs.size) (2 ^ i - cur.limbs.size) = 0 := by
+          apply natOfWindow_zeros_dec
+          intro r hr
+          rw [← hA2, limbAt_zeroPush_dec, ite_eq_right (by omega), ite_eq_left (by omega)]
+        rw [h1, h2, Nat.mul_zero, Nat.add_zero, hcur]
     by_cases hm : m = 0
-    · rw [ite_eq_left hm, hm]
-      exact hacc'
+    · rw [ite_eq_left hm, hm]; exact hok1
     · rw [ite_eq_right hm]
       have hsq : (sqrFast cur).toNat = 10 ^ (19 * 2 ^ (j + 1)) := by
         rw [toNat_sqrFast, hcur, ← Nat.pow_add]
         congr 1
         rw [Nat.pow_succ]
         omega
-      have h := buildPowList_ok m (j + 1) (sqrFast cur) (.cons cur acc) hsq hacc'
+      have h2j : 2 * 2 ^ j = 2 ^ (j + 1) := by rw [Nat.pow_succ, Nat.mul_comm]
+      rw [h2j]
+      have h := buildPowTableLoop_ok m (j + 1) (sqrFast cur) a2 hsq hsa2 hok1
       rw [show j + 1 + m = j + (m + 1) by omega] at h
       exact h
 
-/-- **`decPadT` prints `19·2^k` digits** given a valid descending power list `ps`. -/
-theorem decPadT_eq : ∀ (ps : PowList) (k : Nat) (x : Natural) (acc : List Char),
-    PowListOk k ps →
-    decPadT k ps (Mpn.recip chunk) x acc = padDigitsNat (19 * 2 ^ k) x.toNat ++ acc
-  | .nil, 0, x, acc, _ => by
-    rw [decPadT, padLoopV_eq _ _ _ _ (by rw [Array.size_push]; omega), window_push_zero,
-      chunkCount_eq]
-  | .nil, _ + 1, _, _, h => False.elim h
-  | .cons _ _, 0, _, _, h => False.elim h
-  | .cons p rest, k + 1, x, acc, ⟨hp, hrest⟩ => by
-    rw [decPadT]
+theorem buildPowTable_ok (lv : Nat) : PowTableOk lv (buildPowTable lv) := by
+  unfold buildPowTable
+  dsimp only
+  have hp0 : (ofLimbs ((Array.emptyWithCapacity 1).push chunk)).toNat = 10 ^ (19 * 2 ^ 0) := by
+    rw [toNat_push1, chunk_toNat, Nat.pow_zero, Nat.mul_one]
+  have hE0 : (Array.emptyWithCapacity (chunkCount lv - 1) : Array UInt64).size = 2 ^ 0 - 1 := rfl
+  have hok0 : PowTableOk 0 (Array.emptyWithCapacity (chunkCount lv - 1)) :=
+    ⟨Nat.zero_le _, fun _ hj => by omega⟩
+  have h := buildPowTableLoop_ok lv 0 _ _ hp0 hE0 hok0
+  rw [Nat.zero_add] at h
+  exact h
+
+private theorem powTableOk_mono {k1 k2 : Nat} {tab : Array UInt64} (hle : k1 ≤ k2)
+    (hok : PowTableOk k2 tab) : PowTableOk k1 tab :=
+  ⟨Nat.le_trans (Nat.sub_le_sub_right (Nat.pow_le_pow_right (by decide) hle) 1) hok.1,
+   fun j hj => hok.2 j (by omega)⟩
+
+/-- **`decPadT` prints `19·2^k` digits** given a valid flat power table `tab`. -/
+theorem decPadT_eq (k : Nat) : ∀ (tab : Array UInt64) (x : Natural) (acc : List Char),
+    PowTableOk k tab →
+    decPadT k tab (Mpn.recip chunk) x acc = padDigitsNat (19 * 2 ^ k) x.toNat ++ acc := by
+  induction k with
+  | zero =>
+    intro tab x acc _
+    show decPadT 0 tab (Mpn.recip chunk) x acc = padDigitsNat (19 * 1) x.toNat ++ acc
+    rw [decPadT, dite_eq_left (rfl : (0 : Nat) = 0),
+      padLoopV_eq 1 _ _ _ (by rw [Array.size_push]; omega), window_push_zero]
+  | succ k ih =>
+    intro tab x acc hok
+    rw [decPadT, dite_eq_right (show ¬ (k + 1 = 0) by omega)]
     by_cases hb : k + 1 ≤ decPadBase
     · rw [ite_eq_left hb, padLoopV_eq _ _ _ _ (by rw [Array.size_push]; omega), window_push_zero,
         chunkCount_eq]
     · rw [ite_eq_right hb]
       dsimp only
       simp only [Nat.add_sub_cancel]
-      have hq := (divModOk_iff.mp (divModFast_ok x p)).1
-      have hr := (divModOk_iff.mp (divModFast_ok x p)).2
-      rw [decPadT_eq rest k _ _ hrest, decPadT_eq rest k _ _ hrest, ← List.append_assoc,
-        hq, hr, hp]
+      have hp : (getPow tab k).toNat = 10 ^ (19 * 2 ^ k) := by
+        rw [toNat_getPow tab k hok.1, hok.2 k (by omega)]
+      have hok' : PowTableOk k tab := powTableOk_mono (by omega) hok
+      have hq := (divModOk_iff.mp (divModFast_ok x (getPow tab k))).1
+      have hr := (divModOk_iff.mp (divModFast_ok x (getPow tab k))).2
+      rw [ih tab _ _ hok', ih tab _ _ hok', ← List.append_assoc, hq, hr, hp]
       congr 1
       rw [show 19 * 2 ^ (k + 1) = 19 * 2 ^ k + 19 * 2 ^ k by rw [Nat.pow_succ]; omega,
         padDigitsNat_add]
 
-/-- **`decTopT` prints the digits of `x`** given a valid descending power list `ps`. -/
-theorem decTopT_eq : ∀ (ps : PowList) (k : Nat) (x : Natural) (acc : List Char),
-    PowListOk k ps →
-    decTopT k ps (Mpn.recip chunk) x acc = Nat.toDigits 10 x.toNat ++ acc
-  | .nil, 0, x, acc, _ => by
-    rw [decTopT]
+/-- **`decTopT` prints the digits of `x`** given a valid flat power table `tab`. -/
+theorem decTopT_eq (k : Nat) : ∀ (tab : Array UInt64) (x : Natural) (acc : List Char),
+    PowTableOk k tab →
+    decTopT k tab (Mpn.recip chunk) x acc = Nat.toDigits 10 x.toNat ++ acc := by
+  induction k with
+  | zero =>
+    intro tab x acc _
+    rw [decTopT, dite_eq_left (rfl : (0 : Nat) = 0)]
     have h := decLoop_eq (x.limbs.push 0) x.limbs.size acc (by rw [Array.size_push]; omega)
     rw [decLoop, decLoopF, window_push_zero] at h
     exact h
-  | .nil, _ + 1, _, _, h => False.elim h
-  | .cons _ _, 0, _, _, h => False.elim h
-  | .cons p rest, k + 1, x, acc, ⟨hp, hrest⟩ => by
-    rw [decTopT]
+  | succ k ih =>
+    intro tab x acc hok
+    rw [decTopT, dite_eq_right (show ¬ (k + 1 = 0) by omega)]
     by_cases hb : x.limbs.size ≤ decTopBase
     · rw [ite_eq_left hb]
       have h := decLoop_eq (x.limbs.push 0) x.limbs.size acc (by rw [Array.size_push]; omega)
@@ -423,21 +590,24 @@ theorem decTopT_eq : ∀ (ps : PowList) (k : Nat) (x : Natural) (acc : List Char
     · rw [ite_eq_right hb]
       dsimp only
       simp only [Nat.add_sub_cancel]
-      have hq := (divModOk_iff.mp (divModFast_ok x p)).1
-      have hr := (divModOk_iff.mp (divModFast_ok x p)).2
+      have hp : (getPow tab k).toNat = 10 ^ (19 * 2 ^ k) := by
+        rw [toNat_getPow tab k hok.1, hok.2 k (by omega)]
+      have hok' : PowTableOk k tab := powTableOk_mono (by omega) hok
+      have hq := (divModOk_iff.mp (divModFast_ok x (getPow tab k))).1
+      have hr := (divModOk_iff.mp (divModFast_ok x (getPow tab k))).2
       rw [hp] at hq hr
       have hdm := Nat.div_add_mod' x.toNat (10 ^ (19 * 2 ^ k))
       have hlt : x.toNat % 10 ^ (19 * 2 ^ k) < 10 ^ (19 * 2 ^ k) :=
         Nat.mod_lt _ (Nat.pow_pos (by decide))
-      by_cases h0 : (divModFast x p).q.limbs.size = 0
-      · rw [ite_eq_left h0, decTopT_eq rest k _ _ hrest, hr]
-        have hz : (divModFast x p).q.toNat = 0 := by
+      by_cases h0 : (divModFast x (getPow tab k)).q.limbs.size = 0
+      · rw [ite_eq_left h0, ih tab _ _ hok', hr]
+        have hz : (divModFast x (getPow tab k)).q.toNat = 0 := by
           unfold toNat
           rw [natOfLimbs_toList, h0, natOfWindow_zero]
         rw [hq] at hz
         rw [hz, Nat.zero_mul, Nat.zero_add] at hdm
         rw [hdm]
-      · rw [ite_eq_right h0, decTopT_eq rest k _ _ hrest, decPadT_eq rest k _ _ hrest, hq, hr,
+      · rw [ite_eq_right h0, ih tab _ _ hok', decPadT_eq k tab _ _ hok', hq, hr,
           ← List.append_assoc]
         have hpos : 0 < x.toNat / 10 ^ (19 * 2 ^ k) := by
           rw [← hq]
@@ -507,12 +677,12 @@ theorem decTop_eq (k : Nat) : ∀ (x : Natural) (acc : List Char),
 theorem toDecimalChars_eq (x : Natural) : toDecimalChars x = Nat.toDigits 10 x.toNat := by
   unfold toDecimalChars
   by_cases h1 : x.limbs.size ≤ 1
-  · rw [dite_eq_left h1, wordDigitsFast_20_eq, List.append_nil]
+  · rw [dite_eq_left h1]
     rcases (show x.limbs.size = 0 ∨ x.limbs.size = 1 by omega) with h0 | h0
-    · rw [dite_eq_right (show ¬ 0 < x.limbs.size by omega), UInt64.toNat_zero, toNat,
-        natOfLimbs_toList, h0, natOfWindow_zero]
+    · rw [dite_eq_right (show ¬ 0 < x.limbs.size by omega), wordDigitsFast_20_eq,
+        List.append_nil, UInt64.toNat_zero, toNat, natOfLimbs_toList, h0, natOfWindow_zero]
     · have hp : 0 < x.limbs.size := by omega
-      rw [dite_eq_left hp, toNat, natOfLimbs_toList,
+      rw [dite_eq_left hp, wordDigitsFast_20_eq, List.append_nil, toNat, natOfLimbs_toList,
         show x.limbs.size = 0 + 1 by omega, natOfWindow_succ, natOfWindow_zero, Nat.mul_zero,
         Nat.add_zero, limbAt_of_lt hp]
   · rw [dite_eq_right h1]
@@ -523,11 +693,7 @@ theorem toDecimalChars_eq (x : Natural) : toDecimalChars x = Nat.toDigits 10 x.t
       rw [decLoop, decLoopF, window_push_zero, List.append_nil] at h
       exact h
     · rw [ite_eq_right hb]
-      have hp0 : (ofLimbs ((Array.emptyWithCapacity 1).push chunk)).toNat = 10 ^ (19 * 2 ^ 0) := by
-        rw [toNat_push1, chunk_toNat, Nat.pow_zero, Nat.mul_one]
-      have hok := buildPowList_ok (decLevel x.limbs.size 64 1 + 1) 0 _ .nil hp0 trivial
-      rw [Nat.zero_add] at hok
-      rw [decTopT_eq _ _ _ _ hok, List.append_nil]
+      rw [decTopT_eq _ _ _ _ (buildPowTable_ok _), List.append_nil]
 
 /-- **Decimal printing is `Nat.repr`.** -/
 theorem toDecimal_eq_repr (x : Natural) : toDecimal x = Nat.repr x.toNat := by
