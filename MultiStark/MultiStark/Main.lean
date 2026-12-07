@@ -5,6 +5,7 @@ import MultiStark.FixedIxvmKey
 import MultiStark.CompressGL
 import MultiStark.CompressGLBLS
 import MultiStark.StarkShrink
+import MultiStark.StarkShrinkNarrow
 import Aiur.Artifact
 import Aiur.Trace.Export
 import Aiur.Optimized.Grouping.Snapshot
@@ -52,27 +53,40 @@ def readCurveArg (args : List String) : IO (Option String) := do
   | [_] => throw (IO.userError "--curve needs a value (bn254 or bls12-381)")
   | [] => return none
 
+/-- Optional predecessor verifying-key file after `--fixed-hop` for
+`MultiStark.StarkShrinkNarrow.FixedHopKey`. -/
+def readFixedHopArg (args : List String) : IO (Option String) := do
+  match args.dropWhile (· != "--fixed-hop") with
+  | _ :: path :: _ => return some path
+  | [_] => throw (IO.userError "--fixed-hop needs a predecessor verifying-key file")
+  | [] => return none
+
 /-- Optional positional output path after the subcommand, skipping flags,
-`--groups FILE`, `--ixvm-vk FILE`, and `--curve CURVE`. -/
+`--groups FILE`, `--ixvm-vk FILE`, `--fixed-hop FILE`, and `--curve CURVE`. -/
 def readOutputArg (args : List String) : Option String :=
   let rec go : List String → Option String
     | [] => none
     | "--groups" :: _ :: rest => go rest
     | "--ixvm-vk" :: _ :: rest => go rest
+    | "--fixed-hop" :: _ :: rest => go rest
     | "--curve" :: _ :: rest => go rest
     | arg :: rest => if arg.startsWith "--" then go rest else some arg
   go (args.drop 1)
 
 unsafe def main (args : List String) : IO Unit := do
   let ixvmVkPath? ← readIxvmVkArg args
-  let defaultGroups := if ixvmVkPath?.isSome then
+  let fixedHopPath? ← readFixedHopArg args
+  let starkShrinkNarrow := args.contains "--stark-shrink-narrow"
+  let defaultGroups := if starkShrinkNarrow || fixedHopPath?.isSome then
+      []
+    else if ixvmVkPath?.isSome then
       MultiStark.FixedIxvmKey.fixedIxvmFunctionGroups
     else MultiStark.functionGroups
   let groups ← readGroups args defaultGroups
   let curve ← readCurveArg args
   let mode := args.headD "check"
   unless ["check", "digest", "export", "export-trace", "grouping-snapshot"].contains mode do
-    throw (IO.userError "usage: stark-export check|digest|export|export-trace|grouping-snapshot [output] [--aggregate|--compress-wrap|--stark-shrink|--compress-gl|--compress-gl-bls12-381] [--ixvm-vk FILE] [--curve bn254|bls12-381] [--ungrouped|--groups FILE]")
+    throw (IO.userError "usage: stark-export check|digest|export|export-trace|grouping-snapshot [output] [--aggregate|--compress-wrap|--stark-shrink|--stark-shrink-narrow|--fixed-hop FILE|--compress-gl|--compress-gl-bls12-381] [--ixvm-vk FILE] [--curve bn254|bls12-381] [--ungrouped|--groups FILE]")
   let aggregate := args.contains "--aggregate"
   let compressWrap := args.contains "--compress-wrap"
   let starkShrink := args.contains "--stark-shrink"
@@ -80,16 +94,81 @@ unsafe def main (args : List String) : IO Unit := do
   let compressGLBLSFlag := args.contains "--compress-gl-bls12-381"
   let selectedCount :=
     (if aggregate then 1 else 0) + (if compressWrap then 1 else 0) +
-    (if starkShrink then 1 else 0) +
+    (if starkShrink then 1 else 0) + (if starkShrinkNarrow then 1 else 0) +
+    (if fixedHopPath?.isSome then 1 else 0) +
     (if compressGLFlag then 1 else 0) + (if compressGLBLSFlag then 1 else 0)
   if selectedCount > 1 then
-    throw (IO.userError "--aggregate, --compress-wrap, --stark-shrink, --compress-gl and --compress-gl-bls12-381 select different programs")
+    throw (IO.userError "--aggregate, --compress-wrap, --stark-shrink, --stark-shrink-narrow, --fixed-hop, --compress-gl and --compress-gl-bls12-381 select different programs")
   if ixvmVkPath?.isSome && !aggregate then
     throw (IO.userError "--ixvm-vk requires --aggregate")
   if compressGLBLSFlag && curve == some "bn254" then
     throw (IO.userError "--compress-gl-bls12-381 conflicts with --curve bn254")
   if !compressGLFlag && !compressGLBLSFlag && curve.isSome then
     throw (IO.userError "--curve is only supported with --compress-gl or --compress-gl-bls12-381")
+  if let some vkPath := fixedHopPath? then
+    let vkBytes ← IO.FS.readBinFile vkPath
+    let program := MultiStark.StarkShrinkNarrow.FixedHopKey.program vkBytes
+    let entry := MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+    let digest := MultiStark.hexDigest (reprStr program)
+    if mode == "digest" then
+      IO.println digest
+      return
+    IO.eprintln s!"MultiStark fixed-hop (pred VK {blake3Hex vkBytes}) program {digest}"
+    if mode == "export" || mode == "export-trace" then
+      let trace := mode == "export-trace"
+      IO.eprintln (if trace
+        then "Compiling FixedHop (narrow-tiling) bytecode, circuits and witness population plans..."
+        else "Compiling FixedHop (narrow-tiling) bytecode...")
+      let package ← MultiStark.StarkShrinkNarrow.FixedHopKey.compilePackage vkBytes trace groups
+      let path := (readOutputArg args).getD "/tmp/ix-fixed-hop.ixa"
+      Artifact.write path package
+      IO.eprintln s!"Wrote {path}"
+      return
+    let prepared ← IO.ofExcept (Modules.prepare program [entry])
+    IO.eprintln "Compiling FixedHop (narrow-tiling) bytecode..."
+    let exported ← IO.ofExcept prepared.exportExecution
+    IO.eprintln s!"Exported {exported.bytecode.functions.length} functions."
+    if mode == "check" then return
+    let compiled ← IO.ofExcept (prepared.compileOptimized {})
+    let physical ← IO.ofExcept (Optimized.Physical.prepare compiled.circuit.artifact)
+    let (cfg, _) ← IO.ofExcept
+      (Trace.depthConfig MultiStark.modulus compiled.circuit.inlined.program physical)
+    let snapshot := Optimized.Grouping.Snapshot.capture compiled.circuit.artifact physical cfg
+      (exported.bytecode.functions.map (·.name) ++ exported.bytecode.maps.map (·.name)) groups
+    let path := (readOutputArg args).getD "/tmp/fixed-hop-grouping.json"
+    IO.FS.writeFile path (toJson snapshot).compress
+    IO.eprintln s!"Wrote grouping snapshot {path}"
+    return
+  if starkShrinkNarrow then
+    if mode == "digest" then
+      IO.println MultiStark.StarkShrinkNarrow.compressWrapDigest
+      return
+    IO.eprintln s!"MultiStark stark-shrink-narrow program {MultiStark.StarkShrinkNarrow.compressWrapDigest}"
+    if mode == "export" || mode == "export-trace" then
+      let trace := mode == "export-trace"
+      IO.eprintln (if trace
+        then "Compiling StarkShrinkNarrow bytecode, circuits and witness population plans..."
+        else "Compiling StarkShrinkNarrow bytecode...")
+      let package ← MultiStark.StarkShrinkNarrow.compilePackage trace groups
+      let path := (readOutputArg args).getD "/tmp/ix-stark-shrink-narrow.ixa"
+      Artifact.write path package
+      IO.eprintln s!"Wrote {path}"
+      return
+    let prepared ← IO.ofExcept (Modules.prepare MultiStark.StarkShrinkNarrow.compressWrapProgram [MultiStark.StarkShrinkNarrow.compressWrapEntry])
+    IO.eprintln "Compiling StarkShrinkNarrow bytecode..."
+    let exported ← IO.ofExcept prepared.exportExecution
+    IO.eprintln s!"Exported {exported.bytecode.functions.length} functions."
+    if mode == "check" then return
+    let compiled ← IO.ofExcept (prepared.compileOptimized {})
+    let physical ← IO.ofExcept (Optimized.Physical.prepare compiled.circuit.artifact)
+    let (cfg, _) ← IO.ofExcept
+      (Trace.depthConfig MultiStark.modulus compiled.circuit.inlined.program physical)
+    let snapshot := Optimized.Grouping.Snapshot.capture compiled.circuit.artifact physical cfg
+      (exported.bytecode.functions.map (·.name) ++ exported.bytecode.maps.map (·.name)) groups
+    let path := (readOutputArg args).getD "/tmp/stark-shrink-narrow-grouping.json"
+    IO.FS.writeFile path (toJson snapshot).compress
+    IO.eprintln s!"Wrote grouping snapshot {path}"
+    return
   if let some vkPath := ixvmVkPath? then
     let vkBytes ← IO.FS.readBinFile vkPath
     let digest ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateDigestWithIxvmKey vkBytes)

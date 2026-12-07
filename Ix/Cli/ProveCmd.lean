@@ -67,7 +67,12 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
       | .error e => IO.eprintln s!"--compress: {e}"; return 1
       | .ok zk =>
         let opts : Ix.Cli.CompressCmd.Options :=
-          { stark := some zk, devKeys := p.hasFlag "dev-keys" }
+          { stark := some zk
+            compact := p.hasFlag "compact"
+            devKeys := p.hasFlag "dev-keys"
+            spillDir := (p.flag? "spill-dir").map (·.as! String)
+            oneHop := p.hasFlag "1hop"
+            tiling2Bundle := (p.flag? "tiling2-bundle").map (·.as! String) }
         try
           IO.eprintln s!"Compression will use {← Ix.Cli.CompressCmd.preflight p opts}."
           pure (some opts)
@@ -136,6 +141,10 @@ def proveCmd : Cli.Cmd := `[Cli|
     "skip-proven";      "With --ixes: before executing a leaf, look its claim up in the shard-proof index (`~/.ix/cache/formal-shard-proofs/<claim-digest>`); a recorded proof that decodes, bundles exactly that claim and verifies natively is reused — its address printed, nothing executed — instead of proving again. How a partially proved partition resumes after a refinement. Aggregation always resumes this way."
     "no-index";         "Neither read nor write the shard-proof index (every persisted proof is normally recorded there under its claim digest)."
     "compress" : String; "With --ixe and --ixes: shrink the aggregate root into a transparent STARK, `stark` (v6) or `stark-zk` (hiding v6-zk; `stark-128` and `stark-128-zk` are accepted as aliases), as `ix compress` does, and print the new proof's address after the root's. KZG/SNARK output (`kzg`, `plonk`, `groth16`) is refused: it needs `ix compress --aiur-stages` on the printed root, a legacy pairing endpoint not supported in production."
+    "compact"; "With --compress stark / stark-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8)."
+    "spill-dir" : String; "With --compress stark / stark-zk: directory for disk-backed LDE matrix spilling (overrides IX_SHRINK_SPILL_DIR)."
+    "1hop"; "With --compress stark / stark-zk: use the 1-hop wide compiled-trace-v1 shrinker (~5 MiB) instead of the default multi-hop lean-tiling2-v1 shrinker (~400 KiB)."
+    "tiling2-bundle" : String; "With --compress stark / stark-zk: directory containing the lean-tiling2-v1 multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR and .lake/aiur/tiling2-4hop)."
     "dev-keys"; "With --compress or --ixvm-compiled: allow unpinned development shrinker keys (as `ix compress --dev-keys` does; only `ix verify --dev-keys` accepts the result) or unpinned compiled IxVM artifacts (not production-secure)."
     "max-ram" : Nat;    "Aiur: the whole process's RAM budget in GiB, across all --jobs or --lanes (default: MemTotal less 20%). Pass it only to prove under less, such as a harness's cgroup limit."
 
