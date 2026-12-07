@@ -86,7 +86,7 @@ theorem tokens_eq : Γ.tokens y = (Γ.own.get? y).getD 0 := rfl
 theorem tokens_addOwn (n : Nat) :
     (Γ.addOwn x n).tokens y = if y = x then Γ.tokens x + n else Γ.tokens y := by
   simp only [tokens_eq, addOwn, Src.NatMap.get?_insert]
-  split <;> simp_all [tokens_eq]
+  split <;> simp_all
 theorem ownHas_addOwn (n : Nat) :
     (Γ.addOwn x n).own.contains y = (decide (y = x) || Γ.own.contains y) := by
   simp only [addOwn, Src.NatMap.contains, Src.NatMap.get?_insert]
@@ -195,7 +195,7 @@ theorem ownHas_setImmUniq : (Γ.setImmUniq x).own.contains y = (!decide (y = x) 
   ownHas_setImm Γ x y
 theorem isUniq_setImmUniq : (Γ.setImmUniq x).isUniq y = (decide (y = x) || Γ.isUniq y) := by
   simp only [isUniq, setImmUniq, setImm, Src.NatSet.insert, Src.NatMap.contains,
-    Src.NatMap.get?_insert, Src.NatMap.get?_erase]
+    Src.NatMap.get?_insert]
   split <;> simp_all
 
 @[simp] theorem isImm_setCtor (key : Key.CtorKey) : (Γ.setCtor x key).isImm y = Γ.isImm y := rfl
@@ -444,7 +444,7 @@ theorem clearBorrowedUniq_avoids (Γ : Ctx) (bs : List Bool) (args : List Arg) {
               rw [hw.isImm z, hix] at hi; cases hi
             · exact ih Γ bs hu hi a' hm
           · next hix =>
-            simp only [hix, ↓reduceIte] at hi
+            simp only [hix] at hi
             rcases hm with rfl | hm
             · intro h; cases h
               have hw := clearBorrowedUniq_weaker (Γ.clearUniq z) bs as
@@ -611,7 +611,8 @@ theorem Tokens.take {Γ Γ' : Ctx} {toks : List Var} {x : Var} (h : Tokens Γ to
       · subst hy
         rw [List.count_erase_self, h.count, tokens_eq, hn]
         simp
-      · rw [if_neg hy, List.count_erase_of_ne hy, h.count, tokens_eq]
+      · simp only [hy, ↓reduceIte]
+        rw [List.count_erase_of_ne hy, h.count, tokens_eq]
     · rw [List.length_erase_of_mem hm, ← h.total]
 
 theorem Tokens.addOwn {Γ : Ctx} {toks : List Var} (h : Tokens Γ toks) (x : Var) :
@@ -638,12 +639,10 @@ theorem count_filter_ne (x : Var) : ∀ (zs : List Var) (y : Var),
       · have hzy : (z == y) = false := beq_eq_false_iff_ne.mpr (fun h => hy h.symm)
         simp [hy, hzy]
     · have hf : (z :: zs).filter (fun w => w != x) = z :: zs.filter (fun w => w != x) := by
-        simp [List.filter_cons, hz]
+        simp [hz]
       rw [hf, List.count_cons, ih, List.count_cons]
       by_cases hy : y = x
-      · have hzy : (z == y) = false := by
-          simp only [beq_eq_false_iff_ne]; intro he; exact hz (he.trans hy)
-        simp [hy, hzy, hz]
+      · simp [hy, hz]
       · simp [hy]
 
 theorem length_filter_ne (x : Var) : ∀ (zs : List Var),
@@ -659,7 +658,7 @@ theorem length_filter_ne (x : Var) : ∀ (zs : List Var),
       simp only [beq_self_eq_true, ↓reduceIte, List.length_cons]
       omega
     · have hf : (z :: zs).filter (fun w => w != x) = z :: zs.filter (fun w => w != x) := by
-        simp [List.filter_cons, hz]
+        simp [hz]
       have hzx : (z == x) = false := by simpa using hz
       rw [hf, List.count_cons, hzx]
       simp only [Bool.false_eq_true, ↓reduceIte, List.length_cons]
@@ -672,18 +671,16 @@ theorem count_nodup {y : Var} : ∀ {xs : List Var}, xs.Nodup → xs.count y = i
     rw [List.count_cons, count_nodup hn.2]
     by_cases hy : y = z
     · subst hy
-      have h0 : (y == y) = true := beq_self_eq_true y
-      rw [h0, if_neg hn.1, if_pos List.mem_cons_self]
-      simp
+      simp [hn.1]
     · have hzy : (z == y) = false := beq_eq_false_iff_ne.mpr (fun h => hy h.symm)
       rw [hzy]
       by_cases hm : y ∈ zs
-      · rw [if_pos hm, if_pos (List.mem_cons_of_mem _ hm)]; rfl
+      · simp [hm]
       · have hm' : y ∉ z :: zs := by
           intro h; rcases List.mem_cons.mp h with h | h
           · exact hy h
           · exact hm h
-        rw [if_neg hm, if_neg hm']; rfl
+        simp [hm, hm']
 
 theorem Tokens.setImm {Γ : Ctx} {toks : List Var} (h : Tokens Γ toks) (x : Var) :
     Tokens (Γ.setImm x) (toks.filter (fun y => y != x)) := by
@@ -762,10 +759,10 @@ theorem tokens_ofList {xs : List Var} (hn : xs.Nodup) (y : Var) :
     (({ own := Src.NatMap.ofList (xs.map (·, 1)) } : Ctx)).tokens y = if y ∈ xs then 1 else 0 := by
   have hk : ((xs.map (·, 1)).map (·.1)).Nodup := by rw [map_fst_pairs]; exact hn
   by_cases hy : y ∈ xs
-  · rw [if_pos hy, tokens_eq]
+  · simp only [hy, ↓reduceIte, tokens_eq]
     rw [Src.NatMap.get?_ofList hk (x := 1) (by simpa using hy)]
     rfl
-  · rw [if_neg hy, tokens_eq]
+  · simp only [hy, ↓reduceIte, tokens_eq]
     rw [Src.NatMap.get?_ofList_none hk (by rw [map_fst_pairs]; exact hy)]
     rfl
 

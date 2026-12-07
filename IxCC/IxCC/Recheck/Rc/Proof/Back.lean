@@ -106,7 +106,7 @@ theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backen
         ((a.linkedAt D s).rootCall (rootOf a r fn sym) ns v.2.bytes k).map
           fun v' => (a.linked D).observe (rootOf a r fn sym) v'.1 v'.2)
       ?_ (fun k => by simp [Rt.Loaded.call, hws, Front.loaded, Rt.Loaded.ofLowered, model]; rfl)
-      (fun k => by rw [X86.LinkedAt.call, if_pos h64] <;> rfl)
+      (fun k => by simp only [X86.LinkedAt.call, h64, ↓reduceIte]; rfl)
     refine Sim.bind_const hinit' (call_mono _ _ _ _ _) hsim₀ hmono fun ⟨wv, m⟩ hl => ?_
     have hinv : EntryInv { xl with main := fn } bcfg.reps ((D.withSite s).core (ns.map UInt64.ofNat) m.bytes)
         (D.withSite s).ret ws mem' D.ctx :=
@@ -131,7 +131,7 @@ theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backen
           ((a.linked D).initCall k).bind fun v =>
             ((a.linkedAt D s).rootCall (rootOf a r fn sym) ns v.2.bytes k).map
               fun v' => (a.linked D).observe (rootOf a r fn sym) v'.1 v'.2 :=
-        fun k => by rw [X86.LinkedAt.call, if_pos h64] <;> rfl
+        fun k => by simp only [X86.LinkedAt.call, h64, ↓reduceIte]; rfl
       obtain ⟨k₀, hr₀⟩ := hsim₀.forward 0 (by rw [hinit']; simp)
       rw [hinit'] at hr₀
       change Result.Refines _ _ ((a.linked D).initCall k₀) at hr₀

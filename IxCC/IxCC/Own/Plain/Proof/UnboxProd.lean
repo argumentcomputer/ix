@@ -589,7 +589,7 @@ private theorem unpackJRel_after {p : Nat} {c : CtorInfo} {base : Nat} {ws : Lis
   | true =>
     have hrec2 : e₂.isRec = true := he.isRec_eq.trans hrec
     simp only [hrec2, ↓reduceIte]
-    exact .cons { he with charged_eq := rfl, isRec_eq := by simp [hrec2] } hJ
+    exact .cons { he with charged_eq := rfl, isRec_eq := by simp } hJ
   | false =>
     have hrec2 : e₂.isRec = false := he.isRec_eq.trans hrec
     simp only [hrec2, Bool.false_eq_true, ↓reduceIte]
@@ -1579,7 +1579,7 @@ private theorem rewriteJRel_after {specs : List Spec} {e₁ e₂ : JEntry} {J₁
   | true =>
     have hrec2 : e₂.isRec = true := he.isRec_eq.trans hrec
     simp only [hrec2, ↓reduceIte]
-    exact .cons { he with charged_eq := rfl, isRec_eq := by simp [hrec2] } hJ
+    exact .cons { he with charged_eq := rfl, isRec_eq := by simp } hJ
   | false =>
     have hrec2 : e₂.isRec = false := he.isRec_eq.trans hrec
     simp only [hrec2, Bool.false_eq_true, ↓reduceIte]

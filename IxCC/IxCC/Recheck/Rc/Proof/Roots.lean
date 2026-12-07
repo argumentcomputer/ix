@@ -51,7 +51,7 @@ theorem run_roots {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
         at accepted
       cases symbols : Recheck.checkSymbols stacked.exports with
       | error error => rw [symbols] at accepted; cases accepted
-      | ok unit =>
+      | ok _ =>
         rw [symbols] at accepted
         simp only [bind, Except.bind] at accepted
         cases finished : Backend.finish xl.main stacked program exports

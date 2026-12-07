@@ -36,15 +36,15 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
       cases hanf : Recheck.anfOf c.base src lam with
       | error e => rw [hanf] at accepted; cases accepted
       | ok anf =>
-        simp only [hanf, bind, Except.bind] at accepted
+        simp only [hanf] at accepted
         cases hfir : Fir.lower anf with
         | error e => rw [hfir] at accepted; cases accepted
         | ok rawFir =>
-          simp only [hfir, Except.mapError, bind, Except.bind] at accepted
+          simp only [hfir] at accepted
           cases hown : Own.Plain.Certificate.admit (Own.Plain.FirOpt.run rawFir) c.own with
           | error e => rw [hown] at accepted; cases accepted
           | ok own =>
-            simp only [hown, Except.mapError, bind, Except.bind] at accepted
+            simp only [hown] at accepted
             cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run rawFir) own.bodies with
             | none => rw [hgen] at accepted; cases accepted
             | some candidate₀ =>
@@ -54,20 +54,18 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
               cases hscope : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
               | false => simp [hscope] at accepted
               | true =>
-                simp only [hscope, Bool.true_eq_false, ↓reduceIte, pure, Except.pure,
-                  bind, Except.bind] at accepted
+                simp only [hscope, ↓reduceIte, pure, Except.pure] at accepted
                 cases hparams : Recheck.checkParams cfg candidate.base
                     (candidate.base.exports.zipIdx.map fun (f, i) => (i, f)) with
                 | error e => rw [hparams] at accepted; cases accepted
-                | ok unit =>
-                  cases unit
-                  simp only [hparams, bind, Except.bind] at accepted
+                | ok u =>
+                  cases u
+                  simp only [hparams] at accepted
                   cases hnative : Cfg.Rc.Public.lowerAuto { names := cfg.names }
                       (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
                   | error e => rw [hnative] at accepted; cases accepted
                   | ok lowered =>
-                    simp only [hnative, Except.mapError, bind, Except.bind,
-                      pure, Except.pure, Except.ok.injEq] at accepted
+                    simp only [hnative, Except.ok.injEq] at accepted
                     subst accepted
                     refine ⟨rfl, ⟨st, herase⟩, hanf, ⟨rawFir, hfir, rfl⟩, hown, ?_, hscope⟩
                     rw [← hlayout]
