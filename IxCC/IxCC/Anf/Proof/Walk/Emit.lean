@@ -86,9 +86,9 @@ theorem applyN_exact_call {k N : Nat} {body : Exp} {ws0 ws : List Val} (hlt : ws
     have hall : (ws0 ++ w :: rest).length = N := by simp; omega
     have hn : ¬ (ws0.length + (w :: rest).length < N) := by simp; omega
     rw [applyN_clos]
-    simp only [if_pos hlt, if_neg hn]
+    simp only [ite_eq_left hlt, ite_eq_right hn]
     unfold callVal
-    rw [if_pos (by rw [hall, hgd])]
+    rw [ite_eq_left (by rw [hall, hgd])]
     cases k with
     | zero => rfl
     | succ k =>
@@ -109,9 +109,9 @@ theorem applyN_over_call {k N : Nat} {body : Exp} {ws0 ws : List Val} (hlt : ws0
     have htl : ((ws0 ++ w :: rest).take N).length = gd.ps.length := by
       rw [List.length_take, hgd]; simp; omega
     rw [applyN_clos]
-    simp only [if_pos hlt, if_neg hn]
+    simp only [ite_eq_left hlt, ite_eq_right hn]
     unfold callVal
-    rw [if_pos htl]
+    rw [ite_eq_left htl]
     cases k with
     | zero => rfl
     | succ k => simp only [later_succ, enter, List.append_nil, hb]
@@ -124,7 +124,7 @@ theorem applyN_under {k N : Nat} {ρ : List Val} {body : Exp} {got vs : List Val
   | cons v rest =>
     rw [applyN_clos]
     have h1 : got.length < N := by simp at hlt; omega
-    simp only [h1, if_true, hlt]
+    simp only [h1, ite_true, hlt]
 
 variable {Valid : Cfg → List Val → List Val → List (Val × Val) → Prop} {Xc : Nat → List Val → Exp → Exp → Prop} {C : Cfg}
 

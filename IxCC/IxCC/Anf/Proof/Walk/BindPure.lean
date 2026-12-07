@@ -176,7 +176,7 @@ theorem walkBind_proj (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
             obtain ⟨wsw, rfl, hpw⟩ := structural.invCon c'' fsv w hvw
             simp only [Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hwc
             obtain ⟨rfl, rfl⟩ := hwc
-            simp only [projVal, if_true] at hu
+            simp only [projVal, ite_true] at hu
             cases hfi : fsv[i]? with
             | none => rw [hfi] at hu; cases hu
             | some u' =>

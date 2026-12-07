@@ -41,17 +41,17 @@ theorem sum_insert (w : Nat → Nat) (seen : Src.NatMap Unit) (g : Nat) (hg : se
     simp only [contains_insert] at ih
     by_cases hx : x = g
     · subst hx
-      rw [if_neg hn.1] at ih
-      simp only [decide_true, Bool.true_or, if_true, true_or, hg, Bool.false_eq_true, if_false]
+      rw [ite_eq_right hn.1] at ih
+      simp only [decide_true, Bool.true_or, ite_true, true_or, hg, Bool.false_eq_true, ite_false]
       omega
     · have hx' : decide (x = g) = false := by simpa using hx
       simp only [hx', Bool.false_or]
       by_cases hgl : g ∈ l
-      · rw [if_pos hgl] at ih
-        rw [if_pos (Or.inr hgl)]
+      · rw [ite_eq_left hgl] at ih
+        rw [ite_eq_left (Or.inr hgl)]
         omega
-      · rw [if_neg hgl] at ih
-        rw [if_neg (fun (h : g = x ∨ g ∈ l) => h.elim (fun e => hx e.symm) hgl)]
+      · rw [ite_eq_right hgl] at ih
+        rw [ite_eq_right (fun (h : g = x ∨ g ∈ l) => h.elim (fun e => hx e.symm) hgl)]
         omega
 
 theorem unseen_insert {P : Program} (hb : P.GlobalsBelow) {g : GlobalId} {seen : Src.NatMap Unit}
@@ -59,8 +59,8 @@ theorem unseen_insert {P : Program} (hb : P.GlobalsBelow) {g : GlobalId} {seen :
   unfold unseen
   have hs := sum_insert (fun x => (refsOf P x).length) seen g hg (List.range P.size) List.nodup_range
   by_cases hlt : g < P.size
-  · rw [if_pos (List.mem_range.2 hlt)] at hs; exact hs
-  · rw [if_neg (by simpa using hlt)] at hs
+  · rw [ite_eq_left (List.mem_range.2 hlt)] at hs; exact hs
+  · rw [ite_eq_right (by simpa using hlt)] at hs
     have : refsOf P g = [] := by
       unfold refsOf
       cases h : P.global? g with
@@ -70,12 +70,12 @@ theorem unseen_insert {P : Program} (hb : P.GlobalsBelow) {g : GlobalId} {seen :
 
 theorem reach_seen {P : Program} {fuel : Nat} {g : GlobalId} {todo : List GlobalId} {seen : Src.NatMap Unit}
     (hg : seen.contains g = true) : reach P (fuel + 1) (g :: todo) seen = reach P fuel todo seen := by
-  simp only [reach, hg, if_true]
+  simp only [reach, hg, ite_true]
 
 theorem reach_unseen {P : Program} {fuel : Nat} {g : GlobalId} {todo : List GlobalId} {seen : Src.NatMap Unit}
     (hg : seen.contains g = false) :
     reach P (fuel + 1) (g :: todo) seen = reach P fuel (refsOf P g ++ todo) (seen.insert g ()) := by
-  simp only [reach, hg, Bool.false_eq_true, if_false]
+  simp only [reach, hg, Bool.false_eq_true, ite_false]
   cases hgg : P.global? g <;> simp [refsOf, hgg]
 
 /-- **`reach` is complete** with enough fuel: the result contains what was

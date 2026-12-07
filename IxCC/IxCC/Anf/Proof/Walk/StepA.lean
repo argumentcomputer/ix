@@ -101,7 +101,7 @@ theorem branch_sim {here : Here} {k : Kont} {body : Here → Kont → Walk.M Exp
     have hJ0 : J' <:+ JClo.mk ρ' J' 1 jb false :: J' := List.suffix_cons _ _
     have hKT : KT Q (.jump here.dj) (JClo.mk ρ' J' 1 jb false :: J') =
         some fun w k => jumpTo Q k (JClo.mk ρ' J' 1 jb false) [w] := by
-      simp only [KT, hdj, List.length_cons, Nat.lt_succ_self, if_true]
+      simp only [KT, hdj, List.length_cons, Nat.lt_succ_self, ite_true]
       rw [show J'.length + 1 - 1 - J'.length = 0 by omega]; rfl
     refine (hbody _ _ e s1 s2 _ h2 rfl rfl (by simp [hdj]) hJ0 ⟨_, hKT⟩ (.inl rfl) ?_).congr
       (fun _ => rfl) (fun k => eval_join' Q k ρ' J' 1 false jb e)

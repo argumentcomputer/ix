@@ -30,7 +30,7 @@ theorem filterMap_getElem? {α β : Type} {f : α → Option β} : ∀ {l : List
 theorem zipIdx_keys {α : Type} (l : List α) : (l.zipIdx.map fun p => (p.2, p.1)).map (·.1) = List.range l.length := by
   apply List.ext_getElem?
   intro j
-  simp only [List.map_map, List.getElem?_map, List.getElem?_zipIdx, List.getElem?_range]
+  simp only [List.map_map, List.getElem?_map, List.getElem?_zipIdx]
   by_cases hj : j < l.length
   · simp [hj]
   · simp [hj]
