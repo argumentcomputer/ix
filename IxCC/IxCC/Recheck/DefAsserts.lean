@@ -456,6 +456,58 @@ def produceStackWitness (P : Lir.Program) (frames : List Xv.Stacking.FrameLayout
 
 /-! ## Top-level `EM-0` checker for compiled artifacts -/
 
+/-- Plain-RC ownership witness bundled into `CheckCtx` for:
+1. O1 written-contract verification (`Own.Plain.writtenHonouredE`, DO-25), and
+2. O2 semantic `@[no_rc]` verification (`Own.Plain.checkSemanticNoRcE`, T3 / D-P1b)
+   for functions carrying `@[no_rc]` (and NOT `@[no_alloc]`, which remains strictly
+   allocation- and free-free per D-P1c). -/
+structure RcOwnCtx where
+  /-- Contract-enriched `Fir.Program` (preserving written `@borrowed`/`@unique` modes). -/
+  fir : Fir.Program
+  /-- Checked `Own.Plain.Program` admitted on the plain-RC route. -/
+  own : Own.Plain.Program
+  /-- LIR runtime procedures performing *dynamic* RC operations (`inc`, `isUnique`, dynamic
+  `reset`/`reuse`, `ensureUnique`, counted array ops) — forbidden even under semantic `@[no_rc]`. -/
+  dynRcProcs : List Lir.FunId := []
+
+/-- All `Cfg` function IDs whose source constant carries `@[no_rc]` or `@[no_alloc]`. -/
+def semanticNoRcSet (cfg : Cfg.Program) (asserts : NatMap _root_.Ixon.DefAsserts) : Src.NatSet :=
+  cfg.funList.foldl (fun s (f, fd) =>
+    match (funAsserts asserts fd).alloc with
+    | .noRc | .noAlloc => Src.NatSet.insert s f
+    | .unrestricted => s) .leaf
+
+/-- Whether LIR function `g` is or calls a dynamic RC runtime procedure (`dynRcProcs`). -/
+def funcHasDynRc (dynRcProcs : List Lir.FunId) (P : Lir.Program) (g : Lir.FunId) : Bool :=
+  match P.funcs[g]? with
+  | some fn => dynRcProcs.contains g || lirHasRcCall dynRcProcs fn
+  | none => true
+
+/-- Certified semantic `@[no_rc]` gate (O2, T3 / D-P1b) over a closed LIR call-graph reach
+set `reach` from `f`:
+1. `reach` is closed in `P` and contains `f`;
+2. NO reachable function invokes or is any dynamic RC runtime procedure (`dynRcProcs`);
+3. Every reachable user function (`g < cfgSize`) is marked in `noRcFuns` (`@[no_rc]`/`@[no_alloc]`);
+4. The ownership map passes `Own.Plain.checkSemanticNoRcE` over `noRcFuns` under deterministically
+   inferred deep-uniqueness signatures (`inferDeepAuto`), certifying `checkDeepOwnedHonoured`
+   (deep uniqueness `dun ⊆ uniq` + `writtenHonoured`), zero `.inc`, zero `.ensureUnique`,
+   every `.dec` on `dun`, every `.reset` on `dun` with `uniq = true`, every `.reuse`/`dropSlot`
+   static-unique, and call-graph closure under `noRcFuns`. -/
+def checkSemanticNoRcGate (cfgSize : Nat) (rcOwn : RcOwnCtx) (noRcFuns : Src.NatSet)
+    (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) : Except String Unit := do
+  unless checkReachClosed P f reach do
+    throw "call graph is not closed"
+  match reach.find? (funcHasDynRc rcOwn.dynRcProcs P) with
+  | some g => throw s!"function {g} calls a dynamic RC runtime procedure"
+  | none => pure ()
+  match reach.find? (fun g => g < cfgSize && !noRcFuns.contains g) with
+  | some g => throw s!"function {g} is reachable from @[no_rc] function {f} without @[no_rc]"
+  | none => pure ()
+  let (duns, jUniqsMap, jDunsMap) :=
+    Own.Plain.inferDeepAuto rcOwn.fir rcOwn.own.bodies rcOwn.own.borrows rcOwn.own.uniqs
+  Own.Plain.checkSemanticNoRcE rcOwn.fir rcOwn.own.bodies noRcFuns
+    rcOwn.own.borrows rcOwn.own.uniqs duns jUniqsMap jDunsMap
+
 /-- Context bundled for checking all `DefAsserts` on a compiled program. -/
 structure CheckCtx where
   cfg : Cfg.Program
@@ -471,6 +523,9 @@ structure CheckCtx where
   (`countCfg`: the certified RC array route's, with the count markers the lowering emits no
   code for already replaced by what it emits). `cfg` stays the one the erasure check reads. -/
   countCfg : Option Cfg.Program := none
+  /-- Optional plain-RC ownership context for O1 written-contract verification and O2 semantic
+  `@[no_rc]` checking (`ctxOfRcFront` populates this; zero-RC/immortal routes leave it `none`). -/
+  rcOwn : Option RcOwnCtx := none
 
 /-- The Cfg program the `@[no_rc]`/`@[no_alloc]` checks read. -/
 def CheckCtx.rcCfg (ctx : CheckCtx) : Cfg.Program := ctx.countCfg.getD ctx.cfg
@@ -515,9 +570,12 @@ def firstViolation (ctx : CheckCtx) (alloc : Bool) (reach : List Lir.FunId) : St
   | some g => violationReason ctx alloc g
   | none => "the call graph is not closed"
 
-/-- Enforce a single function `f`'s decoded `DefAsserts` (`a`). -/
+/-- Enforce a single function `f`'s decoded `DefAsserts` (`a`). For `@[no_rc]` (and NOT
+`@[no_alloc]`, which strictly forbids both allocations and frees per D-P1c), accepts either
+syntactic RC-freedom (`checkNoRc`) or certified semantic `@[no_rc]` (`checkSemanticNoRcGate`)
+when a plain-RC ownership witness `ctx.rcOwn` is present. -/
 def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts)
-    (witness? : Option StackWitness := none) : Except Err Unit := do
+    (witness? : Option StackWitness := none) (noRcFuns : Src.NatSet := .leaf) : Except Err Unit := do
   if a == ({} : _root_.Ixon.DefAsserts) then
     return ()
   let some reach := computeReach ctx.lir f
@@ -526,10 +584,21 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
   match a.alloc with
   | .unrestricted => pure ()
   | .noRc =>
-    unless checkNoRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir f reach do
-      throw { stage := .rt, code := "assert.no_rc",
-              message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
-                {firstViolation ctx false reach})" }
+    if checkNoRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir f reach then
+      pure ()
+    else
+      match ctx.rcOwn with
+      | some rcOwn =>
+        match checkSemanticNoRcGate ctx.cfg.size rcOwn noRcFuns ctx.lir f reach with
+        | .ok () => pure ()
+        | .error semMsg =>
+          throw { stage := .rt, code := "assert.no_rc",
+                  message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
+                    {firstViolation ctx false reach}; semantic check: {semMsg})" }
+      | none =>
+        throw { stage := .rt, code := "assert.no_rc",
+                message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
+                  {firstViolation ctx false reach})" }
   | .noAlloc =>
     unless checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach do
       throw { stage := .rt, code := "assert.no_alloc",
@@ -551,11 +620,12 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
 /-- Enforce all `DefAsserts` across every function of `ctx.cfg` (structural on
 the function list, `D17`). -/
 def checkAllLoop (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
-    (witness? : Option StackWitness) : List (Lir.FunId × Cfg.Fun) → Except Err Unit
+    (witness? : Option StackWitness) (noRcFuns : Src.NatSet := semanticNoRcSet ctx.cfg asserts) :
+    List (Lir.FunId × Cfg.Fun) → Except Err Unit
   | [] => pure ()
   | (f, fd) :: rest => do
-    checkFunAsserts ctx f (funAsserts asserts fd) witness?
-    checkAllLoop ctx asserts witness? rest
+    checkFunAsserts ctx f (funAsserts asserts fd) witness? noRcFuns
+    checkAllLoop ctx asserts witness? noRcFuns rest
 
 /-- Whether a pre-ANF `Lam.Term` body is inherently `.trap` (under any leading lambdas/ticks). -/
 def lamBodyIsTrap : Lam.Term → Bool
@@ -615,12 +685,20 @@ def checkPreAnfAsserts (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts
         | none => (surv, stub)) (.leaf, .leaf)
     checkPreAnfLoop L asserts surviving stubbed reach
 
-/-- Enforce decoded Ixon v5 `DefAsserts` over a `CheckCtx` (both pre-ANF survival
-of annotated constants and post-lowering RC/allocation/stack checks). -/
+/-- Enforce decoded Ixon v5 `DefAsserts` and (on plain-RC routes carrying `ctx.rcOwn`)
+written `@borrowed`/`@unique` contracts (`Own.Plain.writtenHonouredE`, DO-25) over a
+`CheckCtx` (both pre-ANF survival of annotated constants and post-lowering RC/allocation/stack
+checks). -/
 def check (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
     (witness? : Option StackWitness := none) : Except Err Unit := do
+  match ctx.rcOwn with
+  | some rcOwn =>
+    (Own.Plain.writtenHonouredE rcOwn.fir rcOwn.own.borrows rcOwn.own.uniqs).mapError
+      fun message => { stage := .cert, code := "assert.contract.written", message }
+  | none => pure ()
   checkPreAnfAsserts ctx asserts
-  checkAllLoop ctx asserts witness? ctx.cfg.funList
+  let noRcFuns := semanticNoRcSet ctx.cfg asserts
+  checkAllLoop ctx asserts witness? noRcFuns ctx.cfg.funList
 
 /-- Build a `CheckCtx` for a Phase 1 `Recheck.Artifact` and its frame layouts
 (defaulting to `Xv.Stacking.produce art.xl` when `frames?` is `none`). -/
@@ -839,6 +917,19 @@ def elideRawActions (L : Cfg.Rc.Raw.ArrLayout) (actions : NatMap Cfg.Rc.ActionTa
   Src.NatMap.ofList (actions.toList.map fun (f, tbl) =>
     (f, Src.NatMap.ofList (tbl.toList.filter fun (_, a) => !countElided L uniqSets f a)))
 
+/-- Dynamic RC runtime procedure IDs for a plain-RC `Recheck.RcReplay.Front` — procedures
+that perform dynamic reference counting (`inc`, `isUnique`, dynamic `reset`/`reuse`,
+`ensureUnique`, counted array ops) and remain strictly forbidden even under semantic `@[no_rc]`. -/
+def dynRcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId :=
+  let layout := front.layout
+  let ctorIdxs := List.range layout.ctors.length
+  if front.fir.hasArrPrim then
+    (arrayRcProcIds layout front.drop).1.filter fun p =>
+      p != layout.decWrapper && p != layout.decProc && p != front.drop
+  else
+    [layout.incWrapper, layout.incProc, layout.isUniqueProc] ++
+    ctorIdxs.flatMap fun i => [layout.resetWrapper i, layout.reuseWrapper i]
+
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Front` paired with a
 target `Lir.Program` (`front.lowered.program` or an optimized `optLir`) and
 frame layouts, dispatching on `front.fir.hasArrPrim` via `rcProcIds`. On the array route the count
@@ -859,7 +950,11 @@ def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
     lir
     frames
     lam := some front.lam
-    countCfg := if front.fir.hasArrPrim then some (elideRawCfg L front.cfg.base uniqSets) else none }
+    countCfg := if front.fir.hasArrPrim then some (elideRawCfg L front.cfg.base uniqSets) else none
+    rcOwn := some {
+      fir := Own.Plain.enrichWrittenContracts front.src front.fir
+      own := front.own
+      dynRcProcs := dynRcProcIds front } }
 
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
 frame layouts (identifying all RC, allocation, and array/reuse runtime
@@ -1126,5 +1221,132 @@ theorem stackWitness_no_nontail_cycle {P : Lir.Program} {frames : List Xv.Stacki
   obtain ⟨bg, bg', hbg, hbg', hle⟩ := stackWitness_depth_bound hw hrg hcyc
   rw [hbg] at hbg'; cases hbg'
   omega
+
+/-- **Soundness of semantic `@[no_rc]` gate (`checkSemanticNoRcGate`, O2 / T3)**:
+when `checkSemanticNoRcGate` accepts, NO function transitively reachable from `f` in `P`
+invokes any dynamic RC runtime procedure (`dynRcProcs`), every reachable user function
+(`g < cfgSize`) is in `noRcFuns`, and the whole-program ownership map passes
+`Own.Plain.checkSemanticNoRc` under `inferDeepAuto` (which itself guarantees
+`checkDeepOwnedHonoured`, `writtenHonoured`, zero `.inc`/`.ensureUnique`, static-unique
+`reset`/`reuse`/`dropSlot`, and static deep drops of `dun` values). -/
+theorem checkSemanticNoRcGate_sound {cfgSize : Nat} {rcOwn : RcOwnCtx} {noRcFuns : Src.NatSet}
+    {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
+    (h : checkSemanticNoRcGate cfgSize rcOwn noRcFuns P f reach = .ok ()) :
+    (∀ g, Reach P f g → funcHasDynRc rcOwn.dynRcProcs P g = false) ∧
+    (∀ g, Reach P f g → g < cfgSize → noRcFuns.contains g = true) ∧
+    (let (duns, jUniqsMap, jDunsMap) :=
+      Own.Plain.inferDeepAuto rcOwn.fir rcOwn.own.bodies rcOwn.own.borrows rcOwn.own.uniqs
+     Own.Plain.checkSemanticNoRc rcOwn.fir rcOwn.own.bodies noRcFuns
+      rcOwn.own.borrows rcOwn.own.uniqs duns jUniqsMap jDunsMap = true) := by
+  unfold checkSemanticNoRcGate at h
+  simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+  cases hcl : checkReachClosed P f reach with
+  | false => simp [hcl] at h
+  | true =>
+    simp only [hcl, ↓reduceIte] at h
+    cases hdyn : reach.find? (funcHasDynRc rcOwn.dynRcProcs P) with
+    | some g => simp [hdyn] at h
+    | none =>
+      simp only [hdyn] at h
+      cases husr : reach.find? (fun g => g < cfgSize && !noRcFuns.contains g) with
+      | some g => simp [husr] at h
+      | none =>
+        simp only [husr] at h
+        refine ⟨?_, ?_, ?_⟩
+        · intro g hrg
+          have hmem := reach_mem_of_closed hcl hrg
+          have hnf := List.find?_eq_none.mp hdyn g hmem
+          simpa using hnf
+        · intro g hrg hlt
+          have hmem := reach_mem_of_closed hcl hrg
+          have hnf := List.find?_eq_none.mp husr g hmem
+          simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hnf
+          cases hc : noRcFuns.contains g with
+          | true => rfl
+          | false => exact absurd ⟨hlt, hc⟩ hnf
+        · dsimp only
+          simp only [Own.Plain.checkSemanticNoRc, h, Except.isOk, Except.toBool]
+
+/-- **O1 Written-contract soundness of `DefAsserts.check`**: whenever `DefAsserts.check`
+accepts a plain-RC context carrying `ctx.rcOwn = some rcOwn`, every written `@borrowed`
+and `@unique` mode contract in `rcOwn.fir` is honoured (`Own.Plain.writtenHonoured = true`). -/
+theorem check_writtenHonoured {ctx : CheckCtx} {asserts : NatMap _root_.Ixon.DefAsserts}
+    {witness? : Option StackWitness} {rcOwn : RcOwnCtx}
+    (h : check ctx asserts witness? = .ok ()) (hown : ctx.rcOwn = some rcOwn) :
+    Own.Plain.writtenHonoured rcOwn.fir rcOwn.own.borrows rcOwn.own.uniqs = true := by
+  unfold check at h
+  rw [hown] at h
+  simp only [bind, Except.bind, Except.mapError] at h
+  cases hw : Own.Plain.writtenHonouredE rcOwn.fir rcOwn.own.borrows rcOwn.own.uniqs with
+  | error e => simp [hw] at h
+  | ok u => simp [Own.Plain.writtenHonoured, hw, Except.isOk, Except.toBool]
+
+/-- **Soundness of `checkFunAsserts` on `@[no_rc]`**: acceptance guarantees EITHER
+syntactic RC-freedom (`∀ g, Reach → funcHasRc = false`) OR certified semantic `@[no_rc]`
+(`checkSemanticNoRcGate_sound`: zero dynamic RC procs reachable, every reachable user
+function in `noRcFuns`, and `Own.Plain.checkSemanticNoRc = true`). -/
+theorem checkFunAsserts_noRc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
+    {witness? : Option StackWitness} {noRcFuns : Src.NatSet}
+    (h : checkFunAsserts ctx f a witness? noRcFuns = .ok ()) (ha : a.alloc = .noRc) :
+    (∀ g, Reach ctx.lir f g → funcHasRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir g = false) ∨
+    (∃ rcOwn, ctx.rcOwn = some rcOwn ∧
+      (∀ g, Reach ctx.lir f g → funcHasDynRc rcOwn.dynRcProcs ctx.lir g = false) ∧
+      (∀ g, Reach ctx.lir f g → g < ctx.cfg.size → noRcFuns.contains g = true) ∧
+      (let (duns, jUniqsMap, jDunsMap) :=
+        Own.Plain.inferDeepAuto rcOwn.fir rcOwn.own.bodies rcOwn.own.borrows rcOwn.own.uniqs
+       Own.Plain.checkSemanticNoRc rcOwn.fir rcOwn.own.bodies noRcFuns
+        rcOwn.own.borrows rcOwn.own.uniqs duns jUniqsMap jDunsMap = true)) := by
+  unfold checkFunAsserts at h
+  have hne : (a == ({} : _root_.Ixon.DefAsserts)) = false := by
+    cases a with
+    | mk alloc bs =>
+      simp only at ha
+      subst ha
+      rfl
+  simp only [hne, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure,
+    throw, throwThe, MonadExceptOf.throw] at h
+  cases hreach : computeReach ctx.lir f with
+  | none => simp [hreach] at h
+  | some reach =>
+    simp only [hreach, ha] at h
+    cases hsyn : checkNoRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir f reach with
+    | true => exact Or.inl (checkNoRc_sound hsyn)
+    | false =>
+      simp only [hsyn, Bool.false_eq_true, ↓reduceIte] at h
+      cases hown : ctx.rcOwn with
+      | none => simp [hown] at h
+      | some rcOwn =>
+        simp only [hown] at h
+        cases hsem : checkSemanticNoRcGate ctx.cfg.size rcOwn noRcFuns ctx.lir f reach with
+        | error e => simp [hsem] at h
+        | ok u =>
+          cases u
+          exact Or.inr ⟨rcOwn, rfl, checkSemanticNoRcGate_sound hsem⟩
+
+/-- **Soundness of `checkFunAsserts` on `@[no_alloc]` (D-P1c)**: `@[no_alloc]` NEVER takes
+the semantic `@[no_rc]` path — acceptance strictly guarantees zero RC operations AND zero
+allocations/frees across the entire transitive call graph `Reach(f)`. -/
+theorem checkFunAsserts_noAlloc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
+    {witness? : Option StackWitness} {noRcFuns : Src.NatSet}
+    (h : checkFunAsserts ctx f a witness? noRcFuns = .ok ()) (ha : a.alloc = .noAlloc) :
+    ∀ g, Reach ctx.lir f g →
+      funcHasRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir g = false ∧
+      funcHasAlloc ctx.rcCfg ctx.allocProcs ctx.lir g = false := by
+  unfold checkFunAsserts at h
+  have hne : (a == ({} : _root_.Ixon.DefAsserts)) = false := by
+    cases a with
+    | mk alloc bs =>
+      simp only at ha
+      subst ha
+      rfl
+  simp only [hne, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure,
+    throw, throwThe, MonadExceptOf.throw] at h
+  cases hreach : computeReach ctx.lir f with
+  | none => simp [hreach] at h
+  | some reach =>
+    simp only [hreach, ha] at h
+    cases hna : checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach with
+    | false => simp [hna] at h
+    | true => exact checkNoAlloc_sound hna
 
 end IxCC.Recheck.DefAsserts

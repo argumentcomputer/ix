@@ -7,6 +7,8 @@ import IxCC.Own.Plain.Proof.NoRcEval
 import IxCC.Cfg.Rc.Proof.Deep.ControlSteps
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.Rc.RawReplay
+import IxCC.Recheck.OptReplayCore
+import IxCC.Recheck.Proof.DefAssertsNoRc
 
 /-! # Ownership Contracts (O1), Deep Uniqueness & Semantic `@[no_rc]` Tests (O2, A1–A4)
 
@@ -738,5 +740,273 @@ private def mismatchedArityResetBody : Code :=
 -- and `.reset` with dead fields `[none, none]` IS accepted by `checkNoRcCode` (`PureFreeDrop`).
 #guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [true] [true])
   sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
+
+/-! ## Live CLI / `DefAsserts` / `--rc on --opt` Acceptance Gates (O1, O2, A1, A2, A4, `checkOwnJsonLimits`) -/
+
+/-- info: 'IxCC.Own.Plain.FirOpt.run_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.FirOpt.run_sim
+
+/-- info: 'IxCC.Recheck.RcReplay.runUnifiedHonoured_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runUnifiedHonoured_ok
+
+/-- info: 'IxCC.Recheck.RcReplay.runRawHonoured_to_runUnifiedHonoured' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runRawHonoured_to_runUnifiedHonoured
+
+/-- info: 'IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_sound
+
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured
+
+/-- info: 'IxCC.Recheck.DefAsserts.checkFunAsserts_noRc_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkFunAsserts_noRc_sound
+
+/-- info: 'IxCC.Recheck.DefAsserts.checkFunAsserts_noAlloc_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkFunAsserts_noAlloc_sound
+
+/-- info: 'IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_eval_export_refines_reclaims' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkSemanticNoRcGate_eval_export_refines_reclaims
+
+/-- info: 'IxCC.Recheck.DefAsserts.check_writtenHonoured_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.check_writtenHonoured_spec
+
+/-- Helper: ensure every `Fir.Fun` has tight `vars` bound for `Cfg.Rc.programNames`, while
+preserving all written `@unique`/`@borrowed` contracts (`contracts` and `result`). -/
+private def withTightVars (F : Fir.Program) : Fir.Program :=
+  { F with
+    funs := Src.NatMap.ofList <| F.funs.toList.map fun (id, fd) =>
+      (id, { fd with vars := max fd.vars 32 }) }
+
+/-- Build a live plain-RC + `--rc on --opt` `DefAsserts.CheckCtx` pair directly from an
+annotated `Fir.Program` via the exact production lowering chain:
+`FirOpt.runRaw` / `plainLowerFir` -> `Live.liveMapDeep` -> `Certificate.admit` ->
+`Cfg.Rc.generate` -> `Cfg.Rc.Raw.withLayout` -> `Cfg.Rc.checkScopedProgramAuto` ->
+`Cfg.Rc.Public.lowerAuto` -> `Lir.Opt.run`. -/
+private def buildLiveRcCtxs (F : Fir.Program) (useDeep : Bool := true) :
+    Option (Recheck.DefAsserts.CheckCtx × Recheck.DefAsserts.CheckCtx) :=
+  let Fraw := withTightVars F
+  let Fnorm := plainLowerFir Fraw
+  let (bodies, borrows, uniqs) :=
+    if useDeep then
+      let d := Live.liveMapDeep Fraw
+      (d.1, d.2.1, d.2.2.1)
+    else
+      Live.liveMapFull Fraw
+  let ownJson := Certificate.encodeFull Fnorm bodies borrows uniqs
+  match Certificate.admit Fnorm ownJson with
+  | .error _ => none
+  | .ok P =>
+    match Cfg.Rc.generate Fnorm P.bodies with
+    | none => none
+    | some cand₀ =>
+      let cand := Cfg.Rc.Raw.withLayout Fnorm cand₀
+      if !Cfg.Rc.checkScopedProgramAuto Fnorm P.bodies cand P.borrows P.uniqs then none
+      else
+        match Cfg.Rc.Public.lowerAuto { names := ["entry"] } Fnorm P.bodies cand P.borrows P.uniqs with
+        | .error _ => none
+        | .ok lowered =>
+          let lay : Cfg.Rc.Native.Layout :=
+            ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩
+          let ctorIdxs := List.range lay.ctors.length
+          let rcProcs :=
+            [lay.incWrapper, lay.decWrapper, lay.incProc, lay.decProc,
+             lowered.drop, lay.isUniqueProc] ++
+            ctorIdxs.flatMap fun i =>
+              [lay.resetWrapper i, lay.resetUWrapper i, lay.reuseWrapper i, lay.reuseUWrapper i]
+          let dynRcProcs :=
+            [lay.incWrapper, lay.incProc, lay.isUniqueProc] ++
+            ctorIdxs.flatMap fun i => [lay.resetWrapper i, lay.reuseWrapper i]
+          let allocProcs :=
+            ctorIdxs.flatMap fun i =>
+              [lay.allocProc i, lay.allocWrapper i, lay.reuseWrapper i, lay.reuseUWrapper i]
+          let rcOwn : Recheck.DefAsserts.RcOwnCtx :=
+            { fir := Fraw, own := P, dynRcProcs }
+          let preLir := lowered.runtime.program
+          let postLir := Lir.Opt.run preLir
+          let mkCtx (lir : Lir.Program) : Recheck.DefAsserts.CheckCtx :=
+            { cfg := cand.base
+              rcActions := some cand.actions
+              rcProcs
+              allocProcs
+              lir
+              frames := []
+              rcOwn := some rcOwn }
+          some (mkCtx preLir, mkCtx postLir)
+
+private def noRcAssert : _root_.Ixon.DefAsserts := { alloc := .noRc }
+private def noAllocAssert : _root_.Ixon.DefAsserts := { alloc := .noAlloc }
+
+-- A1 Live Gate (`--rc on` AND `--rc on --opt`):
+-- `step (@unique s) (@unique m) : @unique State` + `runLoop` allocates, reuses, and statically
+-- frees `dun` values; syntactic `checkNoRc` rejects it (confirming live drops/reuses exist),
+-- while `DefAsserts.check` ACCEPTS it via `checkSemanticNoRcGate` on BOTH `--rc on` and `--rc on --opt`!
+private def a1AssertsAll : Src.NatMap _root_.Ixon.DefAsserts :=
+  (Src.NatMap.insert .leaf 920 noRcAssert).insert 921 noRcAssert
+
+private def a1LiveCheck : Bool :=
+  match buildLiveRcCtxs a1Prog true with
+  | none => false
+  | some (preCtx, postCtx) =>
+    let synPre := match Recheck.DefAsserts.computeReach preCtx.lir 0 with
+      | some r => Recheck.DefAsserts.checkNoRc preCtx.rcCfg preCtx.rcActions preCtx.rcProcs preCtx.lir 0 r
+      | none => true
+    let preOk := (Recheck.DefAsserts.check preCtx a1AssertsAll none).isOk
+    let postOk := (Recheck.DefAsserts.check postCtx a1AssertsAll none).isOk
+    !synPre && preOk && postOk
+
+#guard a1LiveCheck == true
+
+-- A2 Live Gate (`--rc on` AND `--rc on --opt`):
+-- Annotated `@unique` / `@borrowed` state updater (`a2Prog`), list reversal (`listRevProg`),
+-- and binary tree update (`treeProg`) ALL lower through `plainLowerFir` + `Certificate.admit` +
+-- `Cfg.Rc.Public.lowerAuto` + `Lir.Opt.run` and pass `writtenHonoured` in `DefAsserts.check`!
+private def a2LiveCheck (F : Fir.Program) (useDeep : Bool) : Bool :=
+  match buildLiveRcCtxs F useDeep with
+  | none => false
+  | some (preCtx, postCtx) =>
+    (Recheck.DefAsserts.check preCtx .leaf none).isOk &&
+    (Recheck.DefAsserts.check postCtx .leaf none).isOk
+
+#guard a2LiveCheck a2Prog false == true
+#guard a2LiveCheck a2Prog true == true
+#guard a2LiveCheck listRevProg true == true
+#guard a2LiveCheck treeProg true == true
+
+-- A2 + O2 combined: `listRevProg` and `treeProg` marked `@[no_rc]` pass `DefAsserts.check`
+-- on BOTH `--rc on` and `--rc on --opt`!
+private def listRevNoRcAsserts : Src.NatMap _root_.Ixon.DefAsserts :=
+  ((Src.NatMap.insert .leaf 940 noRcAssert).insert 941 noRcAssert).insert 942 noRcAssert
+private def treeNoRcAsserts : Src.NatMap _root_.Ixon.DefAsserts :=
+  ((Src.NatMap.insert .leaf 950 noRcAssert).insert 951 noRcAssert).insert 952 noRcAssert
+
+#guard match buildLiveRcCtxs listRevProg true with
+  | some (preCtx, postCtx) =>
+    (Recheck.DefAsserts.check preCtx listRevNoRcAsserts none).isOk &&
+    (Recheck.DefAsserts.check postCtx listRevNoRcAsserts none).isOk
+  | none => false
+
+#guard match buildLiveRcCtxs treeProg true with
+  | some (preCtx, postCtx) =>
+    (Recheck.DefAsserts.check preCtx treeNoRcAsserts none).isOk &&
+    (Recheck.DefAsserts.check postCtx treeNoRcAsserts none).isOk
+  | none => false
+
+-- A4 Live Hostile Mutation Controls (ALL MUST BE REFUSED FAIL-CLOSED!):
+
+-- A4.1: `@[no_rc]` calling non-`@[no_rc]` helper (`runLoop` is `@[no_rc]`, `step` is `.unrestricted`)
+-- MUST be refused with `assert.no_rc` on BOTH `--rc on` and `--rc on --opt`!
+private def a1AssertsCallerOnly : Src.NatMap _root_.Ixon.DefAsserts :=
+  Src.NatMap.insert .leaf 920 noRcAssert
+
+#guard match buildLiveRcCtxs a1Prog true with
+  | some (preCtx, postCtx) =>
+    match Recheck.DefAsserts.check preCtx a1AssertsCallerOnly none,
+          Recheck.DefAsserts.check postCtx a1AssertsCallerOnly none with
+    | .error e1, .error e2 => e1.code == "assert.no_rc" && e2.code == "assert.no_rc"
+    | _, _ => false
+  | none => false
+
+-- A4.2: `@[no_alloc]` on `a1Prog` (which allocates AND frees `dun` values) MUST be refused
+-- with `assert.no_alloc` (D-P1c: `@[no_alloc]` never takes the semantic `@[no_rc]` bypass)!
+private def a1AssertsNoAlloc : Src.NatMap _root_.Ixon.DefAsserts :=
+  (Src.NatMap.insert .leaf 920 noAllocAssert).insert 921 noAllocAssert
+
+#guard match buildLiveRcCtxs a1Prog true with
+  | some (preCtx, postCtx) =>
+    match Recheck.DefAsserts.check preCtx a1AssertsNoAlloc none,
+          Recheck.DefAsserts.check postCtx a1AssertsNoAlloc none with
+    | .error e1, .error e2 => e1.code == "assert.no_alloc" && e2.code == "assert.no_alloc"
+    | _, _ => false
+  | none => false
+
+-- A4.3: DO-25 Unhonoured written `@borrowed` or `@unique` contract MUST be refused fail-closed
+-- with `code == "assert.contract.written"` (preventing silent immortal fallback in `--rc auto`)!
+#guard match buildLiveRcCtxs a2Prog true with
+  | some (preCtx, _) =>
+    match preCtx.rcOwn with
+    | some rcOwn =>
+      let badBrwCtx := { preCtx with rcOwn := some { rcOwn with own := { rcOwn.own with borrows := .leaf } } }
+      let badUniqCtx := { preCtx with rcOwn := some { rcOwn with own := { rcOwn.own with uniqs := .leaf } } }
+      match Recheck.DefAsserts.check badBrwCtx .leaf none,
+            Recheck.DefAsserts.check badUniqCtx .leaf none with
+      | .error e1, .error e2 =>
+        e1.code == "assert.contract.written" && (e1.message.splitOn "@borrowed").length > 1 &&
+        e2.code == "assert.contract.written" && (e2.message.splitOn "@unique").length > 1
+      | _, _ => false
+    | none => false
+  | none => false
+
+-- A4.4: `@[no_rc]` function with `@shared` child drop (`sharedPairResetProg`, CId 962)
+-- MUST be refused fail-closed by `DefAsserts.check` with `assert.no_rc`!
+private def sharedPairResetAsserts : Src.NatMap _root_.Ixon.DefAsserts :=
+  Src.NatMap.insert .leaf 962 noRcAssert
+
+#guard match buildLiveRcCtxs sharedPairResetProg true with
+  | some (preCtx, postCtx) =>
+    match Recheck.DefAsserts.check preCtx sharedPairResetAsserts none,
+          Recheck.DefAsserts.check postCtx sharedPairResetAsserts none with
+    | .error e1, .error e2 => e1.code == "assert.no_rc" && e2.code == "assert.no_rc"
+    | _, _ => false
+  | none => false
+
+-- A4.5: Hostile mutation in `rcOwn.own.bodies` (`free`↔`dec` of non-`dun` value, double-free,
+-- or dynamic `inc`) MUST be refused fail-closed by `DefAsserts.check` with `assert.no_rc`!
+#guard match buildLiveRcCtxs a1Prog true with
+  | some (preCtx, _) =>
+    match preCtx.rcOwn with
+    | some rcOwn =>
+      let dblFreeBodies := rcOwn.own.bodies.insert 0 doubleFreeBody
+      let nonDunBodies := rcOwn.own.bodies.insert 0 dropNonDunBody
+      let incBodies := rcOwn.own.bodies.insert 0 sharedDropBody
+      let dynResetBodies := rcOwn.own.bodies.insert 0 dynResetBody
+      let mkMut (bs : Src.NatMap Code) :=
+        { preCtx with rcOwn := some { rcOwn with own := { rcOwn.own with bodies := bs } } }
+      match Recheck.DefAsserts.check (mkMut dblFreeBodies) a1AssertsAll none,
+            Recheck.DefAsserts.check (mkMut nonDunBodies) a1AssertsAll none,
+            Recheck.DefAsserts.check (mkMut incBodies) a1AssertsAll none,
+            Recheck.DefAsserts.check (mkMut dynResetBodies) a1AssertsAll none with
+      | .error e1, .error e2, .error e3, .error e4 =>
+        e1.code == "assert.no_rc" && e2.code == "assert.no_rc" &&
+        e3.code == "assert.no_rc" && e4.code == "assert.no_rc"
+      | _, _, _, _ => false
+    | none => false
+  | none => false
+
+-- A4.6: Pure-free function (allocates nothing in its body, only frees a parameter) marked
+-- `@[no_alloc]` MUST be refused by `DefAsserts.check` with `assert.no_alloc` (D-P1c)!
+private def dropOnlyFun : Fir.Fun :=
+  { key := .const 963 []
+    params := [(0, .tobj)]
+    vars := 2
+    body := .ret (.lit (.nat 0)) }
+
+private def dropOnlyProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [dropOnlyFun]
+    size := 1, exports := [0], ctors := commonCtors, known := commonKnown }
+
+#guard match buildLiveRcCtxs dropOnlyProg true with
+  | some (preCtx, postCtx) =>
+    let a := Src.NatMap.insert .leaf 963 noAllocAssert
+    match Recheck.DefAsserts.check preCtx a none,
+          Recheck.DefAsserts.check postCtx a none with
+    | .error e1, .error e2 => e1.code == "assert.no_alloc" && e2.code == "assert.no_alloc"
+    | _, _ => false
+  | none => false
+
+-- Deliverable 3 (`4151b1d33` port): `RcReplay.checkOwnJsonLimits` reports exact depth/size
+-- limit diagnostics matching `Cert.parse` and accepts valid JSON.
+private def nestJson : Nat → Lean.Json
+  | 0 => Lean.Json.num 0
+  | n + 1 => Lean.Json.arr #[nestJson n]
+
+#guard (Recheck.RcReplay.checkOwnJsonLimits (nestJson 10)).isOk == true
+#guard match Recheck.RcReplay.checkOwnJsonLimits (nestJson 520) with
+  | .error e =>
+    e.stage == .cert && e.code == "cert.parse" &&
+    (e.message.splitOn "JSON nesting depth").length > 1 &&
+    (e.message.splitOn "512").length > 1
+  | .ok () => false
 
 end IxCCTests.Own.Plain.ContractTests

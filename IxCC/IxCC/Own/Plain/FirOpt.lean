@@ -9,6 +9,7 @@ import IxCC.Own.Plain.ArrLitFuse
 import IxCC.Own.Plain.NatDemand
 import IxCC.Own.Plain.PreLoopAlias
 import IxCC.Own.Plain.AlphaRename
+import IxCC.Own.Plain.Check
 
 /-! # Combined certified FIR optimization pipeline (`IxCC.Own.Plain.FirOpt`)
 
@@ -35,9 +36,18 @@ namespace IxCC.Own.Plain.FirOpt
 
 open IxCC.Fir (Program)
 
-/-- Run the certified FIR optimization pipeline. -/
-def run (P : Program) : Program :=
+/-- Run the certified FIR optimization pipeline, preserving surface contract metadata
+(`contracts`, `result`, `letContracts`) for contract-aware ownership analysis and
+written-contract enforcement (`writtenHonoured`). -/
+def runRaw (P : Fir.Program) : Fir.Program :=
   AlphaRename.run (PreLoopAlias.run (NatDemand.run (ArrLitFuse.run (LoopUnroll.run (Sink.run
     (ProjHoist.run (SpecInline.run (SmallInline.run (SpecInline.run (UnboxProd.run (CafHoist.run (Sink.run P))))))))))))
+
+/-- Run the certified FIR optimization pipeline and normalize surface contract metadata
+via `plainLowerFir` (identity whenever `programDomain = true`) so contract-annotated
+programs enter the plain-RC checker/lowering pipeline while preserving exact `Fir.firRun`
+semantics. -/
+def run (P : Fir.Program) : Fir.Program :=
+  plainLowerFir (runRaw P)
 
 end IxCC.Own.Plain.FirOpt

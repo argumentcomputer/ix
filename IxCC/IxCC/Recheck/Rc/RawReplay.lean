@@ -38,6 +38,7 @@ inductive RawReplayError where
   | decodeUniqs
   | capturedBudget
   | ownCheck
+  | writtenContract
   | rcGenerate
   | rcScope
   | rootParams
@@ -333,6 +334,21 @@ def runRawFull (cfg : Config) (P : Src.Program) (c : RcRawCert) :
 def runRaw (cfg : Config) (P : Src.Program) (c : RcRawCert) :
     Except RawReplayError Artifact :=
   (runRawFull cfg P c).map RawFull.artifact
+
+/-- Pure algebraic plain-RC replay enforcing all written `@borrowed`/`@unique`
+mode contracts (`Own.Plain.writtenHonoured`, O1 / DO-25). -/
+def runRawFullHonoured (cfg : Config) (P : Src.Program) (c : RcRawCert) :
+    Except RawReplayError RawFull := do
+  let r ← runRawFull cfg P c
+  let enriched := Own.Plain.enrichWrittenContracts r.artifact.front.src r.artifact.front.fir
+  unless Own.Plain.writtenHonoured enriched r.artifact.front.own.borrows r.artifact.front.own.uniqs do
+    throw .writtenContract
+  pure r
+
+/-- Pure algebraic plain-RC replay enforcing written mode contracts, returning `Artifact`. -/
+def runRawHonoured (cfg : Config) (P : Src.Program) (c : RcRawCert) :
+    Except RawReplayError Artifact :=
+  (runRawFullHonoured cfg P c).map RawFull.artifact
 
 /-! ## Proof-only JSON witness and exact bridge to `RcReplay.run`
 
@@ -995,6 +1011,38 @@ theorem runRaw_to_run {cfg : Config} {P : Src.Program} {c : RcRawCert} {a : Arti
     simp only [Except.map, Except.ok.injEq] at h
     subst h
     exact (runRawFull_to_run hr).1
+
+/-- **Contract-honouring bridge**: any `Artifact` accepted by `runRawHonoured` is
+accepted by `runUnifiedHonoured` on `c.toCert` and honours all written contracts. -/
+theorem runRawHonoured_to_runUnifiedHonoured {cfg : Config} {P : Src.Program} {c : RcRawCert}
+    {a : Artifact} (h : runRawHonoured cfg P c = .ok a) :
+    runUnifiedHonoured cfg P c.toCert = .ok a := by
+  unfold runRawHonoured runRawFullHonoured at h
+  simp only [Except.map, bind, Except.bind, pure, Except.pure, throw, throwThe,
+    MonadExceptOf.throw] at h
+  cases hr : runRawFull cfg P c with
+  | error e => simp [hr] at h
+  | ok full =>
+    simp only [hr] at h
+    cases hw : Own.Plain.writtenHonoured
+        (Own.Plain.enrichWrittenContracts full.artifact.front.src full.artifact.front.fir)
+        full.artifact.front.own.borrows full.artifact.front.own.uniqs with
+    | false => simp [hw] at h
+    | true =>
+      simp only [hw, ↓reduceIte, Except.ok.injEq] at h
+      subst h
+      have hwe : Own.Plain.writtenHonouredE
+          (Own.Plain.enrichWrittenContracts full.artifact.front.src full.artifact.front.fir)
+          full.artifact.front.own.borrows full.artifact.front.own.uniqs = .ok () := by
+        unfold Own.Plain.writtenHonoured at hw
+        cases he : Own.Plain.writtenHonouredE
+            (Own.Plain.enrichWrittenContracts full.artifact.front.src full.artifact.front.fir)
+            full.artifact.front.own.borrows full.artifact.front.own.uniqs with
+        | error _ => simp [he, Except.isOk, Except.toBool] at hw
+        | ok u => cases u; rfl
+      unfold runUnifiedHonoured
+      simp only [(runRawFull_to_run hr).1, hwe, Except.mapError, bind, Except.bind,
+        pure, Except.pure]
 
 /-! ## Soundness corollaries for `runRaw` -/
 
