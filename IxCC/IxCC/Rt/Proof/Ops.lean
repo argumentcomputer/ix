@@ -210,7 +210,7 @@ theorem prim_natSub {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
     (if wa < wb then 1 else (wa - wb) ||| 1), ?_, ?_⟩
   · simp only [lir_eval, ha, hb, arg_eval_temp hra (t := st.fresh) hsup, arg_eval_temp hrb (t := st.fresh) hsup,
       arg_eval_temp hra (t := st.fresh + 1) (by omega), arg_eval_temp hrb (t := st.fresh + 1) (by omega),
-      ↓reduceIte, Nat.add_one_ne_zero]
+      ↓reduceIte]
   · exact ((hρ.temp hsup _).temp (by omega) _).insert hx (by
       show natWord (p - q) = some _
       rw [natSub_word hwa hwb])
@@ -254,7 +254,7 @@ theorem prim2_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock} (hF : lp.funcs[fn]? = some F)
     (hH : Holds f F off starts C) {st : St} {ss : List Lir.Stmt} {f' : Nat}
     (hC : Ext C { st with acc := ss.reverse ++ st.acc, fresh := f' }) (ho : Open st)
-    (hnc : ∀ s ∈ ss, s.isCall = false) (hsup : sup ≤ st.fresh) {x : Nat} (hx : x < sup) {la lb : Lir.Arg}
+    (hnc : ∀ s ∈ ss, s.isCall = false) (_ : sup ≤ st.fresh) {x : Nat} (hx : x < sup) {la lb : Lir.Arg}
     {as : List Fir.Arg} (hops : operands f as = .ok (some [la, lb])) (hlive : ∀ a ∈ as, LiveArg D a)
     {op : Lam.Prim} (hop : op ≠ .natBeq ∧ op ≠ .natBle ∧ op ≠ .natBlt ∧ op ≠ .natPred) (g : Nat → Nat → Nat)
     (hg : ∀ p q, op.sem [p, q] = some (.nat (g p q)))
@@ -447,7 +447,7 @@ theorem prim_cmp {T : Tables} (hT : BoolsOk T) {f : Fir.FunId} {lp : Lir.Program
   | none =>
     rcases compareOf_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
     · lower_run at hrun
-      simp [hte, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, Functor.map, Except.map] at hrun
+      simp [hte, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind] at hrun
   | some te =>
     obtain ⟨t, e⟩ := te
     have hrun' : st' = { st with
@@ -484,7 +484,7 @@ theorem prim_cmp {T : Tables} (hT : BoolsOk T) {f : Fir.FunId} {lp : Lir.Program
           rw [cmp_sem hc hva hvb] at hres
           refine ⟨rfl, ρl.insert x (if c.holds .w64 wa wb then t else e), ?_, ?_⟩
           · rcases compareOf_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-              simp only [lir_eval, ha, hb, ↓reduceIte]
+              simp only [lir_eval, ha, hb]
           · exact hρ.insert hx (bool_rel hT hte hres).toStr
 
 /-! ## `natPred` -/
@@ -552,7 +552,7 @@ theorem prim_natShr {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
         (if (63 : Word) < wb >>> 1 then (1 : Word) else (wa >>> ((wb >>> 1) &&& 63)) ||| 1),
       (if (63 : Word) < wb >>> 1 then (1 : Word) else (wa >>> ((wb >>> 1) &&& 63)) ||| 1), ?_, natShr_word hwa hwb, by simp,
       fun y hy hyx => by regs_ne⟩
-    simp (disch := omega) only [lir_eval, hb', ha, arg_eval_temp hra (t := st.fresh) hsup, ↓reduceIte, if_neg]
+    simp (disch := omega) only [lir_eval, hb', ha, arg_eval_temp hra (t := st.fresh) hsup, ↓reduceIte, ite_eq_right]
   | imm wbi =>
     lower_run at hrun
     subst hrun
@@ -569,6 +569,6 @@ theorem prim_natShr {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
         (if (63 : Word) < wbi >>> 1 then (1 : Word) else (wa >>> ((wbi >>> 1) &&& 63)) ||| 1),
       (if (63 : Word) < wbi >>> 1 then (1 : Word) else (wa >>> ((wbi >>> 1) &&& 63)) ||| 1), ?_, natShr_word hwa hwb, by simp,
       fun y hy hyx => by regs_ne⟩
-    simp (disch := omega) only [lir_eval, ha, ↓reduceIte, if_neg]
+    simp (disch := omega) only [lir_eval, ha, ↓reduceIte]
 
 end IxCC.Rt.Proof

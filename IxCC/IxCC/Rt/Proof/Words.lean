@@ -42,7 +42,7 @@ theorem natWord_iff {n : Nat} {w : Word} :
     exact ⟨by unfold natWord natLimit at h; split at h <;> simp_all, natWord_toNat h⟩
   · rintro ⟨hn, hw⟩
     unfold natWord natLimit
-    rw [if_pos hn]
+    rw [ite_eq_left hn]
     congr 1
     apply UInt64.toNat_inj.mp
     rw [hw, UInt64.toNat_ofNat']
@@ -53,7 +53,7 @@ theorem natWord_lt {n : Nat} {w : Word} (h : natWord n = some w) : n < 2 ^ 63 :=
 
 theorem natWord_of_lt {n : Nat} (h : n < 2 ^ 63) : natWord n = some (UInt64.ofNat (2 * n + 1)) := by
   unfold natWord natLimit
-  rw [if_pos h]
+  rw [ite_eq_left h]
 
 theorem toNat_ofNat_lt {n : Nat} (h : n < 2 ^ 64) : (UInt64.ofNat n).toNat = n := by
   rw [UInt64.toNat_ofNat']
@@ -408,7 +408,7 @@ theorem retag_toNat {q : Word} (hq : q.toNat < 2 ^ 63) : (q + q + 1).toNat = 2 *
 
 /-- `natDiv` on words with a nonzero divisor `q`. -/
 theorem natDiv_word {p q : Nat} {a b : Word} (ha : natWord p = some a) (hb : natWord q = some b)
-    (hq : q ≠ 0) : natWord (p / q) = some ((a >>> 1) / (b >>> 1) + (a >>> 1) / (b >>> 1) + 1) := by
+    (_ : q ≠ 0) : natWord (p / q) = some ((a >>> 1) / (b >>> 1) + (a >>> 1) / (b >>> 1) + 1) := by
   have hp := natWord_lt ha
   have hd : ((a >>> 1) / (b >>> 1)).toNat = p / q := by
     rw [UInt64.toNat_div, untag_toNat ha, untag_toNat hb]
@@ -416,7 +416,7 @@ theorem natDiv_word {p q : Nat} {a b : Word} (ha : natWord p = some a) (hb : nat
   exact natWord_iff.2 ⟨hlt, by rw [retag_toNat (by omega), hd]⟩
 
 theorem natMod_word {p q : Nat} {a b : Word} (ha : natWord p = some a) (hb : natWord q = some b)
-    (hq : q ≠ 0) : natWord (p % q) = some ((a >>> 1) % (b >>> 1) + (a >>> 1) % (b >>> 1) + 1) := by
+    (_ : q ≠ 0) : natWord (p % q) = some ((a >>> 1) % (b >>> 1) + (a >>> 1) % (b >>> 1) + 1) := by
   have hp := natWord_lt ha
   have hd : ((a >>> 1) % (b >>> 1)).toNat = p % q := by
     rw [UInt64.toNat_mod, untag_toNat ha, untag_toNat hb]

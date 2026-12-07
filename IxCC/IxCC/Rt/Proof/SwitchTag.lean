@@ -45,7 +45,7 @@ def mixSt (st : St) (x : Nat) : St :=
     cur := st.next, params := [], acc := [tagStmt st.fresh x], fresh := st.fresh + 1 }
 
 /-- The state in the word block. -/
-def wordSt (st : St) (x : Nat) (s₄ : St) : St := { s₄ with cur := st.next + 1, params := [], acc := [] }
+def wordSt (st : St) (_ : Nat) (s₄ : St) : St := { s₄ with cur := st.next + 1, params := [], acc := [] }
 
 theorem mixed_run {x : Nat} {cells imms : List (Lir.Arg × PEdge)} {dd : Option PEdge} {st st' : St}
     (h : (do
@@ -95,17 +95,17 @@ theorem labels_mixSt {st : St} (hl : Labels st) (x : Nat) : Labels (mixSt st x) 
 
 theorem open_mixSt {st : St} (hl : Labels st) (x : Nat) : Open (mixSt st x) := by
   simp only [Open, mixSt, closeSt, NatMap.get?_insert]
-  rw [if_neg (by have := hl.cur; omega)]
+  rw [ite_eq_right (by have := hl.cur; omega)]
   cases h : st.done.get? st.next with
   | none => rfl
   | some b => have := hl.done h; omega
 
-theorem grows_mixSt {st : St} (hl : Labels st) (ho : Open st) (x : Nat) : Grows st (mixSt st x) where
+theorem grows_mixSt {st : St} (_ : Labels st) (ho : Open st) (x : Nat) : Grows st (mixSt st x) where
   next := by simp [mixSt, closeSt]
   fresh := by simp [mixSt, closeSt]
   done {j b} h := by
     simp only [mixSt, closeSt, NatMap.get?_insert]
-    rw [if_neg (by intro e; subst e; rw [ho] at h; cases h)]
+    rw [ite_eq_right (by intro e; subst e; rw [ho] at h; cases h)]
     exact h
   cur _ := .inr ⟨tzBlock st x,
     by simp [tzBlock, mixSt, closeSt, NatMap.get?_insert], rfl, List.prefix_refl _⟩
@@ -186,7 +186,7 @@ theorem tagSwitch_odd {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.Fun
     intro t ht
     simp only [immTests, List.mem_filterMap] at ht
     obtain ⟨⟨k, e⟩, -, hk⟩ := ht
-    cases k <;> simp only [immTest, cellTest, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;> exact ⟨_, rfl⟩
+    cases k <;> simp only [immTest, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;> exact ⟨_, rfl⟩
   cases hc : cellTests es with
   | nil =>
     simp only [tagSwitch, hc] at h
@@ -274,7 +274,7 @@ theorem mixed_even {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.Func} 
       chainOr (← loadTag x) cells dd
       openAt i
       chainOr (.v x) imms dd : M Unit).run st = .ok ((), st'))
-    (hl : Labels st) (ho : Open st) (hg : Grows st' stF) (hC : Ext C stF) {ρl : Lir.Env} {wx tagw : Word}
+    (hl : Labels st) (_ : Open st) (hg : Grows st' stF) (hC : Ext C stF) {ρl : Lir.Env} {wx tagw : Word}
     (hx : ρl[x]? = some wx) (heven : wx &&& 1 = 0)
     (hexec : Lir.execList ρl mem ctx [tagStmt st.fresh x] = some (ρl.insert st.fresh tagw, mem))
     (hcell : ∀ t ∈ cells, ∃ w, t.1 = .imm w) {pe : PEdge} (hpick : chainOrPick tagw cells dd = some pe) :
@@ -325,10 +325,10 @@ theorem mixed_even {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.Func} 
   have hstar := straight_star (lp := lp) (ctx := ctx) (rest := rest) hF hH (st := st₀) (ss := [tagStmt st.fresh x])
     (f' := st.fresh + 1) hC₀ ho₀ (by simp [tagStmt, Lir.Stmt.isCall]) hexec
   obtain ⟨le, hle, hr⟩ := chainOr_reaches hF hH htv h₁ hl₃ ho₃ (hg₅.trans hg₆ |>.trans hg) hC hcell hpick
-  refine ⟨le, _, hle, .inr rfl, (hr.prepend (low := off + st.next) hstar (by simp [st₀, mixSt])).prepend
+  refine ⟨le, _, hle, .inr rfl, (hr.prepend (low := off + st.next) hstar (by simp [mixSt])).prepend
     (Lir.star_of_step hstep) ?_⟩
   have := hl.cur
-  simp [st₀, mixSt]
+  simp
   omega
 
 /-- **A cell's even word takes the tag chain's pick** (or the word
@@ -350,12 +350,12 @@ theorem tagSwitch_even {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.Fu
     intro t ht
     simp only [immTests, List.mem_filterMap] at ht
     obtain ⟨⟨k, e⟩, -, hk⟩ := ht
-    cases k <;> simp only [immTest, cellTest, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;> exact ⟨_, rfl⟩
+    cases k <;> simp only [immTest, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;> exact ⟨_, rfl⟩
   have hcell : ∀ t ∈ cellTests es, ∃ w, t.1 = .imm w := by
     intro t ht
     simp only [cellTests, List.mem_filterMap] at ht
     obtain ⟨⟨k, e⟩, -, hk⟩ := ht
-    cases k <;> simp only [immTest, cellTest, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;> exact ⟨_, rfl⟩
+    cases k <;> simp only [cellTest, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;> exact ⟨_, rfl⟩
   have hexec := exec_tag (ctx := ctx) (t := st.fresh) hx htag
   cases hc : cellTests es with
   | nil =>

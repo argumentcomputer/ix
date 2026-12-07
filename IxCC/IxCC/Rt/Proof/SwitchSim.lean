@@ -87,7 +87,7 @@ theorem selectEdge_none {c : Key.CtorKey} :
   | [], _ => rfl
   | (k, e) :: rest, h => by
     simp only [Cfg.selectEdge]
-    rw [if_neg (h (k, e) (by simp))]
+    rw [ite_eq_right (h (k, e) (by simp))]
     exact selectEdge_none (fun p hp => h p (by simp [hp]))
 
 theorem unless_run {c : Bool} {a : M Unit} {st st' : St} (h : (unless c do a).run st = .ok ((), st'))
@@ -104,7 +104,7 @@ theorem unless_run {c : Bool} {a : M Unit} {st st' : St} (h : (unless c do a).ru
     exact absurd (by rw [h]; rfl) (ha st)
 
 theorem throw_not_ok {α : Type} (e : Error) (s : St) : ¬ ((throw e : M α).run s).isOk := by
-  simp [throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.bind, StateT.run, Except.isOk,
+  simp [throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run, Except.isOk,
     Except.toBool]
 
 theorem ListRel.exists_left {α β : Type} {R : α → β → Prop} :

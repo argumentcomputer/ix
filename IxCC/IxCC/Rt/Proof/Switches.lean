@@ -63,7 +63,7 @@ theorem natAlt_iff {T : Tables} {k : Key.CtorKey} :
   rename_i hz hs
   cases hk : keyKind T k with
   | none => simp
-  | some kind => cases kind <;> simp_all [KeyKind.isNat]
+  | some kind => cases kind <;> simp_all
 
 theorem natAlt_of_zero {T : Tables} {k : Key.CtorKey} (h : T.known.natZero = some k) : natAlt T k = true := by
   simp [natAlt, keyKind_of_zero h]

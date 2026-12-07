@@ -90,7 +90,7 @@ theorem divModVar_code {f : Fir.FunId} {F : Lir.Func} {off : Nat} {starts : NatM
     (hH : Holds f F off starts C) {st : St} {x : Nat} {b : Lir.Arg} {nzBody : List Lir.Stmt} {nzTerm : PTerm}
     {fastBody slowBody : List Lir.Stmt} {fastArg slowArg zArg : Lir.Arg} {f' : Nat}
     (hC : Ext C (DivModVarSt st x b nzBody nzTerm fastBody slowBody fastArg slowArg zArg f'))
-    (hl : Labels st) (ho : Open st) :
+    (hl : Labels st) (_ : Open st) :
     let n := st.next
     (∃ lb, F.blocks[off + st.cur]? = some lb ∧ lb.body.toList = st.acc.reverse ∧
       lb.term = .br .eq .w64 b (.imm 1) ⟨off + (n + 3), []⟩ ⟨off + n, []⟩) ∧
@@ -111,7 +111,7 @@ theorem divModVar_code {f : Fir.FunId} {F : Lir.Func} {off : Nat} {starts : NatM
         term := .br .eq b (.imm 1) (loc (n + 3)) (loc n) }
     obtain ⟨lb, hres, hlb⟩ := hH (hC.done (j := st.cur) (b := curBlk) (by
       simp only [DivModVarSt, NatMap.get?_insert]
-      rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+      rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
       simp only [↓reduceIte, curBlk, n]))
     obtain ⟨-, hbody, hterm⟩ := resolveBlock_ok hres
     simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure, Except.ok.injEq,
@@ -119,14 +119,14 @@ theorem divModVar_code {f : Fir.FunId} {F : Lir.Func} {off : Nat} {starts : NatM
     exact ⟨lb, hlb, hbody, hterm.symm⟩
   · obtain ⟨nzb, hres, hnz⟩ := hH (hC.done (j := n) (b := { body := nzBody, term := nzTerm }) (by
       simp only [DivModVarSt, NatMap.get?_insert, n]
-      rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+      rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
       simp only [↓reduceIte]))
     obtain ⟨hp, hbody, hterm⟩ := resolveBlock_ok hres
     exact ⟨nzb, hnz, hp, hbody, hterm⟩
   · obtain ⟨fb, hres, hfb⟩ := hH (hC.done (j := n + 1)
         (b := { body := fastBody, term := .jump ⟨.loc (n + 4), [fastArg]⟩ }) (by
       simp only [DivModVarSt, NatMap.get?_insert, n]
-      rw [if_neg (by omega), if_neg (by omega)]
+      rw [ite_eq_right (by omega), ite_eq_right (by omega)]
       simp only [↓reduceIte]))
     obtain ⟨hp, hbody, hterm⟩ := resolveBlock_ok hres
     simp only [resolveTerm, resolveEdge, resolveTgt, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hterm
@@ -134,7 +134,7 @@ theorem divModVar_code {f : Fir.FunId} {F : Lir.Func} {off : Nat} {starts : NatM
   · obtain ⟨sb, hres, hsb⟩ := hH (hC.done (j := n + 2)
         (b := { body := slowBody, term := .jump ⟨.loc (n + 4), [slowArg]⟩, cold := true }) (by
       simp only [DivModVarSt, NatMap.get?_insert, n]
-      rw [if_neg (by omega)]
+      rw [ite_eq_right (by omega)]
       simp only [↓reduceIte]))
     obtain ⟨hp, hbody, hterm⟩ := resolveBlock_ok hres
     simp only [resolveTerm, resolveEdge, resolveTgt, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hterm
@@ -147,7 +147,7 @@ theorem divModVar_code {f : Fir.FunId} {F : Lir.Func} {off : Nat} {starts : NatM
     exact ⟨zb, hzb, hp, hbody, hterm.symm⟩
   · have hopen : Open (DivModVarSt st x b nzBody nzTerm fastBody slowBody fastArg slowArg zArg f') := by
       simp only [Open, DivModVarSt, NatMap.get?_insert]
-      rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+      rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
       cases hq : st.done.get? (n + 4) with
       | none => rfl
       | some bj => have := hl.done hq; omega
@@ -307,7 +307,7 @@ theorem divModVar_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {sup fn :
     let ρl₁ := (((ρl.insert f0 (wa >>> 1)).insert (f0 + 1) (wb >>> 1)).insert
       (f0 + 2) ((wa >>> 1) ||| (wb >>> 1))).insert (f0 + 3) (((wa >>> 1) ||| (wb >>> 1)) >>> 32)
     refine ⟨ρl₁, by simp (disch := omega) only [lir_eval, ha', hb, show (32 &&& 63 : Word) = 32 from rfl,
-        ↓reduceIte, if_neg, f0, ρl₁],
+        ↓reduceIte, ite_eq_right, f0, ρl₁],
       by simp only [Lir.Arg.eval_v, ρl₁]
          rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega),
            Lir.env_insert_ne _ _ (by omega), Lir.env_insert_self],
@@ -336,7 +336,7 @@ theorem divModVar_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {sup fn :
     let ρl₁ := ((ρl.insert f0 (wb >>> 1)).insert
       (f0 + 1) ((wai >>> 1) ||| (wb >>> 1))).insert (f0 + 2) (((wai >>> 1) ||| (wb >>> 1)) >>> 32)
     refine ⟨ρl₁, by simp (disch := omega) only [lir_eval, hb, show (32 &&& 63 : Word) = 32 from rfl,
-        ↓reduceIte, if_neg, f0, ρl₁],
+        ↓reduceIte, f0, ρl₁],
       rfl,
       by simp only [Lir.Arg.eval_v, ρl₁]
          rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega), Lir.env_insert_self],
@@ -406,7 +406,7 @@ theorem prim_natDiv {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
             subst hq2
             have ha' : ρl[ya]? = some wa := ha
             have hya := hra ya rfl
-            exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', ↓reduceIte, if_neg]; try rfl),
+            exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', ↓reduceIte]; try rfl),
               div2_word hwa, by simp, fun y hy hyx => by regs_ne⟩
           | imm wai =>
             lower_run at hrun
@@ -421,7 +421,7 @@ theorem prim_natDiv {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
             subst ha hb
             have hq2 : q = 2 := (natWord_eq_five hwb).1 rfl
             subst hq2
-            exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg]; try rfl),
+            exact ⟨_, _, by (simp (disch := omega) only [lir_eval]; try rfl),
               div2_word hwa, by simp, fun y hy hyx => by regs_ne⟩
         · have hw5' : (wbi == 5) = false := by simpa using hw5
           by_cases hw9 : wbi = 9
@@ -459,7 +459,7 @@ theorem prim_natDiv {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
               have hq : q ≠ 0 := fun h => hw ((natWord_eq_one hwb).2 h)
               have ha' : ρl[ya]? = some wa := ha
               have hya := hra ya rfl
-              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', untag_ne_zero hwb hq, ↓reduceIte, if_neg,
+              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', untag_ne_zero hwb hq, ↓reduceIte,
                 UInt64.mul_one]; try rfl), div_word hwa hwb hq, by simp, fun y hy hyx => by regs_ne⟩
             | imm wai =>
               lower_run at hrun
@@ -474,7 +474,7 @@ theorem prim_natDiv {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
               simp only [Lir.Arg.eval_imm, Option.some.injEq] at ha hb
               subst ha hb
               have hq : q ≠ 0 := fun h => hw ((natWord_eq_one hwb).2 h)
-              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, untag_ne_zero hwb hq, ↓reduceIte, if_neg,
+              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, untag_ne_zero hwb hq, ↓reduceIte,
                 UInt64.mul_one]; try rfl), div_word hwa hwb hq, by simp, fun y hy hyx => by regs_ne⟩
   | v yb =>
     have hrun' : (divModVar x .udiv (fun _ => .imm 1) la (.v yb)).run st = .ok ((), st') := hrun
@@ -592,7 +592,7 @@ theorem prim_natMod {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
               have hq : q ≠ 0 := fun h => hw ((natWord_eq_one hwb).2 h)
               have ha' : ρl[ya]? = some wa := ha
               have hya := hra ya rfl
-              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', untag_ne_zero hwb hq, ↓reduceIte, if_neg,
+              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', untag_ne_zero hwb hq, ↓reduceIte,
                 UInt64.mul_one]; try rfl), mod_word hwa hwb hq, by simp, fun y hy hyx => by regs_ne⟩
             | imm wai =>
               lower_run at hrun
@@ -607,7 +607,7 @@ theorem prim_natMod {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
               simp only [Lir.Arg.eval_imm, Option.some.injEq] at ha hb
               subst ha hb
               have hq : q ≠ 0 := fun h => hw ((natWord_eq_one hwb).2 h)
-              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, untag_ne_zero hwb hq, ↓reduceIte, if_neg,
+              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, untag_ne_zero hwb hq, ↓reduceIte,
                 UInt64.mul_one]; try rfl), mod_word hwa hwb hq, by simp, fun y hy hyx => by regs_ne⟩
   | v yb =>
     have hrun' : (divModVar x .urem id la (.v yb)).run st = .ok ((), st') := hrun

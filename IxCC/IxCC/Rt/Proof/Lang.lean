@@ -373,7 +373,7 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
           refine ⟨.ctor0 hsig, fun _ => readback_ctor0 htag hsig, ?_⟩
           simp only [Own.Heap.readback, Own.Heap.value?, Own.toFir, Option.bind_some, Fir.readback,
             List.length_nil]
-          rw [if_pos (by simpa using har)]
+          rw [ite_eq_left (by simpa using har)]
           rfl
         · cases ht
     · cases ho
@@ -450,7 +450,7 @@ theorem tagify_fir {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {fv : Fir.Val
           · simp only [Option.some.injEq] at ht
             subst ht
             simp only [Fir.readback, List.length_nil]
-            rw [if_pos (by simpa using har)]
+            rw [ite_eq_left (by simpa using har)]
             rfl
           · cases ht
     · cases ho
@@ -619,7 +619,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
               have har : (c.arity == 0) = true := hf
               refine ⟨.ctor0 hsig, ?_⟩
               simp only [Fir.readback, List.length_nil]
-              rw [if_pos (by simpa using har)]
+              rw [ite_eq_left (by simpa using har)]
               rfl
             · cases ht
         · cases ho
@@ -673,7 +673,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
               have har : (c.arity == 0) = true := hf
               refine ⟨.ctor0 hsig, ?_⟩
               simp only [Fir.readback, List.length_nil]
-              rw [if_pos (by simpa using har)]
+              rw [ite_eq_left (by simpa using har)]
               rfl
             · cases ht
         · cases ho
@@ -713,7 +713,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
                 simp only [Fir.readback, hrb_list, Option.map_some]
                 have har : (b.ctor.arity == fvs.length) = true := by
                   rw [beq_iff_eq, hlen_fvs, hca.arity]
-                rw [if_pos har]
+                rw [ite_eq_left har]
           · cases ho
         · cases hfv
   intro k v w fv ty o o' hv hfv ho ht

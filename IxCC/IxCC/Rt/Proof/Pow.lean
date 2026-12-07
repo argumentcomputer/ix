@@ -80,7 +80,7 @@ theorem pow_round (A Bs N : Nat) :
 
 /-- A product checked by division by a nonzero factor and against `2^63`
 is exact and below `2^63`. -/
-theorem checked_mul {a b : Word} (ha : 0 < a.toNat) (hdiv : (a * b) / a = b) (hlt : (a * b).toNat < 2 ^ 63) :
+theorem checked_mul {a b : Word} (ha : 0 < a.toNat) (hdiv : (a * b) / a = b) (_ : (a * b).toNat < 2 ^ 63) :
     (a * b).toNat = a.toNat * b.toNat := by
   have hdiv' := congrArg UInt64.toNat hdiv
   rw [UInt64.toNat_div, UInt64.toNat_mul] at hdiv'
@@ -189,7 +189,7 @@ theorem natPow_loop {g : FunId} (hf : p.funcs[g]? = some natPow) {rest : List Fr
         [.assign 14 (.select .eq .w64 (.v 7) (.imm (UInt64.ofNat 0)) (.v 4) (.v 8)),
           .assign 15 (.bin .shr .w64 (.v 6) (.imm (UInt64.ofNat 1)))] = some (ρ₉, mem) := by
       simp (config := { decide := true }) only [lir_eval, ↓reduceIte, ρ₇, h4, h6]
-      simp [ρ₉, acc', half, decide_eq_true_eq]
+      simp [ρ₉, acc', half]
       rfl
     have hstar9 := stmts_at (p := p) (ctx := ctx) (rest := rest) (pre := []) (post := []) hf natPow_b9 rfl
       (by simp [Stmt.isCall]) hx9
@@ -210,7 +210,7 @@ theorem natPow_loop {g : FunId} (hf : p.funcs[g]? = some natPow) {rest : List Fr
       have hstar10 := stmts_at (p := p) (ctx := ctx) (rest := rest) (pre := []) (post := []) hf natPow_b10 rfl
         (by simp [Stmt.isCall]) hx10
       left
-      refine ⟨0, ρ₉.insert 16 w, w, ?_, by simp [env_insert_get], ?_⟩
+      refine ⟨0, ρ₉.insert 16 w, w, ?_, by simp, ?_⟩
       · have := hstar7.trans ((star_of_step hs7).trans (hstar9.trans ((star_of_step hs9).trans hstar10)))
         simpa using this
       · have hN' : N = 1 := by omega
