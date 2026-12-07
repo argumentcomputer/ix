@@ -298,9 +298,18 @@ private structure PolySt where
   rets : Array (Option Shape)
   fields : Array (Array (Array (Option Shape)))
   changed : Bool := false
+  selfChanged : Bool := false
+  retChanged : Bool := false
+  fieldsChanged : Bool := false
+  nextDirty : Array Bool := #[]
 
 private def PolySt.touch (st : PolySt) (ch : Bool) : PolySt :=
-  if ch then { st with changed := true } else st
+  if ch then { st with changed := true, selfChanged := true } else st
+
+private def PolySt.markDirty (st : PolySt) (f : FunId) : PolySt :=
+  if hf : f < st.nextDirty.size then
+    if st.nextDirty[f] then st else { st with nextDirty := st.nextDirty.set f true }
+  else st
 
 private structure PolyW where
   vm : Src.NatMap Shape
@@ -348,7 +357,7 @@ private def joinFieldsFast (widen : Bool) (st : PolySt) (vm : Src.NatMap Shape)
         else
           let ctors' := ctors.set ci next
           let fields' := st.fields.set d ctors'
-          return { st with fields := fields', changed := true }
+          return { st with fields := fields', changed := true, fieldsChanged := true }
     else st
   else st
 
@@ -357,7 +366,7 @@ private def callArgsFast (widen : Bool) (w : PolyW) (g : FunId) (as : List Arg) 
     let cur := w.st.params[g]
     let new := joinList widen cur (as.map (argShape? w.vm))
     if new == cur then w
-    else { w with st := { w.st with params := w.st.params.set g new, changed := true } }
+    else { w with st := ({ w.st with params := w.st.params.set g new, changed := true }).markDirty g }
   else w
 
 private def joinRetFast (widen : Bool) (f : FunId) (w : PolyW) (r : Option Shape) : PolyW :=
@@ -367,11 +376,11 @@ private def joinRetFast (widen : Bool) (f : FunId) (w : PolyW) (r : Option Shape
     if hf : f < w.st.rets.size then
       match w.st.rets[f] with
       | none =>
-        { w with st := { w.st with rets := w.st.rets.set f (some σ), changed := true } }
+        { w with st := { w.st with rets := w.st.rets.set f (some σ), changed := true, retChanged := true } }
       | some old =>
         let new := join widen old σ
         if new == old then w
-        else { w with st := { w.st with rets := w.st.rets.set f (some new), changed := true } }
+        else { w with st := { w.st with rets := w.st.rets.set f (some new), changed := true, retChanged := true } }
     else w
 
 private def jmpArgsFast (widen : Bool) : List Var → List Arg → PolyW → PolyW
@@ -447,7 +456,7 @@ private def polyRhsShapeFast (cx : PolyCx) (w : PolyW) (lhs : Var) : Rhs → Opt
                 let cur := st1.params[cx.f]
                 let next := cur.set idx (some .any)
                 if next == cur then st1
-                else { st1 with params := st1.params.set cx.f next, changed := true }
+                else { st1 with params := st1.params.set cx.f next, changed := true, selfChanged := true }
               else st1
             | none => st1
           { vm := vm', st := st2 }
@@ -488,18 +497,65 @@ private def polyGoOptFast (cx : PolyCx) : Option Code → PolyW → PolyW
 
 end
 
-private def polyFunPassFast (cxBase : PolyCxBase) (widen : Bool) (st : PolySt) (fi : FunInfo) : PolySt :=
+mutual
+
+private def collectDepsCode : Code → Std.HashSet FunId × Bool → Std.HashSet FunId × Bool
+  | .bind _ r k, acc =>
+    let acc1 := match r with
+      | .call g _ => (acc.1.insert g, acc.2)
+      | .proj _ _ _ => (acc.1, true)
+      | _ => acc
+    collectDepsCode k acc1
+  | .jp _ _ _ b k, acc => collectDepsCode k (collectDepsCode b acc)
+  | .case _ alts d, acc => collectDepsOpt d (collectDepsAlts alts acc)
+  | .tcall g _, acc => (acc.1.insert g, acc.2)
+  | _, acc => acc
+
+private def collectDepsAlts : List Alt → Std.HashSet FunId × Bool → Std.HashSet FunId × Bool
+  | [], acc => acc
+  | .mk _ b :: rest, acc => collectDepsAlts rest (collectDepsCode b acc)
+
+private def collectDepsOpt : Option Code → Std.HashSet FunId × Bool → Std.HashSet FunId × Bool
+  | none, acc => acc
+  | some c, acc => collectDepsCode c acc
+
+end
+
+private structure PolyDeps where
+  callersOf : Array (List FunId)
+  projFuns : Array FunId
+
+private def buildPolyDeps (maxFid : Nat) (funs : List FunInfo) : PolyDeps := Id.run do
+  let mut callersOf : Array (List FunId) := Array.replicate maxFid []
+  let mut projFuns : Array FunId := #[]
+  for fi in funs do
+    let (callees, hasProj) := collectDepsCode fi.fd.body ({}, false)
+    if hasProj then
+      projFuns := projFuns.push fi.f
+    for g in callees do
+      if hg : g < callersOf.size then
+        callersOf := callersOf.set g (fi.f :: callersOf[g])
+  return { callersOf, projFuns }
+
+private def polyFunPassFast (cxBase : PolyCxBase) (deps : PolyDeps) (widen : Bool)
+    (st0 : PolySt) (fi : FunInfo) : PolySt :=
   let paramList := fi.fd.params.map (·.1)
   let cx : PolyCx := { base := cxBase, widen, f := fi.f, jps := fi.jps, paramList }
-  let curVm := st.vars.getD fi.f .leaf
-  let curPs := st.params.getD fi.f []
+  let curVm := st0.vars.getD fi.f .leaf
+  let curPs := st0.params.getD fi.f []
+  let stStart : PolySt := { st0 with selfChanged := false, retChanged := false }
   -- `paramVars {} []` is `ShapeInfer.setVar`'s join (no array-specialization tables), the
   -- join this pass uses everywhere else.
   let (vm, ch) := paramVars {} [] widen paramList curPs (curVm, false)
-  let w := polyGoCodeFast cx fi.fd.body { vm, st := st.touch ch }
-  if hf : fi.f < w.st.vars.size then
-    { w.st with vars := w.st.vars.set fi.f w.vm }
-  else w.st
+  let w := polyGoCodeFast cx fi.fd.body { vm, st := stStart.touch ch }
+  let st1 :=
+    if hf : fi.f < w.st.vars.size then
+      { w.st with vars := w.st.vars.set fi.f w.vm }
+    else w.st
+  let st2 := if st1.selfChanged then st1.markDirty fi.f else st1
+  if st2.retChanged then
+    (deps.callersOf.getD fi.f []).foldl (fun s c => s.markDirty c) st2
+  else st2
 
 private def fillFast (funs : List FunInfo) (st0 : PolySt) : PolySt := Id.run do
   -- 1. Unseen function parameters.
@@ -548,15 +604,42 @@ private def fillFast (funs : List FunInfo) (st0 : PolySt) : PolySt := Id.run do
   if ch then return { st0 with rets, changed := true }
   return st0
 
-private def polyLoopFast (cxBase : PolyCxBase) (cfg : Config) (funs : List FunInfo) :
-    Nat → Nat → PolySt → PolySt
-  | 0, _, st => st
-  | fuel + 1, i, st =>
-    let st1 := funs.foldl (polyFunPassFast cxBase (decide (cfg.widenAfter ≤ i))) { st with changed := false }
-    if st1.changed then polyLoopFast cxBase cfg funs fuel (i + 1) st1
+private def polyLoopFastAux (cxBase : PolyCxBase) (deps : PolyDeps) (cfg : Config)
+    (funs : List FunInfo) : Nat → Nat → Array Bool → PolySt → PolySt
+  | 0, _, _, st => st
+  | fuel + 1, i, dirty, st =>
+    let n := st.vars.size
+    let widen := decide (cfg.widenAfter ≤ i)
+    let stInit : PolySt := {
+      st with
+      changed := false
+      selfChanged := false
+      retChanged := false
+      fieldsChanged := false
+      nextDirty := Array.replicate n false
+    }
+    let st1 := funs.foldl (init := stInit) fun s fi =>
+      if dirty.getD fi.f true || s.nextDirty.getD fi.f false then
+        polyFunPassFast cxBase deps widen s fi
+      else s
+    if st1.changed then
+      let nextDirty :=
+        if i + 1 == cfg.widenAfter then Array.replicate n true
+        else if st1.fieldsChanged then
+          deps.projFuns.foldl (init := st1.nextDirty) fun d pf =>
+            if hpf : pf < d.size then d.set pf true else d
+        else st1.nextDirty
+      polyLoopFastAux cxBase deps cfg funs fuel (i + 1) nextDirty st1
     else
       let st2 := fillFast funs st1
-      if st2.changed then polyLoopFast cxBase cfg funs fuel (i + 1) st2 else st1
+      if st2.changed then
+        polyLoopFastAux cxBase deps cfg funs fuel (i + 1) (Array.replicate n true) st2
+      else st1
+
+private def polyLoopFast (cxBase : PolyCxBase) (cfg : Config) (funs : List FunInfo)
+    (fuel i : Nat) (st : PolySt) : PolySt :=
+  let deps := buildPolyDeps st.vars.size funs
+  polyLoopFastAux cxBase deps cfg funs fuel i (Array.replicate st.vars.size true) st
 
 private def polyInitialFast (P : Program) (cfg : Config) (t : Tables) (funs : List FunInfo) : PolySt := Id.run do
   let maxFid := funs.foldl (fun m fi => max m (fi.f + 1)) P.size
@@ -1125,6 +1208,128 @@ private def collectEnumSitesOpt (enumCtorMap : Std.HashMap IxCC.Src.CId IxCC.Src
 
 end
 
+private structure FastCheckCtx where
+  P : Program
+  cert : ShapeCert
+  datasArr : Array (DataDecl IxCC.Key.CtorKey)
+  enumMap : Std.HashMap IxCC.Src.CId (List IxCC.Key.CtorKey)
+  listCtors? : Option (CtorInfo × CtorInfo)
+
+private def mkFastCheckCtx (P : Program) (cert : ShapeCert) : FastCheckCtx :=
+  let enumMap := cert.enums.foldl (init := ({} : Std.HashMap IxCC.Src.CId (List IxCC.Key.CtorKey)))
+    fun m (ind, ks) => if m.contains ind then m else m.insert ind ks
+  { P, cert, datasArr := cert.datas.toArray, enumMap, listCtors? := IxCC.Fir.listCtors P.ctors P.known }
+
+private def ctorOkFast (cx : FastCheckCtx) (fs : FunShapes) (c : CtorInfo) (args : List Arg) : Shape → Bool
+  | .any => true
+  | .data d =>
+    match cx.datasArr[d]? with
+    | some D =>
+      match IxCC.Fir.Shape.ctorFields D c.key with
+      | some fl => IxCC.Fir.Shape.argsOk fs args fl
+      | none => false
+    | none => false
+  | .enum ind =>
+    args.isEmpty &&
+      match cx.enumMap[ind]? with
+      | some ks => ks.contains c.key
+      | none => false
+  | .fn _ _ => IxCC.Fir.Shape.isClo c.key
+  | _ => false
+
+private def projShapeFast (cx : FastCheckCtx) (fs : FunShapes) (x : Var) (c : IxCC.Key.CtorKey)
+    (i : Nat) : Option Shape :=
+  match fs.var x with
+  | .data d =>
+    match cx.datasArr[d]? with
+    | some D =>
+      match IxCC.Fir.Shape.ctorFields D c with
+      | some fl => fl[i]?
+      | none => none
+    | none => none
+  | .natLt a => if cx.P.known.natSucc == some c && i == 0 then some (.natLt a) else none
+  | .word w => if cx.P.known.natSucc == some c && i == 0 then some (.natLt w.size) else none
+  | σ => if σ.le .nat && cx.P.known.natSucc == some c && i == 0 then some .nat else none
+
+private def boolEnumOkFast (cx : FastCheckCtx) (ind : IxCC.Src.CId) : Bool :=
+  match cx.P.known.boolTrue, cx.P.known.boolFalse, cx.enumMap[ind]? with
+  | some kt, some kf, some ks => ks.contains kt && ks.contains kf
+  | _, _, _ => false
+
+private def listDataElemFast? (cx : FastCheckCtx) (d : Nat) : Option Shape :=
+  match cx.listCtors?, cx.datasArr[d]? with
+  | some (nilC, consC), some D =>
+    match IxCC.Fir.Shape.ctorFields D nilC.key, IxCC.Fir.Shape.ctorFields D consC.key with
+    | some [], some [e, .data d'] => if d' == d then some e else none
+    | _, _ => none
+  | _, _ => none
+
+private def arrListOkFast (cx : FastCheckCtx) (fs : FunShapes) :
+    IxCC.Lam.Prim → List Arg → Shape → Bool
+  | .arr .ofList, [a], .arr e none =>
+    match IxCC.Fir.Shape.argShape fs a with
+    | .data d =>
+      match listDataElemFast? cx d with
+      | some e' => e'.le e
+      | none => false
+    | _ => false
+  | .arr .toList, [a], .data d =>
+    match IxCC.Fir.Shape.argShape fs a, listDataElemFast? cx d with
+    | .arr e' _, some e => e'.le e
+    | _, _ => false
+  | _, _, _ => false
+
+private def rhsOkFast (cx : FastCheckCtx) (fs : FunShapes) : Rhs → Shape → Bool
+  | .arg a, τ => IxCC.Fir.Shape.argOk fs a τ
+  | .ctor c args, τ => ctorOkFast cx fs c args τ
+  | .proj x c i, τ =>
+    τ == .any ||
+      match projShapeFast cx fs x c i with
+      | some σ => σ.le τ
+      | none => false
+  | .prim op args, τ =>
+    τ == .any ||
+      (match τ with
+       | .enum ind => IxCC.Fir.Shape.isBoolPrim op && boolEnumOkFast cx ind
+       | _ => false) ||
+      arrListOkFast cx fs op args τ ||
+      IxCC.Fir.Shape.primRhsOk op (args.map (IxCC.Fir.Shape.argShape fs)) τ
+  | .call g args, τ =>
+    let fg := cx.cert.fn g
+    IxCC.Fir.Shape.argsOk fs args fg.params && fg.ret.le τ
+
+mutual
+
+private def codeOkFast (cx : FastCheckCtx) (fs : FunShapes) : Code → Bool
+  | .bind x r k => rhsOkFast cx fs r (fs.var x) && codeOkFast cx fs k
+  | .jp j ps _ body k =>
+    IxCC.Fir.Shape.paramsOk fs ps (fs.join j) && codeOkFast cx fs body && codeOkFast cx fs k
+  | .jmp j args => IxCC.Fir.Shape.argsOk fs args (fs.join j)
+  | .case _ alts d => altsOkFast cx fs alts && optOkFast cx fs d
+  | .ret a => IxCC.Fir.Shape.argOk fs a fs.ret
+  | .tcall g args =>
+    let fg := cx.cert.fn g
+    IxCC.Fir.Shape.argsOk fs args fg.params && fg.ret.le fs.ret
+  | .trap => true
+
+private def altsOkFast (cx : FastCheckCtx) (fs : FunShapes) : List Alt → Bool
+  | [] => true
+  | .mk _ body :: rest => codeOkFast cx fs body && altsOkFast cx fs rest
+
+private def optOkFast (cx : FastCheckCtx) (fs : FunShapes) : Option Code → Bool
+  | none => true
+  | some c => codeOkFast cx fs c
+
+end
+
+private def shapeCheckFast (P : Program) (cert : ShapeCert) : Bool :=
+  if !IxCC.Fir.Shape.wfOk cert then false
+  else
+    let cx := mkFastCheckCtx P cert
+    P.funs.toList.all fun (f, fd) =>
+      let fs := cert.fn f
+      IxCC.Fir.Shape.paramsOk fs (fd.params.map (·.1)) fs.params && codeOkFast cx fs fd.body
+
 /-- Infer a polyvariant `ShapeCert` on `P` alongside an untrusted diagnostic string. -/
 def inferPolyWithDiag (P : Program) (cfg : Config := {})
     (isPolyInd : IxCC.Src.CId → Bool := fun _ => true)
@@ -1315,9 +1520,9 @@ def inferPolyWithDiag (P : Program) (cfg : Config := {})
   let certPoly := polyCertOfFast tPoly funs stFin
   let bigPolyDatas := inferBigPolyDatas P certPoly
   let certDedup := dedupDatas certPoly bigPolyDatas
-  if IxCC.Fir.Shape.check P certDedup then
+  if shapeCheckFast P certDedup then
     return (certDedup, formatShapeDiag P certDedup cert0.datas.length polluted.size maxClass newGroups.size "dedup" none)
-  else if certPoly.datas.length ≤ 2048 && IxCC.Fir.Shape.check P certPoly then
+  else if certPoly.datas.length ≤ 2048 && shapeCheckFast P certPoly then
     return (certPoly, formatShapeDiag P certPoly cert0.datas.length polluted.size maxClass newGroups.size "poly" none)
   else
     let why? := P.funList.findSome? fun (f, fd) => IxCC.Fir.ShapeInfer.whyFun P certDedup f fd

@@ -5828,6 +5828,203 @@ private def gkeyCId? : Key.GKey → Option Src.CId
   | .spec g _ | .worker g _ | .entry g _ => gkeyCId? g
   | .recStar _ _ | .wrapper _ _ | .lam _ _ | .dispatch _ => none
 
+mutual
+
+private def collectCalleesCode : Code → Std.HashSet FunId → Std.HashSet FunId
+  | .bind _ (.call g _) k, acc => collectCalleesCode k (acc.insert g)
+  | .bind _ _ k, acc => collectCalleesCode k acc
+  | .jp _ _ _ b k, acc => collectCalleesCode k (collectCalleesCode b acc)
+  | .case _ alts d, acc => collectCalleesOpt d (collectCalleesAlts alts acc)
+  | .tcall g _, acc => acc.insert g
+  | _, acc => acc
+
+private def collectCalleesAlts : List Alt → Std.HashSet FunId → Std.HashSet FunId
+  | [], acc => acc
+  | .mk _ b :: rest, acc => collectCalleesAlts rest (collectCalleesCode b acc)
+
+private def collectCalleesOpt : Option Code → Std.HashSet FunId → Std.HashSet FunId
+  | none, acc => acc
+  | some c, acc => collectCalleesCode c acc
+
+end
+
+private def eraseVarOpt (y : Var) (xs : List Var) : List Var :=
+  if xs.isEmpty then [] else eraseVar y xs
+
+private def eraseAssocOpt (y : Var) (cs : List (Var × Nat)) : List (Var × Nat) :=
+  if cs.isEmpty then [] else eraseAssoc y cs
+
+private def argListFreeOf (fuelVars : List Var) (as : List Arg) : Bool :=
+  fuelVars.isEmpty || as.all (argFreeOf fuelVars)
+
+mutual
+
+/-- Boolean-only mirror of `eraseCode?` for the untrusted planner (avoids reconstructing
+`Code` ASTs during fixed-point pruning; certified `eraseProgram?` decides the final plan). -/
+private def checkCodeOk (P : Program) (plan : FuelPlan) (minFuel : Nat) (allowAnyExternal : Bool)
+    (fuelVars succVars : List Var) (constNats : List (Var × Nat)) : Code → Bool
+  | .bind y r rest =>
+    match r with
+    | .call g as =>
+      match plan.get? g with
+      | some spec =>
+        match as[spec.slot]? with
+        | none => false
+        | some aFuel =>
+          let as' := removeAt spec.slot as
+          isValidFuelArg fuelVars constNats minFuel allowAnyExternal aFuel &&
+            argListFreeOf fuelVars as' &&
+            checkCodeOk P plan minFuel allowAnyExternal
+              (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) rest
+      | none =>
+        argListFreeOf fuelVars as &&
+          let constNats' :=
+            if as.isEmpty then
+              match constNatFunVal? P g with
+              | some c =>
+                if minFuel ≤ c then (y, c) :: eraseAssocOpt y constNats else eraseAssocOpt y constNats
+              | none => eraseAssocOpt y constNats
+            else eraseAssocOpt y constNats
+          checkCodeOk P plan minFuel allowAnyExternal
+            (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) constNats' rest
+    | .arg (.var z) =>
+      if fuelVars.contains z then
+        let succVars' := if succVars.contains z then y :: succVars else eraseVarOpt y succVars
+        checkCodeOk P plan minFuel allowAnyExternal
+          (y :: fuelVars) succVars' (eraseAssocOpt y constNats) rest
+      else
+        let constNats' := match lookupAssoc z constNats with
+          | some c => (y, c) :: eraseAssocOpt y constNats
+          | none => eraseAssocOpt y constNats
+        checkCodeOk P plan minFuel allowAnyExternal
+          (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) constNats' rest
+    | .arg (.lit (.nat c)) =>
+      let constNats' :=
+        if minFuel ≤ c then (y, c) :: eraseAssocOpt y constNats
+        else eraseAssocOpt y constNats
+      checkCodeOk P plan minFuel allowAnyExternal
+        (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) constNats' rest
+    | .arg (.lit (.str _)) | .arg .erased =>
+      checkCodeOk P plan minFuel allowAnyExternal
+        (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) rest
+    | .ctor _ as =>
+      argListFreeOf fuelVars as &&
+        checkCodeOk P plan minFuel allowAnyExternal
+          (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) rest
+    | .proj x kC i =>
+      if i == 0 && succVars.contains x && P.known.natSucc == some kC then
+        checkCodeOk P plan minFuel allowAnyExternal
+          (y :: fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) rest
+      else if !fuelVars.contains x then
+        checkCodeOk P plan minFuel allowAnyExternal
+          (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) rest
+      else false
+    | .prim op as =>
+      if isDropFuelSub succVars op as then
+        checkCodeOk P plan minFuel allowAnyExternal
+          (y :: fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) rest
+      else
+        match op with
+        | .natBeq =>
+          match rest with
+          | .case b' alts d =>
+            if y == b' && isSuccEqZero succVars as then
+              match boolFalseCtor? P with
+              | none => false
+              | some ci =>
+                match _hsel : selectAlt ci.key alts d with
+                | none => false
+                | some falseBody =>
+                  checkCodeOk P plan minFuel allowAnyExternal
+                    (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) falseBody
+            else
+              argListFreeOf fuelVars as &&
+                checkCodeOk P plan minFuel allowAnyExternal
+                  (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) (.case b' alts d)
+          | rest' =>
+            argListFreeOf fuelVars as &&
+              checkCodeOk P plan minFuel allowAnyExternal
+                (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) rest'
+        | _ =>
+          argListFreeOf fuelVars as &&
+            checkCodeOk P plan minFuel allowAnyExternal
+              (eraseVarOpt y fuelVars) (eraseVarOpt y succVars) (eraseAssocOpt y constNats) rest
+  | .jp _ ps _ b c' =>
+    let fvB := if fuelVars.isEmpty then [] else eraseVars ps fuelVars
+    let svB := if succVars.isEmpty then [] else eraseVars ps succVars
+    let cnB := if constNats.isEmpty then [] else eraseAssocs ps constNats
+    checkCodeOk P plan minFuel allowAnyExternal fvB svB cnB b &&
+      checkCodeOk P plan minFuel allowAnyExternal fuelVars succVars constNats c'
+  | .jmp _ as => argListFreeOf fuelVars as
+  | .case x alts d =>
+    if succVars.contains x then
+      match P.known.natSucc with
+      | none => false
+      | some kSucc =>
+        match _hsel : selectAlt kSucc alts d with
+        | none => false
+        | some succBody =>
+          checkCodeOk P plan minFuel allowAnyExternal fuelVars succVars constNats succBody
+    else if !fuelVars.contains x then
+      checkAltsOk P plan minFuel allowAnyExternal fuelVars succVars constNats alts &&
+        checkOptOk P plan minFuel allowAnyExternal fuelVars succVars constNats d
+    else false
+  | .ret a => fuelVars.isEmpty || argFreeOf fuelVars a
+  | .tcall g as =>
+    match plan.get? g with
+    | some spec =>
+      match as[spec.slot]? with
+      | none => false
+      | some aFuel =>
+        let as' := removeAt spec.slot as
+        isValidFuelArg fuelVars constNats minFuel allowAnyExternal aFuel &&
+          argListFreeOf fuelVars as'
+    | none => argListFreeOf fuelVars as
+  | .trap => true
+termination_by c => c.size
+decreasing_by
+  all_goals first
+    | (simp only [Code.size]; omega)
+    | (have := selectAlt_size_le _hsel; simp only [Code.size]; omega)
+
+private def checkAltsOk (P : Program) (plan : FuelPlan) (minFuel : Nat) (allowAnyExternal : Bool)
+    (fuelVars succVars : List Var) (constNats : List (Var × Nat)) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest =>
+    checkCodeOk P plan minFuel allowAnyExternal fuelVars succVars constNats b &&
+      checkAltsOk P plan minFuel allowAnyExternal fuelVars succVars constNats rest
+termination_by alts => Code.altsSize alts + 1
+decreasing_by
+  all_goals simp_wf
+  all_goals simp only [Code.altsSize]
+  all_goals first | omega | (have := Code.size_pos b; omega)
+
+private def checkOptOk (P : Program) (plan : FuelPlan) (minFuel : Nat) (allowAnyExternal : Bool)
+    (fuelVars succVars : List Var) (constNats : List (Var × Nat)) : Option Code → Bool
+  | none => true
+  | some c => checkCodeOk P plan minFuel allowAnyExternal fuelVars succVars constNats c
+termination_by d => Code.optSize d + 1
+decreasing_by
+  simp only [Code.optSize]
+  omega
+
+end
+
+private def checkFunOk (P : Program) (plan : FuelPlan) (minFuel : Nat) (allowAnyExternal : Bool)
+    (f : FunId) (fd : Fun) : Bool :=
+  match plan.get? f with
+  | none => checkCodeOk P plan minFuel allowAnyExternal [] [] [] fd.body
+  | some spec =>
+    if !varsNodup (fd.params.map (·.1)) then false
+    else
+      match fd.params[spec.slot]? with
+      | none => false
+      | some (pFuel, _) =>
+        let succVars := match spec.mode with
+          | .peel => [pFuel]
+          | .pass => []
+        checkCodeOk P plan minFuel allowAnyExternal [pFuel] succVars [] fd.body
+
 /-- Untrusted constant-fuel-reachability planner with 2-phase fail-closed pruning against
 certified `eraseProgram?` and concise rejection diagnostics. -/
 def planFuelEraseWithDiag (src : Src.Program) (P : Program) (sched : Schedule.CircuitSchedule := {})
@@ -5896,7 +6093,7 @@ def planFuelEraseWithDiag (src : Src.Program) (P : Program) (sched : Schedule.Ci
       let u := (f, slot)
       if (constReach.contains u || (allowAnyExternal && hasPlanCaller u)) &&
           !(fg.revEdges[u]?.getD []).isEmpty &&
-          (eraseCode? P .leaf minFuel true [pFuel] [] [] fd.body).isSome then
+          checkCodeOk P .leaf minFuel true [pFuel] [] [] fd.body then
         map := map.insert f ⟨slot, .pass⟩
         break
   -- Backward BFS from seeded `peel` (and unused-fuel `pass`) nodes along `revEdges ∩ constReach`
@@ -5917,42 +6114,67 @@ def planFuelEraseWithDiag (src : Src.Program) (P : Program) (sched : Schedule.Ci
               map := map.insert caller ⟨cSlot, .pass⟩
               passWork := u :: passWork
   let seededTotal := map.size
+  let mut callersOf : Std.HashMap FunId (List FunId) := {}
+  for (f, fd) in P.funList do
+    for g in collectCalleesCode fd.body {} do
+      callersOf := callersOf.insert g (f :: callersOf.getD g [])
   let mut memRejects : Array String := #[]
   let mut extRejects : Array String := #[]
   let mut round := 0
+  let mut dirtyMembers : Std.HashSet FunId := map.fold (init := {}) fun s f _ => s.insert f
   -- Safe 2-phase pruning to fixed point: drop failing `map` members first before blaming callees
   -- of external callers, so a broken member never falsely kills valid `peel` callees.
   for _ in [0:(map.size + 8)] do
     if map.isEmpty then break
     let plan := Src.NatMap.ofList map.toList
     let mut badMembers : Std.HashSet FunId := {}
-    for (f, fd) in P.funList do
-      if let some spec := plan.get? f then
-        if (eraseFun? P plan minFuel allowAnyExternal f fd).isNone then
-          badMembers := badMembers.insert f
-          if memRejects.size < 8 then
-            let (fv, sv) := match fd.params[spec.slot]? with
-              | none => ([], [])
-              | some (pFuel, _) => ([pFuel], match spec.mode with | .peel => [pFuel] | .pass => [])
-            let why := (firstFuelReject P plan minFuel allowAnyExternal fv sv [] fd.body).getD "sig"
-            memRejects := memRejects.push s!"f{f}[{spec.slot}]({why})"
+    if !dirtyMembers.isEmpty then
+      for (f, fd) in P.funList do
+        if dirtyMembers.contains f then
+          if let some spec := plan.get? f then
+            if !checkFunOk P plan minFuel allowAnyExternal f fd then
+              badMembers := badMembers.insert f
+              if memRejects.size < 8 then
+                let (fv, sv) := match fd.params[spec.slot]? with
+                  | none => ([], [])
+                  | some (pFuel, _) => ([pFuel], match spec.mode with | .peel => [pFuel] | .pass => [])
+                let why := (firstFuelReject P plan minFuel allowAnyExternal fv sv [] fd.body).getD "sig"
+                memRejects := memRejects.push s!"f{f}[{spec.slot}]({why})"
     if !badMembers.isEmpty then
+      let mut nextDirty : Std.HashSet FunId := {}
       for d in badMembers do
         map := map.erase d
+      for d in badMembers do
+        for c in callersOf.getD d [] do
+          if map.contains c then
+            nextDirty := nextDirty.insert c
+      dirtyMembers := nextDirty
       round := round + 1
       continue
+    dirtyMembers := {}
+    let mut extCallers : Std.HashSet FunId := {}
+    for (g, _) in map.toList do
+      for c in callersOf.getD g [] do
+        if !map.contains c then
+          extCallers := extCallers.insert c
     let mut badCallees : Std.HashSet FunId := {}
     for (f, fd) in P.funList do
-      if (plan.get? f).isNone then
-        if (eraseFun? P plan minFuel allowAnyExternal f fd).isNone then
+      if extCallers.contains f then
+        if !checkFunOk P plan minFuel allowAnyExternal f fd then
           if extRejects.size < 8 then
             let why := (firstFuelReject P plan minFuel allowAnyExternal [] [] [] fd.body).getD "sig"
             extRejects := extRejects.push s!"f{f}({why})"
           for bad in collectOffendingCallees P plan minFuel allowAnyExternal [] [] [] fd.body do
             badCallees := badCallees.insert bad
     if badCallees.isEmpty then break
+    let mut nextDirty : Std.HashSet FunId := {}
     for d in badCallees do
       map := map.erase d
+    for d in badCallees do
+      for c in callersOf.getD d [] do
+        if map.contains c then
+          nextDirty := nextDirty.insert c
+    dirtyMembers := nextDirty
     round := round + 1
   let diagStr :=
     s!"constEntries={fg.constEntries.size}, constReach={constReach.size}, \
@@ -6019,7 +6241,9 @@ def runFuelErase (src : Src.Program) (P : Program) (sched : Schedule.CircuitSche
     | some P' =>
       let peelCount := (entries.filter fun (_, sp) => sp.mode == .peel).length
       let passCount := entries.length - peelCount
-      let exact39 := (eraseProgram? P plan depthRowBound false).isSome
+      let exact39 :=
+        (!allowAnyExternal && decide (depthRowBound ≤ minFuel)) ||
+        (eraseProgram? P plan depthRowBound false).isSome
       let diag' :=
         if exact39 then diag
         else

@@ -787,6 +787,22 @@ private def binarySearchPrefix {α β : Type} (xs : List α) (tryPrefix : List �
       hi := mid - 1
   return best
 
+/-- Filter `xs` by bisecting failing batches with `run`, keeping whole passing sub-batches
+without probing their elements individually. Set `alreadyFailed = true` when the caller
+already observed `run xs = none` so the full list is split immediately. -/
+private def filterPassingBatch {α β : Type} (xs : List α) (run : List α → Option β)
+    (alreadyFailed : Bool := false) : List α :=
+  let rec go (fuel : Nat) (skipTop : Bool) (ys : List α) : List α :=
+    match fuel, ys with
+    | 0, _ | _, [] => []
+    | _, [x] => if skipTop then [] else if (run [x]).isSome then [x] else []
+    | fuel' + 1, _ =>
+      if !skipTop && (run ys).isSome then ys
+      else
+        let mid := ys.length / 2
+        go fuel' false (ys.take mid) ++ go fuel' false (ys.drop mid)
+  go (xs.length + 1) alreadyFailed xs
+
 private def callsRecStar (P : Anf.Program) (gd : Anf.GDef) : Bool :=
   gd.body.sites.any fun h =>
     match P.global? h with
@@ -1170,8 +1186,9 @@ private def filterCallerFitting (P : Anf.Program) (p : Anf.Shrink.Params)
         | some gdg =>
           (if Anf.Inline.hasFnOrApp gdg.body then 0 else 100000) + gdg.body.nodesUpTo 8192
         | none => 200000
-      let ordered := (cs.toArray.qsort fun a b => calleeRank a < calleeRank b).toList
-      let okCs := ordered.filter fun c => fits [c]
+      let rankedCs := (cs.map fun c => (c, calleeRank c)).toArray.qsort fun a b => a.2 < b.2
+      let ordered := rankedCs.toList.map Prod.fst
+      let okCs := filterPassingBatch ordered (fun sub => if fits sub then some () else none) true
       if okCs.isEmpty then none
       else if fits okCs then some (f, okCs)
       else
@@ -1204,7 +1221,8 @@ private def takeRoundSmart (B : Anf.Pipeline.Budgets) (P : Anf.Program) (r : Anf
       | none =>
         let callerSize (f : Anf.GlobalId) : Nat :=
           ((P.global? f).map (·.body.nodesUpTo 4096)).getD 0
-        let sorted := (rFit.toArray.qsort fun a b => callerSize a.1 < callerSize b.1).toList
+        let keyed := (rFit.map fun e => (e, callerSize e.1)).toArray.qsort fun a b => a.2 < b.2
+        let sorted := keyed.toList.map Prod.fst
         binarySearchPrefix sorted tryOne
     match tryRaw r with
     | some (Q3, P3) =>
@@ -1352,7 +1370,7 @@ private def takeSpecStep (p : Anf.Shrink.Params) (P : Anf.Program) (sc : Anf.Spe
     match runOne sc.decisions with
     | some r => some r
     | none =>
-      let good := sc.decisions.filter fun d => (runOne [d]).isSome
+      let good := filterPassingBatch sc.decisions runOne true
       match runOne good with
       | some r => some r
       | none =>
@@ -1462,18 +1480,16 @@ private def produceLiveShrink (B : Anf.Shrink.Budgets) (P : Anf.Program)
   -- `Anf.Shrink.runGlobals` runs every round against the unchanged pre-step `P`, so total work is
   -- additive and independent of global iteration order.
   let rankedLive :=
-    (P.globalList.filter (fun (g, _) => live.contains g)).toArray.qsort fun (g1, gd1) (g2, gd2) =>
-      let ho1 := Anf.Inline.hasFnOrApp gd1.body
-      let ho2 := Anf.Inline.hasFnOrApp gd2.body
+    (P.globalList.filterMap fun (g, gd) =>
+      if live.contains g then
+        some (g, gd, Anf.Inline.hasFnOrApp gd.body, (Anf.Pipeline.countFn gd.body).1)
+      else none).toArray.qsort fun (g1, _, ho1, fn1) (g2, _, ho2, fn2) =>
       if ho1 != ho2 then ho1
-      else
-        let fn1 := (Anf.Pipeline.countFn gd1.body).1
-        let fn2 := (Anf.Pipeline.countFn gd2.body).1
-        if fn1 != fn2 then fn1 > fn2
-        else g1 > g2
+      else if fn1 != fn2 then fn1 > fn2
+      else g1 > g2
   let (shrunkMap, roundMap, totalFires, _) :=
     rankedLive.foldl (init := ((.leaf : Src.NatMap Anf.GDef), (.leaf : Src.NatMap Nat), ({} : Anf.Walk.Fires), 0))
-      fun (gm, rm, fires, work) (g, gd) =>
+      fun (gm, rm, fires, work) (g, gd, _, _) =>
         let (gd', n, work', f) :=
           if hoGrowthCap == 0 then Anf.Shrink.fixpointWithin B.pendForce P B.params gd B.rounds 0 work {}
           else fixpointWithinHoCap B.pendForce P B.params hoGrowthCap gd B.rounds 0 work {}
@@ -1521,7 +1537,7 @@ private def takeLargeLitRound (p : Anf.Shrink.Params) (P : Anf.Program) (r : Anf
     match tryOne r with
     | some P3 => some (r, P3)
     | none =>
-      let good := r.filter fun pair => (tryOne [pair]).isSome
+      let good := filterPassingBatch r tryOne true
       match tryOne good with
       | some P3 => some (good, P3)
       | none => binarySearchPrefix good tryOne
@@ -1536,7 +1552,7 @@ private def takePostLargeLitRound (p : Anf.Shrink.Params) (P : Anf.Program) (r :
     match tryOne r with
     | some P3 => some (r, P3)
     | none =>
-      let good := r.filter fun pair => (tryOne [pair]).isSome
+      let good := filterPassingBatch r tryOne true
       match tryOne good with
       | some P3 => some (good, P3)
       | none => binarySearchPrefix good tryOne
@@ -1705,7 +1721,7 @@ private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
           match src.lookup a with
           | some cid => Src.NatSet.insert s cid
           | none => s
-      let stdRes : Except Recheck.Err (Recheck.Cert × Fir.Program × Bool) := do
+      let runStd (_ : Unit) : Except Recheck.Err (Recheck.Cert × Fir.Program × Bool) := do
         let trace ← Recheck.produceAnf cfg.budgets lam
         let stdPre : Anf.Program := ((trace.stages.getLast?).map Prod.snd).getD default
         let (anf, _) ← Recheck.produceClosures src trace cfg.maxBackWork
@@ -1729,7 +1745,7 @@ private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
         match runDictSpec () with
         | .ok (dictCert, _, _) => .ok dictCert
         | .error e2 => .error e2
-      else match stdRes with
+      else match runStd () with
       | .ok (stdCert, stdFir, stdFo) =>
         -- If standard `produceAnf` already reached first-order (`Anf.firstOrder stdPre`), use it
         -- directly; if it relied on P8 defunctionalization (`!stdFo`), run `produceAnfDictSpec`
@@ -4841,6 +4857,534 @@ private def diagnoseLargeLit (src : Src.Program) (P : Fir.Program) (cert : Fir.S
           (acc ++ (fs.take (12 - acc.length)).map fun s => s!"{tag}: {s}", dump')
     s!" [large-lit-diag: shapeAcc0={shapeAcc0} foldedOk={foldedOk} wordW={wordW.length}[{",".intercalate (wordW.take 20)}] wordBody={wordBody.length}[{",".intercalate (wordBody.take 20)}] unbox64=({w64Ctor},{bvFin},{finMk}) hits={hits.length}: {"; ".intercalate hits}{firstDump}]"
 
+private def fmtCompactTy (t : Lower.Ty) : String :=
+  if t == .field then "F"
+  else if t == Lower.objTy then "Obj"
+  else if t == BigNatLower.limbsTy then "Limbs"
+  else
+    match t with
+    | .named nm [] => nm
+    | _ => reprStr t
+
+mutual
+
+private def findBigCtorSitesCode (cert : Fir.Shape.ShapeCert) (plan : BigNatLower.BigNatPlan)
+    (targetDatas : Std.HashSet Nat) (fid : Fir.FunId) (fs : Fir.Shape.FunShapes) :
+    Fir.Code → List String → List String
+  | .bind y (.ctor c as) k, acc =>
+    let acc1 :=
+      if acc.length ≥ 16 then acc
+      else
+        match fs.var y with
+        | .data d =>
+          if targetDatas.contains d then
+            match cert.datas[d]? with
+            | some D =>
+              match D.ctors.findIdx? (fun (ck, _) => ck == c.key) with
+              | some ci =>
+                let hits := (as.zipIdx).filterMap fun (a, idx) =>
+                  if plan.bigDataFields.contains (d, ci, idx) then
+                    let bigArg := match a with
+                      | .var z =>
+                        if plan.bigVars.contains (fid, z) then some s!"v{z}"
+                        else
+                          match fs.var z with
+                          | .word .w64 => some s!"w64:v{z}"
+                          | _ => none
+                      | .lit (.nat n) => if n ≥ Lower.natLimit then some s!"lit:{n}" else none
+                      | _ => none
+                    bigArg.map fun s => s!"D{d}.{ci}.{idx}<-f{fid}({s})"
+                  else none
+                acc ++ hits.take (16 - acc.length)
+              | none => acc
+            | none => acc
+          else acc
+        | _ => acc
+    findBigCtorSitesCode cert plan targetDatas fid fs k acc1
+  | .bind _ _ k, acc => findBigCtorSitesCode cert plan targetDatas fid fs k acc
+  | .jp _ _ _ b k, acc =>
+    let acc1 := findBigCtorSitesCode cert plan targetDatas fid fs b acc
+    findBigCtorSitesCode cert plan targetDatas fid fs k acc1
+  | .case _ alts dflt, acc =>
+    let acc1 := findBigCtorSitesAlts cert plan targetDatas fid fs alts acc
+    findBigCtorSitesOpt cert plan targetDatas fid fs dflt acc1
+  | _, acc => acc
+
+private def findBigCtorSitesAlts (cert : Fir.Shape.ShapeCert) (plan : BigNatLower.BigNatPlan)
+    (targetDatas : Std.HashSet Nat) (fid : Fir.FunId) (fs : Fir.Shape.FunShapes) :
+    List Fir.Alt → List String → List String
+  | [], acc => acc
+  | .mk _ b :: rest, acc =>
+    let acc1 := findBigCtorSitesCode cert plan targetDatas fid fs b acc
+    findBigCtorSitesAlts cert plan targetDatas fid fs rest acc1
+
+private def findBigCtorSitesOpt (cert : Fir.Shape.ShapeCert) (plan : BigNatLower.BigNatPlan)
+    (targetDatas : Std.HashSet Nat) (fid : Fir.FunId) (fs : Fir.Shape.FunShapes) :
+    Option Fir.Code → List String → List String
+  | none, acc => acc
+  | some c, acc => findBigCtorSitesCode cert plan targetDatas fid fs c acc
+
+end
+
+private def diagIsNonFieldIntrinsic (sched : Schedule.CircuitSchedule) (f : Fir.FunId) : Bool :=
+  match (sched.forFun f).intrinsic with
+  | some name => FieldLower.FieldOp.ofIntrinsicName? name == none && !name.startsWith "field."
+  | none => false
+
+mutual
+
+private def diagCollectCalleesCode : Fir.Code → Std.HashSet Fir.FunId → Std.HashSet Fir.FunId
+  | .bind _ (.call callee _) k, s => diagCollectCalleesCode k (s.insert callee)
+  | .bind _ _ k, s => diagCollectCalleesCode k s
+  | .jp _ _ _ b k, s => diagCollectCalleesCode k (diagCollectCalleesCode b s)
+  | .jmp _ _, s => s
+  | .case _ alts dflt, s => diagCollectCalleesOpt dflt (diagCollectCalleesAlts alts s)
+  | .ret _, s => s
+  | .tcall callee _, s => s.insert callee
+  | .trap, s => s
+
+private def diagCollectCalleesAlts : List Fir.Alt → Std.HashSet Fir.FunId → Std.HashSet Fir.FunId
+  | [], s => s
+  | .mk _ b :: rest, s => diagCollectCalleesAlts rest (diagCollectCalleesCode b s)
+
+private def diagCollectCalleesOpt : Option Fir.Code → Std.HashSet Fir.FunId → Std.HashSet Fir.FunId
+  | none, s => s
+  | some c, s => diagCollectCalleesCode c s
+
+end
+
+private def diagLiveFunsExcludingIntrinsics? (P : Fir.Program) (sched : Schedule.CircuitSchedule) :
+    Option (Std.HashSet Fir.FunId) :=
+  let funs := P.funList
+  if !funs.any (fun (f, _) => diagIsNonFieldIntrinsic sched f) then
+    none
+  else
+    let roots : List Fir.FunId :=
+      if !P.exports.isEmpty then P.exports
+      else Id.run do
+        let mut intrReach : Std.HashSet Fir.FunId := {}
+        let mut iwork : List Fir.FunId := []
+        for (f, fd) in funs do
+          if diagIsNonFieldIntrinsic sched f then
+            for g in diagCollectCalleesCode fd.body {} do
+              if !intrReach.contains g then
+                intrReach := intrReach.insert g
+                iwork := g :: iwork
+        for _ in [0:funs.length + P.size + iwork.length + 1] do
+          match iwork with
+          | [] => break
+          | f :: rest =>
+            iwork := rest
+            if let some fd := P.fun? f then
+              for g in diagCollectCalleesCode fd.body {} do
+                if !intrReach.contains g then
+                  intrReach := intrReach.insert g
+                  iwork := g :: iwork
+        return funs.filterMap fun (f, _) =>
+          if !intrReach.contains f then some f else none
+    if roots.isEmpty then none
+    else some <| Id.run do
+      let mut seen : Std.HashSet Fir.FunId := {}
+      let mut work : List Fir.FunId := []
+      for f in roots do
+        if !seen.contains f then
+          seen := seen.insert f
+          work := f :: work
+      for _ in [0:funs.length + P.size + roots.length + 1] do
+        match work with
+        | [] => break
+        | f :: rest =>
+          work := rest
+          if diagIsNonFieldIntrinsic sched f then continue
+          if let some fd := P.fun? f then
+            for g in diagCollectCalleesCode fd.body {} do
+              if !seen.contains g then
+                seen := seen.insert g
+                work := g :: work
+      return seen
+
+private def diagIsNatArithPrim : Lam.Prim → Bool
+  | .natAdd | .natSub | .natMul | .natDiv | .natMod | .natPow | .natGcd
+  | .natLand | .natLor | .natXor | .natShl | .natShr => true
+  | _ => false
+
+private def diagIsSmallBoundedNatPrim : Lam.Prim → List Fir.Arg → Bool
+  | .natMod, [_, .lit (.nat m)] => 0 < m && m ≤ Lower.natLimit
+  | .natLand, [_, .lit (.nat m)] => m < Lower.natLimit
+  | .natLand, [.lit (.nat m), _] => m < Lower.natLimit
+  | _, _ => false
+
+private def diagDataCtorIdx (D : IxCC.Shape.DataDecl Key.CtorKey) (k : Key.CtorKey) :
+    Option (Nat × List IxCC.Shape.Shape) :=
+  D.ctors.zipIdx.findSome? fun ((ck, fl), i) => if ck == k then some (i, fl) else none
+
+private inductive DiagOrigin where
+  | seed (reason : String)
+  | var (f : Fir.FunId) (v : Fir.Var) (how : String)
+  | ret (f : Fir.FunId) (how : String)
+  | field (d ci fi : Nat) (how : String)
+  deriving Inhabited
+
+private structure DiagProvSt where
+  vars : Std.HashMap (Fir.FunId × Fir.Var) DiagOrigin := {}
+  rets : Std.HashMap Fir.FunId DiagOrigin := {}
+  fields : Std.HashMap (Nat × Nat × Nat) DiagOrigin := {}
+  changed : Bool := false
+
+private def DiagProvSt.markVar (plan : BigNatLower.BigNatPlan) (st : DiagProvSt)
+    (f : Fir.FunId) (x : Fir.Var) (orig : DiagOrigin) : DiagProvSt :=
+  if !plan.bigVars.contains (f, x) || st.vars.contains (f, x) then st
+  else { st with vars := st.vars.insert (f, x) orig, changed := true }
+
+private def DiagProvSt.markRet (plan : BigNatLower.BigNatPlan) (st : DiagProvSt)
+    (f : Fir.FunId) (orig : DiagOrigin) : DiagProvSt :=
+  if !plan.bigRets.contains f || st.rets.contains f then st
+  else { st with rets := st.rets.insert f orig, changed := true }
+
+private def DiagProvSt.markField (plan : BigNatLower.BigNatPlan) (st : DiagProvSt)
+    (d ci fi : Nat) (orig : DiagOrigin) : DiagProvSt :=
+  if !plan.bigDataFields.contains (d, ci, fi) || st.fields.contains (d, ci, fi) then st
+  else { st with fields := st.fields.insert (d, ci, fi) orig, changed := true }
+
+private def diagArgOrigin (env : BigNatLower.FastRepEnv) (fs : Fir.Shape.FunShapes)
+    (st : DiagProvSt) (f : Fir.FunId) (how : String) (a : Fir.Arg) : Option DiagOrigin :=
+  match a with
+  | .var z =>
+    if st.vars.contains (f, z) then some (.var f z how)
+    else if env.isW64 (fs.var z) then some (.seed s!"w64-arg:{how}(v{z})")
+    else none
+  | .lit (.nat n) =>
+    if n ≥ Lower.natLimit then some (.seed s!"lit>={n}:{how}") else none
+  | _ => none
+
+private def diagArgIsObj (env : BigNatLower.FastRepEnv) (fs : Fir.Shape.FunShapes) : Fir.Arg → Bool
+  | .var z => env.isObj (fs.var z)
+  | _ => false
+
+mutual
+
+private def diagProvStepCode (P : Fir.Program) (funArr : Array (Option Fir.Fun))
+    (fsArr : Array Fir.Shape.FunShapes) (env : BigNatLower.FastRepEnv)
+    (plan : BigNatLower.BigNatPlan) (f : Fir.FunId) (fs : Fir.Shape.FunShapes)
+    (mode : Nat) (jps : Std.HashMap Fir.JoinId (List Fir.Var)) :
+    Fir.Code → DiagProvSt → DiagProvSt
+  | .bind y r k, st0 =>
+    let st := Id.run do
+      let mut st := st0
+      let yCand := env.isUnboundedNat (fs.var y)
+      match r with
+      | .arg a =>
+        if yCand then
+          if let some orig := diagArgOrigin env fs st f s!"arg(v{y})" a then
+            st := st.markVar plan f y orig
+          else if mode == 1 && diagArgIsObj env fs a then
+            st := st.markVar plan f y (.seed s!"demanded-obj:arg(f{f}.v{y})")
+      | .prim op as =>
+        if yCand then
+          if diagIsNatArithPrim op && !diagIsSmallBoundedNatPrim op as then
+            if op == .natPow || op == .natShl then
+              st := st.markVar plan f y (.seed s!"prim:{reprStr op}(f{f}.v{y})")
+            else if let some orig := as.findSome? (diagArgOrigin env fs st f s!"prim:{reprStr op}(v{y})") then
+              st := st.markVar plan f y orig
+            else if mode == 1 && as.any (diagArgIsObj env fs) then
+              st := st.markVar plan f y (.seed s!"demanded-obj:prim:{reprStr op}(f{f}.v{y})")
+            else if mode == 2 && op == .natMul then
+              st := st.markVar plan f y (.seed s!"cyclic-natMul(f{f}.v{y})")
+          else if op == .word .w64 .toNat then
+            st := st.markVar plan f y (.seed s!"w64.toNat(f{f}.v{y})")
+          else if let .word _ _ := op then
+            if plan.bigVars.contains (f, y) then
+              st := st.markVar plan f y (.seed s!"w64-op:{reprStr op}(f{f}.v{y})")
+      | .call g as =>
+        let gfs := fsArr.getD g default
+        if let some gfd := funArr.getD g none then
+          for ((gp, _), a) in gfd.params.zip as do
+            if env.isUnboundedNat (gfs.var gp) then
+              if let some orig := diagArgOrigin env fs st f s!"call->f{g}(v{gp})" a then
+                st := st.markVar plan g gp orig
+        if yCand then
+          if st.rets.contains g then
+            st := st.markVar plan f y (.ret g s!"callRet(f{f}.v{y})")
+          else if env.isW64 gfs.ret then
+            st := st.markVar plan f y (.seed s!"w64-ret:f{g}->f{f}.v{y}")
+      | .ctor c as =>
+        if let .data d := fs.var y then
+          if let some D := env.datasArr[d]? then
+            if let some (ci, fl) := diagDataCtorIdx D c.key then
+              for ((a, sh), idx) in (as.zip fl).zipIdx do
+                if env.isUnboundedNat sh then
+                  if let some orig := diagArgOrigin env fs st f s!"ctor(D{d}.{ci}.{idx})" a then
+                    st := st.markField plan d ci idx orig
+        else if yCand && P.known.natSucc == some c.key then
+          if let some orig := as.findSome? (diagArgOrigin env fs st f s!"natSucc(v{y})") then
+            st := st.markVar plan f y orig
+          else if mode == 1 && as.any (diagArgIsObj env fs) then
+            st := st.markVar plan f y (.seed s!"demanded-obj:natSucc(f{f}.v{y})")
+      | .proj z c idx =>
+        if yCand then
+          match fs.var z with
+          | .data d =>
+            if let some D := env.datasArr[d]? then
+              if let some (ci, fl) := diagDataCtorIdx D c then
+                if st.fields.contains (d, ci, idx) then
+                  st := st.markVar plan f y (.field d ci idx s!"proj(f{f}.v{y})")
+                else if (fl[idx]?.map env.isW64).getD false then
+                  st := st.markVar plan f y (.seed s!"proj-w64:D{d}.{ci}.{idx}->f{f}.v{y}")
+          | _ =>
+            if P.known.natSucc == some c && idx == 0 && st.vars.contains (f, z) then
+              st := st.markVar plan f y (.var f z s!"natPred(v{y})")
+            else if mode == 1 && env.isObj (fs.var z) then
+              st := st.markVar plan f y (.seed s!"demanded-obj:proj(f{f}.v{y},z=v{z},c={reprStr c},i={idx})")
+      return st
+    diagProvStepCode P funArr fsArr env plan f fs mode jps k st
+  | .jp j ps _ b k, st0 =>
+    let jps' := jps.insert j ps
+    let st1 := diagProvStepCode P funArr fsArr env plan f fs mode jps' b st0
+    diagProvStepCode P funArr fsArr env plan f fs mode jps' k st1
+  | .jmp j as, st0 => Id.run do
+    let mut st := st0
+    if let some ps := jps[j]? then
+      for (p, a) in ps.zip as do
+        if env.isUnboundedNat (fs.var p) then
+          if let some orig := diagArgOrigin env fs st f s!"jmp(v{p})" a then
+            st := st.markVar plan f p orig
+    return st
+  | .case _ alts dflt, st0 =>
+    diagProvStepOpt P funArr fsArr env plan f fs mode jps dflt
+      (diagProvStepAlts P funArr fsArr env plan f fs mode jps alts st0)
+  | .ret a, st0 =>
+    if env.isUnboundedNat fs.ret then
+      match diagArgOrigin env fs st0 f s!"ret(f{f})" a with
+      | some orig => st0.markRet plan f orig
+      | none => st0
+    else st0
+  | .tcall g as, st0 => Id.run do
+    let mut st := st0
+    let gfs := fsArr.getD g default
+    if let some gfd := funArr.getD g none then
+      for ((gp, _), a) in gfd.params.zip as do
+        if env.isUnboundedNat (gfs.var gp) then
+          if let some orig := diagArgOrigin env fs st f s!"tcall->f{g}(v{gp})" a then
+            st := st.markVar plan g gp orig
+    if env.isUnboundedNat fs.ret then
+      if st.rets.contains g then
+        st := st.markRet plan f (.ret g s!"tcallRet(f{f})")
+      else if env.isW64 gfs.ret then
+        st := st.markRet plan f (.seed s!"w64-tcallRet:f{g}->f{f}")
+    return st
+  | .trap, st0 => st0
+
+private def diagProvStepAlts (P : Fir.Program) (funArr : Array (Option Fir.Fun))
+    (fsArr : Array Fir.Shape.FunShapes) (env : BigNatLower.FastRepEnv)
+    (plan : BigNatLower.BigNatPlan) (f : Fir.FunId) (fs : Fir.Shape.FunShapes)
+    (mode : Nat) (jps : Std.HashMap Fir.JoinId (List Fir.Var)) :
+    List Fir.Alt → DiagProvSt → DiagProvSt
+  | [], st => st
+  | .mk _ b :: rest, st =>
+    diagProvStepAlts P funArr fsArr env plan f fs mode jps rest
+      (diagProvStepCode P funArr fsArr env plan f fs mode jps b st)
+
+private def diagProvStepOpt (P : Fir.Program) (funArr : Array (Option Fir.Fun))
+    (fsArr : Array Fir.Shape.FunShapes) (env : BigNatLower.FastRepEnv)
+    (plan : BigNatLower.BigNatPlan) (f : Fir.FunId) (fs : Fir.Shape.FunShapes)
+    (mode : Nat) (jps : Std.HashMap Fir.JoinId (List Fir.Var)) :
+    Option Fir.Code → DiagProvSt → DiagProvSt
+  | none, st => st
+  | some c, st => diagProvStepCode P funArr fsArr env plan f fs mode jps c st
+
+end
+
+private def diagFunTag (src : Src.Program) (funArr : Array (Option Fir.Fun))
+    (isLive : Fir.FunId → Bool) (fid : Fir.FunId) : String :=
+  match funArr.getD fid none with
+  | none => s!"f{fid}(live={isLive fid})"
+  | some fd =>
+    let addrHex := match funGroupAddress? src fd with
+      | some a => ((toString a).take 12).toString
+      | none => "-"
+    s!"f{fid}[{reprStr fd.key},{addrHex},live={isLive fid}]"
+
+private def traceBigNatOriginChains (src : Src.Program) (P : Fir.Program)
+    (cert : Fir.Shape.ShapeCert) (resolvedSched : Schedule.CircuitSchedule)
+    (plan : BigNatLower.BigNatPlan) (targets : List (Nat × Nat × Nat)) : String := Id.run do
+  let functions := P.funList
+  let env := BigNatLower.buildFastRepEnv P cert (TypedRep.scanFeatures P)
+  let live? := diagLiveFunsExcludingIntrinsics? P resolvedSched
+  let isLive (f : Fir.FunId) : Bool :=
+    match live? with
+    | none => true
+    | some live => live.contains f
+  let nFuns := functions.foldl (fun m (f, _) => max m (f + 1)) P.size
+  let mut funArr : Array (Option Fir.Fun) := Array.replicate nFuns none
+  let mut fsArr : Array Fir.Shape.FunShapes := Array.replicate nFuns default
+  let mut liveFunsRev : List Fir.FunId := []
+  for (f, fd) in functions do
+    funArr := funArr.setIfInBounds f (some fd)
+    fsArr := fsArr.setIfInBounds f (cert.fn f)
+    if isLive f then
+      liveFunsRev := f :: liveFunsRev
+  let liveFuns := liveFunsRev.reverse
+  let mut st : DiagProvSt := {}
+  for (f, fd) in functions do
+    match (resolvedSched.forFun f).repr with
+    | some (.limbs _ _) =>
+      let fs := fsArr.getD f default
+      for (p, _) in fd.params do
+        if env.isUnboundedNat (fs.var p) then
+          st := st.markVar plan f p (.seed s!"repr-limbs(f{f}.v{p})")
+      if env.isUnboundedNat fs.ret then
+        st := st.markRet plan f (.seed s!"repr-limbs-ret(f{f})")
+    | _ => ()
+  let markDataFields (s0 : DiagProvSt) (sh : IxCC.Shape.Shape) (reason : String) : DiagProvSt :=
+    match sh with
+    | .data d =>
+      match env.datasArr[d]? with
+      | some D => Id.run do
+        let mut s := s0
+        for ((_, fl), ci) in D.ctors.zipIdx do
+          for (fsh, fi) in fl.zipIdx do
+            if env.isUnboundedNat fsh then
+              s := s.markField plan d ci fi (.seed reason)
+        return s
+      | none => s0
+    | _ => s0
+  for f in liveFuns do
+    if let some fd := funArr.getD f none then
+      if let some intr := (resolvedSched.forFun f).intrinsic then
+        let fs := fsArr.getD f default
+        let isMultiLimbNatRet :=
+          intr == "ixvm.prim.int_nat_abs" || intr == "ixvm.prim.bitvec_to_nat" ||
+          (intr.startsWith "ixvm.prim.nat_" &&
+            intr != "ixvm.prim.nat_beq" && intr != "ixvm.prim.nat_ble" &&
+            intr != "ixvm.prim.nat_blt" && intr != "ixvm.prim.nat_div_mod")
+        let isMultiLimbInt := intr.startsWith "ixvm.prim.int_"
+        let isMultiLimbNatParam :=
+          intr.startsWith "ixvm.prim.nat_" || intr.startsWith "ixvm.prim.bitvec_" ||
+          intr == "ixvm.prim.int_bdiv" || intr == "ixvm.prim.int_bmod" || intr == "ixvm.prim.int_pow"
+        if isMultiLimbNatParam then
+          for (p, _) in fd.params do
+            if env.isUnboundedNat (fs.var p) then
+              st := st.markVar plan f p (.seed s!"ixvm.prim:{intr}(f{f}.v{p})")
+        if isMultiLimbNatRet && env.isUnboundedNat fs.ret then
+          st := st.markRet plan f (.seed s!"ixvm.prim:{intr}(f{f})")
+        if intr == "ixvm.prim.nat_div_mod" || isMultiLimbInt then
+          st := markDataFields st fs.ret s!"ixvm.prim:{intr}(f{f}.ret)"
+          for (p, _) in fd.params do
+            st := markDataFields st (fs.var p) s!"ixvm.prim:{intr}(f{f}.p{p})"
+  let allExplained (s : DiagProvSt) : Bool :=
+    targets.all fun t => s.fields.contains t
+  let runClosure (s0 : DiagProvSt) (mode : Nat) : DiagProvSt := Id.run do
+    let mut s := s0
+    for _ in [0:48] do
+      if allExplained s then break
+      s := { s with changed := false }
+      for f in liveFuns do
+        if let some fd := funArr.getD f none then
+          let fs := fsArr.getD f default
+          if !diagIsNonFieldIntrinsic resolvedSched f then
+            s := diagProvStepCode P funArr fsArr env plan f fs mode {} fd.body s
+      if !s.changed then break
+    return s
+  st := runClosure st 0
+  if !allExplained st then
+    st := runClosure st 1
+  if !allExplained st then
+    st := runClosure st 2
+  let formatChain (start : Nat × Nat × Nat) : String := Id.run do
+    let mut steps : List String := [s!"D{start.1}.{start.2.1}.{start.2.2}"]
+    let mut cur : Option DiagOrigin := st.fields[start]?
+    for _ in [0:20] do
+      match cur with
+      | none =>
+        steps := "UNEXPLAINED" :: steps
+        break
+      | some (.seed reason) =>
+        steps := s!"SEED({reason})" :: steps
+        break
+      | some (.var f v how) =>
+        steps := s!"{how}@{diagFunTag src funArr isLive f}.v{v}" :: steps
+        cur := st.vars[(f, v)]?
+      | some (.ret f how) =>
+        steps := s!"{how}@{diagFunTag src funArr isLive f}.ret" :: steps
+        cur := st.rets[f]?
+      | some (.field d ci fi how) =>
+        steps := s!"{how}@D{d}.{ci}.{fi}" :: steps
+        cur := st.fields[(d, ci, fi)]?
+    return " <- ".intercalate steps.reverse
+  let chains := targets.map formatChain
+  s!"; live={liveFuns.length}/{functions.length}; b3-origin=[{" | ".intercalate chains}]"
+
+private def diagnoseBigNatCompression (src : Src.Program) (P : Fir.Program)
+    (cert : Fir.Shape.ShapeCert) (resolvedSched : Schedule.CircuitSchedule)
+    (lowered : TypedLower.LoweredProgram) (plan : BigNatLower.BigNatPlan) : String := Id.run do
+  let mut b3EnumNames : List String := []
+  let mut b3EnumSet : Std.HashSet String := {}
+  let mut b3FnNames : Std.HashSet String := {}
+  for (fid, fs) in resolvedSched.byFun do
+    if let some intr := fs.intrinsic then
+      if intr.startsWith "blake3." then
+        b3FnNames := b3FnNames.insert (funName fid)
+  for fnDef in lowered.program.functions do
+    if b3FnNames.contains fnDef.name then
+      for (_, t) in fnDef.params do
+        if let .named nm [] := t then
+          if !b3EnumSet.contains nm then
+            b3EnumSet := b3EnumSet.insert nm
+            b3EnumNames := nm :: b3EnumNames
+      if let .named nm [] := fnDef.result then
+        if !b3EnumSet.contains nm then
+          b3EnumSet := b3EnumSet.insert nm
+          b3EnumNames := nm :: b3EnumNames
+  b3EnumNames := b3EnumNames.reverse
+  let mut enumMap : Std.HashMap String Aiur.Generic.EnumDecl := {}
+  for ed in lowered.program.enums do
+    if b3EnumSet.contains ed.name then
+      enumMap := enumMap.insert ed.name ed
+  let b3EnumStrs := b3EnumNames.map fun nm =>
+    match enumMap[nm]? with
+    | none => s!"{nm}(missing)"
+    | some ed =>
+      let ctors := ed.constructors.map fun c =>
+        let fs := ",".intercalate (c.fields.map fmtCompactTy)
+        s!"{c.name}[{fs}]"
+      s!"{nm}({";".intercalate ctors})"
+  let mut b3BigDatas : Std.HashSet Nat := {}
+  let mut b3Targets : List (Nat × Nat × Nat) := []
+  for nm in b3EnumNames do
+    if nm.startsWith "D" then
+      if let some d := (nm.drop 1).toString.toNat? then
+        let matching := (plan.bigDataFields.toList.filter (fun (d', _, _) => d' == d)).toArray.qsort
+          (fun a b => if a.2.1 != b.2.1 then a.2.1 < b.2.1 else a.2.2 < b.2.2)
+        if let some first := matching[0]? then
+          b3BigDatas := b3BigDatas.insert d
+          b3Targets := first :: b3Targets
+  let originPart :=
+    if b3Targets.isEmpty then ""
+    else traceBigNatOriginChains src P cert resolvedSched plan b3Targets.reverse
+  let mut taintHits : List String := []
+  if !b3BigDatas.isEmpty then
+    for (fid, fd) in P.funList do
+      if taintHits.length < 16 then
+        taintHits := findBigCtorSitesCode cert plan b3BigDatas fid (cert.fn fid) fd.body taintHits
+  let mut fieldCounts : Std.HashMap Nat Nat := {}
+  for (d, _, _) in plan.bigDataFields do
+    fieldCounts := fieldCounts.insert d (fieldCounts.getD d 0 + 1)
+  let topFields := (fieldCounts.toList.toArray.qsort (fun a b =>
+    if a.2 != b.2 then a.2 > b.2 else a.1 < b.1)).toList.take 12
+    |>.map fun (d, c) => s!"D{d}:{c}"
+  let mut varCounts : Std.HashMap Fir.FunId Nat := {}
+  for (fid, _) in plan.bigVars do
+    varCounts := varCounts.insert fid (varCounts.getD fid 0 + 1)
+  let topVars := (varCounts.toList.toArray.qsort (fun a b =>
+    if a.2 != b.2 then a.2 > b.2 else a.1 < b.1)).toList.take 10
+    |>.map fun (fid, c) => s!"f{fid}:{c}"
+  let bigRetStrs := (plan.bigRets.toList.toArray.qsort (· < ·)).toList.take 16
+    |>.map fun fid => s!"f{fid}"
+  let taintPart :=
+    if taintHits.isEmpty then ""
+    else s!"; b3-taint=[{",".intercalate taintHits}]"
+  s!"; b3-enums=[{", ".intercalate b3EnumStrs}]{originPart}{taintPart}; top-fields=[{",".intercalate topFields}]; big-rets=[{",".intercalate bigRetStrs}]; top-vars=[{",".intercalate topVars}]"
+
 private def protectedIntrinsicFuns (resolvedSched : Schedule.CircuitSchedule) :
     Std.HashSet Fir.FunId :=
   resolvedSched.byFun.foldl (init := {}) fun s (fid, fs) =>
@@ -5053,51 +5597,61 @@ def refineUnseenNatFields (src : Src.Program) (P : Fir.Program)
   if refinedFields == 0 then
     return (cert, 0)
   let cert1 : Fir.Shape.ShapeCert := { cert with datas := datas'.toList }
-  if !Fir.Shape.check P cert1 then
-    return (cert, 0)
   let defsByFun : List (Fir.FunId × Fir.Fun × FunNatDefs) :=
     P.funList.map fun ((fid, fd) : Fir.FunId × Fir.Fun) =>
       (fid, fd, collectFunNatDefsCode fd.body {})
-  let mut funs2 := cert1.funs
-  for (fid, fd, defs) in defsByFun do
-    let (fsh', changed) := refineFunLocalNatShapes P cert1 fid fd defs
-    if changed then
-      funs2 := funs2.insert fid fsh'
-  let cert2 : Fir.Shape.ShapeCert := { cert1 with funs := funs2 }
-  let cert2 := if Fir.Shape.check P cert2 then cert2 else cert1
-  let mut certCur := cert2
-  for _ in [0:4] do
-    let mut funsNext := certCur.funs
+  let propagateLocals (cIn : Fir.Shape.ShapeCert) : Fir.Shape.ShapeCert × Bool := Id.run do
+    let mut funsOut := cIn.funs
+    let mut anyChg := false
+    for (fid, fd, defs) in defsByFun do
+      let (fsh', changed) := refineFunLocalNatShapes P cIn fid fd defs
+      if changed then
+        funsOut := funsOut.insert fid fsh'
+        anyChg := true
+    return ({ cIn with funs := funsOut }, anyChg)
+  let propagateRets (cIn : Fir.Shape.ShapeCert) : Fir.Shape.ShapeCert × Bool := Id.run do
+    let mut funsNext := cIn.funs
     let mut retChanged := false
     for (fid, _, defs) in defsByFun do
-      let fsh := certCur.fn fid
+      let fsh := cIn.fn fid
       if fsh.ret == .any && (!defs.retArgs.isEmpty || !defs.tcalls.isEmpty) then
         let retsOk := defs.retArgs.all fun a =>
           PtrEqReflect.isNatValShape (Fir.Shape.argShape fsh a)
         let tcallsOk := defs.tcalls.all fun g =>
-          PtrEqReflect.isNatValShape (certCur.fn g).ret
+          PtrEqReflect.isNatValShape (cIn.fn g).ret
         if retsOk && tcallsOk then
           funsNext := funsNext.insert fid { fsh with ret := .nat }
           retChanged := true
+    return ({ cIn with funs := funsNext }, retChanged)
+  -- Run local and return refinement speculatively and validate once with `Fir.Shape.check`
+  -- on the common path, falling back to per-step checked validation if the batch check fails.
+  let (cert2Spec, _) := propagateLocals cert1
+  let mut certBatch := cert2Spec
+  for _ in [0:4] do
+    let (certRet, retChanged) := propagateRets certBatch
     if !retChanged then
       break
-    let certRet : Fir.Shape.ShapeCert := { certCur with funs := funsNext }
+    let (certProp, _) := propagateLocals certRet
+    certBatch := certProp
+  if Fir.Shape.check P certBatch then
+    return (certBatch, refinedFields)
+  if !Fir.Shape.check P cert1 then
+    return (cert, 0)
+  let (cert2Cand, chg2) := propagateLocals cert1
+  let mut certCur :=
+    if chg2 && Fir.Shape.check P cert2Cand then cert2Cand else cert1
+  for _ in [0:4] do
+    let (certRet, retChanged) := propagateRets certCur
+    if !retChanged then
+      break
     if !Fir.Shape.check P certRet then
       break
-    let mut funsProp := certRet.funs
-    for (fid, fd, defs) in defsByFun do
-      let (fsh', changed) := refineFunLocalNatShapes P certRet fid fd defs
-      if changed then
-        funsProp := funsProp.insert fid fsh'
-    let certProp : Fir.Shape.ShapeCert := { certRet with funs := funsProp }
-    if Fir.Shape.check P certProp then
+    let (certProp, chgProp) := propagateLocals certRet
+    if chgProp && Fir.Shape.check P certProp then
       certCur := certProp
     else
       certCur := certRet
-  if Fir.Shape.check P certCur then
-    return (certCur, refinedFields)
-  else
-    return (cert, 0)
+  return (certCur, refinedFields)
 
 /-- Select `BigNatPlan` inference mode (`S4-07`):
 - `allBigNat = true`: `BigNatLower.inferBigNatPlanAll P cert` (`--all-bignat`),
@@ -5210,9 +5764,10 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       pure none
   let paramsDesc? := paramsAppend?.map (·.1)
   let paramsEntryName? := paramsAppend?.map (·.2.1)
+  let bigDiag := diagnoseBigNatCompression src PWorkLower cert resolvedSched lowered0 bigNatPlan
   let diagTail :=
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
-    s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
+    s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}{bigDiag}]"
   let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
     certifiedLink paramsAppend? (if structured then PWork.exports[i]?.map funName else none)
@@ -7197,6 +7752,167 @@ def frontAutoCertified (bytes : ByteArray) (roots : List String := [])
     { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
   frontOfInput input noInlineAddrs opts
 
+private def stageTimersEnabled : IO Bool := do
+  return (← IO.getEnv "IXCC_STAGE_TIMES") == some "1"
+
+private def logStageTime (enabled : Bool) (msg : String) : IO Unit := do
+  if enabled then
+    IO.println msg
+    (← IO.getStdout).flush
+
+private def frontOfCfgIO (input : Recheck.Input) (baseCfg : Recheck.Config)
+    (inlineAddrs : List Ixon.Address) (origRootCount : Option Nat := none)
+    (dictSpecFirst : Bool := false) : IO Front := do
+  let timed ← stageTimersEnabled
+  if !timed then
+    IO.ofExcept (frontOfCfg input baseCfg inlineAddrs origRootCount dictSpecFirst)
+  else
+    let t0 ← IO.monoMsNow
+    match produceFirAdaptive baseCfg input inlineAddrs dictSpecFirst with
+    | .error _ =>
+      IO.ofExcept (frontOfCfg input baseCfg inlineAddrs origRootCount dictSpecFirst)
+    | .ok cert =>
+      let t1 ← IO.monoMsNow
+      if !Recheck.checkCanonicalRelevance baseCfg input cert.table cert.relevance then
+        throw <| IO.userError "relevance: relevance-canonical: certificate relevance annotation does not match canonical annotator output"
+      let t2 ← IO.monoMsNow
+      match Recheck.runFir baseCfg input.program cert with
+      | .error _ =>
+        IO.ofExcept (frontOfCfg input baseCfg inlineAddrs origRootCount dictSpecFirst)
+      | .ok levels =>
+        let t3 ← IO.monoMsNow
+        logStageTime timed
+          s!"  [front-of-cfg] produceFir={t1 - t0}ms canonRel={t2 - t1}ms runFir={t3 - t2}ms (total={t3 - t0}ms)"
+        return { input, cfg := baseCfg, cert, levels, origRootCount }
+
+/-- `IO` twin of `frontCertified` emitting per-stage wall-clock timings when `IXCC_STAGE_TIMES=1`. -/
+def frontCertifiedIO (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
+    (noInlineAddrs : List Ixon.Address := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (opts : FrontOptions := {}) : IO Front := do
+  let timed ← stageTimersEnabled
+  if !timed then
+    IO.ofExcept (frontCertified bytes equations roots noInlineAddrs limits opts)
+  else
+    let t0 ← IO.monoMsNow
+    let env ← IO.ofExcept <|
+      (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+        s!"ingress: decode: {m}"
+    let t1 ← IO.monoMsNow
+    let sidecar ← IO.ofExcept (parseHintsForEnv env equations)
+    let chosen ← IO.ofExcept (frontCertifiedSelectRoots env sidecar roots)
+    if chosen.isEmpty then
+      throw <| IO.userError "ingress: roots: the sidecar names no root"
+    let t2 ← IO.monoMsNow
+    let acc ← IO.ofExcept <|
+      (Src.KernelFront.accept env limits).mapError fun r => s!"ingress: kernel: {r.report}"
+    let t3 ← IO.monoMsNow
+    let _ ← IO.ofExcept <|
+      (Src.KernelFront.defaultModeCheck acc).mapError fun r => s!"ingress: mode-check: {r.report}"
+    let t4 ← IO.monoMsNow
+    let pins := Src.KernelFront.pinsOfTable acc.table
+    let proposals := appendInlineProposals sidecar.proposals opts.inlineAddrs
+    let seedHints : Src.Hints := { roots := chosen, proposals }
+    let records ← IO.ofExcept <|
+      (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+        s!"ingress: decode: {m}"
+    let p ← IO.ofExcept <|
+      (Src.Ingress.readConsts env records (chosen.map (·.1))).mapError fun m =>
+        s!"ingress: ingress: {m}"
+    let p := { p with known := { pins } }
+    let p := { p with known := Src.Pinned.known p }
+    let t5 ← IO.monoMsNow
+    let rd ← IO.ofExcept <|
+      (Src.KernelFront.Reading.build acc p).mapError fun m => s!"ingress: faithful: {m}"
+    let t6 ← IO.monoMsNow
+    logStageTime timed
+      s!"  [front-certified] decode={t1 - t0}ms hints={t2 - t1}ms accept={t3 - t2}ms modeCheck={t4 - t3}ms ingress={t5 - t4}ms reading={t6 - t5}ms"
+    let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+    let certHints : Src.Hints :=
+      { roots := chosen, proposals := filterCertifiedProposals pins proposals }
+    let input : Recheck.Input :=
+      { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+    let baseCfg := applyFrontOptions (Recheck.Config.forInput {} input) input.program noInlineAddrs opts
+    frontOfCfgIO input baseCfg opts.inlineAddrs none opts.dictSpecFirst
+
+/-- `IO` twin of `frontAutoCertified` emitting per-stage wall-clock timings when `IXCC_STAGE_TIMES=1`. -/
+def frontAutoCertifiedIO (bytes : ByteArray) (roots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (noInlineAddrs : List Ixon.Address := [])
+    (opts : FrontOptions := {}) : IO Front := do
+  let timed ← stageTimersEnabled
+  if !timed then
+    IO.ofExcept (frontAutoCertified bytes roots limits noInlineAddrs opts)
+  else
+    let t0 ← IO.monoMsNow
+    let env ← IO.ofExcept <|
+      (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+        s!"ingress: decode: {m}"
+    let t1 ← IO.monoMsNow
+    let chosen ← IO.ofExcept <|
+      (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+    let t2 ← IO.monoMsNow
+    let acc ← IO.ofExcept <|
+      (Src.KernelFront.accept env limits).mapError fun r => s!"ingress: kernel: {r.report}"
+    let t3 ← IO.monoMsNow
+    let () ← IO.ofExcept <|
+      (Src.KernelFront.defaultModeCheck acc).mapError fun r => s!"ingress: mode-check: {r.report}"
+    let t4 ← IO.monoMsNow
+    let pins := Src.KernelFront.pinsOfTable acc.table
+    let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+    let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
+    let baseProposals := Src.AutoHints.discover env pins
+    let proposals :=
+      if opts.inlineAddrs.isEmpty then baseProposals
+      else appendInlineProposals baseProposals opts.inlineAddrs
+    let t5 ← IO.monoMsNow
+    let seedHints : Src.Hints := { roots := namedRoots, proposals }
+    let records ← IO.ofExcept <|
+      (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+        s!"ingress: decode: {m}"
+    let p ← IO.ofExcept <|
+      (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+        s!"ingress: ingress: {m}"
+    let p := { p with known := { pins } }
+    let p := { p with known := Src.Pinned.known p }
+    let t6 ← IO.monoMsNow
+    let rd ← IO.ofExcept <|
+      (Src.KernelFront.Reading.build acc p).mapError fun m => s!"ingress: faithful: {m}"
+    let t7 ← IO.monoMsNow
+    logStageTime timed
+      s!"  [front-auto] decode={t1 - t0}ms roots={t2 - t1}ms accept={t3 - t2}ms modeCheck={t4 - t3}ms discover={t5 - t4}ms ingress={t6 - t5}ms reading={t7 - t6}ms"
+    let certHints : Src.Hints :=
+      { roots := namedRoots, proposals := filterCertifiedProposals pins proposals }
+    let input : Recheck.Input :=
+      { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+    let baseCfg := applyFrontOptions (Recheck.Config.forInput {} input) input.program noInlineAddrs opts
+    frontOfCfgIO input baseCfg opts.inlineAddrs none opts.dictSpecFirst
+
+mutual
+
+private def codeCallsFid (target : Fir.FunId) : Fir.Code → Bool
+  | .bind _ (.call g _) k => g == target || codeCallsFid target k
+  | .bind _ _ k => codeCallsFid target k
+  | .jp _ _ _ b k => codeCallsFid target b || codeCallsFid target k
+  | .jmp _ _ => false
+  | .case _ alts d => altsCallsFid target alts || optCallsFid target d
+  | .ret _ => false
+  | .tcall g _ => g == target
+  | .trap => false
+
+private def altsCallsFid (target : Fir.FunId) : List Fir.Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => codeCallsFid target b || altsCallsFid target rest
+
+private def optCallsFid (target : Fir.FunId) : Option Fir.Code → Bool
+  | none => false
+  | some c => codeCallsFid target c
+
+end
+
+private def programCallsFid (P : Fir.Program) (target : Fir.FunId) : Bool :=
+  P.funList.any fun (_, fd) => codeCallsFid target fd.body
+
 /-- Build a temporary shape-inference-only augmented program `PAug` with a synthetic export
 wrapper constructing `VerifyParams` (`ByteList`, `DigestWords`, `List (DigestWords × ByteList)`,
 `List (DigestWords × Nat)`) and tail-calling `root(p, d0..d7)` so `PolyShapeInfer` infers
@@ -7204,7 +7920,7 @@ exact unboxed `.data` shapes for `VerifyParams` and its fields instead of seedin
 first parameter with `rootParam = .natLt natLimit`. Zero TCB impact: the resulting `ShapeCert`
 is independently checked against the unmodified `P` by `Fir.Shape.check P cert`. -/
 private def paramsSeedProgram? (env : Ixon.V3.Env) (src : Src.Program)
-    (P : Fir.Program) (root : Fir.FunId) : Option Fir.Program := do
+    (P : Fir.Program) (root : Fir.FunId) : Option (Fir.Program × Fir.FunId) := do
   let named ← (Src.AutoHints.extractNamedMap env).toOption
   let lookupCi (nm : String) (arity : Nat) : Option Fir.CtorInfo := do
     let addr ← named[nm]?
@@ -7240,12 +7956,12 @@ private def paramsSeedProgram? (env : Ixon.V3.Env) (src : Src.Program)
       body := seedBody
       vars := 11
       joins := 0 }
-  pure {
+  pure ({
     P with
     funs := P.funs.insert seedFid seedFun
     size := seedFid + 1
     exports := [seedFid]
-  }
+  }, seedFid)
 
 /-- Infer and independently check (`Fir.Shape.check P`) a polyvariant `ShapeCert` seeded with
 a synthetic `VerifyParams` caller on `root` (falling back cleanly to standard
@@ -7256,14 +7972,20 @@ private def inferParamsEntryShapesWithDiag (env : Ixon.V3.Env) (src : Src.Progra
   | none =>
     let (c, ok, d) := TypedRep.inferCheckedShapesWithDiag src P
     (c, ok, s!"params-seed-none({d})")
-  | some PAug =>
+  | some (PAug, seedFid) =>
     let (certAug, okAug, diagAug) := TypedRep.inferCheckedShapesWithDiag src PAug
     let funsClean := P.funList.foldl (init := (.leaf : Src.NatMap Fir.Shape.FunShapes)) fun m (fid, _) =>
       match certAug.funs.get? fid with
       | some fsh => m.insert fid fsh
       | none => m
     let certClean : Fir.Shape.ShapeCert := { certAug with funs := funsClean }
-    if okAug && Fir.Shape.check P certClean then
+    -- When `PAug` already passed `Fir.Shape.check`, removing the fresh `seedFid` preserves
+    -- `funOk` verbatim for every function in `P` whenever `P` never calls `seedFid` and no
+    -- non-`P` entry other than `seedFid` was added to `certAug.funs`.
+    let certMatchesAug :=
+      !programCallsFid P seedFid &&
+      certAug.funs.toList.all fun (fid, _) => fid == seedFid || (P.fun? fid).isSome
+    if okAug && (certMatchesAug || Fir.Shape.check P certClean) then
       (certClean, true, s!"params-seed({diagAug})")
     else
       let (c, ok, d) := TypedRep.inferCheckedShapesWithDiag src P
@@ -7350,9 +8072,10 @@ private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat
   let paramsAppend? ← resolveParamsAppend paramsEntry PWork PWorkLower cert i shapeAccepted shapeDiag
   let paramsDesc? := paramsAppend?.map (·.1)
   let paramsEntryName? := paramsAppend?.map (·.2.1)
+  let bigDiag := diagnoseBigNatCompression src PWorkLower cert resolvedSched lowered0 bigNatPlan
   let diagTail :=
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
-    s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
+    s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}{bigDiag}]"
   let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
     certifiedLink paramsAppend?
@@ -7496,6 +8219,180 @@ def linkTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Pr
     paramsEntryName? := res.paramsEntryName?
     ptrEqWrapFns := res.ptrEqWrapFns
   }
+
+private def lowerTypedWithEnvTailIO (timed : Bool) (t0 : Nat)
+    (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (resolvedSched : Schedule.CircuitSchedule)
+    (feRes : FuelErase.FuelEraseResult)
+    (PDead : Fir.Program) (deadFieldsErased : Nat) (deadIsDead : Key.CtorKey → Nat → Bool)
+    (PPoly : Fir.Program) (origOf : Array Fir.FunId) (polyClones : Nat)
+    (PBase : Fir.Program) (splitFastpathArms : Nat)
+    (cert : Fir.Shape.ShapeCert) (shapeAccepted0 : Bool) (shapeDiag : String)
+    (inlineFuse partialEval fieldLower : Bool)
+    (compression : CompressionOptions)
+    (effConstFold partialEvalTargeted certifiedLink paramsEntry : Bool)
+    (preLog : String) : IO TypedLoweredResult := do
+  let t6 ← IO.monoMsNow
+  let workRes :=
+    if effConstFold then
+      let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
+      let ok := shapeAccepted0 && Fir.Shape.check folded cert
+      if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
+    else
+      (PBase, shapeAccepted0, false)
+  let PWork := workRes.1
+  let shapeAccepted := workRes.2.1
+  let foldedOk := workRes.2.2
+  let constFoldChangedFns :=
+    if effConstFold && foldedOk then firProgramBodiesChanged PBase PWork else []
+  let PWorkLower := if paramsEntry then { PWork with exports := [] } else PWork
+  let t7 ← IO.monoMsNow
+  let lowRes ← IO.ofExcept <|
+    (BigNatLower.lowerProgramWithBigNat PWorkLower cert resolvedSched).mapError fun e =>
+      e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  let lowered0 := lowRes.1
+  let bigNatPlan := lowRes.2
+  IO.ofExcept (BigNatWholeProof.requireFragment compression.bigNatProofFragment PWorkLower cert bigNatPlan)
+  let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
+  let t8 ← IO.monoMsNow
+  logStageTime timed s!"  [link-env] {preLog} fold={t7 - t6}ms bigNatLower={t8 - t7}ms"
+  let paramsAppend? ← IO.ofExcept (resolveParamsAppend paramsEntry PWork PWorkLower cert i shapeAccepted shapeDiag)
+  let paramsDesc? := paramsAppend?.map (·.1)
+  let paramsEntryName? := paramsAppend?.map (·.2.1)
+  let bigDiag := diagnoseBigNatCompression src PWorkLower cert resolvedSched lowered0 bigNatPlan
+  let diagTail :=
+    s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
+    s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}{bigDiag}]"
+  let optsTrace ← IO.ofExcept <| applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
+    inlineFuse partialEval fieldLower .goldilocks false compression diagTail partialEvalTargeted
+    certifiedLink paramsAppend?
+  let lowered := optsTrace.lowered
+  let aliasSpec ← IO.ofExcept (resolveAliasSpec lowered i compression paramsEntryName?)
+  let entry := aliasSpec.entry
+  let aliasSpec? := if aliasSpec.hasWrapper then some aliasSpec else none
+  let exportRep := lowered.exportReps[i]?.getD .obj
+  let resolvedGroups := propagateGroupsToLiftedJps src PWork resolvedSched lowered.program.functions
+  let t9 ← IO.monoMsNow
+  logStageTime timed s!"  [link-env-opts] opts={t9 - t8}ms (lowerTotal={t9 - t0}ms)"
+  return {
+    lowered, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?
+    fuelErase := feRes, deadFieldsErased, splitFastpathArms, bigNatPlan, firWork := PWork
+    shapeDiag
+    firInput := P
+    firDead := PDead
+    deadIsDead
+    firPoly := PPoly
+    polyOrigOf := origOf
+    firBase := PBase
+    resolvedSched
+    constFoldChangedFns
+    loweredRaw? := some lowered0
+    loweredPreFuse? := some optsTrace.loweredPreFuse
+    byteListElimFired := optsTrace.byteListElimFired
+    opaqueContainerElimFired := optsTrace.opaqueContainerElimFired
+    linkedBindings := optsTrace.linkedBindings
+    boundFunIds := optsTrace.boundFunIds
+    certifiedLinkMode := optsTrace.certifiedLinkMode
+    paramsDesc?
+    paramsEntryName?
+    ptrEqWrapFns
+  }
+
+/-- `IO` twin of `linkTypedWithEnv` emitting per-stage wall-clock timings when `IXCC_STAGE_TIMES=1`. -/
+def linkTypedWithEnvIO (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (sched : Schedule.CircuitSchedule := {})
+    (inlineFuse : Bool := false)
+    (partialEval : Bool := false)
+    (fieldLower : Bool := false)
+    (compression : CompressionOptions := {})
+    (fuelErase : Bool := true)
+    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (deadFieldErase : Bool := true)
+    (constFold : Bool := false)
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsEntry : Bool := false) : IO TypedLinked := do
+  let timed ← stageTimersEnabled
+  if !timed then
+    IO.ofExcept (linkTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry)
+  else
+    let t0 ← IO.monoMsNow
+    let resolvedSched0 := resolveSchedule src P sched
+    let effFuelEraseMin := effectiveFuelEraseMin certifiedLink fuelEraseMin
+    let effConstFold := if certifiedLink then false else constFold
+    let feRes : FuelErase.FuelEraseResult :=
+      if fuelErase then FuelErase.runFuelErase src P resolvedSched0 effFuelEraseMin false
+      else { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0, exact2Pow39 := true }
+    let t1 ← IO.monoMsNow
+    let deadRes :=
+      if deadFieldErase then
+        runDeadFieldEraseWithPred feRes.program (protectedIntrinsicFuns resolvedSched0)
+      else (feRes.program, 0, fun _ _ => false)
+    let t2 ← IO.monoMsNow
+    let polyRes :=
+      FirPassCompose.runPolyFunSpecializeChecked deadRes.1 (TypedRep.shapeInferConfig src)
+        (protectedPolyFuns src deadRes.1 resolvedSched0)
+        (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
+        (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
+        (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
+    let resolvedSched := propagateScheduleToClones polyRes.1 polyRes.2.1 resolvedSched0
+    let t3 ← IO.monoMsNow
+    let splitRes := SplitFastpath.runSplitFastpath polyRes.1 resolvedSched
+    let t4 ← IO.monoMsNow
+    let shape0Res :=
+      match paramsEntry, env?, splitRes.1.exports[i]? with
+      | true, some env, some root => inferParamsEntryShapesWithDiag env src splitRes.1 root
+      | _, _, _ => TypedRep.inferCheckedShapesWithDiag src splitRes.1
+    let t5 ← IO.monoMsNow
+    let certRes := if shape0Res.2.1 then refineUnseenNatFields src splitRes.1 shape0Res.1 else (shape0Res.1, 0)
+    let t6 ← IO.monoMsNow
+    let preLog :=
+      s!"fuelErase={t1 - t0}ms deadField={t2 - t1}ms polySpec={t3 - t2}ms split={t4 - t3}ms polyShape={t5 - t4}ms refineNat={t6 - t5}ms"
+    let res ← lowerTypedWithEnvTailIO timed t0 src P i resolvedSched feRes
+      deadRes.1 deadRes.2.1 deadRes.2.2 polyRes.1 polyRes.2.1 polyRes.2.2
+      splitRes.1 splitRes.2 certRes.1 shape0Res.2.1 shape0Res.2.2
+      inlineFuse partialEval fieldLower compression effConstFold
+      partialEvalTargeted certifiedLink paramsEntry preLog
+    let t9 ← IO.monoMsNow
+    let program := linkedProgramWithAllPrims F (compression.toLinkConfig res.aliasSpec?) res.lowered
+    let prepared ← IO.ofExcept (Aiur.Modules.prepare program [res.entry])
+    let t10 ← IO.monoMsNow
+    logStageTime timed s!"  [link-env-prep] prepare={t10 - t9}ms (total={t10 - t0}ms)"
+    return {
+      lowered := res.lowered
+      shapeAccepted := res.shapeAccepted
+      program
+      entry := res.entry
+      exportRep := res.exportRep
+      prepared
+      resolvedGroups := res.resolvedGroups
+      aliasSpec? := res.aliasSpec?
+      fuelErase := res.fuelErase
+      deadFieldsErased := res.deadFieldsErased
+      splitFastpathArms := res.splitFastpathArms
+      bigNatPlan := res.bigNatPlan
+      firWork := res.firWork
+      shapeDiag := res.shapeDiag
+      firInput := res.firInput
+      firDead := res.firDead
+      deadIsDead := res.deadIsDead
+      firPoly := res.firPoly
+      polyOrigOf := res.polyOrigOf
+      firBase := res.firBase
+      resolvedSched := res.resolvedSched
+      constFoldChangedFns := res.constFoldChangedFns
+      loweredRaw? := res.loweredRaw?
+      loweredPreFuse? := res.loweredPreFuse?
+      byteListElimFired := res.byteListElimFired
+      opaqueContainerElimFired := res.opaqueContainerElimFired
+      linkedBindings := res.linkedBindings
+      boundFunIds := res.boundFunIds
+      certifiedLinkMode := res.certifiedLinkMode
+      paramsDesc? := res.paramsDesc?
+      paramsEntryName? := res.paramsEntryName?
+      ptrEqWrapFns := res.ptrEqWrapFns
+    }
 
 /-- Certified convenience wrapper around `Driver.linkTypedWithEnv`: automatically strips
 `uncertifiedTypeErasureIntrinsics` from `sched` and enforces `constFold := false`,

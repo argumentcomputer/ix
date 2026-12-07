@@ -3883,6 +3883,385 @@ private def trapConstCtorCaseArms (P : Program) (protectedFuns : Std.HashSet Fun
     (extraRoots : List FunId) : Program × Nat :=
   trapConstCtorCaseArmsWithBudget P protectedFuns extraRoots (max 64 (min 256 (P.size + 1)))
 
+/-! ### Fast O(1) `Array`-Backed Monovariant Shape Inference for `runPolyFunSpecialize` -/
+
+private structure MonoSt where
+  vars : Array (IxCC.Src.NatMap Shape)
+  params : Array (List (Option Shape))
+  rets : Array (Option Shape)
+  fields : Array (Array (Array (Option Shape)))
+  changed : Bool := false
+  selfChanged : Bool := false
+  retChanged : Bool := false
+  fieldsChanged : Bool := false
+  nextDirty : Array Bool := #[]
+
+private def MonoSt.touch (st : MonoSt) (ch : Bool) : MonoSt :=
+  if ch then { st with changed := true, selfChanged := true } else st
+
+private def MonoSt.markDirty (st : MonoSt) (f : FunId) : MonoSt :=
+  if hf : f < st.nextDirty.size then
+    if st.nextDirty[f] then st else { st with nextDirty := st.nextDirty.set f true }
+  else st
+
+private structure MonoW where
+  vm : IxCC.Src.NatMap Shape
+  st : MonoSt
+
+private structure MonoCxBase where
+  P : Program
+  datasArr : Array IxCC.Fir.ShapeInfer.Group
+  srcKindMap : Std.HashMap IxCC.Src.CId IxCC.Fir.ShapeInfer.Kind
+  boolEnum : Option IxCC.Src.CId
+
+private structure MonoCx where
+  base : MonoCxBase
+  widen : Bool
+  f : FunId
+  jps : IxCC.Src.NatMap (List Var)
+  paramList : List Var := []
+
+private def monoClassify (srcKindMap : Std.HashMap IxCC.Src.CId IxCC.Fir.ShapeInfer.Kind) :
+    CtorKey → IxCC.Fir.ShapeInfer.Kind
+  | .clo _ _ => .clo
+  | .src cid => srcKindMap.getD cid .other
+  | .arr => .other
+
+private def monoJoinFields (widen : Bool) (st : MonoSt) (vm : IxCC.Src.NatMap Shape)
+    (d ci : Nat) (as : List Arg) : MonoSt :=
+  if hd : d < st.fields.size then
+    let ctors := st.fields[d]
+    if hci : ci < ctors.size then
+      let cur := ctors[ci]
+      if cur.size != as.length then st
+      else Id.run do
+        let mut next := cur
+        let mut ch := false
+        for (a, i) in as.zipIdx do
+          if hi : i < next.size then
+            let old := next[i]
+            let new := IxCC.Fir.ShapeInfer.joinOpt widen old (IxCC.Fir.ShapeInfer.argShape? vm a)
+            if new != old then
+              next := next.set i new
+              ch := true
+        if !ch then return st
+        else
+          let ctors' := ctors.set ci next
+          let fields' := st.fields.set d ctors'
+          return { st with fields := fields', changed := true, fieldsChanged := true }
+    else st
+  else st
+
+private def monoCallArgs (widen : Bool) (w : MonoW) (g : FunId) (as : List Arg) : MonoW :=
+  if hg : g < w.st.params.size then
+    let cur := w.st.params[g]
+    let new := IxCC.Fir.ShapeInfer.joinList widen cur (as.map (IxCC.Fir.ShapeInfer.argShape? w.vm))
+    if new == cur then w
+    else { w with st := ({ w.st with params := w.st.params.set g new, changed := true }).markDirty g }
+  else w
+
+private def monoJoinRet (widen : Bool) (f : FunId) (w : MonoW) (r : Option Shape) : MonoW :=
+  match r with
+  | none => w
+  | some σ =>
+    if hf : f < w.st.rets.size then
+      match w.st.rets[f] with
+      | none =>
+        { w with st := { w.st with rets := w.st.rets.set f (some σ), changed := true, retChanged := true } }
+      | some old =>
+        let new := IxCC.Fir.ShapeInfer.join widen old σ
+        if new == old then w
+        else { w with st := { w.st with rets := w.st.rets.set f (some new), changed := true, retChanged := true } }
+    else w
+
+private def monoJmpArgs (widen : Bool) : List Var → List Arg → MonoW → MonoW
+  | p :: ps, a :: as, w =>
+    let (vm, ch) := IxCC.Fir.ShapeInfer.setVar widen w.vm p (IxCC.Fir.ShapeInfer.argShape? w.vm a)
+    monoJmpArgs widen ps as { vm, st := w.st.touch ch }
+  | _, _, w => w
+
+private def monoRhsShape (cx : MonoCx) (w : MonoW) : Rhs → Option Shape × MonoW
+  | .arg a => (IxCC.Fir.ShapeInfer.argShape? w.vm a, w)
+  | .ctor c as =>
+    match monoClassify cx.base.srcKindMap c.key with
+    | .clo => (some (.fn .any .any), w)
+    | .enum ind => (some (if as.isEmpty then .enum ind else .any), w)
+    | .data d ci =>
+      let okLen := match w.st.fields[d]?.bind (·[ci]?) with
+        | some arr => arr.size == as.length
+        | none => false
+      if okLen then
+        (some (.data d), { w with st := monoJoinFields cx.widen w.st w.vm d ci as })
+      else (some .any, w)
+    | .other | .listNil | .listCons | .autoStruct _ | .autoOptNone _ | .autoOptSome .. =>
+      (some .any, w)
+  | .proj y c i =>
+    match w.vm.get? y with
+    | none => (none, w)
+    | some (.data d) =>
+      match (cx.base.datasArr[d]?).bind fun g => IxCC.Fir.ShapeInfer.keyIndex c g.ctors 0 with
+      | some ci =>
+        match w.st.fields[d]?.bind (·[ci]?) |>.bind (·[i]?) with
+        | some s => (s, w)
+        | none => (some .any, w)
+      | none => (some .any, w)
+    | some (.natLt a) =>
+      if cx.base.P.known.natSucc == some c && i == 0 then (some (.natLt a), w)
+      else (some .any, w)
+    | some (.word wd) =>
+      if cx.base.P.known.natSucc == some c && i == 0 then (some (.natLt wd.size), w)
+      else (some .any, w)
+    | some σ =>
+      if σ.le .nat && cx.base.P.known.natSucc == some c && i == 0 then (some .nat, w)
+      else (some .any, w)
+  | .prim op as =>
+    let w1 := as.foldl (init := w) fun acc a =>
+      match a with
+      | .var v =>
+        match acc.vm.get? v with
+        | some (.data _) | some (.enum _) | some .irr =>
+          let (vm', ch1) := IxCC.Fir.ShapeInfer.setVar cx.widen acc.vm v (some .any)
+          let st1 := acc.st.touch ch1
+          let st2 := match cx.paramList.findIdx? (· == v) with
+            | some idx =>
+              if hf : cx.f < st1.params.size then
+                let cur := st1.params[cx.f]
+                let next := cur.set idx (some .any)
+                if next == cur then st1
+                else { st1 with params := st1.params.set cx.f next, changed := true, selfChanged := true }
+              else st1
+            | none => st1
+          { vm := vm', st := st2 }
+        | _ => acc
+      | _ => acc
+    if IxCC.Fir.Shape.isBoolPrim op then
+      match cx.base.boolEnum with
+      | some ind => (some (.enum ind), w1)
+      | none => (some .any, w1)
+    else ((IxCC.Fir.ShapeInfer.argShapes? w1.vm as).map (IxCC.Fir.Shape.primShape op), w1)
+  | .call g as =>
+    let ret? := (w.st.rets[g]?).getD none
+    (ret?, monoCallArgs cx.widen w g as)
+
+mutual
+
+private def monoGoCode (cx : MonoCx) : Code → MonoW → MonoW
+  | .bind x r k, w =>
+    let (s, w1) := monoRhsShape cx w r
+    let (vm, ch) := IxCC.Fir.ShapeInfer.setVar cx.widen w1.vm x s
+    monoGoCode cx k { vm, st := w1.st.touch ch }
+  | .jp _ _ _ body k, w => monoGoCode cx k (monoGoCode cx body w)
+  | .jmp j as, w => monoJmpArgs cx.widen (cx.jps.getD j []) as w
+  | .case _ alts d, w => monoGoOpt cx d (monoGoAlts cx alts w)
+  | .ret a, w => monoJoinRet cx.widen cx.f w (IxCC.Fir.ShapeInfer.argShape? w.vm a)
+  | .tcall g as, w =>
+    let w1 := monoCallArgs cx.widen w g as
+    monoJoinRet cx.widen cx.f w1 ((w1.st.rets[g]?).getD none)
+  | .trap, w => w
+
+private def monoGoAlts (cx : MonoCx) : List Alt → MonoW → MonoW
+  | [], w => w
+  | .mk _ b :: rest, w => monoGoAlts cx rest (monoGoCode cx b w)
+
+private def monoGoOpt (cx : MonoCx) : Option Code → MonoW → MonoW
+  | none, w => w
+  | some c, w => monoGoCode cx c w
+
+end
+
+mutual
+
+private def monoCollectDepsCode : Code → Std.HashSet FunId × Bool → Std.HashSet FunId × Bool
+  | .bind _ r k, acc =>
+    let acc1 := match r with
+      | .call g _ => (acc.1.insert g, acc.2)
+      | .proj _ _ _ => (acc.1, true)
+      | _ => acc
+    monoCollectDepsCode k acc1
+  | .jp _ _ _ b k, acc => monoCollectDepsCode k (monoCollectDepsCode b acc)
+  | .case _ alts d, acc => monoCollectDepsOpt d (monoCollectDepsAlts alts acc)
+  | .tcall g _, acc => (acc.1.insert g, acc.2)
+  | _, acc => acc
+
+private def monoCollectDepsAlts : List Alt → Std.HashSet FunId × Bool → Std.HashSet FunId × Bool
+  | [], acc => acc
+  | .mk _ b :: rest, acc => monoCollectDepsAlts rest (monoCollectDepsCode b acc)
+
+private def monoCollectDepsOpt : Option Code → Std.HashSet FunId × Bool → Std.HashSet FunId × Bool
+  | none, acc => acc
+  | some c, acc => monoCollectDepsCode c acc
+
+end
+
+private structure MonoDeps where
+  callersOf : Array (List FunId)
+  projFuns : Array FunId
+
+private def buildMonoDeps (maxFid : Nat) (funs : List IxCC.Fir.ShapeInfer.FunInfo) : MonoDeps := Id.run do
+  let mut callersOf : Array (List FunId) := Array.replicate maxFid []
+  let mut projFuns : Array FunId := #[]
+  for fi in funs do
+    let (callees, hasProj) := monoCollectDepsCode fi.fd.body ({}, false)
+    if hasProj then
+      projFuns := projFuns.push fi.f
+    for g in callees do
+      if hg : g < callersOf.size then
+        callersOf := callersOf.set g (fi.f :: callersOf[g])
+  return { callersOf, projFuns }
+
+private def monoFunPass (cxBase : MonoCxBase) (deps : MonoDeps) (widen : Bool)
+    (st0 : MonoSt) (fi : IxCC.Fir.ShapeInfer.FunInfo) : MonoSt :=
+  let paramList := fi.fd.params.map (·.1)
+  let cx : MonoCx := { base := cxBase, widen, f := fi.f, jps := fi.jps, paramList }
+  let curVm := st0.vars.getD fi.f .leaf
+  let curPs := st0.params.getD fi.f []
+  let stStart : MonoSt := { st0 with selfChanged := false, retChanged := false }
+  let (vm, ch) := IxCC.Fir.ShapeInfer.paramVars {} [] widen paramList curPs (curVm, false)
+  let w := monoGoCode cx fi.fd.body { vm, st := stStart.touch ch }
+  let st1 :=
+    if hf : fi.f < w.st.vars.size then
+      { w.st with vars := w.st.vars.set fi.f w.vm }
+    else w.st
+  let st2 := if st1.selfChanged then st1.markDirty fi.f else st1
+  if st2.retChanged then
+    (deps.callersOf.getD fi.f []).foldl (fun s c => s.markDirty c) st2
+  else st2
+
+private def monoFillFast (funs : List IxCC.Fir.ShapeInfer.FunInfo) (st0 : MonoSt) : MonoSt := Id.run do
+  let mut params := st0.params
+  let mut ch := false
+  for fi in funs do
+    if hf : fi.f < params.size then
+      let cur := params[fi.f]
+      if cur.any (·.isNone) then
+        params := params.set fi.f (cur.map fun s => some (s.getD .any))
+        ch := true
+  if ch then return { st0 with params, changed := true }
+  let mut vars := st0.vars
+  for fi in funs do
+    if hf : fi.f < vars.size then
+      let vm := vars[fi.f]
+      let missing := (fi.jps.toList.flatMap (·.2)).filter fun p => (vm.get? p).isNone
+      if !missing.isEmpty then
+        vars := vars.set fi.f (missing.foldl (fun m p => m.insert p .any) vm)
+        ch := true
+  if ch then return { st0 with vars, changed := true }
+  let mut fields := st0.fields
+  let mut anyNone := false
+  for d in [:fields.size] do
+    if anyNone then break
+    if hd : d < fields.size then
+      let ctors := fields[d]
+      for ci in [:ctors.size] do
+        if hci : ci < ctors.size then
+          if ctors[ci].any (·.isNone) then
+            anyNone := true
+            break
+  if anyNone then
+    fields := fields.map fun ctors =>
+      ctors.map fun fl => fl.map fun s => some (s.getD .any)
+    return { st0 with fields, changed := true }
+  let mut rets := st0.rets
+  for fi in funs do
+    if hf : fi.f < rets.size then
+      if rets[fi.f].isNone then
+        rets := rets.set fi.f (some .any)
+        ch := true
+  if ch then return { st0 with rets, changed := true }
+  return st0
+
+private def monoLoopFastAux (cxBase : MonoCxBase) (deps : MonoDeps)
+    (cfg : IxCC.Fir.ShapeInfer.Config) (funs : List IxCC.Fir.ShapeInfer.FunInfo) :
+    Nat → Nat → Array Bool → MonoSt → MonoSt
+  | 0, _, _, st => st
+  | fuel + 1, i, dirty, st =>
+    let n := st.vars.size
+    let widen := decide (cfg.widenAfter ≤ i)
+    let stInit : MonoSt := {
+      st with
+      changed := false
+      selfChanged := false
+      retChanged := false
+      fieldsChanged := false
+      nextDirty := Array.replicate n false
+    }
+    let st1 := funs.foldl (init := stInit) fun s fi =>
+      if dirty.getD fi.f true || s.nextDirty.getD fi.f false then
+        monoFunPass cxBase deps widen s fi
+      else s
+    if st1.changed then
+      let nextDirty :=
+        if i + 1 == cfg.widenAfter then Array.replicate n true
+        else if st1.fieldsChanged then
+          deps.projFuns.foldl (init := st1.nextDirty) fun d pf =>
+            if hpf : pf < d.size then d.set pf true else d
+        else st1.nextDirty
+      monoLoopFastAux cxBase deps cfg funs fuel (i + 1) nextDirty st1
+    else
+      let st2 := monoFillFast funs st1
+      if st2.changed then
+        monoLoopFastAux cxBase deps cfg funs fuel (i + 1) (Array.replicate n true) st2
+      else st1
+
+private def buildMonoSrcKindMap (t : IxCC.Fir.ShapeInfer.Tables) :
+    Std.HashMap IxCC.Src.CId IxCC.Fir.ShapeInfer.Kind := Id.run do
+  let mut m : Std.HashMap IxCC.Src.CId IxCC.Fir.ShapeInfer.Kind := {}
+  for (ind, ks) in t.enums do
+    for k in ks do
+      if let .src cid := k then
+        if !m.contains cid then
+          m := m.insert cid (.enum ind)
+  for (g, d) in t.datas.zipIdx do
+    for ((k, _), ci) in g.ctors.zipIdx do
+      if let .src cid := k then
+        if !m.contains cid then
+          m := m.insert cid (.data d ci)
+  return m
+
+/-- O(1) `Array`-backed dirty-worklist monovariant shape inference for the untrusted
+polymorphic-container detector (`checkCloneProgram` certifies the resulting program). -/
+private def inferMonoFast (P : Program) (cfg : IxCC.Fir.ShapeInfer.Config) : ShapeCert := Id.run do
+  let funs := IxCC.Fir.ShapeInfer.funInfos P
+  let t0 := IxCC.Fir.ShapeInfer.tables P cfg
+  let maxFid := funs.foldl (fun m fi => max m (fi.f + 1)) P.size
+  let vars : Array (IxCC.Src.NatMap Shape) := Array.replicate maxFid .leaf
+  let mut params : Array (List (Option Shape)) := Array.replicate maxFid []
+  for fi in funs do
+    if hf : fi.f < params.size then
+      let initShape := if P.exports.contains fi.f then some cfg.rootParam else none
+      params := params.set fi.f (List.replicate fi.fd.params.length initShape)
+  let rets : Array (Option Shape) := Array.replicate maxFid none
+  let fields : Array (Array (Array (Option Shape))) :=
+    t0.datas.toArray.map fun g =>
+      g.ctors.toArray.map fun e => Array.replicate e.2 none
+  let st0 : MonoSt := { vars, params, rets, fields }
+  let cxBase : MonoCxBase := {
+    P
+    datasArr := t0.datas.toArray
+    srcKindMap := buildMonoSrcKindMap t0
+    boolEnum := IxCC.Fir.ShapeInfer.boolEnum? P t0
+  }
+  let deps := buildMonoDeps maxFid funs
+  let stFin := monoLoopFastAux cxBase deps cfg funs cfg.rounds 0 (Array.replicate maxFid true) st0
+  let funs' := funs.foldl (init := (.leaf : IxCC.Src.NatMap IxCC.Fir.Shape.FunShapes)) fun m fi =>
+    let vm := stFin.vars.getD fi.f .leaf
+    let ps := stFin.params.getD fi.f []
+    let vm := ((fi.fd.params.map (·.1)).zip ps).foldl (init := vm) fun m e =>
+      m.insert e.1 (e.2.getD .any)
+    let varsMap := vm.toList.foldl (init := (.leaf : IxCC.Src.NatMap Shape)) fun m e =>
+      if e.2 == .any then m else m.insert e.1 e.2
+    let joins := fi.jps.toList.foldl (init := (.leaf : IxCC.Src.NatMap (List Shape))) fun m e =>
+      m.insert e.1 (e.2.map fun p => varsMap.getD p .any)
+    m.insert fi.f
+      { params := (fi.fd.params.map (·.1)).map fun x => varsMap.getD x .any
+        ret := ((stFin.rets[fi.f]?).getD none).getD .any
+        vars := varsMap, joins }
+  let datas' := (t0.datas.zip stFin.fields.toList).map fun (g, fls) =>
+    { ind := g.ind, params := []
+      ctors := (g.ctors.zip fls.toList).map fun (c, fl) => (c.1, fl.toList.map (·.getD .any))
+      struct := g.ctors.length == 1 }
+  return { funs := funs', datas := datas', enums := t0.enums }
+
 /-- Run constant-constructor dead-arm trapping and polyvariant function specialization on `P`
 (trapping unreachable `.case` arms of constant nullary constructors, cloning type-polymorphic
 container helpers called at ≥ 2 distinct concrete container signatures, cloning small
@@ -3904,7 +4283,7 @@ def runPolyFunSpecialize (P : Program) (cfg : IxCC.Fir.ShapeInfer.Config)
     if decide (trappedArms > 0) && checkCloneProgram P PWork idMap then (PWork, idMap, 0)
     else (P, idMap, 0)
   let PBase := baseRes.1
-  let (monoCert, _) := IxCC.Fir.ShapeInfer.run PBase cfg
+  let monoCert := inferMonoFast PBase cfg
   let m := buildMonoMeta cfg isPolyInd srcSelfRecFields monoCert
   if m.pollutedData.isEmpty then
     return baseRes
@@ -4235,6 +4614,42 @@ private def testStrictCloneChecker : Bool :=
   !checkCloneProgramExact P PDangling origOf
 
 #guard testStrictCloneChecker
+
+-- 5. `inferMonoFast` infers monovariant polluted `.any` fields on a polymorphic container
+--    instantiated at two distinct shapes (`Nat` vs enum), matching `Fir.ShapeInfer.run`.
+private def testInferMonoFastPolluted : Bool :=
+  let cBox : CtorInfo := { key := .src 20, tag := 0, nobj := 1, fieldKinds := [.shared] }
+  let fMain : Fun :=
+    { (default : Fun) with
+      params := []
+      body :=
+        .bind 0 (.ctor testCtorA [])
+          (.bind 1 (.ctor cBox [.var 0])
+            (.bind 2 (.ctor cBox [.lit (.nat 7)])
+              (.tcall 1 [.var 1, .var 2]))) }
+  let fUse : Fun :=
+    { (default : Fun) with
+      params := [(0, .obj), (1, .obj)]
+      body := .ret (.var 0) }
+  let ctors : List IxCC.Lam.CtorInfo := [
+    { key := .src 10, tag := 0, arity := 0 },
+    { key := .src 11, tag := 1, arity := 0 },
+    { key := .src 20, tag := 0, arity := 1 }
+  ]
+  let P0 := mkProg [(0, fMain), (1, fUse)] 2 [0]
+  let P : Program := { P0 with ctors }
+  let cfg : IxCC.Fir.ShapeInfer.Config := {
+    indOf := fun cid => if cid == 10 || cid == 11 then some 1 else if cid == 20 then some 2 else none
+  }
+  let fastCert := inferMonoFast P cfg
+  let (refCert, _) := IxCC.Fir.ShapeInfer.run P cfg
+  let dataKey (D : DataDecl CtorKey) := (D.ind, D.ctors, D.struct)
+  fastCert.datas.map dataKey == refCert.datas.map dataKey &&
+    fastCert.enums == refCert.enums &&
+    (fastCert.fn 1).params == (refCert.fn 1).params &&
+    (fastCert.fn 1).ret == (refCert.fn 1).ret
+
+#guard testInferMonoFastPolluted
 
 end PolySplitGuardTests
 

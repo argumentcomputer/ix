@@ -92,6 +92,7 @@ structure Options where
   anfInlineRounds : Option Nat := none
   anfMaxSpecs : Option Nat := none
   dictSpecFirst : Bool := false
+  dictSpecFirstExplicit : Bool := false
   fuelErase : Bool := true
   fuelEraseMin : Nat := FuelErase.depthRowBound
   fuelEraseMinExplicit : Bool := false
@@ -209,6 +210,8 @@ def finalizeOptions (o : Options) : Options :=
       fuelEraseMin := fuelEraseMin
       degreeBudget := if isIxvmPreset then true else o.degreeBudget
       frontNoInline := if isIxvmPreset then o.frontNoInline.orElse (fun _ => some true) else o.frontNoInline
+      dictSpecFirst := if o.dictSpecFirstExplicit then o.dictSpecFirst
+        else if isIxvmPreset then true else o.dictSpecFirst
     }
     if paramsEntry then
       { o with
@@ -236,6 +239,7 @@ def finalizeOptions (o : Options) : Options :=
       entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
       assertOk := if o.assertOkExplicit then o.assertOk else true
       frontNoInline := o.frontNoInline.orElse (fun _ => some true)
+      dictSpecFirst := if o.dictSpecFirstExplicit then o.dictSpecFirst else true
       fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.depthRowBound }
   else
     { o with
@@ -393,7 +397,8 @@ def parse : List String → Options → Except String Options
     match nStr.toNat? with
     | some n => parse rest { o with anfMaxSpecs := some n }
     | none => .error s!"invalid --anf-max-specs '{nStr}' (expected natural number)"
-  | "--dict-spec" :: rest, o => parse rest { o with dictSpecFirst := true }
+  | "--dict-spec" :: rest, o => parse rest { o with dictSpecFirst := true, dictSpecFirstExplicit := true }
+  | "--no-dict-spec" :: rest, o => parse rest { o with dictSpecFirst := false, dictSpecFirstExplicit := true }
   | "--no-fuel-erase" :: rest, o => parse rest { o with fuelErase := false }
   | "--fuel-erase-min" :: nStr :: rest, o =>
     match nStr.toNat? with
@@ -997,16 +1002,17 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         IO.println s!"guesses: skipped cid={cid}: {reason}"
       pure (res.linked, res.advice, res.foldedFir)
     else
-      let linked ← IO.ofExcept <|
+      let linked ←
         if structured then
-          Driver.linkTyped front.levels.src fir 0 sched
-            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold
-            o.partialEvalTargeted o.certifiedLink false
-            none
-            (if o.recursiveEntry then some front.input.env else none)
-            (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf)
+          IO.ofExcept <|
+            Driver.linkTyped front.levels.src fir 0 sched
+              o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold
+              o.partialEvalTargeted o.certifiedLink false
+              none
+              (if o.recursiveEntry then some front.input.env else none)
+              (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf)
         else
-          Driver.linkTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
+          Driver.linkTypedWithEnvIO (some front.input.env) front.levels.src fir 0 sched
             o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry
       pure (linked, none, linked.firWork)
   if o.bigNatProofFragment then
@@ -1429,7 +1435,7 @@ def run (o : Options) : IO UInt32 := do
       else if o.groundedFront then
         IO.ofExcept (Driver.frontGrounded bytes json o.root.toList noInlineAddrs limits frontOpts)
       else if o.certifiedWordPrimsOnly then
-        IO.ofExcept (Driver.frontCertified bytes json o.root.toList noInlineAddrs limits frontOpts)
+        Driver.frontCertifiedIO bytes json o.root.toList noInlineAddrs limits frontOpts
       else
         IO.ofExcept (Driver.front bytes json o.root.toList noInlineAddrs limits frontOpts)
       pure (f, some text.toUTF8)
@@ -1440,7 +1446,7 @@ def run (o : Options) : IO UInt32 := do
       else if o.groundedFront then
         IO.ofExcept (Driver.frontAutoGrounded bytes o.root.toList limits noInlineAddrs frontOpts)
       else if o.certifiedWordPrimsOnly then
-        IO.ofExcept (Driver.frontAutoCertified bytes o.root.toList limits noInlineAddrs frontOpts)
+        Driver.frontAutoCertifiedIO bytes o.root.toList limits noInlineAddrs frontOpts
       else
         IO.ofExcept (Driver.frontAuto bytes o.root.toList limits noInlineAddrs frontOpts)
       pure (f, none)
@@ -1622,6 +1628,19 @@ private def testAllowlistDigestHex : String :=
     "--certified-bindings-allowlist-digest", testAllowlistDigestHex] ==
     some (true, true, false, false, false, true, false, true)
 #guard (parse ["a.ixe", "--certified-bindings-allowlist-digest", "not-64-hex"] {}).isOk == false
+
+private def parseDictSpecFirst (argv : List String) : Option Bool :=
+  match parse argv {} with
+  | .ok o => some o.dictSpecFirst
+  | .error _ => none
+
+#guard parseDictSpecFirst ["a.ixe", "--preset", "ixvm"] == some true
+#guard parseDictSpecFirst ["a.ixe", "--preset", "ixvm", "--no-dict-spec"] == some false
+#guard parseDictSpecFirst ["a.ixe", "--no-dict-spec", "--preset", "ixvm"] == some false
+#guard parseDictSpecFirst ["a.ixe", "--uncertified", "--preset", "ixvm"] == some true
+#guard parseDictSpecFirst ["a.ixe", "--uncertified", "--preset", "ixvm", "--no-dict-spec"] == some false
+#guard parseDictSpecFirst ["a.ixe"] == some false
+#guard parseDictSpecFirst ["a.ixe", "--dict-spec"] == some true
 
 end IxCC.AiurBackend.Main
 

@@ -963,6 +963,561 @@ theorem inferBody_eq_false_of_nonField (env : FastRepEnv) (fieldLower : Bool) (n
     inferBody env fieldLower (some name) st f fd fs = false := by
   simp [inferBody, h1, h2]
 
+private def isNonFieldIntrinsic (sched : CircuitSchedule) (f : FunId) : Bool :=
+  match (sched.forFun f).intrinsic with
+  | some name => FieldLower.FieldOp.ofIntrinsicName? name == none && !name.startsWith "field."
+  | none => false
+
+mutual
+
+private def collectCalleesCode : Code → Std.HashSet FunId → Std.HashSet FunId
+  | .bind _ (.call callee _) k, s => collectCalleesCode k (s.insert callee)
+  | .bind _ _ k, s => collectCalleesCode k s
+  | .jp _ _ _ b k, s => collectCalleesCode k (collectCalleesCode b s)
+  | .jmp _ _, s => s
+  | .case _ alts dflt, s => collectCalleesOpt dflt (collectCalleesAlts alts s)
+  | .ret _, s => s
+  | .tcall callee _, s => s.insert callee
+  | .trap, s => s
+
+private def collectCalleesAlts : List Alt → Std.HashSet FunId → Std.HashSet FunId
+  | [], s => s
+  | .mk _ b :: rest, s => collectCalleesAlts rest (collectCalleesCode b s)
+
+private def collectCalleesOpt : Option Code → Std.HashSet FunId → Std.HashSet FunId
+  | none, s => s
+  | some c, s => collectCalleesCode c s
+
+end
+
+/-- Functions reachable from program roots without descending into bodies of non-field intrinsics
+(which are replaced by linked chips after lowering). When `P.exports` is empty (as in
+`functionsOnly` / structured-entry lowering), seeds reachability from functions not reachable
+from any non-field intrinsic body. Returns `none` when no non-field intrinsic is scheduled or
+no roots are found. -/
+private def liveFunsExcludingIntrinsics? (P : Program) (sched : CircuitSchedule) :
+    Option (Std.HashSet FunId) :=
+  let funs := P.funList
+  if !funs.any (fun (f, _) => isNonFieldIntrinsic sched f) then
+    none
+  else
+    let roots : List FunId :=
+      if !P.exports.isEmpty then
+        P.exports
+      else
+        Id.run do
+          let mut intrReach : Std.HashSet FunId := {}
+          let mut iwork : List FunId := []
+          for (f, fd) in funs do
+            if isNonFieldIntrinsic sched f then
+              for g in collectCalleesCode fd.body {} do
+                if !intrReach.contains g then
+                  intrReach := intrReach.insert g
+                  iwork := g :: iwork
+          for _ in [0:funs.length + P.size + iwork.length + 1] do
+            match iwork with
+            | [] => break
+            | f :: rest =>
+              iwork := rest
+              if let some fd := P.fun? f then
+                for g in collectCalleesCode fd.body {} do
+                  if !intrReach.contains g then
+                    intrReach := intrReach.insert g
+                    iwork := g :: iwork
+          return funs.filterMap fun (f, _) =>
+            if !intrReach.contains f then some f else none
+    if roots.isEmpty then
+      none
+    else
+      some <| Id.run do
+        let mut seen : Std.HashSet FunId := {}
+        let mut work : List FunId := []
+        for f in roots do
+          if !seen.contains f then
+            seen := seen.insert f
+            work := f :: work
+        for _ in [0:funs.length + P.size + roots.length + 1] do
+          match work with
+          | [] => break
+          | f :: rest =>
+            work := rest
+            if isNonFieldIntrinsic sched f then continue
+            if let some fd := P.fun? f then
+              let callees := collectCalleesCode fd.body {}
+              for g in callees do
+                if !seen.contains g then
+                  seen := seen.insert g
+                  work := g :: work
+        return seen
+
+private structure WorkInferSt where
+  vars : Std.HashSet (FunId × Var) := {}
+  rets : Std.HashSet FunId := {}
+  fields : Std.HashSet (Nat × Nat × Nat) := {}
+  dirtyVars : List FunId := []
+  dirtyRets : List FunId := []
+  dirtyFields : List (Nat × Nat × Nat) := []
+
+private def WorkInferSt.markVar (st : WorkInferSt) (f : FunId) (x : Var) : WorkInferSt :=
+  if st.vars.contains (f, x) then st
+  else { st with vars := st.vars.insert (f, x), dirtyVars := f :: st.dirtyVars }
+
+private def WorkInferSt.markRet (st : WorkInferSt) (f : FunId) : WorkInferSt :=
+  if st.rets.contains f then st
+  else { st with rets := st.rets.insert f, dirtyRets := f :: st.dirtyRets }
+
+private def WorkInferSt.markField (st : WorkInferSt) (d ci fi : Nat) : WorkInferSt :=
+  if st.fields.contains (d, ci, fi) then st
+  else { st with fields := st.fields.insert (d, ci, fi), dirtyFields := (d, ci, fi) :: st.dirtyFields }
+
+private def WorkInferSt.toInferSt (st : WorkInferSt) : InferSt :=
+  { vars := st.vars, rets := st.rets, fields := st.fields, changed := false }
+
+private def workArgIsBigOrLargeW64 (env : FastRepEnv) (fs : FunShapes)
+    (small : Std.HashSet Var) (st : WorkInferSt) (f : FunId) (a : Arg) : Bool :=
+  (match a with
+   | .var z => st.vars.contains (f, z)
+   | .lit (.nat n) => decide (n ≥ natLimit)
+   | _ => false) || argIsLargeW64 env fs small a
+
+private structure WorkDemandSt where
+  vars : Std.HashSet (FunId × Var) := {}
+  rets : Std.HashSet FunId := {}
+  dirtyVars : List FunId := []
+  dirtyRets : List FunId := []
+
+private def WorkDemandSt.markVar (st : WorkDemandSt) (f : FunId) (x : Var) : WorkDemandSt :=
+  if st.vars.contains (f, x) then st
+  else { st with vars := st.vars.insert (f, x), dirtyVars := f :: st.dirtyVars }
+
+private def WorkDemandSt.markRet (st : WorkDemandSt) (f : FunId) : WorkDemandSt :=
+  if st.rets.contains f then st
+  else { st with rets := st.rets.insert f, dirtyRets := f :: st.dirtyRets }
+
+mutual
+
+private def collectProjFieldsCode (env : FastRepEnv) (fs : FunShapes) :
+    Code → Std.HashSet (Nat × Nat × Nat) → Std.HashSet (Nat × Nat × Nat)
+  | .bind _ (.proj z c idx) k, s =>
+    let s1 :=
+      match fs.var z with
+      | .data d =>
+        match env.datasArr[d]? with
+        | some D =>
+          match dataCtorIdx D c with
+          | some (ci, _) => s.insert (d, ci, idx)
+          | none => s
+        | none => s
+      | _ => s
+    collectProjFieldsCode env fs k s1
+  | .bind _ _ k, s => collectProjFieldsCode env fs k s
+  | .jp _ _ _ b k, s => collectProjFieldsCode env fs k (collectProjFieldsCode env fs b s)
+  | .jmp _ _, s => s
+  | .case _ alts dflt, s => collectProjFieldsOpt env fs dflt (collectProjFieldsAlts env fs alts s)
+  | .ret _, s => s
+  | .tcall _ _, s => s
+  | .trap, s => s
+
+private def collectProjFieldsAlts (env : FastRepEnv) (fs : FunShapes) :
+    List Alt → Std.HashSet (Nat × Nat × Nat) → Std.HashSet (Nat × Nat × Nat)
+  | [], s => s
+  | .mk _ b :: rest, s => collectProjFieldsAlts env fs rest (collectProjFieldsCode env fs b s)
+
+private def collectProjFieldsOpt (env : FastRepEnv) (fs : FunShapes) :
+    Option Code → Std.HashSet (Nat × Nat × Nat) → Std.HashSet (Nat × Nat × Nat)
+  | none, s => s
+  | some c, s => collectProjFieldsCode env fs c s
+
+end
+
+mutual
+
+private def inferStepWorkCode (P : Program) (funArr : Array (Option Fun)) (fsArr : Array FunShapes)
+    (env : FastRepEnv) (cyclicMuls : Std.HashSet (FunId × Var)) (smallRets : Std.HashSet FunId)
+    (f : FunId) (fs : FunShapes) (small : Std.HashSet Var)
+    (jps : Std.HashMap JoinId (List Var)) : Code → WorkInferSt → WorkInferSt
+  | .bind y r k, st0 =>
+    let st := Id.run do
+      let mut st := st0
+      let yCand := env.isUnboundedNat (fs.var y)
+      match r with
+      | .arg a =>
+        if yCand && workArgIsBigOrLargeW64 env fs small st f a then st := st.markVar f y
+      | .prim op as =>
+        if yCand then
+          if isNatArithPrim op && !isSmallBoundedNatPrim op as then
+            let isSeed := op == .natPow || op == .natShl ||
+              (op == .natMul && cyclicMuls.contains (f, y))
+            if isSeed || as.any (workArgIsBigOrLargeW64 env fs small st f) then
+              st := st.markVar f y
+          else if op == .word .w64 .toNat then
+            if as.any (argMayExceedU56 small) then
+              st := st.markVar f y
+          else if let .word w wop := op then
+            if wordOutRep w wop == some .w64 && !small.contains y then
+              st := st.markVar f y
+      | .call g as =>
+        let gfs := fsArr.getD g default
+        if let some gfd := funArr.getD g none then
+          for ((gp, _), a) in gfd.params.zip as do
+            if env.isUnboundedNat (gfs.var gp) &&
+               workArgIsBigOrLargeW64 env fs small st f a then
+              st := st.markVar g gp
+        let gRetLargeW64 :=
+          env.isW64 gfs.ret && !smallRets.contains g
+        if yCand && (st.rets.contains g || gRetLargeW64) then
+          st := st.markVar f y
+      | .ctor c as =>
+        if let .data d := fs.var y then
+          if let some D := env.datasArr[d]? then
+            if let some (ci, fl) := dataCtorIdx D c.key then
+              for ((a, sh), idx) in (as.zip fl).zipIdx do
+                if env.isUnboundedNat sh &&
+                   workArgIsBigOrLargeW64 env fs small st f a then
+                  st := st.markField d ci idx
+        else if yCand && P.known.natSucc == some c.key &&
+                as.any (workArgIsBigOrLargeW64 env fs small st f) then
+          st := st.markVar f y
+      | .proj z c idx =>
+        if yCand then
+          match fs.var z with
+          | .data d =>
+            if let some D := env.datasArr[d]? then
+              if let some (ci, fl) := dataCtorIdx D c then
+                let fieldW64 := match fl[idx]? with
+                  | some sh => env.isW64 sh
+                  | none => false
+                if st.fields.contains (d, ci, idx) || fieldW64 then
+                  st := st.markVar f y
+          | _ =>
+            if P.known.natSucc == some c && idx == 0 && st.vars.contains (f, z) then
+              st := st.markVar f y
+      return st
+    inferStepWorkCode P funArr fsArr env cyclicMuls smallRets f fs small jps k st
+  | .jp j ps _ b k, st0 =>
+    let jps' := jps.insert j ps
+    let st1 := inferStepWorkCode P funArr fsArr env cyclicMuls smallRets f fs small jps' b st0
+    inferStepWorkCode P funArr fsArr env cyclicMuls smallRets f fs small jps' k st1
+  | .jmp j as, st0 =>
+    Id.run do
+      let mut st := st0
+      if let some ps := jps[j]? then
+        for (p, a) in ps.zip as do
+          if env.isUnboundedNat (fs.var p) &&
+             workArgIsBigOrLargeW64 env fs small st f a then
+            st := st.markVar f p
+      return st
+  | .case _ alts dflt, st0 =>
+    inferStepWorkOpt P funArr fsArr env cyclicMuls smallRets f fs small jps dflt
+      (inferStepWorkAlts P funArr fsArr env cyclicMuls smallRets f fs small jps alts st0)
+  | .ret a, st0 =>
+    if env.isUnboundedNat fs.ret &&
+       workArgIsBigOrLargeW64 env fs small st0 f a then st0.markRet f else st0
+  | .tcall g as, st0 =>
+    Id.run do
+      let mut st := st0
+      let gfs := fsArr.getD g default
+      if let some gfd := funArr.getD g none then
+        for ((gp, _), a) in gfd.params.zip as do
+          if env.isUnboundedNat (gfs.var gp) &&
+             workArgIsBigOrLargeW64 env fs small st f a then
+            st := st.markVar g gp
+      let gRetLargeW64 :=
+        env.isW64 gfs.ret && !smallRets.contains g
+      if env.isUnboundedNat fs.ret && (st.rets.contains g || gRetLargeW64) then
+        st := st.markRet f
+      return st
+  | .trap, st0 => st0
+
+private def inferStepWorkAlts (P : Program) (funArr : Array (Option Fun)) (fsArr : Array FunShapes)
+    (env : FastRepEnv) (cyclicMuls : Std.HashSet (FunId × Var)) (smallRets : Std.HashSet FunId)
+    (f : FunId) (fs : FunShapes) (small : Std.HashSet Var)
+    (jps : Std.HashMap JoinId (List Var)) : List Alt → WorkInferSt → WorkInferSt
+  | [], st => st
+  | .mk _ b :: rest, st =>
+    inferStepWorkAlts P funArr fsArr env cyclicMuls smallRets f fs small jps rest
+      (inferStepWorkCode P funArr fsArr env cyclicMuls smallRets f fs small jps b st)
+
+private def inferStepWorkOpt (P : Program) (funArr : Array (Option Fun)) (fsArr : Array FunShapes)
+    (env : FastRepEnv) (cyclicMuls : Std.HashSet (FunId × Var)) (smallRets : Std.HashSet FunId)
+    (f : FunId) (fs : FunShapes) (small : Std.HashSet Var)
+    (jps : Std.HashMap JoinId (List Var)) : Option Code → WorkInferSt → WorkInferSt
+  | none, st => st
+  | some c, st => inferStepWorkCode P funArr fsArr env cyclicMuls smallRets f fs small jps c st
+
+end
+
+mutual
+
+private def demandStepWorkCode (funArr : Array (Option Fun)) (fsArr : Array FunShapes)
+    (env : FastRepEnv) (bigFields : Std.HashSet (Nat × Nat × Nat)) (f : FunId) (fs : FunShapes)
+    (jps : Std.HashMap JoinId (List Var)) : Code → WorkDemandSt → WorkDemandSt
+  | .bind y r k, st0 =>
+    let st1 := demandStepWorkCode funArr fsArr env bigFields f fs jps k st0
+    Id.run do
+      let mut st := st1
+      let yDem := st.vars.contains (f, y)
+      match r with
+      | .arg (.var x) =>
+        if (yDem || env.isObj (fs.var y)) && env.isUnboundedNat (fs.var x) then
+          st := st.markVar f x
+      | .prim op args =>
+        if yDem && isNatArithPrim op then
+          for arg in args do
+            if let .var x := arg then
+              if env.isUnboundedNat (fs.var x) then
+                st := st.markVar f x
+      | .ctor c as =>
+        if let .data d := fs.var y then
+          if let some D := env.datasArr[d]? then
+            if let some (ci, fl) := dataCtorIdx D c.key then
+              for ((a, sh), idx) in (as.zip fl).zipIdx do
+                if bigFields.contains (d, ci, idx) || env.isObj sh then
+                  if let .var x := a then
+                    if env.isUnboundedNat (fs.var x) then
+                      st := st.markVar f x
+        else if env.isObj (fs.var y) then
+          for a in as do
+            if let .var x := a then
+              if env.isUnboundedNat (fs.var x) then
+                st := st.markVar f x
+      | .call g as =>
+        let gfs := fsArr.getD g default
+        if (yDem || env.isObj (fs.var y)) && env.isUnboundedNat gfs.ret then
+          st := st.markRet g
+        if let some gfd := funArr.getD g none then
+          for ((gp, _), a) in gfd.params.zip as do
+            if st.vars.contains (g, gp) || env.isObj (gfs.var gp) then
+              if let .var x := a then
+                if env.isUnboundedNat (fs.var x) then
+                  st := st.markVar f x
+      | _ => ()
+      return st
+  | .jp j ps _ b k, st0 =>
+    let jps' := jps.insert j ps
+    let st1 := demandStepWorkCode funArr fsArr env bigFields f fs jps' k st0
+    demandStepWorkCode funArr fsArr env bigFields f fs jps' b st1
+  | .jmp j as, st0 =>
+    Id.run do
+      let mut st := st0
+      if let some ps := jps[j]? then
+        for (p, a) in ps.zip as do
+          if st.vars.contains (f, p) || env.isObj (fs.var p) then
+            if let .var x := a then
+              if env.isUnboundedNat (fs.var x) then
+                st := st.markVar f x
+      return st
+  | .case _ alts dflt, st0 =>
+    demandStepWorkOpt funArr fsArr env bigFields f fs jps dflt
+      (demandStepWorkAlts funArr fsArr env bigFields f fs jps alts st0)
+  | .ret (.var x), st0 =>
+    if (st0.rets.contains f || env.isObj fs.ret) && env.isUnboundedNat (fs.var x) then
+      st0.markVar f x
+    else st0
+  | .tcall g as, st0 =>
+    Id.run do
+      let mut st := st0
+      let gfs := fsArr.getD g default
+      if (st.rets.contains f || env.isObj fs.ret) && env.isUnboundedNat gfs.ret then
+        st := st.markRet g
+      if let some gfd := funArr.getD g none then
+        for ((gp, _), a) in gfd.params.zip as do
+          if st.vars.contains (g, gp) || env.isObj (gfs.var gp) then
+            if let .var x := a then
+              if env.isUnboundedNat (fs.var x) then
+                st := st.markVar f x
+      return st
+  | _, st0 => st0
+
+private def demandStepWorkAlts (funArr : Array (Option Fun)) (fsArr : Array FunShapes)
+    (env : FastRepEnv) (bigFields : Std.HashSet (Nat × Nat × Nat)) (f : FunId) (fs : FunShapes)
+    (jps : Std.HashMap JoinId (List Var)) : List Alt → WorkDemandSt → WorkDemandSt
+  | [], st => st
+  | .mk _ b :: rest, st =>
+    demandStepWorkAlts funArr fsArr env bigFields f fs jps rest
+      (demandStepWorkCode funArr fsArr env bigFields f fs jps b st)
+
+private def demandStepWorkOpt (funArr : Array (Option Fun)) (fsArr : Array FunShapes)
+    (env : FastRepEnv) (bigFields : Std.HashSet (Nat × Nat × Nat)) (f : FunId) (fs : FunShapes)
+    (jps : Std.HashMap JoinId (List Var)) : Option Code → WorkDemandSt → WorkDemandSt
+  | none, st => st
+  | some c, st => demandStepWorkCode funArr fsArr env bigFields f fs jps c st
+
+end
+
+mutual
+
+private def seedDemandedObjWorkCode (P : Program) (env : FastRepEnv)
+    (demVars : Std.HashSet (FunId × Var)) (f : FunId) (fs : FunShapes) :
+    Code → WorkInferSt → WorkInferSt
+  | .bind y r k, st0 =>
+    let st :=
+      if demVars.contains (f, y) && env.isUnboundedNat (fs.var y) then
+        let upgrade : Bool := match r with
+          | .prim op as =>
+            isNatArithPrim op && !isSmallBoundedNatPrim op as && as.any (argIsObj env fs)
+          | .ctor c as =>
+            P.known.natSucc == some c.key && as.any (argIsObj env fs)
+          | .arg a => argIsObj env fs a
+          | .proj z _ _ => env.isObj (fs.var z)
+          | _ => false
+        if upgrade then st0.markVar f y else st0
+      else st0
+    seedDemandedObjWorkCode P env demVars f fs k st
+  | .jp _ _ _ b k, st0 =>
+    seedDemandedObjWorkCode P env demVars f fs k
+      (seedDemandedObjWorkCode P env demVars f fs b st0)
+  | .case _ alts dflt, st0 =>
+    seedDemandedObjWorkOpt P env demVars f fs dflt
+      (seedDemandedObjWorkAlts P env demVars f fs alts st0)
+  | _, st0 => st0
+
+private def seedDemandedObjWorkAlts (P : Program) (env : FastRepEnv)
+    (demVars : Std.HashSet (FunId × Var)) (f : FunId) (fs : FunShapes) :
+    List Alt → WorkInferSt → WorkInferSt
+  | [], st => st
+  | .mk _ b :: rest, st =>
+    seedDemandedObjWorkAlts P env demVars f fs rest
+      (seedDemandedObjWorkCode P env demVars f fs b st)
+
+private def seedDemandedObjWorkOpt (P : Program) (env : FastRepEnv)
+    (demVars : Std.HashSet (FunId × Var)) (f : FunId) (fs : FunShapes) :
+    Option Code → WorkInferSt → WorkInferSt
+  | none, st => st
+  | some c, st => seedDemandedObjWorkCode P env demVars f fs c st
+
+end
+
+private def inferBigNatPlanWorklist (P : Program) (cert : ShapeCert)
+    (sched : CircuitSchedule) (env : FastRepEnv) (fieldLower : Bool)
+    (cyclicMuls : Std.HashSet (FunId × Var)) (smallRets : Std.HashSet FunId)
+    (smallByFun : Std.HashMap FunId (Std.HashSet Var)) (st0 : InferSt)
+    (live? : Option (Std.HashSet FunId)) : BigNatPlan := Id.run do
+  let functions := P.funList
+  let nFuns := functions.foldl (fun m (f, _) => max m (f + 1)) P.size
+  let byFunMap : Std.HashMap FunId IxCC.AiurBackend.Schedule.FnSchedule :=
+    sched.byFun.foldl (init := {}) fun m (fid, fs) =>
+      if m.contains fid then m else m.insert fid fs
+  let isLive (f : FunId) : Bool :=
+    match live? with
+    | none => true
+    | some live => live.contains f
+  let mut funArr : Array (Option Fun) := Array.replicate nFuns none
+  let mut fsArr : Array FunShapes := Array.replicate nFuns default
+  let mut intrArr : Array (Option String) := Array.replicate nFuns none
+  let mut liveArr : Array Bool := Array.replicate nFuns false
+  let mut smallArr : Array (Std.HashSet Var) := Array.replicate nFuns {}
+  let mut liveFunsRev : List FunId := []
+  for (f, fd) in functions do
+    funArr := funArr.setIfInBounds f (some fd)
+    fsArr := fsArr.setIfInBounds f (cert.fn f)
+    intrArr := intrArr.setIfInBounds f ((byFunMap[f]?).bind (·.intrinsic))
+    let lv := isLive f
+    liveArr := liveArr.setIfInBounds f lv
+    smallArr := smallArr.setIfInBounds f (smallByFun.getD f {})
+    if lv then
+      liveFunsRev := f :: liveFunsRev
+  let liveFuns := liveFunsRev.reverse
+  let mut callersOf : Array (Array FunId) := Array.replicate nFuns #[]
+  let mut projUsersOf : Std.HashMap (Nat × Nat × Nat) (Array FunId) := {}
+  for f in liveFuns do
+    if let some fd := funArr.getD f none then
+      for g in collectCalleesCode fd.body {} do
+        if g < nFuns then
+          callersOf := callersOf.set! g ((callersOf[g]!).push f)
+      let fs := fsArr.getD f default
+      for pf in collectProjFieldsCode env fs fd.body {} do
+        projUsersOf := projUsersOf.insert pf ((projUsersOf.getD pf #[]).push f)
+  let bound := functions.foldl (fun n (f, _) => n + (fsArr.getD f default).vars.size + 1) 1 +
+    cert.datas.foldl (fun n data => data.ctors.foldl (fun m c => m + c.2.length) n) 0
+  let stepCap := bound * (liveFuns.length + 1)
+  let mut st : WorkInferSt := { vars := st0.vars, rets := st0.rets, fields := st0.fields }
+  let mut initFwd := liveFuns
+  for _ in [0:bound] do
+    let mut work : List FunId := []
+    let mut inWork : Array Bool := Array.replicate nFuns false
+    for f in initFwd do
+      if f < nFuns && liveArr.getD f false && !inWork[f]! then
+        inWork := inWork.set! f true
+        work := f :: work
+    work := work.reverse
+    for _ in [0:stepCap] do
+      match work with
+      | [] => break
+      | f :: rest =>
+        work := rest
+        if f < nFuns then
+          inWork := inWork.set! f false
+          if let some fd := funArr.getD f none then
+            let fs := fsArr.getD f default
+            if inferBody env fieldLower (intrArr.getD f none) st.toInferSt f fd fs then
+              st := inferStepWorkCode P funArr fsArr env cyclicMuls smallRets f fs
+                (smallArr.getD f {}) {} fd.body st
+              if !st.dirtyVars.isEmpty || !st.dirtyRets.isEmpty || !st.dirtyFields.isEmpty then
+                for g in st.dirtyVars do
+                  if g < nFuns && liveArr.getD g false && !inWork[g]! then
+                    inWork := inWork.set! g true
+                    work := g :: work
+                for g in st.dirtyRets do
+                  if g < nFuns then
+                    if liveArr.getD g false && !inWork[g]! then
+                      inWork := inWork.set! g true
+                      work := g :: work
+                    for c in callersOf[g]! do
+                      if c < nFuns && liveArr.getD c false && !inWork[c]! then
+                        inWork := inWork.set! c true
+                        work := c :: work
+                for pf in st.dirtyFields do
+                  for u in projUsersOf.getD pf #[] do
+                    if u < nFuns && liveArr.getD u false && !inWork[u]! then
+                      inWork := inWork.set! u true
+                      work := u :: work
+                st := { st with dirtyVars := [], dirtyRets := [], dirtyFields := [] }
+    if st.vars.isEmpty && st.rets.isEmpty && st.fields.isEmpty then break
+    let mut dem : WorkDemandSt := { vars := st.vars, rets := st.rets }
+    let mut dwork : List FunId := liveFuns
+    let mut inDWork : Array Bool := Array.replicate nFuns false
+    for f in liveFuns do
+      if f < nFuns then
+        inDWork := inDWork.set! f true
+    for _ in [0:stepCap] do
+      match dwork with
+      | [] => break
+      | f :: rest =>
+        dwork := rest
+        if f < nFuns then
+          inDWork := inDWork.set! f false
+          if let some fd := funArr.getD f none then
+            let fs := fsArr.getD f default
+            if inferBody env fieldLower (intrArr.getD f none) st.toInferSt f fd fs then
+              dem := demandStepWorkCode funArr fsArr env st.fields f fs {} fd.body dem
+              if !dem.dirtyVars.isEmpty || !dem.dirtyRets.isEmpty then
+                for g in dem.dirtyVars do
+                  if g < nFuns then
+                    if liveArr.getD g false && !inDWork[g]! then
+                      inDWork := inDWork.set! g true
+                      dwork := g :: dwork
+                    for c in callersOf[g]! do
+                      if c < nFuns && liveArr.getD c false && !inDWork[c]! then
+                        inDWork := inDWork.set! c true
+                        dwork := c :: dwork
+                for g in dem.dirtyRets do
+                  if g < nFuns && liveArr.getD g false && !inDWork[g]! then
+                    inDWork := inDWork.set! g true
+                    dwork := g :: dwork
+                dem := { dem with dirtyVars := [], dirtyRets := [] }
+    st := { st with dirtyVars := [], dirtyRets := [], dirtyFields := [] }
+    for f in liveFuns do
+      if let some fd := funArr.getD f none then
+        let fs := fsArr.getD f default
+        if inferBody env fieldLower (intrArr.getD f none) st.toInferSt f fd fs then
+          st := seedDemandedObjWorkCode P env dem.vars f fs fd.body st
+    if st.dirtyVars.isEmpty then break
+    initFwd := st.dirtyVars
+    st := { st with dirtyVars := [] }
+  return { bigVars := st.vars, bigRets := st.rets, bigDataFields := st.fields }
+
+
 /-- Infer the minimal forward-closed `BigNatPlan` using a prebuilt `FastRepEnv`. -/
 def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
     (sched : CircuitSchedule := {}) (env : FastRepEnv) (fieldLower : Bool := true) : BigNatPlan := Id.run do
@@ -1005,33 +1560,41 @@ def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
         return s
       | none => s0
     | _ => s0
-  for (f, fd) in P.funList do
-    match (sched.forFun f).intrinsic with
-    | some intr =>
-      let fs := cert.fn f
-      let isMultiLimbNatRet :=
-        intr == "ixvm.prim.int_nat_abs" || intr == "ixvm.prim.bitvec_to_nat" ||
-        (intr.startsWith "ixvm.prim.nat_" &&
-          intr != "ixvm.prim.nat_beq" && intr != "ixvm.prim.nat_ble" &&
-          intr != "ixvm.prim.nat_blt" && intr != "ixvm.prim.nat_div_mod")
-      let isMultiLimbInt := intr.startsWith "ixvm.prim.int_"
-      let isMultiLimbNatParam :=
-        intr.startsWith "ixvm.prim.nat_" || intr.startsWith "ixvm.prim.bitvec_" ||
-        intr == "ixvm.prim.int_bdiv" || intr == "ixvm.prim.int_bmod" || intr == "ixvm.prim.int_pow"
-      if isMultiLimbNatParam then
-        for (p, _) in fd.params do
-          if env.isUnboundedNat (fs.var p) then
-            st := st.markVar f p
-      if isMultiLimbNatRet && env.isUnboundedNat fs.ret then
-        st := st.markRet f
-      if intr == "ixvm.prim.nat_div_mod" || isMultiLimbInt then
-        st := markDataNatFields st fs.ret
-        for (p, _) in fd.params do
-          st := markDataNatFields st (fs.var p)
-    | none => ()
+  let functions := P.funList
+  let live? := liveFunsExcludingIntrinsics? P sched
+  let isLive (f : FunId) : Bool :=
+    match live? with
+    | none => true
+    | some live => live.contains f
+  for (f, fd) in functions do
+    if isLive f then
+      match (sched.forFun f).intrinsic with
+      | some intr =>
+        let fs := cert.fn f
+        let isMultiLimbNatRet :=
+          intr == "ixvm.prim.int_nat_abs" || intr == "ixvm.prim.bitvec_to_nat" ||
+          (intr.startsWith "ixvm.prim.nat_" &&
+            intr != "ixvm.prim.nat_beq" && intr != "ixvm.prim.nat_ble" &&
+            intr != "ixvm.prim.nat_blt" && intr != "ixvm.prim.nat_div_mod")
+        let isMultiLimbInt := intr.startsWith "ixvm.prim.int_"
+        let isMultiLimbNatParam :=
+          intr.startsWith "ixvm.prim.nat_" || intr.startsWith "ixvm.prim.bitvec_" ||
+          intr == "ixvm.prim.int_bdiv" || intr == "ixvm.prim.int_bmod" || intr == "ixvm.prim.int_pow"
+        if isMultiLimbNatParam then
+          for (p, _) in fd.params do
+            if env.isUnboundedNat (fs.var p) then
+              st := st.markVar f p
+        if isMultiLimbNatRet && env.isUnboundedNat fs.ret then
+          st := st.markRet f
+        if intr == "ixvm.prim.nat_div_mod" || isMultiLimbInt then
+          st := markDataNatFields st fs.ret
+          for (p, _) in fd.params do
+            st := markDataNatFields st (fs.var p)
+      | none => ()
+  if functions.length > 16 then
+    return inferBigNatPlanWorklist P cert sched env fieldLower cyclicMuls smallRets smallByFun st live?
   -- Each changing pass adds a variable, function result, or data field; this bound
   -- allows any call-chain length while unchanged passes finish immediately.
-  let functions := P.funList
   let bound := functions.foldl (fun n (f, _) => n + (cert.fn f).vars.size + 1) 1 +
     cert.datas.foldl (fun n data => data.ctors.foldl (fun m c => m + c.2.length) n) 0
   for _ in [0:bound] do
@@ -1039,7 +1602,7 @@ def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
       st := {st with changed := false}
       for (f, fd) in functions do
         let fs := cert.fn f
-        if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs then
+        if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs && isLive f then
           st := inferStepCode P cert env cyclicMuls smallRets f fs (smallByFun.getD f {}) {} fd.body st
       if !st.changed then break
     if st.vars.isEmpty && st.rets.isEmpty && st.fields.isEmpty then break
@@ -1048,13 +1611,13 @@ def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
       dem := {dem with changed := false}
       for (f, fd) in functions do
         let fs := cert.fn f
-        if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs then
+        if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs && isLive f then
           dem := demandStepCode P cert env st.fields f fs {} fd.body dem
       if !dem.changed then break
     st := {st with changed := false}
     for (f, fd) in functions do
       let fs := cert.fn f
-      if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs then
+      if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs && isLive f then
         st := seedDemandedObjCode P env dem.vars f fs fd.body st
     if !st.changed then break
   return { bigVars := st.vars, bigRets := st.rets, bigDataFields := st.fields }
@@ -3987,6 +4550,101 @@ private def testMixedLimbOk : Bool :=
   | .error _ => false
 
 #guard testMixedLimbOk == true
+
+/-- Test 11: Empty-export (`functionsOnly`) programs exclude dead helpers reachable only from
+non-field intrinsic bodies while keeping helpers shared with live callers. -/
+private def testDeadIntrSched : CircuitSchedule :=
+  { byFun := [(1, { intrinsic := some "blake3.hash_words" })] }
+
+private def testDeadIntrEmptyExportsProg : Program :=
+  let f0 : Fun := {
+    key := .const 8 []
+    params := [(0, .tobj)]
+    body := .bind 1 (.call 1 [.var 0]) (.ret (.var 1))
+    vars := 2
+  }
+  let f1 : Fun := {
+    key := .const 9 []
+    params := [(0, .tobj)]
+    body := .bind 1 (.call 2 [.var 0]) (.ret (.var 1))
+    vars := 2
+  }
+  let f2 : Fun := {
+    key := .const 10 []
+    params := [(0, .tobj)]
+    body := .bind 1 (.prim .natShl [.var 0, .lit (.nat 16)]) (.ret (.var 1))
+    vars := 2
+  }
+  { funs := IxCC.Src.NatMap.ofList [(0, f0), (1, f1), (2, f2)]
+    size := 3
+    exports := []
+    ctors := testNatCtors
+    known := testKnownNat }
+
+private def testSharedIntrEmptyExportsProg : Program :=
+  let f0 : Fun := {
+    key := .const 8 []
+    params := [(0, .tobj)]
+    body :=
+      .bind 1 (.call 1 [.var 0]) <|
+      .bind 2 (.call 2 [.var 1]) <|
+      .ret (.var 2)
+    vars := 3
+  }
+  let f1 : Fun := {
+    key := .const 9 []
+    params := [(0, .tobj)]
+    body := .bind 1 (.call 2 [.var 0]) (.ret (.var 1))
+    vars := 2
+  }
+  let f2 : Fun := {
+    key := .const 10 []
+    params := [(0, .tobj)]
+    body := .bind 1 (.prim .natShl [.var 0, .lit (.nat 16)]) (.ret (.var 1))
+    vars := 2
+  }
+  { funs := IxCC.Src.NatMap.ofList [(0, f0), (1, f1), (2, f2)]
+    size := 3
+    exports := []
+    ctors := testNatCtors
+    known := testKnownNat }
+
+private def testDeadIntrEmptyExportsCert : ShapeCert :=
+  let fsh0 : FunShapes :=
+    { params := [.nat], ret := .nat
+      vars := mkTestVars [(0, .nat), (1, .nat), (2, .nat)] }
+  let fsh1 : FunShapes :=
+    { params := [.nat], ret := .nat
+      vars := mkTestVars [(0, .nat), (1, .nat)] }
+  let fsh2 : FunShapes :=
+    { params := [.nat], ret := .nat
+      vars := mkTestVars [(0, .nat), (1, .nat)] }
+  { funs := IxCC.Src.NatMap.ofList [(0, fsh0), (1, fsh1), (2, fsh2)] }
+
+#guard (inferBigNatPlan testDeadIntrEmptyExportsProg testDeadIntrEmptyExportsCert
+  (scanFeatures testDeadIntrEmptyExportsProg) testDeadIntrSched).isEmpty == true
+#guard (inferBigNatPlan testSharedIntrEmptyExportsProg testDeadIntrEmptyExportsCert
+  (scanFeatures testSharedIntrEmptyExportsProg) testDeadIntrSched).isBigVar 2 1 == true
+#guard (inferBigNatPlan testSharedIntrEmptyExportsProg testDeadIntrEmptyExportsCert
+  (scanFeatures testSharedIntrEmptyExportsProg) testDeadIntrSched).isBigRet 2 == true
+
+/-- Test 12: Worklist `inferBigNatPlanWorklist` matches `inferBigNatPlanFast` on empty-export
+programs with both dead intrinsic helpers and shared live helpers. -/
+private def testWorklistEq (P : Program) (cert : ShapeCert) (sched : CircuitSchedule) : Bool :=
+  let env := buildFastRepEnv P cert (scanFeatures P)
+  let pFull := inferBigNatPlanFast P cert sched env true
+  let cyclicMuls := cyclicNatMulSites P
+  let live? := liveFunsExcludingIntrinsics? P sched
+  let pWork := inferBigNatPlanWorklist P cert sched env true cyclicMuls {} {} {} live?
+  pFull.bigVars.toList.length == pWork.bigVars.toList.length &&
+  pFull.bigVars.toList.all (fun x => pWork.bigVars.contains x) &&
+  pFull.bigRets.toList.length == pWork.bigRets.toList.length &&
+  pFull.bigRets.toList.all (fun x => pWork.bigRets.contains x) &&
+  pFull.bigDataFields.toList.length == pWork.bigDataFields.toList.length &&
+  pFull.bigDataFields.toList.all (fun x => pWork.bigDataFields.contains x)
+
+#guard testWorklistEq testDeadIntrEmptyExportsProg testDeadIntrEmptyExportsCert testDeadIntrSched == true
+#guard testWorklistEq testSharedIntrEmptyExportsProg testDeadIntrEmptyExportsCert testDeadIntrSched == true
 
 end SemanticFixTests
 
