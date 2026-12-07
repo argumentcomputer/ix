@@ -78,15 +78,52 @@ def trapStatus : Nat := 4
 
 /-! ## Frames -/
 
-/-- The prologue after the stack check: allocate the frame, save. -/
-def prologue (l : FrameLayout) : List X86.Instr :=
-  (if l.size == 0 then [] else [subRsp l.size]) ++
-    l.saveOff.map fun (r, o) => X86.Instr.store .w64 (rspAt o) r
+/-- Whether a list of `(reg, offset)` pairs occupies contiguous 8-byte stack slots
+starting at `base`: `base, base + 8, base + 16, …`. -/
+def contiguousSaves (base : Nat) : List (X86.GPR × Nat) → Bool
+  | [] => true
+  | (_, o) :: rest => o == base && contiguousSaves (base + 8) rest
 
-/-- The epilogue before `ret` or a tail call: restore, free the frame. -/
+/-- When `l.saveOff` is non-empty and occupies contiguous 8-byte slots `[botPad, botPad + 8*k)`
+inside `l.size` with `topPad = l.size - (botPad + 8*k)` and `push`/`pop` emission is strictly
+more compact (`topPad == 0 || botPad == 0 || k ≥ 2`), returns `some (botPad, topPad)`. -/
+def pushPopPads? (l : FrameLayout) : Option (Nat × Nat) :=
+  match l.saveOff with
+  | [] => none
+  | (_, lo) :: rest =>
+      let k := rest.length + 1
+      let hi := lo + 8 * k
+      if contiguousSaves (lo + 8) rest && decide (hi ≤ l.size) then
+        let topPad := l.size - hi
+        if topPad == 0 || lo == 0 || decide (2 ≤ k) then some (lo, topPad) else none
+      else none
+
+@[simp] theorem pushPopPads?_nil {size outArgs : Nat} {slotOff : List Nat} :
+    pushPopPads? ⟨size, slotOff, [], outArgs⟩ = none := rfl
+
+/-- The prologue after the stack check: allocate the frame and save callee-saved registers,
+using compact 1–2-byte `push r64` instructions whenever `pushPopPads? l` applies. -/
+def prologue (l : FrameLayout) : List X86.Instr :=
+  match pushPopPads? l with
+  | some (botPad, topPad) =>
+      (if topPad == 0 then [] else [subRsp topPad]) ++
+        l.saveOff.reverse.map (fun (r, _) => X86.Instr.push r) ++
+        (if botPad == 0 then [] else [subRsp botPad])
+  | none =>
+      (if l.size == 0 then [] else [subRsp l.size]) ++
+        l.saveOff.map fun (r, o) => X86.Instr.store .w64 (rspAt o) r
+
+/-- The epilogue before `ret` or a tail call: restore callee-saved registers and free the frame,
+using compact 1–2-byte `pop r64` instructions whenever `pushPopPads? l` applies. -/
 def epilogue (l : FrameLayout) : List X86.Instr :=
-  l.saveOff.map (fun (r, o) => X86.Instr.load .w64 r (rspAt o)) ++
-    (if l.size == 0 then [] else [addRsp l.size])
+  match pushPopPads? l with
+  | some (botPad, topPad) =>
+      (if botPad == 0 then [] else [addRsp botPad]) ++
+        l.saveOff.map (fun (r, _) => X86.Instr.pop r) ++
+        (if topPad == 0 then [] else [addRsp topPad])
+  | none =>
+      l.saveOff.map (fun (r, o) => X86.Instr.load .w64 r (rspAt o)) ++
+        (if l.size == 0 then [] else [addRsp l.size])
 
 /-- The stack check: `lea r11, [rsp − (size + slack)]; cmp r11,
 [r15 − 56]; jb fail₂`, else on to label 0. -/

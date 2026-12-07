@@ -1,4 +1,5 @@
 import IxCC.Xv.Select.Producer
+import IxCC.Xv.Select.IsaTarget
 
 /-!
 # Statement rules
@@ -374,6 +375,22 @@ def selectBsr64 (x : VReg) (a : Lir.Arg) : SelM (List (Inst VReg)) := do
   fire "bsr64"
   return pre ++ [.op (row .bsr .w64 .RM) [x] [.r a', .r a']]
 
+/-- ISA-gated widening 64×64→128 unsigned multiply (`mulxVRM .w64` on `.v3`,
+portable x86-64-v1 `mulM .w64` on `.base` for `Ring0` admission). -/
+def selectMulWideWith (isa : IsaTarget) (i : Nat) (lo hi : VReg) (a b : Lir.Arg) :
+    SelM (List (Inst VReg)) := do
+  if let (.v a', .v b') := (a, b) then
+    if let some m ← sinkLoad? b' i 8 then
+      fire "limb.mulWide.load"
+      return [.op isa.mulWideOp [lo, hi] [.m m, .r a']]
+    if let some m ← sinkLoad? a' i 8 then
+      fire "limb.mulWide.load"
+      return [.op isa.mulWideOp [lo, hi] [.m m, .r b']]
+  let (a', preA) ← argReg a
+  let (b', preB) ← argReg b
+  fire "limb.mulWide"
+  return preA ++ preB ++ [.op isa.mulWideOp [lo, hi] [.r b', .r a']]
+
 /-- Multi-result 64-bit limb primitives (`mulWide64`, `divWide64`,
 `addCarry64`, `subBorrow64`, `mulAddCarry64`) — zero heap allocation. -/
 def selectMulWide (i : Nat) (lo hi : VReg) (a b : Lir.Arg) : SelM (List (Inst VReg)) := do
@@ -567,5 +584,44 @@ def selectStmt (i : Nat) : Lir.Stmt → SelM (List (Inst VReg))
       let (vs, pre) ← argRegs as
       fire "call"
       return pre ++ [.call f vs rs]
+
+/-- ISA-gated multi-result 64-bit limb selection (`selectMulWideWith isa` for
+`.mulWide64` and `.mulAddCarry64`, identical portable baseline rows otherwise). -/
+def selectLimbWith (isa : IsaTarget) (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → SelM (List (Inst VReg))
+  | .mulWide64 a b => selectMulWideWith isa i r1 r2 a b
+  | .mulAddCarry64 a b acc carry => do
+      if acc == .imm 0 && carry == .imm 0 then
+        fire "limb.mulAddCarry.zero"
+        selectMulWideWith isa i r1 r2 a b
+      else if acc == .imm 0 || carry == .imm 0 then
+        let addend := if carry == .imm 0 then acc else carry
+        let (x', preX) ← argReg addend
+        let pLo ← fresh
+        let pHi ← fresh
+        let mulIs ← selectMulWideWith isa i pLo pHi a b
+        fire "limb.mulAddCarry.one"
+        return preX ++ mulIs ++ [
+          .chain [(row .add .w64 .MR, [r1], [.r pLo, .r x']),
+            (row .adc .w64 .MI8, [r2], [.r pHi, .i 0])]]
+      else
+        let (acc', preAcc) ← argReg acc
+        let (c', preC) ← argReg carry
+        let pLo ← fresh
+        let pHi ← fresh
+        let s1 ← fresh
+        let h1 ← fresh
+        let mulIs ← selectMulWideWith isa i pLo pHi a b
+        fire "limb.mulAddCarry"
+        return preAcc ++ preC ++ mulIs ++ [
+          .chain [(row .add .w64 .MR, [s1], [.r pLo, .r acc']),
+            (row .adc .w64 .MI8, [h1], [.r pHi, .i 0])],
+          .chain [(row .add .w64 .MR, [r1], [.r s1, .r c']),
+            (row .adc .w64 .MI8, [r2], [.r h1, .i 0])]]
+  | op => selectLimb i r1 r2 op
+
+/-- ISA-gated statement selection (`selectLimbWith isa` on `.limb`, identical otherwise). -/
+def selectStmtWith (isa : IsaTarget) (i : Nat) : Lir.Stmt → SelM (List (Inst VReg))
+  | .limb r1 r2 op => selectLimbWith isa i r1 r2 op
+  | s => selectStmt i s
 
 end IxCC.Xv.Select

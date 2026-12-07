@@ -49,7 +49,7 @@ theorem cmp_exec (r : GPR) (m : MemAddr) (core : Core) {v : Word} (h : core.memo
     cmpRM.exec [.reg r, .mem m] core {} =
       .ok (core, ByteEval.Flags.merge Table.allSet {} (ByteEval.aluFlags .sub .w64 (core.readReg r) v)) := by
   simp [cmpRM, Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.arithDesc, Table.cmpArith, Table.Arith.sem,
-      Table.Arith.role, Table.cmpSem, Table.rmSlot, Table.regSlot, readSlots, writeSlots, Arg.load, Arg.store,
+      Table.Arith.role, Table.cmpSem, Table.rmSlot, Table.regSlot, readSlots, writeSlots, Arg.load,
       Except.mapError, h, bind, Except.bind, pure, Except.pure]
 
 theorem cmp_test (a b : Word) :
@@ -183,5 +183,164 @@ theorem stores_steps {cs : Checked} {block : BlockId} {returns : List ReturnFram
         · intro i hi hx
           exact (hh' _ hx).2 ⟨i, hi, rfl⟩
         · exact hd' p hp
+
+/-! ## Pushes of saved registers -/
+
+theorem push_footprint (r : GPR) (core : Core) :
+    Stream.operationReads (Encode.instructionOperation (Instr.push r)) core = [] ∧
+      Stream.operationWrites (Encode.instructionOperation (Instr.push r)) core =
+        [⟨core.readReg .rsp - 8, 8⟩] := by
+  simp [Instr.push, Encode.instructionOperation, Stream.operationReads, Stream.operationWrites, Op.reads,
+    Op.writes, Op.pops, Op.pushes, slotReads, slotWrites, desc, Table.pushDesc, Table.regSlot, Arg.accessBytes]
+
+private theorem word_sub_sub_nat (x : Word) (a b : Nat) :
+    x - UInt64.ofNat a - UInt64.ofNat b = x - UInt64.ofNat (a + b) := by
+  apply UInt64.toBitVec_inj.mp
+  simp [BitVec.sub_sub]
+
+private theorem setReg_rsp_twice (core : Core) (v₁ v₂ : Word) (mem₁ mem₂ : Memory) :
+    ({ ({ core.setReg .rsp v₁ with memory := mem₁ }).setReg .rsp v₂ with memory := mem₂ } : Core) =
+      { core.setReg .rsp v₂ with memory := mem₂ } := by
+  obtain ⟨regs, mem⟩ := core
+  simp only [Core.setReg, Core.mk.injEq, and_true]
+  funext q
+  by_cases h : q = .rsp <;> simp [Registers.set, h]
+
+/-- Pushes of registers below `rsp`, one checked step each: `rsp` moves down by
+`8 * L.length`, each pushed word sits at `rsp - 8 * (i + 1)`, no bytes outside
+`[rsp - 8 * L.length, rsp)` change, and all pushed cells are cleared from `holes`. -/
+theorem pushes_steps_framed {cs : Checked} {block : BlockId} {returns : List ReturnFrame} :
+    ∀ (L : List GPR) {off : Nat} {holes : Holes} {core : Core},
+      Straight.Segment cs block off (L.map Instr.push) →
+      off + L.length < UInt32.size → GPR.rsp ∉ L →
+      8 * L.length ≤ (core.readReg .rsp).toNat →
+      (∀ x : Word, (core.readReg .rsp).toNat - 8 * L.length ≤ x.toNat → x.toNat < (core.readReg .rsp).toNat →
+        core.memory.writable x = true) →
+      (∀ frame ∈ returns, ∀ i < 8, (core.readReg .rsp).toNat ≤ (frame.returnSlot + UInt64.ofNat i).toNat) →
+      ∃ mem' holes', SafeSteps Runtime.rejecting cs L.length holes (inFrame core block off returns) holes'
+          (inFrame { core.setReg .rsp (core.readReg .rsp - UInt64.ofNat (8 * L.length)) with memory := mem' }
+            block (off + L.length) returns) ∧
+        mem'.readable = core.memory.readable ∧ mem'.writable = core.memory.writable ∧
+        (∀ x : Word, ¬((core.readReg .rsp).toNat - 8 * L.length ≤ x.toNat ∧ x.toNat < (core.readReg .rsp).toNat) →
+          mem'.bytes x = core.memory.bytes x) ∧
+        (∀ i r, L[i]? = some r → mem'.read64 (core.readReg .rsp - UInt64.ofNat (8 * (i + 1))) = core.readReg r) ∧
+        (∀ x, holes' x → holes x) ∧
+        (∀ i < L.length, ReadableData holes' (core.readReg .rsp - UInt64.ofNat (8 * (i + 1))) 8)
+  | [], off, holes, core, _, _, _, _, _, _ => by
+      have hcore : ({ core.setReg .rsp (core.readReg .rsp - UInt64.ofNat (8 * 0)) with memory := core.memory } : Core) = core := by
+        obtain ⟨regs, mem⟩ := core
+        simp only [Nat.mul_zero, show UInt64.ofNat 0 = 0 from rfl, UInt64.sub_zero, Core.setReg, Core.readReg,
+          Core.mk.injEq, and_true]
+        funext q
+        by_cases h : q = .rsp <;> simp [Registers.set, h]
+      refine ⟨core.memory, holes, ?_, rfl, rfl, fun _ _ => rfl, by simp, fun _ h => h, by simp⟩
+      simp only [List.length_nil, Nat.add_zero]
+      rw [hcore]
+      exact SafeSteps.refl _ _
+  | r :: L, off, holes, core, hseg, hfits, hnr, hroom, hw, hdis => by
+      simp only [List.mem_cons, not_or] at hnr
+      simp only [List.length_cons] at hfits hroom hw ⊢
+      have hlt : (core.readReg .rsp).toNat < 2 ^ 64 := (core.readReg .rsp).toBitVec.isLt
+      have hR8 : (core.readReg .rsp - 8).toNat = (core.readReg .rsp).toNat - 8 := by
+        rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le]; change 8 ≤ _; omega)]
+        rfl
+      have hb8 : ∀ j < 8, (core.readReg .rsp - 8 + UInt64.ofNat j).toNat = (core.readReg .rsp).toNat - 8 + j :=
+        fun j hj => by rw [addr_toNat (by rw [hR8]; omega), hR8]
+      have hwr : core.memory.write64? (core.readReg .rsp - 8) (core.readReg r) =
+          .ok (core.memory.write64 (core.readReg .rsp - 8) (core.readReg r)) := by
+        have h := (rangeAllowed_iff core.memory.writable (core.readReg .rsp - 8) 8).2
+          fun j hj => hw _ (by rw [hb8 j hj]; omega) (by rw [hb8 j hj]; omega)
+        simp [Memory.write64?, Memory.write?, w64_bytes, h, Memory.write64]
+      have hfoot := push_footprint r core
+      have hsafe : OperationSafe holes returns (Encode.instructionOperation (Instr.push r)) core := by
+        refine ⟨fun acc hacc => ?_, fun acc hacc => ?_⟩
+        · rw [hfoot.1] at hacc
+          simp at hacc
+        · rw [hfoot.2] at hacc
+          simp only [List.mem_singleton] at hacc
+          subst hacc
+          intro frame hfr i hi j hj e
+          simp only at hj e
+          have h1 := hdis frame hfr i hi
+          have h2 := hb8 j hj
+          rw [e] at h1
+          omega
+      have hseg' : Straight.Segment cs block off ([Instr.push r] ++ L.map Instr.push) := by simpa using hseg
+      let core₁ : Core := { core.setReg .rsp (core.readReg .rsp - 8) with
+        memory := core.memory.write64 (core.readReg .rsp - 8) (core.readReg r) }
+      have hone := hseg'.left.safe_exec (by omega) (fun _ => nofun) (fun _ => nofun) rfl
+        Runtime.rejecting (core' := core₁) hsafe rfl (by
+          rw [executeInstr_push]
+          simp only [inFrame, hwr]
+          rfl)
+      have hnext : Stream.nextHoles holes (Encode.instructionOperation (Instr.push r)) core =
+          clearRange holes (core.readReg .rsp - 8) 8 := by
+        simp [Stream.nextHoles, hfoot.2, Stream.clearAccesses]
+      rw [hnext] at hone
+      have hrsp₁ : core₁.readReg .rsp = core.readReg .rsp - 8 := by
+        simp [core₁, Core.readReg, Core.setReg, Registers.set]
+      obtain ⟨mem', holes', hrest, hr', hw', hb', hv', hh', hd'⟩ :=
+        pushes_steps_framed L (off := off + 1) (holes := clearRange holes (core.readReg .rsp - 8) 8)
+          (core := core₁) (by simpa using hseg'.right) (by omega) hnr.2 (by rw [hrsp₁, hR8]; omega)
+          (fun x h₁ h₂ => by
+            show (core.memory.write64 _ _).writable x = true
+            rw [Memory.write64_writable]
+            rw [hrsp₁, hR8] at h₁ h₂
+            exact hw x (by omega) (by omega))
+          (fun frame hfr i hi => by
+            rw [hrsp₁, hR8]
+            have := hdis frame hfr i hi
+            omega)
+      have hsubEq : core₁.readReg .rsp - UInt64.ofNat (8 * L.length) =
+          core.readReg .rsp - UInt64.ofNat (8 * (L.length + 1)) := by
+        rw [hrsp₁, show (8 : Word) = UInt64.ofNat 8 from rfl, word_sub_sub_nat,
+          show 8 + 8 * L.length = 8 * (L.length + 1) by omega]
+      have hcoreEq : ({ core₁.setReg .rsp (core₁.readReg .rsp - UInt64.ofNat (8 * L.length)) with memory := mem' } : Core) =
+          { core.setReg .rsp (core.readReg .rsp - UInt64.ofNat (8 * (L.length + 1))) with memory := mem' } := by
+        rw [hsubEq]
+        exact setReg_rsp_twice core _ _ _ _
+      refine ⟨mem', holes', ?_, by rw [hr']; exact Memory.write64_readable _ _ _,
+        by rw [hw']; exact Memory.write64_writable _ _ _, fun x hx => ?_, fun i q hq => ?_,
+        fun x hx => (hh' x hx).1, fun i hi => ?_⟩
+      · rw [hcoreEq] at hrest
+        have := hone.append hrest
+        rw [show off + 1 + L.length = off + (L.length + 1) by omega,
+          show 1 + L.length = L.length + 1 by omega] at this
+        exact this
+      · rw [hb' x (by rw [hrsp₁, hR8]; omega)]
+        exact Memory.write64_bytes_outside _ _ _ _ fun j hj e => by
+          have := hb8 j hj
+          rw [← e] at this
+          omega
+      · cases i with
+        | zero =>
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at hq
+            subst hq
+            have h1 : UInt64.ofNat (8 * (0 + 1)) = 8 := rfl
+            rw [h1]
+            rw [read64_congr (m := core.memory.write64 (core.readReg .rsp - 8) (core.readReg r))
+              (m' := mem') (fun j hj => hb' _ (by rw [hrsp₁, hR8, hb8 j hj]; omega))]
+            exact Memory.read64_write64 _ _ _
+        | succ k =>
+            simp only [List.getElem?_cons_succ] at hq
+            have hqne : q ≠ .rsp := fun e => hnr.2 (e ▸ List.mem_of_getElem? hq)
+            have hstep := hv' k q hq
+            rw [hrsp₁, show (8 : Word) = UInt64.ofNat 8 from rfl, word_sub_sub_nat] at hstep
+            have hreg : core₁.readReg q = core.readReg q := by
+              simp [core₁, Core.readReg, Core.setReg, Registers.set, hqne]
+            rw [hreg] at hstep
+            have hmul : 8 + 8 * (k + 1) = 8 * (k + 1 + 1) := by omega
+            rwa [hmul] at hstep
+      · cases i with
+        | zero =>
+            have h1 : UInt64.ofNat (8 * (0 + 1)) = 8 := rfl
+            rw [h1]
+            intro j hj hx
+            exact (hh' _ hx).2 ⟨j, hj, rfl⟩
+        | succ k =>
+            have hstep := hd' k (by omega)
+            rw [hrsp₁, show (8 : Word) = UInt64.ofNat 8 from rfl, word_sub_sub_nat] at hstep
+            have hmul : 8 + 8 * (k + 1) = 8 * (k + 1 + 1) := by omega
+            rwa [hmul] at hstep
 
 end IxCC.Xv.Stacking.Proof

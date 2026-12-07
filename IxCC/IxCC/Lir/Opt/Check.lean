@@ -2010,14 +2010,16 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
                   [{ cond := .ule, width := .w64, lhs := .reg x, rhs := .imm hiW, result := true }]
                 else []
               else []
-            let loNat := if hasBackPred F L && fParamSet.contains x then min r.lo 1 else r.lo
-            let loF :=
-              if loNat > 0 then
-                let loW := UInt64.ofNat loNat
-                if condFromFactsEx facts .uge .w64 sx (.imm loW) == some true then
-                  [{ cond := .uge, width := .w64, lhs := .reg x, rhs := .imm loW, result := true }]
-                else []
+            let loCands : List Nat :=
+              if hasBackPred F L && fParamSet.contains x then
+                ([min r.lo 3, min r.lo 2, min r.lo 1].filter (· > 0)).eraseDups
+              else if r.lo > 0 then [r.lo]
               else []
+            let loF := loCands.filterMap fun loNat =>
+              let loW := UInt64.ofNat loNat
+              if condFromFactsEx facts .uge .w64 sx (.imm loW) == some true then
+                some { cond := .uge, width := .w64, lhs := .reg x, rhs := .imm loW, result := true }
+              else none
             hiF ++ loF).take 48
   let sumFacts : List PFact :=
     if fParams.length < 2 || fParams.length > 8 then []

@@ -940,8 +940,15 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
                   match F.blocks[b]? with
                   | some blk => blk.body.any fun | .call .. => true | _ => false
                   | none => false
-                let isTight := nodes.length ≤ 3 && loopStmts ≤ 14
-                if hasCall || nodes.length > 6 || loopStmts > 18 || (!isTight && n > 180) then none
+                let hasIndexedStore := nodes.any fun b =>
+                  match F.blocks[b]? with
+                  | some blk => blk.body.any fun
+                      | .store _ m _ => m.index.isSome
+                      | _ => false
+                  | none => false
+                let isTight := nodes.length ≤ 3 && (loopStmts ≤ 14 || (hasIndexedStore && loopStmts ≤ 20))
+                let maxStmts := if hasIndexedStore then 20 else 18
+                if hasCall || nodes.length > 6 || loopStmts > maxStmts || (!isTight && n > 180) then none
                 else
                   let U := if isTight || (nodes.length ≤ 5 && loopStmts ≤ 12) then 4 else 2
                   let extra := nonLeafExits.length + (U - 1) * (nodes.length + leafExits.length + nonLeafExits.length)
@@ -953,5 +960,570 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
                     if loopCloneOk F h nodes leafExits nonLeafExits off availMap then
                       some (h, U)
                     else none
+
+/-! ## 4. General 4× straight-line array-loop strip-mining (`stripMine4LoopSite`)
+
+Transforms a clean 2-block counted loop `h(iv, ...) -> b -> h(iv + step, ...)`
+(`step ∈ {1, 2}`, raw or tagged fixnum indices, supporting elementwise maps,
+in-place array transforms, and overlapping multi-point stencils including
+saturating lower-bound decrements) into:
+- pre-loop guards (`lim ≥ 3*step + 1`, `lim4 := lim - 3*step < 2^58`, `ivInit ≥ minIv`),
+- a 4× strip-mined fast loop `h4 -> fastBody -> h4` emitting a single straight-line
+  4-lane block with one hoisted `idx0 := shr.64 iv0, 1` at the top (for `step = 2`),
+  folded displaced indexed addresses across all 4 lanes, all intermediate 64-bit IV
+  computations eliminated, and a single `iv4 := add.64 iv0, 4*step` at the very bottom
+  after all 4 stores so downstream SLP vectorization (`Xv.Select.RegSimdMulti`) sees
+  one unbroken 4-lane slice, and
+- a tail hop `hopTail -> h` executing the remaining `0..3` scalar iterations in the
+  untouched original loop.
+
+Proved directly via `PotentialForward` (`Sem.Sim Eq (fun k => 4 * k + 3)`) in
+`IxCC.Lir.Opt.Proof.Unroll`. -/
+
+/-- Scale multiplier as an integer for displacement folding. -/
+def scaleInt : X86.Scale → Int
+  | .one => 1
+  | .two => 2
+  | .four => 4
+  | .eight => 8
+
+/-- Symbolic affine form of a 64-bit induction-variable expression inside a counted
+1-element/iteration loop body (`step ∈ {1, 2}`). -/
+inductive IvExpr where
+  /-- Exact word value `iv + d`. -/
+  | ivOff (d : Int)
+  /-- Exact word value `(iv >>> 1) + d` (for tagged fixnum loops with `step = 2`). -/
+  | idxOff (d : Int)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Classify a single 64-bit induction-variable `Rhs` into an `IvExpr` plus the updated
+lower bound `minIv` required to avoid unsigned underflow or saturate-branch triggers. -/
+def classifyIvRhs (step : Nat) (iv : VReg) (ivMap : Src.NatMap IvExpr) (minIv : Nat) :
+    Rhs → Option (IvExpr × Nat)
+  | .arg (.v x) =>
+      match ivMap.get? x with
+      | some e => some (e, minIv)
+      | none => none
+  | .bin .add .w64 (.v x) (.imm k) =>
+      if k.toNat ≤ 16 then
+        match ivMap.get? x with
+        | some (.ivOff d) =>
+            let d' := d + (k.toNat : Int)
+            if decide (-16 ≤ d') && decide (d' ≤ 16) then some (.ivOff d', minIv) else none
+        | some (.idxOff d) =>
+            let d' := d + (k.toNat : Int)
+            if decide (-16 ≤ d') && decide (d' ≤ 16) then some (.idxOff d', minIv) else none
+        | none => none
+      else none
+  | .bin .add .w64 (.imm k) (.v x) =>
+      if k.toNat ≤ 16 then
+        match ivMap.get? x with
+        | some (.ivOff d) =>
+            let d' := d + (k.toNat : Int)
+            if decide (-16 ≤ d') && decide (d' ≤ 16) then some (.ivOff d', minIv) else none
+        | some (.idxOff d) =>
+            let d' := d + (k.toNat : Int)
+            if decide (-16 ≤ d') && decide (d' ≤ 16) then some (.idxOff d', minIv) else none
+        | none => none
+      else none
+  | .bin .sub .w64 (.v x) (.imm k) =>
+      if k.toNat ≤ 16 then
+        match ivMap.get? x with
+        | some (.ivOff d) =>
+            let d' := d - (k.toNat : Int)
+            if decide (-16 ≤ d') && decide (d' ≤ 16) then
+              let req := if d' < 0 then (-d').toNat else 0
+              some (.ivOff d', max minIv req)
+            else none
+        | some (.idxOff d) =>
+            let d' := d - (k.toNat : Int)
+            if decide (-16 ≤ d') && decide (d' ≤ 16) then
+              let req := if d' < 0 then 2 * (-d').toNat else 0
+              some (.idxOff d', max minIv req)
+            else none
+        | none => none
+      else none
+  | .bin .shr .w64 (.v x) (.imm k) =>
+      if step == 2 && k == 1 then
+        match ivMap.get? x with
+        | some (.ivOff d) =>
+            if decide (-16 ≤ d) && decide (d ≤ 16) && d % 2 == 0 then
+              let q := d / 2
+              let req := if d < 0 then (-d).toNat else 0
+              some (.idxOff q, max minIv req)
+            else none
+        | _ => none
+      else none
+  | .select .ult .w64 (.v r) (.imm c) (.imm _) (.v r2) =>
+      if r == iv && c.toNat ≤ 16 then
+        match ivMap.get? r2 with
+        | some e2 => some (e2, max minIv c.toNat)
+        | none => none
+      else none
+  | _ => none
+
+/-- Register layout for the 4× strip-mined fast loop derived from `off = nextFreshVReg F`
+and header parameter count `nParams`. Every fresh register is `≥ off` and pairwise disjoint. -/
+def smLim4Reg (off : VReg) : VReg := off
+def smParamReg (off k : VReg) : VReg := off + 1 + k
+def smIdx0Reg (off nParams : Nat) : VReg := off + 1 + nParams
+def smIvNext4Reg (off nParams : Nat) : VReg := off + 2 + nParams
+def smLaneReg (off nParams lane x : Nat) : VReg := off + 3 + nParams + lane * off + x
+
+/-- Map a non-IV virtual register `r` for `lane ∈ {0..3}` of `fastBody`:
+- body-defined non-IV registers shift to `smLaneReg off nParams lane r`,
+- header parameters shift to `smParamReg off k`,
+- outer dominating registers remain unchanged. -/
+def smMapReg (ps : List VReg) (nonIvDefs : Src.NatSet) (off lane : Nat) (r : VReg) : VReg :=
+  if nonIvDefs.contains r then smLaneReg off ps.length lane r
+  else match listIndexOf ps r with
+  | some k => smParamReg off k
+  | none => r
+
+def smMapArg (ps : List VReg) (nonIvDefs : Src.NatSet) (off lane : Nat) : Arg → Arg
+  | .v x => .v (smMapReg ps nonIvDefs off lane x)
+  | .imm w => .imm w
+
+def smMapBase (ps : List VReg) (nonIvDefs : Src.NatSet) (off lane : Nat) : Base → Base
+  | .v x => .v (smMapReg ps nonIvDefs off lane x)
+  | .ctx => .ctx
+
+/-- Fold an `Addr` for `lane ∈ {0..3}`: when `m.index = some (x, sc)` and `x` is tracked in
+`ivMap`, rewrite the index to the chunk's shared `iv4Param` or `idx0Reg` and fold the
+per-lane byte offset directly into `disp`. -/
+def smMapAddr (ps : List VReg) (ivIdx step : Nat) (ivMap : Src.NatMap IvExpr)
+    (nonIvDefs : Src.NatSet) (off lane : Nat) (m : Addr) : Addr :=
+  let base' := m.base.map (smMapBase ps nonIvDefs off lane)
+  match m.index with
+  | none => { base := base', index := none, disp := m.disp }
+  | some (x, sc) =>
+      match ivMap.get? x with
+      | some (.ivOff d) =>
+          let iv4 := smParamReg off ivIdx
+          let delta : Int := (d + ((lane * step : Nat) : Int)) * scaleInt sc
+          { base := base', index := some (iv4, sc), disp := m.disp + delta }
+      | some (.idxOff d) =>
+          let idx0 := smIdx0Reg off ps.length
+          let delta : Int := (d + (lane : Int)) * scaleInt sc
+          { base := base', index := some (idx0, sc), disp := m.disp + delta }
+      | none =>
+          { base := base', index := some (smMapReg ps nonIvDefs off lane x, sc), disp := m.disp }
+
+def smMapLimbOp (ps : List VReg) (nonIvDefs : Src.NatSet) (off lane : Nat) : LimbOp → LimbOp
+  | .mulWide64 a b => .mulWide64 (smMapArg ps nonIvDefs off lane a) (smMapArg ps nonIvDefs off lane b)
+  | .divWide64 hi lo d =>
+      .divWide64 (smMapArg ps nonIvDefs off lane hi) (smMapArg ps nonIvDefs off lane lo)
+        (smMapArg ps nonIvDefs off lane d)
+  | .addCarry64 a b c =>
+      .addCarry64 (smMapArg ps nonIvDefs off lane a) (smMapArg ps nonIvDefs off lane b)
+        (smMapArg ps nonIvDefs off lane c)
+  | .subBorrow64 a b c =>
+      .subBorrow64 (smMapArg ps nonIvDefs off lane a) (smMapArg ps nonIvDefs off lane b)
+        (smMapArg ps nonIvDefs off lane c)
+  | .mulAddCarry64 a b acc c =>
+      .mulAddCarry64 (smMapArg ps nonIvDefs off lane a) (smMapArg ps nonIvDefs off lane b)
+        (smMapArg ps nonIvDefs off lane acc) (smMapArg ps nonIvDefs off lane c)
+
+def smMapRhs (ps : List VReg) (ivIdx step : Nat) (ivMap : Src.NatMap IvExpr)
+    (nonIvDefs : Src.NatSet) (off lane : Nat) : Rhs → Rhs
+  | .arg a => .arg (smMapArg ps nonIvDefs off lane a)
+  | .bin o w a b => .bin o w (smMapArg ps nonIvDefs off lane a) (smMapArg ps nonIvDefs off lane b)
+  | .load w e m => .load w e (smMapAddr ps ivIdx step ivMap nonIvDefs off lane m)
+  | .addr m => .addr (smMapAddr ps ivIdx step ivMap nonIvDefs off lane m)
+  | .select c w a b t f =>
+      .select c w (smMapArg ps nonIvDefs off lane a) (smMapArg ps nonIvDefs off lane b)
+        (smMapArg ps nonIvDefs off lane t) (smMapArg ps nonIvDefs off lane f)
+  | .test c w a b =>
+      .test c w (smMapArg ps nonIvDefs off lane a) (smMapArg ps nonIvDefs off lane b)
+  | .bsr64 a => .bsr64 (smMapArg ps nonIvDefs off lane a)
+
+/-- Check that `a` references no register in `ivMap`, and any reference to `bDefs` has already
+been defined earlier in `b` (i.e. lies in `seenNonIv`). -/
+def smArgOk (ivMap : Src.NatMap IvExpr) (bDefs seenNonIv : Src.NatSet) : Arg → Bool
+  | .imm _ => true
+  | .v x => !ivMap.contains x && (!bDefs.contains x || seenNonIv.contains x)
+
+/-- Check that an address `m` uses no IV register in `base`, uses only previously defined body
+registers, and folds to a valid `fitsI32` displacement (and non-protected-ctx for stores)
+across all 4 lanes. -/
+def smAddrOk (ps : List VReg) (ivIdx step : Nat) (ivMap : Src.NatMap IvExpr)
+    (bDefs seenNonIv : Src.NatSet) (off : VReg) (storeWidth? : Option Width) (m : Addr) : Bool :=
+  let baseOk := match m.base with
+    | none | some .ctx => true
+    | some (.v x) => !ivMap.contains x && (!bDefs.contains x || seenNonIv.contains x)
+  let idxOk := match m.index with
+    | none => true
+    | some (x, _) =>
+        match ivMap.get? x with
+        | some (.ivOff _) => true
+        | some (.idxOff _) => step == 2
+        | none => !bDefs.contains x || seenNonIv.contains x
+  let lanesOk := [0, 1, 2, 3].all fun lane =>
+    let m' := smMapAddr ps ivIdx step ivMap seenNonIv off lane m
+    Lir.fitsI32 m'.disp &&
+    match storeWidth? with
+    | none => true
+    | some w => !m'.hitsProtectedCtx w.bytes
+  baseOk && idxOk && lanesOk
+
+/-- Check that a non-IV `Rhs` is safe to clone across all 4 lanes. -/
+def smRhsOk (ps : List VReg) (ivIdx step : Nat) (ivMap : Src.NatMap IvExpr)
+    (bDefs seenNonIv : Src.NatSet) (off : VReg) : Rhs → Bool
+  | .arg a => smArgOk ivMap bDefs seenNonIv a
+  | .bin _ _ a b => smArgOk ivMap bDefs seenNonIv a && smArgOk ivMap bDefs seenNonIv b
+  | .load _ _ m => smAddrOk ps ivIdx step ivMap bDefs seenNonIv off none m
+  | .addr m => smAddrOk ps ivIdx step ivMap bDefs seenNonIv off none m
+  | .select _ _ a b t f =>
+      smArgOk ivMap bDefs seenNonIv a && smArgOk ivMap bDefs seenNonIv b &&
+      smArgOk ivMap bDefs seenNonIv t && smArgOk ivMap bDefs seenNonIv f
+  | .test _ _ a b => smArgOk ivMap bDefs seenNonIv a && smArgOk ivMap bDefs seenNonIv b
+  | .bsr64 a => smArgOk ivMap bDefs seenNonIv a
+
+/-- Check that a `LimbOp` uses no IV registers and only previously defined body registers. -/
+def smLimbOpOk (ivMap : Src.NatMap IvExpr) (bDefs seenNonIv : Src.NatSet) : LimbOp → Bool
+  | .mulWide64 a b => smArgOk ivMap bDefs seenNonIv a && smArgOk ivMap bDefs seenNonIv b
+  | .divWide64 hi lo d =>
+      smArgOk ivMap bDefs seenNonIv hi && smArgOk ivMap bDefs seenNonIv lo &&
+      smArgOk ivMap bDefs seenNonIv d
+  | .addCarry64 a b c =>
+      smArgOk ivMap bDefs seenNonIv a && smArgOk ivMap bDefs seenNonIv b &&
+      smArgOk ivMap bDefs seenNonIv c
+  | .subBorrow64 a b c =>
+      smArgOk ivMap bDefs seenNonIv a && smArgOk ivMap bDefs seenNonIv b &&
+      smArgOk ivMap bDefs seenNonIv c
+  | .mulAddCarry64 a b acc c =>
+      smArgOk ivMap bDefs seenNonIv a && smArgOk ivMap bDefs seenNonIv b &&
+      smArgOk ivMap bDefs seenNonIv acc && smArgOk ivMap bDefs seenNonIv c
+
+/-- Analysis result for a single-block loop body `b.body`:
+`(ivMap, minIv, nonIvDefs, emittedStmts)` where `emittedStmts` holds the non-IV statements
+in original order with the `ivMap` snapshot valid at each statement. -/
+structure StripMine4BodyInfo where
+  ivMap : Src.NatMap IvExpr
+  minIv : Nat
+  nonIvDefs : Src.NatSet
+  emitted : List Stmt
+
+/-- Recursive worker for `analyzeStripMine4Body`, exposed for direct structural induction. -/
+def analyzeStripMine4BodyGo (ps : List VReg) (psSet : Src.NatSet) (ivIdx iv step : Nat)
+    (bDefs : Src.NatSet) (off : VReg)
+    (ivMap : Src.NatMap IvExpr) (minIv : Nat) (nonIvDefs : Src.NatSet)
+    (revEmitted : List Stmt) : List Stmt → Option StripMine4BodyInfo
+  | [] => some { ivMap, minIv, nonIvDefs, emitted := revEmitted.reverse }
+  | s :: rest =>
+      match s with
+      | .call .. => none
+      | .assign x rhs =>
+          if psSet.contains x || ivMap.contains x || nonIvDefs.contains x then none
+          else match classifyIvRhs step iv ivMap minIv rhs with
+          | some (expr, minIv') =>
+              analyzeStripMine4BodyGo ps psSet ivIdx iv step bDefs off
+                (ivMap.insert x expr) minIv' nonIvDefs revEmitted rest
+          | none =>
+              if smRhsOk ps ivIdx step ivMap bDefs nonIvDefs off rhs then
+                analyzeStripMine4BodyGo ps psSet ivIdx iv step bDefs off
+                  ivMap minIv (nonIvDefs.insert x) (s :: revEmitted) rest
+              else none
+      | .limb r1 r2 op =>
+          if r1 == r2 || psSet.contains r1 || psSet.contains r2 ||
+             ivMap.contains r1 || ivMap.contains r2 ||
+             nonIvDefs.contains r1 || nonIvDefs.contains r2 then none
+          else if smLimbOpOk ivMap bDefs nonIvDefs op then
+            analyzeStripMine4BodyGo ps psSet ivIdx iv step bDefs off
+              ivMap minIv ((nonIvDefs.insert r1).insert r2) (s :: revEmitted) rest
+          else none
+      | .store w m val =>
+          if smArgOk ivMap bDefs nonIvDefs val &&
+             smAddrOk ps ivIdx step ivMap bDefs nonIvDefs off (some w) m then
+            analyzeStripMine4BodyGo ps psSet ivIdx iv step bDefs off
+              ivMap minIv nonIvDefs (s :: revEmitted) rest
+          else none
+
+/-- Scan `stmts` left-to-right, partitioning pure 64-bit IV arithmetic (tracked in `ivMap`)
+from payload statements (retained in `emitted` and cloned across all 4 lanes). -/
+def analyzeStripMine4Body (ps : List VReg) (ivIdx iv step : Nat) (bDefs : Src.NatSet) (off : VReg)
+    (stmts : List Stmt) : Option StripMine4BodyInfo :=
+  analyzeStripMine4BodyGo ps (Src.NatSet.ofList ps) ivIdx iv step bDefs off
+    (Src.NatMap.leaf.insert iv (.ivOff 0)) 0 .leaf [] stmts
+
+/-- All virtual registers defined by statements in a single block `blk`. -/
+def collectBodyDefs (blk : Block) : Src.NatSet :=
+  blk.body.toList.foldl (fun s st => st.defs.foldl (fun a x => a.insert x) s) .leaf
+
+/-- Check that `blk` uses no register in `s`. -/
+def blockUsesDisjoint (blk : Block) (s : Src.NatSet) : Bool :=
+  blk.body.toList.all (fun st => st.uses.all fun x => !s.contains x) &&
+  blk.term.uses.all (fun x => !s.contains x) &&
+  blk.term.edgeUses.all (fun x => !s.contains x)
+
+/-- Check that `xs` has no duplicate registers. -/
+def vregsNoDup : List VReg → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && vregsNoDup xs
+
+/-- Rewritten payload statement for `lane ∈ {0..3}` of `fastBody`. -/
+def smEmitStmt (ps : List VReg) (ivIdx step : Nat) (ivMap : Src.NatMap IvExpr)
+    (nonIvDefs : Src.NatSet) (off lane : Nat) : Stmt → Stmt
+  | .assign x rhs =>
+      .assign (smLaneReg off ps.length lane x)
+        (smMapRhs ps ivIdx step ivMap nonIvDefs off lane rhs)
+  | .limb r1 r2 op =>
+      .limb (smLaneReg off ps.length lane r1) (smLaneReg off ps.length lane r2)
+        (smMapLimbOp ps nonIvDefs off lane op)
+  | .store w m val =>
+      .store w (smMapAddr ps ivIdx step ivMap nonIvDefs off lane m)
+        (smMapArg ps nonIvDefs off lane val)
+  | .call rs f as => .call rs f as
+
+/-- Validated metadata for a 4× straight-line array-loop strip-mining site `(ph, h, b)`. -/
+structure StripMine4Site where
+  ph : Label
+  h : Label
+  b : Label
+  ivIdx : Nat
+  iv : VReg
+  step : Nat
+  limArg : Arg
+  limAtPh : Arg
+  initArgs : List Arg
+  ivInit : Arg
+  exitEdge : Edge
+  ivNext : VReg
+  off : VReg
+  info : StripMine4BodyInfo
+
+/-- Validate `(ph, h, b)` in `F` for 4× straight-line strip-mining with stride `step ∈ {1, 2}`
+and induction parameter index `ivIdx`, returning `some site` iff all soundness checks pass. -/
+def checkStripMine4Site (F : Func) (ph h b ivIdx step : Nat) : Option StripMine4Site := do
+  let n := F.blocks.size
+  guard (step == 1 || step == 2)
+  guard (0 < h && ph < h && h < b && b < n)
+  let phBlk ← F.blocks[ph]?
+  let hBlk ← F.blocks[h]?
+  let bBlk ← F.blocks[b]?
+  guard (hBlk.body.isEmpty && bBlk.params.isEmpty)
+  let ps := hBlk.params
+  guard (vregsNoDup ps)
+  let iv ← ps[ivIdx]?
+  -- Preheader jumps unconditionally to `h`
+  let eInit ← match phBlk.term with
+    | .jump e => if e.target == h then some e else none
+    | _ => none
+  guard (eInit.args.length == ps.length)
+  let ivInit ← eInit.args[ivIdx]?
+  -- Header branches `ult.64 iv, limArg -> b, exitEdge`
+  let (limArg, exitEdge) ← match hBlk.term with
+    | .br .ult .w64 (.v iv') limArg eT eF =>
+        if iv' == iv && eT.target == b && eT.args.isEmpty &&
+           eF.target != h && eF.target != b && eF.target < n then
+          some (limArg, eF)
+        else none
+    | _ => none
+  -- Body jumps back to `h` with invariant non-IV params and `ivNext`
+  let eBack ← match bBlk.term with
+    | .jump e => if e.target == h then some e else none
+    | _ => none
+  guard (eBack.args.length == ps.length)
+  let ivNext ← match eBack.args[ivIdx]? with
+    | some (.v r) => some r
+    | _ => none
+  let invOk := (List.range ps.length).all fun k =>
+    if k == ivIdx then true
+    else match ps[k]?, eBack.args[k]? with
+      | some pk, some (.v ak) => ak == pk
+      | _, _ => false
+  guard invOk
+  let bDefs := collectBodyDefs bBlk
+  -- `limArg` must be constant across iterations (imm, outer reg, or invariant header param)
+  let limAtPh ← match limArg with
+    | .imm k => some (.imm k)
+    | .v r =>
+        if r == iv || bDefs.contains r then none
+        else match listIndexOf ps r with
+        | some k => eInit.args[k]?
+        | none => some (.v r)
+  -- No block other than `b` may use any register defined in `b`
+  let usesDisj := (List.range n).all fun u =>
+    if u == b then true
+    else match F.blocks[u]? with
+      | some blk => blockUsesDisjoint blk bDefs
+      | none => false
+  guard usesDisj
+  let off := nextFreshVReg F
+  guard (0 < off && funcRegsLt F off)
+  let info ← analyzeStripMine4Body ps ivIdx iv step bDefs off bBlk.body.toList
+  guard (!info.emitted.isEmpty)
+  guard (info.minIv ≤ 16)
+  guard (info.ivMap.get? ivNext == some (.ivOff (step : Int)))
+  some {
+    ph, h, b, ivIdx, iv, step, limArg, limAtPh,
+    initArgs := eInit.args, ivInit, exitEdge, ivNext, off, info
+  }
+
+/-- Upper safety bound `< 2^58` ensuring `lim4 + 4 * step + 16 < 2^64` (no 64-bit wrap). -/
+def smLim58 : Word := UInt64.ofNat (2 ^ 58)
+
+/-- Build the 4× strip-mined function from a validated `StripMine4Site` by appending
+10 fresh blocks `[g0, g1, hopOrig0, g2, hopOrig1, hopFast, hopOrig2, h4, fastBody, hopTail]`
+at indices `n .. n + 9` while keeping all original blocks `0 .. n - 1` at their exact indices
+(redirecting only `ph`'s unconditional jump from `h` to `g0`). -/
+def buildStripMine4Func (F : Func) (site : StripMine4Site) : Func :=
+  let n := F.blocks.size
+  let ps := (F.blocks[site.h]?.map (·.params)).getD []
+  let off := site.off
+  let lim4Reg := smLim4Reg off
+  let ps4 := (List.range ps.length).map (smParamReg off)
+  let iv4Param := smParamReg off site.ivIdx
+  let idx0Reg := smIdx0Reg off ps.length
+  let ivNext4Reg := smIvNext4Reg off ps.length
+  let g0Lbl : Label := n
+  let g1Lbl : Label := n + 1
+  let hopOrig0Lbl : Label := n + 2
+  let g2Lbl : Label := n + 3
+  let hopOrig1Lbl : Label := n + 4
+  let hopFastLbl : Label := n + 5
+  let hopOrig2Lbl : Label := n + 6
+  let h4Lbl : Label := n + 7
+  let fastBodyLbl : Label := n + 8
+  let hopTailLbl : Label := n + 9
+  let minLim : Word := UInt64.ofNat (3 * site.step + 1)
+  let subAmt : Word := UInt64.ofNat (3 * site.step)
+  let minIvW : Word := UInt64.ofNat site.info.minIv
+  let step4W : Word := UInt64.ofNat (4 * site.step)
+  -- Redirect `ph`'s jump from `h` to `g0`
+  let origBlocks : Array Block :=
+    match F.blocks[site.ph]? with
+    | some phBlk => F.blocks.set! site.ph { phBlk with term := .jump { target := g0Lbl, args := [] } }
+    | none => F.blocks
+  let g0Blk : Block :=
+    { params := [], body := #[]
+      term := .br .uge .w64 site.limAtPh (.imm minLim)
+        { target := g1Lbl, args := [] } { target := hopOrig0Lbl, args := [] }
+      cold := false }
+  let g1Blk : Block :=
+    { params := [], body := #[.assign lim4Reg (.bin .sub .w64 site.limAtPh (.imm subAmt))]
+      term := .br .ult .w64 (.v lim4Reg) (.imm smLim58)
+        { target := g2Lbl, args := [] } { target := hopOrig1Lbl, args := [] }
+      cold := false }
+  let hopOrig0Blk : Block :=
+    { params := [], body := #[], term := .jump { target := site.h, args := site.initArgs }, cold := true }
+  let g2Blk : Block :=
+    { params := [], body := #[]
+      term := .br .uge .w64 site.ivInit (.imm minIvW)
+        { target := hopFastLbl, args := [] } { target := hopOrig2Lbl, args := [] }
+      cold := false }
+  let hopOrig1Blk : Block :=
+    { params := [], body := #[], term := .jump { target := site.h, args := site.initArgs }, cold := true }
+  let hopFastBlk : Block :=
+    { params := [], body := #[], term := .jump { target := h4Lbl, args := site.initArgs }, cold := false }
+  let hopOrig2Blk : Block :=
+    { params := [], body := #[], term := .jump { target := site.h, args := site.initArgs }, cold := true }
+  let h4Blk : Block :=
+    { params := ps4, body := #[]
+      term := .br .ult .w64 (.v iv4Param) (.v lim4Reg)
+        { target := fastBodyLbl, args := [] } { target := hopTailLbl, args := [] }
+      cold := false }
+  let prefixStmts : List Stmt :=
+    if site.step == 2 then [.assign idx0Reg (.bin .shr .w64 (.v iv4Param) (.imm 1))] else []
+  let laneStmts : List Stmt :=
+    [0, 1, 2, 3].flatMap fun lane =>
+      site.info.emitted.map (smEmitStmt ps site.ivIdx site.step site.info.ivMap site.info.nonIvDefs off lane)
+  let tailIvStmt : Stmt := .assign ivNext4Reg (.bin .add .w64 (.v iv4Param) (.imm step4W))
+  let backArgs4 : List Arg :=
+    (List.range ps.length).map fun k =>
+      if k == site.ivIdx then .v ivNext4Reg else .v (smParamReg off k)
+  let fastBodyBlk : Block :=
+    { params := []
+      body := (prefixStmts ++ laneStmts ++ [tailIvStmt]).toArray
+      term := .jump { target := h4Lbl, args := backArgs4 }
+      cold := false }
+  let hopTailBlk : Block :=
+    { params := [], body := #[], term := .jump { target := site.h, args := ps4.map .v }, cold := false }
+  let extra : Array Block :=
+    #[g0Blk, g1Blk, hopOrig0Blk, g2Blk, hopOrig1Blk, hopFastBlk, hopOrig2Blk,
+      h4Blk, fastBodyBlk, hopTailBlk]
+  { F with blocks := origBlocks ++ extra }
+
+/-- Apply 4× straight-line strip-mining at `(fi, ph, h, b, ivIdx, step)` if all soundness checks pass. -/
+def stripMine4LoopSite (p : Program) (fi : FunId) (ph h b ivIdx step : Nat) : Option Program :=
+  match p.funcs[fi]? with
+  | none => none
+  | some F =>
+      match checkStripMine4Site F ph h b ivIdx step with
+      | none => none
+      | some site => some { p with funcs := p.funcs.set! fi (buildStripMine4Func F site) }
+
+/-- Checked single-site 4× strip-mining preserving `Program.wellFormed`. -/
+def stripMine4LoopSiteChecked (p : Program) (fi : FunId) (ph h b ivIdx step : Nat) : Program × Bool :=
+  match stripMine4LoopSite p fi ph h b ivIdx step with
+  | none => (p, false)
+  | some q => if !p.wellFormed || q.wellFormed then (q, true) else (p, false)
+
+/-- Untrusted heuristic finder: locate a qualifying indexed array-store 2-block loop
+`(ph, h, b, ivIdx, step)` in `F` for 4× straight-line strip-mining. -/
+def findStripMine4Site (F : Func) : Option (Label × Label × Label × Nat × Nat) :=
+  let n := F.blocks.size
+  if n < 3 || n > 400 then none
+  else
+    (List.range n).reverse.findSome? fun h =>
+      match F.blocks[h]? with
+      | none => none
+      | some hBlk =>
+          if hBlk.cold || !hBlk.body.isEmpty || hBlk.params.isEmpty then none
+          else match hBlk.term with
+          | .br .ult .w64 (.v iv) _ eT _ =>
+              let b := eT.target
+              match listIndexOf hBlk.params iv, F.blocks[b]? with
+              | some ivIdx, some bBlk =>
+                  let hasIndexedStore := bBlk.body.any fun
+                    | .store _ m _ => m.index.isSome
+                    | _ => false
+                  if !hasIndexedStore || bBlk.body.size > 24 then none
+                  else
+                    -- Find a preheader `ph` jumping unconditionally to `h`
+                    (List.range n).findSome? fun ph =>
+                      if ph == h || ph == b then none
+                      else match F.blocks[ph]? with
+                      | some phBlk =>
+                          match phBlk.term with
+                          | .jump e =>
+                              if e.target == h then
+                                [1, 2].findSome? fun step =>
+                                  match checkStripMine4Site F ph h b ivIdx step with
+                                  | some _ => some (ph, h, b, ivIdx, step)
+                                  | none => none
+                              else none
+                          | _ => none
+                      | none => none
+              | _, _ => none
+          | _ => none
+
+/-- Clock bound for `fuel` applications of `stripMine4LoopSiteChecked` (`k ↦ 4k + 3` iterated). -/
+def stripMine4Clock : Nat → Nat → Nat
+  | 0, k => k
+  | n + 1, k => 4 * stripMine4Clock n k + 3
+
+/-- Iterated 4× straight-line array-loop strip-mining across functions of `p` (at most one loop
+per function, up to `fuel` functions). -/
+def stripMine4ProgramFuel : Nat → Src.NatSet → Program → Program
+  | 0, _, p => p
+  | fuel + 1, doneFns, p =>
+      let found := (List.range p.funcs.size).findSome? fun fi =>
+        if doneFns.contains fi then none
+        else match p.funcs[fi]? with
+        | some F => (findStripMine4Site F).map fun (ph, h, b, ivIdx, step) => (fi, ph, h, b, ivIdx, step)
+        | none => none
+      match found with
+      | none => p
+      | some (fi, ph, h, b, ivIdx, step) =>
+          let (p1, ch) := stripMine4LoopSiteChecked p fi ph h b ivIdx step
+          if ch then stripMine4ProgramFuel fuel (doneFns.insert fi) p1 else p
+
+/-- Default fuel for `stripMine4Program`. -/
+def stripMine4Fuel : Nat := 8
+
+/-- Certified 4× straight-line array-loop strip-mining pass over a `Lir.Program`. -/
+def stripMine4Program (p : Program) : Program :=
+  stripMine4ProgramFuel stripMine4Fuel .leaf p
 
 end IxCC.Lir.Opt
