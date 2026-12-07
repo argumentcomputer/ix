@@ -380,14 +380,14 @@ def selectMulWide (i : Nat) (lo hi : VReg) (a b : Lir.Arg) : SelM (List (Inst VR
   if let (.v a', .v b') := (a, b) then
     if let some m ← sinkLoad? b' i 8 then
       fire "limb.mulWide.load"
-      return [.op (X86.Op.mulM .w64) [lo, hi] [.m m, .r a']]
+      return [.op (X86.Op.mulxVRM .w64) [lo, hi] [.m m, .r a']]
     if let some m ← sinkLoad? a' i 8 then
       fire "limb.mulWide.load"
-      return [.op (X86.Op.mulM .w64) [lo, hi] [.m m, .r b']]
+      return [.op (X86.Op.mulxVRM .w64) [lo, hi] [.m m, .r b']]
   let (a', preA) ← argReg a
   let (b', preB) ← argReg b
   fire "limb.mulWide"
-  return preA ++ preB ++ [.op (X86.Op.mulM .w64) [lo, hi] [.r b', .r a']]
+  return preA ++ preB ++ [.op (X86.Op.mulxVRM .w64) [lo, hi] [.r b', .r a']]
 
 def addCarryImm? : Lir.Arg → Option (X86.OpEn × Word)
   | .imm kb =>

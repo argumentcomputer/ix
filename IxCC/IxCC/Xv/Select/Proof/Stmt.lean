@@ -608,7 +608,7 @@ private theorem selectMulWide_ok {i : Nat} {lo hi : VReg} {a b : Lir.Arg} {c : C
           σ'[u]? = ((σ.insert lo (va * vb)).insert hi (UInt64.ofNat ((va.toNat * vb.toNat) / 2 ^ 64)))[u]? := by
   have fallback : ∀ (st₀ : St), Ext c st st₀ → st₀.next = st.next →
       (do let (a', preA) ← argReg a; let (b', preB) ← argReg b; fire "limb.mulWide";
-          return preA ++ preB ++ [Inst.op (X86.Op.mulM .w64) [lo, hi] [.r b', .r a']] : SelM _) c st₀ =
+          return preA ++ preB ++ [Inst.op (X86.Op.mulxVRM .w64) [lo, hi] [.r b', .r a']] : SelM _) c st₀ =
         .ok (is, st') →
       Ext c st st' ∧ ∀ N (ρ σ : Env) mem ctx va vb, CtxLow c N → N ≤ st.next →
         (∀ u ∈ a.uses, u < N) → (∀ u ∈ b.uses, u < N) →
@@ -641,7 +641,7 @@ private theorem selectMulWide_ok {i : Nat} {lo hi : VReg} {a b : Lir.Arg} {c : C
     have ha₂ : σ₂[a']? = some va := by
       rw [hab₂ a' (hla fun u hu' => by rw [hn₀]; exact Nat.lt_of_lt_of_le (hau u hu') hN)]
       exact ha₁
-    have hmul := exec_umul (lo := lo) (hi := hi) (factor := .r b') (mem := mem) (ctx := ctx) hb₂ (by simp) ha₂
+    have hmul := exec_mulx (lo := lo) (hi := hi) (factor := .r b') (mem := mem) (ctx := ctx) hb₂ (by simp) ha₂
     refine ⟨_, by rw [execSeq_append (by rw [execSeq_append he₁, he₂]), execSeq_singleton, hmul], fun u hlt => ?_⟩
     by_cases h2 : hi = u
     · subst h2; simp
@@ -680,7 +680,7 @@ private theorem selectMulWide_ok {i : Nat} {lo hi : VReg} {a b : Lir.Arg} {c : C
           valIn_m hm ((hread .w64 (Nat.le_refl _)).trans (by rw [X86.Encode.truncate64]))
         have haσ : σ[a']? = some va :=
           hag.get (by simp [Inst.uses, xargsRegs, XArg.regs]) (hau a' (by simp [uses_v])) ha
-        exact ⟨_, by rw [execSeq_singleton]; exact exec_umul hmf (by simp) haσ, fun _ _ => rfl⟩
+        exact ⟨_, by rw [execSeq_singleton]; exact exec_mulx hmf (by simp) haσ, fun _ _ => rfl⟩
       | none =>
         obtain rfl := hnone₁ rfl
         sel_simp [Option.some.injEq] at h
@@ -702,7 +702,7 @@ private theorem selectMulWide_ok {i : Nat} {lo hi : VReg} {a b : Lir.Arg} {c : C
             valIn_m hm ((hread .w64 (Nat.le_refl _)).trans (by rw [X86.Encode.truncate64]))
           have hbσ : σ[b']? = some vb :=
             hag.get (by simp [Inst.uses, xargsRegs, XArg.regs]) (hbu b' (by simp [uses_v])) hb
-          have hmul := exec_umul (lo := lo) (hi := hi) hmf (by simp) hbσ
+          have hmul := exec_mulx (lo := lo) (hi := hi) hmf (by simp) hbσ
           rw [UInt64.mul_comm vb va, Nat.mul_comm vb.toNat va.toNat] at hmul
           exact ⟨_, by rw [execSeq_singleton]; exact hmul, fun _ _ => rfl⟩
         | none =>

@@ -1454,6 +1454,95 @@ theorem exec_umul {ρ : Env} {mem : X86.Memory} {ctx : Word} {lo hi a : VReg}
     cases factor <;> rfl
   exact exec_op hb (bound_umul hf hfi ha)
 
+/-- Widening unsigned BMI2 `mulx hi, lo, r/m64` (`hi:lo := factor * rdx`,
+flags unchanged, `rdx` read-only). -/
+theorem bound_mulx {ρ : Env} {mem : X86.Memory} {ctx : Word} {lo hi a : VReg}
+    {factor : XArg VReg} {va vf : Word}
+    (hf : factor.valIn ρ mem ctx .w64 = some vf) (hfi : ∀ k, factor ≠ .i k) (ha : ρ[a]? = some va) :
+    execBound [(X86.Op.mulxVRM .w64,
+      [.output (X86.Table.regSlot .w64 .write) lo,
+       .output (X86.Table.regSlot .w64 .write) hi,
+       .input (X86.Table.rmSlot .w64 .read) factor,
+       .fixedUse ⟨.rdx, .w64, .read⟩ a])] ρ mem ctx =
+      some ((ρ.insert lo (va * vf)).insert hi (UInt64.ofNat ((va.toNat * vf.toNat) / 2 ^ 64)),
+        mem, {}) := by
+  obtain ⟨bR, margs, core, hmap, hass, hsl, hmem, hctx, htk, htkm, huse, -, hrun⟩ :=
+    bound_run (o := X86.Op.mulxVRM .w64) (ρ := ρ) (mem := mem) (ctx := ctx)
+      (bs := [.output (X86.Table.regSlot .w64 .write) lo,
+        .output (X86.Table.regSlot .w64 .write) hi,
+        .input (X86.Table.rmSlot .w64 .read) factor,
+        .fixedUse ⟨.rdx, .w64, .read⟩ a])
+      (by
+        cases factor with
+        | m am => have := Amode.regs_length_le am; simp [Bound.need, Bound.fixed?, XArg.regs, scratch]; omega
+        | _ => simp [Bound.need, Bound.fixed?, XArg.regs, scratch])
+      (by
+        have hdf := XArg.valIn_defined hf
+        intro y hy
+        simp only [Bound.uses, List.flatMap_cons, List.flatMap_nil, List.nil_append, List.append_nil,
+          List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with hy | rfl
+        · exact hdf y hy
+        · exact ⟨va, ha⟩)
+      (by exact (by decide : [GPR.rdx].Nodup)) (by simp [Bound.fixed?])
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_output,
+    Bound.map_fst_eq_fixedUse] at hmap
+  obtain ⟨_, _, rfl, ⟨rlo, rfl⟩, _, _, rfl, ⟨rhi, rfl⟩, bf, _, rfl, hbf, _, _, rfl, ⟨ra, rfl⟩, rfl⟩ := hmap
+  have hra : ra = .rdx := hass (.fixedUse ⟨.rdx, .w64, .read⟩ (a, ra)) (by simp)
+  subst hra
+  have hne : rlo ≠ rhi := by
+    simp only [List.flatMap_cons, Bound.taken, List.cons_append, List.nil_append, List.nodup_cons,
+      List.mem_cons] at htk
+    exact fun h => htk.1 (.inl h)
+  have hva := huse (a, .rdx) (by simp [Bound.uses])
+  rw [ha] at hva
+  simp only [Option.some.injEq] at hva
+  obtain ⟨arg, hsl', hload⟩ : ∃ arg, margs = [.reg rlo, .reg rhi, arg] ∧ arg.load core .w64 = .ok vf := by
+    cases factor with
+    | i k => exact absurd rfl (hfi k)
+    | r y =>
+      simp only [Bound.map_fst_eq_input_r] at hbf
+      obtain ⟨ry, rfl⟩ := hbf
+      simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hsl
+      refine ⟨_, hsl.symm, load_r (huse (y, ry) (by simp [Bound.uses, XArg.regs])) hf⟩
+    | m am =>
+      simp only [Bound.map_fst_eq_input_m] at hbf
+      obtain ⟨amR, rfl, rfl⟩ := hbf
+      cases htm : (amR.map Prod.snd).toMem some with
+      | none =>
+        simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons, htm] at hsl
+      | some m =>
+        simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons, htm] at hsl
+        simp only [XArg.valIn, Option.bind_eq_some_iff] at hf
+        obtain ⟨addr, haddr, hv⟩ := hf
+        have hv' : mem.read? .w64 addr = .ok vf := by
+          cases h : mem.read? .w64 addr <;> simp_all [Except.toOption]
+        exact ⟨_, hsl.symm, (load_m htm hmem hctx (fun q hq => huse q (by simp [Bound.uses, XArg.regs, hq])) haddr hv').1⟩
+  subst hsl'
+  rw [hrun]
+  have hbfd : bf.defs = [] := by
+    cases bf <;> simp_all [Bound.map, Bound.defs]
+  simp only [List.flatMap_cons, List.flatMap_nil, hbfd, List.append_nil]
+  simp only [execRow, X86.Op.exec, X86.Op.run, X86.Op.inputs, X86.readSlots, X86.desc, X86.Op.mulxVRM,
+    X86.Table.mulxDesc, X86.Table.regSlot, X86.Table.rmSlot, hload]
+  row_simp [hmem, hload, ← hva, X86.Op.mulxVRM, X86.Table.mulxDesc, X86.Table.mulxSem,
+    X86.Width.bits, X86.Encode.truncate64, mul_lo_word, Nat.mul_comm vf.toNat va.toNat,
+    hne, Ne.symm hne, X86.ByteEval.Flags.merge, X86.FlagEffect.pick]
+
+/-- BMI2 `mulx hi, lo, r/m64` as an Xv `op`: `(lo, hi) := widen(a * factor)`. -/
+theorem exec_mulx {ρ : Env} {mem : X86.Memory} {ctx : Word} {lo hi a : VReg}
+    {factor : XArg VReg} {va vf : Word}
+    (hf : factor.valIn ρ mem ctx .w64 = some vf) (hfi : ∀ k, factor ≠ .i k) (ha : ρ[a]? = some va) :
+    Inst.exec ρ mem ctx (.op (X86.Op.mulxVRM .w64) [lo, hi] [factor, .r a]) =
+      some ((ρ.insert lo (va * vf)).insert hi (UInt64.ofNat ((va.toNat * vf.toNat) / 2 ^ 64)), mem) := by
+  have hb : bindRow (X86.Op.mulxVRM .w64) [lo, hi] [factor, .r a] =
+      some [.output (X86.Table.regSlot .w64 .write) lo,
+        .output (X86.Table.regSlot .w64 .write) hi,
+        .input (X86.Table.rmSlot .w64 .read) factor,
+        .fixedUse ⟨.rdx, .w64, .read⟩ a] := by
+    cases factor <;> rfl
+  exact exec_op hb (bound_mulx hf hfi ha)
+
 /-- `bsr r64, r/m64` on a nonzero operand: `x := va.toNat.log2`. -/
 theorem exec_bsr64 {ρ : Env} {mem : X86.Memory} {ctx : Word} {x a : VReg} {va : Word}
     (ha : ρ[a]? = some va) (hnz : va ≠ 0) :
