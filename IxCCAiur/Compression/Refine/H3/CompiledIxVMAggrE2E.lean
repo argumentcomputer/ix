@@ -8,9 +8,9 @@ import Ix.Cert.Aggr.HandwrittenAggrPcd
 /-!
 # Grand Unified Compiled-IxVM-in-Compiled-Aggregation 123-Bit Depth-`d` PCD (`Refine.H3.CompiledIxVMAggrE2E`)
 
-Closes Gap 3 by replacing the handwritten `Ix.Cert.IxVMBridge.IxVMLink` leaf in
-`Refine.H3.CompiledE2E128` with the certified IxCC-compiled IxVM (`--params-entry` 8-scalar-field
-ABI, `IxCCAiur.IxVM.CompiledEndToEnd` & `IxCCAiur.IxVM.CompiledDriverBridge`) inside the exact
+Replaces the handwritten `Ix.Cert.IxVMBridge.IxVMLink` leaf in `Refine.H3.CompiledE2E128` with the
+certified IxCC-compiled IxVM (`--params-entry` 8-scalar-field ABI,
+`IxCCAiur.IxVM.CompiledEndToEnd` & `IxCCAiur.IxVM.CompiledDriverBridge`) inside the exact
 two-key depth-`d` 123-bit PCD machinery (`twoKeyRecSystem`, `twoKeySetup`, `twoKeyLoad`,
 `ChildKnowledgeAfter`, `twoKeyTightErr_bits_123`):
 
@@ -29,7 +29,7 @@ two-key depth-`d` 123-bit PCD machinery (`twoKeyRecSystem`, `twoKeySetup`, `twoK
        (`AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice`, ZERO
        `ModelAdviceRemapsAddr` escape).
 
-2. **Grand Unified Compiled-IxVM-in-Compiled-Aggregation 123-Bit Depth-`d` PCD Headlines:**
+2. **Grand Unified Compiled-IxVM-in-Aggregation 123-Bit Depth-`d` PCD Headlines:**
    - **Track 1 (`CertifiedIxVMLinkedBelow`, ZERO handwritten `IxVMLink`, ZERO `hDepth`):**
      - `compiled_ixvm_aggr_pcd_depth_bits_123_withCap` (parametric `rowCap ≤ 2^39`),
      - `compiled_ixvm_aggr_pcd_depth_bits_123` (default `2^39`, directly over `VmChildStatement`).
@@ -48,6 +48,14 @@ two-key depth-`d` 123-bit PCD machinery (`twoKeyRecSystem`, `twoKeySetup`, `twoK
    - **Track 5 (Canonical-Decoder 19-Shape Instantiation, ZERO Global BLAKE3 Injectivity):**
      - `compiled_ixvm_aggr_canonical_bits_123` (`_withCap`),
      - `compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict` (`_withCap`).
+   - **Track 6 (Full Two-Run `Binding + Check/CheckEnv` `no-False`, `CompiledLeaf` + `PartitionGlue` /
+     `TopoShardOrdered` Sharded Gluing, Production Aggregators, & All Remaining Root Shapes):**
+     - Full two-run `compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict` (`_withCap`),
+     - Sharded gluing & `CompiledLeaf` + `hCoh`-free `TopoShardOrdered` headlines across compiled,
+       handwritten (`MultiStark.aggregateProgram`), and fixed-leaf-VK
+       (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) aggregators,
+     - Shape-16 `Catalog` (`.ixc`), Shape-17 `DynamicLink` (DLCs: `EvalSound` & `PropSound`), and
+       Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` 123-bit PCD headlines (`Section 5` & `Section 6`).
 
 All headline theorems use strictly standard axioms `[propext, Classical.choice, Quot.sound]`.
 -/

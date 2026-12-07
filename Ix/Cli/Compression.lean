@@ -2,6 +2,13 @@ module
 public import Ix.Aggr.Verification
 public import Ix.Store
 
+/-! # Proof-Compression Common Helpers & FFI (`Ix.Cli.Compression`)
+
+Shared proof-wrapper reading (`readProof`, `readProofInput`), legacy pairing envelope
+detection and refusal (`isCompressed`, `refuse`), claim-statement checks (`checkClaim`),
+Aztec Ignition SRS pin verification (`checkIgnitionSrs`), and GPU memory release before
+compression (`releaseGpuMemory`). -/
+
 public section
 namespace Ix.Cli.Compression
 

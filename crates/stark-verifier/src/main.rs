@@ -1,3 +1,11 @@
+//! Standalone CPU-only CLI for the Aiur recursive STARK verifier (zero CUDA or
+//! `ix-prover` linkage under default features; Protocol `v6` / `v6-zk` wrapper
+//! and statistics tooling).
+//!
+//! Supports `invocation`, `fixture`, `key`, `statistics`, `execute`/`test`/
+//! `prove`/`verify`, `aggr-envelope`, and `wrap-*` (`compress_wrap_cli`)
+//! subcommands.
+
 use aiur::{
   artifact::Package,
   field::FieldBackend,

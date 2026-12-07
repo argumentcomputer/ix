@@ -14,11 +14,13 @@ field-balance statements, `ixVerifyAccepts_spec`) and
 `Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck` (CertiFRI's bundled key checker on the
 fixed traces of the key's program, the per-key bounds and the consumer's claim length,
 `consumerKeyCheck_spec`, `programKeyCheck_spec`, `Pinned.ixVerify_hypotheses`) and
-`Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict` and `outerKeyChecks` (CertiFRI's strict
-verifiers of compact outer proofs with `rejectInactivePreprocessed := true` and its bundled
-checker of outer keys, `OuterCompact.outerVerify_hypotheses`), plus both 1-hop wide/`CompressWrap`
-claim checking (`outerClaimOkCompat`) and full `1..=8`-hop checked `LeanTiling2V1` claim checking
-(`OuterCompact.outerClaimOkTiling2Checked`). -/
+`Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict`, `outerKeyChecks`, and
+`outerKeyChecksPinnedVk` (CertiFRI's strict verifiers of compact outer proofs with
+`rejectInactivePreprocessed := true`, its live-`fixed` outer key checker, and its pinned-VK
+structural outer key checker for `fixed.isEmpty` `LeanTiling2V1` envelopes,
+`OuterCompact.outerVerify_strict_sound` / `outerVerify_zk_strict_sound_pinnedVk`), plus both
+1-hop wide/`CompressWrap` claim checking (`outerClaimOkCompat`) and full `1..=8`-hop checked
+`LeanTiling2V1` claim checking (`OuterCompact.outerClaimOkTiling2Checked`). -/
 
 namespace Ix.Cli.BatchVerifierLean
 

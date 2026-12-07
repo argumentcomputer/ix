@@ -21,14 +21,14 @@ research on 2026-11-25 and is cited in [Sources](#sources).
 
 ## Summary
 
-- **Security level of each endpoint, taking the minimum over its components (updated for Release `0.5` pinned Protocol `v6`):**
+- **Security level of each endpoint, taking the minimum over its components (updated for Release `0.5.0` pinned Protocol `v6` / `v6-zk`, CertiFRI `927cad7`):**
 
   | Endpoint | Classical level | Post-Quantum (QROM) | Limited by |
   |---|---|---|---|
-  | Transparent Native STARK (`--stark-128`, pinned `v6`) | **≥ 127.71 bits** (certified ideal sponge + keyed byte-level) | **≥ 64 bits** (machine-checked Zhandry QROM-Q1) | 256-bit digest (classical); `ε_rbr ≤ (3/4)/2^133` over `Fp^3` (QROM) |
-  | Hiding Native STARK (`--stark-128-zk`, `v6-zk`) | ~127.7 bits (ROM HVZK + Johnson constraint) | Out of Release 0.5 QROM scope | Rejected by `Profile.verifyBytesPinned` (`zk = true`) |
-  | BLS12-381 KZG | about 113.4 bits | **0 bits** (Shor) | Cheon's attack on the setup |
-  | BN254 KZG | about 100 bits | **0 bits** (Shor) | field sieve on the pairing target group |
+  | Transparent Native STARK (`--stark`, pinned `v6`, 1–8 hops) | **124 bits** byte-ROM on outer circuit (`OuterCompact.outerAcceptsStrict`, `outerVerify_sound`; `127.71b` ideal-sponge hash ceiling); **123 bits** constructive 1–8-hop E2E under `ChildKnowledgeAfter` | **~61.7 bits** unconditional full-cap / **64.0 bits** (`≤ 2^23`) concrete ideal-sponge standard-QRO (`Release05.SecurityAudit`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`) | 256-bit digest (classical); `ε_rbr ≤ (3/4)/2^133` over `Fp^3` + ideal-sponge QRO (PQ; ~85b BHT on BLAKE3-256) |
+  | Hiding Native STARK (`--stark-zk`, `v6-zk`, 1–8 hops) | **123.7 bits** / **123 bits** byte-ROM on outer circuit (`OuterCompact.outerVerify_zk_sound_*`, composed constructively across 1–8-hop E2E under `ChildKnowledgeAfter`); Lean-model ROM HVZK (no hiding proof on Rust prover) | **~61.7b / 61.5b** full-cap (`outerCompactZk_outerZkKeyCheck{,PinnedVk}_stdQro*`) and **64.0b** (`≤ 2^21/23/18`, `stdQro64_verifySingleMultiZk_*`) ideal-sponge standard-QRO on the **1-shard outer compact verifier** (multi-shard `v6-zk` rejected; multi-circuit QRO is transparent-only) | 256-bit digest + hiding PCS bounds (classical); 1-shard ideal-sponge QRO (PQ) |
+  | BLS12-381 KZG (`ix legacy`) | about 113.4 bits | **0 bits** (Shor) | Cheon's attack on the Filecoin `challenge_19` setup |
+  | BN254 KZG (`ix legacy`) | about 100 bits | **0 bits** (Shor) | field sieve (exTNFS) on the pairing target group |
 
 - **Recommendation.** Make the native STARK endpoint the basis of the 128-bit
   claim and of the end-to-end formal argument. Label the two KZG endpoints as
@@ -396,15 +396,16 @@ In Ix, the Lean verifier model is proved to refine CertiFRI's tensor batch
 verifier under two explicit residual hypotheses, C1 (`shapeOk`) and C6 (the
 opening check) (`Ix/Cert/MultiStark/VerifierRefinement`).
 
-### Release `0.5` Resolution of the Gaps Above
+### Release `0.5.0` Resolution of the Gaps Above
 
-Release `0.5` (`ap/v6-qrom-0.5`, `CertiFRI` `14f7a315bf`, `Ix/Cert/Release05/{SecurityAudit,ClosureManifest}.lean`, and `Ix/Cert/MultiStark/PinnedProductionVerifier.lean`) resolves gaps 1, 2, 4 (on the pure-Lean verification path), 5 (byte-level keyed RO for `Profile.verifyBytesPinned`), and 6 for **transparent Protocol `v6` + Stage-1 pinning**:
+Release `0.5.0` (`CertiFRI` `927cad7`, **78-root** `Ix/Cert/Release05/{SecurityAudit,ClosureManifest}.lean` [`5,938` constants, `3c6571ba...`], **171-root** `IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` [`53,548` constants, `fea2836a...`], `Ix/Cert/MultiStark/OuterCompact.lean`, and `Ix/Cert/MultiStark/PinnedProductionVerifier.lean`) resolves gaps 1–6 below for shipped Protocol `v6` + Stage-1 pinning and Endpoint 1 (`--stark` / `--stark-zk`):
 
 1. **Multi-shard Johnson-regime integer LogUp balance is proved** via mandatory Stage-1 pinning (`stage_1_pinning = 1`) at tightened `ε_rbr ≤ (3/4)/2^133` for both inner binary `v6` (`(2, 128, 0, 20)`, `L = 7`) and transparent EP1 `compact400KBBalanced` (`(4, 58, 0, 28)`, 8-ary, `L = 13`).
 2. **Concrete system-size, degree, tensor-challenge-cap, and `< p` balance ceilings are kernel-discharged** across `ixvm-2p23` (64 & 4,096 shards), `aggr-2p22` (16 shards), `rec-2p22` (1 shard), and `ep1-v6-hop4` (1 shard, 8-ary) in `Ix/Cert/Release05/SecurityAudit.lean` (zero `native_decide`, strictly `[propext, Classical.choice, Quot.sound]`).
-3. **Pure-Lean `ix verify` and `verify-multistark` execute `CertiFri.Stark.Profile.verifyBytesPinned` directly** (zero Mathlib, zero Rust FFI) alongside Ix's `validate_preamble` policy (`MEMSEG = 16` closure pairs, `K`-lane `2^39` weighted row bound, `stage_1_pinning = 1`, security floor).
-4. **Unconditional 64-bit QROM post-quantum soundness is machine-checked** (Zhandry compressed oracle `ForgePinned ≤ ((Q+Nv)/2^64)^2` + Zhandry Lemma 5 standard-QRO equivalence `stdQro64_*`), matching/beating Ethereum LeanVM's `125b / 62b`.
-5. **Remaining honest scope boundaries:** 32-byte `BLAKE3-256` is hash-limited at `127.71b` classical (never `128.0b`) and `84.0b` BHT QROM; hiding `v6-zk` (`--stark-128-zk`) and pairing Endpoints 2 & 3 (`0b` PQ) remain outside Release `0.5` PQ scope; Rust provers/verifiers remain differential/CI tested rather than extracted from Lean.
+3. **End-to-end Endpoint 1 shrinker soundness theorems are proved and wired live:** `OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`) and `OuterCompact.outerClaimOkTiling2Checked` (`1..=8`-hop `lean-tiling2-v1`) run live in `ix verify`, backed by 124b transparent (`OuterCompact.outerVerify_sound`) and 123.7b/123b hiding (`OuterCompact.outerVerify_zk_sound_*`) classical byte-ROM theorems, direct narrow refinements of all three shipped outer circuits (`StarkShrinkNarrow{,CompressWrap,FixedHop}Refines`), and complete constructive bridge-free 3-stage & 4-stage multi-hop E2E matrices (`CompiledIxVMOuterE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`, `CompiledIxVMDlcWitness`) across all four production root shapes under `ChildKnowledgeAfter`.
+4. **Pure-Lean `ix verify` and `IxCC` standalone EP1 ELF close the verifier-model gap on verified paths:** `ix verify --ixvm-vk / --aggr-vk` executes `CertiFri.Stark.Profile.verifyBytesPinned` directly with zero Mathlib and zero Rust FFI (including pure-Lean external VK checks), and `IxCC` compiles a standalone certified EP1 STARK verifier x86-64 ELF (`983 KiB` core, `34.76 ms` median live Linux `stdin` verification, `0` native externs, `ixcc check-cert --stdin`).
+5. **Unconditional ideal-sponge post-quantum standard-QRO soundness is machine-checked** (Zhandry compressed oracle + standard-QRO equivalence, zero custom axioms): `~61.7b` full-cap (`Pinned.keyOk` / `OuterCompact.outer{,Zk}KeyCheck{,PinnedVk}`) and `64.0b` (`≤ 2^23` concrete inner/EP1; `≤ 2^21/23/18` 1-shard hiding outer compact) in `Release05.SecurityAudit`, plus multi-circuit, 4-circuit `Frontend+IxVM+Aggr+EP1`, zero-loss `ShardedTopo`, and explicit-chain `k`/4/8-hop transparent QRO in `CompiledIxVMOuterQrom` and `CompiledIxVMFullQrom`.
+6. **Remaining honest scope boundaries:** 32-byte `BLAKE3-256` is hash-limited at `127.71b` classical (never `128.0b`) and `~84–85b` BHT QROM (`Goldilocks^3` `< 100b` QROM); QROM theorems hold in the concrete finite ideal-sponge + Merkle standard QRO under pre-adversary honest classical keygen (not yet lifted to multi-block byte-level BLAKE3 QROM), with explicit-witness multi-hop/multi-circuit extraction (no quantum rewinding / hidden-inner `ChildKnowledgeAfter`); classical ROM recursion rests on `ChildKnowledgeAfter`; hiding `--stark-zk` ROM HVZK is proved on CertiFRI's Lean model only (no hiding proof on the Rust prover), and multi-circuit QRO composition is transparent-only; legacy pairing Endpoints 2 & 3 (`0b` PQ, `~113.4b` / `~100b` classical) are grouped under `ix legacy` and refused without `--allow-legacy`; Rust provers/verifiers and Solidity verifiers remain differential/CI-tested rather than extracted from Lean.
 
 ### Remaining gaps (historical `jcb/ixcc` baseline before Release `0.5`)
 

@@ -1,8 +1,12 @@
-//! Generic Goldilocks recursion as a stable input to fixed-shape compression.
+//! Generic Goldilocks Protocol `v6` recursion as a stable input to fixed-shape
+//! Endpoint 1 (`v6` / `v6-zk`, `1..=8`-hop) compression.
 //!
 //! The recursive program verifies a key and claims supplied as data. Its public
 //! arguments bind both byte strings, so the compression key can remain fixed
 //! while a caller independently authorizes another root key and statement.
+//! Normalized wrapper hops prove via streaming `prove_stage_1_streaming` and
+//! support disk-backed LDE spilling via [`SPILL_DIR_ENV`]
+//! (`IX_SHRINK_SPILL_DIR`).
 use aiur::{
   artifact::{EXECUTION_MAGIC, ExecutionPackage, PACKAGE_MAGIC, Package},
   bytecode::{CheckedProgram, Program as RawProgram, Type},
@@ -1053,10 +1057,7 @@ impl Wrapper {
   /// Enable or disable disk-backed LDE spilling on this wrapper's proving
   /// backend (`multi-stark` `with_disk_spill`). Creates `dir` when `Some`.
   /// Proofs produced with disk spilling are byte-identical to in-memory proofs.
-  pub fn set_spill_dir(
-    &mut self,
-    dir: Option<PathBuf>,
-  ) -> Result<(), String> {
+  pub fn set_spill_dir(&mut self, dir: Option<PathBuf>) -> Result<(), String> {
     if let Some(path) = &dir {
       std::fs::create_dir_all(path).map_err(|err| {
         format!("create spill directory {}: {err}", path.display())
@@ -1070,7 +1071,10 @@ impl Wrapper {
   }
 
   /// Builder variant of [`Self::set_spill_dir`].
-  pub fn with_spill_dir(mut self, dir: Option<PathBuf>) -> Result<Self, String> {
+  pub fn with_spill_dir(
+    mut self,
+    dir: Option<PathBuf>,
+  ) -> Result<Self, String> {
     self.set_spill_dir(dir)?;
     Ok(self)
   }
@@ -1150,9 +1154,10 @@ impl Wrapper {
   }
 
   /// Build a `CompressWrap` wrapper under explicit multi-arity FRI parameters
-  /// (e.g. Hop 3 of a 4-hop `LeanTiling2V1` pipeline using 8-ary FRI `lb=4,
-  /// mla=3, lfp=8`), enforcing `stark_key::security::check_with_shape` and
-  /// using [`LookupGroupPolicy::FriAware`] to minimize opened stage-2 columns.
+  /// (e.g. an intermediate multi-arity hop of a multi-hop `LeanTiling2V1`
+  /// pipeline using 8-ary FRI `lb=4, mla=3, lfp=8`), enforcing
+  /// `stark_key::security::check_with_shape` and using
+  /// [`LookupGroupPolicy::FriAware`] to minimize opened stage-2 columns.
   pub fn new_with_fri(
     package: Package,
     commitment: CommitmentParameters,

@@ -13,9 +13,11 @@ transitive project import closures of CI `leanchecker` roots and compiler/circui
 * `Tests/Fixtures/statement-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/aiur-compression-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/release-05-closure-manifest.txt` (required) → `refinement:` filter;
-* `Tests/Fixtures/compile-correct-closure-manifest.txt` (checked when present) → `kernel:` filter;
-* `Tests/Fixtures/check-bytes-closure-manifest.txt` (checked when present) → `kernel:` filter;
+* `Tests/Fixtures/compile-correct-closure-manifest.txt` (required) → `kernel:` filter;
+* `Tests/Fixtures/check-bytes-closure-manifest.txt` (required) → `kernel:` filter;
 * `Tests/Fixtures/ixvm-c-closure-manifest.txt` (required) → `ixcc-aiur:` filter;
+* `Tests/Fixtures/pipeline-closure-manifest.txt` (required) → `ixcc-aiur:` filter;
+* `Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt` (required) → `ixcc-aiur:` filter;
 * `Ix/Address/Admission.lean` and `Ix/KernelDisplay/Peek.lean` → `kernel:` filter;
 * `IxCC`, `IxCCAiur` (including `IxCCAiur.IxVM.{Soundness,Fixtures,Schedule}`), and
   `crates/ixvm` compiled-ABI paths → `ixcc:`, `ixcc-aiur:`, `rust:`, and `cuda:` filters.

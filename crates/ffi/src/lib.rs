@@ -1,3 +1,14 @@
+//! Lean 4 FFI bridge (`ix-ffi`) linking the `ix` CLI to Ix's Rust crates:
+//! Ixon serialization/diffing/catalogs (`ixon`), formal IxVM/aggregation
+//! proving (`ix-prover`), Endpoint 1 transparent/hiding STARK shrinking
+//! (`stark-shrinker`), optional `iroh` P2P transport (`net` feature), and
+//! legacy pairing-based KZG/PLONK compression (`ix-proof-compression`, gated
+//! behind `ix legacy` / `--allow-legacy`).
+//!
+//! Also configures `mimalloc` for immediate page purging
+//! (`rs_configure_allocator`) so released execution records return RSS to the
+//! OS promptly under the controller's host budget.
+
 // `_iroh` provides dummy fallbacks when the `net` feature is disabled or on
 // `aarch64-darwin` (where iroh doesn't work). Lean and C don't support feature
 // flags, so we always expose iroh symbols — they just panic with an error

@@ -3,8 +3,8 @@ public import Cli
 
 /-!
   Shared parsing for constant-name inputs (`--consts` comma-lists and
-  `--consts-file` files) across every CLI that takes them: `ix check-lean`
-  and `ix compile --exclude-file`.
+  `--consts-file` files) across every CLI that takes them: `ixck check`
+  (and deprecated `ix check-lean`) and `ix compile --exclude-file`.
 
   One grammar everywhere: one name per line, everything from a `#` to end of
   line is a comment (whole-line or inline), blank lines dropped. `#` never

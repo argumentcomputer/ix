@@ -51,13 +51,34 @@ that only run them.
 private work-queue labels and references to internal plan files in Lean,
 Rust and Markdown sources. It runs scanner controls on every invocation and
 uses no grandfather baseline. `lake run check-ci-filters` verifies that
-`.github/workflows/ci.yml`'s `refinement:` and `kernel:` path filters cover
-every project module in all six SHA-256 transitive definitional closure
-manifests (`circuit-composed`, `security-128`, `statement`, and
-`aiur-compression` under `refinement:`; `compile-correct` and `check-bytes`
-under `kernel:`) as well as the TCB files `Ix/Address/Admission.lean` and
+`.github/workflows/ci.yml`'s `refinement:`, `kernel:`, and `ixcc-aiur:` path
+filters cover every project module in **all ten** SHA-256 transitive
+definitional closure manifests:
+
+- `refinement:` (5): `circuit-composed`, `security-128`, `statement`,
+  `aiur-compression`, and `release-05`;
+- `kernel:` (2): `compile-correct` and `check-bytes`;
+- `ixcc-aiur:` (3): `ixvm-c`, `pipeline`, and `compiled-ixvm-e2e` (also checked
+  for root completeness by `Scripts/CheckFormal.lean`);
+
+as well as the TCB files `Ix/Address/Admission.lean` and
 `Ix/KernelDisplay/Peek.lean`. `lake lint` runs both after the strict module
 build and coverage checks.
+
+Three additional Lean verification scripts gate release integrity in `ci.yml`:
+
+- **`Scripts/CheckVerifierLinkage.lean`** (`--self-test`, `--require-binaries`):
+  audits Cargo feature trees, verifies cache-off defaults (`IX_KEY_CHECK_CACHE`,
+  `IX_TABLE_ADMISSION_CACHE`) and `--dev-keys` guards, and checks via `ldd`/`nm`
+  that standalone verifier/checker executables (`ixck`, `verify-multistark`,
+  `kernel-check-ixe`) link neither CUDA nor prover-cache machinery and that CPU
+  `ix` links zero dynamic CUDA libraries.
+- **`Scripts/CheckFormalKeys.lean`**: derives `tools/formal-aiur.keys` from the
+  checkout's formal programs, compares against committed pins, and confirms
+  `key-parity pins` matches Lean's computed keys.
+- **`Scripts/CheckFormal.lean`**: runs the end-to-end formal STARK/shrinker/key-parity/
+  `fri-security` and closure-manifest-root checks (and CPU/CUDA parity when
+  `IX_TEST_CUDA=1`).
 
 Lean test entries are split across three drivers sharing `Tests/Registry.lean`:
 
@@ -75,7 +96,7 @@ The tier says where each entry runs:
 | `ci:compiler-closures` | `IxTests`: `ci.yml`'s `host-test-closures` | selected closures against the whole environment, auxiliary closure addresses, checker-support grounding, packing, `cert-evidence-agreement`, and the certified checker's pinned subjects and acceleration inputs |
 | `ci:binding-proof` | `IxTests`: `ci.yml`'s `binding-proof-cli`, on the cached `ixvm.ixa` and prebuilt Rust hosts | `ix prove-binding`, shard proofs assuming the binding, and composition/refusal checks (64 GiB budget) |
 | `ci:misc` | `IxTests`: `ci.yml`'s `host-test-misc`, with the ZK voting prover | the tutorial, catalog and commit I/O |
-| `ci:landing-initstd-cli` | `IxTests`: `ci.yml`'s `host-test-landing` | Init+Std through the `ix` binary: `ix compile-lean` with its report checks and reference digest pin (`Tests/Fixtures/initstd-reference.txt`), `ix check-lean` with bound roles admitted, `ix validate-lean` fidelity reusing that artifact (avoiding a second full Init+Std compile), and `ixvm-reader-coverage` |
+| `ci:landing-initstd-cli` | `IxTests`: `ci.yml`'s `host-test-landing` | Init+Std through `ix` / `ixck`: `ix compile-lean` with its report checks and reference digest pin (`Tests/Fixtures/initstd-reference.txt`), `ixck check` (and deprecated `ix check-lean` alias) with bound roles admitted, `ix validate-lean` fidelity reusing that artifact (avoiding a second full Init+Std compile), and `ixvm-reader-coverage` |
 | `ci:nightly` | `IxTests`: `nightly.yml` (scheduled daily on `main`) | whole-Init+Std pure-Lean BLAKE3 sweep (`admission-hash-diff-initstd`) and brute-force exact-sharing sweeps (`exact-sharing-full`) |
 | `ci:nightly-ixvm` | `IxVMTests`: `nightly.yml` (scheduled daily on `main`) | full 24-term generated arithmetic `Claim.eval` suite (`ixvm-eval-full`; `Claim.eval` has no soundness proof yet) and the full exploit sweep (`ixvm-exploits-full`) |
 | `manual` | `IxVMTests` / `IxManualTests` by hand only | entries that need inputs outside the repository, take minutes or hours, diagnostics, or opt-in adversarial sweeps (`ixvm-safe-references-full`, `ixvm-tagn-sweep`, `ixvm-arena-full`), which `circuitComposed` covers only for in-scope claims (an accepted closure has a model; it does not show that IxVM refuses what Lean refuses); each states its reason |
@@ -118,8 +139,8 @@ timeout: split a tier into two jobs before it approaches it.
 The primary tier runs incrementally in `ci.yml`'s `host-test-primary` on every
 host PR, while Nix CI evaluates all flake checks and builds the host checks
 (`ix-lib`, `ix-cli`, `dev-shell`, `dev-shell-tools`) on PRs that touch Nix
-packaging, toolchains, or lockfiles (the 16 `ixcc-*` checks run in IxCC's own
-reusable workflow `ixcc.yml`, below). In `ci.yml`, `host-build`
+packaging, toolchains, or lockfiles (the **4** required `ixcc-*` checks run in
+IxCC's own reusable workflow `ixcc.yml`, below). In `ci.yml`, `host-build`
 builds non-Mathlib host targets once on the dedicated `ci-host` sticky lineage
 and fans out to parallel test/lint jobs (`host-test-primary`, `host-test-cli`,
 `host-audits-lint`, `host-test-landing`, `host-test-closures`, `host-test-misc`);
@@ -201,13 +222,13 @@ package beside it (`../IxCK`, importing its Ixon v5 codec, role vocabulary,
 tiered admission entry, executed typing core, host limit resolver, and—in the
 separate `IxCCGrounding` library—the kernel's model statement) and Blake3
 (`Blake3.Pure` only); the root package does not require it. Its
-[CI guide](../IxCC/docs/ci.md) describes its 16 required checks (after retiring
-the legacy `aiur` check), which the flake exposes as `ixcc-*`, with
-`packages.ixcc` and `apps.ixcc`. IxCC's Nix expressions select their own
-sources (`IxCC/nix/sources.nix`): `IxCC/`, the pinned `IxCK` closure its trust
-ledger hashes and, for the ledger check, `flake.lock`, `.github/actions` and
-`.github/workflows/ixcc.yml`. The host's source sets leave `IxCC/` out, so a
-change on one side rebuilds nothing of the other.
+[CI guide](../IxCC/docs/ci.md) describes its **4 required Nix checks**
+(`ixcc-cli`, `ixcc-lib`, `ixcc-proofs`, `ixcc-trusted-extern-ledger` in
+`IxCC/nix/checks.nix`), which the root `flake.nix` exposes alongside
+`packages.ixcc` and `apps.ixcc`, selecting `IxCC/`, the pinned `IxCK` closure
+its trust ledger hashes, and (for the ledger check) `flake.lock`,
+`.github/actions`, and `.github/workflows/ixcc.yml`. The host's source sets
+leave `IxCC/` out, so a change on one side rebuilds nothing of the other.
 
 The reusable workflow `.github/workflows/ixcc.yml` builds every `ixcc-*`
 check, within a 60-minute job timeout. It first requires the flake's
@@ -337,7 +358,7 @@ Two groups of suites were retired:
 
 The certification proves soundness, that what is accepted is correct. It does not prove completeness, that every valid input is accepted. Completeness, and behaviour at scale, are exercised by the real-corpus runs in the merge queue:
 
-- `initstd-reference` compiles Init+Std, pins its bytes, and checks every constant with `ix check-lean`.
+- `initstd-reference` compiles Init+Std, pins its bytes, and checks every constant with `ixck check` (also exercised via the deprecated `ix check-lean` alias).
 - `fidelity-initstd` reads back and decompiles every record of Init+Std.
 
 Each entry below says what replaced the suite, or why it was dropped.

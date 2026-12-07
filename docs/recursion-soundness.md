@@ -17,8 +17,38 @@ compression pipeline), `Ix/Cert/Aggr/RecursionAudit.lean` (pinned statements and
 `IxCCAiur/Compression/PipelineConsumer.lean` with `PipelineAudit.lean` (the final statements of the
 pairing-wrapped pipeline, §12).
 
-**CertiFRI pin (historical note):** Originally tested against a local CertiFRI checkout at commit
-`23b90ca9218afb46d674bea5ec8846307b77cf7c` (`23b90ca`); production pins `https://github.com/argumentcomputer/CertiFRI` in `lakefile.lean`.
+**CertiFRI pin:** Production Release `0.5.0` pins `https://github.com/argumentcomputer/CertiFRI`
+at `927cad7` (`927cad76872db0ee2c67ec04f678a1ea327e5920`, tree-identical to Release 0.5
+`0afd393`; earlier sections below were originally tested against local checkpoint `23b90ca`).
+
+**Release `0.5.0` status note (171-root `CompiledIxVMClosureManifest`):** Building directly on
+the recursion model and `ChildKnowledgeAfter` boundary documented here, Release `0.5.0` closes:
+- Direct source refinements of all three shipped narrow outer shrinker circuits
+  (`MultiStark.StarkShrinkNarrow.recursionProgram`, `compressWrapProgram`, and
+  `FixedHopKey.program predKey`) in
+  `IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
+  paired with `OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`),
+  `OuterCompact.outerClaimOkTiling2Checked`, hiding `OuterTiling2Key` mode separation, and
+  Option B/C `OuterTiling2Sound` bridges;
+- Constructive, bridge-free (zero `OuterTiling2*MirrorBridge`) 3-stage and 4-stage shared-oracle
+  classical byte-ROM multi-hop (`k`-hop, `4`-hop, `8`-hop `MAX_AIUR_HOPS = 8`) E2E matrices across
+  all four production root shapes (`sharded_topoOrdered`, Shape-16 `Catalog`, Shape-17
+  `DynamicLink` including the concrete non-vacuous `Sq8FibCert` / `K1.fib` witness in
+  `CompiledIxVMDlcWitness`, and Shape-18 Mode 1/3a `LinkedCheckEnv`) in `CompiledIxVMAggrE2E`,
+  `CompiledIxVMOuterE2E`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`,
+  `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, and
+  `CompressWrapMultiHopE2E` (all pinned in the 171-root, `53,548`-constant
+  `CompiledIxVMClosureManifest`, `fea2836a...`, standard Lean axioms only);
+- Single-shared-QRO multi-circuit and full-stack post-quantum theorems (`CompiledIxVMOuterQrom`,
+  `CompiledIxVMFullQrom`, plus 1-shard transparent & hiding outer compact QRO in the 78-root
+  `Release05.ClosureManifest`).
+- **Preserved honest boundaries:** Classical ROM recursive hops remain conditional on
+  `ChildKnowledgeAfter` (§3a); multi-circuit and multi-hop standard-QRO theorems verify explicit
+  witnesses / explicit per-hop proofs against one shared QRO (no quantum rewinding or hidden-inner
+  `ChildKnowledgeAfter`); and discharging the lenient mirror into CertiFRI's
+  `Pinned.verifyBatchBytesPinned` retains `SampleBound 64` / `SampleBound 256`,
+  `verifyBatchBytesPinnedWeak`, and `< 2^40` stream buffer bounds (§8,
+  [deployed-verifier-gaps.md](deployed-verifier-gaps.md)).
 
 ## 1. The statement the pipeline accepts
 
@@ -372,12 +402,15 @@ The hiding lemma instantiates it at the tables re-indexed by `oneShardTables`
 (`t' q = t ⟨q.2.2.2, _⟩` on the active positions), the tuples
 `w = fun h p => projTuple1 _ (oneShardTuple sys hdr V h p)` (`oneShardTuple_pair`), the pairs of
 one header (`mem_shardPairs_of_one`), and balance from `FieldWitnessZk.balanced`; `tableRowZk` is
-`tableRow` by definition. Two obligations remain with the outer agent: `KeyGraphSem` and
-`FixedTableSem` for the hiding key's system (its lowering sets the tables' lookup group size to 1
-and retunes the quotient degree; that these leave the lowered constraints and lookup messages
-unchanged is not yet proved), and an `OuterZkConsumer` that calls the hiding lemma where
-`OuterConsumer.lean` calls the non-hiding one. Until both exist the hiding outer hop ends at
-CertiFRI's statement about the outer system: it gives no source execution.
+`tableRow` by definition. Two obligations remain with the wide-outer path (`OuterConsumer.lean`): `KeyGraphSem` and
+`FixedTableSem` for the wide hiding key's system (its lowering sets the tables' lookup group size to 1
+and retunes the quotient degree), and a wide `OuterZkConsumer`. On the shipped `LeanTiling2V1`
+narrow outer path, Release `0.5.0` closes the hiding outer hop constructively through
+`OuterTiling2Link` / `OuterTiling2Sound` (`outerVerify_zk_tiling2{Single,Mixed}_obs_sound_*` and
+`outerTiling2Mixed_evalFn_of_fieldPlainFixedBaseZk`), `OuterTiling2Key`
+(`outerZkTiling2ShrinkerVkPreimage`, `outerTiling2ShrinkerVkPreimage_ne_zk`), and
+`StarkShrinkNarrow{,CompressWrap,FixedHop}Refines`, composed end-to-end in `CompiledIxVMOuterE2E`,
+`ConstructiveMultiHopAllShapesE2E`, `FrontendMultiHopE2E`, and `CompressWrapMultiHopE2E`.
 
 ## 6c. One aggregation step under the recursive-composition assumption (the headline)
 
@@ -700,7 +733,16 @@ module of the current deployed program, counting `inline fn`:
 | Aggregation (shapes, sets, child verification) | 102 | `AggregatePure` (helpers name for name) | `verifyAggregateStep_sound`, `verifyChildDigest_sound` | 0 |
 | Aggregate entry | 1 | `AggregatePure.verifyAggregateStep` | — | 0 |
 
-Source refinement: 1 of 392 functions proved (`read_u64_at`, the worked example above).
+Source refinement: the table above records the initial baseline before the full refinement
+campaign (`1` of `392` functions). On the shipped narrow outer verifier circuits, Release `0.5.0`
+completes direct end-to-end source refinement of all three `MultiStark.StarkShrinkNarrow` programs
+— `recursionProgram`, `compressWrapProgram` (`CompressWrap::verify_root`), and
+`FixedHopKey.program predKey` (`FixedHop::verify_root` & `FixedHop::verify_pinned`) — to
+`Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
+strict fuel-64) in `IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
+and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 171-root
+`CompiledIxVMClosureManifest`.
 
 Further gaps:
 

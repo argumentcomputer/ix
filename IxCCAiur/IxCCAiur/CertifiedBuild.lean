@@ -8,47 +8,47 @@ import IxCCAiur.KernelPrimSpec
 import IxCCAiur.CertifiedBindings23
 import IxCC.Recheck.Declared
 
-/-! # Certified Build Gate, Exact `hfuel` Bounds, Diagnostics & Implication Theorem (`H9`)
+/-! # Certified Build Gate, Exact `hfuel` Bounds, Diagnostics & Implication Theorems
 
-Closes Audit Gaps `H9`, `C2b-1`, `C2b-4`, `C2b-7`, `C2b-10`, and `C2b-11`:
+Provides the decidable certified-build gates, parametric `rowCap`/`hfuel` bounds, cutover gate,
+general (non-`--params-entry`) gate, and formal implication theorems connecting boolean driver
+checks to the compiler hypotheses of `IxVMCertChain`, `CompiledDriverBridge`, and
+`GeneralDriverSound`:
 
-1. **Deduplicated wrapper-aware driver checks (`C2b-11`)**:
+1. **Deduplicated wrapper-aware driver checks (Section 1):**
    Reuses `InlineFuseDriverBridge.{checkLibNoProgCallsExcept, checkNoCallsTo,
-   checkHelpersSelfContained, checkInlineFuseDriverExcept}` directly (removing the duplicated
-   copies previously maintained in this module) and `LinkPasses.{checkRunSub,
+   checkHelpersSelfContained, checkInlineFuseDriverExcept}` and `LinkPasses.{checkRunSub,
    runSub_of_checkRunSub, missingUnboundFns}`.
-2. **Complete decided certified-build gate (`CertifiedChecksReport`, `evaluateCertifiedChecks`,
-   `C2b-1`, `C2b-7`)**:
-   Evaluates every **decidable** hypothesis of `IxVMCertChain`'s unfused and fused headlines:
-   - `noConstFold` (`Driver.firProgramEq l.firBase l.firWork`),
-   - All 4 `FirPassCompose.FirChain` stages (`fuelEraseOk`, `deadFieldEraseOk`, `polyCloneOk`,
-     `splitProgramOk`, using exact proved-injective `Driver.firProgramEq`),
-   - `bigCoreOk` (`BigNatWholeProof.bigCoreProgram`),
-   - `worldReportOk`, `typedWorldFinalOk`, and `rawTypedWorldOk` (mandatory when unfused),
-   - `runTierEqOk` (`lpRun.tier = lpOrig.tier`) and `runSubOk` (`LinkPasses.checkRunSub`),
-   - `kernelPrimWorldOk` (`hKp`), `emptyBindingsOk` (`hEmpty`), `p4RootOk` (`hfun`, `hsz`,
-     `hplan`, `hexp0`), `skipNonProgOk`, `skipNonIxVMIOOk` (`hskipIO`),
-   - All 11 conjuncts of `InlineFuseDriverBridge.checkInlineFuseDriverExcept` on retained
-     pre-fusion `lpRun` (including `checkNoCallsTo skip`, `checkLibNoProgCallsExcept skip`, and
-     mandatory `checkHelpersSelfContained`),
-   - Structured-parameter entry checks (`desc.matches`, `paramsBigRepClean`, and `hEntryMem` +
-     `hR1`–`hR6` / `checkParamsReadersWorld` when `--params-entry` is active),
-   - Optional front-half `PureVerify` root-arity and constructor alignment checker
-     (`checkFrontPureVerify`).
-3. **Exact `hfuel` clock-bound formulas & static `2^55` checker (`C2b-4`)**:
+2. **Exact `hfuel` clock-bound formulas, static `2^55` checker, & parametric `RowCapPin` (Section 2):**
    Matches `IxVMCertChain.{ixvmGroupedClockBound, ixvmInlineFuseClockBound}` term-for-term
    (including the `8×` fused depth factor, `15 * u32D + 22`, `bindSlope + 1`, `bindSlack`, and
-   `ptrSlope * romDepth + ptrSlack`), with proved discharge lemmas.
-4. **Formal implication theorem (`certifiedBuildChecks_implies_decidable_hyps`, `C2b-1`)**:
-   Proves that `(evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx).mandatoryOk = true`
-   formally implies every decidable hypothesis collected in `CertifiedDecidableHyps`.
-5. **Scope note (`C2b-10`)**:
-   Passing `evaluateCertifiedChecks` discharges the *decidable* compiler/world hypotheses listed in
-   `CertifiedDecidableHyps`. Non-decidable semantic and proof-time hypotheses of `IxVMCertChain`
-   (`WitnessIO.IxVMIOWorld`, `BigBoundSoundRelative`, `BigPtrEqClockBudgetRelative`,
-   `U32WorldSpecBounded`, `CD3RootAgreement`, `Physical.Prepared.DepthCertified`,
-   `rows.length ≤ 2^39`, and `hfuel` with concrete non-zero slopes and trace ROM depth) remain
-   explicit theorem obligations outside this boolean gate.
+   `ptrSlope * romDepth + ptrSlack`), with `checkStaticHfuel55`, `checkStaticHfuelParametric`,
+   `RowCapPin`, and proved discharge lemmas.
+3. **Complete decided certified-build gate (`CertifiedChecksReport`, `evaluateCertifiedChecks`,
+   Sections 3–4):**
+   Evaluates every **decidable** hypothesis of `IxVMCertChain`'s unfused and fused headlines
+   (`noConstFold`, all 4 `FirPassCompose.FirChain` stages, `bigCoreProgram`, `typedWorldFinalOk`,
+   `rawTypedWorldOk`, `runTierEqOk`, `runSubOk`, `kernelPrimWorldOk`, `emptyBindingsOk`, `p4RootOk`,
+   `skipNonProgOk`, `skipNonIxVMIOOk`, `checkInlineFuseDriverExcept`, `--params-entry` checks, and
+   optional `checkFrontPureVerify`), with formal implication theorem
+   `certifiedBuildChecks_implies_decidable_hyps`.
+4. **Cutover & strict gates (`CertifiedCutoverReport`, `evaluateCertifiedCutoverChecks`,
+   `strictOk`, Section 4b):**
+   Adds `BigLoweredWorld`, entry/alias world, `PureVerify` wiring, bindings allowlist
+   (`checkTypedLinkedBindingsAllowlist`), and `checkActivePtrEqCtorBounded` (discharging
+   `BigPtrEqClockBudgetRelative` decidably via `certifiedCutoverChecks_strict_implies_hyps`).
+5. **General (non-`--params-entry`) certified build gate (`GeneralCertifiedReport`,
+   `evaluateGeneralCertifiedChecks`, Section 4c):**
+   Discharges `GeneralCertifiedHyps` (`generalCertifiedChecks_implies_hyps` and
+   `generalCertifiedChecks_withAllowlist_implies_hyps`) for arbitrary certified circuits.
+6. **Scope note:**
+   Passing `evaluateCertifiedChecks` discharges the decidable compiler/world hypotheses in
+   `CertifiedDecidableHyps`; `evaluateCertifiedCutoverChecks.strictOk` additionally discharges
+   `BigPtrEqClockBudgetRelative` and cutover wiring, while `checkStaticHfuelParametric` / `RowCapPin`
+   discharge parametric `hfuel` bounds. Semantic and trace-time hypotheses (`WitnessIO.IxVMIOWorld`,
+   `BigBoundSoundRelative` / `CertifiedBindings23Cert`, `U32WorldSpecBounded`, `CD3RootAgreement`,
+   `Physical.Prepared.DepthCertified`, and `rows.length ≤ rowCap`) are discharged at the theorem /
+   proof-consumption layer.
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`,
 zero `partial`, zero `unsafe`. -/
@@ -441,7 +441,7 @@ def checkNoUncertifiedPasses (fieldLower partialEval enableGuesses constFold : B
 
 end Helpers
 
-/-! ## Section 2: Exact `hfuel` Clock Bounds & Static `2^55` Discharge (`C2b-4`) -/
+/-! ## Section 2: Exact `hfuel` Clock Bounds & Static `2^55` Discharge -/
 
 section HfuelBounds
 
@@ -742,7 +742,7 @@ theorem checkStaticHfuelParametric_ixvm_blake3_ok :
     checkStaticHfuelParametric true (2 ^ 27) (2 ^ 55) 3394 5 63 256 0 0 0 16 = true := by
   decide
 
-/-! ### `S8-04`: Pinned Parametric `rowCap` Verification Record & Soundness Theorems -/
+/-! ### Pinned Parametric `rowCap` Verification Record & Soundness Theorems -/
 
 /-- Goldilocks depth-acyclicity ceiling at `cfg.bits = 24`: `2^39` logical trace rows
 (`2^39 * 2^24 = 2^63 < 2^64 - 2^32 + 1`, matching `Aiur.Optimized.Depth.goldilocks_bound`). -/
@@ -1377,7 +1377,7 @@ def diagnoseInlineFuseSideCond (enums : List Aiur.Generic.EnumDecl) (fns : List 
 
 end CertifiedChecks
 
-/-! ## Section 4: Formal Implication Theorem (`certifiedBuildChecks_implies_decidable_hyps`, `H9`) -/
+/-! ## Section 4: Formal Implication Theorem (`certifiedBuildChecks_implies_decidable_hyps`) -/
 
 section SoundnessImplication
 
@@ -1549,7 +1549,7 @@ theorem certifiedBuildChecks_implies_decidable_hyps
 
 end SoundnessImplication
 
-/-! ## Section 4b: S6 Cutover Gate (`BigLoweredWorld`, Entry/Alias World & `H3` `PureVerify` Wiring) -/
+/-! ## Section 4b: Certified Cutover Gate (`BigLoweredWorld`, Entry/Alias World & `PureVerify` Wiring) -/
 
 section S6CutoverGate
 
@@ -2558,7 +2558,7 @@ theorem certifiedCutoverChecks_strict_implies_hyps
 
 end S6CutoverGate
 
-/-! ## Section 4c: General (Non-`--params-entry`) Certified Build Gate (`S1-08` + `S1-01`) -/
+/-! ## Section 4c: General (Non-`--params-entry`) Certified Build Gate -/
 
 section GeneralCertifiedGate
 

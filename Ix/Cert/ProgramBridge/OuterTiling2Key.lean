@@ -33,9 +33,10 @@ hypothesis `hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]`:
   so both `balance := false` (`OuterCompact.outerVerify_sound`) and `balance := true`
   (`OuterSoundImportedInt`) feed directly into the `LeanTiling2V1` Option B and Option C
   `ProgramBridge` consumers.
-* `outerTiling2ShrinkerVkPreimage` / `outerTiling2ShrinkerVkDigest`: byte-exact Lean mirror of
-  `compute_aiur_shrinker_vk_digest_with_hops` for `lowering = 3` (`lean-tiling2-v1`) and
-  `hops ∈ 1..=4` with ordered `HopPin` bindings. -/
+* `outerTiling2ShrinkerVkPreimage` / `outerTiling2ShrinkerVkDigest` (transparent `--stark`) and
+  `outerZkTiling2ShrinkerVkPreimage` / `outerZkTiling2ShrinkerVkDigest` (hiding `--stark-zk`):
+  byte-exact Lean mirrors of `compute_aiur_shrinker_vk_digest_with_hops` for `lowering = 3`
+  (`lean-tiling2-v1`) and `hops ∈ 1..=8` with ordered `HopPin` bindings. -/
 
 namespace Ix.Cert.ProgramBridge
 
@@ -458,9 +459,9 @@ theorem oneShardStatementHoldsFieldPlainBase_of_plainBase {F EF D K R : Type}
 
 end PlainToField
 
-/-! ## Multi-hop `LeanTiling2V1` shrinker VK digest (`hops ∈ 1..=4`, `lowering = 3`) -/
+/-! ## Multi-hop `LeanTiling2V1` shrinker VK digest (`hops ∈ 1..=8`, `lowering = 3`) -/
 
-/-- A pinned predecessor hop inside a multi-hop (`hops ∈ 2..=4`) shrinker VK preimage,
+/-- A pinned predecessor hop inside a multi-hop (`hops ∈ 2..=8`) shrinker VK preimage,
 mirroring `HopPin` in `crates/stark-shrinker/src/aiur_shrinker.rs`. When `tiling2Spec?` is `none`,
 the hop is a wide 18-word `CompressWrap` / `FixedHop` hop; when `some spec`, it is an intermediate
 `LeanTiling2V1` hop whose `Tiling2ClaimSpec` is bound into the domain-tagged suffix of
@@ -480,7 +481,7 @@ def hopTiling2ShapesTag : List UInt8 :=
 /-- **The preimage of the `shrinker_vk_digest` for a transparent `LeanTiling2V1` outer key**
 (`compute_aiur_shrinker_vk_digest_with_hops` in `crates/stark-shrinker/src/aiur_shrinker.rs`):
 envelope version `3`, mode `--stark-128` (tag `1`), protocol `6`, extension degree `3`, tensor
-batching (`1`), `compact-v1` codec (`1`), `hops` (`1..=4`), `lean-tiling2-v1` lowering (tag `3`),
+batching (`1`), `compact-v1` codec (`1`), `hops` (`1..=8`), `lean-tiling2-v1` lowering (tag `3`),
 pinned key policy (tag `0`); commitment and FRI parameters plus `zk_randomizer_width = 0` and
 `min_log_degree = 0`; the primary claim header words `(entryWord0, entryWord1)` matching Rust
 `Tiling2ClaimShape::entry_header_words()` (`(bus_code_0, root_key)` chunked, or `(bus_code_0, 0)`

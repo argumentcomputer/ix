@@ -1,5 +1,12 @@
-//! Native pairing-curve scalar arithmetic (`Bn254` and `Bls12381`) for the
-//! Aiur interpreter.
+//! Native legacy pairing-curve scalar arithmetic (`Bn254` and `Bls12381`) and
+//! compression stages for the Aiur interpreter.
+//!
+//! **Legacy pairing disclaimer (unsupported in production):** BN254 (`~100`b
+//! classical exTNFS / `0`b PQ) and BLS12-381 (`~113.4`b classical Cheon q-SDH
+//! on Filecoin `challenge_19` — **not** 128-bit — and `0`b PQ) are legacy
+//! demonstrations gated behind `ix legacy` / `--allow-legacy`
+//! (`docs/legacy-pairing.md`). Production compression uses transparent STARK
+//! shrinking (`stark-shrinker`).
 //!
 //! Execution uses the same scalar representation as the KZG backend. Artifact
 //! constants cross a canonical four-limb boundary; host indices must additionally

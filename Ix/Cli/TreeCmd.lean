@@ -1,13 +1,3 @@
-/-
-  `ix tree <subcommand>`: build and persist `Ix.AssumptionTree`
-  values into the content-addressed store. Trees are stored under
-  their merkle root (NOT under `blake3(bytes)`), so callers that
-  reference a tree by `root` in a claim's `--asm` field can resolve
-  the tree blob with a straight `Store.read root` lookup.
-
-  MVP: only `ix tree canonical <addrs>` (sorted+padded merkle tree
-  over a leaf set).
--/
 module
 public import Cli
 public import Ix.Address
@@ -16,6 +6,16 @@ public import Ix.Common
 public import Ix.IxVM.ClaimHarness
 public import Ix.Ixon
 public import Ix.Store
+
+/-! # `ix tree`: Build and Persist `Ix.AssumptionTree` Values
+
+Builds and persists `Ix.AssumptionTree` blobs into the content-addressed store
+under their Merkle root (NOT under `blake3(bytes)`), so callers referencing a
+tree by `root` in a claim's `--asm` or `check-env` field resolve it with a
+direct `Store.read root` lookup:
+- `ix tree canonical <addrs>`: sorted+padded Merkle tree over a leaf list;
+- `ix tree env <ixe>`: canonical Merkle tree over every logical constant in an
+  `.ixe` environment (`IxVM.ClaimHarness.envCanonicalTree`). -/
 
 public section
 

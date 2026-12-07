@@ -10,8 +10,9 @@ import IxCCAiur.Compression.WireBridge.FriFold
 
 Refines `MultiStark.StarkShrinkNarrow.recursionProgram` (`Refine.Outer.NarrowRec.source` /
 `NarrowRec.W`) directly against `Refine.Lenient.verifyMultiStarkProofPureF` and
-`Refine.Outer.RecursionEntryMirrorLenient` (and strict fuel-64 `RecursionEntryMirror`), closing
-Gap 3 of the constructive `OuterTiling2{Single,Mixed}MirrorBridge`:
+`Refine.Outer.RecursionEntryMirrorLenient` (and strict fuel-64 `RecursionEntryMirror`), providing
+the constructive refinement underlying bridge-free `LeanTiling2V1` outer soundness (eliminating
+`OuterTiling2{Single,Mixed}MirrorBridge`):
 
 1. **`PcsMultiArity` multi-arity PCS refinement (`pcs_fri_verify_narrow_refinesF`)**:
    - Handles both `la = 1` inner-preset AND multi-arity `la ∈ {1, 2, 3}`, `log_final_poly_len ≤ 8`

@@ -1,17 +1,3 @@
-/-
-  `ix shard refine <path.ixe> --ixes M.ixes --out M2.ixes [--shards SEL]
-  [--max-ram G] [--jobs N] [--report R.json] [--no-index]`: the local
-  refinement of an existing partition, run as `ix check --ram-budget`.
-  Every selected leaf (default: all) is executed and its proof planned
-  against the per-leaf budget; a leaf whose trace-shard batch cannot fit is
-  cut into the part count the peak model suggests and the parts re-executed,
-  until everything fits or is a single block. The result is written as a
-  refinement of the source manifest: untouched leaves keep their records,
-  ids and tree positions, and each split leaf becomes a balanced subtree over
-  its parts. A leaf whose claim already has a verified proof in the
-  shard-proof index is never executed or split: refinement must never orphan
-  a proof. Any failure exits 1 and writes no manifest.
--/
 module
 public import Cli
 public import Ix.Common
@@ -19,6 +5,18 @@ public import Ix.Aiur.Protocol
 public import Ix.Shard.Check
 public import Ix.Shard.Environment
 public import Ix.Cli.FormalAiur
+
+/-! # `ix shard refine`: Local Budget-Guided Shard Refinement CLI
+
+Refines an existing `.ixes` shard partition (`ix shard refine <path.ixe> --ixes M.ixes --out
+M2.ixes [--shards SEL] [--max-ram G] [--jobs N] [--report R.json] [--no-index]`), executed as
+`ix check --ram-budget`. Every selected leaf (default: all) is executed and its proof planned
+against the per-leaf budget; any leaf whose trace-shard batch cannot fit is split into the
+part count the peak model suggests and re-executed until everything fits or is a single block.
+Untouched leaves keep their records, ids, and tree positions, and each split leaf becomes a
+balanced subtree over its parts. A leaf whose claim already has a verified proof in the
+shard-proof index is never executed or split so refinement never orphans a proof. Any failure
+exits `1` and writes no manifest. Forwards `--ixvm-compiled` flags to `ix check`. -/
 
 public section
 

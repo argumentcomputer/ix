@@ -12,8 +12,9 @@ under the exact 9-argument certified `--params-entry` ABI (`p : VerifyParams`, `
   `IxCCAiur.IxVM.VerifyParams` (`p.claim` for serialized `ElabClaim`, `p.blobs` for UTF-8 `.ix`
   source bytes and canonical `Stx` streams), authenticated via `Store.readClaim` and
   `Store.readBlob` using `IxCCAiur.IxVM.blake3PureWords` (bound to `blake3.hash_words` and
-  proved equivalent to `Aiur.Library.Blake3.hashModel` in `CertifiedBindings23.lean:306`).
-* **Fail-closed (`E2`):** Every unsupported flag or kind (`hasImports`, `seedPrelude`/`hasSyntax`/
+  proved equivalent to `Aiur.Library.Blake3.hashModel` via
+  `CertifiedBindings23.blake3PureWords_eq_hashModel`).
+* **Fail-closed:** Every unsupported flag or kind (`hasImports`, `seedPrelude`/`hasSyntax`/
   `hasExports` on `parseOnly`, non-zero `sourceAddr` on `verifyElabStxPure`, unknown `kind`)
   unconditionally returns `0`.
 * **Compositional (`verifyParsePure` + `verifyElabStxPure`):** `verifyParsePure` binds

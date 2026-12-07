@@ -41,7 +41,7 @@ open IxCC.AiurBackend.TypedGadgets
 
 /-! ## Section 9: Active Peephole Integration (`evalExprN_of_rewriteExpr_peephole` & `EvalExprSplit`)
 
-Integrates Wave 1's `Peephole.evalExprN_of_rewriteExpr` (removing the `isCleanNoU32` restriction!)
+Integrates `Peephole.evalExprN_of_rewriteExpr` (removing the `isCleanNoU32` restriction!)
 both directly (`evalExprN_of_rewriteExpr_peephole`) and through a user-call-depth-indexed
 evaluator `EvalExprSplit` that keeps recursive Fir user/join-point call depth `u` **exact** across
 active `Peephole.rewriteExpr` rewrites (while treating all library/peephole helper calls as

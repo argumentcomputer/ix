@@ -68,9 +68,9 @@ def narrowLookupNames : List String :=
    "Blake3::finish", "Blake3::compress_chunks", "Blake3::compress_block",
    "Blake3::hash_blocks", "Blake3::hash"] ++ narrowObsNames
 
-/-- The 27 functions excluded from direct `SubWorld` transfer `NarrowRec.W → Aggregate.W`:
+/-- The 28 functions excluded from direct `SubWorld` transfer `NarrowRec.W → Aggregate.W`:
 the 18 modified/new functions (`Blake3Narrow` + `PcsMultiArity` + `StarkVerifierOuterHop`) plus
-their transitive callers (`Blake3::{compress_chunks,compress_block,hash_blocks,hash,
+their 10 transitive callers (`Blake3::{compress_chunks,compress_block,hash_blocks,hash,
 verify_bytes_against,bytes_to_addr}`, `StarkVerifier::{verify_shards,verify_batch,verify_batch_at}`,
 `MultiStark::verify_multi_stark_proof`). -/
 def narrowExcluded : List String :=

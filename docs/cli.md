@@ -1,6 +1,6 @@
-# CLI Reference (Ix 0.5)
+# CLI Reference (Ix 0.5.0)
 
-Ix 0.5 exposes two primary user executables — **`ixck`** (standalone certified kernel checker) and **`ix`** (compiler, prover, aggregator, shrinker, verifier, and margin tooling) — plus the **`ixcc`** certified x86-64 compiler (`IxCC/`).
+Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `ixck [4.34.1|0.5.0]`) exposes two primary user executables — **`ixck`** (standalone certified kernel checker) and **`ix`** (compiler, `.ix` frontend, prover, aggregator, shrinker, verifier, and margin tooling) — plus the **`ixcc`** certified x86-64 compiler (`IxCC/`, `0` native externs).
 
 ## 1. Standalone Kernel Checker: `ixck`
 
@@ -18,7 +18,7 @@ Ix 0.5 exposes two primary user executables — **`ixck`** (standalone certified
 | Command | Summary |
 |---|---|
 | `ix compile <Mod\|--file> [--out <file.ixe>]` | Compile Lean 4 declarations into a canonical, role-bound Ixon `.ixe` artifact using the certified compiler (`Ix.Cert.compileReport`). |
-| `ix elab <source.ix> [flags]` | Parse and elaborate a `.ix` frontend source file, emitting canonical `Ixon.ElabClaim` bytes (`--claim-out`), `.ixe` output (`--out`), `Stx` wire stream (`--stx-out`), or fail-closed verifying an existing `ElabClaim` (`--verify-claim`). |
+| `ix elab <source.ix> [flags]` | Parse and elaborate a `.ix` frontend source file (backed by all 4 `[CERTIFIED]` `IxCCAiur.Frontend.*` circuits: `verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`), emitting canonical `Ixon.ElabClaim` (`0xE8 0x0B`) bytes (`--claim-out`), `.ixe` output (`--out`), `Stx` wire stream (`--stx-out`), first-order E12-lite mode (`--lite`), JSON summary (`--json`), or fail-closed verifying an existing `ElabClaim` (`--verify-claim`). |
 | `ix shard <file.ixe> --out <file.ixes> [--max-ram G]` | Partition a `.ixe` environment into prover shards sized for host RAM and GPU budgets. |
 | `ix claim <subcommand>` | Persist a canonical `Ix.Claim` in `~/.ix/store/` and print its 64-hex BLAKE3 digest. Subcommands: `check`, `check-env`, `contains`, `reveal`, `eval`, `catalog` (use `ix prove-binding` for `Binding` claims). |
 | `ix tree <env\|canonical> ...` | Build and persist canonical Merkle trees (`Ix.AssumptionTree`) in `~/.ix/store/`. |
@@ -27,8 +27,8 @@ Ix 0.5 exposes two primary user executables — **`ixck`** (standalone certified
 | `ix prove-binding <file.ixe>` | Prove a `Binding` claim asserting that an environment's role table satisfies this build's `Ix.SpecDigest`. |
 | `ix aggregate ...` | Fold proved shards or subtrees into a single root proof (supports `--ixc <catalog-dir>`, `--plan-only`, `--subtree <slot>`, `--structural-above N`, `--wrap-root`). |
 | `ix catalog ...` | Inspect and manage multi-toolchain `.ixc` proof catalogs. |
-| `ix compress --stark\|--stark-zk <root-proof>` | Shrink an aggregate `CheckEnv` or `Catalog` root into a compact transparent Endpoint 1 STARK (`IXSTARK6` v3). Pass `--compact` for `ULTRA_COMPACT_400KB_ZK`, `--gpu-device N` on CUDA builds, or `--dev-keys` for unpinned development keys. |
-| `ix verify [flags] <proof...>` | Verify single, aggregate, catalog, dynamic-link, or shrunk STARK proofs under fail-closed claim policy (see §4). |
+| `ix compress --stark\|--stark-zk <root-proof>` | Shrink an aggregate `CheckEnv` or `Catalog` root into a compact transparent (`v6`) or hiding (`v6-zk`) Endpoint 1 STARK (`IXSTARK6` v3, `1..=8` hops). Pass `--compact` for `ULTRA_COMPACT_400KB_ZK`, `--spill-dir <dir>` for disk-backed `lb=4` LDE spilling, `--gpu-device N` on CUDA builds, or `--dev-keys` for unpinned development keys (marked non-production; verified with `theorem: none`). |
+| `ix verify [flags] <proof...>` | Verify single, aggregate, catalog, dynamic-link, or shrunk `IXSTARK6` v3 STARK proofs under fail-closed claim policy (see §4). |
 | `ix addr-of` / `ix name-of` / `ix pack` / `ix merge` / `ix check` | Store inspection, name/address lookup, bundle packing, and environment utilities. |
 | `ix serve` / `ix connect` | Peer-to-peer object/proof transfer over `iroh` (Linux builds with `net`). |
 
@@ -45,19 +45,20 @@ Ix 0.5 exposes two primary user executables — **`ixck`** (standalone certified
 ## 4. `ix verify` Safety Gates and Verification Modes
 
 ### Verifier backend selection
-- **Default:** Dual agreement of the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier against keys pinned in [`tools/formal-aiur.keys`](../tools/formal-aiur.keys).
-- **`--ixvm-vk <vk>` / `--aggr-vk <vk>`:** Pure-Lean production path — loads no `.ixa` artifact and invokes **no Rust verifier** for batch verification (key must match `tools/formal-aiur.keys`).
+- **Default:** Dual agreement of the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier against keys pinned in [`tools/formal-aiur.keys`](../tools/formal-aiur.keys). For shrunk `IXSTARK6` v3 outer proofs, `ix verify` runs CertiFRI's strict compact Lean verifier `OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`, discharging Option B `MixedCompact` fixed-activity checks live) alongside the Rust shrinker verifier.
+- **`--ixvm-vk <vk>` / `--aggr-vk <vk>`:** Pure-Lean production path — loads no `.ixa` artifact and invokes **no Rust verifier** for batch verification (key must match `tools/formal-aiur.keys`). When `--aggr-vk` is paired with `--dynamic-claim --dynamic-vk`, external VK validation also runs strictly in pure Lean (`ClaimPolicy.validateExternalVkBytesPure`, zero Rust FFI).
+- **`--outer-vk <vk>` / `--outer-vk-digest <hex>` / `--outer-meta <meta.json>` / `--outer-meta-digest <hex>`:** Pinned-VK verification for `1..=8`-hop `lean-tiling2-v1` `IXSTARK6` v3 outer proofs (admitted alongside `1`-hop `compiled-trace-v1` in `tools/formal-aiur.keys`). `--outer-meta` supplies the JSON metadata (`entrypoint`, `shard_width`, `request_template`, and `hop_pins`) checked live by `OuterCompact.outerClaimOkTiling2Checked` across `1..=8` hops together with `OuterCompact.outerAcceptsStrict`, `OuterCompact.outerKeyChecksPinnedVk`, and `FormalAggregate.validateOuterInputs` (cross-checking Rust-returned `zk`, pinned `key`, and `fixed` emptiness); both `--outer-vk-digest` and `--outer-meta-digest` are required without `--dev-keys` whenever `--outer-vk` / `--outer-meta` is a file path (a 64-hex store address self-authenticates).
 - **`--ixvm-compiled <path.ixa>` / `--ixvm-compiled-pin <pin.json>` / `--ixvm-compiled-digest <hex>` / `--ixvm-compiled-vk-digest <hex>` / `--ixvm-compiled-entry <idx>` / `--fixed-ixvm-vk`:** Prove, aggregate, compress, and verify against a certified `IxCCAiur`-compiled IxVM artifact (`ixcc-aiur --certified-build --preset ixvm`). Wired end-to-end across standalone `ix prove` / `ix verify`, `ix prove --aggregate` / `--lanes` / `--compress`, `ix aggregate`, `ix compress --stark` / `--stark-zk`, and `ix verify --aggregate` (supporting both dynamic `MultiStark::ix_aggr` and `--fixed-ixvm-vk` `MultiStark.FixedIxvmKey`, as well as the pure-Lean zero-FFI `--ixvm-vk` + `--aggr-vk` path). Enforces `<path>.pin.json` (`ixcc-aiur-pin/1`) fail-closed (`row_cap ∈ [1, 2^39]`, `certified_build`, `certified_artifact`, `params_entry`, `fuel_erase_min`: `--preset ixvm` defaults to `fuel_erase_min = 2^61` at the full Goldilocks `row_cap = 2^39` ceiling, while retaining `row_cap = 2^30` / `fuel_erase_min = 2^55` for bounded standalone runs — see [security.md](security.md) §3), runs C6-weighted `row_cap` validation on leaf proofs (`batchProofShardRowSum` / `check_proof_row_cap_weighted`), enforces the fail-closed `2^39` aggregator guard (`FormalAggregate.checkAggregatorRowCapHfuel`) whenever aggregating compiled leaves, and refuses legacy/external flags (`--l3-verifier`, `--aiur-gl`, `--aiur-chain`, `--dynamic-claim`). Requires an authoritative pin (no `ixvm-c` pin is committed in `tools/formal-aiur.keys` yet, so production callers pass `--ixvm-compiled-digest` / `--ixvm-compiled-vk-digest`, plus `--ixvm-compiled-pin` and `--ixvm-compiled-entry` on pure-Lean `--aggregate` verification) unless `--dev-keys` is passed (not production-secure); pass `--allow-uncertified-ixvm` only to opt in to uncertified compiled artifacts.
 - **`--rust-verifier`:** Rust verifier alone (incompatible with `--ixvm-vk` / `--aggr-vk`).
-- **`--dev-keys`:** Accept unpinned development `IXSTARK6` v3 proofs (prints warning; not production-secure).
+- **`--dev-keys`:** Accept unpinned development `IXSTARK6` v3 proofs (prints warning, always reports `theorem: none`; not production-secure).
 
 ### Policy gates (fail-closed by default)
 - **`--binding-proof <proof>`:** Verify a `Binding` proof alongside typing proofs to discharge a custom role table without weakening policy.
 - **`--binding-env <file.ixe>`:** Run diagnostic off-circuit kernel table admission (does **not** waive `--allow-custom-binding`).
 - **`--allow-custom-binding`:** Accept a non-default role binding without `--binding-proof`, or a custom literal class.
 - **`--allow-axioms` / `--allow-assumptions` / `--allow-assumed-binding`:** Opt into extra axioms, undischarged assumption trees, or assumed bindings.
-- **`--allow-eval-claim` / `--allow-contains-claim` / `--allow-reveal-claim` / `--allow-binding-claim`:** Opt into non-typing claim kinds.
-- **`--dynamic-claim <claim> --dynamic-vk <vk> [--allow-dynamic-circuit ...] [--allow-linked-circuit ... --linked-entry ...]`:** Host-validated external VK admission for dynamic-linking claims.
+- **`--allow-eval-claim` / `--allow-contains-claim` / `--allow-reveal-claim` / `--allow-binding-claim`:** Opt into non-typing claim kinds. Shape-18 Mode 2 equality-reflection roots (`EvalDischargedClaim`, validators `14`/`15`) require `--allow-eval-claim` and explicitly report `theorem: none` (distinct from direct typing validators `3`/`4`).
+- **`--dynamic-claim <claim> --dynamic-vk <vk> [--allow-dynamic-circuit ...] [--allow-linked-circuit ... --linked-entry ...]`:** Host-validated external VK admission for Shape-17 `DynamicLinkStatement` (`0xE8 0x0D`) and Shape-18 Mode 3a `LinkedClaim` (validators `12`/`13`) claims, with per-shape `theorem:` attribution (`ClaimPolicy.statementDynamicBytes`).
 - **`--allow-legacy`:** Required to verify any legacy pairing proof (`--l3-verifier`, `--aiur-gl`, `--aiur-chain`).
 
 ### Opt-in disk caches (off by default)
@@ -83,3 +84,13 @@ Developer-facing commands are grouped under `ix dev` (top-level aliases remain f
 - `ix dev validate-lean` — Validate Lean-side compilation/kernel invariants.
 - `ix dev diff` / `ix dev decompile` — Diff or decompile `.ixe` artifacts.
 - `ix dev compile-lean` / `ix dev compile-export` — Compile Lean environments or `lean4export` NDJSON exports (cross-toolchain fixtures).
+
+## 7. Certified x86-64 Compiler: `ixcc`
+
+`ixcc` (`lake -d IxCC exe ixcc`, `0` native externs) compiles Ixon closures to certified static Linux x86-64 ELFs (including the standalone `983 KiB` Endpoint 1 STARK verifier ELF, `34.76 ms` median live Linux `stdin` verification):
+
+| Command | Summary |
+|---|---|
+| `ixcc compile <closure.ixe> [--equations eq.json] --root <target> [flags]` | Compile with fail-closed certificate replay (`--rc auto\|on\|off`, `--opt`, `--bignat`, `--exe <out> [--embed-cert] [--machine\|--stdin]`, `--emit-cert <file>`). |
+| `ixcc check-cert <closure.ixe> [--equations eq.json] --root <target> --cert <file> [--stdin]` | Independently recheck an emitted compilation certificate (including `--stdin` `ByteArray` executable targets). |
+| `ixcc verify-exe <elf-bin> [--expect-target <addr>] [--expect-env <addr>]` | Verify an embedded certificate inside a standalone `--exe --embed-cert` ELF binary. |

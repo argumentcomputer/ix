@@ -14,15 +14,16 @@ reconstructs canonical `CertiFri.P3.Wire.PinnedBatch` bytes from the `compact-v1
 delegates to `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`, which runs
 CertiFRI's `Profile.verifyBytesPinned`. An unpinned payload or key is rejected.
 
-**What this verifier is not used for (as of the `sb/ixcc-e2e` merge).** The shipped Aiur v3
-shrinker writes its transparent outer proof as one **unpinned** shard (`compact_codec::encode_v6`;
-ruling S8), and `ix verify` checks it with the Rust verifier and CertiFRI's compact verifiers
-(`Ix.Cert.MultiStark.OuterCompact.outerAccepts`, theorem `OuterCompact.outerVerify_sound`). No
-shipped prover writes the pinned form this file reads, so `ix verify` does not route Endpoint 1
-proofs here; its tests run on a synthetic pinned fixture (`Tests/Fixtures/Ep1/fast_aiur_v3`,
-`crates/stark-shrinker/examples/ep1_fixture_gen.rs`). It becomes applicable when the outer hop is
-proved pinned (pinning required everywhere, a later work item). The Plonkish (`IXSTARK6\0` v2,
-141-byte `Blake3Air` v3) and standalone v1 forms it also read went with those shrinkers.
+**What this verifier is not used for:** The shipped Aiur v3 shrinker writes its transparent outer
+proof as one **unpinned** shard (`compact_codec::encode_v6`), and `ix verify` checks it with the
+Rust verifier and CertiFRI's strict compact verifiers
+(`Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict`, theorems `OuterCompact.outerVerify_strict_sound`
+and `OuterCompact.outerVerify_zk_strict_sound_pinnedVk`). No shipped prover writes the pinned form
+this file reads, so `ix verify` does not route Endpoint 1 proofs here; its tests run on a synthetic
+pinned fixture (`Tests/Fixtures/Ep1/fast_aiur_v3`,
+`crates/stark-shrinker/examples/ep1_fixture_gen.rs`). It becomes applicable if the outer hop is
+later proved pinned. The Plonkish (`IXSTARK6\0` v2, 141-byte `Blake3Air` v3) and standalone v1
+forms it also read were removed with those shrinkers.
 
 Hiding `--stark-128-zk` (`v6-zk`, `mode_tag = 2`) is rejected here.
 -/

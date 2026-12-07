@@ -8,10 +8,11 @@ import IxCCAiur.Translate.PureVerifyBridge
 import IxCCAiur.GeneralDriverSound
 import IxCCAiur.IxVM.CompiledDriverBridge
 
-/-! # The definitional closure of compiled IxVM-C, pinned (`K3` / `F1-05` / `F1b-02` / `A1b-9`)
+/-! # The definitional closure of compiled IxVM-C, pinned (55 roots)
 
-Pins the kernel-level definitional closure of ALL public compiled IxVM-C subjects, headline
-soundness variants, sharded/partition-glued theorems, and `CD3RootAgreement` front bridges:
+Pins the kernel-level definitional closure of all 55 public compiled IxVM-C subjects, headline
+soundness variants, sharded/partition-glued theorems, run-hashed `no-False` corollaries, certified
+build gates, driver-certified probabilistic theorems, and `CD3RootAgreement` front bridges:
 * `IxCCAiur.IxVM.verify` (the single-source pure Lean IxVM verifier),
 * `IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion` (the public kernel-admissibility conclusion),
 * `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound`, `_of_rowCap`, `_of_minFuel55`,
@@ -24,12 +25,21 @@ soundness variants, sharded/partition-glued theorems, and `CD3RootAgreement` fro
   soundness),
 * `IxCC.AiurBackend.IxVMCertChain.ixvmC_partition_glued_sound`, `compiledLeafSound_of_ixvmC`,
   `ixvmC_aggregated_root_sharded_model`, `ixvmC_partition_glued_of_runOk`,
-  `ixvmC_compiled_partition_glued_sound` (all sharded / compiled-leaf / partition-glued theorems,
-  pinning `IxCK.Kernel.Model.PartitionCoherence`, `IxCCAiur.IxVM.PartitionGlue`, and
-  `Ix.Cert.Aggr.CompiledLeaf`),
-* `IxCC.AiurBackend.Translate.cd3RootAgreement_of_pureVerifyRun`,
-  `cd3RootAgreement_of_frontCtorsOk`, `cd3RootAgreement_of_frontCtorsOk_firChain`
-  (front-to-`P4` `CD3RootAgreement` bridges).
+  `ixvmC_compiled_partition_glued_sound`, and `IxCCAiur.IxVM.PartitionGlue.{
+  gluePartition_actually_hashed_byte_tied,compiledPartitionCoherence_of_partitionGlue}`
+  (sharded / compiled-leaf / partition-glued theorems, pinning `PartitionCoherence`,
+  `PartitionGlue`, and `Ix.Cert.Aggr.CompiledLeaf`),
+* `IxCCAiur.IxVM.ConsistencyCorollary` (`ixvmC_*_check_no_False_VSet`,
+  `ixvmC_partition_glued_sound_VSet`) and `IxCCAiur.IxVM.AxiomsTreeSemantics`
+  (run-hashed `no-False` theorems for `Check`, `CheckEnv`, `Binding + Check`, `Binding + CheckEnv`),
+* `IxCC.AiurBackend.CertifiedBuild.{certifiedBuildChecks_implies_decidable_hyps,
+  certifiedCutoverChecks_implies_hyps}` and `CertifiedBindings23.certifiedBindings23_bigBoundHookBelow`,
+* `IxCC.AiurBackend.Translate` (`ixvmC_sound_alias`, `h10_ixvmC_*`, and front-to-`P4`
+  `CD3RootAgreement` bridges),
+* `IxCCAiur.IxVM.CompiledDriverBridge` (driver-certified single-run/two-run soundness,
+  probabilistic `no-False` capstones, and shipped `rowCap`/`hfuel` checks),
+* `IxCC.AiurBackend.Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below`
+  and `IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet`.
 
 A change to any definition, inductive, constructor, recursor, or statement type reachable
 from these declarations changes the SHA-256 digest and fails the build of this module.
@@ -40,8 +50,9 @@ update `pinnedDigest` below with the reported SHA-256 digest and commit both. -/
 
 namespace IxCC.AiurBackend.ClosureManifest
 
-/-- All public IxVM-C subjects, headline soundness variants, sharded/partition-glued theorems,
-and `CD3RootAgreement` bridges whose definitional closure is pinned (`F1b-02` / `A1b-9`). -/
+/-- All 55 public IxVM-C subjects, headline soundness variants, sharded/partition-glued theorems,
+driver-certified probabilistic capstones, and `CD3RootAgreement` bridges whose definitional closure
+is pinned. -/
 def roots : Array Lean.Name := #[
   ``IxCCAiur.IxVM.verify,
   ``IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion,

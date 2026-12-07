@@ -1,6 +1,10 @@
 //! The formal IxVM and recursive verifier prover as a library. [`aggregate`]
 //! is the formal backend of the aggregate controller, which proves
-//! manifests, their joins and `ix aggregate`; [`tools`] holds the stateless
+//! manifests, their joins and `ix aggregate` with streamed shard proving,
+//! per-lane GPU arena switching (`Ixvm` ↔ `Aggr`, serialized by `Lane::gpu_use`
+//! and releasing CUDA memory pools on transitions), and bounded host admission
+//! (`ixon::shard::EXECUTIONS_PER_GPU = 3` executors per GPU plus a live OS
+//! `VmRSS` guard in `aggregate-controller`); [`tools`] holds the stateless
 //! operations: single-claim proving, verification, key identity, execution
 //! checks and proof inspection, on the program and system handles of
 //! [`system`]. The `ix` CLI links it through FFI.
@@ -50,8 +54,12 @@ pub fn load_program(path: &std::path::Path) -> Result<system::Program, String> {
     && let Ok(pin) = std::env::var("IX_AIUR_PIN")
     && !pin.is_empty()
   {
-    let report =
-      ixvm::pin::check_pin(std::path::Path::new(&pin), &raw_bytes, digest, None)?;
+    let report = ixvm::pin::check_pin(
+      std::path::Path::new(&pin),
+      &raw_bytes,
+      digest,
+      None,
+    )?;
     program = program.with_row_cap(report.row_cap)?;
   }
   drop(raw_bytes);
@@ -89,7 +97,8 @@ pub fn load_program_with_options(
   let package = aiur::artifact::Package::decode(&raw_bytes)?;
   drop(raw_bytes);
   let (program, trace) = package.traced()?;
-  let program = system::Program::new(program, trace, digest)?.with_row_cap(row_cap)?;
+  let program =
+    system::Program::new(program, trace, digest)?.with_row_cap(row_cap)?;
   match advice_path {
     Some(adv) => program.with_advice_path(adv),
     None => Ok(program),

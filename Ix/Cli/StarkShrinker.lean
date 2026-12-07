@@ -1,19 +1,26 @@
-/-
-  Endpoint 1 native `Fp^3` STARK shrinker FFI bindings and envelope prefix checks.
-  Supports both `--stark-128` (transparent Protocol v6) and `--stark-128-zk`
-  (Protocol v6-zk, hiding by design, not formally stated) with zero trusted setup.
-  The hashes are 32-byte BLAKE3: about 85-bit post-quantum collision resistance.
-
-  `CheckEnv` and `Catalog` roots shrink with the Lean-compiled Aiur shrinker
-  (`shrinkAiurRaw` / `verifyAiurRaw`, `IXSTARK6\0` v3). v3 keys
-  are checked against the `shrinker` pins of `tools/formal-aiur.keys` unless
-  `--dev-keys` is given.
--/
 module
 public import Lean.Data.Json
 public import Ix.Cli.BatchVerifier
 public import Ix.Cli.FormalKeys
 public import Ix.Store
+
+/-! # Endpoint 1 Native `Fp^3` STARK Shrinker Bridge (`Ix.Cli.StarkShrinker`)
+
+FFI bindings, envelope header decoders, and pinned-VK metadata parsers for Endpoint 1
+`IXSTARK6\0` v3 shrunk STARK proofs (zero trusted setup):
+- Supports `--stark` (alias `--stark-128`, transparent Protocol `v6`) and `--stark-zk`
+  (alias `--stark-128-zk`, Protocol `v6-zk`, hiding by design; CertiFRI proves Lean-model
+  ROM HVZK while no hiding property is proved for the shipped Rust prover).
+- Uses 32-byte `BLAKE3-256` (`127.71b` ideal-sponge classical ceiling; `124b` single-proof /
+  `123b` multi-stage classical byte-ROM; `~61.7b` full-cap concrete ideal-sponge standard-QRO /
+  `~85b` BHT collision).
+- `CheckEnv` and `Catalog` roots shrink into `IXSTARK6\0` v3 envelopes (`1..=8` hops,
+  `maxAiurHops = 8`, across `lean-wide-v1`, `compiled-trace-v1`, and `lean-tiling2-v1`
+  lowerings). Pinned-VK `lean-tiling2-v1` envelopes (`1..=8` hops) verify via
+  `verifyAiurTiling2PinnedInputsRaw` + `parseTiling2PinnedMeta`, cross-checked in Lean mode by
+  `OuterCompact.outerAcceptsStrict`, `outerKeyChecksPinnedVk`, and `outerClaimOkTiling2Checked`.
+- All v3 shrinker keys are checked against the `shrinker` pins in `tools/formal-aiur.keys`
+  unless `--dev-keys` is explicitly passed. -/
 
 public section
 namespace Ix.Cli.StarkShrinker

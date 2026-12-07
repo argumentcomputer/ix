@@ -7,7 +7,7 @@ and the `ix` CLI. Replaces `tools/ixvm/check-formal.sh`.
 Run from the repository root:
 
 ```sh
-lean --run Scripts/CheckFormal.lean [--dry-run | --self-test | --help]
+lean --run Scripts/CheckFormal.lean [--dry-run | --self-test | --security-128-gate | --help]
 ```
 
 Environment variables:

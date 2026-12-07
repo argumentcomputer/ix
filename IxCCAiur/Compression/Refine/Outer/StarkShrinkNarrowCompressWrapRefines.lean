@@ -3,7 +3,7 @@ import Ix.Cert.ProgramBridge.OuterTiling2Sound
 
 /-! # End-to-End Refinement of `MultiStark.StarkShrinkNarrow.compressWrapProgram` (`CompressWrap::verify_root`)
 
-Closes P0 #1 (Part 1) for the shipped multi-hop `LeanTiling2V1` statement-root wrapper
+Refines the shipped multi-hop `LeanTiling2V1` statement-root wrapper
 `MultiStark.StarkShrinkNarrow.compressWrapProgram` (`CompressWrap::verify_root`), connecting it
 directly to `CompressWrapPure.verifyRootBytes` and `Refine.Lenient.verifyMultiStarkProofPureF`
 with **zero** new PCS/FRI proofs:

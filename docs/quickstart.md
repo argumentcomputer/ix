@@ -1,8 +1,8 @@
-# Quickstart (Ix 0.5)
+# Quickstart (Ix 0.5.0)
 
-This walkthrough takes a Lean 4 module through content-addressed compilation (`ix compile`), standalone kernel checking (`ixck`), Multi-STARK proving and aggregation (`ix prove`), verification (`ix verify`), transparent Endpoint 1 STARK compression (`ix compress`), and 257-byte Merkle margin proofs (`ix margin`).
+This walkthrough takes a Lean 4 module (or `.ix` frontend source) through content-addressed compilation (`ix compile` / `ix elab`), standalone kernel checking (`ixck`), Multi-STARK proving and aggregation (`ix prove`), verification (`ix verify`), transparent Endpoint 1 STARK compression (`ix compress`), and 257-byte Merkle margin proofs (`ix margin`).
 
-Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md)).
+Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md); `ix --version` reports `4.34.1|0.5.0` and `ixck --version` reports `ixck [4.34.1|0.5.0]`).
 
 ## 1. Compile a Lean Environment to Ixon
 
@@ -13,6 +13,13 @@ ix compile MyModule --out mymod.ixe
 ```
 
 `mymod.ixe` is a canonical, content-addressed environment with role bindings and certificates attached.
+
+To parse and elaborate a `.ix` frontend source file directly (backed by all 4 `[CERTIFIED]` `IxCCAiur.Frontend.*` circuits) and emit or fail-closed verify an `ElabClaim`:
+
+```sh
+ix elab mymod.ix --out mymod.ixe --claim-out mymod.claim
+ix elab mymod.ix --verify-claim mymod.claim
+```
 
 ## 2. Check Directly with the Standalone Certified Kernel (`ixck`)
 
@@ -73,16 +80,25 @@ What `ix verify` enforces by default:
 
 ## 6. Compress to a Transparent Endpoint 1 STARK
 
-Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` STARK (`IXSTARK6` v3, zero trusted setup):
+Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` (or blinded `v6-zk`) STARK (`IXSTARK6` v3, 1–8 hops, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
 
 ```sh
-# Transparent non-ZK (Protocol v6; 124-bit classical byte-ROM, ideal-sponge QROM)
+# Transparent non-ZK (Protocol v6; 124-bit byte-ROM outer / 123-bit E2E, ideal-sponge QROM)
 SHRUNK=$(ix compress --stark "$ROOT_PROOF")
 ix verify "$SHRUNK"
 
-# Zero-knowledge / hiding by design (Protocol v6-zk)
+# Zero-knowledge / hiding by design (Protocol v6-zk; 123.7b/123b byte-ROM, 1-shard ideal-sponge QROM;
+# Lean-model ROM HVZK proved in CertiFRI, no hiding proof on the Rust prover)
 SHRUNK_ZK=$(ix compress --stark-zk "$ROOT_PROOF")
 ix verify "$SHRUNK_ZK"
+```
+
+For `1..=8`-hop `lean-tiling2-v1` `IXSTARK6` v3 proofs verified against a pinned outer verifying key (for example, an 8-hop ~495 KiB shrunk proof of `Init+Std` or full `Mathlib`, which pure-Lean verifies in ~59–69 ms), pass `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and `--outer-meta-digest`:
+
+```sh
+ix verify "$SHRUNK" \
+  --outer-vk outer.vk --outer-vk-digest <64-hex-blake3> \
+  --outer-meta outer.meta.json --outer-meta-digest <64-hex-blake3>
 ```
 
 Pass `--compact` with `--stark` or `--stark-zk` to select the smaller `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`). Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).

@@ -10,11 +10,11 @@ Joins the Mathlib-free certified Protocol `v6` batch verifier
 with the CLI bridge (`Ix.Cli.PureStarkVerifier`), following the exact pattern of
 `Ix.Cli.TableAdmissionKernel` and `Ix.FormalCompiler`.
 
-In addition to `verifyBatchBytesTensorCapped` (128-bit security floor, active-preprocessed
+In addition to `verifyBatchBytesTensorCapped` (Release 0.5 security floor, active-preprocessed
 parity, Tier-2 tensor challenge cap `kCol + kOpen ≤ 32`), this kernel enforces **exact
 Rust-parity `K`-lane logical row-weight accounting** (`circuitRowWeightFull`,
-`validateWeightedBatchRowsFull`, matching `crates/aiur/src/trace/stark/batch.rs:325-487`
-and `Aiur.Optimized.Vectorize.Plan.weightedRowCount`, Audit Gap `D1-6`):
+`validateWeightedBatchRowsFull`, matching `crates/aiur/src/trace/stark/batch.rs`
+and `Aiur.Optimized.Vectorize.Plan.weightedRowCount`):
 - `1` for preprocessed fixed-table circuits;
 - `K = romLanes w` for vectorized `<ROM:w>` circuits (both segmented `MEMSEG = 16` and
   unsegmented `ROM = 2`, verifying exact lookup count and `mainWidth = 1 + K * (w + 2)`);

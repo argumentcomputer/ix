@@ -3,14 +3,21 @@
 //! Claims and ready joins execute through one bounded queue. Prepared
 //! records go to the next available GPU, draining prepared claims ahead of
 //! joins while claims remain so large host records release promptly without
-//! idling the GPU when tail claims are still executing.
-//! An execution starts only when the record pool admits it: as the fixed
-//! three-per-GPU policy did up to that count, and beyond it by its predicted
-//! record (`admission`), keeping one record share free for executions that
-//! outgrow their predictions. Record reservations follow their storage
-//! through both proving rounds. Under memory pressure executions wait for
-//! capacity; mutual blocking cancels the youngest waiter so the selected
-//! execution can finish.
+//! idling the GPU when tail claims are still executing. When a GPU lane
+//! switches between `Ixvm` claims and `Aggr` joins/roots, it releases retained
+//! device memory (`Backend::release_device_memory`) before switching arenas.
+//!
+//! By default (`exec_jobs == 0`), concurrent executors per GPU are capped at
+//! [`ixon::shard::EXECUTIONS_PER_GPU`] (`3`). An execution starts only when
+//! both the record pool admits it (as the fixed three-per-GPU policy did up to
+//! that count, and beyond it by its predicted record in `admission`, keeping
+//! one record share free for executions that outgrow their predictions) and
+//! the live OS `VmRSS` admission guard (`rss_admits`) confirms `VmRSS +
+//! prediction <= host_limit` (always admitting the first active executor to
+//! prevent deadlock, and skipping synthetic sub-1 GiB test budgets). Record
+//! reservations follow their storage through both proving rounds. Under memory
+//! pressure executions wait for capacity; mutual blocking cancels the youngest
+//! waiter so the selected execution can finish.
 
 pub(crate) mod admission;
 mod checkpoint;
@@ -66,8 +73,10 @@ pub struct Config {
   /// [`record_pool::host::default_budget`].
   pub max_ram_bytes: usize,
   /// A cap on executions per GPU, combined into one process-wide pool of
-  /// executor threads; 0 is the available cores divided among the lanes.
-  /// Memory admission, not this count, decides how many run at once.
+  /// executor threads; `0` defaults to `(cores / lanes).max(1)` capped at
+  /// [`ixon::shard::EXECUTIONS_PER_GPU`] (`3`) per GPU. Predicted memory
+  /// admission and the live OS `VmRSS` guard further bound how many run at
+  /// once.
   pub exec_jobs: usize,
   pub fold: FoldPolicy,
   /// Reuse and publish verified aggregate proofs in the aggregate cache.

@@ -21,10 +21,12 @@ Connects a CertiFRI outer system `sys : System Goldilocks Digest` with fixed tra
 
 Because `Aiur.Tiling.Circuit` constraints and lookups are purely row-local (no `Next` row and no
 `IsFirstRow`/`IsLastRow` selectors), the semantic link (`TilingCircuitSem`, `TilingFixedMatch`) is
-directly expressed over `Aiur.Scalar.Circuit.ArithExpr` and `Aiur.Tiling.Lookup`, and handles both
-field-balance (`OneShardStatementHoldsFieldPlainBase`) and integer-balance
-(`OneShardStatementHoldsPlainBase` via `oneShardStatementHoldsFieldPlainBase_of_plainBase`)
-statements uniformly.
+directly expressed over `Aiur.Scalar.Circuit.ArithExpr` and `Aiur.Tiling.Lookup`, and handles
+transparent field-balance (`OneShardStatementHoldsFieldPlainBase`), transparent integer-balance
+(`OneShardStatementHoldsPlainBase` via `oneShardStatementHoldsFieldPlainBase_of_plainBase`), and
+hiding (`OneShardStatementHoldsFieldPlainFixedBaseZk`) statements uniformly — delivering both
+`EvalFn` and claimed `ObsFn + CallsInROM + ClaimTable + CallsClaimed + FieldArgsBoundedOn (2 ^ 39)`
+consumers (with `tiling2RetainedOkB`).
 
 For Option C (`sys.circuits.size = 1`), `trimmed_padded2_request_ne_zero` proves unconditionally
 that circuit `0` MUST be active in any accepted proof carrying the request claims — no

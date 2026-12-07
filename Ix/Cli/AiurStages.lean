@@ -7,8 +7,9 @@ import MultiStark.Export.TilingExport2
 /-!
 # Compression stages in one process
 
-`ix compress run-stages` runs the compression stages of a manifest
-(`ix-aiur-stages-v1`, `docs/aiur-compression-architecture.md` §8): every
+`ix compress run-stages` runs the legacy pairing compression stages of a manifest
+(`ix-aiur-stages-v1`, see `docs/legacy-pairing.md` and
+`docs/archive/aiur-compression-architecture.md` §8): every
 stage proves in this process, through `rs_stages_*`. The Lean exporters the
 stages need (`wide_export`, `tiling_export2`) run here as well: a task polls
 the stages for export requests and runs the exporter of each in its own dedicated task,

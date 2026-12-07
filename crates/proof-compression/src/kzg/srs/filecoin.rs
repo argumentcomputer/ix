@@ -1,4 +1,12 @@
-//! Authenticated import of Filecoin's stock phase-one `challenge_19`.
+//! Authenticated import of Filecoin's stock phase-one `challenge_19`
+//! (legacy BLS12-381 pairing SRS; unsupported in production — see
+//! `docs/legacy-pairing.md`).
+//!
+//! Because `challenge_19` publishes powers up to `2^28 - 2`, Cheon's attack
+//! (`FILECOIN_CHEON_MAX_DIVISOR`) limits effective classical trapdoor security
+//! to `~113.44` bits (**not** 128 bits), with `0` bits post-quantum security
+//! (Shor). Truncating the local prefix does not mitigate Cheon's attack on the
+//! public ceremony transcript.
 //!
 //! The source pin is the final Golem participant's published BLAKE2b-512 digest:
 //! <https://github.com/arielgabizon/perpetualpowersoftau/blob/master/0018_GolemFactory_response/README.md>.

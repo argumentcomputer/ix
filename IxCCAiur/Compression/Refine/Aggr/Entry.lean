@@ -11,9 +11,10 @@ IxVM key address (bytes `0 … 31`), the verify entry index, the aggregator key 
 `ix_aggr_good`: every execution has the blob, and its calls are good for the digests the blob
 pins (`IxAggrGood`).
 
-`EntryLeaves` holds the two byte readers of the blob the entry uses that are not yet proved
-here: `aggr_read_address` then `aggr_pack_address` on a stream gives the packed words of its
-first 32 bytes; `ProofDeserialize::read_u64` on a stream consumes 8 bytes. -/
+`EntryLeaves` holds the two byte readers of the blob abstracted here (and discharged
+unconditionally in `Refine.Aggr.EntryLeavesClosed`): `aggr_read_address` then `aggr_pack_address`
+on a stream gives the packed words of its first 32 bytes; `ProofDeserialize::read_u64` on a stream
+consumes 8 bytes. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000

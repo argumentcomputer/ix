@@ -62,12 +62,16 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
      AND base-field `TuplesBase` coefficients!).
    - **Transparent & Hiding 1-Shard Outer Compact EP1 (`outerCompact_outerKeyCheck_stdQro61_5`,
      `outerCompact_imported_stdQroFull`, `outerCompact_noFixed_stdQroFull`,
-     `outerCompactZk_outerZkKeyCheck_stdQro61_5`, `outerCompactZk_imported_stdQroFull`):**
-     discharged directly from `OuterCompact.outerKeyCheck` / `OuterCompact.outerZkKeyCheck` (and
-     arbitrary `Profile`, covering both `claims = 1` in `OuterCompact.outerProfile` and `claims = 4`
-     in the compiled outer verifier) across all three outer presets (`balanced`, `fast`, `compact`),
-     yielding `OneShardStatementHoldsFieldPlain` (transparent, pre-adversary fixed-keygen & no-fixed)
-     and `OneShardStatementHoldsFieldPlainFixedZk` (hiding, pre-adversary fixed-keygen).
+     `outerCompactZk_outerZkKeyCheck_stdQro61_5`, `outerCompactZk_imported_stdQroFull`, and
+     pinned-VK `outerCompact_outerKeyCheckPinnedVk_stdQro{Full,61_5}`,
+     `outerCompactZk_outerZkKeyCheckPinnedVk_stdQro{Full,61_5}`):**
+     discharged directly from `OuterCompact.outerKeyCheck` / `OuterCompact.outerZkKeyCheck` (live
+     `fixed`) or `OuterCompact.outerKeyCheckPinnedVk` / `OuterCompact.outerZkKeyCheckPinnedVk` +
+     offline `(hT, hRoot)` (for arbitrary `Profile`, covering `claims = 4` in both
+     `OuterCompact.outerProfile` and the compiled outer verifier `OuterCompiled`) across all three
+     outer presets (`balanced`, `fast`, `compact`), yielding `OneShardStatementHoldsFieldPlain`
+     (transparent, pre-adversary fixed-keygen & no-fixed) and
+     `OneShardStatementHoldsFieldPlainFixedZk` (hiding, pre-adversary fixed-keygen).
    - **Transparent Multi-Shard EP1 (`ep1Balanced_checked_stdQro*`, `ep1Fast_checked_stdQro*`,
      `ep1Compact_checked_stdQro*`):** full-cap (`2^28`) unconditional standard-QRO theorems
      discharged directly from `sys.admissible`, `Admissible.pinningOk`, and `Admissible.mainWidthOk`.
@@ -119,7 +123,8 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
     CMS19). `Goldilocks^3` (`p^3 < 2^192`) cannot clear `100` bits QROM.
   - `ep1-v6-hop4` is the outer shape of the removed Plonkish shrinker (`ab8827bcc0`), kept as a
     concrete multi-shard EP1 shape reference alongside the shipped 1-shard outer compact verifiers
-    (`OuterCompact.outerAccepts` / `outerKeyCheck` / `outerZkKeyCheck`).
+    (`OuterCompact.outerAccepts{,Strict}` / `outerKeyCheck{,PinnedVk}` /
+    `outerZkKeyCheck{,PinnedVk}`).
   - Pairing Endpoints 2 & 3 (BLS12-381 / BN254 KZG+PLONK/Groth16, 0 bits PQ) are outside Release
     0.5 post-quantum scope.
 - Every theorem pinned below depends strictly on `[propext, Classical.choice, Quot.sound]` —
@@ -1531,9 +1536,9 @@ theorem ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond
     hAdvU hψ0 hQ hNv attempt
 
 /-- **Transparent 1-shard outer compact full-cap (`~61.7`-bit) pre-adversary honest classical
-keygen standard-QRO soundness** for ANY profile `P` (covering both `OuterCompact.outerProfile`
-with `claims = 1` and Track C8's compiled outer verifier with `claims = 4`) across all three
-outer presets (`balanced`, `fast`, `ultraZk`). -/
+keygen standard-QRO soundness** for ANY profile `P` (covering arbitrary claim bounds, including
+`claims = 4` in both `OuterCompact.outerProfile` and the compiled outer verifier `OuterCompiled`)
+across all three outer presets (`balanced`, `fast`, `ultraZk`). -/
 theorem outerCompact_imported_stdQroFull
     {P : Profile} (pre : Preset)
     (hpre : pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk)
@@ -1669,9 +1674,9 @@ theorem outerCompact_outerKeyCheck_stdQro61_5
             exact Or.inr ⟨T, rfl, hk⟩
 
 /-- **Hiding 1-shard outer compact full-cap (`~61.7`-bit) pre-adversary honest classical hiding
-keygen standard-QRO soundness** for ANY profile `P` (covering both `OuterCompact.outerProfile`
-with `claims = 1` and Track C8's compiled outer verifier with `claims = 4`) and ANY
-`pre : HidingPreset` (`balanced`, `fast`, `ultra`). -/
+keygen standard-QRO soundness** for ANY profile `P` (covering arbitrary claim bounds, including
+`claims = 4` in `OuterCompact.outerProfile`) and ANY `pre : HidingPreset` (`balanced`, `fast`,
+`ultra`). -/
 theorem outerCompactZk_imported_stdQroFull
     {P : Profile} (pre : HidingPreset)
     {vkBytes : ByteArray} {T : FixedKeygen.FixedTrace Goldilocks}

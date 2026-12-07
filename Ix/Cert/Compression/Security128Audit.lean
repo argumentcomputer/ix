@@ -16,14 +16,19 @@ compression endpoint security profile across the three-endpoint architecture:
    theorem about the shipped shrinker, post-quantum soundness is not established (no theorem
    considers a quantum adversary), and `FriVerifier.friVerifierCircuit_sound` is a gadget
    lemma over an arbitrary `base` circuit, not a proof about Endpoint 1. Production retains
-   32-byte `BLAKE3-256` (`127.71b` classical BCS); retired 48-byte `BLAKE3-XOF48` is excluded
-   from the 64-byte profile due to BLAKE3's 256-bit `cv`.
-2. **Endpoint 2 (`bls12381Plonk` — BLS12-381 KZG + EIP-2537 PLONK):**
-   Exact IETF/EIP-2537 BLS12-381 parameters (`|Fq| ≥ 2^380`, `|Fr| ≥ 2^254`,
-   cofactor `h1 > 1` with **mandatory `G1` prime-order subgroup check**).
-3. **Endpoint 3 (`bn254Plonk` — Retained Pre-Pectra BN254):**
-   Constructively **rejected** on the 128-bit profile (`|Fq| < 2^255 < 2^380`,
-   ~100-bit classical exTNFS security).
+   32-byte `BLAKE3-256` (`127.71b` ideal-sponge classical BCS ceiling; `124b` single-proof /
+   `123b` two-run byte-ROM); retired 48-byte `BLAKE3-XOF48` is excluded from the 64-byte profile
+   due to BLAKE3's 256-bit `cv`.
+2. **Endpoint 2 (`bls12381Plonk` — Legacy BLS12-381 KZG + EIP-2537 PLONK, `--allow-legacy`):**
+   Exact IETF/EIP-2537 BLS12-381 bare-curve bit-length bounds (`|Fq| ≥ 2^380`, `|Fr| ≥ 2^254`,
+   cofactor `h1 > 1` with **mandatory `G1` prime-order subgroup check**). Scope note:
+   `PairingCurve128Ok` checks bare-curve field floors only — the shipped legacy BLS12-381 KZG/PLONK
+   demonstration (`ix legacy`, `--allow-legacy`) is classically limited to **~113.4 bits** by
+   Cheon's attack on the Filecoin `challenge_19` `2^28` trusted setup (NOT 128 bits), and has
+   **0 bits** post-quantum security (Shor's algorithm).
+3. **Endpoint 3 (`bn254Plonk` — Legacy Pre-Pectra BN254, `--allow-legacy`):**
+   Constructively **rejected** on the bare-curve `|Fq| ≥ 2^380` floor (`|Fq| < 2^255 < 2^380`,
+   ~100-bit classical exTNFS security, 0 bits PQ).
 
 Every theorem pinned here depends strictly on standard Lean axioms
 (`propext`, `Classical.choice`, `Quot.sound`) — zero `sorry`, zero custom
@@ -142,7 +147,10 @@ theorem stark128Blake2b512_profile_ok :
     CompressionProfile128Ok .stark128Blake2b512 :=
   v6_positive_128_profiles.1
 
-/-- Endpoint 2 (`bls12381Plonk`) satisfies the 128-bit compression profile. -/
+/-- Endpoint 2 (`bls12381Plonk`) satisfies the bare-curve field-floor predicate
+`PairingCurve128Ok` (`|Fq| ≥ 2^380`, `|Fr| ≥ 2^254`, `G1` subgroup check). Note: the shipped
+legacy BLS12-381 KZG/PLONK demonstration is classically limited to ~113.4 bits by Cheon's attack
+on the Filecoin `challenge_19` `2^28` setup and offers 0 bits post-quantum security. -/
 theorem bls12381Plonk_profile_ok :
     CompressionProfile128Ok .bls12381Plonk := by
   obtain ⟨hfq, hfr, _⟩ := bls12381_field_bounds

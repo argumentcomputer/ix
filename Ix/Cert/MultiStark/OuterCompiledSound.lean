@@ -5,9 +5,12 @@ import CertiFriProofs.P3.VerifyBytesOneShardCompactBits
 /-! # Certified 124-Bit Soundness of the Compiled EP1 Balanced Verifier (`Ix.Cert.MultiStark.OuterCompiledSound`)
 
 Composes the Path 1A semantic equality theorem `OuterCompiled.verifyEp1BalancedCompiled_eq`
-(`verifyEp1BalancedCompiled bs = verifyEp1BalancedSpec bs`) with:
-- `OuterCompact.outerVerify_sound` (`Ix.Cert.MultiStark.OuterSound`), giving CertiFRI's tight
-  random-oracle bound `tightBound 1 NT N SQ Q W`, and
+(`verifyEp1BalancedCompiled bs = verifyEp1BalancedSpec bs`) and its strict companion
+`verifyEp1BalancedCompiledStrict_eq` (`verifyEp1BalancedCompiledStrict bs =
+verifyEp1BalancedSpecStrict bs`, enforcing `Admissible.fixedActiveOk` via
+`OuterCompact.outerAcceptsStrict false "balanced"`) with:
+- `OuterCompact.outerVerify_sound` and `outerVerify_strict_sound` (`Ix.Cert.MultiStark.OuterSound`),
+  giving CertiFRI's tight random-oracle bound `tightBound 1 NT N SQ Q W`, and
 - CertiFRI's 124-bit checked compact single-proof soundness theorems
   `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124`
   (imported key with fixed traces `T`) and

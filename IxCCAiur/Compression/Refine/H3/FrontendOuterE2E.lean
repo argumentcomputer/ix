@@ -6,9 +6,11 @@ import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E
 
 Composes the complete 4-stage proof stack over **ONE shared lazily sampled `ByteAns` random oracle**
 (`frontendOuterJointExp`), connecting Lean surface syntax all the way through `IxonLite`,
-driver-certified compiled `IxVM`, arbitrary-depth recursive aggregation (BOTH compiled aggregator
-AND production fixed-leaf-VK handwritten aggregator `FixedIxvmKey`), and outer STARK compression
-(BOTH transparent `OuterCompact` AND hiding/ZK `OuterZkCompact` `--stark-zk`):
+driver-certified compiled `IxVM`, arbitrary-depth recursive aggregation (compiled aggregator,
+production dynamic-VK handwritten aggregator `MultiStark.aggregateProgram`, and production
+fixed-leaf-VK handwritten aggregator `MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`),
+and outer STARK compression (BOTH transparent `OuterCompact` AND hiding/ZK `OuterZkCompact`
+`--stark-zk`):
 
 1. **Section 1 — Shared-Oracle 4-Stage Joint Experiment, Marginal Reductions & Arithmetic:**
    - `frontendJointFrontAdv`, `frontendJointOuterAdv`, `frontendJointInnerAdv` (with query-bound,
@@ -27,19 +29,19 @@ AND production fixed-leaf-VK handwritten aggregator `FixedIxvmKey`), and outer S
        `workF / 2^124 + workO / 2^123.7 + workI / 2^123 + ∑ κ`
        `≤ (workF + workO + workI) / 2^123 + ∑ κ ≤ max (max workF workO) workI / 2^121 + ∑ κ`.
 
-2. **Section 2 — 4-Stage Transparent `OuterCompact` Headlines (122–123 bits):**
-   - `compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap`
-     (Frontend `verifyElabIxonLitePure` → Compiled `IxVM` → Compiled Aggregator → Transparent `OuterCompact`);
-   - `compiled_frontend_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap`
-     (Frontend `verifyElabIxonLitePure` → Compiled `IxVM` → Production Fixed-VK Handwritten Aggregator
-     `MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure` → Transparent `OuterCompact`).
+2. **Sections 2–3 — 4-Stage Sharded `TopoShardOrdered` Headlines (Transparent 122–123 bits &
+   Hiding/ZK `--stark-zk` 121–123 bits, 6 capstones):**
+   - Transparent `OuterCompact` across compiled aggregator (`compiledLeaf`), production fixed-VK
+     handwritten aggregator (`fixed_ixvm_aggr`), and production dynamic-VK handwritten aggregator
+     (`handwritten_aggr`):
+     `compiled_frontend_outer_compact_{compiledLeaf,fixed_ixvm_aggr,handwritten_aggr}_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap`;
+   - Hiding/ZK `OuterZkCompact` (`--stark-zk`) across all three aggregators:
+     `compiled_frontend_outer_zk_{compiledLeaf,fixed_ixvm_aggr,handwritten_aggr}_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`.
 
-3. **Section 3 — 4-Stage Hiding / ZK `OuterZkCompact` (`--stark-zk`) Headlines:**
-   - `compiled_frontend_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
-     (Frontend `verifyElabIxonLitePure` → Compiled `IxVM` → Compiled Aggregator → `--stark-zk` `OuterZkCompact`);
-   - `compiled_frontend_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
-     (Frontend `verifyElabIxonLitePure` → Compiled `IxVM` → Production Fixed-VK Handwritten Aggregator
-     `FixedIxvmKey` → `--stark-zk` `OuterZkCompact`).
+3. **Section 3B — 4-Stage Multi-Member Shape-16 `Catalog` (`.ixc`) Headlines (4 capstones):**
+   - `FrontendPcdCatalogVSetFails` lifted across transparent `OuterCompact` (`122–123` bits) and
+     hiding/ZK `OuterZkCompact` (`--stark-zk`, `121–123` bits) × both production aggregators:
+     `compiled_frontend_outer_{compact,zk}_{handwritten_aggr,fixed_ixvm_aggr}_catalog_vset_e2e_bits_{122,123}_strict_withCap`.
 
 4. **Section 4 — Mechanical `#guard_msgs` Axiom Audit Fences:**
    strictly `[propext, Classical.choice, Quot.sound]`, zero `sorry`, zero `admit`, zero

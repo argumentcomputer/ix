@@ -6259,7 +6259,7 @@ private theorem TVR_fieldNat_inv_ws {P : Program} {cert : ShapeCert} {feat : Fea
   | irr | w32 | w64 | «enum» _ | data _ | obj => simp [Rep.isFieldNat] at hfn
 
 /-- **Word-capable `case` backward simulation over `EvalExprSplit`** across ALL 9 representations:
-`.irr`, `.nat _`, `.w8`, `.w16`, `.enum _`, `.data _`, `.obj`, AND Wave 1's `.w32` and `.w64`!
+`.irr`, `.nat _`, `.w8`, `.w16`, `.enum _`, `.data _`, `.obj`, `.w32`, and `.w64`!
 Preserves the exact user-call depth `u` on the selected branch expression `be`! -/
 theorem eval_tCaseE_word_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {world : World F}

@@ -10,8 +10,9 @@ use stark_key::security::min_zk_log_degree_for_arity;
 pub const ENVELOPE_MAGIC: &[u8; 9] = b"IXSTARK6\0";
 
 /// Envelope schema version for v3 Lean-compiled Aiur FRI-tailored proofs
-/// (`WideExport` / `lean-wide-v1` or standalone `.ixa` with `OuterFriParams`,
-/// FRI-arity height alignment, and `compact-v1` wire encoding).
+/// (`WideExport` / `lean-wide-v1`, standalone `.ixa` / `compiled-trace-v1`, or
+/// `TilingExport2` / `lean-tiling2-v1` with `OuterFriParams`, FRI-arity height
+/// alignment, and `compact-v1` wire encoding).
 pub const AIUR_WIDE_ENVELOPE_VERSION: u16 = 3;
 
 /// Retired `v5` (`Fp^2`) is rejected fail-closed; only Protocol `v6` (`Fp^3`)
@@ -45,8 +46,9 @@ pub enum AiurLowering {
   /// supplied.
   CompiledTraceV1 = 2,
   /// Goldilocks `TilingExport2` (`ix-tiling-v2-layout-1`) lowering: either
-  /// 4-circuit mixed compact (narrow shard + wide `Blake3::g_function` +
-  /// compact maps/ROMs) or 1-circuit horizontally packed `SingleCircuit`.
+  /// 4-circuit mixed compact (narrow shard + wide `Blake3::g_function` /
+  /// `Blake3::compress_channel_carrier` unit + compact maps/ROMs) or 1-circuit
+  /// horizontally packed `SingleCircuit`.
   LeanTiling2V1 = 3,
 }
 

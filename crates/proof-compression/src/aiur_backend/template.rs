@@ -1,8 +1,8 @@
 //! Narrow template backend for Aiur's compiled per-function circuits
-//! (`docs/aiur-compression-architecture.md`; soundness obligations in
-//! `docs/aiur-template-backend.md`). The layout comes from the verified Lean
-//! tiling pass ([`v2::lean`]); [`v2::Backend`] builds the narrow circuits and
-//! places the witness.
+//! (`docs/archive/aiur-compression-architecture.md`; soundness obligations in
+//! `docs/archive/aiur-template-backend.md`). The layout comes from the verified
+//! Lean tiling pass ([`v2::lean`]); [`v2::Backend`] builds the narrow circuits
+//! and places the witness.
 
 pub mod v2;
 
@@ -34,7 +34,9 @@ where
   multi_stark::config::PcsData<SC>: 'static,
 {
   let (mut system, pk) = if shared.iter().any(Option::is_some) {
-    return Err("shared fixed slots are not supported on pinned multi-stark".into());
+    return Err(
+      "shared fixed slots are not supported on pinned multi-stark".into(),
+    );
   } else if retain {
     System::new(config, inputs)
   } else {

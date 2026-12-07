@@ -1,7 +1,17 @@
 # EP1 bridge: from the certified binary to CertiFRI soundness
 
-**Status: design and Route D implementation (`IxCCCorrect.Ep1Bridge`).** This is
-lane L7 of the EP1 bridge: PLAN P5, the paper half of P4, and decision D5.
+**Status (Release 0.5.0, Lean `4.34.1`): Route D implemented (`IxCCCorrect.Ep1Bridge`)
+with standalone certified EP1 STARK verifier ELF (`34.76 ms` median) & `ixcc check-cert --stdin`.**
+The byte-input `--exe --stdin` stack (`X86.Exe.Bytes`, `Recheck.Bytes`,
+`Recheck.Rc.BytesReplay`, `Exe.Bytes.Kept`, `VerifySoundStdin`, `VerifySoundStdinA`,
+`ixcc check-cert --stdin`), Route D byte-root bridge
+(`IxCCCorrect.Ep1Bridge.{endToEnd_bytes_of,endToEnd_bytes_of_verifySoundStdin,endToEnd_bytes_of_verifySoundStdinA,endToEnd_bytes_of_decided}`),
+and the Path 1A compiled EP1 balanced outer verifier + 124-bit `E_thm` soundness
+corollaries (`Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled`,
+`OuterCompiledSound.verifyEp1BalancedCompiled_sound_bits_124_ep1`, and
+`OuterTiling2Sound` Route D corollaries) are implemented and axiom-fenced
+(`0` native externs, `[propext, Classical.choice, Quot.sound]` only). Sections
+below preserve the original Route D design record and gap analysis.
 
 The goal is a machine-checked chain:
 

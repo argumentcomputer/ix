@@ -41,7 +41,7 @@ open IxCC.AiurBackend.TypedGadgets
 
 /-! ## Section 10b: Full Word-Core & `bigCompat` Predicates, All-9-Rep Coercions, Primitives & `tCaseE` -/
 
-/-- Re-export of Wave 1's full word-capable lowered world (`TypedLoweredWorld` + `.u32`/`.u64`
+/-- Re-export of the full word-capable lowered world (`TypedLoweredWorld` + `.u32`/`.u64`
 library contracts + `U64ExtraContracts` for `UInt64::{from_fields, add, eq}`). -/
 abbrev TypedWordWorld {F : Type} [Field F] [DecidableEq F] := WordSupport.WordWorld (F := F)
 

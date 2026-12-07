@@ -1,16 +1,3 @@
-/-
-  `ix aggregate --ixc` and `ix verify --aggregate --ixc`: join the aggregate
-  roots of a `.ixc` catalog's members, which may come from different Lean
-  toolchains and so carry different role bindings, into one root
-  (`Aggr.catalogPlan`), and verify that root against the catalog.
-
-  A member's statement is the unconditional `CheckEnv` claim its own
-  aggregate root states (`ix aggregate --ixe --ixes --binding-proof`):
-  validating the member's binding, over its piece's constants. It is the
-  canonical claim of the piece (`ix verify --aggregate --ixe`), or, when the
-  catalog directory holds `<label>.ixes` beside the piece, the claim of the
-  aggregate of that shard manifest (`ix verify --aggregate --ixe --ixes`).
--/
 module
 public import Cli
 public import Ix.Aggr
@@ -23,6 +10,18 @@ public import Ix.Cli.StarkShrinker
 public import Ix.Cli.ClaimPolicy
 public import Ix.IxVM.ClaimHarness
 public import Ix.Store
+
+/-! # Catalog Proof Aggregation & Verification (`Ix.Cli.CatalogAggregate`)
+
+Implements `ix aggregate --ixc` and `ix verify --aggregate --ixc`: joins the aggregate
+roots of a `.ixc` catalog's members (which may come from different Lean toolchains and carry
+different role bindings) into one `Catalog` root (`Aggr.catalogPlan`), and verifies either
+an `IXAGGR2` aggregate root or an `IXSTARK6\0` v3 shrunk STARK wrapping that catalog root
+(including compiled-IxVM and pinned-VK `--stark-zk` / `1..=8`-hop `lean-tiling2-v1` routes).
+
+Each member's statement is the unconditional `CheckEnv` claim its own aggregate root states
+(`ix aggregate --ixe --ixes --binding-proof`): the canonical claim of the piece
+(`ix verify --aggregate --ixe`), or the claim of `<label>.ixes` when present beside the piece. -/
 
 public section
 

@@ -6,20 +6,21 @@ import IxCCAiur.IxonSchedule
 /-! # `ixcc-aiur`
 
 ```text
-ixcc-aiur CLOSURE.ixe EQUATIONS.json [--root NAME] [--args N,N,…] [-o PACKAGE.ixa] [--stats]
+ixcc-aiur CLOSURE.ixe [--equations EQUATIONS.json] [--preset ixvm] [--root NAME]
+  [--args N,N,…] [-o PACKAGE.ixa] [--stats] [--certified-build | --uncertified]
+  [--params-entry | --no-params-entry] [--row-cap N] [--schedule SCHEDULE.json]
 ```
 
-Takes one root of a closure through the front half (`Recheck.runFir`), the
-lowering and Formal Aiur's preparation; evaluates the world check on the
-prepared source (`World.checkWorld`, the hypothesis of the theorems in
-`IxCCAiur.Claim`); evaluates the root on the `Nat` arguments at Fir and on
-Aiur's evaluator; and, when the check holds and the two observations agree,
-writes the execution package for that invocation (`Driver.package`).
-`--stats` prints the compiled chips. With several roots, `--root` selects
-one; the entry is export 0 of what is selected.
+Compiles a root of an Ix closure through the certified front half (`Driver.frontCertified` /
+`Recheck.runFir`), typed/BigNat lowering, and Formal Aiur preparation, enforcing the certified
+build gate by default (`CertifiedBuild.evaluateCertifiedCutoverChecks` for `--params-entry` /
+`--preset ixvm`, or `evaluateGeneralCertifiedChecks` for general closures; pass `--uncertified`
+explicitly to opt out). When `--args` are supplied, evaluates the root at FIR and on Aiur's
+evaluator to check agreement before writing the `.ixa` execution package (`Driver.package`).
+`--stats` prints the compiled chips. With several roots, `--root` selects one; the entry is
+export 0 of what is selected.
 
-It proves nothing itself: the package goes to the Rust host
-(`cargo run --release -p aiur --features parallel --example ixcc_prove`). -/
+Proving itself runs in the Rust host (`crates/aiur` / `ix prove`). -/
 
 open IxCC IxCC.AiurBackend
 
@@ -43,7 +44,7 @@ structure Options where
   bigNatProofFragment : Bool := false
   recursiveEntry : Bool := false
   aggrEntry? : Option AggrStreamABI.Entry := none
-  /-- Retired `--params-stream-entry` ABI (replaced by certified `--params-entry`, `H-1`).
+  /-- Retired `--params-stream-entry` ABI (replaced by certified `--params-entry`).
   Parsed only so `run` can reject it fail-closed with exit code 1 and migration guidance. -/
   paramsStreamEntry : Bool := false
   preset? : Option String := none
@@ -98,7 +99,7 @@ structure Options where
   constFold : Bool := false
   embeddedMeta : Bool := true
   certifiedCompile : Bool := false
-  /-- Certified-by-default (`B-5`): `true` unless the caller explicitly opts out via `--uncertified`. -/
+  /-- Certified-by-default: `true` unless the caller explicitly opts out via `--uncertified`. -/
   certifiedBuild : Bool := true
   certifiedBuildExplicit : Bool := false
   uncertified : Bool := false
@@ -153,7 +154,7 @@ def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlot
   | _ => none
 
 /-- Record a named CLI option preset (resolved order-independently in `finalizeOptions`):
-- `ixvm`: certified by default (`B-5`: `--params-entry`, default `--fuel-erase-min 2^61`, unfused,
+- `ixvm`: certified by default (`--params-entry`, default `--fuel-erase-min 2^61`, unfused,
   `constFold=false`, `certifiedWordPrimsOnly=true`, passthrough `IxVM::verify_claim` alias).
   Combine with `--uncertified` (before or after `--preset ixvm`) to select the legacy uncertified
   IxVM benchmark preset (`--inline-fuse --const-fold --assert-ok`, stamped `certified_build: false`). -/
@@ -168,7 +169,7 @@ def parseNats (s : String) : Except String (List Nat) :=
     | some n => .ok n
     | none => .error s!"not a natural number: {w}"
 
-/-- Resolve post-parse certified-by-default (`B-5`) and preset options order-independently:
+/-- Resolve post-parse certified-by-default and preset options order-independently:
 - Default (`certifiedBuild = true`, `!uncertified`):
   - `--preset ixvm` or explicit `--certified-build` (without `--no-params-entry`) selects the
     certified `--params-entry` IxVM cutover pipeline (`--preset ixvm` defaults `fuelEraseMin` to

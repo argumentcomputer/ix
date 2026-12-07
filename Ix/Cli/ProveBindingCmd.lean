@@ -1,16 +1,3 @@
-/-
-  `ix prove-binding <ixe>`: prove the `binding` claim for an environment's
-  role binding: the table binds every role and each bound constant meets its
-  specification in this specification set.
-
-  The claim depends only on the specification digest and the table's hash,
-  so one proof serves every aggregate over that binding (in practice one per
-  toolchain). Its claims assume the binding (`ix prove --ixes
-  --assume-binding`, `ix prove --lanes --binding-proof`), and the aggregate
-  controller joins this proof once, at the root, to discharge that condition
-  (`ix aggregate --binding-proof`). The claim is proven like any other single
-  claim, on the prover library (`FormalAiur.one`).
--/
 module
 public import Cli
 public import Ix.Cli.FormalAiur
@@ -19,6 +6,15 @@ public import Ix.ClaimContext
 public import Ix.IxVM.ClaimHarness
 public import Ix.Ixon
 public import Ix.Store
+
+/-! # `ix prove-binding`: Role-Binding Claim Prover CLI
+
+Proves the `binding` claim for an `.ixe` environment's role binding (showing the table binds
+every role and each bound constant meets its specification in this specification set).
+Because the claim depends only on the specification digest and table hash, one proof serves
+every aggregate over that binding (`ix aggregate --binding-proof`, `ix prove --lanes
+--binding-proof`, or `ix verify --binding-proof`). Supports both handwritten and
+`--ixvm-compiled` IxVM artifacts. -/
 
 public section
 

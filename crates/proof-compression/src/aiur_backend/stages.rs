@@ -1,4 +1,11 @@
-//! The compression stages, run in one process.
+//! Legacy pairing compression stages, run in one process (`ix legacy run-stages`).
+//!
+//! **Legacy pairing disclaimer (unsupported in production):** BN254 (`~100`b
+//! classical exTNFS / `0`b PQ) and BLS12-381 (`~113.4`b classical limited by
+//! Cheon's attack on Filecoin `challenge_19` `2^28 - 2` setup — **not**
+//! 128-bit — and `0`b PQ) stages are academic demonstrations only
+//! (`docs/legacy-pairing.md`). Production compression uses transparent
+//! Endpoint 1 STARK shrinking (`ix compress --stark` / `--stark-zk`).
 //!
 //! The pipeline is data: a manifest (`ix-aiur-stages-v1`) lists the stages,
 //! each one of the stage kinds below with the setup products it reads and
@@ -24,7 +31,8 @@
 //!
 //! The stage kinds, named after what each stage does:
 //! - `fri`: the Goldilocks FRI wrap of the aggregate root;
-//! - `fri-verifier`: CompressGL, the FRI verifier over BN254, with a KZG proof;
+//! - `fri-verifier`: CompressGL, the FRI verifier over BN254 or BLS12-381, with
+//!   a KZG proof;
 //! - `kzg-verifier`: the fixed-key narrow stage, which verifies CompressGL's
 //!   KZG proof;
 //! - `plonk`: the terminal KZG verifier, proved with native Rust (+ Ix-CUDA)

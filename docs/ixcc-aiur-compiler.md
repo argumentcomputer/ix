@@ -1,17 +1,17 @@
 # Certified Lean-to-Formal-Aiur Compiler (`IxCCAiur`), Single-Source `IxVM` & Multi-Endpoint Compression
 
-Status: current, 2026-12-02 (compiled `IxVM` is shipped as an experimental,
-non-default target; hand-written `IxVM` remains the default certified verifier —
-see §6 *Current Verification Status & Known Gaps*).
+Status: Release 0.5.0, 2026-12-07 (single-source compiled `IxVM` is shipped opt-in
+via `--ixvm-compiled`; hand-written `IxVM` remains the default pinned verifier in
+`tools/formal-aiur.keys` — see §6 *Current Verification Status & Scope Boundaries*).
 
 This document describes the architecture, soundness chain, frontend contract,
-certified optimization passes, single-source `IxCK` → `IxVM::verify_claim`
-compilation, multi-endpoint compression pipeline, and measured CPU performance
-of `IxCCAiur` and its certified `SingleCircuit` (Endpoint 1) and `BLS12-381`
-(Endpoint 2) extensions.
+certified optimization passes, single-source `IxCK` → `IxVM::verify_claim` and
+4/4 certified Frontend compilation, multi-endpoint compression pipeline, and
+measured CPU performance of `IxCCAiur` and its certified `SingleCircuit`
+(Endpoint 1) and legacy pairing (`BLS12-381` / `BN254`) extensions.
 
 Package-level CLI and module reference: [IxCCAiur/README.md](../IxCCAiur/README.md).
-Existing L3 BN254 pipeline architecture: [aiur-compression-architecture.md](aiur-compression-architecture.md).
+Archived L3 BN254 pipeline architecture: [archive/aiur-compression-architecture.md](archive/aiur-compression-architecture.md).
 
 ---
 
@@ -98,7 +98,7 @@ CI job.
 | Certified optimizers | `InlineFuseProof` (sharing-aware inlining, let-flattening, peephole, dead-fn pruning), `PartialEvalProof` (heap-dereferencing partial evaluation), `FieldLowerProof` (native `Field` intrinsic lowering across Goldilocks / BN254 / BLS12-381), `GuessLowerProof` (Tier-2 non-deterministic witnesses) |
 | Compression & IxVM I/O / ABI | `Blake3Spec` (24 standalone `EvalFn` contracts), `WitnessIO.{starkIo_read_channel_sound,kzgIo_read_stream_sound,ixvmIOWorld_of_check,ixvmIOWorld_of_blake3,ixvmIo_read_claim_sound,ixvmIo_read_info_sound,ixvmIo_read_tag_sound,ixvmIo_read_stream_sound,streamToDataByteList_sound,dataByteListToStream_sound,witness_stream_exists,witness_wrapper_sound,witness_wrapper_assertOk_sound}`, `CompressionIntrinsics.{bls12381_emulated_product_bound,bls12381_emulated_reduction_bound,lowerCompressionOps_plain,aliasEntry_sound,aliasEntry_sound_of_check}` |
 | Artifact certificates | `CompiledCert.{Cert,TypedCert,AliasedTypedCert}` (`AliasedTypedCert.{evalFn_alias_of_checkMemo,accepted_assertOk_nat}`) composing `IxCCAiur` with `Aiur.Audit` |
-| Single-source `IxCK` → `IxVM` bridge (experimental) | `IxCCAiur.IxVM.Soundness.{entryCheckSlice_acceptsRef,entryCheckSlice_strongModel,entryCheckSlice_no_proof_of_False,entryCheckSlice_no_proof_of_Empty,typedCert_ixvm_slice_sound,aliasedTypedCert_ixvm_slice_sound}` (diagnostic-slice bridges over `CompiledCert` + `IxCK`; provisional full `verifyClaim` scaffolds do not yet bind `env` to the public claim digest `d` and are tracked in §6 *Current Verification Status & Known Gaps*) |
+| Single-source `IxCK` → `IxVM` & 4/4 Frontend E2E | `IxCCAiur.IxVM.{PureVerify,VerifySemantics,AxiomsTreeSemantics,PartitionGlue,CompiledVerifyBridge,CompiledChain,CompiledDriverBridge,CompiledEndToEnd}`, `IxCCAiur.Frontend.CompiledEndToEnd` (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`), and the 171-root `Refine.H3.CompiledIxVMClosureManifest` (`CompiledIxVM128`, `CompiledIxVMAggrE2E`, `CompiledIxVMOuterE2E`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendOuterE2E`, `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, `CompiledIxVMDlcWitness`, `CompressWrapMultiHopE2E`, `CompiledIxVMQrom`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, up to `MAX_AIUR_HOPS = 8` — see §6) |
 | Circuit-level passes | `Aiur.Optimized.{DegreeBudget,Split,Vectorize}`, `Aiur.Tiling.{SingleCircuit,VectorRom,BLS12381}`, `Aiur.Plonk.BLS12381` |
 
 ### Certified-by-default `ixcc-aiur` CLI (`B-3`, `B-5`)
@@ -109,11 +109,13 @@ CI job.
   `Driver.frontGrounded` / `Driver.frontAutoGrounded`), forbid `opaqueByValue`/`.csimp`/`.guess`/
   `.array`/`.limb`/uncertified `.word` entries, evaluate `CertifiedBuild.evaluateGeneralCertifiedChecks`,
   and compile with `Aiur.Trace.compileAndReplayParCertified` (`ArtifactValid`) + `checkStaticHfuel55`.
-- `--preset ixvm` also runs certified by default (`--params-entry`, `--fuel-erase-min >= 2^55`,
-  unfused, `constFold=false`, `certifiedWordPrimsOnly=true`, passthrough `IxVM::verify_claim` alias).
+- `--preset ixvm` also runs certified by default (`--params-entry`, default `--fuel-erase-min 2^61`
+  matching the full Goldilocks `rowCap = 2^39` ceiling — policy floor `>= 2^55`, unfused,
+  `constFold=false`, `certifiedWordPrimsOnly=true`, passthrough `IxVM::verify_claim` alias).
+  The retired `--params-stream-entry` ABI is rejected fail-closed.
 - Every pin JSON (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) records `certified_build`,
-  `certified_artifact`, `ground_check_ok`, `shape_ok`, `shape_canon_ok`, `package_blake3`, and
-  `program_blake3`.
+  `certified_artifact`, `ground_check_ok`, `shape_ok`, `shape_canon_ok`, `package_blake3`,
+  `program_blake3`, and `row_cap`.
 - Benchmarks, wide fields (`--field bn254|bls12-381`), `--inline-fuse`, `--const-fold`,
   `--enable-guesses`, `--partial-eval`, `--field-lower`, `--auto-vectorize`, and experimental
   structured stream entries require passing **`--uncertified`** explicitly (stamping
@@ -418,148 +420,94 @@ assertions across 1,199 production modules):
   verifies compiled `IxVM` artifacts exported via `wide_export --goldilocks
   --single-circuit --pow2-rows`.
 
-### Current Verification Status & Known Gaps (Compiled `IxVM`)
+### Current Verification Status & Scope Boundaries (Release 0.5.0)
 
 Hand-written `IxVM` (`IxVM/` + `IxVMRefinement.Endpoint.ComposedResidual.circuitComposed`)
-remains the **default certified verifier** (`tools/formal-aiur.keys`,
-`verifying_keys.rs`). Single-source compiled `IxVM` (`IxCCAiur/IxCCAiur/IxVM/`)
-is shipped **opt-in / non-default** while the following verified soundness,
-behaviour-parity, and performance gaps are closed:
+remains the **default pinned verifier** in `tools/formal-aiur.keys` and `verifying_keys.rs`.
+Single-source compiled `IxVM` (`IxCCAiur/IxCCAiur/IxVM/`) is shipped **opt-in** via
+`--ixvm-compiled` (with explicit `--ixvm-compiled-digest` / `--ixvm-compiled-vk-digest` pins
+unless `--dev-keys`).
 
-- **What is proved and hardened today:**
-  - The additive `IxCK` fast-checker, binding witness, pure-Nat UTF-8 decoder,
-    and partition-coherence theory (`IxCK/Kernel/{Env,Checker,Verify,Binding,Model}/`)
-    carry top-level soundness theorems under `[propext, Classical.choice, Quot.sound]`
-    only — including `checkDeclsTrieFinalWithFinal_envModelT`
-    (`IxCK/Kernel/Verify/Cached/FinalRef.lean`), `partition_glued_model_sound`
-    (`IxCK/Kernel/Model/PartitionCoherence.lean`), and the synthetic 108-role
-    `Binding` witness (`IxCK/Kernel/Binding/Witness.lean`) — guarded by all 11
-    `IxCK` `leanchecker` audit roots in the `certified-kernel` CI job
-    (`.github/workflows/ci.yml`: `Roots`, `RebaseAudit`, `SilentAudit`,
-    `IndexedAudit`, `TrieAudit`, `FinalAudit`, `DeclWeakenAudit`,
-    `PartitionAudit`, `Utf8NatAudit`, `Binding.Audit`, `Admission.Audit`).
-  - Individual `IxCC` and `IxCCAiur` compiler passes (`BigNatWholeProof`,
-    `BigNatChainBridge`, `ParamsEntrySound`, `BoundSound`,
-    `CodecBytesBoundSound`, `InlineFuseDriverBridge`, `IxVMCertChain`), `Aiur`
-    optimizer rewrites (including `Builtin.ptrEq` soundness and per-chip
-    `ArtifactValid` degree budgets), compiled-leaf aggregation theorems
-    (`Ix.Cert.Aggr.CompiledLeaf`, `IxVMCertChain.ixvmC_aggregated_root_sharded_model`),
-    and precompile chip contracts are proved and fenced with `#guard_msgs`
-    `#print axioms`, and configured for full-closure `Scripts/KernelReplay.lean`
-    in CI.
-  - **Verifier-boundary hardening:**
-    - `Scripts/VerifyMultiStark.lean` calls the proved zero-residual entrypoint
-      `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped`
-      (`Ix/Cert/MultiStark/Verifier.lean:425`, proved at
-      `Ix/Cert/MultiStark/VerifierRefinement/Batch.lean:510`) on its default
-      CLI path and enforces `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`)
-      even when explicit test-harness waivers (`--allow-below-floor`,
-      `--allow-inactive-prep`) are passed.
-    - `IxCCAiur.IxVM.RuntimeAudit` (`IxCCAiur/IxCCAiur/IxVM/RuntimeAudit.lean`,
-      built as a library root in `IxCCAiur/lakefile.toml`) enforces compiled-IR
-      runtime-closure audits (`partial`/`unsafe`/`@[extern]`/`implemented_by`/
-      `@[csimp]`) rooted at `IxCCAiur.IxVM.verify` (`PureVerify.lean`),
-      `IxCCAiur.IxVM.Entry.{verifyContains, verifyReveal, verifyClaim}`, and
-      `IxCC.AiurBackend.Driver.lowerTyped` (zero project `@[extern]`, zero
-      `Blake3.Rust`/`Aiur.Trace.FFI`/`Aiur.Execution.FFI`, zero `assumed`
-      substitutions), plus module-level axiom bounds across all five compiled-`IxVM`
-      source modules (`Wire`, `IxonWire`, `ClaimVerify`, `PureVerify`, `Entry`).
-- **Open verifier soundness & behaviour-parity gaps (in `IxCCAiur/IxCCAiur/IxVM/ClaimVerify.lean` & `PureVerify.lean` vs. hand-written `IxVM`):**
-  - *Orphan recursor under assumption trees (D2′ — production soundness gap):*
-    `isAssumedOrOrphanRecCircuit` routes an owned standalone, `muts`, or inline
-    recursor whose major inductive block lies in `st.assumedSet` through
-    `stepAssumedAtCircuit`, installing it from its own stored type and rules
-    (`buildAssumedStandaloneRecCisCircuit`) without comparing it against the
-    recursor generated by the assumed inductive (unlike hand-written
-    `IxVM/IxVM/Source/KernelCheck.lean` `check_recursor_member`). Because an
-    orphan recursor is not in `st.assumedSet`, it can even be accepted as the
-    claim's own target, breaking the partition theorem until checked against the
-    generated recursor or rejected.
-  - *Unenforced edges out of checked constants (`V1`–`V4`, D1):* "assumed" is
-    decided as outside the owned/advice sets, and assumption-tree membership is
-    consulted only on enforced edges. Four edge classes out of checked
-    constants currently bypass enforcement — (`V1`) implicit dependencies under
-    `CheckEnv`, (`V2`) dependencies of evidence proofs, (`V3`) dependencies of
-    the advice-named recursor family record, and (`V4`) dependencies of
-    Channel-7 advice records themselves — allowing checked constants (including
-    modelled-recursor justifications) to depend on unchecked non-leaf
-    constants.
-  - *`Binding` role-table completeness & equation bridge (D5):* `ClaimVerify.lean`
-    and `PureVerify.lean` now enforce `allRolesBoundB rt` (verifying that all
-    108 roles are bound in `rt.bound`), and `IxCK.Kernel.Binding.Witness` proves
-    non-vacuity of the 108-role binding fold. Wiring `allRolesBoundB` plus
-    `checkRoleEquationsPure` unconditionally to `PrimEqnEnv` / `PrimEnableValid`
-    without residual side conditions remains tracked.
-  - *`Eval` congruence proof (D6):* `checkEvalEnvPair` now compares types and
-    normal forms with strict `exprEqFO` (`IxCK/Kernel/Checker/EqFast.lean`)
-    rather than annotation-erasing `exprErasePwEqFO`; the semantic congruence
-    proof connecting `evalNfFuel` to kernel `DefEq` remains tracked.
-  - *Standalone recursor without assumption tree (D2) and owned projections:*
-    an owned standalone recursor emits no declaration at its own position and
-    is checked only if picked up by its inductive block, with no post-run check
-    that every claim seed was stored in the environment; owned projections of
-    assumed blocks similarly emit no check of the projection member itself.
-  - *Partition coherence — circuit-to-kernel alignment (`K1`–`K5`) & assumed
-    safety:* `IxCK.Kernel.Model.PartitionCoherence` (`partition_glued_model_sound`,
-    audited in `IxCK.Kernel.Audit.PartitionAudit`) establishes the kernel-side
-    theorem-blind partition coherence and multi-leaf gluing theory, but the
-    circuit-side assumed-constant builders in `ClaimVerify.lean` / `PureVerify.lean`
-    still need full alignment on five-kind store coherence, assumed safety /
-    inert-role checks (`collectAssumedNodeCircuit`), leaf-local modelled-block
-    keys, and a theorem gluing circuit leaf acceptance to `PartitionCoherence`.
-  - *Validators, native-op equations, and unspecified claim fields:* validators
-    3 and 4 are treated alike (native-op `Int`/`BitVec`/`String` equations are
-    not yet derived unconditionally from `verifyBindingStore` in the semantic
-    bridge), and axioms-tree leaves / `eval_root` (validators 10 and 11) are
-    not yet validated or explicitly rejected.
-- **Open soundness-chain & compiler-pipeline gaps (relative to hand-written `ComposedResidual`):**
-  - *Theorem subject vs. compiled production entry:* `PureVerify.lean` now
-    defines the pure parameter-taking verifier `IxCCAiur.IxVM.verify` over
-    `VerifyParams` using real `Blake3.Pure`, and `IxVMCertChain` is stated over
-    `PureVerify.verify` (with `IxCCAiur.Translate.PureVerifyBridge` providing
-    the translator agreement bridge). However, `Wire.lean` still retains the
-    placeholder `blake3Hash := id` / one-byte IO stubs for the older streaming
-    `Entry.verifyClaim` path, `IxCCAiur.IxVM.Soundness`'s diagnostic-slice
-    `verifyClaim` scaffold still does not bind `env` to the public claim digest
-    `d`, and the production `--preset ixvm` driver still compiles
-    `Entry.verifyClaim` rather than `PureVerify.verify` behind `ParamsEntrySound`.
-  - *End-to-end semantic & driver-pass composition:* individual pass theorems
-    now exist (`BigNatWholeProof`, `BigNatChainBridge`, `ParamsEntrySound`,
-    `BoundSound`, `CodecBytesBoundSound`, `InlineFuseDriverBridge`,
-    `IxVMCertChain`), and the direct Lean-to-`IxCC.Src` translator
-    (`IxCC/IxCCTranslate/` + `IxCCAiur.Translate.PureVerifyBridge`) closes the
-    front-end agreement bridge on `PureVerify.verify`. Remaining integration
-    gaps include discharging the semantic step from `PureVerify.verify = 1` to
-    claim acceptance (`VerifySemantics`), wiring the production driver's exact
-    pass chain (removing uncertified passes or proving them, composing
-    `BigNat` + precompile + `InlineFuse` + `compileAndReplayPar` checks into a
-    single certified build path with an emitted manifest), and closing the
-    remaining `Eval`/`Binding`/`PartitionCoherence` hypotheses.
-  - *Completeness, key derivation, and aggregation:* six `Aiur` completeness
-    statements remain narrowed to `ptrEqFree` programs. Compiled-leaf
-    aggregation theorems now exist in `Ix.Cert.Aggr.CompiledLeaf` and
-    `IxVMCertChain.ixvmC_aggregated_root_sharded_model`, while production
-    verifying-key pins (`tools/formal-aiur.keys`, `verifying_keys.rs`) and the
-    default 128-bit CI fixture remain pinned to hand-written `IxVM`.
-- **Open performance & full-corpus measurement gaps:**
-  - Single-variant targets (`verifyContains.ixa`, `verifyReveal.ixa`) demonstrate
-    ABI, `CompressWrap`, and negative-control wiring, but full-corpus
-    `verifyClaim` sweeps are currently slower than hand-written `IxVM`
-    (approximately `1.7×` on Init+Std and `2.1–2.2×` on Mathlib in eager mode,
-    with `~1.76×` prove time plus execution overhead on initial GPU runs, driven
-    by eager loading, higher Mathlib unfolding counts, `Std.Time` `Int`/`Rat`
-    cliffs, and `~2.7×` circuit count) and still have remaining Mathlib
-    completeness failures (`Muts` recursor synthesis and shard-level edge cases)
-    plus `Std.Time` RSS cliffs.
-  - Switching compiled `IxVM` to default is gated on closing the soundness
-    chain above, restoring full behaviour parity, and passing interleaved
-    full-corpus Init+Std (153 shards) and Mathlib (1,024 shards) GPU wall-clock
-    and RSS benchmarks with zero compiled-only rejections and single-pass
-    production execution.
+- **Closed verifier, semantic, compiler, and end-to-end proof stack (Release 0.5.0):**
+  - *Additive `IxCK` fast-checker & audits:* `IxCK/Kernel/{Env,Checker,Verify,Binding,Model}/`
+    carry top-level soundness theorems under `[propext, Classical.choice, Quot.sound]` only —
+    including `checkDeclsTrieFinalWithFinal_envModelT`, `partition_glued_model_sound`, and the
+    108-role `Binding` witness — guarded by all 11 `IxCK` `leanchecker` audit roots in the
+    `certified-kernel` CI job.
+  - *Pure `VerifyParams` `IxVM` verifier (`PureVerify.lean`, `VerifySemantics.lean`,
+    `AxiomsTreeSemantics.lean`, `PartitionGlue.lean`):* `IxCCAiur.IxVM.verify` runs over
+    `VerifyParams` with real `Blake3.Pure` (zero IO placeholders), closing `D2′` orphan
+    recursors, `V1`–`V5` assumed-edge/unsafe/inert-role checks, `D2` `seedsStored`, `D5`
+    108-role `allRolesBoundB` + `checkRoleEquationsStrictFO` + unconditional
+    `PrimEqnEnv`/`PrimEnableValid`, `D6` strict `exprEqFO`, and `K1`–`K5` assumed-block
+    coherence, with byte-tied `VSet.{u}` `no-False` and `TopoShardOrdered` sharded multi-leaf
+    gluing (`Ix.Cert.Aggr.CompiledLeaf`). Under `--preset ixvm`, `ixcc-aiur` compiles via
+    certified `--params-entry` with default `fuel_erase_min = 2^61` at `rowCap = 2^39`
+    (`shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok`), and live verification enforces C6-weighted
+    `row_cap` pins (`batchProofShardRowSum`, `check_proof_row_cap_weighted`) plus the fail-closed
+    `2^39` aggregator guard (`checkAggregatorRowCapHfuel`).
+  - *Certified Frontend 4/4 circuits (`IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean`):*
+    all four pure `VerifyParams` frontend circuits (`verifyParsePure`, `verifyElabPure`,
+    `verifyElabStxPure`, `verifyElabIxonLitePure`) have zero-`hDepth` 124-bit single-run
+    certified soundness, and `verifyElabIxonLitePure` composes into 123-bit
+    `Frontend → IxonLite → Compiled IxVM → VSet.{u}` and 4-stage outer STARK E2E theorems.
+  - *171-root `CompiledIxVMClosureManifest` (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`,
+    `53,551` lines / `53,548` constants, SHA-256 `fea2836a...`, `[propext, Classical.choice, Quot.sound]` only):*
+    - **Leaf & Aggregation (`CompiledIxVM128`, `CompiledIxVMAggrE2E`):** 124b single-run / 123b
+      two-run `VSet.{u}` `no-False` and 123b arbitrary-depth aggregation PCD (both dynamic-VK
+      `handwritten_aggr` and `fixed_ixvm_aggr`) across `sharded_topoOrdered`, Shape-16 `Catalog`,
+      Shape-17 `DynamicLink`, and Shape-18 `LinkedCheckEnv`.
+    - **Constructive Multi-Hop Outer Compression (`CompiledIxVMOuterE2E`,
+      `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`, `CompiledIxVMDlcOuterE2E`,
+      `CompressWrapMultiHopE2E`, `StarkShrinkNarrow{,CompressWrap,FixedHop}Refines`):**
+      bridge-free 3-stage multi-hop `LeanTiling2V1` E2E (`120` capstones in
+      `ConstructiveMultiHopAllShapesE2E` across all 4 production root shapes × 2 aggregators ×
+      `{multihop, 4hop, 8hop}` up to `MAX_AIUR_HOPS = 8` × 5 modes including transparent,
+      pinned-VK `--stark-zk`, and heterogeneous chains), `48` Shape-17/18 outer capstones
+      (`CompiledIxVMDlcOuterE2E`), concrete non-vacuous Shape-17 DLC witness backed by
+      `Sq8FibCert` / `K1.fib` (`CompiledIxVMDlcWitness`), and shipped `"ix/compress-wrap/v1\0"`
+      statement-root multi-hop 3- & 4-stage E2E across `CompressWrap::verify_root` &
+      `FixedHop::verify_root` (`72 + 72` capstones in `CompressWrapMultiHopE2E`).
+    - **4-Stage Frontend Multi-Hop (`FrontendOuterE2E`, `FrontendTiling2E2E`,
+      `FrontendMultiHopE2E`):** `72` constructive bridge-free 4-stage multi-hop capstones in
+      `FrontendMultiHopE2E` across all 4 production root shapes up to `MAX_AIUR_HOPS = 8`
+      (`122–123`b transparent, `123`b sum / `121`b max `--stark-zk`), plus `94/94` `RootUse`
+      instantiations in `IxCC/IxCCTranslate/Tools/box/RootUse.lean.in`.
+    - **Post-Quantum Standard-QRO (`CompiledIxVMQrom`, `CompiledIxVMOuterQrom`,
+      `CompiledIxVMFullQrom`):** `40` multi-circuit single-shared-QRO headlines in
+      `CompiledIxVMOuterQrom` plus full-stack 4-circuit `Frontend + IxVM + Aggr + EP1`,
+      zero-loss `ShardedTopo`, explicit `no-False`, and explicit-chain `k`-hop / `4`-hop /
+      `8`-hop QROM in `CompiledIxVMFullQrom` (`~61.5`b full-cap / `64.0`b `ixvm-2p23` / `Ep1V6Hop4`
+      / `Aggr2p22` concrete ideal-sponge standard-QRO, zero `ChildKnowledgeAfter` quantum
+      rewinding).
+  - *Verifier-boundary & runtime audits:* `Scripts/VerifyMultiStark.lean` calls proved
+    zero-residual `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped`, `ix verify` runs strict
+    `OuterCompact.outerAcceptsStrict` + `1..=8`-hop `outerClaimOkTiling2Checked`, and
+    `IxCCAiur.IxVM.RuntimeAudit` enforces zero project `@[extern]` / zero `Blake3.Rust` /
+    zero FFI leaks across the compiled-`IxVM` closure.
+- **Explicit remaining scope boundaries & default-switch gate:**
+  - *Recursive composition & QROM boundaries:* multi-hop classical ROM proofs remain conditional
+    on `ChildKnowledgeAfter` ([recursion-soundness.md](recursion-soundness.md)); outer-mirror
+    discharge into `Pinned.verifyBatchBytesPinned` retains `SampleBound 64` / `SampleBound 256`
+    boundaries; QROM bounds target the ideal-sponge standard QRO (not byte-level multi-block
+    BLAKE3 squeezing) and use explicit adversary-output hop chains rather than quantum rewinding.
+  - *Key pinning & default selection:* `tools/formal-aiur.keys` currently pins hand-written
+    `IxVM`; no compiled `ixvm-c` pin is committed yet, so `--ixvm-compiled` requires explicit
+    `--ixvm-compiled-digest` / `--ixvm-compiled-vk-digest` pins unless `--dev-keys`.
+  - *Performance & full-corpus GPU parity:* switching compiled `IxVM` to default remains gated
+    on closing the remaining chip-count/performance gap vs. hand-written `IxVM` and passing
+    full-corpus `Init+Std` and `Mathlib` GPU wall-clock and RSS benchmarks with zero
+    compiled-only rejections.
 
 ---
 
 ## 7. Multi-endpoint compression architecture
+
+> **Production vs. Legacy Status:** Endpoint 1 (`--stark` / `--stark-zk`, `IXSTARK6` v3, 1..8 hops)
+> is the **supported production** compressed output. Endpoint 2 (BLS12-381, **~113.4 bits classical**
+> limited by Cheon's attack on Filecoin's `challenge_19` `2^28` setup, 0 bits PQ) and Endpoint 3
+> (BN254, **~100 bits classical** limited by exTNFS, 0 bits PQ) are **legacy academic demonstrations**
+> (`ix legacy`, refused by `ix verify` without `--allow-legacy`; see [legacy-pairing.md](legacy-pairing.md)).
 
 ### Endpoint 1: Single-circuit (`num_circuits == 1`) Goldilocks STARK
 

@@ -75,7 +75,7 @@ existential escape such as "there is a collision" or "there is an accepting proo
 
 | Step | File | Content |
 |---|---|---|
-| CertiFRI pin | `lakefile.lean` | `verified128/batch5a` b2dc42d (local `file://` source: the commits are not on origin) |
+| CertiFRI pin | `lakefile.lean` | `github.com/argumentcomputer/CertiFRI` @ `927cad76872db0ee2c67ec04f678a1ea327e5920` |
 | Imported key | `Imported.lean` | tight base-field soundness of `verifyBatchBytes` for the imported pinned key |
 | Base-field tables → Aiur traces | `Adapt.lean`, `KeySem.lean`, `Defs.lean` | `StageOneTables` gives sharded `LoweredSystemSatisfied` under `KeyGraphSem`, `FixedTableSem` |
 | Several shards | `Sharded*.lean` | sharded ROM validity and memo checker; ROM traces are never concatenated |
@@ -145,4 +145,12 @@ Lean-computed key is an evaluated fact (see `docs/key-provenance.md`), not a ker
 ## Not covered
 
 * Typing conformance of the claimed constants (see above).
-* Compressed (`IXSTARK6`) proofs; this covers batch proofs only.
+* Compressed (`IXSTARK6`) proofs and single-source compiled `IxVM`; `Ix/Cert/IxVMBridge/`
+  covers hand-written `IxVM` batch proofs only. For Endpoint 1 outer STARK compression
+  (`OuterCompact.outerAcceptsStrict`, `OuterSound`, `OuterZkSound`, `OuterTiling2Sound`) and
+  the compiled `IxVM` / 4-stage Frontend multi-hop end-to-end stacks (`CompiledIxVMClosureManifest`,
+  171 roots across `CompiledIxVMOuterE2E`, `ConstructiveMultiHopAllShapesE2E`,
+  `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`, `CompiledIxVMOuterQrom`, and
+  `CompiledIxVMFullQrom`, up to `MAX_AIUR_HOPS = 8`), see
+  [ixcc-aiur-compiler.md](ixcc-aiur-compiler.md) and
+  [aiur-stark-shrinker-migration.md](aiur-stark-shrinker-migration.md).

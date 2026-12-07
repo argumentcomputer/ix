@@ -11,7 +11,7 @@ Closes the remaining seam between `CertiFri`'s concrete STARK soundness theorems
 (`¬ ConstraintFail ∧ BatchLookupsBalancedTensor`) and `Aiur.MultiStarkBridge.LoweredSystemSatisfied`
 without duplicate Schwartz–Zippel:
 
-1. **Executable `LookupsPlain` / `PlainOk` Soundness (`CertiFRI/TODO.md:106-111`):**
+1. **Executable `LookupsPlain` / `PlainOk` Soundness:**
    - `checkCertiFriLookupsPlain_sound`: `checkCertiFriLookupsPlain c = true → c.LookupsPlain`.
    - `checkCertiFriPlainOk_sound`: `checkCertiFriPlainOk c = true → c.PlainOk`.
    - `checkCertiFriSystemLookupsPlain_sound`: checks an entire `CertiFri.Stark.System`.

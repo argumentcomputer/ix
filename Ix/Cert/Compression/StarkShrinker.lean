@@ -13,10 +13,13 @@ outer shrinker and the inner aggregation tree live in the **same pure Random Ora
    context keys matching `multi-stark/src/p3_adapter/domain_blake3.rs` byte-for-byte, proving
    `Blake3Domain.keyWords_injective` and strict pairwise separation across `plain` (`v5`),
    `v6`, and `v6-zk`.
-2. **128-Bit Post-Quantum Native `Fp^3` `v6` Shrinker Profile (`StarkShrinkerV6Config`, `StarkShrinkerV6ProfileOk`):**
+2. **64-Byte `BLAKE2b-512` + Classical 128-Bit Query-Floor `Fp^3` `v6` Shrinker Profile (`StarkShrinkerV6Config`, `StarkShrinkerV6ProfileOk`):**
    - `GoldilocksExt3` (`extDegree = 3`, `|F| = p^3 ≥ 2^191`),
    - 64-byte RFC 7693 `BLAKE2b-512` (`digestBytes = 64`, `|D| = 2^512`, true 512-bit internal state,
-     incremental sponge `c = 3/2`), while production 128-bit classical deployments retain 32-byte `BLAKE3-256`,
+     incremental sponge `c = 3/2`, classical-ROM profile; no shipped prover uses `BLAKE2b-512` and
+     no quantum adversary is modeled here), while shipped production deployments retain 32-byte
+     `BLAKE3-256` (`127.71b` ideal-sponge classical ceiling / `124b` byte-ROM single-proof; see
+     `Ix.Cert.Release05.SecurityAudit` for concrete standard-QRO bounds),
    - `FriBatching::Tensor`, 1-circuit fixed layout (`numCircuits = 1`), `queryPowBits ≥ 20`,
    - Query floors: `lb = 2, q ≥ 160` (UD) or `lb ∈ {2, 3, 4}` with `q ≥ {118, 78, 58}` (Johnson),
    - Exact kernel-verified real-number query soundness bounds (`starkShrinker_query_soundness_128`).
@@ -25,7 +28,7 @@ outer shrinker and the inner aggregation tree live in the **same pure Random Ora
    outer shrinker ↔ `FriVerifier` ↔ inner `Aggr` root, with injectivity
    (`starkShrinker_publicBinding_injective`).
 4. **Constructive Negative Controls:**
-   Rejects `v5` / `plain` BLAKE3, `Fp^2`, 32-byte and retired 48-byte digests for concrete 128-bit PQ,
+   Rejects `v5` / `plain` BLAKE3, `Fp^2`, 32-byte and retired 48-byte digests on the 64-byte profile,
    `FriBatching::Powers`, under-queried profiles, and mismatched VK / claim digests.
 
 Zero `sorry`, zero custom `axiom`, zero `native_decide`, zero `bv_decide`,
@@ -223,7 +226,7 @@ Enforces:
 1. Protocol version `v6`,
 2. Cubic Goldilocks extension `Fp^3` (`extDegree = 3`, `|F| ≥ 2^191`),
 3. 64-byte RFC 7693 `BLAKE2b-512` (`digestBytes = 64`, `|D| = 2^512`, `pinnedVkDigest.length = 64`,
-   true 512-bit internal state for concrete 128-bit PQ),
+   true 512-bit internal state; classical-ROM profile, unshipped),
 4. `FriBatching::Tensor`,
 5. 1-circuit fixed-layout shrinker (`numCircuits = 1`),
 6. 128-bit query floor (`v6QueryFloorOk`),

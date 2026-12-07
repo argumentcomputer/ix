@@ -1,5 +1,12 @@
-//! Host advice for the ordinary Aiur recursive verifier. Source and compilation
-//! live in the independent MultiStark Lean package; no generated Rust kernels.
+//! CPU-only host advice and wrapper support for the ordinary Aiur recursive
+//! STARK verifier (`Protocol v6`, and feeding Endpoint 1 `v6` / `v6-zk`
+//! shrinking via [`compress_wrap`]).
+//!
+//! Source and compilation live in the independent `MultiStark` Lean package;
+//! there are no generated Rust kernels. By default this crate links neither
+//! CUDA (`cuda` is an opt-in feature only) nor `ix-prover`, preserving
+//! standalone CPU-only verifier isolation (enforced by
+//! `Scripts/CheckVerifierLinkage.lean`).
 pub mod aggregation;
 pub mod compress_wrap;
 

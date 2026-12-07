@@ -1,10 +1,12 @@
 //! Native BLS12-381 scalar arithmetic, `WidePackage` execution helpers, and
-//! `affine-u80-v1` base-field/G1 encoding for the Aiur interpreter.
+//! `affine-u80-v1` base-field/G1 encoding for the Aiur interpreter (legacy
+//! pairing backend: `~113.4`b classical Cheon q-SDH on Filecoin `challenge_19`
+//! — not 128-bit — and `0`b PQ; see `docs/legacy-pairing.md`).
 //!
 //! Execution uses [`Bls12381Scalar`] (`ark_bls12_381::Fr`, 255-bit prime).
 //! Base-field `Fq` coordinates (381-bit prime) use five little-endian limbs
 //! (four 80-bit limbs + one 61-bit top limb = 381 bits, matching
-//! `CurveOpsPure::Limb5` and `tools/gnark/aiur_plonk_pairing.go`).
+//! `CurveOpsPure::Limb5` and the native Rust PLONK pairing verifier).
 
 use crate::kzg::field::Bls12381Scalar;
 use aiur::{

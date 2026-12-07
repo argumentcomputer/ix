@@ -8,33 +8,33 @@ set_option autoImplicit false
 
 /-! # End-to-end outer soundness for `LeanTiling2V1` (`OuterTiling2Sound`)
 
-Composes CertiFRI's tight compact single-proof soundness (both field-balance `OuterCompact` at
-`balance := false` AND integer-balance `Model.balanceKeyOk` at `balance := true`, parameterized by
-the static pinned-VK offline-certified fixed-trace root hypothesis
-`hRoot : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]`) with the `LeanTiling2V1`
-semantic links and consumers (`OuterTiling2Link`):
+Composes CertiFRI's tight compact single-proof soundness — across transparent (`OuterCompact` at
+`balance := false`, integer-balance `Model.balanceKeyOk` at `balance := true`, and strict
+`outerAcceptsStrict`), hiding (`--stark-zk`, `v6-zk` at `123.7` / `123` bits), and Route D compiled
+EP1 `"balanced"` (`OuterCompiled`, both standard and strict), for both live-`fixed` key checks and
+pinned-VK structural key checks (`outerKeyCheckPinnedVk` / `outerZkKeyCheckPinnedVk` + offline
+fixed-trace root `hRoot`) — with the `LeanTiling2V1` semantic links and consumers
+(`OuterTiling2Link`):
 
-* **Option B (`MixedCompact`, `Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported`):**
-  * `outerVerify_tiling2Mixed_sound`: polymorphic in `balance : Bool` (supports both
-    `balance := false` and `balance := true` / `Model.balanceKeyOk`) with `rejectInactive := true`
-    (so acceptance automatically enforces `Admissible.fixedActiveOk` and yields the unguarded
-    source statement `OuterTiling2MixedSourceHolds`).
-  * `outerVerify_tiling2Mixed_sound_of_outerCompact`: directly composes with
-    `OuterCompact.outerProfile false` and `OuterCompact.outerKeyCheckPinnedVk` (`balance := false`,
-    `rejectInactive := false`), concluding `OuterTiling2MixedSourceHoldsGuarded`.
-* **Option C (`SingleCircuit`, `Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported`):**
-  * `outerVerify_tiling2Single_sound`: polymorphic in both `balance : Bool` and
-    `rejectInactive : Bool`, concluding the unguarded source statement
-    `OuterTiling2SingleSourceHolds` (no `rejectInactivePreprocessed` guard needed because
-    `trimmed_padded2_request_ne_zero` forces circuit `0` active!).
-  * `outerVerify_tiling2Single_sound_of_outerCompact`: directly composes with
-    `OuterCompact.outerProfile false` and `OuterCompact.outerKeyCheckPinnedVk` (`balance := false`,
-    `rejectInactive := false`), concluding unguarded `OuterTiling2SingleSourceHolds`.
-* **`StarkShrinkNarrow` (`StarkVerifierOuterHop`) module-level corollaries:**
-  * `modules_evalFn_of_tiling2Mixed`, `modules_evalFn_of_tiling2Single`, and concrete
-    specializations for `MultiStark.StarkShrinkNarrow.{recursionProgram, compressWrapProgram,
-    FixedHopKey.program}` lifting `Generic.SourceSemantics.EvalFn` to
-    `Aiur.Modules.Prepared.EvalFn`. -/
+* **Option B (`MixedCompact`, `Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported{,_claimed}`):**
+  * Transparent (`outerVerify_tiling2Mixed_sound*`, `outerVerify_tiling2Mixed_obs_sound*`),
+    hiding (`outerVerify_zk_tiling2Mixed_sound*`, `outerVerify_zk_tiling2Mixed_obs_sound*`), and
+    Route D compiled EP1 (`verifyEp1BalancedCompiledStrict_tiling2Mixed_*`) theorems; setting
+    `rejectInactive := true` (`outerAcceptsStrict`) enforces `Admissible.fixedActiveOk`
+    automatically and yields unguarded `OuterTiling2MixedSource{,Obs}Holds`.
+* **Option C (`SingleCircuit`, `Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported{,_claimed}`):**
+  * Transparent (`outerVerify_tiling2Single_sound*`, `outerVerify_tiling2Single_obs_sound*`),
+    hiding (`outerVerify_zk_tiling2Single_sound*`, `outerVerify_zk_tiling2Single_obs_sound*`), and
+    Route D compiled EP1 (`verifyEp1BalancedCompiled_tiling2Single_*`) theorems concluding unguarded
+    `OuterTiling2SingleSource{,Obs}Holds` (no `rejectInactivePreprocessed` guard needed because
+    `trimmed_padded2_request_ne_zero` forces circuit `0` active).
+* **`StarkShrinkNarrow` module-level `EvalFn` & claimed `ObsFn + FieldArgsBoundedOn (2 ^ 39)` bridges:**
+  * `modules_{evalFn,obsFn}_of_tiling2{Mixed,Single}` and concrete specializations for
+    `MultiStark.StarkShrinkNarrow.{recursionProgram, compressWrapProgram, FixedHopKey.program}`
+    lifting `Generic.SourceSemantics.{EvalFn,ObsFn}` to `Aiur.Modules.Prepared.{EvalFn,ObsFn}`.
+* **Outer claim validation → `requestClaimRows` bridges (`OuterClaimBridges`):**
+  * `batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_{single,zk}` (`1..=8`-hop
+    checked `LeanTiling2V1`) and `batchClaimsFp_of_outerClaimOk_{single,zk}` (3-argument fallback). -/
 
 namespace Ix.Cert.ProgramBridge
 
@@ -5226,7 +5226,7 @@ private theorem decoded_map_toZMod_eq_natCast {decoded : Array (Array Goldilocks
   rfl
 
 /-- **Transparent end-to-end claim bridge (`outerClaimOkTiling2Checked` → `requestClaimRows`)**:
-connects `outerClaimOkTiling2Checked = true` (1..4 hops, chunked or unchunked), accepting
+connects `outerClaimOkTiling2Checked = true` (`1..=8` hops, chunked or unchunked), accepting
 `Profile.verifyCompactSingleBytesOf`, and static `Tiling2ClaimSpecMatches` directly to
 `HopChainValid` and `batchClaimsFp (compactSingleOf ...).preamble = requestClaimRows S idOf root`. -/
 theorem batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single
@@ -5259,7 +5259,7 @@ theorem batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single
   exact tiling2EncodeClaims_eq_requestClaimRows henc (hlen ▸ hmatch) hpayload
 
 /-- **Hiding (`--stark-zk`) end-to-end claim bridge (`outerClaimOkTiling2Checked` →
-`requestClaimRows`)**: connects `outerClaimOkTiling2Checked = true` (1..4 hops, chunked or
+`requestClaimRows`)**: connects `outerClaimOkTiling2Checked = true` (`1..=8` hops, chunked or
 unchunked), accepting `Profile.verifyCompactZkBytesOf`, and static `Tiling2ClaimSpecMatches`
 directly to `HopChainValid` and
 `batchClaimsFp (compactZkSingleOf ...).preamble = requestClaimRows S idOf root`. -/

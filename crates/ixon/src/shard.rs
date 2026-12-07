@@ -2984,9 +2984,11 @@ pub fn predicted_record_bytes(owned: u64, frontier: u64) -> u64 {
 /// proofs (Init, one GPU: claims 105 s against 52 s, joins 50 s against
 /// 30 s), so about 1.9 executions keep a GPU busy; executions running
 /// together are 12–18% slower than alone, and three leave that headroom.
-/// Admission does not cap executions at this count: it charges each its
-/// predicted record, so lighter claims run more at once and heavier ones
-/// fewer.
+/// When `--exec-jobs` is omitted (`0`), `aggregate-controller` also caps the
+/// default per-GPU executor thread count (`default_exec_jobs_per_lane`) at
+/// `EXECUTIONS_PER_GPU` (`3`), while predicted record admission and the live
+/// OS `VmRSS` guard further bound concurrency (explicit `--exec-jobs N`
+/// overrides the thread cap).
 pub const EXECUTIONS_PER_GPU: usize = 3;
 
 /// The record share `s` of a process budget, and the records it is divided

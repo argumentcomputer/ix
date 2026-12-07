@@ -11,7 +11,8 @@ field-argument bound on the retained functions. `RecursionEntryMirror a b` is wh
 of that derivation to the mirror concludes: the system, claims and proof bytes the derivation reads
 are accepted by `RecursionEntryPure.verifyMultiStarkProofPure` at system and claims digests whose
 words are `a` and `b`. `RecursionEntryH2 retained` is `Ix.Cert.ProgramBridge.RecursionMirrorH2`
-at that statement: the refinement lemma `verify_multi_stark_proof → mirror`, a hypothesis here.
+at that statement: the refinement lemma `verify_multi_stark_proof → mirror`, abstracted as a
+hypothesis here (and discharged unconditionally in `Refine.Outer.EntryH2`).
 
 `outerSource_recursionEntry`: under it, an outer preamble satisfying `OuterSourceHolds` whose
 claim carries `a` and `b` has bytes `kb`, `cb`, `pb` accepted by the mirror, with

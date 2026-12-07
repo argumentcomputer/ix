@@ -1,11 +1,14 @@
-/-
-  `ix aggregate --ixe E --ixes M <shard-proof>...`
-  or `ix aggregate --ixc <cat.ixc> <member-root>...`
--/
 module
 public import Cli
 public import Ix.Cli.FormalAggregate
 public import Ix.Cli.CatalogAggregate
+
+/-! # `ix aggregate`: Recursive Proof Aggregation CLI
+
+Wraps shard proofs and folds multi-shard manifests (`--ixe E --ixes M <shard-proof>...`)
+or `.ixc` catalog member roots (`--ixc <cat.ixc> <member-root>...`) into one recursive
+Protocol `v6` aggregate root (`IXAGGR2`). Supports handwritten IxVM, certified compiled IxVM
+(`--ixvm-compiled`), `--fixed-ixvm-vk`, and root role-binding discharge (`--binding-proof`). -/
 
 public section
 
