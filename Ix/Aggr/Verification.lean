@@ -19,21 +19,17 @@ def decodeAggregateWrapperAt (proofAddr : Address) (bytes : ByteArray) :
     throw s!"aggregate proof store object {proofAddr} hashes to {actual}"
   Ixon.Proof.de bytes
 
-/-- Establish the per-constant interpretation of an aggregate root. A valid
-proof of `CheckEnv(subjects.root, none)` certifies every subject leaf, so this
-single linear audit checks that those leaves are exactly the constants of the
-supplied environment a claim may name (`IxVM.ClaimHarness.claimableConsts`): no
-omissions, foreign leaves, or duplicates. The unsafe and partial constants, and
-those that use an inert axiom, are no claim's subjects
-(`KernelClaim::assert_claimable`); a leaf among them counts as foreign. -/
-def auditAggregateConstants (env : Ixon.Env) (statement : Aggr.CheckEnvTrees) :
-    Except String Nat := do
+/-- Variant of `auditAggregateConstants` taking a precomputed
+`IxVM.ClaimHarness.claimableConsts env` array so callers that already built the
+canonical subject tree from it do not walk `env` twice. -/
+def auditAggregateConstantsWith (env : Ixon.Env) (statement : Aggr.CheckEnvTrees)
+    (claimable : Array Address) : Except String Nat := do
   if let some assumptions := statement.assumptions then
     throw s!"aggregate root retains undischarged assumptions {assumptions.root}"
   let leaves := statement.subjects.leaves
-  let claimable := IxVM.ClaimHarness.claimableConsts env
-  let claimableSet : Std.HashSet Address := claimable.foldl (·.insert ·) {}
-  let mut seen : Std.HashSet Address := {}
+  let claimableSet : Std.HashSet Address :=
+    claimable.foldl (·.insert ·) (Std.HashSet.emptyWithCapacity claimable.size)
+  let mut seen : Std.HashSet Address := Std.HashSet.emptyWithCapacity leaves.size
   let mut duplicates := 0
   let mut foreign := 0
   let mut firstDuplicate : Option Address := none
@@ -64,6 +60,17 @@ def auditAggregateConstants (env : Ixon.Env) (statement : Aggr.CheckEnvTrees) :
     throw s!"aggregate constant audit cardinality mismatch: environment has \
       {claimable.size} constants in Lean's logic, subject tree has {leaves.size} leaves"
   pure claimable.size
+
+/-- Establish the per-constant interpretation of an aggregate root. A valid
+proof of `CheckEnv(subjects.root, none)` certifies every subject leaf, so this
+single linear audit checks that those leaves are exactly the constants of the
+supplied environment a claim may name (`IxVM.ClaimHarness.claimableConsts`): no
+omissions, foreign leaves, or duplicates. The unsafe and partial constants, and
+those that use an inert axiom, are no claim's subjects
+(`KernelClaim::assert_claimable`); a leaf among them counts as foreign. -/
+def auditAggregateConstants (env : Ixon.Env) (statement : Aggr.CheckEnvTrees) :
+    Except String Nat :=
+  auditAggregateConstantsWith env statement (IxVM.ClaimHarness.claimableConsts env)
 
 /-! ## Set-discharge composition soundness
 
