@@ -48,7 +48,7 @@ theorem drop_top {P : Program} {pairs : List (Nat × Cfg.Fun)}
   have balance : Balance H external [value] := by
     intro location
     have counted := heap.ready.idle.balance location
-    simp only [Balance, holdRoots, Option.toList_none, cursorTokens, List.map_nil,
+    simp only [holdRoots, Option.toList_none, cursorTokens, List.map_nil,
       flattenPending, List.nil_append, refsIn] at counted ⊢
     omega
   obtain ⟨logicalHeap, logicalDrop, _, ordered⟩ := dropAll_heapOk H [value] balance heap.ordered
