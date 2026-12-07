@@ -7,9 +7,12 @@ import IxMP.Mpn.Proof.Mul
 * `mulRow_spec`: `dst'[0, a.size + 1) = a * m` when `a.size < dst.size`;
 * `addMulRow_spec`: `dst'[j, j + a.size + 1) = dst[j, j + a.size) + a * m` when
   `j + a.size < dst.size`;
+* `addMul2Row_spec`: `dst'[j, j + a.size + 2) = dst[j, j + a.size) + a * (m0 + 2^64 * m1)` when
+  `j + a.size + 1 < dst.size`;
 
-each with the size and the frame. Under these hypotheses the rows' run-time bounds tests always
-pass; the proofs are the window kernels' (`IxMP.Mpn.Proof.Mul`) with the offsets fixed.
+each with the size and the frame. Under these hypotheses the rows' `*Fast` loops agree with the
+`*Loop` fallbacks (`*_eq_loop`), and the proofs are the window kernels' (`IxMP.Mpn.Proof.Mul`) with
+the offsets fixed.
 -/
 
 set_option autoImplicit false
@@ -77,11 +80,31 @@ theorem mulRowLoop_post (a : Array UInt64) (m : UInt64) :
       rw [Nat.mul_add]
       omega
 
+theorem mulRowFast_eq_loop (a : Array UInt64) (m : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (hd : a.size < dst.size) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      mulRowFast dst a a.size m hd ha i c = mulRowLoop dst a m i c
+  | 0, dst, i, c, hd, ha, hk, hi => by
+    have hni : ¬ i < a.size := by omega
+    rw [mulRowFast, dite_eq_right hni, mulRowLoop, dite_eq_right hni, dite_eq_left hd]
+  | k + 1, dst, i, c, hd, ha, hk, hi => by
+    have hin : i < a.size := by omega
+    have hdi : i < dst.size := by omega
+    rw [mulRowFast, dite_eq_left hin, mulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    exact mulRowFast_eq_loop a m k _ (i + 1) _ (by rw [Array.size_set]; exact hd) ha (by omega) hin
+
+theorem mulRow_eq_loop (dst a : Array UInt64) (m : UInt64) (h : a.size < dst.size) :
+    mulRow dst a m = mulRowLoop dst a m 0 0 := by
+  rw [mulRow, dite_eq_left h]
+  exact mulRowFast_eq_loop a m a.size dst 0 0 h (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+
 /-- **`mulRow` is multiplication by a limb.** -/
 theorem mulRow_spec (dst a : Array UInt64) (m : UInt64) (h : a.size < dst.size) :
     (mulRow dst a m).size = dst.size ∧
     (∀ k, a.size < k → limbAt (mulRow dst a m) k = limbAt dst k) ∧
     natOfWindow (mulRow dst a m) 0 (a.size + 1) = natOfWindow a 0 a.size * m.toNat := by
+  rw [mulRow_eq_loop dst a m h]
   have hp := mulRowLoop_post a m a.size dst 0 0 h (Nat.sub_zero _) (Nat.zero_le _)
   unfold MulRowPost at hp
   obtain ⟨h1, h2, h3⟩ := hp
@@ -158,6 +181,27 @@ theorem addMulRowLoop_post (a : Array UInt64) (j : Nat) (m : UInt64) :
       rw [Nat.mul_add, Nat.mul_add]
       omega
 
+theorem addMulRowFast_eq_loop (a : Array UInt64) (j : Nat) (m : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (hd : j + a.size < dst.size) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      addMulRowFast dst j a a.size m hd ha i c = addMulRowLoop dst j a m i c
+  | 0, dst, i, c, hd, ha, hk, hi => by
+    have hni : ¬ i < a.size := by omega
+    rw [addMulRowFast, dite_eq_right hni, addMulRowLoop, dite_eq_right hni, dite_eq_left hd]
+  | k + 1, dst, i, c, hd, ha, hk, hi => by
+    have hin : i < a.size := by omega
+    have hdi : j + i < dst.size := by omega
+    rw [addMulRowFast, dite_eq_left hin, addMulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    exact addMulRowFast_eq_loop a j m k _ (i + 1) _ (by rw [Array.size_set]; exact hd) ha
+      (by omega) hin
+
+theorem addMulRow_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
+    (h : j + a.size < dst.size) :
+    addMulRow dst j a m = addMulRowLoop dst j a m 0 0 := by
+  rw [addMulRow, dite_eq_left h]
+  exact addMulRowFast_eq_loop a j m a.size dst 0 0 h (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+
 /-- **`addMulRow` is a multiply-add.** -/
 theorem addMulRow_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
     (h : j + a.size < dst.size) :
@@ -165,6 +209,7 @@ theorem addMulRow_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UI
     (∀ k, k < j ∨ j + a.size < k → limbAt (addMulRow dst j a m) k = limbAt dst k) ∧
     natOfWindow (addMulRow dst j a m) j (a.size + 1) =
       natOfWindow dst j a.size + natOfWindow a 0 a.size * m.toNat := by
+  rw [addMulRow_eq_loop dst j a m h]
   have hp := addMulRowLoop_post a j m a.size dst 0 0 h (Nat.sub_zero _) (Nat.zero_le _)
   unfold AddMulRowPost at hp
   rw [Nat.add_zero, Nat.sub_zero, UInt64.toNat_zero, Nat.add_zero] at hp
@@ -268,6 +313,28 @@ theorem addMul2RowLoop_post (a : Array UInt64) (j : Nat) (m0 m1 : UInt64) :
       rw [hm2, natOfWindow_succ r, hm, natOfWindow_succ dst, natOfWindow_succ a, hri, hai, hdx]
       exact addMul2Row_step_arith _ _ _ _ _ _ _ _ _ _ _ _ _ hstep1 hstep2 hval
 
+theorem addMul2RowFast_eq_loop (a : Array UInt64) (j : Nat) (m0 m1 : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c0 c1 : UInt64)
+      (hd : j + a.size + 1 < dst.size) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      addMul2RowFast dst j a a.size m0 m1 hd ha i c0 c1 = addMul2RowLoop dst j a m0 m1 i c0 c1
+  | 0, dst, i, c0, c1, hd, ha, hk, hi => by
+    have hni : ¬ i < a.size := by omega
+    rw [addMul2RowFast, dite_eq_right hni, addMul2RowLoop, dite_eq_right hni, dite_eq_left hd]
+  | k + 1, dst, i, c0, c1, hd, ha, hk, hi => by
+    have hin : i < a.size := by omega
+    have hdi : j + i < dst.size := by omega
+    rw [addMul2RowFast, dite_eq_left hin, addMul2RowLoop, dite_eq_left hin, dite_eq_left hdi]
+    exact addMul2RowFast_eq_loop a j m0 m1 k _ (i + 1) _ _ (by rw [Array.size_set]; exact hd) ha
+      (by omega) hin
+
+theorem addMul2Row_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m0 m1 : UInt64)
+    (h : j + a.size + 1 < dst.size) :
+    addMul2Row dst j a m0 m1 = addMul2RowLoop dst j a m0 m1 0 0 0 := by
+  rw [addMul2Row, dite_eq_left h]
+  exact addMul2RowFast_eq_loop a j m0 m1 a.size dst 0 0 0 h (Nat.le_refl _) (Nat.sub_zero _)
+    (Nat.zero_le _)
+
 /-- **`addMul2Row` is a two-limb multiply-add.** -/
 theorem addMul2Row_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m0 m1 : UInt64)
     (h : j + a.size + 1 < dst.size) :
@@ -275,6 +342,7 @@ theorem addMul2Row_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m0 m1
     (∀ k, k < j ∨ j + a.size + 1 < k → limbAt (addMul2Row dst j a m0 m1) k = limbAt dst k) ∧
     natOfWindow (addMul2Row dst j a m0 m1) j (a.size + 2) =
       natOfWindow dst j a.size + natOfWindow a 0 a.size * (m0.toNat + 2 ^ 64 * m1.toNat) := by
+  rw [addMul2Row_eq_loop dst j a m0 m1 h]
   have hp := addMul2RowLoop_post a j m0 m1 a.size dst 0 0 0 h (Nat.sub_zero _) (Nat.zero_le _)
   unfold AddMul2RowPost at hp
   rw [Nat.add_zero, Nat.sub_zero, UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero, Nat.add_zero] at hp

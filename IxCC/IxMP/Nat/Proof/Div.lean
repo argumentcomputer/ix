@@ -710,73 +710,77 @@ theorem divModFast_ok (x y : Natural) :
     DivModOk x.toNat y.toNat (divModFast x y).q.toNat (divModFast x y).r.toNat := by
   change QROk x y (divModFast x y)
   unfold divModFast
-  by_cases hy : 0 < y.limbs.size
-  · rw [dite_eq_left hy]
-    dsimp only
-    have htop : (y.limbs[y.limbs.size - 1]'(by omega)).toNat ≠ 0 := by
-      have hc := (canonical_toList_iff y.limbs).mp y.canonical
-      rcases hc with h0 | hne
-      · omega
-      · intro h
-        apply hne
-        rw [limbAt_of_lt (show y.limbs.size - 1 < y.limbs.size by omega)]
-        exact UInt64.toNat_inj.mp h
-    have hs : (IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega))).toNat =
-        63 - Nat.log2 (y.limbs[y.limbs.size - 1]'(by omega)).toNat := by
-      rw [IxMP.Word.clz_toNat, ite_eq_right htop]
-    have hs64 : (IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega))).toNat < 64 := by omega
-    by_cases hs0 : IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega)) = 0
-    · rw [ite_eq_left hs0]
-      exact divModBZ_ok _ x y
-    · rw [ite_eq_right hs0]
-      let s := IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega))
-      let xn := ofLimbs (Mpn.lshiftPush x.limbs s)
-      let yn := ofLimbs (Mpn.lshiftPush y.limbs s)
-      let res := divModBZ (xn.limbs.size + yn.limbs.size) xn yn
-      change DivModOk x.toNat y.toNat res.q.toNat (ofLimbs (Mpn.rshiftPush res.r.limbs s)).toNat
-      have hxn : xn.toNat = x.toNat * 2 ^ s.toNat := by
-        obtain ⟨hsz, hv⟩ := Mpn.lshiftPush_spec x.limbs s hs64
-        rw [toNat_ofLimbs, natOfLimbs_toList, hsz, hv, toNat, natOfLimbs_toList]
-      have hyn : yn.toNat = y.toNat * 2 ^ s.toNat := by
-        obtain ⟨hsz, hv⟩ := Mpn.lshiftPush_spec y.limbs s hs64
-        rw [toNat_ofLimbs, natOfLimbs_toList, hsz, hv, toNat, natOfLimbs_toList]
-      have hP : 0 < 2 ^ s.toNat := Nat.pow_pos (by decide)
-      have hypos : 0 < y.toNat := by
-        have hge := le_natOfLimbs_of_canonical y.limbs y.canonical hy
-        have : 0 < (2 ^ 64) ^ (y.limbs.size - 1) := Nat.pow_pos (by decide)
-        unfold toNat
-        omega
-      have hbz := divModBZ_ok (xn.limbs.size + yn.limbs.size) xn yn
-      rcases hbz with ⟨hyn0, _, _⟩ | ⟨_, heq, hlt⟩
-      · have : 0 < yn.toNat := by rw [hyn]; exact Nat.mul_pos hypos hP
-        omega
-      change res.q.toNat * yn.toNat + res.r.toNat = xn.toNat at heq
-      change res.r.toNat < yn.toNat at hlt
-      rw [hxn] at heq
-      rw [hyn] at heq hlt
-      obtain ⟨hrsz, hrv⟩ := Mpn.rshiftPush_spec res.r.limbs s hs64
-      have hr : (ofLimbs (Mpn.rshiftPush res.r.limbs s)).toNat = res.r.toNat / 2 ^ s.toNat := by
-        rw [toNat_ofLimbs, natOfLimbs_toList, hrsz, hrv, toNat, natOfLimbs_toList]
-      right
-      refine ⟨hypos, ?_, ?_⟩
-      · rw [hr]
-        have hdiv : res.r.toNat % 2 ^ s.toNat = 0 := by
-          have e1 : (res.q.toNat * y.toNat) * 2 ^ s.toNat + res.r.toNat = x.toNat * 2 ^ s.toNat := by
-            rw [Nat.mul_assoc]; exact heq
-          have e2 : res.r.toNat = (x.toNat - res.q.toNat * y.toNat) * 2 ^ s.toNat := by
-            rw [Nat.sub_mul]; omega
-          rw [e2, Nat.mul_mod_left]
-        have hdm := Nat.div_add_mod res.r.toNat (2 ^ s.toNat)
-        rw [hdiv, Nat.add_zero] at hdm
-        have e3 : (res.q.toNat * y.toNat + res.r.toNat / 2 ^ s.toNat) * 2 ^ s.toNat =
-            x.toNat * 2 ^ s.toNat := by
-          rw [Nat.add_mul, Nat.mul_assoc, Nat.mul_comm (res.r.toNat / 2 ^ s.toNat), hdm]
-          exact heq
-        exact Nat.eq_of_mul_eq_mul_right hP e3
-      · rw [hr]
-        exact (Nat.div_lt_iff_lt_mul hP).mpr hlt
-  · rw [dite_eq_right hy]
+  by_cases hbase : (y.limbs.size < bzThreshold || x.limbs.size < y.limbs.size || y.limbs.size < 4) = true
+  · rw [ite_eq_left hbase]
     exact divModSchool_ok x y
+  · rw [ite_eq_right hbase]
+    by_cases hy : 0 < y.limbs.size
+    · rw [dite_eq_left hy]
+      dsimp only
+      have htop : (y.limbs[y.limbs.size - 1]'(by omega)).toNat ≠ 0 := by
+        have hc := (canonical_toList_iff y.limbs).mp y.canonical
+        rcases hc with h0 | hne
+        · omega
+        · intro h
+          apply hne
+          rw [limbAt_of_lt (show y.limbs.size - 1 < y.limbs.size by omega)]
+          exact UInt64.toNat_inj.mp h
+      have hs : (IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega))).toNat =
+          63 - Nat.log2 (y.limbs[y.limbs.size - 1]'(by omega)).toNat := by
+        rw [IxMP.Word.clz_toNat, ite_eq_right htop]
+      have hs64 : (IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega))).toNat < 64 := by omega
+      by_cases hs0 : IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega)) = 0
+      · rw [ite_eq_left hs0]
+        exact divModBZ_ok _ x y
+      · rw [ite_eq_right hs0]
+        let s := IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega))
+        let xn := ofLimbs (Mpn.lshiftPush x.limbs s)
+        let yn := ofLimbs (Mpn.lshiftPush y.limbs s)
+        let res := divModBZ (xn.limbs.size + yn.limbs.size) xn yn
+        change DivModOk x.toNat y.toNat res.q.toNat (ofLimbs (Mpn.rshiftPush res.r.limbs s)).toNat
+        have hxn : xn.toNat = x.toNat * 2 ^ s.toNat := by
+          obtain ⟨hsz, hv⟩ := Mpn.lshiftPush_spec x.limbs s hs64
+          rw [toNat_ofLimbs, natOfLimbs_toList, hsz, hv, toNat, natOfLimbs_toList]
+        have hyn : yn.toNat = y.toNat * 2 ^ s.toNat := by
+          obtain ⟨hsz, hv⟩ := Mpn.lshiftPush_spec y.limbs s hs64
+          rw [toNat_ofLimbs, natOfLimbs_toList, hsz, hv, toNat, natOfLimbs_toList]
+        have hP : 0 < 2 ^ s.toNat := Nat.pow_pos (by decide)
+        have hypos : 0 < y.toNat := by
+          have hge := le_natOfLimbs_of_canonical y.limbs y.canonical hy
+          have : 0 < (2 ^ 64) ^ (y.limbs.size - 1) := Nat.pow_pos (by decide)
+          unfold toNat
+          omega
+        have hbz := divModBZ_ok (xn.limbs.size + yn.limbs.size) xn yn
+        rcases hbz with ⟨hyn0, _, _⟩ | ⟨_, heq, hlt⟩
+        · have : 0 < yn.toNat := by rw [hyn]; exact Nat.mul_pos hypos hP
+          omega
+        change res.q.toNat * yn.toNat + res.r.toNat = xn.toNat at heq
+        change res.r.toNat < yn.toNat at hlt
+        rw [hxn] at heq
+        rw [hyn] at heq hlt
+        obtain ⟨hrsz, hrv⟩ := Mpn.rshiftPush_spec res.r.limbs s hs64
+        have hr : (ofLimbs (Mpn.rshiftPush res.r.limbs s)).toNat = res.r.toNat / 2 ^ s.toNat := by
+          rw [toNat_ofLimbs, natOfLimbs_toList, hrsz, hrv, toNat, natOfLimbs_toList]
+        right
+        refine ⟨hypos, ?_, ?_⟩
+        · rw [hr]
+          have hdiv : res.r.toNat % 2 ^ s.toNat = 0 := by
+            have e1 : (res.q.toNat * y.toNat) * 2 ^ s.toNat + res.r.toNat = x.toNat * 2 ^ s.toNat := by
+              rw [Nat.mul_assoc]; exact heq
+            have e2 : res.r.toNat = (x.toNat - res.q.toNat * y.toNat) * 2 ^ s.toNat := by
+              rw [Nat.sub_mul]; omega
+            rw [e2, Nat.mul_mod_left]
+          have hdm := Nat.div_add_mod res.r.toNat (2 ^ s.toNat)
+          rw [hdiv, Nat.add_zero] at hdm
+          have e3 : (res.q.toNat * y.toNat + res.r.toNat / 2 ^ s.toNat) * 2 ^ s.toNat =
+              x.toNat * 2 ^ s.toNat := by
+            rw [Nat.add_mul, Nat.mul_assoc, Nat.mul_comm (res.r.toNat / 2 ^ s.toNat), hdm]
+            exact heq
+          exact Nat.eq_of_mul_eq_mul_right hP e3
+        · rw [hr]
+          exact (Nat.div_lt_iff_lt_mul hP).mpr hlt
+    · rw [dite_eq_right hy]
+      exact divModSchool_ok x y
 
 
 /-- **Division of naturals is Lean's division with remainder**, the divisor `0` included. -/

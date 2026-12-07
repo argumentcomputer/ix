@@ -260,7 +260,9 @@ def divModBZ : Nat → Natural → Natural → QR
 /-- Normalized entry to Burnikel-Ziegler recursive division: normalizes `y` once by `s = clz y_top`
 so `divModBZ` performs zero bit-shifts internally, then unnormalizes the remainder once. -/
 def divModFast (x y : Natural) : QR :=
-  if hy : 0 < y.limbs.size then
+  if y.limbs.size < bzThreshold || x.limbs.size < y.limbs.size || y.limbs.size < 4 then
+    divModSchool x y
+  else if hy : 0 < y.limbs.size then
     let t := y.limbs[y.limbs.size - 1]
     let s := IxMP.Word.clz t
     if s = 0 then divModBZ (x.limbs.size + y.limbs.size) x y
