@@ -424,6 +424,12 @@ impl System {
     Ok(proof.proofs.len())
   }
 
+  /// The shared CPU verifying backend for this system, usable for host-only
+  /// record preparation without initializing a CUDA proving context.
+  pub(crate) fn verifier(&self) -> &Prover {
+    &self.0.verifier
+  }
+
   /// A proving backend on `device` (the CPU for `None`) whose key must equal
   /// the system's. Each lane or single-claim scope owns its own, reusing the
   /// compiled constraint graphs and lookup plans prepared on this system.

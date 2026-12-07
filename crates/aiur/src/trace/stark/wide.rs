@@ -22,6 +22,7 @@ use super::{
 };
 use crate::trace::FunctionCircuit;
 use multi_stark::{
+  cache::ProverKeyCache,
   config::ProofConfig,
   expr::{RowOffset, Source as Column},
   graph::{ConstraintGraph, Node},
@@ -1055,6 +1056,9 @@ pub struct WideOuterConfig {
   /// during proving (`keep_prover_key == true`). Ignored for verifier-only
   /// backends (`keep_prover_key == false`).
   pub spill_dir: Option<std::path::PathBuf>,
+  /// Optional [`ProverKeyCache`] directory for persisting compiled circuits
+  /// and preprocessed Merkle trees across runs when `keep_prover_key == true`.
+  pub prover_cache_dir: Option<std::path::PathBuf>,
   /// Retain the [`ProverKey`] for proving (`true`) or drop it immediately for
   /// lightweight CPU verification (`false`).
   pub keep_prover_key: bool,
@@ -1242,6 +1246,11 @@ impl WideOuterSystem {
     let device = if config.keep_prover_key { config.device } else { None };
     let spill_dir =
       if config.keep_prover_key { config.spill_dir.clone() } else { None };
+    let cache = if config.keep_prover_key {
+      config.prover_cache_dir.as_ref().map(ProverKeyCache::new)
+    } else {
+      None
+    };
     let fixed: Vec<(usize, RowMajorMatrix<Val>)> = inputs
       .iter()
       .enumerate()
@@ -1261,7 +1270,10 @@ impl WideOuterSystem {
       if let Some(dir) = spill_dir {
         sc = sc.with_disk_spill(dir);
       }
-      let (mut system, key) = System::new(sc, inputs);
+      let (mut system, key) = match &cache {
+        Some(c) => c.new_system(sc, inputs),
+        None => System::new(sc, inputs),
+      };
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, true);
       }
@@ -1288,7 +1300,10 @@ impl WideOuterSystem {
       if let Some(dir) = spill_dir {
         sc = sc.with_disk_spill(dir);
       }
-      let (mut system, key) = System::new(sc, inputs);
+      let (mut system, key) = match &cache {
+        Some(c) => c.new_system(sc, inputs),
+        None => System::new(sc, inputs),
+      };
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
       }

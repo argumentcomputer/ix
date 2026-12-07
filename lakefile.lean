@@ -214,7 +214,7 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
   let deps := crates.zipWith (fun _ _ => ()) manifests
   let envVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
-    "IX_FORMAL_COMPILED_TRACE"]
+    "IX_FORMAL_COMPILED_TRACE", "IX_AGGR_FIXED_IXVM_VK"]
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
   let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList
@@ -320,8 +320,9 @@ target formal_generated pkg : FilePath := do
       let verifierTrace ← artifactTrace "IX_VERIFIER_ARTIFACT"
       let aggrTrace ← artifactTrace "IX_AGGR_ARTIFACT"
       let ixvmCompiledTrace ← artifactTrace "IX_IXVM_COMPILED_ARTIFACT"
+      let fixedIxvmVk ← enabled "IX_AGGR_FIXED_IXVM_VK"
       let envKey := s!"cuda={cuda};compiledTrace={compiledTrace};genCuda={genCuda};" ++
-        s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace};" ++
+        s!"fixedIxvmVk={fixedIxvmVk};aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace};" ++
         s!"ixvmCompiled={ixvmCompiledTrace}"
       return .ofHash (Hash.ofString envKey) s!"formal_generated: {envKey}") fun exe => do
     proc {

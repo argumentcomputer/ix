@@ -692,6 +692,10 @@ impl DeferredProver {
     }
   }
 
+  fn get_if_ready(&self) -> Option<&Prover> {
+    self.cell.get().and_then(|res| res.as_ref().ok())
+  }
+
   fn get(&self) -> Result<&Prover, String> {
     let result = self.cell.get_or_init(|| {
       let t_wait = Instant::now();
@@ -783,6 +787,10 @@ pub struct Lane {
 impl Lane {
   fn prover(&self, kind: ChildKind) -> Result<&Prover, String> {
     self.provers[index(kind)].get()
+  }
+
+  fn prover_if_ready(&self, kind: ChildKind) -> Option<&Prover> {
+    self.provers[index(kind)].get_if_ready()
   }
 
   fn warm_prover(&self, kind: ChildKind) {
@@ -1218,8 +1226,10 @@ impl Formal {
     options: &Options,
     reservation: Option<&RecordReservation>,
   ) -> Result<HostPrepared<Field>, PrepareFailure> {
-    let prover = lane.prover(kind).map_err(PrepareFailure::Other)?;
-    prepare_host_with(prover, record, entry, args, options, reservation)
+    let backend = lane
+      .prover_if_ready(kind)
+      .unwrap_or_else(|| self.systems[index(kind)].verifier());
+    prepare_host_with(backend, record, entry, args, options, reservation)
   }
 
   /// Prepares `record` on `lane` and proves it there, for records executed
@@ -2598,6 +2608,11 @@ impl Backend for Formal {
   }
 
   fn release_device_memory(&self, lane: &Lane) {
+    {
+      let mut last =
+        lane.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
+      *last = None;
+    }
     if lane.device.is_some() {
       let _gpu_guard =
         lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);

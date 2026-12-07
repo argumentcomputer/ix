@@ -985,6 +985,26 @@ pub fn chain_hop_statements(
     .expect("validated HopPin list chains statement")
 }
 
+/// Optional native executor callback tried before the Aiur bytecode interpreter
+/// during shrinker verifier execution (intermediate and outer hops). Returning
+/// `None` falls back to the interpreter.
+#[derive(Clone, Copy)]
+pub struct NativeExecuteHook(pub compress_wrap::ExecuteHook);
+
+impl std::fmt::Debug for NativeExecuteHook {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("NativeExecuteHook(..)")
+  }
+}
+
+impl PartialEq for NativeExecuteHook {
+  fn eq(&self, other: &Self) -> bool {
+    std::ptr::fn_addr_eq(self.0, other.0)
+  }
+}
+
+impl Eq for NativeExecuteHook {}
+
 /// Tuning options for [`AiurStarkShrinker`], [`AiurStarkShrinkerVerifier`],
 /// [`AiurTiling2Shrinker`], and [`AiurTiling2Verifier`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1028,22 +1048,54 @@ pub struct AiurShrinkerOptions {
   pub wide_capacities_log: Option<Vec<u8>>,
   /// Enforce the full 128-bit production security floor (`true` in production).
   pub enforce_security_floor: bool,
+  /// Optional native executor hook used for shrinker verifier execution
+  /// (intermediate and outer hops) when a compiled kernel matches the program's
+  /// fingerprint.
+  pub native_execute: Option<NativeExecuteHook>,
 }
 
-/// Default disk-spill directory: `/opt/dlami/nvme/ix-stark-spill` when NVMe
-/// instance storage is mounted, else `~/.ix/cache/stark-spill` (falling back
-/// to `$TMPDIR/ix-stark-spill` if `HOME` is unset).
-fn default_auto_spill_dir() -> PathBuf {
+/// Prefer `/opt/dlami/nvme/<subpath>` when instance NVMe exists and is
+/// writable; otherwise fall back to `~/.ix/cache/<subpath>` (or
+/// `$TMPDIR/ix-<subpath>`).
+fn default_scratch_subdir(subpath: &str) -> PathBuf {
   let nvme = Path::new("/opt/dlami/nvme");
   if nvme.is_dir() {
-    return nvme.join("ix-stark-spill");
+    let dir = nvme.join(format!("ix-{subpath}"));
+    if std::fs::create_dir_all(&dir).is_ok() {
+      return dir;
+    }
   }
   match std::env::var_os("HOME") {
     Some(home) if !home.is_empty() => {
-      PathBuf::from(home).join(".ix").join("cache").join("stark-spill")
+      PathBuf::from(home).join(".ix").join("cache").join(subpath)
     },
-    _ => std::env::temp_dir().join("ix-stark-spill"),
+    _ => std::env::temp_dir().join(format!("ix-{subpath}")),
   }
+}
+
+/// Default disk-spill directory, preferring `/opt/dlami/nvme/ix-stark-spill`
+/// when present and writable, else `~/.ix/cache/stark-spill`.
+fn default_auto_spill_dir() -> PathBuf {
+  default_scratch_subdir("stark-spill")
+}
+
+/// Resolve the effective `ProverKeyCache` directory for outer STARK proving.
+fn resolve_effective_prover_cache_dir(
+  explicit: Option<&Path>,
+) -> Option<PathBuf> {
+  if let Some(dir) = explicit {
+    return Some(dir.to_path_buf());
+  }
+  if let Ok(raw) = std::env::var("IX_SHRINK_PROVER_CACHE") {
+    let trimmed = raw.trim();
+    if matches!(trimmed, "0" | "off" | "none" | "false") {
+      return None;
+    }
+    if !trimmed.is_empty() {
+      return Some(PathBuf::from(trimmed));
+    }
+  }
+  Some(default_scratch_subdir("stark-prover-keys"))
 }
 
 /// Resolve the effective disk-spill directory for STARK proving:
@@ -1104,6 +1156,7 @@ impl Default for AiurShrinkerOptions {
       hop1_params: Parameters::DEFAULT,
       wide_capacities_log: None,
       enforce_security_floor: true,
+      native_execute: None,
     }
   }
 }
@@ -1949,6 +2002,11 @@ impl OuterCircuit {
     } else {
       None
     };
+    let prover_cache_dir = if keep_prover_key {
+      resolve_effective_prover_cache_dir(options.prover_cache_dir.as_deref())
+    } else {
+      None
+    };
     let config = WideOuterConfig {
       commitment: params.commitment(),
       fri: params.fri(),
@@ -1959,6 +2017,7 @@ impl OuterCircuit {
       fixed_outer_shape: options.effective_fixed_outer_shape(mode),
       device,
       spill_dir,
+      prover_cache_dir,
       keep_prover_key,
       enforce_security_floor: options.enforce_security_floor,
     };
@@ -2207,6 +2266,7 @@ pub struct AiurStarkShrinker {
   params: OuterFriParams,
   hops: u8,
   hop1_pin: Option<Hop1Pin>,
+  native_execute: Option<NativeExecuteHook>,
 }
 
 impl AiurStarkShrinker {
@@ -2244,7 +2304,14 @@ impl AiurStarkShrinker {
       exporter,
     )?;
     keys.check_derived(mode, params, &outer.vk_digest)?;
-    Ok(Self { outer, mode, params, hops, hop1_pin })
+    Ok(Self {
+      outer,
+      mode,
+      params,
+      hops,
+      hop1_pin,
+      native_execute: options.native_execute,
+    })
   }
 
   pub const fn key_policy(&self) -> AiurKeyPolicy {
@@ -2343,8 +2410,19 @@ impl AiurStarkShrinker {
       verified.claims,
       verified.proof,
     )?;
-    let record = stark_verifier::prepare_advice(&self.outer.program, &advice)?
-      .execute(entrypoint.name(), args.clone())
+    let prepared =
+      stark_verifier::prepare_advice(&self.outer.program, &advice)?;
+    let record = self
+      .native_execute
+      .and_then(|hook| {
+        (hook.0)(
+          &self.outer.program,
+          &prepared,
+          entrypoint.name(),
+          args.clone(),
+        )
+      })
+      .unwrap_or_else(|| prepared.execute(entrypoint.name(), args.clone()))
       .map_err(|e| {
         format!(
           "outer Aiur verifier execution (`{}`) failed: {e}",
@@ -2890,7 +2968,10 @@ pub fn shrink_aiur_2hop_with_packages(
     root.claims,
     root.proof,
   )?;
-  let executed = wrapper.execute(&root_input)?;
+  let executed = wrapper.execute_with_hook(
+    &root_input,
+    config.options.native_execute.map(|hook| hook.0),
+  )?;
   let chosen_layout = match hop1_layout {
     Some(l) => l.clone(),
     None => wrapper.plan_layout(&executed, 0)?,
@@ -3216,6 +3297,7 @@ pub struct AiurTiling2Shrinker {
   hop_pins: Vec<HopPin>,
   key_policy: AiurKeyPolicy,
   vk_digest: [u8; 32],
+  native_execute: Option<NativeExecuteHook>,
 }
 
 impl AiurTiling2Shrinker {
@@ -3272,7 +3354,9 @@ impl AiurTiling2Shrinker {
       lookup_group_size: options.lookup_group_size,
       device,
       spill_dir,
-      prover_cache_dir: options.prover_cache_dir.clone(),
+      prover_cache_dir: resolve_effective_prover_cache_dir(
+        options.prover_cache_dir.as_deref(),
+      ),
       keep_prover_key: true,
       enforce_security_floor: options.enforce_security_floor,
       stage_1_pinning: false,
@@ -3322,6 +3406,7 @@ impl AiurTiling2Shrinker {
       hop_pins,
       key_policy,
       vk_digest,
+      native_execute: options.native_execute,
     })
   }
 
@@ -3444,8 +3529,13 @@ impl AiurTiling2Shrinker {
       verified.claims,
       verified.proof,
     )?;
-    let record = stark_verifier::prepare_advice(&self.program, &advice)?
-      .execute(self.entrypoint.name(), args.clone())
+    let prepared = stark_verifier::prepare_advice(&self.program, &advice)?;
+    let record = self
+      .native_execute
+      .and_then(|hook| {
+        (hook.0)(&self.program, &prepared, self.entrypoint.name(), args.clone())
+      })
+      .unwrap_or_else(|| prepared.execute(self.entrypoint.name(), args.clone()))
       .map_err(|e| {
         format!(
           "outer tiling2 Aiur verifier execution (`{}`) failed: {e}",
@@ -3711,13 +3801,18 @@ pub fn derive_tiling2_chain_artifacts(
         options.spill_dir.as_deref(),
         options.enforce_security_floor && t2.params.log_blowup >= 4,
       )?;
+      let prover_cache_dir = if device.is_some() {
+        resolve_effective_prover_cache_dir(options.prover_cache_dir.as_deref())
+      } else {
+        None
+      };
       let backend_cfg = Tiling2OuterConfig {
         mode: ShrinkMode::Stark128,
         params: t2.params,
         lookup_group_size: t2.lookup_group_size,
         device,
         spill_dir: hop_spill,
-        prover_cache_dir: options.prover_cache_dir.clone(),
+        prover_cache_dir,
         keep_prover_key: device.is_some(),
         enforce_security_floor: options.enforce_security_floor,
         stage_1_pinning: true,
@@ -3765,13 +3860,18 @@ pub fn derive_tiling2_chain_artifacts(
       options.spill_dir.as_deref(),
       options.enforce_security_floor && params.log_blowup >= 4,
     )?;
+    let prover_cache_dir = if device.is_some() {
+      resolve_effective_prover_cache_dir(options.prover_cache_dir.as_deref())
+    } else {
+      None
+    };
     let backend_cfg = Tiling2OuterConfig {
       mode,
       params,
       lookup_group_size: options.lookup_group_size,
       device,
       spill_dir,
-      prover_cache_dir: options.prover_cache_dir.clone(),
+      prover_cache_dir,
       keep_prover_key: device.is_some(),
       enforce_security_floor: options.enforce_security_floor,
       stage_1_pinning: false,
@@ -3889,7 +3989,9 @@ pub fn shrink_aiur_nhop_tiling2(
         lookup_group_size: t2.lookup_group_size,
         device: config.device,
         spill_dir: hop_spill,
-        prover_cache_dir: config.options.prover_cache_dir.clone(),
+        prover_cache_dir: resolve_effective_prover_cache_dir(
+          config.options.prover_cache_dir.as_deref(),
+        ),
         keep_prover_key: true,
         enforce_security_floor: config.options.enforce_security_floor,
         stage_1_pinning: true,
@@ -3907,8 +4009,14 @@ pub fn shrink_aiur_nhop_tiling2(
         &cur_claims,
         &cur_proof,
       )?;
-      let record = stark_verifier::prepare_advice(&program, &advice)?
-        .execute(entrypoint.name(), args.clone())
+      let prepared = stark_verifier::prepare_advice(&program, &advice)?;
+      let record = config
+        .options
+        .native_execute
+        .and_then(|hook| {
+          (hook.0)(&program, &prepared, entrypoint.name(), args.clone())
+        })
+        .unwrap_or_else(|| prepared.execute(entrypoint.name(), args.clone()))
         .map_err(|e| {
           format!(
             "hop {} tiling2 execution (`{}`) failed: {e}",
@@ -3976,7 +4084,10 @@ pub fn shrink_aiur_nhop_tiling2(
     )
     .map_err(|e| format!("hop {} input decode failed: {e}", hop_idx + 1))?;
     let executed = wrapper
-      .execute(&input)
+      .execute_with_hook(
+        &input,
+        config.options.native_execute.map(|hook| hook.0),
+      )
       .map_err(|e| format!("hop {} execution failed: {e}", hop_idx + 1))?;
     let chosen_layout = match spec.layout {
       Some(l) => l.clone(),
@@ -4174,7 +4285,7 @@ impl AiurTiling2Verifier {
         lookup_group_size: options.lookup_group_size,
         device: None,
         spill_dir: None,
-        prover_cache_dir: options.prover_cache_dir.clone(),
+        prover_cache_dir: None,
         keep_prover_key: false,
         enforce_security_floor: options.enforce_security_floor,
         stage_1_pinning: false,

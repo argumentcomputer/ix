@@ -623,7 +623,8 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
 and its fold: claims join directly and only the root is wrapped. The root it
 returns is accepted only after `accept`, then printed and passed to
 `onRoot`. -/
-def runController (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure ()) :
+def runController (p : Cli.Parsed)
+    (onRoot : Address → VerifyContext → IO Unit := fun _ _ => pure ()) :
     IO UInt32 := do
   for flag in #["subtree", "reprove-slot", "plan-only", "wrap-root", "range"] do
     if p.hasFlag flag then throw (IO.userError s!"--{flag} applies to `ix aggregate`, not to proving")
@@ -675,8 +676,11 @@ def runController (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pur
           ("root", toJson root), ("jobs", toJson lanes), ("proved_leaves", toJson true),
           ("constants", toJson count),
           ("verified", toJson true)]).pretty
+      let vctx : VerifyContext :=
+        { VerifyContext.ofContext ctx with
+          aggrSystem? := none, devKeysOuter := p.hasFlag "dev-keys" }
       IO.println root
-      onRoot address
+      onRoot address vctx
       return 0
   catch e => do
     let _ ← IO.wait early
@@ -736,7 +740,8 @@ def run (p : Cli.Parsed) : IO UInt32 := do
   IO.println address
   return 0
 
-def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure ()) : IO UInt32 := do
+def runPipeline (p : Cli.Parsed)
+    (onRoot : Address → VerifyContext → IO Unit := fun _ _ => pure ()) : IO UInt32 := do
   unless p.hasFlag "ixe" && p.hasFlag "ixes" do
     throw (IO.userError "--lanes/--aggregate/--compress requires --ixe and --ixes")
   for flag in #["shard", "shards", "exec-only"] do

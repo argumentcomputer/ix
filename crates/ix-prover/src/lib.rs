@@ -28,6 +28,17 @@ use record_pool::BudgetError;
 type Field = NativeField<Val>;
 type Program = CheckedProgram<Field>;
 
+/// Execute `entry` via a compiled native executor matching `program` when
+/// feature `native` is enabled and `IX_PROVER_EXECUTOR` is not `interpreter`.
+pub fn try_execute_native(
+  program: &CheckedProgram<NativeField<Val>>,
+  hints: &aiur::hints::PreparedHints<'_, NativeField<Val>>,
+  entry: &str,
+  args: Vec<Val>,
+) -> Option<Result<aiur::Execution<NativeField<Val>>, aiur::ExecutionError>> {
+  executor::Executor::try_execute_native(program, hints, entry, args)
+}
+
 /// Load and check the compiled package at `path`. A content-addressed file
 /// name must match its contents ([`aiur::artifact::read`]); the digest is the
 /// program's identity.

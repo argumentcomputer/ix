@@ -87,10 +87,10 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln "--dev-keys requires --compress or --ixvm-compiled"; return 1
   initTexray
   if p.hasFlag "lanes" || p.hasFlag "aggregate" || compress?.isSome then
-    let onRoot : Address → IO Unit := match compress? with
-      | none => fun _ => pure ()
-      | some opts => fun addr => do
-        IO.println (toString (← Ix.Cli.CompressCmd.compressRoot p addr opts))
+    let onRoot : Address → FormalAggregate.VerifyContext → IO Unit := match compress? with
+      | none => fun _ _ => pure ()
+      | some opts => fun addr vctx => do
+        IO.println (toString (← Ix.Cli.CompressCmd.compressRoot p addr opts (some vctx)))
     FormalAggregate.runPipeline p onRoot
   else
     FormalAiur.run p true
