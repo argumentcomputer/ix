@@ -617,4 +617,441 @@ theorem isDunReset_eq_true {S : ProgramSites} {f slotReg : Nat}
   | none => simp [hg] at h
   | some b => cases b <;> simp [hg] at h ⊢
 
+/-! ## Deep-uniqueness array-`set` uniqueness site collector (`collectSetProgram`) -/
+
+/-- Per-function map `x ↦ true` iff every `x := Array.set args` binding in the function writes
+through a variable `arr` proven unique (`Γ.ctx.isUniq arr = true`) in `DeepCtx`. -/
+abbrev SetUniqMap := Src.NatMap Bool
+
+/-- Program-wide map from `FunId` to its `SetUniqMap`. -/
+abbrev ProgramSetUniqs := Src.NatMap SetUniqMap
+
+def ProgramSetUniqs.isUniqSet (S : ProgramSetUniqs) (f x : Nat) : Bool :=
+  (S.getD f .leaf).get? x == some true
+
+theorem isUniqSet_eq_true {S : ProgramSetUniqs} {f x : Nat}
+    (h : S.isUniqSet f x = true) : (S.getD f .leaf).get? x = some true := by
+  unfold ProgramSetUniqs.isUniqSet at h
+  cases hg : (S.getD f .leaf).get? x with
+  | none => simp [hg] at h
+  | some b => cases b <;> simp [hg] at h ⊢
+
+def recordSetSite (Γ : DeepCtx) (x : Fir.Var) (r : Fir.Rhs) (acc : SetUniqMap) : SetUniqMap :=
+  match r with
+  | .prim (.arr .set) (.var arr :: _) => recordReset acc x (Γ.ctx.isUniq arr)
+  | .prim (.arr .set) _ => recordReset acc x false
+  | _ => acc
+
+theorem recordSetSite_monotone (Γ : DeepCtx) (x : Fir.Var) (r : Fir.Rhs) (acc : SetUniqMap) :
+    ResetMonotone acc (recordSetSite Γ x r acc) := by
+  unfold recordSetSite
+  cases r with
+  | prim op args =>
+    cases op with
+    | arr aop =>
+      cases aop with
+      | set =>
+        cases args with
+        | nil => exact recordReset_monotone acc x false
+        | cons a rest =>
+          cases a with
+          | var arr => exact recordReset_monotone acc x (Γ.ctx.isUniq arr)
+          | lit _ | erased => exact recordReset_monotone acc x false
+      | _ => exact fun _ h => h
+    | _ => exact fun _ h => h
+  | _ => exact fun _ h => h
+
+mutual
+def collectSetCode (Γ : DeepCtx) (c : Own.Plain.Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known)
+    (jUniqs : JUniq) (jDuns : JDun) (acc : SetUniqMap) : SetUniqMap :=
+  match c with
+  | .act (.inc x n) k =>
+    match Γ.inc x n with
+    | .ok Γ' => collectSetCode Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+    | .error _ => acc
+  | .act (.dec x) k =>
+    match Γ.dec x with
+    | .ok Γ' => collectSetCode Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+    | .error _ => acc
+  | .bind x r k =>
+    let acc1 := recordSetSite Γ x r acc
+    match Γ.bindStepDeep x r borrows uniqs duns ctors false with
+    | .ok Γ' => collectSetCode Γ' k borrows uniqs duns ctors known jUniqs jDuns acc1
+    | .error _ => acc1
+  | .reset s x ctor fields uniq k =>
+    match Γ.reset ctors s x ctor fields uniq known with
+    | .ok Γ' => collectSetCode Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+    | .error _ => acc
+  | .reuse x s ctor args uniq k =>
+    match Γ.reuse ctors x s ctor args uniq known with
+    | .ok Γ' => collectSetCode Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+    | .error _ => acc
+  | .dropSlot s k =>
+    match Γ.dropSlot s with
+    | .ok Γ' => collectSetCode Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+    | .error _ => acc
+  | .ensureUnique dst src k =>
+    match Γ.ensureUnique dst src with
+    | .ok Γ' => collectSetCode Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+    | .error _ => acc
+  | .jp j ps captured _ body k =>
+    let us := jUniqs.getD j []
+    let ds := jDuns.getD j []
+    let acc1 := collectSetCode (Γ.enterWith captured ps us ds) body borrows uniqs duns ctors known jUniqs jDuns acc
+    collectSetCode Γ k borrows uniqs duns ctors known jUniqs jDuns acc1
+  | .case x alts d =>
+    let acc1 := collectSetAlts Γ x alts borrows uniqs duns ctors known jUniqs jDuns acc
+    collectSetOpt Γ d borrows uniqs duns ctors known jUniqs jDuns acc1
+  | .jmp .. | .ret .. | .tcall .. | .trap => acc
+
+def collectSetAlts (Γ : DeepCtx) (x : Fir.Var) (alts : List Own.Plain.Alt)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known)
+    (jUniqs : JUniq) (jDuns : JDun) (acc : SetUniqMap) : SetUniqMap :=
+  match alts with
+  | [] => acc
+  | .mk key body :: rest =>
+    let acc1 := collectSetCode (Γ.setCtor x key) body borrows uniqs duns ctors known jUniqs jDuns acc
+    collectSetAlts Γ x rest borrows uniqs duns ctors known jUniqs jDuns acc1
+
+def collectSetOpt (Γ : DeepCtx) (d : Option Own.Plain.Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known)
+    (jUniqs : JUniq) (jDuns : JDun) (acc : SetUniqMap) : SetUniqMap :=
+  match d with
+  | none => acc
+  | some c => collectSetCode Γ c borrows uniqs duns ctors known jUniqs jDuns acc
+end
+
+def collectSetFun (fd : Fir.Fun) (body : Own.Plain.Code)
+    (borrows : BorrowSigs := .leaf) (selfBorrows : List Bool := [])
+    (uniqs : UniqSigs := .leaf) (selfUniq : List Bool × Bool := ([], false))
+    (duns : DunSigs := .leaf) (selfDun : List Bool × Bool := ([], false))
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (jUniqs : JUniq := .leaf) (jDuns : JDun := .leaf) : SetUniqMap :=
+  let Γ0 := DeepCtx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1 selfDun.1
+  collectSetCode Γ0 body borrows uniqs duns ctors known jUniqs jDuns .leaf
+
+def collectSetProgram (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (duns : DunSigs := .leaf)
+    (jUniqsMap : Src.NatMap JUniq := .leaf) (jDunsMap : Src.NatMap JDun := .leaf) : ProgramSetUniqs :=
+  (List.range F.size).foldl (init := .leaf) fun acc f =>
+    match F.fun? f, bodies.get? f with
+    | some fd, some body =>
+      acc.insert f (collectSetFun fd body borrows (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) duns (duns.getD f ([], false))
+        F.ctors F.known (jUniqsMap.getD f .leaf) (jDunsMap.getD f .leaf))
+    | _, _ => acc
+
+mutual
+theorem collectSetCode_monotone (Γ : DeepCtx) (c : Own.Plain.Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known)
+    (jUniqs : JUniq) (jDuns : JDun) (acc : SetUniqMap) :
+    ResetMonotone acc (collectSetCode Γ c borrows uniqs duns ctors known jUniqs jDuns acc) := by
+  match c with
+  | .act (.inc x n) k =>
+    unfold collectSetCode
+    cases Γ.inc x n with
+    | error _ => exact fun _ h => h
+    | ok Γ' => exact collectSetCode_monotone Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+  | .act (.dec x) k =>
+    unfold collectSetCode
+    cases Γ.dec x with
+    | error _ => exact fun _ h => h
+    | ok Γ' => exact collectSetCode_monotone Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+  | .bind x r k =>
+    unfold collectSetCode
+    have hm1 := recordSetSite_monotone Γ x r acc
+    cases Γ.bindStepDeep x r borrows uniqs duns ctors false with
+    | error _ => exact hm1
+    | ok Γ' =>
+      intro y hy
+      exact collectSetCode_monotone Γ' k borrows uniqs duns ctors known jUniqs jDuns _ y (hm1 y hy)
+  | .reset s x ctor fields uniq k =>
+    unfold collectSetCode
+    cases Γ.reset ctors s x ctor fields uniq known with
+    | error _ => exact fun _ h => h
+    | ok Γ' => exact collectSetCode_monotone Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+  | .reuse x s ctor args uniq k =>
+    unfold collectSetCode
+    cases Γ.reuse ctors x s ctor args uniq known with
+    | error _ => exact fun _ h => h
+    | ok Γ' => exact collectSetCode_monotone Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+  | .dropSlot s k =>
+    unfold collectSetCode
+    cases Γ.dropSlot s with
+    | error _ => exact fun _ h => h
+    | ok Γ' => exact collectSetCode_monotone Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+  | .ensureUnique dst src k =>
+    unfold collectSetCode
+    cases Γ.ensureUnique dst src with
+    | error _ => exact fun _ h => h
+    | ok Γ' => exact collectSetCode_monotone Γ' k borrows uniqs duns ctors known jUniqs jDuns acc
+  | .jp j ps captured _ body k =>
+    unfold collectSetCode
+    have h1 := collectSetCode_monotone (Γ.enterWith captured ps (jUniqs.getD j []) (jDuns.getD j []))
+      body borrows uniqs duns ctors known jUniqs jDuns acc
+    intro y hy
+    exact collectSetCode_monotone Γ k borrows uniqs duns ctors known jUniqs jDuns _ y (h1 y hy)
+  | .case x alts d =>
+    unfold collectSetCode
+    have h1 := collectSetAlts_monotone Γ x alts borrows uniqs duns ctors known jUniqs jDuns acc
+    intro y hy
+    exact collectSetOpt_monotone Γ d borrows uniqs duns ctors known jUniqs jDuns _ y (h1 y hy)
+  | .jmp .. | .ret .. | .tcall .. | .trap => exact fun _ h => h
+
+theorem collectSetAlts_monotone (Γ : DeepCtx) (x : Fir.Var) (alts : List Own.Plain.Alt)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known)
+    (jUniqs : JUniq) (jDuns : JDun) (acc : SetUniqMap) :
+    ResetMonotone acc (collectSetAlts Γ x alts borrows uniqs duns ctors known jUniqs jDuns acc) := by
+  match alts with
+  | [] => exact fun _ h => h
+  | .mk key body :: rest =>
+    unfold collectSetAlts
+    have h1 := collectSetCode_monotone (Γ.setCtor x key) body borrows uniqs duns ctors known jUniqs jDuns acc
+    intro y hy
+    exact collectSetAlts_monotone Γ x rest borrows uniqs duns ctors known jUniqs jDuns _ y (h1 y hy)
+
+theorem collectSetOpt_monotone (Γ : DeepCtx) (d : Option Own.Plain.Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known)
+    (jUniqs : JUniq) (jDuns : JDun) (acc : SetUniqMap) :
+    ResetMonotone acc (collectSetOpt Γ d borrows uniqs duns ctors known jUniqs jDuns acc) := by
+  match d with
+  | none => exact fun _ h => h
+  | some c => exact collectSetCode_monotone Γ c borrows uniqs duns ctors known jUniqs jDuns acc
+end
+
+mutual
+def DeepSetUniqOk (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known) (jUniqs : JUniq) (jDuns : JDun)
+    (sm : SetUniqMap) (Γ : DeepCtx) : Own.Plain.Code → Prop
+  | .act (.inc x n) k =>
+    ∀ Γ', Γ.inc x n = .ok Γ' → DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm Γ' k
+  | .act (.dec x) k =>
+    ∀ Γ', Γ.dec x = .ok Γ' → DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm Γ' k
+  | .bind x r k =>
+    (∀ args, r = .prim (.arr .set) args → sm.get? x = some true →
+      ∃ arr rest, args = .var arr :: rest ∧ Γ.ctx.isUniq arr = true) ∧
+    (∀ Γ', Γ.bindStepDeep x r borrows uniqs duns ctors false = .ok Γ' →
+      DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm Γ' k)
+  | .reset s x ctor fields uniq k =>
+    ∀ Γ', Γ.reset ctors s x ctor fields uniq known = .ok Γ' →
+      DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm Γ' k
+  | .reuse x s ctor args uniq k =>
+    ∀ Γ', Γ.reuse ctors x s ctor args uniq known = .ok Γ' →
+      DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm Γ' k
+  | .dropSlot s k =>
+    ∀ Γ', Γ.dropSlot s = .ok Γ' → DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm Γ' k
+  | .ensureUnique dst src k =>
+    ∀ Γ', Γ.ensureUnique dst src = .ok Γ' →
+      DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm Γ' k
+  | .jp j ps captured _ body k =>
+    DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm
+      (Γ.enterWith captured ps (jUniqs.getD j []) (jDuns.getD j [])) body ∧
+    DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm Γ k
+  | .case x alts d =>
+    DeepSetUniqOkAlts borrows uniqs duns ctors known jUniqs jDuns sm Γ x alts ∧
+    DeepSetUniqOkOpt borrows uniqs duns ctors known jUniqs jDuns sm Γ d
+  | .jmp .. | .ret .. | .tcall .. | .trap => True
+
+def DeepSetUniqOkAlts (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known) (jUniqs : JUniq) (jDuns : JDun)
+    (sm : SetUniqMap) (Γ : DeepCtx) (x : Fir.Var) : List Own.Plain.Alt → Prop
+  | [] => True
+  | .mk key body :: rest =>
+    DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm (Γ.setCtor x key) body ∧
+    DeepSetUniqOkAlts borrows uniqs duns ctors known jUniqs jDuns sm Γ x rest
+
+def DeepSetUniqOkOpt (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known) (jUniqs : JUniq) (jDuns : JDun)
+    (sm : SetUniqMap) (Γ : DeepCtx) : Option Own.Plain.Code → Prop
+  | none => True
+  | some c => DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns sm Γ c
+end
+
+mutual
+theorem collectSetCode_sound (Γ : DeepCtx) (c : Own.Plain.Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known)
+    (jUniqs : JUniq) (jDuns : JDun) (acc smFinal : SetUniqMap)
+    (hExt : ResetMonotone (collectSetCode Γ c borrows uniqs duns ctors known jUniqs jDuns acc) smFinal) :
+    DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns smFinal Γ c := by
+  match c with
+  | .act (.inc x n) k =>
+    intro Γ' hstep; unfold collectSetCode at hExt; rw [hstep] at hExt
+    exact collectSetCode_sound Γ' k borrows uniqs duns ctors known jUniqs jDuns acc smFinal hExt
+  | .act (.dec x) k =>
+    intro Γ' hstep; unfold collectSetCode at hExt; rw [hstep] at hExt
+    exact collectSetCode_sound Γ' k borrows uniqs duns ctors known jUniqs jDuns acc smFinal hExt
+  | .bind x r k =>
+    unfold collectSetCode at hExt
+    let acc1 := recordSetSite Γ x r acc
+    have hmon1 : ResetMonotone acc1 smFinal := by
+      cases hstep : Γ.bindStepDeep x r borrows uniqs duns ctors false with
+      | error _ => simpa [hstep, acc1] using hExt
+      | ok Γ' =>
+        rw [hstep] at hExt
+        intro y hy
+        exact hExt y (collectSetCode_monotone Γ' k borrows uniqs duns ctors known jUniqs jDuns acc1 y hy)
+    refine ⟨?_, ?_⟩
+    · intro args hr htrue
+      subst hr
+      cases args with
+      | nil =>
+        exfalso
+        have hf1 : acc1.get? x = some false := recordReset_self_false acc x
+        have hfF := hmon1 x hf1; rw [htrue] at hfF; cases hfF
+      | cons a rest =>
+        cases a with
+        | lit _ | erased =>
+          exfalso
+          have hf1 : acc1.get? x = some false := recordReset_self_false acc x
+          have hfF := hmon1 x hf1; rw [htrue] at hfF; cases hfF
+        | var arr =>
+          cases hu : Γ.ctx.isUniq arr with
+          | true => exact ⟨arr, rest, rfl, hu⟩
+          | false =>
+            exfalso
+            have hf1 : acc1.get? x = some false := by
+              simp only [acc1, recordSetSite, hu]; exact recordReset_self_false acc x
+            have hfF := hmon1 x hf1; rw [htrue] at hfF; cases hfF
+    · intro Γ' hstep; rw [hstep] at hExt
+      exact collectSetCode_sound Γ' k borrows uniqs duns ctors known jUniqs jDuns acc1 smFinal hExt
+  | .reset s x ctor fields uniq k =>
+    intro Γ' hstep; unfold collectSetCode at hExt; rw [hstep] at hExt
+    exact collectSetCode_sound Γ' k borrows uniqs duns ctors known jUniqs jDuns acc smFinal hExt
+  | .reuse x s ctor args uniq k =>
+    intro Γ' hstep; unfold collectSetCode at hExt; rw [hstep] at hExt
+    exact collectSetCode_sound Γ' k borrows uniqs duns ctors known jUniqs jDuns acc smFinal hExt
+  | .dropSlot s k =>
+    intro Γ' hstep; unfold collectSetCode at hExt; rw [hstep] at hExt
+    exact collectSetCode_sound Γ' k borrows uniqs duns ctors known jUniqs jDuns acc smFinal hExt
+  | .ensureUnique dst src k =>
+    intro Γ' hstep; unfold collectSetCode at hExt; rw [hstep] at hExt
+    exact collectSetCode_sound Γ' k borrows uniqs duns ctors known jUniqs jDuns acc smFinal hExt
+  | .jp j ps captured _ body k =>
+    unfold collectSetCode at hExt
+    let acc1 := collectSetCode (Γ.enterWith captured ps (jUniqs.getD j []) (jDuns.getD j []))
+      body borrows uniqs duns ctors known jUniqs jDuns acc
+    refine ⟨?_, ?_⟩
+    · exact collectSetCode_sound (Γ.enterWith captured ps (jUniqs.getD j []) (jDuns.getD j []))
+        body borrows uniqs duns ctors known jUniqs jDuns acc smFinal
+        (fun y hy => hExt y (collectSetCode_monotone Γ k borrows uniqs duns ctors known jUniqs jDuns acc1 y hy))
+    · exact collectSetCode_sound Γ k borrows uniqs duns ctors known jUniqs jDuns acc1 smFinal hExt
+  | .case x alts d =>
+    unfold collectSetCode at hExt
+    let acc1 := collectSetAlts Γ x alts borrows uniqs duns ctors known jUniqs jDuns acc
+    refine ⟨?_, ?_⟩
+    · exact collectSetAlts_sound Γ x alts borrows uniqs duns ctors known jUniqs jDuns acc smFinal
+        (fun y hy => hExt y (collectSetOpt_monotone Γ d borrows uniqs duns ctors known jUniqs jDuns acc1 y hy))
+    · exact collectSetOpt_sound Γ d borrows uniqs duns ctors known jUniqs jDuns acc1 smFinal hExt
+  | .jmp .. | .ret .. | .tcall .. | .trap => trivial
+
+theorem collectSetAlts_sound (Γ : DeepCtx) (x : Fir.Var) (alts : List Own.Plain.Alt)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known)
+    (jUniqs : JUniq) (jDuns : JDun) (acc smFinal : SetUniqMap)
+    (hExt : ResetMonotone (collectSetAlts Γ x alts borrows uniqs duns ctors known jUniqs jDuns acc) smFinal) :
+    DeepSetUniqOkAlts borrows uniqs duns ctors known jUniqs jDuns smFinal Γ x alts := by
+  match alts with
+  | [] => trivial
+  | .mk key body :: rest =>
+    unfold collectSetAlts at hExt
+    let acc1 := collectSetCode (Γ.setCtor x key) body borrows uniqs duns ctors known jUniqs jDuns acc
+    refine ⟨?_, ?_⟩
+    · exact collectSetCode_sound (Γ.setCtor x key) body borrows uniqs duns ctors known jUniqs jDuns acc smFinal
+        (fun y hy => hExt y (collectSetAlts_monotone Γ x rest borrows uniqs duns ctors known jUniqs jDuns acc1 y hy))
+    · exact collectSetAlts_sound Γ x rest borrows uniqs duns ctors known jUniqs jDuns acc1 smFinal hExt
+
+theorem collectSetOpt_sound (Γ : DeepCtx) (d : Option Own.Plain.Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known)
+    (jUniqs : JUniq) (jDuns : JDun) (acc smFinal : SetUniqMap)
+    (hExt : ResetMonotone (collectSetOpt Γ d borrows uniqs duns ctors known jUniqs jDuns acc) smFinal) :
+    DeepSetUniqOkOpt borrows uniqs duns ctors known jUniqs jDuns smFinal Γ d := by
+  match d with
+  | none => trivial
+  | some c => exact collectSetCode_sound Γ c borrows uniqs duns ctors known jUniqs jDuns acc smFinal hExt
+end
+
+theorem collectSetFun_sound (fd : Fir.Fun) (body : Own.Plain.Code)
+    (borrows : BorrowSigs := .leaf) (selfBorrows : List Bool := [])
+    (uniqs : UniqSigs := .leaf) (selfUniq : List Bool × Bool := ([], false))
+    (duns : DunSigs := .leaf) (selfDun : List Bool × Bool := ([], false))
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (jUniqs : JUniq := .leaf) (jDuns : JDun := .leaf) :
+    DeepSetUniqOk borrows uniqs duns ctors known jUniqs jDuns
+      (collectSetFun fd body borrows selfBorrows uniqs selfUniq duns selfDun ctors known jUniqs jDuns)
+      (DeepCtx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1 selfDun.1) body :=
+  collectSetCode_sound _ body borrows uniqs duns ctors known jUniqs jDuns .leaf _ (fun _ h => h)
+
+private theorem foldl_collectSetProgram_get?_not_mem (F : Fir.Program)
+    (bodies : Src.NatMap Own.Plain.Code) (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (jUniqsMap : Src.NatMap JUniq) (jDunsMap : Src.NatMap JDun)
+    (fs : List Nat) (acc : ProgramSetUniqs) {f : Nat} (hnot : f ∉ fs) :
+    (fs.foldl (init := acc) fun m g =>
+      match F.fun? g, bodies.get? g with
+      | some fd, some body =>
+        m.insert g (collectSetFun fd body borrows (borrows.getD g [])
+          uniqs (uniqs.getD g ([], false)) duns (duns.getD g ([], false))
+          F.ctors F.known (jUniqsMap.getD g .leaf) (jDunsMap.getD g .leaf))
+      | _, _ => m).get? f = acc.get? f := by
+  induction fs generalizing acc with
+  | nil => rfl
+  | cons g rest ih =>
+    have hne : f ≠ g := fun he => hnot (by simp [he])
+    have hnot' : f ∉ rest := fun hm => hnot (List.mem_cons_of_mem g hm)
+    simp only [List.foldl_cons]
+    rw [ih _ hnot']
+    cases F.fun? g <;> cases bodies.get? g <;> try rfl
+    exact Src.NatMap.get?_insert_ne _ _ hne
+
+private theorem foldl_collectSetProgram_get? (F : Fir.Program)
+    (bodies : Src.NatMap Own.Plain.Code) (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs)
+    (jUniqsMap : Src.NatMap JUniq) (jDunsMap : Src.NatMap JDun)
+    (fs : List Nat) (hnodup : fs.Nodup) (acc : ProgramSetUniqs)
+    {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
+    (hmem : f ∈ fs) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
+    (fs.foldl (init := acc) fun m g =>
+      match F.fun? g, bodies.get? g with
+      | some fd', some body' =>
+        m.insert g (collectSetFun fd' body' borrows (borrows.getD g [])
+          uniqs (uniqs.getD g ([], false)) duns (duns.getD g ([], false))
+          F.ctors F.known (jUniqsMap.getD g .leaf) (jDunsMap.getD g .leaf))
+      | _, _ => m).get? f =
+      some (collectSetFun fd body borrows (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) duns (duns.getD f ([], false))
+        F.ctors F.known (jUniqsMap.getD f .leaf) (jDunsMap.getD f .leaf)) := by
+  induction fs generalizing acc with
+  | nil => cases hmem
+  | cons g rest ih =>
+    obtain ⟨hgNot, hrestNd⟩ := List.nodup_cons.mp hnodup
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hmem with rfl | hmem'
+    · rw [foldl_collectSetProgram_get?_not_mem F bodies borrows uniqs duns jUniqsMap jDunsMap rest _ hgNot]
+      simp only [hfd, hbody, Src.NatMap.get?_insert_self]
+    · exact ih hrestNd _ hmem'
+
+theorem collectSetProgram_sound (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (duns : DunSigs := .leaf)
+    (jUniqsMap : Src.NatMap JUniq := .leaf) (jDunsMap : Src.NatMap JDun := .leaf)
+    {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
+    (hf : f < F.size) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
+    DeepSetUniqOk borrows uniqs duns F.ctors F.known
+      (jUniqsMap.getD f .leaf) (jDunsMap.getD f .leaf)
+      ((collectSetProgram F bodies borrows uniqs duns jUniqsMap jDunsMap).getD f .leaf)
+      (DeepCtx.entryWith (fd.params.map (·.1)) (borrows.getD f [])
+        (uniqs.getD f ([], false)).1 (duns.getD f ([], false)).1) body := by
+  have hget := foldl_collectSetProgram_get? F bodies borrows uniqs duns jUniqsMap jDunsMap
+    (List.range F.size) List.nodup_range .leaf (List.mem_range.mpr hf) hfd hbody
+  have hget' : (collectSetProgram F bodies borrows uniqs duns jUniqsMap jDunsMap).get? f = some _ := hget
+  simp only [Src.NatMap.getD, hget', Option.getD_some]
+  exact collectSetFun_sound fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+    duns (duns.getD f ([], false)) F.ctors F.known (jUniqsMap.getD f .leaf) (jDunsMap.getD f .leaf)
+
 end IxCC.Cfg.Rc.DropDeep

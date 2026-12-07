@@ -1,6 +1,8 @@
 import IxCC.Cfg.Rc.Native
+import IxCC.Cfg.Rc.ArrayNative
 import IxCC.Cfg.Rc.DropDeep
 import IxCC.Rt.Rc.Gen.FreeDeep
+import IxCC.Rt.Rc.Gen.FreeDeepArr
 import IxCC.Rt.Rc.FreeLeaf
 
 /-! # Count-Free Static `free` Lowering, Inlining & Pruning (`IxCC.Cfg.Rc.StaticFree`)
@@ -64,6 +66,24 @@ def resetDWrappers (l : Layout) : List Lir.Func :=
 def staticFreeProcs (l : Layout) : List Lir.Func :=
   [Rt.Rc.Gen.freeDeep, freeDeepWrapperFunc l.freeDeepProc, Rt.Rc.Gen.freeLeaf] ++
     resetDWrappers l
+
+/-- Base index of the boxed-array static-free runtime procedures (appended strictly after
+`ArrayNative.arrayProcs`, whose length is `126`, keeping every `ArrayNative` index identical). -/
+def Layout.arrStaticFreeBase (l : Layout) : Nat := ArrayNative.arrBase l + 126
+
+/-- Index of `Rt.Rc.Gen.freeDeepArr`. -/
+def Layout.freeDeepArrProc (l : Layout) : Nat := l.arrStaticFreeBase
+
+/-- Index of the `freeDeepArr` marker wrapper (returns `1`). -/
+def Layout.freeDeepArrWrapper (l : Layout) : Nat := l.arrStaticFreeBase + 1
+
+/-- Marker wrapper calling `freeDeepArrProc` and returning the marker's dummy `1`. -/
+def freeDeepArrWrapperFunc (callee : Nat) : Lir.Func :=
+  { decrementWrapper callee with name := "rc_marker_free_deep_arr" }
+
+/-- Boxed-array static-free runtime procedure block appended after `ArrayNative.arrayProcs`. -/
+def arrStaticFreeProcs (l : Layout) : List Lir.Func :=
+  [Rt.Rc.Gen.freeDeepArr, freeDeepArrWrapperFunc l.freeDeepArrProc]
 
 end IxCC.Cfg.Rc.Native
 
@@ -266,5 +286,125 @@ def pruneDeadStaticFree (l : Layout) (p : Lir.Program) : Lir.Program :=
   { p with
     funcs := p.funcs.mapIdx fun i F =>
       if isPrunableStaticFree l i && !used.contains i then Prune.pruneStub F else F }
+
+/-! ## Boxed-array count-free static-free rewriting, inlining & pruning (`freeDeepArr`) -/
+
+/-- Rewrite `dun`-proved `.dec x` (`l.decWrapper`) calls to `l.freeDeepArrWrapper` on the boxed-array
+deep-uniqueness route. Leaves every other statement, every terminator, and all runtime procedures
+strictly untouched. -/
+def rewriteArrStmt (l : Layout) (fs : DropDeep.FunSites) (s : Lir.Stmt) : Lir.Stmt :=
+  match s with
+  | .call [dst] f [.v x] =>
+    if f == l.decWrapper then
+      match (fs.decs.get? x).getD .dynamic with
+      | .freeDeep => .call [dst] l.freeDeepArrWrapper [.v x]
+      | _ => s
+    else s
+  | _ => s
+
+def rewriteArrBlock (l : Layout) (fs : DropDeep.FunSites) (b : Lir.Block) : Lir.Block :=
+  { b with body := (b.body.toList.map (rewriteArrStmt l fs)).toArray }
+
+def rewriteArrFunc (l : Layout) (fs : DropDeep.FunSites) (F : Lir.Func) : Lir.Func :=
+  { F with blocks := (F.blocks.toList.map (rewriteArrBlock l fs)).toArray }
+
+/-- Apply count-free `freeDeepArr` site rewriting across source functions (`i < l.sourceCount`). -/
+def rewriteArrProgram (l : Layout) (sites : DropDeep.ProgramSites) (p : Lir.Program) : Lir.Program :=
+  { p with
+    funcs := p.funcs.mapIdx fun i F =>
+      if i < l.sourceCount then rewriteArrFunc l (sites.getD i {}) F else F }
+
+inductive ArrSfSite where
+  | freeDeepArr (dst x : Lir.VReg)
+  deriving DecidableEq, Repr
+
+def classifyArr (l : Layout) (s : Lir.Stmt) : Option ArrSfSite :=
+  match s with
+  | .call [dst] f [.v x] =>
+    if f == l.freeDeepArrWrapper then some (.freeDeepArr dst x) else none
+  | _ => none
+
+def arrSiteExtra : ArrSfSite → Nat
+  | .freeDeepArr .. => 2
+
+def arrStmtExtra (l : Layout) (s : Lir.Stmt) : Nat :=
+  match classifyArr l s with
+  | none => 0
+  | some site => arrSiteExtra site
+
+def arrStmtsExtra (l : Layout) : List Lir.Stmt → Nat
+  | [] => 0
+  | s :: rest => arrStmtExtra l s + arrStmtsExtra l rest
+
+def arrBlockExtra (l : Layout) (b : Lir.Block) : Nat :=
+  arrStmtsExtra l b.body.toList
+
+def arrNewLabel (l : Layout) (F : Lir.Func) (i : Nat) : Nat :=
+  i + ((F.blocks.toList.map (arrBlockExtra l)).take i).sum
+
+def stepArrSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label)
+    (params : List Lir.VReg) (acc : List Lir.Stmt) :
+    List Lir.Block × Lir.Label × List Lir.VReg × List Lir.Stmt :=
+  match classifyArr l s with
+  | none => ([], cur, params, s :: acc)
+  | some (.freeDeepArr dst x) =>
+    let joinLbl := cur + 2
+    let b0 : Lir.Block :=
+      { params, body := acc.reverse.toArray
+        term := .br .tnz .w64 (.v x) (.imm 1) ⟨joinLbl, []⟩ ⟨cur + 1, []⟩
+        cold }
+    let b1 : Lir.Block :=
+      { body := #[Lir.Stmt.call [] l.freeDeepArrProc [.v x]]
+        term := .jump ⟨joinLbl, []⟩
+        cold }
+    ([b0, b1], joinLbl, [], [Lir.Stmt.assign dst (.arg (.imm 1))])
+
+def expandArrStmts (l : Layout) (rel : Lir.Label → Lir.Label) (term : Lir.Term) (cold : Bool) :
+    List Lir.Stmt → Lir.Label → List Lir.VReg → List Lir.Stmt → List Lir.Block
+  | [], _, params, acc =>
+    [{ params, body := acc.reverse.toArray, term := relabelTerm rel term, cold }]
+  | s :: rest, cur, params, acc =>
+    let (pre, cur', params', acc') := stepArrSingle l cold s cur params acc
+    pre ++ expandArrStmts l rel term cold rest cur' params' acc'
+
+def expandArrBlock (l : Layout) (rel : Lir.Label → Lir.Label) (cur : Lir.Label)
+    (b : Lir.Block) : List Lir.Block :=
+  expandArrStmts l rel b.term b.cold b.body.toList cur b.params []
+
+def expandArrBlocks (l : Layout) (rel : Lir.Label → Lir.Label) :
+    List Lir.Block → Lir.Label → List Lir.Block
+  | [], _ => []
+  | b :: bs, cur =>
+    expandArrBlock l rel cur b ++ expandArrBlocks l rel bs (cur + 1 + arrBlockExtra l b)
+
+/-- Inline `l.freeDeepArrWrapper` sites in one source function into a 2-block `tnz` fast path +
+direct `call [] l.freeDeepArrProc [.v x]`. -/
+def inlineArrFunc (l : Layout) (F : Lir.Func) : Lir.Func :=
+  let rel := arrNewLabel l F
+  { F with blocks := (expandArrBlocks l rel F.blocks.toList 0).toArray }
+
+/-- Inline `l.freeDeepArrWrapper` sites across all source functions (`f < l.sourceCount`), leaving
+every runtime wrapper and procedure (`f ≥ l.sourceCount`) unchanged. -/
+def inlineArrProgram (l : Layout) (p : Lir.Program) : Lir.Program :=
+  { p with
+    funcs := p.funcs.mapIdx fun i F =>
+      if i < l.sourceCount then inlineArrFunc l F else F }
+
+def isPrunableArrStaticFree (l : Layout) (i : Nat) : Bool :=
+  decide (l.arrStaticFreeBase ≤ i ∧ i < l.arrStaticFreeBase + 2)
+
+def calledArrStaticFree (l : Layout) (p : Lir.Program) : Src.NatSet :=
+  let s1 := Prune.calledByIndices (List.range l.sourceCount) p .leaf
+  if s1.contains l.freeDeepArrWrapper then
+    Prune.calledByIndices [l.freeDeepArrWrapper] p s1
+  else s1
+
+/-- Prune uncalled procedures in `[l.arrStaticFreeBase, l.arrStaticFreeBase + 2)` to 1-block
+`.trap` stubs. -/
+def pruneDeadArrStaticFree (l : Layout) (p : Lir.Program) : Lir.Program :=
+  let used := calledArrStaticFree l p
+  { p with
+    funcs := p.funcs.mapIdx fun i F =>
+      if isPrunableArrStaticFree l i && !used.contains i then Prune.pruneStub F else F }
 
 end IxCC.Cfg.Rc.StaticFree

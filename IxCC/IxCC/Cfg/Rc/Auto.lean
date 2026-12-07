@@ -48,6 +48,53 @@ def useDeepStaticFree (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     let (duns, jUniqsMap, jDunsMap) := Own.Plain.inferDeepAuto F bodies borrows uniqs
     Own.Plain.checkDeepOwned F bodies borrows uniqs duns jUniqsMap jDunsMap
 
+mutual
+def codeHasEnsureUniq : Own.Plain.Code → Bool
+  | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .dropSlot _ k =>
+    codeHasEnsureUniq k
+  | .ensureUnique .. => true
+  | .jp _ _ _ _ b k => codeHasEnsureUniq b || codeHasEnsureUniq k
+  | .case _ alts d => altsHaveEnsureUniq alts || optHasEnsureUniq d
+  | .jmp .. | .ret .. | .tcall .. | .trap => false
+
+def altsHaveEnsureUniq : List Own.Plain.Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => codeHasEnsureUniq b || altsHaveEnsureUniq rest
+
+def optHasEnsureUniq : Option Own.Plain.Code → Bool
+  | none => false
+  | some c => codeHasEnsureUniq c
+end
+
+def bodiesHaveEnsureUniq (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) : Bool :=
+  (List.range F.size).any fun f =>
+    match bodies.get? f with
+    | some c => codeHasEnsureUniq c
+    | none => false
+
+/-- Program gate for boxed-array deep-uniqueness count-free static-free lowering (`freeDeepArr`). -/
+def checkProgramDeepArr (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (candidate : Program)
+    (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
+  Own.Plain.programDomain F &&
+    (let (duns, jUniqsMap, jDunsMap) := Own.Plain.inferDeepAuto F bodies borrows uniqs
+     Own.Plain.checkDeepOwned F bodies borrows uniqs duns jUniqsMap jDunsMap) &&
+    match generate F bodies candidate.raw with
+    | none => false
+    | some expected => programEq expected candidate
+
+/-- Scoped dense-source program gate for boxed-array deep-uniqueness lowering. -/
+def checkScopedProgramDeepArr (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Program)
+    (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
+  checkProgramDeepArr F bodies P borrows uniqs && programNames F bodies && sourceDense F
+
+/-- Whether an array-using program is eligible for boxed-array count-free `freeDeepArr` lowering. -/
+def useDeepArrStaticFree (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
+  !bodiesHaveEnsureUniq F bodies &&
+    Own.Plain.programDomain F &&
+    let (duns, jUniqsMap, jDunsMap) := Own.Plain.inferDeepAuto F bodies borrows uniqs
+    Own.Plain.checkDeepOwned F bodies borrows uniqs duns jUniqsMap jDunsMap
+
 namespace Native
 
 /-- Native RC lowering accepting any program admitted by `checkProgramAuto` (shallow `checkOwned`
@@ -113,6 +160,62 @@ def lowerAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Pl
   else
     Native.lower config F bodies P borrows uniqs
 
+/-- Native RC lowering for boxed-array programs verified under deep uniqueness (`checkDeepOwned`):
+lowers `dun`-proved `.dec` sites through count-free `Rt.Rc.Gen.freeDeepArr` (zero live `+4` RC
+count operations on deep-unique boxed arrays and their elements), specializes unique `Array.set`
+through `wrapSetUniqBoxed`, runs `ArrayInline.inlineProgram` + `StaticFree.inlineArrProgram` +
+`StaticFree.pruneDeadArrStaticFree`, and splits critical edges. -/
+def lowerDeepArr (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except String Rt.Lowered := do
+  unless checkScopedProgramDeepArr F bodies P borrows uniqs do
+    throw "unchecked deep-uniqueness RC array Cfg candidate"
+  unless !P.base.ctors.any (·.key == .arr) do
+    throw "constructor table must not contain the reserved array key"
+  unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
+    throw "known Nat constructors must not use the reserved array key"
+  unless ll.ok do
+    throw "list layout tags exceed physical header"
+  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+      ArrayNative.listLayoutMatches P.base.ctors P.base.known ll do
+    throw "list constructor pins must match list layout when toList or pinned List is used"
+  (Rt.checkSwitches P.base).mapError (·.render)
+  let some main := P.base.exports.head? | throw "no exports"
+  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
+    throw "constructor table has a layout the counted heap does not allocate"
+  let (duns, jUniqsMap, jDunsMap) := Own.Plain.inferDeepAuto F bodies borrows uniqs
+  let sites := DropDeep.collectProgram F bodies borrows uniqs duns jUniqsMap jDunsMap
+  let uniqSets : ArrayUniq.ProgramUniqSets :=
+    { sets := DropDeep.collectSetProgram F bodies borrows uniqs duns jUniqsMap jDunsMap
+      decs := .leaf }
+  let arrL := Raw.trivialArrLayout F
+  let pairs ← ArrayNative.consumeAll P arrL uniqSets
+  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+  let named := P.base.exports.zipIdx.map fun (f, i) =>
+    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
+  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
+  let tables := { Rt.Lower.tables consumed with natPow := l.init + 1, natGcd := l.init + 2 }
+  let funcs ← (Rt.Lower.functions tables consumed roots (List.range P.base.size)).mapError
+    Rt.Error.render
+  let raw : Lir.Program := StaticFree.rewriteArrProgram l sites
+    { funcs := (funcs ++ ArrayNative.wrappers l ++ ArrayNative.procedures l ++
+        [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++
+        ArrayNative.arrayProcs l ll ++ arrStaticFreeProcs l).toArray
+      main }
+  let program : Lir.Program :=
+    (StaticFree.pruneDeadArrStaticFree l
+      (StaticFree.inlineArrProgram l
+        (ArrayInline.inlineProgram l raw))).splitCriticalEdges
+  program.check
+  return {
+    program
+    init := l.init
+    natPow := l.init + 1
+    natGcd := l.init + 2
+    roots }
+
 end Native
 
 namespace Public
@@ -150,6 +253,40 @@ theorem lowerUnifiedAuto_arrayFree_eq (config : Rt.Config) (F : Fir.Program)
     lowerUnifiedAuto config F bodies P borrows uniqs ll =
       Public.lowerAuto config F bodies P borrows uniqs := by
   simp [lowerUnifiedAuto, hfree]
+
+/-- Public boxed-array deep-uniqueness lowering installing `cx_drop` (`Gen.decArr`). -/
+def lowerDeepArr (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except String Lowered := do
+  let original ← Native.lowerDeepArr config F bodies P borrows uniqs ll
+  let layout : Native.Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  let drop := original.program.funcs.size
+  let program : Lir.Program :=
+    { original.program with funcs := original.program.funcs.push (dropWrapper layout.decProc) }
+  program.check
+  return { runtime := { original with program }, drop }
+
+/-- Auto-dispatched RC array public lowering: uses count-free `Public.lowerDeepArr` whenever
+`useDeepArrStaticFree` holds, and falls back to `ArrayPublic.lower` otherwise. -/
+def lowerArrAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except String Lowered :=
+  if useDeepArrStaticFree F bodies borrows uniqs then
+    Public.lowerDeepArr config F bodies P borrows uniqs ll
+  else
+    ArrayPublic.lower config F bodies P borrows uniqs ll
+
+/-- Full O2 unified public lowering across both array-free and boxed-array deep-uniqueness routes. -/
+def lowerUnifiedDeepAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except String Lowered :=
+  if F.hasArrPrim then
+    Public.lowerArrAuto config F bodies P borrows uniqs ll
+  else
+    Public.lowerAuto config F bodies P borrows uniqs
 
 end Public
 end IxCC.Cfg.Rc

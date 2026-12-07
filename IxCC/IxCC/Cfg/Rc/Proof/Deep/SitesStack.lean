@@ -351,45 +351,51 @@ private theorem sites_takeOwnedUniqueArgs_nil_nil :
     simp only [Ctx.takeOwnedUniqueArgs, Ctx.takeArgs, Ctx.takeArg]
     cases Γ.take x <;> simp [bind, Except.bind, sites_takeOwnedUniqueArgs_nil_nil]
 
-/-- Jump target builder using `DeepSitesStack.lookup`: returns both `DeepOwnedState` and
-`DropDeep.DeepSitesOk` + `DeepSitesStack` for the exact looked-up `(Δb, Γb)`. -/
-theorem deep_jump_body_sites {slotBase : Nat} {functions : Signatures} {H : Own.Heap}
+/-- Jump target builder from a looked-up `DeepOwnedEntry`, exposing the exact target
+`Δb`, `Γb`, and `lexb` so callers with additional per-entry invariants (`DeepSitesStack`,
+`DeepArrSitesStack`) can attach them directly without duplicating the ownership proof. -/
+theorem deep_jump_body_of_entry {functions : Signatures} {H : Own.Heap}
     {external : Nat → Nat} {live : List Fir.Var} {Γ : DeepCtx} {ρf : Fir.Env} {ρo : Own.Env}
     {owned : List RVal} {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {duns : DunSigs}
     {retUniq retDun : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {iso : Nat → Prop}
     {slots : Src.NatMap RVal} {slotVals : List RVal}
-    {jUniqs : JUniq} {jDuns : JDun} {strictCtor0 : Bool} {sf : DropDeep.FunSites}
+    {jUniqs : JUniq} {jDuns : JDun} {strictCtor0 : Bool}
     (st : DeepOwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs duns retUniq retDun ctors K iso slots slotVals jUniqs jDuns strictCtor0)
-    (hst : DeepSitesStack slotBase borrows uniqs duns retUniq retDun ctors K Δ jUniqs jDuns strictCtor0 sf
-      Γ.ctx.pbrw ρf ρo live lex Jf Jo)
     {j : Fir.JoinId} {args : List Fir.Arg} {captured : List Fir.Var} {Γ₁ Γ₂ : DeepCtx} {what : String}
     (hΔ : Δ.get? j = some captured)
     (h1 : Γ.takeOwnedUniqDunArgs [] (jUniqs.getD j [])
         (zipAnd (jUniqs.getD j []) (jDuns.getD j [])) args = .ok Γ₁)
     (h2 : Γ₁.takeVars captured = .ok Γ₂) (h3 : Γ₂.ctx.closed what = .ok ())
-    {ef : Fir.JEntry} {restf : List Fir.JEntry} (hl : Fir.lookupJ j Jf = some (ef, restf)) :
-    ∃ (vs : List RVal) (ws : List Fir.Val) (eo : JEntry) (resto : List JEntry),
+    {ef : Fir.JEntry} {restf : List Fir.JEntry} (hl : Fir.lookupJ j Jf = some (ef, restf))
+    {lexd captured' : List Fir.Var} {older : Joins} {Δd : JCtx} {Γd : DeepCtx}
+    {eo : JEntry} {resto : List JEntry}
+    (entry : DeepOwnedEntry (nc := false) borrows uniqs duns retUniq retDun ctors K
+      Δ Δd Γ.ctx.pbrw Γd lexd captured' restf ef eo jUniqs jDuns strictCtor0)
+    (oview : CaptureView eo.env ρo lexd live)
+    (fview : ∀ x, x ∈ lexd → ef.env.get? x = ρf.get? x)
+    (tailOwned : DeepOwnedStack (nc := false) borrows uniqs duns retUniq retDun ctors K Δ
+      jUniqs jDuns strictCtor0 Γd.ctx.pbrw ef.env eo.env lexd older restf resto)
+    (escope : EntryScope functions lexd restf ef)
+    (tscope : StackScope functions lexd older restf) :
+    ∃ (vs : List RVal) (ws : List Fir.Val),
       Own.evalArgs ρo args = some vs ∧ Fir.evalArgs ρf args = some ws ∧
-      vs.length = ws.length ∧ lookupJ j Jo = some (eo, resto) ∧ eo.params = ef.params ∧
-      eo.charged = ef.charged ∧
+      vs.length = ws.length ∧ eo.params = ef.params ∧ eo.charged = ef.charged ∧
       (ws.length = ef.params.length →
-        ∃ (Δb : JCtx) (Γb : DeepCtx) (lexd : List Fir.Var) (lexb : Joins) (owned' : List RVal),
-          DeepOwnedState functions H external (lexd ++ ef.params) Γb
-            (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
+        ∃ (owned' : List RVal),
+          DeepOwnedState functions H external (lexd ++ ef.params)
+            (Γd.enterWith captured' ef.params (jUniqs.getD ef.id []) (jDuns.getD ef.id []))
+            (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned'
+            (if ef.isRec then (ef.id, lexd) :: older else older)
+            (if ef.isRec then Δd.insert ef.id captured' else Δd)
             (ef.after restf) (eo.after resto) borrows uniqs duns retUniq retDun ctors K iso
             .leaf [] jUniqs jDuns strictCtor0 ∧
-          checkDeepCode Δb Γb eo.body borrows uniqs duns retUniq retDun ctors K jUniqs jDuns
-            strictCtor0 false = .ok () ∧
+          checkDeepCode (if ef.isRec then Δd.insert ef.id captured' else Δd)
+            (Γd.enterWith captured' ef.params (jUniqs.getD ef.id []) (jDuns.getD ef.id []))
+            eo.body borrows uniqs duns retUniq retDun ctors K jUniqs jDuns strictCtor0 false = .ok () ∧
           eraseCode eo.body = ef.body ∧
-          scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true ∧
-          DropDeep.DeepSitesOk slotBase borrows uniqs duns ctors K jUniqs jDuns sf Γb eo.body ∧
-          DeepSitesStack slotBase borrows uniqs duns retUniq retDun ctors K Δb jUniqs jDuns strictCtor0 sf
-            Γb.ctx.pbrw (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs)
-            (lexd ++ ef.params) lexb (ef.after restf) (eo.after resto)) := by
-  obtain ⟨lexd, captured', older, Δd, Γd, eo, resto, hlo, entry, hsb, oview, fview, tailSites,
-    escope, tscope⟩ := hst.lookup st.scope hl
+          scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true) := by
   have hid := Fir.lookupJ_id hl
   have hc : captured' = captured := by
     have := entry.here; rw [hid, hΔ] at this; exact (Option.some.inj this).symm
@@ -419,7 +425,7 @@ theorem deep_jump_body_sites {slotBase : Nat} {functions : Signatures} {H : Own.
   subst hsv
   have hvsNoIso : ∀ k, iso k → ∀ v, v ∈ vs → v ≠ .loc k := fun k hk =>
     evalArgs_avoid (fun y hy => st.isoNoVar k hk y hy) havArgs hvs
-  refine ⟨vs, ws, eo, resto, hvs, hws, hds.length, hlo, entry.params, entry.charged, fun hlen => ?_⟩
+  refine ⟨vs, ws, hvs, hws, hds.length, entry.params, entry.charged, fun hlen => ?_⟩
   let p : Fir.Var → Bool := fun c => !Γd.ctx.isImm c
   have hsubC : ∀ c, c ∈ captured → c ∈ lexd := entry.sub
   have hsav : ∀ c, c ∈ lexd → eo.env.get? c = ρo.get? c := oview.agree
@@ -553,13 +559,12 @@ theorem deep_jump_body_sites {slotBase : Nat} {functions : Signatures} {H : Own.
           (hUv v hvU).sameRefs (fun l => by simpa using hrefs l)
         refine ⟨fun _ => ⟨hyTok, hyNotPbrw⟩, v, ?_, hvu⟩
         rw [entry.params]; exact hv
-  refine ⟨_, Γb, lexd, _, cvsF ++ vs, ⟨hflat, st.isoClosed, fun k hk y hy => ?_,
-    fun _ _ _ hs => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
+  refine ⟨cvsF ++ vs, ⟨hflat, st.isoClosed, fun k hk y hy => ?_,
+    fun _ _ _ hs => by simp [DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
     fun y hy => ?_, fun y hy => ?_,
-    entry.after_stack tailSites.toOwned hnlex escope.1 vs ws, StackScope.after escope tscope⟩,
-    entry.typed, entry.erases, by rw [stackArities_after]; exact escope.2, hsb,
-    DeepSitesStack.after_stack entry hsb tailSites hnlex escope.1 vs ws⟩
-  · simp only [Γb, DeepCtx.enterWith, Ctx.avail_eq, Ctx.borrowed_eq, hbrwB, Bool.or_eq_true,
+    entry.after_stack tailOwned hnlex escope.1 vs ws, StackScope.after escope tscope⟩,
+    entry.typed, entry.erases, by rw [stackArities_after]; exact escope.2⟩
+  · simp only [DeepCtx.enterWith, Ctx.avail_eq, Ctx.borrowed_eq, Bool.or_eq_true,
       decide_eq_true_eq] at hy
     rcases hy with ((hi | hp) | hb) | hpb
     · obtain ⟨v, _, hv, _, himm, _, _, _⟩ := entry.imm y hi
@@ -572,18 +577,18 @@ theorem deep_jump_body_sites {slotBase : Nat} {functions : Signatures} {H : Own.
         exact st.isoNoVar k hk y (hw₁.avail (havail y hcC))
       · intro hEq
         exact hvsNoIso k hk (.loc k) (hbindParamMem y (.loc k) hm' hEq) rfl
-    · simp at hb
+    · have := hbrwB y; simp [us] at this; rw [this] at hb; cases hb
     · have hpbΓ : Γ.ctx.isPbrw y = true := entry.pbrwSub y hpb
       have hlex := entry.pbrwIn y hpb
       rw [(hbody y hlex).1, hsav y hlex]
       exact st.isoNoVar k hk y (by simp [Ctx.avail_eq, hpbΓ])
-  · simp only [Γb, DeepCtx.isDun, DeepCtx.enterWith, Ctx.isUniq, Ctx.enterWith,
+  · simp only [DeepCtx.isDun, DeepCtx.enterWith, Ctx.isUniq, Ctx.enterWith,
       Ctx.contains_foldl_insert_unit, contains_interSet, Bool.and_eq_true] at hy ⊢
     rcases hy with ⟨hi, hd⟩ | hparam
     · obtain ⟨_, _, _, _, _, _, hdu, _⟩ := entry.imm y hi
       exact Or.inl ⟨hi, (hdu hd).1⟩
     · exact Or.inr (sites_entryUniqueParams_zipAnd_sub ef.params us ds y hparam)
-  · simp only [Γb, DeepCtx.isDun, DeepCtx.enterWith, Ctx.contains_foldl_insert_unit,
+  · simp only [DeepCtx.isDun, DeepCtx.enterWith, Ctx.contains_foldl_insert_unit,
       contains_interSet, Bool.and_eq_true] at hy
     rcases hy with ⟨hi, hd⟩ | hparam
     · obtain ⟨v, _, hv, _, himm, _, hdu, _⟩ := entry.imm y hi
@@ -595,5 +600,51 @@ theorem deep_jump_body_sites {slotBase : Nat} {functions : Signatures} {H : Own.
       have hdv0 := hDv v hvD
       refine ⟨v, by rw [entry.params]; exact hv, ?_⟩
       exact ⟨hdv0.1.sameRefs (fun l => by simpa using hrefs l), hdv0.2⟩
+
+/-- Jump target builder using `DeepSitesStack.lookup`: returns both `DeepOwnedState` and
+`DropDeep.DeepSitesOk` + `DeepSitesStack` for the exact looked-up `(Δb, Γb)`. -/
+theorem deep_jump_body_sites {slotBase : Nat} {functions : Signatures} {H : Own.Heap}
+    {external : Nat → Nat} {live : List Fir.Var} {Γ : DeepCtx} {ρf : Fir.Env} {ρo : Own.Env}
+    {owned : List RVal} {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {duns : DunSigs}
+    {retUniq retDun : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {iso : Nat → Prop}
+    {slots : Src.NatMap RVal} {slotVals : List RVal}
+    {jUniqs : JUniq} {jDuns : JDun} {strictCtor0 : Bool} {sf : DropDeep.FunSites}
+    (st : DeepOwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs duns retUniq retDun ctors K iso slots slotVals jUniqs jDuns strictCtor0)
+    (hst : DeepSitesStack slotBase borrows uniqs duns retUniq retDun ctors K Δ jUniqs jDuns strictCtor0 sf
+      Γ.ctx.pbrw ρf ρo live lex Jf Jo)
+    {j : Fir.JoinId} {args : List Fir.Arg} {captured : List Fir.Var} {Γ₁ Γ₂ : DeepCtx} {what : String}
+    (hΔ : Δ.get? j = some captured)
+    (h1 : Γ.takeOwnedUniqDunArgs [] (jUniqs.getD j [])
+        (zipAnd (jUniqs.getD j []) (jDuns.getD j [])) args = .ok Γ₁)
+    (h2 : Γ₁.takeVars captured = .ok Γ₂) (h3 : Γ₂.ctx.closed what = .ok ())
+    {ef : Fir.JEntry} {restf : List Fir.JEntry} (hl : Fir.lookupJ j Jf = some (ef, restf)) :
+    ∃ (vs : List RVal) (ws : List Fir.Val) (eo : JEntry) (resto : List JEntry),
+      Own.evalArgs ρo args = some vs ∧ Fir.evalArgs ρf args = some ws ∧
+      vs.length = ws.length ∧ lookupJ j Jo = some (eo, resto) ∧ eo.params = ef.params ∧
+      eo.charged = ef.charged ∧
+      (ws.length = ef.params.length →
+        ∃ (Δb : JCtx) (Γb : DeepCtx) (lexd : List Fir.Var) (lexb : Joins) (owned' : List RVal),
+          DeepOwnedState functions H external (lexd ++ ef.params) Γb
+            (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
+            (ef.after restf) (eo.after resto) borrows uniqs duns retUniq retDun ctors K iso
+            .leaf [] jUniqs jDuns strictCtor0 ∧
+          checkDeepCode Δb Γb eo.body borrows uniqs duns retUniq retDun ctors K jUniqs jDuns
+            strictCtor0 false = .ok () ∧
+          eraseCode eo.body = ef.body ∧
+          scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true ∧
+          DropDeep.DeepSitesOk slotBase borrows uniqs duns ctors K jUniqs jDuns sf Γb eo.body ∧
+          DeepSitesStack slotBase borrows uniqs duns retUniq retDun ctors K Δb jUniqs jDuns strictCtor0 sf
+            Γb.ctx.pbrw (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs)
+            (lexd ++ ef.params) lexb (ef.after restf) (eo.after resto)) := by
+  obtain ⟨lexd, captured', older, Δd, Γd, eo, resto, hlo, entry, hsb, oview, fview, tailSites,
+    escope, tscope⟩ := hst.lookup st.scope hl
+  obtain ⟨vs, ws, hvs, hws, hlen, hparams, hcharged, hbody⟩ :=
+    deep_jump_body_of_entry st hΔ h1 h2 h3 hl entry oview fview tailSites.toOwned escope tscope
+  refine ⟨vs, ws, eo, resto, hvs, hws, hlen, hlo, hparams, hcharged, fun hlen' => ?_⟩
+  obtain ⟨owned', hst', htyped', herase', hscope'⟩ := hbody hlen'
+  exact ⟨_, _, lexd, _, owned', hst', htyped', herase', hscope', hsb,
+    DeepSitesStack.after_stack entry hsb tailSites oview.captured_nodup escope.1 vs ws⟩
 
 end IxCC.Cfg.Rc.Native.Spec
