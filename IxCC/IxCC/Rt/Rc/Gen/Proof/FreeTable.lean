@@ -46,7 +46,7 @@ theorem ReleaseInvariant.recycle_heads
   have hfit : parent.address.toNat+8 ≤ 2^64 := by omega
   by_cases he : cls = parent.cls
   · subst cls
-    simp only [pushFree, if_pos rfl, List.headD_cons]
+    simp [pushFree]
     exact recycled_head (h.free_heads parent.cls hl hu).readable
   · have hs := h.head_disjoint cls hl hu parent hp
     have hsep : (freeHeadAddress context (UInt64.ofNat cls)).toNat+8 ≤ parent.address.toNat ∨
@@ -55,7 +55,7 @@ theorem ReleaseInvariant.recycle_heads
     have hw := (h.free_heads cls hl hu).write_disjoint
       (w := .w64) (a := parent.address) (u := oldHead) hfit (h.head_fit cls hl hu) hsep
     have hd := freeHead_disjoint h.context_fit hu vp.2.1 he
-    simpa only [pushFree, if_neg he, recycleParent] using
+    simpa only [pushFree, ite_eq_right he, recycleParent] using
       hw.write_disjoint (h.head_fit parent.cls vp.1 vp.2.1) (h.head_fit cls hl hu) hd
 
 

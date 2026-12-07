@@ -318,7 +318,7 @@ private theorem dropAll_sameRefs_aux : ∀ (m n : Nat) (H : Heap nc) (ext : Nat 
                                     exact ihm _ (Nat.lt_of_lt_of_le (Nat.lt_trans (mass_dec_lt hc₁_in_H₂) hlt₂) hm)
                                       _ _ ext _ _ (Nat.le_refl _) (Nat.le_refl _)
                                       (hcomm ▸ balance_shared hc₂_in_H₁ hbm₁)
-                                      (fun k => by simp [mid₁, mid₂, refsIn_append, hr12 k])
+                                      (fun k => by simp [mid₁, mid₂, hr12 k])
             · have hwn : ∀ l, w ≠ RVal.loc l := fun l he => hwloc ⟨l, he⟩
               have hstep2 : dropAll H (w :: r₂) = dropAll H r₂ := by
                 rw [dropAll, releaseOne_nonloc hwn]
@@ -468,7 +468,7 @@ private theorem fields_live_of_free {heap : Heap nc} {external : Nat → Nat} {p
   rw [setCell_cell heap l .dead hl loc] at hloc
   by_cases hll : l = loc
   · subst hll; simp at hloc
-  · rw [if_neg hll] at hloc
+  · rw [ite_eq_right hll] at hloc
     obtain ⟨cr, cb, hch⟩ := hfl loc r b ch hloc hmem
     have hchne : l ≠ ch := by
       intro heq; subst heq
@@ -477,10 +477,10 @@ private theorem fields_live_of_free {heap : Heap nc} {external : Nat → Nat} {p
         simp [dynCount, setCell_cell heap l .dead hl l]
       rw [hdz] at hbf
       have hge := Own.Rc.refsIn_fields_le (H := setCell heap l .dead)
-        (by rw [setCell_cell heap l .dead hl loc, if_neg hll]; exact hloc) l
+        (by rw [setCell_cell heap l .dead hl loc, ite_eq_right hll]; exact hloc) l
       have hpos : 0 < refsIn l b.fields := Own.Rc.refsIn_pos hmem
       omega
-    exact ⟨cr, cb, by rw [setCell_cell heap l .dead hl ch, if_neg hchne]; exact hch⟩
+    exact ⟨cr, cb, by rw [setCell_cell heap l .dead hl ch, ite_eq_right hchne]; exact hch⟩
 
 private theorem cursorChain_free_other {addresses : AddressMap} {heap : Heap nc} {mem : Memory}
     {l : Nat} {body : Body} (hc : heap.cell? l = some (.live 1 .dyn body))
@@ -492,7 +492,7 @@ private theorem cursorChain_free_other {addresses : AddressMap} {heap : Heap nc}
   | cons f tail ih =>
     obtain ⟨hd, hcur, htl⟩ := hch
     have hne : l ≠ f.location := fun e => by subst e; rw [hc] at hd; cases hd
-    exact ⟨by rw [setCell_cell heap l .dead hl f.location, if_neg hne]; exact hd, hcur, ih htl⟩
+    exact ⟨by rw [setCell_cell heap l .dead hl f.location, ite_eq_right hne]; exact hd, hcur, ih htl⟩
 
 private theorem slot_write_protected
     {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
@@ -795,13 +795,13 @@ private theorem unified_step_shared {P : Program} {fn : FunId} (hfn : P.funcs[fn
         rcases hcl with ⟨_, _, rfl⟩
         obtain ⟨cr, cb, hch⟩ := h.fields_live l (rc + 2) body child hc hmem
         by_cases hcl' : l = child
-        · subst hcl'; exact ⟨rc + 1, body, by simp [heap', setCell_cell heap l _ hl l]⟩
-        · exact ⟨cr, cb, by simp [heap', setCell_cell heap l _ hl child, hcl', hch]⟩
+        · subst hcl'; exact ⟨rc + 1, body, by simp [setCell_cell heap l _ hl l]⟩
+        · exact ⟨cr, cb, by simp [setCell_cell heap l _ hl child, hcl', hch]⟩
       · simp only [hloc, ↓reduceIte] at hcl
         obtain ⟨cr, cb, hch⟩ := h.fields_live loc r b child hcl hmem
         by_cases hcl' : l = child
-        · subst hcl'; exact ⟨rc + 1, body, by simp [heap', setCell_cell heap l _ hl l]⟩
-        · exact ⟨cr, cb, by simp [heap', setCell_cell heap l _ hl child, hcl', hch]⟩
+        · subst hcl'; exact ⟨rc + 1, body, by simp [setCell_cell heap l _ hl l]⟩
+        · exact ⟨cr, cb, by simp [setCell_cell heap l _ hl child, hcl', hch]⟩
     bounds := h.bounds
     slot_valid := h.slot_valid
     slot_disjoint := h.slot_disjoint
@@ -812,23 +812,23 @@ private theorem unified_step_shared {P : Program} {fn : FunId} (hfn : P.funcs[fn
       · subst hloc
         have hsEq : s = slot := h.slot_unique_by_address hs hsm (Option.some.inj (hal.symm.trans ha))
         subst hsEq; rw [hc] at hcl; cases hcl
-        exact ⟨rc + 1, body, by simp [heap', setCell_cell heap l _ hl l], ha,
+        exact ⟨rc + 1, body, by simp [setCell_cell heap l _ hl l], ha,
           by simpa [mem'] using hlc.withCount (refs' := rc + 1) (by omega) (by omega)⟩
       · have hne' : s.address ≠ slot.address := fun heq => by
           have hsEq := h.slot_unique_by_address hs hsm heq
           subst hsEq; rw [hlk] at hsk; cases hsk; exact hloc rfl
-        exact ⟨r, b, by rw [setCell_cell heap l _ hl loc, if_neg hloc]; exact hcl, hal,
+        exact ⟨r, b, by rw [setCell_cell heap l _ hl loc, ite_eq_right hloc]; exact hcl, hal,
           hlc.frame hmf (hdisj_other s hs hne')⟩
     placed := fun loc r m b hcl => by
       rw [setCell_cell heap l _ hl loc] at hcl
       by_cases hloc : l = loc
       · subst hloc; simp only [↓reduceIte, Option.some.injEq, Cell.live.injEq] at hcl
         exact ⟨hcl.2.1.symm, slot, hsm, hsk⟩
-      · rw [if_neg hloc] at hcl; exact h.placed loc r m b hcl
+      · rw [ite_eq_right hloc] at hcl; exact h.placed loc r m b hcl
     slot_pending := fun s hs loc suf pred hpk => by
       have hd := h.slot_pending s hs loc suf pred hpk
       have hne' : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-      rw [setCell_cell heap l _ hl loc, if_neg hne']; exact hd
+      rw [setCell_cell heap l _ hl loc, ite_eq_right hne']; exact hd
     cursors := by
       have hch : UnifiedCursorChain addresses heap' mem frames := by
         have : ∀ fs, UnifiedCursorChain addresses heap mem fs →
@@ -972,13 +972,13 @@ private theorem unified_step_leaf {P : Program} {fn : FunId} (hfn : P.funcs[fn]?
           subst e
           have : s.address = slot.address := Option.some.inj (hal.symm.trans ha)
           exact hne this
-        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, ite_eq_right hlocne]; exact hcl,
           hal, hlc.frame hfr (hdisj_other s hso hne)⟩
     placed := fun loc r m b hcl => by
       rw [setCell_cell heap l .dead hl loc] at hcl
       by_cases hloc : l = loc
       · subst hloc; simp at hcl
-      · rw [if_neg hloc] at hcl
+      · rw [ite_eq_right hloc] at hcl
         obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
         have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
         exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
@@ -987,7 +987,7 @@ private theorem unified_step_leaf {P : Program} {fn : FunId} (hfn : P.funcs[fn]?
       · simp at hpk
       · have hd := h.slot_pending s hso loc suf pred hpk
         have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
+        rw [setCell_cell heap l .dead hl loc, ite_eq_right hne]; exact hd
     cursors := (cursorChain_free_other hc h.cursors).frame hfr (fun f hf => by
       obtain ⟨earlier, tail, heq⟩ := List.append_of_mem hf
       obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
@@ -1106,13 +1106,13 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
           subst e
           have : s.address = slot.address := Option.some.inj (hal.symm.trans ha)
           exact hne this
-        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, ite_eq_right hlocne]; exact hcl,
           hal, hlc.frame hfr (hdisj_other s hso hne)⟩
     placed := fun loc r m b hcl => by
       rw [setCell_cell heap l .dead hl loc] at hcl
       by_cases hloc : l = loc
       · subst hloc; simp at hcl
-      · rw [if_neg hloc] at hcl
+      · rw [ite_eq_right hloc] at hcl
         obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
         have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
         exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
@@ -1121,7 +1121,7 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
       · simp at hpk
       · have hd := h.slot_pending s hso loc suf pred hpk
         have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
+        rw [setCell_cell heap l .dead hl loc, ite_eq_right hne]; exact hd
     cursors := (cursorChain_free_other hc h.cursors).frame hfr (fun f hf => by
       obtain ⟨earlier, tail, heq⟩ := List.append_of_mem hf
       obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
@@ -1232,13 +1232,13 @@ theorem recycle_unique_leaf
           subst e
           have : s.address = slot.address := Option.some.inj (hal.symm.trans ha)
           exact hne this
-        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, ite_eq_right hlocne]; exact hcl,
           hal, hlc.frame hfr (hdisj_other s hso hne)⟩
     placed := fun loc r m b hcl => by
       rw [setCell_cell heap l .dead hl loc] at hcl
       by_cases hloc : l = loc
       · subst hloc; simp at hcl
-      · rw [if_neg hloc] at hcl
+      · rw [ite_eq_right hloc] at hcl
         obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
         have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
         exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
@@ -1247,7 +1247,7 @@ theorem recycle_unique_leaf
       · simp at hpk
       · have hd := h.slot_pending s hso loc suf pred hpk
         have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
+        rw [setCell_cell heap l .dead hl loc, ite_eq_right hne]; exact hd
     cursors := (cursorChain_free_other hc h.cursors).frame hfr (fun f hf => by
       obtain ⟨earlier, tail, heq⟩ := List.append_of_mem hf
       obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
@@ -1365,28 +1365,28 @@ private theorem detach_invariant
     slot_accounted := setSlotKind_accounted hidx h.slot_accounted
     slot_live := fun s hs loc hlk => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
-      · simp [newKindSlot] at hlk
+      · simp at hlk
       · obtain ⟨r, b, hcl, hal, hlc⟩ := h.slot_live s hso loc hlk
         have hlocne : l ≠ loc := fun e => by
           subst e; exact hne (Option.some.inj (hal.symm.trans ha))
-        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, ite_eq_right hlocne]; exact hcl,
           hal, hlc.frame hmf (hdisj_other s hso hne)⟩
     placed := fun loc r m b hcl => by
       rw [setCell_cell heap l .dead hl loc] at hcl
       by_cases hloc : l = loc
       · subst hloc; simp at hcl
-      · rw [if_neg hloc] at hcl
+      · rw [ite_eq_right hloc] at hcl
         obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
         have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
         exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
     slot_pending := fun s hs loc suf pred hpk => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
-      · simp only [newKindSlot, SlotKind.pending.injEq] at hpk
+      · simp only [SlotKind.pending.injEq] at hpk
         obtain ⟨rfl, _, _⟩ := hpk
         simp [setCell_cell heap l .dead hl l]
       · have hd := h.slot_pending s hso loc suf pred hpk
         have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
+        rw [setCell_cell heap l .dead hl loc, ite_eq_right hne]; exact hd
     cursors := by
       refine ⟨by simp [nf, setCell_cell heap l .dead hl l], hnewCur, ?_⟩
       exact (cursorChain_free_other hc h.cursors).frame hmf (fun f hf => by
@@ -1412,7 +1412,7 @@ private theorem detach_invariant
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
       · constructor
         · intro hk
-          simp only [newKindSlot, SlotKind.pending.injEq] at hk
+          simp only [SlotKind.pending.injEq] at hk
           obtain ⟨rfl, rfl, rfl⟩ := hk
           exact ⟨[], nf, frames, rfl, rfl, rfl, rfl, rfl, rfl⟩
         · rintro ⟨earlier, f, tail, heq, rfl, ha', hc', rfl, rfl⟩
@@ -1443,7 +1443,7 @@ private theorem detach_invariant
     free_exact := fun s hs => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
       · constructor
-        · intro hk; simp [newKindSlot] at hk
+        · intro hk; simp at hk
         · intro hm
           have hfk := (h.free_exact slot hsm).mpr hm
           rw [hsk] at hfk; cases hfk
@@ -1847,7 +1847,7 @@ private theorem advance_frame_invariant
     slot_accounted := setSlotKind_accounted hidx h.slot_accounted
     slot_live := fun s hs loc hlk => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
-      · simp [newKindSlot] at hlk
+      · simp at hlk
       · obtain ⟨r, b, hcl, hal, hlc⟩ := h.slot_live s hso loc hlk
         exact ⟨r, b, hcl, hal, hlc.frame hmf (hdisj_other s hso hne)⟩
     placed := fun loc r m b hcl => by
@@ -1856,7 +1856,7 @@ private theorem advance_frame_invariant
       exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
     slot_pending := fun s hs loc suf pred hpk' => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
-      · simp only [newKindSlot, SlotKind.pending.injEq] at hpk'
+      · simp only [SlotKind.pending.injEq] at hpk'
         obtain ⟨rfl, _, _⟩ := hpk'
         exact h.cursors.1
       · exact h.slot_pending s hso loc suf pred hpk'
@@ -1895,7 +1895,7 @@ private theorem advance_frame_invariant
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
       · constructor
         · intro hk
-          simp only [newKindSlot, SlotKind.pending.injEq] at hk
+          simp only [SlotKind.pending.injEq] at hk
           obtain ⟨rfl, rfl, rfl⟩ := hk
           exact ⟨[], nf, tail, rfl, rfl, ha.symm, hcls, rfl, rfl⟩
         · rintro ⟨earlier, g, tl, heq, rfl, ha', _, rfl, rfl⟩
@@ -1936,7 +1936,7 @@ private theorem advance_frame_invariant
     free_exact := fun s hs => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
       · constructor
-        · intro hk; simp [newKindSlot] at hk
+        · intro hk; simp at hk
         · intro hm
           have hfk := (h.free_exact slot hsm).mpr hm
           rw [hpk] at hfk; cases hfk

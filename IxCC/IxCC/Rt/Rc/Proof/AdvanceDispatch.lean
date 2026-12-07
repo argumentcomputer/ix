@@ -45,11 +45,11 @@ theorem ReleaseInvariant.advance_dispatch
       Addr.eval, dispWord, ha1, hloads.2, cls, e2]
   by_cases he : frame.visited = frame.original.fields.length
   · have hz : remaining = 0 := by simp [remaining, he]
-    rw [if_pos he]
+    rw [ite_eq_left he]
     apply Sem.Star.free (s' := releaseState mem context e2 9 0)
     · apply semStep_next.mpr
       simp [step, releaseProgram, releaseState, dec, v, i, to, Arg.eval, evalArgs,
-        takeEdge, bindParams, hr2, hz, Cond.holds, he]
+        takeEdge, bindParams, hr2, hz, Cond.holds]
     exact .refl _
   · have hn : remaining ≠ 0 := by
       intro hz
@@ -60,11 +60,11 @@ theorem ReleaseInvariant.advance_dispatch
         toNat_ofNat_lt (by omega)] at ht
       change frame.original.fields.length-frame.visited = 0 at ht
       omega
-    rw [if_neg he]
+    rw [ite_eq_right he]
     apply Sem.Star.free (s' := releaseState mem context e2 8 0)
     · apply semStep_next.mpr
       simp [step, releaseProgram, releaseState, dec, v, i, to, Arg.eval, evalArgs,
-        takeEdge, bindParams, hr2, hn, Cond.holds, he]
+        takeEdge, bindParams, hr2, hn, Cond.holds]
     exact .refl _
 
 

@@ -39,7 +39,7 @@ theorem ReleaseInvariant.recycle_cursors_placed
     {heap : Own.Heap nc} {addresses mem external current top tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current (top :: tail)
       context base bump limit slots lists)
-    {parent : Slot} (hp : parent ∈ slots) (ha : parent.address = top.address)
+    {parent : Slot} (_ : parent ∈ slots) (ha : parent.address = top.address)
     (earlier : List CursorFrame) (frame : CursorFrame) (later : List CursorFrame)
     (he : tail = earlier ++ frame :: later) :
     ∃ slot ∈ recycleSlots parent.address slots,
@@ -114,7 +114,7 @@ theorem ReleaseInvariant.recycle_chains
   by_cases he : cls = parent.cls
   · subst cls
     simpa only [pushFree, ite_true] using (h.recycle_chain hp hk hr).1
-  · simp only [pushFree, if_neg he]
+  · simp only [pushFree, ite_eq_right he]
     have vp := h.partition.valid parent hp
     have hb := h.partition.bounds
     apply (h.free_chains cls).recycle_frame (by omega) (h.head_fit parent.cls vp.1 vp.2.1)
