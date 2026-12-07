@@ -121,9 +121,6 @@ def optFlatWith (ctors : List Lam.CtorInfo) : Option Code → Json
   | some c => codeFlatAcc ctors [] c
 end
 
-def codeFlatWith (ctors : List Lam.CtorInfo) (c : Code) : Json :=
-  codeFlatAcc ctors [] c
-
 /-- Decoded prefix step inside a flat `"seq"` block. -/
 inductive SeqStep where
   | act (a : Action)
@@ -375,13 +372,6 @@ def encodeFull (F : Fir.Program) (bodies : Src.NatMap Code) (borrows : BorrowSig
     encodeWith bodies borrows
 
 def toText (bodies : Src.NatMap Code) : String := (encode bodies).compress
-
-def toTextWith (bodies : Src.NatMap Code) (borrows : BorrowSigs) : String :=
-  (encodeWith bodies borrows).compress
-
-def toTextFull (F : Fir.Program) (bodies : Src.NatMap Code) (borrows : BorrowSigs)
-    (uniqs : UniqSigs) : String :=
-  (encodeFull F bodies borrows uniqs).compress
 
 def decode (F : Fir.Program) (j : Json) : Except String (Src.NatMap Code) := do
   match ← getArr j with

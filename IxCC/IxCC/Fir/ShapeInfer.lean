@@ -77,10 +77,6 @@ structure Config where
 (materialized to `.any` if unresolved at `certOf`). -/
 def emptyElem : Shape := .inter .any .any
 
-/-- Fixed word-width upper bounds that widening preserves rather than promoting to unbounded `nat`. -/
-def isWordBound (b : Nat) : Bool :=
-  b == 2 ^ 8 || b == 2 ^ 16 || b == 2 ^ 32 || b == 2 ^ 64
-
 /-- Least fixed word-width bound at or above `n`, if `n ≤ 2^64`. -/
 def wordCap? (n : Nat) : Option Nat :=
   if n ≤ 2 ^ 8 then some (2 ^ 8)
@@ -480,10 +476,6 @@ def setVarT (t : Tables) (dynDatas : List DynData) (widen : Bool) (vm : Src.NatM
     | some old =>
       let new := joinT t dynDatas widen old σ
       if new == old then (vm, false) else (vm.insert x new, true)
-
-def setVar (widen : Bool) (vm : Src.NatMap Shape) (x : Var) (r : Option Shape) :
-    Src.NatMap Shape × Bool :=
-  setVarT {} [] widen vm x r
 
 def argShape? (vm : Src.NatMap Shape) : Arg → Option Shape
   | .var x => vm.get? x

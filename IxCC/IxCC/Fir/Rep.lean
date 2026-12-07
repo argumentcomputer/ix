@@ -550,17 +550,6 @@ def elaborate (P : Program) (cert : Cert) : RepProgram :=
     | none => m
   { funs, size := P.size, exports := P.exports, ctors := P.ctors, known := P.known, cert }
 
-/-- Update `Fun.params` in a `Fir.Program` with the representations from `cert`. -/
-def applyParams (P : Program) (cert : Cert) : Program :=
-  let funs := (List.range P.size).foldl (init := P.funs) fun m f =>
-    match m.get? f with
-    | some fd =>
-      let fc := cert.funCert f
-      let params := fd.params.zipIdx.map fun ((x, _), i) => (x, fc.params.getD i .tobj)
-      m.insert f { fd with params }
-    | none => m
-  { P with funs }
-
 /-! ## Representations as a function of the shapes (design note, sections 2.4 and 2.5)
 
 Nothing here is checked: a representation is computed from a checked shape certificate, and its

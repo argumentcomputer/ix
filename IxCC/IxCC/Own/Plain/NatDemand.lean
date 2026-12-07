@@ -96,13 +96,6 @@ def rhsPureNoTrap : Rhs → Bool
   | .prim op _ => !op.isArr || op == .arr .size
   | .call _ _ => false
 
-/-- Whether `r` produces an array-borrowed value (`arrGet`) eligible for immediate `Nat`-demand
-narrowing. Constructor projections (`proj`) are intentionally excluded so contiguous `proj` chains
-in FBIP `reset`/`reuse` matchers (`Own.Plain.Live`) are never split. -/
-def rhsIsBorrow : Rhs → Bool
-  | .prim (.arr .get) _ => true
-  | _ => false
-
 /-- Whether `r` followed by `body` is eligible for immediate `Nat`-demand narrowing:
 `arrGet` anywhere, or a constructor projection `.proj` immediately feeding `.jmp` (which
 never splits a contiguous `.proj` chain used by FBIP `reset`/`reuse`). -/

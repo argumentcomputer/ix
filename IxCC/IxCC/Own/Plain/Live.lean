@@ -1242,10 +1242,6 @@ def uniqFixLoopJFull (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.N
     let (uniqs', jMaps', changed) := refineUniqPassJ F borrows annotated ensureMap uniqs jMaps
     if changed then uniqFixLoopJFull F borrows annotated ensureMap fuel uniqs' jMaps' else (uniqs', jMaps')
 
-def uniqFixLoopJ (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode)
-    (ensureMap : Src.NatMap VSet) (fuel : Nat) (uniqs : UniqSigs) (jMaps : Src.NatMap JUniq) : UniqSigs :=
-  (uniqFixLoopJFull F borrows annotated ensureMap fuel uniqs jMaps).1
-
 /-- Total fuel-bounded interprocedural `@unique` parameter, return, and per-function join-point
 uniqueness inference. -/
 def inferUniqsWithJ (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode)

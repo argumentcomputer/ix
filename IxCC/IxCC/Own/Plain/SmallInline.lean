@@ -244,11 +244,6 @@ def cyclicAndSelfFuns (funIds : List FunId) (edges revEdges : Src.NatMap (List F
       (vis', cyc', selfOnly')) ((.leaf : Src.NatSet), (.leaf : Src.NatSet), (.leaf : Src.NatSet))
   (res.2.1, res.2.2)
 
-/-- Single linear-time SCC pass identifying all self- or mutually-recursive functions. -/
-def cyclicFuns (funIds : List FunId) (edges revEdges : Src.NatMap (List FunId))
-    (totalEdges : Nat) : Src.NatSet :=
-  (cyclicAndSelfFuns funIds edges revEdges totalEdges).1
-
 structure InlineCallee where
   fd : Fun
   vars : Nat
@@ -258,13 +253,6 @@ structure InlineCallee where
   selfRec : Bool := false
 
 abbrev InlineEnv := Src.NatMap InlineCallee
-
-/-- Whether `c` is a small constant-bound counted loop (`natBlt pi N`, `2 ≤ N ≤ 16`)
-that downstream constant-bound loop unrolling should specialize before inlining. -/
-def isConstCountedLoop : Code → Bool
-  | .bind vc (.prim .natBlt [.var _, .lit (.nat N)]) (.case vc' _ none) =>
-    vc == vc' && 2 ≤ N && N ≤ 16
-  | _ => false
 
 def buildInlineEnvWith (P : Program) (cyclic selfOnly : Src.NatSet) (counts : Src.NatMap Nat) : InlineEnv :=
   let exportsSet := Src.NatSet.ofList P.exports

@@ -1010,12 +1010,6 @@ def checkContractOwnedHonoured (F : Fir.Program) (candidate : Src.NatMap Code)
     Bool :=
   checkContractOwned F candidate borrows uniqs natCells && writtenHonoured F borrows uniqs
 
-/-- Join-point `@unique` contract-aware ownership checker enforcing written lower bounds. -/
-def checkContractOwnedHonouredJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
-    Bool :=
-  checkContractOwnedJ F candidate borrows uniqs natCells && writtenHonoured F borrows uniqs
-
 /-! ## Deep uniqueness (`dun ⊆ uniq`), static deep drop, and semantic `@[no_rc]` (O2)
 
 `DeepCtx` extends `Ctx` with a set `dun` of deeply unique variables (`dun ⊆ uniq`): every heap
@@ -1078,9 +1072,6 @@ structure DeepCtx where
 namespace DeepCtx
 
 def isDun (Γ : DeepCtx) (x : Var) : Bool := Γ.dun.contains x
-
-def clearDun (Γ : DeepCtx) (x : Var) : DeepCtx :=
-  { Γ with dun := Γ.dun.erase x }
 
 /-- Clear all non-immediate `dun` entries (preserving `dun` on immediates only).
 Required whenever an operation may increment the reference count of a heap cell
