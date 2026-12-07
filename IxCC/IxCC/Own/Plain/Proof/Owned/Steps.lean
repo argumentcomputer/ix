@@ -64,7 +64,7 @@ theorem canDup_inc {H H' : Heap nc} {u v : RVal} (hv : CanDup H v) (hi : Rc.inc 
               by_cases hk : l = k
               · subst hk
                 simp [dynCount, setCell_cell H l _ hl]
-              · simp only [dynCount, setCell_cell H l _ hl, if_neg hk]
+              · simp only [dynCount, setCell_cell H l _ hl, hk, ↓reduceIte]
                 exact hv
             | lit _ | ctor0 _ | erased => trivial
   | lit _ | ctor0 _ | erased =>

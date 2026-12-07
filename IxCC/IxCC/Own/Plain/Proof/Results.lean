@@ -22,7 +22,7 @@ def ExternalPreserved (before after : Heap nc) (external : Nat → Nat) : Prop :
 
 theorem ReachablePreserved.externalPreserved {before after : Heap nc} {external : Nat → Nat}
     (hp : ReachablePreserved before after external) : ExternalPreserved before after external :=
-  fun root _ hr hd => hp.den (ReachableFrom.of_externalRoot hr) hd
+  fun _ _ hr hd => hp.den (ReachableFrom.of_externalRoot hr) hd
 
 inductive ResultRel (before : Heap nc) (external : Nat → Nat) :
     Result Fir.Val → Result (RVal × Heap nc) → Prop

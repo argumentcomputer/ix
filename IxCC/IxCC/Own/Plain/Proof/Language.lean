@@ -84,9 +84,9 @@ theorem balance_selectOwnedVals_lits_empty (bs : List Bool) (ns : List Nat) :
 theorem reachable_selectBorrowedVals_lits (H : Heap) (external : Nat → Nat) :
     ∀ (bs : List Bool) (ns : List Nat) (v : RVal),
     v ∈ selectBorrowedVals bs (litArgs ns) → ReachableFrom H external v
-  | [], [], _, hv => by simp [selectBorrowedVals, litArgs] at hv
-  | [], _ :: _, _, hv => by simp [selectBorrowedVals, litArgs] at hv
-  | _ :: _, [], _, hv => by simp [selectBorrowedVals, litArgs] at hv
+  | [], [], _, hv => by simp [litArgs] at hv
+  | [], _ :: _, _, hv => by simp [litArgs] at hv
+  | _ :: _, [], _, hv => by simp [litArgs] at hv
   | false :: bs, _ :: ns, v, hv =>
     reachable_selectBorrowedVals_lits H external bs ns v (by simpa [selectBorrowedVals, litArgs] using hv)
   | true :: bs, n :: ns, v, hv => by
@@ -100,8 +100,8 @@ theorem uniqVal_selectUniqueVals_lits {ctors : List Lam.CtorInfo} {H : Heap}
     ∀ (bs us : List Bool) (ns : List Nat) (v : RVal),
     v ∈ selectUniqueVals bs us (litArgs ns) → UniqVal ctors H external owned v
   | [], [], _, _, hv => by rw [selectUniqueVals_all_false _ [] _ rfl] at hv; cases hv
-  | _ :: _, _, [], _, hv => by simp [selectUniqueVals, litArgs] at hv
-  | [], _ :: _, [], _, hv => by simp [selectUniqueVals, litArgs] at hv
+  | _ :: _, _, [], _, hv => by simp [litArgs] at hv
+  | [], _ :: _, [], _, hv => by simp [litArgs] at hv
   | true :: bs, _ :: us, _ :: ns, v, hv =>
     uniqVal_selectUniqueVals_lits bs us ns v (by simpa [selectUniqueVals, litArgs] using hv)
   | true :: bs, [], _ :: ns, v, hv =>
@@ -497,11 +497,11 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert}
       cases hanf : Recheck.anfOf c src lam with
       | error e => rw [hanf] at accepted; cases accepted
       | ok anf =>
-        simp only [hanf, bind, Except.bind] at accepted
+        simp only [hanf] at accepted
         cases hfir : Fir.lower anf with
         | error e => rw [hfir] at accepted; cases accepted
         | ok fir =>
-          simp only [hfir, Except.mapError, bind, Except.bind] at accepted
+          simp only [hfir] at accepted
           split at accepted
           · next hcheck =>
             simp only [pure, Except.pure, Except.ok.injEq] at accepted

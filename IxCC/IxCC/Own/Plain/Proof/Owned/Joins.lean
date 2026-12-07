@@ -64,7 +64,7 @@ theorem Fir.lookupJ_id {j : Fir.JoinId} : ∀ {J : List Fir.JEntry} {e : Fir.JEn
 theorem Fir.lookupJ_of_arity {j : Fir.JoinId} {n : Nat} : ∀ {J : List Fir.JEntry},
     (stackArities J).lookup j = some n → ∃ e rest, Fir.lookupJ j J = some (e, rest) ∧
       e.params.length = n
-  | [], h => by simp [stackArities, List.lookup] at h
+  | [], h => by simp [stackArities] at h
   | e₀ :: J, h => by
     by_cases he : e₀.id = j
     · have hb : (j == e₀.id) = true := by simp [he]

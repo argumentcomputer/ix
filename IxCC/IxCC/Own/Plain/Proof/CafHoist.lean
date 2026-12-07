@@ -354,21 +354,21 @@ private theorem isPureCafCode_eval (P : Program) :
             obtain ⟨nilC, consC, w, vs, hlc, hw, hasl⟩ := hlist y hmem
             exact ⟨nilC, consC, w, vs, hlc, by rw [nm_get?_insert_ne hyx, hw], hasl⟩
         · by_cases hyx : y = x
-          · subst hyx; simp [Src.NatMap.contains, Src.NatSet.insert, nm_get?_erase_self] at hy
+          · subst hyx; simp [Src.NatMap.contains, nm_get?_erase_self] at hy
           · have hmem : isList.contains y = true := by
               simpa [Src.NatMap.contains, Src.NatSet.insert, nm_get?_erase_ne hyx] using hy
             obtain ⟨nilC, consC, w, vs, hlc, hw, hasl⟩ := hlist y hmem
             exact ⟨nilC, consC, w, vs, hlc, by rw [nm_get?_insert_ne hyx, hw], hasl⟩
       | lit _ | erased =>
         by_cases hyx : y = x
-        · subst hyx; simp [Src.NatMap.contains, Src.NatSet.insert, nm_get?_erase_self] at hy
+        · subst hyx; simp [Src.NatMap.contains, nm_get?_erase_self] at hy
         · have hmem : isList.contains y = true := by
             simpa [Src.NatMap.contains, Src.NatSet.insert, nm_get?_erase_ne hyx] using hy
           obtain ⟨nilC, consC, w, vs, hlc, hw, hasl⟩ := hlist y hmem
           exact ⟨nilC, consC, w, vs, hlc, by rw [nm_get?_insert_ne hyx, hw], hasl⟩
     obtain ⟨res, hres⟩ := isPureCafCode_eval P body _ _ allocs (ρ.insert x v) hbody hdef' hlist'
     refine ⟨res, fun k J => ?_⟩
-    simp only [eval, evalRhs, hv, Result.ofOption, Result.bind_ok]
+    simp only [eval, evalRhs, hv, Result.ofOption]
     exact hres k J
   | .bind x (.ctor c args) body, defined, isList, allocs, ρ, hok, hdef, hlist => by
     unfold isPureCafCode at hok
@@ -427,7 +427,7 @@ private theorem isPureCafCode_eval (P : Program) :
             obtain ⟨nilC', consC', w, xs, hlc', hw, hasl⟩ := hlist y hmem
             rw [hlc] at hlc'
             exact ⟨nilC', consC', w, xs, hlc', by rw [nm_get?_insert_ne hyx, hw], hasl⟩
-        · simp only [hnil, ↓reduceIte] at hy
+        · simp only [hnil] at hy
           have hfallback : (isList.erase x).contains y = true →
               ∃ nilC' consC' w xs, some (nilC, consC) = some (nilC', consC') ∧
                 (ρ.insert x (.ctor c vs)).get? y = some w ∧ Val.asList nilC' consC' w = some xs := by
@@ -475,7 +475,7 @@ private theorem isPureCafCode_eval (P : Program) :
                       obtain ⟨nilC', consC', w, xs, hlc', hw, hasl⟩ := hlist y hmem
                       rw [hlc] at hlc'
                       exact ⟨nilC', consC', w, xs, hlc', by rw [nm_get?_insert_ne hyx, hw], hasl⟩
-                  · simp only [hcons, ↓reduceIte] at hy
+                  · simp only [hcons] at hy
                     exact hfallback hy
     obtain ⟨res, hres⟩ := isPureCafCode_eval P body _ _ _ (ρ.insert x (.ctor c vs)) hbody hdef' hlist'
     refine ⟨res, fun k J => ?_⟩
@@ -657,7 +657,7 @@ private theorem cafVal_spec {P : Program} {g : FunId} (h : isPureCaf P g = true)
     (∀ plan, (match plan with | .direct cs _ | .bundled cs _ _ _ _ => cs.contains g = true) →
       ∀ k, evalCall (applyPlan P plan) (k + 1) g [] = .ok (cafVal P g)) := by
   unfold cafVal
-  rw [dif_pos h]
+  simp only [h, ↓reduceDIte]
   exact Classical.choose_spec (isPureCaf_eval h)
 
 private theorem isPureCaf_evalCall_zero {P : Program} {g : FunId} (h : isPureCaf P g = true) :
@@ -781,8 +781,7 @@ private theorem emitProjPath_eval (P : Program) (plan : Plan) (c2 : CtorInfo) :
       cases hpath
       refine ⟨ρ.insert dst (cafVal P h), ?_, nm_get?_insert_self .., ?_⟩
       · intro x _ hne; exact nm_get?_insert_ne hne
-      · simp only [emitProjPath, eval, evalRhs, Arg.eval, hcur, treeVal, Result.ofOption,
-          Result.bind_ok]
+      · simp only [emitProjPath, eval, evalRhs, Arg.eval, hcur, treeVal, Result.ofOption]
     · cases hpath
   | .node l r, g, path, dst, cur, next, ρ, k, J, body, hpath, hcur, hlt => by
     simp only [cafTreePath] at hpath
@@ -809,14 +808,14 @@ private theorem emitProjPath_eval (P : Program) (plan : Plan) (c2 : CtorInfo) :
         refine ⟨ρ.insert dst (cafVal P h'), ?_, nm_get?_insert_self .., ?_⟩
         · intro x _ hne; exact nm_get?_insert_ne hne
         · simp only [emitProjPath, eval, evalRhs, hcur, treeVal, Val.asCtor, Result.ofOption,
-            Result.bind_ok, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, List.getElem?_cons_zero]
+            Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero]
       | cons d rest =>
         have hstep : eval (applyPlan P plan) k ρ J
             (.bind next (.proj cur c2.key 0) (emitProjPath c2 dst next (d :: rest) (next + 1) body)) =
             eval (applyPlan P plan) k (ρ.insert next (treeVal P c2 l)) J
               (emitProjPath c2 dst next (d :: rest) (next + 1) body) := by
-          simp only [eval, evalRhs, hcur, treeVal, Val.asCtor, Result.ofOption, Result.bind_ok,
-            beq_self_eq_true, ↓reduceIte, List.getElem?_cons_zero]
+          simp only [eval, evalRhs, hcur, treeVal, Val.asCtor, Result.ofOption,
+            ↓reduceIte, List.getElem?_cons_zero]
         obtain ⟨ρ', hag, hdst', hev⟩ :=
           emitProjPath_eval P plan c2 l g (d :: rest) dst next (next + 1)
             (ρ.insert next (treeVal P c2 l)) k J body hl (nm_get?_insert_self ..) (by omega)
@@ -850,15 +849,14 @@ private theorem emitProjPath_eval (P : Program) (plan : Plan) (c2 : CtorInfo) :
           refine ⟨ρ.insert dst (cafVal P h'), ?_, nm_get?_insert_self .., ?_⟩
           · intro x _ hne; exact nm_get?_insert_ne hne
           · simp only [emitProjPath, eval, evalRhs, hcur, treeVal, Val.asCtor, Result.ofOption,
-              Result.bind_ok, ↓reduceIte, beq_self_eq_true, List.getElem?_cons_succ,
-              List.getElem?_cons_zero]
+              ↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero]
         | cons d rest =>
           have hstep : eval (applyPlan P plan) k ρ J
               (.bind next (.proj cur c2.key 1) (emitProjPath c2 dst next (d :: rest) (next + 1) body)) =
               eval (applyPlan P plan) k (ρ.insert next (treeVal P c2 r)) J
                 (emitProjPath c2 dst next (d :: rest) (next + 1) body) := by
-            simp only [eval, evalRhs, hcur, treeVal, Val.asCtor, Result.ofOption, Result.bind_ok,
-              beq_self_eq_true, ↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero]
+            simp only [eval, evalRhs, hcur, treeVal, Val.asCtor, Result.ofOption,
+              ↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero]
           obtain ⟨ρ', hag, hdst', hev⟩ :=
             emitProjPath_eval P plan c2 r g (d :: rest) dst next (next + 1)
               (ρ.insert next (treeVal P c2 r)) k J body hr (nm_get?_insert_self ..) (by omega)
@@ -1095,7 +1093,7 @@ private theorem directJRel_after {P : Program} {cafSet : Src.NatSet} {need : Src
   | true =>
     have hrec2 : e₂.isRec = true := he.isRec_eq.trans hrec
     simp only [hrec2, ↓reduceIte]
-    exact .cons { he with charged_eq := rfl, isRec_eq := by simp [hrec, hrec2] } hJ
+    exact .cons { he with charged_eq := rfl, isRec_eq := by simp } hJ
   | false =>
     have hrec2 : e₂.isRec = false := he.isRec_eq.trans hrec
     simp only [hrec2, Bool.false_eq_true, ↓reduceIte]
@@ -1589,8 +1587,7 @@ private theorem eval_direct_ind (P : Program) (cafSet : Src.NatSet)
           | cons _ _ => simp [hexpF]
         rw [hplen, List.length_append, List.length_map]
         by_cases hlen : vs.length = fd.params.length
-        · have hlen2 : vs.length + (need.getD f []).length = fd.params.length + (need.getD f []).length := by omega
-          simp only [hlen, hlen2, ↓reduceIte]
+        · simp only [hlen, ↓reduceIte]
           cases dir with
           | true => exact MatchRes.timeout_left
           | false => exact MatchRes.timeout_right
@@ -1648,8 +1645,7 @@ private theorem eval_direct_ind (P : Program) (cafSet : Src.NatSet)
           rw [htf]
           simp only [List.length_append, List.length_map, List.length_range]
           by_cases hlen : vs.length = fd.params.length
-          · have hlen2 : vs.length + ns.length = fd.params.length + ns.length := by omega
-            simp only [hlen, hlen2, ↓reduceIte, List.map_append, List.map_map]
+          · simp only [hlen, ↓reduceIte, List.map_append, List.map_map]
             have hps_map : ((List.range ns.length).map (Prod.fst ∘ fun i => (freshBase fd + i, Rep.tobj))) =
                 (List.range ns.length).map (fun i => freshBase fd + 0 + i) := by
               apply List.map_congr_left; intro i _; simp [Function.comp]
@@ -1684,8 +1680,7 @@ private theorem eval_direct_ind (P : Program) (cafSet : Src.NatSet)
               (bindAll .leaf (fd.params.map (·.1)) vs) _ [] [] fd.body
               (by dsimp only [ns]; rwa [← hns]) (freshBase_gt_body fd) hnull
               (by dsimp only [ns]; rwa [← hns]) hlt hcafs .nil
-          · have hlen2 : ¬(vs.length + ns.length = fd.params.length + ns.length) := by omega
-            simp only [hlen, hlen2, ↓reduceIte]; exact MatchRes.stuck
+          · simp only [hlen, ↓reduceIte]; exact MatchRes.stuck
     refine ⟨hCallS, ?_⟩
     intro selfNeed base ρ₁ ρ₂ J₁ J₂ c hSelf hmax hnull hcalls hlt hcafs hJ
     exact eval_direct_code_step P cafSet need dir (k0 + 1) hCafPure hCallS
@@ -1891,7 +1886,7 @@ private theorem rewriteBundledOpt_next_le (cafSet usesCaf : Src.NatSet) (c2 : Ct
     (tree : CafTree) (bundleVar : Nat) :
     ∀ (d : Option Code) (next : Nat),
       next ≤ (rewriteBundledOpt cafSet usesCaf c2 tree bundleVar d next).2
-  | none, next => Nat.le_refl _
+  | none, _ => Nat.le_refl _
   | some c, next => rewriteBundled_next_le cafSet usesCaf c2 tree bundleVar c next
 end
 
@@ -2107,7 +2102,7 @@ private theorem bundledJRel_after {P : Program} {cafSet usesCaf : Src.NatSet}
   | true =>
     have hrec2 : e₂.isRec = true := he.isRec_eq.trans hrec
     simp only [hrec2, ↓reduceIte]
-    exact .cons { he with charged_eq := rfl, isRec_eq := by simp [hrec, hrec2] } hJ
+    exact .cons { he with charged_eq := rfl, isRec_eq := by simp } hJ
   | false =>
     have hrec2 : e₂.isRec = false := he.isRec_eq.trans hrec
     simp only [hrec2, Bool.false_eq_true, ↓reduceIte]
@@ -2653,8 +2648,7 @@ private theorem eval_bundled_ind (P : Program) (cafSet usesCaf : Src.NatSet)
             simp [plan, transformFun, hcafF, huf, hexpF]
           simp only [hplen, ↓reduceIte, List.length_append, List.length_singleton]
           by_cases hlen : vs.length = fd.params.length
-          · have hlen2 : vs.length + 1 = fd.params.length + 1 := by omega
-            simp only [hlen, hlen2, ↓reduceIte]
+          · simp only [hlen, ↓reduceIte]
             cases dir with
             | true => exact MatchRes.timeout_left
             | false => exact MatchRes.timeout_right
@@ -2715,8 +2709,7 @@ private theorem eval_bundled_ind (P : Program) (cafSet usesCaf : Src.NatSet)
             simp [plan, transformFun, hcafF, huf, hexpF, base]
           simp only [htf, ↓reduceIte, List.length_append, List.length_singleton]
           by_cases hlen : vs.length = fd.params.length
-          · have hlen2 : vs.length + 1 = fd.params.length + 1 := by omega
-            simp only [hlen, hlen2, ↓reduceIte, List.map_append, List.map_singleton]
+          · simp only [hlen, ↓reduceIte, List.map_append, List.map_singleton]
             have hba : bindAll .leaf (fd.params.map (·.1) ++ [base]) (vs ++ [treeVal P c2 tree]) =
                 (bindAll .leaf (fd.params.map (·.1)) vs).insert base (treeVal P c2 tree) := by
               rw [bindAll_append (by simp [hlen])]; rfl
@@ -2774,7 +2767,7 @@ private theorem export_bundled_match (P : Program) (cafSet usesCaf : Src.NatSet)
       simp only [Option.map_some]
       have hplen : (transformFun P plan f fd).params.length = fd.params.length := by
         unfold transformFun
-        simp only [plan, hcafF, Bool.false_eq_true, Bool.false_or]
+        simp only [plan, hcafF, Bool.false_or]
         cases usesCaf.contains f <;> simp [hf]
       rw [hplen]
       by_cases hlen : vs.length = fd.params.length
@@ -2910,12 +2903,12 @@ private theorem transformFun_export_params_length (P : Program) (plan : Plan)
     · rfl
     · split
       · rfl
-      · simp [hexp]
+      · simp
   | bundled cafSet allCafs c2 tree usesCaf =>
     simp only [transformFun]
     split
     · rfl
-    · simp [hexp]
+    · simp
 
 theorem run_export_call_sim (P : Program) (f : FunId) (hf : f ∈ P.exports) (vs : List Val) :
     Sim Eq (fun k => k + 1) (fun k => Fir.run P k f vs) (fun k => Fir.run (run P) k f vs) := by

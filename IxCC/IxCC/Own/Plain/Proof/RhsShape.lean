@@ -138,7 +138,7 @@ theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rh
           have hshape := heapOk_alloc hh hbody
           have hsize := Proof.alloc_size .rc H { ctor := c, fields }
           cases hop
-          exact ⟨hshape, by simp [Heap.size], by simpa [Heap.alloc, Heap.size, Bounded]⟩
+          exact ⟨hshape, by simp [Heap.size], by simp [Heap.size, Bounded]⟩
       · simp [Own.evalRhs, ha, hl] at hop
   | prim op args =>
     cases hpa : op.isArr with

@@ -512,14 +512,13 @@ private theorem ResultRelFull.weakenRetUniq {H : Heap nc} {external : Nat → Na
 
 section
 variable {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs} {uniqs : UniqSigs}
-  {allowUniqReset : Bool}
-  (domain : contractProgramDomain F = true) (pins : BoolPinsOk F)
-  (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset nc)
-variable {k : Nat} (smaller : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset nc)
-include domain pins bodies smaller
+  {allowUniqReset : Bool} {k : Nat}
 
 mutual
-theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
+theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk F)
+    (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset nc)
+    (smaller : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset nc)
+    {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
     {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq}
     {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {slots : Src.NatMap RVal} {slotVals : List RVal}
     {lex : Joins} {Jf : List Fir.JEntry} {Jo : List JEntry} (c : Code)
@@ -534,17 +533,17 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
     obtain ⟨Γ', hc, typed'⟩ := checkCode_inc typed
     obtain ⟨H', owned', hact, st', hreach, hpriv⟩ := inc_step st hc
     rw [eval_act, hact, Result.bind_ok]
-    exact (owned_eval c' st' scope typed').preheap hreach hpriv
+    exact (owned_eval domain pins bodies smaller c' st' scope typed').preheap hreach hpriv
   | .act (.dec x) c' =>
     obtain ⟨Γ', hc, typed'⟩ := checkCode_dec typed
     obtain ⟨H', owned', hact, st', hreach, hpriv⟩ := dec_step st hc
     rw [eval_act, hact, Result.bind_ok]
-    exact (owned_eval c' st' scope typed').preheap hreach hpriv
+    exact (owned_eval domain pins bodies smaller c' st' scope typed').preheap hreach hpriv
   | .reset s x ctor fields uniq c' =>
     obtain ⟨hallow, Γ', hreset, typed'⟩ := checkCode_reset_full typed
     obtain ⟨sv, H', owned', slotVals', hev, st', hreach, hpriv⟩ := reset_step st hreset hallow
     rw [eval_reset, hev, Result.bind_ok]
-    exact (owned_eval c' st' scope typed').preheap hreach hpriv
+    exact (owned_eval domain pins bodies smaller c' st' scope typed').preheap hreach hpriv
   | .reuse x s ctor args uniq c' =>
     have parts : x ∉ live ∧ rhsIn (signatures F) live (.ctor ctor args) = true ∧
         scopeOk (signatures F) (live ++ [x]) (stackArities Jf) (eraseCode c') = true := by
@@ -559,12 +558,12 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
     · obtain ⟨sv, v, H', owned', slotVals', hsv, hev, st', hreach, hpriv⟩ :=
         reuse_step st hx hreuse hw
       rw [hw, Result.bind_ok, eval_reuse, hsv, Result.ofOption, Result.bind_ok, hev, Result.bind_ok]
-      exact (owned_eval c' st' hc' typed').preheap hreach hpriv
+      exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach hpriv
   | .dropSlot s c' =>
     obtain ⟨Γ', hdrop, typed'⟩ := checkCode_dropSlot typed
     obtain ⟨sv, H', slotVals', hsv, hev, st', hreach, hpriv⟩ := dropSlot_step st hdrop
     rw [eval_dropSlot, hsv, Result.ofOption, Result.bind_ok, hev, Result.bind_ok]
-    exact (owned_eval c' st' scope typed').preheap hreach hpriv
+    exact (owned_eval domain pins bodies smaller c' st' scope typed').preheap hreach hpriv
   | .ensureUnique dst src c' =>
     have parts : dst ∉ live ∧ rhsIn (signatures F) live (.arg (.var src)) = true ∧
         scopeOk (signatures F) (live ++ [dst]) (stackArities Jf) (eraseCode c') = true := by
@@ -576,7 +575,7 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
       (Fir.eval F k ρf Jf (.bind dst (.arg (.var src)) (eraseCode c'))) _
     rw [Fir.eval_bindRhs F k ρf Jf dst (.arg (.var src)) (eraseCode c') (fun _ _ h => by cases h),
       hfir, Result.bind_ok, eval_ensureUnique, hev, Result.bind_ok]
-    exact (owned_eval c' st' hc' typed').preheap hreach hpriv
+    exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach hpriv
   | .bind x r c' =>
     have parts : x ∉ live ∧ rhsIn (signatures F) live r = true ∧
         scopeOk (signatures F) (live ++ [x]) (stackArities Jf) (eraseCode c') = true := by
@@ -725,12 +724,12 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
             simp only [holdRoots, refsIn_append] at hextH
             exact ⟨b, hc, by omega, hedge, by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
         have st' := pre₃.bindUniqOwned hx hd' hbal_after hvU hretNoPriv'
-        exact (owned_eval c' st' hc' typed').preheap hreach'.of_holdRoots
+        exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach'.of_holdRoots
           (hpriv'.mono (fun _ h => Or.inl h))
       | false =>
         simp only [hru, Bool.false_eq_true, ↓reduceIte] at typed'
         have st' := pre₃.bindOwned hx hd' hbal_after hretNoPriv'
-        exact (owned_eval c' st' hc' typed').preheap hreach'.of_holdRoots
+        exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach'.of_holdRoots
           (hpriv'.mono (fun _ h => Or.inl h))
     · have hn : ∀ f args, r ≠ .call f args := fun f args h => call ⟨f, args, h⟩
       show ResultRelFull H external priv F.ctors retUniq allowUniqReset
@@ -751,7 +750,7 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
           change ResultRelFull H external priv F.ctors retUniq allowUniqReset _
             ((evalRhs { ctors := F.ctors, known := F.known } ρo H r).bind _)
           rw [hev, Result.bind_ok]
-          exact (owned_eval c' st' hc' typed').preheap hreach hpriv
+          exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach hpriv
       | true =>
         -- an array primitive: stuck, both trap (an index out of range), or both return
         obtain ⟨op, args, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
@@ -767,7 +766,7 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
           change ResultRelFull H external priv F.ctors retUniq allowUniqReset _
             ((evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args)).bind _)
           rw [hev, Result.bind_ok]
-          exact (owned_eval c' st' hc' typed').preheap hreach hpriv
+          exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach hpriv
   | .jp j ps captured rec body c' =>
     obtain ⟨hnd, hneed, htb, htk⟩ := checkCode_jp_with typed
     have parts : (stackArities Jf).lookup j = none ∧ fresh live ps = true ∧
@@ -780,7 +779,7 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
     show ResultRelFull H external priv F.ctors retUniq allowUniqReset
       (Fir.eval F k ρf Jf (.jp j ps rec (eraseCode body) (eraseCode c'))) _
     rw [Fir.eval_jp, eval_jp]
-    exact owned_eval c' st' (by simpa [stackArities] using hc') htk
+    exact owned_eval domain pins bodies smaller c' st' (by simpa [stackArities] using hc') htk
   | .jmp j args =>
     obtain ⟨captured, Γ₁, Γ₂, hΔ, h1, h2, h3⟩ := checkCode_jmp_with typed
     have hs : (stackArities Jf).lookup j = some args.length := by
@@ -809,7 +808,7 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
         simp only [Bool.false_eq_true, ↓reduceIte]
         have hco : eo.charged = false := by rw [hch]; exact hc
         have := own_jump_measure hlo hco args
-        have := owned_eval eo.body st' (by rw [herase]; exact scope') typed'
+        have := owned_eval domain pins bodies smaller eo.body st' (by rw [herase]; exact scope') typed'
         rwa [herase] at this
     · simp only [hlen, ↓reduceIte]
       exact .stuck
@@ -829,7 +828,7 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
       obtain ⟨key, fs⟩ := p
       obtain ⟨fields, hfields, _⟩ := (Values.asCtor_den F.known hd).1 key fs hk
       simp only [hfields]
-      exact owned_evalAlts x v fields key alts d st parts.1 hv hfields parts.2.1 parts.2.2 halts hopt
+      exact owned_evalAlts domain pins bodies smaller x v fields key alts d st parts.1 hv hfields parts.2.1 parts.2.2 halts hopt
   | .ret a =>
     obtain ⟨hretU, Γ', ht, hcl⟩ := checkCode_ret typed
     obtain ⟨v, w, owned₁, hev, hfa, hd, inv₁, hs, hwk⟩ := takeArg_sem st.takeInv ht
@@ -910,7 +909,10 @@ decreasing_by
     | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
     | omega
 
-theorem owned_evalAlts {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
+theorem owned_evalAlts (domain : contractProgramDomain F = true) (pins : BoolPinsOk F)
+    (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset nc)
+    (smaller : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset nc)
+    {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
     {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq}
     {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {slots : Src.NatMap RVal} {slotVals : List RVal}
     {lex : Joins} {Jf : List Fir.JEntry} {Jo : List JEntry}
@@ -930,7 +932,7 @@ theorem owned_evalAlts {H : Heap nc} {external : Nat → Nat} {priv : Nat → Pr
   | [], some c =>
     simp only [eraseAlts, eraseOpt]
     rw [Fir.evalAlts_nil, evalAlts_nil]
-    exact owned_eval c st (by simpa [eraseOpt, scopeOpt] using hd)
+    exact owned_eval domain pins bodies smaller c st (by simpa [eraseOpt, scopeOpt] using hd)
       (by simpa [checkOpt] using typedOpt)
   | [], none =>
     simp only [eraseAlts, eraseOpt]
@@ -946,8 +948,8 @@ theorem owned_evalAlts {H : Heap nc} {external : Nat → Nat} {priv : Nat → Pr
     split
     · next hkey =>
       subst hkey
-      exact owned_eval body (st.setCtor hx hvx hac) hs.1 tb
-    · exact owned_evalAlts x vx fields key rest d st hx hvx hac hs.2 hd tr typedOpt
+      exact owned_eval domain pins bodies smaller body (st.setCtor hx hvx hac) hs.1 tb
+    · exact owned_evalAlts domain pins bodies smaller x vx fields key rest d st hx hvx hac hs.2 hd tr typedOpt
 termination_by Code.altsSize alts + Code.optSize d + jweight Jo + 1
 decreasing_by
   all_goals simp_wf
