@@ -86,7 +86,9 @@ run_cmd do
     ``Ix.Cert.ProgramBridge.modules_evalFn_of_tiling2Single,
     ``Ix.Cert.ProgramBridge.starkShrinkNarrow_recursion_evalFn_of_mixed,
     ``Ix.Cert.ProgramBridge.starkShrinkNarrow_recursion_evalFn_of_single,
+    ``Ix.Cert.ProgramBridge.starkShrinkNarrow_compressWrap_evalFn_of_mixed,
     ``Ix.Cert.ProgramBridge.starkShrinkNarrow_compressWrap_evalFn_of_single,
+    ``Ix.Cert.ProgramBridge.starkShrinkNarrow_fixedHop_evalFn_of_mixed,
     ``Ix.Cert.ProgramBridge.starkShrinkNarrow_fixedHop_evalFn_of_single,
     -- Hiding (`--stark-zk`) `LeanTiling2V1` (`OuterTiling2Link`, `OuterTiling2Sound`)
     ``Ix.Cert.ProgramBridge.outerTiling2Mixed_evalFn_of_fieldPlainFixedBaseZk,
@@ -148,7 +150,9 @@ run_cmd do
     ``Ix.Cert.ProgramBridge.modules_obsFn_of_tiling2Single,
     ``Ix.Cert.ProgramBridge.starkShrinkNarrow_recursion_obsFn_of_mixed,
     ``Ix.Cert.ProgramBridge.starkShrinkNarrow_recursion_obsFn_of_single,
+    ``Ix.Cert.ProgramBridge.starkShrinkNarrow_compressWrap_obsFn_of_mixed,
     ``Ix.Cert.ProgramBridge.starkShrinkNarrow_compressWrap_obsFn_of_single,
+    ``Ix.Cert.ProgramBridge.starkShrinkNarrow_fixedHop_obsFn_of_mixed,
     ``Ix.Cert.ProgramBridge.starkShrinkNarrow_fixedHop_obsFn_of_single,
     ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerCompact,
     ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Single_obs_sound_of_outerCompact_bits_123_7,
@@ -171,7 +175,37 @@ run_cmd do
     ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerify_bits_123,
     ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict,
     ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123_7,
-    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123]
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123,
+    -- OuterCompact claim/tiling2 specifications, ZK shrinker VK separation, & claim-row bridges
+    ``Ix.Cert.MultiStark.OuterCompact.digestWords_length,
+    ``Ix.Cert.MultiStark.OuterCompact.digestWords_lt_pow32,
+    ``Ix.Cert.MultiStark.OuterCompact.digestWords_lt_order,
+    ``Ix.Cert.MultiStark.OuterCompact.compressWrapStatementArgs_length,
+    ``Ix.Cert.MultiStark.OuterCompact.compressWrapStatementArgs_lt_order,
+    ``Ix.Cert.MultiStark.OuterCompact.splitChunksAux_fuel_eq,
+    ``Ix.Cert.MultiStark.OuterCompact.splitChunksAux_flatten,
+    ``Ix.Cert.MultiStark.OuterCompact.splitChunksAux_mem_length_le,
+    ``Ix.Cert.MultiStark.OuterCompact.splitChunksAux_mem_ne_nil,
+    ``Ix.Cert.MultiStark.OuterCompact.tiling2EncodeClaims_spec,
+    ``Ix.Cert.MultiStark.OuterCompact.chainHopStatementsChecked_eq_some_iff,
+    ``Ix.Cert.MultiStark.OuterCompact.tiling2ExpectedArgs_spec,
+    ``Ix.Cert.MultiStark.OuterCompact.tiling2ExpectedArgs_1hop_direct,
+    ``Ix.Cert.MultiStark.OuterCompact.tiling2ExpectedArgs_1hop_statementRoot,
+    ``Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked_spec,
+    ``Ix.Cert.MultiStark.OuterCompact.outerClaimOkWide_spec,
+    ``Ix.Cert.MultiStark.OuterCompact.tiling2ChunkedPayloadWords_spec,
+    ``Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2_spec,
+    ``Ix.Cert.MultiStark.OuterCompact.outerClaimOkWide_not_tiling2,
+    ``Ix.Cert.MultiStark.OuterCompact.outerClaimOk_spec,
+    ``Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkPreimage_ne_zk,
+    ``Ix.Cert.ProgramBridge.splitChunksAux_map_eq_chunksOf,
+    ``Ix.Cert.ProgramBridge.tiling2EncodeClaims_eq_requestClaimRows,
+    ``Ix.Cert.ProgramBridge.batchClaimsFp_compactSingleOf_of_verifyCompactSingleBytesOf,
+    ``Ix.Cert.ProgramBridge.batchClaimsFp_compactZkSingleOf_of_verifyCompactZkBytesOf,
+    ``Ix.Cert.ProgramBridge.batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single,
+    ``Ix.Cert.ProgramBridge.batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_zk,
+    ``Ix.Cert.ProgramBridge.batchClaimsFp_of_outerClaimOk_single,
+    ``Ix.Cert.ProgramBridge.batchClaimsFp_of_outerClaimOk_zk]
   let allowed : List Name := [``propext, ``Classical.choice, ``Quot.sound]
   for r in roots do
     let axs ← Lean.collectAxioms r
@@ -266,3 +300,43 @@ run_cmd do
 /-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_obs_sound_of_outerVerifyStrict_bits_123
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked_spec
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.chainHopStatementsChecked_eq_some_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.OuterCompact.chainHopStatementsChecked_eq_some_iff
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerClaimOk_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.OuterCompact.outerClaimOk_spec
+
+/-- info: 'Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkPreimage_ne_zk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkPreimage_ne_zk
+
+/-- info: 'Ix.Cert.ProgramBridge.starkShrinkNarrow_compressWrap_obsFn_of_mixed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.starkShrinkNarrow_compressWrap_obsFn_of_mixed
+
+/-- info: 'Ix.Cert.ProgramBridge.starkShrinkNarrow_fixedHop_obsFn_of_mixed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.starkShrinkNarrow_fixedHop_obsFn_of_mixed
+
+/-- info: 'Ix.Cert.ProgramBridge.batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single
+
+/-- info: 'Ix.Cert.ProgramBridge.batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_zk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_zk
+
+/-- info: 'Ix.Cert.ProgramBridge.batchClaimsFp_of_outerClaimOk_single' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.batchClaimsFp_of_outerClaimOk_single
+
+/-- info: 'Ix.Cert.ProgramBridge.batchClaimsFp_of_outerClaimOk_zk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ProgramBridge.batchClaimsFp_of_outerClaimOk_zk

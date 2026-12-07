@@ -124,7 +124,7 @@ structure Tiling2ClaimSpec where
   requestTemplate : Array (Array Nat)
   deriving BEq, DecidableEq, Repr
 
-private def splitChunksAux (per : Nat) : Nat → List Nat → List (List Nat)
+def splitChunksAux (per : Nat) : Nat → List Nat → List (List Nat)
   | 0, _ => []
   | _ + 1, [] => []
   | fuel + 1, xs => xs.take per :: splitChunksAux per fuel (xs.drop per)
@@ -295,6 +295,606 @@ def outerClaimOk (claims innerVk stmt : ByteArray) : Bool :=
   | some cs =>
     if 2 ≤ cs.size then outerClaimOkTiling2 claims innerVk stmt else false
   | none => false
+
+/-! ### Specifications of outer claim validators -/
+
+private theorem u32LeWord_lt (d : ByteArray) (i : Nat) :
+    (List.range 4).foldr (fun j acc => acc * 256 + (d.get! (4 * i + j)).toNat) 0 < 2 ^ 32 := by
+  have h0 : (d.get! (4 * i + 0)).toNat < 256 := (d.get! (4 * i + 0)).toNat_lt
+  have h1 : (d.get! (4 * i + 1)).toNat < 256 := (d.get! (4 * i + 1)).toNat_lt
+  have h2 : (d.get! (4 * i + 2)).toNat < 256 := (d.get! (4 * i + 2)).toNat_lt
+  have h3 : (d.get! (4 * i + 3)).toNat < 256 := (d.get! (4 * i + 3)).toNat_lt
+  change (((0 * 256 + (d.get! (4 * i + 3)).toNat) * 256 + (d.get! (4 * i + 2)).toNat) * 256 +
+    (d.get! (4 * i + 1)).toNat) * 256 + (d.get! (4 * i + 0)).toNat < 2 ^ 32
+  omega
+
+/-- `digestWords` always emits exactly 8 words. -/
+theorem digestWords_length (d : ByteArray) : (digestWords d).length = 8 := by
+  simp [digestWords]
+
+/-- Every word emitted by `digestWords` fits in a `u32` (`< 2 ^ 32`). -/
+theorem digestWords_lt_pow32 (d : ByteArray) {w : Nat} (hw : w ∈ digestWords d) :
+    w < 2 ^ 32 := by
+  simp only [digestWords, List.mem_map, List.mem_range] at hw
+  obtain ⟨i, -, rfl⟩ := hw
+  exact u32LeWord_lt d i
+
+/-- Every word emitted by `digestWords` is a canonical Goldilocks word (`< Goldilocks.order`). -/
+theorem digestWords_lt_order (d : ByteArray) {w : Nat} (hw : w ∈ digestWords d) :
+    w < Goldilocks.order := by
+  have h1 := digestWords_lt_pow32 d hw
+  have h2 : 2 ^ 32 < Goldilocks.order := by unfold Goldilocks.order; decide
+  omega
+
+/-- `compressWrapStatementArgs` always emits exactly 16 words. -/
+theorem compressWrapStatementArgs_length (vkDigest claimsDigest : ByteArray) :
+    (compressWrapStatementArgs vkDigest claimsDigest).length = 16 := by
+  simp [compressWrapStatementArgs, digestWords_length]
+
+/-- Every word emitted by `compressWrapStatementArgs` is canonical (`< Goldilocks.order`). -/
+theorem compressWrapStatementArgs_lt_order (vkDigest claimsDigest : ByteArray) {w : Nat}
+    (hw : w ∈ compressWrapStatementArgs vkDigest claimsDigest) :
+    w < Goldilocks.order := by
+  simp only [compressWrapStatementArgs, List.mem_append, List.mem_replicate] at hw
+  rcases hw with ⟨-, rfl⟩ | hw
+  · unfold Goldilocks.order; decide
+  · exact digestWords_lt_order _ hw
+
+/-- Fuel irrelevance for `splitChunksAux`: once `0 < per` and `xs.length ≤ fuel`, the output
+depends only on `(per, xs)`. -/
+theorem splitChunksAux_fuel_eq {per : Nat} (hper : 0 < per) :
+    ∀ {fuel₁ fuel₂ : Nat} {xs : List Nat},
+      xs.length ≤ fuel₁ → xs.length ≤ fuel₂ →
+      splitChunksAux per fuel₁ xs = splitChunksAux per fuel₂ xs
+  | 0, fuel₂, xs, h1, _ => by
+    have hxs : xs = [] := List.eq_nil_of_length_eq_zero (Nat.eq_zero_of_le_zero h1)
+    subst hxs
+    cases fuel₂ <;> rfl
+  | fuel₁ + 1, fuel₂, [], _, _ => by
+    cases fuel₂ <;> rfl
+  | fuel₁ + 1, 0, _ :: _, _, h2 => by
+    simp at h2
+  | fuel₁ + 1, fuel₂ + 1, a :: tl, h1, h2 => by
+    simp only [splitChunksAux, List.cons.injEq, true_and]
+    apply splitChunksAux_fuel_eq hper
+    · simp only [List.length_drop, List.length_cons] at h1 ⊢; omega
+    · simp only [List.length_drop, List.length_cons] at h2 ⊢; omega
+
+/-- Flattening `splitChunksAux per fuel xs` recovers `xs` whenever `0 < per` and
+`xs.length ≤ fuel`. -/
+theorem splitChunksAux_flatten {per : Nat} (hper : 0 < per) :
+    ∀ {fuel : Nat} {xs : List Nat},
+      xs.length ≤ fuel → (splitChunksAux per fuel xs).flatten = xs
+  | 0, xs, h => by
+    have hxs : xs = [] := List.eq_nil_of_length_eq_zero (Nat.eq_zero_of_le_zero h)
+    subst hxs; rfl
+  | _ + 1, [], _ => rfl
+  | fuel + 1, a :: tl, h => by
+    simp only [splitChunksAux, List.flatten_cons]
+    rw [splitChunksAux_flatten hper (by simp only [List.length_drop, List.length_cons] at h ⊢; omega),
+      List.take_append_drop]
+
+/-- Every chunk emitted by `splitChunksAux per fuel xs` has length `≤ per`. -/
+theorem splitChunksAux_mem_length_le (per : Nat) :
+    ∀ {fuel : Nat} {xs ch : List Nat},
+      ch ∈ splitChunksAux per fuel xs → ch.length ≤ per
+  | 0, _, _, h => by simp [splitChunksAux] at h
+  | _ + 1, [], _, h => by simp [splitChunksAux] at h
+  | fuel + 1, a :: tl, ch, h => by
+    simp only [splitChunksAux, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact List.length_take_le per (a :: tl)
+    · exact splitChunksAux_mem_length_le per h
+
+/-- Every chunk emitted by `splitChunksAux per fuel xs` is non-empty when `0 < per`. -/
+theorem splitChunksAux_mem_ne_nil {per : Nat} (hper : 0 < per) :
+    ∀ {fuel : Nat} {xs ch : List Nat},
+      ch ∈ splitChunksAux per fuel xs → ch ≠ []
+  | 0, _, _, h => by simp [splitChunksAux] at h
+  | _ + 1, [], _, h => by simp [splitChunksAux] at h
+  | fuel + 1, a :: tl, ch, h => by
+    simp only [splitChunksAux, List.mem_cons] at h
+    rcases h with rfl | h
+    · cases per with
+      | zero => omega
+      | succ p => simp
+    · exact splitChunksAux_mem_ne_nil hper h
+
+/-- Specification of `tiling2EncodeClaims`: characterizes both the unchunked (1-row) and chunked
+(`2..=4`-row, `4 ≤ spec.shardWidth`) deterministic narrow claim layouts. -/
+theorem tiling2EncodeClaims_spec {spec : Tiling2ClaimSpec} {args : List Nat}
+    {rows : Array (Array Nat)}
+    (h : tiling2EncodeClaims spec args = some rows) :
+    0 < spec.requestTemplate.size ∧
+    ((spec.requestTemplate.size = 1 ∧ args.length < spec.shardWidth ∧
+      let tmpl := spec.requestTemplate.getD 0 #[]
+      1 + args.length ≤ tmpl.size ∧
+      rows = #[#[tmpl.getD 0 0] ++ args.toArray ++
+        Array.replicate (tmpl.size - 1 - args.length) 0]) ∨
+     (¬ (spec.requestTemplate.size = 1 ∧ args.length < spec.shardWidth) ∧
+      4 ≤ spec.shardWidth ∧
+      spec.requestTemplate.size ≤ outerBounds.claims ∧
+      let per := spec.shardWidth - 2
+      let chunks := splitChunksAux per (args.length + 1) args
+      chunks.length = spec.requestTemplate.size ∧
+      (∀ tmpl ∈ spec.requestTemplate.toList,
+        tmpl.size = spec.shardWidth ∧
+        tmpl.getD 1 0 = (spec.requestTemplate.getD 0 #[]).getD 1 0) ∧
+      rows = (chunks.toArray.zip spec.requestTemplate).map fun (chunk, tmpl) =>
+        #[tmpl.getD 0 0, tmpl.getD 1 0] ++ chunk.toArray ++
+          Array.replicate (per - chunk.length) 0)) := by
+  unfold tiling2EncodeClaims at h
+  split at h
+  · cases h
+  · rename_i hemp
+    have hpos : 0 < spec.requestTemplate.size := by
+      cases hsz : spec.requestTemplate.size with
+      | zero => exact absurd (by simp [Array.isEmpty, hsz]) hemp
+      | succ n => omega
+    refine ⟨hpos, ?_⟩
+    split at h
+    · rename_i h1
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h1
+      dsimp +zetaHave only at h
+      split at h
+      · cases h
+      · rename_i hge
+        cases h
+        have hget : spec.requestTemplate.getD 0 #[] = spec.requestTemplate[0] := by
+          simp [Array.getD, hpos]
+        exact Or.inl ⟨h1.1, h1.2, by simpa [hget] using Nat.le_of_not_lt hge,
+          by simp [hget]⟩
+    · rename_i h1
+      have hnot1 : ¬ (spec.requestTemplate.size = 1 ∧ args.length < spec.shardWidth) := by
+        intro ⟨hs, hl⟩
+        exact h1 (by simp [hs, hl])
+      split at h
+      · cases h
+      · rename_i hbad
+        simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Nat.not_lt] at hbad
+        dsimp +zetaHave only at h
+        split at h
+        · cases h
+        · rename_i hclen
+          have hceq : (splitChunksAux (spec.shardWidth - 2) (args.length + 1) args).length =
+              spec.requestTemplate.size := by
+            simpa [bne_iff_ne] using hclen
+          split at h
+          · cases h
+          · rename_i hval
+            cases h
+            have hget : spec.requestTemplate.getD 0 #[] = spec.requestTemplate[0] := by
+              simp [Array.getD, hpos]
+            have hvt : (spec.requestTemplate.all fun tmpl =>
+                tmpl.size == spec.shardWidth &&
+                  tmpl.getD 1 0 == (spec.requestTemplate.getD 0 #[]).getD 1 0) = true := by
+              simpa [hget] using hval
+            have htmpls : ∀ tmpl ∈ spec.requestTemplate.toList,
+                tmpl.size = spec.shardWidth ∧
+                tmpl.getD 1 0 = (spec.requestTemplate.getD 0 #[]).getD 1 0 := by
+              intro tmpl hmem
+              have hlist : ∀ i (hi : i < spec.requestTemplate.size),
+                  (spec.requestTemplate[i].size == spec.shardWidth &&
+                    spec.requestTemplate[i].getD 1 0 ==
+                      (spec.requestTemplate.getD 0 #[]).getD 1 0) = true :=
+                Array.all_eq_true.mp hvt
+              obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
+              have hi' : i < spec.requestTemplate.size := by simpa using hi
+              simpa [Bool.and_eq_true, beq_iff_eq] using hlist i hi'
+            exact Or.inr ⟨hnot1, hbad.1, hbad.2, hceq, htmpls, rfl⟩
+
+/-- Single-hop validity relation for `chainHopStatementsChecked`: relates input `(curVk, curClaims)`
+and hop pin `pin` to output `(nextVk, nextClaims)`, enforcing canonical Goldilocks header/template
+word bounds (`< Goldilocks.order`), exact `compressWrapStatementArgs`, and exact claim-row
+serialization (wide 18-word or narrow `tiling2EncodeClaims`). -/
+def HopStepValid (pin : OuterHopPin) (curVk curClaims nextVk nextClaims : ByteArray) : Prop :=
+  let args := compressWrapStatementArgs curVk curClaims
+  nextVk = pin.vkDigest ∧
+  match pin.tiling2Spec? with
+  | none =>
+    pin.entryCallChannel < Goldilocks.order ∧
+    pin.entryFnIndex < Goldilocks.order ∧
+    nextClaims = CertiFri.P3.blake3
+      (serializeSingleClaimWords ([pin.entryCallChannel, pin.entryFnIndex] ++ args))
+  | some spec =>
+    0 < spec.requestTemplate.size ∧
+    (∀ row ∈ spec.requestTemplate.toList, ∀ w ∈ row.toList, w < Goldilocks.order) ∧
+    pin.entryCallChannel = (spec.requestTemplate.getD 0 #[]).getD 0 0 ∧
+    pin.entryFnIndex = (spec.requestTemplate.getD 0 #[]).getD 1 0 ∧
+    ∃ rows, tiling2EncodeClaims spec args = some rows ∧
+      nextClaims = CertiFri.P3.blake3 (serializeMultiClaimWords rows)
+
+/-- Inductive multi-hop statement chain validity matching `chainHopStatementsChecked`. -/
+inductive HopChainValid : List OuterHopPin → ByteArray → ByteArray → ByteArray → ByteArray → Prop
+  | nil (vk claims : ByteArray) : HopChainValid [] vk claims vk claims
+  | cons {pin : OuterHopPin} {rest : List OuterHopPin}
+      {vk0 claims0 vk1 claims1 vkN claimsN : ByteArray}
+      (hstep : HopStepValid pin vk0 claims0 vk1 claims1)
+      (hrest : HopChainValid rest vk1 claims1 vkN claimsN) :
+      HopChainValid (pin :: rest) vk0 claims0 vkN claimsN
+
+private def chainHopStep (state : ByteArray × ByteArray) (pin : OuterHopPin) :
+    Option (ByteArray × ByteArray) :=
+  let (curVk, curClaims) := state
+  let args := compressWrapStatementArgs curVk curClaims
+  match pin.tiling2Spec? with
+  | none =>
+    if Goldilocks.order ≤ pin.entryCallChannel || Goldilocks.order ≤ pin.entryFnIndex then none
+    else
+      let claimBytes := serializeSingleClaimWords ([pin.entryCallChannel, pin.entryFnIndex] ++ args)
+      some (pin.vkDigest, CertiFri.P3.blake3 claimBytes)
+  | some spec =>
+    if spec.requestTemplate.isEmpty then none
+    else
+      let row0 := spec.requestTemplate.getD 0 #[]
+      let w0 := row0.getD 0 0
+      let w1 := row0.getD 1 0
+      let wordsCanonical := spec.requestTemplate.all fun row =>
+        row.all fun w => w < Goldilocks.order
+      if !wordsCanonical || pin.entryCallChannel != w0 || pin.entryFnIndex != w1 then none
+      else
+        (tiling2EncodeClaims spec args).map fun rows =>
+          (pin.vkDigest, CertiFri.P3.blake3 (serializeMultiClaimWords rows))
+
+private theorem chainHopStep_eq_some_iff (pin : OuterHopPin)
+    (curVk curClaims nextVk nextClaims : ByteArray) :
+    chainHopStep (curVk, curClaims) pin = some (nextVk, nextClaims) ↔
+      HopStepValid pin curVk curClaims nextVk nextClaims := by
+  unfold chainHopStep HopStepValid
+  cases hspec : pin.tiling2Spec? with
+  | none =>
+    dsimp only
+    constructor
+    · intro h
+      split at h
+      · cases h
+      · rename_i hbad
+        cases h
+        simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Nat.not_le] at hbad
+        exact ⟨rfl, hbad.1, hbad.2, rfl⟩
+    · rintro ⟨rfl, hc, hf, rfl⟩
+      have hbad : (decide (Goldilocks.order ≤ pin.entryCallChannel) ||
+          decide (Goldilocks.order ≤ pin.entryFnIndex)) = false := by
+        simp [Nat.not_le_of_gt hc, Nat.not_le_of_gt hf]
+      simp [hbad]
+  | some spec =>
+    dsimp only
+    constructor
+    · intro h
+      split at h
+      · cases h
+      · rename_i hemp
+        have hpos : 0 < spec.requestTemplate.size := by
+          cases hsz : spec.requestTemplate.size with
+          | zero => exact absurd (by simp [Array.isEmpty, hsz]) hemp
+          | succ n => omega
+        have hget : spec.requestTemplate.getD 0 #[] = spec.requestTemplate[0] := by
+          simp [Array.getD, hpos]
+        simp only [hget] at h
+        split at h
+        · cases h
+        · rename_i hbad
+          simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
+          obtain ⟨rows, hrows, hvk, hcl⟩ := h
+          simp only [Bool.or_eq_true, Bool.not_eq_true', bne_iff_ne, not_or, Classical.not_not] at hbad
+          have hwc : (spec.requestTemplate.all fun row =>
+              row.all fun w => decide (w < Goldilocks.order)) = true := by
+            cases hwc' : (spec.requestTemplate.all fun row =>
+                row.all fun w => decide (w < Goldilocks.order)) with
+            | true => rfl
+            | false => exact absurd hwc' hbad.1.1
+          have hcanon : ∀ row ∈ spec.requestTemplate.toList,
+              ∀ w ∈ row.toList, w < Goldilocks.order := by
+            intro row hrow w hw
+            obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hrow
+            have hi' : i < spec.requestTemplate.size := by simpa using hi
+            have hrow_ok := Array.all_eq_true.mp hwc i hi'
+            obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hw
+            have hj' : j < spec.requestTemplate[i].size := by simpa using hj
+            exact of_decide_eq_true (Array.all_eq_true.mp hrow_ok j hj')
+          exact ⟨hvk.symm, hpos, hcanon, by simpa [hget] using hbad.1.2,
+            by simpa [hget] using hbad.2, rows, hrows, hcl.symm⟩
+    · rintro ⟨rfl, hpos, hcanon, hw0, hw1, rows, hrows, rfl⟩
+      have hemp : spec.requestTemplate.isEmpty = false := by
+        simp [Array.isEmpty, Nat.ne_of_gt hpos]
+      have hwc : (spec.requestTemplate.all fun row =>
+          row.all fun w => decide (w < Goldilocks.order)) = true := by
+        rw [Array.all_eq_true]
+        intro i hi
+        rw [Array.all_eq_true]
+        intro j hj
+        exact decide_eq_true (hcanon _ (Array.mem_toList_iff.mpr (Array.getElem_mem hi))
+          _ (Array.mem_toList_iff.mpr (Array.getElem_mem hj)))
+      simp [hemp, hwc, hw0, hw1, hrows]
+
+/-- **Exact specification of `chainHopStatementsChecked`**: returns `some (effVk, effClaims)`
+if and only if `HopChainValid hopPins rootVk rootClaims effVk effClaims` holds. -/
+theorem chainHopStatementsChecked_eq_some_iff (hopPins : List OuterHopPin)
+    (rootVk rootClaims effVk effClaims : ByteArray) :
+    chainHopStatementsChecked hopPins rootVk rootClaims = some (effVk, effClaims) ↔
+      HopChainValid hopPins rootVk rootClaims effVk effClaims := by
+  change hopPins.foldlM chainHopStep (rootVk, rootClaims) = some (effVk, effClaims) ↔
+    HopChainValid hopPins rootVk rootClaims effVk effClaims
+  induction hopPins generalizing rootVk rootClaims with
+  | nil =>
+    simp only [List.foldlM_nil, pure, Option.some.injEq, Prod.mk.injEq]
+    constructor
+    · rintro ⟨rfl, rfl⟩; exact .nil _ _
+    · intro h; cases h; exact ⟨rfl, rfl⟩
+  | cons pin rest ih =>
+    simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff]
+    constructor
+    · rintro ⟨⟨vk1, claims1⟩, hstep, hrest⟩
+      exact .cons ((chainHopStep_eq_some_iff pin rootVk rootClaims vk1 claims1).mp hstep)
+        ((ih vk1 claims1).mp hrest)
+    · intro h
+      cases h with
+      | cons hstep hrest =>
+        exact ⟨⟨_, _⟩, (chainHopStep_eq_some_iff pin _ _ _ _).mpr hstep, (ih _ _).mpr hrest⟩
+
+/-- **Specification of `tiling2ExpectedArgs`**: extracts digest sizes, multi-hop
+`statementRoot = true` enforcement, inductive `HopChainValid`, exact 16-word structure, and
+canonical `< Goldilocks.order` bounds on all 16 argument words. -/
+theorem tiling2ExpectedArgs_spec {statementRoot : Bool} {hopPins : List OuterHopPin}
+    {innerVk stmt : ByteArray} {args : List Nat}
+    (h : tiling2ExpectedArgs statementRoot hopPins innerVk stmt = some args) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    (∀ p ∈ hopPins, p.vkDigest.size = 32) ∧
+    (hopPins ≠ [] → statementRoot = true) ∧
+    args.length = 16 ∧
+    (∀ w ∈ args, w < Goldilocks.order) ∧
+    ∃ effVk effStmt,
+      HopChainValid hopPins innerVk stmt effVk effStmt ∧
+      args = (if statementRoot then compressWrapStatementArgs effVk effStmt
+        else digestWords effVk ++ digestWords effStmt) := by
+  unfold tiling2ExpectedArgs at h
+  split at h
+  · cases h
+  · rename_i hsz
+    simp only [Bool.or_eq_true, bne_iff_ne, not_or, Classical.not_not] at hsz
+    split at h
+    · cases h
+    · rename_i hp
+      have hpins : ∀ p ∈ hopPins, p.vkDigest.size = 32 := by
+        intro p hmem
+        have hall : hopPins.all (fun p => p.vkDigest.size == 32) = true := by simpa using hp
+        exact beq_iff_eq.mp (List.all_eq_true.mp hall p hmem)
+      split at h
+      · cases h
+      · rename_i hsr
+        simp only [Option.map_eq_some_iff] at h
+        have hmulti : hopPins ≠ [] → statementRoot = true := by
+          intro hne
+          have hne' : hopPins.isEmpty = false := by
+            cases hopPins with
+            | nil => exact absurd rfl hne
+            | cons _ _ => rfl
+          cases statementRoot with
+          | true => rfl
+          | false => exact absurd (by simp [hne']) hsr
+        obtain ⟨⟨effVk, effStmt⟩, hchain, rfl⟩ := h
+        have hlen : (if statementRoot then compressWrapStatementArgs effVk effStmt
+            else digestWords effVk ++ digestWords effStmt).length = 16 := by
+          cases statementRoot <;> simp [compressWrapStatementArgs_length, digestWords_length]
+        have hlt : ∀ w ∈ (if statementRoot then compressWrapStatementArgs effVk effStmt
+            else digestWords effVk ++ digestWords effStmt), w < Goldilocks.order := by
+          intro w hw
+          cases statementRoot with
+          | true => exact compressWrapStatementArgs_lt_order effVk effStmt hw
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte, List.mem_append] at hw
+            rcases hw with hw | hw
+            · exact digestWords_lt_order effVk hw
+            · exact digestWords_lt_order effStmt hw
+        exact ⟨hsz.1, hsz.2, hpins, hmulti, hlen, hlt, effVk, effStmt,
+          (chainHopStatementsChecked_eq_some_iff hopPins innerVk stmt effVk effStmt).mp hchain, rfl⟩
+
+/-- 1-hop direct (`statementRoot = false, hopPins = []`) specialization of `tiling2ExpectedArgs`. -/
+theorem tiling2ExpectedArgs_1hop_direct {innerVk stmt : ByteArray} {args : List Nat}
+    (h : tiling2ExpectedArgs false [] innerVk stmt = some args) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧ args = digestWords innerVk ++ digestWords stmt := by
+  obtain ⟨hvk, hst, -, -, -, -, effVk, effStmt, hchain, rfl⟩ := tiling2ExpectedArgs_spec h
+  cases hchain
+  exact ⟨hvk, hst, rfl⟩
+
+/-- 1-hop statement-root (`statementRoot = true, hopPins = []`) specialization of
+`tiling2ExpectedArgs`. -/
+theorem tiling2ExpectedArgs_1hop_statementRoot {innerVk stmt : ByteArray} {args : List Nat}
+    (h : tiling2ExpectedArgs true [] innerVk stmt = some args) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧ args = compressWrapStatementArgs innerVk stmt := by
+  obtain ⟨hvk, hst, -, -, -, -, effVk, effStmt, hchain, rfl⟩ := tiling2ExpectedArgs_spec h
+  cases hchain
+  exact ⟨hvk, hst, rfl⟩
+
+/-- **Specification of `outerClaimOkTiling2Checked`**: extracts digest sizes, multi-hop
+`HopChainValid`, exact 16-word `expectedArgs` (`< Goldilocks.order`), exact `tiling2EncodeClaims`
+rows, and exact `decodeClaims` match. -/
+theorem outerClaimOkTiling2Checked_spec {spec : Tiling2ClaimSpec} {statementRoot : Bool}
+    {hopPins : List OuterHopPin} {claims innerVk stmt : ByteArray}
+    (h : outerClaimOkTiling2Checked spec statementRoot hopPins claims innerVk stmt = true) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    (∀ p ∈ hopPins, p.vkDigest.size = 32) ∧
+    (hopPins ≠ [] → statementRoot = true) ∧
+    ∃ effVk effStmt expectedArgs expectedRows decoded,
+      HopChainValid hopPins innerVk stmt effVk effStmt ∧
+      expectedArgs = (if statementRoot then compressWrapStatementArgs effVk effStmt
+        else digestWords effVk ++ digestWords effStmt) ∧
+      expectedArgs.length = 16 ∧
+      (∀ w ∈ expectedArgs, w < Goldilocks.order) ∧
+      tiling2EncodeClaims spec expectedArgs = some expectedRows ∧
+      CertiFri.P3.Wire.decodeClaims claims = some decoded ∧
+      decoded.map (fun r => r.map fun x => x.val.toNat) = expectedRows := by
+  unfold outerClaimOkTiling2Checked at h
+  cases hargs : tiling2ExpectedArgs statementRoot hopPins innerVk stmt with
+  | none => simp [hargs] at h
+  | some expectedArgs =>
+    simp only [hargs] at h
+    cases henc : tiling2EncodeClaims spec expectedArgs with
+    | none => simp [henc] at h
+    | some expectedRows =>
+      cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+      | none => simp [henc, hdec] at h
+      | some decoded =>
+        simp only [henc, hdec, beq_iff_eq] at h
+        obtain ⟨hvk, hst, hpins, hmulti, hlen, hlt, effVk, effStmt, hchain, heq⟩ :=
+          tiling2ExpectedArgs_spec hargs
+        exact ⟨hvk, hst, hpins, hmulti, effVk, effStmt, expectedArgs, expectedRows, decoded,
+          hchain, heq, hlen, hlt, henc, rfl, h⟩
+
+/-- **Specification of `outerClaimOkWide`**: characterizes single-claim wide outer claims
+(18 or 19 words, call channel word `0` equal to `1`, words `2..17` equal to
+`digestWords innerVk ++ digestWords stmt`). -/
+theorem outerClaimOkWide_spec {claims innerVk stmt : ByteArray}
+    (h : outerClaimOkWide claims innerVk stmt = true) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    ∃ c, CertiFri.P3.Wire.decodeClaims claims = some #[c] ∧
+      (c.size = 18 ∨ c.size = 19) ∧
+      (c.getD 0 (Goldilocks.ofNat 0)).val.toNat = 1 ∧
+      ((c.extract 2 18).toList.map fun x => x.val.toNat) =
+        digestWords innerVk ++ digestWords stmt := by
+  unfold outerClaimOkWide at h
+  rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at h
+  obtain ⟨⟨hvk, hst⟩, hm⟩ := h
+  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  | none =>
+    rw [hdec] at hm
+    exact absurd hm Bool.false_ne_true
+  | some cs =>
+    rcases cs with ⟨l⟩
+    cases l with
+    | nil =>
+      rw [hdec] at hm
+      exact absurd hm Bool.false_ne_true
+    | cons c rest =>
+      cases rest with
+      | nil =>
+        rw [hdec] at hm
+        change ((c.size == 18 || c.size == 19) &&
+          ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
+          ((c.extract 2 18).toList.map fun x => x.val.toNat) ==
+            digestWords innerVk ++ digestWords stmt) = true at hm
+        simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hm
+        exact ⟨hvk, hst, c, rfl, hm.1.1, hm.1.2, hm.2⟩
+      | cons _ _ =>
+        rw [hdec] at hm
+        exact absurd hm Bool.false_ne_true
+
+/-- **Specification of `tiling2ChunkedPayloadWords`**: characterizes `2..=4`-row uniform-width
+(`≥ 4`) chunked narrow claims with nonzero distinct `bus_code`s and consistent `root_key`. -/
+theorem tiling2ChunkedPayloadWords_spec {cs : Array (Array Goldilocks)} {words : List Nat}
+    (h : tiling2ChunkedPayloadWords cs = some words) :
+    2 ≤ cs.size ∧ cs.size ≤ outerBounds.claims ∧
+    let w := (cs.getD 0 #[]).size
+    let zero := Goldilocks.ofNat 0
+    let rootKey := ((cs.getD 0 #[]).getD 1 zero).val.toNat
+    let busCodes := cs.toList.map fun c => (c.getD 0 zero).val.toNat
+    4 ≤ w ∧
+    (∀ code ∈ busCodes, code ≠ 0) ∧
+    busCodes.eraseDups.length = busCodes.length ∧
+    (∀ c ∈ cs.toList, c.size = w ∧ (c.getD 1 zero).val.toNat = rootKey) ∧
+    words = cs.toList.flatMap fun c => (c.extract 2 w).toList.map fun x => x.val.toNat := by
+  unfold tiling2ChunkedPayloadWords at h
+  split at h
+  · cases h
+  · rename_i hsz
+    have hge2 : 2 ≤ cs.size := by omega
+    have hle4 : cs.size ≤ outerBounds.claims := by omega
+    dsimp +zetaHave only at h
+    split at h
+    · cases h
+    · rename_i hw
+      have hw4 : 4 ≤ (cs.getD 0 #[]).size := by omega
+      split at h
+      · rename_i hok
+        cases h
+        simp only [Bool.and_eq_true] at hok
+        obtain ⟨⟨hnz, hdist⟩, hrows⟩ := hok
+        have hnz' : ∀ code ∈ (cs.toList.map fun c => (c.getD 0 (Goldilocks.ofNat 0)).val.toNat),
+            code ≠ 0 := by
+          intro code hc
+          simpa [bne_iff_ne] using List.all_eq_true.mp hnz code hc
+        have hdist' : (cs.toList.map fun c => (c.getD 0 (Goldilocks.ofNat 0)).val.toNat).eraseDups.length =
+            (cs.toList.map fun c => (c.getD 0 (Goldilocks.ofNat 0)).val.toNat).length :=
+          beq_iff_eq.mp hdist
+        have hrows' : ∀ c ∈ cs.toList,
+            c.size = (cs.getD 0 #[]).size ∧
+            (c.getD 1 (Goldilocks.ofNat 0)).val.toNat =
+              ((cs.getD 0 #[]).getD 1 (Goldilocks.ofNat 0)).val.toNat := by
+          intro c hc
+          obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hc
+          have hi' : i < cs.size := by simpa using hi
+          simpa [Bool.and_eq_true, beq_iff_eq] using Array.all_eq_true.mp hrows i hi'
+        exact ⟨hge2, hle4, hw4, hnz', hdist', hrows', rfl⟩
+      · cases h
+
+/-- **Specification of `outerClaimOkTiling2`**: characterizes 1-hop chunked `LeanTiling2V1`
+multi-claim acceptance (exact 16-word prefix `digestWords innerVk ++ digestWords stmt` and exact
+zero padding on all trailing payload words). -/
+theorem outerClaimOkTiling2_spec {claims innerVk stmt : ByteArray}
+    (h : outerClaimOkTiling2 claims innerVk stmt = true) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    ∃ cs words,
+      CertiFri.P3.Wire.decodeClaims claims = some cs ∧
+      tiling2ChunkedPayloadWords cs = some words ∧
+      16 ≤ words.length ∧
+      words.take 16 = digestWords innerVk ++ digestWords stmt ∧
+      (∀ w ∈ words.drop 16, w = 0) := by
+  unfold outerClaimOkTiling2 at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨hvk, hst⟩, hm⟩ := h
+  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  | none => simp [hdec] at hm
+  | some cs =>
+    simp only [hdec] at hm
+    cases hpl : tiling2ChunkedPayloadWords cs with
+    | none => simp [hpl] at hm
+    | some words =>
+      simp only [hpl, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
+      obtain ⟨⟨hlen, htake⟩, hdrop⟩ := hm
+      have hdrop' : ∀ w ∈ words.drop 16, w = 0 := fun w hw =>
+        beq_iff_eq.mp (List.all_eq_true.mp hdrop w hw)
+      exact ⟨hvk, hst, cs, words, rfl, hpl, hlen, htake, hdrop'⟩
+
+/-- Disjointness of `outerClaimOkWide` and `outerClaimOkTiling2`: no `claims` byte array can
+satisfy both (single-claim vs `≥ 2`-claim). -/
+theorem outerClaimOkWide_not_tiling2 {claims innerVk stmt : ByteArray}
+    (h : outerClaimOkWide claims innerVk stmt = true) :
+    outerClaimOkTiling2 claims innerVk stmt = false := by
+  obtain ⟨-, -, c, hdec, -⟩ := outerClaimOkWide_spec h
+  unfold outerClaimOkTiling2
+  simp [hdec, tiling2ChunkedPayloadWords]
+
+/-- **Specification of `outerClaimOk`**: disjoint dispatch into `outerClaimOkWide` (single claim)
+or `outerClaimOkTiling2` (`≥ 2` claims). -/
+theorem outerClaimOk_spec {claims innerVk stmt : ByteArray}
+    (h : outerClaimOk claims innerVk stmt = true) :
+    (∃ c, CertiFri.P3.Wire.decodeClaims claims = some #[c] ∧
+      outerClaimOkWide claims innerVk stmt = true) ∨
+    (∃ cs, CertiFri.P3.Wire.decodeClaims claims = some cs ∧
+      2 ≤ cs.size ∧ outerClaimOkTiling2 claims innerVk stmt = true) := by
+  unfold outerClaimOk at h
+  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  | none =>
+    rw [hdec] at h
+    exact absurd h Bool.false_ne_true
+  | some cs =>
+    rcases cs with ⟨l⟩
+    cases l with
+    | nil =>
+      rw [hdec] at h
+      exact absurd h Bool.false_ne_true
+    | cons c rest =>
+      cases rest with
+      | nil =>
+        rw [hdec] at h
+        exact Or.inl ⟨c, rfl, h⟩
+      | cons c2 tl =>
+        rw [hdec] at h
+        have hge2 : 2 ≤ (Array.mk (c :: c2 :: tl)).size := by simp
+        change (if 2 ≤ (Array.mk (c :: c2 :: tl)).size then
+          outerClaimOkTiling2 claims innerVk stmt else false) = true at h
+        simp only [hge2, ↓reduceIte] at h
+        exact Or.inr ⟨Array.mk (c :: c2 :: tl), rfl, hge2, h⟩
 
 /-! ## The key check of an outer key -/
 

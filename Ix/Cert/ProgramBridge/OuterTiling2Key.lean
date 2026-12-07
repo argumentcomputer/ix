@@ -517,6 +517,62 @@ def outerTiling2ShrinkerVkDigest (k : Key) (entryWord0 entryWord1 hops : Nat)
     (hopPins : List HopPin) : Digest :=
   Blake3.deriveKey shrinkerVkContext ⟨(outerTiling2ShrinkerVkPreimage k entryWord0 entryWord1 hops hopPins).toArray⟩
 
+/-- **The preimage of the `shrinker_vk_digest` for a hiding (`--stark-zk`) `LeanTiling2V1` outer key**
+(`compute_aiur_shrinker_vk_digest_with_hops` in `crates/stark-shrinker/src/aiur_shrinker.rs`,
+mode `ShrinkMode::Stark128Zk = 2`): identical byte-for-byte to `outerTiling2ShrinkerVkPreimage`
+except with mode byte `encU8 2`, hiding parameters `k.randomizerWidth` and `k.minLogDegree` as
+the final two `u16` parameters in the 9-element FRI/ZK parameter tuple, and `k.key.*` for the
+underlying key parameters, digest, and salted preprocessed commitment roots (`hops ∈ 1..=8`). -/
+def outerZkTiling2ShrinkerVkPreimage (k : ZkKey) (entryWord0 entryWord1 hops : Nat)
+    (hopPins : List HopPin) : List UInt8 :=
+  let base :=
+    encU16 3 ++ encU8 2 ++ encU16 6 ++ encU16 3 ++ encU8 1 ++ encU8 1 ++ encU8 hops ++ encU8 3 ++
+      encU8 0 ++
+      ([k.key.params.logBlowup, k.key.params.capHeight, k.key.params.logFinalPolyLen,
+        k.key.params.maxLogArity, k.key.params.numQueries, k.key.params.commitPowBits,
+        k.key.params.queryPowBits, k.randomizerWidth, k.minLogDegree].flatMap encU16) ++
+      encU64 entryWord0 ++ encU64 entryWord1 ++ encU8 hopPins.length ++
+      hopPins.flatMap (fun p => encDigest p.vkDigest ++ encU64 p.entryCallChannel ++ encU64 p.entryFnIndex) ++
+      encDigest k.key.vkDigest ++
+      (match k.key.preprocessedCommit with
+        | none => encU8 0
+        | some roots => encU8 1 ++ encU16 roots.size ++ roots.toList.flatMap encDigest)
+  if hopPins.any (fun p => p.tiling2Spec?.isSome) then
+    base ++ hopTiling2ShapesTag ++
+      hopPins.flatMap (fun p =>
+        match p.tiling2Spec? with
+        | none => encU8 0
+        | some spec =>
+          encU8 1 ++ encU64 spec.shardWidth ++ encU64 spec.requestTemplate.size ++
+            spec.requestTemplate.toList.flatMap (fun row =>
+              encU64 row.size ++ row.toList.flatMap encU64))
+  else
+    base
+
+/-- **The `shrinker_vk_digest` of a hiding (`--stark-zk`) `LeanTiling2V1` outer key.** -/
+def outerZkTiling2ShrinkerVkDigest (k : ZkKey) (entryWord0 entryWord1 hops : Nat)
+    (hopPins : List HopPin) : Digest :=
+  Blake3.deriveKey shrinkerVkContext ⟨(outerZkTiling2ShrinkerVkPreimage k entryWord0 entryWord1 hops hopPins).toArray⟩
+
+/-- **Mode separation between transparent (`--stark-128`, tag `1`) and hiding (`--stark-zk`,
+tag `2`) `LeanTiling2V1` shrinker VK preimages**: the preimages always differ at byte index `2`,
+regardless of keys, entry header words, hop counts, or predecessor hop pins. -/
+theorem outerTiling2ShrinkerVkPreimage_ne_zk (k : Key) (zk : ZkKey)
+    (e0 e1 h0 e0' e1' h1 : Nat) (pins pins' : List HopPin) :
+    outerTiling2ShrinkerVkPreimage k e0 e1 h0 pins ≠
+      outerZkTiling2ShrinkerVkPreimage zk e0' e1' h1 pins' := by
+  intro heq
+  have h1 : encU16 3 ++ encU8 1 = [(3 : UInt8), 0, 1] := rfl
+  have h2 : encU16 3 ++ encU8 2 = [(3 : UInt8), 0, 2] := rfl
+  have hget := congrArg (fun l => l[2]?) heq
+  unfold outerTiling2ShrinkerVkPreimage outerZkTiling2ShrinkerVkPreimage at hget
+  dsimp only at hget
+  cases ha : (pins.any fun p => p.tiling2Spec?.isSome) <;>
+    cases hb : (pins'.any fun p => p.tiling2Spec?.isSome) <;>
+    simp only [ha, hb, ↓reduceIte, Bool.false_eq_true] at hget <;>
+    simp only [List.append_assoc, h1, h2] at hget <;>
+    simp at hget
+
 /-! ## Axiom audit -/
 
 /-- info: 'Ix.Cert.ProgramBridge.keyChecksOneShardImported_of_pinnedVk' depends on axioms: [propext, Quot.sound] -/
@@ -534,5 +590,9 @@ def outerTiling2ShrinkerVkDigest (k : Key) (entryWord0 entryWord1 hops : Nat)
 /-- info: 'Ix.Cert.ProgramBridge.oneShardStatementHoldsFieldPlainBase_of_plainBase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms oneShardStatementHoldsFieldPlainBase_of_plainBase
+
+/-- info: 'Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkPreimage_ne_zk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerTiling2ShrinkerVkPreimage_ne_zk
 
 end Ix.Cert.ProgramBridge

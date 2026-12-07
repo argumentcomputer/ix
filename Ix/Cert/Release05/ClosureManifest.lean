@@ -89,6 +89,10 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Release05.outerCompact_outerKeyCheck_stdQro61_5,
   ``Ix.Cert.Release05.outerCompactZk_imported_stdQroFull,
   ``Ix.Cert.Release05.outerCompactZk_outerZkKeyCheck_stdQro61_5,
+  ``Ix.Cert.Release05.outerCompact_outerKeyCheckPinnedVk_stdQroFull,
+  ``Ix.Cert.Release05.outerCompact_outerKeyCheckPinnedVk_stdQro61_5,
+  ``Ix.Cert.Release05.outerCompactZk_outerZkKeyCheckPinnedVk_stdQroFull,
+  ``Ix.Cert.Release05.outerCompactZk_outerZkKeyCheckPinnedVk_stdQro61_5,
   ``CertiFri.Qrom.stdQro_verifyBatchPinned_fixedKeygenBase_concrete_uncond,
   ``CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_fixedKeygenBase_keyChecksPinnedImported,
   ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_fixedKeygen_uncond_checked,
@@ -108,7 +112,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-05-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (populated on first build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`). -/
-def pinnedDigest : String := "c5fd600f021fa99645e65fcc2957606d04274d7073e172541b9789544935104f"
+def pinnedDigest : String := "3c6571ba9f6f26312c75d5e6472f885ea553690f1dfebe8321f335522c3521e2"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

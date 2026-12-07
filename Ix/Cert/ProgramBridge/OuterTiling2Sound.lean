@@ -1646,6 +1646,21 @@ theorem starkShrinkNarrow_recursion_evalFn_of_single
   modules_evalFn_of_tiling2Single prep L hsrc hholds hfind R hname hclaims
 
 /-- Specialization to `MultiStark.StarkShrinkNarrow.compressWrapProgram` (`CompressWrap::verify_root`)
+under Option B (`MixedCompact`). -/
+theorem starkShrinkNarrow_compressWrap_evalFn_of_mixed
+    (prep : Modules.Prepared MultiStark.StarkShrinkNarrow.compressWrapProgram)
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T) (hsrc : L.base.source = prep.environment.source)
+    {pre : BatchPreamble Goldilocks Digest} (hholds : OuterTiling2MixedSourceHolds L pre)
+    {sel : Modules.Selection MultiStark.StarkShrinkNarrow.compressWrapProgram
+      prep.environment.assembly.instances}
+    (hfind : prep.find? narrowCompressWrapEntry = some sel)
+    (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ value heap, prep.EvalFn narrowCompressWrapEntry R.args value heap :=
+  modules_evalFn_of_tiling2Mixed prep L hsrc hholds hfind R hname hclaims
+
+/-- Specialization to `MultiStark.StarkShrinkNarrow.compressWrapProgram` (`CompressWrap::verify_root`)
 under Option C (`SingleCircuit`). -/
 theorem starkShrinkNarrow_compressWrap_evalFn_of_single
     (prep : Modules.Prepared MultiStark.StarkShrinkNarrow.compressWrapProgram)
@@ -1659,6 +1674,22 @@ theorem starkShrinkNarrow_compressWrap_evalFn_of_single
     (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
     ∃ value heap, prep.EvalFn narrowCompressWrapEntry R.args value heap :=
   modules_evalFn_of_tiling2Single prep L hsrc hholds hfind R hname hclaims
+
+/-- Specialization to `MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey`
+(`FixedHop::verify_root` / `FixedHop::verify_pinned`) under Option B (`MixedCompact`). -/
+theorem starkShrinkNarrow_fixedHop_evalFn_of_mixed (predKey : ByteArray)
+    (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T) (hsrc : L.base.source = prep.environment.source)
+    {pre : BatchPreamble Goldilocks Digest} (hholds : OuterTiling2MixedSourceHolds L pre)
+    {extName : String}
+    {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
+      prep.environment.assembly.instances}
+    (hfind : prep.find? extName = some sel)
+    (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ value heap, prep.EvalFn extName R.args value heap :=
+  modules_evalFn_of_tiling2Mixed prep L hsrc hholds hfind R hname hclaims
 
 /-- Specialization to `MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey`
 (`FixedHop::verify_root` / `FixedHop::verify_pinned`) under Option C (`SingleCircuit`). -/
@@ -2449,6 +2480,33 @@ theorem starkShrinkNarrow_recursion_obsFn_of_single
   modules_obsFn_of_tiling2Single prep L hsrc hholds hfind R hname hclaims
 
 /-- Observed/claimed specialization to `MultiStark.StarkShrinkNarrow.compressWrapProgram`
+(`CompressWrap::verify_root`) under Option B (`MixedCompact`). -/
+theorem starkShrinkNarrow_compressWrap_obsFn_of_mixed
+    (prep : Modules.Prepared MultiStark.StarkShrinkNarrow.compressWrapProgram)
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T) (hsrc : L.base.source = prep.environment.source)
+    {pre : BatchPreamble Goldilocks Digest} (hholds : OuterTiling2MixedSourceObsHolds L pre)
+    {sel : Modules.Selection MultiStark.StarkShrinkNarrow.compressWrapProgram
+      prep.environment.assembly.instances}
+    (hfind : prep.find? narrowCompressWrapEntry = some sel)
+    (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ (mainT : Nat → Nat → Nat → Fp),
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          prep.ObsFn narrowCompressWrapEntry R.args value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) :=
+  modules_obsFn_of_tiling2Mixed prep L hsrc hholds hfind R hname hclaims
+
+/-- Observed/claimed specialization to `MultiStark.StarkShrinkNarrow.compressWrapProgram`
 (`CompressWrap::verify_root`) under Option C (`SingleCircuit`). -/
 theorem starkShrinkNarrow_compressWrap_obsFn_of_single
     (prep : Modules.Prepared MultiStark.StarkShrinkNarrow.compressWrapProgram)
@@ -2476,6 +2534,34 @@ theorem starkShrinkNarrow_compressWrap_obsFn_of_single
             claimed calls ∧
           FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) :=
   modules_obsFn_of_tiling2Single prep L hsrc hholds hfind R hname hclaims
+
+/-- Observed/claimed specialization to `MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey`
+under Option B (`MixedCompact`). -/
+theorem starkShrinkNarrow_fixedHop_obsFn_of_mixed (predKey : ByteArray)
+    (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T) (hsrc : L.base.source = prep.environment.source)
+    {pre : BatchPreamble Goldilocks Digest} (hholds : OuterTiling2MixedSourceObsHolds L pre)
+    {extName : String}
+    {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
+      prep.environment.assembly.instances}
+    (hfind : prep.find? extName = some sel)
+    (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
+    (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
+    ∃ (mainT : Nat → Nat → Nat → Fp),
+      (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
+        ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
+          prep.ObsFn extName R.args value heap calls ∧
+          Represents (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            heap value R.result ∧
+          CallsInROM (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            calls ∧
+          ClaimTable L.base.compiled.Retained claimed (2 ^ 39) ∧
+          CallsClaimed L.base.compiled.Retained
+            (L.base.compiled.traceROM (Periodic.compactRom L.base.S L.base.tables mainT))
+            claimed calls ∧
+          FieldArgsBoundedOn L.base.compiled.Retained calls (2 ^ 39) :=
+  modules_obsFn_of_tiling2Mixed prep L hsrc hholds hfind R hname hclaims
 
 /-- Observed/claimed specialization to `MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey`
 under Option C (`SingleCircuit`). -/
@@ -4948,9 +5034,361 @@ end HidingTiling2
 #guard_msgs (whitespace := lax) in
 #print axioms outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123_7
 
+/-! ## Outer claim validation → `batchClaimsFp` / `requestClaimRows` bridges
+
+Connects the runtime claim validators in `Ix.Cert.MultiStark.OuterCompact`
+(`outerClaimOkTiling2Checked`, `tiling2EncodeClaims`, `outerClaimOk`, `outerClaimOkWide`,
+`outerClaimOkTiling2`) and accepting compact transparent/hiding verifiers directly to
+`batchClaimsFp pre = requestClaimRows S idOf root` (the exact `hclaims` hypothesis required by
+`OuterTiling2{Single,Mixed}Source{Obs}Holds` and `starkShrinkNarrow_*`). -/
+
+section OuterClaimBridges
+
+open CertiFri.P3.CompactZkTransfer CertiFri.P3.VerifyBytesZkKeyed
+
+/-- Mapping `Nat.cast : Nat → Fp` across `OuterCompact.splitChunksAux` coincides identically with
+`Aiur.Tiling.Part.chunksOf` on the mapped payload. -/
+theorem splitChunksAux_map_eq_chunksOf (per : Nat) :
+    ∀ (fuel : Nat) (args : List Nat),
+      (splitChunksAux per fuel args).map (List.map (Nat.cast : Nat → Fp)) =
+        Part.chunksOf per fuel (args.map (Nat.cast : Nat → Fp))
+  | 0, _ => rfl
+  | _ + 1, [] => rfl
+  | fuel + 1, a :: tl => by
+    simp only [splitChunksAux, Part.chunksOf, List.map_cons, List.cons.injEq]
+    constructor
+    · rw [← List.map_cons (f := (Nat.cast : Nat → Fp)), List.map_take]
+    · rw [← List.map_cons (f := (Nat.cast : Nat → Fp)), ← List.map_drop,
+        splitChunksAux_map_eq_chunksOf per fuel]
+
+/-- Static agreement between a pinned `OuterCompact.Tiling2ClaimSpec` (`spec`) and a sharded
+`LeanTiling2V1` layout `(S, idOf)` at entry channel `entry` and payload length `payloadLen`:
+* `spec.shardWidth = S.width`, and the unchunked-vs-chunked mode agrees with `Part.request`
+  (`spec.requestTemplate.size = 1 ↔ payloadLen < S.width`);
+* unchunked: bus lookup `((Bridge.CALL : Fp), (idOf entry : Fp)) = some (code, lane)` with
+  `tmpl[0] = code` and `tmpl.size = if lane then 4 else S.width`;
+* chunked: every chunk `c < spec.requestTemplate.size` has bus lookup
+  `((Bridge.CALL : Fp), chunkSub false (idOf entry : Fp) c) = some (tmpl_c[0], false)` and
+  `tmpl_c[1] = 0` (matching `Part.request`'s `key = 0`). -/
+def Tiling2ClaimSpecMatches (S : Periodic.Sharded Fp) (idOf : String → Nat)
+    (entry : String) (payloadLen : Nat) (spec : Tiling2ClaimSpec) : Prop :=
+  spec.shardWidth = S.width ∧
+  (spec.requestTemplate.size = 1 ↔ payloadLen < S.width) ∧
+  (spec.requestTemplate.size = 1 →
+    ∃ code lane,
+      S.buses.lookup ((Bridge.CALL : Fp), (idOf entry : Fp)) = some (code, lane) ∧
+      (spec.requestTemplate.getD 0 #[]).getD 0 0 = code ∧
+      (spec.requestTemplate.getD 0 #[]).size = (if lane then 4 else S.width)) ∧
+  (spec.requestTemplate.size ≠ 1 →
+    ∀ c, (hc : c < spec.requestTemplate.size) →
+      S.buses.lookup ((Bridge.CALL : Fp), chunkSub false (idOf entry : Fp) c) =
+        some (spec.requestTemplate[c].getD 0 0, false) ∧
+      spec.requestTemplate[c].getD 1 0 = 0)
+
+/-- **Exact row-for-row equality between `OuterCompact.tiling2EncodeClaims` and
+`requestClaimRows S idOf root`**: holds for both unchunked (`args.length < S.width`) and chunked
+(`4 ≤ S.width ≤ args.length`) layouts whenever `Tiling2ClaimSpecMatches` holds and `root`'s
+payload words match `args.map Nat.cast`. -/
+theorem tiling2EncodeClaims_eq_requestClaimRows
+    {S : Periodic.Sharded Fp} {idOf : String → Nat} {root : Aiur.Circuit.Message Fp}
+    {spec : Tiling2ClaimSpec} {args : List Nat} {rows : Array (Array Nat)}
+    (henc : tiling2EncodeClaims spec args = some rows)
+    (hmatch : Tiling2ClaimSpecMatches S idOf root.channel args.length spec)
+    (hpayload : root.args.flatMap WireValue.words ++ root.result.words =
+      args.map (Nat.cast : Nat → Fp)) :
+    rows.toList.map (fun r => r.toList.map (Nat.cast : Nat → Fp)) =
+      requestClaimRows S idOf root := by
+  obtain ⟨hW, hmode, h1bus, hcbus⟩ := hmatch
+  obtain ⟨hpos, hcase⟩ := tiling2EncodeClaims_spec henc
+  have hplen : (root.args.flatMap WireValue.words ++ root.result.words).length = args.length := by
+    rw [hpayload, List.length_map]
+  rcases hcase with ⟨hsz1, hlt, hge, rfl⟩ | ⟨hnot1, hW4, -, hceq, -, rfl⟩
+  · -- Unchunked 1-row layout
+    have hltW : (root.args.flatMap WireValue.words ++ root.result.words).length + 1 ≤ S.width := by
+      omega
+    obtain ⟨code, lane, hlook, hcode, htsize⟩ := h1bus hsz1
+    unfold requestClaimRows Part.request Bridge.encode
+    simp only [hltW, ↓reduceIte, List.isEmpty_nil, Part.tuple, Periodic.Sharded.encode2, hlook]
+    rw [hcode, htsize]
+    simp [hpayload]
+  · -- Chunked multi-row layout (`2..=4` rows)
+    have hnsz1 : spec.requestTemplate.size ≠ 1 := by
+      intro hsz1
+      exact hnot1 ⟨hsz1, hW ▸ hmode.mp hsz1⟩
+    have hgeW : ¬ ((root.args.flatMap WireValue.words ++ root.result.words).length + 1 ≤ S.width) := by
+      intro hle
+      have hlt : args.length < S.width := by omega
+      exact hnsz1 (hmode.mpr hlt)
+    have hper : 0 < S.width - 2 := by omega
+    set chunks := splitChunksAux (spec.shardWidth - 2) (args.length + 1) args
+    have hchunks_eq :
+        Part.chunksOf (S.width - 2)
+            (root.args.flatMap WireValue.words ++ root.result.words).length
+            (root.args.flatMap WireValue.words ++ root.result.words) =
+          chunks.map (List.map (Nat.cast : Nat → Fp)) := by
+      rw [hpayload, List.length_map, ← splitChunksAux_map_eq_chunksOf (S.width - 2) args.length args,
+        hW.symm]
+      congr 1
+      exact splitChunksAux_fuel_eq (hW ▸ hper) le_rfl (Nat.le_succ _)
+    have hchunks_ne : (chunks.map (List.map (Nat.cast : Nat → Fp))).isEmpty = false := by
+      cases hcl : chunks with
+      | nil =>
+        have : chunks.length = 0 := by simp [hcl]
+        omega
+      | cons _ _ => rfl
+    have hromF : ((Bridge.CALL : Fp) == 2) = false := by decide
+    unfold requestClaimRows Part.request Bridge.encode
+    simp only [hgeW, ↓reduceIte, hchunks_eq, hchunks_ne, Bool.false_eq_true, List.length_map, hceq]
+    apply List.ext_getElem
+    · simp [hceq]
+    · intro c hc1 hc2
+      have hc : c < spec.requestTemplate.size := by simpa [hceq] using hc1
+      have hc_ch : c < chunks.length := hceq.symm ▸ hc
+      obtain ⟨hlook, hkey0⟩ := hcbus hnsz1 c hc
+      simp only [List.getElem_map, List.getElem_range, Array.getElem_toList,
+        Array.getElem_map, Array.getElem_zip, Part.chunkTuple, Part.rom, hromF,
+        Periodic.Sharded.encode2, hlook]
+      have hgetD : (chunks.map (List.map (Nat.cast : Nat → Fp))).getD c [] =
+          chunks[c].map (Nat.cast : Nat → Fp) := by
+        simp [List.getD_eq_getElem?_getD, hc_ch]
+      rw [hgetD]
+      have hpad : spec.shardWidth - 2 - chunks[c].length =
+          S.width - 1 - (chunks[c].length + 1) := by omega
+      simp [hkey0, hpad]
+
+/-- Acceptance by `Profile.verifyCompactSingleBytesOf` + `decodeClaims claimsBytes = some decoded`
+implies `batchClaimsFp` of `compactSingleOf` equals `decoded` lifted via `Goldilocks.toZMod`. -/
+theorem batchClaimsFp_compactSingleOf_of_verifyCompactSingleBytesOf
+    {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : Key} {d : Digest}
+    {claimsBytes compactBytes : ByteArray} {decoded : Array (Array Goldilocks)}
+    (hdecK : decodeKey (encodeKey (keyWith k d)) = some (keyWith k d))
+    (hacc : P.verifyCompactSingleBytesOf G (encodeKey (keyWith k d)) claimsBytes compactBytes = true)
+    (hdecC : decodeClaims claimsBytes = some decoded) :
+    batchClaimsFp (compactSingleOf (keyWith k default).compactShape claimsBytes compactBytes).preamble =
+      decoded.toList.map fun r => r.toList.map Goldilocks.toZMod := by
+  unfold Profile.verifyCompactSingleBytesOf at hacc
+  split at hacc
+  · exact absurd hacc Bool.false_ne_true
+  · rw [hdecK] at hacc
+    cases hsys : (keyWith k d).toSystem with
+    | none => simp [hsys] at hacc
+    | some sys =>
+      simp only [hsys] at hacc
+      split at hacc
+      · exact absurd hacc Bool.false_ne_true
+      · rw [hdecC, compactShape_keyWith] at hacc
+        cases hp : decodeCompactV6 (keyWith k default).compactShape compactBytes with
+        | none => simp [hp] at hacc
+        | some p =>
+          unfold batchClaimsFp compactSingleOf
+          simp [hdecC, hp, SAttemptPruned.preamble]
+          rfl
+
+/-- Acceptance by `Profile.verifyCompactZkBytesOf` + `decodeClaims claimsBytes = some decoded`
+implies `batchClaimsFp` of `compactZkSingleOf` equals `decoded` lifted via `Goldilocks.toZMod`. -/
+theorem batchClaimsFp_compactZkSingleOf_of_verifyCompactZkBytesOf
+    {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : ZkKey} {d : Digest}
+    {claimsBytes compactBytes : ByteArray} {decoded : Array (Array Goldilocks)}
+    (hw : k.key.wireOk = true) (hrw : k.randomizerWidth < 65536)
+    (hml : k.minLogDegree < 65536) (hck : (KeygenZk.zkKeyWith k default).check = true)
+    (hacc : P.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith k d)) claimsBytes compactBytes = true)
+    (hdecC : decodeClaims claimsBytes = some decoded) :
+    batchClaimsFp (compactZkSingleOf (KeygenZk.zkKeyWith k default).compactShape
+      claimsBytes compactBytes).preamble =
+      decoded.toList.map fun r => r.toList.map Goldilocks.toZMod := by
+  have hdecK := decodeZkKey_zkKeyWith hw hrw hml hck d
+  obtain ⟨k', pb, hk', hcb, -⟩ := Profile.verifyCompactZkBytesOf_eq_true hacc
+  rw [hdecK] at hk'
+  cases hk'
+  have hcb' : compactZkToSingleBytes (KeygenZk.zkKeyWith k default) compactBytes = some pb := by
+    rwa [← compactZkToSingleBytes_zkKeyWith k d]
+  unfold compactZkToSingleBytes at hcb'
+  cases hp : decodeCompactV6Zk (KeygenZk.zkKeyWith k default).compactShape compactBytes with
+  | none => simp [hp] at hcb'
+  | some p =>
+    simp only [hp] at hcb'
+    by_cases hwire : zkSingleWireOk p = true
+    · unfold batchClaimsFp compactZkSingleOf
+      simp [hdecC, hp, hwire, SAttemptPrunedZk.preamble]
+      rfl
+    · simp [hwire] at hcb'
+
+private theorem decoded_map_toZMod_eq_natCast {decoded : Array (Array Goldilocks)}
+    {expectedRows : Array (Array Nat)}
+    (heq : decoded.map (fun r => r.map fun x => x.val.toNat) = expectedRows) :
+    decoded.toList.map (fun r => r.toList.map Goldilocks.toZMod) =
+      expectedRows.toList.map (fun r => r.toList.map (Nat.cast : Nat → Fp)) := by
+  rw [← heq]
+  simp only [Array.toList_map, List.map_map]
+  apply List.map_congr_left
+  intro r _
+  simp only [Function.comp_apply, Array.toList_map, List.map_map]
+  rfl
+
+/-- **Transparent end-to-end claim bridge (`outerClaimOkTiling2Checked` → `requestClaimRows`)**:
+connects `outerClaimOkTiling2Checked = true` (1..4 hops, chunked or unchunked), accepting
+`Profile.verifyCompactSingleBytesOf`, and static `Tiling2ClaimSpecMatches` directly to
+`HopChainValid` and `batchClaimsFp (compactSingleOf ...).preamble = requestClaimRows S idOf root`. -/
+theorem batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single
+    {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : Key} {d : Digest}
+    {S : Periodic.Sharded Fp} {idOf : String → Nat} {root : Aiur.Circuit.Message Fp}
+    {spec : Tiling2ClaimSpec} {statementRoot : Bool} {hopPins : List OuterHopPin}
+    {claimsBytes compactBytes innerVk stmt : ByteArray}
+    (hdecK : decodeKey (encodeKey (keyWith k d)) = some (keyWith k d))
+    (hacc : P.verifyCompactSingleBytesOf G (encodeKey (keyWith k d)) claimsBytes compactBytes = true)
+    (hclaim : outerClaimOkTiling2Checked spec statementRoot hopPins claimsBytes innerVk stmt = true)
+    (hmatch : Tiling2ClaimSpecMatches S idOf root.channel 16 spec) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    (∀ p ∈ hopPins, p.vkDigest.size = 32) ∧
+    (hopPins ≠ [] → statementRoot = true) ∧
+    ∃ effVk effStmt expectedArgs,
+      HopChainValid hopPins innerVk stmt effVk effStmt ∧
+      expectedArgs = (if statementRoot then compressWrapStatementArgs effVk effStmt
+        else digestWords effVk ++ digestWords effStmt) ∧
+      expectedArgs.length = 16 ∧
+      (∀ w ∈ expectedArgs, w < Goldilocks.order) ∧
+      (root.args.flatMap WireValue.words ++ root.result.words = expectedArgs.map (Nat.cast : Nat → Fp) →
+        batchClaimsFp (compactSingleOf (keyWith k default).compactShape claimsBytes compactBytes).preamble =
+          requestClaimRows S idOf root) := by
+  obtain ⟨hvk, hst, hpins, hmulti, effVk, effStmt, expectedArgs, expectedRows, decoded,
+    hchain, hargsEq, hlen, hlt, henc, hdecC, hrowsEq⟩ := outerClaimOkTiling2Checked_spec hclaim
+  refine ⟨hvk, hst, hpins, hmulti, effVk, effStmt, expectedArgs, hchain, hargsEq, hlen, hlt,
+    fun hpayload => ?_⟩
+  rw [batchClaimsFp_compactSingleOf_of_verifyCompactSingleBytesOf hdecK hacc hdecC,
+    decoded_map_toZMod_eq_natCast hrowsEq]
+  exact tiling2EncodeClaims_eq_requestClaimRows henc (hlen ▸ hmatch) hpayload
+
+/-- **Hiding (`--stark-zk`) end-to-end claim bridge (`outerClaimOkTiling2Checked` →
+`requestClaimRows`)**: connects `outerClaimOkTiling2Checked = true` (1..4 hops, chunked or
+unchunked), accepting `Profile.verifyCompactZkBytesOf`, and static `Tiling2ClaimSpecMatches`
+directly to `HopChainValid` and
+`batchClaimsFp (compactZkSingleOf ...).preamble = requestClaimRows S idOf root`. -/
+theorem batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_zk
+    {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : ZkKey} {d : Digest}
+    {S : Periodic.Sharded Fp} {idOf : String → Nat} {root : Aiur.Circuit.Message Fp}
+    {spec : Tiling2ClaimSpec} {statementRoot : Bool} {hopPins : List OuterHopPin}
+    {claimsBytes compactBytes innerVk stmt : ByteArray}
+    (hw : k.key.wireOk = true) (hrw : k.randomizerWidth < 65536)
+    (hml : k.minLogDegree < 65536) (hck : (KeygenZk.zkKeyWith k default).check = true)
+    (hacc : P.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith k d)) claimsBytes compactBytes = true)
+    (hclaim : outerClaimOkTiling2Checked spec statementRoot hopPins claimsBytes innerVk stmt = true)
+    (hmatch : Tiling2ClaimSpecMatches S idOf root.channel 16 spec) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    (∀ p ∈ hopPins, p.vkDigest.size = 32) ∧
+    (hopPins ≠ [] → statementRoot = true) ∧
+    ∃ effVk effStmt expectedArgs,
+      HopChainValid hopPins innerVk stmt effVk effStmt ∧
+      expectedArgs = (if statementRoot then compressWrapStatementArgs effVk effStmt
+        else digestWords effVk ++ digestWords effStmt) ∧
+      expectedArgs.length = 16 ∧
+      (∀ w ∈ expectedArgs, w < Goldilocks.order) ∧
+      (root.args.flatMap WireValue.words ++ root.result.words = expectedArgs.map (Nat.cast : Nat → Fp) →
+        batchClaimsFp (compactZkSingleOf (KeygenZk.zkKeyWith k default).compactShape
+          claimsBytes compactBytes).preamble =
+          requestClaimRows S idOf root) := by
+  obtain ⟨hvk, hst, hpins, hmulti, effVk, effStmt, expectedArgs, expectedRows, decoded,
+    hchain, hargsEq, hlen, hlt, henc, hdecC, hrowsEq⟩ := outerClaimOkTiling2Checked_spec hclaim
+  refine ⟨hvk, hst, hpins, hmulti, effVk, effStmt, expectedArgs, hchain, hargsEq, hlen, hlt,
+    fun hpayload => ?_⟩
+  rw [batchClaimsFp_compactZkSingleOf_of_verifyCompactZkBytesOf hw hrw hml hck hacc hdecC,
+    decoded_map_toZMod_eq_natCast hrowsEq]
+  exact tiling2EncodeClaims_eq_requestClaimRows henc (hlen ▸ hmatch) hpayload
+
+/-- **3-argument `outerClaimOk` bridge (transparent)**: connects `outerClaimOk = true` +
+`verifyCompactSingleBytesOf = true` directly to `batchClaimsFp` of `compactSingleOf` in both the
+wide single-claim branch and the 1-hop chunked `LeanTiling2V1` multi-claim branch. -/
+theorem batchClaimsFp_of_outerClaimOk_single
+    {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : Key} {d : Digest}
+    {claimsBytes compactBytes innerVk stmt : ByteArray}
+    (hdecK : decodeKey (encodeKey (keyWith k d)) = some (keyWith k d))
+    (hacc : P.verifyCompactSingleBytesOf G (encodeKey (keyWith k d)) claimsBytes compactBytes = true)
+    (hclaim : outerClaimOk claimsBytes innerVk stmt = true) :
+    let claimsFp := batchClaimsFp
+      (compactSingleOf (keyWith k default).compactShape claimsBytes compactBytes).preamble
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    ((∃ c : Array Goldilocks,
+        claimsFp = [c.toList.map Goldilocks.toZMod] ∧
+        (c.size = 18 ∨ c.size = 19) ∧
+        (c.getD 0 (Goldilocks.ofNat 0)).val.toNat = 1 ∧
+        ((c.extract 2 18).toList.map fun x => x.val.toNat) =
+          digestWords innerVk ++ digestWords stmt) ∨
+     (∃ (cs : Array (Array Goldilocks)) (words : List Nat),
+        claimsFp = cs.toList.map (fun r => r.toList.map Goldilocks.toZMod) ∧
+        tiling2ChunkedPayloadWords cs = some words ∧
+        16 ≤ words.length ∧
+        words.take 16 = digestWords innerVk ++ digestWords stmt ∧
+        (∀ w ∈ words.drop 16, w = 0))) := by
+  rcases outerClaimOk_spec hclaim with ⟨c, -, hwide⟩ | ⟨cs, -, -, ht2⟩
+  · obtain ⟨hvk, hst, c', hdec, hsz, h0, hargs⟩ := outerClaimOkWide_spec hwide
+    refine ⟨hvk, hst, Or.inl ⟨c', ?_, hsz, h0, hargs⟩⟩
+    rw [batchClaimsFp_compactSingleOf_of_verifyCompactSingleBytesOf hdecK hacc hdec]
+    rfl
+  · obtain ⟨hvk, hst, cs', words, hdec, hpl, hlen, htake, hdrop⟩ := outerClaimOkTiling2_spec ht2
+    refine ⟨hvk, hst, Or.inr ⟨cs', words, ?_, hpl, hlen, htake, hdrop⟩⟩
+    exact batchClaimsFp_compactSingleOf_of_verifyCompactSingleBytesOf hdecK hacc hdec
+
+/-- **3-argument `outerClaimOk` bridge (hiding `--stark-zk`)**: connects `outerClaimOk = true` +
+`verifyCompactZkBytesOf = true` directly to `batchClaimsFp` of `compactZkSingleOf`. -/
+theorem batchClaimsFp_of_outerClaimOk_zk
+    {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : ZkKey} {d : Digest}
+    {claimsBytes compactBytes innerVk stmt : ByteArray}
+    (hw : k.key.wireOk = true) (hrw : k.randomizerWidth < 65536)
+    (hml : k.minLogDegree < 65536) (hck : (KeygenZk.zkKeyWith k default).check = true)
+    (hacc : P.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith k d)) claimsBytes compactBytes = true)
+    (hclaim : outerClaimOk claimsBytes innerVk stmt = true) :
+    let claimsFp := batchClaimsFp
+      (compactZkSingleOf (KeygenZk.zkKeyWith k default).compactShape claimsBytes compactBytes).preamble
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    ((∃ c : Array Goldilocks,
+        claimsFp = [c.toList.map Goldilocks.toZMod] ∧
+        (c.size = 18 ∨ c.size = 19) ∧
+        (c.getD 0 (Goldilocks.ofNat 0)).val.toNat = 1 ∧
+        ((c.extract 2 18).toList.map fun x => x.val.toNat) =
+          digestWords innerVk ++ digestWords stmt) ∨
+     (∃ (cs : Array (Array Goldilocks)) (words : List Nat),
+        claimsFp = cs.toList.map (fun r => r.toList.map Goldilocks.toZMod) ∧
+        tiling2ChunkedPayloadWords cs = some words ∧
+        16 ≤ words.length ∧
+        words.take 16 = digestWords innerVk ++ digestWords stmt ∧
+        (∀ w ∈ words.drop 16, w = 0))) := by
+  rcases outerClaimOk_spec hclaim with ⟨c, -, hwide⟩ | ⟨cs, -, -, ht2⟩
+  · obtain ⟨hvk, hst, c', hdec, hsz, h0, hargs⟩ := outerClaimOkWide_spec hwide
+    refine ⟨hvk, hst, Or.inl ⟨c', ?_, hsz, h0, hargs⟩⟩
+    rw [batchClaimsFp_compactZkSingleOf_of_verifyCompactZkBytesOf hw hrw hml hck hacc hdec]
+    rfl
+  · obtain ⟨hvk, hst, cs', words, hdec, hpl, hlen, htake, hdrop⟩ := outerClaimOkTiling2_spec ht2
+    refine ⟨hvk, hst, Or.inr ⟨cs', words, ?_, hpl, hlen, htake, hdrop⟩⟩
+    exact batchClaimsFp_compactZkSingleOf_of_verifyCompactZkBytesOf hw hrw hml hck hacc hdec
+
+end OuterClaimBridges
+
 /-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerVerify_zk_tiling2Mixed_sound_of_outerVerifyStrict_bits_123
+
+/-- info: 'Ix.Cert.ProgramBridge.starkShrinkNarrow_compressWrap_obsFn_of_mixed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms starkShrinkNarrow_compressWrap_obsFn_of_mixed
+
+/-- info: 'Ix.Cert.ProgramBridge.starkShrinkNarrow_fixedHop_obsFn_of_mixed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms starkShrinkNarrow_fixedHop_obsFn_of_mixed
+
+/-- info: 'Ix.Cert.ProgramBridge.batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single
+
+/-- info: 'Ix.Cert.ProgramBridge.batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_zk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_zk
+
+/-- info: 'Ix.Cert.ProgramBridge.batchClaimsFp_of_outerClaimOk_single' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms batchClaimsFp_of_outerClaimOk_single
+
+/-- info: 'Ix.Cert.ProgramBridge.batchClaimsFp_of_outerClaimOk_zk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms batchClaimsFp_of_outerClaimOk_zk
 
 /-- info: 'Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_obs_sound_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
