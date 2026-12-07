@@ -40,11 +40,11 @@ impl HostBudget {
       .checked_mul(lanes)
       .and_then(|n| n.checked_add(resident))
       .ok_or("process workspace budget overflow")?;
-    let available = limit
-      .checked_sub(resident)
-      .filter(|&n| n > 0)
-      .ok_or("host budget cannot hold resident prover state; raise --max-ram")?;
-    let (workspace, records) = if let Some(records) = limit.checked_sub(reserved)
+    let available = limit.checked_sub(resident).filter(|&n| n > 0).ok_or(
+      "host budget cannot hold resident prover state; raise --max-ram",
+    )?;
+    let (workspace, records) = if let Some(records) =
+      limit.checked_sub(reserved)
     {
       if records == 0 {
         return Err("no host capacity remains for execution records".into());

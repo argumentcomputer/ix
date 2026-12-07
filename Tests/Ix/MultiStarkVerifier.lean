@@ -308,6 +308,8 @@ def decoderParitySuite : IO Spec := do
     return (name, hasInactivePrep, sysBytes, clmBytes, prfBytes)
   let baseRawBytes ← IO.FS.readBinFile (System.FilePath.mk "Tests/Fixtures/MultiStark" / "system.bin")
   let baseBytes := withPinFlag baseRawBytes 0
+  let noPrepRawBytes ← IO.FS.readBinFile (System.FilePath.mk "Tests/Fixtures/MultiStark/single_no_prep" / "system.bin")
+  let noPrepBytes := withPinFlag noPrepRawBytes 0
   return do
     -- 1. Positive checks on all 5 real Rust fixtures (including `prep_first`). Pinned keys run
     -- through the profile verifier (`PinnedVerifier.verifyBytesPinnedIx`, module
@@ -357,11 +359,19 @@ def decoderParitySuite : IO Spec := do
       -- 2. Header downgrades, vk_digest mismatch, and transcript binding
       itBool "negative: Protocol v5 header rejected by fromBytes"
         (expectErr (StarkSystem.fromBytes (setU16LE baseFloorBytes 0 5)) "Protocol v6")
+      itBool "negative: v6 key layout header (version 6) rejected by fromBytes"
+        (expectErr (StarkSystem.fromBytes (setU16LE baseFloorBytes 0 6)) "key layout 7")
       itBool "negative: v6 key layout (no pinning flag) rejected by fromBytes"
-        (expectErr (StarkSystem.fromBytes (legacyV6Layout baseFloorBytes)) "key layout 7")
-      itBool "negative: fixed-trace commitment with no fixed trace rejected by fromBytes"
-        (expectErr (StarkSystem.fromBytes (withEmptyCommit baseFloorBytes))
-          "commitment present with no preprocessed circuits")
+        (expectErr (StarkSystem.fromBytes (legacyV6Layout baseFloorBytes)) "stage-1 pinning flag")
+      match StarkSystem.fromBytes noPrepBytes with
+      | .error _ =>
+        itBool "single_no_prep fixture decode" false
+      | .ok noPrepToy =>
+        let noPrepFloorBytes := ({ noPrepToy with params := floorParams }).toBytes
+        itBool "negative: fixed-trace commitment with no fixed trace rejected by fromBytes"
+          (hasNoCommit noPrepFloorBytes &&
+            expectErr (StarkSystem.fromBytes (withEmptyCommit noPrepFloorBytes))
+              "commitment present with no preprocessed circuits")
       itBool "negative: Fp^2 extension_degree rejected by fromBytes"
         (expectErr (StarkSystem.fromBytes (setU16LE baseFloorBytes 2 2)) "cubic extension")
       itBool "negative: FriBatching::Horner tag rejected by fromBytes"

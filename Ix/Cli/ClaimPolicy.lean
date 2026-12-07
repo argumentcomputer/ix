@@ -9,11 +9,14 @@ public import Ix.Cert.MultiStark.StarkKey
 /-! # The claims `ix verify` and `ix compress` accept by default
 
 A verified proof establishes its claim only as far as a theorem states it, and a
-claim can be conditional or state something other than typing. The proved
-theorem, `IxVM.Refinement.Endpoint.circuitComposed`, states `check` and
-`checkEnv` claims with no user axioms, no assumed leaves and no literal class,
-each only together with an accepted `binding` claim for the same role table
-(`statement` prints what it gives). These commands accept the typing claims
+claim can be conditional or state something other than typing. For handwritten IxVM,
+`IxVM.Refinement.Endpoint.circuitComposed` states `check` and `checkEnv` claims with
+no user axioms, no assumed leaves, and no literal class, each together with an
+accepted `binding` claim for the same role table; for certified compiled IxVM
+(`--ixvm-compiled`), `IxCCAiur.IxVM.CompiledEndToEnd`, `Refine.H3.CompiledIxVMAggrE2E`,
+`Refine.H3.CompiledIxVMOuterE2E`, `Refine.H3.ConstructiveMultiHopE2E`, and
+`Refine.H3.CompiledIxVMDlcOuterE2E` cover direct, aggregated, and shrunk outer proofs
+(`statement` prints what each route gives). These commands accept the typing claims
 `check` and `checkEnv`, and by default refuse one
 
 - that names another specification set than this build's. No flag accepts it:
@@ -39,6 +42,12 @@ A `catalog` claim is refused on every path but one, as a conjunction of member
 claims whose conditions it does not show: `ix verify --aggregate --ixc`
 recomputes the claim from the catalog's manifest and pieces and admits each
 member under the rules above (`Ix.Cli.CatalogAggregate.verifyCatalog`).
+
+Dynamic-linking claims (`--dynamic-claim`) are also refused by default: Tier-1
+`DynamicLinkStatement` (`0xE8 0x0D`) requires an explicit
+`--allow-dynamic-circuit <vk>:<entry>:<nin>:<nout>` allowlist entry, and Mode-3a
+`LinkedClaim` (validators `12`/`13`) requires a separate
+`--allow-linked-circuit` entry pinning the full equality-bridge tuple.
 
 A claim under a role table other than the default one is accepted without
 `--allow-custom-binding` when the kernel's executable admission admits the table:
@@ -384,15 +393,18 @@ def typingConditions (spec default : Address) (ctx : Ix.ClaimContext)
   [specLine spec ctx.spec, table, axioms, binding, leaves]
 
 /-- What the theorem covering a typing claim gives, or that none covers it, for
-the report. `bindingDischarged`: a binding
-proof for the claim's own table was verified with it; `route`: how the proof
-reaches the claim. The proved statement is `IxVM.Refinement.Endpoint.circuitComposed`
-(`IxVM.Consistency.ComposedSpec`, `TableValid.lean`): of an accepted `binding`
-run and an accepted in-scope typing run under the same table, a BLAKE3 collision,
-or the table is valid and the claimed constants' environment has a model in every
-set theory. It is a statement about circuit runs, and about models, not typing by
-Lean's kernel; no theorem states an `eval` claim, a claim with user axioms,
-assumed leaves or a literal class, an aggregation root or a compressed proof. -/
+the report. `bindingDischarged`: a binding proof for the claim's own table was
+verified with it; `route`: how the proof reaches the claim (handwritten IxVM,
+certified or uncertified compiled IxVM, handwritten/compiled aggregation, or
+compressed/shrunk outer proof, including `--dev-keys` outer attribution).
+Handwritten direct runs cite `IxVM.Refinement.Endpoint.circuitComposed`;
+certified compiled IxVM runs cite `IxCCAiur.IxVM.CompiledEndToEnd` (direct),
+`Refine.H3.CompiledIxVMAggrE2E` (aggregated), and
+`Refine.H3.CompiledIxVMOuterE2E` + `OuterCompact.outerVerify{_zk,}_sound*`
+(shrunk outer proofs). All theorem statements concern models in set theory, not
+typing by Lean's kernel; no theorem covers `eval` claims, user axioms,
+undischarged assumed leaves or bindings, literal classes, uncertified compiled
+artifacts, or unpinned `--dev-keys` outer shrinker keys. -/
 def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (route : Route) :
     Option String :=
   let compiledTypingScope (certified : Bool) (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
@@ -892,10 +904,16 @@ def statementDynamicBytes (bytes : ByteArray)
           typingConditions spec default lc.ctx lc.assumptions bindingDischarged
             assumptionsDischarged tableAdmitted .aggregate ++
           [s!"linked circuits: {lc.linkedCircuits} (validator {lc.validator}; explicitly allowlisted)"]
+        let isCheckEnv := match lc.kind with
+          | .checkEnv _ => true
+          | .check _ => false
         let thm :=
           if lc.evalAssumptions.isSome then
             s!"theorem: none; Shape 18 Mode 3a linked claim (validator {lc.validator}) retains \
               undischarged eval assumptions"
+          else if !isCheckEnv then
+            s!"theorem: none; Mode-3a theorem attribution covers closed linked CheckEnv roots \
+              only, not single-constant linked check claims (validator {lc.validator})"
           else if lc.ctx.axioms.isSome || lc.ctx.literalClass || lc.ctx.bindingAssumed ||
               lc.assumptions.isSome then
             "theorem: none; Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound \

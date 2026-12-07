@@ -106,7 +106,7 @@ private structure AdmittedCompiledIxvm where
   allowDevKeys : Bool
   uncertified : Bool
 
-/-- P0-1 host guard for compiled-IxVM aggregation: `MultiStark::ix_aggr` only
+/-- Fail-closed host guard for compiled-IxVM aggregation: `MultiStark::ix_aggr` only
 enforces `MAX_BATCH_ROWS = 2^39` on `kind = 0` child proofs, so an artifact
 must carry an authenticated pin (`pin.pinAuthenticated = true`, verified via
 `--ixvm-compiled-pin-digest`) and satisfy `checkStaticHfuelParametric` at `2^39`
@@ -745,18 +745,8 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
     throw (IO.userError "choose --lanes for GPU provers or --jobs for CPU provers")
   runController p onRoot
 
-/-- Independently verify an Endpoint 1 `IXSTARK6\0` shrunk `Fp^3` STARK proof
-(`--stark` transparent `v6` or `--stark-zk` hiding `v6-zk`, a v3
-Lean-compiled Aiur envelope) against the pinned aggregate key and statement,
-then print the honest trust/ZK metadata banner and claim statement. The outer
-proof is one unpinned shard: the Rust verifier accepts it first, then, in Lean
-mode, CertiFRI's compact verifiers (`verifyCompactSingleBytes`,
-`verifyCompactZkBytes`) and outer key checker must accept it too
-(`BatchVerifier.checkOuter`). The envelope's shrinker key must equal its pin in
-`tools/formal-aiur.keys`, and development proofs are refused, unless
-`--dev-keys` is given. v1 (standalone) and v2 (Plonkish `FixedRoot`) envelopes
-are refused: no verifier for them exists. Does not load or compile the IxVM
-system when `vctx?` is `none`. -/
+/-- Read an outer verifier input (`--outer-vk` or `--outer-meta`): a 64-hex content
+address loads and authenticates from the store; otherwise reads a local file path. -/
 private def readOuterInputBytes (input : String) : IO (ByteArray × Option Address) := do
   if let some addr := Address.fromString input then
     let bytes ← StoreIO.toIO (Store.read addr)
@@ -857,6 +847,56 @@ def parseWideOuterEntryFromBanner (banner : String) : Except String Nat := do
   | _ =>
     throw "duplicate Outer Ent metadata in wide outer verifier report"
 
+/-- Authenticate an outer verifier input (`--outer-vk` or `--outer-meta`) against its optional
+`--<flag>-digest` CLI pin or self-authenticating 64-hex store address. Without `--dev-keys`, a
+local file path without an explicit digest pin is refused. Returns the 32-byte pinned digest
+(or empty `ByteArray` only when `devKeys = true` with an unpinned local file). -/
+def checkOuterInputPin (proofLabel inputFlag digestFlag : String) (bytes : ByteArray)
+    (storeAddr? : Option Address) (digestHex? : Option String) (devKeys : Bool) :
+    Except String ByteArray := do
+  match digestHex? with
+  | some hex =>
+    let some want := Address.fromString hex
+      | throw s!"--{digestFlag}: expected 64 lowercase hex digits, got '{hex}'"
+    let got := Address.blake3 bytes
+    unless got == want do
+      throw s!"--{inputFlag} bytes hash to {got}, not --{digestFlag} {want}"
+    pure want.hash
+  | none =>
+    match storeAddr? with
+    | some storeAddr => pure storeAddr.hash
+    | none =>
+      if devKeys then pure ByteArray.empty
+      else
+        throw s!"{proofLabel}: lean-tiling2-v1 verification without --dev-keys requires \
+          --{digestFlag} <64-hex> (or a 64-hex store address for --{inputFlag})"
+
+/-- Cross-check the Rust-returned `OuterInputs` against the envelope header and CLI-supplied
+outer VK before passing them to `BatchVerifier.checkOuter`. Prevents an FFI/envelope mismatch
+from flipping `zk`, substituting the pinned `--outer-vk` bytes on `lean-tiling2-v1`, or
+omitting `fixed` bytes on wide lowerings to silently downgrade from full `outerKeyChecks` to
+`outerKeyChecksPinnedVk`. -/
+def validateOuterInputs (label : String) (lowering : StarkShrinker.AiurLowering)
+    (envelopeIsZk : Option Bool) (pinnedOuterVk? : Option ByteArray)
+    (outer : StarkShrinker.OuterInputs) : Except String Unit := do
+  unless some outer.zk == envelopeIsZk do
+    throw s!"{label}: outer verifier returned zk={outer.zk}, which disagrees with envelope \
+      header mode ({repr envelopeIsZk})"
+  match lowering with
+  | .leanTiling2V1 =>
+    let some expectedOuterVk := pinnedOuterVk?
+      | throw s!"{label}: missing --outer-vk bytes for lean-tiling2-v1 verification"
+    unless outer.key == expectedOuterVk do
+      throw s!"{label}: outer verifier returned a verifying key that disagrees with the \
+        pinned --outer-vk bytes"
+    unless outer.fixed.isEmpty do
+      throw s!"{label}: lean-tiling2-v1 pinned-VK verification expected empty fixed-trace \
+        bytes, got {outer.fixed.size} bytes"
+  | .compiledTraceV1 | .leanWideV1 =>
+    if outer.fixed.isEmpty then
+      throw s!"{label}: wide outer verifier returned empty fixed-trace bytes (refusing to \
+        downgrade from full fixed-trace key check)"
+
 /-- Independently verify a raw Endpoint 1 `IXSTARK6\0` v3 shrunk STARK envelope against raw
 claim bytes `outClaimBytes` (`Ix.Claim.ser` of a `CheckEnv`/`Catalog` claim, or raw
 `--dynamic-claim` bytes) and `vctx?`, running both the Rust outer verifier and (in default
@@ -893,7 +933,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
   let devKeys := p.hasFlag "dev-keys"
   let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
   let expectedClaim := (Address.blake3 stmtBytes).hash
-  let (raw, tiling2Meta?) ← match lowering with
+  let (raw, tiling2Meta?, outerVkBytes?) ← match lowering with
     | .leanTiling2V1 => do
       let some outerVkInput := (p.flag? "outer-vk").map (·.as! String)
         | throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
@@ -903,51 +943,24 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
             pass --outer-meta <META.json> alongside --outer-vk <VK>")
       let (outerVkBytes, storeVkAddr?) ← readOuterInputBytes outerVkInput
       let (metaBytes, storeMetaAddr?) ← readOuterInputBytes outerMetaInput
+      let expectedOuterVkDigest ← IO.ofExcept <|
+        checkOuterInputPin s!"shrunk STARK proof {label}" "outer-vk" "outer-vk-digest"
+          outerVkBytes storeVkAddr? ((p.flag? "outer-vk-digest").map (·.as! String)) devKeys
+      let expectedOuterMetaDigest ← IO.ofExcept <|
+        checkOuterInputPin s!"shrunk STARK proof {label}" "outer-meta" "outer-meta-digest"
+          metaBytes storeMetaAddr? ((p.flag? "outer-meta-digest").map (·.as! String))
+          (devKeys && expectedOuterVkDigest.isEmpty)
       let some metaJson := String.fromUTF8? metaBytes
         | throw (IO.userError s!"shrunk STARK proof {label}: --outer-meta is not valid UTF-8")
       let tiling2Meta ← IO.ofExcept (StarkShrinker.parseTiling2PinnedMeta metaJson)
       if tiling2Meta.hopPins.length + 1 != hops then
         throw (IO.userError s!"shrunk STARK proof {label}: envelope specifies {hops} hop(s), but \
           --outer-meta supplies {tiling2Meta.hopPins.length} hop_pins (expected {hops - 1})")
-      let expectedOuterVkDigest ← match (p.flag? "outer-vk-digest").map (·.as! String) with
-        | some hex =>
-          let some want := Address.fromString hex
-            | throw (IO.userError s!"--outer-vk-digest: expected 64 lowercase hex digits, got '{hex}'")
-          let got := Address.blake3 outerVkBytes
-          unless got == want do
-            throw (IO.userError s!"--outer-vk bytes hash to {got}, not --outer-vk-digest {want}")
-          pure want.hash
-        | none =>
-          match storeVkAddr? with
-          | some addr => pure addr.hash
-          | none =>
-            if devKeys then pure ByteArray.empty
-            else
-              throw (IO.userError s!"shrunk STARK proof {label}: lean-tiling2-v1 verification \
-                without --dev-keys requires --outer-vk-digest <64-hex> (or a 64-hex store address \
-                for --outer-vk)")
-      let expectedOuterMetaDigest ← match (p.flag? "outer-meta-digest").map (·.as! String) with
-        | some hex =>
-          let some want := Address.fromString hex
-            | throw (IO.userError s!"--outer-meta-digest: expected 64 lowercase hex digits, got '{hex}'")
-          let got := Address.blake3 metaBytes
-          unless got == want do
-            throw (IO.userError s!"--outer-meta bytes hash to {got}, not --outer-meta-digest {want}")
-          pure want.hash
-        | none =>
-          match storeMetaAddr? with
-          | some addr => pure addr.hash
-          | none =>
-            if devKeys && expectedOuterVkDigest.isEmpty then pure ByteArray.empty
-            else
-              throw (IO.userError s!"shrunk STARK proof {label}: lean-tiling2-v1 verification \
-                requires --outer-meta-digest <64-hex> (or a 64-hex store address for --outer-meta) \
-                whenever --outer-vk-digest is set or --dev-keys is not set")
       unless devKeys do StarkShrinker.noteIgnoredDevVariables
       let raw ← StarkShrinker.verifyAiurTiling2PinnedInputsRaw outerVkBytes expectedOuterVkDigest
         metaJson expectedOuterMetaDigest proofBytes expectedInnerVk expectedClaim
         StarkShrinker.pinText devKeys
-      pure (raw, some tiling2Meta)
+      pure (raw, some tiling2Meta, some outerVkBytes)
     | .compiledTraceV1 | .leanWideV1 => do
       for flag in #["outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"] do
         if p.hasFlag flag then
@@ -975,9 +988,11 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
           StarkShrinker.verifyAiurInputsRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
             proofBytes expectedInnerVk expectedClaim "" ""
             StarkShrinker.pinText false
-      pure (raw, none)
+      pure (raw, none, none)
   let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
     | throw (IO.userError s!"shrunk STARK proof {label}: malformed outer verifier inputs")
+  IO.ofExcept (validateOuterInputs s!"shrunk STARK proof {label}" lowering
+    (StarkShrinker.aiurEnvelopeIsZk proofBytes) outerVkBytes? outer)
   let (checkInnerVk, checkClaim) ←
     if hops == 2 && (lowering == .compiledTraceV1 || lowering == .leanWideV1) then do
       unless devKeys do
@@ -996,8 +1011,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     outer.claims outer.proof outer.fixed checkInnerVk checkClaim tiling2Meta? expectedWideEntry?
   IO.println s!"ok: shrunk Fp^3 STARK proof {label} verifies claim {Address.blake3 outClaimBytes}"
   IO.println banner
-  IO.println (if (← BatchVerifier.modeRef.get) != .lean then BatchVerifier.rustOnlyNotice
-    else if outer.zk then BatchVerifier.outerZkNotice else BatchVerifier.outerLeanNotice)
+  IO.println (BatchVerifier.outerNoticeFor (← BatchVerifier.modeRef.get) outer.zk devKeys)
   IO.println statement
   return 0
 

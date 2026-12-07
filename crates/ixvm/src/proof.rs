@@ -1716,9 +1716,8 @@ mod tests {
     let plan = TracePlan::new(&checked, trace).unwrap();
     let params = Parameters::default();
     let backend = Backend::for_batch_on_device(&plan, params, None).unwrap();
-    let vk =
-      VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap())
-        .unwrap();
+    let vk = VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap())
+      .unwrap();
 
     // Expect weight 1 for `main` and weight 4 for vectorized `worker`.
     let weights = ixvm::pin::circuit_row_weights(&vk.system().circuits);

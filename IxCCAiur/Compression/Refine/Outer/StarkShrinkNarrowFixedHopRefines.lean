@@ -25,13 +25,18 @@ key `predKey : ByteArray` (`predKey.size < 2 ^ 64`) at BOTH entry points:
   `kb = predKey` pinned!) and `FixedHopPinnedMirror` / `RecursionEntryMirror` at fuel `64`.
 
 ## Architecture
-1. **Section 1 — `NarrowFixedHop` Prepared Program, Static Tables, World, & `Matches`:**
-   Constructs `NarrowFixedHop.program key`, `NarrowFixedHop.coreTables key`, `NarrowFixedHop.W key`,
-   and `NarrowFixedHop.Matches key prepared` extending `Refine.Outer.NarrowRec.program` and
-   `IxVM.coreTables` by the exact 7 added functions (`CompressWrap::{statement_bytes,verify_root}`,
+1. **Section 1 — `NarrowFixedHop` Prepared Program, Static Tables, World, `Matches`, & Non-Vacuity:**
+   Constructs `NarrowFixedHop.program key`, `NarrowFixedHop.coreTables key`, kernel-checked
+   `NarrowFixedHop.tablesChecked` / `NarrowFixedHop.source` (for arbitrary `key.size < 2 ^ 64`,
+   zero `native_decide`), `NarrowFixedHop.W key`, and `NarrowFixedHop.Matches key prepared`
+   extending `Refine.Outer.NarrowRec.program` and `IxVM.coreTables` by the exact 7 added functions
+   (`CompressWrap::{statement_bytes,verify_root}`,
    `FixedHop::{key_stream,skip_bytes,key_digest,verify_root,verify_pinned}`), 2 fixed maps
    (`FixedHop::{key_word,key_digest_bytes}`), 4 fixed tables, and 2 constants
-   (`FixedHop::{KEY_WORDS,KEY_OFFSET}`), with zero re-elaboration overhead.
+   (`FixedHop::{KEY_WORDS,KEY_OFFSET}`), with elaboration-time `#check_narrow_fixed_hop_program`
+   verifying exact agreement with `MultiStarkSource.Elab.prepareProgram` on the real shipped
+   `MultiStark.StarkShrinkNarrow.FixedHopKey.program` (both empty and non-empty padded keys, both
+   entry points).
 2. **Section 2 — One-Way `SubWorld` Embedding `NarrowFixedHop.W key → NarrowRec.W`:**
    Transfers ALL 432 functions of `NarrowRec.W` (including `StarkVerifier::verify_batch_at` and
    `Blake3::hash`) from `NarrowFixedHop.W key` to `NarrowRec.W` (and onward to
@@ -503,6 +508,249 @@ theorem Matches.obsFn {key : ByteArray}
       SourceSemantics.ObsFn (W key) entry.resolved.name args [] value heap calls := by
   obtain ⟨entry, found, ev⟩ := ev
   exact ⟨entry, found, m.world_eq ▸ ev⟩
+
+/-! ### Kernel-checked `typecheck (coreTables key) = .ok ()`, `source`, & `Matches.source_eq` -/
+
+private theorem checkTable_eq_of_enums {p q : Aiur.Program F} (he : p.enums = q.enums)
+    (t : Aiur.Table F) : Aiur.checkTable p t = Aiur.checkTable q t := by
+  have hrow : Aiur.checkTableRow p = Aiur.checkTableRow q := by
+    funext tbl e; unfold Aiur.checkTableRow; rw [he]
+  unfold Aiur.checkTable; rw [he, hrow]
+
+private theorem checkMap_eq_of_find {p q : Aiur.Program F} {m : Aiur.MapDecl}
+    (he : q.enums = p.enums)
+    (hi : q.findTable? m.input = p.findTable? m.input)
+    (ho : q.findTable? m.output = p.findTable? m.output) :
+    Aiur.checkMap q m = Aiur.checkMap p m := by
+  unfold Aiur.checkMap
+  rw [he, hi, ho]
+
+private theorem findTable_eq_ixvm (key : ByteArray) {name : String} {t : Aiur.Table F}
+    (h : IxVM.coreTables.findTable? name = some t) :
+    (coreTables key).findTable? name = IxVM.coreTables.findTable? name := by
+  unfold coreTables Aiur.Program.findTable?
+  dsimp only
+  rw [List.find?_append]
+  have h' : IxVM.coreTables.tables.find? (·.name == name) = some t := h
+  rw [h']
+  rfl
+
+private theorem find?_coreTableList_none {s : String}
+    (h : (IxVM.coreTableList.map (·.name)).all (· != s) = true) :
+    IxVM.coreTableList.find? (·.name == s) = none := by
+  rw [List.find?_eq_none]
+  intro t ht
+  have hall := List.all_eq_true.mp h t.name (List.mem_map_of_mem ht)
+  simpa [bne_iff_ne] using hall
+
+private theorem find_keyInputs (key : ByteArray) :
+    (coreTables key).findTable? "FixedHop::key_inputs" =
+      some { name := "FixedHop::key_inputs", rowType := .tuple [.field], rows := keyInputsRows key } := by
+  unfold coreTables Aiur.Program.findTable?
+  dsimp only
+  rw [List.find?_append]
+  have hnone : IxVM.coreTables.tables.find? (·.name == "FixedHop::key_inputs") = none :=
+    find?_coreTableList_none (by decide +kernel)
+  rw [hnone, Option.none_or]
+  simp [fixedHopCoreTables]
+
+private theorem find_keyValues (key : ByteArray) :
+    (coreTables key).findTable? "FixedHop::key_values" =
+      some { name := "FixedHop::key_values", rowType := .tuple (List.replicate 4 .field),
+             rows := keyValuesRows key } := by
+  unfold coreTables Aiur.Program.findTable?
+  dsimp only
+  rw [List.find?_append]
+  have hnone : IxVM.coreTables.tables.find? (·.name == "FixedHop::key_values") = none :=
+    find?_coreTableList_none (by decide +kernel)
+  rw [hnone, Option.none_or]
+  simp [fixedHopCoreTables]
+
+private theorem find_keyDigestInputs (key : ByteArray) :
+    (coreTables key).findTable? "FixedHop::key_digest_inputs" =
+      some { name := "FixedHop::key_digest_inputs", rowType := .tuple [], rows := [.tuple []] } := by
+  unfold coreTables Aiur.Program.findTable?
+  dsimp only
+  rw [List.find?_append]
+  have hnone : IxVM.coreTables.tables.find? (·.name == "FixedHop::key_digest_inputs") = none :=
+    find?_coreTableList_none (by decide +kernel)
+  rw [hnone, Option.none_or]
+  simp [fixedHopCoreTables]
+
+private theorem find_keyDigestOutputs (key : ByteArray) :
+    (coreTables key).findTable? "FixedHop::key_digest_outputs" =
+      some { name := "FixedHop::key_digest_outputs", rowType := .tuple (List.replicate 32 .field),
+             rows := [keyDigestOutputRow key] } := by
+  unfold coreTables Aiur.Program.findTable?
+  dsimp only
+  rw [List.find?_append]
+  have hnone : IxVM.coreTables.tables.find? (·.name == "FixedHop::key_digest_outputs") = none :=
+    find?_coreTableList_none (by decide +kernel)
+  rw [hnone, Option.none_or]
+  simp [fixedHopCoreTables]
+
+private theorem coreTables_tables_ok (key : ByteArray) :
+    ∀ table ∈ (coreTables key).tables, Aiur.checkTable (coreTables key) table = .ok () := by
+  intro table hmem
+  simp only [coreTables, List.mem_append] at hmem
+  rcases hmem with hIx | hFh
+  · exact (checkTable_eq_of_enums (p := coreTables key) (q := IxVM.coreTables) rfl table).trans
+      (IxVM.tables_ok table hIx)
+  · simp only [fixedHopCoreTables, List.mem_cons, List.not_mem_nil, or_false] at hFh
+    rcases hFh with rfl | rfl | rfl | rfl
+    · refine Aiur.checkTable_ok_of
+        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel)
+        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel) ?_
+      intro row hrow
+      simp only [keyInputsRows, List.mem_map] at hrow
+      obtain ⟨i, -, rfl⟩ := hrow
+      simp [Aiur.Value.type, Aiur.Value.wellFormed]
+    · refine Aiur.checkTable_ok_of
+        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel)
+        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel) ?_
+      intro row hrow
+      simp only [keyValuesRows, List.mem_map] at hrow
+      obtain ⟨i, -, rfl⟩ := hrow
+      constructor
+      · simp only [Aiur.Value.type, List.map_map, Function.comp_def, List.map_const',
+          List.length_range]
+      · simp only [Aiur.Value.wellFormed, List.map_map, Function.comp_def]
+        simp
+    · refine Aiur.checkTable_ok_of
+        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel)
+        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel) ?_
+      intro row hrow
+      simp only [List.mem_singleton] at hrow
+      subst hrow
+      exact ⟨by simp [Aiur.Value.type], by simp [Aiur.Value.wellFormed]⟩
+    · refine Aiur.checkTable_ok_of
+        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel)
+        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel) ?_
+      intro row hrow
+      simp only [List.mem_singleton] at hrow
+      subst hrow
+      unfold keyDigestOutputRow
+      constructor
+      · have hlen : (keyDigestBytes key).data.toList.length = 32 := by
+          rw [Array.length_toList]; exact keyDigestBytes_size key
+        simp only [Aiur.Value.type, List.map_map, Function.comp_def, List.map_const', hlen]
+      · simp only [Aiur.Value.wellFormed, List.map_map, Function.comp_def, List.all_eq_true,
+          List.mem_map, id_eq]
+        rintro _ ⟨_, _, rfl⟩
+        rfl
+
+private theorem coreTables_maps_ok (key : ByteArray) (hsz : key.size < 2 ^ 64) :
+    ∀ map ∈ (coreTables key).maps, Aiur.checkMap (coreTables key) map = .ok () := by
+  intro map hmem
+  simp only [coreTables, List.mem_append] at hmem
+  rcases hmem with hIx | hFh
+  · have hIx' := hIx
+    simp only [IxVM.coreTables, IxVM.maps, List.map_cons, List.map_nil, List.mem_cons,
+      List.not_mem_nil, or_false] at hIx
+    rcases hIx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_byteInputs)
+        (findTable_eq_ixvm key IxVM.find_byteValues)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_byteInputs)
+        (findTable_eq_ixvm key IxVM.find_byteBits)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM.find_pairUnits)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM.find_pairXors)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM.find_pairAdds)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM.find_pairSubs)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM.find_pairMuls)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM.find_pairXorParts4)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM.find_pairXorParts7)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM.find_sumInputs)
+        (findTable_eq_ixvm key IxVM.find_sumBytes)).trans (IxVM.maps_ok _ hIx')
+  · simp only [fixedHopCoreMaps, List.mem_cons, List.not_mem_nil, or_false] at hFh
+    rcases hFh with rfl | rfl
+    · refine Aiur.checkMap_ok_of ?_
+        (by dsimp only [coreTables, IxVM.coreTables, keyWordCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM.coreTables, keyWordCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM.coreTables, keyWordCoreMap]; decide +kernel)
+        (by dsimp only [keyWordCoreMap]; decide +kernel)
+        (find_keyInputs key) (find_keyValues key) rfl rfl
+        (by simp [keyInputsRows, keyValuesRows]) ?_
+      · rintro ⟨n, t⟩ hp
+        simp only [keyWordCoreMap, List.mem_singleton, Prod.mk.injEq] at hp
+        rcases hp with ⟨rfl, rfl⟩
+        dsimp only [coreTables, IxVM.coreTables]
+        decide +kernel
+      · unfold keyInputsRows
+        apply List.Nodup.map_on _ List.nodup_range
+        intro x hx y hy h
+        simp only [List.mem_range] at hx hy
+        simp only [Aiur.Value.tuple.injEq, List.cons.injEq, Aiur.Value.field.injEq, and_true] at h
+        have hw := words_lt_modulus hsz
+        exact Refine.natCast_inj (lt_trans hx hw) (lt_trans hy hw) h
+    · refine Aiur.checkMap_ok_of ?_
+        (by dsimp only [coreTables, IxVM.coreTables, keyDigestBytesCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM.coreTables, keyDigestBytesCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM.coreTables, keyDigestBytesCoreMap]; decide +kernel)
+        (by dsimp only [keyDigestBytesCoreMap]; decide +kernel)
+        (find_keyDigestInputs key) (find_keyDigestOutputs key) rfl rfl
+        (by simp only [List.length_singleton])
+        (List.nodup_singleton _)
+      · rintro _ hp
+        simp [keyDigestBytesCoreMap] at hp
+
+/-- **Kernel-checked static table typechecking** for `NarrowFixedHop.coreTables key` for arbitrary
+predecessor verifying key `key : ByteArray` (`key.size < 2 ^ 64`, zero `native_decide`). -/
+theorem tablesChecked (key : ByteArray) (hsz : key.size < 2 ^ 64) :
+    Aiur.typecheck (coreTables key) = .ok () := by
+  refine Aiur.typecheck_ok_of rfl
+    (by change Aiur.checkDeclarations [] = .ok (); decide +kernel)
+    (by change Aiur.findDuplicate ((IxVM.coreTables.maps ++ fixedHopCoreMaps).map (·.name)) [] = none
+        decide +kernel)
+    ?_ (coreTables_tables_ok key) (coreTables_maps_ok key hsz)
+  have htabNames : (coreTables key).tables.map (·.name) =
+      IxVM.coreTableList.map (·.name) ++
+      ["FixedHop::key_inputs", "FixedHop::key_values",
+       "FixedHop::key_digest_inputs", "FixedHop::key_digest_outputs"] := by
+    simp only [coreTables, IxVM.coreTables, List.map_append, fixedHopCoreTables,
+      List.map_cons, List.map_nil]
+  rw [htabNames]
+  decide +kernel
+
+/-- Checked `Generic.Source F` of `MultiStark.StarkShrinkNarrow.FixedHopKey.program key`
+for arbitrary predecessor verifying key `key : ByteArray` (`key.size < 2 ^ 64`). -/
+def source (key : ByteArray) (hsz : key.size < 2 ^ 64) : Generic.Source F :=
+  ⟨program key, coreTables key, tablesChecked key hsz⟩
+
+theorem source_world_eq (key : ByteArray) (hsz : key.size < 2 ^ 64) :
+    (source key hsz).world = W key := by
+  dsimp only [source, Generic.Source.world, Generic.sourceWorld, W]
+  congr 1
+  funext name args
+  cases (program key).sourceFunction? name <;> rfl
+
+theorem Matches.source_eq {key : ByteArray} (hsz : key.size < 2 ^ 64)
+    {prepared : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program key)}
+    (m : Matches key prepared) :
+    prepared.environment.source = source key hsz := by
+  obtain ⟨hp, ht⟩ := m
+  cases hs : prepared.environment.source with
+  | mk p t c =>
+    rw [hs] at hp ht
+    simp only at hp ht
+    subst hp ht
+    rfl
 
 /-! ### Function lookup & `Nodup` -/
 
@@ -2018,6 +2266,60 @@ theorem fixedHop_blake3_hash_to_aggr (key : ByteArray) {inp r : SourceValue F}
     (isNarrowBase_of_contains "Blake3::hash" (by decide +kernel) (by decide +kernel)))
 
 end NarrowFixedHop
+
+namespace NarrowFixedHopElab
+open Lean Elab Command
+
+private def checkFixedHopKey (label : String) (key : ByteArray) : CommandElabM Unit := do
+  let prog := MultiStark.StarkShrinkNarrow.FixedHopKey.program key
+  let (source, assembledTables) ← ofExcept (MultiStarkSource.Elab.prepareProgram prog
+    MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
+  ofExcept (source.checkEntry MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry)
+  let expectedProg := Refine.Outer.NarrowFixedHop.program key
+  let expectedCore := Refine.Outer.NarrowFixedHop.coreTables key
+  unless source.program.functions == expectedProg.functions do
+    let recLen := Refine.Outer.NarrowRec.functions.length
+    let got := (source.program.functions.drop recLen).map (·.name)
+    let exp := (expectedProg.functions.drop recLen).map (·.name)
+    throwError "NarrowFixedHop ({label}): functions differ from prepared FixedHopKey.program (got {got}, expected {exp})"
+  unless source.program.enums == expectedProg.enums &&
+      source.program.structs == expectedProg.structs &&
+      source.program.maps == expectedProg.maps &&
+      source.program.aliases == expectedProg.aliases &&
+      source.program.consts == expectedProg.consts do
+    throwError "NarrowFixedHop ({label}): metadata differs from prepared FixedHopKey.program"
+  let genLen := IxVM.genericTables.length
+  ofExcept (MultiStarkSource.Elab.checkTables
+    (source.program.tables.take genLen) (assembledTables.take genLen))
+  let expectedFixedGen := Refine.Outer.NarrowFixedHop.fixedHopGenericTables key
+  let expectedFixedHeaders := expectedFixedGen.map fun t => { t with rows := [] }
+  unless source.program.tables.drop genLen == expectedFixedHeaders do
+    throwError "NarrowFixedHop ({label}): FixedHop table headers differ from prepared FixedHopKey.program"
+  unless assembledTables.drop genLen == expectedFixedGen do
+    throwError "NarrowFixedHop ({label}): FixedHop assembled table rows differ from prepared FixedHopKey.program"
+  let fixedCore ← ofExcept ((assembledTables.drop genLen).mapM fun t => do
+    let rows ← t.rows.mapM Generic.constantOfSource
+    return ({ name := t.name, rowType := t.rowType.toCore, rows } : Aiur.Table MultiStark.F))
+  unless fixedCore == Refine.Outer.NarrowFixedHop.fixedHopCoreTables key do
+    throwError "NarrowFixedHop ({label}): FixedHop core tables differ from prepared FixedHopKey.program"
+  unless source.tables.functions == expectedCore.functions &&
+      source.tables.enums == expectedCore.enums &&
+      source.tables.maps == expectedCore.maps &&
+      source.tables.tables.map (fun t => (t.name, t.rowType)) ==
+        expectedCore.tables.map (fun t => (t.name, t.rowType)) do
+    throwError "NarrowFixedHop ({label}): static coreTables metadata differs from prepared FixedHopKey.program"
+
+/-- Elaboration-time non-vacuity check verifying that `MultiStarkSource.Elab.prepareProgram`
+on the real shipped `MultiStark.StarkShrinkNarrow.FixedHopKey.program` agrees exactly with
+`NarrowFixedHop.program key` and `NarrowFixedHop.coreTables key` (checking both `rootEntry`
+and `pinnedEntry` on `ByteArray.empty` and on a non-empty padded 5-byte key `#[1, 2, 3, 4, 5]`). -/
+elab "#check_narrow_fixed_hop_program" : command => Modules.Frontend.uncounted do
+  checkFixedHopKey "empty" ByteArray.empty
+  checkFixedHopKey "padded5" (ByteArray.mk #[1, 2, 3, 4, 5])
+
+end NarrowFixedHopElab
+
+#check_narrow_fixed_hop_program
 
 /-! ## Section 3: Refinement of Fixed-Hop Helpers (`key_stream`, `skip_bytes`, `key_digest`,
 `CompressWrap::statement_bytes`, and shared `fixedHopVerifyTail`) -/

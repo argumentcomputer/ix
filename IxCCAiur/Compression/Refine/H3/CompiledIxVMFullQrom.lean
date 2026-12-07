@@ -5,11 +5,11 @@ import IxCCAiur.IxVM.PartitionGlue
 
 /-!
 # Full-Stack Post-Quantum Standard-QRO E2E Soundness: 4-Circuit (`Frontend + IxVM + Aggr + EP1`),
-Zero-Loss `ShardedTopo`, Explicit `no-False`, & Explicit-Chain `k`-Hop (`4`-Hop / RC2 `8`-Hop)
+Zero-Loss `ShardedTopo`, Explicit `no-False`, & Explicit-Chain `k`-Hop (`4`-Hop / `8`-Hop)
 (`Refine.H3.CompiledIxVMFullQrom`)
 
-Closes P1 #3 (Standard-QRO Completeness) on top of `Refine.H3.CompiledIxVMQrom` and
-`Refine.H3.CompiledIxVMOuterQrom` over ONE shared finite ideal-sponge + Merkle quantum random
+Extends `Refine.H3.CompiledIxVMQrom` and `Refine.H3.CompiledIxVMOuterQrom` to full-stack standard-QRO
+completeness over ONE shared finite ideal-sponge + Merkle quantum random
 oracle `H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width`
 with joint pre-adversary honest classical keygen (`permOracleV pinnedOpY`), **ZERO `balanceKeyOk`**,
 **ZERO `statementOk`**, **ZERO `OuterTiling2*MirrorBridge`**, and **ZERO `ChildKnowledgeAfter`
@@ -30,8 +30,11 @@ quantum-rewinding overclaiming**:
      * `ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_shared_many` (`64.0b` `IxVm2p23_4096ShShape`,
        `BatchLogDegLE 23`, arbitrary `m`),
      * `ep1Balanced_fixedKeygenFieldBase_stdQro61_5_shared_many` (`61.5b` multi-arity EP1, arbitrary `m`),
-     * `ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared_many` (`64.0b` `Ep1V6Hop4Shape`,
-       `BatchLogDegLE 23`, ZERO static `hk` via `Kmax = 32`, arbitrary `m`).
+     * `ep1Balanced_fixedKeygenFieldBase_stdQro64_shared_many`,
+       `ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared_many`, and
+       `ep1Tiling2Mixed_fixedKeygenFieldBase_stdQro64_shared_many` (`64.0b` honest shipped
+       `Ep1V6Tiling2{Single,Mixed}Shape`, `BatchLogDegLE 23`, ZERO static `hk` via `Kmax = 32`,
+       arbitrary `m`).
 
 2. **Section 2 — Zero-Loss `ShardedTopo` Multi-Shard Standard-QRO (`PartitionGlue` +
    `TopoShardOrdered`):**
@@ -50,7 +53,7 @@ quantum-rewinding overclaiming**:
    - 8 full-stack 4-circuit headlines over ONE shared `FourCircuitSpongeQuery` covering ALL FOUR
      root shapes (`Catalog`, `DynamicLink`, `LinkedCheckEnv`, and zero-loss `(m + 1)`-leaf
      `ShardedTopo`) at both full-cap (`~61.5b`-per-term) and concrete (`~64.0b`-per-term:
-     `IxVm2p23` Frontend + `IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Hop4`).
+     `IxVm2p23` Frontend + `IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Tiling2SingleShape`).
 
 4. **Section 4 — Explicit `no-False` Corollaries (`IxVMNoFalse*Collision`) Across All
    Multi-Circuit QRO Families:**
@@ -58,7 +61,7 @@ quantum-rewinding overclaiming**:
      two-run `Binding + {Check,CheckEnv}`), `Aggr + IxVM` (`Catalog`/`DynamicLink`/`LinkedCheckEnv`),
      `IxVM + Aggr + EP1`, and 4-circuit `Frontend + IxVM + Aggr + EP1`.
 
-5. **Section 5 — Explicit-Chain `k`-Hop (`compactFourHops = 4` & RC2 `maxAiurHops = 8`)
+5. **Section 5 — Explicit-Chain `k`-Hop (`compactFourHops = 4` & `maxAiurHops = 8`)
    Single-Shared-QRO Headlines (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`):**
    - 10 multi-hop QRO headlines (`IxVM + k/4/8-hop EP1` at `61.5b` & `64.0b`, plus
      `Aggr + IxVM + k/8-hop EP1` at `64.0b` across `Catalog`/`DynamicLink`/`LinkedCheckEnv`)
@@ -2243,16 +2246,26 @@ theorem ep1Balanced_fixedKeygenFieldBase_stdQro61_5_shared_many
           push_cast
           ring
 
-/-- **Tightened `64.0`-Bit Zero-Loss `m`-Attempt Same-Circuit Shared-QRO Soundness for
-`Ep1V6Hop4Shape` (`multiArity = true`, `BatchLogDegLE 23`, ZERO static `hk` via `Kmax = 32`)**
+/-- **Tightened `64.0`-Bit Zero-Loss `m`-Attempt Same-Circuit Shared-QRO Soundness for EP1
+`compact400KBBalanced` (`multiArity = true`, `BatchLogDegLE 23`, ZERO static `hk` via `Kmax = 32`)**
 yielding `BatchStatementHoldsFieldBase` for ALL `m` attempts at the exact single-circuit `(7/8)`
 coefficient (ZERO `balanceKeyOk`, ZERO `statementOk`, ZERO factor-of-`m` union-bound loss!). -/
-theorem ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared_many
+theorem ep1Balanced_fixedKeygenFieldBase_stdQro64_shared_many
     {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
     (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (B : BatchBounds)
-    (hshape : Ep1V6Hop4Shape sys B)
+    (hfri : sys.fri = FriParams.compact400KBBalanced)
+    (hadm : sys.admissible = true)
+    (hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true)
     (hT : fixedTraceOk sys T = true)
+    (hpreH : ∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23)
+    (hC : 4 * 2 ^ 133 * (13 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3)
+    (hZ : 4 * 2 ^ 133 * (13 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 3)
+    (hβ : 4 * 2 ^ 133 * (2 * rowItemBound B.toBounds) ≤ 3 * Goldilocks.order ^ 3)
+    (hγ : 4 * 2 ^ 133 * (2 * rowItemBound B.toBounds * lenBound sys B.toBounds) ≤
+      3 * Goldilocks.order ^ 3)
+    (hpin : 4 * 2 ^ 133 * (78 * B.toBounds.rows) ≤ 3 * Goldilocks.order ^ 3)
+    (hNp : CertiFri.Stark.Admissible.boundsMax sys B < Goldilocks.order)
     (hstepMax : pinnedSpongeMaxSteps B.toBounds 32 ≤ stepMax)
     (hchunkMax : pinnedSpongeChunkMax sys B.toBounds 3 32 ≤ chunkMax)
     (hrowMax : pinnedSpongeRowMax sys 3 3 ≤ rowMax)
@@ -2308,11 +2321,10 @@ theorem ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared_many
       (7 / 8 : ℝ) * (((Q + m * Nv + 2 * NT + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
   classical
   intro NT
-  obtain ⟨hpreH, hC, hZ, hβ, hγ, hpin⟩ := ep1V6Hop4_hypotheses hshape
-  have hcap : 0 < sys.fri.maxLogArity := by rw [hshape.hfri]; decide
-  have hlb : sys.fri.logBlowup = 4 := by rw [hshape.hfri]; rfl
-  obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hshape.hadm
-  have hmainW := CertiFri.Stark.Admissible.mainWidthOk_sound hshape.hmainOk
+  have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
+  have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
+  obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+  have hmainW := CertiFri.Stark.Admissible.mainWidthOk_sound hmainOk
   have hN : BoundsLE sys B.toBounds (CertiFri.Stark.Admissible.boundsMax sys B) :=
     ⟨by dsimp [CertiFri.Stark.Admissible.boundsMax]; omega,
      by dsimp [CertiFri.Stark.Admissible.boundsMax]; omega,
@@ -2342,14 +2354,14 @@ theorem ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared_many
       have hbv := batchVariant_dec0 (EF := GoldilocksExt3) starkModel.base
         (sys := sys.withFixedCommit d)
         ⟨hN.circuits, hN.logDegree, hN.shards, hN.claims, hN.messages, hN.len⟩
-        (Fp3Model.natCast_inj_le hshape.hNp) hpre
+        (Fp3Model.natCast_inj_le hNp) hpre
       unfold maxLogDegVariant
       simp only [hbv]
       exact ite_eq_left_iff.mpr fun h => absurd hdeg h)
     (fun d γ i proof hi => by
       dsimp only [maxLogDegVariant]
       exact batchVariant_shard starkModel.base (sys.withFixedCommit d) B.toBounds
-        (Fp3Model.natCast_inj_le hshape.hNp) γ (hi.le.trans hN.shards) (secondMessage proof))
+        (Fp3Model.natCast_inj_le hNp) γ (hi.le.trans hN.shards) (secondMessage proof))
     (fun c hc => hplain c (Array.mem_toList_iff.mp hc)) hmainW hfixed hheightOk
     (by norm_num) (by norm_num) (by rw [hlb]; norm_num) (by positivity)
     (fun d msgs chals hlen' hd m_msg =>
@@ -2365,7 +2377,7 @@ theorem ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared_many
           show PinPcsStep
             (pinPcsMultiH (sys.withFixedCommit d) (23 + sys.fri.logBlowup) 32 (289 / 1024)) _
           rw [hlb]
-          exact pinPcsStep_multiH_ep1Balanced_289_133_k (sys.withFixedCommit d) hshape.hfri
+          exact pinPcsStep_multiH_ep1Balanced_289_133_k (sys.withFixedCommit d) hfri
             (by decide) hfslots hslots hwidth)
         hlen' m_msg hd).mono_right
         (roundErrP_le_133 (sys.withFixedCommit d) B.toBounds 13 hC hZ hβ hγ
@@ -2380,6 +2392,142 @@ theorem ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared_many
   refine harith.trans_eq ?_
   push_cast
   ring
+
+/-- **Tightened `64.0`-Bit Zero-Loss `m`-Attempt Same-Circuit Shared-QRO Soundness for shipped
+Option C `Ep1V6Tiling2SingleShape`** (`multiArity = true`, `BatchLogDegLE 23`, ZERO static `hk`
+via `Kmax = 32`, ZERO factor-of-`m` union-bound loss!). -/
+theorem ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared_many
+    {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (B : BatchBounds)
+    (hshape : Ep1V6Tiling2SingleShape sys B)
+    (hT : fixedTraceOk sys T = true)
+    (hstepMax : pinnedSpongeMaxSteps B.toBounds 32 ≤ stepMax)
+    (hchunkMax : pinnedSpongeChunkMax sys B.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : pinnedSpongeRowMax sys 3 3 ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueries starkModel sys T + NT_aux))
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) = sharedFixedRootH s₀ sys T stepMax chunkMax rowMax H)
+    (hfslots : 32 ≤ fslots) (hslots : 59 ≤ slots) (hwidth : 32 ≤ width)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout k, IsUnitary (advU dout k))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (m : ℕ)
+    (hQ : Q + m * Nv + 2 * fixedRootQueries starkModel sys T + NT_aux ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempts : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      List (PAttemptPruned Goldilocks GoldilocksExt3 Digest))
+    (hlen : ∀ dout a, (attempts dout a).length = m)
+    [∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        let d := projD dout
+        (∀ pa ∈ attempts dout a,
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) true
+            (sharedSpongeOracle stepMax chunkMax rowMax H) pa = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa ∧
+          BatchLogDegLE 23 pa) ∧
+        ∃ pa ∈ attempts dout a,
+          ¬ BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble)] :
+    let NT := fixedRootQueries starkModel sys T
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          let d := projD dout
+          (∀ pa ∈ attempts dout a,
+            batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) true
+              (sharedSpongeOracle stepMax chunkMax rowMax H) pa = true ∧
+            BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa ∧
+            BatchLogDegLE 23 pa) ∧
+          ∃ pa ∈ attempts dout a,
+            ¬ BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + m * Nv + 2 * NT + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
+  obtain ⟨hpreH, hC, hZ, hβ, hγ, hpin⟩ := ep1Tiling2Single_hypotheses hshape
+  exact ep1Balanced_fixedKeygenFieldBase_stdQro64_shared_many s₀ sys T B hshape.hfri hshape.hadm
+    hshape.hmainOk hT hpreH hC hZ hβ hγ hpin hshape.hNp hstepMax hchunkMax hrowMax
+    keygenComp d0 projD NT_aux hNT_all hkg_proj hfslots hslots hwidth hAdvU hψ0 m hQ hNv
+    attempts hlen
+
+/-- **Tightened `64.0`-Bit Zero-Loss `m`-Attempt Same-Circuit Shared-QRO Soundness for shipped
+Option B `Ep1V6Tiling2MixedShape`** (`multiArity = true`, `BatchLogDegLE 23`, ZERO static `hk`
+via `Kmax = 32`, ZERO factor-of-`m` union-bound loss!). -/
+theorem ep1Tiling2Mixed_fixedKeygenFieldBase_stdQro64_shared_many
+    {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (B : BatchBounds)
+    (hshape : Ep1V6Tiling2MixedShape sys B)
+    (hT : fixedTraceOk sys T = true)
+    (hstepMax : pinnedSpongeMaxSteps B.toBounds 32 ≤ stepMax)
+    (hchunkMax : pinnedSpongeChunkMax sys B.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : pinnedSpongeRowMax sys 3 3 ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueries starkModel sys T + NT_aux))
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) = sharedFixedRootH s₀ sys T stepMax chunkMax rowMax H)
+    (hfslots : 32 ≤ fslots) (hslots : 59 ≤ slots) (hwidth : 32 ≤ width)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout k, IsUnitary (advU dout k))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (m : ℕ)
+    (hQ : Q + m * Nv + 2 * fixedRootQueries starkModel sys T + NT_aux ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempts : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      List (PAttemptPruned Goldilocks GoldilocksExt3 Digest))
+    (hlen : ∀ dout a, (attempts dout a).length = m)
+    [∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        let d := projD dout
+        (∀ pa ∈ attempts dout a,
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) true
+            (sharedSpongeOracle stepMax chunkMax rowMax H) pa = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa ∧
+          BatchLogDegLE 23 pa) ∧
+        ∃ pa ∈ attempts dout a,
+          ¬ BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble)] :
+    let NT := fixedRootQueries starkModel sys T
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          let d := projD dout
+          (∀ pa ∈ attempts dout a,
+            batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) true
+              (sharedSpongeOracle stepMax chunkMax rowMax H) pa = true ∧
+            BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa ∧
+            BatchLogDegLE 23 pa) ∧
+          ∃ pa ∈ attempts dout a,
+            ¬ BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + m * Nv + 2 * NT + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
+  obtain ⟨hpreH, hC, hZ, hβ, hγ, hpin⟩ := ep1Tiling2Mixed_hypotheses hshape
+  exact ep1Balanced_fixedKeygenFieldBase_stdQro64_shared_many s₀ sys T B hshape.hfri hshape.hadm
+    hshape.hmainOk hT hpreH hC hZ hβ hγ hpin hshape.hNp hstepMax hchunkMax hrowMax
+    keygenComp d0 projD NT_aux hNT_all hkg_proj hfslots hslots hwidth hAdvU hψ0 m hQ hNv
+    attempts hlen
 
 end SharedManyQrom
 
@@ -4093,11 +4241,11 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom61_5_
       hfindO hresO hretO hfixedO hplainCO hTO hQO_acc hFBO⟩
 
 /-- **3-Key Single-Shared-QRO Concrete `64.0b`-per-term (`Aggr2p22_16ShShape + IxVm2p23_4096ShShape
-+ Ep1V6Hop4Shape`, `BatchLogDegLE 23`) Compiled Aggregator + Zero-Loss `ShardedTopo` + Constructive
++ Ep1V6Tiling2SingleShape`, `BatchLogDegLE 23`) Compiled Aggregator + Zero-Loss `ShardedTopo` + Constructive
 Bridge-Free EP1 `LeanTiling2V1` Option C (`SingleCircuit`):**
 ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`, ZERO static `hk` on EP1, ZERO factor-of-`(m + 1)`
 loss on `sysV`! -/
-theorem compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
+theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
     {BA BV : BatchBounds}
     (hshapeA : Aggr2p22_16ShShape sysA BA)
     (hshapeV : IxVm2p23_4096ShShape sysV BV)
@@ -4111,7 +4259,7 @@ theorem compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qr
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
-    (hshapeO : Ep1V6Hop4Shape sysO BO)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
     (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
@@ -4288,7 +4436,7 @@ theorem compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qr
     hfslots (((le_max_left _ _).trans (le_max_right _ _)).trans hslots)
     (SV.hcpow.trans hwidth) (by rw [hshapeV.hqueryPow]; omega) hwidth hAdvU hψ0 (m + 1) hQV hNvV
     (fun ds a => attemptBind ds a :: List.ofFn (attemptShard ds a)) (fun _ _ => by simp)
-  have hO := ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared s₀ sysO TO BO hshapeO hTO
+  have hO := ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared s₀ sysO TO BO hshapeO hTO
     (le_threeCircuitStepMax_3 BA BV BO)
     (le_threeCircuitChunkMax_3 sysA BA sysV BV sysO BO)
     (le_threeCircuitRowMax_3 sysA sysV sysO)
@@ -4869,7 +5017,7 @@ private theorem fourCircuit_qrom64_core
     (hshapeF : IxVm2p23_4096ShShape sysF BF)
     (hshapeV : IxVm2p23_4096ShShape sysV BV)
     (hshapeA : Aggr2p22_16ShShape sysA BA)
-    (hshapeO : Ep1V6Hop4Shape sysO BO)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
     {AggrConcl : Digest8 → Digest8 → Prop}
     (hLiftA : ∀ {aDig bDig w}, CompiledAggrStepWitness sourceA entryA aDig bDig w →
       AggrConcl aDig bDig) :
@@ -4931,7 +5079,7 @@ private theorem fourCircuit_qrom64_core
       (run_fourKeygenComp s₀ sysF sysV sysA sysO TF TV TA TO BF BV BA BO H))
     hfslots (((le_max_left _ _).trans ((le_max_right _ _).trans (le_max_right _ _))).trans hslots)
     (hcpowA.trans hwidth) (by rw [hshapeA.hqueryPow]; omega) hwidth hAdvU hψ0 hQA hNvA attemptA
-  have hO := ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared s₀ sysO TO BO hshapeO hTO
+  have hO := ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared s₀ sysO TO BO hshapeO hTO
     (le_fourCircuitStepMax_4 BF BV BA BO)
     (le_fourCircuitChunkMax_4 sysF BF sysV BV sysA BA sysO BO)
     (le_fourCircuitRowMax_4 sysF sysV sysA sysO)
@@ -5073,14 +5221,14 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom6
     (fun hw => qromAggrLinkedCheckEnvConclusion_of_stepWitness hWf hStep hw)
 
 /-- **4-Circuit Full-Stack Single-Shared-QRO Concrete `64.0b`-per-term (`IxVm2p23` Frontend +
-`IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Hop4`, `BatchLogDegLE 23`) Shape-16 `Catalog` (`.ixc`)
+`IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Tiling2SingleShape`, `BatchLogDegLE 23`) Shape-16 `Catalog` (`.ixc`)
 Headline (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`, ZERO static `hk` on EP1!).** -/
-theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap
+theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
     {BF BV BA : BatchBounds}
     (hshapeF : IxVm2p23_4096ShShape sysF BF)
     (hshapeV : IxVm2p23_4096ShShape sysV BV)
     (hshapeA : Aggr2p22_16ShShape sysA BA)
-    (hshapeO : Ep1V6Hop4Shape sysO BO)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
       Ix.DynamicLink.LinkedCircuitEntry}
@@ -5108,14 +5256,14 @@ theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_vset_qrom6
     (fun hw => qromAggrCatalogConclusion_of_stepWitness hWf hStep hw)
 
 /-- **4-Circuit Full-Stack Single-Shared-QRO Concrete `64.0b`-per-term (`IxVm2p23` Frontend +
-`IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Hop4`, `BatchLogDegLE 23`) Shape-17 `DynamicLink` (DLC)
+`IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Tiling2SingleShape`, `BatchLogDegLE 23`) Shape-17 `DynamicLink` (DLC)
 Headline (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`, ZERO static `hk` on EP1!).** -/
-theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
+theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
     {BF BV BA : BatchBounds}
     (hshapeF : IxVm2p23_4096ShShape sysF BF)
     (hshapeV : IxVm2p23_4096ShShape sysV BV)
     (hshapeA : Aggr2p22_16ShShape sysA BA)
-    (hshapeO : Ep1V6Hop4Shape sysO BO)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
     {accepts : Ix.DynamicLink.TraceRelation}
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
@@ -5143,14 +5291,14 @@ theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_vset_q
     (fun hw => qromAggrDynamicLinkConclusion_of_stepWitness hDLTrace hw)
 
 /-- **4-Circuit Full-Stack Single-Shared-QRO Concrete `64.0b`-per-term (`IxVm2p23` Frontend +
-`IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Hop4`, `BatchLogDegLE 23`) Shape-18 Mode 1/3a `LinkedCheckEnv`
+`IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Tiling2SingleShape`, `BatchLogDegLE 23`) Shape-18 Mode 1/3a `LinkedCheckEnv`
 Headline (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`, ZERO static `hk` on EP1!).** -/
-theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
+theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
     {BF BV BA : BatchBounds}
     (hshapeF : IxVm2p23_4096ShShape sysF BF)
     (hshapeV : IxVm2p23_4096ShShape sysV BV)
     (hshapeA : Aggr2p22_16ShShape sysA BA)
-    (hshapeO : Ep1V6Hop4Shape sysO BO)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
       Ix.DynamicLink.LinkedCircuitEntry}
@@ -5470,15 +5618,15 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
       hfindO hresO hretO hfixedO hplainCO hTO hQO_acc hFBO⟩
 
 /-- **4-Circuit Full-Stack Single-Shared-QRO Concrete `64.0b`-per-term (`IxVm2p23` Frontend +
-`IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Hop4`, `BatchLogDegLE 23`) Zero-Loss `ShardedTopo` Headline:**
+`IxVm2p23` IxVM + `Aggr2p22` + `Ep1V6Tiling2SingleShape`, `BatchLogDegLE 23`) Zero-Loss `ShardedTopo` Headline:**
 ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`, ZERO static `hk` on EP1, ZERO factor-of-`(m + 1)`
 loss on `sysV`! -/
-theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
+theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
     {BF BV BA : BatchBounds}
     (hshapeF : IxVm2p23_4096ShShape sysF BF)
     (hshapeV : IxVm2p23_4096ShShape sysV BV)
     (hshapeA : Aggr2p22_16ShShape sysA BA)
-    (hshapeO : Ep1V6Hop4Shape sysO BO) :
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO) :
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
     let TF := FixedTables.fixedTrace sysF
       (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables
@@ -5702,7 +5850,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdere
       (run_fourKeygenComp s₀ sysF sysV sysA sysO TF TV TA TO BF BV BA BO H))
     hfslots (((le_max_left _ _).trans ((le_max_right _ _).trans (le_max_right _ _))).trans hslots)
     (hcpowA.trans hwidth) (by rw [hshapeA.hqueryPow]; omega) hwidth hAdvU hψ0 hQA hNvA attemptA
-  have hO := ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared s₀ sysO TO BO hshapeO hTO
+  have hO := ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared s₀ sysO TO BO hshapeO hTO
     (le_fourCircuitStepMax_4 BF BV BA BO)
     (le_fourCircuitChunkMax_4 sysF BF sysV BV sysA BA sysO BO)
     (le_fourCircuitRowMax_4 sysF sysV sysA sysO)
@@ -5945,10 +6093,10 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_check_no_False_VSet_qrom61_str
   exact ⟨hQO_acc, hQV_acc, dV, hclV, fun ⟨hMir, hConc⟩ =>
     hNot ⟨hMir, ixvmNoFalseRunCollision_of_compiledConclusion_VSet hΩ hConc hFalse⟩⟩
 
-/-- **2-Circuit Single-Shared-QRO Concrete `~63.5b` (`Ep1V6Hop4Shape + IxVm2p23_4096ShShape`,
+/-- **2-Circuit Single-Shared-QRO Concrete `~63.5b` (`Ep1V6Tiling2SingleShape + IxVm2p23_4096ShShape`,
 `BatchLogDegLE 23`) `CheckEnv` `no-False` + Constructive Bridge-Free `LeanTiling2V1` Option C:**
 Explicit consumer `IxVMNoFalseCheckEnvRunCollision` + `OuterTiling2NarrowMirrorLenientHolds`! -/
-theorem compiled_ixvm_ep1_v6hop4_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_withCap
+theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_withCap
     {BV : BatchBounds} (hshapeV : IxVm2p23_4096ShShape sysV BV)
     {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks} {BO : BatchBounds}
     (LO : OuterTiling2SingleLink sysO TO)
@@ -5960,7 +6108,7 @@ theorem compiled_ixvm_ep1_v6hop4_tiling2_single_checkEnv_no_False_VSet_qrom63_5_
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
-    (hshapeO : Ep1V6Hop4Shape sysO BO)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
     (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
@@ -6044,7 +6192,7 @@ theorem compiled_ixvm_ep1_v6hop4_tiling2_single_checkEnv_no_False_VSet_qrom63_5_
             (2 : ℝ) ^ 127) := by
   classical
   obtain ⟨hMod, hPin, hCl, hImp, hBound⟩ :=
-    compiled_ixvm_ep1_v6hop4_tiling2_single_narrow_qrom63_5_strict_withCap hΩ
+    compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap hΩ
       hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
       hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO hshapeV
@@ -6183,10 +6331,10 @@ theorem compiled_ixvm_two_run_ep1_balanced_tiling2_single_binding_check_no_False
   exact ⟨hQO_acc, hQB_acc, hQA_acc, dB, dA, hclB, hclA, fun ⟨hMir, hTwo⟩ =>
     hNot ⟨hMir, hTwo, ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet hΩ hTwo hFalse⟩⟩
 
-/-- **2-Circuit Three-Attempt Single-Shared-QRO Concrete `~63.5b` (`Ep1V6Hop4Shape +
+/-- **2-Circuit Three-Attempt Single-Shared-QRO Concrete `~63.5b` (`Ep1V6Tiling2SingleShape +
 IxVm2p23_4096ShShape`, `BatchLogDegLE 23`) Two-Run `Binding + CheckEnv` `no-False` + Constructive
 Bridge-Free `LeanTiling2V1` Option C (zero factor-of-2 loss on `sysV`!).** -/
-theorem compiled_ixvm_two_run_ep1_v6hop4_tiling2_single_binding_checkEnv_no_False_VSet_qrom63_5_strict_withCap
+theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_qrom63_5_strict_withCap
     {BV : BatchBounds} (hshapeV : IxVm2p23_4096ShShape sysV BV)
     {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks} {BO : BatchBounds}
     (LO : OuterTiling2SingleLink sysO TO)
@@ -6198,7 +6346,7 @@ theorem compiled_ixvm_two_run_ep1_v6hop4_tiling2_single_binding_checkEnv_no_Fals
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
-    (hshapeO : Ep1V6Hop4Shape sysO BO)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
     (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
@@ -6301,7 +6449,7 @@ theorem compiled_ixvm_two_run_ep1_v6hop4_tiling2_single_binding_checkEnv_no_Fals
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hMod, hPin, hCl, hImp, hBound⟩ :=
-    compiled_ixvm_two_run_ep1_v6hop4_tiling2_single_narrow_qrom63_5_strict_withCap hΩ
+    compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_strict_withCap hΩ
       hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
       hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO hshapeV
@@ -6871,10 +7019,10 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qro
   exact ⟨hQA_acc, hQV_acc, hQO_acc, aDig, bDig, dV, hclA, hclV, fun ⟨hCat, hConc, hMir⟩ =>
     hNot ⟨hCat, ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet hΩ hConc hFalse, hMir⟩⟩
 
-/-- **3-Key Single-Shared-QRO Concrete `64.0b`-per-term (`Aggr2p22 + IxVm2p23 + Ep1V6Hop4`,
+/-- **3-Key Single-Shared-QRO Concrete `64.0b`-per-term (`Aggr2p22 + IxVm2p23 + Ep1V6Tiling2SingleShape`,
 `BatchLogDegLE 23`) `IxVM + Aggr (DynamicLink DLC) + Constructive EP1` Explicit `CheckEnv`
 `no-False` Headline (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`!).** -/
-theorem compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_checkEnv_no_False_VSet_qrom64_strict_withCap
+theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet_qrom64_strict_withCap
     {BA BV : BatchBounds}
     (hshapeA : Aggr2p22_16ShShape sysA BA)
     (hshapeV : IxVm2p23_4096ShShape sysV BV)
@@ -6888,7 +7036,7 @@ theorem compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_checkEnv_no_Fal
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
-    (hshapeO : Ep1V6Hop4Shape sysO BO)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
     (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {accepts : Ix.DynamicLink.TraceRelation}
@@ -7000,7 +7148,7 @@ theorem compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_checkEnv_no_Fal
         (7 / 8 : ℝ) * (((Q + NvO + 2 * NTO + (NTA + NTV) : ℝ) / 2 ^ 64) ^ 2) := by
   classical
   obtain ⟨hMod, hPin, hBound⟩ :=
-    compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap hΩ
+    compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap hΩ
       hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
       hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       linkA unitA hEntryA hsysA hkeyA hplainCA hTA
@@ -7227,10 +7375,10 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
       hNot ⟨hFE, hFE.2.2.2.1 refClaim refRoleBytes refConstBytes rt falseAddr hFalse, hCat, hMir⟩⟩
 
 /-- **4-Circuit Full-Stack Single-Shared-QRO Concrete `64.0b`-per-term (`IxVm2p23 + IxVm2p23 +
-Aggr2p22 + Ep1V6Hop4`, `BatchLogDegLE 23`) Explicit `CheckEnv` `no-False` Headline:**
+Aggr2p22 + Ep1V6Tiling2SingleShape`, `BatchLogDegLE 23`) Explicit `CheckEnv` `no-False` Headline:**
 Explicitly extracts `IxVMNoFalseCheckEnvRunCollision` alongside `FrontendIxVMComposedConclusion`,
 `QromAggrCatalogConclusion`, and `OuterTiling2NarrowMirrorLenientHolds` over ONE shared QRO! -/
-theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_checkEnv_no_False_VSet_qrom64_strict_withCap
+theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qrom64_strict_withCap
     {rowCapF : Nat} {frontF : Front} {idxF : Nat}
     (cF : CertifiedFrontendLinkedBelow verifyElabIxonLitePure frontF idxF
       (fun d => (List.ofFn d).map .field))
@@ -7277,7 +7425,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_checkEnv_n
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
-    (hshapeO : Ep1V6Hop4Shape sysO BO)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
     (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
@@ -7421,7 +7569,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_checkEnv_n
         (7 / 8 : ℝ) * (((Q + NvO + 2 * NTO + NTF + NTV + NTA : ℝ) / 2 ^ 64) ^ 2) := by
   classical
   obtain ⟨hMod, hPinF, hClF, hImpF, hPinV, hClV, hImpV, hBound⟩ :=
-    compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap hΩ
+    compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap hΩ
       hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
       hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       cF hbudF hbF hexF hkF hsysF hdecF hkeyF hplainF hfixedF hrootF hpinF hDepthCapF hHfuelF hTF
@@ -7445,7 +7593,7 @@ end AggrNoFalse
 
 end ExplicitNoFalseQrom
 
-/-! ## Section 5: Explicit-Chain `k`-Hop (`compactFourHops = 4` & RC2 `maxAiurHops = 8`)
+/-! ## Section 5: Explicit-Chain `k`-Hop (`compactFourHops = 4` & `maxAiurHops = 8`)
     Single-Shared-QRO Headlines (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`) -/
 
 /-- Unified explicit-chain `k`-hop full-cap (`~61.5b`-per-term) single-shared-QRO conclusion
@@ -7549,7 +7697,7 @@ def MultiHopIxVMQrom61_5Conclusion
             ((NTV + ∑ i ∈ Finset.univ.erase j, NTO i : ℕ) : ℝ) : ℝ) ^ 2) / (2 : ℝ) ^ 123)
 
 /-- Unified explicit-chain `k`-hop concrete `64.0b`-per-term (`IxVm2p23_4096ShShape` + per-hop
-`Ep1V6Hop4Shape`, `BatchLogDegLE 23`) single-shared-QRO conclusion composing Compiled `IxVM`
+`Ep1V6Tiling2SingleShape`, `BatchLogDegLE 23`) single-shared-QRO conclusion composing Compiled `IxVM`
 (`VSet.{u}`) with an arbitrary `k`-hop constructive bridge-free `LeanTiling2V1` outer chain
 (`MultiHopNarrowMirrorHolds`) over ONE shared `MultiHopWithInnerSpongeQuery`. -/
 def MultiHopIxVMQrom64Conclusion
@@ -7652,7 +7800,7 @@ def MultiHopIxVMQrom64Conclusion
             ((NTV + ∑ i ∈ Finset.univ.erase j, NTO i : ℕ) : ℝ) : ℝ) / 2 ^ 64) ^ 2)
 
 /-- Unified explicit-chain `k`-hop concrete `64.0b`-per-term (`Aggr2p22 + IxVm2p23` + per-hop
-`Ep1V6Hop4Shape`, `BatchLogDegLE 23`) single-shared-QRO conclusion composing Compiled Aggregator
+`Ep1V6Tiling2SingleShape`, `BatchLogDegLE 23`) single-shared-QRO conclusion composing Compiled Aggregator
 (`AggrConcl`), Compiled `IxVM` (`VSet.{u}`), and an arbitrary `k`-hop constructive bridge-free
 `LeanTiling2V1` outer chain (`MultiHopNarrowMirrorHolds`) over ONE shared
 `MultiHopWithTwoInnerSpongeQuery` (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`!). -/
@@ -7977,7 +8125,7 @@ theorem compiled_ixvm_4hop_ep1_balanced_tiling2_single_qrom61_5_strict_withCap
     hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     compactFourHops LO prepO hmO hsrcO hfindO hresO hretO hfriO hadmO hpinOkO hmainOkO hplainCO hTO
 
-/-- **Concrete RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS = 8`) Explicit-Chain Single-Shared-QRO
+/-- **Concrete 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS = 8`) Explicit-Chain Single-Shared-QRO
 Full-Cap (`~61.5b`-per-term) Compiled `IxVM` + Constructive Bridge-Free `LeanTiling2V1` Headline.** -/
 theorem compiled_ixvm_8hop_ep1_balanced_tiling2_single_qrom61_5_strict_withCap
     {sysO : Fin maxAiurHops → System Goldilocks Digest}
@@ -8008,9 +8156,9 @@ theorem compiled_ixvm_8hop_ep1_balanced_tiling2_single_qrom61_5_strict_withCap
     maxAiurHops LO prepO hmO hsrcO hfindO hresO hretO hfriO hadmO hpinOkO hmainOkO hplainCO hTO
 
 /-- **Arbitrary `k`-Hop Explicit-Chain Single-Shared-QRO Concrete `64.0b`-per-term (`IxVm2p23` +
-per-hop `Ep1V6Hop4Shape`, `BatchLogDegLE 23`) Compiled `IxVM` + Constructive `LeanTiling2V1`:**
+per-hop `Ep1V6Tiling2SingleShape`, `BatchLogDegLE 23`) Compiled `IxVM` + Constructive `LeanTiling2V1`:**
 ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`, ZERO static `hk` on EP1! -/
-theorem compiled_ixvm_multihop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
+theorem compiled_ixvm_multihop_ep1_tiling2_single_qrom64_strict_withCap
     {BV : BatchBounds} (hshapeV : IxVm2p23_4096ShShape sysV BV)
     (k : ℕ) {sysO : Fin k → System Goldilocks Digest}
     {TO : Fin k → FixedTrace Goldilocks} {BO : Fin k → BatchBounds}
@@ -8023,7 +8171,7 @@ theorem compiled_ixvm_multihop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : ∀ j, tiling2RetainedOkB retainedNamesRec (LO j).base = true)
-    (hshapeO : ∀ j : Fin k, Ep1V6Hop4Shape (sysO j) (BO j))
+    (hshapeO : ∀ j : Fin k, Ep1V6Tiling2SingleShape (sysO j) (BO j))
     (hplainCO : ∀ j : Fin k, CertiFri.Stark.Admissible.constraintsPlainOk (sysO j) = true)
     (hTO : ∀ j : Fin k, fixedTraceOk (sysO j) (TO j) = true) :
     MultiHopIxVMQrom64Conclusion (rowCapV := rowCapV) (lV := lV) hΩ
@@ -8072,7 +8220,7 @@ theorem compiled_ixvm_multihop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
             ((fixedRootQueries starkModel sysV TV +
               ∑ i ∈ Finset.univ.erase j, fixedRootQueries starkModel (sysO i) (TO i) : ℕ) : ℝ) : ℝ) /
             2 ^ 64) ^ 2) := fun j =>
-    ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared s₀ (sysO j) (TO j) (BO j) (hshapeO j) (hTO j)
+    ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared s₀ (sysO j) (TO j) (BO j) (hshapeO j) (hTO j)
       (le_multiHopInnerStepMax_hop BV BO j)
       (le_multiHopInnerChunkMax_hop sysV BV sysO BO j)
       (le_multiHopInnerRowMax_hop sysV sysO j)
@@ -8108,8 +8256,8 @@ theorem compiled_ixvm_multihop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
       (hQO_acc j).1 (hFBO j)⟩
 
 /-- **Concrete 4-Hop (`compactFourHops = 4`) Explicit-Chain Single-Shared-QRO Concrete
-`64.0b`-per-term (`IxVm2p23` + 4× `Ep1V6Hop4Shape`) Compiled `IxVM` + `LeanTiling2V1` Headline.** -/
-theorem compiled_ixvm_4hop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
+`64.0b`-per-term (`IxVm2p23` + 4× `Ep1V6Tiling2SingleShape`) Compiled `IxVM` + `LeanTiling2V1` Headline.** -/
+theorem compiled_ixvm_4hop_ep1_tiling2_single_qrom64_strict_withCap
     {BV : BatchBounds} (hshapeV : IxVm2p23_4096ShShape sysV BV)
     {sysO : Fin compactFourHops → System Goldilocks Digest}
     {TO : Fin compactFourHops → FixedTrace Goldilocks}
@@ -8123,20 +8271,20 @@ theorem compiled_ixvm_4hop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : ∀ j, tiling2RetainedOkB retainedNamesRec (LO j).base = true)
-    (hshapeO : ∀ j, Ep1V6Hop4Shape (sysO j) (BO j))
+    (hshapeO : ∀ j, Ep1V6Tiling2SingleShape (sysO j) (BO j))
     (hplainCO : ∀ j, CertiFri.Stark.Admissible.constraintsPlainOk (sysO j) = true)
     (hTO : ∀ j, fixedTraceOk (sysO j) (TO j) = true) :
     MultiHopIxVMQrom64Conclusion (rowCapV := rowCapV) (lV := lV) hΩ
       certV exV entryIdxV keyV sysV BV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV compactFourHops sysO TO BO (fun j => (LO j).base) :=
-  compiled_ixvm_multihop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap hΩ
+  compiled_ixvm_multihop_ep1_tiling2_single_qrom64_strict_withCap hΩ
     hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
     hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     hshapeV compactFourHops LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO
 
-/-- **Concrete RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS = 8`) Explicit-Chain Single-Shared-QRO
-Concrete `64.0b`-per-term (`IxVm2p23` + 8× `Ep1V6Hop4Shape`) Compiled `IxVM` + `LeanTiling2V1`:** -/
-theorem compiled_ixvm_8hop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
+/-- **Concrete 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS = 8`) Explicit-Chain Single-Shared-QRO
+Concrete `64.0b`-per-term (`IxVm2p23` + 8× `Ep1V6Tiling2SingleShape`) Compiled `IxVM` + `LeanTiling2V1`:** -/
+theorem compiled_ixvm_8hop_ep1_tiling2_single_qrom64_strict_withCap
     {BV : BatchBounds} (hshapeV : IxVm2p23_4096ShShape sysV BV)
     {sysO : Fin maxAiurHops → System Goldilocks Digest}
     {TO : Fin maxAiurHops → FixedTrace Goldilocks}
@@ -8150,13 +8298,13 @@ theorem compiled_ixvm_8hop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : ∀ j, tiling2RetainedOkB retainedNamesRec (LO j).base = true)
-    (hshapeO : ∀ j, Ep1V6Hop4Shape (sysO j) (BO j))
+    (hshapeO : ∀ j, Ep1V6Tiling2SingleShape (sysO j) (BO j))
     (hplainCO : ∀ j, CertiFri.Stark.Admissible.constraintsPlainOk (sysO j) = true)
     (hTO : ∀ j, fixedTraceOk (sysO j) (TO j) = true) :
     MultiHopIxVMQrom64Conclusion (rowCapV := rowCapV) (lV := lV) hΩ
       certV exV entryIdxV keyV sysV BV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV maxAiurHops sysO TO BO (fun j => (LO j).base) :=
-  compiled_ixvm_multihop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap hΩ
+  compiled_ixvm_multihop_ep1_tiling2_single_qrom64_strict_withCap hΩ
     hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
     hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     hshapeV maxAiurHops LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO
@@ -8191,7 +8339,7 @@ private theorem multihop_aggr_ixvm_qrom64_core
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : ∀ j, tiling2RetainedOkB retainedNamesRec (LO j).base = true)
-    (hshapeO : ∀ j : Fin k, Ep1V6Hop4Shape (sysO j) (BO j))
+    (hshapeO : ∀ j : Fin k, Ep1V6Tiling2SingleShape (sysO j) (BO j))
     (hplainCO : ∀ j : Fin k, CertiFri.Stark.Admissible.constraintsPlainOk (sysO j) = true)
     (hTO : ∀ j : Fin k, fixedTraceOk (sysO j) (TO j) = true)
     {AggrConcl : Digest8 → Digest8 → Prop}
@@ -8262,7 +8410,7 @@ private theorem multihop_aggr_ixvm_qrom64_core
             ((fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysV TV +
               ∑ i ∈ Finset.univ.erase j, fixedRootQueries starkModel (sysO i) (TO i) : ℕ) : ℝ) : ℝ) /
             2 ^ 64) ^ 2) := fun j =>
-    ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared s₀ (sysO j) (TO j) (BO j) (hshapeO j) (hTO j)
+    ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared s₀ (sysO j) (TO j) (BO j) (hshapeO j) (hTO j)
       (le_multiHopTwoInnerStepMax_hop BA BV BO j)
       (le_multiHopTwoInnerChunkMax_hop sysA BA sysV BV sysO BO j)
       (le_multiHopTwoInnerRowMax_hop sysA sysV sysO j)
@@ -8311,7 +8459,7 @@ private theorem multihop_aggr_ixvm_qrom64_core
 /-- **Arbitrary `k`-Hop Explicit-Chain Single-Shared-QRO Concrete `64.0b`-per-term Shape-16
 `Catalog` (`.ixc`) + Compiled `IxVM` + Constructive `LeanTiling2V1` Headline (ZERO
 `ChildKnowledgeAfter`, ZERO `MirrorBridge`!).** -/
-theorem compiled_ixvm_aggr_multihop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap
+theorem compiled_ixvm_aggr_multihop_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
     (k : ℕ) {sysO : Fin k → System Goldilocks Digest}
     {TO : Fin k → FixedTrace Goldilocks} {BO : Fin k → BatchBounds}
     (LO : (j : Fin k) → OuterTiling2SingleLink (sysO j) (TO j))
@@ -8323,7 +8471,7 @@ theorem compiled_ixvm_aggr_multihop_ep1_v6hop4_tiling2_single_catalog_vset_qrom6
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : ∀ j, tiling2RetainedOkB retainedNamesRec (LO j).base = true)
-    (hshapeO : ∀ j : Fin k, Ep1V6Hop4Shape (sysO j) (BO j))
+    (hshapeO : ∀ j : Fin k, Ep1V6Tiling2SingleShape (sysO j) (BO j))
     (hplainCO : ∀ j : Fin k, CertiFri.Stark.Admissible.constraintsPlainOk (sysO j) = true)
     (hTO : ∀ j : Fin k, fixedTraceOk (sysO j) (TO j) = true)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
@@ -8347,9 +8495,9 @@ theorem compiled_ixvm_aggr_multihop_ep1_v6hop4_tiling2_single_catalog_vset_qrom6
     k LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO
     (fun hw => qromAggrCatalogConclusion_of_stepWitness hWf hStep hw)
 
-/-- **Concrete RC2 8-Hop (`maxAiurHops = 8`) Explicit-Chain Single-Shared-QRO Concrete
+/-- **Concrete 8-Hop (`maxAiurHops = 8`) Explicit-Chain Single-Shared-QRO Concrete
 `64.0b`-per-term Shape-16 `Catalog` (`.ixc`) + Compiled `IxVM` + Constructive `LeanTiling2V1`:** -/
-theorem compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap
+theorem compiled_ixvm_aggr_8hop_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
     {sysO : Fin maxAiurHops → System Goldilocks Digest}
     {TO : Fin maxAiurHops → FixedTrace Goldilocks}
     {BO : Fin maxAiurHops → BatchBounds}
@@ -8362,7 +8510,7 @@ theorem compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_st
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : ∀ j, tiling2RetainedOkB retainedNamesRec (LO j).base = true)
-    (hshapeO : ∀ j, Ep1V6Hop4Shape (sysO j) (BO j))
+    (hshapeO : ∀ j, Ep1V6Tiling2SingleShape (sysO j) (BO j))
     (hplainCO : ∀ j, CertiFri.Stark.Admissible.constraintsPlainOk (sysO j) = true)
     (hTO : ∀ j, fixedTraceOk (sysO j) (TO j) = true)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
@@ -8380,15 +8528,15 @@ theorem compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_st
       pinnedPkgDigestV pinnedVkDigestV kA sysA TA BA idxA maxAiurHops sysO TO BO
       (fun j => (LO j).base)
       (QromAggrCatalogConclusion sem batchClaim ValidElem sourceA entryA) :=
-  compiled_ixvm_aggr_multihop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap hΩ
+  compiled_ixvm_aggr_multihop_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap hΩ
     hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
     hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     linkA unitA hEntryA hsysA hkeyA hplainCA hTA hshapeA hshapeV
     maxAiurHops LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO hWf hStep
 
-/-- **Concrete RC2 8-Hop (`maxAiurHops = 8`) Explicit-Chain Single-Shared-QRO Concrete
+/-- **Concrete 8-Hop (`maxAiurHops = 8`) Explicit-Chain Single-Shared-QRO Concrete
 `64.0b`-per-term Shape-17 `DynamicLink` (DLC) + Compiled `IxVM` + Constructive `LeanTiling2V1`:** -/
-theorem compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
+theorem compiled_ixvm_aggr_8hop_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
     {sysO : Fin maxAiurHops → System Goldilocks Digest}
     {TO : Fin maxAiurHops → FixedTrace Goldilocks}
     {BO : Fin maxAiurHops → BatchBounds}
@@ -8401,7 +8549,7 @@ theorem compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom6
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : ∀ j, tiling2RetainedOkB retainedNamesRec (LO j).base = true)
-    (hshapeO : ∀ j, Ep1V6Hop4Shape (sysO j) (BO j))
+    (hshapeO : ∀ j, Ep1V6Tiling2SingleShape (sysO j) (BO j))
     (hplainCO : ∀ j, CertiFri.Stark.Admissible.constraintsPlainOk (sysO j) = true)
     (hTO : ∀ j, fixedTraceOk (sysO j) (TO j) = true)
     {accepts : Ix.DynamicLink.TraceRelation}
@@ -8425,9 +8573,9 @@ theorem compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom6
     maxAiurHops LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO
     (fun hw => qromAggrDynamicLinkConclusion_of_stepWitness hDLTrace hw)
 
-/-- **Concrete RC2 8-Hop (`maxAiurHops = 8`) Explicit-Chain Single-Shared-QRO Concrete
+/-- **Concrete 8-Hop (`maxAiurHops = 8`) Explicit-Chain Single-Shared-QRO Concrete
 `64.0b`-per-term Shape-18 Mode 1/3a `LinkedCheckEnv` + Compiled `IxVM` + `LeanTiling2V1`:** -/
-theorem compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
+theorem compiled_ixvm_aggr_8hop_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
     {sysO : Fin maxAiurHops → System Goldilocks Digest}
     {TO : Fin maxAiurHops → FixedTrace Goldilocks}
     {BO : Fin maxAiurHops → BatchBounds}
@@ -8440,7 +8588,7 @@ theorem compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qr
     (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : ∀ j, tiling2RetainedOkB retainedNamesRec (LO j).base = true)
-    (hshapeO : ∀ j, Ep1V6Hop4Shape (sysO j) (BO j))
+    (hshapeO : ∀ j, Ep1V6Tiling2SingleShape (sysO j) (BO j))
     (hplainCO : ∀ j, CertiFri.Stark.Admissible.constraintsPlainOk (sysO j) = true)
     (hTO : ∀ j, fixedTraceOk (sysO j) (TO j) = true)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
@@ -8487,9 +8635,17 @@ end ExplicitMultiHopQrom
 #guard_msgs (whitespace := lax) in
 #print axioms ep1Balanced_fixedKeygenFieldBase_stdQro61_5_shared_many
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared_many' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.ep1Balanced_fixedKeygenFieldBase_stdQro64_shared_many' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms ep1V6Hop4_fixedKeygenFieldBase_stdQro64_shared_many
+#print axioms ep1Balanced_fixedKeygenFieldBase_stdQro64_shared_many
+
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared_many' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared_many
+
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.ep1Tiling2Mixed_fixedKeygenFieldBase_stdQro64_shared_many' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1Tiling2Mixed_fixedKeygenFieldBase_stdQro64_shared_many
 
 /-- info: 'Refine.H3.CompiledIxVMFullQrom.shardedPartitionGluedOutcome_of_compiledConclusions_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -8515,9 +8671,9 @@ end ExplicitMultiHopQrom
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom61_5_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
+#print axioms compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
 
 /-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom61_5_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -8531,41 +8687,41 @@ end ExplicitMultiHopQrom
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_frontend_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom61_5_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap
+#print axioms compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
+#print axioms compiled_frontend_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
+#print axioms compiled_frontend_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
 
 /-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom61_5_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom61_5_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
+#print axioms compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
 
 /-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_ep1_balanced_tiling2_single_check_no_False_VSet_qrom61_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_ep1_balanced_tiling2_single_check_no_False_VSet_qrom61_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_ep1_v6hop4_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_ep1_v6hop4_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_withCap
+#print axioms compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_withCap
 
 /-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_two_run_ep1_balanced_tiling2_single_binding_check_no_False_VSet_qrom61_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_two_run_ep1_balanced_tiling2_single_binding_check_no_False_VSet_qrom61_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_two_run_ep1_v6hop4_tiling2_single_binding_checkEnv_no_False_VSet_qrom63_5_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_qrom63_5_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_two_run_ep1_v6hop4_tiling2_single_binding_checkEnv_no_False_VSet_qrom63_5_strict_withCap
+#print axioms compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_qrom63_5_strict_withCap
 
 /-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_catalog_binding_checkEnv_no_False_VSet_qrom61_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -8583,17 +8739,17 @@ end ExplicitMultiHopQrom
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qrom61_5_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_checkEnv_no_False_VSet_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_aggr_ep1_v6hop4_tiling2_single_dynamicLink_checkEnv_no_False_VSet_qrom64_strict_withCap
+#print axioms compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet_qrom64_strict_withCap
 
 /-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qrom61_5_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qrom61_5_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_checkEnv_no_False_VSet_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_frontend_ixvm_aggr_ep1_v6hop4_tiling2_single_catalog_checkEnv_no_False_VSet_qrom64_strict_withCap
+#print axioms compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qrom64_strict_withCap
 
 /-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_multihop_ep1_balanced_tiling2_single_qrom61_5_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -8607,32 +8763,32 @@ end ExplicitMultiHopQrom
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_8hop_ep1_balanced_tiling2_single_qrom61_5_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_multihop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_multihop_ep1_tiling2_single_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_multihop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
+#print axioms compiled_ixvm_multihop_ep1_tiling2_single_qrom64_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_4hop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_4hop_ep1_tiling2_single_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_4hop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
+#print axioms compiled_ixvm_4hop_ep1_tiling2_single_qrom64_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_8hop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_8hop_ep1_tiling2_single_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_8hop_ep1_v6hop4_tiling2_single_qrom64_strict_withCap
+#print axioms compiled_ixvm_8hop_ep1_tiling2_single_qrom64_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_multihop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_multihop_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_aggr_multihop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap
+#print axioms compiled_ixvm_aggr_multihop_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_catalog_vset_qrom64_strict_withCap
+#print axioms compiled_ixvm_aggr_8hop_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
+#print axioms compiled_ixvm_aggr_8hop_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
 
-/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_aggr_8hop_ep1_v6hop4_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
+#print axioms compiled_ixvm_aggr_8hop_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
 
 end Refine.H3.CompiledIxVMFullQrom

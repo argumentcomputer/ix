@@ -438,10 +438,8 @@ pub fn check_pin_bytes_with_policy(
   if policy == PinPolicy::CertifiedIxvm {
     match entry.as_deref() {
       None => mismatches.push("entry: missing required IxVM entrypoint".into()),
-      Some(got) if got != crate::IXVM_ENTRY => mismatches.push(format!(
-        "entry: expected {:?}, pin {got:?}",
-        crate::IXVM_ENTRY,
-      )),
+      Some(got) if got != crate::IXVM_ENTRY => mismatches
+        .push(format!("entry: expected {:?}, pin {got:?}", crate::IXVM_ENTRY,)),
       Some(_) => {},
     }
     if certified_build != Some(true) {
@@ -487,7 +485,8 @@ pub fn check_pin_bytes_with_policy(
         "inlined_fn_count: missing required S8-04 clock-bound parameter".into(),
       ),
       Some(0) => mismatches.push(
-        "inlined_fn_count: must be >= 1 (0 zeroes the S8-04 clock slope)".into(),
+        "inlined_fn_count: must be >= 1 (0 zeroes the S8-04 clock slope)"
+          .into(),
       ),
       Some(_) => {},
     }
@@ -643,26 +642,26 @@ pub fn check_pin_bytes_with_policy(
   if !mismatches.is_empty() {
     return Err(format!("pin {pin_label} refused: {}", mismatches.join("; ")));
   }
-    Ok(PinReport {
-      pin: pin_label.to_owned(),
-      format: format.to_owned(),
-      entry,
-      package_blake3: package_pin.to_string(),
-      program_blake3: program_pin.to_string(),
-      vk_blake3: vk_pin.map(|d| d.to_string()),
-      entry_index,
-      certified_build,
-      certified_artifact,
-      params_entry,
-      const_fold,
-      inline_fuse,
-      fuel_erase_min,
-      row_cap,
-      static_hfuel_ok,
-      vectorized,
-      certified_policy_enforced: policy == PinPolicy::CertifiedIxvm,
-      checked: true,
-    })
+  Ok(PinReport {
+    pin: pin_label.to_owned(),
+    format: format.to_owned(),
+    entry,
+    package_blake3: package_pin.to_string(),
+    program_blake3: program_pin.to_string(),
+    vk_blake3: vk_pin.map(|d| d.to_string()),
+    entry_index,
+    certified_build,
+    certified_artifact,
+    params_entry,
+    const_fold,
+    inline_fuse,
+    fuel_erase_min,
+    row_cap,
+    static_hfuel_ok,
+    vectorized,
+    certified_policy_enforced: policy == PinPolicy::CertifiedIxvm,
+    checked: true,
+  })
 }
 
 #[cfg(feature = "stark")]
@@ -1392,10 +1391,9 @@ mod tests {
       assert!(!report.certified_policy_enforced);
     }
     // Out-of-range row_cap (0 or > 2^39) fails closed under BOTH policies.
-    for (label, bad_rc) in [
-      ("row_cap=0", 0u64),
-      ("row_cap=2^39+1", GOLDILOCKS_MAX_ROW_CAP + 1),
-    ] {
+    for (label, bad_rc) in
+      [("row_cap=0", 0u64), ("row_cap=2^39+1", GOLDILOCKS_MAX_ROW_CAP + 1)]
+    {
       let mut bad = base.clone();
       bad["row_cap"] = json!(bad_rc);
       let bytes = serde_json::to_vec(&bad).unwrap();
@@ -1646,9 +1644,8 @@ mod tests {
     let plan = TracePlan::new(&checked, trace).unwrap();
     let backend =
       Backend::for_batch_on_device(&plan, Parameters::default(), None).unwrap();
-    let vk =
-      VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap())
-        .unwrap();
+    let vk = VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap())
+      .unwrap();
     let weights = circuit_row_weights(&vk.system().circuits);
     assert_eq!(weights, vec![1, 8]);
 
@@ -1669,7 +1666,8 @@ mod tests {
       .unwrap();
     let rows = batch_proof_trace_rows(&vk, &batch).unwrap();
     assert_eq!(rows, 9);
-    let err = check_proof_row_cap_weighted(&weights, &batch, Some(8)).unwrap_err();
+    let err =
+      check_proof_row_cap_weighted(&weights, &batch, Some(8)).unwrap_err();
     assert!(err.contains("S8-04 row_cap refused"), "{err}");
   }
 

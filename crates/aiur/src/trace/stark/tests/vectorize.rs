@@ -241,8 +241,10 @@ fn vectorized_layout_validation_fails_closed() {
 
   // Maximum permitted lane count (`K = MAX_VECTORIZE_LANES = 16`) is accepted.
   let mut k16 = base.clone();
-  k16.vectorized =
-    vec![VectorizedChip { chip: "root".into(), lanes: crate::trace::MAX_VECTORIZE_LANES }];
+  k16.vectorized = vec![VectorizedChip {
+    chip: "root".into(),
+    lanes: crate::trace::MAX_VECTORIZE_LANES,
+  }];
   let k16_layout = TracePlan::new(&program, k16).unwrap().layout().unwrap();
   assert_eq!(k16_layout.placements[0].lanes, 16);
 
@@ -311,8 +313,7 @@ fn wide_outer_weights_vectorized_function_chips() {
     keep_prover_key: false,
     enforce_security_floor: false,
   };
-  let outer = wide::WideOuterBackend::from_plan_standalone(&plan, cfg)
-    .unwrap();
+  let outer = wide::WideOuterBackend::from_plan_standalone(&plan, cfg).unwrap();
   assert_eq!(outer.circuit_row_weight(0), 2);
   assert_eq!(outer.circuit_row_weight(1), 16);
 }

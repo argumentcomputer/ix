@@ -1,9 +1,11 @@
 //! A batch system whose circuits are the Lean exporter's (`wide_export`,
-//! `docs/aiur-template-lean-plan.md` §8, "`wide_export` options"), read
+//! `docs/archive/aiur-template-lean-plan.md` §8, "`wide_export` options"), read
 //! literally from its layout and fixed matrices: single chips
 //! (`IChip.lower`), trace groups (`Grouped.lowerGroup`), the compiler-layout
 //! map tables (`map_layout: "shared"`) and the `romCircuit` ROM tables, in
 //! that order. The key, prover and verifier come from these circuits only.
+//! Proving uses streaming Stage-1 commitment (`prove_stage_1_streaming`) with
+//! optional disk-backed LDE spilling (`with_disk_spill` / `set_spill_dir`).
 //!
 //! Witness generation stays in [`Backend`], which this module uses as a
 //! prover-side row generator: its stage-one traces are permuted into the
@@ -15,10 +17,8 @@
 //! [`WideBackend::cross_check`] compares the exported circuits with the
 //! [`Backend`]'s own lowering at pseudo-random points.
 use super::{
-  batch, build_system, check_system_shape,
-  tables::pair_lookups,
-  witness::LookupPlan,
-  *,
+  batch, build_system, check_system_shape, tables::pair_lookups,
+  witness::LookupPlan, *,
 };
 use crate::trace::FunctionCircuit;
 use multi_stark::{
@@ -1240,11 +1240,8 @@ impl WideOuterSystem {
     )?;
     let blowup = 1usize << config.commitment.log_blowup;
     let device = if config.keep_prover_key { config.device } else { None };
-    let spill_dir = if config.keep_prover_key {
-      config.spill_dir.clone()
-    } else {
-      None
-    };
+    let spill_dir =
+      if config.keep_prover_key { config.spill_dir.clone() } else { None };
     let fixed: Vec<(usize, RowMajorMatrix<Val>)> = inputs
       .iter()
       .enumerate()
@@ -2021,10 +2018,13 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     }
     match &self.rows {
       OuterRowGen::Exported { rust, sources, .. } => {
-        let rust_w = batch::circuit_row_weight(&rust.system.circuits[sources[ci].ci()]);
+        let rust_w =
+          batch::circuit_row_weight(&rust.system.circuits[sources[ci].ci()]);
         rust_w.max(batch::circuit_row_weight(circuit))
       },
-      OuterRowGen::Standalone { members, tables, rom, circuit_lanes, .. } => {
+      OuterRowGen::Standalone {
+        members, tables, rom, circuit_lanes, ..
+      } => {
         let rom_start = members.len() + tables.len();
         let meta_weight = if ci < members.len() {
           circuit_lanes[ci] as u64

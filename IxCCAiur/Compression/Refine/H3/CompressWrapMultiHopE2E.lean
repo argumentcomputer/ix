@@ -1,11 +1,13 @@
 import IxCCAiur.Compression.Refine.H3.ConstructiveMultiHopAllShapesE2E
 import IxCCAiur.Compression.Refine.H3.FrontendMultiHopE2E
+import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowCompressWrapRefines
+import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowFixedHopRefines
 import Ix.Cert.MultiStarkRefinement.WireDeserialize
 
 /-!
 # Shipped `"ix/compress-wrap/v1\0"` Statement-Root Multi-Hop `LeanTiling2V1` 3-Stage & 4-Stage E2E (`Refine.H3.CompressWrapMultiHopE2E`)
 
-Closes the shipped multi-hop (`hops ≥ 2`, `4`-hop, and RC2 `MAX_AIUR_HOPS = 8`) statement-root
+Closes the shipped multi-hop (`hops ≥ 2`, `4`-hop, and `MAX_AIUR_HOPS = 8`) statement-root
 chaining layer for `MultiStark.StarkShrinkNarrow.compressWrapProgram` (`CompressWrap::verify_root`)
 and `MultiStark.StarkShrinkNarrow.FixedHopKey.program` (`FixedHop::verify_root`) over **ONE shared
 lazily sampled `ByteAns` random oracle**, with ZERO `OuterTiling2{Single,Mixed}MirrorBridge`
@@ -13,19 +15,22 @@ hypotheses!
 
 ## Architecture & Plug-In Design
 1. **Section 1 — Canonical `"ix/compress-wrap/v1\0"` Statement-Root Mirror, `OuterCompact` Parity
-   Bridges, & Deterministic `k`-Hop Chaining (`15` public theorems):**
-   - `zeroDigest8`, `compressWrapStmtDigest`, `CompressWrapMirrorLenient`,
-     `CompressWrapMirrorByDigests`, and `compressWrapMirrorLenient_iff_byDigests` (exact
-     equivalence between `StarkWire.computeStatementDigest` and `packDigest8 ∘ Address.blake3Pure`
-     on `"ix/compress-wrap/v1\0" || kd || cd` + `RecursionEntryMirrorLenient`).
+   Bridges, Concrete `NarrowCW`/`NarrowFixedHop` Providers, & Deterministic `k`-Hop Chaining (`18` public theorems):**
+   - `zeroDigest8`, `compressWrapStmtDigest`, `CompressWrapMirrorLenient` (deduplicated alias of
+     `Refine.Outer.CompressWrapMirrorLenient`), `CompressWrapMirrorByDigests`, and
+     `compressWrapMirrorLenient_iff_byDigests` (exact equivalence between
+     `StarkWire.computeStatementDigest` and `packDigest8 ∘ Address.blake3Pure` on
+     `"ix/compress-wrap/v1\0" || kd || cd` + `RecursionEntryMirrorLenient`).
    - `compressWrapStatementArgs_map_fp`: exact word-for-word parity between shipped
      `Ix.Cert.MultiStark.OuterCompact.compressWrapStatementArgs` and
      `[digestValue zeroDigest8, digestValue (compressWrapStmtDigest vkDig cb)]`.
-   - `StatementRootMirrorProvider` (plus `.ofByDigests`): polymorphic over ANY prepared
-     `Aiur.Modules.Program Fp`, entrypoint `extName`, and retained function list `retained`,
-     plugging directly into BOTH `CompressWrap::verify_root` and `FixedHop::verify_root` (even
-     mixing them inside the same multi-hop chain!) under both Option C (`SingleCircuit`) and
-     Option B (`MixedCompact`) via `outerTiling2{Single,Mixed}SourceObsHolds_to_compressWrap_lenient`.
+   - `StatementRootMirrorProvider` (plus `.ofByDigests`) AND concrete shipped instances
+     `StatementRootMirrorProvider.ofNarrowCW` (from `Refine.Outer.NarrowCW.Matches`),
+     `StatementRootMirrorProvider.ofNarrowFixedHop` / `ofNarrowFixedHop_rec` (from
+     `Refine.Outer.NarrowFixedHop.Matches`): wiring BOTH shipped `CompressWrap::verify_root` and
+     `FixedHop::verify_root` (even mixing them inside the same multi-hop chain!) under both Option C
+     (`SingleCircuit`) and Option B (`MixedCompact`) via
+     `outerTiling2{Single,Mixed}SourceObsHolds_to_compressWrap_lenient`.
    - `outerHopPinClaimsBytes`, `chainHopStatementsChecked_step_eq`,
      `chainHopStatementsChecked_ofFn_eq`, `tiling2ExpectedArgs_ofFn_eq`,
      `compressWrapMultiHopMirror_chain_lenient`, `compressWrapMultiHopMirror_chain_of_hopPins`,
@@ -33,12 +38,15 @@ hypotheses!
      `compressWrapMultiHopMirror_chain_innerRoot`: deterministic `k`-hop unchaining directly aligned
      with `OuterCompact.chainHopStatementsChecked` and `OuterCompact.tiling2ExpectedArgs` down to
      inner `IXAGGR2` `(innerVk, innerClaims)` up to a concrete 256-bit BLAKE3 collision.
-2. **Section 2 — Constructive Statement-Root Per-Hop Packages (`5` public theorems):**
+2. **Section 2 — Constructive Statement-Root Per-Hop Packages & Concrete Shipped Hops (`7` public theorems):**
    - `CompressWrapSingleTransparentHop`, `CompressWrapMixedStrictTransparentHop`,
      `CompressWrapSingleZkPinnedVkHop`, `CompressWrapMixedStrictZkPinnedVkHop`, and unified
      `CompressWrapNarrowHop` supporting heterogeneous per-hop entrypoints
      (`CompressWrap::verify_root` + `FixedHop::verify_root`) AND heterogeneous per-hop modes
      (transparent & pinned-VK `--stark-zk`, Option B strict & Option C).
+   - `ShippedOuterProgram` (`narrowCW` | `narrowFixedHop`) and `ShippedCompressWrapHop`
+     (carrying ZERO abstract `StatementRootMirrorProvider`, wired directly from `NarrowCW.Matches`
+     and `NarrowFixedHop.Matches` via `ShippedOuterProgram.provider` and `ShippedCompressWrapHop.toBound`).
 3. **Section 3 — Inner-Agnostic 3-Stage & 4-Stage Shared-Oracle Master Combinators (`6` public
    theorems):**
    - 3-stage: `compressWrap_threeStage_multihop_{transparent,heterogeneous,zk}_pcd_compose`
@@ -47,16 +55,20 @@ hypotheses!
    - 4-stage: `compressWrap_fourStage_multihop_{transparent,heterogeneous,zk}_pcd_compose`
      (`124 + 124 + 123 → 123 / 122` bits transparent with zero bit loss;
      `124 + 123.7 + 123 → 123 / 121` bits heterogeneous & pure pinned-VK ZK with zero `WO`).
-4. **Section 4 — Complete 3-Stage `CompressWrap`/`FixedHop` Multi-Hop E2E Matrix (`72` capstones):**
+4. **Section 4 — Complete 3-Stage `CompressWrap`/`FixedHop` Multi-Hop E2E Matrix (`74` capstones):**
    `4` production root shapes (`catalog`, `dynamicLink`, `linkedCheckEnv`, `sharded_topoOrdered`)
    × `2` production aggregators (`handwritten_aggr`, `fixed_ixvm_aggr`) × `3` hop depths
-   (`multihop`, `4hop` `compactFourHops = 4`, RC2 `8hop` `maxAiurHops = 8`) × `3` chain modes
-   (`transparent`, `zk_pinnedVk`, `heterogeneous`).
+   (`multihop`, `4hop` `compactFourHops = 4`, `8hop` `maxAiurHops = 8`) × `3` chain modes
+   (`transparent`, `zk_pinnedVk`, `heterogeneous`), plus concrete `ShippedCompressWrapHop`
+   (`NarrowCW`/`NarrowFixedHop`, ZERO abstract provider) `multihop` & `8hop` capstones.
 5. **Section 5 — Complete 4-Stage `Frontend → IxonLite → Compiled IxVM → Aggregation → CompressWrap`
-   Multi-Hop E2E Matrix (`72` capstones):**
-   Exact same `4 × 2 × 3 × 3 = 72` symmetric matrix lifted end-to-end from `verifyElabIxonLitePure`.
+   Multi-Hop E2E Matrix (`79` capstones):**
+   Exact same `4 × 2 × 3 × 3 = 72` symmetric matrix lifted end-to-end from `verifyElabIxonLitePure`,
+   plus `7` concrete `ShippedCompressWrapHop` (`NarrowCW`/`NarrowFixedHop`, ZERO abstract provider)
+   multi-hop & `8hop` capstones across `linkedCheckEnv` and `sharded_topoOrdered` (`handwritten_aggr`
+   and `fixed_ixvm_aggr`, heterogeneous & transparent 122-bit).
 6. **Section 6 — Mechanical `#guard_msgs (whitespace := lax) in #print axioms` Fences:**
-   `170/170` 1-to-1 locks strictly `[propext, Classical.choice, Quot.sound]`.
+   `185` 1-to-1 locks strictly within `[propext, Classical.choice, Quot.sound]`.
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`, zero warnings.
 -/
@@ -224,31 +236,14 @@ theorem digest8OfWords_computeStatementDigest_eq
   rw [hvec]
 
 /-- **Canonical `"ix/compress-wrap/v1\0"` statement-root lenient mirror (`CompressWrapMirrorLenient`):**
-Exact shared predicate for `CompressWrap::verify_root` and `FixedHop::verify_root`:
+Exact shared predicate for `CompressWrap::verify_root` and `FixedHop::verify_root` (deduplicated
+alias for `Refine.Outer.CompressWrapMirrorLenient`):
 - `reserved` is all-zero (`∀ i, reserved i = 0`), and
 - concrete key and claims bytes `(kb, cb)` (each `< 2 ^ 64`) hash under `StarkWire.computeStatementDigest`
   to `stmtDig`, pass `readSystem` and `readClaimsLax`, and whenever `cb.size < 2 ^ 35` admit a proof
   `pb` accepted by `verifyMultiStarkProofPureF`. -/
-def CompressWrapMirrorLenient (reserved stmtDig : Digest8) : Prop :=
-  (∀ i : Fin 8, reserved i = 0) ∧
-  ∃ (kb cb : ByteArray) (sd cd : StarkWire.Digest32Words),
-    kb.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
-    StarkWire.packDigest
-      (StarkWire.blake3HashBytes (WireBridge.ofBytes kb.data.toList)) = sd ∧
-    StarkWire.packDigest
-      (StarkWire.blake3HashBytes (WireBridge.ofBytes cb.data.toList)) = cd ∧
-    digest8OfWords
-      (StarkWire.computeStatementDigest
-        (WireBridge.ofBytes kb.data.toList) (WireBridge.ofBytes cb.data.toList)) = stmtDig ∧
-    (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
-    (Refine.SysDes.readClaimsLax (WireBridge.ofBytes cb.data.toList)).ok = 1 ∧
-    (Refine.SysDes.readClaimsLax (WireBridge.ofBytes cb.data.toList)).rest = .nil ∧
-    (cb.size < 2 ^ 35 →
-      ∃ (fuel : Nat) (pb : ByteArray),
-        verifyMultiStarkProofPureF fuel sd cd
-          (WireBridge.ofBytes kb.data.toList)
-          (WireBridge.ofBytes cb.data.toList)
-          (WireBridge.ofBytes pb.data.toList) = 1)
+abbrev CompressWrapMirrorLenient : Digest8 → Digest8 → Prop :=
+  Refine.Outer.CompressWrapMirrorLenient
 
 /-- **Equivalent 32-byte digest / `RecursionEntryMirrorLenient` formulation of
 `CompressWrapMirrorLenient`:** factors the `"ix/compress-wrap/v1\0"` preimage hash explicitly from
@@ -415,6 +410,67 @@ theorem StatementRootMirrorProvider.ofByDigests {prog : Aiur.Modules.Program Fp}
       CompressWrapMirrorByDigests reserved stmtDig) :
     StatementRootMirrorProvider prog prep extName retained :=
   ⟨fun ob hb => compressWrapMirrorLenient_iff_byDigests.mpr (h ob hb)⟩
+
+private theorem fieldArgsAt_refine_eq_ss (name : String) (j : Nat) (cs : List (Call Fp)) :
+    Refine.fieldArgsAt name j cs = SourceSemantics.fieldArgsAt name j cs := by
+  unfold Refine.fieldArgsAt SourceSemantics.fieldArgsAt
+  congr 1; funext c
+  split_ifs
+  · cases c.args[j]? with
+    | none => rfl
+    | some v => cases v <;> rfl
+  · rfl
+
+/-- **Concrete `StatementRootMirrorProvider` for shipped `MultiStark.StarkShrinkNarrow.compressWrapProgram`**
+(`CompressWrap::verify_root`), wired directly from `Refine.Outer.NarrowCW.Matches` via
+`Refine.Outer.verify_root_compressWrap_narrow_prepared_lenient`. -/
+theorem StatementRootMirrorProvider.ofNarrowCW
+    {prep : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.compressWrapProgram}
+    (hm : Refine.Outer.NarrowCW.Matches prep)
+    (hres : ∀ entry,
+      prep.find? _root_.MultiStark.StarkShrinkNarrow.compressWrapEntry = some entry →
+      entry.resolved.name = _root_.MultiStark.StarkShrinkNarrow.compressWrapEntry) :
+    StatementRootMirrorProvider _root_.MultiStark.StarkShrinkNarrow.compressWrapProgram
+      prep _root_.MultiStark.StarkShrinkNarrow.compressWrapEntry retainedNamesRec :=
+  ⟨fun ob hb => Refine.Outer.verify_root_compressWrap_narrow_prepared_lenient hm hres ob hb⟩
+
+/-- **Concrete `StatementRootMirrorProvider` for shipped
+`MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey`** (`FixedHop::verify_root`,
+arbitrary `predKey.size < 2 ^ 64`), wired directly from `Refine.Outer.NarrowFixedHop.Matches`
+via `Refine.Outer.verify_root_fixedHop_narrow_prepared_lenient` and
+`Refine.Outer.FixedHopRootMirrorLenient.to_compressWrapStmt`. -/
+theorem StatementRootMirrorProvider.ofNarrowFixedHop {predKey : ByteArray}
+    (hsz : predKey.size < 2 ^ 64)
+    {prep : Aiur.Modules.Prepared (_root_.MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)}
+    (hm : Refine.Outer.NarrowFixedHop.Matches predKey prep)
+    (hres : ∀ entry,
+      prep.find? _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry = some entry →
+      entry.resolved.name = _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry) :
+    StatementRootMirrorProvider (_root_.MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
+      prep _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry Refine.retainedNames := by
+  refine ⟨fun {reserved stmtDig value heap calls} ob hb => ?_⟩
+  have hbRet : Refine.FieldArgsBounded calls Refine.callBound := by
+    intro name hn j
+    rw [fieldArgsAt_refine_eq_ss]
+    exact hb name hn j
+  obtain ⟨hresZero, kb, cb, sd, cd, -, rest⟩ :=
+    (Refine.Outer.verify_root_fixedHop_narrow_prepared_lenient hsz hm hres ob hbRet).to_compressWrapStmt
+  exact ⟨fun i => congrFun hresZero i, kb, cb, sd, cd, rest⟩
+
+/-- Convenience overload of `StatementRootMirrorProvider.ofNarrowFixedHop` accepting the full
+`retainedNamesRec` bound (`Refine.retainedNames ⊆ retainedNamesRec`). -/
+theorem StatementRootMirrorProvider.ofNarrowFixedHop_rec {predKey : ByteArray}
+    (hsz : predKey.size < 2 ^ 64)
+    {prep : Aiur.Modules.Prepared (_root_.MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)}
+    (hm : Refine.Outer.NarrowFixedHop.Matches predKey prep)
+    (hres : ∀ entry,
+      prep.find? _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry = some entry →
+      entry.resolved.name = _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry) :
+    StatementRootMirrorProvider (_root_.MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
+      prep _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry retainedNamesRec := by
+  refine ⟨fun ob hb => ?_⟩
+  exact (StatementRootMirrorProvider.ofNarrowFixedHop hsz hm hres).refines ob
+    (fun name hn j => hb name (by have := (List.mem_filter.mp hn).2; simpa using this) j)
 
 /-- **Constructive statement-root outer preamble mirror statement
 (`OuterTiling2CompressWrapMirrorLenientHolds`):**
@@ -1146,6 +1202,178 @@ theorem toBound (h : CompressWrapNarrowHop) : Nonempty (Bound h) := by
     exact hb
 
 end CompressWrapNarrowHop
+
+/-- **Concrete shipped outer-hop program (`ShippedOuterProgram`):**
+either shipped `MultiStark.StarkShrinkNarrow.compressWrapProgram` (`CompressWrap::verify_root`,
+verified via `Refine.Outer.NarrowCW.Matches`) or shipped
+`MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey` (`FixedHop::verify_root`, verified via
+`Refine.Outer.NarrowFixedHop.Matches predKey` for arbitrary `predKey.size < 2 ^ 64`). Carries
+**ZERO abstract `StatementRootMirrorProvider`**! -/
+inductive ShippedOuterProgram where
+  | narrowCW
+      (prep : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.compressWrapProgram)
+      (hm : Refine.Outer.NarrowCW.Matches prep)
+      (sel : Aiur.Modules.Selection _root_.MultiStark.StarkShrinkNarrow.compressWrapProgram
+        prep.environment.assembly.instances)
+      (hfind : prep.find? _root_.MultiStark.StarkShrinkNarrow.compressWrapEntry = some sel)
+      (hres : sel.resolved.name = _root_.MultiStark.StarkShrinkNarrow.compressWrapEntry)
+  | narrowFixedHop
+      (predKey : ByteArray)
+      (hsz : predKey.size < 2 ^ 64)
+      (prep : Aiur.Modules.Prepared (_root_.MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
+      (hm : Refine.Outer.NarrowFixedHop.Matches predKey prep)
+      (sel : Aiur.Modules.Selection (_root_.MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
+        prep.environment.assembly.instances)
+      (hfind : prep.find? _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry = some sel)
+      (hres : sel.resolved.name = _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
+
+namespace ShippedOuterProgram
+
+def prog : ShippedOuterProgram → Aiur.Modules.Program Fp
+  | .narrowCW .. => _root_.MultiStark.StarkShrinkNarrow.compressWrapProgram
+  | .narrowFixedHop predKey .. => _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey
+
+def prep : (p : ShippedOuterProgram) → Aiur.Modules.Prepared p.prog
+  | .narrowCW prep .. => prep
+  | .narrowFixedHop _ _ prep .. => prep
+
+def extName : ShippedOuterProgram → String
+  | .narrowCW .. => _root_.MultiStark.StarkShrinkNarrow.compressWrapEntry
+  | .narrowFixedHop .. => _root_.MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+
+def retained : ShippedOuterProgram → List String
+  | .narrowCW .. => retainedNamesRec
+  | .narrowFixedHop .. => Refine.retainedNames
+
+def sel : (p : ShippedOuterProgram) →
+    Aiur.Modules.Selection p.prog p.prep.environment.assembly.instances
+  | .narrowCW _ _ sel .. => sel
+  | .narrowFixedHop _ _ _ _ sel .. => sel
+
+theorem hfind : (p : ShippedOuterProgram) → p.prep.find? p.extName = some p.sel
+  | .narrowCW _ _ _ hfind _ => hfind
+  | .narrowFixedHop _ _ _ _ _ hfind _ => hfind
+
+theorem hres : (p : ShippedOuterProgram) → p.sel.resolved.name = p.extName
+  | .narrowCW _ _ _ _ hres => hres
+  | .narrowFixedHop _ _ _ _ _ _ hres => hres
+
+/-- Constructive concrete `StatementRootMirrorProvider` for any `ShippedOuterProgram`,
+discharged directly from `NarrowCW.Matches` or `NarrowFixedHop.Matches` (ZERO abstract provider!). -/
+theorem provider : (p : ShippedOuterProgram) →
+    StatementRootMirrorProvider p.prog p.prep p.extName p.retained
+  | .narrowCW _ hm _ hfind hres =>
+      StatementRootMirrorProvider.ofNarrowCW hm
+        (fun entry hf => by dsimp only [ShippedOuterProgram.prep] at hf; rw [hfind] at hf; cases hf; exact hres)
+  | .narrowFixedHop _ hsz _ hm _ hfind hres =>
+      StatementRootMirrorProvider.ofNarrowFixedHop hsz hm
+        (fun entry hf => by dsimp only [ShippedOuterProgram.prep] at hf; rw [hfind] at hf; cases hf; exact hres)
+
+end ShippedOuterProgram
+
+/-- **Concrete shipped `NarrowCW`/`NarrowFixedHop`-wired outer hop (`ShippedCompressWrapHop`):**
+each hop independently picks `NarrowCW` (`CompressWrap::verify_root`) or `NarrowFixedHop predKey`
+(`FixedHop::verify_root`) and ANY of the 4 bridge-free `LeanTiling2V1` modes (Option C / Option B
+strict × transparent / pinned-VK `--stark-zk`), with **ZERO abstract `StatementRootMirrorProvider`**
+and **ZERO `OuterTiling2*MirrorBridge`**. -/
+inductive ShippedCompressWrapHop where
+  | singleTransparent (shipped : ShippedOuterProgram)
+      (balance rejectInactive : Bool) (profile : String) (Pf : Profile) (pre : Preset)
+      (hP : outerTiling2Profile balance rejectInactive profile = some Pf)
+      (hpre : outerPreset profile = some pre)
+      (vkBytes : ByteArray) (key : Key) (sys : System Goldilocks Digest)
+      (T : FixedTrace Goldilocks) (LO : OuterTiling2SingleLink sys T)
+      (hsrc : LO.base.source = shipped.prep.environment.source)
+      (hret : tiling2RetainedOkB shipped.retained LO.base = true)
+      (hdec : decodeKey vkBytes = some key) (hsys : key.toSystem = some sys)
+      (hk : outerTiling2KeyCheckPinnedVk balance rejectInactive profile vkBytes = true)
+      (hT : KeyChecks.fixedTraceOk sys T = true)
+      (hRoot : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
+  | mixedStrictTransparent (shipped : ShippedOuterProgram)
+      (profile : String) (Pf : Profile) (pre : Preset)
+      (hP : outerProfileStrict false profile = some Pf)
+      (hpre : outerPreset profile = some pre)
+      (vkBytes : ByteArray) (key : Key) (sys : System Goldilocks Digest)
+      (T : FixedTrace Goldilocks) (LO : OuterTiling2MixedLink sys T)
+      (hsrc : LO.base.source = shipped.prep.environment.source)
+      (hret : tiling2RetainedOkB shipped.retained LO.base = true)
+      (hdec : decodeKey vkBytes = some key) (hsys : key.toSystem = some sys)
+      (hk : outerTiling2KeyCheckPinnedVk false true profile vkBytes = true)
+      (hT : KeyChecks.fixedTraceOk sys T = true)
+      (hRoot : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
+  | singleZkPinnedVk (shipped : ShippedOuterProgram)
+      (profile : String) (vkBytes claims proof : ByteArray)
+      (key : ZkKey) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (LO : OuterTiling2SingleLink sys T)
+      (hsrc : LO.base.source = shipped.prep.environment.source)
+      (hret : tiling2RetainedOkB shipped.retained LO.base = true)
+      (hacc : outerAccepts true profile vkBytes claims proof = true)
+      (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+      (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+      (hT : fixedTraceOkZk sys T = true)
+      (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T])
+  | mixedStrictZkPinnedVk (shipped : ShippedOuterProgram)
+      (profile : String) (vkBytes claims proof : ByteArray)
+      (key : ZkKey) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (LO : OuterTiling2MixedLink sys T)
+      (hsrc : LO.base.source = shipped.prep.environment.source)
+      (hret : tiling2RetainedOkB shipped.retained LO.base = true)
+      (hacc : outerAcceptsStrict true profile vkBytes claims proof = true)
+      (hk : outerZkKeyCheckPinnedVk profile vkBytes = true)
+      (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
+      (hT : fixedTraceOkZk sys T = true)
+      (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T])
+
+namespace ShippedCompressWrapHop
+
+def isTransparent : ShippedCompressWrapHop → Bool
+  | .singleTransparent .. => true
+  | .mixedStrictTransparent .. => true
+  | .singleZkPinnedVk .. => false
+  | .mixedStrictZkPinnedVk .. => false
+
+/-- Wire any concrete `ShippedCompressWrapHop` (`NarrowCW` or `NarrowFixedHop`) into
+`CompressWrapNarrowHop` by plugging `shipped.provider`. -/
+def toNarrowHop : ShippedCompressWrapHop → CompressWrapNarrowHop
+  | .singleTransparent shipped balance rejectInactive profile Pf pre hP hpre vkBytes key sys T LO
+      hsrc hret hdec hsys hk hT hRoot =>
+    .singleTransparent {
+      prog := shipped.prog, prep := shipped.prep, extName := shipped.extName,
+      retained := shipped.retained, prov := shipped.provider, balance, rejectInactive, profile,
+      Pf, pre, hP, hpre, vkBytes, key, sys, T, LO, hsrc, sel := shipped.sel,
+      hfind := shipped.hfind, hres := shipped.hres, hret, hdec, hsys, hk, hT, hRoot }
+  | .mixedStrictTransparent shipped profile Pf pre hP hpre vkBytes key sys T LO
+      hsrc hret hdec hsys hk hT hRoot =>
+    .mixedStrictTransparent {
+      prog := shipped.prog, prep := shipped.prep, extName := shipped.extName,
+      retained := shipped.retained, prov := shipped.provider, profile, Pf, pre, hP, hpre,
+      vkBytes, key, sys, T, LO, hsrc, sel := shipped.sel, hfind := shipped.hfind,
+      hres := shipped.hres, hret, hdec, hsys, hk, hT, hRoot }
+  | .singleZkPinnedVk shipped profile vkBytes claims proof key sys T LO
+      hsrc hret hacc hk hdec hsys hT hRoot =>
+    .singleZkPinnedVk {
+      prog := shipped.prog, prep := shipped.prep, extName := shipped.extName,
+      retained := shipped.retained, prov := shipped.provider, profile, vkBytes, claims, proof,
+      key, sys, T, LO, hsrc, sel := shipped.sel, hfind := shipped.hfind, hres := shipped.hres,
+      hret, hacc, hk, hdec, hsys, hT, hRoot }
+  | .mixedStrictZkPinnedVk shipped profile vkBytes claims proof key sys T LO
+      hsrc hret hacc hk hdec hsys hT hRoot =>
+    .mixedStrictZkPinnedVk {
+      prog := shipped.prog, prep := shipped.prep, extName := shipped.extName,
+      retained := shipped.retained, prov := shipped.provider, profile, vkBytes, claims, proof,
+      key, sys, T, LO, hsrc, sel := shipped.sel, hfind := shipped.hfind, hres := shipped.hres,
+      hret, hacc, hk, hdec, hsys, hT, hRoot }
+
+theorem toNarrowHop_isTransparent (h : ShippedCompressWrapHop) :
+    h.toNarrowHop.isTransparent = h.isTransparent := by
+  cases h <;> rfl
+
+/-- Every concrete `ShippedCompressWrapHop` (`NarrowCW` or `NarrowFixedHop`) constructively admits
+a bridge-free `CompressWrapNarrowHop.Bound h.toNarrowHop`. -/
+theorem toBound (h : ShippedCompressWrapHop) : Nonempty (CompressWrapNarrowHop.Bound h.toNarrowHop) :=
+  CompressWrapNarrowHop.toBound h.toNarrowHop
+
+end ShippedCompressWrapHop
 
 end ConstructiveCompressWrapHops
 
@@ -2644,7 +2872,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_handwrit
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops hTrans
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -2707,7 +2935,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_handwrit
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops hZk
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -2768,7 +2996,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_handwr
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -2838,7 +3066,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_fixed_ix
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops hTrans
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -2901,7 +3129,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixed_ix
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops hZk
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -2962,7 +3190,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_fixed_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -3047,7 +3275,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_handwrit
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops hTrans
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -3110,7 +3338,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_handwrit
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops hZk
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -3171,7 +3399,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_handwr
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -3241,7 +3469,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_fixed_ix
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops hTrans
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -3304,7 +3532,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixed_ix
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops hZk
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -3365,7 +3593,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_fixed_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -3451,7 +3679,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_handwrit
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops hTrans
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -3514,7 +3742,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_handwrit
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops hZk
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -3575,7 +3803,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_handwr
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -3645,7 +3873,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_fixed_ix
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops hTrans
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -3708,7 +3936,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixed_ix
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops hZk
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -3769,7 +3997,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_fixed_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -3846,7 +4074,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_handwrit
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hops hTrans
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -3909,7 +4137,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_handwrit
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hops hZk
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -3970,7 +4198,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_handwr
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hops
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -4040,7 +4268,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_fixed_ix
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops hTrans
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -4103,7 +4331,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixed_ix
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops hZk
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -4164,7 +4392,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_fixed_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops
 
-/-- **3-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -4182,6 +4410,53 @@ theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops
+
+/-- **Concrete Shipped 3-Stage Arbitrary `(m + 1)`-Hop `NarrowCW`/`NarrowFixedHop` Heterogeneous
+(Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits) (`TopoShardOrdered`
+Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator):**
+wired directly from `Refine.Outer.NarrowCW.Matches` and `Refine.Outer.NarrowFixedHop.Matches`
+with **ZERO abstract `StatementRootMirrorProvider`** and **ZERO `OuterTiling2*MirrorBridge`**. -/
+theorem compiled_ixvm_shipped_compressWrap_multihop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    {m : ℕ} (hops : Fin (m + 1) → ShippedCompressWrapHop) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
+    (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
+    CompressWrapMultiHopHeterogeneousPcdConclusion (fun i => (hops i).toNarrowHop) kA TA sysA kV TV sysV idxV rowCap
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
+        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
+  compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
+    cfg view hashedBlobs refs b₀ entries Dep hprog (fun i => (hops i).toNarrowHop)
+
+/-- **Concrete Shipped 3-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) `NarrowCW`/`NarrowFixedHop`
+Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `122` to `123` bits)
+(`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten
+Aggregator):** wired directly from `Refine.Outer.NarrowCW.Matches` and
+`Refine.Outer.NarrowFixedHop.Matches` with **ZERO abstract `StatementRootMirrorProvider`** and
+**ZERO `OuterTiling2*MirrorBridge`**. -/
+theorem compiled_ixvm_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    (hops : Fin maxAiurHops → ShippedCompressWrapHop) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
+    (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
+    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (fun i => (hops i).toNarrowHop) kA TA sysA kV TV sysV idxV rowCap
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
+        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
+  compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
+    cfg view hashedBlobs refs b₀ entries Dep hprog (fun i => (hops i).toNarrowHop)
 
 end FixedIxvm
 
@@ -4366,7 +4641,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_hand
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops hTrans
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -4439,7 +4714,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_hand
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops hZk
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -4510,7 +4785,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_ha
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -4590,7 +4865,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_fixe
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops hTrans
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -4663,7 +4938,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixe
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops hZk
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -4734,7 +5009,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_fi
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -4829,7 +5104,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_hand
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops hTrans
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -4902,7 +5177,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_hand
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops hZk
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -4973,7 +5248,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_ha
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -5053,7 +5328,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_fixe
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops hTrans
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -5126,7 +5401,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixe
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops hZk
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -5197,7 +5472,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_fi
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -5293,7 +5568,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_hand
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops hTrans
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -5366,7 +5641,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_hand
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops hZk
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -5437,7 +5712,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_ha
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -5458,6 +5733,35 @@ theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_ha
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+
+/-- **Concrete Shipped 4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite →
+Compiled IxVM → `NarrowCW`/`NarrowFixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
+Options B & C, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production
+Handwritten Aggregator (`MultiStark.aggregateProgram`)):** wired directly from
+`Refine.Outer.NarrowCW.Matches` and `Refine.Outer.NarrowFixedHop.Matches` with **ZERO abstract
+`StatementRootMirrorProvider`** and **ZERO `OuterTiling2*MirrorBridge`**. -/
+theorem compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+    (hops : Fin maxAiurHops → ShippedCompressWrapHop) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TF := FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7)
+      (fun i => (hops i).toNarrowHop)
+      kA TA sysA kV TV sysV idxV rowCap
+      (fun preparedA argsOf execChildren =>
+        Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
+      (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
+  compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+    hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
+    cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
+    hDepthCapF hHfuelF hblF hqnF hqpowF s₀
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep
+    (fun i => (hops i).toNarrowHop)
 
 /-! ### 4-Stage Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) -/
 
@@ -5517,7 +5821,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_fixe
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops hTrans
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -5590,7 +5894,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixe
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops hZk
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -5661,7 +5965,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_fi
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -5682,6 +5986,35 @@ theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fi
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+
+/-- **Concrete Shipped 4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite →
+Compiled IxVM → `NarrowCW`/`NarrowFixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
+Options B & C, `121` to `123` bits) (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production
+Fixed-Leaf-VK Handwritten Aggregator):** wired directly from `Refine.Outer.NarrowCW.Matches` and
+`Refine.Outer.NarrowFixedHop.Matches` with **ZERO abstract `StatementRootMirrorProvider`** and
+**ZERO `OuterTiling2*MirrorBridge`**. -/
+theorem compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+    (hops : Fin maxAiurHops → ShippedCompressWrapHop) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TF := FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7)
+      (fun i => (hops i).toNarrowHop)
+      kA TA sysA kV TV sysV idxV rowCap
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
+        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
+  compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+    hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
+    cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
+    hDepthCapF hHfuelF hblF hqnF hqpowF s₀
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog
+    (fun i => (hops i).toNarrowHop)
 
 end FixedIxvm
 
@@ -5748,7 +6081,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_hand
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hops hTrans
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -5821,7 +6154,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_hand
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hops hZk
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -5892,7 +6225,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_ha
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hops
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -5913,6 +6246,62 @@ theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_ha
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hops
+
+/-- **Concrete Shipped 4-Stage Arbitrary `(m + 1)`-Hop Frontend → IxonLite → Compiled IxVM →
+`NarrowCW`/`NarrowFixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C,
+`121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production
+Handwritten Aggregator (`MultiStark.aggregateProgram`)):** wired directly from
+`Refine.Outer.NarrowCW.Matches` and `Refine.Outer.NarrowFixedHop.Matches` with **ZERO abstract
+`StatementRootMirrorProvider`** and **ZERO `OuterTiling2*MirrorBridge`**. -/
+theorem compiled_frontend_shipped_compressWrap_multihop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    {m : ℕ} (hops : Fin (m + 1) → ShippedCompressWrapHop) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TF := FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF
+      (fun i => (hops i).toNarrowHop)
+      kA TA sysA kV TV sysV idxV rowCap
+      (fun preparedA argsOf execChildren =>
+        Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
+      (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
+  compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
+    cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
+    hDepthCapF hHfuelF hblF hqnF hqpowF s₀
+    cfg view hashedBlobs refs b₀ entries Dep (fun i => (hops i).toNarrowHop)
+
+/-- **Concrete Shipped 4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite →
+Compiled IxVM → `NarrowCW`/`NarrowFixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
+Options B & C, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` ×
+Production Handwritten Aggregator (`MultiStark.aggregateProgram`)):** wired directly from
+`Refine.Outer.NarrowCW.Matches` and `Refine.Outer.NarrowFixedHop.Matches` with **ZERO abstract
+`StatementRootMirrorProvider`** and **ZERO `OuterTiling2*MirrorBridge`**. -/
+theorem compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    (hops : Fin maxAiurHops → ShippedCompressWrapHop) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TF := FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7)
+      (fun i => (hops i).toNarrowHop)
+      kA TA sysA kV TV sysV idxV rowCap
+      (fun preparedA argsOf execChildren =>
+        Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
+      (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
+  compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
+    cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
+    hDepthCapF hHfuelF hblF hqnF hqpowF s₀
+    cfg view hashedBlobs refs b₀ entries Dep (fun i => (hops i).toNarrowHop)
 
 /-! ### 4-Stage `TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) -/
 
@@ -5972,7 +6361,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_fixe
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops hTrans
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Transparent (Options B & C, `122` to `123` bits, zero bit loss) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
@@ -6045,7 +6434,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixe
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops hZk
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Pure Pinned-VK `--stark-zk` (Options B & C, zero `WO`, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false) :
@@ -6116,7 +6505,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_fi
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops
 
-/-- **4-Stage RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
+/-- **4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite → Compiled IxVM → `CompressWrap`/`FixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`)):** ZERO `OuterTiling2*MirrorBridge`. -/
 theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → CompressWrapNarrowHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -6137,6 +6526,93 @@ theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fi
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops
+
+/-- **Concrete Shipped 4-Stage Arbitrary `(m + 1)`-Hop Frontend → IxonLite → Compiled IxVM →
+`NarrowCW`/`NarrowFixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C,
+`121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production
+Fixed-Leaf-VK Handwritten Aggregator):** wired directly from `Refine.Outer.NarrowCW.Matches` and
+`Refine.Outer.NarrowFixedHop.Matches` with **ZERO abstract `StatementRootMirrorProvider`** and
+**ZERO `OuterTiling2*MirrorBridge`**. -/
+theorem compiled_frontend_shipped_compressWrap_multihop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    {m : ℕ} (hops : Fin (m + 1) → ShippedCompressWrapHop) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TF := FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF
+      (fun i => (hops i).toNarrowHop)
+      kA TA sysA kV TV sysV idxV rowCap
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
+        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
+  compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
+    cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
+    hDepthCapF hHfuelF hblF hqnF hqpowF s₀
+    cfg view hashedBlobs refs b₀ entries Dep hprog (fun i => (hops i).toNarrowHop)
+
+/-- **Concrete Shipped 4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite →
+Compiled IxVM → `NarrowCW`/`NarrowFixedHop` Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
+Options B & C, `121` to `123` bits) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` ×
+Production Fixed-Leaf-VK Handwritten Aggregator):** wired directly from
+`Refine.Outer.NarrowCW.Matches` and `Refine.Outer.NarrowFixedHop.Matches` with **ZERO abstract
+`StatementRootMirrorProvider`** and **ZERO `OuterTiling2*MirrorBridge`**. -/
+theorem compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    (hops : Fin maxAiurHops → ShippedCompressWrapHop) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TF := FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7)
+      (fun i => (hops i).toNarrowHop)
+      kA TA sysA kV TV sysV idxV rowCap
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
+        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
+  compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+    hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
+    cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
+    hDepthCapF hHfuelF hblF hqnF hqpowF s₀
+    cfg view hashedBlobs refs b₀ entries Dep hprog (fun i => (hops i).toNarrowHop)
+
+/-- **Concrete Shipped 4-Stage 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Frontend → IxonLite →
+Compiled IxVM → `NarrowCW`/`NarrowFixedHop` Transparent (Options B & C, `122` to `123` bits, zero
+bit loss) (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK
+Handwritten Aggregator):** wired directly from `Refine.Outer.NarrowCW.Matches` and
+`Refine.Outer.NarrowFixedHop.Matches` with **ZERO abstract `StatementRootMirrorProvider`** and
+**ZERO `OuterTiling2*MirrorBridge`**. -/
+theorem compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
+    (hops : Fin maxAiurHops → ShippedCompressWrapHop)
+    (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TF := FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
+    IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
+    IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7)
+      (fun i => (hops i).toNarrowHop)
+      kA TA sysA kV TV sysV idxV rowCap
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
+        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
+  compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
+    hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
+    cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
+    hDepthCapF hHfuelF hblF hqnF hqpowF s₀
+    cfg view hashedBlobs refs b₀ entries Dep hprog
+    (fun i => (hops i).toNarrowHop)
+    (fun i => (hops i).toNarrowHop_isTransparent.trans (hTrans i))
 
 end FixedIxvm
 
@@ -6176,6 +6652,18 @@ section AxiomFences
 /-- info: 'Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofByDigests' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms StatementRootMirrorProvider.ofByDigests
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowCW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms StatementRootMirrorProvider.ofNarrowCW
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowFixedHop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms StatementRootMirrorProvider.ofNarrowFixedHop
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowFixedHop_rec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms StatementRootMirrorProvider.ofNarrowFixedHop_rec
 
 /-- info: 'Refine.H3.CompressWrapMultiHopE2E.outerTiling2SingleSourceObsHolds_to_compressWrap_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -6232,6 +6720,14 @@ section AxiomFences
 /-- info: 'Refine.H3.CompressWrapMultiHopE2E.CompressWrapNarrowHop.toBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapNarrowHop.toBound
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.ShippedOuterProgram.provider' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ShippedOuterProgram.provider
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.ShippedCompressWrapHop.toBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ShippedCompressWrapHop.toBound
 
 /-- info: 'Refine.H3.CompressWrapMultiHopE2E.compressWrap_threeStage_multihop_transparent_pcd_compose' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -6832,6 +7328,42 @@ section AxiomFences
 /-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_ixvm_shipped_compressWrap_multihop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_shipped_compressWrap_multihop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_ixvm_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_multihop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_shipped_compressWrap_multihop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_multihop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_shipped_compressWrap_multihop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
 
 end AxiomFences
 
