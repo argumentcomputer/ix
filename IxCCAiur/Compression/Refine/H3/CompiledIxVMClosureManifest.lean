@@ -5,6 +5,9 @@ import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E
 import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowRefines
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMQrom
 import IxCCAiur.Compression.Refine.H3.FrontendOuterE2E
+import IxCCAiur.Compression.Refine.H3.ConstructiveMultiHopE2E
+import IxCCAiur.Compression.Refine.H3.FrontendTiling2E2E
+import IxCCAiur.Compression.Refine.H3.CompiledIxVMDlcOuterE2E
 import IxCCAiur.Frontend.CompiledEndToEnd
 import IxCCAiur.Sq8PartitionCoherence
 import IxCCAiur.Sq8IxVMCert
@@ -117,6 +120,28 @@ def roots : Array Lean.Name := #[
   ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap,
   ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap,
+  -- Constructive Bridge-Free Multi-Hop (k-hop, 4-hop, RC2 8-hop MAX_AIUR_HOPS = 8) LeanTiling2V1 E2E
+  ``Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_4hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap,
+  -- 4-Stage Constructive Bridge-Free Frontend -> LeanTiling2V1 Outer STARK E2E (Sharded & Catalog)
+  ``Refine.H3.FrontendTiling2E2E.compiled_frontend_tiling2_single_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap,
+  ``Refine.H3.FrontendTiling2E2E.compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap,
+  ``Refine.H3.FrontendTiling2E2E.compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.FrontendTiling2E2E.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.FrontendTiling2E2E.compiled_frontend_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_122_strict_withCap,
+  ``Refine.H3.FrontendTiling2E2E.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap,
+  -- 3-Stage & 4-Stage Shape-17 DynamicLink (DLC) & Shape-18 Linked CheckEnv Outer STARK E2E
+  ``Refine.H3.CompiledIxVMDlcOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMDlcOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMDlcOuterE2E.compiled_frontend_outer_compact_handwritten_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap,
+  ``Refine.H3.CompiledIxVMDlcOuterE2E.compiled_frontend_outer_compact_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap,
+  ``Refine.H3.CompiledIxVMDlcOuterE2E.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap,
+  ``Refine.H3.CompiledIxVMDlcOuterE2E.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap,
   -- Post-Quantum Standard-QRO Compiled IxVM E2E (61.5b full-cap & 64.0b ixvm-2p23)
   ``Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict,
   ``Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict,
@@ -147,7 +172,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "09b5513e104ce8f9b673614068ea8bba7387692933f5c06c1cad28df97be7607"
+def pinnedDigest : String := "6383643ab3ef4179f5b8f67cd9e668d0eea3672256e75c3faaabdb6514b720b5"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>
