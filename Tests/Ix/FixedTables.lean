@@ -3,6 +3,7 @@ import Aiur.Tiling.Ixa
 import Ix.Cert.MultiStark.OuterZkCompact
 import Ix.Cli.StarkShrinker
 import Ix.Cli.BatchVerifier
+import Ix.Cli.BatchVerifierLean
 
 /-! # The Lean mirror of Aiur's fixed tables against Rust's (`fixed-tables`)
 
@@ -28,7 +29,7 @@ program. For the IxVM, verifier and aggregation programs of the current build,
 `formal-keys --export <dir>` writes the keys and fixed sources and
 `key-parity keycheck <program> <key> <source>` runs `ix verify`'s key check on them.
 
-`IX_OUTER_PROOFS=<dir>` runs CertiFRI's compact verifiers (`OuterCompact.outerAccepts`) on the
+`IX_OUTER_PROOFS=<dir>` runs CertiFRI's strict compact verifiers (`OuterCompact.outerAcceptsStrict`) on the
 outer proofs in `<dir>` (`stark_shrinker` test `export_small_outer_proofs`), and on each with one
 proof byte changed.
 
@@ -174,11 +175,11 @@ def checkOuterProofs (dir : System.FilePath) : IO (Array String) := do
         continue
     let t0 ← IO.monoMsNow
     let ok ← IO.lazyPure fun _ =>
-      OuterCompact.outerAccepts o.zk o.profile o.key o.claims o.proof
+      OuterCompact.outerAcceptsStrict o.zk o.profile o.key o.claims o.proof
     let mid := o.proof.size / 2
     let tampered := o.proof.set! mid (o.proof.get! mid ^^^ 1)
     let bad ← IO.lazyPure fun _ =>
-      OuterCompact.outerAccepts o.zk o.profile o.key o.claims tampered
+      OuterCompact.outerAcceptsStrict o.zk o.profile o.key o.claims tampered
     IO.println s!"[fixed-tables] {entry.fileName}: zk {o.zk} profile {o.profile} accepts {ok}, \
       tampered accepts {bad}, {(← IO.monoMsNow) - t0} ms"
     let keyOk ← IO.lazyPure fun _ => OuterCompact.outerKeyChecks o.zk o.profile o.key o.fixed
@@ -190,8 +191,10 @@ def checkOuterProofs (dir : System.FilePath) : IO (Array String) := do
 /-- `n` as eight little-endian bytes. -/
 def u64le (n : Nat) : ByteArray := ⟨(List.range 8).toArray.map fun i => UInt8.ofNat (n >>> (8 * i))⟩
 
-/-- The outer claim check (`OuterCompact.outerClaimOk`) accepts a claim whose public arguments are
-the words of the two digests, and rejects it for another statement digest. -/
+/-- The outer claim checks (`OuterCompact.outerClaimOk`, `BatchVerifierLean.outerClaimOkCompat`,
+and `BatchVerifierLean.outerClaimOkTiling2CheckedAdapter`) accept valid 1-hop direct, 1-hop wide
+and chunked `CompressWrap`, and 8-hop `LeanTiling2V1` chained claims, and reject tampered
+statement digests or hop pins. -/
 def checkOuterClaim : IO (Array String) := do
   let innerVk : ByteArray := ⟨(List.range 32).toArray.map UInt8.ofNat⟩
   let stmt : ByteArray := ⟨(List.range 32).toArray.map fun i => UInt8.ofNat (200 + i)⟩
@@ -199,8 +202,52 @@ def checkOuterClaim : IO (Array String) := do
   let claims := words.foldl (fun b w => b ++ u64le w) (u64le 1 ++ u64le words.length)
   let ok := OuterCompact.outerClaimOk claims innerVk stmt
   let other := OuterCompact.outerClaimOk claims innerVk (stmt.set! 0 0)
-  IO.println s!"[fixed-tables] outer claim check: matching {ok}, other statement {other}"
-  return if ok && !other then #[] else #["the outer claim check does not bind the digests"]
+  let okCompatDirect := Ix.Cli.BatchVerifierLean.outerClaimOkCompat claims innerVk stmt
+  -- 1-hop wide `CompressWrap::verify_root`
+  let cwWords := [1, 9] ++ OuterCompact.compressWrapStatementArgs innerVk stmt
+  let cwClaims := cwWords.foldl (fun b w => b ++ u64le w) (u64le 1 ++ u64le cwWords.length)
+  let okCwWide := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwClaims innerVk stmt
+  let badCwWide := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwClaims innerVk (stmt.set! 0 0)
+  -- 1-hop chunked W=8 `CompressWrap::verify_root`
+  let specW8 : OuterCompact.Tiling2ClaimSpec := {
+    shardWidth := 8
+    requestTemplate := #[
+      #[100, 7, 0, 0, 0, 0, 0, 0],
+      #[101, 7, 0, 0, 0, 0, 0, 0],
+      #[102, 7, 0, 0, 0, 0, 0, 0]
+    ]
+  }
+  let serRows (rows : Array (Array Nat)) : ByteArray :=
+    rows.foldl (fun acc r => r.foldl (fun a w => a ++ u64le w) (acc ++ u64le r.size)) (u64le rows.size)
+  let cwChunkRows := (OuterCompact.tiling2EncodeClaims specW8
+    (OuterCompact.compressWrapStatementArgs innerVk stmt)).getD #[]
+  let cwChunkClaims := serRows cwChunkRows
+  let okCwChunk := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwChunkClaims innerVk stmt
+  let badCwChunk := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwChunkClaims innerVk (stmt.set! 0 0)
+  -- 8-hop `LeanTiling2V1` checked adapter (`outerClaimOkTiling2Checked`)
+  let hopPins8 : List OuterCompact.OuterHopPin :=
+    (List.range 7).map fun i =>
+      { vkDigest := ⟨Array.replicate 32 (UInt8.ofNat (0x10 + i))⟩
+        entryCallChannel := 1
+        entryFnIndex := i }
+  let args8 := (OuterCompact.tiling2ExpectedArgs true hopPins8 innerVk stmt).getD []
+  let rows8 := (OuterCompact.tiling2EncodeClaims specW8 args8).getD #[]
+  let claims8 := serRows rows8
+  let bvMeta8 : Ix.Cli.BatchVerifier.OuterTiling2ClaimCheck := {
+    spec := { shardWidth := specW8.shardWidth, requestTemplate := specW8.requestTemplate }
+    statementRoot := true
+    hopPins := hopPins8.map fun hp =>
+      { vkDigest := hp.vkDigest
+        entryCallChannel := hp.entryCallChannel
+        entryFnIndex := hp.entryFnIndex }
+  }
+  let ok8Hop := Ix.Cli.BatchVerifierLean.outerClaimOkTiling2CheckedAdapter bvMeta8 claims8 innerVk stmt
+  let bad8Hop := Ix.Cli.BatchVerifierLean.outerClaimOkTiling2CheckedAdapter bvMeta8 claims8 innerVk (stmt.set! 0 0)
+  IO.println s!"[fixed-tables] outer claim check: direct {ok}/{!other}/{okCompatDirect}, \
+    cwWide {okCwWide}/{!badCwWide}, cwChunk {okCwChunk}/{!badCwChunk}, 8hop {ok8Hop}/{!bad8Hop}"
+  return if ok && !other && okCompatDirect && okCwWide && !badCwWide && okCwChunk && !badCwChunk &&
+      ok8Hop && !bad8Hop then #[]
+    else #["the outer claim check does not bind the digests"]
 
 /-- The real outer keys in `dir` (`stark_shrinker` test `export_outer_keys_to_dir`:
 `<mode>-<profile>.key.bin` and `.fixed.bin`): CertiFRI's bundled checkers of outer

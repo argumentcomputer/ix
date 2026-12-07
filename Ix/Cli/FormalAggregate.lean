@@ -68,6 +68,7 @@ structure VerifyContext where
   compiledIxvm : Bool := false
   uncertified : Bool := false
   fixedIxvmVk : Bool := false
+  devKeysOuter : Bool := false
 
 def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
   { aggr := ctx.aggr, allowed := ctx.allowed, aggrSystem? := some ctx.aggrSystem,
@@ -75,16 +76,16 @@ def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
     fixedIxvmVk := ctx.fixedIxvmVk }
 
 /-- The `ClaimPolicy.Route` for `ctx` and whether the proof is compressed / shrunk. -/
-def VerifyContext.route (ctx : VerifyContext) (packed : Bool) (zk : Bool := false) :
-    ClaimPolicy.Route :=
+def VerifyContext.route (ctx : VerifyContext) (packed : Bool) (zk : Bool := false)
+    (devKeysOuter : Bool := ctx.devKeysOuter) : ClaimPolicy.Route :=
   if ctx.compiledIxvm then
     if packed then
       .compiledCompressed (uncertified := ctx.uncertified) (zk := zk)
-        (fixedIxvmVk := ctx.fixedIxvmVk)
+        (fixedIxvmVk := ctx.fixedIxvmVk) (devKeysOuter := devKeysOuter)
     else
       .compiledAggregated (uncertified := ctx.uncertified) (fixedIxvmVk := ctx.fixedIxvmVk)
   else
-    if packed then .compressed else .aggregate
+    if packed then .compressed (devKeysOuter := devKeysOuter) else .aggregate
 
 def VerifyContext.statementBytes (ctx : VerifyContext) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim]
@@ -205,7 +206,7 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
     artifact supplied from outside needs its digest pin (`--aggr-artifact-digest`);
   - otherwise the aggregation system only, with `allowed` bound against the pinned IxVM key digest
     and entry index (`FormalKeys.pinnedAllowedForAggr`). -/
-def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
+private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
   let fixed ← FormalAiur.fixedIxvmVkEnabled p
   if FormalAiur.compiledIxvmSelected p then
     if FormalAiur.productionSelected p .aggregation then
@@ -330,6 +331,10 @@ def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
   let (_, aggrSystem, aggr) ← aggrIdentity p registry
   let allowed ← FormalKeys.pinnedAllowedForAggr aggr.key aggr.index
   return { aggr, allowed, aggrSystem? := some aggrSystem }
+
+def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
+  let vc ← verifyContextCore p
+  return { vc with devKeysOuter := p.hasFlag "dev-keys" }
 
 /-- The certified IxVM and aggregation systems of the command, whose keys
 must be the pinned ones (`FormalKeys.pinnedAllowed`, or
@@ -731,6 +736,15 @@ mode, CertiFRI's compact verifiers (`verifyCompactSingleBytes`,
 `--dev-keys` is given. v1 (standalone) and v2 (Plonkish `FixedRoot`) envelopes
 are refused: no verifier for them exists. Does not load or compile the IxVM
 system when `vctx?` is `none`. -/
+private def readOuterInputBytes (input : String) : IO (ByteArray × Option Address) := do
+  if let some addr := Address.fromString input then
+    let bytes ← StoreIO.toIO (Store.read addr)
+    let actual := Address.blake3 bytes
+    if actual != addr then
+      throw (IO.userError s!"store object {addr} hashes to {actual}")
+    return (bytes, some addr)
+  return (← IO.FS.readBinFile input, none)
+
 def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (statement : String) (vctx? : Option VerifyContext := none) : IO UInt32 := do
   match wrapper.claim with
@@ -749,6 +763,14 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
       throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 3)")
     | none =>
       throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
+  let some hopsByte := StarkShrinker.aiurEnvelopeHops wrapper.proof
+    | throw (IO.userError s!"shrunk STARK proof {addr}: truncated IXSTARK6 v3 header (missing hop count)")
+  let hops := hopsByte.toNat
+  if hops == 0 || hops > StarkShrinker.maxAiurHops then
+    throw (IO.userError s!"shrunk STARK proof {addr}: unsupported IXSTARK6 v3 hop count {hops} \
+      (expected 1..={StarkShrinker.maxAiurHops})")
+  let some lowering := StarkShrinker.aiurEnvelopeLowering wrapper.proof
+    | throw (IO.userError s!"shrunk STARK proof {addr}: unknown or truncated IXSTARK6 v3 lowering tag")
   let vctx ← match vctx? with
     | some c => pure c
     | none => verifyContext p
@@ -756,31 +778,75 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   let devKeys := p.hasFlag "dev-keys"
   let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
   let expectedClaim := (Address.blake3 stmtBytes).hash
-  let raw ← do
-    let verifierPath ← verifierArtifactPath p
-    if devKeys then
-      -- The hop count comes from the header; the verifier key it implies is
-      -- re-derived from the local packages, with the same package and
-      -- lowering resolution as `ix compress --dev-keys`.
-      let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
-      let (outerPath, hop1Path, hop1Layout) ←
-        StarkShrinker.resolveAiurArtifacts verifierPath twoHop
-      let root? ← try some <$> repoRoot catch _ => pure none
-      let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
-      StarkShrinker.verifyAiurInputsRaw outerPath ByteArray.empty hop1Path hop1Layout
-        wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
-        StarkShrinker.pinText true
-    else
-      -- The pinned configuration over the pinned recursive verifier
-      -- artifact; the key it derives must equal its `shrinker` pin.
-      StarkShrinker.noteIgnoredDevVariables
-      StarkShrinker.verifyAiurInputsRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
-        wrapper.proof expectedInnerVk expectedClaim "" ""
-        StarkShrinker.pinText false
+  let (raw, tiling2Meta?) ← match lowering with
+    | .leanTiling2V1 => do
+      let some outerVkInput := (p.flag? "outer-vk").map (·.as! String)
+        | throw (IO.userError s!"shrunk STARK proof {addr} uses lean-tiling2-v1 lowering ({hops}-hop); \
+            pass --outer-vk <VK> and --outer-meta <META.json> to verify")
+      let some outerMetaInput := (p.flag? "outer-meta").map (·.as! String)
+        | throw (IO.userError s!"shrunk STARK proof {addr} uses lean-tiling2-v1 lowering ({hops}-hop); \
+            pass --outer-meta <META.json> alongside --outer-vk <VK>")
+      let (outerVkBytes, storeVkAddr?) ← readOuterInputBytes outerVkInput
+      let (metaBytes, _) ← readOuterInputBytes outerMetaInput
+      let some metaJson := String.fromUTF8? metaBytes
+        | throw (IO.userError s!"shrunk STARK proof {addr}: --outer-meta is not valid UTF-8")
+      let tiling2Meta ← IO.ofExcept (StarkShrinker.parseTiling2PinnedMeta metaJson)
+      if tiling2Meta.hopPins.length + 1 != hops then
+        throw (IO.userError s!"shrunk STARK proof {addr}: envelope specifies {hops} hop(s), but \
+          --outer-meta supplies {tiling2Meta.hopPins.length} hop_pins (expected {hops - 1})")
+      let expectedOuterVkDigest ← match (p.flag? "outer-vk-digest").map (·.as! String) with
+        | some hex =>
+          let some want := Address.fromString hex
+            | throw (IO.userError s!"--outer-vk-digest: expected 64 lowercase hex digits, got '{hex}'")
+          let got := Address.blake3 outerVkBytes
+          unless got == want do
+            throw (IO.userError s!"--outer-vk bytes hash to {got}, not --outer-vk-digest {want}")
+          pure want.hash
+        | none =>
+          match storeVkAddr? with
+          | some addr => pure addr.hash
+          | none =>
+            if devKeys then pure ByteArray.empty
+            else
+              throw (IO.userError s!"shrunk STARK proof {addr}: lean-tiling2-v1 verification \
+                without --dev-keys requires --outer-vk-digest <64-hex> (or a 64-hex store address \
+                for --outer-vk)")
+      unless devKeys do StarkShrinker.noteIgnoredDevVariables
+      let raw ← StarkShrinker.verifyAiurTiling2PinnedInputsRaw outerVkBytes expectedOuterVkDigest
+        metaJson wrapper.proof expectedInnerVk expectedClaim StarkShrinker.pinText devKeys
+      pure (raw, some tiling2Meta)
+    | .compiledTraceV1 | .leanWideV1 => do
+      for flag in #["outer-vk", "outer-vk-digest", "outer-meta"] do
+        if p.hasFlag flag then
+          throw (IO.userError s!"--{flag} applies only to lean-tiling2-v1 IXSTARK6 v3 envelopes")
+      if hops > 2 then
+        throw (IO.userError s!"shrunk STARK proof {addr}: wide lowering supports at most 2 hops \
+          (got {hops}); use lean-tiling2-v1 for 3..={StarkShrinker.maxAiurHops}-hop chains")
+      let verifierPath ← verifierArtifactPath p
+      let raw ← if devKeys then
+          -- The hop count comes from the header; the verifier key it implies is
+          -- re-derived from the local packages, with the same package and
+          -- lowering resolution as `ix compress --dev-keys`.
+          let twoHop := hops == 2
+          let (outerPath, hop1Path, hop1Layout) ←
+            StarkShrinker.resolveAiurArtifacts verifierPath twoHop
+          let root? ← try some <$> repoRoot catch _ => pure none
+          let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+          StarkShrinker.verifyAiurInputsRaw outerPath ByteArray.empty hop1Path hop1Layout
+            wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
+            StarkShrinker.pinText true
+        else
+          -- The pinned configuration over the pinned recursive verifier
+          -- artifact; the key it derives must equal its `shrinker` pin.
+          StarkShrinker.noteIgnoredDevVariables
+          StarkShrinker.verifyAiurInputsRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
+            wrapper.proof expectedInnerVk expectedClaim "" ""
+            StarkShrinker.pinText false
+      pure (raw, none)
   let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
     | throw (IO.userError s!"shrunk STARK proof {addr}: malformed outer verifier inputs")
   BatchVerifier.checkOuter s!"shrunk STARK proof {addr}" outer.zk outer.profile outer.key
-    outer.claims outer.proof outer.fixed expectedInnerVk expectedClaim
+    outer.claims outer.proof outer.fixed expectedInnerVk expectedClaim tiling2Meta?
   IO.println s!"ok: shrunk Fp^3 STARK proof {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
   IO.println banner
   IO.println (if (← BatchVerifier.modeRef.get) != .lean then BatchVerifier.rustOnlyNotice
@@ -851,14 +917,16 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
     if compiledMode && (isL3Proof wrapper.proof || Compression.isCompressed wrapper.proof) then
       throw (IO.userError s!"compiled IxVM aggregate verification does not support legacy pairing \
         compressed proof {addr} (only IXAGGR2 aggregate roots and IXSTARK6 shrunk proofs)")
+    let devKeysOuter := p.hasFlag "dev-keys" && StarkShrinker.isShrunk wrapper.proof
     let packed := StarkShrinker.isShrunk wrapper.proof || Compression.isCompressed wrapper.proof
       || isL3Proof wrapper.proof
     let route ← if compiledMode then
         let vctx ← getVerifyCtx
         let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
-        pure (vctx.route (StarkShrinker.isShrunk wrapper.proof) (zk := isZk))
+        pure (vctx.route (StarkShrinker.isShrunk wrapper.proof) (zk := isZk)
+          (devKeysOuter := devKeysOuter))
       else
-        pure (if packed then .compressed else .aggregate)
+        pure (if packed then .compressed (devKeysOuter := devKeysOuter) else .aggregate)
     let statement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
       (route := route)
     if isL3Proof wrapper.proof then

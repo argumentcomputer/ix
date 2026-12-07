@@ -10,6 +10,8 @@
   `--dev-keys` is given.
 -/
 module
+public import Lean.Data.Json
+public import Ix.Cli.BatchVerifier
 public import Ix.Cli.FormalKeys
 public import Ix.Store
 
@@ -27,8 +29,8 @@ def isShrunk (proof : ByteArray) : Bool :=
 `none` if `proof` does not start with the `IXSTARK6\0` magic or is truncated.
 - Version `1`: the retired standalone `.ixa` Aiur shrinker, which has no verifier.
 - Version `2`: the Plonkish `FixedRoot` shrinker, which has no verifier.
-- Version `3`: Lean-compiled Aiur shrinker (`CheckEnv` and `Catalog` roots; `lean-wide-v1` or
-  `compiled-trace-v1` lowering, 1 or 2 hops). -/
+- Version `3`: Lean-compiled Aiur shrinker (`CheckEnv` and `Catalog` roots; `lean-wide-v1`,
+  `compiled-trace-v1`, or `lean-tiling2-v1` lowering, `1..=8` hops). -/
 def envelopeVersion (proof : ByteArray) : Option UInt16 :=
   if isShrunk proof then
     match proof.data[magic.size]?, proof.data[magic.size + 1]? with
@@ -37,11 +39,35 @@ def envelopeVersion (proof : ByteArray) : Option UInt16 :=
   else
     none
 
+/-- Maximum supported recursion hops for `IXSTARK6\0` v3 Aiur envelopes (`MAX_AIUR_HOPS = 8`). -/
+def maxAiurHops : Nat := 8
+
+/-- Aiur outer circuit lowering carried in byte `19` (`magic.size + 10`) of an `IXSTARK6\0` v3
+envelope header (`crates/stark-shrinker/src/envelope.rs::AiurLowering`). -/
+inductive AiurLowering where
+  | leanWideV1
+  | compiledTraceV1
+  | leanTiling2V1
+  deriving BEq, DecidableEq, Repr, Inhabited
+
 /-- Hop count of a v3 envelope (byte `18`: after the magic, the envelope,
 protocol and extension versions, the mode, FRI batching and codec bytes), or
 `none` when `proof` is not a v3 envelope or is truncated. -/
 def aiurEnvelopeHops (proof : ByteArray) : Option UInt8 :=
   if envelopeVersion proof == some 3 then proof.data[magic.size + 9]? else none
+
+/-- Lowering tag of a v3 envelope (byte `19`: `1 = lean-wide-v1`, `2 = compiled-trace-v1`,
+`3 = lean-tiling2-v1`), or `none` when `proof` is not a v3 envelope, is truncated, or carries an
+unknown lowering tag. -/
+def aiurEnvelopeLowering (proof : ByteArray) : Option AiurLowering :=
+  if envelopeVersion proof == some 3 then
+    match proof.data[magic.size + 10]? with
+    | some 1 => some .leanWideV1
+    | some 2 => some .compiledTraceV1
+    | some 3 => some .leanTiling2V1
+    | _ => none
+  else
+    none
 
 /-- Whether a v3 `IXSTARK6\0` envelope uses Protocol `v6-zk` (`mode_tag = 2`,
 hiding) rather than transparent Protocol `v6` (`mode_tag = 1`), or `none` when
@@ -141,13 +167,13 @@ def pinText : String := Ix.FormalAiurKeys.text
 /-- Shrink an inner Protocol `v6` proof (`CheckEnv` or `Catalog`) into a
 self-verified `IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker,
 under `OuterFriParams` (`lb=4, mla=3, lfp=8`) with `compact-v1` encoding.
-Without `devKeys` the shrink runs in the pinned configuration (one hop,
-`compiled-trace-v1`) over `outerArtifact`, which must hash to
-`expectedOuterDigest`; the derived key must equal its `shrinker` pin in
-`pins`, and the Hop-1 and exporter arguments must be empty. With `devKeys`
-the pins are not read, the envelope is marked as a development proof, and
-the shrink runs in one hop when `hop1Artifact = ""`, else two
-(`CompressWrap`, then `StarkShrink`). -/
+Without `devKeys` the shrink runs in the pinned configuration (1-hop
+`compiled-trace-v1` over `outerArtifact`, or `1..=8`-hop `lean-tiling2-v1`
+verified via `verifyAiurTiling2PinnedInputsRaw`); the derived key must equal its
+`shrinker` pin in `pins`, and the Hop-1 and exporter arguments must be empty for
+wide lowering. With `devKeys` the pins are not read, the envelope is marked as a
+development proof, and wide lowering runs in 1 hop when `hop1Artifact = ""`, else
+2 (`CompressWrap`, then `StarkShrink`). -/
 @[extern "rs_stark_shrinker_shrink_aiur"]
 opaque shrinkAiurRaw
   (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray)
@@ -179,6 +205,100 @@ opaque verifyAiurInputsRaw
   (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
   (wideExportBin wideExportCache : @& String)
   (pins : @& String) (devKeys : Bool) : IO ByteArray
+
+/-- Independently verify a `lean-tiling2-v1` (`1..=8`-hop) `IXSTARK6\0` v3 envelope directly
+from compact pinned outer VK bytes and JSON claim-shape/hop-pin metadata, gated by
+`tools/formal-aiur.keys` (`1..=8 lean-tiling2-v1` pins) unless `devKeys = true`. -/
+@[extern "rs_stark_shrinker_verify_aiur_tiling2_pinned"]
+opaque verifyAiurTiling2PinnedRaw
+  (outerVkBytes expectedOuterVkDigest : @& ByteArray)
+  (metaJson : @& String)
+  (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
+  (pins : @& String) (devKeys : Bool) : IO String
+
+/-- [`verifyAiurTiling2PinnedRaw`], returning the banner and `OuterProofInputs` bytes
+(`OuterInputs.parse`, with empty `fixed` for Lean Decision #7 pinned-VK structural checking via
+`OuterCompact.outerKeyChecksPinnedVk`). -/
+@[extern "rs_stark_shrinker_verify_aiur_tiling2_pinned_inputs"]
+opaque verifyAiurTiling2PinnedInputsRaw
+  (outerVkBytes expectedOuterVkDigest : @& ByteArray)
+  (metaJson : @& String)
+  (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
+  (pins : @& String) (devKeys : Bool) : IO ByteArray
+
+private def parseNatArray (label : String) (j : Lean.Json) : Except String (Array Nat) := do
+  let arr ← j.getArr? |>.mapError fun e => s!"{label}: {e}"
+  arr.mapM fun x => x.getNat? |>.mapError fun e => s!"{label}: {e}"
+
+private def parseRequestTemplate (label : String) (j : Lean.Json) :
+    Except String (Array (Array Nat)) := do
+  let rows ← j.getArr? |>.mapError fun e => s!"{label}: {e}"
+  if rows.isEmpty then
+    throw s!"{label}: request_template must be non-empty"
+  rows.mapM fun r => parseNatArray label r
+
+private def parseTiling2ClaimSpecJson (label : String) (j : Lean.Json) :
+    Except String BatchVerifier.OuterTiling2ClaimSpec := do
+  let shardWidth ← (j.getObjValAs? Nat "shard_width").mapError fun e =>
+    s!"{label}.shard_width: {e}"
+  let tmplJson ← (j.getObjVal? "request_template").mapError fun e =>
+    s!"{label}.request_template: {e}"
+  let requestTemplate ← parseRequestTemplate s!"{label}.request_template" tmplJson
+  return { shardWidth, requestTemplate }
+
+private def parseTiling2Entrypoint (name : String) : Except String Bool :=
+  match name with
+  | "CompressWrap::verify_root" | "FixedHop::verify_root" => .ok true
+  | "MultiStark::verify_multi_stark_proof" | "FixedHop::verify_pinned" => .ok false
+  | other =>
+    .error s!"unknown lean-tiling2-v1 entrypoint `{other}` \
+      (expected CompressWrap::verify_root, MultiStark::verify_multi_stark_proof, \
+      FixedHop::verify_root, or FixedHop::verify_pinned)"
+
+private def parseHopPinJson (idx : Nat) (j : Lean.Json) :
+    Except String BatchVerifier.OuterHopPin := do
+  let vkHex ← (j.getObjValAs? String "vk_digest").mapError fun e =>
+    s!"hop_pins[{idx}].vk_digest: {e}"
+  let some vkAddr := Address.fromString vkHex
+    | throw s!"hop_pins[{idx}].vk_digest: expected 64 lowercase hex digits, got '{vkHex}'"
+  let entryCallChannel ← (j.getObjValAs? Nat "entry_call_channel").mapError fun e =>
+    s!"hop_pins[{idx}].entry_call_channel: {e}"
+  let entryFnIndex ← (j.getObjValAs? Nat "entry_fn_index").mapError fun e =>
+    s!"hop_pins[{idx}].entry_fn_index: {e}"
+  let tiling2Spec? ← match j.getObjVal? "tiling2_claim_shape" with
+    | .ok Lean.Json.null => pure none
+    | .ok shapeJson =>
+      some <$> parseTiling2ClaimSpecJson s!"hop_pins[{idx}].tiling2_claim_shape" shapeJson
+    | .error _ => pure none
+  return { vkDigest := vkAddr.hash, entryCallChannel, entryFnIndex, tiling2Spec? }
+
+/-- Parse `lean-tiling2-v1` pinned-VK metadata JSON (exact Lean mirror of
+`crates/ffi/src/shrinker.rs::parse_tiling2_pinned_meta`) into `BatchVerifier.OuterTiling2ClaimCheck`
+for live `OuterCompact.outerClaimOkTiling2Checked` verification across `1..=8` hops. -/
+def parseTiling2PinnedMeta (metaJson : String) :
+    Except String BatchVerifier.OuterTiling2ClaimCheck := do
+  let j ← Lean.Json.parse metaJson |>.mapError fun e =>
+    s!"invalid lean-tiling2-v1 pinned metadata JSON: {e}"
+  let entryName ← (j.getObjValAs? String "entrypoint").mapError fun e =>
+    s!"lean-tiling2-v1 metadata entrypoint: {e}"
+  let statementRoot ← parseTiling2Entrypoint entryName
+  let spec ← parseTiling2ClaimSpecJson "lean-tiling2-v1 metadata" j
+  let hopPins : List BatchVerifier.OuterHopPin ← match j.getObjVal? "hop_pins" with
+    | .ok Lean.Json.null => pure []
+    | .ok arrJson =>
+      let arr ← arrJson.getArr? |>.mapError fun e => s!"lean-tiling2-v1 metadata hop_pins: {e}"
+      let mut out : Array BatchVerifier.OuterHopPin := #[]
+      for i in [0:arr.size] do
+        out := out.push (← parseHopPinJson i arr[i]!)
+      pure out.toList
+    | .error _ => pure []
+  let hops := hopPins.length + 1
+  if hops > maxAiurHops then
+    throw s!"lean-tiling2-v1 metadata specifies {hops} hops (maximum supported is {maxAiurHops})"
+  if hops ≥ 2 && !statementRoot then
+    throw s!"{hops}-hop lean-tiling2-v1 metadata requires a statement-root entrypoint \
+      (`CompressWrap::verify_root` or `FixedHop::verify_root`), got `{entryName}`"
+  return { spec, statementRoot, hopPins }
 
 /-- What an independent verifier of an accepted `IXSTARK6\0` v3 outer proof reads: whether it
 is hiding, the outer FRI profile's name (`balanced`, `fast`, `compact`), the outer verifying key

@@ -172,17 +172,23 @@ def statementTests : LSpec.Spec := do
      (Ix.DynamicLink.deEvalDischargedClaim bytes).toOption == some dc &&
      (match refusalDynamicBytes {} bytes with | .ok (some _) => true | _ => false) &&
      (match refusalDynamicBytes { eval := true } bytes with | .ok none => true | _ => false))
-  itBool "  and a compressed one notes the outer wrap"
+  itBool "  and a compressed one notes the outer wrap (or withholds theorem on --dev-keys)"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed)
       ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
-       "outer STARK or legacy pairing layer"])
+       "outer STARK or legacy pairing layer"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed true)
+      ["theorem: none", "WARNING: unpinned --dev-keys outer shrinker key"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed true)
+      ["aggregated_root_checkEnv_sound"])
   itBool "Route.isDirect distinguishes direct from aggregated/compressed routes"
     (Route.direct.isDirect && (Route.compiledDirect true).isDirect &&
      (Route.compiledDirect false).isDirect &&
-     !Route.aggregate.isDirect && !Route.compressed.isDirect &&
+     !Route.aggregate.isDirect && !(Route.compressed false).isDirect &&
+     !(Route.compressed true).isDirect &&
      !(Route.compiledAggregated false).isDirect && !(Route.compiledAggregated true).isDirect &&
      !(Route.compiledCompressed false false).isDirect && !(Route.compiledCompressed true false).isDirect &&
-     !(Route.compiledCompressed false true).isDirect && !(Route.compiledCompressed true true).isDirect)
+     !(Route.compiledCompressed false true).isDirect && !(Route.compiledCompressed true true).isDirect &&
+     !(Route.compiledCompressed false false false true).isDirect)
   itBool "a certified compiled-IxVM aggregate root cites Refine.H3.CompiledIxVMAggrE2E and HandwrittenAggrPcd"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated)
       ["Refine.H3.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd", "123-bit", "depth-d",
@@ -226,6 +232,61 @@ def statementTests : LSpec.Spec := do
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated true)
       ["theorem: none", "WARNING", "outside the proved theorem envelope",
        "--allow-uncertified-ixvm"])
+  itBool "a certified compiled-IxVM compressed root with --dev-keys outer shrinker key reports theorem: none with WARNING"
+    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false false true)
+      ["theorem: none", "WARNING: unpinned --dev-keys outer shrinker key",
+       "outside the proved theorem envelope"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false false true)
+      ["123-bit classical byte-ROM 3-stage"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true true true)
+      ["theorem: none", "WARNING: unpinned --dev-keys outer shrinker key"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true true false true)
+      ["theorem: none", "WARNING: unpinned --dev-keys outer shrinker key", "UNCERTIFIED"])
+  itBool "Shape-18 Mode 2 EvalDischargedClaim, Mode 3a LinkedClaim, and Shape-17 DynamicLinkStatement carry honest theorem attribution"
+    (let has (hay needle : String) : Bool := (hay.splitOn needle).length > 1
+     let dcCheck : Ix.DynamicLink.EvalDischargedClaim :=
+       { ctx := mkCtx (), kind := .check (addr "c"), assumptions := none }
+     let dcEnv : Ix.DynamicLink.EvalDischargedClaim :=
+       { ctx := { mkCtx () with bindingAssumed := true }, kind := .checkEnv (addr "root"), assumptions := none }
+     let lcClosed : Ix.DynamicLink.LinkedClaim :=
+       { ctx := mkCtx (), kind := .checkEnv (addr "root"), assumptions := none,
+         evalAssumptions := none, linkedCircuits := addr "linked" }
+     let lcOpen : Ix.DynamicLink.LinkedClaim :=
+       { ctx := { mkCtx () with axioms := some (addr "ax") }, kind := .checkEnv (addr "root"),
+         assumptions := none, evalAssumptions := none, linkedCircuits := addr "linked" }
+     let dlStmt : Ix.DynamicLink.DynamicLinkStatement := {
+       circuit := { vkDigest := addr "ext-vk", entryIdx := 3 }
+       pubInputs := #[1, 2]
+       pubOutputs := #[42]
+       bridge? := none
+     }
+     let okDcCheck := match statementDynamicBytes (Ix.DynamicLink.serEvalDischargedClaim dcCheck) with
+       | .ok s =>
+         has s "theorem: none" && has s "Shape 18 Mode 2 equality-reflection" &&
+         has s "--allow-eval-claim" && !has s "aggregated_root_checkEnv_sound"
+       | .error _ => false
+     let okDcEnv := match statementDynamicBytes (Ix.DynamicLink.serEvalDischargedClaim dcEnv) with
+       | .ok s =>
+         has s "theorem: none" && has s "validator 15" && !has s "aggregated_root_checkEnv_sound"
+       | .error _ => false
+     let okLcClosed := match statementDynamicBytes (Ix.DynamicLink.serLinkedClaim lcClosed) with
+       | .ok s =>
+         has s "Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound" &&
+         has s "Refine.H3.CompiledIxVMDlcOuterE2E" &&
+         !has s "theorem: none" &&
+         !has s "Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound ("
+       | .error _ => false
+     let okLcOpen := match statementDynamicBytes (Ix.DynamicLink.serLinkedClaim lcOpen) with
+       | .ok s => has s "theorem: none"
+       | .error _ => false
+     let okDl := match statementDynamicBytes (Ix.DynamicLink.serDynamicLink dlStmt) with
+       | .ok s =>
+         has s "kind: dynamic-link" &&
+         has s "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_dynamicLink_sound" &&
+         has s "Refine.H3.CompiledIxVMDlcOuterE2E" &&
+         !has s "theorem: none"
+       | .error _ => false
+     okDcCheck && okDcEnv && okLcClosed && okLcOpen && okDl)
   itBool "an uncertified compiled-IxVM compressed root reports theorem: none with WARNING"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true false)
       ["theorem: none", "WARNING", "outside the proved theorem envelope",
@@ -514,17 +575,26 @@ def compiledAggrTests : IO Spec := do
   let vcFixed : Ix.Cli.FormalAggregate.VerifyContext :=
     { aggr := dummyId, allowed := expectedAllowed, compiledIxvm := true, uncertified := false,
       fixedIxvmVk := true }
+  let vcCertDev : Ix.Cli.FormalAggregate.VerifyContext :=
+    { vcCert with devKeysOuter := true }
+  let vcHandDev : Ix.Cli.FormalAggregate.VerifyContext :=
+    { vcHand with devKeysOuter := true }
   let routeMappingOk :=
     vcHand.route false == .aggregate &&
-    vcHand.route true == .compressed &&
+    vcHand.route true == .compressed false &&
+    vcHandDev.route false == .aggregate &&
+    vcHandDev.route true == .compressed true &&
     vcCert.route false == .compiledAggregated false false &&
-    vcCert.route true false == .compiledCompressed false false false &&
-    vcCert.route true true == .compiledCompressed false true false &&
+    vcCert.route true false == .compiledCompressed false false false false &&
+    vcCert.route true true == .compiledCompressed false true false false &&
+    vcCertDev.route false == .compiledAggregated false false &&
+    vcCertDev.route true false == .compiledCompressed false false false true &&
+    vcCertDev.route true true == .compiledCompressed false true false true &&
     vcUncert.route false == .compiledAggregated true false &&
-    vcUncert.route true false == .compiledCompressed true false false &&
+    vcUncert.route true false == .compiledCompressed true false false false &&
     vcFixed.route false == .compiledAggregated false true &&
-    vcFixed.route true false == .compiledCompressed false false true &&
-    vcFixed.route true true == .compiledCompressed false true true
+    vcFixed.route true false == .compiledCompressed false false true false &&
+    vcFixed.route true true == .compiledCompressed false true true false
 
   -- 4. CLI flag acceptance across `proveCmd`, `verifyCmd`, `aggregateCmd`, `compressCmd`
   let proveFlagsOk :=
@@ -752,7 +822,22 @@ def compiledAggrTests : IO Spec := do
     !contains lineUncertCompact "CompiledIxVMOuterE2E" &&
     contains lineUncertZk "theorem: none" &&
     contains lineUncertZk "WARNING" &&
-    !contains lineUncertZk "CompiledIxVMOuterE2E"
+    !contains lineUncertZk "CompiledIxVMOuterE2E" &&
+    (let lineCertDev := Ix.Cli.CatalogAggregate.catalogTheoremLine vcCert true false true
+     let lineFixedDev := Ix.Cli.CatalogAggregate.catalogTheoremLine vcFixed true true true
+     let lineHandDev := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand true false true
+     let lineRawDev := Ix.Cli.CatalogAggregate.catalogTheoremLine vcCertDev false false
+     contains lineCertDev "theorem: none" &&
+     contains lineCertDev "WARNING: unpinned --dev-keys outer shrinker key" &&
+     !contains lineCertDev "CompiledIxVMOuterE2E" &&
+     contains lineFixedDev "theorem: none" &&
+     contains lineFixedDev "WARNING: unpinned --dev-keys outer shrinker key" &&
+     !contains lineFixedDev "CompiledIxVMOuterE2E" &&
+     contains lineHandDev "theorem: none" &&
+     contains lineHandDev "WARNING: unpinned --dev-keys outer shrinker key" &&
+     !contains lineHandDev "aggregated_root_catalog_sound" &&
+     contains lineRawDev "Refine.H3.CompiledIxVMAggrE2E" &&
+     !contains lineRawDev "theorem: none")
 
   -- 7b. Wave 5: 3-stage Catalog shrunk-STARK `CompressCmd.checkInput` + `admitForCompress`
   let catalogClaim : Ix.Claim := .catalog (addr "catalog-members")
@@ -786,13 +871,62 @@ def compiledAggrTests : IO Spec := do
     admitCatalogStarkOk && admitCatalogNoStarkRefused &&
     standaloneAdmitStillRefusesCatalog && admitNonCatalogStillEnforced
 
-  -- 8. P1-5: `StarkShrinker.aiurEnvelopeIsZk` mode byte inspection
+  -- 8. P1-5 & Wave 11: `StarkShrinker` header mode/lowering inspection, `parseTiling2PinnedMeta`,
+  --    pure-Lean `--dynamic-vk` mode helper, updated notices, and `--outer-vk`/`--outer-meta` CLI flags
   let hdrOk :=
     Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1]⟩) == some false &&
     Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 2]⟩) == some true &&
     Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 9]⟩) == none &&
     Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8 ++ ⟨#[2, 0, 0, 0, 0, 0, 2]⟩) == none &&
-    Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8) == none
+    Ix.Cli.StarkShrinker.aiurEnvelopeIsZk ("IXSTARK6\x00".toUTF8) == none &&
+    Ix.Cli.StarkShrinker.aiurEnvelopeLowering ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1]⟩) == some .leanWideV1 &&
+    Ix.Cli.StarkShrinker.aiurEnvelopeLowering ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2]⟩) == some .compiledTraceV1 &&
+    Ix.Cli.StarkShrinker.aiurEnvelopeLowering ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 2, 1, 1, 8, 3]⟩) == some .leanTiling2V1 &&
+    Ix.Cli.StarkShrinker.aiurEnvelopeLowering ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1, 1, 1, 1, 9]⟩) == none &&
+    Ix.Cli.StarkShrinker.aiurEnvelopeLowering ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1, 1, 1, 1]⟩) == none
+
+  let mkHopPinJson (hex : String) : String :=
+    "{\"vk_digest\":\"" ++ hex ++ "\",\"entry_call_channel\":1,\"entry_fn_index\":0}"
+  let sevenHopPinsJson := ",".intercalate (List.replicate 7 (mkHopPinJson zeroHex))
+  let eightHopPinsJson := ",".intercalate (List.replicate 8 (mkHopPinJson zeroHex))
+  let meta1Hop :=
+    "{\"entrypoint\":\"MultiStark::verify_multi_stark_proof\",\"shard_width\":8," ++
+    "\"request_template\":[[100,7,0,0,0,0,0,0],[101,7,0,0,0,0,0,0],[102,7,0,0,0,0,0,0]]}"
+  let meta8Hop :=
+    "{\"entrypoint\":\"CompressWrap::verify_root\",\"shard_width\":8," ++
+    "\"request_template\":[[100,7,0,0,0,0,0,0],[101,7,0,0,0,0,0,0],[102,7,0,0,0,0,0,0]]," ++
+    "\"hop_pins\":[" ++ sevenHopPinsJson ++ "]}"
+  let meta9Hop :=
+    "{\"entrypoint\":\"CompressWrap::verify_root\",\"shard_width\":8," ++
+    "\"request_template\":[[100,7,0,0,0,0,0,0]]," ++
+    "\"hop_pins\":[" ++ eightHopPinsJson ++ "]}"
+  let metaBadMultiEntry :=
+    "{\"entrypoint\":\"MultiStark::verify_multi_stark_proof\",\"shard_width\":8," ++
+    "\"request_template\":[[100,7,0,0,0,0,0,0]]," ++
+    "\"hop_pins\":[" ++ mkHopPinJson zeroHex ++ "]}"
+  let tiling2MetaOk :=
+    (match Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta1Hop with
+      | .ok m => !m.statementRoot && m.hopPins.isEmpty && m.spec.shardWidth == 8
+      | .error _ => false) &&
+    (match Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta8Hop with
+      | .ok m => m.statementRoot && m.hopPins.length == 7 && m.spec.shardWidth == 8
+      | .error _ => false) &&
+    (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta9Hop).isOk == false &&
+    (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta metaBadMultiEntry).isOk == false &&
+    parseOk verifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", zeroHex]
+
+  let pureVkOnlyOk ← match ← (Ix.Cli.ClaimPolicy.validateExternalVkBytesForMode ByteArray.empty true).toBaseIO with
+    | .ok _ => pure false
+    | .error e =>
+      pure (match Ix.Cli.ClaimPolicy.validateExternalVkBytesPure ByteArray.empty with
+        | .error pureErr => toString e == pureErr
+        | .ok _ => false)
+  let noticesOk :=
+    contains Ix.Cli.BatchVerifier.outerLeanNotice "OuterCompact.outerAcceptsStrict" &&
+    contains Ix.Cli.BatchVerifier.outerLeanNotice "Refine.H3.CompiledIxVMOuterE2E" &&
+    !contains Ix.Cli.BatchVerifier.outerLeanNotice "rests on the recursive-composition heuristic" &&
+    contains Ix.Cli.BatchVerifier.outerZkNotice "OuterCompact.outerAcceptsStrict" &&
+    contains Ix.Cli.BatchVerifier.outerZkNotice "outerVerify_zk_sound_pinnedVk_bits_123_7"
 
   -- 10. Newly wired CLI flags & Wave 6 Track 6E `--dev-keys` parity across all compiled-IxVM commands
   let extraCliFlagsOk :=
@@ -878,8 +1012,10 @@ def compiledAggrTests : IO Spec := do
       catalogLineOk
     itBool "CompressCmd admits Catalog roots for --stark/--stark-zk while keeping standalone ClaimPolicy.admit and KZG fail-closed"
       compressCatalogOk
-    itBool "StarkShrinker.aiurEnvelopeIsZk extracts mode byte cleanly"
-      hdrOk
+    itBool "StarkShrinker header mode/lowering inspection and 1..=8-hop lean-tiling2-v1 metadata parser work and fail closed"
+      (hdrOk && tiling2MetaOk)
+    itBool "ClaimPolicy.validateExternalVkBytesForMode pure-Lean mode validates without FFI and outer notices cite strict Wave 8-10 theorems"
+      (pureVkOnlyOk && noticesOk)
     itBool "prove, aggregate, check, prove-binding, shard refine, and codegen accept compiled-IxVM and --dev-keys flags"
       extraCliFlagsOk
     itBool "--dev-keys fails closed without --ixvm-compiled (and direct prove --ixvm-compiled --dev-keys passes ProveCmd guard)"

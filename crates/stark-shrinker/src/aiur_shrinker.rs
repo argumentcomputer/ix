@@ -175,23 +175,33 @@ pub const PINNED_HOPS: u8 = 1;
 /// also depend on a separately built Lean exporter and its on-disk cache.
 pub const PINNED_LOWERING: AiurLowering = AiurLowering::CompiledTraceV1;
 
-/// Hop count of the 4-hop `LeanTiling2V1` pinned shrinker configuration.
+/// Default hop count of the `LeanTiling2V1` pinned shrinker configuration
+/// (any `1..=MAX_AIUR_HOPS` hop count is pinnable for `lean-tiling2-v1`).
 pub const PINNED_TILING2_HOPS: u8 = 4;
 
-/// Lowering of the 4-hop `LeanTiling2V1` pinned shrinker configuration.
+/// Lowering of the `LeanTiling2V1` pinned shrinker configurations.
 pub const PINNED_TILING2_LOWERING: AiurLowering = AiurLowering::LeanTiling2V1;
 
-/// All `(hops, lowering)` configurations that `tools/formal-aiur.keys` may pin.
-pub const PINNED_CONFIGS: [(u8, AiurLowering); 2] = [
+/// All `(hops, lowering)` configurations that `tools/formal-aiur.keys` may pin
+/// (`1 compiled-trace-v1` and `1..=MAX_AIUR_HOPS lean-tiling2-v1`).
+pub const PINNED_CONFIGS: [(u8, AiurLowering); 1 + MAX_AIUR_HOPS as usize] = [
   (PINNED_HOPS, PINNED_LOWERING),
-  (PINNED_TILING2_HOPS, PINNED_TILING2_LOWERING),
+  (1, PINNED_TILING2_LOWERING),
+  (2, PINNED_TILING2_LOWERING),
+  (3, PINNED_TILING2_LOWERING),
+  (4, PINNED_TILING2_LOWERING),
+  (5, PINNED_TILING2_LOWERING),
+  (6, PINNED_TILING2_LOWERING),
+  (7, PINNED_TILING2_LOWERING),
+  (8, PINNED_TILING2_LOWERING),
 ];
 
 /// Whether `(hops, lowering)` is a configuration admitted for key pinning in
-/// `tools/formal-aiur.keys` (`1 compiled-trace-v1` or `4 lean-tiling2-v1`).
+/// `tools/formal-aiur.keys` (`1 compiled-trace-v1` or `1..=MAX_AIUR_HOPS lean-tiling2-v1`).
 pub const fn is_pinned_configuration(hops: u8, lowering: AiurLowering) -> bool {
   (hops == PINNED_HOPS && matches!(lowering, AiurLowering::CompiledTraceV1))
-    || (hops == PINNED_TILING2_HOPS
+    || (hops >= 1
+      && hops <= MAX_AIUR_HOPS
       && matches!(lowering, AiurLowering::LeanTiling2V1))
 }
 
@@ -234,7 +244,7 @@ impl AiurKeyPolicy {
 
 /// One committed shrinker verifying-key pin: the v3 `shrinker_vk_digest` of
 /// a pinned `(mode, params, hops, lowering)` configuration (`1 compiled-trace-v1`
-/// or `4 lean-tiling2-v1`).
+/// or `1..=MAX_AIUR_HOPS lean-tiling2-v1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AiurPin {
   pub mode: ShrinkMode,
@@ -260,19 +270,29 @@ impl AiurPin {
     }
   }
 
+  /// Construct a `1..=MAX_AIUR_HOPS`-hop `lean-tiling2-v1` shrinker pin.
+  pub const fn tiling2(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    hops: u8,
+    digest: [u8; 32],
+  ) -> Self {
+    Self {
+      mode,
+      params,
+      hops,
+      lowering: PINNED_TILING2_LOWERING,
+      digest,
+    }
+  }
+
   /// Construct a 4-hop `lean-tiling2-v1` shrinker pin.
   pub const fn tiling2_4hop(
     mode: ShrinkMode,
     params: OuterFriParams,
     digest: [u8; 32],
   ) -> Self {
-    Self {
-      mode,
-      params,
-      hops: PINNED_TILING2_HOPS,
-      lowering: PINNED_TILING2_LOWERING,
-      digest,
-    }
+    Self::tiling2(mode, params, PINNED_TILING2_HOPS, digest)
   }
 }
 
@@ -331,7 +351,7 @@ impl AiurPins {
     }
     if !is_pinned_configuration(pin.hops, pin.lowering) {
       return Err(format!(
-        "shrinker configuration {} is not pinnable: only {PINNED_HOPS}-hop {} or {PINNED_TILING2_HOPS}-hop {} keys are pinned",
+        "shrinker configuration {} is not pinnable: only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are pinned",
         configuration_label_for(pin.mode, pin.params, pin.hops, pin.lowering),
         PINNED_LOWERING.as_str(),
         PINNED_TILING2_LOWERING.as_str(),
@@ -428,7 +448,7 @@ impl AiurPins {
       };
       if !is_pinned_configuration(hops, lowering) {
         return Err(format!(
-          "`{line}` pins a {hops}-hop {} shrinker; only {PINNED_HOPS}-hop {} or {PINNED_TILING2_HOPS}-hop {} keys are pinned",
+          "`{line}` pins a {hops}-hop {} shrinker; only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are pinned",
           lowering.as_str(),
           PINNED_LOWERING.as_str(),
           PINNED_TILING2_LOWERING.as_str()
@@ -467,7 +487,7 @@ impl AiurPins {
 /// Which shrinker verifying keys a prover or verifier accepts.
 #[derive(Clone, Copy, Debug)]
 pub enum AiurKeys<'a> {
-  /// Only a pinned configuration (`1 compiled-trace-v1` or `4 lean-tiling2-v1`),
+  /// Only a pinned configuration (`1 compiled-trace-v1` or `1..=MAX_AIUR_HOPS lean-tiling2-v1`),
   /// and only keys equal to its pins.
   Pinned(&'a AiurPins),
   /// Development mode (`--dev-keys`): any configuration, keys unchecked;
@@ -495,7 +515,7 @@ impl AiurKeys<'_> {
       && !is_pinned_configuration(hops, lowering)
     {
       return Err(format!(
-        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} or {PINNED_TILING2_HOPS}-hop {} keys are pinned in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
+        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are pinned in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
         lowering.as_str(),
         PINNED_LOWERING.as_str(),
         PINNED_TILING2_LOWERING.as_str()
@@ -3777,7 +3797,7 @@ impl AiurTiling2Verifier {
 /// [`AiurKeys`].
 ///
 /// With [`AiurKeys::Pinned`], rejects `AiurKeyPolicy::Development` (`--dev-keys`)
-/// envelopes, requires a pinnable configuration (`4 lean-tiling2-v1`), checks
+/// envelopes, requires a pinnable configuration (`1..=MAX_AIUR_HOPS lean-tiling2-v1`), checks
 /// both the envelope header and derived `shrinker_vk_digest` against
 /// `tools/formal-aiur.keys`, and sets `report.pin_verified = true`.
 /// With [`AiurKeys::Development`], skips pin lookup and sets
@@ -4031,33 +4051,38 @@ mod tests {
     assert!(AiurPins::parse(&format!("{lines}{legacy}")).is_err());
     assert!(AiurPins::parse("# no shrinker lines\n").unwrap().is_empty());
 
-    // 4-hop lean-tiling2-v1 lines parse cleanly alongside 1-hop compiled-trace-v1.
-    let tiling_digest_v6 = [0x91; 32];
-    let tiling_digest_zk = [0x92; 32];
-    let mixed_text = format!(
-      "{lines}shrinker stark fast 4 lean-tiling2-v1 {}\nshrinker stark-zk fast 4 lean-tiling2-v1 {}\n",
-      hex_digest(&tiling_digest_v6),
-      hex_digest(&tiling_digest_zk),
-    );
+    // 1..=MAX_AIUR_HOPS lean-tiling2-v1 lines parse cleanly alongside 1-hop compiled-trace-v1.
+    let mut mixed_text = lines.clone();
+    for hops in 1..=MAX_AIUR_HOPS {
+      let d_v6 = [0x80 + hops; 32];
+      let d_zk = [0x90 + hops; 32];
+      mixed_text.push_str(&format!(
+        "shrinker stark fast {hops} lean-tiling2-v1 {}\nshrinker stark-zk fast {hops} lean-tiling2-v1 {}\n",
+        hex_digest(&d_v6),
+        hex_digest(&d_zk),
+      ));
+    }
     let mixed = AiurPins::parse(&mixed_text).unwrap();
-    assert_eq!(
-      mixed.get_for(
-        ShrinkMode::Stark128,
-        AIUR_FAST_PARAMS,
-        PINNED_TILING2_HOPS,
-        PINNED_TILING2_LOWERING,
-      ),
-      Some(&tiling_digest_v6)
-    );
-    assert_eq!(
-      mixed.get_for(
-        ShrinkMode::Stark128Zk,
-        AIUR_FAST_PARAMS,
-        PINNED_TILING2_HOPS,
-        PINNED_TILING2_LOWERING,
-      ),
-      Some(&tiling_digest_zk)
-    );
+    for hops in 1..=MAX_AIUR_HOPS {
+      assert_eq!(
+        mixed.get_for(
+          ShrinkMode::Stark128,
+          AIUR_FAST_PARAMS,
+          hops,
+          PINNED_TILING2_LOWERING,
+        ),
+        Some(&[0x80 + hops; 32])
+      );
+      assert_eq!(
+        mixed.get_for(
+          ShrinkMode::Stark128Zk,
+          AIUR_FAST_PARAMS,
+          hops,
+          PINNED_TILING2_LOWERING,
+        ),
+        Some(&[0x90 + hops; 32])
+      );
+    }
     assert_eq!(
       mixed.get(ShrinkMode::Stark128, AIUR_FAST_PARAMS),
       pins.get(ShrinkMode::Stark128, AIUR_FAST_PARAMS)
@@ -4072,9 +4097,11 @@ mod tests {
       format!("shrinker stark-128 turbo 1 compiled-trace-v1 {digest}"),
       format!("shrinker stark-128 balanced 2 compiled-trace-v1 {digest}"),
       format!("shrinker stark-128 balanced 1 lean-wide-v1 {digest}"),
-      format!("shrinker stark-128 balanced 1 lean-tiling2-v1 {digest}"),
-      format!("shrinker stark-128 balanced 2 lean-tiling2-v1 {digest}"),
-      format!("shrinker stark-128 balanced 3 lean-tiling2-v1 {digest}"),
+      format!("shrinker stark-128 balanced 0 lean-tiling2-v1 {digest}"),
+      format!(
+        "shrinker stark-128 balanced {} lean-tiling2-v1 {digest}",
+        MAX_AIUR_HOPS + 1
+      ),
       format!(
         "shrinker stark-128 balanced 1 compiled-trace-v1 {}",
         "AB".repeat(32)
@@ -4142,13 +4169,16 @@ mod tests {
       (2, AiurLowering::LeanWideV1),
       (1, AiurLowering::LeanWideV1),
       (2, AiurLowering::CompiledTraceV1),
-      (2, AiurLowering::LeanTiling2V1),
+      (0, AiurLowering::LeanTiling2V1),
+      (MAX_AIUR_HOPS + 1, AiurLowering::LeanTiling2V1),
     ] {
       assert!(keys.require_configuration(hops, lowering).is_err());
       AiurKeys::Development.require_configuration(hops, lowering).unwrap();
     }
-    // 4-hop lean-tiling2-v1 is an admitted pinnable configuration.
-    keys.require_configuration(4, AiurLowering::LeanTiling2V1).unwrap();
+    // 1..=MAX_AIUR_HOPS lean-tiling2-v1 are all admitted pinnable configurations.
+    for hops in 1..=MAX_AIUR_HOPS {
+      keys.require_configuration(hops, AiurLowering::LeanTiling2V1).unwrap();
+    }
   }
 
   #[test]

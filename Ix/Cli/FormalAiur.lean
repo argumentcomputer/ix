@@ -1946,12 +1946,14 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
             | some mkRoute => mkRoute wrapper
             | none =>
               let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+              let devKeysOuter := p.hasFlag "dev-keys"
               match directRoute with
               | .compiledDirect certified =>
-                pure (.compiledCompressed (uncertified := !certified) (zk := isZk))
-              | _ => pure .compressed
+                pure (.compiledCompressed (uncertified := !certified) (zk := isZk)
+                  (devKeysOuter := devKeysOuter))
+              | _ => pure (.compressed (devKeysOuter := devKeysOuter))
           else
-            pure .compressed
+            pure (.compressed (devKeysOuter := false))
         else pure directRoute
       let statement ← ClaimPolicy.admit p wrapper.claim (bindingProof := effectiveBindingTable?)
         (assumptionsDischarged := !expected.isEmpty && shard.isNone) (envs := pure tableEnvs)

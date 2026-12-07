@@ -137,8 +137,18 @@ def readProven (address : Address) : IO (Except String Proven) := do
 `IXSTARK6` v3 catalog roots): distinguishes uncertified, certified compiled-IxVM (raw vs
 transparent/ZK shrunk, dynamic vs `--fixed-ixvm-vk`), and handwritten routes. -/
 def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
-    (compressed : Bool := false) (zk : Bool := false) : String :=
-  if vctx.uncertified then
+    (compressed : Bool := false) (zk : Bool := false)
+    (devKeysOuter : Bool := vctx.devKeysOuter) : String :=
+  if compressed && devKeysOuter then
+    if vctx.uncertified then
+      "theorem: none; WARNING: unpinned --dev-keys outer shrinker key (and verified under \
+        --allow-uncertified-ixvm outside both handwritten and certified compiled-IxVM theorem \
+        envelopes); see each member's statement above"
+    else
+      "theorem: none; WARNING: unpinned --dev-keys outer shrinker key (outer verifying key is \
+        not checked against tools/formal-aiur.keys and is outside the proved theorem envelope); \
+        see each member's statement above"
+  else if vctx.uncertified then
     "theorem: none; WARNING — verified under --allow-uncertified-ixvm outside both handwritten \
       and certified compiled-IxVM theorem envelopes; see each member's statement above"
   else if vctx.compiledIxvm then
@@ -260,7 +270,8 @@ where
         s!"  kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected}, \
           {count} members, {constants} constants, each member's under its own role binding)\n  \
           subject: the {count} members' claims, as admitted above\n  \
-          {catalogTheoremLine vctx (compressed := true) (zk := zk)}\n  \
+          {catalogTheoremLine vctx (compressed := true) (zk := zk)
+            (devKeysOuter := p.hasFlag "dev-keys")}\n  \
           conditions: each member's, as admitted above"
       try
         let shrinkRc ← FormalAggregate.verifyShrunkProofWith p address root.wrapper catalogStmt (some vctx)

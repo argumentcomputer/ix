@@ -400,9 +400,64 @@ def checkAxiomManifestCompleteness (label : String) (manifestText : String)
     throw s!"{label}: roots drifted from audit `#print axioms` pins (audited={audited.size}, roots={roots.size}, duplicates={dupRoots.size}: {dupRoots.toList.take 10}, missing={missing.size}: {missing.toList.take 10})"
   return (audited.size, roots.size)
 
+/-- Extract the 64-hex `def pinnedDigest : String := "..."` from a closure manifest Lean file. -/
+def extractManifestPinnedDigest (manifestText : String) : Option String := Id.run do
+  for rawLine in manifestText.splitOn "\n" do
+    let line := rawLine.trimAscii.toString
+    if line.startsWith "def pinnedDigest" then
+      match line.splitOn "\"" with
+      | _ :: hex :: _ =>
+        if isLowerHex64 hex then return some hex
+      | _ => pure ()
+  return none
+
+/-- Extract the comma-separated root list from line 1 (`# definitional closure of ...`) of a
+committed closure manifest fixture file. -/
+def extractFixtureHeaderRoots (fixtureText : String) : Except String (Array String) := do
+  let firstLine := (fixtureText.splitOn "\n").headD "" |>.trimAscii.toString
+  let pfx := "# definitional closure of "
+  unless firstLine.startsWith pfx do
+    throw s!"fixture header missing '{pfx}' prefix"
+  let body := (firstLine.drop pfx.length).toString.trimAscii.toString
+  if body.isEmpty then
+    throw "fixture header root list is empty"
+  let roots := (body.splitOn ",").toArray.map (fun s => s.trimAscii.toString)
+    |>.filter (!·.isEmpty)
+  if roots.isEmpty then
+    throw "fixture header root list parsed empty"
+  return roots
+
+/-- Verify that a standalone closure manifest's `def roots` (such as `IxCCAiur.ClosureManifest`,
+`PipelineClosureManifest`, or `CompiledIxVMClosureManifest`) is non-empty, duplicate-free, carries
+a valid 64-hex `pinnedDigest`, and matches the exact root list recorded in line 1 of its
+committed fixture manifest (with every root present in the fixture). -/
+def checkFixtureManifestRoots (label : String) (manifestText fixtureText : String) :
+    Except String Nat := do
+  let roots := extractManifestRoots manifestText
+  if roots.isEmpty then
+    throw s!"{label}: no roots found in `def roots`"
+  let mut rootSet : Std.HashSet String := {}
+  let mut dupRoots : Array String := #[]
+  for r in roots do
+    if rootSet.contains r then
+      dupRoots := dupRoots.push r
+    rootSet := rootSet.insert r
+  unless dupRoots.isEmpty do
+    throw s!"{label}: duplicate roots in `def roots` ({dupRoots.size}: {dupRoots.toList.take 10})"
+  let some _ := extractManifestPinnedDigest manifestText
+    | throw s!"{label}: missing or malformed 64-hex `def pinnedDigest`"
+  let fixtureRoots ← extractFixtureHeaderRoots fixtureText
+  if roots != fixtureRoots then
+    let missingFromFixture := roots.filter (!fixtureRoots.contains ·)
+    let extraInFixture := fixtureRoots.filter (!rootSet.contains ·)
+    throw s!"{label}: `def roots` ({roots.size}) drifted from fixture header ({fixtureRoots.size}) (missingFromFixture={missingFromFixture.toList.take 10}, extraInFixture={extraInFixture.toList.take 10})"
+  return roots.size
+
 /-- Verify root completeness of `Ix/Cert/StatementClosureManifest.lean`,
-`Ix/Cert/AiurCompressionClosureManifest.lean`, and `Ix/Cert/Release05/ClosureManifest.lean`
-against every imported audit module (IX-51). -/
+`Ix/Cert/AiurCompressionClosureManifest.lean`, `Ix/Cert/Release05/ClosureManifest.lean`,
+`IxCCAiur/Compression/PipelineClosureManifest.lean`, `IxCCAiur/IxCCAiur/ClosureManifest.lean`,
+and `IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` against their audit
+modules and committed fixture manifests (IX-51). -/
 def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
   let specs : Array (String × FilePath × Array (String × FilePath)) := #[
     ("StatementClosureManifest",
@@ -440,6 +495,11 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
       "Ix/Cert/Release05/ClosureManifest.lean",
       #[
         ("Ix.Cert.Release05.SecurityAudit", "Ix/Cert/Release05/SecurityAudit.lean")
+      ]),
+    ("PipelineClosureManifest",
+      "IxCCAiur/Compression/PipelineClosureManifest.lean",
+      #[
+        ("IxCCAiur.Compression.PipelineAudit", "IxCCAiur/Compression/PipelineAudit.lean")
       ])
   ]
   for (label, manifestRel, auditRels) in axiomSpecs do
@@ -453,6 +513,27 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
     match checkAxiomManifestCompleteness label manifestText audits with
     | .ok (auditedCount, rootCount) =>
       IO.println s!"[check-formal:manifests] OK: {label} covers all {auditedCount} audited `#print axioms` constants ({rootCount} total roots)."
+    | .error e =>
+      return .error e
+  let fixtureSpecs : Array (String × FilePath × FilePath) := #[
+    ("PipelineClosureManifest",
+      "IxCCAiur/Compression/PipelineClosureManifest.lean",
+      "Tests/Fixtures/pipeline-closure-manifest.txt"),
+    ("IxCCAiur.ClosureManifest",
+      "IxCCAiur/IxCCAiur/ClosureManifest.lean",
+      "Tests/Fixtures/ixvm-c-closure-manifest.txt"),
+    ("CompiledIxVMClosureManifest",
+      "IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean",
+      "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt")
+  ]
+  for (label, manifestRel, fixtureRel) in fixtureSpecs do
+    let manifestText ← try IO.FS.readFile (cwd / manifestRel) catch e =>
+      return .error s!"{label}: cannot read {manifestRel}: {e}"
+    let fixtureText ← try IO.FS.readFile (cwd / fixtureRel) catch e =>
+      return .error s!"{label}: cannot read {fixtureRel}: {e}"
+    match checkFixtureManifestRoots label manifestText fixtureText with
+    | .ok rootCount =>
+      IO.println s!"[check-formal:manifests] OK: {label} matches all {rootCount} fixture-pinned roots."
     | .error e =>
       return .error e
   return .ok ()
@@ -1108,6 +1189,21 @@ def selfTest : IO Unit := do
     "checkAxiomManifestCompleteness accepts superset of audited #print axioms constants"
   ensure ((checkAxiomManifestCompleteness "ax-miss" sampleAxiomManifest #[("Bar.Audit", sampleAxiomAuditMiss)]).toOption.isNone)
     "checkAxiomManifestCompleteness rejects missing #print axioms constant"
+  -- IxCCAiur fixture-manifest root parity unit & negative controls.
+  let sampleFixManifest :=
+    "def roots : Array Lean.Name := #[\n  ``Bar.thm1,\n  ``Bar.thm2\n]\n" ++
+    "def pinnedDigest : String := \"" ++ String.ofList (List.replicate 64 'a') ++ "\"\n"
+  let sampleFixOk := "# definitional closure of Bar.thm1, Bar.thm2\n# constants 2\n"
+  let sampleFixDrift := "# definitional closure of Bar.thm1\n# constants 1\n"
+  let sampleFixDup :=
+    "def roots : Array Lean.Name := #[\n  ``Bar.thm1,\n  ``Bar.thm1\n]\n" ++
+    "def pinnedDigest : String := \"" ++ String.ofList (List.replicate 64 'a') ++ "\"\n"
+  ensure ((checkFixtureManifestRoots "fix-ok" sampleFixManifest sampleFixOk).toOption == some 2)
+    "checkFixtureManifestRoots accepts exact root parity with valid pinnedDigest"
+  ensure ((checkFixtureManifestRoots "fix-drift" sampleFixManifest sampleFixDrift).toOption.isNone)
+    "checkFixtureManifestRoots rejects drifted fixture header roots"
+  ensure ((checkFixtureManifestRoots "fix-dup" sampleFixDup sampleFixOk).toOption.isNone)
+    "checkFixtureManifestRoots rejects duplicate roots"
   -- Release 0.5 shape-ceiling parser & negative controls (full-cap `2^30` `maxZ` & `cosetBound`).
   let sampleAuditShape :=
     "abbrev TinyShape (sys : System Goldilocks Digest) (B : Bounds) : Prop :=\n  InnerV6ShapeBounds sys B 4 2 16 10 4294967296 34359738368 64 2048 8\n"

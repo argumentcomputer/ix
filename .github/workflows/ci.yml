@@ -120,6 +120,7 @@ jobs:
               - 'MultiStark/**'
               - 'Scripts/SourceHygiene.lean'
               - 'Scripts/CheckCiFilters.lean'
+              - 'Scripts/CheckVerifierLinkage.lean'
               - 'Scripts/FriSecurity.lean'
               - 'Scripts/VerifyMultiStark.lean'
               - 'tools/formal-aiur.keys'
@@ -267,6 +268,13 @@ jobs:
               - 'Tests/Fixtures/MultiStark/**'
               - 'Tests/Fixtures/fri-security/**'
               - 'Tests/Fixtures/release-05-closure-manifest.txt'
+              - 'Tests/Fixtures/ixvm-c-closure-manifest.txt'
+              - 'Tests/Fixtures/pipeline-closure-manifest.txt'
+              - 'Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt'
+              - 'IxCCAiur/IxCCAiur/ClosureManifest.lean'
+              - 'IxCCAiur/Compression/PipelineClosureManifest.lean'
+              - 'IxCCAiur/Compression/PipelineAudit.lean'
+              - 'IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean'
               - 'Tests/IxVMMain.lean'
               - 'Tests/Ix/IxVM/**'
               - 'Tests/Ix/MultiStarkVerifier.lean'
@@ -278,6 +286,7 @@ jobs:
               - 'Tests/AggrBindingReuse.lean'
               - 'Scripts/CheckFormalKeys.lean'
               - 'Scripts/CheckAiurCompressionFixtures.lean'
+              - 'Scripts/CheckVerifierLinkage.lean'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
               - 'Scripts/KernelReplay.lean'
@@ -756,6 +765,10 @@ jobs:
             Ix ix IxTests kernel-check-ixe EntryCaseFixtures \
             ixon-tests ixon-primitives \
             Apps.ZKVoting.Prover
+      - name: Check verifier binary linkage & build hygiene
+        run: |
+          lake env lean --run Scripts/CheckVerifierLinkage.lean --self-test
+          lake env lean --run Scripts/CheckVerifierLinkage.lean --require-binaries
       - name: Record built revision
         env:
           BUILT_SHA: ${{ github.sha }}
@@ -1276,6 +1289,8 @@ jobs:
           lake env lean --run Scripts/CheckFormal.lean --self-test
           lake env lean --run Scripts/CheckFormalKeys.lean --self-test
           lake env lean --run Scripts/CheckAiurCompressionFixtures.lean --self-test
+          lake env lean --run Scripts/CheckVerifierLinkage.lean --self-test
+          lake env lean --run Scripts/CheckVerifierLinkage.lean --require-binaries
           lake env .lake/build/bin/verify-multistark --self-test
           cargo test --locked -p stark-shrinker --test param_mirror
       - name: Run Aiur axiom sweep, unit tests and formal-package-tests
@@ -1656,7 +1671,7 @@ jobs:
         # `IxCCAiur/lakefile.toml`; passing `--wfail` here would fail on replayed warnings
         # from upstream `IxCC.*` dependencies on fresh runs.
         run: |
-          lake -d IxCCAiur build IxCCAiur IxCCAiur.BigNatWord32Shift IxCCAiur.RawVerifierBody IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.VerifySemantics IxCCAiur.IxVM.AxiomsTreeSemantics IxCCAiur.IxVM.ConsistencyCorollary IxCCAiur.IxVM.ConditionalSound IxCCAiur.IxVM.PartitionGlue IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.CodecBytesBoundSound IxCCAiur.CertifiedBindings23 IxCCAiur.BigNatWholeProof IxCCAiur.BigNatChainBridge IxCCAiur.ParamsEntrySound IxCCAiur.IxVMCertChain IxCCAiur.LinkPasses IxCCAiur.CertifiedBuild IxCCAiur.ClosureManifest IxCCAiur.Translate.PureVerifyBridge IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples IxCCAiurRefine IxCCAiur.IxVM.CompiledEndToEnd IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.GeneralDriverSound
+          lake -d IxCCAiur build IxCCAiur IxCCAiur.BigNatWord32Shift IxCCAiur.RawVerifierBody IxCCAiur.CompressionIntrinsicsStarkWireProof IxCCAiur.Frontend.Schedule IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.VerifySemantics IxCCAiur.IxVM.AxiomsTreeSemantics IxCCAiur.IxVM.ConsistencyCorollary IxCCAiur.IxVM.ConditionalSound IxCCAiur.IxVM.PartitionGlue IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.CodecBytesBoundSound IxCCAiur.CertifiedBindings23 IxCCAiur.BigNatWholeProof IxCCAiur.BigNatChainBridge IxCCAiur.ParamsEntrySound IxCCAiur.IxVMCertChain IxCCAiur.LinkPasses IxCCAiur.CertifiedBuild IxCCAiur.ClosureManifest IxCCAiur.Translate.PureVerifyBridge IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples IxCCAiurRefine IxCCAiur.IxVM.CompiledEndToEnd IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.GeneralDriverSound
       - name: Exercise the general certified-build gate
         run: bash IxCCAiur/tests/general-certified-gate.sh
       - name: Exercise the certified compiled-IxVM gate

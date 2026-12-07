@@ -116,9 +116,10 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
         pure (some entries)
     let rawVkInputs := (p.flag? "dynamic-vk").map (·.as! (Array String)) |>.getD #[]
     let mut validatedVks : Array Address := #[]
+    let pureAggr := FormalAiur.productionSelected p .aggregation
     for vkInput in rawVkInputs do
       let vkBytes ← readBytesInput vkInput
-      let vkAddr ← ClaimPolicy.validateExternalVkBytes vkBytes
+      let vkAddr ← ClaimPolicy.validateExternalVkBytesForMode vkBytes pureAggr
       validatedVks := validatedVks.push vkAddr
     let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
       (validatedVkDigests := some validatedVks)
@@ -198,7 +199,7 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
   let shrunkRoute (wrapper : Ixon.Proof) : IO ClaimPolicy.Route := do
     let vctx ← getVerifyCtx
     let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
-    pure (vctx.route true (zk := isZk))
+    pure (vctx.route true (zk := isZk) (devKeysOuter := p.hasFlag "dev-keys"))
   let verifyShrunk (addr : Address) (wrapper : Ixon.Proof) (stmt : String) : IO UInt32 := do
     let vctx ← getVerifyCtx
     FormalAggregate.verifyShrunkProofWith p addr wrapper stmt (some vctx)
@@ -236,6 +237,9 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "fixed-ixvm-vk"; "With --aggregate: verify against a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) whose baked IxVM VK digest matches tools/formal-aiur.keys (or IX_AGGR_FIXED_IXVM_VK=1)."
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for IXSTARK6 proofs; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
+    "outer-vk" : String; "Compact pinned outer verifying key (.vk file or 64-hex store address) for lean-tiling2-v1 (1..8-hop) IXSTARK6 v3 proofs."
+    "outer-vk-digest" : String; "Expected 64-hex BLAKE3 digest of --outer-vk bytes (required without --dev-keys when --outer-vk is a file path)."
+    "outer-meta" : String; "JSON metadata file (or 64-hex store address) carrying entrypoint, shard_width, request_template, and hop_pins for lean-tiling2-v1 IXSTARK6 v3 verification."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
     "rust-verifier"; "Use the Rust verifier alone for IxVM and aggregation batch proofs. By default the Lean verifier of the soundness statements, the Rust verifier and the pure-Lean production verifier must all accept."
     "dev-keys"; "Accept IXSTARK6 v3 shrunk proofs made with `--dev-keys`, and check v3 proofs against the shrinker key derived from IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or the checkout's MultiStark wide_export) instead of the pin in tools/formal-aiur.keys. Not production-secure."

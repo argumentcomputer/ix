@@ -293,18 +293,57 @@ def checkFixed (label : String) (claimLength : Nat) (key : ByteArray) (source : 
 
 /-- The Lean verifier of an outer (`IXSTARK6\0` v3) proof: hiding or not, the outer FRI profile's
 name, the outer key, the expected claim and the compact proof bytes
-(`Ix.Cert.MultiStark.OuterCompact.outerAccepts`). -/
+(`Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict`). -/
 abbrev OuterChecker := Bool → String → ByteArray → ByteArray → ByteArray → Bool
 
+/-- Module-compatible mirror of `Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec`, pinning the
+narrow shard width `W` and deterministic claim request template rows for `lean-tiling2-v1`. -/
+structure OuterTiling2ClaimSpec where
+  shardWidth : Nat
+  requestTemplate : Array (Array Nat)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Module-compatible mirror of `Ix.Cert.MultiStark.OuterCompact.OuterHopPin`, representing one
+pinned predecessor hop in a `2..=8`-hop `lean-tiling2-v1` chain. -/
+structure OuterHopPin where
+  vkDigest : ByteArray
+  entryCallChannel : Nat
+  entryFnIndex : Nat
+  tiling2Spec? : Option OuterTiling2ClaimSpec := none
+  deriving BEq
+
+/-- Checked `lean-tiling2-v1` outer claim metadata passed to `BatchVerifier.checkOuter`
+(`Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked`). -/
+structure OuterTiling2ClaimCheck where
+  spec : OuterTiling2ClaimSpec
+  statementRoot : Bool
+  hopPins : List OuterHopPin := []
+  deriving BEq
+
 /-- The Lean claim check of an outer proof: the claims bytes, the inner aggregate key's digest and
-the statement digest (`Ix.Cert.MultiStark.OuterCompact.outerClaimOk`). -/
+the statement digest (`Ix.Cert.MultiStark.OuterCompact.outerClaimOk` + 1-hop `CompressWrap`
+statement-root compatibility). -/
 abbrev OuterClaimChecker := ByteArray → ByteArray → ByteArray → Bool
+
+/-- The checked `lean-tiling2-v1` outer claim check
+(`Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked`), binding `(spec, statementRoot,
+hopPins, claims, innerVk, stmt)` across `1..=8` hops. -/
+abbrev OuterTiling2ClaimChecker :=
+  OuterTiling2ClaimCheck → ByteArray → ByteArray → ByteArray → Bool
 
 /-- The outer claim check this program runs, installed at startup (`installOuterClaim`). -/
 initialize outerClaimCheckerRef : IO.Ref (Option OuterClaimChecker) ← IO.mkRef none
 
 /-- Install the outer claim check this program runs. -/
 def installOuterClaim (c : OuterClaimChecker) : IO Unit := outerClaimCheckerRef.set (some c)
+
+/-- The checked `lean-tiling2-v1` outer claim check this program runs, installed at startup
+(`installOuterClaimTiling2`). -/
+initialize outerClaimTiling2CheckerRef : IO.Ref (Option OuterTiling2ClaimChecker) ← IO.mkRef none
+
+/-- Install the checked `lean-tiling2-v1` outer claim check this program runs. -/
+def installOuterClaimTiling2 (c : OuterTiling2ClaimChecker) : IO Unit :=
+  outerClaimTiling2CheckerRef.set (some c)
 
 /-- The outer verifier this program runs, installed at startup (`installOuter`). -/
 initialize outerCheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
@@ -325,26 +364,35 @@ def installOuterKey (c : OuterKeyChecker) : IO Unit := outerKeyCheckerRef.set (s
 /-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a transparent
 outer proof that the Rust verifier accepted first. -/
 def outerLeanNotice : String :=
-  "  note: CertiFRI's Lean verifier `verifyCompactSingleBytes` accepted the outer proof, and \
-  its Lean key check validated the outer key (when fixed-trace bytes are omitted for a pinned \
-  outer VK, structural wire/bounds/preset/gate checks run live in Lean while the pinned VK's \
-  `FixedKeygen.fixedRoot` is certified offline against the pinned digest). Proved level \
-  (`--stark`): about 124 bits of hashing work in the random-oracle model for BLAKE3, for the \
-  outer proof (OuterCompact.outerVerify_sound; \
-  CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1{Balanced,UltraZk,Fast}\
-  _checked_plain_field_base_bits_124); the inner aggregate proof is checked inside the outer \
-  circuit, which rests on the recursive-composition heuristic"
+  "  note: CertiFRI's strict Lean verifier `OuterCompact.outerAcceptsStrict` \
+  (`verifyCompactSingleBytes` with `rejectInactivePreprocessed := true`) accepted the outer \
+  proof, and its Lean key check validated the outer key (when fixed-trace bytes are omitted for \
+  a pinned outer VK, structural wire/bounds/preset/gate checks run live in Lean while the pinned \
+  VK's `FixedKeygen.fixedRoot` is certified offline against the pinned digest). Proved level \
+  (`--stark`): about 124 bits of hashing work in the random-oracle model for BLAKE3 for the outer \
+  proof (`OuterCompact.outerVerify_sound`; \
+  `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1{Balanced,UltraZk,Fast}\
+  _checked_plain_field_base_bits_124`), composed constructively with compiled-IxVM aggregation at \
+  123 bits classical byte-ROM (`Refine.H3.CompiledIxVMOuterE2E`, \
+  `Refine.H3.ConstructiveMultiHopE2E`, `Refine.H3.CompiledIxVMDlcOuterE2E`, and \
+  `Refine.Outer.verify_multi_stark_proof_narrow_*` for 1..8-hop `LeanTiling2V1` Options B/C) \
+  under dependency acyclicity `WellFounded Dep` and `ChildKnowledgeAfter`"
 
 /-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a hiding outer
 proof that the Rust verifier accepted first. -/
 def outerZkNotice : String :=
-  "  note: CertiFRI's Lean verifier `verifyCompactZkBytes` accepted the outer proof, and its \
-  Lean key check validated the hiding outer key (when fixed-trace bytes are omitted for a pinned \
-  outer VK, structural wire/bounds/preset/gate checks run live in Lean while the pinned VK's \
-  `KeygenZk.fixedRootZk` is certified offline against the pinned digest). Proved classical level \
-  (`--stark-zk`): up to 123.7 bits (123 bits simplified) in the random-oracle model for BLAKE3 \
-  (`OuterCompact.outerVerify_zk_sound_bits_123_7` / `outerVerify_zk_sound_bits_123`); no hiding \
-  property is proved for the shipped Rust prover"
+  "  note: CertiFRI's strict Lean verifier `OuterCompact.outerAcceptsStrict` \
+  (`verifyCompactZkBytes` with `rejectInactivePreprocessed := true`) accepted the hiding outer \
+  proof, and its Lean key check validated the hiding outer key (when fixed-trace bytes are \
+  omitted for a pinned outer VK, structural wire/bounds/preset/gate checks run live in Lean while \
+  the pinned VK's `KeygenZk.fixedRootZk` is certified offline against the pinned digest). Proved \
+  classical level (`--stark-zk`): up to 123.7 bits (123 bits simplified) in the random-oracle \
+  model for BLAKE3 (`OuterCompact.outerVerify_zk_sound_bits_123_7` / \
+  `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_bits_123`), composed \
+  constructively with compiled-IxVM aggregation at 123 bits classical byte-ROM \
+  (`Refine.H3.CompiledIxVMOuterE2E`, `Refine.H3.ConstructiveMultiHopE2E`, \
+  `Refine.H3.CompiledIxVMDlcOuterE2E`) under `WellFounded Dep` and `ChildKnowledgeAfter`; no \
+  hiding property is proved for the shipped Rust prover"
 
 /-- The pinned-VK structural outer key check (`OuterCompact.outerKeyChecksPinnedVk`), used when
 fixed-trace bytes are omitted at verify time for a pinned outer VK. -/
@@ -375,14 +423,24 @@ the outer key must pass the Lean key check on the outer fixed traces in this mod
 when `fixed` is empty and a pinned-VK checker is installed. A check that fails or cannot run
 throws, naming `label`. -/
 def checkOuter (label : String) (zk : Bool) (profile : String)
-    (key claims proof fixed innerVk stmt : ByteArray) : IO Unit := do
+    (key claims proof fixed innerVk stmt : ByteArray)
+    (tiling2Meta? : Option OuterTiling2ClaimCheck := none) : IO Unit := do
   unless (← modeRef.get) == .lean do return
-  let some claimCheck ← outerClaimCheckerRef.get
-    | throw (IO.userError s!"{label}: this program has no Lean outer claim check; \
-        pass --{rustFlag} to verify with the Rust verifier alone")
-  unless claimCheck claims innerVk stmt do
-    throw (IO.userError s!"{label}: the outer claim does not carry the inner key and statement \
-      digests ix verify computed")
+  match tiling2Meta? with
+  | some tilingMeta =>
+    let some claimCheck ← outerClaimTiling2CheckerRef.get
+      | throw (IO.userError s!"{label}: this program has no Lean lean-tiling2-v1 outer claim \
+          check; pass --{rustFlag} to verify with the Rust verifier alone")
+    unless claimCheck tilingMeta claims innerVk stmt do
+      throw (IO.userError s!"{label}: the lean-tiling2-v1 outer claim does not match the pinned \
+        claim shape and chained inner digests ix verify computed")
+  | none =>
+    let some claimCheck ← outerClaimCheckerRef.get
+      | throw (IO.userError s!"{label}: this program has no Lean outer claim check; \
+          pass --{rustFlag} to verify with the Rust verifier alone")
+    unless claimCheck claims innerVk stmt do
+      throw (IO.userError s!"{label}: the outer claim does not carry the inner key and statement \
+        digests ix verify computed")
   let some check ← outerCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
         pass --{rustFlag} to verify with the Rust verifier alone")
