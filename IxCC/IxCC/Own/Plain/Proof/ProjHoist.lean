@@ -1029,13 +1029,20 @@ private theorem projHoistCode_nextV_le_aux {P : Program} :
         | mk k' v' => simp only [h1, Prod.mk.injEq] at h; exact h.2 ▸ ihn k _ _ _ v0 v' k' hk h1
     | jp j ps rec b k =>
       simp only [projHoistCode] at h
-      cases h1 : projHoistCode P (cinfoKillAll cinfo ps) (penvKillAll penv ps) (eraseAllVar al ps) v0 b with
+      let cands := if (jpHoistCInfo cinfo penv ps rec).isEmpty then [] else
+        (collectHoistCode (jpHoistCInfo cinfo penv ps rec) (penvKillAll penv ps) (eraseAllVar al ps) [] b).reverse
+      generalize hfold : cands.foldl (fun (pe, nv) (y, ck, idx) => ((nv, y, ck, idx) :: pe, nv + 1)) (penv, v0) = fp at h
+      obtain ⟨peMid, vMid⟩ := fp
+      have hle0 : v0 ≤ vMid := by
+        have := foldl_hoist_le cands penv v0
+        rw [hfold] at this; exact this
+      cases h1 : projHoistCode P (cinfoKillAll cinfo ps) (penvKillAll peMid ps) (eraseAllVar al ps) vMid b with
       | mk b' v1' =>
-        cases h2 : projHoistCode P cinfo penv al v1' k with
+        cases h2 : projHoistCode P cinfo peMid al v1' k with
         | mk k' v2' =>
           simp only [h1, h2, Prod.mk.injEq] at h
-          exact h.2 ▸ Nat.le_trans (ihn b _ _ _ v0 v1' b' (by simp [Code.size] at hsz; omega) h1)
-            (ihn k _ _ _ v1' v2' k' (by simp [Code.size] at hsz; omega) h2)
+          exact h.2 ▸ Nat.le_trans hle0 (Nat.le_trans (ihn b _ _ _ vMid v1' b' (by simp [Code.size] at hsz; omega) h1)
+            (ihn k _ _ _ v1' v2' k' (by simp [Code.size] at hsz; omega) h2))
     | case s alts d =>
       simp only [projHoistCode] at h
       have hAlts : ∀ (as : List Alt) (a0 a1 : Nat) (as' : List Alt),
@@ -1500,6 +1507,58 @@ private theorem collectHoistCode_sound {cinfo : CInfoEnv} {pe : ProjEnv} {al : S
   collectHoistCode_sound_aux c.size c cinfo pe al [] (Nat.le_refl _) (fun _ _ _ h => h)
     (fun _ _ _ h => nomatch h) y ck idx (List.mem_reverse.mp hm)
 
+private theorem eval_wrapHoistedProjs_jp (Q P : Program)
+    (hctors : Q.ctors = P.ctors) (hknown : Q.known = P.known)
+    (k : Nat) (J : List JEntry) (tail : Code) :
+    ∀ (cands : List HoistCand) (nv : Nat) (pe0 : ProjEnv) (ρ : Env),
+      (∀ y ck idx, (y, ck, idx) ∈ cands →
+        y < nv ∧ ∃ ci fs, ρ.get? y = some (.ctor ci fs) ∧ ci.key = ck ∧ idx < fs.length) →
+      PEnvOk2 P pe0 nv ρ →
+      let fp := cands.foldl (fun (pe, n) (y, ck, idx) => ((n, y, ck, idx) :: pe, n + 1)) (pe0, nv)
+      ∃ ρ',
+        (∀ z < nv, ρ'.get? z = ρ.get? z) ∧
+        nv ≤ fp.2 ∧
+        PEnvOk2 P fp.1 fp.2 ρ' ∧
+        eval Q k ρ J (wrapHoistedProjs cands nv tail) = eval Q k ρ' J tail := by
+  intro cands; induction cands with
+  | nil =>
+    intro nv pe0 ρ _ hPE
+    exact ⟨ρ, fun _ _ => rfl, Nat.le_refl _, hPE, rfl⟩
+  | cons cand rest ih =>
+    obtain ⟨y, ck, idx⟩ := cand
+    intro nv pe0 ρ hCands hPE
+    obtain ⟨hylt, ci, fs, hρy, hkey, hidxLt⟩ := hCands y ck idx List.mem_cons_self
+    have hv : ∃ v, fs[idx]? = some v := ⟨fs[idx], getElem?_pos fs idx hidxLt⟩
+    obtain ⟨v, hvi⟩ := hv
+    have hProjP : evalRhs P ρ (.proj y ck idx) = .ok v := by
+      simp only [evalRhs, hρy, Val.asCtor, hkey, ↓reduceIte, hvi, Result.ofOption]
+    have hProjQ : evalRhs Q ρ (.proj y ck idx) = .ok v := by
+      rw [evalRhs_same_meta hctors hknown]; exact hProjP
+    have hStep : eval Q k ρ J (wrapHoistedProjs ((y, ck, idx) :: rest) nv tail) =
+        eval Q k (ρ.insert nv v) J (wrapHoistedProjs rest (nv + 1) tail) := by
+      simp only [wrapHoistedProjs, eval, hProjQ]
+    have hCands' : ∀ y' ck' idx', (y', ck', idx') ∈ rest →
+        y' < nv + 1 ∧
+        ∃ ci' fs', (ρ.insert nv v).get? y' = some (.ctor ci' fs') ∧ ci'.key = ck' ∧ idx' < fs'.length := by
+      intro y' ck' idx' hm
+      obtain ⟨hylt', ci', fs', hρy', hkey', hidx'⟩ := hCands y' ck' idx' (List.mem_cons_of_mem _ hm)
+      exact ⟨Nat.lt_succ_of_lt hylt', ci', fs',
+        by rw [nm_get?_insert_ne (Nat.ne_of_lt hylt')]; exact hρy', hkey', hidx'⟩
+    have hPE' : PEnvOk2 P ((nv, y, ck, idx) :: pe0) (nv + 1) (ρ.insert nv v) := by
+      intro w0 y0 ck0 idx0 hm
+      rcases List.mem_cons.mp hm with heq | htail
+      · cases heq
+        refine ⟨Nat.lt_succ_self nv, Nat.lt_succ_of_lt hylt, v, nm_get?_insert_self ρ nv v, ?_⟩
+        simpa [evalRhs, nm_get?_insert_ne (Nat.ne_of_lt hylt)] using hProjP
+      · obtain ⟨hw0, hy0, v0, hρw0, hpr0⟩ := hPE w0 y0 ck0 idx0 htail
+        refine ⟨Nat.lt_succ_of_lt hw0, Nat.lt_succ_of_lt hy0, v0,
+          by rw [nm_get?_insert_ne (Nat.ne_of_lt hw0)]; exact hρw0, ?_⟩
+        simpa [evalRhs, nm_get?_insert_ne (Nat.ne_of_lt hy0)] using hpr0
+    obtain ⟨ρ', hAg, hle, hPEEnd, hEv⟩ :=
+      ih (nv + 1) ((nv, y, ck, idx) :: pe0) (ρ.insert nv v) hCands' hPE'
+    refine ⟨ρ', fun z hz => ?_, Nat.le_trans (Nat.le_succ nv) hle, hPEEnd, hStep.trans hEv⟩
+    rw [hAg z (Nat.lt_succ_of_lt hz), nm_get?_insert_ne (Nat.ne_of_lt hz)]
+
 private theorem eval_wrapHoistedProjs (Q P : Program)
     (hctors : Q.ctors = P.ctors) (hknown : Q.known = P.known)
     (k : Nat) (J : List JEntry) (tail : Code) (x : Var) :
@@ -1929,32 +1988,68 @@ private theorem projHoistProg_step (P : Program) (hcan : allCtorsCanonical P = t
       simp only [codeCtorsCanonical, Bool.and_eq_true] at hcc
       simp only [jpVarBoundCode, Nat.max_le] at hBnd
       simp only [projHoistCode] at hPH
-      cases h1 : projHoistCode P (cinfoKillAll cinfo ps) (penvKillAll penv ps) (eraseAllVar al ps) nv0 b with
+      let eligCInfo := jpHoistCInfo cinfo penv ps rec
+      let cands := if eligCInfo.isEmpty then [] else
+        (collectHoistCode eligCInfo (penvKillAll penv ps) (eraseAllVar al ps) [] b).reverse
+      generalize hfold : cands.foldl (fun (pe, nv) (y, ck, idx) => ((nv, y, ck, idx) :: pe, nv + 1)) (penv, nv0) = fp at hPH
+      obtain ⟨peMid, vMid⟩ := fp
+      cases h1 : projHoistCode P (cinfoKillAll cinfo ps) (penvKillAll peMid ps) (eraseAllVar al ps) vMid b with
       | mk b' v1' =>
-        cases h2 : projHoistCode P cinfo penv al v1' body with
+        cases h2 : projHoistCode P cinfo peMid al v1' body with
         | mk k' v2' =>
           simp only [h1, h2, Prod.mk.injEq] at hPH; obtain ⟨rfl, rfl⟩ := hPH
+          have hCandsOk : ∀ y ck idx, (y, ck, idx) ∈ cands →
+              y < nv0 ∧ ∃ ci fs, ρ₂.get? y = some (.ctor ci fs) ∧ ci.key = ck ∧ idx < fs.length := by
+            intro y ck idx hmc
+            dsimp only [cands] at hmc
+            split at hmc
+            · cases hmc
+            · obtain ⟨ar, hmemElig, hidxLt⟩ := collectHoistCode_sound hmc
+              have hmemCI : (y, ck, ar) ∈ cinfo := by
+                dsimp only [eligCInfo, jpHoistCInfo] at hmemElig
+                split at hmemElig
+                · cases hmemElig
+                · exact (List.mem_filter.mp hmemElig).1
+              obtain ⟨hyLt, ci, fs, hρy, hkey, _, hflen⟩ := hCI y ck ar hmemCI
+              exact ⟨hyLt, ci, fs, hρy, hkey, hflen.symm ▸ hidxLt⟩
+          have hWrap := eval_wrapHoistedProjs_jp (projHoistProg P) P (projHoistProg_ctors P)
+            (projHoistProg_known P) k J₂ (.jp j ps rec b' k') cands nv0 penv ρ₂ hCandsOk hPE
+          rw [hfold] at hWrap
+          obtain ⟨ρ', hAg', hleMid, hPEMid, hWrapEv⟩ := hWrap
+          rw [hWrapEv]
           have hle1 := projHoistCode_nextV_le h1
           have hsz : body.size + jweight ({ id := j, charged := false, env := ρ₁, params := ps, body := b, isRec := rec } :: J₁) ≤ m := by
             simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega
-          have hAlK : AlOk al vOrig v1' body ρ₁ ρ₂ :=
-            ⟨hAl.1, fun z w hg => by
+          have hAl0 : ∀ z < vOrig, ρ₁.get? z = ρ'.get? (al.getD z z) := by
+            intro z hz
+            have hgt : al.getD z z < nv0 := by
+              simp only [Src.NatMap.getD]
+              cases hg : al.get? z with
+              | none => simp only [Option.getD_none]; exact Nat.lt_of_lt_of_le hz hLe
+              | some w => simp only [Option.getD_some]; exact (hAl.2 z w hg).1
+            rw [hAg' (al.getD z z) hgt]; exact hAl.1 z hz
+          have hAlK : AlOk al vOrig v1' body ρ₁ ρ' :=
+            ⟨hAl0, fun z w hg => by
               have ⟨hw, hnb⟩ := hAl.2 z w hg
               simp only [varNotBound, Bool.and_eq_true] at hnb
-              exact ⟨Nat.lt_of_lt_of_le hw hle1, hnb.2⟩⟩
-          have hAlB : ∀ z w, al.get? z = some w → w < nv0 ∧ ps.contains w = false ∧ varNotBound w b = true := by
+              exact ⟨Nat.lt_of_lt_of_le hw (Nat.le_trans hleMid hle1), hnb.2⟩⟩
+          have hAlB : ∀ z w, al.get? z = some w → w < vMid ∧ ps.contains w = false ∧ varNotBound w b = true := by
             intro z w hg
             have ⟨hw, hnb⟩ := hAl.2 z w hg
             simp only [varNotBound, Bool.and_eq_true, Bool.not_eq_true'] at hnb
-            exact ⟨hw, hnb.1.1, hnb.1.2⟩
+            exact ⟨Nat.lt_of_lt_of_le hw hleMid, hnb.1.1, hnb.1.2⟩
+          have hCIMid : CInfoOk P cinfo vMid ρ' := by
+            intro y ck ar hm'
+            obtain ⟨hy, ci, fs, hρy, hkey, hci, hflen⟩ := hCI y ck ar hm'
+            exact ⟨Nat.lt_of_lt_of_le hy hleMid, ci, fs, by rw [hAg' y hy]; exact hρy, hkey, hci, hflen⟩
           simp only [eval]
-          exact ih body k' ρ₁ ρ₂ cinfo penv al vOrig v1' v2'
+          exact ih body k' ρ₁ ρ' cinfo peMid al vOrig v1' v2'
             ({ id := j, charged := false, env := ρ₁, params := ps, body := b, isRec := rec } :: J₁)
-            ({ id := j, charged := false, env := ρ₂, params := ps, body := b', isRec := rec } :: J₂)
-            hsz hEnvC hcc.2 hBnd.2.2 (Nat.le_trans hLe hle1) hAlK
-            (penvOk2_mono hPE hle1) (cinfoOk_mono hCI hle1) h2
-            (.cons ⟨rfl, rfl, rfl, rfl, hEnvC, hcc.1, cinfo, penv, al, vOrig, nv0, v1',
-              hBnd.2.1, hLe, hAl.1, hAlB, hPE, hCI, h1⟩ hJ)
+            ({ id := j, charged := false, env := ρ', params := ps, body := b', isRec := rec } :: J₂)
+            hsz hEnvC hcc.2 hBnd.2.2 (Nat.le_trans (Nat.le_trans hLe hleMid) hle1) hAlK
+            (penvOk2_mono hPEMid hle1) (cinfoOk_mono hCIMid hle1) h2
+            (.cons ⟨rfl, rfl, rfl, rfl, hEnvC, hcc.1, cinfo, peMid, al, vOrig, vMid, v1',
+              hBnd.2.1, Nat.le_trans hLe hleMid, hAl0, hAlB, hPEMid, hCIMid, h1⟩ hJ)
     | jmp j as =>
       simp only [jpVarBoundCode] at hBnd
       simp only [projHoistCode, Prod.mk.injEq] at hPH; obtain ⟨rfl, rfl⟩ := hPH

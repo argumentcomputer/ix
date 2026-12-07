@@ -230,8 +230,9 @@ theorem ctorOf_setCtor (key : Key.CtorKey) :
     (Γ.setProj x z key idx).total = Γ.total := rfl
 @[simp] theorem tokens_setProj (z : Var) (key : Key.CtorKey) (idx : Nat) :
     (Γ.setProj x z key idx).tokens y = Γ.tokens y := rfl
-@[simp] theorem ctorOf_setProj (z : Var) (key : Key.CtorKey) (idx : Nat) :
-    (Γ.setProj x z key idx).ctorOf = Γ.ctorOf := rfl
+theorem ctorOf_setProj (z : Var) (key : Key.CtorKey) (idx : Nat) :
+    (Γ.setProj x z key idx).ctorOf.get? y = if y = z then some key else Γ.ctorOf.get? y := by
+  simp only [setProj, Src.NatMap.get?_insert]
 @[simp] theorem uniq_setProj (z : Var) (key : Key.CtorKey) (idx : Nat) :
     (Γ.setProj x z key idx).uniq = Γ.uniq := rfl
 @[simp] theorem isUniq_setProj (z : Var) (key : Key.CtorKey) (idx : Nat) :

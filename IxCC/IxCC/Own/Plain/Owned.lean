@@ -120,7 +120,7 @@ def setCtor (Γ : Ctx) (x : Var) (key : Key.CtorKey) : Ctx :=
   { Γ with ctorOf := Γ.ctorOf.insert x key }
 
 def setProj (Γ : Ctx) (x y : Var) (key : Key.CtorKey) (idx : Nat) : Ctx :=
-  { Γ with projOf := Γ.projOf.insert x (y, key, idx) }
+  { Γ with projOf := Γ.projOf.insert x (y, key, idx), ctorOf := Γ.ctorOf.insert y key }
 
 def clearUniq (Γ : Ctx) (x : Var) : Ctx :=
   { Γ with uniq := Γ.uniq.erase x }

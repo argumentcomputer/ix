@@ -1009,4 +1009,191 @@ private def nestJson : Nat → Lean.Json
     (e.message.splitOn "512").length > 1
   | .ok () => false
 
+/-! ## Wave B: Single-Ctor `.proj` `resetU`/`reuseU`, Scalar-Proj Zero-`inc`, and `UnboxProd` Contract Guard -/
+
+private def ringKey : Key.CtorKey := .src 991
+private def ringInfo : Fir.CtorInfo :=
+  { key := ringKey, tag := 0, nobj := 4, nscalar := 0,
+    fieldKinds := [.shared, .shared, .shared, .shared] }
+private def ringCtors : List Lam.CtorInfo :=
+  commonCtors ++ [{ key := ringKey, tag := 0, arity := 4 }]
+
+-- WB1: Single-ctor `structure` update compiled as `.proj`s + `.ctor` with NO enclosing `case`:
+--   f1 (r) (v) := let f0 := r.0; f1 := r.1; f2 := r.2; Ring(f0, f1, f2, v)
+--   f0 (n)     := let r := Ring(1, 2, 3, 4); let r' := f1 r n; let x := r'.3; natAdd x 1
+-- Must keep `f1`'s `r` owned (`projCanReset`), emit ZERO `.inc`s, emit static-unique `resetU`/`reuseU`
+-- directly after `.proj` (no `case`), pass `checkDeepOwned` + `checkSemanticNoRc`, AND pass live
+-- `DefAsserts.check` under `@[no_rc]` on both `--rc on` and `--rc on --opt`!
+private def structUpdFun : Fir.Fun :=
+  { key := .const 971 []
+    params := [(0, .tobj), (1, .tobj)]
+    vars := 10
+    body :=
+      .bind 2 (.proj 0 ringKey 0) <|
+      .bind 3 (.proj 0 ringKey 1) <|
+      .bind 4 (.proj 0 ringKey 2) <|
+      .bind 5 (.ctor ringInfo [.var 2, .var 3, .var 4, .var 1]) <|
+      .ret (.var 5) }
+
+private def structEntryFun : Fir.Fun :=
+  { key := .const 970 []
+    params := [(0, .tobj)]
+    vars := 10
+    body :=
+      .bind 1 (.prim .natAdd [.var 0, .lit (.nat 0)]) <|
+      .bind 2 (.ctor ringInfo [.lit (.nat 1), .lit (.nat 2), .lit (.nat 3), .lit (.nat 4)]) <|
+      .bind 3 (.call 1 [.var 2, .var 1]) <|
+      .bind 4 (.proj 3 ringKey 3) <|
+      .bind 5 (.prim .natAdd [.var 4, .lit (.nat 1)]) <|
+      .ret (.var 5) }
+
+private def structUpdProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [structEntryFun, structUpdFun]
+    size := 2, exports := [0], ctors := ringCtors, known := commonKnown }
+
+#guard
+  let (bodies, borrows, uniqs, duns, jU, jD) := Live.liveMapDeep structUpdProg
+  let f0Ok := match bodies.get? 0 with
+    | some c0 => (countResetStats c0).1 == 0
+    | none => false
+  let f1Ok := match bodies.get? 1 with
+    | some c1 =>
+      let (incs, rDyn, rU, uDyn, uU) := countResetStats c1
+      incs == 0 && rDyn == 0 && rU == 1 && uDyn == 0 && uU == 1
+    | none => false
+  let allNoRc := Src.NatSet.insert (Src.NatSet.insert .leaf 0) 1
+  f0Ok && f1Ok &&
+    borrows.getD 1 [] == [false, false] &&
+    checkDeepOwned structUpdProg bodies borrows uniqs duns jU jD &&
+    checkSemanticNoRc structUpdProg bodies allNoRc borrows uniqs duns jU jD
+
+#guard
+  let asserts := (Src.NatMap.insert .leaf 970 noRcAssert).insert 971 noRcAssert
+  match buildLiveRcCtxs structUpdProg true with
+  | some (preCtx, postCtx) =>
+    (Recheck.DefAsserts.check preCtx asserts none).isOk &&
+    (Recheck.DefAsserts.check postCtx asserts none).isOk
+  | none => false
+
+-- WB2: Dead-parent scalar `.proj` (`x := s.0; y := natAdd x 1` where `s` dies at `x := s.0`
+-- and there is NO matching ctor) emits ZERO `.inc` via delayed-drop `canBorrowProj` and passes
+-- `checkOwned` + `checkDeepOwned`!
+private def deadParentScalarProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense
+      [{ key := .const 972 []
+         params := [(0, .tobj)]
+         vars := 6
+         body :=
+           .bind 1 (.ctor stateInfo [.var 0, .lit (.nat 5)]) <|
+           .bind 2 (.proj 1 stateKey 0) <|
+           .bind 3 (.prim .natAdd [.var 2, .lit (.nat 1)]) <|
+           .ret (.var 3) }]
+    size := 1, exports := [0], ctors := commonCtors, known := commonKnown }
+
+#guard
+  let (bodies, borrows, uniqs, duns, jU, jD) := Live.liveMapDeep deadParentScalarProg
+  match bodies.get? 0 with
+  | some c =>
+    (countResetStats c).1 == 0 &&
+    checkDeepOwned deadParentScalarProg bodies borrows uniqs duns jU jD
+  | none => false
+
+-- WB3: `.proj` immediately feeding `.jmp` into a `Nat`-demanding join (`NatDemand.run`) emits
+-- ZERO `.inc` on the projected scalar field and passes `checkDeepOwned`!
+private def projJmpNatProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense
+      [{ key := .const 973 []
+         params := [(0, .tobj)]
+         vars := 10
+         body :=
+           .bind 1 (.ctor stateInfo [.lit (.nat 7), .lit (.nat 9)]) <|
+           .jp 0 [2] false
+             (.bind 3 (.prim .natAdd [.var 2, .lit (.nat 1)]) <| .ret (.var 3))
+             (.bind 4 (.prim .natBeq [.var 0, .lit (.nat 0)]) <|
+              .case 4
+                [ .mk boolTrueKey (.bind 5 (.proj 1 stateKey 0) <| .jmp 0 [.var 5]),
+                  .mk boolFalseKey (.bind 6 (.proj 1 stateKey 1) <| .jmp 0 [.var 6]) ]
+                none) }]
+    size := 1, exports := [0], ctors := commonCtors, known := commonKnown }
+
+#guard
+  let P' := NatDemand.run projJmpNatProg
+  let (bodies, borrows, uniqs, duns, jU, jD) := Live.liveMapDeep P'
+  match bodies.get? 0 with
+  | some c =>
+    (countResetStats c).1 == 0 &&
+    checkDeepOwned P' bodies borrows uniqs duns jU jD
+  | none => false
+
+-- WB4: `UnboxProd` written-contract guard (`funHasWrittenContracts`):
+-- Self-recursive `loop(n, pair, extra)` unboxes `pair` when all contracts are default `.many`,
+-- but MUST skip unboxing when `fd` carries ANY written contract (e.g. `@unique` on `extra`,
+-- `@borrowed`, or `@unique` result), preventing parameter-index misalignment on `fd.key`!
+private def mkUnboxLoopProg (contracts : List Ixon.V3.BinderMode)
+    (result : Ixon.V3.ResultMode) : Fir.Program :=
+  let worker : Fir.Fun :=
+    { key := .const 975 []
+      params := [(0, .tobj), (1, .tobj), (2, .tobj)]
+      contracts := contracts
+      result := result
+      vars := 12
+      body :=
+        .bind 3 (.prim .natBeq [.var 0, .lit (.nat 0)]) <|
+        .case 3
+          [ .mk boolTrueKey (.bind 4 (.proj 1 stateKey 0) <| .bind 5 (.prim .natAdd [.var 4, .var 2]) <| .ret (.var 5)),
+            .mk boolFalseKey
+              (.bind 6 (.proj 1 stateKey 0) <|
+               .bind 7 (.proj 1 stateKey 1) <|
+               .bind 8 (.prim .natAdd [.var 6, .var 7]) <|
+               .bind 9 (.ctor stateInfo [.var 8, .var 7]) <|
+               .bind 10 (.prim .natSub [.var 0, .lit (.nat 1)]) <|
+               .tcall 1 [.var 10, .var 9, .var 2]) ]
+          none }
+  let entry : Fir.Fun :=
+    { key := .const 974 []
+      params := [(0, .tobj)]
+      vars := 6
+      body :=
+        .bind 1 (.ctor stateInfo [.lit (.nat 1), .lit (.nat 2)]) <|
+        .bind 2 (.call 1 [.var 0, .var 1, .lit (.nat 3)]) <|
+        .ret (.var 2) }
+  { funs := Src.NatMap.ofDense [entry, worker]
+    size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
+
+-- Control: unannotated program IS unboxed (`size` grows from 2 to 3 with worker `f2`).
+#guard (UnboxProd.run (mkUnboxLoopProg [.many, .many, .many] .shared)).size > 2
+-- Guarded: written `@unique` on param 2 (after the unboxed pair!) skips `UnboxProd`, keeping arity 3!
+#guard (UnboxProd.run (mkUnboxLoopProg [.many, .many, .unique] .shared)).size == 2
+-- Guarded: written `@borrowed` on param 2 skips `UnboxProd`!
+#guard (UnboxProd.run (mkUnboxLoopProg [.many, .many, .borrowed] .shared)).size == 2
+-- Guarded: written `@unique` result skips `UnboxProd`!
+#guard (UnboxProd.run (mkUnboxLoopProg [.many, .many, .many] .unique)).size == 2
+
+-- WB5: `UnboxProd` `retStep` guard: a helper returning a pair whose caller only projects field 0
+-- is return-unboxed when unannotated, but skipped when `fd.result = .unique`!
+private def mkRetUnboxProg (result : Ixon.V3.ResultMode) : Fir.Program :=
+  let helper : Fir.Fun :=
+    { key := .const 977 []
+      params := [(0, .tobj)]
+      contracts := [.many]
+      result := result
+      vars := 6
+      body :=
+        .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) <|
+        .bind 2 (.ctor stateInfo [.var 1, .var 0]) <|
+        .ret (.var 2) }
+  let entry : Fir.Fun :=
+    { key := .const 976 []
+      params := [(0, .tobj)]
+      vars := 6
+      body :=
+        .bind 1 (.call 1 [.var 0]) <|
+        .bind 2 (.proj 1 stateKey 0) <|
+        .ret (.var 2) }
+  { funs := Src.NatMap.ofDense [entry, helper]
+    size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
+
+#guard (UnboxProd.retStep (mkRetUnboxProg .shared)).size > 2
+#guard (UnboxProd.retStep (mkRetUnboxProg .unique)).size == 2
+
 end IxCCTests.Own.Plain.ContractTests

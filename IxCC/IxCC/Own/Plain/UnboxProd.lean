@@ -80,6 +80,30 @@ def eraseAll {α : Type} (m : Src.NatMap α) : List Nat → Src.NatMap α
   | [] => m
   | x :: xs => eraseAll (m.erase x) xs
 
+mutual
+/-- Whether `p` has a non-projection, non-matching-`case` use in `code` that requires
+materializing `p := ctor c [u_0..]` rather than unpacking projections lazily. -/
+def needsMaterialize (p : Nat) (ck : Key.CtorKey) : Code → Bool
+  | .bind x (.proj y ck' _) k =>
+    (y == p && ck' != ck) || (x != p && needsMaterialize p ck k)
+  | .bind x r k => rhsHas p r || (x != p && needsMaterialize p ck k)
+  | .jp _ ps _ b k => (!ps.contains p && needsMaterialize p ck b) || needsMaterialize p ck k
+  | .jmp _ as | .tcall _ as => argsHas p as
+  | .case s alts d =>
+    (s == p && !alts.any (fun a => a.key == ck)) ||
+      needsMaterializeAlts p ck alts || needsMaterializeOpt p ck d
+  | .ret a => argHas p a
+  | .trap => false
+
+def needsMaterializeAlts (p : Nat) (ck : Key.CtorKey) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => needsMaterialize p ck b || needsMaterializeAlts p ck rest
+
+def needsMaterializeOpt (p : Nat) (ck : Key.CtorKey) : Option Code → Bool
+  | none => false
+  | some c => needsMaterialize p ck c
+end
+
 /-- Fresh constructor arguments `[.var base, ..., .var (base + arity - 1)]`. -/
 def fieldArgs (base arity : Nat) : List Arg :=
   (List.range arity).map fun j => .var (base + j)
@@ -113,7 +137,7 @@ def unpackCode (p : Nat) (c : CtorInfo) (base : Nat)
       .bind x r' (unpackCode p c base (al.erase x) pBound k)
   | .jp j ps rec b k =>
     let alB := eraseAll al ps
-    if !pBound && freeInCode p b then
+    if !pBound && needsMaterialize p c.key b then
       .bind p (.ctor c (fieldArgs base c.arity))
         (.jp j ps rec (unpackCode p c base alB true b) (unpackCode p c base al true k))
     else
@@ -310,9 +334,9 @@ def hasSelfCtorCallOpt (f idx : Nat) (ck : Key.CtorKey) (known : List (Nat × Ke
   | some c => hasSelfCtorCall f idx ck known c
 end
 
-/-- Valid product constructor predicate (`1 ≤ arity ≤ 4`, not array or Nat zero/succ). -/
+/-- Valid product constructor predicate (`1 ≤ arity ≤ 6`, not array or Nat zero/succ). -/
 def validProdCtor (P : Program) (c : CtorInfo) : Bool :=
-  1 ≤ c.arity && c.arity ≤ 4 && c.key != .arr &&
+  1 ≤ c.arity && c.arity ≤ 6 && c.key != .arr &&
   P.known.natZero != some c.key && P.known.natSucc != some c.key
 
 mutual
@@ -369,13 +393,19 @@ def collectCtorCallsOpt (known : List (Nat × Key.CtorKey)) : Option Code → Li
   | some c => collectCtorCalls known c
 end
 
+/-- Whether `fd` carries any non-default surface contract (`contracts`, `result`, or `letContracts`).
+Functions with written contracts are skipped by worker-wrapper unboxing so worker parameter
+indices and return types never diverge from `fd.key`'s source-level contracts. -/
+def funHasWrittenContracts (fd : Fun) : Bool :=
+  fd.contracts.any (!·.isDefault) || !fd.result.isDefault || !fd.letContracts.isEmpty
+
 /-- Find one candidate `(idx, c)` to unbox for function `(f, fd)`:
 1. Self-recursive product parameter (projected via `c`, called recursively with a local `ctor c`), OR
 2. Small non-exported helper (`body.size ≤ 60`, `params ≤ 6`) whose parameter `p` is scrutinized
    by `case p` on `c` and called with a locally constructed `ctor c` elsewhere in `P`. -/
 def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.CtorKey))
     (f : FunId) (fd : Fun) : Option (Nat × CtorInfo) :=
-  if P.exports.contains f || fd.params.length > 8 then none
+  if P.exports.contains f || fd.params.length > 8 || funHasWrittenContracts fd then none
   else
     let rec goSelf : Nat → List (Var × Fir.Rep) → Option (Nat × CtorInfo)
       | _, [] => none
@@ -385,7 +415,7 @@ def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.C
           let hit := keys.findSome? fun ck =>
             match CtorInfo.ofKey P.ctors ck with
             | some c =>
-              if validProdCtor P c && hasSelfCtorCall f idx ck [] fd.body then some (idx, c)
+              if validProdCtor P c && fd.params.length + c.arity ≤ 10 && hasSelfCtorCall f idx ck [] fd.body then some (idx, c)
               else none
             | none => none
           match hit with
@@ -400,7 +430,7 @@ def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.C
           if g == f then
             match fd.params[idx]?, CtorInfo.ofKey P.ctors ck with
             | some (p, _), some c =>
-              if validProdCtor P c && varNotBound p fd.body && scrutinizesKey p ck fd.body then
+              if validProdCtor P c && fd.params.length + c.arity ≤ 10 && varNotBound p fd.body && scrutinizesKey p ck fd.body then
                 some (idx, c)
               else none
             | _, _ => none
@@ -703,6 +733,7 @@ def discoverRetSpecs (P : Program) : List RetSpec :=
       else
         match P.fun? f with
         | some fd =>
+          if funHasWrittenContracts fd then go rest nextId else
           let hit := allCalls.findSome? fun (g, ck, idx) =>
             if g == f then
               match CtorInfo.ofKey P.ctors ck with

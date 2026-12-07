@@ -762,6 +762,16 @@ theorem OwnedState.setProj (st : OwnedState functions H external live Γ ρf ρo
   refine { st with
     roots := ⟨toks, htok.same rfl rfl, hr⟩
     slotRoots := ⟨skeys, hsk.same rfl, hsr⟩
+    ctorOfKnown := fun z key' hc => by
+      rw [Ctx.ctorOf_setProj] at hc
+      split at hc
+      · next he => subst he; exact hy
+      · exact st.ctorOfKnown z key' hc
+    ctorOfOk := fun z key' hz hc => by
+      rw [Ctx.ctorOf_setProj] at hc
+      split at hc
+      · next he => subst he; cases hc; exact ⟨vy, fs, hvy, hac⟩
+      · exact st.ctorOfOk z key' hz hc
     projOfKnown := fun v z key' idx' hp => by
       rw [Ctx.projOf_setProj] at hp
       split at hp

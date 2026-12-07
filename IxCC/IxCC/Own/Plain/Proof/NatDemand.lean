@@ -785,7 +785,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
       have hb_lt : maxCodeVar body < base := (Nat.max_lt.mp (Nat.max_lt.mp hmax).2).2
       cases r with
       | call g as =>
-        simp only [insertGuards, rhsIsBorrow, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+        simp only [insertGuards, rhsIsBorrowFor, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
         simp only [eval]
         rw [evalArgs_agree_lt hag hr_lt]
         cases evalArgs ρ₂ as with
@@ -800,7 +800,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
           · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
           · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]; exact hag y hy
       | arg a =>
-        simp only [insertGuards, rhsIsBorrow, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+        simp only [insertGuards, rhsIsBorrowFor, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
         simp only [eval]
         rw [evalRhs_run_agree_lt hag hr_lt]
         apply refines_match (Result.Refines.refl (fun _ => rfl))
@@ -812,7 +812,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
         · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
         · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]; exact hag y hy
       | ctor ci as =>
-        simp only [insertGuards, rhsIsBorrow, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+        simp only [insertGuards, rhsIsBorrowFor, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
         simp only [eval]
         rw [evalRhs_run_agree_lt hag hr_lt]
         apply refines_match (Result.Refines.refl (fun _ => rfl))
@@ -825,7 +825,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
         · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]; exact hag y hy
       | proj z ck i =>
         simp only [insertGuards]
-        by_cases hins : (rhsIsBorrow (.proj z ck i) && !alreadyScalarUse x body && demandsNat JM x body) = true
+        by_cases hins : (rhsIsBorrowFor (.proj z ck i) body && !alreadyScalarUse x body && demandsNat JM x body) = true
         · simp only [hins, ↓reduceIte]
           simp only [Bool.and_eq_true] at hins
           have hdem := hins.2
@@ -870,7 +870,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
           · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]; exact hag y hy
       | prim op as =>
         simp only [insertGuards]
-        by_cases hins : (rhsIsBorrow (.prim op as) && !alreadyScalarUse x body && demandsNat JM x body) = true
+        by_cases hins : (rhsIsBorrowFor (.prim op as) body && !alreadyScalarUse x body && demandsNat JM x body) = true
         · simp only [hins, ↓reduceIte]
           simp only [Bool.and_eq_true] at hins
           have hdem := hins.2

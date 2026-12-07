@@ -544,6 +544,14 @@ def wrapHoistedProjs : List HoistCand → Nat → Code → Code
 def callHoistCInfo (cinfo : CInfoEnv) (x : Var) (as' : List Arg) : CInfoEnv :=
   cinfo.filter fun (y, _, _) => y != x && !argsUseVar y as'
 
+/-- Filter `cinfo` to variables eligible to hoist projections before a non-recursive `.jp`:
+not shadowed by join parameters `ps` and already partially projected in `penv` (so hoisting
+their remaining projected fields lets the parent die before the join). -/
+def jpHoistCInfo (cinfo : CInfoEnv) (penv : ProjEnv) (ps : List Var) (rec : Bool) : CInfoEnv :=
+  if rec then []
+  else cinfo.filter fun (y, ck, _) =>
+    !ps.contains y && penv.any (fun (_, y', ck', _) => y' == y && ck' == ck)
+
 /-- Whether every argument in `as` starting at field index `idx` is `.var w` where
 `(w, y, ck, idx)` is recorded in `penv`. -/
 def argsMatchProjFields (penv : ProjEnv) (y : Var) (ck : Key.CtorKey) :
@@ -626,9 +634,15 @@ def projHoistCode (P : Program) (cinfo : CInfoEnv) (penv : ProjEnv) (al : Src.Na
     let (k', v1) := projHoistCode P (cinfoKill cinfo x) (penvKill penv x) (al.erase x) nextV k
     (.bind x r' k', v1)
   | .jp j ps rec b k =>
-    let (b', v1) := projHoistCode P (cinfoKillAll cinfo ps) (penvKillAll penv ps) (eraseAllVar al ps) nextV b
-    let (k', v2) := projHoistCode P cinfo penv al v1 k
-    (.jp j ps rec b' k', v2)
+    let eligCInfo := jpHoistCInfo cinfo penv ps rec
+    let cands :=
+      if eligCInfo.isEmpty then []
+      else (collectHoistCode eligCInfo (penvKillAll penv ps) (eraseAllVar al ps) [] b).reverse
+    let (penvWithHoist, vMid) :=
+      cands.foldl (fun (pe, nv) (y, ck, idx) => ((nv, y, ck, idx) :: pe, nv + 1)) (penv, nextV)
+    let (b', v1) := projHoistCode P (cinfoKillAll cinfo ps) (penvKillAll penvWithHoist ps) (eraseAllVar al ps) vMid b
+    let (k', v2) := projHoistCode P cinfo penvWithHoist al v1 k
+    (wrapHoistedProjs cands nextV (.jp j ps rec b' k'), v2)
   | .jmp j as => (.jmp j (substVarArgs al as), nextV)
   | .case s alts d =>
     let s' := al.getD s s

@@ -829,7 +829,7 @@ private theorem eval_unpackCode_step (Q : Program)
       have hb_lt : maxCodeVar b < base := (Nat.max_lt.mp (Nat.max_lt.mp hmax).2).1
       have hk_lt : maxCodeVar body < base := (Nat.max_lt.mp (Nat.max_lt.mp hmax).2).2
       simp only [unpackCode]
-      by_cases hmat : (!pBound && freeInCode p b) = true
+      by_cases hmat : (!pBound && needsMaterialize p c.key b) = true
       · simp only [hmat, ↓reduceIte]
         have ⟨hstep, heT⟩ := eval_materialize (Q := Q) he k J₂
           (.jp j ps rec (unpackCode p c base (eraseAll al ps) true b) (unpackCode p c base al true body))
