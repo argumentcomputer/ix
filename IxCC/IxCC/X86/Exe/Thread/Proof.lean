@@ -1,32 +1,52 @@
 import IxCC.X86.Exe.ThreadShell
 
 /-!
-# Formal Correctness, Disjoint-Slice Isolation, Seccomp Confinement & `ByteEval` Proofs (`IxCC.X86.Exe.Thread.Proof`)
+# Formal Correctness, Unmapped Guard-Page Isolation, Seccomp Confinement & `ByteEval` Proofs (`IxCC.X86.Exe.Thread.Proof`)
 
 Proves end-to-end formal guarantees for `IxCC.X86.Exe.ThreadShell` (zero `sorry`, zero custom axioms):
 
-1. **ELF Segment & Disjoint-Slice Layout (`segmentsOk_of_check`, `layout_disjoint`, `layout_roDisjoint`)**:
-   - Every `ThreadLayout` passing `L.check` produces valid, 4 KiB-aligned, strictly increasing,
-     guard-page-separated RW `PT_LOAD` segments below `2^47` (`segmentsOk L.segments = true`).
+### Machine-Checked Guarantees (0 `sorry`, standard axioms `[propext, Classical.choice, Quot.sound]`)
+1. **ELF Segment Admissibility & Unmapped 4 KiB MMU Guard Pages (`segmentsOk_of_check`, `programCountWith_le_max`, `guardGaps_unmapped`)**:
+   - Every `ThreadLayout` passing `L.check` emits separate 4 KiB-aligned RW `PT_LOAD` segments
+     for `ctrl` and for every worker `i < L.maxThreads`'s stack `(stackStart i, stackArea)` and
+     heap `(regionStart i, regionArea)`, strictly increasing below `2^47` (`segmentsOk L.segments = true`)
+     and within `maxThreadProgramHeaders` (`256`).
+   - `guardGaps_unmapped` proves that NO `PT_LOAD` header in `expectedProgramsFor L.segments p`
+     maps ANY byte of ANY 4 KiB guard page (`ctrl`↔`stack_0`, `stack_i`↔`region_i`, or
+     `region_i`↔`stack_{i+1}`), backing hardware `SIGSEGV` guard-page enforcement at the ELF
+     program-header level.
+2. **Disjoint-Slice & Read-Only Memory Partition (`layout_disjoint`, `layout_roDisjoint`)**:
    - Every worker `i < L.maxThreads`'s writable footprint `workerRegion L i = stack_i ∪ region_i ∪ slot_i`
      is pairwise disjoint from `workerRegion L j` for all `i ≠ j` AND disjoint from shared read-only
      memory `roMem` (`.text`, `.rodata`, shell rodata, and the 64-byte immutable launch-arg header).
-2. **Per-Thread `X86.Driver.CanonicalOk` Contract (`threadDriver_canonicalOk`, `certified_threadDriver_canonicalOk`)**:
+3. **Per-Thread `X86.Driver.CanonicalOk` Contract (`threadDriver_canonicalOk`, `certified_threadDriver_canonicalOk`)**:
    - Every worker thread `i < L.maxThreads` enters `cx_init` and `cx_<root>` satisfying ALL clauses
      of `X86.Driver.CanonicalOk`, unlocking sequential IxCC soundness theorems (`VerifySoundShipped`,
      `RcReplay.sound_at`, `Recheck.sound_at`) directly per worker thread.
-3. **Seccomp Agreement (`threadShell_postConfine_seccomp_allowed`)**:
-   - Combined with `ThreadShell.threadShell_syscall_blocks_confined`, every post-confinement
-     syscall emitted by `threadShell` with its exact arguments is permitted by `threadSeccompBpf_sound`.
-4. **Real x86-64 `ByteEval` Machine-Code Simulation (`joinSlot_byteEval`, `reduceCombine_byteEval`)**:
-   - Decodes and executes the actual encoded x86-64 machine-code bytes of `TB.joinSlot` and
-     `TB.reduceCombine` (both `.sum` and `.xor`) through `ByteEval.run` (`Decode.decodeAt` →
-     `ByteEval.execute` → `Op.exec`), proving exact register updates, zero memory writes, and
-     exact RIP advancement.
-5. **End-to-End Fork-Join Parallel Soundness Bridge (`toParSystem`, `threadShell_forkJoin_sound`)**:
+4. **Seccomp Agreement (`threadShell_postConfine_seccomp_allowed`)**:
+   - Combined with `ThreadShell.threadShell_syscall_blocks_confined` and
+     `IxCC.Sys.Thread.Syscall.threadSeccompBpf_sound`, every post-confinement syscall emitted by
+     `threadShell` with its exact arguments is permitted by the 24-instruction cBPF filter.
+5. **Real x86-64 `ByteEval` Machine-Code Simulation (`joinSlot_byteEval`, `reduceCombine_byteEval`)**:
+   - Decodes and executes the actual encoded x86-64 machine-code bytes of `TB.joinSlot` (`blocks[29]`,
+     15 bytes) and `TB.reduceCombine` (`blocks[38]`, 11 bytes, both `.sum` and `.xor`) through
+     `ByteEval.run` (`Decode.decodeAt` → `ByteEval.execute` → `Op.exec`), proving exact register
+     updates, zero memory writes, and exact RIP advancement.
+6. **Abstract Fork-Join Parallel Soundness Bridge (`toParSystem`, `threadShell_forkJoin_sound`)**:
    - Instantiates `IxCC.Sys.Thread.ParSystem` with `workerRegion L` and `roMem`, proving via
      `ParSystem.forkJoin_lift_soundness` that ANY completing OS thread interleaving produces the
      exact same `resultSlot[0..n-1]` values and `reduceEval` output as isolated sequential execution.
+
+### Explicit Unproved TCB Boundary
+- `ByteEval` machine-code simulation currently covers **2 of 78** shell blocks (`TB.joinSlot`,
+  `TB.reduceCombine`); the remaining 76 shell blocks (startup `prctl`/`seccomp`, `argv` parsing,
+  `clone` spawn loop, `workerRun` dispatch, `futex` join loop, decimal render, error reporting)
+  are checked for syntactic/byte-decoding `Shell.Valid` and static syscall-block confinement,
+  not full `ByteEval` control-flow refinement.
+- `toParSystem` / `threadShell_forkJoin_sound` takes abstract `LocalThread` instances satisfying
+  `writeLocal`/`readLocal`; concrete instantiation from `X86.LinkedAt` plus the Linux kernel ELF
+  loader (`fs/binfmt_elf.c`), `CLONE_CHILD_CLEARTID`/`futex` synchronization, and x86-TSO
+  hardware memory semantics remain in the trusted computing base.
 -/
 
 set_option autoImplicit false
@@ -58,8 +78,75 @@ private theorem pageAlign_pos {n : Nat} (h : 0 < n) : 0 < pageAlign n := by
   unfold pageAlign
   omega
 
+private theorem segmentsOk_append_pair {l : List (Nat × Nat)} {a n b m : Nat}
+    (hl : segmentsOk l = true)
+    (hlast : ∀ p ∈ l, p.1 + p.2 ≤ a)
+    (ha : a % 0x1000 = 0) (hn : 0 < n) (hab : a + n ≤ b)
+    (hb : b % 0x1000 = 0) (hm : 0 < m) (hlim : b + m ≤ 2 ^ 47) :
+    segmentsOk (l ++ [(a, n), (b, m)]) = true := by
+  induction l with
+  | nil =>
+      simp [segmentsOk, ha, hn, hab, hb, hm, hlim]
+  | cons x xs ih =>
+      rcases x with ⟨x1, x2⟩
+      cases xs with
+      | nil =>
+          simp only [segmentsOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hl
+          have hx := hlast (x1, x2) (List.mem_cons_self ..)
+          simp [segmentsOk, hl.1.1, hl.1.2, hx, ha, hn, hab, hb, hm, hlim]
+      | cons y ys =>
+          rcases y with ⟨y1, y2⟩
+          simp only [segmentsOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hl
+          have hrest := ih hl.2 (fun p hp => hlast p (List.mem_cons_of_mem _ hp))
+          simp only [List.cons_append, segmentsOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
+          exact ⟨⟨⟨hl.1.1.1, hl.1.1.2⟩, hl.1.2⟩, hrest⟩
+
+private theorem sliceSegments_bound (L : ThreadLayout) :
+    ∀ (k : Nat) (p : Nat × Nat),
+      p ∈ L.sliceSegments k → p.1 + p.2 ≤ L.slicesBase + k * L.sliceStride
+  | 0, _, h => by cases h
+  | k + 1, p, h => by
+      simp only [ThreadLayout.sliceSegments, List.mem_append, List.mem_cons,
+        List.not_mem_nil, or_false] at h
+      rcases h with hp | rfl | rfl
+      · have ih := sliceSegments_bound L k p hp
+        have hstep : k * L.sliceStride ≤ (k + 1) * L.sliceStride := by
+          rw [Nat.succ_mul]
+          omega
+        omega
+      · simp only [ThreadLayout.stackStart, ThreadLayout.sliceStride]
+        rw [Nat.succ_mul]
+        omega
+      · simp only [ThreadLayout.regionStart, ThreadLayout.stackStart, ThreadLayout.sliceStride]
+        rw [Nat.succ_mul]
+        omega
+
+/-- Exact count of RW `PT_LOAD` segments: `1` control segment + `2 * maxThreads` separate
+per-thread stack and heap segments. -/
+theorem segments_length (L : ThreadLayout) : L.segments.length = 1 + 2 * L.maxThreads := by
+  have hlen : ∀ k, (L.sliceSegments k).length = 2 * k := by
+    intro k
+    induction k with
+    | zero => rfl
+    | succ m ih =>
+        simp only [ThreadLayout.sliceSegments, List.length_append, List.length_cons, List.length_nil]
+        omega
+  simp only [ThreadLayout.segments, List.length_cons, hlen]
+  omega
+
+/-- Every valid `ThreadLayout` emits at most `maxThreadProgramHeaders` (`256`) ELF program headers. -/
+theorem programCountWith_le_max (L : ThreadLayout) (hL : L.check = true) (hasRodata : Bool) :
+    programCountWith L.segments.length hasRodata ≤ maxThreadProgramHeaders := by
+  simp only [ThreadLayout.check, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hL
+  obtain ⟨⟨⟨⟨⟨_, hmaxT⟩, _⟩, _⟩, _⟩, _⟩ := hL
+  rw [segments_length]
+  have hm : maxSupportedThreads = 64 := rfl
+  have hp : maxThreadProgramHeaders = 256 := rfl
+  cases hasRodata <;> simp only [programCountWith, programCount, Bool.false_eq_true, ↓reduceIte] <;> omega
+
 /-- Every `ThreadLayout` accepted by `check` produces valid, 4 KiB-aligned, strictly
-increasing, non-overlapping RW `PT_LOAD` segments below `2^47`. -/
+increasing, non-overlapping RW `PT_LOAD` segments below `2^47` (separate stack and heap
+segments per worker thread, separated by unmapped 4 KiB guard pages). -/
 theorem segmentsOk_of_check (L : ThreadLayout) (hL : L.check = true) :
     segmentsOk L.segments = true := by
   simp only [ThreadLayout.check, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hL
@@ -69,15 +156,193 @@ theorem segmentsOk_of_check (L : ThreadLayout) (hL : L.check = true) :
   have hmd : maxDataBytes = 2 ^ 40 := rfl
   have hca_mod : L.ctrlArea % 0x1000 = 0 := pageAlign_mod _
   have hca_pos : 0 < L.ctrlArea := pageAlign_pos (by omega)
+  have hsa_mod : L.stackArea % 0x1000 = 0 := pageAlign_mod _
   have hsa_pos : 0 < L.stackArea := pageAlign_pos (by omega)
-  have hstr_pos : 0 < L.sliceStride := by simp only [ThreadLayout.sliceStride]; omega
-  have hmul_pos : 0 < L.maxThreads * L.sliceStride := Nat.mul_pos (by omega) hstr_pos
+  have hra_mod : L.regionArea % 0x1000 = 0 := pageAlign_mod _
+  have hra_pos : 0 < L.regionArea := pageAlign_pos (by omega)
+  have hstr_mod : L.sliceStride % 0x1000 = 0 := by
+    simp only [ThreadLayout.sliceStride]
+    omega
   have hsb_mod : L.slicesBase % 0x1000 = 0 := by
     simp only [ThreadLayout.slicesBase]
     omega
-  simp only [ThreadLayout.segments, segmentsOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
-    ThreadLayout.slicesBase]
-  refine ⟨⟨⟨by omega, hca_pos⟩, by omega⟩, ⟨hsb_mod, hmul_pos⟩, by omega⟩
+  have hgo : ∀ k ≤ L.maxThreads,
+      segmentsOk ((ctrlBase, L.ctrlArea) :: L.sliceSegments k) = true := by
+    intro k hk
+    induction k with
+    | zero =>
+        simp only [ThreadLayout.sliceSegments, segmentsOk, Bool.and_eq_true, beq_iff_eq,
+          decide_eq_true_eq]
+        refine ⟨⟨by omega, hca_pos⟩, by omega⟩
+    | succ m ih =>
+        have ihm := ih (by omega)
+        have hsn : (ctrlBase, L.ctrlArea) :: L.sliceSegments (m + 1) =
+            ((ctrlBase, L.ctrlArea) :: L.sliceSegments m) ++
+              [(L.stackStart m, L.stackArea), (L.regionStart m, L.regionArea)] := rfl
+        rw [hsn]
+        apply segmentsOk_append_pair ihm
+        · intro p hp
+          rcases List.mem_cons.1 hp with rfl | hmem
+          · simp only [ThreadLayout.stackStart, ThreadLayout.slicesBase]
+            omega
+          · have hb := sliceSegments_bound L m p hmem
+            simpa [ThreadLayout.stackStart] using hb
+        · simp only [ThreadLayout.stackStart]
+          have hm : (m * L.sliceStride) % 0x1000 = 0 := by
+            rw [Nat.mul_mod, hstr_mod, Nat.mul_zero, Nat.zero_mod]
+          omega
+        · exact hsa_pos
+        · simp only [ThreadLayout.regionStart]; omega
+        · simp only [ThreadLayout.regionStart, ThreadLayout.stackStart]
+          have hm : (m * L.sliceStride) % 0x1000 = 0 := by
+            rw [Nat.mul_mod, hstr_mod, Nat.mul_zero, Nat.zero_mod]
+          omega
+        · exact hra_pos
+        · have hmul : (m + 1) * L.sliceStride ≤ L.maxThreads * L.sliceStride :=
+            Nat.mul_le_mul_right _ hk
+          have hstep : m * L.sliceStride + L.sliceStride ≤ L.maxThreads * L.sliceStride := by
+            rwa [Nat.succ_mul] at hmul
+          have hstr_eq : L.sliceStride = L.stackArea + guardGap + L.regionArea + guardGap := rfl
+          simp only [ThreadLayout.regionStart, ThreadLayout.stackStart, ThreadLayout.slicesBase]
+          omega
+  exact hgo L.maxThreads (Nat.le_refl _)
+
+/-! ## 1b. Hardware Unmapped 4 KiB Guard-Page Proof (`guardGaps_unmapped`) -/
+
+/-- A `PT_LOAD` (`kind = 1`) ELF program header maps virtual address `a`. -/
+def PhdrMapsAddr (ph : Read.ProgramHeader) (a : Nat) : Prop :=
+  ph.kind = 1 ∧ ph.address ≤ a ∧ a < ph.address + ph.memorySize
+
+/-- Address `a` lies inside one of `ThreadLayout`'s 4 KiB unmapped MMU guard pages:
+- Control-to-slice-0 guard page `[ctrlBase + ctrlArea, stackStart 0)`;
+- Any worker `i < maxThreads`'s stack-to-heap guard page `[stackStart i + stackArea, regionStart i)`;
+- Any worker `i < maxThreads`'s inter-slice guard page `[regionStart i + regionArea, stackStart (i + 1))`. -/
+def InGuardGap (L : ThreadLayout) (a : Nat) : Prop :=
+  (ctrlBase + L.ctrlArea ≤ a ∧ a < L.stackStart 0) ∨
+  (∃ i < L.maxThreads, L.stackStart i + L.stackArea ≤ a ∧ a < L.regionStart i) ∨
+  (∃ i < L.maxThreads, L.regionStart i + L.regionArea ≤ a ∧ a < L.stackStart (i + 1))
+
+private theorem sliceSegments_mem_iff (L : ThreadLayout) :
+    ∀ (k : Nat) (seg : Nat × Nat),
+      seg ∈ L.sliceSegments k ↔
+        ∃ j < k, seg = (L.stackStart j, L.stackArea) ∨ seg = (L.regionStart j, L.regionArea)
+  | 0, seg => by simp [ThreadLayout.sliceSegments]
+  | k + 1, seg => by
+      simp only [ThreadLayout.sliceSegments, List.mem_append, List.mem_cons, List.not_mem_nil,
+        or_false, sliceSegments_mem_iff L k]
+      constructor
+      · rintro (⟨j, hj, h⟩ | rfl | rfl)
+        · exact ⟨j, Nat.lt_succ_of_lt hj, h⟩
+        · exact ⟨k, Nat.lt_succ_self k, .inl rfl⟩
+        · exact ⟨k, Nat.lt_succ_self k, .inr rfl⟩
+      · rintro ⟨j, hj, h⟩
+        by_cases hjk : j = k
+        · subst hjk
+          rcases h with rfl | rfl
+          · exact .inr (.inl rfl)
+          · exact .inr (.inr rfl)
+        · exact .inl ⟨j, by omega, h⟩
+
+private theorem inGuardGap_ge_ctrlEnd (L : ThreadLayout) {a : Nat} (hg : InGuardGap L a) :
+    ctrlBase + L.ctrlArea ≤ a := by
+  rcases hg with ⟨hlo, _⟩ | ⟨i, _, hlo, _⟩ | ⟨i, _, hlo, _⟩
+  · exact hlo
+  · simp only [ThreadLayout.stackStart, ThreadLayout.slicesBase] at hlo; omega
+  · simp only [ThreadLayout.regionStart, ThreadLayout.stackStart, ThreadLayout.slicesBase] at hlo; omega
+
+private theorem inGuardGap_not_in_slice (L : ThreadLayout) {a : Nat} (hg : InGuardGap L a)
+    (j : Nat) :
+    ¬ (L.stackStart j ≤ a ∧ a < L.stackStart j + L.stackArea) ∧
+    ¬ (L.regionStart j ≤ a ∧ a < L.regionStart j + L.regionArea) := by
+  have hstr_eq : L.sliceStride = L.stackArea + guardGap + L.regionArea + guardGap := rfl
+  rcases hg with ⟨_, hhi⟩ | ⟨i, _, hlo, hhi⟩ | ⟨i, _, hlo, hhi⟩
+  · constructor
+    · rintro ⟨hs, _⟩
+      simp only [ThreadLayout.stackStart] at hhi hs
+      omega
+    · rintro ⟨hr, _⟩
+      simp only [ThreadLayout.regionStart, ThreadLayout.stackStart] at hhi hr
+      omega
+  · constructor
+    · rintro ⟨hs, hse⟩
+      by_cases hij : i = j
+      · subst hij; omega
+      · by_cases hlt : i < j
+        · have hle : (i + 1) * L.sliceStride ≤ j * L.sliceStride := Nat.mul_le_mul_right _ hlt
+          rw [Nat.succ_mul] at hle
+          simp only [ThreadLayout.regionStart, ThreadLayout.stackStart] at hhi hs
+          omega
+        · have hgt : j < i := by omega
+          have hle : (j + 1) * L.sliceStride ≤ i * L.sliceStride := Nat.mul_le_mul_right _ hgt
+          rw [Nat.succ_mul] at hle
+          simp only [ThreadLayout.stackStart] at hlo hse
+          omega
+    · rintro ⟨hr, hre⟩
+      by_cases hij : i = j
+      · subst hij; omega
+      · by_cases hlt : i < j
+        · have hle : (i + 1) * L.sliceStride ≤ j * L.sliceStride := Nat.mul_le_mul_right _ hlt
+          rw [Nat.succ_mul] at hle
+          simp only [ThreadLayout.regionStart, ThreadLayout.stackStart] at hhi hr
+          omega
+        · have hgt : j < i := by omega
+          have hle : (j + 1) * L.sliceStride ≤ i * L.sliceStride := Nat.mul_le_mul_right _ hgt
+          rw [Nat.succ_mul] at hle
+          simp only [ThreadLayout.regionStart, ThreadLayout.stackStart] at hlo hre
+          omega
+  · constructor
+    · rintro ⟨hs, hse⟩
+      by_cases hle_ij : i + 1 ≤ j
+      · have hle : (i + 1) * L.sliceStride ≤ j * L.sliceStride := Nat.mul_le_mul_right _ hle_ij
+        simp only [ThreadLayout.stackStart] at hhi hs
+        omega
+      · have hji : j ≤ i := by omega
+        have hle : j * L.sliceStride ≤ i * L.sliceStride := Nat.mul_le_mul_right _ hji
+        simp only [ThreadLayout.regionStart, ThreadLayout.stackStart] at hlo hse
+        omega
+    · rintro ⟨hr, hre⟩
+      by_cases hle_ij : i + 1 ≤ j
+      · have hle : (i + 1) * L.sliceStride ≤ j * L.sliceStride := Nat.mul_le_mul_right _ hle_ij
+        simp only [ThreadLayout.regionStart, ThreadLayout.stackStart] at hhi hr
+        omega
+      · have hji : j ≤ i := by omega
+        have hle : j * L.sliceStride ≤ i * L.sliceStride := Nat.mul_le_mul_right _ hji
+        simp only [ThreadLayout.regionStart, ThreadLayout.stackStart] at hlo hre
+        omega
+
+/-- **Hardware Unmapped 4 KiB Guard-Page Theorem (`guardGaps_unmapped`)**:
+for any placement `p` whose file and optional `.rodata` segments stay below `dataBase`,
+NO `PT_LOAD` program header in `expectedProgramsFor L.segments p` maps ANY address in
+ANY 4 KiB guard page (`ctrl`↔`stack_0`, `stack_i`↔`region_i`, or `region_i`↔`stack_{i+1}`).
+Every overflow into a guard page therefore triggers an immediate hardware `SIGSEGV`. -/
+theorem guardGaps_unmapped (L : ThreadLayout) (p : Placement)
+    (hFile : fileBase + p.fileSize ≤ dataBase)
+    (hRo : p.hasRodata = true → rodataBase + p.rodataSize ≤ dataBase)
+    {ph : Read.ProgramHeader} (hph : ph ∈ expectedProgramsFor L.segments p)
+    {a : Nat} (hg : InGuardGap L a) :
+    ¬ PhdrMapsAddr ph a := by
+  intro ⟨hkind, hlo, hhi⟩
+  have hge : ctrlBase + L.ctrlArea ≤ a := inGuardGap_ge_ctrlEnd L hg
+  have hdb : ctrlBase = dataBase := rfl
+  obtain ⟨h, hmem, rfl⟩ := List.mem_map.mp hph
+  rcases programHeadersFor_mem_iff.mp hmem with rfl | ⟨hro, rfl⟩ | ⟨seg, hseg, rfl⟩ | rfl | rfl
+  · -- File RX PT_LOAD: ends at `fileBase + p.fileSize ≤ dataBase ≤ ctrlBase + ctrlArea ≤ a`
+    simp only at hhi; omega
+  · -- Optional .rodata PT_LOAD: ends at `rodataBase + p.rodataSize ≤ dataBase ≤ a`
+    have hr := hRo hro
+    simp only at hhi; omega
+  · -- RW zero-filled PT_LOAD: either `(ctrlBase, ctrlArea)` or `(stackStart j, stackArea)` or `(regionStart j, regionArea)`
+    rcases List.mem_cons.mp hseg with rfl | hslice
+    · simp only at hhi; omega
+    · obtain ⟨j, _, hj⟩ := (sliceSegments_mem_iff L L.maxThreads seg).mp hslice
+      have hnot := inGuardGap_not_in_slice L hg j
+      rcases hj with rfl | rfl
+      · exact hnot.1 ⟨hlo, hhi⟩
+      · exact hnot.2 ⟨hlo, hhi⟩
+  · -- PT_NOTE (`kind = 4 ≠ 1`)
+    simp only at hkind; omega
+  · -- PT_GNU_STACK (`kind = 0x6474e551 ≠ 1`)
+    simp only at hkind; omega
 
 /-! ## 2. Worker Writable Regions & Pairwise Disjointness -/
 

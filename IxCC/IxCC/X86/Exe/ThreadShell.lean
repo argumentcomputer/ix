@@ -9,13 +9,16 @@ that execute ANY compiled IxCC worker `.o` (`cx_init` + `cx_<root>` with signatu
 `worker (nThreads tid : Nat) (arg1 ... argk : Nat) : Nat`, `2 ≤ arity ≤ 5`) in parallel
 across `N` OS threads (`1 ≤ N ≤ maxThreads`) under the C1/C2 shared-nothing fork-join model:
 
-1. **Strictly disjoint memory layout (`ThreadLayout`)**:
-   - `ctrlBase = dataBase` (`0x1000_0000`): 4 KiB RW control page holding the read-only-after-init
-     launch header (`[0..64)`: `nThreads`, `arg1..arg3`) plus 64-byte cache-line-aligned
-     per-thread slots `slot(i) = ctrlBase + 64 + 64 * i` (`tidSlot`, `statusSlot`, `resultSlot` —
-     zero false sharing across cores).
-   - Followed by a 4 KiB unmapped guard page, then `maxThreads` uniform-stride worker slices:
-     each thread `i` gets its own page-aligned `(stack_i, 4 KiB guard, heap_i, 4 KiB guard)`.
+1. **Strictly disjoint memory layout with unmapped 4 KiB MMU guard pages (`ThreadLayout`)**:
+   - `ctrlBase = dataBase` (`0x1000_0000`): 4 KiB RW control `PT_LOAD` segment holding the
+     read-only-after-init launch header (`[0..64)`: `nThreads`, `arg1..arg3`) plus 64-byte
+     cache-line-aligned per-thread slots `slot(i) = ctrlBase + 64 + 64 * i` (`tidSlot`,
+     `statusSlot`, `resultSlot` — zero false sharing across cores).
+   - Followed by a genuinely unmapped 4 KiB guard page (`guardGap`), then `maxThreads`
+     uniform-stride worker slices where EVERY worker `i`'s stack `(stackStart i, stackArea)`
+     and heap `(regionStart i, regionArea)` are emitted as **separate RW `PT_LOAD` segments**,
+     leaving every stack-heap and inter-slice 4 KiB `guardGap` unmapped by the ELF loader so
+     any overflow immediately triggers a hardware `SIGSEGV` with zero extra syscalls.
    - Shared `.text` (`PF_R|PF_X`) and optional `.rodata` (`PF_R` at `rodataBase = 0x0800_0000`)
      are strictly read-only.
    - Anonymous zero-filled `PT_LOAD` segments are lazily demand-paged by Linux, so unused slices
@@ -31,12 +34,26 @@ across `N` OS threads (`1 ≤ N ≤ maxThreads`) under the C1/C2 shared-nothing 
      `CLONE_CHILD_CLEARTID` zero-and-wake on worker `exit(0)`, reduces `results[0..N-1]`
      (`ReduceOp.sum` or `ReduceOp.xor`), prints the decimal result to `stdout`, and terminates
      via `exit_group(0)`.
-3. **Zero changes to IxCC compiler passes**:
-   - Every worker initializes its own isolated `cx_init` heap and runs standard non-atomic RC
-     at 100% single-thread IxCC speed with zero locks and zero atomic refcounts.
-   - Connects directly to `IxCC.X86.Exe.Thread.Proof` (`layout_disjoint`,
-     `threadDriver_canonicalOk`, `threadShell_syscall_blocks_confined`, `ByteEval` simulation,
-     and `IxCC.Sys.Thread.ParSystem.forkJoin_eq_seq`).
+3. **Explicit Verification & TCB Boundary**:
+   - **Machine-checked (0 `sorry`, standard axioms `[propext, Classical.choice, Quot.sound]`):**
+     - Abstract C1/C2 fork-join commutation, determinism, and soundness lift (`IxCC.Sys.Thread.Model`);
+     - 24-instruction cBPF seccomp encoding round-trip and exact universal allowlist soundness
+       (`IxCC.Sys.Thread.Syscall`);
+     - ELF `segmentsOk` (`segmentsOk_of_check`), pairwise writable-region disjointness
+       (`layout_disjoint`), read-only disjointness (`layout_roDisjoint`), unmapped 4 KiB MMU
+       guard-page absence from all `PT_LOAD` program headers (`guardGaps_unmapped`), per-thread
+       `X86.Driver.CanonicalOk` (`threadDriver_canonicalOk`, `certified_threadDriver_canonicalOk`),
+       static AST syscall-block confinement (`threadShell_syscall_blocks_confined`), independent
+       multi-phdr ELF & byte-decoder verification (`checkThreadFor_sound`, `Shell.Valid`), and
+       real x86-64 `ByteEval` machine-code simulation for `TB.joinSlot` (`blocks[29]`) and
+       `TB.reduceCombine` (`blocks[38]`).
+   - **Unproved TCB boundary (current):**
+     - Full `ByteEval` control-flow simulation of the remaining 76 shell blocks (startup
+       confinement, `argv` parsing, `clone` spawn loop, `workerRun` dispatch, `futex` join loop,
+       decimal rendering, and error reporting);
+     - Concrete instantiation of `LocalThread.writeLocal`/`readLocal` from `X86.LinkedAt` plus
+       the Linux kernel ELF loader (`fs/binfmt_elf.c`), `CLONE_CHILD_CLEARTID`/`futex`
+       synchronization, and x86-TSO hardware memory model.
 -/
 
 set_option autoImplicit false
@@ -126,14 +143,18 @@ def regionStart (L : ThreadLayout) (i : Nat) : Nat :=
 def budget (L : ThreadLayout) : Nat :=
   L.stack - stackReserve
 
-/-- Zero-filled RW `PT_LOAD` segments:
-1. `(ctrlBase, L.ctrlArea)` — control header + cache-line-aligned per-thread slots;
-2. *(4 KiB unmapped guard page)*;
-3. `(L.slicesBase, L.maxThreads * L.sliceStride)` — demand-paged backing for all `maxThreads`
-   strictly disjoint `(stack_i, region_i)` worker slices (5 program headers total, well within
-   `Exe.Read.parse`'s 16-header cap and 0 bytes RSS for untouched pages/slices). -/
+/-- Separate RW `PT_LOAD` segments `(stackStart i, stackArea)` and `(regionStart i, regionArea)`
+for worker slices `0 .. n - 1`, leaving EVERY 4 KiB `guardGap` (stack-heap and inter-slice)
+genuinely unmapped by the ELF loader so overflows trigger an immediate hardware `SIGSEGV`. -/
+def sliceSegments (L : ThreadLayout) : Nat → List (Nat × Nat)
+  | 0 => []
+  | n + 1 => sliceSegments L n ++ [(L.stackStart n, L.stackArea), (L.regionStart n, L.regionArea)]
+
+/-- All zero-filled RW `PT_LOAD` segments: the control segment `(ctrlBase, L.ctrlArea)`
+followed by `2 * L.maxThreads` separate stack and heap segments with an unmapped 4 KiB
+`guardGap` between every adjacent pair. -/
 def segments (L : ThreadLayout) : List (Nat × Nat) :=
-  [(ctrlBase, L.ctrlArea), (L.slicesBase, L.maxThreads * L.sliceStride)]
+  (ctrlBase, L.ctrlArea) :: L.sliceSegments L.maxThreads
 
 /-- Admissibility check for `ThreadLayout`:
 - `1 ≤ maxThreads ≤ 64`
@@ -653,7 +674,126 @@ theorem threadShell_syscall_blocks_confined (s : ThreadSpec) (idx : Nat)
   · have hf := hnot idx hlt hmem
     exact False.elim (Bool.noConfusion (hsys.symm.trans hf))
 
-/-! ## Standalone ELF64 Frame & Certified Emitter -/
+/-! ## Multi-PHDR ELF64 Independent Reader, Frame & Certified Emitter -/
+
+/-- Maximum ELF64 program headers accepted by `parseMultiPhdr` (covers `maxSupportedThreads = 64`:
+`1` RX file + `1` optional `.rodata` + `1` ctrl + `2 * 64` per-thread stack/heap + `PT_NOTE` +
+`PT_GNU_STACK` = `133 ≤ 256`). -/
+def maxThreadProgramHeaders : Nat := 256
+
+/-- Independent ELF64 executable header and program-header reader supporting up to
+`maxThreadProgramHeaders` (`256`) program headers for per-thread unmapped guard-page `PT_LOAD`
+layouts, reusing `ELFRead.header` and `Exe.Read.programHeader` directly. -/
+def parseMultiPhdr (bytes : ByteArray) : Option Read.View := do
+  let h ← ELFRead.header bytes
+  ELFRead.require (h.programEntrySize == 56 && decide (h.programCount ≤ maxThreadProgramHeaders) &&
+    decide (h.programOffset + 56 * h.programCount ≤ bytes.size))
+  let programs ← (List.range h.programCount).mapM fun i =>
+    Read.programHeader bytes (h.programOffset + 56 * i)
+  return { header := h, programs }
+
+/-- `parseMultiPhdr` strictly extends `Exe.Read.parse` (identical on all ELFs with `≤ 16` headers). -/
+theorem parseMultiPhdr_of_parse {bytes : ByteArray} {view : Read.View}
+    (h : Read.parse bytes = some view) : parseMultiPhdr bytes = some view := by
+  unfold Read.parse at h
+  unfold parseMultiPhdr
+  cases hhdr : ELFRead.header bytes with
+  | none =>
+      rw [hhdr] at h
+      simp at h
+  | some hdr =>
+      rw [hhdr] at h
+      simp only [Option.bind_eq_bind, Option.bind_some] at h ⊢
+      cases hreq : (hdr.programEntrySize == 56 && decide (hdr.programCount ≤ 16) &&
+          decide (hdr.programOffset + 56 * hdr.programCount ≤ bytes.size)) with
+      | false =>
+          rw [hreq] at h
+          simp [ELFRead.require] at h
+      | true =>
+          rw [hreq] at h
+          have hreq' := hreq
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hreq'
+          have hreq2 : (hdr.programEntrySize == 56 &&
+              decide (hdr.programCount ≤ maxThreadProgramHeaders) &&
+              decide (hdr.programOffset + 56 * hdr.programCount ≤ bytes.size)) = true := by
+            have hm : maxThreadProgramHeaders = 256 := rfl
+            simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
+            exact ⟨⟨hreq'.1.1, by omega⟩, hreq'.2⟩
+          rw [hreq2]
+          simp only [ELFRead.require, ↓reduceIte, Option.bind_some] at h ⊢
+          exact h
+
+/-- Structural check of a multi-thread ELF64 file against its plan using `parseMultiPhdr`. -/
+def checkThreadFor (f : Frame) (object : ByteArray) (pl : Plan) (bytes : ByteArray) : Bool :=
+  let p := pl.placement
+  match parseMultiPhdr bytes, ELFRead.parse object with
+  | some view, some parsed =>
+    view.header == expectedHeaderFor (programCountWith f.segments.length p.hasRodata) p &&
+      view.programs == expectedProgramsFor f.segments p &&
+      bytes.size == p.fileSize &&
+      gapsZero bytes p &&
+      ((parsed.sections[3]?).map (·.data)).any (fun note => ELFRead.slice bytes p.noteOffset p.noteSize == some note) &&
+      ELFRead.slice bytes p.textOffset p.textSize == some parsed.text &&
+      rodataMatches f.segments parsed p bytes &&
+      ELFRead.slice bytes p.dataOffset p.dataSize == some (f.data (fileBase + p.dataOffset)) &&
+      ELFRead.slice bytes p.shellOffset p.shellSize == some pl.shell &&
+      pl.calls.map (·.symbol) == f.exports &&
+      pl.calls.all (callLands object bytes p)
+  | _, _ => false
+
+/-- The facts established by `checkThreadFor` (matching `X86.Exe.FieldsFor` with `parseMultiPhdr`). -/
+structure FieldsThread (f : Frame) (object : ByteArray) (pl : Plan) (bytes : ByteArray) : Prop where
+  header : ∃ view, parseMultiPhdr bytes = some view ∧
+    view.header = expectedHeaderFor (programCountWith f.segments.length pl.placement.hasRodata) pl.placement ∧
+    view.programs = expectedProgramsFor f.segments pl.placement
+  size : bytes.size = pl.placement.fileSize
+  gaps : gapsZero bytes pl.placement = true
+  text : ∃ parsed, ELFRead.parse object = some parsed ∧
+    ELFRead.slice bytes pl.placement.textOffset pl.placement.textSize = some parsed.text
+  rodata : RodataValid f.segments object pl bytes
+  data : ELFRead.slice bytes pl.placement.dataOffset pl.placement.dataSize =
+    some (f.data (fileBase + pl.placement.dataOffset))
+  shell : ELFRead.slice bytes pl.placement.shellOffset pl.placement.shellSize = some pl.shell
+  calls : pl.calls.map (·.symbol) = f.exports
+  lands : ∀ c ∈ pl.calls, ∃ offset, ELF.symbol? object c.symbol = some offset ∧
+    Read.callTarget bytes fileBase c.field = some ((fileBase + pl.placement.textOffset + offset : Nat) : Int)
+
+theorem checkThreadFor_sound {f : Frame} {object : ByteArray} {pl : Plan} {bytes : ByteArray}
+    (h : checkThreadFor f object pl bytes = true) : FieldsThread f object pl bytes := by
+  unfold checkThreadFor at h
+  split at h
+  · rename_i view parsed hv ho
+    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hh, hp⟩, hs⟩, hg⟩, _⟩, ht⟩, hro⟩, hd⟩, hsh⟩, hc⟩, hl⟩ := h
+    refine ⟨⟨view, hv, hh, hp⟩, hs, hg, ⟨parsed, ho, ht⟩, rodataMatches_sound ho hro, hd, hsh, hc, ?_⟩
+    intro c hm
+    have := hl c hm
+    unfold callLands at this
+    split at this
+    · rename_i offset hsym
+      exact ⟨offset, hsym, by simpa using this⟩
+    · simp at this
+  · simp at h
+
+/-- A checked multi-PHDR executable of frame `f` for `object`. -/
+structure ThreadChecked (f : Frame) (object : ByteArray) where
+  bytes : ByteArray
+  plan : Plan
+  valid : ∃ parts, objectPartsFor object f.exports = .ok parts ∧ planFor f parts = .ok plan ∧
+    FieldsThread f object plan bytes
+
+/-- Write the multi-PHDR executable of frame `f` for `object` and verify it via `checkThreadFor`. -/
+def writeThreadFor (f : Frame) (object : ByteArray) : Except Error (ThreadChecked f object) :=
+  match hp : objectPartsFor object f.exports with
+  | .error e => .error e
+  | .ok parts =>
+    match hq : planFor f parts with
+    | .error e => .error e
+    | .ok pl =>
+      let bytes := assembleFor f parts pl
+      if hv : checkThreadFor f object pl bytes = true then
+        .ok { bytes, plan := pl, valid := ⟨parts, hp, hq, checkThreadFor_sound hv⟩ }
+      else .error .invalidExecutable
 
 /-- Input specification for building a certified standalone multi-core ELF64 executable. -/
 structure ThreadInput where
@@ -679,14 +819,15 @@ def ThreadInput.frame (input : ThreadInput) : Frame where
   segments := input.layout.segments
 
 /-- A certified standalone multi-core ELF64 executable:
-- ELF64 headers, `PT_LOAD` segments, `.text`, `.rodata`, and patched `call rel32` displacements
-  verified by `X86.Exe.writeFor`;
+- ELF64 headers, separate per-thread stack/heap `PT_LOAD` segments (with unmapped 4 KiB MMU
+  guard pages), `.text`, `.rodata`, and patched `call rel32` displacements verified by
+  `writeThreadFor` (`FieldsThread`);
 - `2 ≤ input.arity ≤ 5` and `input.layout.check = true`;
 - Every call return address lies between `.text` and `dataBase`;
 - Every x86-64 instruction, branch target, `syscall`, and export call byte-decoded and verified
   by `Shell.check_sound` (`Shell.Valid`). -/
 structure Certified (input : ThreadInput) where
-  checked : Checked input.frame input.object
+  checked : ThreadChecked input.frame input.object
   arityOk : 2 ≤ input.arity ∧ input.arity ≤ 5
   layoutOk : input.layout.check = true
   callsInText : ∀ c ∈ checked.plan.calls,
@@ -701,7 +842,7 @@ relocations, or any structural/byte-decoding check failure. -/
 def writeChecked (input : ThreadInput) : Except Error (Certified input) :=
   if ha : 2 ≤ input.arity ∧ input.arity ≤ 5 then
     if hL : input.layout.check = true then
-      match writeFor input.frame input.object with
+      match writeThreadFor input.frame input.object with
       | .error e => .error e
       | .ok c =>
           if hc : ∀ call ∈ c.plan.calls,

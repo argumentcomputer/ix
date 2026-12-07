@@ -27,6 +27,12 @@ Verifies end-to-end:
      worker heap error propagation from `tid = 3` (exit 65).
    - Live Linux kernel seccomp enforcement: negative-control ELF with `threadSeccompFilter`
      attempting unsafe `clone(0x11, ...)` is killed by the kernel (`SIGSYS`).
+   - True unmapped 4 KiB MMU guard-page enforcement:
+     - Parses the emitted ELF64 via `parseMultiPhdr`, verifying 52 program headers (`49` separate
+       RW `PT_LOAD` segments) with an exact `4096`-byte unmapped gap between every adjacent pair;
+     - Live hardware `SIGSEGV` (`exit = 139`) negative controls proving both a stack-to-heap
+       guard-page write (`[regionStart - 8]`) AND an inter-slice guard-page write
+       (`[regionStart + regionArea]`) immediately fault under the Linux MMU!
 -/
 
 set_option autoImplicit false
@@ -191,6 +197,67 @@ private def buildFailTid3WorkerObj : Except String ByteArray := do
     provenance := dummyProvenance
   }).mapError fun _ => "ELF.write fail worker failed"
 
+/-- Build a negative-control worker `.o` that writes 8 bytes into the unmapped 4 KiB
+stack-to-heap guard page (`[regionStart - 8]`) when `tid == 2` (and returns `0` otherwise). -/
+private def buildStackHeapGuardFaultWorkerObj : Except String ByteArray := do
+  let prog : X86.Program := {
+    entry := 0
+    blocks := #[
+      -- Block 0 (`cx_init`): return 0
+      { instructions := #[movI .rax 0], terminator := .ret },
+      -- Block 1 (`cx_worker`): if tid == 2 -> blk 2 (write [rdi - 8]), else blk 3 (ok)
+      { instructions := #[],
+        terminator := Terminator.compare { width := .w64, left := .rdx, right := .imm 2 } .eq 2 3 },
+      -- Block 2: r8 := rdi - 8 (inside unmapped stack_2 <-> region_2 4 KiB guard page); store -> SIGSEGV!
+      { instructions := #[movR .r8 .rdi, subI .r8 8, movI .rax 0xdead, st (at_ .r8 0) .rax,
+          movI .rax 0, movI .rdx 1], terminator := .ret },
+      -- Block 3: ok
+      { instructions := #[movI .rax 0, movI .rdx 1], terminator := .ret }
+    ]
+  }
+  let encoded ← (X86.Encode.Program.encode prog).mapError fun _ => "encode stack-heap guard worker failed"
+  (ELF.write {
+    encoded
+    entryBlock := 0
+    exportName := "cx_init"
+    exports := [("cx_worker", 1)]
+    provenance := dummyProvenance
+  }).mapError fun _ => "ELF.write stack-heap guard worker failed"
+
+/-- Build a negative-control worker `.o` that writes 8 bytes into the unmapped 4 KiB
+inter-slice guard page (`[regionStart + regionArea]`) when `tid == 1` (and returns `0` otherwise). -/
+private def buildInterSliceGuardFaultWorkerObj (regionArea : Nat) : Except String ByteArray := do
+  let prog : X86.Program := {
+    entry := 0
+    blocks := #[
+      -- Block 0 (`cx_init`): return 0
+      { instructions := #[movI .rax 0], terminator := .ret },
+      -- Block 1 (`cx_worker`): if tid == 1 -> blk 2 (write [rdi + regionArea]), else blk 3 (ok)
+      { instructions := #[],
+        terminator := Terminator.compare { width := .w64, left := .rdx, right := .imm 1 } .eq 2 3 },
+      -- Block 2: r8 := rdi + regionArea (inside unmapped region_1 <-> stack_2 4 KiB guard page); store -> SIGSEGV!
+      { instructions := #[movR .r8 .rdi, movI .r9 regionArea, addR .r8 .r9,
+          movI .rax 0xbeef, st (at_ .r8 0) .rax, movI .rax 0, movI .rdx 1], terminator := .ret },
+      -- Block 3: ok
+      { instructions := #[movI .rax 0, movI .rdx 1], terminator := .ret }
+    ]
+  }
+  let encoded ← (X86.Encode.Program.encode prog).mapError fun _ => "encode inter-slice guard worker failed"
+  (ELF.write {
+    encoded
+    entryBlock := 0
+    exportName := "cx_init"
+    exports := [("cx_worker", 1)]
+    provenance := dummyProvenance
+  }).mapError fun _ => "ELF.write inter-slice guard worker failed"
+
+/-- Check that consecutive RW `PT_LOAD` segments in `segs` are each separated by an exact
+`guardGap` (4096-byte) unmapped gap. -/
+private def allAdjacentGapsAreGuard : List Read.ProgramHeader → Bool
+  | [] | [_] => true
+  | a :: b :: rest =>
+      (a.address + a.memorySize + guardGap == b.address) && allAdjacentGapsAreGuard (b :: rest)
+
 /-- Negative-control ELF that installs `threadSeccompFilter` and then invokes `clone(0x11, 0, 0, 0, 0)`
 (disallowed `fork`-style flags) — Linux kernel MUST kill it with `SIGSYS` (`SECCOMP_RET_KILL_PROCESS`). -/
 private def buildSeccompKillControlElf : Except String ByteArray := do
@@ -321,16 +388,38 @@ def runAll : IO UInt32 := do
     { object := heapObj, root := "cx_worker", arity := 3, reduce := .sum, layout := layout24 }).mapError Error.render)
   let failCert ← IO.ofExcept ((ThreadShell.writeChecked
     { object := failTid3Obj, root := "cx_worker", arity := 3, reduce := .sum, layout := layout24 }).mapError Error.render)
+  let stackGuardObj ← IO.ofExcept buildStackHeapGuardFaultWorkerObj
+  let interGuardObj ← IO.ofExcept (buildInterSliceGuardFaultWorkerObj layout24.regionArea)
+  let stackGuardCert ← IO.ofExcept ((ThreadShell.writeChecked
+    { object := stackGuardObj, root := "cx_worker", arity := 3, reduce := .sum, layout := layout24 }).mapError Error.render)
+  let interGuardCert ← IO.ofExcept ((ThreadShell.writeChecked
+    { object := interGuardObj, root := "cx_worker", arity := 3, reduce := .sum, layout := layout24 }).mapError Error.render)
   let killBytes ← IO.ofExcept buildSeccompKillControlElf
+
+  -- 3b. Verify parsed ELF64 PT_LOAD program headers carry separate stack/heap segments with exact 4 KiB unmapped gaps
+  match parseMultiPhdr sumCert.checked.bytes with
+  | none =>
+      checkCond failures "elf_parse_multi_phdr" false "parseMultiPhdr returned none"
+  | some view =>
+      let rwLoads := view.programs.filter fun ph => ph.kind == 1 && ph.fileSize == 0
+      checkCond failures "elf_phdr_count_52" (view.programs.length == 52)
+        s!"expected 52 program headers, got {view.programs.length}"
+      checkCond failures "elf_rw_pt_load_count_49" (rwLoads.length == 49)
+        s!"expected 49 separate RW PT_LOAD segments (1 ctrl + 24 stack + 24 heap), got {rwLoads.length}"
+      checkCond failures "elf_all_gaps_4096_unmapped" (allAdjacentGapsAreGuard rwLoads)
+        "adjacent RW PT_LOAD segments did not leave exact 4096-byte unmapped guard gaps"
 
   let sumExe := workDir / "mt_compute_sum.elf"
   let xorExe := workDir / "mt_compute_xor.elf"
   let heapExe := workDir / "mt_heap_stress.elf"
   let failExe := workDir / "mt_fail_tid3.elf"
+  let stackGuardExe := workDir / "mt_guard_stack_heap.elf"
+  let interGuardExe := workDir / "mt_guard_inter_slice.elf"
   let killExe := workDir / "mt_seccomp_kill.elf"
 
   for (p, bs) in [(sumExe, sumCert.checked.bytes), (xorExe, xorCert.checked.bytes),
                   (heapExe, heapCert.checked.bytes), (failExe, failCert.checked.bytes),
+                  (stackGuardExe, stackGuardCert.checked.bytes), (interGuardExe, interGuardCert.checked.bytes),
                   (killExe, killBytes)] do
     IO.FS.writeBinFile p bs
     IO.setAccessRights p { user := { read := true, write := true, execution := true } }
@@ -374,9 +463,23 @@ def runAll : IO UInt32 := do
   checkCond failures "live_seccomp_kills_unsafe_clone" (cKill != 0 && cKill != 75)
     s!"expected SIGSYS kill (159), got exit={cKill}"
 
+  -- 4e. Live Linux MMU hardware guard-page SIGSEGV controls (128 + 11 = 139)
+  let (cSgOk, outSgOk, _) ← runElf stackGuardExe #["2", "0"]
+  checkCond failures "live_stack_heap_guard_ok_T2" (cSgOk == 0 && outSgOk == "0\n")
+    s!"expected exit=0 at T=2, got exit={cSgOk} out={repr outSgOk}"
+  let (cSgFault, _, _) ← runElf stackGuardExe #["4", "0"]
+  checkCond failures "live_stack_heap_guard_sigsegv_T4" (cSgFault == 139)
+    s!"expected SIGSEGV (139) on stack-heap guard write, got exit={cSgFault}"
+  let (cIgOk, outIgOk, _) ← runElf interGuardExe #["1", "0"]
+  checkCond failures "live_inter_slice_guard_ok_T1" (cIgOk == 0 && outIgOk == "0\n")
+    s!"expected exit=0 at T=1, got exit={cIgOk} out={repr outIgOk}"
+  let (cIgFault, _, _) ← runElf interGuardExe #["4", "0"]
+  checkCond failures "live_inter_slice_guard_sigsegv_T4" (cIgFault == 139)
+    s!"expected SIGSEGV (139) on inter-slice guard write, got exit={cIgFault}"
+
   let nFail ← failures.get
   if nFail == 0 then
-    IO.println "ThreadTests: ALL PASSED (seccomp BPF + writeChecked + live 1/2/4/8/12/16/24-thread OS execution + heap isolation + error propagation + SIGSYS kill control)"
+    IO.println "ThreadTests: ALL PASSED (seccomp BPF + writeChecked + 49 separate RW PT_LOADs + live 1/2/4/8/12/16/24-thread OS execution + heap isolation + error propagation + SIGSYS kill + live MMU SIGSEGV stack-heap & inter-slice guard-page controls)"
     return 0
   else
     IO.eprintln s!"ThreadTests: {nFail} FAILED"
