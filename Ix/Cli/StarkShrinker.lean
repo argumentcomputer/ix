@@ -164,8 +164,11 @@ def bundledTiling2Pin (hops : Nat) (isZk : Bool) (profile : String) :
     s!"tools/ep1-tiling2/manifest.json: entries.{key}.vk_blake3: {e}"
   let some vkDigest := Address.fromString vkHex
     | throw s!"tools/ep1-tiling2/manifest.json: malformed entries.{key}.vk_blake3 '{vkHex}'"
-  if vkFile.isEmpty || metaFile.isEmpty then
-    throw s!"tools/ep1-tiling2/manifest.json: empty vk_file or meta_file for '{key}'"
+  let isSafeFileName (name : String) : Bool :=
+    !name.isEmpty && !name.contains '/' && !name.contains '\\' &&
+      name != "." && name != ".." && (name.splitOn "..").length == 1
+  if !isSafeFileName vkFile || !isSafeFileName metaFile then
+    throw s!"tools/ep1-tiling2/manifest.json: invalid filename '{vkFile}' / '{metaFile}' for '{key}'"
   return { vkFile, vkDigest, metaFile, metaDigest }
 
 /-- Return the 32-byte BLAKE3 content digest pinned for `verifier` in

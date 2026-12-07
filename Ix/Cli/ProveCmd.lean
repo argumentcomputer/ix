@@ -74,9 +74,15 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
             oneHop := p.hasFlag "1hop"
             tiling2Bundle := (p.flag? "tiling2-bundle").map (·.as! String) }
         try
-          IO.eprintln s!"Compression will use {← Ix.Cli.CompressCmd.preflight p opts}."
+          let setup ← Ix.Cli.CompressCmd.preflight p opts
+          Ix.Cli.CompressCmd.checkTiling2Bundle opts
+          IO.eprintln s!"Compression will use {setup}."
           pure (some opts)
         catch e => IO.eprintln s!"--compress: {e}"; return 1
+  if compress?.isNone then
+    for flag in #["compact", "spill-dir", "1hop", "tiling2-bundle"] do
+      if p.hasFlag flag then
+        IO.eprintln s!"--{flag} requires --compress stark or --compress stark-zk"; return 1
   if p.hasFlag "dev-keys" && compress?.isNone && !FormalAiur.compiledIxvmSelected p then
     IO.eprintln "--dev-keys requires --compress or --ixvm-compiled"; return 1
   initTexray

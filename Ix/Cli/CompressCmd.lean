@@ -107,6 +107,8 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
       throw <| IO.userError "--curve, --bn254 and --bls12-381 are not used with --stark / --stark-zk"
     if opts.devKzgSrs || opts.fresh || opts.out.isSome then
       throw <| IO.userError "--dev-kzg-srs, --fresh and --out are not used with --stark / --stark-zk"
+    if opts.oneHop && opts.tiling2Bundle.isSome then
+      throw <| IO.userError "--tiling2-bundle cannot be combined with --1hop"
     -- The Johnson figures are classical query-phase estimates, not theorems about the shipped
     -- verifier; 32-byte BLAKE3 gives about 85-bit post-quantum collision resistance.
     let loweringDesc := if opts.oneHop then
@@ -192,6 +194,18 @@ private def resolveTiling2BundleDir (explicit? : Option String) : IO System.File
     if !dir.isEmpty then return System.FilePath.mk dir
   let root ← FormalAiur.repoRoot
   return root / ".lake" / "aiur" / "tiling2-4hop"
+
+/-- Verify that the `lean-tiling2-v1` multi-hop bundle manifest exists before
+starting a long prove pipeline (`ix prove --compress stark[-zk]`). No-op when
+`--1hop` is selected or `--stark` / `--stark-zk` is not active. -/
+def checkTiling2Bundle (opts : Options) : IO Unit := do
+  if opts.stark.isSome && !opts.oneHop then
+    let bundleDir ← resolveTiling2BundleDir opts.tiling2Bundle
+    let manifestPath := bundleDir / "bundle.json"
+    unless ← manifestPath.pathExists do
+      throw <| IO.userError s!"lean-tiling2-v1 bundle manifest not found at {manifestPath}; \
+        pass --tiling2-bundle <DIR> (or set IX_TILING2_BUNDLE_DIR) to a built multi-hop bundle, \
+        or pass --1hop to use the 1-hop ~5 MiB wide shrinker"
 
 private def resolveProverKeyCacheDir : IO String := do
   if let some dir ← IO.getEnv "IX_PROVER_KEY_CACHE" then

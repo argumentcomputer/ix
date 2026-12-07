@@ -264,6 +264,72 @@ def withOptionalTiling2Pins (base : String) (lines : Array String) : String :=
     let prefix_ := if base.endsWith "\n" then base else base ++ "\n"
     prefix_ ++ "\n".intercalate lines.toList ++ "\n"
 
+private def isSafeSingleFileName (s : String) : Bool :=
+  !s.isEmpty && !s.contains '/' && !s.contains '\\' &&
+    s != "." && s != ".." && (s.splitOn "..").length == 1
+
+/-- Check structural consistency between `tools/ep1-tiling2/manifest.json` and
+the `lean-tiling2-v1` lines in `tools/formal-aiur.keys`, returning the pinned
+hop count (`0` when unpopulated). -/
+def checkTiling2ManifestConsistency (manifestJson : String)
+    (tiling2Pins : Array String) : Except String Nat := do
+  let j ← Lean.Json.parse manifestJson |>.mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: invalid JSON: {e}"
+  let ver ← (j.getObjValAs? Nat "version").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: version: {e}"
+  unless ver == 1 do
+    throw s!"tools/ep1-tiling2/manifest.json: unsupported version {ver} (expected 1)"
+  let hops ← (j.getObjValAs? Nat "hops").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: hops: {e}"
+  if hops == 0 then
+    unless tiling2Pins.isEmpty do
+      throw s!"tools/formal-aiur.keys has {tiling2Pins.size} lean-tiling2-v1 pin(s), \
+        but tools/ep1-tiling2/manifest.json has hops=0"
+    return 0
+  unless 1 ≤ hops && hops ≤ 8 do
+    throw s!"tools/ep1-tiling2/manifest.json: invalid hops {hops} (expected 1..8)"
+  if tiling2Pins.isEmpty then
+    throw s!"tools/ep1-tiling2/manifest.json pins hops={hops}, but tools/formal-aiur.keys \
+      has no lean-tiling2-v1 shrinker lines"
+  let metaFile ← (j.getObjValAs? String "meta_file").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: meta_file: {e}"
+  let metaHex ← (j.getObjValAs? String "meta_blake3").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: meta_blake3: {e}"
+  unless isSafeSingleFileName metaFile do
+    throw s!"tools/ep1-tiling2/manifest.json: invalid meta_file '{metaFile}'"
+  unless isLowerHex64 metaHex do
+    throw s!"tools/ep1-tiling2/manifest.json: malformed meta_blake3 '{metaHex}'"
+  let entries ← (j.getObjVal? "entries").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: entries: {e}"
+  let mut pinKeys : Array String := #[]
+  for line in tiling2Pins do
+    match line.trimAscii.toString.splitOn " " with
+    | ["shrinker", mode, prof, hopsStr, "lean-tiling2-v1", _] =>
+      unless hopsStr.toNat? == some hops do
+        throw s!"tools/formal-aiur.keys line `{line}` hops disagrees with \
+          tools/ep1-tiling2/manifest.json hops={hops}"
+      let key := s!"{mode}-{prof}"
+      if pinKeys.contains key then
+        throw s!"duplicate lean-tiling2-v1 pin for '{key}' in tools/formal-aiur.keys"
+      pinKeys := pinKeys.push key
+    | _ => throw s!"malformed lean-tiling2-v1 pin line `{line}`"
+  for mode in #["stark", "stark-zk"] do
+    for prof in #["balanced", "fast", "compact"] do
+      let key := s!"{mode}-{prof}"
+      unless pinKeys.contains key do
+        throw s!"tools/formal-aiur.keys is missing lean-tiling2-v1 pin for '{key}'"
+      let entry ← (entries.getObjVal? key).mapError fun _ =>
+        s!"tools/ep1-tiling2/manifest.json is missing entries.{key}"
+      let vkFile ← (entry.getObjValAs? String "vk_file").mapError fun e =>
+        s!"tools/ep1-tiling2/manifest.json: entries.{key}.vk_file: {e}"
+      let vkHex ← (entry.getObjValAs? String "vk_blake3").mapError fun e =>
+        s!"tools/ep1-tiling2/manifest.json: entries.{key}.vk_blake3: {e}"
+      unless isSafeSingleFileName vkFile do
+        throw s!"tools/ep1-tiling2/manifest.json: invalid entries.{key}.vk_file '{vkFile}'"
+      unless isLowerHex64 vkHex do
+        throw s!"tools/ep1-tiling2/manifest.json: malformed entries.{key}.vk_blake3 '{vkHex}'"
+  return hops
+
 /-- When invoked via `lake env lean --run`, `lake env` injects `LEAN_SYSROOT`
 equal to the toolchain sysroot, which differs from an outer shell where
 `LEAN_SYSROOT` is unset and would invalidate `rustInputDeps` / `lean-ffi`.
@@ -366,6 +432,11 @@ def selfTest : IO Unit := do
   ensure ((parseOptions ["--update-tiling2", "/tmp/bundle"]).toOption ==
     some { mode := .updateTiling2 "/tmp/bundle", bindingDigest? := none })
     "--update-tiling2 option parsing"
+  let emptyManifest := "{\"version\":1,\"hops\":0,\"meta_file\":\"\",\"meta_blake3\":\"\",\"entries\":{}}"
+  ensure ((checkTiling2ManifestConsistency emptyManifest #[]).toOption == some 0)
+    "unpopulated manifest matches empty tiling2 pins"
+  ensure ((checkTiling2ManifestConsistency emptyManifest #[t2Line]).toOption.isNone)
+    "unpopulated manifest rejects non-empty tiling2 pins"
   IO.println "[check-formal-keys] self-tests passed."
 
 /-- Require that the verifying keys Lean computes from the checkout's program sources
@@ -565,6 +636,29 @@ def run (opts : Options) : IO UInt32 := do
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid binding line: {e}"
       return 1
   if committedBody == actualBody then
+    let outerDir := repoRoot / "tools" / "ep1-tiling2"
+    let manifestPath := outerDir / "manifest.json"
+    unless ← manifestPath.pathExists do
+      IO.eprintln s!"TILING2 MANIFEST MISSING: {manifestPath} does not exist"
+      return 1
+    let manifestText ← IO.FS.readFile manifestPath
+    let pinnedHops ← match checkTiling2ManifestConsistency manifestText tiling2Pins with
+      | .ok h => pure h
+      | .error e =>
+        IO.eprintln s!"TILING2 MANIFEST INCONSISTENT: {e}"
+        return 1
+    if pinnedHops > 0 then
+      let checkOut ← IO.Process.output {
+        cmd := "lake"
+        args := #["exe", "formal-keys", "--check-tiling2", outerDir.toString]
+        cwd := some repoRoot
+        env
+      }
+      unless checkOut.exitCode == 0 do
+        if !checkOut.stdout.isEmpty then IO.eprint checkOut.stdout
+        if !checkOut.stderr.isEmpty then IO.eprint checkOut.stderr
+        IO.eprintln s!"TILING2 BUNDLED ASSETS FAILED BLAKE3 CHECK under {outerDir}"
+        return checkOut.exitCode
     let mut extras : List String := []
     if compiled?.isSome then extras := extras ++ ["ixvm-c"]
     if !tiling2Pins.isEmpty then extras := extras ++ [s!"{tiling2Pins.size} lean-tiling2-v1"]
