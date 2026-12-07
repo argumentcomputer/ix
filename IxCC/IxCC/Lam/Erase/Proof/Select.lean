@@ -164,7 +164,8 @@ theorem evalAlts_find {Body : Nat → Src.Rule → List (Option Nat) → Nat →
         cases h₂; rfl
       refine ⟨key, n, _, body, ⟨sf', lv', cidx', np', nf', ty', hd', hcidx, ‹_›, hkey, ‹_›, ‹_›⟩,
         hb, hkey.trans (by rw [hsame]), fun k ρ vals d hn => ?_⟩
-      rw [Lam.evalAlts_cons, if_pos ⟨by rw [hkey, hsame], hn⟩]
+      rw [Lam.evalAlts_cons]
+      simp only [hkey, hsame, hn, and_self, ↓reduceIte]
     · have hlt : j < jr := by omega
       have hrule' : rules[jr - (j + 1)]? = some rule := by
         have e : jr - j = (jr - (j + 1)) + 1 := by omega
@@ -173,13 +174,16 @@ theorem evalAlts_find {Body : Nat → Src.Rule → List (Option Nat) → Nat →
       obtain ⟨key', n', fields', body', h₁, h₂, h₃, h₄⟩ :=
         evalAlts_find hc hr (by omega) hrule'
       refine ⟨key', n', fields', body', h₁, h₂, h₃, fun k ρ vals d hn => ?_⟩
-      rw [Lam.evalAlts_cons, if_neg, h₄ k ρ vals d hn]
-      rintro ⟨hk, _⟩
-      rw [hkey] at hk
-      have := ctorKey_inj wf hd' hc hk
-      rw [this, hc] at hd'
-      cases hd'
-      omega
+      have hne : ¬ (key = I.ctorKey c ∧ n = vals.length) := by
+        rintro ⟨hk, _⟩
+        rw [hkey] at hk
+        have := ctorKey_inj wf hd' hc hk
+        rw [this, hc] at hd'
+        cases hd'
+        omega
+      rw [Lam.evalAlts_cons]
+      simp only [hne, ↓reduceIte]
+      exact h₄ k ρ vals d hn
 
 /-- A rule named by index `j` of inductive `ind` constructs the constructor
 listed there. -/
@@ -208,6 +212,7 @@ section
 variable {S : Setting} (wf : ProgWF S.I)
 include wf
 
+omit wf in
 /-- The fields a constructor value gives its alternative's body. -/
 theorem fields_slots {c : CId} {q : Profile} {fs : List Src.Value} {fs' : List Val}
     (hk : KeptR S.I S.G c 0 fs fs') (ρ : Env) :
@@ -216,7 +221,7 @@ theorem fields_slots {c : CId} {q : Profile} {fs : List Src.Value} {fs' : List V
         if S.I.kept c q i then some (ρ.length + S.I.rank c q i) else none)
       (fs.map .val) := by
   refine Forall2.of_getElem (by simp) fun i x y hx hy => ?_
-  simp only [List.getElem?_map, List.getElem?_range, Option.map_eq_some_iff] at hx hy
+  simp only [List.getElem?_map, Option.map_eq_some_iff] at hx hy
   obtain ⟨i', hi', rfl⟩ := hx
   obtain ⟨f, hf, rfl⟩ := hy
   have hi : i' = i := by
@@ -333,7 +338,7 @@ theorem select_alt {Body : Nat → Src.Rule → List (Option Nat) → Nat → Te
           refine ⟨rule, key, k', fields, body, fs', hrule, hb, by rw [hkey]; rfl, hkn,
             fun k d => by rw [hkey]; exact hev k ρ fs' d hkn, ?_, ?_⟩
           · rw [hfields, ← hlenf]
-            exact fields_slots wf hkr ρ
+            exact fields_slots hkr ρ
           · rw [hfields]
             intro l hl
             simp only [List.mem_map, List.mem_range] at hl

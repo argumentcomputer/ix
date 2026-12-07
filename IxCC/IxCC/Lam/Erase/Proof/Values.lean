@@ -94,7 +94,8 @@ theorem KeptR.get_kept {c : CId} :
     simp only [List.getElem?_cons_succ] at h
     obtain ⟨f', h', hv⟩ := hr.get_kept h (by rw [← hj]; congr 1; omega)
     refine ⟨f', ?_, hv⟩
-    rw [keptBelow_shift, hk, if_pos rfl, Nat.add_comm, List.getElem?_cons_succ]
+    simp only [keptBelow_shift, hk, ↓reduceIte]
+    rw [Nat.add_comm, List.getElem?_cons_succ]
     exact h'
   | _, _, _, .drop hk _ _, 0, _, _, hj => by simp at hj; rw [hj] at hk; cases hk
   | i, _, _, .drop hk _ hr, j + 1, _, h, hj => by
@@ -109,7 +110,8 @@ theorem KeptR.length {c : CId} :
       fs'.length = keptBelow I c i fs.length
   | _, _, _, .nil => by simp [keptBelow]
   | i, _, _, .kept hk _ hr => by
-    rw [List.length_cons, List.length_cons, keptBelow_shift, hk, hr.length, if_pos rfl]
+    rw [List.length_cons, List.length_cons, keptBelow_shift, hk, hr.length]
+    simp only [↓reduceIte]
     omega
   | i, _, _, .drop hk _ hr => by
     rw [List.length_cons, keptBelow_shift, hk, hr.length]

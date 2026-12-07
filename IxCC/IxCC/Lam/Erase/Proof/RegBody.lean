@@ -331,7 +331,7 @@ theorem erase_reg {p : Src.Program} {ch : Src.Relevance.Checked} {L : Program}
         · simp only [hpins, Bool.false_eq_true, ↓reduceIte] at e
           exact (((CSound.decline_bind (I := Input.ofProgram p ch) (R := fun _ _ => False)) {} _ _
             e).2 (fun _ _ => True) fun _ _ _ => trivial).elim
-      · simp only [hha, Bool.false_eq_true, ↓reduceIte, pure_bind] at e
+      · simp only [hha, Bool.false_eq_true, ↓reduceIte] at e
         exact afterPins {} e (CtorInv.empty _) (fun g hg => by cases hg) rfl
     split at hrun
     · next s₁ hs =>

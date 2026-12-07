@@ -155,7 +155,7 @@ theorem keptR_eraseKept : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : L
     | none => rw [hrest] at h; cases h
     | some rest =>
       rw [hrest] at h
-      simp only [Option.bind_some, hk', ↓reduceIte] at h
+      simp only [hk', ↓reduceIte] at h
       cases hf : eraseVal I _ with
       | none => rw [hf] at h; cases h
       | some w =>
@@ -303,7 +303,7 @@ theorem keptR_obs : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : List Va
       cases obsV _ <;> rfl
     | some rest =>
       rw [hrest] at ih
-      simp only [Option.bind_some, hk', ↓reduceIte]
+      simp only [hk', ↓reduceIte]
       cases hf : eraseVal I _ with
       | none =>
         rw [hf] at hvo
@@ -323,7 +323,7 @@ theorem keptR_obs : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : List Va
     | none => rw [hrest] at ih; simp only [Option.bind_none] at ih ⊢; exact ih
     | some rest =>
       rw [hrest] at ih
-      simp only [Option.bind_some, hk', Bool.false_eq_true, ↓reduceIte, Option.pure_def]
+      simp only [hk', Bool.false_eq_true, ↓reduceIte, Option.pure_def]
       exact ih
 
 end

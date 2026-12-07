@@ -103,8 +103,7 @@ theorem sound_plainConst (cx : Cx) {c : CId} {us : List Ixon.Univ} (hus : us.len
     dsimp only
     by_cases hc : (decide (args.length ≥ a) && hasName (lazyModes I c (I.profileOf c cx.prof us) a)) =
         true
-    · rw [if_pos hc]
-      dsimp only
+    · simp only [hc, ↓reduceIte]
       have hle : a ≤ args.length := by simp at hc; exact hc.1
       have hhas : hasName (lazyModes I c (I.profileOf c cx.prof us) a) = true := by
         simp at hc; exact hc.2
@@ -123,7 +122,7 @@ theorem sound_plainConst (cx : Cx) {c : CId} {us : List Ixon.Univ} (hus : us.len
           .inr ⟨hm, hr, rfl, ht, rfl⟩
       · exact Sound.decline
       · exact Sound.decline
-    · rw [if_neg hc]
+    · simp only [hc]
       exact hplain fun a' h hle => by
         rw [hlz] at h
         cases h

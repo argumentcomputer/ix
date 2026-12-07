@@ -119,7 +119,7 @@ theorem proj_drop_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k]
     dsimp only
     by_cases hc : c = k
     · subst hc
-      simp only [if_pos rfl]
+      simp only [↓reduceIte]
       cases hfi : fs[i]? with
       | none => exact SimUpTo.stuck _
       | some f =>
@@ -142,7 +142,7 @@ theorem proj_drop_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k]
         cases f with
         | irr t ρ₀ ls₀ => exact SimUpTo.ok VR.irr
         | _ => simp [Src.Value.isIrr] at hirr
-    · simp only [if_neg hc]
+    · simp only [hc, ↓reduceIte]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 
@@ -167,7 +167,7 @@ theorem proj_unbox_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k
     dsimp only
     by_cases hc : c = k
     · subst hc
-      simp only [if_pos rfl]
+      simp only [↓reduceIte]
       obtain ⟨_, hvr⟩ := hv.con_inv hdk
       rcases hvr with ⟨j', a, hu', hj', ha, _⟩ | ⟨hu', _⟩ | ⟨_, hp, hmk, _⟩
       · rw [hj] at hu'
@@ -181,7 +181,7 @@ theorem proj_unbox_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k
         have hnu := hp.noUnboxArr
         rw [hdk] at hnu
         rw [hnu] at hj; cases hj
-    · simp only [if_neg hc]
+    · simp only [hc, ↓reduceIte]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 
@@ -198,7 +198,7 @@ theorem proj_arr_cont {m : Nat} {s k : CId} (hk : S.I.ctorsOf s = [k])
     dsimp only
     by_cases hc : c = k
     · subst hc
-      simp only [if_pos rfl]
+      simp only [↓reduceIte]
       obtain ⟨_, hvr⟩ := hv.con_inv hdk
       rcases hvr with ⟨_, _, hu', _⟩ | ⟨_, hna, _⟩ | ⟨_, _, _, _, _, l, _, _, rfl, _⟩
       · rw [hp.hMk] at hmk; cases hmk
@@ -210,7 +210,7 @@ theorem proj_arr_cont {m : Nat} {s k : CId} (hk : S.I.ctorsOf s = [k])
       · exact absurd hmk (hna ha)
       · obtain ⟨l', hres, hvl⟩ := S.arrToList_eval ha hp hmk hv
         exact (SimUpTo.ok hvl).congr (fun _ => rfl) (fun _ => hres)
-    · simp only [if_neg hc]
+    · simp only [hc, ↓reduceIte]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 
@@ -228,11 +228,11 @@ theorem proj_key_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
     dsimp only
     by_cases hc : c = k
     · subst hc
-      simp only [if_pos rfl]
+      simp only [↓reduceIte]
       obtain ⟨_, hvr⟩ := hv.con_inv hdk
       rcases hvr with ⟨j', a, hu', _⟩ | ⟨_, _, fs', rfl, hkr⟩ | ⟨ha, _, hmk, _, _, l, _, _, rfl, _⟩
       · rw [hu] at hu'; cases hu'
-      · simp only [projKey, if_pos rfl]
+      · simp only [projKey, ↓reduceIte]
         cases hfi : fs[i]? with
         | none => exact SimUpTo.stuck _
         | some f =>
@@ -242,7 +242,7 @@ theorem proj_key_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
       · cases i with
         | zero => exact absurd rfl (hna ha hmk)
         | succ _ => exact SimUpTo.stuck _
-    · simp only [if_neg hc]
+    · simp only [hc, ↓reduceIte]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 

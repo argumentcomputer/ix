@@ -110,16 +110,16 @@ theorem arrayPinsOk_of_B {I : Input} (h : I.arrayPinsOkB = true) : ArrayPinsOk I
                             | _ => cases hResMk
                           | _ => cases hResMk
                       exact {
-                        hMk := by simpa [hMk]
-                        hNil := by simpa [hNil]
-                        hCons := by simpa [hCons]
-                        hBf := by simpa [hBf]
-                        hBt := by simpa [hBt]
-                        dMk := ⟨sfMk, lvMk, tyMk, by simpa [hMk, dMk]⟩
-                        dNil := ⟨sfNil, lvNil, tyNil, by simpa [hNil, dNil]⟩
-                        dCons := ⟨sfCons, lvCons, tyCons, by simpa [hNil, hCons, dNil, dCons]⟩
-                        dBf := ⟨sfBf, lvBf, indBf, tyBf, by simpa [hBf, dBf]⟩
-                        dBt := ⟨sfBt, lvBt, indBt, tyBt, by simpa [hBt, dBt]⟩
+                        hMk := by simp [hMk]
+                        hNil := by simp [hNil]
+                        hCons := by simp [hCons]
+                        hBf := by simp [hBf]
+                        hBt := by simp [hBt]
+                        dMk := ⟨sfMk, lvMk, tyMk, by simp [hMk, dMk]⟩
+                        dNil := ⟨sfNil, lvNil, tyNil, by simp [hNil, dNil]⟩
+                        dCons := ⟨sfCons, lvCons, tyCons, by simp [hNil, hCons, dNil, dCons]⟩
+                        dBf := ⟨sfBf, lvBf, indBf, tyBf, by simp [hBf, dBf]⟩
+                        dBt := ⟨sfBt, lvBt, indBt, tyBt, by simp [hBt, dBt]⟩
                         ctorsArr := by simpa [hMk, dMk] using hCtors
                         noUnboxArr := by simpa [hMk, dMk] using hNoArr
                         noUnboxList := by simpa [hNil, dNil] using hNoList
@@ -609,7 +609,7 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
                       evalList_cons, Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok,
                       evalList_nil, result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
                     simp only [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asArr, Sem.Result.bind_ok,
-                      evalList_nil, result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
+                      result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
                       hK, Input.lamKnown]
                     rw [hp.hBt]
                     simp only [decide_eq_true hilt', ↓reduceIte, Option.map_some,
@@ -629,7 +629,7 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
                       evalList_cons, Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok,
                       evalList_nil, result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
                     simp only [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asArr, Sem.Result.bind_ok,
-                      evalList_nil, result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
+                      result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
                       hK, Input.lamKnown]
                     rw [hp.hBf]
                     simp only [decide_eq_false hilt', Bool.false_eq_true, ↓reduceIte,
@@ -676,7 +676,7 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
                         evalList_cons, Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok,
                         evalList_nil, result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
                       simp only [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asArr, Sem.Result.bind_ok,
-                        evalList_nil, result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
+                        result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
                         hK, Input.lamKnown]
                       rw [hp.hBt]
                       simp only [decide_eq_true hilt', ↓reduceIte, Option.map_some,
@@ -699,7 +699,7 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
                         evalList_cons, Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok,
                         evalList_nil, result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
                       simp only [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asArr, Sem.Result.bind_ok,
-                        evalList_nil, result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
+                        result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
                         hK, Input.lamKnown]
                       rw [hp.hBf]
                       simp only [decide_eq_false hilt', Bool.false_eq_true, ↓reduceIte,
