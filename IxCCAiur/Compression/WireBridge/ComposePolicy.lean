@@ -118,7 +118,7 @@ def PowOk (sys : SysKey) (p : StarkWire.ShardProof) : Prop :=
 theorem pow_of_shard {sys : SysKey} {h : StarkWire.ShardHeader} {shard : Nat}
     {p : StarkWire.ShardProof} {input : ByteList} {lch fch z0 : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 sys h shard p input lch fch z0 pins).ok = 1) : PowOk sys p := by
-  have hsa := verifyShard_sound (sys := sys) (header := h) (shard := shard) (proof := p)
+  have hsa := verifyShard_core_sound (sys := sys) (header := h) (shard := shard) (proof := p)
     (input := input) (lch := lch) (fch := fch) (z0 := z0) (pins := pins) hok
   have hpcs := hsa.pcs_accepted
   exact ⟨hpcs.commitPow_valid, hpcs.queryPow_zero_canonical⟩

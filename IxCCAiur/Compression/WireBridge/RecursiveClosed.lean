@@ -839,7 +839,7 @@ theorem shapeOkWeak_of_verifyShard {m : SysKey} {k : Key} {S : System Goldilocks
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0 pins).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P) (hfa : FixedActive S P.active) :
     Stark.shapeOkWith (fun _ => 0) S P = true := by
-  have hsa := verifyShard_sound (show (verifyShard m header shard p input lch fch z0 pins).ok = 1
+  have hsa := verifyShard_core_sound (show (verifyShard m header shard p input lch fch z0 pins).ok = 1
     from hok)
   obtain ⟨hsc, hsp, -, -, hood, -⟩ := verifyShard_ood hok
   obtain ⟨hpin, -, hfp, -, -, hlb4, -⟩ := keyOk_params hkey
@@ -1964,7 +1964,7 @@ theorem shardMirrorShapeOk_of_verifyShard {m : SysKey} {k : Key}
     {lch fch z0 : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0 pins).ok = 1) :
     shardMirrorShapeOk m p = true := by
-  have hsa := verifyShard_sound (show (verifyShard m header shard p input lch fch z0 pins).ok = 1
+  have hsa := verifyShard_core_sound (show (verifyShard m header shard p input lch fch z0 pins).ok = 1
     from hok)
   obtain ⟨-, -, -, -, hood, -⟩ := verifyShard_ood hok
   obtain ⟨hpinK, -, hfpK, hmaK, -, -, hnqK⟩ := keyOk_params hkey
@@ -2281,7 +2281,7 @@ theorem restDerivedBQ_weak_of_root
   have hzeta : zetaOk P (mainChallenges challenger3V6Batch (shardState k S a i) P).zeta = true :=
     zetaOk_of_verifyShard hok hPrel hch2 hsh hbuf hcount
   have hpp : CertiFri.Stark.pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1 = true := by
-    have hsa := verifyShard_sound (show (verifyShard _ _ _ _ _ _ _ _ _).ok = 1 from hok)
+    have hsa := verifyShard_core_sound (show (verifyShard _ _ _ _ _ _ _ _ _).ok = 1 from hok)
     have hpo1 := hsa.pinned_openings_ok
     rw [hp1] at hpo1
     have hlbEq : S.fri.logBlowup = (readSystem (ofBytes kb.data.toList)).val.params.logBlowup := by

@@ -1,7 +1,7 @@
 import IxCCAiur.Compression.Refine.Range.Preamble
 import IxCCAiur.Compression.Refine.ProofDes.Wf
 import IxCCAiur.Compression.Refine.Rep.Wire
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 
 /-! # What a parsed preamble is (`Refine.Range.PreambleWf`)
 

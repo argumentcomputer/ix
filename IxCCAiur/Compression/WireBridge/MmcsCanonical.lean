@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import IxCCAiur.Compression.WireBridge.Batch
 
 /-! # Opened rows of an accepted MMCS opening are canonical (`WireBridge.MmcsCanonical`)

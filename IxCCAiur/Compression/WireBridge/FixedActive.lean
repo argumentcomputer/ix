@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.WireBridge.Active
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 
 /-! # Every shard activates every circuit with a fixed trace (`WireBridge.FixedActive`)
 

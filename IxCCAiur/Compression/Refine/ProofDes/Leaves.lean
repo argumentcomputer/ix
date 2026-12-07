@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.Refine.ProofDes.Rep
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import Ix.Cert.MultiStarkSource.Obs.MLib
 import Ix.Cert.MultiStarkSource.Leaf
 import Ix.Cert.MultiStarkSource.Rows

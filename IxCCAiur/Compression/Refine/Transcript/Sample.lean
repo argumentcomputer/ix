@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.Refine.Core
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import Ix.Cert.MultiStarkSource.SampleField
 
 /-! # The transcript's samplers against the mirror (`Refine.Transcript`)
@@ -96,7 +96,7 @@ theorem transcriptHash_ofBytes (l : List UInt8) (hl : l.length < 2 ^ 64) :
       ofBytes (CertiFri.P3.blake3Transcript .v6Batch ⟨l.toArray⟩).data.toList := by
   have hlen : byteListLen (ofBytes l) ≤ 1024 * 2 ^ 64 := by
     rw [byteListLen_ofBytes]; omega
-  have e := (CompressWrapSpec.v6TranscriptBatchHash_eq_pure (validBytes_ofBytes l) hlen).2
+  have e := (CompressWrapSpec.v6TranscriptBatchHash_eq_p3 (validBytes_ofBytes l) hlen).2
   simp only [CompressWrapSpec.byteListToByteArray, toUInt8List_ofBytes] at e
   rw [← e]
   exact (ofBytes_toUInt8List _

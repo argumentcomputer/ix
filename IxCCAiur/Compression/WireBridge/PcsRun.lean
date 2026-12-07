@@ -252,7 +252,7 @@ theorem pcs_of_mirror {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
         verifyClaimsFromTensor v6InputMmcs v6FriMmcs challenger3V6Batch
           (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard))
             P).state sys.fri claims P.openingProof) = true := by
-  have hsa := verifyShard_sound (show (verifyShard m header shard p input lch fch z0m pins).ok = 1
+  have hsa := verifyShard_core_sound (show (verifyShard m header shard p input lch fch z0m pins).ok = 1
     from hok)
   have hacc : (shardPcsArgs m p input shard z0m pins).Accepts := hsa.pcs_accepted.raw_accepted
   obtain ⟨-, -, ⟨o, hrelZ⟩⟩ := shardFiatShamir_bridge hch hsh hP.2.2.1 hP.2.2.2.1

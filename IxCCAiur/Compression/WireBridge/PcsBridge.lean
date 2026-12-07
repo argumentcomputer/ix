@@ -439,7 +439,7 @@ theorem friShapeOk_of_mirror {m : SysKey} {k : Key} {sys : System Goldilocks Dig
     (hcl : claimsShapeOk sys.fri P.logDegrees claims P.openingProof = true) :
     Fri.shapeOk (F := Goldilocks) sys.fri (claimShape claims) (claims.map (·.commitment))
       (claimPoints claims) (claimValues claims) P.openingProof = true := by
-  have hsa := verifyShard_sound (show (verifyShard m header shard p input lch fch z0m pins).ok = 1
+  have hsa := verifyShard_core_sound (show (verifyShard m header shard p input lch fch z0m pins).ok = 1
     from hok)
   have hpcs := hsa.pcs_accepted
   obtain ⟨hcIn, hcSt⟩ := pcsFriVerify_counts hpcs.raw_accepted

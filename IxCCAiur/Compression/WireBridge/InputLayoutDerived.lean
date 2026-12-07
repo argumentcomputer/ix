@@ -547,7 +547,7 @@ theorem inputLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks D
     (hbuf : pcsBufferOk s sys.fri (openingClaimsPinned sys P ζ z0 pins) P.openingProof = true) :
     inputLayoutOk (shardPcsArgs m p input shard z0m pinsM) sys.fri
       (openingClaimsPinned sys P ζ z0 pins) P.openingProof = true := by
-  have hsa := verifyShard_sound hok
+  have hsa := verifyShard_core_sound hok
   obtain ⟨hsc, hsp, -⟩ := verifyShard_select hok
   have hpo := hsa.pinned_openings_ok
   rw [hp1] at hpo

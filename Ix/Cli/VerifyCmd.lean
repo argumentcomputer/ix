@@ -146,7 +146,7 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
         let _ ← FormalAggregate.verifyShrunkRawProofWith p input proofBytes claimBytes
           stmtWithNote (some vctx)
       else
-        for flag in #["outer-vk", "outer-vk-digest", "outer-meta"] do
+        for flag in #["outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"] do
           if p.hasFlag flag then
             throw <| IO.userError s!"--{flag} applies only to lean-tiling2-v1 IXSTARK6 v3 envelopes"
         let raw ← FormalAggregate.rawProof .aggr proofBytes
@@ -247,9 +247,10 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
     "ixvm-compiled" : String; "Verify direct IXAIUR2, --aggregate IXAGGR2, or shrunk IXSTARK6 proofs against a certified IxCCAiur-compiled IxVM `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed and checks any `ixvm-c` pin in tools/formal-aiur.keys."
     "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`), or paired with --ixvm-vk (and --aggr-vk with --aggregate) on the pure-Lean zero-FFI compiled path."
+    "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes (or IX_IXVM_COMPILED_PIN_DIGEST); required for certified compiled-IxVM acceptance and S8-04 aggregation checks."
     "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
     "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST); checked against the derived VK or required with --ixvm-vk when tools/formal-aiur.keys has no `ixvm-c` pin."
-    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact, pin JSON `entry_index`, and/or `ixvm-c` pin; required with --ixvm-vk when neither pin JSON nor `ixvm-c` supplies it)."
+    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact, pin JSON `entry_index`, and/or `ixvm-c` pin; required alongside --ixvm-compiled-vk-digest on --ixvm-vk when tools/formal-aiur.keys has no `ixvm-c` pin)."
     "allow-uncertified-ixvm"; "With --ixvm-compiled or --ixvm-compiled-pin: explicitly opt in to an uncertified compiled IxVM artifact (`certified_build: false`, `const_fold: true`, `inline_fuse: true`, `params_entry: false`, or `fuel_erase_min < 2^55`). Reports theorem: none."
     "ixvm-vk" : String; "Verify IxVM proofs on the pure-Lean production path with this raw Protocol v6 IxVM verifying key (.vk file or 64-hex store address), which must be the key pinned in tools/formal-aiur.keys: no .ixa is loaded and no Rust verifier runs; the pure-Lean production verifier (PinnedVerifier.verifyBytesPinnedProduction) and the Lean verifier of the default path must both accept, and the key check on the program's fixed traces does not run."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
@@ -261,6 +262,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "outer-vk" : String; "Compact pinned outer verifying key (.vk file or 64-hex store address) for lean-tiling2-v1 (1..8-hop) IXSTARK6 v3 proofs."
     "outer-vk-digest" : String; "Expected 64-hex BLAKE3 digest of --outer-vk bytes (required without --dev-keys when --outer-vk is a file path)."
     "outer-meta" : String; "JSON metadata file (or 64-hex store address) carrying entrypoint, shard_width, request_template, and hop_pins for lean-tiling2-v1 IXSTARK6 v3 verification."
+    "outer-meta-digest" : String; "Expected 64-hex BLAKE3 digest of --outer-meta bytes (required without --dev-keys or whenever --outer-vk-digest is set, unless --outer-meta is a 64-hex store address)."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
     "rust-verifier"; "Use the Rust verifier alone for IxVM and aggregation batch proofs. By default the Lean verifier of the soundness statements, the Rust verifier and the pure-Lean production verifier must all accept."
     "dev-keys"; "Accept IXSTARK6 v3 shrunk proofs made with `--dev-keys`, and check v3 proofs against the shrinker key derived from IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or the checkout's MultiStark wide_export) instead of the pin in tools/formal-aiur.keys. Not production-secure."

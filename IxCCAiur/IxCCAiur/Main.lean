@@ -1042,7 +1042,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     else none
   if let some cut := certRep? then
     let cr := cut.base
-    IO.println s!"certified-checks: mandatoryOk={cut.mandatoryOk}, noConstFold={cr.noConstFold} \
+    IO.println s!"certified-checks: mandatoryOk={cut.mandatoryOk}, strictOk={cut.strictOk}, noConstFold={cr.noConstFold} \
       (changed={cr.constFoldChangedCount}), fuelErase={cr.fuelEraseOk}, \
       deadFieldErase={cr.deadFieldEraseOk}, checkClone={cr.polyCloneOk}, \
       checkSplit={cr.splitProgramOk}, bigCore={cr.bigCoreOk}, \
@@ -1085,10 +1085,14 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         IO.println s!"unfusedBig-diag: tierOk={InlineFuseDriverBridge.checkTypedTier s lpRaw.tier}, \
           kpOk={linked.bigNatPlan.isEmpty || KernelPrimSpec.checkKernelPrimWorld s}, \
           failingUnboundFns ({bad.length}): {(bad.map (·.name)).take 16}"
-    unless cut.mandatoryOk do
-      IO.println s!"certified-checks: failed mandatory checks: {cut.failedMandatory}"
+    unless cut.strictOk do
+      let strictGates : List String :=
+        (if cut.mandatoryOk then [] else [s!"mandatoryOk ({cut.failedMandatory})"]) ++
+        (if cut.ptrEqCtorBoundedOk then [] else ["ptrEqCtorBoundedOk"]) ++
+        (if cut.guessesCompleteOk then [] else ["guessesCompleteOk"])
+      IO.println s!"certified-checks: failed strict checks (strictOk=false; mandatoryOk={cut.mandatoryOk}, ptrEqCtorBoundedOk={cut.ptrEqCtorBoundedOk}, guessesCompleteOk={cut.guessesCompleteOk}): {cut.failedStrict}"
       if o.certifiedBuild then
-        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on: {cut.failedMandatory}; no package written"
+        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on strictOk ({strictGates}; failedStrict={cut.failedStrict}); no package written"
         return 1
   let arity := match o.args with
     | some ns => ns.length

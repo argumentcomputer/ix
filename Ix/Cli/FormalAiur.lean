@@ -208,6 +208,7 @@ structure CompiledIxvmPin where
   vectorized : Bool
   vkBlake3? : Option Address := none
   entryIndex? : Option Nat := none
+  pinAuthenticated : Bool := false
   certifiedOk : Bool
   deriving BEq, Repr, Inhabited
 
@@ -647,9 +648,21 @@ def checkCompiledIxvmPinBytes (pinPath pinText : String) (artifactBytes : ByteAr
 
 /-- Whether any compiled-IxVM selection or modifier flag was supplied on `p`. -/
 def compiledIxvmSelected (p : Cli.Parsed) : Bool :=
-  p.hasFlag "ixvm-compiled" || p.hasFlag "ixvm-compiled-pin" || p.hasFlag "ixvm-compiled-digest" ||
+  p.hasFlag "ixvm-compiled" || p.hasFlag "ixvm-compiled-pin" ||
+    p.hasFlag "ixvm-compiled-pin-digest" || p.hasFlag "ixvm-compiled-digest" ||
     p.hasFlag "ixvm-compiled-vk-digest" || p.hasFlag "ixvm-compiled-entry" ||
     p.hasFlag "allow-uncertified-ixvm"
+
+/-- Resolve an explicit CLI/env compiled-IxVM pin JSON digest from `--ixvm-compiled-pin-digest`
+or `IX_IXVM_COMPILED_PIN_DIGEST` (authenticates the exact `.ixa.pin.json` file bytes). -/
+def resolveExplicitCompiledPinDigest (p : Cli.Parsed) : IO (Option String) := do
+  let raw? ← match (p.flag? "ixvm-compiled-pin-digest").map (·.as! String) with
+    | some s => pure (some s)
+    | none => do
+      match ← IO.getEnv "IX_IXVM_COMPILED_PIN_DIGEST" with
+      | some s => pure (if s.isEmpty then none else some s)
+      | none => pure none
+  raw?.mapM (FormalKeys.normalizeHex64 "--ixvm-compiled-pin-digest")
 
 /-- Resolve an explicit CLI/env compiled-IxVM package digest pin from `--ixvm-compiled-digest`
 or `IX_IXVM_COMPILED_DIGEST` (never from unsigned `.ixa.pin.json`). -/
@@ -663,9 +676,11 @@ def resolveExplicitCompiledPkgDigest (p : Cli.Parsed) : IO (Option String) := do
   raw?.mapM (FormalKeys.normalizeHex64 "--ixvm-compiled-digest")
 
 /-- Admit a compiled IxVM `.ixa` artifact at `path` against its `.ixa.pin.json` (or
-`--ixvm-compiled-pin`) and optional `--ixvm-compiled-digest` / `IX_IXVM_COMPILED_DIGEST`.
-Fails closed on missing pin file, digest mismatch, or uncertified provenance unless
-`--allow-uncertified-ixvm` was explicitly passed. -/
+`--ixvm-compiled-pin`), authenticating the pin JSON bytes via `--ixvm-compiled-pin-digest` /
+`IX_IXVM_COMPILED_PIN_DIGEST`, and optional `--ixvm-compiled-digest` / `IX_IXVM_COMPILED_DIGEST`.
+Fails closed on missing pin file, digest mismatch, unauthenticated pin JSON, or uncertified
+provenance unless `--allow-uncertified-ixvm` (or `--dev-keys` for pin authentication) was
+explicitly passed. -/
 def admitCompiledIxvmArtifact (p : Cli.Parsed) (path : String) : IO (String × CompiledIxvmPin) := do
   if p.hasFlag "aiur-artifact" then
     throw (IO.userError "--ixvm-compiled cannot be combined with --aiur-artifact")
@@ -676,9 +691,28 @@ def admitCompiledIxvmArtifact (p : Cli.Parsed) (path : String) : IO (String × C
     throw (IO.userError s!"compiled IxVM artifact {path} requires pin file {pinPath} \
       (generate it with `ixcc-aiur --certified-build --preset ixvm` or pass --ixvm-compiled-pin PATH)")
   let artifactBytes ← IO.FS.readBinFile path
-  let pinText ← IO.FS.readFile pinPath
+  let pinBytes ← IO.FS.readBinFile pinPath
+  let actualPinDigest := toString (Address.blake3 pinBytes)
+  let explicitPinDigest? ← resolveExplicitCompiledPinDigest p
+  if let some wantPin := explicitPinDigest? then
+    unless actualPinDigest == wantPin do
+      throw (IO.userError s!"compiled IxVM pin {pinPath} hashes to {actualPinDigest}, \
+        does not match --ixvm-compiled-pin-digest {wantPin}")
+  let some pinText := String.fromUTF8? pinBytes
+    | throw (IO.userError s!"compiled IxVM pin {pinPath} is not valid UTF-8")
   let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
+  let allowDevKeys := p.hasFlag "dev-keys"
   let pin ← IO.ofExcept (checkCompiledIxvmPinBytes pinPath pinText artifactBytes allowUncertified)
+  let pin := { pin with pinAuthenticated := explicitPinDigest?.isSome }
+  if !pin.pinAuthenticated then
+    unless allowUncertified || allowDevKeys do
+      throw (IO.userError s!"compiled IxVM artifact {path} refused: pin file {pinPath} is \
+        unauthenticated (unsigned .ixa.pin.json S8-04 metadata is not a trust anchor; pass \
+        --ixvm-compiled-pin-digest <64-hex> to pin its BLAKE3 digest, or --allow-uncertified-ixvm \
+        / --dev-keys to opt in as uncertified)")
+    IO.eprintln s!"[aiur] WARNING: admitting compiled IxVM pin {pinPath} without \
+      --ixvm-compiled-pin-digest (--allow-uncertified-ixvm / --dev-keys); S8-04 metadata is \
+      unauthenticated and treated as UNCERTIFIED"
   if let some normExpected ← resolveExplicitCompiledPkgDigest p then
     unless toString pin.packageBlake3 == normExpected do
       throw (IO.userError s!"compiled IxVM artifact {path} hashes to {pin.packageBlake3}, \
@@ -687,8 +721,8 @@ def admitCompiledIxvmArtifact (p : Cli.Parsed) (path : String) : IO (String × C
     IO.eprintln s!"[aiur] WARNING: admitting UNCERTIFIED compiled IxVM artifact {path} \
       (--allow-uncertified-ixvm); no compiled-IxVM soundness theorem covers it"
   IO.eprintln s!"[aiur] compiled IxVM artifact {path}: blake3 {pin.packageBlake3} \
-    (pin {pinPath}, certified={pin.certifiedOk}, params_entry={pin.paramsEntry}, \
-    fuel_erase_min={pin.fuelEraseMin})"
+    (pin {pinPath}, authenticated={pin.pinAuthenticated}, certified={pin.certifiedOk}, \
+    params_entry={pin.paramsEntry}, fuel_erase_min={pin.fuelEraseMin})"
   return (path, pin)
 
 /-- Resolve an explicit CLI/env compiled-IxVM VK digest pin from `--ixvm-compiled-vk-digest`
@@ -734,8 +768,8 @@ def targetPathWithPin (p : Cli.Parsed) (target : FormalProver.Target) :
     if let some path := (p.flag? "ixvm-compiled").map (·.as! String) then
       let (resolved, pin) ← admitCompiledIxvmArtifact p path
       return (resolved, some pin)
-    for flag in #["ixvm-compiled-pin", "ixvm-compiled-digest", "ixvm-compiled-vk-digest",
-        "ixvm-compiled-entry", "allow-uncertified-ixvm"] do
+    for flag in #["ixvm-compiled-pin", "ixvm-compiled-pin-digest", "ixvm-compiled-digest",
+        "ixvm-compiled-vk-digest", "ixvm-compiled-entry", "allow-uncertified-ixvm"] do
       if p.hasFlag flag then
         throw (IO.userError s!"--{flag} requires --ixvm-compiled <ARTIFACT.ixa>")
   let (flag, env) := selection target
@@ -1987,8 +2021,11 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
 /-- Pure-Lean compiled IxVM key loader returning `(vkBytes, entryIndex, channel, certified, pin?)`.
 Validates certified pin metadata (when supplied), requires `--ixvm-compiled-pin` whenever
 `tools/formal-aiur.keys` has no committed `ixvm-c` pin (unless `--allow-uncertified-ixvm` is
-passed, in which case `certified = false`), requires an authoritative VK pin (`ixvm-c` or
-`--ixvm-compiled-vk-digest`, or `--dev-keys`), refuses omitted `entryIndex`, and enforces
+passed, in which case `certified = false`), requires `--ixvm-compiled-pin-digest` to authenticate
+the `.ixa.pin.json` bytes (unless `--allow-uncertified-ixvm` or `--dev-keys`, marking
+`certified = false`), requires an authoritative VK + entry-index pin (`ixvm-c` or BOTH
+`--ixvm-compiled-vk-digest` AND `--ixvm-compiled-entry`, NEVER deriving `expectedEntry?` from
+unsigned `.ixa.pin.json` to satisfy `authoritativePin`), refuses omitted `entryIndex`, and enforces
 `Ix.Cert.MultiStark.StarkKey.validateV6`. Loads no `.ixa` and runs no Rust code. -/
 def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
     IO (ByteArray × Nat × Nat × Bool × Option CompiledIxvmPin) := do
@@ -1999,11 +2036,23 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
     throw (IO.userError "--ixvm-compiled-digest requires --ixvm-compiled <ARTIFACT.ixa>")
   let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
   let allowDevKeys := p.hasFlag "dev-keys"
+  let explicitPinDigest? ← resolveExplicitCompiledPinDigest p
   let pin? : Option CompiledIxvmPin ← match (p.flag? "ixvm-compiled-pin").map (·.as! String) with
-    | none => pure none
+    | none =>
+      if explicitPinDigest?.isSome then
+        throw (IO.userError "--ixvm-compiled-pin-digest requires --ixvm-compiled-pin <FILE.pin.json>")
+      pure none
     | some (pinPath : String) => do
-      let pinText ← IO.FS.readFile pinPath
+      let pinBytes ← IO.FS.readBinFile pinPath
+      let actualPinDigest := toString (Address.blake3 pinBytes)
+      if let some wantPin := explicitPinDigest? then
+        unless actualPinDigest == wantPin do
+          throw (IO.userError s!"compiled IxVM pin {pinPath} hashes to {actualPinDigest}, \
+            does not match --ixvm-compiled-pin-digest {wantPin}")
+      let some pinText := String.fromUTF8? pinBytes
+        | throw (IO.userError s!"compiled IxVM pin {pinPath} is not valid UTF-8")
       let pin ← IO.ofExcept (parseCompiledIxvmPinJson pinPath pinText allowUncertified)
+      let pin := { pin with pinAuthenticated := explicitPinDigest?.isSome }
       unless pin.certifiedOk do
         IO.eprintln s!"[aiur] WARNING: verifying with UNCERTIFIED compiled IxVM pin {pinPath} \
           (--allow-uncertified-ixvm); no compiled-IxVM soundness theorem covers it"
@@ -2011,7 +2060,10 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
   let explicitVk? ← resolveExplicitCompiledVkDigest p
   let pinVk? := pin?.bind (·.vkBlake3?)
   checkCompiledVkConsistency explicitVk? pinVk?
-  let expectedEntry? ← resolveCompiledEntryIndex p (pin?.bind (·.entryIndex?))
+  let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
+  if let (some c, some j) := (cliEntry?, pin?.bind (·.entryIndex?)) then
+    unless c == j do
+      throw (IO.userError s!"--ixvm-compiled-entry {c} disagrees with pin entry_index {j}")
   let committedPin? ← FormalKeys.pinned? FormalKeys.compiledIxvmProgram
   let committedEntry? := committedPin?.bind (·.entry)
   if pin?.isNone && committedPin?.isNone then
@@ -2025,7 +2077,8 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
       IO.eprintln "[aiur] WARNING: verifying compiled IxVM key without --ixvm-compiled-pin or \
         committed ixvm-c pin (--allow-uncertified-ixvm); S8-04 provenance not checked; no \
         compiled-IxVM soundness theorem covers it"
-  let some entryIndex := expectedEntry?.orElse (fun _ => committedEntry?)
+  let some entryIndex :=
+      (committedEntry?.orElse (fun _ => cliEntry?)).orElse (fun _ => pin?.bind (·.entryIndex?))
     | throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) requires an explicit \
         entry function index: tools/formal-aiur.keys pins no `ixvm-c` entry index, the pin JSON \
         omits `entry_index`, and --ixvm-compiled-entry was not supplied (refusing to default to 0)")
@@ -2033,17 +2086,29 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
     | throw (IO.userError s!"the pure-Lean production verifier needs --{vkFlag .ixvm}")
   let vkBytes ← readVkInput vkInput
   let authoritativePin ← FormalKeys.checkCompiledIxvmVk vkBytes entryIndex explicitVk?
-    (pinVk?.map toString) expectedEntry? allowDevKeys
+    (pinVk?.map toString) cliEntry? allowDevKeys allowUncertified
   unless authoritativePin do
-    IO.eprintln s!"[aiur] WARNING: verifying compiled IxVM key without a committed ixvm-c pin or \
-      --ixvm-compiled-vk-digest (--dev-keys); not production-secure"
+    IO.eprintln s!"[aiur] WARNING: verifying compiled IxVM key without a committed ixvm-c pin \
+      or explicit --ixvm-compiled-vk-digest + --ixvm-compiled-entry (--dev-keys / \
+      --allow-uncertified-ixvm); not production-secure or certified"
+  if let some pin := pin? then
+    if !pin.pinAuthenticated then
+      unless allowUncertified || allowDevKeys do
+        throw (IO.userError s!"pure-Lean compiled IxVM verification (--ixvm-vk) refused: pin file \
+          {pin.pinPath} is unauthenticated (unsigned .ixa.pin.json S8-04 metadata is not a trust \
+          anchor; pass --ixvm-compiled-pin-digest <64-hex> to pin its BLAKE3 digest, or \
+          --allow-uncertified-ixvm / --dev-keys to opt in as uncertified)")
+      IO.eprintln s!"[aiur] WARNING: compiled IxVM pin {pin.pinPath} has no \
+        --ixvm-compiled-pin-digest (--allow-uncertified-ixvm / --dev-keys); S8-04 metadata is \
+        unauthenticated and treated as UNCERTIFIED"
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
     throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean v6 validation: {err}")
   let certified :=
     !allowUncertified &&
+    !allowDevKeys &&
     authoritativePin &&
     (match pin? with
-     | some pin => pin.certifiedOk
+     | some pin => pin.certifiedOk && pin.pinAuthenticated
      | none => committedPin?.isSome)
   return (vkBytes, entryIndex, Aiur.functionChannel.n, certified, pin?)
 
@@ -2121,7 +2186,7 @@ def verify (p : Cli.Parsed)
         checkCompiledProofRowCap (← system.key) wrapper pin.rowCap?
         verifyWrapper system wrapper)
       (checkIdentity := checkCompiledIxvmIdentity pin explicitPkg? explicitVk? expectedEntry? allowDevKeys)
-      (directRoute := .compiledDirect (!allowUncertified && pin.certifiedOk && hasAuthoritativePin))
+      (directRoute := .compiledDirect (!allowUncertified && !allowDevKeys && pin.certifiedOk && pin.pinAuthenticated && hasAuthoritativePin))
       (shrunkRoute? := shrunkRoute?)
   else if productionSelected p .ixvm then
     -- the pure-Lean production path: the key of `--ixvm-vk`, no `.ixa`, no Rust verifier

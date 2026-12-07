@@ -543,8 +543,15 @@ def compiledAggrTests : IO Spec := do
     "aggregation verifying key is not the pinned one"
   let compiledPureWrongAggrKeyFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
-      (explicitVkDigest? := some ixvmKeyDigest))
+      (explicitVkDigest? := some ixvmKeyDigest) (explicitEntry? := some 0))
     "aggregation verifying key is not the pinned one"
+  let compiledPureMissingEntryFail ←
+    if noCommittedCompiled then
+      failsSaying
+        (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
+          (explicitVkDigest? := some ixvmKeyDigest))
+        "no explicit --ixvm-compiled-entry"
+    else pure true
   let unpinnedRefused ←
     if noCommittedCompiled then do
       let a ← failsSaying
@@ -601,6 +608,7 @@ def compiledAggrTests : IO Spec := do
     parseOk proveCmd [
       "--ixvm-compiled", "c.ixa",
       "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-pin-digest", zeroHex,
       "--ixvm-compiled-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
@@ -612,6 +620,7 @@ def compiledAggrTests : IO Spec := do
     parseOk aggregateCmd [
       "--ixvm-compiled", "c.ixa",
       "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-pin-digest", zeroHex,
       "--ixvm-compiled-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
@@ -623,6 +632,7 @@ def compiledAggrTests : IO Spec := do
     parseOk compressCmd [
       "--ixvm-compiled", "c.ixa",
       "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-pin-digest", zeroHex,
       "--ixvm-compiled-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
@@ -636,6 +646,7 @@ def compiledAggrTests : IO Spec := do
       "--aggr-vk", "aggr.vk",
       "--ixvm-vk", "ixvm.vk",
       "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-pin-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
       "--allow-uncertified-ixvm",
@@ -695,8 +706,9 @@ def compiledAggrTests : IO Spec := do
         "unsigned .ixa.pin.json metadata alone is not a trust anchor"
     else pure true
 
-  -- 6. P0-1: `FormalAggregate.checkAggregatorRowCapHfuel` requires `staticHfuelAt2_39Ok` regardless of `row_cap`
-  let mkPin (rowCap : Nat) (fuel : Nat) (at239 : Bool) : Ix.Cli.FormalAiur.CompiledIxvmPin := {
+  -- 6. P0-1: `FormalAggregate.checkAggregatorRowCapHfuel` requires `pinAuthenticated` and `staticHfuelAt2_39Ok` regardless of `row_cap`
+  let mkPin (rowCap : Nat) (fuel : Nat) (at239 : Bool) (pinAuth : Bool := true) :
+      Ix.Cli.FormalAiur.CompiledIxvmPin := {
     pinPath := "p.pin.json"
     entry := "IxVM::verify_claim"
     packageBlake3 := pkgDigest
@@ -707,6 +719,7 @@ def compiledAggrTests : IO Spec := do
     constFold := false
     inlineFuse := false
     fuelEraseMin := fuel
+    pinAuthenticated := pinAuth
     certifiedOk := true
     rowCap? := some rowCap
     staticHfuelOk := true
@@ -715,8 +728,18 @@ def compiledAggrTests : IO Spec := do
   }
   let pinLow := mkPin (2 ^ 30) (2 ^ 55) false
   let pinHigh := mkPin (2 ^ 30) (2 ^ 61) true
+  let pinUnauth := mkPin (2 ^ 30) (2 ^ 61) true false
   let pinMaxValid := mkPin (2 ^ 39) (2 ^ 61) true
   let pinMaxBadHfuel := mkPin (2 ^ 39) (2 ^ 55) false
+  let aggrUnauthRefused ← failsSaying
+    (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinUnauth false false)
+    "is unauthenticated"
+  let aggrUnauthOptInUncert ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinUnauth true false).toBaseIO with
+    | .ok b => pure b
+    | .error _ => pure false
+  let aggrUnauthOptInDev ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinUnauth false true).toBaseIO with
+    | .ok b => pure b
+    | .error _ => pure false
   let aggrLowRefused ← failsSaying
     (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinLow false)
     "MultiStark::ix_aggr's 2^39 child row limit"
@@ -748,6 +771,7 @@ def compiledAggrTests : IO Spec := do
     | .ok b => pure (!b)
     | .error _ => pure false
   let p01Ok :=
+    aggrUnauthRefused && aggrUnauthOptInUncert && aggrUnauthOptInDev &&
     aggrLowRefused && aggrLowOptInUncert && aggrHighOk &&
     aggrMaxValidOk && aggrMaxBadRefused && aggrMaxBadOptInUncert &&
     aggrOptNoneRefused && aggrOptNoneOptIn && aggrOptLowRefused && aggrOptHighOk
@@ -913,6 +937,7 @@ def compiledAggrTests : IO Spec := do
       | .error _ => false) &&
     (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta9Hop).isOk == false &&
     (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta metaBadMultiEntry).isOk == false &&
+    parseOk verifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", "--outer-meta-digest", zeroHex, zeroHex] &&
     parseOk verifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", zeroHex]
 
   let pureVkOnlyOk ← match ← (Ix.Cli.ClaimPolicy.validateExternalVkBytesForMode ByteArray.empty true).toBaseIO with
@@ -993,8 +1018,8 @@ def compiledAggrTests : IO Spec := do
       (fixedNoBakedFail && fixedWrongBakedFail)
     itBool "pinnedAllowedForCompiledFixedIxvmAggr rejects mismatched entry index or VK digest"
       (fixedWrongEntryFail && fixedWrongVkFail)
-    itBool "pinnedAllowedCompiledIxvm and pinnedAllowedForCompiledIxvmAggr enforce pinned aggregation key"
-      (compiledAggrWrongAggrKeyFail && compiledPureWrongAggrKeyFail)
+    itBool "pinnedAllowedCompiledIxvm and pinnedAllowedForCompiledIxvmAggr enforce pinned aggregation key and explicit entry index"
+      (compiledAggrWrongAggrKeyFail && compiledPureWrongAggrKeyFail && compiledPureMissingEntryFail)
     itBool "compiled-IxVM aggregation FormalKeys helpers fail closed without authoritative trust anchor"
       unpinnedRefused
     itBool "FormalAggregate.VerifyContext.route maps handwritten, certified, and uncertified compiled routes"

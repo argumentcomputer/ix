@@ -788,7 +788,7 @@ theorem pcsLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks Dig
     (hfa : FixedActive sys P.active) (ζ z0 : GoldilocksExt3) :
     pcsLayoutOk (shardPcsArgs m p input shard z0m pinsM) sys.fri
       (openingClaimsPinned sys P ζ z0 pins) = true := by
-  have hsa := verifyShard_sound (show (verifyShard m header shard p input lch fch z0m pinsM).ok = 1
+  have hsa := verifyShard_core_sound (show (verifyShard m header shard p input lch fch z0m pinsM).ok = 1
     from hok)
   have hfri := toPinnedSystem_fri hs
   have hlb : sys.fri.logBlowup = m.params.logBlowup := by rw [hfri, hrel.1.1]; rfl

@@ -215,18 +215,24 @@ def checkCompiledIxvm (artifactDigest : Address) (key : ByteArray) (index : Nat)
   return authoritativePin
 
 /-- Check a raw compiled IxVM verifying key on the pure-Lean zero-FFI path (`--ixvm-vk`):
-fails closed unless an authoritative VK pin is active (either an `ixvm-c` pin in
-`tools/formal-aiur.keys` or an explicit CLI/env `explicitVkDigest?`) OR `allowDevKeys = true`
-(`--dev-keys`), and requires exact agreement with every supplied VK digest (including unsigned
-`pinVkDigest?` from `.ixa.pin.json`, which NEVER counts as an authoritative trust anchor) and
-entry-index pin. Returns `true` iff an authoritative trust anchor pinned the verifying key. -/
+fails closed unless an authoritative pin is active — either a committed `ixvm-c` pin in
+`tools/formal-aiur.keys` OR BOTH an explicit CLI/env `explicitVkDigest?` AND an explicit CLI
+`expectedEntry?` (`--ixvm-compiled-entry`, NEVER derived from unsigned `.ixa.pin.json`) —
+or `allowDevKeys = true` (`--dev-keys`), or `allowUnpinnedEntry = true` (when `explicitVkDigest?`
+is verified and `--allow-uncertified-ixvm` opted into an unpinned entry index, in which case
+`authoritativePin` is STILL `false`). Requires exact agreement with every supplied VK digest
+(including unsigned `pinVkDigest?` from `.ixa.pin.json`, which NEVER counts as an authoritative
+trust anchor) and entry-index pin. Returns `true` iff an authoritative trust anchor pinned BOTH
+the verifying key AND the entry function index. -/
 def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
     (explicitVkDigest? : Option String := none)
     (pinVkDigest? : Option String := none)
     (expectedEntry? : Option Nat := none)
-    (allowDevKeys : Bool := false) : IO Bool := do
+    (allowDevKeys : Bool := false)
+    (allowUnpinnedEntry : Bool := false) : IO Bool := do
   let derived := keyDigest vkBytes
-  let mut authoritativePin := false
+  let mut hasCommittedPin := false
+  let mut hasExplicitVk := false
   if let some pin ← pinned? compiledIxvmProgram then
     unless derived == pin.key do
       throw (IO.userError s!"the {compiledIxvmProgram} verifying key is not the pinned one: \
@@ -236,12 +242,12 @@ def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
     unless entryIndex == entry do
       throw (IO.userError s!"the {compiledIxvmProgram} entry function index is not the pinned one: \
         tools/formal-aiur.keys pins {entry}, got {entryIndex}")
-    authoritativePin := true
+    hasCommittedPin := true
   if let some rawVk := explicitVkDigest? then
     let wantVk ← normalizeHex64 "--ixvm-compiled-vk-digest" rawVk
     unless derived == wantVk do
       throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pinned {wantVk}")
-    authoritativePin := true
+    hasExplicitVk := true
   if let some rawPinVk := pinVkDigest? then
     let wantPinVk ← normalizeHex64 "pin vk_blake3" rawPinVk
     unless derived == wantPinVk do
@@ -249,11 +255,18 @@ def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
   if let some wantEntry := expectedEntry? then
     unless entryIndex == wantEntry do
       throw (IO.userError s!"compiled IxVM entry function index {entryIndex} does not match pinned {wantEntry}")
-  unless authoritativePin || allowDevKeys do
+  unless hasCommittedPin || hasExplicitVk || allowDevKeys do
     throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) refused: \
       tools/formal-aiur.keys has no committed `ixvm-c` pin and no explicit --ixvm-compiled-vk-digest \
       was supplied (unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor; pass \
-      --ixvm-compiled-vk-digest <64-hex> or --dev-keys)")
+      --ixvm-compiled-vk-digest <64-hex> --ixvm-compiled-entry <N> or --dev-keys)")
+  let authoritativePin := hasCommittedPin || (hasExplicitVk && expectedEntry?.isSome)
+  unless authoritativePin || allowDevKeys || allowUnpinnedEntry do
+    throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) refused: \
+      tools/formal-aiur.keys has no committed `ixvm-c` pin and no explicit --ixvm-compiled-entry \
+      was supplied alongside --ixvm-compiled-vk-digest (unsigned entry_index inside .ixa.pin.json \
+      alone is not a trust anchor; pass --ixvm-compiled-entry <N>, or --allow-uncertified-ixvm / \
+      --dev-keys for uncertified verification)")
   return authoritativePin
 
 /-- Require that `key`, derived from the loaded `program`, is the pinned
@@ -404,9 +417,10 @@ def pinnedAllowedForCompiledIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat)
     (explicitVkDigest? : Option String := none)
     (explicitEntry? : Option Nat := none)
     (pinVkDigest? : Option String := none)
-    (allowDevKeys : Bool := false) : IO ByteArray := do
+    (allowDevKeys : Bool := false)
+    (allowUnpinnedEntry : Bool := false) : IO ByteArray := do
   let _ ← checkCompiledIxvmVk ixvmKey ixvmIndex
-    explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys
+    explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys allowUnpinnedEntry
   check "aggregation" aggrKey
   checkEntry "aggregation" aggrIndex
   let some aggrDigest := Address.fromString (← pinned "aggregation").key
@@ -434,14 +448,15 @@ def pinnedAllowedForCompiledFixedIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat
     (explicitEntry? : Option Nat := none)
     (explicitPkgDigest? : Option String := none)
     (pinVkDigest? : Option String := none)
-    (allowDevKeys : Bool := false) : IO ByteArray := do
+    (allowDevKeys : Bool := false)
+    (allowUnpinnedEntry : Bool := false) : IO ByteArray := do
   match artifactDigest? with
   | some artifactDigest =>
     let _ ← checkCompiledIxvm artifactDigest ixvmKey ixvmIndex
       explicitPkgDigest? explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys
   | none =>
     let _ ← checkCompiledIxvmVk ixvmKey ixvmIndex
-      explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys
+      explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys allowUnpinnedEntry
   let some baked := bakedIxvmDigest
     | throw (IO.userError "fixed-IxVM-VK mode requested, but the loaded aggregation artifact does not carry FixedIxvmKey")
   let ixvmActual := (Address.blake3 ixvmKey).hash

@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.AggregatePure
 import IxCCAiur.Compression.RecursionEntryPure
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import Ix.Cert.Aggr.RecursionChain
 
 /-! # The children of an aggregation step, by kind (`WireBridge.AggrChildren`)

@@ -43,7 +43,8 @@ Key deliverables:
    - `ixvmNoFalseRunCollision_of_compiledConclusion_VSet`: under `VSet.OmegaUniverses.{u}`, any
      accepted self-contained `False`-typed `Check` claim witnesses a run-tied `p` satisfying
      `ParamsByteListOk p ∧ verify p d = 1 ∧ blake3PureWords p.claim = d` together with a
-     run-hashed BLAKE3 collision or channel-7 model-advice remap.
+     pure 3-way run-hashed BLAKE3 collision (for arbitrary `p.advice`, zero
+     `ModelAdviceRemapsAddr` escape).
 3. **Probabilistic Single-Run, Two-Run, `ModulesArtifact`, & Random-Oracle `no-False` Headlines:**
    - Bounded and unbounded single-run, two-run, and `ModulesArtifact` soundness theorems for BOTH
      the tuple-digest (`[8]`) and 8-scalar-field (`--params-entry`) ABIs.

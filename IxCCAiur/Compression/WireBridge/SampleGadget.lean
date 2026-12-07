@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import Ix.Cert.MultiStarkSource.SampleField
 
 /-! # The mirror's field samplers against the deployed transcript gadgets (`WireBridge.SampleGadget`)

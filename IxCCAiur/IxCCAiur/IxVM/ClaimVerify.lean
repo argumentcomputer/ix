@@ -45,12 +45,14 @@ open Ix.Kernel
 open IxCCAiur.IxVM.Wire
 open IxCCAiur.IxVM.IxonWire
 
-/-- Pure kernel fuel (`2^55`, `< 2^56`) used for `checkDeclsTrieFinalWithFinal` / `whnfFinal`
-inside `ClaimVerify` (enables exact `FuelErase` at `minFuel = 2^55`). -/
-def claimKernelFuel : Nat := 36028797018963968
+/-- Pure kernel fuel (`2^61`, matching `--preset ixvm`'s `fuelEraseMin = 2^61`) used for
+`checkDeclsTrieFinalWithFinal` / `whnfFinal` inside `ClaimVerify` (enables exact `FuelErase`
+at `minFuel = 2^61`). -/
+def claimKernelFuel : Nat := 2305843009213693952
 
-/-- DFS / transitive-collection step fuel (`2^55`, `< 2^56`, enables exact `FuelErase` at `minFuel = 2^55`). -/
-def claimWalkFuel : Nat := 36028797018963968
+/-- DFS / transitive-collection step fuel (`2^61`, matching `--preset ixvm`'s `fuelEraseMin = 2^61`,
+enables exact `FuelErase` at `minFuel = 2^61`). -/
+def claimWalkFuel : Nat := 2305843009213693952
 
 /-! ## Section 1: Claim Context & `Contains` (Variant 7) -/
 

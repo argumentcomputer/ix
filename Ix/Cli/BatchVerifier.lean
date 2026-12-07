@@ -325,6 +325,12 @@ the statement digest (`Ix.Cert.MultiStark.OuterCompact.outerClaimOk` + 1-hop `Co
 statement-root compatibility). -/
 abbrev OuterClaimChecker := ByteArray → ByteArray → ByteArray → Bool
 
+/-- The entry-index-pinned wide outer claim check
+(`Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideWithEntry` +
+`outerClaimOkWideCompressWrapWithEntry`), binding `c.size == 18`, `c[0] == 1`,
+`c[1] == expectedEntry`, and words `2..17`. -/
+abbrev OuterWideClaimChecker := Nat → ByteArray → ByteArray → ByteArray → Bool
+
 /-- The checked `lean-tiling2-v1` outer claim check
 (`Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked`), binding `(spec, statementRoot,
 hopPins, claims, innerVk, stmt)` across `1..=8` hops. -/
@@ -336,6 +342,14 @@ initialize outerClaimCheckerRef : IO.Ref (Option OuterClaimChecker) ← IO.mkRef
 
 /-- Install the outer claim check this program runs. -/
 def installOuterClaim (c : OuterClaimChecker) : IO Unit := outerClaimCheckerRef.set (some c)
+
+/-- The entry-index-pinned wide outer claim check this program runs, installed at startup
+(`installOuterClaimWide`). -/
+initialize outerClaimWideCheckerRef : IO.Ref (Option OuterWideClaimChecker) ← IO.mkRef none
+
+/-- Install the entry-index-pinned wide outer claim check this program runs. -/
+def installOuterClaimWide (c : OuterWideClaimChecker) : IO Unit :=
+  outerClaimWideCheckerRef.set (some c)
 
 /-- The checked `lean-tiling2-v1` outer claim check this program runs, installed at startup
 (`installOuterClaimTiling2`). -/
@@ -424,7 +438,8 @@ when `fixed` is empty and a pinned-VK checker is installed. A check that fails o
 throws, naming `label`. -/
 def checkOuter (label : String) (zk : Bool) (profile : String)
     (key claims proof fixed innerVk stmt : ByteArray)
-    (tiling2Meta? : Option OuterTiling2ClaimCheck := none) : IO Unit := do
+    (tiling2Meta? : Option OuterTiling2ClaimCheck := none)
+    (expectedWideEntry? : Option Nat := none) : IO Unit := do
   unless (← modeRef.get) == .lean do return
   match tiling2Meta? with
   | some tilingMeta =>
@@ -435,12 +450,21 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
       throw (IO.userError s!"{label}: the lean-tiling2-v1 outer claim does not match the pinned \
         claim shape and chained inner digests ix verify computed")
   | none =>
-    let some claimCheck ← outerClaimCheckerRef.get
-      | throw (IO.userError s!"{label}: this program has no Lean outer claim check; \
-          pass --{rustFlag} to verify with the Rust verifier alone")
-    unless claimCheck claims innerVk stmt do
-      throw (IO.userError s!"{label}: the outer claim does not carry the inner key and statement \
-        digests ix verify computed")
+    match expectedWideEntry? with
+    | some expectedEntry =>
+      let some wideCheck ← outerClaimWideCheckerRef.get
+        | throw (IO.userError s!"{label}: this program has no Lean entry-pinned wide outer claim \
+            check; pass --{rustFlag} to verify with the Rust verifier alone")
+      unless wideCheck expectedEntry claims innerVk stmt do
+        throw (IO.userError s!"{label}: the wide outer claim does not match expected entry index \
+          {expectedEntry} and the inner key and statement digests ix verify computed")
+    | none =>
+      let some claimCheck ← outerClaimCheckerRef.get
+        | throw (IO.userError s!"{label}: this program has no Lean outer claim check; \
+            pass --{rustFlag} to verify with the Rust verifier alone")
+      unless claimCheck claims innerVk stmt do
+        throw (IO.userError s!"{label}: the outer claim does not carry the inner key and statement \
+          digests ix verify computed")
   let some check ← outerCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
         pass --{rustFlag} to verify with the Rust verifier alone")

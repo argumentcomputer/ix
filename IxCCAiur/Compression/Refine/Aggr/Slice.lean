@@ -1,5 +1,5 @@
 import Ix.Cert.Aggr.RecursionIx
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import IxCCAiur.Compression.Refine.Aggr.Dec
 import Ix.Cert.MultiStarkSource.Source
 

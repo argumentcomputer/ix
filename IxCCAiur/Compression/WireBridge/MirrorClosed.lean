@@ -129,7 +129,7 @@ theorem pcsTail_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     PcsTail (shardPcsArgs m p input shard z0m pinsM) t sys.fri (openingClaimsPinned sys P
       (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard)) P).zeta
       z0 pins) P.openingProof := by
-  have hsa := verifyShard_sound (show (verifyShard m header shard p input lch fch z0m pinsM).ok = 1
+  have hsa := verifyShard_core_sound (show (verifyShard m header shard p input lch fch z0m pinsM).ok = 1
     from hok)
   have hacc : (shardPcsArgs m p input shard z0m pinsM).Accepts := hsa.pcs_accepted.raw_accepted
   obtain ⟨-, hz, -⟩ := shardFiatShamir_bridge hch hsh hP.2.2.1 hP.2.2.2.1 hP.2.2.2.2.1 hbuf

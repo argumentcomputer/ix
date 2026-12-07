@@ -106,6 +106,31 @@ def outerClaimOkTiling2CheckedAdapter
     (tilingMeta.hopPins.map toOuterHopPin)
     claims innerVk stmt
 
+/-- Entry-index-pinned single-claim wide outer claim check installed for `ix verify` on
+`compiled-trace-v1` / `lean-wide-v1`: enforces strictly 18 words, call channel `1`, exact
+entry function index `c[1] == expectedEntry`, and words `2..17` matching either direct
+`MultiStark::verify_multi_stark_proof` (`OuterCompact.outerClaimOkWideWithEntry`) or
+`CompressWrap::verify_root` (`OuterCompact.outerClaimOkWideCompressWrapWithEntry`). -/
+def outerClaimOkWideCompatWithEntry (expectedEntry : Nat) (claims innerVk stmt : ByteArray) :
+    Bool :=
+  Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideWithEntry expectedEntry claims innerVk stmt ||
+    Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideCompressWrapWithEntry expectedEntry
+      claims innerVk stmt
+
+/-- Direct 2-hop entry-index-pinned wide outer claim check against a wide `OuterHopPin`
+(`tiling2Spec? = none`): chains `(innerVk, stmt)` through
+`OuterCompact.chainHopStatementsChecked [hop1Pin]` and checks `outerClaimOkWideCompatWithEntry`
+for `expectedEntry` on the chained Hop-1 statement. -/
+def outerClaimOkWide2HopWithEntry (expectedEntry : Nat)
+    (hop1Pin : Ix.Cli.BatchVerifier.OuterHopPin) (claims innerVk stmt : ByteArray) : Bool :=
+  innerVk.size == 32 && stmt.size == 32 &&
+    hop1Pin.vkDigest.size == 32 && hop1Pin.tiling2Spec?.isNone &&
+    match Ix.Cert.MultiStark.OuterCompact.chainHopStatementsChecked
+        [toOuterHopPin hop1Pin] innerVk stmt with
+    | none => false
+    | some (hop1Vk, hop1Stmt) =>
+      outerClaimOkWideCompatWithEntry expectedEntry claims hop1Vk hop1Stmt
+
 /-- Hand the Lean checks to the command line. -/
 def install : IO Unit := do
   Ix.Cli.BatchVerifier.install fun key claims proof =>
@@ -115,6 +140,7 @@ def install : IO Unit := do
   Ix.Cli.BatchVerifier.installOuterKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecks
   Ix.Cli.BatchVerifier.installOuterPinnedKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecksPinnedVk
   Ix.Cli.BatchVerifier.installOuterClaim outerClaimOkCompat
+  Ix.Cli.BatchVerifier.installOuterClaimWide outerClaimOkWideCompatWithEntry
   Ix.Cli.BatchVerifier.installOuterClaimTiling2 outerClaimOkTiling2CheckedAdapter
 
 end Ix.Cli.BatchVerifierLean

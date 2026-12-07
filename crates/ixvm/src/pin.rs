@@ -496,9 +496,46 @@ pub fn check_pin_bytes_with_policy(
         "max_expand_depth: missing required S8-04 clock-bound parameter".into(),
       );
     }
-    if let (Some(rc), Some(mf), Some(ifc), Some(med)) =
-      (row_cap, fuel_erase_min, inlined_fn_count, max_expand_depth)
-      && rc > 0
+    let require_clock_param = |val: Option<u64>, name: &str| {
+      val.ok_or_else(|| {
+        format!("{name}: missing required S8-04 clock-bound parameter")
+      })
+    };
+    for res in [
+      require_clock_param(bind_slope, "bind_slope"),
+      require_clock_param(bind_slack, "bind_slack"),
+      require_clock_param(ptr_slope, "ptr_slope"),
+      require_clock_param(ptr_slack, "ptr_slack"),
+      require_clock_param(rom_depth, "rom_depth"),
+      require_clock_param(u32_d, "u32_d"),
+    ] {
+      if let Err(msg) = res {
+        mismatches.push(msg);
+      }
+    }
+    if let (
+      Some(rc),
+      Some(mf),
+      Some(ifc),
+      Some(med),
+      Some(bsl),
+      Some(bsk),
+      Some(psl),
+      Some(psk),
+      Some(rd),
+      Some(ud),
+    ) = (
+      row_cap,
+      fuel_erase_min,
+      inlined_fn_count,
+      max_expand_depth,
+      bind_slope,
+      bind_slack,
+      ptr_slope,
+      ptr_slack,
+      rom_depth,
+      u32_d,
+    ) && rc > 0
       && rc <= GOLDILOCKS_MAX_ROW_CAP
       && !check_static_hfuel_parametric(
         inline_fuse.unwrap_or(false),
@@ -506,20 +543,19 @@ pub fn check_pin_bytes_with_policy(
         mf,
         ifc,
         med,
-        bind_slope.unwrap_or(0),
-        bind_slack.unwrap_or(0),
-        ptr_slope.unwrap_or(0),
-        ptr_slack.unwrap_or(0),
-        rom_depth.unwrap_or(0),
-        u32_d.unwrap_or(0),
+        bsl,
+        bsk,
+        psl,
+        psk,
+        rd,
+        ud,
       )
     {
       mismatches.push(format!(
         "static_hfuel_ok: S8-04 parametric clock bound failed for row_cap={rc}, \
          fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, \
-         bind_slope={}, bind_slack={}",
-        bind_slope.unwrap_or(0),
-        bind_slack.unwrap_or(0),
+         bind_slope={bsl}, bind_slack={bsk}, ptr_slope={psl}, ptr_slack={psk}, \
+         rom_depth={rd}, u32_d={ud}",
       ));
     }
     if vectorized != Some(false) {
@@ -982,6 +1018,10 @@ mod tests {
       "max_expand_depth": 5u64,
       "bind_slope": 63u64,
       "bind_slack": 256u64,
+      "ptr_slope": 0u64,
+      "ptr_slack": 0u64,
+      "rom_depth": 0u64,
+      "u32_d": 0u64,
       "vectorized": false,
       "vectorized_count": 0,
     })
@@ -1245,6 +1285,48 @@ mod tests {
         v.as_object_mut().unwrap().remove("max_expand_depth");
       },
       "max_expand_depth",
+    );
+    push_case(
+      "bind_slope missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("bind_slope");
+      },
+      "bind_slope",
+    );
+    push_case(
+      "bind_slack missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("bind_slack");
+      },
+      "bind_slack",
+    );
+    push_case(
+      "ptr_slope missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("ptr_slope");
+      },
+      "ptr_slope",
+    );
+    push_case(
+      "ptr_slack missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("ptr_slack");
+      },
+      "ptr_slack",
+    );
+    push_case(
+      "rom_depth missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("rom_depth");
+      },
+      "rom_depth",
+    );
+    push_case(
+      "u32_d missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("u32_d");
+      },
+      "u32_d",
     );
     push_case(
       "params_stream_entry=true",
@@ -1589,5 +1671,39 @@ mod tests {
     assert_eq!(rows, 9);
     let err = check_proof_row_cap_weighted(&weights, &batch, Some(8)).unwrap_err();
     assert!(err.contains("S8-04 row_cap refused"), "{err}");
+  }
+
+  #[test]
+  fn refuses_omitted_s804_clock_params_under_certified_policy() {
+    let prog = sample_certified_program();
+    let pkg_bytes = Package { program: prog.clone(), trace: None }.encode();
+    let digest = Digest::of(&pkg_bytes);
+    let base = make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
+
+    for field in [
+      "bind_slope",
+      "bind_slack",
+      "ptr_slope",
+      "ptr_slack",
+      "rom_depth",
+      "u32_d",
+    ] {
+      let mut tampered = base.clone();
+      tampered.as_object_mut().unwrap().remove(field);
+      let bytes = serde_json::to_vec(&tampered).unwrap();
+      let err = check_pin_bytes_with_policy(
+        field,
+        &bytes,
+        &pkg_bytes,
+        digest,
+        Some("IxVM::verify_claim"),
+        PinPolicy::CertifiedIxvm,
+      )
+      .unwrap_err();
+      assert!(
+        err.contains(field) && err.contains("missing required S8-04 clock-bound parameter"),
+        "omitting `{field}` should fail closed with explicit error, got: {err}"
+      );
+    }
   }
 }

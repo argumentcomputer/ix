@@ -186,10 +186,11 @@ theorem verify_eq_one_of_fir_run_one
     (verify_run_of_agrees front.src hag) hKeys hHints hdLt hrun
 
 /-- **Whole-Closure CD3-Instantiated End-to-End `H10` Soundness (`IxccAll.h10_ixvmC_sound_instantiated`):**
-Instantiates `IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified_translator` at the
-compiled whole-closure manifest (`IxccAll.manifest.root`, `IxccAll.pureVerifyCIds`) and
-completely discharges `hRunTrans` via `IxccAll.verify_run_of_agrees`, leaving only the decidable
-boolean checks `hag : IxccAll.manifest.agrees fr.levels.src = true` and
+Instantiates `IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified_translator_parametric` at the
+compiled whole-closure manifest (`IxccAll.manifest.root`, `IxccAll.pureVerifyCIds`) using
+`checkStaticHfuelParametric` (matching `fuelEraseMin = 2^61`, `rowCap ≤ 2^39`, and certified
+`bindSlope`) and completely discharges `hRunTrans` via `IxccAll.verify_run_of_agrees`, leaving only
+the decidable boolean checks `hag : IxccAll.manifest.agrees fr.levels.src = true` and
 `hBind : IxCC.AiurBackend.Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx IxccAll.manifest.root pureVerifyCIds = true`. -/
 theorem h10_ixvmC_sound_instantiated.{w} (V : Type w) [Ix.Kernel.SetTheory V]
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
@@ -244,8 +245,9 @@ theorem h10_ixvmC_sound_instantiated.{w} (V : Type w) [Ix.Kernel.SetTheory V]
         ⟨l.entry, wires, output⟩)
     (outside : rootMsg.channel ∉ cfg.names)
     {rows : List (Aiur.Circuit.WeightedRow IxCC.AiurBackend.IxVMCertChain.G)}
-    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
-    (hrows : rows.length ≤ 2 ^ 39)
+    {rowCap bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hrows : rows.length ≤ rowCap)
+    (hRowCap : rowCap ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -261,16 +263,16 @@ theorem h10_ixvmC_sound_instantiated.{w} (V : Type w) [Ix.Kernel.SetTheory V]
       IxCC.AiurBackend.BigNatChainBridge.BigBoundSoundRelative
         { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
         l.prepared.environment.source.world g chip bindSlope bindSlack)
-    (hStatic55 : IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55 false fuelEraseMin
+    (hParam : IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCap fuelEraseMin
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth
-      0 bindSlope bindSlack ptrSlope ptrSlack
+      bindSlope bindSlack ptrSlope ptrSlack
       (IxCC.AiurBackend.BigNatChainBridge.romValDepthBound
         (IxCC.AiurBackend.BigNatChainBridge.decodedTraceROM
           (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg
-            perChipDegreeBudget logBlowup extDegree isZk hcomp) rom)) = true) :
+            perChipDegreeBudget logBlowup extDegree isZk hcomp) rom)) 0 = true) :
     let compiled := IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg
       perChipDegreeBudget logBlowup extDegree isZk hcomp
     Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program l.prepared.entries
@@ -281,16 +283,17 @@ theorem h10_ixvmC_sound_instantiated.{w} (V : Type w) [Ix.Kernel.SetTheory V]
       ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
         IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion V p
           (IxCC.AiurBackend.IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
-  IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified_translator.{w} V hFrontDrv hLinkDrv
-    hGate hBind (verify_run_of_agrees fr.levels.src hag) hcomp physical certified bits groupPlan
-    activated hBindFids valid signed rooted outside hrows checked arguments decoded hbud hBound
-    hStatic55
+  IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified_translator_parametric.{w} V hFrontDrv
+    hLinkDrv hGate hBind (verify_run_of_agrees fr.levels.src hag) hcomp physical certified bits
+    groupPlan activated hBindFids valid signed rooted outside hrows hRowCap checked arguments
+    decoded hbud hBound hParam
 
 /-- **Whole-Closure CD3-Instantiated Consumer-Usable `VSet.{u}` `H10` `no-False` Corollary
 (`IxccAll.h10_ixvmC_no_False_VSet_instantiated`):**
-Instantiates `IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified`
-at the compiled whole-closure manifest (`IxccAll.manifest.root`, `IxccAll.pureVerifyCIds`) and
-completely discharges `hRunTrans` via `IxccAll.verify_run_of_agrees`. -/
+Instantiates `IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric`
+at the compiled whole-closure manifest (`IxccAll.manifest.root`, `IxccAll.pureVerifyCIds`) using
+`checkStaticHfuelParametric` (matching `fuelEraseMin = 2^61`, `rowCap ≤ 2^39`, and certified
+`bindSlope`) and completely discharges `hRunTrans` via `IxccAll.verify_run_of_agrees`. -/
 theorem h10_ixvmC_no_False_VSet_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
@@ -345,8 +348,9 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
         ⟨l.entry, wires, output⟩)
     (outside : rootMsg.channel ∉ cfg.names)
     {rows : List (Aiur.Circuit.WeightedRow IxCC.AiurBackend.IxVMCertChain.G)}
-    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
-    (hrows : rows.length ≤ 2 ^ 39)
+    {rowCap bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hrows : rows.length ≤ rowCap)
+    (hRowCap : rowCap ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -362,16 +366,16 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
       IxCC.AiurBackend.BigNatChainBridge.BigBoundSoundRelative
         { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
         l.prepared.environment.source.world g chip bindSlope bindSlack)
-    (hStatic55 : IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55 false fuelEraseMin
+    (hParam : IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCap fuelEraseMin
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth
-      0 bindSlope bindSlack ptrSlope ptrSlack
+      bindSlope bindSlack ptrSlope ptrSlack
       (IxCC.AiurBackend.BigNatChainBridge.romValDepthBound
         (IxCC.AiurBackend.BigNatChainBridge.decodedTraceROM
           (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg
-            perChipDegreeBudget logBlowup extDegree isZk hcomp) rom)) = true)
+            perChipDegreeBudget logBlowup extDegree isZk hcomp) rom)) 0 = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
@@ -411,10 +415,10 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
                (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
            refRoleBytes ∨
          IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision p' refConstBytes) :=
-  IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified.{u} hΩ
-    hFrontDrv hLinkDrv hGate hBind (verify_run_of_agrees fr.levels.src hag) hcomp physical
-    certified bits groupPlan activated hBindFids valid signed rooted outside hrows checked
-    arguments decoded hbud hBound hStatic55 hRef hKind hSC hRoleHash hRoleParse hConstHash
+  IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric.{u}
+    hΩ hFrontDrv hLinkDrv hGate hBind (verify_run_of_agrees fr.levels.src hag) hcomp physical
+    certified bits groupPlan activated hBindFids valid signed rooted outside hrows hRowCap checked
+    arguments decoded hbud hBound hParam hRef hKind hSC hRoleHash hRoleParse hConstHash
     hFalseConst
 
 section CompiledIxVM128Instantiations
@@ -15693,7 +15697,7 @@ end IxccAll
 #guard_msgs (whitespace := lax) in
 #print axioms IxccAll.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap_instantiated
 
-/-! ## Remaining `CompiledIxVMClosureManifest` roots (full 160/160 closure coverage)
+/-! ## Remaining `CompiledIxVMClosureManifest` roots (full 171/171 closure coverage)
 
 Every root in `Refine.H3.CompiledIxVMClosureManifest.roots` that quantifies over an abstract
 `IxCC.Src.run` translator witness (`hRunTrans`) or `CD3RootAgreement` witness is discharged
@@ -15872,7 +15876,7 @@ local elab "ixcc_instantiate_cd3 " id:ident : command =>
     let name ← Lean.Elab.realizeGlobalConstNoOverloadWithInfo id
     instantiateCd3Root name
 
--- 65 remaining `hRunTrans` manifest roots
+-- 73 remaining `hRunTrans` manifest roots
 ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124
 ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124_withCap
 ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_bits_123_withCap
@@ -15928,6 +15932,14 @@ ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compre
 ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
 ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
 ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
+ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
+ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
+ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
+ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
+ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
+ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
+ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
+ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
 ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict
 ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict
 ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
@@ -16164,6 +16176,38 @@ end ManifestRootInstantiations
 #guard_msgs (whitespace := lax) in
 #print axioms IxccAll.compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap_instantiated
 
+/-- info: 'IxccAll.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_instantiated
+
+/-- info: 'IxccAll.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e_instantiated
+
+/-- info: 'IxccAll.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_instantiated
+
+/-- info: 'IxccAll.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_instantiated
+
+/-- info: 'IxccAll.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_instantiated
+
+/-- info: 'IxccAll.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e_instantiated
+
+/-- info: 'IxccAll.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_instantiated
+
+/-- info: 'IxccAll.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_instantiated
+
 /-- info: 'IxccAll.compiled_ixvm_driver_single_run_qrom61_5_strict_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxccAll.compiled_ixvm_driver_single_run_qrom61_5_strict_instantiated
@@ -16247,6 +16291,18 @@ end ManifestRootInstantiations
 /-- info: 'Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_innerRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_innerRoot
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_outerClaimOkTiling2Checked_multihop_chain_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_outerClaimOkTiling2Checked_multihop_chain_sound
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
 
 /-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

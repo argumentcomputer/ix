@@ -49,10 +49,10 @@ private theorem hash_material {bytes : ByteList} {key input r : SourceValue F}
   refine ⟨ext, ?_⟩
   rw [hr]
   unfold StarkHash.cvV
-  rw [CompressWrapSpec.blake3HashBytesWithCv_eq_digestCVWith v6VkCv 64
-        IxCC.AiurBackend.Blake3KeyedSpec.validDomainFlags_deriveKeyMaterial
+  rw [CompressWrapSpec.blake3HashBytesWithCv_eq_multiStarkDigestCVWith v6VkCv 64
+        ⟨by decide, by decide⟩
         (Transcript.validBytes_ofBytes l) (by omega),
-      CompressWrapSpec.digestCVWith_bridge, Transcript.toUInt8List_ofBytes, context_cv_verifyingKey]
+      Transcript.toUInt8List_ofBytes, context_cv_verifyingKey]
 
 private theorem digestV_of_words (d : Digest32) :
     digestV (digest32ToDigestBytes d) =
