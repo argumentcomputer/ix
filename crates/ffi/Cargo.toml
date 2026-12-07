@@ -9,7 +9,11 @@ crate-type = ["lib", "staticlib"]
 
 [dependencies]
 aggregate-controller = { workspace = true }
-aiur = { workspace = true, features = ["stark"] }
+# Enable `aiur/native` (pure runtime stack growth via `stacker`, without
+# `formal-generated`) unconditionally so `ix_rs` and `ix_rs_net` share one
+# Cargo compilation of `aiur`, `stark-verifier`, `stark-shrinker`, and
+# `ix-proof-compression`.
+aiur = { workspace = true, features = ["stark", "native"] }
 blake3 = { workspace = true }
 ix-common = { workspace = true }
 ixon = { workspace = true }

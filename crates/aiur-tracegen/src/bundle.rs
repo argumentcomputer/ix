@@ -114,8 +114,12 @@ fn try_build(config: &Config<'_>) -> Result<(), String> {
   units.sort_by(|a, b| a.file.cmp(&b.file));
   let library = format!("aiur_tracegen_{}", config.tag);
   let ptxas = compile(&out, &units, &library)?;
-  std::fs::write(out.join(format!("{}.ptxas", config.tag)), &ptxas)
-    .map_err(|e| e.to_string())?;
+  let ptxas_path = out.join(format!("{}.ptxas", config.tag));
+  if std::fs::read_to_string(&ptxas_path).ok().as_deref()
+    != Some(ptxas.as_str())
+  {
+    std::fs::write(&ptxas_path, &ptxas).map_err(|e| e.to_string())?;
+  }
   Ok(())
 }
 
@@ -279,6 +283,11 @@ fn compile(
       (u, name, stem_name, stem)
     })
     .collect();
+  // Dispatch the largest CUDA units first so long nvcc compilations start
+  // immediately rather than forming a straggler tail, while keeping `jobs` in
+  // alphabetical order for deterministic archive layout and ptxas reports.
+  let mut order: Vec<usize> = (0..jobs.len()).collect();
+  order.sort_by_key(|&i| (std::cmp::Reverse(jobs[i].0.source.len()), i));
   let workers =
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
   let next = std::sync::atomic::AtomicUsize::new(0);
@@ -288,8 +297,9 @@ fn compile(
         scope.spawn(|| {
           let mut results = vec![];
           loop {
-            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some((u, _, _, stem)) = jobs.get(i) else { break };
+            let pos = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(&i) = order.get(pos) else { break };
+            let (u, _, _, stem) = &jobs[i];
             results.push(unit(&nvcc, &flags, &include, u, stem));
           }
           results
@@ -315,17 +325,29 @@ fn compile(
     }
   }
   let archive = out.join(format!("lib{library}.a"));
-  let _ = std::fs::remove_file(&archive);
-  if !jobs.is_empty() {
-    let status = Command::new(&nvcc)
-      .arg("--lib")
-      .arg("-o")
-      .arg(&archive)
-      .args(jobs.iter().map(|(_, _, _, stem)| stem.with_extension("o")))
-      .status()
-      .map_err(|e| format!("cannot run nvcc --lib: {e}"))?;
-    if !status.success() {
-      return Err(format!("nvcc archive failed: {status}"));
+  let stamp = out.join(format!("lib{library}.a.stamp"));
+  if jobs.is_empty() {
+    let _ = std::fs::remove_file(&archive);
+    let _ = std::fs::remove_file(&stamp);
+  } else {
+    let archive_hash = archive_stamp(&jobs);
+    let up_to_date = archive.is_file()
+      && std::fs::read_to_string(&stamp).ok().as_deref()
+        == Some(archive_hash.as_str());
+    if !up_to_date {
+      let _ = std::fs::remove_file(&archive);
+      let _ = std::fs::remove_file(&stamp);
+      let status = Command::new(&nvcc)
+        .arg("--lib")
+        .arg("-o")
+        .arg(&archive)
+        .args(jobs.iter().map(|(_, _, _, stem)| stem.with_extension("o")))
+        .status()
+        .map_err(|e| format!("cannot run nvcc --lib: {e}"))?;
+      if !status.success() {
+        return Err(format!("nvcc archive failed: {status}"));
+      }
+      std::fs::write(&stamp, &archive_hash).map_err(|e| e.to_string())?;
     }
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static={library}");
@@ -336,6 +358,15 @@ fn compile(
     jobs.iter().map(|(_, _, stem_name, _)| stem_name.as_str()).collect();
   prune_stale_cache(out, library, &unit_names, &keep_stems);
   Ok(report)
+}
+
+fn archive_stamp(jobs: &[(&Unit, &str, String, PathBuf)]) -> String {
+  let mut hasher = blake3::Hasher::new();
+  for (_, _, stem_name, _) in jobs {
+    hasher.update(stem_name.as_bytes());
+    hasher.update(&[0]);
+  }
+  hasher.finalize().to_hex().as_str().to_owned()
 }
 
 fn is_hex_hash(s: &str) -> bool {
@@ -462,8 +493,9 @@ mod tests {
       format!("aiur_tracegen_other_0-{old_hash}.o"),
       format!("aiur_tracegen_other_0-{old_hash}.cu"),
       format!("aiur_tracegen_ixvm_v2_0-{old_hash}.o"),
-      // Archives, summaries, and non-hash files must stay intact.
+      // Archives, stamps, summaries, and non-hash files must stay intact.
       "libaiur_tracegen_ixvm.a".to_owned(),
+      "libaiur_tracegen_ixvm.a.stamp".to_owned(),
       "ixvm.ptxas".to_owned(),
       "aiur_tracegen_ixvm_0-notahash.o".to_owned(),
     ];

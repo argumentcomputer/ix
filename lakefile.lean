@@ -332,7 +332,15 @@ target formal_generated pkg : FilePath := do
     for f in files do
       let h := Hash.ofByteArray (← IO.FS.readBinFile f)
       manifest := manifest ++ s!"{f.toString} {h}\n"
-    IO.FS.writeFile inputsPath manifest
+    -- Preserve `inputs` mtime when generated files are unchanged so Cargo does
+    -- not re-run `formal-generated/build.rs` unnecessarily.
+    let unchanged ←
+      if ← inputsPath.pathExists then
+        pure ((← IO.FS.readFile inputsPath) == manifest)
+      else
+        pure false
+    if !unchanged then
+      IO.FS.writeFile inputsPath manifest
 
 /-- Build the Rust static lib with `net` for the `ix` CLI, with the native
 executors generated from the certified programs. -/
