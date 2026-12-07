@@ -1,5 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Deep.BasicSteps
 import IxCC.Cfg.Rc.Proof.Deep.ReuseSteps
+import IxCC.Cfg.Rc.Proof.Deep.StageSim
 import IxCC.Cfg.Rc.Proof.Physical.CaseEntry
 import IxCC.Cfg.Rc.Proof.Physical.CaseSelection
 import IxCC.Cfg.Rc.Proof.Physical.JumpEntry
@@ -9,6 +10,7 @@ import IxCC.Cfg.Rc.Proof.Physical.NumericInputs
 import IxCC.Cfg.Rc.Proof.Physical.ResultEval
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
 import IxCC.Cfg.Rc.Proof.Physical.PublicRoot
+import IxCC.Cfg.Rc.Proof.Physical.PublicEntry
 import IxCC.Cfg.Rc.Proof.Native.CallEntry
 import IxCC.Own.Plain.Proof.Owned.DeepArr
 import IxCC.Own.Plain.Proof.Owned.DeepSimulation
@@ -382,32 +384,362 @@ private theorem deep_takeOwnedUniqDunArgs_owned_idx :
 private theorem deep_ownCase_erase (x : Fir.Var) (key : Key.CtorKey) {Δ : JCtx} {Γ : DeepCtx}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {duns : Own.Plain.DunSigs}
     {retUniq retDun : Bool} {ctors : List Lam.CtorInfo} {known : Lam.Known}
-    {jUniqs : Own.Plain.JUniq} {jDuns : Own.Plain.JDun} {allowUniqReset : Bool} :
+    {jUniqs : Own.Plain.JUniq} {jDuns : Own.Plain.JDun} {allowUniqReset : Bool}
+    {slotBase : Nat} {sf : DropDeep.FunSites} :
     ∀ (alts : List Own.Plain.Alt) (d : Option Own.Plain.Code),
     Own.Plain.checkDeepAlts Δ Γ x alts borrows uniqs duns retUniq retDun ctors known
       jUniqs jDuns allowUniqReset false = .ok () →
     Own.Plain.checkDeepOpt Δ Γ d borrows uniqs duns retUniq retDun ctors known
       jUniqs jDuns allowUniqReset false = .ok () →
+    DropDeep.DeepSitesOkAlts slotBase borrows uniqs duns ctors known jUniqs jDuns sf Γ x alts →
+    DropDeep.DeepSitesOkOpt slotBase borrows uniqs duns ctors known jUniqs jDuns sf Γ d →
     ∀ fbody, firCase key (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt d) = some fbody →
     ∃ body Γb, ownCase key alts d = some body ∧ Own.Plain.eraseCode body = fbody ∧
       checkDeepCode Δ Γb body borrows uniqs duns retUniq retDun ctors known
         jUniqs jDuns allowUniqReset false = .ok () ∧
+      DropDeep.DeepSitesOk slotBase borrows uniqs duns ctors known jUniqs jDuns sf Γb body ∧
       (Γb = Γ ∨ Γb = Γ.setCtor x key)
-  | [], none, _, _, fbody, h => by simp [Own.Plain.eraseAlts, Own.Plain.eraseOpt, firCase] at h
-  | [], some c, _, ho, fbody, h => by
+  | [], none, _, _, _, _, fbody, h => by simp [Own.Plain.eraseAlts, Own.Plain.eraseOpt, firCase] at h
+  | [], some c, _, ho, _, hso, fbody, h => by
     simp only [Own.Plain.eraseAlts, Own.Plain.eraseOpt, firCase, Option.some.injEq] at h
-    exact ⟨c, Γ, rfl, h, by simpa [Own.Plain.checkDeepOpt] using ho, Or.inl rfl⟩
-  | .mk tag b :: rest, d, ha, ho, fbody, h => by
+    exact ⟨c, Γ, rfl, h, by simpa [Own.Plain.checkDeepOpt] using ho, hso, Or.inl rfl⟩
+  | .mk tag b :: rest, d, ha, ho, hsa, hso, fbody, h => by
     obtain ⟨tb, tr⟩ := Own.Plain.checkDeepAlts_cons ha
     simp only [Own.Plain.eraseAlts, firCase] at h
     by_cases ht : tag = key
     · subst ht
       simp only [↓reduceIte, Option.some.injEq] at h
-      exact ⟨b, Γ.setCtor x tag, by simp [ownCase], h, tb, Or.inr rfl⟩
+      exact ⟨b, Γ.setCtor x tag, by simp [ownCase], h, tb, hsa.1, Or.inr rfl⟩
     · simp only [ht, ↓reduceIte] at h
-      obtain ⟨body, Γb, chosen, erased, typed, hΓb⟩ :=
-        deep_ownCase_erase x key rest d tr ho fbody h
-      exact ⟨body, Γb, by simp [ownCase, ht, chosen], erased, typed, hΓb⟩
+      obtain ⟨body, Γb, chosen, erased, typed, hsb, hΓb⟩ :=
+        deep_ownCase_erase x key rest d tr ho hsa.2 hso fbody h
+      exact ⟨body, Γb, by simp [ownCase, ht, chosen], erased, typed, hsb, hΓb⟩
+
+private theorem case_layout_slot {slotBase : Nat} {F : Fir.Program} {P : Program}
+    {source : Cfg.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry} {x : Fir.Var}
+    {alts : List Own.Plain.Alt} {default : Option Own.Plain.Code} {key : Key.CtorKey}
+    {body : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
+    (before : AtSlot slotBase F P source ρ saved (.case x alts default) rslots)
+    (selected : ownCase key alts default = some body) :
+    ∃ fd block edges fallback edge targetBlock,
+      P.base.fun? source.fn = some fd ∧ fd.blocks[source.blk]? = some block ∧
+      source.rest = [] ∧ block.term = .switch x edges fallback ∧
+      Cfg.selectEdge key edges fallback = some edge ∧ edge.args = [] ∧ edge.back = false ∧
+      fd.blocks[edge.target]? = some targetBlock ∧ targetBlock.params = [] ∧
+      AtSlot slotBase F P {source with blk := edge.target, rest := targetBlock.body} ρ saved body rslots := by
+  obtain ⟨fd, scope, params, acc, next, first, lo, lookup, range, layout, cursor,
+    env, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := before
+  simp only [skeleton, Cfg.Proof.Impl] at layout
+  simp only [skeleton, Cfg.Proof.spine] at cursor
+  simp only [names, Bool.and_eq_true] at scopedNames
+  simp only [varsBelow, Bool.and_eq_true] at vb
+  simp only [reuseCtorsOk, Bool.and_eq_true] at rc
+  obtain ⟨label, supply, choice, bodyLayout, bodyNames, bodyVb, bodyRc⟩ :=
+    case_arms_layout alts default next first layout.2.1 layout.2.2 scopedNames.1 scopedNames.2
+      vb.1 vb.2 rc.1 rc.2 selected
+  obtain ⟨terminal, targetLookup⟩ := Cfg.Proof.impl_head bodyLayout
+  let edges := Cfg.Lower.armEdges next (skeletonAlts P.base.size first alts F.ctors slotBase)
+  let fallback := default.map fun _ =>
+    ({target := next + Cfg.Lower.countAlts (skeletonAlts P.base.size first alts F.ctors slotBase)} : Cfg.Edge)
+  let block : Cfg.Block := {params, body := acc.reverse, term := .switch x edges fallback}
+  let targetBlock : Cfg.Block := {
+    params := []
+    body := Cfg.Proof.spine (skeleton P.base.size supply body F.ctors slotBase)
+    term := terminal }
+  refine ⟨fd, block, edges, fallback, {target := label}, targetBlock, lookup, ?_, cursor, rfl,
+    choice, rfl, rfl, ?_, rfl, ?_⟩
+  · cases default <;>
+      simpa only [Cfg.Fun.block?, Cfg.Proof.caseTerm, skeletonOpt, edges, fallback, block,
+        Option.map_none, Option.map_some] using layout.1
+  · simpa only [Cfg.Fun.block?, List.reverse_nil, List.nil_append] using targetLookup
+  · exact ⟨fd, scope, [], [], label + 1, supply, lo, lookup, range, bodyLayout, rfl,
+      env, below, loSlot, slotSub, bodyNames, bodyVb, bodyRc, joins⟩
+
+private theorem case_entry_slot {slotBase : Nat} {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
+    (consuming : consumeAll P = .ok pairs) (switches : Rt.checkSwitches P.base = .ok ())
+    (rawChecked : Raw.rawOk P.raw (consumed P pairs) = true)
+    {source : Cfg.Frame} {target : Lir.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
+    {x : Fir.Var} {alts : List Own.Plain.Alt} {default : Option Own.Plain.Code}
+    {key : Key.CtorKey} {body : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
+    (sourceState : AtSlot slotBase F P source ρ saved (.case x alts default) rslots)
+    (selected : ownCase key alts default = some body)
+    {addresses : AddressMap} {heap : Own.Heap} {bound : Nat} {function : Cfg.Fun}
+    (frame : FrameState P pairs lp addresses heap.size bound function source target)
+    (range : source.fn < P.base.size) (real : bound ≤ Rt.Proof.supOf function)
+    (done : ∀ block, function.blocks[source.blk]? = some block →
+      Rt.Proof.FusedDone (tablesOf P pairs) function block source)
+    {value : Own.RVal} (lookup : ρ.get? x = some value) {fields : List Own.RVal}
+    (constructor : value.asCtor (tablesOf P pairs).known heap = some (key, fields))
+    {mem : X86.Memory} (liveHeap : Gen.HeapLive heap addresses mem)
+    (compatibleHeap : HeapCtorOk (tablesOf P pairs) heap)
+    (running : target.dsts = []) (context : Lir.Word) (callers : List Lir.Frame) :
+    (∃ after final cost,
+      AtSlot slotBase F P after ρ saved body rslots ∧
+      FrameState P pairs lp addresses heap.size bound function after final ∧
+      Sem.Star (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} cost
+        {mem, ctx := context, stack := final :: callers} ∧
+      final.dsts = [] ∧ after.fn = source.fn ∧
+      (∀ block, function.blocks[after.blk]? = some block →
+        Rt.Proof.FusedDone (tablesOf P pairs) function block after)) ∨
+    Sem.Fails (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} := by
+  have lexical : EnvSub ρ source.env := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, sub, _⟩ := sourceState; exact sub
+  obtain ⟨fd, block, edges, fallback, edge, targetBlock, sourceLookup, blockLookup,
+    finished, terminal, choice, noArgs, forward, targetLookup, noParams, enteredLayout⟩ :=
+    case_layout_slot sourceState selected
+  obtain ⟨original, actual, originalLookup, receipt, actualLookup⟩ := consumed_entry consuming range
+  have originalEqual : original = fd := Option.some.inj (originalLookup.symm.trans sourceLookup)
+  subst original
+  have actualEqual : actual = function := Option.some.inj (actualLookup.symm.trans frame.lookup)
+  subst actual
+  have member : edge ∈ block.term.edges := by
+    rw [terminal]
+    simp only [Cfg.Term.edges, List.mem_append, List.mem_map, Option.mem_toList]
+    rw [Rt.Proof.selectEdge_dflt] at choice
+    cases initial : Cfg.selectEdge key edges none with
+    | some chosen => rw [initial] at choice; cases choice; exact .inl (Rt.Proof.selectEdge_mem initial)
+    | none => rw [initial] at choice; exact .inr choice
+  have same : Lir.atState mem context target.fn target.label target.pos target.env callers =
+      ({mem, ctx := context, stack := target :: callers} : Lir.State) := by
+    cases target; simp_all [Lir.atState]
+  rcases ConsumedCursor.switch_reaches consuming switches rawChecked frame range sourceLookup blockLookup
+      finished terminal liveHeap compatibleHeap real done (lexical x value lookup) constructor choice
+      context callers with reached | failure
+  · obtain ⟨native, starts, off, chunks, low, pe, le, targetEnv, nativeLookup, layout, start,
+      held, lower, edgeOk, back, resolved, reached, words, wordsRaws⟩ := reached
+    have fits := termOk_edge (termOk_source consuming rawChecked range sourceLookup blockLookup) member
+    have arguments : Own.evalArgs ρ edge.args = some [] := by simp [noArgs, Own.evalArgs]
+    rcases consumed_take_edge receipt frame.lookup blockLookup nativeLookup layout start held lower
+        member targetLookup edgeOk resolved lexical lexical words wordsRaws fits arguments
+        (by simp [noParams]) (by simp [noParams]) reached with failure | success
+    · exact .inr (same ▸ failure)
+    · obtain ⟨offset, charges, currentLabel, values, finalEnv, targetStart, labelLower, represented,
+        binding, trace, actualBack, costBound, charged, entered, savedEnv, registers, raws,
+        lexicalRegisters, lexicalRaws⟩ := success
+      simp only [noParams, List.map_nil, Own.bindAll] at entered registers raws
+      let after : Cfg.Frame := {source with blk := edge.target, rest := targetBlock.body}
+      let final : Lir.Frame := {fn := source.fn, label := offset, pos := 0, env := finalEnv}
+      rw [same] at trace
+      refine .inl ⟨after, final, charges + (decide (offset ≤ currentLabel)).toNat, enteredLayout,
+        ⟨frame.lookup, entered, registers, raws, frame.bounded, frame.compatible⟩,
+        trace, rfl, rfl, ?_⟩
+      intro consumedTarget foundTarget
+      obtain ⟨targetBody, mapping, actualTarget⟩ := (consumeFunction_parts receipt).2.2.2.2.2 targetLookup
+      rw [foundTarget] at actualTarget; cases actualTarget
+      intro init condition left right fused empty
+      have originalEmpty : targetBlock.body = [] := empty
+      have actualEmpty : targetBody = [] := by
+        simpa only [originalEmpty, List.mapM_nil, pure, Except.pure, Except.ok.injEq] using mapping.symm
+      obtain ⟨x, op, alts, default, nonempty, _⟩ := Rt.Proof.fusable_some fused
+      simp [actualEmpty] at nonempty
+  · exact .inr (same ▸ failure)
+
+private theorem jump_entry_slot {slotBase : Nat} {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
+    (consuming : consumeAll P = .ok pairs) (rawChecked : Raw.rawOk P.raw (consumed P pairs) = true)
+    {source : Cfg.Frame} {target : Lir.Frame} {ρ : Own.Env} {saved rest : List Own.Plain.JEntry}
+    {j : Fir.JoinId} {args : List Fir.Arg} {entry : Own.Plain.JEntry} {rslots : Src.NatMap Own.RVal}
+    (sourceState : AtSlot slotBase F P source ρ saved (.jmp j args) rslots)
+    (found : Own.Plain.lookupJ j saved = some (entry, rest))
+    {values : List Own.RVal} (arguments : Own.evalArgs ρ args = some values)
+    (arity : values.length = entry.params.length)
+    {addresses : AddressMap} {heapSize bound : Nat} {function : Cfg.Fun}
+    (frame : FrameState P pairs lp addresses heapSize bound function source target)
+    (range : source.fn < P.base.size)
+    (paramsReal : ∀ fd, P.base.fun? source.fn = some fd →
+      ∀ (label : Nat) (block : Cfg.Block), fd.blocks[label]? = some block →
+        ∀ x ∈ block.params.map Prod.fst, x < bound)
+    (running : target.dsts = []) (mem : X86.Memory) (context : Lir.Word) (callers : List Lir.Frame) :
+    (∃ after final cost,
+      AtSlot slotBase F P after (Own.bindAll entry.env entry.params values) (entry.after rest) entry.body .leaf ∧
+      FrameState P pairs lp addresses heapSize bound function after final ∧
+      Sem.Star (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} cost
+        {mem, ctx := context, stack := final :: callers} ∧
+      entry.charged.toNat ≤ cost ∧ final.dsts = [] ∧
+      after.fn = source.fn ∧
+      (∀ block, function.blocks[after.blk]? = some block →
+        Rt.Proof.FusedDone (tablesOf P pairs) function block after)) ∨
+    Sem.Fails (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} := by
+  obtain ⟨fd, scope, params, acc, next, first, lo, lookup, sourceRange, sourceLayout, cursor,
+    sub, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := sourceState
+  obtain ⟨bj, scope', ps, loEntry, loBody, bodyFirst, label, idEq, previous, lower,
+    paramsEq, chargeRec, bodyLayout, savedSub, savedBelow, psLower, bodyLower, bodySlot, psUpper,
+    bodyNames, bodyVb, bodyRc⟩ := joins.lookup found
+  let edge : Cfg.Edge := {target := bj, args, back := entry.charged}
+  let block : Cfg.Block := {params, body := acc.reverse, term := .jump edge}
+  have blockLookup : fd.blocks[source.blk]? = some block := by
+    simpa only [skeleton, Cfg.Proof.Impl, Cfg.Proof.jumpTerm, Cfg.Fun.block?, label, edge, block] using sourceLayout
+  have finished : source.rest = [] := by simpa only [skeleton, Cfg.Proof.spine] using cursor
+  obtain ⟨terminal, targetLookup⟩ := Cfg.Proof.impl_head bodyLayout
+  let targetBlock : Cfg.Block := {
+    params := ps
+    body := Cfg.Proof.spine (skeleton P.base.size bodyFirst entry.body F.ctors slotBase)
+    term := terminal }
+  have targetLookup' : fd.blocks[bj]? = some targetBlock := by
+    simpa only [Cfg.Fun.block?, List.reverse_nil, List.nil_append] using targetLookup
+  obtain ⟨original, actual, originalLookup, receipt, actualLookup⟩ := consumed_entry consuming range
+  have originalEqual : original = fd := Option.some.inj (originalLookup.symm.trans lookup)
+  subst original
+  have actualEqual : actual = function := Option.some.inj (actualLookup.symm.trans frame.lookup)
+  subst actual
+  have member : edge ∈ block.term.edges := by simp [block, Cfg.Term.edges]
+  obtain ⟨native, starts, off, chunks, low, pe, le, nativeLookup, layout, start, held,
+      nativeLower, edgeOk, back, resolved, reached⟩ :=
+    frame.cursor.jump_reaches consuming range lookup frame.lookup blockLookup finished
+      (show block.term = .jump edge from rfl) mem context callers
+  have length : targetBlock.params.length = values.length := by
+    dsimp only [targetBlock]; rw [arity, paramsEq]; simp
+  have real := paramsReal fd lookup bj targetBlock targetLookup'
+  have fits := termOk_edge (termOk_source consuming rawChecked range lookup blockLookup) member
+  rcases consumed_take_edge receipt frame.lookup blockLookup nativeLookup layout start held nativeLower
+      member targetLookup' edgeOk resolved sub savedSub frame.words frame.raws fits arguments length real
+      reached with failure | success
+  · right
+    have same : Lir.atState mem context target.fn target.label target.pos target.env callers =
+        ({mem, ctx := context, stack := target :: callers} : Lir.State) := by
+      cases target; simp_all [Lir.atState]
+    rw [same] at failure; exact failure
+  · obtain ⟨offset, charges, currentLabel, words, targetEnv, targetStart, labelLower, represented,
+      binding, trace, actualBack, costBound, charged, entered, savedEnv, registers, raws,
+      lexicalRegisters, lexicalRaws⟩ := success
+    let after : Cfg.Frame := { source with
+      blk := bj
+      rest := targetBlock.body
+      env := Own.bindAll source.env (ps.map Prod.fst) values }
+    let final : Lir.Frame := {fn := source.fn, label := offset, pos := 0, env := targetEnv}
+    have restored : AtSlot slotBase F P after (Own.bindAll entry.env entry.params values)
+        (entry.after rest) entry.body .leaf := by
+      refine ⟨fd, _, ps, [], bj + 1, bodyFirst, loBody, lookup, sourceRange, bodyLayout, rfl,
+        ?_, ?_, bodySlot, SlotSub.leaf slotBase _, bodyNames, bodyVb, bodyRc, ?_⟩
+      · rw [paramsEq]; exact Cfg.Proof.Sub.bindAll savedSub _ _
+      · apply Cfg.Proof.below_bindAll
+          (fun y value hy => Nat.lt_of_lt_of_le (savedBelow y value hy) bodyLower) ?_ values
+        intro y hy; rw [paramsEq] at hy
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy; exact psUpper p hp
+      · have agree : ∀ y, y < loEntry →
+            (Own.bindAll source.env (ps.map Prod.fst) values).get? y = source.env.get? y := by
+          intro y hy
+          apply Cfg.Proof.bindAll_get_notin
+          intro member; obtain ⟨p, hp, rfl⟩ := List.mem_map.mp member
+          exact (Nat.not_lt_of_ge (psLower p hp)) hy
+        have tail := (previous.agree agree).mono bodyLower
+        unfold Own.Plain.JEntry.after
+        cases recCase : entry.isRec with
+        | false => simpa [recCase] using tail
+        | true =>
+          simp only [↓reduceIte]
+          have self := Joins.cons (e := {entry with charged := true}) (ps := ps) (bj := bj)
+            (previous.agree agree) bodyLower paramsEq (fun _ => recCase)
+            (by simpa [recCase] using bodyLayout)
+            (fun y value hy => by rw [agree y (savedBelow y value hy)]; exact savedSub y value hy)
+            savedBelow psLower bodyLower bodySlot psUpper bodyNames bodyVb bodyRc
+          simpa [recCase] using self
+    have frameArgs := Cfg.Proof.evalArgs_sub sub arguments
+    obtain ⟨blockBody, _, actualBlock⟩ := (consumeFunction_parts receipt).2.2.2.2.2 blockLookup
+    have compatible := frame.compatible.args (Rt.Proof.edge_live actualBlock member) frameArgs
+    have same : Lir.atState mem context target.fn target.label target.pos target.env callers =
+        ({mem, ctx := context, stack := target :: callers} : Lir.State) := by
+      cases target; simp_all [Lir.atState]
+    rw [same] at trace
+    refine .inl ⟨after, final, charges + (decide (offset ≤ currentLabel)).toNat, restored,
+      ⟨frame.lookup, entered, registers, raws,
+        frame.bounded.bindAll _ (frame.bounded.args args frameArgs),
+        frame.compatible.bindAll _ _ compatible⟩,
+      trace, costBound, rfl, rfl, ?_⟩
+    · intro consumedTarget foundTarget
+      obtain ⟨targetBody, mapping, actualTarget⟩ := (consumeFunction_parts receipt).2.2.2.2.2 targetLookup'
+      rw [foundTarget] at actualTarget; cases actualTarget
+      intro init condition left right fused empty
+      have originalEmpty : targetBlock.body = [] := empty
+      have actualEmpty : targetBody = [] := by
+        simpa only [originalEmpty, List.mapM_nil, pure, Except.pure, Except.ok.injEq] using mapping.symm
+      obtain ⟨x, op, alts, default, nonempty, _⟩ := Rt.Proof.fusable_some fused
+      simp [actualEmpty] at nonempty
+
+private theorem rewriteStmt_user_call_eq (l : Layout) (fs : DropDeep.FunSites)
+    {x f : Nat} {as : List Lir.Arg} (hf : f < l.sourceCount) :
+    StaticFree.rewriteStmt l fs (.call [x] f as) = .call [x] f as := by
+  have hneDec : f ≠ l.decWrapper := by simp only [Layout.decWrapper]; omega
+  have hltR : ¬ (l.resetUWrapper 0 ≤ f) := by
+    simp only [Layout.resetUWrapper, Layout.init, Layout.incProc]; omega
+  unfold StaticFree.rewriteStmt
+  cases as with
+  | nil => rfl
+  | cons a1 rest =>
+    cases rest with
+    | nil => cases a1 <;> simp [hneDec]
+    | cons a2 rest2 =>
+      cases rest2 with
+      | nil =>
+        cases a1 with
+        | imm _ => rfl
+        | v _ =>
+          cases a2 with
+          | v _ => rfl
+          | imm _ =>
+            have hbf : (decide (l.resetUWrapper 0 ≤ f) && decide (f < l.resetUWrapper l.ctors.length)) = false := by
+              rw [Bool.and_eq_false_iff]; simp only [decide_eq_false_iff_not]; exact .inl hltR
+            simp [hbf]
+      | cons _ _ => cases a1 <;> cases a2 <;> rfl
+
+private theorem consumed_entry_words_deep {config : Rt.Config} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func} {sites : DropDeep.ProgramSites}
+    (consuming : consumeAll P = .ok pairs)
+    (lowered : Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
+      (List.range P.base.size) = .ok funcs)
+    (main : Nat) {f : Nat} (range : f < P.base.size)
+    {fd : Cfg.Fun} {block : Cfg.Block} (lookup : P.base.fun? f = some fd)
+    (blockLookup : fd.blocks[0]? = some block)
+    {values : List Own.RVal} {words : List Lir.Word} {addresses : AddressMap} {bound : Nat}
+    (represented : SlotsRel addresses ((block.params.map Prod.fst).map ((tablesOf P pairs).rawVar f))
+      values words)
+    (arity : block.params.length = values.length)
+    (real : ∀ x ∈ block.params.map Prod.fst, x < bound)
+    (mem : X86.Memory) (context : Lir.Word) (callers : List Lir.Frame) :
+    let sourceEnv := Own.bindAll .leaf (block.params.map Prod.fst) values
+    let lpS := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
+    let lpD := Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main
+    ∃ consumedFd callee targetEnv offset,
+      (consumed P pairs).fun? f = some consumedFd ∧
+      Lir.enter lpD f words = some callee ∧
+      Sem.Star (Lir.semStep lpD) {mem, ctx := context, stack := callee :: callers} 0
+        (Lir.atState mem context f offset 0 targetEnv callers) ∧
+      ConsumedCursor P pairs lpS {fn := f, blk := 0, rest := block.body, env := sourceEnv}
+        {fn := f, label := offset, pos := 0, env := targetEnv} ∧
+      FusedWords addresses (Omit (tablesOf P pairs) f consumedFd) bound sourceEnv targetEnv ∧
+      RawWords ((tablesOf P pairs).rawVar f) sourceEnv targetEnv := by
+  dsimp only
+  obtain ⟨original, consumedFd, starts, originalLookup, receipt, consumedLookup, targetLookup, hlow⟩ :=
+    Public.Spec.source_raw_layout consuming lowered main range
+  have sameOriginal : original = fd := Option.some.inj (originalLookup.symm.trans lookup)
+  subst original
+  obtain ⟨body', bodyEq, consumedBlock⟩ := (consumeFunction_parts receipt).2.2.2.2.2 blockLookup
+  have wordArity : words.length = block.params.length := represented.length_eq.symm.trans arity.symm
+  let lpM := Public.Spec.maskedStage P (Public.Spec.rawSource config P pairs) main
+  have hfnM : lpM.funcs[f]? = some (Public.Spec.rawSource config P pairs f) := by
+    rw [Public.Spec.maskedStage_get_lt P _ main range]; exact targetLookup
+  obtain ⟨callee, prior, targetEnv, offset, enteredM, binding, traceM, cursorM⟩ :=
+    Cursor.enter consumedLookup hfnM hlow consumedBlock
+      (Own.bindAll .leaf (block.params.map Prod.fst) values) words wordArity mem context callers
+  have hunm : Public.Spec.isMasked (layoutOf P) f = false :=
+    Public.Spec.isMasked_of_lt_source (layoutOf P) range
+  have enteredD := Public.Spec.masked_enter_to_deep (sites := sites) hunm enteredM
+  have htop : Public.Spec.TopUnmasked (layoutOf P) (Lir.atState mem context f offset 0 targetEnv callers) := by
+    simpa [Public.Spec.TopUnmasked, Lir.atState] using hunm
+  have traceD := Public.Spec.masked_star_to_deep (sites := sites) traceM htop
+  have cursorS : ConsumedCursor P pairs
+      (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main)
+      {fn := f, blk := 0, rest := block.body, env := Own.bindAll .leaf (block.params.map Prod.fst) values}
+      {fn := f, label := offset, pos := 0, env := targetEnv} := by
+    refine ⟨body', bodyEq, ?_⟩
+    obtain ⟨fd', blk', fn', starts, off, chunk, state, final,
+      hfd, hblk, hfn, hl, hst, hheld, hact, hext, hlab, hopen, hsup, hpre, htfn, htlbl, htpos⟩ := cursorM
+    refine ⟨fd', blk', fn', starts, off, chunk, state, final,
+      hfd, hblk, ?_, hl, hst, hheld, hact, hext, hlab, hopen, hsup, hpre, htfn, htlbl, htpos⟩
+    rw [← Public.Spec.maskedStage_get_lt P _ main range]; exact hfn
+  refine ⟨consumedFd, callee, targetEnv, offset, consumedLookup, enteredD, traceD, cursorS, ?_⟩
+  exact slots_boundParams FusedWords.empty RawWords.empty represented (by simpa using arity) real binding
 
 section Control
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
@@ -415,6 +747,7 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
   {uniqs : Own.Plain.UniqSigs} {duns : Own.Plain.DunSigs}
   {jUniqsMap : Src.NatMap Own.Plain.JUniq} {jDunsMap : Src.NatMap Own.Plain.JDun}
+  {sites : DropDeep.ProgramSites}
 
 /-- **`case x alts dflt`** under `DeepOwnedState`. -/
 theorem deep_case_result
@@ -423,9 +756,9 @@ theorem deep_case_result
     {x : Fir.Var} {alts : List Own.Plain.Alt} {dflt : Option Own.Plain.Code}
     (next : ∀ body : Own.Plain.Code,
       (Own.Plain.eraseCode body).size < (Own.Plain.eraseCode (.case x alts dflt)).size →
-      DeepPhysicalCode F P config pairs main clock sourceJoins body borrows bodies uniqs duns) :
+      DeepPhysicalCode F P config pairs main clock sourceJoins body borrows bodies uniqs duns sites) :
     DeepPhysicalCode F P config pairs main clock sourceJoins (.case x alts dflt)
-      borrows bodies uniqs duns := by
+      borrows bodies uniqs duns sites := by
   intro H addresses external retUniq retDun iso rslots slotVals jUniqs jDuns live Γ Δ sourceEnv
     ownedEnv roots lex ownedJoins sourceFunction function source target memory context base bump
     limit regionBytes slots lists callers sourceLookup before heap
@@ -448,8 +781,8 @@ theorem deep_case_result
       | none => trivial
       | some fbody =>
         simp only []
-        obtain ⟨body, Γb, chosen, erased, typed, hΓb⟩ :=
-          deep_ownCase_erase x key alts dflt typedAlts typedOpt fbody selected
+        obtain ⟨body, Γb, chosen, erased, typed, hsitesBody, hΓb⟩ :=
+          deep_ownCase_erase x key alts dflt typedAlts typedOpt before.sitesOk.1 before.sitesOk.2 fbody selected
         have havail := Own.Plain.Ctx.need_avail hneed
         obtain ⟨value, actualLogical, ownedLookup, logicalLookup, den⟩ := before.owned.flat.den x havail
         have equal : actualLogical = logical := Option.some.inj (logicalLookup.symm.trans lookup)
@@ -460,7 +793,7 @@ theorem deep_case_result
           congrArg Own.Tables.known (generate_tables (checkScopedProgramDeep_generate admission.gate))
         have ctor : value.asCtor (tablesOf P pairs).known H = some (key, ownFields) := by
           rw [known]; exact ownCtor
-        obtain ⟨fd, _, _, _, _, _, _, _, fdLookup, range, _⟩ := before.layout
+        obtain ⟨fd, _, _, _, _, _, _, fdLookup, range, _⟩ := before.layout
         have programSize : P.base.size = F.size :=
           generate_size (checkScopedProgramDeep_generate admission.gate)
         have nativeRange : source.fn < P.base.size := by simpa only [programSize] using range
@@ -472,11 +805,22 @@ theorem deep_case_result
           Option.some.inj (actualLookup.symm.trans before.frame.lookup)
         subst actual
         have real := checked_consumed_sup_deep admission.gate range sourceLookup fdLookup receipt
-        rcases case_entry admission.consuming admission.switches admission.rawOk before.layout chosen
-            before.frame nativeRange real before.fused ownedLookup ctor
+        have frameMask := Public.Spec.frameState_toMasked admission.consuming before.frame
+        rcases case_entry_slot admission.consuming admission.switches admission.rawOk before.layout chosen
+            frameMask nativeRange real before.fused ownedLookup ctor
             heap.ready.idle.live heap.compatible before.running context callers with
             success | failure
-        · obtain ⟨after, final, cost, layout, frame, trace, running, sameFn, fused⟩ := success
+        · obtain ⟨after, final, cost, layout, frameMaskAfter, traceMask, running, sameFn, fused⟩ := success
+          have frame := Public.Spec.frameState_ofMasked admission.consuming frameMaskAfter
+          have hffn : final.fn = after.fn := by
+            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, htfn, _, _⟩ := frame.cursor
+            exact htfn
+          have htop : Public.Spec.TopUnmasked (layoutOf P)
+              { mem := memory, ctx := context, stack := final :: callers } := by
+            show Public.Spec.isMasked (layoutOf P) final.fn = false
+            rw [hffn, sameFn]
+            exact Public.Spec.isMasked_of_lt_source (layoutOf P) nativeRange
+          have trace := Public.Spec.masked_star_to_deep (sites := sites) traceMask htop
           have caseScope : Own.Plain.scopeOk (Own.Plain.signatures F) live
               (Own.Plain.stackArities sourceJoins)
               (.case x (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt dflt)) = true := before.scope
@@ -492,14 +836,17 @@ theorem deep_case_result
             rcases hΓb with rfl | rfl
             · exact before.owned
             · exact before.owned.setCtor parts.1 ownedLookup ownCtor
+          have hpbrwB : Γb.ctx.pbrw = Γ.ctx.pbrw := by rcases hΓb with rfl | rfl <;> rfl
           have activation : DeepActivation F P pairs
               (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H addresses
               external live Γb Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins body
               (funcFirst bodies after.fn sourceFunction) function after final
               borrows uniqs duns retUniq retDun iso rslots slotVals jUniqs jDuns
-              (!Own.Plain.mapHasEnsureUnique bodies) :=
+              (!Own.Plain.mapHasEnsureUnique bodies) sourceFunction.vars (sites.getD after.fn {}) :=
             ⟨ownedB, typed, layout, by simpa only [sameFn] using frame,
-              by rw [erased]; exact firCase_scope parts.2.1 parts.2.2 selected, running, fused⟩
+              by rw [erased]; exact firCase_scope parts.2.1 parts.2.2 selected, running, fused,
+              by simpa only [sameFn] using hsitesBody,
+              by simpa only [sameFn, hpbrwB] using before.sitesStack⟩
           have smaller : (Own.Plain.eraseCode body).size <
               (Own.Plain.eraseCode (.case x alts dflt)).size := by
             have size := firCase_size selected
@@ -511,19 +858,19 @@ theorem deep_case_result
               live Γb Δ sourceEnv ownedEnv roots lex ownedJoins sourceFunction function after final
               memory context base bump limit regionBytes slots lists callers
               (by simpa only [sameFn] using sourceLookup) activation heap)
-        · exact DeepResultAt.of_fails failure
+        · exact DeepResultAt.of_fails (Public.Spec.masked_fails_to_deep (sites := sites) failure)
 
 /-- **`jmp j args`** under `DeepOwnedState`. -/
 theorem deep_jump_result
     (admission : DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns
       jUniqsMap jDunsMap)
-    (smaller : ∀ k, k < clock → DeepPhysicalAtClock F P config pairs main k borrows bodies uniqs duns)
+    (smaller : ∀ k, k < clock → DeepPhysicalAtClock F P config pairs main k borrows bodies uniqs duns sites)
     {j : Fir.JoinId} {args : List Fir.Arg}
     (next : ∀ entry rest, Fir.lookupJ j sourceJoins = some (entry, rest) → entry.charged = false →
       ∀ body : Own.Plain.Code, Own.Plain.eraseCode body = entry.body →
-        DeepPhysicalCode F P config pairs main clock (entry.after rest) body borrows bodies uniqs duns) :
+        DeepPhysicalCode F P config pairs main clock (entry.after rest) body borrows bodies uniqs duns sites) :
     DeepPhysicalCode F P config pairs main clock sourceJoins (.jmp j args)
-      borrows bodies uniqs duns := by
+      borrows bodies uniqs duns sites := by
   intro H addresses external retUniq retDun iso rslots slotVals jUniqs jDuns live Γ Δ sourceEnv
     ownedEnv roots lex ownedJoins sourceFunction function source target memory context base bump
     limit regionBytes slots lists callers sourceLookup before heap
@@ -537,7 +884,7 @@ theorem deep_jump_result
     obtain ⟨entry, rest⟩ := pair
     simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
     obtain ⟨vs, ws, eo, resto, ownArgs, sourceArgs, lengths, ownedLookup, params, charged, body⟩ :=
-      Own.Plain.deep_jump_body before.owned hΔ h1 h2 h3 found
+      deep_jump_body_sites before.owned before.sitesStack hΔ h1 h2 h3 found
     obtain ⟨skeys, hsk, hsr⟩ := before.owned.flat.slotRoots
     have hsnil : skeys = [] := by
       obtain ⟨h1C, _⟩ := DeepCtx.takeOwnedUniqDunArgs_ctx h1
@@ -550,12 +897,12 @@ theorem deep_jump_result
     subst hsv
     simp only [sourceArgs, Sem.Result.bind_ok]
     by_cases length : ws.length = entry.params.length
-    · obtain ⟨Δb, Γb, lexd, lexb, owned', state, typed, erased, scope⟩ := body length
+    · obtain ⟨Δb, Γb, lexd, lexb, owned', state, typed, erased, scope, hsitesBody, sitesStackB⟩ := body length
       have refs : Own.Plain.SameRefs roots owned' := by
         have h1 := balance_sameRefs before.owned.flat.counts state.flat.counts
         intro l; have := h1 l; simpa using this
       have sourceRange : source.fn < F.size := by
-        obtain ⟨_, _, _, _, _, _, _, _, _, range, _⟩ := before.layout; exact range
+        obtain ⟨_, _, _, _, _, _, _, _, range, _⟩ := before.layout; exact range
       have programSize : P.base.size = F.size :=
         generate_size (checkScopedProgramDeep_generate admission.gate)
       have nativeRange : source.fn < P.base.size := by simpa only [programSize] using sourceRange
@@ -565,20 +912,33 @@ theorem deep_jump_result
             ∀ x ∈ block.params.map Prod.fst, x < funcFirst bodies source.fn sourceFunction :=
         fun fd fdLookup label block blockLookup =>
           checked_block_params_deep admission.gate sourceRange sourceLookup fdLookup blockLookup
-      rcases jump_entry admission.consuming admission.rawOk before.layout ownedLookup ownArgs arity
-          before.frame nativeRange realParams before.running memory context callers with
+      have frameMask := Public.Spec.frameState_toMasked admission.consuming before.frame
+      rcases jump_entry_slot admission.consuming admission.rawOk before.layout ownedLookup ownArgs arity
+          frameMask nativeRange realParams before.running memory context callers with
           entered | failure
-      · obtain ⟨after, final, cost, afterLayout, afterFrame, trace, costBound, running, sameFn,
+      · obtain ⟨after, final, cost, afterLayout, afterFrameMask, traceMask, costBound, running, sameFn,
           fused⟩ := entered
+        have afterFrame := Public.Spec.frameState_ofMasked admission.consuming afterFrameMask
+        have hffn : final.fn = after.fn := by
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, htfn, _, _⟩ := afterFrame.cursor
+          exact htfn
+        have htop : Public.Spec.TopUnmasked (layoutOf P)
+            { mem := memory, ctx := context, stack := final :: callers } := by
+          show Public.Spec.isMasked (layoutOf P) final.fn = false
+          rw [hffn, sameFn]
+          exact Public.Spec.isMasked_of_lt_source (layoutOf P) nativeRange
+        have trace := Public.Spec.masked_star_to_deep (sites := sites) traceMask htop
         have activation : DeepActivation F P pairs
             (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H addresses
             external (lexd ++ entry.params) Γb Δb (Fir.bindAll entry.env entry.params ws)
             (Own.bindAll eo.env eo.params vs) owned' lexb (entry.after rest) (eo.after resto)
             eo.body (funcFirst bodies after.fn sourceFunction) function after final
             borrows uniqs duns retUniq retDun iso .leaf [] jUniqs jDuns
-            (!Own.Plain.mapHasEnsureUnique bodies) :=
+            (!Own.Plain.mapHasEnsureUnique bodies) sourceFunction.vars (sites.getD after.fn {}) :=
           ⟨state, typed, afterLayout, by simpa only [sameFn] using afterFrame,
-            by rw [erased]; exact scope, running, fused⟩
+            by rw [erased]; exact scope, running, fused,
+            by simpa only [sameFn] using hsitesBody,
+            by simpa only [sameFn] using sitesStackB⟩
         have heap' : HeapState P pairs H addresses memory external (owned' ++ [])
             context base bump limit regionBytes slots lists :=
           ⟨by simpa only [List.append_nil] using (by rw [← holdRoots_sameRefs refs]; simpa using heap.ready),
@@ -608,7 +968,7 @@ theorem deep_jump_result
             iso .leaf [] jUniqs jDuns (lexd ++ entry.params) Γb Δb _ _ owned' lexb _ sourceFunction
             function after final memory context base bump limit regionBytes slots lists callers
             lookupAfter activation heap'
-      · exact DeepResultAt.of_fails failure
+      · exact DeepResultAt.of_fails (Public.Spec.masked_fails_to_deep (sites := sites) failure)
     · simp only [Fir.jumpTo, length, ↓reduceIte]; trivial
 
 /-! ## Function Entry & Self-Tail Entry Activations -/
@@ -635,6 +995,7 @@ theorem checked_deep_owned_body
 
 theorem deep_entry_activation
     (checked : checkScopedProgramDeep F bodies P borrows uniqs duns jUniqsMap jDunsMap = true)
+    (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
     (consuming : consumeAll P = .ok pairs)
     (lowered : Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok functions)
@@ -657,9 +1018,9 @@ theorem deep_entry_activation
     (represented : SlotsRel addresses ((tablesOf P pairs).rawParams f 0) values words)
     (compatible : ∀ value ∈ values, ValueCtorOk (tablesOf P pairs) value)
     (arity : values.length = source.params.length)
-    (sourceCallers : List (Cfg.Frame × Fir.Var)) (mem : X86.Memory) (context : Lir.Word)
-    (callers : List Lir.Frame) :
-    let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
+    (mem : X86.Memory) (context : Lir.Word) (callers : List Lir.Frame) :
+    let lpS := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
+    let lpD := Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main
     let params := source.params.map Prod.fst
     let bs := borrows.getD f []
     let us := (uniqs.getD f ([], false)).1
@@ -669,10 +1030,10 @@ theorem deep_entry_activation
     ∃ fd block consumedFd callee targetEnv offset body,
       P.base.fun? f = some fd ∧ fd.blocks[0]? = some block ∧
       Own.Plain.eraseCode body = source.body ∧
-      Lir.enter lp f words = some callee ∧
-      Sem.Star (Lir.semStep lp) {mem, ctx := context, stack := callee :: callers} 0
+      Lir.enter lpD f words = some callee ∧
+      Sem.Star (Lir.semStep lpD) {mem, ctx := context, stack := callee :: callers} 0
         (Lir.atState mem context f offset 0 targetEnv callers) ∧
-      DeepActivation F P pairs lp H addresses external params (DeepCtx.entryWith params bs us ds) .leaf
+      DeepActivation F P pairs lpS H addresses external params (DeepCtx.entryWith params bs us ds) .leaf
         (Fir.bindAll .leaf params logical) (Own.bindAll .leaf params values)
         (Own.Plain.selectOwnedVals bs values) [] [] []
         body (funcFirst bodies f source) consumedFd
@@ -680,7 +1041,7 @@ theorem deep_entry_activation
         {fn := f, label := offset, pos := 0, env := targetEnv}
         borrows uniqs duns retU retD iso .leaf []
         (jUniqsMap.getD f .leaf) (jDunsMap.getD f .leaf)
-        (!Own.Plain.mapHasEnsureUnique bodies) := by
+        (!Own.Plain.mapHasEnsureUnique bodies) source.vars (sites.getD f {}) := by
   dsimp only
   obtain ⟨body, range, bodyLookup, erased, typed, fresh, scope⟩ :=
     checked_deep_owned_body checked sourceLookup
@@ -692,11 +1053,11 @@ theorem deep_entry_activation
   rw [rawParams_consumed consuming rangeP lookup blockLookup] at represented
   obtain ⟨consumedFd, callee, targetEnv, offset, consumedLookup, entered, trace, cursor, registers,
     raws⟩ :=
-    consumed_entry_words consuming lowered main rangeP lookup blockLookup represented
+    consumed_entry_words_deep (sites := sites) consuming lowered main rangeP lookup blockLookup represented
       (length.trans arity.symm) real mem context callers
   rw [params] at cursor registers raws
-  obtain ⟨_, atEntry⟩ := checked_entry_at_deep checked range sourceLookup bodyLookup
-    lookup blockLookup values arity sourceCallers H
+  have atEntry := checked_entry_at_deep_slot checked range sourceLookup bodyLookup
+    lookup blockLookup values
   refine ⟨fd, block, consumedFd, callee, targetEnv, offset, body, lookup, blockLookup, erased,
     entered, trace, ?_⟩
   refine ⟨Own.Plain.deepOwnedState_entry_exact (Own.Plain.signatures F) H external _
@@ -708,7 +1069,7 @@ theorem deep_entry_activation
     typed, atEntry, ⟨consumedLookup, cursor, registers, raws,
       (Own.Plain.envBounded_empty H.size).bindAll _ (Own.Plain.dens_bounded den),
       FusedCtorOk.empty.bindAll _ _ compatible⟩,
-    scope, rfl, ?_⟩
+    scope, rfl, ?_, hsites range sourceLookup bodyLookup, .nil _ _ _ _⟩
   intro actualBlock actualBlockLookup
   obtain ⟨original, actual, originalLookup, receipt, actualLookup⟩ := consumed_entry consuming rangeP
   have sameOriginal : original = fd := Option.some.inj (originalLookup.symm.trans lookup)
@@ -731,16 +1092,17 @@ theorem deep_entry_activation
 
 theorem deep_self_entry_activation
     (checked : checkScopedProgramDeep F bodies P borrows uniqs duns jUniqsMap jDunsMap = true)
+    (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
     (consuming : consumeAll P = .ok pairs)
-    (rawChecked : Raw.rawOk P.raw (consumed P pairs) = true) {lp : Lir.Program}
+    (rawChecked : Raw.rawOk P.raw (consumed P pairs) = true)
     {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat} {iso : Nat → Prop}
     {source : Cfg.Frame} {target : Lir.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
     {rslots : Src.NatMap Own.RVal}
     {args : List Fir.Arg} {sourceFunction : Fir.Fun} {function : Cfg.Fun}
     (sourceLookup : F.fun? source.fn = some sourceFunction)
-    (sourceState : At F P source ρ saved (.tcall source.fn args) rslots)
-    (frame : FrameState P pairs lp addresses H.size (funcFirst bodies source.fn sourceFunction)
-      function source target)
+    (sourceState : AtSlot sourceFunction.vars F P source ρ saved (.tcall source.fn args) rslots)
+    (frame : FrameState P pairs (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main)
+      addresses H.size (funcFirst bodies source.fn sourceFunction) function source target)
     {fields : List RVal} {logical : List Fir.Val}
     (arguments : Own.evalArgs ρ args = some fields)
     (den : Sem.Forall2 (Own.Proof.Den H) fields logical)
@@ -759,7 +1121,9 @@ theorem deep_self_entry_activation
     (hisoArgs : ∀ k, iso k → ∀ v, v ∈ fields → v ≠ .loc k)
     (arity : fields.length = sourceFunction.params.length)
     (running : target.dsts = []) (mem : X86.Memory) (context : Lir.Word)
-    (sourceCallers : List (Cfg.Frame × Fir.Var)) (callers : List Lir.Frame) :
+    (callers : List Lir.Frame) :
+    let lpS := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
+    let lpD := Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main
     let bs := borrows.getD source.fn []
     let us := (uniqs.getD source.fn ([], false)).1
     let retU := (uniqs.getD source.fn ([], false)).2
@@ -767,7 +1131,7 @@ theorem deep_self_entry_activation
     let retD := (duns.getD source.fn ([], false)).2
     (∃ after final cost body,
       Own.Plain.eraseCode body = sourceFunction.body ∧
-      DeepActivation F P pairs lp H addresses external (sourceFunction.params.map Prod.fst)
+      DeepActivation F P pairs lpS H addresses external (sourceFunction.params.map Prod.fst)
         (DeepCtx.entryWith (sourceFunction.params.map Prod.fst) bs us ds) .leaf
         (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
         (Own.bindAll .leaf (sourceFunction.params.map Prod.fst) fields)
@@ -775,12 +1139,12 @@ theorem deep_self_entry_activation
         body (funcFirst bodies source.fn sourceFunction) function after final
         borrows uniqs duns retU retD iso .leaf []
         (jUniqsMap.getD source.fn .leaf) (jDunsMap.getD source.fn .leaf)
-        (!Own.Plain.mapHasEnsureUnique bodies) ∧
+        (!Own.Plain.mapHasEnsureUnique bodies) sourceFunction.vars (sites.getD source.fn {}) ∧
       after.fn = source.fn ∧
-      Sem.Star (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} cost
+      Sem.Star (Lir.semStep lpD) {mem, ctx := context, stack := target :: callers} cost
         {mem, ctx := context, stack := final :: callers} ∧ 1 ≤ cost) ∨
-    Sem.Fails (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} := by
-  obtain ⟨fd, scopeNames, params, acc, next, supply, low, slotBase, lookup, range, layout, cursor,
+    Sem.Fails (Lir.semStep lpD) {mem, ctx := context, stack := target :: callers} := by
+  obtain ⟨fd, scopeNames, params, acc, next, supply, low, lookup, range, layout, cursor,
     sub, below, loSlot, slotSub, names, vb, rc, joins⟩ := sourceState
   have finished : source.rest = [] := by simpa only [skeleton, Cfg.Proof.spine] using cursor
   let edge : Cfg.Edge := {target := 0, args, back := true}
@@ -802,38 +1166,52 @@ theorem deep_self_entry_activation
   subst original
   have sameActual : actual = function := Option.some.inj (actualLookup.symm.trans frame.lookup)
   subst actual
+  have frameMask := Public.Spec.frameState_toMasked consuming frame
   obtain ⟨native, starts, off, chunks, lowLabel, pe, le, nativeLookup, lowering, start, held,
       nativeLower, edgeOk, back, resolved, reached⟩ :=
-    frame.cursor.jump_reaches consuming nativeRange lookup frame.lookup blockLookup finished rfl mem context callers
+    frameMask.cursor.jump_reaches consuming nativeRange lookup frameMask.lookup blockLookup finished rfl mem context callers
   have length : entryBlock.params.length = fields.length := entryLength.trans arity.symm
   have fits := termOk_edge (termOk_source consuming rawChecked nativeRange lookup blockLookup) member
-  rcases consumed_take_edge receipt frame.lookup blockLookup nativeLookup lowering start held nativeLower
-      member entryBlockLookup edgeOk resolved sub (Cfg.Proof.sub_leaf source.env) frame.words frame.raws
+  rcases consumed_take_edge receipt frameMask.lookup blockLookup nativeLookup lowering start held nativeLower
+      member entryBlockLookup edgeOk resolved sub (Cfg.Proof.sub_leaf source.env) frameMask.words frameMask.raws
       fits arguments length (functionBounds_params bounds entryBlockLookup) reached with failure | success
   · right
     have same : Lir.atState mem context target.fn target.label target.pos target.env callers =
         {mem, ctx := context, stack := target :: callers} := by
       cases target; simp_all [Lir.atState]
-    rw [same] at failure; exact failure
+    rw [same] at failure
+    exact Public.Spec.masked_fails_to_deep (sites := sites) failure
   · obtain ⟨offset, charges, label, argumentWords, targetEnv, targetStart, labelLower, represented,
-      binding, trace, actualBack, costBound, charged, entered, savedSub, registers, raws,
+      binding, traceMask, actualBack, costBound, charged, enteredMask, savedSub, registers, raws,
       lexicalWords, lexicalRaws⟩ := success
     have frameArgs := Cfg.Proof.evalArgs_sub sub arguments
     obtain ⟨blockBody, _, actualBlock⟩ := (consumeFunction_parts receipt).2.2.2.2.2 blockLookup
     have compatible := frame.compatible.args (Rt.Proof.edge_live actualBlock member) frameArgs
-    obtain ⟨_, entryAt⟩ := checked_entry_at_deep checked range sourceLookup bodyLookup
-      lookup entryBlockLookup fields arity sourceCallers H
+    have entryAt := checked_entry_at_deep_slot checked range sourceLookup bodyLookup
+      lookup entryBlockLookup fields
     have entryAt' := entryAt.extend (Cfg.Proof.Sub.bindAll (Cfg.Proof.sub_leaf source.env)
       (sourceFunction.params.map Prod.fst) fields)
-    rw [entryParams] at entered registers raws savedSub lexicalWords lexicalRaws
+    rw [entryParams] at enteredMask registers raws savedSub lexicalWords lexicalRaws
     let after : Cfg.Frame := {
       fn := source.fn, blk := 0, rest := entryBlock.body
       env := Own.bindAll source.env (sourceFunction.params.map Prod.fst) fields }
     let final : Lir.Frame := {fn := source.fn, label := offset, pos := 0, env := targetEnv}
+    have afterFrameMask : FrameState P pairs
+        (Public.Spec.maskedStage P (Public.Spec.rawSource config P pairs) main)
+        addresses H.size (funcFirst bodies source.fn sourceFunction) function after final :=
+      ⟨frameMask.lookup, enteredMask, registers, raws,
+        frame.bounded.bindAll _ (Own.Plain.dens_bounded den),
+        frame.compatible.bindAll _ _ compatible⟩
+    have afterFrame := Public.Spec.frameState_ofMasked consuming afterFrameMask
     have same : Lir.atState mem context target.fn target.label target.pos target.env callers =
         {mem, ctx := context, stack := target :: callers} := by
       cases target; simp_all [Lir.atState]
-    rw [same] at trace
+    rw [same] at traceMask
+    have htop : Public.Spec.TopUnmasked (layoutOf P)
+        { mem := mem, ctx := context, stack := final :: callers } := by
+      show Public.Spec.isMasked (layoutOf P) final.fn = false
+      exact Public.Spec.isMasked_of_lt_source (layoutOf P) nativeRange
+    have trace := Public.Spec.masked_star_to_deep (sites := sites) traceMask htop
     refine .inl ⟨after, final, charges + (decide (offset ≤ label)).toNat, body, erased, ?_, rfl,
       trace, costBound⟩
     refine ⟨Own.Plain.deepOwnedState_entry_exact (Own.Plain.signatures F) H external _
@@ -842,9 +1220,8 @@ theorem deep_self_entry_activation
         (uniqs.getD source.fn ([], false)).2 (duns.getD source.fn ([], false)).2 F.ctors F.known iso
         (!Own.Plain.mapHasEnsureUnique bodies) huniq hdun hisoC hisoArgs
         (jUniqsMap.getD source.fn .leaf) (jDunsMap.getD source.fn .leaf),
-      typed, entryAt', ⟨frame.lookup, entered, registers, raws,
-        frame.bounded.bindAll _ (Own.Plain.dens_bounded den),
-        frame.compatible.bindAll _ _ compatible⟩, sourceScope, rfl, ?_⟩
+      typed, entryAt', afterFrame, sourceScope, rfl, ?_,
+      hsites range sourceLookup bodyLookup, .nil _ _ _ _⟩
     intro consumedTarget foundTarget
     obtain ⟨entryBody, mapping, actualTarget⟩ :=
       (consumeFunction_parts receipt).2.2.2.2.2 entryBlockLookup
@@ -862,10 +1239,11 @@ theorem deep_self_entry_activation
 theorem deep_tail_result
     (admission : DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns
       jUniqsMap jDunsMap)
-    (smaller : ∀ k, k < clock → DeepPhysicalAtClock F P config pairs main k borrows bodies uniqs duns)
+    (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
+    (smaller : ∀ k, k < clock → DeepPhysicalAtClock F P config pairs main k borrows bodies uniqs duns sites)
     {f : Fir.FunId} {args : List Fir.Arg} :
     DeepPhysicalCode F P config pairs main clock sourceJoins (.tcall f args)
-      borrows bodies uniqs duns := by
+      borrows bodies uniqs duns sites := by
   intro H addresses external retUniq retDun iso rslots slotVals jUniqs jDuns live Γ Δ sourceEnv
     ownedEnv roots lex ownedJoins sourceFunction function source target memory context base bump
     limit regionBytes slots lists callers sourceLookup before heap
@@ -929,7 +1307,7 @@ theorem deep_tail_result
   unfold Fir.callFun
   simp only [arity, ↓reduceIte]
   have entryLayout := before.layout
-  obtain ⟨fd, scopeNames, params, acc, next, supply, low, slotBase, lookup, sourceRange, layout, cursor,
+  obtain ⟨fd, scopeNames, params, acc, next, supply, low, lookup, sourceRange, layout, cursor,
     sub, below, loSlot, slotSub, names, vb, rc, saved⟩ := before.layout
   have finished : source.rest = [] := by simpa only [skeleton, Cfg.Proof.spine] using cursor
   let sourceBlock : Cfg.Block :=
@@ -944,9 +1322,9 @@ theorem deep_tail_result
     have sameCallee : calleeSource = sourceFunction :=
       Option.some.inj (calleeLookup.symm.trans sourceLookup)
     subst calleeSource
-    rcases deep_self_entry_activation admission.gate admission.consuming admission.rawOk sourceLookup
-        entryLayout before.frame ownArgs den balance hbrw huniq hdunCall
-        before.owned.isoClosed hisoArgs fieldsArity before.running memory context [] callers with
+    rcases deep_self_entry_activation admission.gate hsites admission.consuming admission.rawOk
+        sourceLookup entryLayout before.frame ownArgs den balance hbrw huniq hdunCall
+        before.owned.isoClosed hisoArgs fieldsArity before.running memory context callers with
         entered | failure
     · obtain ⟨after, final, cost, body, erased, activation, sameFn, trace, charged⟩ := entered
       apply DeepResultAt.charge trace charged hreach hiso history
@@ -981,23 +1359,49 @@ theorem deep_tail_result
         exact .inr (by simpa [sourceBlock, Cfg.Proof.tcallTerm, self, Cfg.Check.termVars]
           using Rt.Proof.argVars_of_mem member))
     have compatible := before.frame.compatible.args argsLive frameArgs
-    obtain ⟨rest, consumeRest, position⟩ := before.frame.cursor
+    have htfn : target.fn = source.fn := by
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, htfn, _, _⟩ := before.frame.cursor
+      exact htfn
+    have frameMask := Public.Spec.frameState_toMasked admission.consuming before.frame
+    obtain ⟨rest, consumeRest, position⟩ := frameMask.cursor
     rw [finished] at consumeRest
     simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at consumeRest
     subst rest
     have fits := tcall_fits admission.consuming admission.rawOk nativeRange lookup blockLookup terminal
-    rcases position.tail_receipt before.frame.lookup consumedBlock rfl terminal before.frame.words
-        before.frame.raws fits frameArgs before.running memory context callers with success | failure
-    · obtain ⟨argumentWords, nativeFunction, output, operands, represented, functionLookup,
+    rcases position.tail_receipt frameMask.lookup consumedBlock rfl terminal frameMask.words
+        frameMask.raws fits frameArgs before.running memory context callers with success | failure
+    · obtain ⟨argumentWords, nativeFunction, output, operands, represented, functionLookupM,
         outputLookup, pos, term, evaluated⟩ := success
+      have functionLookupS :
+          (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main).funcs[target.fn]? =
+          some nativeFunction := by
+        rw [← Public.Spec.maskedStage_get_lt P _ main (htfn ▸ nativeRange)]
+        exact functionLookupM
+      have hfnSrc : nativeFunction = Public.Spec.rawSource config P pairs target.fn := by
+        rw [Public.Spec.sourceStage_get] at functionLookupS
+        simp only [htfn ▸ nativeRange, ↓reduceIte, Option.some.injEq] at functionLookupS
+        exact functionLookupS.symm
+      have functionLookupD :
+          (Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main).funcs[target.fn]? =
+          some (StaticFree.rewriteFunc (layoutOf P) (sites.getD target.fn {}) nativeFunction) := by
+        rw [Public.Spec.deepStage_get_lt P sites _ main (htfn ▸ nativeRange), hfnSrc]
+      have outputLookupD :
+          (StaticFree.rewriteFunc (layoutOf P) (sites.getD target.fn {}) nativeFunction).blocks[target.label]? =
+          some (StaticFree.rewriteBlock (layoutOf P) (sites.getD target.fn {}) output) := by
+        simp [StaticFree.rewriteFunc, List.getElem?_toArray, List.getElem?_map, Array.getElem?_toList,
+          outputLookup]
+      have posD : target.pos = (StaticFree.rewriteBlock (layoutOf P) (sites.getD target.fn {}) output).body.size := by
+        simpa [StaticFree.rewriteBlock] using pos
+      have termD : (StaticFree.rewriteBlock (layoutOf P) (sites.getD target.fn {}) output).term =
+          .tail f operands := term
       obtain ⟨originalFd, block, consumedFd, callee, targetEnv, offset, body, calleeCfgLookup,
         calleeBlockLookup, erased, entered, traceEntry, activation⟩ :=
-        deep_entry_activation admission.gate admission.consuming admission.lowering main
+        deep_entry_activation admission.gate hsites admission.consuming admission.lowering main
           calleeLookup (iso := iso) den balance hbrw huniq hdunCall
           before.owned.isoClosed hisoArgs represented compatible
-          fieldsArity [] memory context callers
+          fieldsArity memory context callers
       have called := Lir.step_tail (mem := memory) (ctx := context) (rest := callers)
-        functionLookup outputLookup pos term evaluated entered
+        functionLookupD outputLookupD posD termD evaluated entered
       have trace := (Lir.star_of_step called).trans traceEntry
       simp only [Bool.toNat_true, Nat.add_zero] at trace
       apply DeepResultAt.charge trace (Nat.le_refl 1) hreach hiso history
@@ -1018,17 +1422,18 @@ theorem deep_tail_result
       rw [erased] at execution
       exact DeepResultAt.weaken (fun hr => ⟨hretU hr, rfl, rfl⟩) (fun hr => ⟨hretD hr, rfl, rfl⟩)
         (fun _ h => h) rfl execution
-    · exact DeepResultAt.of_fails failure
+    · exact DeepResultAt.of_fails (Public.Spec.masked_fails_to_deep (sites := sites) failure)
 
 /-- **`x := f(args)`** under `DeepOwnedState`. -/
 theorem deep_call_result
     (admission : DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns
       jUniqsMap jDunsMap)
-    (smaller : ∀ k, k < clock → DeepPhysicalAtClock F P config pairs main k borrows bodies uniqs duns)
+    (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
+    (smaller : ∀ k, k < clock → DeepPhysicalAtClock F P config pairs main k borrows bodies uniqs duns sites)
     {x f : Nat} {args : List Fir.Arg} {k : Own.Plain.Code}
-    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns) :
+    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns sites) :
     DeepPhysicalCode F P config pairs main clock sourceJoins (.bind x (.call f args) k)
-      borrows bodies uniqs duns := by
+      borrows bodies uniqs duns sites := by
   intro H addresses external retUniq retDun iso rslots slotVals jUniqs jDuns live Γ Δ sourceEnv
     ownedEnv roots lex ownedJoins sourceFunction function source target memory context base bump
     limit regionBytes slots lists callers sourceLookup before heap
@@ -1048,6 +1453,7 @@ theorem deep_call_result
     generate_size (checkScopedProgramDeep_generate admission.gate)
   have range : f < P.base.size := by simpa only [programSize] using sourceRange
   obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkDeepCode_bindStep before.typed
+  have hsitesK := before.sitesOk Γ' hbind
   simp only [DeepCtx.bindStepDeep] at hbind
   obtain ⟨Γ₁, ht, hrest⟩ := Own.Plain.except_bind_ok hbind
   obtain ⟨_, hchk, hΓ⟩ := Own.Plain.except_bind_ok hrest
@@ -1249,22 +1655,29 @@ theorem deep_call_result
     simp [reserved, show f ≠ P.base.size by omega, show f ≠ P.base.size + 1 by omega]
   have nonReuse : isReuseOp P.base.size (.bind x (.fir (.call f args))) = false := by
     simp [isReuseOp, show f ≠ P.base.size + 2 by omega, show f ≠ P.base.size + 3 by omega]
-  have destination := checked_binding_real_deep admission.gate before.layout sourceLookup
+  have destination := checked_binding_real_deep admission.gate before.layout.toAt sourceLookup
     ordinary nonReuse
   have arity := source_call_arity signature calleeLookup sourceArgs
+  have hsrcLt : source.fn < P.base.size := consumed_lookup_lt admission.consuming before.frame.lookup
+  have htfn : target.fn = source.fn := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, htfn, _, _⟩ := before.frame.cursor
+    exact htfn
   rw [Fir.eval_bindCall, sourceArgs]
   simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
   rw [Fir.evalCall_of F clock calleeLookup logical]
   unfold Fir.callFun
   simp only [arity, ↓reduceIte]
-  rcases before.frame.cursor.call head (consume_user_call range) memory context callers with
-    called | failure
+  rcases Public.Spec.deepStage_cursor_call (sites := sites) hsrcLt before.frame.cursor head
+      (consume_user_call range) memory context callers with called | failure
   · obtain ⟨operands, nativeFunction, output, operandsLowered, functionLookup,
-      outputLookup, position, statement, continuation⟩ := called
+      outputLookup, position, stmtRaw, continuation⟩ := called
+    have statement : output.body[target.pos]'position = .call [x] f operands := by
+      have hfLt : f < (layoutOf P).sourceCount := range
+      rw [rewriteStmt_user_call_eq (layoutOf P) _ hfLt] at stmtRaw
+      exact stmtRaw
     have liveArgs := consumed_call_live before.frame.cursor head (consume_user_call range)
       before.frame.lookup
-    have flows := before.frame.cursor.instrOk head (consume_user_call range) admission.rawOk
-      (consumed_lookup_lt admission.consuming before.frame.lookup)
+    have flows := before.frame.cursor.instrOk head (consume_user_call range) admission.rawOk hsrcLt
     simp only [Raw.instrOk, Bool.and_eq_true, beq_iff_eq] at flows
     have notRawX : (tablesOf P pairs).rawVar source.fn x = false := by
       rw [tablesOf_rawVar, flows.2]; exact rawOk_retRaw admission.rawOk f
@@ -1276,10 +1689,10 @@ theorem deep_call_result
     let saved : Lir.Frame := {target with pos := target.pos + 1, dsts := [x]}
     obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, body, lookup, blockLookup, erased,
       entered, traceEntry, activation⟩ :=
-      deep_entry_activation admission.gate admission.consuming admission.lowering main
+      deep_entry_activation admission.gate hsites admission.consuming admission.lowering main
         calleeLookup (iso := isoC) den balance hbrw huniq hdunCall
         hisoC_closed hisoC_args represented compatible fieldsArity
-        (({source with rest := sourceTail}, x) :: []) memory context (saved :: callers)
+        memory context (saved :: callers)
     have calledStep := Lir.step_call (mem := memory) (ctx := context) (rest := callers)
       functionLookup outputLookup position statement evaluated entered
     have trace := (Lir.star_of_step calledStep).trans traceEntry
@@ -1504,13 +1917,37 @@ theorem deep_call_result
                 simp only [Γres, hruF, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
                   DeepCtx.addOwn, hΓ₂ctx]
               exact buildState (by rw [hctxMatch]; exact hflat0) (fun h => absurd h hru)
-          obtain ⟨returnStep, resumedFrame⟩ := returned.history.resume savedFrame rfl destination notRawX
-            returned.represented returned.bounded returned.compatible returned.terminator
-            returned.memory context callers
+          have hpbrwRes : Γres.ctx.pbrw = Γ.ctx.pbrw := by
+            have h2p : Γ₂.ctx.pbrw = Γ.ctx.pbrw := by
+              rw [hΓ₂ctx]; exact hwkClr.pbrw.trans hw₁.pbrw
+            dsimp only [Γres]
+            split
+            · exact h2p
+            · split <;> exact h2p
+          have retMask : Rt.Proof.RetAt
+              (Public.Spec.maskedStage P (Public.Spec.rawSource config P pairs) main)
+              returned.frame returned.word := by
+            obtain ⟨hdst, F', B', la, hF', hB', hpos, hterm, heval⟩ :=
+              (Public.Spec.deepStage_retAt_iff returned.fnLt).mp returned.terminator
+            rw [← Public.Spec.maskedStage_get_lt P _ main returned.fnLt] at hF'
+            exact ⟨hdst, F', B', la, hF', hB', hpos, hterm, heval⟩
+          obtain ⟨returnStepMask, resumedFrameMask⟩ :=
+            returned.history.resume (Public.Spec.frameState_toMasked admission.consuming savedFrame)
+              rfl destination notRawX returned.represented returned.bounded returned.compatible
+              retMask returned.memory context callers
+          have resumedFrame := Public.Spec.frameState_ofMasked admission.consuming resumedFrameMask
           let finalSource : Cfg.Frame :=
             {source with rest := sourceTail, env := source.env.insert x returned.value}
           let finalTarget : Lir.Frame :=
             {saved with env := saved.env.insert x returned.word, dsts := []}
+          have htopRet : Public.Spec.TopUnmasked (layoutOf P)
+              { mem := returned.memory, ctx := context, stack := finalTarget :: callers } := by
+            show Public.Spec.isMasked (layoutOf P) finalTarget.fn = false
+            have : finalTarget.fn = source.fn := htfn
+            rw [this]
+            exact Public.Spec.isMasked_of_lt_source (layoutOf P) hsrcLt
+          have returnTrace := Public.Spec.masked_star_to_deep (sites := sites)
+            (Lir.star_of_step returnStepMask) htopRet
           have rootEq : holdRoots (holdRoots external (owned₁ ++ slotVals)) [returned.value] =
               holdRoots external ((returned.value :: owned₁) ++ slotVals) := by
             funext location
@@ -1522,7 +1959,7 @@ theorem deep_call_result
               returned.state.compatible, returned.state.extent⟩
           have hreach := reachCallee.of_holdRoots
           have hiso' := returned.isoPreserved.mono (fun _ h => Or.inl (Or.inl h))
-          have allTrace := trace.trans (calleeTrace.trans (Lir.star_of_step returnStep))
+          have allTrace := trace.trans (calleeTrace.trans returnTrace)
           have resumed : DeepActivation F P pairs
               (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) returned.heap
               returned.addresses external (live ++ [x]) Γres Δ
@@ -1530,8 +1967,10 @@ theorem deep_call_result
               (returned.value :: owned₁) lex sourceJoins ownedJoins k
               (funcFirst bodies source.fn sourceFunction) function
               finalSource finalTarget borrows uniqs duns retUniq retDun iso rslots slotVals
-              jUniqs jDuns (!Own.Plain.mapHasEnsureUnique bodies) :=
-            ⟨state, typed, resume returned.value, resumedFrame, bodyScope, rfl, fused returned.value⟩
+              jUniqs jDuns (!Own.Plain.mapHasEnsureUnique bodies) sourceFunction.vars
+              (sites.getD source.fn {}) :=
+            ⟨state, typed, resume returned.value, resumedFrame, bodyScope, rfl, fused returned.value,
+              hsitesK, hpbrwRes ▸ before.sitesStack.bind x returned.value value fresh⟩
           exact DeepResultAt.prefix allTrace hreach hiso' returned.history (by omega)
             (next returned.heap returned.addresses external retUniq retDun iso rslots slotVals
               jUniqs jDuns (live ++ [x]) Γres Δ
@@ -1564,11 +2003,12 @@ theorem deep_call_result
 theorem deep_bind_result
     (admission : DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns
       jUniqsMap jDunsMap)
-    (smaller : ∀ k, k < clock → DeepPhysicalAtClock F P config pairs main k borrows bodies uniqs duns)
+    (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
+    (smaller : ∀ k, k < clock → DeepPhysicalAtClock F P config pairs main k borrows bodies uniqs duns sites)
     {x : Fir.Var} {rhs : Fir.Rhs} {k : Own.Plain.Code}
-    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns) :
+    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns sites) :
     DeepPhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k)
-      borrows bodies uniqs duns := by
+      borrows bodies uniqs duns sites := by
   cases rhs with
   | arg arg => exact deep_argument_result admission arg next
   | ctor ctor args =>
@@ -1577,7 +2017,7 @@ theorem deep_bind_result
     · exact deep_allocation_result admission (by omega) next
   | proj y key i => exact deep_projection_result admission y key i next
   | prim op args => exact deep_primitive_result admission op args next
-  | call f args => exact deep_call_result admission smaller next
+  | call f args => exact deep_call_result admission hsites smaller next
 
 end Control
 
@@ -1586,55 +2026,57 @@ theorem deep_eval_physical {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
     {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)}
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {duns : Own.Plain.DunSigs} {jUniqsMap : Src.NatMap Own.Plain.JUniq}
-    {jDunsMap : Src.NatMap Own.Plain.JDun}
+    {jDunsMap : Src.NatMap Own.Plain.JDun} {sites : DropDeep.ProgramSites}
     (admission : DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns
-      jUniqsMap jDunsMap) (main clock : Nat)
+      jUniqsMap jDunsMap)
+    (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
+    (main clock : Nat)
     (smaller : ∀ next, next < clock →
-      DeepPhysicalAtClock F P config pairs main next borrows bodies uniqs duns)
+      DeepPhysicalAtClock F P config pairs main next borrows bodies uniqs duns sites)
     (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code) :
-    DeepPhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs duns := by
+    DeepPhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs duns sites := by
   match code with
   | .act (.inc x n) k =>
-    exact deep_physical_inc admission (deep_eval_physical admission main clock smaller sourceJoins k)
+    exact deep_physical_inc admission (deep_eval_physical admission hsites main clock smaller sourceJoins k)
   | .act (.dec x) k =>
-    exact deep_physical_dec admission (deep_eval_physical admission main clock smaller sourceJoins k)
+    exact deep_physical_dec admission (deep_eval_physical admission hsites main clock smaller sourceJoins k)
   | .reset s x ctor fields uniq k =>
-    exact deep_physical_reset admission (deep_eval_physical admission main clock smaller sourceJoins k)
+    exact deep_physical_reset admission (deep_eval_physical admission hsites main clock smaller sourceJoins k)
   | .reuse x s ctor args uniq k =>
-    exact deep_physical_reuse admission (deep_eval_physical admission main clock smaller sourceJoins k)
+    exact deep_physical_reuse admission (deep_eval_physical admission hsites main clock smaller sourceJoins k)
   | .dropSlot s k =>
-    exact deep_physical_dropSlot admission (deep_eval_physical admission main clock smaller sourceJoins k)
+    exact deep_physical_dropSlot admission (deep_eval_physical admission hsites main clock smaller sourceJoins k)
   | .ensureUnique dst src k =>
     intro H addresses external retUniq retDun iso rslots slotVals jUniqs jDuns live Γ Δ sourceEnv
       ownedEnv roots lex ownedJoins sourceFunction function source target memory context base bump
       limit regionBytes slots lists callers sourceLookup before heap
     exfalso
-    obtain ⟨_, _, _, _, _, first, _, slotBase, _, _, _, cursor, _⟩ := before.layout
+    obtain ⟨_, _, _, _, _, first, _, _, _, _, cursor, _⟩ := before.layout
     have head : source.rest = ensureUniqMarker P.base.size dst src ::
-        Cfg.Proof.spine (skeleton P.base.size first k F.ctors slotBase) := cursor
+        Cfg.Proof.spine (skeleton P.base.size first k F.ctors sourceFunction.vars) := cursor
     obtain ⟨_, _, hcons, _, _⟩ := before.frame.cursor.next head
     simp [consume, reserved_ensureUniqMarker, isReuseOp_ensureUniqMarker,
       isEnsureUniqOp_ensureUniqMarker, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hcons
   | .bind x rhs k =>
-    exact deep_bind_result admission smaller
-      (deep_eval_physical admission main clock smaller sourceJoins k)
+    exact deep_bind_result admission hsites smaller
+      (deep_eval_physical admission hsites main clock smaller sourceJoins k)
   | .jp j params captured rec body cont =>
     apply deep_physical_declare
     intro sourceEnv
-    exact deep_eval_physical admission main clock smaller
+    exact deep_eval_physical admission hsites main clock smaller
       ({id := j, charged := false, env := sourceEnv, params, body := Own.Plain.eraseCode body,
         isRec := rec} :: sourceJoins) cont
   | .jmp j args =>
     apply deep_jump_result admission smaller
     intro entry rest found free body erased
     have := Fir.jump_measure found free
-    exact deep_eval_physical admission main clock smaller (entry.after rest) body
+    exact deep_eval_physical admission hsites main clock smaller (entry.after rest) body
   | .case x alts dflt =>
     apply deep_case_result admission
     intro body smallerBody
-    exact deep_eval_physical admission main clock smaller sourceJoins body
+    exact deep_eval_physical admission hsites main clock smaller sourceJoins body
   | .ret arg => exact deep_physical_return admission arg
-  | .tcall f args => exact deep_tail_result admission smaller
+  | .tcall f args => exact deep_tail_result admission hsites smaller
   | .trap => exact deep_physical_trap admission
 termination_by ((Own.Plain.eraseCode code).size + Fir.jweight sourceJoins, sizeOf code)
 decreasing_by
@@ -1653,23 +2095,27 @@ theorem deep_checked_physical {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
     {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)}
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {duns : Own.Plain.DunSigs} {jUniqsMap : Src.NatMap Own.Plain.JUniq}
-    {jDunsMap : Src.NatMap Own.Plain.JDun}
+    {jDunsMap : Src.NatMap Own.Plain.JDun} {sites : DropDeep.ProgramSites}
     (admission : DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns
-      jUniqsMap jDunsMap) (main : Nat) :
-    ∀ clock, DeepPhysicalAtClock F P config pairs main clock borrows bodies uniqs duns := by
+      jUniqsMap jDunsMap)
+    (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
+    (main : Nat) :
+    ∀ clock, DeepPhysicalAtClock F P config pairs main clock borrows bodies uniqs duns sites := by
   intro clock
   induction clock using Nat.strongRecOn with
-  | ind clock smaller => exact deep_eval_physical admission main clock smaller
+  | ind clock smaller => exact deep_eval_physical admission hsites main clock smaller
 
 theorem deep_entry_result
     {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {duns : Own.Plain.DunSigs}
     {jUniqsMap : Src.NatMap Own.Plain.JUniq} {jDunsMap : Src.NatMap Own.Plain.JDun}
+    {sites : DropDeep.ProgramSites}
     (admission : DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns
       jUniqsMap jDunsMap)
+    (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
     {main clock : Nat}
-    (complete : DeepPhysicalAtClock F P config pairs main clock borrows bodies uniqs duns)
+    (complete : DeepPhysicalAtClock F P config pairs main clock borrows bodies uniqs duns sites)
     {f : Nat} {sourceFunction : Fir.Fun} (sourceLookup : F.fun? f = some sourceFunction)
     {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
     {values : List Own.RVal} {logical : List Fir.Val} {words : List Lir.Word}
@@ -1692,11 +2138,12 @@ theorem deep_entry_result
       (Own.Plain.selectOwnedVals (borrows.getD f []) values)
       context base bump limit regionBytes slots lists)
     (callers : List Lir.Frame) :
-    let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
-    ∃ callee, Lir.enter lp f words = some callee ∧
-      ResultAt P pairs lp H addresses external context base limit regionBytes clock
+    let lpD := Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main
+    ∃ callee, Lir.enter lpD f words = some callee ∧
+      DeepResultAt P pairs lpD H addresses external context base limit regionBytes clock
         {mem := memory, ctx := context, stack := callee :: callers} callers
-        (Fir.evalCall F (clock + 1) f logical) := by
+        (Fir.evalCall F (clock + 1) f logical) F.ctors false false (fun _ => False)
+        (!Own.Plain.mapHasEnsureUnique bodies) := by
   dsimp only
   have huniqW : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD f []) (uniqs.getD f ([], false)).1 values →
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v
@@ -1714,11 +2161,11 @@ theorem deep_entry_result
     · obtain ⟨b, hc, hext, hleaf⟩ := hreach q hrq
       exact ⟨b, hc, hext, fun c hcm _ => hleaf c hcm rfl⟩
   obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
-    entered, trace, activation⟩ := deep_entry_activation admission.gate
+    entered, trace, activation⟩ := deep_entry_activation admission.gate hsites
       admission.consuming admission.lowering main sourceLookup den balance hbrw huniqW hdunW
       ⟨fun _ h => False.elim h, fun _ _ _ _ _ _ _ h => False.elim h⟩
       (fun _ h => False.elim h)
-      (SlotsRel.of_tagged entry represented) compatible arity [] memory context callers
+      (SlotsRel.of_tagged entry represented) compatible arity memory context callers
   have body := complete [] code H addresses external (uniqs.getD f ([], false)).2
     (duns.getD f ([], false)).2 (fun _ => False) .leaf []
     (jUniqsMap.getD f .leaf) (jDunsMap.getD f .leaf)
@@ -1738,18 +2185,18 @@ theorem deep_entry_result
   have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
   rw [Fir.evalCall_of F (clock + 1) sourceLookup, Fir.callFun]
   simp only [sourceArity, ↓reduceIte, Sem.later]
-  exact DeepResultAt.toResultAt
-    (DeepResultAt.weaken (ctors' := F.ctors) (strictCtor0' := !Own.Plain.mapHasEnsureUnique bodies)
-      (fun h => by cases h) (fun h => by cases h) (fun _ h => False.elim h) rfl
-      (DeepResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-        (Own.Plain.IsoPreserved.refl H (fun _ => False))
-        (HeapHistory.refl _ _) (Nat.le_refl _) body))
+  exact DeepResultAt.weaken (ctors' := F.ctors) (strictCtor0' := !Own.Plain.mapHasEnsureUnique bodies)
+    (fun h => by cases h) (fun h => by cases h) (fun _ h => False.elim h) rfl
+    (DeepResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
+      (Own.Plain.IsoPreserved.refl H (fun _ => False))
+      (HeapHistory.refl _ _) (Nat.le_refl _) body)
 
 theorem deep_entry_eval_sim
     {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {duns : Own.Plain.DunSigs}
     {jUniqsMap : Src.NatMap Own.Plain.JUniq} {jDunsMap : Src.NatMap Own.Plain.JDun}
+    {sites : DropDeep.ProgramSites}
     {main : Nat} {sourceFunction : Fir.Fun}
     {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
     {values : List Own.RVal} {logical : List Fir.Val} {words : List Lir.Word}
@@ -1757,6 +2204,7 @@ theorem deep_entry_eval_sim
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (admission : DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns
       jUniqsMap jDunsMap)
+    (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
     (sourceLookup : F.fun? main = some sourceFunction)
     (den : Sem.Forall2 (Own.Proof.Den H) values logical)
     (balance : Balance H external (Own.Plain.selectOwnedVals (borrows.getD main []) values))
@@ -1774,74 +2222,150 @@ theorem deep_entry_eval_sim
     (heap : HeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD main []) values)
       context base bump limit regionBytes slots lists) :
-    let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
-    Sem.Sim (ReturnedOutput P pairs lp H addresses external context base limit regionBytes)
+    let raw := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
+    let lpD := Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main
+    Sem.Sim (ReturnedOutput P pairs raw H addresses external context base limit regionBytes)
       Nat.succ (fun clock => Fir.run F clock main logical)
-      (fun clock => Lir.eval lp clock words memory context) := by
+      (fun clock => Lir.eval lpD clock words memory context) := by
   dsimp only
-  apply resultAt_eval_sim_succ
-  · have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
+  let raw := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
+  let lpD := Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main
+  have zero : Fir.run F 0 main logical = .timeout := by
+    have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
     simp only [Fir.run_eq, Fir.evalCall_of F 0 sourceLookup, Fir.callFun, sourceArity, ↓reduceIte]; rfl
-  · intro clock
-    obtain ⟨callee, entered, execution⟩ := deep_entry_result admission
-      (deep_checked_physical admission main clock) sourceLookup den balance hbrw huniq hdun
-      represented entry compatible arity heap []
-    refine ⟨_, ?_, execution⟩
-    change (Lir.enter (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) main words).bind
-      (fun frame => some ({mem := memory, ctx := context, stack := [frame]} : Lir.State)) = _
-    rw [entered]; rfl
+  refine {
+    forward := fun clock regular => by
+      cases clock with
+      | zero => exact False.elim (regular zero)
+      | succ k =>
+        obtain ⟨callee, entered, execution⟩ := deep_entry_result admission hsites
+          (deep_checked_physical admission hsites main k) sourceLookup den balance hbrw huniq hdun
+          represented entry compatible arity heap []
+        have initialized : Lir.State.initial lpD words memory context =
+            some {mem := memory, ctx := context, stack := [callee]} := by
+          change (Lir.enter lpD main words).bind
+            (fun frame => some ({mem := memory, ctx := context, stack := [frame]} : Lir.State)) = _
+          rw [entered]; rfl
+        have runs := Lir.runs_eval initialized
+        have hrun : Fir.run F (k + 1) main logical = Fir.evalCall F (k + 1) main logical :=
+          Fir.run_eq F (k + 1) main logical
+        rw [hrun] at regular ⊢
+        cases hres : Fir.evalCall F (k + 1) main logical with
+        | ok resVal =>
+          rw [hres] at execution
+          rcases execution with ⟨after, cost, trace⟩ | failed
+          · refine ⟨cost, ?_⟩
+            rw [runs.eq (after.toReturned.finish trace)]
+            exact .ok ⟨after.toSourceStageReturned, rfl⟩
+          · obtain ⟨tc, res, reached⟩ := Sem.Forward.reaches_of_fails failed
+            exact ⟨tc, by rw [runs.eq reached]; exact .resource res⟩
+        | timeout => exact False.elim (regular hres)
+        | resource res =>
+          rw [hres] at execution
+          obtain ⟨tc, r', reached⟩ := Sem.Forward.reaches_of_fails execution
+          exact ⟨tc, by rw [runs.eq reached]; exact .resource r'⟩
+        | trap =>
+          rw [hres] at execution
+          rcases execution with ⟨cost, final, trace, trapped⟩ | failed
+          · have finalStep := Lir.semStep_trap.2 trapped
+            have reached : Sem.Reaches (Lir.semStep lpD)
+                {mem := memory, ctx := context, stack := [callee]} cost .trap :=
+              .of_final trace (finalStep ▸ .trap) (Nat.le_refl _)
+            exact ⟨cost, by rw [runs.eq reached]; exact .trap⟩
+          · obtain ⟨tc, res, reached⟩ := Sem.Forward.reaches_of_fails failed
+            exact ⟨tc, by rw [runs.eq reached]; exact .resource res⟩
+        | stuck => exact ⟨0, .stuck⟩
+    timeout := fun k timedOut => by
+      obtain ⟨callee, entered, execution⟩ := deep_entry_result admission hsites
+        (deep_checked_physical admission hsites main k) sourceLookup den balance hbrw huniq hdun
+        represented entry compatible arity heap []
+      have initialized : Lir.State.initial lpD words memory context =
+          some {mem := memory, ctx := context, stack := [callee]} := by
+        change (Lir.enter lpD main words).bind
+          (fun frame => some ({mem := memory, ctx := context, stack := [frame]} : Lir.State)) = _
+        rw [entered]; rfl
+      rw [Fir.run_eq] at timedOut
+      rw [timedOut] at execution
+      rcases execution with timeout | ⟨res, failed⟩
+      · exact .inl ((Lir.runs_eval initialized).eq timeout)
+      · exact .inr ⟨res, (Lir.runs_eval initialized).eq failed⟩ }
+
+private theorem inlinedDeepPublicProgram_main_upd (l : Layout) (sites : DropDeep.ProgramSites)
+    (funcs : List Lir.Func) (main root : Nat) :
+    Public.Spec.inlinedDeepPublicProgram l sites funcs root =
+      { Public.Spec.inlinedDeepPublicProgram l sites funcs main with main := root } := by
+  have h0 : rawDeepProgram l sites funcs root = { rawDeepProgram l sites funcs main with main := root } := rfl
+  have h1 : ∀ p m, Inline.inlineProgram l { p with main := m } = { Inline.inlineProgram l p with main := m } := fun _ _ => rfl
+  have h2 : ∀ p m, Prune.pruneUnusedReuse l { p with main := m } = { Prune.pruneUnusedReuse l p with main := m } := fun _ _ => rfl
+  have h3 : ∀ p m, InlineWrappers.inlineProgram l { p with main := m } = { InlineWrappers.inlineProgram l p with main := m } := fun _ _ => rfl
+  have h4 : ∀ p m, FastDec.install l { p with main := m } = { FastDec.install l p with main := m } := fun _ _ => rfl
+  have h5 : ∀ p m, StaticFree.inlineProgram l { p with main := m } = { StaticFree.inlineProgram l p with main := m } := fun _ _ => rfl
+  have h6 : ∀ p m, Prune.pruneDeadRuntime l { p with main := m } = { Prune.pruneDeadRuntime l p with main := m } := fun _ _ => rfl
+  have h7 : ∀ p m, StaticFree.pruneDeadStaticFree l { p with main := m } = { StaticFree.pruneDeadStaticFree l p with main := m } := fun _ _ => rfl
+  unfold Public.Spec.inlinedDeepPublicProgram inlinedDeepProgram
+  rw [h0, h1, h2, h3, h4, h5, h6, h7]
 
 theorem deep_accepted_root_eval_stages {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {duns : Own.Plain.DunSigs}
     {jUniqsMap : Src.NatMap Own.Plain.JUniq} {jDunsMap : Src.NatMap Own.Plain.JDun}
+    (huse : useDeepStaticFree F bodies borrows uniqs = true)
     (checked : checkScopedProgramDeep F bodies P borrows uniqs duns jUniqsMap jDunsMap = true)
-    (accepted : Public.lowerAuto config F bodies P borrows uniqs = .ok lowered) :
+    (accepted : Public.lowerAuto config F bodies P borrows uniqs = .ok lowered)
+    (hauto : (duns, jUniqsMap, jDunsMap) = Own.Plain.inferDeepAuto F bodies borrows uniqs) :
+    let sites := DropDeep.collectProgram F bodies borrows uniqs duns jUniqsMap jDunsMap
     ∃ pairs functions,
       DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns jUniqsMap jDunsMap ∧
       ∀ root, root < P.base.size → ∀ words memory context,
         Sem.Sim Eq (Inline.inlineClock lowered.runtime.program)
-          (fun clock => Lir.eval (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) root)
+          (fun clock => Lir.eval (Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) root)
             clock words memory context)
           (fun clock => Lir.eval {lowered.runtime.program with main := root} clock words memory context) := by
+  dsimp only
   obtain ⟨original, native, equal, _⟩ := Public.Spec.lowerAuto_parts accepted
   obtain ⟨main, pairs, functions, _, switches, entry, hok, consuming, rawChecked, lowering, length, program, _⟩ :=
-    lowerAuto_parts native
+    lowerAuto_parts_deep huse native
+  have hsitesEq : sitesAuto F bodies borrows uniqs =
+      DropDeep.collectProgram F bodies borrows uniqs duns jUniqsMap jDunsMap := by
+    unfold sitesAuto; rw [← hauto]
+  rw [hsitesEq] at program
+  let sites := DropDeep.collectProgram F bodies borrows uniqs duns jUniqsMap jDunsMap
   have splitEq : lowered.runtime.program =
-      (Public.Spec.inlinedPublicProgram (layoutOf P) functions main).splitCriticalEdges := by
-    rw [equal]; exact Public.Spec.assemble_split program
-  have split : Lir.ProgSim (Public.Spec.inlinedPublicProgram (layoutOf P) functions main)
+      (Public.Spec.inlinedDeepPublicProgram (layoutOf P) sites functions main).splitCriticalEdges := by
+    rw [equal]; exact Public.Spec.assemble_split_deep program
+  have split : Lir.ProgSim (Public.Spec.inlinedDeepPublicProgram (layoutOf P) sites functions main)
       lowered.runtime.program
-      (Public.Spec.labels (Public.Spec.inlinedPublicProgram (layoutOf P) functions main)) :=
+      (Public.Spec.labels (Public.Spec.inlinedDeepPublicProgram (layoutOf P) sites functions main)) :=
     splitEq ▸ Public.Spec.program_split _
-  refine ⟨pairs, functions, ⟨checked, consuming, lowering, switches, rawChecked⟩, ?_⟩
+  refine ⟨pairs, functions, ⟨checked, consuming, lowering, switches, rawChecked, fun _ => hauto⟩, ?_⟩
   intro root hroot words memory context
-  have splitRoot : Lir.ProgSim (Public.Spec.inlinedPublicProgram (layoutOf P) functions root)
+  have splitRoot : Lir.ProgSim (Public.Spec.inlinedDeepPublicProgram (layoutOf P) sites functions root)
       {lowered.runtime.program with main := root}
-      (Public.Spec.labels (Public.Spec.inlinedPublicProgram (layoutOf P) functions main)) := by
-    rw [inlinedPublicProgram_main_upd (layoutOf P) functions main root]
+      (Public.Spec.labels (Public.Spec.inlinedDeepPublicProgram (layoutOf P) sites functions main)) := by
+    rw [inlinedDeepPublicProgram_main_upd (layoutOf P) sites functions main root]
     exact ⟨rfl, split.funcs⟩
   have stage12 : ∀ clock,
-      Lir.eval (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) root)
+      Lir.eval (Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) root)
         clock words memory context ≠ .stuck →
-      Lir.eval (Public.Spec.rawPublicProgram (layoutOf P) functions root)
+      Lir.eval (Public.Spec.rawDeepPublicProgram (layoutOf P) sites functions root)
         clock words memory context =
-        Lir.eval (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) root)
+        Lir.eval (Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) root)
           clock words memory context := by
     intro clock regular
-    have first := program_eval_transfer (Public.Spec.source_raw_pruned lowering root)
+    have first := program_eval_transfer (Public.Spec.source_raw_pruned_deep (sites := sites) lowering root)
       clock words memory context regular
-    have second := program_eval_transfer (Public.Spec.source_pruned_split lowering root)
+    have second := program_eval_transfer (Public.Spec.source_pruned_split_deep (sites := sites) lowering root)
       clock words memory context (by rw [first]; exact regular)
     exact second.trans first
-  have hsimInl := sim_raw_to_inlined length hok hroot splitEq words memory context
+  have hsimInl := Public.Spec.sim_rawDeep_to_inlinedDeep (sites := sites) length hok hroot splitEq
+    words memory context
   have hsimInl3 : Sem.Sim Eq (Inline.inlineClock lowered.runtime.program)
-      (fun clock => Lir.eval (Public.Spec.rawPublicProgram (layoutOf P) functions root)
+      (fun clock => Lir.eval (Public.Spec.rawDeepPublicProgram (layoutOf P) sites functions root)
         clock words memory context)
       (fun clock => Lir.eval {lowered.runtime.program with main := root} clock words memory context) := {
     forward := fun k hk => by
       obtain ⟨k', hr'⟩ := hsimInl.forward k hk
-      by_cases hst : Lir.eval (Public.Spec.inlinedPublicProgram (layoutOf P) functions root)
+      by_cases hst : Lir.eval (Public.Spec.inlinedDeepPublicProgram (layoutOf P) sites functions root)
           k' words memory context = .stuck
       · rw [hst] at hr'; exact ⟨0, by rw [hr'.of_stuck]; exact .stuck⟩
       · have htr := program_eval_transfer splitRoot k' words memory context hst
@@ -1852,7 +2376,7 @@ theorem deep_accepted_root_eval_stages {config : Rt.Config} {F : Fir.Program}
       · exact .inr ⟨r, (program_eval_transfer splitRoot k words memory context (by rw [hfail]; intro h; cases h)).trans hfail⟩ }
   exact {
     forward := fun k hk => by
-      by_cases hst : Lir.eval (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) root)
+      by_cases hst : Lir.eval (Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) root)
           k words memory context = .stuck
       · exact ⟨0, hst ▸ .stuck⟩
       · have heq := stage12 k hst
@@ -1901,15 +2425,44 @@ theorem deep_public_entry_eval_sim
   have hroot : root < P.base.size := by
     rw [generate_size (checkScopedProgramDeep_generate admission.gate)]
     exact checkScopedProgramDeep_dense admission.gate sourceLookup
-  have h1 := deep_entry_eval_sim admission sourceLookup den balance hbrw huniq hdun
-    represented entry compatible arity heap
-  obtain ⟨pairs', functions', admission', transfer⟩ :=
-    deep_accepted_root_eval_stages admission.gate accepted
-  have same : pairs' = pairs := Except.ok.inj (admission'.consuming.symm.trans admission.consuming)
-  subst pairs'
-  have h2 := transfer root hroot words memory context
-  exact (Sem.Sim.comp (Lir.eval_mono _ words memory context) h1 h2).mono
-    (by rintro a c ⟨b, hr, rfl⟩; exact hr)
+  cases huse : useDeepStaticFree F bodies borrows uniqs with
+  | true =>
+    have hauto := admission.hauto huse
+    let sites := DropDeep.collectProgram F bodies borrows uniqs duns jUniqsMap jDunsMap
+    have h1 := deep_entry_eval_sim (sites := sites) admission
+      (deepSitesProgramOk_collect F bodies borrows uniqs duns jUniqsMap jDunsMap)
+      sourceLookup den balance hbrw huniq hdun represented entry compatible arity heap
+    obtain ⟨pairs', functions', admission', transfer⟩ :=
+      deep_accepted_root_eval_stages huse admission.gate accepted hauto
+    have same : pairs' = pairs := Except.ok.inj (admission'.consuming.symm.trans admission.consuming)
+    subst pairs'
+    have h2 := transfer root hroot words memory context
+    exact (Sem.Sim.comp (Lir.eval_mono _ words memory context) h1 h2).mono
+      (by rintro a c ⟨b, hr, rfl⟩; exact hr)
+  | false =>
+    obtain ⟨original, native, hEq, _⟩ := Public.Spec.lowerAuto_parts accepted
+    have hlowNat : Native.lower config F bodies P borrows uniqs = .ok original := by
+      unfold Native.lowerAuto at native
+      cases hc : checkProgramAuto F bodies P borrows uniqs with
+      | false =>
+        simp only [hc, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
+          MonadExceptOf.throw, bind, Except.bind] at native
+        cases native
+      | true =>
+        simp only [hc, huse, Bool.false_eq_true, ↓reduceIte] at native
+        exact native
+    obtain ⟨_, _, _, hchkProg, _⟩ := lower_parts hlowNat
+    have hlowPub : Public.lower config F bodies P borrows uniqs = .ok lowered := by
+      rw [← Public.Spec.lowerAuto_eq_lower_of_not_deep huse hchkProg]
+      exact accepted
+    have hgate := admission.gate
+    simp only [checkScopedProgramDeep, Bool.and_eq_true] at hgate
+    have hscoped : checkScopedProgram F bodies P borrows uniqs = true := by
+      simp [checkScopedProgram, hchkProg, hgate.1.2, hgate.2]
+    have admSh : CodeAdmission F bodies P config pairs functions borrows uniqs :=
+      ⟨hscoped, admission.consuming, admission.lowering, admission.switches, admission.rawOk⟩
+    exact public_entry_eval_sim admSh hlowPub sourceLookup den balance hbrw huniq
+      represented entry compatible arity heap
 
 private theorem selectUniqueVals_mem_deep :
     ∀ (bs us : List Bool) (vs : List RVal) (v : RVal),
@@ -1964,7 +2517,9 @@ theorem deep_numeric_entry {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
     (_arity : numbers.length = sourceFunction.params.length)
     (_exported : f ∈ P.base.exports)
     {size budget context : Lir.Word} {memory : X86.Memory}
-    (region : Rt.Proof.RegionOk context size) (readable : Rt.Proof.LirRegion memory context size) :
+    (region : Rt.Proof.RegionOk context size) (readable : Rt.Proof.LirRegion memory context size)
+    (hauto : useDeepStaticFree F bodies borrows uniqs = true →
+      (duns, jUniqsMap, jDunsMap) = Own.Plain.inferDeepAuto F bodies borrows uniqs := by intro _; rfl) :
     ∃ pairs functions left initialized base limit,
       DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns jUniqsMap jDunsMap ∧
       (∀ clock, Lir.eval {lowered.runtime.program with main := lowered.runtime.init}
@@ -1972,7 +2527,7 @@ theorem deep_numeric_entry {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
       Rt.Proof.InitPost context budget memory initialized ∧
       HeapState P pairs ({} : Own.Heap) (fun _ => none) initialized (fun _ => 0) (Own.litArgs numbers)
         context base base limit size.toNat [] (fun _ => []) := by
-  obtain ⟨main, pairs, functions, admission, _⟩ := DeepCodeAdmission.of_publicAuto checked accepted
+  obtain ⟨main, pairs, functions, admission, _⟩ := DeepCodeAdmission.of_publicAuto checked accepted hauto
   obtain ⟨left, initialized, base, limit, execution, post, emptyHeap⟩ :=
     Public.Spec.initialize_heap_auto accepted pairs region readable
   exact ⟨pairs, functions, left, initialized, base, limit, admission, execution, post,

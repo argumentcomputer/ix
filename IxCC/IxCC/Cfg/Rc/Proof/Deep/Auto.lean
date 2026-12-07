@@ -15,6 +15,7 @@ import IxCC.Cfg.Rc.Proof.Physical.PublicInit
 import IxCC.Cfg.Rc.Proof.Prune
 import IxCC.Cfg.Rc.Proof.InlineWrappers
 import IxCC.Cfg.Rc.Proof.FastDec
+import IxCC.Cfg.Rc.Proof.StaticFree
 import IxCC.Rt.Proof.Roots
 
 /-! # Proof Bridges for `Cfg.Rc.Auto` (O2 Live Wiring)
@@ -153,6 +154,43 @@ theorem checkScopedProgramAuto_cases {F : Fir.Program} {bodies : Src.NatMap Own.
     simp only [checkScopedProgramDeep, checkProgramDeep, Bool.and_eq_true]
     exact ⟨⟨⟨⟨hdom, hdeep⟩, hgen⟩, hnames⟩, hdense⟩
 
+/-- Deep-first split of `checkScopedProgramAuto`: either `useDeepStaticFree = false` and shallow
+`checkScopedProgram` holds, OR `useDeepStaticFree = true` and array-free `checkScopedProgramDeep`
+holds under `inferDeepAuto`. -/
+theorem checkScopedProgramAuto_cases_deepFirst {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (h : checkScopedProgramAuto F bodies P borrows uniqs = true) :
+    (useDeepStaticFree F bodies borrows uniqs = false ∧
+      checkScopedProgram F bodies P borrows uniqs = true) ∨
+    (useDeepStaticFree F bodies borrows uniqs = true ∧ F.hasArrPrim = false ∧
+      let (duns, jUniqsMap, jDunsMap) := Own.Plain.inferDeepAuto F bodies borrows uniqs
+      checkScopedProgramDeep F bodies P borrows uniqs duns jUniqsMap jDunsMap = true) := by
+  simp only [checkScopedProgramAuto, checkProgramAuto, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hauto, hgen⟩, hnames⟩, hdense⟩ := h
+  cases huse : useDeepStaticFree F bodies borrows uniqs with
+  | true =>
+    right
+    unfold useDeepStaticFree at huse
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at huse
+    obtain ⟨⟨hfree, hdom⟩, hdeep⟩ := huse
+    refine ⟨rfl, (firHasArrPrim_eq F).symm.trans hfree, ?_⟩
+    simp only [checkScopedProgramDeep, checkProgramDeep, Bool.and_eq_true]
+    exact ⟨⟨⟨⟨hdom, hdeep⟩, hgen⟩, hnames⟩, hdense⟩
+  | false =>
+    left
+    rcases Own.Plain.checkOwnedAuto_cases hauto with hsh | ⟨hfree, hdom, hdeep⟩
+    · refine ⟨rfl, ?_⟩
+      simp only [checkScopedProgram, checkProgram, Bool.and_eq_true]
+      exact ⟨⟨⟨hsh, hgen⟩, hnames⟩, hdense⟩
+    · exfalso
+      have htrue : useDeepStaticFree F bodies borrows uniqs = true := by
+        unfold useDeepStaticFree
+        simp only [Bool.and_eq_true, Bool.not_eq_true']
+        exact ⟨⟨hfree, hdom⟩, hdeep⟩
+      rw [huse] at htrue
+      cases htrue
+
 theorem checkProgramDeep_parts {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {duns : Own.Plain.DunSigs} {jUniqsMap : Src.NatMap Own.Plain.JUniq}
@@ -281,6 +319,128 @@ end IxCC.Cfg.Rc
 
 namespace IxCC.Cfg.Rc.Native.Spec
 
+def rawDeepBaseProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) : Lir.Program :=
+  { funcs := (funcs ++ wrappers l ++ procedures l ++
+      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ reuseProcs l ++
+      staticFreeProcs l).toArray
+    main }
+
+def rawDeepProgram (l : Layout) (sites : DropDeep.ProgramSites) (funcs : List Lir.Func)
+    (main : Nat) : Lir.Program :=
+  StaticFree.rewriteProgram l sites (rawDeepBaseProgram l funcs main)
+
+def inlinedDeepProgram (l : Layout) (sites : DropDeep.ProgramSites) (funcs : List Lir.Func)
+    (main : Nat) : Lir.Program :=
+  StaticFree.pruneDeadStaticFree l (Prune.pruneDeadRuntime l
+    (StaticFree.inlineProgram l (FastDec.install l (InlineWrappers.inlineProgram l
+      (Prune.pruneUnusedReuse l (Inline.inlineProgram l (rawDeepProgram l sites funcs main)))))))
+
+def sitesAuto (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) :
+    DropDeep.ProgramSites :=
+  let (duns, jUniqsMap, jDunsMap) := Own.Plain.inferDeepAuto F bodies borrows uniqs
+  DropDeep.collectProgram F bodies borrows uniqs duns jUniqsMap jDunsMap
+
+theorem lowerAuto_eq_lower_of_not_deep {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (hno : useDeepStaticFree F bodies borrows uniqs = false)
+    (h : checkProgram F bodies P borrows uniqs = true) :
+    Native.lowerAuto config F bodies P borrows uniqs =
+      Native.lower config F bodies P borrows uniqs := by
+  have ha : checkProgramAuto F bodies P borrows uniqs = true := checkProgramAuto_of_checkProgram h
+  unfold Native.lowerAuto
+  simp [ha, hno]
+
+theorem lowerAuto_parts_deep {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Rt.Lowered}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (huse : useDeepStaticFree F bodies borrows uniqs = true)
+    (accepted : Native.lowerAuto config F bodies P borrows uniqs = .ok lowered) :
+    ∃ main pairs funcs,
+      checkProgramAuto F bodies P borrows uniqs = true ∧
+      Rt.checkSwitches P.base = .ok () ∧
+      P.base.exports.head? = some main ∧
+      (layoutOf P).ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) = true ∧
+      consumeAll P = .ok pairs ∧ (Raw.rawOk P.raw (consumed P pairs)) = true ∧
+      Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
+        (List.range P.base.size) = .ok funcs ∧
+      funcs.length = P.base.size ∧
+      lowered.program =
+        (inlinedDeepProgram (layoutOf P) (sitesAuto F bodies borrows uniqs) funcs main).splitCriticalEdges ∧
+      lowered.init = (layoutOf P).init ∧
+      lowered.natPow = (layoutOf P).init + 1 ∧
+      lowered.natGcd = (layoutOf P).init + 2 ∧
+      lowered.roots = rootsOf config P ∧ lowered.program.check = .ok () := by
+  unfold Native.lowerAuto at accepted
+  cases hc : checkProgramAuto F bodies P borrows uniqs with
+  | false =>
+    simp only [hc, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
+      MonadExceptOf.throw, bind, Except.bind] at accepted
+    cases accepted
+  | true =>
+    simp only [hc, huse, ↓reduceIte, pure, Except.pure, bind, Except.bind] at accepted
+    cases hs : Rt.checkSwitches P.base with
+    | error e => rw [hs] at accepted; cases accepted
+    | ok u =>
+      cases u
+      simp only [hs, Except.mapError] at accepted
+      cases hm : P.base.exports.head? with
+      | none => rw [hm] at accepted; cases accepted
+      | some main =>
+        simp only [hm] at accepted
+        cases hl : (layoutOf P).ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) with
+        | false =>
+          change (if (layoutOf P).ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) = true
+            then _ else throw _) = _ at accepted
+          simp only [hl, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
+            MonadExceptOf.throw] at accepted
+          cases accepted
+        | true =>
+          change (if (layoutOf P).ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) = true
+            then _ else throw _) = _ at accepted
+          simp only [hl, ↓reduceIte] at accepted
+          change (consumeAll P >>= _) = _ at accepted
+          cases hp : consumeAll P with
+          | error e => rw [hp] at accepted; cases accepted
+          | ok pairs =>
+            simp only [hp, bind, Except.bind] at accepted
+            change (if Raw.rawOk P.raw (consumed P pairs) = true then _ else throw _) = _ at accepted
+            cases hraw : Raw.rawOk P.raw (consumed P pairs)
+            · simp only [hraw, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
+                MonadExceptOf.throw] at accepted
+              cases accepted
+            simp only [hraw, ↓reduceIte] at accepted
+            cases hf : Rt.Lower.functions (tablesOf P pairs) (consumed P pairs)
+                (rootsOf config P) (List.range P.base.size) with
+            | error e =>
+              change (Except.mapError Rt.Error.render (Rt.Lower.functions (tablesOf P pairs)
+                (consumed P pairs) (rootsOf config P) (List.range P.base.size)) >>= _) = _ at accepted
+              rw [hf] at accepted; cases accepted
+            | ok funcs =>
+              change (Except.mapError Rt.Error.render (Rt.Lower.functions (tablesOf P pairs)
+                (consumed P pairs) (rootsOf config P) (List.range P.base.size)) >>= _) = _ at accepted
+              simp only [hf, Except.mapError, bind, Except.bind] at accepted
+              split at accepted
+              · cases accepted
+              · rename_i u hcheck
+                cases u
+                simp only [Except.ok.injEq] at accepted
+                subst lowered
+                have hprogEq :
+                    (StaticFree.pruneDeadStaticFree (layoutOf P)
+                      (Prune.pruneDeadRuntime (layoutOf P)
+                        (StaticFree.inlineProgram (layoutOf P)
+                          (FastDec.install (layoutOf P)
+                            (InlineWrappers.inlineProgram (layoutOf P)
+                              (Prune.pruneUnusedReuse (layoutOf P)
+                                (Inline.inlineProgram (layoutOf P)
+                                  (StaticFree.rewriteProgram (layoutOf P) (sitesAuto F bodies borrows uniqs)
+                                    (rawDeepBaseProgram (layoutOf P) funcs main))))))))).splitCriticalEdges =
+                    (inlinedDeepProgram (layoutOf P) (sitesAuto F bodies borrows uniqs) funcs main).splitCriticalEdges := rfl
+                exact ⟨main, pairs, funcs, rfl, rfl, rfl, rfl, rfl, hraw, hf,
+                  by simpa using (Rt.Proof.functions_spec hf).1, hprogEq, rfl, rfl, rfl, rfl, hcheck⟩
+
 theorem lowerAuto_parts {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Rt.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
@@ -294,83 +454,35 @@ theorem lowerAuto_parts {config : Rt.Config} {F : Fir.Program}
       Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
         (List.range P.base.size) = .ok funcs ∧
       funcs.length = P.base.size ∧
-      lowered.program = (inlinedProgram (layoutOf P) funcs main).splitCriticalEdges ∧
+      lowered.program =
+        (if useDeepStaticFree F bodies borrows uniqs then
+          inlinedDeepProgram (layoutOf P) (sitesAuto F bodies borrows uniqs) funcs main
+        else
+          inlinedProgram (layoutOf P) funcs main).splitCriticalEdges ∧
       lowered.init = (layoutOf P).init ∧
       lowered.natPow = (layoutOf P).init + 1 ∧
       lowered.natGcd = (layoutOf P).init + 2 ∧
       lowered.roots = rootsOf config P ∧ lowered.program.check = .ok () := by
-  change ((do
-    unless checkProgramAuto F bodies P borrows uniqs do throw "unchecked RC Cfg candidate"
-    (Rt.checkSwitches P.base).mapError Rt.SwitchError.render
-    let some main := P.base.exports.head? | throw "no exports"
-    unless (layoutOf P).ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
-      throw "constructor table has a layout the counted heap does not allocate"
-    let pairs ← consumeAll P
-    unless Raw.rawOk P.raw (consumed P pairs) do
-      throw "the raw word layout fails the native flow check"
-    let funcs ← (Rt.Lower.functions (tablesOf P pairs) (consumed P pairs)
-      (rootsOf config P) (List.range P.base.size)).mapError Rt.Error.render
-    let program := (inlinedProgram (layoutOf P) funcs main).splitCriticalEdges
-    program.check
-    return {
-      program, init := (layoutOf P).init, natPow := (layoutOf P).init + 1
-      natGcd := (layoutOf P).init + 2, roots := rootsOf config P }) : Except String Rt.Lowered) = .ok lowered at accepted
-  cases hc : checkProgramAuto F bodies P borrows uniqs with
-  | false =>
-    simp only [hc, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
-      MonadExceptOf.throw, bind, Except.bind] at accepted
-    cases accepted
+  cases huse : useDeepStaticFree F bodies borrows uniqs with
   | true =>
-    simp only [hc, ↓reduceIte, pure, Except.pure, bind, Except.bind] at accepted
-    cases hs : Rt.checkSwitches P.base with
-    | error e => rw [hs] at accepted; cases accepted
-    | ok u =>
-      cases u
-      simp only [hs, Except.mapError] at accepted
-      cases hm : P.base.exports.head? with
-      | none => rw [hm] at accepted; cases accepted
-      | some main =>
-        simp only [hm] at accepted
-        cases hl : (layoutOf P).ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) with
-        | false =>
-          simp only [hl, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
-            MonadExceptOf.throw] at accepted
-          cases accepted
-        | true =>
-          simp only [hl, ↓reduceIte] at accepted
-          cases hp : consumeAll P with
-          | error e => rw [hp] at accepted; cases accepted
-          | ok pairs =>
-            simp only [hp] at accepted
-            cases hraw : Raw.rawOk P.raw (consumed P pairs)
-            · simp only [hraw, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
-                MonadExceptOf.throw] at accepted
-              cases accepted
-            simp only [hraw, ↓reduceIte] at accepted
-            cases hf : Rt.Lower.functions (tablesOf P pairs) (consumed P pairs)
-                (rootsOf config P) (List.range P.base.size) with
-            | error e => rw [hf] at accepted; cases accepted
-            | ok funcs =>
-              simp only [hf] at accepted
-              cases hcheck : (inlinedProgram (layoutOf P) funcs main).splitCriticalEdges.check with
-              | error e => rw [hcheck] at accepted; cases accepted
-              | ok u =>
-                cases u
-                simp only [hcheck, Except.ok.injEq] at accepted
-                subst lowered
-                exact ⟨main, pairs, funcs, rfl, rfl, rfl, rfl, rfl, hraw, hf,
-                  by simpa using (Rt.Proof.functions_spec hf).1, rfl, rfl, rfl, rfl, rfl, hcheck⟩
-
-theorem lowerAuto_eq_lower {config : Rt.Config} {F : Fir.Program}
-    {bodies : Src.NatMap Own.Plain.Code} {P : Program}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (h : checkProgram F bodies P borrows uniqs = true) :
-    Native.lowerAuto config F bodies P borrows uniqs =
-      Native.lower config F bodies P borrows uniqs := by
-  have ha : checkProgramAuto F bodies P borrows uniqs = true := checkProgramAuto_of_checkProgram h
-  unfold Native.lowerAuto Native.lower
-  rw [h, ha]
-  rfl
+    obtain ⟨main, pairs, funcs, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ :=
+      lowerAuto_parts_deep huse accepted
+    exact ⟨main, pairs, funcs, h1, h2, h3, h4, h5, h6, h7, h8, by simpa using h9, h10, h11, h12, h13, h14⟩
+  | false =>
+    have hlow : Native.lower config F bodies P borrows uniqs = .ok lowered := by
+      unfold Native.lowerAuto at accepted
+      cases hc : checkProgramAuto F bodies P borrows uniqs with
+      | false =>
+        simp only [hc, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
+          MonadExceptOf.throw, bind, Except.bind] at accepted
+        cases accepted
+      | true =>
+        simp only [hc, huse, Bool.false_eq_true, ↓reduceIte] at accepted
+        exact accepted
+    obtain ⟨main, pairs, funcs, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ :=
+      lower_parts hlow
+    exact ⟨main, pairs, funcs, checkProgramAuto_of_checkProgram h1, h2, h3, h4, h5, h6, h7, h8,
+      by simpa using h9, h10, h11, h12, h13, h14⟩
 
 theorem checked_source_bounds_deep {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
@@ -707,14 +819,74 @@ theorem lowerAuto_parts {config : Rt.Config} {F : Fir.Program}
       subst lowered
       exact ⟨original, rfl, rfl, hc⟩
 
-theorem lowerAuto_eq_lower {config : Rt.Config} {F : Fir.Program}
+theorem lowerAuto_eq_lower_of_not_deep {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (hno : useDeepStaticFree F bodies borrows uniqs = false)
     (h : checkProgram F bodies P borrows uniqs = true) :
     Public.lowerAuto config F bodies P borrows uniqs =
       Public.lower config F bodies P borrows uniqs := by
   unfold Public.lowerAuto Public.lower
-  rw [Native.Spec.lowerAuto_eq_lower h]
+  rw [Native.Spec.lowerAuto_eq_lower_of_not_deep hno h]
+
+private theorem rewriteProgram_get_lt (l : Native.Layout) (sites : DropDeep.ProgramSites)
+    (p : Lir.Program) {f : Nat} (hf : f < l.sourceCount) :
+    (StaticFree.rewriteProgram l sites p).funcs[f]? =
+      p.funcs[f]?.map (StaticFree.rewriteFunc l (sites.getD f {})) := by
+  unfold StaticFree.rewriteProgram
+  rw [Array.getElem?_mapIdx]
+  cases hp : p.funcs[f]? with
+  | none => rfl
+  | some F => simp [hf]
+
+private theorem rewriteProgram_get_ge (l : Native.Layout) (sites : DropDeep.ProgramSites)
+    (p : Lir.Program) {f : Nat} (hf : l.sourceCount ≤ f) :
+    (StaticFree.rewriteProgram l sites p).funcs[f]? = p.funcs[f]? := by
+  unfold StaticFree.rewriteProgram
+  rw [Array.getElem?_mapIdx]
+  cases hp : p.funcs[f]? with
+  | none => rfl
+  | some F => simp [Nat.not_lt.mpr hf]
+
+private theorem rawDeepBase_get_lt (l : Native.Layout) {funcs : List Lir.Func}
+    (hlen : funcs.length = l.sourceCount) (main : Nat) {f : Nat}
+    (hf : f < l.staticFreeBase) :
+    (rawDeepBaseProgram l funcs main).funcs[f]? = (rawProgram l funcs main).funcs[f]? := by
+  have hlenRaw : (funcs ++ wrappers l ++ procedures l ++
+      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ reuseProcs l).length =
+      l.staticFreeBase := by
+    simp only [List.length_append, List.length_cons, List.length_nil, hlen, wrappers_length,
+      procedures_length, reuseProcs, resetWrappers, resetUWrappers, reuseWrappers, reuseUWrappers,
+      List.length_map, List.length_zipIdx, Native.Layout.staticFreeBase, Native.Layout.init,
+      Native.Layout.incProc]
+    omega
+  simp only [rawDeepBaseProgram, rawProgram, ← Array.getElem?_toList]
+  exact List.getElem?_append_left (by omega)
+
+private theorem inlinedDeep_init (l : Native.Layout) (sites : DropDeep.ProgramSites)
+    {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount) (main : Nat) :
+    (inlinedDeepProgram l sites funcs main).funcs[l.init]? = some Rt.Procs.cxInit := by
+  have hge : l.sourceCount ≤ l.init := by
+    simp [Native.Layout.init, Native.Layout.incProc]; omega
+  have hle : l.init ≤ l.isUniqueProc := by simp [Native.Layout.isUniqueProc]
+  have hneDec : l.init ≠ l.decProc := by simp [Native.Layout.init, Native.Layout.decProc]; omega
+  have hnpInit : Prune.isPrunableDeadRuntime l l.init = false :=
+    Prune.isPrunableDeadRuntime_init l
+  have hnpSf : StaticFree.isPrunableStaticFree l l.init = false := by
+    unfold StaticFree.isPrunableStaticFree Native.Layout.staticFreeBase
+    rw [decide_eq_false_iff_not]; omega
+  have hltSf : l.init < l.staticFreeBase := by simp [Native.Layout.staticFreeBase]; omega
+  rw [inlinedDeepProgram,
+    StaticFree.pruneDeadStaticFree_get_not_prunable hnpSf,
+    Prune.pruneDeadRuntime_get_not_prunable hnpInit,
+    StaticFree.inlineProgram_get_ge l _ hge,
+    FastDec.install_get_ne _ _ hneDec,
+    InlineWrappers.inlineProgram_get_le hle,
+    Prune.pruneUnusedReuse_get_le hle,
+    Inline.inlineProgram_get_ge _ _ hge,
+    rawDeepProgram, rewriteProgram_get_ge l sites _ hge,
+    rawDeepBase_get_lt l hlen main hltSf]
+  exact raw_init (l := l) (funcs := funcs) hlen main
 
 theorem accepted_drop_auto {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Lowered}
@@ -735,20 +907,27 @@ theorem accepted_init_auto {config : Rt.Config} {F : Fir.Program}
     Native.Spec.lowerAuto_parts native
   have lookup : original.program.funcs[original.init]? = some Rt.Procs.cxInit := by
     rw [program, init]
-    have hge : (layoutOf P).sourceCount ≤ (layoutOf P).init := by
-      simp [layoutOf, Native.Layout.init, Native.Layout.incProc]; omega
-    have hinl : (inlinedProgram (layoutOf P) funcs main).funcs[(layoutOf P).init]? = some Rt.Procs.cxInit := by
-      have hle : (layoutOf P).init ≤ (layoutOf P).isUniqueProc := by
-        simp [Native.Layout.isUniqueProc]
-      have hneDec : (layoutOf P).init ≠ (layoutOf P).decProc := by
-        simp [Native.Layout.init, Native.Layout.decProc]; omega
-      have hnpInit : Prune.isPrunableDeadRuntime (layoutOf P) (layoutOf P).init = false :=
-        Prune.isPrunableDeadRuntime_init (layoutOf P)
-      rw [inlinedProgram, Prune.pruneDeadRuntime_get_not_prunable hnpInit,
-        FastDec.install_get_ne _ _ hneDec, InlineWrappers.inlineProgram_get_le hle,
-        Prune.pruneUnusedReuse_get_le hle, Inline.inlineProgram_get_ge _ _ hge]
-      exact raw_init (l := layoutOf P) (funcs := funcs) length main
-    simp only [Lir.Program.splitCriticalEdges_eq, Array.getElem?_map, hinl, Option.map_some, cxInit_split]
+    cases huse : useDeepStaticFree F bodies borrows uniqs with
+    | true =>
+      simp only [↓reduceIte]
+      have hinl := inlinedDeep_init (layoutOf P) (sitesAuto F bodies borrows uniqs) length main
+      simp only [Lir.Program.splitCriticalEdges_eq, Array.getElem?_map, hinl, Option.map_some, cxInit_split]
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      have hge : (layoutOf P).sourceCount ≤ (layoutOf P).init := by
+        simp [layoutOf, Native.Layout.init, Native.Layout.incProc]; omega
+      have hinl : (inlinedProgram (layoutOf P) funcs main).funcs[(layoutOf P).init]? = some Rt.Procs.cxInit := by
+        have hle : (layoutOf P).init ≤ (layoutOf P).isUniqueProc := by
+          simp [Native.Layout.isUniqueProc]
+        have hneDec : (layoutOf P).init ≠ (layoutOf P).decProc := by
+          simp [Native.Layout.init, Native.Layout.decProc]; omega
+        have hnpInit : Prune.isPrunableDeadRuntime (layoutOf P) (layoutOf P).init = false :=
+          Prune.isPrunableDeadRuntime_init (layoutOf P)
+        rw [inlinedProgram, Prune.pruneDeadRuntime_get_not_prunable hnpInit,
+          FastDec.install_get_ne _ _ hneDec, InlineWrappers.inlineProgram_get_le hle,
+          Prune.pruneUnusedReuse_get_le hle, Inline.inlineProgram_get_ge _ _ hge]
+        exact raw_init (l := layoutOf P) (funcs := funcs) length main
+      simp only [Lir.Program.splitCriticalEdges_eq, Array.getElem?_map, hinl, Option.map_some, cxInit_split]
   exact (assemble_existing original (layoutOf P) (Array.getElem?_eq_some_iff.mp lookup).1).trans lookup
 
 theorem initialize_heap_auto {config : Rt.Config} {F : Fir.Program}
@@ -780,10 +959,10 @@ private theorem consumed_params_auto {P : Cfg.Rc.Program} {layout : Native.Layou
       simpa only [List.head?_eq_getElem?] using first
     simp [Cfg.Fun.params, blocks, head]
 
-private theorem assembled_function_auto {original : Rt.Lowered} {layout : Native.Layout}
-    {functions : List Lir.Func} {main f : Nat} {function : Lir.Func}
-    (program : original.program = (inlinedProgram layout functions main).splitCriticalEdges)
-    (lookup : (inlinedProgram layout functions main).funcs[f]? = some function) :
+private theorem assembled_function_auto_of {original : Rt.Lowered} {layout : Native.Layout}
+    {p : Lir.Program} {f : Nat} {function : Lir.Func}
+    (program : original.program = p.splitCriticalEdges)
+    (lookup : p.funcs[f]? = some function) :
     (assemble original layout).runtime.program.funcs[f]? =
       some function.splitCriticalEdges := by
   have actual : original.program.funcs[f]? = some function.splitCriticalEdges := by
@@ -817,39 +996,75 @@ theorem public_root_auto {config : Rt.Config} {F : Fir.Program}
     change (rootsOf config P).lookup fn = some symbol at found
     simp only [Rt.Proof.convOf, found]
   obtain ⟨params, conv⟩ := Rt.Proof.function_params loweredFunction
+  have hlt : fn < (layoutOf P).sourceCount := range
+  have hle : fn ≤ (layoutOf P).isUniqueProc := by
+    simp [layoutOf, Native.Layout.isUniqueProc, Native.Layout.init, Native.Layout.incProc]; omega
+  have hneDec : fn ≠ (layoutOf P).decProc := by
+    simp [layoutOf, Native.Layout.decProc, Native.Layout.incProc]; omega
+  have hnpFn : Prune.isPrunableDeadRuntime (layoutOf P) fn = false := by
+    unfold Prune.isPrunableDeadRuntime
+    rw [decide_eq_false_iff_not]
+    simp only [layoutOf, Native.Layout.isUniqueProc, Native.Layout.init, Native.Layout.decProc,
+      Native.Layout.incProc]
+    intro hbad; rcases hbad with ⟨h1, _⟩ | h1 | ⟨h1, _⟩ | h1 <;> omega
   have raw : (rawProgram (layoutOf P) functions main).funcs[fn]? = some function :=
     (raw_source main fn (by omega)).trans functionLookup
-  have inlFn : (inlinedProgram (layoutOf P) functions main).funcs[fn]? =
-      some (Inline.inlineFunc (layoutOf P) function) := by
-    have hlt : fn < (layoutOf P).sourceCount := range
-    have hle : fn ≤ (layoutOf P).isUniqueProc := by
-      simp [layoutOf, Native.Layout.isUniqueProc, Native.Layout.init, Native.Layout.incProc]; omega
-    have hneDec : fn ≠ (layoutOf P).decProc := by
-      simp [layoutOf, Native.Layout.decProc, Native.Layout.incProc]; omega
-    have hnpFn : Prune.isPrunableDeadRuntime (layoutOf P) fn = false := by
-      unfold Prune.isPrunableDeadRuntime
-      rw [decide_eq_false_iff_not]
-      simp only [layoutOf, Native.Layout.isUniqueProc, Native.Layout.init, Native.Layout.decProc,
-        Native.Layout.incProc]
-      intro hbad; rcases hbad with ⟨h1, _⟩ | h1 | ⟨h1, _⟩ | h1 <;> omega
-    rw [inlinedProgram, Prune.pruneDeadRuntime_get_not_prunable hnpFn,
-      FastDec.install_get_ne _ _ hneDec,
-      InlineWrappers.inlineProgram_get_le hle,
-      Prune.pruneUnusedReuse_get_le hle,
-      Inline.inlineProgram_get_lt _ _ hlt, raw]; rfl
-  have final := assembled_function_auto program inlFn
-  refine ⟨fd, (Inline.inlineFunc (layoutOf P) function).splitCriticalEdges, fdLookup, final, ?_, ?_, ?_, ?_⟩
-  · exact (Rt.Proof.split_params_conv (Inline.inlineFunc (layoutOf P) function)).2.trans (conv.trans convention)
-  · rw [(Rt.Proof.split_params_conv (Inline.inlineFunc (layoutOf P) function)).1]
-    change function.params.length = fd.params.length
-    rw [params, consumed_params_auto consumed]
-  · change fn ≠ original.init
-    rw [init]; simp only [layoutOf, Native.Layout.init, Native.Layout.incProc]; omega
-  · change fn ≠ original.program.funcs.size
-    have splitLookup : original.program.funcs[fn]? =
-        some (Inline.inlineFunc (layoutOf P) function).splitCriticalEdges := by
-      rw [program]; simp [Lir.Program.splitCriticalEdges_eq, inlFn]
-    exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
+  cases huse : useDeepStaticFree F bodies borrows uniqs with
+  | true =>
+    simp only [huse, ↓reduceIte] at program
+    let sites := sitesAuto F bodies borrows uniqs
+    have hltSf : fn < (layoutOf P).staticFreeBase := by
+      simp [layoutOf, Native.Layout.staticFreeBase, Native.Layout.init, Native.Layout.incProc]; omega
+    have hnpSf : StaticFree.isPrunableStaticFree (layoutOf P) fn = false := by
+      simp [StaticFree.isPrunableStaticFree, decide_eq_false_iff_not]; omega
+    let targetFn := StaticFree.inlineFunc (layoutOf P)
+      (Inline.inlineFunc (layoutOf P) (StaticFree.rewriteFunc (layoutOf P) (sites.getD fn {}) function))
+    have inlFn : (inlinedDeepProgram (layoutOf P) sites functions main).funcs[fn]? = some targetFn := by
+      rw [inlinedDeepProgram,
+        StaticFree.pruneDeadStaticFree_get_not_prunable hnpSf,
+        Prune.pruneDeadRuntime_get_not_prunable hnpFn,
+        StaticFree.inlineProgram_get_lt (layoutOf P) _ hlt,
+        FastDec.install_get_ne _ _ hneDec,
+        InlineWrappers.inlineProgram_get_le hle,
+        Prune.pruneUnusedReuse_get_le hle,
+        Inline.inlineProgram_get_lt _ _ hlt,
+        rawDeepProgram, rewriteProgram_get_lt (layoutOf P) sites _ hlt,
+        rawDeepBase_get_lt (layoutOf P) length main hltSf, raw]
+      rfl
+    have final := assembled_function_auto_of (layout := layoutOf P) program inlFn
+    refine ⟨fd, targetFn.splitCriticalEdges, fdLookup, final, ?_, ?_, ?_, ?_⟩
+    · exact (Rt.Proof.split_params_conv targetFn).2.trans (conv.trans convention)
+    · rw [(Rt.Proof.split_params_conv targetFn).1]
+      change function.params.length = fd.params.length
+      rw [params, consumed_params_auto consumed]
+    · change fn ≠ original.init
+      rw [init]; simp only [layoutOf, Native.Layout.init, Native.Layout.incProc]; omega
+    · change fn ≠ original.program.funcs.size
+      have splitLookup : original.program.funcs[fn]? = some targetFn.splitCriticalEdges := by
+        rw [program]; simp [Lir.Program.splitCriticalEdges_eq, sites, inlFn]
+      exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
+  | false =>
+    simp only [huse, Bool.false_eq_true, ↓reduceIte] at program
+    have inlFn : (inlinedProgram (layoutOf P) functions main).funcs[fn]? =
+        some (Inline.inlineFunc (layoutOf P) function) := by
+      rw [inlinedProgram, Prune.pruneDeadRuntime_get_not_prunable hnpFn,
+        FastDec.install_get_ne _ _ hneDec,
+        InlineWrappers.inlineProgram_get_le hle,
+        Prune.pruneUnusedReuse_get_le hle,
+        Inline.inlineProgram_get_lt _ _ hlt, raw]; rfl
+    have final := assembled_function_auto_of (layout := layoutOf P) program inlFn
+    refine ⟨fd, (Inline.inlineFunc (layoutOf P) function).splitCriticalEdges, fdLookup, final, ?_, ?_, ?_, ?_⟩
+    · exact (Rt.Proof.split_params_conv (Inline.inlineFunc (layoutOf P) function)).2.trans (conv.trans convention)
+    · rw [(Rt.Proof.split_params_conv (Inline.inlineFunc (layoutOf P) function)).1]
+      change function.params.length = fd.params.length
+      rw [params, consumed_params_auto consumed]
+    · change fn ≠ original.init
+      rw [init]; simp only [layoutOf, Native.Layout.init, Native.Layout.incProc]; omega
+    · change fn ≠ original.program.funcs.size
+      have splitLookup : original.program.funcs[fn]? =
+          some (Inline.inlineFunc (layoutOf P) function).splitCriticalEdges := by
+        rw [program]; simp [Lir.Program.splitCriticalEdges_eq, inlFn]
+      exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
 
 theorem public_init_auto {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Lowered}
@@ -864,29 +1079,45 @@ theorem public_init_auto {config : Rt.Config} {F : Fir.Program}
   have raw := raw_init (l := layoutOf P) length main
   have hge : (layoutOf P).sourceCount ≤ (layoutOf P).init := by
     simp [layoutOf, Native.Layout.init, Native.Layout.incProc]; omega
-  have inlInit : (inlinedProgram (layoutOf P) functions main).funcs[(layoutOf P).init]? =
-      some Rt.Procs.cxInit := by
-    have hle : (layoutOf P).init ≤ (layoutOf P).isUniqueProc := by
-      simp [Native.Layout.isUniqueProc]
-    have hneDec : (layoutOf P).init ≠ (layoutOf P).decProc := by
-      simp [Native.Layout.init, Native.Layout.decProc]; omega
-    rw [inlinedProgram,
-      Prune.pruneDeadRuntime_get_not_prunable (Prune.isPrunableDeadRuntime_init _),
-      FastDec.install_get_ne _ _ hneDec,
-      InlineWrappers.inlineProgram_get_le hle,
-      Prune.pruneUnusedReuse_get_le hle,
-      Inline.inlineProgram_get_ge _ _ hge]
-    exact raw
-  have final := assembled_function_auto program inlInit
-  refine ⟨Rt.Procs.cxInit.splitCriticalEdges, ?_, ?_, ?_, ?_⟩
-  · change (assemble original (layoutOf P)).runtime.program.funcs[original.init]? = _
-    rw [init]; exact final
-  · exact (Rt.Proof.split_params_conv Rt.Procs.cxInit).2
-  · exact congrArg List.length (Rt.Proof.split_params_conv Rt.Procs.cxInit).1
-  · change original.init ≠ original.program.funcs.size
-    have splitLookup : original.program.funcs[(layoutOf P).init]? = some Rt.Procs.cxInit.splitCriticalEdges := by
-      rw [program]; simp [Lir.Program.splitCriticalEdges_eq, inlInit]
-    rw [init]; exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
+  cases huse : useDeepStaticFree F bodies borrows uniqs with
+  | true =>
+    simp only [huse, ↓reduceIte] at program
+    have inlInit := inlinedDeep_init (layoutOf P) (sitesAuto F bodies borrows uniqs) length main
+    have final := assembled_function_auto_of (layout := layoutOf P) program inlInit
+    refine ⟨Rt.Procs.cxInit.splitCriticalEdges, ?_, ?_, ?_, ?_⟩
+    · change (assemble original (layoutOf P)).runtime.program.funcs[original.init]? = _
+      rw [init]; exact final
+    · exact (Rt.Proof.split_params_conv Rt.Procs.cxInit).2
+    · exact congrArg List.length (Rt.Proof.split_params_conv Rt.Procs.cxInit).1
+    · change original.init ≠ original.program.funcs.size
+      have splitLookup : original.program.funcs[(layoutOf P).init]? = some Rt.Procs.cxInit.splitCriticalEdges := by
+        rw [program]; simp [Lir.Program.splitCriticalEdges_eq, inlInit]
+      rw [init]; exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
+  | false =>
+    simp only [huse, Bool.false_eq_true, ↓reduceIte] at program
+    have inlInit : (inlinedProgram (layoutOf P) functions main).funcs[(layoutOf P).init]? =
+        some Rt.Procs.cxInit := by
+      have hle : (layoutOf P).init ≤ (layoutOf P).isUniqueProc := by
+        simp [Native.Layout.isUniqueProc]
+      have hneDec : (layoutOf P).init ≠ (layoutOf P).decProc := by
+        simp [Native.Layout.init, Native.Layout.decProc]; omega
+      rw [inlinedProgram,
+        Prune.pruneDeadRuntime_get_not_prunable (Prune.isPrunableDeadRuntime_init _),
+        FastDec.install_get_ne _ _ hneDec,
+        InlineWrappers.inlineProgram_get_le hle,
+        Prune.pruneUnusedReuse_get_le hle,
+        Inline.inlineProgram_get_ge _ _ hge]
+      exact raw
+    have final := assembled_function_auto_of (layout := layoutOf P) program inlInit
+    refine ⟨Rt.Procs.cxInit.splitCriticalEdges, ?_, ?_, ?_, ?_⟩
+    · change (assemble original (layoutOf P)).runtime.program.funcs[original.init]? = _
+      rw [init]; exact final
+    · exact (Rt.Proof.split_params_conv Rt.Procs.cxInit).2
+    · exact congrArg List.length (Rt.Proof.split_params_conv Rt.Procs.cxInit).1
+    · change original.init ≠ original.program.funcs.size
+      have splitLookup : original.program.funcs[(layoutOf P).init]? = some Rt.Procs.cxInit.splitCriticalEdges := by
+        rw [program]; simp [Lir.Program.splitCriticalEdges_eq, inlInit]
+      rw [init]; exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
 
 theorem public_roots_auto {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Lowered}

@@ -5,6 +5,7 @@ import IxCC.Cfg.Rc.Scoped
 import IxCC.Cfg.Rc.Native
 import IxCC.Cfg.Rc.Public
 import IxCC.Cfg.Rc.ArrayPublic
+import IxCC.Cfg.Rc.StaticFree
 
 /-! # Auto-Dispatched RC Program Gate & Native Lowering (O2 Live Wiring)
 
@@ -13,7 +14,13 @@ shallow ownership checker (`Own.Plain.checkOwned`) OR the deep-uniqueness owners
 (`Own.Plain.checkDeepOwned`) via `Own.Plain.checkOwnedAuto`, without altering the
 `ixcc/own-plain/3` JSON certificate format, `RcRawCert`, or any existing `Cfg.Rc.checkProgram` /
 `Cfg.Rc.Public.lower` API or proof. Array-using programs (`F.hasArrPrim = true`) behave identically
-to the existing path. -/
+to the existing path.
+
+When `useDeepStaticFree` holds (array-free programs accepted by `Own.Plain.checkDeepOwned` under
+`Own.Plain.inferDeepAuto`), `Native.lowerAuto` lowers `dun`-proved `.dec`, `.dropSlot`, and `dun`
+static-unique `.reset` dead-field drops through count-free static-free procedures (`freeDeep`,
+`freeLeaf`, `resetDWrapper`), inlines them (`StaticFree.inlineProgram`), and prunes unused
+static-free runtime procedures (`StaticFree.pruneDeadStaticFree`). -/
 
 set_option autoImplicit false
 
@@ -33,61 +40,78 @@ def checkScopedProgramAuto (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code
     (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
   checkProgramAuto F bodies P borrows uniqs && programNames F bodies && sourceDense F
 
+/-- Whether an array-free program is eligible for deep-uniqueness count-free static-free lowering. -/
+def useDeepStaticFree (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
+  !Own.Plain.firHasArrPrim F &&
+    Own.Plain.programDomain F &&
+    let (duns, jUniqsMap, jDunsMap) := Own.Plain.inferDeepAuto F bodies borrows uniqs
+    Own.Plain.checkDeepOwned F bodies borrows uniqs duns jUniqsMap jDunsMap
+
 namespace Native
 
 /-- Native RC lowering accepting any program admitted by `checkProgramAuto` (shallow `checkOwned`
-or array-free deep-uniqueness `checkDeepOwned`). Exact mirror of `Native.lower`. -/
+or array-free deep-uniqueness `checkDeepOwned`). When `useDeepStaticFree` holds, emits count-free
+static-free lowering for `dun`-proved `.dec`, `.dropSlot`, and `dun` static-unique `.reset`. -/
 def lowerAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf) : Except String Rt.Lowered := do
   unless checkProgramAuto F bodies P borrows uniqs do throw "unchecked RC Cfg candidate"
-  (Rt.checkSwitches P.base).mapError (·.render)
-  let some main := P.base.exports.head? | throw "no exports"
-  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
-  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
-    throw "constructor table has a layout the counted heap does not allocate"
-  let pairs ← (List.range P.base.size).mapM fun f => do
-    let some fd := P.base.fun? f | throw "missing admitted source function"
-    let lowered ← consumeFunction P l fd
-    pure (f, lowered)
-  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
-  unless Raw.rawOk P.raw consumed do
-    throw "the raw word layout fails the native flow check"
-  let named := P.base.exports.zipIdx.map fun (f, i) =>
-    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
-  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
-  let tables := Raw.rawTables P.raw consumed { Rt.Lower.tables consumed with natPow := l.init + 1, natGcd := l.init + 2 }
-  let funcs ← (Rt.Lower.functions tables consumed roots (List.range P.base.size)).mapError Rt.Error.render
-  let wrappers := [incrementWrapper l.incProc, decrementWrapper l.decProc] ++
-    l.ctors.zipIdx.map (fun (c, i) => allocationWrapper (l.allocProc i) c.arity)
-  let procedures := [Rt.Rc.Procs.inc, Rt.Rc.Gen.dec] ++
-    l.ctors.map (fun c => Rt.Rc.Gen.alloc (Rt.Rc.CellLayout.ofFields c.arity c.tag))
-  let resetWrappers := l.ctors.map fun c =>
-    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
-    mkResetWrapper l.isUniqueProc l.incProc l.decProc lay (lay.cls?.getD 0)
-  let resetUWrappers := l.ctors.map fun c =>
-    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
-    mkResetUWrapper l.decProc lay (lay.cls?.getD 0)
-  let reuseWrappers := l.ctors.zipIdx.map fun (c, i) =>
-    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
-    mkReuseWrapper (l.allocProc i) lay (lay.cls?.getD 0)
-  let reuseUWrappers := l.ctors.map fun c =>
-    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
-    mkReuseUWrapper lay (lay.cls?.getD 0)
-  let reuseProcs := [Rt.Rc.Gen.isUnique] ++ resetWrappers ++ resetUWrappers ++
-    reuseWrappers ++ reuseUWrappers
-  let raw : Lir.Program := { funcs := (funcs ++ wrappers ++ procedures ++
-    [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ reuseProcs).toArray, main }
-  let program : Lir.Program :=
-    (Prune.pruneDeadRuntime l (FastDec.install l (InlineWrappers.inlineProgram l
-      (Prune.pruneUnusedReuse l (Inline.inlineProgram l raw))))).splitCriticalEdges
-  program.check
-  return {
-    program
-    init := l.init
-    natPow := l.init + 1
-    natGcd := l.init + 2
-    roots }
+  if useDeepStaticFree F bodies borrows uniqs then
+    (Rt.checkSwitches P.base).mapError (·.render)
+    let some main := P.base.exports.head? | throw "no exports"
+    let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+    unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
+      throw "constructor table has a layout the counted heap does not allocate"
+    let (duns, jUniqsMap, jDunsMap) := Own.Plain.inferDeepAuto F bodies borrows uniqs
+    let sites := DropDeep.collectProgram F bodies borrows uniqs duns jUniqsMap jDunsMap
+    let pairs ← (List.range P.base.size).mapM fun f => do
+      let some fd := P.base.fun? f | throw "missing admitted source function"
+      let lowered ← consumeFunction P l fd
+      pure (f, lowered)
+    let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+    unless Raw.rawOk P.raw consumed do
+      throw "the raw word layout fails the native flow check"
+    let named := P.base.exports.zipIdx.map fun (f, i) =>
+      (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
+    let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
+    let tables := Raw.rawTables P.raw consumed { Rt.Lower.tables consumed with natPow := l.init + 1, natGcd := l.init + 2 }
+    let funcs ← (Rt.Lower.functions tables consumed roots (List.range P.base.size)).mapError Rt.Error.render
+    let wrappers := [incrementWrapper l.incProc, decrementWrapper l.decProc] ++
+      l.ctors.zipIdx.map (fun (c, i) => allocationWrapper (l.allocProc i) c.arity)
+    let procedures := [Rt.Rc.Procs.inc, Rt.Rc.Gen.dec] ++
+      l.ctors.map (fun c => Rt.Rc.Gen.alloc (Rt.Rc.CellLayout.ofFields c.arity c.tag))
+    let resetWrappers := l.ctors.map fun c =>
+      let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+      mkResetWrapper l.isUniqueProc l.incProc l.decProc lay (lay.cls?.getD 0)
+    let resetUWrappers := l.ctors.map fun c =>
+      let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+      mkResetUWrapper l.decProc lay (lay.cls?.getD 0)
+    let reuseWrappers := l.ctors.zipIdx.map fun (c, i) =>
+      let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+      mkReuseWrapper (l.allocProc i) lay (lay.cls?.getD 0)
+    let reuseUWrappers := l.ctors.map fun c =>
+      let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+      mkReuseUWrapper lay (lay.cls?.getD 0)
+    let reuseProcs := [Rt.Rc.Gen.isUnique] ++ resetWrappers ++ resetUWrappers ++
+      reuseWrappers ++ reuseUWrappers
+    let raw : Lir.Program := StaticFree.rewriteProgram l sites
+      { funcs := (funcs ++ wrappers ++ procedures ++
+          [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ reuseProcs ++
+          staticFreeProcs l).toArray, main }
+    let program : Lir.Program :=
+      (StaticFree.pruneDeadStaticFree l (Prune.pruneDeadRuntime l
+        (StaticFree.inlineProgram l (FastDec.install l (InlineWrappers.inlineProgram l
+          (Prune.pruneUnusedReuse l (Inline.inlineProgram l raw))))))).splitCriticalEdges
+    program.check
+    return {
+      program
+      init := l.init
+      natPow := l.init + 1
+      natGcd := l.init + 2
+      roots }
+  else
+    Native.lower config F bodies P borrows uniqs
 
 end Native
 
@@ -107,8 +131,8 @@ def lowerAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Pl
 
 /-- Unified certified plain-RC public lowering with O2 deep-uniqueness support:
 * array-using programs (`F.hasArrPrim = true`) run the exact unchanged `ArrayPublic.lower`;
-* array-free programs run `Public.lowerAuto` (identical to `Public.lower` whenever `checkOwned`
-  accepts, and also admitting `checkDeepOwned` static-unique `resetU`/`reuseU` certificates). -/
+* array-free programs run `Public.lowerAuto` (using count-free static-free lowering whenever
+  `useDeepStaticFree` holds, and otherwise falling back identically to `Public.lower`). -/
 def lowerUnifiedAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)

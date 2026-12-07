@@ -387,31 +387,162 @@ private theorem fails_prefix_res_deep {α β : Type} {step : α → Sem.Step α 
   let ⟨c', t, r, ht, hr⟩ := hf
   ⟨c + c', t, r, h.trans ht, hr⟩
 
+private theorem promoteResetFieldsDun_pbrw {Γ0 : DeepCtx} {x : Fir.Var} {key : Key.CtorKey}
+    {xIsDun : Bool} :
+    ∀ (fs : List (Option Fir.Var)) {j : Nat} {Γ Γ' : DeepCtx},
+      DeepCtx.promoteResetFieldsDun Γ0 x key xIsDun j fs Γ = .ok Γ' →
+      Γ'.ctx.pbrw = Γ.ctx.pbrw
+  | [], _, _, _, h => by simp only [DeepCtx.promoteResetFieldsDun, Except.ok.injEq] at h; rw [h]
+  | none :: rest, _, _, _, h => promoteResetFieldsDun_pbrw rest h
+  | some v :: rest, j, Γ, _, h => by
+    unfold DeepCtx.promoteResetFieldsDun at h
+    simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+    cases h1 : (v == x) with
+    | true => simp [h1] at h
+    | false =>
+      simp only [h1, Bool.false_eq_true, ↓reduceIte] at h
+      cases h2 : (Γ0.ctx.projOf.get? v == some (x, key, j)) with
+      | false => simp [h2] at h
+      | true =>
+        simp only [h2, ↓reduceIte] at h
+        cases h3 : Γ0.ctx.avail v with
+        | false => simp [h3] at h
+        | true =>
+          simp only [h3, ↓reduceIte] at h
+          have ih := promoteResetFieldsDun_pbrw rest h
+          refine ih.trans ?_
+          cases Γ.ctx.isImm v with
+          | true => rfl
+          | false => cases (xIsDun && (Γ.ctx.tokens v == 0) && !Γ.ctx.isPbrw v) <;> rfl
+
+private theorem deepReset_pbrw {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {s : Nat}
+    {x : Fir.Var} {ctor : Fir.CtorInfo} {fields : List (Option Fir.Var)} {uniq : Bool}
+    {known : Lam.Known} (h : Γ.reset ctors s x ctor fields uniq known = .ok Γ') :
+    Γ'.ctx.pbrw = Γ.ctx.pbrw := by
+  unfold DeepCtx.reset at h
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  cases hct : (Fir.CtorInfo.ofKey ctors ctor.key == some ctor) with
+  | false => simp [hct] at h
+  | true =>
+    simp only [hct, ↓reduceIte] at h
+    cases hnat : (known.natZero == some ctor.key || known.natSucc == some ctor.key) with
+    | true => simp [hnat] at h
+    | false =>
+      simp only [hnat, Bool.false_eq_true, ↓reduceIte] at h
+      cases hvc : Own.Plain.Ctx.validReuseCtor ctor with
+      | none => simp [hvc] at h
+      | some cls =>
+        simp only [hvc] at h
+        cases hs : Γ.ctx.rset.contains s with
+        | true => simp [hs] at h
+        | false =>
+          simp only [hs, Bool.false_eq_true, ↓reduceIte] at h
+          cases hco : (Γ.ctx.ctorOf.get? x == some ctor.key) with
+          | false => simp [hco] at h
+          | true =>
+            simp only [hco, ↓reduceIte] at h
+            cases hfl : (fields.length == ctor.arity) with
+            | false => simp [hfl] at h
+            | true =>
+              simp only [hfl, ↓reduceIte] at h
+              cases himm : Γ.ctx.isImm x with
+              | true => simp [himm] at h
+              | false =>
+                simp only [himm, Bool.false_eq_true, ↓reduceIte] at h
+                cases huq : (uniq && !Γ.ctx.isUniq x) with
+                | true => simp [huq] at h
+                | false =>
+                  simp only [huq, Bool.false_eq_true, ↓reduceIte] at h
+                  cases ht : Γ.take x with
+                  | error _ => simp [ht] at h
+                  | ok Γ₁ =>
+                    simp only [ht] at h
+                    obtain ⟨htc, _, _⟩ := DeepCtx.take_ctx ht
+                    cases hprom : DeepCtx.promoteResetFieldsDun Γ x ctor.key (Γ.isDun x) 0 fields Γ₁ with
+                    | error _ => simp [hprom] at h
+                    | ok Γ₂ =>
+                      simp only [hprom, Except.ok.injEq] at h
+                      rw [← h]
+                      exact (promoteResetFieldsDun_pbrw fields hprom).trans (Own.Plain.Ctx.take_weaker htc).pbrw
+
+private theorem rewriteStmt_reuse_eq (l : Layout) (fs : DropDeep.FunSites)
+    {x ci : Nat} {uniq : Bool} {as : List Lir.Arg} :
+    StaticFree.rewriteStmt l fs (.call [x] (if uniq then l.reuseUWrapper ci else l.reuseWrapper ci) as) =
+      .call [x] (if uniq then l.reuseUWrapper ci else l.reuseWrapper ci) as := by
+  have hneDec : (if uniq then l.reuseUWrapper ci else l.reuseWrapper ci) ≠ l.decWrapper := by
+    cases uniq <;>
+      simp only [↓reduceIte, Bool.false_eq_true, Layout.reuseUWrapper, Layout.reuseWrapper,
+        Layout.decWrapper, Layout.init, Layout.incProc] <;> omega
+  have hgeU : l.resetUWrapper l.ctors.length ≤ (if uniq then l.reuseUWrapper ci else l.reuseWrapper ci) := by
+    cases uniq <;>
+      simp only [↓reduceIte, Bool.false_eq_true, Layout.reuseUWrapper, Layout.reuseWrapper,
+        Layout.resetUWrapper, Layout.init, Layout.incProc] <;> omega
+  unfold StaticFree.rewriteStmt
+  cases as with
+  | nil => rfl
+  | cons a1 rest =>
+    cases rest with
+    | nil =>
+      cases a1 with
+      | v _ => simp [hneDec]
+      | imm _ => rfl
+    | cons a2 rest2 =>
+      cases rest2 with
+      | nil =>
+        cases a1 with
+        | imm _ => rfl
+        | v _ =>
+          cases a2 with
+          | v _ => rfl
+          | imm _ =>
+            have hbf : (decide (l.resetUWrapper 0 ≤ (if uniq then l.reuseUWrapper ci else l.reuseWrapper ci)) &&
+                decide ((if uniq then l.reuseUWrapper ci else l.reuseWrapper ci) < l.resetUWrapper l.ctors.length)) = false := by
+              rw [Bool.and_eq_false_iff]; simp only [decide_eq_false_iff_not]; exact .inr (by omega)
+            simp [hbf]
+      | cons _ _ => cases a1 <;> cases a2 <;> rfl
+
+private theorem rewriteStmt_reset_false_eq (l : Layout) (fs : DropDeep.FunSites)
+    {slotReg x ci : Nat} {maskWord : Lir.Word} (hci : ci < l.ctors.length) :
+    StaticFree.rewriteStmt l fs (.call [slotReg] (l.resetWrapper ci) [.v x, .imm maskWord]) =
+      .call [slotReg] (l.resetWrapper ci) [.v x, .imm maskWord] := by
+  unfold StaticFree.rewriteStmt
+  have hbf : (decide (l.resetUWrapper 0 ≤ l.resetWrapper ci) &&
+      decide (l.resetWrapper ci < l.resetUWrapper l.ctors.length)) = false := by
+    rw [Bool.and_eq_false_iff]; simp only [decide_eq_false_iff_not]
+    exact .inl (by simp only [Layout.resetUWrapper, Layout.resetWrapper, Layout.init, Layout.incProc]; omega)
+  simp [hbf]
+
 section
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
   {uniqs : Own.Plain.UniqSigs} {duns : Own.Plain.DunSigs}
   {jUniqsMap : Src.NatMap Own.Plain.JUniq} {jDunsMap : Src.NatMap Own.Plain.JDun}
+  {sites : DropDeep.ProgramSites}
 
-/-- **Drop a reset slot** (`.dropSlot s k`) under `DeepOwnedState`. -/
+/-- **Drop a reset slot** (`.dropSlot s k`) under `DeepOwnedState`:
+* when `sites` classifies `sourceFunction.vars + s` as `.freeLeaf`, executes count-free
+  `Rt.Rc.Gen.freeLeaf` (zero live-cell refcount reads/writes, 0 charges);
+* when `sites` leaves it `.dynamic`, executes standard `decrementWrapper` → `Rt.Rc.Gen.dec`. -/
 theorem deep_physical_dropSlot
     (admission : DeepCodeAdmission F bodies P config pairs functions borrows uniqs duns
       jUniqsMap jDunsMap)
     {s : Nat} {k : Own.Plain.Code}
-    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns) :
+    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns sites) :
     DeepPhysicalCode F P config pairs main clock sourceJoins (.dropSlot s k)
-      borrows bodies uniqs duns := by
+      borrows bodies uniqs duns sites := by
   intro H addresses external retUniq retDun iso rslots slotVals jUniqs jDuns live Γ Δ sourceEnv
     ownedEnv roots lex ownedJoins sourceFunction function source target memory context base bump
     limit regionBytes slots lists callers sourceLookup before heap
   obtain ⟨Γ', hdrop, typed⟩ := Own.Plain.checkDeepCode_dropSlot before.typed
   obtain ⟨hdropC, _⟩ := Own.Plain.DeepCtx.dropSlot_ctx hdrop
   obtain ⟨hscont, hΓ'eq⟩ := dropSlot_inv_deep hdropC
+  have hpbrwEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by rw [hΓ'eq]; rfl
   obtain ⟨sv, H', slotVals', hsv, hev, state, hreach, hiso⟩ :=
     Own.Plain.deep_dropSlot_step before.owned hdrop
-  obtain ⟨fd, scope, params, acc, nextB, first, lo, slotBase, lookup, range, layout, cursor,
+  obtain ⟨fd, scope, params, acc, nextB, first, lo, lookup, range, layout, cursor,
     sub, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := before.layout
+  let slotBase := sourceFunction.vars
   have head : source.rest = marker P.base.size first (.dec (slotBase + s)) ::
       Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) := by
     simpa only [skeleton, Cfg.Proof.spine, markerRhs_eq] using cursor
@@ -424,44 +555,26 @@ theorem deep_physical_dropSlot
       member (reserved_marker P.base.size first (.dec (slotBase + s)))
       (decode_marker P.base.size first (.dec (slotBase + s)))).1
   have frameLookup : source.env.get? (slotBase + s) = some sv := slotSub s sv hsv
+  have hsrcLt : source.fn < P.base.size := consumed_lookup_lt admission.consuming before.frame.lookup
   have consuming : consume P (layoutOf P) (marker P.base.size first (.dec (slotBase + s))) =
       .ok (.bind first (.fir (.call (P.base.size + 1) [.var (slotBase + s)]))) :=
     IxCC.Cfg.Rc.Proof.Physical.Bridge.consume_decrement P (layoutOf P) first (slotBase + s)
   have outside : P.base.size ≤ P.base.size + 1 := Nat.le_add_right _ 1
-  have noRaw := before.frame.cursor.noRaw head consuming admission.rawOk
-    (consumed_lookup_lt admission.consuming before.frame.lookup) (rawFnInstr_runtime outside)
+  have noRaw := before.frame.cursor.noRaw head consuming admission.rawOk hsrcLt
+    (rawFnInstr_runtime outside)
   have liveOperand : ¬ Rt.Proof.Fused (tablesOf P pairs) function (slotBase + s) :=
     consumed_call_live before.frame.cursor head consuming before.frame.lookup (.var (slotBase + s))
       (by simp) (slotBase + s) rfl
   obtain ⟨svWord, hsvWord, hreg⟩ := (before.frame.fused noRaw).word frameLookup liveOperand
-  let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
-  rcases before.frame.cursor.call head consuming memory context callers with success | failure
+  let lp := Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main
+  rcases Public.Spec.deepStage_cursor_call (sites := sites) hsrcLt before.frame.cursor head
+      consuming memory context callers with success | failure
   · obtain ⟨operands, nativeFunction, block, lowered, functionLookup, blockLookupLir,
-      position, statement, continuation⟩ := success
+      position, stmtRaw, continuation⟩ := success
     have operandsKnown : Rt.Lower.operands source.fn [.var (slotBase + s)] =
         .ok (some [.v (slotBase + s)]) := rfl
     rw [operandsAt_runtime admission.consuming outside, operandsKnown] at lowered
     cases lowered
-    obtain ⟨wrapLookup, decLookup⟩ :=
-      source_stage_decrement_runtime P (Public.Spec.rawSource config P pairs) main
-    let cont : Lir.Frame := { target with pos := target.pos + 1, dsts := [first] }
-    have henterWrap : Lir.enter lp (P.base.size + 1) [svWord] =
-        some { fn := P.base.size + 1, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 svWord } := by
-      simp [Lir.enter, lp, wrapLookup, decrementWrapper, Lir.bindParams]
-    have hcallWrap := Lir.step_call (p := lp) (mem := memory) (ctx := context) (rest := callers)
-      (fr := target) functionLookup blockLookupLir position statement
-      (vs := [svWord]) (by simp [Lir.evalArgs, Lir.Arg.eval, hreg]) henterWrap
-    have henterDec : Lir.enter lp (layoutOf P).decProc [svWord] =
-        some { fn := (layoutOf P).decProc, label := 0, pos := 0, env := Gen.decEnv svWord } := by
-      simp [Lir.enter, lp, decLookup, Gen.dec, Lir.bindParams, Gen.decEnv]
-    let wrapAfterDec : Lir.Frame :=
-      { fn := P.base.size + 1, label := 0, pos := 1, env := ({} : Lir.Env).insert 0 svWord, dsts := [] }
-    have hwrapBlk0 : (decrementWrapper (layoutOf P).decProc).blocks[0]? =
-        some { body := #[.call [] (layoutOf P).decProc [.v 0]], term := .ret [.imm 1] } := rfl
-    have hcallDec := Lir.step_call (p := lp) (mem := memory) (ctx := context) (rest := cont :: callers)
-      (fr := { fn := P.base.size + 1, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 svWord })
-      wrapLookup hwrapBlk0 (by simp) rfl (vs := [svWord])
-      (by simp [Lir.evalArgs, Lir.Arg.eval]) henterDec
     have hsrSlots := slotVals_erase_sameRefs_deep before.owned.flat.slotRoots state.flat.slotRoots
       hsv hscont (by rw [hΓ'eq])
     have hsrAll : Own.Plain.SameRefs (roots ++ slotVals) (sv :: (roots ++ slotVals')) := by
@@ -473,60 +586,161 @@ theorem deep_physical_dropSlot
           fun k => holdRoots external (roots ++ slotVals') k + refsIn k [sv] := by
         funext k; have h1 := hsrAll k; simp only [holdRoots, refsIn] at h1 ⊢; omega
       rw [← heq]; exact heap.ready
-    obtain ⟨H₂, mem', slots', lists', chDec, hda, hready', hdecTrace⟩ :=
-      hreadySplit.release_caller_ready svWord hsvWord lp (layoutOf P).decProc decLookup
-        wrapAfterDec (cont :: callers) rfl
-    have hHeq : H' = H₂ := by
-      simp only [Own.Plain.evalDropVal, hda, Sem.Result.ofOption, Sem.Result.ok.injEq] at hev
-      exact hev.symm
-    subst hHeq
-    have hretWrap := Lir.step_ret_caller (p := lp) (vals := [1]) (ρ := target.env.insert first 1)
-      (mem := mem') (ctx := context) (fr := wrapAfterDec) (caller := cont) (rest' := callers)
-      wrapLookup hwrapBlk0 (by simp [wrapAfterDec]) rfl
-      (by simp [Lir.evalArgs, Lir.Arg.eval]) (by simp [cont, Lir.bindParams])
-    have htrace : Sem.Star (Lir.semStep lp)
-        { mem := memory, ctx := context, stack := target :: callers } (1 + (1 + chDec))
-        { mem := mem', ctx := context,
-          stack := { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] } :: callers } := by
-      have hjoin := (Sem.Star.single (Lir.semStep_next.mpr hcallWrap)).trans
-        ((Sem.Star.single (Lir.semStep_next.mpr hcallDec)).trans
-          (hdecTrace.trans (Sem.Star.single (Lir.semStep_next.mpr hretWrap))))
-      simpa [cont, wrapAfterDec, Nat.add_assoc] using hjoin
-    have hsize : H'.size = H.size := dropAll_size H [sv] hda
-    have hbalSplit : Balance H (holdRoots external (roots ++ slotVals')) [sv] :=
-      balance_hold.mp (hsrAll.balance before.owned.flat.counts)
-    have hok' : HeapOk H' := by
-      obtain ⟨H₃, hda₃, _, hok₃⟩ := dropAll_heapOk H [sv] hbalSplit heap.ordered
-      rw [hda] at hda₃; cases hda₃; exact hok₃
-    have heap' : HeapState P pairs H' addresses mem' external (roots ++ slotVals')
-        context base bump limit regionBytes slots' lists' :=
-      ⟨hready', hok', heap.compatible.dropAll H [sv] hda, heap.extent⟩
-    have afterLayout : At F P
-        { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
-        ownedEnv ownedJoins k (rslots.erase s) :=
-      ⟨fd, scope, params, marker P.base.size first (.dec (slotBase + s)) :: acc, nextB, first + 1,
-        lo, slotBase, lookup, range, impl_after_dropSlot layout, rfl, sub, below, loSlot,
-        slotSub.erase s, scopedNames, vb, rc, joins⟩
-    have activation : DeepActivation F P pairs lp H' addresses external live Γ' Δ
-        sourceEnv ownedEnv roots lex sourceJoins ownedJoins k
-        (funcFirst bodies source.fn sourceFunction) function
-        { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
-        { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] }
-        borrows uniqs duns retUniq retDun iso (rslots.erase s) slotVals' jUniqs jDuns
-        (!Own.Plain.mapHasEnsureUnique bodies) :=
-      ⟨state, typed, afterLayout,
-        ⟨before.frame.lookup, continuation.withEnvs source.env (target.env.insert first 1) [],
-          ((before.frame.fused noRaw).marker markerBound 1).ofFused, RawWords.of_noRaw noRaw,
-          by rw [hsize]; exact before.frame.bounded, before.frame.compatible⟩,
-        before.scope, rfl,
-        consumed_call_done before.frame.lookup before.frame.cursor head consuming source.env⟩
-    have history : HeapHistory H.size addresses H'.size addresses := ⟨by omega, fun _ _ => rfl⟩
-    exact DeepResultAt.prefix htrace hreach hiso history (by omega)
-      (next H' addresses external retUniq retDun iso (rslots.erase s) slotVals' jUniqs jDuns
-        live Γ' Δ sourceEnv ownedEnv roots lex ownedJoins sourceFunction function
-        { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
-        { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] }
-        mem' context base bump limit regionBytes slots' lists' callers sourceLookup activation heap')
+    let cont : Lir.Frame := { target with pos := target.pos + 1, dsts := [first] }
+    have hfinish : ∀ (mem' : X86.Memory) (slots' : List Slot) (lists' : Nat → List Lir.Word)
+        (cost : Nat),
+        dropAll H [sv] = some H' →
+        Gen.AllocatorReady maxClass H' addresses mem' (holdRoots external (roots ++ slotVals'))
+          context base bump limit slots' lists' →
+        Sem.Star (Lir.semStep lp)
+          { mem := memory, ctx := context, stack := target :: callers } cost
+          { mem := mem', ctx := context,
+            stack := { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] } :: callers } →
+        DeepResultAt P pairs lp H addresses external context base limit regionBytes clock
+          { mem := memory, ctx := context, stack := target :: callers } callers
+          (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode k))
+          F.ctors retUniq retDun iso (!Own.Plain.mapHasEnsureUnique bodies) := by
+      intro mem' slots' lists' cost hda hready' htrace
+      have hsize : H'.size = H.size := dropAll_size H [sv] hda
+      have hbalSplit : Balance H (holdRoots external (roots ++ slotVals')) [sv] :=
+        balance_hold.mp (hsrAll.balance before.owned.flat.counts)
+      have hok' : HeapOk H' := by
+        obtain ⟨H₃, hda₃, _, hok₃⟩ := dropAll_heapOk H [sv] hbalSplit heap.ordered
+        rw [hda] at hda₃; cases hda₃; exact hok₃
+      have heap' : HeapState P pairs H' addresses mem' external (roots ++ slotVals')
+          context base bump limit regionBytes slots' lists' :=
+        ⟨hready', hok', heap.compatible.dropAll H [sv] hda, heap.extent⟩
+      have afterLayout : AtSlot slotBase F P
+          { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
+          ownedEnv ownedJoins k (rslots.erase s) :=
+        ⟨fd, scope, params, marker P.base.size first (.dec (slotBase + s)) :: acc, nextB, first + 1,
+          lo, lookup, range, impl_after_dropSlot layout, rfl, sub, below, loSlot,
+          slotSub.erase s, scopedNames, vb, rc, joins⟩
+      have activation : DeepActivation F P pairs
+          (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H' addresses external
+          live Γ' Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins k
+          (funcFirst bodies source.fn sourceFunction) function
+          { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
+          { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] }
+          borrows uniqs duns retUniq retDun iso (rslots.erase s) slotVals' jUniqs jDuns
+          (!Own.Plain.mapHasEnsureUnique bodies) slotBase (sites.getD source.fn {}) :=
+        ⟨state, typed, afterLayout,
+          ⟨before.frame.lookup, continuation.withEnvs source.env (target.env.insert first 1) [],
+            ((before.frame.fused noRaw).marker markerBound 1).ofFused, RawWords.of_noRaw noRaw,
+            by rw [hsize]; exact before.frame.bounded, before.frame.compatible⟩,
+          before.scope, rfl,
+          consumed_call_done before.frame.lookup before.frame.cursor head consuming source.env,
+          before.sitesOk.2 Γ' hdrop, hpbrwEq ▸ before.sitesStack⟩
+      have history : HeapHistory H.size addresses H'.size addresses := ⟨by omega, fun _ _ => rfl⟩
+      exact DeepResultAt.prefix htrace hreach hiso history (by omega)
+        (next H' addresses external retUniq retDun iso (rslots.erase s) slotVals' jUniqs jDuns
+          live Γ' Δ sourceEnv ownedEnv roots lex ownedJoins sourceFunction function
+          { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
+          { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] }
+          mem' context base bump limit regionBytes slots' lists' callers sourceLookup activation heap')
+    have hdecBranch :
+        block.body[target.pos]'position = .call [first] (P.base.size + 1) [.v (slotBase + s)] →
+        DeepResultAt P pairs lp H addresses external context base limit regionBytes clock
+          { mem := memory, ctx := context, stack := target :: callers } callers
+          (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode k))
+          F.ctors retUniq retDun iso (!Own.Plain.mapHasEnsureUnique bodies) := by
+      intro statement
+      obtain ⟨wrapLookup, decLookup⟩ :=
+        Public.Spec.deepStage_decrement_runtime P sites (Public.Spec.rawSource config P pairs) main
+      have henterWrap : Lir.enter lp (P.base.size + 1) [svWord] =
+          some { fn := P.base.size + 1, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 svWord } := by
+        simp [Lir.enter, lp, wrapLookup, decrementWrapper, Lir.bindParams]
+      have hcallWrap := Lir.step_call (p := lp) (mem := memory) (ctx := context) (rest := callers)
+        (fr := target) functionLookup blockLookupLir position statement
+        (vs := [svWord]) (by simp [Lir.evalArgs, Lir.Arg.eval, hreg]) henterWrap
+      have henterDec : Lir.enter lp (layoutOf P).decProc [svWord] =
+          some { fn := (layoutOf P).decProc, label := 0, pos := 0, env := Gen.decEnv svWord } := by
+        simp [Lir.enter, lp, decLookup, Gen.dec, Lir.bindParams, Gen.decEnv]
+      let wrapAfterDec : Lir.Frame :=
+        { fn := P.base.size + 1, label := 0, pos := 1, env := ({} : Lir.Env).insert 0 svWord, dsts := [] }
+      have hwrapBlk0 : (decrementWrapper (layoutOf P).decProc).blocks[0]? =
+          some { body := #[.call [] (layoutOf P).decProc [.v 0]], term := .ret [.imm 1] } := rfl
+      have hcallDec := Lir.step_call (p := lp) (mem := memory) (ctx := context) (rest := cont :: callers)
+        (fr := { fn := P.base.size + 1, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 svWord })
+        wrapLookup hwrapBlk0 (by simp) rfl (vs := [svWord])
+        (by simp [Lir.evalArgs, Lir.Arg.eval]) henterDec
+      obtain ⟨H₂, mem', slots', lists', chDec, hda, hready', hdecTrace⟩ :=
+        hreadySplit.release_caller_ready svWord hsvWord lp (layoutOf P).decProc decLookup
+          wrapAfterDec (cont :: callers) rfl
+      have hHeq : H' = H₂ := by
+        simp only [Own.Plain.evalDropVal, hda, Sem.Result.ofOption, Sem.Result.ok.injEq] at hev
+        exact hev.symm
+      subst hHeq
+      have hretWrap := Lir.step_ret_caller (p := lp) (vals := [1]) (ρ := target.env.insert first 1)
+        (mem := mem') (ctx := context) (fr := wrapAfterDec) (caller := cont) (rest' := callers)
+        wrapLookup hwrapBlk0 (by simp [wrapAfterDec]) rfl
+        (by simp [Lir.evalArgs, Lir.Arg.eval]) (by simp [cont, Lir.bindParams])
+      have htrace : Sem.Star (Lir.semStep lp)
+          { mem := memory, ctx := context, stack := target :: callers } (1 + (1 + chDec))
+          { mem := mem', ctx := context,
+            stack := { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] } :: callers } := by
+        have hjoin := (Sem.Star.single (Lir.semStep_next.mpr hcallWrap)).trans
+          ((Sem.Star.single (Lir.semStep_next.mpr hcallDec)).trans
+            (hdecTrace.trans (Sem.Star.single (Lir.semStep_next.mpr hretWrap))))
+        simpa [cont, wrapAfterDec, Nat.add_assoc] using hjoin
+      exact hfinish mem' slots' lists' (1 + (1 + chDec)) hda hready' htrace
+    cases hsite : (sites.getD source.fn {}).decs.get? (slotBase + s) with
+    | none =>
+      exact hdecBranch (by
+        have hdecEq : P.base.size + 1 = (layoutOf P).decWrapper := rfl
+        simpa [StaticFree.rewriteStmt, hdecEq, hsite] using stmtRaw)
+    | some kind =>
+      cases kind with
+      | dynamic =>
+        exact hdecBranch (by
+          have hdecEq : P.base.size + 1 = (layoutOf P).decWrapper := rfl
+          simpa [StaticFree.rewriteStmt, hdecEq, hsite] using stmtRaw)
+      | freeDeep =>
+        exact absurd hsite before.sitesOk.1
+      | freeLeaf =>
+        -- Count-free leaf slot drop via `Rt.Rc.Gen.freeLeaf`!
+        have statement : block.body[target.pos]'position =
+            .call [first] (layoutOf P).freeLeafProc [.v (slotBase + s)] := by
+          have hdecEq : P.base.size + 1 = (layoutOf P).decWrapper := rfl
+          simpa [StaticFree.rewriteStmt, hdecEq, hsite] using stmtRaw
+        have hleaf : ∀ l, sv = .loc l →
+            ∃ b, H.cell? l = some (.live 1 .dyn b) ∧ ∀ j, refsIn j b.fields = 0 := by
+          intro l hsvLoc
+          cases hrs : Γ.ctx.rset.get? s with
+          | none => simp [Src.NatMap.contains, hrs] at hscont
+          | some p =>
+            obtain ⟨cls, slotUniq⟩ := p
+            obtain ⟨sv0, hsv0, hcase⟩ := before.owned.flat.rsetOk s cls slotUniq hrs
+            have : sv0 = sv := Option.some.inj (hsv0.symm.trans hsv); subst sv0
+            rcases hcase with ⟨hEq, _⟩ | ⟨l', b, hEq, hcl, _, hbfErased, _, _, _⟩
+            · rw [hEq] at hsvLoc; cases hsvLoc
+            · rw [hEq] at hsvLoc; cases hsvLoc
+              refine ⟨b, hcl, fun j => ?_⟩
+              rw [hbfErased]
+              induction b.ctor.arity with
+              | zero => rfl
+              | succ m ih => simp [List.replicate, refsIn, ih]
+        have hflLookup := Public.Spec.deepStage_freeLeafProc P sites
+          (Public.Spec.rawSource config P pairs) main
+        have henterLeaf : Lir.enter lp (layoutOf P).freeLeafProc [svWord] =
+            some { fn := (layoutOf P).freeLeafProc, label := 0, pos := 0, env := Gen.decEnv svWord } := by
+          simp [Lir.enter, lp, hflLookup, Gen.freeLeaf, Lir.bindParams, Gen.decEnv]
+        have hcallLeaf := Lir.step_call (p := lp) (mem := memory) (ctx := context) (rest := callers)
+          (fr := target) functionLookup blockLookupLir position statement
+          (vs := [svWord]) (by simp [Lir.evalArgs, Lir.Arg.eval, hreg]) henterLeaf
+        obtain ⟨H₂, mem', slots', lists', hda, hready', hleafTrace⟩ :=
+          freeLeaf_caller_ready hreadySplit svWord hsvWord hleaf lp (layoutOf P).freeLeafProc
+            hflLookup cont callers rfl
+        have hHeq : H' = H₂ := by
+          simp only [Own.Plain.evalDropVal, hda, Sem.Result.ofOption, Sem.Result.ok.injEq] at hev
+          exact hev.symm
+        subst hHeq
+        have htrace : Sem.Star (Lir.semStep lp)
+            { mem := memory, ctx := context, stack := target :: callers } 1
+            { mem := mem', ctx := context,
+              stack := { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] } :: callers } := by
+          simpa [cont] using (Sem.Star.single (Lir.semStep_next.mpr hcallLeaf)).trans hleafTrace
+        exact hfinish mem' slots' lists' 1 hda hready' htrace
   · have same : Lir.atState memory context target.fn target.label target.pos target.env callers =
         ({ mem := memory, ctx := context, stack := target :: callers } : Lir.State) := by
       have hr := before.running; cases target; simp_all [Lir.atState]
@@ -539,9 +753,9 @@ theorem deep_physical_reuse
       jUniqsMap jDunsMap)
     {x : Fir.Var} {s : Nat} {ctor : Fir.CtorInfo} {args : List Fir.Arg} {uniq : Bool}
     {k : Own.Plain.Code}
-    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns) :
+    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns sites) :
     DeepPhysicalCode F P config pairs main clock sourceJoins (.reuse x s ctor args uniq k)
-      borrows bodies uniqs duns := by
+      borrows bodies uniqs duns sites := by
   intro H addresses external retUniq retDun iso rslots slotVals jUniqs jDuns live Γ Δ sourceEnv
     ownedEnv roots lex ownedJoins sourceFunction function source target memory context base bump
     limit regionBytes slots lists callers sourceLookup before heap
@@ -558,6 +772,10 @@ theorem deep_physical_reuse
     rw [hΓ'deep]; cases (_ && allDun) <;> rfl
   obtain ⟨_, hct, hnz, hns, cls, slotUniq, hvc, halen, hrs, huq, Γ₂, ht, hΓ'eq⟩ :=
     reuse_inv_deep hreuseC
+  have hpbrwEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
+    rw [hctxEq']
+    obtain ⟨htc, _⟩ := Own.Plain.DeepCtx.takeArgsCheckDun_ctx ht_deep
+    exact (Own.Plain.Ctx.takeArgs_weaker htc).pbrw
   obtain ⟨hpos, _, _, htag, hnsc, hnobj, hfk, _, _, hclsLay, _, _⟩ := validReuseCtor_full hvc
   let Γ₁ : Ctx := { Γ.ctx with rset := Γ.ctx.rset.erase s }
   have htinv₁ : Own.Plain.TakeInv H Γ₁ sourceEnv ownedEnv roots := by
@@ -572,8 +790,9 @@ theorem deep_physical_reuse
   rw [Fir.eval_bind_ctor, hfirRhs]; simp only [Sem.Result.bind_ok]
   obtain ⟨sv, v, H', owned', slotVals', hsv, hev, state, hreach, hiso⟩ :=
     Own.Plain.deep_reuse_step before.owned fresh hreuse hfirRhs
-  obtain ⟨fd, scope, params, acc, nextB, first, lo, slotBase, lookup, range, layout, cursor,
+  obtain ⟨fd, scope, params, acc, nextB, first, lo, lookup, range, layout, cursor,
     sub, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := before.layout
+  let slotBase := sourceFunction.vars
   simp only [names, Bool.and_eq_true, decide_eq_true_eq] at scopedNames
   simp only [varsBelow, Bool.and_eq_true, decide_eq_true_eq] at vb
   simp only [reuseCtorsOk, Bool.and_eq_true, decide_eq_true_eq] at rc
@@ -607,23 +826,27 @@ theorem deep_physical_reuse
   have outside : P.base.size ≤ callee := by
     cases uniq <;> simp only [callee, ↓reduceIte, Bool.false_eq_true, Layout.reuseUWrapper,
       Layout.reuseWrapper, Layout.init, Layout.incProc, layoutOf] <;> omega
-  have noRaw := before.frame.cursor.noRaw head consuming admission.rawOk
-    (consumed_lookup_lt admission.consuming before.frame.lookup) (rawFnInstr_runtime outside)
+  have hsrcLt : source.fn < P.base.size := consumed_lookup_lt admission.consuming before.frame.lookup
+  have noRaw := before.frame.cursor.noRaw head consuming admission.rawOk hsrcLt
+    (rawFnInstr_runtime outside)
   have liveArgs := consumed_call_live before.frame.cursor head consuming before.frame.lookup
   have hframeArgs : Own.evalArgs source.env (.var (slotBase + s) :: args) = some (sv :: vs) := by
-    simp only [Own.evalArgs, Own.evalArg, slotSub s sv hsv, Cfg.Proof.evalArgs_sub sub ownArgs]
-  let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
+    simp only [Own.evalArgs, Own.evalArg, slotBase, slotSub s sv hsv, Cfg.Proof.evalArgs_sub sub ownArgs]
+  let lp := Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main
   obtain ⟨hreuseWrap, hreuseUWrap, hallocProc⟩ :=
-    source_stage_reuse_runtime P (Public.Spec.rawSource config P pairs) main ci hrow
+    Public.Spec.deepStage_reuse_runtime P sites (Public.Spec.rawSource config P pairs) main ci hrow
       (by rw [harityRow, htagRow]; exact hclsLay)
   rw [harityRow, htagRow] at hreuseWrap hreuseUWrap hallocProc
   have hcalleeFn : lp.funcs[callee]? = some (if uniq
       then mkReuseUWrapper (CellLayout.ofFields ctor.arity ctor.tag) cls
       else mkReuseWrapper ((layoutOf P).allocProc ci) (CellLayout.ofFields ctor.arity ctor.tag) cls) := by
     cases uniq <;> simpa [callee] using (by first | exact hreuseUWrap | exact hreuseWrap)
-  rcases before.frame.cursor.call head consuming memory context callers with success | failure
+  rcases Public.Spec.deepStage_cursor_call (sites := sites) hsrcLt before.frame.cursor head
+      consuming memory context callers with success | failure
   · obtain ⟨operands, nativeFunction, block, lowered, functionLookup, blockLookupLir,
-      position, statement, continuation⟩ := success
+      position, stmtRaw, continuation⟩ := success
+    have statement : block.body[target.pos]'position = .call [x] callee operands := by
+      simpa [callee, rewriteStmt_reuse_eq] using stmtRaw
     rw [operandsAt_runtime admission.consuming outside] at lowered
     obtain ⟨words, hevalWords, hrelWords, _⟩ :=
       fused_operands_words (before.frame.fused noRaw) lowered liveArgs hframeArgs
@@ -730,9 +953,9 @@ theorem deep_physical_reuse
             (source.env.insert x (H.alloc .rc { ctor, fields := vs }).1) :=
           envBounded_insert_deep (before.frame.bounded.mono (by simp [Own.Heap.alloc, Own.Heap.size]))
             (by simp [Own.Plain.Bounded, Own.Heap.alloc, Own.Heap.size])
-        have afterLayout : At F P { source with rest := tail, env := source.env.insert x (H.alloc .rc { ctor, fields := vs }).1 }
+        have afterLayout : AtSlot slotBase F P { source with rest := tail, env := source.env.insert x (H.alloc .rc { ctor, fields := vs }).1 }
             (ownedEnv.insert x (H.alloc .rc { ctor, fields := vs }).1) ownedJoins k (rslots.erase s) := by
-          refine ⟨fd, scope, params, ins :: acc, nextB, first, x + 1, slotBase,
+          refine ⟨fd, scope, params, ins :: acc, nextB, first, x + 1,
             lookup, range, layout, rfl, Cfg.Proof.Sub.insert sub x _, ?_, vb.1,
             (slotSub.erase s).insert_var vb.1 _, scopedNames.2, vb.2, rc.2, ?_⟩
           · intro y u hy
@@ -746,7 +969,9 @@ theorem deep_physical_reuse
             (placeFresh addresses H.size address) mem' external (owned' ++ slotVals')
             context base bump' limit regionBytes slots' lists' :=
           ⟨hreadyFinal, heapOk_alloc heap.ordered hbodyOk, heap.compatible.alloc hbodyCtorOk, heap.extent⟩
-        have activation : DeepActivation F P pairs lp (H.alloc .rc { ctor, fields := vs }).2
+        have activation : DeepActivation F P pairs
+            (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main)
+            (H.alloc .rc { ctor, fields := vs }).2
             (placeFresh addresses H.size address) external (live ++ [x]) Γ' Δ
             (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x (H.alloc .rc { ctor, fields := vs }).1)
@@ -754,13 +979,15 @@ theorem deep_physical_reuse
             { source with rest := tail, env := source.env.insert x (H.alloc .rc { ctor, fields := vs }).1 }
             { target with pos := target.pos + 1, env := target.env.insert x address, dsts := [] }
             borrows uniqs duns retUniq retDun iso (rslots.erase s) slotVals' jUniqs jDuns
-            (!Own.Plain.mapHasEnsureUnique bodies) :=
+            (!Own.Plain.mapHasEnsureUnique bodies) slotBase (sites.getD source.fn {}) :=
           ⟨state, typed, afterLayout,
             ⟨before.frame.lookup, continuation.withEnvs _ _ [],
               ((before.frame.fused noRaw).publish xReal before.frame.bounded address).ofFused,
               RawWords.of_noRaw noRaw, hbounds',
               before.frame.compatible.bind x (by show ValueCtorOk (tablesOf P pairs) (.loc H.size); trivial)⟩,
-            bodyScope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
+            bodyScope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _,
+            before.sitesOk Γ' hreuse,
+            hpbrwEq ▸ before.sitesStack.bind x (H.alloc .rc { ctor, fields := vs }).1 (.ctor ctor logical) fresh⟩
         have history := HeapHistory.allocate H { ctor, fields := vs } addresses address
         exact DeepResultAt.prefix htrace hreach hiso history (by omega)
           (next _ (placeFresh addresses H.size address) external retUniq retDun iso (rslots.erase s)
@@ -820,9 +1047,9 @@ theorem deep_physical_reuse
           (source.env.insert x (.loc H.size)) :=
         envBounded_insert_deep (before.frame.bounded.mono (by omega))
           (by show H.size < (reusedHeap H l { ctor, fields := vs }).size; omega)
-      have afterLayout : At F P { source with rest := tail, env := source.env.insert x (.loc H.size) }
+      have afterLayout : AtSlot slotBase F P { source with rest := tail, env := source.env.insert x (.loc H.size) }
           (ownedEnv.insert x (.loc H.size)) ownedJoins k (rslots.erase s) := by
-        refine ⟨fd, scope, params, ins :: acc, nextB, first, x + 1, slotBase,
+        refine ⟨fd, scope, params, ins :: acc, nextB, first, x + 1,
           lookup, range, layout, rfl, Cfg.Proof.Sub.insert sub x _, ?_, vb.1,
           (slotSub.erase s).insert_var vb.1 _, scopedNames.2, vb.2, rc.2, ?_⟩
         · intro y u hy
@@ -838,20 +1065,24 @@ theorem deep_physical_reuse
           external (owned' ++ slotVals') context base bump limit regionBytes slots' lists :=
         ⟨hreadyFinal, heapOk_reuseCell heap.ordered hlLt hbodyOk,
           heapCtorOk_reuseCell heap.compatible hlLt hbodyCtorOk, heap.extent⟩
-      have activation : DeepActivation F P pairs lp (reusedHeap H l { ctor, fields := vs })
+      have activation : DeepActivation F P pairs
+          (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main)
+          (reusedHeap H l { ctor, fields := vs })
           (placeFresh addresses H.size (words[0]'(by omega))) external (live ++ [x]) Γ' Δ
           (sourceEnv.insert x (.ctor ctor logical)) (ownedEnv.insert x (.loc H.size))
           owned' lex sourceJoins ownedJoins k (funcFirst bodies source.fn sourceFunction) function
           { source with rest := tail, env := source.env.insert x (.loc H.size) }
           { target with pos := target.pos + 1, env := target.env.insert x (words[0]'(by omega)), dsts := [] }
           borrows uniqs duns retUniq retDun iso (rslots.erase s) slotVals' jUniqs jDuns
-          (!Own.Plain.mapHasEnsureUnique bodies) :=
+          (!Own.Plain.mapHasEnsureUnique bodies) slotBase (sites.getD source.fn {}) :=
         ⟨state, typed, afterLayout,
           ⟨before.frame.lookup, continuation.withEnvs _ _ [],
             ((before.frame.fused noRaw).publish xReal before.frame.bounded (words[0]'(by omega))).ofFused,
             RawWords.of_noRaw noRaw, hbounds',
             before.frame.compatible.bind x (by show ValueCtorOk (tablesOf P pairs) (.loc H.size); trivial)⟩,
-          bodyScope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
+          bodyScope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _,
+          before.sitesOk Γ' hreuse,
+          hpbrwEq ▸ before.sitesStack.bind x (.loc H.size) (.ctor ctor logical) fresh⟩
       exact DeepResultAt.prefix htrace hreach hiso history (by omega)
         (next _ (placeFresh addresses H.size (words[0]'(by omega))) external retUniq retDun iso
           (rslots.erase s) slotVals' jUniqs jDuns (live ++ [x]) Γ' Δ (sourceEnv.insert x (.ctor ctor logical))
@@ -938,21 +1169,23 @@ theorem deep_physical_reset
       jUniqsMap jDunsMap)
     {s : Nat} {x : Fir.Var} {ctor : Fir.CtorInfo} {fields : List (Option Fir.Var)} {uniq : Bool}
     {k : Own.Plain.Code}
-    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns) :
+    (next : DeepPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs duns sites) :
     DeepPhysicalCode F P config pairs main clock sourceJoins (.reset s x ctor fields uniq k)
-      borrows bodies uniqs duns := by
+      borrows bodies uniqs duns sites := by
   intro H addresses external retUniq retDun iso rslots slotVals jUniqs jDuns live Γ Δ sourceEnv
     ownedEnv roots lex ownedJoins sourceFunction function source target memory context base bump
     limit regionBytes slots lists callers sourceLookup before heap
   obtain ⟨hallow, Γ', hreset, typed⟩ := Own.Plain.checkDeepCode_reset before.typed
   obtain ⟨hct, hnz, hns, cls, hvc, hsfree, hco, hfl, hnimm, huq, Γ₁, ht⟩ :=
     deepReset_inv hreset
+  have hpbrwEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := deepReset_pbrw hreset
   obtain ⟨hpos, h61, hmaxF, htag, hnsc, hnobj, hfk, _, _, hclsLay, _, _⟩ := validReuseCtor_full hvc
   obtain ⟨sv, H', owned', slotVals', hev, state, hreach, hiso⟩ :=
     Own.Plain.deep_reset_step before.owned hreset hallow
   obtain ⟨vx, _, owned₁, hvx, _, _, _, hrefsX, _⟩ := Own.Plain.take_sem before.owned.takeInv ht
-  obtain ⟨fd, scope, params, acc, nextB, first, lo, slotBase, lookup, range, layout, cursor,
+  obtain ⟨fd, scope, params, acc, nextB, first, lo, lookup, range, layout, cursor,
     sub, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := before.layout
+  let slotBase := sourceFunction.vars
   simp only [reuseCtorsOk, Bool.and_eq_true, decide_eq_true_eq] at rc
   let ci := heapCtorIndex F.ctors ctor.key
   let mask := Own.Plain.fieldsMask fields
@@ -976,6 +1209,7 @@ theorem deep_physical_reset
       Bool.and_eq_true, decide_eq_true_eq] at hbd
     exact hbd.1
   obtain ⟨row, hrow, htagRow, harityRow⟩ := layout_ctor_at_index_deep admission.gate hct hpos
+  have hciLt : ci < (layoutOf P).ctors.length := (List.getElem?_eq_some_iff.mp hrow).1
   let callee := if uniq then (layoutOf P).resetUWrapper ci else (layoutOf P).resetWrapper ci
   have consuming : consume P (layoutOf P) ins =
       .ok (.bind (slotBase + s) (.fir (.call callee [.var x, .lit (.nat mask)]))) :=
@@ -983,8 +1217,9 @@ theorem deep_physical_reset
   have outside : P.base.size ≤ callee := by
     cases uniq <;> simp only [callee, ↓reduceIte, Bool.false_eq_true, Layout.resetUWrapper,
       Layout.resetWrapper, Layout.init, Layout.incProc, layoutOf] <;> omega
-  have noRaw := before.frame.cursor.noRaw head consuming admission.rawOk
-    (consumed_lookup_lt admission.consuming before.frame.lookup) (rawFnInstr_runtime outside)
+  have hsrcLt : source.fn < P.base.size := consumed_lookup_lt admission.consuming before.frame.lookup
+  have noRaw := before.frame.cursor.noRaw head consuming admission.rawOk hsrcLt
+    (rawFnInstr_runtime outside)
   have liveX : ¬ Rt.Proof.Fused (tablesOf P pairs) function x :=
     consumed_call_live before.frame.cursor head consuming before.frame.lookup (.var x) (by simp) x rfl
   obtain ⟨vxWord, hvxWord, hregX⟩ := (before.frame.fused noRaw).word (sub x vx hvx) liveX
@@ -992,10 +1227,10 @@ theorem deep_physical_reset
     Nat.lt_of_lt_of_le (fieldsMask_lt fields) (Nat.pow_le_pow_right (by omega) (by omega))
   have hmaskNat := natWord_fieldsMask (fs := fields) (by omega)
   have mkAfterLayout : ∀ sv',
-      At F P { source with rest := tail, env := source.env.insert (slotBase + s) sv' }
+      AtSlot slotBase F P { source with rest := tail, env := source.env.insert (slotBase + s) sv' }
         ownedEnv ownedJoins k (rslots.insert s sv') := by
     intro sv'
-    refine ⟨fd, scope, params, ins :: acc, nextB, first, lo, slotBase,
+    refine ⟨fd, scope, params, ins :: acc, nextB, first, lo,
       lookup, range, layout, rfl, ?_, below, loSlot, slotSub.insert_slot s sv',
       scopedNames, vb, rc.2, ?_⟩
     · intro y u hy
@@ -1004,33 +1239,78 @@ theorem deep_physical_reset
       exact sub y u hy
     · apply joins.agree
       intro y hy; exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ slotBase + s)
-  let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
-  have hisULookup := source_stage_isUnique_runtime P (Public.Spec.rawSource config P pairs) main
-  obtain ⟨_, hincLookup⟩ := source_stage_increment_runtime P (Public.Spec.rawSource config P pairs) main
-  obtain ⟨_, hdecLookup⟩ := source_stage_decrement_runtime P (Public.Spec.rawSource config P pairs) main
+  let lp := Public.Spec.deepStage P sites (Public.Spec.rawSource config P pairs) main
+  have hisULookup := Public.Spec.deepStage_isUnique_runtime P sites (Public.Spec.rawSource config P pairs) main
+  obtain ⟨_, hincLookup⟩ := Public.Spec.deepStage_increment_runtime P sites (Public.Spec.rawSource config P pairs) main
+  obtain ⟨_, hdecLookup⟩ := Public.Spec.deepStage_decrement_runtime P sites (Public.Spec.rawSource config P pairs) main
   obtain ⟨hresetWrap, hresetUWrap⟩ :=
-    source_stage_reset_runtime P (Public.Spec.rawSource config P pairs) main ci hrow
+    Public.Spec.deepStage_reset_runtime P sites (Public.Spec.rawSource config P pairs) main ci hrow
       (by rw [harityRow, htagRow]; exact hclsLay)
   rw [harityRow, htagRow] at hresetWrap hresetUWrap
+  have hresetDWrap : lp.funcs[(layoutOf P).resetDWrapper ci]? =
+      some (mkResetUWrapper (layoutOf P).freeDeepProc (CellLayout.ofFields ctor.arity ctor.tag) cls) := by
+    have h1 := Public.Spec.deepStage_resetDWrapper P sites (Public.Spec.rawSource config P pairs) main
+      hrow (by rw [harityRow, htagRow]; exact hclsLay)
+    rw [harityRow, htagRow] at h1
+    simpa [lp] using h1
+  have hfdLookup := Public.Spec.deepStage_freeDeepProc P sites (Public.Spec.rawSource config P pairs) main
+  let useResetD : Bool :=
+    uniq && ((sites.getD source.fn {}).resets.get? (slotBase + s) == some true) &&
+      !(Inline.deadFields row.arity (UInt64.ofNat (2 * mask + 1))).isEmpty
+  let actualCallee : Nat := if useResetD then (layoutOf P).resetDWrapper ci else callee
   have hcalleeFn : lp.funcs[callee]? = some (if uniq
       then mkResetUWrapper (layoutOf P).decProc (CellLayout.ofFields ctor.arity ctor.tag) cls
       else mkResetWrapper (layoutOf P).isUniqueProc (layoutOf P).incProc (layoutOf P).decProc
         (CellLayout.ofFields ctor.arity ctor.tag) cls) := by
     cases uniq <;> simpa [callee] using (by first | exact hresetUWrap | exact hresetWrap)
-  rcases before.frame.cursor.call head consuming memory context callers with success | failure
+  rcases Public.Spec.deepStage_cursor_call (sites := sites) hsrcLt before.frame.cursor head
+      consuming memory context callers with success | failure
   · obtain ⟨operands, nativeFunction, block, lowered, functionLookup, blockLookupLir,
-      position, statement, continuation⟩ := success
+      position, stmtRaw, continuation⟩ := success
     have hop : Rt.Lower.operands source.fn [.var x, .lit (.nat mask)] =
         .ok (some [.v x, .imm (UInt64.ofNat (2 * mask + 1))]) := by
       simp only [Rt.Lower.operands, Rt.Lower.operand, mask, hmaskNat, Option.map_some,
         pure, Except.pure, bind, Except.bind]
     rw [operandsAt_runtime admission.consuming outside, hop] at lowered
     cases lowered
+    have statement : block.body[target.pos]'position =
+        .call [slotBase + s] actualCallee [.v x, .imm (UInt64.ofNat (2 * mask + 1))] := by
+      cases hu : uniq with
+      | false =>
+        have huseF : useResetD = false := by simp [useResetD, hu]
+        simp only [actualCallee, huseF, Bool.false_eq_true, ↓reduceIte, callee, hu] at stmtRaw ⊢
+        rw [rewriteStmt_reset_false_eq (layoutOf P) _ hciLt] at stmtRaw
+        exact stmtRaw
+      | true =>
+        simp only [callee, hu, ↓reduceIte] at stmtRaw
+        have hbounds : (layoutOf P).resetUWrapper 0 ≤ (layoutOf P).resetUWrapper ci ∧
+            (layoutOf P).resetUWrapper ci < (layoutOf P).resetUWrapper (layoutOf P).ctors.length := by
+          simp only [Layout.resetUWrapper]; omega
+        have hsub : (layoutOf P).resetUWrapper ci - (layoutOf P).resetUWrapper 0 = ci := by
+          simp only [Layout.resetUWrapper]; omega
+        have hrew : StaticFree.rewriteStmt (layoutOf P) (sites.getD source.fn {})
+            (.call [slotBase + s] ((layoutOf P).resetUWrapper ci)
+              [.v x, .imm (UInt64.ofNat (2 * mask + 1))]) =
+            .call [slotBase + s] actualCallee [.v x, .imm (UInt64.ofNat (2 * mask + 1))] := by
+          unfold StaticFree.rewriteStmt
+          simp only [hbounds.1, hbounds.2, decide_true, Bool.and_self, ↓reduceIte, hsub]
+          have hrow' : (layoutOf P).ctors[ci]? = some row := hrow
+          rw [hrow']
+          dsimp only [actualCallee, useResetD, callee]
+          simp only [hu, Bool.true_and]
+          split <;> simp_all
+        rw [hrew] at stmtRaw
+        exact stmtRaw
     let wrapEnv : Lir.Env := (({} : Lir.Env).insert 0 vxWord).insert 1 (UInt64.ofNat (2 * mask + 1))
-    have henter : Lir.enter lp callee [vxWord, UInt64.ofNat (2 * mask + 1)] =
-        some { fn := callee, label := 0, pos := 0, env := wrapEnv } := by
-      cases uniq <;>
-        simp [Lir.enter, hcalleeFn, mkResetUWrapper, mkResetWrapper, Lir.bindParams, wrapEnv]
+    have henter : Lir.enter lp actualCallee [vxWord, UInt64.ofNat (2 * mask + 1)] =
+        some { fn := actualCallee, label := 0, pos := 0, env := wrapEnv } := by
+      cases huse : useResetD with
+      | true =>
+        simp [actualCallee, huse, Lir.enter, hresetDWrap, mkResetUWrapper, Lir.bindParams, wrapEnv]
+      | false =>
+        simp only [actualCallee, huse, Bool.false_eq_true, ↓reduceIte]
+        cases uniq <;>
+          simp [Lir.enter, hcalleeFn, mkResetUWrapper, mkResetWrapper, Lir.bindParams, wrapEnv]
     let cont : Lir.Frame := { target with pos := target.pos + 1, dsts := [slotBase + s] }
     have hcall := Lir.step_call (p := lp) (mem := memory) (ctx := context) (rest := callers)
       (fr := target) functionLookup blockLookupLir position statement
@@ -1071,6 +1351,9 @@ theorem deep_physical_reset
               exact ⟨rfl, hm0, hev.1.symm, hev.2.symm⟩
       obtain ⟨huqF, hmask0, hsvE, hHEq⟩ := hevParts
       subst huqF; subst hsvE; subst H'
+      have huseF : useResetD = false := by simp [useResetD]
+      have hactEq : actualCallee = callee := by simp [actualCallee, huseF]
+      rw [hactEq] at hcall
       simp only [Bool.false_eq_true, ↓reduceIte] at hcalleeFn
       have hwrap1' : wrapEnv[1]? = some 1 := by simpa [hmask0] using hwrap1
       obtain ⟨mem', slots', lists', costW, hreadyOut, hwrapTrace⟩ :=
@@ -1088,20 +1371,22 @@ theorem deep_physical_reset
       have heap' : HeapState P pairs H addresses mem' external (owned' ++ slotVals')
           context base bump limit regionBytes slots' lists' :=
         ⟨hreadyFinal, heap.ordered, heap.compatible, heap.extent⟩
-      have activation : DeepActivation F P pairs lp H addresses external live Γ' Δ
-          sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
+      have activation : DeepActivation F P pairs
+          (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H addresses external
+          live Γ' Δ sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
           (funcFirst bodies source.fn sourceFunction) function
           { source with rest := tail, env := source.env.insert (slotBase + s) .erased }
           { target with pos := target.pos + 1, env := target.env.insert (slotBase + s) 1, dsts := [] }
           borrows uniqs duns retUniq retDun iso (rslots.insert s .erased) slotVals'
-          jUniqs jDuns (!Own.Plain.mapHasEnsureUnique bodies) :=
+          jUniqs jDuns (!Own.Plain.mapHasEnsureUnique bodies) slotBase (sites.getD source.fn {}) :=
         ⟨state, typed, mkAfterLayout .erased,
           ⟨before.frame.lookup, continuation.withEnvs _ _ [],
             ((before.frame.fused noRaw).bind slotReal (show valueWord addresses .erased = some 1 from rfl)).ofFused,
             RawWords.of_noRaw noRaw,
             envBounded_insert_deep before.frame.bounded (show Own.Plain.Bounded H.size .erased from trivial),
             before.frame.compatible.bind (slotBase + s) trivial⟩,
-          before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
+          before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _,
+          before.sitesOk.2 Γ' hreset, hpbrwEq ▸ before.sitesStack⟩
       exact DeepResultAt.prefix htrace hreach hiso (HeapHistory.refl H.size addresses) (by omega)
         (next H addresses external retUniq retDun iso (rslots.insert s .erased) slotVals' jUniqs jDuns
           live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction function
@@ -1134,11 +1419,47 @@ theorem deep_physical_reset
             simp only [tablesOf, Rt.Lower.tables, consumed, hctors, hbkey] at hbc
             exact Option.some.inj (hbc.symm.trans hct)
           by_cases hrc1 : rcCell = 1
-          · -- Unique in-place shell reset (`rc = 1, mode = .dyn`).
+          · -- Unique in-place shell reset (`rc = 1, mode = .dyn`), via `resetDWrapper` (count-free)
+            -- when `useResetD = true`, or `resetUWrapper`/`resetWrapper` otherwise.
             subst hrc1
-            obtain ⟨H₁, H₂, mem', slots', lists', costW, hrc, hda, hreadyOut, hwrapTrace⟩ :=
-              reset_wrapper_unique_exec hcalleeFn hisULookup hdecLookup hvc hmaskLt
-                hreadyStart hcl hvxWord hbctor hwrap0 hwrap1 cont callers rfl
+            have hexec :
+                ∃ H₁ H₂ mem' slots' lists' costW,
+                  reuseCell H l (Own.Plain.resetShell ctor) = some (.loc H.size, H₁) ∧
+                  dropAll H₁ (b.fields.zipIdx.filterMap fun (u, j) =>
+                    if !Nat.testBit mask j then some u else none) = some H₂ ∧
+                  Gen.AllocatorReady maxClass H₂ (placeFresh addresses H.size vxWord) mem'
+                    (holdRoots external (.loc H.size ::
+                      ((b.fields.zipIdx.filterMap fun (u, j) =>
+                        if Nat.testBit mask j then some u else none) ++ (owned₁ ++ slotVals))))
+                    context base bump limit slots' lists' ∧
+                  Sem.Star (Lir.semStep lp)
+                    { mem := memory, ctx := context,
+                      stack := { fn := actualCallee, label := 0, pos := 0, env := wrapEnv } :: cont :: callers }
+                    costW
+                    { mem := mem', ctx := context,
+                      stack := { cont with env := cont.env.insert (slotBase + s) vxWord, dsts := [] } :: callers } := by
+              cases huse : useResetD with
+              | true =>
+                have hsiteR : (sites.getD source.fn {}).resets.get? (slotBase + s) = some true := by
+                  simp only [useResetD, Bool.and_eq_true, beq_iff_eq] at huse
+                  exact huse.1.2
+                have hdunx : Γ.isDun x = true := (before.sitesOk.1 hsiteR).2
+                obtain ⟨vd, hvd, hdu⟩ := before.owned.dunOk x hdunx
+                have : vd = .loc l := Option.some.inj (hvd.symm.trans hvx); subst vd
+                have hdStart : Own.Plain.DeepUniqVal F.ctors H external
+                    (.loc l :: (owned₁ ++ slotVals)) (.loc l) (!Own.Plain.mapHasEnsureUnique bodies) :=
+                  ⟨hdu.1.sameRefs hsrStart, hdu.2⟩
+                have hactEq : actualCallee = (layoutOf P).resetDWrapper ci := by
+                  simp [actualCallee, huse]
+                rw [hactEq]
+                exact resetD_wrapper_unique_exec hresetDWrap hfdLookup hvc hmaskLt
+                  hreadyStart hcl hvxWord hbctor hdStart heap.ordered hwrap0 hwrap1 cont callers rfl
+              | false =>
+                have hactEq : actualCallee = callee := by simp [actualCallee, huse]
+                rw [hactEq]
+                exact reset_wrapper_unique_exec hcalleeFn hisULookup hdecLookup hvc hmaskLt
+                  hreadyStart hcl hvxWord hbctor hwrap0 hwrap1 cont callers rfl
+            obtain ⟨H₁, H₂, mem', slots', lists', costW, hrc, hda, hreadyOut, hwrapTrace⟩ := hexec
             have hevEq : sv = .loc H.size ∧ H' = H₂ := by
               simp only [Own.Plain.evalResetMask, hnotfl, Bool.false_eq_true, ↓reduceIte, hvx, hcl,
                 hrc] at hev
@@ -1207,20 +1528,22 @@ theorem deep_physical_reset
             have heap' : HeapState P pairs H₂ (placeFresh addresses H.size vxWord) mem' external
                 (owned' ++ slotVals') context base bump limit regionBytes slots' lists' :=
               ⟨hreadyFinal, hok2, hcok2, heap.extent⟩
-            have activation : DeepActivation F P pairs lp H₂ (placeFresh addresses H.size vxWord) external
-                live Γ' Δ sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
-                (funcFirst bodies source.fn sourceFunction) function
+            have activation : DeepActivation F P pairs
+                (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H₂
+                (placeFresh addresses H.size vxWord) external live Γ' Δ sourceEnv ownedEnv owned'
+                lex sourceJoins ownedJoins k (funcFirst bodies source.fn sourceFunction) function
                 { source with rest := tail, env := source.env.insert (slotBase + s) (.loc H.size) }
                 { target with pos := target.pos + 1, env := target.env.insert (slotBase + s) vxWord, dsts := [] }
                 borrows uniqs duns retUniq retDun iso (rslots.insert s (.loc H.size)) slotVals'
-                jUniqs jDuns (!Own.Plain.mapHasEnsureUnique bodies) :=
+                jUniqs jDuns (!Own.Plain.mapHasEnsureUnique bodies) slotBase (sites.getD source.fn {}) :=
               ⟨state, typed, mkAfterLayout (.loc H.size),
                 ⟨before.frame.lookup, continuation.withEnvs _ _ [],
                   ((before.frame.fused noRaw).publish slotReal before.frame.bounded vxWord).ofFused,
                   RawWords.of_noRaw noRaw, hbounds',
                   before.frame.compatible.bind (slotBase + s)
                     (by show ValueCtorOk (tablesOf P pairs) (.loc H.size); trivial)⟩,
-                before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
+                before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _,
+                before.sitesOk.2 Γ' hreset, hpbrwEq ▸ before.sitesStack⟩
             exact DeepResultAt.prefix htrace hreach hiso history (by omega)
               (next H₂ (placeFresh addresses H.size vxWord) external retUniq retDun iso
                 (rslots.insert s (.loc H.size)) slotVals' jUniqs jDuns live Γ' Δ sourceEnv ownedEnv
@@ -1240,6 +1563,9 @@ theorem deep_physical_reset
                   | zero => exact absurd rfl hrc1
                   | succ _ => simp [Own.Plain.evalResetMask, hnotfl, hvx, hcl, hu] at hev
             subst huqF
+            have huseF : useResetD = false := by simp [useResetD]
+            have hactEq : actualCallee = callee := by simp [actualCallee, huseF]
+            rw [hactEq] at hcall
             simp only [Bool.false_eq_true, ↓reduceIte] at hcalleeFn
             rcases reset_wrapper_shared_exec hcalleeFn hisULookup hincLookup hdecLookup hvc hmaskLt
                 hreadyStart hcl hrc1 hvxWord hbctor hwrap0 hwrap1 cont callers rfl with
@@ -1304,18 +1630,20 @@ theorem deep_physical_reset
               have heap' : HeapState P pairs H₂ addresses mem' external (owned' ++ slotVals')
                   context base bump limit regionBytes slots' lists' :=
                 ⟨hreadyFinal, hok2, hcok2, heap.extent⟩
-              have activation : DeepActivation F P pairs lp H₂ addresses external live Γ' Δ
-                  sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
+              have activation : DeepActivation F P pairs
+                  (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H₂ addresses
+                  external live Γ' Δ sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
                   (funcFirst bodies source.fn sourceFunction) function
                   { source with rest := tail, env := source.env.insert (slotBase + s) .erased }
                   { target with pos := target.pos + 1, env := target.env.insert (slotBase + s) 1, dsts := [] }
                   borrows uniqs duns retUniq retDun iso (rslots.insert s .erased) slotVals'
-                  jUniqs jDuns (!Own.Plain.mapHasEnsureUnique bodies) :=
+                  jUniqs jDuns (!Own.Plain.mapHasEnsureUnique bodies) slotBase (sites.getD source.fn {}) :=
                 ⟨state, typed, mkAfterLayout .erased,
                   ⟨before.frame.lookup, continuation.withEnvs _ _ [],
                     ((before.frame.fused noRaw).bind slotReal (show valueWord addresses .erased = some 1 from rfl)).ofFused,
                     RawWords.of_noRaw noRaw, hbounds', before.frame.compatible.bind (slotBase + s) trivial⟩,
-                  before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
+                  before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _,
+                  before.sitesOk.2 Γ' hreset, hpbrwEq ▸ before.sitesStack⟩
               have history : HeapHistory H.size addresses H₂.size addresses := ⟨by omega, fun _ _ => rfl⟩
               exact DeepResultAt.prefix htrace hreach hiso history (by omega)
                 (next H₂ addresses external retUniq retDun iso (rslots.insert s .erased) slotVals'

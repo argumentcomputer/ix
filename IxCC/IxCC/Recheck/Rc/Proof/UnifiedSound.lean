@@ -788,10 +788,10 @@ theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {
       have hpubAuto : Cfg.Rc.Public.lowerAuto { names := cfg.names } f.fir f.own.bodies f.cfg
           f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
         simpa [Cfg.Rc.Public.lowerUnifiedAuto, harr] using hlow
-      rcases Cfg.Rc.checkScopedProgramAuto_cases checked with hsh | ⟨_, hdeep⟩
+      rcases Cfg.Rc.checkScopedProgramAuto_cases_deepFirst checked with ⟨hno, hsh⟩ | ⟨_, _, hdeep⟩
       · have hpub : Cfg.Rc.Public.lower { names := cfg.names } f.fir f.own.bodies f.cfg
             f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
-          rw [← Cfg.Rc.Public.Spec.lowerAuto_eq_lower (Cfg.Rc.checkScopedProgram_parts hsh).1]
+          rw [← Cfg.Rc.Public.Spec.lowerAuto_eq_lower_of_not_deep hno (Cfg.Rc.checkScopedProgram_parts hsh).1]
           exact hpubAuto
         obtain ⟨pairs, functions, left, initialized, base, limit, admission, init, post, heap, _⟩ :=
           numeric_entry hsh hpub sourceLookup encoded arity exported' region readable

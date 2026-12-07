@@ -132,8 +132,8 @@ theorem sim_raw_to_inlined {l : Layout} {funcs : List Lir.Func} {main target : N
       (Prune.pruneUnusedReuse l (Inline.inlineProgram l (Public.Spec.rawPublicProgram l funcs target))) k ≤
       256 * Lir.fuelFor splitProg k := fun k =>
     Nat.le_trans (InlineWrappers.fuelFor_le_inlineProgram l _ k) (hfuel2 k)
-  have hstepBound12 : ∀ {a b : Nat}, a ≤ 256 * b → ∀ k, k + 12 * a ≤ k + 3072 * b := fun h k => by omega
-  have hstepBound3 : ∀ {a b : Nat}, a ≤ 256 * b → ∀ k, k + 3 * a ≤ k + 3072 * b := fun h k => by omega
+  have hstepBound12 : ∀ {a b : Nat}, a ≤ 256 * b → ∀ k, k + 12 * a ≤ k + 15360 * b := fun h k => by omega
+  have hstepBound3 : ∀ {a b : Nat}, a ≤ 256 * b → ∀ k, k + 3 * a ≤ k + 15360 * b := fun h k => by omega
   have hsim1 := Prune.pruneUnusedReuse_inlineProgram_sim_clock hr hno hnp words memory context
     (f := Inline.inlineStepClock splitProg)
     (fun k => hstepBound12 (hfuel1 k) k)
@@ -145,10 +145,27 @@ theorem sim_raw_to_inlined {l : Layout} {funcs : List Lir.Func} {main target : N
     (fun k => hstepBound3 (hfuel3 k) k)
   have hsim12 := (Sem.Sim.comp (Lir.eval_mono _ words memory context) hsim1 hsim2).mono
     (by rintro _ _ ⟨_, rfl, rfl⟩; rfl)
-  have hsim123 : Sem.Sim Eq (Inline.inlineClock splitProg)
+  have hsim123' : Sem.Sim Eq
+      (fun k => Inline.inlineStepClock splitProg (Inline.inlineStepClock splitProg (Inline.inlineStepClock splitProg k)))
       (fun clock => Lir.eval (Public.Spec.rawPublicProgram l funcs target) clock words memory context)
       (fun clock => Lir.eval (Public.Spec.postDecPublicProgram l funcs target) clock words memory context) :=
     (Sem.Sim.comp (Lir.eval_mono _ words memory context) hsim12 hsim3).mono
+      (by rintro _ _ ⟨_, rfl, rfl⟩; rfl)
+  have hsimId : Sem.Sim Eq (Inline.inlineStepClock splitProg)
+      (fun clock => Lir.eval (Public.Spec.postDecPublicProgram l funcs target) clock words memory context)
+      (fun clock => Lir.eval (Public.Spec.postDecPublicProgram l funcs target) clock words memory context) := by
+    refine ⟨fun k _ => ⟨k, Sem.Result.Refines.refl (fun _ => rfl)⟩, fun k hk => ?_⟩
+    by_cases h0 : Lir.eval (Public.Spec.postDecPublicProgram l funcs target) k words memory context = .timeout
+    · exact .inl h0
+    · have heq := Lir.eval_mono (Public.Spec.postDecPublicProgram l funcs target) words memory context
+        (Inline.le_inlineStepClock splitProg k) h0
+      dsimp only at heq
+      rw [heq] at hk
+      exact absurd hk h0
+  have hsim123 : Sem.Sim Eq (Inline.inlineClock splitProg)
+      (fun clock => Lir.eval (Public.Spec.rawPublicProgram l funcs target) clock words memory context)
+      (fun clock => Lir.eval (Public.Spec.postDecPublicProgram l funcs target) clock words memory context) :=
+    (Sem.Sim.comp (Lir.eval_mono _ words memory context) hsim123' hsimId).mono
       (by rintro _ _ ⟨_, rfl, rfl⟩; rfl)
   have hev4 : ∀ k, Lir.eval (Public.Spec.inlinedPublicProgram l funcs target) k words memory context =
       Lir.eval (Public.Spec.postDecPublicProgram l funcs target) k words memory context := fun k => by

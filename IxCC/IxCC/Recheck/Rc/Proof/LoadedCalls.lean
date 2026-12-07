@@ -48,10 +48,10 @@ theorem loaded_call_sim {cfg : Config} {P : Src.Program} {cert : Cert} {f : Fron
     have native := (runFront_native accepted).2
     have exported' : fn ∈ f.cfg.base.exports := by
       rw [Cfg.Rc.generate_exports (runFront_spec accepted).2.2.2.2.2.1]; exact exported
-    rcases Cfg.Rc.checkScopedProgramAuto_cases checked with hsh | ⟨_, hdeep⟩
+    rcases Cfg.Rc.checkScopedProgramAuto_cases_deepFirst checked with ⟨hno, hsh⟩ | ⟨_, _, hdeep⟩
     · have nativeSh : Cfg.Rc.Public.lower {names := cfg.names} f.fir f.own.bodies f.cfg
           f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
-        rw [← Cfg.Rc.Public.Spec.lowerAuto_eq_lower (Cfg.Rc.checkScopedProgram_parts hsh).1]
+        rw [← Cfg.Rc.Public.Spec.lowerAuto_eq_lower_of_not_deep hno (Cfg.Rc.checkScopedProgram_parts hsh).1]
         exact native
       obtain ⟨pairs, functions, left, initialized, base, limit, admission, init, post, heap, _⟩ :=
         numeric_entry hsh nativeSh sourceLookup encoded arity exported' region readable

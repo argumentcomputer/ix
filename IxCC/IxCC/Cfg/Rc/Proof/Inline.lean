@@ -2678,13 +2678,17 @@ theorem fuelFor_le_split (p : Lir.Program) (k : Nat) :
 theorem fuelFor_main (p : Lir.Program) (m k : Nat) :
     Lir.fuelFor { p with main := m } k = Lir.fuelFor p k := rfl
 
-/-- Single-pass target-indexed clock map (`k + 3072 * fuelFor p k`, absorbing the ≤256×
-size reduction of `pruneDeadRuntime`). -/
-def inlineStepClock (p : Lir.Program) (k : Nat) : Nat := k + 3072 * Lir.fuelFor p k
+/-- Single-pass target-indexed clock map (`k + 15360 * fuelFor p k`, absorbing the ≤1280×
+size reduction of dead runtime / static-free pruning). -/
+def inlineStepClock (p : Lir.Program) (k : Nat) : Nat := k + 15360 * Lir.fuelFor p k
 
-/-- Target-indexed clock map for `inlineProgram`, `InlineWrappers`, `FastDec`, `pruneDeadRuntime`, and `splitCriticalEdges`. -/
+theorem le_inlineStepClock (p : Lir.Program) (k : Nat) : k ≤ inlineStepClock p k :=
+  Nat.le_add_right k _
+
+/-- Target-indexed clock map for `inlineProgram`, `InlineWrappers`, `FastDec`, `StaticFree`,
+dead-runtime pruning, and `splitCriticalEdges`. -/
 def inlineClock (p : Lir.Program) (k : Nat) : Nat :=
-  inlineStepClock p (inlineStepClock p (inlineStepClock p k))
+  inlineStepClock p (inlineStepClock p (inlineStepClock p (inlineStepClock p k)))
 
 /-- Entry-level clock map composing `Nat.succ` with `inlineClock`. -/
 def inlineEntryClock (p : Lir.Program) (k : Nat) : Nat := Nat.succ (inlineClock p k)
