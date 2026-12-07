@@ -96,7 +96,8 @@ theorem ixcc_blake3Pure_hash_eq (ba : ByteArray) :
 `Address.blake3Pure` on the decoded `ByteArray`. -/
 theorem blake3PureWords_eq_digestWordsOfAddress (bs : ByteList) :
     blake3PureWords bs = digestWordsOfAddress (Address.blake3Pure (byteArrayOfByteList bs)) := by
-  unfold blake3PureWords blake3PureBytes digestWordsOfAddress byteListOfAddress
+  rw [blake3PureWords_eq_ixcc]
+  unfold digestWordsOfAddress byteListOfAddress
   rw [ixcc_blake3Pure_hash_eq]
 
 /-- Matching `blake3PureWords bs` against a 32-byte `Address` yields exact
@@ -6205,6 +6206,496 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
         exact (partitionScheduleFrom_envModelT W
           (runCertifiedKernelTrie_envModelT_facts W hBindW.2.2.2.2.1).1 hSchedEx).2.2.1
 
+/-! ### 5.2 Compositional Shard Hardening: `stepAssumedAt` Axioms-Tree Cross-Check & `primValid` Discharge (`P1-8`) -/
+
+/-- Exact case analysis of `ClaimVerify.stepAssumedAt` on an assumed `.axio` constant:
+either `isQuotSoundKey selfKey = true` (emitting standard `BasisKind.quotK.declsA`), or `selfKey`
+is already present in `trie` (emitting `[]`), or `stepAssumedAt` emits the singleton
+`[.axiomInfo ⟨selfKey, levelParamsRange a.lvls, tyA⟩]`. -/
+theorem stepAssumedAt_axio_cases {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : DigestWords}
+    {trie : FinalTrie .anon} {cis : List (ConstantInfo .anon)}
+    {lc : LoadedConst} {a : WAxiom}
+    (hlk : constTrieLookup st.consts addr = some lc)
+    (hinfo : lc.c.info = .axio a)
+    (hstep : stepAssumedAt rt hashWordsFn st emitted addr trie = some (emitted', cis)) :
+    emitted' = emitted ∧
+    addrIsInertRole rt addr = false ∧
+    wConstIsUnsafe lc.c = false ∧
+    anyCiNeverInstalled cis = false ∧
+    let selfKey := keyOfAddrWith rt st.modelKeys addr
+    (isQuotSoundKey selfKey = true ∧ cis = BasisKind.quotK.declsA) ∨
+    (isQuotSoundKey selfKey = false ∧ (indexedFind? trie 0 selfKey).isSome = true ∧ cis = []) ∨
+    (isQuotSoundKey selfKey = false ∧ indexedFind? trie 0 selfKey = none ∧
+      ∃ tyA, cis = [.axiomInfo ⟨selfKey, levelParamsRange a.lvls, tyA⟩]) := by
+  unfold stepAssumedAt at hstep
+  rw [hlk] at hstep; dsimp only at hstep
+  cases hbad : addrIsInertRole rt addr || wConstIsUnsafe lc.c with
+  | true => rw [hbad] at hstep; exact nomatch hstep
+  | false =>
+    rw [hbad] at hstep; dsimp only at hstep
+    have hInert : addrIsInertRole rt addr = false := by
+      cases h1 : addrIsInertRole rt addr with
+      | false => rfl
+      | true => rw [h1] at hbad; exact nomatch hbad
+    have hUnsafe : wConstIsUnsafe lc.c = false := by
+      cases h2 : wConstIsUnsafe lc.c with
+      | false => rfl
+      | true => rw [hInert, h2] at hbad; exact nomatch hbad
+    rw [hinfo] at hstep; dsimp only at hstep
+    unfold buildAssumedSingletonCis at hstep
+    dsimp only at hstep
+    rw [hinfo] at hstep; dsimp only at hstep
+    cases hqs : isQuotSoundKey (keyOfAddrWith rt st.modelKeys addr) with
+    | true =>
+      rw [hqs] at hstep; dsimp only at hstep
+      cases hni : anyCiNeverInstalled BasisKind.quotK.declsA with
+      | true => rw [hni] at hstep; exact nomatch hstep
+      | false =>
+        rw [hni] at hstep
+        have hEq := Option.some.inj hstep
+        have hEm : emitted' = emitted := (congrArg Prod.fst hEq).symm
+        have hCis : cis = BasisKind.quotK.declsA := (congrArg Prod.snd hEq).symm
+        subst hEm; subst hCis
+        exact ⟨rfl, hInert, hUnsafe, hni, Or.inl ⟨hqs, rfl⟩⟩
+    | false =>
+      rw [hqs] at hstep; dsimp only at hstep
+      cases hf : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
+      | some ci =>
+        rw [hf] at hstep; dsimp only at hstep
+        cases hni : anyCiNeverInstalled [] with
+        | true => rw [hni] at hstep; exact nomatch hstep
+        | false =>
+          rw [hni] at hstep
+          have hEq := Option.some.inj hstep
+          have hEm : emitted' = emitted := (congrArg Prod.fst hEq).symm
+          have hCis : cis = [] := (congrArg Prod.snd hEq).symm
+          subst hEm; subst hCis
+          exact ⟨rfl, hInert, hUnsafe, hni, Or.inr (Or.inl ⟨hqs, by rw [hf]; rfl, rfl⟩)⟩
+      | none =>
+        rw [hf] at hstep; dsimp only at hstep
+        cases hfin : finalizeAssumedExpr trie _ with
+        | none => rw [hfin] at hstep; exact nomatch hstep
+        | some tyA =>
+          rw [hfin] at hstep; dsimp only at hstep
+          cases hni : anyCiNeverInstalled [.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange a.lvls, tyA⟩] with
+          | true => rw [hni] at hstep; exact nomatch hstep
+          | false =>
+            rw [hni] at hstep
+            have hEq := Option.some.inj hstep
+            have hEm : emitted' = emitted := (congrArg Prod.fst hEq).symm
+            have hCis : cis = [.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange a.lvls, tyA⟩] :=
+              (congrArg Prod.snd hEq).symm
+            subst hEm; subst hCis
+            exact ⟨rfl, hInert, hUnsafe, hni, Or.inr (Or.inr ⟨hqs, hf, tyA, rfl⟩)⟩
+
+/-- Decidable single-shard authorization check for an assumed `.axio` address `addr`:
+permits ONLY `Quot.sound`, `propext`, `Classical.choice`, compiler-trust axioms, or an address
+explicitly present in the shard's Merkle-authenticated axioms tree set `axSet`. -/
+def assumedAxioAllowedB (rt : WRoleTable) (modelKeys : AddrModelTrie) (axSet : AddrNatTrie)
+    (addr : DigestWords) : Bool :=
+  let selfKey := keyOfAddrWith rt modelKeys addr
+  isQuotSoundKey selfKey ||
+  keyEqFO selfKey propextName ||
+  keyEqFO selfKey choiceName ||
+  keyIsCompilerTrustAxiomFO selfKey ||
+  addrSetContains axSet addr
+
+/-- Axioms-tree-checked wrapper around `ClaimVerify.stepAssumedAt`: for every assumed `.axio`
+node, enforces `assumedAxioAllowedB rt st.modelKeys axSet addr = true` before delegating to
+`stepAssumedAt`. -/
+def stepAssumedAtWithAxiomsCheck (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (st : LoadedEnv) (axSet : AddrNatTrie) (emitted : AddrNatTrie) (addr : DigestWords)
+    (trie : FinalTrie .anon) : Option (AddrNatTrie × List (ConstantInfo .anon)) :=
+  match constTrieLookup st.consts addr with
+  | none => none
+  | some lc =>
+    match lc.c.info with
+    | .axio _ =>
+      match assumedAxioAllowedB rt st.modelKeys axSet addr with
+      | false => none
+      | true => stepAssumedAt rt hashWordsFn st emitted addr trie
+    | _ => stepAssumedAt rt hashWordsFn st emitted addr trie
+
+private theorem addrSetOfDigestWordsList_mem_aux :
+    ∀ (t : AddrNatTrie) (ds : DigestWordsList) {a : DigestWords},
+      addrSetContains (addrSetOfDigestWordsList t ds) a = true →
+      a ∈ digestWordsListToList ds ∨ addrSetContains t a = true
+  | _, .nil, _, h => Or.inr h
+  | t, .cons d rest, a, h => by
+    unfold addrSetOfDigestWordsList at h
+    rcases addrSetOfDigestWordsList_mem_aux (addrSetInsert t d) rest h with hRest | hIns
+    · exact Or.inl (List.mem_cons_of_mem _ hRest)
+    · rcases addrSetContains_insert_mem hIns with rfl | hOld
+      · exact Or.inl List.mem_cons_self
+      · exact Or.inr hOld
+
+private theorem addrSetContains_ofDigestWordsList_mem {ds : DigestWordsList} {a : DigestWords}
+    (h : addrSetContains (addrSetOfDigestWordsList .empty ds) a = true) :
+    a ∈ digestWordsListToList ds := by
+  rcases addrSetOfDigestWordsList_mem_aux .empty ds h with hMem | hEmpty
+  · exact hMem
+  · exact nomatch hEmpty
+
+/-- Single-shard axioms-tree leaf list extracted from a shard's claim context (`[]` when
+`pCtx.hasAxioms = false`). -/
+def shardAxiomsTreeLeaves (s : ShardLeafInput) : List DigestWords :=
+  let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
+  match pCtx.hasAxioms with
+  | false => []
+  | true => digestWordsListToList (loadAssumptionTreeStore s.params.index pCtx.axiomsAddr).leaves
+
+/-- Single-shard axioms-tree address trie built from a shard's authenticated axioms tree. -/
+def shardAxiomsTreeSet (s : ShardLeafInput) : AddrNatTrie :=
+  let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
+  match pCtx.hasAxioms with
+  | false => .empty
+  | true => addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s.params.index pCtx.axiomsAddr).leaves
+
+/-- **Single-shard assumed-`.axio` axioms-tree cross-check predicate (`P1-8`)**:
+every assumed `.axio` node in `st.order` has a key that is either `Quot.sound`, `propext`,
+`Classical.choice`, a compiler-trust axiom, OR an address explicitly authenticated in the shard's
+Merkle axioms tree (`pCtx.hasAxioms = true ∧ addr ∈ shardAxiomsTreeLeaves s`). -/
+def ShardAssumedAxioCrossChecked (s : ShardLeafInput) (rt : WRoleTable) (st : LoadedEnv) : Prop :=
+  let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
+  ∀ addr ∈ st.order,
+    isAssumedStepNode blake3PureWords st addr = true →
+    ∀ lc a, constTrieLookup st.consts addr = some lc →
+    lc.c.info = .axio a →
+    let selfKey := keyOfAddrWith rt st.modelKeys addr
+    isQuotSoundKey selfKey = true ∨
+    selfKey = propextName ∨
+    selfKey = choiceName ∨
+    keyIsCompilerTrustAxiomFO selfKey = true ∨
+    (pCtx.hasAxioms = true ∧ addr ∈ shardAxiomsTreeLeaves s)
+
+/-- Decidable single-shard cross-checker for `ShardAssumedAxioCrossChecked`. -/
+def checkShardAssumedAxioCrossCheck (s : ShardLeafInput) (rt : WRoleTable) (st : LoadedEnv) : Bool :=
+  let axSet := shardAxiomsTreeSet s
+  st.order.all fun addr =>
+    if isAssumedStepNode blake3PureWords st addr then
+      match constTrieLookup st.consts addr with
+      | some lc =>
+        match lc.c.info with
+        | .axio _ => assumedAxioAllowedB rt st.modelKeys axSet addr
+        | _ => true
+      | none => true
+    else true
+
+/-- **Soundness of `checkShardAssumedAxioCrossCheck` (`P1-8`)**:
+whenever the decidable checker returns `true`, `ShardAssumedAxioCrossChecked s rt st` holds. -/
+theorem checkShardAssumedAxioCrossCheck_sound {s : ShardLeafInput} {rt : WRoleTable}
+    {st : LoadedEnv} (h : checkShardAssumedAxioCrossCheck s rt st = true) :
+    ShardAssumedAxioCrossChecked s rt st := by
+  unfold checkShardAssumedAxioCrossCheck at h
+  rw [List.all_eq_true] at h
+  intro addr hOrd hAsm lc a hlk hinfo
+  have hAt := h addr hOrd
+  simp only [hAsm, ↓reduceIte, hlk, hinfo] at hAt
+  unfold assumedAxioAllowedB at hAt
+  simp only [Bool.or_eq_true, keyEqFO_eq, beq_iff_eq] at hAt
+  rcases hAt with (((hqs | hpe) | hcc) | hct) | hax
+  · exact Or.inl hqs
+  · exact Or.inr (Or.inl hpe)
+  · exact Or.inr (Or.inr (Or.inl hcc))
+  · exact Or.inr (Or.inr (Or.inr (Or.inl hct)))
+  · right; right; right; right
+    unfold shardAxiomsTreeSet at hax
+    unfold shardAxiomsTreeLeaves
+    dsimp only at hax ⊢
+    cases hh : (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).hasAxioms with
+    | false => rw [hh] at hax; exact nomatch hax
+    | true =>
+      rw [hh] at hax
+      exact ⟨rfl, addrSetContains_ofDigestWordsList_mem hax⟩
+
+/-- **Single-shard `stepAssumedAt` Axioms-Tree Membership Cross-Check Theorem (`P1-8`)**:
+for any single shard satisfying `ShardAssumedAxioCrossChecked s rt st` (e.g. via
+`checkShardAssumedAxioCrossCheck_sound`) and `axiomsTreeOkStore` on its claim context:
+1. `stepAssumedAtWithAxiomsCheck` agrees identically with `stepAssumedAt` on every assumed `.axio`
+   node `addr ∈ st.order`;
+2. Every newly emitted `.axiomInfo cv ∈ cis` from an assumed `.axio` step at `addr ∈ st.order` is
+   EITHER a standard/compiler-trust axiom (`Quot.sound` / `propext` / `Classical.choice` /
+   `keyIsCompilerTrustAxiomFO`) OR explicitly authenticated in the shard's Merkle axioms tree
+   (`pCtx.hasAxioms = true ∧ (loadAssumptionTreeStore s.params.index pCtx.axiomsAddr).ok = true ∧
+    addr ∈ shardAxiomsTreeLeaves s`);
+3. When `pCtx.hasAxioms = false`, NO unverified user `.axio` can EVER be emitted by `stepAssumedAt`. -/
+theorem stepAssumedAt_axio_crossCheck_sound {s : ShardLeafInput} {rt : WRoleTable}
+    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : DigestWords}
+    {trie : FinalTrie .anon} {cis : List (ConstantInfo .anon)}
+    {lc : LoadedConst} {a : WAxiom}
+    (hCross : ShardAssumedAxioCrossChecked s rt st)
+    (hAxOk : let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
+      axiomsTreeOkStore s.params.index pCtx.hasAxioms pCtx.axiomsAddr = true)
+    (hOrd : addr ∈ st.order)
+    (hAsm : isAssumedStepNode blake3PureWords st addr = true)
+    (hlk : constTrieLookup st.consts addr = some lc)
+    (hinfo : lc.c.info = .axio a)
+    (hstep : stepAssumedAt rt blake3PureWords st emitted addr trie = some (emitted', cis)) :
+    let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
+    ∀ (cv : Ix.Kernel.ConstantVal .anon), Ix.Kernel.ConstantInfo.axiomInfo cv ∈ cis →
+      Ix.Kernel.ConstantInfo.axiomInfo cv ∈ BasisKind.quotK.declsA ∨
+      cv.name = propextName ∨
+      cv.name = choiceName ∨
+      keyIsCompilerTrustAxiomFO cv.name = true ∨
+      (pCtx.hasAxioms = true ∧
+        (loadAssumptionTreeStore s.params.index pCtx.axiomsAddr).ok = true ∧
+        addr ∈ shardAxiomsTreeLeaves s) := by
+  intro pCtx cv hMem
+  obtain ⟨_, _, _, _, hCases⟩ := stepAssumedAt_axio_cases hlk hinfo hstep
+  have hAuth := hCross addr hOrd hAsm lc a hlk hinfo
+  rcases hCases with ⟨_, hQuot⟩ | ⟨_, _, hNil⟩ | ⟨hqsFalse, _, tyA, hSing⟩
+  · rw [hQuot] at hMem
+    exact Or.inl hMem
+  · rw [hNil] at hMem; exact nomatch hMem
+  · rw [hSing] at hMem
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hMem
+    cases hMem
+    rcases hAuth with hqs | hpe | hcc | hct | ⟨hHas, hInLeaves⟩
+    · rw [hqsFalse] at hqs; exact nomatch hqs
+    · exact Or.inr (Or.inl hpe)
+    · exact Or.inr (Or.inr (Or.inl hcc))
+    · exact Or.inr (Or.inr (Or.inr (Or.inl hct)))
+    · right; right; right; right
+      unfold axiomsTreeOkStore at hAxOk
+      dsimp only at hAxOk
+      rw [hHas] at hAxOk
+      exact ⟨hHas, hAxOk, hInLeaves⟩
+
+/-- **Coherent-Partition `stepAssumedAt` `.axio` Origin Theorem (`P1-8`):**
+Even without an extra single-shard axioms-tree cross-check, in any glued environment `X` built by
+`PartitionScheduleFrom n resB.2 leafEnvs X` with `EnvModelT V .verified X`, whenever
+`stepAssumedAt` emits `.axiomInfo cv ∈ cis` on an assumed `.axio` node and `CoherentAssumed envLeaf X cis`
+holds (as enforced at every `.assumed` step of `InterleavedStepsGlue` inside `PartitionOrderedCoherent`):
+1. `X.find? cv.name = some (.axiomInfo cv)` verbatim (never fabricated solely inside the assuming shard);
+2. `ConstantInfo.axiomInfo cv` originates EITHER in `resB.2.consts` (the verified binding leaf) OR
+   in an owned declaration accepted by `checkDeclTrieFinal` in an earlier shard;
+3. `cv.type ≠ .const falseName [] ∧ cv.type ≠ .const emptyName []`. -/
+theorem stepAssumedAt_axio_coherent_in_glued (V : Type w) [SetTheory V]
+    {n : Nat} {resBEnv X envLeaf : Env .anon} {leafEnvs : Fin n → Env .anon}
+    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : DigestWords}
+    {trie : FinalTrie .anon} {cis : List (ConstantInfo .anon)}
+    {lc : LoadedConst} {a : WAxiom}
+    (hM : EnvModelT V .verified X)
+    (hSched : PartitionScheduleFrom n resBEnv leafEnvs X)
+    (hCoh : CoherentAssumed envLeaf X cis)
+    (hlk : constTrieLookup st.consts addr = some lc)
+    (hinfo : lc.c.info = .axio a)
+    (hstep : stepAssumedAt rt hashWordsFn st emitted addr trie = some (emitted', cis)) :
+    ∀ (cv : Ix.Kernel.ConstantVal .anon), Ix.Kernel.ConstantInfo.axiomInfo cv ∈ cis →
+      (Ix.Kernel.ConstantInfo.axiomInfo cv ∈ BasisKind.quotK.declsA ∨
+        cv.name = keyOfAddrWith rt st.modelKeys addr) ∧
+      X.find? cv.name = some (.axiomInfo cv) ∧
+      (Ix.Kernel.ConstantInfo.axiomInfo cv ∈ resBEnv.consts ∨
+        ∃ (fuel : Nat) (pre : Bool) (ev : Evidences .anon)
+          (ctx ctx' : FinalEnv .anon) (limit limit' : Nat)
+          (eL eL' : Env .anon) (d : Declaration .anon) (added : List (Ix.Kernel.ConstantInfo .anon)),
+          checkDeclTrieFinal fuel pre ev (ctx, limit, eL) d = .ok (ctx', limit', eL') ∧
+          eL' = ⟨added ++ eL.consts⟩ ∧
+          Ix.Kernel.ConstantInfo.axiomInfo cv ∈ added) ∧
+      cv.type ≠ .const falseName [] ∧
+      cv.type ≠ .const emptyName [] := by
+  intro cv hMem
+  obtain ⟨_, _, _, _, hCases⟩ := stepAssumedAt_axio_cases hlk hinfo hstep
+  have hKind : Ix.Kernel.ConstantInfo.axiomInfo cv ∈ BasisKind.quotK.declsA ∨
+      cv.name = keyOfAddrWith rt st.modelKeys addr := by
+    rcases hCases with ⟨_, hQuot⟩ | ⟨_, _, hNil⟩ | ⟨_, _, _, hSing⟩
+    · rw [hQuot] at hMem; exact Or.inl hMem
+    · rw [hNil] at hMem; exact nomatch hMem
+    · rw [hSing] at hMem
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hMem
+      cases hMem; exact Or.inr rfl
+  obtain ⟨cX, hFindX, hConstCoh⟩ := hCoh.coherent (.axiomInfo cv) hMem
+  have hcXEq : cX = .axiomInfo cv := by
+    unfold ConstCoherent at hConstCoh
+    cases cX with
+    | axiomInfo cvX =>
+      simp only [Ix.Kernel.ConstantInfo.eraseThmVal] at hConstCoh
+      exact hConstCoh.symm
+    | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
+      simp only [Ix.Kernel.ConstantInfo.eraseThmVal] at hConstCoh
+      exact nomatch hConstCoh
+  subst hcXEq
+  have hInX : Ix.Kernel.ConstantInfo.axiomInfo cv ∈ X.consts := List.mem_of_find?_eq_some hFindX
+  have hOrig := partitionScheduleFrom_const_origin hSched (.axiomInfo cv) hInX
+  obtain ⟨⟨mp, _⟩, _⟩ := hM
+  have hNoFalse : cv.type ≠ .const falseName [] :=
+    fun hty => no_constant_of_False mp (.axiomInfo cv) hInX hty
+  have hNoEmpty : cv.type ≠ .const emptyName [] :=
+    fun hty => no_constant_of_Empty mp (.axiomInfo cv) hInX hty
+  exact ⟨hKind, hFindX, hOrig, hNoFalse, hNoEmpty⟩
+
+/-! #### `AssumedBatchCoherent.primValid` Discharge & Weakening Analysis (`P1-8`)
+
+In `IxCK/Kernel/Verify/CoreFastThmBlind.lean`, `checkDeclTrieFinal_step_rulesJND` takes
+`hprim : PrimEnableValidND ctx.prim envLeaf`, which requires `Rules.Red envLeaf.eraseThmVals`
+for any enabled primitive operation (`intPrimOpNames`, `bitVecPrimOpNames`, `strPrimOpNames`)
+present in `envLeaf` itself. Without modifying `IxCK/`, `AssumedBatchCoherent.primValid` CANNOT
+be deleted for a partial shard that assumes a native primitive operation (e.g. `Int.pow`) with
+`ctx.prim.int = true` while omitting its `envB` reduction dependencies.
+
+However, we discharge `AssumedBatchCoherent.primValid` **unconditionally** without touching `IxCK/`
+in ALL of the following cases:
+1. `prim = PrimEnable.none` (validators `3`/`10`);
+2. **Every non-prim assumed batch on ANY partial shard** (`assumedBatchCoherent_of_glued_nonPrim`):
+   whenever `cis` introduces no newly-present enabled prim-op key, `PrimEnableValidND.weaken_thmBlind`
+   preserves `PrimEnableValidND prim envLeaf` unconditionally with ZERO `envB` requirement;
+3. **Per-family binding-backed discharge (`assumedBatchCoherent_of_glued_binding_per_family`)**:
+   using `bindingLeafWitness_primEqnEnv`, each enabled family (`int`, `bitVec`, `str`) is
+   discharged independently either because `cis` adds no key of that family OR because
+   `installIdempSpec envLeaf cis` extends `resB.2` theorem-blindly. -/
+
+private theorem installIdempSpec_find_mono :
+    ∀ (env : Env .anon) (cis : List (Ix.Kernel.ConstantInfo .anon))
+      {k : Key .anon} {c : Ix.Kernel.ConstantInfo .anon},
+      env.find? k = some c → (installIdempSpec env cis).find? k = some c
+  | _, [], _, _, h => h
+  | env, ci :: rest, k, c, h => by
+    unfold installIdempSpec
+    cases hf : env.find? ci.name with
+    | some _ => exact installIdempSpec_find_mono env rest h
+    | none =>
+      apply installIdempSpec_find_mono ⟨ci :: env.consts⟩ rest
+      unfold Env.find? at h ⊢
+      simp only [List.find?_cons]
+      by_cases heq : ci.name = k
+      · subst heq
+        unfold Env.find? at hf
+        rw [hf] at h
+        exact nomatch h
+      · rw [beq_false_of_ne heq]
+        exact h
+
+private theorem installIdempSpec_find_eq_of_not_added :
+    ∀ (env : Env .anon) (cis : List (Ix.Kernel.ConstantInfo .anon)) (k : Key .anon),
+      (∀ c ∈ cis, c.name = k → (env.find? k).isSome = true) →
+      (installIdempSpec env cis).find? k = env.find? k
+  | env, [], _, _ => rfl
+  | env, ci :: rest, k, hNoAdd => by
+    unfold installIdempSpec
+    cases hf : env.find? ci.name with
+    | some _ =>
+      exact installIdempSpec_find_eq_of_not_added env rest k
+        (fun c hc hck => hNoAdd c (List.mem_cons_of_mem _ hc) hck)
+    | none =>
+      have hne : ci.name ≠ k := by
+        intro heq
+        have his := hNoAdd ci List.mem_cons_self heq
+        rw [heq] at hf
+        rw [hf] at his
+        exact nomatch his
+      have hFind1 : (⟨ci :: env.consts⟩ : Env .anon).find? k = env.find? k := by
+        unfold Env.find?
+        simp only [List.find?_cons, beq_false_of_ne hne]
+      have hRec := installIdempSpec_find_eq_of_not_added ⟨ci :: env.consts⟩ rest k
+        (fun c hc hck => by
+          rw [hFind1]
+          exact hNoAdd c (List.mem_cons_of_mem _ hc) hck)
+      rw [hRec, hFind1]
+
+private theorem envExt_installIdempSpec_of_noBack (env : Env .anon)
+    (cis : List (Ix.Kernel.ConstantInfo .anon))
+    (hNoBack : ∀ ci ∈ cis, ∀ T cv caps, env.find? T = some (.indInfo cv caps) →
+      ci.name ≠ projTableName T) :
+    EnvExt env (installIdempSpec env cis) where
+  find := fun h => installIdempSpec_find_mono env cis h
+  tables := fun hT =>
+    installIdempSpec_find_eq_of_not_added env cis _
+      (fun c hc hck => absurd hck (hNoBack c hc _ _ _ hT))
+
+/-- Predicate asserting that an assumed batch `cis` installs no newly-present constant from any
+primitive family enabled in `prim`. -/
+def PrimOpsDisjointFromBatch (prim : PrimEnable) (envLeaf : Env .anon)
+    (cis : List (ConstantInfo .anon)) : Prop :=
+  (prim.int = true → ∀ c ∈ cis, c.name ∈ intPrimOpNames → (envLeaf.find? c.name).isSome = true) ∧
+  (prim.bitVec = true → ∀ c ∈ cis, c.name ∈ bitVecPrimOpNames → (envLeaf.find? c.name).isSome = true) ∧
+  (prim.str = true → ∀ c ∈ cis, c.name ∈ strPrimOpNames → (envLeaf.find? c.name).isSome = true)
+
+/-- **Unconditional Non-Prim Assumed-Batch Discharge (`P1-8`):**
+for ANY `prim : PrimEnable` (including `PrimEnable.all` / validators `4`/`11`) and ANY partial
+shard `envLeaf` (with ZERO `envB` inclusion requirement!), every assumed batch `cis` satisfying
+`AssumedBatchCoherentGlued envLeaf X cis` and `PrimOpsDisjointFromBatch prim envLeaf cis`
+automatically discharges `AssumedBatchCoherent.primValid` via `PrimEnableValidND.weaken_thmBlind`! -/
+theorem assumedBatchCoherent_of_glued_nonPrim {envLeaf X : Env .anon} {prim : PrimEnable}
+    {cis : List (ConstantInfo .anon)}
+    (hGlued : AssumedBatchCoherentGlued envLeaf X cis)
+    (hDisj : PrimOpsDisjointFromBatch prim envLeaf cis) :
+    AssumedBatchCoherent envLeaf X prim cis where
+  coh := hGlued.coh
+  resolves := hGlued.resolves
+  projHeads := hGlued.projHeads
+  natOps := hGlued.natOps
+  primValid := fun hPrim =>
+    PrimEnableValidND.weaken_thmBlind
+      (EnvExtThmBlind.of_envExt (envExt_installIdempSpec_of_noBack envLeaf cis hGlued.coh.noBackTable))
+      ⟨fun hi k hk =>
+          installIdempSpec_find_eq_of_not_added envLeaf cis k
+            (fun c hc hck => hDisj.1 hi c hc (hck ▸ hk) |> fun h => hck ▸ h),
+       fun hb k hk =>
+          installIdempSpec_find_eq_of_not_added envLeaf cis k
+            (fun c hc hck => hDisj.2.1 hb c hc (hck ▸ hk) |> fun h => hck ▸ h),
+       fun hs k hk =>
+          installIdempSpec_find_eq_of_not_added envLeaf cis k
+            (fun c hc hck => hDisj.2.2 hs c hc (hck ▸ hk) |> fun h => hck ▸ h)⟩
+      hPrim
+
+/-- **Binding-Backed Per-Family `AssumedBatchCoherent.primValid` Discharge (`P1-8`):**
+directly connects `BindingLeafWitness` (via `bindingLeafWitness_primEqnEnv`) to
+`AssumedBatchCoherent envLeaf X prim cis`: for EACH enabled primitive family (`int`, `bitVec`,
+`str`) independently, `primValid` is discharged whenever EITHER `cis` introduces no newly-present
+op of that family OR `installIdempSpec envLeaf cis` extends `resB.2` theorem-blindly.
+Subsumes `AssumedBatchCoherent.of_glued_none`, `AssumedBatchCoherent.of_glued_binding`, and
+`assumedBatchCoherent_of_glued_nonPrim`. -/
+theorem assumedBatchCoherent_of_glued_binding_per_family (V : Type w) [SetTheory V]
+    {pB : VerifyParams} {b : Address} {rtB : WRoleTable} {stB : LoadedEnv}
+    {dsB : List (Declaration .anon)} {evB : Evidences .anon} {preB : Bool}
+    {resB : FinalEnv .anon × Env .anon}
+    {envLeaf X : Env .anon} {prim : PrimEnable} {cis : List (ConstantInfo .anon)}
+    (hBindW : BindingLeafWitness pB b rtB stB dsB evB preB resB)
+    (hGlued : AssumedBatchCoherentGlued envLeaf X cis)
+    (hInt : prim.int = true →
+      (∀ c ∈ cis, c.name ∈ intPrimOpNames → (envLeaf.find? c.name).isSome = true) ∨
+      EnvExtThmBlind resB.2 (installIdempSpec envLeaf cis))
+    (hBv : prim.bitVec = true →
+      (∀ c ∈ cis, c.name ∈ bitVecPrimOpNames → (envLeaf.find? c.name).isSome = true) ∨
+      EnvExtThmBlind resB.2 (installIdempSpec envLeaf cis))
+    (hStr : prim.str = true →
+      (∀ c ∈ cis, c.name ∈ strPrimOpNames → (envLeaf.find? c.name).isSome = true) ∨
+      EnvExtThmBlind resB.2 (installIdempSpec envLeaf cis)) :
+    AssumedBatchCoherent envLeaf X prim cis where
+  coh := hGlued.coh
+  resolves := hGlued.resolves
+  projHeads := hGlued.projHeads
+  natOps := hGlued.natOps
+  primValid := fun hPrim => by
+    have hpe : Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals :=
+      (bindingLeafWitness_primEqnEnv V hBindW).1
+    have hExtLeaf : EnvExt envLeaf.eraseThmVals (installIdempSpec envLeaf cis).eraseThmVals :=
+      (EnvExtThmBlind.of_envExt (envExt_installIdempSpec_of_noBack envLeaf cis hGlued.coh.noBackTable)).toEnvExt_eraseThmVals
+    refine ⟨?_, ?_, ?_⟩
+    · intro hi
+      rcases hInt hi with hNoInt | hExtB
+      · exact (hPrim.1 hi).weaken hExtLeaf (fun k hk => by
+          rw [Env.find?_eraseThmVals, Env.find?_eraseThmVals,
+            installIdempSpec_find_eq_of_not_added envLeaf cis k
+              (fun c hc hck => by have := hNoInt c hc (hck ▸ hk); rwa [hck] at this)])
+      · exact (PrimEqnsBridge.primEnableValidND_of_primEqnEnv_erase_weaken hpe hExtB prim).1 hi
+    · intro hb
+      rcases hBv hb with hNoBv | hExtB
+      · exact (hPrim.2.1 hb).weaken hExtLeaf (fun k hk => by
+          rw [Env.find?_eraseThmVals, Env.find?_eraseThmVals,
+            installIdempSpec_find_eq_of_not_added envLeaf cis k
+              (fun c hc hck => by have := hNoBv c hc (hck ▸ hk); rwa [hck] at this)])
+      · exact (PrimEqnsBridge.primEnableValidND_of_primEqnEnv_erase_weaken hpe hExtB prim).2.1 hb
+    · intro hs
+      rcases hStr hs with hNoStr | hExtB
+      · exact (hPrim.2.2 hs).weaken hExtLeaf (fun k hk => by
+          rw [Env.find?_eraseThmVals, Env.find?_eraseThmVals,
+            installIdempSpec_find_eq_of_not_added envLeaf cis k
+              (fun c hc hck => by have := hNoStr c hc (hck ▸ hk); rwa [hck] at this)])
+      · exact (PrimEqnsBridge.primEnableValidND_of_primEqnEnv_erase_weaken hpe hExtB prim).2.2 hs
+
 /-! ## Section 6: Whole-Module & Headline Axiom Hygiene Fences -/
 
 #guard_module_axioms IxCCAiur.IxVM.ConditionalSound
@@ -6253,5 +6744,30 @@ info: 'IxCCAiur.IxVM.PartitionGlue.partitionGluesChain_inhabited_two_shard' depe
 info: 'IxCCAiur.IxVM.PartitionGlue.compiledPartitionCoherence_of_partitionGlue' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms compiledPartitionCoherence_of_partitionGlue
+
+/--
+info: 'IxCCAiur.IxVM.PartitionGlue.checkShardAssumedAxioCrossCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms checkShardAssumedAxioCrossCheck_sound
+
+/--
+info: 'IxCCAiur.IxVM.PartitionGlue.stepAssumedAt_axio_crossCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms stepAssumedAt_axio_crossCheck_sound
+
+/--
+info: 'IxCCAiur.IxVM.PartitionGlue.stepAssumedAt_axio_coherent_in_glued' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms stepAssumedAt_axio_coherent_in_glued
+
+/--
+info: 'IxCCAiur.IxVM.PartitionGlue.assumedBatchCoherent_of_glued_nonPrim' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms assumedBatchCoherent_of_glued_nonPrim
+
+/--
+info: 'IxCCAiur.IxVM.PartitionGlue.assumedBatchCoherent_of_glued_binding_per_family' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms assumedBatchCoherent_of_glued_binding_per_family
 
 end IxCCAiur.IxVM.PartitionGlue

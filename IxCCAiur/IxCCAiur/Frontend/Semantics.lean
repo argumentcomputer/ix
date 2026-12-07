@@ -723,7 +723,7 @@ private def feFixtureSingleConstParams : IxCCAiur.IxVM.VerifyParams :=
   (feFixtureSingleConstDigest.w0 + 1) feFixtureSingleConstDigest.w1 feFixtureSingleConstDigest.w2 feFixtureSingleConstDigest.w3
   feFixtureSingleConstDigest.w4 feFixtureSingleConstDigest.w5 feFixtureSingleConstDigest.w6 feFixtureSingleConstDigest.w7 == 0
 
-/-- info: 'IxCCAiur.Frontend.Semantics.verifyParsePure_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Frontend.Semantics.verifyParsePure_sound' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyParsePure_sound
 

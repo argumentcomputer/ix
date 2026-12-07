@@ -3560,7 +3560,9 @@
       "IxCC/Exe/Bytes/RcExe.lean": "ae743d92af669422d11e670118bf238c73c6a0456537f41cb5a9f071d6f6a7ce",
       "IxCC/Exe/Bytes/Exe.lean": "f8b4c9f4134dfd2d2a64ccbda88955a55b3eedc7b7f3cc019e5283afbeffe27e",
       "IxCC/Anf/Proof/FirstOrderInput.lean": "d4d9f4723b3828dd2ebeb69bef43420d9ee8a90e4f9747a7fc31f8f603fc5998",
-      "IxCC/Exe/Bytes/Kept.lean": "b7f5e5ba5b422ea5507b08d04b50e8114c865444a61cbe1685cf581da973fe09"
+      "IxCC/Exe/Bytes/Kept.lean": "b7f5e5ba5b422ea5507b08d04b50e8114c865444a61cbe1685cf581da973fe09",
+      "IxCC/X86/EncodeSound.lean": "bf6dc60601f8b45086d495b1d23073b5c28212a03d2723d2de7d5f3e39968ba1",
+      "IxCC/Recheck/Proof/ClockedFrontBounds.lean": "d75698f4f5e187f320c92947b715033fa14153cb687edf1dfe56f1f5b55e45bb"
     },
     "repository_files": {
       ".github/workflows/ixcc.yml": "da29b6fed68bb68607e96f71f0902df25d19801980532264df1c70f4b8c1de88"

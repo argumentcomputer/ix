@@ -1348,6 +1348,7 @@ theorem digestWordsOk_parseAddrWords {s : ByteList} (hs : ByteListOk s) :
 
 theorem digestWordsOk_blake3PureWords (bs : ByteList) :
     DigestWordsOk (blake3PureWords bs) := by
+  rw [blake3PureWords_eq_ixcc]
   have h : ∀ ba : ByteArray, DigestWordsOk (digestWordsOfByteList (byteListOfByteArray ba)) := by
     intro ba
     unfold digestWordsOfByteList

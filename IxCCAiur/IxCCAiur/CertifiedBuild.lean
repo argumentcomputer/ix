@@ -3114,4 +3114,554 @@ end GeneralCertifiedGate
 #guard_msgs (whitespace := lax) in
 #print axioms checkPinJsonRowCap_sound
 
+/-! ## Section 11: `--certified-bindings-allowlist` Canonical Identity, Arity & Digest Validation (`P1-2`) -/
+
+/-- Exact expected parameter arity of each of the 23 certified bindings in Lean / `Src` / `Fir`
+(`P1-2`, matching `IxVM/PureVerify.lean`, `IxVM/Wire.lean`, `IxCK/Kernel/Checker/PrimOps.lean`,
+`Blake3Link`, `BytesPrimLink`, and `KernelPrimLink`). -/
+def certifiedBindingExpectedArity : CertifiedBindings23.CertifiedBindingKind → Nat
+  | .blake3Hash         => 1
+  | .blake3HashWords    => 1
+  | .blake3HashLeaf33   => 1
+  | .blake3HashNode65   => 2
+  | .bytesDigestWordsEq => 2
+  | .bytesByteCrumbs4   => 1
+  | .primIntNeg         => 1
+  | .primIntNatAbs      => 1
+  | .primIntAdd         => 2
+  | .primIntSub         => 2
+  | .primIntMul         => 2
+  | .primIntEdiv        => 2
+  | .primIntEmod        => 2
+  | .primIntBdiv        => 2
+  | .primIntBmod        => 2
+  | .primIntPow         => 2
+  | .primBitVecToNat    => 2
+  | .primBitVecUlt      => 3
+  | .primStrEq          => 2
+  | .primStrAppend      => 2
+  | .primStrByteSize    => 1
+  | .primStrLastChar    => 1
+  | .primStrUtf8Encode  => 2
+
+/-- Canonical pure Lean specification declaration name for each of the 23 certified bindings
+under `--certified-build` (`P1-2`). Strictly excludes placeholder circuit stubs
+(`Wire.blake3Hash`, `Wire.blake3HashWords`, `ClaimVerify.hashLeaf33Circuit`,
+`ClaimVerify.hashNode65Circuit`). -/
+def certifiedBindingCanonicalLeanName : CertifiedBindings23.CertifiedBindingKind → String
+  | .blake3Hash         => "IxCCAiur.IxVM.blake3PureBytes"
+  | .blake3HashWords    => "IxCCAiur.IxVM.blake3PureWords"
+  | .blake3HashLeaf33   => "IxCCAiur.IxVM.hashLeaf33Pure"
+  | .blake3HashNode65   => "IxCCAiur.IxVM.hashNode65Pure"
+  | .bytesDigestWordsEq => "IxCCAiur.IxVM.Wire.digestWordsEq"
+  | .bytesByteCrumbs4   => "Ix.Kernel.byteCrumbs4"
+  | .primIntNeg         => "Ix.Kernel.primIntNeg"
+  | .primIntNatAbs      => "Ix.Kernel.primIntNatAbs"
+  | .primIntAdd         => "Ix.Kernel.primIntAdd"
+  | .primIntSub         => "Ix.Kernel.primIntSub"
+  | .primIntMul         => "Ix.Kernel.primIntMul"
+  | .primIntEdiv        => "Ix.Kernel.primIntEdiv"
+  | .primIntEmod        => "Ix.Kernel.primIntEmod"
+  | .primIntBdiv        => "Ix.Kernel.primIntBdiv"
+  | .primIntBmod        => "Ix.Kernel.primIntBmod"
+  | .primIntPow         => "Ix.Kernel.primIntPow"
+  | .primBitVecToNat    => "Ix.Kernel.primBitVecToNat"
+  | .primBitVecUlt      => "Ix.Kernel.primBitVecUlt"
+  | .primStrEq          => "Ix.Kernel.primBytesEq"
+  | .primStrAppend      => "Ix.Kernel.primBytesAppend"
+  | .primStrByteSize    => "Ix.Kernel.primBytesLen"
+  | .primStrLastChar    => "Ix.Kernel.primUtf8LastChar"
+  | .primStrUtf8Encode  => "Ix.Kernel.primUtf8EncodePrepend"
+
+theorem certifiedBindingCanonicalLeanName_mem_leanNames
+    (k : CertifiedBindings23.CertifiedBindingKind) :
+    certifiedBindingCanonicalLeanName k ∈ k.leanNames := by
+  cases k <;> simp [certifiedBindingCanonicalLeanName, CertifiedBindings23.CertifiedBindingKind.leanNames]
+
+theorem certifiedBindingCanonicalLeanNames_nodup :
+    (CertifiedBindings23.all23CertifiedBindings.map certifiedBindingCanonicalLeanName).Nodup := by
+  decide
+
+/-- Parse a strict 64-hex BLAKE3 digest pin (e.g. `--certified-bindings-allowlist-digest`). -/
+def parseHexDigest64 (flag : String) (hex : String) : Except String IxCC.Ixon.Address :=
+  if hex.length != 64 then
+    .error s!"{flag}: invalid 64-hex digest '{hex}' (length {hex.length})"
+  else
+    match IxCC.Ixon.Address.fromString hex with
+    | some a => .ok a
+    | none => .error s!"{flag}: invalid hex digit in digest '{hex}'"
+
+/-- Verify raw allowlist bytes against an optional expected BLAKE3 digest pin, returning the
+canonical lowercase 64-hex `certified_bindings_allowlist_blake3` digest on success. -/
+def checkAllowlistDigest (allowlistBytes : ByteArray)
+    (expected? : Option IxCC.Ixon.Address) : Except String String :=
+  let actual := IxCC.Ixon.Address.blake3Pure allowlistBytes
+  match expected? with
+  | none => .ok actual.toHex
+  | some exp =>
+    if actual == exp then .ok actual.toHex
+    else .error s!"--certified-bindings-allowlist-digest mismatch (expected {exp.toHex}, got {actual.toHex})"
+
+theorem checkAllowlistDigest_sound {bs : ByteArray} {exp? : Option IxCC.Ixon.Address} {hex : String}
+    (h : checkAllowlistDigest bs exp? = .ok hex) :
+    hex = (IxCC.Ixon.Address.blake3Pure bs).toHex ∧
+    ∀ exp, exp? = some exp → IxCC.Ixon.Address.blake3Pure bs = exp := by
+  unfold checkAllowlistDigest at h
+  generalize IxCC.Ixon.Address.blake3Pure bs = actual at h ⊢
+  cases exp? with
+  | none =>
+    cases h
+    exact ⟨rfl, fun _ hnone => by cases hnone⟩
+  | some exp =>
+    dsimp only at h
+    split at h
+    · rename_i heq
+      cases h
+      exact ⟨rfl, fun exp' hsome => by cases hsome; exact beq_iff_eq.mp heq⟩
+    · cases h
+
+/-- Decidable uniqueness check for a `CertifiedBindingAllowlist`: true iff all addresses are
+pairwise distinct AND all `CertifiedBindingKind` symbols are pairwise distinct. -/
+def checkAllowlistUnique : CertifiedBindings23.CertifiedBindingAllowlist → Bool
+  | [] => true
+  | p :: rest =>
+    !(rest.any fun q => q.addr == p.addr || q.kind == p.kind) && checkAllowlistUnique rest
+
+theorem checkAllowlistUnique_sound :
+    ∀ {al : CertifiedBindings23.CertifiedBindingAllowlist},
+      checkAllowlistUnique al = true →
+      (al.map (·.addr)).Nodup ∧
+      (al.map (·.kind)).Nodup ∧
+      (al.map fun p => p.kind.symbol).Nodup
+  | [], _ => ⟨List.nodup_nil, List.nodup_nil, List.nodup_nil⟩
+  | p :: rest, h => by
+    unfold checkAllowlistUnique at h
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, Bool.or_eq_true,
+      beq_iff_eq, not_or] at h
+    obtain ⟨hNoDup, hRest⟩ := h
+    obtain ⟨hAddrNd, hKindNd, hSymNd⟩ := checkAllowlistUnique_sound hRest
+    refine ⟨List.nodup_cons.mpr ⟨?_, hAddrNd⟩, List.nodup_cons.mpr ⟨?_, hKindNd⟩,
+      List.nodup_cons.mpr ⟨?_, hSymNd⟩⟩
+    · intro hMem
+      obtain ⟨q, hq, hqAddr⟩ := List.mem_map.mp hMem
+      exact (hNoDup q hq).1 hqAddr
+    · intro hMem
+      obtain ⟨q, hq, hqKind⟩ := List.mem_map.mp hMem
+      dsimp only at hqKind
+      have hBeq : (q.kind == p.kind) = true := by
+        rw [hqKind]; cases p.kind <;> rfl
+      exact (hNoDup q hq).2 hBeq
+    · intro hMem
+      obtain ⟨q, hq, hqSym⟩ := List.mem_map.mp hMem
+      have hKindEq : q.kind = p.kind := by
+        have h1 := CertifiedBindings23.CertifiedBindingKind.ofSymbol?_symbol q.kind
+        rw [hqSym, CertifiedBindings23.CertifiedBindingKind.ofSymbol?_symbol] at h1
+        exact Option.some.inj h1.symm
+      have hBeq : (q.kind == p.kind) = true := by
+        rw [hKindEq]; cases p.kind <;> rfl
+      exact (hNoDup q hq).2 hBeq
+
+/-- Strict fail-closed JSON parser for `--certified-bindings-allowlist <FILE.json>` (`P1-2`):
+1. Validates `"format" == "ixcc-aiur-certified-bindings/1"` and rejects unknown top-level/entry keys;
+2. Validates every 64-hex 32-byte Ixon `"address"` and requires `"intrinsic"` to be one of the 23
+   audited `CertifiedBindings23.all23CertifiedBindings` symbols;
+3. If optional `"lean_name"` is present on an entry, requires it to be a string matching
+   `certifiedBindingCanonicalLeanName kind` (rejecting placeholder stubs and mismatched names);
+4. Fails closed on ANY duplicate address (whether identical or conflicting) AND on ANY duplicate
+   intrinsic symbol. -/
+def parseCertifiedBindingsAllowlistStrictJson (j : Lean.Json) :
+    Except String CertifiedBindings23.CertifiedBindingAllowlist := do
+  let obj ← match j.getObj? with
+    | .ok m => .ok m.toList
+    | .error _ => .error "certified-bindings-allowlist: expected top-level JSON object"
+  for (k, _) in obj do
+    if k != "format" && k != "bindings" then
+      throw s!"certified-bindings-allowlist: unknown top-level key '{k}'"
+  let fmt ← match (obj.find? (·.1 == "format")).map Prod.snd with
+    | some (.str s) => .ok s
+    | _ => .error "certified-bindings-allowlist: missing string 'format' field"
+  unless fmt == CertifiedBindings23.certifiedBindingsAllowlistFormat do
+    throw s!"certified-bindings-allowlist: unsupported format '{fmt}' (expected '{CertifiedBindings23.certifiedBindingsAllowlistFormat}')"
+  let arr ← match (obj.find? (·.1 == "bindings")).map Prod.snd with
+    | some (.arr a) => .ok a
+    | _ => .error "certified-bindings-allowlist: missing array 'bindings' field"
+  let mut acc : List CertifiedBindings23.CertifiedBindingPin := []
+  for item in arr.toList do
+    let fields ← match item.getObj? with
+      | .ok m => .ok m.toList
+      | .error _ => .error "certified-bindings-allowlist: binding entry must be a JSON object"
+    for (k, _) in fields do
+      if k != "address" && k != "intrinsic" && k != "lean_name" then
+        throw s!"certified-bindings-allowlist: unknown key '{k}' in binding entry"
+    let addrHex ← match (fields.find? (·.1 == "address")).map Prod.snd with
+      | some (.str s) => .ok s
+      | _ => .error "certified-bindings-allowlist: binding entry missing string 'address'"
+    let sym ← match (fields.find? (·.1 == "intrinsic")).map Prod.snd with
+      | some (.str s) => .ok s
+      | _ => .error "certified-bindings-allowlist: binding entry missing string 'intrinsic'"
+    let addr ← parseHexDigest64 "certified-bindings-allowlist" addrHex
+    let some kind := CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym
+      | throw s!"certified-bindings-allowlist: intrinsic '{sym}' is not one of the 23 certified bindings"
+    if let some lnJson := (fields.find? (·.1 == "lean_name")).map Prod.snd then
+      match lnJson with
+      | .str ln =>
+        let canon := certifiedBindingCanonicalLeanName kind
+        unless ln == canon do
+          throw s!"certified-bindings-allowlist: entry for '{sym}' ({addr.toHex}) has lean_name '{ln}', expected canonical spec '{canon}'"
+      | _ =>
+        throw s!"certified-bindings-allowlist: entry for '{sym}' ({addr.toHex}) has non-string 'lean_name'"
+    if let some prev := acc.find? (fun p => p.addr == addr) then
+      throw s!"certified-bindings-allowlist: duplicate address {addr.toHex} ('{prev.kind.symbol}' and '{kind.symbol}')"
+    if let some prev := acc.find? (fun p => p.kind == kind) then
+      throw s!"certified-bindings-allowlist: duplicate intrinsic symbol '{kind.symbol}' ({prev.addr.toHex} and {addr.toHex})"
+    acc := { addr, kind } :: acc
+  return acc.reverse
+
+/-- Strict UTF-8 JSON text parser for `--certified-bindings-allowlist <FILE.json>` (`P1-2`). -/
+def parseCertifiedBindingsAllowlistStrict (text : String) :
+    Except String CertifiedBindings23.CertifiedBindingAllowlist := do
+  let j ← (Lean.Json.parse text).mapError fun e =>
+    s!"certified-bindings-allowlist: JSON parse error: {e}"
+  parseCertifiedBindingsAllowlistStrictJson j
+
+/-- Check that every `Fir` function in `matches` has exact parameter arity `expectedArity`. -/
+def checkFirMatchesArity (addr : IxCC.Ixon.Address) (sym : String) (expectedArity : Nat) :
+    List (IxCC.Fir.FunId × IxCC.Fir.Fun) → Except String Unit
+  | [] => .ok ()
+  | (fid, fd) :: rest =>
+    if fd.params.length == expectedArity then
+      checkFirMatchesArity addr sym expectedArity rest
+    else
+      .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}', Fir f{fid}) has parameter arity {fd.params.length}, expected {expectedArity}"
+
+private theorem checkFirMatchesArity_sound {addr : IxCC.Ixon.Address} {sym : String} {expectedArity : Nat} :
+    ∀ {xs : List (IxCC.Fir.FunId × IxCC.Fir.Fun)},
+      checkFirMatchesArity addr sym expectedArity xs = .ok () →
+      ∀ p ∈ xs, p.2.params.length = expectedArity
+  | [], _, _, hp => nomatch hp
+  | (fid, fd) :: rest, h, p, hp => by
+    unfold checkFirMatchesArity at h
+    split at h
+    · rename_i hlen
+      cases hp with
+      | head => exact beq_iff_eq.mp hlen
+      | tail _ htl => exact checkFirMatchesArity_sound h p htl
+    · cases h
+
+/-- Validate a single allowlisted binding pin `{ addr, kind }` against `(src, fir)` and optional
+`.ixe` Lean declaration name metadata (`P1-2`, fail-closed). -/
+def validateAllowlistPinAgainstFront
+    (src : IxCC.Src.Program) (fir : IxCC.Fir.Program)
+    (namedMap : Std.HashMap String IxCC.Ixon.Address)
+    (addrToNames : Std.HashMap IxCC.Ixon.Address (List String))
+    (hasNameMeta : Bool)
+    (pin : CertifiedBindings23.CertifiedBindingPin) : Except String Unit :=
+  let addr := pin.addr
+  let kind := pin.kind
+  let sym := kind.symbol
+  let expectedArity := certifiedBindingExpectedArity kind
+  match src.lookup addr with
+  | none =>
+    .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Src program"
+  | some cid =>
+    match IxCC.Recheck.declaredParams src cid with
+    | none =>
+      .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}', cid {cid}) has no Src declaration"
+    | some srcArity =>
+      if srcArity != expectedArity then
+        .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') has Src declared arity {srcArity}, expected {expectedArity}"
+      else
+        let firMatches := fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some addr
+        if firMatches.isEmpty then
+          .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Fir program"
+        else
+          match checkFirMatchesArity addr sym expectedArity firMatches with
+          | .error e => .error e
+          | .ok () =>
+            if !hasNameMeta then .ok ()
+            else
+              let canonName := certifiedBindingCanonicalLeanName kind
+              let namesAtAddr := addrToNames.getD addr []
+              match namedMap[canonName]? with
+              | some canonAddr =>
+                if canonAddr == addr && namesAtAddr.contains canonName then .ok ()
+                else
+                  let foundDesc := if namesAtAddr.isEmpty then "<unnamed>" else ", ".intercalate namesAtAddr
+                  .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], expected canonical spec '{canonName}' (at {canonAddr.toHex})"
+              | none =>
+                let foundDesc := if namesAtAddr.isEmpty then "<unnamed>" else ", ".intercalate namesAtAddr
+                .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], but canonical spec '{canonName}' is absent from .ixe name metadata"
+
+/-- Validate a list of allowlisted pins against `(src, fir)` and `.ixe` name metadata (`P1-2`). -/
+def validateAllowlistPinsAgainstFront
+    (src : IxCC.Src.Program) (fir : IxCC.Fir.Program)
+    (namedMap : Std.HashMap String IxCC.Ixon.Address)
+    (addrToNames : Std.HashMap IxCC.Ixon.Address (List String))
+    (hasNameMeta : Bool) :
+    CertifiedBindings23.CertifiedBindingAllowlist → Except String Unit
+  | [] => .ok ()
+  | pin :: rest =>
+    match validateAllowlistPinAgainstFront src fir namedMap addrToNames hasNameMeta pin with
+    | .error e => .error e
+    | .ok () => validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta rest
+
+/-- Fail-closed program-level validation of `--certified-bindings-allowlist` under
+`--certified-build` (`P1-2`):
+1. Enforces pairwise distinct addresses and pairwise distinct intrinsic symbols (`checkAllowlistUnique`);
+2. Verifies EVERY allowlisted `addr` exists in `src` (`src.lookup addr = some cid`) with exact
+   `declaredParams src cid = some (certifiedBindingExpectedArity kind)`;
+3. Verifies EVERY allowlisted `addr` exists in `fir` (`fir.funList` has ≥ 1 matching function) and
+   EVERY matching `Fir` function has exact parameter arity `certifiedBindingExpectedArity kind`;
+4. Whenever `.ixe` carries Lean declaration name metadata (`extractNamedMap env = .ok namedMap` with
+   `!namedMap.isEmpty`), verifies fail-closed that `addr` resolves to the canonical pure Lean spec
+   name `certifiedBindingCanonicalLeanName kind` (failing closed on corrupt name metadata too). -/
+def validateAllowlistAgainstFront (allowlist : CertifiedBindings23.CertifiedBindingAllowlist)
+    (env : IxCC.Ixon.V3.Env) (src : IxCC.Src.Program) (fir : IxCC.Fir.Program) :
+    Except String Unit :=
+  if allowlist.isEmpty then
+    .ok ()
+  else if !checkAllowlistUnique allowlist then
+    .error "certified-bindings-allowlist: duplicate address or duplicate intrinsic symbol"
+  else
+    match IxCC.Src.AutoHints.extractNamedMap env with
+    | .error e =>
+      .error s!"certified-bindings-allowlist: failed to decode .ixe name metadata ({e})"
+    | .ok namedMap =>
+      let hasNameMeta := !namedMap.isEmpty
+      let addrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
+        if hasNameMeta then
+          namedMap.fold (init := {}) fun m nm a =>
+            m.insert a (nm :: m.getD a [])
+        else {}
+      validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta allowlist
+
+private theorem validateAllowlistPinAgainstFront_sound
+    {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
+    {namedMap : Std.HashMap String IxCC.Ixon.Address}
+    {addrToNames : Std.HashMap IxCC.Ixon.Address (List String)}
+    {hasNameMeta : Bool} {pin : CertifiedBindings23.CertifiedBindingPin}
+    (h : validateAllowlistPinAgainstFront src fir namedMap addrToNames hasNameMeta pin = .ok ()) :
+    (∃ cid, src.lookup pin.addr = some cid ∧
+      IxCC.Recheck.declaredParams src cid = some (certifiedBindingExpectedArity pin.kind)) ∧
+    (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
+    (∀ fid fd, (fid, fd) ∈ fir.funList → Driver.funAddress? src fd = some pin.addr →
+      fd.params.length = certifiedBindingExpectedArity pin.kind) ∧
+    (hasNameMeta = true → namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr) := by
+  unfold validateAllowlistPinAgainstFront at h
+  dsimp only at h
+  cases hLook : src.lookup pin.addr with
+  | none => rw [hLook] at h; cases h
+  | some cid =>
+    rw [hLook] at h; dsimp only at h
+    cases hDecl : IxCC.Recheck.declaredParams src cid with
+    | none => rw [hDecl] at h; cases h
+    | some srcArity =>
+      rw [hDecl] at h; dsimp only at h
+      split at h
+      · cases h
+      · rename_i hArityNe
+        have hArityEq : srcArity = certifiedBindingExpectedArity pin.kind := by
+          simpa using hArityNe
+        split at h
+        · cases h
+        · rename_i hNonEmpty
+          have hFilterNe :
+              (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] := by
+            intro hNil
+            rw [hNil] at hNonEmpty
+            exact hNonEmpty rfl
+          cases hChk : checkFirMatchesArity pin.addr pin.kind.symbol
+              (certifiedBindingExpectedArity pin.kind)
+              (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) with
+          | error e => rw [hChk] at h; cases h
+          | ok u =>
+            rw [hChk] at h; dsimp only at h
+            have hArities := checkFirMatchesArity_sound hChk
+            refine ⟨⟨cid, rfl, by rw [hDecl, hArityEq]⟩, hFilterNe, ?_, ?_⟩
+            · intro fid fd hMem hAddr
+              have hInFilter :
+                  (fid, fd) ∈ fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr :=
+                List.mem_filter.mpr ⟨hMem, beq_iff_eq.mpr hAddr⟩
+              exact hArities (fid, fd) hInFilter
+            · intro hMeta
+              rw [hMeta] at h
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              cases hNm : namedMap[certifiedBindingCanonicalLeanName pin.kind]? with
+              | none => rw [hNm] at h; cases h
+              | some canonAddr =>
+                rw [hNm] at h; dsimp only at h
+                split at h
+                · rename_i hCond
+                  simp only [Bool.and_eq_true, beq_iff_eq] at hCond
+                  rw [hCond.1]
+                · cases h
+
+private theorem validateAllowlistPinsAgainstFront_sound
+    {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
+    {namedMap : Std.HashMap String IxCC.Ixon.Address}
+    {addrToNames : Std.HashMap IxCC.Ixon.Address (List String)}
+    {hasNameMeta : Bool} :
+    ∀ {al : CertifiedBindings23.CertifiedBindingAllowlist},
+      validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta al = .ok () →
+      ∀ pin ∈ al,
+        (∃ cid, src.lookup pin.addr = some cid ∧
+          IxCC.Recheck.declaredParams src cid = some (certifiedBindingExpectedArity pin.kind)) ∧
+        (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
+        (∀ fid fd, (fid, fd) ∈ fir.funList → Driver.funAddress? src fd = some pin.addr →
+          fd.params.length = certifiedBindingExpectedArity pin.kind) ∧
+        (hasNameMeta = true → namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr)
+  | [], _, _, hMem => nomatch hMem
+  | p :: rest, h, pin, hMem => by
+    unfold validateAllowlistPinsAgainstFront at h
+    cases h1 : validateAllowlistPinAgainstFront src fir namedMap addrToNames hasNameMeta p with
+    | error e => rw [h1] at h; cases h
+    | ok u =>
+      rw [h1] at h
+      cases hMem with
+      | head => exact validateAllowlistPinAgainstFront_sound h1
+      | tail _ htl => exact validateAllowlistPinsAgainstFront_sound h pin htl
+
+/-- **Soundness of `validateAllowlistAgainstFront` (`P1-2`):** acceptance formally guarantees
+pairwise-unique addresses and symbols, `Src` existence + exact declared arity, `Fir` existence +
+exact parameter arity for every matching `Fir` function, and exact canonical Lean spec name
+agreement whenever `.ixe` carries non-empty name metadata. -/
+theorem validateAllowlistAgainstFront_sound
+    {al : CertifiedBindings23.CertifiedBindingAllowlist}
+    {env : IxCC.Ixon.V3.Env} {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
+    (h : validateAllowlistAgainstFront al env src fir = .ok ()) :
+    (al.map (·.addr)).Nodup ∧
+    (al.map (·.kind)).Nodup ∧
+    (al.map fun p => p.kind.symbol).Nodup ∧
+    ∀ pin ∈ al,
+      (∃ cid, src.lookup pin.addr = some cid ∧
+        IxCC.Recheck.declaredParams src cid = some (certifiedBindingExpectedArity pin.kind)) ∧
+      (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
+      (∀ fid fd, (fid, fd) ∈ fir.funList → Driver.funAddress? src fd = some pin.addr →
+        fd.params.length = certifiedBindingExpectedArity pin.kind) ∧
+      (∀ namedMap, IxCC.Src.AutoHints.extractNamedMap env = .ok namedMap →
+        namedMap.isEmpty = false →
+        namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr) := by
+  unfold validateAllowlistAgainstFront at h
+  split at h
+  · rename_i hEmpty
+    have hNil : al = [] := List.isEmpty_iff.mp hEmpty
+    subst hNil
+    exact ⟨List.nodup_nil, List.nodup_nil, List.nodup_nil, fun _ hm => nomatch hm⟩
+  · split at h
+    · cases h
+    · rename_i hUniqNotFalse
+      have hUniq : checkAllowlistUnique al = true := by
+        simpa using hUniqNotFalse
+      obtain ⟨hAddrNd, hKindNd, hSymNd⟩ := checkAllowlistUnique_sound hUniq
+      cases hNamed : IxCC.Src.AutoHints.extractNamedMap env with
+      | error e => rw [hNamed] at h; cases h
+      | ok namedMap =>
+        rw [hNamed] at h
+        dsimp only at h
+        have hPins := validateAllowlistPinsAgainstFront_sound h
+        refine ⟨hAddrNd, hKindNd, hSymNd, fun pin hMem => ?_⟩
+        obtain ⟨hSrc, hFirNe, hFirAr, hMeta⟩ := hPins pin hMem
+        refine ⟨hSrc, hFirNe, hFirAr, fun namedMap' hNamed' hNotEmpty => ?_⟩
+        have hEq := Except.ok.inj hNamed'
+        subst hEq
+        exact hMeta (by simp [hNotEmpty])
+
+section AllowlistHardeningTests
+
+private def p12AddrA : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-addr-a".toUTF8
+private def p12AddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-addr-b".toUTF8
+
+-- Valid allowlist with canonical lean_name passes strict parser
+#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
+  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
+  ("bindings", Lean.Json.arr #[
+    Lean.Json.mkObj [
+      ("address", .str p12AddrA.toHex),
+      ("intrinsic", .str "blake3.hash"),
+      ("lean_name", .str "IxCCAiur.IxVM.blake3PureBytes")
+    ],
+    Lean.Json.mkObj [
+      ("address", .str p12AddrB.toHex),
+      ("intrinsic", .str "blake3.hash_words"),
+      ("lean_name", .str "IxCCAiur.IxVM.blake3PureWords")
+    ]
+  ])
+])).isOk == true
+
+-- Identical duplicate address fails closed
+#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
+  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
+  ("bindings", Lean.Json.arr #[
+    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash")],
+    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash")]
+  ])
+])).isOk == false
+
+-- Conflicting duplicate address fails closed
+#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
+  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
+  ("bindings", Lean.Json.arr #[
+    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash")],
+    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash_words")]
+  ])
+])).isOk == false
+
+-- Duplicate intrinsic symbol across distinct addresses fails closed
+#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
+  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
+  ("bindings", Lean.Json.arr #[
+    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash")],
+    Lean.Json.mkObj [("address", .str p12AddrB.toHex), ("intrinsic", .str "blake3.hash")]
+  ])
+])).isOk == false
+
+-- Unknown symbol outside all23CertifiedBindings fails closed
+#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
+  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
+  ("bindings", Lean.Json.arr #[
+    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash_proj")]
+  ])
+])).isOk == false
+
+-- Placeholder stub lean_name fails closed
+#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
+  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
+  ("bindings", Lean.Json.arr #[
+    Lean.Json.mkObj [
+      ("address", .str p12AddrA.toHex),
+      ("intrinsic", .str "blake3.hash"),
+      ("lean_name", .str "IxCCAiur.IxVM.Wire.blake3Hash")
+    ]
+  ])
+])).isOk == false
+
+-- Digest pin matching & mismatching
+#guard (checkAllowlistDigest "p12-allowlist-bytes".toUTF8
+  (some (IxCC.Ixon.Address.blake3Pure "p12-allowlist-bytes".toUTF8))).isOk == true
+#guard (checkAllowlistDigest "p12-allowlist-bytes".toUTF8 (some p12AddrA)).isOk == false
+#guard (parseHexDigest64 "--certified-bindings-allowlist-digest" p12AddrA.toHex).isOk == true
+#guard (parseHexDigest64 "--certified-bindings-allowlist-digest" "deadbeef").isOk == false
+
+end AllowlistHardeningTests
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedBindingCanonicalLeanName_mem_leanNames' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedBindingCanonicalLeanName_mem_leanNames
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedBindingCanonicalLeanNames_nodup' does not depend on any axioms -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedBindingCanonicalLeanNames_nodup
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkAllowlistUnique_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkAllowlistUnique_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkAllowlistDigest_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkAllowlistDigest_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.validateAllowlistAgainstFront_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms validateAllowlistAgainstFront_sound
+
 end IxCC.AiurBackend.CertifiedBuild

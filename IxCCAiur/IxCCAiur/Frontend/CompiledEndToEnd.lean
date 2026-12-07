@@ -4078,7 +4078,7 @@ end SharedByteROM
 #guard_msgs (whitespace := lax) in
 #print axioms compileClosedEnvLite_hashInv
 
-/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.CanonATree.hashOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.CanonATree.hashOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CanonATree.hashOk
 

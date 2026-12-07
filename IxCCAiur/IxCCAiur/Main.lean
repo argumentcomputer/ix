@@ -111,6 +111,7 @@ structure Options where
   maxDegree : Option Nat := none
   dropIntrinsics : List String := []
   certifiedBindingsAllowlist : Option String := none
+  certifiedBindingsAllowlistDigest : Option IxCC.Ixon.Address := none
   rowCap : Option Nat := none
   autoVectorize : Bool := false
   vecSlotMode : Aiur.Optimized.Vectorize.VectorizeSlotMode := .pinned
@@ -144,7 +145,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--row-cap N] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
+[--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--certified-bindings-allowlist-digest 64-HEX] [--row-cap N] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
 [--recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
@@ -421,6 +422,9 @@ def parse : List String → Options → Except String Options
     parse rest { o with dropIntrinsics := (ps.splitOn ",").filter (· != "") }
   | "--certified-bindings-allowlist" :: path :: rest, o =>
     parse rest { o with certifiedBindingsAllowlist := some path }
+  | "--certified-bindings-allowlist-digest" :: hex :: rest, o => do
+    let d ← CertifiedBuild.parseHexDigest64 "--certified-bindings-allowlist-digest" hex
+    parse rest { o with certifiedBindingsAllowlistDigest := some d }
   | "--row-cap" :: nStr :: rest, o =>
     match nStr.toNat? with
     | some n => parse rest { o with rowCap := some n }
@@ -542,6 +546,8 @@ def certifiedPolicyError? (o : Options) : Option String :=
     some s!"ixcc-aiur: certified build requires --fuel-erase-min >= {FuelErase.minFuel55Bound} (2^55), got {o.fuelEraseMin} (pass --uncertified to opt out); no package written"
   else if o.maxDegree.isSome then
     some "ixcc-aiur: certified build forbids --max-degree (compileAndReplayParCertified path required; pass --uncertified for manual max-degree); no package written"
+  else if o.certifiedBindingsAllowlistDigest.isSome && o.certifiedBindingsAllowlist.isNone then
+    some "ixcc-aiur: --certified-bindings-allowlist-digest requires --certified-bindings-allowlist FILE.json; no package written"
   else if let some rc := o.rowCap then
     if rc == 0 || rc > CertifiedBuild.goldilocksMaxRowCap then
       some s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {rc}; no package written"
@@ -575,7 +581,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (rowCap? : Option Nat := none) (bindSlope : Nat := 0) (bindSlack : Nat := 0)
     (ptrSlope : Nat := 0) (ptrSlack : Nat := 0) (romDepth : Nat := 0) (u32D : Nat := 0)
     (staticHfuelOk? : Option Bool := none)
-    (certifiedBindingsAllowlistCount? : Option Nat := none) : IO Unit := do
+    (certifiedBindingsAllowlistCount? : Option Nat := none)
+    (certifiedBindingsAllowlistDigest? : Option String := none) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -589,6 +596,10 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
     rowCap? bindSlope bindSlack ptrSlope ptrSlack romDepth u32D staticHfuelOk?
     certifiedBindingsAllowlistCount?
+  let pin := pin.setObjVal! "certified_bindings_allowlist_blake3"
+    (match certifiedBindingsAllowlistDigest? with
+     | some h => .str h
+     | none => .null)
   let pin := match groundCheckOk? with
     | some ok => pin.setObjVal! "ground_check_ok" ok
     | none => pin
@@ -622,6 +633,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     static_hfuel_ok {showOptBool staticHfuelOk?}, \
     shape_ok {showOptBool shapeOk?}, \
     shape_canon_ok {showOptBool shapeCanonOk?}, ground_check_ok {showOptBool groundCheckOk?}, \
+    certified_bindings_allowlist_blake3 {certifiedBindingsAllowlistDigest?.getD "null"}, \
     vectorized {compiled.vectorizedCount != 0} \
     ({(← IO.monoMsNow) - pinStart} ms)"
 
@@ -791,7 +803,8 @@ def loadAutoGroupProfile (o : Options) : IO Driver.AutoGroupProfile := do
 
 def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
-    (groundCheckOk? : Option Bool := none) : IO UInt32 := do
+    (groundCheckOk? : Option Bool := none)
+    (certifiedBindingsAllowlistDigest? : Option String := none) : IO UInt32 := do
   let fir := front.userFir
   let sched : Schedule.CircuitSchedule := {
     baseSched with
@@ -923,6 +936,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       (rootAddr? := rootAddr?) (shapeOk? := shapeOk?) (shapeCanonOk? := shapeCanonOk?)
       (bigNatProofFragment := o.bigNatProofFragment) (groundCheckOk? := groundCheckOk?)
+      (certifiedBindingsAllowlistDigest? := certifiedBindingsAllowlistDigest?)
   else if o.stats then
     let start ← IO.monoMsNow
     let (chips, chosenMaxDeg) ← IO.ofExcept (Driver.typedChipStatsForField o.field lowered 0 sched
@@ -936,7 +950,8 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
 def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
     (groundCheckOk? : Option Bool := none)
-    (certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist := []) : IO UInt32 := do
+    (certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist := [])
+    (certifiedBindingsAllowlistDigest? : Option String := none) : IO UInt32 := do
   if o.paramsStreamEntry then
     IO.eprintln "ixcc-aiur: --params-stream-entry is retired in favor of the certified --params-entry ABI; pass --params-entry instead; no package written"
     return 1
@@ -957,6 +972,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     IO.println "ixcc-aiur: UNCERTIFIED build (--uncertified opt-out; omit --uncertified for the fail-closed certified gate; pin stamped certified_build=false)"
   if o.field.isWide then
     return ← runTypedWide o front baseSched closureBytes equationsBytes? groundCheckOk?
+      certifiedBindingsAllowlistDigest?
   let fir := front.userFir
   let sched : Schedule.CircuitSchedule := {
     baseSched with
@@ -1272,6 +1288,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       o.paramsStreamEntry o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
       rowCapPin? bindSlope bindSlack ptrSlope ptrSlack romDepth u32D staticHfuelPin?
       (if o.certifiedBuild then some certifiedAllowlist.length else none)
+      certifiedBindingsAllowlistDigest?
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes
@@ -1316,16 +1333,29 @@ def run (o : Options) : IO UInt32 := do
       match embedded? with
       | some (embSched, _) => pure (some embSched, true)
       | none => pure (none, false)
-  let certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist ←
+  let (certifiedAllowlist, allowlistDigest?) :
+      CertifiedBindings23.CertifiedBindingAllowlist × Option String ←
     match o.certifiedBindingsAllowlist with
     | some alPath =>
-      let text ← IO.FS.readFile alPath
-      match CertifiedBindings23.parseCertifiedBindingsAllowlistString text with
-      | .ok al => pure al
+      let alBytes ← IO.FS.readBinFile alPath
+      let digestHex ← match CertifiedBuild.checkAllowlistDigest alBytes o.certifiedBindingsAllowlistDigest with
+        | .ok h => pure h
+        | .error e =>
+          IO.eprintln s!"ixcc-aiur: {e} (file '{alPath}'); no package written"
+          return 1
+      let some text := String.fromUTF8? alBytes
+        | IO.eprintln s!"ixcc-aiur: certified-bindings-allowlist '{alPath}' is not valid UTF-8; no package written"
+          return 1
+      match CertifiedBuild.parseCertifiedBindingsAllowlistStrict text with
+      | .ok al => pure (al, some digestHex)
       | .error e =>
         IO.eprintln s!"ixcc-aiur: {e}; no package written"
         return 1
-    | none => pure []
+    | none =>
+      if o.certifiedBindingsAllowlistDigest.isSome then
+        IO.eprintln "ixcc-aiur: --certified-bindings-allowlist-digest requires --certified-bindings-allowlist FILE.json; no package written"
+        return 1
+      pure ([], none)
   let rawFrontOpts : Driver.FrontOptions := {
     maxIxeBytes := o.maxIxeBytes
     maxBackWork := o.maxBackWork
@@ -1417,6 +1447,14 @@ def run (o : Options) : IO UInt32 := do
   let fir := front.userFir
   IO.println s!"front: roots {front.userNames}, fir functions {fir.funList.length}, \
     constructors {fir.ctors.length}, exports {fir.exports.length} ({(← IO.monoMsNow) - start} ms)"
+  if o.certifiedBuild && !certifiedAllowlist.isEmpty then
+    match CertifiedBuild.validateAllowlistAgainstFront certifiedAllowlist front.input.env front.levels.src fir with
+    | .ok () =>
+      IO.println s!"certified-bindings-allowlist: validated {certifiedAllowlist.length} binding(s) \
+        (Src/Fir existence, arity, canonical Lean identity, blake3 {allowlistDigest?.getD "null"})"
+    | .error e =>
+      IO.eprintln s!"ixcc-aiur: --certified-build rejected --certified-bindings-allowlist ({e}); no package written"
+      return 1
   let groundCheckOk? : Option Bool ←
     if o.groundedFront then
       let gcStart ← IO.monoMsNow
@@ -1444,7 +1482,7 @@ def run (o : Options) : IO UInt32 := do
       pure none
   if o.typed || o.certifiedBuild || o.enableGuesses || o.partialEval || o.fieldLower ||
      o.field != .goldilocks || o.compression.hasNonDefault then
-    return ← runTyped o front baseSched bytes equationsBytes? groundCheckOk? certifiedAllowlist
+    return ← runTyped o front baseSched bytes equationsBytes? groundCheckOk? certifiedAllowlist allowlistDigest?
   let start ← IO.monoMsNow
   let linked ← IO.ofExcept (Driver.link fir 0)
   IO.println s!"lowered: {linked.lowered.functions.length} functions, entry {linked.entry} \
@@ -1501,6 +1539,7 @@ def run (o : Options) : IO UInt32 := do
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       (rootAddr? := rootAddr?) (shapeOk? := shapeOk?) (shapeCanonOk? := shapeCanonOk?)
       (groundCheckOk? := groundCheckOk?)
+      (certifiedBindingsAllowlistDigest? := allowlistDigest?)
   else if o.stats then
     let start ← IO.monoMsNow
     let chips ← IO.ofExcept (Driver.chipStats linked {} o.degreeBudget o.logBlowup)
@@ -1570,6 +1609,19 @@ private def parseFuelEraseMin (argv : List String) : Option Nat :=
 #guard parseFuelEraseMin ["a.ixe", "--uncertified", "--preset", "ixvm"] ==
     some FuelErase.depthRowBound
 #guard parseFuelEraseMin ["a.ixe", "--uncertified"] == some FuelErase.depthRowBound
+
+-- Compile-time `--certified-bindings-allowlist-digest` CLI policy checks (`P1-2`).
+private def testAllowlistDigestHex : String :=
+  (Ixon.Address.blake3Pure "p12-cli-test".toUTF8).toHex
+
+#guard parseSummary ["a.ixe", "--preset", "ixvm",
+    "--certified-bindings-allowlist", "allowlist.json",
+    "--certified-bindings-allowlist-digest", testAllowlistDigestHex] ==
+    some (true, true, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--preset", "ixvm",
+    "--certified-bindings-allowlist-digest", testAllowlistDigestHex] ==
+    some (true, true, false, false, false, true, false, true)
+#guard (parse ["a.ixe", "--certified-bindings-allowlist-digest", "not-64-hex"] {}).isOk == false
 
 end IxCC.AiurBackend.Main
 

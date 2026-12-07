@@ -200,10 +200,8 @@ theorem ixcc_blake3Pure_hash_eq (ba : ByteArray) :
 theorem blake3PureWords_eq_digestWordsOfAddress (bs : IxCCAiur.IxVM.Wire.ByteList) :
     IxCCAiur.IxVM.blake3PureWords bs =
       IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-        (Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList bs)) := by
-  unfold IxCCAiur.IxVM.blake3PureWords IxCCAiur.IxVM.blake3PureBytes
-    IxCCAiur.IxVM.WireLift.digestWordsOfAddress IxCCAiur.IxVM.Wire.byteListOfAddress
-  rw [ixcc_blake3Pure_hash_eq]
+        (Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList bs)) :=
+  IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress bs
 
 /-- Matching `blake3PureWords bs` against a 32-byte `Address` yields exact
 `Address.blake3Pure` equality on `byteArrayOfByteList bs`. -/

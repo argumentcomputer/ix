@@ -256,34 +256,40 @@ def run : IO UInt32 := do
     let attackerVk := "attacker-vk-bytes".toUTF8
     let attackerVkDigest := FormalKeys.keyDigest attackerVk
 
+    let basePinPairs : List (String × Lean.Json) := [
+      ("format", Lean.toJson compiledIxvmPinFormat),
+      ("entry", Lean.toJson "IxVM::verify_claim"),
+      ("package_blake3", Lean.toJson (toString goodPkgDigest)),
+      ("package_bytes", Lean.toJson goodPkg.size),
+      ("program_blake3", Lean.toJson (toString goodProgDigest)),
+      ("program_bytes", Lean.toJson goodProgOnly.size),
+      ("vk_blake3", Lean.toJson attackerVkDigest),
+      ("entry_index", Lean.toJson (0 : Nat)),
+      ("certified_build", Lean.toJson true),
+      ("certified_artifact", Lean.toJson true),
+      ("params_entry", Lean.toJson true),
+      ("const_fold", Lean.toJson false),
+      ("inline_fuse", Lean.toJson false),
+      ("fuel_erase_min", Lean.toJson compiledIxvmMinFuelErase),
+      ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
+      ("static_hfuel_ok", Lean.toJson true),
+      ("inlined_fn_count", Lean.toJson (3394 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("bind_slope", Lean.toJson (63 : Nat)),
+      ("bind_slack", Lean.toJson (256 : Nat)),
+      ("ptr_slope", Lean.toJson (0 : Nat)),
+      ("ptr_slack", Lean.toJson (0 : Nat)),
+      ("rom_depth", Lean.toJson (0 : Nat)),
+      ("u32_d", Lean.toJson (0 : Nat)),
+      ("vectorized", Lean.toJson false),
+      ("vectorized_count", Lean.toJson (0 : Nat))
+    ]
     let mkPinJson (pairs : List (String × Lean.Json)) : String :=
-      let base : List (String × Lean.Json) := [
-        ("format", Lean.toJson compiledIxvmPinFormat),
-        ("entry", Lean.toJson "IxVM::verify_claim"),
-        ("package_blake3", Lean.toJson (toString goodPkgDigest)),
-        ("package_bytes", Lean.toJson goodPkg.size),
-        ("program_blake3", Lean.toJson (toString goodProgDigest)),
-        ("program_bytes", Lean.toJson goodProgOnly.size),
-        ("vk_blake3", Lean.toJson attackerVkDigest),
-        ("entry_index", Lean.toJson (0 : Nat)),
-        ("certified_build", Lean.toJson true),
-        ("certified_artifact", Lean.toJson true),
-        ("params_entry", Lean.toJson true),
-        ("const_fold", Lean.toJson false),
-        ("inline_fuse", Lean.toJson false),
-        ("fuel_erase_min", Lean.toJson compiledIxvmMinFuelErase),
-        ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
-        ("static_hfuel_ok", Lean.toJson true),
-        ("inlined_fn_count", Lean.toJson (3394 : Nat)),
-        ("max_expand_depth", Lean.toJson (5 : Nat)),
-        ("bind_slope", Lean.toJson (63 : Nat)),
-        ("bind_slack", Lean.toJson (256 : Nat)),
-        ("vectorized", Lean.toJson false),
-        ("vectorized_count", Lean.toJson (0 : Nat))
-      ]
       let merged := pairs.foldl (fun acc (k, v) =>
-        (acc.filter (·.1 != k)) ++ [(k, v)]) base
+        (acc.filter (·.1 != k)) ++ [(k, v)]) basePinPairs
       (Lean.Json.mkObj merged).compress
+    let mkPinJsonWithout (dropKey : String) : String :=
+      (Lean.Json.mkObj (basePinPairs.filter (·.1 != dropKey))).compress
 
     let validPinStr := mkPinJson []
     -- Positive: valid certified package + S8-04 pin passes `checkCompiledIxvmPinBytes`.
@@ -311,6 +317,20 @@ def run : IO UInt32 := do
     expectPinErr "omitted vectorized" "vectorized=none" (mkPinJson [("vectorized", .null)])
     expectPinErr "omitted vectorized_count" "vectorized_count=none" (mkPinJson [("vectorized_count", .null)])
     expectPinErr "inlined_fn_count=0" "inlined_fn_count=0" (mkPinJson [("inlined_fn_count", Lean.toJson (0 : Nat))])
+    -- S8-04 parity with Rust `crates/ixvm/src/pin.rs`: omitting (or nulling) ANY of the 6
+    -- S8-04 clock-bound fields must fail closed in certified mode and clear `certifiedOk`
+    -- & `staticHfuelAt2_39Ok` under `--allow-uncertified-ixvm`.
+    for s804Field in #["bind_slope", "bind_slack", "ptr_slope", "ptr_slack", "rom_depth", "u32_d"] do
+      let omittedPin := mkPinJsonWithout s804Field
+      let nulledPin := mkPinJson [(s804Field, .null)]
+      expectPinErr s!"omitted {s804Field}" s!"{s804Field}=none (required for S8-04 clock bound)" omittedPin
+      expectPinErr s!"null {s804Field}" s!"{s804Field}=none (required for S8-04 clock bound)" nulledPin
+      match parseCompiledIxvmPinJson s!"omitted-{s804Field}.pin.json" omittedPin true with
+      | .ok p =>
+        if p.certifiedOk || p.staticHfuelAt2_39Ok then
+          throw (IO.userError s!"formal-entry-pin: omitted {s804Field} under allowUncertified must set certifiedOk=false and staticHfuelAt2_39Ok=false")
+      | .error e =>
+        throw (IO.userError s!"formal-entry-pin: omitted {s804Field} under allowUncertified unexpectedly threw: {e}")
     expectPinErr "aggregation_pair_shape" "aggregation_pair_shape" (mkPinJson [("aggregation_pair_shape", Lean.toJson (1 : Nat))])
     expectPinErr "bignat_proof_fragment" "bignat_proof_fragment" (mkPinJson [("bignat_proof_fragment", Lean.toJson true)])
 
