@@ -12,8 +12,8 @@ import IxMP.Mpn.Proof.Sqr
 * `toNat_mulFast`: `(mulFast x y).toNat = x.toNat * y.toNat`, no side condition.
 
 The work buffer holds copies of the operands at `n + m` and `2n + m` (`appendFrom` keeps the limbs it
-is appended to and puts the appended array's limbs after them: `limbAt_appendFrom`); `mulKW_spec`
-gives the product in `w[0, n + m)`; `popTo` keeps exactly those limbs (`popTo_spec`).
+is appended to and puts the appended array's limbs after them: `limbAt_appendFrom`); `mulTW_spec` /
+`sqrTW_spec` give the product/square in `w[0, …)`; `popTo` keeps exactly those limbs (`popTo_spec`).
 -/
 
 set_option autoImplicit false
@@ -198,28 +198,90 @@ theorem toNat_hMul (x y : Natural) : (x * y).toNat = x.toNat * y.toNat := toNat_
 
 /-! ## Squaring -/
 
-/-- **`sqrFastLimbs` squares**, for all constants and any limb array. -/
-theorem natOfLimbs_sqrFastLimbs (top thr : Nat) (a : Array UInt64) :
-    natOfLimbs (sqrFastLimbs top thr a).toList = natOfLimbs a.toList * natOfLimbs a.toList := by
-  unfold sqrFastLimbs
+/-- The size of `sqrBuffer a`: `8n`. -/
+theorem size_sqrBuffer (a : Array UInt64) : (sqrBuffer a).size = 8 * a.size := by
+  unfold sqrBuffer
+  simp only [size_appendFrom0]
+  have h0 : (Array.emptyWithCapacity (8 * a.size) : Array UInt64).size = 0 := rfl
+  omega
+
+/-- `sqrBuffer a` holds `a` at offset `2n`. -/
+theorem sqrBuffer_operand (a : Array UInt64) :
+    natOfWindow (sqrBuffer a) (2 * a.size) a.size = natOfLimbs a.toList := by
+  unfold sqrBuffer
+  dsimp only
+  generalize hE : (Array.emptyWithCapacity (8 * a.size) : Array UInt64) = E
+  have hE0 : E.size = 0 := by rw [← hE]; rfl
+  generalize hW2 : appendFrom (appendFrom E a 0) a 0 = W2
+  have hs2 : W2.size = 2 * a.size := by rw [← hW2, size_appendFrom0, size_appendFrom0, hE0]; omega
+  generalize hW3 : appendFrom W2 a 0 = W3
+  have hs3 : W3.size = 3 * a.size := by rw [← hW3, size_appendFrom0, hs2]; omega
+  have h1 : 2 * a.size + a.size ≤ (appendFrom W3 a 0).size := by rw [size_appendFrom0]; omega
+  have h2 : 2 * a.size + a.size ≤ (appendFrom (appendFrom W3 a 0) a 0).size := by
+    rw [size_appendFrom0, size_appendFrom0]; omega
+  have h3 : 2 * a.size + a.size ≤ (appendFrom (appendFrom (appendFrom W3 a 0) a 0) a 0).size := by
+    rw [size_appendFrom0, size_appendFrom0, size_appendFrom0]; omega
+  have h4 : 2 * a.size + a.size ≤
+      (appendFrom (appendFrom (appendFrom (appendFrom W3 a 0) a 0) a 0) a 0).size := by
+    rw [size_appendFrom0, size_appendFrom0, size_appendFrom0, size_appendFrom0]; omega
+  rw [natOfWindow_appendFrom_low _ _ _ _ h4, natOfWindow_appendFrom_low _ _ _ _ h3,
+    natOfWindow_appendFrom_low _ _ _ _ h2, natOfWindow_appendFrom_low _ _ _ _ h1,
+    natOfWindow_appendFrom_low _ _ _ _ (by omega), ← hW3, ← hs2]
+  exact natOfWindow_appendFrom_high W2 a
+
+/-- The size of `toomSqrBuffer a`: `10n`. -/
+theorem size_toomSqrBuffer (a : Array UInt64) : (toomSqrBuffer a).size = 10 * a.size := by
+  unfold toomSqrBuffer
+  rw [size_appendFrom0, size_appendFrom0, size_sqrBuffer]
+  omega
+
+/-- `toomSqrBuffer a` holds `a` at offset `2n`. -/
+theorem toomSqrBuffer_operand (a : Array UInt64) :
+    natOfWindow (toomSqrBuffer a) (2 * a.size) a.size = natOfLimbs a.toList := by
+  have hws := size_sqrBuffer a
+  unfold toomSqrBuffer
+  rw [natOfWindow_appendFrom_low _ _ _ _ (by rw [size_appendFrom0]; omega),
+    natOfWindow_appendFrom_low _ _ _ _ (by omega)]
+  exact sqrBuffer_operand a
+
+/-- **`sqrFastLimbs3` squares**, for all constants and any limb array. -/
+theorem natOfLimbs_sqrFastLimbs3 (top thr t3 : Nat) (a : Array UInt64) :
+    natOfLimbs (sqrFastLimbs3 top thr t3 a).toList = natOfLimbs a.toList * natOfLimbs a.toList := by
+  unfold sqrFastLimbs3
   by_cases hs : a.size < top ∨ a.size < 2
   · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     exact natOfLimbs_mulLimbs a a
   · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
-    have hws := size_workBuffer a a
-    obtain ⟨hA, _⟩ := workBuffer_operands a a
-    have e1 : a.size + a.size = 2 * a.size := by omega
-    rw [e1] at hA
-    obtain ⟨s1, _, v1⟩ := Mpn.sqrKW_spec thr (workBuffer a a) 0 (2 * a.size) a.size (4 * a.size)
-      ⟨by omega, by omega, by omega, by omega⟩
-    rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA]
+    by_cases ht : a.size < t3
+    · rw [ite_eq_left ht]
+      have hws := size_sqrBuffer a
+      have hA := sqrBuffer_operand a
+      obtain ⟨s1, _, v1⟩ := Mpn.sqrTW_spec thr t3 (sqrBuffer a) 0 (2 * a.size) a.size (3 * a.size)
+        ⟨by omega, by omega, by omega, by omega⟩
+      rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA]
+    · rw [ite_eq_right ht]
+      have hws := size_toomSqrBuffer a
+      have hA := toomSqrBuffer_operand a
+      obtain ⟨s1, _, v1⟩ := Mpn.sqrTW_spec thr t3 (toomSqrBuffer a) 0 (2 * a.size) a.size
+        (3 * a.size) ⟨by omega, by omega, by omega, by omega⟩
+      rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA]
+
+/-- **`sqrFastLimbs` squares**, for all constants and any limb array. -/
+theorem natOfLimbs_sqrFastLimbs (top thr : Nat) (a : Array UInt64) :
+    natOfLimbs (sqrFastLimbs top thr a).toList = natOfLimbs a.toList * natOfLimbs a.toList :=
+  natOfLimbs_sqrFastLimbs3 top thr toom3SqrThreshold a
+
+/-- **`sqrFastWith3 top thr t3` squares**, for all constants. -/
+theorem toNat_sqrFastWith3 (top thr t3 : Nat) (x : Natural) :
+    (sqrFastWith3 top thr t3 x).toNat = x.toNat * x.toNat := by
+  unfold sqrFastWith3
+  rw [toNat_ofLimbs, natOfLimbs_sqrFastLimbs3]
+  all_goals rfl
 
 /-- **`sqrFastWith top thr` squares**, for all constants. -/
 theorem toNat_sqrFastWith (top thr : Nat) (x : Natural) :
-    (sqrFastWith top thr x).toNat = x.toNat * x.toNat := by
-  unfold sqrFastWith
-  rw [toNat_ofLimbs, natOfLimbs_sqrFastLimbs]
-  all_goals rfl
+    (sqrFastWith top thr x).toNat = x.toNat * x.toNat :=
+  toNat_sqrFastWith3 top thr toom3SqrThreshold x
 
 /-- **`sqrFast` squares.** -/
 theorem toNat_sqrFast (x : Natural) : (sqrFast x).toNat = x.toNat * x.toNat :=

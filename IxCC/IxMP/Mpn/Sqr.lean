@@ -1,4 +1,4 @@
-import IxMP.Mpn.Karatsuba
+import IxMP.Mpn.Toom3
 
 /-!
 # Squaring in one work buffer (`IxMP.Mpn.Sqr`)
@@ -88,6 +88,41 @@ termination_by n
 decreasing_by
   all_goals
     try (have hb := ‹¬((_ || _) = true)›; simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hb)
+  all_goals omega
+
+/-- **Toom-3 (with Karatsuba) squaring in a work buffer**: `w[d, 2n) := w[a, n)²`, scratch
+`w[s, …)`. Above `t3` limbs (when `2 * ((n + 2) / 3) < n` and `12 * ((n + 2) / 3) + 12` scratch
+limbs are available), evaluates `a` once (`toomEval`), runs five recursive squarings
+(`c₀, c₄, r₁, r₂, rₕ`), and reuses `toomInterp` and `toomCombine`. Below `t3` (or with less
+scratch), runs Karatsuba squaring, and `sqrBaseW` below `max t2 2`. -/
+def sqrTW (t2 t3 : Nat) (w : Array UInt64) (d a n s : Nat) : Array UInt64 :=
+  if n < 2 || n < t2 then sqrBaseW w d a n
+  else if t3 ≤ n && 2 * ((n + 2) / 3) < n && s + 12 * ((n + 2) / 3) + 12 ≤ w.size then
+    let k := (n + 2) / 3
+    let K := k + 1
+    let p := 2 * k + 2
+    let r := s + 6 * K
+    let w := sqrTW t2 t3 w d a k s
+    let w := sqrTW t2 t3 w (d + 4 * k) (a + 2 * k) (n - 2 * k) s
+    let w := toomEval w a k (n - 2 * k) s (s + 2 * K) (s + 4 * K) (s + 5 * K)
+    let w := sqrTW t2 t3 w r s K (r + 3 * p)
+    let w := sqrTW t2 t3 w (r + p) (s + 2 * K) K (r + 3 * p)
+    let w := sqrTW t2 t3 w (r + 2 * p) (s + 4 * K) K (r + 3 * p)
+    let w := toomInterp w d k (2 * (n - 2 * k)) r s (s + p + 1)
+    toomCombine w d n n k r (s + p + 1)
+  else if s + 4 * ((n + 1) / 2) + 1 ≤ w.size then
+    let h := (n + 1) / 2
+    let w := sqrTW t2 t3 w d a h s
+    let w := sqrTW t2 t3 w (d + 2 * h) (a + h) (n - h) s
+    let w := absDiffW w s a h (a + h) (n - h) (ltUnW w a h (a + h) (n - h))
+    let w := sqrTW t2 t3 w (s + 2 * h + 1) s h (s + 4 * h + 1)
+    karaCombine w d a a n n s
+  else sqrBaseW w d a n
+termination_by n
+decreasing_by
+  all_goals
+    try (have hb := ‹¬((_ || _) = true)›; simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hb)
+    try (have hT := ‹(_ && _) = true›; simp only [Bool.and_eq_true, decide_eq_true_eq] at hT)
   all_goals omega
 
 end IxMP.Mpn

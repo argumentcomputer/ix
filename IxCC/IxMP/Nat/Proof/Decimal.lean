@@ -11,7 +11,8 @@ import IxMP.Nat.Proof.MulFast
 
 The digits of `q * 10^19 + r` with `q > 0` and `r < 10^19` are those of `q` followed by the 19 digits of
 `r` with leading zeros (`toDigits_mul_pow_add`, from Lean's `Nat.toDigits_append_toDigits`); each step
-of `decLoop` divides by `10^19` (`IxMP.Mpn.divRem1N_spec`) and prepends one such block.
+of `decLoopV` divides by `10^19` (`IxMP.Mpn.divRem1NLoop_post`) with the precomputed reciprocal and
+prepends one such block.
 -/
 
 set_option autoImplicit false
@@ -59,6 +60,13 @@ theorem padDigits_eq : ∀ (k : Nat) (x : UInt64) (acc : List Char),
       List.append_assoc]
     rfl
 
+theorem padZeros_eq : ∀ (k : Nat) (acc : List Char),
+    padZeros k acc = padDigitsNat k 0 ++ acc
+  | 0, _ => rfl
+  | k + 1, acc => by
+    rw [padZeros, padZeros_eq k, padDigitsNat, Nat.zero_div, Nat.zero_mod, List.append_assoc]
+    rfl
+
 /-- **The digits of `q * 10^k + n`**, for `q > 0` and `n < 10^k`: those of `q`, then the `k` digits
 of `n`. -/
 theorem toDigits_mul_pow_add (q : Nat) (hq : 0 < q) : ∀ (k n : Nat), n < 10 ^ k →
@@ -82,28 +90,38 @@ theorem toDigits_mul_pow_add (q : Nat) (hq : 0 < q) : ∀ (k n : Nat), n < 10 ^ 
       toDigits_mul_pow_add q hq k (n / 10) hn', Nat.toDigits_of_lt_base (Nat.mod_lt n (by decide)),
       padDigitsNat, List.append_assoc]
 
-/-- **`decLoopF` prints the window** when its bound is enough: the decimal digits of `buf[0, len)` before
-`acc`, for `len < buf.size` and a value below `(10^19)^fuel`. -/
-theorem decLoopF_eq (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : List Char),
+/-- `divRem1NLoop` at `chunk` with `v = Mpn.recip chunk` equals `divRem1N`. -/
+private theorem divRem1NLoop_chunk_spec (buf : Array UInt64) (n : Nat) (hn : n < buf.size) :
+    (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) n 0).size = buf.size ∧
+    (∀ j, n ≤ j → j < buf.size - 1 →
+      limbAt (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) n 0) j = limbAt buf j) ∧
+    natOfWindow (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) n 0) 0 n * chunk.toNat +
+      (limbAt (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) n 0) (buf.size - 1)).toNat =
+      natOfWindow buf 0 n ∧
+    (limbAt (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) n 0) (buf.size - 1)).toNat <
+      chunk.toNat :=
+  Mpn.divRem1N_spec buf n chunk (by rw [chunk_toNat]; decide) hn
+
+/-- **`decLoopV` prints the window** when `v = Mpn.recip chunk` and `fuel` is enough. -/
+theorem decLoopV_eq (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : List Char),
     len < buf.size → natOfWindow buf 0 len < (10 ^ 19) ^ fuel →
-    decLoopF fuel buf len acc = Nat.toDigits 10 (natOfWindow buf 0 len) ++ acc := by
+    decLoopV fuel buf len (Mpn.recip chunk) acc = Nat.toDigits 10 (natOfWindow buf 0 len) ++ acc := by
   induction fuel with
   | zero =>
     intro buf len acc _ hv
     rw [Nat.pow_zero] at hv
-    rw [show natOfWindow buf 0 len = 0 by omega, decLoopF,
+    rw [show natOfWindow buf 0 len = 0 by omega, decLoopV,
       dite_eq_left (rfl : (0 : Nat) = 0), wordDigits_eq, UInt64.toNat_zero]
   | succ fuel ih =>
     intro buf len acc hs hv
     obtain ⟨ht1, ht2, ht3⟩ := trimLen_spec buf len
-    rw [decLoopF, dite_eq_right (show ¬ (fuel + 1 = 0) by omega)]
+    rw [decLoopV, dite_eq_right (show ¬ (fuel + 1 = 0) by omega)]
     dsimp only
     simp only [Nat.add_sub_cancel]
     by_cases h1 : trimLen buf len ≤ 1
     · rw [dite_eq_left h1, wordDigits_eq, ← ht2]
       rcases (show trimLen buf len = 0 ∨ trimLen buf len = 1 by omega) with h0 | h0
-      · rw [dite_eq_right (show ¬ (0 < trimLen buf len) by omega), h0,
-          natOfWindow_zero]
+      · rw [dite_eq_right (show ¬ (0 < trimLen buf len) by omega), h0, natOfWindow_zero]
         rfl
       · have hb : 0 < buf.size := by omega
         rw [dite_eq_left (show 0 < trimLen buf len by omega), dite_eq_left hb,
@@ -116,34 +134,42 @@ theorem decLoopF_eq (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : L
         · omega
         · exact h
       have hV := base_le_natOfWindow buf (trimLen buf len) (by omega) htop
-      obtain ⟨hsz, -, hq, hlt⟩ := Mpn.divRem1N_spec buf (trimLen buf len) chunk
-        (by rw [chunk_toNat]; decide) hs'
-      have hr : (if h : 0 < (Mpn.divRem1N buf (trimLen buf len) chunk).size then
-            (Mpn.divRem1N buf (trimLen buf len) chunk)[(Mpn.divRem1N buf (trimLen buf len) chunk).size - 1]
-          else 0) = limbAt (Mpn.divRem1N buf (trimLen buf len) chunk) (buf.size - 1) := by
+      obtain ⟨hsz, -, hq, hlt⟩ := divRem1NLoop_chunk_spec buf (trimLen buf len) hs'
+      have hr : (if h : 0 < (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size then
+            (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)[
+              (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size - 1]
+          else 0) =
+          limbAt (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0) (buf.size - 1) := by
         rw [dite_eq_left (by omega), limbAt_of_lt (by omega)]
         simp only [hsz]
-      have hbound : natOfWindow (Mpn.divRem1N buf (trimLen buf len) chunk) 0 (trimLen buf len) <
-          (10 ^ 19) ^ fuel := by
+      have hbound : natOfWindow (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
+          0 (trimLen buf len) < (10 ^ 19) ^ fuel := by
         have hq' := hq
         rw [chunk_toNat] at hq'
         have hv' : natOfWindow buf 0 len < (10 ^ 19) ^ fuel * 10 ^ 19 := by
           rw [← Nat.pow_succ]
           exact hv
         omega
-      rw [hr, ih (Mpn.divRem1N buf (trimLen buf len) chunk) (trimLen buf len) _ (by omega) hbound,
-        padDigits_eq, ← List.append_assoc]
+      rw [hr, ih (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
+        (trimLen buf len) _ (by omega) hbound, padDigits_eq, ← List.append_assoc]
       rw [chunk_toNat] at hq hlt
-      generalize natOfWindow (Mpn.divRem1N buf (trimLen buf len) chunk) 0 (trimLen buf len) = Q
-        at hq ⊢
-      generalize (limbAt (Mpn.divRem1N buf (trimLen buf len) chunk) (buf.size - 1)).toNat = R
-        at hq hlt ⊢
+      generalize natOfWindow (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
+        0 (trimLen buf len) = Q at hq ⊢
+      generalize (limbAt (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
+        (buf.size - 1)).toNat = R at hq hlt ⊢
       have hQ : 0 < Q := by
         apply Nat.pos_of_ne_zero
         intro hQ0
         rw [hQ0, Nat.zero_mul, Nat.zero_add] at hq
         omega
       rw [← toDigits_mul_pow_add Q hQ 19 R hlt, ← ht2, ← hq]
+
+/-- **`decLoopF` prints the window** when its bound is enough: the decimal digits of `buf[0, len)` before
+`acc`, for `len < buf.size` and a value below `(10^19)^fuel`. -/
+theorem decLoopF_eq (fuel : Nat) (buf : Array UInt64) (len : Nat) (acc : List Char)
+    (hs : len < buf.size) (hv : natOfWindow buf 0 len < (10 ^ 19) ^ fuel) :
+    decLoopF fuel buf len acc = Nat.toDigits 10 (natOfWindow buf 0 len) ++ acc :=
+  decLoopV_eq fuel buf len acc hs hv
 
 /-- **`decLoop` prints the window**: the decimal digits of `buf[0, len)` before `acc`, for
 `len < buf.size` (its bound `2 len + 2` is enough: `(2^64)^len ≤ (10^19)^(2 len)`). -/
@@ -187,31 +213,46 @@ theorem padDigitsNat_add (a : Nat) : ∀ (b n : Nat),
       padDigitsNat_add a b (n / 10), padDigitsNat_succ b (n % 10 ^ (b + 1)), e1, e2, e3,
       List.append_assoc]
 
-/-- **`padLoop` prints `c` chunks**: the `19 c` digits of `buf[0, len)`, for `len < buf.size`. -/
-theorem padLoop_eq (c : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : List Char),
-    len < buf.size → padLoop buf len c acc = padDigitsNat (19 * c) (natOfWindow buf 0 len) ++ acc := by
+/-- **`padLoopV` prints `c` chunks** when `v = Mpn.recip chunk`: the `19 c` digits of `buf[0, len)`. -/
+theorem padLoopV_eq (c : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : List Char),
+    len < buf.size →
+    padLoopV buf len c (Mpn.recip chunk) acc = padDigitsNat (19 * c) (natOfWindow buf 0 len) ++ acc := by
   induction c with
-  | zero => intro buf len acc _; rw [padLoop, dite_eq_left (rfl : (0 : Nat) = 0)]; rfl
+  | zero => intro buf len acc _; rw [padLoopV, dite_eq_left (rfl : (0 : Nat) = 0)]; rfl
   | succ c ih =>
     intro buf len acc hs
-    rw [padLoop, dite_eq_right (show ¬ (c + 1 = 0) by omega), dite_eq_left hs]
+    obtain ⟨ht1, ht2, _⟩ := trimLen_spec buf len
+    rw [padLoopV, dite_eq_right (show ¬ (c + 1 = 0) by omega)]
     dsimp only
     simp only [Nat.add_sub_cancel]
-    obtain ⟨hsz, -, hq, hlt⟩ := Mpn.divRem1N_spec buf len chunk (by rw [chunk_toNat]; decide) hs
-    have hr : (if h : 0 < (Mpn.divRem1N buf len chunk).size then
-          (Mpn.divRem1N buf len chunk)[(Mpn.divRem1N buf len chunk).size - 1]
-        else 0) = limbAt (Mpn.divRem1N buf len chunk) (buf.size - 1) := by
-      rw [dite_eq_left (by omega), limbAt_of_lt (by omega)]
-      simp only [hsz]
-    rw [hr, ih (Mpn.divRem1N buf len chunk) len
-      (padDigits 19 (limbAt (Mpn.divRem1N buf len chunk) (buf.size - 1)) acc) (by omega),
-      padDigits_eq, ← List.append_assoc]
-    rw [chunk_toNat] at hq hlt
-    generalize natOfWindow (Mpn.divRem1N buf len chunk) 0 len = Q at hq ⊢
-    generalize (limbAt (Mpn.divRem1N buf len chunk) (buf.size - 1)).toNat = R at hq hlt ⊢
-    have e1 : (Q * 10 ^ 19 + R) / 10 ^ 19 = Q := by omega
-    have e2 : (Q * 10 ^ 19 + R) % 10 ^ 19 = R := by omega
-    rw [show 19 * (c + 1) = 19 * c + 19 by omega, padDigitsNat_add, ← hq, e1, e2]
+    by_cases h0 : trimLen buf len = 0
+    · rw [dite_eq_left h0, padZeros_eq, ← ht2, h0, natOfWindow_zero]
+    · have hs' : trimLen buf len < buf.size := by omega
+      rw [dite_eq_right h0, dite_eq_left hs']
+      obtain ⟨hsz, -, hq, hlt⟩ := divRem1NLoop_chunk_spec buf (trimLen buf len) hs'
+      have hr : (if h : 0 < (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size then
+            (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)[
+              (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0).size - 1]
+          else 0) =
+          limbAt (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0) (buf.size - 1) := by
+        rw [dite_eq_left (by omega), limbAt_of_lt (by omega)]
+        simp only [hsz]
+      rw [hr, ih (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
+        (trimLen buf len) _ (by omega), padDigits_eq, ← List.append_assoc]
+      rw [chunk_toNat] at hq hlt
+      generalize natOfWindow (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
+        0 (trimLen buf len) = Q at hq ⊢
+      generalize (limbAt (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
+        (buf.size - 1)).toNat = R at hq hlt ⊢
+      have e1 : (Q * 10 ^ 19 + R) / 10 ^ 19 = Q := by omega
+      have e2 : (Q * 10 ^ 19 + R) % 10 ^ 19 = R := by omega
+      rw [show 19 * (c + 1) = 19 * c + 19 by omega, padDigitsNat_add, ← ht2, ← hq, e1, e2]
+
+/-- **`padLoop` prints `c` chunks**: the `19 c` digits of `buf[0, len)`, for `len < buf.size`. -/
+theorem padLoop_eq (c : Nat) (buf : Array UInt64) (len : Nat) (acc : List Char)
+    (hs : len < buf.size) :
+    padLoop buf len c acc = padDigitsNat (19 * c) (natOfWindow buf 0 len) ++ acc :=
+  padLoopV_eq c buf len acc hs
 
 theorem chunkCount_eq (k : Nat) : chunkCount k = 2 ^ k := by
   induction k with
@@ -227,6 +268,97 @@ theorem toNat_chunkPow (k : Nat) : (chunkPow k).toNat = 10 ^ (19 * 2 ^ k) := by
     congr 1
     rw [Nat.pow_succ]
     omega
+
+/-- Invariant of the descending power list `[P_{k-1}, …, P_0]`. -/
+def PowListOk : Nat → PowList → Prop
+  | 0, .nil => True
+  | k + 1, .cons p rest => p.toNat = 10 ^ (19 * 2 ^ k) ∧ PowListOk k rest
+  | _, _ => False
+
+theorem buildPowList_ok : ∀ (m j : Nat) (cur : Natural) (acc : PowList),
+    cur.toNat = 10 ^ (19 * 2 ^ j) → PowListOk j acc →
+    PowListOk (j + m) (buildPowList m cur acc)
+  | 0, _, _, _, _, hacc => hacc
+  | m + 1, j, cur, acc, hcur, hacc => by
+    rw [buildPowList]
+    have hacc' : PowListOk (j + 1) (.cons cur acc) := ⟨hcur, hacc⟩
+    by_cases hm : m = 0
+    · rw [ite_eq_left hm, hm]
+      exact hacc'
+    · rw [ite_eq_right hm]
+      have hsq : (sqrFast cur).toNat = 10 ^ (19 * 2 ^ (j + 1)) := by
+        rw [toNat_sqrFast, hcur, ← Nat.pow_add]
+        congr 1
+        rw [Nat.pow_succ]
+        omega
+      have h := buildPowList_ok m (j + 1) (sqrFast cur) (.cons cur acc) hsq hacc'
+      rw [show j + 1 + m = j + (m + 1) by omega] at h
+      exact h
+
+/-- **`decPadT` prints `19·2^k` digits** given a valid descending power list `ps`. -/
+theorem decPadT_eq : ∀ (ps : PowList) (k : Nat) (x : Natural) (acc : List Char),
+    PowListOk k ps →
+    decPadT k ps (Mpn.recip chunk) x acc = padDigitsNat (19 * 2 ^ k) x.toNat ++ acc
+  | .nil, 0, x, acc, _ => by
+    rw [decPadT, padLoopV_eq _ _ _ _ (by rw [Array.size_push]; omega), window_push_zero,
+      chunkCount_eq]
+  | .nil, _ + 1, _, _, h => False.elim h
+  | .cons _ _, 0, _, _, h => False.elim h
+  | .cons p rest, k + 1, x, acc, ⟨hp, hrest⟩ => by
+    rw [decPadT]
+    by_cases hb : k + 1 ≤ decPadBase
+    · rw [ite_eq_left hb, padLoopV_eq _ _ _ _ (by rw [Array.size_push]; omega), window_push_zero,
+        chunkCount_eq]
+    · rw [ite_eq_right hb]
+      dsimp only
+      simp only [Nat.add_sub_cancel]
+      rw [decPadT_eq rest k _ _ hrest, decPadT_eq rest k _ _ hrest, ← List.append_assoc,
+        toNat_divMod_fst, toNat_divMod_snd, hp]
+      congr 1
+      rw [show 19 * 2 ^ (k + 1) = 19 * 2 ^ k + 19 * 2 ^ k by rw [Nat.pow_succ]; omega,
+        padDigitsNat_add]
+
+/-- **`decTopT` prints the digits of `x`** given a valid descending power list `ps`. -/
+theorem decTopT_eq : ∀ (ps : PowList) (k : Nat) (x : Natural) (acc : List Char),
+    PowListOk k ps →
+    decTopT k ps (Mpn.recip chunk) x acc = Nat.toDigits 10 x.toNat ++ acc
+  | .nil, 0, x, acc, _ => by
+    rw [decTopT]
+    have h := decLoop_eq (x.limbs.push 0) x.limbs.size acc (by rw [Array.size_push]; omega)
+    rw [decLoop, decLoopF, window_push_zero] at h
+    exact h
+  | .nil, _ + 1, _, _, h => False.elim h
+  | .cons _ _, 0, _, _, h => False.elim h
+  | .cons p rest, k + 1, x, acc, ⟨hp, hrest⟩ => by
+    rw [decTopT]
+    by_cases hb : x.limbs.size ≤ decTopBase
+    · rw [ite_eq_left hb]
+      have h := decLoop_eq (x.limbs.push 0) x.limbs.size acc (by rw [Array.size_push]; omega)
+      rw [decLoop, decLoopF, window_push_zero] at h
+      exact h
+    · rw [ite_eq_right hb]
+      dsimp only
+      simp only [Nat.add_sub_cancel]
+      have hq := toNat_divMod_fst x p
+      have hr := toNat_divMod_snd x p
+      rw [hp] at hq hr
+      have hdm := Nat.div_add_mod' x.toNat (10 ^ (19 * 2 ^ k))
+      have hlt : x.toNat % 10 ^ (19 * 2 ^ k) < 10 ^ (19 * 2 ^ k) :=
+        Nat.mod_lt _ (Nat.pow_pos (by decide))
+      by_cases h0 : (divMod x p).1.limbs.size = 0
+      · rw [ite_eq_left h0, decTopT_eq rest k _ _ hrest, hr]
+        have hz : (divMod x p).1.toNat = 0 := by
+          unfold toNat
+          rw [natOfLimbs_toList, h0, natOfWindow_zero]
+        rw [hq] at hz
+        rw [hz, Nat.zero_mul, Nat.zero_add] at hdm
+        rw [hdm]
+      · rw [ite_eq_right h0, decTopT_eq rest k _ _ hrest, decPadT_eq rest k _ _ hrest, hq, hr,
+          ← List.append_assoc]
+        have hpos : 0 < x.toNat / 10 ^ (19 * 2 ^ k) := by
+          rw [← hq]
+          exact toNat_pos_of_size _ h0
+        rw [← toDigits_mul_pow_add _ hpos _ _ hlt, hdm]
 
 /-- **`decPad` prints `19·2^k` digits**: those of `x` modulo `10^(19·2^k)`, with leading zeros. -/
 theorem decPad_eq (k : Nat) : ∀ (x : Natural) (acc : List Char),
@@ -290,7 +422,28 @@ theorem decTop_eq (k : Nat) : ∀ (x : Natural) (acc : List Char),
 /-- **The decimal digits of `x`** are `Nat.toDigits 10 x.toNat`. -/
 theorem toDecimalChars_eq (x : Natural) : toDecimalChars x = Nat.toDigits 10 x.toNat := by
   unfold toDecimalChars
-  rw [decTop_eq, List.append_nil]
+  by_cases h1 : x.limbs.size ≤ 1
+  · rw [dite_eq_left h1, wordDigits_eq, List.append_nil]
+    rcases (show x.limbs.size = 0 ∨ x.limbs.size = 1 by omega) with h0 | h0
+    · rw [dite_eq_right (show ¬ 0 < x.limbs.size by omega), UInt64.toNat_zero, toNat,
+        natOfLimbs_toList, h0, natOfWindow_zero]
+    · have hp : 0 < x.limbs.size := by omega
+      rw [dite_eq_left hp, toNat, natOfLimbs_toList,
+        show x.limbs.size = 0 + 1 by omega, natOfWindow_succ, natOfWindow_zero, Nat.mul_zero,
+        Nat.add_zero, limbAt_of_lt hp]
+  · rw [dite_eq_right h1]
+    dsimp only
+    by_cases hb : x.limbs.size ≤ decTopBase
+    · rw [ite_eq_left hb]
+      have h := decLoop_eq (x.limbs.push 0) x.limbs.size [] (by rw [Array.size_push]; omega)
+      rw [decLoop, decLoopF, window_push_zero, List.append_nil] at h
+      exact h
+    · rw [ite_eq_right hb]
+      have hp0 : (ofLimbs ((Array.emptyWithCapacity 1).push chunk)).toNat = 10 ^ (19 * 2 ^ 0) := by
+        rw [toNat_push1, chunk_toNat, Nat.pow_zero, Nat.mul_one]
+      have hok := buildPowList_ok (decLevel x.limbs.size 64 1 + 1) 0 _ .nil hp0 trivial
+      rw [Nat.zero_add] at hok
+      rw [decTopT_eq _ _ _ _ hok, List.append_nil]
 
 /-- **Decimal printing is `Nat.repr`.** -/
 theorem toDecimal_eq_repr (x : Natural) : toDecimal x = Nat.repr x.toNat := by

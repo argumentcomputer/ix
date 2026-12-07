@@ -9,11 +9,12 @@ import IxMP.Mpn.Proof.Div
 `toDecimal x`: the decimal digits of `x`, most significant first, as `Nat.repr` prints them
 (`IxMP.Natural.toDecimal_eq_repr`, in `IxMP.Nat.Proof.Decimal`). Up to `decTopBase` limbs (and at the
 leaves of the divide-and-conquer below), the value is cut into base-`10^19` chunks by repeated in-place
-division of a copy of the limbs by `10^19` (`IxMP.Mpn.divRem1N`: `10^19` is normalized,
-`2^63 ≤ 10^19 < 2^64`); each chunk below the top one prints as exactly 19 digits (`padDigits`), the top
-one without leading zeros (`wordDigits`). Above it, `decTop` and `decPad` split by powers
-`10^(19·2^k)` (section "Divide and conquer"). The digits are built as a list from the least
-significant end, so each chunk is prepended once.
+division of a copy of the limbs by `10^19` (`IxMP.Mpn.divRem1NLoop` with a single precomputed
+reciprocal `v = Mpn.recip chunk`: `10^19` is normalized, `2^63 ≤ 10^19 < 2^64`); each chunk below the
+top one prints as exactly 19 digits (`padDigits`), the top one without leading zeros (`wordDigits`).
+Above `decTopBase`, `toDecimalChars` builds the power list `[P_{lv-1}, …, P_0]` (`P_k = 10^(19·2^k)`)
+once (`buildPowList`) and splits top-down (`decTopT`, `decPadT`). The digits are built as a list from
+the least significant end, so each chunk is prepended once.
 
 `decLoop` runs at most `2 len + 2` steps (`decLoopF`, well-founded on that bound: no correctness theorem
 in the termination argument, rule R15); `decLoop_decreasing` (each division lowers the window's value) is
@@ -112,22 +113,32 @@ def padDigits : Nat → UInt64 → List Char → List Char
   | 0, _, acc => acc
   | k + 1, x, acc => padDigits k (x / 10) (Nat.digitChar (x % 10).toNat :: acc)
 
-/-- `decLoop` with a bound `fuel` on its steps (well-founded on `fuel`), so its termination refers to no
-correctness theorem (rule R15). `decLoop` passes `2 len + 2`, which `decLoop_eq` proves enough (each step
-divides the value by `10^19 > 2^63`); the case `0` (`wordDigits 0`) is never reached. Not structural:
-`ixcc`'s relevance check refuses this shape as structural recursion (lane M finding 13). -/
-def decLoopF (fuel : Nat) (buf : Array UInt64) (len : Nat) (acc : List Char) : List Char :=
+/-- Prepend `k` zero characters `'0'` onto `acc`. -/
+def padZeros : Nat → List Char → List Char
+  | 0, acc => acc
+  | k + 1, acc => padZeros k ('0' :: acc)
+
+/-- `decLoopV`: `decLoopF` using a precomputed reciprocal `v = Mpn.recip chunk` so `recip` is
+computed once rather than per chunk. -/
+def decLoopV (fuel : Nat) (buf : Array UInt64) (len : Nat) (v : UInt64) (acc : List Char) :
+    List Char :=
   if hf : fuel = 0 then wordDigits 0 acc
   else
     let n := trimLen buf len
     if h1 : n ≤ 1 then
       wordDigits (if h0 : 0 < n then (if hb : 0 < buf.size then buf[0] else 0) else 0) acc
     else if hs : n < buf.size then
-      let q := Mpn.divRem1N buf n chunk
+      let q := Mpn.divRem1NLoop buf chunk v n 0
       let r := if h : 0 < q.size then q[q.size - 1] else 0
-      decLoopF (fuel - 1) q n (padDigits 19 r acc)
+      decLoopV (fuel - 1) q n v (padDigits 19 r acc)
     else acc
 termination_by fuel
+
+/-- `decLoop` with a bound `fuel` on its steps (well-founded on `fuel`), so its termination refers to no
+correctness theorem (rule R15). `decLoop` passes `2 len + 2`, which `decLoop_eq` proves enough (each step
+divides the value by `10^19 > 2^63`); the case `0` (`wordDigits 0`) is never reached. -/
+def decLoopF (fuel : Nat) (buf : Array UInt64) (len : Nat) (acc : List Char) : List Char :=
+  decLoopV fuel buf len (Mpn.recip chunk) acc
 
 /-- The decimal digits of `buf[0, len)`, prepended to `acc`, for `len < buf.size` (the last limb of
 `buf` is scratch for the remainders). -/
@@ -136,11 +147,11 @@ def decLoop (buf : Array UInt64) (len : Nat) (acc : List Char) : List Char :=
 
 /-! ## Divide and conquer
 
-Above `decTopBase` limbs the value is split by `P_k = 10^(19·2^k)` (`chunkPow k`, `10^19` squared `k`
-times by `sqrFast`): `x = q P_k + r` by one long division (`divMod`), the digits of `q` (no leading
-zeros, `decTop`) before the `19·2^k` digits of `r` (with leading zeros, `decPad`), each half split again
-by `P_(k-1)`. At `decPadBase` and below, `padLoop` prints a fixed number of chunks by repeated division
-by `10^19`. -/
+Above `decTopBase` limbs the value is split by `P_k = 10^(19·2^k)` (`buildPowList` computes each
+`P_k` once by squaring `10^19`): `x = q P_k + r` by one long division (`divMod`), the digits of `q`
+(no leading zeros, `decTopT`) before the `19·2^k` digits of `r` (with leading zeros, `decPadT`),
+each half split again by `P_(k-1)`. At `decPadBase` and below, `padLoopV` prints a fixed number of
+chunks by repeated trimmed division with the precomputed reciprocal `v = Mpn.recip chunk`. -/
 
 /-- `2^k`, by doubling. -/
 def chunkCount : Nat → Nat
@@ -152,22 +163,67 @@ def chunkPow : Nat → Natural
   | 0 => ofLimbs ((Array.emptyWithCapacity 1).push chunk)
   | k + 1 => sqrFast (chunkPow k)
 
+/-- Monomorphic list of precomputed powers `10^(19·2^k)` in descending order (dedicated constructor
+signature, keeping packed limb arrays). -/
+inductive PowList where
+  | nil : PowList
+  | cons (head : Natural) (tail : PowList) : PowList
+
+/-- Build `[P_{j+m-1}, …, P_j]` prepended to `acc` with `m - 1` calls to `sqrFast`. -/
+def buildPowList : Nat → Natural → PowList → PowList
+  | 0, _, acc => acc
+  | m + 1, cur, acc =>
+    let acc' := .cons cur acc
+    if m = 0 then acc' else buildPowList m (sqrFast cur) acc'
+
+/-- `padLoopV`: print `19 c` decimal digits of `buf[0, len)` with leading zeros using precomputed
+reciprocal `v = Mpn.recip chunk`, trimming `len` at each step and short-circuiting once zero. -/
+def padLoopV (buf : Array UInt64) (len c : Nat) (v : UInt64) (acc : List Char) : List Char :=
+  if hc : c = 0 then acc
+  else
+    let n := trimLen buf len
+    if h0 : n = 0 then padZeros (19 * c) acc
+    else if hs : n < buf.size then
+      let q := Mpn.divRem1NLoop buf chunk v n 0
+      let r := if h : 0 < q.size then q[q.size - 1] else 0
+      padLoopV q n (c - 1) v (padDigits 19 r acc)
+    else acc
+termination_by c
+
 /-- The `19 c` decimal digits of `buf[0, len)` with leading zeros (the value taken modulo `10^(19 c)`),
 prepended to `acc`, for `len < buf.size` (the last limb of `buf` is scratch for the remainders). -/
 def padLoop (buf : Array UInt64) (len : Nat) (c : Nat) (acc : List Char) : List Char :=
-  if hc : c = 0 then acc
-  else if hs : len < buf.size then
-    let q := Mpn.divRem1N buf len chunk
-    let r := if h : 0 < q.size then q[q.size - 1] else 0
-    padLoop q len (c - 1) (padDigits 19 r acc)
-  else acc
-termination_by c
+  padLoopV buf len c (Mpn.recip chunk) acc
 
 /-- The level at and below which `decPad` prints by `padLoop` (`2^3` chunks). -/
 def decPadBase : Nat := 3
 
 /-- The size (in limbs) at and below which `decTop` prints by `decLoop`. -/
 def decTopBase : Nat := 16
+
+/-- The `19·2^k` decimal digits of `x` with leading zeros (`x` modulo `10^(19·2^k)`), prepended to
+`acc`, using the precomputed descending power list `ps` and reciprocal `v`. -/
+def decPadT (k : Nat) (ps : PowList) (v : UInt64) (x : Natural) (acc : List Char) : List Char :=
+  match ps with
+  | .nil => padLoopV (x.limbs.push 0) x.limbs.size (chunkCount k) v acc
+  | .cons p rest =>
+    if k ≤ decPadBase then padLoopV (x.limbs.push 0) x.limbs.size (chunkCount k) v acc
+    else
+      let qr := divMod x p
+      decPadT (k - 1) rest v qr.1 (decPadT (k - 1) rest v qr.2 acc)
+
+/-- The decimal digits of `x` (no leading zeros), prepended to `acc`, using the precomputed
+descending power list `ps` and reciprocal `v`. -/
+def decTopT (k : Nat) (ps : PowList) (v : UInt64) (x : Natural) (acc : List Char) : List Char :=
+  match ps with
+  | .nil => decLoopV (2 * x.limbs.size + 2) (x.limbs.push 0) x.limbs.size v acc
+  | .cons p rest =>
+    if x.limbs.size ≤ decTopBase then
+      decLoopV (2 * x.limbs.size + 2) (x.limbs.push 0) x.limbs.size v acc
+    else
+      let qr := divMod x p
+      if qr.1.limbs.size = 0 then decTopT (k - 1) rest v qr.2 acc
+      else decTopT (k - 1) rest v qr.1 (decPadT (k - 1) rest v qr.2 acc)
 
 /-- The `19·2^k` decimal digits of `x` with leading zeros (`x` modulo `10^(19·2^k)`), prepended to
 `acc`. -/
@@ -197,7 +253,17 @@ def decLevel (n : Nat) : Nat → Nat → Nat
   | f + 1, c => if n + c / 32 ≤ 2 * c then 0 else decLevel n f (2 * c) + 1
 
 /-- **The decimal digits** of `x`, most significant first (`Nat.toDigits 10 x.toNat`). -/
-def toDecimalChars (x : Natural) : List Char := decTop (decLevel x.limbs.size 64 1 + 1) x []
+def toDecimalChars (x : Natural) : List Char :=
+  if h1 : x.limbs.size ≤ 1 then
+    wordDigits (if h0 : 0 < x.limbs.size then x.limbs[0] else 0) []
+  else
+    let v := Mpn.recip chunk
+    if x.limbs.size ≤ decTopBase then
+      decLoopV (2 * x.limbs.size + 2) (x.limbs.push 0) x.limbs.size v []
+    else
+      let lv := decLevel x.limbs.size 64 1 + 1
+      let ps := buildPowList lv (ofLimbs ((Array.emptyWithCapacity 1).push chunk)) .nil
+      decTopT lv ps v x []
 
 /-- **Decimal printing**: `toDecimal x = Nat.repr x.toNat` (`toDecimal_eq_repr`). -/
 def toDecimal (x : Natural) : String := String.ofList (toDecimalChars x)

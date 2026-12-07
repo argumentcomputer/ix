@@ -1,5 +1,5 @@
 import IxMP.Mpn.Sqr
-import IxMP.Mpn.Proof.Karatsuba
+import IxMP.Mpn.Proof.Toom3
 
 /-!
 # Squaring squares (`IxMP.Mpn.Proof.Sqr`)
@@ -460,5 +460,311 @@ theorem sqrKW_post (thr : Nat) : ∀ (K : Nat) (w : Array UInt64) (d a n s : Nat
 theorem sqrKW_spec (thr : Nat) (w : Array UInt64) (d a n s : Nat) (hp : SqrPre w d a n s) :
     SqrPost w (sqrKW thr w d a n s) d a n s :=
   sqrKW_post thr (n + 1) w d a n s (Nat.lt_succ_self _) hp
+
+/-! ## Toom-3 squaring -/
+
+/-- Steps 1–6 of a Toom-3 squaring node: `c₀ = a₀²`, `c₄ = a₂²`, one `toomEval` of `a`, and the
+three point squarings `r₁, r₂, rₕ`. -/
+private theorem sqrToomNode_eval (t2 t3 : Nat) (w : Array UInt64) (d a n s k : Nat)
+    (hsub : ∀ w' d' a' n' s', n' < n → SqrPre w' d' a' n' s' →
+      SqrPost w' (sqrTW t2 t3 w' d' a' n' s') d' a' n' s')
+    (hp : SqrPre w d a n s) (hk : k = (n + 2) / 3) (h2k : 2 * k < n)
+    (hscr : s + 12 * k + 12 ≤ w.size) :
+    let K := k + 1
+    let p := 2 * k + 2
+    let r := s + 6 * K
+    let w1 := sqrTW t2 t3 w d a k s
+    let w2 := sqrTW t2 t3 w1 (d + 4 * k) (a + 2 * k) (n - 2 * k) s
+    let w3 := toomEval w2 a k (n - 2 * k) s (s + 2 * K) (s + 4 * K) (s + 5 * K)
+    let w4 := sqrTW t2 t3 w3 r s K (r + 3 * p)
+    let w5 := sqrTW t2 t3 w4 (r + p) (s + 2 * K) K (r + 3 * p)
+    let w6 := sqrTW t2 t3 w5 (r + 2 * p) (s + 4 * K) K (r + 3 * p)
+    let A0 := natOfWindow w a k
+    let A1 := natOfWindow w (a + k) k
+    let A2 := natOfWindow w (a + 2 * k) (n - 2 * k)
+    w6.size = w.size ∧
+    (∀ j, j < s → (j < d ∨ d + 2 * n ≤ j) → limbAt w6 j = limbAt w j) ∧
+    natOfWindow w6 d (2 * k) = A0 * A0 ∧
+    natOfWindow w6 (d + 4 * k) (2 * (n - 2 * k)) = A2 * A2 ∧
+    natOfWindow w6 r p = (A0 + A1 + A2) * (A0 + A1 + A2) ∧
+    natOfWindow w6 (r + p) p = (A0 + 2 * A1 + 4 * A2) * (A0 + 2 * A1 + 4 * A2) ∧
+    natOfWindow w6 (r + 2 * p) p = (4 * A0 + 2 * A1 + A2) * (4 * A0 + 2 * A1 + A2) := by
+  dsimp only
+  obtain ⟨hd, ha, hs, hda⟩ := hp
+  have hk1 : 1 ≤ k := by omega
+  have hkn : n - 2 * k ≤ k := by omega
+  have hKn : k + 1 < n := by omega
+  generalize hxA0 : natOfWindow w a k = A0
+  generalize hxA1 : natOfWindow w (a + k) k = A1
+  generalize hxA2 : natOfWindow w (a + 2 * k) (n - 2 * k) = A2
+  obtain ⟨s1, f1, v1⟩ := hsub w d a k s (by omega) ⟨by omega, by omega, hs, by omega⟩
+  generalize hw1 : sqrTW t2 t3 w d a k s = w1 at s1 f1 v1 ⊢
+  rw [hxA0] at v1
+  obtain ⟨s2, f2, v2⟩ := hsub w1 (d + 4 * k) (a + 2 * k) (n - 2 * k) s (by omega)
+    ⟨by omega, by omega, by rw [s1]; exact hs, by omega⟩
+  generalize hw2 : sqrTW t2 t3 w1 (d + 4 * k) (a + 2 * k) (n - 2 * k) s = w2 at s2 f2 v2 ⊢
+  have hop1 : ∀ off len, off + len ≤ s → (off + len ≤ d ∨ d + 2 * n ≤ off) →
+      natOfWindow w1 off len = natOfWindow w off len := fun off len h1 h2 =>
+    natOfWindow_eq_of_agree (fun j _ _ => f1 j (by omega) (by omega))
+  have hop2 : ∀ off len, off + len ≤ s → (off + len ≤ d ∨ d + 2 * n ≤ off) →
+      natOfWindow w2 off len = natOfWindow w off len := fun off len h1 h2 =>
+    natOfWindow_eq_of_agree (fun j _ _ => by
+      rw [f2 j (by omega) (by omega), f1 j (by omega) (by omega)])
+  rw [hop1 (a + 2 * k) (n - 2 * k) (by omega) (by omega), hxA2] at v2
+  have hc0w2 : natOfWindow w2 d (2 * k) = A0 * A0 := by
+    rw [← v1]
+    exact natOfWindow_eq_of_agree (fun j _ _ => f2 j (by omega) (by omega))
+  obtain ⟨s3, f3, ea1, ea2, eah⟩ := toomEval_spec' w2 a k (n - 2 * k) s (s + 2 * (k + 1))
+    (s + 4 * (k + 1)) (s + 5 * (k + 1)) rfl rfl (by omega) (by omega) (by omega)
+    (by rw [s2, s1]; omega)
+  generalize hw3 : toomEval w2 a k (n - 2 * k) s (s + 2 * (k + 1)) (s + 4 * (k + 1))
+    (s + 5 * (k + 1)) = w3 at s3 f3 ea1 ea2 eah ⊢
+  rw [hop2 a k (by omega) (by omega), hop2 (a + k) k (by omega) (by omega),
+    hop2 (a + 2 * k) (n - 2 * k) (by omega) (by omega), hxA0, hxA1, hxA2] at ea1 ea2 eah
+  obtain ⟨s4, f4, v4⟩ := hsub w3 (s + 6 * (k + 1)) s (k + 1)
+    (s + 6 * (k + 1) + 3 * (2 * k + 2)) (by omega)
+    ⟨by omega, by omega, by rw [s3, s2, s1]; omega, by omega⟩
+  generalize hw4 : sqrTW t2 t3 w3 (s + 6 * (k + 1)) s (k + 1)
+    (s + 6 * (k + 1) + 3 * (2 * k + 2)) = w4 at s4 f4 v4 ⊢
+  rw [ea1] at v4
+  have hw4e : ∀ off len, off + len ≤ s + 6 * (k + 1) →
+      natOfWindow w4 off len = natOfWindow w3 off len := fun off len h =>
+    natOfWindow_eq_of_agree (fun j _ _ => f4 j (by omega) (by omega))
+  obtain ⟨s5, f5, v5⟩ := hsub w4 (s + 6 * (k + 1) + (2 * k + 2)) (s + 2 * (k + 1)) (k + 1)
+    (s + 6 * (k + 1) + 3 * (2 * k + 2)) (by omega)
+    ⟨by omega, by omega, by rw [s4, s3, s2, s1]; omega, by omega⟩
+  generalize hw5 : sqrTW t2 t3 w4 (s + 6 * (k + 1) + (2 * k + 2)) (s + 2 * (k + 1)) (k + 1)
+    (s + 6 * (k + 1) + 3 * (2 * k + 2)) = w5 at s5 f5 v5 ⊢
+  rw [hw4e _ _ (by omega), ea2] at v5
+  have hw5e : ∀ off len, off + len ≤ s + 6 * (k + 1) →
+      natOfWindow w5 off len = natOfWindow w3 off len := fun off len h => by
+    rw [← hw4e off len h]
+    exact natOfWindow_eq_of_agree (fun j _ _ => f5 j (by omega) (by omega))
+  obtain ⟨s6, f6, v6⟩ := hsub w5 (s + 6 * (k + 1) + 2 * (2 * k + 2)) (s + 4 * (k + 1)) (k + 1)
+    (s + 6 * (k + 1) + 3 * (2 * k + 2)) (by omega)
+    ⟨by omega, by omega, by rw [s5, s4, s3, s2, s1]; omega, by omega⟩
+  generalize hw6 : sqrTW t2 t3 w5 (s + 6 * (k + 1) + 2 * (2 * k + 2)) (s + 4 * (k + 1)) (k + 1)
+    (s + 6 * (k + 1) + 3 * (2 * k + 2)) = w6 at s6 f6 v6 ⊢
+  rw [hw5e _ _ (by omega), eah] at v6
+  have hw6e : ∀ off len, off + len ≤ s + 6 * (k + 1) →
+      natOfWindow w6 off len = natOfWindow w3 off len := fun off len h => by
+    rw [← hw5e off len h]
+    exact natOfWindow_eq_of_agree (fun j _ _ => f6 j (by omega) (by omega))
+  have keep23 : ∀ off len, off + len ≤ s → natOfWindow w3 off len = natOfWindow w2 off len :=
+    fun off len h => natOfWindow_eq_of_agree (fun j _ _ =>
+      f3 j (by omega) (by omega) (by omega) (by omega))
+  have h2kp : 2 * k + 2 = 2 * (k + 1) := by omega
+  refine ⟨by rw [s6, s5, s4, s3, s2, s1], ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro j hj1 hj2
+    have h6 : limbAt w6 j = limbAt w5 j := f6 j (by omega) (by omega)
+    have h5 : limbAt w5 j = limbAt w4 j := f5 j (by omega) (by omega)
+    have h4 : limbAt w4 j = limbAt w3 j := f4 j (by omega) (by omega)
+    have h3 : limbAt w3 j = limbAt w2 j := f3 j (by omega) (by omega) (by omega) (by omega)
+    have h2 : limbAt w2 j = limbAt w1 j := f2 j hj1 (by omega)
+    have h1 : limbAt w1 j = limbAt w j := f1 j hj1 (by omega)
+    rw [h6, h5, h4, h3, h2, h1]
+  · rw [hw6e d (2 * k) (by omega), keep23 d (2 * k) (by omega), hc0w2]
+  · rw [hw6e _ _ (by omega), keep23 _ _ (by omega), v2]
+  · rw [h2kp, ← v4]
+    exact natOfWindow_eq_of_agree (fun j _ _ => by
+      rw [f6 j (by omega) (by omega), f5 j (by omega) (by omega)])
+  · rw [h2kp, ← v5]
+    exact natOfWindow_eq_of_agree (fun j _ _ => f6 j (by omega) (by omega))
+  · rw [h2kp]; exact v6
+
+/-- One Toom-3 squaring node satisfies `SqrPost` given that every strictly smaller sub-squaring
+does (`hsub`). -/
+private theorem sqrToomNode_post (t2 t3 : Nat) (w : Array UInt64) (d a n s k : Nat)
+    (hsub : ∀ w' d' a' n' s', n' < n → SqrPre w' d' a' n' s' →
+      SqrPost w' (sqrTW t2 t3 w' d' a' n' s') d' a' n' s')
+    (hp : SqrPre w d a n s) (hk : k = (n + 2) / 3) (h2k : 2 * k < n)
+    (hscr : s + 12 * k + 12 ≤ w.size) :
+    let K := k + 1
+    let p := 2 * k + 2
+    let r := s + 6 * K
+    let w1 := sqrTW t2 t3 w d a k s
+    let w2 := sqrTW t2 t3 w1 (d + 4 * k) (a + 2 * k) (n - 2 * k) s
+    let w3 := toomEval w2 a k (n - 2 * k) s (s + 2 * K) (s + 4 * K) (s + 5 * K)
+    let w4 := sqrTW t2 t3 w3 r s K (r + 3 * p)
+    let w5 := sqrTW t2 t3 w4 (r + p) (s + 2 * K) K (r + 3 * p)
+    let w6 := sqrTW t2 t3 w5 (r + 2 * p) (s + 4 * K) K (r + 3 * p)
+    let w7 := toomInterp w6 d k (2 * (n - 2 * k)) r s (s + p + 1)
+    SqrPost w (toomCombine w7 d n n k r (s + p + 1)) d a n s := by
+  dsimp only
+  obtain ⟨s6, f6, hc0w6, hc4w6, hr1, hr2, hrh⟩ := sqrToomNode_eval t2 t3 w d a n s k hsub hp hk h2k hscr
+  generalize hw6 :
+    sqrTW t2 t3
+      (sqrTW t2 t3
+        (sqrTW t2 t3
+          (toomEval
+            (sqrTW t2 t3 (sqrTW t2 t3 w d a k s) (d + 4 * k) (a + 2 * k) (n - 2 * k) s)
+            a k (n - 2 * k) s (s + 2 * (k + 1)) (s + 4 * (k + 1)) (s + 5 * (k + 1)))
+          (s + 6 * (k + 1)) s (k + 1) (s + 6 * (k + 1) + 3 * (2 * k + 2)))
+        (s + 6 * (k + 1) + (2 * k + 2)) (s + 2 * (k + 1)) (k + 1)
+        (s + 6 * (k + 1) + 3 * (2 * k + 2)))
+      (s + 6 * (k + 1) + 2 * (2 * k + 2)) (s + 4 * (k + 1)) (k + 1)
+      (s + 6 * (k + 1) + 3 * (2 * k + 2)) = w6 at s6 f6 hc0w6 hc4w6 hr1 hr2 hrh ⊢
+  obtain ⟨hd, ha, hs, hda⟩ := hp
+  have hk1 : 1 ≤ k := by omega
+  have hkn : n - 2 * k ≤ k := by omega
+  have hpos : 0 < (2 ^ 64) ^ k := Nat.pow_pos (Nat.two_pow_pos 64)
+  generalize hX : (2 ^ 64) ^ k = X at hpos
+  have hla : (2 ^ 64) ^ (n - 2 * k) ≤ X := by
+    rw [← hX]; exact Nat.pow_le_pow_right (Nat.two_pow_pos 64) (by omega)
+  have hA0 := natOfWindow_lt w a k
+  have hA1 := natOfWindow_lt w (a + k) k
+  have hA2 := natOfWindow_lt w (a + 2 * k) (n - 2 * k)
+  rw [hX] at hA0 hA1
+  generalize hxA0 : natOfWindow w a k = A0 at hA0 hc0w6 hr1 hr2 hrh
+  generalize hxA1 : natOfWindow w (a + k) k = A1 at hA1 hr1 hr2 hrh
+  generalize hxA2 : natOfWindow w (a + 2 * k) (n - 2 * k) = A2 at hA2 hc4w6 hr1 hr2 hrh
+  have hid := toom_ident A0 A1 A2 A0 A1 A2 X
+  rw [hid.1] at hr1
+  rw [hid.2.1] at hr2
+  rw [hid.2.2.1] at hrh
+  have hsumA : A0 + A1 + A2 < 3 * X := by omega
+  have h9 := lt_nine _ _ X hsumA hsumA
+  rw [hid.1] at h9
+  have hP : (2 ^ 64) ^ (2 * k + 2) = X * X * (2 ^ 64) ^ 2 := by
+    rw [show 2 * k + 2 = k + k + 2 by omega, Nat.pow_add, Nat.pow_add, hX]
+  have hbound : 8 * ((A0 * A1 + A1 * A0) + (A0 * A2 + A1 * A1 + A2 * A0) + (A1 * A2 + A2 * A1)) <
+      (2 ^ 64) ^ (2 * k + 2) := by
+    rw [hP]; omega
+  obtain ⟨s7, f7, i1, i3, i2⟩ := toomInterp_spec w6 d k (2 * (n - 2 * k)) (s + 6 * (k + 1)) s
+    (A0 * A0) (A0 * A1 + A1 * A0) (A0 * A2 + A1 * A1 + A2 * A0) (A1 * A2 + A2 * A1) (A2 * A2)
+    (by omega) (by omega) (by omega) (by rw [s6]; omega) hc0w6 hc4w6 hr1 hr2 hrh hbound
+  generalize hw7 : toomInterp w6 d k (2 * (n - 2 * k)) (s + 6 * (k + 1)) s (s + (2 * k + 2) + 1) =
+    w7 at s7 f7 i1 i3 i2 ⊢
+  have hc0w7 : natOfWindow w7 d (2 * k) = A0 * A0 := by
+    rw [← hc0w6]; exact natOfWindow_eq_of_agree (fun j _ _ => f7 j (by omega) (by omega))
+  have hc4w7 : natOfWindow w7 (d + 4 * k) (n + n - 4 * k) = A2 * A2 := by
+    rw [show n + n - 4 * k = 2 * (n - 2 * k) by omega, ← hc4w6]
+    exact natOfWindow_eq_of_agree (fun j _ _ => f7 j (by omega) (by omega))
+  have hc2b : A0 * A2 + A1 * A1 + A2 * A0 < (2 ^ 64) ^ (2 * k + 1) := by
+    have p1 := mul_lt_sq A0 A2 X hA0 (by omega)
+    have p2 := mul_lt_sq A1 A1 X hA1 hA1
+    have p3 := mul_lt_sq A2 A0 X (by omega) hA0
+    rw [show 2 * k + 1 = k + k + 1 by omega, Nat.pow_succ, Nat.pow_add, hX]
+    omega
+  have hAval : natOfWindow w a n = A0 + X * A1 + X * X * A2 := by
+    rw [← hxA0, ← hxA1, ← hxA2, ← hX, ← natOfWindow_three, show 2 * k + (n - 2 * k) = n by omega]
+  have hAAlt : (A0 + X * A1 + X * X * A2) * (A0 + X * A1 + X * X * A2) < (2 ^ 64) ^ (n + n) := by
+    rw [← hAval]
+    exact mul_lt_pow _ _ n n (natOfWindow_lt w a n) (natOfWindow_lt w a n)
+  rw [hid.2.2.2, ← hX] at hAAlt
+  obtain ⟨s8, f8, v8⟩ := toomCombine_spec w7 d n n k (s + 6 * (k + 1)) (s + (2 * k + 2) + 1)
+    (A0 * A0) (A0 * A1 + A1 * A0) (A0 * A2 + A1 * A1 + A2 * A0) (A1 * A2 + A2 * A1) (A2 * A2)
+    (by omega) (by omega) (by omega) (by rw [s7, s6]; omega) hc0w7 hc4w7 i1 i3 i2 hc2b hAAlt
+  refine ⟨by rw [s8, s7, s6], ?_, ?_⟩
+  · intro j hj1 hj2
+    have h8 : limbAt (toomCombine w7 d n n k (s + 6 * (k + 1)) (s + (2 * k + 2) + 1)) j =
+        limbAt w7 j := f8 j (by omega)
+    have h7 : limbAt w7 j = limbAt w6 j := f7 j (by omega) (by omega)
+    rw [h8, h7, f6 j hj1 hj2]
+  · rw [show 2 * n = n + n by omega, v8, hX, ← hid.2.2.2, hAval]
+
+/-- **Toom-3 (with Karatsuba) squaring squares**, for all thresholds: under `SqrPre`,
+`sqrTW t2 t3 w d a n s` satisfies `SqrPost`. -/
+theorem sqrTW_post (t2 t3 : Nat) : ∀ (K : Nat) (w : Array UInt64) (d a n s : Nat), n < K →
+    SqrPre w d a n s → SqrPost w (sqrTW t2 t3 w d a n s) d a n s := by
+  intro K
+  induction K with
+  | zero => intro w d a n s hK; exact absurd hK (Nat.not_lt_zero _)
+  | succ K ih =>
+    intro w d a n s hK hp
+    have hp0 := hp
+    obtain ⟨hd, ha, hs, hda⟩ := hp0
+    rw [sqrTW]
+    by_cases c1 : n < 2 ∨ n < t2
+    · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
+      exact sqrBaseW_post w d a n s hp
+    rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
+    by_cases cT : t3 ≤ n ∧ 2 * ((n + 2) / 3) < n ∧ s + 12 * ((n + 2) / 3) + 12 ≤ w.size
+    · rw [ite_eq_left (by simp only [Bool.and_eq_true, decide_eq_true_eq]; omega)]
+      dsimp only
+      obtain ⟨_, ck, cs⟩ := cT
+      exact sqrToomNode_post t2 t3 w d a n s ((n + 2) / 3)
+        (fun w' d' a' n' s' hlt hp' => ih w' d' a' n' s' (by omega) hp') hp rfl ck cs
+    rw [ite_eq_right (by simp only [Bool.and_eq_true, decide_eq_true_eq]; omega)]
+    by_cases c3 : s + 4 * ((n + 1) / 2) + 1 ≤ w.size
+    · rw [ite_eq_left c3]
+      dsimp only
+      generalize hh : (n + 1) / 2 = h at c3 ⊢
+      have hh1 : 1 ≤ h := by omega
+      have hn2 : n ≤ 2 * h := by omega
+      have hhn : h < n := by omega
+      obtain ⟨s1, f1, v1⟩ := ih w d a h s (by omega) ⟨by omega, by omega, hs, by omega⟩
+      generalize hw1 : sqrTW t2 t3 w d a h s = w1 at s1 f1 v1 ⊢
+      obtain ⟨s2, f2, v2⟩ := ih w1 (d + 2 * h) (a + h) (n - h) s (by omega)
+        ⟨by omega, by omega, by rw [s1]; exact hs, by omega⟩
+      generalize hw2 : sqrTW t2 t3 w1 (d + 2 * h) (a + h) (n - h) s = w2 at s2 f2 v2 ⊢
+      have hl := ltUnW_iff w2 a h (a + h) (n - h) (by omega) (by rw [s2, s1]; omega)
+        (by rw [s2, s1]; omega)
+      obtain ⟨s3, f3, v3⟩ := absDiffW_spec w2 s a h (a + h) (n - h) (ltUnW w2 a h (a + h) (n - h))
+        (by omega) (by rw [s2, s1]; omega) (by omega) (by omega) hl
+      generalize hw3 : absDiffW w2 s a h (a + h) (n - h) (ltUnW w2 a h (a + h) (n - h)) = w3
+        at s3 f3 v3 ⊢
+      obtain ⟨s4, f4, v4⟩ := ih w3 (s + 2 * h + 1) s h (s + 4 * h + 1) (by omega)
+        ⟨by omega, by omega, by rw [s3, s2, s1]; omega, by omega⟩
+      generalize hw4 : sqrTW t2 t3 w3 (s + 2 * h + 1) s h (s + 4 * h + 1) = w4 at s4 f4 v4 ⊢
+      have hfr : ∀ j, j < s → (j < d ∨ d + 2 * n ≤ j) → limbAt w4 j = limbAt w j := by
+        intro j hj1 hj2
+        rw [f4 j (by omega) (by omega), f3 j (by omega), f2 j hj1 (by omega), f1 j hj1 (by omega)]
+      have hop : ∀ (off len : Nat), off + len ≤ s → (off + len ≤ d ∨ d + 2 * n ≤ off) →
+          natOfWindow w4 off len = natOfWindow w off len := fun off len h1 h2 =>
+        natOfWindow_eq_of_agree (fun j _ _ => hfr j (by omega) (by omega))
+      have hw1w : ∀ (off len : Nat), off + len ≤ s → (off + len ≤ d ∨ d + 2 * n ≤ off) →
+          natOfWindow w1 off len = natOfWindow w off len := fun off len h1 h2 =>
+        natOfWindow_eq_of_agree (fun j _ _ => f1 j (by omega) (by omega))
+      have hw2w : ∀ (off len : Nat), off + len ≤ s → (off + len ≤ d ∨ d + 2 * n ≤ off) →
+          natOfWindow w2 off len = natOfWindow w off len := fun off len h1 h2 =>
+        natOfWindow_eq_of_agree (fun j _ _ => by
+          rw [f2 j (by omega) (by omega), f1 j (by omega) (by omega)])
+      have hz0 : natOfWindow w4 d (2 * h) = natOfWindow w4 a h * natOfWindow w4 a h := by
+        have e1 : natOfWindow w4 d (2 * h) = natOfWindow w1 d (2 * h) :=
+          natOfWindow_eq_of_agree (fun j _ _ => by
+            rw [f4 j (by omega) (by omega), f3 j (by omega), f2 j (by omega) (by omega)])
+        rw [e1, v1, hop a h (by omega) (by omega)]
+      have hz2 : natOfWindow w4 (d + 2 * h) (n - h + (n - h)) =
+          natOfWindow w4 (a + h) (n - h) * natOfWindow w4 (a + h) (n - h) := by
+        have e1 : natOfWindow w4 (d + 2 * h) (n - h + (n - h)) =
+            natOfWindow w2 (d + 2 * h) (2 * (n - h)) := by
+          have e2 : n - h + (n - h) = 2 * (n - h) := by omega
+          rw [e2]
+          exact natOfWindow_eq_of_agree (fun j _ _ => by
+            rw [f4 j (by omega) (by omega), f3 j (by omega)])
+        rw [e1, v2, hw1w (a + h) (n - h) (by omega) (by omega),
+          hop (a + h) (n - h) (by omega) (by omega)]
+      have hM : natOfWindow w4 (s + 2 * h + 1) (2 * h) =
+          adiff (natOfWindow w4 a h) (natOfWindow w4 (a + h) (n - h)) *
+            adiff (natOfWindow w4 a h) (natOfWindow w4 (a + h) (n - h)) := by
+        have hda' : natOfWindow w3 s h =
+            adiff (natOfWindow w2 a h) (natOfWindow w2 (a + h) (n - h)) := by
+          rw [v3]
+          unfold adiff
+          by_cases hc : natOfWindow w2 a h < natOfWindow w2 (a + h) (n - h)
+          · rw [ite_eq_left hc, ite_eq_left (hl.mpr hc)]
+          · have hf : ltUnW w2 a h (a + h) (n - h) = false := by
+              cases hq : ltUnW w2 a h (a + h) (n - h)
+              · rfl
+              · exact absurd (hl.mp hq) hc
+            rw [ite_eq_right hc, hf]
+            rfl
+        rw [v4, hda', hw2w a h (by omega) (by omega), hw2w (a + h) (n - h) (by omega) (by omega),
+          hop a h (by omega) (by omega), hop (a + h) (n - h) (by omega) (by omega)]
+      obtain ⟨s5, f5, v5⟩ := karaCombine_spec w4 d a a n n s h hh (Nat.le_refl n) hhn
+        (by omega) (by omega) (by omega) (by rw [s4, s3, s2, s1]; exact c3) hz0 hz2 hM
+      refine ⟨by rw [s5, s4, s3, s2, s1], ?_, ?_⟩
+      · intro j hj1 hj2
+        rw [f5 j hj1 (by omega), hfr j hj1 hj2]
+      · have e1 : 2 * n = n + n := by omega
+        rw [e1, v5, hop a n (by omega) (by omega)]
+    · rw [ite_eq_right c3]
+      exact sqrBaseW_post w d a n s hp
+
+/-- **Toom-3 (with Karatsuba) squaring squares** (`sqrTW_post` at the measure of its arguments). -/
+theorem sqrTW_spec (t2 t3 : Nat) (w : Array UInt64) (d a n s : Nat) (hp : SqrPre w d a n s) :
+    SqrPost w (sqrTW t2 t3 w d a n s) d a n s :=
+  sqrTW_post t2 t3 (n + 1) w d a n s (Nat.lt_succ_self _) hp
 
 end IxMP.Mpn
