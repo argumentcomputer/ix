@@ -79,18 +79,19 @@ def recip (d : UInt64) : UInt64 :=
   let ok := recipOk d v
   if ok = 1 then v else recipSlow d
 
+
 /-- **The quotient limb** of `r * 2^64 + u0` by the normalized `d` with reciprocal `v`, for `r < d`.
-The loop of `divRem1N` computes it with these `let`s. -/
+Branchless via `subBorrowOut` (zero boxed `Decidable` branches). -/
 def divQ (d v r u0 : UInt64) : UInt64 :=
   let p1 := IxMP.Word.mulWideHi v r
   let p0 := IxMP.Word.mulWideLo v r
   let q0 := IxMP.Word.addCarryLo p0 u0 0
   let c := IxMP.Word.addCarryOut p0 u0 0
-  let q1 := IxMP.Word.addCarryLo p1 r c + 1
+  let q1 := p1 + (r + 1) + c
   let t := u0 - q1 * d
-  let b1 : UInt64 := if q0 < t then 1 else 0
-  let t2 := if q0 < t then t + d else t
-  let b2 : UInt64 := if d ≤ t2 then 1 else 0
+  let b1 := IxMP.Word.subBorrowOut q0 t 0
+  let t2 := t + b1 * d
+  let b2 := 1 - IxMP.Word.subBorrowOut t2 d 0
   q1 - b1 + b2
 
 /-- **The remainder** of `r * 2^64 + u0` by the normalized `d` with reciprocal `v`, for `r < d`. -/
@@ -99,13 +100,15 @@ def divR (d v r u0 : UInt64) : UInt64 :=
   let p0 := IxMP.Word.mulWideLo v r
   let q0 := IxMP.Word.addCarryLo p0 u0 0
   let c := IxMP.Word.addCarryOut p0 u0 0
-  let q1 := IxMP.Word.addCarryLo p1 r c + 1
+  let q1 := p1 + (r + 1) + c
   let t := u0 - q1 * d
-  let t2 := if q0 < t then t + d else t
-  if d ≤ t2 then t2 - d else t2
+  let b1 := IxMP.Word.subBorrowOut q0 t 0
+  let t2 := t + b1 * d
+  let b2 := 1 - IxMP.Word.subBorrowOut t2 d 0
+  t2 - b2 * d
 
 /-- The loop of `divRem1N`: divides `a[0, k)` (in place) with the remainder `r` carried in from above,
-then writes the remainder into the last limb of `a`. -/
+then writes the remainder into the last limb of `a`. Branchless via `subBorrowOut`. -/
 def divRem1NLoop (a : Array UInt64) (d v : UInt64) (k : Nat) (r : UInt64) : Array UInt64 :=
   if hk : 0 < k then
     if h : k - 1 < a.size then
@@ -114,13 +117,13 @@ def divRem1NLoop (a : Array UInt64) (d v : UInt64) (k : Nat) (r : UInt64) : Arra
       let u0 := a[k - 1]
       let q0 := IxMP.Word.addCarryLo p0 u0 0
       let c := IxMP.Word.addCarryOut p0 u0 0
-      let q1 := IxMP.Word.addCarryLo p1 r c + 1
+      let q1 := p1 + (r + 1) + c
       let t := u0 - q1 * d
-      let b1 : UInt64 := if q0 < t then 1 else 0
-      let t2 := if q0 < t then t + d else t
-      let b2 : UInt64 := if d ≤ t2 then 1 else 0
+      let b1 := IxMP.Word.subBorrowOut q0 t 0
+      let t2 := t + b1 * d
+      let b2 := 1 - IxMP.Word.subBorrowOut t2 d 0
       let q := q1 - b1 + b2
-      let r' := if d ≤ t2 then t2 - d else t2
+      let r' := t2 - b2 * d
       divRem1NLoop (a.set (k - 1) q h) d v (k - 1) r'
     else a
   else if h : 0 < a.size then a.set (a.size - 1) r (by omega) else a

@@ -138,6 +138,20 @@ theorem lt_base_of_mul_le {y D R U : Nat} (hR : R < D) (hU : U < 2 ^ 64)
   have := Nat.mul_le_mul_right D hy
   omega
 
+
+private theorem u64_add_zero (x : UInt64) : x + 0 = x := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_add, UInt64.toNat_zero, Nat.add_zero, Nat.mod_eq_of_lt (UInt64.toNat_lt x)]
+
+private theorem subBorrowOut_zero_eq (x y : UInt64) :
+    IxMP.Word.subBorrowOut x y 0 = if x < y then 1 else 0 := by
+  unfold IxMP.Word.subBorrowOut
+  dsimp only
+  have h0 : ¬ (x - y) < IxMP.Word.carryBit 0 := by
+    intro h
+    exact Nat.not_lt_zero _ (UInt64.lt_iff_toNat_lt.mp h)
+  rw [ite_eq_right h0, u64_add_zero]
+
 /-- **One step of the division**: `divQ` and `divR` are the quotient and the remainder of
 `r * 2^64 + u0` by the normalized `d`, for `r < d` and `v` the reciprocal of `d`. -/
 theorem div_limb (d v r u0 : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
@@ -163,11 +177,11 @@ theorem div_limb (d v r u0 : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
   generalize IxMP.Word.addCarryLo p0 u0 0 = q0 at hq0N ⊢
   generalize IxMP.Word.addCarryOut p0 u0 0 = c at hcN ⊢
   have hc1 : c.toNat ≤ 1 := by omega
-  have hq1N : (IxMP.Word.addCarryLo p1 r c + 1).toNat =
+  have hq1N : (p1 + (r + 1) + c).toNat =
       (p1.toNat + r.toNat + c.toNat + 1) % 2 ^ 64 := by
-    rw [UInt64.toNat_add, IxMP.Word.addCarryLo_toNat, carryOf_of_le_one hc1, UInt64.toNat_one]
+    rw [UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_one]
     omega
-  generalize IxMP.Word.addCarryLo p1 r c + 1 = q1 at hq1N ⊢
+  generalize p1 + (r + 1) + c = q1 at hq1N ⊢
   generalize hQn : p1.toNat + r.toNat + c.toNat + 1 = Qn at hq1N
   have hm : Qn % 2 ^ 64 * d.toNat % 2 ^ 64 = Qn * d.toNat % 2 ^ 64 := by
     rw [Nat.mul_mod Qn d.toNat, Nat.mod_eq_of_lt hdl]
@@ -201,12 +215,16 @@ theorem div_limb (d v r u0 : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
       (r.toNat * 2 ^ 64 + u0.toNat < X ∧ t.toNat + X = r.toNat * 2 ^ 64 + u0.toNat + 2 ^ 64) := by
     omega
   clear hTN
+  rw [subBorrowOut_zero_eq q0 t]
   by_cases h1 : q0 < t
   · have h1' := UInt64.lt_iff_toNat_lt.mp h1
-    simp only [h1, ↓reduceIte]
+    rw [ite_eq_left h1, UInt64.one_mul, subBorrowOut_zero_eq (t + d) d]
     by_cases h2 : d ≤ t + d
     · have h2' := UInt64.le_iff_toNat_le.mp h2
-      simp only [h2, ↓reduceIte]
+      have h2lt : ¬ t + d < d := by rw [UInt64.lt_iff_toNat_lt]; omega
+      rw [ite_eq_right h2lt]
+      have h10 : (1 : UInt64) - 0 = 1 := rfl
+      rw [h10, UInt64.one_mul]
       rw [UInt64.toNat_add] at h2'
       rcases htc with ⟨hx, ht⟩ | ⟨hx, ht⟩
       · have hQ : Qn < 2 ^ 64 := lt_base_of_mul_le hr hul (by rw [hXd]; exact hx)
@@ -218,7 +236,10 @@ theorem div_limb (d v r u0 : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
       · exfalso
         omega
     · have h2' := mt UInt64.le_iff_toNat_le.mpr h2
-      simp only [h2, ↓reduceIte]
+      have h2lt : t + d < d := UInt64.lt_iff_toNat_lt.mpr (by omega)
+      rw [ite_eq_left h2lt]
+      have h11 : (1 : UInt64) - 1 = 0 := rfl
+      rw [h11, UInt64.zero_mul, UInt64.sub_zero]
       rw [UInt64.toNat_add] at h2'
       rcases htc with ⟨hx, ht⟩ | ⟨hx, ht⟩
       · exfalso
@@ -230,11 +251,14 @@ theorem div_limb (d v r u0 : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
         rw [e, hXQ, UInt64.toNat_add]
         constructor <;> omega
   · have h1' := mt UInt64.lt_iff_toNat_lt.mpr h1
-    simp only [h1, ↓reduceIte]
+    rw [ite_eq_right h1, UInt64.zero_mul, UInt64.add_zero, subBorrowOut_zero_eq t d]
     rcases htc with ⟨hx, ht⟩ | ⟨hx, ht⟩
     · by_cases h2 : d ≤ t
       · have h2' := UInt64.le_iff_toNat_le.mp h2
-        simp only [h2, ↓reduceIte]
+        have h2lt : ¬ t < d := by rw [UInt64.lt_iff_toNat_lt]; omega
+        rw [ite_eq_right h2lt]
+        have h10 : (1 : UInt64) - 0 = 1 := rfl
+        rw [h10, UInt64.one_mul]
         have hQ : Qn + 1 < 2 ^ 64 := lt_base_of_mul_le hr hul (by rw [hXQ']; omega)
         have e : (q1 - 0 + 1).toNat = Qn + 1 := by
           rw [UInt64.toNat_add, u64_toNat_sub, UInt64.toNat_one, UInt64.toNat_zero, hq1N]
@@ -242,16 +266,18 @@ theorem div_limb (d v r u0 : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
         rw [e, hXQ', u64_toNat_sub]
         constructor <;> omega
       · have h2' := mt UInt64.le_iff_toNat_le.mpr h2
-        simp only [h2, ↓reduceIte]
+        have h2lt : t < d := UInt64.lt_iff_toNat_lt.mpr (by omega)
+        rw [ite_eq_left h2lt]
+        have h11 : (1 : UInt64) - 1 = 0 := rfl
+        rw [h11, UInt64.zero_mul, UInt64.sub_zero, UInt64.sub_zero]
         have hQ : Qn < 2 ^ 64 := lt_base_of_mul_le hr hul (by rw [hXd]; exact hx)
-        have e : (q1 - 0 + 0).toNat = Qn := by
-          rw [UInt64.toNat_add, u64_toNat_sub, UInt64.toNat_zero, hq1N]
+        have e : (q1 + 0).toNat = Qn := by
+          rw [UInt64.toNat_add, UInt64.toNat_zero, hq1N]
           omega
         rw [e, hXd]
         constructor <;> omega
     · exfalso
       omega
-
 /-! ## The loop -/
 
 theorem divRem1NLoop_step (a : Array UInt64) (d v : UInt64) (k : Nat) (r : UInt64)

@@ -86,21 +86,20 @@ def qhat (v1 v0 vinv u2 u1 u0 : UInt64) : UInt64 :=
   let p0 := IxMP.Word.mulWideLo vinv u2
   let q0 := IxMP.Word.addCarryLo p0 u1 0
   let c := IxMP.Word.addCarryOut p0 u1 0
-  let q1 := IxMP.Word.addCarryLo p1 u2 c + 1
+  let q1 := p1 + (u2 + 1) + c
   let t := u1 - q1 * v1
-  let b1 : UInt64 := if q0 < t then 1 else 0
-  let t2 := if q0 < t then t + v1 else t
-  let b2 : UInt64 := if v1 ≤ t2 then 1 else 0
+  let b1 := IxMP.Word.subBorrowOut q0 t 0
+  let t2 := t + b1 * v1
+  let b2 := 1 - IxMP.Word.subBorrowOut t2 v1 0
   let qa := q1 - b1 + b2
   let ph := IxMP.Word.mulWideHi qa v0
   let pl := IxMP.Word.mulWideLo qa v0
   let bl := IxMP.Word.subBorrowOut u0 pl 0
-  let ra := if v1 ≤ t2 then t2 - v1 else t2
+  let ra := t2 - b2 * v1
   let bh := IxMP.Word.subBorrowOut ra ph bl
   let qb := qa - bh
   let lt := IxMP.Word.subBorrowOut u2 v1 0
   qb + (lt - 1) * (qb + 1)
-
 /-- **Add-back** at digit position `j`: while the deficit `dd` is not zero, `u[j, j + b.size) += b`
 and `q -= 1` (the carry out of each addition lowers the deficit); then `u[j + b.size] := q`. -/
 def addBackLoop (u : Array UInt64) (j : Nat) (b : Array UInt64) (q dd : UInt64) : Array UInt64 :=
