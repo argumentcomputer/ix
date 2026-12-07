@@ -267,13 +267,62 @@ def addRowsW (w : Array UInt64) (d a e b f : Nat) : Array UInt64 :=
   else w
 termination_by f - b
 
-/-- **`mulBaseW w d a na b nb`**: `w[d, na + nb) := w[a, na) * w[b, nb)` (schoolbook, rows over `b`),
-for `0 < nb`. -/
+/-- **`addMul2RowW w d a e m0 m1 c0 c1`**: two schoolbook rows in one pass over `w[a, e)`:
+`w[d, n + 2) := w[d, n) + w[a, e) * (m0 + 2^64 * m1) + (c0 + 2^64 * c1)` (`n = e - a`),
+overwriting `w[d + n]` and `w[d + n + 1]` with the two carry limbs. Halves operand/accumulator
+loads, stores, and loop overhead in schoolbook products. -/
+def addMul2RowW (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt64) : Array UInt64 :=
+  if a < e then
+    if hd : d < w.size then
+      if ha : a < w.size then
+        let t := w[d]
+        let x := w[a]
+        let h0 := IxMP.Word.mulWideHi x m0
+        let l0 := IxMP.Word.mulWideLo x m0
+        let s0 := IxMP.Word.addCarryLo l0 t 0
+        let k1 := IxMP.Word.addCarryOut l0 t 0
+        let r := IxMP.Word.addCarryLo s0 c0 0
+        let k2 := IxMP.Word.addCarryOut s0 c0 0
+        let mid := h0 + k1 + k2
+        let h1 := IxMP.Word.mulWideHi x m1
+        let l1 := IxMP.Word.mulWideLo x m1
+        let s1 := IxMP.Word.addCarryLo l1 c1 0
+        let k3 := IxMP.Word.addCarryOut l1 c1 0
+        let c0' := IxMP.Word.addCarryLo s1 mid 0
+        let k4 := IxMP.Word.addCarryOut s1 mid 0
+        let c1' := h1 + k3 + k4
+        addMul2RowW (w.set d r hd) (d + 1) (a + 1) e m0 m1 c0' c1'
+      else w
+    else w
+  else if hd1 : d + 1 < w.size then
+    (w.set d c0 (by omega)).set (d + 1) c1 (by rw [Array.size_set]; exact hd1)
+  else w
+termination_by e - a
+
+/-- Rows `b ..< f` of a schoolbook product, two rows per pass (`addMul2RowW`) with a one-row tail
+(`addMulRowW`). -/
+def addRows2W (w : Array UInt64) (d a e b f : Nat) : Array UInt64 :=
+  if b + 1 < f then
+    if hb1 : b + 1 < w.size then
+      let m0 := w[b]'(by omega)
+      let m1 := w[b + 1]
+      addRows2W (addMul2RowW w d a e m0 m1 0 0) (d + 2) a e (b + 2) f
+    else w
+  else if b < f then
+    if hb : b < w.size then
+      let m := w[b]
+      addMulRowW w d a e m 0
+    else w
+  else w
+termination_by f - b
+
+/-- **`mulBaseW w d a na b nb`**: `w[d, na + nb) := w[a, na) * w[b, nb)` (schoolbook, two rows per
+pass over `b`), for `0 < nb`. -/
 def mulBaseW (w : Array UInt64) (d a na b nb : Nat) : Array UInt64 :=
   if 0 < nb then
     if hb : b < w.size then
       let m := w[b]
-      addRowsW (mulRowW w d a (a + na) m 0) (d + 1) a (a + na) (b + 1) (b + nb)
+      addRows2W (mulRowW w d a (a + na) m 0) (d + 1) a (a + na) (b + 1) (b + nb)
     else w
   else w
 
