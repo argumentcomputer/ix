@@ -140,6 +140,138 @@ theorem sqrRowsW_spec : ∀ (k : Nat) (w : Array UInt64) (d a e : Nat), e = a + 
         rw [Nat.mul_add]
         omega
 
+
+theorem sqrRows2W_step2 (w : Array UInt64) (d a e : Nat) (hae : a + 1 < e)
+    (ha1 : a + 1 < w.size) (hd : d < w.size) :
+    sqrRows2W w d a e =
+      sqrRows2W
+        (addMul2RowW
+          (w.set d (IxMP.Word.addCarryLo w[d] (IxMP.Word.mulWideLo (w[a]'(by omega)) w[a + 1]) 0) hd)
+          (d + 1) (a + 2) e (w[a]'(by omega)) w[a + 1]
+          (IxMP.Word.mulWideHi (w[a]'(by omega)) w[a + 1] +
+            IxMP.Word.addCarryOut w[d] (IxMP.Word.mulWideLo (w[a]'(by omega)) w[a + 1]) 0) 0)
+        (d + 4) (a + 2) e := by
+  conv => lhs; rw [sqrRows2W]
+  rw [ite_eq_left hae, dite_eq_left ha1, dite_eq_left hd]
+
+/-- **Two-row schoolbook squaring**: exact same specification as `sqrRowsW_spec`, adding
+`sqOff w a k` to `w[d, d + k - 1)` and writing only `w[d, d + 2k - 1)`. -/
+theorem sqrRows2W_spec : ∀ (k : Nat) (w : Array UInt64) (d a e : Nat), e = a + k →
+    d + 2 * k ≤ w.size + 1 → e ≤ w.size → (d + 2 * k ≤ a ∨ e ≤ d) →
+    (sqrRows2W w d a e).size = w.size ∧
+    (∀ j, j < d ∨ d + 2 * k - 1 ≤ j → limbAt (sqrRows2W w d a e) j = limbAt w j) ∧
+    natOfWindow (sqrRows2W w d a e) d (2 * k - 1) = natOfWindow w d (k - 1) + sqOff w a k
+  | 0, w, d, a, e, he, _, _, _ => by
+    rw [sqrRows2W, ite_eq_right (by omega : ¬ a + 1 < e), ite_eq_right (by omega : ¬ a < e)]
+    refine ⟨rfl, fun _ _ => rfl, ?_⟩
+    simp only [Nat.mul_zero, Nat.zero_sub, natOfWindow_zero, sqOff]
+  | 1, w, d, a, e, he, hd, hew, hda => by
+    have ha : a < w.size := by omega
+    rw [sqrRows2W, ite_eq_right (by omega : ¬ a + 1 < e), ite_eq_left (by omega : a < e),
+      dite_eq_left ha]
+    obtain ⟨s1, f1, v1⟩ := addMulRowW_spec 0 w d (a + 1) e w[a] 0 (by omega) (by omega) hew (by omega)
+    refine ⟨s1, fun j hj => f1 j (by omega), ?_⟩
+    simp only [Nat.mul_one, Nat.sub_self, natOfWindow_zero, sqOff, Nat.mul_zero, Nat.add_zero] at v1 ⊢
+    rw [v1, UInt64.toNat_zero, Nat.add_zero]; omega
+  | k + 2, w, d, a, e, he, hd, hew, hda => by
+    have hae : a + 1 < e := by omega
+    have ha1 : a + 1 < w.size := by omega
+    have ha0 : a < w.size := by omega
+    have hd0 : d < w.size := by omega
+    rw [sqrRows2W_step2 w d a e hae ha1 hd0]
+    have hax0 : limbAt w a = w[a] := limbAt_of_lt ha0
+    have hax1 : limbAt w (a + 1) = w[a + 1] := limbAt_of_lt ha1
+    have hdx0 : limbAt w d = w[d] := limbAt_of_lt hd0
+    have hwide := IxMP.Word.mulWide_spec w[a] w[a + 1]
+    generalize hm0 : w[a] = m0 at hax0 hwide ⊢
+    generalize hm1 : w[a + 1] = m1 at hax1 hwide ⊢
+    generalize ht0 : w[d] = t0 at hdx0 ⊢
+    generalize hlo : IxMP.Word.mulWideLo m0 m1 = lo at hwide ⊢
+    generalize hhi : IxMP.Word.mulWideHi m0 m1 = hi at hwide ⊢
+    have hl0 := addCarry_limb t0 lo 0 (by decide)
+    generalize hr0 : IxMP.Word.addCarryLo t0 lo 0 = r0 at hl0 ⊢
+    generalize hk0 : IxMP.Word.addCarryOut t0 lo 0 = k0 at hl0 ⊢
+    have hhiLt : hi.toNat + k0.toNat < 2 ^ 64 := by
+      have hm : m0.toNat * m1.toNat ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) :=
+        Nat.mul_le_mul (Nat.le_sub_one_of_lt m0.toNat_lt) (Nat.le_sub_one_of_lt m1.toNat_lt)
+      have hk : k0.toNat ≤ 1 := hl0.2
+      omega
+    have hc0 : (hi + k0).toNat = hi.toNat + k0.toNat := by
+      rw [UInt64.toNat_add, Nat.mod_eq_of_lt hhiLt]
+    generalize hcg : hi + k0 = c0 at hc0 ⊢
+    have hs1 : (w.set d r0 hd0).size = w.size := Array.size_set ..
+    generalize hw1 : w.set d r0 hd0 = w1 at hs1 ⊢
+    have f1 : ∀ j, d ≠ j → limbAt w1 j = limbAt w j := by
+      intro j hj; rw [← hw1]; exact limbAt_set_ne w d r0 hd0 j hj
+    have l1d : limbAt w1 d = r0 := by rw [← hw1]; exact limbAt_set_self w d r0 hd0
+    obtain ⟨s2, f2, v2⟩ := addMul2RowW_spec k w1 (d + 1) (a + 2) e m0 m1 c0 0 (by omega)
+      (by rw [hs1]; omega) (by rw [hs1]; omega) (by omega)
+    generalize hw2 : addMul2RowW w1 (d + 1) (a + 2) e m0 m1 c0 0 = w2 at s2 f2 v2 ⊢
+    have hw1d : natOfWindow w1 (d + 1) k = natOfWindow w (d + 1) k :=
+      natOfWindow_congr (fun i hi => f1 (d + 1 + i) (by omega))
+    have hw1a : natOfWindow w1 (a + 2) k = natOfWindow w (a + 2) k :=
+      natOfWindow_congr (fun i hi => f1 (a + 2 + i) (by omega))
+    rw [hw1d, hw1a, UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero] at v2
+    obtain ⟨s3, f3, v3⟩ := sqrRows2W_spec k w2 (d + 4) (a + 2) e (by omega)
+      (by rw [s2, hs1]; omega) (by rw [s2, hs1]; omega) (by omega)
+    generalize hr : sqrRows2W w2 (d + 4) (a + 2) e = r at s3 f3 v3 ⊢
+    have hS : sqOff w2 (a + 2) k = sqOff w (a + 2) k :=
+      sqOff_congr k (fun i hi => by rw [f2 (a + 2 + i) (by omega), f1 (a + 2 + i) (by omega)])
+    rw [hS] at v3
+    have hpair : natOfWindow w2 d (k + 3) =
+        natOfWindow w d (k + 1) + m0.toNat * natOfWindow w (a + 1) (k + 1) +
+          2 ^ 64 * 2 ^ 64 * (m1.toNat * natOfWindow w (a + 2) k) := by
+      have ld2 : limbAt w2 d = r0 := by rw [f2 d (by omega), l1d]
+      rw [natOfWindow_succ w2 d (k + 2), ld2, v2, natOfWindow_succ w d k, hdx0,
+        natOfWindow_succ w (a + 1) k, hax1]
+      have eA : a + 1 + 1 = a + 2 := by omega
+      rw [eA]
+      have h1 := hl0.1
+      rw [UInt64.toNat_zero, Nat.add_zero] at h1
+      have hmul1 : natOfWindow w (a + 2) k * (m0.toNat + 2 ^ 64 * m1.toNat) =
+          m0.toNat * natOfWindow w (a + 2) k + 2 ^ 64 * (m1.toNat * natOfWindow w (a + 2) k) := by
+        rw [Nat.mul_add, Nat.mul_comm (natOfWindow w (a + 2) k) m0.toNat,
+          Nat.mul_left_comm (natOfWindow w (a + 2) k) (2 ^ 64) m1.toNat,
+          Nat.mul_comm (natOfWindow w (a + 2) k) m1.toNat]
+      have hmul2 : m0.toNat * (m1.toNat + 2 ^ 64 * natOfWindow w (a + 2) k) =
+          m0.toNat * m1.toNat + 2 ^ 64 * (m0.toNat * natOfWindow w (a + 2) k) := by
+        rw [Nat.mul_add, Nat.mul_left_comm m0.toNat (2 ^ 64)]
+      rw [hmul1, hmul2, hc0]
+      generalize natOfWindow w (d + 1) k = W
+      generalize m0.toNat * natOfWindow w (a + 2) k = P0
+      generalize m1.toNat * natOfWindow w (a + 2) k = P1
+      omega
+    have hsq : sqOff w a (k + 2) =
+        m0.toNat * natOfWindow w (a + 1) (k + 1) +
+          2 ^ 64 * 2 ^ 64 * (m1.toNat * natOfWindow w (a + 2) k) +
+          (2 ^ 64) ^ 4 * sqOff w (a + 2) k := by
+      have eA : a + 1 + 1 = a + 2 := by omega
+      rw [sqOff, sqOff, eA, hax0, hax1]
+      have hp4 : (2 ^ 64) ^ 4 = (2 ^ 64 * 2 ^ 64) * (2 ^ 64 * 2 ^ 64) := by decide
+      rw [hp4, Nat.mul_add, ← Nat.mul_assoc]
+      omega
+    refine ⟨by rw [s3, s2, hs1], ?_, ?_⟩
+    · intro j hj
+      rw [f3 j (by omega), f2 j (by omega), f1 j (by omega)]
+    · rw [hsq]
+      by_cases hk : k = 0
+      · subst hk
+        have hr3 : natOfWindow r d 3 = natOfWindow w2 d 3 :=
+          natOfWindow_congr (fun i hi => f3 (d + i) (by omega))
+        have e1 : 2 * (0 + 2) - 1 = 3 := rfl
+        have e2 : (0 + 2 - 1 : Nat) = 1 := rfl
+        rw [e1, e2, hr3, hpair, sqOff, Nat.mul_zero, Nat.add_zero]; omega
+      · have e1 : 2 * (k + 2) - 1 = 4 + (2 * k - 1) := by omega
+        have e2 : k + 2 - 1 = k + 1 := by omega
+        rw [e1, e2, natOfWindow_add r d 4 (2 * k - 1)]
+        have hlo : natOfWindow r d 4 = natOfWindow w2 d 4 :=
+          natOfWindow_congr (fun i hi => f3 (d + i) (by omega))
+        rw [hlo, v3]
+        have hw2s := natOfWindow_add w2 d 4 (k - 1)
+        have e3 : 4 + (k - 1) = k + 3 := by omega
+        rw [e3, hpair] at hw2s
+        rw [Nat.mul_add]
+        omega
 /-! ## The diagonal -/
 
 theorem addDiagW_step (w : Array UInt64) (d a e : Nat) (c : UInt64) (hae : a < e)
@@ -256,9 +388,9 @@ theorem sqrBaseW_spec (w : Array UInt64) (d a n : Nat) (hd : d + 2 * n ≤ w.siz
       ha (by omega)
     generalize hw1 : mulRowW w (d + 1) (a + 1) (a + n) m 0 = w1 at s1 f1 v1 ⊢
     -- rows 1 ..< n
-    obtain ⟨s2, f2, v2⟩ := sqrRowsW_spec (n - 1) w1 (d + 3) (a + 1) (a + n) (by omega)
+    obtain ⟨s2, f2, v2⟩ := sqrRows2W_spec (n - 1) w1 (d + 3) (a + 1) (a + n) (by omega)
       (by rw [s1]; omega) (by rw [s1]; omega) (by omega)
-    generalize hw2 : sqrRowsW w1 (d + 3) (a + 1) (a + n) = w2 at s2 f2 v2 ⊢
+    generalize hw2 : sqrRows2W w1 (d + 3) (a + 1) (a + n) = w2 at s2 f2 v2 ⊢
     have hS1 : sqOff w1 (a + 1) (n - 1) = sqOff w (a + 1) (n - 1) :=
       sqOff_congr (n - 1) (fun i hi => f1 (a + 1 + i) (by omega))
     rw [hS1] at v2

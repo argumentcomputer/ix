@@ -36,6 +36,31 @@ def sqrRowsW (w : Array UInt64) (d a e : Nat) : Array UInt64 :=
   else w
 termination_by e - a
 
+
+/-- Two rows `a, a + 1` of a schoolbook squaring at a time via `addMul2RowW`, with a 1-row tail
+when `e - a` is odd. Leaves `sqrRowsW` unchanged for existing callers and specs. -/
+def sqrRows2W (w : Array UInt64) (d a e : Nat) : Array UInt64 :=
+  if a + 1 < e then
+    if ha1 : a + 1 < w.size then
+      if hd : d < w.size then
+        let m0 := w[a]'(by omega)
+        let m1 := w[a + 1]
+        let t0 := w[d]
+        let lo := IxMP.Word.mulWideLo m0 m1
+        let hi := IxMP.Word.mulWideHi m0 m1
+        let r0 := IxMP.Word.addCarryLo t0 lo 0
+        let k0 := IxMP.Word.addCarryOut t0 lo 0
+        let c0 := hi + k0
+        sqrRows2W (addMul2RowW (w.set d r0 hd) (d + 1) (a + 2) e m0 m1 c0 0) (d + 4) (a + 2) e
+      else w
+    else w
+  else if a < e then
+    if ha : a < w.size then
+      let m := w[a]
+      addMulRowW w d (a + 1) e m 0
+    else w
+  else w
+termination_by e - a
 /-- **`addDiagW w d a e c`**: `w[d, 2n) += Σᵢ w[a + i]² · B^{2i} + c` modulo `B^{2n}` (`n = e - a`);
 the carry out of the window is dropped (in a squaring it is zero), and nothing outside the window is
 written. -/
@@ -64,7 +89,7 @@ def sqrBaseW (w : Array UInt64) (d a n : Nat) : Array UInt64 :=
   if 0 < n then
     if ha : a < w.size then
       let m := w[a]
-      let w := sqrRowsW (mulRowW w (d + 1) (a + 1) (a + n) m 0) (d + 3) (a + 1) (a + n)
+      let w := sqrRows2W (mulRowW w (d + 1) (a + 1) (a + n) m 0) (d + 3) (a + 1) (a + n)
       if hd : d < w.size then
         let w := w.set d 0 hd
         let w := addInW w d d (d + 2 * n) (d + 2 * n) 0
