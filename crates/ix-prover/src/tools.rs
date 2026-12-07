@@ -609,7 +609,7 @@ pub fn plan(
 ) -> Result<Outcome, String> {
   options.validate()?;
   let program = system.program();
-  ixvm::register_compiled_trace();
+  crate::register_compiled_traces();
   let backend = system.prover(options.device)?;
   // The resident program, system and proving setup all count against the
   // budget's static floor.
@@ -675,7 +675,7 @@ pub fn prove(
 ) -> Result<Outcome, String> {
   options.validate()?;
   let program = system.program();
-  ixvm::register_compiled_trace();
+  crate::register_compiled_traces();
   let backend = system.prover(options.device)?;
   let start = Instant::now();
   let ExecutedRequest { entry, args, report: bound_report, record, ran } =

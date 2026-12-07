@@ -3771,6 +3771,13 @@ struct State {
   arenas: Option<ArenaBuffers>,
 }
 
+/// Reusable device download buffer for host-fallback
+/// [`DeviceTrace::write_rows`].
+struct DownloadTile {
+  buffer: Buffer,
+  bytes: usize,
+}
+
 /// One proof's device-resident record tables and circuit descriptors.
 pub(super) struct DeviceRecord {
   device: i32,
@@ -3783,6 +3790,12 @@ pub(super) struct DeviceRecord {
   restore: RwLock<Option<RecordOrigin>>,
   /// Launch workspaces, reused by tiles and freed with the record.
   workspaces: Mutex<Vec<Workspace>>,
+  /// Serializes host-fallback [`DeviceTrace::write_rows`] calls and caches the
+  /// device download tile across small host evaluation chunks (e.g. rayon
+  /// pinning tiles) so parallel callers hold at most one bounded download tile
+  /// and one interpreter workspace without per-chunk device allocation churn.
+  /// Always acquired outside `state` (never while `state` is held).
+  write_rows_tile: Mutex<Option<DownloadTile>>,
   /// Whether multi-stark's release requests free the record.
   releasable: bool,
   /// Device bytes of the uploaded record.
@@ -3946,6 +3959,7 @@ impl DeviceRecord {
       origin: std::ptr::from_ref(record).cast(),
       restore: RwLock::new(None),
       workspaces: Mutex::new(vec![]),
+      write_rows_tile: Mutex::new(None),
       releasable: release_enabled(),
       bytes,
       compiled: plans.compiled.clone(),
@@ -4005,6 +4019,7 @@ impl DeviceRecord {
       origin: std::ptr::from_ref(record).cast(),
       restore: RwLock::new(None),
       workspaces: Mutex::new(vec![]),
+      write_rows_tile: Mutex::new(None),
       releasable: release_enabled(),
       bytes: 0,
       compiled: plans.compiled.clone(),
@@ -4551,82 +4566,97 @@ impl DeviceRecord {
     if device != self.device {
       return;
     }
-    let mut state =
-      self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let freed = if self.sharding.is_some() {
-      // A shard image is gathered again from the attached record; without
-      // one it stays.
-      if !self.restore.read().is_ok_and(|r| r.is_some()) {
-        return;
-      }
-      // Shed any speculative prefetched next-shard image first while keeping
-      // the active shard's resident image and advice arenas intact: callers
-      // re-measure free VRAM after each release and stop once headroom is
-      // restored, avoiding mid-shard eviction thrashing.
-      if state.next.take().is_some() {
-        true
-      } else if state.resident.is_none() {
-        state.arenas.take().is_some()
-      } else {
-        state.resident = None;
-        state.shard = None;
-        state.arenas = None;
-        self
-          .workspaces
-          .lock()
-          .unwrap_or_else(std::sync::PoisonError::into_inner)
-          .clear();
-        true
-      }
-    } else {
-      let Some(resident) = &state.resident else { return };
-      let attached = self
-        .restore
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .is_some();
-      if state.spilled.is_none() && !attached {
-        let copy = self
-          .image
-          .tables
-          .iter()
-          .zip(&resident.tables)
-          .map(|(table, entry)| {
-            let Some(entry) = entry else {
-              return Ok(Spilled {
-                rows: vec![],
-                multiplicities: vec![],
-                depths: vec![],
-              });
-            };
-            let buffers = &entry.buffers;
-            Ok(Spilled {
-              rows: buffers.rows.read(table.count * table.stride)?,
-              multiplicities: buffers.multiplicities.read(table.count)?,
-              depths: match &buffers.depths {
-                Some(depths) => depths.read(table.count)?,
-                None => vec![],
-              },
-            })
-          })
-          .collect::<Result<Vec<_>, String>>();
-        match copy {
-          Ok(copy) => state.spilled = Some(copy),
-          Err(error) => {
-            eprintln!("[aiur/gpu] keeping device record resident: {error}");
-            return;
-          },
+    let mut freed = {
+      let mut state =
+        self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+      if self.sharding.is_some() {
+        // A shard image is gathered again from the attached record; without
+        // one it stays.
+        if !self.restore.read().is_ok_and(|r| r.is_some()) {
+          false
+        } else if state.next.take().is_some() {
+          // Shed any speculative prefetched next-shard image first while
+          // keeping the active shard's resident image and advice arenas intact:
+          // callers re-measure free VRAM after each release and stop once
+          // headroom is restored, avoiding mid-shard eviction thrashing.
+          true
+        } else if state.resident.is_none() {
+          state.arenas.take().is_some()
+        } else {
+          state.resident = None;
+          state.shard = None;
+          state.arenas = None;
+          self
+            .workspaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+          true
         }
+      } else if let Some(resident) = &state.resident {
+        let attached = self
+          .restore
+          .read()
+          .unwrap_or_else(std::sync::PoisonError::into_inner)
+          .is_some();
+        let mut spilled_ok = true;
+        if state.spilled.is_none() && !attached {
+          let copy = self
+            .image
+            .tables
+            .iter()
+            .zip(&resident.tables)
+            .map(|(table, entry)| {
+              let Some(entry) = entry else {
+                return Ok(Spilled {
+                  rows: vec![],
+                  multiplicities: vec![],
+                  depths: vec![],
+                });
+              };
+              let buffers = &entry.buffers;
+              Ok(Spilled {
+                rows: buffers.rows.read(table.count * table.stride)?,
+                multiplicities: buffers.multiplicities.read(table.count)?,
+                depths: match &buffers.depths {
+                  Some(depths) => depths.read(table.count)?,
+                  None => vec![],
+                },
+              })
+            })
+            .collect::<Result<Vec<_>, String>>();
+          match copy {
+            Ok(copy) => state.spilled = Some(copy),
+            Err(error) => {
+              eprintln!("[aiur/gpu] keeping device record resident: {error}");
+              spilled_ok = false;
+            },
+          }
+        }
+        if spilled_ok {
+          state.resident = None;
+          state.arenas = None;
+          self
+            .workspaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+          true
+        } else {
+          false
+        }
+      } else {
+        false
       }
-      state.resident = None;
-      state.arenas = None;
-      self
-        .workspaces
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
-      true
     };
+    // Clear the cached host-fallback download tile after dropping `state` so
+    // lock ordering remains strictly `write_rows_tile` -> `state`.
+    freed |= self
+      .write_rows_tile
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .take()
+      .is_some();
     if freed {
       // Complete queued `cudaFreeAsync` frees on this thread's stream before
       // callers re-measure free VRAM or allocate on another thread's stream.
@@ -4815,6 +4845,11 @@ impl Drop for DeviceRecord {
       .unwrap_or_else(std::sync::PoisonError::into_inner);
     freed |= !workspaces.is_empty();
     workspaces.clear();
+    let tile = self
+      .write_rows_tile
+      .get_mut()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    freed |= tile.take().is_some();
     if freed {
       // Flush queued `cudaFreeAsync` frees so the device's default pool
       // credits them back immediately to other threads and proving phases.
@@ -5120,47 +5155,72 @@ impl TraceGenerator<Val> for DeviceTrace {
     let mut chunk_rows =
       (WRITE_ROWS_TILE_BYTES / row_bytes.max(1)).max(1).min(rows);
     let mut run = || -> Result<(), String> {
-      // Allocate a bounded GPU download tile (<= 64 MiB), shrinking the chunk
-      // size on OOM after releasing cached device pool pages so tight-VRAM
-      // fallback never panics on a single huge temporary tile.
-      let tile = loop {
-        match Buffer::new(self.record.device, chunk_rows * row_bytes) {
-          Ok(buf) => break buf,
-          Err(err) if chunk_rows > 1 => {
-            chunk_rows = (chunk_rows / 2).max(1);
-            multi_stark::cuda::release_device_memory();
-            let _ = err;
-          },
-          Err(err) => return Err(err),
+      let mut cached = self.record.write_rows_tile.lock().map_err(poisoned)?;
+      let needed_bytes = chunk_rows * row_bytes;
+      // Reuse a cached bounded download tile (<= 64 MiB) when large enough so
+      // small host-evaluation chunks avoid per-call async alloc/free churn.
+      if cached.as_ref().is_none_or(|tile| tile.bytes < needed_bytes) {
+        if cached.take().is_some() {
+          // Flush the previous tile's async free before growing so the driver
+          // pool can reclaim its pages immediately.
+          // SAFETY: synchronizes the calling thread's per-thread stream.
+          let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
         }
-      };
+        let tile = loop {
+          let bytes = chunk_rows * row_bytes;
+          match Buffer::new(self.record.device, bytes) {
+            Ok(buffer) => break DownloadTile { buffer, bytes },
+            Err(err) if chunk_rows > 1 => {
+              chunk_rows = (chunk_rows / 2).max(1);
+              multi_stark::cuda::release_device_memory();
+              let _ = err;
+            },
+            Err(err) => return Err(err),
+          }
+        };
+        *cached = Some(tile);
+      }
+      let tile_ptr: *mut u64 =
+        cached.as_ref().expect("cached download tile").buffer.as_ptr();
       let mut done = 0usize;
       while done < rows {
         let take = chunk_rows.min(rows - done);
-        self.record.populate(
+        if let Err(err) = self.record.populate(
           self.circuit,
           self.rows.as_ref(),
-          tile.as_ptr(),
+          tile_ptr,
           self.base,
           (first + done) % self.height,
           take,
           self.height,
           self.real_rows,
-        )?;
+        ) {
+          // Discard any freshly allocated tile whose stream allocation may not
+          // have synchronized yet before propagating the failure.
+          *cached = None;
+          // SAFETY: synchronizes the calling thread's per-thread stream.
+          let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+          return Err(err);
+        }
         let out_slice = &mut output[done * width..(done + take) * width];
         // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`; the tile
         // holds `out_slice.len()` canonical words.
-        check(
+        if let Err(err) = check(
           unsafe {
             aiur_gpu_download(
               self.record.device,
               out_slice.as_mut_ptr().cast(),
-              tile.as_ptr(),
+              tile_ptr.cast(),
               out_slice.len() * 8,
             )
           },
           "GPU population download",
-        )?;
+        ) {
+          *cached = None;
+          // SAFETY: synchronizes the calling thread's per-thread stream.
+          let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+          return Err(err);
+        }
         done += take;
       }
       Ok(())

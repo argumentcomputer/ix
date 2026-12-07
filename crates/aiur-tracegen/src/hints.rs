@@ -5,9 +5,10 @@
 //! `HINT_ARENA_READ` in `crates/aiur/cuda/population.cu`). Each implementation
 //! mirrors the registered host/device behavior, including its errors.
 //!
-//! Host-advice channels such as `ixcc.guess.*` depend on per-invocation witness
-//! computation rather than a fixed word function, so [`WordHint::of`] returns
-//! `None` for them and leaves those circuits on the runtime fallback.
+//! Host-advice channels such as `ixcc.guess.*` and `ixvm.params.*` depend on
+//! per-invocation witness computation rather than a fixed word function or
+//! device advice arena, so [`WordHint::of`] returns `None` for them and leaves
+//! those circuits on the runtime fallback.
 use aiur::{bytecode::Type, trace::describe::HintSite};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +61,10 @@ impl WordHint {
         bytes,
       ),
       _ => {
-        if site.channel.starts_with("ixcc.guess.") || site.key_type != pair {
+        if site.channel.starts_with("ixcc.guess.")
+          || site.channel.starts_with("ixvm.params.")
+          || site.key_type != pair
+        {
           return None;
         }
         let outputs = match &site.r#type {
@@ -404,10 +408,17 @@ mod tests {
     assert!(WordHint::of(&bad_divmod).is_none());
     let guess_site = HintSite {
       channel: "ixcc.guess.split".into(),
+      key_type: pair.clone(),
+      r#type: Type::Field,
+      ..read1_site.clone()
+    };
+    assert!(WordHint::of(&guess_site).is_none());
+    let params_site = HintSite {
+      channel: "ixvm.params.key".into(),
       key_type: pair,
       r#type: Type::Field,
       ..read1_site
     };
-    assert!(WordHint::of(&guess_site).is_none());
+    assert!(WordHint::of(&params_site).is_none());
   }
 }

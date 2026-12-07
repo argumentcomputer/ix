@@ -3451,7 +3451,7 @@ fn write_grouping_profile(
 /// CLI entrypoint for `ix-prover fft-compare` (and `ixvm-proof fft-compare`).
 pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
   let cfg = parse_config(args)?;
-  ixvm::register_compiled_trace();
+  crate::register_compiled_traces();
 
   let (compiled, pin_report) =
     load_artifact(&cfg.compiled, cfg.pin.as_deref().map(Path::new))?;

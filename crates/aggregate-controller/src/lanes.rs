@@ -733,12 +733,11 @@ fn prove_loop<B: Backend>(
             None => root,
           };
           // Wrap until the final proof is a single trace shard: ordinary
-          // wraps while the root has more than two shards and keeps
-          // shrinking, then one wrap planned as a single shard. The cell
-          // bound alone can leave the ordinary wrap of a two-shard root at
-          // two shards indefinitely; ending every root in one shard makes
-          // its shape, and the compression layout derived from it, depend on
-          // the aggregation program only.
+          // wraps while the root has more than three shards and keeps
+          // shrinking, then a single-shard wrap (falling back to an ordinary
+          // wrap if a 2- or 3-shard root does not fit in one shard). Ending
+          // every root in one shard makes its shape, and the compression
+          // layout derived from it, depend on the aggregation program only.
           let mut wrapped: Option<B::Proof> = None;
           loop {
             let current = wrapped.as_ref().unwrap_or(&root.proof);
@@ -751,7 +750,7 @@ fn prove_loop<B: Backend>(
               .map_err(|error| format!("root wrap admission: {error:?}"))?
               .ok_or("root wrap cannot acquire record capacity")?;
             let binding = backend.bind(&reservation);
-            if shards > 2 {
+            if shards > 3 {
               let next =
                 backend.wrap_root(lane, run, &root, current, &reservation)?;
               if backend.trace_shards(&next) < shards {
@@ -767,8 +766,8 @@ fn prove_loop<B: Backend>(
             let next = match single {
               Ok(Some(proof)) => Some(proof),
               // No single-shard plan: an ordinary wrap may still shrink a
-              // two-shard root.
-              Ok(None) if shards <= 2 => Some(backend.wrap_root(
+              // 2- or 3-shard root so a later pass can finish in one shard.
+              Ok(None) if shards <= 3 => Some(backend.wrap_root(
                 lane,
                 run,
                 &root,
@@ -776,6 +775,22 @@ fn prove_loop<B: Backend>(
                 &reservation,
               )?),
               Ok(None) => None,
+              // A 3-shard root that exceeds the single-shard memory budget can
+              // still shrink via an ordinary wrap before trying single-shard
+              // again at 2 shards.
+              Err(error) if shards == 3 => {
+                eprintln!(
+                  "[lanes] single-shard wrap of {shards} trace shards failed \
+                   ({error}); falling back to ordinary wrap"
+                );
+                Some(backend.wrap_root(
+                  lane,
+                  run,
+                  &root,
+                  current,
+                  &reservation,
+                )?)
+              },
               Err(error) => {
                 eprintln!(
                   "[lanes] root stays at {shards} trace shards: {error}"
@@ -788,7 +803,11 @@ fn prove_loop<B: Backend>(
             ix_common::release_host_memory();
             match next {
               Some(proof) if backend.trace_shards(&proof) < shards => {
+                let next_shards = backend.trace_shards(&proof);
                 wrapped = Some(proof);
+                if next_shards > 1 {
+                  continue;
+                }
               },
               _ => eprintln!(
                 "[lanes] root stays at {shards} trace shards: no wrap \

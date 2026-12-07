@@ -968,7 +968,7 @@ impl Formal {
       Ok(_) | Err(std::env::VarError::NotPresent) => None,
       Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
     };
-    ixvm::register_compiled_trace();
+    crate::register_compiled_traces();
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
       ixvm_entry,

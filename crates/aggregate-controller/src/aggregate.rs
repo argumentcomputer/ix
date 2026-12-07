@@ -637,14 +637,16 @@ where
       let next = lanes.with(|lane| -> Result<B::Proof, String> {
         let single =
           || backend.wrap_root_single(lane, run, root, current, &reservation);
-        if shards == 2
-          && let Some(proof) = single()?
-        {
-          return Ok(proof);
+        if shards <= 3 {
+          match single() {
+            Ok(Some(proof)) => return Ok(proof),
+            Err(error) if shards < 3 => return Err(error),
+            Ok(None) | Err(_) => {},
+          }
         }
         let next = backend.wrap_root(lane, run, root, current, &reservation)?;
         if backend.trace_shards(&next) >= shards
-          && shards > 2
+          && shards > 3
           && let Some(proof) = single()?
         {
           return Ok(proof);
