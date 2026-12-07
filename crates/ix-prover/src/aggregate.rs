@@ -1418,6 +1418,11 @@ fn prove_prepared_with(
   )
 }
 
+fn texray_enabled() -> bool {
+  std::env::var_os("IX_TEXRAY").is_some_and(|v| v == "1")
+    || std::env::var_os("IX_TEXRAY_JSON").is_some_and(|v| !v.is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prove_prepared_with_verify(
   prover: &Prover,
@@ -1454,22 +1459,30 @@ fn prove_prepared_with_verify(
     .as_ref()
     .ok_or("the proving plan has no incremental layout")?;
   let run = pool.install(|| {
-    if verify {
-      prover.prove_prepared(
-        prepared,
-        output,
-        layout,
-        batch.retention(),
-        batch.pipelined.then_some(feed),
-      )
+    let prove = || {
+      if verify {
+        prover.prove_prepared(
+          prepared,
+          output,
+          layout,
+          batch.retention(),
+          batch.pipelined.then_some(feed),
+        )
+      } else {
+        prover.prove_prepared_unverified(
+          prepared,
+          output,
+          layout,
+          batch.retention(),
+          batch.pipelined.then_some(feed),
+        )
+      }
+    };
+    if texray_enabled() {
+      tracing_texray::examine(tracing::info_span!("aiur/prove", label))
+        .in_scope(prove)
     } else {
-      prover.prove_prepared_unverified(
-        prepared,
-        output,
-        layout,
-        batch.retention(),
-        batch.pipelined.then_some(feed),
-      )
+      prove()
     }
   })?;
   let circuits = prover.statistics();
