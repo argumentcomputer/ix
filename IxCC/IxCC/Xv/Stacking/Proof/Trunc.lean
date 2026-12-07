@@ -367,6 +367,58 @@ theorem umulSem_rel (w : Width) {x : Option Width} (hx : AtWidth w x) (outs imps
   simp only [Table.umulSem, ha']
   exact ⟨rfl, rfl, fun _ _ _ => rfl, ResW.same _ _⟩
 
+theorem mulxSem_rel (w : Width) {x : Option Width} (hx : AtWidth w x) (outs : List Width)
+    {vs₁ vs₂ : List Word} (h : RelW [x, none] vs₁ vs₂) (obs : ByteEval.Flags) :
+    SemRelW outs [] (Table.mulxSem w ⟨vs₁, obs⟩) (Table.mulxSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, b₁, a₂, b₂, rfl, rfl, ha, hb⟩ := h.two
+  simp only [TruncEq] at hb
+  subst hb
+  have ha' := ha.truncate hx
+  simp only [Table.mulxSem, ha']
+  exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
+
+theorem adcxSem_rel (w : Width) {x y : Option Width} (hx : AtWidth w x) (hy : AtWidth w y)
+    {outs : List Width} (houts : ∀ v ∈ outs, v = w) (hl : outs.length ≤ 1) {vs₁ vs₂ : List Word}
+    (h : RelW [x, y] vs₁ vs₂) (obs : ByteEval.Flags) :
+    SemRelW outs [] (Table.adcxSem w ⟨vs₁, obs⟩) (Table.adcxSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, b₁, a₂, b₂, rfl, rfl, ha, hb⟩ := h.two
+  have ha' := ha.truncate hx
+  have hb' := hb.truncate hy
+  simp only [Table.adcxSem]
+  cases obs.carry with
+  | none => rfl
+  | some cf =>
+      refine ⟨by rw [adcFlags_congr w ha' hb' cf], rfl, ResW.one (fun v hv => ?_) hl, ResW.nil _ _⟩
+      rw [houts v hv]
+      have h1 : w.truncate (a₁ + b₁) = w.truncate (a₂ + b₂) := by
+        simpa [AluOp.eval] using
+          (Encode.truncate_alu .add w a₁ b₁).trans
+            (by rw [ha', hb']; exact (Encode.truncate_alu .add w a₂ b₂).symm)
+      simpa [AluOp.eval] using
+        (Encode.truncate_alu .add w (a₁ + b₁) (if cf then 1 else 0)).trans
+          (by rw [h1]; exact (Encode.truncate_alu .add w (a₂ + b₂) (if cf then 1 else 0)).symm)
+
+theorem adoxSem_rel (w : Width) {x y : Option Width} (hx : AtWidth w x) (hy : AtWidth w y)
+    {outs : List Width} (houts : ∀ v ∈ outs, v = w) (hl : outs.length ≤ 1) {vs₁ vs₂ : List Word}
+    (h : RelW [x, y] vs₁ vs₂) (obs : ByteEval.Flags) :
+    SemRelW outs [] (Table.adoxSem w ⟨vs₁, obs⟩) (Table.adoxSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, b₁, a₂, b₂, rfl, rfl, ha, hb⟩ := h.two
+  have ha' := ha.truncate hx
+  have hb' := hb.truncate hy
+  simp only [Table.adoxSem]
+  cases obs.overflow with
+  | none => rfl
+  | some of_ =>
+      refine ⟨by rw [adcFlags_congr w ha' hb' of_], rfl, ResW.one (fun v hv => ?_) hl, ResW.nil _ _⟩
+      rw [houts v hv]
+      have h1 : w.truncate (a₁ + b₁) = w.truncate (a₂ + b₂) := by
+        simpa [AluOp.eval] using
+          (Encode.truncate_alu .add w a₁ b₁).trans
+            (by rw [ha', hb']; exact (Encode.truncate_alu .add w a₂ b₂).symm)
+      simpa [AluOp.eval] using
+        (Encode.truncate_alu .add w (a₁ + b₁) (if of_ then 1 else 0)).trans
+          (by rw [h1]; exact (Encode.truncate_alu .add w (a₂ + b₂) (if of_ then 1 else 0)).symm)
+
 theorem shiftSem_rel (op : ShiftOp) (w : Width) {y : Option Width} (hy : AtWidth w y) {outs : List Width}
     (_houts : ∀ v ∈ outs, v = w) (_hl : outs.length ≤ 1) {vs₁ vs₂ : List Word} (h : RelW [none, y] vs₁ vs₂)
     (obs : ByteEval.Flags) :
@@ -605,5 +657,21 @@ theorem sem_rel (o : Op) (hstack : (desc o).stack = .none) {vs₁ vs₂ : List W
       Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes,
       ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
     exact vexShiftSem_rel _ w (aw w) (aw w) _ h obs
+  case mulx =>
+    simp only [rowInWidths, desc, Table.mulxDesc, inWidths, outWidths, implicitOutWidths,
+      Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes, Role.reads,
+      ↓reduceIte, Bool.false_eq_true, List.filter_cons, List.filter_nil, List.map_cons, List.map_nil,
+      List.cons_append, List.nil_append] at h ⊢
+    exact mulxSem_rel w (aw w) _ h obs
+  case adcx =>
+    simp only [rowInWidths, desc, Table.adcxDesc, inWidths, outWidths, implicitOutWidths,
+      Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes,
+      ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
+    exact adcxSem_rel w (an w) (aw w) (by simp) (by simp) h obs
+  case adox =>
+    simp only [rowInWidths, desc, Table.adoxDesc, inWidths, outWidths, implicitOutWidths,
+      Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes,
+      ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
+    exact adoxSem_rel w (an w) (aw w) (by simp) (by simp) h obs
 
 end IxCC.Xv.Stacking.Proof

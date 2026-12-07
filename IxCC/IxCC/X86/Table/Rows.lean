@@ -225,6 +225,14 @@ def bsrEffect : Flag → FlagEffect
   | .zf => .set
   | .cf | .sf | .of => .undefined
 
+def cfOnlyEffect : Flag → FlagEffect
+  | .cf => .set
+  | .zf | .sf | .of => .unchanged
+
+def ofOnlyEffect : Flag → FlagEffect
+  | .of => .set
+  | .cf | .zf | .sf => .unchanged
+
 /-! ## Row families -/
 
 structure Arith where
@@ -1153,6 +1161,72 @@ def vexShiftDesc (op : ShiftOp) (lp : LegacyPrefix) (name : String) (width : Wid
     enc := { lprefix := lp, rexW := width == .w64, map := .vex0F38, opcode := 0xf7, modrm := .reg }
     mnemonic := name }
 
+/-- Unsigned widening multiply without affecting flags (`MULX`, BMI2):
+`hi:lo := factor * rdx` at `width`. Returns `[lowOut, highOut]` matching slot
+order `[lo (VEX.vvvv), hi (ModRM.reg), rm]`, so `lo == hi` writes `highOut`
+last, matching hardware. -/
+def mulxSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[factor, low], _⟩ =>
+      let product := (width.truncate factor).toNat * (width.truncate low).toNat
+      let lowOut := UInt64.ofNat (product % 2 ^ width.bits)
+      let highOut := UInt64.ofNat (product / 2 ^ width.bits)
+      .ok { results := [lowOut, highOut] }
+  | _ => .ok { results := [] }
+
+/-- `MULX r_hi, r_lo, r/m` (`VEX.LZ.F2.0F38.W0/W1 F6 /r`, BMI2). Slots are
+ordered `[r_lo (VEX.vvvv), r_hi (ModRM.reg), r/m]` (`.VRM`). Implicitly reads
+`rdx` and leaves all flags unchanged. -/
+def mulxDesc (width : Width) : OpDesc :=
+  { slots := [regSlot width .write, regSlot width .write, rmSlot width .read]
+    implicit := [⟨.rdx, width, .read⟩]
+    sem := mulxSem width
+    enc := { lprefix := .pF2, rexW := width == .w64, map := .vex0F38, opcode := 0xf6, modrm := .reg }
+    mnemonic := "mulx" }
+
+/-- Add with carry flag (`ADCX`, ADX): adds `left + right + CF`, updates only
+`CF` with the unsigned carry-out, and leaves `OF`/`ZF`/`SF` unchanged. -/
+def adcxSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[left, right], flags⟩ =>
+      match flags.carry with
+      | some cf =>
+          let c : Word := if cf then 1 else 0
+          .ok { results := [left + right + c]
+                flags := { carry := (ByteEval.adcFlags width left right cf).carry } }
+      | none => .error (.undefinedCondition .unsignedLt)
+  | _ => .ok { results := [] }
+
+/-- Add with overflow flag (`ADOX`, ADX): adds `left + right + OF`, updates
+only `OF` with the unsigned carry-out, and leaves `CF`/`ZF`/`SF` unchanged. -/
+def adoxSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[left, right], flags⟩ =>
+      match flags.overflow with
+      | some of_ =>
+          let c : Word := if of_ then 1 else 0
+          .ok { results := [left + right + c]
+                flags := { overflow := (ByteEval.adcFlags width left right of_).carry } }
+      | none => .error (.undefinedCondition .signedLt)
+  | _ => .ok { results := [] }
+
+/-- `ADCX r, r/m` (`66 [REX.W] 0F 38 F6 /r`, ADX). -/
+def adcxDesc (width : Width) : OpDesc :=
+  { slots := [regSlot width .readWrite, rmSlot width .read]
+    sem := adcxSem width
+    flagsIn := [.cf]
+    flagsOut := cfOnlyEffect
+    safe := fun input => input.flags.carry.isSome
+    enc := { lprefix := .p66, rexW := width == .w64, map := .x0F38, opcode := 0xf6, modrm := .reg }
+    mnemonic := "adcx" }
+
+/-- `ADOX r, r/m` (`F3 [REX.W] 0F 38 F6 /r`, ADX). -/
+def adoxDesc (width : Width) : OpDesc :=
+  { slots := [regSlot width .readWrite, rmSlot width .read]
+    sem := adoxSem width
+    flagsIn := [.of]
+    flagsOut := ofOnlyEffect
+    safe := fun input => input.flags.overflow.isSome
+    enc := { lprefix := .pF3, rexW := width == .w64, map := .x0F38, opcode := 0xf6, modrm := .reg }
+    mnemonic := "adox" }
+
 end Table
 
 
@@ -1226,6 +1300,9 @@ def desc (o : Op) : OpDesc :=
   | .shlx => vexShiftDesc .shl .p66 "shlx" o.w
   | .shrx => vexShiftDesc .shr .pF2 "shrx" o.w
   | .sarx => vexShiftDesc .sar .pF3 "sarx" o.w
+  | .mulx => mulxDesc o.w
+  | .adcx => adcxDesc o.w
+  | .adox => adoxDesc o.w
 
 def Condition.all : List Condition :=
   [.eq, .ne, .unsignedLt, .unsignedLe, .unsignedGt, .unsignedGe,
@@ -1322,7 +1399,13 @@ def Op.rows : List Op :=
     { mn := .shrx, w := .w32, form := .RMV },
     { mn := .shrx, w := .w64, form := .RMV },
     { mn := .sarx, w := .w32, form := .RMV },
-    { mn := .sarx, w := .w64, form := .RMV }]
+    { mn := .sarx, w := .w64, form := .RMV },
+    { mn := .mulx, w := .w32, form := .VRM },
+    { mn := .mulx, w := .w64, form := .VRM },
+    { mn := .adcx, w := .w32, form := .RM },
+    { mn := .adcx, w := .w64, form := .RM },
+    { mn := .adox, w := .w32, form := .RM },
+    { mn := .adox, w := .w64, form := .RM }]
 
 /-- Baseline SSE2 rows selected by name. -/
 def Op.movdquLoad : Op := { mn := .movdqu, w := .w64, form := .RM }
@@ -1362,6 +1445,9 @@ def Op.rorxRMI8 (w : Width) : Op := { mn := .rorx, w, form := .RMI8 }
 def Op.shlxRMV (w : Width) : Op := { mn := .shlx, w, form := .RMV }
 def Op.shrxRMV (w : Width) : Op := { mn := .shrx, w, form := .RMV }
 def Op.sarxRMV (w : Width) : Op := { mn := .sarx, w, form := .RMV }
+def Op.mulxVRM (w : Width) : Op := { mn := .mulx, w, form := .VRM }
+def Op.adcxRM (w : Width) : Op := { mn := .adcx, w, form := .RM }
+def Op.adoxRM (w : Width) : Op := { mn := .adox, w, form := .RM }
 
 /-- Minimum hardware ISA tier required to execute a table row.
 All portable x86-64/SSE2 rows return `.base`; extensions return their tier. -/
@@ -1370,7 +1456,8 @@ def Op.isaTier (o : Op) : IsaTier :=
   | .pshufb => .ssse3
   | .popcnt => .sse42
   | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => .aesni
-  | .rorx | .shlx | .shrx | .sarx => .bmi2
+  | .rorx | .shlx | .shrx | .sarx | .mulx => .bmi2
+  | .adcx | .adox => .adx
   | _ => .base
 
 /-- Whether a row executes on every portable baseline x86-64/SSE2 processor. -/
@@ -1424,20 +1511,20 @@ def Op.regIsXmm (o : Op) : Bool :=
   match o.form, (desc o).slots with
   | .MR, [_, reg] => reg.isXmm
   | .RM, [reg, _] | .OI, [reg, _] | .O, [reg] | .RMI, [reg, _, _] | .RMI8, [reg, _, _]
-  | .RMV, [reg, _, _] => reg.isXmm
+  | .RMV, [reg, _, _] | .VRM, [_, reg, _] => reg.isXmm
   | _, _ => false
 
 /-- Whether a row's ModRM.rm register operand (when mod = 3) is an XMM register. -/
 def Op.rmIsXmm (o : Op) : Bool :=
   match o.form, (desc o).slots with
-  | .RM, [_, rm] | .RMI, [_, rm, _] | .RMI8, [_, rm, _] | .RMV, [_, rm, _] => rm.isXmm
+  | .RM, [_, rm] | .RMI, [_, rm, _] | .RMI8, [_, rm, _] | .RMV, [_, rm, _] | .VRM, [_, _, rm] => rm.isXmm
   | .MR, [rm, _] | .MI, [rm, _] | .MI8, [rm, _] | .M, [rm] | .MC, [rm] | .D32, [rm] => rm.isXmm
   | _, _ => false
 
-/-- Whether a VEX `.RMV` row's `VEX.vvvv` register operand is an XMM register. -/
+/-- Whether a VEX `.RMV`/`.VRM` row's `VEX.vvvv` register operand is an XMM register. -/
 def Op.vvvvIsXmm (o : Op) : Bool :=
   match o.form, (desc o).slots with
-  | .RMV, [_, _, vvvv] => vvvv.isXmm
+  | .RMV, [_, _, vvvv] | .VRM, [vvvv, _, _] => vvvv.isXmm
   | _, _ => false
 
 end IxCC.X86

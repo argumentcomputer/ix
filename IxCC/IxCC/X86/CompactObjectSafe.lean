@@ -32,7 +32,7 @@ theorem SafeSteps.run_with_calls_compact {runtime : Runtime} {checked : Checked}
     (related : RelatedWith checked.program plan base holes machine state)
     {result returnAddress : Word} (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ byteCount finalState, 0 < byteCount ∧ byteCount ≤ (3 + maxPadSteps plan) * count ∧
+    ∃ byteCount finalState, 0 < byteCount ∧ byteCount ≤ (maxChain + maxPadSteps plan) * count ∧
       ByteEval.run output.text base byteCount state = .ok finalState ∧ finalState.rip = returnAddress ∧
       CoreRelatedWith checked.program plan base finalHoles []
         (after.core.setReg .rsp (after.core.readReg .rsp + 8)) finalState.core := by
@@ -72,7 +72,7 @@ theorem SafeSteps.run_with_calls_compact {runtime : Runtime} {checked : Checked}
           obtain ⟨finalState, last, returned, core⟩ := final_ret_with valid runtime machine base holes state
             related access middleHalted (by simpa [first, same] using slot)
           refine ⟨1, finalState, by decide, ?_, by simp [ByteEval.run, last, bind, Except.bind], returned, ?_⟩
-          · have : 1 ≤ 3 + maxPadSteps plan := by omega
+          · have : 1 ≤ maxChain + maxPadSteps plan := by simp only [maxChain]; omega
             exact Nat.le_trans this (Nat.le_mul_of_pos_right _ (Nat.succ_pos count))
           · simpa only [first, same, maskSame] using core
 

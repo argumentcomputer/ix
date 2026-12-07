@@ -338,7 +338,7 @@ theorem relaxShort_certified {cs cq : Checked} {s : Shape} {o : Order} {opts : L
     (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
     Layout.run (tunnel cs.program) s o = .ok (cq.program, pos) ∧
-    ∃ count holes finalState, 0 < count ∧ count ≤ (3 + maxPadSteps plan) * fuel ∧
+    ∃ count holes finalState, 0 < count ∧ count ≤ (maxChain + maxPadSteps plan) * fuel ∧
       ObjectEval.run bytes input.exportName base count core flags = .ok finalState ∧
       finalState.rip = returnAddress ∧
       StreamCompact.CoreRelatedWith cq.program plan base holes []

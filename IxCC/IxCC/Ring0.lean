@@ -103,8 +103,8 @@ namespace Mnemonic
 
 /-- Classify each `X86.Mnemonic` into its unprivileged computation or control-flow family. -/
 def category : Mnemonic → MnemonicCategory
-  | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test
-  | .not | .neg | .imul | .mul | .div
+  | .add | .adc | .adcx | .adox | .or | .and | .sub | .sbb | .xor | .cmp | .test
+  | .not | .neg | .imul | .mul | .mulx | .div
   | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd | .pcmpeqb | .pcmpeqd
   | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => .alu
   | .shl | .shr | .sar | .rol | .ror | .bswap | .bsr | .popcnt | .rorx | .shlx | .shrx | .sarx
@@ -133,7 +133,7 @@ def isUnprivileged (m : Mnemonic) : Bool :=
   | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pcmpeqb | .pcmpeqd | .pmovmskb
   | .movd | .movq | .pshufb | .popcnt
   | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist
-  | .rorx | .shlx | .shrx | .sarx => true
+  | .rorx | .shlx | .shrx | .sarx | .mulx | .adcx | .adox => true
 
 /-- Every constructor in `X86.Mnemonic` satisfies `isUnprivileged`. -/
 @[simp] theorem all_unprivileged (m : Mnemonic) : m.isUnprivileged = true := by

@@ -25,7 +25,7 @@ theorem SafeSteps.run_with_calls {runtime : Runtime} {checked : Checked} {count 
     (related : Related checked.program base holes machine state)
     {result returnAddress : Word} (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ byteCount finalState, 0 < byteCount ∧ byteCount ≤ 3 * count ∧
+    ∃ byteCount finalState, 0 < byteCount ∧ byteCount ≤ maxChain * count ∧
       ByteEval.run output.text base byteCount state = .ok finalState ∧ finalState.rip = returnAddress ∧
       CoreRelated checked.program base finalHoles []
         (after.core.setReg .rsp (after.core.readReg .rsp + 8)) finalState.core := by
@@ -38,7 +38,7 @@ theorem SafeSteps.run_with_calls {runtime : Runtime} {checked : Checked} {count 
             safe_progress valid runtime machine base holes state related access (first ▸ status)
           rw [first] at nextRelated
           obtain ⟨trailing, finalState, trailingPositive, trailingBound, tailRun, returned, core⟩ := ih next nextRelated halted slot
-          refine ⟨leading + trailing, finalState, by omega, by omega, ?_, returned, core⟩
+          refine ⟨leading + trailing, finalState, by omega, by rw [Nat.mul_succ]; omega, ?_, returned, core⟩
           rw [byte_run_add, run]
           exact tailRun
       | trapped fault =>
@@ -61,7 +61,7 @@ theorem SafeSteps.run_with_calls {runtime : Runtime} {checked : Checked} {count 
           have maskSame : finalHoles = holes := maskSame.trans (fixedBefore holes)
           obtain ⟨finalState, last, returned, core⟩ := final_ret valid runtime machine base holes state related access
             middleHalted (by simpa [first, same] using slot)
-          refine ⟨1, finalState, by decide, by omega, by simp [ByteEval.run, last, bind, Except.bind], returned, ?_⟩
+          refine ⟨1, finalState, by decide, by simp only [maxChain]; omega, by simp [ByteEval.run, last, bind, Except.bind], returned, ?_⟩
           simpa only [first, same, maskSame] using core
 
 end IxCC.X86.Stream
@@ -76,7 +76,7 @@ theorem run_safeSteps {checked : Checked} {input : ELF.Input} {bytes : ByteArray
     (steps : Stream.SafeSteps runtime checked count (fun _ => False) (Machine.initial checked core) holes after)
     (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ byteCount finalState, 0 < byteCount ∧ byteCount ≤ 3 * count ∧
+    ∃ byteCount finalState, 0 < byteCount ∧ byteCount ≤ maxChain * count ∧
       run bytes input.exportName base byteCount core flags = .ok finalState ∧ finalState.rip = returnAddress ∧
       Stream.CoreRelated checked.program base holes []
         (after.core.setReg .rsp (after.core.readReg .rsp + 8)) finalState.core := by
@@ -159,7 +159,7 @@ theorem run_exit {checked : Checked} {input : ELF.Input} {bytes : ByteArray}
     {after : Machine} {holes : Stream.Holes} {retAddr st val : Word}
     (steps : Stream.SafeSteps runtime checked count (fun _ => False) (Machine.initial checked core₀) holes after)
     (exit : Exit core₀ retAddr st val after) :
-    ∃ byteCount s, 0 < byteCount ∧ byteCount ≤ 3 * count ∧
+    ∃ byteCount s, 0 < byteCount ∧ byteCount ≤ maxChain * count ∧
       run bytes input.exportName base byteCount core₀ flags = .ok s ∧
       s.rip = retAddr ∧ s.core.readReg .rax = st ∧ s.core.readReg .rdx = val ∧
       s.core.readReg .rsp = core₀.readReg .rsp + 8 ∧

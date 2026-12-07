@@ -67,6 +67,28 @@ theorem vexShiftSem_ok (op : ShiftOp) (width : Width) (input : SemIn) :
   unfold vexShiftSem
   split <;> exact ⟨_, rfl⟩
 
+theorem mulxSem_ok (width : Width) (input : SemIn) : ∃ out, mulxSem width input = .ok out := by
+  unfold mulxSem
+  split <;> exact ⟨_, rfl⟩
+
+theorem adcxSem_ok (width : Width) (input : SemIn) (safe : input.flags.carry.isSome = true) :
+    ∃ out, adcxSem width input = .ok out := by
+  obtain ⟨args, flags⟩ := input
+  obtain ⟨cf, hcf⟩ := Option.isSome_iff_exists.mp safe
+  simp only at hcf
+  match args with
+  | [left, right] => simp [adcxSem, hcf]
+  | [] | [_] | _ :: _ :: _ :: _ => exact ⟨_, rfl⟩
+
+theorem adoxSem_ok (width : Width) (input : SemIn) (safe : input.flags.overflow.isSome = true) :
+    ∃ out, adoxSem width input = .ok out := by
+  obtain ⟨args, flags⟩ := input
+  obtain ⟨of_, hof⟩ := Option.isSome_iff_exists.mp safe
+  simp only at hof
+  match args with
+  | [left, right] => simp [adoxSem, hof]
+  | [] | [_] | _ :: _ :: _ :: _ => exact ⟨_, rfl⟩
+
 theorem adcSem_ok (width : Width) (input : SemIn) (safe : input.flags.carry.isSome = true) :
     ∃ out, adcSem width input = .ok out := by
   obtain ⟨args, flags⟩ := input
@@ -218,6 +240,9 @@ theorem Op.safe_ok (o : Op) (input : SemIn) (safe : (desc o).safe input = true) 
   | aeskeygenassist => simp only [desc, hmn, aesKeygenAssistDesc] at safe ⊢; exact ⟨_, rfl⟩
   | rorx => simp only [desc, hmn, rorxDesc] at safe ⊢; exact rorxSem_ok _ _
   | shlx | shrx | sarx => simp only [desc, hmn, vexShiftDesc] at safe ⊢; exact vexShiftSem_ok _ _ _
+  | mulx => simp only [desc, hmn, mulxDesc] at safe ⊢; exact mulxSem_ok _ _
+  | adcx => simp only [desc, hmn, adcxDesc] at safe ⊢; exact adcxSem_ok _ _ safe
+  | adox => simp only [desc, hmn, adoxDesc] at safe ⊢; exact adoxSem_ok _ _ safe
 
 /-- Every scalar row (`vecSem = none`) has exclusively non-vector slots (`slot.vec = false`). -/
 theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
@@ -286,6 +311,9 @@ theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
   | aeskeygenassist => simp [desc, hmn, Table.aesKeygenAssistDesc] at h
   | rorx => simp [desc, hmn, Table.rorxDesc, Table.regSlot, Table.rmSlot, Table.immSlot]
   | shlx | shrx | sarx => simp [desc, hmn, Table.vexShiftDesc, Table.regSlot, Table.rmSlot]
+  | mulx => simp [desc, hmn, Table.mulxDesc, Table.regSlot, Table.rmSlot]
+  | adcx => simp [desc, hmn, Table.adcxDesc, Table.regSlot, Table.rmSlot]
+  | adox => simp [desc, hmn, Table.adoxDesc, Table.regSlot, Table.rmSlot]
 
 /-- Every vector row (`vecSem = some _`) has no stack effect. -/
 theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).vecSem = some f) :
@@ -334,5 +362,8 @@ theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).
   | aeskeygenassist => simp [desc, hmn, Table.aesKeygenAssistDesc]
   | rorx => simp [desc, hmn, Table.rorxDesc] at h
   | shlx | shrx | sarx => simp [desc, hmn, Table.vexShiftDesc] at h
+  | mulx => simp [desc, hmn, Table.mulxDesc] at h
+  | adcx => simp [desc, hmn, Table.adcxDesc] at h
+  | adox => simp [desc, hmn, Table.adoxDesc] at h
 
 end IxCC.X86

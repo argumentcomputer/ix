@@ -156,6 +156,10 @@ def fields (form : OpEn) (args : List Arg) : Fields :=
   | .RMV, [.xmm reg, rm, .xmm vvvv] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.xmm vvvv) }
   | .RMV, [.reg reg, rm, .xmm vvvv] => { reg := some (.gpr reg), rm := some rm, vvvv := some (.xmm vvvv) }
   | .RMV, [.xmm reg, rm, .reg vvvv] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.gpr vvvv) }
+  | .VRM, [.reg vvvv, .reg reg, rm] => { reg := some (.gpr reg), rm := some rm, vvvv := some (.gpr vvvv) }
+  | .VRM, [.xmm vvvv, .xmm reg, rm] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.xmm vvvv) }
+  | .VRM, [.reg vvvv, .xmm reg, rm] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.gpr vvvv) }
+  | .VRM, [.xmm vvvv, .reg reg, rm] => { reg := some (.gpr reg), rm := some rm, vvvv := some (.xmm vvvv) }
   | .D32, [.imm value] => { imm := some value }
   | .D32, [rm] => { rm := some rm }
   | _, _ => {}

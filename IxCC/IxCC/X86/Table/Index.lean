@@ -114,6 +114,9 @@ def shaped (o : Op) : Bool :=
   | .RMV, [reg, rm, vvvv] =>
       enc.map.isVex && enc.modrm == .reg && enc.emb == .none && enc.imm == .none &&
       regKinds reg && rmKinds rm && regKinds vvvv
+  | .VRM, [vvvv, reg, rm] =>
+      enc.map.isVex && enc.modrm == .reg && enc.emb == .none && enc.imm == .none &&
+      regKinds vvvv && regKinds reg && rmKinds rm
   | .D32, [rel] =>
       (enc.modrm == .none && enc.emb == .none &&
         ((enc.imm == .imm32 && rel.kinds == [.rel32]) || (enc.imm == .imm8 && rel.kinds == [.imm8]))) ||

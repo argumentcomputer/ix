@@ -41,7 +41,7 @@ private def immediates : List Word :=
 AES-NI rows, and `rorx` (`shlx`/`shrx`/`sarx` are tested in `instructionMatrix`). -/
 private def phaseOneRow (o : Op) : Bool :=
   match o.mn with
-  | .test | .shl | .shr | .sar | .div | .setcc _ | .cmovcc _ | .popcnt | .rorx => true
+  | .test | .shl | .shr | .sar | .div | .setcc _ | .cmovcc _ | .popcnt | .rorx | .adcx | .adox => true
   | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq
   | .psubb | .psubd | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd
   | .pcmpeqb | .pcmpeqd | .pmovmskb | .movd | .movq | .pshufb
@@ -179,6 +179,19 @@ private def instructionMatrix (target : Checked) : Except String Nat := do
       for dst in ([.rax, .r9] : List GPR) do
         for rm in ([.reg .rbx, .reg .r14, .mem { base := some .rbx, displacement := 8 }] : List Arg) do
           let args := [.reg dst, rm, .reg cnt]
+          if o.argsOk args then cases := cases.push (.op o args)
+  -- BMI2 VEX `.VRM` rows (`mulx`): cover all 16 `hi` × all 21 `rm` with
+  -- low/extended `lo` (`vvvv`), plus all 16 `lo` registers including `lo == hi` and `rdx` aliasing.
+  for o in Op.rows.filter (·.form == .VRM) do
+    for hi in registers do
+      for rm in registers.map .reg ++ rowAddresses.map .mem do
+        for lo in ([.rax, .rdx, .r8, .r15] : List GPR) do
+          let args := [.reg lo, .reg hi, rm]
+          if o.argsOk args then cases := cases.push (.op o args)
+    for lo in registers do
+      for hi in ([.rax, lo, .rdx, .r9] : List GPR) do
+        for rm in ([.reg .rbx, .reg .rdx, .reg .r14, .mem { base := some .rbx, displacement := 8 }] : List Arg) do
+          let args := [.reg lo, .reg hi, rm]
           if o.argsOk args then cases := cases.push (.op o args)
   -- Negative decoder checks for malformed VEX 3-byte prefixes (`L=1`, non-zero `vvvv` on `rorx`, invalid map).
   need (Decode.one [0xc4, 0xe2, 0x7d, 0xf7, 0xc3] == none) "decoder accepted VEX L=1 shlx"

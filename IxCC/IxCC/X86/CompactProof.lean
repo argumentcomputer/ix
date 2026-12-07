@@ -1815,7 +1815,7 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
     (nextRunning : (step runtime checked machine).status = .running) :
     ∃ count after,
       (0 < count ∨ (0 < machine.pc.offset.toNat ∧ (step runtime checked machine).pc.offset.toNat = 0)) ∧
-      count ≤ 3 + maxPadSteps plan ∧
+      count ≤ maxChain + maxPadSteps plan ∧
       ByteEval.run output.text base count state = .ok after ∧
       RelatedWith checked.program plan base (holeStep checked.program machine holes)
         (step runtime checked machine) after := by
@@ -1831,28 +1831,28 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
           cases instruction <;> simp_all [holeStep, Encode.linearInstruction]
         obtain ⟨after, executed, next⟩ := paired_linear_progress_with valid runtime machine base holes state related
           found foundInstruction linear access nextRunning
-        exact ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, executed], changed.symm ▸ next⟩
+        exact ⟨1, after, .inl (by omega), by simp only [maxChain]; omega, by simp [ByteEval.run, executed], changed.symm ▸ next⟩
       · cases instruction
         case op o args => exact absurd (checked_linear found foundInstruction) linear
         case call target =>
           simp only [SafeAt, found, foundInstruction] at safe
           obtain ⟨after, executed, next⟩ := call_progress_with valid runtime machine base holes state related
             found foundInstruction safe.1 safe.2.1 safe.2.2
-          refine ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, executed], ?_⟩
+          refine ⟨1, after, .inl (by omega), by simp only [maxChain]; omega, by simp [ByteEval.run, executed], ?_⟩
           simpa only [holeStep, found, foundInstruction] using next
         case callRuntime intrinsic => simp [SafeAt, found, foundInstruction] at safe
         case fused producer pargs consumer cargs =>
           simp only [SafeAt, found, foundInstruction] at safe
           obtain ⟨after, executed, next⟩ := fused_progress_with valid runtime machine base holes state related
             found foundInstruction safe.1 safe.2 nextRunning
-          refine ⟨2, after, .inl (by omega), by omega, executed, ?_⟩
+          refine ⟨2, after, .inl (by omega), by simp only [maxChain]; omega, executed, ?_⟩
           simpa only [holeStep, found, foundInstruction] using next
         case chain first rest =>
           have wf := checked_instruction_wf found foundInstruction
           obtain ⟨_, short, _, _⟩ := Encode.wellFormed_chain wf
           obtain ⟨after, executed, next⟩ := chain_progress_with valid runtime machine base holes state related
             found foundInstruction nextRunning
-          refine ⟨(first :: rest).length, after, .inl (by simp), by simp only [List.length_cons, maxChain] at short ⊢; omega,
+          refine ⟨(first :: rest).length, after, .inl (by simp), by omega,
             executed, ?_⟩
           simpa only [holeStep, found, foundInstruction] using next
         case unwind source =>
@@ -1861,7 +1861,7 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
             safe.1 ⟨source.eval machine.core, 8⟩ (by simp)
           obtain ⟨after, executed, next⟩ := unwind_progress_with valid runtime machine base holes state related
             found foundInstruction data nextRunning
-          refine ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, executed], ?_⟩
+          refine ⟨1, after, .inl (by omega), by simp only [maxChain]; omega, by simp [ByteEval.run, executed], ?_⟩
           have unchanged : holeStep checked.program machine holes = holes := by
             simp [holeStep, found, foundInstruction, nextHoles, clearAccesses]
           rwa [unchanged]
@@ -1878,14 +1878,14 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
             simp only [returns] at access
             obtain ⟨after, executed, next⟩ := ret_progress_with valid runtime machine base holes state related
               found safe.1 term frame rest returns access.1 access.2.1 access.2.2
-            refine ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, executed], ?_⟩
+            refine ⟨1, after, .inl (by omega), by simp only [maxChain]; omega, by simp [ByteEval.run, executed], ?_⟩
             simpa only [holeStep, found, foundInstruction, term, terminatorHoles] using next
       · have access : TerminatorSafe holes machine.returns block.terminator machine.core := by
           have terminatorSafe := safe.2
           cases hterm : block.terminator <;> simp_all [TerminatorSafe]
         obtain ⟨count, after, positive, countBound, executed, next⟩ :=
           paired_control_progress_with valid runtime machine base holes state related found safe.1 term access nextRunning
-        refine ⟨count, after, positive, countBound, executed, ?_⟩
+        refine ⟨count, after, positive, by simp only [maxChain]; omega, executed, ?_⟩
         simpa only [holeStep, found, foundInstruction] using next
 
 theorem final_ret_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
@@ -1938,7 +1938,7 @@ theorem run_with_calls_compact {checked : Checked} {plan : EncodingPlan} {output
     (execution : X86.run runtime checked fuel machine = after)
     (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ count finalHoles finalState, 0 < count ∧ count ≤ (3 + maxPadSteps plan) * fuel ∧
+    ∃ count finalHoles finalState, 0 < count ∧ count ≤ (maxChain + maxPadSteps plan) * fuel ∧
       ByteEval.run output.text base count state = .ok finalState ∧ finalState.rip = returnAddress ∧
       CoreRelatedWith checked.program plan base finalHoles []
         (after.core.setReg .rsp (after.core.readReg .rsp + 8)) finalState.core := by
@@ -1970,7 +1970,7 @@ theorem run_with_calls_compact {checked : Checked} {plan : EncodingPlan} {output
           obtain ⟨finalState, last, returned, core⟩ :=
             final_ret_with valid runtime machine base holes state related safeAt nextStatus (execution ▸ slot)
           refine ⟨1, holes, finalState, by omega, ?_, by simp [ByteEval.run, last], returned, execution ▸ core⟩
-          have : 1 ≤ 3 + maxPadSteps plan := by omega
+          have : 1 ≤ maxChain + maxPadSteps plan := by simp only [maxChain]; omega
           exact Nat.le_trans this (Nat.le_mul_of_pos_right _ (Nat.succ_pos fuel))
 
 /-! ### Initial states and ELF entry offset -/
@@ -2038,7 +2038,7 @@ theorem run_with_calls_compact {checked : Checked} {plan : EncodingPlan} {input 
     {after : Machine} {result returnAddress : Word}
     (execution : X86.runFrom runtime checked fuel core = after) (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ count holes finalState, 0 < count ∧ count ≤ (3 + maxPadSteps plan) * fuel ∧
+    ∃ count holes finalState, 0 < count ∧ count ≤ (maxChain + maxPadSteps plan) * fuel ∧
       run bytes input.exportName base count core flags = .ok finalState ∧ finalState.rip = returnAddress ∧
       StreamCompact.CoreRelatedWith checked.program plan base holes []
         (after.core.setReg .rsp (after.core.readReg .rsp + 8)) finalState.core := by

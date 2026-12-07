@@ -16,7 +16,7 @@ structure FieldsOk (o : Op) (args : List Arg) : Prop where
     Decode.assemble o.form (fields o.form args).reg (fields o.form args).rm
       (fields o.form args).imm = some args
   vvvvOk : match o.form with
-    | .RMV => ∃ v, (fields o.form args).vvvv = some v ∧
+    | .RMV | .VRM => ∃ v, (fields o.form args).vvvv = some v ∧
         match v with | .gpr _ => o.vvvvIsXmm = false | .xmm _ => o.vvvvIsXmm = true
     | _ => (fields o.form args).vvvv = none
   regKind : ∀ r, (fields o.form args).reg = some r →
@@ -365,6 +365,41 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
     | [_], shape => simp at shape
     | [_, _], shape => simp at shape
     | _ :: _ :: _ :: _ :: _, shape => simp at shape
+  case VRM =>
+    match slots, shape with
+    | [first, second, third], shape =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at shape
+      obtain ⟨⟨⟨⟨⟨⟨hvex, hmodrm⟩, hemb⟩, himm⟩, vvvvOk⟩, regOk⟩, rmOk⟩ := shape
+      obtain ⟨a, b, c, rfl, accA, accB, accC⟩ := slotsAccept_three rfl ok
+      obtain ⟨reg1, rfl, hvvvvX⟩ := accepts_reg vvvvOk accA
+      obtain ⟨reg2, rfl, hregX⟩ := accepts_reg regOk accB
+      have rm := accepts_rm rmOk accC
+      have hvvvvIs : o.vvvvIsXmm = first.isXmm := by simp [Op.vvvvIsXmm, hform, hslots]
+      have hregIs : o.regIsXmm = second.isXmm := by simp [Op.regIsXmm, hform, hslots]
+      have hrmIs : o.rmIsXmm = third.isXmm := by simp [Op.rmIsXmm, hform, hslots]
+      cases reg2 <;> cases reg1 with
+      | gpr r1 =>
+        refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assembleVex, hform, RegOp.toArg]
+        · intro hnv; rw [hvex] at hnv; cases hnv
+        · rw [hform]; exact ⟨.gpr r1, by simp [fields, RegOp.toArg], by rw [hvvvvIs]; exact hvvvvX⟩
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at found; rw [hrmIs]; exact found ▸ rm
+        · simp [hmodrm, fields, hform, RegOp.toArg]
+        · intro rest; simp [himm, fields, hform, RegOp.toArg, immediate_none]
+      | xmm r1 =>
+        refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assembleVex, hform, RegOp.toArg]
+        · intro hnv; rw [hvex] at hnv; cases hnv
+        · rw [hform]; exact ⟨.xmm r1, by simp [fields, RegOp.toArg], by rw [hvvvvIs]; exact hvvvvX⟩
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at found; rw [hrmIs]; exact found ▸ rm
+        · simp [hmodrm, fields, hform, RegOp.toArg]
+        · intro rest; simp [himm, fields, hform, RegOp.toArg, immediate_none]
+    | [], shape => simp at shape
+    | [_], shape => simp at shape
+    | [_, _], shape => simp at shape
+    | _ :: _ :: _ :: _ :: _, shape => simp at shape
   case D32 =>
     match slots, shape with
     | [first], shape =>
@@ -564,7 +599,7 @@ theorem vexVvvv_decode {o : Op} {args : List Arg} (fok : FieldsOk o args) (rest 
   have hv := fok.vvvvOk
   unfold Decode.vexVvvv
   cases hform : o.form <;> rw [hform] at hv
-  case RMV =>
+  case RMV | VRM =>
     obtain ⟨v, hvEq, hvK⟩ := hv
     rw [hvEq]
     cases v with

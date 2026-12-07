@@ -370,7 +370,7 @@ def controlCase (id : String) (n : Nat) (code : ByteArray) (flags : Word) (write
 
 def formName : OpEn → String
   | .MR => "MR" | .RM => "RM" | .MI => "MI" | .MI8 => "MI8" | .M => "M" | .MC => "MC" | .OI => "OI" | .O => "O"
-  | .RMI => "RMI" | .RMI8 => "RMI8" | .RMV => "RMV" | .D32 => "D32" | .ZO => "ZO"
+  | .RMI => "RMI" | .RMI8 => "RMI8" | .RMV => "RMV" | .VRM => "VRM" | .D32 => "D32" | .ZO => "ZO"
 
 def rowName (o : Op) : String :=
   s!"{(desc o).mnemonic}-{formName o.form}-{o.w.bits}" ++ (if o.src != o.w then s!"-{o.src.bits}" else "")
@@ -581,6 +581,64 @@ def cases : Array Case := Id.run do
       let c := rowCase (rowName o ++ s!"-mem-cnt{cntVal.toNat}") n o
         [.reg .r10, .mem { base := some .rbx, displacement := 24 }, .reg .r14] regs
       out := out.push { c with flags := 0x8c1 }
+  -- BMI2 `mulx` (`.w32` and `.w64`) across edge factors, low/extended regs, memory sources,
+  -- `lo == hi` aliasing (high wins), `lo == rdx` / `hi == rdx` aliasing, and flag preservation (`0` vs `0x8c1`).
+  for o in ([Op.mulxVRM .w32, Op.mulxVRM .w64] : List Op) do
+    for (rdxVal, facVal) in ([(0, 0), (0, 0xffffffffffffffff), (1, 0xffffffffffffffff),
+        (0xffffffff, 0xffffffff), (0x80000000, 0x80000000), (0xffffffffffffffff, 0xffffffffffffffff),
+        (0x123456789abcdef0, 0xfedcba9876543211)] : List (Word × Word)) do
+      for (lo, hi, fac) in ([(.rax, .rcx, .rbx), (.r8, .r15, .r11), (.rax, .rax, .rbx),
+          (.r12, .r12, .r12), (.rdx, .rax, .rbx), (.rax, .rdx, .rbx), (.rdx, .rdx, .rdx)] : List (GPR × GPR × GPR)) do
+        n := n + 1
+        let regs := ((registersFor n).set! (registerIndex .rdx) rdxVal).set! (registerIndex fac) facVal
+        let c := rowCase (rowName o ++ s!"-{repr lo}-{repr hi}") n o [.reg lo, .reg hi, .reg fac] regs
+        out := out.push { c with flags := if n % 2 == 0 then 0x8c1 else 0 }
+      n := n + 1
+      let regs := (registersFor n).set! (registerIndex .rdx) rdxVal
+      let c := rowCase (rowName o ++ "-mem") n o
+        [.reg .r10, .reg .r11, .mem { base := some .rbx, displacement := 24 }] regs
+      out := out.push { c with flags := 0x8c1 }
+  -- ADX `adcx` / `adox` (`.w32` and `.w64`): verify CF/OF isolation (updating one flag while preserving the other,
+  -- plus ZF/SF preservation), memory operands, and interleaved `mulx` + `adcx` + `adox` dual-carry chains.
+  let maxW64 : Word := 0xffffffffffffffff
+  let adxFlagMasks : List Word := [0x000, 0x001, 0x800, 0x801, 0x0c0, 0x8c1]
+  for o in ([Op.adcxRM .w32, Op.adcxRM .w64, Op.adoxRM .w32, Op.adoxRM .w64] : List Op) do
+    for fl in adxFlagMasks do
+      for (a, b) in ([(0, 0), (maxW64, 0), (maxW64, 1), (maxW64, maxW64),
+          (0xffffffff, 1), (0xffffffff, 0xffffffff), (0x7fffffff, 1), (0x7fffffffffffffff, 1)] : List (Word × Word)) do
+        n := n + 1
+        let regs := ((registersFor n).set! (registerIndex .rax) a).set! (registerIndex .rbx) b
+        let c := rowCase (rowName o ++ s!"-fl{fl.toNat}") n o [.reg .rax, .reg .rbx] regs
+        out := out.push { c with flags := fl }
+      n := n + 1
+      let regs := (registersFor n).set! (registerIndex .r12) maxW64
+      let c := rowCase (rowName o ++ s!"-mem-fl{fl.toNat}") n o
+        [.reg .r12, .mem { base := some .rbx, displacement := 16 }] regs
+      out := out.push { c with flags := fl }
+  -- Interleaved dual-carry chain: `xor rax, rax` (clears CF & OF) -> `mulx` -> `adcx` -> `adox` -> `mulx` -> `adcx` -> `adox` -> `adcx 0` -> `adox 0`.
+  let xor64MR : Op := { mn := .xor, w := .w64, form := .MR }
+  for (mVal, x0, x1, y0, y1) in ([
+      (maxW64, maxW64, maxW64, maxW64, maxW64),
+      (0x123456789abcdef1, 0xfedcba9876543210, 0x8000000000000001, maxW64, 1),
+      (0, maxW64, maxW64, maxW64, maxW64)] : List (Word × Word × Word × Word × Word)) do
+    n := n + 1
+    let regs := (registersFor n)
+      |>.set! (registerIndex .rdx) mVal
+      |>.set! (registerIndex .r8) x0
+      |>.set! (registerIndex .r9) x1
+      |>.set! (registerIndex .r10) y0
+      |>.set! (registerIndex .r11) y1
+      |>.set! (registerIndex .r12) 0
+    out := out.push (sequenceCase "adx-mulx-dual-carry" n [
+      (xor64MR, [.reg .rax, .reg .rax]),
+      (Op.mulxVRM .w64, [.reg .rcx, .reg .rsi, .reg .r8]),
+      (Op.adcxRM .w64, [.reg .r10, .reg .rcx]),
+      (Op.adoxRM .w64, [.reg .r11, .reg .rsi]),
+      (Op.mulxVRM .w64, [.reg .rcx, .reg .rsi, .reg .r9]),
+      (Op.adcxRM .w64, [.reg .r11, .reg .rcx]),
+      (Op.adoxRM .w64, [.reg .r12, .reg .rsi]),
+      (Op.adcxRM .w64, [.reg .r12, .reg .rax]),
+      (Op.adoxRM .w64, [.reg .r12, .reg .rax])] regs)
   -- Division: zero divisors, quotient overflow and in-range quotients (#DE
   -- is SIGFPE), with the divisor in rax, rdx or elsewhere, or in memory.
   for o in Op.rows.filter (·.mn == .div) do

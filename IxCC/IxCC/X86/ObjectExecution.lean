@@ -77,7 +77,7 @@ theorem run_with_calls {checked : Checked} {input : ELF.Input} {bytes : ByteArra
     {after : Machine} {result returnAddress : Word}
     (execution : X86.runFrom runtime checked fuel core = after) (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ count holes finalState, 0 < count ∧ count ≤ 3 * fuel ∧
+    ∃ count holes finalState, 0 < count ∧ count ≤ maxChain * fuel ∧
       run bytes input.exportName base count core flags = .ok finalState ∧ finalState.rip = returnAddress ∧
       Stream.CoreRelated checked.program base holes []
         (after.core.setReg .rsp (after.core.readReg .rsp + 8)) finalState.core := by

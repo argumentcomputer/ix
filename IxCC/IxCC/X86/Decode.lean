@@ -309,6 +309,7 @@ def assembleVex (form : OpEn) (reg : Option RegOp) (rm : Option Arg) (vvvv : Opt
     (imm : Option Word) : Option (List Arg) :=
   match form, reg, rm, vvvv, imm with
   | .RMV, some reg, some rm, some vvvv, none => some [reg.toArg, rm, vvvv.toArg]
+  | .VRM, some reg, some rm, some vvvv, none => some [vvvv.toArg, reg.toArg, rm]
   | _, _, _, none, _ => assemble form reg rm imm
   | _, _, _, some _, _ => none
 
@@ -316,7 +317,7 @@ def assembleVex (form : OpEn) (reg : Option RegOp) (rm : Option Arg) (vvvv : Opt
 (`~vvvv = 1111b`) for all other VEX rows. -/
 def vexVvvv (o : Op) (vvvvCode : Nat) : Parser (Option RegOp) :=
   match o.form with
-  | .RMV => do
+  | .RMV | .VRM => do
       let r ← lift (regOp o.vvvvIsXmm (decide (8 ≤ vvvvCode)) (vvvvCode % 8))
       pure (some r)
   | _ => if vvvvCode == 0 then pure none else fail

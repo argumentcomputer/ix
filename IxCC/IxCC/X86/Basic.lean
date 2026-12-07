@@ -227,12 +227,12 @@ def Form.InV0 : Form → Prop
 /-- The fragment vocabulary of a table mnemonic. The table has no
 floating-point, atomic, indirect-call, system-call or TLS rows. -/
 def Mnemonic.form : Mnemonic → Form
-  | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test | .not | .neg | .bswap | .bsr | .popcnt => .arithmetic
+  | .add | .adc | .adcx | .adox | .or | .and | .sub | .sbb | .xor | .cmp | .test | .not | .neg | .bswap | .bsr | .popcnt => .arithmetic
   | .shl | .shr | .sar | .rol | .ror | .rorx | .shlx | .shrx | .sarx => .shift
   | .mov => .move
   | .movzx | .movsx | .movsxd => .load
   | .lea => .address
-  | .imul | .mul => .multiply
+  | .imul | .mul | .mulx => .multiply
   | .div => .scalarDivision
   | .setcc _ => .conditionSet
   | .cmovcc _ => .conditionalMove

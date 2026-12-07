@@ -38,7 +38,8 @@ inductive Mnemonic where
   | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
   | movd | movq | pshufb | popcnt
   | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist
-  | rorx | shlx | shrx | sarx
+  | rorx | shlx | shrx | sarx | mulx
+  | adcx | adox
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- Hardware ISA tier required to execute a table row:
@@ -46,10 +47,11 @@ inductive Mnemonic where
 - `ssse3`: Supplemental SSE3 (`pshufb`);
 - `sse42`: SSE4.2 / POPCNT (`popcnt`);
 - `aesni`: AES-NI 128-bit cryptographic instructions (`aesenc`, `aesdec`, `aesimc`, `aeskeygenassist`);
-- `bmi2`: Bit Manipulation 2 (`rorx`, `shlx`, `shrx`, `sarx`);
+- `bmi2`: Bit Manipulation 2 (`rorx`, `shlx`, `shrx`, `sarx`, `mulx`);
+- `adx`: Multi-Precision Add-Carry Extensions (`adcx`, `adox`);
 - `avx2`: 256-bit AVX2 (`ymm` vector operations). -/
 inductive IsaTier where
-  | base | ssse3 | sse42 | aesni | bmi2 | avx2
+  | base | ssse3 | sse42 | aesni | bmi2 | adx | avx2
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- SDM "Op/En" encoding classes: which operand lives in ModRM.rm, ModRM.reg,
@@ -77,6 +79,8 @@ inductive OpEn where
   | RMI8
   /-- `op r, r/m, vvvv` (VEX 3-operand: ModRM.reg, ModRM.rm, VEX.vvvv) -/
   | RMV
+  /-- `op vvvv, r, r/m` (VEX 3-operand: VEX.vvvv, ModRM.reg, ModRM.rm) -/
+  | VRM
   /-- `op rel32` -/
   | D32
   /-- no operands -/
@@ -102,13 +106,13 @@ def Op.control (o : Op) : Bool :=
 machine has no flags, so they run only as the consumer of a fused pair. -/
 def Op.consumer (o : Op) : Bool :=
   match o.mn with
-  | .setcc _ | .cmovcc _ | .adc | .sbb => true
+  | .setcc _ | .cmovcc _ | .adc | .sbb | .adcx | .adox => true
   | _ => false
 
 /-- Rows the typed machine runs alone: neither control nor flag consumers. -/
 def Op.linear (o : Op) : Bool :=
   match o.mn with
-  | .call | .jmp | .jcc _ | .ret | .setcc _ | .cmovcc _ | .adc | .sbb => false
+  | .call | .jmp | .jcc _ | .ret | .setcc _ | .cmovcc _ | .adc | .sbb | .adcx | .adox => false
   | _ => true
 
 /-! ## Operands -/
