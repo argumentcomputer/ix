@@ -15,9 +15,14 @@
 use crate::system::Program;
 
 /// The formal programs: the name their sources are filed under, and the
-/// type name of their native executor.
-pub const PROGRAMS: [(&str, &str); 3] =
-  [("ixvm", "Ixvm"), ("verifier", "Verifier"), ("aggregation", "Aggregation")];
+/// type name of their native executor. `ixvm_compiled` is optional and only
+/// emitted when `IX_IXVM_COMPILED_ARTIFACT` is set at build time.
+pub const PROGRAMS: [(&str, &str); 4] = [
+  ("ixvm", "Ixvm"),
+  ("verifier", "Verifier"),
+  ("aggregation", "Aggregation"),
+  ("ixvm_compiled", "IxvmCompiled"),
+];
 
 fn hex(bytes: &[u8]) -> String {
   bytes.iter().map(|b| format!("{b:02x}")).collect()

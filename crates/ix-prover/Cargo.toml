@@ -39,6 +39,9 @@ compiled-trace = ["cuda", "native", "formal-generated/cuda", "ixvm/compiled-trac
 # (crates/formal-generated). An executor runs jobs only for a program with
 # exactly its fingerprint; other programs use the interpreter.
 native = ["dep:formal-generated", "formal-generated/executors", "aiur/native"]
+# Optional 4th native executor and (with `compiled-trace`) CUDA trace bundle
+# for a compiled-IxCK (`--ixvm-compiled`) artifact alongside hand-written IxVM.
+ixvm-compiled = ["native", "formal-generated/ixvm-compiled"]
 
 [lints]
 workspace = true

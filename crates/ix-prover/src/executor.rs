@@ -25,6 +25,8 @@ pub(crate) enum Kernel {
   Ixvm,
   Verifier,
   Aggregation,
+  #[cfg(feature = "ixvm-compiled")]
+  IxvmCompiled,
 }
 
 impl Executor {
@@ -50,7 +52,17 @@ impl Executor {
 
   /// Every executor compiled into this build.
   pub(crate) fn available() -> &'static [&'static str] {
-    #[cfg(feature = "native")]
+    #[cfg(all(feature = "native", feature = "ixvm-compiled"))]
+    {
+      &[
+        "interpreter",
+        "native-ixvm",
+        "native-verifier",
+        "native-aggregation",
+        "native-ixvm-compiled",
+      ]
+    }
+    #[cfg(all(feature = "native", not(feature = "ixvm-compiled")))]
     {
       &["interpreter", "native-ixvm", "native-verifier", "native-aggregation"]
     }
@@ -81,6 +93,8 @@ impl Executor {
       Self::Native(Kernel::Verifier) => "native-verifier",
       #[cfg(feature = "native")]
       Self::Native(Kernel::Aggregation) => "native-aggregation",
+      #[cfg(all(feature = "native", feature = "ixvm-compiled"))]
+      Self::Native(Kernel::IxvmCompiled) => "native-ixvm-compiled",
     }
   }
 
@@ -134,13 +148,17 @@ impl Kernel {
   fn matching(program: &crate::Program) -> Option<Self> {
     use aiur::native::Kernel as _;
     let fingerprint = program.native_fingerprint();
-    [
+    let candidates: &[(&str, Self)] = &[
       (formal_generated::Ixvm::FINGERPRINT, Self::Ixvm),
       (formal_generated::Verifier::FINGERPRINT, Self::Verifier),
       (formal_generated::Aggregation::FINGERPRINT, Self::Aggregation),
-    ]
-    .into_iter()
-    .find_map(|(k, kernel)| (k == fingerprint).then_some(kernel))
+      #[cfg(feature = "ixvm-compiled")]
+      (formal_generated::IxvmCompiled::FINGERPRINT, Self::IxvmCompiled),
+    ];
+    candidates
+      .iter()
+      .copied()
+      .find_map(|(k, kernel)| (k == fingerprint).then_some(kernel))
   }
 
   fn execute(
@@ -168,6 +186,10 @@ impl Kernel {
       },
       Self::Aggregation => {
         run::<formal_generated::Aggregation>(hints, entry, args, reservation)
+      },
+      #[cfg(feature = "ixvm-compiled")]
+      Self::IxvmCompiled => {
+        run::<formal_generated::IxvmCompiled>(hints, entry, args, reservation)
       },
     }
   }
@@ -198,6 +220,14 @@ impl Kernel {
         run::<formal_generated::Verifier>(hints, entry, args, plan, reservation)
       },
       Self::Aggregation => run::<formal_generated::Aggregation>(
+        hints,
+        entry,
+        args,
+        plan,
+        reservation,
+      ),
+      #[cfg(feature = "ixvm-compiled")]
+      Self::IxvmCompiled => run::<formal_generated::IxvmCompiled>(
         hints,
         entry,
         args,

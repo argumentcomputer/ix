@@ -7,13 +7,24 @@ fn main() {
   if std::env::var_os("CARGO_FEATURE_EXECUTORS").is_none() {
     return;
   }
-  for var in ["IX_AIUR_ARTIFACT", "IX_VERIFIER_ARTIFACT", "IX_AGGR_ARTIFACT"] {
+  for var in [
+    "IX_AIUR_ARTIFACT",
+    "IX_VERIFIER_ARTIFACT",
+    "IX_AGGR_ARTIFACT",
+    "IX_IXVM_COMPILED_ARTIFACT",
+  ] {
     println!("cargo:rerun-if-env-changed={var}");
   }
   let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("../../.lake/build/formal-generated");
   println!("cargo:rerun-if-changed={}", directory.join("inputs").display());
-  for name in ["ixvm", "verifier", "aggregation"] {
+  let with_ixvm_compiled =
+    std::env::var_os("CARGO_FEATURE_IXVM_COMPILED").is_some();
+  let mut names = vec!["ixvm", "verifier", "aggregation"];
+  if with_ixvm_compiled {
+    names.push("ixvm_compiled");
+  }
+  for name in names {
     let path = directory.join("native").join(format!("{name}.rs"));
     println!("cargo:rerun-if-changed={}", path.display());
     assert!(
@@ -24,7 +35,11 @@ fn main() {
   }
   #[cfg(feature = "cuda")]
   {
-    for tag in ["ixvm", "aggregation"] {
+    let mut tags = vec!["ixvm", "aggregation"];
+    if with_ixvm_compiled {
+      tags.push("ixvm_compiled");
+    }
+    for tag in tags {
       let cuda = directory.join("cuda").join(tag);
       assert!(
         cuda.is_dir(),

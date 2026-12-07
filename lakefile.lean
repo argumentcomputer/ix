@@ -85,6 +85,11 @@ def enabled (name : String) : IO Bool :=
 def formalCompiledTraceEnabled : IO Bool :=
   return (← IO.getEnv "IX_FORMAL_COMPILED_TRACE") == some "1"
 
+/-- Whether an optional 4th compiled-IxCK (`--ixvm-compiled`) native/CUDA slot
+is built alongside hand-written IxVM (`IX_IXVM_COMPILED_ARTIFACT`). -/
+def ixvmCompiledArtifactEnabled : IO Bool :=
+  return !((← IO.getEnv "IX_IXVM_COMPILED_ARTIFACT").getD "").isEmpty
+
 /-- Whether the Rust archives are built with CUDA: IX_CUDA, or
 IX_FORMAL_COMPILED_TRACE=1, which implies it. -/
 def cudaEnabled : IO Bool := do
@@ -108,6 +113,8 @@ def cargoFeatures (testFfi : Bool := false) (net : Bool := false) (native : Bool
     features := features.push "native-executors"
     if ← formalCompiledTraceEnabled then
       features := features.push "formal-compiled-trace"
+    if ← ixvmCompiledArtifactEnabled then
+      features := features.push "formal-ixvm-compiled"
   if net && !System.Platform.isOSX then features := features.push "net"
   if testFfi then features := features.push "test-ffi"
   return features
@@ -312,8 +319,10 @@ target formal_generated pkg : FilePath := do
       let aiurTrace ← artifactTrace "IX_AIUR_ARTIFACT"
       let verifierTrace ← artifactTrace "IX_VERIFIER_ARTIFACT"
       let aggrTrace ← artifactTrace "IX_AGGR_ARTIFACT"
+      let ixvmCompiledTrace ← artifactTrace "IX_IXVM_COMPILED_ARTIFACT"
       let envKey := s!"cuda={cuda};compiledTrace={compiledTrace};genCuda={genCuda};" ++
-        s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace}"
+        s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace};" ++
+        s!"ixvmCompiled={ixvmCompiledTrace}"
       return .ofHash (Hash.ofString envKey) s!"formal_generated: {envKey}") fun exe => do
     proc {
       cmd := exe.toString

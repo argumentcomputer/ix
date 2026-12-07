@@ -27,18 +27,22 @@ generated!(ixvm, "/native/ixvm.rs");
 generated!(verifier, "/native/verifier.rs");
 #[cfg(feature = "executors")]
 generated!(aggregation, "/native/aggregation.rs");
+#[cfg(all(feature = "executors", feature = "ixvm-compiled"))]
+generated!(ixvm_compiled, "/native/ixvm_compiled.rs");
 
 #[cfg(feature = "executors")]
 pub use aggregation::Aggregation;
 #[cfg(feature = "executors")]
 pub use ixvm::Ixvm;
+#[cfg(all(feature = "executors", feature = "ixvm-compiled"))]
+pub use ixvm_compiled::IxvmCompiled;
 #[cfg(feature = "executors")]
 pub use verifier::Verifier;
 
-/// The compiled IxVM and aggregation trace writers, registered with
-/// `aiur::trace::stark::compiled::register`. The recursive outer verifier
-/// runs on the tiling2/wide outer prover rather than the multi-stark device
-/// population path, so its bundle is omitted here.
+/// The compiled IxVM, aggregation, and optional compiled-IxCK (`ixvm-compiled`)
+/// trace writers, registered with `aiur::trace::stark::compiled::register`. The
+/// recursive outer verifier runs on the tiling2/wide outer prover rather than
+/// the multi-stark device population path, so its bundle is omitted here.
 #[cfg(feature = "cuda")]
 pub mod cuda {
   macro_rules! bundle {
@@ -52,4 +56,6 @@ pub mod cuda {
 
   bundle!(ixvm, "/cuda/ixvm/bundle.rs");
   bundle!(aggregation, "/cuda/aggregation/bundle.rs");
+  #[cfg(feature = "ixvm-compiled")]
+  bundle!(ixvm_compiled, "/cuda/ixvm_compiled/bundle.rs");
 }

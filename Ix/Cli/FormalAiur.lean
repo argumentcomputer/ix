@@ -919,7 +919,9 @@ def checkExecutor (target : FormalProver.Target) (s : Selected) : IO Unit := do
   let (executor, fingerprint, _) ← s.program.executor
   IO.eprintln s!"[aiur] {name} executor {executor}"
   unless (← FormalProver.executors).contains s!"native-{name}" do return
-  if executor == s!"native-{name}" then return
+  if executor == s!"native-{name}" ||
+      (target == .ixvm && executor == "native-ixvm-compiled") then
+    return
   let message := s!"WARNING: the linked native {name} executor was generated from a different \
     program than {s.path} (native fingerprint {fingerprint}), so it is falling back to the \
     bytecode interpreter. Rebuild `ix` (`lake build ix`) with the matching artifact to use \
@@ -1048,6 +1050,28 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool) 
         let temporary := file.addExtension "tmp"
         IO.FS.writeFile temporary contents
         IO.FS.rename temporary file
+  let compiledIxvmPath? : Option String ← do
+    match ← IO.getEnv "IX_IXVM_COMPILED_ARTIFACT" with
+    | some s => pure (if s.isEmpty then none else some s)
+    | none => pure none
+  if let some path := compiledIxvmPath? then
+    let name := "ixvm_compiled"
+    let selected ← Selected.load registry path
+    let files ← selected.program.codegen name cuda
+    let (executor, fingerprint, _) ← selected.program.executor
+    let bytes := files.foldl (fun n (_, contents) => n + contents.utf8ByteSize) 0
+    IO.println s!"{name} artifact {path}"
+    IO.println s!"{name} native fingerprint {fingerprint}; linked executor {executor}"
+    IO.println s!"{name} generated {files.size} files, {bytes} bytes"
+    for (relative, contents) in files do
+      let file := directory / relative
+      expected := expected.push file
+      let existing ← try pure (some (← IO.FS.readFile file)) catch _ => pure none
+      unless existing == some contents do
+        if let some parent := file.parent then IO.FS.createDirAll parent
+        let temporary := file.addExtension "tmp"
+        IO.FS.writeFile temporary contents
+        IO.FS.rename temporary file
   for sub in #["native", "cuda"] do
     let dir := directory / sub
     if ← dir.isDir then
@@ -1055,6 +1079,9 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool) 
         unless (← entry.isDir) || expected.contains entry do IO.FS.removeFile entry
   let cudaDir := directory / "cuda"
   if !cuda && (← cudaDir.isDir) then IO.FS.removeDirAll cudaDir
+  let compiledCudaDir := cudaDir / "ixvm_compiled"
+  if compiledIxvmPath?.isNone && (← compiledCudaDir.isDir) then
+    IO.FS.removeDirAll compiledCudaDir
 
 structure HostOptions where
   rows : Nat := 0

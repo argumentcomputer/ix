@@ -51,9 +51,12 @@ cuda = ["aiur/cuda", "ix-proof-compression/cuda", "ix-prover/cuda", "stark-shrin
 # formal programs into .lake/build/formal-generated. Without it the formal
 # prover runs every job on the interpreter, which produces identical records.
 native-executors = ["ix-prover/native"]
-# Also the generated compiled CUDA trace writers for formal IxVM; needs nvcc
-# and sources generated for a CUDA build.
+# Also the generated compiled CUDA trace writers for formal IxVM and
+# aggregation; needs nvcc and sources generated for a CUDA build.
 formal-compiled-trace = ["cuda", "native-executors", "ix-prover/compiled-trace"]
+# Optional 4th native executor (and CUDA trace bundle when combined with
+# `formal-compiled-trace`) for a `--ixvm-compiled` artifact alongside IxVM.
+formal-ixvm-compiled = ["native-executors", "ix-prover/ixvm-compiled"]
 cuda-trace-codegen = ["cuda"]
 test-ffi = []
 net = ["tokio", "iroh", "n0-error", "getrandom", "bincode"]

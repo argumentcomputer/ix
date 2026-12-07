@@ -12,6 +12,9 @@ description = "Generated native executors and CUDA trace writers of the formal A
 [features]
 # The native executors, from `.lake/build/formal-generated/native`.
 executors = []
+# Optional 4th slot for a compiled-IxCK (`--ixvm-compiled`) artifact generated
+# when `IX_IXVM_COMPILED_ARTIFACT` is set at build time.
+ixvm-compiled = ["executors"]
 # Also the compiled CUDA trace writers, from
 # `.lake/build/formal-generated/cuda`, compiled with nvcc.
 cuda = ["executors", "aiur/cuda", "multi-stark/cuda", "dep:aiur-tracegen"]
