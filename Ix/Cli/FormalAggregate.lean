@@ -108,10 +108,23 @@ private structure AdmittedCompiledIxvm where
 
 /-- Fail-closed host guard for compiled-IxVM aggregation: `MultiStark::ix_aggr` only
 enforces `MAX_BATCH_ROWS = 2^39` on `kind = 0` child proofs, so an artifact
-must satisfy `checkStaticHfuelParametric` at `2^39` (`pin.staticHfuelAt2_39Ok`)
-regardless of its pinned `row_cap`. Fails closed unless `--allow-uncertified-ixvm`
+must carry an authenticated pin (`pin.pinAuthenticated = true`, verified via
+`--ixvm-compiled-pin-digest`) and satisfy `checkStaticHfuelParametric` at `2^39`
+(`pin.staticHfuelAt2_39Ok`) regardless of its pinned `row_cap`. Fails closed
+unless `--allow-uncertified-ixvm` (or `--dev-keys` for an unauthenticated pin)
 is explicitly passed (in which case marks `aggrUncertified := true`). -/
-def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool) : IO Bool := do
+def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool)
+    (allowDevKeys : Bool := false) : IO Bool := do
+  if !pin.pinAuthenticated then
+    unless allowUncertified || allowDevKeys do
+      throw (IO.userError s!"compiled IxVM aggregation refused (S8-04): pin file {pin.pinPath} \
+        is unauthenticated (unsigned .ixa.pin.json metadata cannot certify MultiStark::ix_aggr's \
+        2^39 child row limit; pass --ixvm-compiled-pin-digest <64-hex>, or \
+        --allow-uncertified-ixvm / --dev-keys to explicitly opt in as uncertified)")
+    IO.eprintln s!"[aiur] WARNING: compiled IxVM pin {pin.pinPath} has no \
+      --ixvm-compiled-pin-digest (--allow-uncertified-ixvm / --dev-keys); MultiStark::ix_aggr's \
+      2^39 child row/hfuel bound is unauthenticated; no compiled-IxVM soundness theorem covers it"
+    return true
   if pin.staticHfuelAt2_39Ok then
     return false
   unless allowUncertified do
@@ -125,14 +138,14 @@ def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool)
   return true
 
 /-- Fail-closed S8-04 host guard on an optional `CompiledIxvmPin` for compiled-IxVM aggregation:
-when `pin? = some pin`, delegates to `checkAggregatorRowCapHfuel pin allowUncertified`; when
-`pin? = none`, fails closed unless `allowUncertified = true` (in which case it warns and returns
+when `pin? = some pin`, delegates to `checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys`;
+when `pin? = none`, fails closed unless `allowUncertified = true` (in which case it warns and returns
 `aggrUncertified := true`), because `tools/formal-aiur.keys` carries no `row_cap` / `fuel_erase_min`
 metadata to certify `MultiStark::ix_aggr`'s `2^39` child row budget. -/
-def checkAggregatorRowCapHfuelOpt (pin? : Option CompiledIxvmPin) (allowUncertified : Bool) :
-    IO Bool := do
+def checkAggregatorRowCapHfuelOpt (pin? : Option CompiledIxvmPin) (allowUncertified : Bool)
+    (allowDevKeys : Bool := false) : IO Bool := do
   match pin? with
-  | some pin => checkAggregatorRowCapHfuel pin allowUncertified
+  | some pin => checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys
   | none =>
     unless allowUncertified do
       throw (IO.userError "compiled IxVM aggregation refused (S8-04): missing --ixvm-compiled-pin \
@@ -169,7 +182,7 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
       was supplied (unsigned .ixa.pin.json metadata alone is not a trust anchor; pass an explicit \
       digest pin or --dev-keys for unpinned development verification)")
   let (ixvmPath, pin) ← FormalAiur.admitCompiledIxvmArtifact p compiledPath
-  let aggrUncertified ← checkAggregatorRowCapHfuel pin allowUncertified
+  let aggrUncertified ← checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys
   FormalAiur.checkCompiledVkConsistency explicitVk? pin.vkBlake3?
   let expectedEntry? ← FormalAiur.resolveCompiledEntryIndex p pin.entryIndex?
   let registry ← FormalProver.Registry.new
@@ -179,7 +192,8 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
   let (ixvmKey, ixvmIndex, ixvmChannel) ← ixvmSystem.identity false
   FormalAiur.checkCompiledIxvmIdentity pin explicitPkg? explicitVk? expectedEntry? allowDevKeys
     ixvmKey ixvmIndex ixvmChannel
-  let uncertified := allowUncertified || !(pin.certifiedOk && hasAuthoritativePin) || aggrUncertified
+  let uncertified := allowUncertified || allowDevKeys ||
+    !(pin.certifiedOk && pin.pinAuthenticated && hasAuthoritativePin) || aggrUncertified
   return (registry, {
     selected := ixvmSelected
     system := ixvmSystem
@@ -229,16 +243,17 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         throw (IO.userError s!"unexpected formal call namespace: expected \
           {Aiur.functionChannel.n}, got {ixvmChannel}")
       let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
-      let aggrUncertified ← checkAggregatorRowCapHfuelOpt pin? allowUncertified
+      let allowDevKeys := p.hasFlag "dev-keys"
+      let aggrUncertified ← checkAggregatorRowCapHfuelOpt pin? allowUncertified allowDevKeys
       let (aggrKey, aggrIndex, aggrChannel) ← FormalAiur.loadPinnedVk p .aggregation
       unless aggrChannel == Aiur.functionChannel.n do
         throw (IO.userError s!"unexpected formal call namespace: expected \
           {Aiur.functionChannel.n}, got {aggrChannel}")
       let explicitVk? ← FormalAiur.resolveExplicitCompiledVkDigest p
-      let allowDevKeys := p.hasFlag "dev-keys"
+      let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
       let allowed ← FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey ixvmIndex aggrKey aggrIndex
-        (explicitVkDigest? := explicitVk?) (explicitEntry? := some ixvmIndex)
-        (allowDevKeys := allowDevKeys)
+        (explicitVkDigest? := explicitVk?) (explicitEntry? := cliEntry?)
+        (allowDevKeys := allowDevKeys) (allowUnpinnedEntry := allowUncertified)
       return { aggr := { key := aggrKey, index := aggrIndex }, allowed, aggrSystem? := none,
                compiledIxvm := true, uncertified := !certified || aggrUncertified }
     if FormalAiur.productionSelected p .ixvm then
@@ -247,9 +262,10 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         throw (IO.userError s!"unexpected formal call namespace: expected \
           {Aiur.functionChannel.n}, got {ixvmChannel}")
       let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
-      let aggrUncertified ← checkAggregatorRowCapHfuelOpt pin? allowUncertified
-      let explicitVk? ← FormalAiur.resolveExplicitCompiledVkDigest p
       let allowDevKeys := p.hasFlag "dev-keys"
+      let aggrUncertified ← checkAggregatorRowCapHfuelOpt pin? allowUncertified allowDevKeys
+      let explicitVk? ← FormalAiur.resolveExplicitCompiledVkDigest p
+      let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
       let registry ← FormalProver.Registry.new
       if fixed then
         let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
@@ -263,15 +279,15 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         let baked ← aggrSelected.program.fixedIxvmKey
         let allowed ← FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr ixvmKey ixvmIndex
           aggr.key aggr.index baked (artifactDigest? := none)
-          (explicitVkDigest? := explicitVk?) (explicitEntry? := some ixvmIndex)
-          (allowDevKeys := allowDevKeys)
+          (explicitVkDigest? := explicitVk?) (explicitEntry? := cliEntry?)
+          (allowDevKeys := allowDevKeys) (allowUnpinnedEntry := allowUncertified)
         return { aggr, allowed, aggrSystem? := some aggrSystem,
                  compiledIxvm := true, uncertified := !certified || aggrUncertified,
                  fixedIxvmVk := true }
       let (_, aggrSystem, aggr) ← aggrIdentity p registry
       let allowed ← FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey ixvmIndex aggr.key aggr.index
-        (explicitVkDigest? := explicitVk?) (explicitEntry? := some ixvmIndex)
-        (allowDevKeys := allowDevKeys)
+        (explicitVkDigest? := explicitVk?) (explicitEntry? := cliEntry?)
+        (allowDevKeys := allowDevKeys) (allowUnpinnedEntry := allowUncertified)
       return { aggr, allowed, aggrSystem? := some aggrSystem,
                compiledIxvm := true, uncertified := !certified || aggrUncertified }
     let (registry, c) ← admitCompiledIxvmSystem p
@@ -854,6 +870,33 @@ def parseWideHop1PinFromBanner (banner : String) : Except String (ByteArray × N
   | _ =>
     throw "duplicate Hop-1 Pin metadata in 2-hop wide outer verifier report"
 
+/-- Parse the derived wide outer entry line (`  Outer Ent : chan=1 fn=<u64>`)
+emitted by `AiurShrinkVerifyReport::banner` for wide (`compiled-trace-v1` / `lean-wide-v1`)
+outer proofs so Lean's `BatchVerifier.checkOuter` verifies `c[1] == expectedEntry` via
+`OuterCompact.outerClaimOkWideWithEntry`. Fails closed if missing, duplicated, or malformed. -/
+def parseWideOuterEntryFromBanner (banner : String) : Except String Nat := do
+  let pfx := "  Outer Ent : "
+  let matches_ := (banner.splitOn "\n").filter (·.startsWith pfx)
+  match matches_ with
+  | [line] =>
+    let rest := (line.drop pfx.length).trimAscii.toString
+    match rest.splitOn " " with
+    | [chanField, fnField] =>
+      unless chanField == "chan=1" && fnField.startsWith "fn=" do
+        throw s!"malformed Outer Ent fields in outer verifier report: '{rest}'"
+      let fnStr := (fnField.drop 3).toString
+      let some entryFn := fnStr.toNat?
+        | throw s!"malformed Outer Ent entry_fn_index '{fnStr}'"
+      unless entryFn < goldilocksOrder do
+        throw s!"Outer Ent entry_fn_index {entryFn} reaches Goldilocks modulus"
+      return entryFn
+    | _ =>
+      throw s!"malformed Outer Ent line in outer verifier report: '{line}'"
+  | [] =>
+    throw "missing Outer Ent metadata in wide outer verifier report"
+  | _ =>
+    throw "duplicate Outer Ent metadata in wide outer verifier report"
+
 /-- Independently verify a raw Endpoint 1 `IXSTARK6\0` v3 shrunk STARK envelope against raw
 claim bytes `outClaimBytes` (`Ix.Claim.ser` of a `CheckEnv`/`Catalog` claim, or raw
 `--dynamic-claim` bytes) and `vctx?`, running both the Rust outer verifier and (in default
@@ -903,9 +946,10 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       let expectedOuterVkDigest ← IO.ofExcept <|
         checkOuterInputPin s!"shrunk STARK proof {label}" "outer-vk" "outer-vk-digest"
           outerVkBytes storeVkAddr? ((p.flag? "outer-vk-digest").map (·.as! String)) devKeys
-      let _ ← IO.ofExcept <|
+      let expectedOuterMetaDigest ← IO.ofExcept <|
         checkOuterInputPin s!"shrunk STARK proof {label}" "outer-meta" "outer-meta-digest"
-          metaBytes storeMetaAddr? ((p.flag? "outer-meta-digest").map (·.as! String)) devKeys
+          metaBytes storeMetaAddr? ((p.flag? "outer-meta-digest").map (·.as! String))
+          (devKeys && expectedOuterVkDigest.isEmpty)
       let some metaJson := String.fromUTF8? metaBytes
         | throw (IO.userError s!"shrunk STARK proof {label}: --outer-meta is not valid UTF-8")
       let tiling2Meta ← IO.ofExcept (StarkShrinker.parseTiling2PinnedMeta metaJson)
@@ -914,7 +958,8 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
           --outer-meta supplies {tiling2Meta.hopPins.length} hop_pins (expected {hops - 1})")
       unless devKeys do StarkShrinker.noteIgnoredDevVariables
       let raw ← StarkShrinker.verifyAiurTiling2PinnedInputsRaw outerVkBytes expectedOuterVkDigest
-        metaJson proofBytes expectedInnerVk expectedClaim StarkShrinker.pinText devKeys
+        metaJson expectedOuterMetaDigest proofBytes expectedInnerVk expectedClaim
+        StarkShrinker.pinText devKeys
       pure (raw, some tiling2Meta, some outerVkBytes)
     | .compiledTraceV1 | .leanWideV1 => do
       for flag in #["outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"] do
@@ -957,8 +1002,13 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       IO.ofExcept (chainWideHop1Statement hop1Vk hop1Chan hop1Fn expectedInnerVk expectedClaim)
     else
       pure (expectedInnerVk, expectedClaim)
+  let expectedWideEntry? ←
+    if lowering == .compiledTraceV1 || lowering == .leanWideV1 then
+      some <$> IO.ofExcept (parseWideOuterEntryFromBanner banner)
+    else
+      pure none
   BatchVerifier.checkOuter s!"shrunk STARK proof {label}" outer.zk outer.profile outer.key
-    outer.claims outer.proof outer.fixed checkInnerVk checkClaim tiling2Meta?
+    outer.claims outer.proof outer.fixed checkInnerVk checkClaim tiling2Meta? expectedWideEntry?
   IO.println s!"ok: shrunk Fp^3 STARK proof {label} verifies claim {Address.blake3 outClaimBytes}"
   IO.println banner
   IO.println (BatchVerifier.outerNoticeFor (← BatchVerifier.modeRef.get) outer.zk devKeys)

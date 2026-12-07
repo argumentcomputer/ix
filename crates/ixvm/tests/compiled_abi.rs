@@ -701,6 +701,10 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
     "max_expand_depth": 2u64,
     "bind_slope": 0u64,
     "bind_slack": 0u64,
+    "ptr_slope": 0u64,
+    "ptr_slack": 0u64,
+    "rom_depth": 0u64,
+    "u32_d": 0u64,
     "vectorized": false,
     "vectorized_count": 0,
   });
@@ -927,6 +931,10 @@ fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
       "max_expand_depth": 2u64,
       "bind_slope": 0u64,
       "bind_slack": 0u64,
+      "ptr_slope": 0u64,
+      "ptr_slack": 0u64,
+      "rom_depth": 0u64,
+      "u32_d": 0u64,
       "vectorized": false,
       "vectorized_count": 0,
     })

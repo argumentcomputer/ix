@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import IxCCAiur.Compression.WireBridge.Batch
 import CertiFriProofs.P3.EncodingInjective
 
@@ -111,7 +111,7 @@ theorem v6MerkleCompress_eq (a b : DigestBytes) :
   rw [v6MerkleCompress_toP3]
   have ha := validDigestBytes_digestBytesOf (digestBytesToP3 a)
   have hb := validDigestBytes_digestBytesOf (digestBytesToP3 b)
-  obtain ⟨hv, -, hbytes⟩ := v6MerkleCompress_eq_pure ha hb
+  obtain ⟨hv, -, hbytes⟩ := v6MerkleCompress_eq_p3 ha hb
   rw [digestBytesToP3_digestBytesOf, digestBytesToP3_digestBytesOf] at hbytes
   exact eq_digestBytesOf_of_bytes hv hbytes
 
@@ -245,9 +245,9 @@ theorem v6MerkleLeafHashChecked_eq {rows : U64ListList} {xs : List Goldilocks}
     rw [← length_byteListToUInt8List, hbytes, Encoding.rowBytes_toList, List.length_flatMap]
     simp only [Encoding.elemBytes_length, List.map_const', List.sum_replicate, smul_eq_mul]
     omega
-  obtain ⟨hok, hvd, hdig⟩ := v6MerkleLeafHashChecked_eq_pure hvalid hblen
+  obtain ⟨hok, hvd, hdig⟩ := v6MerkleLeafHashChecked_eq_multiStark hvalid hblen
   refine ⟨hok.mpr hcan, eq_digestBytesOf_of_bytes hvd ?_⟩
-  rw [hdig, hbytes, digestDeriveKey_bridge]
+  rw [hdig, hbytes]
   show _ = ((baseHasherSep .v6Batch).hashRows xs.toArray).toBytes.data.toList
   rw [Ix.Cert.MultiStark.baseHasherSep_hashRows_eq_pure .v6Batch xs.toArray]
   rfl

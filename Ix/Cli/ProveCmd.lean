@@ -79,6 +79,7 @@ def proveCmd : Cli.Cmd := `[Cli|
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
     "ixvm-compiled" : String; "Use a certified IxCCAiur-compiled IxVM `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed."
     "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`)."
+    "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes (or IX_IXVM_COMPILED_PIN_DIGEST)."
     "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
     "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST)."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin)."

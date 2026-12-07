@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.Aggr.ShapesRep
 
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import IxVMRefinement.Core.Rep
 import Ix.Cert.MultiStarkSource.Blake3
 import Ix.Cert.MultiStarkSource.Lookup

@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import IxCCAiur.Compression.WireBridge.Lists
 
 /-! # One authentication path per query of an accepted MMCS opening (`WireBridge.MmcsPath`)

@@ -707,7 +707,7 @@ theorem verifyShard_canonical {sys : SysKey} {header : ShardHeader} {shard : Nat
     (htr : ∀ c, sys.prepCommit = .someCommit c → rankedCount sys.prepIndices ≠ 0)
     (hok : (verifyShardWithFloor 1 sys header shard proof input lch fch z0 pins).ok = 1) :
     HeaderOk header ∧ ShardOk proof := by
-  have hsa := verifyShard_sound (sys := sys) (header := header) (shard := shard) (proof := proof)
+  have hsa := verifyShard_core_sound (sys := sys) (header := header) (shard := shard) (proof := proof)
     (input := input) (lch := lch) (fch := fch) (z0 := z0) (pins := pins) hok
   have hbits := bitsOk_of_allBits _ hsa.active_bits
   have hpcs := hsa.pcs_accepted

@@ -220,6 +220,7 @@ from compact pinned outer VK bytes and JSON claim-shape/hop-pin metadata, gated 
 opaque verifyAiurTiling2PinnedRaw
   (outerVkBytes expectedOuterVkDigest : @& ByteArray)
   (metaJson : @& String)
+  (expectedOuterMetaDigest : @& ByteArray)
   (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
   (pins : @& String) (devKeys : Bool) : IO String
 
@@ -230,6 +231,7 @@ opaque verifyAiurTiling2PinnedRaw
 opaque verifyAiurTiling2PinnedInputsRaw
   (outerVkBytes expectedOuterVkDigest : @& ByteArray)
   (metaJson : @& String)
+  (expectedOuterMetaDigest : @& ByteArray)
   (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
   (pins : @& String) (devKeys : Bool) : IO ByteArray
 

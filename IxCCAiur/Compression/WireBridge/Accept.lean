@@ -61,8 +61,8 @@ theorem verifyRootBytesWithFloor_assertClaims
 theorem verifyBatchWithFloor_claims {sys : SysKey} {batch : StarkWire.BatchProof}
     (h : (verifyBatchWithFloor 1 sys batch).ok ≠ 0) :
     (verifyBatchWithFloor 1 sys batch).claims = CompressWrapPure.batchClaims batch.headers :=
-  (CompressWrapSpec.verifyBatch_sound
-    ((CompressWrapSpec.verifyBatchWithFloor_ok_zero_or_one 1 sys batch).resolve_left h)).claims_eq
+  CompressWrapSpec.verifyBatch_claims_eq
+    ((CompressWrapSpec.verifyBatchWithFloor_ok_zero_or_one 1 sys batch).resolve_left h)
 
 /-- **An accepted mirror batch**: between `1` and `65536` shards, one proof per header, its
 challenges drawn, its messages' lookup sum defined, and every shard accepted from them. -/

@@ -253,6 +253,37 @@ def outerClaimOkWide (claims innerVk stmt : ByteArray) : Bool :=
           digestWords innerVk ++ digestWords stmt
     | _ => false
 
+/-- Entry-index-pinned single-claim wide outer claim check (`MultiStark::verify_multi_stark_proof` /
+`FixedHop::verify_pinned`): strictly 18 words with call channel word `0` equal to `1`
+(`Aiur.functionChannel.n`), entry function index word `1` equal to `expectedEntry`, and public
+arguments (words `2` to `17`) matching `digestWords innerVk ++ digestWords stmt`. -/
+def outerClaimOkWideWithEntry (expectedEntry : Nat) (claims innerVk stmt : ByteArray) : Bool :=
+  innerVk.size == 32 && stmt.size == 32 &&
+    match CertiFri.P3.Wire.decodeClaims claims with
+    | some #[c] =>
+      c.size == 18 &&
+        ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
+        ((c.getD 1 (Goldilocks.ofNat 0)).val.toNat == expectedEntry) &&
+        ((c.extract 2 18).toList.map fun x => x.val.toNat) ==
+          digestWords innerVk ++ digestWords stmt
+    | _ => false
+
+/-- Entry-index-pinned single-claim wide `CompressWrap::verify_root` / `FixedHop::verify_root`
+outer claim check: strictly 18 words with call channel word `0` equal to `1`, entry function
+index word `1` equal to `expectedEntry`, and public arguments (words `2` to `17`) matching
+`compressWrapStatementArgs innerVk stmt`. -/
+def outerClaimOkWideCompressWrapWithEntry (expectedEntry : Nat)
+    (claims innerVk stmt : ByteArray) : Bool :=
+  innerVk.size == 32 && stmt.size == 32 &&
+    match CertiFri.P3.Wire.decodeClaims claims with
+    | some #[c] =>
+      c.size == 18 &&
+        ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
+        ((c.getD 1 (Goldilocks.ofNat 0)).val.toNat == expectedEntry) &&
+        ((c.extract 2 18).toList.map fun x => x.val.toNat) ==
+          compressWrapStatementArgs innerVk stmt
+    | _ => false
+
 /-- Extract concatenated payload words from a chunked `LeanTiling2V1` multi-claim
 (e.g. 3 chunks of width `W = 8`: `[bus_code_c, root_key, chunk_words...]`). Every chunk must
 have uniform width `w ≥ 4`, nonzero pairwise-distinct `bus_code`s in slot 0, and identical
@@ -795,6 +826,105 @@ theorem outerClaimOkWide_spec {claims innerVk stmt : ByteArray}
       | cons _ _ =>
         rw [hdec] at hm
         exact absurd hm Bool.false_ne_true
+
+/-- **Specification of `outerClaimOkWideWithEntry`**: characterizes entry-index-pinned
+single-claim wide outer claims (strictly 18 words, call channel word `0` equal to `1`,
+entry function index word `1` equal to `expectedEntry`, words `2..17` equal to
+`digestWords innerVk ++ digestWords stmt`). -/
+theorem outerClaimOkWideWithEntry_spec {expectedEntry : Nat} {claims innerVk stmt : ByteArray}
+    (h : outerClaimOkWideWithEntry expectedEntry claims innerVk stmt = true) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    ∃ c, CertiFri.P3.Wire.decodeClaims claims = some #[c] ∧
+      c.size = 18 ∧
+      (c.getD 0 (Goldilocks.ofNat 0)).val.toNat = 1 ∧
+      (c.getD 1 (Goldilocks.ofNat 0)).val.toNat = expectedEntry ∧
+      ((c.extract 2 18).toList.map fun x => x.val.toNat) =
+        digestWords innerVk ++ digestWords stmt := by
+  unfold outerClaimOkWideWithEntry at h
+  rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at h
+  obtain ⟨⟨hvk, hst⟩, hm⟩ := h
+  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  | none =>
+    rw [hdec] at hm
+    exact absurd hm Bool.false_ne_true
+  | some cs =>
+    rcases cs with ⟨l⟩
+    cases l with
+    | nil =>
+      rw [hdec] at hm
+      exact absurd hm Bool.false_ne_true
+    | cons c rest =>
+      cases rest with
+      | nil =>
+        rw [hdec] at hm
+        change (c.size == 18 &&
+          ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
+          ((c.getD 1 (Goldilocks.ofNat 0)).val.toNat == expectedEntry) &&
+          ((c.extract 2 18).toList.map fun x => x.val.toNat) ==
+            digestWords innerVk ++ digestWords stmt) = true at hm
+        simp only [Bool.and_eq_true, beq_iff_eq] at hm
+        exact ⟨hvk, hst, c, rfl, hm.1.1.1, hm.1.1.2, hm.1.2, hm.2⟩
+      | cons _ _ =>
+        rw [hdec] at hm
+        exact absurd hm Bool.false_ne_true
+
+/-- **Specification of `outerClaimOkWideCompressWrapWithEntry`**: characterizes entry-index-pinned
+single-claim wide `CompressWrap::verify_root` outer claims (strictly 18 words, call channel word
+`0` equal to `1`, entry function index word `1` equal to `expectedEntry`, words `2..17` equal to
+`compressWrapStatementArgs innerVk stmt`). -/
+theorem outerClaimOkWideCompressWrapWithEntry_spec {expectedEntry : Nat}
+    {claims innerVk stmt : ByteArray}
+    (h : outerClaimOkWideCompressWrapWithEntry expectedEntry claims innerVk stmt = true) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    ∃ c, CertiFri.P3.Wire.decodeClaims claims = some #[c] ∧
+      c.size = 18 ∧
+      (c.getD 0 (Goldilocks.ofNat 0)).val.toNat = 1 ∧
+      (c.getD 1 (Goldilocks.ofNat 0)).val.toNat = expectedEntry ∧
+      ((c.extract 2 18).toList.map fun x => x.val.toNat) =
+        compressWrapStatementArgs innerVk stmt := by
+  unfold outerClaimOkWideCompressWrapWithEntry at h
+  rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at h
+  obtain ⟨⟨hvk, hst⟩, hm⟩ := h
+  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  | none =>
+    rw [hdec] at hm
+    exact absurd hm Bool.false_ne_true
+  | some cs =>
+    rcases cs with ⟨l⟩
+    cases l with
+    | nil =>
+      rw [hdec] at hm
+      exact absurd hm Bool.false_ne_true
+    | cons c rest =>
+      cases rest with
+      | nil =>
+        rw [hdec] at hm
+        change (c.size == 18 &&
+          ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
+          ((c.getD 1 (Goldilocks.ofNat 0)).val.toNat == expectedEntry) &&
+          ((c.extract 2 18).toList.map fun x => x.val.toNat) ==
+            compressWrapStatementArgs innerVk stmt) = true at hm
+        simp only [Bool.and_eq_true, beq_iff_eq] at hm
+        exact ⟨hvk, hst, c, rfl, hm.1.1.1, hm.1.1.2, hm.1.2, hm.2⟩
+      | cons _ _ =>
+        rw [hdec] at hm
+        exact absurd hm Bool.false_ne_true
+
+/-- Every claim accepted by `outerClaimOkWideWithEntry` is also accepted by `outerClaimOkWide`. -/
+theorem outerClaimOkWide_of_outerClaimOkWideWithEntry {expectedEntry : Nat}
+    {claims innerVk stmt : ByteArray}
+    (h : outerClaimOkWideWithEntry expectedEntry claims innerVk stmt = true) :
+    outerClaimOkWide claims innerVk stmt = true := by
+  obtain ⟨hvk, hst, c, hdec, hsz, h0, -, hargs⟩ := outerClaimOkWideWithEntry_spec h
+  unfold outerClaimOkWide
+  rw [hdec]
+  change (innerVk.size == 32 && stmt.size == 32 &&
+    ((c.size == 18 || c.size == 19) &&
+      ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
+      ((c.extract 2 18).toList.map fun x => x.val.toNat) ==
+        digestWords innerVk ++ digestWords stmt)) = true
+  rw [hvk, hst, hsz, h0, hargs]
+  simp
 
 /-- **Specification of `tiling2ChunkedPayloadWords`**: characterizes `2..=4`-row uniform-width
 (`≥ 4`) chunked narrow claims with nonzero distinct `bus_code`s and consistent `root_key`. -/

@@ -1978,7 +1978,7 @@ theorem idxKeyLookup_buildRefKeysTreeWith (rt : WRoleTable) (mk : AddrModelTrie)
 private theorem convertRootUnannotFallback_ref_nil (conv : ConvCtx) (sharing : List WExpr)
     {rIdx : Nat} {k : Key .anon} (hRef : idxKeyLookup conv.refKeysTree rIdx = some k) :
     convertRootUnannotFallback conv sharing (.ref rIdx .nil) = .okUnannot (.const k []) := by
-  obtain ⟨f, hf⟩ : ∃ f, wExprDepthFuel = f + 1 := ⟨36028797018963967, rfl⟩
+  obtain ⟨f, hf⟩ : ∃ f, wExprDepthFuel = f + 1 := ⟨wExprDepthFuel - 1, by unfold wExprDepthFuel; omega⟩
   unfold convertRootUnannotFallback
   dsimp only
   rw [hf]
@@ -1991,7 +1991,7 @@ private theorem convertRootSlotCtx_ref_nil_cases (rctx : RootConvCtx) (rootIdx r
     (hRef : idxKeyLookup rctx.actx.conv.refKeysTree rIdx = some k) :
     convertRootSlotCtx rctx rootIdx (.ref rIdx .nil) = .okPre (.const k []) ∨
     convertRootSlotCtx rctx rootIdx (.ref rIdx .nil) = .okUnannot (.const k []) := by
-  obtain ⟨f, hf⟩ : ∃ f, wExprDepthFuel = f + 1 := ⟨36028797018963967, rfl⟩
+  obtain ⟨f, hf⟩ : ∃ f, wExprDepthFuel = f + 1 := ⟨wExprDepthFuel - 1, by unfold wExprDepthFuel; omega⟩
   unfold convertRootSlotCtx
   cases lookupBinderTree rctx.rootTree rootIdx 0 with
   | none =>

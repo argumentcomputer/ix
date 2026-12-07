@@ -355,7 +355,7 @@ theorem proofLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks D
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active) (ζ z0 : GoldilocksExt3) :
     proofLayoutOk (claimShape (openingClaimsPinned sys P ζ z0 pins)) P.openingProof = true := by
-  have hsa := verifyShard_sound (show (verifyShard m header shard p input lch fch z0m pinsM).ok = 1
+  have hsa := verifyShard_core_sound (show (verifyShard m header shard p input lch fch z0m pinsM).ok = 1
     from hok)
   have hacc : (shardPcsArgs m p input shard z0m pinsM).Accepts := hsa.pcs_accepted.raw_accepted
   obtain ⟨hsc, hsp, -⟩ := verifyShard_select hok

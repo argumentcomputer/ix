@@ -203,11 +203,15 @@ def checkOuterClaim : IO (Array String) := do
   let ok := OuterCompact.outerClaimOk claims innerVk stmt
   let other := OuterCompact.outerClaimOk claims innerVk (stmt.set! 0 0)
   let okCompatDirect := Ix.Cli.BatchVerifierLean.outerClaimOkCompat claims innerVk stmt
+  let okEntryDirect := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry 7 claims innerVk stmt
+  let badEntryDirect := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry 8 claims innerVk stmt
   -- 1-hop wide `CompressWrap::verify_root`
   let cwWords := [1, 9] ++ OuterCompact.compressWrapStatementArgs innerVk stmt
   let cwClaims := cwWords.foldl (fun b w => b ++ u64le w) (u64le 1 ++ u64le cwWords.length)
   let okCwWide := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwClaims innerVk stmt
   let badCwWide := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwClaims innerVk (stmt.set! 0 0)
+  let okEntryCw := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry 9 cwClaims innerVk stmt
+  let badEntryCw := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry 10 cwClaims innerVk stmt
   -- 1-hop chunked W=8 `CompressWrap::verify_root`
   let specW8 : OuterCompact.Tiling2ClaimSpec := {
     shardWidth := 8
@@ -245,7 +249,8 @@ def checkOuterClaim : IO (Array String) := do
   let bad8Hop := Ix.Cli.BatchVerifierLean.outerClaimOkTiling2CheckedAdapter bvMeta8 claims8 innerVk (stmt.set! 0 0)
   IO.println s!"[fixed-tables] outer claim check: direct {ok}/{!other}/{okCompatDirect}, \
     cwWide {okCwWide}/{!badCwWide}, cwChunk {okCwChunk}/{!badCwChunk}, 8hop {ok8Hop}/{!bad8Hop}"
-  return if ok && !other && okCompatDirect && okCwWide && !badCwWide && okCwChunk && !badCwChunk &&
+  return if ok && !other && okCompatDirect && okEntryDirect && !badEntryDirect &&
+      okCwWide && !badCwWide && okEntryCw && !badEntryCw && okCwChunk && !badCwChunk &&
       ok8Hop && !bad8Hop then #[]
     else #["the outer claim check does not bind the digests"]
 

@@ -1639,6 +1639,10 @@ pub struct AiurShrinkVerifyReport {
   /// Derived Hop-1 pin for 2-hop wide (`compiled-trace-v1` / `lean-wide-v1`)
   /// envelopes (`None` for 1-hop and `lean-tiling2-v1` envelopes).
   pub hop1_pin: Option<Hop1Pin>,
+  /// Derived outer entry function index (word 1 of the wide 18-word claim,
+  /// `None` for `lean-tiling2-v1` envelopes or synthetic reports without an
+  /// evaluated wide outer claim).
+  pub entry_fn_index: Option<u64>,
 }
 
 impl AiurShrinkVerifyReport {
@@ -1671,6 +1675,7 @@ impl AiurShrinkVerifyReport {
       active_circuits,
       total_circuits,
       hop1_pin: None,
+      entry_fn_index: None,
     }
   }
 
@@ -1709,6 +1714,10 @@ impl AiurShrinkVerifyReport {
       ),
       None => String::new(),
     };
+    let entry_line = match self.entry_fn_index {
+      Some(fn_idx) => format!("\n  Outer Ent : chan=1 fn={fn_idx}"),
+      None => String::new(),
+    };
     format!(
       "Endpoint 1 Native Fp^3 Aiur STARK Shrinker ({flag} / {proto}, {hops}-hop, {lowering}, compact-v1)\n\
        \x20 Circuits  : Lean-compiled Aiur ({active}/{total} circuits active)\n\
@@ -1717,7 +1726,7 @@ impl AiurShrinkVerifyReport {
        \x20 Trust     : Transparent (zero trusted setup) | 32-byte BLAKE3: ~128-bit classical, ~85-bit quantum collision resistance\n\
        \x20 Privacy   : {zk_line}\n\
        \x20 {key_label}{svk}\n\
-       \x20 Inner VK  : {ivk}{hop1_line}\n\
+       \x20 Inner VK  : {ivk}{hop1_line}{entry_line}\n\
        \x20 Claim     : {claim}\n\
        \x20 Proof     : {env} bytes ({kib_whole}.{kib_tenth} KiB; {raw} B payload) | Verified in {ms:.2} ms",
       flag = self.mode.cli_flag(),
@@ -2077,11 +2086,68 @@ fn encode_outer_proof(
   }
 }
 
-/// Decode a canonical `compact-v1` outer proof, returning it with its number
-/// of active circuits.
+/// Enforce `Admissible.fixedActiveOk`: every circuit carrying a preprocessed
+/// fixed trace must be active in a wide outer proof (matching
+/// `tiling2_backend.rs::check_all_preprocessed_active` and Lean
+/// `OuterCompact.outerAcceptsStrict`).
+fn check_all_preprocessed_active<C: multi_stark::config::ProofConfig>(
+  sys: &multi_stark::system::System<C>,
+  active: &[bool],
+) -> Result<(), String> {
+  if active.len() != sys.circuits.len() {
+    return Err(format!(
+      "outer active mask length {} != circuit count {}",
+      active.len(),
+      sys.circuits.len()
+    ));
+  }
+  for (ci, (circuit, &is_active)) in
+    sys.circuits.iter().zip(active.iter()).enumerate()
+  {
+    if (circuit.preprocessed_height > 0
+      || sys.preprocessed_indices.get(ci).is_some_and(Option::is_some))
+      && !is_active
+    {
+      return Err(format!(
+        "outer proof leaves preprocessed circuit {ci} inactive (Admissible.fixedActiveOk violated)"
+      ));
+    }
+  }
+  Ok(())
+}
+
+/// Enforce both `check_all_preprocessed_active` (`Admissible.fixedActiveOk`)
+/// and `stark_key::security::check_shard_htensor_cap` for a decoded wide outer
+/// proof (parity with `Tiling2PinnedVkVerifier::verify_compact_proof`).
+fn check_outer_proof_invariants<C: multi_stark::config::ProofConfig>(
+  sys: &multi_stark::system::System<C>,
+  active: &[bool],
+  log_degrees: &[u8],
+  params: OuterFriParams,
+) -> Result<(), String> {
+  check_all_preprocessed_active(sys, active)?;
+  let cap = stark_key::security::proved_htensor_cap_for_profile(
+    params.log_blowup,
+    params.num_queries,
+    params.max_log_arity,
+  );
+  stark_key::security::check_shard_htensor_cap(
+    sys,
+    active,
+    log_degrees,
+    params.log_blowup,
+    cap,
+  )?;
+  Ok(())
+}
+
+/// Decode a canonical `compact-v1` outer proof and enforce
+/// `check_all_preprocessed_active` + `check_shard_htensor_cap`, returning it
+/// with its number of active circuits.
 fn decode_outer_proof(
   backend: &WideOuterBackend<'_, '_, Field>,
   mode: ShrinkMode,
+  params: OuterFriParams,
   bytes: &[u8],
 ) -> Result<(WideOuterProof, usize), String> {
   match mode {
@@ -2095,6 +2161,12 @@ fn decode_outer_proof(
           "noncanonical compact-v1 encoding in v6 outer proof".into(),
         );
       }
+      check_outer_proof_invariants(
+        system,
+        &proof.active,
+        &proof.log_degrees,
+        params,
+      )?;
       let active = proof.active.iter().filter(|&&a| a).count();
       Ok((WideOuterProof::Transparent(proof), active))
     },
@@ -2108,6 +2180,12 @@ fn decode_outer_proof(
           "noncanonical compact-v1 encoding in v6-zk outer proof".into(),
         );
       }
+      check_outer_proof_invariants(
+        system,
+        &proof.active,
+        &proof.log_degrees,
+        params,
+      )?;
       let active = proof.active.iter().filter(|&&a| a).count();
       Ok((WideOuterProof::Zk(proof), active))
     },
@@ -2310,6 +2388,7 @@ impl AiurStarkShrinker {
     let (decoded_proof, active_circuits) = decode_outer_proof(
       backend,
       self.mode,
+      self.params,
       &envelope_bytes[AIUR_WIDE_HEADER_LEN..],
     )?;
     let expected_claim = backend.claim(entrypoint.name(), &args, &[])?;
@@ -2468,7 +2547,7 @@ impl AiurStarkShrinkerVerifier {
     let args = entrypoint.args(&verified.key_digest, &verified.claims_digest);
     let expected_claim = backend.claim(entrypoint.name(), &args, &[])?;
     let (proof, active_circuits) =
-      decode_outer_proof(backend, self.mode, &envelope.proof_bytes)?;
+      decode_outer_proof(backend, self.mode, self.params, &envelope.proof_bytes)?;
     backend.verify_claim(&expected_claim, &proof)?;
     let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let mut report = AiurShrinkVerifyReport::build(
@@ -2480,6 +2559,7 @@ impl AiurStarkShrinkerVerifier {
       false,
     );
     report.hop1_pin = self.hop1_pin;
+    report.entry_fn_index = Some(expected_claim[1].as_canonical_u64());
     let inputs = OuterProofInputs {
       zk: self.mode.is_zk(),
       profile: aiur_profile_name(self.params).unwrap_or("").to_owned(),
@@ -6820,5 +6900,77 @@ mod tests {
     assert_eq!(resolved.as_deref(), Some(tmp.as_path()));
     assert!(tmp.is_dir());
     let _ = std::fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn aiur_shrink_verifier_checks_preprocessed_active_and_htensor_cap() {
+    let params = AIUR_FAST_PARAMS;
+    let cfg = GoldilocksBlake3V6Config::new(params.commitment(), params.fri());
+    let (sys, _pk) = System::new(
+      cfg,
+      [
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 4])),
+          ..Default::default()
+        },
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: None,
+          ..Default::default()
+        },
+      ],
+    );
+    // Active preprocessed circuit within htensor cap passes.
+    check_outer_proof_invariants(&sys, &[true, true], &[2, 2], params).unwrap();
+    // Inactive preprocessed circuit MUST be rejected (Admissible.fixedActiveOk).
+    let err = check_outer_proof_invariants(&sys, &[false, true], &[4], params)
+      .unwrap_err();
+    assert!(
+      err.contains("leaves preprocessed circuit 0 inactive"),
+      "unexpected error: {err}"
+    );
+    // Active mask length mismatch MUST be rejected.
+    let err = check_outer_proof_invariants(&sys, &[true], &[2], params)
+      .unwrap_err();
+    assert!(
+      err.contains("active mask length"),
+      "unexpected error: {err}"
+    );
+    // Excessive trace log_degree violating htensor cap MUST be rejected.
+    let err =
+      check_outer_proof_invariants(&sys, &[true, true], &[2, 39], params)
+        .unwrap_err();
+    assert!(
+      err.contains("htensor") || err.contains("cap") || err.contains("volume"),
+      "expected htensor cap error, got: {err}"
+    );
+    // Same parity for v6-zk config.
+    let zk_cfg =
+      GoldilocksBlake3V6ZkConfig::new(params.commitment(), params.fri());
+    let (zk_sys, _zk_pk) = System::new(
+      zk_cfg,
+      [
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 512])),
+          ..Default::default()
+        },
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: None,
+          ..Default::default()
+        },
+      ],
+    );
+    check_outer_proof_invariants(&zk_sys, &[true, true], &[9, 9], params)
+      .unwrap();
+    let err =
+      check_outer_proof_invariants(&zk_sys, &[false, true], &[9], params)
+        .unwrap_err();
+    assert!(
+      err.contains("leaves preprocessed circuit 0 inactive"),
+      "unexpected zk error: {err}"
+    );
   }
 }

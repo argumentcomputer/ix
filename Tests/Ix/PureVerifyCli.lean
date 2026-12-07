@@ -310,6 +310,34 @@ def run : IO UInt32 := do
     let wideGood := serClaims #[#[1, 7] ++ expected16.toArray]
     unless Ix.Cert.MultiStark.OuterCompact.outerClaimOk wideGood innerVk32 stmt32 do
       throw (IO.userError "pure-verify-cli: OuterCompact.outerClaimOk rejected valid wide claim")
+    -- P1-3: Entry-index-pinned wide check strictly pins c[1] == expectedEntry and c.size == 18!
+    unless Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideWithEntry 7 wideGood innerVk32 stmt32 do
+      throw (IO.userError "pure-verify-cli: outerClaimOkWideWithEntry rejected valid wide claim")
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideWithEntry 8 wideGood innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkWideWithEntry accepted wrong entry index!")
+    let wideLen19 := serClaims #[#[1, 7] ++ expected16.toArray ++ #[0]]
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideWithEntry 7 wideLen19 innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkWideWithEntry accepted 19-word claim!")
+    let cwArgs16 := Ix.Cert.MultiStark.OuterCompact.compressWrapStatementArgs innerVk32 stmt32
+    let wideCwGood := serClaims #[#[1, 9] ++ cwArgs16.toArray]
+    unless Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideCompressWrapWithEntry 9 wideCwGood innerVk32 stmt32 do
+      throw (IO.userError "pure-verify-cli: outerClaimOkWideCompressWrapWithEntry rejected valid CompressWrap claim")
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideCompressWrapWithEntry 10 wideCwGood innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkWideCompressWrapWithEntry accepted wrong entry index!")
+    let wideCwLen19 := serClaims #[#[1, 9] ++ cwArgs16.toArray ++ #[0]]
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideCompressWrapWithEntry 9 wideCwLen19 innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkWideCompressWrapWithEntry accepted 19-word CompressWrap claim!")
+    -- P1-3: `FormalAggregate.parseWideOuterEntryFromBanner` positive & negative controls
+    match Ix.Cli.FormalAggregate.parseWideOuterEntryFromBanner "line1\n  Outer Ent : chan=1 fn=7\nline2" with
+    | .ok 7 => pure ()
+    | other => throw (IO.userError s!"pure-verify-cli: parseWideOuterEntryFromBanner failed: {reprStr other}")
+    for badBanner in #[
+        "no outer ent line",
+        "  Outer Ent : chan=2 fn=7",
+        "  Outer Ent : chan=1 fn=7\n  Outer Ent : chan=1 fn=7",
+        "  Outer Ent : chan=1 fn=notanat"] do
+      if (Ix.Cli.FormalAggregate.parseWideOuterEntryFromBanner badBanner).isOk then
+        throw (IO.userError s!"pure-verify-cli: parseWideOuterEntryFromBanner accepted malformed banner: {badBanner}")
     let wideBadChan := serClaims #[#[2, 7] ++ expected16.toArray]
     if Ix.Cert.MultiStark.OuterCompact.outerClaimOk wideBadChan innerVk32 stmt32 then
       throw (IO.userError "pure-verify-cli: OuterCompact.outerClaimOk accepted wrong wide call channel")

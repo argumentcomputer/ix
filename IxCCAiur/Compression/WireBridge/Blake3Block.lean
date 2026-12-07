@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 import IxCCAiur.Blake3Spec
 
 namespace WireBridge.Blake3Block

@@ -564,6 +564,7 @@ fn verify_aiur_tiling2_pinned_ffi(
   outer_vk_bytes: &[u8],
   expected_outer_vk_digest: &[u8],
   meta_json: &str,
+  expected_outer_meta_digest: &[u8],
   envelope: &[u8],
   expected_inner_vk_digest: &[u8],
   expected_claim_digest: &[u8],
@@ -581,6 +582,23 @@ fn verify_aiur_tiling2_pinned_ffi(
     let got = *blake3::hash(outer_vk_bytes).as_bytes();
     if got != want {
       return Err("outer VK bytes do not match expected BLAKE3 digest".into());
+    }
+  }
+  let require_meta_digest = !dev_keys || !expected_outer_vk_digest.is_empty();
+  if require_meta_digest || !expected_outer_meta_digest.is_empty() {
+    let want_meta: [u8; 32] =
+      expected_outer_meta_digest.try_into().map_err(|err| {
+        format!(
+          "outer meta digest must be 32 bytes (got {}): {err} \
+           (--outer-meta-digest is required whenever --outer-vk-digest is set or --dev-keys is not set)",
+          expected_outer_meta_digest.len()
+        )
+      })?;
+    let got_meta = *blake3::hash(meta_json.as_bytes()).as_bytes();
+    if got_meta != want_meta {
+      return Err(
+        "outer meta JSON bytes do not match expected BLAKE3 digest".into(),
+      );
     }
   }
   let pins = load_pins(pins_text, dev_keys)?;
@@ -625,6 +643,7 @@ extern "C" fn rs_stark_shrinker_verify_aiur_tiling2_pinned(
   outer_vk_bytes: LeanByteArray<LeanBorrowed<'_>>,
   expected_outer_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
   meta_json: LeanString<LeanBorrowed<'_>>,
+  expected_outer_meta_digest: LeanByteArray<LeanBorrowed<'_>>,
   envelope: LeanByteArray<LeanBorrowed<'_>>,
   expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
   expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
@@ -635,6 +654,7 @@ extern "C" fn rs_stark_shrinker_verify_aiur_tiling2_pinned(
     outer_vk_bytes.as_bytes(),
     expected_outer_vk_digest.as_bytes(),
     &meta_json.to_string(),
+    expected_outer_meta_digest.as_bytes(),
     envelope.as_bytes(),
     expected_inner_vk_digest.as_bytes(),
     expected_claim_digest.as_bytes(),
@@ -654,6 +674,7 @@ extern "C" fn rs_stark_shrinker_verify_aiur_tiling2_pinned_inputs(
   outer_vk_bytes: LeanByteArray<LeanBorrowed<'_>>,
   expected_outer_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
   meta_json: LeanString<LeanBorrowed<'_>>,
+  expected_outer_meta_digest: LeanByteArray<LeanBorrowed<'_>>,
   envelope: LeanByteArray<LeanBorrowed<'_>>,
   expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
   expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
@@ -664,6 +685,7 @@ extern "C" fn rs_stark_shrinker_verify_aiur_tiling2_pinned_inputs(
     outer_vk_bytes.as_bytes(),
     expected_outer_vk_digest.as_bytes(),
     &meta_json.to_string(),
+    expected_outer_meta_digest.as_bytes(),
     envelope.as_bytes(),
     expected_inner_vk_digest.as_bytes(),
     expected_claim_digest.as_bytes(),
@@ -825,12 +847,16 @@ mod tests {
     .to_string();
     let inner_vk = [0x22u8; 32];
     let claim = [0x33u8; 32];
+    let meta_digest = *blake3::hash(meta.as_bytes()).as_bytes();
+    let mut wrong_meta_digest = meta_digest;
+    wrong_meta_digest[0] ^= 0x01;
 
     // Mismatched outer VK digest rejected even before touching envelope.
     let err = verify_aiur_tiling2_pinned_ffi(
       vk_bytes,
       &wrong_vk_digest,
       &meta,
+      &meta_digest,
       &[],
       &inner_vk,
       &claim,
@@ -846,6 +872,7 @@ mod tests {
       vk_bytes,
       &[],
       &meta,
+      &meta_digest,
       &[],
       &inner_vk,
       &claim,
@@ -855,6 +882,57 @@ mod tests {
     .err()
     .expect("empty outer VK digest must fail when dev_keys=false");
     assert!(err.contains("must be 32 bytes"), "{err}");
+
+    // P1-3: Missing outer meta digest rejected when outer VK digest is set (even with dev_keys=true!).
+    let err = verify_aiur_tiling2_pinned_ffi(
+      vk_bytes,
+      &vk_digest,
+      &meta,
+      &[],
+      &[],
+      &inner_vk,
+      &claim,
+      "",
+      true,
+    )
+    .err()
+    .expect("omitted outer meta digest must fail when outer VK digest is set");
+    assert!(err.contains("outer meta digest must be 32 bytes"), "{err}");
+
+    // P1-3: Missing outer meta digest rejected when dev_keys=false.
+    let err = verify_aiur_tiling2_pinned_ffi(
+      vk_bytes,
+      &vk_digest,
+      &meta,
+      &[],
+      &[],
+      &inner_vk,
+      &claim,
+      "",
+      false,
+    )
+    .err()
+    .expect("omitted outer meta digest must fail when dev_keys=false");
+    assert!(err.contains("outer meta digest must be 32 bytes"), "{err}");
+
+    // P1-3: Tampered outer meta JSON rejected against pinned meta digest (even with dev_keys=true!).
+    let err = verify_aiur_tiling2_pinned_ffi(
+      vk_bytes,
+      &vk_digest,
+      &meta,
+      &wrong_meta_digest,
+      &[],
+      &inner_vk,
+      &claim,
+      "",
+      true,
+    )
+    .err()
+    .expect("tampered outer meta must fail against expected meta digest");
+    assert!(
+      err.contains("outer meta JSON bytes do not match expected BLAKE3 digest"),
+      "{err}"
+    );
 
     // Development-policy 4-hop lean-tiling2-v1 envelope rejected when dev_keys=false.
     let dev_env = stark_shrinker::AiurShrinkEnvelope {
@@ -878,7 +956,14 @@ mod tests {
     let pins_text =
       format!("shrinker stark fast 4 lean-tiling2-v1 {}\n", "55".repeat(32));
     let err = verify_aiur_tiling2_pinned_ffi(
-      vk_bytes, &vk_digest, &meta, &dev_env, &inner_vk, &claim, &pins_text,
+      vk_bytes,
+      &vk_digest,
+      &meta,
+      &meta_digest,
+      &dev_env,
+      &inner_vk,
+      &claim,
+      &pins_text,
       false,
     )
     .err()
@@ -908,6 +993,7 @@ mod tests {
       vk_bytes,
       &vk_digest,
       &meta,
+      &meta_digest,
       &pinned_env,
       &inner_vk,
       &claim,

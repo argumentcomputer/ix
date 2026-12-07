@@ -4,6 +4,7 @@ import IxCCAiur.BoundSound
 import IxCCAiur.BigNatChainBridge
 import IxCCAiur.EvalAbi
 import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.Blake3Linear
 import IxCCAiur.IxVM.Wire
 import IxCCAiur.Schedule
 import Lean.Data.Json.Basic
@@ -666,6 +667,47 @@ theorem blake3PureWords_eq_hashModel (bs : List UInt8) (hNat : Blake3.Pure.Nativ
   unfold blake3PureWords
   rw [blake3PureBytes_eq_hashModel bs hNat, digestWordsOfByteList_cvBytes]
 
+/-- **Unconditional drop-in equivalence (`P0-2`):** `Blake3Linear.blake3LinearByteList`
+(O(n) single-pass linear BLAKE3, Fir depth `≤ 1 * (d' + 1) + 137`) agrees identically with
+`IxCCAiur.IxVM.blake3PureBytes` on EVERY `Wire.ByteList`. -/
+theorem blake3LinearByteList_eq_blake3PureBytes (bs : ByteList) :
+    IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList bs = blake3PureBytes bs := by
+  rw [IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList_eq_digest_all]
+  unfold blake3PureBytes byteArrayOfByteList
+  rw [IxCC.AiurBackend.EvalAbi.blake3Pure_ofList]
+  rfl
+
+/-- **Unconditional drop-in equivalence (`P0-2`):** `Blake3Linear.blake3LinearByteListWords`
+(O(n) single-pass linear BLAKE3, Fir depth `≤ 1 * (d' + 1) + 136`) agrees identically with
+`IxCCAiur.IxVM.blake3PureWords` on EVERY `Wire.ByteList`. -/
+theorem blake3LinearByteListWords_eq_blake3PureWords (bs : ByteList) :
+    IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords bs = blake3PureWords bs := by
+  rw [IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords_eq_U8,
+      IxCCAiur.IxVM.Blake3Linear.blake3LinearWords_eq_rootCV]
+  unfold blake3PureWords
+  rw [← blake3LinearByteList_eq_blake3PureBytes,
+      IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList_eq_digest_all,
+      Blake3.Pure.digest_eq_mergeLevels,
+      ← IxCCAiur.IxVM.Blake3Linear.cvBytes_outputRootCV,
+      digestWordsOfByteList_cvBytes]
+  rfl
+
+/-- **Linear Pure BLAKE3 ↔ Chip Model equivalence for `blake3.hash`:**
+under `Blake3.Pure.NativeInput bs`, `blake3LinearByteList` agrees with `Aiur.Library.Blake3.hashModel`. -/
+theorem blake3LinearByteList_eq_hashModel (bs : List UInt8) (hNat : Blake3.Pure.NativeInput bs) :
+    IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList (byteListOfUInt8List bs) =
+      byteListOfUInt8List (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bs)).toList := by
+  rw [blake3LinearByteList_eq_blake3PureBytes]
+  exact blake3PureBytes_eq_hashModel bs hNat
+
+/-- **Linear Pure BLAKE3 ↔ Chip Model equivalence for `blake3.hash_words`:**
+under `Blake3.Pure.NativeInput bs`, `blake3LinearByteListWords` agrees with `Aiur.Library.Blake3.hashModel`. -/
+theorem blake3LinearByteListWords_eq_hashModel (bs : List UInt8) (hNat : Blake3.Pure.NativeInput bs) :
+    IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords (byteListOfUInt8List bs) =
+      digestWordsOfCV (Aiur.Library.Blake3.hashModel bs) := by
+  rw [blake3LinearByteListWords_eq_blake3PureWords]
+  exact blake3PureWords_eq_hashModel bs hNat
+
 /-- **Unconditional Pure Lean ↔ Chip Model equivalence for `blake3.hash_leaf33`
 (`IxCCAiur.IxVM.hashLeaf33Pure` ↔ `BytesPrim::blake3_hash_leaf33`):**
 requires ZERO `NativeInput` hypothesis (33 < 2^64 is proved unconditionally). -/
@@ -946,6 +988,68 @@ def CertifiedBindingEntry.ofStrByteSizeBigNat {P : Program} {cert : ShapeCert}
     soundBelow := kernelPrim_str_byte_size_bigNat_adapted_bigBoundSoundRelativeBelow
       hMax fc hchk sA hwf hParam hRet hBody }
 
+/-- Construct the `.blake3Hash` certified entry at `(slope, slack)` from any tighter linear
+clock bound `(linSlope, linSlack)` (such as `Blake3Linear`'s proven `(0, 137) ≤ (63, 256)`). -/
+def CertifiedBindingEntry.ofBlake3HashCertifiedLinear {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
+    {linSlope linSlack slope slack maxDepth : Nat} {rIn : Rep} {dOut idxNil idxCons : Nat}
+    {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
+    (hSlope : linSlope ≤ slope) (hSlack : linSlack ≤ slack)
+    (hMax : maxDepth ≤ natLimit)
+    (fc : TypedGadgets.FieldCompatible64 F) (hchk : checkBlake3World s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (sIn : StreamInBridge P cert s.world rIn)
+    (LOut : DataByteListLayout P cert dOut cNil cCons idxNil idxCons eNil eCons)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [argNm]
+      (.letValue (.bind "_b3_fs")
+        (.call "Blake3::address_to_fields" (some [])
+          [.call "Blake3::digest_bytes" (some [])
+            [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]]])
+        (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"))))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hBody : ∀ d' v0 bytes, sIn.firBytes v0 bytes →
+      bytes.length ≤ 64 * (d' + 1) → d' < maxDepth →
+      ∃ k, k ≤ (linSlope + 1) * (d' + 1) + linSlack ∧
+        IxCC.Fir.run P k g [v0] = .ok (firByteList cNil cCons (Blake3.Pure.digest bytes).toList)) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3Hash :=
+  CertifiedBindingEntry.ofBlake3HashCertified hMax fc hchk hslots sIn LOut hwf hParam hRet
+    fun d' v0 bytes hfir hlen hlt =>
+      let ⟨k, hk, hrun⟩ := hBody d' v0 bytes hfir hlen hlt
+      ⟨k, Nat.le_trans hk (Nat.add_le_add (Nat.mul_le_mul_right _ (Nat.add_le_add_right hSlope 1)) hSlack), hrun⟩
+
+/-- Construct the `.blake3HashWords` certified entry at `(slope, slack)` from any tighter linear
+clock bound `(linSlope, linSlack)` (such as `Blake3Linear`'s proven `(0, 136) ≤ (63, 256)`). -/
+def CertifiedBindingEntry.ofBlake3HashWordsCertifiedLinear {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
+    {linSlope linSlack slope slack maxDepth : Nat} {rIn : Rep} {dOut idx b : Nat} {cOut : CtorInfo}
+    {entry : IxCC.Lam.CtorInfo}
+    (hSlope : linSlope ≤ slope) (hSlack : linSlack ≤ slack)
+    (hMax : maxDepth ≤ natLimit)
+    (fc : TypedGadgets.FieldCompatible64 F) (hchk : checkBlake3World s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (sIn : StreamInBridge P cert s.world rIn)
+    (hlay : BoundLink.DigestWordsLayout P cert dOut cOut idx entry b)
+    (hUnboxed : dataIsPtr P cert (scanFeatures P) dOut = false)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [argNm]
+      (.letValue (.bind "_b3_ws")
+        (.call "Blake3::pack_digest" (some [])
+          [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]])
+        (qualifyExprF F (WitnessIO.fields8ToDigestWordsExpr
+          { enumName := dataName dOut, mkCtor := Lower.ctorNameOf idx cOut.key } "_b3_ws"))))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hBody : ∀ d' v0 bytes, sIn.firBytes v0 bytes →
+      bytes.length ≤ 64 * (d' + 1) → Blake3.Pure.NativeInput bytes →
+      Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes) = Blake3.Pure.digest bytes →
+      ∃ k, k ≤ (linSlope + 1) * (d' + 1) + linSlack ∧
+        IxCC.Fir.run P k g [v0] = .ok (BoundLink.firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashWords :=
+  CertifiedBindingEntry.ofBlake3HashWordsCertified hMax fc hchk hslots sIn hlay hUnboxed hwf hParam hRet
+    fun d' v0 bytes hfir hlen hnat hcv =>
+      let ⟨k, hk, hrun⟩ := hBody d' v0 bytes hfir hlen hnat hcv
+      ⟨k, Nat.le_trans hk (Nat.add_le_add (Nat.mul_le_mul_right _ (Nat.add_le_add_right hSlope 1)) hSlack), hrun⟩
+
 end Assembly23
 
 /-! ## Section 4: Mechanical Axiom Fences (`[propext, Classical.choice, Quot.sound]`) -/
@@ -973,5 +1077,21 @@ end Assembly23
 /-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkLinkedBindingsOnly23_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkLinkedBindingsOnly23_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteList_eq_blake3PureBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3LinearByteList_eq_blake3PureBytes
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteListWords_eq_blake3PureWords' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3LinearByteListWords_eq_blake3PureWords
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashCertifiedLinear' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBlake3HashCertifiedLinear
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashWordsCertifiedLinear' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBlake3HashWordsCertifiedLinear
 
 end IxCC.AiurBackend.CertifiedBindings23

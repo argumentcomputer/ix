@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.Refine.Lenient.Mono
-import IxCCAiur.Compression.CompressWrapSpec
+import IxCCAiur.Compression.CompressWrapCoreSpec
 
 /-! # The lenient sampler at CertiFRI's rejection fuel is CertiFRI's sampler (`Refine.Lenient`)
 
