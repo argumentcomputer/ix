@@ -1,33 +1,32 @@
 import IxCC.Rt.BigNat.LowerBigProof
+import IxCC.Rt.BigNat.LowerRepBigProgProof
 
-/-! # Phase 4 Rep-Aware Lowering (`lowerRepBig`) Refinement Lemmas (`IxCC.Rt.BigNat.LowerRepBigProof`)
+/-! # Rep-Aware BigNat Lowering (`lowerRepBig`) Refinement Proofs (`IxCC.Rt.BigNat.LowerRepBigProof`)
 
-First proved refinement slice bridging `Fir/Cfg` semantics to `Lir` through
-`IxCC.Rt.BigNat.LowerBig` (`lowerRepBig`), closing the representation-coercion,
-strict raw-64 comparison, and zero-alloc fused limb-pair layers with **zero `sorry`**
-and strictly standard axioms `[propext, Classical.choice, Quot.sound]`:
+Top-level umbrella module for the `IxCC.Rt.BigNat.lowerRepBig` refinement proof tower
+bridging `Cfg`/`Fir` arbitrary-precision `Nat`, `UInt64`, constructor/projection, and
+control-flow semantics to `Lir` with zero `sorry` and strictly standard axioms:
 
-1. **`BigNatCell.limb0_wordAt` & `BigNatCell.limb0_load64`**: any canonical
-   `BigNatCell mem addr limbs` has non-empty limbs and readable limb 0 at
-   `addr + 24` equal to `UInt64.ofNat (BigNat.toNat limbs.toArray % 2^64)`.
-2. **`natValLow64_var_sim`**: exact zero-memory, zero-failure LIR simulation of
-   `natValLow64 x (.v y)` for EVERY arbitrary-precision `NatVal mem n w` (both
-   small immediates `< 2^63` and canonical `BigNatCell`s `≥ 2^63`), yielding
-   `UInt64.ofNat (n % 2^64)`.
-3. **`natValSaturate64_var_sim`**: exact zero-memory, zero-failure LIR simulation
-   of `natValSaturate64 x (.v y)` for EVERY `NatVal mem n w`, proving `≥ 2^63`
-   indices and bounds saturate cleanly to `0xFFFFFFFFFFFFFFFF` (never silently
-   truncating modulo `2^64`).
-4. **`promoteRaw64ToNatVal_small_sim`**: exact zero-allocation fast-path
-   simulation of `promoteRaw64ToNatVal x r` whenever `w.toNat < Rt.natLimit`,
-   yielding `NatVal mem w.toNat ((w <<< 1) ||| 1)` and exact `Rt.readbackBig`.
-5. **`cmpIsStrictWord64_sound`**: soundness of the strict 1-instruction unsigned
-   64-bit comparison fast path in `primitiveRepBig` (`cmpIsStrictWord64 fc a b = true`)
-   for `natBeq`, `natBle`, and `natBlt` on raw 64-bit operands `< 2^64`.
-6. **`emitLimbPairBig_word_sim`**: exact zero-allocation, zero-`natOverflow` LIR
-   simulation of `emitLimbPairBig` for `.mulWide`, `.divWide`, `.addCarry`, and
-   `.subBorrow` targeting `.word` outputs, establishing exact mathematical limb
-   identities directly over `Lir.LimbOp.eval`. -/
+- **Program-level soundness** (`IxCC.Rt.BigNat.LowerRepBigProgProof`):
+  `lowerRepBig_sound`, `lowerRepBig_eval_ne_natOverflow`, `diagram_repBig`,
+  `step_instr_repBig`, `step_call_instr_repBig`, `step_term_repBig`.
+- **Frame & call-stack simulation** (`IxCC.Rt.BigNat.LowerRepBigFrameProof`):
+  `BigNatRuntimeEnv.transport_above`, `entry_rel_repBig`, `step_enter_repBig`,
+  `step_return_repBig`, `final_return_repBig`.
+- **Block & function lowering** (`IxCC.Rt.BigNat.LowerRepBigBlockProof`):
+  `edgeRepBig_complete`, `switchRepBig_sim`, `fusedSwitchRepBig_sim`,
+  `functionRawRepBig_lowered`.
+- **Instruction & primitive simulation** (`IxCC.Rt.BigNat.LowerRepBigInstrProof`,
+  `LowerRepBigPrimRepProof`, `LowerRepBigNatProof`, `LowerRepBigOpProof`,
+  `LowerRepBigPrimProof`):
+  `instrRepBig_sim`, `allocRepBig_sim`, `projRepBig_sim`, `emitLimbPairBig_sim`,
+  `primitiveRepBig_sim`, `primitiveBig_safe_sim`, and full coercion simulations.
+- **Standalone fast-path & limb-readback lemmas** (below):
+  `BigNatCell.limb0_wordAt`, `natValLow64_var_sim`, `natValSaturate64_var_sim`,
+  `promoteRaw64ToNatVal_small_sim`, `cmpIsStrictWord64_sound`,
+  `emitLimbPairBig_word_sim`, `objToNatVal_natVal_sim`, `unbox64OrBigNat_natVal_sim`,
+  `unbox64OrSaturateBigNat_natVal_sim`, `primitiveRepBig_cmp_strict_sim`, and
+  `mod1Sweep_sound`. -/
 
 set_option autoImplicit false
 
@@ -116,7 +115,7 @@ private theorem addr_mem_24 (ρ : Lir.Env) (ctx : Word) (y : VReg) (wy : Word)
     (hy : ρ[y]? = some wy) :
     Lir.Addr.eval ρ ctx (Lower.mem y 24) = some (wy + 24) := by
   simp only [Lower.mem, Lir.Addr.eval, hy, Option.bind_eq_bind, Option.bind_some,
-    Option.pure_def, Option.some.injEq]
+    Option.some.injEq]
   have h24 : Lir.dispWord 24 = (24 : Word) := rfl
   rw [h24, UInt64.add_zero]
 
@@ -143,7 +142,7 @@ theorem natValLow64_var_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
       ∀ z, z < sup → z ≠ x → ρl'[z]? = ρl[z]? := by
   have hcur := hl.cur
   simp only [natValLow64, newLabel, close, freshReg, put, openAt, loc,
-    StateT.run, bind, StateT.bind, pure, StateT.pure, modify, modifyGet,
+    StateT.run, bind, StateT.bind, pure, modify, modifyGet,
     MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, Except.bind,
     Except.pure, Except.ok.injEq, Prod.mk.injEq, true_and] at hrun
   subst hrun
@@ -220,7 +219,7 @@ theorem natValLow64_var_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
   | @big _ limbs hc =>
     have hev : w &&& 1 = 0 := hc.even_word
     have htz : Lir.Cond.holds .tz .w64 w 1 = true := by
-      simp [Lir.Cond.holds, truncate_w64, hev]
+      simp [Lir.Cond.holds, hev]
     have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
       (e := ⟨off + (n0 + 1), []⟩) (vals := []) (va := w) (vb := 1)
       hF hlb hlpos hlterm.symm (by simp [Lir.Arg.eval, hy]) rfl
@@ -267,7 +266,7 @@ theorem natValSaturate64_var_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
       ∀ z, z < sup → z ≠ x → ρl'[z]? = ρl[z]? := by
   have hcur := hl.cur
   simp only [natValSaturate64, newLabel, close, freshReg, put, openAt, loc,
-    StateT.run, bind, StateT.bind, pure, StateT.pure, modify, modifyGet,
+    StateT.run, bind, StateT.bind, pure, modify, modifyGet,
     MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, Except.bind,
     Except.pure, Except.ok.injEq, Prod.mk.injEq, true_and] at hrun
   subst hrun
@@ -345,7 +344,7 @@ theorem natValSaturate64_var_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
     have hnotlt : ¬ (IxCC.BigNat.toNat _ < Rt.natLimit) := Nat.not_lt.mpr hge
     have hev : w &&& 1 = 0 := hc.even_word
     have htz : Lir.Cond.holds .tz .w64 w 1 = true := by
-      simp [Lir.Cond.holds, truncate_w64, hev]
+      simp [Lir.Cond.holds, hev]
     have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
       (e := ⟨off + (n0 + 1), []⟩) (vals := []) (va := w) (vb := 1)
       hF hlb hlpos hlterm.symm (by simp [Lir.Arg.eval, hy]) rfl
@@ -742,8 +741,8 @@ theorem emitLimbPairBig_word_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
   simp only [bind, StateT.bind, StateT.run, Except.bind] at hrun
   simp only [StateT.run] at hlasRun
   rw [hlasRun] at hrun
-  simp only [Except.bind, freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
-    MonadState.modifyGet, StateT.run, pure, StateT.pure, Except.pure] at hrun
+  simp only [freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+    MonadState.modifyGet, pure, Except.pure] at hrun
   let t1 := st.fresh
   let t2 := st.fresh + 1
   have runThree : ∀ (op : Lir.LimbOp) (v1 v2 : Word),
@@ -762,7 +761,7 @@ theorem emitLimbPairBig_word_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
     intro op v1 v2 hop h3 hspec
     rw [hr1, hr2] at h3
     simp only [finishRaw64Big, assign, emit, modify, modifyGet, MonadStateOf.modifyGet,
-      StateT.modifyGet, MonadState.modifyGet, bind, StateT.bind, pure, StateT.pure,
+      StateT.modifyGet, MonadState.modifyGet, bind, StateT.bind, pure,
       StateT.run, Except.bind, Except.pure, Except.ok.injEq, Prod.mk.injEq, true_and] at h3
     subst h3
     let body3 : List Lir.Stmt :=
@@ -920,7 +919,7 @@ private theorem addr_mem_2 (ρ : Lir.Env) (ctx : Word) (y : VReg) (wy : Word)
     (hy : ρ[y]? = some wy) :
     Lir.Addr.eval ρ ctx (Lower.mem y tagOffset) = some (wy + 2) := by
   simp only [Lower.mem, tagOffset, Lir.Addr.eval, hy, Option.bind_eq_bind, Option.bind_some,
-    Option.pure_def, Option.some.injEq]
+    Option.some.injEq]
   have h2 : Lir.dispWord 2 = (2 : Word) := rfl
   rw [h2, UInt64.add_zero]
 
@@ -944,7 +943,7 @@ theorem BigNatCell.tag_load16 {mem : Memory} {addr : Word} {limbs : List Word}
     have hrd := hl.header_word.read16_tag hfit
     have hcls : cls < 256 := by have := hl.cls_hi; unfold Rt.Rc.maxClass at this; omega
     have hrc : refs - 1 < 2 ^ 32 := by have := hl.refs_le; unfold Rt.Rc.maxCount at this; omega
-    simp only [Lir.loadWord, hrd, Option.bind_eq_bind, Option.some.injEq]
+    simp only [Lir.loadWord, hrd, Option.some.injEq]
     simpa [arrayHeader, ArrayVal.kind, ArrayKind.scan, ArrayKind.tag, Rt.Rc.dynamicHeader] using
       headerTag cls (refs - 1) hcls hrc
   | static cap hs =>
@@ -952,7 +951,7 @@ theorem BigNatCell.tag_load16 {mem : Memory} {addr : Word} {limbs : List Word}
       have := hs.fit; simp only [arrayPayloadOffset] at this; omega
     have hrd := hs.header_word.read16_tag hfit
     have hrc : Rt.immortalRc < 2 ^ 32 := by decide
-    simp only [Lir.loadWord, hrd, Option.bind_eq_bind, Option.some.injEq]
+    simp only [Lir.loadWord, hrd, Option.some.injEq]
     simpa [staticArrayHeader, ArrayVal.kind, ArrayKind.scan, ArrayKind.tag] using
       headerTag 0 Rt.immortalRc (by decide) hrc
 
@@ -1000,7 +999,7 @@ theorem objToNatVal_natVal_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
   have hLookupImm : st'.done.get? n0 = some bImm := by
     simp only [← hrun, NatMap.get?_insert]
     repeat (rw [ite_eq_right (by omega)])
-    simp [bImm, n0, loc]
+    simp [bImm, n0]
   have hLookupPtr : st'.done.get? (n0 + 1) = some bPtr := by
     simp only [← hrun, NatMap.get?_insert]
     repeat (rw [ite_eq_right (by omega)])
@@ -1008,7 +1007,7 @@ theorem objToNatVal_natVal_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
   have hLookupLimb : st'.done.get? (n0 + 2) = some bLimb := by
     simp only [← hrun, NatMap.get?_insert]
     repeat (rw [ite_eq_right (by omega)])
-    simp [bLimb, n0, loc]
+    simp [bLimb, n0]
   obtain ⟨lb, hresCur, hlb⟩ := hH (hC.done hLookupCur)
   obtain ⟨-, hlbody, hlterm⟩ := resolveBlock_ok hresCur
   simp only [bCur, resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure,
@@ -1056,7 +1055,7 @@ theorem objToNatVal_natVal_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
       by simp, .small hw, fun z _ hzx => Lir.env_insert_ne _ _ (Ne.symm hzx)⟩
   | @big _ limbs hc =>
     have htz : Lir.Cond.holds .tz .w64 w 1 = true := by
-      simp [Lir.Cond.holds, truncate_w64, hc.even_word]
+      simp [Lir.Cond.holds, hc.even_word]
     have hbr1 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
       (e := ⟨off + (n0 + 1), []⟩) (vals := []) (va := w) (vb := 1)
       hF hlb hlpos hlterm.symm (by simp [Lir.Arg.eval, hy]) rfl
@@ -1110,7 +1109,7 @@ theorem unbox64OrBigNat_natVal_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
       ∀ z, z < sup → z ≠ x → ρl'[z]? = ρl[z]? := by
   have hcur := hl.cur
   simp only [unbox64OrBigNat, newLabel, close, freshReg, put, openAt, loc,
-    StateT.run, bind, StateT.bind, pure, StateT.pure, modify, modifyGet,
+    StateT.run, bind, StateT.bind, pure, modify, modifyGet,
     MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, Except.bind,
     Except.pure, Except.ok.injEq, Prod.mk.injEq, true_and] at hrun
   let n0 := st.next
@@ -1202,7 +1201,7 @@ theorem unbox64OrBigNat_natVal_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
       fun z hz hzx => by rw [Lir.env_insert_ne _ _ (Ne.symm hzx), Lir.env_insert_ne _ _ (by omega)]⟩
   | @big _ limbs hc =>
     have htz : Lir.Cond.holds .tz .w64 w 1 = true := by
-      simp [Lir.Cond.holds, truncate_w64, hc.even_word]
+      simp [Lir.Cond.holds, hc.even_word]
     have hbr1 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
       (e := ⟨off + (n0 + 1), []⟩) (vals := []) (va := w) (vb := 1)
       hF hlb hlpos hlterm.symm (by simp [Lir.Arg.eval, hy]) rfl
@@ -1220,7 +1219,7 @@ theorem unbox64OrBigNat_natVal_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
       (ρ := ρl.insert rTag tagW) (ρ' := ρl.insert rTag tagW)
       (e := ⟨off + (n0 + 3), []⟩) (vals := []) (va := tagW) (vb := tagW)
       hF hpb hppos hpterm.symm (by simp [Lir.Arg.eval]) rfl
-      (by simp [Lir.Cond.holds, truncate_w64]) rfl hmb (by simp [hmp, bLimb, Lir.bindParams])
+      (by simp [Lir.Cond.holds]) rfl hmb (by simp [hmp, bLimb, Lir.bindParams])
     let low := UInt64.ofNat (IxCC.BigNat.toNat limbs.toArray % 2 ^ 64)
     have hy' : (ρl.insert rTag tagW)[y]? = some w := by
       rw [Lir.env_insert_ne _ _ (Ne.symm (Nat.ne_of_lt (Nat.lt_of_lt_of_le hySup (Nat.le_trans hsup (Nat.le_succ _)))))]
@@ -1263,7 +1262,7 @@ theorem unbox64OrSaturateBigNat_natVal_sim {f : FunId} {lp : Lir.Program} {ctx :
       ∀ z, z < sup → z ≠ x → ρl'[z]? = ρl[z]? := by
   have hcur := hl.cur
   simp only [unbox64OrSaturateBigNat, newLabel, close, freshReg, put, openAt, loc,
-    StateT.run, bind, StateT.bind, pure, StateT.pure, modify, modifyGet,
+    StateT.run, bind, StateT.bind, pure, modify, modifyGet,
     MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, Except.bind,
     Except.pure, Except.ok.injEq, Prod.mk.injEq, true_and] at hrun
   let n0 := st.next
@@ -1356,7 +1355,7 @@ theorem unbox64OrSaturateBigNat_natVal_sim {f : FunId} {lp : Lir.Program} {ctx :
     have hge : Rt.natLimit ≤ IxCC.BigNat.toNat limbs.toArray := hc.ge_limit
     have hnotlt : ¬ (IxCC.BigNat.toNat limbs.toArray < Rt.natLimit) := Nat.not_lt.mpr hge
     have htz : Lir.Cond.holds .tz .w64 w 1 = true := by
-      simp [Lir.Cond.holds, truncate_w64, hc.even_word]
+      simp [Lir.Cond.holds, hc.even_word]
     have hbr1 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
       (e := ⟨off + (n0 + 1), []⟩) (vals := []) (va := w) (vb := 1)
       hF hlb hlpos hlterm.symm (by simp [Lir.Arg.eval, hy]) rfl
@@ -1374,7 +1373,7 @@ theorem unbox64OrSaturateBigNat_natVal_sim {f : FunId} {lp : Lir.Program} {ctx :
       (ρ := ρl.insert rTag tagW) (ρ' := ρl.insert rTag tagW)
       (e := ⟨off + (n0 + 3), []⟩) (vals := []) (va := tagW) (vb := tagW)
       hF hpb hppos hpterm.symm (by simp [Lir.Arg.eval]) rfl
-      (by simp [Lir.Cond.holds, truncate_w64]) rfl hmb (by simp [hmp, bLimb, Lir.bindParams])
+      (by simp [Lir.Cond.holds]) rfl hmb (by simp [hmp, bLimb, Lir.bindParams])
     have hmpos : 0 = mb.body.size := by rw [← Array.length_toList, hmbody]; rfl
     have hjmp := Lir.jump_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (pos := 0)
       (ρ := ρl.insert rTag tagW) (e := ⟨off + (n0 + 4), [.imm 0xFFFFFFFFFFFFFFFF]⟩)
@@ -1438,7 +1437,7 @@ theorem primitiveRepBig_cmp_strict_sim {f : FunId} {lp : Lir.Program} {ctx : Wor
     | _ => simp [compareOf] at hcmp
   rw [hprimUnfold] at hrun
   simp only [assign, emit, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
-    MonadState.modifyGet, StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq,
+    MonadState.modifyGet, StateT.run, pure, Except.pure, Except.ok.injEq,
     Prod.mk.injEq, true_and] at hrun
   subst hrun
   let stmt : Lir.Stmt := .assign x (.select cond .w64 la lb (.imm tWord) (.imm fWord))
