@@ -63,11 +63,11 @@ theorem padDigits_eq : ∀ (k : Nat) (x : UInt64) (acc : List Char),
 
 private theorem div10_toNat (x : UInt64) : (div10 x).toNat = x.toNat / 10 := by
   unfold div10
-  have hW := IxMP.Word.mulWide_spec x 14757395258967641293
-  have hlo := UInt64.toNat_lt (IxMP.Word.mulWideLo x 14757395258967641293)
-  have hhi := UInt64.toNat_lt (IxMP.Word.mulWideHi x 14757395258967641293)
+  have hW := IxMP.Word.mulWide_spec x div10Magic
+  have hlo := UInt64.toNat_lt (IxMP.Word.mulWideLo x div10Magic)
+  have hhi := UInt64.toNat_lt (IxMP.Word.mulWideHi x div10Magic)
   have hx := UInt64.toNat_lt x
-  have hM : (14757395258967641293 : UInt64).toNat = 14757395258967641293 := rfl
+  have hM : div10Magic.toNat = 14757395258967641293 := rfl
   rw [hM] at hW
   rw [UInt64.toNat_shiftRight]
   have h3 : (3 : UInt64).toNat % 64 = 3 := rfl

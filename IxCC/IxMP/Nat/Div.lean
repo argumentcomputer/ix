@@ -168,7 +168,7 @@ structure QR where
 
 /-- The divisor size (in limbs) from which division dispatches to Burnikel-Ziegler `divModFast`.
 Every value is correct. -/
-def bzThreshold : Nat := 64
+def bzThreshold : Nat := 192
 
 /-- Copy limbs `src[i ..< n)` into `dst`. -/
 def takeLimbsLoop (dst src : Array UInt64) (i n : Nat) : Array UInt64 :=

@@ -114,10 +114,14 @@ def padDigits : Nat → UInt64 → List Char → List Char
   | k + 1, x, acc => padDigits k (x / 10) (Nat.digitChar (x % 10).toNat :: acc)
 
 
-/-- Exact `x / 10` on any `UInt64` using `⌈2^67 / 10⌉ = 0xCCCCCCCCCCCCCCCD` (one `mul` + `shr`,
-zero hardware `DIV`). -/
+/-- Magic multiplier `⌈2^67 / 10⌉ = 0xCCCCCCCCCCCCCCCD`, built from 32-bit halves so no `Nat`
+literal is at or above `2^63`. -/
+@[inline] def div10Magic : UInt64 :=
+  ((3435973836 : UInt64) <<< 32) ||| 3435973837
+
+/-- Exact `x / 10` on any `UInt64` using `div10Magic` (one `mul` + `shr`, zero hardware `DIV`). -/
 @[inline] def div10 (x : UInt64) : UInt64 :=
-  (IxMP.Word.mulWideHi x 14757395258967641293) >>> 3
+  (IxMP.Word.mulWideHi x div10Magic) >>> 3
 
 /-- Branchless ASCII decimal digit `'0' + (d &&& 15)` (valid for every `d`, equals
 `Nat.digitChar d.toNat` for `d < 10`; replaces the 16-way `Nat.digitChar` branch tree). -/

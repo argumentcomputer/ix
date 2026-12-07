@@ -33,11 +33,11 @@ namespace IxMP.Natural
 
 /-- The committed Karatsuba threshold inside the work buffer (limbs of the shorter operand of a node).
 Every value is correct. -/
-def karatsubaThreshold : Nat := 24
+def karatsubaThreshold : Nat := 56
 
 /-- The committed size (limbs of the shorter operand) from which a product uses the work buffer.
 Every value is correct. -/
-def mulBufferThreshold : Nat := 48
+def mulBufferThreshold : Nat := 80
 
 /-- The work buffer of a product `a * b` pre-sized to `cap` limbs: `a ++ b` (the product's room),
 `a`, `b`, then `a` five times (scratch). -/
@@ -54,7 +54,7 @@ def workBuffer (a b : Array UInt64) : Array UInt64 :=
 
 /-- The committed Toom-3 threshold inside the work buffer (limbs of the shorter operand of a node).
 Every value is correct. -/
-def toom3Threshold : Nat := 300
+def toom3Threshold : Nat := 360
 
 /-- The work buffer of a product that may use Toom-3: `workBufferWith (10n + 2m) a b` with three more
 copies of `a` (`8n` limbs of scratch, pre-allocated once with zero reallocation). -/
@@ -101,14 +101,14 @@ instance : Mul Natural := ⟨mul⟩
 
 /-- The committed Karatsuba squaring threshold inside the work buffer (limbs). Every value is
 correct. -/
-def karatsubaSqrThreshold : Nat := 48
+def karatsubaSqrThreshold : Nat := 80
 
 /-- The committed size (limbs) from which a squaring uses the work buffer (its schoolbook squaring
 computes each off-diagonal product once). Every value is correct. -/
-def sqrBufferThreshold : Nat := 28
+def sqrBufferThreshold : Nat := 40
 
 /-- The committed Toom-3 squaring threshold inside the work buffer (limbs). Every value is correct. -/
-def toom3SqrThreshold : Nat := 300
+def toom3SqrThreshold : Nat := 360
 
 /-- The work buffer of a squaring `a²` pre-sized to `cap` limbs: `2n` output, `a` at `2n`, and `5n`
 scratch from `3n`. -/
