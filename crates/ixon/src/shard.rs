@@ -3048,6 +3048,44 @@ pub fn gpu_seed_shards(profile: &BlockProfile, share: usize) -> usize {
   (scaled.round().max(1.0) as usize).min(profile.num_blocks().max(1))
 }
 
+/// Target shards per GPU lane to overlap leaf CPU execution with GPU proving
+/// without inflating boundary duplication or join count. Calibrated on the
+/// 1-GPU Init sweep (N=2/4/8): N=4 cuts first-shard GPU idle wait roughly in
+/// half for +17.8% leaf cells, while N=8 jumps to +46.3% leaf cells for a
+/// small additional leaf-phase gain.
+pub const GPU_PIPELINE_SHARDS_PER_LANE: usize = 4;
+
+/// Minimum predicted execution record bytes per shard (after
+/// [`RECORD_STORAGE_FACTOR`]) before the GPU pipeline floor splits an
+/// environment further. Keeps small and medium environments at 1–3 shards
+/// instead of adding aggregation joins for seconds of cold-start.
+pub const GPU_PIPELINE_MIN_SHARD_RECORD_BYTES: u64 = 12 << 30;
+
+/// Pipeline-aware GPU seed count: at least [`gpu_seed_shards`] (so every shard
+/// fits in `share`), raised up to `GPU_PIPELINE_SHARDS_PER_LANE * gpus` while
+/// each shard still holds at least [`GPU_PIPELINE_MIN_SHARD_RECORD_BYTES`] of
+/// predicted execution record, and capped at `profile.num_blocks().max(1)`.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+#[allow(clippy::cast_sign_loss)] // non-negative ratio, floored
+pub fn gpu_pipeline_seed_shards(
+  profile: &BlockProfile,
+  share: usize,
+  gpus: usize,
+) -> usize {
+  let by_share = gpu_seed_shards(profile, share);
+  if gpus == 0 {
+    return by_share;
+  }
+  let predicted = predicted_record_bytes(static_env_bytes(profile) as u64, 0)
+    as f64
+    * RECORD_STORAGE_FACTOR;
+  let by_min_shard =
+    (predicted / GPU_PIPELINE_MIN_SHARD_RECORD_BYTES as f64).floor() as usize;
+  let pipeline_floor =
+    by_min_shard.min(GPU_PIPELINE_SHARDS_PER_LANE.saturating_mul(gpus));
+  by_share.max(pipeline_floor).min(profile.num_blocks().max(1))
+}
+
 /// Serialized bytes over every block: what the trace-shard seed scales
 /// with, and the balance weight the static cut distributes.
 pub fn static_env_bytes(profile: &BlockProfile) -> f64 {
@@ -5063,6 +5101,58 @@ mod tests {
       predicted_record_bytes(3_000_000, 3_000_000),
       predicted_record_bytes(4_000_000, 0)
     );
+  }
+
+  #[test]
+  fn gpu_pipeline_seed_shards_avoids_cold_start_without_oversharding() {
+    let gib = 1usize << 30;
+    let make_profile = |total_bytes: u64, blocks: u32| {
+      let mut b = ProfileBuilder::new();
+      let size = u32::try_from(total_bytes / u64::from(blocks)).unwrap();
+      for i in 0..blocks {
+        b.block(addr_u32(i), 1, size, 1, ops(1));
+      }
+      b.finish()
+    };
+
+    let share_1gpu = 33 * gib;
+    let share_large = 45 * gib;
+
+    // Tiny env (~1 MiB owned, <1 GiB predicted): stays 1 shard even on 4 GPUs.
+    let tiny = make_profile(1 << 20, 32);
+    assert_eq!(gpu_pipeline_seed_shards(&tiny, share_1gpu, 1), 1);
+    assert_eq!(gpu_pipeline_seed_shards(&tiny, share_1gpu, 4), 1);
+
+    // Medium env (~35 MB owned, ~28 GiB predicted): gently splits to 2 shards
+    // (>= 12 GiB/shard) rather than jumping straight to 4 * gpus.
+    let medium = make_profile(35_000_000, 100);
+    assert_eq!(gpu_seed_shards(&medium, share_1gpu), 1);
+    assert_eq!(gpu_pipeline_seed_shards(&medium, share_1gpu, 1), 2);
+    assert_eq!(gpu_pipeline_seed_shards(&medium, share_large, 4), 2);
+
+    // Init-scale env (~70 MB owned, ~55 GiB predicted): seeds N=4 on 1 GPU
+    // (vs N=2 at 33 GiB share or N=1 at 45 GiB share) and N=4 on 4 GPUs.
+    let init = make_profile(70_000_000, 200);
+    assert_eq!(gpu_seed_shards(&init, share_1gpu), 2);
+    assert_eq!(gpu_seed_shards(&init, share_large), 1);
+    assert_eq!(gpu_pipeline_seed_shards(&init, share_1gpu, 1), 4);
+    assert_eq!(gpu_pipeline_seed_shards(&init, share_large, 1), 4);
+    assert_eq!(gpu_pipeline_seed_shards(&init, share_large, 4), 4);
+    // Tight RAM share still dominates the pipeline floor.
+    assert_eq!(gpu_pipeline_seed_shards(&init, 7 * gib, 1), 8);
+    // CPU-only (gpus == 0) falls back to the pure share seed.
+    assert_eq!(gpu_pipeline_seed_shards(&init, share_1gpu, 0), 2);
+    // Never exceeds block count.
+    let few_blocks = make_profile(70_000_000, 2);
+    assert_eq!(gpu_pipeline_seed_shards(&few_blocks, share_1gpu, 1), 2);
+
+    // Mathlib-scale env (~1.47 GB owned, ~1.16 TiB predicted): RAM share
+    // already yields 28 shards at reference share, untouched on 1–4 GPUs.
+    let mathlib = make_profile(GPU_SEED_REFERENCE_BYTES as u64, 312);
+    let ref_share = (GPU_SEED_REFERENCE_SHARE_GIB * gib as f64) as usize;
+    assert_eq!(gpu_pipeline_seed_shards(&mathlib, ref_share, 1), 28);
+    assert_eq!(gpu_pipeline_seed_shards(&mathlib, ref_share, 4), 28);
+    assert_eq!(gpu_pipeline_seed_shards(&mathlib, ref_share, 8), 32);
   }
 
   #[test]

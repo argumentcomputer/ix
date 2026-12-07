@@ -335,9 +335,19 @@ pub extern "C" fn rs_shard_env_static(
       u32::try_from(share.saturating_mul(10) >> 30).unwrap_or(u32::MAX);
     let share_gib = f64::from(tenths) / 10.0;
     let bytes = ixon::shard::static_env_bytes(&profile);
-    let n = ixon::shard::gpu_seed_shards(&profile, share);
+    let by_share = ixon::shard::gpu_seed_shards(&profile, share);
+    let n = ixon::shard::gpu_pipeline_seed_shards(&profile, share, gpus);
+    let floor_note = if n > by_share {
+      format!(
+        ", pipeline floor -> {n} shard(s) (>= {} GiB/shard, up to {}x{gpus} GPU(s))",
+        ixon::shard::GPU_PIPELINE_MIN_SHARD_RECORD_BYTES >> 30,
+        ixon::shard::GPU_PIPELINE_SHARDS_PER_LANE,
+      )
+    } else {
+      String::new()
+    };
     eprintln!(
-      "[shard] trace-shard seed (cuda build): bytes={bytes:.4e}; round({:.0} record B/B x bytes / {share_gib:.1} GiB record share: {budget_gib} GiB budget, {cells} cells, {gpus} GPU(s), {records} records held) -> {n} shard(s) (heuristic; the record cap names any shard over its share)",
+      "[shard] trace-shard seed (cuda build): bytes={bytes:.4e}; round({:.0} record B/B x bytes / {share_gib:.1} GiB record share: {budget_gib} GiB budget, {cells} cells, {gpus} GPU(s), {records} records held) -> {by_share} shard(s){floor_note} (heuristic; the record cap names any shard over its share)",
       ixon::shard::RECORD_BYTES_PER_OWNED_BYTE
         * ixon::shard::RECORD_STORAGE_FACTOR,
     );
