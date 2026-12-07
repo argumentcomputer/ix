@@ -176,7 +176,7 @@ theorem canonicalLaw : Ixon.CanonicalLaw Address := by
       simp [ByteArray.size_extract, hlen]
     simp [runGet, getBytes, hlen, Address.ofBytes?, hextract] at h
     by_cases hfull : 32 = input.size
-    · simp only [hfull, if_pos] at h
+    · simp only [hfull, ite_eq_left] at h
       change Except.ok _ = Except.ok a at h
       cases h
       have hall := ByteArray.extract_append_eq_right

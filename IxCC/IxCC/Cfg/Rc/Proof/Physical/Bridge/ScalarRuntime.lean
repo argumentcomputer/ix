@@ -36,11 +36,11 @@ theorem source_stage_scalar_runtime (P : Program) (pairs : List (Nat × Cfg.Fun)
       (2 + (layoutOf P).ctors.length) + ((2 + (layoutOf P).ctors.length) + 2)
     omega
   constructor
-  · rw [Public.Spec.sourceStage_get, if_neg powRange, powIndex]
+  · rw [Public.Spec.sourceStage_get, ite_eq_right powRange, powIndex]
     simp only [Public.Spec.runtimeFunctions, List.append_assoc]
     rw [suffix_at, suffix_at]
     rfl
-  · rw [Public.Spec.sourceStage_get, if_neg gcdRange, gcdIndex]
+  · rw [Public.Spec.sourceStage_get, ite_eq_right gcdRange, gcdIndex]
     simp only [Public.Spec.runtimeFunctions, List.append_assoc]
     rw [suffix_at, suffix_at]
     rfl

@@ -72,7 +72,7 @@ theorem entry_resultN {natCells : Bool}
   rw [erased] at body
   refine ⟨callee, entered, ?_⟩
   have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
-  rw [Fir.evalCall_of F (clock+1) sourceLookup, Fir.callFun, if_pos sourceArity]
+  rw [Fir.evalCall_of F (clock+1) sourceLookup, Fir.callFun, ite_eq_left sourceArity]
   simp only [Sem.later]
   exact ResultAt.weaken (fun h => by cases h) (fun _ h => False.elim h)
     (ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)

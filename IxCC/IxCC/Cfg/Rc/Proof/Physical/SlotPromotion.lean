@@ -98,7 +98,7 @@ theorem partition_publish {heap : Own.Heap nc} {addresses : AddressMap} {base bu
         List.mem_map.mpr ⟨chosen, member, rfl⟩, ?_⟩
       simp [publishSlot]
     · have oldCell : heap.cell? location = some (.live refs .dyn other) := by
-        simpa only [allocated_cell, if_neg fresh] using cell
+        simpa only [allocated_cell, ite_eq_right fresh] using cell
       obtain ⟨old, oldMember, oldKind⟩ := partition.placed location refs other oldCell
       have otherAddress : old.address ≠ chosen.address := by
         intro same
@@ -116,7 +116,7 @@ theorem partition_publish {heap : Own.Heap nc} {addresses : AddressMap} {base bu
         simpa [publishSlot, selected] using kind
       have dead := partition.pending old oldMember location suffix predecessor oldKind
       have bound : location < heap.size := (Array.getElem?_eq_some_iff.mp dead).1
-      simpa only [allocated_cell, if_neg (Nat.ne_of_lt bound)] using dead
+      simpa only [allocated_cell, ite_eq_right (Nat.ne_of_lt bound)] using dead
 
 
 end IxCC.Cfg.Rc.Native

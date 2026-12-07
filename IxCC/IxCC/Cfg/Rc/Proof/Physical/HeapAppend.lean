@@ -17,7 +17,7 @@ theorem allocated_old {heap : Own.Heap nc} {body other : Own.Body} {location ref
     (old : heap.cell? location = some (.live refs .dyn other)) :
     (heap.alloc .rc body).2.cell? location = some (.live refs .dyn other) := by
   have bound : location < heap.size := (Array.getElem?_eq_some_iff.mp old).1
-  simpa only [allocated_cell, if_neg (Nat.ne_of_lt bound)] using old
+  simpa only [allocated_cell, ite_eq_right (Nat.ne_of_lt bound)] using old
 
 /-- Add the fresh abstract live cell after concrete publication. Existing live
 storage, new payload words and physical interval separation are independent
@@ -43,7 +43,7 @@ theorem heapLive_append {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86
       rcases equal with ⟨rfl, rfl, rfl⟩
       exact ⟨rfl, address, mapped, published⟩
     · have previous : heap.cell? location = some (.live refs mode other) := by
-        simpa only [allocated_cell, if_neg fresh] using cell
+        simpa only [allocated_cell, ite_eq_right fresh] using cell
       exact old.cell location refs mode other previous
   · intro location refs other child cell member
     by_cases fresh : location = heap.size
@@ -54,7 +54,7 @@ theorem heapLive_append {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86
       obtain ⟨childRefs, childBody, childCell⟩ := children child member
       exact ⟨childRefs, childBody, allocated_old childCell⟩
     · have previous : heap.cell? location = some (.live refs .dyn other) := by
-        simpa only [allocated_cell, if_neg fresh] using cell
+        simpa only [allocated_cell, ite_eq_right fresh] using cell
       obtain ⟨childRefs, childBody, childCell⟩ := old.fields_live location refs other child previous member
       exact ⟨childRefs, childBody, allocated_old childCell⟩
   · intro l₁ l₂ r₁ r₂ b₁ b₂ a₁ a₂ cell₁ cell₂ map₁ map₂ different
@@ -66,7 +66,7 @@ theorem heapLive_append {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86
       rcases equal with ⟨rfl, rfl⟩
       have addressEq : address = a₁ := Option.some.inj (mapped.symm.trans map₁)
       subst a₁
-      exact separate l₂ r₂ b₂ a₂ (by simpa only [allocated_cell, if_neg fresh₂] using cell₂) map₂
+      exact separate l₂ r₂ b₂ a₂ (by simpa only [allocated_cell, ite_eq_right fresh₂] using cell₂) map₂
     · by_cases fresh₂ : l₂ = heap.size
       · subst l₂
         have equal : 1 = r₂ ∧ body = b₂ := by
@@ -74,10 +74,10 @@ theorem heapLive_append {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86
         rcases equal with ⟨rfl, rfl⟩
         have addressEq : address = a₂ := Option.some.inj (mapped.symm.trans map₂)
         subst a₂
-        exact (separate l₁ r₁ b₁ a₁ (by simpa only [allocated_cell, if_neg fresh₁] using cell₁) map₁).symm
+        exact (separate l₁ r₁ b₁ a₁ (by simpa only [allocated_cell, ite_eq_right fresh₁] using cell₁) map₁).symm
       · exact old.disjoint l₁ l₂ r₁ r₂ b₁ b₂ a₁ a₂
-          (by simpa only [allocated_cell, if_neg fresh₁] using cell₁)
-          (by simpa only [allocated_cell, if_neg fresh₂] using cell₂) map₁ map₂ different
+          (by simpa only [allocated_cell, ite_eq_right fresh₁] using cell₁)
+          (by simpa only [allocated_cell, ite_eq_right fresh₂] using cell₂) map₁ map₂ different
 
 
 end IxCC.Cfg.Rc.Native

@@ -58,7 +58,7 @@ theorem sourceStage_get (P : Program) (source : Nat → Lir.Func) (main f : Nat)
   simp only [List.length_map, List.length_range]
   split
   · rename_i hf
-    simp [List.getElem?_map, hf]
+    simp [hf]
   · rfl
 
 def sourcePruneLabels (P : Program) (pairs : List (Nat × Cfg.Fun)) (f : Nat) :
@@ -82,7 +82,7 @@ theorem raw_blocks_nonempty {tables : Rt.Lower.Tables} {f : Nat} {fd : Cfg.Fun}
   have entry : ∃ block, fd.blocks[0]? = some block := by
     unfold Rt.Lower.functionRaw at lowered
     cases h : fd.blocks.head? with
-    | none => simp [h, throw, throwThe, MonadExceptOf.throw, Except.bind] at lowered
+    | none => simp [h, throw, throwThe, MonadExceptOf.throw] at lowered
     | some block =>
       refine ⟨block, ?_⟩
       cases hb : fd.blocks with
@@ -115,7 +115,7 @@ theorem source_raw_pruned {config : Rt.Config} {P : Program}
         (Rt.Proof.functions_spec lowered).2 (i := f) (f := f) (by simp [hf])
       obtain ⟨params, raw, hraw, closed, _⟩ := Rt.Proof.function_spec hfunction
       refine ⟨prunedSource config P pairs f, ?_, ?_⟩
-      · rw [sourceStage_get, if_pos hf]
+      · rw [sourceStage_get, ite_eq_left hf]
       · have blocks : (rawSource config P pairs f).blocks = raw.toArray := by
           simp [rawSource, hfd, hraw]
         have equal : prunedSource config P pairs f =
@@ -127,7 +127,7 @@ theorem source_raw_pruned {config : Rt.Config} {P : Program}
         exact Rt.Proof.prune_sim blocks closed (Rt.Proof.reachable_zero raw) (raw_blocks_nonempty hraw)
     · rename_i hf
       refine ⟨source, ?_, ?_⟩
-      · rw [sourceStage_get, if_neg hf]
+      · rw [sourceStage_get, ite_eq_right hf]
         exact lookup
       · simpa [sourcePruneLabels, hf] using Lir.funcSim_refl source
 
@@ -150,7 +150,7 @@ theorem source_pruned_split {config : Rt.Config} {P : Program}
         (Rt.Proof.functions_spec lowered).2 (i := f) (f := f) (by simp [hf])
       obtain ⟨params, raw, hraw, _, equal⟩ := Rt.Proof.function_spec hfunction
       refine ⟨target, ?_, ?_⟩
-      · rw [public_get, length, if_pos hf]
+      · rw [public_get, length, ite_eq_left hf]
         exact index
       · have result : target = (prunedSource config P pairs f).splitCriticalEdges := by
           simpa [prunedSource, hfd, hraw] using equal
@@ -158,7 +158,7 @@ theorem source_pruned_split {config : Rt.Config} {P : Program}
         simpa [sourceSplitLabels, hf] using Lir.split_sim (prunedSource config P pairs f)
     · rename_i hf
       refine ⟨source, ?_, ?_⟩
-      · rw [public_get, length, if_neg hf]
+      · rw [public_get, length, ite_eq_right hf]
         exact lookup
       · simpa [sourceSplitLabels, hf] using Lir.funcSim_refl source
 
@@ -176,7 +176,7 @@ theorem source_raw_layout {config : Rt.Config} {P : Program}
   obtain ⟨original, fd, params, raw, target, starts, horiginal, hc, hfd, hraw, _, _, _, layout⟩ :=
     Native.Spec.function_receipt consuming lowered range
   refine ⟨original, fd, starts, horiginal, hc, hfd, ?_, ?_⟩
-  · rw [sourceStage_get, if_pos range]
+  · rw [sourceStage_get, ite_eq_left range]
   · simpa [rawSource, hfd, hraw] using layout
 
 

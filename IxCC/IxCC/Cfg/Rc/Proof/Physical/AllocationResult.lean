@@ -104,7 +104,7 @@ theorem allocation_resultN {natCells : Bool}
   have arity : fields.length = ctor.arity := (Own.evalArgs_length ownedEnv ownArgs).trans argsArity
   have logicalArity : logical.length = ctor.arity := den.length.symm.trans arity
   rw [Fir.eval_bind_ctor, Fir.evalRhs_ctor, sourceArgs]
-  simp only [Sem.Result.ofOption, Sem.Result.bind_ok, if_pos logicalArity]
+  simp only [Sem.Result.ofOption, Sem.Result.bind_ok, ite_eq_left logicalArity]
   have refsAll : Own.Plain.SameRefs (roots ++ slotVals) (fields ++ (owned₁ ++ slotVals)) := by
     intro l
     have h1 := refs l

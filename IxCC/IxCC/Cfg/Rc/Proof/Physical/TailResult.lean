@@ -111,7 +111,7 @@ theorem tail_resultN {natCells : Bool}
   simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
   rw [Fir.evalCall_of F clock calleeLookup logical]
   unfold Fir.callFun
-  rw [if_pos arity]
+  rw [ite_eq_left arity]
   have entryLayout := before.layout
   obtain ⟨fd, scopeNames, params, acc, next, supply, low, slotBase, lookup, sourceRange, layout, cursor,
     sub, below, loSlot, slotSub, names, vb, rc, saved⟩ := before.layout

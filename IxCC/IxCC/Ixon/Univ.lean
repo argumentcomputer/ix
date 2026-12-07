@@ -614,7 +614,7 @@ theorem univBytes_addSucc_eq_succBytes (count : Nat) (base : Univ)
       rw [univSuccBytes.eq_1]
       simp only [show ¬(count + 1 == maxSuccExpansion) = true by
         simp [maxSuccExpansion] at hle ⊢; omega, Bool.false_eq_true,
-        if_false]
+        ite_false]
 
 theorem univSuccBytes_canonical (count : Nat) (base : Univ)
     (hcanonical : UnivLaws.SuccChunkCanonical count base) :

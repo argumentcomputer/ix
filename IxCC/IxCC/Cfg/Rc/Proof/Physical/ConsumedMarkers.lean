@@ -38,7 +38,7 @@ theorem raw_public_runtime {layout : Layout} {funcs : List Lir.Func} {main index
     (Public.Spec.rawPublicProgram layout funcs main).funcs[index]? = some function := by
   have bound := (Array.getElem?_eq_some_iff.mp lookup).1
   simp only [Public.Spec.rawPublicProgram, Array.getElem?_push]
-  rw [if_neg (Nat.ne_of_lt bound)]
+  rw [ite_eq_right (Nat.ne_of_lt bound)]
   exact lookup
 
 /-- Both inc entries are derived from the actual raw-source program layout;

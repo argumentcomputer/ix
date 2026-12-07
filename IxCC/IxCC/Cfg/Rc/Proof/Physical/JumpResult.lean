@@ -95,7 +95,7 @@ theorem jump_resultN {natCells : Bool}
           Own.Plain.PrivPreserved.refl before.owned.privNoEdge
         have history : HeapHistory H.size addresses H.size addresses :=
           ⟨Nat.le_refl _, fun _ _ => rfl⟩
-        simp only [Fir.jumpTo, if_pos length]
+        simp only [Fir.jumpTo, ite_eq_left length]
         rw [← erased]
         cases isCharged : entry.charged with
         | false =>
@@ -116,7 +116,7 @@ theorem jump_resultN {natCells : Bool}
             after final memory context base bump limit regionBytes slots lists callers
             lookupAfter activation heap'
       · exact ResultAt.of_fails failure
-    · simp only [Fir.jumpTo, if_neg length]
+    · simp only [Fir.jumpTo, ite_eq_right length]
       trivial
 
 theorem jump_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)

@@ -264,7 +264,7 @@ theorem call_resultN {natCells : Bool}
   simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
   rw [Fir.evalCall_of F clock calleeLookup logical]
   unfold Fir.callFun
-  rw [if_pos arity]
+  rw [ite_eq_left arity]
   rcases before.frame.cursor.call head (consume_user_call range) memory context callers with
     called | failure
   · obtain ⟨operands, nativeFunction, output, operandsLowered, functionLookup,
