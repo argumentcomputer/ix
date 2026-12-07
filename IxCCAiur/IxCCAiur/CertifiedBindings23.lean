@@ -549,11 +549,8 @@ theorem byteListOfByteArray_ofList (bs : List UInt8) :
 exact unconditional equality on every `List UInt8`. -/
 theorem blake3PureBytes_eq_digest (bs : List UInt8) :
     blake3PureBytes (byteListOfUInt8List bs) =
-      byteListOfUInt8List (Blake3.Pure.digest bs).toList := by
-  unfold blake3PureBytes
-  rw [byteArrayOfByteList_ofUInt8List, IxCC.AiurBackend.EvalAbi.blake3Pure_ofList]
-  simp only [IxCC.AiurBackend.EvalAbi.digestToAddress, byteListOfByteArray]
-  rfl
+      byteListOfUInt8List (Blake3.Pure.digest bs).toList :=
+  IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList_eq_digest bs
 
 /-- **Pure Lean ↔ Chip Model equivalence for `blake3.hash`:**
 under `Blake3.Pure.NativeInput bs` (`bs.length < 2^64`), `blake3PureBytes` agrees identically
@@ -664,33 +661,20 @@ under `Blake3.Pure.NativeInput bs`, `blake3PureWords` equals `digestWordsOfCV (h
 theorem blake3PureWords_eq_hashModel (bs : List UInt8) (hNat : Blake3.Pure.NativeInput bs) :
     blake3PureWords (byteListOfUInt8List bs) =
       digestWordsOfCV (Aiur.Library.Blake3.hashModel bs) := by
-  unfold blake3PureWords
-  rw [blake3PureBytes_eq_hashModel bs hNat, digestWordsOfByteList_cvBytes]
+  rw [IxCCAiur.IxVM.blake3PureWords_eq_digestWordsOfByteList,
+      blake3PureBytes_eq_hashModel bs hNat, digestWordsOfByteList_cvBytes]
 
 /-- **Unconditional drop-in equivalence (`P0-2`):** `Blake3Linear.blake3LinearByteList`
 (O(n) single-pass linear BLAKE3, Fir depth `≤ 1 * (d' + 1) + 137`) agrees identically with
 `IxCCAiur.IxVM.blake3PureBytes` on EVERY `Wire.ByteList`. -/
 theorem blake3LinearByteList_eq_blake3PureBytes (bs : ByteList) :
-    IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList bs = blake3PureBytes bs := by
-  rw [IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList_eq_digest_all]
-  unfold blake3PureBytes byteArrayOfByteList
-  rw [IxCC.AiurBackend.EvalAbi.blake3Pure_ofList]
-  rfl
+    IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList bs = blake3PureBytes bs := rfl
 
 /-- **Unconditional drop-in equivalence (`P0-2`):** `Blake3Linear.blake3LinearByteListWords`
 (O(n) single-pass linear BLAKE3, Fir depth `≤ 1 * (d' + 1) + 136`) agrees identically with
 `IxCCAiur.IxVM.blake3PureWords` on EVERY `Wire.ByteList`. -/
 theorem blake3LinearByteListWords_eq_blake3PureWords (bs : ByteList) :
-    IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords bs = blake3PureWords bs := by
-  rw [IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords_eq_U8,
-      IxCCAiur.IxVM.Blake3Linear.blake3LinearWords_eq_rootCV]
-  unfold blake3PureWords
-  rw [← blake3LinearByteList_eq_blake3PureBytes,
-      IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList_eq_digest_all,
-      Blake3.Pure.digest_eq_mergeLevels,
-      ← IxCCAiur.IxVM.Blake3Linear.cvBytes_outputRootCV,
-      digestWordsOfByteList_cvBytes]
-  rfl
+    IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords bs = blake3PureWords bs := rfl
 
 /-- **Linear Pure BLAKE3 ↔ Chip Model equivalence for `blake3.hash`:**
 under `Blake3.Pure.NativeInput bs`, `blake3LinearByteList` agrees with `Aiur.Library.Blake3.hashModel`. -/
@@ -1050,6 +1034,804 @@ def CertifiedBindingEntry.ofBlake3HashWordsCertifiedLinear {P : Program} {cert :
       let ⟨k, hk, hrun⟩ := hBody d' v0 bytes hfir hlen hnat hcv
       ⟨k, Nat.le_trans hk (Nat.add_le_add (Nat.mul_le_mul_right _ (Nat.add_le_add_right hSlope 1)) hSlack), hrun⟩
 
+private theorem byteListLen_ofUInt8List :
+    ∀ (bs : List UInt8), IxCCAiur.IxVM.Wire.byteListLen (byteListOfUInt8List bs) = bs.length
+  | [] => rfl
+  | _ :: rest => by
+    simp only [byteListOfUInt8List, IxCCAiur.IxVM.Wire.byteListLen, List.length_cons,
+      byteListLen_ofUInt8List rest]
+
+/-- **Concrete `Blake3Linear` → `CertifiedBindingEntry` Bridge for `blake3.hash` (`P1-1`):**
+connects `Blake3Linear.blake3LinearByteList_firDepth_below_natLimit` (`k ≤ (0 + 1) * (d' + 1) + 137`)
+and `Blake3Linear.blake3LinearByteList_eq_digest` directly into `CertifiedBindings23Cert` for any
+budget with `137 ≤ slack` (e.g. `(slope = 63, slack = 256)`). The caller supplies ONLY a depth-free
+`IxCC.Fir.run` simulation against `Blake3Linear.blake3LinearByteList` at its exact proved Fir call
+depth `blake3LinearByteListFirDepth`. -/
+def CertifiedBindingEntry.ofBlake3HashFromBlake3Linear {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
+    {slope slack maxDepth : Nat} {rIn : Rep} {dOut idxNil idxCons : Nat}
+    {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
+    (hSlack : 137 ≤ slack)
+    (hMax : maxDepth ≤ natLimit)
+    (fc : TypedGadgets.FieldCompatible64 F) (hchk : checkBlake3World s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (sIn : StreamInBridge P cert s.world rIn)
+    (LOut : DataByteListLayout P cert dOut cNil cCons idxNil idxCons eNil eCons)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [argNm]
+      (.letValue (.bind "_b3_fs")
+        (.call "Blake3::address_to_fields" (some [])
+          [.call "Blake3::digest_bytes" (some [])
+            [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]]])
+        (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"))))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hSim : ∀ v0 (bytes : List UInt8), sIn.firBytes v0 bytes →
+      IxCC.Fir.run P
+        (IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListFirDepth (byteListOfUInt8List bytes)) g [v0] =
+        .ok (firByteList cNil cCons
+          (byteListToUInt8List (IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList (byteListOfUInt8List bytes))))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3Hash :=
+  CertifiedBindingEntry.ofBlake3HashCertifiedLinear (linSlope := 0) (linSlack := 137)
+    (Nat.zero_le slope) hSlack hMax fc hchk hslots sIn LOut hwf hParam hRet
+    fun d' v0 bytes hfir hlen hlt => by
+      refine ⟨IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListFirDepth (byteListOfUInt8List bytes), ?_, ?_⟩
+      · exact IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList_firDepth_below_natLimit
+          d' (byteListOfUInt8List bytes)
+          (by rw [byteListLen_ofUInt8List]; exact hlen)
+          (lt_of_lt_of_le hlt hMax)
+      · have hrun := hSim v0 bytes hfir
+        rw [IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList_eq_digest,
+            byteListToUInt8List_ofUInt8List] at hrun
+        exact hrun
+
+private theorem evalArgs_index_list_cb23 {world : World F} {locals : Environment F Nat}
+    {nm : String} {xs : List (SourceValue F)}
+    (hlook : locals.find? (·.1 == nm) = some (nm, .tuple xs)) :
+    ∀ {is : List Nat} {h h' : Heap F} {vs : List (SourceValue F)},
+      (∀ i ∈ is, i < xs.length) →
+      EvalArgs world [] locals (is.map fun i => Aiur.Generic.Expr.index (.var nm) i) h vs h' →
+      h' = h ∧ vs = is.map (fun i => xs.getD i (.tuple []))
+  | [], _, _, _, _, .nil => ⟨rfl, rfl⟩
+  | i :: rest, _, _, _, hlt, .cons evI tl => by
+    obtain ⟨h1, evV, hproj⟩ := Gadgets.evalExpr_index_inv evI
+    obtain ⟨rfl, rfl⟩ := Blake3Spec.evalExpr_var_eq hlook evV
+    have hi : i < xs.length := hlt i List.mem_cons_self
+    simp only [projectValue, List.getElem?_eq_getElem hi, pure, Except.pure, Except.ok.injEq] at hproj
+    subst hproj
+    obtain ⟨rfl, rfl⟩ := evalArgs_index_list_cb23 hlook (fun j hj => hlt j (List.mem_cons_of_mem _ hj)) tl
+    exact ⟨rfl, by simp [List.getD_eq_getElem?_getD, hi]⟩
+
+private theorem evalExpr_construct_some_nil_inv_cb23 {world : World F} {locals : Environment F Nat}
+    {en ctor : String} {args : List (Aiur.Generic.Expr F)} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals (.construct en (some []) ctor args) h r h') :
+    ∃ vs, EvalArgs world [] locals args h vs h' ∧ r = .construct en ctor vs := by
+  cases ev with
+  | construct hargs =>
+    refine ⟨_, hargs, ?_⟩
+    simp [instanceName, Instance.symbol]
+
+private theorem hasDoubleColon_dataName_cb23 (d : Nat) :
+    Lower.hasDoubleColon (dataName d).toList = false := by
+  have hAux : ∀ cs : List Char, (∀ c ∈ cs, c ≠ ':') → Lower.hasDoubleColon cs = false := by
+    intro cs hne
+    induction cs with
+    | nil => rfl
+    | cons a rest ih =>
+      cases rest with
+      | nil => rfl
+      | cons b bs =>
+        unfold Lower.hasDoubleColon
+        have ha : a ≠ ':' := hne a List.mem_cons_self
+        have hba : (a == ':') = false := beq_false_of_ne ha
+        simp only [hba, Bool.false_and]
+        exact ih (fun c hc => hne c (List.mem_cons_of_mem _ hc))
+  have hDigit : ∀ k : Nat, k < 10 → k.digitChar ≠ ':' := by
+    intro k hk; interval_cases k <;> decide
+  have hNatDigits : ∀ n : Nat, ∀ c ∈ Lower.natDigits n, c ≠ ':' := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+      unfold Lower.natDigits
+      split
+      · intro c hc
+        simp only [List.mem_singleton] at hc
+        subst hc
+        exact hDigit n (by omega)
+      · intro c hc
+        rw [List.mem_append] at hc
+        rcases hc with hl | hr
+        · exact ih (n / 10) (by omega) c hl
+        · simp only [List.mem_singleton] at hr
+          subst hr
+          exact hDigit (n % 10) (Nat.mod_lt n (by omega))
+  apply hAux
+  intro c hc
+  simp only [dataName, String.toList_ofList, List.mem_cons] at hc
+  rcases hc with rfl | hd
+  · decide
+  · exact hNatDigits d c hd
+
+/-- **Concrete `Blake3Linear` → `CertifiedBindingEntry` Bridge for `blake3.hash_words` (`P1-1`):**
+connects `Blake3Linear.blake3LinearByteListWords_firDepth_below_natLimit`
+(`k ≤ (0 + 1) * (d' + 1) + 136`) and `blake3LinearByteListWords_eq_hashModel` directly into
+`CertifiedBindings23Cert` for any budget with `136 ≤ slack` (e.g. `(slope = 63, slack = 256)`). -/
+def CertifiedBindingEntry.ofBlake3HashWordsFromBlake3Linear {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
+    {slope slack maxDepth : Nat} {rIn : Rep} {dOut idx b : Nat} {cOut : CtorInfo}
+    {entry : IxCC.Lam.CtorInfo}
+    (hSlack : 136 ≤ slack)
+    (hMax : maxDepth ≤ natLimit)
+    (fc : TypedGadgets.FieldCompatible64 F) (hchk : checkBlake3World s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (sIn : StreamInBridge P cert s.world rIn)
+    (hlay : BoundLink.DigestWordsLayout P cert dOut cOut idx entry b)
+    (hUnboxed : dataIsPtr P cert (scanFeatures P) dOut = false)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [argNm]
+      (.letValue (.bind "_b3_ws")
+        (.call "Blake3::pack_digest" (some [])
+          [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]])
+        (qualifyExprF F (WitnessIO.fields8ToDigestWordsExpr
+          { enumName := dataName dOut, mkCtor := Lower.ctorNameOf idx cOut.key } "_b3_ws"))))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hSim : ∀ v0 (bytes : List UInt8), sIn.firBytes v0 bytes →
+      IxCC.Fir.run P
+        (IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWordsFirDepth (byteListOfUInt8List bytes)) g [v0] =
+        .ok (BoundLink.firDigestWords cOut
+          (IxCCAiur.IxVM.Blake3Linear.cvOfDigestWords
+            (IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords (byteListOfUInt8List bytes))))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashWords := by
+  refine { fid := g, chip := qualified (funName g), soundBelow := ?_ }
+  have lib := Blake3Spec.blake3LibraryWorld_of_check hchk
+  have hb3 := Blake3Spec.Blake3Contracts.ofCheck64 fc hchk
+  let dDesc : WitnessIO.DigestWordsDesc :=
+    { enumName := dataName dOut, mkCtor := Lower.ctorNameOf idx cOut.key }
+  refine ⟨fun d' vs v =>
+      ∃ v0 bytes, vs = [v0] ∧ sIn.firBytes v0 bytes ∧
+        bytes.length ≤ 64 * (d' + 1) ∧ d' < maxDepth ∧
+        Blake3.Pure.NativeInput bytes ∧
+        v = BoundLink.firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes),
+    fun fd hfun d' hdLt vs ws h r h' hbtvrs _ evN => ?_,
+    fun d' _ _ ⟨v0, bytes, hvs, hfb, hlen, hdLt, hnat, hv⟩ => ?_,
+    fun _ _ _ _ _ _ ev => ev⟩
+  · have htvrs := hslots.params_to_tvr fd hfun h vs ws hbtvrs
+    rw [hParam fd hfun] at htvrs
+    cases htvrs with | cons htvr0 t0 =>
+    cases t0
+    have hplainOut : Lower.isPlainExpr (qualifyExprF F (WitnessIO.fields8ToDigestWordsExpr dDesc "_b3_ws")) = true := by
+      rw [Lower.isPlainExpr_qualifyExprF]
+      exact WitnessIO.isPlainExpr_fields8ToDigestWordsExpr dDesc "_b3_ws"
+    have hplain : Lower.isPlainExpr (.letValue (.bind "_b3_ws")
+        (.call "Blake3::pack_digest" (some [])
+          [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]])
+        (qualifyExprF F (WitnessIO.fields8ToDigestWordsExpr dDesc "_b3_ws"))) = true := by
+      simp [Lower.isPlainExpr, Lower.isPlainList, sIn.isPlain_unwrap, hplainOut]
+    obtain ⟨_, evBody⟩ := Backward.evalFnN_plain_inv hwf hplain evN
+    obtain ⟨vWs, h1, evCall, evOut⟩ := Backward.evalExprN_let_bind_inv evBody
+    obtain ⟨_, vHash, _, _, evHash, calPack⟩ := KernelPrimSpec.evalExprN_call1_inv evCall
+    obtain ⟨dHash, vStream, _, hltHash, evUnwrap, calHash⟩ := KernelPrimSpec.evalExprN_call1_inv evHash
+    obtain ⟨_, bytes, hfb, hStream⟩ := sIn.eval_unwrap argNm [(argNm, _)] (by simp) htvr0 evUnwrap.toEvalExpr
+    have hLenBound : bytes.length ≤ 64 * (d' + 1) := by
+      have hB := eval_blake3_hash_N_bound lib hStream calHash
+      omega
+    have hNat : Blake3.Pure.NativeInput bytes := by
+      show bytes.length < 2 ^ 64
+      have hnl : maxDepth ≤ 2 ^ 56 := hMax
+      omega
+    obtain ⟨_, rfl, _⟩ := hb3.hash_digest hStream hNat calHash.toEvalFn
+    obtain ⟨rfl, rfl⟩ := hb3.pack_digest calPack.toEvalFn
+    have hno : Lower.hasDoubleColon (dataName dOut).toList = false := hasDoubleColon_dataName_cb23 dOut
+    have evOutE := evOut.toEvalExpr
+    simp only [WitnessIO.fields8ToDigestWordsExpr, qualifyExprF, Lower.qualifyExpr, Lower.vE,
+      Aiur.Generic.Expr.map, List.map_map, Function.comp_def,
+      Lower.qualifyName, hno, Bool.false_eq_true, ↓reduceIte] at evOutE
+    obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv_cb23 evOutE
+    set xs : List (SourceValue F) :=
+      (Aiur.Library.Blake3.packDigest F (Aiur.Library.Blake3.hashModel bytes)).toList.map .field
+    have hxsLen : xs.length = 8 := by simp [xs]
+    obtain ⟨rfl, rfl⟩ := evalArgs_index_list_cb23 (nm := "_b3_ws") (xs := xs) (by simp)
+      (fun i hi => by simp only [List.mem_range] at hi; omega) hargs
+    have hListEq : ((List.range 8).map fun i => xs.getD i (.tuple [])) = xs := by
+      apply List.ext_getElem (by simp [hxsLen])
+      intro i hi1 hi2
+      simp [List.getD_eq_getElem?_getD, hi2]
+    rw [hListEq]
+    have htvrOut := BoundLink.TVR_firDigestWords_unboxed hlay hUnboxed h' (Aiur.Library.Blake3.hashModel bytes)
+    rw [← hRet] at htvrOut
+    exact ⟨BoundLink.firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes),
+      ⟨_, bytes, rfl, hfb, hLenBound, hdLt, hNat, rfl⟩, hslots.ret_to_btvr h' _ _ htvrOut⟩
+  · subst hvs; subst hv
+    refine ⟨IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWordsFirDepth (byteListOfUInt8List bytes), ?_, ?_⟩
+    · have hB := IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords_firDepth_below_natLimit
+        d' (byteListOfUInt8List bytes)
+        (by rw [byteListLen_ofUInt8List]; exact hlen)
+        (lt_of_lt_of_le hdLt hMax)
+      have hMul : (0 + 1) * (d' + 1) ≤ (slope + 1) * (d' + 1) :=
+        Nat.mul_le_mul_right _ (Nat.add_le_add_right (Nat.zero_le slope) 1)
+      omega
+    · have hrun := hSim v0 bytes hfb
+      have hEq := blake3LinearByteListWords_eq_hashModel bytes hnat
+      rw [hEq] at hrun
+      change IxCC.Fir.run P _ g _ =
+        .ok (BoundLink.firDigestWords cOut
+          (IxCCAiur.IxVM.Blake3Linear.cvOfDigestWords
+            (IxCCAiur.IxVM.Blake3Linear.digestWordsOfCV (Aiur.Library.Blake3.hashModel bytes)))) at hrun
+      rw [IxCCAiur.IxVM.Blake3Linear.cvOfDigestWords_digestWordsOfCV] at hrun
+      exact hrun
+
+/-- Construct the `.blake3HashLeaf33` certified entry (`BytesPrim::blake3_hash_leaf33`, O(1)). -/
+def CertifiedBindingEntry.ofBlake3HashLeaf33 {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {dNm : String}
+    {slope slack maxDepth : Nat} {dIn idxIn bIn dOut idxOut bOut : Nat}
+    {cIn cOut : CtorInfo} {eIn eOut : IxCC.Lam.CtorInfo}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (hIn : DigestWordsInLayout P cert dIn cIn idxIn eIn bIn)
+    (hOut : BoundLink.DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [dNm]
+      (unpackDigestWordsBody dIn (Lower.ctorNameOf idxIn cIn.key)
+        (dataIsPtr P cert (scanFeatures P) dIn) "d" (.var dNm) fun ed =>
+       packDigestWordsBody dOut (Lower.ctorNameOf idxOut cOut.key)
+        (dataIsPtr P cert (scanFeatures P) dOut)
+        (.call "BytesPrim::blake3_hash_leaf33" (some []) [ed])))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [.data dIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hBody : ∀ (c' : CtorInfo) (ws : Vector UInt32 8), c'.key = cIn.key →
+      ∃ k, k ≤ slack ∧
+        IxCC.Fir.run P k g [firDigestWordsNat c' (ws.toList.map UInt32.toNat)] =
+          .ok (BoundLink.firDigestWords cOut
+            (Aiur.Library.Blake3.hashModel ((0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashLeaf33 :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (bytesPrim_blake3_hash_leaf33_bigBoundSoundRelative fc hchk hslots hIn hOut hwf hParam hRet hBody
+      (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
+
+/-- **Concrete `Blake3Linear` → `CertifiedBindingEntry` Bridge for `blake3.hash_leaf33` (`P1-1`):**
+discharges the constant clock bound `k ≤ 137 ≤ slack` automatically from
+`Blake3Linear.blake3LinearByteListWords_firDepth_below_natLimit 0` (`33 ≤ 64 * 1`). -/
+def CertifiedBindingEntry.ofBlake3HashLeaf33FromBlake3Linear {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {dNm : String}
+    {slope slack maxDepth : Nat} {dIn idxIn bIn dOut idxOut bOut : Nat}
+    {cIn cOut : CtorInfo} {eIn eOut : IxCC.Lam.CtorInfo}
+    (hSlack : 137 ≤ slack)
+    (fc : Gadgets.FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (hIn : DigestWordsInLayout P cert dIn cIn idxIn eIn bIn)
+    (hOut : BoundLink.DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [dNm]
+      (unpackDigestWordsBody dIn (Lower.ctorNameOf idxIn cIn.key)
+        (dataIsPtr P cert (scanFeatures P) dIn) "d" (.var dNm) fun ed =>
+       packDigestWordsBody dOut (Lower.ctorNameOf idxOut cOut.key)
+        (dataIsPtr P cert (scanFeatures P) dOut)
+        (.call "BytesPrim::blake3_hash_leaf33" (some []) [ed])))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [.data dIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hSim : ∀ (c' : CtorInfo) (ws : Vector UInt32 8), c'.key = cIn.key →
+      let bs := byteListOfUInt8List ((0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList)
+      IxCC.Fir.run P (IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWordsFirDepth bs) g
+        [firDigestWordsNat c' (ws.toList.map UInt32.toNat)] =
+        .ok (BoundLink.firDigestWords cOut
+          (IxCCAiur.IxVM.Blake3Linear.cvOfDigestWords
+            (IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords bs)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashLeaf33 :=
+  CertifiedBindingEntry.ofBlake3HashLeaf33 fc hchk hslots hIn hOut hwf hParam hRet
+    fun c' ws hk => by
+      let u8s : List UInt8 := (0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList
+      let bs : ByteList := byteListOfUInt8List u8s
+      refine ⟨IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWordsFirDepth bs, ?_, ?_⟩
+      · have hB := IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords_firDepth_below_natLimit 0 bs
+          (by dsimp only [bs, u8s]; rw [byteListLen_ofUInt8List]; simp)
+          (by decide)
+        omega
+      · have hrun := hSim c' ws hk
+        have hEq := blake3LinearByteListWords_eq_hashModel u8s (by show u8s.length < 2 ^ 64; simp [u8s])
+        dsimp only [bs] at hrun ⊢
+        rw [hEq] at hrun
+        change IxCC.Fir.run P _ g _ =
+          .ok (BoundLink.firDigestWords cOut
+            (IxCCAiur.IxVM.Blake3Linear.cvOfDigestWords
+              (IxCCAiur.IxVM.Blake3Linear.digestWordsOfCV (Aiur.Library.Blake3.hashModel u8s)))) at hrun
+        rw [IxCCAiur.IxVM.Blake3Linear.cvOfDigestWords_digestWordsOfCV] at hrun
+        exact hrun
+
+/-- Construct the `.blake3HashNode65` certified entry (`BytesPrim::blake3_hash_node65`, O(1)). -/
+def CertifiedBindingEntry.ofBlake3HashNode65 {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {lNm rNm : String}
+    {slope slack maxDepth : Nat} {dL idxL bL dR idxR bR dOut idxOut bOut : Nat}
+    {cL cR cOut : CtorInfo} {eL eR eOut : IxCC.Lam.CtorInfo}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (hL : DigestWordsInLayout P cert dL cL idxL eL bL)
+    (hR : DigestWordsInLayout P cert dR cR idxR eR bR)
+    (hOut : BoundLink.DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
+    (hlr : lNm ≠ rNm)
+    (hrFresh : rNm ∉ (List.range 8).map fun i => s!"_bp_{"l"}_{i}")
+    (hwf : WorldHasFn s.world (qualified (funName g)) [lNm, rNm]
+      (unpackDigestWordsBody dL (Lower.ctorNameOf idxL cL.key)
+        (dataIsPtr P cert (scanFeatures P) dL) "l" (.var lNm) fun el =>
+       unpackDigestWordsBody dR (Lower.ctorNameOf idxR cR.key)
+        (dataIsPtr P cert (scanFeatures P) dR) "r" (.var rNm) fun er =>
+       packDigestWordsBody dOut (Lower.ctorNameOf idxOut cOut.key)
+        (dataIsPtr P cert (scanFeatures P) dOut)
+        (.call "BytesPrim::blake3_hash_node65" (some []) [el, er])))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [.data dL, .data dR])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hBody : ∀ (cL' cR' : CtorInfo) (wsL wsR : Vector UInt32 8),
+      cL'.key = cL.key → cR'.key = cR.key →
+      ∃ k, k ≤ slack ∧
+        IxCC.Fir.run P k g
+          [firDigestWordsNat cL' (wsL.toList.map UInt32.toNat),
+           firDigestWordsNat cR' (wsR.toList.map UInt32.toNat)] =
+          .ok (BoundLink.firDigestWords cOut (Aiur.Library.Blake3.hashModel
+            ((1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList))))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashNode65 :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (bytesPrim_blake3_hash_node65_bigBoundSoundRelative fc hchk hslots hL hR hOut hlr hrFresh
+      hwf hParam hRet hBody (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
+
+/-- **Concrete `Blake3Linear` → `CertifiedBindingEntry` Bridge for `blake3.hash_node65` (`P1-1`):**
+discharges the constant clock bound `k ≤ 138 ≤ slack` automatically from
+`Blake3Linear.blake3LinearByteListWords_firDepth_below_natLimit 1` (`65 ≤ 64 * 2`). -/
+def CertifiedBindingEntry.ofBlake3HashNode65FromBlake3Linear {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {lNm rNm : String}
+    {slope slack maxDepth : Nat} {dL idxL bL dR idxR bR dOut idxOut bOut : Nat}
+    {cL cR cOut : CtorInfo} {eL eR eOut : IxCC.Lam.CtorInfo}
+    (hSlack : 138 ≤ slack)
+    (fc : Gadgets.FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (hL : DigestWordsInLayout P cert dL cL idxL eL bL)
+    (hR : DigestWordsInLayout P cert dR cR idxR eR bR)
+    (hOut : BoundLink.DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
+    (hlr : lNm ≠ rNm)
+    (hrFresh : rNm ∉ (List.range 8).map fun i => s!"_bp_{"l"}_{i}")
+    (hwf : WorldHasFn s.world (qualified (funName g)) [lNm, rNm]
+      (unpackDigestWordsBody dL (Lower.ctorNameOf idxL cL.key)
+        (dataIsPtr P cert (scanFeatures P) dL) "l" (.var lNm) fun el =>
+       unpackDigestWordsBody dR (Lower.ctorNameOf idxR cR.key)
+        (dataIsPtr P cert (scanFeatures P) dR) "r" (.var rNm) fun er =>
+       packDigestWordsBody dOut (Lower.ctorNameOf idxOut cOut.key)
+        (dataIsPtr P cert (scanFeatures P) dOut)
+        (.call "BytesPrim::blake3_hash_node65" (some []) [el, er])))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [.data dL, .data dR])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hSim : ∀ (cL' cR' : CtorInfo) (wsL wsR : Vector UInt32 8),
+      cL'.key = cL.key → cR'.key = cR.key →
+      let bs := byteListOfUInt8List
+        ((1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList))
+      IxCC.Fir.run P (IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWordsFirDepth bs) g
+        [firDigestWordsNat cL' (wsL.toList.map UInt32.toNat),
+         firDigestWordsNat cR' (wsR.toList.map UInt32.toNat)] =
+        .ok (BoundLink.firDigestWords cOut
+          (IxCCAiur.IxVM.Blake3Linear.cvOfDigestWords
+            (IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords bs)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashNode65 :=
+  CertifiedBindingEntry.ofBlake3HashNode65 fc hchk hslots hL hR hOut hlr hrFresh hwf hParam hRet
+    fun cL' cR' wsL wsR hkL hkR => by
+      let u8s : List UInt8 :=
+        (1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList)
+      let bs : ByteList := byteListOfUInt8List u8s
+      refine ⟨IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWordsFirDepth bs, ?_, ?_⟩
+      · have hB := IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords_firDepth_below_natLimit 1 bs
+          (by dsimp only [bs, u8s]; rw [byteListLen_ofUInt8List]; simp)
+          (by decide)
+        omega
+      · have hrun := hSim cL' cR' wsL wsR hkL hkR
+        have hEq := blake3LinearByteListWords_eq_hashModel u8s (by show u8s.length < 2 ^ 64; simp [u8s])
+        dsimp only [bs] at hrun ⊢
+        rw [hEq] at hrun
+        change IxCC.Fir.run P _ g _ =
+          .ok (BoundLink.firDigestWords cOut
+            (IxCCAiur.IxVM.Blake3Linear.cvOfDigestWords
+              (IxCCAiur.IxVM.Blake3Linear.digestWordsOfCV (Aiur.Library.Blake3.hashModel u8s)))) at hrun
+        rw [IxCCAiur.IxVM.Blake3Linear.cvOfDigestWords_digestWordsOfCV] at hrun
+        exact hrun
+
+/-- Construct the `.bytesDigestWordsEq` certified entry (`BytesPrim::digest_words_eq`, O(1)). -/
+def CertifiedBindingEntry.ofDigestWordsEq {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {slope slack maxDepth : Nat} {rBool : Rep} {dIn idx b : Nat} {cIn : CtorInfo}
+    {entry : IxCC.Lam.CtorInfo}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (hlay : DigestWordsInLayout P cert dIn cIn idx entry b)
+    (LBool : BoolOutLayout P cert rBool)
+    (hab : aNm ≠ bNm)
+    (hbFresh : bNm ∉ (List.range 8).map fun i => s!"_bp_{"a"}_{i}")
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+      (bytesDigestWordsEqBody (F := F) LBool dIn (Lower.ctorNameOf idx cIn.key)
+        (dataIsPtr P cert (scanFeatures P) dIn) aNm bNm))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [.data dIn, .data dIn])
+    (hRet : funRetRep P cert g = rBool)
+    (hBody : ∀ (cA cB : CtorInfo) (nsA nsB : List Nat),
+      cA.key = cIn.key → cB.key = cIn.key → nsA.length = 8 → nsB.length = 8 →
+      (∀ x ∈ nsA, x < min b natLimit) → (∀ x ∈ nsB, x < min b natLimit) →
+      ∃ k, k ≤ slack ∧
+        IxCC.Fir.run P k g [firDigestWordsNat cA nsA, firDigestWordsNat cB nsB] =
+          .ok (LBool.firBool (decide (nsA = nsB)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesDigestWordsEq :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (bytesPrim_digest_words_eq_bigBoundSoundRelative fc hchk hslots hlay LBool hab hbFresh
+      hwf hParam hRet hBody (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
+
+/-- Construct the `.bytesByteCrumbs4` certified entry (`BytesPrim::byte_crumbs4`, O(1)). -/
+def CertifiedBindingEntry.ofByteCrumbs4 {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
+    {slope slack maxDepth : Nat} {rIn : Rep} {dOut idx b : Nat} {cOut : CtorInfo}
+    {entry : IxCC.Lam.CtorInfo}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (hlay : QuadFieldLayout P cert dOut cOut idx entry b)
+    (hIn : rIn = .w8 ∨ ∃ bIn, rIn = .nat bIn)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [argNm]
+      (wrapQuadBody (F := F) dOut (Lower.ctorNameOf idx cOut.key)
+        (dataIsPtr P cert (scanFeatures P) dOut)
+        (.call "BytesPrim::byte_crumbs4" (some []) [.var argNm])))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hBody : ∀ (n : Nat), n < 256 →
+      ∃ k, k ≤ slack ∧
+        IxCC.Fir.run P k g [.lit (.nat n)] =
+          .ok (firQuad4 cOut (n % 4) ((n / 4) % 4) ((n / 16) % 4) ((n / 64) % 4))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesByteCrumbs4 :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (bytesPrim_byte_crumbs4_bigBoundSoundRelative fc hchk hslots hlay hIn hwf hParam hRet hBody
+      (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
+
+/-- Construct the `.primIntNeg` certified entry (`KernelPrim::int_neg`, O(1)). -/
+def CertifiedBindingEntry.ofIntNeg {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {slope slack maxDepth : Nat} {rInt : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+      (iA.unwrapWrap aNm (iA.wrapResultExpr (.call "KernelPrim::int_neg" (some []) [iA.argExpr aNm]))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
+    (hBody : ∀ vA a, iA.firSignedNat vA a →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA] = .ok (iA.firOut (Ix.Kernel.primIntNeg a))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNeg :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_neg_adapted_bigBoundSoundRelative fc hchk iA hwf hParam hRet hBody)
+
+/-- Construct the `.primIntNatAbs` certified entry (`KernelPrim::int_nat_abs`, O(1)). -/
+def CertifiedBindingEntry.ofIntNatAbs {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {slope slack maxDepth : Nat} {rInt rOut : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (lOut : LimbsBigOutAdapter (F := F) P cert plan s.world rOut)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+      (iA.unwrapWrap aNm (lOut.wrapExpr (.call "KernelPrim::int_nat_abs" (some []) [iA.argExpr aNm]))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rOut)
+    (hBody : ∀ vA a, iA.firSignedNat vA a →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primIntNatAbs a)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNatAbs :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_nat_abs_adapted_bigBoundSoundRelative fc hchk iA lOut hwf hParam hRet hBody)
+
+/-- Construct the `.primIntAdd` certified entry (`KernelPrim::int_add`, O(1)). -/
+def CertifiedBindingEntry.ofIntAdd {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {slope slack maxDepth : Nat} {rInt : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
+    (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
+    (hFreshA : aNm ∉ iA.boundNames bNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+      (iA.unwrapWrap aNm (iA.unwrapWrap bNm
+        (iA.wrapResultExpr (.call "KernelPrim::int_add" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
+    (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntAdd a b))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntAdd :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_add_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+      hwf hParam hRet hBody)
+
+/-- Construct the `.primIntSub` certified entry (`KernelPrim::int_sub`, O(1)). -/
+def CertifiedBindingEntry.ofIntSub {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {slope slack maxDepth : Nat} {rInt : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
+    (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
+    (hFreshA : aNm ∉ iA.boundNames bNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+      (iA.unwrapWrap aNm (iA.unwrapWrap bNm
+        (iA.wrapResultExpr (.call "KernelPrim::int_sub" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
+    (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntSub a b))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntSub :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_sub_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+      hwf hParam hRet hBody)
+
+/-- Construct the `.primIntMul` certified entry (`KernelPrim::int_mul`, O(1)). -/
+def CertifiedBindingEntry.ofIntMul {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {slope slack maxDepth : Nat} {rInt : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
+    (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
+    (hFreshA : aNm ∉ iA.boundNames bNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+      (iA.unwrapWrap aNm (iA.unwrapWrap bNm
+        (iA.wrapResultExpr (.call "KernelPrim::int_mul" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
+    (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntMul a b))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntMul :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_mul_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+      hwf hParam hRet hBody)
+
+/-- Construct the `.primIntEdiv` certified entry (`KernelPrim::int_ediv`, O(1)). -/
+def CertifiedBindingEntry.ofIntEdiv {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {slope slack maxDepth : Nat} {rInt : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
+    (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
+    (hFreshA : aNm ∉ iA.boundNames bNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+      (iA.unwrapWrap aNm (iA.unwrapWrap bNm
+        (iA.wrapResultExpr (.call "KernelPrim::int_ediv" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
+    (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntEdiv a b))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEdiv :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_ediv_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+      hwf hParam hRet hBody)
+
+/-- Construct the `.primIntEmod` certified entry (`KernelPrim::int_emod`, O(1)). -/
+def CertifiedBindingEntry.ofIntEmod {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {slope slack maxDepth : Nat} {rInt : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
+    (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
+    (hFreshA : aNm ∉ iA.boundNames bNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+      (iA.unwrapWrap aNm (iA.unwrapWrap bNm
+        (iA.wrapResultExpr (.call "KernelPrim::int_emod" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
+    (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntEmod a b))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEmod :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_emod_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+      hwf hParam hRet hBody)
+
+/-- Construct the `.primIntBdiv` certified entry (`KernelPrim::int_bdiv`, O(1)). -/
+def CertifiedBindingEntry.ofIntBdiv {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm mNm : String}
+    {slope slack maxDepth : Nat} {rInt rLimb : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (lIn : LimbsBigInAdapter (F := F) P cert plan s.world rLimb)
+    (ham : aNm ≠ mNm) (hFreshM : mNm ∉ iA.boundNames aNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, mNm]
+      (iA.unwrapWrap aNm (iA.wrapResultExpr (.call "KernelPrim::int_bdiv" (some []) [iA.argExpr aNm, lIn.unwrapExpr mNm]))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rLimb])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
+    (hBody : ∀ vA a m, iA.firSignedNat vA a →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat m)] = .ok (iA.firOut (Ix.Kernel.primIntBdiv a m))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBdiv :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_bdiv_adapted_bigBoundSoundRelative fc hchk iA lIn ham hFreshM
+      hwf hParam hRet hBody)
+
+/-- Construct the `.primIntBmod` certified entry (`KernelPrim::int_bmod`, O(1)). -/
+def CertifiedBindingEntry.ofIntBmod {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm mNm : String}
+    {slope slack maxDepth : Nat} {rInt rLimb : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (lIn : LimbsBigInAdapter (F := F) P cert plan s.world rLimb)
+    (ham : aNm ≠ mNm) (hFreshM : mNm ∉ iA.boundNames aNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, mNm]
+      (iA.unwrapWrap aNm (iA.wrapResultExpr (.call "KernelPrim::int_bmod" (some []) [iA.argExpr aNm, lIn.unwrapExpr mNm]))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rLimb])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
+    (hBody : ∀ vA a m, iA.firSignedNat vA a →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat m)] = .ok (iA.firOut (Ix.Kernel.primIntBmod a m))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBmod :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_bmod_adapted_bigBoundSoundRelative fc hchk iA lIn ham hFreshM
+      hwf hParam hRet hBody)
+
+/-- Construct the `.primIntPow` certified entry (`KernelPrim::int_pow`, O(1)). -/
+def CertifiedBindingEntry.ofIntPow {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm eNm : String}
+    {slope slack maxDepth : Nat} {rInt rLimb : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (lIn : LimbsBigInAdapter (F := F) P cert plan s.world rLimb)
+    (hae : aNm ≠ eNm) (hFreshE : eNm ∉ iA.boundNames aNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, eNm]
+      (iA.unwrapWrap aNm (iA.wrapResultExpr (.call "KernelPrim::int_pow" (some []) [iA.argExpr aNm, lIn.unwrapExpr eNm]))))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rLimb])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
+    (hBody : ∀ vA a e, iA.firSignedNat vA a →
+      ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat e)] = .ok (iA.firOut (Ix.Kernel.primIntPow a e))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntPow :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_int_pow_adapted_bigBoundSoundRelative fc hchk iA lIn hae hFreshE
+      hwf hParam hRet hBody)
+
+/-- Construct the `.primBitVecToNat` certified entry (`KernelPrim::bitvec_to_nat`, O(1)). -/
+def CertifiedBindingEntry.ofBitVecToNat {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {wNm nNm : String}
+    {slope slack maxDepth : Nat} {rW rN rOut : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (lW : LimbsBigInAdapter (F := F) P cert plan s.world rW)
+    (lN : LimbsBigInAdapter (F := F) P cert plan s.world rN)
+    (lOut : LimbsBigOutAdapter (F := F) P cert plan s.world rOut)
+    (hwn : wNm ≠ nNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [wNm, nNm]
+      (lOut.wrapExpr (.call "KernelPrim::bitvec_to_nat" (some []) [lW.unwrapExpr wNm, lN.unwrapExpr nNm])))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rW, rN])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rOut)
+    (hBody : ∀ w n,
+      ∃ k, k ≤ slack ∧
+        IxCC.Fir.run P k g [.lit (.nat w), .lit (.nat n)] = .ok (.lit (.nat (Ix.Kernel.primBitVecToNat w n)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecToNat :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_bitvec_to_nat_adapted_bigBoundSoundRelative fc hchk lW lN lOut hwn hwf hParam hRet hBody)
+
+/-- Construct the `.primBitVecUlt` certified entry (`KernelPrim::bitvec_ult`, O(1)). -/
+def CertifiedBindingEntry.ofBitVecUlt {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {wNm lNm rNm : String}
+    {slope slack maxDepth : Nat} {rW rL rR rOut : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (lW : LimbsBigInAdapter (F := F) P cert plan s.world rW)
+    (lL : LimbsBigInAdapter (F := F) P cert plan s.world rL)
+    (lR : LimbsBigInAdapter (F := F) P cert plan s.world rR)
+    (bOut : BoolBigOutAdapter (F := F) P cert plan s.world rOut)
+    (hwl : wNm ≠ lNm) (hwr : wNm ≠ rNm) (hlr : lNm ≠ rNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [wNm, lNm, rNm]
+      (bOut.wrapExpr (.call "KernelPrim::bitvec_ult" (some [])
+        [lW.unwrapExpr wNm, lL.unwrapExpr lNm, lR.unwrapExpr rNm])))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rW, rL, rR])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rOut)
+    (hBody : ∀ w l r_,
+      ∃ k, k ≤ slack ∧
+        IxCC.Fir.run P k g [.lit (.nat w), .lit (.nat l), .lit (.nat r_)] =
+          .ok (bOut.firBool (Ix.Kernel.primBitVecUlt w l r_))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecUlt :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_bitvec_ult_adapted_bigBoundSoundRelative fc hchk lW lL lR bOut hwl hwr hlr
+      hwf hParam hRet hBody)
+
+/-- Construct the `.primStrEq` certified entry (`KernelPrim::bytestream_eq`). -/
+def CertifiedBindingEntry.ofStrEq {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {slope slack maxDepth : Nat} {rStream rOut : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (bOut : BoolBigOutAdapter (F := F) P cert plan s.world rOut)
+    (hab : aNm ≠ bNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+      (bOut.wrapExpr (.call "KernelPrim::bytestream_eq" (some []) [sA.unwrapExpr aNm, sA.unwrapExpr bNm])))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream, rStream])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rOut)
+    (hBody : ∀ d' vA vB sa sb, sA.firBytes vA sa → sA.firBytes vB sb →
+      KernelPrimSpec.bytesCommonPrefixLen sa sb ≤ d' →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [vA, vB] = .ok (bOut.firBool (Ix.Kernel.primBytesEq sa sb))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrEq :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_str_eq_adapted_bigBoundSoundRelative fc hchk sA bOut hab hwf hParam hRet hBody)
+
+/-- Construct the `.primStrAppend` certified entry (`KernelPrim::bytestream_concat`). -/
+def CertifiedBindingEntry.ofStrAppend {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {slope slack maxDepth : Nat} {rStream : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (hab : aNm ≠ bNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+      (sA.wrapExpr (.call "KernelPrim::bytestream_concat" (some []) [sA.unwrapExpr aNm, sA.unwrapExpr bNm])))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream, rStream])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rStream)
+    (hBody : ∀ d' vA vB sa sb, sA.firBytes vA sa → sA.firBytes vB sb →
+      sa.length ≤ d' →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [vA, vB] = .ok (sA.firOut (Ix.Kernel.primBytesAppend sa sb))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrAppend :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_str_append_adapted_bigBoundSoundRelative fc hchk sA hab hwf hParam hRet hBody)
+
+/-- Construct the `.primStrByteSize` certified entry in `.base (.nat bOut)` representation. -/
+def CertifiedBindingEntry.ofStrByteSizeField {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {slope slack maxDepth bOut : Nat} {rStream : BigRep}
+    (hMax : maxDepth ≤ min bOut natLimit)
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+      (.call "KernelPrim::bytestream_len" (some []) [sA.unwrapExpr aNm]))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream])
+    (hRet : retBigRep cert plan (bigFast P cert) g = .base (.nat bOut))
+    (hBody : ∀ d' vA sa, sA.firBytes vA sa → sa.length ≤ d' →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primBytesLen sa)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrByteSize :=
+  { fid := g
+    chip := qualified (funName g)
+    soundBelow := kernelPrim_str_byte_size_field_adapted_bigBoundSoundRelativeBelow
+      hMax fc hchk sA hwf hParam hRet hBody }
+
+/-- Construct the `.primStrLastChar` certified entry in `.base (.nat bOut)` representation. -/
+def CertifiedBindingEntry.ofStrLastChar {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {slope slack maxDepth bOut : Nat} {rStream : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (hbOut : 1114112 ≤ bOut)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+      (.call "KernelPrim::utf8_last_codepoint" (some []) [sA.unwrapExpr aNm]))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream])
+    (hRet : retBigRep cert plan (bigFast P cert) g = .base (.nat bOut))
+    (hBody : ∀ d' vA bs, sA.firBytes vA bs →
+      (∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧ cs.length ≤ d' ∧ bs.length ≤ 4 * d') →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primUtf8LastChar bs)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_str_last_char_adapted_bigBoundSoundRelative fc hchk sA hbOut hwf hParam hRet hBody)
+
+/-- Construct the `.primStrLastChar` certified entry in `.bigNat` representation. -/
+def CertifiedBindingEntry.ofStrLastCharBigNat {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {slope slack maxDepth : Nat} {rStream : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+      (.call "KernelPrim::klimbs_of_field" (some [])
+        [.call "KernelPrim::utf8_last_codepoint" (some []) [sA.unwrapExpr aNm]]))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream])
+    (hRet : retBigRep cert plan (bigFast P cert) g = .bigNat)
+    (hBody : ∀ d' vA bs, sA.firBytes vA bs →
+      (∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧ cs.length ≤ d' ∧ bs.length ≤ 4 * d') →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primUtf8LastChar bs)))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_str_last_char_bigNat_adapted_bigBoundSoundRelative fc hchk sA hwf hParam hRet hBody)
+
+/-- Construct the `.primStrUtf8Encode` certified entry (`KernelPrim::utf8_encode_prepend`, O(1)). -/
+def CertifiedBindingEntry.ofStrUtf8Encode {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {cpNm tlNm : String}
+    {slope slack maxDepth : Nat} {rCh rStream : BigRep}
+    (fc : Gadgets.FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
+    (cA : CharBigInAdapter (F := F) P cert plan s.world rCh)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (hct : cpNm ≠ tlNm)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [cpNm, tlNm]
+      (sA.wrapExpr (.call "KernelPrim::utf8_encode_prepend" (some []) [cA.unwrapExpr cpNm, sA.unwrapExpr tlNm])))
+    (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rCh, rStream])
+    (hRet : retBigRep cert plan (bigFast P cert) g = rStream)
+    (hBody : ∀ vCh vTl (ch : Char) bs, cA.firChar vCh ch → sA.firBytes vTl bs →
+      ∃ k, k ≤ slack ∧
+        IxCC.Fir.run P k g [vCh, vTl] = .ok (sA.firOut (Ix.Kernel.primUtf8EncodePrepend ch.toNat bs))) :
+    CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrUtf8Encode :=
+  CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
+    (kernelPrim_str_utf8_encode_adapted_bigBoundSoundRelative fc hchk cA sA hct hwf hParam hRet hBody)
+
 end Assembly23
 
 /-! ## Section 4: Mechanical Axiom Fences (`[propext, Classical.choice, Quot.sound]`) -/
@@ -1078,11 +1860,11 @@ end Assembly23
 #guard_msgs (whitespace := lax) in
 #print axioms checkLinkedBindingsOnly23_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteList_eq_blake3PureBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteList_eq_blake3PureBytes' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3LinearByteList_eq_blake3PureBytes
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteListWords_eq_blake3PureWords' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteListWords_eq_blake3PureWords' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3LinearByteListWords_eq_blake3PureWords
 
@@ -1093,5 +1875,57 @@ end Assembly23
 /-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashWordsCertifiedLinear' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertifiedBindingEntry.ofBlake3HashWordsCertifiedLinear
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashFromBlake3Linear' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBlake3HashFromBlake3Linear
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashWordsFromBlake3Linear' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBlake3HashWordsFromBlake3Linear
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashLeaf33FromBlake3Linear' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBlake3HashLeaf33FromBlake3Linear
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashNode65FromBlake3Linear' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBlake3HashNode65FromBlake3Linear
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofDigestWordsEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofDigestWordsEq
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofByteCrumbs4' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofByteCrumbs4
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofIntPow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofIntPow
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBitVecToNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBitVecToNat
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBitVecUlt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofBitVecUlt
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofStrEq
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrAppend' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofStrAppend
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrLastChar' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofStrLastChar
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrUtf8Encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindingEntry.ofStrUtf8Encode
 
 end IxCC.AiurBackend.CertifiedBindings23

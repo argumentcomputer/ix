@@ -1,6 +1,7 @@
 import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.Blake3Linear
 import IxCC.Ixon.PureHash
 
 /-! # Pure First-Order `VerifyParams` Single-Source Verifier (`IxCCAiur.IxVM.PureVerify`)
@@ -53,13 +54,17 @@ open IxCCAiur.IxVM.ClaimVerify
 
 /-! ## Section 1: Pure BLAKE3 & `VerifyParams` / `Store` Indexing -/
 
-/-- Pure total 32-byte BLAKE3 hash over `Wire.ByteList` (`Blake3.Pure.hash`). -/
+/-- Pure total O(n) linear-time 32-byte BLAKE3 hash over `Wire.ByteList`
+(`Blake3Linear.blake3LinearByteList`, unconditionally equal to `Blake3.Pure.digest`
+with exact Fir call depth `k ≤ (0 + 1) * (d' + 1) + 137`). -/
 def blake3PureBytes (bs : ByteList) : ByteList :=
-  byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash
+  Blake3Linear.blake3LinearByteList bs
 
-/-- Pure total 8-word little-endian BLAKE3 digest over `Wire.ByteList`. -/
+/-- Pure total O(n) linear-time 8-word little-endian BLAKE3 digest over `Wire.ByteList`
+(`Blake3Linear.blake3LinearByteListWords`, unconditionally equal to `Blake3.Pure.digest`
+with exact Fir call depth `k ≤ (0 + 1) * (d' + 1) + 136`). -/
 def blake3PureWords (bs : ByteList) : DigestWords :=
-  digestWordsOfByteList (blake3PureBytes bs)
+  Blake3Linear.blake3LinearByteListWords bs
 
 /-- Everything the prover supplies. Strictly first-order, `Nat`-only.
 Keys are *claimed* addresses; authenticated records are hash-checked on first lookup. -/
@@ -2180,5 +2185,78 @@ theorem checkTrailingEvalRootStore_10_11 {s : Store} {v : Nat} {rest : ByteList}
   let root := hashLeaf33Pure leaf
   let p : VerifyParams := { claim := .nil, trees := [(root, treeBytes)] }
   checkTrailingEvalRootStore p.index 10 (digestWordsToByteList root) == true
+
+/-! ## Section 4: Unconditional `Blake3Linear` ↔ `Blake3.Pure.digest` Bridge Lemmas (`P0-2`) -/
+
+/-- Unconditional extensional equality between `blake3PureBytes` (`Blake3Linear`) and
+`Blake3.Pure.digest` on EVERY `Wire.ByteList`. -/
+theorem blake3PureBytes_eq_digest_all (bs : ByteList) :
+    blake3PureBytes bs =
+      byteListOfUInt8List (Blake3.Pure.digest (byteListToUInt8List bs)).toList :=
+  Blake3Linear.blake3LinearByteList_eq_digest_all bs
+
+/-- Unconditional extensional equality between `blake3PureBytes` and the legacy
+`IxCC.Ixon.Address.blake3Pure` expression on EVERY `Wire.ByteList`. -/
+theorem blake3PureBytes_eq_ixcc (bs : ByteList) :
+    blake3PureBytes bs =
+      byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash := by
+  rw [blake3PureBytes_eq_digest_all]
+  rfl
+
+private theorem popWordLE_prependWordLE_u32 (w : UInt32) (rest : ByteList) :
+    popWordLE (prependWordLE w.toNat rest) = { ok := true, word := w.toNat, rest := rest } := by
+  unfold popWordLE prependWordLE packWordLE splitWord4
+  dsimp only
+  have hlt : w.toNat < 4294967296 := w.toNat_lt
+  have hrecon :
+      Nat.mod w.toNat 256 +
+        256 * (Nat.mod (Nat.div w.toNat 256) 256 +
+          256 * (Nat.mod (Nat.div (Nat.div w.toNat 256) 256) 256 +
+            256 * Nat.mod (Nat.div (Nat.div (Nat.div w.toNat 256) 256) 256) 256)) = w.toNat := by
+    change w.toNat % 256 +
+        256 * ((w.toNat / 256) % 256 +
+          256 * (((w.toNat / 256) / 256) % 256 +
+            256 * ((((w.toNat / 256) / 256) / 256) % 256))) = w.toNat
+    omega
+  rw [hrecon]
+
+private theorem digestWordsOfByteList_toByteList_ofCV (cv : Blake3.Pure.CV) :
+    digestWordsOfByteList (digestWordsToByteList (Blake3Linear.digestWordsOfCV cv)) =
+      Blake3Linear.digestWordsOfCV cv := by
+  unfold digestWordsOfByteList parseAddrWords digestWordsToByteList prependDigestWords
+    Blake3Linear.digestWordsOfCV
+  simp only [popWordLE_prependWordLE_u32]
+
+/-- Unconditional round-trip law: `blake3PureWords bs` equals
+`digestWordsOfByteList (blake3PureBytes bs)` on EVERY `Wire.ByteList`. -/
+theorem blake3PureWords_eq_digestWordsOfByteList (bs : ByteList) :
+    blake3PureWords bs = digestWordsOfByteList (blake3PureBytes bs) := by
+  unfold blake3PureWords blake3PureBytes Blake3Linear.blake3LinearByteList
+  rw [Blake3Linear.blake3LinearByteListWords_eq_U8, Blake3Linear.blake3LinearWords_eq_rootCV]
+  exact (digestWordsOfByteList_toByteList_ofCV _).symm
+
+/-- Unconditional extensional equality between `blake3PureWords` and the legacy
+`digestWordsOfByteList (byteListOfByteArray (IxCC.Ixon.Address.blake3Pure ...).hash)` expression. -/
+theorem blake3PureWords_eq_ixcc (bs : ByteList) :
+    blake3PureWords bs =
+      digestWordsOfByteList
+        (byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash) := by
+  rw [blake3PureWords_eq_digestWordsOfByteList, blake3PureBytes_eq_ixcc]
+
+/-- info: 'IxCCAiur.IxVM.blake3PureBytes_eq_digest_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3PureBytes_eq_digest_all
+
+/-- info: 'IxCCAiur.IxVM.blake3PureBytes_eq_ixcc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3PureBytes_eq_ixcc
+
+/-- info: 'IxCCAiur.IxVM.blake3PureWords_eq_digestWordsOfByteList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3PureWords_eq_digestWordsOfByteList
+
+/-- info: 'IxCCAiur.IxVM.blake3PureWords_eq_ixcc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3PureWords_eq_ixcc
 
 end IxCCAiur.IxVM

@@ -33,6 +33,109 @@ use p3_merkle_tree::PrunedMerklePaths;
 const CODEC_VERSION: u8 = 1;
 const EXTENSION_D: usize = 3;
 
+/// Maximum active trace log-degree enforced for 64.0-bit post-quantum QROM
+/// soundness (`BatchLogDegLE 23` in `Ix.Cert.MultiStark.BatchLogDeg23`).
+///
+/// Traces up to `2^23` rows are covered by the tightened 64.0-bit QROM theorems;
+/// traces above `2^23` (up to `2^30` inner / `2^28` EP1) are only covered at
+/// full-cap (~61.5 bits) and must be rejected fail-closed when 64.0-bit PQ mode
+/// is asserted.
+pub const QROM64_MAX_LOG_DEGREE: u8 = 23;
+
+/// Fail-closed check that every active trace `log_degree` in a batch or compact
+/// proof header is `<= max_log_degree` (e.g. [`QROM64_MAX_LOG_DEGREE`] = `23`
+/// for 64.0-bit post-quantum QROM enforcement).
+///
+/// Returns the maximum active `log_degree` on success, or an explicit error if
+/// `log_degrees` is empty or any active circuit exceeds `max_log_degree`.
+pub fn check_batch_log_degree_cap(
+  log_degrees: &[u8],
+  max_log_degree: u8,
+) -> Result<u8, String> {
+  if log_degrees.is_empty() {
+    return Err("compact codec: proof has no active circuits".into());
+  }
+  let mut max_seen = 0u8;
+  for (pos, &ld) in log_degrees.iter().enumerate() {
+    if ld > max_log_degree {
+      return Err(format!(
+        "compact codec: active circuit #{pos} log_degree {ld} exceeds \
+         max_log_degree cap {max_log_degree}"
+      ));
+    }
+    if ld > max_seen {
+      max_seen = ld;
+    }
+  }
+  Ok(max_seen)
+}
+
+/// Fail-closed check that every shard header and every shard proof in a decoded
+/// `BatchProof` has all active `log_degrees <= max_log_degree`.
+pub fn check_batch_proof_log_degree_cap<SC: ProofConfig>(
+  batch: &BatchProof<SC>,
+  max_log_degree: u8,
+) -> Result<u8, String> {
+  if batch.preamble.headers.is_empty()
+    || batch.preamble.headers.len() != batch.proofs.len()
+  {
+    return Err(
+      "compact codec: batch proof has empty or mismatched shard headers".into(),
+    );
+  }
+  let mut max_seen = 0u8;
+  for (si, (hdr, proof)) in
+    batch.preamble.headers.iter().zip(&batch.proofs).enumerate()
+  {
+    let hdr_max =
+      check_batch_log_degree_cap(&hdr.log_degrees, max_log_degree).map_err(
+        |err| format!("shard {si} header failed log_degree cap check: {err}"),
+      )?;
+    let proof_max =
+      check_batch_log_degree_cap(&proof.log_degrees, max_log_degree).map_err(
+        |err| format!("shard {si} proof failed log_degree cap check: {err}"),
+      )?;
+    max_seen = max_seen.max(hdr_max).max(proof_max);
+  }
+  Ok(max_seen)
+}
+
+/// Fail-closed header check that a compact-v1 proof (transparent `v6`, hiding
+/// `v6-zk`, or 1-shard pinned `v6`) has a canonical header and every active
+/// circuit's declared `log_degree` is `<= max_log_degree`.
+///
+/// Mirrors `Ix.Cert.MultiStark.BatchLogDeg23.compactHeaderLogDegLeB` in Lean:
+/// parses `version == 1`, the canonical `active` bitmap (rejecting non-zero
+/// padding bits and empty bitmaps), and each active circuit's `log_degree` byte,
+/// rejecting any `log_degree > max_log_degree`.
+pub fn check_compact_log_degree_cap(
+  bytes: &[u8],
+  num_circuits: usize,
+  max_log_degree: u8,
+) -> Result<u8, String> {
+  let mut cur = Cursor::new(bytes);
+  let version = cur.read_u8()?;
+  if version != CODEC_VERSION {
+    return Err(format!("compact codec: unsupported version {version}"));
+  }
+  let active = decode_active_bits(&mut cur, num_circuits)?;
+  let num_active = active.iter().filter(|&&a| a).count();
+  if num_active == 0 {
+    return Err("compact codec: proof has no active circuits".into());
+  }
+  let log_degrees = cur.take(num_active)?;
+  check_batch_log_degree_cap(log_degrees, max_log_degree)
+}
+
+/// Convenience wrapper enforcing [`QROM64_MAX_LOG_DEGREE`] (`<= 23`) on a
+/// compact-v1 proof header for 64.0-bit post-quantum QROM mode.
+pub fn check_compact_log_degree_cap_qrom64(
+  bytes: &[u8],
+  num_circuits: usize,
+) -> Result<u8, String> {
+  check_compact_log_degree_cap(bytes, num_circuits, QROM64_MAX_LOG_DEGREE)
+}
+
 /// Expected per-batch matrix widths and OOD point counts derived purely from
 /// trusted `System` metadata plus the proof's `(active, log_degrees)`.
 struct ProofLayout {
@@ -674,6 +777,18 @@ pub fn decode_v6(
   Ok(proof)
 }
 
+/// Fail-closed transparent Protocol `v6` compact decoder enforcing
+/// `max_active_log_degree <= max_log_degree` (use [`QROM64_MAX_LOG_DEGREE`] = `23`
+/// for 64.0-bit post-quantum QROM mode).
+pub fn decode_v6_with_log_degree_cap(
+  system: &System<GoldilocksBlake3V6Config>,
+  bytes: &[u8],
+  max_log_degree: u8,
+) -> Result<Proof<GoldilocksBlake3V6Config>, String> {
+  check_compact_log_degree_cap(bytes, system.circuits.len(), max_log_degree)?;
+  decode_v6(system, bytes)
+}
+
 /// Canonical fixed-shape compact encoding of a 1-shard transparent Protocol `v6`
 /// pinned `BatchProof` (proof followed by its fixed-shape `ShardPins`).
 pub fn encode_v6_pinned(
@@ -753,6 +868,19 @@ pub fn decode_v6_pinned(
     proofs: vec![proof],
     pinned: vec![shard_pins],
   })
+}
+
+/// Fail-closed 1-shard transparent Protocol `v6` pinned compact decoder
+/// enforcing `max_active_log_degree <= max_log_degree` (use
+/// [`QROM64_MAX_LOG_DEGREE`] = `23` for 64.0-bit post-quantum QROM mode).
+pub fn decode_v6_pinned_with_log_degree_cap(
+  system: &System<GoldilocksBlake3V6Config>,
+  claims: &[Vec<Val>],
+  bytes: &[u8],
+  max_log_degree: u8,
+) -> Result<BatchProof<GoldilocksBlake3V6Config>, String> {
+  check_compact_log_degree_cap(bytes, system.circuits.len(), max_log_degree)?;
+  decode_v6_pinned(system, claims, bytes)
 }
 
 fn decode_v6_from_cursor(
@@ -1073,6 +1201,18 @@ pub fn decode_v6_zk(
     stage_1_opened_values,
     stage_2_opened_values,
   })
+}
+
+/// Fail-closed hiding Protocol `v6-zk` compact decoder enforcing
+/// `max_active_log_degree <= max_log_degree` (use [`QROM64_MAX_LOG_DEGREE`] = `23`
+/// for 64.0-bit post-quantum QROM mode).
+pub fn decode_v6_zk_with_log_degree_cap(
+  system: &System<GoldilocksBlake3V6ZkConfig>,
+  bytes: &[u8],
+  max_log_degree: u8,
+) -> Result<Proof<GoldilocksBlake3V6ZkConfig>, String> {
+  check_compact_log_degree_cap(bytes, system.circuits.len(), max_log_degree)?;
+  decode_v6_zk(system, bytes)
 }
 
 #[cfg(test)]
@@ -1638,6 +1778,188 @@ mod tests {
       decode_v6_pinned(&sys, &[wrong_claim.clone()], &wire).unwrap();
     assert!(
       sys.verify_one_shard(&[wrong_claim.as_slice()], &decoded_wrong).is_err()
+    );
+  }
+
+  #[test]
+  fn batch_log_degree_cap_qrom64_positive_and_negative_controls() {
+    assert_eq!(QROM64_MAX_LOG_DEGREE, 23);
+
+    // Positive controls: <= 23 passes and reports max active log_degree.
+    assert_eq!(
+      check_batch_log_degree_cap(&[0], QROM64_MAX_LOG_DEGREE).unwrap(),
+      0
+    );
+    assert_eq!(
+      check_batch_log_degree_cap(&[12, 16, 23], QROM64_MAX_LOG_DEGREE).unwrap(),
+      23
+    );
+    assert_eq!(
+      check_batch_log_degree_cap(&[23], QROM64_MAX_LOG_DEGREE).unwrap(),
+      23
+    );
+
+    // Negative controls: empty and > 23 (24, 30, 255) fail closed.
+    assert!(
+      check_batch_log_degree_cap(&[], QROM64_MAX_LOG_DEGREE)
+        .unwrap_err()
+        .contains("no active")
+    );
+    for bad in [&[24u8][..], &[23, 24], &[16, 30, 12], &[255]] {
+      let err =
+        check_batch_log_degree_cap(bad, QROM64_MAX_LOG_DEGREE).unwrap_err();
+      assert!(
+        err.contains("exceeds max_log_degree cap 23"),
+        "unexpected error for {bad:?}: {err}"
+      );
+    }
+  }
+
+  #[test]
+  fn compact_log_degree_cap_qrom64_positive_and_negative_controls() {
+    // Header-only parity vectors matching `Ix.Cert.MultiStark.BatchLogDeg23`:
+    // 3 circuits, active bitmap 0x05 (circuits 0 and 2 active), 2 log_degree bytes.
+    assert_eq!(
+      check_compact_log_degree_cap_qrom64(&[1, 0x05, 16, 23], 3).unwrap(),
+      23
+    );
+    assert_eq!(
+      check_compact_log_degree_cap_qrom64(&[1, 0x05, 23, 23, 0xaa, 0xbb], 3)
+        .unwrap(),
+      23
+    );
+    let err_24 =
+      check_compact_log_degree_cap_qrom64(&[1, 0x05, 23, 24], 3).unwrap_err();
+    assert!(err_24.contains("log_degree 24 exceeds max_log_degree cap 23"));
+
+    // Structural fail-closed header rejections.
+    assert!(check_compact_log_degree_cap_qrom64(&[], 3).is_err());
+    assert!(
+      check_compact_log_degree_cap_qrom64(&[2, 0x05, 16, 23], 3)
+        .unwrap_err()
+        .contains("version")
+    );
+    assert!(
+      check_compact_log_degree_cap_qrom64(&[1, 0x85, 16, 23], 3)
+        .unwrap_err()
+        .contains("padding")
+    );
+    assert!(
+      check_compact_log_degree_cap_qrom64(&[1, 0x00], 3)
+        .unwrap_err()
+        .contains("no active")
+    );
+    assert!(
+      check_compact_log_degree_cap_qrom64(&[1, 0x05, 16], 3)
+        .unwrap_err()
+        .contains("EOF")
+    );
+
+    // Real transparent v6 proof (active_log = 3 <= 23).
+    let (sys_v6, proof_v6) = prove_v6(3, 3);
+    let bytes_v6 = encode_v6(&sys_v6, &proof_v6).unwrap();
+    assert_eq!(
+      check_compact_log_degree_cap_qrom64(&bytes_v6, sys_v6.circuits.len())
+        .unwrap(),
+      3
+    );
+    let decoded_v6 =
+      decode_v6_with_log_degree_cap(&sys_v6, &bytes_v6, QROM64_MAX_LOG_DEGREE)
+        .unwrap();
+    sys_v6.verify(&claim(), &decoded_v6).expect("capped v6 verifies");
+    // Exact boundary cap == 3 passes, cap == 2 fails closed.
+    assert!(decode_v6_with_log_degree_cap(&sys_v6, &bytes_v6, 3).is_ok());
+    assert!(
+      decode_v6_with_log_degree_cap(&sys_v6, &bytes_v6, 2)
+        .err()
+        .unwrap()
+        .contains("exceeds max_log_degree cap 2")
+    );
+    // Tampering declared log_degree to 24 fails closed under QROM64 cap.
+    let mut over_v6 = bytes_v6.clone();
+    over_v6[2] = 24;
+    assert!(
+      decode_v6_with_log_degree_cap(&sys_v6, &over_v6, QROM64_MAX_LOG_DEGREE)
+        .err()
+        .unwrap()
+        .contains("log_degree 24 exceeds max_log_degree cap 23")
+    );
+
+    // Real hiding v6-zk proof.
+    let (sys_zk, proof_zk) = prove_v6_zk(0);
+    let bytes_zk = encode_v6_zk(&sys_zk, &proof_zk).unwrap();
+    let zk_log = proof_zk.log_degrees[0];
+    assert!(zk_log <= QROM64_MAX_LOG_DEGREE);
+    let decoded_zk = decode_v6_zk_with_log_degree_cap(
+      &sys_zk,
+      &bytes_zk,
+      QROM64_MAX_LOG_DEGREE,
+    )
+    .unwrap();
+    sys_zk.verify(&claim(), &decoded_zk).expect("capped v6-zk verifies");
+    assert!(
+      decode_v6_zk_with_log_degree_cap(&sys_zk, &bytes_zk, zk_log - 1).is_err()
+    );
+    let mut over_zk = bytes_zk.clone();
+    over_zk[2] = 24;
+    assert!(
+      decode_v6_zk_with_log_degree_cap(&sys_zk, &over_zk, QROM64_MAX_LOG_DEGREE)
+        .err()
+        .unwrap()
+        .contains("log_degree 24 exceeds max_log_degree cap 23")
+    );
+
+    // Real 1-shard pinned batch proof: check both compact decoder cap and BatchProof cap.
+    use multi_stark::{batch::ShardInput, system::SystemWitness};
+    let params = test_params();
+    let rows = 1usize << 11;
+    let c = vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(25)];
+    let (sys_pin, pk_pin) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::with_device(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        None,
+      )
+      .with_stage_1_pinning(true),
+      test_circuits(),
+    );
+    let witness = SystemWitness::from_stage_1(test_traces(rows), &sys_pin);
+    let mut batch = sys_pin.prove_batch(
+      &pk_pin,
+      vec![ShardInput { claims: vec![c.clone()], witness }],
+      vec![],
+    );
+    assert_eq!(
+      check_batch_proof_log_degree_cap(&batch, QROM64_MAX_LOG_DEGREE).unwrap(),
+      11
+    );
+    let pin_wire = encode_v6_pinned(&sys_pin, &batch).unwrap();
+    let decoded_pin = decode_v6_pinned_with_log_degree_cap(
+      &sys_pin,
+      std::slice::from_ref(&c),
+      &pin_wire,
+      QROM64_MAX_LOG_DEGREE,
+    )
+    .unwrap();
+    sys_pin
+      .verify_one_shard(&[c.as_slice()], &decoded_pin)
+      .expect("capped pinned batch verifies");
+    assert!(
+      decode_v6_pinned_with_log_degree_cap(
+        &sys_pin,
+        std::slice::from_ref(&c),
+        &pin_wire,
+        10,
+      )
+      .is_err()
+    );
+    // Mutating a shard header log_degree to 24 fails closed.
+    batch.preamble.headers[0].log_degrees[1] = 24;
+    assert!(
+      check_batch_proof_log_degree_cap(&batch, QROM64_MAX_LOG_DEGREE)
+        .unwrap_err()
+        .contains("log_degree 24 exceeds max_log_degree cap 23")
     );
   }
 }

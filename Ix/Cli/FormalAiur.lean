@@ -241,7 +241,9 @@ By default (`allowUncertified = false`), fails closed unless all certified compi
 `--params-entry` and `S8-04` provenance invariants hold:
 `certified_build = true`, `certified_artifact = true`, `params_entry = true`,
 `const_fold = false`, `inline_fuse = false`, `fuel_erase_min >= 2^55`,
-`row_cap ∈ [1, 2^39]`, `static_hfuel_ok = true`, re-evaluated `checkStaticHfuelParametric`,
+`row_cap ∈ [1, 2^39]`, `static_hfuel_ok = true`, all mandatory `S8-04` clock-bound parameters
+(`inlined_fn_count ≥ 1`, `max_expand_depth`, `bind_slope`, `bind_slack`, `ptr_slope`, `ptr_slack`,
+`rom_depth`, `u32_d`), re-evaluated `checkStaticHfuelParametric`,
 `vectorized = false`, `vectorized_count = 0` (both mandatory), and no uncertified
 structured-entry, fragment, or aggregation markers. -/
 def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool := false) :
@@ -316,25 +318,22 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
   | some _ => pure ()
   if maxExpandDepth?.isNone then
     failures := failures.push "max_expand_depth=none (required for S8-04 clock bound)"
-  if bindSlope?.isNone then
-    failures := failures.push "bind_slope=none (missing required S8-04 clock-bound parameter)"
-  if bindSlack?.isNone then
-    failures := failures.push "bind_slack=none (missing required S8-04 clock-bound parameter)"
-  if ptrSlope?.isNone then
-    failures := failures.push "ptr_slope=none (missing required S8-04 clock-bound parameter)"
-  if ptrSlack?.isNone then
-    failures := failures.push "ptr_slack=none (missing required S8-04 clock-bound parameter)"
-  if romDepth?.isNone then
-    failures := failures.push "rom_depth=none (missing required S8-04 clock-bound parameter)"
-  if u32D?.isNone then
-    failures := failures.push "u32_d=none (missing required S8-04 clock-bound parameter)"
+  for (name, val?) in #[
+      ("bind_slope", bindSlope?),
+      ("bind_slack", bindSlack?),
+      ("ptr_slope", ptrSlope?),
+      ("ptr_slack", ptrSlack?),
+      ("rom_depth", romDepth?),
+      ("u32_d", u32D?)] do
+    if val?.isNone then
+      failures := failures.push s!"{name}=none (required for S8-04 clock bound)"
   if let (some rc, some mf, some ifc, some med,
-          some bs, some bsl, some ps, some psl, some rd, some u32d) :=
+          some bsl, some bsk, some psl, some psk, some rd, some ud) :=
       (rowCap?, fuelEraseMin?, inlinedFnCount?, maxExpandDepth?,
        bindSlope?, bindSlack?, ptrSlope?, ptrSlack?, romDepth?, u32D?) then
     unless checkStaticHfuelParametric (inlineFuse?.getD false) rc mf ifc med
-        bs bsl ps psl rd u32d do
-      failures := failures.push s!"static_hfuel_ok: S8-04 parametric clock bound failed for row_cap={rc}, fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, bind_slope={bs}, bind_slack={bsl}, ptr_slope={ps}, ptr_slack={psl}, rom_depth={rd}, u32_d={u32d}"
+        bsl bsk psl psk rd ud do
+      failures := failures.push s!"static_hfuel_ok: S8-04 parametric clock bound failed for row_cap={rc}, fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, bind_slope={bsl}, bind_slack={bsk}, ptr_slope={psl}, ptr_slack={psk}, rom_depth={rd}, u32_d={ud}"
   if vectorized? != some false then
     failures := failures.push s!"vectorized={reprStr vectorized?} (required false)"
   if vectorizedCount? != some 0 then
@@ -357,11 +356,12 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
       (pass --allow-uncertified-ixvm to explicitly opt in to an uncertified artifact)"
   let staticHfuelAt2_39Ok :=
     match fuelEraseMin?, inlinedFnCount?, maxExpandDepth?,
-          bindSlope?, bindSlack?, ptrSlope?, ptrSlack?, romDepth?, u32D? with
-    | some mf, some ifc, some med, some bs, some bsl, some ps, some psl, some rd, some u32d =>
+        bindSlope?, bindSlack?, ptrSlope?, ptrSlack?, romDepth?, u32D? with
+    | some mf, some ifc, some med,
+      some bsl, some bsk, some psl, some psk, some rd, some ud =>
       if !(inlineFuse?.getD false) && mf ≥ compiledIxvmMinFuelErase && ifc > 0 then
         checkStaticHfuelParametric false compiledIxvmMaxRowCap mf ifc med
-          bs bsl ps psl rd u32d
+          bsl bsk psl psk rd ud
       else false
     | _, _, _, _, _, _, _, _, _ => false
   return {
