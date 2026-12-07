@@ -281,20 +281,30 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expectRefused a "embedded .ix.cert with mismatched external --closure" fibBytes (some (envBytes.push 0)) none
   out := out.push "detached .ix.cert mode + external mismatch refusal passed"
 
-  -- 6. `KF-4` / `SP-0` / `FE-4` Claim Verification Controls
+  -- 6. `KF-4` / `SP-0` / `FE-4` Claim Verification Controls (`--no-opt` unoptimized baseline)
+  let fibNoOptExe := work / "fib_noopt_cert"
+  let cNoOpt ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--no-opt", "--exe", fibNoOptExe.toString, "--embed-cert"]
+  expectEq a cNoOpt 0 "ixcc compile --no-opt --exe --embed-cert (fib)"
+  let fibNoOptBytes ← IO.FS.readBinFile fibNoOptExe
+  let vFibNoOpt ← match verifyExeBytes fibNoOptBytes with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"verifyExeBytes (fib --no-opt): {e.render}")
+  let (_, noOptPayloadBytes) ← IO.ofExcept ((extractTrailer fibNoOptBytes).mapError (·.render))
+  let noOptPayload ← IO.ofExcept ((Payload.decode noOptPayloadBytes).mapError (·.render))
   let eqJson ← IO.ofExcept (Lean.Json.parse (String.fromUTF8! eqBytes))
-  let certText := String.fromUTF8! payload.certBytes
+  let certText := String.fromUTF8! noOptPayload.certBytes
   let inp ← IO.ofExcept ((Recheck.ingress envBytes eqJson []).mapError (·.render))
-  let cfg : Recheck.Config := ({ names := vFib.rootNames } : Recheck.Config).forInput inp
-  expect a (CompileClaim.verifyBytes cfg envBytes eqJson vFib.claim certText)
+  let cfg : Recheck.Config := ({ names := vFibNoOpt.rootNames } : Recheck.Config).forInput inp
+  expect a (CompileClaim.verifyBytes cfg envBytes eqJson vFibNoOpt.claim certText)
     "CompileClaim.verifyBytes accepts honest fib claim with KF-4 + SP-0 + N5"
-  let hk := CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFib.claim certText
+  let hk := CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFibNoOpt.claim certText
   expect a hk.isOk "kernelAcceptedOfBytes produces KernelAccepted witness on honest fib"
   -- FE-4 negative control: tampered certText with bogus theorem / corrupted proof cannot pass verifyBytes!
   let bogusCert := certText ++ " bogus"
-  expect a (!CompileClaim.verifyBytes cfg envBytes eqJson vFib.claim bogusCert)
+  expect a (!CompileClaim.verifyBytes cfg envBytes eqJson vFibNoOpt.claim bogusCert)
     "FE-4: tampered certText refused by verifyBytes"
-  expect a (!(CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFib.claim bogusCert).isOk)
+  expect a (!(CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFibNoOpt.claim bogusCert).isOk)
     "FE-4: tampered certText yields no KernelAccepted witness"
   -- KF-4 negative control: tampered role table binding a role to a non-default address is refused!
   let defBinding ← IO.ofExcept (Ix.Kernel.Admission.defaultBinding.mapError fun _ => "defaultBinding")

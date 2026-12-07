@@ -42,11 +42,12 @@ route are called (marked `HOOK` in `compile` below): they read what `check`
 returns and only refuse, so the function assembled with them has `compile`'s
 signature and refines it.
 
-**Scope.** The default certified pipeline: the zero-RC-format certificate on the
+**Scope.** The pure certified core: the zero-RC-format certificate on the
 immortal backend, the plain-RC certificate (unified 12/12 array semantics), and
-the automatic choice between them. Not here: certified `--opt` (`OptReplay`) and
-certified `--bignat` (`BigNatReplay`, whose compiled library comes from outside
-the process or is embedded in `"ixcc/bignat-cert/1"`).
+the automatic choice between them (default: `Rc.auto`). Certified LIR
+optimization (`OptReplay`) and lib-pinned arbitrary-precision `Nat`
+(`BigNatReplay`) live on the CLI path (`IxCC.Cli`); `ixcc compile --no-opt`
+routes single-root sidecar-free compiles directly through `compile`.
 
 **Checks.** Inside `compile`: the certified kernel's acceptance of the whole
 environment at `opts.kernelLimits` and the N5 mode check (ingress); that the
@@ -72,24 +73,25 @@ open IxCC.Recheck
 
 /-- The reference-counting policy request (`ixcc compile --rc`). -/
 inductive Rc where
-  /-- A zero-RC-format certificate on the immortal backend (nothing is freed). -/
+  /-- Legacy/baseline: a zero-RC-format certificate on the immortal backend
+  (nothing is freed). -/
   | off
-  /-- Plain reference counting; a program outside its domain is declined. -/
+  /-- Strict plain reference counting; a program outside its domain is declined. -/
   | on
-  /-- Zero RC when `Own.Plain.selectRcPolicyForSrc` selects it; plain RC when it
-  selects that and the plain-RC certificate is produced and replayed; otherwise the
-  immortal backend. -/
+  /-- Default: zero RC when `Own.Plain.selectRcPolicyForSrc` selects it; plain RC
+  when it selects that and the plain-RC certificate is produced and replayed;
+  otherwise the immortal backend (never weakening written contracts or `assert.*`). -/
   | auto
   deriving DecidableEq, Repr, Inhabited
 
 /-- **The options**: exactly the inputs, beside the environment and the target,
 that may change the output. Each is a field of the claim (`Claim.options`). -/
 structure Options where
-  /-- The policy request. It selects the producer (and with it the certificate's
-  format and the checker that replays it), so it can change every byte of the
-  object. The policy compiled under is a function of the request and the program
-  (`Checked.policy`). -/
-  rc : Rc := .off
+  /-- The policy request (default: `.auto`). It selects the producer (and with it
+  the certificate's format and the checker that replays it), so it can change every
+  byte of the object. The policy compiled under is a function of the request and the
+  program (`Checked.policy`). -/
+  rc : Rc := .auto
   /-- The executable's kind: `plain` (decimal arguments, the result printed) or
   `machine` (a numeric state machine run by the generic shell). It selects the
   shell written around the object. -/
@@ -486,24 +488,12 @@ assembled where they may be imported, as
 `fun envBytes target opts => check envBytes target opts >>= shape >>= ground >>= build target opts`
 with `shape, ground : Checked → Except Err Checked` returning their argument.
 
-**`--opt` is not here.** `Lir.Opt.run` is a total function with a clocked
-simulation of its input (`Lir.Opt.run_sim`: `Sem.Sim Eq runClock`, stated of
-`Lir.eval`, the program's `main`), and `Backend.compileOpt_refines_main` composes it
-with selection, the producer's own allocation (`Alloc.run`) and emission, for the
-main export. The replay theorems (`Recheck.sound`, `RcReplay.sound`) are stated of
-the object `Backend.finish` makes from the unoptimized Lir program, under
-allocation, frame-layout and block-order certificates validated against that
-program, for every export. Including the passes needs: (1) the optimizer run inside
-the replay (`Recheck.runLir` and `RcReplay.runFront`, after the runtime lowering and
-before selection), so that the certificate's back-end fields are produced for and
-validated against the optimized program, and the definition assertions are checked
-on it; (2) `run_sim` composed between the front theorem and the back theorem of the
-replay, which needs it at the functions the exports enter, not only at `main`, and
-the facts the back half assumes of the lowering's output re-established for the
-optimizer's (well-formedness is `Lir.Opt.run_wellFormed`; the export list and the
-representations must be shown unchanged); (3) the kernel-style audit of
-`Recheck.run` extended over `Lir.Opt`; and (4) an `Options` field, since it changes
-the output. -/
+**Unoptimized core.** `compile` covers the unoptimized `zero`/`plain` replay
+core (`Recheck.run` and `RcReplay.runUnified`), matching `IxCCCorrect.Compile`
+and `IxCCCorrect.CompileCertified`. Certified LIR optimization (`OptReplay`:
+`runOpt_sound` and `runOpt_rc_sound`) runs on the CLI default path (`IxCC.Cli`),
+while `ixcc compile --no-opt` delegates single-root sidecar-free builds directly
+to `compile`. -/
 def compile (envBytes : ByteArray) (target : Ixon.Address) (opts : Options) : Except Err Output := do
   let c ← check envBytes target opts
   -- HOOK (a): the shape decision on `c.replay.artifact.src` (never stuck).
