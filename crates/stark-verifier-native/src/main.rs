@@ -77,10 +77,11 @@ fn main() -> Result<(), Box<dyn Error>> {
   Ok(())
 }
 
-type Hints<'a> = aiur::hints::PreparedHints<'a, aiur::field::NativeField<Val>>;
+type Field = aiur::field::NativeField<Val>;
+type Hints<'a> = aiur::hints::PreparedHints<'a, Field>;
 type Timings = ((usize, usize, u64, u64, u64), Vec<f64>, Vec<f64>);
 
-fn compare<K: Kernel>(
+fn compare<K: Kernel<Field>>(
   hints: &Hints<'_>,
   entry: &str,
   args: &[Val],

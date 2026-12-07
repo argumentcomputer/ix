@@ -21,6 +21,9 @@ pub(crate) struct Kernel<'a> {
   pub(crate) name: &'a str,
   pub(crate) fingerprint: &'a str,
   pub(crate) plan: &'a NativePlan,
+  /// Concrete `FieldBackend` type path; `None` emits a generic
+  /// `impl<B> Kernel<B>`.
+  pub(crate) backend: Option<&'a str>,
 }
 
 pub(crate) fn kernel(k: &Kernel<'_>) -> String {
@@ -40,57 +43,73 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
      use ::aiur::field::FieldBackend;\n\
 ",
   );
-  let _ = writeln!(s, "impl Kernel for {name} {{");
+  let concrete = k.backend.is_some();
+  let (elem, call_turbofish) = if let Some(backend) = k.backend {
+    let _ = writeln!(s, "type B = {backend};");
+    s.push_str("type E = <B as FieldBackend>::Element;\n");
+    let _ = writeln!(s, "impl Kernel<B> for {name} {{");
+    ("E", "")
+  } else {
+    let _ =
+      writeln!(s, "impl<B: FieldBackend<Word = u64>> Kernel<B> for {name} {{");
+    ("B::Element", "::<B>")
+  };
   let _ = writeln!(s, "const FINGERPRINT: &'static str = {:?};", k.fingerprint);
-  s.push_str(
-    "fn run<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, function: usize, row: usize, \
-     args: &[B::Element], output: &mut Vec<B::Element>) -> Result<(), Failed> {\n\
-     match function {\n",
+  let _ = writeln!(
+    s,
+    "fn run(rt: &mut Runtime<'_, B>, function: usize, row: usize, \
+     args: &[{elem}], output: &mut Vec<{elem}>) -> Result<(), Failed> {{\n\
+     match function {{"
   );
   for (id, f) in k.plan.functions.iter().enumerate() {
     let _ = writeln!(
       s,
-      "{id} => {{ let a: [B::Element; {n}] = args.try_into().expect(\"argument width\"); \
-       let o = f_{id}::<B>(rt, row, a)?; output.extend_from_slice(&o); }}",
+      "{id} => {{ let a: [{elem}; {n}] = args.try_into().expect(\"argument width\"); \
+       let o = f_{id}{call_turbofish}(rt, row, a)?; output.extend_from_slice(&o); }}",
       n = f.inputs
     );
   }
   s.push_str("_ => unreachable!(\"unknown function\"),\n}\nOk(())\n}\n}\n");
   let closed = closed_forms(k.program);
   for (id, f) in k.plan.functions.iter().enumerate() {
-    call_wrapper(&mut s, id, f);
-    body(&mut s, k.program, k.plan, &closed, id, f);
+    call_wrapper(&mut s, id, f, concrete);
+    body(&mut s, k.program, k.plan, &closed, id, f, concrete);
   }
   s.push_str("};\n");
   s
 }
 
-fn call_wrapper(s: &mut String, id: usize, f: &NativeFunction) {
+fn call_wrapper(s: &mut String, id: usize, f: &NativeFunction, concrete: bool) {
   let (n, m) = (f.inputs, f.outputs);
+  let (generics, elem, call_turbofish) = if concrete {
+    ("", "E", "")
+  } else {
+    ("<B: FieldBackend<Word = u64>>", "B::Element", "::<B>")
+  };
   if m <= 8 {
     let _ = writeln!(
       s,
       "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-       fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
-       a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
+       fn c_{id}{generics}(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+       a: [{elem}; {n}]) -> Result<[{elem}; {m}], Failed> {{\n\
        let mut o = [rt.field().zero(); {m}];\n\
        match rt.begin_or_read::<{n}, {m}>(caller, pc, {id}, &a, &mut o)? {{\n\
        None => Ok(o),\n\
-       Some(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
-       || f_{id}::<B>(rt, row, a)),\n}}\n}}",
+       Some(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<{elem}>(), \
+       || f_{id}{call_turbofish}(rt, row, a)),\n}}\n}}",
       regs = f.registers
     );
   } else {
     let _ = writeln!(
       s,
       "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-       fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
-       a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
+       fn c_{id}{generics}(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+       a: [{elem}; {n}]) -> Result<[{elem}; {m}], Failed> {{\n\
        match rt.begin::<{n}, {m}>(caller, pc, {id}, &a)? {{\n\
        Begin::Cached(row) => {{ let mut o = [rt.field().zero(); {m}]; \
        rt.read_output({id}, row, &mut o); Ok(o) }}\n\
-       Begin::Started(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
-       || f_{id}::<B>(rt, row, a)),\n}}\n}}",
+       Begin::Started(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<{elem}>(), \
+       || f_{id}{call_turbofish}(rt, row, a)),\n}}\n}}",
       regs = f.registers
     );
   }
@@ -306,6 +325,7 @@ fn body(
   closed: &[Option<ClosedForm>],
   id: usize,
   f: &NativeFunction,
+  concrete: bool,
 ) {
   let functions = plan.functions.len();
   let source_code = &program.functions[id].code;
@@ -325,13 +345,18 @@ fn body(
     }
   }
   let leader = |i: usize| i == 0 || targets[i] || preds[i] != 1;
+  let (generics, elem, call_turbofish) = if concrete {
+    ("", "E", "")
+  } else {
+    ("<B: FieldBackend<Word = u64>>", "B::Element", "::<B>")
+  };
   let _ = writeln!(
     s,
     "#[inline(never)]\n\
      #[allow(non_snake_case, unused_mut, unused_variables, unused_assignments, \
      unreachable_code, clippy::all)]\n\
-     fn f_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, a: [B::Element; {n}]) \
-     -> Result<[B::Element; {m}], Failed> {{\n\
+     fn f_{id}{generics}(rt: &mut Runtime<'_, B>, row: usize, a: [{elem}; {n}]) \
+     -> Result<[{elem}; {m}], Failed> {{\n\
      let fd = rt.field();\n\
      let mut r = [fd.zero(); {regs}];\n\
      let mut ic: u64 = 0;",
@@ -444,7 +469,7 @@ fn body(
           debug_assert!(*function < functions);
           let _ = writeln!(
             s,
-            "{{ let o = c_{function}::<B>(rt, {id}, {pc}, [{}])?; {} }}",
+            "{{ let o = c_{function}{call_turbofish}(rt, {id}, {pc}, [{}])?; {} }}",
             regs(args),
             writes(dest, "o")
           );
@@ -930,5 +955,65 @@ mod tests {
     ] {
       assert!(source.contains(expected), "missing {expected} in:\n{source}");
     }
+  }
+
+  #[test]
+  fn concrete_executor_emits_monomorphic_functions_and_same_fingerprint() {
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![
+        Function {
+          name: "callee".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![Instruction::Ret { value: vec![0] }],
+        },
+        Function {
+          name: "caller".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![
+            Instruction::Call { function: 0, args: vec![0], dest: vec![1] },
+            Instruction::Ret { value: vec![1] },
+          ],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "caller".into(),
+        function: 1,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let generic = crate::native_executor(&program, "Sample").unwrap();
+    let concrete = crate::native_executor_concrete(
+      &program,
+      "Sample",
+      "::aiur::field::NativeField<::multi_stark::types::Val>",
+    )
+    .unwrap();
+
+    assert_eq!(generic.lines().next(), concrete.lines().next());
+    assert!(generic.contains("impl<B: FieldBackend<Word = u64>> Kernel<B>"));
+    assert!(concrete.contains(
+      "type B = ::aiur::field::NativeField<::multi_stark::types::Val>;"
+    ));
+    assert!(concrete.contains("type E = <B as FieldBackend>::Element;"));
+    assert!(concrete.contains("impl Kernel<B> for Sample {"));
+    assert!(concrete.contains("fn c_0(rt: &mut Runtime<'_, B>,"));
+    assert!(concrete.contains("fn f_1(rt: &mut Runtime<'_, B>,"));
+    assert!(concrete.contains("let o = c_0(rt, 1, 0, [r[0]])?;"));
+    assert!(!concrete.contains("<B: FieldBackend"));
+    assert!(!concrete.contains("::<B>"));
+    assert!(crate::native_executor_concrete(&program, "Sample", "  ").is_err());
   }
 }

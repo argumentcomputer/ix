@@ -146,14 +146,16 @@ impl Executor {
 #[cfg(feature = "native")]
 impl Kernel {
   fn matching(program: &crate::Program) -> Option<Self> {
-    use aiur::native::Kernel as _;
+    fn fp<K: aiur::native::Kernel<Field>>() -> &'static str {
+      K::FINGERPRINT
+    }
     let fingerprint = program.native_fingerprint();
     let candidates: &[(&str, Self)] = &[
-      (formal_generated::Ixvm::FINGERPRINT, Self::Ixvm),
-      (formal_generated::Verifier::FINGERPRINT, Self::Verifier),
-      (formal_generated::Aggregation::FINGERPRINT, Self::Aggregation),
+      (fp::<formal_generated::Ixvm>(), Self::Ixvm),
+      (fp::<formal_generated::Verifier>(), Self::Verifier),
+      (fp::<formal_generated::Aggregation>(), Self::Aggregation),
       #[cfg(feature = "ixvm-compiled")]
-      (formal_generated::IxvmCompiled::FINGERPRINT, Self::IxvmCompiled),
+      (fp::<formal_generated::IxvmCompiled>(), Self::IxvmCompiled),
     ];
     candidates
       .iter()
@@ -168,7 +170,7 @@ impl Kernel {
     args: Vec<Element>,
     reservation: &RecordReservation,
   ) -> Option<Result<Execution<Field>, ExecutionError>> {
-    fn run<K: aiur::native::Kernel>(
+    fn run<K: aiur::native::Kernel<Field>>(
       hints: &PreparedHints<'_, Field>,
       entry: &str,
       args: Vec<Element>,
@@ -202,7 +204,7 @@ impl Kernel {
     plan: &DemandPlan,
     reservation: &RecordReservation,
   ) -> Option<Result<DemandExecution<Field>, ExecutionError>> {
-    fn run<K: aiur::native::Kernel>(
+    fn run<K: aiur::native::Kernel<Field>>(
       hints: &PreparedHints<'_, Field>,
       entry: &str,
       args: Vec<Element>,

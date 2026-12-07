@@ -12,7 +12,12 @@ use multi_stark::p3_goldilocks::Goldilocks;
 mod generated {
   include!(concat!(env!("OUT_DIR"), "/coverage.rs"));
 }
+#[allow(warnings, clippy::all, clippy::pedantic)]
+mod generated_concrete {
+  include!(concat!(env!("OUT_DIR"), "/coverage_concrete.rs"));
+}
 use generated::Coverage;
+use generated_concrete::CoverageConcrete;
 
 fn program() -> Program {
   serde_json::from_slice(include_bytes!("fixtures/coverage.json")).unwrap()
@@ -52,12 +57,12 @@ fn same_error(a: &ExecutionError, b: &ExecutionError) -> bool {
     && a.message == b.message
 }
 
-fn check<B: FieldBackend<Word = u64>>(
+fn check<K: aiur::native::Kernel<B>, B: FieldBackend<Word = u64>>(
   program: &aiur::bytecode::CheckedProgram<B>,
   field: B,
 ) {
   let prepared = program.prepare_hints(&hints()).unwrap();
-  let native = prepared.bind_native::<Coverage>().unwrap();
+  let native = prepared.bind_native::<K>().unwrap();
   let mut successes = 0;
   let mut failures = 0;
   for (entry, inputs) in CASES {
@@ -91,13 +96,22 @@ fn check<B: FieldBackend<Word = u64>>(
 #[test]
 fn native_records_match_the_interpreter_over_a_prime_field() {
   let program = program().check().unwrap();
-  check(&program, program.field());
+  check::<Coverage, _>(&program, program.field());
 }
 
 #[test]
 fn native_records_match_the_interpreter_over_goldilocks() {
   let program = program().check_field::<Goldilocks>().unwrap();
-  check(&program, NativeField::<Goldilocks>::new());
+  check::<Coverage, _>(&program, NativeField::<Goldilocks>::new());
+}
+
+#[test]
+fn concrete_native_records_match_the_interpreter_over_goldilocks() {
+  let program = program().check_field::<multi_stark::types::Val>().unwrap();
+  check::<CoverageConcrete, _>(
+    &program,
+    NativeField::<multi_stark::types::Val>::new(),
+  );
 }
 
 #[test]

@@ -16,6 +16,15 @@ fn main() {
     let source = aiur_codegen::native_executor(&program, executor)
       .expect("the fixture generates");
     std::fs::write(out.join(format!("{name}.rs")), source).unwrap();
+    if name == "coverage" {
+      let concrete = aiur_codegen::native_executor_concrete(
+        &program,
+        "CoverageConcrete",
+        "::aiur::field::NativeField<::multi_stark::types::Val>",
+      )
+      .expect("the concrete fixture generates");
+      std::fs::write(out.join("coverage_concrete.rs"), concrete).unwrap();
+    }
   }
 
   let fixture = "../aiur/tests/fixtures/depth.ixa";

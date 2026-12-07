@@ -795,12 +795,12 @@ fn write_op(w: &mut Writer, op: &NativeOp) {
   }
 }
 
-/// A generated executor for one program.
-pub trait Kernel {
+/// A generated executor for one program over field backend `B`.
+pub trait Kernel<B: FieldBackend<Word = u64>> {
   /// [`CheckedProgram::native_fingerprint`] of the program it was emitted from.
   const FINGERPRINT: &'static str;
   /// Run `function`'s body for the pending query `row`, writing its result.
-  fn run<B: FieldBackend<Word = u64>>(
+  fn run(
     rt: &mut Runtime<'_, B>,
     function: usize,
     row: usize,
@@ -2576,7 +2576,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
 }
 
 /// Prepared hints bound to a generated kernel whose fingerprint matches.
-pub struct NativeExecutor<'p, 'a, B: FieldBackend<Word = u64>, K: Kernel> {
+pub struct NativeExecutor<'p, 'a, B: FieldBackend<Word = u64>, K: Kernel<B>> {
   hints: &'p PreparedHints<'a, B>,
   direct_hints: u8,
   direct_io_arenas: Option<DirectReadArenas<B::Element>>,
@@ -2589,7 +2589,7 @@ impl<'a, B: FieldBackend<Word = u64>> PreparedHints<'a, B> {
   /// map override answers exactly as its table does: generated code may
   /// compute a table call's outputs from the table itself, where the
   /// interpreter takes the override's.
-  pub fn bind_native<K: Kernel>(
+  pub fn bind_native<K: Kernel<B>>(
     &self,
   ) -> Result<NativeExecutor<'_, 'a, B, K>, String> {
     let expected = self.program.native_fingerprint();
@@ -2614,7 +2614,7 @@ impl<'a, B: FieldBackend<Word = u64>> PreparedHints<'a, B> {
   }
 }
 
-impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
+impl<B: FieldBackend<Word = u64>, K: Kernel<B>> NativeExecutor<'_, '_, B, K> {
   // Takes the arguments as `PreparedHints::execute` does, so the two are
   // interchangeable.
   #[allow(clippy::needless_pass_by_value)]

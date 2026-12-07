@@ -3,7 +3,7 @@
 //! to the generated directory:
 //!
 //! - `native/<name>.rs`: the native executor, from the bytecode and its
-//!   execution plan ([`aiur_codegen::native_executor`]);
+//!   execution plan ([`aiur_codegen::native_executor_concrete`]);
 //! - `cuda/<name>/`, for CUDA builds only: the compiled trace writers, from
 //!   the population plans and placement ([`aiur_tracegen::bundle::sources`]).
 //!
@@ -78,7 +78,11 @@ fn sources_with_notice(
   cuda: bool,
   notice: &str,
 ) -> Result<Vec<(String, String)>, String> {
-  let native = aiur_codegen::native_executor(program.checked(), executor)?;
+  let native = aiur_codegen::native_executor_concrete(
+    program.checked(),
+    executor,
+    "::aiur::field::NativeField<::multi_stark::types::Val>",
+  )?;
   let mut files =
     vec![(format!("native/{name}.rs"), format!("{notice}{native}"))];
   if cuda {
