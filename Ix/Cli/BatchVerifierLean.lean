@@ -53,12 +53,15 @@ def outerClaimOkTiling2CompressWrap (claims innerVk stmt : ByteArray) : Bool :=
     | none => false
 
 /-- 3-argument outer claim check installed for `ix verify` when pinned `LeanTiling2V1` metadata
-is not passed: accepts BOTH direct 1-hop `OuterCompact.outerClaimOk`
-(`MultiStark::verify_multi_stark_proof` / `FixedHop::verify_pinned`, wide or chunked) AND 1-hop
+is not passed: accepts BOTH direct `OuterCompact.outerClaimOk`
+(`MultiStark::verify_multi_stark_proof` / `FixedHop::verify_pinned`, wide or chunked) AND
 `CompressWrap::verify_root` / `FixedHop::verify_root` (`compressWrapStatementArgs`, wide or
-chunked). For pinned `LeanTiling2V1` claim-shape/entrypoint binding and `2..=8`-hop statement
-chaining, `BatchVerifier.checkOuter` dispatches directly to `outerClaimOkTiling2CheckedAdapter`
-(`OuterCompact.outerClaimOkTiling2Checked`). -/
+chunked). For 2-hop wide `--dev-keys` envelopes, `FormalAggregate.verifyShrunkRawProofWith`
+independently chains `(expectedInnerVk, expectedClaim)` through the derived wide Hop-1 pin via
+`FormalAggregate.chainWideHop1Statement` before passing the resulting Hop-1 `(vkDigest,
+claimsDigest)` here. For pinned `LeanTiling2V1` claim-shape/entrypoint binding and `2..=8`-hop
+statement chaining, `BatchVerifier.checkOuter` dispatches directly to
+`outerClaimOkTiling2CheckedAdapter` (`OuterCompact.outerClaimOkTiling2Checked`). -/
 def outerClaimOkCompat (claims innerVk stmt : ByteArray) : Bool :=
   Ix.Cert.MultiStark.OuterCompact.outerClaimOk claims innerVk stmt ||
     outerClaimOkWideCompressWrap claims innerVk stmt ||
@@ -74,6 +77,23 @@ private def toOuterHopPin (hp : Ix.Cli.BatchVerifier.OuterHopPin) :
     entryCallChannel := hp.entryCallChannel
     entryFnIndex := hp.entryFnIndex
     tiling2Spec? := hp.tiling2Spec?.map toOuterTiling2Spec }
+
+/-- Direct 2-hop wide outer claim check against a wide `OuterHopPin` (`tiling2Spec? = none`):
+chains `(innerVk, stmt)` through `OuterCompact.chainHopStatementsChecked [hop1Pin]` and verifies
+that `claims` is a single 18/19-word wide claim matching either direct
+`MultiStark::verify_multi_stark_proof` (`outerClaimOkWide`) or `CompressWrap::verify_root`
+(`outerClaimOkWideCompressWrap`) on the chained Hop-1 statement. Fails closed on any malformed
+hop pin or tampered claim/hop digest. -/
+def outerClaimOkWide2Hop (hop1Pin : Ix.Cli.BatchVerifier.OuterHopPin)
+    (claims innerVk stmt : ByteArray) : Bool :=
+  innerVk.size == 32 && stmt.size == 32 &&
+    hop1Pin.vkDigest.size == 32 && hop1Pin.tiling2Spec?.isNone &&
+    match Ix.Cert.MultiStark.OuterCompact.chainHopStatementsChecked
+        [toOuterHopPin hop1Pin] innerVk stmt with
+    | none => false
+    | some (hop1Vk, hop1Stmt) =>
+      Ix.Cert.MultiStark.OuterCompact.outerClaimOkWide claims hop1Vk hop1Stmt ||
+        outerClaimOkWideCompressWrap claims hop1Vk hop1Stmt
 
 /-- Checked `LeanTiling2V1` outer claim adapter forwarding directly to
 `Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked` (supporting `1..=8` hops). -/

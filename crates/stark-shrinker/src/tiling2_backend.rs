@@ -163,6 +163,12 @@ impl Tiling2ClaimShape {
       if w < 4 {
         return Err(format!("chunked tiling2 shard width {w} < 4"));
       }
+      if self.request_template.len() > 4 {
+        return Err(format!(
+          "chunked tiling2 request_template len {} exceeds outerBounds.claims (4)",
+          self.request_template.len()
+        ));
+      }
       let per = w - 2;
       let chunks: Vec<&[Val]> = args.chunks(per).collect();
       if chunks.len() != self.request_template.len() {
@@ -173,12 +179,19 @@ impl Tiling2ClaimShape {
           args.len()
         ));
       }
+      let root_key = self.request_template[0].get(1).copied().unwrap_or(0);
       let mut out = Vec::with_capacity(chunks.len());
       for (c, (chunk, tmpl)) in chunks.iter().zip(&self.request_template).enumerate() {
         if tmpl.len() != w {
           return Err(format!(
             "chunked tiling2 request_template[{c}] len {} != shard width {w}",
             tmpl.len()
+          ));
+        }
+        if tmpl[1] != root_key {
+          return Err(format!(
+            "chunked tiling2 request_template[{c}][1] = {} != root_key {root_key}",
+            tmpl[1]
           ));
         }
         let mut row = Vec::with_capacity(w);

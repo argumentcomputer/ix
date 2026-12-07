@@ -87,8 +87,13 @@ def VerifyContext.route (ctx : VerifyContext) (packed : Bool) (zk : Bool := fals
   else
     if packed then .compressed (devKeysOuter := devKeysOuter) else .aggregate
 
+def VerifyContext.statementBytesForRaw (ctx : VerifyContext) (outClaimBytes : ByteArray) :
+    ByteArray :=
+  let pub := Aggr.pubInput ctx.allowed outClaimBytes
+  MultiStark.serializeClaims #[Aiur.buildClaim ctx.aggr.index pub #[]]
+
 def VerifyContext.statementBytes (ctx : VerifyContext) (claim : Ix.Claim) : ByteArray :=
-  MultiStark.serializeClaims #[Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim]
+  ctx.statementBytesForRaw (Ix.Claim.ser claim)
 
 private structure AdmittedCompiledIxvm where
   selected : Selected
@@ -745,54 +750,121 @@ private def readOuterInputBytes (input : String) : IO (ByteArray × Option Addre
     return (bytes, some addr)
   return (← IO.FS.readBinFile input, none)
 
-def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
-    (statement : String) (vctx? : Option VerifyContext := none) : IO UInt32 := do
-  match wrapper.claim with
-  | .checkEnv .. | .catalog _ => pure ()
-  | _ => throw (IO.userError s!"shrunk STARK proof {addr} must bundle a CheckEnv or Catalog claim")
-  match StarkShrinker.envelopeVersion wrapper.proof with
+private def goldilocksOrder : Nat := 18446744069414584321
+
+private def u64LeBytes (n : Nat) : ByteArray :=
+  ⟨(List.range 8).toArray.map fun i => UInt8.ofNat (n >>> (8 * i))⟩
+
+private def digestWordsLe32 (d : ByteArray) : List Nat :=
+  (List.range 8).map fun i =>
+    (List.range 4).foldr (fun j acc => acc * 256 + (d.get! (4 * i + j)).toNat) 0
+
+/-- Deterministic 2-hop wide statement chaining from Hop 0 (`innerVk`, `stmt`) through a
+trusted wide Hop-1 `CompressWrap` pin (`hop1Vk`, `entryChan`, `entryFn`) into Hop 2's
+effective `(hop1Vk, hop1ClaimsDigest)` pair (exact byte-for-byte mirror of Rust
+`Hop1Pin::hop2_statement` and Lean `OuterCompact.chainHopStatementsChecked`). -/
+def chainWideHop1Statement (hop1Vk : ByteArray) (entryChan entryFn : Nat)
+    (innerVk stmt : ByteArray) : Except String (ByteArray × ByteArray) := do
+  unless hop1Vk.size == 32 do
+    throw s!"wide Hop-1 VK digest must be 32 bytes (got {hop1Vk.size})"
+  unless innerVk.size == 32 do
+    throw s!"inner VK digest must be 32 bytes (got {innerVk.size})"
+  unless stmt.size == 32 do
+    throw s!"inner statement digest must be 32 bytes (got {stmt.size})"
+  unless entryChan < goldilocksOrder && entryFn < goldilocksOrder do
+    throw s!"wide Hop-1 header words ({entryChan}, {entryFn}) reach Goldilocks modulus"
+  let preimage := "ix/compress-wrap/v1\x00".toUTF8 ++ innerVk ++ stmt
+  let stmtDigest := (Address.blake3 preimage).hash
+  let args := List.replicate 8 0 ++ digestWordsLe32 stmtDigest
+  let words := [entryChan, entryFn] ++ args
+  let claimBytes := words.foldl (fun acc w => acc ++ u64LeBytes w)
+    (u64LeBytes 1 ++ u64LeBytes words.length)
+  let hop1ClaimsDigest := (Address.blake3 claimBytes).hash
+  return (hop1Vk, hop1ClaimsDigest)
+
+/-- Parse the derived wide Hop-1 pin line (`  Hop-1 Pin : <64-hex> chan=<u64> fn=<u64>`)
+emitted by `AiurShrinkVerifyReport::banner` for 2-hop wide `--dev-keys` outer proofs.
+Fails closed if the line is missing, duplicated, malformed, or carries non-canonical
+Goldilocks words. -/
+def parseWideHop1PinFromBanner (banner : String) : Except String (ByteArray × Nat × Nat) := do
+  let pfx := "  Hop-1 Pin : "
+  let matches_ := (banner.splitOn "\n").filter (·.startsWith pfx)
+  match matches_ with
+  | [line] =>
+    let rest := (line.drop pfx.length).trimAscii.toString
+    match rest.splitOn " " with
+    | [vkHex, chanField, fnField] =>
+      let some vkAddr := Address.fromString vkHex
+        | throw s!"malformed Hop-1 VK digest in outer verifier report: '{vkHex}'"
+      unless chanField.startsWith "chan=" && fnField.startsWith "fn=" do
+        throw s!"malformed Hop-1 pin fields in outer verifier report: '{rest}'"
+      let chanStr := (chanField.drop 5).toString
+      let fnStr := (fnField.drop 3).toString
+      let some entryChan := chanStr.toNat?
+        | throw s!"malformed Hop-1 entry_call_channel '{chanStr}'"
+      let some entryFn := fnStr.toNat?
+        | throw s!"malformed Hop-1 entry_fn_index '{fnStr}'"
+      unless entryChan < goldilocksOrder && entryFn < goldilocksOrder do
+        throw s!"Hop-1 pin header words ({entryChan}, {entryFn}) reach Goldilocks modulus"
+      return (vkAddr.hash, entryChan, entryFn)
+    | _ =>
+      throw s!"malformed Hop-1 Pin line in outer verifier report: '{line}'"
+  | [] =>
+    throw "missing Hop-1 Pin metadata in 2-hop wide outer verifier report"
+  | _ =>
+    throw "duplicate Hop-1 Pin metadata in 2-hop wide outer verifier report"
+
+/-- Independently verify a raw Endpoint 1 `IXSTARK6\0` v3 shrunk STARK envelope against raw
+claim bytes `outClaimBytes` (`Ix.Claim.ser` of a `CheckEnv`/`Catalog` claim, or raw
+`--dynamic-claim` bytes) and `vctx?`, running both the Rust outer verifier and (in default
+Lean mode) CertiFRI's strict Lean outer verifier, key checker, and claim binding check
+(including 2-hop wide `--dev-keys` Hop-1 chaining and `1..=8`-hop `lean-tiling2-v1` chains). -/
+def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
+    (proofBytes outClaimBytes : ByteArray) (statement : String)
+    (vctx? : Option VerifyContext := none) : IO UInt32 := do
+  match StarkShrinker.envelopeVersion proofBytes with
     | some 3 => pure ()
     | some 2 =>
-      throw (IO.userError s!"shrunk STARK proof {addr} is an IXSTARK6 v2 (Plonkish) envelope, \
+      throw (IO.userError s!"shrunk STARK proof {label} is an IXSTARK6 v2 (Plonkish) envelope, \
         which is no longer supported; shrink the aggregate root again with --stark or \
         --stark-zk")
     | some 1 =>
-      throw (IO.userError s!"shrunk STARK proof {addr} is an IXSTARK6 v1 (standalone shrinker) \
+      throw (IO.userError s!"shrunk STARK proof {label} is an IXSTARK6 v1 (standalone shrinker) \
         envelope, which is no longer supported; shrink the aggregate root again")
     | some v =>
-      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 3)")
+      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {label} (expected 3)")
     | none =>
-      throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
-  let some hopsByte := StarkShrinker.aiurEnvelopeHops wrapper.proof
-    | throw (IO.userError s!"shrunk STARK proof {addr}: truncated IXSTARK6 v3 header (missing hop count)")
+      throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {label}")
+  let some hopsByte := StarkShrinker.aiurEnvelopeHops proofBytes
+    | throw (IO.userError s!"shrunk STARK proof {label}: truncated IXSTARK6 v3 header (missing hop count)")
   let hops := hopsByte.toNat
   if hops == 0 || hops > StarkShrinker.maxAiurHops then
-    throw (IO.userError s!"shrunk STARK proof {addr}: unsupported IXSTARK6 v3 hop count {hops} \
+    throw (IO.userError s!"shrunk STARK proof {label}: unsupported IXSTARK6 v3 hop count {hops} \
       (expected 1..={StarkShrinker.maxAiurHops})")
-  let some lowering := StarkShrinker.aiurEnvelopeLowering wrapper.proof
-    | throw (IO.userError s!"shrunk STARK proof {addr}: unknown or truncated IXSTARK6 v3 lowering tag")
+  let some lowering := StarkShrinker.aiurEnvelopeLowering proofBytes
+    | throw (IO.userError s!"shrunk STARK proof {label}: unknown or truncated IXSTARK6 v3 lowering tag")
   let vctx ← match vctx? with
     | some c => pure c
     | none => verifyContext p
-  let stmtBytes := vctx.statementBytes wrapper.claim
+  let stmtBytes := vctx.statementBytesForRaw outClaimBytes
   let devKeys := p.hasFlag "dev-keys"
   let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
   let expectedClaim := (Address.blake3 stmtBytes).hash
   let (raw, tiling2Meta?) ← match lowering with
     | .leanTiling2V1 => do
       let some outerVkInput := (p.flag? "outer-vk").map (·.as! String)
-        | throw (IO.userError s!"shrunk STARK proof {addr} uses lean-tiling2-v1 lowering ({hops}-hop); \
+        | throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
             pass --outer-vk <VK> and --outer-meta <META.json> to verify")
       let some outerMetaInput := (p.flag? "outer-meta").map (·.as! String)
-        | throw (IO.userError s!"shrunk STARK proof {addr} uses lean-tiling2-v1 lowering ({hops}-hop); \
+        | throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
             pass --outer-meta <META.json> alongside --outer-vk <VK>")
       let (outerVkBytes, storeVkAddr?) ← readOuterInputBytes outerVkInput
       let (metaBytes, _) ← readOuterInputBytes outerMetaInput
       let some metaJson := String.fromUTF8? metaBytes
-        | throw (IO.userError s!"shrunk STARK proof {addr}: --outer-meta is not valid UTF-8")
+        | throw (IO.userError s!"shrunk STARK proof {label}: --outer-meta is not valid UTF-8")
       let tiling2Meta ← IO.ofExcept (StarkShrinker.parseTiling2PinnedMeta metaJson)
       if tiling2Meta.hopPins.length + 1 != hops then
-        throw (IO.userError s!"shrunk STARK proof {addr}: envelope specifies {hops} hop(s), but \
+        throw (IO.userError s!"shrunk STARK proof {label}: envelope specifies {hops} hop(s), but \
           --outer-meta supplies {tiling2Meta.hopPins.length} hop_pins (expected {hops - 1})")
       let expectedOuterVkDigest ← match (p.flag? "outer-vk-digest").map (·.as! String) with
         | some hex =>
@@ -808,19 +880,19 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
           | none =>
             if devKeys then pure ByteArray.empty
             else
-              throw (IO.userError s!"shrunk STARK proof {addr}: lean-tiling2-v1 verification \
+              throw (IO.userError s!"shrunk STARK proof {label}: lean-tiling2-v1 verification \
                 without --dev-keys requires --outer-vk-digest <64-hex> (or a 64-hex store address \
                 for --outer-vk)")
       unless devKeys do StarkShrinker.noteIgnoredDevVariables
       let raw ← StarkShrinker.verifyAiurTiling2PinnedInputsRaw outerVkBytes expectedOuterVkDigest
-        metaJson wrapper.proof expectedInnerVk expectedClaim StarkShrinker.pinText devKeys
+        metaJson proofBytes expectedInnerVk expectedClaim StarkShrinker.pinText devKeys
       pure (raw, some tiling2Meta)
     | .compiledTraceV1 | .leanWideV1 => do
       for flag in #["outer-vk", "outer-vk-digest", "outer-meta"] do
         if p.hasFlag flag then
           throw (IO.userError s!"--{flag} applies only to lean-tiling2-v1 IXSTARK6 v3 envelopes")
       if hops > 2 then
-        throw (IO.userError s!"shrunk STARK proof {addr}: wide lowering supports at most 2 hops \
+        throw (IO.userError s!"shrunk STARK proof {label}: wide lowering supports at most 2 hops \
           (got {hops}); use lean-tiling2-v1 for 3..={StarkShrinker.maxAiurHops}-hop chains")
       let verifierPath ← verifierArtifactPath p
       let raw ← if devKeys then
@@ -833,26 +905,43 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
           let root? ← try some <$> repoRoot catch _ => pure none
           let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
           StarkShrinker.verifyAiurInputsRaw outerPath ByteArray.empty hop1Path hop1Layout
-            wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
+            proofBytes expectedInnerVk expectedClaim wideBin wideCache
             StarkShrinker.pinText true
         else
           -- The pinned configuration over the pinned recursive verifier
           -- artifact; the key it derives must equal its `shrinker` pin.
           StarkShrinker.noteIgnoredDevVariables
           StarkShrinker.verifyAiurInputsRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
-            wrapper.proof expectedInnerVk expectedClaim "" ""
+            proofBytes expectedInnerVk expectedClaim "" ""
             StarkShrinker.pinText false
       pure (raw, none)
   let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
-    | throw (IO.userError s!"shrunk STARK proof {addr}: malformed outer verifier inputs")
-  BatchVerifier.checkOuter s!"shrunk STARK proof {addr}" outer.zk outer.profile outer.key
-    outer.claims outer.proof outer.fixed expectedInnerVk expectedClaim tiling2Meta?
-  IO.println s!"ok: shrunk Fp^3 STARK proof {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
+    | throw (IO.userError s!"shrunk STARK proof {label}: malformed outer verifier inputs")
+  let (checkInnerVk, checkClaim) ←
+    if hops == 2 && (lowering == .compiledTraceV1 || lowering == .leanWideV1) then do
+      unless devKeys do
+        throw (IO.userError s!"shrunk STARK proof {label}: 2-hop wide outer verification \
+          requires --dev-keys")
+      let (hop1Vk, hop1Chan, hop1Fn) ← IO.ofExcept (parseWideHop1PinFromBanner banner)
+      IO.ofExcept (chainWideHop1Statement hop1Vk hop1Chan hop1Fn expectedInnerVk expectedClaim)
+    else
+      pure (expectedInnerVk, expectedClaim)
+  BatchVerifier.checkOuter s!"shrunk STARK proof {label}" outer.zk outer.profile outer.key
+    outer.claims outer.proof outer.fixed checkInnerVk checkClaim tiling2Meta?
+  IO.println s!"ok: shrunk Fp^3 STARK proof {label} verifies claim {Address.blake3 outClaimBytes}"
   IO.println banner
   IO.println (if (← BatchVerifier.modeRef.get) != .lean then BatchVerifier.rustOnlyNotice
     else if outer.zk then BatchVerifier.outerZkNotice else BatchVerifier.outerLeanNotice)
   IO.println statement
   return 0
+
+def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
+    (statement : String) (vctx? : Option VerifyContext := none) : IO UInt32 := do
+  match wrapper.claim with
+  | .checkEnv .. | .catalog _ => pure ()
+  | _ => throw (IO.userError s!"shrunk STARK proof {addr} must bundle a CheckEnv or Catalog claim")
+  verifyShrunkRawProofWith p (toString addr) wrapper.proof (Ix.Claim.ser wrapper.claim)
+    statement vctx?
 
 def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (statement : String) (ctx? : Option Context := none) : IO UInt32 :=

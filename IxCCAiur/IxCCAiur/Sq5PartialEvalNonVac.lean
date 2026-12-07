@@ -4376,6 +4376,55 @@ private theorem witness_fst_mem_zipIdx {α : Type} {xs : List α} {p : α × Nat
   rw [← hpi]
   exact List.getElem_mem hi
 
+private theorem witness_checkTable_of_parts {F : Type} (p : Aiur.Program F) (t : Aiur.Table F)
+    (h1 : (t.rowType.checkNames p.enums).mapError Aiur.CheckError.invalidDeclarations = .ok ())
+    (h2 : Aiur.requirePointerFree p.enums s!"table '{t.name}'" t.rowType = .ok ())
+    (hrows : ∀ row ∈ t.rows, ∀ idx : Nat, Aiur.checkTableRow p t (row, idx) = .ok ()) :
+    Aiur.checkTable p t = .ok () := by
+  unfold Aiur.checkTable
+  have hfor := witness_forIn_ok t.rows.zipIdx (Aiur.checkTableRow p t) fun e he =>
+    hrows e.1 (witness_fst_mem_zipIdx he) e.2
+  simp only [bind, Except.bind, pure, Except.pure] at hfor ⊢
+  simp only [h1, h2, hfor]
+
+private theorem witness_checkMap_of_parts {F : Type} [DecidableEq F] (p : Aiur.Program F)
+    (m : Aiur.MapDecl) (inTab outTab : Aiur.Table F)
+    (hfp : ∀ param ∈ m.params,
+      (param.2.checkNames p.enums).mapError Aiur.CheckError.invalidDeclarations = .ok ())
+    (hres : (m.result.checkNames p.enums).mapError Aiur.CheckError.invalidDeclarations = .ok ())
+    (hpfIn : Aiur.requirePointerFree p.enums s!"map '{m.name}' inputs"
+      (.tuple (m.params.map Prod.snd)) = .ok ())
+    (hpfOut : Aiur.requirePointerFree p.enums s!"map '{m.name}' result" m.result = .ok ())
+    (hdup : Aiur.findDuplicate (m.params.map Prod.fst) [] = none)
+    (hfindIn : p.findTable? m.input = some inTab)
+    (hfindOut : p.findTable? m.output = some outTab)
+    (hreqIn : Aiur.requireType m.name (.tuple (m.params.map Prod.snd)) inTab.rowType = .ok ())
+    (hreqOut : Aiur.requireType m.name m.result outTab.rowType = .ok ())
+    (hlen : inTab.rows.length = outTab.rows.length)
+    (hnd : Aiur.tableRowsNodup inTab.rows = true) :
+    Aiur.checkMap p m = .ok () := by
+  unfold Aiur.checkMap
+  have hfor := witness_forIn_ok m.params
+    (fun param => (param.2.checkNames p.enums).mapError Aiur.CheckError.invalidDeclarations) hfp
+  simp only [bind, Except.bind, pure, Except.pure] at hfor ⊢
+  simp only [hfor, hres, hpfIn, hpfOut, hdup, hfindIn, hfindOut, hreqIn, hreqOut, hlen, hnd,
+    bne_self_eq_false, Bool.false_eq_true, Bool.not_true, ↓reduceIte]
+
+private theorem witness_typecheck_of_parts {F : Type} [DecidableEq F] (p : Aiur.Program F)
+    (hdecls : (Aiur.checkDeclarations p.enums).mapError Aiur.CheckError.invalidDeclarations = .ok ())
+    (hMnames : Aiur.findDuplicate (p.functions.map (·.name) ++ p.maps.map (·.name)) [] = none)
+    (hTnames : Aiur.findDuplicate (p.tables.map (·.name)) [] = none)
+    (htabs : ∀ t ∈ p.tables, Aiur.checkTable p t = .ok ())
+    (hmaps : ∀ m ∈ p.maps, Aiur.checkMap p m = .ok ())
+    (hfns : ∀ f ∈ p.functions, Aiur.checkFunction p f = .ok ()) :
+    Aiur.typecheck p = .ok () := by
+  unfold Aiur.typecheck Aiur.checkTables
+  have hforT := witness_forIn_ok p.tables (Aiur.checkTable p) htabs
+  have hforM := witness_forIn_ok p.maps (Aiur.checkMap p) hmaps
+  have hforF := witness_forIn_ok p.functions (Aiur.checkFunction p) hfns
+  simp only [bind, Except.bind, pure, Except.pure] at hforT hforM hforF ⊢
+  simp only [hdecls, hMnames, hTnames, hforT, hforM, hforF]
+
 /-- Symbolic kernel proof that `Aiur.typecheck witnessTables = .ok ()` over Goldilocks
 (zero `native_decide`, zero 256-row kernel expansion). -/
 theorem witnessTables_typecheck : Aiur.typecheck witnessTables = .ok () := by
@@ -4403,117 +4452,77 @@ theorem witnessTables_typecheck : Aiur.typecheck witnessTables = .ok () := by
     simp only [Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at heq
     exact fieldCompatible64_goldilocks.natCast_inj
       (by unfold fieldBound64; omega) (by unfold fieldBound64; omega) heq
+  have hdecls : (Aiur.checkDeclarations witnessTables.enums).mapError
+      Aiur.CheckError.invalidDeclarations = .ok () := by
+    simp [witnessTables, Aiur.checkDeclarations, Aiur.duplicateName, Except.mapError,
+      forIn, bind, Except.bind, pure, Except.pure]
   have hTnames : Aiur.findDuplicate (witnessTables.tables.map (·.name)) [] = none := by
     show Aiur.findDuplicate ["U8Byte::byte_inputs", "U8Byte::byte_units"] [] = none; decide
   have hMnames : Aiur.findDuplicate (witnessTables.functions.map (·.name) ++
       witnessTables.maps.map (·.name)) [] = none := by
     show Aiur.findDuplicate ["U8Byte::check"] [] = none; decide
-  have hforT : forIn witnessTables.tables PUnit.unit
-      (fun t _ => do Aiur.checkTable witnessTables t; pure (ForInStep.yield PUnit.unit)) = .ok PUnit.unit := by
-    refine witness_forIn_ok witnessTables.tables (Aiur.checkTable witnessTables) fun t ht => ?_
+  refine witness_typecheck_of_parts witnessTables hdecls hMnames hTnames ?_ ?_ (fun _ h => by cases h)
+  · intro t ht
     simp only [witnessTables, List.mem_cons, List.not_mem_nil, or_false] at ht
     rcases ht with rfl | rfl
-    · unfold Aiur.checkTable
-      have hrows := witness_forIn_ok witnessByteInputs.rows.zipIdx
-        (Aiur.checkTableRow witnessTables witnessByteInputs) fun e he => by
-          have hm := witness_fst_mem_zipIdx he
-          simp only [witnessByteInputs, List.mem_map] at hm
-          obtain ⟨_, _, he1⟩ := hm
-          have hty : e.1.type = .tuple [.field] := by rw [← he1]; simp [Value.type]
-          have hwf : e.1.wellFormed [] = true := by rw [← he1]; simp [Value.wellFormed]
-          simp [Aiur.checkTableRow, witnessTables, witnessByteInputs, hty, hwf]
-      have h1 : (witnessByteInputs.rowType.checkNames witnessTables.enums).mapError
-          Aiur.CheckError.invalidDeclarations = .ok () := by
-        show (Aiur.Ty.checkNames [] (.tuple [.field])).mapError _ = .ok ()
+    · refine witness_checkTable_of_parts witnessTables witnessByteInputs ?_ ?_ ?_
+      · show (Aiur.Ty.checkNames [] (.tuple [.field])).mapError _ = .ok ()
         rw [hcnT1]; rfl
-      have h2 : Aiur.requirePointerFree witnessTables.enums
-          s!"table '{witnessByteInputs.name}'" witnessByteInputs.rowType = .ok () := by
-        show Aiur.requirePointerFree [] _ (.tuple [.field]) = .ok ()
+      · show Aiur.requirePointerFree [] _ (.tuple [.field]) = .ok ()
         simp [Aiur.requirePointerFree, hpfT1]
-      simp only [bind, Except.bind, pure, Except.pure] at hrows
-      simp only [h1, h2, bind, Except.bind, pure, Except.pure]
-      rw [hrows]
-    · unfold Aiur.checkTable
-      have hrows := witness_forIn_ok witnessByteUnits.rows.zipIdx
-        (Aiur.checkTableRow witnessTables witnessByteUnits) fun e he => by
-          have hm := witness_fst_mem_zipIdx he
-          simp only [witnessByteUnits, List.mem_map] at hm
-          obtain ⟨_, _, he1⟩ := hm
-          have hty : e.1.type = .tuple [] := by rw [← he1]; simp [Value.type]
-          have hwf : e.1.wellFormed [] = true := by rw [← he1]; simp [Value.wellFormed]
-          have hrt : witnessByteUnits.rowType = .tuple [] := rfl
-          have henum : witnessTables.enums = [] := rfl
-          simp [Aiur.checkTableRow, hrt, henum, hty, hwf]
-      have h1 : (witnessByteUnits.rowType.checkNames witnessTables.enums).mapError
-          Aiur.CheckError.invalidDeclarations = .ok () := by
-        show (Aiur.Ty.checkNames [] (.tuple [])).mapError _ = .ok ()
+      · intro row hm idx
+        simp only [witnessByteInputs, List.mem_map] at hm
+        obtain ⟨_, _, he1⟩ := hm
+        have hty : row.type = .tuple [.field] := by rw [← he1]; simp [Value.type]
+        have hwf : row.wellFormed [] = true := by rw [← he1]; simp [Value.wellFormed]
+        have hrt : witnessByteInputs.rowType = .tuple [.field] := rfl
+        have henum : witnessTables.enums = [] := rfl
+        simp [Aiur.checkTableRow, hrt, henum, hty, hwf]
+    · refine witness_checkTable_of_parts witnessTables witnessByteUnits ?_ ?_ ?_
+      · show (Aiur.Ty.checkNames [] (.tuple [])).mapError _ = .ok ()
         rw [hcnT0]; rfl
-      have h2 : Aiur.requirePointerFree witnessTables.enums
-          s!"table '{witnessByteUnits.name}'" witnessByteUnits.rowType = .ok () := by
-        show Aiur.requirePointerFree [] _ (.tuple []) = .ok ()
+      · show Aiur.requirePointerFree [] _ (.tuple []) = .ok ()
         simp [Aiur.requirePointerFree, hpfT0]
-      simp only [bind, Except.bind, pure, Except.pure] at hrows
-      simp only [h1, h2, bind, Except.bind, pure, Except.pure]
-      rw [hrows]
-  have hforM : forIn witnessTables.maps PUnit.unit
-      (fun m _ => do Aiur.checkMap witnessTables m; pure (ForInStep.yield PUnit.unit)) = .ok PUnit.unit := by
-    refine witness_forIn_ok witnessTables.maps (Aiur.checkMap witnessTables) fun m hm => ?_
+      · intro row hm idx
+        simp only [witnessByteUnits, List.mem_map] at hm
+        obtain ⟨_, _, he1⟩ := hm
+        have hty : row.type = .tuple [] := by rw [← he1]; simp [Value.type]
+        have hwf : row.wellFormed [] = true := by rw [← he1]; simp [Value.wellFormed]
+        have hrt : witnessByteUnits.rowType = .tuple [] := rfl
+        have henum : witnessTables.enums = [] := rfl
+        simp [Aiur.checkTableRow, hrt, henum, hty, hwf]
+  · intro m hm
     simp only [witnessTables, List.mem_singleton] at hm; subst hm
-    unfold Aiur.checkMap
-    have hfp := witness_forIn_ok witnessU8ByteMap.params
-      (fun p : String × Aiur.Ty => (p.2.checkNames witnessTables.enums).mapError Aiur.CheckError.invalidDeclarations)
-      fun p hp => by
-        simp only [witnessU8ByteMap, List.mem_singleton] at hp; subst hp
-        show (Aiur.Ty.checkNames [] .field).mapError _ = .ok ()
-        rw [hcnF]; rfl
-    have hres : (witnessU8ByteMap.result.checkNames witnessTables.enums).mapError
-        Aiur.CheckError.invalidDeclarations = .ok () := by
-      show (Aiur.Ty.checkNames [] (.tuple [])).mapError _ = .ok ()
+    refine witness_checkMap_of_parts witnessTables witnessU8ByteMap witnessByteInputs witnessByteUnits
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    · intro p hp
+      simp only [witnessU8ByteMap, List.mem_singleton] at hp; subst hp
+      show (Aiur.Ty.checkNames [] .field).mapError _ = .ok ()
+      rw [hcnF]; rfl
+    · show (Aiur.Ty.checkNames [] (.tuple [])).mapError _ = .ok ()
       rw [hcnT0]; rfl
-    have hpfIn : Aiur.requirePointerFree witnessTables.enums
-        s!"map '{witnessU8ByteMap.name}' inputs" (.tuple (witnessU8ByteMap.params.map Prod.snd)) = .ok () := by
-      show Aiur.requirePointerFree [] _ (.tuple [.field]) = .ok ()
+    · show Aiur.requirePointerFree [] _ (.tuple [.field]) = .ok ()
       simp [Aiur.requirePointerFree, hpfT1]
-    have hpfOut : Aiur.requirePointerFree witnessTables.enums
-        s!"map '{witnessU8ByteMap.name}' result" witnessU8ByteMap.result = .ok () := by
-      show Aiur.requirePointerFree [] _ (.tuple []) = .ok ()
+    · show Aiur.requirePointerFree [] _ (.tuple []) = .ok ()
       simp [Aiur.requirePointerFree, hpfT0]
-    have hdup : Aiur.findDuplicate (witnessU8ByteMap.params.map Prod.fst) [] = none := by
-      show Aiur.findDuplicate ["x"] [] = none; decide
-    have hfindIn : witnessTables.findTable? witnessU8ByteMap.input = some witnessByteInputs := by
-      simp only [Aiur.Program.findTable?, witnessTables, witnessU8ByteMap, List.find?_cons]
+    · show Aiur.findDuplicate ["x"] [] = none; decide
+    · simp only [Aiur.Program.findTable?, witnessTables, witnessU8ByteMap, List.find?_cons]
       have h : (witnessByteInputs.name == "U8Byte::byte_inputs") = true := rfl
       simp only [h]
-    have hfindOut : witnessTables.findTable? witnessU8ByteMap.output = some witnessByteUnits := by
-      simp only [Aiur.Program.findTable?, witnessTables, witnessU8ByteMap, List.find?_cons]
+    · simp only [Aiur.Program.findTable?, witnessTables, witnessU8ByteMap, List.find?_cons]
       have h1 : (witnessByteInputs.name == "U8Byte::byte_units") = false := rfl
       have h2 : (witnessByteUnits.name == "U8Byte::byte_units") = true := rfl
       simp only [h1, h2]
-    have hlen : witnessByteInputs.rows.length = witnessByteUnits.rows.length := by
-      have h1 : witnessByteInputs.rows.length = 256 := by
+    · show Aiur.requireType _ (.tuple [.field]) (.tuple [.field]) = .ok ()
+      simp [Aiur.requireType]
+    · show Aiur.requireType _ (.tuple []) (.tuple []) = .ok ()
+      simp [Aiur.requireType]
+    · have h1 : witnessByteInputs.rows.length = 256 := by
         simp only [witnessByteInputs, List.length_map, List.length_range]
       have h2 : witnessByteUnits.rows.length = 256 := by
         simp only [witnessByteUnits, List.length_map, List.length_range]
       rw [h1, h2]
-    have hnd : Aiur.tableRowsNodup witnessByteInputs.rows = true := by
-      rw [Aiur.tableRowsNodup_eq]; exact decide_eq_true hnodupIn
-    simp only [bind, Except.bind, pure, Except.pure] at hfp ⊢
-    rw [hfp, hres, hpfIn, hpfOut, hdup, hfindIn, hfindOut]
-    have hrtIn : witnessByteInputs.rowType = .tuple [.field] := rfl
-    have hrtOut : witnessByteUnits.rowType = .tuple [] := rfl
-    have hpar : witnessU8ByteMap.params.map Prod.snd = [.field] := rfl
-    have hresT : witnessU8ByteMap.result = .tuple [] := rfl
-    simp only [Aiur.requireType, hrtIn, hrtOut, hpar, hresT, ↓reduceIte, hlen,
-      bne_self_eq_false, Bool.false_eq_true, hnd, Bool.not_true]
-  unfold Aiur.typecheck Aiur.checkTables
-  have hdecls : (Aiur.checkDeclarations witnessTables.enums).mapError
-      Aiur.CheckError.invalidDeclarations = .ok () := by
-    simp [witnessTables, Aiur.checkDeclarations, Aiur.duplicateName, Except.mapError,
-      forIn, bind, Except.bind, pure, Except.pure]
-  rw [hdecls, hMnames, hTnames]
-  simp only [bind, Except.bind, pure, Except.pure] at hforT hforM ⊢
-  rw [hforT, hforM]
-  simp [witnessTables, forIn, pure, Except.pure]
+    · rw [Aiur.tableRowsNodup_eq]; exact decide_eq_true hnodupIn
 
 /-- Real typed library function `UInt8::to_field(byte : Field) -> Field { byte }`. -/
 def witnessLibToField : Aiur.Generic.Function GoldilocksF :=

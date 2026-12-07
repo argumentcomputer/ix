@@ -46,6 +46,18 @@ lean_lib IxCK.Kernel where
   globs := #[.andSubmodules `IxCK.Kernel]
   leanOptions := #[⟨`linter.deprecated, false⟩]
 
+/-- The pure-Lean definitional closure manifest engine, precompiled as a native
+Lake plugin so `#check_closure_manifest` executes its FIPS 180-4 SHA-256 and
+canonical expression serializer in native code rather than the bytecode
+interpreter. Imports `Lean` and `Std` only; outside the certified checker's
+import closure. Declared after `IxCK.Kernel` so Lake binds the module to this
+plugin target while `IxCK.Kernel`'s glob still covers every kernel module. -/
+@[default_target]
+lean_lib IxCK.Kernel.Audit.ClosureManifest where
+  srcDir := ".."
+  roots := #[`IxCK.Kernel.Audit.ClosureManifest]
+  precompileModules := true
+
 /-- The pure Ixon types, codecs and their proofs, which the certified entry
 decodes with, and the address key. A separate library so the kernel's
 `linter.deprecated` option does not reach the codec. -/

@@ -234,29 +234,43 @@ theorem ro_fold_3pt_obs : ∀ (px : U64List) {pz0 pz1 pz2 ws : ExtGlList}
       u64ListLen px = extGlListLen pz2 ∧ u64ListLen px ≤ extGlListLen ws ∧
       ∃ a b c, r = .tuple [a, b, c] ∧ RepExt h (roFold3pt px pz0 pz1 pz2 ws).e0 a ∧
         RepExt h (roFold3pt px pz0 pz1 pz2 ws).e1 b ∧
-        RepExt h (roFold3pt px pz0 pz1 pz2 ws).e2 c
-  | px, pz0, pz1, pz2, ws, vx, vz0, vz1, vz2, vw, r, h, h', cs, hx, hz0, hz1, hz2, hw, ev => by
+        RepExt h (roFold3pt px pz0 pz1 pz2 ws).e2 c := by
+  intro px
+  induction px with
+  | nil =>
+    intro pz0 pz1 pz2 ws vx vz0 vz1 vz2 vw r h h' cs hx hz0 hz1 hz2 hw ev
     rcases MultiStarkSource.Aggregate.Obs.«Pcs::ro_fold_3pt».obs ev with
       ⟨ldx, ldz0, ldz1, ldz2, rfl, rfl, -⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+        _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ldx, _⟩
+    · rcases extList_inv hz0 ldz0 with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
+      · rcases extList_inv hz1 ldz1 with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
+        · rcases extList_inv hz2 ldz2 with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
+          · exact ⟨rfl, rfl, rfl, rfl, by simp [u64ListLen], _, _, _, rfl,
+              by simpa [roFold3pt] using repExt_zero _,
+              by simpa [roFold3pt] using repExt_zero _,
+              by simpa [roFold3pt] using repExt_zero _⟩
+          · simp at he
+        · simp at he
+      · simp at he
+    · rcases u64List_inv hx ldx with ⟨-, he⟩ | ⟨_, _, _, hnil, _⟩
+      · simp at he
+      · cases hnil
+  | cons lane pxr ih =>
+    intro pz0 pz1 pz2 ws vx vz0 vz1 vz2 vw r h h' cs hx hz0 hz1 hz2 hw ev
+    rcases MultiStarkSource.Aggregate.Obs.«Pcs::ro_fold_3pt».obs ev with
+      ⟨ldx, _⟩ |
       ⟨xlane, xpxr, xz0, xr0, xz1, xr1, xz2, xr2, xw, xwr, m1, cs1, s0, s1, s2, vv, m2, cs2,
         va, vb, vc, m3, cs3, vm0, m4, cs4, vsub0, vc01, vc02, m5, cs5, vp0, m6, cs6, vm1, m7, cs7,
         vsub1, vc11, vc12, m8, cs8, vp1, m9, cs9, vm2, m10, cs10, vsub2, vc21, vc22, m11, cs11,
         vp2, ldx, ldz0, ldz1, ldz2, ldw, erec, elf, hr, pj00, esub0, pj01, pj02, emul0, eadd0,
         pj10, esub1, pj11, pj12, emul1, eadd1, pj20, esub2, pj21, pj22, emul2, eadd2, hh, -⟩
-    · rcases u64List_inv hx ldx with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
-      · rcases extList_inv hz0 ldz0 with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
-        · rcases extList_inv hz1 ldz1 with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
-          · rcases extList_inv hz2 ldz2 with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
-            · exact ⟨rfl, rfl, rfl, rfl, by simp [u64ListLen], _, _, _, rfl,
-                by simpa [roFold3pt] using repExt_zero _,
-                by simpa [roFold3pt] using repExt_zero _,
-                by simpa [roFold3pt] using repExt_zero _⟩
-            · simp at he
-          · simp at he
-        · simp at he
+    · rcases u64List_inv hx ldx with ⟨hnil, -⟩ | ⟨_, _, _, _, he, _⟩
+      · cases hnil
       · simp at he
-    · rcases u64List_inv hx ldx with ⟨-, he⟩ | ⟨lane, pxr, q, rfl, he, hlane, hpxr⟩
-      · simp at he
+    · rcases u64List_inv hx ldx with ⟨hnil, -⟩ | ⟨lane', pxr', q, hcons, he, hlane, hpxr⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       rcases extList_inv hz0 ldz0 with ⟨-, he⟩ | ⟨z0, r0, q0, rfl, he, -, hr0⟩
@@ -276,7 +290,7 @@ theorem ro_fold_3pt_obs : ∀ (px : U64List) {pz0 pz1 pz2 ws : ExtGlList}
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       obtain ⟨rfl, hl0, hl1, hl2, hlw, a, b, c, habc, ⟨rfl, -⟩, ⟨rfl, -⟩, ⟨rfl, -⟩⟩ :=
-        ro_fold_3pt_obs pxr hpxr hr0 hr1 hr2 hwr erec
+        ih hpxr hr0 hr1 hr2 hwr erec
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at habc
       obtain ⟨rfl, rfl, rfl⟩ := habc
       obtain ⟨rfl, rfl⟩ := Refine.ProofDes.limb_to_field_spec elf.erase
@@ -300,9 +314,19 @@ theorem bucket_update_3pt_obs : ∀ (bs : BucketList) {lh : Nat} {px : U64List}
     RepExtList h pz1 vz1 → RepExtList h pz2 vz2 → RepExtList h ws vw →
     ObsFn W "Pcs::bucket_update_3pt" [vb, natV lh, vx, vz0, vz1, vz2, vw] h r h' cs →
     Heap.Extends h h' ∧ (bucketUpdate3pt bs lh px pz0 pz1 pz2 ws).ok = 1 ∧
-      RepBucketList h' (bucketUpdate3pt bs lh px pz0 pz1 pz2 ws).buckets r
-  | bs, lh, px, pz0, pz1, pz2, ws, vb, vx, vz0, vz1, vz2, vw, r, h, h', cs, hb, hlh, hx,
-      hz0, hz1, hz2, hw, ev => by
+      RepBucketList h' (bucketUpdate3pt bs lh px pz0 pz1 pz2 ws).buckets r := by
+  intro bs lh px pz0 pz1 pz2 ws vb vx vz0 vz1 vz2 vw r h h' cs hb hlh hx hz0 hz1 hz2 hw ev
+  induction bs generalizing vb r h' cs with
+  | nil =>
+    rcases MultiStarkSource.Aggregate.Obs.«Pcs::bucket_update_3pt».obs ev with
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+        _, _, _, _, _, _, _, _, ldb, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ldb, _⟩
+    all_goals
+      rcases bucketList_inv hb ldb with ⟨-, he⟩ | ⟨_, _, _, _, hnil, _⟩
+      · simp at he
+      · cases hnil
+  | cons b bs' ih =>
     have ext := ev.heap_extends
     rcases MultiStarkSource.Aggregate.Obs.«Pcs::bucket_update_3pt».obs ev with
       ⟨xrest, xh, xow, xro0, xro1, xro2, m1, cs1, vsub, xw0, xow1, xw1, xow2, xw2, xow3, m2, cs2,
@@ -312,8 +336,9 @@ theorem bucket_update_3pt_obs : ∀ (bs : BucketList) {lh : Nat} {px : U64List}
       ⟨xrest, xh, xow, xro0, xro1, xro2, vz', m1, cs1, vsub, vrec, m2, cs2, ldb, opsub, ez, hne,
         hr, hh, erec, -⟩
     all_goals
-      rcases bucketList_inv hb ldb with ⟨-, he⟩ | ⟨b, bs', w, q, rfl, he, hbw, hbs'⟩
-      · simp at he
+      rcases bucketList_inv hb ldb with ⟨hnil, -⟩ | ⟨b', bs'', w, q, hcons, he, hbw, hbs'⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       obtain ⟨ow, hw', hbh, how, hr0, hr1, hr2⟩ := hbw
@@ -358,7 +383,7 @@ theorem bucket_update_3pt_obs : ∀ (bs : BucketList) {lh : Nat} {px : U64List}
                     ro2 := extAdd b.ro2 (extMul w2 (roFold3pt px pz0 pz1 pz2 ws).e2) })
             hbh how3 (extAdd_ok _ _) (extAdd_ok _ _) (extAdd_ok _ _)) hbs'
     · obtain ⟨hbl, rfl⟩ := isZero_sub_ne hbh hlh ez hne
-      obtain ⟨ext1, hok, hrec⟩ := bucket_update_3pt_obs bs' hbs' hlh hx hz0 hz1 hz2 hw erec
+      obtain ⟨ext1, hok, hrec⟩ := ih hbs' erec
       subst hr hh
       have hbeq : (b.height == lh) = false := by simp [hbl]
       refine ⟨ext, by simpa [bucketUpdate3pt, hbeq] using hok, ?_⟩
@@ -383,23 +408,34 @@ theorem open_batch_3pt_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
     RepRound h opened vo → RepExtList h ws vw →
     ObsFn W "Pcs::open_batch_3pt" [vb, natV lb, vld, vr, vo, vw] h r h' cs →
     Heap.Extends h h' ∧ (openBatch3pt bs lb lds rows opened ws).ok = 1 ∧
-      RepBucketList h' (openBatch3pt bs lb lds rows opened ws).buckets r
-  | lds, bs, lb, rows, opened, ws, vb, vld, vr, vo, vw, r, h, h', cs, hb, hlb, hld, hr, ho, hw,
-      ev => by
+      RepBucketList h' (openBatch3pt bs lb lds rows opened ws).buckets r := by
+  intro lds bs lb rows opened ws vb vld vr vo vw r h h' cs hb hlb hld hr ho hw ev
+  induction lds generalizing bs rows opened vb vld vr vo r h h' cs with
+  | nil =>
     have ext := ev.heap_extends
     rcases MultiStarkSource.Aggregate.Obs.«Pcs::open_batch_3pt».obs ev with
       ⟨ldl, ldr, ldo, rfl, rfl, -⟩ |
-      ⟨xld, xldr, xpx, xbrr, xmat, xopr, xpz0, xmat1, xpz1, xmat2, xpz2, xmat3, vbu, m1, cs1,
-        vlh, vtf, m0, cs0, cs2, ldl, ldr, ldo, ldm, ldm1, ldm2, ldm3, etf, opadd, ebu, erec, -⟩
-    · rcases u8List_inv hld ldl with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
-      · rcases u64ListList_inv hr ldr with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-        · rcases round_inv ho ldo with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-          · exact ⟨ext, by simp [openBatch3pt], by simpa [openBatch3pt] using hb⟩
-          · simp at he
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ldl, _⟩
+    · rcases u64ListList_inv hr ldr with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+      · rcases round_inv ho ldo with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+        · exact ⟨ext, by simp [openBatch3pt], by simpa [openBatch3pt] using hb⟩
         · simp at he
       · simp at he
-    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨n, ns, q, rfl, he, hn, hns⟩
+    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨_, _, _, hnil, _⟩
       · simp at he
+      · cases hnil
+  | cons n ns ih =>
+    have ext := ev.heap_extends
+    rcases MultiStarkSource.Aggregate.Obs.«Pcs::open_batch_3pt».obs ev with
+      ⟨ldl, _⟩ |
+      ⟨xld, xldr, xpx, xbrr, xmat, xopr, xpz0, xmat1, xpz1, xmat2, xpz2, xmat3, vbu, m1, cs1,
+        vlh, vtf, m0, cs0, cs2, ldl, ldr, ldo, ldm, ldm1, ldm2, ldm3, etf, opadd, ebu, erec, -⟩
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨_, _, _, _, he, _⟩
+      · cases hnil
+      · simp at he
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨n', ns', q, hcons, he, hn, hns⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       rcases u64ListList_inv hr ldr with ⟨-, he⟩ | ⟨px, rows', w1, q1, rfl, he, hpx, hrows'⟩
@@ -430,7 +466,7 @@ theorem open_batch_3pt_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
       rw [natV_add'] at ebu
       obtain ⟨ext1, hok, hbu⟩ :=
         bucket_update_3pt_obs bs hb (canon_add_small hn hlb) hpx hpz0 hpz1 hpz2 hw ebu
-      obtain ⟨ext2, hok2, hrec⟩ := open_batch_3pt_obs ns hbu hlb (repU8List_mono ext1 hns)
+      obtain ⟨ext2, hok2, hrec⟩ := ih hbu (repU8List_mono ext1 hns)
         (repU64ListList_mono ext1 hrows') (repRound_mono ext1 hops) (repExtList_mono ext1 hw) erec
       rw [openBatch3pt_cons _ _ _ _ _ _ _ _ _ _ _ hok]
       exact ⟨ext, hok2, hrec⟩
@@ -449,23 +485,34 @@ theorem open_quotient_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
     RepRound h opened vo → RepExtList h ws vw →
     ObsFn W "Pcs::open_quotient" [vb, natV lb, vld, vr, vo, vw] h r h' cs →
     Heap.Extends h h' ∧ (openQuotient bs lb lds rows opened ws).ok = 1 ∧
-      RepBucketList h' (openQuotient bs lb lds rows opened ws).buckets r
-  | lds, bs, lb, rows, opened, ws, vb, vld, vr, vo, vw, r, h, h', cs, hb, hlb, hld, hr, ho, hw,
-      ev => by
+      RepBucketList h' (openQuotient bs lb lds rows opened ws).buckets r := by
+  intro lds bs lb rows opened ws vb vld vr vo vw r h h' cs hb hlb hld hr ho hw ev
+  induction lds generalizing bs rows opened vb vld vr vo r h h' cs with
+  | nil =>
     have ext := ev.heap_extends
     rcases MultiStarkSource.Aggregate.Obs.«Pcs::open_quotient».obs ev with
       ⟨ldl, ldr, ldo, rfl, rfl, -⟩ |
-      ⟨xld, xldr, xpx, xbrr, xmat, xopr, xpz0, xmat1, vbu, m1, cs1, vlh, vtf, m0, cs0, cs2,
-        ldl, ldr, ldo, ldm, ldm1, etf, opadd, ebu, erec, -⟩
-    · rcases u8List_inv hld ldl with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
-      · rcases u64ListList_inv hr ldr with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-        · rcases round_inv ho ldo with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-          · exact ⟨ext, by simp [openQuotient], by simpa [openQuotient] using hb⟩
-          · simp at he
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ldl, _⟩
+    · rcases u64ListList_inv hr ldr with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+      · rcases round_inv ho ldo with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+        · exact ⟨ext, by simp [openQuotient], by simpa [openQuotient] using hb⟩
         · simp at he
       · simp at he
-    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨n, ns, q, rfl, he, hn, hns⟩
+    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨_, _, _, hnil, _⟩
       · simp at he
+      · cases hnil
+  | cons n ns ih =>
+    have ext := ev.heap_extends
+    rcases MultiStarkSource.Aggregate.Obs.«Pcs::open_quotient».obs ev with
+      ⟨ldl, _⟩ |
+      ⟨xld, xldr, xpx, xbrr, xmat, xopr, xpz0, xmat1, vbu, m1, cs1, vlh, vtf, m0, cs0, cs2,
+        ldl, ldr, ldo, ldm, ldm1, etf, opadd, ebu, erec, -⟩
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨_, _, _, _, he, _⟩
+      · cases hnil
+      · simp at he
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨n', ns', q, hcons, he, hn, hns⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       rcases u64ListList_inv hr ldr with ⟨-, he⟩ | ⟨px, rows', w1, q1, rfl, he, hpx, hrows'⟩
@@ -488,7 +535,7 @@ theorem open_quotient_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
       rw [natV_add'] at ebu
       obtain ⟨ext1, hok, hbu⟩ :=
         bucket_update_1pt_obs bs hb (canon_add_small hn hlb) hpx hpz0 hw ebu
-      obtain ⟨ext2, hok2, hrec⟩ := open_quotient_obs ns hbu hlb (repU8List_mono ext1 hns)
+      obtain ⟨ext2, hok2, hrec⟩ := ih hbu (repU8List_mono ext1 hns)
         (repU64ListList_mono ext1 hrows') (repRound_mono ext1 hops) (repExtList_mono ext1 hw) erec
       rw [openQuotient_cons _ _ _ _ _ _ _ _ _ hok]
       exact ⟨ext, hok2, hrec⟩
@@ -500,26 +547,41 @@ theorem open_prep_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
     RepU64ListList h rows vr → RepRound h opened vo → RepExtList h ws vw →
     ObsFn W "Pcs::open_prep" [vb, natV lb, vld, vpi, vr, vo, vw] h r h' cs →
     Heap.Extends h h' ∧ (openPrep bs lb lds pis rows opened ws).ok = 1 ∧
-      RepBucketList h' (openPrep bs lb lds pis rows opened ws).buckets r
-  | lds, bs, lb, pis, rows, opened, ws, vb, vld, vpi, vr, vo, vw, r, h, h', cs, hb, hlb, hld,
-      hpi, hr, ho, hw, ev => by
+      RepBucketList h' (openPrep bs lb lds pis rows opened ws).buckets r := by
+  intro lds bs lb pis rows opened ws vb vld vpi vr vo vw r h h' cs hb hlb hld hpi hr ho hw ev
+  induction lds generalizing bs pis rows opened vb vld vpi vr vo r h h' cs with
+  | nil =>
     have ext := ev.heap_extends
     rcases MultiStarkSource.Aggregate.Obs.«Pcs::open_prep».obs ev with
       ⟨ldl, ldpi, ldr, ldo, rfl, rfl, -⟩ |
-      ⟨xld, xldr, xpir, cs1, ldl, ldpi, erec, -⟩ |
-      ⟨xld, xldr, xpir, xj, xpx, xbrr, xmat, xopr, xpz0, xmat1, xpz1, xmat2, vbu, m1, cs1,
-        vlh, vtf, m0, cs0, cs2, ldl, ldpi, ldr, ldo, ldm, ldm1, ldm2, etf, opadd, ebu, erec, -⟩
-    · rcases u8List_inv hld ldl with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
-      · rcases optIdxList_inv hpi ldpi with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-        · rcases u64ListList_inv hr ldr with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-          · rcases round_inv ho ldo with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-            · exact ⟨ext, by simp [openPrep], by simpa [openPrep] using hb⟩
-            · simp at he
+      ⟨_, _, _, _, ldl, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ldl, _⟩
+    · rcases optIdxList_inv hpi ldpi with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+      · rcases u64ListList_inv hr ldr with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+        · rcases round_inv ho ldo with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+          · exact ⟨ext, by simp [openPrep], by simpa [openPrep] using hb⟩
           · simp at he
         · simp at he
       · simp at he
-    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨n, ns, q, rfl, he, -, hns⟩
+    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨_, _, _, hnil, _⟩
       · simp at he
+      · cases hnil
+    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨_, _, _, hnil, _⟩
+      · simp at he
+      · cases hnil
+  | cons n ns ih =>
+    have ext := ev.heap_extends
+    rcases MultiStarkSource.Aggregate.Obs.«Pcs::open_prep».obs ev with
+      ⟨ldl, _⟩ |
+      ⟨xld, xldr, xpir, cs1, ldl, ldpi, erec, -⟩ |
+      ⟨xld, xldr, xpir, xj, xpx, xbrr, xmat, xopr, xpz0, xmat1, xpz1, xmat2, vbu, m1, cs1,
+        vlh, vtf, m0, cs0, cs2, ldl, ldpi, ldr, ldo, ldm, ldm1, ldm2, etf, opadd, ebu, erec, -⟩
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨_, _, _, _, he, _⟩
+      · cases hnil
+      · simp at he
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨n', ns', q, hcons, he, -, hns⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       rcases optIdxList_inv hpi ldpi with ⟨-, he⟩ | ⟨o, os, w0, q0, rfl, he, ho0, hos⟩
@@ -529,10 +591,11 @@ theorem open_prep_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
       rcases repOptIdx_inv ho0 with ⟨rfl, -⟩ | ⟨j, rfl, h1, -⟩
       swap
       · simp at h1
-      obtain ⟨ext1, hok, hrec⟩ := open_prep_obs ns hb hlb hns hos hr ho hw erec
+      obtain ⟨ext1, hok, hrec⟩ := ih hb hns hos hr ho hw erec
       exact ⟨ext, by simpa [openPrep] using hok, by simpa [openPrep] using hrec⟩
-    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨n, ns, q, rfl, he, hn, hns⟩
-      · simp at he
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨n', ns', q, hcons, he, hn, hns⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       rcases optIdxList_inv hpi ldpi with ⟨-, he⟩ | ⟨o, os, w0, q0, rfl, he, ho0, hos⟩
@@ -565,7 +628,7 @@ theorem open_prep_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
       rw [natV_add'] at ebu
       obtain ⟨ext1, hok, hbu⟩ :=
         bucket_update_2pt_obs bs hb (canon_add_small hn hlb) hpx hpz0 hpz1 hw ebu
-      obtain ⟨ext2, hok2, hrec⟩ := open_prep_obs ns hbu hlb (repU8List_mono ext1 hns)
+      obtain ⟨ext2, hok2, hrec⟩ := ih hbu (repU8List_mono ext1 hns)
         (repOptIdxList_mono ext1 hos) (repU64ListList_mono ext1 hrows')
         (repRound_mono ext1 hops) (repExtList_mono ext1 hw) erec
       exact ⟨ext, by simpa [openPrep, hok] using hok2, by simpa [openPrep, hok] using hrec⟩
@@ -577,27 +640,42 @@ theorem open_prep_3pt_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
     RepU64ListList h rows vr → RepRound h opened vo → RepExtList h ws vw →
     ObsFn W "Pcs::open_prep_3pt" [vb, natV lb, vld, vpi, vr, vo, vw] h r h' cs →
     Heap.Extends h h' ∧ (openPrep3pt bs lb lds pis rows opened ws).ok = 1 ∧
-      RepBucketList h' (openPrep3pt bs lb lds pis rows opened ws).buckets r
-  | lds, bs, lb, pis, rows, opened, ws, vb, vld, vpi, vr, vo, vw, r, h, h', cs, hb, hlb, hld,
-      hpi, hr, ho, hw, ev => by
+      RepBucketList h' (openPrep3pt bs lb lds pis rows opened ws).buckets r := by
+  intro lds bs lb pis rows opened ws vb vld vpi vr vo vw r h h' cs hb hlb hld hpi hr ho hw ev
+  induction lds generalizing bs pis rows opened vb vld vpi vr vo r h h' cs with
+  | nil =>
     have ext := ev.heap_extends
     rcases MultiStarkSource.Aggregate.Obs.«Pcs::open_prep_3pt».obs ev with
       ⟨ldl, ldpi, ldr, ldo, rfl, rfl, -⟩ |
+      ⟨_, _, _, _, ldl, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ldl, _⟩
+    · rcases optIdxList_inv hpi ldpi with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+      · rcases u64ListList_inv hr ldr with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+        · rcases round_inv ho ldo with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+          · exact ⟨ext, by simp [openPrep3pt], by simpa [openPrep3pt] using hb⟩
+          · simp at he
+        · simp at he
+      · simp at he
+    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨_, _, _, hnil, _⟩
+      · simp at he
+      · cases hnil
+    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨_, _, _, hnil, _⟩
+      · simp at he
+      · cases hnil
+  | cons n ns ih =>
+    have ext := ev.heap_extends
+    rcases MultiStarkSource.Aggregate.Obs.«Pcs::open_prep_3pt».obs ev with
+      ⟨ldl, _⟩ |
       ⟨xld, xldr, xpir, cs1, ldl, ldpi, erec, -⟩ |
       ⟨xld, xldr, xpir, xj, xpx, xbrr, xmat, xopr, xpz0, xmat1, xpz1, xmat2, xpz2, xmat3, vbu,
         m1, cs1, vlh, vtf, m0, cs0, cs2, ldl, ldpi, ldr, ldo, ldm, ldm1, ldm2, ldm3, etf, opadd,
         ebu, erec, -⟩
-    · rcases u8List_inv hld ldl with ⟨rfl, -⟩ | ⟨_, _, _, _, he, _⟩
-      · rcases optIdxList_inv hpi ldpi with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-        · rcases u64ListList_inv hr ldr with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-          · rcases round_inv ho ldo with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-            · exact ⟨ext, by simp [openPrep3pt], by simpa [openPrep3pt] using hb⟩
-            · simp at he
-          · simp at he
-        · simp at he
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨_, _, _, _, he, _⟩
+      · cases hnil
       · simp at he
-    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨n, ns, q, rfl, he, -, hns⟩
-      · simp at he
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨n', ns', q, hcons, he, -, hns⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       rcases optIdxList_inv hpi ldpi with ⟨-, he⟩ | ⟨o, os, w0, q0, rfl, he, ho0, hos⟩
@@ -607,10 +685,11 @@ theorem open_prep_3pt_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
       rcases repOptIdx_inv ho0 with ⟨rfl, -⟩ | ⟨j, rfl, h1, -⟩
       swap
       · simp at h1
-      obtain ⟨ext1, hok, hrec⟩ := open_prep_3pt_obs ns hb hlb hns hos hr ho hw erec
+      obtain ⟨ext1, hok, hrec⟩ := ih hb hns hos hr ho hw erec
       exact ⟨ext, by simpa [openPrep3pt] using hok, by simpa [openPrep3pt] using hrec⟩
-    · rcases u8List_inv hld ldl with ⟨-, he⟩ | ⟨n, ns, q, rfl, he, hn, hns⟩
-      · simp at he
+    · rcases u8List_inv hld ldl with ⟨hnil, -⟩ | ⟨n', ns', q, hcons, he, hn, hns⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       rcases optIdxList_inv hpi ldpi with ⟨-, he⟩ | ⟨o, os, w0, q0, rfl, he, ho0, hos⟩
@@ -647,7 +726,7 @@ theorem open_prep_3pt_obs : ∀ (lds : NatList) {bs : BucketList} {lb : Nat}
       rw [natV_add'] at ebu
       obtain ⟨ext1, hok, hbu⟩ :=
         bucket_update_3pt_obs bs hb (canon_add_small hn hlb) hpx hpz0 hpz1 hpz2 hw ebu
-      obtain ⟨ext2, hok2, hrec⟩ := open_prep_3pt_obs ns hbu hlb (repU8List_mono ext1 hns)
+      obtain ⟨ext2, hok2, hrec⟩ := ih hbu (repU8List_mono ext1 hns)
         (repOptIdxList_mono ext1 hos) (repU64ListList_mono ext1 hrows')
         (repRound_mono ext1 hops) (repExtList_mono ext1 hw) erec
       exact ⟨ext, by simpa [openPrep3pt, hok] using hok2, by simpa [openPrep3pt, hok] using hrec⟩
@@ -951,12 +1030,19 @@ private theorem bitsL_bitListDrop : ∀ (n : Nat) (bs : BitList),
 private theorem drop_field_name :
     MultiStarkSource.Aggregate.Obs.Names.«Lists::drop<Field>» =
       (Instance.mk "Lists::drop" [.field]).symbol := by
-  decide +kernel
+  symm
+  apply String.toList_inj.mp
+  simp only [MultiStarkSource.Aggregate.Obs.Names.«Lists::drop<Field>», Instance.symbol,
+    List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, String.toList_ofList, Symbol.key, Symbol.ty,
+    Symbol.tys, Symbol.elems, Symbol.string, Symbol.escapeChar, Symbol.litKeyName,
+    Symbol.litKeyTypes, Symbol.litField, String.reduceToList, List.flatMap_cons, List.flatMap_nil,
+    Char.reduceEq, Char.reduceToNat, Nat.reduceLeDiff, ↓reduceIte, List.cons_append,
+    List.nil_append]
 
 private theorem fieldNode_eq' :
     MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<Field>» =
-      (Instance.mk "Lists::Node" [.field]).symbol := by
-  decide +kernel
+      (Instance.mk "Lists::Node" [.field]).symbol :=
+  fieldNodeEnum_eq.symm
 
 private theorem extOfBase_V (x : Nat) :
     (Value.tuple [natV x, .field 0, .field 0] : SourceValue F) = extV (extOfBase x) := by
@@ -982,24 +1068,37 @@ theorem finalize_buckets_obs : ∀ (bs : BucketList) {infos : HeightInfoList} {c
     Heap.Extends h h' ∧
       (finalizeBuckets bs infos curBits prevH lb zeta pinning z0).ok = 1 ∧
       RepRollBucketList h'
-        (finalizeBuckets bs infos curBits prevH lb zeta pinning z0).rollBuckets r
-  | bs, infos, curBits, prevH, lb, pinning, zeta, z0, vb, vi, vc, r, h, h', cs,
-      hb, hi, hc, hprev, hlb, hzeta, hpin, hz0, hdesc, ev => by
+        (finalizeBuckets bs infos curBits prevH lb zeta pinning z0).rollBuckets r := by
+  intro bs infos curBits prevH lb pinning zeta z0 vb vi vc r h h' cs
+    hb hi hc hprev hlb hzeta hpin hz0 hdesc ev
+  induction bs generalizing infos curBits prevH vb vi vc r h h' cs with
+  | nil =>
     have ext := ev.heap_extends
     rcases MultiStarkSource.Aggregate.Obs.«Pcs::finalize_buckets».obs ev with
       ⟨ldb, ldi, rfl, rfl, -⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+        _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ldb, _⟩
+    · rcases heightInfoList_inv hi ldi with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+      · exact ⟨ext, by simp [finalizeBuckets], by simpa [finalizeBuckets] using rollBucketList_store_nil h⟩
+      · simp at he
+    · rcases bucketList_inv hb ldb with ⟨-, he⟩ | ⟨_, _, _, _, hnil, _⟩
+      · simp at he
+      · cases hnil
+  | cons b brest ih =>
+    have ext := ev.heap_extends
+    rcases MultiStarkSource.Aggregate.Obs.«Pcs::finalize_buckets».obs ev with
+      ⟨ldb, _⟩ |
       ⟨xbrest, xirest, xh, xow, xro0, xro1, xro2, xhih, xzn, xgh, vbits, m1, cs1, vsub, vx, m2,
         cs2, vexp, m3, cs3, vrev, m4, cs4, m5, vd0, m6, cs6, vd1, m7, cs7, vq0, m8, cs8, vq1, m9,
         cs9, vro01, m10, cs10, vm0, vm1, m11, cs11, m12, cs12, vro, m13, cs13, vz, m14, cs14, vrec,
         m15, cs15, ldb, ldi, opsub, edrop, hm5, erev, eexp, egmul, esub0, esub1, einv0, einv1,
         emul0, emul1, eadd01, segPin, segZero, hr, hh, erec, -⟩
-    · rcases bucketList_inv hb ldb with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-      · rcases heightInfoList_inv hi ldi with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-        · exact ⟨ext, by simp [finalizeBuckets], by simpa [finalizeBuckets] using rollBucketList_store_nil h⟩
-        · simp at he
+    · rcases bucketList_inv hb ldb with ⟨hnil, -⟩ | ⟨_, _, _, _, _, he, _⟩
+      · cases hnil
       · simp at he
-    · rcases bucketList_inv hb ldb with ⟨-, he⟩ | ⟨b, brest, wb, qb, rfl, he, hbw, hbrest⟩
-      · simp at he
+    · rcases bucketList_inv hb ldb with ⟨hnil, -⟩ | ⟨b', brest', wb, qb, hcons, he, hbw, hbrest⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       obtain ⟨ow, hwb, hbh, how, hr0, hr1, hr2⟩ := hbw
@@ -1103,9 +1202,9 @@ theorem finalize_buckets_obs : ∀ (bs : BucketList) {infos : HeightInfoList} {c
       obtain ⟨hm14, hzeroOk⟩ := hzeroSeg
       subst m14
       have e4 : Heap.Extends h m10 := ext5.trans ext4
-      obtain ⟨extRec, hokRec, hrecR⟩ := finalize_buckets_obs brest
+      obtain ⟨extRec, hokRec, hrecR⟩ := ih
         (repBucketList_mono e4 hbrest) (repHeightInfoList_mono e4 hirest)
-        (repBitList_mono e4 hbits) hbh hlb hzeta hpin hz0 hdesc' erec
+        (repBitList_mono e4 hbits) hbh hdesc' erec
       subst hr hh
       have hfbEq : finalizeBuckets (.cons b brest) (.cons info irest) curBits prevH lb zeta
           pinning z0 =
@@ -1313,7 +1412,6 @@ theorem verify_one_query_obs {idxBits : BitList} {rowsS1 rowsS2 rowsQ rowsP : U6
 
 /-! ## `Pcs::query_loop` and `QueryLoopLeaf'` -/
 
-set_option maxHeartbeats 800000 in
 theorem query_loop_obs : ∀ (indices : BitListList) {s1rows s2rows qrows prows : U64List3}
     {stepSibs : OpenedRound} {arities : NatList} {initBuckets : BucketList}
     {heightInfos : HeightInfoList} {colWs : ExtGlList}
@@ -1343,30 +1441,42 @@ theorem query_loop_obs : ∀ (indices : BitListList) {s1rows s2rows qrows prows 
         betas (.cons finalEval .nil) pinning z0).ok = 1 ∧
       RepU64List3 h' (queryLoop indices s1rows s2rows qrows prows stepSibs arities initBuckets
         heightInfos colWs stage1 stage2 qOpened prepOpt prepIndices logDegrees zeta logBlowup
-        logGmax logBlowup 1 betas (.cons finalEval .nil) pinning z0).allRows r
-  | indices, s1rows, s2rows, qrows, prows, stepSibs, arities, initBuckets, heightInfos, colWs,
-      stage1, stage2, qOpened, prepOpt, prepIndices, logDegrees, zeta, logBlowup, logGmax, betas,
-      finalEval, pinning, z0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15,
-      v16, r, h, h', cs, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15,
-      hzeta, hlb, hgC, h16, hfe, hpin, hz0, hAr1, hArLen, hSSLen, hg32, hgEq, hdesc, ev => by
+        logGmax logBlowup 1 betas (.cons finalEval .nil) pinning z0).allRows r := by
+  intro indices s1rows s2rows qrows prows stepSibs arities initBuckets heightInfos colWs
+    stage1 stage2 qOpened prepOpt prepIndices logDegrees zeta logBlowup logGmax betas
+    finalEval pinning z0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 v16 r h h' cs
+    h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 hzeta hlb hgC h16 hfe hpin hz0
+    hAr1 hArLen hSSLen hg32 hgEq hdesc ev
+  induction indices generalizing s1rows s2rows qrows prows stepSibs v1 v2 v3 v4 v5 v6 r h h' cs with
+  | nil =>
     have ext := ev.heap_extends
     rcases MultiStarkSource.Aggregate.Obs.«Pcs::query_loop».obs ev with
       ⟨ldi, lds1, lds2, ldq, ldp, rfl, rfl, -⟩ |
-      ⟨xib, xir, xrs1, xs1r, xrs2, xs2r, xrq, xqr, m1, cs1, xrp, xpr, m2, cs2, xqs, xnss,
-        vqout, m3, cs3, vrec, m4, cs4, ldi, lds1, lds2, ldq, segP, epeel, evoq, hr, hh, erec, -⟩
-    · rcases bitListList_inv h1 ldi with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-      · rcases u64List3_inv h2 lds1 with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-        · rcases u64List3_inv h3 lds2 with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-          · rcases u64List3_inv h4 ldq with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-            · rcases u64List3_inv h5 ldp with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
-              · exact ⟨ext, by simp [queryLoop], by simpa [queryLoop] using u64List3_store_nil' h⟩
-              · simp at he
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ldi, _⟩
+    · rcases u64List3_inv h2 lds1 with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+      · rcases u64List3_inv h3 lds2 with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+        · rcases u64List3_inv h4 ldq with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+          · rcases u64List3_inv h5 ldp with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
+            · exact ⟨ext, by simp [queryLoop], by simpa [queryLoop] using u64List3_store_nil' h⟩
             · simp at he
           · simp at he
         · simp at he
       · simp at he
-    · rcases bitListList_inv h1 ldi with ⟨-, he⟩ | ⟨idxb, irest, wib, qir, rfl, he, hibR, hirR⟩
+    · rcases bitListList_inv h1 ldi with ⟨-, he⟩ | ⟨_, _, _, _, hnil, _⟩
       · simp at he
+      · cases hnil
+  | cons idxb irest ih =>
+    have ext := ev.heap_extends
+    rcases MultiStarkSource.Aggregate.Obs.«Pcs::query_loop».obs ev with
+      ⟨ldi, _⟩ |
+      ⟨xib, xir, xrs1, xs1r, xrs2, xs2r, xrq, xqr, m1, cs1, xrp, xpr, m2, cs2, xqs, xnss,
+        vqout, m3, cs3, vrec, m4, cs4, ldi, lds1, lds2, ldq, segP, epeel, evoq, hr, hh, erec, -⟩
+    · rcases bitListList_inv h1 ldi with ⟨hnil, -⟩ | ⟨_, _, _, _, _, he, _⟩
+      · cases hnil
+      · simp at he
+    · rcases bitListList_inv h1 ldi with ⟨hnil, -⟩ | ⟨idxb', irest', wib, qir, hcons, he, hibR, hirR⟩
+      · cases hnil
+      cases hcons
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
       obtain ⟨rfl, rfl⟩ := he
       rcases u64List3_inv h2 lds1 with ⟨-, he⟩ | ⟨rS1, s1rest, ws1, qs1, rfl, he, hs1r, hs1rest⟩
@@ -1428,15 +1538,15 @@ theorem query_loop_obs : ∀ (indices : BitListList) {s1rows s2rows qrows prows 
         (repU8List_mono e12 h15) hzeta hlb hgC (repExtList_mono e12 h16) hfe hpin hz0
         hAr1 hArLen (hqsLen.trans hSSLen) hg32 hgEq hdesc evoq
       have e13 := e12.trans e3
-      obtain ⟨e4, hrecOk, hrecR⟩ := query_loop_obs irest
+      obtain ⟨e4, hrecOk, hrecR⟩ := ih
         (repBitListList_mono e13 hirR) (repU64List3_mono e13 hs1rest)
         (repU64List3_mono e13 hs2rest) (repU64List3_mono e13 hqrest)
         (repU64List3_mono (e2.trans e3) hrestPR) (repRound_mono e3 hremR)
         (repBucketList_mono e13 h7) (repHeightInfoList_mono e13 h8)
         (repExtList_mono e13 h9) (repRound_mono e13 h10) (repRound_mono e13 h11)
         (repRound_mono e13 h12) (repPrep_mono e13 h13) (repOptIdxList_mono e13 h14)
-        (repU8List_mono e13 h15) hzeta hlb hgC (repExtList_mono e13 h16) hfe hpin hz0
-        hAr1 hArLen (hremLen.trans hSSLen) hg32 hgEq hdesc erec
+        (repU8List_mono e13 h15) (repExtList_mono e13 h16)
+        (hremLen.trans hSSLen) erec
       subst hr hh
       have if10 : ∀ {α : Type} (a b : α), (if (1 : Nat) == 0 then a else b) = b := fun _ _ => rfl
       have hqStep : queryLoop (.cons idxb irest) (.cons rS1 s1rest) (.cons rS2 s2rest)

@@ -64,9 +64,6 @@ def recursionSource : Modules.Program Nat :=
 def compressWrapSource : Modules.Program Nat :=
   recursionSource.append Source.compressWrap
 
-#aiur_check libraries.append recursionSource
-#aiur_check libraries.append compressWrapSource
-
 /-- Specialize `source` over native Goldilocks with `Blake3Narrow`. -/
 def withLibraries (source : Modules.Program Nat) : Modules.Program F :=
   Library.Blake3Narrow.Goldilocks.program.append (Library.Option.declarations.toField F)
@@ -80,10 +77,10 @@ def recursionProgram : Modules.Program F := withLibraries recursionSource
 def compressWrapProgram : Modules.Program F := withLibraries compressWrapSource
 
 /-- Source identity digest of `recursionProgram`. -/
-def recursionDigest : String := aiur_eval% MultiStark.hexDigest (reprStr recursionProgram)
+def recursionDigest : String := MultiStark.hexDigest (reprStr recursionProgram)
 
 /-- Source identity digest of `compressWrapProgram`. -/
-def compressWrapDigest : String := aiur_eval% MultiStark.hexDigest (reprStr compressWrapProgram)
+def compressWrapDigest : String := MultiStark.hexDigest (reprStr compressWrapProgram)
 
 /-- Compile a `StarkShrinkNarrow` program into an `.ixa` package (ungrouped by default
 so `tiling_export2` sees every chip, including `Blake3::g_function`, cleanly). -/
@@ -207,7 +204,8 @@ module FixedHop {
 def rootEntry : String := "FixedHop::verify_root"
 def pinnedEntry : String := "FixedHop::verify_pinned"
 
-#aiur_check libraries.append compressWrapSource |>.append template
+/-- Exposed alias of `template` for compile-time checking in `MultiStark.StarkShrinkNarrowCheck`. -/
+def templateForCheck : Modules.Program Nat := template
 
 /-- Instantiate the fixed-hop module with `key`'s 4-byte words, leading pad
 offset, and BLAKE3 digest. -/

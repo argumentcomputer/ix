@@ -92,7 +92,10 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
 
 /-- Policy-check and verify dynamic-linking claims (`DynamicLinkStatement` `0xE8 0x0D`,
 Mode-3a `LinkedClaim` validators `12`/`13`, or `EvalAssumedClaim` validators `10`/`11`)
-paired with `IXAGGR2` aggregate proof(s). Enforces `ClaimPolicy.admitDynamicBytes`
+paired with `IXAGGR2` aggregate proof(s) or Endpoint 1 `IXSTARK6\0` v3 shrunk STARK
+envelope(s), under either handwritten IxVM or `--ixvm-compiled` (with full compiled-IxVM
+pin and S8-04 row-cap hfuel checks via `FormalAggregate.verifyContext`, refusing unpinned
+compiled keys unless `--dev-keys`). Enforces `ClaimPolicy.admitDynamicBytes`
 (`refusalDynamicBytes` / `refusalLinkedClaim` / `refusalDynamicLinkStatement`) BEFORE
 invoking the STARK verifier. -/
 def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
@@ -101,6 +104,8 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
         "l3-verifier", "l3-verifier-blake3", "binding-proof"] do
       if p.hasFlag flag then
         throw <| IO.userError s!"--dynamic-claim cannot be combined with --{flag}"
+    if AiurCompression.selected p then
+      throw <| IO.userError "--dynamic-claim cannot be combined with legacy Aiur pairing compression flags"
     let claimInput := p.flag! "dynamic-claim" |>.as! String
     let claimBytes ← readBytesInput claimInput
     let rawEntryInputs := (p.flag? "linked-entry").map (·.as! (Array String)) |>.getD #[]
@@ -125,15 +130,31 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
       (validatedVkDigests := some validatedVks)
     let inputs := p.variableArgsAs! String
     if inputs.isEmpty then
-      throw <| IO.userError "expected an IXAGGR2 aggregate proof file or store address for --dynamic-claim"
+      throw <| IO.userError "expected an IXAGGR2 aggregate proof or IXSTARK6 shrunk STARK proof file or store address for --dynamic-claim"
     let vctx ← FormalAggregate.verifyContext p
+    let uncertifiedNote? : Option String :=
+      if vctx.compiledIxvm && vctx.uncertified then
+        some "  note: compiled IxVM artifact is uncertified or unpinned (--allow-uncertified-ixvm / --dev-keys); no compiled-IxVM soundness theorem covers this proof"
+      else none
     let claimDigest := Address.blake3 claimBytes
     for input in inputs do
       let proofBytes ← readBytesInput input
-      let raw ← FormalAggregate.rawProof .aggr proofBytes
-      FormalAggregate.verifyAggrRaw vctx s!"aggregate proof {input}" claimBytes raw
-      IO.println s!"ok: aggregate proof {input} verifies dynamic claim {claimDigest}"
-      IO.println statement
+      if StarkShrinker.isShrunk proofBytes then
+        let stmtWithNote := match uncertifiedNote? with
+          | some note => s!"{note}\n{statement}"
+          | none => statement
+        let _ ← FormalAggregate.verifyShrunkRawProofWith p input proofBytes claimBytes
+          stmtWithNote (some vctx)
+      else
+        for flag in #["outer-vk", "outer-vk-digest", "outer-meta"] do
+          if p.hasFlag flag then
+            throw <| IO.userError s!"--{flag} applies only to lean-tiling2-v1 IXSTARK6 v3 envelopes"
+        let raw ← FormalAggregate.rawProof .aggr proofBytes
+        FormalAggregate.verifyAggrRaw vctx s!"aggregate proof {input}" claimBytes raw
+        IO.println s!"ok: aggregate proof {input} verifies dynamic claim {claimDigest}"
+        if let some note := uncertifiedNote? then
+          IO.println note
+        IO.println statement
     return 0
   catch error =>
     IO.eprintln s!"verify: {error}"
@@ -149,7 +170,7 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
       --aggr-vk (the pure-Lean production path runs no Rust verifier)"
     return 1
   if FormalAiur.compiledIxvmSelected p then
-    for flag in #["dynamic-claim", "l3-verifier", "l3-verifier-blake3", "aiur-gl", "aiur-chain"] do
+    for flag in #["l3-verifier", "l3-verifier-blake3", "aiur-gl", "aiur-chain"] do
       if p.hasFlag flag then
         IO.eprintln s!"verify: compiled IxVM flags cannot be combined with --{flag}"
         return 1
@@ -254,7 +275,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "structural-above" : Nat; "For --aggregate + --ixes, reproduce structural joins above N subject leaves (default 0; must match proving)."
     "record";         "With --ixe + --ixes and proof(s): after a proof binds to its shard and verifies, record it in the shard-proof index (`~/.ix/cache/formal-shard-proofs/<claim-digest>` → address) so `ix prove --skip-proven` and `ix shard refine` reuse it."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: runs kernel diagnostic table admission over them (cache off by default; opt in via IX_TABLE_ADMISSION_CACHE=1; does not waive --allow-custom-binding). --ixe serves when its binding is the claim's; a catalog's pieces serve their members."
-    "dynamic-claim" : String; "Path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement 0xE8 0x0D, LinkedClaim validator 12/13, or EvalAssumedClaim validator 10/11) to admit via ClaimPolicy and verify against IXAGGR2 aggregate proof(s)."
+    "dynamic-claim" : String; "Path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement 0xE8 0x0D, LinkedClaim validator 12/13, or EvalAssumedClaim validator 10/11) to admit via ClaimPolicy and verify against IXAGGR2 aggregate proof(s) or IXSTARK6 shrunk STARK envelope(s) (supports handwritten IxVM and --ixvm-compiled)."
     "linked-entry" : Array String; "Path or 64-hex store address of a canonical LinkedCircuitEntry (0xE8 0x0F) preimage required to audit a validator 12/13 LinkedClaim passed via --dynamic-claim."
     "dynamic-vk" : Array String; "Path or 64-hex store address of the raw Protocol v6 Multi-STARK verifying key (.vk) backing an --allow-dynamic-circuit or --allow-linked-circuit entry; structurally and security-floor validated on the host before admission."
     "allow-custom-binding"; "Accept a claim relative to a role binding other than the default role table (when no verified --binding-proof discharges it), or to a literal class (which no theorem covers)."

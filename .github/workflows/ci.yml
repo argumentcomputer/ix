@@ -118,6 +118,7 @@ jobs:
               - 'Aiur/**'
               - 'IxVM/**'
               - 'MultiStark/**'
+              - 'IxCCAiur/**'
               - 'Scripts/SourceHygiene.lean'
               - 'Scripts/CheckCiFilters.lean'
               - 'Scripts/CheckVerifierLinkage.lean'

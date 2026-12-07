@@ -46,17 +46,21 @@ def rotr (x n : UInt32) : UInt32 := (x >>> n) ||| (x <<< (32 - n))
 
 /-- One compression of the 64-byte block of `m` at `off`. -/
 def sha256Block (h : Array UInt32) (m : ByteArray) (off : Nat) : Array UInt32 := Id.run do
-  let byte (i : Nat) : UInt32 := m[off + i]!.toUInt32
-  let mut w : Array UInt32 := #[]
-  for i in [0:16] do
-    w := w.push ((byte (4*i) <<< 24) ||| (byte (4*i+1) <<< 16) ||| (byte (4*i+2) <<< 8) |||
-      byte (4*i+3))
-  for i in [16:64] do
-    let x := w[i-15]!
-    let y := w[i-2]!
-    let s0 := rotr x 7 ^^^ rotr x 18 ^^^ (x >>> 3)
-    let s1 := rotr y 17 ^^^ rotr y 19 ^^^ (y >>> 10)
-    w := w.push (w[i-16]! + s0 + w[i-7]! + s1)
+  let mut w : Array UInt32 := Array.replicate 64 0
+  let mut i := 0
+  while i < 16 do
+    let p := off + (i <<< 2)
+    let v := (m[p]!.toUInt32 <<< 24) ||| (m[p + 1]!.toUInt32 <<< 16) |||
+      (m[p + 2]!.toUInt32 <<< 8) ||| m[p + 3]!.toUInt32
+    w := w.set! i v
+    i := i + 1
+  while i < 64 do
+    let x := w[i - 15]!
+    let y := w[i - 2]!
+    let s0 := ((x >>> 7) ||| (x <<< 25)) ^^^ ((x >>> 18) ||| (x <<< 14)) ^^^ (x >>> 3)
+    let s1 := ((y >>> 17) ||| (y <<< 15)) ^^^ ((y >>> 19) ||| (y <<< 13)) ^^^ (y >>> 10)
+    w := w.set! i (w[i - 16]! + s0 + w[i - 7]! + s1)
+    i := i + 1
   let mut a := h[0]!
   let mut b := h[1]!
   let mut c := h[2]!
@@ -65,12 +69,13 @@ def sha256Block (h : Array UInt32) (m : ByteArray) (off : Nat) : Array UInt32 :=
   let mut f := h[5]!
   let mut g := h[6]!
   let mut k := h[7]!
-  for i in [0:64] do
-    let s1 := rotr e 6 ^^^ rotr e 11 ^^^ rotr e 25
-    let ch := (e &&& f) ^^^ ((~~~e) &&& g)
+  i := 0
+  while i < 64 do
+    let s1 := ((e >>> 6) ||| (e <<< 26)) ^^^ ((e >>> 11) ||| (e <<< 21)) ^^^ ((e >>> 25) ||| (e <<< 7))
+    let ch := g ^^^ (e &&& (f ^^^ g))
     let t1 := k + s1 + ch + sha256K[i]! + w[i]!
-    let s0 := rotr a 2 ^^^ rotr a 13 ^^^ rotr a 22
-    let maj := (a &&& b) ^^^ (a &&& c) ^^^ (b &&& c)
+    let s0 := ((a >>> 2) ||| (a <<< 30)) ^^^ ((a >>> 13) ||| (a <<< 19)) ^^^ ((a >>> 22) ||| (a <<< 10))
+    let maj := (a &&& (b ||| c)) ||| (b &&& c)
     let t2 := s0 + maj
     k := g
     g := f
@@ -80,8 +85,22 @@ def sha256Block (h : Array UInt32) (m : ByteArray) (off : Nat) : Array UInt32 :=
     c := b
     b := a
     a := t1 + t2
+    i := i + 1
   return #[h[0]! + a, h[1]! + b, h[2]! + c, h[3]! + d, h[4]! + e, h[5]! + f, h[6]! + g,
     h[7]! + k]
+
+private def hexDigit (n : UInt32) : Char :=
+  if n < 10 then Char.ofNat (48 + n.toNat) else Char.ofNat (87 + n.toNat)
+
+private def pushHex32 (acc : String) (x : UInt32) : String :=
+  (((((((acc.push (hexDigit ((x >>> 28) &&& 0xf)))
+    |>.push (hexDigit ((x >>> 24) &&& 0xf)))
+    |>.push (hexDigit ((x >>> 20) &&& 0xf)))
+    |>.push (hexDigit ((x >>> 16) &&& 0xf)))
+    |>.push (hexDigit ((x >>> 12) &&& 0xf)))
+    |>.push (hexDigit ((x >>> 8) &&& 0xf)))
+    |>.push (hexDigit ((x >>> 4) &&& 0xf)))
+    |>.push (hexDigit (x &&& 0xf))
 
 /-- The SHA-256 digest of `msg`, as 64 lowercase hexadecimal digits. -/
 def sha256Hex (msg : ByteArray) : String := Id.run do
@@ -89,18 +108,85 @@ def sha256Hex (msg : ByteArray) : String := Id.run do
   let mut m := msg.push 0x80
   while m.size % 64 != 56 do
     m := m.push 0
-  let bits := len * 8
-  for i in [0:8] do
-    m := m.push ((bits >>> (8 * (7 - i))) % 256).toUInt8
-  let mut h := sha256H0
+  let bits : UInt64 := len.toUInt64 * 8
+  m := m.push (bits >>> 56).toUInt8
+  m := m.push (bits >>> 48).toUInt8
+  m := m.push (bits >>> 40).toUInt8
+  m := m.push (bits >>> 32).toUInt8
+  m := m.push (bits >>> 24).toUInt8
+  m := m.push (bits >>> 16).toUInt8
+  m := m.push (bits >>> 8).toUInt8
+  m := m.push bits.toUInt8
+  let mut h0 : UInt32 := 0x6a09e667
+  let mut h1 : UInt32 := 0xbb67ae85
+  let mut h2 : UInt32 := 0x3c6ef372
+  let mut h3 : UInt32 := 0xa54ff53a
+  let mut h4 : UInt32 := 0x510e527f
+  let mut h5 : UInt32 := 0x9b05688c
+  let mut h6 : UInt32 := 0x1f83d9ab
+  let mut h7 : UInt32 := 0x5be0cd19
+  let mut w : Array UInt32 := Array.replicate 64 0
+  let msz := m.size
   let mut off := 0
-  while off < m.size do
-    h := sha256Block h m off
+  while off < msz do
+    let mut i := 0
+    while i < 16 do
+      let p := off + (i <<< 2)
+      let v := (m[p]!.toUInt32 <<< 24) ||| (m[p + 1]!.toUInt32 <<< 16) |||
+        (m[p + 2]!.toUInt32 <<< 8) ||| m[p + 3]!.toUInt32
+      w := w.set! i v
+      i := i + 1
+    while i < 64 do
+      let x := w[i - 15]!
+      let y := w[i - 2]!
+      let s0 := ((x >>> 7) ||| (x <<< 25)) ^^^ ((x >>> 18) ||| (x <<< 14)) ^^^ (x >>> 3)
+      let s1 := ((y >>> 17) ||| (y <<< 15)) ^^^ ((y >>> 19) ||| (y <<< 13)) ^^^ (y >>> 10)
+      w := w.set! i (w[i - 16]! + s0 + w[i - 7]! + s1)
+      i := i + 1
+    let mut a := h0
+    let mut b := h1
+    let mut c := h2
+    let mut d := h3
+    let mut e := h4
+    let mut f := h5
+    let mut g := h6
+    let mut k := h7
+    i := 0
+    while i < 64 do
+      let s1 := ((e >>> 6) ||| (e <<< 26)) ^^^ ((e >>> 11) ||| (e <<< 21)) ^^^ ((e >>> 25) ||| (e <<< 7))
+      let ch := g ^^^ (e &&& (f ^^^ g))
+      let t1 := k + s1 + ch + sha256K[i]! + w[i]!
+      let s0 := ((a >>> 2) ||| (a <<< 30)) ^^^ ((a >>> 13) ||| (a <<< 19)) ^^^ ((a >>> 22) ||| (a <<< 10))
+      let maj := (a &&& (b ||| c)) ||| (b &&& c)
+      let t2 := s0 + maj
+      k := g
+      g := f
+      f := e
+      e := d + t1
+      d := c
+      c := b
+      b := a
+      a := t1 + t2
+      i := i + 1
+    h0 := h0 + a
+    h1 := h1 + b
+    h2 := h2 + c
+    h3 := h3 + d
+    h4 := h4 + e
+    h5 := h5 + f
+    h6 := h6 + g
+    h7 := h7 + k
     off := off + 64
-  let hex (x : UInt32) : String :=
-    let s := String.ofList (Nat.toDigits 16 x.toNat)
-    "".pushn '0' (8 - s.length) ++ s
-  return h.foldl (fun acc x => acc ++ hex x) ""
+  let mut out := ""
+  out := pushHex32 out h0
+  out := pushHex32 out h1
+  out := pushHex32 out h2
+  out := pushHex32 out h3
+  out := pushHex32 out h4
+  out := pushHex32 out h5
+  out := pushHex32 out h6
+  out := pushHex32 out h7
+  return out
 
 -- FIPS 180-4 test vectors.
 #guard sha256Hex "".toUTF8 =
@@ -109,16 +195,18 @@ def sha256Hex (msg : ByteArray) : String := Id.run do
   "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 #guard sha256Hex "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".toUTF8 =
   "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+#guard sha256Hex "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu".toUTF8 =
+  "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
 
 /-! ## Canonical serialization of kernel content -/
 
 /-- Unsigned LEB128. -/
 partial def putNat (b : ByteArray) (n : Nat) : ByteArray :=
-  if n < 128 then b.push n.toUInt8 else putNat (b.push (n % 128 + 128).toUInt8) (n / 128)
+  if n < 128 then b.push n.toUInt8 else putNat (b.push ((n &&& 127) ||| 128).toUInt8) (n >>> 7)
 
 def putStr (b : ByteArray) (s : String) : ByteArray :=
   let u := s.toUTF8
-  putNat b u.size ++ u
+  (putNat b u.size).append u
 
 def putBool (b : ByteArray) (x : Bool) : ByteArray := b.push (if x then 1 else 0)
 
@@ -148,45 +236,66 @@ structure SerState where
 
 abbrev SerM := StateT SerState (Except String)
 
-/-- Write `e` (each distinct subterm once, children first) and return its index. -/
-partial def serExpr (e : Expr) : SerM Nat := do
-  if let .mdata _ e' := e then return (← serExpr e')
-  if let some i := (← get).ids[e]? then return i
-  let node : ByteArray ← match e with
-    | .bvar i => pure (putNat (ByteArray.empty.push 0) i)
-    | .sort l => ofExcept (putLevel (ByteArray.empty.push 1) l)
-    | .const n ls => ofExcept (putLevels (putName (ByteArray.empty.push 2) n) ls)
-    | .app f a => do
-      let i ← serExpr f
-      let j ← serExpr a
-      pure (putNat (putNat (ByteArray.empty.push 3) i) j)
-    | .lam _ t b _ => do
-      let i ← serExpr t
-      let j ← serExpr b
-      pure (putNat (putNat (ByteArray.empty.push 4) i) j)
-    | .forallE _ t b _ => do
-      let i ← serExpr t
-      let j ← serExpr b
-      pure (putNat (putNat (ByteArray.empty.push 5) i) j)
-    | .letE _ t v b _ => do
-      let i ← serExpr t
-      let j ← serExpr v
-      let k ← serExpr b
-      pure (putNat (putNat (putNat (ByteArray.empty.push 6) i) j) k)
-    | .lit (.natVal n) => pure (putNat (ByteArray.empty.push 7) n)
-    | .lit (.strVal s) => pure (putStr (ByteArray.empty.push 8) s)
-    | .proj s i x => do
-      let j ← serExpr x
-      pure (putNat (putNat (putName (ByteArray.empty.push 9) s) i) j)
+/-- Linearly-threaded expression serializer: mutates `ids` and `out` in-place (refcount 1),
+writing the exact canonical alpha-equivalence DAG bytes with zero intermediate `ByteArray`
+copies. -/
+private partial def serExprFast (e : Expr) (ids : Std.HashMap Expr Nat) (out : ByteArray) :
+    Except String (Nat × Std.HashMap Expr Nat × ByteArray) := do
+  match e with
+  | .mdata _ e' => serExprFast e' ids out
+  | _ =>
+    if let some i := ids[e]? then return (i, ids, out)
+    match e with
+    | .bvar i =>
+      let idx := ids.size
+      return (idx, ids.insert e idx, putNat (out.push 0) i)
+    | .sort l =>
+      let out ← putLevel (out.push 1) l
+      let idx := ids.size
+      return (idx, ids.insert e idx, out)
+    | .const n ls =>
+      let out ← putLevels (putName (out.push 2) n) ls
+      let idx := ids.size
+      return (idx, ids.insert e idx, out)
+    | .app f a =>
+      let (i, ids, out) ← serExprFast f ids out
+      let (j, ids, out) ← serExprFast a ids out
+      let idx := ids.size
+      return (idx, ids.insert e idx, putNat (putNat (out.push 3) i) j)
+    | .lam _ t b _ =>
+      let (i, ids, out) ← serExprFast t ids out
+      let (j, ids, out) ← serExprFast b ids out
+      let idx := ids.size
+      return (idx, ids.insert e idx, putNat (putNat (out.push 4) i) j)
+    | .forallE _ t b _ =>
+      let (i, ids, out) ← serExprFast t ids out
+      let (j, ids, out) ← serExprFast b ids out
+      let idx := ids.size
+      return (idx, ids.insert e idx, putNat (putNat (out.push 5) i) j)
+    | .letE _ t v b _ =>
+      let (i, ids, out) ← serExprFast t ids out
+      let (j, ids, out) ← serExprFast v ids out
+      let (k, ids, out) ← serExprFast b ids out
+      let idx := ids.size
+      return (idx, ids.insert e idx, putNat (putNat (putNat (out.push 6) i) j) k)
+    | .lit (.natVal n) =>
+      let idx := ids.size
+      return (idx, ids.insert e idx, putNat (out.push 7) n)
+    | .lit (.strVal s) =>
+      let idx := ids.size
+      return (idx, ids.insert e idx, putStr (out.push 8) s)
+    | .proj s i x =>
+      let (j, ids, out) ← serExprFast x ids out
+      let idx := ids.size
+      return (idx, ids.insert e idx, putNat (putNat (putName (out.push 9) s) i) j)
     | .fvar _ => throw "a free variable in a declaration"
     | .mvar _ => throw "a metavariable in a declaration"
     | .mdata .. => throw "unreachable: metadata"
-  let s ← get
-  let i := s.ids.size
-  set { ids := s.ids.insert e i, out := s.out ++ node : SerState }
-  return i
-where
-  ofExcept {α} (x : Except String α) : SerM α := StateT.lift x
+
+/-- Write `e` (each distinct subterm once, children first) and return its index. -/
+partial def serExpr (e : Expr) : SerM Nat := fun s => do
+  let (i, ids, out) ← serExprFast e s.ids s.out
+  return (i, { ids, out })
 
 def kindChar : ConstantInfo → Char
   | .axiomInfo _ => 'A'
@@ -201,49 +310,54 @@ def kindChar : ConstantInfo → Char
 /-- The canonical bytes of a constant's kernel content. A theorem contributes its statement
 only. -/
 def constBytes (ci : ConstantInfo) : Except String ByteArray := do
-  let go : SerM ByteArray := do
-    let ty ← serExpr ci.type
-    let mut t := putNat ByteArray.empty ty
-    match ci with
-    | .axiomInfo v => t := putBool t v.isUnsafe
-    | .defnInfo v =>
-      t := putNat t (← serExpr v.value)
-      t := t.push (match v.safety with | .unsafe => 0 | .safe => 1 | .partial => 2)
-      t := match v.hints with
-        | .opaque => t.push 0
-        | .abbrev => t.push 1
-        | .regular h => putNat (t.push 2) h.toNat
-      t := putNames t v.all
-    | .thmInfo v => t := putNames t v.all
-    | .opaqueInfo v =>
-      t := putNat t (← serExpr v.value)
-      t := putBool t v.isUnsafe
-      t := putNames t v.all
-    | .quotInfo v =>
-      t := t.push (match v.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3)
-    | .inductInfo v =>
-      t := putNat (putNat t v.numParams) v.numIndices
-      t := putNames (putNames t v.all) v.ctors
-      t := putNat t v.numNested
-      t := putBool (putBool (putBool t v.isRec) v.isUnsafe) v.isReflexive
-    | .ctorInfo v =>
-      t := putName t v.induct
-      t := putNat (putNat (putNat t v.cidx) v.numParams) v.numFields
-      t := putBool t v.isUnsafe
-    | .recInfo v =>
-      t := putNames t v.all
-      t := putNat (putNat (putNat (putNat t v.numParams) v.numIndices) v.numMotives) v.numMinors
-      t := putNat t v.rules.length
-      for r in v.rules do
-        t := putName t r.ctor
-        t := putNat t r.nfields
-        t := putNat t (← serExpr r.rhs)
-      t := putBool (putBool t v.k) v.isUnsafe
-    return t
-  let (trailer, s) ← go.run {}
-  let head := putNames (putName (ByteArray.empty.push (kindChar ci).toNat.toUInt8) ci.name)
+  let (ty, ids, out) ← serExprFast ci.type (Std.HashMap.emptyWithCapacity 32) (ByteArray.emptyWithCapacity 256)
+  let mut ids := ids
+  let mut out := out
+  let mut t := putNat (ByteArray.emptyWithCapacity 64) ty
+  match ci with
+  | .axiomInfo v => t := putBool t v.isUnsafe
+  | .defnInfo v =>
+    let (vi, ids', out') ← serExprFast v.value ids out
+    ids := ids'; out := out'
+    t := putNat t vi
+    t := t.push (match v.safety with | .unsafe => 0 | .safe => 1 | .partial => 2)
+    t := match v.hints with
+      | .opaque => t.push 0
+      | .abbrev => t.push 1
+      | .regular h => putNat (t.push 2) h.toNat
+    t := putNames t v.all
+  | .thmInfo v => t := putNames t v.all
+  | .opaqueInfo v =>
+    let (vi, ids', out') ← serExprFast v.value ids out
+    ids := ids'; out := out'
+    t := putNat t vi
+    t := putBool t v.isUnsafe
+    t := putNames t v.all
+  | .quotInfo v =>
+    t := t.push (match v.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3)
+  | .inductInfo v =>
+    t := putNat (putNat t v.numParams) v.numIndices
+    t := putNames (putNames t v.all) v.ctors
+    t := putNat t v.numNested
+    t := putBool (putBool (putBool t v.isRec) v.isUnsafe) v.isReflexive
+  | .ctorInfo v =>
+    t := putName t v.induct
+    t := putNat (putNat (putNat t v.cidx) v.numParams) v.numFields
+    t := putBool t v.isUnsafe
+  | .recInfo v =>
+    t := putNames t v.all
+    t := putNat (putNat (putNat (putNat t v.numParams) v.numIndices) v.numMotives) v.numMinors
+    t := putNat t v.rules.length
+    for r in v.rules do
+      t := putName t r.ctor
+      t := putNat t r.nfields
+      let (ri, ids', out') ← serExprFast r.rhs ids out
+      ids := ids'; out := out'
+      t := putNat t ri
+    t := putBool (putBool t v.k) v.isUnsafe
+  let head := putNames (putName ((ByteArray.emptyWithCapacity 64).push (kindChar ci).toNat.toUInt8) ci.name)
     ci.levelParams
-  return putNat head s.ids.size ++ s.out ++ trailer
+  return ((putNat head ids.size).append out).append t
 
 /-- The constants a constant's kernel content names. A theorem's proof is not entered. -/
 def constDeps (ci : ConstantInfo) : Array Name :=
@@ -262,22 +376,53 @@ def constDeps (ci : ConstantInfo) : Array Name :=
 
 /-- Every constant reachable from `roots` through `constDeps`. -/
 def closureMany (env : Environment) (roots : Array Name) : Except String (Array ConstantInfo) := do
-  let mut seen : Std.HashSet Name := {}
-  let mut todo : Array Name := #[]
-  let mut out : Array ConstantInfo := #[]
+  let mut seen : Std.HashSet Name := Std.HashSet.emptyWithCapacity 1024
+  let mut todo : Array Name := Array.mkEmpty 1024
+  let mut out : Array ConstantInfo := Array.mkEmpty 1024
   for r in roots do
     unless seen.contains r do
       seen := seen.insert r
       todo := todo.push r
+  let pushName (seen : Std.HashSet Name) (todo : Array Name) (d : Name) :
+      Std.HashSet Name × Array Name :=
+    if seen.contains d then (seen, todo) else (seen.insert d, todo.push d)
+  let pushExpr (seen : Std.HashSet Name) (todo : Array Name) (e : Expr) :
+      Std.HashSet Name × Array Name :=
+    e.getUsedConstants.foldl (fun (s, t) d => pushName s t d) (seen, todo)
+  let pushList (seen : Std.HashSet Name) (todo : Array Name) (ns : List Name) :
+      Std.HashSet Name × Array Name :=
+    ns.foldl (fun (s, t) d => pushName s t d) (seen, todo)
   while todo.size > 0 do
     let n := todo.back!
     todo := todo.pop
     let some ci := env.find? n | throw s!"unknown constant {n}"
     out := out.push ci
-    for d in constDeps ci do
-      unless seen.contains d do
-        seen := seen.insert d
-        todo := todo.push d
+    let (s', t') := match ci with
+      | .axiomInfo v => pushExpr seen todo v.type
+      | .defnInfo v =>
+        let (s, t) := pushExpr seen todo v.type
+        let (s, t) := pushExpr s t v.value
+        pushList s t v.all
+      | .thmInfo v => pushExpr seen todo v.type
+      | .opaqueInfo v =>
+        let (s, t) := pushExpr seen todo v.type
+        let (s, t) := pushExpr s t v.value
+        pushList s t v.all
+      | .quotInfo v => pushExpr seen todo v.type
+      | .inductInfo v =>
+        let (s, t) := pushExpr seen todo v.type
+        let (s, t) := pushList s t v.all
+        pushList s t v.ctors
+      | .ctorInfo v =>
+        let (s, t) := pushExpr seen todo v.type
+        pushName s t v.induct
+      | .recInfo v =>
+        let (s, t) := pushExpr seen todo v.type
+        let (s, t) := v.rules.foldl (fun (s, t) r => pushExpr s t r.rhs) (s, t)
+        let (s, t) := pushList s t v.all
+        v.rules.foldl (fun (s, t) r => pushName s t r.ctor) (s, t)
+    seen := s'
+    todo := t'
   return out
 
 /-- Every constant reachable from `root` through `constDeps`. -/
@@ -287,11 +432,11 @@ def closure (env : Environment) (root : Name) : Except String (Array ConstantInf
 /-- The manifest of `roots`'s closure: header lines, then one sorted line per constant. -/
 def manifestMany (env : Environment) (roots : Array Name) : Except String (Array String) := do
   let cis ← closureMany env roots
-  let mods := env.allImportedModuleNames
-  let mut lines : Array String := #[]
+  let modStrs := env.allImportedModuleNames.map toString
+  let mut lines : Array String := Array.mkEmpty cis.size
   for ci in cis do
     let modName := match env.getModuleIdxFor? ci.name with
-      | some i => (mods[i]?).map toString |>.getD "?"
+      | some i => modStrs[i]?.getD "?"
       | none => "-"
     let digest := sha256Hex (← constBytes ci)
     lines := lines.push s!"{kindChar ci} {digest} {modName} {ci.name}"
@@ -330,11 +475,25 @@ def checkClosureManifest (roots : Array Name) (manifestPath : System.FilePath)
   let lines ← match manifestMany env roots with
     | .ok ls => pure ls
     | .error e => throwError "closure manifest: {e}"
-  let text := lines.foldl (fun acc l => acc ++ l ++ "\n") ""
+  let mut text := ""
+  let mut nA := 0; let mut nD := 0; let mut nT := 0; let mut nO := 0
+  let mut nQ := 0; let mut nI := 0; let mut nC := 0; let mut nR := 0
+  for l in lines do
+    text := (text.append l).push '\n'
+    let b := l.toUTF8
+    if b.size >= 2 && b[1]! == 32 then
+      match b[0]! with
+      | 65 => nA := nA + 1
+      | 68 => nD := nD + 1
+      | 84 => nT := nT + 1
+      | 79 => nO := nO + 1
+      | 81 => nQ := nQ + 1
+      | 73 => nI := nI + 1
+      | 67 => nC := nC + 1
+      | 82 => nR := nR + 1
+      | _ => pure ()
   let digest := sha256Hex text.toUTF8
-  let counts := "ADTOQICR".toList.map fun k =>
-    s!"{k}={(lines.filter fun l => l.startsWith (toString k ++ " ")).size}"
-  let summary := s!"{lines.size - 3} constants ({" ".intercalate counts})"
+  let summary := s!"{lines.size - 3} constants (A={nA} D={nD} T={nT} O={nO} Q={nQ} I={nI} C={nC} R={nR})"
   if let some path ← IO.getEnv writeEnvVar then
     if !path.isEmpty then
       IO.FS.writeFile path text
