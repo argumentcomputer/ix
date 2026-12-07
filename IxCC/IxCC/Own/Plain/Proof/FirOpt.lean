@@ -25,7 +25,7 @@ theorem runRaw_size_le (P : Fir.Program) : P.size ≤ (runRaw P).size := by
   unfold runRaw
   rw [AlphaRename.run_size, PreLoopAlias.run_size, NatDemand.run_size, ArrLitFuse.run_size,
     LoopUnroll.run_size, Sink.run_size, ProjHoist.run_size, SpecInline.run_size,
-    SmallInline.run_size, SpecInline.run_size]
+    SmallInline.run_size]
   have h1 := UnboxProd.run_size_le (CafHoist.run (Sink.run P))
   rw [CafHoist.run_size, Sink.run_size] at h1
   exact h1
@@ -63,10 +63,8 @@ theorem run_known (P : Fir.Program) : (run P).known = P.known := by
 
 /-- Combined clock map for `FirOpt.run`. -/
 def clockMap (P : Fir.Program) (k : Nat) : Nat :=
-  let P3 := UnboxProd.run (CafHoist.run (Sink.run P))
-  let P3s := SpecInline.run P3
-  let P3i := SmallInline.run P3s
-  SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k))) + 1
+  let P3i := SmallInline.run (UnboxProd.run (CafHoist.run (Sink.run P)))
+  SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k)) + 1
 
 theorem runRaw_sim (P : Fir.Program) (i : Nat × List Nat) :
     Sim Eq (clockMap P) (firRun P i) (firRun (runRaw P) i) := by
@@ -74,8 +72,7 @@ theorem runRaw_sim (P : Fir.Program) (i : Nat × List Nat) :
   let P1 := Sink.run P
   let P2 := CafHoist.run P1
   let P3 := UnboxProd.run P2
-  let P3s := SpecInline.run P3
-  let P3i := SmallInline.run P3s
+  let P3i := SmallInline.run P3
   let P4 := SpecInline.run P3i
   let P4p := ProjHoist.run P4
   let P4s := Sink.run P4p
@@ -90,37 +87,34 @@ theorem runRaw_sim (P : Fir.Program) (i : Nat × List Nat) :
   have s13 : Sim Eq (fun k => k + 1) (firRun P i) (firRun P3 i) :=
     (Sim.comp (Lang.mono P3 i) s12 (UnboxProd.run_sim P2 i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  have s13s : Sim Eq (fun k => SpecInline.clockMap P3 k + 1) (firRun P i) (firRun P3s i) :=
-    (Sim.comp (Lang.mono P3s i) s13 (SpecInline.run_sim P3 i)).mono
+  have s13i : Sim Eq (fun k => SmallInline.clockMap k + 1) (firRun P i) (firRun P3i i) :=
+    (Sim.comp (Lang.mono P3i i) s13 (SmallInline.run_sim P3 i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  have s13i : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap k) + 1) (firRun P i) (firRun P3i i) :=
-    (Sim.comp (Lang.mono P3i i) s13s (SmallInline.run_sim P3s i)).mono
-      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  have s14 : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i k)) + 1)
+  have s14 : Sim Eq (fun k => SmallInline.clockMap (SpecInline.clockMap P3i k) + 1)
       (firRun P i) (firRun P4 i) :=
     (Sim.comp (Lang.mono P4 i) s13i (SpecInline.run_sim P3i i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  have s14p : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i k)) + 1)
+  have s14p : Sim Eq (fun k => SmallInline.clockMap (SpecInline.clockMap P3i k) + 1)
       (firRun P i) (firRun P4p i) :=
     (Sim.comp (Lang.mono P4p i) s14 (ProjHoist.run_sim P4 i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  have s14s : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i k)) + 1)
+  have s14s : Sim Eq (fun k => SmallInline.clockMap (SpecInline.clockMap P3i k) + 1)
       (firRun P i) (firRun P4s i) :=
     (Sim.comp (Lang.mono P4s i) s14p (Sink.run_sim P4p i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  have s14u : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k))) + 1)
+  have s14u : Sim Eq (fun k => SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k)) + 1)
       (firRun P i) (firRun P4u i) :=
     (Sim.comp (Lang.mono P4u i) s14s (LoopUnroll.run_sim P4s i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  have s14f : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k))) + 1)
+  have s14f : Sim Eq (fun k => SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k)) + 1)
       (firRun P i) (firRun P4f i) :=
     (Sim.comp (Lang.mono P4f i) s14u (ArrLitFuse.run_sim P4u i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  have s15 : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k))) + 1)
+  have s15 : Sim Eq (fun k => SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k)) + 1)
       (firRun P i) (firRun P5 i) :=
     (Sim.comp (Lang.mono P5 i) s14f (NatDemand.run_sim P4f i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  have s15a : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k))) + 1)
+  have s15a : Sim Eq (fun k => SmallInline.clockMap (SpecInline.clockMap P3i (LoopUnroll.clockMap k)) + 1)
       (firRun P i) (firRun P5a i) :=
     (Sim.comp (Lang.mono P5a i) s15 (PreLoopAlias.run_sim P5 i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2

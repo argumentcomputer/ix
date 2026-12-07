@@ -18,7 +18,7 @@ Composes the formally proved `Fir.Program → Fir.Program` passes before ownersh
 2. `Own.Plain.CafHoist`: hoists 0-arity pure CAFs (direct or bundled) to program exports;
 3. `Own.Plain.UnboxProd`: loop-carried constructed-product worker-wrapper unboxing;
 4. `Own.Plain.SmallInline`: non-recursive DAG small-helper & single-use inliner (2 bottom-up rounds);
-5. `Own.Plain.SpecInline`: known-constructor dispatch reduction, leaf wrapper inlining, and dead pure binding elimination;
+5. `Own.Plain.SpecInline`: join-point constructor parameter unpacking and dead constructor cleanup;
 6. `Own.Plain.ProjHoist`: join-point hoisting, known-constructor `jp` case-inlining, top-down single-constructor `jp` unpacking, dominated `.proj` CSE, and pre-call canonical-constructor `.proj` hoisting;
 7. `Own.Plain.Sink` (second pass): sinks constructor allocations left dead on hot arms after unboxing/inlining/folding;
 8. `Own.Plain.LoopUnroll`: guard-hoisted constant-bound counted-loop straight-line specialization (`2 ≤ N ≤ 16`);
@@ -41,7 +41,7 @@ open IxCC.Fir (Program)
 written-contract enforcement (`writtenHonoured`). -/
 def runRaw (P : Fir.Program) : Fir.Program :=
   AlphaRename.run (PreLoopAlias.run (NatDemand.run (ArrLitFuse.run (LoopUnroll.run (Sink.run
-    (ProjHoist.run (SpecInline.run (SmallInline.run (SpecInline.run (UnboxProd.run (CafHoist.run (Sink.run P))))))))))))
+    (ProjHoist.run (SpecInline.run (SmallInline.run (UnboxProd.run (CafHoist.run (Sink.run P)))))))))))
 
 /-- Run the certified FIR optimization pipeline and normalize surface contract metadata
 via `plainLowerFir` (identity whenever `programDomain = true`) so contract-annotated

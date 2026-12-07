@@ -1,17 +1,13 @@
 import IxCC.Fir.Syntax
 
-/-! # FIR-Level Known-Constructor Dispatch Reduction & Leaf-Wrapper Inlining (`Fir → Fir`)
+/-! # FIR-Level Join-Point Constructor Parameter Unpacking & Dead-Ctor Cleanup (`Fir → Fir`)
 
 A general, total, formally proved `Fir → Fir` optimization pass that:
-1. Tracks locally constructed values `x := ctor ci as` in a constructor map `cenv`.
-2. Reduces calls to:
-   - leaf primitive wrappers (`f ps = bind r (prim op args) (ret r)`),
-   - tail-forwarding wrappers (`f ps = tcall h args`),
-   - arg-0 switch dispatchers (`f (p0 :: rest) = case p0 alts dflt`) when arg 0 is a known
-     non-`Nat` constructor whose matching arm is a `tcall`, leaf `prim`, or `ret`,
-   iterating up to `maxSteps` (= 4) reductions per call site (e.g. `worker → dispatch → primWrapper`).
-3. Drops dead pure bindings (`ctor` and non-array `prim`) whose bound variable is unused in the
-   continuation (cleaning up closure constructors and dead expressions exposed by step 2).
+1. Unpacks non-recursive join-point constructor parameters (`unpackJpProg`) when every jump
+   supplies a live constructor binding of the same non-`Nat` constructor and the parameter is
+   only destructured in the join body.
+2. Drops dead `.ctor` bindings exposed by join-point unpacking (`dropDeadCtorProg`).
+3. Exports shared FIR variable/alias/canonicality helpers used by `Own.Plain.ProjHoist`.
 
 Every function is total (zero `partial`, zero `sorry`) and formally proved sound in
 `IxCC.Own.Plain.Proof.SpecInline`. -/
@@ -22,38 +18,10 @@ namespace IxCC.Own.Plain.SpecInline
 
 open IxCC.Fir
 
-/-- Maximum chained call reductions performed at a single call site. -/
-def maxSteps : Nat := 4
-
 /-- Whether all variable IDs in `xs` are pairwise distinct. -/
 def allDistinct : List Var → Bool
   | [] => true
   | x :: xs => !xs.contains x && allDistinct xs
-
-/-- Whether every variable occurring in `a` belongs to `ps`. -/
-def argVarsIn (ps : List Var) : Arg → Bool
-  | .var x => ps.contains x
-  | _ => true
-
-/-- Whether every variable occurring in `as` belongs to `ps`. -/
-def argsVarsIn (ps : List Var) : List Arg → Bool
-  | [] => true
-  | a :: rest => argVarsIn ps a && argsVarsIn ps rest
-
-/-- Map parameters `ps` to corresponding arguments `as`. -/
-def zipParams : List Var → List Arg → Src.NatMap Arg
-  | p :: ps, a :: as => (zipParams ps as).insert p a
-  | _, _ => .leaf
-
-/-- Substitute variables in `a` using `m`. -/
-def substArg (m : Src.NatMap Arg) : Arg → Arg
-  | .var x => m.getD x (.var x)
-  | a => a
-
-/-- Substitute variables in `as` using `m`. -/
-def substArgs (m : Src.NatMap Arg) : List Arg → List Arg
-  | [] => []
-  | a :: rest => substArg m a :: substArgs m rest
 
 /-- Look up the matching arm for `key` in `alts`/`dflt`. -/
 def findAlt (key : Key.CtorKey) : List Alt → Option Code → Option Code
@@ -95,124 +63,9 @@ def optUsesVar (x : Var) : Option Code → Bool
   | some c => usesVar x c
 end
 
-/-- Erase a list of variables from a constructor map. -/
-def eraseAll (m : Src.NatMap CtorInfo) : List Var → Src.NatMap CtorInfo
-  | [] => m
-  | x :: xs => eraseAll (m.erase x) xs
-
-/-- Whether `c` is a simple inlineable body (`prim`, `ctor`, `tcall`, or `ret`) using only variables in `ps`. -/
-inductive SimpleBody where
-  | prim (op : Lam.Prim) (args : List Arg)
-  | ctor (ci : CtorInfo) (args : List Arg)
-  | tcall (callee : FunId) (args : List Arg)
-  | ret (a : Arg)
-
-/-- Recognize a simple body whose free variables all belong to `ps`. -/
-def matchSimple (ps : List Var) : Code → Option SimpleBody
-  | .bind r (.prim op args) (.ret (.var r')) =>
-    if r == r' && argsVarsIn ps args then some (.prim op args) else none
-  | .bind r (.ctor ci args) (.ret (.var r')) =>
-    if r == r' && argsVarsIn ps args then some (.ctor ci args) else none
-  | .tcall h args =>
-    if argsVarsIn ps args then some (.tcall h args) else none
-  | .ret a =>
-    if argVarsIn ps a then some (.ret a) else none
-  | _ => none
-
 /-- Check whether `ci` is guaranteed not to be intercepted by `Val.asCtor` as a `Nat` ctor. -/
 def isNonNatCtor (known : Lam.Known) (ci : CtorInfo) : Bool :=
   known.natZero != some ci.key && known.natSucc != some ci.key
-
-/-- One step of call reduction: given callee `g` and arguments `as` under `cenv`,
-return an equivalent `Rhs` (`.prim`, `.ctor`, `.arg`, or `.call`) when `g` is a leaf prim/ctor wrapper,
-tail-forwarding wrapper, or arg-0 switch dispatcher called on a known non-`Nat` constructor. -/
-def stepCall (P : Program) (cenv : Src.NatMap CtorInfo) (g : FunId) (as : List Arg) :
-    Option Rhs :=
-  match P.fun? g with
-  | none => none
-  | some fd =>
-    let ps := fd.params.map (·.1)
-    if as.length == ps.length && allDistinct ps then
-      let m := zipParams ps as
-      match matchSimple ps fd.body with
-      | some (.prim op pargs) => some (.prim op (substArgs m pargs))
-      | some (.ctor ci cargs) => some (.ctor ci (substArgs m cargs))
-      | some (.tcall h targs) => some (.call h (substArgs m targs))
-      | some (.ret a) => some (.arg (substArg m a))
-      | none =>
-        match fd.body, ps, as with
-        | .case p0 alts dflt, p0' :: _, .var v0 :: _ =>
-          if p0 == p0' then
-            match cenv.get? v0 with
-            | some ci =>
-              if isNonNatCtor P.known ci then
-                match findAlt ci.key alts dflt >>= matchSimple ps with
-                | some (.prim op pargs) => some (.prim op (substArgs m pargs))
-                | some (.ctor ci' cargs) => some (.ctor ci' (substArgs m cargs))
-                | some (.tcall h targs) => some (.call h (substArgs m targs))
-                | some (.ret a) => some (.arg (substArg m a))
-                | none => none
-              else none
-            | none => none
-          else none
-        | _, _, _ => none
-    else none
-
-/-- Iterate `stepCall` up to `fuel` times while it keeps producing `.call` targets. -/
-def simplifyCall (P : Program) (cenv : Src.NatMap CtorInfo) :
-    Nat → FunId → List Arg → Option Rhs
-  | 0, _, _ => none
-  | fuel + 1, g, as =>
-    match stepCall P cenv g as with
-    | none => none
-    | some (.call h as') =>
-      match simplifyCall P cenv fuel h as' with
-      | some r' => some r'
-      | none => some (.call h as')
-    | some r' => some r'
-
-/-- Whether an `Rhs` can be dropped when its bound variable is unused (evaluates only to
-`.ok _` or `.stuck`, never `.trap`, `.timeout`, or `.resource`). -/
-def isDroppableRhs : Rhs → Bool
-  | .ctor _ _ => true
-  | .prim op _ => !op.isArr
-  | .arg _ => true
-  | _ => false
-
-mutual
-/-- Rewrite known-ctor dispatch calls, leaf wrappers, and dead pure bindings in `Code`. -/
-def simpCode (P : Program) (cenv : Src.NatMap CtorInfo) : Code → Code
-  | .bind x r body =>
-    let r' := match r with
-      | .call g as => (simplifyCall P cenv maxSteps g as).getD r
-      | _ => r
-    let cenv' := match r' with
-      | .ctor ci _ => cenv.insert x ci
-      | _ => cenv.erase x
-    let body' := simpCode P cenv' body
-    if isDroppableRhs r' && !usesVar x body' then body'
-    else .bind x r' body'
-  | .jp j ps rec b body =>
-    .jp j ps rec (simpCode P (eraseAll cenv ps) b) (simpCode P cenv body)
-  | .jmp j as => .jmp j as
-  | .case s alts d => .case s (simpAlts P cenv alts) (simpOpt P cenv d)
-  | .ret a => .ret a
-  | .tcall g as =>
-    match simplifyCall P cenv maxSteps g as with
-    | some (.call h as') => .tcall h as'
-    | some (.arg a') => .ret a'
-    | some (.prim op as') => .bind 0 (.prim op as') (.ret (.var 0))
-    | _ => .tcall g as
-  | .trap => .trap
-
-def simpAlts (P : Program) (cenv : Src.NatMap CtorInfo) : List Alt → List Alt
-  | [] => []
-  | .mk k b :: rest => .mk k (simpCode P cenv b) :: simpAlts P cenv rest
-
-def simpOpt (P : Program) (cenv : Src.NatMap CtorInfo) : Option Code → Option Code
-  | none => none
-  | some c => some (simpCode P cenv c)
-end
 
 /-- Structural union of two `Src.NatSet` tries. -/
 def unionSet : Src.NatSet → Src.NatSet → Src.NatSet
@@ -241,62 +94,6 @@ def addRhsSet (s : Src.NatSet) : Rhs → Src.NatSet
 def eraseAllSet (s : Src.NatSet) : List Var → Src.NatSet
   | [] => s
   | x :: xs => eraseAllSet (s.erase x) xs
-
-mutual
-/-- Linear-time version of `simpCode` that tracks the exact free-variable set bottom-up so
-dead-binding checks take O(log N) instead of re-walking the continuation. -/
-def simpCodeFV (P : Program) (cenv : Src.NatMap CtorInfo) : Code → Code × Src.NatSet
-  | .bind x r body =>
-    let r' := match r with
-      | .call g as => (simplifyCall P cenv maxSteps g as).getD r
-      | _ => r
-    let cenv' := match r' with
-      | .ctor ci _ => cenv.insert x ci
-      | _ => cenv.erase x
-    let (body', bodyFV) := simpCodeFV P cenv' body
-    if isDroppableRhs r' && !bodyFV.contains x then (body', bodyFV)
-    else (.bind x r' body', addRhsSet (bodyFV.erase x) r')
-  | .jp j ps rec b body =>
-    let (b', bFV) := simpCodeFV P (eraseAll cenv ps) b
-    let (body', bodyFV) := simpCodeFV P cenv body
-    (.jp j ps rec b' body', unionSet (eraseAllSet bFV ps) bodyFV)
-  | .jmp j as => (.jmp j as, addArgsSet .leaf as)
-  | .case s alts d =>
-    let (alts', altsFV) := simpAltsFV P cenv alts
-    let (d', dFV) := simpOptFV P cenv d
-    (.case s alts' d', (unionSet altsFV dFV).insert s)
-  | .ret a => (.ret a, addArgSet .leaf a)
-  | .tcall g as =>
-    match simplifyCall P cenv maxSteps g as with
-    | some (.call h as') => (.tcall h as', addArgsSet .leaf as')
-    | some (.arg a') => (.ret a', addArgSet .leaf a')
-    | some (.prim op as') => (.bind 0 (.prim op as') (.ret (.var 0)), addArgsSet .leaf as')
-    | _ => (.tcall g as, addArgsSet .leaf as)
-  | .trap => (.trap, .leaf)
-
-def simpAltsFV (P : Program) (cenv : Src.NatMap CtorInfo) : List Alt → List Alt × Src.NatSet
-  | [] => ([], .leaf)
-  | .mk k b :: rest =>
-    let (b', bFV) := simpCodeFV P cenv b
-    let (rest', restFV) := simpAltsFV P cenv rest
-    (.mk k b' :: rest', unionSet bFV restFV)
-
-def simpOptFV (P : Program) (cenv : Src.NatMap CtorInfo) : Option Code → Option Code × Src.NatSet
-  | none => (none, .leaf)
-  | some c =>
-    let (c', cFV) := simpCodeFV P cenv c
-    (some c', cFV)
-end
-
-/-- Transform one function of `P` via known-ctor dispatch reduction and dead-binding cleanup. -/
-def simpFun (P : Program) (fd : Fun) : Fun :=
-  { fd with body := (simpCodeFV P .leaf fd.body).1 }
-
-/-- Run known-ctor dispatch reduction and dead-binding cleanup over all functions of `P`. -/
-def simpProg (P : Program) : Program :=
-  { P with funs := P.funs.map (simpFun P) }
-
-/-! ## Exact-clock constructor reconstruction elision (`elideCtorProg`) -/
 
 mutual
 /-- Whether variable `v` is never bound (by `bind` or `jp` parameters) anywhere in `c`. -/
@@ -371,149 +168,11 @@ def allCtorsCanonical (P : Program) : Bool :=
 
 abbrev ProjEnv := List (Var × Var × Key.CtorKey × Nat)
 
-def lookupProj (z : Var) : ProjEnv → Option (Var × Key.CtorKey × Nat)
-  | [] => none
-  | (w, y, ck, j) :: rest => if w == z then some (y, ck, j) else lookupProj z rest
-
 def penvKill (penv : ProjEnv) (x : Var) : ProjEnv :=
   penv.filter fun (w, y, _, _) => w != x && y != x
 
 def penvKillAll (penv : ProjEnv) (ps : List Var) : ProjEnv :=
   penv.filter fun (w, y, _, _) => !ps.contains w && !ps.contains y
-
-def matchReconstructArgs (penv : ProjEnv) (y : Var) (ck : Key.CtorKey) : Nat → List Arg → Bool
-  | _, [] => true
-  | idx, .var z :: rest =>
-    match lookupProj z penv with
-    | some (y', ck', j') =>
-      y' == y && ck' == ck && j' == idx && matchReconstructArgs penv y ck (idx + 1) rest
-    | none => false
-  | _, _ :: _ => false
-
-/-- Recognize a constructor application `ctor ci [z_0, ..., z_{k-1}]` (`k ≥ 1`) whose arguments
-are all live field projections `z_j := y.ci.j` from the same canonical non-`Nat` value `y`. -/
-def matchReconstruct (P : Program) (penv : ProjEnv) (ci : CtorInfo) (as : List Arg) : Option Var :=
-  if ci.arity ≥ 1 && as.length == ci.arity && ci.key != .arr &&
-      isNonNatCtor P.known ci && P.ctorInfo? ci.key == some ci then
-    match as with
-    | .var z0 :: rest =>
-      match lookupProj z0 penv with
-      | some (y, ck, 0) =>
-        if ck == ci.key && matchReconstructArgs penv y ci.key 1 rest then some y else none
-      | _ => none
-    | _ => none
-  else none
-
-/-- Peel leading field projections `.proj y ck' j` from the same scrutinee `s` and key `ck`. -/
-def peelCtorProjs (s : Var) (ck : Key.CtorKey) (arity : Nat) : Code → Code
-  | .bind x (.proj y ck' j) k =>
-    if y == s && ck' == ck && j < arity then peelCtorProjs s ck arity k
-    else .bind x (.proj y ck' j) k
-  | c => c
-
-mutual
-/-- Whether `c` allocates a reusable non-`Nat`, non-array heap constructor of arity `arity`
-(without entering nested `.jp` bodies, matching `Own.Plain.Live.hasMatchingCtor`). -/
-def hasCtorOfArity (known : Lam.Known) (arity : Nat) : Code → Bool
-  | .bind _ (.ctor ci _) k =>
-    (ci.arity == arity && ci.key != .arr && isNonNatCtor known ci) || hasCtorOfArity known arity k
-  | .bind _ _ k => hasCtorOfArity known arity k
-  | .jp _ _ _ _ k => hasCtorOfArity known arity k
-  | .case _ alts d => hasCtorOfArityAlts known arity alts || hasCtorOfArityOpt known arity d
-  | .jmp .. | .ret _ | .tcall .. | .trap => false
-
-def hasCtorOfArityAlts (known : Lam.Known) (arity : Nat) : List Alt → Bool
-  | [] => false
-  | .mk _ b :: rest => hasCtorOfArity known arity b || hasCtorOfArityAlts known arity rest
-
-def hasCtorOfArityOpt (known : Lam.Known) (arity : Nat) : Option Code → Bool
-  | none => false
-  | some c => hasCtorOfArity known arity c
-end
-
-/-- Whether `c` reaches a `.case` branch after straight-line bindings/join declarations. -/
-def hasCaseBranch : Code → Bool
-  | .bind _ _ k => hasCaseBranch k
-  | .jp _ _ _ _ k => hasCaseBranch k
-  | .case _ _ _ => true
-  | _ => false
-
-/-- Whether arm `ck => body` of `case s` is an FBIP `reset`/`reuse` candidate whose scrutinee
-`s` is dead after leading field projections and whose branching body allocates a same-arity
-reusable heap constructor. Eliding a reconstruction `ctor ck [s.ck.0..] → s` inside one sub-arm
-would make `s` live across the branch and block `reset s` for all sibling arms. -/
-def isFbipReuseArm (P : Program) (s : Var) (ck : Key.CtorKey) (body : Code) : Bool :=
-  if ck == .arr || P.known.natZero == some ck || P.known.natSucc == some ck then false
-  else
-    match P.ctorInfo? ck with
-    | some ci =>
-      if ci.arity ≥ 1 && ci.arity ≤ 8 then
-        let rest := peelCtorProjs s ck ci.arity body
-        !usesVar s rest && hasCaseBranch rest && hasCtorOfArity P.known ci.arity rest
-      else false
-    | none => false
-
-mutual
-/-- Elide redundant constructor reconstructions `x := ctor ci [y.ci.0 .. y.ci.(k-1)]`, replacing
-`x` with `y` (directly aliased when `y` is never rebound in the continuation, else bound via
-`x := y`), while skipping scrutinees in `blocked` that are active FBIP `reset`/`reuse` candidates. -/
-def elideCtorCode (P : Program) (blocked : Src.NatSet) (penv : ProjEnv) (al : Src.NatMap Var) :
-    Code → Code
-  | .bind x (.ctor ci as) k =>
-    let as' := substVarArgs al as
-    match matchReconstruct P penv ci as' with
-    | some y =>
-      if varNotBound y k then
-        elideCtorCode P blocked penv (al.insert x y) k
-      else
-        .bind x (.arg (.var y)) (elideCtorCode P (blocked.erase x) (penvKill penv x) (al.erase x) k)
-    | none =>
-      .bind x (.ctor ci as') (elideCtorCode P (blocked.erase x) (penvKill penv x) (al.erase x) k)
-  | .bind x (.proj y ck idx) k =>
-    let y' := al.getD y y
-    let penv1 := penvKill penv x
-    let penv2 :=
-      if !blocked.contains y' && x != y' && ck != .arr && P.known.natZero != some ck && P.known.natSucc != some ck then
-        (x, y', ck, idx) :: penv1
-      else penv1
-    .bind x (.proj y' ck idx) (elideCtorCode P (blocked.erase x) penv2 (al.erase x) k)
-  | .bind x r k =>
-    .bind x (substVarRhs al r) (elideCtorCode P (blocked.erase x) (penvKill penv x) (al.erase x) k)
-  | .jp j ps rec b k =>
-    .jp j ps rec
-      (elideCtorCode P (eraseAllSet blocked ps) (penvKillAll penv ps) (eraseAllVar al ps) b)
-      (elideCtorCode P blocked penv al k)
-  | .jmp j as => .jmp j (substVarArgs al as)
-  | .case s alts d =>
-    let s' := al.getD s s
-    .case s' (elideCtorAlts P s s' blocked penv al alts) (elideCtorOpt P blocked penv al d)
-  | .ret a => .ret (substVarArg al a)
-  | .tcall g as => .tcall g (substVarArgs al as)
-  | .trap => .trap
-
-def elideCtorAlts (P : Program) (s s' : Var) (blocked : Src.NatSet) (penv : ProjEnv)
-    (al : Src.NatMap Var) : List Alt → List Alt
-  | [] => []
-  | .mk k b :: rest =>
-    let (blocked', penv') :=
-      if isFbipReuseArm P s k b then (blocked.insert s', penvKill penv s')
-      else (blocked, penv)
-    .mk k (elideCtorCode P blocked' penv' al b) :: elideCtorAlts P s s' blocked penv al rest
-
-def elideCtorOpt (P : Program) (blocked : Src.NatSet) (penv : ProjEnv) (al : Src.NatMap Var) :
-    Option Code → Option Code
-  | none => none
-  | some c => some (elideCtorCode P blocked penv al c)
-end
-
-def elideCtorFun (P : Program) (fd : Fun) : Fun :=
-  { fd with body := elideCtorCode P .leaf [] .leaf fd.body }
-
-/-- Run constructor reconstruction elision over `P` whenever `allCtorsCanonical P` holds. -/
-def elideCtorProg (P : Program) : Program :=
-  if allCtorsCanonical P then
-    { P with funs := P.funs.map (elideCtorFun P) }
-  else P
 
 /-! ## Non-recursive join-point constructor parameter unpacking (`unpackJpProg`) -/
 
@@ -884,9 +543,10 @@ def dropDeadCtorProg (P : Program) : Program :=
 def unpackJpProg (P : Program) : Program :=
   dropDeadCtorProg (unpackJpStep (unpackJpStep (unpackJpStep P)))
 
-/-- Run `SpecInline` (known-ctor dispatch reduction, join-point constructor parameter unpacking,
-dead pure binding cleanup, and constructor reconstruction elision) over all functions of `P`. -/
+
+/-- Run `SpecInline` (join-point constructor parameter unpacking and dead constructor cleanup)
+over all functions of `P`. -/
 def run (P : Program) : Program :=
-  elideCtorProg (unpackJpProg (simpProg P))
+  unpackJpProg P
 
 end IxCC.Own.Plain.SpecInline
