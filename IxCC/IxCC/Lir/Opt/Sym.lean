@@ -445,6 +445,13 @@ def stripLowMask (k : Word) : SymExpr → SymExpr
       if SymExpr.cmp b' a' == .lt then .bin .and .w64 b' a' else .bin .and .w64 a' b'
   | e => e
 
+/-- Whether `a` is a zero-extending narrow load or narrow-width binary op whose output bits are
+unconditionally contained in 64-bit mask `k` (so `a &&& k = a`). -/
+def isNarrowMaskedBy (a : SymExpr) (k : Word) : Bool :=
+  match a with
+  | .load _ bw .zero _ | .bin _ bw _ _ => bw != .w64 && (bw.mask &&& k) == bw.mask
+  | _ => false
+
 /-- Single-step normalizer for `.bin o w a b` on already ordered, normalized operands `a, b`. -/
 def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
   -- Constant folding
@@ -481,7 +488,7 @@ def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
         match a, b with
         | _, .imm 0 => .imm 0
         | a, .imm k =>
-            if w == .w64 && k == w.mask then a
+            if w == .w64 && (k == w.mask || isNarrowMaskedBy a k) then a
             else if w == .w64 && k == 0xffffffff then
               match matchRotateMasked32 a with
               | some (x, r) => .bin .ror .w32 x (.imm r)
@@ -1423,7 +1430,7 @@ def condFromFacts (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) : 
 
 /-- Refine an upper bound `hi0` for `e` using 1-step `e < m` / `e ≤ m` facts where
 `directRangeOf facts m` provides an upper bound. -/
-def transHiOf (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
+def transHiOfCore (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
   facts.foldl (init := hi0) fun acc f =>
     if f.width != .w64 then acc
     else
@@ -1444,6 +1451,18 @@ def transHiOf (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
       | .ule, false => if f.rhs == e then chk true f.lhs else acc
       | .ult, false => if f.rhs == e then chk false f.lhs else acc
       | _, _ => acc
+
+def transHiOf (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
+  let base := match e with
+    | .bin .add .w64 x (.imm k) =>
+        let hx := transHiOfCore facts x (rangeOf facts x).hi
+        if k == UInt64.ofNat (2 ^ 64 - 1) && parityOf facts x == .odd then
+          min hi0 (hx - 1)
+        else if hx + k.toNat < 2 ^ 64 then
+          min hi0 (hx + k.toNat)
+        else hi0
+    | _ => hi0
+  transHiOfCore facts e base
 
 /-- Decide whether `o.eval a b` is guaranteed not to overflow (`some false`) from `facts`. -/
 def ovfFromFacts (facts : List PFact) (o : Ovf) (a b : SymExpr) : Option Bool :=

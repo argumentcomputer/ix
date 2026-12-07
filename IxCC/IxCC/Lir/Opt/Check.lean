@@ -94,12 +94,76 @@ def asUlePair (f : PFact) : Option (SymExpr × SymExpr) :=
   | .uge, true | .ult, false => some (f.rhs, f.lhs)
   | _, _ => none
 
-/-- Whether `lo < hi` (unsigned 64-bit) follows via 1-hop transitivity or tagged-to-raw shift
-monotonicity from `facts`:
+/-- Mask upper bound of a narrow-width binary op or zero-extending narrow load (`.w8`/`.w16`/`.w32`). -/
+def narrowMask? : SymExpr → Option Word
+  | .bin _ bw _ _ => if bw != .w64 then some bw.mask else none
+  | .load _ bw .zero _ => if bw != .w64 then some bw.mask else none
+  | _ => none
+
+/-- Whether `e` is a narrow-width binary op or zero-extending narrow load whose output is always `≤ k`. -/
+def narrowBinLe (e : SymExpr) (k : Word) : Bool :=
+  match narrowMask? e with
+  | some m => decide (m.toNat ≤ k.toNat)
+  | none => false
+
+/-- Decompose an offset-indexed sum `a + b` or `(a + b) + k` into `(a, b, k)`. -/
+def splitAdd2 : SymExpr → Option (SymExpr × SymExpr × Word)
+  | .bin .add .w64 (.bin .add .w64 a b) (.imm k) => some (a, b, k)
+  | .bin .add .w64 _ (.imm _) => none
+  | .bin .add .w64 a b => some (a, b, 0)
+  | _ => none
+
+/-- Whether `a + b + k` cannot underflow modulo `2^64` (small non-negative `k ≤ 4`, or small
+negative offset `neg = 2^64 - k ≤ 4` dominated by `a + b`). -/
+def offsetNoUnderflow (facts : List PFact) (a b : SymExpr) (k : Word) : Bool :=
+  if k.toNat ≤ 4 then true
+  else
+    let neg := 2 ^ 64 - k.toNat
+    neg ≤ 4 &&
+    ((neg == 1 && (parityOf facts a == .odd || parityOf facts b == .odd)) ||
+     (let ra := rangeOf facts a; let rb := rangeOf facts b
+      ra.lo ≤ ra.hi && rb.lo ≤ rb.hi && neg ≤ ra.lo + rb.lo))
+
+/-- Offset-indexed unsigned transitivity: for `loRaw = a + b + k`, proves `loRaw < hi` (when
+`shr1 = false`) or `(loRaw >>> 1) < hi` (when `shr1 = true` and `loRaw` is odd) from `x < lim`,
+`off < 2^58`, `lim < 2^58`, and `off + lim + k ≤ hi` (or its tagged-to-raw bound). -/
+def ultOffsetCore (facts : List PFact) (loRaw a b : SymExpr) (k : Word) (hi : SymExpr)
+    (shr1 : Bool) : Bool :=
+  if shr1 && parityOf facts loRaw != .odd then false
+  else
+    let lim58 : SymExpr := .imm (UInt64.ofNat (2 ^ 58))
+    let tryPair (off x : SymExpr) (k' : Word) : Bool :=
+      offsetNoUnderflow facts off x k' &&
+      condFromFacts facts .ult .w64 off lim58 == some true &&
+      facts.any fun f =>
+        match asUltPair f with
+        | some (x', lim) =>
+            x' == x &&
+            condFromFacts facts .ult .w64 lim lim58 == some true &&
+            let hiLim := mkAdd64 (mkAdd64 off lim) (.imm k')
+            if !shr1 then
+              condFromFacts facts .ule .w64 hiLim hi == some true
+            else
+              condFromFacts facts .ule .w64 (mkBin .shr .w64 hiLim (.imm 1)) hi == some true ||
+              condFromFacts facts .ule .w64 hiLim (mkAdd64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)) == some true
+        | none => false
+    let tryBoth (off x : SymExpr) : Bool :=
+      tryPair off x k ||
+      tryPair off (mkAdd64 x (.imm 1)) (k - 1) ||
+      tryPair off (mkAdd64 x (.imm 2)) (k - 2)
+    tryBoth a b || tryBoth b a
+
+/-- Whether `lo < hi` (unsigned 64-bit) follows via 1-hop transitivity, narrow-width bounds,
+offset-indexed transitivity, or tagged-to-raw shift monotonicity from `facts`:
 - `lo < m ∧ m ≤ hi` or `lo ≤ m ∧ m < hi`
+- narrow op/load `lo ≤ m < hi`
 - `(x >>> 1) < hi` from `x < m ∧ (odd x ∨ even m) ∧ (m >>> 1) ≤ hi`
-- `(x >>> 1) < hi` from `x ≤ m ∧ (m >>> 1) < hi` -/
+- `(x >>> 1) < hi` from `x ≤ m ∧ (m >>> 1) < hi`
+- offset-indexed `off + x + k < hi` and `((off + x + k) >>> 1) < hi` -/
 def ultTrans (facts : List PFact) (lo hi : SymExpr) : Bool :=
+  (match narrowMask? lo with
+   | some m => condFromFacts facts .ult .w64 (.imm m) hi == some true
+   | none => false) ||
   facts.any (fun f =>
     match asUltPair f with
     | some (x, m) =>
@@ -111,8 +175,14 @@ def ultTrans (facts : List PFact) (lo hi : SymExpr) : Bool :=
             (x == lo && condFromFacts facts .ult .w64 m hi == some true) ||
             (m == hi && condFromFacts facts .ult .w64 lo x == some true)
         | none => false) ||
+  (match splitAdd2 lo with
+   | some (a, b, k) => ultOffsetCore facts lo a b k hi false
+   | none => false) ||
   match lo with
   | .bin .shr .w64 x (.imm 1) =>
+      (match splitAdd2 x with
+       | some (a, b, k) => ultOffsetCore facts x a b k hi true
+       | none => false) ||
       facts.any fun f =>
         match asUltPair f with
         | some (x', m) =>
@@ -127,6 +197,10 @@ def ultTrans (facts : List PFact) (lo hi : SymExpr) : Bool :=
                 condFromFacts facts .ult .w64 (mkBin .shr .w64 m (.imm 1)) hi == some true
             | none => false
   | .bin .add .w64 x (.imm kw) =>
+      let neg := 2 ^ 64 - kw.toNat
+      (1 ≤ neg && neg ≤ 4 &&
+       (let rx := rangeOf facts x; rx.lo ≤ rx.hi && neg ≤ rx.lo) &&
+       condFromFacts facts .ule .w64 x hi == some true) ||
       let prev := mkAdd64 x (.imm (kw - 2))
       facts.any fun f =>
         match asUltPair f with
@@ -135,13 +209,6 @@ def ultTrans (facts : List PFact) (lo hi : SymExpr) : Bool :=
             condFromFacts facts .ult .w64 m (.imm (UInt64.ofNat (2 ^ 58))) == some true &&
             condFromFacts facts .ult .w64 (mkAdd64 m (.imm 1)) hi == some true
         | none => false
-  | _ => false
-
-/-- Whether `e` is a narrow-width binary op (`.w8`/`.w16`/`.w32`) whose zero-extended output is
-always `≤ k`. -/
-def narrowBinLe (e : SymExpr) (k : Word) : Bool :=
-  match e with
-  | .bin _ bw _ _ => bw != .w64 && decide (bw.mask.toNat ≤ k.toNat)
   | _ => false
 
 /-- Check `ultTrans` on `(lo, hi)` first, falling back to `normFacts` only when `facts` is
@@ -207,28 +274,33 @@ def diffBaseDisjoint (facts : List PFact) (w1 : Width) (b1 : SymExpr) (d1 : Nat)
       let diff := mkBin .sub .w64 b1 base2
       condFromFactsEx facts .ule .w64 diff hi24 == some true &&
       condFromFactsEx facts .uge .w64 diff (.imm (UInt64.ofNat (d2 + w2.bytes))) == some true
+    let unscaleIdx : SymExpr → SymExpr × Nat
+      | .bin .shl .w64 x (.imm s) => (x, (s &&& 63).toNat)
+      | e => (e, 0)
     let checkScaled (base2 idx : SymExpr) : Bool :=
-      match idx with
-      | .bin .shl .w64 x (.imm s) =>
-          let sh := (s &&& 63).toNat
-          if !(sh ≤ 3 && w2.bytes ≤ 2 ^ sh) then false
-          else
-            let diff := mkBin .sub .w64 b1 base2
-            condFromFactsEx facts .ule .w64 diff hi24 == some true &&
-            facts.any fun f =>
-              match asUlePair f with
-              | some (endOff, diff') =>
-                  diff' == diff &&
+      let (x, sh) := unscaleIdx idx
+      if !(sh ≤ 3 && w2.bytes ≤ 2 ^ sh) then false
+      else
+        let diff := mkBin .sub .w64 b1 base2
+        condFromFactsEx facts .ule .w64 diff hi24 == some true &&
+        facts.any fun f =>
+          match asUlePair f with
+          | some (endOff, diff') =>
+              diff' == diff &&
+              match endOff with
+              | .imm eW =>
+                  d2 ≤ eW.toNat && eW.toNat < 2 ^ 60 &&
+                  let limC := (eW.toNat - d2) / 2 ^ sh
+                  limC < 2 ^ 58 &&
+                  condFromFactsEx facts .ult .w64 x (.imm (UInt64.ofNat limC)) == some true
+              | _ =>
                   let (eb, ed) := splitAddrOff endOff
                   ed ≥ d2 && ed < 2 ^ 60 &&
-                  match eb with
-                  | .bin .shl .w64 lim (.imm s') =>
-                      (s' &&& 63).toNat == sh &&
-                      condFromFactsEx facts .ult .w64 lim lim58 == some true &&
-                      condFromFactsEx facts .ult .w64 x lim == some true
-                  | _ => false
-              | none => false
-      | _ => false
+                  let (lim, sh') := unscaleIdx eb
+                  sh' == sh &&
+                  condFromFactsEx facts .ult .w64 lim lim58 == some true &&
+                  condFromFactsEx facts .ult .w64 x lim == some true
+          | none => false
     checkConst b2 ||
     match b2 with
     | .bin .add .w64 x y => checkScaled x y || checkScaled y x
@@ -2306,7 +2378,11 @@ private def inferEdgeTarget (F G : Func) (loopHdrsF loopHdrsG : Src.NatSet) (dom
             !b.body.any (fun | .store .. | .call .. => true | _ => false) &&
             match b.term with
             | .jump e'' =>
-                e''.target > e2.target ||
+                (e''.target > e2.target &&
+                  !(match G.blocks[e''.target]? with
+                    | some nb => !loopHdrsG.contains e''.target &&
+                        nb.body.any (fun | .assign _ (.load ..) | .store .. | .call .. => true | _ => false)
+                    | none => false)) ||
                 (b.params.isEmpty && b.body.isEmpty && loopHdrsG.contains e''.target)
             | .br _ _ _ _ t f =>
                 (isFailEdge G f && t.target > e2.target) ||

@@ -43,15 +43,27 @@ def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
   else
     let plG := inferFuncPlan F G
     if checkFuncWithPlan F G plG then (G, some plG)
-    else if F1 != G then
-      let pl1 := inferFuncPlan F F1
-      if checkFuncWithPlan F F1 pl1 then (F1, some pl1)
+    else
+      let F2p := licmPureFunc F1
+      let Gp := hoistLargeConstsFunc (gvnFunc F2p)
+      if Gp != G && Gp != F && Gp != F1 then
+        let plP := inferFuncPlan F Gp
+        if checkFuncWithPlan F Gp plP then (Gp, some plP)
+        else
+          let pl1 := inferFuncPlan F F1
+          if F1 != F && checkFuncWithPlan F F1 pl1 then (F1, some pl1)
+          else
+            let P := pruneUnreachable F
+            if P == F then (F, none) else (P, some (inferFuncPlan F P))
+      else if F1 != G then
+        let pl1 := inferFuncPlan F F1
+        if checkFuncWithPlan F F1 pl1 then (F1, some pl1)
+        else
+          let P := pruneUnreachable F
+          if P == F then (F, none) else (P, some (inferFuncPlan F P))
       else
         let P := pruneUnreachable F
         if P == F then (F, none) else (P, some (inferFuncPlan F P))
-    else
-      let P := pruneUnreachable F
-      if P == F then (F, none) else (P, some (inferFuncPlan F P))
 
 /-- Untrusted optimization pipeline on a single function:
 1. GVN/CSE + algebraic simplification + div strength reduction + branch/brOvf fold +

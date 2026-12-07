@@ -1497,6 +1497,25 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
             match candArr? with
             | none => none
             | some (arr, arrGuard, bLoad) =>
+                -- Defer multi-array writing loops to `TagUnswitch` + `GuardPeel`/`peelAndBceFastLoops`,
+                -- which version all arrays together with base-disjointness guards (`ringGapDisjoint`/
+                -- `diffBaseDisjoint`). Half-peeling one array here without disjointness guards leaves
+                -- other arrays' `[arr + 8]` reloads and bounds checks inside the loop and starves
+                -- `TagUnswitch`/`GuardPeel`.
+                let loopStoresArr : Bool := loopList.any fun b =>
+                  match F.blocks[b]? with
+                  | some blk => blk.body.any fun
+                      | .store _ m _ => m.base == some (.v arr)
+                      | _ => false
+                  | none => false
+                let loopLoadsOtherHdr : Bool := loopList.any fun b =>
+                  match F.blocks[b]? with
+                  | some blk => blk.body.any fun
+                      | .assign _ (.load .w64 .zero { base := some (.v a), index := none, disp := 8 }) => a != arr
+                      | _ => false
+                  | none => false
+                if loopStoresArr && loopLoadsOtherHdr then none
+                else
                 -- Fold `br tnz/tz arr, 1` inside `loopList` and find reachable loop blocks `peelList`
                 let foldedEdges (b : Label) : List Edge :=
                   match F.blocks[b]? with
@@ -2166,10 +2185,9 @@ can version a second array if needed without inflating intermediate block counts
 def hoistDiamondBceFunc (F : Func) : Func :=
   ((hoistDiamondBceOnce F).orElse fun _ => hoistBrDiamondBceOnce F).getD F
 
-/-- Run LICM across all natural loops of `F` (innermost first, by descending header index),
-followed by 1-iteration array-loop peeling, 2-way preheader BCE loop versioning,
-straight-line constant-index BCE hoisting, and entry diamond-BCE versioning. -/
-def licmFunc (F : Func) : Func :=
+/-- Pure natural-loop LICM across all loops of `F` (invariant block-param substitution, pure
+loop-invariant hoisting, and invariant `.fail` guard hoisting, without peeling or BCE cloning). -/
+def licmPureFunc (F : Func) : Func :=
   let n := F.blocks.size
   if n ≤ 1 then F
   else
@@ -2177,14 +2195,21 @@ def licmFunc (F : Func) : Func :=
     let preds := F.preds
     let headers := ((List.range n).filter fun h =>
       h > 0 && (preds[h]!).any fun b => Lir.Func.dominates doms h b).reverse
-    -- Process one header at a time, remapping remaining header labels cleanly
     let rec go : Nat → List Label → Func → Func
       | 0, _, cur => cur
       | _, [], cur => cur
       | fuel + 1, h :: rest, cur =>
           let (cur', remap) := optimizeLoop cur h
           go fuel (rest.map remap) cur'
-    let F1 := go (headers.length + 1) headers F
+    go (headers.length + 1) headers F
+
+/-- Run LICM across all natural loops of `F` (innermost first, by descending header index),
+followed by 1-iteration array-loop peeling, 2-way preheader BCE loop versioning,
+straight-line constant-index BCE hoisting, and entry diamond-BCE versioning. -/
+def licmFunc (F : Func) : Func :=
+  if F.blocks.size ≤ 1 then F
+  else
+    let F1 := licmPureFunc F
     let F2 := peelArrayLoops F1
     let F3 := bceVersionLoops F2
     let F4 := hoistConstBceFunc F3

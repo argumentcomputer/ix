@@ -277,6 +277,12 @@ private def simplifyBinRhs (sc : GvnScope) (sg : SegOpt) (o : BinOp) (w : Width)
       | .and =>
           match a, b with
           | _, .imm 0 => .arg (.imm 0)
+          | .v r, .imm k =>
+              if w == .w64 && (k == w.mask ||
+                 ((k == 0xff || k == 0xffff || k == 0xffffffff) &&
+                  condFromFactsEx sc.facts .ule .w64 (symOf sc r) (.imm k) == some true)) then
+                .arg (.v r)
+              else .bin .and w (.v r) (.imm k)
           | a, .imm k => if w == .w64 && k == w.mask then .arg a else .bin .and w a (.imm k)
           | _, _ => if w == .w64 && a == b then .arg a else .bin .and w a b
       | .or =>

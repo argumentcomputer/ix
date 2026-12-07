@@ -251,10 +251,10 @@ def run : IO Unit := do
   need qL.wellFormed "the unswitched long loop is well formed"
   need (Lir.Opt.check pL qL) "Lir.Opt.check accepts the unswitched long loop"
   need (evalDigests pL inputs == evalDigests qL inputs) "Lir.eval agrees on the long loop"
-  let pXL := longArrayLoop 70
+  let pXL := longArrayLoop 100
   need pXL.wellFormed "the very long loop is well formed"
   need (TagUnswitch.unswitchProgram pXL == pXL) "a loop over the hot-block cap is unchanged"
-  IO.println "  [ok] a 44-block loop is unswitched (validator accepts, eval parity); a 74-block loop is left unchanged"
+  IO.println "  [ok] a 44-block loop is unswitched (validator accepts, eval parity); a 104-block loop is left unchanged"
   -- 5. straight-line entry pointer-tag + base-disjointness unswitching + negative control
   let pS := straightLineArrays
   need pS.wellFormed "straight-line entry source is well formed"
@@ -322,5 +322,201 @@ def run : IO Unit := do
   need (aInputs.all fun args => evalWith p3A args == evalWith q3A args)
     "3-array loop Lir.eval parity on distinct, aliased, 0-trip, 1-trip, and empty inputs"
   IO.println s!"  [ok] 3-array limb loop: {p3A.funcs[0]!.blocks.size} → {g3A.blocks.size} blocks, fast loop has 0 hdr loads/0 traps/0 tag checks, validator accepts, eval parity"
+  let hasCleanLoop (G : Func) : Bool :=
+    (TagUnswitch.loopHeaders G).any fun h =>
+      let doms := G.dominators
+      let preds := G.preds
+      let backs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+      let lnodes := Lir.Opt.naturalLoopNodes G.blocks.size preds h backs
+      let lblks := (lnodes.toList.map Prod.fst).filterMap fun b => G.blocks[b]?
+      let hasHdr := lblks.any fun blk => blk.body.any fun
+        | .assign _ (.load .w64 .zero { base := some (.v _), index := none, disp := 8 }) => true
+        | _ => false
+      let hasTrap := lblks.any fun blk => match blk.term with | .trap => true | _ => false
+      let hasTag := lblks.any fun blk => (TagUnswitch.tagTest? blk.term).isSome
+      let hasOvf := lblks.any fun blk => match blk.term with | .brOvf .. => true | _ => false
+      !hasHdr && !hasTrap && !hasTag && !hasOvf
+  -- 7. Two-ByteArray loop (`scale = .one`, `diffBaseDisjoint` sh=0)
+  let mkProgNoCrit (f : Func) : Program := mkProg f.splitCriticalEdges
+  let byteXorLoop : Program := mkProgNoCrit
+    { name := "byte_xor", params := [0, 1, 2], results := 1, blocks := #[
+      -- v0=dst, v1=src, v2=initI (odd), lim=9 (4 bytes)
+      { term := .br .tnz .w64 (.v 2) (.imm 1) ⟨2, []⟩ ⟨1, []⟩ },
+      { term := .ret [.v 0] },
+      { term := .jump ⟨3, [.v 2]⟩ },
+      { params := [3], term := .br .ult .w64 (.v 3) (.imm 9) ⟨5, []⟩ ⟨4, []⟩ },
+      { term := .ret [.v 0] },
+      { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨6, []⟩ ⟨7, []⟩ },
+      { term := .trap, cold := true },
+      { body := #[
+          .assign 4 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+          .assign 5 (.addr { base := some (.v 4), index := some (4, .one), disp := 1 })]
+        term := .br .uge .w64 (.v 3) (.v 5) ⟨6, []⟩ ⟨8, []⟩ },
+      { body := #[
+          .assign 6 (.bin .shr .w64 (.v 3) (.imm 1)),
+          .assign 7 (.load .w8 .zero { base := some (.v 0), index := some (6, .one), disp := 24 })]
+        term := .br .tnz .w64 (.v 1) (.imm 1) ⟨6, []⟩ ⟨9, []⟩ },
+      { body := #[
+          .assign 8 (.load .w64 .zero { base := some (.v 1), disp := 8 }),
+          .assign 9 (.addr { base := some (.v 8), index := some (8, .one), disp := 1 })]
+        term := .br .ult .w64 (.v 3) (.v 9) ⟨10, []⟩ ⟨6, []⟩ },
+      { body := #[
+          .assign 10 (.load .w8 .zero { base := some (.v 1), index := some (6, .one), disp := 24 }),
+          .assign 11 (.bin .xor .w8 (.v 7) (.v 10)),
+          .assign 12 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+        term := .br .uge .w64 (.v 6) (.v 12) ⟨6, []⟩ ⟨11, []⟩ },
+      { body := #[
+          .store .w8 { base := some (.v 0), index := some (6, .one), disp := 24 } (.v 11),
+          .assign 13 (.bin .add .w64 (.v 3) (.imm 2))]
+        term := .jump ⟨3, [.v 13]⟩ }] }
+  need byteXorLoop.wellFormed s!"byte_xor source well formed ({byteXorLoop.check})"
+  let qByte := TagUnswitch.unswitchProgram byteXorLoop
+  need qByte.wellFormed s!"byte_xor opt well formed ({qByte.check})"
+  need (Lir.Opt.check byteXorLoop qByte) "Lir.Opt.check accepts 2-ByteArray peeled+BCE loop"
+  need (hasCleanLoop qByte.funcs[0]!) "2-ByteArray fast loop has 0 hdr loads/0 traps/0 tag checks"
+  let bInputs : List (List Word) := [[a0, a1, 1], [a0, a0, 1], [a0, a1, 7], [a0, a1, 9], [1, a1, 1]]
+  need (bInputs.all fun args => evalWith byteXorLoop args == evalWith qByte args)
+    "2-ByteArray loop eval parity on distinct, aliased, 1-trip, 0-trip, empty"
+  IO.println "  [ok] 2-ByteArray loop: diffBaseDisjoint sh=0 + peelAndBceFastLoops, 0 hdr loads/0 traps, eval parity"
+  -- 8. Header-loaded limit + offset-indexed limb loop (`dst[off + i] += src[i]`, `addMul1In` shape)
+  let offsetAddMulLoop : Program := mkProgNoCrit
+    { name := "offset_addmul", params := [0, 1, 2, 3, 4], results := 1, blocks := #[
+      -- v0=dst, v1=off (odd), v2=src, v3=initI (odd), v4=carry
+      { term := .br .tnz .w64 (.v 3) (.imm 1) ⟨2, []⟩ ⟨1, []⟩ },
+      { term := .ret [.v 0] },
+      { term := .jump ⟨3, [.v 3, .v 4]⟩ },
+      -- b3 (header): load [src+8], check iv < 2*src.len + 1
+      { params := [5, 6]
+        term := .br .tnz .w64 (.v 2) (.imm 1) ⟨4, []⟩ ⟨5, []⟩ },
+      { term := .ret [.v 0] },
+      { body := #[
+          .assign 7 (.load .w64 .zero { base := some (.v 2), disp := 8 }),
+          .assign 8 (.addr { base := some (.v 7), index := some (7, .one), disp := 1 })]
+        term := .br .ult .w64 (.v 5) (.v 8) ⟨6, []⟩ ⟨4, []⟩ },
+      -- b6: dstIdx = off + (iv - 1)
+      { body := #[.assign 9 (.bin .sub .w64 (.v 5) (.imm 1))]
+        term := .brOvf .addC 10 (.v 1) (.v 9) ⟨8, []⟩ ⟨7, []⟩ },
+      { term := .fail .natOverflow, cold := true },
+      -- b8: check dst tag & dstIdx < 2*dst.len + 1 & (dstIdx >>> 1) < dst.len
+      { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨4, []⟩ ⟨9, []⟩ },
+      { body := #[
+          .assign 11 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+          .assign 12 (.addr { base := some (.v 11), index := some (11, .one), disp := 1 })]
+        term := .br .ult .w64 (.v 10) (.v 12) ⟨10, []⟩ ⟨4, []⟩ },
+      { body := #[.assign 13 (.bin .shr .w64 (.v 10) (.imm 1))]
+        term := .br .uge .w64 (.v 13) (.v 11) ⟨11, []⟩ ⟨12, []⟩ },
+      { term := .trap, cold := true },
+      { body := #[
+          .assign 14 (.bin .shr .w64 (.v 5) (.imm 1)),
+          .assign 15 (.load .w64 .zero { base := some (.v 0), index := some (13, .eight), disp := 24 }),
+          .assign 16 (.load .w64 .zero { base := some (.v 2), index := some (14, .eight), disp := 24 }),
+          .limb 17 18 (.addCarry64 (.v 15) (.v 16) (.v 6)),
+          .store .w64 { base := some (.v 0), index := some (13, .eight), disp := 24 } (.v 17),
+          .assign 19 (.bin .add .w64 (.v 5) (.imm 2))]
+        term := .jump ⟨3, [.v 19, .v 18]⟩ }] }
+  need offsetAddMulLoop.wellFormed s!"offset_addmul source well formed ({offsetAddMulLoop.check})"
+  let qOff := TagUnswitch.unswitchProgram offsetAddMulLoop
+  need qOff.wellFormed s!"offset_addmul opt well formed ({qOff.check})"
+  need (Lir.Opt.check offsetAddMulLoop qOff) "Lir.Opt.check accepts offset-indexed header-limit loop"
+  need (hasCleanLoop qOff.funcs[0]!) "offset-indexed fast loop has 0 hdr loads/0 traps/0 tag checks/0 brOvf"
+  let mOff : X86.Memory :=
+    let m0 := w64 (w64 m3A (a0 + 8) 6) (a1 + 8) 3
+    w64 (w64 m0 (a0 + 24) 100) (a0 + 32) 200
+  let evalOff (p : Program) (args : List Word) :=
+    digest (Lir.eval p 4000 args mOff IxCCTests.Lir.Region.ctx)
+  let oInputs : List (List Word) :=
+    [[a0, 3, a1, 1, 0], [a0, 1, a1, 1, 0], [a0, 7, a1, 1, 0],
+     [a0, 3, a0, 1, 0], [1, 3, a1, 1, 0], [a0, 2, a1, 1, 0]]
+  need (oInputs.all fun args => evalOff offsetAddMulLoop args == evalOff qOff args)
+    "offset-indexed loop eval parity on in-bounds, OOB, aliased, empty, even-off"
+  IO.println "  [ok] offset-indexed + header-loaded limit loop: 0 hdr loads/0 traps/0 tag checks/0 brOvf, eval parity"
+  -- 9. Constant-offset multi-store loop (`unswitchCore` disjGuards + narrow `load.8 & 255` elision)
+  let constDisjRoundLoop : Program := mkProgNoCrit
+    { name := "const_disj_round", params := [0, 1, 2], results := 1, blocks := #[
+      { term := .br .tnz .w64 (.v 2) (.imm 1) ⟨2, []⟩ ⟨1, []⟩ },
+      { term := .ret [.v 0] },
+      { term := .jump ⟨3, [.imm 1]⟩ },
+      { params := [3], term := .br .ult .w64 (.v 3) (.v 2) ⟨5, []⟩ ⟨4, []⟩ },
+      { term := .ret [.v 0] },
+      { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨6, []⟩ ⟨7, []⟩ },
+      { term := .trap, cold := true },
+      { body := #[.assign 4 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+        term := .br .uge .w64 (.imm 1) (.v 4) ⟨6, []⟩ ⟨8, []⟩ },
+      { term := .br .tnz .w64 (.v 1) (.imm 1) ⟨6, []⟩ ⟨9, []⟩ },
+      { body := #[.assign 5 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+        term := .br .uge .w64 (.imm 0) (.v 5) ⟨6, []⟩ ⟨10, []⟩ },
+      { body := #[
+          .assign 6 (.load .w8 .zero { base := some (.v 1), disp := 24 }),
+          .assign 7 (.bin .and .w64 (.v 6) (.imm 255)),
+          .store .w8 { base := some (.v 0), disp := 24 } (.v 7),
+          .assign 8 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+        term := .br .uge .w64 (.imm 1) (.v 8) ⟨6, []⟩ ⟨11, []⟩ },
+      { body := #[
+          .assign 9 (.load .w8 .zero { base := some (.v 1), disp := 25 }),
+          .assign 10 (.bin .and .w64 (.v 9) (.imm 255)),
+          .assign 11 (.bin .xor .w64 (.v 7) (.v 10)),
+          .store .w8 { base := some (.v 0), disp := 25 } (.v 11),
+          .assign 12 (.bin .add .w64 (.v 3) (.imm 2))]
+        term := .jump ⟨3, [.v 12]⟩ }] }
+  need constDisjRoundLoop.wellFormed s!"const_disj_round source well formed ({constDisjRoundLoop.check})"
+  let qConstU := TagUnswitch.unswitchProgram constDisjRoundLoop
+  need qConstU.wellFormed s!"const_disj_round unswitch well formed ({qConstU.check})"
+  need (Lir.Opt.check constDisjRoundLoop qConstU) "Lir.Opt.check accepts const-offset disjGuards + mask-elim loop"
+  let qConst := Lir.Opt.run constDisjRoundLoop
+  need qConst.wellFormed s!"const_disj_round opt well formed ({qConst.check})"
+  let hasReducedConstLoop (G : Func) : Bool :=
+    let doms := G.dominators
+    let preds := G.preds
+    (TagUnswitch.loopHeaders G).any fun h =>
+      let backs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+      let lnodes := Lir.Opt.naturalLoopNodes G.blocks.size preds h backs
+      let lblks := (lnodes.toList.map Prod.fst).filterMap fun b => G.blocks[b]?
+      let hdrCount := lblks.foldl (init := 0) fun acc blk =>
+        acc + blk.body.foldl (init := 0) (fun n s => match s with
+          | .assign _ (.load .w64 .zero { base := some (.v _), index := none, disp := 8 }) => n + 1
+          | _ => n)
+      let hasMask255 := lblks.any fun blk => blk.body.any fun
+        | .assign _ (.bin .and .w64 _ (.imm 255)) => true
+        | _ => false
+      hdrCount ≤ 2 && !hasMask255
+  need (hasReducedConstLoop qConstU.funcs[0]! && hasReducedConstLoop qConst.funcs[0]!)
+    "const-offset fast loop eliminates second src header reload and `& 255` masks"
+  let cInputs : List (List Word) := [[a0, a1, 5], [a0, a0, 5], [1, a1, 5], [a0, a1, 1]]
+  need (cInputs.all fun args => evalWith constDisjRoundLoop args == evalWith qConst args)
+    "const-offset disjGuards loop eval parity on distinct, aliased, empty, 0-trip"
+  IO.println "  [ok] const-offset disjGuards + narrow load `& 255` elision, eval parity"
+  -- 10. Multi-array writing loop with invariant array block params (`licmPureFunc` + `Licm` defer + `TagUnswitch`)
+  let invParamLoop : Program := mkProgNoCrit
+    { name := "inv_param_loop", params := [0, 1, 2], results := 1, blocks := #[
+      { term := .br .tnz .w64 (.v 2) (.imm 1) ⟨2, []⟩ ⟨1, []⟩ },
+      { term := .ret [.v 0] },
+      { term := .jump ⟨3, [.v 0, .v 1, .v 2]⟩ },
+      { params := [3, 4, 5], term := .br .tnz .w64 (.v 4) (.imm 1) ⟨4, []⟩ ⟨5, []⟩ },
+      { term := .ret [.v 3] },
+      { body := #[
+          .assign 6 (.load .w64 .zero { base := some (.v 4), disp := 8 }),
+          .assign 7 (.addr { base := some (.v 6), index := some (6, .one), disp := 1 })]
+        term := .br .ult .w64 (.v 5) (.v 7) ⟨6, []⟩ ⟨4, []⟩ },
+      { term := .br .tnz .w64 (.v 3) (.imm 1) ⟨7, []⟩ ⟨8, []⟩ },
+      { term := .trap, cold := true },
+      { body := #[
+          .assign 8 (.load .w64 .zero { base := some (.v 3), disp := 8 }),
+          .assign 9 (.bin .shr .w64 (.v 5) (.imm 1))]
+        term := .br .uge .w64 (.v 9) (.v 8) ⟨7, []⟩ ⟨9, []⟩ },
+      { body := #[
+          .assign 10 (.load .w64 .zero { base := some (.v 4), index := some (9, .eight), disp := 24 }),
+          .assign 11 (.load .w64 .zero { base := some (.v 3), index := some (9, .eight), disp := 24 }),
+          .assign 12 (.bin .add .w64 (.v 10) (.v 11)),
+          .store .w64 { base := some (.v 3), index := some (9, .eight), disp := 24 } (.v 12),
+          .assign 13 (.bin .add .w64 (.v 5) (.imm 2))]
+        term := .jump ⟨3, [.v 3, .v 4, .v 13]⟩ }] }
+  need invParamLoop.wellFormed s!"inv_param_loop source well formed ({invParamLoop.check})"
+  let qInv := Lir.Opt.run invParamLoop
+  need qInv.wellFormed s!"inv_param_loop opt well formed ({qInv.check})"
+  need (hasCleanLoop qInv.funcs[0]!) "invariant-param multi-array fast loop has 0 hdr loads/0 traps/0 tag checks"
+  let iInputs : List (List Word) := [[a0, a1, 1], [a0, a0, 1], [1, a1, 1], [a0, 1, 1], [a0, a1, 9]]
+  need (iInputs.all fun args => evalWith invParamLoop args == evalWith qInv args)
+    "invariant-param multi-array loop eval parity on distinct, aliased, empty, 0-trip"
+  IO.println "  [ok] invariant-param multi-array writing loop: full Lir.Opt.run 0 hdr loads/0 traps/0 tag checks, eval parity"
 
 end IxCCTests.Lir.Opt.TagUnswitch
