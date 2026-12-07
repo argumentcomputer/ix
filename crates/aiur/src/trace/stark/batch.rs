@@ -318,6 +318,26 @@ impl VerifyingKey {
   ) -> Result<(), String> {
     verify(&self.system, self.cp.log_blowup, claims, proof)
   }
+  /// Verify a batch proof while enforcing that every active circuit's trace
+  /// `log_degree` in every shard header and shard proof is `<= max_log_degree`.
+  pub fn verify_with_log_degree_cap(
+    &self,
+    claims: &[Vec<Val>],
+    proof: &BatchProof,
+    max_log_degree: usize,
+  ) -> Result<(), String> {
+    check_batch_max_log_degree(proof, max_log_degree)?;
+    self.verify(claims, proof)
+  }
+  /// Opt-in 64.0-bit post-quantum QROM batch verifier enforcing active trace
+  /// `log_degree <= QROM64_INNER_MAX_LOG_DEGREE` (`23`) across all shards.
+  pub fn verify_qrom64(
+    &self,
+    claims: &[Vec<Val>],
+    proof: &BatchProof,
+  ) -> Result<(), String> {
+    self.verify_with_log_degree_cap(claims, proof, QROM64_INNER_MAX_LOG_DEGREE)
+  }
   /// Verify a single-shard normalized root proof (`FixedRoot` /
   /// `Backend::prove_normalized`).
   pub fn verify_normalized(
@@ -327,6 +347,70 @@ impl VerifyingKey {
   ) -> Result<(), String> {
     verify_with(&self.system, self.cp.log_blowup, claims, proof, true)
   }
+}
+
+/// Maximum active trace log-degree enforced for 64.0-bit post-quantum QROM
+/// soundness on inner Protocol `v6` pinned batches (`BatchLogDegLE 23` in
+/// `Ix.Cert.MultiStark.BatchLogDeg23`).
+pub const QROM64_INNER_MAX_LOG_DEGREE: usize = 23;
+
+/// Fail-closed check that every active circuit's `log_degree` across every
+/// shard header and shard proof in `proof` is `<= max_log_degree`.
+///
+/// Returns the maximum active `log_degree` seen on success, or an explicit
+/// error if the batch has no shards, mismatched header/proof counts, an empty
+/// `log_degrees` vector, or any active `log_degree > max_log_degree`.
+pub fn check_batch_max_log_degree(
+  proof: &BatchProof,
+  max_log_degree: usize,
+) -> Result<usize, String> {
+  if proof.preamble.headers.is_empty()
+    || proof.preamble.headers.len() != proof.proofs.len()
+  {
+    return Err(
+      "batch log_degree cap: empty or mismatched shard headers/proofs".into(),
+    );
+  }
+  let mut max_seen = 0usize;
+  for (si, (hdr, shard_proof)) in
+    proof.preamble.headers.iter().zip(&proof.proofs).enumerate()
+  {
+    if hdr.log_degrees.is_empty() {
+      return Err(format!(
+        "batch log_degree cap: shard {si} header has no active circuits"
+      ));
+    }
+    if shard_proof.log_degrees.is_empty() {
+      return Err(format!(
+        "batch log_degree cap: shard {si} proof has no active circuits"
+      ));
+    }
+    for (pos, &ld) in hdr.log_degrees.iter().enumerate() {
+      let ld_usize = usize::from(ld);
+      if ld_usize > max_log_degree {
+        return Err(format!(
+          "batch log_degree cap: shard {si} header active circuit #{pos} \
+           log_degree {ld_usize} exceeds max_log_degree cap {max_log_degree}"
+        ));
+      }
+      if ld_usize > max_seen {
+        max_seen = ld_usize;
+      }
+    }
+    for (pos, &ld) in shard_proof.log_degrees.iter().enumerate() {
+      let ld_usize = usize::from(ld);
+      if ld_usize > max_log_degree {
+        return Err(format!(
+          "batch log_degree cap: shard {si} proof active circuit #{pos} \
+           log_degree {ld_usize} exceeds max_log_degree cap {max_log_degree}"
+        ));
+      }
+      if ld_usize > max_seen {
+        max_seen = ld_usize;
+      }
+    }
+  }
+  Ok(max_seen)
 }
 
 /// Maximum number of `MEMSEG` closure pairs permitted in a batch preamble
@@ -356,7 +440,7 @@ pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
 /// (via its `MEMSEG = 16` lookup) or unsegmented (no preprocessed table,
 /// non-empty lookups, and every lookup is a `ROM = 2` pull with `3 + w`
 /// arguments for the same width `w`).
-pub(super) fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
+pub(crate) fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
   if let Some(w) = circuit_memseg_width(circuit) {
     return Some(w);
   }
@@ -395,6 +479,135 @@ pub(super) fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
     }
   }
   rom_width
+}
+
+/// Return `true` iff any node reachable from `roots` in the circuit expression
+/// DAG `nodes` is `Node::Var(col)` with `col.source == Source::Main`.
+///
+/// Iterative with a shared `visited` bitset over `nodes`, so it runs in
+/// `O(nodes.len() + roots.len())` time without recursion or stack-overflow risk.
+fn any_node_references_main(
+  nodes: &[multi_stark::graph::Node<Val>],
+  roots: impl IntoIterator<Item = usize>,
+) -> bool {
+  use multi_stark::{expr::Source as Column, graph::Node};
+  let mut visited = vec![false; nodes.len()];
+  let mut stack = Vec::new();
+  for root in roots {
+    if root < nodes.len() && !visited[root] {
+      visited[root] = true;
+      stack.push(root);
+    }
+  }
+  while let Some(idx) = stack.pop() {
+    match &nodes[idx] {
+      Node::Var(col) => {
+        if col.source == Column::Main {
+          return true;
+        }
+      },
+      Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) => {
+        for child in [a.0 as usize, b.0 as usize] {
+          if child < nodes.len() && !visited[child] {
+            visited[child] = true;
+            stack.push(child);
+          }
+        }
+      },
+      Node::Neg(a) => {
+        let child = a.0 as usize;
+        if child < nodes.len() && !visited[child] {
+          visited[child] = true;
+          stack.push(child);
+        }
+      },
+      Node::Const(_)
+      | Node::Public(_)
+      | Node::IsFirstRow
+      | Node::IsLastRow
+      | Node::IsTransition => {},
+    }
+  }
+  false
+}
+
+/// Return `true` iff `nodes[idx]` transitively references a `Column::Main`
+/// variable in the expression DAG `nodes`.
+#[cfg(test)]
+fn node_references_main(
+  nodes: &[multi_stark::graph::Node<Val>],
+  idx: usize,
+) -> bool {
+  any_node_references_main(nodes, [idx])
+}
+
+/// Return `true` iff `circuit` carries an unsegmented ROM / witness-valued
+/// preprocessed lookup that cannot be safely split across multiple shards:
+/// no `MEMSEG = 16` boundary lookup, and EITHER:
+///
+/// 1. At least one lookup whose multiplicity is `Node::Neg(_)` or
+///    `Node::Sub(Const(0), _)` with `args = [Const(ROM), Const(w), ...]` and
+///    `args.len() == w + 3` (standalone `<ROM:w>`, `WideStage.romCircuit`,
+///    `VectorRom.vectorRomCircuit`); OR
+/// 2. `circuit.preprocessed_height > 0` and at least one lookup in
+///    `circuit.graph.lookups` has an `arg` whose expression DAG transitively
+///    references a `Column::Main` variable (`WideStage.romCircuit`,
+///    `VectorRom`, `Periodic.Compact.circuit`, `Periodic.narrowCircuit`,
+///    `SingleCircuit.pack`).
+///
+/// Read-only fixed map tables (`UInt8`, `FixedIxvmKey`, etc.) only reference
+/// `Column::Main` in `lookup.multiplicity` — never in `lookup.args` — so rule
+/// (2) has zero false positives on multi-shard `IxVM` / `Aggregation` keys.
+pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
+  if circuit_memseg_width(circuit).is_some() {
+    return false;
+  }
+  use multi_stark::graph::Node;
+  for lookup in &circuit.graph.lookups {
+    let is_pull = match circuit.graph.nodes.get(lookup.multiplicity.0 as usize) {
+      Some(Node::Neg(_)) => true,
+      Some(Node::Sub(z, _)) => matches!(
+        circuit.graph.nodes.get(z.0 as usize),
+        Some(Node::Const(c)) if *c == Val::ZERO
+      ),
+      _ => false,
+    };
+    if !is_pull || lookup.args.len() < 3 {
+      continue;
+    }
+    let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
+    let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
+    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
+      continue;
+    };
+    if *c != Val::from_u64(ROM) {
+      continue;
+    }
+    let w_val = width.as_canonical_u64();
+    if usize::try_from(w_val).ok().and_then(|n| n.checked_add(3))
+      == Some(lookup.args.len())
+    {
+      return true;
+    }
+  }
+  if circuit.preprocessed_height > 0 && !circuit.graph.lookups.is_empty() {
+    let arg_roots = circuit
+      .graph
+      .lookups
+      .iter()
+      .flat_map(|lookup| lookup.args.iter().map(|id| id.0 as usize));
+    if any_node_references_main(&circuit.graph.nodes, arg_roots) {
+      return true;
+    }
+  }
+  false
+}
+
+/// Return `true` iff any circuit in `circuits` is an unsegmented `<ROM:w>` or
+/// witness-valued preprocessed circuit (`WideStage`/`VectorRom`/
+/// `Periodic.Compact`/`Periodic.narrowCircuit`/`SingleCircuit`).
+pub fn has_unsegmented_rom(circuits: &[Circuit<Val>]) -> bool {
+  circuits.iter().any(circuit_has_unsegmented_rom_pull)
 }
 
 /// Logical entry weight per row of a circuit for `MAX_BATCH_ROWS` accounting:
@@ -473,6 +686,12 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
   let headers = &preamble.headers;
   if headers.is_empty() || headers.len() > 65536 {
     return Err("invalid batch shard count".into());
+  }
+  if has_unsegmented_rom(&system.circuits) && headers.len() != 1 {
+    return Err(
+      "unsegmented ROM circuit requires a single-shard batch (headers.len() == 1)"
+        .into(),
+    );
   }
   if !headers
     .iter()
@@ -2037,6 +2256,38 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )
   }
 
+  /// Verify a batch proof while enforcing that every active circuit's trace
+  /// `log_degree` in every shard header and shard proof is `<= max_log_degree`.
+  pub fn verify_batch_with_log_degree_cap(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    proof: &BatchProof,
+    max_log_degree: usize,
+  ) -> Result<(), String> {
+    check_batch_max_log_degree(proof, max_log_degree)?;
+    self.verify_batch(entry, args, output, proof)
+  }
+
+  /// Opt-in 64.0-bit post-quantum QROM batch verifier enforcing active trace
+  /// `log_degree <= QROM64_INNER_MAX_LOG_DEGREE` (`23`) across all shards.
+  pub fn verify_batch_qrom64(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    proof: &BatchProof,
+  ) -> Result<(), String> {
+    self.verify_batch_with_log_degree_cap(
+      entry,
+      args,
+      output,
+      proof,
+      QROM64_INNER_MAX_LOG_DEGREE,
+    )
+  }
+
   /// Verify a single-shard normalized root proof (`prove_normalized`).
   pub fn verify_normalized(
     &self,
@@ -2311,5 +2562,753 @@ mod tests {
       let values: Vec<Val> = (0..len).map(Val::from_u64).collect();
       assert_eq!(copy_rows(&values), values);
     }
+  }
+
+  #[test]
+  fn check_batch_max_log_degree_qrom64_boundaries() {
+    use multi_stark::{
+      batch::{BatchPreamble, ShardInput},
+      expr::Expr,
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      p3_matrix::dense::RowMajorMatrix,
+      system::{CircuitInputs, System, SystemWitness},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    assert_eq!(QROM64_INNER_MAX_LOG_DEGREE, 23);
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+    let x = Expr::main(0);
+    let y = Expr::main(1);
+    let circuit = CircuitInputs {
+      main_width: 3,
+      constraints: vec![x.clone() * x.clone() - y.clone()],
+      lookups: vec![Lookup::pull(
+        Expr::main(2),
+        vec![Expr::constant(Val::ONE), Expr::constant(Val::ZERO), x, y],
+      )],
+      ..Default::default()
+    };
+    let (sys, pk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None)
+        .with_stage_1_pinning(true),
+      [circuit],
+    );
+    let mut rows = Val::zero_vec(3 * 8);
+    rows[0] = Val::from_u64(5);
+    rows[1] = Val::from_u64(25);
+    rows[2] = Val::ONE;
+    let claim = vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(25)];
+    let witness =
+      SystemWitness::from_stage_1(vec![RowMajorMatrix::new(rows, 3)], &sys);
+    let base = sys.prove_batch(
+      &pk,
+      vec![ShardInput { claims: vec![claim], witness }],
+      vec![],
+    );
+
+    // Real small proof passes QROM64 cap.
+    assert_eq!(
+      check_batch_max_log_degree(&base, QROM64_INNER_MAX_LOG_DEGREE).unwrap(),
+      3
+    );
+
+    // Exact boundary: ld = 23 passes the QROM64 inner cap.
+    let mut ok_23 = base.clone();
+    ok_23.preamble.headers[0].log_degrees = vec![16, 23];
+    ok_23.proofs[0].log_degrees = vec![16, 23];
+    assert_eq!(
+      check_batch_max_log_degree(&ok_23, QROM64_INNER_MAX_LOG_DEGREE).unwrap(),
+      23
+    );
+
+    // ld = 24 in shard header is rejected fail-closed.
+    let mut bad_hdr_24 = ok_23.clone();
+    bad_hdr_24.preamble.headers[0].log_degrees = vec![16, 24];
+    let err = check_batch_max_log_degree(
+      &bad_hdr_24,
+      QROM64_INNER_MAX_LOG_DEGREE,
+    )
+    .unwrap_err();
+    assert!(
+      err.contains("header active circuit #1 log_degree 24 exceeds max_log_degree cap 23"),
+      "unexpected header error: {err}"
+    );
+
+    // ld = 24 in shard proof (even if header says 23) is rejected fail-closed.
+    let mut bad_proof_24 = ok_23.clone();
+    bad_proof_24.proofs[0].log_degrees = vec![16, 24];
+    let err = check_batch_max_log_degree(
+      &bad_proof_24,
+      QROM64_INNER_MAX_LOG_DEGREE,
+    )
+    .unwrap_err();
+    assert!(
+      err.contains("proof active circuit #1 log_degree 24 exceeds max_log_degree cap 23"),
+      "unexpected proof error: {err}"
+    );
+
+    // Empty headers / empty log_degrees / mismatched counts fail closed.
+    let empty_batch = BatchProof {
+      preamble: BatchPreamble { headers: vec![], messages: vec![] },
+      proofs: vec![],
+      pinned: vec![],
+    };
+    assert!(
+      check_batch_max_log_degree(&empty_batch, QROM64_INNER_MAX_LOG_DEGREE)
+        .is_err()
+    );
+    let mut empty_lds = base;
+    empty_lds.preamble.headers[0].log_degrees.clear();
+    assert!(
+      check_batch_max_log_degree(&empty_lds, QROM64_INNER_MAX_LOG_DEGREE)
+        .is_err()
+    );
+  }
+
+  #[test]
+  fn unsegmented_rom_pinned_key_rejects_multi_shard_and_rom_equivocation() {
+    use multi_stark::{
+      batch::{BatchMessage, ShardInput},
+      p3_field::PrimeCharacteristicRing,
+      p3_matrix::dense::RowMajorMatrix,
+      system::SystemWitness,
+    };
+
+    let (program, artifact) = crate::trace::stark::tests::fixture();
+    let plan =
+      TracePlan::new(&program, crate::trace::tests::activate(artifact))
+        .expect("trace plan");
+    // Export a standalone pinned Protocol v6 key (segmented_memory = false,
+    // stage_1_pinning = true) at full production Parameters::DEFAULT.
+    let backend = Backend::new_pinned_on_device(&plan, Parameters::DEFAULT, None)
+      .expect("pinned standalone backend");
+    let vk_bytes =
+      backend.pinned_verifying_key_bytes().expect("export pinned v6 vk");
+    let vk = VerifyingKey::from_bytes(&vk_bytes).expect("decode pinned v6 vk");
+    assert!(
+      has_unsegmented_rom(&vk.system().circuits),
+      "fixture pinned key must contain an unsegmented <ROM:1> circuit"
+    );
+
+    let rom_ci = vk
+      .system()
+      .circuits
+      .iter()
+      .position(|c| {
+        circuit_rom_width(c).is_some() && circuit_memseg_width(c).is_none()
+      })
+      .expect("unsegmented <ROM:1> circuit");
+
+    // 1. Honest single-shard proof passes `VerifyingKey::verify`.
+    let rec3 = program.execute("root", vec![3]).expect("execute root(3)");
+    assert_eq!(rec3.output, vec![9]);
+    let honest_claim = backend.claim("root", &[3], &[9]).expect("honest claim");
+    let honest_witness =
+      backend.generate(&rec3, "root", &[3]).expect("honest witness");
+    let honest_proof = backend
+      .prove_one_shard_pinned_streaming(
+        "root",
+        &[3],
+        &[9],
+        honest_witness.traces.clone(),
+      )
+      .expect("1-shard pinned prove");
+    vk.verify(&[honest_claim.clone()], &honest_proof)
+      .expect("honest 1-shard proof must pass VerifyingKey::verify");
+
+    // 2. Single-shard preamble with non-empty `messages` on unsegmented ROM is
+    // rejected by the existing MEMSEG closure check (`rom_widths` is empty).
+    let mut non_empty_msgs = honest_proof.preamble.clone();
+    non_empty_msgs.messages = vec![
+      BatchMessage::pull(memseg_args(1, Val::ZERO).to_vec()),
+      BatchMessage::push(memseg_args(1, Val::ONE).to_vec()),
+    ];
+    let err = vk
+      .validate_preamble(&honest_claim, &non_empty_msgs)
+      .expect_err("non-empty messages on unsegmented ROM must be rejected");
+    assert!(
+      err.contains("too many memory boundary messages"),
+      "unexpected err: {err}"
+    );
+
+    // 3. Adversarial 2-shard ROM-equivocation forgery claiming false
+    // `root(3) = 999` (both shards run `<ROM:1>` from `base_addr = 0` with
+    // conflicting payloads `9` and `999`).
+    let forged_claim =
+      backend.claim("root", &[3], &[999]).expect("forged claim");
+    let mut shard0_traces = honest_witness.traces.clone();
+    // Mutate `root` row 0 `r3` (col 3) from 9 -> 999 so `root` pulls
+    // `[CALL, root, 3, 999]` and pushes `[ROM, 1, 0, 9]` and `[ROM, 1, 0, 999]`.
+    assert_eq!(shard0_traces[0].values[3], Val::from_u64(9));
+    shard0_traces[0].values[3] = Val::from_u64(999);
+    // Mutate `<ROM:1>` lane 0 `count_0` (col 1) from 2 -> 1 (payload 9 stays).
+    assert_eq!(shard0_traces[rom_ci].values[0], Val::ZERO);
+    assert_eq!(shard0_traces[rom_ci].values[1], Val::from_u64(2));
+    assert_eq!(shard0_traces[rom_ci].values[2], Val::ONE);
+    assert_eq!(shard0_traces[rom_ci].values[3], Val::from_u64(9));
+    shard0_traces[rom_ci].values[1] = Val::ONE;
+    let shard0_witness =
+      SystemWitness::from_stage_1(shard0_traces, &backend.system);
+
+    // Shard 1: `root`/`leaf` inactive, fixed table `square` active with all
+    // counts = 0, `<ROM:1>` row 0 at `base_addr = 0` pulling `[ROM, 1, 0, 999]`.
+    let mut shard1_traces = Vec::with_capacity(backend.system.circuits.len());
+    for (ci, circuit) in backend.system.circuits.iter().enumerate() {
+      if ci == rom_ci {
+        let mut row = Val::zero_vec(circuit.main_width);
+        row[0] = Val::ZERO; // base_addr = 0
+        row[1] = Val::ONE; // count_0 = 1
+        row[2] = Val::ONE; // active_0 = 1
+        row[3] = Val::from_u64(999); // forged payload_0 = 999
+        shard1_traces.push(RowMajorMatrix::new(row, circuit.main_width));
+      } else if circuit.preprocessed_height != 0 {
+        shard1_traces.push(RowMajorMatrix::new(
+          Val::zero_vec(circuit.preprocessed_height * circuit.main_width),
+          circuit.main_width,
+        ));
+      } else {
+        shard1_traces.push(RowMajorMatrix::new(vec![], circuit.main_width));
+      }
+    }
+    let shard1_witness =
+      SystemWitness::from_stage_1(shard1_traces, &backend.system);
+
+    let forged_proof = backend.system.prove_batch(
+      &backend.key,
+      vec![
+        ShardInput {
+          claims: vec![forged_claim.clone()],
+          witness: shard0_witness,
+        },
+        ShardInput { claims: vec![], witness: shard1_witness },
+      ],
+      vec![],
+    );
+    // Raw multi-stark accepts this forged 2-shard proof (all AIR, FRI, Stage-1
+    // pinning, and global LogUp checks pass!).
+    vk.system()
+      .verify_batch(&forged_proof)
+      .expect("raw multi-stark accepts 2-shard ROM-equivocation forgery");
+
+    // `VerifyingKey::verify` and `validate_preamble` MUST reject it fail-closed.
+    let err = vk
+      .verify(&[forged_claim.clone()], &forged_proof)
+      .expect_err("2-shard ROM-equivocation forgery must be rejected");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+    let err = vk
+      .validate_preamble(&forged_claim, &forged_proof.preamble)
+      .expect_err("2-shard preamble on unsegmented ROM must be rejected");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+
+    // 4. Even a 2-shard batch of two honest single-shard executions (`root(3)=9`
+    // and `root(2)=4`) must be rejected on an unsegmented-ROM key.
+    let rec2 = program.execute("root", vec![2]).expect("execute root(2)");
+    let c2 = backend.claim("root", &[2], &[4]).expect("claim root(2)=4");
+    let w2 = backend.generate(&rec2, "root", &[2]).expect("witness root(2)");
+    let two_honest_proof = backend.system.prove_batch(
+      &backend.key,
+      vec![
+        ShardInput {
+          claims: vec![honest_claim.clone()],
+          witness: honest_witness,
+        },
+        ShardInput { claims: vec![c2.clone()], witness: w2 },
+      ],
+      vec![],
+    );
+    let err = vk
+      .verify(&[honest_claim, c2], &two_honest_proof)
+      .expect_err("2-shard batch on unsegmented ROM must be rejected");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+  }
+
+  /// Regression test for Alpha-8 (`WideStage.romCircuit` / `VectorRom` bypass):
+  /// a preprocessed (`preprocessed_height > 0`) unsegmented `<ROM:1>` circuit
+  /// whose pull multiplicity is `Node::Sub(Const(0), Var(0))` (`0 - mult`, no
+  /// `MEMSEG = 16`) is accepted on 1-shard proofs and rejected fail-closed on
+  /// 2-shard batches (including a live ROM-equivocation proof at `addr = 0`).
+  #[test]
+  fn wide_stage_preprocessed_sub_zero_unsegmented_rom_rejects_multi_shard() {
+    use multi_stark::{
+      batch::ShardInput,
+      expr::Expr,
+      graph::Node,
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      p3_matrix::dense::RowMajorMatrix,
+      system::{CircuitInputs, System, SystemWitness},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+
+    // Circuit 0: minimal caller chip pushing `[ROM, 1, 0, val_a]` and
+    // `[ROM, 1, 0, val_b]` with multiplicity `active` (col 2), pulling
+    // `[CALL, 0, val_a, val_b]` with multiplicity `active`.
+    let caller = CircuitInputs {
+      main_width: 3,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(2),
+          vec![
+            Expr::constant(Val::from_u64(CALL)),
+            Expr::constant(Val::ZERO),
+            Expr::main(0),
+            Expr::main(1),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(2),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::constant(Val::ZERO),
+            Expr::main(0),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(2),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::constant(Val::ZERO),
+            Expr::main(1),
+          ],
+        ),
+      ],
+      ..Default::default()
+    };
+
+    // Circuit 1: `WideStage.romCircuit 1` shape — `preprocessed_height = 4`
+    // holding `addr = 0..3`, zero constraints, zero `MEMSEG = 16`, and pull
+    // multiplicity `0 - main(0)` (`Node::Sub(Const(0), Var(0))`).
+    let prep = RowMajorMatrix::new(
+      vec![Val::ZERO, Val::ONE, Val::from_u64(2), Val::from_u64(3)],
+      1,
+    );
+    let wide_rom = CircuitInputs {
+      main_width: 2, // [mult, payload]
+      preprocessed: Some(prep),
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::constant(Val::ZERO) - Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::preprocessed(0),
+          Expr::main(1),
+        ],
+      )],
+      ..Default::default()
+    };
+
+    let (mut sys, pk) = System::new(
+      GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None)
+        .with_stage_1_pinning(true),
+      vec![caller, wide_rom],
+    );
+    let rom_circuit = &sys.circuits[1];
+    assert_eq!(rom_circuit.preprocessed_height, 4);
+    // `circuit_rom_width` alone returns `None` on preprocessed WideStage ROMs;
+    // our dedicated `circuit_has_unsegmented_rom_pull` catches it.
+    assert_eq!(circuit_rom_width(rom_circuit), None);
+    assert_eq!(circuit_memseg_width(rom_circuit), None);
+    assert!(circuit_has_unsegmented_rom_pull(rom_circuit));
+    assert!(has_unsegmented_rom(&sys.circuits));
+
+    let vk_bytes = stark_key::to_bytes(&sys, cp, fp);
+    let vk = VerifyingKey::from_bytes_below_floor(&vk_bytes)
+      .expect("decode WideStage-style pinned v6 key");
+
+    // 1. Honest 1-shard proof (`val_a = 9, val_b = 9` at `addr = 0`) passes.
+    let honest_claim = vec![
+      Val::from_u64(CALL),
+      Val::ZERO,
+      Val::from_u64(9),
+      Val::from_u64(9),
+    ];
+    let honest_caller =
+      RowMajorMatrix::new(vec![Val::from_u64(9), Val::from_u64(9), Val::ONE], 3);
+    let mut honest_rom_vals = Val::zero_vec(4 * 2);
+    honest_rom_vals[0] = Val::from_u64(2); // mult = 2
+    honest_rom_vals[1] = Val::from_u64(9); // payload = 9
+    let honest_witness = SystemWitness::from_stage_1(
+      vec![honest_caller, RowMajorMatrix::new(honest_rom_vals, 2)],
+      &sys,
+    );
+    let one_shard_proof = sys.prove_batch(
+      &pk,
+      vec![ShardInput {
+        claims: vec![honest_claim.clone()],
+        witness: honest_witness,
+      }],
+      vec![],
+    );
+    vk.verify(&[honest_claim.clone()], &one_shard_proof)
+      .expect("1-shard proof on WideStage unsegmented ROM must pass");
+
+    // 2. Adversarial 2-shard ROM-equivocation proof (`val_a = 9, val_b = 999`
+    // both at `addr = 0`): passes raw `sys.verify_batch`, MUST be rejected by
+    // `VerifyingKey::verify` and `validate_preamble`.
+    let forged_claim = vec![
+      Val::from_u64(CALL),
+      Val::ZERO,
+      Val::from_u64(9),
+      Val::from_u64(999),
+    ];
+    let forged_caller = RowMajorMatrix::new(
+      vec![Val::from_u64(9), Val::from_u64(999), Val::ONE],
+      3,
+    );
+    let mut s0_rom = Val::zero_vec(4 * 2);
+    s0_rom[0] = Val::ONE;
+    s0_rom[1] = Val::from_u64(9);
+    let s0_witness = SystemWitness::from_stage_1(
+      vec![forged_caller, RowMajorMatrix::new(s0_rom, 2)],
+      &sys,
+    );
+    let mut s1_rom = Val::zero_vec(4 * 2);
+    s1_rom[0] = Val::ONE;
+    s1_rom[1] = Val::from_u64(999);
+    let s1_witness = SystemWitness::from_stage_1(
+      vec![RowMajorMatrix::new(vec![], 3), RowMajorMatrix::new(s1_rom, 2)],
+      &sys,
+    );
+    let forged_proof = sys.prove_batch(
+      &pk,
+      vec![
+        ShardInput { claims: vec![forged_claim.clone()], witness: s0_witness },
+        ShardInput { claims: vec![], witness: s1_witness },
+      ],
+      vec![],
+    );
+    sys
+      .verify_batch(&forged_proof)
+      .expect("raw multi-stark accepts 2-shard WideStage ROM-equivocation");
+
+    let err = vk
+      .verify(&[forged_claim.clone()], &forged_proof)
+      .expect_err("2-shard WideStage unsegmented ROM must be rejected");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+    let err = vk
+      .validate_preamble(&forged_claim, &forged_proof.preamble)
+      .expect_err("2-shard WideStage preamble must be rejected");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+
+    // 3. Explicit unfolded `Node::Sub(Const(0), Var(0))` graph node (as in a
+    // deserialized `stark-key` where `0 - mult` was not folded to `Node::Neg`)
+    // is likewise detected by `circuit_has_unsegmented_rom_pull`, accepted on
+    // 1 shard, and rejected fail-closed on 2 shards.
+    {
+      use multi_stark::graph::NodeId;
+      let g = &mut sys.circuits[1].graph;
+      let var_id = match g.nodes[g.lookups[0].multiplicity.0 as usize] {
+        Node::Neg(inner) => inner,
+        other => panic!("expected Neg(var) from 0 - main(0), got {other:?}"),
+      };
+      let zero_id = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::ZERO));
+      let sub_id = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Sub(zero_id, var_id));
+      g.lookups[0].multiplicity = sub_id;
+    }
+    assert!(matches!(
+      sys.circuits[1].graph.nodes
+        [sys.circuits[1].graph.lookups[0].multiplicity.0 as usize],
+      Node::Sub(z, _) if matches!(sys.circuits[1].graph.nodes[z.0 as usize], Node::Const(c) if c == Val::ZERO)
+    ));
+    assert_eq!(circuit_rom_width(&sys.circuits[1]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&sys.circuits[1]));
+    validate_preamble(
+      &sys,
+      cp.log_blowup,
+      &[honest_claim.as_slice()],
+      &one_shard_proof.preamble,
+    )
+    .expect("1-shard unfolded Sub(0, mult) WideStage ROM must pass");
+    let err = validate_preamble(
+      &sys,
+      cp.log_blowup,
+      &[forged_claim.as_slice()],
+      &forged_proof.preamble,
+    )
+    .expect_err("2-shard unfolded Sub(0, mult) WideStage ROM must fail closed");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+  }
+
+  /// Regression test for Finding 17B (`LeanTiling2V1` `Periodic.Compact.circuit`
+  /// and `SingleCircuit.pack` host blind spot + read-only fixed-map table
+  /// non-regression):
+  /// - `Periodic.Compact.circuit`-style (`preprocessed_height = 8`, dynamic
+  ///   preprocessed bus code & addr, `Var(Main, 1)` payload arg, `Sub(0,
+  ///   Mul(Var(Preprocessed, 0), Var(Main, 0)))` multiplicity, zero `MEMSEG`):
+  ///   flagged by `circuit_has_unsegmented_rom_pull`, ACCEPTED on 1 shard,
+  ///   REJECTED on 2 shards.
+  /// - `SingleCircuit.pack`-style (`preprocessed_height = 8`, `args` containing
+  ///   compound `Add(Const(1), Var(Main, 2))`): flagged by
+  ///   `circuit_has_unsegmented_rom_pull`, ACCEPTED on 1 shard, REJECTED on 2
+  ///   shards.
+  /// - Read-only fixed map table (`preprocessed_height = 256`,
+  ///   `mult = Neg(Var(Main, 0))`, `args = [Const(3), Var(Preprocessed, 0),
+  ///   Var(Preprocessed, 1)]`): NOT flagged (`false`) and ACCEPTED on 2 shards.
+  #[test]
+  fn periodic_compact_and_single_circuit_flagged_while_fixed_map_allows_multi_shard()
+   {
+    use multi_stark::{
+      batch::ShardInput,
+      expr::Expr,
+      graph::Node,
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      p3_matrix::dense::RowMajorMatrix,
+      system::{CircuitInputs, System, SystemWitness},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+
+    // 1. `Periodic.Compact.circuit`-style circuit:
+    //    preprocessed columns = [selL, selW, bus_code, addr] (height = 8),
+    //    args = [Var(Preprocessed, 2), Var(Preprocessed, 3), Var(Main, 1)],
+    //    mult = Sub(Const(0), Mul(Var(Preprocessed, 0), Var(Main, 0))),
+    //    zero MEMSEG.
+    let mut compact_prep = Val::zero_vec(8 * 4);
+    for row in 0..8usize {
+      compact_prep[row * 4] = Val::ONE; // selL
+      compact_prep[row * 4 + 1] = Val::ZERO; // selW
+      compact_prep[row * 4 + 2] = Val::from_u64(ROM); // dynamic bus_code
+      compact_prep[row * 4 + 3] = Val::from_usize(row); // fixed addr
+    }
+    let compact_circuit = CircuitInputs {
+      main_width: 2, // [count, val_0]
+      preprocessed: Some(RowMajorMatrix::new(compact_prep, 4)),
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::constant(Val::ZERO) - Expr::preprocessed(0) * Expr::main(0),
+        vec![Expr::preprocessed(2), Expr::preprocessed(3), Expr::main(1)],
+      )],
+      ..Default::default()
+    };
+    let (compact_sys, compact_pk) = System::new(
+      GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None)
+        .with_stage_1_pinning(true),
+      vec![compact_circuit],
+    );
+    assert_eq!(compact_sys.circuits[0].preprocessed_height, 8);
+    assert_eq!(circuit_memseg_width(&compact_sys.circuits[0]), None);
+    assert_eq!(circuit_rom_width(&compact_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&compact_sys.circuits[0]));
+    assert!(has_unsegmented_rom(&compact_sys.circuits));
+    // Verify `node_references_main` distinguishes preprocessed vs main args.
+    let compact_nodes = &compact_sys.circuits[0].graph.nodes;
+    let compact_args = &compact_sys.circuits[0].graph.lookups[0].args;
+    assert!(!node_references_main(compact_nodes, compact_args[0].0 as usize));
+    assert!(!node_references_main(compact_nodes, compact_args[1].0 as usize));
+    assert!(node_references_main(compact_nodes, compact_args[2].0 as usize));
+
+    let compact_vk = VerifyingKey::from_bytes_below_floor(&stark_key::to_bytes(
+      &compact_sys,
+      cp,
+      fp,
+    ))
+    .expect("decode Periodic.Compact-style key");
+    let compact_w = SystemWitness::from_stage_1(
+      vec![RowMajorMatrix::new(Val::zero_vec(8 * 2), 2)],
+      &compact_sys,
+    );
+    let empty_claims: Vec<Vec<Val>> = vec![];
+    let compact_1 = compact_sys.prove_batch(
+      &compact_pk,
+      vec![ShardInput { claims: vec![], witness: compact_w.clone() }],
+      vec![],
+    );
+    compact_vk
+      .verify(&empty_claims, &compact_1)
+      .expect("Periodic.Compact-style circuit must be accepted on 1 shard");
+    let compact_2 = compact_sys.prove_batch(
+      &compact_pk,
+      vec![
+        ShardInput { claims: vec![], witness: compact_w.clone() },
+        ShardInput { claims: vec![], witness: compact_w },
+      ],
+      vec![],
+    );
+    compact_sys
+      .verify_batch(&compact_2)
+      .expect("raw multi-stark accepts 2-shard Periodic.Compact proof");
+    let err = compact_vk
+      .verify(&empty_claims, &compact_2)
+      .expect_err("Periodic.Compact-style circuit must be rejected on 2 shards");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+
+    // 2. `SingleCircuit.pack`-style circuit:
+    //    `preprocessed_height = 8`, `args` containing compound
+    //    `Add(Const(1), Var(Main, 2))` (transitively referencing Main).
+    let single_prep = RowMajorMatrix::new(vec![Val::ONE; 8], 1);
+    let single_circuit = CircuitInputs {
+      main_width: 3,
+      preprocessed: Some(single_prep),
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::preprocessed(0) * Expr::main(0),
+        vec![
+          Expr::preprocessed(0),
+          Expr::constant(Val::ONE) + Expr::main(2),
+        ],
+      )],
+      ..Default::default()
+    };
+    let (single_sys, single_pk) = System::new(
+      GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None)
+        .with_stage_1_pinning(true),
+      vec![single_circuit],
+    );
+    assert_eq!(single_sys.circuits[0].preprocessed_height, 8);
+    let single_nodes = &single_sys.circuits[0].graph.nodes;
+    let single_args = &single_sys.circuits[0].graph.lookups[0].args;
+    assert!(matches!(
+      single_nodes[single_args[1].0 as usize],
+      Node::Add(_, _)
+    ));
+    assert!(!node_references_main(single_nodes, single_args[0].0 as usize));
+    assert!(node_references_main(single_nodes, single_args[1].0 as usize));
+    assert!(circuit_has_unsegmented_rom_pull(&single_sys.circuits[0]));
+    assert!(has_unsegmented_rom(&single_sys.circuits));
+
+    let single_vk = VerifyingKey::from_bytes_below_floor(&stark_key::to_bytes(
+      &single_sys,
+      cp,
+      fp,
+    ))
+    .expect("decode SingleCircuit.pack-style key");
+    let single_w = SystemWitness::from_stage_1(
+      vec![RowMajorMatrix::new(Val::zero_vec(8 * 3), 3)],
+      &single_sys,
+    );
+    let single_1 = single_sys.prove_batch(
+      &single_pk,
+      vec![ShardInput { claims: vec![], witness: single_w.clone() }],
+      vec![],
+    );
+    single_vk
+      .verify(&empty_claims, &single_1)
+      .expect("SingleCircuit.pack-style circuit must be accepted on 1 shard");
+    let single_2 = single_sys.prove_batch(
+      &single_pk,
+      vec![
+        ShardInput { claims: vec![], witness: single_w.clone() },
+        ShardInput { claims: vec![], witness: single_w },
+      ],
+      vec![],
+    );
+    let err = single_vk
+      .verify(&empty_claims, &single_2)
+      .expect_err("SingleCircuit.pack-style circuit must be rejected on 2 shards");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+
+    // 3. Read-only fixed map table (`UInt8` / `FixedIxvmKey` shape):
+    //    `preprocessed_height = 256`, `mult = Neg(Var(Main, 0))`,
+    //    `args = [Const(3), Var(Preprocessed, 0), Var(Preprocessed, 1)]`.
+    //    `Var(Main, 0)` appears ONLY in multiplicity, NEVER in args, so it
+    //    MUST NOT be flagged and MUST remain accepted on 2 shards!
+    let mut table_prep = Vec::with_capacity(256 * 2);
+    for row in 0..256usize {
+      table_prep.push(Val::from_usize(row));
+      table_prep.push(Val::from_usize((row * row) & 0xff));
+    }
+    let fixed_map_circuit = CircuitInputs {
+      main_width: 1, // [mult]
+      preprocessed: Some(RowMajorMatrix::new(table_prep, 2)),
+      constraints: vec![],
+      lookups: vec![Lookup::pull(
+        Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(3)),
+          Expr::preprocessed(0),
+          Expr::preprocessed(1),
+        ],
+      )],
+      ..Default::default()
+    };
+    let (table_sys, table_pk) = System::new(
+      GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None)
+        .with_stage_1_pinning(true),
+      vec![fixed_map_circuit],
+    );
+    assert_eq!(table_sys.circuits[0].preprocessed_height, 256);
+    assert!(!circuit_has_unsegmented_rom_pull(&table_sys.circuits[0]));
+    assert!(!has_unsegmented_rom(&table_sys.circuits));
+    let table_vk = VerifyingKey::from_bytes_below_floor(&stark_key::to_bytes(
+      &table_sys,
+      cp,
+      fp,
+    ))
+    .expect("decode read-only fixed map table key");
+    let table_w = SystemWitness::from_stage_1(
+      vec![RowMajorMatrix::new(Val::zero_vec(256), 1)],
+      &table_sys,
+    );
+    let table_2 = table_sys.prove_batch(
+      &table_pk,
+      vec![
+        ShardInput { claims: vec![], witness: table_w.clone() },
+        ShardInput { claims: vec![], witness: table_w },
+      ],
+      vec![],
+    );
+    table_vk
+      .verify(&empty_claims, &table_2)
+      .expect("read-only fixed map table must still be accepted on 2 shards");
   }
 }

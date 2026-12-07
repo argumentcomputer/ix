@@ -59,6 +59,28 @@ def MAX_PROOF_OF_WORK_BITS : Nat := 32
 /-- Sentinel for `None` in the preprocessed-index trailer (`u16::MAX`). -/
 def NO_PREP_INDEX : Nat := 0xFFFF
 
+/-- Two-adicity of the Goldilocks field (`2^32` divides `p - 1`). -/
+def TWO_ADICITY : Nat := 32
+
+/-- `⌊3 * p^3 / 2^130⌋` for Goldilocks `p`: a round of `x` points out of `p^3`
+is within `(3/4) / 2^128` iff `x ≤ ROUND_BUDGET` (`PinnedVerifier.roundBudget`). -/
+def ROUND_BUDGET : Nat := 13835058045618487300
+
+/-- Pinned Johnson list size (`L = 5`) and pair count `C(5, 2) = 10`. -/
+def PINNED_LIST_SIZE : Nat := 5
+def PINNED_PAIRS : Nat := 10
+
+/-- Row budget of every pinned key: `⌊ROUND_BUDGET / C(5, 2)⌋`. -/
+def ROWS_BUDGET : Nat := ROUND_BUDGET / PINNED_PAIRS
+
+/-- Aiur batch size bounds matching `PinnedVerifier.aiurSizeBounds` and
+`crates/stark-key/src/admission.rs`. -/
+def MAX_BATCH_SHARDS : Nat := 2 ^ 16
+def SHARD_CLAIMS : Nat := 1
+def BATCH_MESSAGES : Nat := 2 * 2 ^ 16
+def FIXED_ITEMS : Nat := MAX_BATCH_SHARDS * SHARD_CLAIMS + BATCH_MESSAGES
+def MIN_MESSAGE_LEN : Nat := 3
+
 /-- BLAKE3 domain flags (`BLAKE3` spec §2.1). -/
 def flagChunkStart : UInt32 := 1
 def flagChunkEnd : UInt32 := 2
@@ -752,6 +774,160 @@ def checkCircuitZeroDegrees (c : SysCircuit) (degrees : Array Nat) : Except Stri
     userMaxDeg := max userMaxDeg d
   pure userMaxDeg
 
+/-- Capped degree sweep matching `CertiFri.Stark.Admissible.sweepDeg` /
+`OuterCompiled.sweepDegCappedLoop` / `crates/stark-key/src/lib.rs::check_quotient_fits`,
+with true `.isTransition` degree `1`. Capping at `cap` prevents `Nat` blowup on
+adversarial DAGs while preserving exact `< cap` decisions. -/
+def sweepDegCapped (cap dcol dsel : Nat) (nodes : Array GraphNode) : Array Nat := Id.run do
+  let mut degs : Array Nat := Array.mkEmpty nodes.size
+  for node in nodes do
+    let d := match node with
+      | .const _ | .publicInput _ => 0
+      | .var _ _ _ => min cap dcol
+      | .isFirstRow | .isLastRow => min cap dsel
+      | .isTransition => min cap 1
+      | .add a b | .sub a b => max (degs.getD a 0) (degs.getD b 0)
+      | .mul a b => min cap (degs.getD a 0 + degs.getD b 0)
+      | .neg a => degs.getD a 0
+    degs := degs.push d
+  return degs
+
+/-- Check `Graph.quotientFits` at trace height `n = 2^k` (`k ∈ 0..=32`):
+every zero and every lookup group polynomial fits strictly below `(quotientDegree + 1) * n`. -/
+def quotientFitsAt (c : SysCircuit) (k : Nat) : Bool := Id.run do
+  let n := 2 ^ k
+  let cap := (c.quotientDegree + 1) * n
+  let degs := sweepDegCapped cap (n - 1) (n - 1) c.nodes
+  for z in c.zeros do
+    if !(degs.getD z 0 < cap) then
+      return false
+  let size := max c.lookupGroupSize 1
+  let groups := max ((c.lookups.size + (size - 1)) / size) 1
+  for g in [0:groups] do
+    let start := min (g * size) c.lookups.size
+    let stop := min (start + size) c.lookups.size
+    let mut argDegs : Array Nat := Array.mkEmpty (stop - start)
+    let mut s := 0
+    for idx in [start:stop] do
+      let l := c.lookups.getD idx { multiplicity := 0, args := #[] }
+      let md := l.args.foldl (fun acc a => max acc (degs.getD a 0)) 0
+      argDegs := argDegs.push md
+      s := min cap (s + md)
+    if !(s + (n - 1) < cap) then
+      return false
+    for off in [0:(stop - start)] do
+      let l := c.lookups.getD (start + off) { multiplicity := 0, args := #[] }
+      let md := argDegs.getD off 0
+      if !(degs.getD l.multiplicity 0 + (s - md) < cap) then
+        return false
+  return true
+
+/-- `Graph.quotientFits` over all Goldilocks trace heights `2^k` (`k ∈ 0..=32`), matching
+`CertiFriP3/Wire.lean`, `OuterCompiled.quotientFitsLoop32`, and
+`crates/stark-key/src/lib.rs::check_quotient_fits`. -/
+def quotientFits (c : SysCircuit) : Bool :=
+  allRange 0 (TWO_ADICITY + 1) (quotientFitsAt c)
+
+/-- Whether a node is plain in the `CertiFri.Stark.Admissible.nodeIsPlain` sense
+(reads neither a `Stage2` column nor a public input). -/
+def GraphNode.isPlainAdmissible : GraphNode → Bool
+  | .var .stage2 _ _ => false
+  | .publicInput _ => false
+  | _ => true
+
+/-- Length of the longest plain prefix of `nodes` (`Admissible.plainPrefixLen`). -/
+def plainPrefixLen (nodes : Array GraphNode) : Nat :=
+  go 0
+where
+  go (i : Nat) : Nat :=
+    if h : i < nodes.size then
+      if nodes[i].isPlainAdmissible then go (i + 1) else i
+    else
+      nodes.size
+  termination_by nodes.size - i
+
+/-- `Admissible.fixedOk`: every circuit without a preprocessed index has `preprocessedWidth == 0`. -/
+def admissibleFixedOk (sys : StarkSystem) : Bool :=
+  allRange 0 sys.circuits.size fun ci =>
+    (sys.preprocessedIndices.getD ci none).isSome ||
+      (sys.circuits.getD ci default).preprocessedWidth == 0
+
+/-- `Admissible.heightOk`: no preprocessed trace exceeds `2^(32 - log_blowup)`. -/
+def admissibleHeightOk (sys : StarkSystem) : Bool :=
+  let maxLogDeg := TWO_ADICITY - sys.params.logBlowup
+  sys.circuits.all fun c => decide (Nat.log2 c.preprocessedHeight ≤ maxLogDeg)
+
+/-- `Admissible.lookupsPlainOk`: every lookup multiplicity and argument lies in `plainPrefixLen`. -/
+def admissibleLookupsPlainOk (sys : StarkSystem) : Bool :=
+  sys.circuits.all fun c =>
+    let k := plainPrefixLen c.nodes
+    c.lookups.all fun l =>
+      decide (l.multiplicity < k) && l.args.all fun a => decide (a < k)
+
+/-- `CertiFri.Stark.System.admissible`: `fixedOk && heightOk && lookupsPlainOk`. -/
+def systemAdmissible (sys : StarkSystem) : Bool :=
+  admissibleFixedOk sys && admissibleHeightOk sys && admissibleLookupsPlainOk sys
+
+/-- `CertiFri.Stark.Admissible.mainWidthOk`: every circuit has at least one main column. -/
+def mainWidthOk (sys : StarkSystem) : Bool :=
+  sys.circuits.all fun c => decide (0 < c.mainWidth)
+
+/-- `Admissible.zetaDegree` with `sweepDegCapped` saturated at `ROUND_BUDGET + 1` (preserving
+exactness of `5 * zetaBound + cosetBound ≤ ROUND_BUDGET` while staying O(|nodes|)). -/
+def zetaDegree (c : SysCircuit) (n dcol : Nat) : Nat :=
+  let factors := max c.lookupGroupSize 1 + 1
+  let maxNode := (sweepDegCapped (ROUND_BUDGET + 1) dcol (n - 1) c.nodes).foldl max 0
+  max (factors * max maxNode (max dcol (n - 1))) (n * c.quotientDegree + dcol)
+
+/-- `Admissible.zetaBound`: maximum `zetaDegree` over circuits and `k ∈ 0..=(32 - log_blowup)`.
+Since `zetaDegree c (2^k) (2^k)` is monotone non-decreasing in `k`, the maximum is attained at
+`k = maxLogDeg`. -/
+def zetaBound (sys : StarkSystem) : Nat := Id.run do
+  let maxLogDeg := TWO_ADICITY - sys.params.logBlowup
+  let n := 2 ^ maxLogDeg
+  let mut best := 0
+  for c in sys.circuits do
+    best := max best (zetaDegree c n n)
+  return best
+
+/-- `Admissible.pinningOk` at `p = GOLDILOCKS_P`, `d = 3`, `L = 5`, and `Pinned.aiurBoundsOf`,
+matching `Ix.Cert.MultiStark.Pinned.keyAdmissionOk` and `crates/stark-key/src/admission.rs`. -/
+def pinningOk (sys : StarkSystem) : Bool :=
+  let maxLogDeg := TWO_ADICITY - sys.params.logBlowup
+  let maxLookupLen := sys.circuits.foldl (fun acc c =>
+    c.lookups.foldl (fun a l => max a l.args.size) acc) 0
+  let lenBound := max MIN_MESSAGE_LEN maxLookupLen
+  let lookupRowsBudget := (ROUND_BUDGET / (2 * lenBound)) - FIXED_ITEMS
+  let rowItemBound := FIXED_ITEMS + lookupRowsBudget
+  let constraintBound := sys.circuits.foldl (fun acc c =>
+    max acc (c.zeros.size + max c.logupGroupCount 1 * 3)) 0
+  let zb := zetaBound sys
+  let cosetBound := 8 * sys.circuits.size * 2 ^ (maxLogDeg + sys.params.logBlowup)
+  let boundsMax :=
+    max (max (max sys.circuits.size maxLogDeg) (max MAX_BATCH_SHARDS SHARD_CLAIMS))
+      (max BATCH_MESSAGES lenBound)
+  decide (PINNED_LIST_SIZE * (constraintBound - 1) ≤ ROUND_BUDGET) &&
+  decide (PINNED_LIST_SIZE * zb + cosetBound ≤ ROUND_BUDGET) &&
+  decide (PINNED_PAIRS * ROWS_BUDGET ≤ ROUND_BUDGET) &&
+  decide (2 * rowItemBound ≤ ROUND_BUDGET) &&
+  decide (2 * rowItemBound * lenBound ≤ ROUND_BUDGET) &&
+  decide (boundsMax < GOLDILOCKS_P.toNat)
+
+/-- Full pinned key-admission predicate matching `Ix.Cert.MultiStark.Pinned.keyAdmissionOk` and
+`stark_key::admission::admitted_budget`: `System.admissible && Admissible.pinningOk && Admissible.mainWidthOk`. -/
+def keyAdmissionOk (sys : StarkSystem) : Bool :=
+  systemAdmissible sys && pinningOk sys && mainWidthOk sys
+
+def checkKeyAdmission (sys : StarkSystem) : Except String Unit := do
+  unless mainWidthOk sys do
+    throw "vk: key admission refused: circuit has main_width == 0 (violates Admissible.mainWidthOk)"
+  unless admissibleHeightOk sys do
+    throw s!"vk: key admission refused: preprocessed_height exceeds 2^{TWO_ADICITY - sys.params.logBlowup} (violates System.admissible heightOk)"
+  unless systemAdmissible sys do
+    throw "vk: key admission refused: system fails System.admissible (fixedOk / heightOk / lookupsPlainOk)"
+  unless pinningOk sys do
+    throw "vk: key admission refused: system fails Admissible.pinningOk (exceeds Protocol v6 ROUND_BUDGET)"
+
 /-- Validate every per-circuit invariant enforced by `crates/stark-key/src/lib.rs`
 (`decode_circuit`, `check_compiler_contexts`) and `multi-stark/src/system.rs`. -/
 def validateCircuit (logBlowup : Nat) (c : SysCircuit) : Except String Unit := do
@@ -770,6 +946,8 @@ def validateCircuit (logBlowup : Nat) (c : SysCircuit) : Except String Unit := d
     throw s!"vk: max_constraint_degree {c.maxConstraintDegree} does not match derived {expectedMaxDeg}"
   unless respectsBlowupBudget logBlowup c do
     throw s!"vk: max_constraint_degree {c.maxConstraintDegree} (quotient degree {c.quotientDegree}) exceeds blowup budget 2^{logBlowup}"
+  unless quotientFits c do
+    throw s!"vk: circuit constraints or lookups do not fit {c.quotientDegree} quotient chunks (quotientFits failed)"
 
 def checkPreprocessedTrailer (sys : StarkSystem) : Except String Unit := do
   unless sys.preprocessedIndices.size == sys.circuits.size do
@@ -833,6 +1011,7 @@ def validateSystem (sys : StarkSystem) : Except String Unit := do
   unless sys.vkDigest == computed do
     throw "vk: vk_digest mismatch: serialized header digest does not match decoded circuits"
   checkPreprocessedTrailer sys
+  checkKeyAdmission sys
 
 /-- Pure-Lean, zero-FFI Protocol `v6` verifying-key validator returning the decoded
 `StarkSystem` and its 32-byte raw BLAKE3 content digest (`hashBytes bytes`). -/
@@ -841,12 +1020,107 @@ def validateV6WithSystem (bytes : ByteArray) : Except String (StarkSystem × Byt
   validateSystem sys
   pure (sys, hashBytes bytes)
 
+/-- Aiur LogUp `ROM` channel tag (`crates/aiur/src/trace/stark.rs:118`). -/
+def ROM_CHANNEL : Nat := 2
+
+/-- Aiur LogUp `MEMSEG` channel tag (`crates/aiur/src/trace/stark.rs`). -/
+def MEMSEG_CHANNEL : Nat := 16
+
+/-- If `c` carries a `MEMSEG = 16` lookup `[16, w, addr]` with constant tag and width,
+return `some w` (parity with `Preamble.circuitMemsegWidth?` and `PinnedVerifier`). -/
+def circuitMemsegWidth? (c : SysCircuit) : Option Nat := Id.run do
+  for lk in c.lookups do
+    if lk.args.size == 3 then
+      match lk.args[0]?, lk.args[1]? with
+      | some tagId, some wId =>
+        match c.nodes[tagId]?, c.nodes[wId]? with
+        | some (GraphNode.const tagVal), some (GraphNode.const wVal) =>
+          if tagVal.toNat == MEMSEG_CHANNEL then
+            return some wVal.toNat
+        | _, _ => pure ()
+      | _, _ => pure ()
+  return none
+
+/-- True iff `nodes[idx]` is a negated multiplicity expression (`Neg _` or `Sub (Const 0) _`). -/
+def isNegatedMultiplicity (nodes : Array GraphNode) (idx : Nat) : Bool :=
+  match nodes[idx]? with
+  | some (GraphNode.neg _) => true
+  | some (GraphNode.sub z _) =>
+    match nodes[z]? with
+    | some (GraphNode.const c) => c.toNat == 0
+    | _ => false
+  | _ => false
+
+/-- True iff `lk` is an explicit `ROM = 2` receive pull (`Const 2`, `Const w`, `args.size = w + 3`,
+negated multiplicity). -/
+def isRomPullLookup (c : SysCircuit) (lk : CompiledLookup) : Bool :=
+  if !isNegatedMultiplicity c.nodes lk.multiplicity then false
+  else if lk.args.size < 3 then false
+  else
+    match lk.args[0]?, lk.args[1]? with
+    | some a0, some a1 =>
+      match c.nodes[a0]?, c.nodes[a1]? with
+      | some (GraphNode.const ch), some (GraphNode.const wVal) =>
+        ch.toNat == ROM_CHANNEL && wVal.toNat + 3 == lk.args.size
+      | _, _ => false
+    | _, _ => false
+
+/-- Bottom-up `O(nodes.size)` pass computing, for each node index `i`, whether the DAG rooted at
+`nodes[i]` transitively references any `Main` column (`GraphNode.var .main _ _`). -/
+def nodesRefMain (nodes : Array GraphNode) : Array Bool := Id.run do
+  let mut refs : Array Bool := Array.mkEmpty nodes.size
+  for node in nodes do
+    let r := match node with
+      | .var .main _ _ => true
+      | .add a b | .sub a b | .mul a b => refs.getD a false || refs.getD b false
+      | .neg a => refs.getD a false
+      | _ => false
+    refs := refs.push r
+  return refs
+
+/-- True iff `c` has `preprocessedHeight > 0` and at least one lookup whose `args` transitively
+reference a `Main` column (witness-valued fixed-address ROM / periodic circuit such as
+`WideStage.romCircuit`, `VectorRom`, `Periodic.Compact`, `Periodic.narrowCircuit`, or
+`SingleCircuit.pack`). Read-only fixed map tables reference `Main` only in `multiplicity` and only
+`Const`/`Preprocessed` in `args`, so they return `false`. -/
+def circuitHasPrepMainArgLookup (c : SysCircuit) : Bool :=
+  if c.preprocessedHeight == 0 || c.lookups.isEmpty then false
+  else
+    let refs := nodesRefMain c.nodes
+    c.lookups.any fun lk => lk.args.any fun a => refs.getD a false
+
+/-- True iff `c` is an unsegmented ROM / witness-valued fixed-address circuit (sound only for
+1 shard): no `MEMSEG = 16` boundary lookup, and EITHER an explicit `ROM = 2` receive pull OR
+`preprocessedHeight > 0` with a lookup whose `args` transitively reference a `Main` column. -/
+def circuitHasUnsegmentedRomPull (c : SysCircuit) : Bool :=
+  (circuitMemsegWidth? c).isNone &&
+    (c.lookups.any (isRomPullLookup c) || circuitHasPrepMainArgLookup c)
+
+/-- True iff any circuit in `sys` is an unsegmented ROM / witness-valued fixed-address circuit
+(sound only for 1 shard; unsafe as a multi-shard Shape-17 external dynamic VK). -/
+def systemHasUnsegmentedRom (sys : StarkSystem) : Bool :=
+  sys.circuits.any circuitHasUnsegmentedRomPull
+
 /-- Pure-Lean, zero-FFI Protocol `v6` verifying-key validator (exact drop-in replacement
 for `rs_stark_key_validate_v6`), returning the 32-byte raw BLAKE3 content digest
 (`hashBytes bytes`, matching Shape-17 `ext_vk_addr`). -/
 def validateV6 (bytes : ByteArray) : Except String ByteArray := do
   let (_, digest) ← validateV6WithSystem bytes
   pure digest
+
+/-- Pure-Lean, zero-FFI Protocol `v6` **Shape-17 external dynamic verifying-key** validator
+(Finding 17A Vector 2): enforces every `validateV6` invariant AND rejects any verifying key
+containing an unsegmented ROM or witness-valued fixed-address circuit
+(`systemHasUnsegmentedRom sys = true`), which cannot safely be admitted into multi-shard
+`Aggregation::aggr_dynamic_link`. Standalone single-shard keys continue to use `validateV6`. -/
+def validateExternalDynamicVkV6 (bytes : ByteArray) : Except String ByteArray :=
+  match validateV6WithSystem bytes with
+  | .error e => .error e
+  | .ok (sys, digest) =>
+    if systemHasUnsegmentedRom sys then
+      .error "vk: external dynamic VK rejected: contains unsegmented ROM or witness-valued fixed-address circuit (unsafe for multi-shard Shape-17 aggr_dynamic_link)"
+    else
+      .ok digest
 
 /-! ## 7. Soundness Theorems (Zero `sorry`, Zero Extra Axioms) -/
 
@@ -871,10 +1145,10 @@ private theorem byteArray_eq_of_beq {a b : ByteArray} (h : (a == b) = true) : a 
   exact congrArg ByteArray.mk (eq_of_beq h)
 
 /-- Every circuit accepted by `validateCircuit` satisfies `Topological`, `LookupsPlain`,
-and the PCS blowup degree budget `quotientDegree ≤ 2 ^ logBlowup`. -/
+the PCS blowup degree budget `quotientDegree ≤ 2 ^ logBlowup`, and `quotientFits`. -/
 theorem validateCircuit_sound {logBlowup : Nat} {c : SysCircuit}
     (h : validateCircuit logBlowup c = .ok ()) :
-    c.Topological ∧ c.LookupsPlain ∧ c.quotientDegree ≤ 2 ^ logBlowup := by
+    c.Topological ∧ c.LookupsPlain ∧ c.quotientDegree ≤ 2 ^ logBlowup ∧ quotientFits c = true := by
   unfold validateCircuit at h
   obtain ⟨_, _, h1⟩ := except_bind_ok h
   have htopo : checkTopological c.nodes = true := by
@@ -909,18 +1183,64 @@ theorem validateCircuit_sound {logBlowup : Nat} {c : SysCircuit}
     cases hb : respectsBlowupBudget logBlowup c with
     | true => rfl
     | false =>
-      simp only [hb, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h5
+      simp only [hb, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h5
+      cases h5
+  simp only [hbb, ↓reduceIte] at h5
+  have hqf : quotientFits c = true := by
+    cases hq : quotientFits c with
+    | true => rfl
+    | false =>
+      simp only [hq, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h5
       cases h5
   exact ⟨checkTopological_sound htopo, checkLookupsPlain_sound hlp,
-    (respectsBlowupBudget_iff logBlowup c).mp hbb⟩
+    (respectsBlowupBudget_iff logBlowup c).mp hbb, hqf⟩
+
+private theorem checkKeyAdmission_sound {sys : StarkSystem} (h : checkKeyAdmission sys = .ok ()) :
+    keyAdmissionOk sys = true := by
+  unfold checkKeyAdmission at h
+  have hmw : mainWidthOk sys = true := by
+    cases hm : mainWidthOk sys with
+    | true => rfl
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hmw, ↓reduceIte] at h
+  have hht : admissibleHeightOk sys = true := by
+    cases hh : admissibleHeightOk sys with
+    | true => rfl
+    | false =>
+      simp only [hh, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hht, ↓reduceIte] at h
+  have hadm : systemAdmissible sys = true := by
+    cases ha : systemAdmissible sys with
+    | true => rfl
+    | false =>
+      simp only [ha, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hadm, ↓reduceIte] at h
+  have hpin : pinningOk sys = true := by
+    cases hp : pinningOk sys with
+    | true => rfl
+    | false =>
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
+      cases h
+  simp [keyAdmissionOk, hadm, hpin, hmw]
 
 /-- Every `StarkSystem` accepted by `validateSystem` meets the Protocol `v6` security floor,
-has a verified canonical `vk_digest`, and every circuit in it satisfies `Topological`,
-`LookupsPlain`, and the PCS blowup degree budget. -/
+has a verified canonical `vk_digest`, satisfies `keyAdmissionOk` (`System.admissible &&
+Admissible.pinningOk && Admissible.mainWidthOk`), and every circuit in it satisfies `Topological`,
+`LookupsPlain`, the PCS blowup degree budget, and `quotientFits`. -/
 theorem validateSystem_sound {sys : StarkSystem} (h : validateSystem sys = .ok ()) :
     Aiur.meetsSecurityFloor sys.params.toCommitment sys.params.toFri = true ∧
     sys.vkDigest = computeVkDigest sys.circuits ∧
-    ∀ c ∈ sys.circuits, c.Topological ∧ c.LookupsPlain ∧ c.quotientDegree ≤ 2 ^ sys.params.logBlowup := by
+    keyAdmissionOk sys = true ∧
+    ∀ c ∈ sys.circuits, c.Topological ∧ c.LookupsPlain ∧
+      c.quotientDegree ≤ 2 ^ sys.params.logBlowup ∧ quotientFits c = true := by
   unfold validateSystem at h
   have hpin : (sys.params.stage1Pinning == 1) = true := by
     cases hp : (sys.params.stage1Pinning == 1) with
@@ -959,22 +1279,26 @@ theorem validateSystem_sound {sys : StarkSystem} (h : validateSystem sys = .ok (
       simp only [hv, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
         bind, Except.bind] at h2
       cases h2
-  refine ⟨hfl, byteArray_eq_of_beq hvk, fun c hc => ?_⟩
+  simp only [hvk, ↓reduceIte] at h2
+  obtain ⟨_, _, hka⟩ := except_bind_ok h2
+  refine ⟨hfl, byteArray_eq_of_beq hvk, checkKeyAdmission_sound hka, fun c hc => ?_⟩
   have hmem : c ∈ sys.circuits.toList := Array.mem_toList_iff.mpr hc
   exact validateCircuit_sound (forM_except_ok_forall hcs c hmem)
 
 /-- **End-to-end soundness of `StarkKey.validateV6`:**
 whenever `validateV6 bytes = .ok digest`, `digest` is the exact 32-byte pure-Lean BLAKE3
 digest of `bytes`, and `bytes` decodes cleanly to a Protocol `v6` `StarkSystem` satisfying
-the 128-bit security floor, canonical `vk_digest`, topological DAG order, lookup-prefix
-isolation, and PCS blowup degree budget. -/
+the 128-bit security floor, canonical `vk_digest`, `keyAdmissionOk`, topological DAG order,
+lookup-prefix isolation, PCS blowup degree budget, and `quotientFits`. -/
 theorem validateV6_sound {bytes digest : ByteArray} (h : validateV6 bytes = .ok digest) :
     digest.size = 32 ∧
     digest = hashBytes bytes ∧
     ∃ sys, decodeRaw bytes = .ok sys ∧
       Aiur.meetsSecurityFloor sys.params.toCommitment sys.params.toFri = true ∧
       sys.vkDigest = computeVkDigest sys.circuits ∧
-      ∀ c ∈ sys.circuits, c.Topological ∧ c.LookupsPlain ∧ c.quotientDegree ≤ 2 ^ sys.params.logBlowup := by
+      keyAdmissionOk sys = true ∧
+      ∀ c ∈ sys.circuits, c.Topological ∧ c.LookupsPlain ∧
+        c.quotientDegree ≤ 2 ^ sys.params.logBlowup ∧ quotientFits c = true := by
   unfold validateV6 validateV6WithSystem at h
   obtain ⟨⟨sys, d⟩, hsysd, hret⟩ := except_bind_ok h
   simp only [pure, Except.pure, Except.ok.injEq] at hret
@@ -983,8 +1307,8 @@ theorem validateV6_sound {bytes digest : ByteArray} (h : validateV6 bytes = .ok 
   obtain ⟨_, hval, h2⟩ := except_bind_ok h1
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
   obtain ⟨rfl, rfl⟩ := h2
-  obtain ⟨hfl, hvk, hcircs⟩ := validateSystem_sound hval
-  exact ⟨hashBytes_size bytes, rfl, s, hdec, hfl, hvk, hcircs⟩
+  obtain ⟨hfl, hvk, hka, hcircs⟩ := validateSystem_sound hval
+  exact ⟨hashBytes_size bytes, rfl, s, hdec, hfl, hvk, hka, hcircs⟩
 
 /-! ## 8. Kernel-Checked Negative Controls -/
 
@@ -1011,6 +1335,74 @@ theorem validateV6_rejects_horner_header :
 
 def pushU16LE (buf : ByteArray) (n : Nat) : ByteArray :=
   (buf.push (n &&& 0xFF).toUInt8).push ((n >>> 8) &&& 0xFF).toUInt8
+
+/-- Serialize a single-circuit Protocol `v6` verifying key with canonical `vk_digest`
+and default 128-bit floor parameters (`log_blowup`, `cap_height = 0`, `num_queries = 128`,
+`query_pow = 20`, `stage_1_pinning = 1`) for unit & adversarial negative testing. -/
+def encodeSingleCircuitV6Vk (c : SysCircuit) (logBlowup : Nat := 2) (numQueries : Nat := 128) :
+    ByteArray := Id.run do
+  let vkDigest := computeVkDigest #[c]
+  let mut buf := ByteArray.empty
+  buf := pushU16LE buf 7
+  buf := pushU16LE buf 3
+  buf := pushU16LE buf 1
+  buf := buf ++ vkDigest
+  buf := pushU16LE buf logBlowup
+  buf := pushU16LE buf 0
+  buf := pushU16LE buf 0
+  buf := pushU16LE buf 1
+  buf := pushU16LE buf numQueries
+  buf := pushU16LE buf 0
+  buf := pushU16LE buf 20
+  buf := pushU16LE buf 1
+  buf := pushU16LE buf 1
+  buf := pushU16LE buf c.mainWidth
+  buf := pushU16LE buf c.preprocessedWidth
+  buf := pushU32LE buf c.preprocessedHeight
+  buf := pushU16LE buf c.maxConstraintDegree
+  buf := buf.push c.lookupGroupSize.toUInt8
+  buf := pushU16LE buf c.nodes.size
+  buf := pushU16LE buf c.lookupPrefixLen
+  for node in c.nodes do
+    match node with
+    | .const v =>
+      if v.toNat ≤ 0xFFFF then
+        buf := pushU16LE (buf.push 0) v.toNat
+      else
+        buf := pushU64LE (buf.push 1) v.toNat
+    | .publicInput idx =>
+      buf := (buf.push 2).push idx.toUInt8
+    | .isFirstRow => buf := buf.push 3
+    | .isLastRow => buf := buf.push 4
+    | .isTransition => buf := buf.push 5
+    | .add a b => buf := pushU16LE (pushU16LE (buf.push 6) a) b
+    | .sub a b => buf := pushU16LE (pushU16LE (buf.push 7) a) b
+    | .mul a b => buf := pushU16LE (pushU16LE (buf.push 8) a) b
+    | .neg a => buf := pushU16LE (buf.push 9) a
+    | .var .preprocessed .current col => buf := pushU16LE (buf.push 10) col
+    | .var .preprocessed .next col => buf := pushU16LE (buf.push 11) col
+    | .var .main .current col => buf := pushU16LE (buf.push 12) col
+    | .var .main .next col => buf := pushU16LE (buf.push 13) col
+    | .var .stage2 .current col => buf := pushU16LE (buf.push 14) col
+    | .var .stage2 .next col => buf := pushU16LE (buf.push 15) col
+  buf := pushU16LE buf c.zeros.size
+  for z in c.zeros do
+    buf := pushU16LE buf z
+  buf := pushU16LE buf c.lookups.size
+  for l in c.lookups do
+    buf := pushU16LE buf l.multiplicity
+    buf := pushU16LE buf l.args.size
+    for a in l.args do
+      buf := pushU16LE buf a
+  if c.preprocessedHeight > 0 then
+    buf := buf.push 1
+    buf := pushU16LE buf 1
+    buf := buf ++ ⟨Array.replicate 32 0x11⟩
+    buf := pushU16LE buf 0
+  else
+    buf := buf.push 0
+    buf := pushU16LE buf NO_PREP_INDEX
+  return buf
 
 /-- Construct a valid minimal Protocol `v6` verifying key with one constrained circuit
 (`main_width = 2`, `x * y - 1 = 0`, 1 lookup, `max_constraint_degree = 2`) and one
@@ -1165,7 +1557,139 @@ def runSelfTests : Except String Unit := do
   let gePBig : ByteArray := ⟨#[1, 1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]⟩
   if (readGraphNode 0 |>.run { bytes := gePBig, pos := 0 }).isOk then
     throw "accepted non-canonical Goldilocks constant >= p"
+  -- 9. Wave 16 Finding 2: all 4 adversarial external-VK attacks must be rejected by validateV6
+  -- (a) 65-node isTransition^(2^64) graph (zeros = #[64], maxConstraintDegree = 1)
+  let mut transNodes : Array GraphNode := #[.isTransition]
+  for i in [0:64] do
+    transNodes := transNodes.push (.mul i i)
+  let atkTrans := encodeSingleCircuitV6Vk {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := transNodes, zeros := #[64], lookups := #[]
+  }
+  if (validateV6 atkTrans).isOk then
+    throw "accepted 65-node isTransition^(2^64) graph (quotientFits bypass)"
+  -- (b) main_width == 0
+  let atkMain0 := encodeSingleCircuitV6Vk {
+    mainWidth := 0, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[], zeros := #[], lookups := #[]
+  }
+  if (validateV6 atkMain0).isOk then
+    throw "accepted main_width == 0 VK (mainWidthOk bypass)"
+  -- (c) preprocessed_height = 2^31 at log_blowup = 2 (exceeds 2^(32 - 2) = 2^30)
+  let atkPrep31 := encodeSingleCircuitV6Vk {
+    mainWidth := 1, preprocessedWidth := 1, preprocessedHeight := 2 ^ 31,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[], zeros := #[], lookups := #[]
+  } 2
+  if (validateV6 atkPrep31).isOk then
+    throw "accepted preprocessed_height = 2^31 at log_blowup = 2 (heightOk bypass)"
+  -- (d) zetaBound > ROUND_BUDGET (32-node dead var^(2^31) chain, zeros = #[])
+  let mut zetaNodes : Array GraphNode := #[.var .main .current 0]
+  for i in [0:31] do
+    zetaNodes := zetaNodes.push (.mul i i)
+  let atkZeta := encodeSingleCircuitV6Vk {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := zetaNodes, zeros := #[], lookups := #[]
+  }
+  if (validateV6 atkZeta).isOk then
+    throw "accepted zetaBound > ROUND_BUDGET VK (pinningOk bypass)"
+  -- 10. Wave 16 Finding 17A Vector 2 & 17B: Shape-17 external dynamic VK admission rejects
+  -- unsegmented ROM & Periodic.Compact-style keys while accepting read-only fixed tables
+  let atkUnsegRom := encodeSingleCircuitV6Vk {
+    mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
+    nodes := #[
+      .const 2, .const 1, .var .main .current 0, .var .main .current 1,
+      .var .main .current 2, .neg 4
+    ],
+    zeros := #[], lookups := #[{ multiplicity := 5, args := #[0, 1, 2, 3] }]
+  }
+  unless (validateV6 atkUnsegRom).isOk do
+    throw "standalone validateV6 rejected valid single-shard unsegmented-ROM key"
+  if (validateExternalDynamicVkV6 atkUnsegRom).isOk then
+    throw "validateExternalDynamicVkV6 accepted unsegmented-ROM external VK"
+  let atkPeriodicCompact := encodeSingleCircuitV6Vk {
+    mainWidth := 2, preprocessedWidth := 4, preprocessedHeight := 16,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
+    nodes := #[
+      .const 0, .var .preprocessed .current 0, .var .preprocessed .current 2,
+      .var .preprocessed .current 3, .var .main .current 0, .var .main .current 1,
+      .mul 1 4, .sub 0 6
+    ],
+    zeros := #[], lookups := #[{ multiplicity := 7, args := #[2, 3, 5] }]
+  }
+  if (validateExternalDynamicVkV6 atkPeriodicCompact).isOk then
+    throw "validateExternalDynamicVkV6 accepted Periodic.Compact-style external VK"
+  let okFixedTable := encodeSingleCircuitV6Vk {
+    mainWidth := 1, preprocessedWidth := 2, preprocessedHeight := 16,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
+    nodes := #[
+      .const 3, .var .preprocessed .current 0, .var .preprocessed .current 1,
+      .var .main .current 0, .neg 3
+    ],
+    zeros := #[], lookups := #[{ multiplicity := 4, args := #[0, 1, 2] }]
+  }
+  unless (validateExternalDynamicVkV6 okFixedTable).isOk do
+    throw "validateExternalDynamicVkV6 rejected read-only fixed-table external VK"
   pure ()
+
+/-- Soundness of `validateExternalDynamicVkV6`: any accepted external dynamic VK passes
+`validateV6` and satisfies `systemHasUnsegmentedRom sys = false`. -/
+theorem validateExternalDynamicVkV6_sound {bytes digest : ByteArray}
+    (h : validateExternalDynamicVkV6 bytes = .ok digest) :
+    validateV6 bytes = .ok digest ∧
+      ∃ sys, validateV6WithSystem bytes = .ok (sys, digest) ∧
+        systemHasUnsegmentedRom sys = false := by
+  unfold validateExternalDynamicVkV6 at h
+  cases hv : validateV6WithSystem bytes with
+  | error e => simp [hv] at h
+  | ok sd =>
+    rcases sd with ⟨sys, d⟩
+    simp only [hv] at h
+    by_cases hu : systemHasUnsegmentedRom sys = true
+    · simp [hu] at h
+    · have huf : systemHasUnsegmentedRom sys = false := Bool.eq_false_iff.mpr hu
+      simp only [huf, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
+      subst h
+      refine ⟨?_, sys, rfl, huf⟩
+      unfold validateV6
+      change (Except.bind (validateV6WithSystem bytes) fun x => pure x.2) = .ok d
+      rw [hv]
+      rfl
+
+-- Finding 17B pure-AST executable `#guard` controls (full byte-level `runSelfTests` +
+-- `validateExternalDynamicVkV6` `#guard`s live in non-`module` `Ix.Cli.PureStarkVerifierKernel`)
+#guard circuitHasUnsegmentedRomPull {
+    mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
+    nodes := #[
+      .const 2, .const 1, .var .main .current 0, .var .main .current 1,
+      .var .main .current 2, .neg 4
+    ],
+    zeros := #[], lookups := #[{ multiplicity := 5, args := #[0, 1, 2, 3] }]
+  } == true
+#guard circuitHasUnsegmentedRomPull {
+    mainWidth := 2, preprocessedWidth := 4, preprocessedHeight := 16,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
+    nodes := #[
+      .const 0, .var .preprocessed .current 0, .var .preprocessed .current 2,
+      .var .preprocessed .current 3, .var .main .current 0, .var .main .current 1,
+      .mul 1 4, .sub 0 6
+    ],
+    zeros := #[], lookups := #[{ multiplicity := 7, args := #[2, 3, 5] }]
+  } == true
+#guard circuitHasUnsegmentedRomPull {
+    mainWidth := 1, preprocessedWidth := 2, preprocessedHeight := 16,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
+    nodes := #[
+      .const 3, .var .preprocessed .current 0, .var .preprocessed .current 1,
+      .var .main .current 0, .neg 3
+    ],
+    zeros := #[], lookups := #[{ multiplicity := 4, args := #[0, 1, 2] }]
+  } == false
 
 end Ix.Cert.MultiStark.StarkKey
 

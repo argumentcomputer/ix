@@ -107,7 +107,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggr_range_telescoping
 /-- info: Ix.Cert.Aggr.securityEnvelopeOk_iff : ∀ (p : Ix.Cert.MultiStark.StarkParams),
   Ix.Cert.Aggr.SecurityEnvelopeOk p ↔
-    Ix.Cert.MultiStark.checkParams p = true ∧
+    Ix.Cert.MultiStark.checkParamsStructural p = true ∧
       Aiur.meetsSecurityFloor (Ix.Cert.Aggr.toAiurParams p).1 (Ix.Cert.Aggr.toAiurParams p).2 = true ∧
         Ix.Cert.Aggr.minProvableUdMillibits ≤ Ix.Cert.Aggr.udQueryMillibits p.logBlowup p.numQueries p.queryPowBits ∧
           Ix.Cert.Aggr.minJohnson128Millibits ≤

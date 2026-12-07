@@ -2130,19 +2130,47 @@ fn check_outer_proof_invariants<C: multi_stark::config::ProofConfig>(
 
 /// Decode a canonical `compact-v1` outer proof and enforce
 /// `check_all_preprocessed_active` + `check_shard_htensor_cap`, returning it
-/// with its number of active circuits.
+/// with its number of active circuits (standard full-cap parity).
 fn decode_outer_proof(
   backend: &WideOuterBackend<'_, '_, Field>,
   mode: ShrinkMode,
   params: OuterFriParams,
   bytes: &[u8],
 ) -> Result<(WideOuterProof, usize), String> {
+  decode_outer_proof_with(backend, mode, params, bytes, false)
+}
+
+/// Opt-in 64.0-bit post-quantum QROM decoder for a canonical `compact-v1`
+/// outer proof: enforces the exact per-preset active trace log-degree cap
+/// (`balanced`: `22`/`21`, `fast`: `24`/`23`, `compact`: `19`/`18`, failing
+/// closed on non-preset FRI parameters), canonical re-encoding, and
+/// `check_outer_proof_invariants`.
+pub fn decode_outer_proof_qrom64(
+  backend: &WideOuterBackend<'_, '_, NativeField<Val>>,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  bytes: &[u8],
+) -> Result<(WideOuterProof, usize), String> {
+  decode_outer_proof_with(backend, mode, params, bytes, true)
+}
+
+fn decode_outer_proof_with(
+  backend: &WideOuterBackend<'_, '_, NativeField<Val>>,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  bytes: &[u8],
+  require_qrom64: bool,
+) -> Result<(WideOuterProof, usize), String> {
   match mode {
     ShrinkMode::Stark128 => {
       let system = backend
         .system_v6()
         .ok_or("cross-mode replay: transparent proof on ZK verifier")?;
-      let proof = compact_codec::decode_v6(system, bytes)?;
+      let proof = if require_qrom64 {
+        compact_codec::decode_v6_qrom64(system, bytes)?
+      } else {
+        compact_codec::decode_v6(system, bytes)?
+      };
       if compact_codec::encode_v6(system, &proof)? != bytes {
         return Err(
           "noncanonical compact-v1 encoding in v6 outer proof".into(),
@@ -2161,7 +2189,11 @@ fn decode_outer_proof(
       let system = backend
         .system_zk()
         .ok_or("cross-mode replay: ZK proof on transparent verifier")?;
-      let proof = compact_codec::decode_v6_zk(system, bytes)?;
+      let proof = if require_qrom64 {
+        compact_codec::decode_v6_zk_qrom64(system, bytes)?
+      } else {
+        compact_codec::decode_v6_zk(system, bytes)?
+      };
       if compact_codec::encode_v6_zk(system, &proof)? != bytes {
         return Err(
           "noncanonical compact-v1 encoding in v6-zk outer proof".into(),

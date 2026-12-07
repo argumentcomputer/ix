@@ -790,6 +790,7 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
         (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
         (StarkWire.readClaims (WireBridge.ofBytes (cb i).data.toList)).val = 1 ∧
       ∃ key : Key, decodeKey kb = some key ∧ Pinned.keyOk key = true ∧
+        Pinned.keyHasUnsegmentedRom key = false ∧
         FixedTables.programKeyBoundsOk kb = true) :
     (∀ i : Fin k, ∃ (kb pb : ByteArray),
       (_root_.Address.blake3Pure kb).hash = vkDig i ∧
@@ -799,9 +800,9 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     hclaims with hAll | hCol
   · refine Or.inl fun i => ?_
     obtain ⟨kb, pb, fuel, sd, cd, -, hkbDig, -, -, hPureF⟩ := hAll i
-    obtain ⟨hfuel, hfit, hone, key, hk, hkey, hbounds⟩ := hClose i kb pb fuel sd cd hkbDig hPureF
+    obtain ⟨hfuel, hfit, hone, key, hk, hkey, hunseg, hbounds⟩ := hClose i kb pb fuel sd cd hkbDig hPureF
     obtain ⟨hweak, _, _⟩ :=
-      verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hbounds
+      verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
     exact ⟨kb, pb, hkbDig, hweak⟩
   · exact Or.inr hCol
 

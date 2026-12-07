@@ -21,40 +21,251 @@ namespace WireBridge
 open StarkWire CompressWrapPure CompressWrapSpec
 open CertiFri CertiFri.P3 CertiFri.P3.Wire
 
+private theorem keyCircuitHasUnsegmentedRomPull_of_keyHasUnsegmentedRom {k : Key}
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false) :
+    ∀ kc ∈ k.circuits.toList, Ix.Cert.MultiStark.Pinned.keyCircuitHasUnsegmentedRomPull kc = false := by
+  intro kc hkc
+  cases h : Ix.Cert.MultiStark.Pinned.keyCircuitHasUnsegmentedRomPull kc with
+  | false => rfl
+  | true =>
+    have hany : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = true := by
+      unfold Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom
+      rw [← Array.any_toList]
+      exact List.any_eq_true.mpr ⟨kc, hkc, h⟩
+    rw [hunseg] at hany
+    cases hany
+
+private theorem keyCircuitRomWidth?_none_of_unseg {kc : KeyCircuit}
+    (hmw : Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? kc = none)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyCircuitHasUnsegmentedRomPull kc = false) :
+    Ix.Cert.MultiStark.Pinned.keyCircuitRomWidth? kc = none := by
+  unfold Ix.Cert.MultiStark.Pinned.keyCircuitHasUnsegmentedRomPull at hunseg
+  simp only [hmw, Option.isNone_none, Bool.true_and, Bool.or_eq_false_iff] at hunseg
+  unfold Ix.Cert.MultiStark.Pinned.keyCircuitRomWidth?
+  rw [hmw]
+  dsimp only
+  by_cases hcond : (kc.preprocessedHeight != 0 || kc.graph.lookups.isEmpty) = true
+  · simp [hcond]
+  · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or] at hcond
+    have hne : kc.graph.lookups.toList ≠ [] := by
+      intro hemp
+      apply hcond.2
+      simp [Array.isEmpty, ← Array.length_toList, hemp]
+    cases hlks : kc.graph.lookups.toList with
+    | nil => exact absurd hlks hne
+    | cons lk0 rest =>
+      have hnotpull : Ix.Cert.MultiStark.Pinned.isKeyRomPullLookup kc lk0 = false := by
+        cases hp : Ix.Cert.MultiStark.Pinned.isKeyRomPullLookup kc lk0 with
+        | false => rfl
+        | true =>
+          have hany : kc.graph.lookups.any (Ix.Cert.MultiStark.Pinned.isKeyRomPullLookup kc) = true := by
+            rw [← Array.any_toList, hlks]
+            exact List.any_eq_true.mpr ⟨lk0, List.mem_cons_self, hp⟩
+          rw [hunseg.1] at hany
+          cases hany
+      rw [← Array.forIn_toList, hlks]
+      simp only [List.forIn_cons, pure, Id.run_bind]
+      unfold Ix.Cert.MultiStark.Pinned.isKeyRomPullLookup at hnotpull
+      cases hmult : kc.graph.nodes[lk0.multiplicity]? with
+      | none => rfl
+      | some nm =>
+        cases nm with
+        | neg inner =>
+          have hneg : Ix.Cert.MultiStark.Pinned.isKeyNegatedMultiplicity kc.graph.nodes lk0.multiplicity = true := by
+            simp [Ix.Cert.MultiStark.Pinned.isKeyNegatedMultiplicity, hmult]
+          simp only [hneg, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hnotpull
+          by_cases hlt : lk0.args.size < 3
+          · simp [hlt]; rfl
+          · simp only [hlt, ↓reduceIte] at hnotpull ⊢
+            cases ha0 : lk0.args[0]? with
+            | none => rfl
+            | some a0 =>
+              cases ha1 : lk0.args[1]? with
+              | none => rfl
+              | some a1 =>
+                simp only [ha0, ha1] at hnotpull ⊢
+                cases hn0 : kc.graph.nodes[a0]? with
+                | none => rfl
+                | some n0 =>
+                  cases hn1 : kc.graph.nodes[a1]? with
+                  | none => cases n0 <;> rfl
+                  | some n1 =>
+                    simp only [hn0, hn1] at hnotpull ⊢
+                    cases n0 with
+                    | const ch =>
+                      cases n1 with
+                      | const wVal =>
+                        simp only [Bool.and_eq_false_iff, beq_eq_false_iff_ne] at hnotpull
+                        by_cases hch : ch.toNat != Ix.Cert.MultiStark.Pinned.ROM_CHANNEL
+                        · simp [hch]; rfl
+                        · simp only [bne_iff_ne, ne_eq, not_not] at hch
+                          have hwne : wVal.toNat + 3 ≠ lk0.args.size := hnotpull.resolve_left (not_not.mpr hch)
+                          have hch' : (ch.toNat != Ix.Cert.MultiStark.Pinned.ROM_CHANNEL) = false := by simp [hch]
+                          have hw' : (wVal.toNat + 3 != lk0.args.size) = true := by simp [hwne]
+                          simp [hch', hw']; rfl
+                      | _ => rfl
+                    | _ => rfl
+        | _ => rfl
+
+private theorem lookupIsCallPull_ge {kc : KeyCircuit} {nodes : SysNodeList}
+    (hn : LRel NodeRel (sysNodeListToList nodes) kc.graph.nodes.toList)
+    {m : SysLookup} {l : Stark.Lookup} (hl : LookupRel m l) :
+    (if Ix.Cert.MultiStark.Pinned.isKeyCallPullLookup kc l then 1 else 0) ≤
+      lookupIsCallPull nodes m := by
+  by_cases hcp : Ix.Cert.MultiStark.Pinned.isKeyCallPullLookup kc l = true
+  · simp only [hcp, ↓reduceIte]
+    unfold Ix.Cert.MultiStark.Pinned.isKeyCallPullLookup at hcp
+    simp only [Bool.and_eq_true] at hcp
+    obtain ⟨hmultOk, hchOk⟩ := hcp
+    cases ha0 : l.args[0]? with
+    | none => simp [ha0] at hchOk
+    | some a0 =>
+      simp only [ha0] at hchOk
+      cases hn0 : kc.graph.nodes[a0]? with
+      | none => simp [hn0] at hchOk
+      | some n0 =>
+        simp only [hn0] at hchOk
+        cases n0 with
+        | const tag =>
+          simp only [beq_iff_eq] at hchOk
+          cases hm : kc.graph.nodes[l.multiplicity]? with
+          | none => simp [hm] at hmultOk
+          | some nm =>
+            simp only [hm] at hmultOk
+            cases nm with
+            | neg inner =>
+              cases hi : kc.graph.nodes[inner]? with
+              | none => simp [hi] at hmultOk
+              | some ni =>
+                simp only [hi] at hmultOk
+                cases ni with
+                | var col =>
+                  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hmultOk
+                  obtain ⟨hsrc, hnext⟩ := hmultOk
+                  have ha0_list : l.args.toList[0]? = some a0 := by
+                    rw [Array.getElem?_toList]; exact ha0
+                  cases hargs : m.args with
+                  | nil =>
+                    have := hl.2
+                    rw [hargs] at this
+                    simp [natListToList, ← this] at ha0_list
+                  | cons a0' arest =>
+                    have ha0_eq : a0' = a0 := by
+                      have := hl.2
+                      rw [hargs] at this
+                      simp [natListToList, ← this] at ha0_list
+                      exact ha0_list
+                    subst ha0_eq
+                    have hr0 := sysNodeLookup_rel nodes kc.graph.nodes.toList a0' (.const tag) hn
+                      (by rw [Array.getElem?_toList]; exact hn0)
+                    have hs0 : sysNodeLookup nodes a0' = .const tag.toNat := by
+                      cases hs : sysNodeLookup nodes a0' <;> rw [hs] at hr0 <;> simp [NodeRel] at hr0
+                      subst hr0; rfl
+                    have hrm := sysNodeLookup_rel nodes kc.graph.nodes.toList l.multiplicity (.neg inner) hn
+                      (by rw [Array.getElem?_toList]; exact hm)
+                    have hsm : sysNodeLookup nodes m.multNode = .neg inner := by
+                      rw [hl.1]
+                      cases hs : sysNodeLookup nodes l.multiplicity <;> rw [hs] at hrm <;> simp [NodeRel] at hrm
+                      subst hrm; rfl
+                    have hri := sysNodeLookup_rel nodes kc.graph.nodes.toList inner (.var col) hn
+                      (by rw [Array.getElem?_toList]; exact hi)
+                    have hsi : sysNodeLookup nodes inner = .var 1 0 col.index := by
+                      cases hs : sysNodeLookup nodes inner <;> rw [hs] at hri <;> simp [NodeRel] at hri
+                      obtain ⟨rfl, rfl, rfl⟩ := hri
+                      simp [hsrc, hnext, sourceCode]
+                    simp [lookupIsCallPull, hargs, hs0, hchOk, Ix.Cert.MultiStark.Pinned.CALL_CHANNEL,
+                      hsm, hsi]
+                | _ => simp at hmultOk
+            | _ => simp at hmultOk
+        | _ => simp at hchOk
+  · simp [hcp]
+
+private theorem circuitCallPulls_ge_aux (kc : KeyCircuit) (nodes : SysNodeList)
+    (hn : LRel NodeRel (sysNodeListToList nodes) kc.graph.nodes.toList) :
+    ∀ (lks : SysLookupList) (ls : List Stark.Lookup) (acc : Nat),
+      LRel LookupRel (sysLookupListToList lks) ls →
+      ls.foldl (fun a lk =>
+        if Ix.Cert.MultiStark.Pinned.isKeyCallPullLookup kc lk then a + 1 else a) acc ≤
+        acc + circuitCallPulls nodes lks
+  | .nil, [], acc, _ => by simp [circuitCallPulls]
+  | .nil, _ :: _, _, hr => absurd hr id
+  | .cons _ _, [], _, hr => absurd hr id
+  | .cons m rest, l :: ls, acc, ⟨hl, hr⟩ => by
+    simp only [List.foldl_cons, circuitCallPulls]
+    have h1 := lookupIsCallPull_ge hn hl
+    have ih := circuitCallPulls_ge_aux kc nodes hn rest ls
+      (if Ix.Cert.MultiStark.Pinned.isKeyCallPullLookup kc l then acc + 1 else acc) hr
+    split_ifs at h1 ih ⊢ <;> omega
+
+private theorem circuitCallPulls_ge {c : StarkWire.SysCircuit} {kc : KeyCircuit}
+    (hc : CircuitRel c kc) :
+    kc.graph.lookups.foldl (init := 0) (fun acc lk =>
+      if Ix.Cert.MultiStark.Pinned.isKeyCallPullLookup kc lk then acc + 1 else acc) ≤
+      circuitCallPulls c.nodes c.lookups := by
+  rw [← Array.foldl_toList]
+  have h := circuitCallPulls_ge_aux kc c.nodes hc.2.2.2.2.2.2.1 c.lookups kc.graph.lookups.toList
+    0 hc.2.2.2.2.2.2.2.2.1
+  omega
+
+private theorem one_le_romLanes (w : Nat) : 1 ≤ Ix.Cert.MultiStark.romLanes w := by
+  unfold Ix.Cert.MultiStark.romLanes
+  split_ifs <;> omega
+
 /-- **Every mirror circuit weight dominates CertiFRI's `keyCircuitRowWeight`** (exact equality on
-segmented `<ROM:w>` circuits, and `1 ≤ max(callPulls, 1)` on function/fixed circuits, `S7-01`). -/
+segmented `<ROM:w>` circuits, and `max callPulls 1 ≤ max(circuitCallPulls, 1)` on function/fixed
+circuits, when no circuit has an unsegmented `<ROM:w>` pull). -/
 theorem circuitRowWeights_ge : ∀ (cs : SysCircuitList) (kcs : List KeyCircuit),
     LRel CircuitRel (sysCircuitListToList cs) kcs → (∀ kc ∈ kcs, ArgsIn kc) →
+    (∀ kc ∈ kcs, Ix.Cert.MultiStark.Pinned.keyCircuitHasUnsegmentedRomPull kc = false) →
       LRel (fun w kc => Ix.Cert.MultiStark.Pinned.keyCircuitRowWeight kc ≤ w)
         (natListToList (circuitRowWeights cs)) kcs
-  | .nil, [], _, _ => trivial
-  | .nil, _ :: _, hr, _ => absurd hr id
-  | .cons _ _, [], hr, _ => absurd hr id
-  | .cons c rest, kc :: kcs, ⟨hc, hr⟩, hin => by
-    have ih := circuitRowWeights_ge rest kcs hr (fun k hk => hin k (List.mem_cons_of_mem _ hk))
+  | .nil, [], _, _, _ => trivial
+  | .nil, _ :: _, hr, _, _ => absurd hr id
+  | .cons _ _, [], hr, _, _ => absurd hr id
+  | .cons c rest, kc :: kcs, ⟨hc, hr⟩, hin, hunseg => by
+    have ih := circuitRowWeights_ge rest kcs hr
+      (fun k hk => hin k (List.mem_cons_of_mem _ hk))
+      (fun k hk => hunseg k (List.mem_cons_of_mem _ hk))
     refine ⟨?_, ih⟩
+    dsimp only
+    rw [Ix.Cert.MultiStark.Pinned.keyCircuitRowWeight_eq_full]
     simp only [circuitMemsegWidth_eq hc (hin kc List.mem_cons_self)]
-    unfold Ix.Cert.MultiStark.Pinned.keyCircuitRowWeight
-    cases Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? kc with
+    unfold Ix.Cert.MultiStark.Pinned.keyCircuitRowWeightFull
+    cases hmw : Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? kc with
     | none =>
+      have hrom : Ix.Cert.MultiStark.Pinned.keyCircuitRomWidth? kc = none :=
+        keyCircuitRomWidth?_none_of_unseg hmw (hunseg kc List.mem_cons_self)
       dsimp only
+      rw [hrom, ← hc.2.2.1]
       by_cases hph : c.prepHeight = 0
-      · by_cases hp : circuitCallPulls c.nodes c.lookups = 0
-        · simp [hph, hp]
-        · simp [hph, hp]; omega
+      · have hcp := circuitCallPulls_ge hc
+        by_cases hp : circuitCallPulls c.nodes c.lookups = 0
+        · simp [hph, hp] at hcp ⊢; omega
+        · simp [hph, hp] at hcp ⊢; omega
       · simp [hph]
     | some w =>
-      change (if (decide (Ix.Cert.MultiStark.romLanes w > 1) &&
-          kc.mainWidth == 1 + Ix.Cert.MultiStark.romLanes w * (w + 2)) = true
-        then Ix.Cert.MultiStark.romLanes w else 1) ≤
-        (if c.mainWidth == 1 + romLanesOf w * (w + 2) then romLanesOf w else 1)
-      rw [hc.1, show romLanesOf w = Ix.Cert.MultiStark.romLanes w from rfl]
-      by_cases h1 : Ix.Cert.MultiStark.romLanes w > 1
-      · simp [h1]
-      · have h1' : Ix.Cert.MultiStark.romLanes w = 1 := by
-          unfold Ix.Cert.MultiStark.romLanes at h1 ⊢
-          split_ifs at h1 ⊢ <;> omega
-        simp [h1']
+      have hrom : Ix.Cert.MultiStark.Pinned.keyCircuitRomWidth? kc = some w := by
+        unfold Ix.Cert.MultiStark.Pinned.keyCircuitRomWidth?
+        rw [hmw]
+      have hge1 : 1 ≤ Ix.Cert.MultiStark.romLanes w := one_le_romLanes w
+      dsimp only
+      rw [hrom, show romLanesOf w = Ix.Cert.MultiStark.romLanes w from rfl, hc.1]
+      have h10 : ((1 : Nat) == 0) = false := rfl
+      simp only [h10, Bool.false_eq_true, ↓reduceIte, Option.isSome_some]
+      by_cases hph : (kc.preprocessedHeight != 0) = true
+      · simp only [hph, ↓reduceIte]
+        by_cases hm : (kc.mainWidth == 1 + Ix.Cert.MultiStark.romLanes w * (w + 2)) = true
+        · simp [hm, hge1]
+        · simp [hm]
+      · simp only [hph, Bool.false_eq_true, ↓reduceIte]
+        by_cases hm : (kc.mainWidth == 1 + Ix.Cert.MultiStark.romLanes w * (w + 2)) = true
+        · simp only [hm, ↓reduceIte]
+          by_cases hcond : (decide (Ix.Cert.MultiStark.romLanes w > 1) &&
+              (kc.graph.lookups.size == Ix.Cert.MultiStark.romLanes w + 2) && true) = true
+          · simp [hcond]
+          · simp [hcond, hge1]
+        · simp [hm]
 
 /-- The weighted rows of one header dominate CertiFRI's `TS` sum whenever every mirror weight
 dominates `f`. -/
@@ -172,15 +383,18 @@ theorem rows_sum_le (ws : NatList) (k : Key)
         x.logDegrees hw hxy.1 (hshape x List.mem_cons_self)
     omega
 
-/-- **The weighted rows**: for a key whose lookup arguments name nodes, the mirror's `batchRowsOk`
-of headers related to CertiFRI's preamble `pre` gives `Pinned.batchRowsOk` of `pre`. -/
+/-- **The weighted rows**: for a key whose lookup arguments name nodes and has no unsegmented
+`<ROM:w>` circuit, the mirror's `batchRowsOk` of headers related to CertiFRI's preamble `pre`
+gives `Pinned.batchRowsOk` of `pre`. -/
 theorem batchRowsOk_bridge {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
     (hin : ∀ kc ∈ k.circuits.toList, ArgsIn kc)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     {mh : ShardHeaderList} {pre : Stark.BatchPreamble Goldilocks Digest}
     (hH : LRel HeaderRel (shardHeaderListToList mh) pre.headers.toList)
     (hrows : batchRowsOk (circuitRowWeights m.circuits) mh 0 = 1) :
     Ix.Cert.MultiStark.Pinned.batchRowsOk k pre = true := by
   have hw := circuitRowWeights_ge m.circuits k.circuits.toList hrel.2.1 hin
+    (keyCircuitHasUnsegmentedRomPull_of_keyHasUnsegmentedRom hunseg)
   have hsum := batchRowsOk_sum _ mh 0 hrows (by decide)
   have hle := rows_sum_le _ k hw _ _ hH (batchRowsOk_shards _ mh 0 hrows)
   rw [Nat.zero_add] at hsum

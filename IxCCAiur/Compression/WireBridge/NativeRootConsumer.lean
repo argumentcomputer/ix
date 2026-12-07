@@ -91,14 +91,22 @@ theorem vmChildStatement_of_runnable {kA kV : Key} {sysV : System Goldilocks Dig
     {TV : FixedTrace Goldilocks} {idx : ℕ} (hsV : kV.toPinnedSystem = some sysV)
     (hrootV : kV.preprocessedCommit = some #[FixedKeygen.fixedRoot sysV TV])
     (hdecK : ∀ e, decodeKey (encodeKey (keyWith kV e)) = some (keyWith kV e))
-    (hfixed : sysV.FixedOk) (hkey : keyOk kV = true) {dV dA : Digest32Words} {c : ByteNode}
+    (hfixed : sysV.FixedOk) (hkey : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false)
+    {dV dA : Digest32Words} {c : ByteNode}
     (hrun : ∀ k, decodeKey c.1 = some k → MirrorRunnableFull c.1 c.2.2 k)
     (hacc : childAcceptedInCircuit dV dA c) (hH : VmChildHolds kA kV sysV TV c) :
     VmChildStatement kA kV sysV TV idx c := by
+  intro hV
   obtain ⟨kind, hck⟩ := hacc
+  obtain ⟨e, he⟩ := exists_root_of_isVmNode hV
   exact vmChildStatement_of_pinned hsV hrootV hdecK hfixed hkey
-    (fun _ hk hke => (verifyBatchBytesPinned_of_aggrChild_mirrorRunnable hck hk hke
-      (hrun _ hk)).1) hH
+    (fun k hk hke => by
+      have heq : k = keyWith kV e := Option.some.inj (hk.symm.trans (he ▸ hdecK e))
+      have hunseg : keyHasUnsegmentedRom k = false := by
+        rw [heq, keyHasUnsegmentedRom_keyWith]; exact hunsegV
+      exact (verifyBatchBytesPinned_of_aggrChild_mirrorRunnable hck hk hke hunseg
+        (hrun _ hk)).1)
+    hH hV
 
 /-- **The same through the strict mirror entry.** With the key facts of
 `vmChildStatement_of_pinned`: for a node `c` the strict mirror entry `verifyRootBytesStrict`
@@ -107,13 +115,20 @@ theorem vmChildStatement_of_strict {kA kV : Key} {sysV : System Goldilocks Diges
     {TV : FixedTrace Goldilocks} {idx : ℕ} (hsV : kV.toPinnedSystem = some sysV)
     (hrootV : kV.preprocessedCommit = some #[FixedKeygen.fixedRoot sysV TV])
     (hdecK : ∀ e, decodeKey (encodeKey (keyWith kV e)) = some (keyWith kV e))
-    (hfixed : sysV.FixedOk) (hkey : keyOk kV = true)
+    (hfixed : sysV.FixedOk) (hkey : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false)
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {c : ByteNode}
     (hstrict : verifyRootBytesStrict r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 c.1 c.2.1
       c.2.2 = true)
-    (hH : VmChildHolds kA kV sysV TV c) : VmChildStatement kA kV sysV TV idx c :=
-  vmChildStatement_of_pinned hsV hrootV hdecK hfixed hkey
-    (fun _ hk hke => verifyBatchBytesPinned_of_strict hstrict hk hke) hH
+    (hH : VmChildHolds kA kV sysV TV c) : VmChildStatement kA kV sysV TV idx c := by
+  intro hV
+  obtain ⟨e, he⟩ := exists_root_of_isVmNode hV
+  exact vmChildStatement_of_pinned hsV hrootV hdecK hfixed hkey
+    (fun k hk hke => by
+      have heq : k = keyWith kV e := Option.some.inj (hk.symm.trans (he ▸ hdecK e))
+      have hunseg : keyHasUnsegmentedRom k = false := by
+        rw [heq, keyHasUnsegmentedRom_keyWith]; exact hunsegV
+      exact verifyBatchBytesPinned_of_strict hstrict hk hke hunseg)
+    hH hV
 
 /-- **Soundness of Ix aggregation for the IxVM consumer statement, one aggregation step, natively
 verified root, at the tight root error.**
@@ -158,7 +173,7 @@ theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : K
       (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
         (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
-    (hkeyV : keyOk kV = true) (s₀ : Digest) :
+    (hkeyV : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false) (s₀ : Digest) :
     type_of% (Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_tight
       hdecA hchkA hsA hdecV hb hex hk hsV hroots hTV hchkV s₀) ∧
     ∀ (dV dA : Digest32Words) (c : ByteNode),
@@ -169,6 +184,6 @@ theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : K
   exact ⟨Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_tight
       hdecA hchkA hsA hdecV hb hex hk hsV hroots hTV hchkV s₀,
     fun _ _ _ hrun hacc hH =>
-      vmChildStatement_of_runnable hsV hrootV hdecK hfixed hkeyV hrun hacc hH⟩
+      vmChildStatement_of_runnable hsV hrootV hdecK hfixed hkeyV hunsegV hrun hacc hH⟩
 
 end WireBridge.NativeRootConsumer

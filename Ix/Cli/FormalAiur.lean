@@ -170,6 +170,38 @@ def compiledIxvmMinFuelErase : Nat := 2 ^ 55
 (`2^39 * 2^24 = 2^63 < 2^64 - 2^32 + 1`, matching `CertifiedBuild.goldilocksMaxRowCap`). -/
 def compiledIxvmMaxRowCap : Nat := 2 ^ 39
 
+/-- Goldilocks `natLimit` depth ceiling (`2^56`), matching `CertifiedBindings23.natLimit` and
+`CertifiedBuild.groupedCallDepthLimit`. -/
+def compiledIxvmMaxCallDepth : Nat := 2 ^ 56
+
+/-- Exact grouped call-depth bound `(rowCap * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth`,
+matching `CertifiedBuild.groupedCallDepthVal`. -/
+def groupedCallDepth (rowCap inlinedFnCount maxExpandDepth : Nat) : Nat :=
+  (rowCap * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth
+
+/-- Decidable `S8-04` depth-cap check: `groupedCallDepth rowCap inlinedFnCount maxExpandDepth + 1 ≤ 2^56`
+(`natLimit`). -/
+def checkGroupedCallDepthCap (rowCap inlinedFnCount maxExpandDepth : Nat) : Bool :=
+  decide (groupedCallDepth rowCap inlinedFnCount maxExpandDepth + 1 ≤ compiledIxvmMaxCallDepth)
+
+/-- Conservatively scale `rom_depth` from `rowCap` to `compiledIxvmMaxRowCap` (`2^39`) when
+`ptrSlope > 0` (`⌈rom_depth * 2^39 / rowCap⌉`). If optional `rom_depth_per_row` is provided,
+verifies consistency with `rom_depth` (`rom_depth == rowCap * rom_depth_per_row`) and returns
+`none` on mismatch. -/
+def scaleRomDepthTo2_39? (rowCap ptrSlope romDepth : Nat)
+    (romDepthPerRow? : Option Nat := none) : Option Nat :=
+  if ptrSlope == 0 then some romDepth
+  else if rowCap == 0 then none
+  else
+    let scaled :=
+      if rowCap ≥ compiledIxvmMaxRowCap then romDepth
+      else (romDepth * compiledIxvmMaxRowCap + rowCap - 1) / rowCap
+    match romDepthPerRow? with
+    | none => some scaled
+    | some rdpr =>
+      if romDepth == rowCap * rdpr then some (max scaled (compiledIxvmMaxRowCap * rdpr))
+      else none
+
 /-- Re-evaluate `S8-04` / `S5-11` `CertifiedBuild.checkStaticHfuelParametric`:
 `rowCap * slope + slack ≤ minFuel`, preventing a spoofed `"static_hfuel_ok": true` in unsigned
 `.ixa.pin.json` metadata. -/
@@ -280,6 +312,7 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
   let ptrSlope? ← pinOptNat j pinPath "ptr_slope"
   let ptrSlack? ← pinOptNat j pinPath "ptr_slack"
   let romDepth? ← pinOptNat j pinPath "rom_depth"
+  let romDepthPerRow? ← pinOptNat j pinPath "rom_depth_per_row"
   let u32D? ← pinOptNat j pinPath "u32_d"
   let vectorized? ← pinOptBool j pinPath "vectorized"
   let vectorizedCount? ← pinOptNat j pinPath "vectorized_count"
@@ -327,6 +360,12 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
       ("u32_d", u32D?)] do
     if val?.isNone then
       failures := failures.push s!"{name}=none (required for S8-04 clock bound)"
+  if let (some rc, some ifc, some med) := (rowCap?, inlinedFnCount?, maxExpandDepth?) then
+    unless checkGroupedCallDepthCap rc ifc med do
+      failures := failures.push s!"grouped_call_depth: (row_cap={rc} * inlined_fn_count={ifc}) * (max_expand_depth={med} + 1) + max_expand_depth + 1 = {groupedCallDepth rc ifc med + 1} exceeds natLimit {compiledIxvmMaxCallDepth} (2^56)"
+  if let (some rc, some psl, some rd, some rdpr) := (rowCap?, ptrSlope?, romDepth?, romDepthPerRow?) then
+    if psl > 0 && rd != rc * rdpr then
+      failures := failures.push s!"rom_depth_per_row={rdpr} inconsistent with rom_depth={rd} at row_cap={rc} (expected {rc * rdpr})"
   if let (some rc, some mf, some ifc, some med,
           some bsl, some bsk, some psl, some psk, some rd, some ud) :=
       (rowCap?, fuelEraseMin?, inlinedFnCount?, maxExpandDepth?,
@@ -355,15 +394,20 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
       {", ".intercalate failures.toList} \
       (pass --allow-uncertified-ixvm to explicitly opt in to an uncertified artifact)"
   let staticHfuelAt2_39Ok :=
-    match fuelEraseMin?, inlinedFnCount?, maxExpandDepth?,
+    match rowCap?, fuelEraseMin?, inlinedFnCount?, maxExpandDepth?,
         bindSlope?, bindSlack?, ptrSlope?, ptrSlack?, romDepth?, u32D? with
-    | some mf, some ifc, some med,
+    | some rc, some mf, some ifc, some med,
       some bsl, some bsk, some psl, some psk, some rd, some ud =>
-      if !(inlineFuse?.getD false) && mf ≥ compiledIxvmMinFuelErase && ifc > 0 then
-        checkStaticHfuelParametric false compiledIxvmMaxRowCap mf ifc med
-          bsl bsk psl psk rd ud
+      if !(inlineFuse?.getD false) && rc > 0 && rc ≤ compiledIxvmMaxRowCap &&
+          mf ≥ compiledIxvmMinFuelErase && ifc > 0 &&
+          checkGroupedCallDepthCap compiledIxvmMaxRowCap ifc med then
+        match scaleRomDepthTo2_39? rc psl rd romDepthPerRow? with
+        | some scaledRd =>
+          checkStaticHfuelParametric false compiledIxvmMaxRowCap mf ifc med
+            bsl bsk psl psk scaledRd ud
+        | none => false
       else false
-    | _, _, _, _, _, _, _, _, _ => false
+    | _, _, _, _, _, _, _, _, _, _ => false
   return {
     pinPath
     entry
@@ -2052,15 +2096,18 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   return result
 
 /-- Pure-Lean compiled IxVM key loader returning `(vkBytes, entryIndex, channel, certified, pin?)`.
-Validates certified pin metadata (when supplied), requires `--ixvm-compiled-pin` whenever
-`tools/formal-aiur.keys` has no committed `ixvm-c` pin (unless `--allow-uncertified-ixvm` is
-passed, in which case `certified = false`), requires `--ixvm-compiled-pin-digest` to authenticate
-the `.ixa.pin.json` bytes (unless `--allow-uncertified-ixvm` or `--dev-keys`, marking
-`certified = false`), requires an authoritative VK + entry-index pin (`ixvm-c` or BOTH
-`--ixvm-compiled-vk-digest` AND `--ixvm-compiled-entry`, NEVER deriving `expectedEntry?` from
-unsigned `.ixa.pin.json` to satisfy `authoritativePin`), refuses omitted `entryIndex`, and enforces
-`Ix.Cert.MultiStark.StarkKey.validateV6`. Loads no `.ixa` and runs no Rust code. -/
-def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
+Validates certified pin metadata (when supplied), requires `--ixvm-compiled-pin` EVEN when
+`tools/formal-aiur.keys` carries a committed `ixvm-c` pin (unless `--allow-uncertified-ixvm` is
+passed, in which case `certified = false`, mirroring `FormalAggregate.checkAggregatorRowCapHfuelOpt`
+because `tools/formal-aiur.keys` carries no S8-04 `row_cap` / `fuel_erase_min` metadata), requires
+`--ixvm-compiled-pin-digest` to authenticate the `.ixa.pin.json` bytes (unless
+`--allow-uncertified-ixvm` or `--dev-keys`, marking `certified = false`), requires an authoritative
+VK + entry-index pin (`ixvm-c` or BOTH `--ixvm-compiled-vk-digest` AND `--ixvm-compiled-entry`,
+NEVER deriving `expectedEntry?` from unsigned `.ixa.pin.json` to satisfy `authoritativePin`),
+refuses omitted `entryIndex`, and enforces `Ix.Cert.MultiStark.StarkKey.validateV6`. Loads no `.ixa`
+and runs no Rust code. -/
+def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
+    (committedPinOverride? : Option (Option FormalKeys.Pin) := none) :
     IO (ByteArray × Nat × Nat × Bool × Option CompiledIxvmPin) := do
   if p.hasFlag "ixvm-compiled" then
     throw (IO.userError "--ixvm-vk loads no .ixa and cannot be combined with --ixvm-compiled \
@@ -2097,18 +2144,23 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
   if let (some c, some j) := (cliEntry?, pin?.bind (·.entryIndex?)) then
     unless c == j do
       throw (IO.userError s!"--ixvm-compiled-entry {c} disagrees with pin entry_index {j}")
-  let committedPin? ← FormalKeys.pinned? FormalKeys.compiledIxvmProgram
+  let committedPin? ← match committedPinOverride? with
+    | some cp? => pure cp?
+    | none => FormalKeys.pinned? FormalKeys.compiledIxvmProgram
   let committedEntry? := committedPin?.bind (·.entry)
-  if pin?.isNone && committedPin?.isNone then
+  -- Wave 16 Finding 7A: fail closed on missing `--ixvm-compiled-pin` EVEN when
+  -- `committedPin?.isSome = true`, because `tools/formal-aiur.keys` carries no S8-04
+  -- `row_cap` / `fuel_erase_min` metadata (mirroring `FormalAggregate.checkAggregatorRowCapHfuelOpt`).
+  if pin?.isNone then
     if !allowUncertified then
       throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) requires \
-        --ixvm-compiled-pin <FILE.pin.json> when tools/formal-aiur.keys has no committed \
-        `ixvm-c` pin (cannot verify S8-04 certified provenance or row_cap from \
-        --ixvm-compiled-vk-digest alone; pass --allow-uncertified-ixvm to explicitly opt in as \
+        --ixvm-compiled-pin <FILE.pin.json> + --ixvm-compiled-pin-digest <64-hex> \
+        (cannot verify S8-04 certified provenance or row_cap from VK digest or \
+        tools/formal-aiur.keys alone; pass --allow-uncertified-ixvm to explicitly opt in as \
         uncertified)")
     else
-      IO.eprintln "[aiur] WARNING: verifying compiled IxVM key without --ixvm-compiled-pin or \
-        committed ixvm-c pin (--allow-uncertified-ixvm); S8-04 provenance not checked; no \
+      IO.eprintln "[aiur] WARNING: verifying compiled IxVM key without --ixvm-compiled-pin \
+        (--allow-uncertified-ixvm); S8-04 provenance and row_cap not checked; no \
         compiled-IxVM soundness theorem covers it"
   let some entryIndex :=
       (committedEntry?.orElse (fun _ => cliEntry?)).orElse (fun _ => pin?.bind (·.entryIndex?))
@@ -2118,8 +2170,24 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
   let some vkInput := (p.flag? (vkFlag .ixvm)).map (·.as! String)
     | throw (IO.userError s!"the pure-Lean production verifier needs --{vkFlag .ixvm}")
   let vkBytes ← readVkInput vkInput
-  let authoritativePin ← FormalKeys.checkCompiledIxvmVk vkBytes entryIndex explicitVk?
-    (pinVk?.map toString) cliEntry? allowDevKeys allowUncertified
+  let effectiveExplicitVk? := match committedPinOverride? with
+    | some (some cp) => explicitVk?.orElse (fun _ => some cp.key)
+    | _ => explicitVk?
+  let effectiveCliEntry? := match committedPinOverride? with
+    | some (some cp) => cliEntry?.orElse (fun _ => cp.entry)
+    | _ => cliEntry?
+  if let some (some cp) := committedPinOverride? then
+    let derived := FormalKeys.keyDigest vkBytes
+    unless derived == cp.key do
+      throw (IO.userError s!"the {FormalKeys.compiledIxvmProgram} verifying key is not the pinned one: \
+        committed pin expects {cp.key}, supplied key hashes to {derived}")
+    let some entry := cp.entry
+      | throw (IO.userError s!"committed pin carries no entry index for {FormalKeys.compiledIxvmProgram}")
+    unless entryIndex == entry do
+      throw (IO.userError s!"the {FormalKeys.compiledIxvmProgram} entry function index is not the pinned one: \
+        committed pin expects {entry}, got {entryIndex}")
+  let authoritativePin ← FormalKeys.checkCompiledIxvmVk vkBytes entryIndex effectiveExplicitVk?
+    (pinVk?.map toString) effectiveCliEntry? allowDevKeys allowUncertified
   unless authoritativePin do
     IO.eprintln s!"[aiur] WARNING: verifying compiled IxVM key without a committed ixvm-c pin \
       or explicit --ixvm-compiled-vk-digest + --ixvm-compiled-entry (--dev-keys / \
@@ -2142,7 +2210,7 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed) :
     authoritativePin &&
     (match pin? with
      | some pin => pin.certifiedOk && pin.pinAuthenticated
-     | none => committedPin?.isSome)
+     | none => false)
   return (vkBytes, entryIndex, Aiur.functionChannel.n, certified, pin?)
 
 /-- Pure-Lean compiled IxVM key loader (`ix verify --ixvm-vk` paired with

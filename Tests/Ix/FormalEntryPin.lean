@@ -1,4 +1,5 @@
 import Ix.Cli.FormalAiur
+import Ix.Cli.FormalAggregate
 import Ix.Cli.VerifyCmd
 import Ix.Cli.CompressCmd
 import Ix.Cli.AiurStages
@@ -334,6 +335,120 @@ def run : IO UInt32 := do
     expectPinErr "aggregation_pair_shape" "aggregation_pair_shape" (mkPinJson [("aggregation_pair_shape", Lean.toJson (1 : Nat))])
     expectPinErr "bignat_proof_fragment" "bignat_proof_fragment" (mkPinJson [("bignat_proof_fragment", Lean.toJson true)])
 
+    -- Wave 16 Finding 1A: groupedCallDepth + 1 > 2^56 (`natLimit`) must be REJECTED
+    -- even when `checkStaticHfuelParametric` passes (e.g. `fuel_erase_min = 2^63`).
+    let depthOverflowPin := mkPinJson [
+      ("row_cap", Lean.toJson (2 ^ 39 : Nat)),
+      ("inlined_fn_count", Lean.toJson (16384 : Nat)),
+      ("max_expand_depth", Lean.toJson (8 : Nat)),
+      ("bind_slope", Lean.toJson (63 : Nat)),
+      ("bind_slack", Lean.toJson (256 : Nat)),
+      ("ptr_slope", Lean.toJson (0 : Nat)),
+      ("ptr_slack", Lean.toJson (0 : Nat)),
+      ("rom_depth", Lean.toJson (0 : Nat)),
+      ("u32_d", Lean.toJson (0 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2 ^ 63 : Nat))
+    ]
+    unless checkStaticHfuelParametric false (2 ^ 39) (2 ^ 63) 16384 8 63 256 0 0 0 0 do
+      throw (IO.userError "formal-entry-pin: Finding 1A counterexample unexpectedly failed checkStaticHfuelParametric")
+    if checkGroupedCallDepthCap (2 ^ 39) 16384 8 then
+      throw (IO.userError "formal-entry-pin: Finding 1A counterexample unexpectedly passed checkGroupedCallDepthCap")
+    expectPinErr "Finding 1A groupedCallDepth > 2^56 at row_cap=2^39" "grouped_call_depth" depthOverflowPin
+    match parseCompiledIxvmPinJson "depth-overflow.pin.json" depthOverflowPin true with
+    | .ok p =>
+      if p.certifiedOk || p.staticHfuelAt2_39Ok then
+        throw (IO.userError "formal-entry-pin: Finding 1A depth overflow must set certifiedOk=false and staticHfuelAt2_39Ok=false")
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: Finding 1A under allowUncertified threw: {e}")
+
+    -- Finding 1A at row_cap = 2^30 (depth < 2^56 at 2^30, but > 2^56 when lifted to 2^39):
+    -- passes direct pin validation at 2^30, yet staticHfuelAt2_39Ok MUST be false!
+    let depthOverflowAt239Pin := mkPinJson [
+      ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
+      ("inlined_fn_count", Lean.toJson (16384 : Nat)),
+      ("max_expand_depth", Lean.toJson (8 : Nat)),
+      ("bind_slope", Lean.toJson (63 : Nat)),
+      ("bind_slack", Lean.toJson (256 : Nat)),
+      ("ptr_slope", Lean.toJson (0 : Nat)),
+      ("ptr_slack", Lean.toJson (0 : Nat)),
+      ("rom_depth", Lean.toJson (0 : Nat)),
+      ("u32_d", Lean.toJson (0 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2 ^ 63 : Nat))
+    ]
+    match checkCompiledIxvmPinBytes "depth-2p30-overflow-at-2p39.pin.json" depthOverflowAt239Pin goodPkg false with
+    | .ok p =>
+      if p.staticHfuelAt2_39Ok then
+        throw (IO.userError "formal-entry-pin: Finding 1A depth overflow at 2^39 unexpectedly set staticHfuelAt2_39Ok=true")
+      expectFail "Finding 1A aggregator rejects 2^39 depth overflow" "MultiStark::ix_aggr's 2^39 child row limit"
+        (discard <| FormalAggregate.checkAggregatorRowCapHfuel { p with pinAuthenticated := true } false)
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: depth-2p30 valid pin failed: {e}")
+
+    -- Wave 16 Finding 1B: `ptr_slope > 0` with `row_cap = 2^30` and `rom_depth` passing at 2^30
+    -- (and passing unscaled at 2^39) MUST fail `staticHfuelAt2_39Ok` when scaled 512x to 2^39!
+    let romDepthAt230 : Nat := (2 ^ 30) * 100000
+    let scaledRomFailPin := mkPinJson [
+      ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
+      ("inlined_fn_count", Lean.toJson (100 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("bind_slope", Lean.toJson (63 : Nat)),
+      ("bind_slack", Lean.toJson (256 : Nat)),
+      ("ptr_slope", Lean.toJson (50 : Nat)),
+      ("ptr_slack", Lean.toJson (0 : Nat)),
+      ("rom_depth", Lean.toJson romDepthAt230),
+      ("u32_d", Lean.toJson (0 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2 ^ 61 : Nat))
+    ]
+    unless checkStaticHfuelParametric false (2 ^ 39) (2 ^ 61) 100 5 63 256 50 0 romDepthAt230 0 do
+      throw (IO.userError "formal-entry-pin: Finding 1B unscaled control unexpectedly failed")
+    match checkCompiledIxvmPinBytes "scaled-rom-fail.pin.json" scaledRomFailPin goodPkg false with
+    | .ok p =>
+      if p.staticHfuelAt2_39Ok then
+        throw (IO.userError "formal-entry-pin: Finding 1B unscaled rom_depth bypass unexpectedly set staticHfuelAt2_39Ok=true")
+      expectFail "Finding 1B aggregator rejects scaled rom_depth failure at 2^39" "MultiStark::ix_aggr's 2^39 child row limit"
+        (discard <| FormalAggregate.checkAggregatorRowCapHfuel { p with pinAuthenticated := true } false)
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: Finding 1B pin at row_cap=2^30 unexpectedly failed: {e}")
+
+    -- Positive control for Finding 1B: raising `fuel_erase_min` to `2^62` satisfies scaled `50 * 2^39 * 100000`,
+    -- and optional consistent `rom_depth_per_row = 100000` is accepted while inconsistent `rom_depth_per_row = 1` is refused!
+    let scaledRomOkPin := mkPinJson [
+      ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
+      ("inlined_fn_count", Lean.toJson (100 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("bind_slope", Lean.toJson (63 : Nat)),
+      ("bind_slack", Lean.toJson (256 : Nat)),
+      ("ptr_slope", Lean.toJson (50 : Nat)),
+      ("ptr_slack", Lean.toJson (0 : Nat)),
+      ("rom_depth", Lean.toJson romDepthAt230),
+      ("rom_depth_per_row", Lean.toJson (100000 : Nat)),
+      ("u32_d", Lean.toJson (0 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2 ^ 62 : Nat))
+    ]
+    match checkCompiledIxvmPinBytes "scaled-rom-ok.pin.json" scaledRomOkPin goodPkg false with
+    | .ok p =>
+      unless p.staticHfuelAt2_39Ok do
+        throw (IO.userError "formal-entry-pin: Finding 1B positive control at 2^62 unexpectedly failed staticHfuelAt2_39Ok")
+      let uncert ← FormalAggregate.checkAggregatorRowCapHfuel { p with pinAuthenticated := true } false
+      if uncert then
+        throw (IO.userError "formal-entry-pin: Finding 1B positive control marked uncertified")
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: Finding 1B positive control failed: {e}")
+    let inconsistentRdprPin := mkPinJson [
+      ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
+      ("inlined_fn_count", Lean.toJson (100 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("bind_slope", Lean.toJson (63 : Nat)),
+      ("bind_slack", Lean.toJson (256 : Nat)),
+      ("ptr_slope", Lean.toJson (50 : Nat)),
+      ("ptr_slack", Lean.toJson (0 : Nat)),
+      ("rom_depth", Lean.toJson romDepthAt230),
+      ("rom_depth_per_row", Lean.toJson (1 : Nat)),
+      ("u32_d", Lean.toJson (0 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2 ^ 62 : Nat))
+    ]
+    expectPinErr "inconsistent rom_depth_per_row" "rom_depth_per_row" inconsistentRdprPin
+
     -- P1 #3 negative controls: wrong program_blake3, missing params channel, guess channel, bad ABI, bad entry_index
     let fakeHex := String.ofList (List.replicate 64 'f')
     expectPinErr "wrong program_blake3" "program_blake3" (mkPinJson [("program_blake3", Lean.toJson fakeHex)])
@@ -648,6 +763,42 @@ def run : IO UInt32 := do
         let (_, certEntry, _, certOk, certRowCap?) ← FormalAiur.loadCompiledIxvmVk pCertified
         unless certOk && certEntry == 0 && certRowCap? == some (2 ^ 30) do
           throw (IO.userError s!"formal-entry-pin: fully pinned --ixvm-vk failed to mark certified=true (certOk={certOk}, entry={certEntry}, rowCap={certRowCap?})")
+
+        -- Wave 16 Finding 7A: even when `tools/formal-aiur.keys` carries a committed `ixvm-c` pin
+        -- (`committedPin?.isSome = true`), omitting `--ixvm-compiled-pin` MUST fail closed (and
+        -- with `--allow-uncertified-ixvm` MUST mark `certified = false`), never bypassing S8-04 `row_cap`!
+        let fakeCommittedPin : FormalKeys.Pin := {
+          program := FormalKeys.compiledIxvmProgram
+          identity := toString goodPkgDigest
+          key := validV6VkDigest
+          entry := some 0
+        }
+        let pCommittedNoPin ← parseVerify ["--ixvm-vk", validV6VkPath.toString]
+        expectFail "Finding 7A committed ixvm-c pin with pin?=none fails closed" "requires --ixvm-compiled-pin"
+          (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedNoPin (some (some fakeCommittedPin)))
+        let pCommittedNoPinAllow ← parseVerify [
+          "--ixvm-vk", validV6VkPath.toString,
+          "--allow-uncertified-ixvm"
+        ]
+        let (_, cEntry, _, cCert, cPin?) ←
+          FormalAiur.loadCompiledIxvmVkWithPin pCommittedNoPinAllow (some (some fakeCommittedPin))
+        if cCert || cPin?.isSome || cEntry != 0 then
+          throw (IO.userError s!"formal-entry-pin: Finding 7A committed pin + --allow-uncertified-ixvm must mark certified=false, pin?=none (got cert={cCert}, entry={cEntry})")
+        let pCommittedUnauthPin ← parseVerify [
+          "--ixvm-vk", validV6VkPath.toString,
+          "--ixvm-compiled-pin", honestPinPath.toString
+        ]
+        expectFail "Finding 7A committed ixvm-c pin with unauthenticated pin fails closed" "is unauthenticated"
+          (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedUnauthPin (some (some fakeCommittedPin)))
+        let pCommittedAuthPin ← parseVerify [
+          "--ixvm-vk", validV6VkPath.toString,
+          "--ixvm-compiled-pin", honestPinPath.toString,
+          "--ixvm-compiled-pin-digest", honestPinDigest
+        ]
+        let (_, cAuthEntry, _, cAuthCert, cAuthPin?) ←
+          FormalAiur.loadCompiledIxvmVkWithPin pCommittedAuthPin (some (some fakeCommittedPin))
+        unless cAuthCert && cAuthEntry == 0 && (cAuthPin?.bind (·.rowCap?)) == some (2 ^ 30) do
+          throw (IO.userError s!"formal-entry-pin: Finding 7A committed ixvm-c + authenticated pin failed to mark certified=true")
 
         -- P0-1(b) on `--ixvm-compiled` path: `admitCompiledIxvmArtifact` refuses unauthenticated pin JSON
         let pAdmitNoPinDigest ← parseVerify [

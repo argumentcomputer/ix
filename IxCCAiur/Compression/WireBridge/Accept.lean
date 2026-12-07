@@ -198,11 +198,13 @@ theorem verifyBatchBytesPinned_of_root
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
     (hcore : ∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S →
       (Ix.Cert.MultiStark.Pinned.aiurProfile k).verifyBatchPinned (v6BatchInit k) S a = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
-  obtain ⟨a, ha, hmsg, hrows, hpow, hdm, -⟩ := verifyRootBytesWithFloor_pinned_policy hacc hk hkey
+  obtain ⟨a, ha, hmsg, hrows, hpow, hdm, -⟩ :=
+    verifyRootBytesWithFloor_pinned_policy hacc hk hkey hunseg
   obtain ⟨⟨cs, hcs, hcrel⟩, a', S, ha', hS, hrelB, hbud⟩ :=
     verifyRootBytesWithFloor_pinned_decode_rowBudget hacc hk hkey
   rw [ha] at ha'
@@ -238,13 +240,15 @@ theorem verifyBatchBytesPinnedQ_of_root {qlog : CertiFri.Stark.Circuit Goldilock
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
     (hcore : ∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S →
       (Ix.Cert.MultiStark.Pinned.aiurProfile k).verifyBatchPinnedWith qlog (v6BatchInit k) S a =
         true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
       (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true := by
-  obtain ⟨a, ha, hmsg, hrows, hpow, hdm, -⟩ := verifyRootBytesWithFloor_pinned_policy hacc hk hkey
+  obtain ⟨a, ha, hmsg, hrows, hpow, hdm, -⟩ :=
+    verifyRootBytesWithFloor_pinned_policy hacc hk hkey hunseg
   obtain ⟨⟨cs, hcs, hcrel⟩, a', S, ha', hS, hrelB, hbud⟩ :=
     verifyRootBytesWithFloor_pinned_decode_rowBudget hacc hk hkey
   rw [ha] at ha'

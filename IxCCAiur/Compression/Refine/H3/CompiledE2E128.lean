@@ -265,6 +265,7 @@ theorem compiled_recursive_to_pinnedWeak_bits_124 {front : Driver.Front} {i : Na
                         (StarkWire.readClaims (WireBridge.ofBytes cb.data.toList)).val = 1 →
                       decodeKey kb = some kIn →
                       Pinned.keyOk kIn = true →
+                      Pinned.keyHasUnsegmentedRom kIn = false →
                       FixedTables.programKeyBoundsOk kb = true →
                       Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
                         Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure kb) =
@@ -289,6 +290,7 @@ theorem compiled_recursive_to_pinnedWeak_bits_124 {front : Driver.Front} {i : Na
             (StarkWire.readClaims (WireBridge.ofBytes cb.data.toList)).val = 1 →
           decodeKey kb = some kIn →
           Pinned.keyOk kIn = true →
+          Pinned.keyHasUnsegmentedRom kIn = false →
           FixedTables.programKeyBoundsOk kb = true →
           Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
             Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure kb) =
@@ -312,8 +314,10 @@ theorem compiled_recursive_to_pinnedWeak_bits_124 {front : Driver.Front} {i : Na
         exact ⟨⟨WireBridge.streamFits_ofBytes_of_lt (by simpa using lt_trans hk32 (by decide)),
                 WireBridge.streamFits_ofBytes_of_lt (by simpa using lt_trans hc32 (by decide))⟩,
                WireBridge.streamFits_ofBytes_of_lt (by simpa using lt_trans hp32 (by decide))⟩
-      refine ⟨⟨kb.toArray⟩, ⟨cb.toArray⟩, ⟨pb.toArray⟩, hrec', fun hone hdecIn hkeyIn hboundsIn => ?_⟩
-      have hw := WireBridge.verifyBatchBytesPinnedWeak_of_verifyRecursive hrec' hfit hone hdecIn hkeyIn hboundsIn
+      refine ⟨⟨kb.toArray⟩, ⟨cb.toArray⟩, ⟨pb.toArray⟩, hrec',
+        fun hone hdecIn hkeyIn hunsegIn hboundsIn => ?_⟩
+      have hw := WireBridge.verifyBatchBytesPinnedWeak_of_verifyRecursive hrec' hfit hone hdecIn
+        hkeyIn hunsegIn hboundsIn
       exact ⟨hw.1, hw.2.2.2.1, hw.2.2.2.2⟩)
   exact nativeBound_to_bits_124 hdec hsys himp hnb
 

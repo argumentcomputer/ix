@@ -471,7 +471,7 @@ theorem verifyBatchBytesUnpinned_refines_verifyBatchTensor
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
       verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
-      (batch.preamble.headers.size = 1 ∨
+      ((batch.preamble.headers.size = 1 ∧ unpinnedSingleShardRoundsOk sys = true) ∨
         (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧
       ((∀ p ∈ batch.proofs, shardTensorChallengeCapOk sys p = true) →
         CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
@@ -517,7 +517,7 @@ theorem verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
       verifyBatchTensorCapped sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
-      (batch.preamble.headers.size = 1 ∨
+      ((batch.preamble.headers.size = 1 ∧ unpinnedSingleShardRoundsOk sys = true) ∨
         (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧
       CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
@@ -529,7 +529,8 @@ theorem verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor
     split at h
     · rename_i found hfound
       simp only [Bool.and_eq_true, unpinnedShardsOk, Bool.or_eq_true] at h
-      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1, h.2.imp (fun h1 => beq_iff_eq.mp h1) id,
+      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1,
+        h.2.imp (fun h1 => ⟨beq_iff_eq.mp h1.1, h1.2⟩) id,
         verifyBatchTensorCapped_refines_verifyBatchTensor hfound⟩
     · cases h
   · cases h

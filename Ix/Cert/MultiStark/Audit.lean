@@ -772,9 +772,8 @@ info: @Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true : ∀ {vkBytes claims
           Ix.Cert.MultiStark.BatchProof.fromBytes proofBytes = Except.ok batch ∧
             Ix.Cert.MultiStark.verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
               (found == expected) = true ∧
-                (batch.preamble.headers.size = 1 ∨
-                  Ix.Cert.MultiStark.udBits128Ok sys.params = true ∧
-                    Ix.Cert.MultiStark.unpinnedRoundsOk sys = true)
+                (batch.preamble.headers.size = 1 ∧ Ix.Cert.MultiStark.unpinnedSingleShardRoundsOk sys = true ∨
+                  Ix.Cert.MultiStark.udBits128Ok sys.params = true ∧ Ix.Cert.MultiStark.unpinnedRoundsOk sys = true)
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true
 /--

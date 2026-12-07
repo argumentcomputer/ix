@@ -119,10 +119,13 @@ the Margin!"* (preprint).
   `LeanTiling2V1` / `CompressWrap` / `FixedHop` chains at **123 bits** classical
   byte-ROM (`CompiledIxVMOuterE2E`, `ConstructiveMultiHopAllShapesE2E`,
   `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`, under
-  `ChildKnowledgeAfter`), plus **~61.7-bit** full-cap / **64.0-bit** (`≤ 2^23`)
-  ideal-sponge standard-QRO (`Release05.SecurityAudit`, `CompiledIxVMOuterQrom`,
-  `CompiledIxVMFullQrom`; about 85-bit BHT post-quantum collision resistance on
-  32-byte BLAKE3).
+  `ChildKnowledgeAfter`), plus **~61.7-bit** full-cap (default) / **64.0-bit**
+  per-preset outer caps (`balanced ≤ 2^22`, `fast ≤ 2^24`, `compact ≤ 2^19`; ZK
+  `≤ 2^21/2^23/2^18`, enforced at runtime via `ix verify --qrom64`; `2^23` EP1
+  requires `fast` via `IX_AIUR_SHRINK_FAST_POW=1`) ideal-sponge standard-QRO
+  (`Release05.SecurityAudit`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`,
+  `CompiledIxVMShippedOuterQrom`; about 85-bit BHT post-quantum collision
+  resistance on 32-byte BLAKE3).
 - **Optional blinded STARK (`ix compress --stark-zk`):** Protocol `v6-zk`,
   blinded by design. `OuterCompact.outerVerify_zk_sound_bits_123_7` /
   `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_bits_123`

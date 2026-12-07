@@ -536,8 +536,16 @@ def certifiedPolicyError? (o : Options) : Option String :=
     some "ixcc-aiur: certified build forbids --inline-fuse (pass --uncertified for fused perf runs); no package written"
   else if o.constFold then
     some "ixcc-aiur: certified build forbids unproved --const-fold (pass --uncertified for uncertified perf runs); no package written"
-  else if o.paramsEntry && o.assertOk then
-    some "ixcc-aiur: certified --params-entry build forbids --assert-ok (pass --uncertified for legacy assert-ok perf runs); no package written"
+  else if o.assertOk then
+    some "ixcc-aiur: certified build forbids --assert-ok (pass --uncertified for legacy assert-ok runs); no package written"
+  else if o.bigNatProofFragment then
+    some "ixcc-aiur: certified build forbids --bignat-proof-fragment (pass --uncertified to opt out); no package written"
+  else if o.emulateGoldilocks then
+    some "ixcc-aiur: certified build forbids --emulate-goldilocks (pass --uncertified to opt out); no package written"
+  else if o.entryName.isSome &&
+      o.entryName != some (if o.paramsEntry then "IxVM::verify_claim" else "Prog::main0") then
+    let defaultEntry := if o.paramsEntry then "IxVM::verify_claim" else "Prog::main0"
+    some s!"ixcc-aiur: certified build forbids non-default --entry-name '{o.entryName.getD ""}' (expected '{defaultEntry}'; pass --uncertified to opt out); no package written"
   else if !o.paramsEntry && o.skipShapeCheck then
     some "ixcc-aiur: certified build without --params-entry forbids --skip-shape-check (pass --uncertified to opt out); no package written"
   else if !o.certifiedWordPrimsOnly then
@@ -1142,7 +1150,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       rootExport={genRep.rootExportOk}, ptrEqCtorBounded={genRep.ptrEqCtorBoundedOk}, \
       guessesComplete={genRep.guessesCompleteOk}, bigCore={genRep.bigCoreOk}, \
       exportParams={genRep.exportParamsOk}, emptyBindings={genRep.emptyBindingsOk}, \
-      p4Root={genRep.p4RootOk}, certifiedBindingsAllowlist={genRep.certifiedBindingsAllowlistOk}"
+      p4Root={genRep.p4RootOk}, certifiedBindingsAllowlist={genRep.certifiedBindingsAllowlistOk}, \
+      fuelFloor55={genRep.fuelFloor55Ok}"
     if !genRep.bigCoreOk then
       IO.println s!"bigCore-diag: {CertifiedBuild.diagnoseBigCoreProgram linked.firWork linked.lowered.cert linked.bigNatPlan}"
     unless genRep.mandatoryOk do
@@ -1261,14 +1270,27 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
         o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
         bindSlope bindSlack ptrSlope ptrSlack romDepth u32D
+      let depthCapOk := CertifiedBuild.checkGroupedCallDepthCap paramRowCap
+        compiled.inlinedFnCount compiled.maxExpandDepth
+      let inlinedFnsPos := decide (0 < compiled.inlinedFnCount)
       rowCapPin? := some paramRowCap
-      staticHfuelPin? := some staticParam
+      staticHfuelPin? := some (staticParam && depthCapOk && inlinedFnsPos)
       IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
         inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
         fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D={u32D})={maxRows}, \
         staticHfuel55={static55}, \
         hfuelMaxRows(bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},romDepth={romDepth},u32D={u32D})={maxRowsBound}, \
-        staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},romDepth={romDepth},u32D={u32D})={staticParam}"
+        staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},romDepth={romDepth},u32D={u32D})={staticParam}, \
+        groupedCallDepthCap(2^56)={depthCapOk}"
+      if o.certifiedBuild && !inlinedFnsPos then
+        IO.eprintln s!"ixcc-aiur: --certified-build requires inlinedFns >= 1, got {compiled.inlinedFnCount}; no package written"
+        return 1
+      if o.certifiedBuild && !depthCapOk then
+        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on groupedCallDepth cap \
+          ((rowCap={paramRowCap} * inlinedFns={compiled.inlinedFnCount}) * (maxExpandDepth={compiled.maxExpandDepth} + 1) + \
+          maxExpandDepth + 1 = {CertifiedBuild.groupedCallDepthVal paramRowCap compiled.inlinedFnCount compiled.maxExpandDepth + 1} > \
+          {CertifiedBuild.groupedCallDepthLimit} = 2^56); no package written"
+        return 1
       if o.certifiedBuild && !staticParam then
         IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuelParametric \
           (rowCap={paramRowCap}, bindSlope={bindSlope}, bindSlack={bindSlack}, \
@@ -1622,6 +1644,36 @@ private def testAllowlistDigestHex : String :=
     "--certified-bindings-allowlist-digest", testAllowlistDigestHex] ==
     some (true, true, false, false, false, true, false, true)
 #guard (parse ["a.ixe", "--certified-bindings-allowlist-digest", "not-64-hex"] {}).isOk == false
+
+-- Wave 16 Finding 5B: general & preset `--certified-build` reject `--assert-ok`,
+-- non-default `--entry-name`, `--bignat-proof-fragment`, and `--emulate-goldilocks`.
+#guard parseSummary ["a.ixe", "--assert-ok"] ==
+    some (true, false, false, false, true, true, false, true)
+#guard parseSummary ["a.ixe", "--certified-build", "--no-params-entry", "--assert-ok"] ==
+    some (true, false, false, false, true, true, false, true)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--assert-ok"] ==
+    some (true, true, false, false, true, true, false, true)
+#guard parseSummary ["a.ixe", "--entry-name", "Foo::bar"] ==
+    some (true, false, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--entry-name", "IxVM::verify_claim"] ==
+    some (true, false, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--entry-name", "Prog::main0"] ==
+    some (true, false, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--entry-name", "Foo::bar"] ==
+    some (true, true, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--entry-name", "IxVM::verify_claim"] ==
+    some (true, true, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--bignat-proof-fragment"] ==
+    some (true, false, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--bignat-proof-fragment"] ==
+    some (true, true, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--emulate-goldilocks"] ==
+    some (true, false, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--emulate-goldilocks"] ==
+    some (true, true, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--uncertified", "--assert-ok", "--entry-name", "Foo::bar",
+    "--bignat-proof-fragment", "--emulate-goldilocks"] ==
+    some (false, false, false, false, true, false, false, false)
 
 end IxCC.AiurBackend.Main
 

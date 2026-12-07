@@ -209,6 +209,7 @@ theorem verifyBatchBytesPinned_of_runnable
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hrun : ∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S →
       RunnableChecks k (readSystem (ofBytes kb.data.toList)).val S
         (readBatchProof 1 (ofBytes pb.data.toList)).val a)
@@ -216,7 +217,7 @@ theorem verifyBatchBytesPinned_of_runnable
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
   obtain ⟨-, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   have hfixed₀ : S₀.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
-  refine verifyBatchBytesPinned_of_checks hacc hk hkey (fun a ha => (hrun a S₀ ha hS₀).claimsCov)
+  refine verifyBatchBytesPinned_of_checks hacc hk hkey hunseg (fun a ha => (hrun a S₀ ha hS₀).claimsCov)
     (keyCircuits_of_keyOk hk hkey) fun a S ha hS => ?_
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)
   have hr := hrun a S ha hS

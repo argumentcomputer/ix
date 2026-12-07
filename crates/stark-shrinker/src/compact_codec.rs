@@ -34,13 +34,105 @@ const CODEC_VERSION: u8 = 1;
 const EXTENSION_D: usize = 3;
 
 /// Maximum active trace log-degree enforced for 64.0-bit post-quantum QROM
-/// soundness (`BatchLogDegLE 23` in `Ix.Cert.MultiStark.BatchLogDeg23`).
+/// soundness on inner pinned `v6` batches (`BatchLogDegLE 23` in
+/// `Ix.Cert.MultiStark.BatchLogDeg23`).
 ///
-/// Traces up to `2^23` rows are covered by the tightened 64.0-bit QROM theorems;
-/// traces above `2^23` (up to `2^30` inner / `2^28` EP1) are only covered at
-/// full-cap (~61.5 bits) and must be rejected fail-closed when 64.0-bit PQ mode
-/// is asserted.
+/// Inner traces up to `2^23` rows are covered by the tightened 64.0-bit QROM
+/// theorems; for 1-shard outer compact presets, use the per-preset ceilings
+/// [`outer_qrom64_max_log_degree_for_fri`] /
+/// [`outer_qrom64_max_log_degree_for_profile`] (`balanced`: `22`/`21`,
+/// `fast`: `24`/`23`, `compact`: `19`/`18`).
 pub const QROM64_MAX_LOG_DEGREE: u8 = 23;
+
+/// Per-preset 64.0-bit PQ QROM active trace log-degree cap for transparent
+/// `compact400KBBalanced` (`"balanced"`, `lb=4, q=58, qpow=28`).
+pub const QROM64_OUTER_BALANCED_MAX_LOG_DEGREE: u8 = 22;
+/// Per-preset 64.0-bit PQ QROM active trace log-degree cap for transparent
+/// `compact400KBFast` (`"fast"`, `lb=4, q=62, qpow=24`).
+pub const QROM64_OUTER_FAST_MAX_LOG_DEGREE: u8 = 24;
+/// Per-preset 64.0-bit PQ QROM active trace log-degree cap for transparent
+/// `ultraCompact400KBZk` (`"compact"`, `lb=4, q=55, qpow=30`).
+pub const QROM64_OUTER_COMPACT_MAX_LOG_DEGREE: u8 = 19;
+
+/// Per-preset 64.0-bit PQ QROM active trace log-degree cap for hiding
+/// (`--stark-zk`) `compact400KBBalanced` (`"balanced"`, `lb=4, q=58, qpow=28`).
+pub const QROM64_OUTER_ZK_BALANCED_MAX_LOG_DEGREE: u8 = 21;
+/// Per-preset 64.0-bit PQ QROM active trace log-degree cap for hiding
+/// (`--stark-zk`) `compact400KBFast` (`"fast"`, `lb=4, q=62, qpow=24`).
+pub const QROM64_OUTER_ZK_FAST_MAX_LOG_DEGREE: u8 = 23;
+/// Per-preset 64.0-bit PQ QROM active trace log-degree cap for hiding
+/// (`--stark-zk`) `ultraCompact400KBZk` (`"compact"`, `lb=4, q=55, qpow=30`).
+pub const QROM64_OUTER_ZK_COMPACT_MAX_LOG_DEGREE: u8 = 18;
+
+/// Returns the exact per-preset 64.0-bit PQ QROM active trace log-degree cap
+/// matching CertiFRI's 133-bit joint multi-arity PCS RBR bounds and
+/// `Ix.Cert.MultiStark.BatchLogDeg23.outerCompact64MaxLogDegreeOfFri`:
+/// - `compact400KBBalanced`: transparent `22`, hiding (`--stark-zk`) `21`
+/// - `compact400KBFast`: transparent `24`, hiding (`--stark-zk`) `23`
+/// - `ultraCompact400KBZk`: transparent `19`, hiding (`--stark-zk`) `18`
+///
+/// Returns `None` for any FRI parameter tuple outside the three proved 8-ary
+/// outer compact presets.
+pub const fn outer_qrom64_max_log_degree_for_fri(
+  zk: bool,
+  log_blowup: usize,
+  cap_height: usize,
+  fri: &FriParameters,
+) -> Option<u8> {
+  if log_blowup != 4
+    || cap_height != 0
+    || fri.log_final_poly_len != 8
+    || fri.max_log_arity != 3
+    || fri.commit_proof_of_work_bits != 0
+  {
+    return None;
+  }
+  match (fri.num_queries, fri.query_proof_of_work_bits) {
+    (58, 28) => Some(if zk {
+      QROM64_OUTER_ZK_BALANCED_MAX_LOG_DEGREE
+    } else {
+      QROM64_OUTER_BALANCED_MAX_LOG_DEGREE
+    }),
+    (62, 24) => Some(if zk {
+      QROM64_OUTER_ZK_FAST_MAX_LOG_DEGREE
+    } else {
+      QROM64_OUTER_FAST_MAX_LOG_DEGREE
+    }),
+    (55, 30) => Some(if zk {
+      QROM64_OUTER_ZK_COMPACT_MAX_LOG_DEGREE
+    } else {
+      QROM64_OUTER_COMPACT_MAX_LOG_DEGREE
+    }),
+    _ => None,
+  }
+}
+
+/// Returns the exact per-preset 64.0-bit PQ QROM active trace log-degree cap
+/// for a named outer shrinker profile (`"balanced"`, `"fast"`, `"compact"`),
+/// mirroring `Ix.Cert.MultiStark.BatchLogDeg23.outerCompact64MaxLogDegree`.
+pub fn outer_qrom64_max_log_degree_for_profile(
+  zk: bool,
+  profile: &str,
+) -> Option<u8> {
+  match profile {
+    "balanced" => Some(if zk {
+      QROM64_OUTER_ZK_BALANCED_MAX_LOG_DEGREE
+    } else {
+      QROM64_OUTER_BALANCED_MAX_LOG_DEGREE
+    }),
+    "fast" => Some(if zk {
+      QROM64_OUTER_ZK_FAST_MAX_LOG_DEGREE
+    } else {
+      QROM64_OUTER_FAST_MAX_LOG_DEGREE
+    }),
+    "compact" => Some(if zk {
+      QROM64_OUTER_ZK_COMPACT_MAX_LOG_DEGREE
+    } else {
+      QROM64_OUTER_COMPACT_MAX_LOG_DEGREE
+    }),
+    _ => None,
+  }
+}
 
 /// Fail-closed check that every active trace `log_degree` in a batch or compact
 /// proof header is `<= max_log_degree` (e.g. [`QROM64_MAX_LOG_DEGREE`] = `23`
@@ -778,8 +870,7 @@ pub fn decode_v6(
 }
 
 /// Fail-closed transparent Protocol `v6` compact decoder enforcing
-/// `max_active_log_degree <= max_log_degree` (use [`QROM64_MAX_LOG_DEGREE`] = `23`
-/// for 64.0-bit post-quantum QROM mode).
+/// `max_active_log_degree <= max_log_degree`.
 pub fn decode_v6_with_log_degree_cap(
   system: &System<GoldilocksBlake3V6Config>,
   bytes: &[u8],
@@ -787,6 +878,28 @@ pub fn decode_v6_with_log_degree_cap(
 ) -> Result<Proof<GoldilocksBlake3V6Config>, String> {
   check_compact_log_degree_cap(bytes, system.circuits.len(), max_log_degree)?;
   decode_v6(system, bytes)
+}
+
+/// Fail-closed transparent Protocol `v6` compact decoder enforcing the exact
+/// per-preset 64.0-bit PQ QROM active trace log-degree cap derived from
+/// `system.config` (`balanced <= 22`, `fast <= 24`, `compact <= 19`). Fails
+/// closed if `system.config` does not match a proved 8-ary outer preset.
+pub fn decode_v6_qrom64(
+  system: &System<GoldilocksBlake3V6Config>,
+  bytes: &[u8],
+) -> Result<Proof<GoldilocksBlake3V6Config>, String> {
+  let fri = system.config.fri_parameters();
+  let cap = outer_qrom64_max_log_degree_for_fri(
+    false,
+    system.config.log_blowup(),
+    system.config.cap_height(),
+    &fri,
+  )
+  .ok_or_else(|| {
+    "compact codec: system FRI parameters do not match a proved 64.0b outer preset"
+      .to_string()
+  })?;
+  decode_v6_with_log_degree_cap(system, bytes, cap)
 }
 
 /// Canonical fixed-shape compact encoding of a 1-shard transparent Protocol `v6`
@@ -1204,8 +1317,7 @@ pub fn decode_v6_zk(
 }
 
 /// Fail-closed hiding Protocol `v6-zk` compact decoder enforcing
-/// `max_active_log_degree <= max_log_degree` (use [`QROM64_MAX_LOG_DEGREE`] = `23`
-/// for 64.0-bit post-quantum QROM mode).
+/// `max_active_log_degree <= max_log_degree`.
 pub fn decode_v6_zk_with_log_degree_cap(
   system: &System<GoldilocksBlake3V6ZkConfig>,
   bytes: &[u8],
@@ -1213,6 +1325,28 @@ pub fn decode_v6_zk_with_log_degree_cap(
 ) -> Result<Proof<GoldilocksBlake3V6ZkConfig>, String> {
   check_compact_log_degree_cap(bytes, system.circuits.len(), max_log_degree)?;
   decode_v6_zk(system, bytes)
+}
+
+/// Fail-closed hiding Protocol `v6-zk` compact decoder enforcing the exact
+/// per-preset 64.0-bit PQ QROM active trace log-degree cap derived from
+/// `system.config` (`balanced <= 21`, `fast <= 23`, `compact <= 18`). Fails
+/// closed if `system.config` does not match a proved 8-ary outer preset.
+pub fn decode_v6_zk_qrom64(
+  system: &System<GoldilocksBlake3V6ZkConfig>,
+  bytes: &[u8],
+) -> Result<Proof<GoldilocksBlake3V6ZkConfig>, String> {
+  let fri = system.config.fri_parameters();
+  let cap = outer_qrom64_max_log_degree_for_fri(
+    true,
+    system.config.log_blowup(),
+    system.config.cap_height(),
+    &fri,
+  )
+  .ok_or_else(|| {
+    "compact codec: system FRI parameters do not match a proved 64.0b outer ZK preset"
+      .to_string()
+  })?;
+  decode_v6_zk_with_log_degree_cap(system, bytes, cap)
 }
 
 #[cfg(test)]
@@ -1961,5 +2095,78 @@ mod tests {
         .unwrap_err()
         .contains("log_degree 24 exceeds max_log_degree cap 23")
     );
+  }
+
+  #[test]
+  fn outer_qrom64_per_preset_log_degree_caps_parity_and_boundaries() {
+    let cases = [
+      (false, "balanced", OuterFriParams::COMPACT_400KB_BALANCED, 22u8),
+      (false, "fast", OuterFriParams::COMPACT_400KB_FAST, 24u8),
+      (false, "compact", OuterFriParams::ULTRA_COMPACT_400KB_ZK, 19u8),
+      (true, "balanced", OuterFriParams::COMPACT_400KB_BALANCED, 21u8),
+      (true, "fast", OuterFriParams::COMPACT_400KB_FAST, 23u8),
+      (true, "compact", OuterFriParams::ULTRA_COMPACT_400KB_ZK, 18u8),
+    ];
+    for (zk, profile, params, expected_cap) in cases {
+      let fri = params.fri();
+      assert_eq!(
+        outer_qrom64_max_log_degree_for_fri(
+          zk,
+          params.log_blowup,
+          params.cap_height,
+          &fri
+        ),
+        Some(expected_cap),
+        "fri cap mismatch for zk={zk} profile={profile}"
+      );
+      assert_eq!(
+        outer_qrom64_max_log_degree_for_profile(zk, profile),
+        Some(expected_cap),
+        "profile cap mismatch for zk={zk} profile={profile}"
+      );
+      // Header boundary: cap passes, cap + 1 fails closed.
+      assert_eq!(
+        check_compact_log_degree_cap(&[1, 0x01, expected_cap], 1, expected_cap)
+          .unwrap(),
+        expected_cap
+      );
+      let err = check_compact_log_degree_cap(
+        &[1, 0x01, expected_cap + 1],
+        1,
+        expected_cap,
+      )
+      .unwrap_err();
+      assert!(
+        err.contains(&format!(
+          "log_degree {} exceeds max_log_degree cap {expected_cap}",
+          expected_cap + 1
+        )),
+        "unexpected boundary error: {err}"
+      );
+    }
+
+    // Regression check: uniform cap 23 exceeds balanced (22/21) and compact (19/18).
+    assert!(check_compact_log_degree_cap(&[1, 0x01, 23], 1, 22).is_err());
+    assert!(check_compact_log_degree_cap(&[1, 0x01, 23], 1, 21).is_err());
+    assert!(check_compact_log_degree_cap(&[1, 0x01, 23], 1, 19).is_err());
+    assert!(check_compact_log_degree_cap(&[1, 0x01, 23], 1, 18).is_err());
+
+    // Unknown profiles / non-compact FRI params fail closed (None).
+    assert_eq!(outer_qrom64_max_log_degree_for_profile(false, "unknown"), None);
+    assert_eq!(
+      outer_qrom64_max_log_degree_for_fri(
+        false,
+        PARAMS.log_blowup,
+        PARAMS.cap_height,
+        &PARAMS.fri()
+      ),
+      None
+    );
+    let (sys_v6, proof_v6) = prove_v6(3, 3);
+    let bytes_v6 = encode_v6(&sys_v6, &proof_v6).unwrap();
+    assert!(decode_v6_qrom64(&sys_v6, &bytes_v6).is_err());
+    let (sys_zk, proof_zk) = prove_v6_zk(0);
+    let bytes_zk = encode_v6_zk(&sys_zk, &proof_zk).unwrap();
+    assert!(decode_v6_zk_qrom64(&sys_zk, &bytes_zk).is_err());
   }
 }

@@ -200,6 +200,7 @@ theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
         (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
         (StarkWire.readClaims (WireBridge.ofBytes (cb i).data.toList)).val = 1 ∧
       ∃ key : Key, decodeKey kb = some key ∧ Pinned.keyOk key = true ∧
+        Pinned.keyHasUnsegmentedRom key = false ∧
         FixedTables.programKeyBoundsOk kb = true) :
     (∀ i : Fin k, ∃ (kb pb : ByteArray),
       packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧

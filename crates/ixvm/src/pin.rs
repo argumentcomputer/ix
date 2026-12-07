@@ -48,6 +48,28 @@ pub const MIN_FUEL_ERASE_55: u64 = 1u64 << 55;
 /// `CertifiedBuild.goldilocksMaxRowCap`).
 pub const GOLDILOCKS_MAX_ROW_CAP: u64 = 1u64 << 39;
 
+/// Goldilocks `natLimit` depth ceiling (`2^56`), matching
+/// `CertifiedBindings23.natLimit` and `CertifiedBuild.groupedCallDepthLimit`.
+pub const NAT_LIMIT_56: u128 = 1u128 << 56;
+
+/// Overflow-safe `S8-04` grouped call-depth ceiling check (`natLimit = 2^56`):
+/// `(row_cap * inlined_fn_count) * (max_expand_depth + 1) + max_expand_depth + 1 <= 2^56`.
+pub fn check_grouped_call_depth_cap(
+  row_cap: u64,
+  inlined_fn_count: u64,
+  max_expand_depth: u64,
+) -> bool {
+  let rc = u128::from(row_cap);
+  let ifc = u128::from(inlined_fn_count);
+  let med = u128::from(max_expand_depth);
+  let Some(med1) = med.checked_add(1) else { return false };
+  rc.checked_mul(ifc)
+    .and_then(|v| v.checked_mul(med1))
+    .and_then(|v| v.checked_add(med))
+    .and_then(|v| v.checked_add(1))
+    .is_some_and(|depth_plus_1| depth_plus_1 <= NAT_LIMIT_56)
+}
+
 /// Re-evaluate `S8-04` / `S5-11` `CertifiedBuild.checkStaticHfuelParametric`:
 /// `row_cap * slope + slack <= min_fuel` in overflow-safe `u128` arithmetic,
 /// preventing a spoofed `"static_hfuel_ok": true` in unsigned pin JSON.
@@ -391,6 +413,7 @@ pub fn check_pin_bytes_with_policy(
   let ptr_slope = opt_u64_field(&pin, pin_label, "ptr_slope")?;
   let ptr_slack = opt_u64_field(&pin, pin_label, "ptr_slack")?;
   let rom_depth = opt_u64_field(&pin, pin_label, "rom_depth")?;
+  let rom_depth_per_row = opt_u64_field(&pin, pin_label, "rom_depth_per_row")?;
   let u32_d = opt_u64_field(&pin, pin_label, "u32_d")?;
   let vectorized = opt_bool_field(&pin, pin_label, "vectorized")?;
   let vectorized_count = opt_u64_field(&pin, pin_label, "vectorized_count")?;
@@ -511,6 +534,28 @@ pub fn check_pin_bytes_with_policy(
       if let Err(msg) = res {
         mismatches.push(msg);
       }
+    }
+    if let (Some(rc), Some(ifc), Some(med)) =
+      (row_cap, inlined_fn_count, max_expand_depth)
+      && rc > 0
+      && rc <= GOLDILOCKS_MAX_ROW_CAP
+      && !check_grouped_call_depth_cap(rc, ifc, med)
+    {
+      mismatches.push(format!(
+        "grouped_call_depth: (row_cap={rc} * inlined_fn_count={ifc}) * \
+         (max_expand_depth={med} + 1) + max_expand_depth + 1 exceeds \
+         natLimit {NAT_LIMIT_56} (2^56)",
+      ));
+    }
+    if let (Some(rc), Some(rd), Some(rdpr)) =
+      (row_cap, rom_depth, rom_depth_per_row)
+      && u128::from(rc).checked_mul(u128::from(rdpr)) != Some(u128::from(rd))
+    {
+      let expected = u128::from(rc).saturating_mul(u128::from(rdpr));
+      mismatches.push(format!(
+        "rom_depth_per_row: {rdpr} inconsistent with rom_depth={rd} at \
+         row_cap={rc} (expected {expected})",
+      ));
     }
     if let (
       Some(rc),
@@ -1704,5 +1749,168 @@ mod tests {
         "omitting `{field}` should fail closed with explicit error, got: {err}"
       );
     }
+  }
+
+  #[test]
+  fn refuses_grouped_call_depth_above_nat_limit_56() {
+    let prog = sample_certified_program();
+    let pkg_bytes = Package { program: prog.clone(), trace: None }.encode();
+    let digest = Digest::of(&pkg_bytes);
+
+    // Wave 16 Finding 1A counterexample:
+    // row_cap = 2^39, inlined_fn_count = 16384, max_expand_depth = 8,
+    // bind_slope = 63, bind_slack = 256, fuel_erase_min = 2^63.
+    // check_static_hfuel_parametric passes, yet groupedCallDepth + 1 = 9 * 2^53 + 9 > 2^56!
+    assert!(check_static_hfuel_parametric(
+      false,
+      GOLDILOCKS_MAX_ROW_CAP,
+      1u64 << 63,
+      16384,
+      8,
+      63,
+      256,
+      0,
+      0,
+      0,
+      0
+    ));
+    assert!(!check_grouped_call_depth_cap(GOLDILOCKS_MAX_ROW_CAP, 16384, 8));
+    // Overflow safety: extreme u64::MAX inputs fail closed without panic.
+    assert!(!check_grouped_call_depth_cap(u64::MAX, u64::MAX, u64::MAX));
+    assert!(!check_grouped_call_depth_cap(1, 1, u64::MAX));
+
+    let mut overflow_pin =
+      make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
+    let obj = overflow_pin.as_object_mut().unwrap();
+    obj.insert("row_cap".into(), serde_json::json!(GOLDILOCKS_MAX_ROW_CAP));
+    obj.insert("inlined_fn_count".into(), serde_json::json!(16384u64));
+    obj.insert("max_expand_depth".into(), serde_json::json!(8u64));
+    obj.insert("bind_slope".into(), serde_json::json!(63u64));
+    obj.insert("bind_slack".into(), serde_json::json!(256u64));
+    obj.insert("fuel_erase_min".into(), serde_json::json!(1u64 << 63));
+    let bytes = serde_json::to_vec(&overflow_pin).unwrap();
+
+    let err = check_pin_bytes_with_policy(
+      "depth-overflow-56",
+      &bytes,
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+      PinPolicy::CertifiedIxvm,
+    )
+    .expect_err(
+      "grouped_call_depth + 1 > 2^56 must be refused under CertifiedIxvm",
+    );
+    assert!(
+      err.contains("grouped_call_depth") && err.contains("2^56"),
+      "unexpected error: {err}"
+    );
+    // Explicit AllowUncertified opt-in still accepts matching digests.
+    check_pin_bytes_with_policy(
+      "depth-overflow-56-optin",
+      &bytes,
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+      PinPolicy::AllowUncertified,
+    )
+    .expect("AllowUncertified opt-in should accept digest-matched pin");
+
+    // Positive control: row_cap = 2^39, ifc = 3394, med = 5, fuel = 2^61 has
+    // groupedCallDepth + 1 = 2^39 * 3394 * 6 + 6 < 2^56 and passes CertifiedIxvm.
+    assert!(check_grouped_call_depth_cap(GOLDILOCKS_MAX_ROW_CAP, 3394, 5));
+    let mut valid_pin =
+      make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
+    let vobj = valid_pin.as_object_mut().unwrap();
+    vobj.insert("row_cap".into(), serde_json::json!(GOLDILOCKS_MAX_ROW_CAP));
+    vobj.insert("inlined_fn_count".into(), serde_json::json!(3394u64));
+    vobj.insert("max_expand_depth".into(), serde_json::json!(5u64));
+    vobj.insert("fuel_erase_min".into(), serde_json::json!(1u64 << 61));
+    check_pin_bytes_with_policy(
+      "depth-ok-56",
+      &serde_json::to_vec(&valid_pin).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+      PinPolicy::CertifiedIxvm,
+    )
+    .expect("valid 2^39 pin within 2^56 depth cap must pass CertifiedIxvm");
+  }
+
+  #[test]
+  fn validates_optional_rom_depth_per_row_consistency() {
+    let prog = sample_certified_program();
+    let pkg_bytes = Package { program: prog.clone(), trace: None }.encode();
+    let digest = Digest::of(&pkg_bytes);
+    let rc: u64 = 1u64 << 30;
+    let rdpr: u64 = 100_000;
+    let rd: u64 = rc * rdpr;
+
+    let mut consistent_pin =
+      make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
+    let obj = consistent_pin.as_object_mut().unwrap();
+    obj.insert("row_cap".into(), json!(rc));
+    obj.insert("inlined_fn_count".into(), json!(100u64));
+    obj.insert("max_expand_depth".into(), json!(5u64));
+    obj.insert("ptr_slope".into(), json!(50u64));
+    obj.insert("ptr_slack".into(), json!(0u64));
+    obj.insert("rom_depth".into(), json!(rd));
+    obj.insert("rom_depth_per_row".into(), json!(rdpr));
+    obj.insert("fuel_erase_min".into(), json!(1u64 << 61));
+
+    check_pin_bytes_with_policy(
+      "rdpr-consistent",
+      &serde_json::to_vec(&consistent_pin).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+      PinPolicy::CertifiedIxvm,
+    )
+    .expect("consistent rom_depth_per_row must pass CertifiedIxvm");
+
+    // Inconsistent rom_depth_per_row (rom_depth != row_cap * rom_depth_per_row) fails closed.
+    let mut bad_rdpr = consistent_pin.clone();
+    bad_rdpr["rom_depth_per_row"] = json!(1u64);
+    let err = check_pin_bytes_with_policy(
+      "rdpr-mismatch",
+      &serde_json::to_vec(&bad_rdpr).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+      PinPolicy::CertifiedIxvm,
+    )
+    .expect_err("inconsistent rom_depth_per_row must fail closed");
+    assert!(
+      err.contains("rom_depth_per_row") && err.contains("inconsistent"),
+      "unexpected error: {err}"
+    );
+
+    // Overflowing rom_depth_per_row fails closed without panicking.
+    let mut overflow_rdpr = consistent_pin.clone();
+    overflow_rdpr["rom_depth_per_row"] = json!(u64::MAX);
+    let err_ovf = check_pin_bytes_with_policy(
+      "rdpr-overflow",
+      &serde_json::to_vec(&overflow_rdpr).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+      PinPolicy::CertifiedIxvm,
+    )
+    .expect_err("overflowing rom_depth_per_row must fail closed");
+    assert!(err_ovf.contains("rom_depth_per_row"), "{err_ovf}");
+
+    // Non-u64 rom_depth_per_row fails closed.
+    let mut bad_type = consistent_pin;
+    bad_type["rom_depth_per_row"] = json!("not-a-u64");
+    let err_ty = check_pin_bytes_with_policy(
+      "rdpr-bad-type",
+      &serde_json::to_vec(&bad_type).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+      PinPolicy::CertifiedIxvm,
+    )
+    .expect_err("non-u64 rom_depth_per_row must fail closed");
+    assert!(err_ty.contains("rom_depth_per_row"), "{err_ty}");
   }
 }

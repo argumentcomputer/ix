@@ -681,13 +681,15 @@ def refusalEvalDischargedClaim (pol : Policy) (claim : Ix.DynamicLink.EvalDischa
     | .checkEnv root => .checkEnv claim.ctx root claim.assumptions
   refusal pol stdClaim bindingDischarged assumptionsDischarged tableAdmitted
 
-/-- Pure-Lean, zero-FFI Protocol `v6` Multi-STARK external verifying-key validator
-(`Ix.Cert.MultiStark.StarkKey.validateV6`). Enforces canonical `vk_digest`, topological DAG,
-derived `max_constraint_degree`, blowup budget, `lookup_prefix_len`, `Stage2` isolation,
-preprocessed trailer, and full Protocol `v6` security floor, returning the 32-byte BLAKE3
-content `Address` (the exact Shape-17 `ext_vk_addr` digest bound by `Aggregation.lean:1408`). -/
+/-- Pure-Lean, zero-FFI Protocol `v6` Multi-STARK Shape-17 external verifying-key validator
+(`Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6`). Enforces canonical `vk_digest`,
+topological DAG, derived `max_constraint_degree`, blowup budget, `quotientFits`,
+`lookup_prefix_len`, `Stage2` isolation, preprocessed trailer, full Protocol `v6` security floor
+and proved preset, AND rejects unsegmented ROM / witness-valued fixed-address keys
+(`!systemHasUnsegmentedRom`, Finding 17A Vector 2 & 17B), returning the 32-byte BLAKE3 content
+`Address` (the exact Shape-17 `ext_vk_addr` digest bound by `Aggregation.lean:1408`). -/
 def validateExternalVkBytesPure (bytes : ByteArray) : Except String Address := do
-  let digest ← Ix.Cert.MultiStark.StarkKey.validateV6 bytes
+  let digest ← Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6 bytes
   if digest.size != 32 then
     throw s!"vk: unexpected digest length {digest.size} (expected 32)"
   pure ⟨digest⟩

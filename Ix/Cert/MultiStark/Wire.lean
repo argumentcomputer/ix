@@ -320,7 +320,63 @@ def computeVkDigest (circuits : Array SysCircuit) : D :=
 
 /-! ## 2. Circuit & Verifying-Key Structural Validation -/
 
-private def checkCircuitMeta (c : SysCircuit) : Except String Unit := do
+/-- Capped degree sweep matching `CertiFri.Stark.Admissible.sweepDeg` /
+`StarkKey.sweepDegCapped` / `crates/stark-key/src/lib.rs::check_quotient_fits`,
+with true `.isTransition` degree `1`. Capping at `cap` prevents `Nat` blowup on
+adversarial DAGs while preserving exact `< cap` decisions. -/
+def wireSweepDegCapped (cap dcol dsel : Nat) (nodes : Array GraphNode) : Array Nat := Id.run do
+  let mut degs : Array Nat := Array.mkEmpty nodes.size
+  for node in nodes do
+    let d := match node with
+      | .const _ | .publicInput _ => 0
+      | .var _ _ _ => min cap dcol
+      | .isFirstRow | .isLastRow => min cap dsel
+      | .isTransition => min cap 1
+      | .add a b | .sub a b => max (degs.getD a 0) (degs.getD b 0)
+      | .mul a b => min cap (degs.getD a 0 + degs.getD b 0)
+      | .neg a => degs.getD a 0
+    degs := degs.push d
+  return degs
+
+/-- Check `Graph.quotientFits` at trace height `n = 2^k` (`k ∈ 0..=32`):
+every zero and every lookup group polynomial fits strictly below `(quotientDegree + 1) * n`. -/
+def wireQuotientFitsAt (c : SysCircuit) (k : Nat) : Bool := Id.run do
+  let n := 2 ^ k
+  let cap := (c.quotientDegree + 1) * n
+  let degs := wireSweepDegCapped cap (n - 1) (n - 1) c.nodes
+  for z in c.zeros do
+    if !(degs.getD z 0 < cap) then
+      return false
+  let size := max c.lookupGroupSize 1
+  let groups := max ((c.lookups.size + (size - 1)) / size) 1
+  for g in [0:groups] do
+    let start := min (g * size) c.lookups.size
+    let stop := min (start + size) c.lookups.size
+    let mut argDegs : Array Nat := Array.mkEmpty (stop - start)
+    let mut s := 0
+    for idx in [start:stop] do
+      let l := c.lookups.getD idx { multiplicity := 0, args := #[] }
+      let md := l.args.foldl (fun acc a => max acc (degs.getD a 0)) 0
+      argDegs := argDegs.push md
+      s := min cap (s + md)
+    if !(s + (n - 1) < cap) then
+      return false
+    for off in [0:(stop - start)] do
+      let l := c.lookups.getD (start + off) { multiplicity := 0, args := #[] }
+      let md := argDegs.getD off 0
+      if !(degs.getD l.multiplicity 0 + (s - md) < cap) then
+        return false
+  return true
+
+/-- `Graph.quotientFits` over all Goldilocks trace heights `2^k` (`k ∈ 0..=32`), matching
+`StarkKey.quotientFits`, `OuterCompiled.quotientFitsLoop32`, and
+`crates/stark-key/src/lib.rs::check_quotient_fits`. -/
+def wireQuotientFits (c : SysCircuit) : Bool :=
+  allRange 0 33 (wireQuotientFitsAt c)
+
+private def checkCircuitMeta (logBlowup : Nat) (c : SysCircuit) : Except String Unit := do
+  unless c.mainWidth > 0 do
+    throw "vk: circuit has main_width == 0 (violates Admissible.mainWidthOk)"
   if c.preprocessedHeight == 0 then
     unless c.preprocessedWidth == 0 do
       throw s!"vk: nonzero preprocessed_width {c.preprocessedWidth} with zero preprocessed_height"
@@ -329,6 +385,8 @@ private def checkCircuitMeta (c : SysCircuit) : Except String Unit := do
       throw s!"vk: zero preprocessed_width with nonzero preprocessed_height {c.preprocessedHeight}"
     unless c.preprocessedHeight &&& (c.preprocessedHeight - 1) == 0 do
       throw s!"vk: preprocessed_height {c.preprocessedHeight} is not a power of two"
+    unless Nat.log2 c.preprocessedHeight + logBlowup ≤ 32 do
+      throw s!"vk: preprocessed_height {c.preprocessedHeight} (log2 {Nat.log2 c.preprocessedHeight}) + log_blowup {logBlowup} exceeds Goldilocks 2-adicity 32"
   unless 1 ≤ c.lookupGroupSize && c.lookupGroupSize ≤ MAX_LOOKUP_GROUP do
     throw s!"vk: bad lookup group size {c.lookupGroupSize} (expected 1..={MAX_LOOKUP_GROUP})"
   unless c.lookupPrefixLen ≤ c.nodes.size do
@@ -359,13 +417,14 @@ private def checkCircuitZeroDegrees (c : SysCircuit) (degrees : Array Nat) : Exc
   pure userMaxDeg
 
 /-- Validate every per-circuit invariant enforced by `crates/stark-key/src/lib.rs`
-(`decode_circuit`, `check_compiler_contexts`) and `multi-stark/src/system.rs`:
-preprocessed width/height consistency & power-of-two height, lookup group size `1..=8`,
-topological order + `u32` degree recomputation, column/public bounds, zero-root bounds,
-`checkCompilerContexts` (`LookupsPlain` + no `Stage2` reachable from `zeros`), derived
-`maxConstraintDegree` equality, and PCS blowup degree budget. -/
+(`decode_circuit`, `check_compiler_contexts`, `check_quotient_fits`) and `multi-stark/src/system.rs`:
+positive `mainWidth`, preprocessed width/height consistency & power-of-two height with
+`Nat.log2 preprocessedHeight + logBlowup ≤ 32`, lookup group size `1..=8`, topological order +
+`u32` degree recomputation, column/public bounds, zero-root bounds, `checkCompilerContexts`
+(`LookupsPlain` + no `Stage2` reachable from `zeros`), derived `maxConstraintDegree` equality,
+PCS blowup degree budget, and `wireQuotientFits` (with true `.isTransition` degree `1`). -/
 def validateSysCircuit (logBlowup : Nat) (c : SysCircuit) : Except String Unit := do
-  checkCircuitMeta c
+  checkCircuitMeta logBlowup c
   unless checkTopological c.nodes do
     throw "vk: circuit graph is not in topological order"
   let degrees ← recomputeDegrees? c.nodes
@@ -378,6 +437,8 @@ def validateSysCircuit (logBlowup : Nat) (c : SysCircuit) : Except String Unit :
     throw s!"vk: max_constraint_degree {c.maxConstraintDegree} does not match derived {expectedMaxDeg}"
   unless respectsBlowupBudget logBlowup c do
     throw s!"vk: max_constraint_degree {c.maxConstraintDegree} (quotient degree {c.quotientDegree}) exceeds blowup budget 2^{logBlowup}"
+  unless wireQuotientFits c do
+    throw s!"vk: circuit constraints or lookups do not fit {c.quotientDegree} quotient chunks (quotientFits failed)"
 
 private def checkPreprocessedTrailer (sys : StarkSystem) : Except String Unit := do
   unless sys.preprocessedIndices.size == sys.circuits.size do
@@ -479,7 +540,8 @@ theorem validateSysCircuit_sound {logBlowup : Nat} {c : SysCircuit}
     cases hb : respectsBlowupBudget logBlowup c with
     | true => rfl
     | false =>
-      simp only [hb, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h5
+      simp only [hb, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h5
       cases h5
   exact ⟨checkTopological_sound htopo,
     checkCompilerContexts_implies_checkLookupsPlain hcc,
@@ -1365,5 +1427,83 @@ theorem validateStarkSystemStructural_preprocessed_sound {sys : StarkSystem}
       cases h1
   simp only [hvk, ↓reduceIte] at h1
   exact checkPreprocessedTrailer_sound h1
+
+/-! ## Regression Controls: Finding 16 (`wireQuotientFits`, `mainWidth > 0`, static `preprocessedHeight`) -/
+
+section Finding16Controls
+
+/-- Construct the Finding 16A adversarial circuit computing `1 - IsTransition^(p^3 - 1)` via
+binary exponentiation (`p = Goldilocks.order`), whose `recomputeDegrees?` is `0` on every node
+(`maxConstraintDegree = 1`, `quotientDegree = 1 ≤ 2^2`), yet fails `wireQuotientFits`. -/
+private def finding16IsTransitionPowCircuit : SysCircuit := Id.run do
+  let exp : Nat := Goldilocks.order ^ 3 - 1
+  let mut nodes : Array GraphNode := #[.isTransition]
+  let mut baseIdx : Nat := 0
+  let mut accIdx : Option Nat := none
+  let mut e := exp
+  -- 192 bits suffice since `p^3 - 1 < (2^64)^3 = 2^192`.
+  for _ in [0:192] do
+    if e == 0 then break
+    if e % 2 == 1 then
+      match accIdx with
+      | none => accIdx := some baseIdx
+      | some a =>
+        let idx := nodes.size
+        nodes := nodes.push (.mul a baseIdx)
+        accIdx := some idx
+    e := e / 2
+    if e > 0 then
+      let idx := nodes.size
+      nodes := nodes.push (.mul baseIdx baseIdx)
+      baseIdx := idx
+  let powIdx := accIdx.getD 0
+  let oneIdx := nodes.size
+  nodes := nodes.push (.const Goldilocks.one)
+  let subIdx := nodes.size
+  nodes := nodes.push (.sub oneIdx powIdx)
+  return {
+    mainWidth := 1
+    preprocessedWidth := 0
+    preprocessedHeight := 0
+    maxConstraintDegree := 1
+    lookupGroupSize := 1
+    lookupPrefixLen := 0
+    nodes
+    zeros := #[subIdx]
+    lookups := #[]
+  }
+
+private def finding16MainWidthZeroCircuit : SysCircuit :=
+  { mainWidth := 0
+    preprocessedWidth := 0
+    preprocessedHeight := 0
+    maxConstraintDegree := 1
+    lookupGroupSize := 1
+    lookupPrefixLen := 0
+    nodes := #[]
+    zeros := #[]
+    lookups := #[] }
+
+private def finding16PrepOverflowCircuit : SysCircuit :=
+  { mainWidth := 1
+    preprocessedWidth := 1
+    preprocessedHeight := 2 ^ 31
+    maxConstraintDegree := 1
+    lookupGroupSize := 1
+    lookupPrefixLen := 0
+    nodes := #[]
+    zeros := #[]
+    lookups := #[] }
+
+-- Finding 16A: `1 - IsTransition^(p^3 - 1)` passes `recomputeDegrees?` & `respectsBlowupBudget`,
+-- but is rejected by `wireQuotientFits` and `validateSysCircuit`.
+#guard wireQuotientFits finding16IsTransitionPowCircuit == false
+#guard (validateSysCircuit 2 finding16IsTransitionPowCircuit).isOk == false
+
+-- Finding 16B: `mainWidth = 0` and static `Nat.log2 preprocessedHeight + logBlowup > 32` are rejected.
+#guard (validateSysCircuit 2 finding16MainWidthZeroCircuit).isOk == false
+#guard (validateSysCircuit 2 finding16PrepOverflowCircuit).isOk == false
+
+end Finding16Controls
 
 end Ix.Cert.MultiStark

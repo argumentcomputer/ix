@@ -1553,58 +1553,64 @@ theorem evalExpr_lowerFieldFn_backward {wOrig : World (ZMod p)}
         (lowerFieldFn p bindings inlineFieldOps stripCheckU56 foldConst f).body) h r h') :
     EvalExpr wOrig [] ((f.params.map Prod.fst).zip args) (qualifyExprF (ZMod p) f.body) h r h' := by
   unfold lowerFieldFn at ev
-  cases hfind : bindings.find? (·.fnName == f.name) with
-  | none =>
-    rw [hfind] at ev
+  by_cases hentry : isEntryFnName f.name = true
+  · simp only [hentry, ↓reduceIte] at ev
     exact evalExpr_lowerFieldExpr_backward hspec f.body _ h h' r ev
-  | some b =>
-    rw [hfind] at ev
-    dsimp only at ev
-    by_cases hsig : ((!b.dropFirstParam && allFieldParams f) && (f.params.length == b.paramCount)) = true
-    · simp only [hsig, ↓reduceIte] at ev
-      have hdrop : b.dropFirstParam = false := by
-        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hsig
-        exact hsig.1.1
-      cases hbody : fieldOpBody b.op (f.params.map Prod.fst) with
-      | none =>
-        rw [hbody] at ev
-        exact evalExpr_lowerFieldExpr_backward hspec f.body _ h h' r ev
-      | some nativeBody =>
-        rw [hbody] at ev
-        have hlen' : args.length = (f.params.map Prod.fst).length := by simpa using hlen
-        have hbody' : fieldOpBody b.op (if false then (f.params.map Prod.fst).drop 1 else f.params.map Prod.fst) = some nativeBody := hbody
-        obtain ⟨xs, res, hargs, heval, rfl, rfl⟩ :=
-          evalExpr_fieldOpBody_inv (dropFirst := false) hspec.fieldsIsZero hnd hlen' hbody' ev
-        have hbMem : b ∈ bindings := List.mem_of_find?_eq_some hfind
-        have hbNm : b.fnName = f.name := by
-          have := List.find?_some hfind
-          simpa [beq_iff_eq] using this
-        have hbSpec := hspec.bindings_ok b hbMem
-        have hfnOrig : SourceSemantics.EvalFn wOrig (qualified f.name) args h' (.field res) h' := by
-          rw [← hbNm]
-          have h2 := hbSpec.2
-          simp only [hdrop, Bool.false_eq_true, ↓reduceIte] at h2
-          simp only [Bool.false_eq_true, ↓reduceIte] at hargs
-          rw [hargs]
-          exact h2 xs res h' heval
-        have hplainQ : isPlainExpr (qualifyExprF (ZMod p) f.body) = true := by
-          rw [isPlainExpr_qualifyExprF]; exact hOrigPlain
-        exact (evalFn_plain_inv hOrigHas hplainQ hfnOrig).2
-    · simp only [hsig, Bool.false_eq_true, ↓reduceIte] at ev
+  · simp only [hentry, Bool.false_eq_true, ↓reduceIte] at ev
+    cases hfind : bindings.find? (·.fnName == f.name) with
+    | none =>
+      rw [hfind] at ev
       exact evalExpr_lowerFieldExpr_backward hspec f.body _ h h' r ev
+    | some b =>
+      rw [hfind] at ev
+      dsimp only at ev
+      by_cases hsig : ((!b.dropFirstParam && allFieldParams f) && (f.params.length == b.paramCount)) = true
+      · simp only [hsig, ↓reduceIte] at ev
+        have hdrop : b.dropFirstParam = false := by
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hsig
+          exact hsig.1.1
+        cases hbody : fieldOpBody b.op (f.params.map Prod.fst) with
+        | none =>
+          rw [hbody] at ev
+          exact evalExpr_lowerFieldExpr_backward hspec f.body _ h h' r ev
+        | some nativeBody =>
+          rw [hbody] at ev
+          have hlen' : args.length = (f.params.map Prod.fst).length := by simpa using hlen
+          have hbody' : fieldOpBody b.op (if false then (f.params.map Prod.fst).drop 1 else f.params.map Prod.fst) = some nativeBody := hbody
+          obtain ⟨xs, res, hargs, heval, rfl, rfl⟩ :=
+            evalExpr_fieldOpBody_inv (dropFirst := false) hspec.fieldsIsZero hnd hlen' hbody' ev
+          have hbMem : b ∈ bindings := List.mem_of_find?_eq_some hfind
+          have hbNm : b.fnName = f.name := by
+            have := List.find?_some hfind
+            simpa [beq_iff_eq] using this
+          have hbSpec := hspec.bindings_ok b hbMem
+          have hfnOrig : SourceSemantics.EvalFn wOrig (qualified f.name) args h' (.field res) h' := by
+            rw [← hbNm]
+            have h2 := hbSpec.2
+            simp only [hdrop, Bool.false_eq_true, ↓reduceIte] at h2
+            simp only [Bool.false_eq_true, ↓reduceIte] at hargs
+            rw [hargs]
+            exact h2 xs res h' heval
+          have hplainQ : isPlainExpr (qualifyExprF (ZMod p) f.body) = true := by
+            rw [isPlainExpr_qualifyExprF]; exact hOrigPlain
+          exact (evalFn_plain_inv hOrigHas hplainQ hfnOrig).2
+      · simp only [hsig, Bool.false_eq_true, ↓reduceIte] at ev
+        exact evalExpr_lowerFieldExpr_backward hspec f.body _ h h' r ev
 
 private theorem lowerFieldFn_name_params (ambientModulus : Nat) (bindings : List FieldBinding)
     (inlineFieldOps stripCheckU56 foldConst : Bool) (f : Fn) :
     (lowerFieldFn ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f).name = f.name ∧
     (lowerFieldFn ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f).params = f.params := by
   unfold lowerFieldFn
-  cases bindings.find? (·.fnName == f.name) with
-  | none => exact ⟨rfl, rfl⟩
-  | some b =>
-    dsimp only
-    split
-    · split <;> exact ⟨rfl, rfl⟩
-    · exact ⟨rfl, rfl⟩
+  split
+  · exact ⟨rfl, rfl⟩
+  · cases bindings.find? (·.fnName == f.name) with
+    | none => exact ⟨rfl, rfl⟩
+    | some b =>
+      dsimp only
+      split
+      · split <;> exact ⟨rfl, rfl⟩
+      · exact ⟨rfl, rfl⟩
 
 /-- **Program-Level Backward Soundness for `lowerFieldOpsCore`** (over arbitrary prime `ZMod p`):
 Every `EvalFn` derivation in the ambient-field-lowered world `wOpt` lifts back to

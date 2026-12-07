@@ -77,6 +77,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAcceptedF {fuel : Nat} (hfuel : fuel 
       (AggregatePure.aggrOnlyClaim (readClaims (WireBridge.ofBytes cb.data.toList)).val).claim
         = len)
     (hk : CertiFri.P3.Wire.decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true)
     (hrest : WireBridge.restDerivedBQ (fun _ => 0) kb pb k = true) :
@@ -85,7 +86,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAcceptedF {fuel : Nat} (hfuel : fuel 
     childAcceptedF_of_le hfuel hacc
   obtain ⟨kind, h⟩ := h64
   rw [aggrVerifyChildBytesF_64] at h
-  exact WireBridge.verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, h⟩ hone hlen hk hkey hbounds
-    hclaim hrest
+  exact WireBridge.verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, h⟩ hone hlen hk hkey hunseg
+    hbounds hclaim hrest
 
 end Refine.Lenient

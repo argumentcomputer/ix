@@ -109,7 +109,8 @@ private structure AdmittedCompiledIxvm where
 /-- Fail-closed host guard for compiled-IxVM aggregation: `MultiStark::ix_aggr` only
 enforces `MAX_BATCH_ROWS = 2^39` on `kind = 0` child proofs, so an artifact
 must carry an authenticated pin (`pin.pinAuthenticated = true`, verified via
-`--ixvm-compiled-pin-digest`) and satisfy `checkStaticHfuelParametric` at `2^39`
+`--ixvm-compiled-pin-digest`) and satisfy `checkStaticHfuelParametric` (with
+conservatively scaled `rom_depth`) AND `groupedCallDepth + 1 ≤ 2^56` at `2^39`
 (`pin.staticHfuelAt2_39Ok`) regardless of its pinned `row_cap`. Fails closed
 unless `--allow-uncertified-ixvm` (or `--dev-keys` for an unauthenticated pin)
 is explicitly passed (in which case marks `aggrUncertified := true`). -/

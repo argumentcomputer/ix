@@ -822,10 +822,76 @@ private def seedDemandedObjOpt (P : Program) (env : FastRepEnv)
 
 end
 
+/-- Identify bounded `< 2^56` data declarations belonging to a `VerifyParams`-shaped record
+(`ByteList` with byte head `< 256`, `DigestWords` with eight 32-bit words `< 2^32`, and
+`(DigestWords × Nat)` tag pairs with `< 2^56` hint tags). Keeping these bounded fields at
+1-column `Field` prevents `BigNatLower` from breaking `WitnessIO.streamToDataByteListFn`
+and `CertifiedBuild.paramsBigRepClean` when pure-Lean code (e.g. under `--no-embedded-meta`)
+flows wide arithmetic into `ByteList.cons`; any wide value stored into these fields still
+lowers through `KernelPrim::klimbs_to_field` (fail-closed `< 2^56` range check, backward-sound
+under `BigNatWholeProof`). Ordinary non-`VerifyParams` `List Nat` types are unaffected. -/
+private def paramsBoundedDataIds (env : FastRepEnv) : Std.HashSet Nat := Id.run do
+  let isByteListData (d : Nat) : Bool :=
+    match env.datasArr[d]? with
+    | some D =>
+      !env.isPtrData d &&
+      D.ctors.length == 2 &&
+      (D.ctors.any fun (_, fl) => fl.isEmpty) &&
+      (D.ctors.any fun (_, fl) =>
+        match fl with
+        | [shHead, shTail] =>
+          (match env.repOf shHead with | .nat _ | .w8 => true | _ => false) &&
+          env.repOf shTail == .data d
+        | _ => false)
+    | none => false
+  let isDigestData (d : Nat) : Bool :=
+    match env.datasArr[d]? with
+    | some D =>
+      match D.ctors with
+      | [(_, fl)] =>
+        fl.length == 8 && fl.all fun sh => (env.repOf sh).isFieldNat
+      | _ => false
+    | none => false
+  let listElemData? (d : Nat) : Option Nat :=
+    match env.datasArr[d]? with
+    | some D =>
+      if D.ctors.length == 2 && D.ctors.any (fun (_, fl) => fl.isEmpty) then
+        D.ctors.findSome? fun (_, fl) =>
+          match fl with
+          | [.data dElem, shTail] =>
+            if env.repOf shTail == .data d && env.repOf (.data dElem) == .data dElem then
+              some dElem
+            else none
+          | _ => none
+      else none
+    | none => none
+  let mut out : Std.HashSet Nat := {}
+  for D in env.datasArr do
+    match D.ctors with
+    | [(_, [.data dBytes, .data dBytesList, sBlobs, sRoles, sTrees, .data dTagsList, sAdvice])] =>
+      if sBlobs == .data dBytesList && sRoles == .data dBytesList &&
+         sTrees == .data dBytesList && sAdvice == .data dBytesList &&
+         isByteListData dBytes then
+        match listElemData? dBytesList, listElemData? dTagsList with
+        | some dBytesPair, some dTagsPair =>
+          match env.datasArr[dBytesPair]?, env.datasArr[dTagsPair]? with
+          | some DBP, some DTP =>
+            match DBP.ctors, DTP.ctors with
+            | [(_, [.data dDig1, .data dB2])], [(_, [.data dDig2, shTag])] =>
+              if dDig1 == dDig2 && dB2 == dBytes &&
+                 isDigestData dDig1 && (env.repOf shTag).isFieldNat then
+                out := ((out.insert dBytes).insert dDig1).insert dTagsPair
+            | _, _ => ()
+          | _, _ => ()
+        | _, _ => ()
+    | _ => ()
+  return out
+
 mutual
 
 private def inferStepCode (P : Program) (cert : ShapeCert) (env : FastRepEnv)
     (cyclicMuls : Std.HashSet (FunId × Var)) (smallRets : Std.HashSet FunId)
+    (protectedDatas : Std.HashSet Nat)
     (f : FunId) (fs : FunShapes) (small : Std.HashSet Var)
     (jps : Std.HashMap JoinId (List Var)) : Code → InferSt → InferSt
   | .bind y r k, st0 =>
@@ -861,12 +927,13 @@ private def inferStepCode (P : Program) (cert : ShapeCert) (env : FastRepEnv)
           st := st.markVar f y
       | .ctor c as =>
         if let .data d := fs.var y then
-          if let some D := env.datasArr[d]? then
-            if let some (ci, fl) := dataCtorIdx D c.key then
-              for ((a, sh), idx) in (as.zip fl).zipIdx do
-                if env.isUnboundedNat sh &&
-                   argIsBigOrLargeW64 env fs small st f a then
-                  st := st.markField d ci idx
+          if !protectedDatas.contains d then
+            if let some D := env.datasArr[d]? then
+              if let some (ci, fl) := dataCtorIdx D c.key then
+                for ((a, sh), idx) in (as.zip fl).zipIdx do
+                  if env.isUnboundedNat sh &&
+                     argIsBigOrLargeW64 env fs small st f a then
+                    st := st.markField d ci idx
         else if yCand && P.known.natSucc == some c.key &&
                 as.any (argIsBigOrLargeW64 env fs small st f) then
           st := st.markVar f y
@@ -885,11 +952,11 @@ private def inferStepCode (P : Program) (cert : ShapeCert) (env : FastRepEnv)
             if P.known.natSucc == some c && idx == 0 && st.vars.contains (f, z) then
               st := st.markVar f y
       return st
-    inferStepCode P cert env cyclicMuls smallRets f fs small jps k st
+    inferStepCode P cert env cyclicMuls smallRets protectedDatas f fs small jps k st
   | .jp j ps _ b k, st0 =>
     let jps' := jps.insert j ps
-    let st1 := inferStepCode P cert env cyclicMuls smallRets f fs small jps' b st0
-    inferStepCode P cert env cyclicMuls smallRets f fs small jps' k st1
+    let st1 := inferStepCode P cert env cyclicMuls smallRets protectedDatas f fs small jps' b st0
+    inferStepCode P cert env cyclicMuls smallRets protectedDatas f fs small jps' k st1
   | .jmp j as, st0 =>
     Id.run do
       let mut st := st0
@@ -900,8 +967,8 @@ private def inferStepCode (P : Program) (cert : ShapeCert) (env : FastRepEnv)
             st := st.markVar f p
       return st
   | .case _ alts dflt, st0 =>
-    inferStepOpt P cert env cyclicMuls smallRets f fs small jps dflt
-      (inferStepAlts P cert env cyclicMuls smallRets f fs small jps alts st0)
+    inferStepOpt P cert env cyclicMuls smallRets protectedDatas f fs small jps dflt
+      (inferStepAlts P cert env cyclicMuls smallRets protectedDatas f fs small jps alts st0)
   | .ret a, st0 =>
     if env.isUnboundedNat fs.ret &&
        argIsBigOrLargeW64 env fs small st0 f a then st0.markRet f else st0
@@ -923,19 +990,21 @@ private def inferStepCode (P : Program) (cert : ShapeCert) (env : FastRepEnv)
 
 private def inferStepAlts (P : Program) (cert : ShapeCert) (env : FastRepEnv)
     (cyclicMuls : Std.HashSet (FunId × Var)) (smallRets : Std.HashSet FunId)
+    (protectedDatas : Std.HashSet Nat)
     (f : FunId) (fs : FunShapes) (small : Std.HashSet Var)
     (jps : Std.HashMap JoinId (List Var)) : List Alt → InferSt → InferSt
   | [], st => st
   | .mk _ b :: rest, st =>
-    inferStepAlts P cert env cyclicMuls smallRets f fs small jps rest
-      (inferStepCode P cert env cyclicMuls smallRets f fs small jps b st)
+    inferStepAlts P cert env cyclicMuls smallRets protectedDatas f fs small jps rest
+      (inferStepCode P cert env cyclicMuls smallRets protectedDatas f fs small jps b st)
 
 private def inferStepOpt (P : Program) (cert : ShapeCert) (env : FastRepEnv)
     (cyclicMuls : Std.HashSet (FunId × Var)) (smallRets : Std.HashSet FunId)
+    (protectedDatas : Std.HashSet Nat)
     (f : FunId) (fs : FunShapes) (small : Std.HashSet Var)
     (jps : Std.HashMap JoinId (List Var)) : Option Code → InferSt → InferSt
   | none, st => st
-  | some c, st => inferStepCode P cert env cyclicMuls smallRets f fs small jps c st
+  | some c, st => inferStepCode P cert env cyclicMuls smallRets protectedDatas f fs small jps c st
 
 end
 
@@ -967,6 +1036,7 @@ theorem inferBody_eq_false_of_nonField (env : FastRepEnv) (fieldLower : Bool) (n
 def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
     (sched : CircuitSchedule := {}) (env : FastRepEnv) (fieldLower : Bool := true) : BigNatPlan := Id.run do
   let cyclicMuls := cyclicNatMulSites P
+  let protectedDatas := paramsBoundedDataIds env
   let mut smallRets : Std.HashSet FunId := {}
   for (f, fd) in P.funList do
     let fs := cert.fn f
@@ -995,7 +1065,8 @@ def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
   let markDataNatFields (s0 : InferSt) (sh : Shape) : InferSt :=
     match sh with
     | .data d =>
-      match env.datasArr[d]? with
+      if protectedDatas.contains d then s0
+      else match env.datasArr[d]? with
       | some D => Id.run do
         let mut s := s0
         for ((_, fl), ci) in D.ctors.zipIdx do
@@ -1040,7 +1111,7 @@ def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
       for (f, fd) in functions do
         let fs := cert.fn f
         if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs then
-          st := inferStepCode P cert env cyclicMuls smallRets f fs (smallByFun.getD f {}) {} fd.body st
+          st := inferStepCode P cert env cyclicMuls smallRets protectedDatas f fs (smallByFun.getD f {}) {} fd.body st
       if !st.changed then break
     if st.vars.isEmpty && st.rets.isEmpty && st.fields.isEmpty then break
     let mut dem : DemandSt := {vars := st.vars, rets := st.rets}
@@ -3987,6 +4058,80 @@ private def testMixedLimbOk : Bool :=
   | .error _ => false
 
 #guard testMixedLimbOk == true
+
+/-- Test 11 (Wave 16 Bug 4 regression): `VerifyParams`-owned bounded `< 2^56` data fields
+(`ByteList` head byte, `DigestWords` words, `tagsPair` tag) MUST stay 1-column `Field` even when
+wide arithmetic (`natShl`) flows into their constructors, while unrelated `List Nat` types still
+promote to `BigNat` (`Lists::List<UInt64::U64>`). -/
+private def testParamsByteCtors : List IxCC.Lam.CtorInfo :=
+  testNatCtors ++
+  [ { key := .src 10, tag := 0, arity := 0 }
+  , { key := .src 11, tag := 1, arity := 2 }
+  , { key := .src 12, tag := 0, arity := 8 }
+  , { key := .src 13, tag := 0, arity := 2 }
+  , { key := .src 14, tag := 0, arity := 0 }
+  , { key := .src 15, tag := 1, arity := 2 }
+  , { key := .src 16, tag := 0, arity := 2 }
+  , { key := .src 17, tag := 0, arity := 0 }
+  , { key := .src 18, tag := 1, arity := 2 }
+  , { key := .src 19, tag := 0, arity := 7 }
+  , { key := .src 20, tag := 0, arity := 0 }
+  , { key := .src 21, tag := 1, arity := 2 } ]
+
+private def testParamsByteProg : Program :=
+  let fd : Fun := {
+    key := .const 8 []
+    params := [(0, .tobj)]
+    body :=
+      .bind 1 (.prim .natShl [.var 0, .lit (.nat 4)]) <|
+      .bind 2 (.ctor { key := .src 10, tag := 0, nobj := 0, fieldKinds := [] } []) <|
+      .bind 3 (.ctor { key := .src 11, tag := 1, nobj := 2, fieldKinds := [.shared, .shared] } [.var 1, .var 2]) <|
+      .bind 4 (.ctor { key := .src 20, tag := 0, nobj := 0, fieldKinds := [] } []) <|
+      .bind 5 (.ctor { key := .src 21, tag := 1, nobj := 2, fieldKinds := [.shared, .shared] } [.var 1, .var 4]) <|
+      .ret (.var 0)
+    vars := 6
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testParamsByteCtors
+    known := testKnownNat }
+
+private def testParamsByteCert : ShapeCert :=
+  let fsh : FunShapes := {
+    params := [.nat]
+    ret := .nat
+    vars := mkTestVars
+      [(0, .nat), (1, .nat), (2, .data 0), (3, .data 0), (4, .data 7), (5, .data 7)]
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh
+    datas :=
+      [ { ind := 100, params := [], struct := false, ctors := [(.src 10, []), (.src 11, [.nat, .data 0])] }
+      , { ind := 101, params := [], struct := true,  ctors := [(.src 12, List.replicate 8 .nat)] }
+      , { ind := 102, params := [], struct := true,  ctors := [(.src 13, [.data 1, .data 0])] }
+      , { ind := 103, params := [], struct := false, ctors := [(.src 14, []), (.src 15, [.data 2, .data 3])] }
+      , { ind := 104, params := [], struct := true,  ctors := [(.src 16, [.data 1, .nat])] }
+      , { ind := 105, params := [], struct := false, ctors := [(.src 17, []), (.src 18, [.data 4, .data 5])] }
+      , { ind := 106, params := [], struct := true,  ctors := [(.src 19, [.data 0, .data 3, .data 3, .data 3, .data 3, .data 5, .data 3])] }
+      , { ind := 107, params := [], struct := false, ctors := [(.src 20, []), (.src 21, [.nat, .data 7])] } ] }
+
+private def testParamsByteProtectedOk : Bool :=
+  let plan := inferBigNatPlan testParamsByteProg testParamsByteCert (scanFeatures testParamsByteProg)
+  let bytesClean := !plan.isBigDataField 0 1 0
+  let otherPromoted := plan.isBigDataField 7 1 0
+  let lowerOk := match lowerProgramWithBigNat testParamsByteProg testParamsByteCert with
+    | .ok (lp, _) =>
+      let d0Ok := match lp.program.enums.find? (·.name == "D0") with
+        | some ed => ed.constructors.any fun c => c.fields == [.field, .ptr (.named "D0" [])]
+        | none => false
+      let d7Ok := match lp.program.enums.find? (·.name == "D7") with
+        | some ed => ed.constructors.any fun c => c.fields == [limbsTy, .ptr (.named "D7" [])]
+        | none => false
+      d0Ok && d7Ok
+    | .error _ => false
+  bytesClean && otherPromoted && lowerOk
+
+#guard testParamsByteProtectedOk == true
 
 end SemanticFixTests
 

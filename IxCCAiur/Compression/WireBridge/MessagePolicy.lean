@@ -500,12 +500,14 @@ theorem lrel_getElem? {α β : Type} {R : α → β → Prop} :
     simp only [List.getElem?_cons_succ] at h ⊢
     exact lrel_getElem? hr h
 
-/-- **The message policy**: for a key whose lookup arguments name nodes, and messages `msgs`
-related to the mirror's `ms` (with words of bytes), the mirror's checks of `ms`
-(`assertClosurePairs`, `assertClosureWidthsLoop` at `systemRomWidths` and the pair bound) give
-CertiFRI's `Pinned.messagesOk` for `shards` shards. -/
+/-- **The message policy**: for a key whose lookup arguments name nodes and has no unsegmented
+`<ROM:w>` circuit, and messages `msgs` related to the mirror's `ms` (with words of bytes), the
+mirror's checks of `ms` (`assertClosurePairs`, `assertClosureWidthsLoop` at `systemRomWidths` and
+the pair bound) give CertiFRI's `Pinned.messagesOk` for `shards` shards. -/
 theorem messagesOk_of_mirror {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
-    (hin : ∀ kc ∈ k.circuits.toList, ArgsIn kc) {ms : BatchMessageList}
+    (hin : ∀ kc ∈ k.circuits.toList, ArgsIn kc)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    {ms : BatchMessageList}
     {msgs : Array (Stark.BatchMessage Goldilocks)} {shards : Nat}
     (hmr : LRel MessageRel (batchMessageListToList ms) msgs.toList)
     (hB : ∀ mm ∈ batchMessageListToList ms, MsgB mm)
@@ -531,7 +533,8 @@ theorem messagesOk_of_mirror {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
       | cons y ys => exact ⟨hmr.1, ih ys hmr.2⟩
   have hcp := checkClosurePairs_of_assert hixr hB hpairs
   unfold Ix.Cert.MultiStark.Pinned.messagesOk
-  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range]
+  simp only [hunseg, Bool.not_false, Bool.true_or, Bool.and_true, Bool.and_eq_true,
+    decide_eq_true_eq, List.all_eq_true, List.mem_range]
   refine ⟨⟨hcp, ?_⟩, fun i hi => ?_⟩
   · have e1 : (Ix.Cert.MultiStark.Pinned.keyRomWidths k).size =
         natListLen (systemRomWidths m.circuits) := by

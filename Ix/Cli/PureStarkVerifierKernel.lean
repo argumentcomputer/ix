@@ -2,6 +2,7 @@ import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.PinnedProductionVerifier
 import Ix.Cert.MultiStark.Ep1PureVerifier
 import Ix.Cli.PureStarkVerifier
+import Ix.Cli.ClaimPolicy
 
 /-! # Pure-Lean Protocol `v6` STARK Verifier Kernel Installer (`Ix.Cli.PureStarkVerifierKernel`)
 
@@ -264,6 +265,44 @@ private def mkMultiShardBatch (c : SysCircuit) (ld shards : Nat) : StarkSystem Ã
 #guard
   let (sys, batch) := mkMultiShardBatch (mkCallPullCircuit 4) 29 256
   validateWeightedBatchRowsFull sys batch
+
+-- Finding 17A Vector 2 & 17B: Shape-17 external dynamic VK admission rejects unsegmented ROM
+-- and Periodic.Compact-style VKs while accepting read-only fixed-table VKs (and full StarkKey self-tests).
+#guard Ix.Cert.MultiStark.StarkKey.runSelfTests.isOk == true
+#guard
+  let unsegRomVk := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
+    nodes := #[
+      .const 2, .const 1, .var .main .current 0, .var .main .current 1,
+      .var .main .current 2, .neg 4
+    ],
+    zeros := #[], lookups := #[{ multiplicity := 5, args := #[0, 1, 2, 3] }]
+  }
+  !(Ix.Cli.ClaimPolicy.validateExternalVkBytesPure unsegRomVk).isOk
+#guard
+  let periodicCompactVk := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    mainWidth := 2, preprocessedWidth := 4, preprocessedHeight := 16,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
+    nodes := #[
+      .const 0, .var .preprocessed .current 0, .var .preprocessed .current 2,
+      .var .preprocessed .current 3, .var .main .current 0, .var .main .current 1,
+      .mul 1 4, .sub 0 6
+    ],
+    zeros := #[], lookups := #[{ multiplicity := 7, args := #[2, 3, 5] }]
+  }
+  !(Ix.Cli.ClaimPolicy.validateExternalVkBytesPure periodicCompactVk).isOk
+#guard
+  let fixedTableVk := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    mainWidth := 1, preprocessedWidth := 2, preprocessedHeight := 16,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
+    nodes := #[
+      .const 3, .var .preprocessed .current 0, .var .preprocessed .current 1,
+      .var .main .current 0, .neg 3
+    ],
+    zeros := #[], lookups := #[{ multiplicity := 4, args := #[0, 1, 2] }]
+  }
+  (Ix.Cli.ClaimPolicy.validateExternalVkBytesPure fixedTableVk).isOk
 
 end ParityTests
 

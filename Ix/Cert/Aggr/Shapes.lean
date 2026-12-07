@@ -403,22 +403,24 @@ def toAiurParams (p : StarkParams) : Aiur.CommitmentParameters × Aiur.FriParame
    ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩)
 
 /-- **Uniform Security Envelope Equivalence (`securityEnvelopeOk_iff`):**
-`SecurityEnvelopeOk p` holds iff `Ix.Cert.MultiStark.checkParams p = true`,
+`SecurityEnvelopeOk p` holds iff `Ix.Cert.MultiStark.checkParamsStructural p = true`,
 `Aiur.meetsSecurityFloor (toAiurParams p).1 (toAiurParams p).2 = true`, AND
-provable unique-decoding (80-bit) + finite-`m` Johnson (128-bit) query floors hold! -/
+provable unique-decoding (80-bit) + finite-`m` Johnson (128-bit) query floors hold!
+Production `Ix.Cert.MultiStark.checkParams` additionally requires `Aiur.meetsInnerProvedPreset`
+(`checkParams_iff_securityEnvelopeOk_and_preset`). -/
 theorem securityEnvelopeOk_iff (p : StarkParams) :
     SecurityEnvelopeOk p ↔
-      Ix.Cert.MultiStark.checkParams p = true ∧
+      Ix.Cert.MultiStark.checkParamsStructural p = true ∧
       Aiur.meetsSecurityFloor (toAiurParams p).1 (toAiurParams p).2 = true ∧
       minProvableUdMillibits ≤ udQueryMillibits p.logBlowup p.numQueries p.queryPowBits ∧
       minJohnson128Millibits ≤ johnsonQueryMillibits p.logBlowup p.numQueries p.queryPowBits := by
-  unfold SecurityEnvelopeOk Ix.Cert.MultiStark.checkParams Ix.Cert.MultiStark.checkParamsWithFloor
-    Ix.Cert.MultiStark.checkParamsStructural Aiur.meetsSecurityFloor Aiur.conjecturedSecurityBits
+  unfold SecurityEnvelopeOk Ix.Cert.MultiStark.checkParamsStructural
+    Aiur.meetsSecurityFloor Aiur.conjecturedSecurityBits
     toAiurParams Aiur.maxProofOfWorkBits Aiur.minConjecturedSecurityBits Aiur.minProvableUdBits
     Aiur.minJohnsonBits Aiur.johnsonMillibits Aiur.johnsonSlackMillibitsPerQuery
     Aiur.provableUdMillibits minProvableUdMillibits udQueryMillibits
     minJohnson128Millibits johnsonQueryMillibits
-  simp only [Bool.false_or, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc]
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc]
   constructor
   · rintro ⟨hc, hfl, hma, hlb1, hlb4, hnq, hcp, hqp, hsec, hud, hj⟩
     have hlbCases : p.logBlowup = 1 ∨ p.logBlowup = 2 ∨ p.logBlowup = 3 ∨ p.logBlowup = 4 := by
@@ -438,13 +440,46 @@ theorem securityEnvelopeOk_iff (p : StarkParams) :
         (rw [hlb] at hj ⊢; omega)
     exact ⟨hc, hfl, hma, hlb1, hnq,
       hc, hfl, hma, hlb1, hlb4, by omega, hcp, hqp, hmq, hsec, hud', hj',
-      hc, hfl, hma, hlb1, hlb4, by omega, hcp, hqp, hmq, hsec, hud', hj',
       hud, hj⟩
   · rintro ⟨hc, hfl, hma, hlb1, hnq,
       _, _, _, _, hlb4, _, hcp, hqp, _, hsec, _, _,
-      _, _, _, _, _, _, _, _, _, _, _, _,
       hud, hj⟩
     exact ⟨hc, hfl, hma, hlb1, hlb4, hnq, hcp, hqp, hsec, hud, hj⟩
+
+/-- Production `Ix.Cert.MultiStark.checkParams` holds iff `SecurityEnvelopeOk` AND the proved
+inner binary preset (`Aiur.meetsInnerProvedPreset`) both hold. -/
+theorem checkParams_iff_securityEnvelopeOk_and_preset (p : StarkParams) :
+    Ix.Cert.MultiStark.checkParams p = true ↔
+      SecurityEnvelopeOk p ∧
+        Aiur.meetsInnerProvedPreset (toAiurParams p).1 (toAiurParams p).2 = true := by
+  rw [securityEnvelopeOk_iff]
+  unfold Ix.Cert.MultiStark.checkParams Ix.Cert.MultiStark.checkParamsWithFloor toAiurParams
+  simp only [Bool.false_or, Bool.and_eq_true]
+  constructor
+  · rintro ⟨hs, hf, hp⟩
+    have h1 := (securityEnvelopeOk_iff p).mpr ⟨hs, hf, ?_, ?_⟩
+    · exact ⟨(securityEnvelopeOk_iff p).mp h1, hp⟩
+    · unfold Aiur.meetsSecurityFloor Aiur.minProvableUdBits Aiur.provableUdMillibits at hf
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc] at hf
+      have hlb1 : 1 ≤ p.logBlowup := hf.2.2.2.1
+      have hlb4 : p.logBlowup ≤ 4 := hf.2.2.2.2.1
+      have hud := hf.2.2.2.2.2.2.2.2.2.2.1
+      have hlbCases : p.logBlowup = 1 ∨ p.logBlowup = 2 ∨ p.logBlowup = 3 ∨ p.logBlowup = 4 := by omega
+      unfold minProvableUdMillibits udQueryMillibits
+      rcases hlbCases with hlb | hlb | hlb | hlb <;>
+        (rw [hlb] at hud ⊢; simp [Aiur.udMillibitsPerQuery, udMillibitsPerQuery] at hud ⊢; omega)
+    · unfold Aiur.meetsSecurityFloor Aiur.minJohnsonBits Aiur.johnsonMillibits
+        Aiur.johnsonSlackMillibitsPerQuery at hf
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc] at hf
+      have hlb1 : 1 ≤ p.logBlowup := hf.2.2.2.1
+      have hlb4 : p.logBlowup ≤ 4 := hf.2.2.2.2.1
+      have hj := hf.2.2.2.2.2.2.2.2.2.2.2
+      have hlbCases : p.logBlowup = 1 ∨ p.logBlowup = 2 ∨ p.logBlowup = 3 ∨ p.logBlowup = 4 := by omega
+      unfold minJohnson128Millibits johnsonQueryMillibits
+      rcases hlbCases with hlb | hlb | hlb | hlb <;>
+        (rw [hlb] at hj ⊢; omega)
+  · rintro ⟨⟨hs, hf, _, _⟩, hp⟩
+    exact ⟨hs, hf, hp⟩
 
 /-! ## 4. Sum of a List of Per-Node Bounds -/
 

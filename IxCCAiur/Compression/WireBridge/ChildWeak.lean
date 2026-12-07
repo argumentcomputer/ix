@@ -2493,6 +2493,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted {dV dA : Digest32Words}
     (hlen : u64ListLen
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true)
     (hrest : restDerivedBQ (fun _ => 0) kb pb k = true) :
@@ -2515,7 +2516,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted {dV dA : Digest32Words}
       kb cb pb = true := by
     simp only [verifyRootBytesStrictDerivedWeak, verifyRootBytesStrictDerivedQ, hk, hroot, hcl,
       hrest, beq_self_eq_true, Bool.and_self]
-  exact verifyBatchBytesPinnedWeak_of_strictDerived h hk hkey hbounds
+  exact verifyBatchBytesPinnedWeak_of_strictDerived h hk hkey hunseg hbounds
 
 /-- **Unconditional Rows 5 & 13 mirror lemmas for an aggregator-accepted child:** from
 `aggrVerifyChildBytes`, `decodeKey kb = some k`, and `Pinned.keyOk k = true` alone — with ZERO
@@ -2565,6 +2566,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_buffers {dV dA : Digest32Wor
     (hlen : u64ListLen
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true)
     (hbufs : challengerBuffersOk pb k = true) :
@@ -2576,7 +2578,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_buffers {dV dA : Digest32Wor
   rw [aggrVerifyChildBytes_eq_entry] at hchild'
   have hroot := recursionEntry_mirrorAccepts hchild'
   have hrest := restDerivedBQ_weak_of_buffers hroot hk hkey hbufs
-  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hbounds
+  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hbounds
     hclaim hrest
 
 /-- **A child the aggregator accepts passes CertiFRI's weak pinned verifier (`restDerivedBQ`
@@ -2591,6 +2593,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_sizeLt {dV dA : Digest32Word
     (hlen : u64ListLen
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true := by
@@ -2601,7 +2604,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_sizeLt {dV dA : Digest32Word
   rw [aggrVerifyChildBytes_eq_entry] at hchild'
   have hroot := recursionEntry_mirrorAccepts hchild'
   have hrest := restDerivedBQ_weak_of_sizeLt hroot hkb hpb hk hkey hbounds
-  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hbounds
+  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hbounds
     hclaim hrest
 
 /-- **A child the aggregator accepts passes CertiFRI's weak pinned verifier (`restDerivedBQ`
@@ -2616,6 +2619,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_streamsFit {dV dA : Digest32
     (hlen : u64ListLen
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true := by
@@ -2626,8 +2630,8 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_streamsFit {dV dA : Digest32
   have hpb : pb.size < 2 ^ 40 := by
     have h2 := ((VerifierEntries.inputFits_iff _).mp hfit.2).1
     simpa only [byteListLen_ofBytes, Array.length_toList, ByteArray.size] using h2
-  exact verifyBatchBytesPinnedWeak_of_childAccepted_sizeLt hacc hkb hpb hone hlen hk hkey hbounds
-    hclaim
+  exact verifyBatchBytesPinnedWeak_of_childAccepted_sizeLt hacc hkb hpb hone hlen hk hkey hunseg
+    hbounds hclaim
 
 /-! ## Section 8: Axiom Locks -/
 

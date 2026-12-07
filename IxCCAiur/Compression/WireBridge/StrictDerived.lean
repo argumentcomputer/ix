@@ -106,6 +106,7 @@ theorem verifyBatchBytesPinnedQ_of_strictDerived {qlog : CertiFri.Stark.Circuit 
     (h : verifyRootBytesStrictDerivedQ qlog r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb
       pb = true)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
       (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true := by
@@ -113,7 +114,7 @@ theorem verifyBatchBytesPinnedQ_of_strictDerived {qlog : CertiFri.Stark.Circuit 
   obtain ⟨⟨hacc, hone⟩, hrest⟩ := h
   refine verifyBatchBytesPinnedQ_of_strictKeyed (r0 := r0) (r1 := r1) (r2 := r2) (r3 := r3)
     (r4 := r4) (r5 := r5) (r6 := r6) (r7 := r7) (s0 := s0) (s1 := s1) (s2 := s2) (s3 := s3)
-    (s4 := s4) (s5 := s5) (s6 := s6) (s7 := s7) ?_ hk hkey hbounds
+    (s4 := s4) (s5 := s5) (s6 := s6) (s7 := s7) ?_ hk hkey hunseg hbounds
   simp only [verifyRootBytesStrictKeyedQ, hk, hacc, hone, beq_self_eq_true, Bool.true_and]
   unfold restDerivedBQ at hrest
   unfold restKeyedBQ
@@ -148,10 +149,11 @@ theorem verifyBatchBytesPinned_of_strictDerived
     (h : verifyRootBytesStrictDerived r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb =
       true)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
   rw [Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_eq_q]
-  exact verifyBatchBytesPinnedQ_of_strictDerived (qlog := Stark.quotientLog) h hk hkey hbounds
+  exact verifyBatchBytesPinnedQ_of_strictDerived (qlog := Stark.quotientLog) h hk hkey hunseg hbounds
 
 /-- **The weak derived strict entry gives CertiFRI's pinned verifier without the quotient-domain
 bound, under key checks alone.** If `verifyRootBytesStrictDerivedWeak` accepts `kb`, `cb`, `pb`,
@@ -164,9 +166,10 @@ theorem verifyBatchBytesPinnedWeak_of_strictDerived
     (h : verifyRootBytesStrictDerivedWeak r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb
       pb = true)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true :=
-  verifyBatchBytesPinnedQ_of_strictDerived (qlog := fun _ => 0) h hk hkey hbounds
+  verifyBatchBytesPinnedQ_of_strictDerived (qlog := fun _ => 0) h hk hkey hunseg hbounds
 
 end WireBridge
 

@@ -60,8 +60,48 @@ open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark CertiFri.Stark.Model
 /-! ## 1. Canonical Cap and Structural Log-Degree Predicates -/
 
 /-- Canonical maximum active trace log-degree enforced for `64.0`-bit post-quantum QROM soundness
-(`BatchLogDegLE 23`, matching `QROM64_MAX_LOG_DEGREE` in `compact_codec.rs`). -/
+on inner pinned `v6` batches (`BatchLogDegLE 23`, matching `QROM64_MAX_LOG_DEGREE` in
+`compact_codec.rs`). For 1-shard outer compact proofs, use the per-preset ceiling
+`outerCompact64MaxLogDegree` (`balanced`: `22`/`21`, `fast`: `24`/`23`, `compact`: `19`/`18`). -/
 def qrom64MaxLogDegree : Nat := 23
+
+/-- Per-preset `64.0`-bit post-quantum QROM active trace log-degree cap keyed by `(zk, fri)`
+(matching CertiFRI's 133-bit joint multi-arity PCS RBR bounds in `GoldilocksExt3QromCompact` and
+`outer_qrom64_max_log_degree_for_fri` in `crates/stark-shrinker/src/compact_codec.rs`):
+- `FriParams.compact400KBBalanced` (`"balanced"`): transparent `22`, hiding (`--stark-zk`) `21`;
+- `FriParams.compact400KBFast` (`"fast"`): transparent `24`, hiding (`--stark-zk`) `23`;
+- `FriParams.ultraCompact400KBZk` (`"compact"`): transparent `19`, hiding (`--stark-zk`) `18`. -/
+def outerCompact64MaxLogDegreeOfFri (zk : Bool) (fri : FriParams) : Option Nat :=
+  if fri == FriParams.compact400KBBalanced then some (if zk then 21 else 22)
+  else if fri == FriParams.compact400KBFast then some (if zk then 23 else 24)
+  else if fri == FriParams.ultraCompact400KBZk then some (if zk then 18 else 19)
+  else none
+
+/-- Per-preset `64.0`-bit post-quantum QROM active trace log-degree cap keyed by `(zk, profile)`
+(matching `OuterCompact.outerProfile` and `outer_qrom64_max_log_degree_for_profile` in
+`crates/stark-shrinker/src/compact_codec.rs`). -/
+def outerCompact64MaxLogDegree (zk : Bool) : String → Option Nat
+  | "balanced" => some (if zk then 21 else 22)
+  | "fast" => some (if zk then 23 else 24)
+  | "compact" => some (if zk then 18 else 19)
+  | _ => none
+
+theorem outerCompact64MaxLogDegreeOfFri_eq_of_outerProfile {zk : Bool} {profile : String}
+    {P : Profile} (hP : OuterCompact.outerProfile zk profile = some P) :
+    outerCompact64MaxLogDegreeOfFri zk P.fri = outerCompact64MaxLogDegree zk profile := by
+  unfold OuterCompact.outerProfile at hP
+  split at hP <;> cases hP <;> cases zk <;> decide
+
+theorem outerCompact64MaxLogDegreeOfFri_eq_of_outerProfileStrict {zk : Bool} {profile : String}
+    {P : Profile} (hP : OuterCompact.outerProfileStrict zk profile = some P) :
+    outerCompact64MaxLogDegreeOfFri zk P.fri = outerCompact64MaxLogDegree zk profile := by
+  unfold OuterCompact.outerProfileStrict at hP
+  cases h0 : OuterCompact.outerProfile zk profile with
+  | none => simp [h0] at hP
+  | some P0 =>
+    simp only [h0, Option.map_some, Option.some.injEq] at hP
+    subst hP
+    exact outerCompact64MaxLogDegreeOfFri_eq_of_outerProfile (P := P0) h0
 
 /-- Check that every log-degree entry in `logDegrees` is at most `cap`. -/
 def logDegreesLeB (cap : Nat) (logDegrees : Array Nat) : Bool :=
@@ -362,16 +402,38 @@ def outerAcceptsStrictLogDegCap (cap : Nat) (zk : Bool) (profile : String)
   compactLogDegLeB cap zk key proof &&
     OuterCompact.outerAcceptsStrict zk profile key claims proof
 
-/-- **Fail-closed 64.0-bit PQ outer compact verifier (`log_degree ≤ 23`)**. -/
+/-- **Fail-closed `log_degree ≤ 23` outer compact verifier** (uniform cap `23`; for per-preset
+`64.0`-bit outer QROM enforcement matching `GoldilocksExt3QromCompact`, prefer
+`outerAcceptsQrom64`). -/
 def outerAcceptsLogDeg23 (zk : Bool) (profile : String)
     (key claims proof : ByteArray) : Bool :=
   outerAcceptsLogDegCap qrom64MaxLogDegree zk profile key claims proof
 
-/-- **Fail-closed 64.0-bit PQ strict outer compact verifier (`log_degree ≤ 23`,
-`rejectInactivePreprocessed := true`)**. -/
+/-- **Fail-closed `log_degree ≤ 23` strict outer compact verifier** (`rejectInactivePreprocessed := true`;
+for per-preset `64.0`-bit outer QROM enforcement matching `GoldilocksExt3QromCompact`, prefer
+`outerAcceptsStrictQrom64`). -/
 def outerAcceptsStrictLogDeg23 (zk : Bool) (profile : String)
     (key claims proof : ByteArray) : Bool :=
   outerAcceptsStrictLogDegCap qrom64MaxLogDegree zk profile key claims proof
+
+/-- **Fail-closed per-preset `64.0`-bit PQ outer compact verifier**: enforces the exact per-preset
+active trace log-degree cap `outerCompact64MaxLogDegree zk profile` (`balanced`: `22`/`21`,
+`fast`: `24`/`23`, `compact`: `19`/`18`) before running `OuterCompact.outerAccepts`. -/
+def outerAcceptsQrom64 (zk : Bool) (profile : String)
+    (key claims proof : ByteArray) : Bool :=
+  match outerCompact64MaxLogDegree zk profile with
+  | some cap => outerAcceptsLogDegCap cap zk profile key claims proof
+  | none => false
+
+/-- **Fail-closed per-preset `64.0`-bit PQ strict outer compact verifier**
+(`rejectInactivePreprocessed := true`): enforces the exact per-preset active trace log-degree cap
+`outerCompact64MaxLogDegree zk profile` (`balanced`: `22`/`21`, `fast`: `24`/`23`,
+`compact`: `19`/`18`) before running `OuterCompact.outerAcceptsStrict`. -/
+def outerAcceptsStrictQrom64 (zk : Bool) (profile : String)
+    (key claims proof : ByteArray) : Bool :=
+  match outerCompact64MaxLogDegree zk profile with
+  | some cap => outerAcceptsStrictLogDegCap cap zk profile key claims proof
+  | none => false
 
 /-! ## 4. Soundness Bridge Theorems (`verifyBatchBytesPinnedLogDeg23` & `outerAcceptsStrictLogDeg23`) -/
 
@@ -458,24 +520,23 @@ private theorem verifyCompactSingleBytes_eq_true {P : Profile}
       · simp only [hfri, ne_eq, not_false_eq_true, ↓reduceIte] at h
         exact absurd h Bool.false_ne_true
 
-/-- **Soundness bridge for `outerAcceptsStrictLogDeg23` (arbitrary `zk`)**: acceptance implies BOTH
-`OuterCompact.outerAcceptsStrict` AND `compactLogDegLeB 23 zk key proof = true`. -/
-theorem outerAcceptsStrictLogDeg23_sound {zk : Bool} {profile : String}
+/-- **Soundness bridge for `outerAcceptsStrictLogDegCap` (arbitrary `cap`, `zk`)**: acceptance
+implies BOTH `OuterCompact.outerAcceptsStrict` AND `compactLogDegLeB cap zk key proof = true`. -/
+theorem outerAcceptsStrictLogDegCap_sound {cap : Nat} {zk : Bool} {profile : String}
     {key claims proof : ByteArray}
-    (h : outerAcceptsStrictLogDeg23 zk profile key claims proof = true) :
+    (h : outerAcceptsStrictLogDegCap cap zk profile key claims proof = true) :
     OuterCompact.outerAcceptsStrict zk profile key claims proof = true ∧
-      compactLogDegLeB 23 zk key proof = true := by
-  unfold outerAcceptsStrictLogDeg23 outerAcceptsStrictLogDegCap qrom64MaxLogDegree at h
+      compactLogDegLeB cap zk key proof = true := by
+  unfold outerAcceptsStrictLogDegCap at h
   simp only [Bool.and_eq_true] at h
   exact ⟨h.2, h.1⟩
 
-/-- **Transparent soundness bridge for `outerAcceptsStrictLogDeg23`**: acceptance implies BOTH
+/-- **Transparent soundness bridge for `outerAcceptsStrictLogDegCap`**: acceptance implies BOTH
 `OuterCompact.outerAcceptsStrict false` AND that the decoded compact proof `p` satisfies
-`∀ d ∈ p.logDegrees, d ≤ 23` as well as `BatchLogDegLE 23 ⟨Wire.oneShardBatch cs p, #[]⟩`
-(and every active log-degree of `Wire.compactSingleOf k.compactShape claims proof` is `≤ 23`). -/
-theorem outerAcceptsStrictLogDeg23_transparent_sound {profile : String}
+`∀ d ∈ p.logDegrees, d ≤ cap` as well as `BatchLogDegLE cap ⟨Wire.oneShardBatch cs p, #[]⟩`. -/
+theorem outerAcceptsStrictLogDegCap_transparent_sound {cap : Nat} {profile : String}
     {key claims proof : ByteArray}
-    (h : outerAcceptsStrictLogDeg23 false profile key claims proof = true) :
+    (h : outerAcceptsStrictLogDegCap cap false profile key claims proof = true) :
     OuterCompact.outerAcceptsStrict false profile key claims proof = true ∧
       ∃ P k sys cs p,
         OuterCompact.outerProfileStrict false profile = some P ∧
@@ -484,9 +545,9 @@ theorem outerAcceptsStrictLogDeg23_transparent_sound {profile : String}
         Wire.decodeClaims claims = some cs ∧
         decodeCompactV6 k.compactShape proof = some p ∧
         P.verifyCompactSingleBytes key claims proof = true ∧
-        (∀ d ∈ p.logDegrees, d ≤ 23) ∧
-        BatchLogDegLE 23 ⟨Wire.oneShardBatch cs p, #[]⟩ := by
-  obtain ⟨hstrict, hcap⟩ := outerAcceptsStrictLogDeg23_sound h
+        (∀ d ∈ p.logDegrees, d ≤ cap) ∧
+        BatchLogDegLE cap ⟨Wire.oneShardBatch cs p, #[]⟩ := by
+  obtain ⟨hstrict, hcap⟩ := outerAcceptsStrictLogDegCap_sound h
   refine ⟨hstrict, ?_⟩
   have hstrict' := hstrict
   unfold OuterCompact.outerAcceptsStrict at hstrict'
@@ -496,23 +557,23 @@ theorem outerAcceptsStrictLogDeg23_transparent_sound {profile : String}
     simp only [hP, Bool.false_eq_true, ↓reduceIte] at hstrict'
     obtain ⟨-, -, k, sys, cs, p, hk, hsys, -, hcs, hp, -, -⟩ :=
       verifyCompactSingleBytes_eq_true hstrict'
-    have hlog : logDegreesLeB 23 p.logDegrees = true := by
+    have hlog : logDegreesLeB cap p.logDegrees = true := by
       rwa [compactLogDegLeB_transparent_eq hk hp] at hcap
-    have hmem : ∀ d ∈ p.logDegrees, d ≤ 23 := (logDegreesLeB_iff 23 p.logDegrees).mp hlog
-    have hbatch : BatchLogDegLE 23 ⟨Wire.oneShardBatch cs p, #[]⟩ := by
+    have hmem : ∀ d ∈ p.logDegrees, d ≤ cap := (logDegreesLeB_iff cap p.logDegrees).mp hlog
+    have hbatch : BatchLogDegLE cap ⟨Wire.oneShardBatch cs p, #[]⟩ := by
       intro hdr hhdr pos _
       simp only [Wire.oneShardBatch, Array.mem_singleton] at hhdr
       subst hhdr
       exact logDegreesLeB_getD_le hlog pos
     exact ⟨P, k, sys, cs, p, rfl, hk, hsys, hcs, hp, hstrict', hmem, hbatch⟩
 
-/-- **Hiding (`--stark-128-zk`) soundness bridge for `outerAcceptsStrictLogDeg23`**: acceptance
+/-- **Hiding (`--stark-128-zk`) soundness bridge for `outerAcceptsStrictLogDegCap`**: acceptance
 implies BOTH `OuterCompact.outerAcceptsStrict true` AND that the decoded hiding compact proof `p`
-satisfies `∀ d ∈ p.logDegrees, d ≤ 23` and `∀ pos < (activeIndices p.active).length,
-p.logDegrees.getD pos 0 ≤ 23`. -/
-theorem outerAcceptsStrictLogDeg23_zk_sound {profile : String}
+satisfies `∀ d ∈ p.logDegrees, d ≤ cap` and `∀ pos < (activeIndices p.active).length,
+p.logDegrees.getD pos 0 ≤ cap`. -/
+theorem outerAcceptsStrictLogDegCap_zk_sound {cap : Nat} {profile : String}
     {key claims proof : ByteArray}
-    (h : outerAcceptsStrictLogDeg23 true profile key claims proof = true) :
+    (h : outerAcceptsStrictLogDegCap cap true profile key claims proof = true) :
     OuterCompact.outerAcceptsStrict true profile key claims proof = true ∧
       ∃ P k p,
         OuterCompact.outerProfileStrict true profile = some P ∧
@@ -520,9 +581,9 @@ theorem outerAcceptsStrictLogDeg23_zk_sound {profile : String}
         decodeCompactV6Zk k.compactShape proof = some p ∧
         Wire.zkSingleWireOk p = true ∧
         P.verifyCompactZkBytes key claims proof = true ∧
-        (∀ d ∈ p.logDegrees, d ≤ 23) ∧
-        (∀ pos < (Stark.activeIndices p.active).length, p.logDegrees.getD pos 0 ≤ 23) := by
-  obtain ⟨hstrict, hcap⟩ := outerAcceptsStrictLogDeg23_sound h
+        (∀ d ∈ p.logDegrees, d ≤ cap) ∧
+        (∀ pos < (Stark.activeIndices p.active).length, p.logDegrees.getD pos 0 ≤ cap) := by
+  obtain ⟨hstrict, hcap⟩ := outerAcceptsStrictLogDegCap_sound h
   refine ⟨hstrict, ?_⟩
   have hstrict' := hstrict
   unfold OuterCompact.outerAcceptsStrict at hstrict'
@@ -540,11 +601,131 @@ theorem outerAcceptsStrictLogDeg23_zk_sound {profile : String}
       cases hw : Wire.zkSingleWireOk p with
       | false => simp [hw] at hcomp
       | true =>
-        have hlog : logDegreesLeB 23 p.logDegrees = true := by
+        have hlog : logDegreesLeB cap p.logDegrees = true := by
           rwa [compactLogDegLeB_zk_eq hk hp] at hcap
         exact ⟨P, k, p, rfl, hk, hp, hw, hstrict',
-          (logDegreesLeB_iff 23 p.logDegrees).mp hlog,
+          (logDegreesLeB_iff cap p.logDegrees).mp hlog,
           fun pos _ => logDegreesLeB_getD_le hlog pos⟩
+
+/-- **Soundness bridge for `outerAcceptsStrictLogDeg23` (arbitrary `zk`)**: acceptance implies BOTH
+`OuterCompact.outerAcceptsStrict` AND `compactLogDegLeB 23 zk key proof = true`. -/
+theorem outerAcceptsStrictLogDeg23_sound {zk : Bool} {profile : String}
+    {key claims proof : ByteArray}
+    (h : outerAcceptsStrictLogDeg23 zk profile key claims proof = true) :
+    OuterCompact.outerAcceptsStrict zk profile key claims proof = true ∧
+      compactLogDegLeB 23 zk key proof = true :=
+  outerAcceptsStrictLogDegCap_sound h
+
+/-- **Transparent soundness bridge for `outerAcceptsStrictLogDeg23`**: acceptance implies BOTH
+`OuterCompact.outerAcceptsStrict false` AND that the decoded compact proof `p` satisfies
+`∀ d ∈ p.logDegrees, d ≤ 23` as well as `BatchLogDegLE 23 ⟨Wire.oneShardBatch cs p, #[]⟩`
+(and every active log-degree of `Wire.compactSingleOf k.compactShape claims proof` is `≤ 23`). -/
+theorem outerAcceptsStrictLogDeg23_transparent_sound {profile : String}
+    {key claims proof : ByteArray}
+    (h : outerAcceptsStrictLogDeg23 false profile key claims proof = true) :
+    OuterCompact.outerAcceptsStrict false profile key claims proof = true ∧
+      ∃ P k sys cs p,
+        OuterCompact.outerProfileStrict false profile = some P ∧
+        decodeKey key = some k ∧
+        k.toSystem = some sys ∧
+        Wire.decodeClaims claims = some cs ∧
+        decodeCompactV6 k.compactShape proof = some p ∧
+        P.verifyCompactSingleBytes key claims proof = true ∧
+        (∀ d ∈ p.logDegrees, d ≤ 23) ∧
+        BatchLogDegLE 23 ⟨Wire.oneShardBatch cs p, #[]⟩ :=
+  outerAcceptsStrictLogDegCap_transparent_sound h
+
+/-- **Hiding (`--stark-128-zk`) soundness bridge for `outerAcceptsStrictLogDeg23`**: acceptance
+implies BOTH `OuterCompact.outerAcceptsStrict true` AND that the decoded hiding compact proof `p`
+satisfies `∀ d ∈ p.logDegrees, d ≤ 23` and `∀ pos < (activeIndices p.active).length,
+p.logDegrees.getD pos 0 ≤ 23`. -/
+theorem outerAcceptsStrictLogDeg23_zk_sound {profile : String}
+    {key claims proof : ByteArray}
+    (h : outerAcceptsStrictLogDeg23 true profile key claims proof = true) :
+    OuterCompact.outerAcceptsStrict true profile key claims proof = true ∧
+      ∃ P k p,
+        OuterCompact.outerProfileStrict true profile = some P ∧
+        decodeZkKey key = some k ∧
+        decodeCompactV6Zk k.compactShape proof = some p ∧
+        Wire.zkSingleWireOk p = true ∧
+        P.verifyCompactZkBytes key claims proof = true ∧
+        (∀ d ∈ p.logDegrees, d ≤ 23) ∧
+        (∀ pos < (Stark.activeIndices p.active).length, p.logDegrees.getD pos 0 ≤ 23) :=
+  outerAcceptsStrictLogDegCap_zk_sound h
+
+/-- **Per-preset `64.0`-bit PQ outer compact soundness bridge (arbitrary `zk`)**: acceptance by
+`outerAcceptsStrictQrom64` implies `outerCompact64MaxLogDegree zk profile = some cap`,
+`OuterCompact.outerAcceptsStrict`, AND `compactLogDegLeB cap zk key proof = true`. -/
+theorem outerAcceptsStrictQrom64_sound {zk : Bool} {profile : String}
+    {key claims proof : ByteArray}
+    (h : outerAcceptsStrictQrom64 zk profile key claims proof = true) :
+    ∃ cap, outerCompact64MaxLogDegree zk profile = some cap ∧
+      OuterCompact.outerAcceptsStrict zk profile key claims proof = true ∧
+      compactLogDegLeB cap zk key proof = true := by
+  unfold outerAcceptsStrictQrom64 at h
+  cases hcap : outerCompact64MaxLogDegree zk profile with
+  | none => simp [hcap] at h
+  | some cap =>
+    simp only [hcap] at h
+    obtain ⟨hstrict, hle⟩ := outerAcceptsStrictLogDegCap_sound h
+    exact ⟨cap, rfl, hstrict, hle⟩
+
+/-- **Per-preset `64.0`-bit PQ transparent outer compact soundness bridge**: acceptance by
+`outerAcceptsStrictQrom64 false profile` discharges the exact per-preset active log-degree cap
+(`balanced ≤ 22`, `fast ≤ 24`, `compact ≤ 19`). -/
+theorem outerAcceptsStrictQrom64_transparent_sound {profile : String}
+    {key claims proof : ByteArray}
+    (h : outerAcceptsStrictQrom64 false profile key claims proof = true) :
+    ∃ cap P k sys cs p,
+      outerCompact64MaxLogDegree false profile = some cap ∧
+      outerCompact64MaxLogDegreeOfFri false P.fri = some cap ∧
+      OuterCompact.outerProfileStrict false profile = some P ∧
+      OuterCompact.outerAcceptsStrict false profile key claims proof = true ∧
+      decodeKey key = some k ∧
+      k.toSystem = some sys ∧
+      Wire.decodeClaims claims = some cs ∧
+      decodeCompactV6 k.compactShape proof = some p ∧
+      P.verifyCompactSingleBytes key claims proof = true ∧
+      (∀ d ∈ p.logDegrees, d ≤ cap) ∧
+      BatchLogDegLE cap ⟨Wire.oneShardBatch cs p, #[]⟩ := by
+  unfold outerAcceptsStrictQrom64 at h
+  cases hcap : outerCompact64MaxLogDegree false profile with
+  | none => simp [hcap] at h
+  | some cap =>
+    simp only [hcap] at h
+    obtain ⟨hstrict, P, k, sys, cs, p, hP, hk, hsys, hcs, hp, hv, hmem, hbatch⟩ :=
+      outerAcceptsStrictLogDegCap_transparent_sound h
+    exact ⟨cap, P, k, sys, cs, p, rfl,
+      (outerCompact64MaxLogDegreeOfFri_eq_of_outerProfileStrict hP).trans hcap,
+      hP, hstrict, hk, hsys, hcs, hp, hv, hmem, hbatch⟩
+
+/-- **Per-preset `64.0`-bit PQ hiding (`--stark-128-zk`) outer compact soundness bridge**: acceptance
+by `outerAcceptsStrictQrom64 true profile` discharges the exact per-preset active log-degree cap
+(`balanced ≤ 21`, `fast ≤ 23`, `compact ≤ 18`). -/
+theorem outerAcceptsStrictQrom64_zk_sound {profile : String}
+    {key claims proof : ByteArray}
+    (h : outerAcceptsStrictQrom64 true profile key claims proof = true) :
+    ∃ cap P k p,
+      outerCompact64MaxLogDegree true profile = some cap ∧
+      outerCompact64MaxLogDegreeOfFri true P.fri = some cap ∧
+      OuterCompact.outerProfileStrict true profile = some P ∧
+      OuterCompact.outerAcceptsStrict true profile key claims proof = true ∧
+      decodeZkKey key = some k ∧
+      decodeCompactV6Zk k.compactShape proof = some p ∧
+      Wire.zkSingleWireOk p = true ∧
+      P.verifyCompactZkBytes key claims proof = true ∧
+      (∀ d ∈ p.logDegrees, d ≤ cap) ∧
+      (∀ pos < (Stark.activeIndices p.active).length, p.logDegrees.getD pos 0 ≤ cap) := by
+  unfold outerAcceptsStrictQrom64 at h
+  cases hcap : outerCompact64MaxLogDegree true profile with
+  | none => simp [hcap] at h
+  | some cap =>
+    simp only [hcap] at h
+    obtain ⟨hstrict, P, k, p, hP, hk, hp, hw, hv, hmem, hpos⟩ :=
+      outerAcceptsStrictLogDegCap_zk_sound h
+    exact ⟨cap, P, k, p, rfl,
+      (outerCompact64MaxLogDegreeOfFri_eq_of_outerProfileStrict hP).trans hcap,
+      hP, hstrict, hk, hp, hw, hv, hmem, hpos⟩
 
 /-! ## 5. Direct `64.0`-Bit Post-Quantum Standard-QRO Bridge (Unconditional on Gated Verifier)
 
@@ -909,6 +1090,68 @@ theorem negControl_outerAcceptsStrictLogDeg23_rejects_gt23
     have hle := hbound d hd
     omega
 
+/-- Per-preset cap table sanity check: exact caps for all 6 `(zk, preset)` combinations. -/
+theorem posControl_outerCompact64MaxLogDegree_all6 :
+    outerCompact64MaxLogDegree false "balanced" = some 22 ∧
+    outerCompact64MaxLogDegree false "fast" = some 24 ∧
+    outerCompact64MaxLogDegree false "compact" = some 19 ∧
+    outerCompact64MaxLogDegree true "balanced" = some 21 ∧
+    outerCompact64MaxLogDegree true "fast" = some 23 ∧
+    outerCompact64MaxLogDegree true "compact" = some 18 ∧
+    outerCompact64MaxLogDegreeOfFri false FriParams.compact400KBBalanced = some 22 ∧
+    outerCompact64MaxLogDegreeOfFri false FriParams.compact400KBFast = some 24 ∧
+    outerCompact64MaxLogDegreeOfFri false FriParams.ultraCompact400KBZk = some 19 ∧
+    outerCompact64MaxLogDegreeOfFri true FriParams.compact400KBBalanced = some 21 ∧
+    outerCompact64MaxLogDegreeOfFri true FriParams.compact400KBFast = some 23 ∧
+    outerCompact64MaxLogDegreeOfFri true FriParams.ultraCompact400KBZk = some 18 := by
+  decide
+
+/-- Negative control: any transparent compact outer proof exceeding the per-preset `64.0`-bit cap
+(`balanced > 22`, `fast > 24`, `compact > 19` — in particular `d = 23` on `"balanced"` or
+`"compact"`) is rejected fail-closed by `outerAcceptsStrictQrom64 false`. -/
+theorem negControl_outerAcceptsStrictQrom64_transparent_rejects_over_cap
+    {profile : String} {cap : Nat} {key claims proof : ByteArray} {k : Key} {p : Wire.ShardProof}
+    {d : Nat}
+    (hcap : outerCompact64MaxLogDegree false profile = some cap)
+    (hk : decodeKey key = some k)
+    (hp : decodeCompactV6 k.compactShape proof = some p)
+    (hd : d ∈ p.logDegrees) (hgt : cap < d) :
+    outerAcceptsStrictQrom64 false profile key claims proof = false := by
+  cases h : outerAcceptsStrictQrom64 false profile key claims proof with
+  | false => rfl
+  | true =>
+    exfalso
+    obtain ⟨cap', _, k', _, _, p', hcap', -, -, -, hk', -, -, hp', -, hbound, -⟩ :=
+      outerAcceptsStrictQrom64_transparent_sound h
+    rw [hcap] at hcap'; cases hcap'
+    rw [hk] at hk'; cases hk'
+    rw [hp] at hp'; cases hp'
+    have hle := hbound d hd
+    omega
+
+/-- Negative control: any hiding (`--stark-128-zk`) compact outer proof exceeding the per-preset
+`64.0`-bit cap (`balanced > 21`, `fast > 23`, `compact > 18` — in particular `d = 22` on
+`"balanced"` or `d = 19` on `"compact"`) is rejected fail-closed by `outerAcceptsStrictQrom64 true`. -/
+theorem negControl_outerAcceptsStrictQrom64_zk_rejects_over_cap
+    {profile : String} {cap : Nat} {key claims proof : ByteArray} {k : ZkKey} {p : ZkShardProof}
+    {d : Nat}
+    (hcap : outerCompact64MaxLogDegree true profile = some cap)
+    (hk : decodeZkKey key = some k)
+    (hp : decodeCompactV6Zk k.compactShape proof = some p)
+    (hd : d ∈ p.logDegrees) (hgt : cap < d) :
+    outerAcceptsStrictQrom64 true profile key claims proof = false := by
+  cases h : outerAcceptsStrictQrom64 true profile key claims proof with
+  | false => rfl
+  | true =>
+    exfalso
+    obtain ⟨cap', _, k', p', hcap', -, -, -, hk', hp', -, -, hbound, -⟩ :=
+      outerAcceptsStrictQrom64_zk_sound h
+    rw [hcap] at hcap'; cases hcap'
+    rw [hk] at hk'; cases hk'
+    rw [hp] at hp'; cases hp'
+    have hle := hbound d hd
+    omega
+
 /-! ## 7. Machine-Checked Axiom Audit (`#guard_msgs #print axioms`) -/
 
 section AxiomAudit
@@ -960,6 +1203,26 @@ section AxiomAudit
 /-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictLogDeg23_rejects_gt23' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictLogDeg23_rejects_gt23
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_sound
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_transparent_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_transparent_sound
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_zk_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64_zk_sound
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_transparent_rejects_over_cap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_transparent_rejects_over_cap
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_zk_rejects_over_cap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_outerAcceptsStrictQrom64_zk_rejects_over_cap
 
 end AxiomAudit
 

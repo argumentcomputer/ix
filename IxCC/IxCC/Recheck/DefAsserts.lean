@@ -295,20 +295,40 @@ def cfgHasRc (cfgSize : Nat) (fd : Cfg.Fun) (actions? : Option Cfg.Rc.ActionTabl
     blk.body.any fun i => Cfg.Rc.reserved cfgSize i || Cfg.Rc.isEnsureUniqOp cfgSize i
   hasAction || hasMarker
 
+/-- Whether a LIR statement writes a dynamic register value to a heap cell's
+reference-count header word (`[v + 4]` at `.w32`, emitted by inline `inc`/`dec`
+in `Cfg.Rc.{Inline,ArrayInline,InlineWrappers,FastDec}`).
+Matches ONLY a register RHS (`.v _`), NOT an immediate RHS (`.imm _`), because
+zero-RC and BigNat constructor allocation initializes headers with
+`.store .w32 [v + 4] (.imm immortalRc)`. -/
+def stmtWritesRcHeader : Lir.Stmt → Bool
+  | .store .w32 { base := some (.v _), index := none, disp } (.v _) => disp == 4
+  | _ => false
+
+/-- Whether a LIR function `fn` contains any inline RC header store
+(`.store .w32 [v + 4] (.v _)`). -/
+def lirHasInlineRcStore (fn : Lir.Func) : Bool :=
+  fn.blocks.toList.any fun blk => blk.body.toList.any stmtWritesRcHeader
+
 /-- Whether a LIR function `fn` invokes any RC runtime procedure (`incWrapper`,
 `decWrapper`, `incProc`, `decProc`, `drop`). -/
 def lirHasRcCall (rcProcs : List Lir.FunId) (fn : Lir.Func) : Bool :=
   (callees fn).any rcProcs.contains
 
-/-- Whether a function `g` performs any RC operation (either in Cfg/RC or by
-calling an RC runtime procedure in LIR). -/
+/-- Whether a LIR function `fn` performs any RC operation: invoking an RC runtime
+procedure (`rcProcs`) or executing an inline RC header mutation (`stmtWritesRcHeader`). -/
+def lirHasRc (rcProcs : List Lir.FunId) (fn : Lir.Func) : Bool :=
+  lirHasRcCall rcProcs fn || lirHasInlineRcStore fn
+
+/-- Whether a function `g` performs any RC operation (either in Cfg/RC, by
+calling an RC runtime procedure in LIR, or via an inline RC header store in LIR). -/
 def funcHasRc (cfg : Cfg.Program) (rcActions : Option (NatMap Cfg.Rc.ActionTable))
     (rcProcs : List Lir.FunId) (P : Lir.Program) (g : Lir.FunId) : Bool :=
   let inCfg := match cfg.fun? g with
     | some fd => cfgHasRc cfg.size fd (rcActions.bind (·.get? g))
     | none => false
   let inLir := match P.funcs[g]? with
-    | some fn => rcProcs.contains g || lirHasRcCall rcProcs fn
+    | some fn => rcProcs.contains g || lirHasRc rcProcs fn
     | none => true
   inCfg || inLir
 
@@ -471,6 +491,8 @@ def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
   else if (cfgFn.map fun fd => cfgHasRc ctx.rcCfg.size fd none).getD false then
     s!"function {g} has a reserved count or ensureUnique marker in Cfg"
   else if !rcCallees.isEmpty then s!"function {g} calls reference-counting procedure(s) {rcCallees}"
+  else if (ctx.lir.funcs[g]?.map lirHasInlineRcStore).getD false then
+    s!"function {g} writes a reference-count header inline"
   else if !alloc then s!"function {g}"
   else if ctx.allocProcs.contains g then s!"function {g} is an allocation procedure"
   else if (cfgFn.map cfgHasAlloc).getD false then s!"function {g} allocates a constructor in Cfg"
@@ -531,6 +553,16 @@ def checkAllLoop (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
   | (f, fd) :: rest => do
     checkFunAsserts ctx f (funAsserts asserts fd) witness?
     checkAllLoop ctx asserts witness? rest
+
+/-- Strip `boundedStack` from a `DefAsserts` map, retaining only `@[no_rc]` / `@[no_alloc]`
+assertions (used to check pre-opt LIR call graphs before post-opt `frames` exist). -/
+def onlyAllocAsserts (asserts : NatMap _root_.Ixon.DefAsserts) : NatMap _root_.Ixon.DefAsserts :=
+  asserts.map fun a => { a with boundedStack := false }
+
+/-- Enforce only `@[no_rc]` / `@[no_alloc]` assertions across every function of `ctx.cfg`
+(without checking `@[bounded_stack]` or duplicating `checkPreAnfAsserts`). -/
+def checkAllocOnly (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) : Except Err Unit :=
+  checkAllLoop ctx (onlyAllocAsserts asserts) none ctx.cfg.funList
 
 /-- Whether a pre-ANF `Lam.Term` body is inherently `.trap` (under any leading lambdas/ticks). -/
 def lamBodyIsTrap : Lam.Term → Bool
@@ -946,30 +978,120 @@ theorem reach_mem_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.
       rw [List.all_eq_true] at hg
       exact List.contains_iff_mem.1 (hg _ (List.mem_append_right _ hmem))
 
+/-- Zero-RC / BigNat constructor header initialization (`[v + 4] := imm`) is NOT
+flagged as an inline RC header mutation. -/
+theorem stmtWritesRcHeader_imm_false (v : Lir.VReg) (w : Lir.Word) :
+    stmtWritesRcHeader (.store .w32 { base := some (.v v), index := none, disp := 4 } (.imm w)) =
+      false := rfl
+
+theorem stmtWritesRcHeader_eq_true_iff (s : Lir.Stmt) :
+    stmtWritesRcHeader s = true ↔
+      ∃ v1 v2, s = .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2) := by
+  constructor
+  · intro h
+    cases s with
+    | assign _ _ => simp [stmtWritesRcHeader] at h
+    | limb _ _ _ => simp [stmtWritesRcHeader] at h
+    | call _ _ _ => simp [stmtWritesRcHeader] at h
+    | store w m a =>
+      cases w with
+      | w8 | w16 | w64 => simp [stmtWritesRcHeader] at h
+      | w32 =>
+        rcases m with ⟨base, idx, disp⟩
+        cases base with
+        | none => simp [stmtWritesRcHeader] at h
+        | some b =>
+          cases b with
+          | ctx => simp [stmtWritesRcHeader] at h
+          | v v1 =>
+            cases idx with
+            | some _ => simp [stmtWritesRcHeader] at h
+            | none =>
+              cases a with
+              | imm _ => simp [stmtWritesRcHeader] at h
+              | v v2 =>
+                simp only [stmtWritesRcHeader, beq_iff_eq] at h
+                subst h
+                exact ⟨v1, v2, rfl⟩
+  · rintro ⟨v1, v2, rfl⟩
+    rfl
+
+theorem funcHasRc_eq_false_spec {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.ActionTable)}
+    {rcProcs : List Lir.FunId} {P : Lir.Program} {g : Lir.FunId}
+    (h : funcHasRc cfg rcActions rcProcs P g = false) :
+    ∃ fn,
+      P.funcs[g]? = some fn ∧
+      g ∉ rcProcs ∧
+      (∀ c ∈ callees fn, c ∉ rcProcs) ∧
+      (∀ b ∈ fn.blocks.toList, ∀ s ∈ b.body.toList,
+        ∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) := by
+  unfold funcHasRc at h
+  simp only [Bool.or_eq_false_iff] at h
+  have hlir := h.2
+  cases hfn : P.funcs[g]? with
+  | none => simp [hfn] at hlir
+  | some fn =>
+    simp only [hfn, Bool.or_eq_false_iff, lirHasRc, lirHasRcCall, lirHasInlineRcStore] at hlir
+    obtain ⟨hgNot, hcallNot, hstoreNot⟩ := hlir
+    refine ⟨fn, rfl, ?_, ?_, ?_⟩
+    · intro hmem
+      have : rcProcs.contains g = true := List.contains_iff_mem.2 hmem
+      rw [this] at hgNot
+      cases hgNot
+    · intro c hc hmem
+      have h1 : (callees fn).any rcProcs.contains = true :=
+        List.any_eq_true.2 ⟨c, hc, List.contains_iff_mem.2 hmem⟩
+      rw [h1] at hcallNot
+      cases hcallNot
+    · intro b hb s hs v1 v2 hEq
+      have hst : stmtWritesRcHeader s = true := (stmtWritesRcHeader_eq_true_iff s).2 ⟨v1, v2, hEq⟩
+      have hb' : b.body.toList.any stmtWritesRcHeader = true :=
+        List.any_eq_true.2 ⟨s, hs, hst⟩
+      have ha : (fn.blocks.toList.any fun blk => blk.body.toList.any stmtWritesRcHeader) = true :=
+        List.any_eq_true.2 ⟨b, hb, hb'⟩
+      rw [ha] at hstoreNot
+      cases hstoreNot
+
 /-- **Soundness of `@[no_rc]`**: if `checkNoRc` accepts, NO function `g`
-transitively reachable from `f` performs any RC operation (`funcHasRc = false`). -/
+transitively reachable from `f` performs any RC operation (`funcHasRc = false`):
+every reachable `g` exists in `P.funcs`, is not itself in `rcProcs`, invokes no
+procedure in `rcProcs`, and contains no inline RC header store
+`.store .w32 { base := some (.v _), index := none, disp := 4 } (.v _)`. -/
 theorem checkNoRc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.ActionTable)}
     {rcProcs : List Lir.FunId} {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
     (h : checkNoRc cfg rcActions rcProcs P f reach = true) :
-    ∀ g, Reach P f g → funcHasRc cfg rcActions rcProcs P g = false := by
+    ∀ g, Reach P f g →
+      funcHasRc cfg rcActions rcProcs P g = false ∧
+      ∃ fn, P.funcs[g]? = some fn ∧
+        g ∉ rcProcs ∧
+        (∀ c ∈ callees fn, c ∉ rcProcs) ∧
+        (∀ b ∈ fn.blocks.toList, ∀ s ∈ b.body.toList,
+          ∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) := by
   unfold checkNoRc at h
   rw [Bool.and_eq_true, List.all_eq_true] at h
   intro g hrg
   have hmem := reach_mem_of_closed h.1 hrg
-  have hok := h.2 g hmem
-  simpa using hok
+  have hok : funcHasRc cfg rcActions rcProcs P g = false := by
+    simpa using h.2 g hmem
+  exact ⟨hok, funcHasRc_eq_false_spec hok⟩
 
 /-- **Soundness of `@[no_alloc]`**: if `checkNoAlloc` accepts, every `g`
-transitively reachable from `f` has BOTH `funcHasRc = false` (since `noAlloc`
-implies `noRc`) AND `funcHasAlloc = false` (no Cfg dynamic `alloc`, no
-`.fail .heap`, no `bumpOff` store, no allocation runtime calls). -/
+transitively reachable from `f` has BOTH `funcHasRc = false` (no `rcProcs` calls
+and no inline RC header stores, since `noAlloc` implies `noRc`) AND
+`funcHasAlloc = false` (no Cfg dynamic `alloc`, no `.fail .heap`, no `bumpOff`
+store, no allocation runtime calls). -/
 theorem checkNoAlloc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.ActionTable)}
     {rcProcs allocProcs : List Lir.FunId} {P : Lir.Program} {f : Lir.FunId}
     {reach : List Lir.FunId}
     (h : checkNoAlloc cfg rcActions rcProcs allocProcs P f reach = true) :
     ∀ g, Reach P f g →
       funcHasRc cfg rcActions rcProcs P g = false ∧
-      funcHasAlloc cfg allocProcs P g = false := by
+      funcHasAlloc cfg allocProcs P g = false ∧
+      ∃ fn, P.funcs[g]? = some fn ∧
+        g ∉ rcProcs ∧
+        (∀ c ∈ callees fn, c ∉ rcProcs) ∧
+        (∀ b ∈ fn.blocks.toList, ∀ s ∈ b.body.toList,
+          ∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) := by
   unfold checkNoAlloc at h
   rw [Bool.and_eq_true, List.all_eq_true] at h
   have hrc := checkNoRc_sound h.1
@@ -978,7 +1100,8 @@ theorem checkNoAlloc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.R
   intro g hrg
   have hmem := reach_mem_of_closed h.1.1 hrg
   have halloc := h.2 g hmem
-  exact ⟨hrc g hrg, by simpa using halloc⟩
+  obtain ⟨hrcF, hspec⟩ := hrc g hrg
+  exact ⟨hrcF, by simpa using halloc, hspec⟩
 
 /-- Properties extracted from `checkStackNode P frames B g = true`. -/
 theorem checkStackNode_spec {P : Lir.Program} {frames : List Xv.Stacking.FrameLayout}

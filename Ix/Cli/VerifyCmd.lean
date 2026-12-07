@@ -175,6 +175,16 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln s!"verify: {err}"
     return 1
   BatchVerifier.select p
+  if p.hasFlag BatchVerifier.qrom64Flag && p.hasFlag BatchVerifier.rustFlag then
+    IO.eprintln s!"verify: --{BatchVerifier.qrom64Flag} cannot be combined with \
+      --{BatchVerifier.rustFlag} (--{BatchVerifier.qrom64Flag} requires Lean verifier \
+      64.0-bit QROM log-degree caps)"
+    return 1
+  if p.hasFlag BatchVerifier.qrom64Flag &&
+      (p.hasFlag "l3-verifier" || p.hasFlag "l3-verifier-blake3" || AiurCompression.selected p) then
+    IO.eprintln s!"verify: --{BatchVerifier.qrom64Flag} cannot be combined with legacy pairing \
+      flags (pairing endpoints have 0-bit post-quantum security)"
+    return 1
   if p.hasFlag BatchVerifier.rustFlag && (p.hasFlag "ixvm-vk" || p.hasFlag "aggr-vk") then
     IO.eprintln s!"verify: --{BatchVerifier.rustFlag} cannot be combined with --ixvm-vk or \
       --aggr-vk (the pure-Lean production path runs no Rust verifier)"
@@ -275,6 +285,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "outer-meta-digest" : String; "Expected 64-hex BLAKE3 digest of --outer-meta bytes (required without --dev-keys or whenever --outer-vk-digest is set, unless --outer-meta is a 64-hex store address)."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
     "rust-verifier"; "Use the Rust verifier alone for IxVM and aggregation batch proofs. By default the Lean verifier of the soundness statements, the Rust verifier and the pure-Lean production verifier must all accept."
+    "qrom64"; "Opt in to 64.0-bit post-quantum QROM active trace log-degree caps in the Lean verifier (inner batches ≤ 2^23; Endpoint 1 outer proofs per-preset: balanced ≤ 2^22/2^21, fast ≤ 2^24/2^23, compact ≤ 2^19/2^18). Cannot be combined with --rust-verifier; 2^23 EP1 outer proofs require the `fast` profile (IX_AIUR_SHRINK_FAST_POW=1) to pass --qrom64."
     "dev-keys"; "Accept IXSTARK6 v3 shrunk proofs made with `--dev-keys`, and check v3 proofs against the shrinker key derived from IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or the checkout's MultiStark wide_export) instead of the pin in tools/formal-aiur.keys. Not production-secure."
     "l3-verifier" : String; "Legacy pairing endpoint (BN254 or BLS12-381 PLONK, not supported in production; requires --allow-legacy): explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
     "l3-verifier-blake3" : String; "Independent BLAKE3 pin for --l3-verifier; do not obtain it from an untrusted proof."

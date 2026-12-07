@@ -632,16 +632,119 @@ pub fn check_128_johnson(
   Ok(())
 }
 
-/// Explicit per-`log_blowup` minimum FRI query count for Protocol `v7` / `v7-zk`
-/// 128-bit QROM-Q1 security (`>= 261.000` finite-`m` Johnson bits with at most
-/// `MAX_PROOF_OF_WORK_BITS = 32` query PoW bits).
+/// Explicit per-`log_blowup` minimum FRI query count for CertiFRI's proved
+/// Protocol `v7` / `v7-zk` 128-bit QROM-Q1 presets (`query_pow = 28`,
+/// per-round RBR error `<= (3/4)/2^261`):
+/// - `log_blowup = 3` (inner, `θ = 401/1024`, `L = 10`): `174` queries,
+/// - `log_blowup = 4` (Endpoint 1, `θ = 287/1024`, `L = 14`): `130` queries.
 pub const fn min_queries_for_log_blowup_v7_pq(
   log_blowup: usize,
 ) -> Option<usize> {
   match log_blowup {
-    3 => Some(158), // ceil((261 - 32) * 1000 / 1455) = 158
-    4 => Some(118), // ceil((261 - 32) * 1000 / 1955) = 118
+    V7_INNER_LOG_BLOWUP => Some(V7_INNER_NUM_QUERIES),
+    V7_EP1_LOG_BLOWUP => Some(V7_EP1_NUM_QUERIES),
     _ => None,
+  }
+}
+
+/// Proved QROM-Q1 linear tensor-PCS budget `(kCol + kOpen) * 2^logMaxHeight`
+/// for Protocol `v7` / `v7-zk` inner (`log_blowup = 3`, `<= 2^33`), matching
+/// `CertiFri.P3.GoldilocksExt5.rbrSound_pcsTensor_johnson_v7_inner_full`.
+pub const V7_INNER_LINEAR_TENSOR_CAP: u128 = 1u128 << 33;
+
+/// Proved QROM-Q1 linear tensor-PCS budget `(kCol + kOpen) * 2^logMaxHeight`
+/// for Protocol `v7` / `v7-zk` Endpoint 1 (`log_blowup = 4`, `<= 2^32`),
+/// matching `CertiFri.P3.GoldilocksExt5.rbrSound_pcsTensorMulti_v7_ep1_of_budget`.
+pub const V7_EP1_LINEAR_TENSOR_CAP: u128 = 1u128 << 32;
+
+/// Sharp QROM-Q1 `max_log_degree` cap for Protocol `v7` / `v7-zk` at full
+/// tensor challenge cap `kCol + kOpen <= 32`:
+/// - `log_blowup == 3` (inner): `25` transparent, `24` ZK (`logMaxHeight <= 28`),
+/// - `log_blowup == 4` (EP1): `23` transparent, `22` ZK (`logMaxHeight <= 27`).
+#[inline]
+pub const fn v7_max_log_degree(log_blowup: usize, is_zk: bool) -> Option<usize> {
+  match (log_blowup, is_zk) {
+    (V7_INNER_LOG_BLOWUP, false) => Some(25),
+    (V7_INNER_LOG_BLOWUP, true) => Some(24),
+    (V7_EP1_LOG_BLOWUP, false) => Some(23),
+    (V7_EP1_LOG_BLOWUP, true) => Some(22),
+    _ => None,
+  }
+}
+
+/// Sharp QROM-Q1 linear tensor-PCS budget `(kCol + kOpen) * 2^logMaxHeight`
+/// for Protocol `v7` / `v7-zk` (`2^33` inner `lb=3`, `2^32` EP1 `lb=4`).
+#[inline]
+pub const fn v7_linear_tensor_cap(log_blowup: usize) -> Option<u128> {
+  match log_blowup {
+    V7_INNER_LOG_BLOWUP => Some(V7_INNER_LINEAR_TENSOR_CAP),
+    V7_EP1_LOG_BLOWUP => Some(V7_EP1_LINEAR_TENSOR_CAP),
+    _ => None,
+  }
+}
+
+/// Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1
+/// parameter presets:
+/// - **Inner (`log_blowup = 3`):** `cap_height = 0`, `log_final_poly_len = 0`,
+///   `max_log_arity = 1`, `num_queries >= 174`, `commit_proof_of_work_bits <= 32`,
+///   `query_proof_of_work_bits = 28` (`GoldilocksExt5JohnsonPinned.lean:358,592-595`).
+/// - **Endpoint 1 (`log_blowup = 4`):** `cap_height = 0`, `log_final_poly_len = 8`,
+///   `max_log_arity = 3`, `num_queries = 130`, `commit_proof_of_work_bits = 0`,
+///   `query_proof_of_work_bits = 28` (`GoldilocksExt5JohnsonPinnedMulti.lean:59-65,645-648`).
+pub fn check_v7_proved_preset(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+) -> Result<(), String> {
+  if commitment.cap_height != 0 {
+    return Err(format!(
+      "unsupported v7 cap_height {}: expected 0",
+      commitment.cap_height
+    ));
+  }
+  match commitment.log_blowup {
+    V7_INNER_LOG_BLOWUP => {
+      if fri.max_log_arity == 1
+        && fri.log_final_poly_len == 0
+        && fri.num_queries >= V7_INNER_NUM_QUERIES
+        && fri.commit_proof_of_work_bits <= MAX_PROOF_OF_WORK_BITS
+        && fri.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
+      {
+        return Ok(());
+      }
+      Err(format!(
+        "Protocol v7 inner parameters outside proved preset (lb={V7_INNER_LOG_BLOWUP}): \
+         got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected \
+         (lfp=0, mla=1, q>={V7_INNER_NUM_QUERIES}, cpow<={MAX_PROOF_OF_WORK_BITS}, qpow={V7_INNER_QUERY_POW_BITS})",
+        fri.log_final_poly_len,
+        fri.max_log_arity,
+        fri.num_queries,
+        fri.commit_proof_of_work_bits,
+        fri.query_proof_of_work_bits
+      ))
+    },
+    V7_EP1_LOG_BLOWUP => {
+      if fri.max_log_arity == V7_EP1_MAX_LOG_ARITY
+        && fri.log_final_poly_len == V7_EP1_LOG_FINAL_POLY_LEN
+        && fri.num_queries == V7_EP1_NUM_QUERIES
+        && fri.commit_proof_of_work_bits == 0
+        && fri.query_proof_of_work_bits == V7_EP1_QUERY_POW_BITS
+      {
+        return Ok(());
+      }
+      Err(format!(
+        "Protocol v7 Endpoint 1 parameters outside proved preset (lb={V7_EP1_LOG_BLOWUP}): \
+         got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected \
+         (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla={V7_EP1_MAX_LOG_ARITY}, q={V7_EP1_NUM_QUERIES}, cpow=0, qpow={V7_EP1_QUERY_POW_BITS})",
+        fri.log_final_poly_len,
+        fri.max_log_arity,
+        fri.num_queries,
+        fri.commit_proof_of_work_bits,
+        fri.query_proof_of_work_bits
+      ))
+    },
+    other => Err(format!(
+      "unsupported v7 PQ log_blowup {other}: expected {V7_INNER_LOG_BLOWUP} (inner) or {V7_EP1_LOG_BLOWUP} (EP1)"
+    )),
   }
 }
 
@@ -651,8 +754,8 @@ pub const fn min_queries_for_log_blowup_v7_pq(
 /// - `protocol_version >= 7`,
 /// - `digest_bytes >= 64` (512-bit RFC 7693 `BLAKE2b-512` state),
 /// - `stage_1_pinning == true` (multi-shard Johnson-regime LogUp balance),
-/// - `cap_height == 0`, `log_blowup in 3..=4`, `query_pow <= 32`,
-/// - `johnson_millibits >= 261_000` (`>= 128` bits QROM-Q1 even at CMS19 `C1 = 32, C2 = 128`).
+/// - caller [`ShapeLimits`] and [`check_v7_proved_preset`] (CertiFRI's exact
+///   proved `v7` inner / EP1 presets clearing `(3/4)/2^261` RBR soundness).
 pub fn check_v7_pq_128(
   extension_degree: usize,
   protocol_version: usize,
@@ -685,36 +788,11 @@ pub fn check_v7_pq_128(
       "Protocol v7 128-bit PQ profile requires stage_1_pinning = true".into(),
     );
   }
-  // The v7 presets are not the v6 ones: v7 keeps the heuristic v6 floor and adds
-  // its own query and Johnson floors below.
+  // Enforce caller shape limits, cap_height = 0, and base structural/numeric floors.
   check_floor_with_shape(commitment, fri, shape)?;
-  let min_q = min_queries_for_log_blowup_v7_pq(commitment.log_blowup)
-    .ok_or_else(|| {
-      format!(
-        "unsupported v7 PQ log_blowup {}: expected 3 or 4",
-        commitment.log_blowup
-      )
-    })?;
-  if fri.num_queries < min_q {
-    return Err(format!(
-      "FRI parameters below v7 128-bit QROM-Q1 query floor for log_blowup {}: \
-       {} queries < minimum {min_q}",
-      commitment.log_blowup, fri.num_queries
-    ));
-  }
-  let johnson_mb = johnson_millibits(commitment, fri);
-  if johnson_mb < MIN_V7_RBR_BITS * 1000 {
-    return Err(format!(
-      "FRI parameters below v7 128-bit QROM-Q1 floor ({MIN_V7_RBR_BITS}.000 RBR bits): \
-       log_blowup {}, {} queries, {} query PoW gives {}.{:03} Johnson bits",
-      commitment.log_blowup,
-      fri.num_queries,
-      fri.query_proof_of_work_bits,
-      johnson_mb / 1000,
-      johnson_mb % 1000
-    ));
-  }
-  Ok(())
+  // Gate to CertiFRI's proved Protocol v7 QROM-Q1 presets (rejecting heuristic
+  // off-preset query/arity/final-poly combinations).
+  check_v7_proved_preset(commitment, fri)
 }
 
 /// Minimum admissible `log2(trace_height)` for Protocol `v6-zk` under
@@ -825,6 +903,19 @@ impl ShardTensorMetrics {
   #[inline]
   pub const fn volume(&self) -> Option<u128> {
     if self.log_volume >= 128 { None } else { Some(1u128 << self.log_volume) }
+  }
+
+  /// Exact Protocol `v7` / `v7-zk` QROM-Q1 linear tensor-PCS product
+  /// `(k_col + k_open) * 2^log_max_height`, or `None` on overflow.
+  #[inline]
+  pub const fn linear_product(&self) -> Option<u128> {
+    let Some(k) = self.k_col.checked_add(self.k_open) else {
+      return None;
+    };
+    if self.log_max_height >= 128 {
+      return None;
+    }
+    (k as u128).checked_mul(1u128 << self.log_max_height)
   }
 }
 
@@ -1060,6 +1151,60 @@ pub fn check_shard_htensor_cap<SC: ProofConfig>(
   let metrics =
     compute_shard_tensor_metrics(system, active, log_degrees, log_blowup)?;
   check_htensor_cap(&metrics, max_volume)?;
+  Ok(metrics)
+}
+
+/// Fail-closed check of CertiFRI's Protocol `v7` / `v7-zk` QROM-Q1 linear
+/// tensor-PCS budget:
+/// - Tier-2 shape: `k_col + k_open <= 32` and `log_max_height <= 32`,
+/// - Sharp linear QROM-Q1 product:
+///   `(k_col + k_open) * 2^log_max_height <= max_linear_product`
+///   (`2^33` for v7 inner `lb=3`, `2^32` for v7 EP1 `lb=4`).
+pub fn check_v7_linear_tensor_cap(
+  metrics: &ShardTensorMetrics,
+  max_linear_product: u128,
+) -> Result<(), String> {
+  if !tensor_shape_within_tier2_cap(metrics) {
+    return Err(format!(
+      "proof exceeds v7 linear tensor-PCS cap (Tier-2 shape): kCol={} + kOpen={} must be <= {} and logMaxHeight={} must be <= {} (max_width={}, max_openings_per_height={})",
+      metrics.k_col,
+      metrics.k_open,
+      PROVED_TENSOR_CHALLENGE_CAP,
+      metrics.log_max_height,
+      PROVED_TENSOR_LOG_MAX_HEIGHT_CAP,
+      metrics.max_width,
+      metrics.max_openings_per_height,
+    ));
+  }
+  match metrics.linear_product() {
+    Some(prod) if prod <= max_linear_product => Ok(()),
+    Some(prod) => Err(format!(
+      "proof exceeds v7 linear tensor-PCS cap: (kCol={} + kOpen={}) * 2^(logMaxHeight={}) = {prod} > cap {max_linear_product} (max_width={}, max_openings_per_height={})",
+      metrics.k_col,
+      metrics.k_open,
+      metrics.log_max_height,
+      metrics.max_width,
+      metrics.max_openings_per_height,
+    )),
+    None => Err(format!(
+      "proof exceeds v7 linear tensor-PCS cap: (kCol={} + kOpen={}) * 2^(logMaxHeight={}) overflows u128 (cap {max_linear_product})",
+      metrics.k_col, metrics.k_open, metrics.log_max_height,
+    )),
+  }
+}
+
+/// Compute `ShardTensorMetrics` and enforce the Protocol `v7` / `v7-zk`
+/// linear tensor-PCS budget `(k_col + k_open) * 2^log_max_height <= max_linear_product`.
+pub fn check_v7_shard_linear_tensor_cap<SC: ProofConfig>(
+  system: &System<SC>,
+  active: &[bool],
+  log_degrees: &[u8],
+  log_blowup: usize,
+  max_linear_product: u128,
+) -> Result<ShardTensorMetrics, String> {
+  let metrics =
+    compute_shard_tensor_metrics(system, active, log_degrees, log_blowup)?;
+  check_v7_linear_tensor_cap(&metrics, max_linear_product)?;
   Ok(metrics)
 }
 
@@ -1490,5 +1635,288 @@ mod tests {
     assert_eq!(proved_htensor_cap_for_profile(2, 128, 1), 1u128 << 64);
     assert_eq!(proved_htensor_cap_for_profile(4, 55, 3), 1u128 << 64);
     assert_eq!(proved_htensor_cap_for_profile(4, 58, 3), 1u128 << 64);
+  }
+
+  #[test]
+  fn v7_pq_128_admits_proved_presets_and_rejects_off_preset_bypasses() {
+    let wide = ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
+    let inner_cp = CommitmentParameters {
+      log_blowup: V7_INNER_LOG_BLOWUP,
+      cap_height: 0,
+    };
+    let inner_fp = FriParameters {
+      log_final_poly_len: 0,
+      max_log_arity: 1,
+      num_queries: V7_INNER_NUM_QUERIES,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: V7_INNER_QUERY_POW_BITS,
+    };
+    let ep1_cp = CommitmentParameters {
+      log_blowup: V7_EP1_LOG_BLOWUP,
+      cap_height: 0,
+    };
+    let ep1_fp = FriParameters {
+      log_final_poly_len: V7_EP1_LOG_FINAL_POLY_LEN,
+      max_log_arity: V7_EP1_MAX_LOG_ARITY,
+      num_queries: V7_EP1_NUM_QUERIES,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: V7_EP1_QUERY_POW_BITS,
+    };
+
+    // Proved presets pass (inner admits q >= 174 and cpow <= 32).
+    check_v7_pq_128(
+      EXTENSION_DEGREE_V7,
+      PROTOCOL_VERSION_V7,
+      DIGEST_BYTES_BLAKE2B512,
+      true,
+      &inner_cp,
+      &inner_fp,
+      ShapeLimits::BINARY,
+    )
+    .unwrap();
+    check_v7_pq_128(
+      EXTENSION_DEGREE_V7,
+      PROTOCOL_VERSION_V7,
+      DIGEST_BYTES_BLAKE2B512,
+      true,
+      &inner_cp,
+      &FriParameters {
+        num_queries: 180,
+        commit_proof_of_work_bits: MAX_PROOF_OF_WORK_BITS,
+        ..inner_fp
+      },
+      wide,
+    )
+    .unwrap();
+    check_v7_pq_128(
+      EXTENSION_DEGREE_V7,
+      PROTOCOL_VERSION_V7,
+      DIGEST_BYTES_BLAKE2B512,
+      true,
+      &ep1_cp,
+      &ep1_fp,
+      wide,
+    )
+    .unwrap();
+    assert_eq!(min_queries_for_log_blowup_v7_pq(3), Some(174));
+    assert_eq!(min_queries_for_log_blowup_v7_pq(4), Some(130));
+    assert_eq!(min_queries_for_log_blowup_v7_pq(2), None);
+
+    // Finding 15C regression: all off-preset bypasses must be REJECTED.
+    let off_preset_cases: [(&str, CommitmentParameters, FriParameters); 11] = [
+      (
+        "(lb=3, q=158, qpow=32)",
+        inner_cp,
+        FriParameters {
+          num_queries: 158,
+          query_proof_of_work_bits: 32,
+          ..inner_fp
+        },
+      ),
+      (
+        "(lb=4, q=118, qpow=32)",
+        ep1_cp,
+        FriParameters {
+          num_queries: 118,
+          query_proof_of_work_bits: 32,
+          ..ep1_fp
+        },
+      ),
+      (
+        "(lb=3, max_log_arity=3)",
+        inner_cp,
+        FriParameters { max_log_arity: 3, ..inner_fp },
+      ),
+      (
+        "(lb=4, log_final_poly_len=0)",
+        ep1_cp,
+        FriParameters { log_final_poly_len: 0, ..ep1_fp },
+      ),
+      (
+        "(lb=3, q=173, qpow=28)",
+        inner_cp,
+        FriParameters { num_queries: 173, ..inner_fp },
+      ),
+      (
+        "(lb=3, q=174, qpow=32)",
+        inner_cp,
+        FriParameters { query_proof_of_work_bits: 32, ..inner_fp },
+      ),
+      (
+        "(lb=3, log_final_poly_len=5)",
+        inner_cp,
+        FriParameters { log_final_poly_len: 5, ..inner_fp },
+      ),
+      (
+        "(lb=4, q=129, qpow=28)",
+        ep1_cp,
+        FriParameters { num_queries: 129, ..ep1_fp },
+      ),
+      (
+        "(lb=4, q=131, qpow=28)",
+        ep1_cp,
+        FriParameters { num_queries: 131, ..ep1_fp },
+      ),
+      (
+        "(lb=4, q=130, qpow=32)",
+        ep1_cp,
+        FriParameters { query_proof_of_work_bits: 32, ..ep1_fp },
+      ),
+      (
+        "(lb=4, cpow=1)",
+        ep1_cp,
+        FriParameters { commit_proof_of_work_bits: 1, ..ep1_fp },
+      ),
+    ];
+    for (label, cp, fp) in off_preset_cases {
+      let err = check_v7_pq_128(
+        EXTENSION_DEGREE_V7,
+        PROTOCOL_VERSION_V7,
+        DIGEST_BYTES_BLAKE2B512,
+        true,
+        &cp,
+        &fp,
+        wide,
+      )
+      .expect_err(&format!("off-preset {label} must be rejected"));
+      assert!(
+        err.contains("outside proved preset"),
+        "{label}: unexpected err: {err}"
+      );
+    }
+
+    // Structural / profile-floor negative controls.
+    assert!(
+      check_v7_pq_128(
+        EXTENSION_DEGREE_V7,
+        PROTOCOL_VERSION_V7,
+        DIGEST_BYTES_BLAKE2B512,
+        true,
+        &ep1_cp,
+        &ep1_fp,
+        ShapeLimits::BINARY,
+      )
+      .is_err()
+    );
+    assert!(
+      check_v7_pq_128(
+        EXTENSION_DEGREE_V6,
+        PROTOCOL_VERSION_V7,
+        DIGEST_BYTES_BLAKE2B512,
+        true,
+        &inner_cp,
+        &inner_fp,
+        wide,
+      )
+      .is_err()
+    );
+    assert!(
+      check_v7_pq_128(
+        EXTENSION_DEGREE_V7,
+        PROTOCOL_VERSION_V6,
+        DIGEST_BYTES_BLAKE2B512,
+        true,
+        &inner_cp,
+        &inner_fp,
+        wide,
+      )
+      .is_err()
+    );
+    assert!(
+      check_v7_pq_128(
+        EXTENSION_DEGREE_V7,
+        PROTOCOL_VERSION_V7,
+        DIGEST_BYTES_BLAKE3_256,
+        true,
+        &inner_cp,
+        &inner_fp,
+        wide,
+      )
+      .is_err()
+    );
+    assert!(
+      check_v7_pq_128(
+        EXTENSION_DEGREE_V7,
+        PROTOCOL_VERSION_V7,
+        DIGEST_BYTES_BLAKE2B512,
+        false,
+        &inner_cp,
+        &inner_fp,
+        wide,
+      )
+      .is_err()
+    );
+  }
+
+  #[test]
+  fn v7_linear_tensor_cap_enforces_sharp_qrom_q1_budget() {
+    assert_eq!(v7_linear_tensor_cap(3), Some(V7_INNER_LINEAR_TENSOR_CAP));
+    assert_eq!(v7_linear_tensor_cap(4), Some(V7_EP1_LINEAR_TENSOR_CAP));
+    assert_eq!(v7_linear_tensor_cap(2), None);
+    assert_eq!(v7_max_log_degree(3, false), Some(25));
+    assert_eq!(v7_max_log_degree(3, true), Some(24));
+    assert_eq!(v7_max_log_degree(4, false), Some(23));
+    assert_eq!(v7_max_log_degree(4, true), Some(22));
+    assert_eq!(v7_max_log_degree(2, false), None);
+
+    let mk = |k_col: usize, k_open: usize, log_max_height: usize| {
+      ShardTensorMetrics {
+        max_width: 1usize.checked_shl(k_col as u32).unwrap_or(usize::MAX),
+        max_openings_per_height: 1usize
+          .checked_shl(k_open as u32)
+          .unwrap_or(usize::MAX),
+        log_max_height,
+        k_col,
+        k_open,
+        log_volume: k_col + k_open + log_max_height,
+      }
+    };
+
+    // Inner (lb=3, cap 2^33): K=32, H=28 (32 * 2^28 = 2^33) passes;
+    // K=16, H=29 (16 * 2^29 = 2^33) passes; K=17, H=29 (> 2^33) rejected.
+    check_v7_linear_tensor_cap(&mk(16, 16, 28), V7_INNER_LINEAR_TENSOR_CAP)
+      .unwrap();
+    check_v7_linear_tensor_cap(&mk(8, 8, 29), V7_INNER_LINEAR_TENSOR_CAP)
+      .unwrap();
+    let err = check_v7_linear_tensor_cap(
+      &mk(9, 8, 29),
+      V7_INNER_LINEAR_TENSOR_CAP,
+    )
+    .expect_err("17 * 2^29 > 2^33 must be rejected");
+    assert!(err.contains("v7 linear tensor-PCS cap"), "{err}");
+
+    // EP1 (lb=4, cap 2^32): K=32, H=27 (32 * 2^27 = 2^32) passes;
+    // K=17, H=28 (> 2^32) and K=32, H=32 (2^37 > 2^32) rejected.
+    check_v7_linear_tensor_cap(&mk(16, 16, 27), V7_EP1_LINEAR_TENSOR_CAP)
+      .unwrap();
+    let err = check_v7_linear_tensor_cap(
+      &mk(9, 8, 28),
+      V7_EP1_LINEAR_TENSOR_CAP,
+    )
+    .expect_err("17 * 2^28 > 2^32 must be rejected");
+    assert!(err.contains("v7 linear tensor-PCS cap"), "{err}");
+    let err = check_v7_linear_tensor_cap(
+      &mk(16, 16, 32),
+      V7_EP1_LINEAR_TENSOR_CAP,
+    )
+    .expect_err("32 * 2^32 = 2^37 > 2^32 must be rejected");
+    assert!(err.contains("v7 linear tensor-PCS cap"), "{err}");
+
+    // Tier-2 shape fail-closed (K > 32, H > 32, or overflow).
+    assert!(
+      check_v7_linear_tensor_cap(&mk(17, 16, 10), V7_INNER_LINEAR_TENSOR_CAP)
+        .unwrap_err()
+        .contains("Tier-2")
+    );
+    assert!(
+      check_v7_linear_tensor_cap(&mk(1, 0, 33), V7_INNER_LINEAR_TENSOR_CAP)
+        .unwrap_err()
+        .contains("Tier-2")
+    );
+    assert_eq!(mk(1, 0, 128).linear_product(), None);
+    assert!(
+      check_v7_linear_tensor_cap(&mk(1, 0, 128), V7_INNER_LINEAR_TENSOR_CAP)
+        .is_err()
+    );
   }
 }

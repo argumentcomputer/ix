@@ -748,6 +748,22 @@ theorem checkStaticHfuelParametric_ixvm_blake3_ok :
 (`2^39 * 2^24 = 2^63 < 2^64 - 2^32 + 1`, matching `Aiur.Optimized.Depth.goldilocks_bound`). -/
 def goldilocksMaxRowCap : Nat := 2 ^ 39
 
+/-- Goldilocks `natLimit` depth ceiling (`2^56`), matching `CertifiedBindings23.natLimit` and
+`Sq8IxVMCert.checkStaticHfuelParametric_ptrZero_implies_bounds` (`hDepthCap`). -/
+def groupedCallDepthLimit : Nat := 2 ^ 56
+
+/-- Exact grouped call-depth bound `(rowCap * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth`,
+matching `Sq8IxVMCert.groupedCallDepth` and `IxVMCertChain.ixvmGroupedClockBound`. -/
+def groupedCallDepthVal (rowCap inlinedFnCount maxExpandDepth : Nat) : Nat :=
+  (rowCap * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth
+
+/-- Decidable `S8-04` depth-cap check: `groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth + 1 ≤ 2^56`
+(`natLimit`). Required alongside `checkStaticHfuelParametric` across all certified gates so
+`hMaxDepth` (`CertifiedBindings23`) and `hDepthCap` (`Sq8IxVMCert`) hold without relying on an
+unchecked `fuelEraseMin < (bindSlope + 1) * 2^56` assumption. -/
+def checkGroupedCallDepthCap (rowCap inlinedFnCount maxExpandDepth : Nat) : Bool :=
+  decide (groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth + 1 ≤ groupedCallDepthLimit)
+
 /-- Certified artifact row-cap pin parsed from `<artifact>.ixa.pin.json` (`S8-04`).
 Pins the exact `rowCap`, `fuelEraseMin`, `inlinedFnCount`, `maxExpandDepth`, `inlineFuse`,
 `bindSlope`, and `bindSlack` checked at certified compile time so every downstream loader
@@ -770,7 +786,7 @@ structure RowCapPin where
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Parse a certified `RowCapPin` from `<artifact>.ixa.pin.json` (`format = "ixcc-aiur-pin/1"`).
-Fails closed if any required certified row-cap field is missing or null. -/
+Fails closed if any required certified row-cap or `S8-04` clock field is missing, null, or malformed. -/
 def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
   let fmt ← (j.getObjValAs? String "format").mapError fun _ =>
     "row-cap pin: missing string 'format'"
@@ -792,12 +808,18 @@ def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
     "row-cap pin: missing natural 'row_cap'"
   let staticHfuelOk ← (j.getObjValAs? Bool "static_hfuel_ok").mapError fun _ =>
     "row-cap pin: missing boolean 'static_hfuel_ok'"
-  let bindSlope := (j.getObjValAs? Nat "bind_slope").toOption.getD 0
-  let bindSlack := (j.getObjValAs? Nat "bind_slack").toOption.getD 0
-  let ptrSlope := (j.getObjValAs? Nat "ptr_slope").toOption.getD 0
-  let ptrSlack := (j.getObjValAs? Nat "ptr_slack").toOption.getD 0
-  let romDepth := (j.getObjValAs? Nat "rom_depth").toOption.getD 0
-  let u32D := (j.getObjValAs? Nat "u32_d").toOption.getD 0
+  let bindSlope ← (j.getObjValAs? Nat "bind_slope").mapError fun _ =>
+    "row-cap pin: missing natural 'bind_slope'"
+  let bindSlack ← (j.getObjValAs? Nat "bind_slack").mapError fun _ =>
+    "row-cap pin: missing natural 'bind_slack'"
+  let ptrSlope ← (j.getObjValAs? Nat "ptr_slope").mapError fun _ =>
+    "row-cap pin: missing natural 'ptr_slope'"
+  let ptrSlack ← (j.getObjValAs? Nat "ptr_slack").mapError fun _ =>
+    "row-cap pin: missing natural 'ptr_slack'"
+  let romDepth ← (j.getObjValAs? Nat "rom_depth").mapError fun _ =>
+    "row-cap pin: missing natural 'rom_depth'"
+  let u32D ← (j.getObjValAs? Nat "u32_d").mapError fun _ =>
+    "row-cap pin: missing natural 'u32_d'"
   return {
     rowCap, fuelEraseMin, inlinedFnCount, maxExpandDepth, inlineFuse,
     bindSlope, bindSlack, ptrSlope, ptrSlack, romDepth, u32D,
@@ -806,8 +828,11 @@ def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
 
 /-- Fail-closed validity check on a `RowCapPin` (`S8-04`):
 1. Requires `certifiedBuild = true`, `certifiedArtifact = true`, `staticHfuelOk = true`;
-2. Requires `1 ≤ rowCap ≤ 2^39` (`goldilocksMaxRowCap`);
-3. Re-checks the exact `checkStaticHfuelParametric` inequality directly from the pinned
+2. Requires `1 ≤ rowCap ≤ 2^39` (`goldilocksMaxRowCap`), `0 < inlinedFnCount`, and
+   `2^55 ≤ fuelEraseMin` (`FuelErase.minFuel55Bound`);
+3. Requires `groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth + 1 ≤ 2^56`
+   (`groupedCallDepthLimit` / `natLimit`);
+4. Re-checks the exact `checkStaticHfuelParametric` inequality directly from the pinned
    arithmetic parameters (so a spoofed `"static_hfuel_ok": true` in JSON is rejected). -/
 def RowCapPin.isValid (p : RowCapPin) : Bool :=
   p.certifiedBuild &&
@@ -815,6 +840,9 @@ def RowCapPin.isValid (p : RowCapPin) : Bool :=
   p.staticHfuelOk &&
   decide (0 < p.rowCap) &&
   decide (p.rowCap ≤ goldilocksMaxRowCap) &&
+  decide (0 < p.inlinedFnCount) &&
+  decide (FuelErase.minFuel55Bound ≤ p.fuelEraseMin) &&
+  checkGroupedCallDepthCap p.rowCap p.inlinedFnCount p.maxExpandDepth &&
   checkStaticHfuelParametric p.inlineFuse p.rowCap p.fuelEraseMin
     p.inlinedFnCount p.maxExpandDepth p.bindSlope p.bindSlack
     p.ptrSlope p.ptrSlack p.romDepth p.u32D
@@ -861,13 +889,17 @@ theorem RowCapPin.isValid_bounds {p : RowCapPin} (h : p.isValid = true) :
     p.staticHfuelOk = true ∧
     0 < p.rowCap ∧
     p.rowCap ≤ 2 ^ 39 ∧
+    0 < p.inlinedFnCount ∧
+    2 ^ 55 ≤ p.fuelEraseMin ∧
+    groupedCallDepthVal p.rowCap p.inlinedFnCount p.maxExpandDepth + 1 ≤ 2 ^ 56 ∧
     checkStaticHfuelParametric p.inlineFuse p.rowCap p.fuelEraseMin
       p.inlinedFnCount p.maxExpandDepth p.bindSlope p.bindSlack
       p.ptrSlope p.ptrSlack p.romDepth p.u32D = true := by
-  unfold RowCapPin.isValid goldilocksMaxRowCap at h
+  unfold RowCapPin.isValid goldilocksMaxRowCap FuelErase.minFuel55Bound
+    checkGroupedCallDepthCap groupedCallDepthLimit at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨hcb, hca⟩, hsh⟩, hpos⟩, hcap⟩, hparam⟩ := h
-  exact ⟨hcb, hca, hsh, hpos, hcap, hparam⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hcb, hca⟩, hsh⟩, hpos⟩, hcap⟩, hfn⟩, hfuel⟩, hdepth⟩, hparam⟩ := h
+  exact ⟨hcb, hca, hsh, hpos, hcap, hfn, hfuel, hdepth, hparam⟩
 
 theorem RowCapPin.admitsLogicalRows_bounds {p : RowCapPin} {numRows : Nat}
     (h : p.admitsLogicalRows numRows = true) :
@@ -875,8 +907,8 @@ theorem RowCapPin.admitsLogicalRows_bounds {p : RowCapPin} {numRows : Nat}
   unfold RowCapPin.admitsLogicalRows at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨hv, hle⟩ := h
-  have hb := RowCapPin.isValid_bounds hv
-  exact ⟨hv, hle, hb.2.2.2.2.1, Nat.le_trans hle hb.2.2.2.2.1⟩
+  obtain ⟨_, _, _, _, hcap, _, _, _, _⟩ := RowCapPin.isValid_bounds hv
+  exact ⟨hv, hle, hcap, Nat.le_trans hle hcap⟩
 
 /-- **Soundness of `RowCapPin.admitsLogicalRows` (grouped / unfused mode, `S8-04`):**
 any trace whose logical row count passes the pinned `rowCap` check automatically satisfies
@@ -888,7 +920,7 @@ theorem RowCapPin.admitsLogicalRows_discharges_groupedClockBound {p : RowCapPin}
       p.bindSlope p.bindSlack p.ptrSlope p.ptrSlack p.romDepth ≤ p.fuelEraseMin ∧
     numRows ≤ 2 ^ 39 := by
   obtain ⟨hv, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds h
-  have hparam := (RowCapPin.isValid_bounds hv).2.2.2.2.2
+  obtain ⟨_, _, _, _, _, _, _, _, hparam⟩ := RowCapPin.isValid_bounds hv
   rw [hunf] at hparam
   exact ⟨checkStaticHfuelParametric_grouped_sound hparam hle, h39⟩
 
@@ -902,7 +934,7 @@ theorem RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound {p : RowCapP
       p.bindSlope p.bindSlack p.ptrSlope p.ptrSlack p.romDepth ≤ p.fuelEraseMin ∧
     numRows ≤ 2 ^ 39 := by
   obtain ⟨hv, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds h
-  have hparam := (RowCapPin.isValid_bounds hv).2.2.2.2.2
+  obtain ⟨_, _, _, _, _, _, _, _, hparam⟩ := RowCapPin.isValid_bounds hv
   rw [hfuse] at hparam
   exact ⟨checkStaticHfuelParametric_inlineFuse_sound hparam hle, h39⟩
 
@@ -979,6 +1011,52 @@ private def ixvmBlake3RowCapPin : RowCapPin := {
 #guard ({ ixvmBlake3RowCapPin with rowCap := 2 ^ 39 + 1, bindSlope := 0, bindSlack := 0 }).isValid == false
 -- Zero rowCap fails closed
 #guard ({ ixvmBlake3RowCapPin with rowCap := 0 }).isValid == false
+-- Zero inlinedFnCount fails closed (cannot zero the S8-04 clock slope)
+#guard ({ ixvmBlake3RowCapPin with inlinedFnCount := 0 }).isValid == false
+-- Below-floor fuelEraseMin (< 2^55) fails closed
+#guard ({ ixvmBlake3RowCapPin with fuelEraseMin := 2 ^ 55 - 1, bindSlope := 0, bindSlack := 0 }).isValid == false
+-- Wave 16 Finding 1A counterexample: checkStaticHfuelParametric passes at fuel_erase_min = 2^63,
+-- yet groupedCallDepthVal + 1 = 9 * 2^53 + 9 > 2^56 (violating natLimit), so RowCapPin.isValid rejects!
+private def depthOverflowPin : RowCapPin := {
+  rowCap := 2 ^ 39
+  fuelEraseMin := 2 ^ 63
+  inlinedFnCount := 16384
+  maxExpandDepth := 8
+  inlineFuse := false
+  bindSlope := 63
+  bindSlack := 256
+  certifiedBuild := true
+  certifiedArtifact := true
+  staticHfuelOk := true
+}
+#guard checkStaticHfuelParametric false depthOverflowPin.rowCap depthOverflowPin.fuelEraseMin
+  depthOverflowPin.inlinedFnCount depthOverflowPin.maxExpandDepth depthOverflowPin.bindSlope
+  depthOverflowPin.bindSlack 0 0 0 0 == true
+#guard depthOverflowPin.isValid == false
+
+-- Wave 16 Finding 1C: RowCapPin.fromPinJson fails closed on omitted, null, or malformed clock fields.
+private def validRowCapPinFields : List (String × Lean.Json) := [
+  ("format", Lean.toJson "ixcc-aiur-pin/1"),
+  ("certified_build", Lean.toJson true),
+  ("certified_artifact", Lean.toJson true),
+  ("inline_fuse", Lean.toJson false),
+  ("fuel_erase_min", Lean.toJson (2 ^ 55 : Nat)),
+  ("inlined_fn_count", Lean.toJson (3394 : Nat)),
+  ("max_expand_depth", Lean.toJson (5 : Nat)),
+  ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
+  ("static_hfuel_ok", Lean.toJson true),
+  ("bind_slope", Lean.toJson (63 : Nat)),
+  ("bind_slack", Lean.toJson (256 : Nat)),
+  ("ptr_slope", Lean.toJson (0 : Nat)),
+  ("ptr_slack", Lean.toJson (0 : Nat)),
+  ("rom_depth", Lean.toJson (0 : Nat)),
+  ("u32_d", Lean.toJson (0 : Nat))
+]
+#guard (RowCapPin.fromPinJson (Lean.Json.mkObj validRowCapPinFields)).isOk == true
+#guard (["bind_slope", "bind_slack", "ptr_slope", "ptr_slack", "rom_depth", "u32_d"].all fun k =>
+  !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields.filter (·.1 != k)))).isOk &&
+  !(RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != k)) ++ [(k, .null)]))).isOk &&
+  !(RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != k)) ++ [(k, Lean.toJson "bad")]))).isOk) == true
 
 end RowCapPinSelfTests
 
@@ -2611,12 +2689,14 @@ structure GeneralCertifiedReport where
   /-- Decidable `S8-02` gate (MANDATORY in `mandatoryOk`): every linked/scheduled intrinsic
   matches the 23 certified bindings and (when supplied) the content-address-pinned allowlist. -/
   certifiedBindingsAllowlistOk : Bool := true
+  /-- True iff `FuelErase.minFuel55Bound ≤ fuelEraseMin` (`2^55` floor, Finding 5B). -/
+  fuelFloor55Ok : Bool := true
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Fail-closed mandatory gate for general (non-`--params-entry`) `--certified-build` targets
 (`S1-08` + `S1-01` + `S3-4` + `S3-5` + `S8-02`), plus the decidable hypotheses of the `BigNatClaim`
-headlines (`bigCoreProgram`, `exportParamsOk`, empty bindings, root fuel plan, and certified
-bindings allowlist). -/
+headlines (`bigCoreProgram`, `exportParamsOk`, empty bindings, root fuel plan, `2^55` fuel floor,
+and certified bindings allowlist). -/
 def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.shapeCheckCanonOk &&
   r.noOpaqueOk &&
@@ -2639,7 +2719,8 @@ def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.exportParamsOk &&
   r.emptyBindingsOk &&
   r.p4RootOk &&
-  r.certifiedBindingsAllowlistOk
+  r.certifiedBindingsAllowlistOk &&
+  r.fuelFloor55Ok
 
 /-- Human-readable list of failed mandatory general certified-build checks. -/
 def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List String :=
@@ -2665,7 +2746,8 @@ def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List S
      ("exportParamsOk", r.exportParamsOk),
      ("emptyBindings", r.emptyBindingsOk),
      ("p4Root", r.p4RootOk),
-     ("certifiedBindingsAllowlist", r.certifiedBindingsAllowlistOk)]
+     ("certifiedBindingsAllowlist", r.certifiedBindingsAllowlistOk),
+     ("fuelFloor>=2^55", r.fuelFloor55Ok)]
   (checks.filter (!·.2)).map Prod.fst
 
 /-- Evaluate every decidable general certified-build check on `(l, fr, arity, allowlist?)`
@@ -2716,6 +2798,7 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
   let emptyBindingsOk := !l.bigNatPlan.isEmpty || l.boundFunIds.isEmpty
   let p4RootOk := checkP4Root l.firInput l.firWork l.fuelErase.plan 0
   let certifiedBindingsAllowlistOk := checkTypedLinkedBindingsAllowlist l allowlist?
+  let fuelFloor55Ok := decide (FuelErase.minFuel55Bound ≤ fuelEraseMin)
   { shapeCheckCanonOk
     noOpaqueOk
     noGuessesOk
@@ -2737,7 +2820,8 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     exportParamsOk
     emptyBindingsOk
     p4RootOk
-    certifiedBindingsAllowlistOk }
+    certifiedBindingsAllowlistOk
+    fuelFloor55Ok }
 
 /-- Aiur/`FrontFir` view for `IxCC.Correct.groundCheck` (definitionally equal to
 `GroundCompose.firView`, without importing the heavy proof/model modules). -/
@@ -2846,6 +2930,7 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
       root < l.firWork.size ∧
       l.fuelErase.plan.get? root = none
   certifiedBindingsAllowlist : CertifiedBindingsAllowlistProp l none
+  fuelFloor55 : FuelErase.minFuel55Bound ≤ fuelEraseMin
 
 private theorem generalCertifiedChecks_implies_hyps_aux
     (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
@@ -2857,9 +2942,9 @@ private theorem generalCertifiedChecks_implies_hyps_aux
   unfold GeneralCertifiedReport.mandatoryOk evaluateGeneralCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
     hFirEq⟩, hNoCF⟩, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hWorld⟩, hUnfOnly⟩, hUnfBig⟩,
-    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩, hBigCore⟩, hExpParams⟩, hEmptyB⟩, hP4Root⟩, hAllowlist⟩ := h
+    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩, hBigCore⟩, hExpParams⟩, hEmptyB⟩, hP4Root⟩, hAllowlist⟩, hFuelFloor⟩ := h
   obtain ⟨hPtrWrap, hPtrActive⟩ := hPtrCtor
   have hChkWork : IxCC.Fir.Shape.Checked l.firWork l.lowered.cert :=
     BigNatWholeProof.bigCoreProgram_checked hBigCore
@@ -2970,7 +3055,8 @@ private theorem generalCertifiedChecks_implies_hyps_aux
         exact List.isEmpty_iff.mp hEmptyB
       p4Root := hP4Root
       rootInfo := checkP4Root_sound hP4Root
-      certifiedBindingsAllowlist := certifiedBindingsAllowlistProp_weaken_none hAllowProp },
+      certifiedBindingsAllowlist := certifiedBindingsAllowlistProp_weaken_none hAllowProp
+      fuelFloor55 := of_decide_eq_true hFuelFloor },
     hAllowProp⟩
 
 /-- **Soundness of the general (non-`--params-entry`) certified-build gate
@@ -3348,8 +3434,8 @@ private theorem checkFirMatchesArity_sound {addr : IxCC.Ixon.Address} {sym : Str
       | tail _ htl => exact checkFirMatchesArity_sound h p htl
     · cases h
 
-/-- Validate a single allowlisted binding pin `{ addr, kind }` against `(src, fir)` and optional
-`.ixe` Lean declaration name metadata (`P1-2`, fail-closed). -/
+/-- Validate a single allowlisted binding pin `{ addr, kind }` against `(src, fir)` and mandatory
+`.ixe` Lean declaration name metadata (`P1-2`, Wave 16 Finding 5A fail-closed). -/
 def validateAllowlistPinAgainstFront
     (src : IxCC.Src.Program) (fir : IxCC.Fir.Program)
     (namedMap : Std.HashMap String IxCC.Ixon.Address)
@@ -3378,9 +3464,10 @@ def validateAllowlistPinAgainstFront
           match checkFirMatchesArity addr sym expectedArity firMatches with
           | .error e => .error e
           | .ok () =>
-            if !hasNameMeta then .ok ()
+            let canonName := certifiedBindingCanonicalLeanName kind
+            if !hasNameMeta then
+              .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') cannot verify canonical Lean identity '{canonName}': .ixe carries no §4/§5 name metadata (anonymous closure refused under --certified-build)"
             else
-              let canonName := certifiedBindingCanonicalLeanName kind
               let namesAtAddr := addrToNames.getD addr []
               match namedMap[canonName]? with
               | some canonAddr =>
@@ -3406,15 +3493,16 @@ def validateAllowlistPinsAgainstFront
     | .ok () => validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta rest
 
 /-- Fail-closed program-level validation of `--certified-bindings-allowlist` under
-`--certified-build` (`P1-2`):
+`--certified-build` (`P1-2`, Wave 16 Finding 5A):
 1. Enforces pairwise distinct addresses and pairwise distinct intrinsic symbols (`checkAllowlistUnique`);
 2. Verifies EVERY allowlisted `addr` exists in `src` (`src.lookup addr = some cid`) with exact
    `declaredParams src cid = some (certifiedBindingExpectedArity kind)`;
 3. Verifies EVERY allowlisted `addr` exists in `fir` (`fir.funList` has ≥ 1 matching function) and
    EVERY matching `Fir` function has exact parameter arity `certifiedBindingExpectedArity kind`;
-4. Whenever `.ixe` carries Lean declaration name metadata (`extractNamedMap env = .ok namedMap` with
-   `!namedMap.isEmpty`), verifies fail-closed that `addr` resolves to the canonical pure Lean spec
-   name `certifiedBindingCanonicalLeanName kind` (failing closed on corrupt name metadata too). -/
+4. Requires non-empty `.ixe` §4/§5 Lean declaration name metadata (`extractNamedMap env = .ok namedMap`
+   with `!namedMap.isEmpty`) and verifies fail-closed that EVERY allowlisted `addr` resolves to its
+   exact canonical pure Lean spec name `certifiedBindingCanonicalLeanName kind` (failing closed on
+   anonymous/empty or corrupt name metadata). -/
 def validateAllowlistAgainstFront (allowlist : CertifiedBindings23.CertifiedBindingAllowlist)
     (env : IxCC.Ixon.V3.Env) (src : IxCC.Src.Program) (fir : IxCC.Fir.Program) :
     Except String Unit :=
@@ -3446,7 +3534,8 @@ private theorem validateAllowlistPinAgainstFront_sound
     (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
     (∀ fid fd, (fid, fd) ∈ fir.funList → Driver.funAddress? src fd = some pin.addr →
       fd.params.length = certifiedBindingExpectedArity pin.kind) ∧
-    (hasNameMeta = true → namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr) := by
+    hasNameMeta = true ∧
+    namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr := by
   unfold validateAllowlistPinAgainstFront at h
   dsimp only at h
   cases hLook : src.lookup pin.addr with
@@ -3477,13 +3566,12 @@ private theorem validateAllowlistPinAgainstFront_sound
           | ok u =>
             rw [hChk] at h; dsimp only at h
             have hArities := checkFirMatchesArity_sound hChk
-            refine ⟨⟨cid, rfl, by rw [hDecl, hArityEq]⟩, hFilterNe, ?_, ?_⟩
-            · intro fid fd hMem hAddr
-              have hInFilter :
-                  (fid, fd) ∈ fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr :=
-                List.mem_filter.mpr ⟨hMem, beq_iff_eq.mpr hAddr⟩
-              exact hArities (fid, fd) hInFilter
-            · intro hMeta
+            cases hMeta : hasNameMeta with
+            | false =>
+              rw [hMeta] at h
+              simp only [Bool.not_false, ↓reduceIte] at h
+              cases h
+            | true =>
               rw [hMeta] at h
               simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
               cases hNm : namedMap[certifiedBindingCanonicalLeanName pin.kind]? with
@@ -3493,7 +3581,13 @@ private theorem validateAllowlistPinAgainstFront_sound
                 split at h
                 · rename_i hCond
                   simp only [Bool.and_eq_true, beq_iff_eq] at hCond
-                  rw [hCond.1]
+                  refine ⟨⟨cid, rfl, by rw [hDecl, hArityEq]⟩, hFilterNe, ?_, rfl, ?_⟩
+                  · intro fid fd hMem hAddr
+                    have hInFilter :
+                        (fid, fd) ∈ fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr :=
+                      List.mem_filter.mpr ⟨hMem, beq_iff_eq.mpr hAddr⟩
+                    exact hArities (fid, fd) hInFilter
+                  · rw [hCond.1]
                 · cases h
 
 private theorem validateAllowlistPinsAgainstFront_sound
@@ -3509,7 +3603,8 @@ private theorem validateAllowlistPinsAgainstFront_sound
         (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
         (∀ fid fd, (fid, fd) ∈ fir.funList → Driver.funAddress? src fd = some pin.addr →
           fd.params.length = certifiedBindingExpectedArity pin.kind) ∧
-        (hasNameMeta = true → namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr)
+        hasNameMeta = true ∧
+        namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr
   | [], _, _, hMem => nomatch hMem
   | p :: rest, h, pin, hMem => by
     unfold validateAllowlistPinsAgainstFront at h
@@ -3521,10 +3616,10 @@ private theorem validateAllowlistPinsAgainstFront_sound
       | head => exact validateAllowlistPinAgainstFront_sound h1
       | tail _ htl => exact validateAllowlistPinsAgainstFront_sound h pin htl
 
-/-- **Soundness of `validateAllowlistAgainstFront` (`P1-2`):** acceptance formally guarantees
-pairwise-unique addresses and symbols, `Src` existence + exact declared arity, `Fir` existence +
-exact parameter arity for every matching `Fir` function, and exact canonical Lean spec name
-agreement whenever `.ixe` carries non-empty name metadata. -/
+/-- **Soundness of `validateAllowlistAgainstFront` (`P1-2`, Wave 16 Finding 5A):** acceptance
+formally guarantees pairwise-unique addresses and symbols, `Src` existence + exact declared arity,
+`Fir` existence + exact parameter arity for every matching `Fir` function, AND non-empty `.ixe`
+§4/§5 name metadata resolving every allowlisted binding to its exact canonical Lean spec name. -/
 theorem validateAllowlistAgainstFront_sound
     {al : CertifiedBindings23.CertifiedBindingAllowlist}
     {env : IxCC.Ixon.V3.Env} {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
@@ -3538,8 +3633,8 @@ theorem validateAllowlistAgainstFront_sound
       (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
       (∀ fid fd, (fid, fd) ∈ fir.funList → Driver.funAddress? src fd = some pin.addr →
         fd.params.length = certifiedBindingExpectedArity pin.kind) ∧
-      (∀ namedMap, IxCC.Src.AutoHints.extractNamedMap env = .ok namedMap →
-        namedMap.isEmpty = false →
+      (∃ namedMap, IxCC.Src.AutoHints.extractNamedMap env = .ok namedMap ∧
+        namedMap.isEmpty = false ∧
         namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr) := by
   unfold validateAllowlistAgainstFront at h
   split at h
@@ -3560,11 +3655,10 @@ theorem validateAllowlistAgainstFront_sound
         dsimp only at h
         have hPins := validateAllowlistPinsAgainstFront_sound h
         refine ⟨hAddrNd, hKindNd, hSymNd, fun pin hMem => ?_⟩
-        obtain ⟨hSrc, hFirNe, hFirAr, hMeta⟩ := hPins pin hMem
-        refine ⟨hSrc, hFirNe, hFirAr, fun namedMap' hNamed' hNotEmpty => ?_⟩
-        have hEq := Except.ok.inj hNamed'
-        subst hEq
-        exact hMeta (by simp [hNotEmpty])
+        obtain ⟨hSrc, hFirNe, hFirAr, hNotEmptyB, hCanon⟩ := hPins pin hMem
+        have hNotEmpty : namedMap.isEmpty = false := by
+          simpa using hNotEmptyB
+        exact ⟨hSrc, hFirNe, hFirAr, ⟨namedMap, rfl, hNotEmpty, hCanon⟩⟩
 
 section AllowlistHardeningTests
 
@@ -3641,6 +3735,66 @@ private def p12AddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-ad
 #guard (checkAllowlistDigest "p12-allowlist-bytes".toUTF8 (some p12AddrA)).isOk == false
 #guard (parseHexDigest64 "--certified-bindings-allowlist-digest" p12AddrA.toHex).isOk == true
 #guard (parseHexDigest64 "--certified-bindings-allowlist-digest" "deadbeef").isOk == false
+
+-- Wave 16 Finding 5A: `!hasNameMeta` (empty/anonymous `.ixe` metadata) MUST fail closed
+-- on allowlisted bindings even when Src/Fir existence and arity match!
+private def f5aSrc : IxCC.Src.Program :=
+  IxCC.Src.Program.ofConsts [
+    { ref := default
+      addr := p12AddrA
+      decl := .axio true 0 (.pi {} (.sort .zero) (.sort .zero)) }
+  ]
+
+private def f5aFir : IxCC.Fir.Program :=
+  { funs := IxCC.Src.NatMap.ofDense [
+      { key := .const 0 []
+        params := [(0, default)]
+        body := .ret .erased }
+    ]
+    size := 1
+    exports := [0]
+    ctors := []
+    known := default }
+
+private def f5aPin : CertifiedBindings23.CertifiedBindingPin :=
+  { addr := p12AddrA, kind := .blake3Hash }
+
+private def f5aGoodNamedMap : Std.HashMap String IxCC.Ixon.Address :=
+  (({} : Std.HashMap String IxCC.Ixon.Address).insert
+    (certifiedBindingCanonicalLeanName .blake3Hash) p12AddrA)
+
+private def f5aGoodAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
+  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert
+    p12AddrA [certifiedBindingCanonicalLeanName .blake3Hash])
+
+private def f5aEvilNamedMap : Std.HashMap String IxCC.Ixon.Address :=
+  (({} : Std.HashMap String IxCC.Ixon.Address).insert "Evil.spoofed" p12AddrA)
+
+private def f5aEvilAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
+  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert p12AddrA ["Evil.spoofed"])
+
+-- Negative: `!hasNameMeta` fails closed in `validateAllowlistPinAgainstFront`
+#guard (validateAllowlistPinAgainstFront f5aSrc f5aFir {} {} false f5aPin).isOk == false
+-- Negative: anonymous `V3.Env` (empty metadata) fails closed in `validateAllowlistAgainstFront`
+#guard (validateAllowlistAgainstFront [f5aPin] {} f5aSrc f5aFir).isOk == false
+-- Negative: non-canonical Lean name fails closed
+#guard (validateAllowlistPinAgainstFront f5aSrc f5aFir f5aEvilNamedMap f5aEvilAddrToNames true f5aPin).isOk == false
+-- Positive: exact canonical Lean name with `hasNameMeta = true` succeeds
+#guard (validateAllowlistPinAgainstFront f5aSrc f5aFir f5aGoodNamedMap f5aGoodAddrToNames true f5aPin).isOk == true
+
+-- Wave 16 Finding 5B: `GeneralCertifiedReport.mandatoryOk` enforces `fuelFloor55Ok`
+private def f5bPassingGeneral : GeneralCertifiedReport :=
+  { shapeCheckCanonOk := true, noOpaqueOk := true, noGuessesOk := true, noCsimpOk := true,
+    noArrayLimbOk := true, frontFirMatchesInputOk := true, noConstFoldOk := true,
+    fuelEraseOk := true, deadFieldEraseOk := true, polyCloneOk := true, splitProgramOk := true,
+    worldOk := true, unfusedOnlyOk := true, unfusedBigLoweredWorldOk := true, rootExportOk := true,
+    ptrEqCtorBoundedOk := true, guessesCompleteOk := true, bigCoreOk := true,
+    exportParamsOk := true, emptyBindingsOk := true, p4RootOk := true,
+    certifiedBindingsAllowlistOk := true, fuelFloor55Ok := true }
+
+#guard f5bPassingGeneral.mandatoryOk == true
+#guard ({ f5bPassingGeneral with fuelFloor55Ok := false }).mandatoryOk == false
+#guard ({ f5bPassingGeneral with fuelFloor55Ok := false }).failedMandatory == ["fuelFloor>=2^55"]
 
 end AllowlistHardeningTests
 

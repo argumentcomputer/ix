@@ -431,31 +431,40 @@ def findBoolEnumDesc (enums : List Aiur.Generic.EnumDecl) (ty : Lower.Ty) :
     | none => none
   | _ => none
 
-/-- Descriptor of a 1-constructor 2-field struct `Prog::D<id>` (for `Prod` / signed `Int`). -/
+/-- Descriptor of a 1-constructor 2-field struct `Prog::D<id>` (for `Prod` / signed `Int`),
+either passed unboxed (`boxed = false`, `D<id>`) or pointer-boxed (`boxed = true`, `&D<id>`). -/
 structure Prod2Desc where
   enumName : String
   mkCtor : String
   fstTy : Lower.Ty
   sndTy : Lower.Ty
+  boxed : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Inspect `enums` for a 1-constructor 2-field struct matching `ty`. -/
+/-- Inspect `enums` for a 1-constructor 2-field struct matching `ty` (unboxed `D<id>` or
+pointer-boxed `&D<id>`). -/
 def findProd2Desc (enums : List Aiur.Generic.EnumDecl) (ty : Lower.Ty) :
     Option Prod2Desc :=
-  match ty with
-  | .named nm [] =>
-    match enums.find? (·.name == nm) with
-    | some ed =>
-      if ed.typeParams.isEmpty then
-        match ed.constructors with
-        | [cMk] =>
-          match cMk.fields with
-          | [t1, t2] => some { enumName := nm, mkCtor := cMk.name, fstTy := t1, sndTy := t2 }
+  let (nm?, boxed) := match ty with
+    | .named nm [] => (some nm, false)
+    | .ptr (.named nm []) => (some nm, true)
+    | _ => (none, false)
+  match nm? with
+  | none => none
+  | some nm =>
+    if nm == Lower.objName || nm == Lower.objQName then none
+    else match enums.find? (·.name == nm) with
+      | some ed =>
+        if ed.typeParams.isEmpty then
+          match ed.constructors with
+          | [cMk] =>
+            match cMk.fields with
+            | [t1, t2] =>
+              some { enumName := nm, mkCtor := cMk.name, fstTy := t1, sndTy := t2, boxed }
+            | _ => none
           | _ => none
-        | _ => none
-      else none
-    | none => none
-  | _ => none
+        else none
+      | none => none
 
 /-- Helper name for converting a `Prog::D<id>` limb list to `KernelPrim` `Limbs`. -/
 def dataLimbListToKlimbsName (d : DataLimbListDesc) : String :=
@@ -855,6 +864,26 @@ private def wrapBoolResult (enums : List Aiur.Generic.EnumDecl) (resultTy : Lowe
         , (.wildcard, .construct bd.enumName (some []) bd.trueCtor []) ])
     | none => none
 
+private def objHasBN (enums : List Aiur.Generic.EnumDecl) : Bool :=
+  enums.any fun ed =>
+    ed.name == Lower.objName && ed.constructors.any (·.name == "BN")
+
+private def wrapLimbsToObjBN (raw : Expr) : Expr :=
+  letE "_kp_bn_p" raw <|
+  .letValue (.tuple [.bind "_kp_t0", .bind "_kp_lo", .bind "_kp_rest"])
+    (callE "KernelPrim::klimbs_step" [vE "_kp_bn_p"]) <|
+  matchE (vE "_kp_t0")
+    [ (.literal 0, Lower.natE (litE 0))
+    , (.wildcard,
+        .letValue (.tuple [.bind "_kp_t1", .wildcard, .wildcard])
+          (callE "KernelPrim::klimbs_step" [vE "_kp_rest"]) <|
+        matchE (vE "_kp_t1")
+          [ (.literal 0,
+              matchE (callE "UInt8::to_field" [.index (vE "_kp_lo") 7])
+                [ (.literal 0, Lower.natE (callE "UInt64::to_field" [vE "_kp_lo"]))
+                , (.wildcard, Lower.mk "BN" [vE "_kp_bn_p"]) ])
+          , (.wildcard, Lower.mk "BN" [vE "_kp_bn_p"]) ]) ]
+
 private def unwrapLimbsParam (enums : List Aiur.Generic.EnumDecl)
     (p : String × Lower.Ty) : Option (Expr × (Expr → Expr)) :=
   if p.2 == limbsTy then some (vE p.1, id)
@@ -865,8 +894,14 @@ private def unwrapLimbsParam (enums : List Aiur.Generic.EnumDecl)
   else if p.2 == u64Ty then some (callE "KernelPrim::klimbs_of_u64" [vE p.1], id)
   else if p.2 == Lower.objTy then
     let raw := "_kp_f_" ++ p.1
-    some (callE "KernelPrim::klimbs_of_field" [vE raw],
-      fun body => .letValue (Lower.pN (.bind raw)) (vE p.1) body)
+    if objHasBN enums then
+      let bnv := "_kp_bn_" ++ p.1
+      some (matchE (vE p.1)
+        [ (Lower.pC "BN" [.bind bnv], vE bnv)
+        , (Lower.pN (.bind raw), callE "KernelPrim::klimbs_of_field" [vE raw]) ], id)
+    else
+      some (callE "KernelPrim::klimbs_of_field" [vE raw],
+        fun body => .letValue (Lower.pN (.bind raw)) (vE p.1) body)
   else
     match findDataLimbListDesc enums p.2 with
     | some d => some (callE (dataLimbListToKlimbsName d) [vE p.1], id)
@@ -879,7 +914,9 @@ private def wrapLimbsResult (enums : List Aiur.Generic.EnumDecl) (resultTy : Low
   else if resultTy == u32Ty then
     some (callE "UInt32::from_field" [callE "KernelPrim::klimbs_to_field" [raw]])
   else if resultTy == u64Ty then some (callE "KernelPrim::klimbs_to_u64" [raw])
-  else if resultTy == Lower.objTy then some (Lower.natE (callE "KernelPrim::klimbs_to_field" [raw]))
+  else if resultTy == Lower.objTy then
+    some (if objHasBN enums then wrapLimbsToObjBN raw
+          else Lower.natE (callE "KernelPrim::klimbs_to_field" [raw]))
   else
     match findDataLimbListDesc enums resultTy with
     | some d => some (callE (klimbsToDataLimbListName d) [raw])
@@ -920,7 +957,8 @@ private def unwrapIntParam (enums : List Aiur.Generic.EnumDecl) (p : String × L
       match sExpr?, unwrapLimbsParam enums (mv, pd.sndTy) with
       | some sE, some (mE, wrapM) =>
         let pat : Pat := .construct (.named pd.enumName []) pd.mkCtor [.bind sv, .bind mv]
-        some (.tuple [sE, mE], fun body => .letValue pat (vE p.1) (wrapM body))
+        let scrut : Expr := if pd.boxed then .load (vE p.1) else vE p.1
+        some (.tuple [sE, mE], fun body => .letValue pat scrut (wrapM body))
       | _, _ => none
     | none => none
 
@@ -933,9 +971,10 @@ private def wrapIntResult (enums : List Aiur.Generic.EnumDecl) (resultTy : Lower
       match wrapBoolResult enums pd.fstTy (vE "_kp_rs"),
             wrapLimbsResult enums pd.sndTy (vE "_kp_rm") with
       | some sOut, some mOut =>
+        let node : Expr := .construct pd.enumName (some []) pd.mkCtor [sOut, mOut]
         some <|
           .letValue (.tuple [.bind "_kp_rs", .bind "_kp_rm"]) raw
-            (.construct pd.enumName (some []) pd.mkCtor [sOut, mOut])
+            (if pd.boxed then .store node else node)
       | _, _ => none
     | none => none
 
@@ -1050,8 +1089,9 @@ def kernelPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (op : KernelPrimO
           match wrapLimbsResult enums pd.fstTy (vE "_kp_q"),
                 wrapLimbsResult enums pd.sndTy (vE "_kp_r") with
           | some qOut, some rOut =>
+            let node : Expr := .construct pd.enumName (some []) pd.mkCtor [qOut, rOut]
             some (wA (wB (.letValue (.tuple [.bind "_kp_q", .bind "_kp_r"]) raw
-              (.construct pd.enumName (some []) pd.mkCtor [qOut, rOut]))))
+              (if pd.boxed then .store node else node))))
           | _, _ => none
         | none => none
     | _, _ => none
@@ -1126,8 +1166,15 @@ def kernelPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (op : KernelPrimO
           (callE op.qualifiedCall [callE "KernelPrim::klimbs_to_field" [vE cp], tE])
       else if cpTy == Lower.objTy then
         let raw := "_kp_cp_" ++ cp
-        (wrapStreamResult enums resultTy (callE op.qualifiedCall [vE raw, tE])).map
-          fun out => .letValue (Lower.pN (.bind raw)) (vE cp) out
+        if objHasBN enums then
+          let bnv := "_kp_cp_bn_" ++ cp
+          let cpExpr := matchE (vE cp)
+            [ (Lower.pN (.bind raw), vE raw)
+            , (Lower.pC "BN" [.bind bnv], callE "KernelPrim::klimbs_to_field" [vE bnv]) ]
+          wrapStreamResult enums resultTy (callE op.qualifiedCall [cpExpr, tE])
+        else
+          (wrapStreamResult enums resultTy (callE op.qualifiedCall [vE raw, tE])).map
+            fun out => .letValue (Lower.pN (.bind raw)) (vE cp) out
       else none
     | none => none
   | _, _ => none
@@ -1346,8 +1393,56 @@ def resolveKernelPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
       some { fnName := nm, op, canInline := isCanonical }
     else none
 
+private def isStreamOrObjTy (enums : List Aiur.Generic.EnumDecl) (ty : Lower.Ty) : Bool :=
+  ty == byteStreamTy || ty == Lower.objTy || (findDataByteListSpec enums ty).isSome
+
+private def isNatScalarOrObjTy (ty : Lower.Ty) : Bool :=
+  ty == .field || ty == u32Ty || ty == u64Ty || ty == limbsTy || ty == Lower.objTy
+
+/-- Check whether `op` has a valid `Obj`-backed `List UInt8` lowered signature (with at least
+one `Obj` stream parameter or result), permitting pure-Lean source fallback in
+`validateKernelPrimBindings` while keeping monomorphic `Bytes::Stream` / `DataByteList`
+signatures fail-closed under `kernelPrimOpBody`. -/
+private def strObjSourceLayout (op : KernelPrimOp) (enums : List Aiur.Generic.EnumDecl)
+    (params : List Lower.Ty) (result : Lower.Ty) : Bool :=
+  let okBool (ty : Lower.Ty) : Bool :=
+    ty == .field || ty == Lower.objTy || (findBoolEnumDesc enums ty).isSome
+  match op, params with
+  | .strEq, [ta, tb] =>
+    (ta == Lower.objTy || tb == Lower.objTy) &&
+      isStreamOrObjTy enums ta && isStreamOrObjTy enums tb && okBool result
+  | .strAppend, [ta, tb] =>
+    (ta == Lower.objTy || tb == Lower.objTy || result == Lower.objTy) &&
+      isStreamOrObjTy enums ta && isStreamOrObjTy enums tb && isStreamOrObjTy enums result
+  | .strByteSize, [ta] | .strLastChar, [ta] =>
+    ta == Lower.objTy && isNatScalarOrObjTy result
+  | .strUtf8Valid, [ta] =>
+    ta == Lower.objTy && result == .tuple []
+  | .strUtf8Encode, [tcp, tt] =>
+    (tt == Lower.objTy || result == Lower.objTy) &&
+      isNatScalarOrObjTy tcp && isStreamOrObjTy enums tt && isStreamOrObjTy enums result
+  | _, _ => false
+
+/-- Certified pure-Lean source fallback for `ixvm.prim.str_*` when `PolyShapeInfer` leaves
+`List UInt8` as `Prog::Obj`: retains the lowered pure-Lean `Ix.Kernel.primBytes*` /
+`primUtf8*` definition verbatim (verified directly by `TypedLower` / `BigNatWholeProof`).
+Strictly rejects `.trap` bodies, non-safe/non-`defn` declarations, and non-`Obj`-stream
+signatures fail-closed. -/
+private def keepStrObjSource (src : IxCC.Src.Program) (fd : IxCC.Fir.Fun) (op : KernelPrimOp)
+    (fnDef : Fn) (enums : List Aiur.Generic.EnumDecl) : Bool :=
+  if fd.body matches .trap then false
+  else
+    match gkeySourceCId? fd.key with
+    | none => false
+    | some cid =>
+      match src.decl? cid with
+      | some (.defn .defn .safe _ _ _) =>
+        strObjSourceLayout op enums (fnDef.params.map Prod.snd) fnDef.result
+      | _ => false
+
 /-- Fail-closed validation: verify every reachable function carrying an enabled
-`@[circuit_intrinsic "ixvm.prim.*"]` directive matched `kernelPrimOpBody`. -/
+`@[circuit_intrinsic "ixvm.prim.*"]` directive matched `kernelPrimOpBody` (or qualifies for
+the certified pure-Lean `Obj`-stream source fallback `keepStrObjSource`). -/
 def validateKernelPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     (resolvedSched : Schedule.CircuitSchedule) (fns : List Fn)
     (enums : List Aiur.Generic.EnumDecl)
@@ -1368,7 +1463,8 @@ def validateKernelPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
             throw s!"kernel primitive intrinsic '{intrName}' on {nm}: lowered function missing"
           | some fnDef =>
             if !fnDef.typeParams.isEmpty ||
-                (kernelPrimOpBody op fnDef.params fnDef.result enums).isNone then
+                ((kernelPrimOpBody op fnDef.params fnDef.result enums).isNone &&
+                 !keepStrObjSource src fd op fnDef enums) then
               throw s!"kernel primitive intrinsic '{intrName}' on {nm} failed signature match: \
                 params={reprStr fnDef.params}, result={reprStr fnDef.result}"
 
@@ -1430,6 +1526,11 @@ private theorem wrapBoolResult_plain {enums : List Aiur.Generic.EnumDecl} {ty : 
         simp only [hf, Option.some.injEq] at h; subst h
         simp [matchE, isPlainExpr, isPlainArms, isPlainList, hraw]
 
+private theorem wrapLimbsToObjBN_plain {raw : Expr} (hraw : isPlainExpr raw = true) :
+    isPlainExpr (wrapLimbsToObjBN raw) = true := by
+  simp [wrapLimbsToObjBN, letE, matchE, callE, vE, litE, Lower.natE, Lower.mk,
+    isPlainExpr, isPlainArms, isPlainList, hraw]
+
 private theorem unwrapLimbsParam_plain {enums : List Aiur.Generic.EnumDecl}
     {p : String × Lower.Ty} {e : Expr} {w : Expr → Expr}
     (h : unwrapLimbsParam enums p = some (e, w)) :
@@ -1440,6 +1541,8 @@ private theorem unwrapLimbsParam_plain {enums : List Aiur.Generic.EnumDecl}
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h; exact ⟨rfl, fun _ hb => hb⟩
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h; exact ⟨rfl, fun _ hb => hb⟩
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h; exact ⟨rfl, fun _ hb => hb⟩
+  · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
+    exact ⟨by simp [matchE, callE, vE, isPlainExpr, isPlainArms, isPlainList], fun _ hb => hb⟩
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
     exact ⟨rfl, fun body hb => by simp [isPlainExpr, vE, hb]⟩
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h; exact ⟨rfl, fun _ hb => hb⟩
@@ -1455,6 +1558,7 @@ private theorem wrapLimbsResult_plain {enums : List Aiur.Generic.EnumDecl} {ty :
   · injection h with h; subst h; simp [callE, isPlainExpr, isPlainList, hraw]
   · injection h with h; subst h; simp [callE, isPlainExpr, isPlainList, hraw]
   · injection h with h; subst h; simp [callE, isPlainExpr, isPlainList, hraw]
+  · injection h with h; subst h; exact wrapLimbsToObjBN_plain hraw
   · injection h with h; subst h; simp [Lower.natE, Lower.mk, callE, isPlainExpr, isPlainList, hraw]
   · injection h with h; subst h; simp [callE, isPlainExpr, isPlainList, hraw]
   · cases h
@@ -1501,7 +1605,7 @@ private theorem unwrapIntParam_plain {enums : List Aiur.Generic.EnumDecl}
           obtain ⟨rfl, rfl⟩ := h
           obtain ⟨hmPlain, hwrapM⟩ := unwrapLimbsParam_plain hmE
           exact ⟨by simp [isPlainExpr, isPlainList, vE, hmPlain],
-            fun body hb => by simp [isPlainExpr, vE, hwrapM body hb]⟩
+            fun body hb => by cases pd.boxed <;> simp [isPlainExpr, vE, hwrapM body hb]⟩
       | false =>
         simp only [hfst, Bool.false_eq_true, ↓reduceIte] at h
         cases hb : findBoolEnumDesc enums pd.fstTy with
@@ -1516,7 +1620,7 @@ private theorem unwrapIntParam_plain {enums : List Aiur.Generic.EnumDecl}
             obtain ⟨rfl, rfl⟩ := h
             obtain ⟨hmPlain, hwrapM⟩ := unwrapLimbsParam_plain hmE
             exact ⟨by simp [isPlainExpr, isPlainList, isPlainArms, matchE, vE, litE, hmPlain],
-              fun body hb' => by simp [isPlainExpr, vE, hwrapM body hb']⟩
+              fun body hb' => by cases pd.boxed <;> simp [isPlainExpr, vE, hwrapM body hb']⟩
 
 private theorem wrapIntResult_plain {enums : List Aiur.Generic.EnumDecl} {ty : Lower.Ty}
     {raw out : Expr} (hraw : isPlainExpr raw = true)
@@ -1536,8 +1640,9 @@ private theorem wrapIntResult_plain {enums : List Aiur.Generic.EnumDecl} {ty : L
         | none => simp [hs, hm] at h
         | some mOut =>
           simp only [hs, hm, Option.some.injEq] at h; subst h
-          simp [isPlainExpr, isPlainList, hraw, wrapBoolResult_plain rfl hs,
-            wrapLimbsResult_plain rfl hm]
+          cases pd.boxed <;>
+            simp [isPlainExpr, isPlainList, hraw, wrapBoolResult_plain rfl hs,
+              wrapLimbsResult_plain rfl hm]
 
 private theorem kernelPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl}
     {op : KernelPrimOp} {params : List (String × Lower.Ty)} {resultTy : Lower.Ty} {e : Expr}
@@ -1632,8 +1737,9 @@ private theorem kernelPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl}
                 | some rOut =>
                   simp only [hq, hr, Option.some.injEq] at h; subst h
                   exact hwA _ (hwB _ (by
-                    simp [callE, isPlainExpr, isPlainList, haP, hbP,
-                      wrapLimbsResult_plain rfl hq, wrapLimbsResult_plain rfl hr]))
+                    cases pd.boxed <;>
+                      simp [callE, isPlainExpr, isPlainList, haP, hbP,
+                        wrapLimbsResult_plain rfl hq, wrapLimbsResult_plain rfl hr]))
     · cases h
   | bitvecUlt =>
     rcases params with _ | ⟨pw, _ | ⟨pl, _ | ⟨pr, _ | _⟩⟩⟩ <;> simp only [kernelPrimAdaptedBody] at h
@@ -1805,10 +1911,14 @@ private theorem kernelPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl}
               · exact wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
                   unwrapStreamParam_plain ht]) h
               · split at h
-                · rcases Option.map_eq_some_iff.mp h with ⟨out, hr, rfl⟩
-                  have ho := wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
-                    unwrapStreamParam_plain ht]) hr
-                  simp [isPlainExpr, vE, ho]
+                · split at h
+                  · exact wrapStreamResult_plain (by
+                      simp [matchE, callE, vE, isPlainExpr, isPlainArms, isPlainList,
+                        unwrapStreamParam_plain ht]) h
+                  · rcases Option.map_eq_some_iff.mp h with ⟨out, hr, rfl⟩
+                    have ho := wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
+                      unwrapStreamParam_plain ht]) hr
+                    simp [isPlainExpr, vE, ho]
                 · cases h
     · cases h
 
@@ -3715,5 +3825,36 @@ section AxiomFences
 #print axioms kernelPrimCert_assertOk_bls12381
 
 end AxiomFences
+
+/-! ## Regression `#guard`s: Pointer-Boxed `SignedNat` (`Prod2Desc`), `Obj::BN` Limbs & `str_*` `Obj` Fallback -/
+
+#guard Id.run do
+  let boolTy : Lower.Ty := .named "E_bool" []
+  let dInt : Lower.Ty := .named "D183" []
+  let ptrDInt : Lower.Ty := .ptr dInt
+  let enumsNoBN : List Aiur.Generic.EnumDecl :=
+    [ { name := "E_bool", constructors := [{ name := "C0", fields := [] }, { name := "C1", fields := [] }] }
+    , { name := "D183", constructors := [{ name := "C2", fields := [boolTy, Lower.objTy] }] }
+    , { name := "Obj", constructors := [{ name := "N", fields := [.field] }] } ]
+  let enumsBN : List Aiur.Generic.EnumDecl :=
+    [ { name := "E_bool", constructors := [{ name := "C0", fields := [] }, { name := "C1", fields := [] }] }
+    , { name := "D183", constructors := [{ name := "C2", fields := [boolTy, Lower.objTy] }] }
+    , { name := "D184", constructors := [{ name := "C2", fields := [boolTy, limbsTy] }] }
+    , { name := "Obj", constructors := [{ name := "N", fields := [.field] }, { name := "BN", fields := [limbsTy] }] } ]
+  let okUnboxed := (kernelPrimOpBody .intNeg [("a", dInt)] dInt enumsNoBN).isSome
+  let okBoxedNoBN := (kernelPrimOpBody .intNeg [("a", ptrDInt)] ptrDInt enumsNoBN).isSome
+  let okBoxedBN := (kernelPrimOpBody .intNeg [("a", ptrDInt)] ptrDInt enumsBN).isSome
+  let okBoxedAdd := (kernelPrimOpBody .intAdd [("a", ptrDInt), ("b", ptrDInt)] ptrDInt enumsBN).isSome
+  let okBoxedAbs := (kernelPrimOpBody .intNatAbs [("a", ptrDInt)] Lower.objTy enumsBN).isSome
+  let okBoxedLimbs := (kernelPrimOpBody .intNeg [("a", .ptr (.named "D184" []))] (.ptr (.named "D184" [])) enumsBN).isSome
+  let okStrFallback :=
+    strObjSourceLayout .strByteSize enumsBN [Lower.objTy] .field &&
+    strObjSourceLayout .strLastChar enumsBN [Lower.objTy] .field &&
+    strObjSourceLayout .strEq enumsBN [Lower.objTy, Lower.objTy] boolTy &&
+    strObjSourceLayout .strAppend enumsBN [Lower.objTy, Lower.objTy] Lower.objTy &&
+    strObjSourceLayout .strUtf8Encode enumsBN [.field, Lower.objTy] Lower.objTy &&
+    !strObjSourceLayout .strByteSize enumsBN [byteStreamTy] .field &&
+    !strObjSourceLayout .intNeg enumsBN [Lower.objTy] Lower.objTy
+  return okUnboxed && okBoxedNoBN && okBoxedBN && okBoxedAdd && okBoxedAbs && okBoxedLimbs && okStrFallback
 
 end IxCC.AiurBackend.KernelPrimLink

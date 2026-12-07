@@ -17,18 +17,23 @@ import IxCCAiur.Compression.Refine.H3.CompiledIxVMFullQrom
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMDlcWitness
 import IxCCAiur.Compression.Refine.H3.CompressWrapMultiHopE2E
 import IxCCAiur.Compression.Refine.H3.ShippedCompressWrapMultiHopE2E
+import IxCCAiur.Compression.Refine.H3.CompiledIxVMShippedOuterQrom
+import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterExtract
+import IxCCAiur.Compression.WireBridge.Row11BufferBound
 import IxCCAiur.Frontend.CompiledEndToEnd
 import IxCCAiur.Sq8PartitionCoherence
 import IxCCAiur.Sq8IxVMCert
+import IxCCAiur.Sq8ConcreteArtifactWitness
 import IxCCAiur.BidirectionalClaim
 import Ix.Cert.MultiStark.OuterCompiledSound
+import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.HandwrittenAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (180 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (202 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 180 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 202 compiled-IxVM end-to-end headline roots across:
 * `Refine.H3.CompiledIxVM128` (124-bit single-run and 123-bit two-run compiled IxVM `VSet`
   soundness & `no-False` headlines, default `2^39` and parametric `rowCap ≤ 2^39`),
 * `Refine.H3.CompiledIxVMAggrE2E` (123-bit depth-`d` compiled-IxVM-in-aggregation PCD
@@ -46,19 +51,30 @@ statement type — excluding theorem proofs) of the 180 compiled-IxVM end-to-end
   Frontend `verifyElabIxonLitePure` → `IxonLite` → Compiled `IxVM` → Aggregation → Outer STARK
   E2E, including constructive bridge-free single-hop and multi-hop up to 8-hop `LeanTiling2V1`
   across all four production root shapes),
-* `Refine.H3.{ConstructiveMultiHopE2E,ConstructiveMultiHopAllShapesE2E,CompressWrapMultiHopE2E}`
+* `Refine.H3.{ConstructiveMultiHopE2E,ConstructiveMultiHopAllShapesE2E,CompressWrapMultiHopE2E,ShippedCompressWrapMultiHopE2E}`
   (arbitrary `k`-hop, 4-hop, and 8-hop [`maxAiurHops = 8`] constructive bridge-free
   `LeanTiling2V1` and `"ix/compress-wrap/v1\0"` `CompressWrap`/`FixedHop` 3- and 4-stage E2E
   across all four production root shapes),
 * `Refine.H3.{CompiledIxVMDlcOuterE2E,CompiledIxVMDlcWitness}` (3- and 4-stage Shape-17
   `DynamicLink` & Shape-18 `LinkedCheckEnv` outer E2E, plus concrete non-vacuous `Sq8FibCert` /
   `K1.fib` Shape-17 DLC witness closed E2E capstones),
-* `Refine.H3.{CompiledIxVMQrom,CompiledIxVMOuterQrom,CompiledIxVMFullQrom}` (post-quantum
-  standard-QRO single-circuit, multi-circuit EP1/Aggr/Frontend, zero-loss `ShardedTopo`,
-  4-circuit `Frontend + IxVM + Aggr + EP1`, explicit `no-False`, and explicit-chain 8-hop QROM),
-* `IxCC.AiurBackend.{Sq8PartitionCoherence,BidirectionalClaim,Sq8IxVMCert}`,
-  `Ix.Cert.Aggr.HandwrittenAggrPcd`, `IxCCAiur.Frontend.CompiledEndToEnd`,
-  `Ix.Cert.MultiStark.OuterCompiled`, and `Ix.Cert.ProgramBridge`.
+* `Refine.H3.{CompiledIxVMQrom,CompiledIxVMOuterQrom,CompiledIxVMFullQrom,CompiledIxVMShippedOuterQrom}`
+  (post-quantum standard-QRO single-circuit, multi-circuit EP1/Aggr/Frontend, zero-loss
+  `ShardedTopo`, 4-circuit `Frontend + IxVM + Aggr + EP1`, explicit `no-False`, explicit-chain
+  8-hop QROM, and shipped 1-shard transparent `OuterCompact` & hiding `--stark-zk`
+  `OuterZkCompact` single-hop + `Frontend` + 8-hop QROM at 61.5b/64.0b),
+* `Refine.H3.CompiledIxVMOuterExtract` (single-final-proof outer-to-inner recursive knowledge
+  extraction for single-hop transparent & `--stark-zk` and shipped 8-hop / all-shapes),
+* `IxCC.AiurBackend.{Sq8PartitionCoherence,BidirectionalClaim,Sq8IxVMCert,Sq8ConcreteArtifactWitness}`
+  (including concrete `by decide` `s6PureVerifyCertManifest` pin witnesses for `s6Slope63` and
+  `s6Blake3Linear`),
+* `WireBridge.Row11` (all 4 Row-11 BLAKE3 challenger-buffer bounds & `ChildWeak` `MAX_BATCH_ROWS`
+  bridge),
+* `Ix.Cert.Aggr.HandwrittenAggrPcd` (strict and `PinnedWeak` 123-bit PCD capstones for both
+  handwritten and fixed-leaf-VK aggregators),
+* `IxCCAiur.Frontend.CompiledEndToEnd`,
+* `Ix.Cert.MultiStark.{OuterCompiled,BatchLogDeg23}` (including unconditional 64.0b
+  `BatchLogDegLE 23` verifier gate & fixed-keygen QROM headline), and `Ix.Cert.ProgramBridge`.
 
 Updating it (only with a reviewed change to the statements or the definitions they name):
 build this module with `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` set to the absolute path
@@ -70,11 +86,14 @@ set_option autoImplicit false
 
 namespace Refine.H3.CompiledIxVMClosureManifest
 
-/-- All 171 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
+/-- All 204 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
 3-stage outer STARK/EP1/constructive `LeanTiling2V1`, narrow `CompressWrap`/`FixedHop` refinements
 with kernel-checked table typing, multi-hop up to 8-hop including concrete `NarrowCW`/`NarrowFixedHop`
-wired shipped capstones, 4-stage Frontend E2E, concrete `Sq8FibCert` DLC capstones, and post-quantum
-standard-QRO stack with honest shipped `Ep1V6Tiling2{Single,Mixed}` / `Ep1V6OuterRec` shapes). -/
+wired shipped capstones, single-final-proof outer-to-inner recursive extraction, 4-stage Frontend
+E2E, concrete `Sq8FibCert` DLC & `s6PureVerifyCertManifest` pin capstones, Row-11 challenger-buffer
+bounds, `PinnedWeak` 123-bit PCD, unconditional `BatchLogDegLE 23` 64.0b QROM, and post-quantum
+standard-QRO stack with shipped 1-shard transparent `OuterCompact`, hiding `--stark-zk`
+`OuterZkCompact`, and `Ep1V6Tiling2{Single,Mixed}` / `Ep1V6OuterRec` shapes). -/
 def roots : Array Lean.Name := #[
   -- Compiled IxVM 124b/123b leaf & two-run headlines
   ``Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124,
@@ -251,6 +270,22 @@ def roots : Array Lean.Name := #[
   ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap,
   ``Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap,
+  -- Shipped 1-Shard Transparent OuterCompact & Hiding --stark-zk OuterZkCompact Standard-QRO (Wave 15, P1-4)
+  ``Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_shippedOuterCompact_single_qrom61_strict_withCap,
+  ``Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_two_run_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap,
+  ``Refine.H3.CompiledIxVMShippedOuterQrom.compiled_frontend_ixon_lite_ixvm_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap,
+  ``Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap,
+  ``Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap,
+  ``Refine.H3.CompiledIxVMShippedOuterQrom.compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap,
+  ``Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom61_5_strict_withCap,
+  ``Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_strict_withCap,
+  -- Single-Final-Proof Outer-to-Inner Recursive Knowledge Extraction (Wave 15, P1-3a)
+  ``Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e,
+  ``Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e,
+  ``Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e,
+  ``Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_shipped_8hop_extract_fixed_ixvm_aggr_vset_no_False_e2e,
+  ``Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e,
+  ``Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e,
   -- Post-Quantum Standard-QRO Compiled IxVM E2E (61.5b full-cap & 64.0b ixvm-2p23)
   ``Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict,
   ``Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict,
@@ -262,18 +297,27 @@ def roots : Array Lean.Name := #[
   ``Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_strict,
   ``Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ixvm2p23_strict,
   ``Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict,
-  -- Square 8 (TopoShardOrdered, BidirectionalClaim, Sq8IxVMCert) & HandwrittenAggrPcd
+  -- Square 8 (TopoShardOrdered, BidirectionalClaim, Sq8IxVMCert, Concrete Pin Witnesses) & HandwrittenAggrPcd
   ``IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered,
   ``IxCC.AiurBackend.BidirectionalClaim.ix_to_aiur_bidirectional_typedCert_package_VSet,
   ``IxCC.AiurBackend.Sq8IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet,
+  ``IxCC.AiurBackend.Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63,
+  ``IxCC.AiurBackend.Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear,
   ``Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123,
+  ``Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123,
+  ``Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123,
+  -- Row-11 Challenger-Buffer Bounds & ChildWeak Row-Bound Bridge (Wave 15)
+  ``WireBridge.Row11.row11_and_restDerivedBQ_weak_of_root_wireSizes,
+  ``WireBridge.Row11.verifyBatchBytesPinnedWeak_of_childAccepted_rowBound,
   -- Frontend -> IxonLite -> Compiled IxVM E2E
   ``IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_ixon_lite_certified_bits_124,
   ``IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_ixon_lite_certified_bits_124_withCap,
   ``IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_ixon_lite_ixvm_e2e_bits_123,
   ``IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap,
-  -- Outer EP1 Compiled Verifier & LeanTiling2V1 base headlines
+  -- Outer EP1 Compiled Verifier, Unconditional 64.0b BatchLogDegLE 23 Gate, & LeanTiling2V1 base headlines
   ``Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1,
+  ``Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound,
+  ``Ix.Cert.MultiStark.BatchLogDeg23.ixVm2p23_4096sh_logDeg23_fixedKeygenBase_stdQro64_uncond,
   ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify,
   ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict
 ]
@@ -282,7 +326,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "a43d9388e0b2845cc5a3751e6fc2b93228b08a62a6ec7ab630376e9c0037981f"
+def pinnedDigest : String := "aa927aaf4a391f7f98c81389cc243ecb3147e7039bc7b2adb7a0bc5aaeeb40ed"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

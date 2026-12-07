@@ -166,75 +166,100 @@ def fieldOpExpr : FieldOp → List Expr → Option Expr
   | .eq, [a, b] => some (fieldEqE a b)
   | _, _ => none
 
-/-! ## Canonical Mod-`p` Helper Recognition (`recognizeFieldOpFn`) -/
+/-! ## Pure Exact-Field Predicate Recognition (`recognizeFieldOpFn`) -/
 
-/-- Lightweight symbolic view of straight-line `TypedLower` arithmetic bodies,
-used strictly for read-only recognition of canonical mod-`p` helpers.
-Distinguishes exact subtraction (`.sub`, where `a - b = 0 ↔ a = b`) from truncated /
-saturating `Nat` subtraction (`sub_borrow_56(a, b).0`, `.satSub`, where `a -ₙ b = 0 ↔ a ≤ b`). -/
+/-- True iff `nm` is an entrypoint function name (`main0`, `main1`, …, i.e. `"main"`
+followed by one or more ASCII digits). Entrypoint functions must never be auto-recognized,
+rewritten to a native `FieldOp` body, or marked `isInline := true`. -/
+def isEntryFnName (nm : String) : Bool :=
+  match nm.toList with
+  | 'm' :: 'a' :: 'i' :: 'n' :: d :: rest =>
+    d.isDigit && rest.all Char.isDigit
+  | _ => false
+
+/-- True iff `e` is a strictly pure, total, side-effect-free field arithmetic expression
+(variables, literals, unary negation, `+`, `-`, `*`, and pure `.bind` `let` chains).
+Fails closed (`false`) on every call (`check_u56`, `sub_borrow_56`, `mul_56`, `divmod_56`, …),
+division, builtin (`assert_eq!`, …), load, store, hint, match, control, and pattern-matching
+`let`. -/
+def isPureFieldExpr : Expr → Bool
+  | .var _ => true
+  | .literal _ => true
+  | .neg x => isPureFieldExpr x
+  | .binary .add a b => isPureFieldExpr a && isPureFieldExpr b
+  | .binary .sub a b => isPureFieldExpr a && isPureFieldExpr b
+  | .binary .mul a b => isPureFieldExpr a && isPureFieldExpr b
+  | .letValue (.bind _) rhs b => isPureFieldExpr rhs && isPureFieldExpr b
+  | _ => false
+
+/-- Lightweight symbolic view of strictly pure exact-field expressions, used strictly for
+read-only recognition of exact-field zero/equality predicates (`match a { 0 => 1, _ => 0 }`
+and `match (a - b) { 0 => 1, _ => 0 }`).
+Fails closed (`.other`) on any `check_u56`, `sub_borrow_56`, `mul_56`, `divmod_56`,
+division, builtin/assertion, impure `let`, unbound variable, or non-field operation. -/
 private inductive SymExpr where
   | var (name : String)
   | lit (n : Nat)
   | add (a b : SymExpr)
   | sub (a b : SymExpr)
-  | satSub (a b : SymExpr)
   | mul (a b : SymExpr)
-  | mod (a m : SymExpr)
   | eqZero (a : SymExpr)
   | eqNat (a b : SymExpr)
-  | leNat (a b : SymExpr)
   | ite (c t e : SymExpr)
   | ctor (name : String)
   | other
   deriving BEq, DecidableEq, Repr
 
 private def toSymExpr (env : List (String × SymExpr)) : Expr → SymExpr
-  | .var x => (env.lookup x).getD (.var x)
+  | .var x => (env.lookup x).getD .other
   | .literal n => .lit n
   | .construct _ _ nm [] => .ctor nm
-  | .binary .add a b => .add (toSymExpr env a) (toSymExpr env b)
-  | .binary .sub a b => .sub (toSymExpr env a) (toSymExpr env b)
-  | .binary .mul a b => .mul (toSymExpr env a) (toSymExpr env b)
-  | .call "mul_56" (some []) [a, b] => .mul (toSymExpr env a) (toSymExpr env b)
-  | .project (.call "sub_borrow_56" (some []) [a, b]) 0 =>
-    .satSub (toSymExpr env a) (toSymExpr env b)
-  | .project (.call "divmod_56" (some []) [a, m]) 1 =>
-    .mod (toSymExpr env a) (toSymExpr env m)
-  | .letValue .wildcard (.call "check_u56" (some []) [_]) b =>
-    toSymExpr env b
+  | .neg a =>
+    match toSymExpr env a with
+    | .other => .other
+    | sa => .sub (.lit 0) sa
+  | .binary .add a b =>
+    match toSymExpr env a, toSymExpr env b with
+    | .other, _ | _, .other => .other
+    | sa, sb => .add sa sb
+  | .binary .sub a b =>
+    match toSymExpr env a, toSymExpr env b with
+    | .other, _ | _, .other => .other
+    | sa, sb => .sub sa sb
+  | .binary .mul a b =>
+    match toSymExpr env a, toSymExpr env b with
+    | .other, _ | _, .other => .other
+    | sa, sb => .mul sa sb
   | .letValue (.bind v) rhs b =>
-    toSymExpr ((v, toSymExpr env rhs) :: env) b
+    if !isPureFieldExpr rhs then .other
+    else
+      let srhs := toSymExpr env rhs
+      if srhs == .other then .other
+      else toSymExpr ((v, srhs) :: env) b
   | .matchValue scrut [(.literal 0, e0), (.wildcard, e1)] =>
-    let s := toSymExpr env scrut
-    let t := toSymExpr env e0
-    let f := toSymExpr env e1
-    match f with
-    | .mod a m =>
-      if s == m && t == a then .mod a m
-      else .ite (.eqZero s) t f
-    | _ =>
-      match s with
-      | .sub a (.lit 0) => .ite (.eqZero a) t f
-      | .sub a b => .ite (.eqNat a b) t f
-      | .satSub a (.lit 0) => .ite (.eqZero a) t f
-      | .satSub a b => .ite (.leNat a b) t f
-      | _ => .ite (.eqZero s) t f
+    if !isPureFieldExpr scrut then .other
+    else
+      let s := toSymExpr env scrut
+      let t := toSymExpr env e0
+      let f := toSymExpr env e1
+      if s == .other || t == .other || f == .other then .other
+      else
+        match s with
+        | .sub a (.lit 0) => .ite (.eqZero a) t f
+        | .sub (.lit 0) a => .ite (.eqZero a) t f
+        | .sub a b => .ite (.eqNat a b) t f
+        | _ => .ite (.eqZero s) t f
   | .matchValue scrut [(.construct _ c1 [], e1), (.construct _ c2 [], e2)] =>
     match toSymExpr env scrut with
     | .ite cond (.ctor ct) (.ctor cf) =>
-      if c1 == ct && c2 == cf then .ite cond (toSymExpr env e1) (toSymExpr env e2)
-      else if c1 == cf && c2 == ct then .ite cond (toSymExpr env e2) (toSymExpr env e1)
+      let se1 := toSymExpr env e1
+      let se2 := toSymExpr env e2
+      if se1 == .other || se2 == .other || ct == cf then .other
+      else if c1 == ct && c2 == cf then .ite cond se1 se2
+      else if c1 == cf && c2 == ct then .ite cond se2 se1
       else .other
     | _ => .other
   | _ => .other
-
-private def matchAddSym (a b : SymExpr) : SymExpr → Bool
-  | .add x y => (x == a && y == b) || (x == b && y == a)
-  | _ => false
-
-private def matchMulSym (a b : SymExpr) : SymExpr → Bool
-  | .mul x y => (x == a && y == b) || (x == b && y == a)
-  | _ => false
 
 private def matchEqZeroSym (a : SymExpr) : SymExpr → Bool
   | .eqZero x => x == a
@@ -245,84 +270,43 @@ private def matchEqNatSym (a b : SymExpr) : SymExpr → Bool
   | .eqNat x y => (x == a && y == b) || (x == b && y == a)
   | _ => false
 
-private def classifyMod2 (m a b : SymExpr) (s : SymExpr) : Option FieldOp :=
-  match s with
-  | .mod inner m' =>
-    if m' != m then none
-    else if matchAddSym a b inner then some .add
-    else if matchMulSym a b inner then some .mul
-    else match inner with
-      | .sub lhs b' | .satSub lhs b' =>
-        if b' == b && matchAddSym a m lhs then some .sub else none
-      | _ => none
-  | _ => none
-
-private def classifyMod1 (m a : SymExpr) (s : SymExpr) : Option FieldOp :=
-  match s with
-  | .mod (.sub m1 a1) m2 | .mod (.satSub m1 a1) m2 =>
-    if m1 == m && m2 == m && a1 == a then some .neg else none
-  | .ite cond (.lit 0) (.sub m1 a1) | .ite cond (.lit 0) (.satSub m1 a1) =>
-    if matchEqZeroSym a cond && m1 == m && a1 == a then some .neg else none
-  | _ => none
-
 /-- True iff `f` is monomorphic with all `.field` parameters and `.field` result. -/
 def allFieldParams (f : Fn) : Bool :=
   f.typeParams.isEmpty && f.result == .field && f.params.all (fun p => p.2 == .field)
 
-/-- Inspect a lowered `Lower.Fn` body and recognize canonical modular field
-operations:
-* When `recognizeConstMod = true`: recognizes 1- and 2-argument helpers whose
-  modulus literal equals `ambientModulus` (`(a + b) % p`, `(a + p - b) % p`,
-  `(a * b) % p`, `(p - a) % p`, `if a == 0 then 0 else p - a`, `a == 0`, `a == b`).
-* When `recognizeParamMod = true`: also recognizes parametric-modulus helpers
-  `(p, a, b) ↦ (a + b) % p`, `(a + p - b) % p`, `(a * b) % p`, and
-  `(p, a) ↦ (p - a) % p` / `if a == 0 then 0 else p - a`. -/
-def recognizeFieldOpFn (ambientModulus : Nat) (recognizeConstMod recognizeParamMod : Bool)
+/-- Inspect a lowered `Lower.Fn` body and recognize strictly pure exact-field zero/equality
+predicates when `recognizeConstMod = true`:
+* 1-argument `match a { 0 => 1, _ => 0 }` → `FieldOp.isZero`
+* 2-argument `match (a - b) { 0 => 1, _ => 0 }` → `FieldOp.eq`
+
+Fails closed (`none`) on entrypoints (`main0`, …), on any `check_u56` / `sub_borrow_56` /
+`mul_56` / `divmod_56` / call / assertion / impure `let`, and on parametric-modulus helpers
+(which must use explicit `@[circuit_intrinsic "field.*"]` bindings). -/
+def recognizeFieldOpFn (_ambientModulus : Nat) (recognizeConstMod _recognizeParamMod : Bool)
     (f : Fn) : Option FieldBinding :=
-  if !allFieldParams f then none
+  if !recognizeConstMod || isEntryFnName f.name || !allFieldParams f then none
   else
-    let sym := toSymExpr [] f.body
-    match f.params.map Prod.fst with
-    | [a] =>
-      if !recognizeConstMod then none
-      else
-        match classifyMod1 (.lit ambientModulus) (.var a) sym with
-        | some op => some { fnName := f.name, op, dropFirstParam := false }
-        | none =>
-          match sym with
-          | .ite cond (.lit 1) (.lit 0) =>
-            if matchEqZeroSym (.var a) cond then
-              some { fnName := f.name, op := .isZero, dropFirstParam := false }
-            else none
-          | _ => none
-    | [a, b] =>
-      let constHit :=
-        if !recognizeConstMod then none
-        else
-          match classifyMod2 (.lit ambientModulus) (.var a) (.var b) sym with
-          | some op => some { fnName := f.name, op, dropFirstParam := false }
-          | none =>
-            match sym with
-            | .ite cond (.lit 1) (.lit 0) =>
-              if matchEqNatSym (.var a) (.var b) cond then
-                some { fnName := f.name, op := .eq, dropFirstParam := false }
-              else none
-            | _ => none
-      match constHit with
-      | some hit => some hit
-      | none =>
-        if !recognizeParamMod then none
-        else
-          match classifyMod1 (.var a) (.var b) sym with
-          | some op => some { fnName := f.name, op, dropFirstParam := true }
-          | none => none
-    | [p, a, b] =>
-      if !recognizeParamMod then none
-      else
-        match classifyMod2 (.var p) (.var a) (.var b) sym with
-        | some op => some { fnName := f.name, op, dropFirstParam := true }
-        | none => none
-    | _ => none
+    let pNames := f.params.map Prod.fst
+    if pNames.eraseDups.length != pNames.length then none
+    else
+      let initEnv := pNames.map fun nm => (nm, SymExpr.var nm)
+      let sym := toSymExpr initEnv f.body
+      match pNames with
+      | [a] =>
+        match sym with
+        | .ite cond (.lit 1) (.lit 0) =>
+          if matchEqZeroSym (.var a) cond then
+            some { fnName := f.name, op := .isZero, dropFirstParam := false }
+          else none
+        | _ => none
+      | [a, b] =>
+        match sym with
+        | .ite cond (.lit 1) (.lit 0) =>
+          if matchEqNatSym (.var a) (.var b) cond then
+            some { fnName := f.name, op := .eq, dropFirstParam := false }
+          else none
+        | _ => none
+      | _ => none
 
 /-! ## Ambient-Field Lowering Configuration & Pass (`lowerFieldOps`) -/
 
@@ -332,9 +316,11 @@ structure Config where
   ambientModulus : Nat := goldilocksModulus
   /-- Explicit function bindings (e.g. resolved from `@[circuit_intrinsic "field.*"]`). -/
   bindings : List FieldBinding := []
-  /-- Automatically recognize constant-modulus `(a op b) % ambientModulus` helpers. -/
-  recognizeConstMod : Bool := true
-  /-- Automatically recognize parametric-modulus `(p, a, b) ↦ (a op b) % p` helpers. -/
+  /-- Automatically recognize pure exact-field zero/equality predicates (`match a { 0 => 1, _ => 0 }`
+  and `match (a - b) { 0 => 1, _ => 0 }`). Defaults to `false` (fail-closed). -/
+  recognizeConstMod : Bool := false
+  /-- Legacy flag retained for API compatibility; automatic parametric-modulus recognition
+  (`divmod_56`/`sub_borrow_56`/`mul_56`) is disabled (fail-closed) — use explicit `bindings`. -/
   recognizeParamMod : Bool := false
   /-- Inline bound field-op calls directly into callers (`a + b`, `a * b`, …). -/
   inlineFieldOps : Bool := true
@@ -348,12 +334,17 @@ structure Config where
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Collect effective `FieldBinding`s for `fns`: explicit `cfg.bindings` followed
-by automatically recognized modular field helpers. -/
+by automatically recognized pure exact-field predicates, never binding entrypoints
+(`main0`, …) or protected root functions in `cfg.pruneRoots`. -/
 def effectiveBindings (cfg : Config) (fns : List Fn) : List FieldBinding :=
+  let roots := cfg.pruneRoots.getD []
+  let isProtected (nm : String) : Bool :=
+    isEntryFnName nm || roots.contains nm
+  let explicit := cfg.bindings.filter fun b => !isProtected b.fnName
   let auto := fns.filterMap fun f =>
-    if cfg.bindings.any (·.fnName == f.name) then none
+    if isProtected f.name || explicit.any (·.fnName == f.name) then none
     else recognizeFieldOpFn cfg.ambientModulus cfg.recognizeConstMod cfg.recognizeParamMod f
-  cfg.bindings ++ auto
+  explicit ++ auto
 
 /-! ### Factored Local Rewrite Steps (Clean Non-Overlapping Dispatch) -/
 
@@ -532,26 +523,29 @@ def lowerFieldArms (ambientModulus : Nat) (bindings : List FieldBinding)
 
 end
 
-/-- Lower a single `Lower.Fn`: if `f` is bound to a native `FieldOp` with
-matching signature (all `.field` params and `.field` result) and NO dropped
-modulus parameter (`!b.dropFirstParam`), replace its body with the native
-`FieldOp` body and mark `isInline := true`; otherwise lower its body via
-`lowerFieldExpr` (failing closed for parametric-modulus bodies so callers with
-`m ≠ ambientModulus` are never silently miscompiled). -/
+/-- Lower a single `Lower.Fn`: if `f` is NOT an entrypoint (`!isEntryFnName f.name`),
+is bound to a native `FieldOp` with matching signature (all `.field` params and `.field`
+result) and NO dropped modulus parameter (`!b.dropFirstParam`), replace its body with the
+native `FieldOp` body and mark `isInline := true`; otherwise lower its body via
+`lowerFieldExpr` (failing closed for entrypoints and parametric-modulus bodies so entry
+checks are never erased and callers with `m ≠ ambientModulus` are never miscompiled). -/
 def lowerFieldFn (ambientModulus : Nat) (bindings : List FieldBinding)
     (inlineFieldOps stripCheckU56 foldConst : Bool) (f : Fn) : Fn :=
-  match bindings.find? (·.fnName == f.name) with
-  | some b =>
-    if !b.dropFirstParam && allFieldParams f && f.params.length == b.paramCount then
-      let pNames := f.params.map Prod.fst
-      match fieldOpBody b.op pNames with
-      | some nativeBody => { f with body := nativeBody, isInline := true }
-      | none =>
-        { f with body := lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body }
-    else
-      { f with body := lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body }
-  | none =>
+  if isEntryFnName f.name then
     { f with body := lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body }
+  else
+    match bindings.find? (·.fnName == f.name) with
+    | some b =>
+      if !b.dropFirstParam && allFieldParams f && f.params.length == b.paramCount then
+        let pNames := f.params.map Prod.fst
+        match fieldOpBody b.op pNames with
+        | some nativeBody => { f with body := nativeBody, isInline := true }
+        | none =>
+          { f with body := lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body }
+      else
+        { f with body := lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body }
+    | none =>
+      { f with body := lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body }
 
 /-- Core ambient-field lowering pass on a list of `Lower.Fn`s (before pruning). -/
 def lowerFieldOpsCore (cfg : Config) (fns : List Fn) : List Fn :=
@@ -1034,18 +1028,22 @@ theorem isPlainExpr_lowerFieldFn (ambientModulus : Nat) (bindings : List FieldBi
     (hf : isPlainExpr f.body = true) :
     isPlainExpr (lowerFieldFn ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f).body = true := by
   unfold lowerFieldFn
-  cases bindings.find? (·.fnName == f.name) with
-  | none =>
+  by_cases hentry : isEntryFnName f.name = true
+  · simp only [hentry, ↓reduceIte]
     exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
-  | some b =>
-    dsimp only
-    by_cases hsig : ((!b.dropFirstParam && allFieldParams f) && (f.params.length == b.paramCount)) = true
-    · simp only [hsig, ↓reduceIte]
-      cases hbody : fieldOpBody b.op (f.params.map Prod.fst) with
-      | some nativeBody => exact isPlainExpr_fieldOpBody hbody
-      | none => exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
-    · simp only [hsig, Bool.false_eq_true, ↓reduceIte]
+  · simp only [hentry, Bool.false_eq_true, ↓reduceIte]
+    cases bindings.find? (·.fnName == f.name) with
+    | none =>
       exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
+    | some b =>
+      dsimp only
+      by_cases hsig : ((!b.dropFirstParam && allFieldParams f) && (f.params.length == b.paramCount)) = true
+      · simp only [hsig, ↓reduceIte]
+        cases hbody : fieldOpBody b.op (f.params.map Prod.fst) with
+        | some nativeBody => exact isPlainExpr_fieldOpBody hbody
+        | none => exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
+      · simp only [hsig, Bool.false_eq_true, ↓reduceIte]
+        exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
 
 /-- `lowerFieldOps` (including optional `pruneUnreachable`) preserves `Lower.isPlainExpr = true`
 on every surviving function body. -/
@@ -1064,36 +1062,116 @@ theorem isPlainExpr_lowerFieldOps (cfg : Config) {fns : List Fn}
     exact hcore f (List.mem_filter.mp hf).1
   · exact hcore
 
-/-! ## Soundness Regression & Negative-Control `#guard` Checks (`S5-05`) -/
+/-! ## Soundness Regression & Negative-Control `#guard` Checks (`S5-05` & Finding 13) -/
 
--- 1. Default `Config.stripCheckU56` is `false` and variable `check_u56` is never stripped.
+-- 1. Default fail-closed `Config` flags (`stripCheckU56`, `recognizeConstMod`, `recognizeParamMod`).
 #guard ({} : Config).stripCheckU56 == false
+#guard ({} : Config).recognizeConstMod == false
+#guard ({} : Config).recognizeParamMod == false
 #guard lowerLetValue true true .wildcard (callE "check_u56" [vE "x"]) (callE "check_u56" [vE "x"]) (vE "x") ==
   .letValue .wildcard (callE "check_u56" [vE "x"]) (vE "x")
 
--- 2. Negative control: `match sub_borrow_56(a, b).0 { 0 => t, _ => f }` is saturating
--- subtraction (`a ≤ b`), NEVER `.eqNat a b` and NEVER recognized as `FieldOp.eq`!
-#guard toSymExpr []
+-- 2. Finding 13A negative controls: `check_u56` is NEVER silently stripped by `toSymExpr` /
+-- `recognizeFieldOpFn`, and entrypoint `main0` is NEVER rewritten or marked `isInline := true`.
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "checked_is_zero", params := [("x", .field)], result := .field,
+      body := .letValue .wildcard (callE "check_u56" [vE "x"])
+        (matchE (vE "x") [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "checked_let_is_zero", params := [("x0", .field)], result := .field,
+      body := .letValue (.bind "_i0_a")
+        (.letValue .wildcard (callE "check_u56" [vE "x0"]) (vE "x0"))
+        (matchE (vE "_i0_a") [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "main0", params := [("x0", .field)], result := .field,
+      body := matchE (vE "x0") [(.literal 0, litE 1), (.wildcard, litE 0)] } == none
+#guard let mainWithCheck : Fn :=
+      { name := "main0", params := [("x0", .field)], result := .field, isInline := false,
+        body := .letValue .wildcard (callE "check_u56" [vE "x0"])
+          (matchE (vE "x0") [(.literal 0, litE 1), (.wildcard, litE 0)]) }
+    let cfg : Config :=
+      { ambientModulus := goldilocksModulus
+        bindings := [{ fnName := "main0", op := .isZero, dropFirstParam := false }]
+        recognizeConstMod := true }
+    let out := lowerFieldOps cfg [mainWithCheck]
+    out == [mainWithCheck] && (out.all fun f => !f.isInline)
+#guard let customRoot : Fn :=
+      { name := "custom_entry", params := [("x", .field)], result := .field, isInline := false,
+        body := matchE (vE "x") [(.literal 0, litE 1), (.wildcard, litE 0)] }
+    let cfg : Config :=
+      { ambientModulus := goldilocksModulus
+        recognizeConstMod := true
+        pruneRoots := some ["custom_entry"] }
+    let out := lowerFieldOps cfg [customRoot]
+    out == [customRoot] && (out.all fun f => !f.isInline)
+
+-- 3. Finding 13B negative controls: impure / partial `let`-bound RHS expressions
+-- (`assert_eq!`, `mul_56`, `divmod_56`, division, unbound var) fail closed to `.other` / `none`.
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "guarded_eq_assert", params := [("a", .field), ("b", .field)], result := .field,
+      body := .letValue (.bind "u")
+        (.builtin (.assertEq { message := "a == 5" }) [vE "a", litE 5])
+        (matchE (.binary .sub (vE "a") (vE "b")) [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "guarded_eq_mul56", params := [("a", .field), ("b", .field)], result := .field,
+      body := .letValue (.bind "u") (callE "mul_56" [vE "a", vE "b"])
+        (matchE (.binary .sub (vE "a") (vE "b")) [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "guarded_eq_div0", params := [("a", .field), ("b", .field)], result := .field,
+      body := .letValue (.bind "u") (.binary .div (vE "a") (litE 0))
+        (matchE (.binary .sub (vE "a") (vE "b")) [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "guarded_eq_unbound", params := [("a", .field), ("b", .field)], result := .field,
+      body := .letValue (.bind "u") (vE "unbound_var")
+        (matchE (.binary .sub (vE "a") (vE "b")) [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
+
+-- 4. Finding 13C negative controls: `< 2^56` / unsat helpers (`sub_borrow_56`, `mul_56`,
+-- `divmod_56`) are NEVER recognized as native field ops (neither const-mod nor param-mod).
+#guard toSymExpr [("a", .var "a"), ("b", .var "b")]
     (matchE (.project (callE "sub_borrow_56" [vE "a", vE "b"]) 0)
-      [(.literal 0, vE "t"), (.wildcard, vE "f")]) !=
-  .ite (.eqNat (.var "a") (.var "b")) (.var "t") (.var "f")
-#guard toSymExpr []
-    (matchE (.project (callE "sub_borrow_56" [vE "a", vE "b"]) 0)
-      [(.literal 0, vE "t"), (.wildcard, vE "f")]) ==
-  .ite (.leNat (.var "a") (.var "b")) (.var "t") (.var "f")
+      [(.literal 0, litE 1), (.wildcard, litE 0)]) == .other
 #guard recognizeFieldOpFn goldilocksModulus true false
     { name := "nat_le", params := [("a", .field), ("b", .field)], result := .field,
       body := matchE (.project (callE "sub_borrow_56" [vE "a", vE "b"]) 0)
         [(.literal 0, litE 1), (.wildcard, litE 0)] } == none
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "checked_zero_sub_borrow", params := [("a", .field)], result := .field,
+      body := matchE (.project (callE "sub_borrow_56" [vE "a", litE 0]) 0)
+        [(.literal 0, litE 1), (.wildcard, litE 0)] } == none
+#guard recognizeFieldOpFn goldilocksModulus true true
+    { name := "mod_add_const", params := [("a", .field), ("b", .field)], result := .field,
+      body := .project (callE "divmod_56" [.binary .add (vE "a") (vE "b"), litE goldilocksModulus]) 1 } == none
+#guard recognizeFieldOpFn goldilocksModulus true true
+    { name := "mod_add_param", params := [("p", .field), ("a", .field), ("b", .field)], result := .field,
+      body := .project (callE "divmod_56" [.binary .add (vE "a") (vE "b"), vE "p"]) 1 } == none
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "mod_neg_sub_borrow", params := [("a", .field)], result := .field,
+      body := matchE (vE "a")
+        [(.literal 0, litE 0),
+         (.wildcard, .project (callE "sub_borrow_56" [litE goldilocksModulus, vE "a"]) 0)] } == none
 
--- Positive control: exact field subtraction `match (a - b) { 0 => 1, _ => 0 }` is still `FieldOp.eq`.
+-- 5. Positive controls: pure exact-field zero/equality predicates with opt-in `recognizeConstMod = true`
+-- (and `effectiveBindings` stays empty under default `Config` where `recognizeConstMod = false`).
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "field_is_zero", params := [("a", .field)], result := .field,
+      body := matchE (vE "a") [(.literal 0, litE 1), (.wildcard, litE 0)] } ==
+  some { fnName := "field_is_zero", op := .isZero, dropFirstParam := false }
 #guard recognizeFieldOpFn goldilocksModulus true false
     { name := "nat_eq", params := [("a", .field), ("b", .field)], result := .field,
       body := matchE (.binary .sub (vE "a") (vE "b"))
         [(.literal 0, litE 1), (.wildcard, litE 0)] } ==
   some { fnName := "nat_eq", op := .eq, dropFirstParam := false }
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "nat_eq_pure_let", params := [("a", .field), ("b", .field)], result := .field,
+      body := .letValue (.bind "d") (.binary .sub (vE "a") (vE "b"))
+        (matchE (vE "d") [(.literal 0, litE 1), (.wildcard, litE 0)]) } ==
+  some { fnName := "nat_eq_pure_let", op := .eq, dropFirstParam := false }
+#guard effectiveBindings {}
+    [{ name := "nat_eq", params := [("a", .field), ("b", .field)], result := .field,
+       body := matchE (.binary .sub (vE "a") (vE "b"))
+         [(.literal 0, litE 1), (.wildcard, litE 0)] }] == []
 
--- 3. Negative & positive controls for `dropFirstParam` modulus guard at call sites and bodies.
+-- 6. Negative & positive controls for `dropFirstParam` modulus guard at call sites and bodies.
 #guard lowerCall goldilocksModulus
     [{ fnName := "addMod", op := .add, dropFirstParam := true }] true false
     "addMod" (some []) [litE 97, vE "a", vE "b"] [litE 97, vE "a", vE "b"] ==

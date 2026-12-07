@@ -386,24 +386,64 @@ def unpinnedItems (sys : StarkSystem) : Nat :=
   MAX_BATCH_SHARDS * (1 + 2 ^ sys.unpinnedMaxLogDegree * lookupsTotal sys) +
     2 * MAX_CLOSURE_PAIRS
 
-/-- The `β`, `γ` lookup rounds of CertiFRI's `Admissible.numericOk` at list size `1` and the
-Aiur bounds (`2^16` shards, one claim each, `2^17` messages, `messageLenMax`): `2 · items` and
-`2 · items · len` points, each at most `Pinned.roundBudget`
+/-- `Admissible.zetaDegree` capped at `Pinned.roundBudget + 1` (preserving exactness of
+`5 * unpinnedZetaBound + cosetBound ≤ Pinned.roundBudget` while staying `O(|nodes|)`). -/
+def unpinnedZetaDegree (c : SysCircuit) (n dcol : Nat) : Nat :=
+  let factors := max c.lookupGroupSize 1 + 1
+  let maxNode := (wireSweepDegCapped (Pinned.roundBudget + 1) dcol (n - 1) c.nodes).foldl max 0
+  max (factors * max maxNode (max dcol (n - 1))) (n * c.quotientDegree + dcol)
+
+/-- Maximum `zetaDegree` over `sys.circuits` at `n = 2 ^ sys.unpinnedMaxLogDegree`. -/
+def unpinnedZetaBound (sys : StarkSystem) : Nat := Id.run do
+  let n := 2 ^ sys.unpinnedMaxLogDegree
+  let mut best := 0
+  for c in sys.circuits do
+    best := max best (unpinnedZetaDegree c n n)
+  return best
+
+/-- Constraint-folding and OOD `ζ`-round budget check (`L = 5` Johnson list size covers both
+1-shard Johnson and multi-shard UD `L = 1`) at `Pinned.roundBudget`. -/
+def unpinnedZetaAndConstraintsOk (sys : StarkSystem) : Bool :=
+  let constraintBound := sys.circuits.foldl (fun acc c =>
+    max acc (c.zeros.size + max c.logupGroupCount 1 * 3)) 0
+  let zb := unpinnedZetaBound sys
+  let cosetBound := 8 * sys.circuits.size * 2 ^ (sys.unpinnedMaxLogDegree + sys.params.logBlowup)
+  decide (5 * (constraintBound - 1) ≤ Pinned.roundBudget) &&
+    decide (5 * zb + cosetBound ≤ Pinned.roundBudget)
+
+/-- The lookup messages of a 1-shard unpinned batch at the largest trace height
+`2^(31 - logBlowup)` (`StarkSystem.unpinnedMaxLogDegree`), one claim, and the
+`2 · MAX_CLOSURE_PAIRS` closure messages: `1 + 2^maxLogDegree · lookups + 2^17`. -/
+def unpinnedSingleShardItems (sys : StarkSystem) : Nat :=
+  1 + 2 ^ sys.unpinnedMaxLogDegree * lookupsTotal sys + 2 * MAX_CLOSURE_PAIRS
+
+/-- The `β`, `γ` lookup rounds, constraint-folding round, and OOD `ζ` round for a 1-shard
+unpinned batch at `Pinned.roundBudget`. -/
+def unpinnedSingleShardRoundsOk (sys : StarkSystem) : Bool :=
+  decide (2 * unpinnedSingleShardItems sys ≤ Pinned.roundBudget) &&
+    decide (2 * unpinnedSingleShardItems sys * messageLenMax sys ≤ Pinned.roundBudget) &&
+    unpinnedZetaAndConstraintsOk sys
+
+/-- The `β`, `γ` lookup rounds, constraint-folding round, and OOD `ζ` round of CertiFRI's
+`Admissible.numericOk` at the multi-shard Aiur bounds (`2^16` shards, one claim each, `2^17`
+messages, `messageLenMax`): `2 · items`, `2 · items · len`, `5 · (constraintBound - 1)`, and
+`5 · zetaBound + cosetBound`, each at most `Pinned.roundBudget`
 (`StarkVerifier::assert_unpinned_shards`, `stark_key::admission::unpinned_lookup_rounds_ok`). -/
 def unpinnedRoundsOk (sys : StarkSystem) : Bool :=
   decide (2 * unpinnedItems sys ≤ Pinned.roundBudget) &&
-    decide (2 * unpinnedItems sys * messageLenMax sys ≤ Pinned.roundBudget)
+    decide (2 * unpinnedItems sys * messageLenMax sys ≤ Pinned.roundBudget) &&
+    unpinnedZetaAndConstraintsOk sys
 
-/-- **The rule for batches without stage-1 pinning**: exactly one shard, unless the parameters
-reach `128` unique-decoding query bits and the key's lookup rounds hold at `2^16` shards with list
-size `1` (`unpinnedRoundsOk`). Beyond the unique-decoding radius a stage-1 matrix may be close to
-several codewords; without pinning a prover chooses, per shard and after the lookup challenges,
-which codeword each shard follows, so cross-shard lookup balance needs either one shard or the
-unique-decoding regime, where the list size is `1`. The in-circuit verifier
-(`StarkVerifier::assert_row_budget`, `assert_unpinned_shards`) and `stark_key`
-(`security::check_unpinned_batch`) enforce the same rule. -/
+/-- **The rule for batches without stage-1 pinning**: either one shard whose 1-shard round
+budgets hold (`unpinnedSingleShardRoundsOk`: `ROUND_BUDGET`, `zetaBound`, constraint/lookup
+bounds), or several shards when the parameters reach `128` unique-decoding query bits and the
+key's `2^16`-shard round budgets hold (`unpinnedRoundsOk`). Beyond the unique-decoding radius a
+stage-1 matrix may be close to several codewords; without pinning a prover chooses, per shard and
+after the lookup challenges, which codeword each shard follows, so cross-shard lookup balance
+needs either one shard or the unique-decoding regime, where the list size is `1`. -/
 def unpinnedShardsOk (sys : StarkSystem) (shards : Nat) : Bool :=
-  shards == 1 || (udBits128Ok sys.params && unpinnedRoundsOk sys)
+  (shards == 1 && unpinnedSingleShardRoundsOk sys) ||
+    (udBits128Ok sys.params && unpinnedRoundsOk sys)
 
 /-- Byte-level Multi-STARK batch verifier for keys without stage-1 pinning, with explicit
 test-harness waivers. A batch is accepted only under `unpinnedShardsOk`. -/
@@ -883,8 +923,8 @@ theorem verifyBatchBytes_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
     exact Or.inr ⟨fun sys hs => (by rw [hsys] at hs; cases hs), h⟩
 
 /-- **Acceptance without pinning**: the key, the claims and the batch decode, `verifyBatch`
-returns the expected claims, and the batch has exactly one shard unless the parameters reach
-`128` unique-decoding bits and the key's lookup rounds hold (`unpinnedRoundsOk`). -/
+returns the expected claims, and either the batch has one shard within `unpinnedSingleShardRoundsOk`
+or the parameters reach `128` unique-decoding bits and `unpinnedRoundsOk` holds. -/
 theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
     {maxLogDeg? : Option Nat}
     (h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
@@ -892,7 +932,7 @@ theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteA
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
       verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
-      (batch.preamble.headers.size = 1 ∨
+      ((batch.preamble.headers.size = 1 ∧ unpinnedSingleShardRoundsOk sys = true) ∨
         (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) := by
   unfold verifyBatchBytesUnpinned verifyBatchBytesWithFloor at h
   split at h
@@ -901,7 +941,8 @@ theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteA
     split at h
     · rename_i found hfound
       simp only [Bool.and_eq_true, unpinnedShardsOk, Bool.or_eq_true] at h
-      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1, h.2.imp (fun h1 => beq_iff_eq.mp h1) id⟩
+      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1,
+        h.2.imp (fun h1 => ⟨beq_iff_eq.mp h1.1, h1.2⟩) id⟩
     · cases h
   · cases h
 
@@ -922,5 +963,58 @@ theorem verifyBatchBytes_pinned_eq_true {vkBytes claimsBytes proofBytes : ByteAr
   rw [hk] at hk'
   cases hk'
   exact ⟨hkey, hpol, hv⟩
+
+/-! ## Regression Controls: Finding 16B (1-shard unpinned `ROUND_BUDGET` / `zetaBound`) -/
+
+section Finding16UnpinnedControls
+
+private def finding16ZetaOverflowSys : StarkSystem := Id.run do
+  let mut nodes : Array GraphNode := #[.var .main .current 0]
+  -- At `unpinnedMaxLogDegree = 29` (`n = 2^29`), 32 squarings yield degree `2^61`,
+  -- so `5 * unpinnedZetaBound = 10 * 2^61 > ROUND_BUDGET`.
+  for i in [0:32] do
+    nodes := nodes.push (.mul i i)
+  let c : SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes, zeros := #[], lookups := #[] }
+  return {
+    vkDigest := computeVkDigest #[c]
+    params :=
+      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
+        numQueries := 128, commitPowBits := 0, queryPowBits := 20 }
+    circuits := #[c]
+    preprocessedCommit := none
+    preprocessedIndices := #[none]
+  }
+
+private def finding16LookupRoundOverflowSys : StarkSystem :=
+  -- At `unpinnedMaxLogDegree = 29`, 1 shard needs `lookupsTotal * messageLenMax ≤ ⌊ROUND_BUDGET / 2^30⌋ ≈ 1.288e10`.
+  -- With `650_001` lookups (`100` circuits × `6500` + `1` wide lookup) and `messageLenMax = 20_000`:
+  -- `2 * (2^29 * 650_001) * 20_000 ≈ 1.396e19 > 1.3835e19 = ROUND_BUDGET`.
+  let cWide : SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+      nodes := #[.const Goldilocks.one], zeros := #[],
+      lookups := #[{ multiplicity := 0, args := Array.replicate 20000 0 }] }
+  let cMany : SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+      nodes := #[.const Goldilocks.one], zeros := #[],
+      lookups := Array.replicate 6500 { multiplicity := 0, args := #[] } }
+  let circuits := #[cWide] ++ Array.replicate 100 cMany
+  { vkDigest := default
+    params :=
+      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
+        numQueries := 128, commitPowBits := 0, queryPowBits := 20 }
+    circuits
+    preprocessedCommit := none
+    preprocessedIndices := Array.replicate circuits.size none }
+
+-- Finding 16B: 1-shard unpinned batch must NOT skip `ROUND_BUDGET` or `zetaBound`
+#guard unpinnedShardsOk finding16ZetaOverflowSys 1 == false
+#guard unpinnedShardsOk finding16LookupRoundOverflowSys 1 == false
+
+end Finding16UnpinnedControls
 
 end Ix.Cert.MultiStark

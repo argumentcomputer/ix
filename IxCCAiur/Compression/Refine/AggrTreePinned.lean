@@ -72,7 +72,8 @@ structure ChildPinnedAdmissible (w : ChildProofWitness) : Prop where
     (readClaims w.claimsBytes).val = 1
   keyPinned : ∃ vkKey : CertiFri.P3.Wire.Key,
     CertiFri.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey ∧
-    Ix.Cert.MultiStark.Pinned.keyOk vkKey = true
+    Ix.Cert.MultiStark.Pinned.keyOk vkKey = true ∧
+    Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom vkKey = false
   boundsOk : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk (byteListToByteArray w.vkBytes) = true
 
 /-- Helper constructing `ChildPinnedAdmissible` from the aggregator's single-claim check
@@ -83,6 +84,7 @@ theorem ChildPinnedAdmissible.of_onlyClaim {w : ChildProofWitness} {vkKey : Cert
     (hone : (aggrOnlyClaim (readClaims w.claimsBytes).val).ok = 1)
     (hdec : CertiFri.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk vkKey = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom vkKey = false)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk (byteListToByteArray w.vkBytes) = true)
     (hclLen : Ix.Cert.MultiStark.KeyBounds.claimLenOk vkKey
       (u64ListLen (aggrOnlyClaim (readClaims w.claimsBytes).val).claim) = true) :
@@ -111,7 +113,7 @@ theorem ChildPinnedAdmissible.of_onlyClaim {w : ChildProofWitness} {vkKey : Cert
   obtain ⟨hrel, -, -, -⟩ := WireBridge.verifyRootBytesWithFloor_decoders hroot hdec
   rw [hkb] at hrel
   exact ⟨hfit, WireBridge.claimsAtMostOneOk_of_onlyClaim hrel hone rfl hclLen,
-    ⟨vkKey, hdec, hkey⟩, hbounds⟩
+    ⟨vkKey, hdec, hkey, hunseg⟩, hbounds⟩
 
 /-- A child Multi-STARK proof witness certified both by the pure mirror (`PureVerifiedChild`)
 and by CertiFRI's weak pinned byte verifier (`Pinned.verifyBatchBytesPinnedWeak = true`). -/
@@ -131,7 +133,7 @@ structure PinnedChildProof (w : ChildProofWitness) : Prop where
 theorem pinnedChildProof_of_pure {w : ChildProofWitness}
     (hp : PureVerifiedChild w) (ha : ChildPinnedAdmissible w) :
     PinnedChildProof w := by
-  obtain ⟨vkKey, hdec, hkey⟩ := ha.keyPinned
+  obtain ⟨vkKey, hdec, hkey, hunseg⟩ := ha.keyPinned
   have hf := ha.streamsFit
   simp only [VerifierEntries.streamsFit, Bool.and_eq_true] at hf
   have hvkValid : ValidBytes w.vkBytes :=
@@ -168,7 +170,7 @@ theorem pinnedChildProof_of_pure {w : ChildProofWitness}
     simp only [WireBridge.verifyRootBytesStrictDerivedWeak, WireBridge.verifyRootBytesStrictDerivedQ,
       hdec', hroot, hone, hrest, beq_self_eq_true, Bool.and_self]
   exact ⟨hp, ⟨vkKey, hdec, hkey⟩, ha.boundsOk,
-    WireBridge.verifyBatchBytesPinnedWeak_of_strictDerived hstrict hdec' hkey ha.boundsOk⟩
+    WireBridge.verifyBatchBytesPinnedWeak_of_strictDerived hstrict hdec' hkey hunseg ha.boundsOk⟩
 
 /-- Inductive 19-shape accepted aggregation witness tree carrying concrete `PinnedChildProof`
 (`Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak = true`) at every child proof,
@@ -3062,7 +3064,8 @@ def pinnedChildHypotheses (f : WireBridge.MirrorFixture.Fixture) : Bool :=
           stmt.w0 stmt.w1 stmt.w2 stmt.w3 stmt.w4 stmt.w5 stmt.w6 stmt.w7 kb cb pb == 1)
     && (WireBridge.claimsAtMostOneOk (readSystem kb).val (readClaims cb).val == 1)
     && match CertiFri.P3.Wire.decodeKey f.key with
-      | some k => Ix.Cert.MultiStark.Pinned.keyOk k
+      | some k => Ix.Cert.MultiStark.Pinned.keyOk k &&
+          !Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k
       | none => false
     && Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk f.key
 

@@ -151,6 +151,7 @@ theorem verifyBatchBytesPinned_of_mirrorChecks
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
     (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
       kc.maxConstraintDegree ≤ 33)
@@ -158,7 +159,7 @@ theorem verifyBatchBytesPinned_of_mirrorChecks
       BatchChecksM k (readSystem (ofBytes kb.data.toList)).val S
         (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true :=
-  verifyBatchBytesPinned_of_obligations hacc hk hkey hcov hK fun a S ha hS =>
+  verifyBatchBytesPinned_of_obligations hacc hk hkey hunseg hcov hK fun a S ha hS =>
     batchObligations_of_mirrorChecks hacc hk hkey ha hS (hc a S ha hS)
 
 end WireBridge

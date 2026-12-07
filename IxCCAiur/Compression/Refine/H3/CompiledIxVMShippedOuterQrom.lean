@@ -90,6 +90,241 @@ Transparent `OuterCompact` and Hiding `--stark-zk` `OuterZkCompact` -/
 
 section SharedHelpers
 
+/-- System view with active-trace log-degree ceiling tightened to `cap`, preserving `circuits`,
+`preprocessedCommit`, `preprocessedIndices`, and `fri` identically. Used by the non-vacuous `64.0b`
+runtime-capped outer QROM theorems so real decoded wire keys (`sys.maxLogDegree = 27` transparent,
+`26` hiding) satisfy the 133-bit Johnson bounds without contradicting `Key.toSystem` /
+`ZkKey.toSystem`. -/
+def systemWithMaxLogDegree {F D : Type} (sys : System F D) (cap : ℕ) : System F D :=
+  { sys with maxLogDegree := cap }
+
+private theorem withFixedCommit_systemWithMaxLogDegree {F D : Type} (sys : System F D)
+    (cap : ℕ) (d : D) :
+    (systemWithMaxLogDegree sys cap).withFixedCommit d =
+      systemWithMaxLogDegree (sys.withFixedCommit d) cap := rfl
+
+private theorem firstMessage_systemWithMaxLogDegree {F EF D InputProof CommitProof : Type}
+    [FieldOps F] (sys : System F D) (cap : ℕ)
+    (proof : Proof F EF D InputProof CommitProof) (claims : Array (Array F)) :
+    firstMessage (systemWithMaxLogDegree sys cap) proof claims =
+      firstMessage sys proof claims := rfl
+
+private theorem nextMsgTensorMulti_systemWithMaxLogDegree {F EF D K : Type}
+    [FieldOps F] [FieldOps EF] [TwoAdicOps F] [ExtensionOps F EF] [Field K] [DecidableEq K]
+    [Inhabited D] {fslots slots width : ℕ}
+    (M : StarkModel F EF K) (sys : System F D) (cap : ℕ)
+    (proof : Proof F EF D (Array (List D)) (Array (List D)))
+    (m0 mid : RawMsg F EF D) :
+    nextMsgTensorMulti (fslots := fslots) (slots := slots) (width := width)
+      M (systemWithMaxLogDegree sys cap) proof m0 mid =
+    nextMsgTensorMulti (fslots := fslots) (slots := slots) (width := width)
+      M sys proof m0 mid := rfl
+
+private theorem checkAfterChallengesTensorMultiArity_systemWithMaxLogDegree
+    {σ F EF D : Type} [FieldOps F] [FieldOps EF] [TwoAdicOps F] [ExtensionOps F EF] [Inhabited D]
+    (inputMmcs : Mmcs F D) (friMmcs : Mmcs EF D) (chal : Challenger σ F EF D)
+    (sys : System F D) (cap : ℕ)
+    (proof : Proof F EF D inputMmcs.MultiProof friMmcs.MultiProof)
+    (s : σ) (β γ acc : EF) :
+    checkAfterChallengesTensorMultiArity inputMmcs friMmcs chal
+      (systemWithMaxLogDegree sys cap) proof s β γ acc =
+    checkAfterChallengesTensorMultiArity inputMmcs friMmcs chal sys proof s β γ acc := rfl
+
+private theorem oneShardStatementHoldsFieldFixedBaseZk_systemWithMaxLogDegree
+    {sys : System Goldilocks Digest} {cap : ℕ} {T : FixedTrace Goldilocks}
+    {pre : BatchPreamble Goldilocks Digest} :
+    OneShardStatementHoldsFieldFixedBaseZk starkModel (systemWithMaxLogDegree sys cap) T pre ↔
+      OneShardStatementHoldsFieldFixedBaseZk starkModel sys T pre :=
+  Iff.rfl
+
+/-- Canonical per-preset `64.0b` active trace log-degree cap for shipped outer compact presets:
+- transparent (`zk = false`): `compact400KBBalanced → 22`, `compact400KBFast → 24`,
+  `ultraCompact400KBZk → 19`;
+- hiding (`zk = true`): `compact400KBBalanced → 21`, `compact400KBFast → 23`,
+  `ultraCompact400KBZk → 18`. -/
+def outerCompact64Cap (zk : Bool) (fri : FriParams) : ℕ :=
+  if fri == FriParams.compact400KBBalanced then (if zk then 21 else 22)
+  else if fri == FriParams.compact400KBFast then (if zk then 23 else 24)
+  else if fri == FriParams.ultraCompact400KBZk then (if zk then 18 else 19)
+  else 0
+
+theorem outerCompact64Cap_balanced (zk : Bool) :
+    outerCompact64Cap zk FriParams.compact400KBBalanced = if zk then 21 else 22 := by
+  cases zk <;> decide
+
+theorem outerCompact64Cap_fast (zk : Bool) :
+    outerCompact64Cap zk FriParams.compact400KBFast = if zk then 23 else 24 := by
+  cases zk <;> decide
+
+theorem outerCompact64Cap_ultraZk (zk : Bool) :
+    outerCompact64Cap zk FriParams.ultraCompact400KBZk = if zk then 18 else 19 := by
+  cases zk <;> decide
+
+/-- Runtime-capped transparent 1-shard outer compact sponge verifier: enforces that every active
+circuit's `log_degree` in the decoded compact proof is `≤ cap` AND
+`verifyCompactSingleSpongeAccepts` accepts. -/
+noncomputable def verifyCompactSingleSpongeAcceptsWithCap {fslots slots width : ℕ}
+    (cap : ℕ) (P : Profile) (s₀ : Digest)
+    (f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q)
+    (vkBytes claimsBytes compactBytes : ByteArray) : Bool :=
+  match decodeKey vkBytes with
+  | none => false
+  | some k =>
+    match decodeCompactV6 k.compactShape compactBytes with
+    | none => false
+    | some p =>
+      p.logDegrees.all (fun d => decide (d ≤ cap)) &&
+        verifyCompactSingleSpongeAccepts P s₀ f vkBytes claimsBytes compactBytes
+
+/-- Runtime-capped hiding (`--stark-zk`) 1-shard outer compact sponge verifier: enforces that every
+active circuit's `log_degree` in the decoded compact proof is `≤ cap` AND
+`verifyCompactZkSpongeAccepts` accepts. -/
+noncomputable def verifyCompactZkSpongeAcceptsWithCap {fslots slots width : ℕ}
+    (cap : ℕ) (P : Profile) (s₀ : Digest)
+    (f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q)
+    (vkBytes claimsBytes compactBytes : ByteArray) : Bool :=
+  match decodeZkKey vkBytes with
+  | none => false
+  | some k =>
+    match decodeCompactV6Zk k.compactShape compactBytes with
+    | none => false
+    | some p =>
+      p.logDegrees.all (fun d => decide (d ≤ cap)) &&
+        verifyCompactZkSpongeAccepts P s₀ f vkBytes claimsBytes compactBytes
+
+theorem verifyCompactSingleSpongeAcceptsWithCap_spec {fslots slots width : ℕ}
+    {cap : ℕ} {P : Profile} {s₀ : Digest}
+    {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
+    {vkBytes claimsBytes compactBytes : ByteArray} {k : Key}
+    (hdec : decodeKey vkBytes = some k)
+    (hacc : verifyCompactSingleSpongeAcceptsWithCap cap P s₀ f vkBytes claimsBytes compactBytes = true) :
+    verifyCompactSingleSpongeAccepts P s₀ f vkBytes claimsBytes compactBytes = true ∧
+      ∀ d ∈ (compactSingleOf k.compactShape claimsBytes compactBytes).proof.logDegrees, d ≤ cap := by
+  unfold verifyCompactSingleSpongeAcceptsWithCap at hacc
+  rw [hdec] at hacc
+  cases hp : decodeCompactV6 k.compactShape compactBytes with
+  | none => simp [hp] at hacc
+  | some p =>
+    simp only [hp, Bool.and_eq_true] at hacc
+    refine ⟨hacc.2, ?_⟩
+    unfold compactSingleOf
+    rw [hp]
+    cases CertiFri.P3.Wire.decodeClaims claimsBytes with
+    | none =>
+      intro d hd
+      exact absurd hd (Array.not_mem_empty d)
+    | some claims =>
+      intro d hd
+      obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hd
+      exact of_decide_eq_true (Array.all_eq_true.mp hacc.1 i hi)
+
+theorem verifyCompactZkSpongeAcceptsWithCap_spec {fslots slots width : ℕ}
+    {cap : ℕ} {P : Profile} {s₀ : Digest}
+    {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
+    {vkBytes claimsBytes compactBytes : ByteArray} {k : ZkKey}
+    (hdec : decodeZkKey vkBytes = some k)
+    (hacc : verifyCompactZkSpongeAcceptsWithCap cap P s₀ f vkBytes claimsBytes compactBytes = true) :
+    verifyCompactZkSpongeAccepts P s₀ f vkBytes claimsBytes compactBytes = true ∧
+      ∀ d ∈ (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
+        k.compactShape claimsBytes compactBytes).proof.logDegrees, d ≤ cap := by
+  unfold verifyCompactZkSpongeAcceptsWithCap at hacc
+  rw [hdec] at hacc
+  cases hp : decodeCompactV6Zk k.compactShape compactBytes with
+  | none => simp [hp] at hacc
+  | some p =>
+    simp only [hp, Bool.and_eq_true] at hacc
+    refine ⟨hacc.2, ?_⟩
+    unfold CertiFri.P3.CompactZkTransfer.compactZkSingleOf
+    rw [hp]
+    cases CertiFri.P3.Wire.decodeClaims claimsBytes with
+    | none =>
+      intro d hd
+      exact absurd hd (Array.not_mem_empty d)
+    | some claims =>
+      intro d hd
+      by_cases hz : zkSingleWireOk p = true
+      · simp only [hz, ↓reduceIte] at hd
+        obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hd
+        exact of_decide_eq_true (Array.all_eq_true.mp hacc.1 i hi)
+      · simp only [hz, Bool.false_eq_true, ↓reduceIte] at hd
+        exact absurd hd (Array.not_mem_empty d)
+
+private theorem logDegrees_getD_le_of_mem {logDegrees : Array ℕ} {cap : ℕ}
+    (h : ∀ d ∈ logDegrees, d ≤ cap) (pos : ℕ) :
+    logDegrees.getD pos 0 ≤ cap := by
+  by_cases hpos : pos < logDegrees.size
+  · have hget : logDegrees.getD pos 0 = logDegrees[pos] := by simp [Array.getD, hpos]
+    rw [hget]
+    exact h _ (Array.getElem_mem hpos)
+  · have hget : logDegrees.getD pos 0 = 0 := by simp [Array.getD, hpos]
+    rw [hget]
+    exact Nat.zero_le cap
+
+private theorem shapeOkWeak_withMaxLogDegree_of_shapeOk {F EF D InputProof CommitProof : Type}
+    [FieldOps F] [FieldOps EF] [ExtensionOps F EF]
+    {sys : System F D} {cap : ℕ}
+    {proof : Proof F EF D InputProof CommitProof}
+    (hshape : Stark.shapeOk sys proof = true)
+    (hdeg : ∀ d ∈ proof.logDegrees, d ≤ cap) :
+    Stark.shapeOkWith (fun _ => 0) (systemWithMaxLogDegree sys cap) proof = true := by
+  unfold Stark.shapeOk at hshape
+  unfold Stark.shapeOkWith systemWithMaxLogDegree
+  simp only [Bool.and_eq_true, List.all_eq_true] at hshape ⊢
+  refine ⟨hshape.1, fun p hp => ?_⟩
+  have hp' := hshape.2 p hp
+  have hle : proof.logDegrees.getD p.2 0 ≤ cap := logDegrees_getD_le_of_mem hdeg p.2
+  simp only [decide_eq_true_eq] at hp' ⊢
+  exact ⟨⟨⟨⟨⟨⟨hle, by omega⟩, hp'.1.1.1.1.2⟩, hp'.1.1.1.2⟩, hp'.1.1.2⟩, hp'.1.2⟩, hp'.2⟩
+
+private theorem shapeOkZk_withMaxLogDegree_of_shapeOkZk {InputProof CommitProof : Type}
+    {hp : HidingParams} {sys : System Goldilocks Digest} {cap : ℕ}
+    {proof : Proof Goldilocks GoldilocksExt3 Digest InputProof CommitProof}
+    (hshape : Stark.shapeOkZk hp sys proof = true)
+    (hdeg : ∀ d ∈ proof.logDegrees, d ≤ cap) :
+    Stark.shapeOkZk hp (systemWithMaxLogDegree sys cap) proof = true := by
+  unfold Stark.shapeOkZk at hshape ⊢
+  simp only [Bool.and_eq_true, List.all_eq_true] at hshape ⊢
+  refine ⟨⟨⟨hshape.1.1.1, fun p hp' => ?_⟩, hshape.1.2⟩, hshape.2⟩
+  have h1 := hshape.1.1.2 p hp'
+  have hle : proof.logDegrees.getD p.2 0 ≤ cap := logDegrees_getD_le_of_mem hdeg p.2
+  dsimp only [systemWithMaxLogDegree] at h1 ⊢
+  rcases h1 with ⟨⟨⟨⟨⟨⟨⟨⟨hmin, -⟩, hzq⟩, hqdom⟩, hprep⟩, hs1⟩, hs2⟩, hpr⟩, hqo⟩
+  exact ⟨⟨⟨⟨⟨⟨⟨⟨hmin, decide_eq_true hle⟩, hzq⟩, hqdom⟩, hprep⟩, hs1⟩, hs2⟩, hpr⟩, hqo⟩
+
+private theorem verifyTensorMultiArityPrunedSpongeAcceptsZk_withMaxLogDegree
+    {fslots slots width sw : ℕ} {S : Type}
+    {s₀ : Digest} {sys : System Goldilocks Digest} {cap : ℕ}
+    {prm : HidingParams} {ι : S → Vector Fp3Model sw}
+    {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
+    {a : SAttemptPrunedZk Goldilocks GoldilocksExt3 Digest S}
+    (hacc : verifyTensorMultiArityPrunedSpongeAcceptsZk s₀ starkModel sys prm ι f a = true)
+    (hdeg : ∀ d ∈ a.proof.logDegrees, d ≤ cap) :
+    verifyTensorMultiArityPrunedSpongeAcceptsZk s₀ starkModel
+      (systemWithMaxLogDegree sys cap) prm ι f a = true := by
+  simp only [verifyTensorMultiArityPrunedSpongeAcceptsZk, verifyTensorMultiArityPrunedAcceptsZk,
+    Stark.verifyTensorMultiArityZk, Bool.and_eq_true] at hacc ⊢
+  exact ⟨⟨shapeOkZk_withMaxLogDegree_of_shapeOkZk hacc.1.1 hdeg, hacc.1.2⟩, hacc.2⟩
+
+private theorem oneShardStatementHoldsFieldBase_of_withMaxLogDegree_le
+    {sys : System Goldilocks Digest} {cap : ℕ} (hcapLe : cap ≤ sys.maxLogDegree)
+    {T : FixedTrace Goldilocks} {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest}
+    (h : OneShardStatementHoldsFieldBase starkModel (systemWithMaxLogDegree sys cap) T B pre) :
+    OneShardStatementHoldsFieldBase starkModel sys T B pre := by
+  obtain ⟨w, ⟨hdeg, hfix, hcons, hlift, hbal⟩, hbase⟩ := h
+  refine ⟨w, ⟨hdeg, hfix, hcons, fun hunit => ?_, hbal⟩, hbase⟩
+  have hrowLe : (oneShardBounds (systemWithMaxLogDegree sys cap) B).lookupRows ≤
+      (oneShardBounds sys B).lookupRows := by
+    unfold oneShardBounds systemWithMaxLogDegree
+    exact List.sum_le_sum fun c _ =>
+      Nat.mul_le_mul_right _ (Nat.pow_le_pow_right two_pos hcapLe)
+  have hbw : balanceWeight (oneShardBounds (systemWithMaxLogDegree sys cap) B)
+      (systemWithMaxLogDegree sys cap) ≤
+      balanceWeight (oneShardBounds sys B) sys := by
+    unfold balanceWeight
+    exact Nat.add_le_add_right
+      (Nat.add_le_add_left (Nat.mul_le_mul_right _ hrowLe) _) _
+  exact (hlift hunit).mono hbw
+
 /-- Pre-adversary honest classical hiding fixed-trace commitment root under `sharedSpongeOracle`:
 the Merkle root of `fixedTreeZk starkModel sys T σ` hashed with `sharedSpongeOracle ... H`. -/
 noncomputable def sharedFixedRootZkH {fslots slots width sw : ℕ}
@@ -1971,6 +2206,306 @@ private theorem rbr_sdoomedTensorMultiJ1FamS_poly [Fintype K]
           (hε msgs.length))
     (starkSpongeMaxSteps B (TwoAdicOps.twoAdicity (F := F)))
 
+omit [DecidableEq F] [DecidableEq EF] in
+private theorem singleShardSoundJ_of_good_and_bal_singleWith {qlog : Stark.Circuit F → ℕ}
+    {InputProof CommitProof : Type}
+    (M : StarkModel F EF K) (sys : System F D_dig) (θ : ℝ)
+    (hplain : ∀ c ∈ sys.circuits, c.LookupsPlain) (h2 : (2 : K) ≠ 0)
+    (htwo : sys.maxLogDegree ≤ TwoAdicOps.twoAdicity (F := F))
+    {com : Compiled.Committed K D_dig} {pre : BatchPreamble F D_dig} {hdr : ShardHeader F D_dig}
+    {proof : Proof F EF D_dig InputProof CommitProof}
+    (hshape : Stark.shapeOkWith qlog sys proof = true)
+    (hact : hdr.active = proof.active) (hst1 : hdr.stage1Commit = proof.stage1Commit)
+    (hlog : hdr.logDegrees = proof.logDegrees)
+    (β γ : EF)
+    (hclaims : (claimsAccumulator β γ hdr.claims).1 = true)
+    (hmsgs : (messagesAccumulator β γ
+      (pre.messages.toList.map fun m => (m.args, m.multiplicity))).1 = true)
+    (hsumZero : M.ext.toModel (messagesAccumulator β γ
+        (pre.messages.toList.map fun m => (m.args, m.multiplicity))).2 +
+      M.ext.toModel (Stark.residual proof) = 0)
+    (hgood : ¬ ShardCFailJ M sys θ com proof.active proof.logDegrees proof.stage1Commit
+      proof.stage2Commit proof.quotientCommit (M.ext.toModel β) (M.ext.toModel γ)
+      (M.ext.toModel (claimsAccumulator β γ hdr.claims).2)
+      (proof.intermediateAccumulators.map M.ext.toModel))
+    (hbal : ∀ U : ShardTuple sys hdr.active w01 K,
+      InShardBall M sys com hdr.active hdr.logDegrees hdr.stage1Commit default default θ w01 U →
+      ¬ Balanced (allTupleItems M sys pre hdr U) →
+      ((balPoly (allTupleItems M sys pre hdr U)).eval (Polynomial.C (M.ext.toModel β))).eval
+        (M.ext.toModel γ) ≠ 0) :
+    SingleShardSoundJ M sys θ com pre hdr proof.stage2Commit proof.quotientCommit
+      (M.ext.toModel β) (M.ext.toModel γ)
+      (M.ext.toModel (claimsAccumulator β γ hdr.claims).2)
+      (proof.intermediateAccumulators.map M.ext.toModel) := by
+  obtain ⟨act, st1, logs, claims⟩ := hdr
+  dsimp only at hact hst1 hlog hclaims hbal ⊢
+  subst hact hst1 hlog
+  unfold ShardCFailJ at hgood
+  push Not at hgood
+  obtain ⟨V, hVball, hVok⟩ := hgood
+  refine ⟨V, hVball, hVok, ?_⟩
+  set U := projShard01 sys V
+  have hUball0 : InShardBall M sys com proof.active proof.logDegrees proof.stage1Commit
+      proof.stage2Commit proof.quotientCommit θ w01 U :=
+    inShardBall_projShardLE (W₁ := w01) (W₂ := w12) (fun c => by unfold w01 w12; omega) hVball
+  have hUball : InShardBall M sys com proof.active proof.logDegrees proof.stage1Commit
+      default default θ w01 U :=
+    (inShardBall01_congr rfl (fun _ _ => rfl)).mp hUball0
+  by_contra hnb
+  obtain ⟨hne, hsum⟩ := of_eval_balPoly_ne_zero (hbal U hUball hnb)
+  have hres := toModel_residual_of_shardTupleWith (qlog := qlog) (M := M) (sys := sys)
+    (hdr := ⟨proof.active, proof.stage1Commit, proof.logDegrees, claims⟩)
+    hplain h2 hshape rfl rfl htwo hclaims V hVok
+    (fun it hit => hne it (by rw [allTupleItems]; exact List.mem_append_left _ hit))
+  have hm : M.ext.toModel (messagesAccumulator β γ
+      (pre.messages.toList.map fun m => (m.args, m.multiplicity))).2 =
+      lookupSum (M.ext.toModel β) (M.ext.toModel γ)
+        (pre.messages.toList.map fun m =>
+          (M.base.toModel m.multiplicity, m.args.toList.map M.base.toModel)) :=
+    (messagesAccumulator_model M _ _ _ hmsgs).2.trans (congrArg _ List.map_map)
+  refine hsum ?_
+  rw [allTupleItems, lookupSum_append, ← hres, ← hm, add_comm]
+  exact hsumZero
+
+private theorem single_witness_of_goodLog_and_outcome_withCap
+    (s₀ : D_dig) (M : StarkModel F EF K) (sys : System F D_dig) (cap : ℕ)
+    (hcap : 0 < sys.fri.maxLogArity)
+    (θ : ℝ) (B : Bounds)
+    (hplain : ∀ c ∈ sys.circuits, c.LookupsPlain) (h2 : (2 : K) ≠ 0)
+    (hfixed : sys.FixedOk) (hheightOk : (systemWithMaxLogDegree sys cap).HeightOk)
+    (htwo : cap + sys.fri.logBlowup ≤ TwoAdicOps.twoAdicity (F := F))
+    (hshards : 1 ≤ B.shards) {N : ℕ} (hN : BoundsLE (systemWithMaxLogDegree sys cap) B N)
+    (hcast : ∀ a b : ℕ, a ≤ N → b ≤ N → (a : K) = (b : K) → a = b)
+    (hlb : 1 ≤ sys.fri.logBlowup) (hθρ : (1 / 2 : ℝ) ^ sys.fri.logBlowup < θ)
+    {l' : Log (STAnsSponge F EF D_dig K fslots slots width)}
+    (hgood : GoodLogSponge
+      (sdoomedTensorMultiJ1LWith (qlog := fun _ => 0) M (systemWithMaxLogDegree sys cap)
+        hcap (singleVariant (systemWithMaxLogDegree sys cap) B) θ B)
+      s₀ (starkSpongeMaxSteps B (TwoAdicOps.twoAdicity (F := F))) l')
+    {fH fD : ∀ x, STAnsSponge F EF D_dig K fslots slots width x}
+    (hfD : ∀ x y, l'.dlookup x = some y → fD x = y)
+    (a : SAttemptPruned F EF D_dig)
+    {l₀ l_ver : Log (STAnsSponge F EF D_dig K fslots slots width)}
+    {b : Bool}
+    (hout_ver : Outcome (shardCompTensorMultiPrunedSponge s₀ M sys hcap B a.proof
+      (firstMessage sys a.proof a.claims) []) l₀ b l_ver)
+    (hlH : ∀ q v, l_ver.dlookup q = some v → fH q = v)
+    (hlD : ∀ q v, l_ver.dlookup q = some v → l'.dlookup q = some v)
+    (haccH : verifyTensorMultiArityPrunedSpongeAccepts s₀ M sys fH a = true)
+    (hdegCap : ∀ d ∈ a.proof.logDegrees, d ≤ cap)
+    (hcov : CoveredPruned B a) :
+    let sysCap := systemWithMaxLogDegree sys cap
+    PreOk sysCap B a.preamble ∧
+      Stark.shapeOkWith (fun _ => 0) sysCap a.proof = true ∧
+      ∃ (β γ acc0 : K) (accs : Array K),
+        SingleShardSoundJ M sysCap θ (M.baseRows (spongeCommittedRow l'))
+          a.preamble ⟨a.proof.active, a.proof.stage1Commit, a.proof.logDegrees, a.claims⟩
+          a.proof.stage2Commit a.proof.quotientCommit β γ acc0 accs := by
+  set sysCap := systemWithMaxLogDegree sys cap
+  have hlD_fD : ∀ q v, l_ver.dlookup q = some v → fD q = v := fun q v hqv =>
+    hfD q v (hlD q v hqv)
+  set fFSH := spongeToFS s₀ fH
+  set fFSD := spongeToFS s₀ fD
+  set m0 := firstMessage sys a.proof a.claims
+  have haccH' := haccH
+  simp only [verifyTensorMultiArityPrunedSpongeAccepts, verifyTensorMultiArityPrunedAccepts,
+    Stark.verifyTensorMultiArity, Bool.and_eq_true] at haccH'
+  obtain ⟨⟨hshape_orig, hres⟩, hclaimsH, hcheckH⟩ := haccH'
+  have hshape_weak : Stark.shapeOkWith (fun _ => 0) sysCap a.proof = true :=
+    shapeOkWeak_withMaxLogDegree_of_shapeOk hshape_orig hdegCap
+  set next0 := nextMsgTensorMulti (fslots := fslots) (slots := slots) (width := width)
+    M sys (a.proof.withPaths #[] #[]) m0 []
+  set msH := fun j => next0 j (fsTranscriptA fFSH next0 j)
+  have a0H : UAtTensor msH ((uChallengerTensor fFSH M.toFieldModel).observeAll
+      UStateTensor.init m0) 0 m0 false 0 0 :=
+    UAtTensor.init.observeAll fFSH M.toFieldModel m0
+  have hβ0H := (UAtTensor.sampleExt_zero fFSH M.toFieldModel a0H).1
+  obtain ⟨_, hγH, hsH⟩ := lookupChallenges_ufreeTensor M fFSH m0 (ms := msH) rfl
+    (congrArg (fun x => [Observation.ext x]) hβ0H.symm)
+  obtain ⟨htwo_p, inPaths, comPaths, hrestRunH, hcheckUnpH⟩ :=
+    unprune_of_checkAfterChallengesTensorMultiArity_pruned M sys hcap fFSH a.proof m0 []
+      hshape_orig _ _ _ _ hγH hsH hcheckH
+  let proof := a.proof.withPaths inPaths comPaths
+  have hnextEq : nextMsgTensorMulti (fslots := fslots) (slots := slots) (width := width)
+      M sys proof m0 [] = next0 := by
+    funext j t; rcases j with _ | _ | _ | _ | _ | _ <;> rfl
+  unfold shardCompTensorMultiPrunedSponge at hout_ver
+  rw [dite_eq_left htwo_p, outcome_bind] at hout_ver
+  obtain ⟨optD, l_d, hder_v, hrest1⟩ := hout_ver
+  have hm0_dig : (digestsIn m0).length ≤ B.shards + 1 :=
+    digestsIn_firstMessage_le (EF := EF) sys B hshards a.proof a.claims
+  cases optD with
+  | none =>
+    obtain ⟨_, rfl⟩ := outcome_pure.mp hrest1
+    exact absurd (outcome_deriveSpongeA_ne_none fH hder_v hlH
+      (fun j _ => digestsIn_nextMsgTensorMulti_le M sys B _ m0 [] hm0_dig
+        (fun _ ho => absurd ho List.not_mem_nil) j _)) False.elim
+  | some p =>
+    rcases p with ⟨sc, t⟩
+    rw [outcome_bind] at hrest1
+    obtain ⟨optR, l_r, hrestOut, hver_v⟩ := hrest1
+    have hfl_d_H : ∀ x y, l_d.dlookup x = some y → fH x = y := fun x y hxy =>
+      hlH x y (dlookup_of_prefix hxy (hrestOut.prefix.trans hver_v.prefix))
+    have hfl_d_D : ∀ x y, l_d.dlookup x = some y → fD x = y := fun x y hxy =>
+      hlD_fD x y (dlookup_of_prefix hxy (hrestOut.prefix.trans hver_v.prefix))
+    have hfl_r_H : ∀ x y, l_r.dlookup x = some y → fH x = y := fun x y hxy =>
+      hlH x y (dlookup_of_prefix hxy hver_v.prefix)
+    have hrounds_le : (scheduleOfShape sys.fri
+        (starkShape sys M.extData.d a.proof.active a.proof.logDegrees)).length ≤
+        TwoAdicOps.twoAdicity (F := F) := by
+      have hP := (modelParamsMulti M.toFieldModel sys.fri _ _
+        (M.wellFormed sys.fri _ htwo_p) (scheduleOfShape_pos hcap)
+        (scheduleOfShape_sum_le hcap)).rounds_le
+      exact hP.trans htwo_p
+    have hr_le : deriveSpongeQueries (starkSpongeDigCap B)
+        (4 + ((scheduleOfShape sys.fri
+          (starkShape sys M.extData.d a.proof.active a.proof.logDegrees)).length + 2)) ≤
+        starkSpongeMaxSteps B (TwoAdicOps.twoAdicity (F := F)) :=
+      deriveSpongeQueries_mono _ (by omega)
+    have htl₁ := (outcome_deriveSpongeA (l_fin := l_d)
+      (r := starkSpongeMaxSteps B (TwoAdicOps.twoAdicity (F := F)))
+      fH hder_v hfl_d_H hr_le).2.2.1
+    have htl₂ := (outcome_deriveSpongeA (l_fin := l_d)
+      (r := starkSpongeMaxSteps B (TwoAdicOps.twoAdicity (F := F)))
+      fD hder_v hfl_d_D hr_le).2.2.1
+    have hoptEq : optR = some (inPaths, comPaths) := by
+      have h1 := hrestOut.run_eq hfl_r_H
+      rw [run_restoreShardPathsMultiHashM s₀ M sys hcap fH a.proof htwo_p t, htl₁] at h1
+      exact h1.symm.trans hrestRunH
+    subst hoptEq
+    have hverEq := by
+      have h1 := hver_v.run_eq hlH
+      have h2 := hver_v.run_eq hlD_fD
+      rw [CertiFri.Sponge.run_mapHashToSponge] at h1 h2
+      exact h1.trans h2.symm
+    obtain ⟨hlc_eq, hcheckUnpD⟩ :=
+      checkAfterChallenges_unpruned_congr_single s₀ M sys hcap a.proof inPaths comPaths m0
+        hshape_orig htwo_p t htl₁ htl₂ hverEq _ hcheckUnpH
+    have hclaimsD : (claimsAccumulator
+        (lookupChallenges (uChallengerTensor fFSD M.toFieldModel)
+          ((uChallengerTensor fFSD M.toFieldModel).observeAll UStateTensor.init m0)).1
+        (lookupChallenges (uChallengerTensor fFSD M.toFieldModel)
+          ((uChallengerTensor fFSD M.toFieldModel).observeAll UStateTensor.init m0)).2.1
+        a.claims).1 = true := by
+      rw [← hlc_eq]; exact hclaimsH
+    have hcheckUnpD' : checkAfterChallengesTensorMultiArity
+        (merkleMmcs (inputHasher M.toFieldModel (hasherOf fFSD)))
+        (merkleMmcs (friHasher M.toFieldModel (hasherOf fFSD)))
+        (uChallengerTensor fFSD M.toFieldModel) sysCap proof
+        (lookupChallenges (uChallengerTensor fFSD M.toFieldModel)
+          ((uChallengerTensor fFSD M.toFieldModel).observeAll UStateTensor.init m0)).2.2
+        (lookupChallenges (uChallengerTensor fFSD M.toFieldModel)
+          ((uChallengerTensor fFSD M.toFieldModel).observeAll UStateTensor.init m0)).1
+        (lookupChallenges (uChallengerTensor fFSD M.toFieldModel)
+          ((uChallengerTensor fFSD M.toFieldModel).observeAll UStateTensor.init m0)).2.1
+        (claimsAccumulator
+          (lookupChallenges (uChallengerTensor fFSD M.toFieldModel)
+            ((uChallengerTensor fFSD M.toFieldModel).observeAll UStateTensor.init m0)).1
+          (lookupChallenges (uChallengerTensor fFSD M.toFieldModel)
+            ((uChallengerTensor fFSD M.toFieldModel).observeAll UStateTensor.init m0)).2.1
+          a.claims).2 = true := by
+      dsimp only [sysCap]
+      rw [← hlc_eq] at hcheckUnpD ⊢
+      exact hcheckUnpD
+    have hder : Outcome (deriveSpongeA s₀
+        (nextMsgTensorMulti M sysCap proof m0 []) (starkSpongeDigCap B) _)
+        l' (some (sc, t)) l' := by
+      dsimp only [sysCap]
+      rw [nextMsgTensorMulti_systemWithMaxLogDegree, hnextEq]
+      exact outcome_of_dlookup_subset hder_v fun q v hqv =>
+        hlD q v (dlookup_of_prefix hqv (hrestOut.prefix.trans hver_v.prefix))
+    have hver : Outcome (mapHashToSponge _) l' b l' :=
+      outcome_of_dlookup_subset hver_v fun q v hqv => hlD q v hqv
+    have hhdr := headerOk_of_shapeOkSWith (qlog := fun _ => 0) sysCap B hshape_weak
+      hcov.claims hcov.claim_len
+    have hdec : (singleVariant (EF := EF) sysCap B).dec0 m0 = some a.preamble := by
+      dsimp only [m0, sysCap]
+      rw [← firstMessage_systemWithMaxLogDegree sys cap a.proof a.claims, firstMessage_eq]
+      exact singleVariant_dec0 M.base hN hcast hhdr
+    have hpre : PreOk sysCap B a.preamble :=
+      ⟨hshards, fun h hh => by rwa [List.mem_singleton.mp (Array.mem_toList_iff.mpr hh)],
+        Nat.zero_le _, fun m hm => absurd hm (Array.not_mem_empty m)⟩
+    have hdigs : digestsIn m0 =
+        (match sysCap.preprocessedCommit with | some c => [c] | none => []) ++
+          [a.proof.stage1Commit] := by
+      dsimp only [m0, sysCap]
+      rw [← firstMessage_systemWithMaxLogDegree sys cap a.proof a.claims]
+      have h := digestsIn_firstMessage_eq (EF := EF) (systemWithMaxLogDegree sys cap) a.proof a.claims
+      cases hc : sys.preprocessedCommit <;>
+        simpa [Option.toList, systemWithMaxLogDegree, hc] using h
+    set next := nextMsgTensorMulti (fslots := fslots) (slots := slots) (width := width)
+      M sysCap proof m0 []
+    set ms := fun j => next j (fsTranscriptA fFSD next j)
+    have a0 : UAtTensor ms ((uChallengerTensor fFSD M.toFieldModel).observeAll
+        UStateTensor.init m0) 0 m0 false 0 0 :=
+      UAtTensor.init.observeAll fFSD M.toFieldModel _
+    have hβ0 := (UAtTensor.sampleExt_zero fFSD M.toFieldModel a0).1
+    obtain ⟨hβ, hγ, hs⟩ := lookupChallenges_ufreeTensor M fFSD m0 (ms := ms) rfl
+      (congrArg (fun x => [Observation.ext x]) hβ0.symm)
+    obtain ⟨hgoodC, hbal⟩ := shard_goodTensorMultiSpongeJ1_of_derive_verifyWith
+      (qlog := fun _ => 0) s₀ M sysCap hcap
+      θ B (singleVariant sysCap B) hfixed hheightOk hlb hθρ hgood hfD proof m0 []
+      (fun _ ho => absurd ho List.not_mem_nil) htwo_p hder (List.prefix_refl l') hver
+      (List.prefix_refl l') hdec hpre
+      (hdr := ⟨a.proof.active, a.proof.stage1Commit, a.proof.logDegrees, a.claims⟩)
+      rfl rfl rfl rfl
+      (by rw [hdigs]; exact List.mem_append_right _ List.mem_cons_self)
+      (fun c hc => by rw [hdigs, hc]; exact List.mem_append_left _ List.mem_cons_self)
+      hshape_weak _ _ _ _ hβ hγ hs rfl hcheckUnpD'
+    set lu := lookupOfTensorPruned M sysCap fFSD a
+    have hsumZero : M.ext.toModel (messagesAccumulator lu.1 lu.2
+        (a.preamble.messages.toList.map fun m => (m.args, m.multiplicity))).2 +
+        M.ext.toModel (Stark.residual a.proof) = 0 := by
+      have hmsg0 : (messagesAccumulator lu.1 lu.2
+          (a.preamble.messages.toList.map fun m => (m.args, m.multiplicity))).2 = 0 := rfl
+      rw [hmsg0, M.ext.map_zero, zero_add]
+      exact ((M.ext.beq_iff _ _).mp hres).trans M.ext.map_zero
+    refine ⟨hpre, hshape_weak, M.ext.toModel lu.1, M.ext.toModel lu.2,
+      M.ext.toModel (claimsAccumulator lu.1 lu.2 a.claims).2,
+      a.proof.intermediateAccumulators.map M.ext.toModel, ?_⟩
+    exact singleShardSoundJ_of_good_and_bal_singleWith (qlog := fun _ => 0) M sysCap θ
+      hplain h2 (by change cap ≤ TwoAdicOps.twoAdicity (F := F); omega) hshape_weak rfl rfl rfl
+      lu.1 lu.2 hclaimsD rfl hsumZero hgoodC (hbal rfl)
+
+omit [DecidableEq F] [DecidableEq EF] in
+private theorem rbr_sdoomedTensorMultiJ1FamSWith_poly {qlog : Stark.Circuit F → ℕ} [Fintype K]
+    (M : StarkModel F EF K) (sys : System F D_dig) (hcap : 0 < sys.fri.maxLogArity)
+    (θ : ℝ) (B : Bounds)
+    (hheightOk : sys.HeightOk)
+    (htwo : sys.maxLogDegree + sys.fri.logBlowup ≤ TwoAdicOps.twoAdicity (F := F))
+    (hθ0 : 0 < θ) (hθ1 : θ ≤ 1)
+    (hgap : (1 / 2 : ℝ) ^ sys.fri.logBlowup < θ ^ 2) {L : ℕ}
+    (hL : (θ - (1 / 2 : ℝ) ^ sys.fri.logBlowup) / (θ ^ 2 - (1 / 2 : ℝ) ^ sys.fri.logBlowup) <
+      L + 1)
+    {εpcs εmax : ℝ} (hεpcs : 0 ≤ εpcs) (h0 : 0 ≤ εmax)
+    (hfslots : fslotsBound sys M.extData.d ≤ fslots)
+    (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : TwoAdicOps.twoAdicity (F := F) ≤ width)
+    (hpcs : ∀ (d : D_dig) (v : ShardView F EF D_dig K)
+      (hs : SupportedJ M (sys.withFixedCommit d) v),
+      RbrSound ((hs.sup.paramsMulti hcap).rounds + 2)
+        (grindDoomed (powBitsMulti sys.fri
+            (scheduleOfShape sys.fri (v.shape M (sys.withFixedCommit d))))
+          (PcsRbr.doomedTensorMultiJoint (hs.sup.paramsMulti hcap).ldt
+            (hs.sup.paramsMulti hcap).shift
+            (starkTensorCoordMulti M (sys.withFixedCommit d) hs.sup hcap) θ
+            (hs.sup.paramsMulti hcap).queries))
+        fun _ => εpcs)
+    (hε : ∀ i, roundErrJ1 M sys B L εpcs i ≤ εmax) :
+    RbrSound (starkSpongeMaxSteps B (TwoAdicOps.twoAdicity (F := F)))
+      (collapseDoomed (doomedAll (sdoomedTensorMultiJ1FamSWith (qlog := qlog)
+        (fslots := fslots) (slots := slots) (width := width) M sys hcap θ B)))
+      (fun _ => εmax) :=
+  rbrSound_collapseDoomed h0
+    (hstep_doomedAll (keyedFamily_sdoomedTensorMultiJ1FamSWith (qlog := qlog)
+      (fslots := fslots) (slots := slots) (width := width) (EF := EF) M sys hcap θ B) h0
+      fun d msgs _ hlen hd m =>
+        (fractionLE_sdoomedTensorMultiJ1LWith (qlog := qlog) (sys := sys.withFixedCommit d)
+          hheightOk htwo hεpcs hθ0 hθ1 hgap hL hfslots hslots hcommit hquery hwidth (hpcs d)
+          hlen m hd).mono_right (hε msgs.length))
+    (starkSpongeMaxSteps B (TwoAdicOps.twoAdicity (F := F)))
+
 end SingleWitnessAndRbr
 
 section TransparentOuterDomEngine
@@ -2634,50 +3169,501 @@ theorem outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared
       simp [proj, hne]
     rw [h0, mul_zero]; positivity
 
-/-- **Tightened `64.0b` shape witness for transparent 1-shard `OuterCompact` (`balanced` `≤ 22`,
-`fast` `≤ 24`, or `ultraZk` `≤ 19`)** bundling the exact 133-bit numeric inequalities required by
-CertiFRI's `GoldilocksExt3QromCompact`. -/
+/-- **Runtime-capped dominating-domain multi-keygen Standard-QRO soundness for transparent 1-shard
+proofs (`sysCap := systemWithMaxLogDegree sys cap`)**: works on ANY decoded wire system `sys`
+(e.g. `sys.maxLogDegree = 27` from `Key.toSystem`), discharging the 133-bit Johnson PCS RBR bounds
+from the runtime active-trace cap `∀ ld ∈ att.proof.logDegrees, ld ≤ cap` rather than a static
+contradictory `sys.maxLogDegree ≤ cap` hypothesis. -/
+theorem stdQro_verifySingleMulti_fixedKeygenFieldBase_dom_aux_withCap
+    {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (s₀ : Digest) (sys : System Goldilocks Digest) (cap : ℕ) (hcapLe : cap ≤ sys.maxLogDegree)
+    (T : FixedTrace Goldilocks)
+    (hcap : 0 < sys.fri.maxLogArity) (θ : ℝ) (B : BatchBounds)
+    (hstepMax : starkSpongeMaxSteps B.toBounds 32 ≤ stepMax)
+    (hchunkMax : singleSpongeChunkMax sys B.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : pinnedSpongeRowMax sys 3 3 ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_all : ℕ) (hNT_all : keygenComp.QueryBound NT_all)
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) = sharedFixedRootH s₀ sys T stepMax chunkMax rowMax H)
+    (hplain : ∀ c ∈ sys.circuits, c.LookupsPlain)
+    (hfixed : sys.FixedOk) (hheightOk : (systemWithMaxLogDegree sys cap).HeightOk)
+    (htwo : cap + sys.fri.logBlowup ≤ 32)
+    (hshards : 1 ≤ B.shards) {N : ℕ}
+    (hN : BoundsLE (systemWithMaxLogDegree sys cap) B.toBounds N) (hNp : N < Goldilocks.order)
+    (hlb : 1 ≤ sys.fri.logBlowup) (hθ0 : 0 < θ) (hθ1 : θ ≤ 1)
+    (hgap : (1 / 2 : ℝ) ^ sys.fri.logBlowup < θ ^ 2) {L : ℕ}
+    (hL : (θ - (1 / 2 : ℝ) ^ sys.fri.logBlowup) / (θ ^ 2 - (1 / 2 : ℝ) ^ sys.fri.logBlowup) <
+      L + 1)
+    {εpcs εmax : ℝ} (hεpcs : 0 ≤ εpcs) (h0 : 0 ≤ εmax)
+    (hfslots : fslotsBound sys 3 ≤ fslots)
+    (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    (hpcs : ∀ (d : Digest) (v : ShardView Goldilocks GoldilocksExt3 Digest Fp3Model)
+      (hs : SupportedJ starkModel ((systemWithMaxLogDegree sys cap).withFixedCommit d) v),
+      RbrSound ((hs.sup.paramsMulti hcap).rounds + 2)
+        (grindDoomed (powBitsMulti sys.fri
+            (scheduleOfShape sys.fri
+              (v.shape starkModel ((systemWithMaxLogDegree sys cap).withFixedCommit d))))
+          (PcsRbr.doomedTensorMultiJoint (hs.sup.paramsMulti hcap).ldt
+            (hs.sup.paramsMulti hcap).shift
+            (starkTensorCoordMulti starkModel
+              ((systemWithMaxLogDegree sys cap).withFixedCommit d) hs.sup hcap) θ
+            (hs.sup.paramsMulti hcap).queries))
+        fun _ => εpcs)
+    (hε : ∀ i, roundErrJ1 starkModel (systemWithMaxLogDegree sys cap) B.toBounds L εpcs i ≤ εmax)
+    (hT : fixedTraceOk sys T = true)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout k, IsUnitary (advU dout k))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    (Q Nv : ℕ)
+    (hNv : shardQueriesPrunedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      SAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        let d := projD dout
+        verifyTensorMultiArityPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d)
+          (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true ∧
+        (∀ ld ∈ (attempt dout a).proof.logDegrees, ld ≤ cap) ∧
+        CoveredPruned B.toBounds (attempt dout a) ∧
+        ¬ OneShardStatementHoldsFieldBase starkModel sys T B (attempt dout a).preamble)] :
+    let NT := fixedRootQueries starkModel sys T
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          let d := projD dout
+          verifyTensorMultiArityPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d)
+            (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true ∧
+          (∀ ld ∈ (attempt dout a).proof.logDegrees, ld ≤ cap) ∧
+          CoveredPruned B.toBounds (attempt dout a) ∧
+          ¬ OneShardStatementHoldsFieldBase starkModel sys T B (attempt dout a).preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      32 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 2 * εmax +
+        96 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 +
+        2 * ((Nv + NT : ℕ) : ℝ) / (Fintype.card (PinnedSpongeAns fslots slots width) : ℝ) := by
+  classical
+  intro NT
+  set sysCap := systemWithMaxLogDegree sys cap
+  set stepOwn := starkSpongeMaxSteps B.toBounds 32
+  let bridge := concreteSpongeBridge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+    stepMax chunkMax rowMax
+  let encQuery := concreteEncQuery Goldilocks GoldilocksExt3 Digest Fp3Model
+    stepMax chunkMax rowMax
+  let rootCompSponge : OracleComp
+      (STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width) Digest :=
+    merkleRootComp spongeIface (fixedMats starkModel sys T)
+  let verCompSponge : D_out →
+      (SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux)) →
+      OracleComp (STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width) Bool :=
+    fun dout a =>
+      rootCompSponge.bind fun _ =>
+        shardCompTensorMultiPrunedSponge s₀ starkModel (sys.withFixedCommit (projD dout)) hcap
+          B.toBounds (attempt dout a).proof
+          (firstMessage (sys.withFixedCommit (projD dout))
+            (attempt dout a).proof (attempt dout a).claims) []
+  let verComp : D_out →
+      (SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux)) →
+      OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+        PinnedSpongeAns fslots slots width) Bool :=
+    fun dout a => bridge.compileComp encQuery (verCompSponge dout a)
+  have hVerQb : ∀ dout a, (verComp dout a).QueryBound (Nv + NT) := fun dout a => by
+    have h1 : rootCompSponge.QueryBound NT := queryBound_merkleRootComp spongeIface _
+    have h2 : (shardCompTensorMultiPrunedSponge (fslots := fslots) (slots := slots) (width := width)
+        s₀ starkModel (sys.withFixedCommit (projD dout)) hcap B.toBounds (attempt dout a).proof
+        (firstMessage (sys.withFixedCommit (projD dout))
+          (attempt dout a).proof (attempt dout a).claims) []).QueryBound Nv :=
+      (queryBound_shardCompTensorMultiPrunedSponge s₀ starkModel
+        (sys.withFixedCommit (projD dout)) hcap B.toBounds _ _ _).mono hNv
+    exact queryBound_compileComp bridge encQuery ((h1.bind fun _ => h2).mono (by omega))
+  have hθρ : (1 / 2 : ℝ) ^ sys.fri.logBlowup < θ :=
+    hgap.trans_le (pow_le_of_le_one hθ0.le hθ1 two_ne_zero)
+  have hθ : 1 < θ * 2 ^ sys.fri.logBlowup := by
+    have h1 : (1 / 2 : ℝ) ^ sys.fri.logBlowup * 2 ^ sys.fri.logBlowup = 1 := by
+      rw [← mul_pow]; norm_num
+    have h2pos : (0 : ℝ) < 2 ^ sys.fri.logBlowup := by positivity
+    nlinarith
+  have hNonemptyX : Nonempty (SharedSpongeQuery stepMax chunkMax rowMax) := by
+    by_contra h
+    have hemp : (Finset.univ : Finset (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))) = ∅ := by
+      ext ⟨x, _⟩; exact False.elim (h ⟨x⟩)
+    unfold IsUnitState sqNorm at hψ0
+    rw [hemp, Finset.sum_empty] at hψ0; norm_num at hψ0
+  let x0 : SharedSpongeQuery stepMax chunkMax rowMax := Classical.arbitrary _
+  have hkeyed := keyedFamily_sdoomedTensorMultiJ1FamSWith (qlog := fun _ => 0)
+    (fslots := fslots) (slots := slots) (width := width) (EF := GoldilocksExt3)
+    starkModel sysCap hcap θ B.toBounds
+  let doomedFam := sdoomedTensorMultiJ1FamSWith (qlog := fun _ => 0)
+    (fslots := fslots) (slots := slots) (width := width)
+    starkModel sysCap hcap θ B.toBounds
+  let BadDB : (SharedSpongeQuery stepMax chunkMax rowMax →
+      Option (PinnedSpongeAns fslots slots width)) → Prop :=
+    DbHasSpongeBad bridge s₀ stepOwn (collapseDoomed (doomedAll doomedFam))
+  have hrbr : RbrSound stepOwn (collapseDoomed (doomedAll doomedFam)) (fun _ => εmax) :=
+    rbr_sdoomedTensorMultiJ1FamSWith_poly (qlog := fun _ => 0) starkModel sysCap hcap θ B.toBounds
+      hheightOk htwo hθ0 hθ1 hgap hL hεpcs h0 hfslots hslots hcommit hquery hwidth hpcs hε
+  have hcardD : (Fintype.card Digest : ℝ) = (2 : ℝ) ^ 256 := by
+    rw [CertiFri.P3.card_digest]; norm_num
+  have hBad : ∀ (W_co : Type) [Fintype W_co]
+      (alg : QQueryAlgorithm
+        (SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_co))
+        (SharedSpongeQuery stepMax chunkMax rowMax) (PinnedSpongeAns fslots slots width)),
+      (∀ k, alg.oracleU k = compressedOracle (permOracleV pinnedOpY)) →
+      measProb (fun s => BadDB s.2) (runAlg alg (NT_all + Q + (Nv + NT))) ≤
+        32 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 2 * εmax +
+          96 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 := by
+    intro W_co _ alg halg
+    have hco := compressed_oracle_sponge_bad_bound bridge
+      (concreteSpongeBridge_hObs Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+        stepMax chunkMax rowMax)
+      (concreteSpongeBridge_hExtract Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+        stepMax chunkMax rowMax)
+      (s₀ := s₀) hrbr (fun _ _ => le_rfl) h0 (isUnitary_permOracleV pinnedOpY) alg halg
+      (NT_all + Q + (Nv + NT))
+    rw [hcardD] at hco
+    have hq_eq : NT_all + Q + (Nv + NT) = Q + Nv + NT + NT_all := by omega
+    rw [← hq_eq]; exact hco
+  have hImp : ∀ (dout : D_out)
+      (a : SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux))
+      (H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width)
+      (D : SharedSpongeQuery stepMax chunkMax rowMax → Option (PinnedSpongeAns fslots slots width))
+      (trX : Fin (Nv + NT) → Option (SharedSpongeQuery stepMax chunkMax rowMax))
+      (trY : Fin (Nv + NT) → PinnedSpongeAns fslots slots width),
+      dout = keygenComp.run H →
+      (verifyTensorMultiArityPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit (projD dout))
+          (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true ∧
+        (∀ ld ∈ (attempt dout a).proof.logDegrees, ld ≤ cap) ∧
+        CoveredPruned B.toBounds (attempt dout a) ∧
+        ¬ OneShardStatementHoldsFieldBase starkModel sys T B (attempt dout a).preamble) →
+      (∀ k : Fin (Nv + NT), trX k = nextQueryAt (trYFun pinnedY0 trY) k.val (verComp dout a)) →
+      (∀ (k : Fin (Nv + NT)) (x : SharedSpongeQuery stepMax chunkMax rowMax),
+        trX k = some x → H x = trY k) →
+      (∀ (k : Fin (Nv + NT)) (x : SharedSpongeQuery stepMax chunkMax rowMax),
+        trX k = some x → D x = some (trY k)) →
+      BadDB D := by
+    intro dout a H D trX trY hd_eq ⟨haccH, hdegCap, hcov, hnot⟩ hTrNext hTrH hRec
+    by_contra hnotBad
+    set d := projD dout
+    set sys' := sys.withFixedCommit d
+    set sysCap' := sysCap.withFixedCommit d
+    set sa := attempt dout a
+    have hStep : ∀ k < Nv + NT, ∀ x,
+        nextQueryAt (trYFun pinnedY0 trY) k (verComp dout a) = some x →
+        trYFun pinnedY0 trY k = H x := by
+      intro k hk x hq
+      simp only [trYFun, hk, ↓reduceDIte]
+      exact (hTrH ⟨k, hk⟩ x (by rw [hTrNext ⟨k, hk⟩]; exact hq)).symm
+    obtain ⟨lX, houtX, hlX_H, hXTr⟩ :=
+      exists_outcome_of_verTrace (hVerQb dout a) H (trYFun pinnedY0 trY) hStep
+    have hlX_D : ∀ x y, lX.dlookup x = some y → D x = some y := by
+      intro x y hxy
+      obtain ⟨k, hk, hqk, hyk⟩ := hXTr x y hxy
+      have htx : trX ⟨k, hk⟩ = some x := by rw [hTrNext ⟨k, hk⟩]; exact hqk
+      have hy : trY ⟨k, hk⟩ = y := by simpa [trYFun, hk] using hyk
+      rw [← hy]
+      exact hRec ⟨k, hk⟩ x htx
+    have hdom_root : CompInDomain encQuery rootCompSponge
+        (sharedSpongeOracle stepMax chunkMax rowMax H) :=
+      compInDomain_merkleRootComp_fixedMats starkModel sys T 3
+        ((Nat.le_max_left _ _).trans hrowMax) _
+    have hdom_sh : CompInDomain encQuery
+        (shardCompTensorMultiPrunedSponge s₀ starkModel sys' hcap B.toBounds sa.proof
+          (firstMessage sys' sa.proof sa.claims) [])
+        (sharedSpongeOracle stepMax chunkMax rowMax H) :=
+      compInDomain_concreteEncQuery_mono_shipped hstepMax hchunkMax hrowMax
+        (compInDomain_shardCompMultiSingle_of_accepts s₀ starkModel sys' hcap B.toBounds
+          (sharedSpongeOracle stepMax chunkMax rowMax H) sa haccH hcov)
+    have hdom : CompInDomain encQuery (verCompSponge dout a)
+        (sharedSpongeOracle stepMax chunkMax rowMax H) := by
+      dsimp only [verCompSponge]
+      rw [compInDomain_bind]
+      exact ⟨hdom_root, hdom_sh⟩
+    obtain ⟨l_ver, hout_ver, hlH_all, hlD_all⟩ :=
+      outcome_of_compileComp_recorded bridge encQuery
+        (concreteSpongeBridge_hEnc Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+          stepMax chunkMax rowMax)
+        (concreteSpongeBridge_hObsSome Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+          stepMax chunkMax rowMax)
+        houtX hlX_H hlX_D hdom
+    obtain ⟨r_out, l_root, hroot_ver, hsh_ver⟩ := outcome_bind.mp hout_ver
+    have hr_eq_d : r_out = d := by
+      have hr1 := hroot_ver.run_eq fun q v hqv =>
+        hlH_all q v (dlookup_of_prefix hqv hsh_ver.prefix)
+      rw [run_merkleRootComp_eq] at hr1
+      have hdg : d = sharedFixedRootH s₀ sys T stepMax chunkMax rowMax H := by
+        dsimp only [d]; rw [hd_eq]; exact hkg_proj H
+      rw [hdg, sharedFixedRootH, root_inputHasher_fixedMatsF]
+      exact hr1.symm
+    obtain ⟨l', _, hlu, _, hgood⟩ :=
+      goodLogSponge_of_not_dbBad bridge (doomedAll doomedFam) s₀ stepOwn D hnotBad
+    have hlD : ∀ q v, l_ver.dlookup q = some v → l'.dlookup q = some v := fun q v hqv => by
+      rw [hlu q]; exact hlD_all q v hqv
+    let f_D : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q :=
+      fun q => ((bridge.dbLog D).dlookup q).getD
+        (sharedSpongeOracle stepMax chunkMax rowMax H q)
+    have hfD : ∀ q v, l'.dlookup q = some v → f_D q = v := fun q v h => by
+      simp [f_D, ← hlu q, h]
+    have hrootD : Outcome rootCompSponge l' r_out l' :=
+      outcome_of_dlookup_subset hroot_ver fun q v hqv =>
+        hlD q v (dlookup_of_prefix hqv hsh_ver.prefix)
+    have hknown : TreeKnown l' d (fixedMats starkModel sysCap' T) :=
+      hr_eq_d ▸ outcome_spongeMerkleRoot hrootD
+    have hl_nocol : ¬ LogCollision spongeHashObs l' :=
+      not_logCollision_sponge_of_not_jointHit hgood.2
+    have hgood_d : GoodLogSponge (doomedFam d) s₀ stepOwn l' :=
+      goodLogSponge_of_doomedAll hkeyed hgood d
+    have hN' : BoundsLE sysCap' B.toBounds N :=
+      ⟨hN.circuits, hN.logDegree, hN.shards, hN.claims, hN.messages, hN.len⟩
+    obtain ⟨hpre', hshape_weak, β, γ, acc0, accs, V, hVball, hVok, hVbal⟩ :=
+      single_witness_of_goodLog_and_outcome_withCap s₀ starkModel sys' cap hcap θ B.toBounds hplain
+        Fp3Model.two_ne_zero hfixed hheightOk htwo hshards hN' (Fp3Model.natCast_inj_le hNp)
+        hlb hθρ hgood_d hfD sa hsh_ver hlH_all hlD haccH hdegCap hcov
+    have hhdr1 : sa.preamble.headers =
+        #[⟨sa.proof.active, sa.proof.stage1Commit, sa.proof.logDegrees, sa.claims⟩] := rfl
+    have hok' : HeaderOk sysCap' B.toBounds
+        ⟨sa.proof.active, sa.proof.stage1Commit, sa.proof.logDegrees, sa.claims⟩ :=
+      hpre'.header _ (by rw [hhdr1]; simp)
+    have hpre : PreOk sysCap B.toBounds sa.preamble :=
+      ⟨hpre'.shards, fun h hh => ⟨(hpre'.header h hh).active, (hpre'.header h hh).logDegrees,
+        (hpre'.header h hh).logDegree_le, (hpre'.header h hh).claims,
+        (hpre'.header h hh).claim_len⟩, hpre'.messages, hpre'.message_len⟩
+    have htwoH : logMaxHeight sysCap'.fri.logBlowup
+        (starkShape sysCap' starkModel.extData.d sa.proof.active sa.proof.logDegrees) ≤ 32 :=
+      (logMaxHeight_le_of_headerOk (M := starkModel) (sys := sysCap') hheightOk hok').trans htwo
+    have hstmtCap : OneShardStatementHoldsFieldBase starkModel sysCap T B sa.preamble :=
+      oneShardStatementHoldsFieldBase_of_witness hpre hhdr1
+        (fun i j => hVball.1 i j)
+        (fun i hfix j hj => inShardBall_fixed_eq_fixedInterp (sys := sysCap') rfl hT hknown
+          hl_nocol (heights_of_shapeOkWith (qlog := fun _ => 0) hshape_weak rfl rfl) htwoH hθ
+          hVball i hfix j hj)
+        hVok hVbal (inShardBall_coeff_mem_base (sys := sysCap') starkModel hVball htwoH hθ)
+    exact hnot (oneShardStatementHoldsFieldBase_of_withMaxLogDegree_le hcapLe hstmtCap)
+  exact stdQro_preKeygen_compressedOracle_bound keygenComp d0 NT_all hNT_all verComp
+    pinnedOpY x0 pinnedY0 concreteOpY_y0 hAdvU hψ0 Q (Nv + NT)
+    (fun dout a H =>
+      verifyTensorMultiArityPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit (projD dout))
+        (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true ∧
+      (∀ ld ∈ (attempt dout a).proof.logDegrees, ld ≤ cap) ∧
+      CoveredPruned B.toBounds (attempt dout a) ∧
+      ¬ OneShardStatementHoldsFieldBase starkModel sys T B (attempt dout a).preamble)
+    BadDB hImp hBad
+
+private theorem outerCompact_fixedKeygenFieldBase_core_withCap
+    {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (P : Profile) (s₀ : Digest) (k : Key) (sys : System Goldilocks Digest)
+    (cap : ℕ) (hcapLe : cap ≤ sys.maxLogDegree) (htwoFull : sys.maxLogDegree ≤ 32)
+    (T : FixedTrace Goldilocks) (θ : ℝ) {d₀ : Digest}
+    (hstepMax : starkSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
+    (hchunkMax : singleSpongeChunkMax sys P.bounds.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : pinnedSpongeRowMax sys 3 3 ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_all : ℕ) (hNT_all : keygenComp.QueryBound NT_all)
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) = sharedFixedRootH s₀ sys T stepMax chunkMax rowMax H)
+    (hw : k.wireOk = true) (hck : k.check = true) (hks : k.toSystem = some sys)
+    (hroot : k.preprocessedCommit = some #[d₀])
+    (hcap : 0 < sys.fri.maxLogArity)
+    (hplain : ∀ c ∈ sys.circuits, c.LookupsPlain) (hplainC : Admissible.constraintsPlainOk sys = true)
+    (hfixed : sys.FixedOk) (hheightOk : (systemWithMaxLogDegree sys cap).HeightOk)
+    (htwo : cap + sys.fri.logBlowup ≤ 32)
+    (hshards1 : P.bounds.shards = 1) {N : ℕ}
+    (hN : BoundsLE (systemWithMaxLogDegree sys cap) P.bounds.toBounds N)
+    (hNp : N < Goldilocks.order)
+    (hlb : 1 ≤ sys.fri.logBlowup) (hθ0 : 0 < θ) (hθ1 : θ ≤ 1)
+    (hgap : (1 / 2 : ℝ) ^ sys.fri.logBlowup < θ ^ 2) {L : ℕ}
+    (hL : (θ - (1 / 2 : ℝ) ^ sys.fri.logBlowup) / (θ ^ 2 - (1 / 2 : ℝ) ^ sys.fri.logBlowup) < L + 1)
+    {εpcs εmax : ℝ} (hεpcs : 0 ≤ εpcs) (h0 : 0 ≤ εmax)
+    (hfslots : fslotsBound sys 3 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    (hpcs : ∀ (d : Digest) (v : ShardView Goldilocks GoldilocksExt3 Digest Fp3Model)
+      (hs : SupportedJ starkModel ((systemWithMaxLogDegree sys cap).withFixedCommit d) v),
+      RbrSound ((hs.sup.paramsMulti hcap).rounds + 2)
+        (grindDoomed (powBitsMulti sys.fri
+            (scheduleOfShape sys.fri
+              (v.shape starkModel ((systemWithMaxLogDegree sys cap).withFixedCommit d))))
+          (PcsRbr.doomedTensorMultiJoint (hs.sup.paramsMulti hcap).ldt
+            (hs.sup.paramsMulti hcap).shift
+            (starkTensorCoordMulti starkModel
+              ((systemWithMaxLogDegree sys cap).withFixedCommit d) hs.sup hcap) θ
+            (hs.sup.paramsMulti hcap).queries))
+        fun _ => εpcs)
+    (hε : ∀ i, roundErrJ1 starkModel (systemWithMaxLogDegree sys cap) P.bounds.toBounds L εpcs i ≤ εmax)
+    (hT : fixedTraceOk sys T = true)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout j, IsUnitary (advU dout j))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    (Q Nv : ℕ)
+    (hNv : shardQueriesPrunedSponge sys P.bounds.toBounds 32 ≤ Nv)
+    (output : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      ByteArray × ByteArray)
+    [∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        let d := projD dout
+        verifyCompactSingleSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+          (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+          (output dout a).1 (output dout a).2 = true ∧
+        ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
+            (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+              (output dout a).1 (output dout a).2).preamble)] :
+    let NT := fixedRootQueries starkModel sys T
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          let d := projD dout
+          verifyCompactSingleSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+            (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+            (output dout a).1 (output dout a).2 = true ∧
+          ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
+              (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                (output dout a).1 (output dout a).2).preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      32 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 2 * εmax +
+        96 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 +
+        2 * ((Nv + NT : ℕ) : ℝ) / (Fintype.card (PinnedSpongeAns fslots slots width) : ℝ) := by
+  classical
+  let attempt : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      SAttemptPruned Goldilocks GoldilocksExt3 Digest :=
+    fun dout a => compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+      (output dout a).1 (output dout a).2
+  have hmain := stdQro_verifySingleMulti_fixedKeygenFieldBase_dom_aux_withCap s₀ sys cap hcapLe T
+    hcap θ P.bounds hstepMax hchunkMax hrowMax keygenComp d0 projD NT_all hNT_all hkg_proj
+    hplain hfixed hheightOk htwo hshards1.ge hN hNp hlb hθ0 hθ1 hgap hL hεpcs h0
+    hfslots hslots hcommit hquery hwidth hpcs hε hT hAdvU hψ0 Q Nv hNv attempt
+  have hck_def : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).check = true := by
+    rw [CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_check k default d₀,
+      CertiFri.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hroot]
+    exact hck
+  have hmono :
+      (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          let d := projD dout
+          verifyCompactSingleSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+            (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+            (output dout a).1 (output dout a).2 = true ∧
+          ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
+              (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                (output dout a).1 (output dout a).2).preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) ≤
+      (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          let d := projD dout
+          verifyTensorMultiArityPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d)
+            (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true ∧
+          (∀ ld ∈ (attempt dout a).proof.logDegrees, ld ≤ cap) ∧
+          CoveredPruned P.bounds.toBounds (attempt dout a) ∧
+          ¬ OneShardStatementHoldsFieldBase starkModel sys T P.bounds (attempt dout a).preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) := by
+    refine Finset.sum_le_sum fun H _ => measProb_mono (fun a ha => ?_) _
+    set dout := keygenComp.run H
+    set d := projD dout
+    have hdec_d : decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
+        some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d) :=
+      CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck_def d
+    obtain ⟨hacc_uncap, hdeg⟩ := verifyCompactSingleSpongeAcceptsWithCap_spec hdec_d ha.1
+    have hshape_eq : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).compactShape =
+        (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape :=
+      compactShape_keyWith k d
+    rw [hshape_eq] at hdeg
+    obtain ⟨hver, hcov, hnotF⟩ := compactSingle_fieldPlainBase_event_imp hw hck_def hks hroot
+      hplainC hT htwoFull hacc_uncap ha.2
+    exact ⟨hver, hdeg, hcov, hnotF⟩
+  exact (mul_le_mul_of_nonneg_left hmono (by positivity)).trans hmain
+
+/-- **Non-vacuous tightened `64.0b` shape witness for transparent 1-shard `OuterCompact`**
+(`balanced` cap `22`, `fast` cap `24`, or `ultraZk` cap `19`) compatible with real decoded wire
+keys (`Key.toSystem` sets `sys.maxLogDegree = 27` at `logBlowup = 4`): checks admissibility
+(including fixed-table heights `≤ 2 ^ cap`) and the exact 133-bit numeric inequalities on
+`systemWithMaxLogDegree sys cap`, while active proof trace degrees are enforced fail-closed at
+runtime by `verifyCompactSingleSpongeAcceptsWithCap (outerCompact64Cap false sys.fri)`. -/
 inductive OuterCompact64Shape (sys : System Goldilocks Digest) (P : Profile) : Prop where
   | balanced
       (hfri : sys.fri = FriParams.compact400KBBalanced)
-      (hadm : sys.admissible = true)
+      (hcapLe : 22 ≤ sys.maxLogDegree)
+      (htwo : sys.maxLogDegree + sys.fri.logBlowup ≤ 32)
+      (hadm : (systemWithMaxLogDegree sys 22).admissible = true)
       (hplainC : Admissible.constraintsPlainOk sys = true)
-      (hdeg : sys.maxLogDegree ≤ 22)
       (hshards1 : P.bounds.shards = 1)
-      {N : ℕ} (hN : BoundsLE sys P.bounds.toBounds N) (hNp : N < Goldilocks.order)
-      (hB : 4 * 2 ^ 133 * (12 * (2 * itemBound sys P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
-      (hG : 4 * 2 ^ 133 * (12 * (2 * itemBound sys P.bounds.toBounds * lenBound sys P.bounds.toBounds)) ≤
+      {N : ℕ} (hN : BoundsLE (systemWithMaxLogDegree sys 22) P.bounds.toBounds N)
+      (hNp : N < Goldilocks.order)
+      (hB : 4 * 2 ^ 133 * (12 * (2 * itemBound (systemWithMaxLogDegree sys 22) P.bounds.toBounds)) ≤
         3 * Goldilocks.order ^ 3)
-      (hC : 4 * 2 ^ 133 * (12 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3)
-      (hZ : 4 * 2 ^ 133 * (12 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 3)
+      (hG : 4 * 2 ^ 133 * (12 * (2 * itemBound (systemWithMaxLogDegree sys 22) P.bounds.toBounds *
+        lenBound (systemWithMaxLogDegree sys 22) P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
+      (hC : 4 * 2 ^ 133 * (12 * (constraintBound (systemWithMaxLogDegree sys 22) 3 - 1)) ≤
+        3 * Goldilocks.order ^ 3)
+      (hZ : 4 * 2 ^ 133 * (12 * zetaBound (systemWithMaxLogDegree sys 22) +
+        cosetBound (systemWithMaxLogDegree sys 22)) ≤ 3 * Goldilocks.order ^ 3)
   | fast
       (hfri : sys.fri = FriParams.compact400KBFast)
-      (hadm : sys.admissible = true)
+      (hcapLe : 24 ≤ sys.maxLogDegree)
+      (htwo : sys.maxLogDegree + sys.fri.logBlowup ≤ 32)
+      (hadm : (systemWithMaxLogDegree sys 24).admissible = true)
       (hplainC : Admissible.constraintsPlainOk sys = true)
-      (hdeg : sys.maxLogDegree ≤ 24)
       (hshards1 : P.bounds.shards = 1)
-      {N : ℕ} (hN : BoundsLE sys P.bounds.toBounds N) (hNp : N < Goldilocks.order)
-      (hB : 4 * 2 ^ 133 * (9 * (2 * itemBound sys P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
-      (hG : 4 * 2 ^ 133 * (9 * (2 * itemBound sys P.bounds.toBounds * lenBound sys P.bounds.toBounds)) ≤
+      {N : ℕ} (hN : BoundsLE (systemWithMaxLogDegree sys 24) P.bounds.toBounds N)
+      (hNp : N < Goldilocks.order)
+      (hB : 4 * 2 ^ 133 * (9 * (2 * itemBound (systemWithMaxLogDegree sys 24) P.bounds.toBounds)) ≤
         3 * Goldilocks.order ^ 3)
-      (hC : 4 * 2 ^ 133 * (9 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3)
-      (hZ : 4 * 2 ^ 133 * (9 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 3)
+      (hG : 4 * 2 ^ 133 * (9 * (2 * itemBound (systemWithMaxLogDegree sys 24) P.bounds.toBounds *
+        lenBound (systemWithMaxLogDegree sys 24) P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
+      (hC : 4 * 2 ^ 133 * (9 * (constraintBound (systemWithMaxLogDegree sys 24) 3 - 1)) ≤
+        3 * Goldilocks.order ^ 3)
+      (hZ : 4 * 2 ^ 133 * (9 * zetaBound (systemWithMaxLogDegree sys 24) +
+        cosetBound (systemWithMaxLogDegree sys 24)) ≤ 3 * Goldilocks.order ^ 3)
   | ultraZk
       (hfri : sys.fri = FriParams.ultraCompact400KBZk)
-      (hadm : sys.admissible = true)
+      (hcapLe : 19 ≤ sys.maxLogDegree)
+      (htwo : sys.maxLogDegree + sys.fri.logBlowup ≤ 32)
+      (hadm : (systemWithMaxLogDegree sys 19).admissible = true)
       (hplainC : Admissible.constraintsPlainOk sys = true)
-      (hdeg : sys.maxLogDegree ≤ 19)
       (hshards1 : P.bounds.shards = 1)
-      {N : ℕ} (hN : BoundsLE sys P.bounds.toBounds N) (hNp : N < Goldilocks.order)
-      (hB : 4 * 2 ^ 133 * (18 * (2 * itemBound sys P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
-      (hG : 4 * 2 ^ 133 * (18 * (2 * itemBound sys P.bounds.toBounds * lenBound sys P.bounds.toBounds)) ≤
+      {N : ℕ} (hN : BoundsLE (systemWithMaxLogDegree sys 19) P.bounds.toBounds N)
+      (hNp : N < Goldilocks.order)
+      (hB : 4 * 2 ^ 133 * (18 * (2 * itemBound (systemWithMaxLogDegree sys 19) P.bounds.toBounds)) ≤
         3 * Goldilocks.order ^ 3)
-      (hC : 4 * 2 ^ 133 * (18 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3)
-      (hZ : 4 * 2 ^ 133 * (18 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 3)
+      (hG : 4 * 2 ^ 133 * (18 * (2 * itemBound (systemWithMaxLogDegree sys 19) P.bounds.toBounds *
+        lenBound (systemWithMaxLogDegree sys 19) P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
+      (hC : 4 * 2 ^ 133 * (18 * (constraintBound (systemWithMaxLogDegree sys 19) 3 - 1)) ≤
+        3 * Goldilocks.order ^ 3)
+      (hZ : 4 * 2 ^ 133 * (18 * zetaBound (systemWithMaxLogDegree sys 19) +
+        cosetBound (systemWithMaxLogDegree sys 19)) ≤ 3 * Goldilocks.order ^ 3)
 
-/-- **Tightened `64.0b` dominating-domain multi-keygen Standard-QRO soundness for shipped
-transparent 1-shard `OuterCompact` (`verifyCompactSingleSpongeAccepts`)** under any
-`OuterCompact64Shape sys P`, yielding **`OneShardStatementHoldsFieldPlainBase`**! -/
+/-- **Non-vacuous tightened `64.0b` dominating-domain multi-keygen Standard-QRO soundness for shipped
+transparent 1-shard `OuterCompact` (`verifyCompactSingleSpongeAcceptsWithCap`)** under any
+`OuterCompact64Shape sys P` and real decoded wire key `k.toSystem = some sys`, yielding
+**`OneShardStatementHoldsFieldPlainBase`**! -/
 theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
     {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
@@ -2716,7 +3702,8 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
       DecidablePred (fun a =>
         let dout := keygenComp.run H
         let d := projD dout
-        verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+        verifyCompactSingleSpongeAcceptsWithCap (outerCompact64Cap false sys.fri) P s₀
+          (sharedSpongeOracle stepMax chunkMax rowMax H)
           (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
@@ -2729,7 +3716,8 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
         measProb (fun a =>
           let dout := keygenComp.run H
           let d := projD dout
-          verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+          verifyCompactSingleSpongeAcceptsWithCap (outerCompact64Cap false sys.fri) P s₀
+            (sharedSpongeOracle stepMax chunkMax rowMax H)
             (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
@@ -2741,11 +3729,14 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
   intro NT
   have hnat : Q + Nv + NT + (NT + NT_aux) = Q + Nv + 2 * NT + NT_aux := by omega
   cases hshape with
-  | balanced hfri hadm hplainC hdeg hs1 hN hNp hB hG hC hZ =>
+  | balanced hfri hcapLe htwo hadm hplainC hs1 hN hNp hB hG hC hZ =>
     obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
-    have hmain := outerCompact_fixedKeygenFieldBase_core P s₀ k sys T (289 / 1024)
+    have hcapEq : outerCompact64Cap false sys.fri = 22 := by
+      rw [hfri]; exact outerCompact64Cap_balanced false
+    have hmain := outerCompact_fixedKeygenFieldBase_core_withCap P s₀ k sys 22 hcapLe
+      (by omega) T (289 / 1024)
       hstepMax hchunkMax hrowMax keygenComp d0 projD (NT + NT_aux) hNT_all hkg_proj
       hw hck hks hroot hcap hplain hplainC hfixed hheightOk (by rw [hlb]; omega) hs1 hN hNp
       (by omega) (by norm_num) (by norm_num) (by rw [hlb]; norm_num) (L := 12)
@@ -2753,16 +3744,23 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
       (by rw [hfri]; exact Nat.zero_le _)
       (by rw [hfri]; dsimp only [FriParams.compact400KBBalanced]; omega) hwidth
       (fun d v hs => rbrSound_pcsTensorMultiJointJ_compact400KBBalanced_289_133
-        (sys.withFixedCommit d) hfri hcap hdeg v hs)
-      (roundErrJ1_le_133 sys P.bounds.toBounds 12 hB hG hC hZ) hT hAdvU hψ0 Q Nv hNv output
+        ((systemWithMaxLogDegree sys 22).withFixedCommit d) hfri hcap le_rfl v hs)
+      (roundErrJ1_le_133 (systemWithMaxLogDegree sys 22) P.bounds.toBounds 12 hB hG hC hZ)
+      hT hAdvU hψ0 Q Nv hNv output
     dsimp only at hmain
     rw [hnat] at hmain
-    exact hmain.trans (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
-  | fast hfri hadm hplainC hdeg hs1 hN hNp hB hG hC hZ =>
+    have hbound := hmain.trans
+      (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
+    exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
+      measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
+  | fast hfri hcapLe htwo hadm hplainC hs1 hN hNp hB hG hC hZ =>
     obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
-    have hmain := outerCompact_fixedKeygenFieldBase_core P s₀ k sys T (75 / 256)
+    have hcapEq : outerCompact64Cap false sys.fri = 24 := by
+      rw [hfri]; exact outerCompact64Cap_fast false
+    have hmain := outerCompact_fixedKeygenFieldBase_core_withCap P s₀ k sys 24 hcapLe
+      (by omega) T (75 / 256)
       hstepMax hchunkMax hrowMax keygenComp d0 projD (NT + NT_aux) hNT_all hkg_proj
       hw hck hks hroot hcap hplain hplainC hfixed hheightOk (by rw [hlb]; omega) hs1 hN hNp
       (by omega) (by norm_num) (by norm_num) (by rw [hlb]; norm_num) (L := 9)
@@ -2770,16 +3768,23 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
       (by rw [hfri]; exact Nat.zero_le _)
       (by rw [hfri]; dsimp only [FriParams.compact400KBFast]; omega) hwidth
       (fun d v hs => rbrSound_pcsTensorMultiJointJ_compact400KBFast_75_133
-        (sys.withFixedCommit d) hfri hcap hdeg v hs)
-      (roundErrJ1_le_133 sys P.bounds.toBounds 9 hB hG hC hZ) hT hAdvU hψ0 Q Nv hNv output
+        ((systemWithMaxLogDegree sys 24).withFixedCommit d) hfri hcap le_rfl v hs)
+      (roundErrJ1_le_133 (systemWithMaxLogDegree sys 24) P.bounds.toBounds 9 hB hG hC hZ)
+      hT hAdvU hψ0 Q Nv hNv output
     dsimp only at hmain
     rw [hnat] at hmain
-    exact hmain.trans (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
-  | ultraZk hfri hadm hplainC hdeg hs1 hN hNp hB hG hC hZ =>
+    have hbound := hmain.trans
+      (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
+    exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
+      measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
+  | ultraZk hfri hcapLe htwo hadm hplainC hs1 hN hNp hB hG hC hZ =>
     obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
-    have hmain := outerCompact_fixedKeygenFieldBase_core P s₀ k sys T (139 / 512)
+    have hcapEq : outerCompact64Cap false sys.fri = 19 := by
+      rw [hfri]; exact outerCompact64Cap_ultraZk false
+    have hmain := outerCompact_fixedKeygenFieldBase_core_withCap P s₀ k sys 19 hcapLe
+      (by omega) T (139 / 512)
       hstepMax hchunkMax hrowMax keygenComp d0 projD (NT + NT_aux) hNT_all hkg_proj
       hw hck hks hroot hcap hplain hplainC hfixed hheightOk (by rw [hlb]; omega) hs1 hN hNp
       (by omega) (by norm_num) (by norm_num) (by rw [hlb]; norm_num) (L := 18)
@@ -2787,11 +3792,15 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
       (by rw [hfri]; exact Nat.zero_le _)
       (by rw [hfri]; dsimp only [FriParams.ultraCompact400KBZk]; omega) hwidth
       (fun d v hs => rbrSound_pcsTensorMultiJointJ_ultraCompact400KBZk_139_133
-        (sys.withFixedCommit d) hfri hcap hdeg v hs)
-      (roundErrJ1_le_133 sys P.bounds.toBounds 18 hB hG hC hZ) hT hAdvU hψ0 Q Nv hNv output
+        ((systemWithMaxLogDegree sys 19).withFixedCommit d) hfri hcap le_rfl v hs)
+      (roundErrJ1_le_133 (systemWithMaxLogDegree sys 19) P.bounds.toBounds 18 hB hG hC hZ)
+      hT hAdvU hψ0 Q Nv hNv output
     dsimp only at hmain
     rw [hnat] at hmain
-    exact hmain.trans (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
+    have hbound := hmain.trans
+      (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
+    exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
+      measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
 
 end TransparentOuterDomEngine
 
@@ -3980,47 +4989,222 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
       simp [proj, hne]
     rw [h0, mul_zero]; positivity
 
-/-- **Tightened `64.0b` shape witness for hiding (`--stark-zk`) 1-shard `OuterZkCompact`
-(`balanced` `≤ 21`, `fast` `≤ 23`, or `ultra` `≤ 18`)** bundling the exact 133-bit numeric
-inequalities required by CertiFRI's `GoldilocksExt3QromCompact`. -/
+private theorem outerCompactZk_fixedKeygenFieldBase_core_withCap
+    {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (P : Profile) (s₀ : Digest) (k : ZkKey) (sys : System Goldilocks Digest)
+    (cap : ℕ) (htwoFull : sys.maxLogDegree ≤ 32)
+    (T : FixedTrace Goldilocks) (θ : ℝ) {d₀ : Digest}
+    (hstepMax : starkSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
+    (hchunkMax : singleZkSpongeChunkMax sys k.hidingParams P.bounds.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : singleZkSpongeRowMax sys k.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_all : ℕ) (hNT_all : keygenComp.QueryBound NT_all)
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) =
+        sharedFixedRootZkH sys T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          stepMax chunkMax rowMax H)
+    (hw : k.key.wireOk = true) (hrw : k.randomizerWidth < 65536) (hml : k.minLogDegree < 65536)
+    (hck : k.check = true) (hks : k.toSystem = some sys)
+    (hroot : k.key.preprocessedCommit = some #[d₀])
+    (hcap : 0 < sys.fri.maxLogArity)
+    (hplain : ∀ c ∈ sys.circuits, c.LookupsPlain) (hplainC : Admissible.constraintsPlainOk sys = true)
+    (hfixed : sys.FixedOk) (hheightOk : (systemWithMaxLogDegree sys cap).HeightOk)
+    (htwo : cap + 1 + sys.fri.logBlowup ≤ 32)
+    {N : ℕ} (hN : BoundsLE (systemWithMaxLogDegree sys cap) P.bounds.toBounds N)
+    (hNp : N < Goldilocks.order)
+    (hθ0 : 0 < θ) (hθ1 : θ ≤ 1)
+    (hgap : (1 / 2 : ℝ) ^ sys.fri.logBlowup < θ ^ 2) {L : ℕ}
+    (hL : (θ - (1 / 2 : ℝ) ^ sys.fri.logBlowup) / (θ ^ 2 - (1 / 2 : ℝ) ^ sys.fri.logBlowup) < L + 1)
+    {εpcs εmax : ℝ} (hεpcs : 0 ≤ εpcs) (h0 : 0 ≤ εmax)
+    (hfslots : defaultTensorChallengeCap ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    (hpcs : ∀ (d : Digest) (v : ShardView Goldilocks GoldilocksExt3 Digest Fp3Model)
+      (hs : SupportedZk starkModel ((systemWithMaxLogDegree sys cap).withFixedCommit d)
+        k.hidingParams v),
+      RbrSound ((hs.paramsMulti hcap).rounds + 2)
+        (grindDoomed (powBitsMulti sys.fri
+            (scheduleOfShape sys.fri
+              (v.shapeZk starkModel ((systemWithMaxLogDegree sys cap).withFixedCommit d)
+                k.hidingParams)))
+          (PcsRbr.doomedTensorMultiJoint (hs.paramsMulti hcap).ldt (hs.paramsMulti hcap).shift
+            (starkTensorCoordMultiZk starkModel
+              ((systemWithMaxLogDegree sys cap).withFixedCommit d) k.hidingParams hs hcap) θ
+            (hs.paramsMulti hcap).queries))
+        fun _ => εpcs)
+    (hε : ∀ i, roundErrJ1Zk starkModel (systemWithMaxLogDegree sys cap) P.bounds.toBounds L
+      (zetaBoundZkMasked (systemWithMaxLogDegree sys cap)) εpcs i ≤ εmax)
+    (hT : fixedTraceOkZk sys T = true)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout j, IsUnitary (advU dout j))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    (Q Nv : ℕ)
+    (hNv : shardQueriesPrunedSponge sys P.bounds.toBounds 32 ≤ Nv)
+    (output : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      ByteArray × ByteArray)
+    [∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        let d := projD dout
+        verifyCompactZkSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+          (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+          (output dout a).1 (output dout a).2 = true ∧
+        ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
+            (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
+              (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+              (output dout a).1 (output dout a).2).preamble)] :
+    let NT := fixedRootQueriesZk starkModel sys T
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          let d := projD dout
+          verifyCompactZkSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+            (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+            (output dout a).1 (output dout a).2 = true ∧
+          ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
+              (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
+                (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                (output dout a).1 (output dout a).2).preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      32 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 2 * εmax +
+        96 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 +
+        2 * ((Nv + NT : ℕ) : ℝ) / (Fintype.card (PinnedSpongeAns fslots slots width) : ℝ) := by
+  classical
+  set sysCap := systemWithMaxLogDegree sys cap
+  let attempt : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      SAttemptPrunedZk Goldilocks GoldilocksExt3 Digest CertiFri.P3.DomainSep.Salt :=
+    fun dout a => CertiFri.P3.CompactZkTransfer.compactZkSingleOf
+      (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+      (output dout a).1 (output dout a).2
+  have hmain := stdQro_verifySingleMultiZk_fixedKeygenFieldBase_dom_aux s₀ sysCap T k.hidingParams
+    CertiFri.P3.TranscriptSimZk.saltEmbed CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk hcap θ
+    P.bounds hstepMax hchunkMax hrowMax keygenComp d0 projD NT_all hNT_all hkg_proj
+    hplain hfixed hheightOk htwo hN hNp hθ0 hθ1 hgap hL hεpcs h0
+    hfslots hslots hcommit hquery hwidth hpcs hε hT hAdvU hψ0 Q Nv hNv attempt
+  have hck_def : (CertiFri.P3.KeygenZk.zkKeyWith k default).check = true := by
+    rw [CertiFri.P3.VerifyBytesZkKeyed.zkKeyWith_check k default d₀,
+      CertiFri.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self hroot]
+    exact hck
+  have hmono :
+      (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          let d := projD dout
+          verifyCompactZkSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+            (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+            (output dout a).1 (output dout a).2 = true ∧
+          ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
+              (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
+                (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                (output dout a).1 (output dout a).2).preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) ≤
+      (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          let d := projD dout
+          verifyTensorMultiArityPrunedSpongeAcceptsZk s₀ starkModel (sysCap.withFixedCommit d)
+            k.hidingParams CertiFri.P3.TranscriptSimZk.saltEmbed
+            (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true ∧
+          SingleCoveredZk P.bounds.toBounds (attempt dout a) ∧
+          ¬ OneShardStatementHoldsFieldFixedBaseZk starkModel sysCap T (attempt dout a).preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) := by
+    refine Finset.sum_le_sum fun H _ => measProb_mono (fun a ha => ?_) _
+    set dout := keygenComp.run H
+    set d := projD dout
+    have hdec_d : decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
+        some (CertiFri.P3.KeygenZk.zkKeyWith k d) :=
+      CertiFri.P3.VerifyBytesZkKeyed.decodeZkKey_zkKeyWith hw hrw hml hck_def d
+    obtain ⟨hacc_uncap, hdeg⟩ := verifyCompactZkSpongeAcceptsWithCap_spec hdec_d ha.1
+    have hshape_eq : (CertiFri.P3.KeygenZk.zkKeyWith k d).compactShape =
+        (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape :=
+      compactShape_zkKeyWith k d
+    rw [hshape_eq] at hdeg
+    obtain ⟨hver, hcov, hnotF⟩ := compactZk_fieldPlainFixedBase_event_imp hw hrw hml hck_def hks
+      hroot hplainC hT htwoFull hacc_uncap ha.2
+    have hverCap : verifyTensorMultiArityPrunedSpongeAcceptsZk s₀ starkModel
+        (sysCap.withFixedCommit d) k.hidingParams CertiFri.P3.TranscriptSimZk.saltEmbed
+        (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true := by
+      rw [withFixedCommit_systemWithMaxLogDegree]
+      exact verifyTensorMultiArityPrunedSpongeAcceptsZk_withMaxLogDegree hver hdeg
+    have hnotFCap : ¬ OneShardStatementHoldsFieldFixedBaseZk starkModel sysCap T
+        (attempt dout a).preamble :=
+      fun h => hnotF (oneShardStatementHoldsFieldFixedBaseZk_systemWithMaxLogDegree.mp h)
+    exact ⟨hverCap, hcov, hnotFCap⟩
+  exact (mul_le_mul_of_nonneg_left hmono (by positivity)).trans hmain
+
+/-- **Non-vacuous tightened `64.0b` shape witness for hiding (`--stark-zk`) 1-shard `OuterZkCompact`**
+(`balanced` cap `21`, `fast` cap `23`, or `ultra` cap `18`) compatible with real decoded hiding
+wire keys (`ZkKey.toSystem` sets `sys.maxLogDegree = 26` at `logBlowup = 4`): checks admissibility
+(including fixed-table heights `≤ 2 ^ cap`) and the exact 133-bit numeric inequalities on
+`systemWithMaxLogDegree sys cap`, while active proof trace degrees are enforced fail-closed at
+runtime by `verifyCompactZkSpongeAcceptsWithCap (outerCompact64Cap true sys.fri)`. -/
 inductive OuterZkCompact64Shape (sys : System Goldilocks Digest) (P : Profile) : Prop where
   | balanced
       (hfri : sys.fri = FriParams.compact400KBBalanced)
-      (hadm : sys.admissible = true)
+      (hcapLe : 21 ≤ sys.maxLogDegree)
+      (htwo : sys.maxLogDegree + 1 + sys.fri.logBlowup ≤ 32)
+      (hadm : (systemWithMaxLogDegree sys 21).admissible = true)
       (hplainC : Admissible.constraintsPlainOk sys = true)
-      (hdeg : sys.maxLogDegree ≤ 21)
-      {N : ℕ} (hN : BoundsLE sys P.bounds.toBounds N) (hNp : N < Goldilocks.order)
-      (hB : 4 * 2 ^ 133 * (12 * (2 * itemBound sys P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
-      (hG : 4 * 2 ^ 133 * (12 * (2 * itemBound sys P.bounds.toBounds * lenBound sys P.bounds.toBounds)) ≤
+      {N : ℕ} (hN : BoundsLE (systemWithMaxLogDegree sys 21) P.bounds.toBounds N)
+      (hNp : N < Goldilocks.order)
+      (hB : 4 * 2 ^ 133 * (12 * (2 * itemBound (systemWithMaxLogDegree sys 21) P.bounds.toBounds)) ≤
         3 * Goldilocks.order ^ 3)
-      (hC : 4 * 2 ^ 133 * (12 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3)
-      (hZ : 4 * 2 ^ 133 * (12 * zetaBoundZkMasked sys + cosetBoundZk sys) ≤ 3 * Goldilocks.order ^ 3)
+      (hG : 4 * 2 ^ 133 * (12 * (2 * itemBound (systemWithMaxLogDegree sys 21) P.bounds.toBounds *
+        lenBound (systemWithMaxLogDegree sys 21) P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
+      (hC : 4 * 2 ^ 133 * (12 * (constraintBound (systemWithMaxLogDegree sys 21) 3 - 1)) ≤
+        3 * Goldilocks.order ^ 3)
+      (hZ : 4 * 2 ^ 133 * (12 * zetaBoundZkMasked (systemWithMaxLogDegree sys 21) +
+        cosetBoundZk (systemWithMaxLogDegree sys 21)) ≤ 3 * Goldilocks.order ^ 3)
   | fast
       (hfri : sys.fri = FriParams.compact400KBFast)
-      (hadm : sys.admissible = true)
+      (hcapLe : 23 ≤ sys.maxLogDegree)
+      (htwo : sys.maxLogDegree + 1 + sys.fri.logBlowup ≤ 32)
+      (hadm : (systemWithMaxLogDegree sys 23).admissible = true)
       (hplainC : Admissible.constraintsPlainOk sys = true)
-      (hdeg : sys.maxLogDegree ≤ 23)
-      {N : ℕ} (hN : BoundsLE sys P.bounds.toBounds N) (hNp : N < Goldilocks.order)
-      (hB : 4 * 2 ^ 133 * (9 * (2 * itemBound sys P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
-      (hG : 4 * 2 ^ 133 * (9 * (2 * itemBound sys P.bounds.toBounds * lenBound sys P.bounds.toBounds)) ≤
+      {N : ℕ} (hN : BoundsLE (systemWithMaxLogDegree sys 23) P.bounds.toBounds N)
+      (hNp : N < Goldilocks.order)
+      (hB : 4 * 2 ^ 133 * (9 * (2 * itemBound (systemWithMaxLogDegree sys 23) P.bounds.toBounds)) ≤
         3 * Goldilocks.order ^ 3)
-      (hC : 4 * 2 ^ 133 * (9 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3)
-      (hZ : 4 * 2 ^ 133 * (9 * zetaBoundZkMasked sys + cosetBoundZk sys) ≤ 3 * Goldilocks.order ^ 3)
+      (hG : 4 * 2 ^ 133 * (9 * (2 * itemBound (systemWithMaxLogDegree sys 23) P.bounds.toBounds *
+        lenBound (systemWithMaxLogDegree sys 23) P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
+      (hC : 4 * 2 ^ 133 * (9 * (constraintBound (systemWithMaxLogDegree sys 23) 3 - 1)) ≤
+        3 * Goldilocks.order ^ 3)
+      (hZ : 4 * 2 ^ 133 * (9 * zetaBoundZkMasked (systemWithMaxLogDegree sys 23) +
+        cosetBoundZk (systemWithMaxLogDegree sys 23)) ≤ 3 * Goldilocks.order ^ 3)
   | ultra
       (hfri : sys.fri = FriParams.ultraCompact400KBZk)
-      (hadm : sys.admissible = true)
+      (hcapLe : 18 ≤ sys.maxLogDegree)
+      (htwo : sys.maxLogDegree + 1 + sys.fri.logBlowup ≤ 32)
+      (hadm : (systemWithMaxLogDegree sys 18).admissible = true)
       (hplainC : Admissible.constraintsPlainOk sys = true)
-      (hdeg : sys.maxLogDegree ≤ 18)
-      {N : ℕ} (hN : BoundsLE sys P.bounds.toBounds N) (hNp : N < Goldilocks.order)
-      (hB : 4 * 2 ^ 133 * (18 * (2 * itemBound sys P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
-      (hG : 4 * 2 ^ 133 * (18 * (2 * itemBound sys P.bounds.toBounds * lenBound sys P.bounds.toBounds)) ≤
+      {N : ℕ} (hN : BoundsLE (systemWithMaxLogDegree sys 18) P.bounds.toBounds N)
+      (hNp : N < Goldilocks.order)
+      (hB : 4 * 2 ^ 133 * (18 * (2 * itemBound (systemWithMaxLogDegree sys 18) P.bounds.toBounds)) ≤
         3 * Goldilocks.order ^ 3)
-      (hC : 4 * 2 ^ 133 * (18 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3)
-      (hZ : 4 * 2 ^ 133 * (18 * zetaBoundZkMasked sys + cosetBoundZk sys) ≤ 3 * Goldilocks.order ^ 3)
+      (hG : 4 * 2 ^ 133 * (18 * (2 * itemBound (systemWithMaxLogDegree sys 18) P.bounds.toBounds *
+        lenBound (systemWithMaxLogDegree sys 18) P.bounds.toBounds)) ≤ 3 * Goldilocks.order ^ 3)
+      (hC : 4 * 2 ^ 133 * (18 * (constraintBound (systemWithMaxLogDegree sys 18) 3 - 1)) ≤
+        3 * Goldilocks.order ^ 3)
+      (hZ : 4 * 2 ^ 133 * (18 * zetaBoundZkMasked (systemWithMaxLogDegree sys 18) +
+        cosetBoundZk (systemWithMaxLogDegree sys 18)) ≤ 3 * Goldilocks.order ^ 3)
 
-/-- **Tightened `64.0b` dominating-domain multi-keygen Standard-QRO soundness for shipped
-hiding (`--stark-zk`) 1-shard `OuterZkCompact` (`verifyCompactZkSpongeAccepts`)** under any
-`OuterZkCompact64Shape sys P`, yielding **`OneShardStatementHoldsFieldPlainFixedBaseZk`**! -/
+/-- **Non-vacuous tightened `64.0b` dominating-domain multi-keygen Standard-QRO soundness for shipped
+hiding (`--stark-zk`) 1-shard `OuterZkCompact` (`verifyCompactZkSpongeAcceptsWithCap`)** under any
+`OuterZkCompact64Shape sys P` and real decoded wire key `k.toSystem = some sys`, yielding
+**`OneShardStatementHoldsFieldPlainFixedBaseZk`**! -/
 theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
     {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
@@ -4062,7 +5246,8 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
       DecidablePred (fun a =>
         let dout := keygenComp.run H
         let d := projD dout
-        verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+        verifyCompactZkSpongeAcceptsWithCap (outerCompact64Cap true sys.fri) P s₀
+          (sharedSpongeOracle stepMax chunkMax rowMax H)
           (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
@@ -4076,7 +5261,8 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
         measProb (fun a =>
           let dout := keygenComp.run H
           let d := projD dout
-          verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
+          verifyCompactZkSpongeAcceptsWithCap (outerCompact64Cap true sys.fri) P s₀
+            (sharedSpongeOracle stepMax chunkMax rowMax H)
             (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
@@ -4089,11 +5275,14 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
   intro NT
   have hnat : Q + Nv + NT + (NT + NT_aux) = Q + Nv + 2 * NT + NT_aux := by omega
   cases hshape with
-  | balanced hfri hadm hplainC hdeg hN hNp hB hG hC hZ =>
+  | balanced hfri _ htwo hadm hplainC hN hNp hB hG hC hZ =>
     obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
-    have hmain := outerCompactZk_fixedKeygenFieldBase_core P s₀ k sys T (289 / 1024)
+    have hcapEq : outerCompact64Cap true sys.fri = 21 := by
+      rw [hfri]; exact outerCompact64Cap_balanced true
+    have hmain := outerCompactZk_fixedKeygenFieldBase_core_withCap P s₀ k sys 21
+      (by omega) T (289 / 1024)
       hstepMax hchunkMax hrowMax keygenComp d0 projD (NT + NT_aux) hNT_all hkg_proj
       hw hrw hml hck hks hroot hcap hplain hplainC hfixed hheightOk (by rw [hlb]; omega) hN hNp
       (by norm_num) (by norm_num) (by rw [hlb]; norm_num) (L := 12) (by rw [hlb]; norm_num)
@@ -4101,16 +5290,23 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
       (by rw [hfri]; exact Nat.zero_le _)
       (by rw [hfri]; dsimp only [FriParams.compact400KBBalanced]; omega) hwidth
       (fun d v hs => rbrSound_pcsTensorMultiJointJZk_compact400KBBalanced_289_133
-        (sys.withFixedCommit d) hfri hcap hdeg k.hidingParams v hs)
-      (roundErrJ1Zk_le_133 sys P.bounds.toBounds 12 hB hG hC hZ) hT hAdvU hψ0 Q Nv hNv output
+        ((systemWithMaxLogDegree sys 21).withFixedCommit d) hfri hcap le_rfl k.hidingParams v hs)
+      (roundErrJ1Zk_le_133 (systemWithMaxLogDegree sys 21) P.bounds.toBounds 12 hB hG hC hZ)
+      hT hAdvU hψ0 Q Nv hNv output
     dsimp only at hmain
     rw [hnat] at hmain
-    exact hmain.trans (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
-  | fast hfri hadm hplainC hdeg hN hNp hB hG hC hZ =>
+    have hbound := hmain.trans
+      (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
+    exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
+      measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
+  | fast hfri _ htwo hadm hplainC hN hNp hB hG hC hZ =>
     obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
-    have hmain := outerCompactZk_fixedKeygenFieldBase_core P s₀ k sys T (75 / 256)
+    have hcapEq : outerCompact64Cap true sys.fri = 23 := by
+      rw [hfri]; exact outerCompact64Cap_fast true
+    have hmain := outerCompactZk_fixedKeygenFieldBase_core_withCap P s₀ k sys 23
+      (by omega) T (75 / 256)
       hstepMax hchunkMax hrowMax keygenComp d0 projD (NT + NT_aux) hNT_all hkg_proj
       hw hrw hml hck hks hroot hcap hplain hplainC hfixed hheightOk (by rw [hlb]; omega) hN hNp
       (by norm_num) (by norm_num) (by rw [hlb]; norm_num) (L := 9) (by rw [hlb]; norm_num)
@@ -4118,16 +5314,23 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
       (by rw [hfri]; exact Nat.zero_le _)
       (by rw [hfri]; dsimp only [FriParams.compact400KBFast]; omega) hwidth
       (fun d v hs => rbrSound_pcsTensorMultiJointJZk_compact400KBFast_75_133
-        (sys.withFixedCommit d) hfri hcap hdeg k.hidingParams v hs)
-      (roundErrJ1Zk_le_133 sys P.bounds.toBounds 9 hB hG hC hZ) hT hAdvU hψ0 Q Nv hNv output
+        ((systemWithMaxLogDegree sys 23).withFixedCommit d) hfri hcap le_rfl k.hidingParams v hs)
+      (roundErrJ1Zk_le_133 (systemWithMaxLogDegree sys 23) P.bounds.toBounds 9 hB hG hC hZ)
+      hT hAdvU hψ0 Q Nv hNv output
     dsimp only at hmain
     rw [hnat] at hmain
-    exact hmain.trans (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
-  | ultra hfri hadm hplainC hdeg hN hNp hB hG hC hZ =>
+    have hbound := hmain.trans
+      (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
+    exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
+      measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
+  | ultra hfri _ htwo hadm hplainC hN hNp hB hG hC hZ =>
     obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
-    have hmain := outerCompactZk_fixedKeygenFieldBase_core P s₀ k sys T (139 / 512)
+    have hcapEq : outerCompact64Cap true sys.fri = 18 := by
+      rw [hfri]; exact outerCompact64Cap_ultraZk true
+    have hmain := outerCompactZk_fixedKeygenFieldBase_core_withCap P s₀ k sys 18
+      (by omega) T (139 / 512)
       hstepMax hchunkMax hrowMax keygenComp d0 projD (NT + NT_aux) hNT_all hkg_proj
       hw hrw hml hck hks hroot hcap hplain hplainC hfixed hheightOk (by rw [hlb]; omega) hN hNp
       (by norm_num) (by norm_num) (by rw [hlb]; norm_num) (L := 18) (by rw [hlb]; norm_num)
@@ -4135,11 +5338,15 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
       (by rw [hfri]; exact Nat.zero_le _)
       (by rw [hfri]; dsimp only [FriParams.ultraCompact400KBZk]; omega) hwidth
       (fun d v hs => rbrSound_pcsTensorMultiJointJZk_ultraCompact400KBZk_139_133
-        (sys.withFixedCommit d) hfri hcap hdeg k.hidingParams v hs)
-      (roundErrJ1Zk_le_133 sys P.bounds.toBounds 18 hB hG hC hZ) hT hAdvU hψ0 Q Nv hNv output
+        ((systemWithMaxLogDegree sys 18).withFixedCommit d) hfri hcap le_rfl k.hidingParams v hs)
+      (roundErrJ1Zk_le_133 (systemWithMaxLogDegree sys 18) P.bounds.toBounds 18 hB hG hC hZ)
+      hT hAdvU hψ0 Q Nv hNv output
     dsimp only at hmain
     rw [hnat] at hmain
-    exact hmain.trans (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
+    have hbound := hmain.trans
+      (qrom64_bound_7_8_shared_aux le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
+    exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
+      measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
 
 end HidingOuterDomEngine
 
@@ -4181,6 +5388,52 @@ def outerZkCompactPreamble (k : ZkKey) (pubBytes pfBytes : ByteArray) :
     BatchPreamble Goldilocks Digest :=
   (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
     (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes).preamble
+
+/-- Runtime-capped `64.0b` shared-QRO transparent 1-shard outer compact acceptance predicate:
+enforces the per-preset active trace log-degree cap `outerCompact64Cap false sys.fri`
+(`balanced ≤ 22`, `fast ≤ 24`, `ultraZk ≤ 19`) AND `verifyCompactSingleSpongeAccepts`. -/
+def QromAcceptedOuterCompactShared64 {fslots slots width : ℕ}
+    (stepMax chunkMax rowMax : ℕ) (s₀ : Digest) (P : Profile)
+    (k : Key) (sys : System Goldilocks Digest)
+    (H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width)
+    (d : Digest) (pubBytes pfBytes : ByteArray) : Prop :=
+  verifyCompactSingleSpongeAcceptsWithCap (outerCompact64Cap false sys.fri) P s₀
+    (sharedSpongeOracle stepMax chunkMax rowMax H)
+    (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) pubBytes pfBytes = true
+
+theorem QromAcceptedOuterCompactShared64.to_uncapped {fslots slots width : ℕ}
+    {stepMax chunkMax rowMax : ℕ} {s₀ : Digest} {P : Profile}
+    {k : Key} {sys : System Goldilocks Digest}
+    {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
+    {d : Digest} {pubBytes pfBytes : ByteArray}
+    (hdec : decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
+      some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+    (h : QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ P k sys H d pubBytes pfBytes) :
+    QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ P k H d pubBytes pfBytes :=
+  (verifyCompactSingleSpongeAcceptsWithCap_spec hdec h).1
+
+/-- Runtime-capped `64.0b` shared-QRO hiding (`--stark-zk`) 1-shard outer compact acceptance
+predicate: enforces the per-preset active trace log-degree cap `outerCompact64Cap true sys.fri`
+(`balanced ≤ 21`, `fast ≤ 23`, `ultra ≤ 18`) AND `verifyCompactZkSpongeAccepts`. -/
+def QromAcceptedOuterZkCompactShared64 {fslots slots width : ℕ}
+    (stepMax chunkMax rowMax : ℕ) (s₀ : Digest) (P : Profile)
+    (k : ZkKey) (sys : System Goldilocks Digest)
+    (H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width)
+    (d : Digest) (pubBytes pfBytes : ByteArray) : Prop :=
+  verifyCompactZkSpongeAcceptsWithCap (outerCompact64Cap true sys.fri) P s₀
+    (sharedSpongeOracle stepMax chunkMax rowMax H)
+    (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) pubBytes pfBytes = true
+
+theorem QromAcceptedOuterZkCompactShared64.to_uncapped {fslots slots width : ℕ}
+    {stepMax chunkMax rowMax : ℕ} {s₀ : Digest} {P : Profile}
+    {k : ZkKey} {sys : System Goldilocks Digest}
+    {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
+    {d : Digest} {pubBytes pfBytes : ByteArray}
+    (hdec : decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
+      some (CertiFri.P3.KeygenZk.zkKeyWith k d))
+    (h : QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ P k sys H d pubBytes pfBytes) :
+    QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ P k H d pubBytes pfBytes :=
+  (verifyCompactZkSpongeAcceptsWithCap_spec hdec h).1
 
 /-- **Transparent QRO acceptance structural facts (`outerCompactAccept_facts_sponge`):**
 extracts single-shard header, empty messages, `hdr.active.size = sys.circuits.size`, fixed-trace
@@ -4531,6 +5784,17 @@ private theorem avg_measProb_dec_congr {X Y : Type*} [Fintype X] [DecidableEq X]
   refine (le_of_eq ?_).trans hb
   congr 1
   exact Finset.sum_congr rfl fun H _ => measProb_congr_pred_shipped (fun _ => Iff.rfl) rfl
+
+private theorem avg_measProb_iff_congr {X Y : Type*} [Fintype X] [DecidableEq X] [Fintype Y]
+    {S : Type*} [Fintype S] {P Q : (X → Y) → S → Prop}
+    {d1 : ∀ H, DecidablePred (P H)} {d2 : ∀ H, DecidablePred (Q H)}
+    {ψ : (X → Y) → QState S} {b : ℝ}
+    (hPQ : ∀ H a, P H a ↔ Q H a)
+    (hb : (1 / (Fintype.card (X → Y) : ℝ)) * ∑ H, @measProb S _ (Q H) (d2 H) (ψ H) ≤ b) :
+    (1 / (Fintype.card (X → Y) : ℝ)) * ∑ H, @measProb S _ (P H) (d1 H) (ψ H) ≤ b := by
+  refine (le_of_eq ?_).trans hb
+  congr 1
+  exact Finset.sum_congr rfl fun H _ => measProb_congr_pred_shipped (hPQ H) rfl
 
 private theorem avg_measProb_mono_shipped {X Y : Type*} [Fintype X] [DecidableEq X] [Fintype Y]
     {S : Type*} [Fintype S]
@@ -5919,7 +7183,7 @@ theorem compiled_ixvm_shippedOuterCompact_single_qrom63_5_ixvm2p23_strict_withCa
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ dV : Digest8,
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -5939,7 +7203,7 @@ theorem compiled_ixvm_shippedOuterCompact_single_qrom63_5_ixvm2p23_strict_withCa
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptV ds a) ∧
               BatchLogDegLE 23 (attemptV ds a) ∧
-              QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ dV : Digest8,
                 batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -6001,7 +7265,7 @@ theorem compiled_ixvm_shippedOuterCompact_single_qrom63_5_ixvm2p23_strict_withCa
           SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
           (lookupRows_lt_of_ixVm2p23_shipped hshapeV hQV_acc.2.1) hclV hFBV,
         shippedOuterCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
-          LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)
+          LO hsrcO hfindO hresO hretO hdec_d hks_d (hQO_acc.to_uncapped hdec_d) hFBO⟩)
   exact ⟨hsum, hsum.trans (qrom63_5_two_term_le_max_shipped (by positivity) (by positivity))⟩
 
 /-- **Single-Hop Tightened `64.0b`/`63.5b` (`IxVm2p23` + `OuterCompact64Shape`) Transparent
@@ -6067,7 +7331,7 @@ theorem compiled_ixvm_shippedOuterCompact_mixedStrict_qrom63_5_ixvm2p23_strict_w
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ dV : Digest8,
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -6087,7 +7351,7 @@ theorem compiled_ixvm_shippedOuterCompact_mixedStrict_qrom63_5_ixvm2p23_strict_w
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptV ds a) ∧
               BatchLogDegLE 23 (attemptV ds a) ∧
-              QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ dV : Digest8,
                 batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -6149,7 +7413,7 @@ theorem compiled_ixvm_shippedOuterCompact_mixedStrict_qrom63_5_ixvm2p23_strict_w
           SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
           (lookupRows_lt_of_ixVm2p23_shipped hshapeV hQV_acc.2.1) hclV hFBV,
         shippedOuterCompact_mixedStrict_to_compressWrapMirrorLenient_of_qrom hrejO outerProg prepO hmO
-          LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)
+          LO hsrcO hfindO hresO hretO hdec_d hks_d (hQO_acc.to_uncapped hdec_d) hFBO⟩)
   exact ⟨hsum, hsum.trans (qrom63_5_two_term_le_max_shipped (by positivity) (by positivity))⟩
 
 /-- **Two-Run (`Binding + {Check,CheckEnv}`, zero factor-of-2 loss on `sysV`) Full-Cap
@@ -6376,7 +7640,7 @@ theorem compiled_ixvm_two_run_shippedOuterCompact_single_qrom63_5_ixvm2p23_stric
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ dB dA : Digest8,
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6401,7 +7665,7 @@ theorem compiled_ixvm_two_run_shippedOuterCompact_single_qrom63_5_ixvm2p23_stric
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptA ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ dB dA : Digest8,
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6472,7 +7736,7 @@ theorem compiled_ixvm_two_run_shippedOuterCompact_single_qrom63_5_ixvm2p23_stric
         (sharedFixedRootH s₀ sysO TO sM cM rM H)
       exact hNot ⟨ixvmTwoRunConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u} cB cA,
         shippedOuterCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
-          LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)
+          LO hsrcO hfindO hresO hretO hdec_d hks_d (hQO_acc.to_uncapped hdec_d) hFBO⟩)
   exact ⟨hsum, hsum.trans (qrom63_5_two_term_le_max_shipped (by positivity) (by positivity))⟩
 
 /-! ### 3B. Explicit `no-False` (`Check`, `CheckEnv`, `Binding + {Check,CheckEnv}`) Headlines
@@ -6769,7 +8033,7 @@ theorem compiled_ixvm_shippedOuterCompact_single_checkEnv_no_False_VSet_qrom63_5
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : DigestWords),
@@ -6791,7 +8055,7 @@ theorem compiled_ixvm_shippedOuterCompact_single_checkEnv_no_False_VSet_qrom63_5
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptV ds a) ∧
               BatchLogDegLE 23 (attemptV ds a) ∧
-              QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : DigestWords),
@@ -7155,7 +8419,7 @@ theorem compiled_ixvm_two_run_shippedOuterCompact_single_binding_check_no_False_
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : DigestWords),
@@ -7186,7 +8450,7 @@ theorem compiled_ixvm_two_run_shippedOuterCompact_single_binding_check_no_False_
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptA ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : DigestWords),
@@ -7291,7 +8555,7 @@ theorem compiled_ixvm_two_run_shippedOuterCompact_single_binding_checkEnv_no_Fal
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : DigestWords),
@@ -7322,7 +8586,7 @@ theorem compiled_ixvm_two_run_shippedOuterCompact_single_binding_checkEnv_no_Fal
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptA ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : DigestWords),
@@ -8074,7 +9338,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterCompact_single_binding_chec
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : DigestWords),
@@ -8112,7 +9376,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterCompact_single_binding_chec
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptA ds a) ∧
             BatchLogDegLE 23 (attemptA ds a) ∧
-            QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+            QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
               (outputO ds a).1 (outputO ds a).2 ∧
             ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : DigestWords),
@@ -8209,7 +9473,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterCompact_single_binding_chec
     exact hNot ⟨frontendIxVMComposedConclusion_of_conclusions hΩ cF_concl cA, hTwo,
       ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet hΩ hTwo hFalse,
       shippedOuterCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
-        LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)).trans_eq (by push_cast; ring)
+        LO hsrcO hfindO hresO hretO hdec_d hks_d (hQO_acc.to_uncapped hdec_d) hFBO⟩)).trans_eq (by push_cast; ring)
 
 end FrontendTransparentOuterQrom
 
@@ -8655,7 +9919,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_strict_with
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ dV : Digest8,
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -8678,7 +9942,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_strict_with
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptV ds a) ∧
               BatchLogDegLE 23 (attemptV ds a) ∧
-              QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ dV : Digest8,
                 batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -8742,7 +10006,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_strict_with
           SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
           (lookupRows_lt_of_ixVm2p23_shipped hshapeV hQV_acc.2.1) hclV hFBV,
         shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
-          LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)
+          LO hsrcO hfindO hresO hretO hdec_d hks_d (hQO_acc.to_uncapped hdec_d) hFBO⟩)
   exact ⟨hsum, hsum.trans (qrom63_5_two_term_le_max_shipped (by positivity) (by positivity))⟩
 
 /-- **Single-Hop Tightened `64.0b`/`63.5b` (`IxVm2p23` + `OuterZkCompact64Shape`) Hiding
@@ -8814,7 +10078,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom63_5_ixvm2p23_strict
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ dV : Digest8,
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -8837,7 +10101,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom63_5_ixvm2p23_strict
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptV ds a) ∧
               BatchLogDegLE 23 (attemptV ds a) ∧
-              QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ dV : Digest8,
                 batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -8901,7 +10165,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom63_5_ixvm2p23_strict
           SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
           (lookupRows_lt_of_ixVm2p23_shipped hshapeV hQV_acc.2.1) hclV hFBV,
         shippedOuterZkCompact_mixedStrict_to_compressWrapMirrorLenient_of_qrom hrejO outerProg
-          prepO hmO LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)
+          prepO hmO LO hsrcO hfindO hresO hretO hdec_d hks_d (hQO_acc.to_uncapped hdec_d) hFBO⟩)
   exact ⟨hsum, hsum.trans (qrom63_5_two_term_le_max_shipped (by positivity) (by positivity))⟩
 
 /-- **Two-Run (`Binding + {Check,CheckEnv}`, zero factor-of-2 loss on `sysV`) Full-Cap
@@ -9143,7 +10407,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_str
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ dB dA : Digest8,
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -9171,7 +10435,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_str
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptA ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ dB dA : Digest8,
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -9244,7 +10508,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_str
         (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
       exact hNot ⟨ixvmTwoRunConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u} cB cA,
         shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
-          LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)
+          LO hsrcO hfindO hresO hretO hdec_d hks_d (hQO_acc.to_uncapped hdec_d) hFBO⟩)
   exact ⟨hsum, hsum.trans (qrom63_5_two_term_le_max_shipped (by positivity) (by positivity))⟩
 
 /-! ### 4B. Explicit `no-False` (`Check`, `CheckEnv`, `Binding + {Check,CheckEnv}`) Headlines
@@ -9562,7 +10826,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_checkEnv_no_False_VSet_qrom63
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : DigestWords),
@@ -9587,7 +10851,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_checkEnv_no_False_VSet_qrom63
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptV ds a) ∧
               BatchLogDegLE 23 (attemptV ds a) ∧
-              QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : DigestWords),
@@ -9973,7 +11237,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_check_no_Fals
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : DigestWords),
@@ -10007,7 +11271,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_check_no_Fals
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptA ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : DigestWords),
@@ -10118,7 +11382,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_F
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : DigestWords),
@@ -10152,7 +11416,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_F
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
                 (attemptA ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+              QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
                 (outputO ds a).1 (outputO ds a).2 ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : DigestWords),
@@ -10924,7 +12188,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+          QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
             (outputO ds a).1 (outputO ds a).2 ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : DigestWords),
@@ -10963,7 +12227,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptA ds a) ∧
             BatchLogDegLE 23 (attemptA ds a) ∧
-            QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ PO kO H dO_H
+            QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ PO kO sysO H dO_H
               (outputO ds a).1 (outputO ds a).2 ∧
             ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : DigestWords),
@@ -11063,7 +12327,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
     exact hNot ⟨frontendIxVMComposedConclusion_of_conclusions hΩ cF_concl cA, hTwo,
       ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet hΩ hTwo hFalse,
       shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
-        LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)).trans_eq (by push_cast; ring)
+        LO hsrcO hfindO hresO hretO hdec_d hks_d (hQO_acc.to_uncapped hdec_d) hFBO⟩)).trans_eq (by push_cast; ring)
 
 end FrontendZkOuterQrom
 
@@ -11517,12 +12781,12 @@ def acceptedShared {fslots slots width : ℕ}
     ShippedQromHop64 →
       (SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width) →
       Digest → ByteArray → ByteArray → Prop
-  | .transparentSingle _ _ _ P k .., H, d, pub, pf
-  | .transparentMixedStrict _ _ _ P _ k .., H, d, pub, pf =>
-    QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ P k H d pub pf
-  | .zkSingle _ _ _ P k .., H, d, pub, pf
-  | .zkMixedStrict _ _ _ P _ k .., H, d, pub, pf =>
-    QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ P k H d pub pf
+  | .transparentSingle _ _ _ P k s .., H, d, pub, pf
+  | .transparentMixedStrict _ _ _ P _ k s .., H, d, pub, pf =>
+    QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ P k s H d pub pf
+  | .zkSingle _ _ _ P k s .., H, d, pub, pf
+  | .zkMixedStrict _ _ _ P _ k s .., H, d, pub, pf =>
+    QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ P k s H d pub pf
 
 def preamble : ShippedQromHop64 → ByteArray → ByteArray → BatchPreamble Goldilocks Digest
   | .transparentSingle _ _ _ _ k .., pub, pf
@@ -11553,19 +12817,137 @@ theorem to_compressWrapMirrorLenient {fslots slots width stepMax chunkMax rowMax
   | transparentSingle op prep hm P k s T d₀ hw hck hks hroot _ _ LO hsrc sel hfind hres hret =>
     have ⟨hd, hs⟩ := keyWith_decode_toSystem_of_parts hw hck hks hroot d
     exact shippedOuterCompact_single_to_compressWrapMirrorLenient_of_qrom op prep hm LO hsrc
-      hfind hres hret hd hs hacc hstmt
+      hfind hres hret hd hs (hacc.to_uncapped hd) hstmt
   | transparentMixedStrict op prep hm P hrej k s T d₀ hw hck hks hroot _ _ LO hsrc sel hfind hres hret =>
     have ⟨hd, hs⟩ := keyWith_decode_toSystem_of_parts hw hck hks hroot d
     exact shippedOuterCompact_mixedStrict_to_compressWrapMirrorLenient_of_qrom hrej op prep hm LO hsrc
-      hfind hres hret hd hs hacc hstmt
+      hfind hres hret hd hs (hacc.to_uncapped hd) hstmt
   | zkSingle op prep hm P k s T d₀ hw hrw hml hck hks hroot _ _ LO hsrc sel hfind hres hret =>
     have ⟨hd, hs⟩ := zkKeyWith_decode_toSystem_of_parts hw hrw hml hck hks hroot d
     exact shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom op prep hm LO hsrc
-      hfind hres hret hd hs hacc hstmt
+      hfind hres hret hd hs (hacc.to_uncapped hd) hstmt
   | zkMixedStrict op prep hm P hrej k s T d₀ hw hrw hml hck hks hroot _ _ LO hsrc sel hfind hres hret =>
     have ⟨hd, hs⟩ := zkKeyWith_decode_toSystem_of_parts hw hrw hml hck hks hroot d
     exact shippedOuterZkCompact_mixedStrict_to_compressWrapMirrorLenient_of_qrom hrej op prep hm LO hsrc
-      hfind hres hret hd hs hacc hstmt
+      hfind hres hret hd hs (hacc.to_uncapped hd) hstmt
+
+private theorem stdQro64_shared_transparent_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (P : Profile) (s₀ : Digest) {k : Key} {s : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} {d₀ : Digest}
+    (hw : k.wireOk = true) (hck : k.check = true) (hks : k.toSystem = some s)
+    (hroot : k.preprocessedCommit = some #[d₀]) (hT : fixedTraceOk s T = true)
+    (hshape : OuterCompact64Shape s P)
+    (hstepMax : starkSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
+    (hchunkMax : singleSpongeChunkMax s P.bounds.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : pinnedSpongeRowMax s 3 3 ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueries starkModel s T + NT_aux))
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) = sharedFixedRootH s₀ s T stepMax chunkMax rowMax H)
+    (hfslots : fslotsBound s 3 ≤ fslots) (hslots : s.fri.numQueries + 1 ≤ slots) (hwidth : 32 ≤ width)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout j, IsUnitary (advU dout j))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ}
+    (hQ : Q + Nv + 2 * fixedRootQueries starkModel s T + NT_aux ≤ 2 ^ 64)
+    (hNv : shardQueriesPrunedSponge s P.bounds.toBounds 32 ≤ Nv)
+    (output : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      ByteArray × ByteArray)
+    {inst : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ P k s H (projD dout)
+          (output dout a).1 (output dout a).2 ∧
+        ¬ OneShardStatementHoldsFieldPlainBase starkModel s T Goldilocks.toZMod P.bounds
+            (outerCompactPreamble k (output dout a).1 (output dout a).2))} :
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        @measProb _ _ (fun a =>
+          let dout := keygenComp.run H
+          QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ P k s H (projD dout)
+            (output dout a).1 (output dout a).2 ∧
+          ¬ OneShardStatementHoldsFieldPlainBase starkModel s T Goldilocks.toZMod P.bounds
+              (outerCompactPreamble k (output dout a).1 (output dout a).2))
+          (inst H)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + Nv + 2 * fixedRootQueries starkModel s T + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  exact avg_measProb_iff_congr (fun _ _ => Iff.rfl)
+    (outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hck hks hroot hT hshape
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+
+private theorem stdQro64_shared_zk_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (P : Profile) (s₀ : Digest) {k : ZkKey} {s : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} {d₀ : Digest}
+    (hw : k.key.wireOk = true) (hrw : k.randomizerWidth < 65536) (hml : k.minLogDegree < 65536)
+    (hck : k.check = true) (hks : k.toSystem = some s)
+    (hroot : k.key.preprocessedCommit = some #[d₀]) (hT : fixedTraceOkZk s T = true)
+    (hshape : OuterZkCompact64Shape s P)
+    (hstepMax : starkSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
+    (hchunkMax : singleZkSpongeChunkMax s k.hidingParams P.bounds.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : singleZkSpongeRowMax s k.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueriesZk starkModel s T + NT_aux))
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) =
+        sharedFixedRootZkH s T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          stepMax chunkMax rowMax H)
+    (hfslots : defaultTensorChallengeCap ≤ fslots) (hslots : s.fri.numQueries + 1 ≤ slots)
+    (hwidth : 32 ≤ width)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout j, IsUnitary (advU dout j))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ}
+    (hQ : Q + Nv + 2 * fixedRootQueriesZk starkModel s T + NT_aux ≤ 2 ^ 64)
+    (hNv : shardQueriesPrunedSponge s P.bounds.toBounds 32 ≤ Nv)
+    (output : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      ByteArray × ByteArray)
+    {inst : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ P k s H (projD dout)
+          (output dout a).1 (output dout a).2 ∧
+        ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel s T Goldilocks.toZMod P.bounds
+            (outerZkCompactPreamble k (output dout a).1 (output dout a).2))} :
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        @measProb _ _ (fun a =>
+          let dout := keygenComp.run H
+          QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ P k s H (projD dout)
+            (output dout a).1 (output dout a).2 ∧
+          ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel s T Goldilocks.toZMod P.bounds
+              (outerZkCompactPreamble k (output dout a).1 (output dout a).2))
+          (inst H)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + Nv + 2 * fixedRootQueriesZk starkModel s T + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  exact avg_measProb_iff_congr (fun _ _ => Iff.rfl)
+    (outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hrw hml hck hks hroot
+      hT hshape hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
 
 theorem stdQro64_shared {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
@@ -11610,28 +12992,23 @@ theorem stdQro64_shared {fslots slots width stepMax chunkMax rowMax : ℕ}
           ¬ h.statementHolds (output dout a).1 (output dout a).2)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       (7 / 8 : ℝ) * (((Q + Nv + 2 * h.rootQueries + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
-  classical
   cases h with
   | transparentSingle _ _ _ P _ _ _ _ hw hck hks hroot hT hshape _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hck hks hroot hT hshape
-        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    exact stdQro64_shared_transparent_aux P s₀ hw hck hks hroot hT hshape
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
   | transparentMixedStrict _ _ _ P _ _ _ _ _ hw hck hks hroot hT hshape _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hck hks hroot hT hshape
-        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    exact stdQro64_shared_transparent_aux P s₀ hw hck hks hroot hT hshape
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
   | zkSingle _ _ _ P _ _ _ _ hw hrw hml hck hks hroot hT hshape _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hrw hml hck hks hroot
-        hT hshape hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    exact stdQro64_shared_zk_aux P s₀ hw hrw hml hck hks hroot hT hshape
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
   | zkMixedStrict _ _ _ P _ _ _ _ _ hw hrw hml hck hks hroot hT hshape _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hrw hml hck hks hroot
-        hT hshape hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    exact stdQro64_shared_zk_aux P s₀ hw hrw hml hck hks hroot hT hshape
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
 
 end ShippedQromHop64
 
@@ -12591,6 +13968,674 @@ theorem compiled_ixvm_multihop_shippedOuter_heterogeneous_checkEnv_no_False_VSet
 
 end MultiHopShippedOuterQrom
 
+/-! ## Section 5B: Kernel-Checked Anti-Vacuity Witnesses (`OuterCompact64Shape`,
+`OuterZkCompact64Shape`, Capped Verifier Rejection Controls, & `Nonempty ShippedQromHop64`)
+
+Proves unconditionally (zero hypotheses) that concrete decoded wire keys (`Key.toSystem = some sys`
+with `sys.maxLogDegree = 27`, and `ZkKey.toSystem = some sys` with `sys.maxLogDegree = 26`) inhabit
+`OuterCompact64Shape` and `OuterZkCompact64Shape` across ALL 6 `(zk, preset)` combinations
+(`balanced`, `fast`, `ultraZk`/`ultra`), that the runtime-capped verifiers strictly reject proofs
+whose active trace `log_degree` exceeds the per-preset cap, and that ANY `ShippedQromHop61_5`
+satisfying the capped shape inhabits `ShippedQromHop64` across all 4 constructors
+(`Nonempty ShippedQromHop64`). -/
+
+section AntiVacuity64
+
+private def nonvacuousOuterKeyCircuit : KeyCircuit where
+  mainWidth := 1
+  preprocessedWidth := 1
+  preprocessedHeight := 16
+  maxConstraintDegree := 1
+  lookupGroupSize := 1
+  lookupPrefixLen := 1
+  graph := { nodes := #[.const (Goldilocks.ofNat 0)], zeros := #[0], lookups := #[] }
+
+private def nonvacuousOuterKeyParams (fri : FriParams) : KeyParams where
+  logBlowup := fri.logBlowup
+  capHeight := 0
+  logFinalPolyLen := fri.logFinalPolyLen
+  maxLogArity := fri.maxLogArity
+  numQueries := fri.numQueries
+  commitPowBits := fri.commitPowBits
+  queryPowBits := fri.queryPowBits
+  stage1Pinning := false
+
+private def nonvacuousOuterKey (fri : FriParams) : Key where
+  vkDigest := vkDigestOf #[nonvacuousOuterKeyCircuit] #[0]
+  params := nonvacuousOuterKeyParams fri
+  circuits := #[nonvacuousOuterKeyCircuit]
+  preprocessedCommit := some #[default]
+  preprocessedIndices := #[some 0]
+
+private def nonvacuousOuterZkKey (fri : FriParams) : ZkKey where
+  key := { nonvacuousOuterKey fri with
+    vkDigest := vkDigestOfZk #[nonvacuousOuterKeyCircuit] #[0] }
+  randomizerWidth := 4
+  minLogDegree := minZkLogDegree fri.numQueries 3 fri.maxLogArity
+
+private def nonvacuousOuterFixedTrace : FixedTrace Goldilocks :=
+  #[Array.replicate 16 #[Goldilocks.ofNat 0]]
+
+private def nonvacuousOuterProfile (zk : Bool) (fri : FriParams) : Profile where
+  fri := fri
+  bounds := outerBounds
+  listSize := 8
+  zk := zk
+  rejectInactivePreprocessed := true
+
+private def nonvacuousOuterSystem (fri : FriParams) (maxLogDeg : ℕ) : System Goldilocks Digest where
+  circuits := #[nonvacuousOuterKeyCircuit.toCircuit]
+  preprocessedCommit := some default
+  preprocessedIndices := #[some 0]
+  fri := fri
+  maxLogDegree := maxLogDeg
+
+private theorem nat_log2_two_pow_av (k : ℕ) : Nat.log2 (2 ^ k) = k := by
+  induction k with
+  | zero => rw [Nat.log2_def]; simp
+  | succ k ih =>
+    rw [Nat.log2_def]
+    have hge : 2 ^ (k + 1) ≥ 2 := by
+      have := Nat.one_le_two_pow (n := k)
+      rw [Nat.pow_succ]; omega
+    simp only [hge, ↓reduceIte]
+    have hdiv : 2 ^ (k + 1) / 2 = 2 ^ k := by rw [Nat.pow_succ]; omega
+    rw [hdiv, ih]
+
+private theorem nat_log2_16_av : Nat.log2 16 = 4 := by
+  simpa using nat_log2_two_pow_av 4
+
+private theorem nonvacuousOuterKeyCircuit_wireOk :
+    nonvacuousOuterKeyCircuit.wireOk = true := by
+  simp [KeyCircuit.wireOk, nonvacuousOuterKeyCircuit, CertiFri.P3.Wire.nodeWireOk]
+
+private theorem nonvacuousOuterKey_wireOk (fri : FriParams)
+    (h1 : fri.logBlowup < 65536) (h2 : fri.logFinalPolyLen < 65536)
+    (h3 : fri.maxLogArity < 65536) (h4 : fri.numQueries < 65536)
+    (h5 : fri.commitPowBits < 65536) (h6 : fri.queryPowBits < 65536) :
+    (nonvacuousOuterKey fri).wireOk = true := by
+  simp [Key.wireOk, KeyParams.wireOk, nonvacuousOuterKey, nonvacuousOuterKeyParams,
+    nonvacuousOuterKeyCircuit_wireOk, h1, h2, h3, h4, h5, h6]
+
+private theorem nonvacuousOuterZkKey_wireOk (fri : FriParams)
+    (h1 : fri.logBlowup < 65536) (h2 : fri.logFinalPolyLen < 65536)
+    (h3 : fri.maxLogArity < 65536) (h4 : fri.numQueries < 65536)
+    (h5 : fri.commitPowBits < 65536) (h6 : fri.queryPowBits < 65536) :
+    (nonvacuousOuterZkKey fri).key.wireOk = true := by
+  simp [Key.wireOk, KeyParams.wireOk, nonvacuousOuterZkKey, nonvacuousOuterKey,
+    nonvacuousOuterKeyParams, nonvacuousOuterKeyCircuit_wireOk, h1, h2, h3, h4, h5, h6]
+
+private theorem nonvacuousOuterKey_toSystem (fri : FriParams) :
+    (nonvacuousOuterKey fri).toSystem =
+      some (nonvacuousOuterSystem fri (31 - fri.logBlowup)) := by
+  simp [Key.toSystem, Key.buildSystem, KeyParams.toFriParams, nonvacuousOuterKey,
+    nonvacuousOuterKeyParams, nonvacuousOuterSystem, CertiFri.P3.Wire.unpinnedMaxLogLdeHeight]
+
+private theorem nonvacuousOuterZkKey_toSystem (fri : FriParams) :
+    (nonvacuousOuterZkKey fri).toSystem =
+      some (nonvacuousOuterSystem fri (30 - fri.logBlowup)) := by
+  simp [ZkKey.toSystem, Key.buildSystem, KeyParams.toFriParams, nonvacuousOuterZkKey,
+    nonvacuousOuterKey, nonvacuousOuterKeyParams, nonvacuousOuterSystem,
+    CertiFri.P3.Wire.twoAdicity]
+
+private theorem nonvacuousOuterKeyCircuit_validate :
+    KeyCircuit.validate 4 nonvacuousOuterKeyCircuit = some 0 := by
+  have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+  have hqf : ∀ k, nonvacuousOuterKeyCircuit.graph.quotientFitsAt 1 1 k = true := by
+    intro k
+    simp [nonvacuousOuterKeyCircuit, Graph.quotientFitsAt, Admissible.sweepDeg,
+      Admissible.nodeDeg, lookupGroups, Model.lookupGroupFits]
+    have := Nat.two_pow_pos k; omega
+  unfold KeyCircuit.validate
+  simp [nonvacuousOuterKeyCircuit, CertiFri.P3.Wire.recomputeDegrees?, KeyCircuit.nodeBoundsOk,
+    KeyCircuit.contextsOk, KeyCircuit.lookupDegree, KeyCircuit.quotientDegree,
+    Graph.quotientFits, CertiFri.P3.Wire.maxLookupGroup, CertiFri.P3.Wire.twoAdicity, hnp1]
+  intro k _
+  simpa [nonvacuousOuterKeyCircuit] using hqf k
+
+private theorem nonvacuousOuterKey_trailerOk (fri : FriParams) (hlb : fri.logBlowup = 4) :
+    (nonvacuousOuterKey fri).trailerOk = true := by
+  unfold Key.trailerOk
+  simp [nonvacuousOuterKey, nonvacuousOuterKeyParams, nonvacuousOuterKeyCircuit, hlb, nat_log2_16_av]
+
+private theorem nonvacuousOuterZkKey_trailerOk (fri : FriParams) (hlb : fri.logBlowup = 4) :
+    (nonvacuousOuterZkKey fri).trailerOk = true := by
+  unfold ZkKey.trailerOk Key.trailerOk
+  simp [nonvacuousOuterZkKey, nonvacuousOuterKey, nonvacuousOuterKeyParams,
+    nonvacuousOuterKeyCircuit, hlb, nat_log2_16_av]
+
+private theorem nonvacuousOuterFixedTrace_ok (fri : FriParams) (m : ℕ) (hlb : fri.logBlowup = 4) :
+    fixedTraceOk (nonvacuousOuterSystem fri m) nonvacuousOuterFixedTrace = true := by
+  unfold fixedTraceOk
+  simp [nonvacuousOuterSystem, nonvacuousOuterFixedTrace, nonvacuousOuterKeyCircuit,
+    KeyCircuit.toCircuit, hlb, nat_log2_16_av]
+  refine ⟨by decide, fun i _ => ?_⟩
+  simp [CertiFri.Exec.Stark.fixedRows]
+
+private theorem nonvacuousOuterFixedTrace_okZk (fri : FriParams) (m : ℕ) (hlb : fri.logBlowup = 4) :
+    fixedTraceOkZk (nonvacuousOuterSystem fri m) nonvacuousOuterFixedTrace = true := by
+  unfold fixedTraceOkZk CertiFri.Exec.Stark.fixedTraceOk System.zkFixedView
+  simp [nonvacuousOuterSystem, nonvacuousOuterFixedTrace, nonvacuousOuterKeyCircuit,
+    KeyCircuit.toCircuit, CertiFri.Exec.Stark.fixedRows, hlb, nat_log2_16_av]
+  refine ⟨by decide, ?_⟩
+  change (Array.replicate 16 #[Goldilocks.ofNat 0]).all (fun a => a.size == 1) = true
+  rw [Array.all_eq_true]
+  intro i hi
+  simp
+
+private theorem minZkLogDegree_le_12_av {q a : ℕ} (hq : q ≤ 200) (ha : a ≤ 3) :
+    minZkLogDegree q 3 a ≤ 12 := by
+  unfold minZkLogDegree
+  have hle : q * 2 ^ max a 1 + 2 * 3 ≤ 2 ^ 12 := by
+    have : 2 ^ max a 1 ≤ 8 := by
+      have : max a 1 ≤ 3 := by omega
+      calc 2 ^ max a 1 ≤ 2 ^ 3 := Nat.pow_le_pow_right (by omega) this
+        _ = 8 := by norm_num
+    nlinarith
+  have hnp : (q * 2 ^ max a 1 + 2 * 3).nextPowerOfTwo ≤ 2 ^ 12 :=
+    Nat.nextPowerOfTwo_le hle ⟨12, rfl⟩
+  have hlt : (q * 2 ^ max a 1 + 2 * 3).nextPowerOfTwo < 2 ^ 13 := by omega
+  have hne : (q * 2 ^ max a 1 + 2 * 3).nextPowerOfTwo ≠ 0 := by
+    have := Nat.le_nextPowerOfTwo (q * 2 ^ max a 1 + 2 * 3)
+    omega
+  have hlog : Nat.log2 (q * 2 ^ max a 1 + 2 * 3).nextPowerOfTwo < 13 :=
+    (Nat.log2_lt hne).mpr hlt
+  omega
+
+private theorem nonvacuousOuterZkKey_paramsOk (fri : FriParams)
+    (hlb : fri.logBlowup = 4) (hq : fri.numQueries ≤ 200) (ha : fri.maxLogArity ≤ 3) :
+    (nonvacuousOuterZkKey fri).paramsOk = true := by
+  have hmin : minZkLogDegree fri.numQueries 3 fri.maxLogArity ≤ 12 :=
+    minZkLogDegree_le_12_av hq ha
+  unfold ZkKey.paramsOk
+  simp only [nonvacuousOuterZkKey, nonvacuousOuterKey, nonvacuousOuterKeyParams,
+    CertiFri.P3.Wire.twoAdicity, hlb, Bool.not_false, Bool.true_and, beq_self_eq_true,
+    Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨by decide, by omega⟩
+
+private theorem nonvacuousOuterKey_check_aux (fri : FriParams)
+    (hlb : fri.logBlowup = 4) (hok : (nonvacuousOuterKeyParams fri).ok = true) :
+    (nonvacuousOuterKey fri).check = true := by
+  unfold Key.check
+  have hmap : (nonvacuousOuterKey fri).circuits.mapM
+      (KeyCircuit.validate (nonvacuousOuterKey fri).params.logBlowup) = some #[0] := by
+    simp [nonvacuousOuterKey, nonvacuousOuterKeyParams, hlb, nonvacuousOuterKeyCircuit_validate]
+  rw [hmap]
+  simp only [Bool.and_eq_true]
+  refine ⟨hok, ?_, nonvacuousOuterKey_trailerOk fri hlb⟩
+  change (vkDigestOf #[nonvacuousOuterKeyCircuit] #[0] ==
+    vkDigestOf #[nonvacuousOuterKeyCircuit] #[0]) = true
+  exact beq_self_eq_true _
+
+private theorem nonvacuousOuterZkKey_check_aux (fri : FriParams)
+    (hlb : fri.logBlowup = 4) (hq : fri.numQueries ≤ 200) (ha : fri.maxLogArity ≤ 3)
+    (hok : (nonvacuousOuterKeyParams fri).ok = true) :
+    (nonvacuousOuterZkKey fri).check = true := by
+  unfold ZkKey.check
+  have hmap : (nonvacuousOuterZkKey fri).key.circuits.mapM
+      (KeyCircuit.validate (nonvacuousOuterZkKey fri).key.params.logBlowup) = some #[0] := by
+    simp [nonvacuousOuterZkKey, nonvacuousOuterKey, nonvacuousOuterKeyParams, hlb,
+      nonvacuousOuterKeyCircuit_validate]
+  rw [hmap]
+  simp only [Bool.and_eq_true]
+  refine ⟨⟨nonvacuousOuterZkKey_paramsOk fri hlb hq ha, hok⟩, ?_,
+    nonvacuousOuterZkKey_trailerOk fri hlb⟩
+  change (vkDigestOfZk #[nonvacuousOuterKeyCircuit] #[0] ==
+    vkDigestOfZk #[nonvacuousOuterKeyCircuit] #[0]) = true
+  exact beq_self_eq_true _
+
+private theorem nonvacuous_boundsLE (fri : FriParams) (cap : ℕ) (hcap : cap ≤ 64) :
+    BoundsLE (systemWithMaxLogDegree (nonvacuousOuterSystem fri 27) cap)
+      outerBounds.toBounds 64 := by
+  refine ⟨?_, hcap, ?_, ?_, ?_, ?_⟩ <;>
+    simp [systemWithMaxLogDegree, nonvacuousOuterSystem, outerBounds, BatchBounds.toBounds]
+
+private theorem nonvacuous_boundsLE_zk (fri : FriParams) (cap : ℕ) (hcap : cap ≤ 64) :
+    BoundsLE (systemWithMaxLogDegree (nonvacuousOuterSystem fri 26) cap)
+      outerBounds.toBounds 64 := by
+  refine ⟨?_, hcap, ?_, ?_, ?_, ?_⟩ <;>
+    simp [systemWithMaxLogDegree, nonvacuousOuterSystem, outerBounds, BatchBounds.toBounds]
+
+private theorem nonvacuousOuterSystem_admissible (fri : FriParams) (m cap : ℕ) (hcap4 : 4 ≤ cap) :
+    (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap).admissible = true := by
+  unfold System.admissible Admissible.fixedOk Admissible.heightOk Admissible.lookupsPlainOk
+  simp [systemWithMaxLogDegree, nonvacuousOuterSystem, nonvacuousOuterKeyCircuit,
+    KeyCircuit.toCircuit, Admissible.circuitLookupsPlainOk, nat_log2_16_av, hcap4]
+
+private theorem nonvacuousOuterSystem_constraintsPlainOk (fri : FriParams) (m : ℕ) :
+    Admissible.constraintsPlainOk (nonvacuousOuterSystem fri m) = true := by
+  unfold Admissible.constraintsPlainOk
+  simp [nonvacuousOuterSystem, nonvacuousOuterKeyCircuit, KeyCircuit.toCircuit,
+    Admissible.circuitZerosPlainOk, Admissible.plainPrefixLen]
+  unfold Admissible.plainPrefixLen.go
+  simp [Admissible.nodeIsPlain]
+  unfold Admissible.plainPrefixLen.go
+  simp
+
+private theorem foldr_max_le_of_forall_av {l : List ℕ} {M : ℕ} (h : ∀ x ∈ l, x ≤ M) :
+    l.foldr max 0 ≤ M := by
+  induction l with
+  | nil => exact Nat.zero_le M
+  | cons a t ih =>
+    simp only [List.foldr_cons]
+    exact max_le (h a List.mem_cons_self) (ih fun x hx => h x (List.mem_cons_of_mem _ hx))
+
+private theorem nonvacuousOuterSystem_itemBound (fri : FriParams) (m cap : ℕ) :
+    itemBound (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap)
+      outerBounds.toBounds = 4 := by
+  simp [itemBound, systemWithMaxLogDegree, nonvacuousOuterSystem, nonvacuousOuterKeyCircuit,
+    KeyCircuit.toCircuit, outerBounds, BatchBounds.toBounds]
+
+private theorem nonvacuousOuterSystem_lenBound (fri : FriParams) (m cap : ℕ) :
+    lenBound (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap)
+      outerBounds.toBounds = 64 := by
+  simp [lenBound, systemWithMaxLogDegree, nonvacuousOuterSystem, nonvacuousOuterKeyCircuit,
+    KeyCircuit.toCircuit, outerBounds, BatchBounds.toBounds]
+
+private theorem nonvacuousOuterSystem_constraintBound (fri : FriParams) (m cap : ℕ) :
+    constraintBound (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) 3 = 4 := by
+  simp [constraintBound, systemWithMaxLogDegree, nonvacuousOuterSystem, nonvacuousOuterKeyCircuit,
+    KeyCircuit.toCircuit, lookupGroups]
+
+private theorem nonvacuousOuterSystem_zetaBound_le (fri : FriParams) (m cap : ℕ) :
+    zetaBound (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) ≤ 2 ^ (cap + 2) := by
+  unfold zetaBound
+  simp only [systemWithMaxLogDegree, nonvacuousOuterSystem, List.map_cons, List.map_nil,
+    List.foldr_cons, List.foldr_nil, Nat.max_zero]
+  refine foldr_max_le_of_forall_av fun x hx => ?_
+  rcases List.mem_map.mp hx with ⟨k, hk, rfl⟩
+  have hkle : k ≤ cap := by
+    have := List.mem_range.mp hk
+    omega
+  have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+  have hmax : ∀ d1 d2, Model.maxNodeDeg d1 d2 #[Node.const (Goldilocks.ofNat 0)] = 0 := by
+    intro d1 d2
+    unfold Model.maxNodeDeg Model.sweepDeg
+    rw [← Array.foldl_toList]
+    simp [Model.nodeDeg]
+  simp [Circuit.zetaDegree, nonvacuousOuterKeyCircuit, KeyCircuit.toCircuit,
+    Circuit.quotientDegree, hmax, hnp1]
+  have hpow : 2 ^ k ≤ 2 ^ cap := Nat.pow_le_pow_right (by omega) hkle
+  have : 2 ^ (cap + 2) = 4 * 2 ^ cap := by ring
+  omega
+
+private theorem nonvacuousOuterSystem_zetaBoundZkMasked_le (fri : FriParams) (m cap : ℕ) :
+    zetaBoundZkMasked (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) ≤ 2 ^ (cap + 3) := by
+  unfold zetaBoundZkMasked System.hidingView
+  simp only [systemWithMaxLogDegree, nonvacuousOuterSystem, Array.toList_map, List.map_cons,
+    List.map_nil, List.foldr_cons, List.foldr_nil, Nat.max_zero]
+  refine foldr_max_le_of_forall_av fun x hx => ?_
+  rcases List.mem_map.mp hx with ⟨k, hk, rfl⟩
+  have hkle : k ≤ cap := by
+    have := List.mem_range.mp hk
+    omega
+  have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+  have hnp2 : (2 : ℕ).nextPowerOfTwo = 2 := Nat.nextPowerOfTwo_eq_self ⟨1, rfl⟩
+  have hmax : ∀ d1 d2, Model.maxNodeDeg d1 d2 #[Node.const (Goldilocks.ofNat 0)] = 0 := by
+    intro d1 d2
+    unfold Model.maxNodeDeg Model.sweepDeg
+    rw [← Array.foldl_toList]
+    simp [Model.nodeDeg]
+  simp [zetaDegreeMasked, Circuit.hidingView, nonvacuousOuterKeyCircuit, KeyCircuit.toCircuit,
+    Circuit.quotientDegree, Circuit.zkQuotientDegree, Circuit.zkSlices, hmax, hnp1, hnp2]
+  have hpow : 2 ^ k ≤ 2 ^ cap := Nat.pow_le_pow_right (by omega) hkle
+  have hpow1 : 2 ^ (k + 1) = 2 * 2 ^ k := by ring
+  have : 2 ^ (cap + 3) = 8 * 2 ^ cap := by ring
+  omega
+
+private theorem nonvacuousOuterSystem_cosetBound (fri : FriParams) (m cap : ℕ)
+    (hlb : fri.logBlowup = 4) :
+    cosetBound (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) = 8 * 2 ^ (cap + 4) := by
+  simp [cosetBound, systemWithMaxLogDegree, nonvacuousOuterSystem, hlb]
+
+private theorem nonvacuousOuterSystem_cosetBoundZk (fri : FriParams) (m cap : ℕ)
+    (hlb : fri.logBlowup = 4) :
+    cosetBoundZk (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) =
+      16 * 2 ^ (cap + 5) := by
+  simp [cosetBoundZk, systemWithMaxLogDegree, nonvacuousOuterSystem, hlb]
+
+private theorem nonvacuousOuterSystem_numBounds (fri : FriParams) (m cap L : ℕ)
+    (hlb : fri.logBlowup = 4) (hcap24 : cap ≤ 24) (hL18 : L ≤ 18) :
+    let s := systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap
+    let B := outerBounds.toBounds
+    64 < Goldilocks.order ∧
+    4 * 2 ^ 133 * (L * (2 * itemBound s B)) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (L * (2 * itemBound s B * lenBound s B)) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (L * (constraintBound s 3 - 1)) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (L * zetaBound s + cosetBound s) ≤ 3 * Goldilocks.order ^ 3 := by
+  dsimp only
+  rw [nonvacuousOuterSystem_itemBound, nonvacuousOuterSystem_lenBound,
+    nonvacuousOuterSystem_constraintBound, nonvacuousOuterSystem_cosetBound fri m cap hlb]
+  have hz : zetaBound (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) ≤ 2 ^ 26 :=
+    (nonvacuousOuterSystem_zetaBound_le fri m cap).trans (Nat.pow_le_pow_right (by omega) (by omega))
+  have hc : 2 ^ (cap + 4) ≤ 2 ^ 28 := Nat.pow_le_pow_right (by omega) (by omega)
+  have hord : Goldilocks.order = 0xFFFFFFFF00000001 := rfl
+  rw [hord]
+  refine ⟨by norm_num, ?_, ?_, ?_, ?_⟩
+  · have h1 : L * (2 * 4) ≤ 18 * 8 := by nlinarith
+    have h2 : 4 * 2 ^ 133 * (L * (2 * 4)) ≤ 4 * 2 ^ 133 * (18 * 8) := Nat.mul_le_mul_left _ h1
+    exact h2.trans (by norm_num)
+  · have h1 : L * (2 * 4 * 64) ≤ 18 * 512 := by nlinarith
+    have h2 : 4 * 2 ^ 133 * (L * (2 * 4 * 64)) ≤ 4 * 2 ^ 133 * (18 * 512) :=
+      Nat.mul_le_mul_left _ h1
+    exact h2.trans (by norm_num)
+  · have h1 : L * (4 - 1) ≤ 18 * 3 := by nlinarith
+    have h2 : 4 * 2 ^ 133 * (L * (4 - 1)) ≤ 4 * 2 ^ 133 * (18 * 3) :=
+      Nat.mul_le_mul_left _ h1
+    exact h2.trans (by norm_num)
+  · have h1 : L * zetaBound (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) +
+        8 * 2 ^ (cap + 4) ≤ 18 * 2 ^ 26 + 8 * 2 ^ 28 := by nlinarith
+    have h2 : 4 * 2 ^ 133 *
+        (L * zetaBound (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) +
+          8 * 2 ^ (cap + 4)) ≤
+        4 * 2 ^ 133 * (18 * 2 ^ 26 + 8 * 2 ^ 28) := Nat.mul_le_mul_left _ h1
+    exact h2.trans (by norm_num)
+
+private theorem nonvacuousOuterSystem_numBoundsZk (fri : FriParams) (m cap L : ℕ)
+    (hlb : fri.logBlowup = 4) (hcap24 : cap ≤ 24) (hL18 : L ≤ 18) :
+    let s := systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap
+    let B := outerBounds.toBounds
+    64 < Goldilocks.order ∧
+    4 * 2 ^ 133 * (L * (2 * itemBound s B)) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (L * (2 * itemBound s B * lenBound s B)) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (L * (constraintBound s 3 - 1)) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (L * zetaBoundZkMasked s + cosetBoundZk s) ≤ 3 * Goldilocks.order ^ 3 := by
+  dsimp only
+  rw [nonvacuousOuterSystem_itemBound, nonvacuousOuterSystem_lenBound,
+    nonvacuousOuterSystem_constraintBound, nonvacuousOuterSystem_cosetBoundZk fri m cap hlb]
+  have hz : zetaBoundZkMasked (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) ≤ 2 ^ 27 :=
+    (nonvacuousOuterSystem_zetaBoundZkMasked_le fri m cap).trans
+      (Nat.pow_le_pow_right (by omega) (by omega))
+  have hc : 2 ^ (cap + 5) ≤ 2 ^ 29 := Nat.pow_le_pow_right (by omega) (by omega)
+  have hord : Goldilocks.order = 0xFFFFFFFF00000001 := rfl
+  rw [hord]
+  refine ⟨by norm_num, ?_, ?_, ?_, ?_⟩
+  · have h1 : L * (2 * 4) ≤ 18 * 8 := by nlinarith
+    have h2 : 4 * 2 ^ 133 * (L * (2 * 4)) ≤ 4 * 2 ^ 133 * (18 * 8) := Nat.mul_le_mul_left _ h1
+    exact h2.trans (by norm_num)
+  · have h1 : L * (2 * 4 * 64) ≤ 18 * 512 := by nlinarith
+    have h2 : 4 * 2 ^ 133 * (L * (2 * 4 * 64)) ≤ 4 * 2 ^ 133 * (18 * 512) :=
+      Nat.mul_le_mul_left _ h1
+    exact h2.trans (by norm_num)
+  · have h1 : L * (4 - 1) ≤ 18 * 3 := by nlinarith
+    have h2 : 4 * 2 ^ 133 * (L * (4 - 1)) ≤ 4 * 2 ^ 133 * (18 * 3) :=
+      Nat.mul_le_mul_left _ h1
+    exact h2.trans (by norm_num)
+  · have h1 : L * zetaBoundZkMasked (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) +
+        16 * 2 ^ (cap + 5) ≤ 18 * 2 ^ 27 + 16 * 2 ^ 29 := by nlinarith
+    have h2 : 4 * 2 ^ 133 *
+        (L * zetaBoundZkMasked (systemWithMaxLogDegree (nonvacuousOuterSystem fri m) cap) +
+          16 * 2 ^ (cap + 5)) ≤
+        4 * 2 ^ 133 * (18 * 2 ^ 27 + 16 * 2 ^ 29) := Nat.mul_le_mul_left _ h1
+    exact h2.trans (by norm_num)
+
+/-- **Unconditional anti-vacuity witness (transparent `balanced`, `sys.maxLogDegree = 27`, cap `22`):**
+constructs a concrete wire key `k : Key` satisfying BOTH `k.toSystem = some sys` (`maxLogDegree = 27`)
+AND `OuterCompact64Shape sys P` (plus `wireOk`, `check`, `preprocessedCommit`, `fixedTraceOk`,
+`rejectInactivePreprocessed = true`, and `outerCompact64Cap false sys.fri = 22`). -/
+theorem nonvacuous_outerCompact64Shape_balanced_of_toSystem :
+    ∃ (P : Profile) (k : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (d₀ : Digest),
+      P.fri = FriParams.compact400KBBalanced ∧
+      P.rejectInactivePreprocessed = true ∧
+      k.wireOk = true ∧ k.check = true ∧ k.toSystem = some sys ∧
+      sys.maxLogDegree = 27 ∧ outerCompact64Cap false sys.fri = 22 ∧
+      k.preprocessedCommit = some #[d₀] ∧ fixedTraceOk sys T = true ∧
+      OuterCompact64Shape sys P := by
+  refine ⟨nonvacuousOuterProfile false FriParams.compact400KBBalanced,
+    nonvacuousOuterKey FriParams.compact400KBBalanced,
+    nonvacuousOuterSystem FriParams.compact400KBBalanced 27,
+    nonvacuousOuterFixedTrace, default, rfl, rfl,
+    nonvacuousOuterKey_wireOk FriParams.compact400KBBalanced
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
+    nonvacuousOuterKey_check_aux FriParams.compact400KBBalanced rfl (by decide),
+    nonvacuousOuterKey_toSystem FriParams.compact400KBBalanced,
+    rfl, by decide, rfl,
+    nonvacuousOuterFixedTrace_ok FriParams.compact400KBBalanced 27 rfl, ?_⟩
+  obtain ⟨hNp, hB, hG, hC, hZ⟩ :=
+    nonvacuousOuterSystem_numBounds FriParams.compact400KBBalanced 27 22 12 rfl (by omega) (by omega)
+  exact OuterCompact64Shape.balanced rfl (by decide) (by decide)
+    (nonvacuousOuterSystem_admissible FriParams.compact400KBBalanced 27 22 (by decide))
+    (nonvacuousOuterSystem_constraintsPlainOk FriParams.compact400KBBalanced 27) rfl
+    (nonvacuous_boundsLE FriParams.compact400KBBalanced 22 (by decide)) hNp hB hG hC hZ
+
+/-- **Unconditional anti-vacuity witness (transparent `fast`, `sys.maxLogDegree = 27`, cap `24`).** -/
+theorem nonvacuous_outerCompact64Shape_fast_of_toSystem :
+    ∃ (P : Profile) (k : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (d₀ : Digest),
+      P.fri = FriParams.compact400KBFast ∧
+      P.rejectInactivePreprocessed = true ∧
+      k.wireOk = true ∧ k.check = true ∧ k.toSystem = some sys ∧
+      sys.maxLogDegree = 27 ∧ outerCompact64Cap false sys.fri = 24 ∧
+      k.preprocessedCommit = some #[d₀] ∧ fixedTraceOk sys T = true ∧
+      OuterCompact64Shape sys P := by
+  refine ⟨nonvacuousOuterProfile false FriParams.compact400KBFast,
+    nonvacuousOuterKey FriParams.compact400KBFast,
+    nonvacuousOuterSystem FriParams.compact400KBFast 27,
+    nonvacuousOuterFixedTrace, default, rfl, rfl,
+    nonvacuousOuterKey_wireOk FriParams.compact400KBFast
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
+    nonvacuousOuterKey_check_aux FriParams.compact400KBFast rfl (by decide),
+    nonvacuousOuterKey_toSystem FriParams.compact400KBFast,
+    rfl, by decide, rfl,
+    nonvacuousOuterFixedTrace_ok FriParams.compact400KBFast 27 rfl, ?_⟩
+  obtain ⟨hNp, hB, hG, hC, hZ⟩ :=
+    nonvacuousOuterSystem_numBounds FriParams.compact400KBFast 27 24 9 rfl (by omega) (by omega)
+  exact OuterCompact64Shape.fast rfl (by decide) (by decide)
+    (nonvacuousOuterSystem_admissible FriParams.compact400KBFast 27 24 (by decide))
+    (nonvacuousOuterSystem_constraintsPlainOk FriParams.compact400KBFast 27) rfl
+    (nonvacuous_boundsLE FriParams.compact400KBFast 24 (by decide)) hNp hB hG hC hZ
+
+/-- **Unconditional anti-vacuity witness (transparent `ultraZk`, `sys.maxLogDegree = 27`, cap `19`).** -/
+theorem nonvacuous_outerCompact64Shape_ultraZk_of_toSystem :
+    ∃ (P : Profile) (k : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (d₀ : Digest),
+      P.fri = FriParams.ultraCompact400KBZk ∧
+      P.rejectInactivePreprocessed = true ∧
+      k.wireOk = true ∧ k.check = true ∧ k.toSystem = some sys ∧
+      sys.maxLogDegree = 27 ∧ outerCompact64Cap false sys.fri = 19 ∧
+      k.preprocessedCommit = some #[d₀] ∧ fixedTraceOk sys T = true ∧
+      OuterCompact64Shape sys P := by
+  refine ⟨nonvacuousOuterProfile false FriParams.ultraCompact400KBZk,
+    nonvacuousOuterKey FriParams.ultraCompact400KBZk,
+    nonvacuousOuterSystem FriParams.ultraCompact400KBZk 27,
+    nonvacuousOuterFixedTrace, default, rfl, rfl,
+    nonvacuousOuterKey_wireOk FriParams.ultraCompact400KBZk
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
+    nonvacuousOuterKey_check_aux FriParams.ultraCompact400KBZk rfl (by decide),
+    nonvacuousOuterKey_toSystem FriParams.ultraCompact400KBZk,
+    rfl, by decide, rfl,
+    nonvacuousOuterFixedTrace_ok FriParams.ultraCompact400KBZk 27 rfl, ?_⟩
+  obtain ⟨hNp, hB, hG, hC, hZ⟩ :=
+    nonvacuousOuterSystem_numBounds FriParams.ultraCompact400KBZk 27 19 18 rfl (by omega) (by omega)
+  exact OuterCompact64Shape.ultraZk rfl (by decide) (by decide)
+    (nonvacuousOuterSystem_admissible FriParams.ultraCompact400KBZk 27 19 (by decide))
+    (nonvacuousOuterSystem_constraintsPlainOk FriParams.ultraCompact400KBZk 27) rfl
+    (nonvacuous_boundsLE FriParams.ultraCompact400KBZk 19 (by decide)) hNp hB hG hC hZ
+
+/-- **Unconditional anti-vacuity witness (hiding `--stark-zk` `balanced`, `sys.maxLogDegree = 26`,
+cap `21`):** constructs a concrete wire key `k : ZkKey` satisfying BOTH `k.toSystem = some sys`
+(`maxLogDegree = 26`) AND `OuterZkCompact64Shape sys P`. -/
+theorem nonvacuous_outerZkCompact64Shape_balanced_of_toSystem :
+    ∃ (P : Profile) (k : ZkKey) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (d₀ : Digest),
+      P.fri = FriParams.compact400KBBalanced ∧
+      P.rejectInactivePreprocessed = true ∧
+      k.key.wireOk = true ∧ k.randomizerWidth < 65536 ∧ k.minLogDegree < 65536 ∧
+      k.check = true ∧ k.toSystem = some sys ∧
+      sys.maxLogDegree = 26 ∧ outerCompact64Cap true sys.fri = 21 ∧
+      k.key.preprocessedCommit = some #[d₀] ∧ fixedTraceOkZk sys T = true ∧
+      OuterZkCompact64Shape sys P := by
+  refine ⟨nonvacuousOuterProfile true FriParams.compact400KBBalanced,
+    nonvacuousOuterZkKey FriParams.compact400KBBalanced,
+    nonvacuousOuterSystem FriParams.compact400KBBalanced 26,
+    nonvacuousOuterFixedTrace, default, rfl, rfl,
+    nonvacuousOuterZkKey_wireOk FriParams.compact400KBBalanced
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
+    by decide,
+    Nat.lt_of_le_of_lt (minZkLogDegree_le_12_av (by decide) (by decide)) (by decide),
+    nonvacuousOuterZkKey_check_aux FriParams.compact400KBBalanced rfl (by decide) (by decide)
+      (by decide),
+    nonvacuousOuterZkKey_toSystem FriParams.compact400KBBalanced,
+    rfl, by decide, rfl,
+    nonvacuousOuterFixedTrace_okZk FriParams.compact400KBBalanced 26 rfl, ?_⟩
+  obtain ⟨hNp, hB, hG, hC, hZ⟩ :=
+    nonvacuousOuterSystem_numBoundsZk FriParams.compact400KBBalanced 26 21 12 rfl (by omega) (by omega)
+  exact OuterZkCompact64Shape.balanced rfl (by decide) (by decide)
+    (nonvacuousOuterSystem_admissible FriParams.compact400KBBalanced 26 21 (by decide))
+    (nonvacuousOuterSystem_constraintsPlainOk FriParams.compact400KBBalanced 26)
+    (nonvacuous_boundsLE_zk FriParams.compact400KBBalanced 21 (by decide)) hNp hB hG hC hZ
+
+/-- **Unconditional anti-vacuity witness (hiding `--stark-zk` `fast`, `sys.maxLogDegree = 26`,
+cap `23`).** -/
+theorem nonvacuous_outerZkCompact64Shape_fast_of_toSystem :
+    ∃ (P : Profile) (k : ZkKey) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (d₀ : Digest),
+      P.fri = FriParams.compact400KBFast ∧
+      P.rejectInactivePreprocessed = true ∧
+      k.key.wireOk = true ∧ k.randomizerWidth < 65536 ∧ k.minLogDegree < 65536 ∧
+      k.check = true ∧ k.toSystem = some sys ∧
+      sys.maxLogDegree = 26 ∧ outerCompact64Cap true sys.fri = 23 ∧
+      k.key.preprocessedCommit = some #[d₀] ∧ fixedTraceOkZk sys T = true ∧
+      OuterZkCompact64Shape sys P := by
+  refine ⟨nonvacuousOuterProfile true FriParams.compact400KBFast,
+    nonvacuousOuterZkKey FriParams.compact400KBFast,
+    nonvacuousOuterSystem FriParams.compact400KBFast 26,
+    nonvacuousOuterFixedTrace, default, rfl, rfl,
+    nonvacuousOuterZkKey_wireOk FriParams.compact400KBFast
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
+    by decide,
+    Nat.lt_of_le_of_lt (minZkLogDegree_le_12_av (by decide) (by decide)) (by decide),
+    nonvacuousOuterZkKey_check_aux FriParams.compact400KBFast rfl (by decide) (by decide)
+      (by decide),
+    nonvacuousOuterZkKey_toSystem FriParams.compact400KBFast,
+    rfl, by decide, rfl,
+    nonvacuousOuterFixedTrace_okZk FriParams.compact400KBFast 26 rfl, ?_⟩
+  obtain ⟨hNp, hB, hG, hC, hZ⟩ :=
+    nonvacuousOuterSystem_numBoundsZk FriParams.compact400KBFast 26 23 9 rfl (by omega) (by omega)
+  exact OuterZkCompact64Shape.fast rfl (by decide) (by decide)
+    (nonvacuousOuterSystem_admissible FriParams.compact400KBFast 26 23 (by decide))
+    (nonvacuousOuterSystem_constraintsPlainOk FriParams.compact400KBFast 26)
+    (nonvacuous_boundsLE_zk FriParams.compact400KBFast 23 (by decide)) hNp hB hG hC hZ
+
+/-- **Unconditional anti-vacuity witness (hiding `--stark-zk` `ultra`, `sys.maxLogDegree = 26`,
+cap `18`).** -/
+theorem nonvacuous_outerZkCompact64Shape_ultra_of_toSystem :
+    ∃ (P : Profile) (k : ZkKey) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (d₀ : Digest),
+      P.fri = FriParams.ultraCompact400KBZk ∧
+      P.rejectInactivePreprocessed = true ∧
+      k.key.wireOk = true ∧ k.randomizerWidth < 65536 ∧ k.minLogDegree < 65536 ∧
+      k.check = true ∧ k.toSystem = some sys ∧
+      sys.maxLogDegree = 26 ∧ outerCompact64Cap true sys.fri = 18 ∧
+      k.key.preprocessedCommit = some #[d₀] ∧ fixedTraceOkZk sys T = true ∧
+      OuterZkCompact64Shape sys P := by
+  refine ⟨nonvacuousOuterProfile true FriParams.ultraCompact400KBZk,
+    nonvacuousOuterZkKey FriParams.ultraCompact400KBZk,
+    nonvacuousOuterSystem FriParams.ultraCompact400KBZk 26,
+    nonvacuousOuterFixedTrace, default, rfl, rfl,
+    nonvacuousOuterZkKey_wireOk FriParams.ultraCompact400KBZk
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
+    by decide,
+    Nat.lt_of_le_of_lt (minZkLogDegree_le_12_av (by decide) (by decide)) (by decide),
+    nonvacuousOuterZkKey_check_aux FriParams.ultraCompact400KBZk rfl (by decide) (by decide)
+      (by decide),
+    nonvacuousOuterZkKey_toSystem FriParams.ultraCompact400KBZk,
+    rfl, by decide, rfl,
+    nonvacuousOuterFixedTrace_okZk FriParams.ultraCompact400KBZk 26 rfl, ?_⟩
+  obtain ⟨hNp, hB, hG, hC, hZ⟩ :=
+    nonvacuousOuterSystem_numBoundsZk FriParams.ultraCompact400KBZk 26 18 18 rfl (by omega) (by omega)
+  exact OuterZkCompact64Shape.ultra rfl (by decide) (by decide)
+    (nonvacuousOuterSystem_admissible FriParams.ultraCompact400KBZk 26 18 (by decide))
+    (nonvacuousOuterSystem_constraintsPlainOk FriParams.ultraCompact400KBZk 26)
+    (nonvacuous_boundsLE_zk FriParams.ultraCompact400KBZk 18 (by decide)) hNp hB hG hC hZ
+
+/-- **Runtime-cap negative control (transparent):** `verifyCompactSingleSpongeAcceptsWithCap`
+rejects fail-closed any proof whose decoded `logDegrees` contains an entry `> cap`. -/
+theorem verifyCompactSingleSpongeAcceptsWithCap_rejects_over_cap {fslots slots width : ℕ}
+    {cap : ℕ} {P : Profile} {s₀ : Digest}
+    {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
+    {vkBytes claimsBytes compactBytes : ByteArray} {k : Key} {p : Wire.ShardProof} {d : ℕ}
+    (hdec : decodeKey vkBytes = some k)
+    (hp : decodeCompactV6 k.compactShape compactBytes = some p)
+    (hd : d ∈ p.logDegrees) (hgt : cap < d) :
+    verifyCompactSingleSpongeAcceptsWithCap cap P s₀ f vkBytes claimsBytes compactBytes = false := by
+  unfold verifyCompactSingleSpongeAcceptsWithCap
+  rw [hdec]
+  dsimp only
+  rw [hp]
+  dsimp only
+  have hfalse : p.logDegrees.all (fun x => decide (x ≤ cap)) = false := by
+    cases hall : p.logDegrees.all (fun x => decide (x ≤ cap)) with
+    | false => rfl
+    | true =>
+      obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hd
+      have hle := of_decide_eq_true (Array.all_eq_true.mp hall i hi)
+      omega
+  simp [hfalse]
+
+/-- **Runtime-cap negative control (hiding `--stark-zk`):** `verifyCompactZkSpongeAcceptsWithCap`
+rejects fail-closed any proof whose decoded `logDegrees` contains an entry `> cap`. -/
+theorem verifyCompactZkSpongeAcceptsWithCap_rejects_over_cap {fslots slots width : ℕ}
+    {cap : ℕ} {P : Profile} {s₀ : Digest}
+    {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
+    {vkBytes claimsBytes compactBytes : ByteArray} {k : ZkKey} {p : ZkShardProof} {d : ℕ}
+    (hdec : decodeZkKey vkBytes = some k)
+    (hp : decodeCompactV6Zk k.compactShape compactBytes = some p)
+    (hd : d ∈ p.logDegrees) (hgt : cap < d) :
+    verifyCompactZkSpongeAcceptsWithCap cap P s₀ f vkBytes claimsBytes compactBytes = false := by
+  unfold verifyCompactZkSpongeAcceptsWithCap
+  rw [hdec]
+  dsimp only
+  rw [hp]
+  dsimp only
+  have hfalse : p.logDegrees.all (fun x => decide (x ≤ cap)) = false := by
+    cases hall : p.logDegrees.all (fun x => decide (x ≤ cap)) with
+    | false => rfl
+    | true =>
+      obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hd
+      have hle := of_decide_eq_true (Array.all_eq_true.mp hall i hi)
+      omega
+  simp [hfalse]
+
+/-- **All-4-constructor `Nonempty ShippedQromHop64` lift from `ShippedQromHop61_5`:** any valid
+`61.5b` shipped outer hop (transparent Option C, transparent Option B strict, hiding Option C, or
+hiding Option B strict) whose system satisfies the non-vacuous `OuterCompact64Shape` /
+`OuterZkCompact64Shape` directly inhabits `ShippedQromHop64` (refuting `IsEmpty ShippedQromHop64`). -/
+theorem nonempty_shippedQromHop64_of_61_5 (h : ShippedQromHop61_5)
+    (hshape : if h.isZk then OuterZkCompact64Shape h.sys h.profile
+      else OuterCompact64Shape h.sys h.profile) :
+    Nonempty ShippedQromHop64 := by
+  cases h with
+  | transparentSingle op prep hm P pre _ vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
+    obtain ⟨k', sys', hdec', hks', hw, hck, hT, hroot, -⟩ := keyChecksOneShardImported_spec hchk
+    rw [hdec] at hdec'; cases hdec'
+    rw [hks] at hks'; cases hks'
+    exact ⟨ShippedQromHop64.transparentSingle op prep hm P k sys T
+      (FixedKeygen.fixedRoot sys T) hw hck hks hroot hT hshape LO hsrc sel hfind hres hret⟩
+  | transparentMixedStrict op prep hm P hrej pre _ vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
+    obtain ⟨k', sys', hdec', hks', hw, hck, hT, hroot, -⟩ := keyChecksOneShardImported_spec hchk
+    rw [hdec] at hdec'; cases hdec'
+    rw [hks] at hks'; cases hks'
+    exact ⟨ShippedQromHop64.transparentMixedStrict op prep hm P hrej k sys T
+      (FixedKeygen.fixedRoot sys T) hw hck hks hroot hT hshape LO hsrc sel hfind hres hret⟩
+  | zkSingle op prep hm P pre vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
+    obtain ⟨k', sys', H⟩ := CertiFri.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+    have hd' := H.hdec; rw [hdec] at hd'; cases hd'
+    have hs' := H.hks; rw [hks] at hs'; cases hs'
+    exact ⟨ShippedQromHop64.zkSingle op prep hm P k sys T
+      (CertiFri.P3.KeygenZk.fixedRootZk sys T) H.hw H.hrw H.hml H.hck hks H.hroot H.hT hshape
+      LO hsrc sel hfind hres hret⟩
+  | zkMixedStrict op prep hm P hrej pre vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
+    obtain ⟨k', sys', H⟩ := CertiFri.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+    have hd' := H.hdec; rw [hdec] at hd'; cases hd'
+    have hs' := H.hks; rw [hks] at hs'; cases hs'
+    exact ⟨ShippedQromHop64.zkMixedStrict op prep hm P hrej k sys T
+      (CertiFri.P3.KeygenZk.fixedRootZk sys T) H.hw H.hrw H.hml H.hck hks H.hroot H.hT hshape
+      LO hsrc sel hfind hres hret⟩
+
+end AntiVacuity64
+
 /-! ## Section 6: Mechanical `#guard_msgs (whitespace := lax) in #print axioms` Audit Fences
 (Every Public Headline Theorem Locked Strictly to `[propext, Classical.choice, Quot.sound]`) -/
 
@@ -12809,5 +14854,41 @@ end MultiHopShippedOuterQrom
 /-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_multihop_shippedOuter_heterogeneous_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_multihop_shippedOuter_heterogeneous_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonvacuous_outerCompact64Shape_balanced_of_toSystem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_outerCompact64Shape_balanced_of_toSystem
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonvacuous_outerCompact64Shape_fast_of_toSystem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_outerCompact64Shape_fast_of_toSystem
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonvacuous_outerCompact64Shape_ultraZk_of_toSystem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_outerCompact64Shape_ultraZk_of_toSystem
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonvacuous_outerZkCompact64Shape_balanced_of_toSystem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_outerZkCompact64Shape_balanced_of_toSystem
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonvacuous_outerZkCompact64Shape_fast_of_toSystem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_outerZkCompact64Shape_fast_of_toSystem
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonvacuous_outerZkCompact64Shape_ultra_of_toSystem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_outerZkCompact64Shape_ultra_of_toSystem
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.verifyCompactSingleSpongeAcceptsWithCap_rejects_over_cap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyCompactSingleSpongeAcceptsWithCap_rejects_over_cap
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.verifyCompactZkSpongeAcceptsWithCap_rejects_over_cap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyCompactZkSpongeAcceptsWithCap_rejects_over_cap
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonempty_shippedQromHop64_of_61_5' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_shippedQromHop64_of_61_5
 
 end Refine.H3.CompiledIxVMShippedOuterQrom

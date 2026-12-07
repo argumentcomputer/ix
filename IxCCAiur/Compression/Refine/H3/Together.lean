@@ -16,6 +16,7 @@ import IxCCAiur.Compression.Refine.H3.CompressWrapMultiHopE2E
 import IxCCAiur.Compression.Refine.H3.ShippedCompressWrapMultiHopE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMShippedOuterQrom
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterExtract
+import IxCCAiur.Compression.WireBridge.StrictGap
 import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowRefines
 import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowCompressWrapRefines
 import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowFixedHopRefines

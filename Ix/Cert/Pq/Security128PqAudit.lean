@@ -139,6 +139,29 @@ theorem v7_profile_rejects_nonzero_cap :
         Aiur.digestBytesBlake2b512 true 1 0 ⟨3, 1⟩ Aiur.defaultV7InnerFriParameters := by
   unfold Security128PqProfile; decide
 
+/-- Finding 15C negative controls: rejects off-preset heuristic PQ-128 parameter combinations
+`(lb=3, q=158, qpow=32)`, `(lb=4, q=118, qpow=32)`, `(lb=3, mla=3)`, and `(lb=4, lfp=0)`. -/
+theorem v7_profile_rejects_off_preset_bypasses :
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 1 0 ⟨3, 0⟩ ⟨0, 1, 158, 0, 32⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨8, 3, 118, 0, 32⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 3 0 ⟨3, 0⟩ ⟨0, 3, 174, 0, 28⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨0, 3, 130, 0, 28⟩ := by
+  unfold Security128PqProfile; decide
+
+-- Finding 15C executable `#guard` negative controls
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 1 0 ⟨3, 0⟩ ⟨0, 1, 158, 0, 32⟩ == false
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨8, 3, 118, 0, 32⟩ == false
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 3 0 ⟨3, 0⟩ ⟨0, 3, 174, 0, 28⟩ == false
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨0, 3, 130, 0, 28⟩ == false
+
 /-! ## 2. Concrete Ix Production Shape Ceilings & Discharged QROM-Q1 Theorems
 
 Each structure below records the exact concrete upper bounds from Ix's production circuit shapes

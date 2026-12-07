@@ -15697,7 +15697,7 @@ end IxccAll
 #guard_msgs (whitespace := lax) in
 #print axioms IxccAll.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap_instantiated
 
-/-! ## Remaining `CompiledIxVMClosureManifest` roots (full 171/171 closure coverage)
+/-! ## Remaining `CompiledIxVMClosureManifest` roots (full 204/204 closure coverage)
 
 Every root in `Refine.H3.CompiledIxVMClosureManifest.roots` that quantifies over an abstract
 `IxCC.Src.run` translator witness (`hRunTrans`) or `CD3RootAgreement` witness is discharged
@@ -15876,7 +15876,7 @@ local elab "ixcc_instantiate_cd3 " id:ident : command =>
     let name ← Lean.Elab.realizeGlobalConstNoOverloadWithInfo id
     instantiateCd3Root name
 
--- 73 remaining `hRunTrans` manifest roots
+-- 95 remaining `hRunTrans` manifest roots
 ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124
 ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124_withCap
 ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_bits_123_withCap
@@ -15946,6 +15946,26 @@ ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_
 ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
 ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
 ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
+ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_ixvm_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
+ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_shippedOuterCompact_single_qrom61_strict_withCap
+ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_two_run_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_frontend_ixon_lite_ixvm_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap
+ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom61_5_strict_withCap
+ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e
+ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e
+ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e
+ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_shipped_8hop_extract_fixed_ixvm_aggr_vset_no_False_e2e
+ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
+ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
 ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict
 ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict
 ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
@@ -15956,6 +15976,8 @@ ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixv
 ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_strict
 ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ixvm2p23_strict
 ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict
+ixcc_instantiate_root IxCC.AiurBackend.Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
+ixcc_instantiate_root IxCC.AiurBackend.Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
 
 -- Remaining `CD3RootAgreement` manifest root
 ixcc_instantiate_cd3 IxCC.AiurBackend.Sq8IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet
@@ -16238,6 +16260,86 @@ end ManifestRootInstantiations
 #guard_msgs (whitespace := lax) in
 #print axioms IxccAll.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_instantiated
 
+/-- info: 'IxccAll.compiled_ixvm_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_shippedOuterCompact_single_qrom61_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_shippedOuterCompact_single_qrom61_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_two_run_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_two_run_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_frontend_ixon_lite_ixvm_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_frontend_ixon_lite_ixvm_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom61_5_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom61_5_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_strict_withCap_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_strict_withCap_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_shipped_8hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_shipped_8hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_instantiated
+
+/-- info: 'IxccAll.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_instantiated
+
 /-- info: 'IxccAll.compiled_ixvm_driver_single_run_qrom61_5_strict_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxccAll.compiled_ixvm_driver_single_run_qrom61_5_strict_instantiated
@@ -16278,6 +16380,14 @@ end ManifestRootInstantiations
 #guard_msgs (whitespace := lax) in
 #print axioms IxccAll.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_instantiated
 
+/-- info: 'IxccAll.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63_instantiated
+
+/-- info: 'IxccAll.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxccAll.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear_instantiated
+
 /-- info: 'IxccAll.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet_instantiated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxccAll.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet_instantiated
@@ -16297,6 +16407,14 @@ end ManifestRootInstantiations
 /-- info: 'Refine.Outer.outerTiling2MixedSourceObsHolds_to_compressWrap_narrow_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Refine.Outer.outerTiling2MixedSourceObsHolds_to_compressWrap_narrow_lenient
+
+/-- info: 'Refine.Outer.NarrowFixedHop.tablesChecked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.NarrowFixedHop.tablesChecked
+
+/-- info: 'Refine.Outer.NarrowFixedHop.Matches.source_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Outer.NarrowFixedHop.Matches.source_eq
 
 /-- info: 'Refine.Outer.verify_root_fixedHop_narrow_prepared_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -16333,6 +16451,13 @@ end ManifestRootInstantiations
 /-- info: 'Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowCW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowCW
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowFixedHop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowFixedHop
 
 /-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_outerClaimOkTiling2Checked_multihop_chain_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -16358,6 +16483,22 @@ end ManifestRootInstantiations
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
 
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123
+
+/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123
+
+/-- info: 'WireBridge.Row11.row11_and_restDerivedBQ_weak_of_root_wireSizes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms WireBridge.Row11.row11_and_restDerivedBQ_weak_of_root_wireSizes
+
+/-- info: 'WireBridge.Row11.verifyBatchBytesPinnedWeak_of_childAccepted_rowBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms WireBridge.Row11.verifyBatchBytesPinnedWeak_of_childAccepted_rowBound
+
 /-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_ixon_lite_certified_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_ixon_lite_certified_bits_124
@@ -16377,6 +16518,14 @@ end ManifestRootInstantiations
 /-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.ixVm2p23_4096sh_logDeg23_fixedKeygenBase_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.ixVm2p23_4096sh_logDeg23_fixedKeygenBase_stdQro64_uncond
 
 /-- info: 'Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

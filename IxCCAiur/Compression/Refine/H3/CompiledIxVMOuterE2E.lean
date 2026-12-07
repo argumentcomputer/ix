@@ -992,6 +992,7 @@ theorem verifyMultiStarkProofPureF_to_pinnedWeak
       (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
       (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1)
     (hk : decodeKey kb = some k) (hkey : Pinned.keyOk k = true)
+    (hunseg : Pinned.keyHasUnsegmentedRom k = false)
     (hbounds : FixedTables.programKeyBoundsOk kb = true) :
     Pinned.verifyBatchBytesPinnedWeak kb cb₀ pb = true ∧
       packDigest8 (_root_.Address.blake3Pure kb) = digest8OfWords sd ∧
@@ -1017,7 +1018,7 @@ theorem verifyMultiStarkProofPureF_to_pinnedWeak
       (WireBridge.ofBytes pb.data.toList) = 1 :=
     (VerifierEntries.verifyRecursive_accepts sd cd _ _ _).mpr hPure64
   obtain ⟨hweak, -, -, hpd1, hpd2⟩ :=
-    WireBridge.verifyBatchBytesPinnedWeak_of_verifyRecursive hrec hfit hone hk hkey hbounds
+    WireBridge.verifyBatchBytesPinnedWeak_of_verifyRecursive hrec hfit hone hk hkey hunseg hbounds
   exact ⟨hweak, hpd1, hpd2⟩
 
 /-- End-to-end deterministic composition from `OuterMirrorLenientHolds` at `fuel ≤ 64` to either
@@ -1045,6 +1046,7 @@ theorem outerMirrorLenient_to_pinnedWeak_of_fuel64
         (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
         (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1 ∧
       ∃ k : Key, decodeKey kb = some k ∧ Pinned.keyOk k = true ∧
+        Pinned.keyHasUnsegmentedRom k = false ∧
         FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
       packDigest8 (_root_.Address.blake3Pure kb) = a ∧
@@ -1053,9 +1055,9 @@ theorem outerMirrorLenient_to_pinnedWeak_of_fuel64
       _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
   rcases outerMirrorLenient_to_pureF_or_collision hMirror hclaims cb₀ hcb₀ hb₀ with
     ⟨kb, pb, fuel, sd, cd, _, hpa, _, _, hPureF⟩ | hCol
-  · obtain ⟨hfuel, hfit, hone, k, hk, hkey, hbounds⟩ := hClose kb pb fuel sd cd hpa hPureF
+  · obtain ⟨hfuel, hfit, hone, k, hk, hkey, hunseg, hbounds⟩ := hClose kb pb fuel sd cd hpa hPureF
     obtain ⟨hweak, _, _⟩ :=
-      verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hbounds
+      verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
     exact Or.inl ⟨kb, pb, hpa, hweak⟩
   · exact Or.inr hCol
 
@@ -3470,6 +3472,7 @@ theorem outerTiling2SingleMirrorBridge_to_pinnedWeak_of_fuel64
         (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
         (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1 ∧
       ∃ k : Key, decodeKey kb = some k ∧ Pinned.keyOk k = true ∧
+        Pinned.keyHasUnsegmentedRom k = false ∧
         FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
       packDigest8 (_root_.Address.blake3Pure kb) = a ∧
@@ -8867,6 +8870,7 @@ theorem outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
         (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
         (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1 ∧
       ∃ k : Key, decodeKey kb = some k ∧ Pinned.keyOk k = true ∧
+        Pinned.keyHasUnsegmentedRom k = false ∧
         FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
       packDigest8 (_root_.Address.blake3Pure kb) = a ∧
@@ -8875,9 +8879,9 @@ theorem outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
       _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
   rcases knownClaims_of_lenient (hMirror a b R hRname hRargs hclaims) cb₀ hcb₀ hb₀ with
     ⟨kb, pb, fuel, sd, cd, _, hpa, _, _, hPureF⟩ | hCol
-  · obtain ⟨hfuel, hfit, hone, k, hk, hkey, hbounds⟩ := hClose kb pb fuel sd cd hpa hPureF
+  · obtain ⟨hfuel, hfit, hone, k, hk, hkey, hunseg, hbounds⟩ := hClose kb pb fuel sd cd hpa hPureF
     obtain ⟨hweak, _, _⟩ :=
-      verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hbounds
+      verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
     exact Or.inl ⟨kb, pb, hpa, hweak⟩
   · exact Or.inr hCol
 

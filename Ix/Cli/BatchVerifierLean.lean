@@ -1,3 +1,4 @@
+import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.MultiStark.ConsumerChecks
 import Ix.Cert.MultiStark.ConsumerKeyCheck
 import Ix.Cert.MultiStark.OuterZkCompact
@@ -137,8 +138,12 @@ def outerClaimOkWide2HopWithEntry (expectedEntry : Nat)
 def install : IO Unit := do
   Ix.Cli.BatchVerifier.install fun key claims proof =>
     Ix.Cert.MultiStark.Pinned.ixVerifyAccepts key claims proof
+  Ix.Cli.BatchVerifier.installQrom64
+    Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23
   Ix.Cli.BatchVerifier.installFixed Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck
   Ix.Cli.BatchVerifier.installOuter Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
+  Ix.Cli.BatchVerifier.installOuterQrom64
+    Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64
   Ix.Cli.BatchVerifier.installOuterKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecks
   Ix.Cli.BatchVerifier.installOuterPinnedKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecksPinnedVk
   Ix.Cli.BatchVerifier.installOuterClaim outerClaimOkCompat

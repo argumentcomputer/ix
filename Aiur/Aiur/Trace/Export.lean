@@ -388,7 +388,7 @@ def exportSafetyOk [Field F] [DecidableEq F]
     (chips : List (Circuit.Chip F)) {id : String → Except String Nat}
     (plan : Grouping.Plan (Depth.system cfg physical.system) id) : Bool :=
   exportCoreSafetyOk modulus program physical cfg measures callableNames chips plan &&
-    chips.all Tiling.Bridge.checkChipEnables
+    Dedup.parAllChunked 8 Tiling.Bridge.checkChipEnables chips
 
 /-- Unpack every machine-checked guarantee established by `exportSafetyOk = true`. -/
 theorem exportSafetyOk_sound [Field F] [DecidableEq F]
@@ -405,7 +405,8 @@ theorem exportSafetyOk_sound [Field F] [DecidableEq F]
       allMemWidthsBelowModulus modulus chips = true ∧
       (∀ c ∈ chips, ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
       (∀ c ∈ chips, Tiling.Bridge.checkChipEnables c = true) := by
-  simp only [exportSafetyOk, exportCoreSafetyOk, Bool.and_eq_true, List.all_eq_true] at h
+  simp only [exportSafetyOk, exportCoreSafetyOk, Dedup.parAllChunked_eq_all,
+    Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨hdp, hdc⟩, hdg⟩, hmem⟩, hen⟩ := h
   exact ⟨hdp, hdc, hdg, hmem, allMemWidthsBelowModulus_sound hmem, hen⟩
 
@@ -528,6 +529,7 @@ def exportSelectedTrace [Field F] [DecidableEq F] (encoding : FieldEncoding)
     throw "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)"
   unless exportSafetyOk modulus program physical cfg measures callableNames system.chips plan do
     throw (exportSafetyError modulus program physical cfg measures callableNames system.chips plan)
+  let replaysArr := replays.map List.toArray
   let trace ← Ixon.run do
     nat planVersion
     encoding.putModulus modulus
@@ -536,8 +538,8 @@ def exportSelectedTrace [Field F] [DecidableEq F] (encoding : FieldEncoding)
       listP ((program.functions.zip artifact.layouts).zip original.functions).zipIdx
           fun (((func, layout), code), index) => do
         unless func.name == code.name do throw "trace bytecode function order mismatch"
-        let replay ← match replays with
-          | some replays => MonadExcept.ofExcept (replays[index]?.getD (throw "missing trace replay"))
+        let replay ← match replaysArr with
+          | some arr => MonadExcept.ofExcept (arr[index]?.getD (throw "missing trace replay"))
           | none => MonadExcept.ofExcept (replayFunction program artifact.config func
               (artifact.entries.contains func.name))
         putFunctionOf encode artifact.config func replay layout (physical.representative func.name) code
@@ -855,8 +857,10 @@ private def exprWeight : Expr F → Nat
   | .literal _ | .var _ => 1
   | .tuple xs | .construct _ _ xs | .call _ xs => 1 + (xs.map exprWeight).sum
   | .project x _ | .store x | .load x | .hint _ x _ | .neg x => 1 + exprWeight x
+  | .binary .mul x b => 2 + exprWeight x + exprWeight b
   | .letValue _ x b | .binary _ x b | .assertEq _ x b | .ptrEq x b => 1 + exprWeight x + exprWeight b
-  | .matchValue x arms => 1 + exprWeight x + (arms.map fun a => exprWeight a.2).sum
+  | .matchValue x arms =>
+      1 + exprWeight x + arms.length * arms.length + (arms.map fun a => exprWeight a.2).sum
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf
@@ -1078,17 +1082,19 @@ private def finishCompiledPar [Field F] [DecidableEq F]
     if config.deduplicate then Dedup.run initial entries
     else Dedup.certify initial entries (Dedup.identity initial)
   let result ← deduplicate
-  let _ ← (Circuit.checkChips [] result.system.chips).mapError reprStr
-  if h : result.system.chips.all (fun chip => decide
+  -- `result.certificate` already proves `Circuit.checkChips [] result.system.chips = .ok ()`
+  -- (via parallel `Dedup.checkChipsOkFast`), so no third serial `checkChips` pass is needed.
+  if h : Dedup.parAllChunked 64 (fun chip => decide
       (chip.stats.maxConstraintDegree ≤ artifactConfig.maxDegree ∧
        chip.stats.maxLookupDegree ≤ 2 ∧
-       chip.maxLookupGuardDegree ≤ 1)) = true then
+       chip.maxLookupGuardDegree ≤ 1)) result.system.chips = true then
     let artifact : Artifact F := {
       config := artifactConfig, entries, layouts, system := result.system
       representatives := result.representatives, unmerged := initial
       deduplication := result.certificate
       degreeBound := by
         intro chip member
+        rw [Dedup.parAllChunked_eq_all] at h
         exact of_decide_eq_true (List.all_eq_true.mp h chip member)
     }
     return { program, typechecked := htc, artifact, replays, maxChosenDegree := maxChosenDeg }
@@ -1108,13 +1114,12 @@ private theorem finishCompiledPar_spec [Field F] [DecidableEq F]
       ⟨cp.artifact.layouts.map (·.chip), program.enums, program.tables, program.maps⟩ := by
   unfold finishCompiledPar at h
   dsimp only at h
-  obtain ⟨result, _, rest₁⟩ := except_bind_ok.mp h
-  obtain ⟨⟨⟩, _, finished⟩ := except_bind_ok.mp rest₁
-  by_cases hall : result.system.chips.all (fun chip => decide
+  obtain ⟨result, _, finished⟩ := except_bind_ok.mp h
+  by_cases hall : Dedup.parAllChunked 64 (fun chip => decide
       (chip.stats.maxConstraintDegree ≤
          (if perChipDegreeBudget then pairs.foldl (fun acc p => max acc p.2.2) 3 else config.maxDegree) ∧
        chip.stats.maxLookupDegree ≤ 2 ∧
-       chip.maxLookupGuardDegree ≤ 1)) = true
+       chip.maxLookupGuardDegree ≤ 1)) result.system.chips = true
   · rw [dif_pos hall] at finished
     obtain rfl := except_pure_ok.mp finished
     exact ⟨rfl, rfl, rfl, rfl, rfl⟩
@@ -1388,21 +1393,22 @@ def compileAndReplayParTimedIO [Field F] [DecidableEq F]
     if config.deduplicate then Dedup.run initial entries
     else Dedup.certify initial entries (Dedup.identity initial))
   let t4 ← IO.monoMsNow
-  let _ ← IO.ofExcept ((Circuit.checkChips [] result.system.chips).mapError reprStr)
-  let t5 ← IO.monoMsNow
-  IO.println s!"compile-par: specialize={t1 - t0}ms, inline={t2 - t1}ms, \
-    parLayoutReplay={t3 - t2}ms (n={indexed.size}, slowest={slowestName}({slowestMs}ms)), \
-    dedup={t4 - t3}ms, checkChips={t5 - t4}ms"
-  if h : result.system.chips.all (fun chip => decide
+  -- `result.certificate` already certifies `Circuit.checkChips [] result.system.chips = .ok ()`.
+  if h : Dedup.parAllChunked 64 (fun chip => decide
       (chip.stats.maxConstraintDegree ≤ artifactConfig.maxDegree ∧
        chip.stats.maxLookupDegree ≤ 2 ∧
-       chip.maxLookupGuardDegree ≤ 1)) = true then
+       chip.maxLookupGuardDegree ≤ 1)) result.system.chips = true then
+    let t5 ← IO.monoMsNow
+    IO.println s!"compile-par: specialize={t1 - t0}ms, inline={t2 - t1}ms, \
+      parLayoutReplay={t3 - t2}ms (n={indexed.size}, slowest={slowestName}({slowestMs}ms)), \
+      dedup={t4 - t3}ms, degCheck={t5 - t4}ms"
     let artifact : Artifact F := {
       config := artifactConfig, entries, layouts, system := result.system
       representatives := result.representatives, unmerged := initial
       deduplication := result.certificate
       degreeBound := by
         intro chip member
+        rw [Dedup.parAllChunked_eq_all] at h
         exact of_decide_eq_true (List.all_eq_true.mp h chip member)
     }
     return { program, typechecked := inlined.valid.1, artifact, replays, maxChosenDegree := maxChosenDeg }

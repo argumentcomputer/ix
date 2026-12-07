@@ -224,7 +224,7 @@ theorem verifyBatchBytes_batchRules128Ok {vkBytes claimsBytes proofBytes : ByteA
   rcases verifyBatchBytes_eq_true h with ⟨-, -, hu⟩ | ⟨-, hp⟩
   · obtain ⟨sys, batch, -, -, hsys, -, hb, -, -, hshards⟩ := verifyBatchBytesUnpinned_eq_true hu
     refine Or.inl ⟨sys, batch, hsys, hb, ?_⟩
-    simp only [unpinnedShardsOk, Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true]
+    simp only [unpinnedShardsOk, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
     exact hshards
   · obtain ⟨key, hk, hkey, -, -⟩ := Pinned.verifyBatchBytesPinned_eq_true hp
     have hpin : key.params.stage1Pinning = true := by

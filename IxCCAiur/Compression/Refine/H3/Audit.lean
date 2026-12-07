@@ -1719,7 +1719,8 @@ fun (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
                               CertiFri.Stark.Preset.binary vkV TV false true =
                             true →
                           Ix.Cert.MultiStark.Pinned.keyOk kV = true →
-                            ∀ (s₀ : CertiFri.P3.Digest),
+                            Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom kV = false →
+                              ∀ (s₀ : CertiFri.P3.Digest),
                               ((∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
                                     Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
                                       CertiFri.Stark.Profile.verifyBytesPinnedOf

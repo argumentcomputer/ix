@@ -237,7 +237,8 @@ theorem verifyRootBytesWithFloor_pinned_policy
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
-    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true) :
+    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false) :
     ∃ a, decodeBatchPinned pb = some a ∧
       Ix.Cert.MultiStark.Pinned.messagesOk k a.batch.preamble.headers.size
         a.batch.preamble.messages = true ∧
@@ -269,10 +270,10 @@ theorem verifyRootBytesWithFloor_pinned_policy
       a.batch.preamble.headers.size := hH.length_eq
   have hmsg : Ix.Cert.MultiStark.Pinned.messagesOk k a.batch.preamble.headers.size
       a.batch.preamble.messages = true := by
-    refine messagesOk_of_mirror hrel hin hrelB.1.2.1 (readBatchProof_messagesBytes 1 _) hpairs hw ?_
+    refine messagesOk_of_mirror hrel hin hunseg hrelB.1.2.1 (readBatchProof_messagesBytes 1 _) hpairs hw ?_
     rw [← hlenH, ← shardHeaderListLen_eq]
     exact hcount
-  have hrw := batchRowsOk_bridge hrel hin hH hrows
+  have hrw := batchRowsOk_bridge hrel hin hunseg hH hrows
   have hpow := powWitnessesOk_bridge hrel hrelB.1.2.2 (verifyBatch_pow hvb)
   have hdm := decodeMessages_proofMessagesBytes ha (messagesWireOk_of hrelB.1.2.1 hpairs)
   refine ⟨a, ha, hmsg, hrw, hpow, hdm, ?_⟩

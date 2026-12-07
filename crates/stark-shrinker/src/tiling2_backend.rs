@@ -4121,13 +4121,43 @@ impl Tiling2OuterBackend {
   }
 
   /// Decode a canonical `compact-v1` proof and return `(proof, active_count)`.
+  ///
+  /// Uses standard full-cap decoding (matching Lean
+  /// `OuterCompact.outerAcceptsStrict`, `aiur_shrinker::decode_outer_proof`,
+  /// and `Tiling2OuterBackend::prove_packed`) so honest `2^23` production EP1
+  /// `LeanTiling2V1` proofs on `balanced` and `compact` are accepted by
+  /// default. Call [`Self::decode_proof_qrom64`] to opt in to strict per-preset
+  /// 64.0-bit QROM active trace log-degree caps.
   pub fn decode_proof(
     &self,
     bytes: &[u8],
   ) -> Result<(WideOuterProof, usize), String> {
+    self.decode_proof_with(bytes, false)
+  }
+
+  /// Decode a canonical `compact-v1` proof while enforcing the exact per-preset
+  /// 64.0-bit post-quantum QROM active trace log-degree cap (`balanced`:
+  /// `22`/`21`, `fast`: `24`/`23`, `compact`: `19`/`18`), failing closed if the
+  /// configured FRI parameters do not match a proved 64.0-bit outer preset.
+  pub fn decode_proof_qrom64(
+    &self,
+    bytes: &[u8],
+  ) -> Result<(WideOuterProof, usize), String> {
+    self.decode_proof_with(bytes, true)
+  }
+
+  fn decode_proof_with(
+    &self,
+    bytes: &[u8],
+    require_qrom64: bool,
+  ) -> Result<(WideOuterProof, usize), String> {
     match &self.system {
       Tiling2OuterSystem::Transparent { system, .. } => {
-        let p = compact_codec::decode_v6(system, bytes)?;
+        let p = if require_qrom64 {
+          compact_codec::decode_v6_qrom64(system, bytes)?
+        } else {
+          compact_codec::decode_v6(system, bytes)?
+        };
         if compact_codec::encode_v6(system, &p)? != bytes {
           return Err(
             "noncanonical compact-v1 encoding in tiling2 v6 proof".into(),
@@ -4137,7 +4167,11 @@ impl Tiling2OuterBackend {
         Ok((WideOuterProof::Transparent(p), active))
       },
       Tiling2OuterSystem::Zk { system, .. } => {
-        let p = compact_codec::decode_v6_zk(system, bytes)?;
+        let p = if require_qrom64 {
+          compact_codec::decode_v6_zk_qrom64(system, bytes)?
+        } else {
+          compact_codec::decode_v6_zk(system, bytes)?
+        };
         if compact_codec::encode_v6_zk(system, &p)? != bytes {
           return Err(
             "noncanonical compact-v1 encoding in tiling2 v6-zk proof".into(),
@@ -4241,12 +4275,273 @@ impl<'a> Seg<'a> {
   }
 }
 
-fn decode_circuit_from_seg(r: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
+fn check_outer_circuit_contexts(
+  nodes: &[Node<Val>],
+  zeros: &[NodeId],
+  lookups: &[Lookup<NodeId>],
+  lookup_prefix_len: usize,
+) -> Result<(), String> {
+  if lookup_prefix_len > nodes.len() {
+    return Err(format!(
+      "outer circuit lookup_prefix_len {lookup_prefix_len} exceeds node_count {}",
+      nodes.len()
+    ));
+  }
+  for (li, l) in lookups.iter().enumerate() {
+    for id in std::iter::once(l.multiplicity).chain(l.args.iter().copied()) {
+      if id.index() >= lookup_prefix_len {
+        return Err(format!(
+          "outer circuit lookup {li} references node {} outside lookup_prefix_len {lookup_prefix_len}",
+          id.index()
+        ));
+      }
+    }
+  }
+  for (id, node) in nodes[..lookup_prefix_len].iter().enumerate() {
+    let forbidden = match node {
+      Node::Public(_) => Some("a public value"),
+      Node::IsFirstRow | Node::IsLastRow | Node::IsTransition => {
+        Some("a row selector")
+      },
+      Node::Var(col) if col.source == Source::Stage2 => {
+        Some("a stage-2 column")
+      },
+      _ => None,
+    };
+    if let Some(what) = forbidden {
+      return Err(format!(
+        "outer circuit lookup prefix node {id} reads {what}, which a lookup may not read"
+      ));
+    }
+  }
+  let mut reached = vec![false; nodes.len()];
+  for z in zeros {
+    reached[z.index()] = true;
+  }
+  for id in (0..nodes.len()).rev() {
+    if !reached[id] {
+      continue;
+    }
+    match nodes[id] {
+      Node::Var(col) if col.source == Source::Stage2 => {
+        return Err(format!(
+          "outer circuit constraint node {id} reads stage-2 column {}, violating Stage2-in-zeros isolation",
+          col.index
+        ));
+      },
+      Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) => {
+        reached[a.index()] = true;
+        reached[b.index()] = true;
+      },
+      Node::Neg(a) => reached[a.index()] = true,
+      _ => {},
+    }
+  }
+  let plain_prefix_len = nodes
+    .iter()
+    .position(|n| match n {
+      Node::Var(col) => col.source == Source::Stage2,
+      Node::Public(_) => true,
+      _ => false,
+    })
+    .unwrap_or(nodes.len());
+  for z in zeros {
+    if z.index() >= plain_prefix_len {
+      return Err(format!(
+        "outer circuit zero root {} lies outside plain prefix {plain_prefix_len} (violates constraintsPlainOk)",
+        z.index()
+      ));
+    }
+  }
+  Ok(())
+}
+
+fn check_outer_numeric_admission(
+  circuits: &[Circuit<Val>],
+  log_blowup: usize,
+  max_log_degree: usize,
+  is_zk: bool,
+) -> Result<(), String> {
+  // Mirrors `OuterCompact.outerBounds` (`shards=1, claims=4, messages=0, len=64`),
+  // `Preset.ultraZk.listBound = 10` (upper-bounding `balanced=8`, `fast=8`, `ultra=10`),
+  // and CertiFRI `Admissible.numericOk` / `Admissible.numericOkZk`.
+  const OUTER_LIST_SIZE: u128 = 10;
+  const OUTER_SHARDS: u128 = 1;
+  const OUTER_CLAIMS: u128 = 4;
+  const OUTER_MESSAGES: u128 = 0;
+  const OUTER_MIN_LEN: u128 = 64;
+  const EXT_DEGREE: u128 = 3;
+  let round_budget = stark_key::admission::ROUND_BUDGET;
+  let pow2 = |k: usize| -> u128 {
+    u32::try_from(k)
+      .ok()
+      .and_then(|s| 1u128.checked_shl(s))
+      .unwrap_or(u128::MAX)
+  };
+  let max_node_deg = |dcol: u128, dsel: u128, nodes: &[Node<Val>]| -> u128 {
+    let mut buf: Vec<u128> = Vec::with_capacity(nodes.len());
+    for node in nodes {
+      let d = match *node {
+        Node::Const(_) | Node::Public(_) => 0,
+        Node::Var(_) => dcol,
+        Node::IsFirstRow | Node::IsLastRow => dsel,
+        Node::IsTransition => 1,
+        Node::Add(a, b) | Node::Sub(a, b) => buf[a.index()].max(buf[b.index()]),
+        Node::Mul(a, b) => buf[a.index()].saturating_add(buf[b.index()]),
+        Node::Neg(a) => buf[a.index()],
+      };
+      buf.push(d);
+    }
+    buf.into_iter().max().unwrap_or(0)
+  };
+
+  let constraint_bound = circuits
+    .iter()
+    .map(|c| {
+      let k = c.lookup_group_size.max(1) as u128;
+      let groups = (c.graph.lookups.len() as u128).div_ceil(k).max(1);
+      (c.graph.zeros.len() as u128)
+        .saturating_add(groups.saturating_mul(EXT_DEGREE))
+    })
+    .max()
+    .unwrap_or(0);
+  if OUTER_LIST_SIZE.saturating_mul(constraint_bound.saturating_sub(1))
+    > round_budget
+  {
+    return Err(format!(
+      "outer VK constraintBound {constraint_bound} exceeds ROUND_BUDGET {round_budget}"
+    ));
+  }
+
+  let zeta_bound = circuits
+    .iter()
+    .map(|c| {
+      let factors = (c.lookup_group_size.max(1) as u128) + 1;
+      if is_zk {
+        let zk_slices =
+          2u128.saturating_mul(c.quotient_degree_for(true) as u128);
+        (0..=max_log_degree)
+          .map(|k| {
+            let n = pow2(k);
+            let dcol = pow2(k.saturating_add(1));
+            let dsel = n.saturating_sub(1);
+            let node = max_node_deg(dcol, dsel, &c.graph.nodes);
+            let folded = factors
+              .saturating_mul(node.max(dcol.max(dsel.saturating_add(dcol))));
+            folded.max(n.saturating_mul(zk_slices).saturating_add(dcol))
+          })
+          .max()
+          .unwrap_or(0)
+      } else {
+        let qd = c.quotient_degree() as u128;
+        (0..=max_log_degree)
+          .map(|k| {
+            let n = pow2(k);
+            let dcol = n;
+            let dsel = n.saturating_sub(1);
+            let node = max_node_deg(dcol, dsel, &c.graph.nodes);
+            let folded = factors.saturating_mul(node.max(dcol.max(dsel)));
+            folded.max(n.saturating_mul(qd).saturating_add(dcol))
+          })
+          .max()
+          .unwrap_or(0)
+      }
+    })
+    .max()
+    .unwrap_or(0);
+
+  let coset_bound = if is_zk {
+    8u128
+      .saturating_mul((circuits.len() as u128).saturating_add(1))
+      .saturating_mul(pow2(
+        max_log_degree.saturating_add(1).saturating_add(log_blowup),
+      ))
+  } else {
+    8u128
+      .saturating_mul(circuits.len() as u128)
+      .saturating_mul(pow2(max_log_degree.saturating_add(log_blowup)))
+  };
+  let zeta_round =
+    OUTER_LIST_SIZE.saturating_mul(zeta_bound).saturating_add(coset_bound);
+  if zeta_round > round_budget {
+    return Err(format!(
+      "outer VK zetaBound {zeta_bound} (round total {zeta_round}) exceeds ROUND_BUDGET {round_budget}"
+    ));
+  }
+
+  let max_lookup_len = circuits
+    .iter()
+    .flat_map(|c| c.graph.lookups.iter().map(|l| l.args.len() as u128))
+    .max()
+    .unwrap_or(0);
+  let len_bound = OUTER_MIN_LEN.max(max_lookup_len);
+  let item_bound = circuits.iter().fold(OUTER_CLAIMS, |acc, c| {
+    acc.saturating_add(
+      pow2(max_log_degree).saturating_mul(c.graph.lookups.len() as u128),
+    )
+  });
+  if OUTER_LIST_SIZE.saturating_mul(2u128.saturating_mul(item_bound))
+    > round_budget
+  {
+    return Err(format!(
+      "outer VK itemBound {item_bound} exceeds ROUND_BUDGET {round_budget}"
+    ));
+  }
+  if OUTER_LIST_SIZE
+    .saturating_mul(2u128.saturating_mul(item_bound).saturating_mul(len_bound))
+    > round_budget
+  {
+    return Err(format!(
+      "outer VK lookup round ({item_bound} * {len_bound}) exceeds ROUND_BUDGET {round_budget}"
+    ));
+  }
+  let bounds_max = (circuits.len() as u128)
+    .max(max_log_degree as u128)
+    .max(OUTER_SHARDS)
+    .max(OUTER_CLAIMS)
+    .max(OUTER_MESSAGES)
+    .max(len_bound);
+  if bounds_max >= u128::from(Val::ORDER_U64) {
+    return Err(format!(
+      "outer VK boundsMax {bounds_max} reaches Goldilocks order"
+    ));
+  }
+  Ok(())
+}
+
+fn decode_circuit_from_seg(
+  r: &mut Seg<'_>,
+  log_blowup: usize,
+  max_log_degree: usize,
+  is_zk: bool,
+) -> Result<Circuit<Val>, String> {
   let ext_degree = 3usize;
   let main_width = usize::from(r.u16()?);
+  if main_width == 0 {
+    return Err("outer circuit main_width must be nonzero".into());
+  }
   let preprocessed_width = usize::from(r.u16()?);
   let preprocessed_height = usize::try_from(r.u32()?)
     .map_err(|e| format!("preprocessed_height overflow: {e}"))?;
+  if preprocessed_height == 0 {
+    if preprocessed_width != 0 {
+      return Err(format!(
+        "outer circuit has nonzero preprocessed_width {preprocessed_width} with zero preprocessed_height"
+      ));
+    }
+  } else {
+    if !preprocessed_height.is_power_of_two() {
+      return Err(format!(
+        "outer circuit preprocessed_height {preprocessed_height} is not a power of two"
+      ));
+    }
+    let prep_log = preprocessed_height.ilog2() as usize;
+    if prep_log > max_log_degree {
+      return Err(format!(
+        "outer circuit preprocessed_height 2^{prep_log} exceeds max_log_degree {max_log_degree} (log_blowup={log_blowup}, is_zk={is_zk})"
+      ));
+    }
+  }
   let max_constraint_degree = usize::from(r.u16()?);
   let lookup_group_size = usize::from(r.u8()?);
   if !(1..=MAX_LOOKUP_GROUP).contains(&lookup_group_size) {
@@ -4254,6 +4549,11 @@ fn decode_circuit_from_seg(r: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
   }
   let node_count = usize::from(r.u16()?);
   let lookup_prefix_len = usize::from(r.u16()?);
+  if lookup_prefix_len > node_count {
+    return Err(format!(
+      "outer circuit lookup_prefix_len {lookup_prefix_len} exceeds node_count {node_count}"
+    ));
+  }
   let mut nodes = Vec::with_capacity(node_count);
   let mut degrees: Vec<u32> = Vec::with_capacity(node_count);
 
@@ -4348,6 +4648,40 @@ fn decode_circuit_from_seg(r: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
     lookups.push(Lookup { multiplicity: mult, args });
   }
 
+  check_outer_circuit_contexts(&nodes, &zeros, &lookups, lookup_prefix_len)?;
+
+  let mut lookup_degree = 1u64;
+  for group in lookups.chunks(lookup_group_size) {
+    let mut m_degs = Vec::with_capacity(group.len());
+    let mut sum = 0u64;
+    for l in group {
+      let md = l
+        .args
+        .iter()
+        .map(|n| u64::from(degrees[n.0 as usize]))
+        .max()
+        .unwrap_or(0);
+      sum =
+        sum.checked_add(md).ok_or("outer circuit lookup degree overflow")?;
+      m_degs.push(md);
+    }
+    let product_term =
+      sum.checked_add(1).ok_or("outer circuit lookup degree overflow")?;
+    lookup_degree = lookup_degree.max(product_term);
+    for (l, &md) in group.iter().zip(&m_degs) {
+      let mult_term = u64::from(degrees[l.multiplicity.0 as usize])
+        .checked_add(sum - md)
+        .ok_or("outer circuit lookup degree overflow")?;
+      lookup_degree = lookup_degree.max(mult_term);
+    }
+  }
+  let expected_max_degree = u64::from(user_max_degree).max(lookup_degree);
+  if expected_max_degree != max_constraint_degree as u64 {
+    return Err(format!(
+      "outer circuit max_constraint_degree {max_constraint_degree} does not match derived {expected_max_degree}"
+    ));
+  }
+
   let s2w = stage2_width(num_lookups, lookup_group_size, ext_degree);
   let npub = num_publics(ext_degree);
   let ccount = zero_count
@@ -4375,6 +4709,25 @@ fn decode_circuit_from_seg(r: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
   circuit
     .check_well_formed(ext_degree)
     .map_err(|e| format!("decoded outer circuit ill-formed: {e}"))?;
+
+  let max_quotient_degree = 1u128 << log_blowup;
+  let required_quotient_degree = circuit.quotient_degree_for(is_zk);
+  if (required_quotient_degree as u128) > max_quotient_degree {
+    return Err(format!(
+      "outer circuit max_constraint_degree {} requires quotient_degree {required_quotient_degree} > 2^{log_blowup}",
+      circuit.max_constraint_degree()
+    ));
+  }
+  if let Err(k) = circuit.graph.quotient_fits(
+    circuit.quotient_degree(),
+    circuit.lookup_group_size,
+    Val::TWO_ADICITY,
+  ) {
+    return Err(format!(
+      "outer circuit quotient does not fit {} chunks at trace height 2^{k} (check_quotient_fits failed)",
+      circuit.quotient_degree()
+    ));
+  }
   Ok(circuit)
 }
 
@@ -4426,9 +4779,12 @@ fn decode_trailer(
         .map(|c| c.preprocessed_height.ilog2() as usize)
         .max()
         .unwrap_or(0);
-      let shift = u32::try_from(cap_height.min(max_prep_log + log_blowup))
+      let max_prep_lde_log = max_prep_log
+        .checked_add(log_blowup)
+        .ok_or("preprocessed LDE log height overflow")?;
+      let shift = u32::try_from(cap_height.min(max_prep_lde_log))
         .map_err(|_err| "cap shift overflow")?;
-      let expected = 1usize << shift;
+      let expected = 1usize.checked_shl(shift).ok_or("cap shift overflow")?;
       if commit.roots().len() != expected {
         return Err(format!(
           "preprocessed commit root count {} != {expected}",
@@ -4483,13 +4839,31 @@ pub fn decode_outer_vk_v6(
       "outer transparent VK must be unpinned (stage_1_pinning=0, got {pinning})"
     ));
   }
-  if cp.log_blowup == 0 || cp.log_blowup > Val::TWO_ADICITY {
+  if cp.log_blowup == 0 || cp.log_blowup >= Val::TWO_ADICITY {
     return Err(format!("invalid outer VK log_blowup {}", cp.log_blowup));
   }
+  for (phase, bits) in [
+    ("commit", fp.commit_proof_of_work_bits),
+    ("query", fp.query_proof_of_work_bits),
+  ] {
+    if bits > stark_key::security::MAX_PROOF_OF_WORK_BITS {
+      return Err(format!(
+        "outer VK {phase} proof of work of {bits} bits exceeds {}",
+        stark_key::security::MAX_PROOF_OF_WORK_BITS
+      ));
+    }
+  }
+  let max_log_degree =
+    multi_stark::types::v6_max_log_degree(cp.log_blowup, false);
   let n_circuits = usize::from(r.u16()?);
   let mut circuits = Vec::with_capacity(n_circuits);
   for _ in 0..n_circuits {
-    circuits.push(decode_circuit_from_seg(&mut r)?);
+    circuits.push(decode_circuit_from_seg(
+      &mut r,
+      cp.log_blowup,
+      max_log_degree,
+      false,
+    )?);
   }
   let computed = compute_vk_digest::<Val, ExtVal3>(&circuits);
   if computed != vk_digest {
@@ -4510,6 +4884,14 @@ pub fn decode_outer_vk_v6(
   system
     .check_well_formed()
     .map_err(|e| format!("outer v6 system ill-formed: {e}"))?;
+  stark_key::admission::admitted_budget(&system)
+    .map_err(|e| format!("outer v6 system failed admission: {e}"))?;
+  check_outer_numeric_admission(
+    &system.circuits,
+    cp.log_blowup,
+    max_log_degree,
+    false,
+  )?;
   Ok((system, cp, fp))
 }
 
@@ -4554,16 +4936,64 @@ pub fn decode_outer_vk_v6_zk(
       "hiding outer VK randomizer_width {randomizer_width} != required {ZK_RANDOMIZER_WIDTH}"
     ));
   }
-  if cp.log_blowup < 3 || cp.log_blowup > Val::TWO_ADICITY {
+  let Some(max_log_degree) =
+    multi_stark::types::v6_zk_max_log_degree(cp.log_blowup)
+  else {
+    return Err(format!(
+      "invalid hiding outer VK log_blowup {}",
+      cp.log_blowup
+    ));
+  };
+  if cp.log_blowup < 3 {
     return Err(format!(
       "invalid hiding outer VK log_blowup {}",
       cp.log_blowup
     ));
   }
+  for (phase, bits) in [
+    ("commit", fp.commit_proof_of_work_bits),
+    ("query", fp.query_proof_of_work_bits),
+  ] {
+    if bits > stark_key::security::MAX_PROOF_OF_WORK_BITS {
+      return Err(format!(
+        "hiding outer VK {phase} proof of work of {bits} bits exceeds {}",
+        stark_key::security::MAX_PROOF_OF_WORK_BITS
+      ));
+    }
+  }
+  let eff_log_arity = if fp.max_log_arity == 0 { 1 } else { fp.max_log_arity };
+  if eff_log_arity >= usize::BITS as usize {
+    return Err(format!(
+      "hiding outer VK max_log_arity {} overflows min_log_degree",
+      fp.max_log_arity
+    ));
+  }
+  let min_rows = fp
+    .num_queries
+    .checked_shl(eff_log_arity as u32)
+    .and_then(|v| v.checked_add(2 * usize::from(stark_key::EXTENSION_DEGREE)))
+    .and_then(usize::checked_next_power_of_two)
+    .ok_or("hiding outer VK min_log_degree overflow")?;
+  let expected_min_ld = min_rows.trailing_zeros() as usize;
+  if expected_min_ld > max_log_degree {
+    return Err(format!(
+      "hiding outer VK derived min_log_degree {expected_min_ld} exceeds max_log_degree {max_log_degree}"
+    ));
+  }
+  if expected_min_ld != min_log_degree {
+    return Err(format!(
+      "hiding outer VK min_log_degree {min_log_degree} != derived {expected_min_ld}"
+    ));
+  }
   let n_circuits = usize::from(r.u16()?);
   let mut circuits = Vec::with_capacity(n_circuits);
   for _ in 0..n_circuits {
-    circuits.push(decode_circuit_from_seg(&mut r)?);
+    circuits.push(decode_circuit_from_seg(
+      &mut r,
+      cp.log_blowup,
+      max_log_degree,
+      true,
+    )?);
   }
   let computed = compute_vk_digest_with_domain::<Val, ExtVal3>(
     &circuits,
@@ -4598,6 +5028,12 @@ pub fn decode_outer_vk_v6_zk(
   system
     .check_well_formed()
     .map_err(|e| format!("outer v6-zk system ill-formed: {e}"))?;
+  check_outer_numeric_admission(
+    &system.circuits,
+    cp.log_blowup,
+    max_log_degree,
+    true,
+  )?;
   Ok((system, cp, fp))
 }
 
@@ -4722,10 +5158,39 @@ impl Tiling2PinnedVkVerifier {
 
   /// Decode and verify a `compact-v1` outer proof against `args`, returning
   /// `(expected_narrow_claims, active_circuit_count)`.
+  ///
+  /// Uses standard full-cap decoding (matching Lean
+  /// `OuterCompact.outerAcceptsStrict`, `aiur_shrinker::decode_outer_proof`,
+  /// and `Tiling2OuterBackend::prove_packed`) so honest `2^23` production EP1
+  /// `LeanTiling2V1` proofs on `balanced` and `compact` are accepted by
+  /// default. Call [`Self::verify_compact_proof_qrom64`] to opt in to strict
+  /// per-preset 64.0-bit QROM active trace log-degree caps.
   pub fn verify_compact_proof(
     &self,
     args: &[Val],
     proof_bytes: &[u8],
+  ) -> Result<(Vec<Vec<Val>>, usize), String> {
+    self.verify_compact_proof_with(args, proof_bytes, false)
+  }
+
+  /// Decode and verify a `compact-v1` outer proof against `args` while
+  /// enforcing the exact per-preset 64.0-bit post-quantum QROM active trace
+  /// log-degree cap (`balanced`: `22`/`21`, `fast`: `24`/`23`, `compact`:
+  /// `19`/`18`), failing closed if the configured FRI parameters do not match
+  /// a proved 64.0-bit outer preset.
+  pub fn verify_compact_proof_qrom64(
+    &self,
+    args: &[Val],
+    proof_bytes: &[u8],
+  ) -> Result<(Vec<Vec<Val>>, usize), String> {
+    self.verify_compact_proof_with(args, proof_bytes, true)
+  }
+
+  fn verify_compact_proof_with(
+    &self,
+    args: &[Val],
+    proof_bytes: &[u8],
+    require_qrom64: bool,
   ) -> Result<(Vec<Vec<Val>>, usize), String> {
     let claims = self.claim_shape.encode_claims(args)?;
     let claim_refs: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
@@ -4736,7 +5201,11 @@ impl Tiling2PinnedVkVerifier {
     );
     match &self.system {
       PinnedOuterSystem::Transparent(sys) => {
-        let p = compact_codec::decode_v6(sys, proof_bytes)?;
+        let p = if require_qrom64 {
+          compact_codec::decode_v6_qrom64(sys, proof_bytes)?
+        } else {
+          compact_codec::decode_v6(sys, proof_bytes)?
+        };
         if compact_codec::encode_v6(sys, &p)? != proof_bytes {
           return Err(
             "noncanonical compact-v1 encoding in pinned v6 proof".into(),
@@ -4757,7 +5226,11 @@ impl Tiling2PinnedVkVerifier {
         Ok((claims, active))
       },
       PinnedOuterSystem::Zk(sys) => {
-        let p = compact_codec::decode_v6_zk(sys, proof_bytes)?;
+        let p = if require_qrom64 {
+          compact_codec::decode_v6_zk_qrom64(sys, proof_bytes)?
+        } else {
+          compact_codec::decode_v6_zk(sys, proof_bytes)?
+        };
         if compact_codec::encode_v6_zk(sys, &p)? != proof_bytes {
           return Err(
             "noncanonical compact-v1 encoding in pinned v6-zk proof".into(),
@@ -4952,5 +5425,956 @@ mod tests {
     let err = too_many_chunks.validate().unwrap_err();
     assert!(err.contains("outerBounds.claims (4)"), "unexpected error: {err}");
     assert!(too_many_chunks.encode_claims(&args).is_err());
+  }
+
+  /// Build digest-consistent transparent (`v6`) and hiding (`v6-zk`) outer VK
+  /// byte encodings for an arbitrary (possibly forged) circuit under
+  /// `OuterFriParams::COMPACT_400KB_FAST` (`log_blowup = 4`).
+  fn encode_forged_outer_vk_pair(
+    circuit: Circuit<Val>,
+    preprocessed_commit: Option<Commitment>,
+    preprocessed_indices: Vec<Option<usize>>,
+  ) -> (Vec<u8>, Vec<u8>) {
+    let params = OuterFriParams::COMPACT_400KB_FAST;
+    let cp = params.commitment();
+    let fp = params.fri();
+    let circuits = vec![circuit];
+
+    let v6_digest = compute_vk_digest::<Val, ExtVal3>(&circuits);
+    let v6_sys = System {
+      config: GoldilocksBlake3V6Config::with_device(
+        cp,
+        fp,
+        FriBatching::Tensor,
+        None,
+      ),
+      circuits,
+      preprocessed_commit: preprocessed_commit.clone(),
+      preprocessed_indices: preprocessed_indices.clone(),
+      vk_digest: v6_digest,
+      vk_digest_64: [0u8; 64],
+    };
+    let v6_bytes =
+      stark_key::try_to_bytes(&v6_sys, cp, fp).expect("encode forged v6 VK");
+    let circuits = v6_sys.circuits;
+
+    let zk_digest = compute_vk_digest_with_domain::<Val, ExtVal3>(
+      &circuits,
+      Blake3Domain::ZkVerifyingKey,
+    );
+    let zk_sys = System {
+      config: GoldilocksBlake3V6ZkConfig::with_options(
+        cp,
+        fp,
+        FriBatching::Tensor,
+        ZK_RANDOMIZER_WIDTH,
+        None,
+      ),
+      circuits,
+      preprocessed_commit,
+      preprocessed_indices,
+      vk_digest: zk_digest,
+      vk_digest_64: [0u8; 64],
+    };
+    let zk_bytes = stark_key::try_to_bytes_zk(&zk_sys, cp, fp)
+      .expect("encode forged v6-zk VK");
+    (v6_bytes, zk_bytes)
+  }
+
+  fn valid_outer_circuit_deg3() -> Circuit<Val> {
+    let params = OuterFriParams::COMPACT_400KB_FAST;
+    let cfg = GoldilocksBlake3V6Config::new(params.commitment(), params.fri());
+    let x = Expr::main(0);
+    let y = Expr::main(1);
+    let one = Expr::constant(Val::ONE);
+    let (sys, _pk) = System::new(
+      cfg,
+      [CircuitInputs {
+        main_width: 2,
+        constraints: vec![x.clone() * x.clone() * x.clone() - y.clone()],
+        lookups: vec![Lookup::pull(one.clone(), vec![one, x, y])],
+        lookup_group_size: 3,
+        ..Default::default()
+      }],
+    );
+    sys.circuits.into_iter().next().unwrap()
+  }
+
+  #[test]
+  fn decode_outer_vk_v6_and_zk_accept_valid_and_reject_redteam_forgeries() {
+    // 0. Positive round-trip: valid circuit decodes cleanly in both v6 and v6-zk.
+    let valid = valid_outer_circuit_deg3();
+    assert_eq!(valid.max_constraint_degree(), 3);
+    let (v6_ok, zk_ok) = encode_forged_outer_vk_pair(valid, None, vec![None]);
+    let (dec_v6, _, _) =
+      decode_outer_vk_v6(&v6_ok).expect("valid v6 outer VK must decode");
+    let (dec_zk, _, _) =
+      decode_outer_vk_v6_zk(&zk_ok).expect("valid v6-zk outer VK must decode");
+    assert_eq!(dec_v6.circuits[0].max_constraint_degree(), 3);
+    assert_eq!(dec_zk.circuits[0].max_constraint_degree(), 3);
+
+    // 1. Tampered wire max_constraint_degree (2 instead of derived 3).
+    let mut bad_deg = valid_outer_circuit_deg3();
+    bad_deg.max_constraint_degree = 2;
+    let (v6_bad_deg, zk_bad_deg) =
+      encode_forged_outer_vk_pair(bad_deg, None, vec![None]);
+    let err_v6 = decode_outer_vk_v6(&v6_bad_deg).err().unwrap();
+    let err_zk = decode_outer_vk_v6_zk(&zk_bad_deg).err().unwrap();
+    assert!(
+      err_v6.contains("max_constraint_degree 2 does not match derived 3"),
+      "unexpected v6 error: {err_v6}"
+    );
+    assert!(
+      err_zk.contains("max_constraint_degree 2 does not match derived 3"),
+      "unexpected v6-zk error: {err_zk}"
+    );
+
+    // 2. IsTransition^(2^64) degree-overflow chain failing check_quotient_fits.
+    let mut is_trans_nodes = Vec::with_capacity(65);
+    let mut is_trans_degs = Vec::with_capacity(65);
+    is_trans_nodes.push(Node::IsTransition);
+    is_trans_degs.push(0u32);
+    for i in 1..=64u32 {
+      is_trans_nodes.push(Node::Mul(NodeId(i - 1), NodeId(i - 1)));
+      is_trans_degs.push(0u32);
+    }
+    let is_trans_circuit = Circuit {
+      graph: ConstraintGraph {
+        nodes: is_trans_nodes,
+        degrees: is_trans_degs,
+        zeros: vec![NodeId(64)],
+        lookups: vec![],
+        lookup_prefix_len: 0,
+        max_constraint_degree: 0,
+      },
+      main_width: 2,
+      preprocessed: None,
+      preprocessed_width: 0,
+      preprocessed_height: 0,
+      num_lookups: 0,
+      stage_2_width: stage2_width(0, 1, 3),
+      num_publics: num_publics(3),
+      lookup_group_size: 1,
+      constraint_count: 1 + logup_constraint_count(0, 1, 3),
+      max_constraint_degree: 1,
+    };
+    let (v6_trans, zk_trans) =
+      encode_forged_outer_vk_pair(is_trans_circuit, None, vec![None]);
+    let err_v6 = decode_outer_vk_v6(&v6_trans).err().unwrap();
+    let err_zk = decode_outer_vk_v6_zk(&zk_trans).err().unwrap();
+    assert!(
+      err_v6.contains("check_quotient_fits"),
+      "unexpected v6 error: {err_v6}"
+    );
+    assert!(
+      err_zk.contains("check_quotient_fits"),
+      "unexpected v6-zk error: {err_zk}"
+    );
+
+    // 3a. Stage2 column referenced inside zeros (Stage2-in-zeros isolation).
+    let stage2_zero_circuit = Circuit {
+      graph: ConstraintGraph {
+        nodes: vec![Node::Var(ColRef {
+          source: Source::Stage2,
+          index: 0,
+          offset: RowOffset::Current,
+        })],
+        degrees: vec![1],
+        zeros: vec![NodeId(0)],
+        lookups: vec![],
+        lookup_prefix_len: 0,
+        max_constraint_degree: 1,
+      },
+      main_width: 2,
+      preprocessed: None,
+      preprocessed_width: 0,
+      preprocessed_height: 0,
+      num_lookups: 0,
+      stage_2_width: stage2_width(0, 1, 3),
+      num_publics: num_publics(3),
+      lookup_group_size: 1,
+      constraint_count: 1 + logup_constraint_count(0, 1, 3),
+      max_constraint_degree: 1,
+    };
+    let (v6_s2, zk_s2) =
+      encode_forged_outer_vk_pair(stage2_zero_circuit, None, vec![None]);
+    let err_v6 = decode_outer_vk_v6(&v6_s2).err().unwrap();
+    let err_zk = decode_outer_vk_v6_zk(&zk_s2).err().unwrap();
+    assert!(err_v6.contains("stage-2 column"), "unexpected v6 error: {err_v6}");
+    assert!(
+      err_zk.contains("stage-2 column"),
+      "unexpected v6-zk error: {err_zk}"
+    );
+
+    // 3b. Public node referenced inside zeros (constraintsPlainOk violation).
+    let pub_zero_circuit = Circuit {
+      graph: ConstraintGraph {
+        nodes: vec![Node::Public(0)],
+        degrees: vec![0],
+        zeros: vec![NodeId(0)],
+        lookups: vec![],
+        lookup_prefix_len: 0,
+        max_constraint_degree: 0,
+      },
+      main_width: 2,
+      preprocessed: None,
+      preprocessed_width: 0,
+      preprocessed_height: 0,
+      num_lookups: 0,
+      stage_2_width: stage2_width(0, 1, 3),
+      num_publics: num_publics(3),
+      lookup_group_size: 1,
+      constraint_count: 1 + logup_constraint_count(0, 1, 3),
+      max_constraint_degree: 1,
+    };
+    let (v6_pub, zk_pub) =
+      encode_forged_outer_vk_pair(pub_zero_circuit, None, vec![None]);
+    let err_v6 = decode_outer_vk_v6(&v6_pub).err().unwrap();
+    let err_zk = decode_outer_vk_v6_zk(&zk_pub).err().unwrap();
+    assert!(
+      err_v6.contains("constraintsPlainOk"),
+      "unexpected v6 error: {err_v6}"
+    );
+    assert!(
+      err_zk.contains("constraintsPlainOk"),
+      "unexpected v6-zk error: {err_zk}"
+    );
+
+    // 4. main_width == 0 rejected.
+    let zero_mw_circuit = Circuit {
+      graph: ConstraintGraph {
+        nodes: vec![],
+        degrees: vec![],
+        zeros: vec![],
+        lookups: vec![],
+        lookup_prefix_len: 0,
+        max_constraint_degree: 0,
+      },
+      main_width: 0,
+      preprocessed: None,
+      preprocessed_width: 0,
+      preprocessed_height: 0,
+      num_lookups: 0,
+      stage_2_width: stage2_width(0, 1, 3),
+      num_publics: num_publics(3),
+      lookup_group_size: 1,
+      constraint_count: logup_constraint_count(0, 1, 3),
+      max_constraint_degree: 1,
+    };
+    let (v6_mw, zk_mw) =
+      encode_forged_outer_vk_pair(zero_mw_circuit, None, vec![None]);
+    let err_v6 = decode_outer_vk_v6(&v6_mw).err().unwrap();
+    let err_zk = decode_outer_vk_v6_zk(&zk_mw).err().unwrap();
+    assert!(
+      err_v6.contains("main_width must be nonzero"),
+      "unexpected v6 error: {err_v6}"
+    );
+    assert!(
+      err_zk.contains("main_width must be nonzero"),
+      "unexpected v6-zk error: {err_zk}"
+    );
+
+    // 5. preprocessed_height = 2^31 at log_blowup = 4 exceeds max_log_degree.
+    let huge_prep_circuit = Circuit {
+      graph: ConstraintGraph {
+        nodes: vec![],
+        degrees: vec![],
+        zeros: vec![],
+        lookups: vec![],
+        lookup_prefix_len: 0,
+        max_constraint_degree: 0,
+      },
+      main_width: 2,
+      preprocessed: None,
+      preprocessed_width: 1,
+      preprocessed_height: 1usize << 31,
+      num_lookups: 0,
+      stage_2_width: stage2_width(0, 1, 3),
+      num_publics: num_publics(3),
+      lookup_group_size: 1,
+      constraint_count: logup_constraint_count(0, 1, 3),
+      max_constraint_degree: 1,
+    };
+    let (v6_prep, zk_prep) = encode_forged_outer_vk_pair(
+      huge_prep_circuit,
+      Some(Commitment::from(vec![[0u8; 32]])),
+      vec![Some(0)],
+    );
+    let err_v6 = decode_outer_vk_v6(&v6_prep).err().unwrap();
+    let err_zk = decode_outer_vk_v6_zk(&zk_prep).err().unwrap();
+    assert!(
+      err_v6.contains("preprocessed_height 2^31 exceeds max_log_degree"),
+      "unexpected v6 error: {err_v6}"
+    );
+    assert!(
+      err_zk.contains("preprocessed_height 2^31 exceeds max_log_degree"),
+      "unexpected v6-zk error: {err_zk}"
+    );
+
+    // 6. quotient_degree > 2^log_blowup (degree 18 -> quotient_degree 32 > 16 at lb=4).
+    let mut deg18_nodes = Vec::with_capacity(6);
+    let mut deg18_degs = Vec::with_capacity(6);
+    deg18_nodes.push(Node::Var(ColRef {
+      source: Source::Main,
+      index: 0,
+      offset: RowOffset::Current,
+    }));
+    deg18_degs.push(1u32); // 0: x^1
+    deg18_nodes.push(Node::Mul(NodeId(0), NodeId(0)));
+    deg18_degs.push(2u32); // 1: x^2
+    deg18_nodes.push(Node::Mul(NodeId(1), NodeId(1)));
+    deg18_degs.push(4u32); // 2: x^4
+    deg18_nodes.push(Node::Mul(NodeId(2), NodeId(2)));
+    deg18_degs.push(8u32); // 3: x^8
+    deg18_nodes.push(Node::Mul(NodeId(3), NodeId(3)));
+    deg18_degs.push(16u32); // 4: x^16
+    deg18_nodes.push(Node::Mul(NodeId(4), NodeId(1)));
+    deg18_degs.push(18u32); // 5: x^18
+    let deg18_circuit = Circuit {
+      graph: ConstraintGraph {
+        nodes: deg18_nodes,
+        degrees: deg18_degs,
+        zeros: vec![NodeId(5)],
+        lookups: vec![],
+        lookup_prefix_len: 0,
+        max_constraint_degree: 18,
+      },
+      main_width: 2,
+      preprocessed: None,
+      preprocessed_width: 0,
+      preprocessed_height: 0,
+      num_lookups: 0,
+      stage_2_width: stage2_width(0, 1, 3),
+      num_publics: num_publics(3),
+      lookup_group_size: 1,
+      constraint_count: 1 + logup_constraint_count(0, 1, 3),
+      max_constraint_degree: 18,
+    };
+    let (v6_qd, zk_qd) =
+      encode_forged_outer_vk_pair(deg18_circuit, None, vec![None]);
+    let err_v6 = decode_outer_vk_v6(&v6_qd).err().unwrap();
+    let err_zk = decode_outer_vk_v6_zk(&zk_qd).err().unwrap();
+    assert!(
+      err_v6.contains("requires quotient_degree 32 > 2^4"),
+      "unexpected v6 error: {err_v6}"
+    );
+    assert!(
+      err_zk.contains("requires quotient_degree 32 > 2^4"),
+      "unexpected v6-zk error: {err_zk}"
+    );
+
+    // 7. zetaBound > ROUND_BUDGET via unused deep Mul chain (not in zeros).
+    // Build degree 2^32 - 1 by summing powers of two 2^0 .. 2^31:
+    // nodes 0..=31 have degrees 2^i; nodes 32..=62 accumulate their sum (2^32 - 1).
+    let mut zeta_nodes = Vec::with_capacity(63);
+    let mut zeta_degs = Vec::with_capacity(63);
+    zeta_nodes.push(Node::Var(ColRef {
+      source: Source::Main,
+      index: 0,
+      offset: RowOffset::Current,
+    }));
+    zeta_degs.push(1u32);
+    for i in 1..=31u32 {
+      zeta_nodes.push(Node::Mul(NodeId(i - 1), NodeId(i - 1)));
+      zeta_degs.push(1u32 << i);
+    }
+    let mut acc_id = 0u32;
+    let mut acc_deg = 1u32;
+    for i in 1..=31u32 {
+      let next_id = zeta_nodes.len() as u32;
+      zeta_nodes.push(Node::Mul(NodeId(acc_id), NodeId(i)));
+      acc_deg += 1u32 << i;
+      zeta_degs.push(acc_deg);
+      acc_id = next_id;
+    }
+    assert_eq!(acc_deg, u32::MAX);
+    let zeta_circuit = Circuit {
+      graph: ConstraintGraph {
+        nodes: zeta_nodes,
+        degrees: zeta_degs,
+        zeros: vec![],
+        lookups: vec![],
+        lookup_prefix_len: 0,
+        max_constraint_degree: 0,
+      },
+      main_width: 2,
+      preprocessed: None,
+      preprocessed_width: 0,
+      preprocessed_height: 0,
+      num_lookups: 0,
+      stage_2_width: stage2_width(0, 4, 3),
+      num_publics: num_publics(3),
+      lookup_group_size: 4,
+      constraint_count: logup_constraint_count(0, 4, 3),
+      max_constraint_degree: 1,
+    };
+    let (v6_zeta, zk_zeta) =
+      encode_forged_outer_vk_pair(zeta_circuit, None, vec![None]);
+    let err_v6 = decode_outer_vk_v6(&v6_zeta).err().unwrap();
+    let err_zk = decode_outer_vk_v6_zk(&zk_zeta).err().unwrap();
+    assert!(
+      err_v6.contains("failed admission") || err_v6.contains("ROUND_BUDGET"),
+      "unexpected v6 error: {err_v6}"
+    );
+    assert!(
+      err_zk.contains("ROUND_BUDGET"),
+      "unexpected v6-zk error: {err_zk}"
+    );
+  }
+
+  /// Build a minimal `Tiling2OuterBackend` shell wrapping an arbitrary
+  /// `Tiling2OuterSystem` so `decode_proof` and `decode_proof_qrom64` can be
+  /// unit-tested directly across presets without loading external layout files.
+  fn test_tiling2_backend_shell(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    system: Tiling2OuterSystem,
+  ) -> Tiling2OuterBackend {
+    let layout = Tiling2Layout {
+      shard_width: 20,
+      shards: 1,
+      shard_fixed_width: 0,
+      caps: vec![],
+      places: 1,
+      ids_per_shard: 1,
+      bound: 1,
+      request: vec![vec![Val::ONE; 20]],
+      code_to_bus: FxHashMap::default(),
+      bus_to_code: FxHashMap::default(),
+      circuits: vec![],
+      templates: vec![],
+      compact: vec![],
+      artifact_blake3: None,
+      kind: Tiling2LayoutKind::SingleCircuit(SingleCircuitSpec {
+        rows: 16,
+        main_width: 2,
+        fixed_width: 0,
+        constituents: vec![],
+        circuit: ParsedCircuit {
+          main_width: 2,
+          fixed_width: 0,
+          constraints: vec![],
+          lookups: vec![],
+        },
+      }),
+    };
+    let config = Tiling2OuterConfig {
+      enforce_security_floor: false,
+      ..Tiling2OuterConfig::new(mode, params)
+    };
+    Tiling2OuterBackend {
+      layout,
+      fixed: Tiling2FixedMatrices::SingleCircuit(RowMajorMatrix::new(vec![], 0)),
+      target_heights: vec![16],
+      names: vec!["test".into()],
+      config,
+      system,
+    }
+  }
+
+  /// Build a canonical `compact-v1` byte encoding of a structurally valid
+  /// single-circuit transparent `v6` proof with active `log_degrees = [ld]`
+  /// (zero-filled cryptographic payloads, so `decode_v6` / `encode_v6` round-
+  /// trip canonically without allocating a `2^ld` trace).
+  fn synthetic_canonical_compact_v6(
+    sys: &System<GoldilocksBlake3V6Config>,
+    params: OuterFriParams,
+    ld: u8,
+  ) -> Vec<u8> {
+    use multi_stark::prover::{Commitments, Proof};
+    use p3_fri::{BatchMultiOpening, CommitPhaseMultiStep, FriProof};
+    use p3_merkle_tree::PrunedMerklePaths;
+
+    let c = &sys.circuits[0];
+    let s1_pts = 1 + usize::from(sys.opens_next_row(0, Source::Main));
+    let qd = c.quotient_degree_for(false);
+    let qw = qd * 3;
+    let max_log_lde = usize::from(ld) + params.log_blowup;
+    let target = params.log_blowup + params.log_final_poly_len;
+    let mut rem = max_log_lde - target;
+    let mut arities = Vec::new();
+    while rem > 0 {
+      let step = rem.min(params.max_log_arity);
+      arities.push(step as u8);
+      rem -= step;
+    }
+    let cap_roots = 1usize << params.cap_height;
+    let zero_comm = || Commitment::from(vec![[0u8; 32]; cap_roots]);
+    let mut commit_phase_commits = Vec::with_capacity(arities.len());
+    let mut commit_phase_openings = Vec::with_capacity(arities.len());
+    let mut cur_log_h = max_log_lde;
+    for &la in &arities {
+      cur_log_h -= usize::from(la);
+      let step_roots = 1usize << params.cap_height.min(cur_log_h);
+      commit_phase_commits
+        .push(Commitment::from(vec![[0u8; 32]; step_roots]));
+      let sibs = (1usize << usize::from(la)) - 1;
+      commit_phase_openings.push(CommitPhaseMultiStep {
+        log_arity: la,
+        sibling_values: vec![vec![ExtVal3::ZERO; sibs]; params.num_queries],
+        opening_proof: PrunedMerklePaths { sibling_hashes: vec![] },
+      });
+    }
+    let input_openings = [c.main_width, c.stage_2_width, qw]
+      .into_iter()
+      .map(|w| BatchMultiOpening {
+        opened_values: vec![vec![vec![Val::ZERO; w]]; params.num_queries],
+        opening_proof: PrunedMerklePaths { sibling_hashes: vec![] },
+      })
+      .collect();
+    let proof = Proof::<GoldilocksBlake3V6Config> {
+      active: vec![true],
+      log_degrees: vec![ld],
+      intermediate_accumulators: vec![ExtVal3::ZERO],
+      commitments: Commitments {
+        stage_1_trace: zero_comm(),
+        stage_2_trace: zero_comm(),
+        quotient_chunks: zero_comm(),
+      },
+      stage_1_opened_values: vec![vec![vec![ExtVal3::ZERO; c.main_width]; s1_pts]],
+      stage_2_opened_values: vec![vec![vec![ExtVal3::ZERO; c.stage_2_width]; 2]],
+      quotient_opened_values: vec![vec![vec![ExtVal3::ZERO; qw]]],
+      preprocessed_opened_values: None,
+      opening_proof: FriProof {
+        commit_phase_commits,
+        commit_pow_witnesses: vec![Val::ZERO; arities.len()],
+        final_poly: vec![ExtVal3::ZERO; 1usize << params.log_final_poly_len],
+        query_pow_witness: Val::ZERO,
+        input_openings,
+        commit_phase_openings,
+      },
+    };
+    compact_codec::encode_v6(sys, &proof)
+      .expect("encode synthetic v6 compact proof")
+  }
+
+  /// Hiding (`v6-zk`) counterpart of [`synthetic_canonical_compact_v6`].
+  fn synthetic_canonical_compact_v6_zk(
+    sys: &System<GoldilocksBlake3V6ZkConfig>,
+    params: OuterFriParams,
+    ld: u8,
+  ) -> Vec<u8> {
+    use multi_stark::{
+      p3_adapter::zk::HidingMultiProof,
+      prover::{Commitments, Proof},
+    };
+    use p3_fri::{BatchMultiOpening, CommitPhaseMultiStep, FriProof};
+    use p3_merkle_tree::PrunedMerklePaths;
+
+    let c = &sys.circuits[0];
+    let s1_pts = 1 + usize::from(sys.opens_next_row(0, Source::Main));
+    let qd = c.quotient_degree_for(true);
+    let qw = 2 * qd * 3;
+    let rw = sys.config.randomizer_width();
+    let max_log_lde = usize::from(ld) + params.log_blowup + 1;
+    let target = params.log_blowup + params.log_final_poly_len;
+    let mut rem = max_log_lde - target;
+    let mut arities = Vec::new();
+    while rem > 0 {
+      let step = rem.min(params.max_log_arity);
+      arities.push(step as u8);
+      rem -= step;
+    }
+    let cap_roots = 1usize << params.cap_height;
+    let zero_comm = || Commitment::from(vec![[0u8; 32]; cap_roots]);
+    let mut commit_phase_commits = Vec::with_capacity(arities.len());
+    let mut commit_phase_openings = Vec::with_capacity(arities.len());
+    let mut cur_log_h = max_log_lde;
+    for &la in &arities {
+      cur_log_h -= usize::from(la);
+      let step_roots = 1usize << params.cap_height.min(cur_log_h);
+      commit_phase_commits
+        .push(Commitment::from(vec![[0u8; 32]; step_roots]));
+      let sibs = (1usize << usize::from(la)) - 1;
+      commit_phase_openings.push(CommitPhaseMultiStep {
+        log_arity: la,
+        sibling_values: vec![vec![ExtVal3::ZERO; sibs]; params.num_queries],
+        opening_proof: HidingMultiProof {
+          salts: vec![],
+          pruned: PrunedMerklePaths { sibling_hashes: vec![] },
+        },
+      });
+    }
+    let zero_hiding = || HidingMultiProof {
+      salts: vec![],
+      pruned: PrunedMerklePaths { sibling_hashes: vec![] },
+    };
+    let input_openings = vec![
+      BatchMultiOpening {
+        opened_values: vec![
+          vec![vec![Val::ZERO; c.main_width]];
+          params.num_queries
+        ],
+        opening_proof: zero_hiding(),
+      },
+      BatchMultiOpening {
+        opened_values: vec![
+          vec![vec![Val::ZERO; c.stage_2_width]];
+          params.num_queries
+        ],
+        opening_proof: zero_hiding(),
+      },
+      BatchMultiOpening {
+        opened_values: vec![
+          vec![vec![Val::ZERO; qw], vec![Val::ZERO; rw]];
+          params.num_queries
+        ],
+        opening_proof: zero_hiding(),
+      },
+    ];
+    let proof = Proof::<GoldilocksBlake3V6ZkConfig> {
+      active: vec![true],
+      log_degrees: vec![ld],
+      intermediate_accumulators: vec![ExtVal3::ZERO],
+      commitments: Commitments {
+        stage_1_trace: zero_comm(),
+        stage_2_trace: zero_comm(),
+        quotient_chunks: zero_comm(),
+      },
+      stage_1_opened_values: vec![vec![vec![ExtVal3::ZERO; c.main_width]; s1_pts]],
+      stage_2_opened_values: vec![vec![vec![ExtVal3::ZERO; c.stage_2_width]; 2]],
+      quotient_opened_values: vec![
+        vec![vec![ExtVal3::ZERO; qw]],
+        vec![vec![ExtVal3::ZERO; rw]],
+      ],
+      preprocessed_opened_values: None,
+      opening_proof: FriProof {
+        commit_phase_commits,
+        commit_pow_witnesses: vec![Val::ZERO; arities.len()],
+        final_poly: vec![ExtVal3::ZERO; 1usize << params.log_final_poly_len],
+        query_pow_witness: Val::ZERO,
+        input_openings,
+        commit_phase_openings,
+      },
+    };
+    compact_codec::encode_v6_zk(sys, &proof)
+      .expect("encode synthetic v6-zk compact proof")
+  }
+
+  #[test]
+  fn tiling2_default_full_cap_vs_qrom64_opt_in_decode_and_verify() {
+    let claim_shape = Tiling2ClaimShape {
+      shard_width: 20,
+      request_template: vec![vec![
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ]],
+    };
+    let args = [Val::ZERO; 16];
+
+    // 1. Real proved transparent + ZK proofs on non-preset (zero-PoW) FRI params:
+    //    default `decode_proof` / `verify_compact_proof` ACCEPT, while
+    //    opt-in `decode_proof_qrom64` / `verify_compact_proof_qrom64` FAIL CLOSED
+    //    because the FRI params are not a proved 64.0b outer preset.
+    let fast_dev = OuterFriParams {
+      log_blowup: 4,
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      cap_height: 0,
+      max_log_arity: 3,
+      log_final_poly_len: 1,
+    };
+    let pull_claim_circuit = || {
+      let mut claim_exprs = vec![Expr::constant(Val::ONE)];
+      for _ in 0..19 {
+        claim_exprs.push(Expr::constant(Val::ZERO));
+      }
+      CircuitInputs {
+        main_width: 2,
+        constraints: vec![Expr::main(0) - Expr::main(0)],
+        lookups: vec![Lookup::pull(Expr::main(1), claim_exprs)],
+        lookup_group_size: 1,
+        ..Default::default()
+      }
+    };
+    let make_trace = |log_h: usize| {
+      let mut data = Val::zero_vec(2 << log_h);
+      data[1] = Val::ONE;
+      vec![RowMajorMatrix::new(data, 2)]
+    };
+    let expected_claims = claim_shape.encode_claims(&args).unwrap();
+    let expected_refs: Vec<&[Val]> =
+      expected_claims.iter().map(Vec::as_slice).collect();
+
+    // Transparent real round-trip (non-preset).
+    let (sys_dev_v6, pk_dev_v6) = System::new(
+      GoldilocksBlake3V6Config::with_device(
+        fast_dev.commitment(),
+        fast_dev.fri(),
+        FriBatching::Tensor,
+        None,
+      ),
+      [pull_claim_circuit()],
+    );
+    let s1 = sys_dev_v6.prove_stage_1_streaming(make_trace(4));
+    let proof_dev_v6 =
+      sys_dev_v6.prove_committed(&pk_dev_v6, &expected_refs, s1);
+    let wire_dev_v6 =
+      compact_codec::encode_v6(&sys_dev_v6, &proof_dev_v6).unwrap();
+    let vk_dev_v6 =
+      stark_key::try_to_bytes(&sys_dev_v6, fast_dev.commitment(), fast_dev.fri())
+        .unwrap();
+    let verifier_dev_v6 = Tiling2PinnedVkVerifier::from_vk_bytes(
+      ShrinkMode::Stark128,
+      fast_dev,
+      vk_dev_v6,
+      claim_shape.clone(),
+      false,
+    )
+    .unwrap();
+    let backend_dev_v6 = test_tiling2_backend_shell(
+      ShrinkMode::Stark128,
+      fast_dev,
+      Tiling2OuterSystem::Transparent {
+        system: sys_dev_v6,
+        key: None,
+        fixed: vec![],
+      },
+    );
+    assert_eq!(backend_dev_v6.decode_proof(&wire_dev_v6).unwrap().1, 1);
+    assert!(
+      backend_dev_v6
+        .decode_proof_qrom64(&wire_dev_v6)
+        .err()
+        .expect("expected qrom64 rejection on non-preset v6")
+        .contains("do not match a proved 64.0b outer preset")
+    );
+    assert_eq!(
+      verifier_dev_v6
+        .verify_compact_proof(&args, &wire_dev_v6)
+        .unwrap()
+        .1,
+      1
+    );
+    assert!(
+      verifier_dev_v6
+        .verify_compact_proof_qrom64(&args, &wire_dev_v6)
+        .unwrap_err()
+        .contains("do not match a proved 64.0b outer preset")
+    );
+
+    // Hiding ZK real round-trip (non-preset).
+    let (sys_dev_zk, pk_dev_zk) = System::new(
+      GoldilocksBlake3V6ZkConfig::with_options(
+        fast_dev.commitment(),
+        fast_dev.fri(),
+        FriBatching::Tensor,
+        ZK_RANDOMIZER_WIDTH,
+        None,
+      ),
+      [pull_claim_circuit()],
+    );
+    let zk_log = sys_dev_zk.config.min_log_degree().max(4);
+    let s1_zk = sys_dev_zk.prove_stage_1_streaming(make_trace(zk_log));
+    let proof_dev_zk =
+      sys_dev_zk.prove_committed(&pk_dev_zk, &expected_refs, s1_zk);
+    let wire_dev_zk =
+      compact_codec::encode_v6_zk(&sys_dev_zk, &proof_dev_zk).unwrap();
+    let vk_dev_zk = stark_key::try_to_bytes_zk(
+      &sys_dev_zk,
+      fast_dev.commitment(),
+      fast_dev.fri(),
+    )
+    .unwrap();
+    let verifier_dev_zk = Tiling2PinnedVkVerifier::from_vk_bytes(
+      ShrinkMode::Stark128Zk,
+      fast_dev,
+      vk_dev_zk,
+      claim_shape.clone(),
+      false,
+    )
+    .unwrap();
+    let backend_dev_zk = test_tiling2_backend_shell(
+      ShrinkMode::Stark128Zk,
+      fast_dev,
+      Tiling2OuterSystem::Zk { system: sys_dev_zk, key: None, fixed: vec![] },
+    );
+    assert_eq!(backend_dev_zk.decode_proof(&wire_dev_zk).unwrap().1, 1);
+    assert!(
+      backend_dev_zk
+        .decode_proof_qrom64(&wire_dev_zk)
+        .err()
+        .expect("expected qrom64 rejection on non-preset v6-zk")
+        .contains("do not match a proved 64.0b outer ZK preset")
+    );
+    assert_eq!(
+      verifier_dev_zk
+        .verify_compact_proof(&args, &wire_dev_zk)
+        .unwrap()
+        .1,
+      1
+    );
+    assert!(
+      verifier_dev_zk
+        .verify_compact_proof_qrom64(&args, &wire_dev_zk)
+        .unwrap_err()
+        .contains("do not match a proved 64.0b outer ZK preset")
+    );
+
+    // 2. Per-preset QROM64 boundary tests across ALL 6 proved outer presets
+    //    (balanced: 22/21, fast: 24/23, compact: 19/18), including explicit
+    //    Finding-10 regression check: honest `log_degree = 23` proofs on
+    //    `balanced` and `compact` MUST be accepted by default `decode_proof` /
+    //    past decoding in `verify_compact_proof`, and rejected ONLY by
+    //    `decode_proof_qrom64` / `verify_compact_proof_qrom64`.
+    let presets = [
+      (false, OuterFriParams::COMPACT_400KB_BALANCED, 22u8),
+      (true, OuterFriParams::COMPACT_400KB_BALANCED, 21u8),
+      (false, OuterFriParams::COMPACT_400KB_FAST, 24u8),
+      (true, OuterFriParams::COMPACT_400KB_FAST, 23u8),
+      (false, OuterFriParams::ULTRA_COMPACT_400KB_ZK, 19u8),
+      (true, OuterFriParams::ULTRA_COMPACT_400KB_ZK, 18u8),
+    ];
+    for (zk, params, qrom_cap) in presets {
+      let over_cap = qrom_cap + 1;
+      if !zk {
+        let (sys, _pk) = System::new(
+          GoldilocksBlake3V6Config::with_device(
+            params.commitment(),
+            params.fri(),
+            FriBatching::Tensor,
+            None,
+          ),
+          [pull_claim_circuit()],
+        );
+        let wire_at_cap = synthetic_canonical_compact_v6(&sys, params, qrom_cap);
+        let wire_over_cap =
+          synthetic_canonical_compact_v6(&sys, params, over_cap);
+        let wire_23 = synthetic_canonical_compact_v6(&sys, params, 23);
+        let vk_bytes =
+          stark_key::try_to_bytes(&sys, params.commitment(), params.fri())
+            .unwrap();
+        let verifier = Tiling2PinnedVkVerifier::from_vk_bytes(
+          ShrinkMode::Stark128,
+          params,
+          vk_bytes,
+          claim_shape.clone(),
+          true,
+        )
+        .unwrap();
+        let backend = test_tiling2_backend_shell(
+          ShrinkMode::Stark128,
+          params,
+          Tiling2OuterSystem::Transparent { system: sys, key: None, fixed: vec![] },
+        );
+
+        // Default decode accepts at-cap, over-cap, and 2^23!
+        assert_eq!(backend.decode_proof(&wire_at_cap).unwrap().1, 1);
+        assert_eq!(backend.decode_proof(&wire_over_cap).unwrap().1, 1);
+        assert_eq!(backend.decode_proof(&wire_23).unwrap().1, 1);
+
+        // Opt-in QROM64 decode accepts at-cap and rejects over-cap!
+        assert_eq!(backend.decode_proof_qrom64(&wire_at_cap).unwrap().1, 1);
+        let err = backend
+          .decode_proof_qrom64(&wire_over_cap)
+          .err()
+          .expect("expected qrom64 over-cap error");
+        assert!(
+          err.contains(&format!(
+            "log_degree {over_cap} exceeds max_log_degree cap {qrom_cap}"
+          )),
+          "unexpected qrom64 over-cap error: {err}"
+        );
+
+        // Pinned verifier default gets past decoding on ld=23 (fails only crypto check).
+        let def_err =
+          verifier.verify_compact_proof(&args, &wire_23).unwrap_err();
+        assert!(
+          def_err.contains("pinned v6 outer verification failed"),
+          "default verify_compact_proof must not reject ld=23 at cap gate: {def_err}"
+        );
+        // Pinned verifier qrom64 accepts at-cap past cap gate (fails only crypto check)
+        // and rejects over-cap at the cap gate!
+        let ok_cap_err =
+          verifier.verify_compact_proof_qrom64(&args, &wire_at_cap).unwrap_err();
+        assert!(
+          ok_cap_err.contains("pinned v6 outer verification failed"),
+          "qrom64 at-cap should pass cap gate: {ok_cap_err}"
+        );
+        let bad_cap_err = verifier
+          .verify_compact_proof_qrom64(&args, &wire_over_cap)
+          .unwrap_err();
+        assert!(
+          bad_cap_err.contains(&format!(
+            "log_degree {over_cap} exceeds max_log_degree cap {qrom_cap}"
+          )),
+          "unexpected pinned qrom64 over-cap error: {bad_cap_err}"
+        );
+      } else {
+        let (sys, _pk) = System::new(
+          GoldilocksBlake3V6ZkConfig::with_options(
+            params.commitment(),
+            params.fri(),
+            FriBatching::Tensor,
+            ZK_RANDOMIZER_WIDTH,
+            None,
+          ),
+          [pull_claim_circuit()],
+        );
+        let wire_at_cap =
+          synthetic_canonical_compact_v6_zk(&sys, params, qrom_cap);
+        let wire_over_cap =
+          synthetic_canonical_compact_v6_zk(&sys, params, over_cap);
+        let wire_23 = synthetic_canonical_compact_v6_zk(&sys, params, 23);
+        let vk_bytes =
+          stark_key::try_to_bytes_zk(&sys, params.commitment(), params.fri())
+            .unwrap();
+        let verifier = Tiling2PinnedVkVerifier::from_vk_bytes(
+          ShrinkMode::Stark128Zk,
+          params,
+          vk_bytes,
+          claim_shape.clone(),
+          true,
+        )
+        .unwrap();
+        let backend = test_tiling2_backend_shell(
+          ShrinkMode::Stark128Zk,
+          params,
+          Tiling2OuterSystem::Zk { system: sys, key: None, fixed: vec![] },
+        );
+
+        // Default decode accepts at-cap, over-cap, and 2^23!
+        assert_eq!(backend.decode_proof(&wire_at_cap).unwrap().1, 1);
+        assert_eq!(backend.decode_proof(&wire_over_cap).unwrap().1, 1);
+        assert_eq!(backend.decode_proof(&wire_23).unwrap().1, 1);
+
+        // Opt-in QROM64 decode accepts at-cap and rejects over-cap!
+        assert_eq!(backend.decode_proof_qrom64(&wire_at_cap).unwrap().1, 1);
+        let err = backend
+          .decode_proof_qrom64(&wire_over_cap)
+          .err()
+          .expect("expected qrom64 over-cap error");
+        assert!(
+          err.contains(&format!(
+            "log_degree {over_cap} exceeds max_log_degree cap {qrom_cap}"
+          )),
+          "unexpected qrom64 zk over-cap error: {err}"
+        );
+
+        // Pinned verifier default gets past decoding on ld=23 (fails only crypto check).
+        let def_err =
+          verifier.verify_compact_proof(&args, &wire_23).unwrap_err();
+        assert!(
+          def_err.contains("pinned v6-zk outer verification failed"),
+          "default verify_compact_proof (zk) must not reject ld=23 at cap gate: {def_err}"
+        );
+        // Pinned verifier qrom64 accepts at-cap past cap gate and rejects over-cap at cap gate!
+        let ok_cap_err =
+          verifier.verify_compact_proof_qrom64(&args, &wire_at_cap).unwrap_err();
+        assert!(
+          ok_cap_err.contains("pinned v6-zk outer verification failed"),
+          "qrom64 zk at-cap should pass cap gate: {ok_cap_err}"
+        );
+        let bad_cap_err = verifier
+          .verify_compact_proof_qrom64(&args, &wire_over_cap)
+          .unwrap_err();
+        assert!(
+          bad_cap_err.contains(&format!(
+            "log_degree {over_cap} exceeds max_log_degree cap {qrom_cap}"
+          )),
+          "unexpected pinned qrom64 zk over-cap error: {bad_cap_err}"
+        );
+      }
+    }
   }
 }

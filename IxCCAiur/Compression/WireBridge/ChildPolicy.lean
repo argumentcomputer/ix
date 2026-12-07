@@ -65,6 +65,10 @@ theorem keyOk_keyWith (k : Key) (d d' : CertiFri.P3.Digest) :
 theorem batchPolicyOk_keyWith (k : Key) (d : CertiFri.P3.Digest) (mb pb : ByteArray) :
     batchPolicyOk (keyWith k d) mb pb = batchPolicyOk k mb pb := rfl
 
+/-- `keyHasUnsegmentedRom` does not read the commitment root. -/
+theorem keyHasUnsegmentedRom_keyWith (k : Key) (d : CertiFri.P3.Digest) :
+    keyHasUnsegmentedRom (keyWith k d) = keyHasUnsegmentedRom k := rfl
+
 /-- A key whose commitment is the single root `r` is `keyWith` itself at `r`. -/
 theorem keyWith_self {k : Key} {r : CertiFri.P3.Digest} (h : k.preprocessedCommit = some #[r]) :
     keyWith k r = k := by
@@ -93,6 +97,7 @@ encoding, and `k` has the single root `r` and passes `keyOk`, the node's proof p
 `batchPolicyOk k`. -/
 theorem batchPolicyOk_of_mirrorAccepts {k : Key} {r : CertiFri.P3.Digest}
     (hroot : k.preprocessedCommit = some #[r]) (hkey : keyOk k = true)
+    (hunseg : keyHasUnsegmentedRom k = false)
     (hdec : ∀ e, decodeKey (encodeKey (keyWith k e)) = some (keyWith k e))
     {n : ByteNode} {d : CertiFri.P3.Digest} (hd : n.1 = encodeKey (keyWith k d))
     (hacc : MirrorAccepts n.1 n.2.1 n.2.2) :
@@ -100,6 +105,7 @@ theorem batchPolicyOk_of_mirrorAccepts {k : Key} {r : CertiFri.P3.Digest}
   have hk : decodeKey n.1 = some (keyWith k d) := hd ▸ hdec d
   obtain ⟨-, -, -, -, -, -, hpol⟩ :=
     verifyRootBytesWithFloor_pinned_policy hacc hk (keyOk_family hroot hkey d)
+      (by rw [keyHasUnsegmentedRom_keyWith]; exact hunseg)
   rw [← batchPolicyOk_keyWith k d]
   exact hpol
 

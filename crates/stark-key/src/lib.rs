@@ -1295,9 +1295,20 @@ fn decode(
     }
   }
   let n_circuits = r.u16()? as usize;
+  let max_quotient_degree = 1u128 << commitment_parameters.log_blowup;
   let mut circuits = Vec::with_capacity(n_circuits);
   for _ in 0..n_circuits {
-    circuits.push(decode_circuit(&mut r)?);
+    let circuit = decode_circuit(&mut r)?;
+    let qd =
+      (circuit.max_constraint_degree().max(2) - 1).next_power_of_two() as u128;
+    if qd > max_quotient_degree {
+      return Err(format!(
+        "max_constraint_degree {} (quotient_degree {qd}) exceeds blowup budget 2^{}",
+        circuit.max_constraint_degree(),
+        commitment_parameters.log_blowup
+      ));
+    }
+    circuits.push(circuit);
   }
   let computed_vk_digest = compute_vk_digest::<Val, ExtVal3>(&circuits);
   if vk_digest != computed_vk_digest {
@@ -2075,5 +2086,50 @@ mod tests {
     assert!(err.contains("circuit[1] (Prog::huge_chip)"), "{err}");
     assert!(err.contains("nodes=70000 > 65535"), "{err}");
     assert!(err.contains("NodeId=69999 > 65535"), "{err}");
+  }
+
+  #[test]
+  fn rejects_quotient_degree_exceeding_log_blowup() {
+    // Circuit with max_constraint_degree = 6 => quotient_degree = 8.
+    // Under default floor log_blowup = 2 (max quotient_degree = 4), this passes
+    // check_quotient_fits and vk_digest yet violates quotient_degree <= 2^log_blowup!
+    let idx0 = 0u16.to_le_bytes();
+    let mul00 = [0u8, 0, 0, 0]; // deg 2
+    let mul11 = [1u8, 0, 1, 0]; // deg 4
+    let mul21 = [2u8, 0, 1, 0]; // deg 6
+    let bytes = raw_single_circuit_vk(
+      1,
+      6,
+      &[(12, &idx0), (8, &mul00), (8, &mul11), (8, &mul21)],
+      &[3],
+    );
+    let err = from_bytes(&bytes)
+      .err()
+      .expect("from_bytes accepted quotient_degree 8 > 2^2");
+    assert!(err.contains("exceeds blowup budget"), "{err}");
+    let err_bf = from_bytes_below_floor(&bytes)
+      .err()
+      .expect("from_bytes_below_floor accepted quotient_degree 8 > 2^2");
+    assert!(err_bf.contains("exceeds blowup budget"), "{err_bf}");
+
+    // Raising log_blowup to 3 (2^3 = 8 >= 8) passes from_bytes_below_floor.
+    let mut bytes_b3 = bytes.clone();
+    // Header layout: version(2) + ext(2) + batching(2) + digest(32) = 38.
+    // Field 0 = log_blowup (bytes 38..40).
+    bytes_b3[38..40].copy_from_slice(&3u16.to_le_bytes());
+    from_bytes_below_floor(&bytes_b3)
+      .expect("quotient_degree 8 <= 2^3 must pass from_bytes_below_floor");
+
+    // Positive boundary at floor log_blowup = 2: max_constraint_degree = 5 =>
+    // quotient_degree = 4 <= 2^2 passes both from_bytes and from_bytes_below_floor.
+    let mul20 = [2u8, 0, 0, 0]; // deg 5 (deg 4 * deg 1)
+    let bytes_d5 = raw_single_circuit_vk(
+      1,
+      5,
+      &[(12, &idx0), (8, &mul00), (8, &mul11), (8, &mul20)],
+      &[3],
+    );
+    from_bytes(&bytes_d5)
+      .expect("quotient_degree 4 <= 2^2 must pass from_bytes");
   }
 }

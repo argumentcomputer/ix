@@ -616,11 +616,9 @@ attribute [circuit_intrinsic "ixvm.io.read_auth_channel"]
   IxCCAiur.IxVM.Wire.ioReadAuthChannel9
 
 attribute [circuit_intrinsic "blake3.hash"]
-  IxCCAiur.IxVM.Wire.blake3Hash
   IxCCAiur.IxVM.blake3PureBytes
 
 attribute [circuit_intrinsic "blake3.hash_words"]
-  IxCCAiur.IxVM.Wire.blake3HashWords
   IxCCAiur.IxVM.blake3PureWords
 
 attribute [circuit_intrinsic "ixvm.bytes.digest_words_eq"]
@@ -633,11 +631,9 @@ attribute [circuit_intrinsic "ixvm.bytes.prepend_digest"]
   IxCCAiur.IxVM.Wire.prependDigestWords
 
 attribute [circuit_intrinsic "blake3.hash_leaf33"]
-  IxCCAiur.IxVM.ClaimVerify.hashLeaf33Circuit
   IxCCAiur.IxVM.hashLeaf33Pure
 
 attribute [circuit_intrinsic "blake3.hash_node65"]
-  IxCCAiur.IxVM.ClaimVerify.hashNode65Circuit
   IxCCAiur.IxVM.hashNode65Pure
 
 attribute [circuit_intrinsic "blake3.hash_proj"]

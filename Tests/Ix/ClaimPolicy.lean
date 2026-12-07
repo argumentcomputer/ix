@@ -1079,6 +1079,62 @@ def compiledAggrTests : IO Spec := do
       pure (match Ix.Cli.ClaimPolicy.validateExternalVkBytesPure ByteArray.empty with
         | .error pureErr => toString e == pureErr
         | .ok _ => false)
+
+  -- 8c. Wave 16 Finding 2: External-VK admission & quotientFits negative controls
+  --     Prove ALL 4 adversarial VKs are rejected by BOTH pure-Lean `StarkKey.validateV6`
+  --     (`--aggr-vk` / `pureOnly = true`) AND `validateExternalVkBytesForMode ... true`:
+  --     (1) 65-node `isTransition^(2^64)` graph, (2) `main_width == 0`,
+  --     (3) `preprocessed_height = 2^31` at `log_blowup = 2`, (4) `zetaBound > ROUND_BUDGET`.
+  let mkTransAttack : ByteArray := Id.run do
+    let mut nodes : Array Ix.Cert.MultiStark.StarkKey.GraphNode := #[.isTransition]
+    for i in [0:64] do
+      nodes := nodes.push (.mul i i)
+    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+      mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes, zeros := #[64], lookups := #[]
+    }
+  let mkMainWidthZeroAttack : ByteArray :=
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+      mainWidth := 0, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes := #[], zeros := #[], lookups := #[]
+    }
+  let mkPrepHeight31Attack : ByteArray :=
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+      mainWidth := 1, preprocessedWidth := 1, preprocessedHeight := 2 ^ 31,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes := #[], zeros := #[], lookups := #[]
+    } 2
+  let mkZetaOverflowAttack : ByteArray := Id.run do
+    let mut nodes : Array Ix.Cert.MultiStark.StarkKey.GraphNode := #[.var .main .current 0]
+    for i in [0:31] do
+      nodes := nodes.push (.mul i i)
+    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+      mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes, zeros := #[], lookups := #[]
+    }
+  let vkAttackRejected (bytes : ByteArray) (needle : String) : IO Bool := do
+    let pureRej := match Ix.Cert.MultiStark.StarkKey.validateV6 bytes with
+      | .error e => contains e needle
+      | .ok _ => false
+    let modeRej ← failsSaying
+      (discard <| Ix.Cli.ClaimPolicy.validateExternalVkBytesForMode bytes true)
+      needle
+    return pureRej && modeRej
+  let vkSelfTestsOk := Ix.Cert.MultiStark.StarkKey.runSelfTests.isOk
+  let vkValidSampleOk ← match ← (Ix.Cli.ClaimPolicy.validateExternalVkBytesForMode
+      (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128) true).toBaseIO with
+    | .ok d => pure (d.hash.size == 32)
+    | .error _ => pure false
+  let vkAtk1Rejected ← vkAttackRejected mkTransAttack "quotientFits"
+  let vkAtk2Rejected ← vkAttackRejected mkMainWidthZeroAttack "main_width == 0"
+  let vkAtk3Rejected ← vkAttackRejected mkPrepHeight31Attack "preprocessed_height exceeds"
+  let vkAtk4Rejected ← vkAttackRejected mkZetaOverflowAttack "Admissible.pinningOk"
+  let externalVkAdmissionOk :=
+    vkSelfTestsOk && vkValidSampleOk &&
+    vkAtk1Rejected && vkAtk2Rejected && vkAtk3Rejected && vkAtk4Rejected
   let noticesOk :=
     contains Ix.Cli.BatchVerifier.outerLeanNotice "OuterCompact.outerAcceptsStrict" &&
     contains Ix.Cli.BatchVerifier.outerLeanNotice "Refine.H3.CompiledIxVMOuterE2E" &&
@@ -1193,6 +1249,8 @@ def compiledAggrTests : IO Spec := do
       outerInputsCheckOk
     itBool "ClaimPolicy.validateExternalVkBytesForMode pure-Lean mode validates without FFI and outer notices withhold production theorems under --dev-keys"
       (pureVkOnlyOk && noticesOk)
+    itBool "StarkKey.validateV6 and pure-Lean external VK mode reject quotientFits (isTransition^2^64), main_width=0, preprocessed_height=2^31, and zetaBound>ROUND_BUDGET"
+      externalVkAdmissionOk
     itBool "prove, aggregate, check, prove-binding, shard refine, and codegen accept compiled-IxVM and --dev-keys flags"
       extraCliFlagsOk
     itBool "--dev-keys fails closed without --ixvm-compiled (and direct prove --ixvm-compiled --dev-keys passes ProveCmd guard)"

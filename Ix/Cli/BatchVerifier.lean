@@ -62,12 +62,24 @@ inductive Mode where
 /-- The Lean verifier this program runs, installed at startup (`install`). -/
 initialize verifierRef : IO.Ref (Option Verifier) ← IO.mkRef none
 
+/-- The Lean `64.0`-bit QROM batch verifier this program runs under `--qrom64`, installed at
+startup (`installQrom64`, `Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23`). -/
+initialize qrom64VerifierRef : IO.Ref (Option Verifier) ← IO.mkRef none
+
 /-- The mode of the running command: `Mode.internal` unless `ix verify` selects another
 (`select`). -/
 initialize modeRef : IO.Ref Mode ← IO.mkRef .internal
 
+/-- Whether `ix verify` enforces opt-in `64.0`-bit QROM active trace log-degree caps
+(`--qrom64`). Off by default to preserve full-cap Lean + Rust parity (including honest `2^23`
+`balanced`/`compact` EP1 outer proofs). -/
+initialize qrom64Ref : IO.Ref Bool ← IO.mkRef false
+
 /-- Install the Lean verifier this program runs. -/
 def install (v : Verifier) : IO Unit := verifierRef.set (some v)
+
+/-- Install the Lean `64.0`-bit QROM batch verifier (`log_degree ≤ 23`). -/
+def installQrom64 (v : Verifier) : IO Unit := qrom64VerifierRef.set (some v)
 
 /-- What `ix verify` prints after an acceptance that only a Rust verifier decided. -/
 def rustOnlyNotice : String :=
@@ -76,9 +88,16 @@ def rustOnlyNotice : String :=
 /-- The flag that selects `Mode.rust` in `ix verify`. -/
 def rustFlag : String := "rust-verifier"
 
-/-- The mode `ix verify` runs in: `Mode.lean`, or `Mode.rust` under `--rust-verifier`. -/
-def select (p : Cli.Parsed) : IO Unit :=
+/-- The opt-in flag that enforces `64.0`-bit QROM active trace log-degree caps in `ix verify`
+(`≤ 2^23` inner batches; per-preset outer caps `balanced ≤ 2^22/2^21`, `fast ≤ 2^24/2^23`,
+`compact ≤ 2^19/2^18`). -/
+def qrom64Flag : String := "qrom64"
+
+/-- The mode `ix verify` runs in: `Mode.lean`, or `Mode.rust` under `--rust-verifier`, plus
+whether `--qrom64` active log-degree caps are enforced. -/
+def select (p : Cli.Parsed) : IO Unit := do
   modeRef.set (if p.hasFlag rustFlag then .rust else .lean)
+  qrom64Ref.set (p.hasFlag qrom64Flag)
 
 /-- **Decide acceptance of a batch proof** of `claims` for `key`: in `Mode.lean`, the Lean
 verifier on `key`, `claims` and the raw proof `proof` decides, `rust` (the Rust verifier,
@@ -91,6 +110,9 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit)
   match ← modeRef.get with
   | .internal => rust
   | .rust =>
+    if ← qrom64Ref.get then
+      throw (IO.userError s!"{label}: --{qrom64Flag} cannot be combined with --{rustFlag} \
+        (--{qrom64Flag} requires Lean verifier 64.0-bit QROM log-degree caps)")
     rust
     IO.println rustOnlyNotice
   | .lean =>
@@ -105,6 +127,13 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit)
       catch e =>
         throw (IO.userError s!"{label}: verifier disagreement: the pure-Lean production \
           verifier rejects the proof ({e}), which the Lean and Rust verifiers accept")
+      if ← qrom64Ref.get then
+        let some verifyQrom64 ← qrom64VerifierRef.get
+          | throw (IO.userError s!"{label}: --{qrom64Flag} requires the Lean 64.0-bit QROM \
+              batch verifier (`≤ 2^23` inner trace cap), which is not installed in this program")
+        unless ← IO.lazyPure fun _ => verifyQrom64 key claims proof do
+          throw (IO.userError s!"{label}: --{qrom64Flag} rejects the proof (violates the \
+            64.0-bit QROM inner trace log-degree cap `≤ 2^23`)")
     | false, some e =>
       throw (IO.userError s!"{label}: the Lean verifier rejects the proof (the Rust verifier: {e})")
     | false, none =>
@@ -141,6 +170,13 @@ def checkProduction (label : String) (key claims proof : ByteArray) (production 
   unless ← IO.lazyPure fun _ => verify key claims proof do
     throw (IO.userError s!"{label}: verifier disagreement: the Lean verifier rejects the \
       proof, which the pure-Lean production verifier accepts")
+  if ← qrom64Ref.get then
+    let some verifyQrom64 ← qrom64VerifierRef.get
+      | throw (IO.userError s!"{label}: --{qrom64Flag} requires the Lean 64.0-bit QROM \
+          batch verifier (`≤ 2^23` inner trace cap), which is not installed in this program")
+    unless ← IO.lazyPure fun _ => verifyQrom64 key claims proof do
+      throw (IO.userError s!"{label}: --{qrom64Flag} rejects the proof (violates the \
+        64.0-bit QROM inner trace log-degree cap `≤ 2^23`)")
   IO.println productionNotice
 
 
@@ -374,6 +410,14 @@ initialize outerCheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
 /-- Install the outer verifier this program runs. -/
 def installOuter (c : OuterChecker) : IO Unit := outerCheckerRef.set (some c)
 
+/-- The Lean `64.0`-bit QROM outer verifier this program runs under `--qrom64`, installed at
+startup (`installOuterQrom64`, `Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64`). -/
+initialize outerQrom64CheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
+
+/-- Install the Lean `64.0`-bit QROM outer verifier (per-preset active trace log-degree caps:
+`balanced ≤ 2^22/2^21`, `fast ≤ 2^24/2^23`, `compact ≤ 2^19/2^18`). -/
+def installOuterQrom64 (c : OuterChecker) : IO Unit := outerQrom64CheckerRef.set (some c)
+
 /-- The Lean key check of an outer key: hiding or not, the outer FRI profile's name, the key
 and the outer system's fixed traces (`Ix.Cert.MultiStark.OuterCompact.outerKeyChecks`). -/
 abbrev OuterKeyChecker := Bool → String → ByteArray → ByteArray → Bool
@@ -464,7 +508,11 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
     (key claims proof fixed innerVk stmt : ByteArray)
     (tiling2Meta? : Option OuterTiling2ClaimCheck := none)
     (expectedWideEntry? : Option Nat := none) : IO Unit := do
-  unless (← modeRef.get) == .lean do return
+  unless (← modeRef.get) == .lean do
+    if ← qrom64Ref.get then
+      throw (IO.userError s!"{label}: --{qrom64Flag} cannot be combined with --{rustFlag} \
+        (--{qrom64Flag} requires Lean outer verifier 64.0-bit QROM per-preset log-degree caps)")
+    return
   match tiling2Meta? with
   | some tilingMeta =>
     let some claimCheck ← outerClaimTiling2CheckerRef.get
@@ -515,6 +563,17 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
   unless ok do
     throw (IO.userError s!"{label}: the outer key fails CertiFRI's key checks for its \
       fixed traces")
+  if ← qrom64Ref.get then
+    let some checkQrom64 ← outerQrom64CheckerRef.get
+      | throw (IO.userError s!"{label}: --{qrom64Flag} requires the Lean 64.0-bit QROM \
+          outer verifier (per-preset caps: balanced ≤ 2^22/2^21, fast ≤ 2^24/2^23, \
+          compact ≤ 2^19/2^18), which is not installed in this program")
+    unless ← IO.lazyPure fun _ => checkQrom64 zk profile key claims proof do
+      let modeStr := if zk then "v6-zk" else "v6"
+      throw (IO.userError s!"{label}: --{qrom64Flag} rejects the {modeStr} outer proof on \
+        profile `{profile}` (exceeds the proved 64.0-bit QROM per-preset outer trace \
+        log-degree cap: balanced ≤ 2^22/2^21, fast ≤ 2^24/2^23, compact ≤ 2^19/2^18; \
+        2^23 EP1 proofs require `fast`)")
 
 end Ix.Cli.BatchVerifier
 

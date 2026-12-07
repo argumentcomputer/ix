@@ -66,6 +66,7 @@ theorem ix_aggr_children_weakAccepted {R : RepIface} (hG : IxAggrGood R) (W' : W
     ∀ i < (Ix.Cert.Aggr.RecursionIx.childChecks cs).length, ∃ len : Nat,
       ∀ k, CertiFri.P3.Wire.decodeKey (childDec R cs i).1 = some k →
         Ix.Cert.MultiStark.Pinned.keyOk k = true →
+        Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
         Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk (childDec R cs i).1 = true →
         Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true →
         Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak (childDec R cs i).1
@@ -75,12 +76,12 @@ theorem ix_aggr_children_weakAccepted {R : RepIface} (hG : IxAggrGood R) (W' : W
   obtain ⟨cB, kb, cb, B, hdec, hcore, hone, hsys, hbok, sysV, bv, r', h', cs', hargs, hrs, hrb,
     hvb, hvbb⟩ := checkOk_of_good hgood hi
   refine ⟨u64ListLen (AggregatePure.aggrOnlyClaim (readClaims (WireBridge.ofBytes cb)).val).claim,
-    fun k hk hkey hbounds hclaim => ?_⟩
+    fun k hk hkey hunseg hbounds hclaim => ?_⟩
   rw [hdec] at hk hbounds ⊢
   rw [hargs] at hvb
   have hrest := W'.verify_batch_rest hvb hvbb hsys hrs hbok hrb k hk hkey
   refine WireBridge.verifyBatchBytesPinnedWeak_of_childAccepted (dV := keyDigest kb)
-    (dA := keyDigest kb) ⟨0, ?_⟩ (by simpa using hone) rfl hk hkey hbounds
+    (dA := keyDigest kb) ⟨0, ?_⟩ (by simpa using hone) rfl hk hkey hunseg hbounds
     (by simpa using hclaim) hrest
   simp only [aggrVerifyChildBytes, beq_self_eq_true, ↓reduceIte, ofUInt8List_eq_ofBytes]
   rw [show packDigest (blake3HashBytes (WireBridge.ofBytes kb)) = keyDigest kb from rfl,
