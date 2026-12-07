@@ -2224,4 +2224,62 @@ private def ctorEtaNegProg : Fir.Program :=
   | some fd0 => countCtorKeyCode quadKey fd0.body == 1
   | none => false
 
+-- (s) Regression guard (`Live.projCanReset` / `placeFbipCore`): nested-`case` multi-ctor
+-- `tag = 1` (`List.cons`) projections MUST NOT trigger `projCanReset` or emit speculative
+-- `.reset`/`.reuse` (prevents speculative reset + stack-spill regressions on shared ASTs).
+mutual
+private def countResets : Own.Plain.Code → Nat
+  | .bind _ _ k => countResets k
+  | .act _ k => countResets k
+  | .reset _ _ _ _ _ k => 1 + countResets k
+  | .reuse _ _ _ _ _ k => 1 + countResets k
+  | .dropSlot _ k => countResets k
+  | .ensureUnique _ _ k => countResets k
+  | .jp _ _ _ _ b k => countResets b + countResets k
+  | .case _ alts d => countResetsAlts alts + (match d with | some c => countResets c | none => 0)
+  | .jmp _ _ | .tcall _ _ | .ret _ | .trap => 0
+
+private def countResetsAlts : List Own.Plain.Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countResets b + countResetsAlts rest
+end
+
+private def nestedConsProg : Fir.Program :=
+  let worker : Fir.Fun :=
+    { key := .const 1039 []
+      params := [(0, .tobj), (1, .tobj), (2, .tobj)]
+      vars := 10
+      body :=
+        .case 1
+          [ .mk nilKey (.ret (.var 0)),
+            .mk consKey
+              (.case 2
+                [ .mk nilKey (.ret (.var 0)),
+                  .mk consKey
+                    (.bind 3 (.proj 1 consKey 0) <|
+                     .bind 4 (.proj 1 consKey 1) <|
+                     .bind 5 (.proj 2 consKey 0) <|
+                     .bind 6 (.proj 2 consKey 1) <|
+                     .bind 7 (.ctor consInfo [.var 3, .var 0]) <|
+                     .tcall 1 [.var 7, .var 4, .var 6]) ]
+                none) ]
+          none }
+  let entry : Fir.Fun :=
+    { key := .const 1038 []
+      params := [(0, .tobj), (1, .tobj)]
+      vars := 6
+      body :=
+        .bind 2 (.ctor nilInfo []) <|
+        .bind 3 (.call 1 [.var 2, .var 0, .var 1]) <|
+        .ret (.var 3) }
+  { funs := Src.NatMap.ofDense [entry, worker]
+    size := 2, exports := [0], ctors := listCtors, known := listKnown }
+
+#guard
+  let (bodies, borrows, _, _, _, _) := Live.liveMapDeep nestedConsProg
+  match bodies.get? 1 with
+  | some c1 =>
+    countResets c1 == 0 && borrows.getD 1 [] == [false, false, true]
+  | none => false
+
 end IxCCTests.Own.Plain.PlainTests

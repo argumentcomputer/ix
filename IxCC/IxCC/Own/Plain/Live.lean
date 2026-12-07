@@ -456,14 +456,17 @@ def caseCanReset (ctors : List Lam.CtorInfo) (known : Lam.Known) (x : Var)
     | none => false
 
 /-- Whether a `.proj x key idx` followed by `k` can be FBIP-reset by `placeFbip`/`placeFbipDeep`:
-non-Nat reusable heap constructor whose leading projections leave `x` dead and whose continuation
-allocates a constructor of that same size class. -/
+tag-0 (single-constructor `structure`) non-Nat reusable heap constructor whose leading projections
+leave `x` dead and whose continuation allocates a constructor of that same size class.
+Restricting to `tag == 0` avoids speculative `.proj`-resets on multi-constructor `tag > 0`
+inductives (e.g., `List.cons` inside nested `match p :: ps, t :: ts`), which otherwise defeat
+borrow inference and spill live tails on shared ASTs. -/
 def projCanReset (ctors : List Lam.CtorInfo) (known : Lam.Known) (x : Var) (key : Key.CtorKey)
     (idx : Nat) (k : Fir.Code) : Bool :=
   !(known.natZero == some key || known.natSucc == some key) &&
   match Fir.CtorInfo.ofKey ctors key with
   | some c =>
-    if idx < c.arity then
+    if c.tag == 0 && idx < c.arity then
       match Ctx.validReuseCtor c with
       | some cls =>
         let rest := peelFirProjs x key c.arity k
@@ -656,7 +659,8 @@ def clearVarBorrow (f : FunId) (pbrwSrc : Src.NatMap Nat) (directOnly : Bool) (d
 * for tail calls (`isTail = true`), borrowed callee positions whose argument is neither immediate
   nor derived from a borrowed param of `f` force the *callee's* parameter to become owned. -/
 def checkCallArgsBorrow (f g : FunId) (isTail : Bool) (fMoved : List Bool) (imm direct : VSet)
-    (pbrwSrc : Src.NatMap Nat) (args : List Arg) (st : BorrowSigs × Bool) : BorrowSigs × Bool :=
+    (pbrwSrc : Src.NatMap Nat) (args : List Arg) (st : BorrowSigs × Bool)
+    (skipImm : Bool := false) : BorrowSigs × Bool :=
   let gbs := st.1.getD g []
   (args.zipIdx).foldl (fun acc (a, k) =>
     let isCalleeBrw := gbs.getD k false
@@ -672,7 +676,9 @@ def checkCallArgsBorrow (f g : FunId) (isTail : Bool) (fMoved : List Bool) (imm 
       else acc
     else
       match a with
-      | .var v => clearVarBorrow f pbrwSrc false direct true fMoved v acc
+      | .var v =>
+        if skipImm && imm.contains v then acc
+        else clearVarBorrow f pbrwSrc false direct true fMoved v acc
       | _ => acc) st
 
 /-- Apply `primImmArgs` to `imm` only (matching `Ctx.immArgs`). -/
@@ -686,39 +692,39 @@ mutual
 FBIP-resettable scrutiny (kept owned for reuse), or non-caller-backed tail calls. -/
 def refineBorrowCode (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
     (allowReuse : Bool) (fMoved : List Bool) (imm direct : VSet) (pbrwSrc : Src.NatMap Nat)
-    (st : BorrowSigs × Bool) : Fir.Code → BorrowSigs × Bool
+    (st : BorrowSigs × Bool) (skipImm : Bool := false) : Fir.Code → BorrowSigs × Bool
   | .bind x r k =>
     match r with
     | .arg (.var y) =>
       if imm.contains y then
-        refineBorrowCode ctors known f allowReuse fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
+        refineBorrowCode ctors known f allowReuse fMoved (Src.NatSet.insert imm x) direct pbrwSrc st skipImm k
       else
         let pbrwSrc' := match pbrwSrc.get? y with
           | some i => pbrwSrc.insert x i
           | none => pbrwSrc
         let direct' := if direct.contains y then Src.NatSet.insert direct x else direct
-        refineBorrowCode ctors known f allowReuse fMoved imm direct' pbrwSrc' st k
+        refineBorrowCode ctors known f allowReuse fMoved imm direct' pbrwSrc' st skipImm k
     | .arg _ =>
-      refineBorrowCode ctors known f allowReuse fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
+      refineBorrowCode ctors known f allowReuse fMoved (Src.NatSet.insert imm x) direct pbrwSrc st skipImm k
     | .ctor c args =>
       if c.arity == 0 then
-        refineBorrowCode ctors known f allowReuse fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
+        refineBorrowCode ctors known f allowReuse fMoved (Src.NatSet.insert imm x) direct pbrwSrc st skipImm k
       else
         let st := clearArgsBorrows f pbrwSrc false direct true fMoved args st
-        refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st k
+        refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st skipImm k
     | .call g args =>
-      let st := checkCallArgsBorrow f g false fMoved imm direct pbrwSrc args st
-      refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st k
+      let st := checkCallArgsBorrow f g false fMoved imm direct pbrwSrc args st skipImm
+      refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st skipImm k
     | .proj y key idx =>
       if imm.contains y then
-        refineBorrowCode ctors known f allowReuse fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
+        refineBorrowCode ctors known f allowReuse fMoved (Src.NatSet.insert imm x) direct pbrwSrc st skipImm k
       else
         let st := if allowReuse && projCanReset ctors known y key idx k then
           clearVarBorrow f pbrwSrc true direct true fMoved y st else st
         let pbrwSrc' := match pbrwSrc.get? y with
           | some i => pbrwSrc.insert x i
           | none => pbrwSrc
-        refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc' st k
+        refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc' st skipImm k
     | .prim (.arr op) args =>
       let sig := arrSig op
       let consumeArgs := selectArrUse .consume sig.args args
@@ -726,44 +732,44 @@ def refineBorrowCode (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
       let imm' := match sig.result with
         | .imm => Src.NatSet.insert imm x
         | _ => imm
-      refineBorrowCode ctors known f allowReuse fMoved imm' direct pbrwSrc st k
+      refineBorrowCode ctors known f allowReuse fMoved imm' direct pbrwSrc st skipImm k
     | .prim op args =>
       let imm' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args imm) x
-      refineBorrowCode ctors known f allowReuse fMoved imm' direct pbrwSrc st k
+      refineBorrowCode ctors known f allowReuse fMoved imm' direct pbrwSrc st skipImm k
   | .jp _ _ _ body k =>
-    let st := refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st body
-    refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st k
+    let st := refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st skipImm body
+    refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st skipImm k
   | .jmp _ args =>
     clearArgsBorrows f pbrwSrc false direct true fMoved args st
   | .case x alts d =>
     let st := if allowReuse && caseCanReset ctors known x alts then
       clearVarBorrow f pbrwSrc true direct true fMoved x st else st
-    let st := refineBorrowAlts ctors known f allowReuse fMoved imm direct pbrwSrc st alts
-    refineBorrowOpt ctors known f allowReuse fMoved imm direct pbrwSrc st d
+    let st := refineBorrowAlts ctors known f allowReuse fMoved imm direct pbrwSrc st skipImm alts
+    refineBorrowOpt ctors known f allowReuse fMoved imm direct pbrwSrc st skipImm d
   | .ret a =>
     clearArgsBorrows f pbrwSrc false direct true fMoved [a] st
   | .tcall g args =>
-    checkCallArgsBorrow f g true fMoved imm direct pbrwSrc args st
+    checkCallArgsBorrow f g true fMoved imm direct pbrwSrc args st skipImm
   | .trap => st
 
 def refineBorrowAlts (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
     (allowReuse : Bool) (fMoved : List Bool) (imm direct : VSet) (pbrwSrc : Src.NatMap Nat)
-    (st : BorrowSigs × Bool) : List Fir.Alt → BorrowSigs × Bool
+    (st : BorrowSigs × Bool) (skipImm : Bool := false) : List Fir.Alt → BorrowSigs × Bool
   | [] => st
   | .mk _ body :: rest =>
-    let st := refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st body
-    refineBorrowAlts ctors known f allowReuse fMoved imm direct pbrwSrc st rest
+    let st := refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st skipImm body
+    refineBorrowAlts ctors known f allowReuse fMoved imm direct pbrwSrc st skipImm rest
 
 def refineBorrowOpt (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
     (allowReuse : Bool) (fMoved : List Bool) (imm direct : VSet) (pbrwSrc : Src.NatMap Nat)
-    (st : BorrowSigs × Bool) : Option Fir.Code → BorrowSigs × Bool
+    (st : BorrowSigs × Bool) (skipImm : Bool := false) : Option Fir.Code → BorrowSigs × Bool
   | none => st
-  | some c => refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st c
+  | some c => refineBorrowCode ctors known f allowReuse fMoved imm direct pbrwSrc st skipImm c
 end
 
 /-- One full program sweep of interprocedural borrow refinement. -/
-def refineBorrowPass (F : Fir.Program) (allowReuse : Bool) (moved : BorrowSigs) (borrows : BorrowSigs) :
-    BorrowSigs × Bool :=
+def refineBorrowPass (F : Fir.Program) (allowReuse : Bool) (moved : BorrowSigs) (borrows : BorrowSigs)
+    (skipImm : Bool := false) : BorrowSigs × Bool :=
   (List.range F.size).foldl (fun st f =>
     match F.fun? f with
     | none => st
@@ -772,14 +778,14 @@ def refineBorrowPass (F : Fir.Program) (allowReuse : Bool) (moved : BorrowSigs) 
       let fMoved := moved.getD f []
       let (pbrwSrc, direct) := (fd.params.zipIdx).foldl (fun (pm, dm) ((p, _), i) =>
         if bs.getD i false then (pm.insert p i, Src.NatSet.insert dm p) else (pm, dm)) (.leaf, .leaf)
-      refineBorrowCode F.ctors F.known f allowReuse fMoved .leaf direct pbrwSrc st fd.body) (borrows, false)
+      refineBorrowCode F.ctors F.known f allowReuse fMoved .leaf direct pbrwSrc st skipImm fd.body) (borrows, false)
 
-def borrowFixLoop (F : Fir.Program) (allowReuse : Bool) (moved : BorrowSigs) :
-    Nat → BorrowSigs → BorrowSigs
+def borrowFixLoop (F : Fir.Program) (allowReuse : Bool) (moved : BorrowSigs)
+    (skipImm : Bool := false) : Nat → BorrowSigs → BorrowSigs
   | 0, borrows => borrows
   | fuel + 1, borrows =>
-    let (borrows', changed) := refineBorrowPass F allowReuse moved borrows
-    if changed then borrowFixLoop F allowReuse moved fuel borrows' else borrows'
+    let (borrows', changed) := refineBorrowPass F allowReuse moved borrows skipImm
+    if changed then borrowFixLoop F allowReuse moved skipImm fuel borrows' else borrows'
 
 /-- Total fuel-bounded interprocedural borrow inference. Starts optimistic (`true`) on every
 parameter of every non-exported function and monotonically clears parameters to `false` (owned)
@@ -798,7 +804,7 @@ def inferBorrowsWith (F : Fir.Program) (allowReuse : Bool) : BorrowSigs :=
       m.insert f bs) .leaf
   let moved := inferMovedParams F
   let fuel := 64
-  borrowFixLoop F allowReuse moved fuel init
+  borrowFixLoop F allowReuse moved false fuel init
 
 /-- Default interprocedural borrow inference (preserving FBIP-resettable scrutiny as owned). -/
 def inferBorrows (F : Fir.Program) : BorrowSigs :=
@@ -1358,24 +1364,37 @@ def wrapProjs (x : Var) (key : Key.CtorKey) : List (Var × Nat) → Code → Cod
   | [], k => k
   | (v, j) :: rest, k => .bind v (.proj x key j) (wrapProjs x key rest k)
 
+private def argsAllDun (imm dun liveAfter : VSet) (args : List Arg) : Bool :=
+  let counts := countNonImmArgs imm args
+  args.all fun
+    | .var v => imm.contains v || (dun.contains v && !liveAfter.contains v && counts.getD v 0 == 1)
+    | _ => true
+
 mutual
-def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (Δ : Src.NatMap VSet) (owned imm pbrw uniq : VSet) (slots : ActiveSlots) (nextSlot : Nat)
+/-- Unified FBIP ownership placement engine: when `deep = false`, runs standard shallow-unique
+`reset`/`reuse` placement (`placeFbip`); when `deep = true`, tracks deep uniqueness `dun ⊆ uniq`
+and promotes reset fields (`placeFbipDeep`). -/
+def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
+    (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
+    (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
     (ac : ACode) (brw : VSet := .leaf) : Code × Nat :=
   match ac with
   | .bind x r k liveK =>
     match r with
     | .proj y key j =>
       if imm.contains y then
-        let (k', ns) := placeFbip ctors known borrows uniqs Δ owned (Src.NatSet.insert imm x) pbrw
-          (Src.NatSet.insert uniq x) slots nextSlot k (VSet.inter brw liveK)
+        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned
+          (Src.NatSet.insert imm x) pbrw (Src.NatSet.insert uniq x)
+          (if deep then Src.NatSet.insert dun x else .leaf)
+          slots nextSlot k (VSet.inter brw liveK)
         (.bind x r k', ns)
       else if pbrw.contains y then
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let owned' := VSet.inter owned liveK
-        let uniq' := VSet.inter uniq owned'
         let brw' := if dead.isEmpty then VSet.inter brw liveK else .leaf
-        let (k', ns) := placeFbip ctors known borrows uniqs Δ owned' imm (Src.NatSet.insert pbrw x) uniq' slots nextSlot k brw'
+        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm
+          (Src.NatSet.insert pbrw x) (VSet.inter uniq owned')
+          (if deep then VSet.inter dun owned' else .leaf) slots nextSlot k brw'
         (.bind x r (actionPrefix (decs dead) k'), ns)
       else
         let tryProjReset : Option (Code × Nat) :=
@@ -1384,34 +1403,47 @@ def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowS
           else match Fir.CtorInfo.ofKey ctors key with
           | none => none
           | some ctor =>
-            if !(j < ctor.arity) then none
+            if ctor.tag != 0 || !(j < ctor.arity) then none
             else match Ctx.validReuseCtor ctor with
             | none => none
             | some cls =>
               match _hpeel : peelProjs y key ctor.arity k liveK with
               | (moreProjs, bodyAfter, liveAfter) =>
                 let projs := (x, j) :: moreProjs
-                if liveAfter.contains y || !hasMatchingCtor cls bodyAfter then none
+                let hasCtor := hasMatchingCtor cls bodyAfter
+                if liveAfter.contains y || (!hasCtor && !(deep && dun.contains y)) then none
                 else match buildResetFields ctor.arity liveAfter projs with
                 | none => none
                 | some fields =>
-                  let ownedOther := VSet.eraseP owned y
-                  let deadOther := VSet.toSortedVars (VSet.diff ownedOther liveAfter)
-                  let ownedMid := VSet.inter ownedOther liveAfter
                   let liveVars := fields.filterMap id
-                  let ownedAfter := VSet.addVars ownedMid liveVars
-                  let uniqAfter := VSet.inter (VSet.eraseP uniq y) ownedAfter
-                  let isU := uniq.contains y
-                  let slots' := (nextSlot, cls, isU) :: slots
-                  let (bodyCode, ns1) := placeFbip ctors known borrows uniqs Δ ownedAfter imm pbrw uniqAfter slots' (nextSlot + 1) bodyAfter .leaf
-                  let cont := actionPrefix (decs deadOther) bodyCode
-                  some (wrapProjs y key projs (.reset nextSlot y ctor fields isU cont), ns1)
+                  if !hasCtor && liveVars.isEmpty then none
+                  else
+                    let ownedOther := VSet.eraseP owned y
+                    let deadOther := VSet.toSortedVars (VSet.diff ownedOther liveAfter)
+                    let ownedMid := VSet.inter ownedOther liveAfter
+                    let ownedAfter := VSet.addVars ownedMid liveVars
+                    let yIsDun := deep && dun.contains y
+                    let isU := uniq.contains y
+                    let uniqBase := VSet.inter (VSet.eraseP uniq y) ownedAfter
+                    let dunBase := if deep then VSet.inter (VSet.eraseP dun y) ownedAfter else .leaf
+                    let freshLive := liveVars.filter (fun v => !imm.contains v && !ownedOther.contains v && !pbrw.contains v)
+                    let uniqAfter := if yIsDun then VSet.addVars uniqBase freshLive else uniqBase
+                    let dunAfter := if yIsDun then VSet.addVars dunBase freshLive else dunBase
+                    let slots' := if hasCtor then (nextSlot, cls, isU) :: slots else slots
+                    let (bodyCode, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+                      ownedAfter imm pbrw uniqAfter dunAfter slots' (nextSlot + 1) bodyAfter .leaf
+                    let cont := actionPrefix (decs deadOther) bodyCode
+                    let resetBody :=
+                      if hasCtor then .reset nextSlot y ctor fields isU cont
+                      else .reset nextSlot y ctor fields isU (.dropSlot nextSlot cont)
+                    some (wrapProjs y key projs resetBody, ns1)
         match tryProjReset with
         | some res => res
         | none =>
           if liveK.contains x && canBorrowProj owned x k then
             let brw' := Src.NatSet.insert (VSet.inter brw liveK) x
-            let (k', ns) := placeFbip ctors known borrows uniqs Δ owned imm pbrw uniq slots nextSlot k brw'
+            let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw
+              uniq dun slots nextSlot k brw'
             (.bind x r k', ns)
           else
             let dead := VSet.toSortedVars (VSet.diff owned liveK)
@@ -1419,116 +1451,161 @@ def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowS
               if liveK.contains x then (Src.NatSet.insert owned x, [Action.inc x 1])
               else (owned, [])
             let owned' := VSet.inter owned liveK
-            let uniq' := VSet.inter uniq owned'
+            let dunSrc := if deep then (if !incs.isEmpty then VSet.inter imm dun else dun) else .leaf
             let brw' := if dead.isEmpty then VSet.inter brw liveK else .leaf
-            let (k', ns) := placeFbip ctors known borrows uniqs Δ owned' imm pbrw uniq' slots nextSlot k brw'
+            let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
+              (VSet.inter uniq owned') (if deep then VSet.inter dunSrc owned' else .leaf) slots nextSlot k brw'
             (.bind x r (actionPrefix (incs ++ decs dead) k'), ns)
     | .prim (.arr op) args =>
       let sig := arrSig op
       let consumeArgs := selectArrUse .consume sig.args args
       let readArgs := selectArrUse .read sig.args args
       let keepAlive := VSet.union liveK (VSet.ofVars (argVars readArgs))
+      let allCD := if deep then argsAllDun imm dun keepAlive consumeArgs else false
       let (incs, ownedAfterTake) := consume owned imm keepAlive consumeArgs
       let deadBefore := VSet.toSortedVars (VSet.diff ownedAfterTake keepAlive)
       let ownedAcross := VSet.inter ownedAfterTake keepAlive
       let deadAfter := VSet.toSortedVars (VSet.diff ownedAcross liveK)
       let ownedKeep := VSet.inter ownedAcross liveK
       let uniqBase := VSet.inter ((argVars consumeArgs).foldl (fun u v => VSet.eraseP u v) uniq) ownedKeep
+      let dunBase :=
+        if deep then
+          let dunCleared := if !incs.isEmpty || DeepCtx.arrOpMayShareRead op then VSet.inter imm dun else dun
+          VSet.inter ((argVars consumeArgs).foldl (fun d v => VSet.eraseP d v) dunCleared) ownedKeep
+        else .leaf
       match sig.result with
       | .imm =>
-        let (k', ns) := placeFbip ctors known borrows uniqs Δ ownedKeep
-          (Src.NatSet.insert imm x) pbrw (Src.NatSet.insert uniqBase x) slots nextSlot k
+        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ ownedKeep
+          (Src.NatSet.insert imm x) pbrw (Src.NatSet.insert uniqBase x)
+          (if deep then Src.NatSet.insert dunBase x else .leaf)
+          slots nextSlot k
         (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix (decs deadAfter) k')), ns)
       | .fresh uFlag =>
         let uniqOk := uFlag && ctor0Valid ctors (Fir.arrInfo 0)
-        let (ownedNext, uniqNext, post) :=
+        let dunOk := deep && uniqOk && match op with
+          | .empty => true
+          | .set | .push | .pop => allCD
+          | .replicate => match args with | [_, .var v] => imm.contains v | [_, _] => true | _ => false
+          | _ => false
+        let (ownedNext, uniqNext, dunNext, post) :=
           if liveK.contains x then
             (Src.NatSet.insert ownedKeep x,
              if uniqOk then Src.NatSet.insert uniqBase x else uniqBase,
+             if dunOk then Src.NatSet.insert dunBase x else dunBase,
              decs deadAfter)
-          else (ownedKeep, uniqBase, Action.dec x :: decs deadAfter)
-        let (k', ns) := placeFbip ctors known borrows uniqs Δ ownedNext imm pbrw uniqNext slots nextSlot k
+          else (ownedKeep, uniqBase, dunBase, Action.dec x :: decs deadAfter)
+        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ ownedNext imm pbrw
+          uniqNext dunNext slots nextSlot k
         (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
       | .borrowed _ =>
+        let emitsInc := liveK.contains x && !(deadAfter.isEmpty && canBorrowProj ownedKeep x k)
         let (ownedNext, post) :=
-          if liveK.contains x && !(deadAfter.isEmpty && canBorrowProj ownedKeep x k) then
+          if emitsInc then
             (Src.NatSet.insert ownedKeep x, Action.inc x 1 :: decs deadAfter)
           else (ownedKeep, decs deadAfter)
-        let (k', ns) := placeFbip ctors known borrows uniqs Δ ownedNext imm pbrw uniqBase slots nextSlot k
+        let dunNext := if deep && emitsInc then VSet.inter imm dunBase else dunBase
+        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ ownedNext imm pbrw
+          uniqBase dunNext slots nextSlot k
         (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
     | .prim op args =>
       let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
       let imm := Src.NatSet.insert imm x
       let dead := VSet.toSortedVars (VSet.diff owned liveK)
       let owned' := VSet.inter owned liveK
-      let uniq' := VSet.inter uniq owned'
       let brw' := if dead.isEmpty then VSet.inter (VSet.diff brw imm) liveK else .leaf
-      let (k', ns) := placeFbip ctors known borrows uniqs Δ owned' imm pbrw uniq' slots nextSlot k brw'
+      let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
+        (VSet.inter uniq owned') (if deep then VSet.inter dun owned' else .leaf) slots nextSlot k brw'
       (.bind x r (actionPrefix (decs dead) k'), ns)
     | .arg (.var y) =>
       if imm.contains y then
-        let (k', ns) := placeFbip ctors known borrows uniqs Δ owned (Src.NatSet.insert imm x) pbrw uniq slots nextSlot k (VSet.inter brw liveK)
+        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned
+          (Src.NatSet.insert imm x) pbrw uniq dun slots nextSlot k (VSet.inter brw liveK)
         (.bind x r k', ns)
       else if !owned.contains y && pbrw.contains y then
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let owned' := VSet.inter owned liveK
-        let uniq' := VSet.inter uniq owned'
-        let (k', ns) := placeFbip ctors known borrows uniqs Δ owned' imm (Src.NatSet.insert pbrw x) uniq' slots nextSlot k
+        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm
+          (Src.NatSet.insert pbrw x) (VSet.inter uniq owned')
+          (if deep then VSet.inter dun owned' else .leaf) slots nextSlot k
         (.bind x r (actionPrefix (decs dead) k'), ns)
       else
-        let movedUniq := uniq.contains y && !liveK.contains y
+        let movedU := uniq.contains y && !liveK.contains y
+        let movedD := deep && dun.contains y && !liveK.contains y
         let (incs, owned) := consume owned imm liveK [.var y]
-        let uniq := VSet.eraseP uniq y
-        let (owned, uniq, post) :=
+        let dunSrc := if deep then (if !incs.isEmpty then VSet.inter imm dun else dun) else .leaf
+        let u1 := VSet.eraseP uniq y
+        let d1 := if deep then VSet.eraseP dunSrc y else .leaf
+        let (owned, u2, d2, post) :=
           if liveK.contains x then
-            (Src.NatSet.insert owned x, if movedUniq then Src.NatSet.insert uniq x else uniq, [])
-          else (owned, uniq, [Action.dec x])
-        let (k', ns) := placeFbip ctors known borrows uniqs Δ owned imm pbrw (VSet.inter uniq owned) slots nextSlot k
+            (Src.NatSet.insert owned x,
+             if movedU then Src.NatSet.insert u1 x else u1,
+             if movedD && incs.isEmpty then Src.NatSet.insert d1 x else d1, [])
+          else (owned, u1, d1, [Action.dec x])
+        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw
+          (VSet.inter u2 owned) (if deep then VSet.inter d2 owned else .leaf) slots nextSlot k
         (actionPrefix incs (.bind x r (actionPrefix post k')), ns)
     | .arg _ =>
-      let (k', ns) := placeFbip ctors known borrows uniqs Δ owned (Src.NatSet.insert imm x) pbrw uniq slots nextSlot k (VSet.inter brw liveK)
+      let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned
+        (Src.NatSet.insert imm x) pbrw uniq dun slots nextSlot k (VSet.inter brw liveK)
       (.bind x r k', ns)
     | .ctor c args =>
       if c.arity == 0 then
-        let (k', ns) := placeFbip ctors known borrows uniqs Δ owned (Src.NatSet.insert imm x) pbrw uniq slots nextSlot k (VSet.inter brw liveK)
+        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned
+          (Src.NatSet.insert imm x) pbrw uniq dun slots nextSlot k (VSet.inter brw liveK)
         (.bind x r k', ns)
       else
+        let allD := if deep then argsAllDun imm dun liveK args else false
         let (incs, owned) := consume owned imm liveK args
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let owned := VSet.inter owned liveK
-        let uniq := (argVars args).foldl (fun u v => VSet.eraseP u v) uniq
-        let uniq := VSet.inter uniq owned
-        let (owned, uniq, post) :=
-          if liveK.contains x then (Src.NatSet.insert owned x, Src.NatSet.insert uniq x, [])
-          else (owned, uniq, [Action.dec x])
+        let dunSrc := if deep then (if !incs.isEmpty then VSet.inter imm dun else dun) else .leaf
+        let u1 := VSet.inter ((argVars args).foldl (fun u v => VSet.eraseP u v) uniq) owned
+        let d1 := if deep then VSet.inter ((argVars args).foldl (fun d v => VSet.eraseP d v) dunSrc) owned else .leaf
         let isNat := known.natZero == some c.key || known.natSucc == some c.key
         match (if isNat then none else Ctx.validReuseCtor c >>= fun cls => pickSlot cls slots) with
         | some ((s, sUniq), slots') =>
-          let (k', ns) := placeFbip ctors known borrows uniqs Δ owned imm pbrw uniq slots' nextSlot k
+          let (owned', u', d', post) :=
+            if liveK.contains x then
+              (Src.NatSet.insert owned x, Src.NatSet.insert u1 x,
+               if deep && sUniq && allD && incs.isEmpty then Src.NatSet.insert d1 x else d1, [])
+            else (owned, u1, d1, [Action.dec x])
+          let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
+            u' d' slots' nextSlot k
           (actionPrefix (decs dead ++ incs) (.reuse x s c args sUniq (actionPrefix post k')), ns)
         | none =>
-          let (k', ns) := placeFbip ctors known borrows uniqs Δ owned imm pbrw uniq slots nextSlot k
+          let (owned', u', d', post) :=
+            if liveK.contains x then
+              (Src.NatSet.insert owned x, Src.NatSet.insert u1 x,
+               if deep && allD && incs.isEmpty then Src.NatSet.insert d1 x else d1, [])
+            else (owned, u1, d1, [Action.dec x])
+          let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
+            u' d' slots nextSlot k
           (actionPrefix (decs dead ++ incs) (.bind x r (actionPrefix post k')), ns)
-    | .call f args =>
-      let bs := borrows.getD f []
-      let calleeRetU := (uniqs.getD f ([], false)).2
+    | .call g args =>
+      let bs := borrows.getD g []
+      let calleeRetU := (uniqs.getD g ([], false)).2
+      let calleeRetD := deep && (duns.getD g ([], false)).2
       let ownedArgs := selectOwnedArgs bs args
       let borrowedArgs := selectBorrowedArgs bs args
+      let hasNonImmBrw := deep && (argVars borrowedArgs).any (!imm.contains ·)
       let keepAlive := VSet.union liveK (VSet.ofVars (argVars borrowedArgs))
       let (incs, ownedAfterTake) := consume owned imm keepAlive ownedArgs
       let deadBefore := VSet.toSortedVars (VSet.diff ownedAfterTake keepAlive)
       let ownedAcross := VSet.inter ownedAfterTake keepAlive
       let deadAfter := VSet.toSortedVars (VSet.diff ownedAcross liveK)
       let ownedAfterCall := VSet.inter ownedAcross liveK
-      let uniq := (argVars args).foldl (fun u v => VSet.eraseP u v) uniq
-      let uniq := VSet.inter uniq ownedAfterCall
-      let (ownedFinal, uniqFinal, post) :=
+      let dunSrc := if deep then (if !incs.isEmpty || hasNonImmBrw then VSet.inter imm dun else dun) else .leaf
+      let u1 := VSet.inter ((argVars args).foldl (fun u v => VSet.eraseP u v) uniq) ownedAfterCall
+      let d1 := if deep then VSet.inter ((argVars args).foldl (fun d v => VSet.eraseP d v) dunSrc) ownedAfterCall else .leaf
+      let (ownedFinal, uFinal, dFinal, post) :=
         if liveK.contains x then
           (Src.NatSet.insert ownedAfterCall x,
-           if calleeRetU then Src.NatSet.insert uniq x else uniq,
+           if calleeRetU then Src.NatSet.insert u1 x else u1,
+           if calleeRetU && calleeRetD then Src.NatSet.insert d1 x else d1,
            decs deadAfter)
-        else (ownedAfterCall, uniq, Action.dec x :: decs deadAfter)
-      let (k', ns) := placeFbip ctors known borrows uniqs Δ ownedFinal imm pbrw uniqFinal slots nextSlot k
+        else (ownedAfterCall, u1, d1, Action.dec x :: decs deadAfter)
+      let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ ownedFinal imm pbrw
+        uFinal dFinal slots nextSlot k
       (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
   | .jp j ps rec body k captured liveBody liveK =>
     let captured := captured.filter (fun c => !imm.contains c && !pbrw.contains c)
@@ -1536,14 +1613,18 @@ def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowS
     let ownedBody := VSet.addVars capturedSet ps
     let deadBody := VSet.toSortedVars (VSet.diff ownedBody liveBody)
     let ownedBody' := VSet.inter ownedBody liveBody
+    let jpU := if deep then VSet.inter (VSet.ofVars (Ctx.entryUniqueParams ps (jUniqs.getD j []))) ownedBody' else .leaf
+    let jpD := if deep then VSet.inter (VSet.ofVars (Ctx.entryUniqueParams ps (zipAnd (jUniqs.getD j []) (jDuns.getD j [])))) ownedBody' else .leaf
     let Δbody := if rec then Δ.insert j capturedSet else Δ
-    let (bodyInner, ns1) := placeFbip ctors known borrows uniqs Δbody ownedBody' imm pbrw .leaf [] nextSlot body
+    let (bodyInner, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δbody
+      ownedBody' imm pbrw jpU jpD [] nextSlot body
     let bodyCode := actionPrefix (decs deadBody) bodyInner
     let deadK := VSet.toSortedVars (VSet.diff owned liveK)
     let ownedK := VSet.inter owned liveK
-    let uniqK := VSet.inter uniq ownedK
     let (keepSlots, dropSlots) := splitSlotsFor k slots
-    let (kInner, ns2) := placeFbip ctors known borrows uniqs (Δ.insert j capturedSet) ownedK imm pbrw uniqK keepSlots ns1 k
+    let (kInner, ns2) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns
+      (Δ.insert j capturedSet) ownedK imm pbrw (VSet.inter uniq ownedK)
+      (if deep then VSet.inter dun ownedK else .leaf) keepSlots ns1 k
     let kCode := dropSlotsPrefix dropSlots (actionPrefix (decs deadK) kInner)
     (.jp j ps captured rec bodyCode kCode, ns2)
   | .jmp j args =>
@@ -1552,17 +1633,19 @@ def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowS
     let dead := VSet.toSortedVars (VSet.diff owned keep)
     (dropSlotsPrefix slots (actionPrefix (incs ++ decs dead) (.jmp j args)), nextSlot)
   | .case x alts d =>
-    let (alts', ns1) := placeAltsFbip ctors known borrows uniqs Δ owned imm pbrw uniq slots nextSlot x alts
-    let (d', ns2) := placeOptFbip ctors known borrows uniqs Δ owned imm pbrw uniq slots ns1 d
+    let (alts', ns1) := placeAltsFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+      owned imm pbrw uniq dun slots nextSlot x alts
+    let (d', ns2) := placeOptFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+      owned imm pbrw uniq dun slots ns1 d
     (.case x alts' d', ns2)
   | .ret a =>
     let (incs, owned) := consume owned imm .leaf [a]
     (dropSlotsPrefix slots (actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.ret a)), nextSlot)
-  | .tcall f args =>
-    let bs := borrows.getD f []
+  | .tcall g args =>
+    let bs := borrows.getD g []
     let ownedArgs := selectOwnedArgs bs args
     let (incs, owned) := consume owned imm .leaf ownedArgs
-    (dropSlotsPrefix slots (actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.tcall f args)), nextSlot)
+    (dropSlotsPrefix slots (actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.tcall g args)), nextSlot)
   | .trap => (.trap, nextSlot)
 termination_by ac.sz
 decreasing_by
@@ -1575,8 +1658,9 @@ decreasing_by
        dsimp only at hle
        omega)
 
-def placeAltsFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (Δ : Src.NatMap VSet) (owned imm pbrw uniq : VSet) (slots : ActiveSlots) (nextSlot : Nat)
+def placeAltsFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
+    (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
+    (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
     (x : Var) (alts : List AAlt) : List Alt × Nat :=
   match alts with
   | [] => ([], nextSlot)
@@ -1593,7 +1677,8 @@ def placeAltsFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : Bor
         | some cls =>
           match _hpeel : peelProjs x key ctor.arity ab lb with
           | (projs, bodyAfter, liveAfter) =>
-            if liveAfter.contains x || !hasMatchingCtor cls bodyAfter then none
+            let hasCtor := hasMatchingCtor cls bodyAfter
+            if liveAfter.contains x || (!hasCtor && !(deep && dun.contains x && !projs.isEmpty)) then none
             else match buildResetFields ctor.arity liveAfter projs with
             | none => none
             | some fields =>
@@ -1602,23 +1687,34 @@ def placeAltsFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : Bor
               let liveVars := fields.filterMap id
               let ownedAfter := VSet.inter (VSet.addVars ownedMid liveVars) liveAfter
               let deadAfter := VSet.toSortedVars (VSet.diff (VSet.addVars ownedMid liveVars) liveAfter)
-              let uniqAfter := VSet.inter (VSet.eraseP uniq x) ownedAfter
+              let xIsDun := deep && dun.contains x
               let isU := uniq.contains x
-              let slots' := (nextSlot, cls, isU) :: keepSlots
-              let (bodyCode, ns1) := placeFbip ctors known borrows uniqs Δ ownedAfter imm pbrw uniqAfter slots' (nextSlot + 1) bodyAfter
+              let uniqBase := VSet.inter (VSet.eraseP uniq x) ownedAfter
+              let dunBase := if deep then VSet.inter (VSet.eraseP dun x) ownedAfter else .leaf
+              let freshLive := liveVars.filter (fun v => !imm.contains v && !ownedMid.contains v && !pbrw.contains v)
+              let uniqAfter := if xIsDun then VSet.addVars uniqBase freshLive else uniqBase
+              let dunAfter := if xIsDun then VSet.addVars dunBase freshLive else dunBase
+              let slots' := if hasCtor then (nextSlot, cls, isU) :: keepSlots else keepSlots
+              let (bodyCode, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+                ownedAfter imm pbrw uniqAfter dunAfter slots' (nextSlot + 1) bodyAfter
               let cont := actionPrefix (decs deadAfter) bodyCode
+              let resetBody :=
+                if hasCtor then .reset nextSlot x ctor fields isU cont
+                else .reset nextSlot x ctor fields isU (.dropSlot nextSlot cont)
               some (dropSlotsPrefix dropSlots (actionPrefix (decs deadOther)
-                (wrapProjs x key projs (.reset nextSlot x ctor fields isU cont))), ns1)
+                (wrapProjs x key projs resetBody)), ns1)
     let (armCode, ns1) :=
       match tryReset with
       | some r => r
       | none =>
         let dead := VSet.toSortedVars (VSet.diff owned lb)
         let owned' := VSet.inter owned lb
-        let uniq' := VSet.inter uniq owned'
-        let (inner, ns1) := placeFbip ctors known borrows uniqs Δ owned' imm pbrw uniq' keepSlots nextSlot ab
+        let (inner, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+          owned' imm pbrw (VSet.inter uniq owned')
+          (if deep then VSet.inter dun owned' else .leaf) keepSlots nextSlot ab
         (dropSlotsPrefix dropSlots (actionPrefix (decs dead) inner), ns1)
-    let (rest', ns2) := placeAltsFbip ctors known borrows uniqs Δ owned imm pbrw uniq slots ns1 x rest
+    let (rest', ns2) := placeAltsFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+      owned imm pbrw uniq dun slots ns1 x rest
     (.mk key armCode :: rest', ns2)
 termination_by ACode.altsSz alts
 decreasing_by
@@ -1631,8 +1727,9 @@ decreasing_by
        dsimp only at hle
        omega)
 
-def placeOptFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (Δ : Src.NatMap VSet) (owned imm pbrw uniq : VSet) (slots : ActiveSlots) (nextSlot : Nat)
+def placeOptFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
+    (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
+    (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
     (opt : Option (ACode × VSet)) : Option Code × Nat :=
   match opt with
   | none => (none, nextSlot)
@@ -1640,8 +1737,9 @@ def placeOptFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : Borr
     let (keepSlots, dropSlots) := splitSlotsFor ad slots
     let dead := VSet.toSortedVars (VSet.diff owned ld)
     let owned' := VSet.inter owned ld
-    let uniq' := VSet.inter uniq owned'
-    let (inner, ns1) := placeFbip ctors known borrows uniqs Δ owned' imm pbrw uniq' keepSlots nextSlot ad
+    let (inner, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+      owned' imm pbrw (VSet.inter uniq owned')
+      (if deep then VSet.inter dun owned' else .leaf) keepSlots nextSlot ad
     (some (dropSlotsPrefix dropSlots (actionPrefix (decs dead) inner)), ns1)
 termination_by ACode.optSz opt
 decreasing_by
@@ -1649,6 +1747,21 @@ decreasing_by
   simp only [ACode.optSz]
   omega
 end
+
+def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (Δ : Src.NatMap VSet) (owned imm pbrw uniq : VSet) (slots : ActiveSlots) (nextSlot : Nat)
+    (ac : ACode) (brw : VSet := .leaf) : Code × Nat :=
+  placeFbipCore false ctors known borrows uniqs .leaf .leaf .leaf Δ owned imm pbrw uniq .leaf slots nextSlot ac brw
+
+def placeAltsFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (Δ : Src.NatMap VSet) (owned imm pbrw uniq : VSet) (slots : ActiveSlots) (nextSlot : Nat)
+    (x : Var) (alts : List AAlt) : List Alt × Nat :=
+  placeAltsFbipCore false ctors known borrows uniqs .leaf .leaf .leaf Δ owned imm pbrw uniq .leaf slots nextSlot x alts
+
+def placeOptFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (Δ : Src.NatMap VSet) (owned imm pbrw uniq : VSet) (slots : ActiveSlots) (nextSlot : Nat)
+    (opt : Option (ACode × VSet)) : Option Code × Nat :=
+  placeOptFbipCore false ctors known borrows uniqs .leaf .leaf .leaf Δ owned imm pbrw uniq .leaf slots nextSlot opt
 
 mutual
 /-- Whether sinking `.reset s` through pure non-releasing bindings and `.case` can land
@@ -2103,12 +2216,6 @@ Extends `inferUniqs` and `placeFbip` with deep uniqueness (`dun ⊆ uniq`), prop
 through `reset` field promotion, constructor allocation, and unique `reuse`. Every result is
 untrusted and validated fail-closed by `Own.Plain.checkDeepOwned` / `checkSemanticNoRc`. -/
 
-private def argsAllDun (imm dun liveAfter : VSet) (args : List Arg) : Bool :=
-  let counts := countNonImmArgs imm args
-  args.all fun
-    | .var v => imm.contains v || (dun.contains v && !liveAfter.contains v && counts.getD v 0 == 1)
-    | _ => true
-
 private def checkCallArgsDeep (borrows : BorrowSigs) (g : FunId) (imm uniq dun : VSet)
     (keepAlive : VSet) (args : List Arg) (st : UniqSigs × DunSigs × Bool) :
     UniqSigs × DunSigs × Bool × VSet × VSet :=
@@ -2176,7 +2283,7 @@ private def refineDeepCode (ctors : List Lam.CtorInfo) (known : Lam.Known) (borr
           else match Fir.CtorInfo.ofKey ctors key with
           | none => none
           | some ctor =>
-            if !(j < ctor.arity) then none
+            if ctor.tag != 0 || !(j < ctor.arity) then none
             else match Ctx.validReuseCtor ctor with
             | none => none
             | some cls =>
@@ -2498,7 +2605,6 @@ def inferDeepUniqs (F : Fir.Program) (borrows : BorrowSigs)
   let (uF, dF, juF, jdF) := go 64 initU initU initJ initJ
   (uF, dF, juF.map pruneJUniq, jdF.map pruneJUniq)
 
-mutual
 /-- Deep-uniqueness-aware FBIP placement: promotes live projected fields of a `dun` `reset`
 scrutinee into both `uniq` and `dun`, unlocking static-unique `resetU`/`reuseU` across recursive
 data structures and static deep drops. -/
@@ -2506,366 +2612,19 @@ def placeFbipDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : Bor
     (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
     (ac : ACode) (brw : VSet := .leaf) : Code × Nat :=
-  match ac with
-  | .bind x r k liveK =>
-    match r with
-    | .proj y key j =>
-      if imm.contains y then
-        let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned
-          (Src.NatSet.insert imm x) pbrw (Src.NatSet.insert uniq x) (Src.NatSet.insert dun x)
-          slots nextSlot k (VSet.inter brw liveK)
-        (.bind x r k', ns)
-      else if pbrw.contains y then
-        let dead := VSet.toSortedVars (VSet.diff owned liveK)
-        let owned' := VSet.inter owned liveK
-        let brw' := if dead.isEmpty then VSet.inter brw liveK else .leaf
-        let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm
-          (Src.NatSet.insert pbrw x) (VSet.inter uniq owned') (VSet.inter dun owned') slots nextSlot k brw'
-        (.bind x r (actionPrefix (decs dead) k'), ns)
-      else
-        let tryProjReset : Option (Code × Nat) :=
-          if !VSet.isEmpty brw || !owned.contains y ||
-              known.natZero == some key || known.natSucc == some key then none
-          else match Fir.CtorInfo.ofKey ctors key with
-          | none => none
-          | some ctor =>
-            if !(j < ctor.arity) then none
-            else match Ctx.validReuseCtor ctor with
-            | none => none
-            | some cls =>
-              match _hpeel : peelProjs y key ctor.arity k liveK with
-              | (moreProjs, bodyAfter, liveAfter) =>
-                let projs := (x, j) :: moreProjs
-                let hasCtor := hasMatchingCtor cls bodyAfter
-                if liveAfter.contains y || (!hasCtor && !dun.contains y) then none
-                else match buildResetFields ctor.arity liveAfter projs with
-                | none => none
-                | some fields =>
-                  let liveVars := fields.filterMap id
-                  if !hasCtor && liveVars.isEmpty then none
-                  else
-                    let ownedOther := VSet.eraseP owned y
-                    let deadOther := VSet.toSortedVars (VSet.diff ownedOther liveAfter)
-                    let ownedMid := VSet.inter ownedOther liveAfter
-                    let ownedAfter := VSet.addVars ownedMid liveVars
-                    let yIsDun := dun.contains y
-                    let isU := uniq.contains y
-                    let uniqBase := VSet.inter (VSet.eraseP uniq y) ownedAfter
-                    let dunBase := VSet.inter (VSet.eraseP dun y) ownedAfter
-                    let freshLive := liveVars.filter (fun v => !imm.contains v && !ownedOther.contains v && !pbrw.contains v)
-                    let uniqAfter := if yIsDun then VSet.addVars uniqBase freshLive else uniqBase
-                    let dunAfter := if yIsDun then VSet.addVars dunBase freshLive else dunBase
-                    let slots' := if hasCtor then (nextSlot, cls, isU) :: slots else slots
-                    let (bodyCode, ns1) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ
-                      ownedAfter imm pbrw uniqAfter dunAfter slots' (nextSlot + 1) bodyAfter .leaf
-                    let cont := actionPrefix (decs deadOther) bodyCode
-                    let resetBody :=
-                      if hasCtor then .reset nextSlot y ctor fields isU cont
-                      else .reset nextSlot y ctor fields isU (.dropSlot nextSlot cont)
-                    some (wrapProjs y key projs resetBody, ns1)
-        match tryProjReset with
-        | some res => res
-        | none =>
-          if liveK.contains x && canBorrowProj owned x k then
-            let brw' := Src.NatSet.insert (VSet.inter brw liveK) x
-            let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw
-              uniq dun slots nextSlot k brw'
-            (.bind x r k', ns)
-          else
-            let dead := VSet.toSortedVars (VSet.diff owned liveK)
-            let (owned, incs) :=
-              if liveK.contains x then (Src.NatSet.insert owned x, [Action.inc x 1])
-              else (owned, [])
-            let owned' := VSet.inter owned liveK
-            let dunSrc := if !incs.isEmpty then VSet.inter imm dun else dun
-            let brw' := if dead.isEmpty then VSet.inter brw liveK else .leaf
-            let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
-              (VSet.inter uniq owned') (VSet.inter dunSrc owned') slots nextSlot k brw'
-            (.bind x r (actionPrefix (incs ++ decs dead) k'), ns)
-    | .prim (.arr op) args =>
-      let sig := arrSig op
-      let consumeArgs := selectArrUse .consume sig.args args
-      let readArgs := selectArrUse .read sig.args args
-      let keepAlive := VSet.union liveK (VSet.ofVars (argVars readArgs))
-      let allCD := argsAllDun imm dun keepAlive consumeArgs
-      let (incs, ownedAfterTake) := consume owned imm keepAlive consumeArgs
-      let deadBefore := VSet.toSortedVars (VSet.diff ownedAfterTake keepAlive)
-      let ownedAcross := VSet.inter ownedAfterTake keepAlive
-      let deadAfter := VSet.toSortedVars (VSet.diff ownedAcross liveK)
-      let ownedKeep := VSet.inter ownedAcross liveK
-      let uniqBase := VSet.inter ((argVars consumeArgs).foldl (fun u v => VSet.eraseP u v) uniq) ownedKeep
-      let dunCleared := if !incs.isEmpty || DeepCtx.arrOpMayShareRead op then VSet.inter imm dun else dun
-      let dunBase := VSet.inter ((argVars consumeArgs).foldl (fun d v => VSet.eraseP d v) dunCleared) ownedKeep
-      match sig.result with
-      | .imm =>
-        let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ ownedKeep
-          (Src.NatSet.insert imm x) pbrw (Src.NatSet.insert uniqBase x) (Src.NatSet.insert dunBase x)
-          slots nextSlot k
-        (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix (decs deadAfter) k')), ns)
-      | .fresh uFlag =>
-        let uniqOk := uFlag && ctor0Valid ctors (Fir.arrInfo 0)
-        let dunOk := uniqOk && match op with
-          | .empty => true
-          | .set | .push | .pop => allCD
-          | .replicate => match args with | [_, .var v] => imm.contains v | [_, _] => true | _ => false
-          | _ => false
-        let (ownedNext, uniqNext, dunNext, post) :=
-          if liveK.contains x then
-            (Src.NatSet.insert ownedKeep x,
-             if uniqOk then Src.NatSet.insert uniqBase x else uniqBase,
-             if dunOk then Src.NatSet.insert dunBase x else dunBase,
-             decs deadAfter)
-          else (ownedKeep, uniqBase, dunBase, Action.dec x :: decs deadAfter)
-        let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ ownedNext imm pbrw
-          uniqNext dunNext slots nextSlot k
-        (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
-      | .borrowed _ =>
-        let emitsInc := liveK.contains x && !(deadAfter.isEmpty && canBorrowProj ownedKeep x k)
-        let (ownedNext, post) :=
-          if emitsInc then
-            (Src.NatSet.insert ownedKeep x, Action.inc x 1 :: decs deadAfter)
-          else (ownedKeep, decs deadAfter)
-        let dunNext := if emitsInc then VSet.inter imm dunBase else dunBase
-        let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ ownedNext imm pbrw
-          uniqBase dunNext slots nextSlot k
-        (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
-    | .prim op args =>
-      let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
-      let imm := Src.NatSet.insert imm x
-      let dead := VSet.toSortedVars (VSet.diff owned liveK)
-      let owned' := VSet.inter owned liveK
-      let brw' := if dead.isEmpty then VSet.inter (VSet.diff brw imm) liveK else .leaf
-      let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
-        (VSet.inter uniq owned') (VSet.inter dun owned') slots nextSlot k brw'
-      (.bind x r (actionPrefix (decs dead) k'), ns)
-    | .arg (.var y) =>
-      if imm.contains y then
-        let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned
-          (Src.NatSet.insert imm x) pbrw uniq dun slots nextSlot k (VSet.inter brw liveK)
-        (.bind x r k', ns)
-      else if !owned.contains y && pbrw.contains y then
-        let dead := VSet.toSortedVars (VSet.diff owned liveK)
-        let owned' := VSet.inter owned liveK
-        let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm
-          (Src.NatSet.insert pbrw x) (VSet.inter uniq owned') (VSet.inter dun owned') slots nextSlot k
-        (.bind x r (actionPrefix (decs dead) k'), ns)
-      else
-        let movedU := uniq.contains y && !liveK.contains y
-        let movedD := dun.contains y && !liveK.contains y
-        let (incs, owned) := consume owned imm liveK [.var y]
-        let dunSrc := if !incs.isEmpty then VSet.inter imm dun else dun
-        let u1 := VSet.eraseP uniq y
-        let d1 := VSet.eraseP dunSrc y
-        let (owned, u2, d2, post) :=
-          if liveK.contains x then
-            (Src.NatSet.insert owned x,
-             if movedU then Src.NatSet.insert u1 x else u1,
-             if movedD && incs.isEmpty then Src.NatSet.insert d1 x else d1, [])
-          else (owned, u1, d1, [Action.dec x])
-        let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw
-          (VSet.inter u2 owned) (VSet.inter d2 owned) slots nextSlot k
-        (actionPrefix incs (.bind x r (actionPrefix post k')), ns)
-    | .arg _ =>
-      let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned
-        (Src.NatSet.insert imm x) pbrw uniq dun slots nextSlot k (VSet.inter brw liveK)
-      (.bind x r k', ns)
-    | .ctor c args =>
-      if c.arity == 0 then
-        let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned
-          (Src.NatSet.insert imm x) pbrw uniq dun slots nextSlot k (VSet.inter brw liveK)
-        (.bind x r k', ns)
-      else
-        let allD := argsAllDun imm dun liveK args
-        let (incs, owned) := consume owned imm liveK args
-        let dead := VSet.toSortedVars (VSet.diff owned liveK)
-        let owned := VSet.inter owned liveK
-        let dunSrc := if !incs.isEmpty then VSet.inter imm dun else dun
-        let u1 := VSet.inter ((argVars args).foldl (fun u v => VSet.eraseP u v) uniq) owned
-        let d1 := VSet.inter ((argVars args).foldl (fun d v => VSet.eraseP d v) dunSrc) owned
-        let isNat := known.natZero == some c.key || known.natSucc == some c.key
-        match (if isNat then none else Ctx.validReuseCtor c >>= fun cls => pickSlot cls slots) with
-        | some ((s, sUniq), slots') =>
-          let (owned', u', d', post) :=
-            if liveK.contains x then
-              (Src.NatSet.insert owned x, Src.NatSet.insert u1 x,
-               if sUniq && allD && incs.isEmpty then Src.NatSet.insert d1 x else d1, [])
-            else (owned, u1, d1, [Action.dec x])
-          let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
-            u' d' slots' nextSlot k
-          (actionPrefix (decs dead ++ incs) (.reuse x s c args sUniq (actionPrefix post k')), ns)
-        | none =>
-          let (owned', u', d', post) :=
-            if liveK.contains x then
-              (Src.NatSet.insert owned x, Src.NatSet.insert u1 x,
-               if allD && incs.isEmpty then Src.NatSet.insert d1 x else d1, [])
-            else (owned, u1, d1, [Action.dec x])
-          let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
-            u' d' slots nextSlot k
-          (actionPrefix (decs dead ++ incs) (.bind x r (actionPrefix post k')), ns)
-    | .call g args =>
-      let bs := borrows.getD g []
-      let calleeRetU := (uniqs.getD g ([], false)).2
-      let calleeRetD := (duns.getD g ([], false)).2
-      let ownedArgs := selectOwnedArgs bs args
-      let borrowedArgs := selectBorrowedArgs bs args
-      let hasNonImmBrw := (argVars borrowedArgs).any (!imm.contains ·)
-      let keepAlive := VSet.union liveK (VSet.ofVars (argVars borrowedArgs))
-      let (incs, ownedAfterTake) := consume owned imm keepAlive ownedArgs
-      let deadBefore := VSet.toSortedVars (VSet.diff ownedAfterTake keepAlive)
-      let ownedAcross := VSet.inter ownedAfterTake keepAlive
-      let deadAfter := VSet.toSortedVars (VSet.diff ownedAcross liveK)
-      let ownedAfterCall := VSet.inter ownedAcross liveK
-      let dunSrc := if !incs.isEmpty || hasNonImmBrw then VSet.inter imm dun else dun
-      let u1 := VSet.inter ((argVars args).foldl (fun u v => VSet.eraseP u v) uniq) ownedAfterCall
-      let d1 := VSet.inter ((argVars args).foldl (fun d v => VSet.eraseP d v) dunSrc) ownedAfterCall
-      let (ownedFinal, uFinal, dFinal, post) :=
-        if liveK.contains x then
-          (Src.NatSet.insert ownedAfterCall x,
-           if calleeRetU then Src.NatSet.insert u1 x else u1,
-           if calleeRetU && calleeRetD then Src.NatSet.insert d1 x else d1,
-           decs deadAfter)
-        else (ownedAfterCall, u1, d1, Action.dec x :: decs deadAfter)
-      let (k', ns) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ ownedFinal imm pbrw
-        uFinal dFinal slots nextSlot k
-      (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
-  | .jp j ps rec body k captured liveBody liveK =>
-    let captured := captured.filter (fun c => !imm.contains c && !pbrw.contains c)
-    let capturedSet := VSet.ofVars captured
-    let ownedBody := VSet.addVars capturedSet ps
-    let deadBody := VSet.toSortedVars (VSet.diff ownedBody liveBody)
-    let ownedBody' := VSet.inter ownedBody liveBody
-    let jpU := VSet.inter (VSet.ofVars (Ctx.entryUniqueParams ps (jUniqs.getD j []))) ownedBody'
-    let jpD := VSet.inter (VSet.ofVars (Ctx.entryUniqueParams ps (zipAnd (jUniqs.getD j []) (jDuns.getD j [])))) ownedBody'
-    let Δbody := if rec then Δ.insert j capturedSet else Δ
-    let (bodyInner, ns1) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δbody
-      ownedBody' imm pbrw jpU jpD [] nextSlot body
-    let bodyCode := actionPrefix (decs deadBody) bodyInner
-    let deadK := VSet.toSortedVars (VSet.diff owned liveK)
-    let ownedK := VSet.inter owned liveK
-    let (keepSlots, dropSlots) := splitSlotsFor k slots
-    let (kInner, ns2) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns
-      (Δ.insert j capturedSet) ownedK imm pbrw (VSet.inter uniq ownedK) (VSet.inter dun ownedK)
-      keepSlots ns1 k
-    let kCode := dropSlotsPrefix dropSlots (actionPrefix (decs deadK) kInner)
-    (.jp j ps captured rec bodyCode kCode, ns2)
-  | .jmp j args =>
-    let keep := Δ.getD j .leaf
-    let (incs, owned) := consume owned imm keep args
-    let dead := VSet.toSortedVars (VSet.diff owned keep)
-    (dropSlotsPrefix slots (actionPrefix (incs ++ decs dead) (.jmp j args)), nextSlot)
-  | .case x alts d =>
-    let (alts', ns1) := placeAltsFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ
-      owned imm pbrw uniq dun slots nextSlot x alts
-    let (d', ns2) := placeOptFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ
-      owned imm pbrw uniq dun slots ns1 d
-    (.case x alts' d', ns2)
-  | .ret a =>
-    let (incs, owned) := consume owned imm .leaf [a]
-    (dropSlotsPrefix slots (actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.ret a)), nextSlot)
-  | .tcall g args =>
-    let bs := borrows.getD g []
-    let ownedArgs := selectOwnedArgs bs args
-    let (incs, owned) := consume owned imm .leaf ownedArgs
-    (dropSlotsPrefix slots (actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.tcall g args)), nextSlot)
-  | .trap => (.trap, nextSlot)
-termination_by ac.sz
-decreasing_by
-  all_goals simp_wf
-  all_goals simp only [ACode.sz]
-  all_goals first
-    | omega
-    | (have hle := peelProjs_sz_le y key ctor.arity k liveK
-       rw [_hpeel] at hle
-       dsimp only at hle
-       omega)
+  placeFbipCore true ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw uniq dun slots nextSlot ac brw
 
 def placeAltsFbipDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
     (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
     (x : Var) (alts : List AAlt) : List Alt × Nat :=
-  match alts with
-  | [] => ([], nextSlot)
-  | .mk key ab lb :: rest =>
-    let (keepSlots, dropSlots) := splitSlotsFor ab slots
-    let tryReset : Option (Code × Nat) :=
-      if !owned.contains x || imm.contains x || pbrw.contains x ||
-          known.natZero == some key || known.natSucc == some key then none
-      else match Fir.CtorInfo.ofKey ctors key with
-      | none => none
-      | some ctor =>
-        match Ctx.validReuseCtor ctor with
-        | none => none
-        | some cls =>
-          match _hpeel : peelProjs x key ctor.arity ab lb with
-          | (projs, bodyAfter, liveAfter) =>
-            let hasCtor := hasMatchingCtor cls bodyAfter
-            if liveAfter.contains x || (!hasCtor && !(dun.contains x && !projs.isEmpty)) then none
-            else match buildResetFields ctor.arity liveAfter projs with
-            | none => none
-            | some fields =>
-              let deadOther := VSet.toSortedVars (VSet.diff (VSet.eraseP owned x) lb)
-              let ownedMid := VSet.inter (VSet.eraseP owned x) lb
-              let liveVars := fields.filterMap id
-              let ownedAfter := VSet.inter (VSet.addVars ownedMid liveVars) liveAfter
-              let deadAfter := VSet.toSortedVars (VSet.diff (VSet.addVars ownedMid liveVars) liveAfter)
-              let xIsDun := dun.contains x
-              let isU := uniq.contains x
-              let uniqBase := VSet.inter (VSet.eraseP uniq x) ownedAfter
-              let dunBase := VSet.inter (VSet.eraseP dun x) ownedAfter
-              let freshLive := liveVars.filter (fun v => !imm.contains v && !ownedMid.contains v && !pbrw.contains v)
-              let uniqAfter := if xIsDun then VSet.addVars uniqBase freshLive else uniqBase
-              let dunAfter := if xIsDun then VSet.addVars dunBase freshLive else dunBase
-              let slots' := if hasCtor then (nextSlot, cls, isU) :: keepSlots else keepSlots
-              let (bodyCode, ns1) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ
-                ownedAfter imm pbrw uniqAfter dunAfter slots' (nextSlot + 1) bodyAfter
-              let cont := actionPrefix (decs deadAfter) bodyCode
-              let resetBody :=
-                if hasCtor then .reset nextSlot x ctor fields isU cont
-                else .reset nextSlot x ctor fields isU (.dropSlot nextSlot cont)
-              some (dropSlotsPrefix dropSlots (actionPrefix (decs deadOther)
-                (wrapProjs x key projs resetBody)), ns1)
-    let (armCode, ns1) :=
-      match tryReset with
-      | some r => r
-      | none =>
-        let dead := VSet.toSortedVars (VSet.diff owned lb)
-        let owned' := VSet.inter owned lb
-        let (inner, ns1) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ
-          owned' imm pbrw (VSet.inter uniq owned') (VSet.inter dun owned') keepSlots nextSlot ab
-        (dropSlotsPrefix dropSlots (actionPrefix (decs dead) inner), ns1)
-    let (rest', ns2) := placeAltsFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ
-      owned imm pbrw uniq dun slots ns1 x rest
-    (.mk key armCode :: rest', ns2)
-termination_by ACode.altsSz alts
-decreasing_by
-  all_goals simp_wf
-  all_goals simp only [ACode.altsSz]
-  all_goals first
-    | omega
-    | (have hle := peelProjs_sz_le x key ctor.arity ab lb
-       rw [_hpeel] at hle
-       dsimp only at hle
-       omega)
+  placeAltsFbipCore true ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw uniq dun slots nextSlot x alts
 
 def placeOptFbipDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
     (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
     (opt : Option (ACode × VSet)) : Option Code × Nat :=
-  match opt with
-  | none => (none, nextSlot)
-  | some (ad, ld) =>
-    let (keepSlots, dropSlots) := splitSlotsFor ad slots
-    let dead := VSet.toSortedVars (VSet.diff owned ld)
-    let owned' := VSet.inter owned ld
-    let (inner, ns1) := placeFbipDeep ctors known borrows uniqs duns jUniqs jDuns Δ
-      owned' imm pbrw (VSet.inter uniq owned') (VSet.inter dun owned') keepSlots nextSlot ad
-    (some (dropSlotsPrefix dropSlots (actionPrefix (decs dead) inner)), ns1)
-termination_by ACode.optSz opt
-decreasing_by
-  simp_wf
-  simp only [ACode.optSz]
-  omega
-end
+  placeOptFbipCore true ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw uniq dun slots nextSlot opt
 
 def liveBodyDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
     (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
@@ -2882,11 +2641,6 @@ def liveBodyDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : Borr
 
 /-! ### Immediate-aware borrow inference for deep uniqueness (`inferBorrowsDeep`) -/
 
-private def setBorrowFlag (m : BorrowSigs) (f idx : Nat) : BorrowSigs :=
-  match m.get? f with
-  | none => m
-  | some bs => m.insert f (bs.set idx true)
-
 mutual
 private def collectImmMovedKept (imm : VSet) (st : BorrowSigs × BorrowSigs) :
     ACode → BorrowSigs × BorrowSigs
@@ -2897,8 +2651,8 @@ private def collectImmMovedKept (imm : VSet) (st : BorrowSigs × BorrowSigs) :
           match a with
           | .var v =>
             if imm.contains v then acc
-            else if liveK.contains v then (acc.1, setBorrowFlag acc.2 g idx)
-            else (setBorrowFlag acc.1 g idx, acc.2)
+            else if liveK.contains v then (acc.1, (setMoved acc.2 g idx).1)
+            else ((setMoved acc.1 g idx).1, acc.2)
           | _ => acc) st
         (imm, st')
       | .prim (.arr op) _ =>
@@ -2932,121 +2686,6 @@ private def collectImmMovedKeptOpt (imm : VSet) (st : BorrowSigs × BorrowSigs) 
     Option (ACode × VSet) → BorrowSigs × BorrowSigs
   | none => st
   | some (ad, _) => collectImmMovedKept imm st ad
-end
-
-private def clearArgsBorrowsImm (f : FunId) (_imm : VSet) (pbrwSrc : Src.NatMap Nat)
-    (directOnly : Bool) (direct : VSet) (onlyMoved : Bool) (fMoved : List Bool)
-    (args : List Arg) (st : BorrowSigs × Bool) : BorrowSigs × Bool :=
-  args.foldl (fun acc a =>
-    match a with
-    | .var v =>
-      match pbrwSrc.get? v with
-      | some i =>
-        if (!directOnly || direct.contains v) && (!onlyMoved || fMoved.getD i false) then
-          clearBorrow acc.1 f i |>.map id (acc.2 || ·)
-        else acc
-      | none => acc
-    | _ => acc) st
-
-private def checkCallArgsBorrowImm (f g : FunId) (isTail : Bool) (fMoved : List Bool)
-    (imm direct : VSet) (pbrwSrc : Src.NatMap Nat) (args : List Arg)
-    (st : BorrowSigs × Bool) : BorrowSigs × Bool :=
-  let gbs := st.1.getD g []
-  (args.zipIdx).foldl (fun acc (a, k) =>
-    let isCalleeBrw := gbs.getD k false
-    if isCalleeBrw then
-      if isTail then
-        match a with
-        | .var v =>
-          if !imm.contains v && !pbrwSrc.contains v then
-            let (b', ch) := clearBorrow acc.1 g k
-            (b', acc.2 || ch)
-          else acc
-        | _ => acc
-      else acc
-    else
-      match a with
-      | .var v =>
-        if imm.contains v then acc
-        else clearVarBorrow f pbrwSrc false direct true fMoved v acc
-      | _ => acc) st
-
-mutual
-private def refineBorrowCodeDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
-    (fMoved : List Bool) (imm direct : VSet) (pbrwSrc : Src.NatMap Nat)
-    (st : BorrowSigs × Bool) : Fir.Code → BorrowSigs × Bool
-  | .bind x r k =>
-    match r with
-    | .arg (.var y) =>
-      if imm.contains y then
-        refineBorrowCodeDeep ctors known f fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
-      else
-        let pbrwSrc' := match pbrwSrc.get? y with
-          | some i => pbrwSrc.insert x i
-          | none => pbrwSrc
-        let direct' := if direct.contains y then Src.NatSet.insert direct x else direct
-        refineBorrowCodeDeep ctors known f fMoved imm direct' pbrwSrc' st k
-    | .arg _ =>
-      refineBorrowCodeDeep ctors known f fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
-    | .ctor c args =>
-      if c.arity == 0 then
-        refineBorrowCodeDeep ctors known f fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
-      else
-        let st := clearArgsBorrowsImm f imm pbrwSrc false direct true fMoved args st
-        refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st k
-    | .call g args =>
-      let st := checkCallArgsBorrowImm f g false fMoved imm direct pbrwSrc args st
-      refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st k
-    | .proj y key idx =>
-      if imm.contains y then
-        refineBorrowCodeDeep ctors known f fMoved (Src.NatSet.insert imm x) direct pbrwSrc st k
-      else
-        let st := if projCanReset ctors known y key idx k then
-          clearVarBorrow f pbrwSrc true direct true fMoved y st else st
-        let pbrwSrc' := match pbrwSrc.get? y with
-          | some i => pbrwSrc.insert x i
-          | none => pbrwSrc
-        refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc' st k
-    | .prim (.arr op) args =>
-      let sig := arrSig op
-      let consumeArgs := selectArrUse .consume sig.args args
-      let st := clearArgsBorrowsImm f imm pbrwSrc false direct false fMoved consumeArgs st
-      let imm' := match sig.result with
-        | .imm => Src.NatSet.insert imm x
-        | _ => imm
-      refineBorrowCodeDeep ctors known f fMoved imm' direct pbrwSrc st k
-    | .prim op args =>
-      let imm' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args imm) x
-      refineBorrowCodeDeep ctors known f fMoved imm' direct pbrwSrc st k
-  | .jp _ _ _ body k =>
-    let st := refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st body
-    refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st k
-  | .jmp _ args =>
-    clearArgsBorrowsImm f imm pbrwSrc false direct true fMoved args st
-  | .case x alts d =>
-    let st := if caseCanReset ctors known x alts then
-      clearVarBorrow f pbrwSrc true direct true fMoved x st else st
-    let st := refineBorrowAltsDeep ctors known f fMoved imm direct pbrwSrc st alts
-    refineBorrowOptDeep ctors known f fMoved imm direct pbrwSrc st d
-  | .ret a =>
-    clearArgsBorrowsImm f imm pbrwSrc false direct true fMoved [a] st
-  | .tcall g args =>
-    checkCallArgsBorrowImm f g true fMoved imm direct pbrwSrc args st
-  | .trap => st
-
-private def refineBorrowAltsDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
-    (fMoved : List Bool) (imm direct : VSet) (pbrwSrc : Src.NatMap Nat)
-    (st : BorrowSigs × Bool) : List Fir.Alt → BorrowSigs × Bool
-  | [] => st
-  | .mk _ body :: rest =>
-    let st := refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st body
-    refineBorrowAltsDeep ctors known f fMoved imm direct pbrwSrc st rest
-
-private def refineBorrowOptDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
-    (fMoved : List Bool) (imm direct : VSet) (pbrwSrc : Src.NatMap Nat)
-    (st : BorrowSigs × Bool) : Option Fir.Code → BorrowSigs × Bool
-  | none => st
-  | some c => refineBorrowCodeDeep ctors known f fMoved imm direct pbrwSrc st c
 end
 
 /-- Immediate-aware borrow inference for `liveMapDeep`: avoids pinning scalar/immediate arguments
@@ -3086,20 +2725,7 @@ def inferBorrowsDeep (F : Fir.Program) : BorrowSigs :=
         let c := fd.contracts.getD i .many
         !isExp && !(c.isUnique && !c.isBorrowed)
       m.insert f bs) .leaf
-  let rec go : Nat → BorrowSigs → BorrowSigs
-    | 0, borrows => borrows
-    | fuel + 1, borrows =>
-      let (borrows', ch) := (List.range F.size).foldl (fun st f =>
-        match F.fun? f with
-        | none => st
-        | some fd =>
-          let bs := st.1.getD f []
-          let fMoved := moved.getD f []
-          let (pbrwSrc, direct) := (fd.params.zipIdx).foldl (fun (pm, dm) ((p, _), i) =>
-            if bs.getD i false then (pm.insert p i, Src.NatSet.insert dm p) else (pm, dm)) (.leaf, .leaf)
-          refineBorrowCodeDeep F.ctors F.known f fMoved .leaf direct pbrwSrc st fd.body) (borrows, false)
-      if ch then go fuel borrows' else borrows'
-  go 64 init
+  borrowFixLoop F true moved true 64 init
 
 /-- Full deep-uniqueness ownership producer (O2): liveness + immediate-aware contract-honouring
 `@borrowed` + interprocedural/join-point deep uniqueness `dun ⊆ uniq` + static-unique
