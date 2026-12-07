@@ -113,6 +113,46 @@ def padDigits : Nat → UInt64 → List Char → List Char
   | 0, _, acc => acc
   | k + 1, x, acc => padDigits k (x / 10) (Nat.digitChar (x % 10).toNat :: acc)
 
+
+/-- Exact `x / 10` on any `UInt64` using `⌈2^67 / 10⌉ = 0xCCCCCCCCCCCCCCCD` (one `mul` + `shr`,
+zero hardware `DIV`). -/
+@[inline] def div10 (x : UInt64) : UInt64 :=
+  (IxMP.Word.mulWideHi x 14757395258967641293) >>> 3
+
+/-- Branchless ASCII decimal digit `'0' + (d &&& 15)` (valid for every `d`, equals
+`Nat.digitChar d.toNat` for `d < 10`; replaces the 16-way `Nat.digitChar` branch tree). -/
+@[inline] def decChar (d : UInt64) : Char :=
+  ⟨48 + (d.toUInt32 &&& 15), by
+    have h : (d.toUInt32 &&& 15).toNat < 16 := by
+      rw [UInt32.toNat_and]
+      have h15 : (15 : UInt32).toNat = 2 ^ 4 - 1 := rfl
+      rw [h15, Nat.and_two_pow_sub_one_eq_mod]
+      exact Nat.mod_lt _ (by decide)
+    have h48 : (48 + (d.toUInt32 &&& 15)).toNat < 0xd800 := by
+      rw [UInt32.toNat_add]
+      have : (48 : UInt32).toNat = 48 := rfl
+      omega
+    exact Or.inl h48⟩
+
+/-- Fast `k` low decimal digits of `x` with leading zeros: uses `div10` (zero hardware `DIV`s) and
+branchless `decChar`. -/
+def padDigitsFast : Nat → UInt64 → List Char → List Char
+  | 0, _, acc => acc
+  | k + 1, x, acc =>
+    let q := div10 x
+    let rem := x - q * 10
+    padDigitsFast k q (decChar rem :: acc)
+
+/-- Fast decimal digits of a word `w` (no leading zero) using `div10` and `decChar`; fuel `20`
+covers every `UInt64` (`2^64 < 10^20`). -/
+def wordDigitsFast : Nat → UInt64 → List Char → List Char
+  | 0, w, acc => decChar w :: acc
+  | k + 1, w, acc =>
+    if w < 10 then decChar w :: acc
+    else
+      let q := div10 w
+      let rem := w - q * 10
+      wordDigitsFast k q (decChar rem :: acc)
 /-- Prepend `k` zero characters `'0'` onto `acc`. -/
 def padZeros : Nat → List Char → List Char
   | 0, acc => acc
@@ -122,15 +162,15 @@ def padZeros : Nat → List Char → List Char
 computed once rather than per chunk. -/
 def decLoopV (fuel : Nat) (buf : Array UInt64) (len : Nat) (v : UInt64) (acc : List Char) :
     List Char :=
-  if hf : fuel = 0 then wordDigits 0 acc
+  if hf : fuel = 0 then wordDigitsFast 20 0 acc
   else
     let n := trimLen buf len
     if h1 : n ≤ 1 then
-      wordDigits (if h0 : 0 < n then (if hb : 0 < buf.size then buf[0] else 0) else 0) acc
+      wordDigitsFast 20 (if h0 : 0 < n then (if hb : 0 < buf.size then buf[0] else 0) else 0) acc
     else if hs : n < buf.size then
       let q := Mpn.divRem1NLoop buf chunk v n 0
       let r := if h : 0 < q.size then q[q.size - 1] else 0
-      decLoopV (fuel - 1) q n v (padDigits 19 r acc)
+      decLoopV (fuel - 1) q n v (padDigitsFast 19 r acc)
     else acc
 termination_by fuel
 
@@ -186,7 +226,7 @@ def padLoopV (buf : Array UInt64) (len c : Nat) (v : UInt64) (acc : List Char) :
     else if hs : n < buf.size then
       let q := Mpn.divRem1NLoop buf chunk v n 0
       let r := if h : 0 < q.size then q[q.size - 1] else 0
-      padLoopV q n (c - 1) v (padDigits 19 r acc)
+      padLoopV q n (c - 1) v (padDigitsFast 19 r acc)
     else acc
 termination_by c
 
@@ -209,8 +249,8 @@ def decPadT (k : Nat) (ps : PowList) (v : UInt64) (x : Natural) (acc : List Char
   | .cons p rest =>
     if k ≤ decPadBase then padLoopV (x.limbs.push 0) x.limbs.size (chunkCount k) v acc
     else
-      let qr := divMod x p
-      decPadT (k - 1) rest v qr.1 (decPadT (k - 1) rest v qr.2 acc)
+      let qr := divModFast x p
+      decPadT (k - 1) rest v qr.q (decPadT (k - 1) rest v qr.r acc)
 
 /-- The decimal digits of `x` (no leading zeros), prepended to `acc`, using the precomputed
 descending power list `ps` and reciprocal `v`. -/
@@ -221,9 +261,9 @@ def decTopT (k : Nat) (ps : PowList) (v : UInt64) (x : Natural) (acc : List Char
     if x.limbs.size ≤ decTopBase then
       decLoopV (2 * x.limbs.size + 2) (x.limbs.push 0) x.limbs.size v acc
     else
-      let qr := divMod x p
-      if qr.1.limbs.size = 0 then decTopT (k - 1) rest v qr.2 acc
-      else decTopT (k - 1) rest v qr.1 (decPadT (k - 1) rest v qr.2 acc)
+      let qr := divModFast x p
+      if qr.q.limbs.size = 0 then decTopT (k - 1) rest v qr.r acc
+      else decTopT (k - 1) rest v qr.q (decPadT (k - 1) rest v qr.r acc)
 
 /-- The `19·2^k` decimal digits of `x` with leading zeros (`x` modulo `10^(19·2^k)`), prepended to
 `acc`. -/
@@ -255,7 +295,7 @@ def decLevel (n : Nat) : Nat → Nat → Nat
 /-- **The decimal digits** of `x`, most significant first (`Nat.toDigits 10 x.toNat`). -/
 def toDecimalChars (x : Natural) : List Char :=
   if h1 : x.limbs.size ≤ 1 then
-    wordDigits (if h0 : 0 < x.limbs.size then x.limbs[0] else 0) []
+    wordDigitsFast 20 (if h0 : 0 < x.limbs.size then x.limbs[0] else 0) []
   else
     let v := Mpn.recip chunk
     if x.limbs.size ≤ decTopBase then

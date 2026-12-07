@@ -39,22 +39,27 @@ def karatsubaThreshold : Nat := 24
 Every value is correct. -/
 def mulBufferThreshold : Nat := 48
 
-/-- The work buffer of a product `a * b`: `a ++ b` (the product's room), `a`, `b`, then `a` five times
-(scratch). -/
-def workBuffer (a b : Array UInt64) : Array UInt64 :=
-  let w := Array.emptyWithCapacity (7 * a.size + 2 * b.size)
+/-- The work buffer of a product `a * b` pre-sized to `cap` limbs: `a ++ b` (the product's room),
+`a`, `b`, then `a` five times (scratch). -/
+def workBufferWith (cap : Nat) (a b : Array UInt64) : Array UInt64 :=
+  let w := Array.emptyWithCapacity cap
   let w := appendFrom (appendFrom w a 0) b 0
   let w := appendFrom (appendFrom w a 0) b 0
   appendFrom (appendFrom (appendFrom (appendFrom (appendFrom w a 0) a 0) a 0) a 0) a 0
+
+/-- The work buffer of a product `a * b`: `a ++ b` (the product's room), `a`, `b`, then `a` five times
+(scratch). -/
+def workBuffer (a b : Array UInt64) : Array UInt64 :=
+  workBufferWith (7 * a.size + 2 * b.size) a b
 
 /-- The committed Toom-3 threshold inside the work buffer (limbs of the shorter operand of a node).
 Every value is correct. -/
 def toom3Threshold : Nat := 300
 
-/-- The work buffer of a product that may use Toom-3: `workBuffer a b` with three more copies of `a`
-(`8n` limbs of scratch; a Toom-3 node needs `13⌈n/3⌉ + 13` and its sub-products about `2n` more). -/
+/-- The work buffer of a product that may use Toom-3: `workBufferWith (10n + 2m) a b` with three more
+copies of `a` (`8n` limbs of scratch, pre-allocated once with zero reallocation). -/
 def toomBuffer (a b : Array UInt64) : Array UInt64 :=
-  appendFrom (appendFrom (appendFrom (workBuffer a b) a 0) a 0) a 0
+  appendFrom (appendFrom (appendFrom (workBufferWith (10 * a.size + 2 * b.size) a b) a 0) a 0) a 0
 
 /-- **The limbs of `a * b`** for `b.size ≤ a.size` (`a.size + b.size` limbs when `b` is not empty):
 lane M's `mulLimbs` below `max top 2` limbs of `b`; above, `mulTW thr t3` (Toom-3 from `t3`, Karatsuba
@@ -105,18 +110,23 @@ def sqrBufferThreshold : Nat := 28
 /-- The committed Toom-3 squaring threshold inside the work buffer (limbs). Every value is correct. -/
 def toom3SqrThreshold : Nat := 300
 
-/-- The work buffer of a Karatsuba squaring `a²`: `2n` output, `a` at `2n`, and `5n` scratch from
-`3n` (`8n` limbs total). -/
-def sqrBuffer (a : Array UInt64) : Array UInt64 :=
-  let w := Array.emptyWithCapacity (8 * a.size)
+/-- The work buffer of a squaring `a²` pre-sized to `cap` limbs: `2n` output, `a` at `2n`, and `5n`
+scratch from `3n`. -/
+def sqrBufferWith (cap : Nat) (a : Array UInt64) : Array UInt64 :=
+  let w := Array.emptyWithCapacity cap
   let w := appendFrom (appendFrom w a 0) a 0
   let w := appendFrom w a 0
   appendFrom (appendFrom (appendFrom (appendFrom (appendFrom w a 0) a 0) a 0) a 0) a 0
 
-/-- The work buffer of a Toom-3 squaring `a²`: `sqrBuffer a` with two more copies of `a` (`7n` limbs
-of scratch from `3n`, enough for recursive Toom-3 squaring). -/
+/-- The work buffer of a Karatsuba squaring `a²`: `2n` output, `a` at `2n`, and `5n` scratch from
+`3n` (`8n` limbs total). -/
+def sqrBuffer (a : Array UInt64) : Array UInt64 :=
+  sqrBufferWith (8 * a.size) a
+
+/-- The work buffer of a Toom-3 squaring `a²`: `sqrBufferWith (10n) a` with two more copies of `a`
+(`7n` limbs of scratch from `3n`, pre-allocated once with zero reallocation). -/
 def toomSqrBuffer (a : Array UInt64) : Array UInt64 :=
-  appendFrom (appendFrom (sqrBuffer a) a 0) a 0
+  appendFrom (appendFrom (sqrBufferWith (10 * a.size) a) a 0) a 0
 
 /-- **The limbs of `a²`** (`2 · a.size` limbs when `a` is not empty): `sqrTW thr t3` in the
 squaring work buffer from `max top 2` limbs (`toomSqrBuffer` from `t3`), lane M's `mulLimbs a a`

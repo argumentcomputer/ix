@@ -60,6 +60,88 @@ theorem padDigits_eq : ∀ (k : Nat) (x : UInt64) (acc : List Char),
       List.append_assoc]
     rfl
 
+
+private theorem div10_toNat (x : UInt64) : (div10 x).toNat = x.toNat / 10 := by
+  unfold div10
+  have hW := IxMP.Word.mulWide_spec x 14757395258967641293
+  have hlo := UInt64.toNat_lt (IxMP.Word.mulWideLo x 14757395258967641293)
+  have hhi := UInt64.toNat_lt (IxMP.Word.mulWideHi x 14757395258967641293)
+  have hx := UInt64.toNat_lt x
+  have hM : (14757395258967641293 : UInt64).toNat = 14757395258967641293 := rfl
+  rw [hM] at hW
+  rw [UInt64.toNat_shiftRight]
+  have h3 : (3 : UInt64).toNat % 64 = 3 := rfl
+  rw [h3]
+  omega
+
+private theorem rem10_toNat (x : UInt64) : (x - div10 x * 10).toNat = x.toNat % 10 := by
+  have hx := UInt64.toNat_lt x
+  have hq := div10_toNat x
+  rw [UInt64.toNat_sub, UInt64.toNat_mul, hq, toNat_ten]
+  have hle : x.toNat / 10 * 10 ≤ x.toNat := Nat.div_mul_le_self x.toNat 10
+  have hlt : x.toNat / 10 * 10 < 2 ^ 64 := by omega
+  rw [Nat.mod_eq_of_lt hlt]
+  omega
+
+private theorem decChar_eq_digitChar (d : UInt64) (hd : d.toNat < 10) :
+    decChar d = Nat.digitChar d.toNat := by
+  have h : (d.toUInt32 &&& 15).toNat = d.toNat := by
+    rw [UInt32.toNat_and, UInt64.toNat_toUInt32]
+    have h15 : (15 : UInt32).toNat = 15 := rfl
+    rw [h15, Nat.mod_eq_of_lt (by omega : d.toNat < 2 ^ 32)]
+    match hdn : d.toNat with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => rfl
+    | n + 10 => omega
+  apply Char.ext; apply UInt32.toNat_inj.mp
+  change (48 + (d.toUInt32 &&& 15)).toNat = (Nat.digitChar d.toNat).val.toNat
+  rw [UInt32.toNat_add, h]
+  have h48 : (48 : UInt32).toNat = 48 := rfl
+  rw [h48]
+  match hdn : d.toNat with
+  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => rfl
+  | n + 10 => omega
+
+theorem padDigitsFast_eq : ∀ (k : Nat) (x : UInt64) (acc : List Char),
+    padDigitsFast k x acc = padDigitsNat k x.toNat ++ acc
+  | 0, _, _ => rfl
+  | k + 1, x, acc => by
+    rw [padDigitsFast]
+    rw [padDigitsFast_eq k, div10_toNat,
+      decChar_eq_digitChar _ (by rw [rem10_toNat]; exact Nat.mod_lt _ (by decide)),
+      rem10_toNat, padDigitsNat, List.append_assoc]
+    rfl
+
+private theorem wordDigitsFast_eq_of_lt : ∀ (k : Nat) (w : UInt64) (acc : List Char),
+    w.toNat < 10 ^ (k + 1) → wordDigitsFast k w acc = Nat.toDigits 10 w.toNat ++ acc
+  | 0, w, acc, hlt => by
+    rw [Nat.pow_one] at hlt
+    rw [wordDigitsFast, decChar_eq_digitChar w hlt, Nat.toDigits_of_lt_base hlt]
+    rfl
+  | k + 1, w, acc, hlt => by
+    rw [wordDigitsFast]
+    by_cases h : w < 10
+    · rw [ite_eq_left h]
+      have h' : w.toNat < 10 := UInt64.lt_iff_toNat_lt.mp h
+      rw [decChar_eq_digitChar w h', Nat.toDigits_of_lt_base h']
+      rfl
+    · rw [ite_eq_right h]
+      dsimp only
+      have h' : 10 ≤ w.toNat := by
+        have := mt UInt64.lt_iff_toNat_lt.mpr h
+        rw [toNat_ten] at this
+        omega
+      have hqlt : (div10 w).toNat < 10 ^ (k + 1) := by
+        rw [div10_toNat]
+        rw [Nat.pow_succ] at hlt
+        omega
+      rw [wordDigitsFast_eq_of_lt k _ _ hqlt, div10_toNat,
+        decChar_eq_digitChar _ (by rw [rem10_toNat]; exact Nat.mod_lt _ (by decide)),
+        rem10_toNat, Nat.toDigits_of_base_le (by decide) h', List.append_assoc]
+      rfl
+
+theorem wordDigitsFast_20_eq (w : UInt64) (acc : List Char) :
+    wordDigitsFast 20 w acc = Nat.toDigits 10 w.toNat ++ acc :=
+  wordDigitsFast_eq_of_lt 20 w acc (by have := UInt64.toNat_lt w; omega)
 theorem padZeros_eq : ∀ (k : Nat) (acc : List Char),
     padZeros k acc = padDigitsNat k 0 ++ acc
   | 0, _ => rfl
@@ -111,7 +193,7 @@ theorem decLoopV_eq (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : L
     intro buf len acc _ hv
     rw [Nat.pow_zero] at hv
     rw [show natOfWindow buf 0 len = 0 by omega, decLoopV,
-      dite_eq_left (rfl : (0 : Nat) = 0), wordDigits_eq, UInt64.toNat_zero]
+      dite_eq_left (rfl : (0 : Nat) = 0), wordDigitsFast_20_eq, UInt64.toNat_zero]
   | succ fuel ih =>
     intro buf len acc hs hv
     obtain ⟨ht1, ht2, ht3⟩ := trimLen_spec buf len
@@ -119,7 +201,7 @@ theorem decLoopV_eq (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : L
     dsimp only
     simp only [Nat.add_sub_cancel]
     by_cases h1 : trimLen buf len ≤ 1
-    · rw [dite_eq_left h1, wordDigits_eq, ← ht2]
+    · rw [dite_eq_left h1, wordDigitsFast_20_eq, ← ht2]
       rcases (show trimLen buf len = 0 ∨ trimLen buf len = 1 by omega) with h0 | h0
       · rw [dite_eq_right (show ¬ (0 < trimLen buf len) by omega), h0, natOfWindow_zero]
         rfl
@@ -151,7 +233,7 @@ theorem decLoopV_eq (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : L
           exact hv
         omega
       rw [hr, ih (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
-        (trimLen buf len) _ (by omega) hbound, padDigits_eq, ← List.append_assoc]
+        (trimLen buf len) _ (by omega) hbound, padDigitsFast_eq, ← List.append_assoc]
       rw [chunk_toNat] at hq hlt
       generalize natOfWindow (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
         0 (trimLen buf len) = Q at hq ⊢
@@ -238,7 +320,7 @@ theorem padLoopV_eq (c : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : List
         rw [dite_eq_left (by omega), limbAt_of_lt (by omega)]
         simp only [hsz]
       rw [hr, ih (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
-        (trimLen buf len) _ (by omega), padDigits_eq, ← List.append_assoc]
+        (trimLen buf len) _ (by omega), padDigitsFast_eq, ← List.append_assoc]
       rw [chunk_toNat] at hq hlt
       generalize natOfWindow (Mpn.divRem1NLoop buf chunk (Mpn.recip chunk) (trimLen buf len) 0)
         0 (trimLen buf len) = Q at hq ⊢
@@ -312,8 +394,10 @@ theorem decPadT_eq : ∀ (ps : PowList) (k : Nat) (x : Natural) (acc : List Char
     · rw [ite_eq_right hb]
       dsimp only
       simp only [Nat.add_sub_cancel]
+      have hq := (divModOk_iff.mp (divModFast_ok x p)).1
+      have hr := (divModOk_iff.mp (divModFast_ok x p)).2
       rw [decPadT_eq rest k _ _ hrest, decPadT_eq rest k _ _ hrest, ← List.append_assoc,
-        toNat_divMod_fst, toNat_divMod_snd, hp]
+        hq, hr, hp]
       congr 1
       rw [show 19 * 2 ^ (k + 1) = 19 * 2 ^ k + 19 * 2 ^ k by rw [Nat.pow_succ]; omega,
         padDigitsNat_add]
@@ -339,15 +423,15 @@ theorem decTopT_eq : ∀ (ps : PowList) (k : Nat) (x : Natural) (acc : List Char
     · rw [ite_eq_right hb]
       dsimp only
       simp only [Nat.add_sub_cancel]
-      have hq := toNat_divMod_fst x p
-      have hr := toNat_divMod_snd x p
+      have hq := (divModOk_iff.mp (divModFast_ok x p)).1
+      have hr := (divModOk_iff.mp (divModFast_ok x p)).2
       rw [hp] at hq hr
       have hdm := Nat.div_add_mod' x.toNat (10 ^ (19 * 2 ^ k))
       have hlt : x.toNat % 10 ^ (19 * 2 ^ k) < 10 ^ (19 * 2 ^ k) :=
         Nat.mod_lt _ (Nat.pow_pos (by decide))
-      by_cases h0 : (divMod x p).1.limbs.size = 0
+      by_cases h0 : (divModFast x p).q.limbs.size = 0
       · rw [ite_eq_left h0, decTopT_eq rest k _ _ hrest, hr]
-        have hz : (divMod x p).1.toNat = 0 := by
+        have hz : (divModFast x p).q.toNat = 0 := by
           unfold toNat
           rw [natOfLimbs_toList, h0, natOfWindow_zero]
         rw [hq] at hz
@@ -423,7 +507,7 @@ theorem decTop_eq (k : Nat) : ∀ (x : Natural) (acc : List Char),
 theorem toDecimalChars_eq (x : Natural) : toDecimalChars x = Nat.toDigits 10 x.toNat := by
   unfold toDecimalChars
   by_cases h1 : x.limbs.size ≤ 1
-  · rw [dite_eq_left h1, wordDigits_eq, List.append_nil]
+  · rw [dite_eq_left h1, wordDigitsFast_20_eq, List.append_nil]
     rcases (show x.limbs.size = 0 ∨ x.limbs.size = 1 by omega) with h0 | h0
     · rw [dite_eq_right (show ¬ 0 < x.limbs.size by omega), UInt64.toNat_zero, toNat,
         natOfLimbs_toList, h0, natOfWindow_zero]

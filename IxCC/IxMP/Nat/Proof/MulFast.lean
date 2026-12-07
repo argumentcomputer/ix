@@ -70,21 +70,27 @@ theorem size_appendFrom0 (acc b : Array UInt64) :
     (appendFrom acc b 0).size = acc.size + b.size := by
   rw [size_appendFrom b b.size acc 0 (Nat.sub_zero _), Nat.sub_zero]
 
-/-- The size of the work buffer: `7n + 2m`. -/
-theorem size_workBuffer (a b : Array UInt64) :
-    (workBuffer a b).size = 7 * a.size + 2 * b.size := by
-  unfold workBuffer
+
+/-- The size of `workBufferWith cap a b`: `7n + 2m`. -/
+theorem size_workBufferWith (cap : Nat) (a b : Array UInt64) :
+    (workBufferWith cap a b).size = 7 * a.size + 2 * b.size := by
+  unfold workBufferWith
   simp only [size_appendFrom0]
-  have h0 : (Array.emptyWithCapacity (7 * a.size + 2 * b.size) : Array UInt64).size = 0 := rfl
+  have h0 : (Array.emptyWithCapacity cap : Array UInt64).size = 0 := rfl
   omega
 
-/-- The work buffer holds `a` at `n + m` and `b` at `2n + m`. -/
-theorem workBuffer_operands (a b : Array UInt64) :
-    natOfWindow (workBuffer a b) (a.size + b.size) a.size = natOfLimbs a.toList ∧
-    natOfWindow (workBuffer a b) (2 * a.size + b.size) b.size = natOfLimbs b.toList := by
-  unfold workBuffer
+/-- The size of the work buffer: `7n + 2m`. -/
+theorem size_workBuffer (a b : Array UInt64) :
+    (workBuffer a b).size = 7 * a.size + 2 * b.size :=
+  size_workBufferWith _ a b
+
+/-- `workBufferWith cap a b` holds `a` at `n + m` and `b` at `2n + m`. -/
+theorem workBufferWith_operands (cap : Nat) (a b : Array UInt64) :
+    natOfWindow (workBufferWith cap a b) (a.size + b.size) a.size = natOfLimbs a.toList ∧
+    natOfWindow (workBufferWith cap a b) (2 * a.size + b.size) b.size = natOfLimbs b.toList := by
+  unfold workBufferWith
   dsimp only
-  generalize hE : (Array.emptyWithCapacity (7 * a.size + 2 * b.size) : Array UInt64) = E
+  generalize hE : (Array.emptyWithCapacity cap : Array UInt64) = E
   have hE0 : E.size = 0 := by rw [← hE]; rfl
   generalize hW2 : appendFrom (appendFrom E a 0) b 0 = W2
   have hs2 : W2.size = a.size + b.size := by rw [← hW2, size_appendFrom0, size_appendFrom0, hE0]; omega
@@ -113,6 +119,12 @@ theorem workBuffer_operands (a b : Array UInt64) :
   · rw [hlow (2 * a.size + b.size) b.size (by omega), ← hW4, ← hs3]
     exact natOfWindow_appendFrom_high W3 b
 
+/-- The work buffer holds `a` at `n + m` and `b` at `2n + m`. -/
+theorem workBuffer_operands (a b : Array UInt64) :
+    natOfWindow (workBuffer a b) (a.size + b.size) a.size = natOfLimbs a.toList ∧
+    natOfWindow (workBuffer a b) (2 * a.size + b.size) b.size = natOfLimbs b.toList :=
+  workBufferWith_operands _ a b
+
 /-- The value of `popTo w k` (`popTo` and `popTo_spec` are in `IxMP.Nat.Basic`, shared with division). -/
 theorem natOfLimbs_popTo (w : Array UInt64) (k : Nat) (hk : k ≤ w.size) :
     natOfLimbs (popTo w k).toList = natOfWindow w 0 k := by
@@ -120,21 +132,23 @@ theorem natOfLimbs_popTo (w : Array UInt64) (k : Nat) (hk : k ≤ w.size) :
   rw [natOfLimbs_toList, h1]
   exact natOfWindow_congr (fun i hi => h2 (0 + i) (by omega))
 
+
 /-- The size of the Toom-3 work buffer: `10n + 2m`. -/
 theorem size_toomBuffer (a b : Array UInt64) :
     (toomBuffer a b).size = 10 * a.size + 2 * b.size := by
   unfold toomBuffer
-  rw [size_appendFrom0, size_appendFrom0, size_appendFrom0, size_workBuffer]
+  rw [size_appendFrom0, size_appendFrom0, size_appendFrom0, size_workBufferWith]
   omega
 
 /-- The Toom-3 work buffer holds `a` at `n + m` and `b` at `2n + m`, like `workBuffer`. -/
 theorem toomBuffer_operands (a b : Array UInt64) :
     natOfWindow (toomBuffer a b) (a.size + b.size) a.size = natOfLimbs a.toList ∧
     natOfWindow (toomBuffer a b) (2 * a.size + b.size) b.size = natOfLimbs b.toList := by
-  obtain ⟨hA, hB⟩ := workBuffer_operands a b
-  have hws := size_workBuffer a b
-  have low : ∀ off len, off + len ≤ (workBuffer a b).size →
-      natOfWindow (toomBuffer a b) off len = natOfWindow (workBuffer a b) off len := by
+  obtain ⟨hA, hB⟩ := workBufferWith_operands (10 * a.size + 2 * b.size) a b
+  have hws := size_workBufferWith (10 * a.size + 2 * b.size) a b
+  have low : ∀ off len, off + len ≤ (workBufferWith (10 * a.size + 2 * b.size) a b).size →
+      natOfWindow (toomBuffer a b) off len =
+        natOfWindow (workBufferWith (10 * a.size + 2 * b.size) a b) off len := by
     intro off len h
     unfold toomBuffer
     rw [natOfWindow_appendFrom_low _ _ _ _ (by rw [size_appendFrom0, size_appendFrom0]; omega),
@@ -198,19 +212,25 @@ theorem toNat_hMul (x y : Natural) : (x * y).toNat = x.toNat * y.toNat := toNat_
 
 /-! ## Squaring -/
 
-/-- The size of `sqrBuffer a`: `8n`. -/
-theorem size_sqrBuffer (a : Array UInt64) : (sqrBuffer a).size = 8 * a.size := by
-  unfold sqrBuffer
+
+/-- The size of `sqrBufferWith cap a`: `8n`. -/
+theorem size_sqrBufferWith (cap : Nat) (a : Array UInt64) :
+    (sqrBufferWith cap a).size = 8 * a.size := by
+  unfold sqrBufferWith
   simp only [size_appendFrom0]
-  have h0 : (Array.emptyWithCapacity (8 * a.size) : Array UInt64).size = 0 := rfl
+  have h0 : (Array.emptyWithCapacity cap : Array UInt64).size = 0 := rfl
   omega
 
-/-- `sqrBuffer a` holds `a` at offset `2n`. -/
-theorem sqrBuffer_operand (a : Array UInt64) :
-    natOfWindow (sqrBuffer a) (2 * a.size) a.size = natOfLimbs a.toList := by
-  unfold sqrBuffer
+/-- The size of `sqrBuffer a`: `8n`. -/
+theorem size_sqrBuffer (a : Array UInt64) : (sqrBuffer a).size = 8 * a.size :=
+  size_sqrBufferWith _ a
+
+/-- `sqrBufferWith cap a` holds `a` at offset `2n`. -/
+theorem sqrBufferWith_operand (cap : Nat) (a : Array UInt64) :
+    natOfWindow (sqrBufferWith cap a) (2 * a.size) a.size = natOfLimbs a.toList := by
+  unfold sqrBufferWith
   dsimp only
-  generalize hE : (Array.emptyWithCapacity (8 * a.size) : Array UInt64) = E
+  generalize hE : (Array.emptyWithCapacity cap : Array UInt64) = E
   have hE0 : E.size = 0 := by rw [← hE]; rfl
   generalize hW2 : appendFrom (appendFrom E a 0) a 0 = W2
   have hs2 : W2.size = 2 * a.size := by rw [← hW2, size_appendFrom0, size_appendFrom0, hE0]; omega
@@ -229,20 +249,25 @@ theorem sqrBuffer_operand (a : Array UInt64) :
     natOfWindow_appendFrom_low _ _ _ _ (by omega), ← hW3, ← hs2]
   exact natOfWindow_appendFrom_high W2 a
 
+/-- `sqrBuffer a` holds `a` at offset `2n`. -/
+theorem sqrBuffer_operand (a : Array UInt64) :
+    natOfWindow (sqrBuffer a) (2 * a.size) a.size = natOfLimbs a.toList :=
+  sqrBufferWith_operand _ a
+
 /-- The size of `toomSqrBuffer a`: `10n`. -/
 theorem size_toomSqrBuffer (a : Array UInt64) : (toomSqrBuffer a).size = 10 * a.size := by
   unfold toomSqrBuffer
-  rw [size_appendFrom0, size_appendFrom0, size_sqrBuffer]
+  rw [size_appendFrom0, size_appendFrom0, size_sqrBufferWith]
   omega
 
 /-- `toomSqrBuffer a` holds `a` at offset `2n`. -/
 theorem toomSqrBuffer_operand (a : Array UInt64) :
     natOfWindow (toomSqrBuffer a) (2 * a.size) a.size = natOfLimbs a.toList := by
-  have hws := size_sqrBuffer a
+  have hws := size_sqrBufferWith (10 * a.size) a
   unfold toomSqrBuffer
   rw [natOfWindow_appendFrom_low _ _ _ _ (by rw [size_appendFrom0]; omega),
     natOfWindow_appendFrom_low _ _ _ _ (by omega)]
-  exact sqrBuffer_operand a
+  exact sqrBufferWith_operand _ a
 
 /-- **`sqrFastLimbs3` squares**, for all constants and any limb array. -/
 theorem natOfLimbs_sqrFastLimbs3 (top thr t3 : Nat) (a : Array UInt64) :
