@@ -141,7 +141,7 @@ theorem buildInlineEnvWith_valid (P : Program) (cyclic selfOnly : Src.NatSet) (c
   suffices ∀ (xs : List (FunId × Fun)) (acc : InlineEnv),
       (∀ p ∈ xs, P.fun? p.1 = some p.2) → ValidEnv P acc →
       ValidEnv P (xs.foldl (fun env (g, fd) =>
-        if allDistinct (fd.params.map (·.1)) && !hasRecJp fd.body then
+        if allDistinct (fd.params.map (·.1)) && !hasRecJp fd.body && !hasWrittenContract fd then
           let c := codeCost fd.body
           if !cyclic.contains g then
             let straight := isStraightLine fd.body
@@ -175,7 +175,7 @@ theorem buildInlineEnvWith_valid (P : Program) (cyclic selfOnly : Src.NatSet) (c
           · subst hEq; rw [Src.NatMap.get?_insert_self] at hGet; cases hGet
             simp only [Bool.and_eq_true, Bool.not_eq_true'] at hCond
             exact ⟨hMem (g, fd0) (List.mem_cons_self ..), Nat.le_refl _, Nat.le_refl _,
-              hCond.1, hCond.2, fun h => h, fun h => nomatch h⟩
+              hCond.1.1, hCond.1.2, fun h => h, fun h => nomatch h⟩
           · rw [Src.NatMap.get?_insert_ne _ _ hEq] at hGet; exact hAcc g ic hGet
         · exact hAcc
       · split
@@ -185,7 +185,7 @@ theorem buildInlineEnvWith_valid (P : Program) (cyclic selfOnly : Src.NatSet) (c
           · subst hEq; rw [Src.NatMap.get?_insert_self] at hGet; cases hGet
             simp only [Bool.and_eq_true, Bool.not_eq_true'] at hCond hSelf
             exact ⟨hMem (g, fd0) (List.mem_cons_self ..), Nat.le_refl _, Nat.le_refl _,
-              hCond.1, hCond.2, fun h => Bool.false_ne_true h |>.elim, fun _ => hSelf.1.1.1.1.1.2⟩
+              hCond.1.1, hCond.1.2, fun h => Bool.false_ne_true h |>.elim, fun _ => hSelf.1.1.1.1.1.2⟩
           · rw [Src.NatMap.get?_insert_ne _ _ hEq] at hGet; exact hAcc g ic hGet
         · exact hAcc
     · exact hAcc

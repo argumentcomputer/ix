@@ -277,13 +277,18 @@ def inlineAllowedFor (B : Budgets) (callerKey calleeKey : Key.GKey) : Bool :=
   !isNoInlineKey B.noInline calleeKey &&
   (!isNoInlineOrigin B.noInlineOrigins calleeKey || keyOrigin? callerKey == keyOrigin? calleeKey)
 
+/-- Whether `gd` directly carries a written `@borrowed` or `@unique` parameter/result contract. -/
+def hasDirectWrittenContract (gd : GDef) : Bool :=
+  gd.result.isUnique || gd.ps.any (fun m => m.isBorrowed || m.isUnique)
+
 /-- Expand `B.noInline` with every global key in `P` whose originating constant is in
-`B.noInlineOrigins` (for post-P8 helpers taking `noInline : List Key.GKey`). -/
+`B.noInlineOrigins` or which directly carries a written `@borrowed`/`@unique` contract
+(for post-P8 helpers taking `noInline : List Key.GKey`). -/
 def expandNoInline (B : Budgets) (P : Program) : List Key.GKey :=
-  if B.noInlineOrigins.toList.isEmpty then B.noInline
-  else
-    B.noInline ++ P.globalList.filterMap fun (_, gd) =>
-      if isNoInlineOrigin B.noInlineOrigins gd.key then some gd.key else none
+  let extra := P.globalList.filterMap fun (_, gd) =>
+    if isNoInlineOrigin B.noInlineOrigins gd.key || hasDirectWrittenContract gd then some gd.key
+    else none
+  if extra.isEmpty then B.noInline else B.noInline ++ extra
 
 /-- Count non-`tick` nodes of `todo`, stopping as soon as the count passes `cap`. -/
 def countNonTickUpTo (cap : Nat) : Nat → List Exp → Nat → Nat

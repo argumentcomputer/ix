@@ -187,14 +187,18 @@ def produceSource (cfg : Config) (inp : Input) : Except Err ProducedSource := do
   pure { table, tableDiags, tableStats, ann, src, checked
          wordHints := Src.Table.wordHints src adm.reached }
 
-/-- Collect all source `CId`s carrying non-default Ixon v5 `DefAsserts` so the ANF
-inline oracle never erases an assertion-annotated definition into a weaker caller. -/
+/-- Collect all source `CId`s carrying non-default Ixon v5 `DefAsserts` or written
+`@borrowed`/`@unique` parameter/result contracts so the ANF inline oracle never erases
+an annotated definition into a different caller. -/
 def assertedOrigins (rd : Src.KernelFront.Reading) (src : Src.Program) : Src.NatSet :=
-  Src.NatSet.ofList <|
+  let fromAsserts :=
     (rd.assertsMap src).toList.filterMap fun (c, a) =>
       if a == ({} : _root_.Ixon.DefAsserts) then none else some c
+  let fromContracts := (DefAsserts.writtenContractOrigins src).toList.map (·.1)
+  Src.NatSet.ofList (fromAsserts ++ fromContracts)
 
-/-- Merge `assertedOrigins` into `budgets.inline.noInlineOrigins`. -/
+/-- Merge `assertedOrigins` (both `DefAsserts` and written `@borrowed`/`@unique`
+contract origins) into `budgets.inline.noInlineOrigins`. -/
 def withAssertedNoInline (rd : Src.KernelFront.Reading) (src : Src.Program)
     (budgets : Anf.Pipeline.Budgets) : Anf.Pipeline.Budgets :=
   let origins := assertedOrigins rd src

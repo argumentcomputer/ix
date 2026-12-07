@@ -137,10 +137,89 @@ def lamReachable (L : Lam.Program) : Option (List Lam.GlobalId) :=
   let (queued0, todo0) := lamReachEnqueue L.roots .leaf []
   lamReachLoop L (L.size + L.globals.toList.length + 1) todo0 queued0 []
 
+/-- Whether an Ixon v5 `BinderMode` carries an enforced written contract
+(`@borrowed` or `@unique`). -/
+def hasWrittenBinder (m : Ixon.V3.BinderMode) : Bool :=
+  m.isBorrowed || m.isUnique
+
+/-- Whether source constant `c` carries any written `@borrowed`/`@unique`
+parameter contract or `@unique` result contract (`srcConstContracts` / `srcKeyResult`). -/
+def constHasWrittenContract (src : Src.Program) (c : CId) : Bool :=
+  (Own.Plain.srcKeyResult src (.const c [])).isUnique ||
+  (Own.Plain.srcConstContracts src c).any hasWrittenBinder
+
+/-- Collect all source `CId`s in `src.consts` carrying a written `@borrowed` or
+`@unique` parameter/result contract (`D17` structural, zero `HashMap`). -/
+def writtenContractOrigins (src : Src.Program) : NatSet :=
+  NatSet.ofList <|
+    src.consts.toList.filterMap fun (c, _) =>
+      if constHasWrittenContract src c then some c else none
+
+/-- Whether a pre-ANF `Lam.Term`'s leading λ-telescope carries a written `@borrowed`
+or `@unique` binder contract (`D17` structural). -/
+def lamLeadingHasWrittenContract : Lam.Term → Bool
+  | .lam _ c b => hasWrittenBinder c || lamLeadingHasWrittenContract b
+  | _ => false
+  termination_by structural t => t
+
+/-- Whether a pre-ANF `Lam.Global` directly carries a written `@borrowed`/`@unique`
+parameter or `@unique` result contract. -/
+def lamGlobalHasWrittenContract (gd : Lam.Global) : Bool :=
+  gd.result.isUnique || lamLeadingHasWrittenContract gd.body
+
+/-- Whether any global in `L` directly carries a written contract. -/
+def lamHasWrittenContracts (L : Lam.Program) : Bool :=
+  L.globals.toList.any fun (_, gd) => lamGlobalHasWrittenContract gd
+
+/-- Whether a `Lam.Global` is protected by a written contract (either directly on `gd`
+or via its non-`.lam` originating `Src.CId` in `writtenOrigins`). -/
+def lamGlobalProtectedWritten (writtenOrigins : NatSet) (gd : Lam.Global) : Bool :=
+  lamGlobalHasWrittenContract gd ||
+  match gd.key with
+  | .lam .. => false
+  | _ =>
+    match gkeyOrigin? gd.key with
+    | some c => writtenOrigins.contains c
+    | none => false
+
+/-- Whether an `Anf.GDef` directly carries a written `@borrowed`/`@unique`
+parameter or `@unique` result contract. -/
+def anfGlobalDirectWritten (gd : Anf.GDef) : Bool :=
+  gd.result.isUnique || gd.ps.any hasWrittenBinder
+
+/-- Whether an `Anf.GDef` is protected by a written contract (either directly on `gd`,
+including lifted `.lam` functions, or via its non-`.lam` originating `Src.CId` in
+`writtenOrigins`). -/
+def anfGlobalProtectedWritten (writtenOrigins : NatSet) (gd : Anf.GDef) : Bool :=
+  anfGlobalDirectWritten gd ||
+  match gd.key with
+  | .lam .. => false
+  | _ =>
+    match gkeyOrigin? gd.key with
+    | some c => writtenOrigins.contains c
+    | none => false
+
+/-- Whether inlining `calleeGd` into `callerKey` is forbidden to protect written
+`@borrowed`/`@unique` contracts:
+- a lifted `.lam` carrying its own written contract is never inlined (even same-origin);
+- any other global carrying a written contract (directly or via `writtenOrigins`) is
+  never inlined cross-origin (or when its origin is unknown). -/
+def writtenInlineForbidden (writtenOrigins : NatSet) (callerKey : Key.GKey)
+    (calleeGd : Anf.GDef) : Bool :=
+  match calleeGd.key with
+  | .lam .. => anfGlobalDirectWritten calleeGd
+  | _ =>
+    anfGlobalProtectedWritten writtenOrigins calleeGd &&
+      match gkeyOrigin? calleeGd.key with
+      | none => true
+      | some c => gkeyOrigin? callerKey != some c
+
 /-- Reject inlining any callee with non-default `DefAsserts` into a caller whose
-`DefAsserts` do not subsume the callee's (`D17` structural). -/
-def checkInlineRoundCallees (asserts : NatMap _root_.Ixon.DefAsserts) (P : Anf.Program)
-    (callerId : Anf.GlobalId) (callerA : _root_.Ixon.DefAsserts) :
+`DefAsserts` do not subsume the callee's, and reject any forbidden inlining of a
+callee carrying written `@borrowed`/`@unique` contracts (`D17` structural). -/
+def checkInlineRoundCallees (asserts : NatMap _root_.Ixon.DefAsserts)
+    (writtenOrigins : NatSet) (P : Anf.Program)
+    (callerId : Anf.GlobalId) (callerKey : Key.GKey) (callerA : _root_.Ixon.DefAsserts) :
     List Anf.GlobalId → Except Err Unit
   | [] => pure ()
   | calleeId :: rest => do
@@ -150,50 +229,59 @@ def checkInlineRoundCallees (asserts : NatMap _root_.Ixon.DefAsserts) (P : Anf.P
       if calleeA != ({} : _root_.Ixon.DefAsserts) && !assertsLe calleeA callerA then
         throw { stage := .rt, code := "assert.inline",
                 message := s!"inline global {calleeId} into {callerId}: callee assertions are not subsumed by caller" }
+      if writtenInlineForbidden writtenOrigins callerKey gd then
+        throw { stage := .cert, code := "assert.contract.written",
+                message := s!"inline global {calleeId} into {callerId}: cannot inline global carrying written @borrowed/@unique contract" }
     | none => pure ()
-    checkInlineRoundCallees asserts P callerId callerA rest
+    checkInlineRoundCallees asserts writtenOrigins P callerId callerKey callerA rest
 
-def checkInlineRound (asserts : NatMap _root_.Ixon.DefAsserts) (P : Anf.Program) :
+def checkInlineRound (asserts : NatMap _root_.Ixon.DefAsserts)
+    (writtenOrigins : NatSet) (P : Anf.Program) :
     Anf.Inline.Round → Except Err Unit
   | [] => pure ()
   | (callerId, callees) :: rest => do
     match P.global? callerId with
-    | some gd => checkInlineRoundCallees asserts P callerId (keyAsserts asserts gd.key) callees
+    | some gd =>
+      checkInlineRoundCallees asserts writtenOrigins P callerId gd.key (keyAsserts asserts gd.key) callees
     | none => pure ()
-    checkInlineRound asserts P rest
+    checkInlineRound asserts writtenOrigins P rest
 
-def checkMidSteps (asserts : NatMap _root_.Ixon.DefAsserts) (p : Anf.Shrink.Params) :
+def checkMidSteps (asserts : NatMap _root_.Ixon.DefAsserts)
+    (writtenOrigins : NatSet) (p : Anf.Shrink.Params) :
     List Anf.Pipeline.Step → Anf.Program → Except Err Anf.Program
   | [], P => pure P
   | s :: rest, P => do
     match s with
-    | .inline r => checkInlineRound asserts P r
+    | .inline r => checkInlineRound asserts writtenOrigins P r
     | _ => pure ()
     let P' ← (s.run p P).mapError fun msg =>
       { stage := .anf, code := "anf.replay", message := msg }
-    checkMidSteps asserts p rest P'
+    checkMidSteps asserts writtenOrigins p rest P'
 
-def checkPostSteps (asserts : NatMap _root_.Ixon.DefAsserts) (p : Anf.Shrink.Params) :
+def checkPostSteps (asserts : NatMap _root_.Ixon.DefAsserts)
+    (writtenOrigins : NatSet) (p : Anf.Shrink.Params) :
     List Anf.Pipeline.PostStep → Anf.Program → Except Err Unit
   | [], _ => pure ()
   | s :: rest, P => do
     match s with
-    | .inline r => checkInlineRound asserts P r
+    | .inline r => checkInlineRound asserts writtenOrigins P r
     | _ => pure ()
     let P' ← (s.run p P).mapError fun msg =>
       { stage := .anf, code := "anf.replay", message := msg }
-    checkPostSteps asserts p rest P'
+    checkPostSteps asserts writtenOrigins p rest P'
 
-/-- Trusted middle-end check: when `asserts` is non-empty, verify that no `Step.inline`
-or `PostStep.inline` inlines a callee carrying `DefAsserts` into a caller whose `DefAsserts`
-do not subsume the callee's. `O(1)` no-op when `asserts` is empty. -/
+/-- Trusted middle-end check: whenever `asserts` is non-empty or any source constant /
+pre-ANF global carries written `@borrowed`/`@unique` contracts, verify that no
+`Step.inline` or `PostStep.inline` inlines a callee carrying `DefAsserts` into a weaker
+caller or performs a forbidden inline of a written-contract callee. -/
 def checkMidNoUnsafeInline (asserts : NatMap _root_.Ixon.DefAsserts)
     (src : Src.Program) (lam : Lam.Program) (mid : Anf.Pipeline.Cert) : Except Err Unit := do
-  if asserts.toList.isEmpty then
+  let writtenOrigins := writtenContractOrigins src
+  if asserts.toList.isEmpty && writtenOrigins.toList.isEmpty && !lamHasWrittenContracts lam then
     return ()
   let P0 ← (Anf.Pipeline.checkLamNodes lam >>= Anf.convert >>= Anf.Pipeline.checkGlobalNodes).mapError
     fun msg => { stage := .anf, code := "anf.replay", message := msg }
-  let P1 ← checkMidSteps asserts mid.shrink mid.steps P0
+  let P1 ← checkMidSteps asserts writtenOrigins mid.shrink mid.steps P0
   match declaredCounts src with
   | none => throw { stage := .anf, code := "anf.entry", message := "a root has no declaration" }
   | some decl =>
@@ -208,7 +296,7 @@ def checkMidNoUnsafeInline (asserts : NatMap _root_.Ixon.DefAsserts)
         match mid.post with
         | some c => if E.size == c.baseSize then c else producePost E.size Q8
         | none => producePost E.size Q8
-      checkPostSteps asserts pc.shrink pc.steps Q8
+      checkPostSteps asserts writtenOrigins pc.shrink pc.steps Q8
 
 /-! ## LIR call-graph extraction & transitive reachability -/
 
@@ -531,6 +619,10 @@ structure CheckCtx where
   contracts fail-closed against empty verified signatures `(.leaf, .leaf)` — refusing
   uncertified zero-RC / immortal certificates whenever written contracts are present. -/
   writtenFir : Option Fir.Program := none
+  /-- Source `CId`s carrying written `@borrowed`/`@unique` parameter/result contracts,
+  checked by `checkPreAnfAsserts` so annotated helpers cannot be erased or `.trap`-stubbed
+  before `Cfg` (even when `asserts` is empty). -/
+  writtenOrigins : NatSet := .leaf
 
 /-- The Cfg program the `@[no_rc]`/`@[no_alloc]` checks read. -/
 def CheckCtx.rcCfg (ctx : CheckCtx) : Cfg.Program := ctx.countCfg.getD ctx.cfg
@@ -650,12 +742,13 @@ def cfgFunIsTrapStub (cfgSize : Nat) (fd : Cfg.Fun) : Bool :=
   | _ => false
 
 /-- Verify that every pre-ANF reachable `Lam.Global` carrying non-default `DefAsserts`
-still has at least one non-stub surviving `Cfg.Fun` in `ctx.cfg.funList` (and no
-`.trap`-stubbed function) with the same originating `Src.CId` whenever the source body
-is not inherently `.trap`. Fails closed (`assert.erased`) if an annotated definition
-disappeared or was stubbed by `FirOpt`/`SmallInline` before `Cfg`. -/
+or written `@borrowed`/`@unique` contracts still has at least one non-stub surviving
+`Cfg.Fun` in `ctx.cfg.funList` (and no `.trap`-stubbed function) with the same
+originating `Src.CId` whenever the source body is not inherently `.trap`. Fails closed
+(`assert.contract.written` / `assert.erased`) if an annotated definition disappeared or
+was stubbed by ANF inlining/pruning or `FirOpt`/`SmallInline` before `Cfg`. -/
 def checkPreAnfLoop (L : Lam.Program) (asserts : NatMap _root_.Ixon.DefAsserts)
-    (surviving stubbed : NatSet) : List Lam.GlobalId → Except Err Unit
+    (writtenOrigins surviving stubbed : NatSet) : List Lam.GlobalId → Except Err Unit
   | [] => pure ()
   | g :: rest => do
     match L.global? g with
@@ -663,21 +756,27 @@ def checkPreAnfLoop (L : Lam.Program) (asserts : NatMap _root_.Ixon.DefAsserts)
       match gkeyOrigin? gd.key with
       | some c =>
         let a := (asserts.get? c).getD {}
-        if a != ({} : _root_.Ixon.DefAsserts) && !lamBodyIsTrap gd.body &&
+        let hasAssert := a != ({} : _root_.Ixon.DefAsserts)
+        let hasWritten := lamGlobalProtectedWritten writtenOrigins gd
+        if (hasAssert || hasWritten) && !lamBodyIsTrap gd.body &&
             (!surviving.contains c || stubbed.contains c) then
-          throw { stage := .rt, code := "assert.erased",
-                  message := s!"constant {c}: definition carrying assertions was erased or stubbed before Cfg" }
+          if hasWritten && !hasAssert then
+            throw { stage := .cert, code := "assert.contract.written",
+                    message := s!"constant {c}: definition carrying written @borrowed/@unique contract was erased or stubbed before Cfg" }
+          else
+            throw { stage := .rt, code := "assert.erased",
+                    message := s!"constant {c}: definition carrying assertions was erased or stubbed before Cfg" }
       | none => pure ()
     | none => pure ()
-    checkPreAnfLoop L asserts surviving stubbed rest
+    checkPreAnfLoop L asserts writtenOrigins surviving stubbed rest
 
 def checkPreAnfAsserts (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) :
     Except Err Unit := do
-  if asserts.toList.isEmpty then
-    return ()
   match ctx.lam with
   | none => pure ()
   | some L =>
+    if asserts.toList.isEmpty && ctx.writtenOrigins.toList.isEmpty && !lamHasWrittenContracts L then
+      return ()
     let some reach := lamReachable L
       | throw { stage := .rt, code := "assert.reach",
                 message := "pre-ANF call-graph reachability failed" }
@@ -688,7 +787,7 @@ def checkPreAnfAsserts (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts
           if cfgFunIsTrapStub ctx.cfg.size fd then (surv, NatSet.insert stub c)
           else (NatSet.insert surv c, stub)
         | none => (surv, stub)) (.leaf, .leaf)
-    checkPreAnfLoop L asserts surviving stubbed reach
+    checkPreAnfLoop L asserts ctx.writtenOrigins surviving stubbed reach
 
 /-- Enforce decoded Ixon v5 `DefAsserts` and (on plain-RC routes carrying `ctx.rcOwn`)
 written `@borrowed`/`@unique` contracts (`Own.Plain.writtenHonouredE`, DO-25) over a
@@ -721,7 +820,8 @@ def ctxOfArtifact (art : Recheck.Artifact)
     lir := art.lowered.program
     frames := frames?.getD (Xv.Stacking.produce art.xl)
     lam := some art.lam
-    writtenFir := some (Own.Plain.enrichWrittenContractsFrom art.src art.anf art.fir) }
+    writtenFir := some (Own.Plain.enrichWrittenContractsFrom art.src art.anf art.fir)
+    writtenOrigins := writtenContractOrigins art.src }
 
 /-- Whether an array operation wrapper performs reference counting or heap allocation
 (all ops except pure read-only `empty`, `size`, and `get`; the representation primitives of `Nat`
@@ -965,7 +1065,8 @@ def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
     rcOwn := some {
       fir := Own.Plain.enrichWrittenContractsFrom front.src front.anf front.fir
       own := front.own
-      dynRcProcs := dynRcProcIds front } }
+      dynRcProcs := dynRcProcIds front }
+    writtenOrigins := writtenContractOrigins front.src }
 
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
 frame layouts (identifying all RC, allocation, and array/reuse runtime
@@ -1392,5 +1493,93 @@ theorem checkFunAsserts_noAlloc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _roo
     cases hna : checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach with
     | false => simp [hna] at h
     | true => exact checkNoAlloc_sound hna
+
+/-- **Soundness of `checkInlineRoundCallees` for written contracts**: acceptance guarantees
+that no callee in `callees` triggers `writtenInlineForbidden` (neither cross-origin inlining
+of a written-contract global nor any inlining of a lifted `.lam` carrying written contracts). -/
+theorem checkInlineRoundCallees_no_written_inline
+    {asserts : NatMap _root_.Ixon.DefAsserts} {writtenOrigins : NatSet} {P : Anf.Program}
+    {callerId : Anf.GlobalId} {callerKey : Key.GKey} {callerA : _root_.Ixon.DefAsserts}
+    {callees : List Anf.GlobalId}
+    (h : checkInlineRoundCallees asserts writtenOrigins P callerId callerKey callerA callees = .ok ()) :
+    ∀ calleeId ∈ callees, ∀ gd, P.global? calleeId = some gd →
+      writtenInlineForbidden writtenOrigins callerKey gd = false := by
+  induction callees with
+  | nil =>
+    intro _ hmem
+    cases hmem
+  | cons cid rest ih =>
+    unfold checkInlineRoundCallees at h
+    simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+    intro x hx gd hgd
+    cases hpg : P.global? cid with
+    | none =>
+      simp only [hpg] at h
+      rcases List.mem_cons.mp hx with rfl | hrest
+      · rw [hpg] at hgd; cases hgd
+      · exact ih h x hrest gd hgd
+    | some cgd =>
+      simp only [hpg] at h
+      split at h
+      · cases h
+      · split at h
+        · cases h
+        · rename_i hnw
+          rcases List.mem_cons.mp hx with rfl | hrest
+          · rw [hpg] at hgd; cases hgd
+            cases hwf : writtenInlineForbidden writtenOrigins callerKey gd with
+            | false => rfl
+            | true => exact absurd hwf hnw
+          · exact ih h x hrest gd hgd
+
+/-- **Soundness of `checkPreAnfLoop` for written contracts**: acceptance guarantees that
+every pre-ANF reachable global carrying a written contract (and not inherently `.trap`)
+survives in `Cfg` without being erased or `.trap`-stubbed. -/
+theorem checkPreAnfLoop_written_survives
+    {L : Lam.Program} {asserts : NatMap _root_.Ixon.DefAsserts}
+    {writtenOrigins surviving stubbed : NatSet} {reach : List Lam.GlobalId}
+    (h : checkPreAnfLoop L asserts writtenOrigins surviving stubbed reach = .ok ()) :
+    ∀ g ∈ reach, ∀ gd, L.global? g = some gd → ∀ c, gkeyOrigin? gd.key = some c →
+      lamGlobalProtectedWritten writtenOrigins gd = true →
+      lamBodyIsTrap gd.body = false →
+      surviving.contains c = true ∧ stubbed.contains c = false := by
+  induction reach with
+  | nil =>
+    intro _ hmem
+    cases hmem
+  | cons g0 rest ih =>
+    unfold checkPreAnfLoop at h
+    simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+    intro g hg gd hgd c hc hw hnt
+    cases hlg : L.global? g0 with
+    | none =>
+      simp only [hlg] at h
+      rcases List.mem_cons.mp hg with rfl | hrest
+      · rw [hlg] at hgd; cases hgd
+      · exact ih h g hrest gd hgd c hc hw hnt
+    | some gd0 =>
+      simp only [hlg] at h
+      cases ho : gkeyOrigin? gd0.key with
+      | none =>
+        simp only [ho] at h
+        rcases List.mem_cons.mp hg with rfl | hrest
+        · rw [hlg] at hgd; cases hgd; rw [ho] at hc; cases hc
+        · exact ih h g hrest gd hgd c hc hw hnt
+      | some c0 =>
+        simp only [ho] at h
+        split at h
+        · split at h <;> cases h
+        · rename_i hok
+          rcases List.mem_cons.mp hg with rfl | hrest
+          · rw [hlg] at hgd; cases hgd; rw [ho] at hc; cases hc
+            have hcond : ((surviving.contains c == false) || stubbed.contains c) = false := by
+              cases hs : surviving.contains c <;> cases hst : stubbed.contains c
+              · exfalso; exact hok (by simp [hw, hnt, hs, hst])
+              · exfalso; exact hok (by simp [hw, hnt, hs, hst])
+              · simp
+              · exfalso; exact hok (by simp [hw, hnt, hs, hst])
+            cases hs : surviving.contains c <;> cases hst : stubbed.contains c <;>
+              simp [hs, hst] at hcond ⊢
+          · exact ih h g hrest gd hgd c hc hw hnt
 
 end IxCC.Recheck.DefAsserts

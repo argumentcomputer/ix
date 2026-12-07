@@ -254,10 +254,16 @@ structure InlineCallee where
 
 abbrev InlineEnv := Src.NatMap InlineCallee
 
+/-- Whether `fd` carries a written `@borrowed` or `@unique` parameter/result contract;
+such helpers are kept out of FIR small-inlining so their contracts remain intact for
+verifier enforcement (`Own.Plain.writtenHonouredE` and `DefAsserts.checkPreAnfAsserts`). -/
+def hasWrittenContract (fd : Fun) : Bool :=
+  fd.result.isUnique || fd.contracts.any (fun c => c.isBorrowed || c.isUnique)
+
 def buildInlineEnvWith (P : Program) (cyclic selfOnly : Src.NatSet) (counts : Src.NatMap Nat) : InlineEnv :=
   let exportsSet := Src.NatSet.ofList P.exports
   P.funList.foldl (fun env (g, fd) =>
-    if allDistinct (fd.params.map (·.1)) && !hasRecJp fd.body then
+    if allDistinct (fd.params.map (·.1)) && !hasRecJp fd.body && !hasWrittenContract fd then
       let c := codeCost fd.body
       if !cyclic.contains g then
         let straight := isStraightLine fd.body

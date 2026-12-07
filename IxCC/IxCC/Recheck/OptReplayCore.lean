@@ -648,13 +648,16 @@ def checkOptWithReading (rd : Src.KernelFront.Reading) (art : OptArtifact)
   let asserts := rd.assertsMap art.front.src
   DefAsserts.checkMidNoUnsafeInline asserts art.front.src art.front.lam cert.base.mid
   let wFir := Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir
+  let wOrigins := DefAsserts.writtenContractOrigins art.front.src
   let preCtx : DefAsserts.CheckCtx :=
     { cfg := art.front.cfg, lir := art.front.lowered.program,
-      frames := cert.base.frames, lam := some art.front.lam, writtenFir := some wFir }
+      frames := cert.base.frames, lam := some art.front.lam,
+      writtenFir := some wFir, writtenOrigins := wOrigins }
   DefAsserts.check preCtx asserts none
   let postCtx : DefAsserts.CheckCtx :=
     { cfg := art.front.cfg, lir := art.optLir,
-      frames := cert.base.frames, lam := some art.front.lam, writtenFir := some wFir }
+      frames := cert.base.frames, lam := some art.front.lam,
+      writtenFir := some wFir, writtenOrigins := wOrigins }
   DefAsserts.check postCtx asserts witness?
 
 /-- **Verifier-side zero-RC written-contract guarantee for `OptReplay.checkOptWithReading`**:
@@ -677,7 +680,8 @@ theorem checkOptWithReading_writtenHonoured_zeroRc {rd : Src.KernelFront.Reading
     cases hp : DefAsserts.check
         { cfg := art.front.cfg, lir := art.front.lowered.program,
           frames := cert.base.frames, lam := some art.front.lam,
-          writtenFir := some (Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir) }
+          writtenFir := some (Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir),
+          writtenOrigins := DefAsserts.writtenContractOrigins art.front.src }
         (rd.assertsMap art.front.src) none with
     | error e => simp [hp] at h
     | ok u2 =>

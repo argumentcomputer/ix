@@ -8,6 +8,7 @@ import IxCC.Cfg.Rc.Proof.Deep.ControlSteps
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.Rc.RawReplay
 import IxCC.Recheck.OptReplayCore
+import IxCC.Recheck.BigNatReplayCore
 import IxCC.Recheck.Proof.DefAssertsNoRc
 
 /-! # Ownership Contracts (O1), Deep Uniqueness & Semantic `@[no_rc]` Tests (O2, A1–A4)
@@ -1577,5 +1578,262 @@ private def unboxedPiProg : Fir.Program :=
     srcKeyContracts piOnlyContractSrc worker.key == [.many, .many, .many, .unique] &&
     Recheck.DefAsserts.gkeyOrigin? worker.key == some 975
   | none => false
+
+/-! ## Checkpoint 3 P1: ANF `cert.mid` Inline/Prune Protection for Written Contracts -/
+
+/-- info: 'IxCC.Recheck.DefAsserts.checkInlineRoundCallees_no_written_inline' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkInlineRoundCallees_no_written_inline
+
+/-- info: 'IxCC.Recheck.DefAsserts.checkPreAnfLoop_written_survives' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkPreAnfLoop_written_survives
+
+-- Hostile forged-cert P1 test:
+-- Source program with root `entry` (CId 990) calling non-recursive helper `f` (CId 991)
+-- carrying a violated `@unique` contract (`def f (@unique x : Pair) : Pair := Pair.mk x x`)
+-- and empty `DefAsserts` (`emptyReading`).
+-- A forged cert with `cert.mid.steps := [.inline [(0, [1])]]` inlines `f` into `entry` and
+-- prunes `f` so surviving `anf`/`fir` have only `entry` (size 1).
+-- Verifier MUST reject fail-closed with `code == "assert.contract.written"` across all routes!
+private def mkSimpleConstEntry (ty val : Src.Term) : Src.ConstEntry :=
+  { ref := default, addr := default, decl := .defn .defn .safe 0 ty val }
+
+private def midBypassSrc : Src.Program :=
+  let entryTy : Src.Term := .pi {} (.sort .zero) (.sort .zero)
+  let entryVal : Src.Term := .lam {} (.sort .zero) (.var 0)
+  let badTy : Src.Term := .pi { mode := Ixon.V3.AllMode.unique } (.sort .zero) (.sort .zero)
+  let badVal : Src.Term := .lam { mode := Ixon.V3.AllMode.unique } (.sort .zero) (.var 0)
+  let cs := (Src.NatMap.insert .leaf 990 (mkSimpleConstEntry entryTy entryVal)).insert
+    991 (mkSimpleConstEntry badTy badVal)
+  { (default : Src.Program) with consts := cs, roots := [(default, 990)] }
+
+private def midBypassLam : Lam.Program :=
+  -- g0: entry (x) := let p := state(x, 1) in let r := f p in state(r, p)
+  let entryG : Lam.Global :=
+    { key := .const 990 []
+      result := .shared
+      body :=
+        .lam .strict .many
+          (.letE (.value .many) (.con stateKey [.var 0, .lit (.nat 1)])
+            (.letE (.value .many) (.app (.glob 1) (.var 0) .strict)
+              (.con stateKey [.var 0, .var 1]))) }
+  -- g1: f (@unique x) := state(x, x)  -- VIOLATES @unique!
+  let badG : Lam.Global :=
+    { key := .const 991 []
+      result := .shared
+      body := .lam .strict .unique (.con stateKey [.var 0, .var 0]) }
+  { globals := Src.NatMap.ofDense [entryG, badG]
+    size := 2, roots := [0], ctors := commonCtors, known := commonKnown }
+
+private def forgedInlineMid : Anf.Pipeline.Cert :=
+  { steps := [.inline [(0, [1])]] }
+
+-- Confirm the attack actually erases `f` in raw ANF/FIR if unchecked:
+private def forgedInlinedAnf? : Option Anf.Program :=
+  (Anf.Pipeline.run forgedInlineMid midBypassLam).toOption
+
+#guard match forgedInlinedAnf? with
+  | some anf =>
+    anf.size == 1 &&
+    match Fir.lower anf with
+    | .ok fir =>
+      fir.size == 1 &&
+      (writtenHonouredE (enrichWrittenContractsFrom midBypassSrc anf fir) .leaf .leaf).isOk
+    | .error _ => false
+  | none => false
+
+-- Build forged artifacts (zero-RC `ixcc/cert/1`, opt `ixcc/opt-cert/1`, bignat `ixcc/bignat-cert/1`,
+-- and plain-RC `ixcc/rc-cert/2`) from the inlined/pruned `forgedInlinedAnf?`:
+private def mkMidForgedZeroArtifact? : Option Recheck.Artifact :=
+  match forgedInlinedAnf? with
+  | none => none
+  | some anf =>
+    match Fir.lower anf with
+    | .error _ => none
+    | .ok fir =>
+      let own := Own.immortal fir
+      let cfg := Cfg.lower own
+      match Rt.lower { names := ["entry"] } cfg with
+      | .error _ => none
+      | .ok lowered =>
+        match Backend.compile lowered.program (lowered.config (.ixir1Policy default 1 1)) with
+        | .error _ => none
+        | .ok backend =>
+          some {
+            src := midBypassSrc, checked := default, lam := midBypassLam, anf,
+            fir, own, cfg, lowered,
+            xv := { funcs := #[], main := 0 },
+            xl := { funcs := #[], main := 0 },
+            backend, roots := [] }
+
+private def mkMidForgedOptArtifact? : Option Recheck.OptReplay.OptArtifact :=
+  match mkMidForgedZeroArtifact? with
+  | none => none
+  | some a =>
+    let optLir := Lir.Opt.run a.lowered.program
+    match Backend.compile optLir (a.lowered.config (.ixir1Policy default 1 Recheck.optPassPolicy)) with
+    | .error _ => none
+    | .ok backend =>
+      some {
+        front := {
+          src := a.src, checked := a.checked, lam := a.lam, anf := a.anf,
+          fir := a.fir, own := a.own, cfg := a.cfg, lowered := a.lowered },
+        optLir,
+        xv := { funcs := #[], main := 0 },
+        xl := { funcs := #[], main := 0 },
+        backend, roots := [] }
+
+private def mkMidForgedBigNatArtifact? : Option Recheck.BigNatReplay.BigNatArtifact :=
+  match mkMidForgedZeroArtifact? with
+  | none => none
+  | some a =>
+    some {
+      front := {
+        src := a.src, checked := a.checked, lam := a.lam, info := default, anf := a.anf,
+        fir := a.fir, own := a.own, cfg := a.cfg,
+        lowered0 := a.lowered, lowered := a.lowered },
+      finalLir := a.lowered.program,
+      xv := { funcs := #[], main := 0 },
+      xl := { funcs := #[], main := 0 },
+      backend := a.backend, roots := [] }
+
+-- (1) Direct `checkMidNoUnsafeInline` rejects the forged inline step with empty `asserts`!
+#guard match Recheck.DefAsserts.checkMidNoUnsafeInline .leaf midBypassSrc midBypassLam forgedInlineMid with
+  | .error e => e.code == "assert.contract.written"
+  | .ok () => false
+
+-- (2) `checkArtifact` (via `checkPreAnfAsserts`, even WITHOUT `cert.mid`) AND `checkWithReading`
+-- (`ixcc/cert/1`) both reject fail-closed with `code == "assert.contract.written"`!
+#guard match mkMidForgedZeroArtifact? with
+  | some art =>
+    let cert : Recheck.Cert := { mid := forgedInlineMid }
+    match Recheck.DefAsserts.checkArtifact .leaf art (some []),
+          Recheck.DefAsserts.checkWithReading emptyReading art cert with
+    | .error e1, .error e2 =>
+      e1.code == "assert.contract.written" && e2.code == "assert.contract.written"
+    | _, _ => false
+  | none => false
+
+-- (3) `OptReplay.checkOptWithReading` (`ixcc/opt-cert/1`) rejects BOTH with `forgedInlineMid`
+-- AND even if `cert.mid` were empty (via `checkPreAnfAsserts`)!
+#guard match mkMidForgedOptArtifact? with
+  | some art =>
+    match Recheck.OptReplay.checkOptWithReading emptyReading art
+            { base := { mid := forgedInlineMid }, optLir := art.optLir },
+          Recheck.OptReplay.checkOptWithReading emptyReading art
+            { base := default, optLir := art.optLir } with
+    | .error e1, .error e2 =>
+      e1.code == "assert.contract.written" && e2.code == "assert.contract.written"
+    | _, _ => false
+  | none => false
+
+-- (4) `BigNatReplay.checkBigNatWithReading` (`ixcc/bignat-cert/1`) rejects BOTH with `forgedInlineMid`
+-- AND even if `cert.mid` were empty (via `checkPreAnfAsserts`)!
+#guard match mkMidForgedBigNatArtifact? with
+  | some art =>
+    let mkCert (m : Anf.Pipeline.Cert) : Recheck.BigNatReplay.BigNatReplayCert :=
+      { base := { mid := m }, lib := none, optLir := none, optPlan := none }
+    match Recheck.BigNatReplay.checkBigNatWithReading emptyReading art (mkCert forgedInlineMid),
+          Recheck.BigNatReplay.checkBigNatWithReading emptyReading art (mkCert default) with
+    | .error e1, .error e2 =>
+      e1.code == "assert.contract.written" && e2.code == "assert.contract.written"
+    | _, _ => false
+  | none => false
+
+-- (5) Plain-RC route (`DefAsserts.check` with `lam := some midBypassLam` on the inlined/pruned FIR)
+-- rejects fail-closed via `checkPreAnfAsserts` with `code == "assert.contract.written"`!
+#guard match forgedInlinedAnf? with
+  | some anf =>
+    match Fir.lower anf with
+    | .ok fir =>
+      match buildLiveRcCtxs fir false with
+      | some (preCtx, _) =>
+        let ctx : Recheck.DefAsserts.CheckCtx :=
+          { preCtx with
+            lam := some midBypassLam
+            writtenOrigins := Recheck.DefAsserts.writtenContractOrigins midBypassSrc }
+        match Recheck.DefAsserts.check ctx .leaf none with
+        | .error e => e.code == "assert.contract.written"
+        | .ok () => false
+      | none => false
+    | .error _ => false
+  | none => false
+
+-- (6) Producer guard (`Recheck.withAssertedNoInline`) puts `991` into `noInlineOrigins` even when
+-- `asserts` is empty, so honest `Anf.Pipeline.produce` NEVER inlines/prunes `f`!
+#guard (Recheck.withAssertedNoInline emptyReading midBypassSrc {}).inline.noInlineOrigins.contains 991 == true
+#guard match Anf.Pipeline.produce (Recheck.withAssertedNoInline emptyReading midBypassSrc {}) midBypassLam with
+  | .ok tr =>
+    match Anf.Pipeline.run tr.cert midBypassLam with
+    | .ok anf => anf.size == 2
+    | .error _ => false
+  | .error _ => false
+
+-- Positive control: valid helper `bump (@unique s : Pair) : @unique Pair := state(s.0 + 1, s.1)`
+-- with empty `asserts` (`emptyReading`) survives `Anf.Pipeline.produce (withAssertedNoInline ...)`,
+-- survives `Own.Plain.FirOpt.runRaw` (`SmallInline` does NOT inline/stub it), AND passes BOTH
+-- `DefAsserts.checkMidNoUnsafeInline` AND plain-RC `DefAsserts.check`!
+private def validMidSrc : Src.Program :=
+  let entryTy : Src.Term := .pi {} (.sort .zero) (.sort .zero)
+  let entryVal : Src.Term := .lam {} (.sort .zero) (.var 0)
+  let bumpTy : Src.Term :=
+    .pi { mode := { input := .unique, result := .unique } } (.sort .zero) (.sort .zero)
+  let bumpVal : Src.Term := .lam { mode := Ixon.V3.AllMode.unique } (.sort .zero) (.var 0)
+  let cs := (Src.NatMap.insert .leaf 992 (mkSimpleConstEntry entryTy entryVal)).insert
+    993 (mkSimpleConstEntry bumpTy bumpVal)
+  { (default : Src.Program) with consts := cs, roots := [(default, 992)] }
+
+private def validMidLam : Lam.Program :=
+  -- g0: entry (x) := let p := state(x, 5) in let p' := bump p in proj stateKey 0 p'
+  let entryG : Lam.Global :=
+    { key := .const 992 []
+      result := .shared
+      body :=
+        .lam .strict .many
+          (.letE (.value .many) (.con stateKey [.var 0, .lit (.nat 5)])
+            (.letE (.value .many) (.app (.glob 1) (.var 0) .strict)
+              (.proj stateKey 0 (.var 0)))) }
+  -- g1: bump (@unique s) : @unique Pair := case s of stateKey (a, b) => state(a + 1, b)
+  let bumpG : Lam.Global :=
+    { key := .const 993 []
+      result := .unique
+      body :=
+        .lam .strict .unique
+          (.case (.var 0)
+            [ .mk stateKey 2
+                (.con stateKey [.prim .natAdd [.var 1, .lit (.nat 1)], .var 0]) ]
+            none) }
+  { globals := Src.NatMap.ofDense [entryG, bumpG]
+    size := 2, roots := [0], ctors := commonCtors, known := commonKnown }
+
+private def validMidPositiveOk : Bool :=
+  let budgets := Recheck.withAssertedNoInline emptyReading validMidSrc {}
+  match Anf.Pipeline.produce budgets validMidLam with
+  | .error _ => false
+  | .ok tr =>
+    if !(Recheck.DefAsserts.checkMidNoUnsafeInline .leaf validMidSrc validMidLam tr.cert).isOk then false
+    else
+      match Anf.Pipeline.run tr.cert validMidLam with
+      | .error _ => false
+      | .ok anf =>
+        if anf.size != 2 then false
+        else
+          match Fir.lower anf with
+          | .error _ => false
+          | .ok rawFir =>
+            let optRawFir := Own.Plain.FirOpt.runRaw rawFir
+            let optFir := plainLowerFir optRawFir
+            let enrichedFir := enrichWrittenContractsFrom validMidSrc anf optFir
+            match buildLiveRcCtxs enrichedFir false with
+            | none => false
+            | some (preCtx, postCtx) =>
+              let wOrigins := Recheck.DefAsserts.writtenContractOrigins validMidSrc
+              let preCtx' : Recheck.DefAsserts.CheckCtx :=
+                { preCtx with lam := some validMidLam, writtenOrigins := wOrigins }
+              let postCtx' : Recheck.DefAsserts.CheckCtx :=
+                { postCtx with lam := some validMidLam, writtenOrigins := wOrigins }
+              (Recheck.DefAsserts.check preCtx' .leaf none).isOk &&
+              (Recheck.DefAsserts.check postCtx' .leaf none).isOk
+
+#guard validMidPositiveOk == true
 
 end IxCCTests.Own.Plain.ContractTests
