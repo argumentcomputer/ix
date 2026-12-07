@@ -8,7 +8,9 @@ hiding keys, `Profile.zkKeyChecksSingleImported`, on the outer key bytes and the
 fixed traces from the Rust shrinker, under the hiding profile of the outer FRI preset. The checker
 recomputes the hiding root of the traces (`KeygenZk.fixedRootZk`) and requires the key to commit
 to it, so only the traces the key commits to pass; their content is the Rust shrinker's.
-`outerKeyChecks` is the key check `ix verify` runs on every outer key, transparent or hiding. -/
+`outerKeyChecks` is the live-`fixed` key check `ix verify` runs on outer keys when fixed-trace
+bytes are supplied; when `fixed` is empty for a pinned `LeanTiling2V1` outer VK, `ix verify` runs
+`OuterCompact.outerKeyChecksPinnedVk` instead. -/
 
 set_option autoImplicit false
 

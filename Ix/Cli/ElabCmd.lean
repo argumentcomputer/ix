@@ -1,23 +1,20 @@
-/-
-  `ix elab`: pure, deterministic frontend elaboration & `ElabClaim` CLI command.
-
-  Parses and elaborates a `.ix` source file using `Ix.Frontend` (pure parser,
-  Tarjan SCC scheduler, elaborator, canonicalizer, and Ixon v5 / `E12-lite`
-  compiler), emitting:
-  - canonical `Ixon.ElabClaim` (`0xE8 0x0B | 04 03`) bytes (`--claim-out`),
-  - compiled `.ixe` environment bytes (`--out`),
-  - canonical `Stx` wire stream (`--stx-out`),
-  and/or fail-closed verifying an existing `ElabClaim` against `<source.ix>`
-  (`--verify-claim`) across all four commitment kinds (`parseOnly`, `alphaEnv`,
-  `ixonEnv`, `singleConst`).
-
-  Additive CLI module (no edits to `Main.lean` required until final CLI wiring).
--/
 module
 public import Cli
 public import Ix.Frontend
 public import Ix.Frontend.Circuit.Entry
 public import Ix.Frontend.Circuit.IxonLite
+
+/-! # `ix elab`: Deterministic Frontend Elaboration & `ElabClaim` CLI
+
+Parses and elaborates a `.ix` source file using `Ix.Frontend` (pure parser,
+Tarjan SCC scheduler, elaborator, canonicalizer, and Ixon v5 / `E12-lite`
+compiler), emitting:
+- canonical `Ixon.ElabClaim` (`0xE8 0x0B | 04 03`) bytes (`--claim-out`),
+- compiled `.ixe` environment bytes (`--out`),
+- canonical `Stx` wire stream (`--stx-out`),
+and/or fail-closed verifying an existing `ElabClaim` against `<source.ix>`
+(`--verify-claim`) across all four commitment kinds (`parseOnly`, `alphaEnv`,
+`ixonEnv`, `singleConst`). -/
 
 public section
 

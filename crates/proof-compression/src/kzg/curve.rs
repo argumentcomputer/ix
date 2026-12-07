@@ -35,13 +35,17 @@ pub const G1_UNCOMPRESSED_BYTES: usize = G1_COMPRESSED_BYTES * 2;
 pub const G2_COMPRESSED_BYTES: usize = G1_COMPRESSED_BYTES * 2;
 pub const G2_UNCOMPRESSED_BYTES: usize = G2_COMPRESSED_BYTES * 2;
 
-/// Runtime selector for the pairing curve used in proof compression.
+/// Runtime selector for the legacy pairing curve used in proof compression
+/// (unsupported in production; see `docs/legacy-pairing.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Curve {
-  /// BN254 (~100b classical / 0b PQ, pre-Pectra EVM BN254 precompiles).
+  /// BN254 (`~100`b classical exTNFS / `0`b PQ, pre-Pectra EVM BN254
+  /// precompiles; legacy demonstration only).
   #[default]
   Bn254,
-  /// BLS12-381 (~126–128b classical / 0b PQ, Pectra EIP-2537 precompiles).
+  /// BLS12-381 (`~113.4`b classical Cheon q-SDH under Filecoin `challenge_19`
+  /// `2^28 - 2` setup — not 128-bit; `~126`b exTNFS / `0`b PQ; Pectra EIP-2537
+  /// precompiles; legacy demonstration only).
   Bls12381,
 }
 

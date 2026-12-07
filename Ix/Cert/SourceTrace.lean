@@ -8,10 +8,10 @@ Actual scheduled traces therefore supply the classification and basis facts
 needed to preserve StableOwned through every retained commit.
 
 The lowering and preparation wrappers discharge scheduled membership and
-stability from successful execution alone. These are Source context facts:
+stability from successful execution alone. These are Source context facts;
 declaration-stream acceptance, Source/Ixon unit correspondence, target context
-coverage and the final compiler theorem remain separate obligations.
--/
+coverage, and the final compiler theorem are assembled downstream (culminating
+in `Ix.Cert.CompileCorrect`). -/
 
 namespace Ix.Cert.SourceTrace
 

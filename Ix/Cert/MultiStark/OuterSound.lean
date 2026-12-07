@@ -3,22 +3,24 @@ import CertiFriProofs.P3.KeyChecksCompactSingle
 
 /-! # Soundness of the outer STARK `ix verify` accepts (`Ix.Cert.MultiStark.OuterSound`)
 
-`ix verify` verifies the outer (`IXSTARK6`) proof natively: CertiFRI's
-`Profile.verifyCompactSingleBytes` on the outer key, the claim and the compact proof bytes. The
-random-oracle theorems of CertiFRI about that verifier therefore apply to it directly. This file
-composes `OuterCompact.outerVerify_hypotheses` with CertiFRI's checked compact theorems
+`ix verify` verifies the outer (`IXSTARK6`) proof natively via `OuterCompact.outerAcceptsStrict`
+(CertiFRI's `Profile.verifyCompactSingleBytes` with `rejectInactivePreprocessed := true`) on the
+outer key, the claim, and the compact proof bytes. The random-oracle theorems of CertiFRI about
+that verifier therefore apply to it directly. This file composes `OuterCompact.outerVerify_hypotheses`
+(and the strict factorization `outerAcceptsStrict_eq_and_fixedActiveOk`) with CertiFRI's checked
+compact theorems
 (`KeyChecked.verifyCompactSingleBytes_soundness_ep1{Balanced,UltraZk,Fast}_checked_plain_field_base_tight`
-and the `noFixed` forms), so that one statement, `outerVerify_sound`, runs from "the Lean outer
-verifier and the outer key check accepted" to the field-balance base statement of the outer
-system with the bound `tightBound 1 N_T N SQ Q W`.
+and the `noFixed` forms), so that `outerVerify_sound` and `outerVerify_strict_sound` run from
+"the Lean outer verifier and the outer key check accepted" to the field-balance base statement of
+the outer system with the bound `tightBound 1 N_T N SQ Q W`.
 
-What the statement is about: the outer system, the circuit of the recursive verifier program.
-`OneShardStatementHoldsFieldPlainBase` says that the outer trace satisfies that circuit. That the
-recursive verifier's execution in turn means the inner aggregate proof verifies is an in-circuit
-verification, covered only by the recursive-composition heuristic
-(`docs/recursion-soundness.md`), not by this theorem. The key bytes and the fixed traces' content
-come from the Rust shrinker and the claim's words `0` and `1` from the outer program, as
-`OuterChecks` describes. -/
+What the statements in this module are about: the outer system alone (the circuit of the recursive
+verifier program). `OneShardStatementHoldsFieldPlainBase` says that the outer trace satisfies that
+circuit; downstream single-shared-oracle byte-ROM 3-stage composition linking the outer circuit's
+execution to inner aggregation and IxVM lives in `Ix.Cert.ProgramBridge.OuterTiling2Sound` and
+`IxCCAiur.Compression.Refine.H3.*` (see also `docs/recursion-soundness.md`). The key bytes and the
+fixed traces' content come from the Rust shrinker and the claim's header words from the outer
+program, as `OuterChecks` describes. -/
 
 set_option autoImplicit false
 

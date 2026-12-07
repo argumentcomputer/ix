@@ -6,6 +6,13 @@ public import Ix.Cli.KernelLimits
 public import Ix.HostAdmission
 public import Ix.Store
 
+/-! # Host Admission Statement Replay (`ixck verify-host`)
+
+Authenticates a stored host admission statement by content address and replays complete
+IxCK artifact admission on the supplied `.ixe` file under the kernel limits (`Ix.Cli.KernelLimits`).
+Primary entrypoint is `ixck verify-host`; `ix verify-host` is retained as a one-release deprecated
+alias (`deprecatedVerifyHostCmd`). -/
+
 public section
 
 namespace Ix.Cli.VerifyHostCmd
@@ -51,7 +58,7 @@ def replay (address : Address) (bytes raw : ByteArray) (settings : Ix.Kernel.Hos
 /-- A stored host statement is untrusted input. Both read paths authenticate
 the requested address and replay admission of the complete supplied artifact,
 under the kernel's limits (`--max-*`, `--level-budget`, `--workers`, `IX_KERNEL_*`;
-`ix check-lean`'s defaults), on a thread sized from them. The artifact's role
+`ixck check`'s defaults), on a thread sized from them. The artifact's role
 binding is compared with the default role table first (`CheckLeanCmd.bindingGate`,
 on the table the binding's admission gives, which the replay admits again), so a
 binding that moves a pinned role is refused before the replay; with

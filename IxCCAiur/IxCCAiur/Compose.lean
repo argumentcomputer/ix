@@ -1032,7 +1032,7 @@ theorem typed_fun_source_structured_sound_firChain_bounded
 
 /-- **Pre-front input `Src.Program` `P` Goldilocks circuit soundness through `FirChain`:**
 composes `typed_circuit_sound_firChain_certified_bounded_of_exp0` +
-`FirPassCompose.evalCall_firChain_bwd_eq_of_deadFree` with Wave 1's
+`FirPassCompose.evalCall_firChain_bwd_eq_of_deadFree` with
 `Recheck.runFir_backward_to_input` (`IxCC.Recheck.Proof.FrontSound`), connecting accepted
 circuit rows all the way back to the pre-front source program `P`. -/
 theorem typed_circuit_input_structured_sound_firChain_goldilocks

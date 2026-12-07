@@ -20,9 +20,10 @@ The pure-Lean production path of `ix verify`, selected by `--ixvm-vk` / `--aggr-
 2. **Transparent Endpoint 1, pinned outer form** (`verifyEp1AiurV3`,
    `Ix.Cert.MultiStark.Ep1PureVerifier.verifyAiurV3Envelope`): an `IXSTARK6\0` v3 envelope whose
    outer proof is a stage-1 pinned batch. The shipped shrinker writes the unpinned one-shard form
-   instead, which `ix verify` checks with the Rust verifier and CertiFRI's compact verifiers; no
-   `ix verify` path calls this function (see `Ep1PureVerifier`). The Plonkish and standalone v1
-   forms went with those shrinkers. Hiding `--stark-128-zk` (`v6-zk`) is not read here.
+   instead, which `ix verify` checks with the Rust verifier and CertiFRI's strict compact
+   verifiers (`OuterCompact.outerAcceptsStrict`); no `ix verify` path calls this function (see
+   `Ep1PureVerifier`). The Plonkish and standalone v1 forms were removed with those shrinkers.
+   Hiding `--stark-zk` (`--stark-128-zk`, `v6-zk`) is not read here.
 -/
 
 public section

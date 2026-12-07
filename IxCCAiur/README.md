@@ -1,9 +1,9 @@
 # IxCCAiur
 
 `IxCCAiur` is the certified compiler bridge from [IxCC](../IxCC/README.md)'s
-first-order intermediate representation (`IxCC.Fir`) to [Formal Aiur](../Aiur/README.md)
+first-order intermediate representation (`IxCC.Fir`) to [Formal Aiur](../docs/formal-aiur-migration.md)
 (`Aiur.Program`), enabling pure annotated Lean 4 programs to compile directly to
-multi-STARK, single-circuit STARK, and KZG/PLONK circuits without per-circuit
+multi-STARK, single-circuit STARK, and legacy KZG/PLONK circuits without per-circuit
 refinement proofs and without expanding the trusted computing base.
 
 It is a standalone Lake package (`ix-cc-aiur`) so that `IxCC` and `IxCK` remain
@@ -35,9 +35,9 @@ Pure Lean 4 (+ open scoped Ix.Circuit)
     • Multi-chip Goldilocks STARK:  crates/aiur/examples/ixcc_prove.rs
     • Endpoint 1 Single-Circuit:    wide_export / tiling_export2 --single-circuit
                                     → crates/aiur/examples/single_circuit_prove.rs
-    • Endpoint 2 BLS12-381 PLONK:   plonk_export --bls12-381
+    • Endpoint 2 BLS12-381 PLONK:   plonk_export --bls12-381 (legacy demonstration)
                                     → plonk::native (Rust + Ix-CUDA + EIP-2537 Solidity)
-    • Endpoint 3 BN254 L3 Stages:   wide_export / tiling_export2 / plonk_export
+    • Endpoint 3 BN254 L3 Stages:   wide_export / tiling_export2 / plonk_export (legacy demonstration)
                                     → plonk::native (Rust + Ix-CUDA + EIP-196/197 Solidity)
     • Fermat 256-Byte Groth16 Demo: aiur_backend::groth16 (Rust/CUDA/Solidity)
                                     ↔ Compression/Groth16X86.lean (IxCC standalone x86-64 ELF)
@@ -83,9 +83,33 @@ directly into a Formal Aiur `IxVM::verify_claim` circuit (8 flat Goldilocks
 | `IxVM/IxonWire.lean` | Pure first-order Ixon v5 constant decoder/serializer, list-based `RoleTable` validator, `AssumptionTree` Merkle verifier, and lowering to `Ix.Kernel` types (zero `EStateM`, `Std.HashMap`, or `USize`). |
 | `IxVM/ClaimVerify.lean` | Full claim verifier covering `Eval` (3), `Check` (4), `CheckEnv` (5), `Reveal` (6), `Contains` (7), and `Binding` (10) over certified `Ix.Kernel` trie/final fast-checker and pure reference entrypoints. |
 | `IxVM/Entry.lean` | 8-word `IxVM::verify_claim` ABI entrypoints (`entryCheckSlice`, `entryCheckCoreSlice`, `verifyContains`, `verifyReveal`, `verifyClaim`) importing zero `Ix.Compile.CircuitContract`, `Aiur`, or `Mathlib`. |
+| `IxVM/PureVerify.lean` | Pure parameter-taking `IxCCAiur.IxVM.verify` over `VerifyParams` with real `Blake3.Pure` (zero IO placeholders), closing `D2′` orphan recursors, `V1`–`V5` assumed-edge/unsafe/inert-role checks, `D2` `seedsStored`, `D5` 108-role `allRolesBoundB` + `checkRoleEquationsStrictFO`, `D6` strict `exprEqFO`, and `K1`–`K5` assumed-block coherence. |
+| `IxVM/VerifySemantics.lean`, `IxVM/AxiomsTreeSemantics.lean`, `IxVM/PartitionGlue.lean` | Non-vacuous byte-tied semantic soundness of `IxCCAiur.IxVM.verify = 1`, run-hashed `ByteArray` `no-False` corollaries, unconditional `Binding` `PrimEqnEnv`/`PrimEnableValid`, and `TopoShardOrdered` sharded multi-leaf gluing (`Ix.Cert.Aggr.CompiledLeaf`). |
+| `IxVM/CompiledVerifyBridge.lean`, `IxVM/CompiledChain.lean`, `IxVM/CompiledDriverBridge.lean`, `IxVM/CompiledEndToEnd.lean` | Zero-`hDepth` certified `--params-entry` compiler bridges (`--preset ixvm` default `fuel_erase_min = 2^61` at `rowCap = 2^39`), `.ixa`/VK pinning, and CertiFRI probabilistic 124b single-run / 123b two-run `VSet.{u}` `no-False` theorems. |
 | `IxVM/Schedule.lean` | Out-of-band `open scoped Ix.Circuit` `@[circuit_inline]`, `@[circuit_noinline]`, and `@[circuit_intrinsic]` bindings on `IxCCAiur.IxVM.*` and `Ix.Kernel` (0 Ixon address mutation; omitted from `IxCCAiur`'s default Lake `roots` and built on demand as `IxCCAiur.IxVM.Schedule`). |
-| `IxVM/Soundness.lean` | End-to-end soundness theorems composing `CompiledCert.{TypedCert, AliasedTypedCert}` + `aliasEntry_sound_of_check` with `Ix.Kernel.Cached.AcceptsRef.{strongModel, model_values, no_proof_of_False}`, `no_proof_of_Empty_pure`, and `verifyCheckCircuit_selfContained_sound` (`[propext, Classical.choice, Quot.sound]` only; pinned in `IxCCAiur.Audit` and checked by `Scripts/KernelReplay.lean` & `leanchecker IxCCAiur.IxVM.Soundness`). |
+| `IxVM/Soundness.lean`, `IxVM/RuntimeAudit.lean` | Diagnostic-slice soundness theorems and compiled-IR runtime-closure audit (`partial`/`unsafe`/`@[extern]`/`implemented_by`/`@[csimp]` = zero project FFI; `[propext, Classical.choice, Quot.sound]` only). |
 | `IxVM/Fixtures.lean` | Real `IxCK.Fixtures.IxonFixtures` + pure-Lean BLAKE3 82-test `#guard` suite across `Check`, `CheckEnv`, `Eval`, `Reveal`, `Contains`, `Binding`, forged `False` rejection, tampered BLAKE3 rejection, and retired variant `9` rejection (built automatically on every `lake -d IxCCAiur build`). |
+
+### Certified Frontend circuits (`IxCCAiur/IxCCAiur/Frontend/`)
+
+Compiles all **4/4** pure `VerifyParams` frontend verifiers (`verifyParsePure`, `verifyElabPure`,
+`verifyElabStxPure`, and `verifyElabIxonLitePure`) under the exact 9-argument certified
+`--params-entry` ABI, with end-to-end 124-bit single-run and 123-bit `Frontend → IxonLite → Compiled IxVM → VSet.{u}` soundness in `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` (zero `sorry`, standard axioms only).
+
+### End-to-end compression & multi-hop refinement (`IxCCAiur/Compression/Refine/`)
+
+The 171-root SHA-256 definitional closure manifest `Refine.H3.CompiledIxVMClosureManifest`
+(`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`, `53,551` lines / `53,548` constants, pinned digest
+`fea2836a...`, strictly `[propext, Classical.choice, Quot.sound]`) pins end-to-end soundness
+across:
+
+- **`Refine.H3.{CompiledIxVM128,CompiledIxVMAggrE2E,CompiledIxVMOuterE2E}`**: 124b/123b leaf & two-run `VSet.{u}` `no-False`, 123b arbitrary-depth aggregation PCD (both `handwritten_aggr` and `fixed_ixvm_aggr` across `sharded_topoOrdered`, Shape-16 `Catalog`, Shape-17 `DynamicLink`, and Shape-18 `LinkedCheckEnv`), and 3-stage transparent & pinned-VK `--stark-zk` outer STARK compression.
+- **`Refine.Outer.{StarkShrinkNarrowRefines,StarkShrinkNarrowCompressWrapRefines,StarkShrinkNarrowFixedHopRefines}`**: constructive refinement of `MultiStark.StarkShrinkNarrow.recursionProgram`, `compressWrapProgram` (`CompressWrap::verify_root`), and `FixedHopKey.program` (`FixedHop::verify_root` / `FixedHop::verify_pinned`), aligned with `Blake3::compress_channel_carrier`.
+- **`Refine.H3.{ConstructiveMultiHopE2E,ConstructiveMultiHopAllShapesE2E}`**: constructive, bridge-free 3-stage multi-hop `LeanTiling2V1` E2E (`120` all-shapes capstones across all 4 production root shapes × 2 aggregators × `{multihop, 4hop, 8hop}` up to `MAX_AIUR_HOPS = 8` × 5 modes including heterogeneous transparent + pinned-VK `--stark-zk` chains).
+- **`Refine.H3.{FrontendOuterE2E,FrontendTiling2E2E,FrontendMultiHopE2E}`**: 4-stage `Frontend (verifyElabIxonLitePure) → IxonLite → Compiled IxVM → Aggregation → Outer STARK` E2E (`72` multi-hop 4-stage capstones in `FrontendMultiHopE2E` across all 4 shapes, up to `MAX_AIUR_HOPS = 8`).
+- **`Refine.H3.{CompiledIxVMDlcOuterE2E,CompiledIxVMDlcWitness}`**: 48 3- & 4-stage Shape-17 `DynamicLink` & Shape-18 `LinkedCheckEnv` outer capstones plus the concrete, non-vacuous Shape-17 DLC witness backed by `Sq8FibCert` (`K1.fib`).
+- **`Refine.H3.CompressWrapMultiHopE2E`**: shipped `"ix/compress-wrap/v1\0"` statement-root multi-hop 3- & 4-stage E2E (`72 + 72` capstones across `CompressWrap::verify_root` & `FixedHop::verify_root` up to `MAX_AIUR_HOPS = 8`).
+- **`Refine.H3.{CompiledIxVMQrom,CompiledIxVMOuterQrom,CompiledIxVMFullQrom}`**: single-shared-QRO post-quantum standard-QRO soundness (`40` multi-circuit headlines in `CompiledIxVMOuterQrom` plus 4-circuit full-stack `Frontend + IxVM + Aggr + EP1`, zero-loss `ShardedTopo`, explicit `no-False`, and explicit-chain `k`-hop/`4`-hop/`8`-hop QROM in `CompiledIxVMFullQrom`, in the ideal-sponge standard QRO without quantum rewinding).
 
 ### Pure annotated Lean 4 examples and compression verifiers
 
@@ -111,9 +135,9 @@ addresses with or without `Ix.Circuit` attributes.
 
 ```sh
 lake -d IxCCAiur exe ixcc-aiur CLOSURE.ixe [EQUATIONS.json | --equations EQUATIONS.json] \
-  [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
-  [--exec] [--typed] [--params-entry | --params-stream-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry KIND] [--inline-fuse] [--partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] \
-  [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
+  [--preset ixvm] [--uncertified] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
+  [--exec] [--typed] [--params-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry KIND | --aggr-pair-entry KIND] [--inline-fuse] [--partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] \
+  [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] [--fuel-erase-min N] \
   [--enable-guesses] [--skip-aiur-eval] [--schedule SCHEDULE.json] \
   [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
   [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] \
@@ -123,9 +147,10 @@ lake -d IxCCAiur exe ixcc-aiur CLOSURE.ixe [EQUATIONS.json | --equations EQUATIO
 | Flag | Effect |
 |---|---|
 | `CLOSURE.ixe` | Anonymous Ixon closure emitted by `ix compile`. If `EQUATIONS.json` is omitted, `Driver.frontAuto` auto-discovers equations via `Src.AutoHints`. |
+| `--preset ixvm` | Certified-by-default IxVM preset (`--params-entry`, default `--fuel-erase-min 2^61` matching `rowCap = 2^39`, unfused, `constFold = false`, `certifiedWordPrimsOnly = true`, passthrough `IxVM::verify_claim` alias). Combine with `--uncertified` for the legacy uncertified benchmark preset. |
+| `--uncertified` | Opts out of fail-closed certified-by-default mode (required for wide fields `--field bn254\|bls12-381`, `--inline-fuse`, `--const-fold`, `--enable-guesses`, `--partial-eval`, `--field-lower`, and `--auto-vectorize`; stamps `"certified_build": false` on `PACKAGE.ixa.pin.json`). |
 | `--root SPEC` | Selects the root declaration (`NAME`, hex `ADDR`, or `NAME=ADDR`). Export `0` of the selected root becomes the circuit entry. |
-| `--params-entry` | Selects the IxVM `VerifyParams` entry of the certified route (`Prog::params_main<i>(d0..d7)` reading the record from the `ixvm.params.*` channels); `--certified-build` turns it on unless `--no-params-entry` is given. |
-| `--params-stream-entry` | Selects the `ParamsEntryShape` `VerifyParams` ABI. The generated reader verifies eight public UInt32 words and constructs the private record from indexed witness metadata. Not covered by `--certified-build`. |
+| `--params-entry` | Selects the certified `VerifyParams` entry (`Prog::params_main<i>(d0..d7)` reading records from `ixvm.params.*` channels); enabled by default under `--preset ixvm` and `--certified-build` (the earlier `--params-stream-entry` ABI is retired and rejected fail-closed). |
 | `--recursive-entry` | Selects a root with two `StarkWire.Digest32Words` and three `StarkWire.ByteList` arguments. Its public entry takes two eight-word arrays, reads key, claims and proof from STARK channels 1, 2 and 0, and asserts that the verifier returned one. Use `--entry-name MultiStark::verify_multi_stark_proof` for the existing Rust executor. |
 | `--aggr-envelope-entry` | Selects `AggrEnvelope.verify`, the complete dispatcher for shapes 0 through 18. |
 | `--aggr-range-entry` | Selects shape 10 at `MultiStark::ix_aggr_range_leaf` with six keyed byte streams. |

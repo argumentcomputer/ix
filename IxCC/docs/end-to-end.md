@@ -1,11 +1,19 @@
 # End-to-end certification: one spine, two back ends
 
-Written 2026-11-10; the premises restated 2026-11-11 (below). **Status:**
-below the source evaluator the x86 route is implemented and proved; the
-shared spine above it is **in progress**: soundness at a root is proved for
-first-order roots (`fib`, `decide (fib 10 = 55)`) over every model with the
-laws (hypotheses not yet shown to have a model), under checks on the bytes, with no typing hypothesis for those two (in general, typing at the application sites a checked direct route does not discharge) ([the grounding library](certification-design.md#the-grounding-library-sp-1-in-progress));
-the Aiur routes are **planned**, the first of them on the IxVM side. This page says
+Written 2026-11-10; the premises restated 2026-11-11 (below). **Release 0.5.0
+update (Lean `4.34.1`, `0` native externs):** below the source evaluator, the
+x86 route (including `--rc on`, `--opt`, `--exe --stdin`, `ixcc check-cert --stdin`,
+and Phase B `IxMP` with Karatsuba/Toom-3 `mulFast`) is implemented and proved;
+`IxCCGrounding` + `IxCCCorrect.Ep1Bridge` (Route D: `endToEnd_bytes_of*`,
+connecting the standalone certified EP1 STARK verifier ELF — `34.76 ms` median
+verification — to `OuterCompiledSound.verifyEp1BalancedCompiled_sound_bits_124_ep1`)
+has landed; and the per-program `Fir → Formal Aiur` compiler (Form (ii) below) is
+now implemented and certified in the separate [`IxCCAiur`](../../IxCCAiur/README.md)
+package (`160`-root `CompiledIxVMClosureManifest`, `94/94` `RootUse` capstones in
+`IxCCTranslate/Tools/box/RootUse.lean.in`). The historical design rationale below
+is retained for traceability; see [ep1-bridge.md](ep1-bridge.md) and
+[docs/ixcc-aiur-compiler.md](../../docs/ixcc-aiur-compiler.md) for current 0.5.0
+status. This page says
 what "certified end to end" is to mean for each back end, what the routes
 share and what each trusts. The [roadmap](roadmap.md#plan) schedules the
 work; the [certification design](certification-design.md) plans the spine's

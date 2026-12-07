@@ -1,12 +1,12 @@
-# Installing and Building Ix 0.5
+# Installing and Building Ix 0.5.0
 
-Ix ships three primary executables:
+Ix 0.5.0 (Lean `4.34.1`, CertiFRI `927cad7`) ships three primary executables:
 
 | Binary | Role | Typical size | CUDA / Prover linked |
 |---|---|---:|---|
-| `ixck` | Standalone certified Lean kernel checker and host admission verifier (`check`, `verify-host`) | ~148 MB | Neither (CPU-only) |
-| `ix` | Compiler, sharder, prover, aggregator, transparent STARK shrinker, verifier, and `ix margin` CLI | ~653 MB | CPU default; CUDA opt-in via `IX_CUDA=1` |
-| `ixcc` | Certified Lean-to-x86-64 compiler (`IxCC/`) | — | CPU-only |
+| `ixck` | Standalone certified Lean kernel checker and host admission verifier (`check`, `verify-host`; `--version` reports `ixck [4.34.1\|0.5.0]`) | ~148 MB | Neither (CPU-only) |
+| `ix` | Compiler, `.ix` frontend (`ix elab`), sharder, prover, aggregator, transparent STARK shrinker, verifier, and `ix margin` CLI (`--version` reports `4.34.1\|0.5.0`) | ~653 MB | CPU default; CUDA opt-in via `IX_CUDA=1` |
+| `ixcc` | Certified Lean-to-x86-64 compiler (`IxCC/`, `0` native externs; compiles standalone certified Endpoint 1 STARK verifier ELF: `983 KiB` core, `34.76 ms` median live Linux `stdin` verification) | — | CPU-only |
 
 ## 1. Prerequisites
 
@@ -92,7 +92,10 @@ CUDA builds place `libmulti_stark_cuda.so` in `.lake/build/lib/` and load it via
 
 ```sh
 lake -d IxCC build ixcc
+lake -d IxCC exe ixcc --help
 ```
+
+`ixcc` links zero native externs (`native_interfaces: []` in [`IxCC/docs/trusted-externs.json`](../IxCC/docs/trusted-externs.json)) and supports `ixcc compile --exe --stdin`, `ixcc check-cert --stdin`, and `ixcc verify-exe` for standalone certified x86-64 ELF binaries (including the `983 KiB` Endpoint 1 STARK verifier ELF).
 
 ## 5. Sanity Check
 
@@ -100,7 +103,9 @@ lake -d IxCC build ixcc
 # Verify pinned formal program keys match tools/formal-aiur.keys
 lake env lean --run Scripts/CheckFormalKeys.lean
 
-# Run the standalone checker help
+# Verify versions and standalone checker help
+.lake/build/bin/ix --version      # 4.34.1|0.5.0
+.lake/build/bin/ixck --version    # ixck [4.34.1|0.5.0]
 .lake/build/bin/ixck --help
 ```
 

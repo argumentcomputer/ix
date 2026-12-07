@@ -28,7 +28,7 @@ over **ONE shared lazily sampled `ByteAns` random oracle** across ALL four dimen
 * **Multi-Hop Depths (3):**
   1. Arbitrary `(m + 1)`-hop (`multihop`),
   2. Concrete `4`-hop (`compactFourHops = 4`, `4hop`),
-  3. Concrete RC2 `8`-hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`, `8hop`).
+  3. Concrete `8`-hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`, `8hop`).
 * **Constructive Bridge-Free Outer Hop Modes (5):**
   1. Transparent Option C (`SingleCircuit`, unguarded — `NarrowSingleTransparentHop`),
   2. Transparent Option B strict (`MixedCompact`, strict unguarded —
@@ -913,7 +913,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_ca
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -933,7 +933,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_c
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -953,7 +953,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -975,7 +975,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -997,7 +997,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
@@ -1269,7 +1269,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_cat
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -1289,7 +1289,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_ca
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -1309,7 +1309,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -1331,7 +1331,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -1353,7 +1353,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
@@ -1642,7 +1642,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_dy
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -1662,7 +1662,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_d
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -1682,7 +1682,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -1704,7 +1704,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -1726,7 +1726,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
@@ -1998,7 +1998,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dyn
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -2018,7 +2018,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dy
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -2038,7 +2038,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -2060,7 +2060,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -2082,7 +2082,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
@@ -2372,7 +2372,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_li
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -2392,7 +2392,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_l
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -2412,7 +2412,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -2434,7 +2434,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -2456,7 +2456,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
@@ -2728,7 +2728,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_lin
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -2748,7 +2748,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_li
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -2768,7 +2768,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -2790,7 +2790,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -2812,7 +2812,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
@@ -3093,7 +3093,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_sh
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -3113,7 +3113,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_s
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -3133,7 +3133,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -3155,7 +3155,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -3177,7 +3177,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
@@ -3449,7 +3449,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sha
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -3469,7 +3469,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sh
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -3489,7 +3489,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -3511,7 +3511,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -3533,7 +3533,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
+/-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :

@@ -75,9 +75,11 @@ under exactly these facts, none of them proved in the kernel:
 | `BLAKE3(a) = BLAKE3(b) → a = b` on these inputs | assumption: collision resistance of BLAKE3 |
 | The compiled Lean code computes what the Lean definitions denote | assumption: Lean compiler and runtime (the same trust as running the Lean verifier) |
 
-The first two rows hold only once the pins in `tools/formal-aiur.keys` are regenerated for the
-current key layout and programs. Until then `check-formal-keys` fails, and the theorem says
-nothing about keys that are verified against those pins.
+The first two rows hold whenever `tools/formal-aiur.keys` matches the current key layout and
+programs (`lake env lean --run Scripts/CheckFormalKeys.lean` passes). In Release `0.5.0`,
+`tools/formal-aiur.keys` is pinned for Protocol `v6` key layout v7 and the K-lane-weighted
+MultiStark circuits (`ixvm`, `verifier`, `aggregation`, plus the six `1 compiled-trace-v1`
+Endpoint 1 shrinker pins).
 
 The Lean side of the gate is
 `lake env lean --run Tests/Ix/KeyParity.lean pins tools/formal-aiur.keys`. For one program,
@@ -86,6 +88,24 @@ with `… ixa <pkg.ixa> <rust.key>`.
 
 The Rust key builder is outside the boundary: its output is used only after its digest equals
 the digest of the Lean key. A Rust key that differs from the Lean key in any byte fails the pin.
+
+### Multi-Hop `LeanTiling2V1` & Compiled-IxVM (`ixvm-c`) Pins
+
+- **`1..=8`-hop `lean-tiling2-v1` outer shrinker keys:** `Ix.Cert.ProgramBridge.OuterTiling2Key`
+  defines the canonical shrinker VK preimage and digest for both transparent (`--stark`,
+  `outerTiling2ShrinkerVkPreimage` / `outerTiling2ShrinkerVkDigest`) and hiding (`--stark-zk`,
+  `outerZkTiling2ShrinkerVkPreimage` / `outerZkTiling2ShrinkerVkDigest`), proving mode separation
+  (`outerTiling2ShrinkerVkPreimage_ne_zk`). `AiurPins` in `crates/stark-shrinker/src/aiur_shrinker.rs`
+  admits `1..=8`-hop `lean-tiling2-v1` lines in `tools/formal-aiur.keys` alongside `1 compiled-trace-v1`;
+  at verify time `ix verify` accepts `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and
+  `--outer-meta-digest` (both digests required without `--dev-keys` for file paths; 64-hex store
+  addresses self-authenticate), checked live by `OuterCompact.outerAcceptsStrict`,
+  `OuterCompact.outerKeyChecksPinnedVk`, `OuterCompact.outerClaimOkTiling2Checked`, and
+  `FormalAggregate.validateOuterInputs`.
+- **Compiled IxVM (`ixvm-c`):** No `ixvm-c` line is committed in `tools/formal-aiur.keys` yet;
+  production callers verifying compiled IxVM artifacts pass explicit `--ixvm-compiled-digest` /
+  `--ixvm-compiled-vk-digest` (plus `--ixvm-compiled-pin` and `--ixvm-compiled-entry` on pure-Lean
+  `--aggregate` verification) unless `--dev-keys` is given.
 
 ## Consuming the predicate
 
@@ -126,9 +146,9 @@ and fails closed on; and the parameters' admissibility
 
 ## Regenerating the pins
 
-The pins in `tools/formal-aiur.keys` predate key layout v7 and the latest MultiStark programs, so
-`check-formal-keys` fails until they are regenerated. Regeneration runs the Rust key builder,
-which needs the `ix_rs` static library:
+Whenever a certified Aiur program or key layout changes, `Scripts/CheckFormalKeys.lean` fails
+until the pins in `tools/formal-aiur.keys` are reviewed and regenerated. Regeneration runs the
+Rust key builder, which needs the `ix_rs` static library:
 
 ```sh
 # 1. Build the Rust side and the pin-file generator. In a checkout without `target/`

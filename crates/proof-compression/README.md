@@ -3,18 +3,26 @@
 The pairing-based compression backends of the Lean-compiled Aiur compression
 stages: BN254 and BLS12-381 KZG (`kzg`), the Aiur KZG, PLONK and Groth16 stage
 backends and the L3 verifier (`aiur_backend`), and the 18-word statement of an
-aggregate root (`statement`). These are **legacy demonstrations**, not
-supported in production: `ix compress` reaches them only with `--aiur-stages`,
-`--aiur-gl` or `--aiur-chain`, and `ix verify` with `--l3-verifier` or
-`--aggregate --aiur-gl/--aiur-chain`. The supported compressed output is the
-transparent Endpoint 1 STARK (`ix compress --stark`, `crates/stark-shrinker`).
+aggregate root (`statement`).
+
+> **Legacy demonstration status (NOT supported in production):**
+> All pairing-based endpoints are grouped under `ix legacy` and refused by
+> `ix verify` unless `--allow-legacy` is explicitly passed
+> ([docs/legacy-pairing.md](../../docs/legacy-pairing.md)).
+> - **BN254:** **~100 bits classical** (limited by exTNFS target-group field
+>   sieve; ~113.5 bits Cheon on Aztec Ignition), **0 bits post-quantum** (Shor).
+> - **BLS12-381:** **~113.4 bits classical** (limited by Cheon's attack on the
+>   published Filecoin `challenge_19` `2^28` powers-of-tau setup — **not**
+>   126–128 bits), **0 bits post-quantum** (Shor).
+>
+> The supported production compressed output is the transparent, hash-based
+> Endpoint 1 STARK (`ix compress --stark` / `--stark-zk`, `crates/stark-shrinker`).
 
 The hand-written Rust compression pipeline that this crate used to hold (FRI →
 KZG → recursive KZG with an optional final PLONK or Groth16 proof: `fri`,
 `foreign`, `recursive`, `pipeline`, the bundled `verifying-keys/`, and the
-`ix compress layout` / `normalize` subcommands) was removed (`ab8827bcc0`, owner
-decision 2026-12-04). `ix verify` refuses its recursive KZG proofs (`IXCMP`,
-`IXBN`).
+`ix compress layout` / `normalize` subcommands) was removed in commit
+`ab8827bcc0`. `ix verify` refuses its recursive KZG proofs (`IXCMP`, `IXBN`).
 
 The release pins the L3 verifier binds (`statement::RELEASE_ROOT_VK_BLAKE3`,
 `RELEASE_STATEMENT_PREFIX`) are derived at build time from
@@ -32,9 +40,9 @@ IX_CUDA=1 lake build ix
 
 ## Ignition setup
 
-`ix compress setup` downloads the BN254 Ignition SRS file if it is missing and
-checks it against its pinned SHA-256. The file is
-`bn254-ignition-main-197/srs.bin` under `IX_PARAMS_DIR` (default
+`ix legacy setup` (legacy alias `ix compress setup`) downloads the BN254
+Ignition SRS file if it is missing and checks it against its pinned SHA-256.
+The file is `bn254-ignition-main-197/srs.bin` under `IX_PARAMS_DIR` (default
 `~/.ix/compression/params`). `IX_KZG_SRS` can select another local copy of the
 same release SRS; it is not pin-checked. Provenance comes from release
 preparation and distribution; these runtime checks do not replay the ceremony
@@ -47,10 +55,12 @@ The legacy hand-written `ix compress --plonk` and `--groth16` paths (which
 previously invoked Go/gnark) are retired and return an error. Final PLONK
 proving and Solidity verifier export now run through the pure-Rust native
 PLONK-SCS backend (`src/aiur_backend/plonk/native/`) on the Lean-compiled Aiur
-L3 stages (`ix compress --aiur-stages`), verified via
-`ix verify --l3-verifier <bundle> --l3-verifier-blake3 <pin>` or on-chain via
+L3 stages (`ix legacy compress --aiur-stages`), verified via
+`ix verify --allow-legacy --l3-verifier <bundle> --l3-verifier-blake3 <pin>`
+(or `ix legacy verify --allow-legacy ...`) or on-chain via
 [`contracts/plonk`](../../contracts/plonk/README.md) (`IxL3PlonkVerifier.sol`).
-See [docs/aiur-compression-architecture.md](../../docs/aiur-compression-architecture.md)
+See [docs/legacy-pairing.md](../../docs/legacy-pairing.md),
+[docs/archive/aiur-compression-architecture.md](../../docs/archive/aiur-compression-architecture.md),
 and [docs/ixcc-aiur-compiler.md](../../docs/ixcc-aiur-compiler.md).
 
 ## CUDA and profiling
@@ -151,6 +161,6 @@ substantial resource costs and are run separately from the small checks.
 The CLI tests (`lake test -- compression-cli`) cover setup selection, claim
 type checks and the refusal of unsupported or retired proof versions.
 
-Sizing and benchmark context is retained in the
-[benchmark comparison](../../docs/proof-benchmark-comparison.md) and
-[stage construction notes](../../docs/compression-stage-collapse.md).
+Sizing and benchmark context is retained in the archived
+[benchmark comparison](../../docs/archive/proof-benchmark-comparison.md) and
+[stage construction notes](../../docs/archive/compression-stage-collapse.md).

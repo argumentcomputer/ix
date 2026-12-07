@@ -58,10 +58,10 @@ abstract `accepts`, `sem`, `batchClaim`, or `hDLTrace` parameters!
      and proves exact propositional equality (`pcdFibDlcVSetFails_eq`, `frontendPcdFibDlcVSetFails_eq`).
 
 4. **Section 4 — Closed Concrete `Sq8FibCert` DLC E2E Capstones (Inner PCD, 3-Stage Outer STARK,
-   4-Stage Frontend + Outer STARK, & Multi-Hop `4`-Hop / RC2 `8`-Hop `LeanTiling2V1`):**
+   4-Stage Frontend + Outer STARK, & Multi-Hop `4`-Hop / `8`-Hop `LeanTiling2V1`):**
    - Instantiates `CompiledIxVMAggrE2E`, `CompiledIxVMDlcOuterE2E` (all 24 Shape-17 headlines:
      `{handwritten_aggr, fixed_ixvm_aggr}` × `{3-stage, 4-stage}` × `6` outer modes), and
-     `ConstructiveMultiHopAllShapesE2E` (arbitrary `(m + 1)`-hop, `4`-hop, & RC2 `8`-hop
+     `ConstructiveMultiHopAllShapesE2E` (arbitrary `(m + 1)`-hop, `4`-hop, & `8`-hop
      heterogeneous chains × `{handwritten_aggr, fixed_ixvm_aggr}`), bundling `FibDlcWitnessFacts`
      with the 122–123 bit cryptographic soundness bound ruling out `PcdFibDlcVSetFails` /
      `FrontendPcdFibDlcVSetFails`.
@@ -1350,7 +1350,7 @@ theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwr
   rw [← pcdFibDlcVSetFails_eq hΩ vkDigest kA kV idxV] at h
   exact ⟨fibDlcWitnessFacts vkDigest, h⟩
 
-/-! #### Multi-Hop (`(m + 1)`-Hop, `4`-Hop, RC2 `8`-Hop) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Handwritten Aggregator) -/
+/-! #### Multi-Hop (`(m + 1)`-Hop, `4`-Hop, `8`-Hop) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Handwritten Aggregator) -/
 
 /-- **Closed Concrete Arbitrary `(m + 1)`-Hop Heterogeneous Constructive `LeanTiling2V1` 3-Stage E2E
 (`Sq8FibCert` Shape-17 DLC × Handwritten Aggregator, 122–123 bits).** -/
@@ -1398,7 +1398,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_fi
     hΩ vkDigest hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
 
-/-- **Closed Concrete RC2 `8`-Hop (`maxAiurHops = 8`) Heterogeneous Constructive `LeanTiling2V1`
+/-- **Closed Concrete `8`-Hop (`maxAiurHops = 8`) Heterogeneous Constructive `LeanTiling2V1`
 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Handwritten Aggregator, 122–123 bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
     (s₀ : Digest) (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
@@ -2037,7 +2037,7 @@ theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_
   rw [← pcdFibDlcVSetFails_eq hΩ vkDigest kA kV idxV] at h
   exact ⟨fibDlcWitnessFacts vkDigest, h⟩
 
-/-! #### Multi-Hop (`(m + 1)`-Hop, `4`-Hop, RC2 `8`-Hop) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Fixed-Leaf-VK Aggregator) -/
+/-! #### Multi-Hop (`(m + 1)`-Hop, `4`-Hop, `8`-Hop) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Fixed-Leaf-VK Aggregator) -/
 
 /-- **Closed Concrete Arbitrary `(m + 1)`-Hop Heterogeneous Constructive `LeanTiling2V1` 3-Stage E2E
 (`Sq8FibCert` Shape-17 DLC × Fixed-Leaf-VK Aggregator, 122–123 bits).** -/
@@ -2085,7 +2085,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fib
     hΩ vkDigest hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
 
-/-- **Closed Concrete RC2 `8`-Hop (`maxAiurHops = 8`) Heterogeneous Constructive `LeanTiling2V1`
+/-- **Closed Concrete `8`-Hop (`maxAiurHops = 8`) Heterogeneous Constructive `LeanTiling2V1`
 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Fixed-Leaf-VK Aggregator, 122–123 bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
     (s₀ : Digest) (hops : Fin maxAiurHops → ConstructiveNarrowHop) :

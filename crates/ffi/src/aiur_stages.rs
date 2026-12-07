@@ -1,5 +1,14 @@
-//! The compression stages (`ix_proof_compression::aiur_backend::stages`) in
-//! the `ix` process, with the Lean exporters linked into it.
+//! Legacy pairing compression stages (`ix_proof_compression::aiur_backend::stages`)
+//! in the `ix` process, with the Lean exporters linked into it.
+//!
+//! **Legacy pairing disclaimer (unsupported in production):** These BN254
+//! (`~100`b classical exTNFS / `0`b PQ) and BLS12-381 (`~113.4`b classical
+//! limited by Cheon's attack on Filecoin `challenge_19` `2^28` setup — **not**
+//! 128-bit — and `0`b PQ) KZG/PLONK stages are retained only for academic
+//! demonstration under `ix legacy` and refused by `ix verify` unless
+//! `--allow-legacy` is passed. Production compression uses transparent
+//! Endpoint 1 STARK shrinking (`ix compress --stark` / `--stark-zk`). See
+//! `docs/legacy-pairing.md`.
 //!
 //! The stages never call into Lean: Lean serves export requests by polling
 //! `rs_stages_next_export` from its own task and answering with

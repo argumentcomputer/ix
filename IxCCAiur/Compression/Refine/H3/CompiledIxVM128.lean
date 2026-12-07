@@ -7,8 +7,8 @@ import CertiFriProofs.P3.BitsDischarge
 Specializes `IxCCAiur.IxVM.CompiledEndToEnd` and `IxCCAiur.IxVM.CompiledDriverBridge` with
 `CertiFri.P3.TightBound.tightBound_bits_124` and `add_div_two_pow_124_le_123` on the unified
 `--params-entry` 8-scalar-field ABI (`CompiledChain.rootChecksFields8B`, `ixvmClaimLength = 10`)
-with **ZERO universal `hDepth` (C-2)**, **ZERO manual `hbud`**, **ZERO `hentries`**, **ZERO
-`hEntryTransfer` (H-1)**, **ZERO `ModelAdviceRemapsAddr` (A-2)**, and purely static compile-time
+with **ZERO universal `hDepth`**, **ZERO manual `hbud`**, **ZERO `hentries`**, **ZERO
+`hEntryTransfer`**, **ZERO `ModelAdviceRemapsAddr`**, and purely static compile-time
 ROM depth bounds (`effectiveRomDepthBound`):
 
 - **Track 1 (`CertifiedIxVMLinkedBelow`):**
@@ -23,6 +23,14 @@ ROM depth bounds (`effectiveRomDepthBound`):
     single-run `no-False` bound (pure 3-way run-hashed BLAKE3 collision for arbitrary `p.advice`).
   - `compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123`: concrete `VSet.{u}` 123-bit
     two-run `no-False` bound with `ModulesArtifact`.
+- **Track 3 (Parametric `rowCap ≤ 2^39` & Full `CheckEnv` / Two-Run `Binding + Check/CheckEnv` `no-False`):**
+  - `*_withCap` specializations of Tracks 1–2 for any verifier-enforced `rowCap ≤ 2^39`
+    (`AcceptedBatchInWithCap rowCap`).
+  - `compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124{,_withCap}` (124-bit single-run
+    `CheckEnv` `no-False`).
+  - `compiled_ixvm_driver_certified_two_run_binding_check_no_False_VSet_bits_123{,_withCap}` and
+    `compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bits_123{,_withCap}`
+    (123-bit two-run `Binding + Check` and `Binding + CheckEnv` `no-False`).
 -/
 
 set_option autoImplicit false
@@ -727,7 +735,7 @@ theorem compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123
     (hbound A adv Q W hQ hW outB outA).trans (two_run_tight_le_bits_123 hsys hkey hT Q W)
   exact ⟨h123, budget_60_of_bits_123 h123, budget_80_of_bits_123 h123⟩
 
-/-! ## Track 3: Parametric `rowCap ≤ 2^39` 124-Bit & 123-Bit Corollaries (`#17 P1 #1`) -/
+/-! ## Track 3: Parametric `rowCap ≤ 2^39` 124-Bit & 123-Bit Corollaries -/
 
 /-- **Parametric `rowCap` Compiled IxVM Single-Run 124-Bit Soundness (`CertifiedIxVMLinkedBelow`, 8-Field ABI):**
 Parameterizes `compiled_ixvm_certified_single_run_bits_124` by any verifier-enforced

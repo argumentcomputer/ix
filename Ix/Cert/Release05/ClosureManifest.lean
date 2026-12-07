@@ -8,7 +8,8 @@ Pins the kernel-level definitional closure of every positive classical ROM (`127
 sponge / keyed byte-level), unconditional full-cap concrete-bridge standard-QRO (`~61.7b`,
 discharged directly from `Pinned.keyOk`), pre-adversary honest classical keygen binding
 `BatchStatementHoldsBase` (fixed-trace `T` + integer `IntBalancedBy` + base-field `TuplesBase`),
-1-shard transparent & hiding outer compact QROM (`OuterCompact.outerKeyCheck` / `outerZkKeyCheck`),
+1-shard transparent & hiding outer compact QROM (`OuterCompact.outerKeyCheck{,PinnedVk}` /
+`OuterCompact.outerZkKeyCheck{,PinnedVk}`),
 tightened `≤ 2^23` concrete-bridge standard-QRO (`64.0b`, `BatchLogDegLE 23` + `hpreH`), concrete
 Ix shape-ceiling discharge, and honest constructive negative control in
 `Ix.Cert.Release05.SecurityAudit`.

@@ -1,4 +1,6 @@
-//! Pinned Aztec Ignition BN254 ceremony anchors and verifier parameters.
+//! Pinned Aztec Ignition BN254 ceremony anchors and verifier parameters
+//! (legacy pairing SRS; unsupported in production — `~100`b classical exTNFS,
+//! `~113.5`b Cheon on Ignition, `0`b post-quantum; see `docs/legacy-pairing.md`).
 //!
 //! These constants fix the public setup identity, maximum polynomial degree
 //! (`100_800_000 - 1`), and G1/G2 pairing anchors (`[G, τG]`, `H`, `τH`)

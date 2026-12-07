@@ -4,16 +4,22 @@ import CertiFriProofs.P3.BitsDischarge
 
 /-! # Soundness of the hiding outer STARK `ix verify` accepts (`Ix.Cert.MultiStark.OuterZkSound`)
 
-The hiding counterpart of `OuterSound`: `ix verify` verifies a hiding outer proof natively with
-CertiFRI's `Profile.verifyCompactZkBytes`, so CertiFRI's random-oracle theorem about that verifier
-applies to it directly. `outerVerify_zk_sound` composes `OuterCompact.outerVerify_zk_checker` with
-`ZkKeyChecksSound.verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked`.
+The hiding counterpart of `OuterSound`: `ix verify` verifies a hiding outer proof natively via
+`OuterCompact.outerAcceptsStrict true` (CertiFRI's `Profile.verifyCompactZkBytes` with
+`rejectInactivePreprocessed := true`), so CertiFRI's random-oracle theorem about that verifier
+applies to it directly. This module proves both live-`fixed` (`outerVerify_zk_sound`,
+`outerVerify_zk_strict_sound`) and pinned-VK (`outerVerify_zk_sound_pinnedVk`,
+`outerVerify_zk_strict_sound_pinnedVk`, matching `BatchVerifier.checkOuter`'s `fixed.isEmpty`
+`LeanTiling2V1` path) soundness by composing with
+`ZkKeyChecksSound.verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked`,
+together with `123.7`-bit and `123`-bit classical byte-ROM corollaries.
 
-The statement is about the outer system (the recursive verifier's circuit):
-`OneShardStatementHoldsFieldPlainFixedBaseZk`. What the accepted outer proof says about the inner
-aggregate proof is the in-circuit verification it encodes, covered only by the
-recursive-composition heuristic (`docs/recursion-soundness.md`). The key bytes and the fixed
-traces' content come from the Rust shrinker, as `OuterChecks` describes. -/
+The statements in this module are about the outer system alone (the recursive verifier's circuit):
+`OneShardStatementHoldsFieldPlainFixedBaseZk`. Downstream single-shared-oracle byte-ROM 3-stage
+composition linking the outer circuit's execution to inner aggregation and IxVM lives in
+`Ix.Cert.ProgramBridge.OuterTiling2Sound` and `IxCCAiur.Compression.Refine.H3.*` (see also
+`docs/recursion-soundness.md`). The key bytes and fixed traces' content come from the Rust
+shrinker (or offline-certified pinned outer VK), as `OuterChecks` describes. -/
 
 set_option autoImplicit false
 
@@ -63,9 +69,9 @@ key bytes decode to a hiding key `k` with system `sys`, and CertiFRI's statement
 the stated bound, an accepted compact proof whose `OneShardStatementHoldsFieldPlainFixedBaseZk`
 fails.
 
-The statement is about the outer system. What the accepted outer proof says about the inner
-aggregate proof is the in-circuit verification it encodes, which only the recursive-composition
-heuristic covers. -/
+The statement here is about the outer system alone; end-to-end 3-stage composition with inner
+aggregation and IxVM lives in `Ix.Cert.ProgramBridge.OuterTiling2Sound` and
+`IxCCAiur.Compression.Refine.H3.*`. -/
 theorem outerVerify_zk_sound {profile : String} {key claims proof fixed : ByteArray}
     (h : outerAccepts true profile key claims proof = true)
     (hk : outerKeyChecks true profile key fixed = true) :

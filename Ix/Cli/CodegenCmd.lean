@@ -1,21 +1,21 @@
-/-
-  `ix codegen`: render the shared role specification shape fixture derived from
-  the verified IxCK specification data, and IxVM's `KernelRoleSpec.lean`, which
-  is rebuilt from the specification digest's bytes alone
-  (`IxVM.RoleSpecGen.renderFromBytes`). `--check` fails when a file on disk
-  differs, so the rendered circuit specification and the digest cannot drift
-  apart; `Scripts/CheckFormal.lean` runs it. With `--out DIR`, also write the
-  native executors (and with `--cuda` the CUDA trace writers) of the certified
-  IxVM, recursive verifier and aggregation programs under `DIR` for
-  inspection: the sources `lake build ix` generates and compiles into `ix`
-  (see `docs/formal-aiur-codegen.md`). The programs come from the artifact
-  cache, or are compiled on a miss.
--/
 module
 public import Cli
 public import Ix.IxVM.RoleSpecGen
 public import Ix.RoleBinding.RustSpecGen
 public import Ix.Cli.FormalAiur
+
+/-! # `ix codegen`: Role Specification & Formal Aiur Codegen CLI
+
+Renders the shared role specification shape fixture derived from the verified IxCK
+specification data (`Tests/Fixtures/role-binding-v2/spec-shape.tsv`), and IxVM's
+`KernelRoleSpec.lean`, which is rebuilt from the specification digest's bytes alone
+(`IxVM.RoleSpecGen.renderFromBytes`). `--check` fails when a file on disk differs so the
+rendered circuit specification and digest cannot drift apart (`Scripts/CheckFormal.lean`
+runs it). With `--out DIR`, also writes the native executors (and with `--cuda` the CUDA
+trace writers) of the certified IxVM (handwritten or `--ixvm-compiled`), recursive verifier,
+and aggregation programs under `DIR` for inspection — the same sources `lake build ix`
+generates and compiles into `ix` (see `docs/formal-aiur-codegen.md`). Programs come from the
+artifact cache or are compiled on a miss. -/
 
 public section
 

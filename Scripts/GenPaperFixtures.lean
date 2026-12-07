@@ -1,17 +1,3 @@
-/-
-  # Appendix A Paper Fixture Generator & Round-Trip Verifier (`Scripts/GenPaperFixtures.lean`)
-
-  Uses the real `Ix.CompileM`, `Ixon`, `Ix.Claim`, `Ix.Merkle`, `Ix.SpecDigest`,
-  `Ix.DynamicLink`, `Ixon.ElabClaim`, and `Ixon.CircuitMeta` serializers to emit
-  and round-trip-verify every worked-example artifact in Appendix A of the Ix
-  paper (`theorem propId (P : Prop) (h : P) : P := h`), together with the
-  `ElabClaim` (`0xE8 0x0B`), `CircuitMeta` (`0xE8 0x10`), and `DynamicLink`
-  (`0xE8 0x0D` / `0xE8 0x0F`) wire codecs.
-
-  Fails closed (exit code 1) if any serialization round-trip, byte length, digest,
-  or alpha-renaming invariance check disagrees.
--/
-
 import Ix.CompileM
 import Ix.CompileCertified
 import Ix.Frontend
@@ -24,6 +10,18 @@ import Ix.SpecDigest
 import Ix.DynamicLink.Spec
 import Ix.DynamicLink.Codec
 import Ix.Address.Pure
+
+/-! # Appendix A Paper Fixture Generator & Round-Trip Verifier (`Scripts/GenPaperFixtures.lean`)
+
+Uses the real `Ix.CompileM`, `Ixon`, `Ix.Claim`, `Ix.Merkle`, `Ix.SpecDigest`,
+`Ix.DynamicLink`, `Ixon.ElabClaim`, and `Ixon.CircuitMeta` serializers to emit
+and round-trip-verify every worked-example artifact in Appendix A of the Ix
+paper (`theorem propId (P : Prop) (h : P) : P := h`), together with the
+`ElabClaim` (`0xE8 0x0B`), `CircuitMeta` (`0xE8 0x10`), and `DynamicLink`
+(`0xE8 0x0D` / `0xE8 0x0F`) wire codecs.
+
+Fails closed (exit code 1) if any serialization round-trip, byte length, digest,
+or alpha-renaming invariance check disagrees. -/
 
 set_option autoImplicit false
 

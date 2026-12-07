@@ -1,39 +1,26 @@
-/-
-  `ix catalog`: assemble, verify, and inspect `.ixc` catalog manifests
-  over anonymous `.ixe` pieces — pure artifact algebra.
-
-  A catalog is semantically ONE anonymous env (the union of its
-  members' constant sets), committed by two roots: `members_root`
-  (canonical merkle root over member env roots) and `content_root`
-  (canonical root over the union's constant addresses — the env root
-  of the virtual union env). Anonymous Ixon is conflict-free, so no
-  qualification, relocation, or union import exists anywhere behind
-  these verbs: the Rust core (`crates/ixon/src/catalog.rs`, via
-  `crates/ffi/src/catalog.rs`) reads piece HEADERS and sorted §2
-  address lists, hashes files, and writes the manifest — O(pieces)
-  resident, never a materialized union, and never a Lean frontend.
-
-  Compilation orchestration deliberately does NOT live here (no
-  `ix catalog build`): drivers like `truthmines` own the per-member
-  `ix compile` loop; these verbs stay reusable by any project.
-
-  On disk a `.ixc` is a self-contained DIRECTORY — manifest and piece
-  files together, no separate pieces dir:
-
-    <name>.ixc/
-      manifest        the binary manifest
-      <label>.ixe     one piece per member (label = filename stem,
-                      validated filename-safe by the Rust core)
-
-  `assemble` ingests external pieces by hard link (copy fallback), so
-  assembling from same-filesystem pieces moves no bytes. No JSON (or
-  other) report artifacts are written anywhere in this flow: the
-  manifest IS the machine-readable record (`ix catalog info` dumps
-  it), and the FFI's JSON strings are an in-memory carrier only.
--/
 module
 public import Cli
 public import Ix.Common
+
+/-! # `ix catalog`: Assemble, Verify, and Inspect `.ixc` Catalog Manifests
+
+Pure artifact algebra over anonymous `.ixe` pieces (`crates/ixon/src/catalog.rs`, via
+`crates/ffi/src/catalog.rs`). A catalog is semantically one anonymous env (the union of its
+members' constant sets), committed by `members_root` (canonical Merkle root over member env
+roots) and `content_root` (canonical root over the union's constant addresses). Anonymous
+Ixon is conflict-free, so no qualification, relocation, or union import exists: the Rust core
+reads piece headers and sorted §2 address lists, hashes files, and writes the manifest in
+O(pieces) memory without materializing a union or running a Lean frontend.
+
+Compilation orchestration deliberately does not live here (no `ix catalog build`). On disk a
+`.ixc` is a self-contained directory:
+```text
+<name>.ixc/
+  manifest        the binary manifest
+  <label>.ixe     one piece per member (label = filename stem)
+```
+`assemble` ingests external pieces by hard link (copy fallback), moving no bytes on the same
+filesystem; the binary manifest itself is the machine-readable record (`ix catalog info`). -/
 
 public section
 

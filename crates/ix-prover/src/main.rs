@@ -13,6 +13,8 @@
 //!   exact MultiSTARK v6 FFT/NTT & LDE cost across all shards of an `.ixe`
 //!   environment (and optional `.ixes` manifest), with optional `--prove-sample`
 //!   wall-clock calibration.
+//! - `aggr-compare ...` benchmarks and cross-checks fixed-`IxVM`-VK vs
+//!   dynamic-VK `MultiStark::ix_aggr` artifacts (including negative controls).
 use ix_prover::{
   aggr_compare, codegen, fft_compare, protocol::atomic_json, system::Program,
   tools,

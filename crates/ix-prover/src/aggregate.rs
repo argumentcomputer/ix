@@ -1,7 +1,14 @@
 //! The formal provers behind the aggregate controller: `IxVM::verify_claim`
 //! for environment claims and `MultiStark::ix_aggr` for joins and root
 //! wraps. The controller decides what runs when; this adapter
-//! executes, proves, verifies and encodes one unit of work.
+//! executes, proves, verifies and encodes one unit of work using streamed
+//! shard proving (`ShardFeed` + `prove_stage_1_streaming`).
+//!
+//! On CUDA lanes, each [`Lane`] serializes GPU prover initialization against
+//! active proving via `Lane::gpu_use`, skips background warming of the idle
+//! prover to avoid concurrent default-pool VRAM fragmentation, and trims
+//! retained CUDA device memory pools (`release_device_memory`) cleanly on
+//! `Ixvm` ↔ `Aggr` arena switches.
 //!
 //! A claim's witness is rebuilt from the environment and must reproduce the
 //! controller's statement, so every leaf also checks the Rust fold against
@@ -755,7 +762,9 @@ fn validate_lane_device(
 /// One resident prover per fixed system (`Ixvm`, `Aggr`) on one device, an
 /// LRU-bounded cache of dynamically linked `ixcc-aiur` provers sharing that
 /// same device, the threads it proves on, and as many that build its next
-/// trace shard meanwhile.
+/// trace shard meanwhile. GPU prover setup and proving are serialized by
+/// `gpu_use`, and `last_prover` tracks `Ixvm` ↔ `Aggr` switches so retained
+/// CUDA memory pools are released before changing arenas.
 pub struct Lane {
   provers: [DeferredProver; 2],
   dynamic_provers: DynamicProverCache,
@@ -798,7 +807,8 @@ impl Lane {
   /// Trim retained CUDA device memory pools when switching between `Ixvm` and
   /// `Aggr` provers on the same GPU device.
   fn prepare_for_prover(&self, kind: ChildKind) {
-    let mut last = self.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut last =
+      self.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
     let switched = last.is_some_and(|prev| prev != kind);
     *last = Some(kind);
     drop(last);
@@ -3638,7 +3648,9 @@ mod tests {
   #[test]
   fn formal_leaf_verify_enforces_weighted_row_cap_on_vectorized_circuits() {
     use aiur::{
-      bytecode::{Entry, Function, Instruction, Program as RawProgram, Type, VERSION},
+      bytecode::{
+        Entry, Function, Instruction, Program as RawProgram, Type, VERSION,
+      },
       trace::{
         Action, Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial,
         PopulationStep, Send, TraceArtifact, VectorizedChip,
@@ -3854,24 +3866,38 @@ mod tests {
       ixvm_prog.checked().execute(ixvm::IXVM_ENTRY, args.clone()).unwrap();
     let lanes = formal.lanes(1).unwrap();
     let prover = lanes[0].prover(ChildKind::Ixvm).unwrap();
-    let prepared = prover.prepare_host(record, ixvm::IXVM_ENTRY, &args).unwrap();
+    let prepared =
+      prover.prepare_host(record, ixvm::IXVM_ENTRY, &args).unwrap();
 
     // `prove_within_mode` sees unweighted = 2 <= 4, weighted = 5 > 4 -> MUST fail closed!
     let prove_err = formal
-      .prove_within_mode(&lanes[0], ChildKind::Ixvm, &prepared, false, formal.workspace, false)
+      .prove_within_mode(
+        &lanes[0],
+        ChildKind::Ixvm,
+        &prepared,
+        false,
+        formal.workspace,
+        false,
+      )
       .err()
       .expect("prove_within_mode must refuse weighted row count > row_cap");
     assert!(prove_err.contains("S8-04 row_cap refused"), "{prove_err}");
 
     // With higher cap=5, proving succeeds, while `Formal::verify` under cap=4 refuses!
-    let cap_5 =
-      Formal::new(&ixvm_sys, &aggr_sys, 1, None, Options { max_ram_bytes: Some(2 << 30), ..Options::default() })
-        .unwrap()
-        .with_ixvm_row_cap(Some(5))
-        .unwrap();
+    let cap_5 = Formal::new(
+      &ixvm_sys,
+      &aggr_sys,
+      1,
+      None,
+      Options { max_ram_bytes: Some(2 << 30), ..Options::default() },
+    )
+    .unwrap()
+    .with_ixvm_row_cap(Some(5))
+    .unwrap();
     let proven = cap_5.prove(&lanes[0], ChildKind::Ixvm, &prepared).unwrap();
     cap_5.verify(ChildKind::Ixvm, &outer, &proven).unwrap();
-    let verify_err = formal.verify(ChildKind::Ixvm, &outer, &proven).unwrap_err();
+    let verify_err =
+      formal.verify(ChildKind::Ixvm, &outer, &proven).unwrap_err();
     assert!(verify_err.contains("S8-04 row_cap refused"), "{verify_err}");
   }
 }

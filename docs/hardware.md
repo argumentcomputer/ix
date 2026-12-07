@@ -27,16 +27,18 @@ Verification and proving have dramatically different hardware footprints. Verify
 | `--max-ram <GiB>` | `0.8 × MemTotal` | Whole-process host memory budget shared across execution records and per-lane workspaces. Pass the same value to `ix shard` and `ix prove`. |
 | `--lanes <N>` | Visible GPU count | Number of resident prover lanes (one per GPU by default). |
 | `--jobs <N>` | — | Run CPU prover lanes (hosts without GPUs or CPU-only proving). |
-| `--exec-jobs <N>` | `cores / lanes` | Cap host execution threads per GPU lane. |
+| `--exec-jobs <N>` | `min(max(cores / lanes, 1), 3)` (`EXECUTIONS_PER_GPU = 3`) | Cap host execution threads per GPU lane; explicit `--exec-jobs N` overrides the default cap. |
 | `--shard-rows <N>` | `0` (planner-chosen, capped at `2^23` on GPU) | Optional power-of-two cap on rows per circuit per trace shard. |
 | `AIUR_RECORD_MAX_BYTES` | `128 GiB` | Per-claim execution record ceiling; claims exceeding this are automatically bisected and checkpointed. |
 | `AIUR_GPU_TRACE` | `compiled+generated` (when compiled writers linked), else `cpu` | Stage-1 main-trace population mode: `cpu`, `generated`, `compiled`, or `compiled+generated`. |
 | `AIUR_LANES_CACHE_DIR` | — | Persistent directory for completed shard proofs, join subtrees, and bisected partition checkpoints (enables resuming interrupted runs). |
 | `--retention retain\|regenerate\|auto` | `auto` | Controls whether commitments are retained across prover rounds or regenerated to bound VRAM residency. |
+| `--spill-dir <DIR>` / `IX_SHRINK_SPILL_DIR` | `~/.ix/cache/stark-spill` (for `lb >= 4` Endpoint 1 proving) | Directory for disk-backed Stage-1 LDE matrix spilling during `ix compress --stark` / `--stark-zk` (set `IX_SHRINK_SPILL_DIR=0`/`off`/`none` to disable auto-spilling; proofs are byte-identical). |
 | `--gpu-device <N>` / `MULTI_STARK_CUDA_DEVICE` | `0` | Select a specific CUDA device for single-proof commands (`ix prove`, `ix compress --stark`). |
 
 ## 4. Multi-GPU Proving Notes
 
 - Always pair `--out-ixes <proven.ixes>` with `ix prove --aggregate`: if any heavy leaf exceeds `AIUR_RECORD_MAX_BYTES` and is bisected, `--out-ixes` writes the updated partition required by `ix verify --aggregate --ixes`.
-- Keep `AIUR_LANES_CACHE_DIR` on fast local NVMe storage; cache keys incorporate verifying keys and STARK parameters so stale proofs are never reused across parameter changes.
+- **Host & VRAM hardening:** The controller pairs predicted-record admission with a live OS `VmRSS` safety guard (deferring additional concurrent executions when `VmRSS + predicted_record > host_limit`, while always allowing at least one active executor to prevent deadlock). On CUDA lanes, prover setup is serialized (`gpu_use`), cached CUDA memory pools are released cleanly on `Ixvm` ↔ `Aggr` switches, and `DeviceTrace::write_rows` fallback tiles are bounded to 64 MiB (`WRITE_ROWS_TILE_BYTES`).
+- Keep `AIUR_LANES_CACHE_DIR` and `--spill-dir` on fast local NVMe storage; cache keys incorporate verifying keys and STARK parameters so stale proofs are never reused across parameter changes.
 - For full multi-GPU scheduling, device trace population, and reproducible benchmark harness scripts, see [aiur-gpu-proving.md](aiur-gpu-proving.md).

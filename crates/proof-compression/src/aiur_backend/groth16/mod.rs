@@ -6,8 +6,13 @@
 //! dependencies.
 //!
 //! # Security Notice
-//! [`setup_dev`] uses a deterministic BLAKE3 XOF trapdoor derivation and is
-//! explicitly **DEV / UNSAFE** (no trusted setup ceremony).
+//! - **Legacy / retired pairing endpoint (unsupported in production):** BN254
+//!   provides only `~100` bits classical security (exTNFS) and `0` bits
+//!   post-quantum security (Shor). `ix verify` unconditionally refuses Groth16
+//!   envelopes; this module is retained only for academic demonstration
+//!   (`docs/legacy-pairing.md`).
+//! - [`setup_dev`] uses a deterministic BLAKE3 XOF trapdoor derivation and is
+//!   explicitly **DEV / UNSAFE** (no trusted setup ceremony).
 
 pub mod bundle;
 pub mod fermat_demo;

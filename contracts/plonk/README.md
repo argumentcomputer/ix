@@ -8,8 +8,15 @@ BLAKE3 before delegating to the pinned PLONK verifier. BLS12-381 uses Pectra
 EIP-2537 precompiles (`0x0c`, `0x0f`); BN254 uses Ethereum's EIP-196/197 BN254
 precompiles (`0x06`, `0x07`, `0x08`).
 
-The pairing endpoints (BN254, BLS12-381) are legacy demonstrations, not supported in
-production.
+> **Legacy demonstration status (NOT supported in production):** The pairing
+> endpoints (BN254 and BLS12-381) are legacy academic demonstrations grouped
+> under `ix legacy` and refused by `ix verify` unless `--allow-legacy` is
+> explicitly passed ([docs/legacy-pairing.md](../../docs/legacy-pairing.md)).
+> Classical security is capped at **~100 bits** for BN254 (exTNFS; ~113.5 bits
+> Cheon on Aztec Ignition) and **~113.4 bits** for BLS12-381 (Cheon's attack on
+> Filecoin's `challenge_19` `2^28` powers-of-tau setup — **not** 126–128 bits),
+> with **0 bits post-quantum** (Shor's algorithm). Production Ix 0.5 proofs use
+> transparent Endpoint 1 STARKs (`ix compress --stark` / `--stark-zk`).
 
 ## Archival status of `src/PlonkVerifier.sol` (Release 0.5)
 

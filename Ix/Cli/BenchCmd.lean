@@ -24,7 +24,7 @@ public import Ix.Cli.Compression
      compile` — except for the `compile` backend, where the compile IS
      the benchmark);
   3. spawns the run's measured tool — `ix check` (ixvm), `ix check-lean`
-     (ixvm-ooc), `ix compile` (compile), `ix decompile` (decompile). The
+     (deprecated alias for `ixck check`, ixvm-ooc), `ix compile` (compile), `ix decompile` (decompile). The
      tools set no memory limit; CI runs `ix bench run` in a capped cgroup,
      where the kernel OOM-kills the largest process, the tool. The ixvm
      constant rows spawn one process per constant, so a kill costs exactly
@@ -165,7 +165,8 @@ def backendSpecs : List BackendSpec := [
       ("prove", ["prove-time", "prove-throughput", "prove-peak-rss", "prove-proof-size", "verify-time"]),
       ("compress", ["compress-time", "compress-peak-rss", "compress-proof-size", "compress-verify-time"]),
       ("e2e", ["e2e-time", "e2e-peak-rss"])] },
-  -- ixvm-ooc: the out-of-circuit IxCK kernel (`ix check-lean --anon`). The
+  -- ixvm-ooc: the out-of-circuit IxCK kernel (invoked via the deprecated
+  -- `ix check-lean --anon` alias for `ixck check --anon`). The
   -- constant rows check each constant's full closure in one process per
   -- env; the env row checks the whole env. The constant rows share
   -- that process, so its peak RSS is the env load, not the constant.
@@ -218,7 +219,7 @@ def resolveBin (repo : String) (name : String) : IO String := do
     return inTree
   return name
 
-/-- `ix check-lean`'s exit for a verdict that holds only under the user
+/-- `ixck check` / `ix check-lean`'s exit for a verdict that holds only under the user
     axioms it lists (`Ix.Cli.CheckLeanCmd.exitConditional`). -/
 def checkLeanConditional : UInt32 := 5
 

@@ -10,7 +10,7 @@ import Aiur.Generic.ExactSemantics
 
 /-! # Concrete Kernel-Verified `K1.fib` Backend Certificate & Forward Simulation (`IxCCAiur.Sq8FibCert`)
 
-Closes `S8-05` part 3 and `S8-01` (concrete `fib` end-to-end witness) with ZERO `sorry`,
+Provides a concrete end-to-end `K1.fib` backend certificate and forward simulation with ZERO `sorry`,
 ZERO `admit`, ZERO `native_decide`, ZERO `bv_decide`, and strictly standard Lean axioms
 `[propext, Classical.choice, Quot.sound]`:
 
@@ -30,7 +30,7 @@ ZERO `admit`, ZERO `native_decide`, ZERO `bv_decide`, and strictly standard Lean
    unconditionally, proves **100% unconditional zero-hypothesis backward soundness** on `fibPlanMod`
    (`fib_concrete_source_backward_eq_K1_fib`), and assembles `fibTypedCert` +
    `fib_concrete_typedCert_backward_eq_K1_fib`.
-4. **Section 4 — Concrete Forward Simulation (`S8-01`) & `K1.fib 5 = 5` Witness**:
+4. **Section 4 — Concrete Forward Simulation & `K1.fib 5 = 5` Witness**:
    Proves unconditional source-level forward simulation (`fib_source_forward_exact_of_K1_fib`,
    `fib_source_forward_checkMemo_of_K1_fib`, `fib_5_source_checkMemo`) and module-level forward
    simulation (`fib_typed_forward_exact_of_K1_fib`, `fib_typed_forward_of_K1_fib`,

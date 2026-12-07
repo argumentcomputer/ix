@@ -7,10 +7,10 @@ import IxCCAiur.Sq4Bridge
 import IxCCAiur.Sq5BoundAndAdapters
 import IxCC.Recheck.Proof.ClockedFront
 
-/-! # End-to-End Depth-Capped `BigBoundHookBelow` Chain & `S5-10` Discharge Helpers (`S5-02` + `S5-10`)
+/-! # End-to-End Depth-Capped `BigBoundHookBelow` Chain & `hBody`/`hbud` Discharge Helpers
 
-Closes the remaining Wave 7 orphan seam (`S5-02`) and compiler-side `hBody`/`hbud` discharge gaps
-(`S5-10`) cleanly in a modular satellite module without modifying any upstream file:
+Provides the depth-capped `BigBoundHookBelow` backward simulation chain and compiler-side
+`hBody`/`hbud` discharge helpers in a modular satellite module:
 
 1. **Section 1 (`BigBoundHookBelow ↔ BigBoundHookCap` & Depth Arithmetic):**
    - `bigBoundHookCap_of_bigBoundHookBelow` / `bigBoundHookBelow_of_bigBoundHookCap` /
@@ -24,7 +24,7 @@ Closes the remaining Wave 7 orphan seam (`S5-02`) and compiler-side `hBody`/`hbu
 
 2. **Section 2 (Depth-Capped BigNat Backward Simulation & Goldilocks Circuit Soundness):**
    - `typed_backward_sound_big_bound_nonempty_relative_below` and
-     `typed_entry_backward_sound_big_bound_relative_below` (via Wave 1's
+     `typed_entry_backward_sound_big_bound_relative_below` (via
      `bFunSoundN_of_bCodeSound_cap` + `eval_tCodeBigE_sound_N_cap`, requiring only `d + 1 ≤ maxDepth`).
    - `typed_entry_backward_sound_big_bound_firChain_relative_below` and
      `typed_circuit_sound_big_firChain_bound_relative_below_goldilocks` (discharging
@@ -42,7 +42,7 @@ Closes the remaining Wave 7 orphan seam (`S5-02`) and compiler-side `hBody`/`hbu
      and `h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below`, plus `strictOk` variants
      simultaneously discharging `hBound` (via `CertifiedBindings23Cert`) and `hbud` (via `strictOk`).
 
-5. **Section 5 (`S5-10` Systematic `hBody` & `hbud` Discharge Helpers):**
+5. **Section 5 (Systematic `hBody` & `hbud` Discharge Helpers):**
    - `firClockBound_of_clockedFront_firChain` (plus literal, exact dead-free structured, and
      relative-bound corollaries): composes Square 2's
      `IxCC.Recheck.front_fir_structured_forward_clocked_explicit_of_arity` with Square 3's
@@ -290,9 +290,9 @@ section DepthCappedBigNat
 variable {F : Type} [Field F] [DecidableEq F]
 
 /-- **Depth-Capped Call-Depth-Relative Bound-Precompile BigNat Backward Simulation
-(`typed_backward_sound_big_bound_nonempty_relative_below`, `S5-02`):**
+(`typed_backward_sound_big_bound_nonempty_relative_below`):**
 Upgrades `BigNatChainBridge.typed_backward_sound_big_bound_nonempty_relative` to accept
-`CodecBytesBoundSound.BigBoundHookBelow ... maxDepth` directly (using Wave 1's
+`CodecBytesBoundSound.BigBoundHookBelow ... maxDepth` directly (using
 `bFunSoundN_of_bCodeSound_cap` + `eval_tCodeBigE_sound_N_cap`), requiring only `d + 1 ≤ maxDepth`. -/
 theorem typed_backward_sound_big_bound_nonempty_relative_below {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram} {plan : BigNatPlan}
@@ -1106,9 +1106,9 @@ theorem ixvmC_sound_of_minFuel55_below (V : Type w) [Ix.Kernel.SetTheory V]
     (groupedCircuitDepth_add_one_le_of_minFuel55 compiled hrows hSlopeCap hSlackCap hMaxDepth)
     (ixvmGroupedClockBound_le_two_pow_55 compiled rom hrows hminFuel hSlopeCap hSlackCap)
 
-/-- **Master All-23-Bindings `ixvmC_sound_of_certifiedBindings23` (`S5-02`):**
+/-- **Master All-23-Bindings `ixvmC_sound_of_certifiedBindings23`:**
 Accepts `CertifiedBindings23Cert P4 cert bigPlan prepared.environment.source bindSlope bindSlack maxDepth`
-DIRECTLY — eliminating the Wave 7 orphan seam across all 23 certified bindings (including
+directly across all 23 certified bindings (including
 `ixvm.prim.str_byte_size`, `blake3.hash`, `blake3.hash_words`). -/
 theorem ixvmC_sound_of_certifiedBindings23 (V : Type w) [Ix.Kernel.SetTheory V]
     {P0 P1 P2 P3 P4 : Program}
@@ -1464,11 +1464,11 @@ theorem h10_ixvmC_sound_of_certifiedCutover_below (V : Type w) [Ix.Kernel.SetThe
       desc hdescLow hcleanLow hentry hreaders hFront hFirEq hRoot hexpFront hCD3 valid signed rooted
       outside hrows checked arguments decoded hbud (fun _ => hHook) hCut.emptyBindings hDepth hfuel⟩
 
-/-- **Driver-Discharged `H10` End-to-End Soundness with `CertifiedBindings23Cert`
-(`h10_ixvmC_sound_of_driverCertified_below`, `S5-02`):**
+/-- **Driver-Discharged End-to-End Soundness with `CertifiedBindings23Cert`
+(`h10_ixvmC_sound_of_driverCertified_below`):**
 Composes `Driver.frontCertified`, `Driver.linkTypedWithEnv`,
-`CertifiedBuild.evaluateCertifiedCutoverChecks`, and `CertifiedBindings23Cert` directly —
-eliminating the Wave 7 orphan seam across all 23 certified bindings. -/
+`CertifiedBuild.evaluateCertifiedCutoverChecks`, and `CertifiedBindings23Cert` directly
+across all 23 certified bindings. -/
 theorem h10_ixvmC_sound_of_driverCertified_below (V : Type w) [Ix.Kernel.SetTheory V]
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
@@ -2904,7 +2904,7 @@ theorem sq5_boundHookBelow_nonvacuous :
       (fun dId _ _ hptr _ => absurd hptr (by rw [demoBig_noPtrData dId]; decide)) (Nat.le_refl 0)
   have hpar0 : paramBigReps demoBigCert demoBigPlan (bigFast demoBigProg demoBigCert) 0
       { key := .const 200 [], params := [], body := .tcall 1 [], vars := 0, joins := 0 } = [] := rfl
-  -- 1. Direct invocation of Wave 1's `typed_backward_sound_big_bound_cap`
+  -- 1. Direct invocation of `typed_backward_sound_big_bound_cap`
   obtain ⟨kCap, vCap, hkCap, hcallCap, hbtvrCap⟩ :=
     typed_backward_sound_big_bound_cap fieldCompatible64_goldilocks hLw
       demoBig_plan_nonempty demoBig_bigCore hbudOn hHookCap

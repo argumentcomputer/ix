@@ -7,15 +7,16 @@ in `tools/formal-aiur.keys`. Replaces `tools/check-formal-keys.sh`.
 
 ## What it protects
 
-`tools/formal-aiur.keys` pins, for the IxVM, recursive verifier, and aggregation
-programs, the program identity (the content digest of the compiled artifact) and
-the BLAKE3 digest of the verifying key under the default STARK parameters.
-`ix verify` and the aggregate acceptance check (`Ix.Cli.FormalAggregate.context`,
-`accept`) embed the pins and reject keys that differ, and aggregate proofs commit
-to the pinned IxVM and aggregation keys. The file also pins the Endpoint 1 STARK
-shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one per admitted
-mode and outer FRI profile), which `ix compress --stark[-zk]` and
-`ix verify` require unless `--dev-keys` is given. `lake exe formal-keys`
+`tools/formal-aiur.keys` pins, for the IxVM (`ixvm` and optional compiled `ixvm-c`),
+recursive verifier (`verifier`), and aggregation (`aggregation`) programs, the program
+identity (the content digest of the compiled artifact) and the BLAKE3 digest of the
+verifying key under the default STARK parameters (plus an optional `binding` line pinning
+the default role-table binding proof digest). `ix verify` and the aggregate acceptance
+check (`Ix.Cli.FormalAggregate.context`, `accept`) embed the pins and reject keys that
+differ, and aggregate proofs commit to the pinned IxVM and aggregation keys. The file also
+pins the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one
+per admitted mode, outer FRI profile, hop count `1..=8`, and lowering), which
+`ix compress --stark[-zk]` and `ix verify` require unless `--dev-keys` is given. `lake exe formal-keys`
 (`Tests/FormalKeys.lean`) derives the pin file from the checkout's programs,
 compiling any missing from the compiled-program cache, and this script compares
 it with the committed file. It then requires the keys Lean computes from the

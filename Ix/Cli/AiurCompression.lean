@@ -2,6 +2,15 @@ module
 public import Cli
 public import Ix.Cli.Compression
 
+/-! # Legacy Pairing Aiur Compression Bridge (`Ix.Cli.AiurCompression`)
+
+CLI option parsing and Rust FFI bindings for the legacy pairing-based Aiur proof-compression
+demonstrations (`--aiur-gl` / `CompressGL` and `--aiur-chain` / GL-to-BN chain, envelopes
+`IXACG` / `IXAUCH`). Pairing endpoints (BN254 ~100b classical, BLS12-381 ~113.4b classical
+limited by Cheon on the Filecoin setup, 0b PQ) are refused in production without
+`--allow-legacy` (`legacyPairingNotice`); use Endpoint 1 STARK shrinking
+(`ix compress --stark` / `--stark-zk`) for supported compressed proofs. -/
+
 public section
 namespace Ix.Cli.AiurCompression
 

@@ -13,32 +13,44 @@ no Lean soundness theorem, and the Plonkish v2 shrinker are retired; `ix verify`
 refuses their envelopes as no longer supported.
 
 The transparent outer proof is one unpinned shard (`compact_codec::encode_v6`). `ix verify`
-checks it with the Rust verifier, then with CertiFRI's `verifyCompactSingleBytes` and its
-bundled key checker, whose soundness is proved at about 124 bits of hashing work
+checks it with the Rust verifier, then with CertiFRI's strict Lean compact verifier
+(`OuterCompact.outerAcceptsStrict`, checking `verifyCompactSingleBytes` / `verifyCompactZkBytes`
+with its bundled key checker and `1..=8`-hop `outerClaimOkTiling2Checked`), whose soundness is
+proved at about **124 bits** of classical byte-ROM hashing work for transparent proofs
 (`OuterCompact.outerVerify_sound`; CertiFRI's
-`verifyCompactSingleBytes_soundness_ep1*_checked_plain_field_base_bits_124`); the hiding
-outer proof (`--stark-zk`) is checked with `verifyCompactZkBytes`, for which no soundness-bits
-theorem is stated. The inner aggregate proof is verified inside the outer circuit, under the
-recursive-composition heuristic. The stage-1 pinned outer form that
-`Ix.Cert.MultiStark.Ep1PureVerifier` reads is not produced by this shrinker.
+`verifyCompactSingleBytes_soundness_ep1*_checked_plain_field_base_bits_124`) and
+**123.7 bits** / **123 bits** classical byte-ROM for hiding proofs (`--stark-zk`:
+`OuterCompact.outerVerify_zk_sound_bits_123_7` / `outerVerify_zk_sound_bits_123`, plus
+pinned-VK `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_pinnedVk_bits_123`;
+hiding QROM is outside 0.5 scope, and hiding is proved on CertiFRI's Lean model rather than on
+the shipped Rust prover). The inner aggregate proof is verified inside the outer circuit,
+under the named `ChildKnowledgeAfter` recursive-composition assumption ([recursion-soundness.md](recursion-soundness.md)).
+The stage-1 pinned outer form that `Ix.Cert.MultiStark.Ep1PureVerifier` reads is not produced
+by this shrinker.
 
 ## Pinned verifying keys
 
 The v3 verifier rebuilds the outer proof system from local inputs and derives
 `shrinker_vk_digest` from it. That digest is compared with a committed pin in
-`tools/formal-aiur.keys`, one `shrinker` line per admitted `(mode, profile)`:
+`tools/formal-aiur.keys`, one `shrinker` line per admitted `(mode, profile, hops, lowering)`:
 
 ```text
-shrinker <stark|stark-zk> <balanced|fast|compact> 1 compiled-trace-v1 <digest>
+shrinker <stark|stark-zk> <balanced|fast|compact> <1|1..8> <compiled-trace-v1|lean-tiling2-v1> <digest>
 ```
 
-Keys are pinned for one configuration only (`PINNED_HOPS`,
-`PINNED_LOWERING` in `aiur_shrinker.rs`): one hop, `compiled-trace-v1`
-lowering, over the recursive verifier artifact whose identity the `verifier`
-line pins. That configuration depends on nothing but the pinned package and
-the Rust lowering; `lean-wide-v1` would also depend on a separately built Lean
-exporter and its writable cache, and two hops on a `CompressWrap` package and
-layout that the repository does not pin. Both are development-only.
+Two families of configurations are pinnable (`PINNED_CONFIGS`, `is_pinned_configuration` in
+`crates/stark-shrinker/src/aiur_shrinker.rs`, with `MAX_AIUR_HOPS = 8`):
+
+- **`1 compiled-trace-v1`** (`PINNED_HOPS = 1`, `PINNED_LOWERING = CompiledTraceV1`): one hop
+  over the recursive verifier artifact whose identity the `verifier` line pins (the six lines
+  currently committed in `tools/formal-aiur.keys`: `{stark, stark-zk} × {balanced, fast, compact}`).
+- **`1..=8 lean-tiling2-v1`** (`PINNED_TILING2_LOWERING = LeanTiling2V1`, `PINNED_TILING2_HOPS = 4`,
+  any hop count in `1..=MAX_AIUR_HOPS = 8`): multi-hop `LeanTiling2V1` pinned-VK CLI pipelines
+  supporting `<500 KiB` 4-hop and up to 8-hop chains (`OuterCompact.outerClaimOkTiling2Checked`
+  and `outerKeyChecksPinnedVk` wired in `Ix/Cli/BatchVerifierLean.lean`).
+
+`lean-wide-v1` remains development-only (`--dev-keys`), as it depends on a separately built
+Lean `wide_export` binary and its writable cache.
 
 Without `--dev-keys`:
 
@@ -131,16 +143,18 @@ produces after accepting the envelope (`OuterProofInputs`):
   (`Ix/Cert/MultiStark/OuterSound.lean`) goes from "the Lean outer verifier
   and the outer key check accepted" to the field-balance base statement of the
   outer system (the recursive verifier's circuit) with the bound
-  `tightBound 1 N_T N SQ Q W`, for transparent proofs. What that says about
+  `tightBound 1 N_T N SQ Q W` (`124` bits classical byte-ROM), for transparent proofs. What that says about
   the inner aggregate proof is the in-circuit verification the outer circuit
-  performs, which only the recursive-composition heuristic covers
-  (`docs/recursion-soundness.md` on the recursion branch). For hiding proofs, `OuterCompact.outerVerify_zk_sound`
+  performs, which rests on the explicit `ChildKnowledgeAfter` assumption
+  ([recursion-soundness.md](recursion-soundness.md)). For hiding proofs, `OuterCompact.outerVerify_zk_sound`
   (`OuterZkSound.lean`) gives CertiFRI's hiding statement
-  (`OneShardStatementHoldsFieldPlainFixedBaseZk`) with its bound.
-- **Hiding proofs** are verified in Lean (`verifyCompactZkBytes`), and their
-  keys pass CertiFRI's `zkKeyChecksSingleImported` on the same fixed traces,
-  which recomputes their hiding root (`OuterCompact.outerZkKeyCheck`,
-  `outerVerify_zk_hypotheses`).
+  (`OneShardStatementHoldsFieldPlainFixedBaseZk`) at `123.7` / `123` bits classical byte-ROM,
+  including pinned-VK `outerVerify_zk_sound_pinnedVk_bits_123_7` / `_bits_123` matching
+  `BatchVerifier.checkOuter`'s live `fixed.isEmpty` path.
+- **Hiding proofs** are verified in Lean (`OuterCompact.outerAcceptsStrict` / `verifyCompactZkBytes`), and their
+  keys pass CertiFRI's `zkKeyChecksSingleImported` (or `outerKeyChecksPinnedVk` for pinned-VK
+  `fixed.isEmpty` keys) on the same fixed traces, which recomputes their hiding root
+  (`OuterCompact.outerZkKeyCheck`, `outerVerify_zk_hypotheses`).
 
 ### The hypotheses of an accepted shrunk proof
 
@@ -152,18 +166,18 @@ shrinker.
 
 | Check | Where `ix verify` runs it | Kind | Transparent | Hiding |
 |---|---|---|---|---|
-| Outer package digest = `verifier` pin | `Ix/Cli/FormalAggregate.lean:447` → `crates/ffi/src/shrinker.rs:386` (`read_pinned_package`) | pinned digest | yes | yes |
-| Envelope header: mode, profile, hops, lowering, key policy, inner key and claim digests = the caller's | `crates/stark-shrinker/src/aiur_shrinker.rs:1789` (`check_header_against`) | Rust | yes | yes |
-| Derived `shrinker_vk_digest` = header's = `shrinker` pin | `crates/stark-shrinker/src/aiur_shrinker.rs:2232`, `:2263` | pinned digest | yes | yes |
+| Outer package digest = `verifier` pin | `Ix/Cli/FormalAggregate.lean` → `crates/ffi/src/shrinker.rs` (`read_pinned_package`) | pinned digest | yes | yes |
+| Envelope header: mode, profile, hops (`1..=8`), lowering, key policy, inner key and claim digests = the caller's | `crates/stark-shrinker/src/aiur_shrinker.rs` (`check_header_against`) | Rust | yes | yes |
+| Derived `shrinker_vk_digest` = header's = `shrinker` pin | `crates/stark-shrinker/src/aiur_shrinker.rs` | pinned digest | yes | yes |
 | Package → outer key (the Rust lowering) | `crates/stark-shrinker/src/aiur_shrinker.rs` (`OuterCircuit::build`) | Rust | yes | yes |
 | Rust verifier of the outer proof | `crates/stark-shrinker/src/aiur_shrinker.rs` (`verify_with_inputs`) | Rust (cross-check) | yes | yes |
-| Claim words 2–17 = words of BLAKE3(inner aggregate key) and BLAKE3(statement bytes), digests `ix verify` computes (`Ix/Cli/FormalAggregate.lean:427-428`) | `Ix/Cli/BatchVerifier.lean:210` (`OuterCompact.outerClaimOk`) | Lean | yes | yes |
+| Claim words = BLAKE3(inner aggregate key) and BLAKE3(statement bytes) (or `1..=8`-hop chained `LeanTiling2V1` statement roots) | `Ix/Cli/BatchVerifierLean.lean` (`OuterCompact.outerClaimOk` / `outerClaimOkTiling2Checked`) | Lean | yes | yes |
 | Claim words 0–1 (`CALL` channel, entry index), depth word if any | committed to by the `shrinker_vk_digest` preimage | Rust, pinned digest | yes | yes |
-| Lean verifier of the compact proof: `verifyCompactSingleBytes` / `verifyCompactZkBytes` | `Ix/Cli/BatchVerifier.lean:216` (`OuterCompact.outerAccepts`) | Lean | yes | yes |
+| Lean strict verifier of the compact proof: `OuterCompact.outerAcceptsStrict` (`verifyCompactSingleBytes` / `verifyCompactZkBytes`) | `Ix/Cli/BatchVerifierLean.lean` (`OuterCompact.outerAcceptsStrict`) | Lean | yes | yes |
 | Fixed-table CONTENT of the outer system | `OuterProofInputs.fixed_bytes` | Rust | yes | yes |
-| Key checks and fixed-trace shape and root = the key's commitment: `keyChecksOneShardImported` / `zkKeyChecksSingleImported` (field balance, plain) | `Ix/Cli/BatchVerifier.lean:230` (`OuterCompact.outerKeyChecks`, cached) | Lean | yes | yes |
-| Soundness of the outer STARK: `OuterCompact.outerVerify_sound` (`tightBound 1 N_T N SQ Q W`), `OuterCompact.outerVerify_zk_sound` (CertiFRI's hiding bound, no tight form) | proved (`Ix/Cert/MultiStark/OuterSound.lean`, `OuterZkSound.lean`) | theorem | yes | yes |
-| The inner aggregate proof verifies (what the outer statement means for it) | in-circuit, in the recursive verifier the outer proof executes | heuristic (recursive composition, `docs/recursion-soundness.md`) | yes | yes |
+| Key checks and fixed-trace shape and root = the key's commitment: `outerKeyChecks` / `outerKeyChecksPinnedVk` (`keyChecksOneShardImported` / `zkKeyChecksSingleImported`) | `Ix/Cli/BatchVerifierLean.lean` (`OuterCompact.outerKeyChecks` / `outerKeyChecksPinnedVk`, cache off by default) | Lean | yes | yes |
+| Soundness of the outer STARK: `OuterCompact.outerVerify_sound` (`124`b), `OuterCompact.outerVerify_zk_sound{,_pinnedVk}_bits_123_7` (`123.7`b / `123`b), `OuterTiling2Sound` | proved (`Ix/Cert/MultiStark/{OuterSound,OuterZkSound}.lean`, `Ix/Cert/ProgramBridge/OuterTiling2Sound.lean`) | theorem | yes | yes |
+| The inner aggregate proof verifies (what the outer statement means for it) | in-circuit, in the recursive verifier the outer proof executes (`Refine.Outer.StarkShrinkNarrow{,CompressWrap,FixedHop}Refines`) | `ChildKnowledgeAfter` assumption ([recursion-soundness.md](recursion-soundness.md)) | yes | yes |
 
 ### Development keys (`--dev-keys`)
 
@@ -179,32 +193,52 @@ also accepts pinned-key proofs. `--dev-keys` does not apply to `Catalog` roots.
 
 ## Pipeline
 
-- **1 hop** (`Catalog`; `CheckEnv` with pinned keys, or with `--dev-keys` and
-  no `CompressWrap` package configured): the outer circuit verifies the inner
+- **1 hop** (`Catalog`; `CheckEnv` with pinned `1 compiled-trace-v1` keys, or with
+  `--dev-keys` and no intermediate wrap package): the outer circuit verifies the inner
   Protocol `v6` proof directly.
-- **2 hops** (`CheckEnv` with `--dev-keys` and `IX_COMPRESS_WRAP_ARTIFACT` or
-  `IX_STARK_SHRINK_ARTIFACT` set): Hop 1 runs `CompressWrap::verify_root` under
-  `Parameters::DEFAULT` (`lb=2, q=128, qpow=20, mla=1, lfp=0`) and normalizes the
-  root to one shard; Hop 2 runs the outer `StarkShrink` program
-  (`WideOuterBackend`) under the Endpoint 1 `OuterFriParams`.
+- **2..=8 hops (`MAX_AIUR_HOPS = 8`)**: multi-hop chains supporting `CompressWrap::verify_root`
+  (`"ix/compress-wrap/v1\0"` statement digest), `FixedHop::verify_root` / `FixedHop::verify_pinned`,
+  and `MultiStark::verify_multi_stark_proof`, up to 8-hop `<500 KiB` chains ending in
+  `LeanTiling2V1` (`lean-tiling2-v1`, lowering tag `3`). Intermediate hops run under
+  `Parameters::DEFAULT` (`lb=2, q=128, qpow=20, mla=1, lfp=0`) or narrow tiling, and the
+  final outer hop runs under the Endpoint 1 `OuterFriParams` (`lb=4, mla=3, lfp=8`).
 
-The outer system is the standalone compiled-trace lowering
-(`compiled-trace-v1`), or, with `--dev-keys`, the Lean `WideExport` lowering
-(`lean-wide-v1`) when `IX_WIDE_EXPORT` / `IX_WIDE_EXPORT_CACHE` are set or the
-checkout's `MultiStark/.lake/build/bin/wide_export` exists. Both use non-segmented ROMs, so `v6-zk` proofs
-carry no `MEMSEG` boundary messages. `MultiStark/MultiStark/StarkShrink.lean`
-defines the FRI-oriented function grouping (6 groups plus the
-`CompressWrap::verify_root` and `Blake3::compress` singletons) and the
-`--stark-shrink` export of the `StarkShrink` package.
+Supported outer lowerings:
+- `compiled-trace-v1` (tag `2`, pinned 1-hop default),
+- `lean-tiling2-v1` (tag `3`, pinnable for `1..=8` hops): Lean's narrow tiling v2 lowering
+  (`MultiStark.StarkShrinkNarrow`, with zero-row `Blake3::compress_channel_carrier` in
+  `Aiur/Aiur/Library/Blake3Narrow.lean` keeping `Blake3::g_function`, `UInt8::from_field`,
+  and `UInt32::xor` present outside `Blake3::compress` when laid out wide in Option B mixed
+  tiling so `tiling_export2`'s `chooseCarriers` attaches it at `cap = 0`),
+- `lean-wide-v1` (tag `1`, `--dev-keys` only, when `IX_WIDE_EXPORT` / `IX_WIDE_EXPORT_CACHE`
+  are set or `MultiStark/.lake/build/bin/wide_export` exists).
 
-### Statement chaining (2 hops)
+All use non-segmented ROMs, so `v6-zk` proofs carry no `MEMSEG` boundary messages.
 
-The verifier does not need Hop 1's prover key. `Hop1Pin { vk_digest,
-entry_call_channel, entry_fn_index }`, derived from the local Hop-1 package, is
-hashed into the v3 `shrinker_vk_digest`. From the trusted
-`(root_vk_digest, root_claims_digest)` the verifier rebuilds Hop 1's 18-word
-claim, the Hop-2 statement
-`(hop1_vk_digest, BLAKE3(claims_bytes([hop1_claim])))`, and the outer claim.
+### Streaming Stage-1 commitment and disk-backed LDE spilling
+
+Both `WideOuterBackend` (`crates/aiur/src/trace/stark/wide.rs`) and `Tiling2OuterBackend`
+(`crates/stark-shrinker/src/tiling2_backend.rs`) commit Stage-1 traces via streaming
+`prove_stage_1_streaming` (avoiding materializing multi-circuit lookup value tables in
+anonymous host RAM) and support disk-backed LDE matrix spilling for production `log_blowup >= 4`
+proving (`resolve_effective_spill_dir` in `crates/stark-shrinker/src/aiur_shrinker.rs`):
+
+1. `--spill-dir <DIR>` on `ix compress --stark` / `--stark-zk` always wins when supplied;
+2. Otherwise `IX_SHRINK_SPILL_DIR` is honored (`"0"`, `"off"`, or `"none"` disables automatic
+   spilling; any path enables spilling to that directory);
+3. Otherwise, when `log_blowup >= 4`, proving automatically spills to `~/.ix/cache/stark-spill`
+   (falling back to `$TMPDIR/ix-stark-spill` if `HOME` is unset).
+
+Disk-spilled proofs are byte-identical to in-memory proofs, and temporary spill files are
+unlinked immediately upon creation on Unix.
+
+### Statement chaining (2..=8 hops)
+
+The verifier does not need intermediate hops' prover keys. Each intermediate hop's pin
+(`vk_digest`, `entry_call_channel`, `entry_fn_index`, and optional `tiling2_claim_shape`)
+is hashed into the v3 `shrinker_vk_digest`. From the trusted `(root_vk_digest, root_claims_digest)`
+the verifier deterministically chains each hop's statement up to the outer claim, checked in
+Lean by `OuterCompact.outerClaimOkTiling2Checked` (`1..=8` hops).
 
 ### Height alignment and the zero-knowledge floor
 
@@ -303,8 +337,8 @@ Offset  Size  Field
  15       1   mode (1 = v6, 2 = v6-zk)
  16       1   fri_batching = 1 (Tensor)
  17       1   payload_codec (1 = compact-v1; any other tag, including 0 = bincode, is rejected)
- 18       1   hops (1 or 2)
- 19       1   lowering (1 = lean-wide-v1, 2 = compiled-trace-v1, 3 = reserved)
+ 18       1   hops (1..=8, MAX_AIUR_HOPS = 8)
+ 19       1   lowering (1 = lean-wide-v1, 2 = compiled-trace-v1, 3 = lean-tiling2-v1)
  20      18   9 x u16: lb, cap_height, lfp, mla, q, cpow, qpow, zk_randomizer_width, min_log_degree
  38      32   shrinker_vk_digest
  70      32   inner_vk_digest

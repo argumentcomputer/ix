@@ -16,11 +16,13 @@ import IxCCAiur.Sq8PartitionCoherence
 # Full 3-Stage Compiled IxVM → Aggregation → Outer Compression / Shrinker E2E Soundness
 (`Refine.H3.CompiledIxVMOuterE2E`)
 
-Closes P0-2 by connecting outer STARK compression (`OuterCompact` transparent & hiding/ZK,
-`OuterCompiledSound` EP1 compiled verifier, and 4-hop `LeanTiling2V1` via `OuterTiling2Sound`)
-through recursive aggregation (`MultiStark::ix_aggr` / `AggrTreePinned` / `Ix.Cert.Aggr.EndToEnd`)
-down to certified compiled `IxVM` leaves (`Refine.H3.CompiledIxVMAggrE2E` & `Ix.Cert.Aggr.CompiledLeaf`)
-in concrete `VSet.{u}`:
+Connects outer STARK compression (`OuterCompact` transparent & hiding/ZK, pinned-VK `--stark-zk`,
+`OuterCompiledSound` EP1 compiled verifier, and `LeanTiling2V1` via `OuterTiling2Sound` and
+constructive bridge-free `StarkShrinkNarrowRefines`) through recursive aggregation
+(`MultiStark::ix_aggr` / `AggrTreePinned` / `Ix.Cert.Aggr.EndToEnd`) down to certified compiled
+`IxVM` leaves (`Refine.H3.CompiledIxVMAggrE2E` & `Ix.Cert.Aggr.CompiledLeaf`) in concrete `VSet.{u}`
+(for multi-hop `1..8`-hop and arbitrary `k`-hop outer chains, see `ConstructiveMultiHopE2E`,
+`ConstructiveMultiHopAllShapesE2E`, `FrontendMultiHopE2E`, and `CompressWrapMultiHopE2E`):
 
 1. **Section 1 — Shared-Oracle 3-Stage Joint Experiment, Commutation & Union-Bound Arithmetic:**
    - `DLookupInvariant` and oracle log commutation (`prob_congr_log_dlookup`,
@@ -44,7 +46,7 @@ in concrete `VSet.{u}`:
      and `WireBridge.verifyBatchBytesPinnedWeak_of_verifyRecursive` into CertiFRI's
      `Pinned.verifyBatchBytesPinnedWeak = true` under `VerifierEntries.streamsFit`,
      `claimsAtMostOneOk`, `decodeKey`, `Pinned.keyOk`, and `programKeyBoundsOk`;
-   - Transparently documents the weak-to-strong mirror boundary (`Pinned.verifyBatchBytesPinnedWeak`
+   - Documents the weak-to-strong mirror boundary (`Pinned.verifyBatchBytesPinnedWeak`
      uses `shapeOkWeak` `fun _ => 0` whereas `CompiledIxVMAggrE2E`'s `twoKeyRecSystem` verifies
      the full strong pinned verifier `fixedCheckOf` inside `threeStageJointExp`, yielding
      `CheckedBatch` → `CompiledAggrStepWitness` → `PinnedAcceptedAggrTree` → `AggrDerivation19`).
@@ -60,31 +62,45 @@ in concrete `VSet.{u}`:
      `compiled_ixvm_outer_zk_vset_concrete_kappa_123_strict_withCap`,
      `compiled_ixvm_outer_zk_canonical_vset_bits_123_strict_withCap`.
 
-4. **Section 4 — EP1 Compiled Verifier (`OuterCompiledSound`) & 4-Hop `LeanTiling2V1` (`OuterTiling2Sound`):**
-   - Route D `Ep1Bridge` E2E: `compiled_ixvm_ep1_balanced_outer_e2e_bits_123_strict_withCap`
+4. **Section 4 — EP1 Compiled Verifier (`OuterCompiledSound`) & `LeanTiling2V1` (`OuterTiling2Sound`):**
+   - Route D `Ep1Bridge` E2E: `compiled_ixvm_ep1_balanced_outer_e2e_bits_123_strict_withCap`,
+     `compiled_ixvm_ep1_balanced_tiling2_single_outer_vset_e2e_bits_123_strict_withCap`, and
+     `compiled_ixvm_ep1_balanced_strict_tiling2_mixed_outer_vset_e2e_bits_123_strict_withCap`
      (composing `OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1` on BOTH imported and
      no-fixed key branches directly with `CompiledIxVMAggrE2E`);
-   - 4-Hop `LeanTiling2V1` (`OuterTiling2Sound`) E2E:
-     - Option C (`SingleCircuit`, unguarded!): `compiled_ixvm_tiling2_single_outer_vset_e2e_bits_123_strict_withCap`
+   - `LeanTiling2V1` (`OuterTiling2Sound`) E2E:
+     - Option C (`SingleCircuit`, unguarded): `compiled_ixvm_tiling2_single_outer_vset_e2e_bits_123_strict_withCap`
        and `compiled_ixvm_tiling2_single_of_outerVerify_vset_e2e_bits_123_strict_withCap`;
-     - Option B (`MixedCompact`, strict unguarded & guarded!): `compiled_ixvm_tiling2_mixed_strict_outer_vset_e2e_bits_123_strict_withCap`
+     - Option B (`MixedCompact`, strict unguarded & guarded): `compiled_ixvm_tiling2_mixed_strict_outer_vset_e2e_bits_123_strict_withCap`
        and `compiled_ixvm_tiling2_mixed_guarded_outer_vset_e2e_bits_123_strict_withCap`;
-     - Explicit `OuterTiling2SingleMirrorBridge` / `OuterTiling2MixedMirrorBridge` lifting `EvalFn`
-       / `OuterTiling2*SourceHolds` into `OuterMirrorLenientHolds` → `verifyBatchBytesPinnedWeak`
-       (`outerTiling2SingleMirrorBridge_to_pinnedWeak_of_fuel64`), with canonical identity bridge
-       `.refl` and transparent documentation of the `StarkShrinkNarrow` mirror boundary.
+     - Polymorphic `OuterTiling2SingleMirrorBridge` / `OuterTiling2MixedMirrorBridge` adapters
+       (with canonical `.refl` identity bridge), superseded for the shipped narrow shrinker by
+       the constructive bridge-free refinement in Section 5C below.
 
-5. **Section 5 — Production Handwritten Aggregator (`Ix.Cert.Aggr.EndToEnd`) & `CompiledLeaf` Bridges:**
+5. **Section 5 — Production Handwritten Aggregator (`Ix.Cert.Aggr.EndToEnd`), `CompiledLeaf`,
+   `TopoShardOrdered` Sharded Gluing & Shape-16 `Catalog` Bridges:**
    - Lifts `AggregateSpec.PinnedAcceptedAggrTree` into all four `Ix.Cert.Aggr.EndToEnd` root shapes
      (`CheckEnv`, linked `CheckEnv`, `Catalog`, `DynamicLink` + `EvalSound`, both `WellFounded`
      and `finite_acyclic`);
-   - Bridges `Ix.Cert.Aggr.CompiledLeaf` (`compiledLeafClaimWords`, `CompiledLeafAccepted`,
-     `RunHashedCollision`, `compiledLeafShardedAggrSemantics`) directly into
-     `Ix.Cert.IxVMBridge.ClaimsFor`, `(aiurProfile kV).verifyBytesPinnedOf`,
-     `compiledLeafAccepted_sound_driver_strict_withCap`, `compiledLeaf_pinnedAggrTree_sharded_model`,
-     and `compiled_ixvm_outer_compact_compiledLeaf_vset_e2e_bits_123_strict_withCap`.
+   - Bridges `Ix.Cert.Aggr.CompiledLeaf` directly into `Ix.Cert.IxVMBridge.ClaimsFor`,
+     `(aiurProfile kV).verifyBytesPinnedOf`, `compiledLeafAccepted_sound_driver_strict_withCap`,
+     and 3-stage transparent & ZK `TopoShardOrdered` sharded and Shape-16 `Catalog` (`.ixc`)
+     capstones across compiled, handwritten (`MultiStark.aggregateProgram`), and fixed-leaf-VK
+     (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) aggregators.
 
-6. **Section 6 — Mechanical `#guard_msgs` Axiom Audit Fences** on every headline theorem.
+6. **Section 5B — Pinned-VK `--stark-zk` 3-Stage Capstones & Hiding `LeanTiling2V1` 3-Stage E2E:**
+   - Pinned-VK `--stark-zk` (`IXSTARK6` v3) Option C & Option B strict `LeanTiling2V1` E2E plus
+     pinned-VK `--stark-zk` sharded `TopoShardOrdered` and Shape-16 `Catalog` capstones across
+     both production aggregators.
+
+7. **Section 5C — Constructive, Bridge-Free `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`) E2E:**
+   - Composes claimed/observed `OuterTiling2{Single,Mixed}SourceObsHolds` directly with
+     `Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient` (`OuterTiling2NarrowMirrorLenientHolds`),
+     eliminating `OuterTiling2{Single,Mixed}MirrorBridge` completely across transparent and
+     pinned-VK `--stark-zk` Option C (`SingleCircuit`) and Option B (`MixedCompact`, strict)
+     3-stage compiled-IxVM outer E2E headlines.
+
+8. **Section 6 — Mechanical `#guard_msgs` Axiom Audit Fences** on every headline theorem.
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`, standard axioms
 `[propext, Classical.choice, Quot.sound]` only.
@@ -3351,7 +3367,7 @@ end OuterCanonicalVSet
 
 end OuterVSetSec3
 
-/-! ## Section 4: EP1 Compiled Verifier (`OuterCompiledSound`) & 4-Hop `LeanTiling2V1` (`OuterTiling2Sound`) Bridges -/
+/-! ## Section 4: EP1 Compiled Verifier (`OuterCompiledSound`) & `LeanTiling2V1` (`OuterTiling2Sound`) Bridges -/
 
 
 private theorem outerTiling2_pinnedVk_wire_fixedTraceOk
@@ -3387,18 +3403,18 @@ private theorem outerTiling2_pinnedVk_wire_fixedTraceOk
     simpa [CertiFri.P3.KeyChecked.fixedTraceOk_eq] using hTO
   exact ⟨hS1, hwO, hFT⟩
 
-/-- **4-Hop `LeanTiling2V1` Outer-to-Inner Mirror Boundary Predicate (`OuterTiling2SingleMirrorBridge`):**
-Encapsulates the remaining deterministic mirror gap between `OuterTiling2SingleSourceHolds L`
-(`MultiStark.StarkShrinkNarrow` Option C `EvalFn` / `Periodic.compactRom`) and an outer-to-inner
-root predicate `Holds : BatchPreamble Goldilocks Digest → Prop` (in particular
-`OuterMirrorLenientHolds` or `RecursionEntryMirrorLenient`).
+/-- **Polymorphic `LeanTiling2V1` Outer-to-Inner Mirror Adapter (`OuterTiling2SingleMirrorBridge`):**
+Adapts `OuterTiling2SingleSourceHolds L` (`MultiStark.StarkShrinkNarrow` Option C `EvalFn` /
+`Periodic.compactRom`) to an arbitrary outer-to-inner root predicate
+`Holds : BatchPreamble Goldilocks Digest → Prop` (in particular `OuterMirrorLenientHolds` or
+`RecursionEntryMirrorLenient`).
 
-**Transparent Boundary Documentation:** `MultiStark.recursionProgram` has a complete automated
-mirror (`Refine.Outer.EntryH2.recursionMirrorH2_lenient`), whereas `MultiStark.StarkShrinkNarrow`
-(Option B & Option C 1..4-hop shrinker programs) currently ends at
-`OuterTiling2{Mixed,Single}SourceHolds` (`Aiur.Modules.Prepared.EvalFn`). Whenever a mirror bridge
-from `OuterTiling2SingleSourceHolds` to `Holds` is supplied, ALL probabilistic 122–124-bit bounds,
-ROM union bounds, and compiled-IxVM `VSet.{u}` conclusions compose with ZERO changes. -/
+**Note:** For the shipped narrow shrinker programs (`MultiStark.StarkShrinkNarrow.recursionProgram`,
+`compressWrapProgram`, and `FixedHopKey.program`), the constructive bridge-free refinements in
+Section 5C (`OuterTiling2NarrowMirrorLenientHolds`), `Refine.Outer.StarkShrinkNarrow*Refines`,
+`ConstructiveMultiHopE2E`, and `CompressWrapMultiHopE2E` discharge the mirror directly without
+requiring an `OuterTiling2SingleMirrorBridge` hypothesis. This adapter remains useful for generic
+custom `Holds` targets and `EvalFn`-level composition (via `.refl`). -/
 structure OuterTiling2SingleMirrorBridge (sys : System Goldilocks Digest)
     (T : FixedTrace Goldilocks) (L : OuterTiling2SingleLink sys T) where
   Holds : BatchPreamble Goldilocks Digest → Prop
@@ -3804,7 +3820,7 @@ theorem compiled_ixvm_ep1_balanced_outer_e2e_bits_123_strict_withCap
         hOuterProb hInnerProb⟩
 
 
-/-- **Route D Compiled EP1 `"balanced"` → Option C (`SingleCircuit`, 4-Hop `LeanTiling2V1`)
+/-- **Route D Compiled EP1 `"balanced"` → Option C (`SingleCircuit`, `LeanTiling2V1`)
 3-Stage Compiled-IxVM-in-Aggr `VSet.{u}` E2E (122–123 bits, UNGUARDED):**
 Lifts `verifyEp1BalancedCompiled bs = true` directly via
 `verifyEp1BalancedCompiled_tiling2Single_sound_bits_124_ep1` into 3-stage shared-oracle
@@ -3925,7 +3941,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_outer_vset_e2e_bits_123_strict
       (OuterStmt := OuterTiling2SingleSourceHolds LO) ⟨vO, hvO, hbound⟩ hvA hvV hpcd⟩
 
 
-/-- **Route D Strict Compiled EP1 `"balanced"` → Option B (`MixedCompact`, 4-Hop `LeanTiling2V1`)
+/-- **Route D Strict Compiled EP1 `"balanced"` → Option B (`MixedCompact`, `LeanTiling2V1`)
 3-Stage Compiled-IxVM-in-Aggr `VSet.{u}` E2E (122–123 bits, UNGUARDED):**
 Lifts `verifyEp1BalancedCompiledStrict bs = true` directly via
 `verifyEp1BalancedCompiledStrict_tiling2Mixed_sound_bits_124_ep1` into 3-stage shared-oracle
@@ -4047,7 +4063,7 @@ theorem compiled_ixvm_ep1_balanced_strict_tiling2_mixed_outer_vset_e2e_bits_123_
 
 end Ep1BalancedOuter
 
-/-- **Option C (`SingleCircuit`, UNGUARDED) 4-Hop `LeanTiling2V1` Outer → Compiled-IxVM-in-Aggr
+/-- **Option C (`SingleCircuit`, UNGUARDED) `LeanTiling2V1` Outer → Compiled-IxVM-in-Aggr
 `VSet.{u}` 122–123-Bit E2E:**
 Composes `OuterTiling2Sound.outerVerify_tiling2Single_sound` (polymorphic in `balance` and
 `rejectInactive`, discharged to 124 bits) + optional `OuterTiling2SingleMirrorBridge` with
@@ -4418,7 +4434,7 @@ theorem compiled_ixvm_tiling2_single_of_outerVerify_vset_e2e_bits_123_strict_wit
     exact ⟨Pf', hP', hv', hMod, hpinF, hclV, hchkV,
       threeStage_transparent124_of_compiledAggrPcd hOuter124 hvA hvV hpcd⟩
 
-/-- **Option B (`MixedCompact`, STRICT UNGUARDED `outerProfileStrict false`) 4-Hop `LeanTiling2V1`
+/-- **Option B (`MixedCompact`, STRICT UNGUARDED `outerProfileStrict false`) `LeanTiling2V1`
 Outer → Compiled-IxVM-in-Aggr `VSet.{u}` 122–123-Bit E2E:**
 Composes `OuterTiling2Sound.outerVerify_tiling2Mixed_sound_of_outerCompactStrict` (closing
 `Admissible.fixedActiveOk` automatically!) with `CompiledIxVMAggrE2E` over ONE shared `ByteAns`
@@ -4596,7 +4612,7 @@ theorem compiled_ixvm_tiling2_mixed_strict_outer_vset_e2e_bits_123_strict_withCa
   exact ⟨hMod, hpinF, hclV, hchkV,
     threeStage_transparent124_of_compiledAggrPcd hOuter124 hvA hvV hpcd⟩
 
-/-- **Option B (`MixedCompact`, GUARDED `outerProfile false`) 4-Hop `LeanTiling2V1` Outer →
+/-- **Option B (`MixedCompact`, GUARDED `outerProfile false`) `LeanTiling2V1` Outer →
 Compiled-IxVM-in-Aggr `VSet.{u}` 122–123-Bit E2E:**
 Under `outerProfile false` and `outerKeyCheckPinnedVk`, concludes guarded source soundness
 `OuterTiling2MixedSourceHoldsGuarded LO` (`Admissible.fixedActiveOk` guard) alongside full inner
@@ -7759,7 +7775,7 @@ variable
 
 include hΩ sem batchClaim
 
-/-- **Pinned-VK Hiding / ZK (`--stark-zk`) Option C (`SingleCircuit`, UNGUARDED) 4-Hop
+/-- **Pinned-VK Hiding / ZK (`--stark-zk`) Option C (`SingleCircuit`, UNGUARDED)
 `LeanTiling2V1` 3-Stage E2E (`122–123` bits):**
 Directly composes `OuterTiling2Sound.outerVerify_zk_tiling2Single_sound_pinnedVk_bits_123_7`
 (matching `BatchVerifier.checkOuter`'s live pinned-VK `--stark-zk` `IXSTARK6` v3 path with
@@ -7934,7 +7950,7 @@ theorem compiled_ixvm_zk_tiling2_single_pinnedVk_outer_vset_e2e_bits_123_strict_
     threeStage_zk1237_of_compiledAggrPcd hOuterBridge hvA hvV hpcd⟩
 
 /-- **Pinned-VK Hiding / ZK (`--stark-zk`) Option B (`MixedCompact`, STRICT UNGUARDED
-`outerProfileStrict true`) 4-Hop `LeanTiling2V1` 3-Stage E2E (`122–123` bits):**
+`outerProfileStrict true`) `LeanTiling2V1` 3-Stage E2E (`122–123` bits):**
 Directly composes `OuterTiling2Sound.outerVerify_zk_tiling2Mixed_sound_pinnedVkStrict_bits_123_7`
 (discharging `Admissible.fixedActiveOk` automatically via `rejectInactivePreprocessed := true`!)
 + `OuterTiling2MixedMirrorBridge` + `CompiledIxVMAggrE2E` over ONE shared `ByteAns` random oracle. -/
@@ -8741,11 +8757,11 @@ end ZkPinnedVkCatalogVSet
 
 end PinnedVkZkAndHidingTiling2E2E
 
-/-! ## Section 5B: Constructive, Bridge-Free `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`) E2E
+/-! ## Section 5C: Constructive, Bridge-Free `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`) E2E
 
-Composes Phase 8A's observed/claimed `LeanTiling2V1` soundness (`OuterTiling2{Single,Mixed}SourceObsHolds`,
+Composes observed/claimed `LeanTiling2V1` soundness (`OuterTiling2{Single,Mixed}SourceObsHolds`,
 `tiling2RetainedOkB`, `fieldArgsBoundedOn_of_tiling2RetainedOkB`,
-`outerVerify{,_zk}_tiling2{Single,Mixed}_obs_sound_*`) with Phase 8B's complete refinement of
+`outerVerify{,_zk}_tiling2{Single,Mixed}_obs_sound_*`) with the complete refinement of
 `MultiStark.StarkShrinkNarrow.recursionProgram` (`Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient`),
 eliminating the `OuterTiling2{Single,Mixed}MirrorBridge` hypothesis structure completely across
 transparent and pinned-VK hiding (`--stark-zk`) Option C (`SingleCircuit`) and Option B
@@ -8771,8 +8787,8 @@ def OuterTiling2NarrowMirrorLenientHolds (base : Tiling2ExportBase)
     RecursionEntryMirrorLenient a b
 
 /-- **Constructive bridge-free Option C (`SingleCircuit`) mirror lemma:**
-discharges `OuterTiling2NarrowMirrorLenientHolds LO.base pre` directly from Phase 8A's
-`OuterTiling2SingleSourceObsHolds LO pre` and Phase 8B's
+discharges `OuterTiling2NarrowMirrorLenientHolds LO.base pre` directly from
+`OuterTiling2SingleSourceObsHolds LO pre` and
 `Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient` — ZERO `MirrorBridge` structure! -/
 theorem outerTiling2SingleSourceObsHolds_to_narrow_lenient
     (prep : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.recursionProgram)
@@ -8798,8 +8814,8 @@ theorem outerTiling2SingleSourceObsHolds_to_narrow_lenient
     hobs (fieldArgsBoundedOn_of_tiling2RetainedOkB hret hfb)
 
 /-- **Constructive bridge-free Option B (`MixedCompact`) mirror lemma:**
-discharges `OuterTiling2NarrowMirrorLenientHolds LO.base pre` directly from Phase 8A's
-`OuterTiling2MixedSourceObsHolds LO pre` and Phase 8B's
+discharges `OuterTiling2NarrowMirrorLenientHolds LO.base pre` directly from
+`OuterTiling2MixedSourceObsHolds LO pre` and
 `Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient` — ZERO `MirrorBridge` structure! -/
 theorem outerTiling2MixedSourceObsHolds_to_narrow_lenient
     (prep : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.recursionProgram)
@@ -8877,11 +8893,11 @@ variable
 
 include hΩ sem batchClaim
 
-/-- **Constructive, Bridge-Free Transparent Option C (`SingleCircuit`, UNGUARDED) 4-Hop
+/-- **Constructive, Bridge-Free Transparent Option C (`SingleCircuit`, UNGUARDED)
 `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`) → Compiled-IxVM-in-Aggr
 `VSet.{u}` 122–123-Bit 3-Stage E2E:**
-ZERO `OuterTiling2SingleMirrorBridge` hypothesis! Composes Phase 8A's
-`outerVerify_tiling2Single_obs_sound_bits_124` + Phase 8B's
+ZERO `OuterTiling2SingleMirrorBridge` hypothesis! Composes
+`outerVerify_tiling2Single_obs_sound_bits_124` +
 `Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient` (`OuterTiling2NarrowMirrorLenientHolds`)
 + `CompiledIxVMAggrE2E` over ONE shared `ByteAns` random oracle. -/
 theorem compiled_ixvm_tiling2_single_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap
@@ -9063,10 +9079,10 @@ theorem compiled_ixvm_tiling2_single_narrow_constructive_outer_vset_e2e_bits_123
     threeStage_transparent124_of_compiledAggrPcd hOuter124 hvA hvV hpcd⟩
 
 /-- **Constructive, Bridge-Free Transparent Option B (`MixedCompact`, STRICT UNGUARDED
-`outerProfileStrict false`) 4-Hop `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`)
+`outerProfileStrict false`) `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`)
 → Compiled-IxVM-in-Aggr `VSet.{u}` 122–123-Bit 3-Stage E2E:**
-ZERO `OuterTiling2MixedMirrorBridge` hypothesis! Composes Phase 8A's
-`outerVerify_tiling2Mixed_obs_sound_of_outerCompactStrict_bits_124` + Phase 8B's
+ZERO `OuterTiling2MixedMirrorBridge` hypothesis! Composes
+`outerVerify_tiling2Mixed_obs_sound_of_outerCompactStrict_bits_124` +
 `Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient` (`OuterTiling2NarrowMirrorLenientHolds`)
 + `CompiledIxVMAggrE2E` over ONE shared `ByteAns` random oracle. -/
 theorem compiled_ixvm_tiling2_mixed_strict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap
@@ -9249,10 +9265,10 @@ theorem compiled_ixvm_tiling2_mixed_strict_narrow_constructive_outer_vset_e2e_bi
     threeStage_transparent124_of_compiledAggrPcd hOuter124 hvA hvV hpcd⟩
 
 /-- **Constructive, Bridge-Free Pinned-VK Hiding / ZK (`--stark-zk`) Option C (`SingleCircuit`,
-UNGUARDED) 4-Hop `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`) →
+UNGUARDED) `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`) →
 Compiled-IxVM-in-Aggr `VSet.{u}` 122–123-Bit 3-Stage E2E:**
-ZERO `OuterTiling2SingleMirrorBridge` hypothesis! Composes Phase 8A's
-`outerVerify_zk_tiling2Single_obs_sound_pinnedVk_bits_123_7` + Phase 8B's
+ZERO `OuterTiling2SingleMirrorBridge` hypothesis! Composes
+`outerVerify_zk_tiling2Single_obs_sound_pinnedVk_bits_123_7` +
 `Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient` (`OuterTiling2NarrowMirrorLenientHolds`)
 + `CompiledIxVMAggrE2E` over ONE shared `ByteAns` random oracle. -/
 theorem compiled_ixvm_zk_tiling2_single_pinnedVk_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap
@@ -9432,11 +9448,11 @@ theorem compiled_ixvm_zk_tiling2_single_pinnedVk_narrow_constructive_outer_vset_
     threeStage_zk1237_of_compiledAggrPcd hOuterMirror hvA hvV hpcd⟩
 
 /-- **Constructive, Bridge-Free Pinned-VK Hiding / ZK (`--stark-zk`) Option B (`MixedCompact`,
-STRICT UNGUARDED `outerProfileStrict true`) 4-Hop `LeanTiling2V1`
+STRICT UNGUARDED `outerProfileStrict true`) `LeanTiling2V1`
 (`MultiStark.StarkShrinkNarrow.recursionProgram`) → Compiled-IxVM-in-Aggr `VSet.{u}` 122–123-Bit
 3-Stage E2E:**
-ZERO `OuterTiling2MixedMirrorBridge` hypothesis! Composes Phase 8A's
-`outerVerify_zk_tiling2Mixed_obs_sound_pinnedVkStrict_bits_123_7` + Phase 8B's
+ZERO `OuterTiling2MixedMirrorBridge` hypothesis! Composes
+`outerVerify_zk_tiling2Mixed_obs_sound_pinnedVkStrict_bits_123_7` +
 `Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient` (`OuterTiling2NarrowMirrorLenientHolds`)
 + `CompiledIxVMAggrE2E` over ONE shared `ByteAns` random oracle. -/
 theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap

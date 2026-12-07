@@ -1,9 +1,16 @@
-//! Pure-Rust (+ optional Ix-CUDA) PLONK + BSB22 setup, witness solver, prover,
-//! verifier, and Solidity verifier generator directly over Lean's formally
-//! certified `ix-aiur-scs-v1` (`ixscs001`) format for both BN254 and BLS12-381.
+//! Pure-Rust (+ optional Ix-CUDA) legacy PLONK + BSB22 setup, witness solver,
+//! prover, verifier, and Solidity verifier generator directly over Lean's
+//! formally certified `ix-aiur-scs-v1` (`ixscs001`) format for both BN254 and
+//! BLS12-381.
 //!
 //! Compiles and runs under default features with zero Go, CGo, or `bindgen`
 //! dependencies.
+//!
+//! **Legacy pairing disclaimer (unsupported in production):** BN254 (`~100`b
+//! classical exTNFS / `0`b PQ) and BLS12-381 (`~113.4`b classical Cheon q-SDH
+//! on Filecoin `challenge_19` — **not** 128-bit — and `0`b PQ) require trusted
+//! setups and are retained only for legacy academic demonstrations
+//! (`docs/legacy-pairing.md`). Production compression uses `stark-shrinker`.
 
 pub mod bls12_381_pairing;
 pub mod cuda_accel;

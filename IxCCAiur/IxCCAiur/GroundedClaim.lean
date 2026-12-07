@@ -6,9 +6,9 @@ import IxCCAiur.Sq5BoundHookBelow
 import IxCCAiur.Sq7Bridge
 import IxCCAiur.CertifiedBuild
 
-/-! # End-to-End Grounded General Claims (`IxCCAiur.GroundedClaim`, `S8-05`)
+/-! # End-to-End Grounded General Claims (`IxCCAiur.GroundedClaim`)
 
-Closes `S8-05` parts 1 & 2 by lifting every certified artifact (`CompiledCert.Cert`,
+Lifts every certified artifact (`CompiledCert.Cert`,
 `CompiledCert.TypedCert`), Stage-2 Multi-STARK verifier (`Sq7Bridge` / `Aiur.MultiStarkBridge`),
 `FirPassCompose.FirChain` + `BigNatLower` + `BigNatChainBridge` + `Sq5BoundHookBelow` theorem
 (beyond `natCoreProgram`!), and general `CertifiedBuild.GeneralCertifiedHyps` gate directly into

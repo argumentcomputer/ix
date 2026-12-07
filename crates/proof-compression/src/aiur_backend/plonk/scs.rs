@@ -1,12 +1,12 @@
 //! Witness of the Lean-checked terminal constraint system (`ix-aiur-scs-v1`,
-//! `plonk_export`; docs/aiur-plonk-lean-backend.md).
+//! `plonk_export`; `docs/archive/aiur-plonk-lean-backend.md`).
 //!
 //! The circuit's secret inputs are the file's input wires: the root table
 //! (the public statement limbs, then the private pairing outputs) and every
-//! other table's cells at `cell_base + row·width + column`. gnark's prover
-//! computes every other wire. The input layout comes from the prepared
-//! circuit (`inputs.json`, written by gnark's preparation from the pinned
-//! file); a value in the wrong place fails the solve, never soundness.
+//! other table's cells at `cell_base + row·width + column`. The native Rust
+//! (+ optional Ix-CUDA) PLONK solver/prover (`super::native`) computes every
+//! remaining wire directly from the pinned `ixscs001` binary (`Inputs::from_ixscs`);
+//! a value in the wrong place fails the solve, never soundness.
 
 use super::{put_scalar_for, rom_rows_for};
 use crate::aiur_backend::{

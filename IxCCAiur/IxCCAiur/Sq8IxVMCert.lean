@@ -8,12 +8,13 @@ import IxCCAiur.Sq5BoundHookBelow
 import IxCCAiur.Sq7Bridge
 import IxCCAiur.Translate.PureVerifyBridge
 
-/-! # Square 8 Flagship IxVM-C Soundness & Unconditional Collision-Only `no-False` (`IxCCAiur.Sq8IxVMCert`)
+/-! # Flagship IxVM-C Soundness & Unconditional Collision-Only `no-False` (`IxCCAiur.Sq8IxVMCert`)
 
-Unifies Square 8's IxVM-C soundness upgrades (`S8-02`, `S8-03`, `S8-04`, `S8-06`, `S8-07`, `S8-08`)
-adapted cleanly to `HEAD`:
+Unifies the extended IxVM-C soundness capstones (`.reveal` + authenticated `eval_root`, parametric
+`hfuel` / `rowCap` discharge, pure trace-plan exporter & allowlist discharge, and collision-only
+`no-False` headlines):
 
-1. **Section 1 — Extended `IxVMKernelConclusion` with `.reveal` + Authenticated `eval_root` (`S8-08` parts 2 & 3):**
+1. **Section 1 — Extended `IxVMKernelConclusion` with `.reveal` + Authenticated `eval_root`:**
    - `ixvmKernelConclusion_reveal_semantic`: lifts any `IxVMKernelConclusion V p d` on a `.reveal`
      claim directly to `VerifySemantics.RevealSemantic (toPureVerifyParams p) d`.
    - `ixvmKernelConclusion_v10_11_evalRoot_auth`: lifts any `IxVMKernelConclusion V p d` on a
@@ -22,7 +23,7 @@ adapted cleanly to `HEAD`:
    - `ixvmKernelConclusion_v10_11_check_selfContained_semantic`,
      `ixvmKernelConclusion_v10_11_checkEnv_selfContained_semantic`, and `IxVMKernelConclusionExt`.
 
-2. **Section 2 — Non-Vacuous Parametric `hfuel` Discharge (`S8-04`):**
+2. **Section 2 — Non-Vacuous Parametric `hfuel` Discharge:**
    - `ixvmGroupedClockBound_ptrZero_eq`: eliminates `romValDepthBound (decodedTraceROM compiled rom)`
      definitionally whenever `ptrSlope = 0`.
    - `checkStaticHfuelParametric_implies_ixvmGroupedClockBound_le` &
@@ -35,7 +36,7 @@ adapted cleanly to `HEAD`:
      `(bindSlope = 63, bindSlack = 256, rowCap = 2^30)` and
      `(bindSlope = 500, bindSlack = 4096, rowCap = 2^30)`.
 
-3. **Section 3 — Pure Exporter & Zero-`ptrEq` / Allowlist Discharge (`S8-02` + `S8-06` parts 2 & 3):**
+3. **Section 3 — Pure Exporter & Zero-`ptrEq` / Allowlist Discharge:**
    - Local zero-`ptrEq` discharge helpers (`activePtrEqWraps_nil_of_activePtrEqSlope_eq_zero`,
      `bigPtrEqClockBudgetRelative_zero_of_activePtrEqSlope_eq_zero`, `checkNoPtrEqWraps`,
      `hbud_of_noPtrEqWrapsOk`).
@@ -46,7 +47,7 @@ adapted cleanly to `HEAD`:
      and `exportCertifiedTraceCore_depthCertified`: discharge `physical`, `DepthCertified`,
      `dcfg.bits ≤ 24`, `groupPlan`, and `WellFormedActivation` directly from pure trace-plan export.
 
-4. **Section 4 — Flagship Driver-Certified Parametric Collision-Only `IxVM-C` Headlines (`S8-02`–`S8-08`):**
+4. **Section 4 — Flagship Driver-Certified Parametric Collision-Only `IxVM-C` Headlines:**
    - `h10_ixvmC_sound_of_driverCertified_parametric_below` (plus `compileAndExport` and concrete-trace
      `exportCore` companions): composes `Driver.frontCertified`, `Driver.linkTypedWithEnv`,
      `evaluateCertifiedCutoverChecks.mandatoryOk = true`, `activePtrEqSlope = 0`,
@@ -103,11 +104,11 @@ open IxCC.AiurBackend.Sq5BoundHookBelow
 
 universe w u
 
-/-! ## Section 1: Extended `IxVMKernelConclusion` with `.reveal` & Authenticated `eval_root` (`S8-08`) -/
+/-! ## Section 1: Extended `IxVMKernelConclusion` with `.reveal` & Authenticated `eval_root` -/
 
 section ExtendedConclusion
 
-/-- **`.reveal` Semantic Projection (`S8-08` part 2):** for any accepted `IxVMKernelConclusion V p d`
+/-- **`.reveal` Semantic Projection:** for any accepted `IxVMKernelConclusion V p d`
 whose claim header has kind `.reveal`, derives full commitment-preimage authentication
 `IxCCAiur.IxVM.VerifySemantics.RevealSemantic (toPureVerifyParams p) d`. -/
 theorem ixvmKernelConclusion_reveal_semantic {V : Type w} [Ix.Kernel.SetTheory V]

@@ -8,7 +8,7 @@ import Aiur.Optimized.Depth.Completeness
 import Aiur.Optimized.Grouping.Completeness
 import Mathlib.RingTheory.Localization.FractionRing
 
-/-! # End-to-End Bidirectional `Ix ↔ Aiur / Multi-STARK` Compiler Equivalence (`IxCCAiur.BidirectionalClaim`, `S8-01`)
+/-! # End-to-End Bidirectional `Ix ↔ Aiur / Multi-STARK` Compiler Equivalence (`IxCCAiur.BidirectionalClaim`)
 
 Unifies **all 8 squares** of the `Ix ↔ IxCC.Src ↔ IxCC.Fir ↔ Formal Aiur ↔ Multi-STARK` commutation
 diagram into exact `↔` (`Iff`) equivalence theorems between Ix kernel denotation
@@ -22,7 +22,7 @@ diagram into exact `↔` (`Iff`) equivalence theorems between Ix kernel denotati
 3. **Section 3**: Flagship bidirectional Stage-2 Multi-STARK equivalences (`ix_to_aiur_bidirectional_multistark`,
    `_VSet`, `_at_VSet`, `ix_to_aiur_multistark_segmented_implies_denotes_VSet`, `ix_to_aiur_checkMemo_iff_multistark`).
 4. **Section 4**: Bidirectional `CompiledCert.TypedCert` corollaries (`ix_to_aiur_bidirectional_typedCert`,
-   `_VSet`, `_artifact_VSet`, `_package_VSet` with `S8-05` `ArtifactBytesValid` / `Aiur.Artifact.package` BLAKE3 pin).
+   `_VSet`, `_artifact_VSet`, `_package_VSet` with `ArtifactBytesValid` / `Aiur.Artifact.package` BLAKE3 pin).
 5. **Section 5**: Concrete Goldilocks non-vacuity witnesses (`fib_bidirectional_source_goldilocks`,
    `fib_5_bidirectional_goldilocks`, `fib_5_unconditional_forward_and_backward`,
    `fib_bidirectional_typedCert_goldilocks`, `fib_5_bidirectional_typedCert_goldilocks`).

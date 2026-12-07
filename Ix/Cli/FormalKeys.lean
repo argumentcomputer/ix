@@ -6,20 +6,21 @@ public import Ix.Aggr.Protocol
 /-! The pinned identities and verifying keys of the certified formal Aiur
 programs (`tools/formal-aiur.keys`, embedded as `Ix.FormalAiurKeys.text`).
 
-Each pin names a program (`ixvm`, `verifier` or `aggregation`), its identity
-(the content digest of its compiled artifact) and the BLAKE3 digest of its
-verifying key under the default STARK parameters, which the file states; the
-IxVM and aggregation pins also name the entry function index their claims
-carry. Acceptance compares the keys and entry indices it derives from the
-programs it loaded with the pins (`check`, `checkEntry`, `pinnedAllowed`), so
-a proof is accepted only against the pinned circuits and the pinned entry
-functions, whichever artifact was selected.
+Each pin names a program (`ixvm`, `ixvm-c`, `verifier`, or `aggregation`), its identity
+(the content digest of its compiled artifact), and the BLAKE3 digest of its verifying key
+under the default STARK parameters, which the file states; the IxVM (`ixvm` / `ixvm-c`) and
+aggregation pins also name the entry function index their claims carry. An optional `binding`
+line pins the default role-table binding proof digest. Acceptance compares the keys and entry
+indices it derives from the programs it loaded with the pins (`check`, `checkEntry`,
+`checkCompiledIxvm`, `pinnedAllowed`), so a proof is accepted only against the pinned circuits
+and the pinned entry functions, whichever artifact was selected.
 
-`shrinker` lines pin the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying
-keys, one per admitted `(mode, profile)`; the Rust shrinker reads and checks
-them (`StarkShrinker.pinText`), and this module only checks their shape.
-`formal-keys` derives the file from the checkout's programs, and
-`Scripts/CheckFormalKeys.lean` fails when it differs from the committed one. -/
+`shrinker` lines pin the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying keys,
+one per admitted `(mode, profile, hops, lowering)` (covering `1..=8` hops and wide or
+`lean-tiling2-v1` lowerings); the Rust shrinker reads and checks them
+(`StarkShrinker.pinText`), and this module checks their shape. `formal-keys` derives the file
+from the checkout's programs, and `Scripts/CheckFormalKeys.lean` fails when it differs from
+the committed one. -/
 
 public section
 namespace Ix.Cli.FormalKeys

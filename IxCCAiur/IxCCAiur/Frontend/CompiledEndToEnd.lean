@@ -5,12 +5,13 @@ import IxCCAiur.IxVM.CompiledEndToEnd
 import CertiFriProofs.P3.BitsDischarge
 import CertiFriProofs.P3.SetupKeyedSim
 
-/-! # End-to-End Certified Soundness for Compiled `Ix.Frontend` (`E11`)
+/-! # End-to-End Certified Soundness for Compiled `Ix.Frontend`
 
 Instantiates the full certified compiler + `.ixa`/VK-pinning + CertiFRI probabilistic
 random-oracle soundness stack for all four `VerifyParams`-based frontend circuits
 (`IxCCAiur.Frontend.verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, and
-`verifyElabIxonLitePure`):
+`verifyElabIxonLitePure`), and composes `verifyElabIxonLitePure` end-to-end with compiled
+`IxVM` (`Check` / `CheckEnv`) in `VSet.{u}`:
 
 ### Trust Boundary (Certified Elaboration Claim vs Kernel Soundness)
 Each theorem below certifies **computational integrity of Lean-surface-syntax elaboration**:
@@ -22,25 +23,38 @@ establishes logical consistency), logical soundness and type-checking of the ela
 terms are guaranteed by composing the `verifyElabIxonLitePure` output commitment (`outputAddr`)
 directly into `IxVM` / `IxCK` (`Check` for `kind = 3`, `CheckEnv` for `kind = 2`).
 
-1. **Compiler-to-Pure-Verifier Bridge (`FrontFrontendAgreement`, `CertifiedFrontendLinked`):**
+1. **Section 1 — Compiler-to-Pure-Verifier Bridge (`FrontFrontendAgreement`, `CertifiedFrontendLinked`):**
    - Parameterized over any 9-argument `VerifyParams` frontend verifier `fn` (reusing
      `ParamsEntrySound`, `BigNatBoundChain`, `FirPassCompose.FirChain`,
      `IxCC.Recheck.verify_of_fir_run_one`, and `CompiledVerifyBridge.checkIxVMCertifiedLinked`).
    - `CertifiedFrontendLinked.verify_eq_one_bounded` lifts any accepted Aiur `EvalFn` on
      `[digest8Value d8]` directly to `fn (toPureVerifyParams p) d.w0..d.w7 = 1` with all-channel
      `ByteListOk`.
-2. **Unified Non-Vacuous Frontend Conclusions (`CompiledParseConclusion`,
+2. **Section 2 — Unified Non-Vacuous Frontend Conclusions (`CompiledParseConclusion`,
    `CompiledElabConclusion`, `CompiledElabStxConclusion`, `CompiledElabIxonLiteConclusion`):**
    - Discharges `ParseClaimSemantic`, `ElabClaimSemantic`, `ElabStxClaimSemantic`, and
      `ElabIxonLiteClaimSemantic` directly from `verify*Pure = 1`, composing with
      `Ix.Frontend.Circuit.Wire` injectivity (`encodeSyntaxAcc_injective`,
      `encodeAlphaEnv?_injective`) and `CertifiedBindings23.blake3PureWords_eq_hashModel`.
-3. **Probabilistic Single-Run Certified Soundness (CertiFRI + `.ixa`/VK Pinning):**
+3. **Section 3 — Probabilistic Single-Run Certified Soundness (CertiFRI + `.ixa`/VK Pinning):**
    - `compiled_frontend_package_single_run_soundness` (generic over `verFn` & semantic `P`),
-   - `compiled_frontend_parse_certified_soundness` (for `verifyParsePure`),
-   - `compiled_frontend_elab_certified_soundness` (for `verifyElabPure`),
-   - `compiled_frontend_elab_stx_certified_soundness` (for `verifyElabStxPure`),
-   - `compiled_frontend_elab_ixon_lite_certified_soundness` (for `verifyElabIxonLitePure`).
+   - `compiled_frontend_parse_certified_soundness` (`verifyParsePure`),
+   - `compiled_frontend_elab_certified_soundness` (`verifyElabPure`),
+   - `compiled_frontend_elab_stx_certified_soundness` (`verifyElabStxPure`),
+   - `compiled_frontend_elab_ixon_lite_certified_soundness` (`verifyElabIxonLitePure`).
+4. **Section 4 — Axiom Audit Fences** for Sections 1–3.
+5. **Section 5 — Zero-`hDepth` `CertifiedFrontendLinkedBelow` & Bounded Program Discharges:**
+   - `CertifiedFrontendLinkedBelow`, `VerifiedFrontendProgramBoundedArgsWithCap`,
+     `verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow{,_checkActivePtrEq}`.
+6. **Section 6 — Zero-`hDepth` 8-Field `--params-entry` & 124-Bit Frontend Soundness:**
+   - `compiled_frontend_elab_ixon_lite_certified_bits_124{,_withCap}`.
+7. **Section 7 — Deterministic Frontend → `IxonLite` → Compiled `IxVM` Composition (`VSet.{u}`):**
+   - `LiteEnvHashInv`, `compileClosedEnvLite_hashInv`, canonical `AssumptionTree` Merkle
+     reconstruction, `compiled_frontend_ixon_lite_ixvm_{check,checkEnv}_composed_VSet`, and
+     `FrontendIxVMComposedConclusion` / `frontendIxVMComposedConclusion_of_conclusions`.
+8. **Section 8 — Probabilistic 123-Bit Two-Key Shared Byte-ROM E2E Composition:**
+   - `compiled_frontend_ixon_lite_ixvm_e2e_bits_123{,_withCap}`.
+9. **Section 9 — Axiom Locks** for Sections 5–8.
 
 Zero `sorry`, zero deterministic extraction, standard axioms `[propext, Classical.choice, Quot.sound]`. -/
 
@@ -249,7 +263,7 @@ theorem verifiedFrontendProgram_of_certified :
 
 end CertifiedFrontendLinkedBounded
 
-/-! ## Section 2: Unified Semantic Conclusions (`Parse`, `Elab`, `ElabStx`) -/
+/-! ## Section 2: Unified Semantic Conclusions (`Parse`, `Elab`, `ElabStx`, `ElabIxonLite`) -/
 
 /-- Non-vacuous semantic conclusion for an accepted compiled `verifyParsePure` proof at `d8`. -/
 def CompiledParseConclusion (d8 : Digest8) : Prop :=

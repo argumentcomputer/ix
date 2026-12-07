@@ -1,12 +1,13 @@
-/-
-  `ix compress setup`: install the public KZG parameters the Aiur compression
-  stages read. For BN254 it downloads the released Aztec Ignition SRS and
-  checks the file against its pinned SHA-256; the stages authenticate the
-  powers they load against the pinned Ignition anchors again.
--/
 module
 public import Cli
 public import Ix.Cli.Compression
+
+/-! # `ix compress setup`: Legacy KZG Parameter Setup CLI
+
+Installs and authenticates public KZG parameters read by the legacy pairing Aiur compression
+stages (`docs/legacy-pairing.md`): for BN254 downloads and verifies the released Aztec
+Ignition SRS against its pinned SHA-256; for BLS12-381 points to the local Filecoin
+`challenge_19` cache authenticated by the stages on load. -/
 
 public section
 namespace Ix.Cli.CompressionCmd

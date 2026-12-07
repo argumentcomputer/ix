@@ -7,7 +7,7 @@ import IxCCAiur.Compression.Refine.H3.FrontendOuterE2E
 # 3-Stage & 4-Stage Outer STARK E2E Soundness for Shape-17 `DynamicLink` (DLCs) & Shape-18 Linked `CheckEnv`
 (`Refine.H3.CompiledIxVMDlcOuterE2E`)
 
-Closes the 3-stage and 4-stage Outer STARK E2E gap for:
+Provides the 3-stage and 4-stage Outer STARK E2E soundness theorems for:
 * **Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`)** via
   `CompiledIxVMAggrE2E.PcdDynamicLinkVSetFails` and `FrontendPcdDynamicLinkVSetFails`, and
 * **Shape-18 Mode 1 / Mode 3a Linked `CheckEnv`** via

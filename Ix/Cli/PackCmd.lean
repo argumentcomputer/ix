@@ -1,36 +1,28 @@
-/-
-  `ix pack <env.ixe> <name>`: prune a serialized env to the self-contained
-  bundle pinning one named constant, and write it as a standalone `.ixe`.
-
-  A bundle is an `.ixe` whose `main` points at a distinguished constant;
-  its constant address pins the explicit value dependency DAG. A bound
-  artifact also carries its exact role binding and the reader/evidence support
-  needed to interpret it. `--assume` declares
-  trust-boundary cut-points: reached cut-points are recorded in the
-  bundle's `assumptions` instead of being carried (thin bundles).
-
-  The bundle carries the root's transitive reference closure and, when bound,
-  its binding's members/proofs and required reader support, never its
-  compilation unit: a bundle carries what is needed to check or
-  evaluate the root, and units exist for compilation parallelism over the
-  DAG (owner, 2026-10-07). The closure is computed by Rust by address
-  (`Env::prune_to_closure`, through `Ixon.rsPackEnv`: the 3-edge value
-  closure of `main`, display metadata carried to fixpoint) followed by
-  `Env::validate_closed`. Bound pruning also checks support availability and
-  refuses assumption cuts through mandatory support. Neither packing nor
-  value-closure checking is semantic role/proof admission. The `pack-units` runner
-  (`Tests.Ix.Compile.PackUnits`) checks that a root's bundle omits a unit
-  member the root does not reference.
-
-  Different from `ix shard extract`: extract produces a general sub-env
-  for the kernel-check pipeline (no `main`, no `assumptions`, anon-work
-  block closure); pack produces a verified bundle with a root and an
-  explicit trust boundary.
--/
 module
 public import Cli
 public import Ix.Ixon
 public import Ix.Cli.ConstsFile
+
+/-! # `ix pack <env.ixe> <name>`: Prune an `.ixe` to a Single-Constant Bundle
+
+Prunes a serialized `.ixe` environment to the self-contained bundle pinning one named
+constant (`main`), and writes it as a standalone `.ixe`. A bundle's `main` address pins the
+explicit value dependency DAG; a bound artifact also carries its exact role binding and the
+reader/evidence support needed to interpret it. `--assume` / `--assume-file` declare
+trust-boundary cut-points recorded in `assumptions` instead of being carried (thin bundles).
+
+The bundle carries the root's transitive reference closure and, when bound, its binding's
+members/proofs and required reader support, never its compilation unit (a bundle carries what
+is needed to check or evaluate the root, whereas units exist for compilation parallelism over
+the DAG). The closure is computed in Rust by address (`Env::prune_to_closure` via
+`Ixon.rsPackEnv`: the 3-edge value closure of `main`, display metadata carried to fixpoint)
+followed by `Env::validate_closed`. Bound pruning also checks support availability and refuses
+assumption cuts through mandatory support; neither packing nor value-closure checking is
+semantic role/proof admission. `Tests.Ix.Compile.PackUnits` checks that a root's bundle omits
+unreferenced unit members.
+
+Unlike `ix shard extract` (general sub-env with no `main` or `assumptions`), `ix pack`
+produces a verified bundle with a root and an explicit trust boundary. -/
 
 public section
 

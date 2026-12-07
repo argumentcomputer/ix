@@ -1,4 +1,12 @@
-//! Trusted-file configuration and CLI transport for the Aiur GL-to-BN chain.
+//! Legacy trusted-file configuration and CLI transport for the Aiur GL-to-BN
+//! KZG chain.
+//!
+//! **Legacy pairing disclaimer (unsupported in production):** BN254 provides
+//! only `~100` bits classical security (exTNFS; `~113.5`b Cheon on Aztec
+//! Ignition) and `0` bits post-quantum security (Shor). Grouped under
+//! `ix legacy` and refused by `ix verify` without `--allow-legacy`; production
+//! compression uses transparent Endpoint 1 STARK shrinking
+//! (`ix compress --stark` / `--stark-zk`). See `docs/legacy-pairing.md`.
 use ix_proof_compression::{
   aiur_backend::{
     chain::{

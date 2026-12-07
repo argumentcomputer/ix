@@ -15,7 +15,8 @@ public import Ix.Benchmark.Results
 
 public section
 
-/-! The IxCK host record checker behind check-lean. Both modes authenticate
+/-! The IxCK host record checker behind `ixck check` (also reachable via the
+deprecated `ix check-lean` alias). Both modes authenticate
 input bytes. A whole-artifact run of a bound artifact also runs the certified
 logical or tiered entry (`Ix.HostAdmission.certify`) and reports its host
 statement. Selected/capped runs report only their selected declarations;
@@ -1153,7 +1154,7 @@ def runOptions (o : Options) : IO UInt32 := do
       return runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined
   catch e => IO.eprintln s!"[check-lean] {e}"; return 1
 
-/-- `ix check-lean`: the settings resolved (a malformed one is a usage error, exit 2) and
+/-- `ixck check` (and deprecated `ix check-lean`): the settings resolved (a malformed one is a usage error, exit 2) and
 printed when not at their defaults; the threads sized from them before any task
 (`KernelLimits.prepareThreads`: a run that cannot fit the address-space limit is refused,
 exit 2); then the whole run, from reading the input on, on a thread of that size. -/

@@ -26,33 +26,37 @@ The design combines three ideas:
 
 ## Status
 
-Reviewed 2026-11-21. The Phase 1 scalar pipeline, general plain-RC compiler
-(`Rt.Rc.Gen` + proved ownership checker `Own.Plain.checkOwned`), closed-world
-defunctionalisation (P8), standalone executables (`--exe`, `--machine`), and
-the certified-kernel front end (`Src.KernelFront`) are implemented, from Src
+Release 0.5.0 (Lean `4.34.1`, `0` native externs in `docs/trusted-externs.json`,
+`9,437` proof + `641` grounding + `339` target-statement exact axiom fences in
+`nix/ci-coverage.json`, `94/94` `RootUse` capstones in
+`IxCCTranslate/Tools/box/RootUse.lean.in`). The Phase 1 scalar pipeline, general
+plain-RC compiler (`Rt.Rc.Gen` + proved ownership checker `Own.Plain.checkOwned`),
+closed-world defunctionalisation (P8), monomorphic unboxed scalar arrays, Phase B
+`IxMP` certified numeric library (with `IxMP.Natural.mul` dispatched to
+Karatsuba/Toom-3 `mulFast`), standalone executables (`--exe`, `--machine`,
+`--stdin`), Route D `IxCCCorrect.Ep1Bridge` + standalone certified EP1 STARK
+verifier ELF (`34.76 ms` median verification via `OuterCompiled.verifyEp1BalancedCompiled`),
+and the certified-kernel front end (`Src.KernelFront`) are implemented, from Src
 through register allocation and the Lir RC runtime to ELF (`--rc auto|on|off`).
 `Recheck.sound`, `Recheck.RcReplay.soundUnified`, `Recheck.OptReplay.runOpt_sound`,
-`Recheck.BigNatReplay.run_sound`, `Compiler.compile_sound`, `CompileClaim`, and
-`Ring0` (`verifyRing0Sip_sound`)
+`Recheck.BigNatReplay.run_sound`, `Compiler.compile_sound`, `CompileClaim`,
+`Ring0` (`verifyRing0Sip_sound`), and `IxCCCorrect.Ep1Bridge.endToEnd_bytes_of*`
 prove the accepted recheck, replay, and claim-verification paths correct
-relative to the source evaluator, run on the checked source the front end builds
-from the certificate, and the native driver model, on inputs where that source
-does not go wrong. The grounding library (`IxCCGrounding`, SP-1 in progress)
-discharges SrcEval soundness over IxCK's model (`IxCK.Kernel.Model` directly via
-`Laws678`) on a growing fragment (45 of 50 committed corpus closures through
-the Pc family). The plan to complete the
-*spine* shared by the two back ends is in the
+relative to the source evaluator (and grounded in `IxCK.Kernel.Model` via
+`IxCCGrounding` and `IxCCCorrect`). The plan for the shared spine is in the
 [certification design](docs/certification-design.md).
 
 **What compiles today.** First-order and closed-world higher-order (via P8
 defunctionalisation, inlining and specialisation) Lean programs over `Nat`
-(below 2^63 at run time; a larger value is a resource failure), fixed-width
-words (`UInt8`–`UInt64`, `USize`), and inductive types, with recursion through
-equation theorems. Memory is immortal or general plain reference counting
-(constructors of up to 254 scanned fields). Roots
-take at most five `Nat` arguments and return a `Nat`, an enumeration or a
-first-order constructor tree. Arrays, byte arrays, strings, bignums and IO are
-not supported.
+(63-bit tagged scalars or arbitrary-precision via `--bignat` and Phase B `IxMP`
+`mulFast`), fixed-width words (`UInt8`–`UInt64`, `USize`), inductive types,
+monomorphic unboxed arrays and `ByteArray` (`--exe --stdin`), with recursion
+through equation theorems. Memory is immortal or general plain reference counting
+(constructors of up to 254 scanned fields). Roots take up to five `Nat`
+arguments (or a single `ByteArray` from standard input under `--exe --stdin`, or
+a numeric state machine under `--exe --machine`) and return a `Nat`, an
+enumeration, or a first-order constructor tree. General strings and arbitrary
+host IO remain outside the certified fragment.
 
 **What is proved.** An accepted object refines the source evaluator on the
 checked source program, unless that source goes wrong (gets stuck, traps or
@@ -72,7 +76,16 @@ for the system linker's acceptance of relocatable objects and for the
 processor differential. `ixcc compile --exe --machine` writes a numeric state
 machine instead, run by a generic shell that parses and renders nothing: the
 program parses its arguments and renders its output in Lean compiled with it
-(`lib/IxccExe.lean`). The production shells are trusted code until they are proved,
+(`lib/IxccExe.lean`). `ixcc compile --exe --stdin` compiles a `ByteArray → …` root reading all of
+standard input (`X86.Exe.Bytes.shell`), covered across all four certified replay
+paths (zero-RC/immortal, plain-RC, and `--opt` twins) and verifiable via
+`ixcc check-cert --stdin --cert FILE` as well as `ixcc verify-exe`. The
+standalone certified Endpoint 1 STARK verifier ELF
+(`Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled`) compiles via
+`--exe --stdin --rc on --opt --embed-cert` (`34.76 ms` median verification) and
+connects to CertiFRI's 124-bit soundness theorem through Route D
+`IxCCCorrect.Ep1Bridge` ([EP1 bridge](docs/ep1-bridge.md)).
+The production shells are trusted code until they are proved,
 and effects are planned in stages
 ([standalone executables](docs/standalone-executables-design.md)).
 
@@ -119,17 +132,19 @@ The earlier pipeline, the Ixby backend and their measurements are on branch
 
 ## Build and check
 
-IxCC lives in ix under `IxCC/`, as its own Lake package (`«ix-cc»`). It
-requires the `IxCK` package beside it (`../IxCK`, of which it imports the Ixon
-v5 codec, role vocabulary, executable certified kernel, resource mode checker,
-host limits, and—for `IxCCGrounding` and `IxCCCorrect` only—the kernel's model statement, 111
-files total) and `Blake3.Pure`, and nothing of ix's root package. ix's flake
-builds it and exposes its 16 required checks as `ixcc-*`:
+`IxCC` lives in ix under `IxCC/`, as its own Lake package (`«ix-cc»`, Lean
+`4.34.1`, `0` native externs). It requires the `IxCK` package beside it
+(`../IxCK`, importing the Ixon v5 codec, role vocabulary, executable certified
+kernel, resource mode checker, host limits, and—for `IxCCGrounding` and
+`IxCCCorrect` only—the kernel's model statement) and `Blake3.Pure`, and nothing
+of ix's root package. ix's root `flake.nix` builds it and exposes its **4
+required Nix checks** (`ixcc-cli`, `ixcc-lib`, `ixcc-proofs`,
+`ixcc-trusted-extern-ledger` in `nix/checks.nix`):
 
 ```sh
 nix build .#ixcc                   # production library
 nix run .#ixcc -- --help           # the compiler's command line
-nix build .#checks.x86_64-linux.ixcc-suites  # one required check (docs/ci.md)
+nix build .#checks.x86_64-linux.ixcc-proofs  # one required check (docs/ci.md)
 nix develop -c lake build          # local development build, from IxCC/
 ```
 

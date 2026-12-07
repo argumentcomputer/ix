@@ -62,7 +62,7 @@ theorem evalLeafSound_of_eqProof
   ⟨groundedEval_of_eqProof hEq hlhs_f hlhs_b hrhs_f hrhs_b hp_f hp_b
     hp hlhs hta hrhs htb htyp hsT huv⟩
 
-/-- **Mode-1 Helper (`Claim.eval`, tag `227` — disabled in 0.4):** a closed conversion
+/-- **Mode-1 Helper (`Claim.eval`, tag `227` — disabled in Release 0.5; excluded by `Shapes`):** a closed conversion
 `DefEq env 0 lhs rhs` establishes `EvalLeafSound` via `Ix.DynamicLink.groundedEval_of_closedDefEq`. -/
 theorem evalLeafSound_of_closedDefEq
     {env : Ix.Kernel.Env .anon} {interpExpr : Address → Ix.Kernel.Expr .anon}

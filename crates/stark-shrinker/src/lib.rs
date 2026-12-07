@@ -1,18 +1,22 @@
 //! Endpoint 1: native `Fp^3` STARK shrinkers supporting transparent
-//! `--stark-128` (Protocol `v6`) and hiding `--stark-128-zk` (Protocol
-//! `v6-zk`). Both wrap a valid Protocol `v6` inner proof (such as an `IXAGGR2`
-//! aggregate root) in an outer STARK proof produced by executing a
-//! Lean-compiled Aiur recursive verifier.
+//! `--stark` (Protocol `v6`) and hiding `--stark-zk` (Protocol `v6-zk`). Both
+//! wrap a valid Protocol `v6` inner proof (such as an `IXAGGR2` aggregate root)
+//! in an outer STARK proof produced by executing a Lean-compiled Aiur recursive
+//! verifier.
 //!
 //! - `IXSTARK6\0` v3 ([`AiurStarkShrinker`], [`AiurTiling2Shrinker`],
-//!   [`aiur_shrinker`]): a 1- to 4-hop pipeline whose outer proof uses
-//!   [`OuterFriParams`] (8-ary FRI folding, `LeanWideV1`, `CompiledTraceV1`,
-//!   or `LeanTiling2V1` with compact pinned outer VK verification).
+//!   [`aiur_shrinker`]): a `1`- to `8`-hop (`1..=MAX_AIUR_HOPS`) pipeline whose
+//!   outer proof uses [`OuterFriParams`] (8-ary FRI folding, `LeanWideV1`,
+//!   `CompiledTraceV1`, or `LeanTiling2V1` with compact pinned outer VK
+//!   verification, streaming `prove_stage_1_streaming`, and disk-backed LDE
+//!   spilling via `--spill-dir` / `IX_SHRINK_SPILL_DIR`).
 //!
 //! Common properties:
 //! - Zero trusted setup (transparent).
-//! - Hash-based (BLAKE3 `derive_key`, 32-byte digests: ~128-bit classical,
-//!   ~85-bit quantum collision resistance) + `Fp^3` FRI.
+//! - Hash-based (BLAKE3 `derive_key`, 32-byte digests: `<= 127.71`-bit
+//!   ideal-sponge classical ceiling / `124`-bit proved byte-ROM outer check,
+//!   `~85`-bit BHT quantum collision resistance / `~61.7–64.0`-bit concrete
+//!   standard-QRO) + `Fp^3` FRI.
 //! - Fail-closed Protocol `v6` / `Fp^3` / `FriBatching::Tensor` enforcement;
 //!   `v5` and `Fp^2` are retired and rejected.
 
@@ -39,11 +43,11 @@ pub use aiur_shrinker::{
   PINNED_LOWERING, PINNED_TILING2_HOPS, PINNED_TILING2_LOWERING,
   Tiling2ArtifactSet, Tiling2PinnedVkArtifact, WideExportTool,
   admitted_aiur_profile, aiur_profile_name, chain_hop_statements,
-  chain_hop_statements_checked, compute_aiur_shrinker_vk_digest, compute_aiur_shrinker_vk_digest_with_hops,
-  default_wide_capacities_log, derive_aiur_pins, derive_hop1_pin,
-  is_pinned_configuration, peek_aiur_header, read_package, shrink_aiur_1hop_with_package,
-  shrink_aiur_2hop_with_packages, shrink_aiur_nhop_tiling2,
-  shrink_aiur_tiling2, verify_aiur_tiling2_pinned,
+  chain_hop_statements_checked, compute_aiur_shrinker_vk_digest,
+  compute_aiur_shrinker_vk_digest_with_hops, default_wide_capacities_log,
+  derive_aiur_pins, derive_hop1_pin, is_pinned_configuration, peek_aiur_header,
+  read_package, shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
+  shrink_aiur_nhop_tiling2, shrink_aiur_tiling2, verify_aiur_tiling2_pinned,
   verify_aiur_tiling2_pinned_inputs, verify_aiur_with_package,
   verify_aiur_with_package_inputs,
 };

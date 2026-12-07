@@ -4,19 +4,24 @@ import Ix.Cert.MultiStark.Security128Audit
 
 /-! # 128-Bit Certified Aggregation Security Audit (`Ix.Cert.Aggr.Security128Audit`)
 
-Mechanically pins (via `#guard_msgs` on `#check` and `#print axioms`) the 128-bit
-post-quantum Shape 17 security envelope predicate (`SecurityEnvelope128Ok`), its
-monotonic upgrade over the `v5` envelope (`SecurityEnvelopeOk`), its exact
-equivalence with `Ix.Cert.MultiStark.Security128.Security128Profile` /
+Mechanically pins (via `#guard_msgs` on `#check` and `#print axioms`) the 64-byte
+`BLAKE2b-512` + classical 128-bit query-floor Shape 17 security envelope predicate
+(`SecurityEnvelope128Ok`), its monotonic upgrade over the `v5` envelope (`SecurityEnvelopeOk`),
+its exact equivalence with `Ix.Cert.MultiStark.Security128.Security128Profile` /
 `Aiur.meetsSecurityFloor128*`, the batch rules of the verifier (`BatchRules128Ok`: row budgets
 for keys with stage-1 pinning, `unpinnedShardsOk` for keys without), the shared-log monolithic
-ROM aggregation bound
+classical ROM aggregation bound
 (`Q + M`, no `M * Q` blowup, over 64-byte RFC 7693 `BLAKE2b-512` `2 ^ 512`), the
 `M ≤ 16384` naive union-bound headroom theorem at `(2, 128, 0, 20)`, and
 constructive negative controls rejecting `Fp^2`, `v5` protocol, 32B `BLAKE3-256`
-digests (production 128-bit classical profile), retired 48B `BLAKE3-XOF48`
-digests (256-bit internal `cv` cap at `85.3b` BHT), weak external VKs,
-`(2, 100, 0, 20)`, and `(4, 55, 0, 0)`.
+digests (shipped production profile: `127.71b` ideal-sponge classical ceiling / `124b`
+single-proof byte-ROM), retired 48B `BLAKE3-XOF48` digests (256-bit internal `cv` cap at
+`85.3b` BHT), weak external VKs, `(2, 100, 0, 20)`, and `(4, 55, 0, 0)`.
+
+Note: as in `Ix.Cert.MultiStark.Security128Audit`, no prover or verifier ships the 64-byte
+`BLAKE2b-512` profile and no theorem here models a quantum adversary (under Grover on
+Fiat–Shamir grinding and queries, the query-phase bound halves; see
+`Ix.Cert.Release05.SecurityAudit` for the proved Release `0.5` concrete standard-QRO bounds).
 
 Every theorem pinned here depends strictly on standard Lean axioms
 (`propext`, `Classical.choice`, `Quot.sound`) — zero `sorry`, zero custom
@@ -34,12 +39,15 @@ open Ix.Cert.Aggr
 /-- Target 128-bit Shape 17 security envelope in millibits (`128.000` bits). -/
 def minSecurity128Millibits : Nat := Aiur.minProvableSecurityBits128 * 1000
 
-/-- 128-bit post-quantum `v6` Shape 17 security envelope predicate:
+/-- 64-byte `v6` Shape 17 security envelope predicate (classical 128-bit query floor + 64-byte
+digest width; NOT a post-quantum soundness theorem — no quantum adversary is modeled, and no
+shipped prover uses `BLAKE2b-512`):
 * Extension degree `≥ 3` (`Fp^3`, `p^3 > 2^191`);
 * Protocol version `≥ 6` (`multi-stark` `v6` domain-separated commitments/transcripts);
-* Digest width `≥ 64` bytes (RFC 7693 `BLAKE2b-512`, 512-bit internal state; production
-  128-bit classical deployments continue to use 32-byte `BLAKE3-256`, while 48-byte
-  `BLAKE3-XOF48` is rejected for concrete 128-bit PQ due to BLAKE3's 256-bit internal `cv`);
+* Digest width `≥ 64` bytes (RFC 7693 `BLAKE2b-512`, 512-bit internal state; shipped production
+  deployments use 32-byte `BLAKE3-256` with a `127.71b` ideal-sponge classical ceiling / `124b`
+  single-proof byte-ROM, while 48-byte `BLAKE3-XOF48` is excluded because BLAKE3's 256-bit
+  internal `cv` caps BHT at `85.3b`);
 * Strictly implies the existing `v5` Shape 17 envelope (`SecurityEnvelopeOk p`);
 * Meets the 128-bit UD floor (`udQueryMillibits ≥ 128000`) when `requireUd = true`,
   or the 128-bit finite-`m` (`m = 16`) Johnson floor (`johnsonMillibits ≥ 128000`)
@@ -291,37 +299,38 @@ theorem aggr_johnson_128_union_headroom (probs : List ℝ)
         apply mul_le_mul_of_nonneg_left _ (le_of_lt (pow_pos (by norm_num : (0 : ℝ) < 2) 14))
         exact mul_le_mul_of_nonneg_left hreal (le_of_lt hpos128)
 
-/-! ## 3. Constructive Negative Controls (Shape 17 128-Bit PQ Envelope) -/
+/-! ## 3. Constructive Negative Controls (Shape 17 64-Byte Envelope) -/
 
-/-- Negative control 1: `Fp^2` external VKs are rejected on the 128-bit PQ Shape 17 envelope. -/
+/-- Negative control 1: `Fp^2` external VKs are rejected on the 64-byte Shape 17 envelope. -/
 theorem negControl_aggr128_rejects_fp2 (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 2 6 64 v6Ud160Params reqUd := by
   intro h; exact absurd h.1 (by decide)
 
-/-- Negative control 2: `v5` protocol external VKs are rejected on the 128-bit PQ Shape 17 envelope. -/
+/-- Negative control 2: `v5` protocol external VKs are rejected on the 64-byte Shape 17 envelope. -/
 theorem negControl_aggr128_rejects_v5_protocol (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 5 64 v6Ud160Params reqUd := by
   intro h; exact absurd h.2.1 (by decide)
 
-/-- Negative control 3: 32-byte `BLAKE3-256` digest external VKs (production 128-bit classical
-profile) are rejected on the 128-bit PQ `BLAKE2b-512` Shape 17 envelope. -/
+/-- Negative control 3: 32-byte `BLAKE3-256` digest external VKs (shipped classical profile,
+`127.71b` ideal-sponge ceiling / `124b` byte-ROM) are rejected on the 64-byte `BLAKE2b-512`
+Shape 17 envelope. -/
 theorem negControl_aggr128_rejects_32b_digest (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 32 v6Ud160Params reqUd := by
   intro h; exact absurd h.2.2.1 (by decide)
 
 /-- Negative control 3b: Retired 48-byte `BLAKE3-XOF48` digest external VKs are rejected on the
-128-bit PQ `BLAKE2b-512` Shape 17 envelope (BLAKE3's 256-bit internal `cv` caps BHT at `85.3b`). -/
+64-byte `BLAKE2b-512` Shape 17 envelope (BLAKE3's 256-bit internal `cv` caps BHT at `85.3b`). -/
 theorem negControl_aggr128_rejects_48b_xof (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 48 v6Ud160Params reqUd := by
   intro h; exact absurd h.2.2.1 (by decide)
 
 /-- Negative control 4: Weak Shape 17 external VK (`weakExternalStarkParams`, 60 conj. bits)
-is rejected on the 128-bit PQ Shape 17 envelope. -/
+is rejected on the 64-byte Shape 17 envelope. -/
 theorem negControl_aggr128_rejects_weak_envelope (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 64 weakExternalStarkParams reqUd := by
   intro h; exact negative_control_weak_security_envelope h.2.2.2.1
 
-/-- Negative control 5: Legacy `v5` default `(2, 100, 0, 20)` is rejected on the 128-bit PQ
+/-- Negative control 5: Legacy `v5` default `(2, 100, 0, 20)` is rejected on the 64-byte
 Shape 17 envelope in BOTH UD and Johnson modes. -/
 theorem negControl_aggr128_rejects_v5_default_100_20 (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 64 v5Default100Params reqUd := by
@@ -331,7 +340,7 @@ theorem negControl_aggr128_rejects_v5_default_100_20 (reqUd : Bool) :
   · exact negControl_v5_default_100_20_rejected_128.2.2 hprof
   · exact negControl_v5_default_100_20_rejected_128.2.1 hprof
 
-/-- Negative control 6: Deceptive high-blowup `(4, 55, 0, 0)` is rejected on the 128-bit PQ
+/-- Negative control 6: Deceptive high-blowup `(4, 55, 0, 0)` is rejected on the 64-byte
 Shape 17 envelope in BOTH UD and Johnson modes. -/
 theorem negControl_aggr128_rejects_deceptive_4_55_0 (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 64 deceptiveHighBlowupParams reqUd := by

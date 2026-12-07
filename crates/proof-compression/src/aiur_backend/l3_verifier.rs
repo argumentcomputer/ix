@@ -1,4 +1,13 @@
-//! Standalone verifier and envelope codec for Aiur L3 (`--aiur-stages`) PLONK proofs.
+//! Standalone verifier and envelope codec for legacy Aiur L3
+//! (`ix legacy` / `--aiur-stages`) pairing-based PLONK proofs.
+//!
+//! **Legacy pairing disclaimer (unsupported in production):** BN254 (`~100`b
+//! classical exTNFS / `0`b PQ) and BLS12-381 (`~113.4`b classical limited by
+//! Cheon's attack on Filecoin `challenge_19` `2^28 - 2` setup — **not**
+//! 128-bit — and `0`b PQ) L3 envelopes (`IXL3BN1\0` / `IXL3BL1\0`) are
+//! refused by `ix verify` unless `--allow-legacy` is passed
+//! (`docs/legacy-pairing.md`). Production proofs use transparent Endpoint 1
+//! STARK shrinking (`ix compress --stark` / `--stark-zk`).
 //!
 //! # Public-input derivation specification
 //!

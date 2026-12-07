@@ -3,13 +3,13 @@ import IxCCAiur.Compression.Refine.H3.FrontendOuterE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMDlcOuterE2E
 
 /-!
-# Full 4-Stage Constructive, Bridge-Free `Frontend → IxonLite → Compiled IxVM → Aggregation → Multi-Hop (k-Hop, 4-Hop, & RC2 8-Hop MAX_AIUR_HOPS = 8) LeanTiling2V1 Outer STARK → VSet.{u}` E2E Soundness (`Refine.H3.FrontendMultiHopE2E`)
+# Full 4-Stage Constructive, Bridge-Free `Frontend → IxonLite → Compiled IxVM → Aggregation → Multi-Hop (k-Hop, 4-Hop, & 8-Hop MAX_AIUR_HOPS = 8) LeanTiling2V1 Outer STARK → VSet.{u}` E2E Soundness (`Refine.H3.FrontendMultiHopE2E`)
 
 Composes the complete 4-stage proof stack over **ONE shared lazily sampled `ByteAns` random oracle**
 (`frontendMultiHopJointExp`) with **ZERO `OuterTiling2SingleMirrorBridge` or
 `OuterTiling2MixedMirrorBridge` hypotheses anywhere**, uniting:
 1. 124-bit compiled frontend (`verifyElabIxonLitePure`, `CompiledEndToEnd`),
-2. Arbitrary `(m + 1)`-hop, concrete `4`-hop (`compactFourHops = 4`), and concrete RC2 `8`-hop
+2. Arbitrary `(m + 1)`-hop, concrete `4`-hop (`compactFourHops = 4`), and concrete `8`-hop
    (`maxAiurHops = 8`, matching `MAX_AIUR_HOPS = 8` in `crates/stark-shrinker/src/aiur_shrinker.rs`)
    constructive bridge-free `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`) outer
    chains across **transparent** (124-bit Options B & C → 122-bit max / 123-bit sum, **zero bit
@@ -1013,7 +1013,7 @@ def FourStageMultiHopTransparentPcdConclusion
 /-- **4-Stage Shared-Oracle Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C)
 `(m + 1)`-Hop `LeanTiling2V1` × Production Aggregator × Compiled IxVM Conclusion:**
 `workF / 2^124 + workO / 2^123.7 + workI / 2^123 + ∑ κ`, `≤ 123`-bit sum, `≤ 121`-bit max,
-directly supporting RC2's transparent-intermediate + pinned-VK `--stark-zk`-final chains with ZERO
+directly supporting transparent-intermediate + pinned-VK `--stark-zk`-final chains with ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 def FourStageMultiHopHeterogeneousPcdConclusion
     (rowCapF entryIdxF : Nat) (keyF : Key)
@@ -1888,7 +1888,7 @@ theorem compiled_frontend_4hop_transparent_handwritten_aggr_sharded_topoOrdered_
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF cfg view hashedBlobs refs b₀ entries Dep hops hTrans s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_transparent_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true)
@@ -1959,7 +1959,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF cfg view hashedBlobs refs b₀ entries Dep hops hZk s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false)
@@ -2028,7 +2028,7 @@ theorem compiled_frontend_4hop_heterogeneous_handwritten_aggr_sharded_topoOrdere
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF cfg view hashedBlobs refs b₀ entries Dep hops s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (s₀ : Digest) :
@@ -2102,7 +2102,7 @@ theorem compiled_frontend_4hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_v
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog cfg view hashedBlobs refs b₀ entries Dep hops hTrans s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true)
@@ -2173,7 +2173,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_v
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog cfg view hashedBlobs refs b₀ entries Dep hops hZk s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false)
@@ -2242,7 +2242,7 @@ theorem compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog cfg view hashedBlobs refs b₀ entries Dep hops s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → `TopoShardOrdered` Sharded `PartitionGlue`/`CompiledLeaf` (`FrontendPcdShardedTopoFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (s₀ : Digest) :
@@ -2330,7 +2330,7 @@ theorem compiled_frontend_4hop_transparent_handwritten_aggr_catalog_vset_e2e_bit
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hWf hStep hops hTrans s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_transparent_handwritten_aggr_catalog_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true)
@@ -2401,7 +2401,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bit
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hWf hStep hops hZk s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false)
@@ -2470,7 +2470,7 @@ theorem compiled_frontend_4hop_heterogeneous_handwritten_aggr_catalog_vset_e2e_b
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hWf hStep hops s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_heterogeneous_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (s₀ : Digest) :
@@ -2544,7 +2544,7 @@ theorem compiled_frontend_4hop_transparent_fixed_ixvm_aggr_catalog_vset_e2e_bits
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog hWf hStep hops hTrans s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_transparent_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true)
@@ -2615,7 +2615,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog hWf hStep hops hZk s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false)
@@ -2684,7 +2684,7 @@ theorem compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_bi
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog hWf hStep hops s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-16 `Catalog` (`.ixc`, `FrontendPcdCatalogVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (s₀ : Digest) :
@@ -2772,7 +2772,7 @@ theorem compiled_frontend_4hop_transparent_handwritten_aggr_dynamicLink_vset_e2e
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hDLTrace hops hTrans s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_transparent_handwritten_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true)
@@ -2843,7 +2843,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_handwritten_aggr_dynamicLink_vset_e2e
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hDLTrace hops hZk s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_zk_pinnedVk_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false)
@@ -2912,7 +2912,7 @@ theorem compiled_frontend_4hop_heterogeneous_handwritten_aggr_dynamicLink_vset_e
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hDLTrace hops s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_heterogeneous_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (s₀ : Digest) :
@@ -2986,7 +2986,7 @@ theorem compiled_frontend_4hop_transparent_fixed_ixvm_aggr_dynamicLink_vset_e2e_
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog hDLTrace hops hTrans s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_transparent_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true)
@@ -3057,7 +3057,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_vset_e2e_
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog hDLTrace hops hZk s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false)
@@ -3126,7 +3126,7 @@ theorem compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog hDLTrace hops s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`, `FrontendPcdDynamicLinkVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (s₀ : Digest) :
@@ -3215,7 +3215,7 @@ theorem compiled_frontend_4hop_transparent_handwritten_aggr_linkedCheckEnv_vset_
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hWf hStep hops hTrans s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_transparent_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true)
@@ -3286,7 +3286,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_handwritten_aggr_linkedCheckEnv_vset_
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hWf hStep hops hZk s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_zk_pinnedVk_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false)
@@ -3355,7 +3355,7 @@ theorem compiled_frontend_4hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vse
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hWf hStep hops s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (s₀ : Digest) :
@@ -3429,7 +3429,7 @@ theorem compiled_frontend_4hop_transparent_fixed_ixvm_aggr_linkedCheckEnv_vset_e
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog hWf hStep hops hTrans s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Transparent `LeanTiling2V1` (Options B & C, 122–123 bits, zero bit loss) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_transparent_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hTrans : ∀ i : Fin maxAiurHops, (hops i).isTransparent = true)
@@ -3500,7 +3500,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog hWf hStep hops hZk s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Pinned-VK `--stark-zk` `LeanTiling2V1` (Options B & C, 123 / 121 bits, zero `WO`) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (hZk : ∀ i : Fin maxAiurHops, (hops i).isTransparent = false)
@@ -3569,7 +3569,7 @@ theorem compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF hprog hWf hStep hops s₀
 
-/-- **4-Stage Concrete RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
+/-- **4-Stage Concrete 8-Hop (`maxAiurHops = 8`) Heterogeneous Mixed (Transparent + Pinned-VK `--stark-zk`, Options B & C, 123 / 121 bits) → Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` (`FrontendPcdLinkedCheckEnvVSetFails`) (ZERO `MirrorBridge`).** -/
 theorem compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop)
     (s₀ : Digest) :

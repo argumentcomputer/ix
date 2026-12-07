@@ -19,8 +19,24 @@ reason given here, not checked by Lean.
 ## Summary
 
 No difference yields a soundness break of the deployed circuit: no proof the circuit accepts
-can make it accept a false statement through any of them, by the evidence in the table. Three
-kinds remain:
+can make it accept a false statement through any of them, by the evidence in the table.
+
+**Release `0.5.0` live verifier & refinement status:**
+- `ix verify` now runs `OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`)
+  and `OuterCompact.outerClaimOkTiling2Checked` (`1..=8`-hop `lean-tiling2-v1` via `--outer-vk`,
+  `--outer-vk-digest`, `--outer-meta`, `--outer-meta-digest`) live in Lean (`Ix/Cli/BatchVerifierLean.lean`), alongside
+  CertiFRI pinned at `927cad7`.
+- Direct source refinements of all three shipped narrow outer shrinker circuits
+  (`MultiStark.StarkShrinkNarrow.{recursionProgram,compressWrapProgram,FixedHopKey.program}`) to
+  the lenient (`verifyMultiStarkProofPureF`) and strict fuel-64 (`verifyMultiStarkProofPure` /
+  `CompressWrapPure.verifyRootBytes`) mirrors are proved in
+  `IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean` and
+  pinned in the 171-root `CompiledIxVMClosureManifest` (`fea2836a...`).
+- Rows 7, 8, and 10 below (`proofLayoutOk`, `pcsLayoutOk`, `inputLayoutOk`) are closed as derived
+  facts of mirror acceptance and key checks (see [Rows 7, 8 and 10 closed](#rows-7-8-and-10-closed)).
+
+Three remaining structural differences between the deployed circuit and CertiFRI's strict verifier
+stay explicitly documented:
 
 * **Closed by a proved lemma under the deployed consumers' own checks.** CertiFRI's claims bound
   (`preambleClaimsOk`): every deployed consumer pins at most one claim per child batch, and then
@@ -29,15 +45,16 @@ kinds remain:
   property of the key (row 2).
 * **Closed by targeting CertiFRI's weak verifier.** The quotient-domain conjunct of
   `Stark.shapeOk` (row 4) is reachable (traces of `2^29` and `2^30` rows) but completeness-only:
-  CertiFRI proves soundness and knowledge soundness for the pinned verifier without it
+  CertiFRI (`927cad7`) proves soundness and knowledge soundness for the pinned verifier without it
   (`Profile.verifyBytesPinnedWeak`), and the bridge reaches that verifier
   (`verifyBatchBytesPinnedWeak_of_strictDerived`). An extraction hypothesis stated with
   CertiFRI's weak acceptance holds for children with such traces.
-* **Identities between the two decoders, unproved.** `pcsLayoutOk`, `proofLayoutOk` and part of
-  `inputLayoutOk` say that the mirror and CertiFRI lay out the same decoded bytes the same way.
-  They hold on the three honest fixtures (`WireBridge.MirrorFixture`), and no counterexample is
-  known; a failure would be a completeness gap (CertiFRI's transcript would differ), not a
-  soundness gap of the circuit, by the arguments in rows 7–10.
+* **Challenger buffer bounds & unbounded rejection-sampling loop (rows 11–12).** The deployed
+  circuit enforces no explicit `< 2^40` stream-length cap (derived in `WireBridge.TranscriptBuffers`
+  for strict compiler-facing entries) and uses an unbounded `Transcript::ch_sample_field`
+  rejection loop (`OuterMirrorLenientHolds`), whereas CertiFRI caps rejection sampling at `256`
+  words (`SampleBound 256` / mirror `SampleBound 64`, per-draw failure `≤ 2^-8192` / `2^-2048` in
+  the ROM).
 
 ## The table
 

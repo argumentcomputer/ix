@@ -1890,10 +1890,11 @@ theorem verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap
     href fun p hp => shardTensorChallengeCapOk_of_staticTensorCap hstat
       (Nat.le_of_eq (verifyBatch_active_size hvb p hp))⟩
 
-/-- **Compiled-Leaf 128-Bit Classical Production Cap Check (`CompiledLeafClassical128CapCheck`):**
-Matches the production 128-bit classical profile (`Fp^3`, protocol `v6`, 32-byte `BLAKE3-256`,
-128-bit UD or finite-`m` Johnson query floor) together with `checkSystem`, static tensor-cap
-discharge (`compiledLeafStaticTensorCapOk`), and `u16` wire headroom (`compiledLeafWireU16Ok`). -/
+/-- **Compiled-Leaf Classical Production Cap Check (`CompiledLeafClassical128CapCheck`):**
+Matches the shipped classical profile (`Fp^3`, protocol `v6`, 32-byte `BLAKE3-256` with `127.71b`
+ideal-sponge classical ceiling / `124b` single-proof byte-ROM, 128-bit UD or finite-`m` Johnson
+query floor) together with `checkSystem`, static tensor-cap discharge
+(`compiledLeafStaticTensorCapOk`), and `u16` wire headroom (`compiledLeafWireU16Ok`). -/
 def CompiledLeafClassical128CapCheck (extensionDegree protocolVersion digestBytes : Nat)
     (sys : StarkSystem) (requireUd : Bool) : Prop :=
   Aiur.extensionDegreeV6 ≤ extensionDegree ∧

@@ -2,7 +2,7 @@ import IxCCAiur.Frontend.Entry
 import IxCCAiur.IxVM.WireLift
 import IxCCAiur.IxVM.PartitionGlue
 
-/-! # Pure Semantic Soundness & Compositional Gluing for `IxCCAiur.Frontend` (`E11`)
+/-! # Pure Semantic Soundness & Compositional Gluing for `IxCCAiur.Frontend`
 
 Proves pure-Lean semantic soundness for all four `VerifyParams`-based certified frontend
 entrypoints (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, and

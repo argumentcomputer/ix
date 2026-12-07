@@ -12,8 +12,8 @@ certification stack alongside the Mathlib-free executable verifier
    (`p = 2^64 - 2^32 + 1`) cubic-extension (`K = Fp[X] / (X^3 - X - 1)`) `Exec.FieldModel`,
    `WellFormed`, and byte-for-byte parity of `CertiFri.P3.Blake3` (plain, keyed, and all 11
    `Blake3Domain` `derive_key` modes, separated Merkle hashers, salted rows, and challenger word
-   sampling) against `Blake3.Pure` (the in-circuit Aiur `StarkHash::b3_dk_*` gadgets remain
-   unproved).
+   sampling) against `Blake3.Pure`. (The in-circuit Aiur `StarkHash::b3_dk_*` gadgets are proved
+   against keyed BLAKE3 in `Ix.Cert.MultiStarkSource.Blake3Keyed*`.)
 2. **Dynamic ROM (`DynamicRom`):** Shape-independent `DynChal`, exact uniform dynamic-height
    projection `fractionLE_projectQueryIndex`, dynamic Merkle `Settles`, adaptive batch ROM
    soundness `soundness_dynamic_rom`, and per-round `FractionLE` bounds (including
@@ -32,19 +32,16 @@ certification stack alongside the Mathlib-free executable verifier
    `Aiur.Optimized.Grouping.Plan.checkMemo`. (The handwritten-`IxVM` composition bridge
    `ixvm_circuit_sound_of_extracted_trace` lives in `Ix.Cert.MultiStark.HandwrittenIxvmBridge`.)
 
-## Current Scope & Remaining Inter-Stage Bridges
-- **Horner-vs-tensor batching & shipped `v6` verifier gap:** `CertiFRI`'s proved
-  `Fri.verify` soundness theorems (`goldilocks_pruned_fri_soundness`, `CertiFriProofs.Audit128`)
-  cover Horner-batched, binary-folding FRI over a 64-byte `Digest64` type (or plain unkeyed
-  BLAKE3 in the quadratic-extension model), whereas the shipped Protocol `v6` verifier uses
-  multilinear tensor batching (`FriBatching::Tensor`), cubic extension `Fp^3`, and 32-byte
-  `BLAKE3 derive_key` digests. No soundness theorem covers the shipped tensor-batched `v6`
-  verifier.
-- **Executable verifier ↔ ROM model gap:** No theorem here yet bridges the executable
-  `Ix.Cert.MultiStark.{verifyBatch, verifyBatchBytes}` / `shardFriChallenges` BLAKE3 transcript
-  (which omits observing `points`) to `goldilocks_pruned_fri_soundness` (which uses CertiFRI's
-  standalone `freeChallenger` ROM) or to `soundness_dynamic_rom` (which is parameterized by an
-  abstract `RbrSound` predicate not yet instantiated to the full multi-shard verifier).
+## Scope of This Component-Assembly Module
+The standalone `goldilocks_pruned_fri_soundness` theorem below instantiates CertiFRI's earlier
+Horner-batched, binary-folding `Fri.verify` model (`freeChallenger`) over an abstract digest type
+`D`. Full byte-level classical ROM (`124`-bit single-proof / `123`-bit two-run) and concrete
+ideal-sponge standard-QRO (`~61.7`-bit full-cap / `64.0`-bit `≤ 2^23`) soundness theorems for the
+shipped tensor-batched (`FriBatching::Tensor`), cubic-extension (`Fp^3`), 32-byte
+`BLAKE3 derive_key` Protocol `v6` verifiers (`Pinned.verifyBatchBytesPinned` and compact outer
+`OuterCompact.outerAccepts{,Strict}`) are proved separately in `Ix.Cert.MultiStark.PinnedSoundness`,
+`Ix.Cert.MultiStark.{OuterSound, OuterZkSound, OuterCompiledSound}`,
+`Ix.Cert.ProgramBridge.OuterTiling2Sound`, and `Ix.Cert.Release05.SecurityAudit`.
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 -/

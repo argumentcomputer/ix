@@ -2,9 +2,9 @@ import IxCCAiur.IxVM.PartitionGlue
 import IxCCAiur.IxVMCertChain
 import IxCK.Kernel.SetTheory.FiniteChain
 
-/-! # General Arbitrary-Length Topological Partition Coherence (`IxCCAiur.Sq8PartitionCoherence`, `S8-08` part 1)
+/-! # General Arbitrary-Length Topological Partition Coherence (`IxCCAiur.Sq8PartitionCoherence`)
 
-Closes `S8-08` part 1 by discharging `PartitionGlue.PartitionOrderedCoherent` (`hCoh`) for ANY
+Discharges `PartitionGlue.PartitionOrderedCoherent` (`hCoh`) for ANY
 finite topologically ordered, dependency-closed DAG of `n` shards (`shards : List ShardLeafInput`)
 over a shared verified binding leaf `(pB, b)`, generalizing the hardcoded 2-shard synthetic witness
 `PartitionGlue.partitionGluesChain_inhabited_two_shard` to arbitrary finite `n : Nat`, and

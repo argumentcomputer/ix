@@ -2,19 +2,19 @@ import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E
 import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowRefines
 
 /-!
-# Constructive, Bridge-Free Arbitrary `k`-Hop (`k = 4` & RC2 `MAX_AIUR_HOPS = 8`) `LeanTiling2V1` Multi-Hop Outer Compression → Compiled IxVM E2E (`Refine.H3.ConstructiveMultiHopE2E`)
+# Constructive, Bridge-Free Arbitrary `k`-Hop (`k = 4` & `MAX_AIUR_HOPS = 8`) `LeanTiling2V1` Multi-Hop Outer Compression → Compiled IxVM E2E (`Refine.H3.ConstructiveMultiHopE2E`)
 
 Eliminates `OuterTiling2{Single,Mixed}MirrorBridge` across **arbitrary `k`-hop** (and concretely
-instantiated at `4`-hop AND RC2's `maxAiurHops = 8`) `LeanTiling2V1` multi-hop outer compression
-chains for `MultiStark.StarkShrinkNarrow.recursionProgram`, composing Wave 8A (`OuterTiling2Sound`
-claimed `ObsFn` + `FieldArgsBoundedOn (2 ^ 39)`), Wave 8B (`StarkShrinkNarrowRefines` refinement of
+instantiated at `4`-hop AND `maxAiurHops = 8`) `LeanTiling2V1` multi-hop outer compression
+chains for `MultiStark.StarkShrinkNarrow.recursionProgram`, composing `OuterTiling2Sound`
+claimed `ObsFn` + `FieldArgsBoundedOn (2 ^ 39)`, `StarkShrinkNarrowRefines` (refinement of
 `Blake3Narrow` + `PcsMultiArity` + `StarkVerifierOuterHop` → `verifyMultiStarkProofPureF`), and
-Wave 8C (`OuterTiling2NarrowMirrorLenientHolds` / `outerTiling2{Single,Mixed}SourceObsHolds_to_narrow_lenient`)
+`OuterTiling2NarrowMirrorLenientHolds` (`outerTiling2{Single,Mixed}SourceObsHolds_to_narrow_lenient`)
 over **ONE shared lazily sampled `ByteAns` random oracle** down to compiled `IxVM` leaves in
 `VSet.{u}`:
 
-1. **Section 1 — RC2 Hop Constants & Deterministic `k`-Hop `HopPin` Chain Soundness:**
-   - `compactFourHops = 4` and RC2's `maxAiurHops = 8` (`MAX_AIUR_HOPS`);
+1. **Section 1 — Hop Constants & Deterministic `k`-Hop `HopPin` Chain Soundness:**
+   - `compactFourHops = 4` and `maxAiurHops = 8` (`MAX_AIUR_HOPS`);
    - `MultiHopNarrowMirrorHolds`: all `k` hops satisfy `OuterTiling2NarrowMirrorLenientHolds`;
    - `multiHopNarrowMirror_chain_lenient`, `multiHopNarrowMirror_chain_pinnedWeak_of_fuel64`, and
      `multiHopNarrowMirror_chain_innerRoot`: deterministic `k`-hop chaining proving that either
@@ -39,13 +39,13 @@ over **ONE shared lazily sampled `ByteAns` random oracle** down to compiled `IxV
    - `NarrowSingleZkPinnedVkHop` (Option C `SingleCircuit`, pinned-VK `--stark-zk`, unguarded),
    - `NarrowMixedStrictZkPinnedVkHop` (Option B `MixedCompact`, pinned-VK `--stark-zk`, strict),
    - `ConstructiveNarrowHop` (unified 4-mode inductive supporting mixed transparent-intermediate +
-     pinned-VK `--stark-zk` final-hop RC2 chains!) with constructive soundness discharges.
+     pinned-VK `--stark-zk` final-hop chains) with constructive soundness discharges.
 
-4. **Section 4 — Arbitrary `k`-Hop, 4-Hop, and RC2 8-Hop (`maxAiurHops = 8`) Bridge-Free 3-Stage E2E Headlines:**
+4. **Section 4 — Arbitrary `k`-Hop, 4-Hop, and 8-Hop (`maxAiurHops = 8`) Bridge-Free 3-Stage E2E Headlines:**
    - Arbitrary `k`-hop (`k : ℕ`): transparent Option C, transparent Option B strict, pinned-VK ZK
      Option C, pinned-VK ZK Option B strict, and heterogeneous multi-mode chains (all achieving
      `123`-bit combined-work sum / `122`-bit max-work + `∑ κ` with ZERO `MirrorBridge` hypothesis);
-   - Concrete `4`-hop (`compactFourHops = 4`) and RC2 `8`-hop (`maxAiurHops = 8`) specializations
+   - Concrete `4`-hop (`compactFourHops = 4`) and `8`-hop (`maxAiurHops = 8`) specializations
      across all 5 families.
 
 5. **Section 5 — Mechanical `#guard_msgs (whitespace := lax) in #print axioms` Fences:**
@@ -104,14 +104,14 @@ open Refine.H3.CompiledIxVMOuterE2E
 
 universe u
 
-/-! ## Section 1: RC2 Hop Constants & Deterministic `k`-Hop Narrow-Mirror Chain Soundness -/
+/-! ## Section 1: Hop Constants & Deterministic `k`-Hop Narrow-Mirror Chain Soundness -/
 
 section DeterministicMultiHopChain
 
 /-- Standard 4-hop compact `LeanTiling2V1` outer shrinker depth. -/
 def compactFourHops : ℕ := 4
 
-/-- RC2 maximum supported Aiur STARK shrinker hop count (`MAX_AIUR_HOPS = 8` in
+/-- Maximum supported Aiur STARK shrinker hop count (`MAX_AIUR_HOPS = 8` in
 `crates/stark-shrinker/src/aiur_shrinker.rs`). -/
 def maxAiurHops : ℕ := 8
 
@@ -1053,7 +1053,7 @@ structure NarrowMixedStrictZkPinnedVkHop where
 /-- **Unified constructive narrow-tiling hop (`ConstructiveNarrowHop`):** allows each hop `i : Fin k`
 of an arbitrary `k`-hop outer chain to independently select ANY of the 4 constructive bridge-free
 `LeanTiling2V1` modes (transparent or pinned-VK `--stark-zk`, Option C `SingleCircuit` or Option B
-strict `MixedCompact`). In particular, this directly captures RC2's mixed `(k - 1)`-transparent +
+strict `MixedCompact`). In particular, this directly captures mixed `(k - 1)`-transparent +
 `1`-hiding-ZK shrinker pipelines! -/
 inductive ConstructiveNarrowHop where
   | singleTransparent (h : NarrowSingleTransparentHop)
@@ -1305,7 +1305,7 @@ end ConstructiveNarrowHop
 
 end ConstructiveNarrowHops
 
-/-! ## Section 4: Master Arbitrary-`k`-Hop, 4-Hop, and RC2 8-Hop (`maxAiurHops = 8`) Bridge-Free 3-Stage E2E Headlines -/
+/-! ## Section 4: Master Arbitrary-`k`-Hop, 4-Hop, and 8-Hop (`maxAiurHops = 8`) Bridge-Free 3-Stage E2E Headlines -/
 
 section MultiHopE2EHeadlines
 
@@ -1757,7 +1757,7 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
 /-- **Master Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
 Options B & C) `LeanTiling2V1` Core Combinator:**
 Every hop `i : Fin (m + 1)` independently chooses ANY of the 4 constructive bridge-free modes
-(including RC2's real-world `(m)` transparent narrow hops + `1` pinned-VK `--stark-zk` final hop!),
+(including `m` transparent narrow hops + `1` pinned-VK `--stark-zk` final hop!),
 delivering `≤ workO / 2 ^ 123.7 + workI / 2 ^ 123 + ∑ κ` (`≤ 123`-bit sum / `≤ 122`-bit max + `∑ κ`)
 over ONE shared `ByteAns` random oracle with ZERO `MirrorBridge` hypothesis! -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
@@ -2187,9 +2187,9 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_s
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
-/-! ### Concrete RC2 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Constructive Bridge-Free Headlines -/
+/-! ### Concrete 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Constructive Bridge-Free Headlines -/
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`) Transparent Option C (`SingleCircuit`, UNGUARDED) Constructive
+/-- **8-Hop (`maxAiurHops = 8`) Transparent Option C (`SingleCircuit`, UNGUARDED) Constructive
 Bridge-Free E2E.** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -2201,7 +2201,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_vset_e2e_bits_123_
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`) Transparent Option B (`MixedCompact`, STRICT UNGUARDED)
+/-- **8-Hop (`maxAiurHops = 8`) Transparent Option B (`MixedCompact`, STRICT UNGUARDED)
 Constructive Bridge-Free E2E.** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -2213,7 +2213,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bit
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`,
+/-- **8-Hop (`maxAiurHops = 8`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`,
 UNGUARDED) Constructive Bridge-Free E2E.** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -2227,7 +2227,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, STRICT
+/-- **8-Hop (`maxAiurHops = 8`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, STRICT
 UNGUARDED) Constructive Bridge-Free E2E.** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -2241,7 +2241,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_v
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
 
-/-- **RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous (e.g. 7 Transparent Narrow Hops + 1 Pinned-VK
+/-- **8-Hop (`maxAiurHops = 8`) Heterogeneous (e.g. 7 Transparent Narrow Hops + 1 Pinned-VK
 `--stark-zk` Final Hop, Options B & C) Constructive Bridge-Free E2E.** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :

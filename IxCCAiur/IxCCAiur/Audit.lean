@@ -1671,7 +1671,7 @@ info: 'IxCC.AiurBackend.TypedClaim.typed_accepted_obj_enum' depends on axioms: [
 -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.typed_accepted_obj_enum
 
-/-! ## 9. Wave 4: Certified Witness-Stream Ingress (`WitnessIO`) & Compression Intrinsics (`CompressionIntrinsics`) -/
+/-! ## 9. Certified Witness-Stream Ingress (`WitnessIO`) & Compression Intrinsics (`CompressionIntrinsics`) -/
 
 /--
 info: 'IxCC.AiurBackend.WitnessIO.byteListDecode_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -4671,7 +4671,7 @@ info: 'IxCC.AiurBackend.Sq4Bridge.typed_circuit_sound_big_firChain_inlineFuse_of
 -/
 #guard_msgs (whitespace := lax) in #print axioms Sq4Bridge.typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks
 
-/-! ## 18. Wave 5–7 & Square 5 Certified Linker, Non-Vacuity, Depth-Capped Hooks, Adapters & Forward Completeness (`S5-01`..`S5-15`) -/
+/-! ## 18. Certified Linker, Non-Vacuity, Depth-Capped Hooks, Adapters & Forward Completeness -/
 
 /--
 info: 'IxCC.AiurBackend.LinkPasses.certifiedLinkFns_hRunSub' depends on axioms: [propext, Classical.choice, Quot.sound]

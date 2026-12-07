@@ -6,7 +6,7 @@ import IxCCAiur.Compression.Refine.H3.FrontendOuterE2E
 Composes the complete 4-stage proof stack over **ONE shared lazily sampled `ByteAns` random oracle**
 (`frontendOuterJointExp`) with **ZERO `OuterTiling2*MirrorBridge` hypothesis structure**, uniting:
 1. 124-bit compiled frontend (`verifyElabIxonLitePure`, `CompiledEndToEnd`),
-2. Wave 8C's constructive bridge-free `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`)
+2. Constructive bridge-free `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`)
    narrow-lenient refinement (`OuterTiling2NarrowMirrorLenientHolds` via
    `outerTiling2{Single,Mixed}SourceObsHolds_to_narrow_lenient`), across BOTH transparent (124-bit)
    AND pinned-VK hiding `--stark-zk` (123.7-bit) Option C (`SingleCircuit`, unguarded) and Option B
@@ -89,7 +89,7 @@ universe u
 section NarrowTiling2OuterAndCombinators
 
 /-- **Constructive bridge-free 124-bit transparent Option C (`SingleCircuit`, unguarded) narrow-lenient
-outer soundness:** composes `outerVerify_tiling2Single_obs_sound_bits_124` with Wave 8C's
+outer soundness:** composes `outerVerify_tiling2Single_obs_sound_bits_124` with
 `outerTiling2SingleSourceObsHolds_to_narrow_lenient` directly to `OuterTiling2NarrowMirrorLenientHolds LO.base`
 with ZERO `OuterTiling2SingleMirrorBridge` hypothesis. -/
 theorem outerVerify_tiling2Single_narrow_lenient_bits_124
