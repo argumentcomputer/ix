@@ -1,12 +1,13 @@
 import IxCC.Xv.Select.Basic
 import IxCC.Xv.Select.SinkJump
 import IxCC.Xv.Select.RegSimd
+import IxCC.Xv.Select.RegSimdMulti
 import IxCC.Xv.Select.CarryChain
 
 /-!
 # Post-selection 16-byte SSE2 zero-coalescing, SIMD, and carry-chain pipeline (`Xv.Select.Vec16`)
 
-Orchestrates the four certified post-selection passes on `Xv.Func VReg` while
+Orchestrates the five certified post-selection passes on `Xv.Func VReg` while
 preserving the exact identity clock map (`optProgram_eval_eq`, `optProgram_sim`):
 
 1. **`optFuncLinear` (`zero16`)**: coalesces `N` contiguous zero-immediate stores
@@ -15,7 +16,10 @@ preserving the exact identity clock map (`optProgram_eval_eq`, `optProgram_sim`)
    to baseline x86-64 SSE2 `pxor xmm0, xmm0; movdqu [dst], xmm0`).
 2. **`SinkJump.optFunc`**: sole-predecessor straight-line block sinking.
 3. **`RegSimd.optFunc`**: register-resident 128-bit SSE2 SLP vectorization.
-4. **`CarryChain.optFunc`**: multi-limb carry/borrow chain fusion up to `X86.maxChain`. -/
+4. **`RegSimdMulti.optFunc`**: multi-base / indexed / overlapping-read-window
+   128-bit SSE2 SLP vectorization (zero-guard fast path + 3-inst strict-SSA
+   non-overlap guard when needed).
+5. **`CarryChain.optFunc`**: multi-limb carry/borrow chain fusion up to `X86.maxChain`. -/
 
 namespace IxCC.Xv.Select.Vec16
 
@@ -102,10 +106,11 @@ def optProgramLinear (p : VProgram) : VProgram :=
 /-! ## Combined entry points -/
 
 /-- Rewrite a single function: `zero16` coalescing, sole-predecessor block
-sinking (`SinkJump`), register-resident 128-bit SLP (`RegSimd`), then
-multi-limb carry-chain fusion (`CarryChain`). -/
+sinking (`SinkJump`), register-resident 128-bit SLP (`RegSimd`), multi-base /
+indexed 128-bit SLP (`RegSimdMulti`), then multi-limb carry-chain fusion
+(`CarryChain`). -/
 def optFunc (f : Func VReg) : Func VReg :=
-  CarryChain.optFunc (RegSimd.optFunc (SinkJump.optFunc (optFuncLinear f)))
+  CarryChain.optFunc (RegSimdMulti.optFunc (RegSimd.optFunc (SinkJump.optFunc (optFuncLinear f))))
 
 /-- Rewrite every function of an Xv program. -/
 def optProgram (p : VProgram) : VProgram :=
