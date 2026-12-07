@@ -41,7 +41,7 @@ theorem uses_v (y : VReg) : (Lir.Arg.v y).uses = [y] := rfl
 
 theorem Rhs.uses_select {c : Lir.Cond} {w : Width} {a b t f : Lir.Arg} {u : VReg} :
     u ∈ (Lir.Rhs.select c w a b t f).uses ↔ u ∈ a.uses ∨ u ∈ b.uses ∨ u ∈ t.uses ∨ u ∈ f.uses := by
-  simp [Lir.Rhs.uses, or_assoc]
+  simp [Lir.Rhs.uses]
 
 /-! ## Copies and immediates -/
 
@@ -120,7 +120,7 @@ theorem xor_signBit {w : Width} (hw : w ≠ .w64) {z : Word} (hz : z.toNat < 2 ^
 `xor t', t, 2^(w−1); add x, t', −2^(w−1)`. -/
 theorem sext_tail {w : Width} (hw : w ≠ .w64) {x t t' : VReg} {c : Ctx} {st₃ st' : St}
     {add : List (Inst VReg)} (h₃ : aluImm .add .w64 x t' (0 - signBit w) c st₃ = .ok (add, st'))
-    (ht' : t' < st₃.next) (htt : t ≠ t') :
+    (ht' : t' < st₃.next) (_htt : t ≠ t') :
     st₃.next ≤ st'.next ∧ st'.consumed = st₃.consumed ∧
       t ∈ readsOf (.op (row .xor .w32 .MI) [t'] [.r t, .i (X86.ImmKind.imm32.norm (signBit w))] :: add) ∧
       ∀ σ mem ctx z, σ[t]? = some z → z.toNat < 2 ^ w.bits → ∀ n, n ≤ t' → n ≤ st₃.next →

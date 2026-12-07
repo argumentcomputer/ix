@@ -167,7 +167,7 @@ private theorem symStepVec_sound {base : Option (Base VReg)} {rowOffs : Array In
     }
   cases vi with
   | vload128 dst src =>
-      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
       obtain ⟨r, hlu, row, hrow, rfl⟩ := hsym
       obtain ⟨hba, hidx, hr, hdisp⟩ := lookupRow_spec hlu
       have hsrcEq : src = { base, index := none, disp := rowOffs[r]! } := by
@@ -228,7 +228,7 @@ private theorem symStepVec_sound {base : Option (Base VReg)} {rowOffs : Array In
         · subst hrr'; exact hrr
         · rw [arr_getD_set_ne _ _ _ _ _ hlt2 hrr']; exact h'
   | vstore128 dst src =>
-      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq,
         guard, pure] at hsym
       obtain ⟨_, _, r, hlu, row, hget, rfl⟩ := hsym
       obtain ⟨hba, hidx, hr, hdisp⟩ := lookupRow_spec hlu
@@ -300,7 +300,7 @@ private theorem symStepVec_sound {base : Option (Base VReg)} {rowOffs : Array In
         · subst hrr'; exact hwr
         · rw [arr_getD_set_ne _ _ _ _ _ hlt2 hrr']; exact h'
   | vmov dst src =>
-      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
       obtain ⟨row, hget, rfl⟩ := hsym
       obtain ⟨hrowLt, hxGet⟩ := hinv.xmmsMatch src row hget
       exact mkXmmStep hinv.wf (DagExtends.refl _) hrowLt rfl (by simp [VecInst.exec, hxGet]) rfl
@@ -311,7 +311,7 @@ private theorem symStepVec_sound {base : Option (Base VReg)} {rowOffs : Array In
       exact mkXmmStep hwf' hext (fun l => by rcases l with ⟨l, hl⟩; match l, hl with | 0, _ | 1, _ | 2, _ | 3, _ => exact hzlt)
         (by rw [hzev, pack4U32_zero]) (by simp [VecInst.exec]) hsym.symm
   | vbin op dst src =>
-      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
       obtain ⟨bop, hbop, a, ha, b, hb, rfl⟩ := hsym
       obtain ⟨haLt, hxa⟩ := hinv.xmmsMatch dst a ha
       obtain ⟨hbLt, hxb⟩ := hinv.xmmsMatch src b hb
@@ -363,7 +363,7 @@ private theorem symStepVec_sound {base : Option (Base VReg)} {rowOffs : Array In
             eval_getD_extends (hext1.trans (hext2.trans hext3)) init hb3]
       exact mkXmmStep hwf4 hext04 hrowLt hvEq (by simp [VecInst.exec, hxa, hxb]) rfl
   | vshift op dst imm =>
-      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq,
         guard, pure] at hsym
       obtain ⟨_, hk, a, ha, rfl⟩ := hsym
       have hk' : imm.toNat < 32 := by simpa using hk
@@ -447,7 +447,7 @@ private theorem symStepVec_sound {base : Option (Base VReg)} {rowOffs : Array In
                 eval_getD_extends (hext1.trans (hext2.trans hext3)) init ha3]
           exact mkXmmStep hwf4 hext04 hrowLt hvEq (by simp [VecInst.exec, hxa]) rfl
   | vpshufd dst src imm =>
-      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
       obtain ⟨a, ha, rfl⟩ := hsym
       obtain ⟨haLt, hxa⟩ := hinv.xmmsMatch src a ha
       let m := imm.toNat
@@ -506,14 +506,14 @@ private theorem symExecVec_sound {base : Option (Base VReg)} {rowOffs : Array In
         exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
     | cons v vs ih =>
         intro s1 s2 hr hw hf
-        simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+        simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
         obtain ⟨sm, hm, hrest⟩ := hf
         have hstep : sm.readRows.size = rowOffs.size ∧ sm.writeRows.size = rowOffs.size ∧
             (∀ r < rowOffs.size, s1.readRows.getD r false = true → sm.readRows.getD r false = true) ∧
             (∀ r < rowOffs.size, s1.writeRows.getD r false = true → sm.writeRows.getD r false = true) := by
           cases v with
           | vload128 dst src =>
-              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
               obtain ⟨r, hlu, _, _, rfl⟩ := hm
               refine ⟨by simp [hr], hw, ?_, fun _ _ h => h⟩
               intro r' hr' h'
@@ -522,7 +522,7 @@ private theorem symExecVec_sound {base : Option (Base VReg)} {rowOffs : Array In
               · subst hrr; simp [Array.getD, Array.set!_eq_setIfInBounds, hlt]
               · rw [arr_getD_set_ne _ _ _ _ _ hlt hrr]; exact h'
           | vstore128 dst src =>
-              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
+              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq,
                 guard, pure] at hm
               obtain ⟨_, _, r, hlu, _, _, rfl⟩ := hm
               refine ⟨hr, by simp [hw], fun _ _ h => h, ?_⟩
@@ -532,20 +532,20 @@ private theorem symExecVec_sound {base : Option (Base VReg)} {rowOffs : Array In
               · subst hrr; simp [Array.getD, Array.set!_eq_setIfInBounds, hlt]
               · rw [arr_getD_set_ne _ _ _ _ _ hlt hrr]; exact h'
           | vmov _ _ =>
-              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
               obtain ⟨_, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
           | vzero _ =>
               simp only [symStepVec, Option.some.injEq] at hm
               subst hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
           | vbin _ _ _ =>
-              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
               obtain ⟨_, _, _, _, _, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
           | vshift _ _ _ =>
-              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
+              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq,
                 guard, pure] at hm
               obtain ⟨_, _, _, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
           | vpshufd _ _ _ =>
-              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
               obtain ⟨_, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
           | _ => simp [symStepVec] at hm
         obtain ⟨hr2, hw2, hrm2, hwm2⟩ := ih sm s2 hstep.1 hstep.2.1 hrest
@@ -558,30 +558,30 @@ private theorem symExecVec_sound {base : Option (Base VReg)} {rowOffs : Array In
       exact ⟨xmms, mem, rfl, hinv, DagExtends.refl _⟩
   | cons vi vis ih =>
       intro xmms mem st st' hinv hf hreadP hwriteP
-      simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+      simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
       obtain ⟨stm, hm, hrest⟩ := hf
       have hsz1 : stm.readRows.size = rowOffs.size ∧ stm.writeRows.size = rowOffs.size := by
         have := hmono (vi :: vis) st st' hinv.rrSize hinv.wrSize (by simp [hm, hrest])
         cases vi with
         | vload128 _ _ =>
-            simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+            simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
             obtain ⟨_, _, _, _, rfl⟩ := hm; exact ⟨by simp [hinv.rrSize], hinv.wrSize⟩
         | vstore128 _ _ =>
-            simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
+            simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
             obtain ⟨_, _, _, _, _, _, rfl⟩ := hm; exact ⟨hinv.rrSize, by simp [hinv.wrSize]⟩
         | vmov _ _ =>
-            simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+            simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
             obtain ⟨_, _, rfl⟩ := hm; exact ⟨hinv.rrSize, hinv.wrSize⟩
         | vzero _ =>
             simp only [symStepVec, Option.some.injEq] at hm; subst hm; exact ⟨hinv.rrSize, hinv.wrSize⟩
         | vbin _ _ _ =>
-            simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+            simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
             obtain ⟨_, _, _, _, _, _, rfl⟩ := hm; exact ⟨hinv.rrSize, hinv.wrSize⟩
         | vshift _ _ _ =>
-            simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
+            simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
             obtain ⟨_, _, _, _, rfl⟩ := hm; exact ⟨hinv.rrSize, hinv.wrSize⟩
         | vpshufd _ _ _ =>
-            simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+            simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
             obtain ⟨_, _, rfl⟩ := hm; exact ⟨hinv.rrSize, hinv.wrSize⟩
         | _ => simp [symStepVec] at hm
       obtain ⟨_, _, hrm, hwm⟩ := hmono vis stm st' hsz1.1 hsz1.2 hrest
@@ -693,17 +693,17 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                         | nil => intro _ _ _ _ hv; cases hv
                         | cons x xs ih =>
                             intro st1 st2 hf v hv hmv
-                            simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+                            simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
                             obtain ⟨stm, hm, hrest⟩ := hf
                             rcases List.mem_cons.1 hv with rfl | hv
                             · cases v with
                               | vload128 _ am =>
-                                  simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hm
+                                  simp only [symStepVec, bind, Option.bind_eq_some_iff] at hm
                                   obtain ⟨r, hlu, _⟩ := hm
                                   obtain ⟨hba, _, _, _⟩ := lookupRow_spec hlu
                                   simp [Inst.uses, VecInst.uses, Amode.regs, hba]
                               | vstore128 am _ =>
-                                  simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, guard, pure] at hm
+                                  simp only [symStepVec, bind, Option.bind_eq_some_iff, guard, pure] at hm
                                   obtain ⟨_, _, r, hlu, _⟩ := hm
                                   obtain ⟨hba, _, _, _⟩ := lookupRow_spec hlu
                                   simp [Inst.uses, VecInst.uses, Amode.regs, hba]
@@ -724,13 +724,13 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
               | nil => intro st1 st2 xs hxs _ _ _ _ hf _; simp at hf; subst hf; exact ⟨xs, rfl, hxs, rfl⟩
               | cons vi vis ih =>
                   intro st1 st2 xs hxs hsymSz hrSz hwSz hxm hf hnm
-                  simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+                  simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
                   obtain ⟨stm, hm, hrest⟩ := hf
                   have hviNm := hnm vi (.head _)
                   cases vi with
                   | vload128 _ _ | vstore128 _ _ => simp at hviNm
                   | vmov dst src =>
-                      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                       obtain ⟨row, hget, rfl⟩ := hm; obtain ⟨v, hv⟩ := hxm src row hget
                       obtain ⟨xs', hex', hsz', hme⟩ := ih { st1 with xmms := symXmmSet st1.xmms dst row } st2
                         (xs.set dst (some v)) (by rw [X86.Xmms.size_set]; exact hxs)
@@ -746,7 +746,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                         hrest (fun w hw => hnm w (.tail _ hw))
                       exact ⟨xs', by simp only [execVecSeq, VecInst.exec, bind, Option.bind_some, pure, hex'], hsz', hme⟩
                   | vbin op dst src =>
-                      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                       obtain ⟨bop, _, ra, hra, rb, hrb, rfl⟩ := hm
                       obtain ⟨va, hva⟩ := hxm dst ra hra; obtain ⟨vb, hvb⟩ := hxm src rb hrb
                       let p0 := st1.dag.mkBin bop ra.l0 rb.l0
@@ -760,7 +760,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                         hrest (fun w hw => hnm w (.tail _ hw))
                       exact ⟨xs', by simp [execVecSeq, VecInst.exec, hva, hvb, hex'], hsz', hme⟩
                   | vshift op dst imm =>
-                      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
+                      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
                       obtain ⟨_, _, ra, hra, rfl⟩ := hm; obtain ⟨va, hva⟩ := hxm dst ra hra
                       cases op with
                       | pslld =>
@@ -786,7 +786,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                             hrest (fun w hw => hnm w (.tail _ hw))
                           exact ⟨xs', by simp [execVecSeq, VecInst.exec, hva, hex'], hsz', hme⟩
                   | vpshufd dst src imm =>
-                      simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                       obtain ⟨ra, hra, rfl⟩ := hm; obtain ⟨va, hva⟩ := hxm src ra hra
                       let i0 : Fin 4 := ⟨imm.toNat % 4, Nat.mod_lt _ (by decide)⟩
                       let i1 : Fin 4 := ⟨(imm.toNat / 4) % 4, Nat.mod_lt _ (by decide)⟩
@@ -820,12 +820,12 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                   regs := fun _ _ h => by simp [SymRegs.get?] at h
                   rmOk := fun r hr l h => by
                     have hget : (Array.replicate rowOffs.size (Row4.mk false false false false))[r]! = ⟨false, false, false, false⟩ := by
-                      simp [Array.getElem!_eq_getD, Array.getD, hr]
+                      simp [hr]
                     rw [hget] at h
                     rcases l with ⟨l, hl⟩; match l, hl with | 0, _ | 1, _ | 2, _ | 3, _ => simp [Row4.get] at h
                   wmOk := fun r hr l h => by
                     have hget : (Array.replicate rowOffs.size (Row4.mk false false false false))[r]! = ⟨false, false, false, false⟩ := by
-                      simp [Array.getElem!_eq_getD, Array.getD, hr]
+                      simp [hr]
                     rw [hget] at h
                     rcases l with ⟨l, hl⟩; match l, hl with | 0, _ | 1, _ | 2, _ | 3, _ => simp [Row4.get] at h
                   envDead := fun _ _ => rfl
@@ -845,7 +845,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                       exact ⟨hinv, DagExtends.refl _⟩
                   | cons i rest ih =>
                       intro ρ1 ρ2 m1 m2 st1 st2 hbS hdI hinv hf hx
-                      simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+                      simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
                       obtain ⟨stm, hm, hrest⟩ := hf
                       simp only [execSeq, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
                       obtain ⟨⟨ρm, mm⟩, hx1, hxrest⟩ := hx
@@ -880,7 +880,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                     simp only [hrr, Bool.not_true, Bool.false_or] at h1
                     have hlt : r < sc.readMask.size := by rw [hinvSc.rmSize]; exact hr
                     have hget : sc.readMask.getD r ⟨false, false, false, false⟩ = sc.readMask[r]! := by
-                      simp [Array.getElem!_eq_getD, Array.getD, hlt]
+                      simp [Array.getD, hlt]
                     rw [hget] at h1
                     simp only [Row4.allBool, Bool.and_eq_true] at h1
                     apply rangeAllowed_16_of_4x4
@@ -898,7 +898,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                     simp only [hwr, Bool.not_true, Bool.false_or] at h1
                     have hlt : r < sc.writeMask.size := by rw [hinvSc.wmSize]; exact hr
                     have hget : sc.writeMask.getD r ⟨false, false, false, false⟩ = sc.writeMask[r]! := by
-                      simp [Array.getElem!_eq_getD, Array.getD, hlt]
+                      simp [Array.getD, hlt]
                     rw [hget] at h1
                     simp only [Row4.allBool, Bool.and_eq_true] at h1
                     apply rangeAllowed_16_of_4x4
@@ -985,7 +985,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                       simp at hf hx; obtain ⟨rfl, rfl⟩ := hx; subst hf; exact ⟨hm1, hrm, hwm, hd⟩
                   | cons i rest ih =>
                       intro ρ1 ρ2 m1 m2 st1 st2 hbS hdI hbn hm1 hrm hwm hd hf hx
-                      simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+                      simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
                       obtain ⟨stm, hm, hrest⟩ := hf
                       simp only [execSeq, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
                       obtain ⟨⟨ρm, mm⟩, hx1, hxrest⟩ := hx
@@ -1012,9 +1012,9 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                             rw [exec_zero] at hx1; cases hx1
                             exact hnonMem dst 0 (by simp [Inst.defs]) rfl rfl rfl rfl
                         | move dst src =>
-                            simp only [symStepScalar, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                            simp only [symStepScalar, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                             obtain ⟨_, _, rfl⟩ := hm
-                            simp only [Inst.exec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx1
+                            simp only [Inst.exec, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx1
                             obtain ⟨w, _, rfl, rfl⟩ := hx1
                             exact hnonMem dst w (by simp [Inst.defs]) rfl rfl rfl rfl
                         | op o defs args =>
@@ -1032,7 +1032,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                                 | r src =>
                                                     simp only [symStepScalar] at hm; split at hm
                                                     · rename_i ho; have := beq_iff_eq.1 ho; subst this
-                                                      simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hm
+                                                      simp only [bind, Option.bind_eq_some_iff] at hm
                                                       obtain ⟨⟨r, lane⟩, hlu, _⟩ := hm
                                                       obtain ⟨addr, _, haddr, _⟩ := exec_mov32MR_store_inv hx1
                                                       rw [hbaseAmNone am r lane hlu] at haddr; cases haddr
@@ -1040,7 +1040,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                                 | i c =>
                                                     simp only [symStepScalar] at hm; split at hm
                                                     · rename_i ho; have := beq_iff_eq.1 ho; subst this
-                                                      simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hm
+                                                      simp only [bind, Option.bind_eq_some_iff] at hm
                                                       obtain ⟨⟨r, lane⟩, hlu, _⟩ := hm
                                                       obtain ⟨addr, haddr, _⟩ := exec_mov32MI_store_inv hx1
                                                       rw [hbaseAmNone am r lane hlu] at haddr; cases haddr
@@ -1063,7 +1063,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                             | m am =>
                                                 simp only [symStepScalar] at hm; split at hm
                                                 · rename_i ho; have := beq_iff_eq.1 ho; subst this
-                                                  simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hm
+                                                  simp only [bind, Option.bind_eq_some_iff] at hm
                                                   obtain ⟨⟨r, lane⟩, hlu, _⟩ := hm
                                                   obtain ⟨addr, _, haddr, _⟩ := exec_mov32RM_load_inv hx1
                                                   rw [hbaseAmNone am r lane hlu] at haddr; cases haddr
@@ -1071,7 +1071,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                             | r src =>
                                                 simp only [symStepScalar] at hm; split at hm
                                                 · rename_i ho
-                                                  simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                                                  simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                                                   obtain ⟨_, _, rfl⟩ := hm
                                                   simp only [Bool.or_eq_true, beq_iff_eq] at ho
                                                   have hdef : ∃ v, ρ1[src]? = some v := by
@@ -1139,7 +1139,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                                         simp only [symStepScalar] at hm; split at hm
                                                         · rename_i ho; simp only [Bool.and_eq_true, beq_iff_eq] at ho
                                                           obtain ⟨⟨hw, hsrc⟩, hform⟩ := ho
-                                                          simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hm
+                                                          simp only [bind, Option.bind_eq_some_iff] at hm
                                                           obtain ⟨bop, hbop, _, _, ⟨r, lane⟩, hlu, _⟩ := hm
                                                           have hoEq : o = { mn := o.mn, w := .w32, form := .RM, src := .w32 } := by
                                                             cases o; simp only at hw hsrc hform; subst hw hsrc hform; rfl
@@ -1151,7 +1151,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                                         simp only [symStepScalar] at hm; split at hm
                                                         · rename_i ho; simp only [Bool.and_eq_true, beq_iff_eq] at ho
                                                           obtain ⟨⟨hw, hsrc⟩, hform⟩ := ho
-                                                          simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                                                          simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                                                           obtain ⟨bop, hbop, _, _, _, _, rfl⟩ := hm
                                                           have hoEq : o = { mn := (toAluOp bop).mnemonic, w := .w32, form := .MR, src := .w32 } := by
                                                             cases o with | mk mn w form src =>
@@ -1180,7 +1180,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                                           · rename_i hfm; simp only [Bool.or_eq_true, beq_iff_eq] at hfm
                                                             cases hbop : U32BinOp.ofMnemonic? o.mn with
                                                             | some bop =>
-                                                                simp only [hbop, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                                                                simp only [hbop, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                                                                 obtain ⟨_, _, rfl⟩ := hm
                                                                 have hoEq : o = { mn := (toAluOp bop).mnemonic, w := .w32, form := o.form, src := .w32 } := by
                                                                   cases o with | mk mn w form src =>
@@ -1203,7 +1203,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                                                 · rename_i hfmi; have hfmi' := beq_iff_eq.1 hfmi
                                                                   cases hmn : o.mn with
                                                                   | shl =>
-                                                                      simp only [hmn, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                                                                      simp only [hmn, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                                                                       obtain ⟨_, _, rfl⟩ := hm
                                                                       have hoEq : o = { mn := X86.ShiftOp.shl.mnemonic, w := .w32, form := .MI, src := .w32 } := by
                                                                         cases o; simp only at hw hsrc hfmi' hmn; subst hw hsrc hfmi' hmn; rfl
@@ -1217,7 +1217,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                                                       simp only [Inst.exec, hbr, Option.bind_eq_bind, Option.bind_some, hex'] at hrun; cases hrun
                                                                       exact hnonMem dst _ (by simp [Inst.defs]) rfl rfl rfl rfl
                                                                   | shr =>
-                                                                      simp only [hmn, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                                                                      simp only [hmn, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                                                                       obtain ⟨_, _, rfl⟩ := hm
                                                                       have hoEq : o = { mn := X86.ShiftOp.shr.mnemonic, w := .w32, form := .MI, src := .w32 } := by
                                                                         cases o; simp only at hw hsrc hfmi' hmn; subst hw hsrc hfmi' hmn; rfl
@@ -1231,7 +1231,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                                                       simp only [Inst.exec, hbr, Option.bind_eq_bind, Option.bind_some, hex'] at hrun; cases hrun
                                                                       exact hnonMem dst _ (by simp [Inst.defs]) rfl rfl rfl rfl
                                                                   | rol =>
-                                                                      simp only [hmn, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                                                                      simp only [hmn, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                                                                       obtain ⟨_, _, rfl⟩ := hm
                                                                       have hoEq : o = { mn := X86.RotateOp.rol.mnemonic, w := .w32, form := .MI, src := .w32 } := by
                                                                         cases o; simp only at hw hsrc hfmi' hmn; subst hw hsrc hfmi' hmn; rfl
@@ -1245,7 +1245,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                                                       simp only [Inst.exec, hbr, Option.bind_eq_bind, Option.bind_some, hex'] at hrun; cases hrun
                                                                       exact hnonMem dst _ (by simp [Inst.defs]) rfl rfl rfl rfl
                                                                   | ror =>
-                                                                      simp only [hmn, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                                                                      simp only [hmn, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                                                                       obtain ⟨_, _, rfl⟩ := hm
                                                                       have hoEq : o = { mn := X86.RotateOp.ror.mnemonic, w := .w32, form := .MI, src := .w32 } := by
                                                                         cases o; simp only at hw hsrc hfmi' hmn; subst hw hsrc hfmi' hmn; rfl
@@ -1288,14 +1288,14 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                     | nil => intro s1 s2 _ _ hf; simp at hf; subst hf; exact ⟨fun _ _ h => h, fun _ _ h => h⟩
                     | cons v vs ih =>
                         intro s1 s2 hr hw hf
-                        simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+                        simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
                         obtain ⟨sm, hm, hrest⟩ := hf
                         have hst : sm.readRows.size = rowOffs.size ∧ sm.writeRows.size = rowOffs.size ∧
                             (∀ r < rowOffs.size, s1.readRows.getD r false = true → sm.readRows.getD r false = true) ∧
                             (∀ r < rowOffs.size, s1.writeRows.getD r false = true → sm.writeRows.getD r false = true) := by
                           cases v with
                           | vload128 _ _ =>
-                              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                               obtain ⟨r, _, _, _, rfl⟩ := hm
                               refine ⟨by simp [hr], hw, fun r' hr' h' => ?_, fun _ _ h => h⟩
                               have hlt : r' < s1.readRows.size := by omega
@@ -1303,7 +1303,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                               · subst hrr; simp [Array.getD, Array.set!_eq_setIfInBounds, hlt]
                               · rw [arr_getD_set_ne _ _ _ _ _ hlt hrr]; exact h'
                           | vstore128 _ _ =>
-                              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
+                              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
                               obtain ⟨_, _, r, _, _, _, rfl⟩ := hm
                               refine ⟨hr, by simp [hw], fun _ _ h => h, fun r' hr' h' => ?_⟩
                               have hlt : r' < s1.writeRows.size := by omega
@@ -1311,18 +1311,18 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                               · subst hrr; simp [Array.getD, Array.set!_eq_setIfInBounds, hlt]
                               · rw [arr_getD_set_ne _ _ _ _ _ hlt hrr]; exact h'
                           | vmov _ _ =>
-                              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                               obtain ⟨_, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
                           | vzero _ =>
                               simp only [symStepVec, Option.some.injEq] at hm; subst hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
                           | vbin _ _ _ =>
-                              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                               obtain ⟨_, _, _, _, _, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
                           | vshift _ _ _ =>
-                              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
+                              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
                               obtain ⟨_, _, _, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
                           | vpshufd _ _ _ =>
-                              simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                               obtain ⟨_, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
                           | _ => simp [symStepVec] at hm
                         obtain ⟨hrm2, hwm2⟩ := ih sm s2 hst.1 hst.2.1 hrest
@@ -1332,11 +1332,11 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                   | nil => intro st1 st2 xs hxs _ _ _ _ _ _ _; exact ⟨xs, rfl, hxs⟩
                   | cons vi vis ih =>
                       intro st1 st2 xs hxs hsymSz hrSz hwSz hxm hf hrf hwf
-                      simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+                      simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
                       obtain ⟨stm, hm, hrest⟩ := hf
                       cases vi with
                       | vload128 dst src =>
-                          simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                           obtain ⟨r, hlu, row, _, rfl⟩ := hm
                           obtain ⟨_, _, hr', _⟩ := lookupRow_spec hlu
                           have hlt : r < st1.readRows.size := by omega
@@ -1346,7 +1346,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                             st2 (by simp [hrSz]) hwSz hrest).1 r hr' h1
                           rw [hrf r hr'] at h2; cases h2
                       | vstore128 dst src =>
-                          simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
+                          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
                           obtain ⟨_, _, r, hlu, row, _, rfl⟩ := hm
                           obtain ⟨_, _, hr', _⟩ := lookupRow_spec hlu
                           have hlt : r < st1.writeRows.size := by omega
@@ -1356,7 +1356,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                             st2 hrSz (by simp [hwSz]) hrest).2 r hr' h1
                           rw [hwf r hr'] at h2; cases h2
                       | vmov dst src =>
-                          simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                           obtain ⟨row, hget, rfl⟩ := hm
                           obtain ⟨v, hv⟩ := hxm src row hget
                           obtain ⟨xs', hex', hsz'⟩ := ih { st1 with xmms := symXmmSet st1.xmms dst row } st2
@@ -1371,7 +1371,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                             (by simp [symXmmSet, hsymSz]) hrSz hwSz (symXmm_defined_set hsymSz hxs hxm) hrest hrf hwf
                           exact ⟨xs', by simp only [execVecSeq, VecInst.exec, bind, Option.bind_some, pure, hex'], hsz'⟩
                       | vbin op dst src =>
-                          simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                           obtain ⟨bop, _, ra, hra, rb, hrb, rfl⟩ := hm
                           obtain ⟨va, hva⟩ := hxm dst ra hra
                           obtain ⟨vb, hvb⟩ := hxm src rb hrb
@@ -1385,7 +1385,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                             (by simp [symXmmSet, hsymSz]) hrSz hwSz (symXmm_defined_set hsymSz hxs hxm) hrest hrf hwf
                           exact ⟨xs', by simp [execVecSeq, VecInst.exec, hva, hvb, hex'], hsz'⟩
                       | vshift op dst imm =>
-                          simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
+                          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
                           obtain ⟨_, _, ra, hra, rfl⟩ := hm
                           obtain ⟨va, hva⟩ := hxm dst ra hra
                           cases op with
@@ -1410,7 +1410,7 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                                 (by simp [symXmmSet, hsymSz]) hrSz hwSz (symXmm_defined_set hsymSz hxs hxm) hrest hrf hwf
                               exact ⟨xs', by simp [execVecSeq, VecInst.exec, hva, hex'], hsz'⟩
                       | vpshufd dst src imm =>
-                          simp only [symStepVec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+                          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
                           obtain ⟨ra, hra, rfl⟩ := hm
                           obtain ⟨va, hva⟩ := hxm src ra hra
                           let i0 : Fin 4 := ⟨imm.toNat % 4, Nat.mod_lt _ (by decide)⟩

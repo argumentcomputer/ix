@@ -232,7 +232,7 @@ private theorem funcOpt_of_optFunc (f : Func VReg) : FuncOpt f (optFunc f) := by
                       | none =>
                           have hlt : ¬ l < f.blocks.size := by
                             intro h; rw [Array.getElem?_eq_getElem h] at hbl; cases hbl
-                          simp [List.getElem?_map, List.getElem?_zipIdx, hlt]
+                          simp [hlt]
                       | some b =>
                           have hbl' : f.blocks.toList[l]? = some b := by simpa using hbl
                           simp [List.getElem?_map, List.getElem?_zipIdx, hbl', hls, hld] }
@@ -291,14 +291,14 @@ private theorem enter_rel {q : VProgram} {g : FunId} {vals : List Word} {callee 
     Xv.enter (optProgram q) g vals = some callee ∧
     FrameRel q true mem mem xmms xmms ctx callee callee := by
   unfold Xv.enter at he ⊢
-  simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+  simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at he
   obtain ⟨f, hfg, ρ, hbp, rfl⟩ := he
   have hfg' : (optProgram q).funcs[g]? = some (optFunc f) := by
     simp [optProgram, Array.getElem?_eq_getElem (Array.getElem?_eq_some_iff.1 hfg).1,
       show f = q.funcs[g]'(Array.getElem?_eq_some_iff.1 hfg).1 from
         (Array.getElem?_eq_some_iff.1 hfg).2.symm]
   have hf := funcOpt_of_optFunc f
-  refine ⟨by simp [Xv.enter, hfg', hf.params, hbp], rfl, rfl, rfl, f, optFunc f, hfg, hfg', ?_⟩
+  refine ⟨by simp [hfg', hf.params, hbp], rfl, rfl, rfl, f, optFunc f, hfg, hfg', ?_⟩
   cases hf with
   | same h => exact .inl ⟨h, rfl, fun _ => ⟨rfl, rfl⟩⟩
   | sunk src dst bSrc bDst hps =>

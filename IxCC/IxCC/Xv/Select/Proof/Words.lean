@@ -79,9 +79,9 @@ theorem shl_eq (w : Width) (a s : Word) :
   apply BitVec.eq_of_getLsbD_eq
   intro i hi
   simp only [X86.Encode.truncate_bits, BitVec.getLsbD_setWidth, X86.ShiftOp.apply, BitVec.getLsbD_shiftLeft,
-    UInt64.toBitVec_shiftLeft, BitVec.shiftLeft_eq', mod64_of_lt hc, Nat.mod_eq_of_lt hc]
+    UInt64.toBitVec_shiftLeft, BitVec.shiftLeft_eq']
   by_cases h₁ : i < w.bits <;> simp [h₁, hi, Nat.mod_eq_of_lt hc]
-  by_cases h₂ : i < c.toNat <;> simp [h₂, Nat.mod_eq_of_lt hc]
+  by_cases h₂ : i < c.toNat <;> simp [h₂]
   omega
 
 /-- `shr` at width `w` is Lir's `shr`. -/
@@ -95,9 +95,9 @@ theorem shr_eq (w : Width) (a s : Word) :
   apply BitVec.eq_of_getLsbD_eq
   intro i hi
   simp only [X86.Encode.truncate_bits, BitVec.getLsbD_setWidth, X86.ShiftOp.apply, BitVec.getLsbD_ushiftRight,
-    UInt64.toBitVec_shiftRight, BitVec.ushiftRight_eq', mod64_of_lt hc, Nat.mod_eq_of_lt hc]
+    UInt64.toBitVec_shiftRight, BitVec.ushiftRight_eq']
   by_cases h₁ : i < w.bits <;> simp [h₁, hi, Nat.mod_eq_of_lt hc]
-  by_cases h₂ : c.toNat + i < w.bits <;> simp [h₂, Nat.mod_eq_of_lt hc]
+  by_cases h₂ : c.toNat + i < w.bits <;> simp [h₂]
   intro _
   omega
 
@@ -107,7 +107,7 @@ theorem sext_bits (w : Width) (a : Word) :
   · simp [Lir.sext, Width.bits]
   · simp [Lir.sext, Width.bits]
   · simp [Lir.sext, Width.bits]
-  · simp [Lir.sext, Width.bits, BitVec.signExtend_eq_setWidth_of_le]
+  · simp [Lir.sext, Width.bits]
 
 /-- `sar` at width `w` is Lir's `sar`. -/
 theorem sar_eq (w : Width) (a s : Word) :
@@ -128,15 +128,14 @@ theorem sar_eq (w : Width) (a s : Word) :
   apply BitVec.eq_of_getLsbD_eq
   intro i hi
   simp only [X86.Encode.truncate_bits, BitVec.getLsbD_setWidth, X86.ShiftOp.apply, BitVec.getLsbD_sshiftRight,
-    Int64.toBitVec_toUInt64, Int64.toBitVec_shiftRight, BitVec.getLsbD_sshiftRight', hsm,
-    UInt64.toBitVec_toInt64, sext_bits, BitVec.getLsbD_signExtend, BitVec.msb_signExtend]
+    Int64.toBitVec_toUInt64, Int64.toBitVec_shiftRight, BitVec.getLsbD_sshiftRight', UInt64.toBitVec_toInt64, sext_bits, BitVec.getLsbD_signExtend, BitVec.msb_signExtend]
   by_cases h₁ : i < w.bits
   · have hi64 : i < 64 := by omega
     simp [h₁, hi64, hsm, Nat.not_le.mpr h₁, Nat.not_le.mpr hi64]
     by_cases h₂ : c.toNat + i < w.bits
     · have h₃ : c.toNat + i < 64 := by omega
-      simp [h₂, h₃, hsm, Nat.not_le.mpr h₁, Nat.not_le.mpr hi64]
-    · by_cases h₃ : c.toNat + i < 64 <;> simp [h₂, h₃, hsm, Nat.not_le.mpr h₁, Nat.not_le.mpr hi64]
+      simp [h₂, h₃]
+    · by_cases h₃ : c.toNat + i < 64 <;> simp [h₂, h₃]
       intro h64
       cases w <;> simp [Width.bits] at h64 ⊢
       simp [BitVec.msb_eq_getMsbD_zero]
@@ -251,7 +250,7 @@ theorem xor_two_pow_of_lt {n k : Nat} (h : n < 2 ^ (k + 1)) :
     omega
 
 /-- The value of a sign extension below 64 bits. -/
-theorem sext_toNat {w : Width} (hw : w ≠ .w64) (z : Word) :
+theorem sext_toNat {w : Width} (_hw : w ≠ .w64) (z : Word) :
     (Lir.sext w z).toNat = if 2 ^ (w.bits - 1) ≤ z.toNat % 2 ^ w.bits then
       z.toNat % 2 ^ w.bits + (2 ^ 64 - 2 ^ w.bits) else z.toNat % 2 ^ w.bits := by
   rw [← UInt64.toNat_toBitVec (Lir.sext w z), sext_bits, BitVec.toNat_signExtend, BitVec.toNat_setWidth,
@@ -293,7 +292,7 @@ theorem sext_xor_add {w : Width} (hw : w ≠ .w64) {z : Word} (hz : z.toNat < 2 
 
 /-! ## Division with a zeroed high half -/
 
-theorem divQuot_eq {w : Width} (hw : w = .w32 ∨ w = .w64) (a b : Word) :
+theorem divQuot_eq {w : Width} (_hw : w = .w32 ∨ w = .w64) (a b : Word) :
     w.truncate (UInt64.ofNat (divDividend w a 0 / (w.truncate b).toNat)) = w.truncate a / w.truncate b := by
   have hz : w.truncate (0 : Word) = 0 := by simp [Width.truncate]
   simp only [divDividend, hz, UInt64.toNat_zero, Nat.zero_mul, Nat.zero_add]
@@ -306,7 +305,7 @@ theorem divQuot_eq {w : Width} (hw : w = .w32 ∨ w = .w64) (a b : Word) :
   rw [UInt64.toNat_div]
   exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (truncate_lt w a)
 
-theorem divRem_eq {w : Width} (hw : w = .w32 ∨ w = .w64) (a b : Word) :
+theorem divRem_eq {w : Width} (_hw : w = .w32 ∨ w = .w64) (a b : Word) :
     w.truncate (UInt64.ofNat (divDividend w a 0 % (w.truncate b).toNat)) = w.truncate a % w.truncate b := by
   have hz : w.truncate (0 : Word) = 0 := by simp [Width.truncate]
   simp only [divDividend, hz, UInt64.toNat_zero, Nat.zero_mul, Nat.zero_add]
@@ -366,7 +365,7 @@ theorem read_prefix {mem : X86.Memory} {w w' : Width} {addr v : Word} (h : w'.by
   · rename_i hp
     simp only [Except.ok.injEq] at hr
     subst hr
-    rw [if_pos (rangeAllowed_le _ _ h hp)]
+    simp only [rangeAllowed_le _ _ h hp, ↓reduceIte]
     congr 1
     apply UInt64.toBitVec_inj.mp
     apply BitVec.eq_of_getLsbD_eq

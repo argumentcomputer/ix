@@ -47,7 +47,7 @@ theorem execBound_uses_defined {parts : List (X86.Op × List (Bound VReg))}
       have huse : ∀ {q0 : Placer} {x : VReg} {r : X86.GPR} {q1 : Placer}, q0.use x = some (r, q1) →
           q1.loads = (r, x) :: q0.loads := by
         intro q0 x r q1 hu
-        simp only [Placer.use, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hu
+        simp only [Placer.use, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hu
         obtain ⟨⟨r', q'⟩, ht, he⟩ := hu; cases he; simp [htake ht]
       have ham : ∀ {q0 : Placer} {am : Amode VReg} {m : X86.MemAddr} {q1 : Placer}, q0.amode am = some (m, q1) →
           (∀ x, (∃ r, (r, x) ∈ q0.loads) → ∃ r, (r, x) ∈ q1.loads) ∧
@@ -105,26 +105,26 @@ theorem execBound_uses_defined {parts : List (X86.Op × List (Bound VReg))}
       | input s arg =>
           cases arg with
           | r x =>
-              simp only [Placer.bound, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+              simp only [Placer.bound, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
               obtain ⟨⟨r, q⟩, hu, h'⟩ := h; cases h'
               rw [huse hu]; exact ⟨fun y ⟨r0, hr0⟩ => ⟨r0, .tail _ hr0⟩, fun y hy => by simp [Bound.uses, XArg.regs] at hy; subst hy; exact ⟨r, .head _⟩⟩
           | m am =>
-              simp only [Placer.bound, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+              simp only [Placer.bound, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
               obtain ⟨⟨m, q⟩, ha, h'⟩ := h; cases h'
               have ⟨h1, h2⟩ := ham ha; exact ⟨h1, fun y hy => h2 y (by simpa [Bound.uses, XArg.regs] using hy)⟩
           | i w =>
               simp only [Placer.bound, pure, Option.some.injEq] at h; cases h
               exact ⟨fun _ h => h, fun _ hy => by simp [Bound.uses, XArg.regs] at hy⟩
       | memory s am =>
-          simp only [Placer.bound, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+          simp only [Placer.bound, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
           obtain ⟨⟨m, q⟩, ha, h'⟩ := h; cases h'
           have ⟨h1, h2⟩ := ham ha; exact ⟨h1, fun y hy => h2 y (by simpa [Bound.uses] using hy)⟩
       | output s x =>
-          simp only [Placer.bound, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+          simp only [Placer.bound, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
           obtain ⟨⟨r, q⟩, ht, h'⟩ := h; cases h'
           exact ⟨fun y hy => by simpa [htake ht] using hy, fun _ hy => by simp [Bound.uses] at hy⟩
       | tied s a x =>
-          simp only [Placer.bound, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+          simp only [Placer.bound, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
           obtain ⟨⟨r, q⟩, hu, h'⟩ := h; cases h'
           have hql := huse hu
           exact ⟨fun y ⟨r0, hr0⟩ => ⟨r0, hql ▸ List.mem_cons_of_mem (r, a) hr0⟩,
@@ -147,7 +147,7 @@ theorem execBound_uses_defined {parts : List (X86.Op × List (Bound VReg))}
       | nil => intro p0 args p1 h; simp [Placer.bounds] at h; obtain ⟨_, rfl⟩ := h; exact ⟨fun _ h => h, fun _ hb => by cases hb⟩
       | cons b bs ih =>
           intro p0 args p1 h
-          simp only [Placer.bounds, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+          simp only [Placer.bounds, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨⟨a, pm⟩, hb1, ⟨as, pm'⟩, hbs, _, rfl⟩ := h
           obtain ⟨hm1, hb2⟩ := hbound p0 b a pm hb1
           obtain ⟨hm2, hbs2⟩ := ih pm as pm' hbs
@@ -160,9 +160,9 @@ theorem execBound_uses_defined {parts : List (X86.Op × List (Bound VReg))}
     | nil => intro ms ms' pl' hf; simp at hf; obtain ⟨_, rfl⟩ := hf; exact ⟨fun _ h => h, fun _ hp => by cases hp⟩
     | cons p ps ih =>
         intro ms ms' pl' hf
-        simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+        simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
         obtain ⟨⟨ms1, pl1⟩, hp1, hrest⟩ := hf
-        simp only [placePart, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hp1
+        simp only [placePart, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hp1
         obtain ⟨⟨args, pl1'⟩, hbs, rfl, rfl⟩ := hp1
         obtain ⟨hm1, hu1⟩ := hbounds p.2 pl0 args pl1' hbs
         obtain ⟨hm2, hu2⟩ := ih pl1' (ms ++ [(p.1, args)]) ms' pl' hrest
@@ -178,13 +178,13 @@ theorem execBound_uses_defined {parts : List (X86.Op × List (Bound VReg))}
     induction ls with
     | nil => intro _ _ _ hm; cases hm
     | cons x xs ih =>
-        intro vs h; simp only [List.mapM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+        intro vs h; simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
         obtain ⟨w, hw, ws, hws, _⟩ := h
         intro p hp; rcases List.mem_cons.1 hp with rfl | hp
         · exact ⟨w, hw⟩
         · exact ih ws hws p hp
   obtain ⟨w, hw⟩ := hmap pl.loads vals hvals (r, u) hr
-  simp only [loadValue, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hw
+  simp only [loadValue, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hw
   obtain ⟨v, hv, _⟩ := hw
   exact ⟨v, hv⟩
 
@@ -462,7 +462,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
       obtain ⟨hid, hwf', hext, hev⟩ := mkConst_spec hinv.wf 0 init
       exact mkRegStep (by simp [Inst.defs]) hid hwf' hext (by simp [hev]) rfl rfl hsym.symm
   | move dst src =>
-      simp only [symStepScalar, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+      simp only [symStepScalar, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
       obtain ⟨id, hget, rfl⟩ := hsym
       obtain ⟨hid, w, hw, hwu⟩ := hinv.regs src id hget
       rw [exec_move hw] at hex; cases hex
@@ -486,7 +486,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                               · rename_i ho
                                 have ho' : o = { mn := .mov, w := .w32, form := .MR, src := .w32 } := beq_iff_eq.1 ho
                                 subst ho'
-                                simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                                simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                                 obtain ⟨⟨r, lane⟩, hlu, id, hreg, rfl⟩ := hsym
                                 obtain ⟨hba, hidx, hr, hdisp⟩ := lookupLane_spec hlu
                                 obtain ⟨hid, w, hw, hwu⟩ := hinv.regs src id hreg
@@ -524,8 +524,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                       by_cases hrr : r' = r
                                       · subst hrr
                                         have hgetM : (setRowMem st.mem r' lane id)[r']! = (st.mem[r']!).set lane id := by
-                                          simp [setRowMem, Array.getElem?_eq_getElem (by omega : r' < st.mem.size),
-                                            Array.getElem!_eq_getD, Array.getD, hmemSz, hr']
+                                          simp [setRowMem, hmemSz, hr']
                                         rw [hgetM, row4_get_set]
                                         by_cases hll : l' = lane
                                         · subst hll
@@ -543,7 +542,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                           have hlt1 : r < st.mem.size := by omega
                                           have hlt2 : r' < st.mem.size := by omega
                                           simp [setRowMem, Array.getElem?_eq_getElem hlt1,
-                                            Array.getElem!_eq_getD, Array.getD, hlt2, Array.set!_eq_setIfInBounds,
+                                            hlt2, Array.set!_eq_setIfInBounds,
                                             Array.getElem_setIfInBounds_ne (h := Ne.symm hrr)]
                                         rw [hgetM]
                                         obtain ⟨hlt0, hev0⟩ := hinv.rows r' hr' l'
@@ -566,8 +565,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                       by_cases hrr : r' = r
                                       · subst hrr
                                         have hgetW : (markMask st.writeMask r' lane)[r']! = (st.writeMask[r']!).set lane true := by
-                                          simp [markMask, Array.getElem?_eq_getElem (by omega : r' < st.writeMask.size),
-                                            Array.getElem!_eq_getD, Array.getD, hrmSz, hr']
+                                          simp [markMask, hrmSz, hr']
                                         rw [hgetW, row4_get_set] at hmk
                                         by_cases hll : l' = lane
                                         · subst hll; rw [← haddrEq, ← hinv.perms.2]; exact hperm
@@ -576,7 +574,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                           have hlt1 : r < st.writeMask.size := by omega
                                           have hlt2 : r' < st.writeMask.size := by omega
                                           simp [markMask, Array.getElem?_eq_getElem hlt1,
-                                            Array.getElem!_eq_getD, Array.getD, hlt2, Array.set!_eq_setIfInBounds,
+                                            hlt2, Array.set!_eq_setIfInBounds,
                                             Array.getElem_setIfInBounds_ne (h := Ne.symm hrr)]
                                         rw [hgetW] at hmk; exact hinv.wmOk r' hr' l' hmk
                                     envDead := hinv.envDead
@@ -589,7 +587,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                               · rename_i ho
                                 have ho' : o = { mn := .mov, w := .w32, form := .MI, src := .w32 } := beq_iff_eq.1 ho
                                 subst ho'
-                                simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                                simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                                 obtain ⟨⟨r, lane⟩, hlu, rfl⟩ := hsym
                                 obtain ⟨hba, hidx, hr, hdisp⟩ := lookupLane_spec hlu
                                 obtain ⟨addr, haddr, hwr, hρ'⟩ := exec_mov32MI_store_inv hex
@@ -627,8 +625,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                       by_cases hrr : r' = r
                                       · subst hrr
                                         have hgetM : (setRowMem st.mem r' lane p.1)[r']! = (st.mem[r']!).set lane p.1 := by
-                                          simp [setRowMem, Array.getElem?_eq_getElem (by omega : r' < st.mem.size),
-                                            Array.getElem!_eq_getD, Array.getD, hmemSz, hr']
+                                          simp [setRowMem, hmemSz, hr']
                                         rw [hgetM, row4_get_set]
                                         by_cases hll : l' = lane
                                         · subst hll; simp only [↓reduceIte]
@@ -643,7 +640,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                           have hlt1 : r < st.mem.size := by omega
                                           have hlt2 : r' < st.mem.size := by omega
                                           simp [setRowMem, Array.getElem?_eq_getElem hlt1,
-                                            Array.getElem!_eq_getD, Array.getD, hlt2, Array.set!_eq_setIfInBounds,
+                                            hlt2, Array.set!_eq_setIfInBounds,
                                             Array.getElem_setIfInBounds_ne (h := Ne.symm hrr)]
                                         rw [hgetM]
                                         obtain ⟨hlt0, hev0⟩ := hinv.rows r' hr' l'
@@ -669,8 +666,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                       by_cases hrr : r' = r
                                       · subst hrr
                                         have hgetW : (markMask st.writeMask r' lane)[r']! = (st.writeMask[r']!).set lane true := by
-                                          simp [markMask, Array.getElem?_eq_getElem (by omega : r' < st.writeMask.size),
-                                            Array.getElem!_eq_getD, Array.getD, hrmSz, hr']
+                                          simp [markMask, hrmSz, hr']
                                         rw [hgetW, row4_get_set] at hmk
                                         by_cases hll : l' = lane
                                         · subst hll; rw [← haddrEq, ← hinv.perms.2]; exact hperm
@@ -679,7 +675,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                           have hlt1 : r < st.writeMask.size := by omega
                                           have hlt2 : r' < st.writeMask.size := by omega
                                           simp [markMask, Array.getElem?_eq_getElem hlt1,
-                                            Array.getElem!_eq_getD, Array.getD, hlt2, Array.set!_eq_setIfInBounds,
+                                            hlt2, Array.set!_eq_setIfInBounds,
                                             Array.getElem_setIfInBounds_ne (h := Ne.symm hrr)]
                                         rw [hgetW] at hmk; exact hinv.wmOk r' hr' l' hmk
                                     envDead := hinv.envDead
@@ -706,7 +702,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                           split at hsym
                           · rename_i ho
                             simp only [Bool.or_eq_true, beq_iff_eq] at ho
-                            simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                            simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                             obtain ⟨id, hget, rfl⟩ := hsym
                             obtain ⟨hid, w, hw, hwu⟩ := hinv.regs src id hget
                             rcases ho with rfl | rfl
@@ -757,7 +753,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                           · rename_i ho
                             have ho' : o = { mn := .mov, w := .w32, form := .RM, src := .w32 } := beq_iff_eq.1 ho
                             subst ho'
-                            simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                            simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                             obtain ⟨⟨r, lane⟩, hlu, id, hgm, rfl⟩ := hsym
                             obtain ⟨hba, hidx, hr, hdisp⟩ := lookupLane_spec hlu
                             obtain ⟨addr, v, haddr, hrd, hρ', hm'⟩ := exec_mov32RM_load_inv hex
@@ -801,8 +797,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                   by_cases hrr : r' = r
                                   · subst hrr
                                     have hgetR : (markMask st.readMask r' lane)[r']! = (st.readMask[r']!).set lane true := by
-                                      simp [markMask, Array.getElem?_eq_getElem (by omega : r' < st.readMask.size),
-                                        Array.getElem!_eq_getD, Array.getD, hrmSz, hr']
+                                      simp [markMask, hrmSz, hr']
                                     rw [hgetR, row4_get_set] at hmk
                                     by_cases hll : l' = lane
                                     · subst hll; rw [← haddrEq, ← hinv.perms.1]; exact hperm
@@ -811,7 +806,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                       have hlt1 : r < st.readMask.size := by omega
                                       have hlt2 : r' < st.readMask.size := by omega
                                       simp [markMask, Array.getElem?_eq_getElem hlt1,
-                                        Array.getElem!_eq_getD, Array.getD, hlt2, Array.set!_eq_setIfInBounds,
+                                        hlt2, Array.set!_eq_setIfInBounds,
                                         Array.getElem_setIfInBounds_ne (h := Ne.symm hrr)]
                                     rw [hgetR] at hmk; exact hinv.rmOk r' hr' l' hmk
                                 wmOk := hinv.wmOk
@@ -832,7 +827,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                   · rename_i ho
                                     simp only [Bool.and_eq_true, beq_iff_eq] at ho
                                     obtain ⟨⟨hw, hsrc⟩, hform⟩ := ho
-                                    simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                                    simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                                     obtain ⟨bop, hbop, ia, hia, ib, hib, rfl⟩ := hsym
                                     obtain ⟨hialt, va, hva, hvau⟩ := hinv.regs ra ia hia
                                     obtain ⟨hiblt, vb, hvb, hvbu⟩ := hinv.regs rb ib hib
@@ -858,7 +853,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                   · rename_i ho
                                     simp only [Bool.and_eq_true, beq_iff_eq] at ho
                                     obtain ⟨⟨hw, hsrc⟩, hform⟩ := ho
-                                    simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                                    simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                                     obtain ⟨bop, hbop, ia, hia, ⟨r, lane⟩, hlu, ib, hib, rfl⟩ := hsym
                                     obtain ⟨hba, hidx, hr, hdisp⟩ := lookupLane_spec hlu
                                     obtain ⟨hialt, va, hva, hvau⟩ := hinv.regs ra ia hia
@@ -911,8 +906,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                           by_cases hrr : r' = r
                                           · subst hrr
                                             have hgetR : (markMask st.readMask r' lane)[r']! = (st.readMask[r']!).set lane true := by
-                                              simp [markMask, Array.getElem?_eq_getElem (by omega : r' < st.readMask.size),
-                                                Array.getElem!_eq_getD, Array.getD, hrmSz, hr']
+                                              simp [markMask, hrmSz, hr']
                                             rw [hgetR, row4_get_set] at hmk
                                             by_cases hll : l' = lane
                                             · subst hll; rw [← haddrEq, ← hinv.perms.1]; exact hperm
@@ -921,7 +915,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                               have hlt1 : r < st.readMask.size := by omega
                                               have hlt2 : r' < st.readMask.size := by omega
                                               simp [markMask, Array.getElem?_eq_getElem hlt1,
-                                                Array.getElem!_eq_getD, Array.getD, hlt2, Array.set!_eq_setIfInBounds,
+                                                hlt2, Array.set!_eq_setIfInBounds,
                                                 Array.getElem_setIfInBounds_ne (h := Ne.symm hrr)]
                                             rw [hgetR] at hmk; exact hinv.rmOk r' hr' l' hmk
                                         wmOk := hinv.wmOk
@@ -940,7 +934,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                       simp only [Bool.or_eq_true, beq_iff_eq] at hfm
                                       cases hbop : U32BinOp.ofMnemonic? o.mn with
                                       | some bop =>
-                                          simp only [hbop, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                                          simp only [hbop, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                                           obtain ⟨ia, hia, rfl⟩ := hsym
                                           obtain ⟨hialt, va, hva, hvau⟩ := hinv.regs ra ia hia
                                           have hoEq : o = { mn := (toAluOp bop).mnemonic, w := .w32, form := o.form, src := .w32 } := by
@@ -967,7 +961,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                             have hfmi' : o.form = .MI := beq_iff_eq.1 hfmi
                                             cases hmn : o.mn with
                                             | shl =>
-                                                simp only [hmn, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                                                simp only [hmn, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                                                 obtain ⟨ia, hia, rfl⟩ := hsym
                                                 obtain ⟨hialt, va, hva, hvau⟩ := hinv.regs ra ia hia
                                                 have hoEq : o = { mn := X86.ShiftOp.shl.mnemonic, w := .w32, form := .MI, src := .w32 } := by
@@ -980,7 +974,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                                 exact mkRegStep (by simp [Inst.defs]) hid hwf' hext
                                                   (by rw [hev, hmod, ← hvau]; exact shiftResult_shl_w32 va c) rfl rfl rfl
                                             | shr =>
-                                                simp only [hmn, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                                                simp only [hmn, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                                                 obtain ⟨ia, hia, rfl⟩ := hsym
                                                 obtain ⟨hialt, va, hva, hvau⟩ := hinv.regs ra ia hia
                                                 have hoEq : o = { mn := X86.ShiftOp.shr.mnemonic, w := .w32, form := .MI, src := .w32 } := by
@@ -993,7 +987,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                                 exact mkRegStep (by simp [Inst.defs]) hid hwf' hext
                                                   (by rw [hev, hmod, ← hvau]; exact shiftResult_shr_w32 va c) rfl rfl rfl
                                             | ror =>
-                                                simp only [hmn, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                                                simp only [hmn, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                                                 obtain ⟨ia, hia, rfl⟩ := hsym
                                                 obtain ⟨hialt, va, hva, hvau⟩ := hinv.regs ra ia hia
                                                 have hoEq : o = { mn := X86.RotateOp.ror.mnemonic, w := .w32, form := .MI, src := .w32 } := by
@@ -1006,7 +1000,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                                 exact mkRegStep (by simp [Inst.defs]) hid hwf' hext
                                                   (by rw [hev, hmod, ← hvau]; exact rotateResult_ror_w32 va c) rfl rfl rfl
                                             | rol =>
-                                                simp only [hmn, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+                                                simp only [hmn, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
                                                 obtain ⟨ia, hia, rfl⟩ := hsym
                                                 obtain ⟨hialt, va, hva, hvau⟩ := hinv.regs ra ia hia
                                                 have hoEq : o = { mn := X86.RotateOp.rol.mnemonic, w := .w32, form := .MI, src := .w32 } := by
@@ -1030,7 +1024,7 @@ theorem symStepScalar_sound {base : Option (Base VReg)} {rowOffs : Array Int32}
                                                       { st with dag := (LaneDag.mkRor st.dag ia (32 - c.toNat % 32)).2,
                                                                 regs := st.regs.set dst (LaneDag.mkRor st.dag ia (32 - c.toNat % 32)).1 } := by simp [hif]
                                                   exact mkRegStep (by simp [Inst.defs]) hid hwf' hext
-                                                    (by rw [rotateResult_rol_w32, hif]; simpa [hev, hmod, hvau]) rfl rfl hstEq
+                                                    (by rw [rotateResult_rol_w32, hif]; simp [hev, hmod, hvau]) rfl rfl hstEq
                                             | _ => simp [hmn] at hsym
                                           · cases hsym
                                     · cases hsym

@@ -39,7 +39,7 @@ private theorem execVecSeq_star {q : VProgram} {xf : Func VReg} {xb : Block VReg
       simp only at hpos ⊢; subst hpos
       exact .refl _
   | vi :: vis, A, B, fr₀, xmms₀, xmms', mem₀, mem', σ', hfn, hl, hbody, hpos, hx => by
-      simp only [execVecSeq, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
+      simp only [execVecSeq, bind, Option.bind_eq_some_iff] at hx
       obtain ⟨⟨ρ₁, xmms₁, mem₁⟩, h1, hrest⟩ := hx
       have hlt : fr₀.pos < xb.body.size := by
         have := congrArg List.length hbody
@@ -480,7 +480,7 @@ private theorem inst_exec_congr {D : List VReg} {ρ σ ρ' : Env} {mem mem' : Me
         | nil => intro bs h; simp [bindParts] at h; subst h; intro _ hq; cases hq
         | cons pt pts ih =>
             intro bs h
-            simp only [bindParts, List.mapM_cons, bind, Option.bind_eq_some_iff, Functor.map, Option.map_eq_some_iff, pure, Option.some.injEq] at h
+            simp only [bindParts, List.mapM_cons, bind, Option.bind_eq_some_iff, Option.map_eq_some_iff, pure, Option.some.injEq] at h
             obtain ⟨⟨_, b0⟩, ⟨b0', hb0, hpair⟩, bs', hbs', rfl⟩ := h
             cases hpair
             intro q hq b hb' u hu
@@ -492,12 +492,12 @@ private theorem inst_exec_congr {D : List VReg} {ρ σ ρ' : Env} {mem mem' : Me
       obtain ⟨σ', hex', heq'⟩ := execBound_congr heq havB hex
       exact ⟨σ', ⟨bss, hbp, (σ', m1, fl), hex', rfl, rfl⟩, heq'⟩
   | move dst src =>
-      simp only [Inst.exec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      simp only [Inst.exec, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
       obtain ⟨v, hv, rfl, rfl⟩ := hx
       have hv' : σ[src]? = some v := (heq src (hav src (by simp [Inst.uses]))).symm.trans hv
       exact ⟨σ.insert dst v, ⟨v, hv', rfl, rfl⟩, heq.insert dst v⟩
   | zero x =>
-      simp only [Inst.exec, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      simp only [Inst.exec, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
       obtain ⟨⟨core, fl⟩, hr, rfl, rfl⟩ := hx
       exact ⟨σ.insert x (core.readReg .rax), ⟨(core, fl), hr, rfl, rfl⟩, heq.insert x (core.readReg .rax)⟩
   | vec16 vop dst src1 src2 =>
@@ -513,7 +513,7 @@ private theorem inst_exec_congr {D : List VReg} {ρ σ ρ' : Env} {mem mem' : Me
         cases h2 : src2 with
         | none => rfl
         | some a => simp [Option.mapM, (evalAmode_congr heq (hav2 a h2)).symm]
-      simp only [Inst.exec, hd, hs1, hs2, bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      simp only [Inst.exec, hd, hs1, hs2, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
       obtain ⟨d, hd', s1, hs1', s2, hs2', m', hm', rfl, rfl⟩ := hx
       exact ⟨σ, ⟨d, hd', s1, hs1', s2, hs2', m', hm', rfl, rfl⟩, heq⟩
   | vec _ => simp [Inst.exec] at hx
@@ -525,7 +525,7 @@ private theorem execJcc_congr {D : List VReg} {ρ σ ρ' : Env} {mem mem' : Memo
     (hx : execJcc p pargs defs c ρ mem ctx = some (ρ', mem', taken)) :
     ∃ σ', execJcc p pargs defs c σ mem ctx = some (σ', mem', taken) ∧ EnvEq D ρ' σ' := by
   unfold execJcc at hx ⊢
-  simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+  simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
   obtain ⟨bs, hb, ⟨r1, m1, fl⟩, hex, t, ht, rfl, rfl, rfl⟩ := hx
   have havB : ∀ q ∈ [(p, bs)], ∀ b ∈ q.2, ∀ u ∈ b.uses, u ∉ D := by
     intro q hq b hb' u hu; simp at hq; subst hq
@@ -634,9 +634,9 @@ private theorem ListRel.imp {α β : Type} {R S : α → β → Prop} {xs : List
 private inductive FuncOpt (f f' : Func VReg) : Prop where
   | same (h : f' = f)
   | opt (hpar : f'.params = f.params) (hres : f'.results = f.results) (hconv : f'.conv = f.conv)
-        (hsz : f'.blocks.size = f.blocks.size) (hnoVec : funcHasVec f = false)
+        (hsz : f'.blocks.size = f.blocks.size) (_hnoVec : funcHasVec f = false)
         (dead : List VReg)
-        (hblocks : ∀ (l : Label) (b : Block VReg), f.blocks[l]? = some b → ∃ b', f'.blocks[l]? = some b' ∧ BlockOpt dead b b')
+        (_hblocks : ∀ (l : Label) (b : Block VReg), f.blocks[l]? = some b → ∃ b', f'.blocks[l]? = some b' ∧ BlockOpt dead b b')
 
 private theorem FuncOpt.params {f f' : Func VReg} (hf : FuncOpt f f') : f'.params = f.params := by
   cases hf with | same h => rw [h] | opt h _ _ _ _ _ _ => exact h
@@ -661,19 +661,21 @@ private theorem funcOpt_of_optFunc (f : Func VReg) : FuncOpt f (optFunc f) := by
       cases hv : funcHasVec f <;> simp_all
     let plans := f.blocks.toList.map fun b => (b, findBlockPlan b)
     by_cases hallNone : plans.all (fun p => p.2.isNone)
-    · rw [if_pos hallNone]; exact .same rfl
-    · rw [if_neg hallNone]
+    · change FuncOpt f (if plans.all (fun p => p.2.isNone) then _ else _)
+      simp only [hallNone, ↓reduceIte]; exact .same rfl
+    · change FuncOpt f (if plans.all (fun p => p.2.isNone) then _ else _)
+      simp only [hallNone, ↓reduceIte]
       let dead := plans.flatMap fun p => match p.2 with | some sp => sp.dead | none => []
       by_cases hav : plans.all (planAvoids dead)
       · change FuncOpt f (if plans.all (planAvoids dead) then _ else _)
-        rw [if_pos hav]
-        refine .opt rfl rfl rfl (by simp [plans]) hnoVec dead fun l b hb => ?_
+        simp only [hav, ↓reduceIte]
+        refine .opt rfl rfl rfl (by simp) hnoVec dead fun l b hb => ?_
         have hbl : f.blocks.toList[l]? = some b := by simpa using hb
         have hplanMem : (b, findBlockPlan b) ∈ plans :=
           List.mem_map.2 ⟨b, List.mem_of_getElem? hbl, rfl⟩
         have hpa : planAvoids dead (b, findBlockPlan b) = true :=
           List.all_eq_true.1 hav (b, findBlockPlan b) hplanMem
-        refine ⟨applyPlan (b, findBlockPlan b), by simp [plans, List.getElem?_map, hbl], ?_⟩
+        refine ⟨applyPlan (b, findBlockPlan b), by simp [List.getElem?_map, hbl], ?_⟩
         cases hfp : findBlockPlan b with
         | none =>
             simp only [hfp, applyPlan, planAvoids, blockAvoids, instsAvoid, termAvoids,
@@ -697,7 +699,7 @@ private theorem funcOpt_of_optFunc (f : Func VReg) : FuncOpt f (optFunc f) := by
                   simpa [List.contains_iff_mem] using hpa.1.1.2 (.vec vi) (List.mem_map.2 ⟨vi, hvi, rfl⟩) u hu,
                 fun i hi u hu => by simpa [List.contains_iff_mem] using hpa.1.2 i hi u hu⟩⟩
       · change FuncOpt f (if plans.all (planAvoids dead) then _ else _)
-        rw [if_neg hav]; exact .same rfl
+        simp only [hav, ↓reduceIte]; exact .same rfl
 
 private def XmmSync (q : VProgram) (fn : FunId) (xmms₁ xmms₂ : X86.Xmms) : Prop :=
   (q.funcs[fn]?.map funcHasVec == some true) → xmms₁ = xmms₂
@@ -710,8 +712,8 @@ private def FrameRel (q : VProgram) (isTop : Bool) (mem₁ mem₂ : Memory) (ctx
   fr'.fn = fr.fn ∧ fr'.label = fr.label ∧ fr'.dsts = fr.dsts ∧
   ∃ f f', q.funcs[fr.fn]? = some f ∧ (optProgram q).funcs[fr'.fn]? = some f' ∧
     ((f' = f ∧ fr' = fr ∧ (isTop = true → mem₁ = mem₂)) ∨
-     (∃ (hnoVec : funcHasVec f = false) (dead : List VReg)
-        (hblocks : ∀ (l : Label) (b : Block VReg), f.blocks[l]? = some b → ∃ b', f'.blocks[l]? = some b' ∧ BlockOpt dead b b')
+     (∃ (_hnoVec : funcHasVec f = false) (dead : List VReg)
+        (_hblocks : ∀ (l : Label) (b : Block VReg), f.blocks[l]? = some b → ∃ b', f'.blocks[l]? = some b' ∧ BlockOpt dead b b')
         (b b' : Block VReg),
         f.blocks[fr.label]? = some b ∧ f'.blocks[fr'.label]? = some b' ∧
         BlockOpt dead b b' ∧
@@ -794,7 +796,7 @@ private theorem resume_caller_rel {q : VProgram} {m0 m0' mem : Memory} {ctx : Wo
         · exact .inl ⟨fun _ => hlt, hle, hpos, henv', fun _ => rfl⟩
         · have heq : c.pos = sp.pfx.length := by omega
           exact .inr (.inl ⟨rfl, by dsimp; omega, by dsimp; omega, by dsimp; rw [hpos, heq], ρ, henv',
-            by simp [heq, execSeq]⟩)
+            by simp [heq]⟩)
       · cases ht
       · obtain ⟨σ, hbp', henv'⟩ := bindParams_congr henv hbp
         rw [← hd] at hbp'
@@ -817,13 +819,13 @@ private theorem enter_block_opt_rel {q : VProgram} {f f' : Func VReg}
     by_cases hp0 : 0 < sp.pfx.length
     · exact .inl ⟨fun _ => hp0, Nat.zero_le _, rfl, heq, fun _ => rfl⟩
     · have hpz : sp.pfx.length = 0 := by omega
-      exact .inr (.inl ⟨rfl, by dsimp; omega, by dsimp; omega, hpz.symm, ρ, heq, by simp [execSeq]⟩)
+      exact .inr (.inl ⟨rfl, by dsimp; omega, by dsimp; omega, hpz.symm, ρ, heq, by simp⟩)
 
 private theorem enter_rel {q : VProgram} {g : FunId} {vals : List Word} {callee : Frame}
     (mem : Memory) (ctx : Word) (he : Xv.enter q g vals = some callee) :
     Xv.enter (optProgram q) g vals = some callee ∧ FrameRel q true mem mem ctx callee callee := by
   unfold Xv.enter at he ⊢
-  simp only [bind, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+  simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at he
   obtain ⟨f, hfg, ρ, hbp, rfl⟩ := he
   have hfg' : (optProgram q).funcs[g]? = some (optFunc f) := by
     simp [optProgram, Array.getElem?_eq_getElem (Array.getElem?_eq_some_iff.1 hfg).1,
@@ -878,7 +880,7 @@ private theorem takeEdge_same {q : VProgram} {f : Func VReg}
               simp only [hbp, Sem.Step.next.injEq] at hs
               obtain ⟨rfl, rfl⟩ := hs
               refine ⟨{ s₂ with stack := { fr with label := e.target, pos := 0, env := ρ₁ } :: rest' },
-                by simp [hra, htb, hbp], hctx, hxmSz, hxm,
+                by simp [hbp], hctx, hxmSz, hxm,
                 ⟨rfl, rfl, rfl, f, f, hfq, hfq', .inl ⟨rfl, rfl, fun _ => hmem⟩⟩,
                 stackRel_false_mem_irrel hrest⟩
 
@@ -943,7 +945,7 @@ private theorem slice_no_call_no_vec {base : Option (Base VReg)} {rowOffs : Arra
           | nil => intro _ _ _ _ hi; cases hi
           | cons x xs ih =>
               intro st1 st2 hf i hi
-              simp only [List.foldlM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff] at hf
+              simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
               obtain ⟨stm, hm, hrest⟩ := hf
               rcases List.mem_cons.1 hi with rfl | hi
               · exact ⟨fun g vs rs h => by subst h; simp [symStepScalar] at hm,
@@ -1025,7 +1027,7 @@ private theorem step_term_opt {q : VProgram} {f f' : Func VReg}
       cases hr : readAll fr.env args with
       | none => simp [hr] at hs
       | some vals =>
-          simp only [hr, Option.bind_some] at hs
+          simp only [hr] at hs
           have hr' : readAll fr'.env args = some vals :=
             (readAll_congr heq (fun u hu => hbo.termAv u (by simp [ht, Term.uses, hu]))).symm.trans hr
           cases he : Xv.enter q g vals with
@@ -1327,7 +1329,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                           · exact .inl ⟨fun _ => hnext, by simp; omega, by simp [hpos], henv', fun _ => rfl⟩
                           · have heqP : fr.pos + 1 = sp.pfx.length := by omega
                             exact .inr (.inl ⟨rfl, by simp; omega, by simp; omega, by simp [hpos, heqP],
-                              ρ₁, henv', by simp [heqP, execSeq]⟩)
+                              ρ₁, henv', by simp [heqP]⟩)
                 · -- Region 2: inside `sp.slice` (`sp.pfx.length ≤ fr.pos < sp.pfx.length + sp.slice.length`)
                   have hlt : fr.pos < b.body.size := by omega
                   let k := fr.pos - sp.pfx.length

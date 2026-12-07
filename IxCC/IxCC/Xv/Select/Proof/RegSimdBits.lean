@@ -1091,7 +1091,7 @@ theorem eval_size (dag : LaneDag) (init : Nat → Fin 4 → UInt32) :
 theorem arr_getD_eq_getElem {α : Type _} (a : Array α) (i : Nat) (d : α) (h : i < a.size) :
     a.getD i d = a[i] := by
   unfold Array.getD
-  rw [dif_pos h]
+  simp only [h, ↓reduceDIte]
   rfl
 
 theorem eval_getD_push_lt (dag : LaneDag) (nd : LaneNode) (init : Nat → Fin 4 → UInt32)
