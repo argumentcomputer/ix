@@ -5,7 +5,7 @@ import IxMP.Mpn.Proof.Row
 /-!
 # Schoolbook multiplication of naturals is multiplication (`IxMP.Nat.Proof.Mul`)
 
-`natOfLimbs_mulLimbs` (any arrays) and `Natural.toNat_mul` (no side condition). The row invariant
+`natOfLimbs_mulLimbs` (any arrays; `Natural.toNat_mul` is in `IxMP.Nat.Proof.MulFast`). The row invariant
 (`mulRows_spec`): after rows `0 ..< j`, the low `a.size + j` limbs of the accumulator hold
 `a * b[0, j)`; a row adds `a * b[j]` at offset `j` and writes its carry limb above (whatever the
 accumulator held there).
@@ -92,16 +92,5 @@ theorem natOfLimbs_mulLimbs (a b : Array UInt64) :
     rw [natOfLimbs_toList a, natOfLimbs_toList b, natOfLimbs_toList, hs2, hv2]
   · rw [dite_eq_right hb, natOfLimbs_of_size_zero b (by omega), Nat.mul_zero,
       natOfLimbs_of_size_zero (#[] : Array UInt64) rfl]
-
-/-- **`mul` is multiplication.** -/
-theorem toNat_mul (x y : Natural) : (mul x y).toNat = x.toNat * y.toNat := by
-  unfold mul
-  split
-  · rw [toNat_ofLimbs, natOfLimbs_mulLimbs]
-    all_goals rfl
-  · rw [toNat_ofLimbs, natOfLimbs_mulLimbs, Nat.mul_comm]
-    all_goals rfl
-
-theorem toNat_hMul (x y : Natural) : (x * y).toNat = x.toNat * y.toNat := toNat_mul x y
 
 end IxMP.Natural

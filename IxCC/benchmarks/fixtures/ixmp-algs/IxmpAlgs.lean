@@ -105,10 +105,16 @@ its first `n + m` limbs, which hold `a ++ b`, i.e. `a + B^n b`. -/
 def setupOnly (a b : Array UInt64) : Array UInt64 :=
   IxMP.Natural.popTo (IxMP.Natural.workBuffer a b) (a.size + b.size)
 
+/-- Schoolbook product (`IxMP.Natural.mulLimbs` over the shorter operand), kept beside `mulFast` for
+timing now that `IxMP.Natural.mul` dispatches to `mulFast`. -/
+def mulSchool (x y : IxMP.Natural) : IxMP.Natural :=
+  if y.limbs.size ≤ x.limbs.size then IxMP.Natural.ofLimbs (IxMP.Natural.mulLimbs x.limbs y.limbs)
+  else IxMP.Natural.ofLimbs (IxMP.Natural.mulLimbs y.limbs x.limbs)
+
 def run (op : Nat) (x y : IxMP.Natural) : Array UInt64 :=
-  if op == 1 then (IxMP.Natural.mul x y).limbs
+  if op == 1 then (mulSchool x y).limbs
   else if op == 5 then (IxMP.Natural.sqrFast x).limbs
-  else if op == 6 then (IxMP.Natural.mul x x).limbs
+  else if op == 6 then (mulSchool x x).limbs
   else if op == 7 then (IxMP.Natural.ofLimbs (baseBuffer x.limbs y.limbs)).limbs
   else if op == 8 then (IxMP.Natural.ofLimbs (setupOnly x.limbs y.limbs)).limbs
   else if op < 1000 then (IxMP.Natural.mulFast x y).limbs

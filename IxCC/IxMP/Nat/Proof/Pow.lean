@@ -1,5 +1,5 @@
 import IxMP.Nat.Pow
-import IxMP.Nat.Proof.Mul
+import IxMP.Nat.Proof.MulFast
 import IxMP.Nat.Proof.Bits
 
 /-!

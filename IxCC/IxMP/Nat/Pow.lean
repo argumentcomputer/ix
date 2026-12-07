@@ -1,4 +1,4 @@
-import IxMP.Nat.Mul
+import IxMP.Nat.MulFast
 import IxMP.Nat.Bits
 
 /-!
