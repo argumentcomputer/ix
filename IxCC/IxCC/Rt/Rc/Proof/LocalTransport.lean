@@ -63,7 +63,7 @@ theorem local_next_transport (f : Func) (hfree : CallFree f) (P : Program) (fn :
     simp only [hb] at hs ⊢
     have hmem : block ∈ f.blocks := Array.mem_of_getElem? hb
     by_cases hpos : frame.pos < block.body.size
-    · simp only [dif_pos hpos] at hs ⊢
+    · simp only [dite_eq_left hpos] at hs ⊢
       have hstmt : block.body[frame.pos] ∈ block.body := Array.getElem_mem hpos
       cases hi : block.body[frame.pos] with
       | call dsts callee args => exact False.elim (hfree.1 block hmem _ hstmt dsts callee args hi)
@@ -94,7 +94,7 @@ theorem local_next_transport (f : Func) (hfree : CallFree f) (P : Program) (fn :
           simp only [he] at hs ⊢
           cases hs
           exact ⟨mem', {frame with pos := frame.pos+1, env := env'}, rfl, hzero, rfl⟩
-    · simp only [dif_neg hpos] at hs ⊢
+    · simp only [dite_eq_right hpos] at hs ⊢
       have edgeCase (env : Env) (edge : Edge)
           (he : takeEdge f (localState mem context frame) frame [] env edge = .next next charge) :
           ∃ mem' nextFrame, next = localState mem' context nextFrame ∧ nextFrame.fn = 0 ∧

@@ -791,7 +791,7 @@ theorem partsWithDefs_self :
   | [] => rfl
   | part :: parts => by
       have := partsWithDefs_self parts
-      simp [partsWithDefs, List.take_left, List.drop_left, this]
+      simp [partsWithDefs, this]
 
 theorem optAmodeSubstitute_self (m : Option (Amode α)) (rest : List α) :
     optAmodeSubstitute m ((m.map Amode.regs).getD [] ++ rest) = some (m, rest) := by

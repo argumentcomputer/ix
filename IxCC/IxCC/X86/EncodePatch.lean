@@ -15,7 +15,7 @@ theorem patchSigned32_splice (before after : ByteArray) (a b c d : UInt8) (value
     patchSigned32 (before ++ bytes [a, b, c, d] ++ after) before.size value =
       .ok (before ++ signed32Bytes value ++ after) := by
   simp only [patchSigned32, ByteArray.size_append, bytes_size, List.length_cons, List.length_nil]
-  rw [if_pos (by omega)]
+  rw [ite_eq_left (by omega)]
   simp only [List.range_succ, List.range_zero, List.foldl_append, List.foldl_cons, List.foldl_nil,
     List.nil_append, Nat.add_zero]
   congr 1

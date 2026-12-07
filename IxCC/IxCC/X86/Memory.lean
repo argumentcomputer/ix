@@ -50,7 +50,7 @@ theorem writeLittle_bytes (memory : Memory) (address value : Word) {count offset
       · subst offset; simp [writeLittle, writeByte]
       · have different : address + UInt64.ofNat offset ≠ address + UInt64.ofNat count :=
           fun equal => same (byteOffset_injective address (by omega) (by omega) equal)
-        simp only [writeLittle, writeByte, beq_iff_eq, if_neg different]
+        simp only [writeLittle, writeByte, beq_iff_eq, ite_eq_right different]
         exact ih (by omega) (by omega)
 
 /-- Reconstruct a word from its eight little-endian bytes. The proof inspects
@@ -103,7 +103,7 @@ theorem writeLittle_bytes_outside (memory : Memory) (address value other : Word)
   induction count with
   | zero => rfl
   | succ count ih =>
-      simp only [writeLittle, writeByte, beq_iff_eq, if_neg (outside count (by omega))]
+      simp only [writeLittle, writeByte, beq_iff_eq, ite_eq_right (outside count (by omega))]
       exact ih (fun offset bound => outside offset (by omega))
 
 theorem write64_bytes_outside (memory : Memory) (address value other : Word)

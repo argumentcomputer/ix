@@ -17,7 +17,7 @@ theorem mapEq_iff {α : Type} (eq : α → α → Bool)
     | node w l' r' => cases v <;> cases w <;> simp [mapEq, sound, il, ir, and_assoc]
 
 theorem funEq_iff (a b : Cfg.Fun) : funEq a b = true ↔ a = b := by
-  cases a; cases b; simp [funEq, and_assoc]
+  cases a; cases b; simp [funEq]
 
 theorem rawEq_iff (a b : RawLayout) : rawEq a b = true ↔ a = b := by
   rcases a with ⟨av, ar⟩
@@ -62,6 +62,6 @@ theorem checkProgram_parts {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
   | none => simp [hg] at h
   | some expected =>
     have eq : expected = candidate := (programEq_iff ..).mp (by simpa [hg] using h.2)
-    simpa [eq]
+    simp [eq]
 
 end IxCC.Cfg.Rc

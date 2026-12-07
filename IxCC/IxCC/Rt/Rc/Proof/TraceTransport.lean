@@ -51,7 +51,7 @@ theorem local_return_transport (f : Func) (P : Program) (fn : Nat)
   | some block =>
     simp only [hb] at hs ⊢
     by_cases hpos : frame.pos < block.body.size
-    · simp only [dif_pos hpos] at hs
+    · simp only [dite_eq_left hpos] at hs
       cases hi : block.body[frame.pos] with
       | call dsts callee args =>
         simp only [hi] at hs
@@ -65,7 +65,7 @@ theorem local_return_transport (f : Func) (P : Program) (fn : Nat)
       | store width addr value =>
         simp only [hi] at hs
         cases he : (Stmt.store width addr value).exec frame.env mem context <;> simp [he] at hs
-    · simp only [dif_neg hpos] at hs ⊢
+    · simp only [dite_eq_right hpos] at hs ⊢
       have edge_not_done (env : Env) (edge : Edge) :
           takeEdge f (localState mem context frame) frame [] env edge ≠ .done values finalMem := by
         unfold takeEdge

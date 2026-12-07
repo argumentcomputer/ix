@@ -30,11 +30,11 @@ theorem find?_addRegs (m : NatMap Unit) (vs : List VReg) (v : VReg) :
     have e : Tracked.addRegs m (w :: ws) = Tracked.addRegs (m.insert w ()) ws := rfl
     rw [e, ih, NatMap.find?_insert']
     by_cases h1 : v ∈ ws
-    · rw [if_pos h1, if_pos (List.mem_cons_of_mem w h1)]
-    · rw [if_neg h1]
+    · rw [ite_eq_left h1, ite_eq_left (List.mem_cons_of_mem w h1)]
+    · rw [ite_eq_right h1]
       by_cases h2 : v = w
-      · rw [if_pos h2, if_pos (by rw [h2]; exact List.mem_cons_self)]
-      · rw [if_neg h2, if_neg (fun hm => (List.mem_cons.1 hm).elim h2 h1)]
+      · rw [ite_eq_left h2, ite_eq_left (by rw [h2]; exact List.mem_cons_self)]
+      · rw [ite_eq_right h2, ite_eq_right (fun hm => (List.mem_cons.1 hm).elim h2 h1)]
 
 theorem AState.find?_set (a : AState) (l : Loc) (vs : VSet) (k : Nat) :
     (a.set l vs).find? k = if k = locKey l then (if vs = [] then none else some vs) else a.find? k := by
@@ -43,14 +43,14 @@ theorem AState.find?_set (a : AState) (l : Loc) (vs : VSet) (k : Nat) :
   | nil =>
     rw [NatMap.find?_erase']
     by_cases h : k = locKey l
-    · rw [if_pos h, if_pos h, if_pos rfl]
-    · rw [if_neg h, if_neg h]
+    · rw [ite_eq_left h, ite_eq_left h, ite_eq_left rfl]
+    · rw [ite_eq_right h, ite_eq_right h]
   | cons v vs =>
     simp only
     rw [NatMap.find?_insert']
     by_cases h : k = locKey l
-    · rw [if_pos h, if_pos h, if_neg (List.cons_ne_nil v vs)]
-    · rw [if_neg h, if_neg h]
+    · rw [ite_eq_left h, ite_eq_left h, ite_eq_right (List.cons_ne_nil v vs)]
+    · rw [ite_eq_right h, ite_eq_right h]
 
 theorem AState.canon_set {a : AState} (h : Canon a) (l : Loc) (vs : VSet) : Canon (a.set l vs) := by
   unfold AState.set
@@ -66,11 +66,11 @@ theorem find?_foldl_erase (ks : List Nat) (m : AState) (k : Nat) :
     simp only [List.foldl_cons]
     rw [ih, NatMap.find?_erase']
     by_cases h1 : k ∈ js
-    · rw [if_pos h1, if_pos (List.mem_cons_of_mem j h1)]
-    · rw [if_neg h1]
+    · rw [ite_eq_left h1, ite_eq_left (List.mem_cons_of_mem j h1)]
+    · rw [ite_eq_right h1]
       by_cases h2 : k = j
-      · rw [if_pos h2, if_pos (by rw [h2]; exact List.mem_cons_self)]
-      · rw [if_neg h2, if_neg (fun hm => (List.mem_cons.1 hm).elim h2 h1)]
+      · rw [ite_eq_left h2, ite_eq_left (by rw [h2]; exact List.mem_cons_self)]
+      · rw [ite_eq_right h2, ite_eq_right (fun hm => (List.mem_cons.1 hm).elim h2 h1)]
 
 theorem canon_foldl_erase (ks : List Nat) {m : AState} (h : Canon m) :
     Canon (ks.foldl (fun a k => a.erase k) m) := by
@@ -372,7 +372,7 @@ theorem stepInstT_tracks (c : Ctx) {a : Tracked} (h : a.Inv) (inst : Inst VReg) 
     all_goals first | exact ⟨h', e⟩ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
   | move dst src =>
     unfold stepInstT stepInst
-    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+    simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
     repeat' split
     all_goals first | exact stepOperandsT_tracks c h _ _ _ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
   | zero d => exact stepOperandsT_tracks c h _ _ _
@@ -380,17 +380,17 @@ theorem stepInstT_tracks (c : Ctx) {a : Tracked} (h : a.Inv) (inst : Inst VReg) 
   | vec _ => exact stepOperandsT_tracks c h _ _ _
   | op o defs args =>
     unfold stepInstT stepInst
-    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+    simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
     repeat' split
     all_goals first | exact stepOperandsT_tracks c h _ _ _ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
   | chain parts =>
     unfold stepInstT stepInst
-    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+    simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
     repeat' split
     all_goals first | exact stepOperandsT_tracks c h _ _ _ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
   | fused p pargs q defs qargs =>
     unfold stepInstT stepInst
-    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+    simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
     repeat' split
     all_goals first | exact stepOperandsT_tracks c h _ _ _ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
 

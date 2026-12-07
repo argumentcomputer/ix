@@ -43,7 +43,7 @@ theorem AllocatorReady.after_bump
     bump_writable := ?_
     arena_access := ?_ }
   · rw [hn]
-    simp [cellBytes, Nat.add_mod, Nat.mul_mod, h.bump_aligned]
+    simp [cellBytes, Nat.add_mod, h.bump_aligned]
   · have hw := wordAt_write64 (v := next) h.bump_word.readable
     exact hw.write_disjoint (w := .w64) (a := bump)
       (u := dynamicHeader fields (smallClass fields) tag 1)

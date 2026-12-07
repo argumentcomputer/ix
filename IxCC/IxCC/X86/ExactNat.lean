@@ -22,7 +22,7 @@ theorem encode_some_iff {value : Nat} {word : Word} :
     next => contradiction
   · intro represented
     have bound : value < UInt64.size := represented ▸ word.toNat_lt_size
-    simp only [encode, if_pos bound, Option.some.injEq]
+    simp only [encode, ite_eq_left bound, Option.some.injEq]
     apply UInt64.toNat_inj.mp
     rw [UInt64.toNat_ofNat_of_lt' bound, represented]
 

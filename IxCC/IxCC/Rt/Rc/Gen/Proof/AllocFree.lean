@@ -67,7 +67,7 @@ theorem alloc_free (mem : X86.Memory) (context cell next : Word) (L : CellLayout
   apply Sem.Reaches.free (s' := allocState mem context e1 0 1)
   · apply semStep_next.mpr
     simp [step, allocProgram, allocState, hb, allocFunc, Procs.ctx,
-      Stmt.exec, Rhs.eval, Addr.eval, headAddress, e1, e0, hhead']
+      Stmt.exec, Rhs.eval, Addr.eval, e1, e0, hhead']
   apply Sem.Reaches.free (s' := allocState mem context e1 1 0)
   · apply semStep_next.mpr
     simp [step, allocProgram, allocState, hb, allocFunc, v, i, to,
@@ -79,7 +79,7 @@ theorem alloc_free (mem : X86.Memory) (context cell next : Word) (L : CellLayout
   apply Sem.Reaches.free (s' := allocState m1 context e2 1 2)
   · apply semStep_next.mpr
     simp [step, allocProgram, allocState, hb, allocFunc, Procs.ctx,
-      v, Stmt.exec, Addr.eval, Arg.eval, headAddress, hshead', e2, m1]
+      v, Stmt.exec, Addr.eval, Arg.eval, hshead', e2, m1]
   apply Sem.Reaches.free (s' := allocState m1 context e3 5 0)
   · apply semStep_next.mpr
     simp [step, allocProgram, allocState, hb, allocFunc, to, v,
