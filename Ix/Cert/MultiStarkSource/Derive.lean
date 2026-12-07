@@ -11,8 +11,9 @@ from `MultiStarkSource.Aggregate.source` where the command is elaborated
 (`Aiur.Generic.Derive.Elab`), as `IxVM.Derive`'s commands derive IxVM's:
 
 * `#multistark_lookup (i/n)`: the lookup facts (`MultiStarkSource.Aggregate`);
-* `#multistark_mirrors roots [prior]`: the mirrors of the functions reachable from `roots`
-  and their lemmas, in `MultiStarkSource.Aggregate.Mirrors`, but those reachable from `prior`;
+* `#multistark_mirrors roots [prior]`: defined in `Ix.Cert.MultiStarkSource.Roots`,
+  declaring the mirrors of the functions reachable from `roots` and their lemmas in
+  `MultiStarkSource.Aggregate.Mirrors` (excluding those reachable from `prior`);
 * `#multistark_obs_shared`: what the path lemmas share;
 * `#multistark_obs G…`: the path inductives and inversion theorems of the functions of the
   Aiur modules `G…`, in `MultiStarkSource.Aggregate.Obs`.
@@ -59,30 +60,6 @@ elab_rules : command
   | `(#multistark_lookup $[$part]?) =>
     letI := aggregateTarget
     Derive.deriveLookup MultiStarkSource.Aggregate.program (partOf? part)
-
-private unsafe def evalNamesUnsafe (stx : Syntax) : TermElabM (List String) := do
-  let type := toTypeExpr (List String)
-  let e ← Term.elabTermEnsuringType stx type
-  Term.synthesizeSyntheticMVarsNoPostponing
-  Meta.evalExpr (List String) type (← instantiateMVars e)
-
-/-- The function names a term of type `List String` denotes. -/
-@[implemented_by evalNamesUnsafe]
-private opaque evalNames (stx : Syntax) : TermElabM (List String)
-
-/-- `#multistark_mirrors roots` declares the mirrors of the functions reachable from
-`roots` (a `List String`) and their lemmas. `#multistark_mirrors roots prior` leaves out
-those reachable from `prior`, the roots derived in the modules this one imports. -/
-syntax "#multistark_mirrors " term:max (ppSpace term:max)? : command
-
-elab_rules : command
-  | `(#multistark_mirrors $roots:term $[$prior:term]?) => do
-    let roots ← liftTermElabM (evalNames roots)
-    let prior ← match prior with
-      | some prior => liftTermElabM (evalNames prior)
-      | none => pure []
-    letI := aggregateTarget
-    Derive.deriveMirrors MultiStarkSource.Aggregate.source prior roots
 
 /-- `#multistark_obs_shared` declares what the path lemmas share: the world and the
 instance names. -/

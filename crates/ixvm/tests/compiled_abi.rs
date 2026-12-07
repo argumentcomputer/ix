@@ -857,16 +857,8 @@ fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
         output: vec![0],
         steps: vec![],
         writes: vec![
-          ColumnWrite {
-            column: 0,
-            source: 0,
-            guard: Polynomial::Const(1),
-          },
-          ColumnWrite {
-            column: 1,
-            source: 0,
-            guard: Polynomial::Const(1),
-          },
+          ColumnWrite { column: 0, source: 0, guard: Polynomial::Const(1) },
+          ColumnWrite { column: 1, source: 0, guard: Polynomial::Const(1) },
         ],
       },
     ],

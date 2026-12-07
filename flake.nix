@@ -423,6 +423,8 @@
               }
             }/. $out/IxCK/
             chmod -R u+w $out
+            mkdir -p $out/Tests/Fixtures
+            cp ${./Tests/Fixtures/check-bytes-closure-manifest.txt} $out/Tests/Fixtures/check-bytes-closure-manifest.txt
             cp ${./IxCK/lean-toolchain} $out/lean-toolchain
             cp ${./IxCK/lake-manifest.json} $out/lake-manifest.json
             cat > $out/lakefile.lean <<'LAKEFILE'
@@ -524,6 +526,13 @@
             // {
               name = "ixcc";
               lakeArtifacts = ixccLib;
+              postConfigure = ''
+                if [ ! -e .lake/packages/ix-ck ]; then
+                  mv ".lake/packages/«ix-ck»" .lake/packages/ix-ck
+                fi
+                rm -f .lake/package-overrides.json
+                cp ${ixccPackageOverrides} .lake/package-overrides.json
+              '';
               postInstall = ''
                 if [ -d .lake/build/bin ]; then
                   cp -R .lake/build/bin $out

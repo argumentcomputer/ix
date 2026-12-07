@@ -1,25 +1,3 @@
-/-
-  `ix verify <proof-hex>`: read a persisted `Ixon.Proof` wrapper from
-  the content-addressed store, extract the inner claim + opaque ZK
-  proof bytes, reconstruct the Aiur-level public input, and verify the
-  proof against the IxVM program compiled by the verified Aiur compiler.
-  Exits 0 on success, 1 with an error message otherwise.
-
-  Compressed aggregate roots verify as `IXSTARK6\0` v3 shrunk STARKs,
-  `IXL3BN1`/`IXL3BL1` Aiur stage proofs (with `--l3-verifier`), or Aiur
-  `CompressGL`/chain proofs (with `--aggregate` and `--aiur-gl`/`--aiur-chain`); the last
-  two are the pairing endpoints, legacy demonstrations not supported in production
-  (`AiurCompression.legacyPairingNotice` is printed on acceptance).
-  Default IxVM and aggregation batch verification requires agreement from
-  `Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`, the Rust verifier and
-  `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`.
-  The `--rust-verifier` flag selects the Rust verifier alone.
-  With `--ixvm-vk` / `--aggr-vk` they take the pure-Lean production path
-  instead (`BatchVerifier.checkProduction`: no `.ixa`, no Rust verifier; the
-  pure-Lean production verifier and the Lean verifier must both accept).
-  Recursive-KZG (`IXCMP…`/`IXBN…`) proofs and `IXSTARK6\0` v2 envelopes have no
-  verifier and are refused.
--/
 module
 public import Cli
 public import Ix.Cli.Compression
@@ -27,6 +5,32 @@ public import Ix.Cli.FormalAiur
 public import Ix.Cli.FormalAggregate
 public import Ix.Cli.CatalogAggregate
 public import Ix.Cli.ClaimPolicy
+
+/-! # `ix verify`: Proof Verification CLI (`Ix.Cli.VerifyCmd`)
+
+Reads persisted `Ixon.Proof` wrappers (or raw proof files) from the content-addressed store
+or disk, enforces `ClaimPolicy` admission, reconstructs public claims, and verifies proofs
+against the pinned IxVM, aggregation, or Endpoint 1 shrinker verifying keys (exit `0` on
+success, `1` on failure):
+
+- **Inner Protocol `v6` batches (`IXAIUR2` / `IXAGGR2`, handwritten or `--ixvm-compiled`):**
+  by default requires agreement across `Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`, the Rust
+  verifier, and `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction` (`--rust-verifier`
+  selects Rust alone). With `--ixvm-vk` / `--aggr-vk` (and `--ixvm-compiled-pin` /
+  `--ixvm-compiled-vk-digest` for compiled IxVM), runs the zero-FFI pure-Lean production path
+  (`BatchVerifier.checkProduction`).
+- **Endpoint 1 shrunk STARKs (`IXSTARK6\0` v3, `--stark` / `--stark-zk`):** supports both
+  1–2-hop wide lowerings and `1..=8`-hop pinned-VK `lean-tiling2-v1` chains (`--outer-vk`,
+  `--outer-vk-digest`, `--outer-meta`, `--outer-meta-digest`), cross-checked in Lean mode by
+  `OuterCompact.outerAcceptsStrict`, `outerKeyChecks` / `outerKeyChecksPinnedVk`, and
+  `outerClaimOkCompat` / `outerClaimOkTiling2Checked`.
+- **Dynamic-linking roots (`--dynamic-claim`):** verifies Shape 17 `DynamicLinkStatement`
+  (`--allow-dynamic-circuit`), Shape 18 Mode-3a `LinkedClaim` (`--allow-linked-circuit`),
+  and `EvalAssumedClaim` roots after fail-closed policy admission and external VK validation.
+- **Legacy pairing endpoints (`--allow-legacy` required):** `IXL3BN1`/`IXL3BL1` (`--l3-verifier`)
+  and Aiur `CompressGL`/chain (`--aggregate --aiur-gl`/`--aiur-chain`) demonstrations are
+  refused without `--allow-legacy` (`AiurCompression.legacyPairingNotice`). Recursive-KZG
+  (`IXCMP…`/`IXBN…`) and `IXSTARK6\0` v1/v2 envelopes have no verifier and are refused. -/
 
 public section
 
@@ -240,6 +244,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "outer-vk" : String; "Compact pinned outer verifying key (.vk file or 64-hex store address) for lean-tiling2-v1 (1..8-hop) IXSTARK6 v3 proofs."
     "outer-vk-digest" : String; "Expected 64-hex BLAKE3 digest of --outer-vk bytes (required without --dev-keys when --outer-vk is a file path)."
     "outer-meta" : String; "JSON metadata file (or 64-hex store address) carrying entrypoint, shard_width, request_template, and hop_pins for lean-tiling2-v1 IXSTARK6 v3 verification."
+    "outer-meta-digest" : String; "Expected 64-hex BLAKE3 digest of --outer-meta bytes (required without --dev-keys when --outer-meta is a file path)."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
     "rust-verifier"; "Use the Rust verifier alone for IxVM and aggregation batch proofs. By default the Lean verifier of the soundness statements, the Rust verifier and the pure-Lean production verifier must all accept."
     "dev-keys"; "Accept IXSTARK6 v3 shrunk proofs made with `--dev-keys`, and check v3 proofs against the shrinker key derived from IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or the checkout's MultiStark wide_export) instead of the pin in tools/formal-aiur.keys. Not production-secure."

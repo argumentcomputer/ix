@@ -53,6 +53,12 @@
 //! device planning does not reserve the record beside the proving peak.
 //! `AIUR_GPU_TRACE_RELEASE=0` pins the record instead; device planning then
 //! charges it.
+//!
+//! When `multi-stark` falls back to host row downloads via
+//! [`DeviceTrace::write_rows`], rows are populated and downloaded in bounded
+//! 64 MiB GPU scratch tiles (`WRITE_ROWS_TILE_BYTES`), halving the tile size
+//! and trimming cached CUDA pools on allocation failure so fallback never
+//! requires a single multi-GiB temporary device buffer.
 use super::{
   planning::HostCause,
   streaming::{BatchLayout, ShardLayout},
@@ -312,7 +318,8 @@ impl Buffer {
   fn new(device: i32, bytes: usize) -> Result<Self, String> {
     let mut pointer = std::ptr::null_mut();
     // SAFETY: the out-pointer is valid for writing.
-    let mut status = unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) };
+    let mut status =
+      unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) };
     if status == CUDA_ERROR_MEMORY_ALLOCATION {
       // Return idle default-pool pages retained by other streams/provers to
       // the driver before retrying the allocation once.

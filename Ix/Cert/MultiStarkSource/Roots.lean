@@ -1,5 +1,7 @@
 import Ix.Cert.MultiStarkSource.Lookup
 
+set_option autoImplicit false
+
 /-! # The aggregator's functions by Aiur module
 
 `roots ms` lists the functions of the prepared aggregator that belong to the Aiur modules
@@ -7,8 +9,6 @@ import Ix.Cert.MultiStarkSource.Lookup
 `rootsPart ms i n` the `i`-th of `n` consecutive slices of them: the roots each mirror
 module derives (`#multistark_mirrors`). A mirror module takes the functions the modules it
 imports derived as defined, so a root is a function every function of whose closure gets a
-
-set_option autoImplicit false
 mirror (`derivable`); the others get none from the deriver in any case.
 
 A function that reaches `Blake3::take_block` or `Blake3::bytes_to_block` is left out too.
@@ -16,7 +16,7 @@ Those two cut a 64-byte block out of a byte stream one byte at a time, so their 
 lemmas are larger than all the others' together. -/
 
 namespace MultiStarkSource
-open Lean Elab Term
+open Lean Elab Term Command
 
 /-- The Aiur module a function name belongs to. -/
 def moduleOf (name : String) : String := (name.splitOn "::").headD ""
@@ -61,5 +61,43 @@ def roots (ms : List String) : List String :=
 def rootsPart (ms : List String) (i n : Nat) : List String :=
   let rs := roots ms
   (rs.zipIdx.filter fun p => p.2 * n / rs.length + 1 == i).map (·.1)
+
+private def parseStringLiterals (ms : Array (TSyntax `term)) : CommandElabM (List String) :=
+  ms.toList.mapM fun stx =>
+    match stx.raw.isStrLit? with
+    | some s => pure s
+    | none => throwErrorAt stx "expected string literal in #multistark_mirrors"
+
+private def evalRootsTerm (stx : TSyntax `term) : CommandElabM (List String) := do
+  let inner : TSyntax `term := match stx with
+    | `(($t)) => t
+    | t => t
+  match inner with
+  | `($callee:ident [$ms,*]) =>
+    let names ← parseStringLiterals ms.getElems
+    match callee.getId with
+    | `MultiStarkSource.roots | `roots => return MultiStarkSource.roots names
+    | id => throwErrorAt callee "unsupported #multistark_mirrors root helper `{id}`"
+  | `($callee:ident [$ms,*] $i:num $n:num) =>
+    let names ← parseStringLiterals ms.getElems
+    match callee.getId with
+    | `MultiStarkSource.rootsPart | `rootsPart =>
+      return MultiStarkSource.rootsPart names i.getNat n.getNat
+    | id => throwErrorAt callee "unsupported #multistark_mirrors root helper `{id}`"
+  | `([$ms,*]) => parseStringLiterals ms.getElems
+  | _ => throwErrorAt stx "unsupported #multistark_mirrors root specification"
+
+/-- `#multistark_mirrors roots [prior]` declares the mirrors of the functions reachable from
+`roots` and their lemmas, leaving out those reachable from `prior`. -/
+syntax "#multistark_mirrors " term:max (ppSpace term:max)? : command
+
+elab_rules : command
+  | `(#multistark_mirrors $roots:term $[$prior:term]?) => do
+    let roots ← evalRootsTerm roots
+    let prior ← match prior with
+      | some p => evalRootsTerm p
+      | none => pure []
+    letI := Derive.aggregateTarget
+    Aiur.Generic.Derive.deriveMirrors MultiStarkSource.Aggregate.source prior roots
 
 end MultiStarkSource

@@ -287,6 +287,67 @@ def statementTests : LSpec.Spec := do
          !has s "theorem: none"
        | .error _ => false
      okDcCheck && okDcEnv && okLcClosed && okLcOpen && okDl)
+  itBool "allowlisted Mode-3a LinkedClaim with kind := .check emits theorem: none while .checkEnv emits linked check-env theorem"
+    (let has (hay needle : String) : Bool := (hay.splitOn needle).length > 1
+     let ctx := mkCtx ()
+     let entry : Ix.DynamicLink.LinkedCircuitEntry := {
+       vkDigest := addr "linked-ext-vk"
+       entryIdx := 0
+       codec := .ixonAddrPair
+       targetConst := addr "target-fn"
+       certConst := addr "cert-thm"
+       evalType := addr "eval-ty"
+       spec := ctx.spec
+       binding := ctx.binding
+     }
+     let linkedRoot := match Ix.AssumptionTree.canonical #[entry.address] with
+       | some t => t.root
+       | none => addr "fallback"
+     let linkedPol : Policy := {
+       allowedLinkedCircuits := #[{
+         vkDigest := entry.vkDigest
+         entryIdx := entry.entryIdx
+         codec := .ixonAddrPair
+         targetConst := entry.targetConst
+         certConst := entry.certConst
+         evalType := entry.evalType
+       }]
+     }
+     let lcCheck : Ix.DynamicLink.LinkedClaim := {
+       ctx, kind := .check (addr "single-const"), assumptions := none,
+       evalAssumptions := none, linkedCircuits := linkedRoot
+     }
+     let lcEnv : Ix.DynamicLink.LinkedClaim := {
+       ctx, kind := .checkEnv (addr "env-root"), assumptions := none,
+       evalAssumptions := none, linkedCircuits := linkedRoot
+     }
+     let checkBytes := Ix.DynamicLink.serLinkedClaim lcCheck
+     let envBytes := Ix.DynamicLink.serLinkedClaim lcEnv
+     let checkAdmitted :=
+       match refusalDynamicBytes linkedPol checkBytes (some #[entry])
+           (validatedVkDigests := some #[entry.vkDigest]) with
+       | .ok none => true
+       | _ => false
+     let envAdmitted :=
+       match refusalDynamicBytes linkedPol envBytes (some #[entry])
+           (validatedVkDigests := some #[entry.vkDigest]) with
+       | .ok none => true
+       | _ => false
+     let checkStmtOk := match statementDynamicBytes checkBytes with
+       | .ok s =>
+         has s "kind: check" &&
+         has s "theorem: none" &&
+         has s "CheckEnv" &&
+         !has s "aggregated_root_linked_checkEnv_sound" &&
+         !has s "CompiledIxVM"
+       | .error _ => false
+     let envStmtOk := match statementDynamicBytes envBytes with
+       | .ok s =>
+         has s "kind: check-env" &&
+         has s "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound" &&
+         !has s "theorem: none"
+       | .error _ => false
+     checkAdmitted && envAdmitted && checkStmtOk && envStmtOk)
   itBool "an uncertified compiled-IxVM compressed root reports theorem: none with WARNING"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed true false)
       ["theorem: none", "WARNING", "outside the proved theorem envelope",
@@ -913,7 +974,64 @@ def compiledAggrTests : IO Spec := do
       | .error _ => false) &&
     (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta9Hop).isOk == false &&
     (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta metaBadMultiEntry).isOk == false &&
-    parseOk verifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", zeroHex]
+    parseOk verifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", zeroHex] &&
+    parseOk verifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", "--outer-meta-digest", zeroHex, zeroHex]
+
+  -- 8b. Outer-input pinning (`--outer-meta-digest`), `OuterInputs` FFI cross-check, and `--dev-keys` outer notice
+  let sampleMetaBytes := meta1Hop.toUTF8
+  let sampleMetaAddr := Address.blake3 sampleMetaBytes
+  let sampleMetaHex := toString sampleMetaAddr
+  let outerMetaPinOk :=
+    (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
+        sampleMetaBytes none (some sampleMetaHex) false with
+      | .ok d => d == sampleMetaAddr.hash
+      | .error _ => false) &&
+    (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
+        sampleMetaBytes none (some zeroHex) false with
+      | .error e => contains e "not --outer-meta-digest"
+      | .ok _ => false) &&
+    (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
+        sampleMetaBytes none (some "not-hex") false with
+      | .error e => contains e "--outer-meta-digest"
+      | .ok _ => false) &&
+    (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
+        sampleMetaBytes (some sampleMetaAddr) none false with
+      | .ok d => d == sampleMetaAddr.hash
+      | .error _ => false) &&
+    (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
+        sampleMetaBytes none none false with
+      | .error e => contains e "--outer-meta-digest"
+      | .ok _ => false) &&
+    (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
+        sampleMetaBytes none none true with
+      | .ok d => d.isEmpty
+      | .error _ => false)
+
+  let pinnedVk := "pinned-outer-vk-bytes".toUTF8
+  let mkOuter (zk : Bool) (key fixed : ByteArray) : Ix.Cli.StarkShrinker.OuterInputs := {
+    zk, profile := "fast", key, claims := ByteArray.empty, proof := ByteArray.empty, fixed
+  }
+  let outerInputsCheckOk :=
+    (Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some false) (some pinnedVk)
+      (mkOuter false pinnedVk ByteArray.empty)).isOk &&
+    (Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some true) (some pinnedVk)
+      (mkOuter true pinnedVk ByteArray.empty)).isOk &&
+    !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some false) (some pinnedVk)
+      (mkOuter true pinnedVk ByteArray.empty)).isOk &&
+    !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 none (some pinnedVk)
+      (mkOuter false pinnedVk ByteArray.empty)).isOk &&
+    !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some false) (some pinnedVk)
+      (mkOuter false "wrong-vk".toUTF8 ByteArray.empty)).isOk &&
+    !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some false) (some pinnedVk)
+      (mkOuter false pinnedVk "nonempty-fixed".toUTF8)).isOk &&
+    (Ix.Cli.FormalAggregate.validateOuterInputs "p" .compiledTraceV1 (some false) none
+      (mkOuter false pinnedVk "wide-fixed".toUTF8)).isOk &&
+    (Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanWideV1 (some true) none
+      (mkOuter true pinnedVk "wide-fixed".toUTF8)).isOk &&
+    !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .compiledTraceV1 (some false) none
+      (mkOuter false pinnedVk ByteArray.empty)).isOk &&
+    !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanWideV1 (some true) none
+      (mkOuter true pinnedVk ByteArray.empty)).isOk
 
   let pureVkOnlyOk ← match ← (Ix.Cli.ClaimPolicy.validateExternalVkBytesForMode ByteArray.empty true).toBaseIO with
     | .ok _ => pure false
@@ -926,7 +1044,21 @@ def compiledAggrTests : IO Spec := do
     contains Ix.Cli.BatchVerifier.outerLeanNotice "Refine.H3.CompiledIxVMOuterE2E" &&
     !contains Ix.Cli.BatchVerifier.outerLeanNotice "rests on the recursive-composition heuristic" &&
     contains Ix.Cli.BatchVerifier.outerZkNotice "OuterCompact.outerAcceptsStrict" &&
-    contains Ix.Cli.BatchVerifier.outerZkNotice "outerVerify_zk_sound_pinnedVk_bits_123_7"
+    contains Ix.Cli.BatchVerifier.outerZkNotice "outerVerify_zk_sound_pinnedVk_bits_123_7" &&
+    Ix.Cli.BatchVerifier.outerNoticeFor .lean false false == Ix.Cli.BatchVerifier.outerLeanNotice &&
+    Ix.Cli.BatchVerifier.outerNoticeFor .lean true false == Ix.Cli.BatchVerifier.outerZkNotice &&
+    Ix.Cli.BatchVerifier.outerNoticeFor .lean false true == Ix.Cli.BatchVerifier.outerDevKeysNotice &&
+    Ix.Cli.BatchVerifier.outerNoticeFor .lean true true == Ix.Cli.BatchVerifier.outerDevKeysNotice &&
+    Ix.Cli.BatchVerifier.outerNoticeFor .rust false false == Ix.Cli.BatchVerifier.rustOnlyNotice &&
+    Ix.Cli.BatchVerifier.outerNoticeFor .rust true true == Ix.Cli.BatchVerifier.rustOnlyNotice &&
+    contains Ix.Cli.BatchVerifier.outerDevKeysNotice "WARNING" &&
+    contains Ix.Cli.BatchVerifier.outerDevKeysNotice "--dev-keys" &&
+    contains Ix.Cli.BatchVerifier.outerDevKeysNotice "non-production" &&
+    !contains Ix.Cli.BatchVerifier.outerDevKeysNotice "124" &&
+    !contains Ix.Cli.BatchVerifier.outerDevKeysNotice "123.7" &&
+    !contains Ix.Cli.BatchVerifier.outerDevKeysNotice "outerVerify_sound" &&
+    !contains Ix.Cli.BatchVerifier.outerDevKeysNotice "outerVerify_zk_sound" &&
+    !contains Ix.Cli.BatchVerifier.outerDevKeysNotice "CompiledIxVMOuterE2E"
 
   -- 10. Newly wired CLI flags & Wave 6 Track 6E `--dev-keys` parity across all compiled-IxVM commands
   let extraCliFlagsOk :=
@@ -1014,7 +1146,11 @@ def compiledAggrTests : IO Spec := do
       compressCatalogOk
     itBool "StarkShrinker header mode/lowering inspection and 1..=8-hop lean-tiling2-v1 metadata parser work and fail closed"
       (hdrOk && tiling2MetaOk)
-    itBool "ClaimPolicy.validateExternalVkBytesForMode pure-Lean mode validates without FFI and outer notices cite strict Wave 8-10 theorems"
+    itBool "FormalAggregate.checkOuterInputPin enforces --outer-meta-digest pinning unless store-addressed or --dev-keys"
+      outerMetaPinOk
+    itBool "FormalAggregate.validateOuterInputs cross-checks Rust-returned zk, pinned outer VK, and fixed-trace presence"
+      outerInputsCheckOk
+    itBool "ClaimPolicy.validateExternalVkBytesForMode pure-Lean mode validates without FFI and outer notices withhold production theorems under --dev-keys"
       (pureVkOnlyOk && noticesOk)
     itBool "prove, aggregate, check, prove-binding, shard refine, and codegen accept compiled-IxVM and --dev-keys flags"
       extraCliFlagsOk

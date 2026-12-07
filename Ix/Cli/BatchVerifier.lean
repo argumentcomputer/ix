@@ -22,6 +22,15 @@
   above must both accept, and the key check on the program's fixed traces
   does not run (`productionNotice`).
 
+  For shrunk outer (`IXSTARK6\0` v3) proofs, `checkOuter` validates the outer
+  claim (`outerClaimOkCompat` for 1-hop wide / `CompressWrap`, or
+  `OuterCompact.outerClaimOkTiling2Checked` for `1..=8`-hop pinned
+  `lean-tiling2-v1`), runs CertiFRI's strict compact verifier
+  (`OuterCompact.outerAcceptsStrict`), and checks the outer key via
+  `OuterCompact.outerKeyChecks` (live `fixed`) or
+  `OuterCompact.outerKeyChecksPinnedVk` (when `fixed` is empty for a pinned
+  outer VK).
+
   The Lean verifier is outside the module system (`Ix.Cert.MultiStark`
   imports CertiFRI), so the command line receives it at startup (`install`,
   called by the `ix` executable's `Main` through `Ix.Cli.BatchVerifierLean`).
@@ -352,7 +361,7 @@ initialize outerCheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
 def installOuter (c : OuterChecker) : IO Unit := outerCheckerRef.set (some c)
 
 /-- The Lean key check of an outer key: hiding or not, the outer FRI profile's name, the key
-and the outer system's fixed traces (`Ix.Cert.MultiStark.OuterCompact.outerKeyCheck`). -/
+and the outer system's fixed traces (`Ix.Cert.MultiStark.OuterCompact.outerKeyChecks`). -/
 abbrev OuterKeyChecker := Bool → String → ByteArray → ByteArray → Bool
 
 /-- The outer key check this program runs, installed at startup (`installOuterKey`). -/
@@ -393,6 +402,21 @@ def outerZkNotice : String :=
   (`Refine.H3.CompiledIxVMOuterE2E`, `Refine.H3.ConstructiveMultiHopE2E`, \
   `Refine.H3.CompiledIxVMDlcOuterE2E`) under `WellFounded Dep` and `ChildKnowledgeAfter`; no \
   hiding property is proved for the shipped Rust prover"
+
+/-- What `ix verify --dev-keys` prints after the Lean verifier checked an outer proof under an
+unpinned development key, withholding the production 124/123.7-bit theorem notice. -/
+def outerDevKeysNotice : String :=
+  "  WARNING: --dev-keys outer proof checked structurally in Lean \
+  (non-production, unpinned outer key; no production soundness theorem covers it)"
+
+/-- Select the post-verification outer-proof notice for the active verifier mode, ZK flag, and
+`--dev-keys` flag. Withholds the production 124/123.7-bit notices under `--dev-keys` and
+`--rust-verifier`. -/
+def outerNoticeFor (mode : Mode) (zk devKeys : Bool) : String :=
+  if mode != .lean then rustOnlyNotice
+  else if devKeys then outerDevKeysNotice
+  else if zk then outerZkNotice
+  else outerLeanNotice
 
 /-- The pinned-VK structural outer key check (`OuterCompact.outerKeyChecksPinnedVk`), used when
 fixed-trace bytes are omitted at verify time for a pinned outer VK. -/

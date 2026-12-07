@@ -1,21 +1,28 @@
 //! Parallel CPU + CUDA backend for `AiurLowering::LeanTiling2V1`
-//! (`ix-tiling-v2-layout-1` exports from `MultiStark`'s `tiling_export2`).
+//! (`ix-tiling-v2-layout-1` exports from `MultiStark`'s `tiling_export2`,
+//! supporting `1..=MAX_AIUR_HOPS` (`1..=8`) recursion chains).
 //!
 //! Supports BOTH tiling2 export shapes:
 //! - **Option B (Mixed compact, e.g. 4 circuits):** periodic narrow shard(s) +
-//!   optional wide unit(s) (such as `Blake3::g_function`) + compact map/ROM
-//!   tables (`narrow_circuits`, `wide_units`, `compact_circuits`).
+//!   optional wide unit(s) (such as `Blake3::g_function` /
+//!   `Blake3::compress_channel_carrier`) + compact map/ROM tables
+//!   (`narrow_circuits`, `wide_units`, `compact_circuits`).
 //! - **Option C (`SingleCircuit`, 1 circuit):** horizontally packed
 //!   `single_circuit` with zero `active_col` overhead on full-height shards.
 //!
 //! Features:
 //! - Rayon-parallelized witness packing across shard instances, wide-unit rows,
-//!   and compact map/ROM tables.
+//!   and compact map/ROM tables, dropping intermediate witness traces before
+//!   proving starts.
 //! - `lookup_group_size = 3` by default (reducing stage-2 accumulator columns
 //!   3x while staying well within `lb = 4` degree bounds).
-//! - Unified CPU + CUDA proving via `GoldilocksBlake3V6Config::with_device` and
-//!   `GoldilocksBlake3V6ZkConfig::with_options`, optional NVMe disk spilling
-//!   (`with_disk_spill` / `set_spill_dir`), and `ProverKeyCache`.
+//! - Unified CPU + CUDA streaming proving (`prove_stage_1_streaming` +
+//!   `prove_committed` for final outer proofs, and `prove_stage_1_streaming` +
+//!   `prove_one_shard` for intermediate `stage_1_pinning` hops) via
+//!   `GoldilocksBlake3V6Config::with_device` and
+//!   `GoldilocksBlake3V6ZkConfig::with_options`, NVMe disk spilling
+//!   (`--spill-dir` / `IX_SHRINK_SPILL_DIR`, wired to `with_disk_spill` /
+//!   `set_spill_dir`), and `ProverKeyCache`.
 //! - Compact pinned outer VK verification (`Tiling2PinnedVkVerifier`) loading
 //!   serialized `v6` / `v6-zk` verifying keys directly at verify time without
 //!   rebuilding `2^23`-row fixed-trace LDEs or Merkle trees.
@@ -39,10 +46,11 @@ use multi_stark::{
   config::ProofConfig,
   expr::{ColRef, Expr, RowOffset, Source},
   graph::{ConstraintGraph, Node, NodeId},
-  lookup::{Lookup, MAX_LOOKUP_GROUP, logup_constraint_count, num_publics, stage2_width},
+  lookup::{
+    Lookup, MAX_LOOKUP_GROUP, logup_constraint_count, num_publics, stage2_width,
+  },
   p3_adapter::{
-    domain_blake3::Blake3Domain,
-    fri_batching::FriBatching,
+    domain_blake3::Blake3Domain, fri_batching::FriBatching,
     zk::ZK_RANDOMIZER_WIDTH,
   },
   p3_field::{PrimeCharacteristicRing, PrimeField64, TwoAdicField},
@@ -95,9 +103,14 @@ pub struct Tiling2ClaimShape {
 
 impl Tiling2ClaimShape {
   /// Build a [`Tiling2ClaimShape`] from parsed `Val` template rows.
-  pub fn from_vals(shard_width: usize, request: &[Vec<Val>]) -> Result<Self, String> {
+  pub fn from_vals(
+    shard_width: usize,
+    request: &[Vec<Val>],
+  ) -> Result<Self, String> {
     if request.is_empty() {
-      return Err("tiling2 claim shape requires at least one request row".into());
+      return Err(
+        "tiling2 claim shape requires at least one request row".into(),
+      );
     }
     let request_template = request
       .iter()
@@ -111,19 +124,21 @@ impl Tiling2ClaimShape {
   /// reject malformed templates).
   pub fn entry_header_words(&self) -> (u64, u64) {
     match self.request_template.first() {
-      Some(row0) => (
-        row0.first().copied().unwrap_or(0),
-        row0.get(1).copied().unwrap_or(0),
-      ),
+      Some(row0) => {
+        (row0.first().copied().unwrap_or(0), row0.get(1).copied().unwrap_or(0))
+      },
       None => (0, 0),
     }
   }
 
-  /// Validate that `self` has canonical Goldilocks template words (`< Val::ORDER_U64`)
-  /// and deterministically encodes a 16-word public statement without error.
+  /// Validate that `self` has canonical Goldilocks template words (`< Val::ORDER_U64`),
+  /// nonzero pairwise-distinct `bus_code`s, uniform chunk `root_key`s, and
+  /// deterministically encodes a 16-word public statement without error.
   pub fn validate(&self) -> Result<(), String> {
     if self.request_template.is_empty() {
-      return Err("tiling2 claim shape request_template must be non-empty".into());
+      return Err(
+        "tiling2 claim shape request_template must be non-empty".into(),
+      );
     }
     for (ri, row) in self.request_template.iter().enumerate() {
       for (ci, &word) in row.iter().enumerate() {
@@ -139,7 +154,9 @@ impl Tiling2ClaimShape {
   }
 
   /// Deterministically encode the 16 public Goldilocks arguments into the
-  /// exact narrow claim row(s) expected by the `LeanTiling2V1` circuit.
+  /// exact narrow claim row(s) expected by the `LeanTiling2V1` circuit,
+  /// enforcing nonzero pairwise-distinct `bus_code`s and uniform chunk
+  /// `root_key`s (aligned with `OuterCompact.tiling2EncodeClaims`).
   pub fn encode_claims(&self, args: &[Val]) -> Result<Vec<Vec<Val>>, String> {
     if self.request_template.is_empty() {
       return Err("empty tiling2 request_template".into());
@@ -154,14 +171,32 @@ impl Tiling2ClaimShape {
           args.len()
         ));
       }
+      let bus_code = tmpl[0];
+      if bus_code == 0 {
+        return Err(
+          "unchunked tiling2 request_template[0] bus_code must be nonzero"
+            .into(),
+        );
+      }
+      if bus_code >= Val::ORDER_U64 {
+        return Err(format!(
+          "unchunked tiling2 request_template[0] bus_code {bus_code} reaches Goldilocks modulus"
+        ));
+      }
       let mut row = Vec::with_capacity(tmpl.len());
-      row.push(Val::from_u64(tmpl[0]));
+      row.push(Val::from_u64(bus_code));
       row.extend_from_slice(args);
       row.resize(tmpl.len(), Val::ZERO);
       Ok(vec![row])
     } else {
       if w < 4 {
         return Err(format!("chunked tiling2 shard width {w} < 4"));
+      }
+      if self.request_template.len() > 4 {
+        return Err(format!(
+          "chunked tiling2 request_template len {} exceeds outer claim bound 4",
+          self.request_template.len()
+        ));
       }
       let per = w - 2;
       let chunks: Vec<&[Val]> = args.chunks(per).collect();
@@ -173,17 +208,55 @@ impl Tiling2ClaimShape {
           args.len()
         ));
       }
+      let expected_root_key = if self.request_template[0].len() == w {
+        self.request_template[0][1]
+      } else {
+        return Err(format!(
+          "chunked tiling2 request_template[0] len {} != shard width {w}",
+          self.request_template[0].len()
+        ));
+      };
+      let mut seen_bus_codes = FxHashSet::default();
       let mut out = Vec::with_capacity(chunks.len());
-      for (c, (chunk, tmpl)) in chunks.iter().zip(&self.request_template).enumerate() {
+      for (c, (chunk, tmpl)) in
+        chunks.iter().zip(&self.request_template).enumerate()
+      {
         if tmpl.len() != w {
           return Err(format!(
             "chunked tiling2 request_template[{c}] len {} != shard width {w}",
             tmpl.len()
           ));
         }
+        let bus_code = tmpl[0];
+        if bus_code == 0 {
+          return Err(format!(
+            "chunked tiling2 request_template[{c}] bus_code must be nonzero"
+          ));
+        }
+        if bus_code >= Val::ORDER_U64 {
+          return Err(format!(
+            "chunked tiling2 request_template[{c}] bus_code {bus_code} reaches Goldilocks modulus"
+          ));
+        }
+        if !seen_bus_codes.insert(bus_code) {
+          return Err(format!(
+            "chunked tiling2 request_template[{c}] duplicates bus_code {bus_code}"
+          ));
+        }
+        let root_key = tmpl[1];
+        if root_key >= Val::ORDER_U64 {
+          return Err(format!(
+            "chunked tiling2 request_template[{c}] root_key {root_key} reaches Goldilocks modulus"
+          ));
+        }
+        if root_key != expected_root_key {
+          return Err(format!(
+            "chunked tiling2 request_template[{c}] root_key {root_key} != expected root_key {expected_root_key}"
+          ));
+        }
         let mut row = Vec::with_capacity(w);
-        row.push(Val::from_u64(tmpl[0]));
-        row.push(Val::from_u64(tmpl[1]));
+        row.push(Val::from_u64(bus_code));
+        row.push(Val::from_u64(root_key));
         row.extend_from_slice(chunk);
         row.resize(w, Val::ZERO);
         out.push(row);
@@ -220,8 +293,17 @@ enum V2Lane {
 
 #[derive(Clone, Debug)]
 enum V2Row {
-  Gate { lanes: Vec<V2Lane>, spans: Vec<(usize, usize)> },
-  Message { ts: u64, mk: Val, mc: Val, receive_key: bool, cells: Vec<Option<usize>> },
+  Gate {
+    lanes: Vec<V2Lane>,
+    spans: Vec<(usize, usize)>,
+  },
+  Message {
+    ts: u64,
+    mk: Val,
+    mc: Val,
+    receive_key: bool,
+    cells: Vec<Option<usize>>,
+  },
 }
 
 impl V2Row {
@@ -400,8 +482,9 @@ impl Tiling2Layout {
   pub fn parse(bytes: &[u8]) -> Result<Self, String> {
     let root: Value = serde_json::from_slice(bytes)
       .map_err(|e| format!("failed to parse tiling2 layout JSON: {e}"))?;
-    let fmt =
-      root["format"].as_str().ok_or("tiling2 layout missing string \"format\"")?;
+    let fmt = root["format"]
+      .as_str()
+      .ok_or("tiling2 layout missing string \"format\"")?;
     if fmt != TILING_V2_LAYOUT_FORMAT {
       return Err(format!(
         "unexpected tiling2 layout format {fmt:?} (expected {TILING_V2_LAYOUT_FORMAT:?})"
@@ -421,7 +504,8 @@ impl Tiling2Layout {
         "tiling2 layout field {field_val} is not \"goldilocks\""
       ));
     }
-    let bound = root["bound"].as_u64().ok_or("tiling2 layout missing u64 bound")?;
+    let bound =
+      root["bound"].as_u64().ok_or("tiling2 layout missing u64 bound")?;
     let shard_width = natural(&root["width"], "layout.width")?;
     if shard_width < 8 || !shard_width.is_multiple_of(4) {
       return Err(format!(
@@ -445,7 +529,8 @@ impl Tiling2Layout {
       .map(|x| natural(x, "caps"))
       .collect::<Result<_, _>>()?;
 
-    let mut code_to_bus: FxHashMap<u64, (u64, u64, bool)> = FxHashMap::default();
+    let mut code_to_bus: FxHashMap<u64, (u64, u64, bool)> =
+      FxHashMap::default();
     let mut bus_to_code: FxHashMap<(u64, u64), (u64, bool)> =
       FxHashMap::default();
     for (bi, b) in root["buses"]
@@ -535,9 +620,10 @@ impl Tiling2Layout {
 
     let mut templates = Vec::with_capacity(raw_templates.len());
     for (ti, t) in raw_templates.iter().enumerate() {
-      templates.push(parse_v2_template(t, shard_width).map_err(|e| {
-        format!("template {ti} ({}): {e}", circuits[ti].chip)
-      })?);
+      templates
+        .push(parse_v2_template(t, shard_width).map_err(|e| {
+          format!("template {ti} ({}): {e}", circuits[ti].chip)
+        })?);
     }
 
     let sum_places: usize = templates
@@ -730,7 +816,8 @@ impl Tiling2Layout {
         ));
       }
       let circuit = parse_circuit_graph(&sc["circuit"])?;
-      if circuit.main_width != main_width || circuit.fixed_width != fixed_width {
+      if circuit.main_width != main_width || circuit.fixed_width != fixed_width
+      {
         return Err("single_circuit graph dimensions mismatch".into());
       }
       if circuit.constraints.len() != num_constraints
@@ -769,9 +856,7 @@ impl Tiling2Layout {
       }
 
       let mut wide_units = Vec::new();
-      if let Some(raw_wide) =
-        root.get("wide_units").and_then(Value::as_array)
-      {
+      if let Some(raw_wide) = root.get("wide_units").and_then(Value::as_array) {
         for (wi, wu) in raw_wide.iter().enumerate() {
           let chip = wu["chip"]
             .as_str()
@@ -814,7 +899,8 @@ impl Tiling2Layout {
         raw_compact_circuits.iter().zip(&compact).enumerate()
       {
         let c = parse_circuit_graph(v)?;
-        if c.main_width != meta.main_width || c.fixed_width != meta.fixed_width {
+        if c.main_width != meta.main_width || c.fixed_width != meta.fixed_width
+        {
           return Err(format!(
             "compact_circuits[{ci}] shape ({}, {}) disagrees with compact[{ci}] ({}, {})",
             c.main_width, c.fixed_width, meta.main_width, meta.fixed_width
@@ -833,7 +919,9 @@ impl Tiling2Layout {
       None | Some(Value::Null) => None,
       Some(Value::String(s)) => Some(s.to_ascii_lowercase()),
       Some(other) => {
-        return Err(format!("invalid artifact_blake3 field in layout: {other}"));
+        return Err(format!(
+          "invalid artifact_blake3 field in layout: {other}"
+        ));
       },
     };
 
@@ -930,7 +1018,9 @@ pub fn read_single_fixed_block(
 
 /// Read a sequence of concatenated `IXTLFX01` blocks until exact EOF (used for
 /// `tables.bin` in Option B mixed compact mode).
-pub fn read_fixed_blocks(bytes: &[u8]) -> Result<Vec<RowMajorMatrix<Val>>, String> {
+pub fn read_fixed_blocks(
+  bytes: &[u8],
+) -> Result<Vec<RowMajorMatrix<Val>>, String> {
   let mut out = Vec::new();
   let mut rest = bytes;
   while !rest.is_empty() {
@@ -976,9 +1066,8 @@ impl Tiling2FixedMatrices {
         let compact_fixed = if layout.compact.is_empty() {
           Vec::new()
         } else {
-          let tb = tables_bytes.ok_or(
-            "mixed-compact tiling2 layout requires tables.bin bytes",
-          )?;
+          let tb = tables_bytes
+            .ok_or("mixed-compact tiling2 layout requires tables.bin bytes")?;
           let blocks = read_fixed_blocks(tb)?;
           if blocks.len() != layout.compact.len() {
             return Err(format!(
@@ -1065,8 +1154,7 @@ fn parse_circuit_graph(v: &Value) -> Result<ParsedCircuit, String> {
   let column = |x: usize| {
     u32::try_from(x).map_err(|e| format!("column {x} overflows u32: {e}"))
   };
-  let raw_nodes =
-    v["nodes"].as_array().ok_or("circuit missing nodes array")?;
+  let raw_nodes = v["nodes"].as_array().ok_or("circuit missing nodes array")?;
   let mut nodes: Vec<Expr<Val>> = Vec::with_capacity(raw_nodes.len());
   for (i, n) in raw_nodes.iter().enumerate() {
     let arr =
@@ -1150,12 +1238,7 @@ fn parse_circuit_graph(v: &Value) -> Result<ParsedCircuit, String> {
       Ok(Lookup::push(m, args))
     })
     .collect::<Result<Vec<_>, String>>()?;
-  Ok(ParsedCircuit {
-    main_width: width,
-    fixed_width,
-    constraints,
-    lookups,
-  })
+  Ok(ParsedCircuit { main_width: width, fixed_width, constraints, lookups })
 }
 
 fn parse_opt_cell(
@@ -1178,8 +1261,11 @@ fn parse_opt_cell(
 
 fn parse_v2_wide_graph(v: &Value) -> Result<V2WideGraph, String> {
   let width = natural(&v["width"], "wide.width")?;
-  let fixed_width =
-    v.get("fixed_width").map(|fv| natural(fv, "wide.fixed_width")).transpose()?.unwrap_or(0);
+  let fixed_width = v
+    .get("fixed_width")
+    .map(|fv| natural(fv, "wide.fixed_width"))
+    .transpose()?
+    .unwrap_or(0);
   let total_cols = width
     .checked_add(fixed_width)
     .ok_or("wide graph total columns overflow")?;
@@ -1193,9 +1279,9 @@ fn parse_v2_wide_graph(v: &Value) -> Result<V2WideGraph, String> {
       .ok_or_else(|| format!("wide node {i} missing op"))?;
     let child = |k: usize| -> Result<usize, String> {
       let idx = natural(
-        arr.get(k).ok_or_else(|| {
-          format!("wide node {i} ({op}) missing operand {k}")
-        })?,
+        arr
+          .get(k)
+          .ok_or_else(|| format!("wide node {i} ({op}) missing operand {k}"))?,
         "wide operand",
       )?;
       if idx >= i {
@@ -1594,9 +1680,7 @@ fn v2_unroll_instances(
   let var_of = |idx: usize| -> Option<usize> {
     match g.nodes[idx] {
       V2WideNode::Var(c) => Some(c),
-      V2WideNode::Sub(z, x)
-        if matches!(g.nodes[z], V2WideNode::Const(k) if k == Val::ZERO) =>
-      {
+      V2WideNode::Sub(z, x) if matches!(g.nodes[z], V2WideNode::Const(k) if k == Val::ZERO) => {
         match g.nodes[x] {
           V2WideNode::Var(c) => Some(c),
           _ => None,
@@ -2066,9 +2150,10 @@ fn extract_chunked_map_keys(
   for r in 0..c_rows {
     let base = r * fixed_w + fixed_offset;
     let code = fixed_values[base + 2].as_canonical_u64();
-    let &(tag, sub, _lane) = layout.code_to_bus.get(&code).ok_or_else(|| {
-      format!("compact map row {r} unknown bus code {code}")
-    })?;
+    let &(tag, sub, _lane) = layout
+      .code_to_bus
+      .get(&code)
+      .ok_or_else(|| format!("compact map row {r} unknown bus code {code}"))?;
     if tag == CALL_TAG && sub >= CHUNK_STRIDE {
       let base_sub = usize::try_from(sub % CHUNK_STRIDE)
         .map_err(|e| format!("map sub overflow: {e}"))?;
@@ -2135,42 +2220,42 @@ fn pack_shard_circuit_parallel(
   }
 
   // Precompute the single copy-padding slot vector once if needed.
-  let pad_vals: Option<Vec<Val>> = if copy_pad && shard_index * per + per > instances.len() {
-    let first_inst = instances.first().ok_or_else(|| {
-      format!("{chip_name}: copy padding requires at least one real instance")
-    })?;
-    let refs: Vec<&[Val]> =
-      first_inst.iter().map(|&r| wide_rows[r].as_slice()).collect();
-    let mut vals = v2_eval_slots(t, &refs, wide_w, false)?;
-    if let Some(m_slot) = info.receive.mult_slot {
-      vals[m_slot] = Val::ZERO;
-      for (s, def) in t.slots.iter().enumerate() {
-        if let V2Slot::Sum { k: sk, terms } = def {
-          vals[s] = eval_v2_sum(*sk, terms, &vals);
+  let pad_vals: Option<Vec<Val>> =
+    if copy_pad && shard_index * per + per > instances.len() {
+      let first_inst = instances.first().ok_or_else(|| {
+        format!("{chip_name}: copy padding requires at least one real instance")
+      })?;
+      let refs: Vec<&[Val]> =
+        first_inst.iter().map(|&r| wide_rows[r].as_slice()).collect();
+      let mut vals = v2_eval_slots(t, &refs, wide_w, false)?;
+      if let Some(m_slot) = info.receive.mult_slot {
+        vals[m_slot] = Val::ZERO;
+        for (s, def) in t.slots.iter().enumerate() {
+          if let V2Slot::Sum { k: sk, terms } = def {
+            vals[s] = eval_v2_sum(*sk, terms, &vals);
+          }
         }
       }
-    }
-    if info
-      .call_or_rom_mults
-      .iter()
-      .any(|&(mk, mc, ms)| v2_msg_mult(mk, mc, ms, &vals) != Val::ZERO)
-    {
-      return Err(format!(
-        "{chip_name}: copy padding would emit call/ROM sends"
-      ));
-    }
-    Some(vals)
-  } else {
-    None
-  };
+      if info
+        .call_or_rom_mults
+        .iter()
+        .any(|&(mk, mc, ms)| v2_msg_mult(mk, mc, ms, &vals) != Val::ZERO)
+      {
+        return Err(format!(
+          "{chip_name}: copy padding would emit call/ROM sends"
+        ));
+      }
+      Some(vals)
+    } else {
+      None
+    };
 
   let zero_vals = v2_eval_slots(t, &[], wide_w, true)?;
   let inst_stride = tr
     .checked_mul(buf_stride)
     .ok_or("shard instance buffer stride overflow")?;
-  let start = rbase
-    .checked_mul(buf_stride)
-    .ok_or("shard row base offset overflow")?;
+  let start =
+    rbase.checked_mul(buf_stride).ok_or("shard row base offset overflow")?;
   let end = start
     .checked_add(per.checked_mul(inst_stride).ok_or("shard span overflow")?)
     .ok_or("shard end offset overflow")?;
@@ -2356,7 +2441,8 @@ fn fill_compact_rom_parallel(
         .map_err(|e| format!("ROM chunk idx overflow: {e}"))?;
       let addr = usize::try_from(addr_u64)
         .map_err(|e| format!("ROM addr overflow: {e}"))?;
-      let count = rom_demand.get(&(code, addr_u64)).copied().unwrap_or(Val::ZERO);
+      let count =
+        rom_demand.get(&(code, addr_u64)).copied().unwrap_or(Val::ZERO);
       let dst = &mut row_out[main_offset..main_offset + c_main_width];
       dst[0] = count;
       if count != Val::ZERO {
@@ -2460,15 +2546,16 @@ fn analyze_wide_unit_lookups(
   };
 
   let mut recv_chunks: Vec<(usize, usize, Vec<usize>)> = Vec::new();
-  let mut keyed_sends: FxHashMap<usize, Vec<(usize, usize, usize, Vec<usize>)>> =
-    FxHashMap::default();
+  let mut keyed_sends: FxHashMap<
+    usize,
+    Vec<(usize, usize, usize, Vec<usize>)>,
+  > = FxHashMap::default();
   let mut emits = Vec::new();
 
   for &(mult_node, ref args) in &g.lookups {
-    let code = args
-      .first()
-      .and_then(|&a| const_u64(a))
-      .ok_or_else(|| format!("wide unit {}: lookup arg[0] is not a constant bus code", wu.chip))?;
+    let code = args.first().and_then(|&a| const_u64(a)).ok_or_else(|| {
+      format!("wide unit {}: lookup arg[0] is not a constant bus code", wu.chip)
+    })?;
     let &(tag, sub, is_lane) = code_to_bus.get(&code).ok_or_else(|| {
       format!("wide unit {}: unknown bus code {code}", wu.chip)
     })?;
@@ -2492,10 +2579,12 @@ fn analyze_wide_unit_lookups(
         && kc >= base_wide_width
         && kc < g.width
       {
-        keyed_sends
-          .entry(kc)
-          .or_default()
-          .push((chunk_idx, base_sub, mult_node, payload_nodes));
+        keyed_sends.entry(kc).or_default().push((
+          chunk_idx,
+          base_sub,
+          mult_node,
+          payload_nodes,
+        ));
       }
     }
 
@@ -2550,7 +2639,10 @@ fn analyze_wide_unit_lookups(
       &mut nodes,
       g,
       plen,
-      &format!("wide unit {} send(key_col={key_col}, callee={base_sub0})", wu.chip),
+      &format!(
+        "wide unit {} send(key_col={key_col}, callee={base_sub0})",
+        wu.chip
+      ),
     )?;
     chunked_sends.push((key_col, base_sub0, mult0, nodes));
   }
@@ -2772,7 +2864,9 @@ pub fn pack_tiling2_witness_parallel(
   let entry_callable = usize::try_from(wide_claim[1].as_canonical_u64())
     .map_err(|e| format!("entry callable overflow: {e}"))?;
   let &entry_k = callable_to_circuit.get(&entry_callable).ok_or_else(|| {
-    format!("entry callable {entry_callable} not found in narrow layout circuits")
+    format!(
+      "entry callable {entry_callable} not found in narrow layout circuits"
+    )
   })?;
   let entry_recv = &infos[entry_k].receive;
   let mut root_pos = None;
@@ -2887,9 +2981,8 @@ pub fn pack_tiling2_witness_parallel(
     }
     call_keys_by_callable.insert(circuit_callables[k], map);
   }
-  for (wu, (wu_rows, wu_info)) in wide_unit_specs
-    .iter()
-    .zip(wide_unit_rows.iter_mut().zip(&wide_unit_infos))
+  for (wu, (wu_rows, wu_info)) in
+    wide_unit_specs.iter().zip(wide_unit_rows.iter_mut().zip(&wide_unit_infos))
   {
     let Some((mult_node, ref payload_nodes)) = wu_info.chunked_recv else {
       continue;
@@ -2972,10 +3065,8 @@ pub fn pack_tiling2_witness_parallel(
       }
 
       let main_w = sc.main_width;
-      let total_cells = sc
-        .rows
-        .checked_mul(main_w)
-        .ok_or("packed main trace size overflow")?;
+      let total_cells =
+        sc.rows.checked_mul(main_w).ok_or("packed main trace size overflow")?;
       let mut packed = Val::zero_vec(total_cells);
       let mut total_demand = DemandMaps::default();
 
@@ -3336,7 +3427,8 @@ fn choose_lookup_group_size(
   log_blowup: usize,
   is_zk: bool,
 ) -> usize {
-  let max_deg = if is_zk { 1usize << log_blowup } else { (1usize << log_blowup) + 1 };
+  let max_deg =
+    if is_zk { 1usize << log_blowup } else { (1usize << log_blowup) + 1 };
   let start = desired.clamp(1, MAX_LOOKUP_GROUP);
   for k in (1..=start).rev() {
     let mut lookup_deg = 1usize;
@@ -3360,17 +3452,22 @@ fn choose_lookup_group_size(
   1
 }
 
-fn pad_zero_rows(mat: &RowMajorMatrix<Val>, target_rows: usize) -> RowMajorMatrix<Val> {
+fn pad_zero_rows(
+  mat: &RowMajorMatrix<Val>,
+  target_rows: usize,
+) -> RowMajorMatrix<Val> {
   let w = mat.width();
   let mut values = mat.values.clone();
   values.resize(target_rows * w, Val::ZERO);
   RowMajorMatrix::new(values, w)
 }
 
-fn build_wide_unit_fixed(key_base: u64, target_rows: usize) -> RowMajorMatrix<Val> {
-  let values: Vec<Val> = (0..target_rows)
-    .map(|r| Val::from_u64(key_base + r as u64))
-    .collect();
+fn build_wide_unit_fixed(
+  key_base: u64,
+  target_rows: usize,
+) -> RowMajorMatrix<Val> {
+  let values: Vec<Val> =
+    (0..target_rows).map(|r| Val::from_u64(key_base + r as u64)).collect();
   RowMajorMatrix::new(values, 1)
 }
 
@@ -3451,9 +3548,8 @@ impl Tiling2OuterBackend {
     let min_log = min_outer_log_height(fp, is_zk);
     let min_height = 1usize << min_log;
     let max_valid_log = if is_zk {
-      multi_stark::types::v6_zk_max_log_degree(cp.log_blowup).ok_or_else(|| {
-        format!("invalid v6-zk log_blowup {}", cp.log_blowup)
-      })?
+      multi_stark::types::v6_zk_max_log_degree(cp.log_blowup)
+        .ok_or_else(|| format!("invalid v6-zk log_blowup {}", cp.log_blowup))?
     } else {
       multi_stark::types::v6_max_log_degree(cp.log_blowup, false)
     };
@@ -3505,7 +3601,9 @@ impl Tiling2OuterBackend {
         let compact_raw_logs: Vec<usize> = layout
           .compact
           .iter()
-          .map(|meta| meta.rows.max(min_height).next_power_of_two().ilog2() as usize)
+          .map(|meta| {
+            meta.rows.max(min_height).next_power_of_two().ilog2() as usize
+          })
           .collect();
         let max_log = shard_raw_log
           .max(wu_raw_logs.iter().copied().max().unwrap_or(min_log))
@@ -3689,7 +3787,11 @@ impl Tiling2OuterBackend {
       if key.is_none() {
         multi_stark::cuda::release_device_memory();
       }
-      Tiling2OuterSystem::Transparent { system: sys, key, fixed: fixed_retained }
+      Tiling2OuterSystem::Transparent {
+        system: sys,
+        key,
+        fixed: fixed_retained,
+      }
     };
 
     Ok(Self { layout, fixed, target_heights, names, config, system })
@@ -3732,9 +3834,7 @@ impl Tiling2OuterBackend {
   pub fn zk_randomizer_width(&self) -> usize {
     match &self.system {
       Tiling2OuterSystem::Transparent { .. } => 0,
-      Tiling2OuterSystem::Zk { system, .. } => {
-        system.config.randomizer_width()
-      },
+      Tiling2OuterSystem::Zk { system, .. } => system.config.randomizer_width(),
     }
   }
 
@@ -3813,8 +3913,10 @@ impl Tiling2OuterBackend {
     }
   }
 
-  /// Prove pre-packed witness traces (`v6` or `v6-zk`), optionally dropping the
-  /// prover key and fixed witness lookup tables right away to minimize peak RAM.
+  /// Prove pre-packed witness traces (`v6` or `v6-zk`) via streaming Stage-1
+  /// commitment (`prove_stage_1_streaming` + `prove_committed`), optionally
+  /// dropping the prover key and fixed witness lookup tables right away to
+  /// minimize peak RAM.
   pub fn prove_packed(
     &mut self,
     traces: Vec<RowMajorMatrix<Val>>,
@@ -3832,8 +3934,9 @@ impl Tiling2OuterBackend {
       Tiling2OuterSystem::Transparent { system, key, .. } => {
         let stage1 = system.prove_stage_1_streaming(traces);
         let p = if drop_key_after_prove {
-          let k =
-            key.take().ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          let k = key
+            .take()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
           let p = system.prove_committed(&k, &claim_refs, stage1);
           drop(k);
           #[cfg(feature = "cuda")]
@@ -3853,8 +3956,9 @@ impl Tiling2OuterBackend {
       Tiling2OuterSystem::Zk { system, key, .. } => {
         let stage1 = system.prove_stage_1_streaming(traces);
         let p = if drop_key_after_prove {
-          let k =
-            key.take().ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
+          let k = key
+            .take()
+            .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
           let p = system.prove_committed(&k, &claim_refs, stage1);
           drop(k);
           #[cfg(feature = "cuda")]
@@ -3891,8 +3995,9 @@ impl Tiling2OuterBackend {
   }
 
   /// Prove pre-packed witness traces as a 1-shard Protocol `v6` `BatchProof`
-  /// (requiring `config.stage_1_pinning == true` and transparent
-  /// `ShrinkMode::Stark128`), suitable as an intermediate `LeanTiling2V1` hop.
+  /// via streaming `prove_stage_1_streaming` + `prove_one_shard` (requiring
+  /// `config.stage_1_pinning == true` and transparent `ShrinkMode::Stark128`),
+  /// suitable as an intermediate `LeanTiling2V1` hop.
   pub fn prove_batch_packed(
     &mut self,
     traces: Vec<RowMajorMatrix<Val>>,
@@ -3930,9 +4035,8 @@ impl Tiling2OuterBackend {
           let k = key
             .take()
             .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
-          let b = system
-            .prove_one_shard(&k, &claim_refs, stage1)
-            .map_err(|e| {
+          let b =
+            system.prove_one_shard(&k, &claim_refs, stage1).map_err(|e| {
               format!("tiling2 intermediate prove_one_shard failed: {e}")
             })?;
           drop(k);
@@ -3947,9 +4051,9 @@ impl Tiling2OuterBackend {
             format!("tiling2 intermediate prove_one_shard failed: {e}")
           })?
         };
-        system
-          .verify_batch(&b)
-          .map_err(|e| format!("tiling2 intermediate batch self-verify failed: {e:?}"))?;
+        system.verify_batch(&b).map_err(|e| {
+          format!("tiling2 intermediate batch self-verify failed: {e:?}")
+        })?;
         b
       },
       Tiling2OuterSystem::Zk { .. } => {
@@ -4246,8 +4350,8 @@ fn decode_circuit_from_seg(r: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
 
   let s2w = stage2_width(num_lookups, lookup_group_size, ext_degree);
   let npub = num_publics(ext_degree);
-  let ccount =
-    zero_count + logup_constraint_count(num_lookups, lookup_group_size, ext_degree);
+  let ccount = zero_count
+    + logup_constraint_count(num_lookups, lookup_group_size, ext_degree);
   let circuit = Circuit {
     graph: ConstraintGraph {
       nodes,
@@ -4343,7 +4447,10 @@ fn decode_trailer(
 /// (`stark_key::try_to_bytes`) without rebuilding any fixed-trace LDEs.
 pub fn decode_outer_vk_v6(
   bytes: &[u8],
-) -> Result<(System<GoldilocksBlake3V6Config>, CommitmentParameters, FriParameters), String> {
+) -> Result<
+  (System<GoldilocksBlake3V6Config>, CommitmentParameters, FriParameters),
+  String,
+> {
   let mut r = Seg { buf: bytes, pos: 0 };
   let ver = r.u16()?;
   if ver != stark_key::KEY_LAYOUT_VERSION {
@@ -4390,12 +4497,8 @@ pub fn decode_outer_vk_v6(
   }
   let (preprocessed_commit, preprocessed_indices) =
     decode_trailer(&mut r, &circuits, cp.log_blowup, cp.cap_height)?;
-  let config = GoldilocksBlake3V6Config::with_device(
-    cp,
-    fp,
-    FriBatching::Tensor,
-    None,
-  );
+  let config =
+    GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None);
   let system = System {
     config,
     circuits,
@@ -4452,7 +4555,10 @@ pub fn decode_outer_vk_v6_zk(
     ));
   }
   if cp.log_blowup < 3 || cp.log_blowup > Val::TWO_ADICITY {
-    return Err(format!("invalid hiding outer VK log_blowup {}", cp.log_blowup));
+    return Err(format!(
+      "invalid hiding outer VK log_blowup {}",
+      cp.log_blowup
+    ));
   }
   let n_circuits = usize::from(r.u16()?);
   let mut circuits = Vec::with_capacity(n_circuits);
@@ -4531,8 +4637,7 @@ impl Tiling2PinnedVkVerifier {
         && fp.log_final_poly_len == expected_fp.log_final_poly_len
         && fp.max_log_arity == expected_fp.max_log_arity
         && fp.num_queries == expected_fp.num_queries
-        && fp.commit_proof_of_work_bits
-          == expected_fp.commit_proof_of_work_bits
+        && fp.commit_proof_of_work_bits == expected_fp.commit_proof_of_work_bits
         && fp.query_proof_of_work_bits == expected_fp.query_proof_of_work_bits
     };
     let system = match mode {
@@ -4756,19 +4861,96 @@ mod tests {
       },
       eval_graph,
     };
-    let info = analyze_wide_unit_lookups(
-      &wu,
-      4,
-      10,
-      4,
-      &code_to_bus,
-      &|sub| {
-        assert_eq!(sub, 5);
-        Ok(4)
-      },
-    )
+    let info = analyze_wide_unit_lookups(&wu, 4, 10, 4, &code_to_bus, &|sub| {
+      assert_eq!(sub, 5);
+      Ok(4)
+    })
     .unwrap();
     assert_eq!(info.chunked_sends.len(), 1);
     assert_eq!(info.chunked_sends[0], (4, 5, 2, vec![4, 5, 6, 7]));
+  }
+
+  #[test]
+  fn tiling2_claim_shape_enforces_bus_codes_and_uniform_root_key() {
+    let args = [Val::ZERO; 16];
+
+    // Valid chunked W=8 (3 chunks, distinct nonzero bus codes, uniform root_key).
+    let good_chunked = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 7, 0, 0, 0, 0, 0, 0],
+        vec![101, 7, 0, 0, 0, 0, 0, 0],
+        vec![102, 7, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    good_chunked.validate().unwrap();
+    assert_eq!(good_chunked.encode_claims(&args).unwrap().len(), 3);
+
+    // Valid unchunked W=20 (1 row, nonzero bus code).
+    let good_unchunked = Tiling2ClaimShape {
+      shard_width: 20,
+      request_template: vec![vec![
+        200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ]],
+    };
+    good_unchunked.validate().unwrap();
+    assert_eq!(good_unchunked.encode_claims(&args).unwrap().len(), 1);
+
+    // Unchunked zero bus_code rejected.
+    let zero_unchunked = Tiling2ClaimShape {
+      shard_width: 20,
+      request_template: vec![vec![0; 20]],
+    };
+    let err = zero_unchunked.validate().unwrap_err();
+    assert!(err.contains("nonzero"), "unexpected error: {err}");
+    assert!(zero_unchunked.encode_claims(&args).is_err());
+
+    // Chunked zero bus_code rejected.
+    let zero_chunked = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 7, 0, 0, 0, 0, 0, 0],
+        vec![0, 7, 0, 0, 0, 0, 0, 0],
+        vec![102, 7, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let err = zero_chunked.validate().unwrap_err();
+    assert!(err.contains("nonzero"), "unexpected error: {err}");
+    assert!(zero_chunked.encode_claims(&args).is_err());
+
+    // Chunked duplicate bus_code rejected.
+    let dup_bus = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 7, 0, 0, 0, 0, 0, 0],
+        vec![100, 7, 0, 0, 0, 0, 0, 0],
+        vec![102, 7, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let err = dup_bus.validate().unwrap_err();
+    assert!(err.contains("duplicates bus_code"), "unexpected error: {err}");
+    assert!(dup_bus.encode_claims(&args).is_err());
+
+    // Chunked mismatched root_key rejected.
+    let bad_root_key = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 7, 0, 0, 0, 0, 0, 0],
+        vec![101, 8, 0, 0, 0, 0, 0, 0],
+        vec![102, 7, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let err = bad_root_key.validate().unwrap_err();
+    assert!(err.contains("root_key"), "unexpected error: {err}");
+    assert!(bad_root_key.encode_claims(&args).is_err());
+
+    // Chunked > 4 rows (W=4 -> 8 chunks for 16 args) rejected against outer claim bound.
+    let too_many_chunks = Tiling2ClaimShape {
+      shard_width: 4,
+      request_template: (1..=8u64).map(|b| vec![b, 0, 0, 0]).collect(),
+    };
+    let err = too_many_chunks.validate().unwrap_err();
+    assert!(err.contains("outer claim bound 4"), "unexpected error: {err}");
+    assert!(too_many_chunks.encode_claims(&args).is_err());
   }
 }

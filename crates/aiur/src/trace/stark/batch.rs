@@ -2251,7 +2251,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     };
     let shard_proof = self
       .system
-      .prove_batch_shard(&self.key, stage1, &claim_slices, &transcript, &pins, 0)
+      .prove_batch_shard(
+        &self.key,
+        stage1,
+        &claim_slices,
+        &transcript,
+        &pins,
+        0,
+      )
       .map_err(|e| format!("prove_normalized shard failed: {e}"))?;
     let proof = BatchProof {
       preamble,

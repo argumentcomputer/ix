@@ -12,17 +12,25 @@ recursive verifier's execution, under the single-proof transcript
 (`CertiFriP3/Compact.lean`) and, for hiding proofs, `Profile.verifyCompactZkBytes`
 (`CertiFriP3/CompactZk.lean`) decode those bytes and verify them under the single-proof
 transcript. `outerAccepts` runs them under the profile of each outer FRI preset the shrinker
-admits, so that `ix verify` decides acceptance of an outer proof with a Lean verifier. This file
-and `OuterChecks` state what an accepted proof gives (`outerVerify_hypotheses`,
-`outerVerify_compact_hypotheses`); no soundness statement about the outer proof is made here.
+admits, and `outerAcceptsStrict` (executed by `ix verify` via `Ix.Cli.BatchVerifierLean`) enables
+`rejectInactivePreprocessed := true` so multi-circuit Option B (`MixedCompact`) `LeanTiling2V1`
+outer proofs enforce `Admissible.fixedActiveOk` automatically. This file and `OuterChecks` state
+what an accepted proof gives (`outerVerify_hypotheses`, `outerVerify_compact_hypotheses`), prove
+specifications for the wide and `1..=8`-hop `LeanTiling2V1` claim validators (`outerClaimOkWide`,
+`outerClaimOkTiling2`, `outerClaimOkTiling2Checked`), and provide both live-`fixed` (`outerKeyCheck`)
+and pinned-VK structural (`outerKeyCheckPinnedVk` / `outerZkKeyCheckPinnedVk`) outer key checks;
+soundness statements live in `OuterSound`, `OuterZkSound`, `OuterCompiledSound`, and
+`Ix.Cert.ProgramBridge.OuterTiling2Sound`.
 
-The profile of a preset is `outerProfile`: the preset's FRI parameters, its Johnson list bound,
-hiding or not, no pinning, and the bounds of one proof of one claim (`outerBounds`). The key, the
-claim and the proof bytes are those the Rust verifier of the envelope read
-(`Ix.Cli.StarkShrinker.OuterInputs`): the key is derived by the Rust shrinker from the pinned
-recursive verifier package, and the claim from the envelope's statement; `ix verify` recomputes the
-claim's public arguments from its own digests (`outerClaimOk`).
-The hiding key is in the layout of CertiFRI's `decodeZkKey` (`stark_key::try_to_bytes_zk`). -/
+The profile of a preset is `outerProfile` (strict: `outerProfileStrict`): the preset's FRI
+parameters, its Johnson list bound, hiding or not, no pinning, and the bounds of one proof of up
+to `4` claims (`outerBounds`). The key, the claim, and the proof bytes are those the Rust verifier
+of the envelope read (`Ix.Cli.StarkShrinker.OuterInputs`): the key comes from the pinned recursive
+verifier package (or pinned compact outer VK for `LeanTiling2V1`), and the claim from the
+envelope's statement; `ix verify` checks the claim's public arguments against its own digests via
+`outerClaimOk` (1-hop wide / fallback) or `outerClaimOkTiling2Checked` (`1..=8`-hop pinned
+`LeanTiling2V1`). The hiding key is in the layout of CertiFRI's `decodeZkKey`
+(`stark_key::try_to_bytes_zk`). -/
 
 set_option autoImplicit false
 
@@ -130,13 +138,15 @@ def splitChunksAux (per : Nat) : Nat → List Nat → List (List Nat)
   | fuel + 1, xs => xs.take per :: splitChunksAux per fuel (xs.drop per)
 
 /-- Deterministically reconstruct the exact narrow claim rows for `(spec, args)`
-(mirroring `Tiling2ClaimShape::encode_claims` in `crates/stark-shrinker/src/tiling2_backend.rs`). -/
+(mirroring `Tiling2ClaimShape::encode_claims` in `crates/stark-shrinker/src/tiling2_backend.rs`),
+enforcing nonzero pairwise-distinct `bus_code`s and uniform chunk `root_key`s. -/
 def tiling2EncodeClaims (spec : Tiling2ClaimSpec) (args : List Nat) :
     Option (Array (Array Nat)) :=
   if spec.requestTemplate.isEmpty then none
   else if spec.requestTemplate.size == 1 && args.length < spec.shardWidth then
     let tmpl := spec.requestTemplate.getD 0 #[]
     if tmpl.size < 1 + args.length then none
+    else if tmpl.getD 0 0 == 0 then none
     else
       let padLen := tmpl.size - 1 - args.length
       let row := #[tmpl.getD 0 0] ++ args.toArray ++ Array.replicate padLen 0
@@ -151,14 +161,17 @@ def tiling2EncodeClaims (spec : Tiling2ClaimSpec) (args : List Nat) :
       let rootKey := (spec.requestTemplate.getD 0 #[]).getD 1 0
       let validTmpls := spec.requestTemplate.all fun tmpl =>
         tmpl.size == spec.shardWidth && tmpl.getD 1 0 == rootKey
+      let busCodes := spec.requestTemplate.toList.map fun tmpl => tmpl.getD 0 0
+      let validBusCodes := busCodes.all (· != 0) && busCodes.eraseDups.length == busCodes.length
       if !validTmpls then none
+      else if !validBusCodes then none
       else
         let rows := (chunks.toArray.zip spec.requestTemplate).map fun (chunk, tmpl) =>
           let padLen := per - chunk.length
           #[tmpl.getD 0 0, tmpl.getD 1 0] ++ chunk.toArray ++ Array.replicate padLen 0
         some rows
 
-/-- A pinned predecessor hop for multi-hop (`hops ∈ 2..=4`) `LeanTiling2V1` statement chaining
+/-- A pinned predecessor hop for multi-hop (`hops ∈ 2..=8`) `LeanTiling2V1` statement chaining
 (mirroring `HopPin` in `crates/stark-shrinker/src/aiur_shrinker.rs`). When `tiling2Spec?` is
 `none`, the hop emits a standard 18-word wide `CompressWrap` claim; when `some spec`, the hop
 is an intermediate `LeanTiling2V1` prover emitting `tiling2EncodeClaims spec args`. -/
@@ -169,7 +182,7 @@ structure OuterHopPin where
   tiling2Spec? : Option Tiling2ClaimSpec := none
   deriving BEq
 
-/-- Fail-closed multi-hop statement chaining (`1..=4` hops, exact byte-for-byte Lean mirror of
+/-- Fail-closed multi-hop statement chaining (`1..=8` hops, exact byte-for-byte Lean mirror of
 `stark_shrinker::chain_hop_statements_checked`):
 * checks canonical Goldilocks word bounds (`< Goldilocks.order`) on every wide header and every
   `tiling2Spec?` template entry;
@@ -199,9 +212,9 @@ def chainHopStatementsChecked (hopPins : List OuterHopPin) (rootVk rootClaims : 
           (tiling2EncodeClaims spec args).map fun rows =>
             (pin.vkDigest, CertiFri.P3.blake3 (serializeMultiClaimWords rows))) (rootVk, rootClaims)
 
-/-- Expected 16 public Goldilocks arguments for a `LeanTiling2V1` outer circuit across `1..=4`
+/-- Expected 16 public Goldilocks arguments for a `LeanTiling2V1` outer circuit across `1..=8`
 hops. Multi-hop (`!hopPins.isEmpty`) requires `statementRoot = true`, matching
-`AiurTiling2Verifier::from_pinned_vk` (`aiur_shrinker.rs:3013`). -/
+`AiurTiling2Verifier::from_pinned_vk` (`crates/stark-shrinker/src/aiur_shrinker.rs`). -/
 def tiling2ExpectedArgs (statementRoot : Bool) (hopPins : List OuterHopPin)
     (innerVk stmt : ByteArray) : Option (List Nat) :=
   if innerVk.size != 32 || stmt.size != 32 then none
@@ -212,7 +225,7 @@ def tiling2ExpectedArgs (statementRoot : Bool) (hopPins : List OuterHopPin)
       if statementRoot then compressWrapStatementArgs effVk effStmt
       else digestWords effVk ++ digestWords effStmt
 
-/-- **Full checked `LeanTiling2V1` outer claim check (1..4 hops, chunked or unchunked):**
+/-- **Full checked `LeanTiling2V1` outer claim check (`1..=8` hops, chunked or unchunked):**
 deterministically chains `(innerVk, stmt)` through `hopPins`, encodes the exact expected narrow
 claim rows from the pinned `Tiling2ClaimSpec` (pinning `bus_code` in slot 0, `root_key` in slot 1,
 all 16 public argument words, and exact zero padding on every trailing slot), and requires
@@ -288,7 +301,7 @@ def outerClaimOkTiling2 (claims innerVk stmt : ByteArray) : Bool :=
 single-claim (`#[c]`) proofs are checked ONLY by `outerClaimOkWide` (never shifting offsets
 `2..17` vs `1..16`), and chunked multi-claim (`2 ≤ cs.size ≤ 4`) proofs are checked ONLY by
 `outerClaimOkTiling2`. For pinned `LeanTiling2V1` claim-shape/entrypoint binding and multi-hop
-(`2..=4`) statement chaining, use `outerClaimOkTiling2Checked`. -/
+(`2..=8`) statement chaining, use `outerClaimOkTiling2Checked`. -/
 def outerClaimOk (claims innerVk stmt : ByteArray) : Bool :=
   match CertiFri.P3.Wire.decodeClaims claims with
   | some #[_] => outerClaimOkWide claims innerVk stmt
@@ -439,11 +452,13 @@ theorem tiling2EncodeClaims_spec {spec : Tiling2ClaimSpec} {args : List Nat}
       split at h
       · cases h
       · rename_i hge
-        cases h
-        have hget : spec.requestTemplate.getD 0 #[] = spec.requestTemplate[0] := by
-          simp [Array.getD, hpos]
-        exact Or.inl ⟨h1.1, h1.2, by simpa [hget] using Nat.le_of_not_lt hge,
-          by simp [hget]⟩
+        split at h
+        · cases h
+        · cases h
+          have hget : spec.requestTemplate.getD 0 #[] = spec.requestTemplate[0] := by
+            simp [Array.getD, hpos]
+          exact Or.inl ⟨h1.1, h1.2, by simpa [hget] using Nat.le_of_not_lt hge,
+            by simp [hget]⟩
     · rename_i h1
       have hnot1 : ¬ (spec.requestTemplate.size = 1 ∧ args.length < spec.shardWidth) := by
         intro ⟨hs, hl⟩
@@ -462,26 +477,28 @@ theorem tiling2EncodeClaims_spec {spec : Tiling2ClaimSpec} {args : List Nat}
           split at h
           · cases h
           · rename_i hval
-            cases h
-            have hget : spec.requestTemplate.getD 0 #[] = spec.requestTemplate[0] := by
-              simp [Array.getD, hpos]
-            have hvt : (spec.requestTemplate.all fun tmpl =>
-                tmpl.size == spec.shardWidth &&
-                  tmpl.getD 1 0 == (spec.requestTemplate.getD 0 #[]).getD 1 0) = true := by
-              simpa [hget] using hval
-            have htmpls : ∀ tmpl ∈ spec.requestTemplate.toList,
-                tmpl.size = spec.shardWidth ∧
-                tmpl.getD 1 0 = (spec.requestTemplate.getD 0 #[]).getD 1 0 := by
-              intro tmpl hmem
-              have hlist : ∀ i (hi : i < spec.requestTemplate.size),
-                  (spec.requestTemplate[i].size == spec.shardWidth &&
-                    spec.requestTemplate[i].getD 1 0 ==
-                      (spec.requestTemplate.getD 0 #[]).getD 1 0) = true :=
-                Array.all_eq_true.mp hvt
-              obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
-              have hi' : i < spec.requestTemplate.size := by simpa using hi
-              simpa [Bool.and_eq_true, beq_iff_eq] using hlist i hi'
-            exact Or.inr ⟨hnot1, hbad.1, hbad.2, hceq, htmpls, rfl⟩
+            split at h
+            · cases h
+            · cases h
+              have hget : spec.requestTemplate.getD 0 #[] = spec.requestTemplate[0] := by
+                simp [Array.getD, hpos]
+              have hvt : (spec.requestTemplate.all fun tmpl =>
+                  tmpl.size == spec.shardWidth &&
+                    tmpl.getD 1 0 == (spec.requestTemplate.getD 0 #[]).getD 1 0) = true := by
+                simpa [hget] using hval
+              have htmpls : ∀ tmpl ∈ spec.requestTemplate.toList,
+                  tmpl.size = spec.shardWidth ∧
+                  tmpl.getD 1 0 = (spec.requestTemplate.getD 0 #[]).getD 1 0 := by
+                intro tmpl hmem
+                have hlist : ∀ i (hi : i < spec.requestTemplate.size),
+                    (spec.requestTemplate[i].size == spec.shardWidth &&
+                      spec.requestTemplate[i].getD 1 0 ==
+                        (spec.requestTemplate.getD 0 #[]).getD 1 0) = true :=
+                  Array.all_eq_true.mp hvt
+                obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
+                have hi' : i < spec.requestTemplate.size := by simpa using hi
+                simpa [Bool.and_eq_true, beq_iff_eq] using hlist i hi'
+              exact Or.inr ⟨hnot1, hbad.1, hbad.2, hceq, htmpls, rfl⟩
 
 /-- Single-hop validity relation for `chainHopStatementsChecked`: relates input `(curVk, curClaims)`
 and hop pin `pin` to output `(nextVk, nextClaims)`, enforcing canonical Goldilocks header/template
