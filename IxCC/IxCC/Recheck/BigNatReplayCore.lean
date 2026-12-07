@@ -167,24 +167,8 @@ def compiledLibFormatTag : String := "ixcc/bignat-compiled/1"
 
 private def maxDecodeDepth : Nat := 1024
 
-private def optJson {α : Type} (f : α → Json) : Option α → Json
-  | none => Json.null
-  | some x => f x
-
-private def optJson? {α : Type} (f : Json → Dec α) : Json → Dec (Option α)
-  | .null => pure none
-  | j => some <$> f j
-
-private def wordJson (w : X86.Word) : Json := nat w.toNat
-
-private def wordJson? (j : Json) : Dec X86.Word := do
-  let n ← getNat j
-  if n < 2 ^ 64 then pure (UInt64.ofNat n)
-  else throw s!"word literal {n} out of UInt64 range"
-
-private def intJson (i : Int) : Json := Json.num (Lean.JsonNumber.fromInt i)
-
-private def intJson? (j : Json) : Dec Int := j.getInt?
+private abbrev optJson {α : Type} := @OptReplay.OptJson.optJson α
+private abbrev optJson? {α : Type} := @OptReplay.OptJson.opt? α
 
 /-! ### `Fir.Rep` & `Key` JSON -/
 
@@ -396,230 +380,19 @@ def repCertJson? (j : Json) : Dec Fir.Rep.Cert := do
     arrayPrims := Src.NatMap.ofList arrayPrims
     arrayMkKey, arrayMkKind, byteArrayMkKey, listNilTag, listConsTag }
 
-/-! ### `Lir.Program` JSON -/
-
-private def widthJson : X86.Width → Json
-  | .w8 => nat 8 | .w16 => nat 16 | .w32 => nat 32 | .w64 => nat 64
-
-private def widthJson? (j : Json) : Dec X86.Width := do
-  match ← getNat j with
-  | 8 => pure .w8 | 16 => pure .w16 | 32 => pure .w32 | 64 => pure .w64
-  | n => throw s!"bad Width: {n}"
-
-private def extJson : Lir.Ext → Json
-  | .zero => str "z" | .sign => str "s"
-
-private def extJson? (j : Json) : Dec Lir.Ext := do
-  match ← getStr j with
-  | "z" => pure .zero | "s" => pure .sign
-  | s => throw s!"bad Ext: {s}"
-
-private def scaleJson : X86.Scale → Json
-  | .one => nat 1 | .two => nat 2 | .four => nat 4 | .eight => nat 8
-
-private def scaleJson? (j : Json) : Dec X86.Scale := do
-  match ← getNat j with
-  | 1 => pure .one | 2 => pure .two | 4 => pure .four | 8 => pure .eight
-  | n => throw s!"bad Scale: {n}"
-
-private def baseJson : Lir.Base → Json
-  | .v x => nat x | .ctx => str "c"
-
-private def baseJson? : Json → Dec Lir.Base
-  | .str "c" => pure .ctx
-  | j => .v <$> getNat j
-
-private def addrJson (m : Lir.Addr) : Json :=
-  arr [
-    optJson baseJson m.base,
-    optJson (fun (x, sc) => arr [nat x, scaleJson sc]) m.index,
-    intJson m.disp]
-
-private def addrJson? (j : Json) : Dec Lir.Addr := do
-  match ← getArr j with
-  | [b, idx, d] =>
-    return { base := ← optJson? baseJson? b
-             index := ← optJson? (pair getNat scaleJson?) idx
-             disp := ← intJson? d }
-  | _ => throw s!"bad Addr: {j.compress}"
-
-private def argJson : Lir.Arg → Json
-  | .v x => arr [str "v", nat x]
-  | .imm w => arr [str "i", wordJson w]
-
-private def argJson? (j : Json) : Dec Lir.Arg := do
-  match ← getArr j with
-  | [.str "v", x] => .v <$> getNat x
-  | [.str "i", w] => .imm <$> wordJson? w
-  | _ => throw s!"bad Lir.Arg: {j.compress}"
-
-private def condJson : Lir.Cond → Json
-  | .eq => str "eq" | .ne => str "ne" | .ult => str "ult" | .ule => str "ule"
-  | .ugt => str "ugt" | .uge => str "uge" | .slt => str "slt" | .sle => str "sle"
-  | .sgt => str "sgt" | .sge => str "sge" | .tz => str "tz" | .tnz => str "tnz"
-
-private def condJson? (j : Json) : Dec Lir.Cond := do
-  match ← getStr j with
-  | "eq" => pure .eq | "ne" => pure .ne | "ult" => pure .ult | "ule" => pure .ule
-  | "ugt" => pure .ugt | "uge" => pure .uge | "slt" => pure .slt | "sle" => pure .sle
-  | "sgt" => pure .sgt | "sge" => pure .sge | "tz" => pure .tz | "tnz" => pure .tnz
-  | s => throw s!"bad Cond: {s}"
-
-private def binOpJson : Lir.BinOp → Json
-  | .add => str "add" | .sub => str "sub" | .and => str "and" | .or => str "or"
-  | .xor => str "xor" | .mul => str "mul" | .shl => str "shl" | .shr => str "shr"
-  | .sar => str "sar" | .rol => str "rol" | .ror => str "ror" | .udiv => str "udiv" | .urem => str "urem"
-
-private def binOpJson? (j : Json) : Dec Lir.BinOp := do
-  match ← getStr j with
-  | "add" => pure .add | "sub" => pure .sub | "and" => pure .and | "or" => pure .or
-  | "xor" => pure .xor | "mul" => pure .mul | "shl" => pure .shl | "shr" => pure .shr
-  | "sar" => pure .sar | "rol" => pure .rol | "ror" => pure .ror | "udiv" => pure .udiv | "urem" => pure .urem
-  | s => throw s!"bad BinOp: {s}"
-
-private def ovfJson : Lir.Ovf → Json
-  | .addC => str "addC" | .subB => str "subB" | .mulOvf => str "mulOvf"
-
-private def ovfJson? (j : Json) : Dec Lir.Ovf := do
-  match ← getStr j with
-  | "addC" => pure .addC | "subB" => pure .subB | "mulOvf" => pure .mulOvf
-  | s => throw s!"bad Ovf: {s}"
-
-private def limbOpJson : Lir.LimbOp → Json
-  | .mulWide64 a b => arr [str "mw", argJson a, argJson b]
-  | .divWide64 hi lo d => arr [str "dw", argJson hi, argJson lo, argJson d]
-  | .addCarry64 a b c => arr [str "ac", argJson a, argJson b, argJson c]
-  | .subBorrow64 a b c => arr [str "sb", argJson a, argJson b, argJson c]
-  | .mulAddCarry64 a b acc c => arr [str "mac", argJson a, argJson b, argJson acc, argJson c]
-
-private def limbOpJson? (j : Json) : Dec Lir.LimbOp := do
-  match ← getArr j with
-  | [.str "mw", a, b] => return .mulWide64 (← argJson? a) (← argJson? b)
-  | [.str "dw", hi, lo, d] => return .divWide64 (← argJson? hi) (← argJson? lo) (← argJson? d)
-  | [.str "ac", a, b, c] => return .addCarry64 (← argJson? a) (← argJson? b) (← argJson? c)
-  | [.str "sb", a, b, c] => return .subBorrow64 (← argJson? a) (← argJson? b) (← argJson? c)
-  | [.str "mac", a, b, acc, c] =>
-    return .mulAddCarry64 (← argJson? a) (← argJson? b) (← argJson? acc) (← argJson? c)
-  | _ => throw s!"bad Lir.LimbOp: {j.compress}"
-
-private def rhsJson : Lir.Rhs → Json
-  | .arg a => arr [str "a", argJson a]
-  | .bin o w a b => arr [str "b", binOpJson o, widthJson w, argJson a, argJson b]
-  | .load w e m => arr [str "l", widthJson w, extJson e, addrJson m]
-  | .addr m => arr [str "m", addrJson m]
-  | .select c w a b t f =>
-    arr [str "s", condJson c, widthJson w, argJson a, argJson b, argJson t, argJson f]
-  | .test c w a b => arr [str "t", condJson c, widthJson w, argJson a, argJson b]
-  | .bsr64 a => arr [str "r", argJson a]
-
-private def rhsJson? (j : Json) : Dec Lir.Rhs := do
-  match ← getArr j with
-  | [.str "a", a] => .arg <$> argJson? a
-  | [.str "b", o, w, a, b] => return .bin (← binOpJson? o) (← widthJson? w) (← argJson? a) (← argJson? b)
-  | [.str "l", w, e, m] => return .load (← widthJson? w) (← extJson? e) (← addrJson? m)
-  | [.str "m", m] => .addr <$> addrJson? m
-  | [.str "s", c, w, a, b, t, f] =>
-    return .select (← condJson? c) (← widthJson? w) (← argJson? a) (← argJson? b) (← argJson? t) (← argJson? f)
-  | [.str "t", c, w, a, b] => return .test (← condJson? c) (← widthJson? w) (← argJson? a) (← argJson? b)
-  | [.str "r", a] => .bsr64 <$> argJson? a
-  | _ => throw s!"bad Lir.Rhs: {j.compress}"
-
-private def stmtJson : Lir.Stmt → Json
-  | .assign x r => arr [str "a", nat x, rhsJson r]
-  | .limb r1 r2 op => arr [str "l", nat r1, nat r2, limbOpJson op]
-  | .store w m a => arr [str "s", widthJson w, addrJson m, argJson a]
-  | .call rs f as => arr [str "c", arr (rs.map nat), nat f, arr (as.map argJson)]
-
-private def stmtJson? (j : Json) : Dec Lir.Stmt := do
-  match ← getArr j with
-  | [.str "a", x, r] => return .assign (← getNat x) (← rhsJson? r)
-  | [.str "l", r1, r2, op] => return .limb (← getNat r1) (← getNat r2) (← limbOpJson? op)
-  | [.str "s", w, m, a] => return .store (← widthJson? w) (← addrJson? m) (← argJson? a)
-  | [.str "c", rs, f, as] => return .call (← nats rs) (← getNat f) (← listOf argJson? as)
-  | _ => throw s!"bad Lir.Stmt: {j.compress}"
-
-private def edgeJson (e : Lir.Edge) : Json :=
-  arr [nat e.target, arr (e.args.map argJson)]
-
-private def edgeJson? (j : Json) : Dec Lir.Edge := do
-  match ← getArr j with
-  | [t, as] => return { target := ← getNat t, args := ← listOf argJson? as }
-  | _ => throw s!"bad Lir.Edge: {j.compress}"
-
-private def resourceJson : Sem.Resource → Json
-  | .heap => str "heap" | .stack => str "stack" | .natOverflow => str "natOverflow"
-
-private def resourceJson? (j : Json) : Dec Sem.Resource := do
-  match ← getStr j with
-  | "heap" => pure .heap | "stack" => pure .stack | "natOverflow" => pure .natOverflow
-  | s => throw s!"bad Resource: {s}"
-
-private def termJson : Lir.Term → Json
-  | .jump e => arr [str "j", edgeJson e]
-  | .br c w a b t f => arr [str "b", condJson c, widthJson w, argJson a, argJson b, edgeJson t, edgeJson f]
-  | .brOvf o x a b ok ovf => arr [str "o", ovfJson o, nat x, argJson a, argJson b, edgeJson ok, edgeJson ovf]
-  | .ret as => arr [str "r", arr (as.map argJson)]
-  | .tail f as => arr [str "t", nat f, arr (as.map argJson)]
-  | .fail r => arr [str "f", resourceJson r]
-  | .trap => str "x"
-
-private def termJson? : Json → Dec Lir.Term
-  | .str "x" => pure .trap
-  | j => do
-    match ← getArr j with
-    | [.str "j", e] => .jump <$> edgeJson? e
-    | [.str "b", c, w, a, b, t, f] =>
-      return .br (← condJson? c) (← widthJson? w) (← argJson? a) (← argJson? b) (← edgeJson? t) (← edgeJson? f)
-    | [.str "o", o, x, a, b, ok, ovf] =>
-      return .brOvf (← ovfJson? o) (← getNat x) (← argJson? a) (← argJson? b) (← edgeJson? ok) (← edgeJson? ovf)
-    | [.str "r", as] => .ret <$> listOf argJson? as
-    | [.str "t", f, as] => return .tail (← getNat f) (← listOf argJson? as)
-    | [.str "f", r] => .fail <$> resourceJson? r
-    | _ => throw s!"bad Lir.Term: {j.compress}"
-
-private def blockJson (b : Lir.Block) : Json :=
-  arr [arr (b.params.map nat), arr (b.body.toList.map stmtJson), termJson b.term, Json.bool b.cold]
-
-private def blockJson? (j : Json) : Dec Lir.Block := do
-  match ← getArr j with
-  | [ps, body, term, cold] =>
-    return { params := ← nats ps
-             body := (← listOf stmtJson? body).toArray
-             term := ← termJson? term
-             cold := ← getBool cold }
-  | _ => throw s!"bad Lir.Block: {j.compress}"
-
-private def convJson : Lir.Conv → Json
-  | .internal => str "i"
-  | .sysvExport sym => arr [str "e", str sym]
-
-private def convJson? : Json → Dec Lir.Conv
-  | .str "i" => pure .internal
-  | j => do
-    match ← getArr j with
-    | [.str "e", .str sym] => pure (.sysvExport sym)
-    | _ => throw s!"bad Lir.Conv: {j.compress}"
-
-private def funcJson (f : Lir.Func) : Json :=
-  arr [str f.name, arr (f.params.map nat), nat f.results, arr (f.blocks.toList.map blockJson), convJson f.conv]
-
-private def funcJson? (j : Json) : Dec Lir.Func := do
-  match ← getArr j with
-  | [name, ps, res, bs, conv] =>
-    return { name := ← getStr name
-             params := ← nats ps
-             results := ← getNat res
-             blocks := (← listOf blockJson? bs).toArray
-             conv := ← convJson? conv }
-  | _ => throw s!"bad Lir.Func: {j.compress}"
+/-! ### `Lir.Program` & `Lir.Opt.ProgPlan` JSON (reusing `OptReplay.Codec`) -/
 
 def lirProgramJson (p : Lir.Program) : Json :=
-  arr [arr (p.funcs.toList.map funcJson), nat p.main]
+  OptReplay.OptJson.programJson p
 
-def lirProgramJson? (j : Json) : Dec Lir.Program := do
-  match ← getArr j with
-  | [fs, m] => return { funcs := (← listOf funcJson? fs).toArray, main := ← getNat m }
-  | _ => throw s!"bad Lir.Program: {j.compress}"
+def lirProgramJson? (j : Json) : Dec Lir.Program :=
+  OptReplay.OptJson.program? j
+
+def progPlanJson (p : Lir.Opt.ProgPlan) : Json :=
+  OptReplay.OptJson.progPlanJson p
+
+def progPlanJson? (j : Json) : Dec Lir.Opt.ProgPlan :=
+  OptReplay.OptJson.progPlan? j
 
 /-! ### `CompiledBigNatLib` JSON -/
 
@@ -634,7 +407,7 @@ private def slowPathOpJson? (j : Json) : Dec BigNat.Bootstrap.SlowPathOp := do
 
 def compiledLibJson (lib : Rt.BigNat.CompiledBigNatLib) : Json :=
   Json.mkObj [
-    ("funcs", arr (lib.funcs.map funcJson)),
+    ("funcs", arr (lib.funcs.map OptReplay.OptJson.funcJson)),
     ("entries", arr (lib.entries.map fun (op, fid) => arr [slowPathOpJson op, nat fid])),
     ("smallTag", nat lib.smallTag),
     ("bigTag", nat lib.bigTag),
@@ -645,7 +418,7 @@ def compiledLibJson (lib : Rt.BigNat.CompiledBigNatLib) : Json :=
     ("boolTrueTag", nat lib.boolTrueTag)]
 
 def compiledLibJson? (j : Json) : Dec Rt.BigNat.CompiledBigNatLib := do
-  let funcs ← listOf funcJson? (← field j "funcs")
+  let funcs ← listOf OptReplay.OptJson.func? (← field j "funcs")
   let entries ← listOf (pair slowPathOpJson? getNat) (← field j "entries")
   let smallTag ← getNat (← field j "smallTag")
   let bigTag ← getNat (← field j "bigTag")
@@ -670,138 +443,6 @@ def compiledLibFileJson? (j : Json) : Dec Rt.BigNat.CompiledBigNatLib := do
   unless fmt == compiledLibFormatTag do
     throw s!"bignat.lib: unsupported format {fmt}"
   compiledLibJson? (← field j "lib")
-
-/-! ### `Lir.Opt.ProgPlan` JSON -/
-
-private def symExprJson : Lir.Opt.SymExpr → Json
-  | .reg x => arr [str "r", nat x]
-  | .imm w => arr [str "i", wordJson w]
-  | .ctx => str "c"
-  | .bin o w a b => arr [str "b", binOpJson o, widthJson w, symExprJson a, symExprJson b]
-  | .select c w a b t f =>
-    arr [str "s", condJson c, widthJson w, symExprJson a, symExprJson b, symExprJson t, symExprJson f]
-  | .test c w a b => arr [str "t", condJson c, widthJson w, symExprJson a, symExprJson b]
-  | .bsr64 a => arr [str "g", symExprJson a]
-  | .mulHi a b => arr [str "mh", symExprJson a, symExprJson b]
-  | .divQ hi lo d => arr [str "dq", symExprJson hi, symExprJson lo, symExprJson d]
-  | .divR hi lo d => arr [str "dr", symExprJson hi, symExprJson lo, symExprJson d]
-  | .addCLo a b c => arr [str "al", symExprJson a, symExprJson b, symExprJson c]
-  | .addCHi a b c => arr [str "ah", symExprJson a, symExprJson b, symExprJson c]
-  | .subBLo a b c => arr [str "sl", symExprJson a, symExprJson b, symExprJson c]
-  | .subBHi a b c => arr [str "sh", symExprJson a, symExprJson b, symExprJson c]
-  | .load snap w e a => arr [str "l", nat snap, widthJson w, extJson e, symExprJson a]
-
-private def symExprJson? : Nat → Json → Dec Lir.Opt.SymExpr
-  | 0, _ => throw "SymExpr nesting exceeds limit"
-  | _ + 1, .str "c" => pure .ctx
-  | fuel + 1, j => do
-    match ← getArr j with
-    | [.str "r", x] => .reg <$> getNat x
-    | [.str "i", w] => .imm <$> wordJson? w
-    | [.str "b", o, w, a, b] =>
-      return .bin (← binOpJson? o) (← widthJson? w) (← symExprJson? fuel a) (← symExprJson? fuel b)
-    | [.str "s", c, w, a, b, t, f] =>
-      return .select (← condJson? c) (← widthJson? w) (← symExprJson? fuel a) (← symExprJson? fuel b)
-        (← symExprJson? fuel t) (← symExprJson? fuel f)
-    | [.str "t", c, w, a, b] =>
-      return .test (← condJson? c) (← widthJson? w) (← symExprJson? fuel a) (← symExprJson? fuel b)
-    | [.str "g", a] => .bsr64 <$> symExprJson? fuel a
-    | [.str "mh", a, b] => return .mulHi (← symExprJson? fuel a) (← symExprJson? fuel b)
-    | [.str "dq", hi, lo, d] =>
-      return .divQ (← symExprJson? fuel hi) (← symExprJson? fuel lo) (← symExprJson? fuel d)
-    | [.str "dr", hi, lo, d] =>
-      return .divR (← symExprJson? fuel hi) (← symExprJson? fuel lo) (← symExprJson? fuel d)
-    | [.str "al", a, b, c] =>
-      return .addCLo (← symExprJson? fuel a) (← symExprJson? fuel b) (← symExprJson? fuel c)
-    | [.str "ah", a, b, c] =>
-      return .addCHi (← symExprJson? fuel a) (← symExprJson? fuel b) (← symExprJson? fuel c)
-    | [.str "sl", a, b, c] =>
-      return .subBLo (← symExprJson? fuel a) (← symExprJson? fuel b) (← symExprJson? fuel c)
-    | [.str "sh", a, b, c] =>
-      return .subBHi (← symExprJson? fuel a) (← symExprJson? fuel b) (← symExprJson? fuel c)
-    | [.str "l", snap, w, e, a] =>
-      return .load (← getNat snap) (← widthJson? w) (← extJson? e) (← symExprJson? fuel a)
-    | _ => throw s!"bad SymExpr: {j.compress}"
-
-private def pfactJson (f : Lir.Opt.PFact) : Json :=
-  arr [condJson f.cond, widthJson f.width, symExprJson f.lhs, symExprJson f.rhs, Json.bool f.result]
-
-private def pfactJson? (j : Json) : Dec Lir.Opt.PFact := do
-  match ← getArr j with
-  | [c, w, l, r, res] =>
-    return { cond := ← condJson? c
-             width := ← widthJson? w
-             lhs := ← symExprJson? maxDecodeDepth l
-             rhs := ← symExprJson? maxDecodeDepth r
-             result := ← getBool res }
-  | _ => throw s!"bad PFact: {j.compress}"
-
-private def memFactJson (m : Lir.Opt.MemFact) : Json :=
-  arr [widthJson m.width, symExprJson m.addr, symExprJson m.val]
-
-private def memFactJson? (j : Json) : Dec Lir.Opt.MemFact := do
-  match ← getArr j with
-  | [w, addr, val] =>
-    return { width := ← widthJson? w
-             addr := ← symExprJson? maxDecodeDepth addr
-             val := ← symExprJson? maxDecodeDepth val }
-  | _ => throw s!"bad MemFact: {j.compress}"
-
-private def blockInvJson (inv : Lir.Opt.BlockInv) : Json :=
-  let base :=
-    [arr (inv.srcDef.map nat),
-     arr (inv.tgtOf.map fun (y, e) => arr [nat y, symExprJson e]),
-     arr (inv.srcEq.map fun (x, e) => arr [nat x, symExprJson e]),
-     arr (inv.facts.map pfactJson)]
-  arr (if inv.memEq.isEmpty then base else base ++ [arr (inv.memEq.map memFactJson)])
-
-private def blockInvJson? (j : Json) : Dec Lir.Opt.BlockInv := do
-  match ← getArr j with
-  | [sd, to_, se, fs] =>
-    return { srcDef := ← nats sd
-             tgtOf := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) to_
-             srcEq := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) se
-             facts := ← listOf pfactJson? fs
-             memEq := [] }
-  | [sd, to_, se, fs, me] =>
-    return { srcDef := ← nats sd
-             tgtOf := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) to_
-             srcEq := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) se
-             facts := ← listOf pfactJson? fs
-             memEq := ← listOf memFactJson? me }
-  | _ => throw s!"bad BlockInv: {j.compress}"
-
-private def blockPlanJson (bp : Lir.Opt.BlockPlan) : Json :=
-  arr [nat bp.target, blockInvJson bp.entryInv, arr (bp.afterCalls.map blockInvJson)]
-
-private def blockPlanJson? (j : Json) : Dec Lir.Opt.BlockPlan := do
-  match ← getArr j with
-  | [t, ei, ac] =>
-    return { target := ← getNat t
-             entryInv := ← blockInvJson? ei
-             afterCalls := ← listOf blockInvJson? ac }
-  | _ => throw s!"bad BlockPlan: {j.compress}"
-
-private def funcPlanJson (fp : Lir.Opt.FuncPlan) : Json :=
-  let blocksJ := arr (fp.blocks.toList.map (optJson blockPlanJson))
-  if fp.extra.isEmpty then blocksJ
-  else
-    let extraJ := arr (fp.extra.map fun (lbl, bp) => arr [nat lbl, blockPlanJson bp])
-    arr [str "v2", blocksJ, extraJ]
-
-private def funcPlanJson? (j : Json) : Dec Lir.Opt.FuncPlan := do
-  match ← getArr j with
-  | [.str "v2", blocksJ, extraJ] =>
-    return { blocks := (← listOf (optJson? blockPlanJson?) blocksJ).toArray
-             extra := ← listOf (pair getNat blockPlanJson?) extraJ }
-  | _ =>
-    return { blocks := (← listOf (optJson? blockPlanJson?) j).toArray }
-
-def progPlanJson (p : Lir.Opt.ProgPlan) : Json :=
-  arr (p.funcs.toList.map (optJson funcPlanJson))
-
-def progPlanJson? (j : Json) : Dec Lir.Opt.ProgPlan := do
-  return { funcs := (← listOf (optJson? funcPlanJson?) j).toArray }
 
 /-! ### Top-level `BigNatReplayCert` JSON (`"ixcc/bignat-cert/1"`) -/
 

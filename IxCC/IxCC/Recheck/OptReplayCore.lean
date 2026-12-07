@@ -918,109 +918,11 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   pure { cert, text, read, front, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC certified `--opt` certificate from an already-produced `ProducedFir`
-(unified 12/12 array-aware dispatch). -/
+(unified 12/12 array-aware dispatch, sharing `RcReplay.withPlainRcProposal`). -/
 def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan : Bool := true) :
-    Except Err ProducedOptRc := do
-  (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-  unless Own.Plain.contractProgramDomain front.fir && Own.Plain.checkBoolPins front.fir do
-    throw { stage := .cert, code := "own.plain",
-            message := "own.cert.check: ownership proposal or source domain refused" }
-  let enriched := front.enrichedFir
-  if front.fir.hasArrPrim then
-    let (arrBodies, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArr enriched
-    let fullOwn : Own.Plain.Program :=
-      { source := enriched, bodies := arrBodies, borrows := arrBorrows, uniqs := arrUniqs }
-    let fullAttempt : Except Err ProducedOptRc := do
-      (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork arrBodies).mapError fun message =>
-        { stage := .cert, code := "own.plain", message }
-      let ownJson := Own.Plain.Certificate.encodeFull front.fir arrBodies arrBorrows arrUniqs
-      RcReplay.checkOwnJsonLimits ownJson
-      finishPlainRcOptWith cfg front fullOwn (some ownJson) withPlan
-    match fullAttempt with
-    | .ok p => pure p
-    | .error _ =>
-      let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArr enriched
-      let borrowOwn : Own.Plain.Program := { source := enriched, bodies := bBodies, borrows := bBorrows }
-      let borrowAttempt : Except Err ProducedOptRc := do
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork bBodies).mapError fun message =>
-          { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encodeWith bBodies bBorrows
-        RcReplay.checkOwnJsonLimits ownJson
-        finishPlainRcOptWith cfg front borrowOwn (some ownJson) withPlan
-      match borrowAttempt with
-      | .ok p => pure p
-      | .error _ =>
-        (Own.Plain.writtenHonouredE enriched .leaf .leaf).mapError fun message =>
-          { stage := .cert, code := "assert.contract.written", message }
-        let bodies := RcReplay.ArrLive.placeArrMap front.fir
-        let arrOwn : Own.Plain.Program := { source := enriched, bodies }
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork bodies).mapError fun message =>
-          { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encode bodies
-        RcReplay.checkOwnJsonLimits ownJson
-        finishPlainRcOptWith cfg front arrOwn (some ownJson) withPlan
-  else
-  let (deepBodies, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep enriched
-  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull enriched
-  let needDeep := front.hasNoRc || !Own.Plain.writtenHonoured enriched fbipBorrows fbipUniqs
-  let deepAttempt : Except Err ProducedOptRc := do
-    unless needDeep || RcReplay.preferDeepOverFull deepBodies fbipBodies do
-      throw { stage := .cert, code := "own.plain",
-              message := "deep-unique FBIP did not improve static RC cost over standard FBIP" }
-    let deepOwn : Own.Plain.Program :=
-      { source := enriched, bodies := deepBodies, borrows := deepBorrows, uniqs := deepUniqs }
-    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork deepOwn.bodies).mapError fun message =>
-      { stage := .cert, code := "own.plain", message }
-    let ownJson := Own.Plain.Certificate.encodeFull front.fir deepOwn.bodies deepOwn.borrows deepOwn.uniqs
-    RcReplay.checkOwnJsonLimits ownJson
-    finishPlainRcOptWith cfg front deepOwn (some ownJson) withPlan
-  match deepAttempt with
-  | .ok p => pure p
-  | .error _ =>
-  let fbipOwn : Own.Plain.Program :=
-    { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
-  let fbipAttempt : Except Err ProducedOptRc := do
-    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork fbipOwn.bodies).mapError fun message =>
-      { stage := .cert, code := "own.plain", message }
-    let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
-    RcReplay.checkOwnJsonLimits ownJson
-    finishPlainRcOptWith cfg front fbipOwn (some ownJson) withPlan
-  match fbipAttempt with
-  | .ok p => pure p
-  | .error _ =>
-    let (borrowBodies, borrows) := Own.Plain.Live.liveMapWith enriched
-    let borrowOwn : Own.Plain.Program := { source := enriched, bodies := borrowBodies, borrows }
-    let borrowAttempt : Except Err ProducedOptRc := do
-      (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork borrowOwn.bodies).mapError fun message =>
-        { stage := .cert, code := "own.plain", message }
-      let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
-      RcReplay.checkOwnJsonLimits ownJson
-      finishPlainRcOptWith cfg front borrowOwn (some ownJson) withPlan
-    match borrowAttempt with
-    | .ok p => pure p
-    | .error _ =>
-      let liveOwn : Own.Plain.Program :=
-        { source := enriched, bodies := Own.Plain.Live.liveMap enriched }
-      let liveAttempt : Except Err ProducedOptRc := do
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork liveOwn.bodies).mapError fun message =>
-          { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
-        RcReplay.checkOwnJsonLimits ownJson
-        finishPlainRcOptWith cfg front liveOwn (some ownJson) withPlan
-      match liveAttempt with
-      | .ok p => pure p
-      | .error _ =>
-        (Own.Plain.writtenHonouredE enriched .leaf .leaf).mapError fun message =>
-          { stage := .cert, code := "assert.contract.written", message }
-        let canonicalOwn : Own.Plain.Program :=
-          { source := enriched
-            bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork canonicalOwn.bodies).mapError fun message =>
-          { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
-        RcReplay.checkOwnJsonLimits ownJson
-        finishPlainRcOptWith cfg front canonicalOwn (some ownJson) withPlan
+    Except Err ProducedOptRc :=
+  RcReplay.withPlainRcProposal front fun own ownJson =>
+    finishPlainRcOptWith cfg front own (some ownJson) withPlan
 
 /-- Untrusted producer for plain-RC certified `--opt` replay, returning the read-back
 certificate text, front-end witness, and allocation outcomes. -/
