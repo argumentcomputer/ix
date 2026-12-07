@@ -181,26 +181,26 @@ theorem JRw.get : ∀ {J J' : List JClo}, JRw P Q J J' → ∀ (j : Nat),
 
 section
 
-variable {n : Nat} (hK : Q.known = P.known) (hlowF : ∀ m < n, Rel.FundAt P Q (R4 P Q) m)
-  (hlow : ∀ m < n, RwFund P Q m) (happ : Rel.AppSim P Q (R4 P Q) n) (hcall : Rel.CallSim P Q (R4 P Q) n)
-  (hglob : Rel.GlobSim P Q (R4 P Q) n) (hspec : ∀ D : Site, D.Ok P Q → SpecSim P Q n D)
-include hK hlowF hlow happ hcall hglob hspec
+variable {n : Nat}
 
 mutual
 
-theorem rw_exp : ∀ {defs : Src.NatMap Def} {d : Nat} {e e' : Exp}, RwE P Q defs d e e' →
+theorem rw_exp (hK : Q.known = P.known) (hlowF : ∀ m < n, Rel.FundAt P Q (R4 P Q) m)
+    (hlow : ∀ m < n, RwFund P Q m) (happ : Rel.AppSim P Q (R4 P Q) n) (hcall : Rel.CallSim P Q (R4 P Q) n)
+    (hglob : Rel.GlobSim P Q (R4 P Q) n) (hspec : ∀ D : Site, D.Ok P Q → SpecSim P Q n D) :
+    ∀ {defs : Src.NatMap Def} {d : Nat} {e e' : Exp}, RwE P Q defs d e e' →
     ∀ {ρ ρ' : List Val} {J J' : List JClo}, d = ρ.length → DefsOk P defs ρ → Pw (R4 P Q) ρ ρ' →
     JRw P Q J J' → SimUpTo (R4 P Q) n (fun k => eval P k ρ J e) (fun k => eval Q k ρ' J' e')
   | _, _, _, _, .bind hb hdf hbody, ρ, ρ', J, J', hd, hD, hρ, hJ => by
     subst hd
     refine (SimUpTo.bind' (evalBind_mono Q ρ' _) (fun w => eval_mono Q (w :: ρ') J' _)
-      (rw_bind hb rfl hD hρ) fun v w hvw hk => by
+      (rw_bind hK hlowF hlow happ hcall hglob hspec hb rfl hD hρ) fun v w hvw hk => by
         obtain ⟨k, -, hv⟩ := hk
-        exact rw_exp hbody (by simp) (hD.insert (hdf ρ k v hD rfl hv)) (.cons hvw hρ) hJ).congr
+        exact rw_exp hK hlowF hlow happ hcall hglob hspec hbody (by simp) (hD.insert (hdf ρ k v hD rfl hv)) (.cons hvw hρ) hJ).congr
       (fun k => eval_bind P k ρ J _ _ _) (fun k => eval_bind Q k ρ' J' _ _ _)
   | _, _, _, _, .join hjb hbody, ρ, ρ', J, J', hd, hD, hρ, hJ => by
     subst hd
-    exact Rel.compat_join (rw_exp hbody rfl hD hρ
+    exact Rel.compat_join (rw_exp hK hlowF hlow happ hcall hglob hspec hbody rfl hD hρ
       (.cons (WalkProof.of_pw hρ) hJ ⟨_, hjb, fun _ _ => hD.blank _ _⟩ hJ))
   | _, _, _, _, .case (x := x) halts hdflt, ρ, ρ', J, J', hd, hD, hρ, hJ => by
     refine SimUpTo.congr ?_ (fun k => eval_case P k ρ J x _ _) (fun k => eval_case Q k ρ' J' x _ _)
@@ -211,7 +211,7 @@ theorem rw_exp : ∀ {defs : Src.NatMap Def} {d : Nat} {e e' : Exp}, RwE P Q def
       rcases Rel.asCtor_rel WalkProof.structural.toBase P.known hvw with h3 | ⟨c, fs, fs', h3, h4, hfs⟩
       · rw [h3]; exact SimUpTo.stuck _
       · rw [h3, h4]
-        exact rw_alts halts hd hD hρ hJ c hfs (rw_opt hdflt hd hD hρ hJ c hfs)
+        exact rw_alts hK hlowF hlow happ hcall hglob hspec halts hd hD hρ hJ c hfs (rw_opt hK hlowF hlow happ hcall hglob hspec hdflt hd hD hρ hJ c hfs)
   | _, _, _, _, .tick hE, ρ, ρ', J, J', hd, hD, hρ, hJ => by
     subst hd
     exact Rel.compat_tick fun m hm => hlow m (by omega) hE hD hρ hJ
@@ -239,7 +239,10 @@ theorem rw_exp : ∀ {defs : Src.NatMap Def} {d : Nat} {e e' : Exp}, RwE P Q def
   | _, _, _, _, .ret (a := a), ρ, ρ', J, J', _, _, hρ, _ => Rel.compat_ret WalkProof.structural.toBase hρ a
   | _, _, _, _, .trap, _, _, _, _, _, _, _, _ => Rel.compat_trap
 
-theorem rw_bind : ∀ {defs : Src.NatMap Def} {d : Nat} {b b' : Bind}, RwB P Q defs d b b' →
+theorem rw_bind (hK : Q.known = P.known) (hlowF : ∀ m < n, Rel.FundAt P Q (R4 P Q) m)
+    (_ : ∀ m < n, RwFund P Q m) (happ : Rel.AppSim P Q (R4 P Q) n) (hcall : Rel.CallSim P Q (R4 P Q) n)
+    (hglob : Rel.GlobSim P Q (R4 P Q) n) (hspec : ∀ D : Site, D.Ok P Q → SpecSim P Q n D) :
+    ∀ {defs : Src.NatMap Def} {d : Nat} {b b' : Bind}, RwB P Q defs d b b' →
     ∀ {ρ ρ' : List Val}, d = ρ.length → DefsOk P defs ρ → Pw (R4 P Q) ρ ρ' →
     SimUpTo (R4 P Q) n (fun k => evalBind P k ρ b) (fun k => evalBind Q k ρ' b')
   | _, _, _, _, .same (b := b), ρ, ρ', _, _, hρ =>
@@ -256,7 +259,10 @@ theorem rw_bind : ∀ {defs : Src.NatMap Def} {d : Nat} {b b' : Bind}, RwB P Q d
     subst hd
     exact site_sim hspec hs hD hρ
 
-theorem rw_alts : ∀ {defs : Src.NatMap Def} {d : Nat} {alts alts' : List Alt}, RwAlts P Q defs d alts alts' →
+theorem rw_alts (hK : Q.known = P.known) (hlowF : ∀ m < n, Rel.FundAt P Q (R4 P Q) m)
+    (hlow : ∀ m < n, RwFund P Q m) (happ : Rel.AppSim P Q (R4 P Q) n) (hcall : Rel.CallSim P Q (R4 P Q) n)
+    (hglob : Rel.GlobSim P Q (R4 P Q) n) (hspec : ∀ D : Site, D.Ok P Q → SpecSim P Q n D) :
+    ∀ {defs : Src.NatMap Def} {d : Nat} {alts alts' : List Alt}, RwAlts P Q defs d alts alts' →
     ∀ {ρ ρ' : List Val} {J J' : List JClo}, d = ρ.length → DefsOk P defs ρ → Pw (R4 P Q) ρ ρ' →
     JRw P Q J J' → ∀ (c : Key.CtorKey) {fs fs' : List Val}, Pw (R4 P Q) fs fs' →
     ∀ {dflt dflt' : Option Exp},
@@ -273,25 +279,31 @@ theorem rw_alts : ∀ {defs : Src.NatMap Def} {d : Nat} {alts alts' : List Alt},
       subst hd
       have hE : RwE P Q (blankDefs defs ρ.length m) (fs.reverse ++ ρ).length b b' := by
         rw [show (fs.reverse ++ ρ).length = ρ.length + m by simp [hsel.2]; omega]; exact hb
-      exact (rw_exp hE rfl (hD.blank _ _) (hfs.reverse.append hρ) hJ).congr (fun _ => if_pos hsel)
-        (fun _ => if_pos hsel')
+      exact (rw_exp hK hlowF hlow happ hcall hglob hspec hE rfl (hD.blank _ _) (hfs.reverse.append hρ) hJ).congr (fun _ => ite_eq_left hsel)
+        (fun _ => ite_eq_left hsel')
     · have hsel' : ¬ (key = c ∧ m = fs'.length) := by rw [hl]; exact hsel
-      exact (rw_alts hrest hd hD hρ hJ c hfs hdf).congr (fun _ => if_neg hsel) (fun _ => if_neg hsel')
+      exact (rw_alts hK hlowF hlow happ hcall hglob hspec hrest hd hD hρ hJ c hfs hdf).congr (fun _ => ite_eq_right hsel) (fun _ => ite_eq_right hsel')
 
-theorem rw_opt : ∀ {defs : Src.NatMap Def} {d : Nat} {dflt dflt' : Option Exp}, RwOpt P Q defs d dflt dflt' →
+theorem rw_opt (hK : Q.known = P.known) (hlowF : ∀ m < n, Rel.FundAt P Q (R4 P Q) m)
+    (hlow : ∀ m < n, RwFund P Q m) (happ : Rel.AppSim P Q (R4 P Q) n) (hcall : Rel.CallSim P Q (R4 P Q) n)
+    (hglob : Rel.GlobSim P Q (R4 P Q) n) (hspec : ∀ D : Site, D.Ok P Q → SpecSim P Q n D) :
+    ∀ {defs : Src.NatMap Def} {d : Nat} {dflt dflt' : Option Exp}, RwOpt P Q defs d dflt dflt' →
     ∀ {ρ ρ' : List Val} {J J' : List JClo}, d = ρ.length → DefsOk P defs ρ → Pw (R4 P Q) ρ ρ' →
     JRw P Q J J' → ∀ (c : Key.CtorKey) {fs fs' : List Val}, Pw (R4 P Q) fs fs' →
     SimUpTo (R4 P Q) n (fun k => evalAlts P k ρ J c fs [] dflt) (fun k => evalAlts Q k ρ' J' c fs' [] dflt')
   | _, _, _, _, .none, ρ, ρ', J, J', _, _, _, _, c, fs, fs', _ =>
     (SimUpTo.stuck _).congr (fun k => by rw [evalAlts_nil]) (fun k => by rw [evalAlts_nil])
   | _, _, _, _, .some hE, ρ, ρ', J, J', hd, hD, hρ, hJ, c, fs, fs', _ =>
-    (rw_exp hE hd hD hρ hJ).congr (fun k => by rw [evalAlts_nil]) (fun k => by rw [evalAlts_nil])
+    (rw_exp hK hlowF hlow happ hcall hglob hspec hE hd hD hρ hJ).congr (fun k => by rw [evalAlts_nil]) (fun k => by rw [evalAlts_nil])
 
 end
 
 /-- Rewritten code simulates at bound `n`, from the interface at `n`, the
 fundamental lemma and the rewritten code's simulation below `n`. -/
-theorem rw_step : RwFund P Q n := fun _ _ _ _ _ _ _ hE hD hρ hJ =>
+theorem rw_step (hK : Q.known = P.known) (hlowF : ∀ m < n, Rel.FundAt P Q (R4 P Q) m)
+    (hlow : ∀ m < n, RwFund P Q m) (happ : Rel.AppSim P Q (R4 P Q) n) (hcall : Rel.CallSim P Q (R4 P Q) n)
+    (hglob : Rel.GlobSim P Q (R4 P Q) n) (hspec : ∀ D : Site, D.Ok P Q → SpecSim P Q n D) : RwFund P Q n :=
+  fun _ _ _ _ _ _ _ hE hD hρ hJ =>
   rw_exp hK hlowF hlow happ hcall hglob hspec hE rfl hD hρ hJ
 
 end

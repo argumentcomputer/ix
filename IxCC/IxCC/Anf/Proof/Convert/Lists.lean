@@ -111,7 +111,7 @@ theorem convArgs_step (ih : S.ConvAt n fuel) {cx : Cx} {args : List (Lam.Term ×
           simp only [List.mapM_cons, Option.bind_eq_bind, hv, Option.bind_some, hws, Option.pure_def]
         · refine .cons ?_ hss
           have hm : tele.getD i .strict = .name := by simpa [expected] using hexp
-          simp only [expKind, hm, if_true]
+          simp only [expKind, hm, ite_true]
           exact .name hth
 
 end Setting

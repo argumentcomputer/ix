@@ -190,7 +190,7 @@ theorem app_sim (n : Nat) (hb : ∀ m < n, BodySim L Q A G m) : ∀ len : Nat,
             (.clos ((ss₀ ++ ss).reverse ++ ρ0) (lamsWith (ps.drop ((ss₀ ++ ss).length + 1)) body))
             (.clos ρt ps.length bt (got ++ ws)) := by
           unfold Res
-          rw [if_pos (by omega)]
+          rw [ite_eq_left (by omega)]
           refine .mk hnl hma (by simp; omega) henv
             ((hss0.extend hargs (by omega)).of_take) hconv htm (by simp) rfl rfl
         refine (SimUpTo.later fun m _ => SimUpTo.ok hres).congr (fun k => ?_) (fun k => ?_)
@@ -225,7 +225,7 @@ theorem app_sim (n : Nat) (hb : ∀ m < n, BodySim L Q A G m) : ∀ len : Nat,
           intro v v' hv
           have hres : ∀ {x : Lam.Val} {y : Val}, VR A G x y →
               Res A G tk (ss₀.length + ss.length) x y := fun hxy => by
-            unfold Res; rw [if_neg (by omega)]; exact hxy
+            unfold Res; rw [ite_eq_right (by omega)]; exact hxy
           by_cases hnil : ss.drop r = []
           · have hwnil : ws.drop r = [] := by
               rw [List.drop_eq_nil_iff] at hnil ⊢; omega

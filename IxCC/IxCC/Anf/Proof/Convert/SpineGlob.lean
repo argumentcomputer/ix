@@ -37,7 +37,7 @@ theorem call_source (k : Nat) (hk : 1 ≤ k) (ρ : Lam.Env) {ps : List (Mode × 
     Result.bind_assoc, lamArgs_bind]
   refine lamArgs_congr_len S.L k ρ _ fun ss hss => ?_
   rw [applyAll_tele S.L k body ps [] ss (by simp at hss; omega)]
-  simp only [List.append_nil, Result.bind_assoc]
+  simp only [List.append_nil]
 
 /-- Applying a closure at clock zero after a pure first argument times out. -/
 theorem applyArgs_zero_pure {ks : List Kind} {vars : List VarInfo} {ρ : Lam.Env} {ρt : List Val}
@@ -100,7 +100,7 @@ theorem spine_fun (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A S.
       (by simp) (by simp)
   by_cases hle : ps'.length + 1 ≤ args.length
   · -- a call: the arguments, then the call, then the rest in groups
-    rw [if_pos hle] at h
+    rw [ite_eq_left hle] at h
     obtain ⟨e0, he0, rfl⟩ := except_map_ok h
     obtain ⟨hargs₁, hargs₂⟩ := argsOk_append (S := S) (args.take (ps'.length + 1))
       (args.drop (ps'.length + 1)) (by rwa [List.take_append_drop])
@@ -109,12 +109,12 @@ theorem spine_fun (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A S.
           (applyArgs S.L k ρ r (args.drop (ps'.length + 1))).bind (SK · k)) ?_ hargs₁
     · cases himp : (args.take (ps'.length + 1)).all (pureArg cx.vars)
       · -- an impure argument: a leading tick
-        simp only [himp, Bool.not_false, if_true]
+        simp only [Bool.not_false, ite_true]
         refine (SimUpTo.tickConst (eval_mono S.Q ρ' J' e0) hD fun k hk => ?_).congr
           (fun k => by rw [hevalL]) (fun k => eval_tick S.Q k ρ' J' e0)
         exact call_source k hk ρ (by simpa using hle) SK
       · -- pure arguments: Lam's charge at the global is Anf's at the call
-        simp only [himp, Bool.not_true, Bool.false_eq_true, if_false]
+        simp only [Bool.not_true, Bool.false_eq_true, ite_false]
         refine hD.congr (fun k => ?_) (fun _ => rfl)
         cases k with
         | zero =>
@@ -167,7 +167,7 @@ theorem spine_fun (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A S.
             rw [← hrest, List.length_drop]; omega
           omega
   · -- a partial application: the closure, then the arguments in groups
-    rw [if_neg hle] at h
+    rw [ite_eq_right hle] at h
     obtain ⟨e0, he0, rfl⟩ := except_map_ok h
     rw [emit] at he0
     obtain ⟨e3, he3, he0⟩ := Lam.ModesOk.bind_ok he0
@@ -182,10 +182,10 @@ theorem spine_fun (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A S.
     obtain ⟨a1, rest1, rfl⟩ := List.exists_cons_of_ne_nil hne
     cases himp : pureArg cx.vars a1
     · -- an impure first argument: a leading tick
-      simp only [himp, Bool.not_false, if_true]
+      simp only [himp, Bool.not_false, ite_true]
       refine (SimUpTo.tickConst (eval_mono S.Q _ J' e3) hG fun k _ => rfl).congr
         (fun k => by rw [hevalL]) (fun k => by rw [eval_tick, later_congr k hT])
-    · simp only [himp, Bool.not_true, Bool.false_eq_true, if_false]
+    · simp only [himp, Bool.not_true, Bool.false_eq_true, ite_false]
       refine hG.congr (fun k => ?_) hT
       cases k with
       | zero => rw [hevalL, later_zero, applyArgs_zero_pure henv himp]; rfl

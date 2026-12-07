@@ -42,7 +42,7 @@ theorem applyN_under (k : Nat) {ρt : List Val} {n : Nat} {bt : Exp} {got ws : L
   | zero => rfl
   | succ k =>
     simp only [later_succ]
-    rw [if_pos (by omega), if_pos hlt]
+    rw [ite_eq_left (by omega), ite_eq_left hlt]
 
 theorem applyN_enter (k : Nat) {ρt : List Val} {n : Nat} {bt : Exp} {got ws : List Val}
     (hgot : got.length < n) (hge : n ≤ got.length + ws.length) :
@@ -57,7 +57,7 @@ theorem applyN_enter (k : Nat) {ρt : List Val} {n : Nat} {bt : Exp} {got ws : L
     | zero => rfl
     | succ k =>
       simp only [later_succ]
-      rw [if_pos hgot, if_neg (by omega)]
+      rw [ite_eq_left hgot, ite_eq_right (by omega)]
       rfl
 
 theorem applyN_not_clos' (k : Nat) (f : Val) (ws : List Val) (hws : ws ≠ [])
@@ -155,7 +155,7 @@ theorem EnvR.push {k0 : List Kind} {vars0 : List VarInfo} {ρ0 : Lam.Env} {ρt :
     · exact h
     · rw [List.getElem?_eq_none h] at hw; cases hw
   simp only [Opd.val, List.length_append, List.length_reverse]
-  rw [if_pos (by omega), List.getElem?_append_left (by simp; omega), List.getElem?_reverse (by omega)]
+  rw [ite_eq_left (by omega), List.getElem?_append_left (by simp; omega), List.getElem?_reverse (by omega)]
   rw [show ws.length - 1 - (ws.length + ρt.length - 1 - (ρt.length + 0 + i)) = i by omega]
   exact hw
 

@@ -82,7 +82,7 @@ theorem get?_foldl_insert_not : ∀ (es : List (GlobalId × GDef)) (M : Src.NatM
   | [], _, _, _ => rfl
   | e :: es, M, k, h => by
     simp only [List.map_cons, List.mem_cons, not_or] at h
-    rw [List.foldl_cons, get?_foldl_insert_not es _ k h.2, Src.NatMap.get?_insert, if_neg h.1]
+    rw [List.foldl_cons, get?_foldl_insert_not es _ k h.2, Src.NatMap.get?_insert, ite_eq_right h.1]
 
 theorem get?_foldl_insert_mem : ∀ (es : List (GlobalId × GDef)) (M : Src.NatMap GDef) (k : Nat) (gd : GDef),
     (es.map (·.1)).Nodup → (k, gd) ∈ es → (es.foldl (fun m e => m.insert e.1 e.2) M).get? k = some gd
