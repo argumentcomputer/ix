@@ -84,6 +84,28 @@ def slotStride : Nat := 64
 /-- Base address of the RW control segment (`dataBase = 0x1000_0000`). -/
 def ctrlBase : Nat := dataBase
 
+/-- Fixed page-aligned virtual address (`0x0C00_0000`, 192 MiB) where an optional C2 frozen
+read-only shared input `ByteArray` is mapped strictly read-only (`PF_R = 4`, non-writable and
+non-executable) for zero-copy concurrent access by all worker threads. Strictly between
+`rodataBase` (`0x0800_0000`) and `dataBase` (`0x1000_0000`), leaving 64 MiB for `.rodata`
+and 64 MiB for frozen shared input. -/
+def sharedInputBase : Nat := 0x0C000000
+
+/-- Maximum byte length of an optional C2 read-only shared input segment (64 MiB). -/
+def maxSharedInputBytes : Nat := dataBase - sharedInputBase
+
+/-- Byte offset inside the 64-byte immutable launch header `[ctrlBase, ctrlBase + 64)` storing
+the shared input base pointer (`sharedInputBase` when present, `0` when absent). -/
+def sharedInputPtrOff : Nat := 32
+
+/-- Byte offset inside the 64-byte immutable launch header `[ctrlBase, ctrlBase + 64)` storing
+the shared input byte length (`0` when absent). -/
+def sharedInputLenOff : Nat := 40
+
+theorem sharedInputBase_aligned_page : sharedInputBase % 0x1000 = 0 := by decide
+theorem rodataBase_lt_sharedInputBase : rodataBase < sharedInputBase := by decide
+theorem sharedInputBase_lt_dataBase : sharedInputBase < dataBase := by decide
+
 /-- Base address of the per-thread slot array (`ctrlBase + 64`, after the 64-byte immutable
 launch-argument header). -/
 def slotBase : Nat := ctrlBase + 64
@@ -266,6 +288,8 @@ structure ThreadSpec where
   layout : ThreadLayout := {}
   /-- Absolute virtual address of `threadDataBytes`. -/
   data : Nat
+  /-- Byte length of optional C2 read-only shared input mapped at `sharedInputBase` (`0` = absent). -/
+  sharedInputSize : Nat := 0
   deriving Inhabited
 
 section Builders
@@ -415,6 +439,7 @@ def reduceCombineInstrs (op : ReduceOp) : Array Shell.Instr :=
   `s.reduce`, prints the decimal result to `stdout`, and terminates via `exit_group(0)`. -/
 def threadShell (s : ThreadSpec) : Shell.Program :=
   let L := s.layout
+  let sharedPtr := if 0 < s.sharedInputSize then sharedInputBase else 0
   { blocks := #[
       -- 0 start: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
       blk #[movI .rax nrPrctl, movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .r10 0, movI .r8 0, .syscall]
@@ -422,11 +447,14 @@ def threadShell (s : ThreadSpec) : Shell.Program :=
       -- 1 seccomp: seccomp(SECCOMP_SET_MODE_FILTER, 0, &fprog)
       blk #[movI .rax nrSeccomp, movI .rdi 1, movI .rsi 0, movI .rdx (threadFprogAddr s.data), .syscall]
         (ifNonzero .rax (TB.message .confine) TB.args),
-      -- 2 args: read argc/argv read-only from initial rsp, switch to parent shell stack, zero ctrl header
+      -- 2 args: read argc/argv read-only from initial rsp, switch to parent shell stack,
+      -- zero ctrl header [0..32) and publish C2 shared-input (ptr, len) at [32..48)
       blk #[ld .rbx (addr .rsp), ins (X86.Instr.lea .r12 (addr .rsp 8)),
             movI .rsp (L.shellTop 0), movI .r14 ctrlBase,
             movI .rax 0, st (addr .r14 0) .rax, st (addr .r14 8) .rax,
-            st (addr .r14 16) .rax, st (addr .r14 24) .rax]
+            st (addr .r14 16) .rax, st (addr .r14 24) .rax,
+            movI .rax sharedPtr, st (addr .r14 sharedInputPtrOff) .rax,
+            movI .rax s.sharedInputSize, st (addr .r14 sharedInputLenOff) .rax]
         (cmpI .rbx s.arity .ne (TB.message .count) TB.loopInit),
       -- 3 loopInit: parse CLI args argv[1 .. arity-1] into [ctrlBase + 8*i]
       blk #[movI .r15 0] (jump TB.loopHead),
@@ -600,6 +628,11 @@ theorem threadShell_valid_xor :
     (threadShell { arity := 3, root := "cx_worker", reduce := .xor, layout := {}, data := fileBase }).valid = true := by
   decide +kernel
 
+theorem threadShell_valid_sharedInput :
+    (threadShell { arity := 3, root := "cx_worker", reduce := .sum, layout := {}, data := fileBase,
+                   sharedInputSize := 4096 }).valid = true := by
+  decide +kernel
+
 theorem threadShell_blocks_size (s : ThreadSpec) : (threadShell s).blocks.size = 78 := rfl
 
 theorem threadShell_joinSlot_instrs (s : ThreadSpec) :
@@ -639,11 +672,11 @@ theorem threadShell_syscall_blocks_confined (s : ThreadSpec) (idx : Nat)
       v ∉ allowedSyscallBlocks →
       blockHasSyscall ((threadShell s).blocks[v]'hv) = false := by
     intro v hv hni
-    rcases s with ⟨arity, root, red, L, data⟩
+    rcases s with ⟨arity, root, red, L, data, shSz⟩
     have hreduce_false : ∀ op : ReduceOp, blockHasSyscall (blk (reduceCombineInstrs op) (jump TB.reduceHead)) = false := by
       intro op; cases op <;> rfl
     have hmsg_false : ∀ m : ThreadMessage,
-        blockHasSyscall (messageBlock { arity, root, reduce := red, layout := L, data } m) = false := by
+        blockHasSyscall (messageBlock { arity, root, reduce := red, layout := L, data, sharedInputSize := shSz } m) = false := by
       intro m; rfl
     match v, hv with
     | 0, _ | 1, _ | 12, _ | 26, _ | 31, _ | 42, _ | 44, _ =>
@@ -775,7 +808,7 @@ theorem checkThreadFor_sound {f : Frame} {object : ByteArray} {pl : Plan} {bytes
     · simp at this
   · simp at h
 
-/-- A checked multi-PHDR executable of frame `f` for `object`. -/
+/-- A checked multi-PHDR executable of frame `f` for `object` (without shared input). -/
 structure ThreadChecked (f : Frame) (object : ByteArray) where
   bytes : ByteArray
   plan : Plan
@@ -795,6 +828,294 @@ def writeThreadFor (f : Frame) (object : ByteArray) : Except Error (ThreadChecke
         .ok { bytes, plan := pl, valid := ⟨parts, hp, hq, checkThreadFor_sound hv⟩ }
       else .error .invalidExecutable
 
+/-! ## C2 Read-Only Shared Input `PT_LOAD` (`PF_R`) Segment Support -/
+
+/-- Normalize an optional C2 frozen read-only shared input: an empty `ByteArray` needs no `PT_LOAD`. -/
+def normalizeSharedInput : Option ByteArray → Option ByteArray
+  | some bs => if bs.size == 0 then none else some bs
+  | none => none
+
+/-- File placement of an optional C2 read-only shared input `PT_LOAD` (`PF_R`) mapped at
+`sharedInputBase` (`0x0C00_0000`). Placed strictly AFTER the RX file `PT_LOAD` (`p.fileSize`)
+on a 4 KiB page boundary so frozen user input bytes are NEVER mapped executable or writable. -/
+structure SharedInputPlan where
+  offset : Nat
+  size : Nat
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- The shared read-only input `PT_LOAD` (`alignUp shSize 0x1000` bytes mapped at `sharedInputBase`)
+and the RW segment `(address, n)` do not overlap. -/
+def sharedInputApart (shSize : Nat) (segment : Nat × Nat) : Bool :=
+  decide (sharedInputBase + alignUp shSize 0x1000 ≤ segment.1) ||
+    decide (segment.1 + segment.2 ≤ sharedInputBase)
+
+/-- Total ELF64 program headers for `segments` RW segments, optional `.rodata`, and optional C2
+read-only shared input segment. -/
+def threadProgramCount (segments : Nat) (hasRodata hasShared : Bool) : Nat :=
+  programCountWith segments hasRodata + if hasShared then 1 else 0
+
+/-- ELF64 header + program-header table byte size with optional `.rodata` and shared input. -/
+def threadHeadersSize (segments : Nat) (hasRodata hasShared : Bool) : Nat :=
+  64 + threadProgramCount segments hasRodata hasShared * 56
+
+/-- Program headers for a multi-thread executable with optional `.rodata` (`PF_R` at `rodataBase`)
+and optional C2 frozen read-only shared input (`PF_R = 4` at `sharedInputBase`, strictly
+non-writable and non-executable). When `shared? = none`, identical to `programHeadersFor`. -/
+def threadProgramHeaders (segments : List (Nat × Nat)) (p : Placement)
+    (shared? : Option SharedInputPlan := none) :
+    List (Nat × Nat × Nat × Nat × Nat × Nat × Nat) :=
+  [(1, 5, 0, fileBase, p.fileSize, p.fileSize, 0x1000)] ++
+    (if p.hasRodata then [(1, 4, p.rodataOffset, rodataBase, p.rodataSize, p.rodataSize, 0x1000)] else []) ++
+    (match shared? with
+     | some sh => [(1, 4, sh.offset, sharedInputBase, sh.size, sh.size, 0x1000)]
+     | none => []) ++
+    segments.map (fun (address, size) => (1, 6, 0, address, 0, size, 0x1000)) ++
+    [(4, 4, p.noteOffset, fileBase + p.noteOffset, p.noteSize, p.noteSize, 4),
+     (0x6474e551, 6, 0, 0, 0, 0, 16)]
+
+/-- Expected decoded `Read.ProgramHeader`s for `threadProgramHeaders`. -/
+def expectedThreadPrograms (segments : List (Nat × Nat)) (p : Placement)
+    (shared? : Option SharedInputPlan := none) : List Read.ProgramHeader :=
+  (threadProgramHeaders segments p shared?).map
+    fun (kind, flags, offset, address, fileSize, memorySize, alignment) =>
+      ⟨kind, flags, offset, address, address, fileSize, memorySize, alignment⟩
+
+theorem threadProgramHeaders_none (segments : List (Nat × Nat)) (p : Placement) :
+    threadProgramHeaders segments p none = programHeadersFor segments p := by
+  simp [threadProgramHeaders, programHeadersFor]
+
+theorem expectedThreadPrograms_none (segments : List (Nat × Nat)) (p : Placement) :
+    expectedThreadPrograms segments p none = expectedProgramsFor segments p := by
+  simp [expectedThreadPrograms, expectedProgramsFor, threadProgramHeaders_none]
+
+/-- Complete membership characterization of `threadProgramHeaders`, covering RX file, optional
+`.rodata`, optional C2 `PF_R` shared input, all RW segments, `PT_NOTE`, and `PT_GNU_STACK`. -/
+theorem threadProgramHeaders_mem_iff {segments : List (Nat × Nat)} {p : Placement}
+    {shared? : Option SharedInputPlan} {h : Nat × Nat × Nat × Nat × Nat × Nat × Nat} :
+    h ∈ threadProgramHeaders segments p shared? ↔
+      h = (1, 5, 0, fileBase, p.fileSize, p.fileSize, 0x1000) ∨
+      (p.hasRodata = true ∧ h = (1, 4, p.rodataOffset, rodataBase, p.rodataSize, p.rodataSize, 0x1000)) ∨
+      (∃ sh, shared? = some sh ∧ h = (1, 4, sh.offset, sharedInputBase, sh.size, sh.size, 0x1000)) ∨
+      (∃ seg ∈ segments, h = (1, 6, 0, seg.1, 0, seg.2, 0x1000)) ∨
+      h = (4, 4, p.noteOffset, fileBase + p.noteOffset, p.noteSize, p.noteSize, 4) ∨
+      h = (0x6474e551, 6, 0, 0, 0, 0, 16) := by
+  unfold threadProgramHeaders
+  have hseg : (∃ a b, (a, b) ∈ segments ∧ (1, 6, 0, a, 0, b, 0x1000) = h) ↔
+      (∃ a b, (a, b) ∈ segments ∧ h = (1, 6, 0, a, 0, b, 0x1000)) := by
+    constructor <;> rintro ⟨a, b, hab, rfl⟩ <;> exact ⟨a, b, hab, rfl⟩
+  cases hro : p.hasRodata <;> cases shared? <;>
+    simp [List.mem_append, List.mem_cons, List.mem_map, hseg]
+
+/-- Plan a multi-thread executable with optional C2 frozen read-only shared input `ByteArray`.
+When `normalizeSharedInput sharedInput = none`, delegates identically to `planFor`. -/
+def planThreadFor (f : Frame) (parts : ObjectParts) (sharedInput : Option ByteArray := none) :
+    Except Error (Plan × Option SharedInputPlan) := do
+  match normalizeSharedInput sharedInput with
+  | none =>
+      let pl ← planFor f parts
+      return (pl, none)
+  | some shBytes =>
+      unless segmentsOk f.segments do throw .segments
+      unless shBytes.size ≤ maxSharedInputBytes &&
+          sharedInputBase + alignUp shBytes.size 0x1000 ≤ dataBase do
+        throw (.tooLarge shBytes.size)
+      let roSize := (parts.rodata.map ByteArray.size).getD 0
+      let hasRodata := decide (0 < roSize)
+      let noteOffset := threadHeadersSize f.segments.length hasRodata true
+      let textOffset := alignUp (noteOffset + parts.note.size) 64
+      let rodataOffset := rodataOffsetFor hasRodata (textOffset + parts.text.size)
+      let dataOffset := dataOffsetFor hasRodata (rodataOffset + roSize)
+      let data := f.data (fileBase + dataOffset)
+      let shellOffset := alignUp (dataOffset + data.size) 16
+      let program := f.code (fileBase + dataOffset)
+      let encoded ← (Shell.encode program).mapError Error.shell
+      let placement : Placement :=
+        { noteOffset, noteSize := parts.note.size, textOffset, textSize := parts.text.size,
+          rodataOffset, rodataSize := roSize,
+          dataOffset, dataSize := data.size, shellOffset, shellSize := encoded.text.size }
+      let sharedOffset := alignUp placement.fileSize 0x1000
+      unless f.segments.all (apart placement.fileSize) &&
+          decide (fileBase + placement.fileSize ≤ rodataBase) &&
+          f.segments.all (sharedInputApart shBytes.size) do
+        throw (.tooLarge placement.fileSize)
+      unless !hasRodata || (decide (rodataBase + alignUp roSize 0x1000 ≤ sharedInputBase) &&
+          f.segments.all (rodataApart roSize)) do
+        throw (.tooLarge placement.fileSize)
+      let mut text := encoded.text
+      let mut calls := []
+      for (field, symbol) in encoded.exportCalls do
+        let some target := parts.offsets.lookup symbol | throw (.missingExport symbol)
+        let displacement := Int.ofNat (textOffset + target) - Int.ofNat (shellOffset + field + 4)
+        unless Encode.fitsSigned32 displacement do throw .contract
+        text ← (Encode.patchSigned32 text field displacement).mapError fun _ => .contract
+        calls := calls ++ [{ symbol, field := shellOffset + field, ret := fileBase + shellOffset + field + 4 }]
+      let syscalls := (Shell.syscallOffsets program encoded).map (shellOffset + ·)
+      return ({ placement, shell := text, calls, syscalls },
+              some { offset := sharedOffset, size := shBytes.size })
+
+/-- Assemble a multi-thread executable with optional C2 read-only shared input segment appended
+on a 4 KiB page boundary strictly past the RX file `PT_LOAD`. -/
+def assembleThreadFor (f : Frame) (parts : ObjectParts) (pl : Plan)
+    (shared? : Option (SharedInputPlan × ByteArray) := none) : ByteArray :=
+  match shared? with
+  | none => assembleFor f parts pl
+  | some (shPlan, shBytes) =>
+      let p := pl.placement
+      let headers := headerBytesFor (threadProgramCount f.segments.length p.hasRodata true) p ++
+        (threadProgramHeaders f.segments p (some shPlan)).flatMap programHeaderBytes
+      let withNote := padTo headers p.noteOffset ++ parts.note.toList
+      let withText := padTo withNote p.textOffset ++ parts.text.toList
+      let withRodata := match parts.rodata with
+        | some ro => if 0 < ro.size then padTo withText p.rodataOffset ++ ro.toList else withText
+        | none => withText
+      let withData := padTo withRodata p.dataOffset ++ (f.data (fileBase + p.dataOffset)).toList
+      let withShell := padTo withData p.shellOffset ++ pl.shell.toList
+      let withShared := padTo withShell shPlan.offset ++ shBytes.toList
+      ⟨withShared.toArray⟩
+
+/-- Check that the optional C2 read-only shared input `PT_LOAD` placement, bounds, zero gap,
+and byte slice match `sharedInput` exactly. -/
+def sharedInputMatches (segments : List (Nat × Nat)) (sharedInput : Option ByteArray)
+    (sharedPlan? : Option SharedInputPlan) (p : Placement) (bytes : ByteArray) : Bool :=
+  match normalizeSharedInput sharedInput, sharedPlan? with
+  | none, none => bytes.size == p.fileSize
+  | some shBytes, some sh =>
+      decide (0 < sh.size) &&
+      sh.offset == alignUp p.fileSize 0x1000 &&
+      sh.offset % 0x1000 == 0 &&
+      bytes.size == sh.offset + sh.size &&
+      zerosBetween bytes p.fileSize sh.offset &&
+      decide (fileBase + p.fileSize ≤ rodataBase) &&
+      (!p.hasRodata || decide (rodataBase + alignUp p.rodataSize 0x1000 ≤ sharedInputBase)) &&
+      decide (sharedInputBase + alignUp sh.size 0x1000 ≤ dataBase) &&
+      segments.all (sharedInputApart sh.size) &&
+      ELFRead.slice bytes sh.offset sh.size == some shBytes
+  | _, _ => false
+
+/-- Proposition established by `sharedInputMatches`. -/
+def SharedInputValid (segments : List (Nat × Nat)) (sharedInput : Option ByteArray)
+    (sharedPlan? : Option SharedInputPlan) (p : Placement) (bytes : ByteArray) : Prop :=
+  match normalizeSharedInput sharedInput, sharedPlan? with
+  | none, none => bytes.size = p.fileSize
+  | some shBytes, some sh =>
+      0 < sh.size ∧
+      sh.offset = alignUp p.fileSize 0x1000 ∧
+      sh.offset % 0x1000 = 0 ∧
+      bytes.size = sh.offset + sh.size ∧
+      zerosBetween bytes p.fileSize sh.offset = true ∧
+      fileBase + p.fileSize ≤ rodataBase ∧
+      (p.hasRodata = true → rodataBase + alignUp p.rodataSize 0x1000 ≤ sharedInputBase) ∧
+      sharedInputBase + alignUp sh.size 0x1000 ≤ dataBase ∧
+      segments.all (sharedInputApart sh.size) = true ∧
+      ELFRead.slice bytes sh.offset sh.size = some shBytes
+  | _, _ => False
+
+theorem sharedInputMatches_sound {segments : List (Nat × Nat)} {sharedInput : Option ByteArray}
+    {sharedPlan? : Option SharedInputPlan} {p : Placement} {bytes : ByteArray}
+    (h : sharedInputMatches segments sharedInput sharedPlan? p bytes = true) :
+    SharedInputValid segments sharedInput sharedPlan? p bytes := by
+  unfold sharedInputMatches at h
+  unfold SharedInputValid
+  cases hnorm : normalizeSharedInput sharedInput <;> cases hsp : sharedPlan? <;>
+    simp only [hnorm, hsp] at h ⊢
+  · exact beq_iff_eq.mp h
+  · simp at h
+  · simp at h
+  · rename_i shBytes sh
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq,
+      decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hpos, hoff⟩, hmod⟩, hsz⟩, hz⟩, hfile⟩, hro⟩, hhi⟩, hap⟩, hsl⟩ := h
+    refine ⟨hpos, hoff, hmod, hsz, hz, hfile, ?_, hhi, hap, hsl⟩
+    intro hpr
+    rcases hro with hfalse | hle
+    · rw [hpr] at hfalse; cases hfalse
+    · exact hle
+
+/-- Full structural check of a multi-thread ELF64 file with optional C2 read-only shared input. -/
+def checkThreadForWith (f : Frame) (object : ByteArray) (pl : Plan)
+    (sharedInput : Option ByteArray) (sharedPlan? : Option SharedInputPlan) (bytes : ByteArray) : Bool :=
+  let p := pl.placement
+  match parseMultiPhdr bytes, ELFRead.parse object with
+  | some view, some parsed =>
+    view.header == expectedHeaderFor (threadProgramCount f.segments.length p.hasRodata sharedPlan?.isSome) p &&
+      view.programs == expectedThreadPrograms f.segments p sharedPlan? &&
+      sharedInputMatches f.segments sharedInput sharedPlan? p bytes &&
+      gapsZero bytes p &&
+      ((parsed.sections[3]?).map (·.data)).any (fun note => ELFRead.slice bytes p.noteOffset p.noteSize == some note) &&
+      ELFRead.slice bytes p.textOffset p.textSize == some parsed.text &&
+      rodataMatches f.segments parsed p bytes &&
+      ELFRead.slice bytes p.dataOffset p.dataSize == some (f.data (fileBase + p.dataOffset)) &&
+      ELFRead.slice bytes p.shellOffset p.shellSize == some pl.shell &&
+      pl.calls.map (·.symbol) == f.exports &&
+      pl.calls.all (callLands object bytes p)
+  | _, _ => false
+
+/-- Facts established by `checkThreadForWith`, including verified C2 `PF_R` shared input segment. -/
+structure FieldsThreadWith (f : Frame) (object : ByteArray) (pl : Plan)
+    (sharedInput : Option ByteArray) (sharedPlan? : Option SharedInputPlan) (bytes : ByteArray) : Prop where
+  header : ∃ view, parseMultiPhdr bytes = some view ∧
+    view.header = expectedHeaderFor (threadProgramCount f.segments.length pl.placement.hasRodata sharedPlan?.isSome) pl.placement ∧
+    view.programs = expectedThreadPrograms f.segments pl.placement sharedPlan?
+  shared : SharedInputValid f.segments sharedInput sharedPlan? pl.placement bytes
+  gaps : gapsZero bytes pl.placement = true
+  text : ∃ parsed, ELFRead.parse object = some parsed ∧
+    ELFRead.slice bytes pl.placement.textOffset pl.placement.textSize = some parsed.text
+  rodata : RodataValid f.segments object pl bytes
+  data : ELFRead.slice bytes pl.placement.dataOffset pl.placement.dataSize =
+    some (f.data (fileBase + pl.placement.dataOffset))
+  shell : ELFRead.slice bytes pl.placement.shellOffset pl.placement.shellSize = some pl.shell
+  calls : pl.calls.map (·.symbol) = f.exports
+  lands : ∀ c ∈ pl.calls, ∃ offset, ELF.symbol? object c.symbol = some offset ∧
+    Read.callTarget bytes fileBase c.field = some ((fileBase + pl.placement.textOffset + offset : Nat) : Int)
+
+theorem checkThreadForWith_sound {f : Frame} {object : ByteArray} {pl : Plan}
+    {sharedInput : Option ByteArray} {sharedPlan? : Option SharedInputPlan} {bytes : ByteArray}
+    (h : checkThreadForWith f object pl sharedInput sharedPlan? bytes = true) :
+    FieldsThreadWith f object pl sharedInput sharedPlan? bytes := by
+  unfold checkThreadForWith at h
+  split at h
+  · rename_i view parsed hv ho
+    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hh, hp⟩, hshIn⟩, hg⟩, _⟩, ht⟩, hro⟩, hd⟩, hsh⟩, hc⟩, hl⟩ := h
+    refine ⟨⟨view, hv, hh, hp⟩, sharedInputMatches_sound hshIn, hg, ⟨parsed, ho, ht⟩,
+      rodataMatches_sound ho hro, hd, hsh, hc, ?_⟩
+    intro c hm
+    have := hl c hm
+    unfold callLands at this
+    split at this
+    · rename_i offset hsym
+      exact ⟨offset, hsym, by simpa using this⟩
+    · simp at this
+  · simp at h
+
+/-- A checked multi-PHDR executable of frame `f` for `object` with optional C2 shared input. -/
+structure ThreadCheckedWith (f : Frame) (object : ByteArray) (sharedInput : Option ByteArray) where
+  bytes : ByteArray
+  plan : Plan
+  sharedPlan : Option SharedInputPlan
+  valid : ∃ parts, objectPartsFor object f.exports = .ok parts ∧
+    planThreadFor f parts sharedInput = .ok (plan, sharedPlan) ∧
+    FieldsThreadWith f object plan sharedInput sharedPlan bytes
+
+/-- Write and structurally verify a multi-PHDR executable with optional C2 frozen read-only
+shared input `ByteArray`. -/
+def writeThreadForWith (f : Frame) (object : ByteArray) (sharedInput : Option ByteArray := none) :
+    Except Error (ThreadCheckedWith f object sharedInput) :=
+  match hp : objectPartsFor object f.exports with
+  | .error e => .error e
+  | .ok parts =>
+    match hq : planThreadFor f parts sharedInput with
+    | .error e => .error e
+    | .ok (pl, shPlan?) =>
+      let shPair? := match normalizeSharedInput sharedInput, shPlan? with
+        | some bs, some sh => some (sh, bs)
+        | _, _ => none
+      let bytes := assembleThreadFor f parts pl shPair?
+      if hv : checkThreadForWith f object pl sharedInput shPlan? bytes = true then
+        .ok { bytes, plan := pl, sharedPlan := shPlan?,
+              valid := ⟨parts, hp, hq, checkThreadForWith_sound hv⟩ }
+      else .error .invalidExecutable
+
 /-- Input specification for building a certified standalone multi-core ELF64 executable. -/
 structure ThreadInput where
   /-- Compiled IxCC ELF64 relocatable object (`.o`) exporting `cx_init` and `root`. -/
@@ -807,27 +1128,37 @@ structure ThreadInput where
   reduce : ReduceOp := .sum
   /-- Disjoint multi-thread memory layout. -/
   layout : ThreadLayout := {}
+  /-- Optional C2 frozen read-only shared input `ByteArray` mapped `PF_R` at `sharedInputBase`
+  (`0x0C00_0000`) for zero-copy concurrent reads by all worker threads. -/
+  sharedInput : Option ByteArray := none
   deriving Inhabited
+
+/-- Byte length of `input.sharedInput` after normalization (`0` when `none` or empty). -/
+def ThreadInput.sharedInputSize (input : ThreadInput) : Nat :=
+  match normalizeSharedInput input.sharedInput with
+  | some bs => bs.size
+  | none => 0
 
 /-- The `Write.Frame` for a certified multi-core `ThreadShell` executable. -/
 def ThreadInput.frame (input : ThreadInput) : Frame where
   data := threadDataBytes input.arity
   code := fun data =>
     threadShell { arity := input.arity, root := input.root, reduce := input.reduce,
-                  layout := input.layout, data }
+                  layout := input.layout, data, sharedInputSize := input.sharedInputSize }
   exports := [initSymbol, input.root]
   segments := input.layout.segments
 
 /-- A certified standalone multi-core ELF64 executable:
 - ELF64 headers, separate per-thread stack/heap `PT_LOAD` segments (with unmapped 4 KiB MMU
-  guard pages), `.text`, `.rodata`, and patched `call rel32` displacements verified by
-  `writeThreadFor` (`FieldsThread`);
+  guard pages), `.text`, `.rodata`, optional C2 read-only `PF_R` shared input segment at
+  `sharedInputBase`, and patched `call rel32` displacements verified by
+  `writeThreadForWith` (`FieldsThreadWith`);
 - `2 ≤ input.arity ≤ 5` and `input.layout.check = true`;
 - Every call return address lies between `.text` and `dataBase`;
 - Every x86-64 instruction, branch target, `syscall`, and export call byte-decoded and verified
   by `Shell.check_sound` (`Shell.Valid`). -/
 structure Certified (input : ThreadInput) where
-  checked : ThreadChecked input.frame input.object
+  checked : ThreadCheckedWith input.frame input.object input.sharedInput
   arityOk : 2 ≤ input.arity ∧ input.arity ≤ 5
   layoutOk : input.layout.check = true
   callsInText : ∀ c ∈ checked.plan.calls,
@@ -837,12 +1168,13 @@ structure Certified (input : ThreadInput) where
     checked.bytes checked.plan.placement.shellOffset (exportAt input.object checked.plan.placement)
 
 /-- Build and formally certify a standalone multi-core Linux x86-64 ELF64 executable from
-any compiled IxCC worker `.o`. Refuses invalid arity, invalid layout, missing exports,
-relocations, or any structural/byte-decoding check failure. -/
+any compiled IxCC worker `.o` (with optional C2 read-only shared input `ByteArray`).
+Refuses invalid arity, invalid layout, oversized shared input, missing exports, relocations,
+or any structural/byte-decoding check failure. -/
 def writeChecked (input : ThreadInput) : Except Error (Certified input) :=
   if ha : 2 ≤ input.arity ∧ input.arity ≤ 5 then
     if hL : input.layout.check = true then
-      match writeThreadFor input.frame input.object with
+      match writeThreadForWith input.frame input.object input.sharedInput with
       | .error e => .error e
       | .ok c =>
           if hc : ∀ call ∈ c.plan.calls,
