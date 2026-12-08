@@ -2,6 +2,7 @@ import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
 import IxCCAiur.PolyFunSpecialize
 import IxCCAiur.SplitFastpath
+import IxCCAiur.DeadJpEraseProof
 import IxCCAiur.TypedBackward
 import IxCCAiur.GuessLower
 
@@ -73,7 +74,9 @@ structure FirChain (P0 P1 P2 P3 P4 : Program) (plan : FuelErase.FuelPlan) (minFu
   fuel : P1 = P0 ∨ FuelErase.eraseProgram? P0 plan minFuel false = some P1
   dead : P2 = P1 ∨ DeadFieldErase.eraseProgram? P1 isDead = some P2
   poly : P3 = P2 ∨ PolyFunSpecialize.checkCloneProgram P2 P3 origOf = true
-  split : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true
+  split : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true ∨
+    ∃ P3b, (P3b = P3 ∨ SplitFastpath.checkSplitProgram P3 P3b = true) ∧
+      P4 = (DeadJpErase.eraseProgram P3b).1
 
 /-! ### Per-stage steps -/
 
@@ -99,11 +102,17 @@ theorem poly_exports {P2 P3 : Program} {origOf : Array FunId}
   · exact (PolyFunSpecialize.checkCloneProgram_spec h).2.2.1
 
 theorem split_exports {P3 P4 : Program}
-    (h : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true) :
+    (h : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true ∨
+      ∃ P3b, (P3b = P3 ∨ SplitFastpath.checkSplitProgram P3 P3b = true) ∧
+        P4 = (DeadJpErase.eraseProgram P3b).1) :
     P4.exports = P3.exports := by
-  rcases h with h | h
+  rcases h with h | h | ⟨P3b, hsp, hdj⟩
   · rw [h]
   · exact (SplitFastpath.checkSplitProgram_spec h).2.2.1
+  · rw [hdj, DeadJpErase.eraseProgram_exports]
+    rcases hsp with rfl | h
+    · rfl
+    · exact (SplitFastpath.checkSplitProgram_spec h).2.2.1
 
 /-- **Export-list preservation across `FirChain` (`S3-8`):** all four certified
 Fir-to-Fir stages preserve `.exports` verbatim, eliminating redundant `hexp0`/`hexp4`
@@ -147,9 +156,13 @@ theorem firChain_known_eq {P0 P1 P2 P3 P4 : Program} {plan : FuelErase.FuelPlan}
     · rw [h]
     · exact (PolyFunSpecialize.checkCloneProgram_spec h).1
   have h4 : P4.known = P3.known := by
-    rcases hc.split with h | h
+    rcases hc.split with h | h | ⟨P3b, hsp, hdj⟩
     · rw [h]
     · exact (SplitFastpath.checkSplitProgram_spec h).1
+    · rw [hdj, DeadJpErase.eraseProgram_known]
+      rcases hsp with rfl | h
+      · rfl
+      · exact (SplitFastpath.checkSplitProgram_spec h).1
   rw [h4, h3, h2, h1]
 
 /-- `ctors` preservation across `FirChain`. -/
@@ -170,9 +183,13 @@ theorem firChain_ctors_eq {P0 P1 P2 P3 P4 : Program} {plan : FuelErase.FuelPlan}
     · rw [h]
     · exact (PolyFunSpecialize.checkCloneProgram_spec h).2.1
   have h4 : P4.ctors = P3.ctors := by
-    rcases hc.split with h | h
+    rcases hc.split with h | h | ⟨P3b, hsp, hdj⟩
     · rw [h]
     · exact (SplitFastpath.checkSplitProgram_spec h).2.1
+    · rw [hdj, DeadJpErase.eraseProgram_ctors]
+      rcases hsp with rfl | h
+      · rfl
+      · exact (SplitFastpath.checkSplitProgram_spec h).2.1
   rw [h4, h3, h2, h1]
 
 theorem fuel_step {P0 P1 : Program} {plan : FuelErase.FuelPlan} {minFuel : Nat}
@@ -203,12 +220,18 @@ theorem poly_step {P2 P3 : Program} {origOf : Array FunId}
   · exact PolyFunSpecialize.evalCall_polyFunSpecialize_export h hexp heval
 
 theorem split_step {P3 P4 : Program}
-    (h : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true)
+    (h : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true ∨
+      ∃ P3b, (P3b = P3 ∨ SplitFastpath.checkSplitProgram P3 P3b = true) ∧
+        P4 = (DeadJpErase.eraseProgram P3b).1)
     {k : Nat} {f : FunId} {vs : List Val} {v : Val} (heval : evalCall P4 k f vs = .ok v) :
     evalCall P3 k f vs = .ok v := by
-  rcases h with h | h
+  rcases h with h | h | ⟨P3b, hsp, hdj⟩
   · rw [← h]; exact heval
   · exact SplitFastpath.evalCall_splitFastpath h heval
+  · rw [hdj, DeadJpErase.evalCall_eraseProgram] at heval
+    rcases hsp with rfl | h
+    · exact heval
+    · exact SplitFastpath.evalCall_splitFastpath h heval
 
 /-! ### Composed backward simulation -/
 
@@ -606,7 +629,9 @@ structure FirChainExact (P0 P1 P2 P3 P4 : Program) (plan : FuelErase.FuelPlan) (
     PolyFunSpecialize.checkCloneProgramExact P2 P3 origOf = true ∨
     (∃ P2b sum, PolyFunSpecialize.checkCloneProgramExact P2 P2b origOf = true ∧
       PolyFunSpecialize.checkTrapDeadArmsProgram P2b P3 sum = true)
-  split : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true
+  split : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true ∨
+    ∃ P3b, (P3b = P3 ∨ SplitFastpath.checkSplitProgram P3 P3b = true) ∧
+      P4 = (DeadJpErase.eraseProgram P3b).1
 
 /-- Every forward-complete `FirChainExact` induces a backward `FirChain`. -/
 theorem FirChainExact.toFirChain {P0 P1 P2 P3 P4 : Program} {plan : FuelErase.FuelPlan}
@@ -639,7 +664,9 @@ theorem FirChainExact.of_deadFree {P0 P1 P2 P3 P4 : Program} {plan : FuelErase.F
       PolyFunSpecialize.checkCloneProgramExact P2 P3 origOf = true ∨
       (∃ P2b sum, PolyFunSpecialize.checkCloneProgramExact P2 P2b origOf = true ∧
         PolyFunSpecialize.checkTrapDeadArmsProgram P2b P3 sum = true))
-    (hsplit : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true) :
+    (hsplit : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true ∨
+      ∃ P3b, (P3b = P3 ∨ SplitFastpath.checkSplitProgram P3 P3b = true) ∧
+        P4 = (DeadJpErase.eraseProgram P3b).1) :
     FirChainExact P0 P1 P2 P3 P4 plan minFuel isDead origOf where
   dom0 := hdom0
   fuel := hfuel
@@ -686,12 +713,18 @@ theorem poly_step_exact_fwd {P2 P3 : Program} {origOf : Array FunId}
     exact PolyFunSpecialize.evalCall_trapDeadArms_export_fwd hTrap hexp2b h2b
 
 theorem split_step_fwd {P3 P4 : Program}
-    (h : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true)
+    (h : P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true ∨
+      ∃ P3b, (P3b = P3 ∨ SplitFastpath.checkSplitProgram P3 P3b = true) ∧
+        P4 = (DeadJpErase.eraseProgram P3b).1)
     {k : Nat} {f : FunId} {vs : List Val} {v : Val} (heval : evalCall P3 k f vs = .ok v) :
     evalCall P4 k f vs = .ok v := by
-  rcases h with h | h
+  rcases h with h | h | ⟨P3b, hsp, hdj⟩
   · rw [h]; exact heval
   · exact SplitFastpath.evalCall_splitFastpath_fwd h heval
+  · rw [hdj, DeadJpErase.evalCall_eraseProgram]
+    rcases hsp with rfl | h
+    · exact heval
+    · exact SplitFastpath.evalCall_splitFastpath_fwd h heval
 
 /-! #### Composed whole-chain forward simulation -/
 
@@ -932,6 +965,20 @@ theorem runSplitFastpath_step (P : Program) (sched : Schedule.CircuitSchedule)
     | exact Or.inl rfl
     | exact Or.inr (by assumption)
 
+/-- `SplitFastpath.runSplitFastpath` followed by `DeadJpErase.eraseProgram` satisfies the
+stage-4 `FirChain.split` relation. -/
+theorem runSplitAndDeadJp_step (P : Program) (sched : Schedule.CircuitSchedule)
+    (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes : Nat) :
+    (DeadJpErase.eraseProgram (SplitFastpath.runSplitFastpath P sched coldMinSize
+        autoSplitFunSize maxCaseAlts maxChunkNodes).1).1 = P ∨
+      SplitFastpath.checkSplitProgram P
+        (DeadJpErase.eraseProgram (SplitFastpath.runSplitFastpath P sched coldMinSize
+          autoSplitFunSize maxCaseAlts maxChunkNodes).1).1 = true ∨
+      ∃ P3b, (P3b = P ∨ SplitFastpath.checkSplitProgram P P3b = true) ∧
+        (DeadJpErase.eraseProgram (SplitFastpath.runSplitFastpath P sched coldMinSize
+          autoSplitFunSize maxCaseAlts maxChunkNodes).1).1 = (DeadJpErase.eraseProgram P3b).1 :=
+  Or.inr (Or.inr ⟨_, runSplitFastpath_step P sched coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes, rfl⟩)
+
 /-- Re-checking wrapper around `runPolyFunSpecialize`. Every return path of
 `runPolyFunSpecialize` either is its input with the identity map or is accepted by
 `checkCloneProgram`, so this wrapper returns the same triple; its postcondition holds
@@ -1005,7 +1052,7 @@ theorem firChain_of_runs (src : Src.Program) (P0 : Program)
     | true => exact runDeadFieldErase_step r1.program protectedFuns
   obtain ⟨isDead, hdead⟩ := hdead
   exact ⟨isDead, hfuel, hdead, hpoly,
-    runSplitFastpath_step r3.1 sched' coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes⟩
+    (runSplitFastpath_step r3.1 sched' coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes).imp id Or.inl⟩
 
 end Chain
 

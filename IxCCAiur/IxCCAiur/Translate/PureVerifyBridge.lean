@@ -499,24 +499,8 @@ theorem firChain_ctors_eq {P0 P1 P2 P3 P4 : IxCC.Fir.Program}
     {plan : FuelErase.FuelPlan} {minFuel : Nat}
     {isDead : IxCC.Key.CtorKey → Nat → Bool} {origOf : Array IxCC.Fir.FunId}
     (hc : FirPassCompose.FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf) :
-    P4.ctors = P0.ctors := by
-  have h1 : P1.ctors = P0.ctors := by
-    rcases hc.fuel with h | h
-    · rw [h]
-    · exact (FuelErase.eraseProgram?_spec h).2.1
-  have h2 : P2.ctors = P1.ctors := by
-    rcases hc.dead with h | h
-    · rw [h]
-    · exact (DeadFieldErase.eraseProgram?_spec h).2.1
-  have h3 : P3.ctors = P2.ctors := by
-    rcases hc.poly with h | h
-    · rw [h]
-    · exact (PolyFunSpecialize.checkCloneProgram_spec h).2.1
-  have h4 : P4.ctors = P3.ctors := by
-    rcases hc.split with h | h
-    · rw [h]
-    · exact (SplitFastpath.checkSplitProgram_spec h).2.1
-  exact h4.trans (h3.trans (h2.trans h1))
+    P4.ctors = P0.ctors :=
+  FirPassCompose.firChain_ctors_eq hc
 
 /-- `ParamsEntry.ctorInfoAt` depends only on `P.ctors`. -/
 theorem ctorInfoAt_eq_of_ctors_eq {P Q : IxCC.Fir.Program} (h : P.ctors = Q.ctors) (idx : Nat) :

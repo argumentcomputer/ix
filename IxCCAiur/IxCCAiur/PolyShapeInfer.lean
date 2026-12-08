@@ -837,6 +837,12 @@ private def dataCtorIdxPoly (D : DataDecl IxCC.Key.CtorKey) (k : IxCC.Key.CtorKe
     | (k', fl) :: rest => if k' == k then some (i, fl) else go (i + 1) rest
   go 0 D.ctors
 
+private def isSmallBoundedNatPrimPoly : IxCC.Lam.Prim → List Arg → Bool
+  | .natMod, [_, .lit (.nat m)] => 0 < m && m ≤ natLimit56
+  | .natLand, [_, .lit (.nat m)] => m < natLimit56
+  | .natLand, [.lit (.nat m), _] => m < natLimit56
+  | _, _ => false
+
 private def argBigPoly (st : BigPolySt) (f : FunId) : Arg → Bool
   | .var z => st.vars.contains (f, z)
   | .lit (.nat n) => decide (n ≥ natLimit56)
@@ -856,7 +862,7 @@ private def bigPolyStepCode (P : Program) (cert : ShapeCert)
       | .arg a =>
         if yBigCand && argBigPoly st f a then st := st.markVar f y
       | .prim op as =>
-        if yBigCand && isNatArithPrimPoly op then
+        if yBigCand && isNatArithPrimPoly op && !isSmallBoundedNatPrimPoly op as then
           let isSeed := op == .natPow || op == .natShl ||
             (op == .natMul && cyclicMuls.contains (f, y))
           if isSeed || as.any (argBigPoly st f) then
@@ -939,19 +945,96 @@ private def bigPolyStepOpt (P : Program) (cert : ShapeCert)
 
 end
 
-/-- Identify `DataDecl` IDs in `cert` that receive an arbitrary-precision `Nat` value
-(large literal `≥ 2^56`, `natPow`, `natShl`, or cyclic multiplicative loop `natMul`),
-so structural deduplication keeps big-`Nat` containers (e.g. `Option Nat` in
-`decodeNatBlobAux` / `rawNatLit?`) disjoint from small-`Nat` containers (e.g. `Option Nat`
-in `slotAdvance?`). -/
-private def inferBigPolyDatas (P : Program) (cert : ShapeCert) : Std.HashSet Nat := Id.run do
+mutual
+
+private def collectCalleesPolyCode : Code → Std.HashSet FunId → Std.HashSet FunId
+  | .bind _ (.call callee _) k, s => collectCalleesPolyCode k (s.insert callee)
+  | .bind _ _ k, s => collectCalleesPolyCode k s
+  | .jp _ _ _ b k, s => collectCalleesPolyCode k (collectCalleesPolyCode b s)
+  | .jmp _ _, s => s
+  | .case _ alts dflt, s => collectCalleesPolyOpt dflt (collectCalleesPolyAlts alts s)
+  | .ret _, s => s
+  | .tcall callee _, s => s.insert callee
+  | .trap, s => s
+
+private def collectCalleesPolyAlts : List Alt → Std.HashSet FunId → Std.HashSet FunId
+  | [], s => s
+  | .mk _ b :: rest, s => collectCalleesPolyAlts rest (collectCalleesPolyCode b s)
+
+private def collectCalleesPolyOpt : Option Code → Std.HashSet FunId → Std.HashSet FunId
+  | none, s => s
+  | some c, s => collectCalleesPolyCode c s
+
+end
+
+private def liveFunsExcludingIntrPoly? (P : Program) (nonFieldIntrFuns : Std.HashSet FunId) :
+    Option (Std.HashSet FunId) :=
+  if nonFieldIntrFuns.isEmpty then none
+  else
+    let funs := P.funList
+    if !funs.any (fun (f, _) => nonFieldIntrFuns.contains f) then
+      none
+    else
+      let roots : List FunId :=
+        if !P.exports.isEmpty then P.exports
+        else Id.run do
+          let mut intrReach : Std.HashSet FunId := {}
+          let mut iwork : List FunId := []
+          for (f, fd) in funs do
+            if nonFieldIntrFuns.contains f then
+              for g in collectCalleesPolyCode fd.body {} do
+                if !intrReach.contains g then
+                  intrReach := intrReach.insert g
+                  iwork := g :: iwork
+          for _ in [0:funs.length + P.size + iwork.length + 1] do
+            match iwork with
+            | [] => break
+            | f :: rest =>
+              iwork := rest
+              if let some fd := P.fun? f then
+                for g in collectCalleesPolyCode fd.body {} do
+                  if !intrReach.contains g then
+                    intrReach := intrReach.insert g
+                    iwork := g :: iwork
+          return funs.filterMap fun (f, _) =>
+            if !intrReach.contains f then some f else none
+      if roots.isEmpty then none
+      else some <| Id.run do
+        let mut seen : Std.HashSet FunId := {}
+        let mut work : List FunId := []
+        for f in roots do
+          if !seen.contains f then
+            seen := seen.insert f
+            work := f :: work
+        for _ in [0:funs.length + P.size + roots.length + 1] do
+          match work with
+          | [] => break
+          | f :: rest =>
+            work := rest
+            if nonFieldIntrFuns.contains f then continue
+            if let some fd := P.fun? f then
+              for g in collectCalleesPolyCode fd.body {} do
+                if !seen.contains g then
+                  seen := seen.insert g
+                  work := g :: work
+        return seen
+
+private def inferBigPolyDatas (P : Program) (cert : ShapeCert)
+    (nonFieldIntrFuns : Std.HashSet FunId := {}) : Std.HashSet Nat := Id.run do
   let datasArr := cert.datas.toArray
   let cyclicMuls := cyclicNatMulSitesPoly P
+  let live? := liveFunsExcludingIntrPoly? P nonFieldIntrFuns
+  let isLive (f : FunId) : Bool :=
+    !nonFieldIntrFuns.contains f &&
+      match live? with
+      | none => true
+      | some live => live.contains f
   let mut st : BigPolySt := {}
   for _ in [0:32] do
     st := { st with changed := false }
     for (f, fd) in P.funList do
-      st := bigPolyStepCode P cert datasArr cyclicMuls f (cert.fn f) {} fd.body st
+      if isLive f then
+        st := bigPolyStepCode P cert datasArr cyclicMuls f (cert.fn f) {} fd.body st
     if !st.changed then break
   return st.fields.fold (init := ({} : Std.HashSet Nat)) fun s (d, _, _) => s.insert d
 
@@ -1330,10 +1413,12 @@ private def shapeCheckFast (P : Program) (cert : ShapeCert) : Bool :=
       let fs := cert.fn f
       IxCC.Fir.Shape.paramsOk fs (fd.params.map (·.1)) fs.params && codeOkFast cx fs fd.body
 
-/-- Infer a polyvariant `ShapeCert` on `P` alongside an untrusted diagnostic string. -/
-def inferPolyWithDiag (P : Program) (cfg : Config := {})
+/-- Infer a polyvariant `ShapeCert` on `P` alongside an untrusted diagnostic string,
+excluding non-field intrinsic bodies in `nonFieldIntrFuns` from `inferBigPolyDatas`. -/
+def inferPolyWithDiagEx (P : Program) (cfg : Config := {})
     (isPolyInd : IxCC.Src.CId → Bool := fun _ => true)
-    (srcSelfRecFields : IxCC.Src.CId → Nat → List Nat := fun _ _ => []) : ShapeCert × String := Id.run do
+    (srcSelfRecFields : IxCC.Src.CId → Nat → List Nat := fun _ _ => [])
+    (nonFieldIntrFuns : Std.HashSet FunId := {}) : ShapeCert × String := Id.run do
   let funs := funInfos P
   let mut constructedSrc : Std.HashSet IxCC.Src.CId := {}
   for fi in funs do
@@ -1518,7 +1603,7 @@ def inferPolyWithDiag (P : Program) (cfg : Config := {})
       siteEnum }
   let stFin := polyLoopFast cxPoly cfg funs cfg.rounds 0 (polyInitialFast P cfg tPoly funs)
   let certPoly := polyCertOfFast tPoly funs stFin
-  let bigPolyDatas := inferBigPolyDatas P certPoly
+  let bigPolyDatas := inferBigPolyDatas P certPoly nonFieldIntrFuns
   let certDedup := dedupDatas certPoly bigPolyDatas
   if shapeCheckFast P certDedup then
     return (certDedup, formatShapeDiag P certDedup cert0.datas.length polluted.size maxClass newGroups.size "dedup" none)
@@ -1527,6 +1612,12 @@ def inferPolyWithDiag (P : Program) (cfg : Config := {})
   else
     let why? := P.funList.findSome? fun (f, fd) => IxCC.Fir.ShapeInfer.whyFun P certDedup f fd
     return (cert0, formatShapeDiag P cert0 cert0.datas.length polluted.size maxClass newGroups.size "fallback-mono0" why?)
+
+/-- Infer a polyvariant `ShapeCert` on `P` alongside an untrusted diagnostic string. -/
+def inferPolyWithDiag (P : Program) (cfg : Config := {})
+    (isPolyInd : IxCC.Src.CId → Bool := fun _ => true)
+    (srcSelfRecFields : IxCC.Src.CId → Nat → List Nat := fun _ _ => []) : ShapeCert × String :=
+  inferPolyWithDiagEx P cfg isPolyInd srcSelfRecFields {}
 
 /-- Infer a polyvariant `ShapeCert` on `P`:
 1. Runs baseline monovariant `Fir.ShapeInfer.infer`.
@@ -1553,6 +1644,19 @@ def runPolyWithDiag (P : Program) (cfg : Config := {})
     let (cert1, ok1) := IxCC.Fir.ShapeInfer.run P cfg
     (cert1, ok1, s!"{diag} (postCheckFail->mono={ok1})")
 
+/-- Infer and fail-closed verify a polyvariant `ShapeCert` on `P` excluding non-field intrinsic
+bodies in `nonFieldIntrFuns` from `inferBigPolyDatas`, falling back to monovariant
+`Fir.ShapeInfer.run` if needed. -/
+def runPolyWithDiagEx (P : Program) (cfg : Config := {})
+    (isPolyInd : IxCC.Src.CId → Bool := fun _ => true)
+    (srcSelfRecFields : IxCC.Src.CId → Nat → List Nat := fun _ _ => [])
+    (nonFieldIntrFuns : Std.HashSet FunId := {}) : ShapeCert × Bool × String :=
+  let (cert, diag) := inferPolyWithDiagEx P cfg isPolyInd srcSelfRecFields nonFieldIntrFuns
+  if IxCC.Fir.Shape.check P cert then (cert, true, diag)
+  else
+    let (cert1, ok1) := IxCC.Fir.ShapeInfer.run P cfg
+    (cert1, ok1, s!"{diag} (postCheckFail->mono={ok1})")
+
 /-- Infer and fail-closed verify a polyvariant `ShapeCert` on `P`, falling back to
 monovariant `Fir.ShapeInfer.run` if needed. -/
 def runPoly (P : Program) (cfg : Config := {})
@@ -1560,5 +1664,89 @@ def runPoly (P : Program) (cfg : Config := {})
     (srcSelfRecFields : IxCC.Src.CId → Nat → List Nat := fun _ _ => []) : ShapeCert × Bool :=
   let (cert, ok, _) := runPolyWithDiag P cfg isPolyInd srcSelfRecFields
   (cert, ok)
+
+section BigPolyDedupTests
+
+private def testBigPolyProg : Program :=
+  let cOptNone : IxCC.Fir.CtorInfo := { key := .src 10, tag := 0, nobj := 0, fieldKinds := [] }
+  let cOptSome : IxCC.Fir.CtorInfo := { key := .src 11, tag := 1, nobj := 1, fieldKinds := [.shared] }
+  let cBoolF   : IxCC.Fir.CtorInfo := { key := .src 20, tag := 0, nobj := 0, fieldKinds := [] }
+  let cWrap    : IxCC.Fir.CtorInfo := { key := .src 30, tag := 0, nobj := 1, fieldKinds := [.shared] }
+  let ctors : List IxCC.Lam.CtorInfo :=
+    [{ key := .src 10, tag := 0, arity := 0 },
+     { key := .src 11, tag := 1, arity := 1 },
+     { key := .src 20, tag := 0, arity := 0 },
+     { key := .src 30, tag := 0, arity := 1 }]
+  -- f0 (export): builds Option Bool (polluting Option), big Option Nat (natShl -> v4),
+  -- small Option Nat (natMod _ 256 + proj from Wrap -> v9), and calls non-field intrinsic f1.
+  let f0 : IxCC.Fir.Fun := {
+    key := .const 0 []
+    params := [(0, .tobj)]
+    body :=
+      .bind 1 (.ctor cBoolF []) <|
+      .bind 2 (.ctor cOptSome [.var 1]) <|
+      .bind 3 (.prim .natShl [.var 0, .lit (.nat 8)]) <|
+      .bind 4 (.ctor cOptSome [.var 3]) <|
+      .bind 5 (.prim .natMod [.var 3, .lit (.nat 256)]) <|
+      .bind 6 (.call 1 [.var 0]) <|
+      .bind 7 (.proj 6 (.src 30) 0) <|
+      .bind 8 (.prim .natAdd [.var 5, .var 7]) <|
+      .bind 9 (.ctor cOptSome [.var 8]) <|
+      .bind 10 (.ctor cOptNone []) <|
+      .ret (.var 9)
+    vars := 11
+  }
+  -- f1 (non-field intrinsic): delegates to dead helper f2.
+  let f1 : IxCC.Fir.Fun := {
+    key := .const 1 []
+    params := [(0, .tobj)]
+    body := .tcall 2 [.var 0]
+    vars := 1
+  }
+  -- f2 (dead intrinsic helper): natShl -> Wrap (taints Wrap if f1 is not excluded).
+  let f2 : IxCC.Fir.Fun := {
+    key := .const 2 []
+    params := [(0, .tobj)]
+    body :=
+      .bind 1 (.prim .natShl [.var 0, .lit (.nat 16)]) <|
+      .bind 2 (.ctor cWrap [.var 1]) <|
+      .ret (.var 2)
+    vars := 3
+  }
+  { funs := IxCC.Src.NatMap.ofList [(0, f0), (1, f1), (2, f2)]
+    size := 3
+    exports := [0]
+    ctors
+    known := {} }
+
+private def testBigPolyCfg : Config :=
+  { indOf := fun c =>
+      if c == 10 || c == 11 then some 100
+      else if c == 20 then some 200
+      else if c == 30 then some 300
+      else none
+    rootParam := .natLt natLimit56
+    rounds := 32 }
+
+-- With `f1` excluded as a non-field intrinsic and `natMod _ 256` bounded, `v4` (big `Option Nat`)
+-- and `v9` (small `Option Nat`) remain distinct `DataId`s after `dedupDatas`.
+#guard
+  let (cert, ok, _) := runPolyWithDiagEx testBigPolyProg testBigPolyCfg
+    (fun ind => ind == 100) (fun _ _ => []) (({} : Std.HashSet FunId).insert 1)
+  let fs0 := cert.fn 0
+  match fs0.var 4, fs0.var 9 with
+  | .data dBig, .data dSmall => ok && dBig != dSmall
+  | _, _ => false
+
+-- Negative control: without excluding `f1`, `f2`'s `natShl` taints `Wrap` and merges `v4` with `v9`.
+#guard
+  let (cert, ok, _) := runPolyWithDiagEx testBigPolyProg testBigPolyCfg
+    (fun ind => ind == 100) (fun _ _ => []) {}
+  let fs0 := cert.fn 0
+  match fs0.var 4, fs0.var 9 with
+  | .data dBig, .data dSmall => ok && dBig == dSmall
+  | _, _ => false
+
+end BigPolyDedupTests
 
 end IxCC.AiurBackend.PolyShapeInfer

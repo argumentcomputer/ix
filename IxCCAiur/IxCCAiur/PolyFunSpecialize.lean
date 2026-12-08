@@ -2368,22 +2368,24 @@ private def ConstPropSt.argOf (st : ConstPropSt) (f : FunId) : Arg → CtorConst
 private def ConstPropSt.joinVar (st : ConstPropSt) (f : FunId) (x : Var) (v : CtorConst) : ConstPropSt :=
   if v == .bot then st
   else if hf : f < st.vars.size then
-    let vm := st.vars[f]
-    let old := vm.getD x .bot
+    let old := (st.vars[f]).getD x .bot
     let nw := old.join v
     if nw == old then st
-    else { st with vars := st.vars.set f (vm.insert x nw), changed := true }
+    else
+      let { reachable, params, rets, vars, jps, changed := _ } := st
+      { reachable, params, rets, vars := vars.modify f (fun vm => vm.insert x nw), jps, changed := true }
   else st
 
 private def ConstPropSt.joinParam (st : ConstPropSt) (g idx : Nat) (v : CtorConst) : ConstPropSt :=
   if v == .bot then st
   else if hg : g < st.params.size then
-    let ps := st.params[g]
-    if hi : idx < ps.size then
-      let old := ps[idx]
+    if hi : idx < (st.params[g]).size then
+      let old := (st.params[g])[idx]
       let nw := old.join v
       if nw == old then st
-      else { st with params := st.params.set g (ps.set idx nw), changed := true }
+      else
+        let { reachable, params, rets, vars, jps, changed := _ } := st
+        { reachable, params := params.modify g (fun ps => ps.set! idx nw), rets, vars, jps, changed := true }
     else st
   else st
 
@@ -2393,16 +2395,19 @@ private def ConstPropSt.joinRet (st : ConstPropSt) (f : FunId) (v : CtorConst) :
     let old := st.rets[f]
     let nw := old.join v
     if nw == old then st
-    else { st with rets := st.rets.set f nw, changed := true }
+    else
+      let { reachable, params, rets, vars, jps, changed := _ } := st
+      { reachable, params, rets := rets.set! f nw, vars, jps, changed := true }
   else st
 
 private def ConstPropSt.joinJmp (st : ConstPropSt) (f : FunId) (j : JoinId)
     (vs : List CtorConst) : ConstPropSt :=
   if hf : f < st.jps.size then
-    let jm := st.jps[f]
-    match jm[j]? with
+    match (st.jps[f])[j]? with
     | none =>
-      { st with jps := st.jps.set f (jm.insert j (true, vs.toArray)), changed := true }
+      let { reachable, params, rets, vars, jps, changed := _ } := st
+      { reachable, params, rets, vars,
+        jps := jps.modify f (fun jm => jm.insert j (true, vs.toArray)), changed := true }
     | some (wasReach, oldArr) => Id.run do
       let mut arr := oldArr
       let mut ch := !wasReach
@@ -2417,7 +2422,9 @@ private def ConstPropSt.joinJmp (st : ConstPropSt) (f : FunId) (j : JoinId)
           arr := arr.push v
           ch := true
       if ch then
-        return { st with jps := st.jps.set f (jm.insert j (true, arr)), changed := true }
+        let { reachable, params, rets, vars, jps, changed := _ } := st
+        let jps' := jps.modify f (fun jm => jm.insert j (true, arr))
+        return { reachable, params, rets, vars, jps := jps', changed := true }
       else
         return st
   else st
@@ -2566,6 +2573,29 @@ private inductive SigTag where
   | poly (origD : Nat) (fields : List SigTag)
   | any
   deriving Inhabited
+
+mutual
+
+private def SigTag.beq : SigTag → SigTag → Bool
+  | .bot, .bot => true
+  | .irr, .irr => true
+  | .natLit, .natLit => true
+  | .nat, .nat => true
+  | .word w1, .word w2 => w1 == w2
+  | .enumTag i1, .enumTag i2 => i1 == i2
+  | .mono d1, .mono d2 => d1 == d2
+  | .poly d1 fs1, .poly d2 fs2 => d1 == d2 && SigTag.beqList fs1 fs2
+  | .any, .any => true
+  | _, _ => false
+
+private def SigTag.beqList : List SigTag → List SigTag → Bool
+  | [], [] => true
+  | a :: as, b :: bs => SigTag.beq a b && SigTag.beqList as bs
+  | _, _ => false
+
+end
+
+private instance : BEq SigTag := ⟨SigTag.beq⟩
 
 private def SigTag.encode : Nat → SigTag → String
   | 0, _ => "A"
@@ -2759,24 +2789,43 @@ private structure SpecUF where
   children : Array (List ((Nat × Nat) × Nat)) := #[]
 
 private def SpecUF.add (uf : SpecUF) : Nat × SpecUF :=
-  let id := uf.parent.size
-  (id, { parent := uf.parent.push id
-         tag := uf.tag.push .bot
-         children := uf.children.push [] })
+  let { parent, tag, children } := uf
+  let id := parent.size
+  (id, { parent := parent.push id
+         tag := tag.push .bot
+         children := children.push [] })
 
-private def SpecUF.find (uf : SpecUF) (x : Nat) : Nat × SpecUF := Id.run do
+/-- Read-only root lookup without path-compression writes (zero allocation). -/
+private def SpecUF.findRoot (uf : SpecUF) (x : Nat) : Nat := Id.run do
   let mut cur := x
-  let mut trail : Array Nat := #[]
-  for _ in [0:uf.parent.size + 1] do
+  for _ in [0 : uf.parent.size + 1] do
     let p := uf.parent.getD cur cur
     if p == cur then break
-    trail := trail.push cur
     cur := p
-  let mut par := uf.parent
-  for t in trail do
-    if t < par.size then
-      par := par.set! t cur
-  return (cur, { uf with parent := par })
+  return cur
+
+private def SpecUF.find (uf : SpecUF) (x : Nat) : Nat × SpecUF :=
+  let { parent, tag, children } := uf
+  let p0 := parent.getD x x
+  if p0 == x then
+    (x, { parent, tag, children })
+  else
+    let p1 := parent.getD p0 p0
+    if p1 == p0 then
+      (p0, { parent, tag, children })
+    else Id.run do
+      let mut cur := p1
+      let mut trail : Array Nat := #[x, p0]
+      for _ in [0 : parent.size + 1] do
+        let p := parent.getD cur cur
+        if p == cur then break
+        trail := trail.push cur
+        cur := p
+      let mut par := parent
+      for t in trail do
+        if t < par.size then
+          par := par.set! t cur
+      return (cur, { parent := par, tag, children })
 
 private def SpecUF.fieldChild (uf : SpecUF) (x origD slot : Nat) : Nat × SpecUF :=
   let (r, uf1) := uf.find x
@@ -2786,82 +2835,176 @@ private def SpecUF.fieldChild (uf : SpecUF) (x origD slot : Nat) : Nat × SpecUF
   | some (_, cid) => (cid, uf1)
   | none =>
     let (cid, uf2) := uf1.add
-    let cs' := (key, cid) :: uf2.children.getD r []
-    let children' := if r < uf2.children.size then uf2.children.set! r cs' else uf2.children
-    (cid, { uf2 with children := children' })
+    let { parent, tag, children } := uf2
+    let children' :=
+      if r < children.size then children.modify r fun cur => (key, cid) :: cur
+      else children
+    (cid, { parent, tag, children := children' })
 
 private def SpecUF.union (uf0 : SpecUF) (a b : Nat) : Bool × SpecUF := Id.run do
   let mut uf := uf0
   let mut work : List (Nat × Nat) := [(a, b)]
   let mut anyChanged := false
-  for _ in [0:uf0.parent.size * 4 + 1] do
+  let limit := uf0.parent.size * 4 + 1
+  for _ in [0 : limit] do
     match work with
     | [] => break
     | (x, y) :: rest =>
       work := rest
       let (rx, uf1) := uf.find x
       let (ry, uf2) := uf1.find y
-      uf := uf2
-      if rx != ry then
+      if rx == ry then
+        uf := uf2
+      else
         let (lo, hi) := if rx < ry then (rx, ry) else (ry, rx)
-        if hi < uf.parent.size then
+        let { parent, tag, children } := uf2
+        if hi < parent.size then
           anyChanged := true
-          let merged := SigTag.join 10 (uf.tag.getD lo .bot) (uf.tag.getD hi .bot)
-          let loCs := uf.children.getD lo []
-          let hiCs := uf.children.getD hi []
-          let mut nextLoCs := loCs
+          let merged := SigTag.join 10 (tag.getD lo .bot) (tag.getD hi .bot)
+          let hiCs := children.getD hi []
+          let mut nextLoCs := children.getD lo []
           for (key, hiChild) in hiCs do
             match nextLoCs.find? (·.1 == key) with
             | some (_, loChild) => work := (loChild, hiChild) :: work
             | none => nextLoCs := (key, hiChild) :: nextLoCs
-          let parent' := uf.parent.set! hi lo
-          let tag' := uf.tag.set! lo merged
-          let children1 := uf.children.set! lo nextLoCs
-          let children2 := children1.set! hi []
-          uf := { parent := parent', tag := tag', children := children2 }
+          let parent' := parent.set! hi lo
+          let tag' := tag.set! lo merged
+          let children' := (children.set! lo nextLoCs).set! hi []
+          uf := { parent := parent', tag := tag', children := children' }
+        else
+          uf := { parent, tag, children }
   return (anyChanged, uf)
 
-private def SpecUF.seed (uf : SpecUF) (x : Nat) (t : SigTag) : SpecUF :=
+private def SpecUF.seedChanged (uf : SpecUF) (x : Nat) (t : SigTag) : Bool × SpecUF :=
   match t with
-  | .bot => uf
+  | .bot => (false, uf)
   | _ =>
     let (r, uf1) := uf.find x
-    if r < uf1.tag.size then
-      let cur := uf1.tag.getD r .bot
-      { uf1 with tag := uf1.tag.set! r (SigTag.join 10 cur t) }
-    else uf1
+    let { parent, tag, children } := uf1
+    if r < tag.size then
+      let cur := tag.getD r .bot
+      let nw := SigTag.join 10 cur t
+      if nw == cur then (false, { parent, tag, children })
+      else (true, { parent, tag := tag.set! r nw, children })
+    else (false, { parent, tag, children })
 
-private def SpecUF.seedDeep (uf : SpecUF) : Nat → Nat → SigTag → SpecUF
-  | 0, _, _ => uf
-  | _ + 1, _, .bot => uf
+private def SpecUF.seed (uf : SpecUF) (x : Nat) (t : SigTag) : SpecUF :=
+  (uf.seedChanged x t).2
+
+private def SpecUF.seedDeepChanged (uf : SpecUF) : Nat → Nat → SigTag → Bool × SpecUF
+  | 0, _, _ => (false, uf)
+  | _ + 1, _, .bot => (false, uf)
   | fuel + 1, x, t =>
-    let uf1 := uf.seed x t
+    let (ch0, uf1) := uf.seedChanged x t
     match t with
     | .poly d fs => Id.run do
       let mut cur := uf1
+      let mut ch := ch0
       for (ft, slot) in fs.zipIdx do
         match ft with
         | .bot => ()
         | _ =>
           let (cid, cur1) := cur.fieldChild x d slot
-          cur := cur1.seedDeep fuel cid ft
-      return cur
-    | _ => uf1
+          let (ch1, cur2) := cur1.seedDeepChanged fuel cid ft
+          ch := ch || ch1
+          cur := cur2
+      return (ch, cur)
+    | _ => (ch0, uf1)
 
-private def SpecUF.extractSig (m : MonoMeta) (uf : SpecUF) : Nat → Nat → SigTag
+private def SpecUF.seedDeep (uf : SpecUF) (fuel : Nat) (x : Nat) (t : SigTag) : SpecUF :=
+  (uf.seedDeepChanged fuel x t).2
+
+/-- Single-pass path compression over all nodes. Because `union` always links
+`hi → lo` with `lo < hi`, scanning `0 .. n-1` guarantees `par[p]` is already
+the root before `i` reads it. -/
+private def SpecUF.compressAll (uf : SpecUF) : SpecUF := Id.run do
+  let { parent, tag, children } := uf
+  let mut par := parent
+  let n := par.size
+  for i in [0 : n] do
+    let p := par[i]!
+    if p != i then
+      let r := par.getD p p
+      if r != p then
+        par := par.set! i r
+  return { parent := par, tag, children }
+
+/-- Read-only cycle-guarded signature extraction (zero `uf.parent` copying). -/
+private def SpecUF.extractSigReadOnly (m : MonoMeta) (uf : SpecUF)
+    (visited : List Nat) : Nat → Nat → SigTag
   | 0, _ => .any
   | fuel + 1, id =>
-    let (r, _) := uf.find id
-    match uf.tag.getD r .bot with
-    | .poly d _ =>
-      let ar := m.trackedArity.getD d 0
-      let cs := uf.children.getD r []
-      let fs := (List.range ar).map fun slot =>
-        match cs.find? (·.1 == (d, slot)) with
-        | some (_, cid) => uf.extractSig m fuel cid
-        | none => .bot
-      .poly d fs
-    | t => t
+    let r := uf.findRoot id
+    if visited.contains r then .any
+    else
+      match uf.tag.getD r .bot with
+      | .poly d _ =>
+        let ar := m.trackedArity.getD d 0
+        let cs := uf.children.getD r []
+        let vis' := r :: visited
+        let fs := (List.range ar).map fun slot =>
+          match cs.find? (·.1 == (d, slot)) with
+          | some (_, cid) => uf.extractSigReadOnly m vis' fuel cid
+          | none => .bot
+        .poly d fs
+      | t => t
+
+private def SpecUF.extractMemoAux (m : MonoMeta) (uf : SpecUF) :
+    Nat → Nat → Array (Option SigTag) → Array Bool →
+    SigTag × Bool × Array (Option SigTag) × Array Bool
+  | 0, _, memo, inStack => (.any, true, memo, inStack)
+  | fuel + 1, id, memo, inStack =>
+    let r := uf.findRoot id
+    if hr : r < memo.size then
+      match memo[r] with
+      | some sig => (sig, false, memo, inStack)
+      | none =>
+        if inStack.getD r false then
+          (.any, true, memo, inStack)
+        else
+          match uf.tag.getD r .bot with
+          | .poly d _ =>
+            let ar := m.trackedArity.getD d 0
+            let cs := uf.children.getD r []
+            let inStack1 := inStack.set! r true
+            let (fs, cyclic, memo1, inStack2) := Id.run do
+              let mut out : Array SigTag := Array.emptyWithCapacity ar
+              let mut cyc := false
+              let mut mm := memo
+              let mut ins := inStack1
+              for slot in [0 : ar] do
+                match cs.find? (·.1 == (d, slot)) with
+                | some (_, cid) =>
+                  let (sg, c, mm', ins') := uf.extractMemoAux m fuel cid mm ins
+                  out := out.push sg
+                  cyc := cyc || c
+                  mm := mm'
+                  ins := ins'
+                | none =>
+                  out := out.push .bot
+              return (out.toList, cyc, mm, ins)
+            let inStack3 := inStack2.set! r false
+            let res := SigTag.poly d fs
+            let memo2 := if !cyclic then memo1.set! r (some res) else memo1
+            (res, cyclic, memo2, inStack3)
+          | t =>
+            (t, false, memo.set! r (some t), inStack)
+    else
+      (uf.tag.getD r .bot, false, memo, inStack)
+
+/-- Extract signatures for every node in `uf` in one memoized pass with cycle guard. -/
+private def SpecUF.extractAllSigs (m : MonoMeta) (uf : SpecUF) (fuel : Nat) : Array SigTag := Id.run do
+  let n := uf.parent.size
+  let mut memo : Array (Option SigTag) := Array.replicate n none
+  let mut inStack : Array Bool := Array.replicate n false
+  let mut out : Array SigTag := Array.replicate n .bot
+  for i in [0 : n] do
+    let r := uf.findRoot i
+    let (sig, _, mm, ins) := uf.extractMemoAux m fuel r memo inStack
+    memo := mm
+    inStack := ins
+    out := out.set! i sig
+  return out
 
 private inductive OuterSlot where
   | var (f : FunId) (x : Var)
@@ -2897,12 +3040,50 @@ private def OuterFlow.seedArg (st : OuterFlow) (f : FunId) (k : OuterSlot) : Arg
   | .erased => st.seedKey k .irr
   | _ => st
 
-private def OuterFlow.seedDeep (st : OuterFlow) (fuel : Nat) (k : OuterSlot) (t : SigTag) : OuterFlow :=
+private def OuterFlow.seedDeepChanged (st : OuterFlow) (fuel : Nat) (k : OuterSlot) (t : SigTag) :
+    Bool × OuterFlow :=
   match t with
-  | .bot => st
+  | .bot => (false, st)
   | _ =>
     let (id, st1) := st.getOrAdd k
-    { st1 with uf := st1.uf.seedDeep fuel id t }
+    let (ch, uf') := st1.uf.seedDeepChanged fuel id t
+    (ch, { st1 with uf := uf' })
+
+private def OuterFlow.unionKeysChanged (st : OuterFlow) (k1 k2 : OuterSlot) : Bool × OuterFlow :=
+  let (i1, st1) := st.getOrAdd k1
+  let (i2, st2) := st1.getOrAdd k2
+  let (ch, uf') := st2.uf.union i1 i2
+  (ch, { st2 with uf := uf' })
+
+private def OuterFlow.seedKeyChanged (st : OuterFlow) (k : OuterSlot) (t : SigTag) : Bool × OuterFlow :=
+  let (i, st1) := st.getOrAdd k
+  let (ch, uf') := st1.uf.seedChanged i t
+  (ch, { st1 with uf := uf' })
+
+private def OuterFlow.seedArgChanged (st : OuterFlow) (f : FunId) (k : OuterSlot) :
+    Arg → Bool × OuterFlow
+  | .var z => st.unionKeysChanged k (.var f z)
+  | .lit (.nat _) => st.seedKeyChanged k .natLit
+  | .erased => st.seedKeyChanged k .irr
+  | _ => (false, st)
+
+private def OuterFlow.unionFieldArgChanged (st : OuterFlow) (f : FunId) (ownerVar : Var)
+    (origD slot : Nat) (a : Arg) : Bool × OuterFlow :=
+  let (oid, st1) := st.getOrAdd (.var f ownerVar)
+  let (cid, uf1) := st1.uf.fieldChild oid origD slot
+  let st2 : OuterFlow := { st1 with uf := uf1 }
+  match a with
+  | .var z =>
+    let (zid, st3) := st2.getOrAdd (.var f z)
+    let (ch, uf') := st3.uf.union cid zid
+    (ch, { st3 with uf := uf' })
+  | .lit (.nat _) =>
+    let (ch, uf') := st2.uf.seedChanged cid .natLit
+    (ch, { st2 with uf := uf' })
+  | .erased =>
+    let (ch, uf') := st2.uf.seedChanged cid .irr
+    (ch, { st2 with uf := uf' })
+  | _ => (false, st2)
 
 private def OuterFlow.unionFieldArg (st : OuterFlow) (f : FunId) (ownerVar : Var)
     (origD slot : Nat) (a : Arg) : OuterFlow :=
@@ -3065,9 +3246,10 @@ end
 
 mutual
 
-private def outerFieldCode (m : MonoMeta) (f : FunId) : Code → OuterFlow → OuterFlow
-  | .bind y r k, st0 =>
-    let st1 := Id.run do
+private def outerFieldCode (m : MonoMeta) (f : FunId) : Code → Bool × OuterFlow → Bool × OuterFlow
+  | .bind y r k, (ch0, st0) =>
+    let (ch1, st1) := Id.run do
+      let mut ch := ch0
       let mut st := st0
       match r with
       | .ctor c as =>
@@ -3076,43 +3258,49 @@ private def outerFieldCode (m : MonoMeta) (f : FunId) : Code → OuterFlow → O
             for (a, fi) in as.zipIdx do
               if m.selfRecFields.contains (d, ci, fi) then
                 if let .var z := a then
-                  st := st.unionKeys (.var f y) (.var f z)
+                  let (c', s') := st.unionKeysChanged (.var f y) (.var f z)
+                  ch := ch || c'; st := s'
               else if let some slot := m.fieldSlot[(d, ci, fi)]? then
-                st := st.unionFieldArg f y d slot a
+                let (c', s') := st.unionFieldArgChanged f y d slot a
+                ch := ch || c'; st := s'
           else
             for (a, fi) in as.zipIdx do
               if !m.selfRecFields.contains (d, ci, fi) then
-                st := st.seedArg f (.monoField d ci fi) a
+                let (c', s') := st.seedArgChanged f (.monoField d ci fi) a
+                ch := ch || c'; st := s'
       | .proj z c fi =>
         if let some (d, ci) := m.ctorData? c then
           if m.pollutedData.contains d then
             if m.selfRecFields.contains (d, ci, fi) then
-              st := st.unionKeys (.var f y) (.var f z)
+              let (c', s') := st.unionKeysChanged (.var f y) (.var f z)
+              ch := ch || c'; st := s'
             else if let some slot := m.fieldSlot[(d, ci, fi)]? then
-              st := st.unionFieldArg f z d slot (.var y)
+              let (c', s') := st.unionFieldArgChanged f z d slot (.var y)
+              ch := ch || c'; st := s'
           else if m.selfRecFields.contains (d, ci, fi) then
-            st := st.seedKey (.var f y) (.mono d)
+            let (c', s') := st.seedKeyChanged (.var f y) (.mono d)
+            ch := ch || c'; st := s'
           else
-            st := st.unionKeys (.var f y) (.monoField d ci fi)
+            let (c', s') := st.unionKeysChanged (.var f y) (.monoField d ci fi)
+            ch := ch || c'; st := s'
       | _ => ()
-      return st
-    outerFieldCode m f k st1
-  | .jp _ _ _ b k, st0 => outerFieldCode m f k (outerFieldCode m f b st0)
-  | .case _ alts d, st0 => outerFieldOpt m f d (outerFieldAlts m f alts st0)
-  | _, st0 => st0
+      return (ch, st)
+    outerFieldCode m f k (ch1, st1)
+  | .jp _ _ _ b k, acc => outerFieldCode m f k (outerFieldCode m f b acc)
+  | .case _ alts d, acc => outerFieldOpt m f d (outerFieldAlts m f alts acc)
+  | _, acc => acc
 
-private def outerFieldAlts (m : MonoMeta) (f : FunId) : List Alt → OuterFlow → OuterFlow
-  | [], st => st
-  | .mk _ b :: rest, st => outerFieldAlts m f rest (outerFieldCode m f b st)
+private def outerFieldAlts (m : MonoMeta) (f : FunId) :
+    List Alt → Bool × OuterFlow → Bool × OuterFlow
+  | [], acc => acc
+  | .mk _ b :: rest, acc => outerFieldAlts m f rest (outerFieldCode m f b acc)
 
-private def outerFieldOpt (m : MonoMeta) (f : FunId) : Option Code → OuterFlow → OuterFlow
-  | none, st => st
-  | some c, st => outerFieldCode m f c st
+private def outerFieldOpt (m : MonoMeta) (f : FunId) :
+    Option Code → Bool × OuterFlow → Bool × OuterFlow
+  | none, acc => acc
+  | some c, acc => outerFieldCode m f c acc
 
 end
-
-private def extractOuterSig (m : MonoMeta) (st : OuterFlow) (fuel id : Nat) : SigTag :=
-  st.uf.extractSig m fuel id
 
 private def argSigFromMap (localSigs : Std.HashMap Var SigTag) : Arg → SigTag
   | .var x => localSigs.getD x .bot
@@ -3290,14 +3478,20 @@ private def localFieldOpt (m : MonoMeta) (monoFields : MonoFieldSigs) :
 
 end
 
-private def extractLocalSig (m : MonoMeta) (st : LocalFlow) (fuel id : Nat) : SigTag :=
-  st.uf.extractSig m fuel id
+private def LocalFlow.seedDeepChanged (st : LocalFlow) (fuel : Nat) (k : LocalSlot) (t : SigTag) :
+    Bool × LocalFlow :=
+  match t with
+  | .bot => (false, st)
+  | _ =>
+    let (id, st1) := st.getOrAdd k
+    let (ch, uf') := st1.uf.seedDeepChanged fuel id t
+    (ch, { st1 with uf := uf' })
 
 private abbrev RetCache := Std.HashMap (FunId × String) (Nat × SigTag)
 
 private def extractLocalArgSig (m : MonoMeta) (st : LocalFlow) : Arg → SigTag
   | .var z => match st.slots[LocalSlot.var z]? with
-    | some id => extractLocalSig m st 10 id
+    | some id => st.uf.extractSigReadOnly m [] 10 id
     | none => .bot
   | .lit (.nat _) => .natLit
   | .erased => .irr
@@ -3307,41 +3501,45 @@ mutual
 
 private def localCallPropCode (m : MonoMeta) (selfF : FunId)
     (onCallee : FunId → List SigTag → RetCache → SigTag × RetCache) :
-    Code → LocalFlow × RetCache → LocalFlow × RetCache
-  | .bind y r k, (st, cache) =>
-    let (st1, cache1) := match r with
+    Code → LocalFlow × RetCache × Bool → LocalFlow × RetCache × Bool
+  | .bind y r k, (st, cache, ch) =>
+    let (st1, cache1, ch1) := match r with
       | .call g as =>
         if g != selfF then
           let gArgSigs := as.map (extractLocalArgSig m st)
           let (retSig, cache') := onCallee g gArgSigs cache
-          if retSig.isConcrete 12 then (st.seedDeep 10 (.var y) retSig, cache')
-          else (st, cache')
-        else (st, cache)
-      | _ => (st, cache)
-    localCallPropCode m selfF onCallee k (st1, cache1)
+          if retSig.isConcrete 12 then
+            let (c', st') := st.seedDeepChanged 10 (.var y) retSig
+            (st', cache', ch || c')
+          else (st, cache', ch)
+        else (st, cache, ch)
+      | _ => (st, cache, ch)
+    localCallPropCode m selfF onCallee k (st1, cache1, ch1)
   | .jp _ _ _ b k, acc =>
     localCallPropCode m selfF onCallee k (localCallPropCode m selfF onCallee b acc)
   | .case _ alts d, acc =>
     localCallPropOpt m selfF onCallee d (localCallPropAlts m selfF onCallee alts acc)
-  | .tcall g as, (st, cache) =>
+  | .tcall g as, (st, cache, ch) =>
     if g != selfF then
       let gArgSigs := as.map (extractLocalArgSig m st)
       let (retSig, cache') := onCallee g gArgSigs cache
-      if retSig.isConcrete 12 then (st.seedDeep 10 .ret retSig, cache')
-      else (st, cache')
-    else (st, cache)
+      if retSig.isConcrete 12 then
+        let (c', st') := st.seedDeepChanged 10 .ret retSig
+        (st', cache', ch || c')
+      else (st, cache', ch)
+    else (st, cache, ch)
   | _, acc => acc
 
 private def localCallPropAlts (m : MonoMeta) (selfF : FunId)
     (onCallee : FunId → List SigTag → RetCache → SigTag × RetCache) :
-    List Alt → LocalFlow × RetCache → LocalFlow × RetCache
+    List Alt → LocalFlow × RetCache × Bool → LocalFlow × RetCache × Bool
   | [], acc => acc
   | .mk _ b :: rest, acc =>
     localCallPropAlts m selfF onCallee rest (localCallPropCode m selfF onCallee b acc)
 
 private def localCallPropOpt (m : MonoMeta) (selfF : FunId)
     (onCallee : FunId → List SigTag → RetCache → SigTag × RetCache) :
-    Option Code → LocalFlow × RetCache → LocalFlow × RetCache
+    Option Code → LocalFlow × RetCache × Bool → LocalFlow × RetCache × Bool
   | none, acc => acc
   | some c, acc => localCallPropCode m selfF onCallee c acc
 
@@ -3363,20 +3561,22 @@ private def initLocalFlow (P : Program) (m : MonoMeta) (monoFields : MonoFieldSi
 
 private def finalizeLocalFlow (m : MonoMeta) (f : FunId) (fd : Fun)
     (st : LocalFlow) : List SigTag × Std.HashMap Var SigTag × SigTag := Id.run do
-  let mut normSigs : List SigTag := []
+  let ufC := st.uf.compressAll
+  let sigs := ufC.extractAllSigs m 10
+  let mut normArr : Array SigTag := Array.emptyWithCapacity fd.params.length
   for idx in [0:fd.params.length] do
     let s := match st.slots[LocalSlot.param idx]? with
-      | some id => extractLocalSig m st 10 id
+      | some id => sigs.getD id .bot
       | none => .bot
-    normSigs := normSigs ++ [s]
+    normArr := normArr.push s
   let retSig := match st.slots[LocalSlot.ret]? with
-    | some id => extractLocalSig m st 10 id
+    | some id => sigs.getD id .bot
     | none => m.shapeSeed (m.cert.fn f).ret
   let mut varMap : Std.HashMap Var SigTag := {}
   for (slot, id) in st.slots.toList do
     if let .var x := slot then
-      varMap := varMap.insert x (extractLocalSig m st 10 id)
-  return (normSigs, varMap, retSig)
+      varMap := varMap.insert x (sigs.getD id .bot)
+  return (normArr.toList, varMap, retSig)
 
 /-- Normalize call-site `argSigs` through `fd`'s intra-function variable/container flow
 and bounded memoized polymorphic callee return propagation, returning
@@ -3418,14 +3618,20 @@ private def analyzePolyCallRecAux (P : Program) (m : MonoMeta)
               (rSig, c1.insert key (d, rSig))
       else
         (effRetSigs.getD g (m.shapeSeed (m.cert.fn g).ret), c0)
-    let (st1, c1) := localCallPropCode m f onCallee fd.body (st0, cache0)
-    let st1' := localFieldCode m monoFields fd.body st1
-    let (st2, c2) := localCallPropCode m f onCallee fd.body (st1', c1)
-    let st2' := localFieldCode m monoFields fd.body st2
-    let (st3, c3) := localCallPropCode m f onCallee fd.body (st2', c2)
-    let st3' := localFieldCode m monoFields fd.body st3
-    let (normSigs, varMap, retSig) := finalizeLocalFlow m f fd st3'
-    (normSigs, varMap, retSig, c3)
+    let (st1, c1, ch1) := localCallPropCode m f onCallee fd.body (st0, cache0, false)
+    let (stFinal, cFinal) :=
+      if !ch1 then (st1, c1)
+      else
+        let st1' := localFieldCode m monoFields fd.body st1
+        let (st2, c2, ch2) := localCallPropCode m f onCallee fd.body (st1', c1, false)
+        if !ch2 then (st2, c2)
+        else
+          let st2' := localFieldCode m monoFields fd.body st2
+          let (st3, c3, ch3) := localCallPropCode m f onCallee fd.body (st2', c2, false)
+          if !ch3 then (st3, c3)
+          else (localFieldCode m monoFields fd.body st3, c3)
+    let (normSigs, varMap, retSig) := finalizeLocalFlow m f fd stFinal
+    (normSigs, varMap, retSig, cFinal)
 
 private def analyzePolyCallRec (P : Program) (m : MonoMeta)
     (smallPoly : Std.HashSet FunId) (monoFields : MonoFieldSigs)
@@ -3444,43 +3650,48 @@ private def hasConcreteGain (m : MonoMeta) (g : FunId) (fd : Fun) (normSigs : Li
 
 /-! ### Collecting Distinct Call Signatures & Rewriting Bodies -/
 
-private def buildOuterVarMaps (P : Program) (m : MonoMeta) (outer : OuterFlow) :
-    Array (Std.HashMap Var SigTag) := Id.run do
+private def buildOuterVarMaps (P : Program) (m : MonoMeta) (outer : OuterFlow)
+    (sigs : Array SigTag) : Array (Std.HashMap Var SigTag) := Id.run do
   let mut byFun : Array (Std.HashMap Var SigTag) := Array.replicate P.size {}
   for (slot, id) in outer.slots.toList do
     if let .var f x := slot then
       if f < byFun.size then
-        let sig := extractOuterSig m outer 10 id
-        let mp := byFun[f]!
-        byFun := byFun.set! f (mp.insert x sig)
+        let sig := sigs.getD id .bot
+        byFun := byFun.modify f fun mp => mp.insert x sig
   for (f, fd) in P.funList do
     if f < byFun.size then
-      let mut mp := byFun[f]!
-      for (p, _) in fd.params do
-        if !mp.contains p then
-          mp := mp.insert p (m.shapeSeed ((m.cert.fn f).var p))
-      byFun := byFun.set! f mp
+      byFun := byFun.modify f fun mp0 =>
+        fd.params.foldl (init := mp0) fun mp (p, _) =>
+          if mp.contains p then mp else mp.insert p (m.shapeSeed ((m.cert.fn f).var p))
   return byFun
 
-private def buildOuterRetSigs (P : Program) (m : MonoMeta) (excluded : Std.HashSet FunId)
-    (outer : OuterFlow) : Std.HashMap FunId SigTag := Id.run do
+private def buildOuterRetSigs (P : Program) (excluded : Std.HashSet FunId)
+    (outer : OuterFlow) (sigs : Array SigTag) : Std.HashMap FunId SigTag := Id.run do
   let mut rets : Std.HashMap FunId SigTag := {}
   for (f, _) in P.funList do
     if !excluded.contains f then
       if let some id := outer.slots[OuterSlot.ret f]? then
-        let sig := extractOuterSig m outer 10 id
+        let sig := sigs.getD id .bot
         if sig.isConcrete 12 then
           rets := rets.insert f sig
   return rets
 
-private def buildMonoFieldSigs (m : MonoMeta) (outer : OuterFlow) : MonoFieldSigs := Id.run do
+private def buildMonoFieldSigs (outer : OuterFlow) (sigs : Array SigTag) : MonoFieldSigs := Id.run do
   let mut mp : MonoFieldSigs := {}
   for (slot, id) in outer.slots.toList do
     if let .monoField d ci fi := slot then
-      let sig := extractOuterSig m outer 10 id
+      let sig := sigs.getD id .bot
       if sig.isConcrete 12 then
         mp := mp.insert (d, ci, fi) sig
   return mp
+
+private def extractOuterTables (P : Program) (m : MonoMeta) (excluded : Std.HashSet FunId)
+    (outer : OuterFlow) :
+    OuterFlow × Array (Std.HashMap Var SigTag) × Std.HashMap FunId SigTag × MonoFieldSigs :=
+  let outerC := { outer with uf := outer.uf.compressAll }
+  let sigs := outerC.uf.extractAllSigs m 10
+  (outerC, buildOuterVarMaps P m outerC sigs, buildOuterRetSigs P excluded outerC sigs,
+    buildMonoFieldSigs outerC sigs)
 
 private def mergeVarSigs (a b : Std.HashMap Var SigTag) : Std.HashMap Var SigTag :=
   b.fold (init := a) fun acc v tb =>
@@ -3492,11 +3703,23 @@ private def mergeVarSigs (a b : Std.HashMap Var SigTag) : Std.HashMap Var SigTag
       | none => acc.insert v tb
     else acc
 
+private def joinVarSigMap (ls : Std.HashMap Var SigTag) (y : Var) (t : SigTag) :
+    Std.HashMap Var SigTag :=
+  let old := ls.getD y .bot
+  let nw := SigTag.join 10 old t
+  if nw == old then ls else ls.insert y nw
+
+private def setVarSigIfChanged (ls : Std.HashMap Var SigTag) (y : Var) (t : SigTag) :
+    Std.HashMap Var SigTag :=
+  match ls[y]? with
+  | some old => if old == t then ls else ls.insert y t
+  | none => ls.insert y t
+
 private def stepLocalSigRhs (P : Program) (m : MonoMeta) (monoFields : MonoFieldSigs)
     (ls : Std.HashMap Var SigTag) (y : Var) : Rhs → Std.HashMap Var SigTag
   | .arg a =>
     let t := argSigFromMap ls a
-    if t.isConcrete 12 then ls.insert y (SigTag.join 10 (ls.getD y .bot) t) else ls
+    if t.isConcrete 12 then joinVarSigMap ls y t else ls
   | .ctor c as =>
     match m.ctorData? c.key with
     | some (d, ci) =>
@@ -3510,11 +3733,11 @@ private def stepLocalSigRhs (P : Program) (m : MonoMeta) (monoFields : MonoField
               acc.set slot (SigTag.join 10 (acc.getD slot .bot) (argSigFromMap ls a))
             else acc
           | none => acc
-        ls.insert y (SigTag.join 10 (ls.getD y .bot) (.poly d fs))
-      else ls.insert y (.mono d)
+        joinVarSigMap ls y (.poly d fs)
+      else setVarSigIfChanged ls y (.mono d)
     | none =>
       match m.ctorEnum? c.key with
-      | some ind => ls.insert y (.enumTag ind)
+      | some ind => setVarSigIfChanged ls y (.enumTag ind)
       | none => ls
   | .proj z c fi =>
     match m.ctorData? c with
@@ -3522,26 +3745,26 @@ private def stepLocalSigRhs (P : Program) (m : MonoMeta) (monoFields : MonoField
       if m.pollutedData.contains d then
         if m.selfRecFields.contains (d, ci, fi) then
           let zt := ls.getD z .bot
-          if zt.isConcrete 12 then ls.insert y (SigTag.join 10 (ls.getD y .bot) zt) else ls
+          if zt.isConcrete 12 then joinVarSigMap ls y zt else ls
         else
           match m.fieldSlot[(d, ci, fi)]?, ls.getD z .bot with
           | some slot, .poly d' fs =>
             if d' == d then
               let ft := fs.getD slot .bot
-              if ft.isConcrete 12 then ls.insert y (SigTag.join 10 (ls.getD y .bot) ft) else ls
+              if ft.isConcrete 12 then joinVarSigMap ls y ft else ls
             else ls
           | _, _ => ls
       else if m.selfRecFields.contains (d, ci, fi) then
-        ls.insert y (SigTag.join 10 (ls.getD y .bot) (.mono d))
+        joinVarSigMap ls y (.mono d)
       else
         match monoFields[(d, ci, fi)]? with
         | some ft =>
-          if ft.isConcrete 12 then ls.insert y (SigTag.join 10 (ls.getD y .bot) ft) else ls
+          if ft.isConcrete 12 then joinVarSigMap ls y ft else ls
         | none => ls
     | none => ls
   | .prim op _ =>
     let t := primRetTag P m op
-    if t.isConcrete 12 then ls.insert y (SigTag.join 10 (ls.getD y .bot) t) else ls
+    if t.isConcrete 12 then joinVarSigMap ls y t else ls
   | .call _ _ => ls
 
 private structure ScanAcc where
@@ -3589,15 +3812,13 @@ private def scanCallSigsCode (P : Program) (m : MonoMeta) (smallPoly excluded : 
                 { accB with outerSeeds := accB.outerSeeds.push (curF, some y, retSig) }
               else accB
             let ls' :=
-              if retSig.isConcrete 12 then ls.insert y (SigTag.join 10 (ls.getD y .bot) retSig)
-              else ls
+              if retSig.isConcrete 12 then joinVarSigMap ls y retSig else ls
             (accC, ls')
           | none => (acc, ls)
         else
           let retSig := effRetSigs.getD g (m.shapeSeed (m.cert.fn g).ret)
           let ls' :=
-            if retSig.isConcrete 12 then ls.insert y (SigTag.join 10 (ls.getD y .bot) retSig)
-            else ls
+            if retSig.isConcrete 12 then joinVarSigMap ls y retSig else ls
           (acc, ls')
       | _ => (acc, stepLocalSigRhs P m monoFields ls y r)
     scanCallSigsCode P m smallPoly excluded monoFields effRetSigs curF isCurExcluded ls1 k acc1
@@ -3649,6 +3870,19 @@ private structure SpecState where
   cloneCache : Std.HashMap (FunId × String) FunId := {}
   cloneRetSig : Std.HashMap FunId SigTag := {}
   retCache : RetCache := {}
+  analyzeCache : Std.HashMap (FunId × String) (List SigTag × Std.HashMap Var SigTag × SigTag) := {}
+
+private def analyzeForSpec (P : Program) (m : MonoMeta) (smallPoly : Std.HashSet FunId)
+    (monoFields : MonoFieldSigs) (effRetSigs : Std.HashMap FunId SigTag)
+    (g : FunId) (fdG : Fun) (argSigs : List SigTag) (st : SpecState) :
+    List SigTag × Std.HashMap Var SigTag × SigTag × SpecState :=
+  let akey := (g, SigTag.encodeList argSigs)
+  match st.analyzeCache[akey]? with
+  | some (ns, bs, rs) => (ns, bs, rs, st)
+  | none =>
+    let (ns, bs, rs, rc') :=
+      analyzePolyCallRec P m smallPoly monoFields effRetSigs 8 g fdG argSigs st.retCache
+    (ns, bs, rs, { st with retCache := rc', analyzeCache := st.analyzeCache.insert akey (ns, bs, rs) })
 
 mutual
 
@@ -3663,12 +3897,12 @@ private def rewriteCode (P : Program) (m : MonoMeta) (allTargets : Std.HashSet F
       if allTargets.contains g then
         let argSigs := as.map (argSigFromMap ls)
         let (g', retSig, st1) := onCall g argSigs st
-        let ls1 := if retSig.isConcrete 12 then ls.insert y (SigTag.join 10 (ls.getD y .bot) retSig) else ls
+        let ls1 := if retSig.isConcrete 12 then joinVarSigMap ls y retSig else ls
         let (k', st2) := rewriteCode P m allTargets monoFields effRetSigs onCall ls1 k st1
         (.bind y (.call g' as) k', st2)
       else
         let retSig := effRetSigs.getD g (m.shapeSeed (m.cert.fn g).ret)
-        let ls1 := if retSig.isConcrete 12 then ls.insert y (SigTag.join 10 (ls.getD y .bot) retSig) else ls
+        let ls1 := if retSig.isConcrete 12 then joinVarSigMap ls y retSig else ls
         let (k', st1) := rewriteCode P m allTargets monoFields effRetSigs onCall ls1 k st
         (.bind y r k', st1)
     | _ =>
@@ -3726,9 +3960,8 @@ private def specializeCall (P : Program) (m : MonoMeta)
       else if polyTargets.contains g then
         match P.fun? g with
         | some fdG =>
-          let (normSigs, _, retSig, rc') :=
-            analyzePolyCallRec P m smallPoly monoFields effRetSigs 8 g fdG argSigs st.retCache
-          let st0 := { st with retCache := rc' }
+          let (normSigs, _, retSig, st0) :=
+            analyzeForSpec P m smallPoly monoFields effRetSigs g fdG argSigs st
           match st0.cloneCache[(g, SigTag.encodeList normSigs)]? with
           | some cfid' => (cfid', st0.cloneRetSig.getD cfid' retSig, st0)
           | none => (g, retSig, st0)
@@ -3738,9 +3971,8 @@ private def specializeCall (P : Program) (m : MonoMeta)
       if polyTargets.contains g then
         match P.fun? g with
         | some fdG =>
-          let (normSigs, _, retSig, rc') :=
-            analyzePolyCallRec P m smallPoly monoFields effRetSigs 8 g fdG argSigs st.retCache
-          let st0 := { st with retCache := rc' }
+          let (normSigs, _, retSig, st0) :=
+            analyzeForSpec P m smallPoly monoFields effRetSigs g fdG argSigs st
           match st0.cloneCache[(g, SigTag.encodeList normSigs)]? with
           | some cfid' => (cfid', st0.cloneRetSig.getD cfid' retSig, st0)
           | none => (g, retSig, st0)
@@ -3763,6 +3995,7 @@ private def specializeCall (P : Program) (m : MonoMeta)
             cloneCache := st.cloneCache
             cloneRetSig := st.cloneRetSig.insert cfid retSig
             retCache := st.retCache
+            analyzeCache := st.analyzeCache
           }
           let (clonedBody, st2) :=
             rewriteCode P m allTargets monoFields effRetSigs
@@ -3775,9 +4008,8 @@ private def specializeCall (P : Program) (m : MonoMeta)
     else match P.fun? g with
     | none => (g, .bot, st)
     | some fdG =>
-      let (normSigs, bodySigs, retSig, rc') :=
-        analyzePolyCallRec P m smallPoly monoFields effRetSigs 8 g fdG argSigs st.retCache
-      let st0 := { st with retCache := rc' }
+      let (normSigs, bodySigs, retSig, st0) :=
+        analyzeForSpec P m smallPoly monoFields effRetSigs g fdG argSigs st
       if !hasConcreteGain m g fdG normSigs then
         match curSelf? with
         | some (orig, cfid) =>
@@ -3800,6 +4032,7 @@ private def specializeCall (P : Program) (m : MonoMeta)
               cloneCache := st0.cloneCache.insert key cfid
               cloneRetSig := st0.cloneRetSig.insert cfid retSig
               retCache := st0.retCache
+              analyzeCache := st0.analyzeCache
             }
             let (clonedBody, st2) :=
               rewriteCode P m allTargets monoFields effRetSigs
@@ -4335,18 +4568,25 @@ def runPolyFunSpecialize (P : Program) (cfg : IxCC.Fir.ShapeInfer.Config)
       outer := outer.unionKeys (.var f p) (.param f idx)
     outer := outerFlowCode PBase m excluded f fd.body outer
   for _ in [0:6] do
+    let mut fieldCh := false
     for (f, fd) in PBase.funList do
-      outer := outerFieldCode m f fd.body outer
+      let (ch', o') := outerFieldCode m f fd.body (fieldCh, outer)
+      fieldCh := ch'
+      outer := o'
+    if !fieldCh then break
   -- Iterative forward propagation: propagate polymorphic return tags into `outer` and
   -- single-signature monomorphic `excluded` helpers (without merging multi-signature ones)
   -- so multi-hop container pipelines receive exact concrete container signatures.
-  let mut outerByFun := buildOuterVarMaps PBase m outer
-  let mut outerRetSigs := buildOuterRetSigs PBase m excluded outer
-  let mut monoFields := buildMonoFieldSigs m outer
+  let (outer0, outerByFun0, outerRetSigs0, monoFields0) := extractOuterTables PBase m excluded outer
+  outer := outer0
+  let mut outerByFun := outerByFun0
+  let mut outerRetSigs := outerRetSigs0
+  let mut monoFields := monoFields0
   let mut monoExcBody : Std.HashMap FunId (Std.HashMap Var SigTag) := {}
   let mut monoExcRet : Std.HashMap FunId SigTag := {}
   let mut sigMap : Std.HashMap FunId (Std.HashMap String (List SigTag)) := {}
   let mut effRetSigs : Std.HashMap FunId SigTag := outerRetSigs
+  let mut prevMonoSigKeys : Std.HashMap FunId String := {}
   for _ in [0:6] do
     effRetSigs := monoExcRet.fold (init := outerRetSigs) fun acc g sig =>
       if sig.isConcrete 12 then acc.insert g sig else acc
@@ -4363,23 +4603,35 @@ def runPolyFunSpecialize (P : Program) (cfg : IxCC.Fir.ShapeInfer.Config)
       scanAcc :=
         scanCallSigsCode PBase m smallPoly excluded monoFields effRetSigs f isExc ls fd.body scanAcc
     sigMap := scanAcc.sigMap
+    let mut outerChanged := false
     if !scanAcc.outerSeeds.isEmpty then
       for (f, y?, sig) in scanAcc.outerSeeds do
-        match y? with
-        | some y => outer := outer.seedDeep 10 (.var f y) sig
-        | none => outer := outer.seedDeep 10 (.ret f) sig
-      for _ in [0:4] do
-        for (f, fd) in PBase.funList do
-          outer := outerFieldCode m f fd.body outer
-      outerByFun := buildOuterVarMaps PBase m outer
-      outerRetSigs := buildOuterRetSigs PBase m excluded outer
-      monoFields := buildMonoFieldSigs m outer
+        let (ch', o') := match y? with
+          | some y => outer.seedDeepChanged 10 (.var f y) sig
+          | none => outer.seedDeepChanged 10 (.ret f) sig
+        outerChanged := outerChanged || ch'
+        outer := o'
+      if outerChanged then
+        for _ in [0:4] do
+          let mut fieldCh := false
+          for (f, fd) in PBase.funList do
+            let (ch', o') := outerFieldCode m f fd.body (fieldCh, outer)
+            fieldCh := ch'
+            outer := o'
+          if !fieldCh then break
+        let (oC, obf, ors, mf) := extractOuterTables PBase m excluded outer
+        outer := oC
+        outerByFun := obf
+        outerRetSigs := ors
+        monoFields := mf
     let mut nextMonoBody : Std.HashMap FunId (Std.HashMap Var SigTag) := {}
     let mut nextMonoRet : Std.HashMap FunId SigTag := {}
+    let mut nextMonoSigKeys : Std.HashMap FunId String := {}
     let mut rc := scanAcc.retCache
     for (g, mp) in sigMap.toList do
       if mp.size == 1 then
-        if let some (_, onlySigs) := mp.toList.head? then
+        if let some (sigKey, onlySigs) := mp.toList.head? then
+          nextMonoSigKeys := nextMonoSigKeys.insert g sigKey
           if let some fdG := PBase.fun? g then
             let (_, bodySigs, retSig, rc') :=
               analyzePolyCallRec PBase m smallPoly monoFields effRetSigs 8 g fdG onlySigs rc
@@ -4387,8 +4639,15 @@ def runPolyFunSpecialize (P : Program) (cfg : IxCC.Fir.ShapeInfer.Config)
             nextMonoBody := nextMonoBody.insert g bodySigs
             if retSig.isConcrete 12 then
               nextMonoRet := nextMonoRet.insert g retSig
+    let monoChanged :=
+      nextMonoRet.size != monoExcRet.size ||
+      nextMonoSigKeys.size != prevMonoSigKeys.size ||
+      nextMonoRet.toList.any (fun (g, s) => monoExcRet[g]? != some s) ||
+      nextMonoSigKeys.toList.any (fun (g, k) => prevMonoSigKeys[g]? != some k)
     monoExcBody := nextMonoBody
     monoExcRet := nextMonoRet
+    prevMonoSigKeys := nextMonoSigKeys
+    if !outerChanged && !monoChanged then break
   effRetSigs := monoExcRet.fold (init := outerRetSigs) fun acc g sig =>
     if sig.isConcrete 12 then acc.insert g sig else acc
   -- Identify small non-recursive polymorphic empty-container producers (type-polymorphic,
@@ -4650,6 +4909,65 @@ private def testInferMonoFastPolluted : Bool :=
     (fastCert.fn 1).ret == (refCert.fn 1).ret
 
 #guard testInferMonoFastPolluted
+
+-- 6. Cyclic `SpecUF` container field graph terminates cleanly with `.any` on the back-edge
+--    under both `extractAllSigs` (after `compressAll`) and `extractSigReadOnly`.
+private def testCyclicSpecUFExtract : Bool :=
+  let m : MonoMeta := {
+    cert := default
+    pollutedData := ({} : Std.HashSet Nat).insert 0
+    selfRecFields := {}
+    trackedArity := #[1]
+    fieldSlot := {}
+    ctorToData := {}
+    ctorToEnum := {}
+  }
+  let (id0, uf1) := ({} : SpecUF).add
+  let (id1, uf2) := uf1.add
+  let uf3 := uf2.seed id0 (.poly 0 [.bot])
+  let (c0, uf4) := uf3.fieldChild id0 0 0
+  let (_, uf5) := uf4.union c0 id1
+  let (_, uf6) := uf5.union id1 id0
+  let ufC := uf6.compressAll
+  let allSigs := ufC.extractAllSigs m 10
+  let sMemo := allSigs.getD id0 .bot
+  let sRO := ufC.extractSigReadOnly m [] 10 id0
+  sMemo == .poly 0 [.any] && sRO == .poly 0 [.any]
+
+#guard testCyclicSpecUFExtract
+
+-- 7. Multi-caller polymorphic helper instantiated at two concrete container element types
+--    is cloned into two specialized variants and passes `checkCloneProgram`.
+private def testMultiCallerPolySpecialize : Bool :=
+  let cBox : CtorInfo := { key := .src 20, tag := 0, nobj := 1, fieldKinds := [.shared] }
+  let fId : Fun :=
+    { (default : Fun) with
+      params := [(0, .obj)]
+      body := .bind 1 (.proj 0 (.src 20) 0) (.ret (.var 1)) }
+  let fMain : Fun :=
+    { (default : Fun) with
+      params := []
+      body :=
+        .bind 0 (.ctor testCtorA [])
+          (.bind 1 (.ctor cBox [.var 0])
+            (.bind 2 (.ctor cBox [.lit (.nat 7)])
+              (.bind 3 (.call 1 [.var 1])
+                (.bind 4 (.call 1 [.var 2])
+                  (.ret (.var 4)))))) }
+  let ctors : List IxCC.Lam.CtorInfo := [
+    { key := .src 10, tag := 0, arity := 0 },
+    { key := .src 11, tag := 1, arity := 0 },
+    { key := .src 20, tag := 0, arity := 1 }
+  ]
+  let P0 := mkProg [(0, fMain), (1, fId)] 2 [0]
+  let P : Program := { P0 with ctors }
+  let cfg : IxCC.Fir.ShapeInfer.Config := {
+    indOf := fun cid => if cid == 10 || cid == 11 then some 1 else if cid == 20 then some 2 else none
+  }
+  let (P', origOf, clones) := runPolyFunSpecialize P cfg
+  clones == 2 && checkCloneProgram P P' origOf
+
+#guard testMultiCallerPolySpecialize
 
 end PolySplitGuardTests
 

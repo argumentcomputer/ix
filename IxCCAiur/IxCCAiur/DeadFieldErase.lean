@@ -2736,178 +2736,469 @@ private def isPinnedSrcCtor (K : Lam.Known) (cid : Nat) : Bool :=
   K.boolTrue == some k ||
   K.boolFalse == some k
 
-private def isFlatArg (flatVars : Std.HashSet Var) : Arg → Bool
+private def maxVarArg (acc : Nat) : Arg → Nat
+  | .var x => max acc x
+  | _ => acc
+
+private def maxVarArgs (acc : Nat) (as : List Arg) : Nat :=
+  as.foldl maxVarArg acc
+
+private def maxVarRhs (acc : Nat) : Rhs → Nat
+  | .arg a => maxVarArg acc a
+  | .ctor _ as | .prim _ as | .call _ as => maxVarArgs acc as
+  | .proj y _ _ => max acc y
+
+private structure FlatMetaAcc where
+  maxVar : Nat := 0
+  callees : Std.HashSet FunId := {}
+
+mutual
+
+private def scanFlatMetaCode (acc : FlatMetaAcc) : Code → FlatMetaAcc
+  | .bind x r k =>
+    let mv := max (max acc.maxVar x) (maxVarRhs 0 r)
+    let cs := match r with
+      | .call g _ => acc.callees.insert g
+      | _ => acc.callees
+    scanFlatMetaCode { maxVar := mv, callees := cs } k
+  | .jp _ ps _ b k =>
+    let mv := ps.foldl max acc.maxVar
+    let acc1 := scanFlatMetaCode { acc with maxVar := mv } b
+    scanFlatMetaCode acc1 k
+  | .case x alts d =>
+    let acc1 := scanFlatMetaAlts { acc with maxVar := max acc.maxVar x } alts
+    scanFlatMetaOpt acc1 d
+  | .jmp _ as => { acc with maxVar := maxVarArgs acc.maxVar as }
+  | .ret a => { acc with maxVar := maxVarArg acc.maxVar a }
+  | .tcall g as =>
+    { maxVar := maxVarArgs acc.maxVar as, callees := acc.callees.insert g }
+  | .trap => acc
+
+private def scanFlatMetaAlts (acc : FlatMetaAcc) : List Alt → FlatMetaAcc
+  | [] => acc
+  | .mk _ b :: rest => scanFlatMetaAlts (scanFlatMetaCode acc b) rest
+
+private def scanFlatMetaOpt (acc : FlatMetaAcc) : Option Code → FlatMetaAcc
+  | none => acc
+  | some c => scanFlatMetaCode acc c
+
+end
+
+private def isFlatArgArr (flatVars : Array Bool) : Arg → Bool
+  | .lit _ | .erased => true
+  | .var x => flatVars.getD x false
+
+private def withErasedFlatVars (vf : Array Bool) (f : Array Bool → Bool × Array Bool) :
+    List Var → Bool × Array Bool
+  | [] => f vf
+  | p :: rest =>
+    if p < vf.size then
+      let prev := vf[p]!
+      let (ok, vf1) := withErasedFlatVars (vf.set! p false) f rest
+      (ok, vf1.set! p prev)
+    else
+      withErasedFlatVars vf f rest
+
+mutual
+
+private def codeReturnsFlatArr (flatFns : Array Bool) (flatVars : Array Bool) :
+    Code → Bool × Array Bool
+  | .bind x r k =>
+    let isFlat := match r with
+      | .arg a => isFlatArgArr flatVars a
+      | .ctor c _ => c.arity == 0
+      | .prim op _ => !op.isArr
+      | .call g _ => flatFns.getD g false
+      | .proj _ _ _ => false
+    if x < flatVars.size then
+      let prev := flatVars[x]!
+      let (ok, vf1) := codeReturnsFlatArr flatFns (flatVars.set! x isFlat) k
+      (ok, vf1.set! x prev)
+    else
+      codeReturnsFlatArr flatFns flatVars k
+  | .jp _ ps _ b k =>
+    let (okB, vf1) := withErasedFlatVars flatVars (fun vf => codeReturnsFlatArr flatFns vf b) ps
+    if okB then codeReturnsFlatArr flatFns vf1 k
+    else (false, vf1)
+  | .case _ alts d =>
+    let (okA, vf1) := altsReturnFlatArr flatFns flatVars alts
+    if okA then optReturnsFlatArr flatFns vf1 d
+    else (false, vf1)
+  | .jmp _ _ | .trap => (true, flatVars)
+  | .ret a => (isFlatArgArr flatVars a, flatVars)
+  | .tcall g _ => (flatFns.getD g false, flatVars)
+
+private def altsReturnFlatArr (flatFns : Array Bool) (flatVars : Array Bool) :
+    List Alt → Bool × Array Bool
+  | [] => (true, flatVars)
+  | .mk _ b :: rest =>
+    let (ok, vf1) := codeReturnsFlatArr flatFns flatVars b
+    if ok then altsReturnFlatArr flatFns vf1 rest
+    else (false, vf1)
+
+private def optReturnsFlatArr (flatFns : Array Bool) (flatVars : Array Bool) :
+    Option Code → Bool × Array Bool
+  | none => (true, flatVars)
+  | some c => codeReturnsFlatArr flatFns flatVars c
+
+end
+
+private def isFlatArgSet (flatVars : Std.HashSet Var) : Arg → Bool
   | .lit _ | .erased => true
   | .var x => flatVars.contains x
 
 mutual
 
-private def codeReturnsFlat (flatFns : Std.HashSet FunId) (flatVars : Std.HashSet Var) : Code → Bool
+private def codeReturnsFlatSet (flatFns : Array Bool) (flatVars : Std.HashSet Var) : Code → Bool
   | .bind x r k =>
     let isFlat := match r with
-      | .arg a => isFlatArg flatVars a
+      | .arg a => isFlatArgSet flatVars a
       | .ctor c _ => c.arity == 0
       | .prim op _ => !op.isArr
-      | .call g _ => flatFns.contains g
+      | .call g _ => flatFns.getD g false
       | .proj _ _ _ => false
     let fv' := if isFlat then flatVars.insert x else flatVars.erase x
-    codeReturnsFlat flatFns fv' k
+    codeReturnsFlatSet flatFns fv' k
   | .jp _ ps _ b k =>
     let fvB := ps.foldl (init := flatVars) fun s p => s.erase p
-    codeReturnsFlat flatFns fvB b && codeReturnsFlat flatFns flatVars k
+    codeReturnsFlatSet flatFns fvB b && codeReturnsFlatSet flatFns flatVars k
   | .case _ alts d =>
-    altsReturnFlat flatFns flatVars alts && optReturnsFlat flatFns flatVars d
+    altsReturnFlatSet flatFns flatVars alts && optReturnsFlatSet flatFns flatVars d
   | .jmp _ _ | .trap => true
-  | .ret a => isFlatArg flatVars a
-  | .tcall g _ => flatFns.contains g
+  | .ret a => isFlatArgSet flatVars a
+  | .tcall g _ => flatFns.getD g false
 
-private def altsReturnFlat (flatFns : Std.HashSet FunId) (flatVars : Std.HashSet Var) :
+private def altsReturnFlatSet (flatFns : Array Bool) (flatVars : Std.HashSet Var) :
     List Alt → Bool
   | [] => true
-  | .mk _ b :: rest => codeReturnsFlat flatFns flatVars b && altsReturnFlat flatFns flatVars rest
+  | .mk _ b :: rest => codeReturnsFlatSet flatFns flatVars b && altsReturnFlatSet flatFns flatVars rest
 
-private def optReturnsFlat (flatFns : Std.HashSet FunId) (flatVars : Std.HashSet Var) :
+private def optReturnsFlatSet (flatFns : Array Bool) (flatVars : Std.HashSet Var) :
     Option Code → Bool
   | none => true
-  | some c => codeReturnsFlat flatFns flatVars c
+  | some c => codeReturnsFlatSet flatFns flatVars c
 
 end
 
 /-- Greatest-fixed-point check that every exported function in `P` only returns
 flat values (literals, erased values, or nullary constructors such as `Bool` / `Unit`),
 so `evalCall_deadFieldErase_lit` / `evalCall_deadFieldErase_nullary` give exact
-output equality with zero readback divergence. Iterates up to `P.size + 1` steps and
-fails closed (`false`) if the fixed point has not converged. -/
+output equality with zero readback divergence. Propagates non-flatness over a
+reverse-caller worklist and fails closed (`false`) if the step bound is exhausted. -/
 def exportsAreFlat (P : Program) : Bool := Id.run do
-  let mut flatFns : Std.HashSet FunId := {}
-  for (f, _) in P.funList do
-    flatFns := flatFns.insert f
-  let mut changed := true
-  for _ in [0 : P.size + 1] do
-    changed := false
-    let mut next : Std.HashSet FunId := {}
-    for (f, fd) in P.funList do
-      if flatFns.contains f then
-        if codeReturnsFlat flatFns {} fd.body then
-          next := next.insert f
+  let funs := P.funList
+  let maxFid := funs.foldl (init := P.size) fun m (f, _) => max m (f + 1)
+  let mut funArr : Array (Option Fun) := Array.replicate maxFid none
+  let mut flatFns : Array Bool := Array.replicate maxFid false
+  let mut callersOf : Array (List FunId) := Array.replicate maxFid []
+  let mut inQueue : Array Bool := Array.replicate maxFid false
+  let mut worklist : Array FunId := Array.mkEmpty funs.length
+  let mut maxVar : Nat := 0
+  let mut totalEdges : Nat := 0
+  for (f, fd) in funs do
+    funArr := funArr.set! f (some fd)
+    flatFns := flatFns.set! f true
+    inQueue := inQueue.set! f true
+    worklist := worklist.push f
+    let initMax := fd.params.foldl (init := maxVar) fun mv (v, _) => max mv v
+    let fmeta := scanFlatMetaCode { maxVar := initMax, callees := {} } fd.body
+    maxVar := fmeta.maxVar
+    for g in fmeta.callees do
+      if g < maxFid then
+        callersOf := callersOf.set! g (f :: callersOf[g]!)
+        totalEdges := totalEdges + 1
+  let useArr := maxVar < 262144
+  let mut varFlat : Array Bool := if useArr then Array.replicate (maxVar + 1) false else #[]
+  let maxSteps := funs.length + totalEdges + 1
+  let mut converged := false
+  for _ in [0 : maxSteps] do
+    if worklist.isEmpty then
+      converged := true
+      break
+    let f := worklist.back!
+    worklist := worklist.pop
+    inQueue := inQueue.set! f false
+    if flatFns.getD f false then
+      match funArr.getD f none with
+      | some fd =>
+        let mut ok := false
+        if useArr then
+          let (ok', vf') := codeReturnsFlatArr flatFns varFlat fd.body
+          varFlat := vf'
+          ok := ok'
         else
-          changed := true
-    flatFns := next
-    if !changed then break
-  if changed then return false
-  return P.exports.all flatFns.contains
+          ok := codeReturnsFlatSet flatFns {} fd.body
+        if !ok then
+          flatFns := flatFns.set! f false
+          for caller in callersOf.getD f [] do
+            if flatFns.getD caller false && !inQueue.getD caller false then
+              inQueue := inQueue.set! caller true
+              worklist := worklist.push caller
+      | none =>
+        flatFns := flatFns.set! f false
+  if !converged then return false
+  return P.exports.all fun f => flatFns.getD f false
 
-private def insertAll (dst src : Std.HashSet Nat) : Std.HashSet Nat :=
-  src.fold (init := dst) fun s x => s.insert x
+/-- Count trailing zero bits of a non-zero `UInt64`. -/
+private def ctz64 (x : UInt64) : Nat :=
+  let (n, x) := if (x &&& 0xFFFFFFFF) == 0 then (32, x >>> 32) else (0, x)
+  let (n, x) := if (x &&& 0xFFFF) == 0 then (n + 16, x >>> 16) else (n, x)
+  let (n, x) := if (x &&& 0xFF) == 0 then (n + 8, x >>> 8) else (n, x)
+  let (n, x) := if (x &&& 0xF) == 0 then (n + 4, x >>> 4) else (n, x)
+  let (n, x) := if (x &&& 0x3) == 0 then (n + 2, x >>> 2) else (n, x)
+  if (x &&& 0x1) == 0 then n + 1 else n
 
-private def argCtors (varCtors : Std.HashMap Var (Std.HashSet Nat)) : Arg → Std.HashSet Nat
-  | .var x => varCtors[x]?.getD {}
-  | _ => {}
+/-- Union `ctorSub[i]` into `init` for every set bit `i` of `mask` across
+`numWords` 64-bit chunks. -/
+private def foldSetBitsOr (numWords : Nat) (ctorSub : Array Nat) (mask init : Nat) : Nat := Id.run do
+  if mask == 0 then return init
+  let mut acc := init
+  let mut rem := mask
+  for w in [0 : numWords] do
+    if rem == 0 then break
+    let low : UInt64 := UInt64.ofNat rem
+    if low != 0 then
+      let base := w * 64
+      let mut x := low
+      for _ in [0 : 64] do
+        if x == 0 then break
+        let bit := ctz64 x
+        acc := acc ||| ctorSub.getD (base + bit) 0
+        x := x &&& (x - 1)
+    rem := rem >>> 64
+  return acc
 
-private structure EscState where
-  retCtors : Std.HashMap FunId (Std.HashSet Nat) := {}
-  ctorSub : Std.HashMap Nat (Std.HashSet Nat) := {}
-  protParams : Std.HashSet (FunId × Nat) := {}
-  escCtors : Std.HashSet Nat := {}
+private structure EscMetaAcc where
+  maxVar : Nat := 0
+  cidToIdx : Std.HashMap Nat Nat := {}
+  idxToCid : Array Nat := #[]
+
+private def registerCid (acc : EscMetaAcc) (cid : Nat) : EscMetaAcc :=
+  if acc.cidToIdx.contains cid then acc
+  else
+    let idx := acc.idxToCid.size
+    { acc with cidToIdx := acc.cidToIdx.insert cid idx, idxToCid := acc.idxToCid.push cid }
 
 mutual
 
-private def scanEscCode (curFid : FunId) (paramIdx : Std.HashMap Var Nat)
-    (varCtors : Std.HashMap Var (Std.HashSet Nat)) (st : EscState) :
-    Code → EscState
+private def scanEscMetaCode (acc : EscMetaAcc) : Code → EscMetaAcc
   | .bind x r k =>
-    let (xCtors, st1) : Std.HashSet Nat × EscState := match r with
-      | .arg a => (argCtors varCtors a, st)
+    let acc1 := { acc with maxVar := max acc.maxVar x }
+    let acc2 := match r with
+      | .ctor c _ =>
+        match c.key with
+        | .src cid => registerCid acc1 cid
+        | _ => acc1
+      | .proj _ (.src cid) _ => registerCid acc1 cid
+      | _ => acc1
+    scanEscMetaCode acc2 k
+  | .jp _ _ _ b k =>
+    scanEscMetaCode (scanEscMetaCode acc b) k
+  | .case _ alts d =>
+    scanEscMetaOpt (scanEscMetaAlts acc alts) d
+  | .jmp _ _ | .ret _ | .tcall _ _ | .trap => acc
+
+private def scanEscMetaAlts (acc : EscMetaAcc) : List Alt → EscMetaAcc
+  | [] => acc
+  | .mk _ b :: rest => scanEscMetaAlts (scanEscMetaCode acc b) rest
+
+private def scanEscMetaOpt (acc : EscMetaAcc) : Option Code → EscMetaAcc
+  | none => acc
+  | some c => scanEscMetaCode acc c
+
+end
+
+private def argMaskOf (varCtors : Array Nat) : Arg → Nat
+  | .var x => varCtors.getD x 0
+  | _ => 0
+
+private structure EscStateFast where
+  varCtors : Array Nat
+  retCtors : Array Nat
+  ctorSub : Array Nat
+  protParams : Array Nat
+  escMask : Nat := 0
+  changed : Bool := false
+
+private def applyProtCall (curFid : FunId) (paramIdx : Array Nat) (gProt : Nat)
+    (st : EscStateFast) (as : List Arg) : EscStateFast :=
+  if gProt == 0 then st
+  else
+    let rec go (idx : Nat) (s : EscStateFast) : List Arg → EscStateFast
+      | [] => s
+      | a :: rest =>
+        let s1 :=
+          if gProt.testBit idx then
+            let aMask := argMaskOf s.varCtors a
+            let s' :=
+              if aMask != 0 then
+                let newEsc := s.escMask ||| aMask
+                if newEsc != s.escMask then { s with escMask := newEsc, changed := true }
+                else s
+              else s
+            match a with
+            | .var v =>
+              let pPlus1 := paramIdx.getD v 0
+              if pPlus1 > 0 && curFid < s'.protParams.size then
+                let oldP := s'.protParams[curFid]!
+                let bit := 1 <<< (pPlus1 - 1)
+                if (oldP &&& bit) == 0 then
+                  { s' with protParams := s'.protParams.set! curFid (oldP ||| bit), changed := true }
+                else s'
+              else s'
+            | _ => s'
+          else s
+        go (idx + 1) s1 rest
+    go 0 st as
+
+mutual
+
+private def scanEscCodeFast (cidToIdx : Std.HashMap Nat Nat) (bitOf : Array Nat)
+    (numWords : Nat) (curFid : FunId) (paramIdx : Array Nat) (st : EscStateFast) :
+    Code → EscStateFast
+  | .bind x r k =>
+    let (xMask, st1) : Nat × EscStateFast := match r with
+      | .arg a => (argMaskOf st.varCtors a, st)
       | .ctor c as =>
         match c.key with
         | .src cid =>
-          let sub0 := st.ctorSub[cid]?.getD {}
-          let sub1 := as.foldl (init := sub0) fun acc a => insertAll acc (argCtors varCtors a)
-          (({} : Std.HashSet Nat).insert cid, { st with ctorSub := st.ctorSub.insert cid sub1 })
-        | _ => ({}, st)
+          match cidToIdx[cid]? with
+          | some cIdx =>
+            let argMask := as.foldl (init := 0) fun m a => m ||| argMaskOf st.varCtors a
+            let st' :=
+              if argMask != 0 && cIdx < st.ctorSub.size then
+                let oldSub := st.ctorSub[cIdx]!
+                let newSub := oldSub ||| argMask
+                if newSub != oldSub then
+                  { st with ctorSub := st.ctorSub.set! cIdx newSub, changed := true }
+                else st
+              else st
+            (bitOf.getD cIdx 0, st')
+          | none => (0, st)
+        | _ => (0, st)
       | .proj y (.src cid) _ =>
-        let fromC := st.ctorSub[cid]?.getD {}
-        let fromY := (varCtors[y]?.getD {}).fold (init := fromC) fun acc c =>
-          insertAll acc (st.ctorSub[c]?.getD {})
-        (fromY, st)
-      | .proj _ _ _ | .prim _ _ => ({}, st)
+        let fromC := match cidToIdx[cid]? with
+          | some cIdx => st.ctorSub.getD cIdx 0
+          | none => 0
+        let yMask := st.varCtors.getD y 0
+        (foldSetBitsOr numWords st.ctorSub yMask fromC, st)
+      | .proj _ _ _ | .prim _ _ => (0, st)
       | .call g as =>
-        let st' := (as.zipIdx).foldl (init := st) fun s (a, idx) =>
-          if s.protParams.contains (g, idx) then
-            let esc' := insertAll s.escCtors (argCtors varCtors a)
-            let pp' := match a with
-              | .var v => match paramIdx[v]? with
-                | some pIdx => s.protParams.insert (curFid, pIdx)
-                | none => s.protParams
-              | _ => s.protParams
-            { s with escCtors := esc', protParams := pp' }
-          else s
-        (st'.retCtors[g]?.getD {}, st')
-    let vc' := if xCtors.isEmpty then varCtors else varCtors.insert x xCtors
-    scanEscCode curFid paramIdx vc' st1 k
+        let st' := applyProtCall curFid paramIdx (st.protParams.getD g 0) st as
+        (st'.retCtors.getD g 0, st')
+    if xMask != 0 && x < st1.varCtors.size then
+      let prev := st1.varCtors[x]!
+      let st2 := scanEscCodeFast cidToIdx bitOf numWords curFid paramIdx
+        { st1 with varCtors := st1.varCtors.set! x xMask } k
+      { st2 with varCtors := st2.varCtors.set! x prev }
+    else
+      scanEscCodeFast cidToIdx bitOf numWords curFid paramIdx st1 k
   | .jp _ _ _ b k =>
-    let st1 := scanEscCode curFid paramIdx varCtors st b
-    scanEscCode curFid paramIdx varCtors st1 k
+    let st1 := scanEscCodeFast cidToIdx bitOf numWords curFid paramIdx st b
+    scanEscCodeFast cidToIdx bitOf numWords curFid paramIdx st1 k
   | .case _ alts d =>
-    let st1 := scanEscAlts curFid paramIdx varCtors st alts
-    scanEscOpt curFid paramIdx varCtors st1 d
+    let st1 := scanEscAltsFast cidToIdx bitOf numWords curFid paramIdx st alts
+    scanEscOptFast cidToIdx bitOf numWords curFid paramIdx st1 d
   | .ret a =>
-    let rc := insertAll (st.retCtors[curFid]?.getD {}) (argCtors varCtors a)
-    { st with retCtors := st.retCtors.insert curFid rc }
+    let aMask := argMaskOf st.varCtors a
+    if aMask != 0 && curFid < st.retCtors.size then
+      let oldR := st.retCtors[curFid]!
+      let newR := oldR ||| aMask
+      if newR != oldR then
+        { st with retCtors := st.retCtors.set! curFid newR, changed := true }
+      else st
+    else st
   | .tcall g as =>
-    let st1 := (as.zipIdx).foldl (init := st) fun s (a, idx) =>
-      if s.protParams.contains (g, idx) then
-        let esc' := insertAll s.escCtors (argCtors varCtors a)
-        let pp' := match a with
-          | .var v => match paramIdx[v]? with
-            | some pIdx => s.protParams.insert (curFid, pIdx)
-            | none => s.protParams
-          | _ => s.protParams
-        { s with escCtors := esc', protParams := pp' }
-      else s
-    let rc := insertAll (st1.retCtors[curFid]?.getD {}) (st1.retCtors[g]?.getD {})
-    { st1 with retCtors := st1.retCtors.insert curFid rc }
+    let st1 := applyProtCall curFid paramIdx (st.protParams.getD g 0) st as
+    let gMask := st1.retCtors.getD g 0
+    if gMask != 0 && curFid < st1.retCtors.size then
+      let oldR := st1.retCtors[curFid]!
+      let newR := oldR ||| gMask
+      if newR != oldR then
+        { st1 with retCtors := st1.retCtors.set! curFid newR, changed := true }
+      else st1
+    else st1
   | .jmp _ _ | .trap => st
 
-private def scanEscAlts (curFid : FunId) (paramIdx : Std.HashMap Var Nat)
-    (varCtors : Std.HashMap Var (Std.HashSet Nat)) (st : EscState) :
-    List Alt → EscState
+private def scanEscAltsFast (cidToIdx : Std.HashMap Nat Nat) (bitOf : Array Nat)
+    (numWords : Nat) (curFid : FunId) (paramIdx : Array Nat) (st : EscStateFast) :
+    List Alt → EscStateFast
   | [] => st
   | .mk _ b :: rest =>
-    scanEscAlts curFid paramIdx varCtors (scanEscCode curFid paramIdx varCtors st b) rest
+    scanEscAltsFast cidToIdx bitOf numWords curFid paramIdx
+      (scanEscCodeFast cidToIdx bitOf numWords curFid paramIdx st b) rest
 
-private def scanEscOpt (curFid : FunId) (paramIdx : Std.HashMap Var Nat)
-    (varCtors : Std.HashMap Var (Std.HashSet Nat)) (st : EscState) :
-    Option Code → EscState
+private def scanEscOptFast (cidToIdx : Std.HashMap Nat Nat) (bitOf : Array Nat)
+    (numWords : Nat) (curFid : FunId) (paramIdx : Array Nat) (st : EscStateFast) :
+    Option Code → EscStateFast
   | none => st
-  | some c => scanEscCode curFid paramIdx varCtors st c
+  | some c => scanEscCodeFast cidToIdx bitOf numWords curFid paramIdx st c
 
 end
 
 private def collectProtectedCtors (P : Program) (protectedFuns : Std.HashSet FunId) :
     Std.HashSet Nat := Id.run do
   if protectedFuns.isEmpty then return {}
-  let mut st : EscState := {}
-  for (f, fd) in P.funList do
+  let funs := P.funList
+  let maxFid := funs.foldl (init := P.size) fun m (f, _) => max m (f + 1)
+  let mut escMeta : EscMetaAcc := {}
+  for (_, fd) in funs do
+    let initMax := fd.params.foldl (init := escMeta.maxVar) fun mv (v, _) => max mv v
+    escMeta := scanEscMetaCode { escMeta with maxVar := initMax } fd.body
+  let numCtors := escMeta.idxToCid.size
+  if numCtors == 0 then return {}
+  let numWords := (numCtors + 63) / 64
+  let bitOf : Array Nat := (Array.range numCtors).map fun i => 1 <<< i
+  let mut protParams : Array Nat := Array.replicate maxFid 0
+  for (f, fd) in funs do
     if protectedFuns.contains f then
-      for idx in List.range fd.params.length do
-        st := { st with protParams := st.protParams.insert (f, idx) }
+      let mask := (1 <<< fd.params.length) - 1
+      protParams := protParams.set! f mask
+  let mut paramIdx : Array Nat := Array.replicate (escMeta.maxVar + 1) 0
+  let mut st : EscStateFast := {
+    varCtors := Array.replicate (escMeta.maxVar + 1) 0
+    retCtors := Array.replicate maxFid 0
+    ctorSub := Array.replicate numCtors 0
+    protParams
+    escMask := 0
+    changed := false
+  }
   for _ in [0:8] do
-    let prevEsc := st.escCtors.size
-    let prevPP := st.protParams.size
-    for (f, fd) in P.funList do
-      let pMap : Std.HashMap Var Nat :=
-        fd.params.zipIdx.foldl (init := {}) fun m ((v, _), i) => m.insert v i
-      st := scanEscCode f pMap {} st fd.body
-    if st.escCtors.size == prevEsc && st.protParams.size == prevPP then break
+    st := { st with changed := false }
+    for (f, fd) in funs do
+      let mut idx := 0
+      for (v, _) in fd.params do
+        if v < paramIdx.size then
+          paramIdx := paramIdx.set! v (idx + 1)
+        idx := idx + 1
+      st := scanEscCodeFast escMeta.cidToIdx bitOf numWords f paramIdx st fd.body
+      for (v, _) in fd.params do
+        if v < paramIdx.size then
+          paramIdx := paramIdx.set! v 0
+    if !st.changed then break
   -- Transitive closure through constructor fields so sub-structures passed to
   -- intrinsics (e.g. `ByteList` / `DigestWords`) stay intact.
-  let mut esc := st.escCtors
+  let mut escMask := st.escMask
   for _ in [0:8] do
-    let prev := esc.size
-    esc := esc.fold (init := esc) fun acc cid =>
-      insertAll acc (st.ctorSub[cid]?.getD {})
-    if esc.size == prev then break
+    let nextMask := foldSetBitsOr numWords st.ctorSub escMask escMask
+    if nextMask == escMask then break
+    escMask := nextMask
+  let mut esc : Std.HashSet Nat := {}
+  let mut rem := escMask
+  for w in [0 : numWords] do
+    if rem == 0 then break
+    let low : UInt64 := UInt64.ofNat rem
+    if low != 0 then
+      let base := w * 64
+      let mut x := low
+      for _ in [0 : 64] do
+        if x == 0 then break
+        let bit := ctz64 x
+        let idx := base + bit
+        if h : idx < escMeta.idxToCid.size then
+          esc := esc.insert escMeta.idxToCid[idx]
+        x := x &&& (x - 1)
+    rem := rem >>> 64
   return esc
 
 /-- Discover all non-pinned, non-intrinsic-escaping source constructor fields
@@ -3070,6 +3361,35 @@ private def progJpLiveOk : Program :=
 
 #guard exportsAreFlat progJpLiveOk == false
 #guard exportsDeadFree progJpLiveOk testIsDead == true
+
+-- Bit-scan helper matches every single bit position 0..63.
+#guard (List.range 64).all fun i => ctz64 ((1 : UInt64) <<< i.toUInt64) == i
+
+/-- Mutual recursion cycle of flat functions stays flat under the greatest fixed point. -/
+private def progFlatCycle : Program :=
+  mkTestProg
+    [(0, mkTestFun [] (.tcall 1 [])),
+     (1, mkTestFun [] (.tcall 0 []))]
+    [0]
+
+#guard exportsAreFlat progFlatCycle == true
+
+/-- Transitive intrinsic-escape check: `f0` builds `testDeadCtor`, wraps it inside
+`testLivePairCtor`, passes the pair to wrapper `f1`, which forwards its parameter to
+protected intrinsic `f2`. Both outer and inner constructors must be protected. -/
+private def progTransitiveProt : Program :=
+  mkTestProg
+    [(0, mkTestFun []
+      (.bind 0 (.ctor testDeadCtor [.lit (.nat 5)])
+        (.bind 1 (.ctor testLivePairCtor [.var 0, .lit (.nat 1)])
+          (.bind 2 (.call 1 [.var 1]) (.ret (.lit (.nat 0))))))),
+     (1, mkTestFun [0]
+      (.bind 1 (.call 2 [.var 0]) (.ret (.var 1)))),
+     (2, mkTestFun [0] (.ret (.lit (.nat 0))))]
+    [0]
+
+#guard (planDeadFields progTransitiveProt (({} : Std.HashSet FunId).insert 2)).isEmpty == true
+#guard (planDeadFields progTransitiveProt {}).contains (10, 0) == true
 
 /--
 info: 'IxCC.AiurBackend.DeadFieldErase.evalCall_deadFieldErase' depends on axioms: [propext, Classical.choice, Quot.sound]

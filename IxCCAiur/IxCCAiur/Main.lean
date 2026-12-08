@@ -36,6 +36,7 @@ structure Options where
   execPackage : Bool := false
   typed : Bool := false
   inlineFuse : Bool := false
+  joinPointInline : Bool := false
   partialEval : Bool := false
   partialEvalTargeted : Bool := false
   fieldLower : Bool := false
@@ -50,6 +51,7 @@ structure Options where
   preset? : Option String := none
   typedExplicit : Bool := false
   inlineFuseExplicit : Bool := false
+  joinPointInlineExplicit : Bool := false
   constFoldExplicit : Bool := false
   assertOkExplicit : Bool := false
   certifiedCompileExplicit : Bool := false
@@ -283,6 +285,8 @@ def parse : List String → Options → Except String Options
   | "--typed" :: rest, o => parse rest { o with typed := true, typedExplicit := true }
   | "--inline-fuse" :: rest, o => parse rest { o with inlineFuse := true, inlineFuseExplicit := true }
   | "--no-inline-fuse" :: rest, o => parse rest { o with inlineFuse := false, inlineFuseExplicit := true }
+  | "--join-point-inline" :: rest, o => parse rest { o with joinPointInline := true, joinPointInlineExplicit := true }
+  | "--no-join-point-inline" :: rest, o => parse rest { o with joinPointInline := false, joinPointInlineExplicit := true }
   | "--partial-eval" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := false }
   | "--partial-eval-targeted" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := true }
   | "--no-partial-eval" :: rest, o => parse rest { o with partialEval := false, partialEvalTargeted := false }
@@ -539,8 +543,6 @@ def certifiedPolicyError? (o : Options) : Option String :=
     some "ixcc-aiur: certified build forbids unproved vectorization (--auto-vectorize / --vectorize-plan; pass --uncertified to opt out); no package written"
   else if o.inlineFuse then
     some "ixcc-aiur: certified build forbids --inline-fuse (pass --uncertified for fused perf runs); no package written"
-  else if o.constFold then
-    some "ixcc-aiur: certified build forbids unproved --const-fold (pass --uncertified for uncertified perf runs); no package written"
   else if o.paramsEntry && o.assertOk then
     some "ixcc-aiur: certified --params-entry build forbids --assert-ok (pass --uncertified for legacy assert-ok perf runs); no package written"
   else if !o.paramsEntry && o.skipShapeCheck then
@@ -587,7 +589,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (ptrSlope : Nat := 0) (ptrSlack : Nat := 0) (romDepth : Nat := 0) (u32D : Nat := 0)
     (staticHfuelOk? : Option Bool := none)
     (certifiedBindingsAllowlistCount? : Option Nat := none)
-    (certifiedBindingsAllowlistDigest? : Option String := none) : IO Unit := do
+    (certifiedBindingsAllowlistDigest? : Option String := none)
+    (joinPointInline : Bool := false) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -600,7 +603,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pin := Driver.pinJsonWithProvenance closureBytes equationsBytes? roots exportIdx entry args compiled
     certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
     rowCap? bindSlope bindSlack ptrSlope ptrSlack romDepth u32D staticHfuelOk?
-    certifiedBindingsAllowlistCount?
+    certifiedBindingsAllowlistCount? joinPointInline
   let pin := pin.setObjVal! "certified_bindings_allowlist_blake3"
     (match certifiedBindingsAllowlistDigest? with
      | some h => .str h
@@ -633,6 +636,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
     const_fold {constFold}, params_entry {paramsEntry}, inline_fuse {inlineFuse}, \
+    join_point_inline {joinPointInline}, \
     fuel_erase_min {fuelEraseMin}, row_cap {showOptNat rowCap?}, \
     bind_slope {bindSlope}, bind_slack {bindSlack}, \
     static_hfuel_ok {showOptBool staticHfuelOk?}, \
@@ -834,7 +838,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
         res.linked.bigNatPlan, res.foldedFir, res.linked.shapeDiag)
     else
       let res ← IO.ofExcept (Driver.lowerTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry)
+        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry o.joinPointInline)
       pure (res.lowered, none, res.shapeAccepted, res.entry, res.exportRep,
         res.resolvedGroups, res.aliasSpec?, res.fuelErase, res.deadFieldsErased, res.splitFastpathArms,
         res.bigNatPlan, res.firWork, res.shapeDiag)
@@ -859,6 +863,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     IO.println s!"ptr-eq: wrapped {ptrEqWraps} reflexive equality functions"
   let peLabel := if o.partialEval then (if o.partialEvalTargeted then "targeted" else "true") else "false"
   IO.println s!"lowered (typed, field {o.field.label}, inline-fuse {o.inlineFuse}, \
+    join-point-inline {o.joinPointInline}, \
     partial-eval {peLabel}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
     assert-ok {o.assertOk}, emulate-gl {o.emulateGoldilocks}, blake3 {o.linkBlake3}, \
     witness-io {o.witnessIO}, tier {reprStr lowered.tier}, fir-shapes {shapeAccepted}, \
@@ -1011,9 +1016,10 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
               none
               (if o.recursiveEntry then some front.input.env else none)
               (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf)
+              o.joinPointInline
         else
           Driver.linkTypedWithEnvIO (some front.input.env) front.levels.src fir 0 sched
-            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry
+            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry o.joinPointInline
       pure (linked, none, linked.firWork)
   if o.bigNatProofFragment then
     IO.println "big-nat: checked whole-program proof fragment"
@@ -1044,6 +1050,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     f.name.startsWith "j" && !f.isInline).length
   let peLabel := if o.partialEval then (if o.partialEvalTargeted then "targeted" else "true") else "false"
   IO.println s!"lowered (typed, field {o.field.label}, inline-fuse {o.inlineFuse}, \
+    join-point-inline {o.joinPointInline}, \
     partial-eval {peLabel}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
     assert-ok {o.assertOk}, emulate-gl {o.emulateGoldilocks}, blake3 {o.linkBlake3}, \
     witness-io {o.witnessIO}, tier {reprStr linked.lowered.tier}, \
@@ -1061,15 +1068,15 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if (o.certifiedBuild && o.paramsEntry) || (!o.certifiedBuild && (o.witnessIO || o.linkBlake3 || o.paramsEntry)) then
       let expectedRoot := CertifiedBuild.resolveCertifiedCutoverRoot o.root
       some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front)
-        (if o.certifiedBuild then some certifiedAllowlist else none) expectedRoot)
+        (if o.certifiedBuild then some certifiedAllowlist else none) expectedRoot o.constFold o.joinPointInline)
     else none
   if let some cut := certRep? then
     let cr := cut.base
-    IO.println s!"certified-checks: mandatoryOk={cut.mandatoryOk}, strictOk={cut.strictOk}, noConstFold={cr.noConstFold} \
+    IO.println s!"certified-checks: mandatoryOk={cut.mandatoryOk}, strictOk={cut.strictOk}, constFoldOk={cr.constFoldOk}, noConstFold={cr.noConstFold} \
       (changed={cr.constFoldChangedCount}), fuelErase={cr.fuelEraseOk}, \
       deadFieldErase={cr.deadFieldEraseOk}, checkClone={cr.polyCloneOk}, \
       checkSplit={cr.splitProgramOk}, bigCore={cr.bigCoreOk}, \
-      typedWorld={cr.typedWorldFinalOk} (raw={cr.rawTypedWorldOk}, unfusedBig={cut.unfusedBigLoweredWorldOk}), \
+      typedWorld={cr.typedWorldFinalOk} (raw={cr.rawTypedWorldOk}, unfusedBig={cut.unfusedBigLoweredWorldOk}, jpInline={cut.joinPointInlineEnabled}, jpInlineDriver={cut.joinPointInlineDriverOk}), \
       runTierEq={cr.runTierEqOk}, runSub={cr.runSubOk}, \
       kernelPrimWorld={cr.kernelPrimWorldOk}, emptyBindings={cr.emptyBindingsOk}, \
       p4Root={cr.p4RootOk}, skipNonProg={cr.skipNonProgOk}, skipNonIxVMIO={cr.skipNonIxVMIOOk}, \
@@ -1100,7 +1107,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         let lpRun := linked.loweredPreFuse?.getD linked.lowered
         let missing := LinkPasses.missingUnboundFns lpOrig lpRun linked.boundFunIds
         IO.println s!"runSub-diag: missing unbound fns ({missing.length}): {missing.take 16}"
-    if !o.inlineFuse && !cut.unfusedBigLoweredWorldOk then
+    if !o.inlineFuse && !o.joinPointInline && !cut.unfusedBigLoweredWorldOk then
       if let some lpRaw := linked.loweredRaw? then
         let s := linked.prepared.environment.source
         let bad := lpRaw.program.functions.filter fun g =>
@@ -1136,15 +1143,16 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       | .error code => return code
   if o.certifiedBuild && !o.paramsEntry then
     let genRep := CertifiedBuild.evaluateGeneralCertifiedChecks linked front arity
-      o.fuelEraseMin o.inlineFuse (some certifiedAllowlist)
+      o.fuelEraseMin o.inlineFuse (some certifiedAllowlist) o.constFold o.joinPointInline
     IO.println s!"general-certified-checks: mandatoryOk={genRep.mandatoryOk}, \
       shapeCheckCanon={genRep.shapeCheckCanonOk}, noOpaque={genRep.noOpaqueOk}, \
       noGuesses={genRep.noGuessesOk}, noCsimp={genRep.noCsimpOk}, \
       noArrayLimb={genRep.noArrayLimbOk}, frontFirEq={genRep.frontFirMatchesInputOk}, \
-      noConstFold={genRep.noConstFoldOk}, fuelErase={genRep.fuelEraseOk}, \
+      constFoldOk={genRep.constFoldOk}, noConstFold={genRep.noConstFoldOk}, fuelErase={genRep.fuelEraseOk}, \
       deadFieldErase={genRep.deadFieldEraseOk}, checkClone={genRep.polyCloneOk}, \
       checkSplit={genRep.splitProgramOk}, world={genRep.worldOk}, \
       unfusedOnly={genRep.unfusedOnlyOk}, unfusedBig={genRep.unfusedBigLoweredWorldOk}, \
+      jpInline={genRep.joinPointInlineEnabled}, jpInlineDriver={genRep.joinPointInlineDriverOk}, \
       rootExport={genRep.rootExportOk}, ptrEqCtorBounded={genRep.ptrEqCtorBoundedOk}, \
       guessesComplete={genRep.guessesCompleteOk}, bigCore={genRep.bigCoreOk}, \
       exportParams={genRep.exportParamsOk}, emptyBindings={genRep.emptyBindingsOk}, \
@@ -1235,7 +1243,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     let ptrSlack := CertifiedBuild.activePtrEqSlack firLow linked.lowered.cert
       linked.resolvedSched linked.bigNatPlan
     let paramRowCap := o.rowCap.getD
-      (if ptrSlope > 0 || (hasBindings && o.fuelEraseMin < 2 ^ 61) then 2 ^ 30
+      (if o.joinPointInline then
+        (if o.fuelEraseMin < 2 ^ 61 then 2 ^ 27 else 2 ^ 30)
+       else if ptrSlope > 0 || (hasBindings && o.fuelEraseMin < 2 ^ 61) then 2 ^ 30
        else CertifiedBuild.goldilocksMaxRowCap)
     if o.certifiedBuild && (paramRowCap == 0 || paramRowCap > CertifiedBuild.goldilocksMaxRowCap) then
       IO.eprintln s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {paramRowCap}; no package written"
@@ -1249,6 +1259,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         if o.inlineFuse then
           CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
             compiled.inlinedFnCount compiled.maxExpandDepth u32D
+        else if o.joinPointInline then
+          CertifiedBuild.maxRowsForJoinPointInlineHfuel o.fuelEraseMin
+            compiled.inlinedFnCount compiled.maxExpandDepth
         else
           CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
             compiled.inlinedFnCount compiled.maxExpandDepth
@@ -1256,6 +1269,10 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         if o.inlineFuse then
           CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
             compiled.inlinedFnCount compiled.maxExpandDepth u32D
+            bindSlope bindSlack ptrSlope ptrSlack romDepth
+        else if o.joinPointInline then
+          CertifiedBuild.maxRowsForJoinPointInlineHfuel o.fuelEraseMin
+            compiled.inlinedFnCount compiled.maxExpandDepth
             bindSlope bindSlack ptrSlope ptrSlack romDepth
         else
           CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
@@ -1266,10 +1283,11 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         bindSlope bindSlack ptrSlope ptrSlack romDepth
       let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
         o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
-        bindSlope bindSlack ptrSlope ptrSlack romDepth u32D
+        bindSlope bindSlack ptrSlope ptrSlack romDepth u32D o.constFold o.joinPointInline
       rowCapPin? := some paramRowCap
       staticHfuelPin? := some staticParam
       IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
+        joinPointInline={o.joinPointInline}, \
         inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
         fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D={u32D})={maxRows}, \
         staticHfuel55={static55}, \
@@ -1294,7 +1312,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       o.paramsStreamEntry o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
       rowCapPin? bindSlope bindSlack ptrSlope ptrSlack romDepth u32D staticHfuelPin?
       (if o.certifiedBuild then some certifiedAllowlist.length else none)
-      certifiedBindingsAllowlistDigest?
+      certifiedBindingsAllowlistDigest? o.joinPointInline
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes
@@ -1576,9 +1594,9 @@ private def parseSummary (argv : List String) :
 #guard parseSummary ["a.ixe", "--uncertified"] ==
     some (false, false, false, false, false, false, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--const-fold"] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, false, false, true, false, false)
 #guard parseSummary ["a.ixe", "--const-fold", "--certified-build"] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, false, false, true, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--inline-fuse"] ==
     some (true, true, false, true, false, true, false, true)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--fuel-erase-min", "100"] ==
@@ -1641,6 +1659,18 @@ private def parseDictSpecFirst (argv : List String) : Option Bool :=
 #guard parseDictSpecFirst ["a.ixe", "--uncertified", "--preset", "ixvm", "--no-dict-spec"] == some false
 #guard parseDictSpecFirst ["a.ixe"] == some false
 #guard parseDictSpecFirst ["a.ixe", "--dict-spec"] == some true
+
+private def parseJoinPointInline (argv : List String) : Option (Bool × Bool) :=
+  match parse argv {} with
+  | .ok o => some (o.joinPointInline, (certifiedPolicyError? o).isSome)
+  | .error _ => none
+
+#guard parseJoinPointInline ["a.ixe", "--preset", "ixvm"] == some (false, false)
+#guard parseJoinPointInline ["a.ixe", "--preset", "ixvm", "--join-point-inline"] == some (true, false)
+#guard parseJoinPointInline ["a.ixe", "--certified-build", "--join-point-inline"] == some (true, false)
+#guard parseJoinPointInline ["a.ixe", "--preset", "ixvm", "--join-point-inline", "--const-fold"] == some (true, false)
+#guard parseJoinPointInline ["a.ixe", "--preset", "ixvm", "--join-point-inline", "--no-join-point-inline"] == some (false, false)
+#guard parseJoinPointInline ["a.ixe", "--preset", "ixvm", "--join-point-inline", "--inline-fuse"] == some (true, true)
 
 end IxCC.AiurBackend.Main
 
