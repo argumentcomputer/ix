@@ -152,7 +152,7 @@ private theorem fusedDone_of_mapM_rest {F : Fir.Program} {P : Program} {pairs : 
     {fd : Cfg.Fun} {block : Cfg.Block} {source : Cfg.Frame} {tail rest : List Cfg.Instr}
     {env : Own.Env} {uniqSets : ArrayUniq.ProgramUniqSets}
     (hrem : tail.mapM (fun instr => ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F)
-      source.fn instr uniqSets) = .ok rest)
+      source.fn instr uniqSets false) = .ok rest)
     (hfd : Rt.Proof.FusedDone (arrTablesOf P pairs) fd block { source with rest := rest, env := env }) :
     Rt.Proof.FusedDone (arrTablesOf P pairs) fd block { source with rest := tail, env := env } := by
   intro init cond a b hf hrest
@@ -273,8 +273,8 @@ theorem deepArr_argument_result
     have real := deepArr_checked_bind_real admission.gate sourceLookup before.layout
     have hsrcLt : source.fn < P.base.size := arrConsumeAll_lookup_lt admission.consuming before.frame.lookup
     have hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn
-        (.bind x (.fir (.arg arg))) uniqSets = .ok (.bind x (.fir (.arg arg))) :=
-      arrConsume_arg P (layoutOf P) (Raw.trivialArrLayout F) source.fn x arg uniqSets
+        (.bind x (.fir (.arg arg))) uniqSets false = .ok (.bind x (.fir (.arg arg))) :=
+      arrConsume_arg P (layoutOf P) (Raw.trivialArrLayout F) source.fn x arg uniqSets false
     have frameMask := before.frame.toMasked admission.consuming
     obtain ⟨actual, rest, hcons', hrem, posMask⟩ := frameMask.cursor.next head
     simp only [Own.immRhs] at hcons'
@@ -599,9 +599,9 @@ theorem deepArr_scalar_prim_result
     have real := deepArr_checked_bind_real admission.gate sourceLookup before.layout
     have hsrcLt : source.fn < P.base.size := arrConsumeAll_lookup_lt admission.consuming before.frame.lookup
     have hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn
-        (.bind x (.fir (.prim op args))) uniqSets = .ok (.bind x (.fir (.prim op args))) :=
+        (.bind x (.fir (.prim op args))) uniqSets false = .ok (.bind x (.fir (.prim op args))) :=
       arrConsume_prim_nonArr P (layoutOf P) (Raw.trivialArrLayout F) source.fn x
-        (fun a h => by rw [h] at notArr; cases notArr) args uniqSets
+        (fun a h => by rw [h] at notArr; cases notArr) args uniqSets false
     have frameMask := before.frame.toMasked admission.consuming
     obtain ⟨actual, rest, hcons', hrem, posMask⟩ := frameMask.cursor.next head
     simp only [Own.immRhs] at hcons'
@@ -1001,8 +1001,8 @@ theorem deepArr_projection_result
     have real := deepArr_checked_bind_real admission.gate sourceLookup before.layout
     have hsrcLt : source.fn < P.base.size := arrConsumeAll_lookup_lt admission.consuming before.frame.lookup
     have hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn
-        (.bind x (.proj y key i)) uniqSets = .ok (.bind x (.proj y key i)) :=
-      arrConsume_proj P (layoutOf P) (Raw.trivialArrLayout F) source.fn x y i key uniqSets
+        (.bind x (.proj y key i)) uniqSets false = .ok (.bind x (.proj y key i)) :=
+      arrConsume_proj P (layoutOf P) (Raw.trivialArrLayout F) source.fn x y i key uniqSets false
     have frameMask := before.frame.toMasked admission.consuming
     obtain ⟨actual, rest, hcons', hrem, posMask⟩ := frameMask.cursor.next head
     simp only [Own.immRhs] at hcons'

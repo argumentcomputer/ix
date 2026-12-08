@@ -3053,6 +3053,46 @@ def edgeRaw (f : FunId) (R : RawTables) (src : Nat) (e : Cfg.Edge) : M PEdge := 
     modify fun st => { st with cur := savedCur.cur, params := savedCur.params, acc := savedCur.acc }
     pure (loc tramp)
 
+/-- Whether `op` with arguments `as` supports direct raw 64-bit lowering (`natRaw64`) when the
+destination variable is certified raw (`(R.varWidth f x).isSome`). -/
+def isNatRaw64 : Lam.Prim → List Fir.Arg → Bool
+  | .natAdd, [_, _] | .natSub, [_, _] | .natMul, [_, _]
+  | .natDiv, [_, _] | .natMod, [_, _] | .natPred, [_]
+  | .natLand, [_, _] | .natLor, [_, _] | .natXor, [_, _]
+  | .natShr, [_, _] => true
+  | _, _ => false
+
+/-- Direct raw 64-bit lowering for bounded `Nat` primitives when the destination is certified raw
+(`R.varWidth f x = some sw`, so the result fits in `< sw.size ≤ 2^64`). Emits direct `.w64` LIR
+operations with zero tag/untag shifts and zero `brOvf` checks. -/
+def natRaw64 (f : FunId) (x : VReg) : Lam.Prim → List Lir.Arg → M Unit
+  | .natAdd, [a, b] => assign x (.bin .add .w64 a b)
+  | .natMul, [a, b] => assign x (.bin .mul .w64 a b)
+  | .natSub, [a, b] => do
+    let d ← temp (.bin .sub .w64 a b)
+    assign x (.select .ult .w64 a b (.imm 0) d)
+  | .natDiv, [a, .imm k] =>
+    if k == 0 then assign x (.arg (.imm 0))
+    else assign x (.bin .udiv .w64 a (.imm k))
+  | .natDiv, [a, b] => divModRawW .w64 x .udiv false a b
+  | .natMod, [a, .imm k] =>
+    if k == 0 then assign x (.arg a)
+    else assign x (.bin .urem .w64 a (.imm k))
+  | .natMod, [a, b] => divModRawW .w64 x .urem true a b
+  | .natPred, [a] => do
+    let d ← temp (.bin .sub .w64 a (.imm 1))
+    assign x (.select .eq .w64 a (.imm 0) (.imm 0) d)
+  | .natLand, [a, b] => assign x (.bin .and .w64 a b)
+  | .natLor, [a, b] => assign x (.bin .or .w64 a b)
+  | .natXor, [a, b] => assign x (.bin .xor .w64 a b)
+  | .natShr, [a, .imm k] =>
+    if k.toNat < 64 then assign x (.bin .shr .w64 a (.imm k))
+    else assign x (.arg (.imm 0))
+  | .natShr, [a, b] => do
+    let s ← temp (.bin .shr .w64 a b)
+    assign x (.select .uge .w64 b (.imm 64) (.imm 0) s)
+  | op, _ => throw (.prim f op)
+
 /-- One instruction under `LowerRaw`. -/
 def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
   | .bind x (.fir (.arg a)) =>
@@ -3078,12 +3118,15 @@ def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
       else
         withCoercedArgs f R [none, none] [a, b] (primitive f R.base x op)
     | _, _ =>
-      withCoercedArgs f R (List.replicate as.length none) as fun las => do
-        if (R.varWidth f x).isSome then do
-          let t ← freshReg
-          primitive f R.base t op las
-          assign x (.bin .shr .w64 (.v t) (.imm 1))
-        else primitive f R.base x op las
+      if (R.varWidth f x).isSome && isNatRaw64 op as then
+        withCoercedArgs f R (List.replicate as.length (some .w64)) as (natRaw64 f x op)
+      else
+        withCoercedArgs f R (List.replicate as.length none) as fun las => do
+          if (R.varWidth f x).isSome then do
+            let t ← freshReg
+            primitive f R.base t op las
+            assign x (.bin .shr .w64 (.v t) (.imm 1))
+          else primitive f R.base x op las
   | .bind x (.fir (.call g as)) =>
     withCoercedArgs f R (R.paramWidths g 0) as fun las => do
       match R.varWidth f x, R.retWidth g with

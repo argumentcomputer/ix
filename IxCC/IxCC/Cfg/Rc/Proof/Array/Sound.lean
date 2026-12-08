@@ -1,4 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Array.ControlSteps
+import IxCC.Cfg.Rc.Proof.Array.ReuseSteps
 import IxCC.Cfg.Rc.Proof.Array.Inline
 import IxCC.Cfg.Rc.Proof.Physical.PublicInit
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
@@ -80,9 +81,9 @@ theorem eval_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
   | .act (.dec x) k =>
     exact arr_physical_dec admission (eval_physical_arr admission main clock smaller sourceJoins k)
   | .reset s x ctor fields uniq k =>
-    exact arr_physical_reset admission
+    exact arr_physical_reset admission (eval_physical_arr admission main clock smaller sourceJoins k)
   | .reuse x s ctor args uniq k =>
-    exact arr_physical_reuse admission
+    exact arr_physical_reuse admission (eval_physical_arr admission main clock smaller sourceJoins k)
   | .dropSlot s k =>
     exact arr_physical_dropSlot admission (eval_physical_arr admission main clock smaller sourceJoins k)
   | .ensureUnique dst src k =>
@@ -136,7 +137,7 @@ theorem checked_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
 theorem public_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {config : Rt.Config} {lowered : Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (_checked : checkScopedProgram F bodies P borrows uniqs = true)
     (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered) :
     ∃ main pairs functions,
       ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll ∧

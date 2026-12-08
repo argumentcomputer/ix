@@ -153,20 +153,20 @@ private theorem inlinedDeepArrPublic_get_ge_lt_sf (l : Layout) (sites : DropDeep
   have hnp : StaticFree.isPrunableArrStaticFree l i = false := by
     rw [StaticFree.isPrunableArrStaticFree, decide_eq_false_iff_not]
     simp only [Layout.arrStaticFreeBase] at hlt ⊢; omega
-  have hsz1 : (ArrayInline.inlineProgram l (rawDeepArrPublicProgram l sites funcs main ll)).funcs.size =
+  have hsz1 : (ArrayInline.inlineCoreProgram l (rawDeepArrPublicProgram l sites funcs main ll)).funcs.size =
       l.arrStaticFreeBase + 3 := by
-    rw [ArrayInline.inlineProgram_funcs_size, rawDeepArrPublicProgram, Array.size_push,
+    rw [ArrayInline.inlineCoreProgram_funcs_size, rawDeepArrPublicProgram, Array.size_push,
       rawDeepArrProgram_size l sites hlen main ll]
-  have hsz2 : (StaticFree.inlineArrProgram l (ArrayInline.inlineProgram l
+  have hsz2 : (StaticFree.inlineArrProgram l (ArrayInline.inlineCoreProgram l
       (rawDeepArrPublicProgram l sites funcs main ll))).funcs.size = l.arrStaticFreeBase + 3 := by
     rw [StaticFree.inlineArrProgram_funcs_size, hsz1]
-  have hlt2 : i < (StaticFree.inlineArrProgram l (ArrayInline.inlineProgram l
+  have hlt2 : i < (StaticFree.inlineArrProgram l (ArrayInline.inlineCoreProgram l
       (rawDeepArrPublicProgram l sites funcs main ll))).funcs.size := by rw [hsz2]; omega
   rw [StaticFree.pruneDeadArrStaticFree, Array.getElem?_mapIdx]
   simp only [Array.getElem?_eq_getElem hlt2, Option.map_some, hnp, Bool.false_and,
     Bool.false_eq_true, ↓reduceIte]
   rw [← Array.getElem?_eq_getElem hlt2, StaticFree.inlineArrProgram_get_ge l _ hge,
-    ArrayInline.inlineProgram_get_ge l _ hge]
+    ArrayInline.inlineCoreProgram_get_ge l _ hge]
 
 private theorem inlinedDeepArrPublic_get_drop (l : Layout) (sites : DropDeep.ProgramSites)
     {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount) (main : Nat) (ll : ListLayout) :
@@ -174,7 +174,7 @@ private theorem inlinedDeepArrPublic_get_drop (l : Layout) (sites : DropDeep.Pro
       some (Public.dropWrapper l.decProc) := by
   have hsz : (inlinedDeepArrProgram l sites funcs main ll).funcs.size = l.arrStaticFreeBase + 2 := by
     simp only [inlinedDeepArrProgram, StaticFree.pruneDeadArrStaticFree, Array.size_mapIdx,
-      StaticFree.inlineArrProgram_funcs_size, ArrayInline.inlineProgram_funcs_size,
+      StaticFree.inlineArrProgram_funcs_size, ArrayInline.inlineCoreProgram_funcs_size,
       rawDeepArrProgram_size l sites hlen main ll]
   simp only [inlinedDeepArrPublicProgram, ← hsz, Array.getElem?_push_size]
 
@@ -255,8 +255,8 @@ private theorem inlinedDeepArrPublicProgram_main_upd (l : Layout) (sites : DropD
       { inlinedDeepArrPublicProgram l sites funcs main ll with main := root } := by
   have h0 : rawDeepArrProgram l sites funcs root ll =
       { rawDeepArrProgram l sites funcs main ll with main := root } := rfl
-  have h1 : ∀ p m, ArrayInline.inlineProgram l { p with main := m } =
-      { ArrayInline.inlineProgram l p with main := m } := fun _ _ => rfl
+  have h1 : ∀ p m, ArrayInline.inlineCoreProgram l { p with main := m } =
+      { ArrayInline.inlineCoreProgram l p with main := m } := fun _ _ => rfl
   have h2 : ∀ p m, StaticFree.inlineArrProgram l { p with main := m } =
       { StaticFree.inlineArrProgram l p with main := m } := fun _ _ => rfl
   have h3 : ∀ p m, StaticFree.pruneDeadArrStaticFree l { p with main := m } =
@@ -295,7 +295,7 @@ theorem deepArr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
     rw [hdropEq]
     simp only [Lir.Program.splitCriticalEdges_eq, Array.size_map,
       inlinedDeepArrProgram, StaticFree.pruneDeadArrStaticFree, Array.size_mapIdx,
-      StaticFree.inlineArrProgram_funcs_size, ArrayInline.inlineProgram_funcs_size,
+      StaticFree.inlineArrProgram_funcs_size, ArrayInline.inlineCoreProgram_funcs_size,
       rawDeepArrProgram_size (layoutOf P) _ hlen main' ll]
   let inlDrop := inlinedDeepArrPublicProgram (layoutOf P) sites funcs lowered.drop ll
   have hdropRaw : inlDrop.funcs[lowered.drop]? = some (Public.dropWrapper (layoutOf P).decProc) := by
@@ -646,7 +646,7 @@ theorem deepArr_accepted_root_eval_stages
         (Own.Plain.inferDeepAuto F bodies borrows uniqs).2.2
       decs := .leaf } : ArrayUniq.ProgramUniqSets) = uniqSets := by
     rw [hdEq, hjuEq, hjdEq, ← huniqSets]
-  have hcons' : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets = .ok pairs' := by
+  have hcons' : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets false = .ok pairs' := by
     rw [← huniqEq]; exact adm'.consuming
   rw [admission.consuming] at hcons'; cases hcons'
   have hlow' := adm'.lowering

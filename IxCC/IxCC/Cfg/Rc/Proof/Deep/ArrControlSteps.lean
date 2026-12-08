@@ -549,7 +549,7 @@ private theorem deepArr_take_edge {F : Fir.Program} {P : Program} {pairs : List 
     {lp : Lir.Program} {uniqSets : ArrayUniq.ProgramUniqSets}
     {fn blockId : Nat} {original actual : Cfg.Fun} {block targetBlock : Cfg.Block}
     {fnObj : Lir.Func} {starts : Src.NatMap Nat} {off low : Nat} {C : List Rt.Lower.PBlock}
-    (consuming : ArrayNative.consumeFunction P (layoutOf P) (Raw.trivialArrLayout F) fn original uniqSets = .ok actual)
+    (consuming : ArrayNative.consumeFunction P (layoutOf P) (Raw.trivialArrLayout F) fn original uniqSets false = .ok actual)
     (actualLookup : (consumed P pairs).fun? fn = some actual)
     (blockLookup : original.blocks[blockId]? = some block)
     (functionLookup : lp.funcs[fn]? = some fnObj)
@@ -652,7 +652,7 @@ private theorem deepArr_take_edge {F : Fir.Program} {P : Program} {pairs : List 
 `arr_dynamic_switch`, and `scalar_switch`). -/
 private theorem deepArr_switch_reaches {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {uniqSets : ArrayUniq.ProgramUniqSets}
-    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets = .ok pairs)
+    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets false = .ok pairs)
     (switches : Rt.checkSwitches P.base = .ok ())
     (hnoArr : (!P.base.ctors.any (·.key == .arr)) = true)
     (hnoZ : P.base.known.natZero ≠ some .arr) (hnoS : P.base.known.natSucc ≠ some .arr)
@@ -773,7 +773,7 @@ private theorem deepArr_switch_reaches {F : Fir.Program} {P : Program} {pairs : 
 
 private theorem deepArr_case_entry_slot {slotBase : Nat} {F : Fir.Program} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program} {uniqSets : ArrayUniq.ProgramUniqSets}
-    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets = .ok pairs)
+    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets false = .ok pairs)
     (switches : Rt.checkSwitches P.base = .ok ())
     (hnoArr : (!P.base.ctors.any (·.key == .arr)) = true)
     (hnoZ : P.base.known.natZero ≠ some .arr) (hnoS : P.base.known.natSucc ≠ some .arr)
@@ -855,7 +855,7 @@ private theorem deepArr_case_entry_slot {slotBase : Nat} {F : Fir.Program} {P : 
 
 private theorem deepArr_jump_entry_slot {slotBase : Nat} {F : Fir.Program} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program} {uniqSets : ArrayUniq.ProgramUniqSets}
-    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets = .ok pairs)
+    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets false = .ok pairs)
     {source : Cfg.Frame} {target : Lir.Frame} {ρ : Own.Env} {saved rest : List Own.Plain.JEntry}
     {j : Fir.JoinId} {args : List Fir.Arg} {entry : Own.Plain.JEntry} {rslots : Src.NatMap Own.RVal}
     (sourceState : AtSlot slotBase F P source ρ saved (.jmp j args) rslots)
@@ -980,7 +980,7 @@ private theorem deepArr_jump_entry_slot {slotBase : Nat} {F : Fir.Program} {P : 
 private theorem deepArr_consumed_entry_words {config : Rt.Config} {F : Fir.Program} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func} {sites : DropDeep.ProgramSites}
     {uniqSets : ArrayUniq.ProgramUniqSets} {ll : ListLayout}
-    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets = .ok pairs)
+    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets false = .ok pairs)
     (lowered : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok funcs)
     (main : Nat) {f : Nat} (range : f < P.base.size)
@@ -1329,7 +1329,7 @@ theorem deepArr_entry_activation
     (checked : checkScopedProgramDeep F bodies P borrows uniqs duns jUniqsMap jDunsMap = true)
     (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
     (hsetUniqs : DeepSetUniqProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap uniqSets.sets)
-    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets = .ok pairs)
+    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets false = .ok pairs)
     (lowered : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok functions)
     (main : Nat) {f : Nat} {source : Fir.Fun} (sourceLookup : F.fun? f = some source)
@@ -1429,7 +1429,7 @@ theorem deepArr_self_entry_activation
     (checked : checkScopedProgramDeep F bodies P borrows uniqs duns jUniqsMap jDunsMap = true)
     (hsites : DeepSitesProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap sites)
     (hsetUniqs : DeepSetUniqProgramOk F bodies borrows uniqs duns jUniqsMap jDunsMap uniqSets.sets)
-    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets = .ok pairs)
+    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets false = .ok pairs)
     {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat} {iso : Nat → Prop}
     {source : Cfg.Frame} {target : Lir.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
     {rslots : Src.NatMap Own.RVal}
@@ -2001,7 +2001,7 @@ theorem deepArr_call_result
   unfold Fir.callFun
   simp only [arity, ↓reduceIte]
   have hcons := arrConsume_user_call (P := P) (l := layoutOf P) (L := Raw.trivialArrLayout F)
-    (f := source.fn) (x := x) (g := f) (args := args) uniqSets range
+    (f := source.fn) (x := x) (g := f) (args := args) uniqSets false range
   have frameMask := before.frame.toMasked admission.consuming
   obtain ⟨actual, restC, hcons', hrem, posMask⟩ := frameMask.cursor.next head
   rw [hcons] at hcons'; cases hcons'

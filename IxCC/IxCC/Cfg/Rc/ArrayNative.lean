@@ -27,7 +27,9 @@ Explicit, fail-closed admission gates:
 * `Rt.checkSwitches P.base = .ok ()`
 * `!P.base.ctors.any (·.key == .arr)`
 * `ll.ok = true`
-* No reset/reuse markers (`!isReuseOp`)
+* Non-array constructor `reset`/`reuse` markers lower through `arrReuseProcs` (`isUnique`,
+  `reset`/`resetU`/`reuse`/`reuseU` wrappers over `Gen.decArr`), rejecting `.arr` keys and
+  raw-width slot/cell/destination registers
 * All 12 `Src.ArrOp`s with exact arity checking. -/
 
 set_option autoImplicit false
@@ -311,17 +313,30 @@ theorem staticPush_packed {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqS
       | packed pw => exact ⟨arr, rest, pw, rfl, h1, by simp [arrOpKind, hk]⟩
     | _ => simp [staticPush] at h
 
+/-- Base `FunId` where the constructor reuse runtime procedures (`isUnique`, `reset`/`resetU`,
+`reuse`/`reuseU` wrappers over `Gen.decArr`) start in `ArrayNative.rawProgram`, immediately after
+the 126 procedures of `arrayProcs l ll`. -/
+def arrReuseBase (l : Layout) : Nat := arrBase l + 126
+
+def arrIsUniqueProc (l : Layout) : Lir.FunId := arrReuseBase l
+def arrResetWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + i
+def arrResetUWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + l.ctors.length + i
+def arrReuseWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + 2 * l.ctors.length + i
+def arrReuseUWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + 3 * l.ctors.length + i
+
 /-- Consume one `Cfg.Rc` instruction on the certified RC array route:
 * `inc1`/`dec` on proven raw scalar registers (`L.varWidth f x |>.isSome`) are elided directly to
   `.bind dummy (.fir (.arg (.lit (.nat 0))))` (zero calls, zero branches);
 * a `dec` that is a static drop (`staticDrop`) becomes a call of `freeLeafId l` (lane D);
 * a `push` that is count-free (`staticPush`) becomes a call of `pushUniqId l k` (lane D, D3);
 * remaining `inc1`/`dec` markers remain as reserved calls for `Rt.LowerRaw`;
-* reset/reuse markers are explicitly rejected;
+* when `allowReuse = true`, well-formed non-array constructor `reset`/`reuse` markers rewrite to
+  `arrResetWrapper`/`arrResetUWrapper`/`arrReuseWrapper`/`arrReuseUWrapper` (rejecting `.arr`
+  keys and raw-width slot/cell/destination registers); when `allowReuse = false`, they are rejected;
 * non-fieldless constructor allocations rewrite to `l.allocWrapper index`;
 * supported array primitives rewrite to their static-kind wrapper `arrStaticOpId l k op`. -/
 def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) :
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true) :
     Except String Instr := do
   if reserved P.base.size i then
     match decode P.base.size i with
@@ -339,7 +354,31 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
         return i
     | _ => throw "certified RC array lowering accepts only well-formed inc1/dec markers"
   if isReuseOp P.base.size i then
-    throw "certified RC array lowering does not admit reset/reuse markers"
+    unless allowReuse do
+      throw "certified RC array lowering does not admit reset/reuse markers"
+    match decodeReset P.base.size i, decodeReuse P.base.size i with
+    | some (slotReg, x, ci, mask, uniq), none =>
+      let some c := l.ctors[ci]? | throw "reset references unknown constructor index"
+      if c.key == .arr then throw "reserved array constructor key cannot be reset"
+      if c.tag > Rt.maxTag then throw "reset constructor tag exceeds physical header"
+      if c.arity > Rt.maxFields then throw "reset constructor exceeds scanned fields"
+      if (L.varWidth f slotReg).isSome || (L.varWidth f x).isSome then
+        throw "reset requires tagged slot and cell registers"
+      let callee := if uniq then arrResetUWrapper l ci else arrResetWrapper l ci
+      return .bind slotReg (.fir (.call callee [.var x, .lit (.nat mask)]))
+    | none, some (dst, slotReg, ci, uniq, args) =>
+      let some c := l.ctors[ci]? | throw "reuse references unknown constructor index"
+      if c.key == .arr then throw "reserved array constructor key cannot be reused"
+      if args.length != c.arity then throw "reuse argument count mismatch"
+      if c.tag > Rt.maxTag then throw "reuse constructor tag exceeds physical header"
+      if c.arity > Rt.maxFields then throw "reuse constructor exceeds scanned fields"
+      if args.contains (.var dst) || dst == slotReg then
+        throw "reuse overwrites an input register"
+      if (L.varWidth f dst).isSome || (L.varWidth f slotReg).isSome then
+        throw "reuse requires tagged destination and slot registers"
+      let callee := if uniq then arrReuseUWrapper l ci else arrReuseWrapper l ci
+      return .bind dst (.fir (.call callee (.var slotReg :: args)))
+    | _, _ => throw "certified RC array lowering accepts only well-formed reset/reuse markers"
   if isEnsureUniqOp P.base.size i then
     match decodeEnsureUniq P.base.size i with
     | some (dst, src) =>
@@ -376,19 +415,20 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
   | _ => return i
 
 def consumeFunction (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (fd : Cfg.Fun)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) :
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true) :
     Except String Cfg.Fun := do
   let blocks ← fd.blocks.mapM fun b => do
-    let body ← b.body.mapM fun i => consume P l L f i uniqSets
+    let body ← b.body.mapM fun i => consume P l L f i uniqSets allowReuse
     pure { b with body }
   return { fd with blocks }
 
 def consumeAll (P : Program) (L : Raw.ArrLayout)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) : Except String (List (Nat × Cfg.Fun)) :=
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true) :
+    Except String (List (Nat × Cfg.Fun)) :=
   let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
   (List.range P.base.size).mapM fun f => do
     let some fd := P.base.fun? f | throw "missing admitted source function"
-    let lowered ← consumeFunction P l L f fd uniqSets
+    let lowered ← consumeFunction P l L f fd uniqSets allowReuse
     pure (f, lowered)
 
 /-- Runtime wrapper list (`incWrapper`, `decWrapper`, `allocWrapper 0..k-1`). -/
@@ -425,11 +465,36 @@ def arrayProcs (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
   arrPackedProcs (staticFns l) ll ++
   (ArrayUniq.arrUniqProcs l.decProc (staticFns l) ++ [Rt.Rc.Gen.freeLeaf] ++ arrPushUniqProcs l)
 
+/-- Constructor `reset`/`reuse` runtime procedures appended after `arrayProcs l ll` inside
+`ArrayNative.rawProgram` (`[isUnique] ++ resetWrappers ++ resetUWrappers ++ reuseWrappers ++
+reuseUWrappers`), calling unified `l.decProc` (`Gen.decArr`), `l.incProc`, and `l.allocProc`. -/
+def arrReuseProcs (l : Layout) : List Lir.Func :=
+  let resetWrappers := l.ctors.map fun c =>
+    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+    mkResetWrapper (arrIsUniqueProc l) l.incProc l.decProc lay (lay.cls?.getD 0)
+  let resetUWrappers := l.ctors.map fun c =>
+    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+    mkResetUWrapper l.decProc lay (lay.cls?.getD 0)
+  let reuseWrappers := l.ctors.zipIdx.map fun (c, i) =>
+    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+    mkReuseWrapper (l.allocProc i) lay (lay.cls?.getD 0)
+  let reuseUWrappers := l.ctors.map fun c =>
+    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+    mkReuseUWrapper lay (lay.cls?.getD 0)
+  [Rt.Rc.Gen.isUnique] ++ resetWrappers ++ resetUWrappers ++ reuseWrappers ++ reuseUWrappers
+
+theorem arrReuseProcs_length (l : Layout) :
+    (arrReuseProcs l).length = 1 + 4 * l.ctors.length := by
+  simp only [arrReuseProcs, List.length_append, List.length_cons, List.length_nil,
+    List.length_map, List.length_zipIdx]
+  omega
+
 /-- Unsplit lowered `Lir.Program` for the certified RC array route. -/
 def rawProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) (ll : ListLayout := {}) :
     Lir.Program :=
   { funcs := (funcs ++ wrappers l ++ procedures l ++
-      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ arrayProcs l ll).toArray
+      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++
+      arrayProcs l ll ++ arrReuseProcs l).toArray
     main }
 
 /-- Check that the pinned `List` constructors (`known.listNil` / `known.listCons`) resolve to

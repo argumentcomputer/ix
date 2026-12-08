@@ -191,7 +191,7 @@ def lowerDeepArr (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own
     { sets := DropDeep.collectSetProgram F bodies borrows uniqs duns jUniqsMap jDunsMap
       decs := .leaf }
   let arrL := Raw.trivialArrLayout F
-  let pairs ← ArrayNative.consumeAll P arrL uniqSets
+  let pairs ← ArrayNative.consumeAll P arrL uniqSets false
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
@@ -207,7 +207,7 @@ def lowerDeepArr (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own
   let program : Lir.Program :=
     (StaticFree.pruneDeadArrStaticFree l
       (StaticFree.inlineArrProgram l
-        (ArrayInline.inlineProgram l raw))).splitCriticalEdges
+        (ArrayInline.inlineCoreProgram l raw))).splitCriticalEdges
   program.check
   return {
     program

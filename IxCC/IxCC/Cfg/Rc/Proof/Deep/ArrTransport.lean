@@ -66,7 +66,8 @@ theorem arrMaskedStage_get_unmasked (P : Program) (source : Nat → Lir.Func) (m
   have hlen : ((List.range P.base.size).map source).length = (layoutOf P).sourceCount := by
     simp [layoutOf]
   have hsz : f < (ArrayNative.rawProgram (layoutOf P) ((List.range P.base.size).map source) main ll).funcs.size := by
-    rw [rawArrProgram_size (layoutOf P) hlen main ll]; exact hltSf
+    have hlenA := rawArrPrefix_length (layoutOf P) hlen ll
+    simp only [ArrayNative.rawProgram, List.size_toArray, List.length_append, hlenA]; omega
   have hsrc : (arrSourceStage P source main ll).funcs[f]? =
       (ArrayNative.rawProgram (layoutOf P) ((List.range P.base.size).map source) main ll).funcs[f]? := by
     unfold arrSourceStage rawPublicArrProgram

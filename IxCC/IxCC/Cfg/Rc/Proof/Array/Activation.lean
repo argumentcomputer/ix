@@ -1,5 +1,5 @@
 import IxCC.Cfg.Rc.ArrayPublic
-import IxCC.Cfg.Rc.Proof.Array.Inline
+import IxCC.Cfg.Rc.Proof.Array.ReuseInline
 import IxCC.Cfg.Rc.Proof.Array.RawLower
 import IxCC.Cfg.Rc.Proof.Native.Activation
 import IxCC.Cfg.Rc.Proof.Native.Outcome
@@ -580,7 +580,7 @@ theorem arrTablesOf_ownTables (P : Program) (pairs : List (Nat × Cfg.Fun)) :
 def arrRuntimeFunctions (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
   ArrayNative.wrappers l ++ ArrayNative.procedures l ++
     [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++
-    ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]
+    ArrayNative.arrayProcs l ll ++ ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc]
 
 /-- Unsplit public Lir program for the certified RC array route (with `cx_drop` appended). -/
 def rawPublicArrProgram (l : Layout) (funcs : List Lir.Func) (main : Nat)
@@ -635,7 +635,7 @@ theorem arrSourceStage_get (P : Program) (source : Nat → Lir.Func) (main f : N
   rw [arrSourceStage, rawPublicArrProgram_get]
   simp only [List.length_map, List.length_range]
   split
-  · next hf => simp [List.getElem?_map, hf]
+  · next hf => simp [hf]
   · rfl
 
 private theorem suffix_at {α : Type} (before after : List α) (i : Nat) :
@@ -738,7 +738,8 @@ private theorem arrRaw_after_procs {l : Layout} {funcs : List Lir.Func}
     (hlen : funcs.length = l.sourceCount) (main k : Nat) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[l.init + k]? =
       ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++
-        ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc])[k]? := by
+        ArrayNative.arrayProcs l ll ++ ArrayNative.arrReuseProcs l ++
+        [Public.dropWrapper l.decProc])[k]? := by
   rw [rawPublicArrProgram_get, hlen]
   have hlt : ¬ l.init + k < l.sourceCount := by simp [Layout.init, Layout.incProc]; omega
   simp only [hlt, ↓reduceIte, arrRuntimeFunctions, List.append_assoc]
@@ -768,8 +769,9 @@ theorem arrRaw_arrayProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.leng
       (ArrayNative.arrayProcs l ll)[k]? := by
   rw [show ArrayNative.arrBase l + k = l.init + (3 + k) by simp [ArrayNative.arrBase]; omega,
     arrRaw_after_procs hlen main (3 + k) ll]
+  simp only [List.append_assoc]
   change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
-    (ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]))[3 + k]? = _
+    (ArrayNative.arrayProcs l ll ++ (ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc])))[3 + k]? = _
   rw [show 3 + k = ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + k from rfl,
     suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; omega)]
 
@@ -780,8 +782,9 @@ theorem arrRaw_freeLeaf {l : Layout} {funcs : List Lir.Func} (hlen : funcs.lengt
       some Rt.Rc.Gen.freeLeaf := by
   rw [show ArrayNative.freeLeafId l = l.init + (3 + 117) from Nat.add_assoc _ _ _,
     arrRaw_after_procs hlen main (3 + 117) ll]
+  simp only [List.append_assoc]
   change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
-    (ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]))[3 + 117]? = _
+    (ArrayNative.arrayProcs l ll ++ (ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc])))[3 + 117]? = _
   rw [show 3 + 117 = ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + 117
       from rfl,
     suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; omega)]
@@ -797,8 +800,9 @@ theorem arrRaw_opsPushUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs.le
   rw [show ArrayNative.opsPushUniqId l pw = l.init + (3 + (118 + ArrayNative.packedKindIndex pw)) by
       simp only [ArrayNative.opsPushUniqId, ArrayNative.arrBase, Layout.init, Layout.incProc, Lir.FunId]; omega,
     arrRaw_after_procs hlen main (3 + (118 + ArrayNative.packedKindIndex pw)) ll]
+  simp only [List.append_assoc]
   change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
-    (ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]))[3 + (118 + ArrayNative.packedKindIndex pw)]? = _
+    (ArrayNative.arrayProcs l ll ++ (ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc])))[3 + (118 + ArrayNative.packedKindIndex pw)]? = _
   rw [show 3 + (118 + ArrayNative.packedKindIndex pw) =
       ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length +
         (118 + ArrayNative.packedKindIndex pw) from rfl,
@@ -816,13 +820,118 @@ theorem arrRaw_wrapPushUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs.l
   rw [show ArrayNative.pushUniqWrapId l pw = l.init + (3 + (122 + ArrayNative.packedKindIndex pw)) by
       simp only [ArrayNative.pushUniqWrapId, ArrayNative.arrBase, Layout.init, Layout.incProc, Lir.FunId]; omega,
     arrRaw_after_procs hlen main (3 + (122 + ArrayNative.packedKindIndex pw)) ll]
+  simp only [List.append_assoc]
   change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
-    (ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]))[3 + (122 + ArrayNative.packedKindIndex pw)]? = _
+    (ArrayNative.arrayProcs l ll ++ (ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc])))[3 + (122 + ArrayNative.packedKindIndex pw)]? = _
   rw [show 3 + (122 + ArrayNative.packedKindIndex pw) =
       ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length +
         (122 + ArrayNative.packedKindIndex pw) from rfl,
     suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; omega)]
   cases pw <;> rfl
+
+private theorem arrRaw_reuseProc {l : Layout} {funcs : List Lir.Func}
+    (hlen : funcs.length = l.sourceCount) (main k : Nat)
+    (hk : k < (ArrayNative.arrReuseProcs l).length) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrReuseBase l + k]? =
+      (ArrayNative.arrReuseProcs l)[k]? := by
+  rw [show ArrayNative.arrReuseBase l + k = l.init + (3 + (126 + k)) by
+      simp only [ArrayNative.arrReuseBase, ArrayNative.arrBase]; omega,
+    arrRaw_after_procs hlen main (3 + (126 + k)) ll]
+  simp only [List.append_assoc]
+  change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
+    (ArrayNative.arrayProcs l ll ++ (ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc])))[3 + (126 + k)]? = _
+  rw [show 3 + (126 + k) =
+      ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + (126 + k) from rfl,
+    suffix_at,
+    show 126 + k = (ArrayNative.arrayProcs l ll).length + k by rw [arrProcs_length],
+    suffix_at, List.getElem?_append_left hk]
+
+theorem arrRaw_isUniqueProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrIsUniqueProc l]? =
+      some Rt.Rc.Gen.isUnique := by
+  have hk : 0 < (ArrayNative.arrReuseProcs l).length := by
+    rw [ArrayNative.arrReuseProcs_length]; omega
+  simpa [ArrayNative.arrIsUniqueProc, ArrayNative.arrReuseProcs] using
+    arrRaw_reuseProc hlen main 0 hk ll
+
+theorem arrRaw_resetWrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+    (main i : Nat) {c : Lam.CtorInfo} (hc : l.ctors[i]? = some c) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrResetWrapper l i]? =
+      let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+      some (mkResetWrapper (ArrayNative.arrIsUniqueProc l) l.incProc l.decProc lay (lay.cls?.getD 0)) := by
+  have hi : i < l.ctors.length := (List.getElem?_eq_some_iff.mp hc).1
+  have hk : 1 + i < (ArrayNative.arrReuseProcs l).length := by
+    rw [ArrayNative.arrReuseProcs_length]; omega
+  have heq : ArrayNative.arrResetWrapper l i = ArrayNative.arrReuseBase l + (1 + i) := by
+    simp only [ArrayNative.arrResetWrapper, Lir.FunId]; omega
+  rw [heq, arrRaw_reuseProc hlen main (1 + i) hk ll]
+  simp only [ArrayNative.arrReuseProcs, List.append_assoc, List.cons_append, List.nil_append]
+  rw [show 1 + i = i + 1 by omega, List.getElem?_cons_succ,
+    List.getElem?_append_left (by simp [hi]), List.getElem?_map, hc]
+  rfl
+
+theorem arrRaw_resetUWrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+    (main i : Nat) {c : Lam.CtorInfo} (hc : l.ctors[i]? = some c) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrResetUWrapper l i]? =
+      let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+      some (mkResetUWrapper l.decProc lay (lay.cls?.getD 0)) := by
+  have hi : i < l.ctors.length := (List.getElem?_eq_some_iff.mp hc).1
+  have hk : 1 + l.ctors.length + i < (ArrayNative.arrReuseProcs l).length := by
+    rw [ArrayNative.arrReuseProcs_length]; omega
+  have heq : ArrayNative.arrResetUWrapper l i = ArrayNative.arrReuseBase l + (1 + l.ctors.length + i) := by
+    simp only [ArrayNative.arrResetUWrapper, Lir.FunId]; omega
+  rw [heq, arrRaw_reuseProc hlen main (1 + l.ctors.length + i) hk ll]
+  simp only [ArrayNative.arrReuseProcs, List.append_assoc, List.cons_append, List.nil_append]
+  rw [show 1 + l.ctors.length + i = (l.ctors.length + i) + 1 by omega, List.getElem?_cons_succ,
+    List.getElem?_append_right (by simp)]
+  simp only [List.length_map, Nat.add_sub_cancel_left]
+  rw [List.getElem?_append_left (by simp [hi]), List.getElem?_map, hc]
+  rfl
+
+theorem arrRaw_reuseWrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+    (main i : Nat) {c : Lam.CtorInfo} (hc : l.ctors[i]? = some c) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrReuseWrapper l i]? =
+      let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+      some (mkReuseWrapper (l.allocProc i) lay (lay.cls?.getD 0)) := by
+  have hi : i < l.ctors.length := (List.getElem?_eq_some_iff.mp hc).1
+  have hk : 1 + 2 * l.ctors.length + i < (ArrayNative.arrReuseProcs l).length := by
+    rw [ArrayNative.arrReuseProcs_length]; omega
+  have heq : ArrayNative.arrReuseWrapper l i = ArrayNative.arrReuseBase l + (1 + 2 * l.ctors.length + i) := by
+    simp only [ArrayNative.arrReuseWrapper, Lir.FunId]; omega
+  rw [heq, arrRaw_reuseProc hlen main (1 + 2 * l.ctors.length + i) hk ll]
+  simp only [ArrayNative.arrReuseProcs, List.append_assoc, List.cons_append, List.nil_append]
+  rw [show 1 + 2 * l.ctors.length + i = (2 * l.ctors.length + i) + 1 by omega, List.getElem?_cons_succ,
+    List.getElem?_append_right (by simp; omega)]
+  simp only [List.length_map]
+  rw [show 2 * l.ctors.length + i - l.ctors.length = l.ctors.length + i by omega,
+    List.getElem?_append_right (by simp)]
+  simp only [List.length_map, Nat.add_sub_cancel_left]
+  rw [List.getElem?_append_left (by simp [hi]), List.getElem?_map, List.getElem?_zipIdx, hc]
+  simp
+
+theorem arrRaw_reuseUWrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+    (main i : Nat) {c : Lam.CtorInfo} (hc : l.ctors[i]? = some c) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrReuseUWrapper l i]? =
+      let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+      some (mkReuseUWrapper lay (lay.cls?.getD 0)) := by
+  have hi : i < l.ctors.length := (List.getElem?_eq_some_iff.mp hc).1
+  have hk : 1 + 3 * l.ctors.length + i < (ArrayNative.arrReuseProcs l).length := by
+    rw [ArrayNative.arrReuseProcs_length]; omega
+  have heq : ArrayNative.arrReuseUWrapper l i = ArrayNative.arrReuseBase l + (1 + 3 * l.ctors.length + i) := by
+    simp only [ArrayNative.arrReuseUWrapper, Lir.FunId]; omega
+  rw [heq, arrRaw_reuseProc hlen main (1 + 3 * l.ctors.length + i) hk ll]
+  simp only [ArrayNative.arrReuseProcs, List.append_assoc, List.cons_append, List.nil_append]
+  rw [show 1 + 3 * l.ctors.length + i = (3 * l.ctors.length + i) + 1 by omega, List.getElem?_cons_succ,
+    List.getElem?_append_right (by simp; omega)]
+  simp only [List.length_map]
+  rw [show 3 * l.ctors.length + i - l.ctors.length = 2 * l.ctors.length + i by omega,
+    List.getElem?_append_right (by simp; omega)]
+  simp only [List.length_map]
+  rw [show 2 * l.ctors.length + i - l.ctors.length = l.ctors.length + i by omega,
+    List.getElem?_append_right (by simp)]
+  simp only [List.length_map, List.length_zipIdx, Nat.add_sub_cancel_left, List.getElem?_map, hc]
+  rfl
 
 theorem arrRaw_wrapSetUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (k : ElemKind) (ll : ListLayout := {}) :
@@ -1136,6 +1245,33 @@ theorem rawPublicArrProgram_arrRuntimeFuncs {l : Layout} {funcs : List Lir.Func}
       rw [← Array.length_toList, h1, List.length_append]
     omega
 
+/-- `rawPublicArrProgram` satisfies `ArrayInline.ArrReuseRuntimeFuncs` for the constructor
+`reset`/`reuse` fast-path inliner & fuser. -/
+theorem rawPublicArrProgram_arrReuseRuntimeFuncs {l : Layout} {funcs : List Lir.Func}
+    (hlen : funcs.length = l.sourceCount) (main : Nat) (ll : ListLayout := {}) :
+    ArrayInline.ArrReuseRuntimeFuncs l (rawPublicArrProgram l funcs main ll) where
+  incProc := arrRaw_inc_proc hlen main ll
+  decProc := arrRaw_dec_proc hlen main ll
+  allocProc := fun i c hc => arrRaw_alloc_proc hlen main i hc ll
+  isUniqueProc := arrRaw_isUniqueProc hlen main ll
+  resetWrap := fun i c cls hc hcls => by
+    have h := arrRaw_resetWrapper hlen main i hc ll
+    simpa [hcls] using h
+  resetUWrap := fun i c cls hc hcls => by
+    have h := arrRaw_resetUWrapper hlen main i hc ll
+    simpa [hcls] using h
+  reuseWrap := fun i c cls hc hcls => by
+    have h := arrRaw_reuseWrapper hlen main i hc ll
+    simpa [hcls] using h
+  reuseUWrap := fun i c cls hc hcls => by
+    have h := arrRaw_reuseUWrapper hlen main i hc ll
+    simpa [hcls] using h
+  sourceBound := by
+    have h1 := rawPublicArrProgram_funcs l funcs main (ll := ll)
+    have h2 : (rawPublicArrProgram l funcs main ll).funcs.size = funcs.length + (arrRuntimeFunctions l ll).length := by
+      rw [← Array.length_toList, h1, List.length_append]
+    omega
+
 /-! ## Section 4: `ArrayNative.consume`, `lower_parts`, and Stage Transfers -/
 
 /-- The array lowering's uniqueness facts (`DropUniq.collectAll`: unique `set` sites and unique
@@ -1145,16 +1281,16 @@ abbrev arrUniqSetsOf (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
   DropUniq.collectAll F bodies borrows uniqs
 
 theorem arrConsume_function_parts {P : Program} {l : Layout} {L : Raw.ArrLayout} {f : Nat}
-    {original actual : Cfg.Fun} {uniqSets : ArrayUniq.ProgramUniqSets}
-    (h : ArrayNative.consumeFunction P l L f original uniqSets = .ok actual) :
+    {original actual : Cfg.Fun} {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
+    (h : ArrayNative.consumeFunction P l L f original uniqSets allowReuse = .ok actual) :
     actual.key = original.key ∧ actual.sig = original.sig ∧ actual.vars = original.vars ∧
       actual.regionFrame = original.regionFrame ∧ actual.blocks.length = original.blocks.length ∧
       (∀ {i : Nat} {block : Cfg.Block}, original.blocks[i]? = some block →
-        ∃ body, block.body.mapM (fun instr => ArrayNative.consume P l L f instr uniqSets) = .ok body ∧
+        ∃ body, block.body.mapM (fun instr => ArrayNative.consume P l L f instr uniqSets allowReuse) = .ok body ∧
           actual.blocks[i]? = some { block with body }) := by
   unfold ArrayNative.consumeFunction at h
   cases hb : original.blocks.mapM (fun b => do
-      let body ← b.body.mapM (fun instr => ArrayNative.consume P l L f instr uniqSets)
+      let body ← b.body.mapM (fun instr => ArrayNative.consume P l L f instr uniqSets allowReuse)
       pure { b with body }) with
   | error e => rw [hb] at h; cases h
   | ok blocks =>
@@ -1165,7 +1301,7 @@ theorem arrConsume_function_parts {P : Program} {l : Layout} {L : Raw.ArrLayout}
     refine ⟨rfl, rfl, rfl, rfl, hlen, ?_⟩
     intro i block hblk
     obtain ⟨result, hr, hi⟩ := each hblk
-    cases hm : block.body.mapM (fun instr => ArrayNative.consume P l L f instr uniqSets) with
+    cases hm : block.body.mapM (fun instr => ArrayNative.consume P l L f instr uniqSets allowReuse) with
     | error e => rw [hm] at hr; cases hr
     | ok body =>
       simp only [hm, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hr
@@ -1173,16 +1309,16 @@ theorem arrConsume_function_parts {P : Program} {l : Layout} {L : Raw.ArrLayout}
       exact ⟨body, rfl, hi⟩
 
 theorem arrConsumeAll_length {P : Program} {L : Raw.ArrLayout} {pairs : List (Nat × Cfg.Fun)}
-    {uniqSets : ArrayUniq.ProgramUniqSets}
-    (h : ArrayNative.consumeAll P L uniqSets = .ok pairs) : pairs.length = P.base.size := by
+    {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
+    (h : ArrayNative.consumeAll P L uniqSets allowReuse = .ok pairs) : pairs.length = P.base.size := by
   simpa [ArrayNative.consumeAll] using (Rt.Proof.except_mapM h).1
 
 theorem arrConsumeAll_pair {P : Program} {L : Raw.ArrLayout} {pairs : List (Nat × Cfg.Fun)}
-    {uniqSets : ArrayUniq.ProgramUniqSets}
-    (h : ArrayNative.consumeAll P L uniqSets = .ok pairs) {f : Nat} (hf : f < P.base.size) :
+    {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
+    (h : ArrayNative.consumeAll P L uniqSets allowReuse = .ok pairs) {f : Nat} (hf : f < P.base.size) :
     ∃ original actual,
       P.base.fun? f = some original ∧
-      ArrayNative.consumeFunction P (layoutOf P) L f original uniqSets = .ok actual ∧
+      ArrayNative.consumeFunction P (layoutOf P) L f original uniqSets allowReuse = .ok actual ∧
       pairs[f]? = some (f, actual) := by
   obtain ⟨pair, hp, hi⟩ := (Rt.Proof.except_mapM h).2 (j := f) (x := f) (by simp [hf])
   cases hfd : P.base.fun? f with
@@ -1190,10 +1326,10 @@ theorem arrConsumeAll_pair {P : Program} {L : Raw.ArrLayout} {pairs : List (Nat 
   | some orig =>
     simp only [hfd] at hp
     have hl_eq : (ArrayNative.consumeFunction P
-        { sourceCount := P.base.size, ctors := P.base.ctors.filter (fun c => c.arity > 0) } L f orig uniqSets) =
-        ArrayNative.consumeFunction P (layoutOf P) L f orig uniqSets := rfl
+        { sourceCount := P.base.size, ctors := P.base.ctors.filter (fun c => c.arity > 0) } L f orig uniqSets allowReuse) =
+        ArrayNative.consumeFunction P (layoutOf P) L f orig uniqSets allowReuse := rfl
     rw [hl_eq] at hp
-    cases hl : ArrayNative.consumeFunction P (layoutOf P) L f orig uniqSets with
+    cases hl : ArrayNative.consumeFunction P (layoutOf P) L f orig uniqSets allowReuse with
     | error _ => rw [hl] at hp; cases hp
     | ok act =>
       rw [hl] at hp
@@ -1202,8 +1338,8 @@ theorem arrConsumeAll_pair {P : Program} {L : Raw.ArrLayout} {pairs : List (Nat 
       exact ⟨orig, act, rfl, hl, hi⟩
 
 theorem arrConsumeAll_keys {P : Program} {L : Raw.ArrLayout} {pairs : List (Nat × Cfg.Fun)}
-    {uniqSets : ArrayUniq.ProgramUniqSets}
-    (h : ArrayNative.consumeAll P L uniqSets = .ok pairs) : pairs.map Prod.fst = List.range P.base.size := by
+    {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
+    (h : ArrayNative.consumeAll P L uniqSets allowReuse = .ok pairs) : pairs.map Prod.fst = List.range P.base.size := by
   have hlen := arrConsumeAll_length h
   apply List.ext_getElem?
   intro i
@@ -1214,11 +1350,11 @@ theorem arrConsumeAll_keys {P : Program} {L : Raw.ArrLayout} {pairs : List (Nat 
     simp [List.getElem?_map, hp, hi]
 
 theorem arrConsumeAll_entry {P : Program} {L : Raw.ArrLayout} {pairs : List (Nat × Cfg.Fun)}
-    {uniqSets : ArrayUniq.ProgramUniqSets}
-    (h : ArrayNative.consumeAll P L uniqSets = .ok pairs) {f : Nat} (hf : f < P.base.size) :
+    {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
+    (h : ArrayNative.consumeAll P L uniqSets allowReuse = .ok pairs) {f : Nat} (hf : f < P.base.size) :
     ∃ original actual,
       P.base.fun? f = some original ∧
-      ArrayNative.consumeFunction P (layoutOf P) L f original uniqSets = .ok actual ∧
+      ArrayNative.consumeFunction P (layoutOf P) L f original uniqSets allowReuse = .ok actual ∧
       (consumed P pairs).fun? f = some actual := by
   obtain ⟨orig, act, hs, hc, hp⟩ := arrConsumeAll_pair h hf
   exact ⟨orig, act, hs, hc,
@@ -1241,8 +1377,8 @@ private theorem mem_of_get?_foldl {α : Type} (xs : List (Nat × α)) (m : Src.N
         exact Or.inr hins
 
 theorem arrConsumeAll_lookup_lt {P : Program} {L : Raw.ArrLayout} {pairs : List (Nat × Cfg.Fun)}
-    {uniqSets : ArrayUniq.ProgramUniqSets}
-    (h : ArrayNative.consumeAll P L uniqSets = .ok pairs) {f : Nat} {fd : Cfg.Fun}
+    {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
+    (h : ArrayNative.consumeAll P L uniqSets allowReuse = .ok pairs) {f : Nat} {fd : Cfg.Fun}
     (hf : (consumed P pairs).fun? f = some fd) : f < P.base.size := by
   have hmem : (f, fd) ∈ pairs := by
     rcases mem_of_get?_foldl pairs .leaf f fd hf with hm | hl
@@ -1253,46 +1389,46 @@ theorem arrConsumeAll_lookup_lt {P : Program} {L : Raw.ArrLayout} {pairs : List 
   exact List.mem_range.mp hfk
 
 theorem arrConsume_inc_tagged (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
     (hnone : L.varWidth f x = none) :
-    ArrayNative.consume P l L f (marker P.base.size dummy (.inc x 1)) uniqSets =
+    ArrayNative.consume P l L f (marker P.base.size dummy (.inc x 1)) uniqSets allowReuse =
       .ok (marker P.base.size dummy (.inc x 1)) := by
   simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, pure, Except.pure]
 
 theorem arrConsume_inc_raw (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
     (hsome : (L.varWidth f x).isSome = true) :
-    ArrayNative.consume P l L f (marker P.base.size dummy (.inc x 1)) uniqSets =
+    ArrayNative.consume P l L f (marker P.base.size dummy (.inc x 1)) uniqSets allowReuse =
       .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) := by
   simp [ArrayNative.consume, reserved_marker, decode_marker, hsome, pure, Except.pure]
 
 theorem arrConsume_dec_tagged (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
     (hnone : L.varWidth f x = none)
     (hkeep : ArrayNative.staticDrop L uniqSets f x = false) :
-    ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets =
+    ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets allowReuse =
       .ok (marker P.base.size dummy (.dec x)) := by
   simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, hkeep, pure, Except.pure]
 
 /-- A release that is a static drop is lowered to a call of the free (lane D). -/
 theorem arrConsume_dec_free (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
     (hnone : L.varWidth f x = none)
     (hdrop : ArrayNative.staticDrop L uniqSets f x = true) :
-    ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets =
+    ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets allowReuse =
       .ok (.bind dummy (.fir (.call (ArrayNative.freeLeafId l) [.var x]))) := by
   simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, hdrop, pure, Except.pure]
 
 theorem arrConsume_dec_raw (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
     (hsome : (L.varWidth f x).isSome = true) :
-    ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets =
+    ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets allowReuse =
       .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) := by
   simp [ArrayNative.consume, reserved_marker, decode_marker, hsome, pure, Except.pure]
 
 theorem arrConsume_not_reuse {P : Program} {l : Layout} {L : Raw.ArrLayout} {f : Nat} {i j : Cfg.Instr}
     {uniqSets : ArrayUniq.ProgramUniqSets}
-    (hc : ArrayNative.consume P l L f i uniqSets = .ok j) (hr : isReuseOp P.base.size i = true) : False := by
+    (hc : ArrayNative.consume P l L f i uniqSets false = .ok j) (hr : isReuseOp P.base.size i = true) : False := by
   have hnotRes : reserved P.base.size i = false := by
     cases i with
     | bind _ rhs =>
@@ -1302,19 +1438,125 @@ theorem arrConsume_not_reuse {P : Program} {l : Layout} {L : Raw.ArrLayout} {f :
         | call g _ =>
           simp only [isReuseOp, Bool.or_eq_true, beq_iff_eq] at hr
           simp only [reserved]
-          rcases hr with hf | hf <;> subst hf <;>
-            simp [show ∀ n : Nat, ¬ (n + 2 = n) from fun n => by omega,
-              show ∀ n : Nat, ¬ (n + 2 = n + 1) from fun n => by omega,
-              show ∀ n : Nat, ¬ (n + 3 = n) from fun n => by omega,
-              show ∀ n : Nat, ¬ (n + 3 = n + 1) from fun n => by omega]
+          rcases hr with hf | hf
+          · subst hf
+            simp [show ∀ n : Nat, ¬ (n + 2 = n) from fun n => by omega]
+          · subst hf
+            simp [show ∀ n : Nat, ¬ (n + 3 = n) from fun n => by omega]
         | _ => simp [isReuseOp] at hr
       | _ => simp [isReuseOp] at hr
   simp [ArrayNative.consume, hnotRes, hr, bind, Except.bind, throw, throwThe,
     MonadExceptOf.throw] at hc
 
+theorem arrConsume_reset {P : Program} {l : Layout} {L : Raw.ArrLayout} {f slotReg x ci mask : Nat}
+    {uniq : Bool} {out : Cfg.Instr} {uniqSets : ArrayUniq.ProgramUniqSets}
+    (hc : ArrayNative.consume P l L f (resetMarker P.base.size slotReg x ci mask uniq) uniqSets true = .ok out) :
+    ∃ c, l.ctors[ci]? = some c ∧ c.key ≠ .arr ∧ c.tag ≤ Rt.maxTag ∧ c.arity ≤ Rt.maxFields ∧
+      L.varWidth f slotReg = none ∧ L.varWidth f x = none ∧
+      out = .bind slotReg (.fir (.call (if uniq then ArrayNative.arrResetUWrapper l ci else ArrayNative.arrResetWrapper l ci)
+        [.var x, .lit (.nat mask)])) := by
+  have hnotRes : reserved P.base.size (resetMarker P.base.size slotReg x ci mask uniq) = false := by
+    simp [resetMarker, reserved]
+  have hru : isReuseOp P.base.size (resetMarker P.base.size slotReg x ci mask uniq) = true :=
+    isReuseOp_resetMarker ..
+  have hdecR : decodeReset P.base.size (resetMarker P.base.size slotReg x ci mask uniq) =
+      some (slotReg, x, ci, mask, uniq) := by
+    cases uniq <;> simp [resetMarker, decodeReset]
+  have hdecU : decodeReuse P.base.size (resetMarker P.base.size slotReg x ci mask uniq) = none := by
+    simp [resetMarker, decodeReuse]
+  simp only [ArrayNative.consume, hnotRes, hru, hdecR, hdecU, Bool.false_eq_true, ↓reduceIte,
+    bind, Except.bind, pure, Except.pure] at hc
+  cases hci : l.ctors[ci]? with
+  | none => simp [hci, throw, throwThe, MonadExceptOf.throw] at hc
+  | some c =>
+    simp only [hci] at hc
+    by_cases harr : (c.key == .arr) = true
+    · simp [harr, throw, throwThe, MonadExceptOf.throw] at hc
+    · simp only [harr, Bool.false_eq_true, ↓reduceIte] at hc
+      by_cases htag : c.tag > Rt.maxTag
+      · simp [htag, throw, throwThe, MonadExceptOf.throw] at hc
+      · simp only [htag, ↓reduceIte] at hc
+        by_cases har : c.arity > Rt.maxFields
+        · simp [har, throw, throwThe, MonadExceptOf.throw] at hc
+        · simp only [har, ↓reduceIte] at hc
+          by_cases hraw : ((L.varWidth f slotReg).isSome || (L.varWidth f x).isSome) = true
+          · simp [hraw, throw, throwThe, MonadExceptOf.throw] at hc
+          · simp only [hraw, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hc
+            simp only [Bool.or_eq_true, not_or] at hraw
+            have hw1 : L.varWidth f slotReg = none := by
+              cases hw : L.varWidth f slotReg with
+              | none => rfl
+              | some _ => exact absurd (by simp [hw]) hraw.1
+            have hw2 : L.varWidth f x = none := by
+              cases hw : L.varWidth f x with
+              | none => rfl
+              | some _ => exact absurd (by simp [hw]) hraw.2
+            exact ⟨c, rfl, by simpa using harr, by omega, by omega, hw1, hw2, hc.symm⟩
+
+theorem arrConsume_reuse {P : Program} {l : Layout} {L : Raw.ArrLayout} {f dst slotReg ci : Nat}
+    {uniq : Bool} {args : List Fir.Arg} {out : Cfg.Instr} {uniqSets : ArrayUniq.ProgramUniqSets}
+    (hc : ArrayNative.consume P l L f (reuseMarker P.base.size dst slotReg ci uniq args) uniqSets true = .ok out) :
+    ∃ c, l.ctors[ci]? = some c ∧ c.key ≠ .arr ∧ args.length = c.arity ∧
+      c.tag ≤ Rt.maxTag ∧ c.arity ≤ Rt.maxFields ∧
+      ¬ args.contains (.var dst) = true ∧ dst ≠ slotReg ∧
+      L.varWidth f dst = none ∧ L.varWidth f slotReg = none ∧
+      out = .bind dst (.fir (.call (if uniq then ArrayNative.arrReuseUWrapper l ci else ArrayNative.arrReuseWrapper l ci)
+        (.var slotReg :: args))) := by
+  have hnotRes : reserved P.base.size (reuseMarker P.base.size dst slotReg ci uniq args) = false := by
+    simp [reuseMarker, reserved]
+  have hru : isReuseOp P.base.size (reuseMarker P.base.size dst slotReg ci uniq args) = true :=
+    isReuseOp_reuseMarker ..
+  have hdecR : decodeReset P.base.size (reuseMarker P.base.size dst slotReg ci uniq args) = none := by
+    simp [reuseMarker, decodeReset]
+  have hdecU : decodeReuse P.base.size (reuseMarker P.base.size dst slotReg ci uniq args) =
+      some (dst, slotReg, ci, uniq, args) := by
+    cases uniq <;> simp [reuseMarker, decodeReuse]
+  simp only [ArrayNative.consume, hnotRes, hru, hdecR, hdecU, Bool.false_eq_true, ↓reduceIte,
+    bind, Except.bind, pure, Except.pure] at hc
+  cases hci : l.ctors[ci]? with
+  | none => simp [hci, throw, throwThe, MonadExceptOf.throw] at hc
+  | some c =>
+    simp only [hci] at hc
+    by_cases harr : (c.key == .arr) = true
+    · simp [harr, throw, throwThe, MonadExceptOf.throw] at hc
+    · simp only [harr, Bool.false_eq_true, ↓reduceIte] at hc
+      by_cases hlen : (args.length != c.arity) = true
+      · simp [hlen, throw, throwThe, MonadExceptOf.throw] at hc
+      · simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hc
+        by_cases htag : c.tag > Rt.maxTag
+        · simp [htag, throw, throwThe, MonadExceptOf.throw] at hc
+        · simp only [htag, ↓reduceIte] at hc
+          by_cases har : c.arity > Rt.maxFields
+          · simp [har, throw, throwThe, MonadExceptOf.throw] at hc
+          · simp only [har, ↓reduceIte] at hc
+            by_cases hovw : (args.contains (.var dst) || (dst == slotReg)) = true
+            · have hovw' : Fir.Arg.var dst ∈ args ∨ dst = slotReg := by
+                simpa [List.contains_iff_mem, Bool.or_eq_true, beq_iff_eq] using hovw
+              simp [hovw', throw, throwThe, MonadExceptOf.throw] at hc
+            · have hovw' : ¬ (Fir.Arg.var dst ∈ args ∨ dst = slotReg) := by
+                simpa [List.contains_iff_mem, Bool.or_eq_true, beq_iff_eq] using hovw
+              simp only [hovw, Bool.false_eq_true, ↓reduceIte] at hc
+              by_cases hraw : ((L.varWidth f dst).isSome || (L.varWidth f slotReg).isSome) = true
+              · have hraw' : (L.varWidth f dst).isSome = true ∨ (L.varWidth f slotReg).isSome = true := by
+                  simpa [Bool.or_eq_true] using hraw
+                simp [hraw', throw, throwThe, MonadExceptOf.throw] at hc
+              · simp only [hraw, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hc
+                rw [not_or] at hovw'
+                simp only [Bool.or_eq_true, not_or] at hraw
+                have hw1 : L.varWidth f dst = none := by
+                  cases hw : L.varWidth f dst with
+                  | none => rfl
+                  | some _ => exact absurd (by simp [hw]) hraw.1
+                have hw2 : L.varWidth f slotReg = none := by
+                  cases hw : L.varWidth f slotReg with
+                  | none => rfl
+                  | some _ => exact absurd (by simp [hw]) hraw.2
+                exact ⟨c, rfl, by simpa using harr, by simpa [bne_iff_ne] using hlen, by omega, by omega,
+                  by simpa [List.contains_iff_mem] using hovw'.1, hovw'.2, hw1, hw2, hc.symm⟩
+
 theorem arrConsume_ensureUnique {P : Program} {l : Layout} {L : Raw.ArrLayout} {f dst src : Nat}
-    {out : Cfg.Instr} {uniqSets : ArrayUniq.ProgramUniqSets}
-    (hc : ArrayNative.consume P l L f (ensureUniqMarker P.base.size dst src) uniqSets = .ok out) :
+    {out : Cfg.Instr} {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
+    (hc : ArrayNative.consume P l L f (ensureUniqMarker P.base.size dst src) uniqSets allowReuse = .ok out) :
     ArrayUniq.isArrVar L f src = true ∧
     L.arrKind f dst = L.arrKind f src ∧
     out = .bind dst (.fir (.call (ArrayUniq.ensureUniqId l (L.arrKind f src)) [.var src])) := by
@@ -1328,14 +1570,15 @@ theorem arrConsume_ensureUnique {P : Program} {l : Layout} {L : Raw.ArrLayout} {
     simp [ensureUniqMarker, decodeEnsureUniq]
   simp only [ArrayNative.consume, hnotRes, hnotRu, hEu, hDec, Bool.false_eq_true, ↓reduceIte] at hc
   by_cases hcond : (ArrayUniq.isArrVar L f src && (L.arrKind f dst == L.arrKind f src)) = true
-  · simp only [hcond, ↓reduceIte, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hc
+  · simp only [hcond, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
     simp only [Bool.and_eq_true, beq_iff_eq] at hcond
     exact ⟨hcond.1, hcond.2, hc.symm⟩
   · simp [hcond, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
 
 theorem arrConsume_user_call {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x g : Nat}
-    {args : List Fir.Arg} (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (hg : g < P.base.size) :
-    ArrayNative.consume P l L f (.bind x (.fir (.call g args))) uniqSets =
+    {args : List Fir.Arg} (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (hg : g < P.base.size) :
+    ArrayNative.consume P l L f (.bind x (.fir (.call g args))) uniqSets allowReuse =
       .ok (.bind x (.fir (.call g args))) := by
   have h1 : g ≠ P.base.size := by omega
   have h2 : g ≠ P.base.size + 1 := by omega
@@ -1351,19 +1594,19 @@ theorem arrConsume_user_call {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x
   simp [ArrayNative.consume, hres, hru, heu, pure, Except.pure]
 
 theorem arrConsume_arg (P : Program) (l : Layout) (L : Raw.ArrLayout) (f x : Nat) (a : Fir.Arg)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) :
-    ArrayNative.consume P l L f (.bind x (.fir (.arg a))) uniqSets = .ok (.bind x (.fir (.arg a))) := by
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true) :
+    ArrayNative.consume P l L f (.bind x (.fir (.arg a))) uniqSets allowReuse = .ok (.bind x (.fir (.arg a))) := by
   simp [ArrayNative.consume, reserved, isReuseOp, isEnsureUniqOp, pure, Except.pure]
 
 theorem arrConsume_proj (P : Program) (l : Layout) (L : Raw.ArrLayout) (f x y i : Nat) (k : Key.CtorKey)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) :
-    ArrayNative.consume P l L f (.bind x (.proj y k i)) uniqSets = .ok (.bind x (.proj y k i)) := by
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true) :
+    ArrayNative.consume P l L f (.bind x (.proj y k i)) uniqSets allowReuse = .ok (.bind x (.proj y k i)) := by
   simp [ArrayNative.consume, reserved, isReuseOp, isEnsureUniqOp, pure, Except.pure]
 
 theorem arrConsume_prim_nonArr (P : Program) (l : Layout) (L : Raw.ArrLayout) (f x : Nat)
     {op : Lam.Prim} (h : ∀ a, op ≠ .arr a) (args : List Fir.Arg)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) :
-    ArrayNative.consume P l L f (.bind x (.fir (.prim op args))) uniqSets =
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true) :
+    ArrayNative.consume P l L f (.bind x (.fir (.prim op args))) uniqSets allowReuse =
       .ok (.bind x (.fir (.prim op args))) := by
   cases op with
   | arr a => exact absurd rfl (h a)
@@ -1371,8 +1614,8 @@ theorem arrConsume_prim_nonArr (P : Program) (l : Layout) (L : Raw.ArrLayout) (f
 
 theorem arrConsume_prim_arr {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x : Nat}
     {op : Src.ArrOp} {args : List Fir.Arg} {out : Cfg.Instr}
-    {uniqSets : ArrayUniq.ProgramUniqSets}
-    (hc : ArrayNative.consume P l L f (.bind x (.fir (.prim (.arr op) args))) uniqSets = .ok out) :
+    {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
+    (hc : ArrayNative.consume P l L f (.bind x (.fir (.prim (.arr op) args))) uniqSets allowReuse = .ok out) :
     let k := ArrayNative.arrOpKind L f x op args
     ∃ callee,
       (if op == .set && uniqSets.isUniqSet f x then some (ArrayUniq.setUniqId l k)
@@ -1387,12 +1630,12 @@ theorem arrConsume_prim_arr {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x 
       ArrayNative.pushUniqId l (ArrayNative.arrOpKind L f x op args)
     else ArrayNative.arrStaticOpId l (ArrayNative.arrOpKind L f x op args) op) with
   | none =>
-    simp only [hcid, bind, Except.bind, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw] at hc
+    simp only [hcid, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw] at hc
     cases hc
   | some callee =>
     simp only [hcid] at hc
     by_cases har : (args.length == op.arity) = true
-    · simp only [har, ↓reduceIte, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hc
+    · simp only [har, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
       have hsup : supportedArrOp op = true := by
         cases op <;> simp [ArrayNative.arrStaticOpId, supportedArrOp, arrOpIndex, packedOpIndex] at hcid ⊢
         all_goals (split at hcid <;> simp at hcid)
@@ -1401,8 +1644,8 @@ theorem arrConsume_prim_arr {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x 
 
 theorem arrConsume_alloc {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x : Nat}
     {c : Fir.CtorInfo} {args : List Fir.Arg} {kind : Own.Kind} {out : Cfg.Instr}
-    {uniqSets : ArrayUniq.ProgramUniqSets}
-    (hc : ArrayNative.consume P l L f (.bind x (.alloc c args kind)) uniqSets = .ok out) :
+    {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
+    (hc : ArrayNative.consume P l L f (.bind x (.alloc c args kind)) uniqSets allowReuse = .ok out) :
     kind = .shared ∧ c.fieldKinds.length = c.nobj ∧ c.fieldKinds.all (· == .shared) = true ∧
       args.length = c.arity ∧ Fir.CtorInfo.ofKey P.base.ctors c.key = some c ∧
       c.key ≠ .arr ∧ c.tag ≤ Rt.maxTag ∧
@@ -1419,19 +1662,19 @@ theorem arrConsume_alloc {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x : N
     simp only [Bool.and_eq_true, beq_iff_eq] at h1
     obtain ⟨⟨⟨⟨hkind, hflen⟩, hall⟩, har⟩, hof⟩ := h1
     by_cases harr : (c.key == .arr) = true
-    · simp [harr, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
+    · simp [harr, throw, throwThe, MonadExceptOf.throw] at hc
     · simp only [harr, Bool.false_eq_true, ↓reduceIte] at hc
       have hneArr : c.key ≠ .arr := by simpa using harr
       by_cases htag : c.tag > Rt.maxTag
-      · simp [htag, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
+      · simp [htag, throw, throwThe, MonadExceptOf.throw] at hc
       · simp only [htag, ↓reduceIte] at hc
         by_cases hnat : (P.base.known.natZero == some c.key || P.base.known.natSucc == some c.key) = true
-        · simp [hnat, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
+        · simp [hnat, throw, throwThe, MonadExceptOf.throw] at hc
         · simp only [hnat, Bool.false_eq_true, ↓reduceIte] at hc
           simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hnat
           refine ⟨hkind, hflen, hall, har, hof, hneArr, by omega, hnat.1, hnat.2, ?_⟩
           by_cases hfl : c.fieldless = true
-          · simp only [hfl, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
+          · simp only [hfl, ↓reduceIte, Except.ok.injEq] at hc
             exact Or.inl ⟨hfl, hc.symm⟩
           · simp only [hfl, Bool.false_eq_true, ↓reduceIte] at hc
             have hflF : c.fieldless = false := by cases hf : c.fieldless <;> simp_all
@@ -1441,12 +1684,12 @@ theorem arrConsume_alloc {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x : N
             · have hselfF : args.contains (.var x) = false := Bool.eq_false_iff.mpr hself
               simp only [hselfF, Bool.false_eq_true, ↓reduceIte] at hc
               by_cases hmax : c.arity > Rt.maxFields
-              · simp [hmax, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
+              · simp [hmax, throw, throwThe, MonadExceptOf.throw] at hc
               · simp only [hmax, ↓reduceIte] at hc
                 cases hci : ctorIndex l c.key with
-                | none => simp [hci, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
+                | none => simp [hci, throw, throwThe, MonadExceptOf.throw] at hc
                 | some idx =>
-                  simp only [hci, pure, Except.pure, Except.ok.injEq] at hc
+                  simp only [hci, Except.ok.injEq] at hc
                   exact Or.inr ⟨hflF, hself, by omega, idx, rfl, hc.symm⟩
   · simp [h1, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
 
@@ -1790,16 +2033,17 @@ theorem arr_inlined_program_eq {config : Rt.Config} {F : Fir.Program}
     by_cases hlt : i < (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size
     · have hlt' : i < ((ArrayInline.inlineProgram (layoutOf P)
           (ArrayNative.rawProgram (layoutOf P) funcs main' ll)).funcs.map Lir.Func.splitCriticalEdges).size := by
-        simpa [ArrayInline.inlineProgram] using hlt
+        simpa [ArrayInline.inlineProgram_funcs_size] using hlt
       rw [Array.getElem_push_lt hlt', Array.getElem_map, Array.getElem_map]
-      simp only [ArrayInline.inlineProgram, Array.getElem_mapIdx, rawPublicArrProgram,
+      simp only [ArrayInline.inlineProgram_eq_mapIdx, Array.getElem_mapIdx, rawPublicArrProgram,
         Array.getElem_push_lt (hsz ▸ hlt)]
       rfl
     · have heq : i = (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size := by omega
       subst heq
       have hgeT : ¬ (ArrayNative.rawProgram (layoutOf P) funcs target ll).funcs.size <
           (layoutOf P).sourceCount := Nat.not_lt.mpr hgeDrop
-      simp [ArrayInline.inlineProgram, rawPublicArrProgram, Array.getElem_push, hsz, hgeT, hdropSplit]
+      simp [ArrayInline.inlineProgram_eq_mapIdx, rawPublicArrProgram, Array.getElem_push, hsz,
+        hgeT, hdropSplit]
 
 private theorem result_refines_refl {α : Type} (r : Sem.Result α) : Sem.Result.Refines Eq r r := by
   cases r with
@@ -1832,16 +2076,26 @@ theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
   let inl := ArrayInline.inlineProgram (layoutOf P) raw
   have hrt : ArrayInline.ArrRuntimeFuncs (layoutOf P) raw :=
     rawPublicArrProgram_arrRuntimeFuncs hlen root ll
+  have hrtReuse : ArrayInline.ArrReuseRuntimeFuncs (layoutOf P) raw :=
+    rawPublicArrProgram_arrReuseRuntimeFuncs hlen root ll
   have hsplitEq : { lowered.runtime.program with main := root } = inl.splitCriticalEdges :=
     arr_inlined_program_eq accepted hca hfn root
-  have hfuel : ∀ k, k + 4 * Lir.fuelFor inl k ≤ ArrayInline.arrInlineClock lowered.runtime.program k := by
+  have hfuel : ∀ k, ArrayInline.arrInlineClock inl k ≤ ArrayInline.arrInlineClock lowered.runtime.program k := by
     intro k
+    have hle : ∀ n, Lir.fuelFor inl n ≤ Lir.fuelFor lowered.runtime.program n := fun n => by
+      have h1 := Inline.fuelFor_le_split inl n
+      have hsame : Lir.fuelFor inl.splitCriticalEdges n = Lir.fuelFor lowered.runtime.program n := by
+        rw [← hsplitEq]; rfl
+      omega
+    have hmono : ∀ {a b}, a ≤ b → Lir.fuelFor lowered.runtime.program a ≤ Lir.fuelFor lowered.runtime.program b :=
+      fun hab => by unfold Lir.fuelFor; exact Nat.mul_le_mul_right _ (by omega)
     unfold ArrayInline.arrInlineClock
-    have hle := Inline.fuelFor_le_split inl k
-    have hsame : Lir.fuelFor inl.splitCriticalEdges k = Lir.fuelFor lowered.runtime.program k := by
-      rw [← hsplitEq]; rfl
+    dsimp only
+    have h0 := hle k
+    have hk1 : k + 4 * Lir.fuelFor inl k ≤ k + 4 * Lir.fuelFor lowered.runtime.program k := by omega
+    have h1 := Nat.le_trans (hle (k + 4 * Lir.fuelFor inl k)) (hmono hk1)
     omega
-  have hsimInl := ArrayInline.inlineProgram_sim_clock hrt words memory context hfuel
+  have hsimInl := ArrayInline.inlineProgram_sim_clock hrt hrtReuse words memory context hfuel
   have hsim1 : Sem.Sim Eq id
       (fun clock => Lir.eval (arrSourceStage P (arrRawSource config F P pairs) root ll)
         clock words memory context)
@@ -2547,6 +2801,605 @@ theorem lookupJ_hasToList {j : Fir.JoinId} {js : List Fir.JEntry} {entry : Fir.J
       · exact htl je hje
     · exact ih (fun je hje => hjs je (List.mem_cons_of_mem _ hje)) hfind
 
+/-- Every non-immediate variable recorded as a constructor field projection (`Γ.projOf.get? z ≠ none`)
+is not statically unique (`Γ.isUniq z = false`). Maintained across all checked `Own.Plain` steps
+and used to preserve `ArrayUniq.UOk` across `Ctx.promoteResetFields` during `.reset`. -/
+def ProjNotUniq (Γ : Ctx) : Prop :=
+  ∀ z, Γ.projOf.get? z ≠ none → Γ.isImm z = false → Γ.isUniq z = false
+
+theorem ProjNotUniq.entryWith (params : List Fir.Var) (bs us : List Bool) :
+    ProjNotUniq (Ctx.entryWith params bs us) := by
+  intro z h _; simp [Ctx.entryWith, Src.NatMap.get?] at h
+
+theorem ProjNotUniq.enterWith (Γ : Ctx) (captured params : List Fir.Var) (ju : List Bool) :
+    ProjNotUniq (Γ.enterWith captured params ju) := by
+  intro z h _; simp [Ctx.enterWith, Src.NatMap.get?] at h
+
+theorem ProjNotUniq.of_sub {Γ Γ' : Ctx} (h : ProjNotUniq Γ)
+    (hproj : Γ'.projOf = Γ.projOf)
+    (himm : ∀ z, Γ.isImm z = true → Γ'.isImm z = true)
+    (huniq : ∀ z, Γ'.isUniq z = true → Γ.isUniq z = true) :
+    ProjNotUniq Γ' := by
+  intro z hp hi
+  rw [hproj] at hp
+  have hi0 : Γ.isImm z = false := by
+    cases h0 : Γ.isImm z with
+    | false => rfl
+    | true => rw [himm z h0] at hi; cases hi
+  have hu0 := h z hp hi0
+  cases h1 : Γ'.isUniq z with
+  | false => rfl
+  | true => rw [huniq z h1] at hu0; cases hu0
+
+theorem ProjNotUniq.of_weaker {Γ Γ' : Ctx} (h : ProjNotUniq Γ) (hw : Own.Plain.Ctx.Weaker Γ' Γ) :
+    ProjNotUniq Γ' :=
+  h.of_sub hw.projOf (fun z hz => by rw [hw.isImm]; exact hz) (fun z hz => hw.isUniq z hz)
+
+theorem ProjNotUniq.of_addUniqOwn {Γ : Ctx} {x : Fir.Var} (h : ProjNotUniq Γ)
+    (hfresh : Γ.projOf.get? x = none) : ProjNotUniq (Γ.addUniqOwn x) := by
+  intro z hp hi
+  have hne : z ≠ x := fun heq => hp (heq ▸ hfresh)
+  have hu := h z hp hi
+  simpa [Ctx.addUniqOwn, Ctx.addOwn, Ctx.isUniq, Src.NatMap.contains, Src.NatSet.insert,
+    Src.NatMap.get?_insert, hne] using hu
+
+theorem ProjNotUniq.of_setImm {Γ : Ctx} {x : Fir.Var} (h : ProjNotUniq Γ) :
+    ProjNotUniq (Γ.setImm x) := by
+  intro z hp hi
+  by_cases hzx : z = x
+  · subst hzx
+    simp [Ctx.setImm, Ctx.isImm, Src.NatMap.contains, Src.NatSet.insert,
+      Src.NatMap.get?_insert_self] at hi
+  · have hi0 : Γ.isImm z = false := by
+      simpa [Ctx.setImm, Ctx.isImm, Src.NatMap.contains, Src.NatSet.insert,
+        Src.NatMap.get?_insert, hzx] using hi
+    have hu0 := h z hp hi0
+    simpa [Ctx.setImm, Ctx.isUniq, Src.NatMap.contains, Src.NatMap.get?_erase, hzx] using hu0
+
+theorem ProjNotUniq.of_setImmUniq {Γ : Ctx} {x : Fir.Var} (h : ProjNotUniq Γ) :
+    ProjNotUniq (Γ.setImmUniq x) := by
+  intro z hp hi
+  by_cases hzx : z = x
+  · subst hzx
+    simp [Ctx.setImmUniq, Ctx.setImm, Ctx.isImm, Src.NatMap.contains, Src.NatSet.insert,
+      Src.NatMap.get?_insert_self] at hi
+  · have hi0 : Γ.isImm z = false := by
+      simpa [Ctx.setImmUniq, Ctx.setImm, Ctx.isImm, Src.NatMap.contains, Src.NatSet.insert,
+        Src.NatMap.get?_insert, hzx] using hi
+    have hu0 := h z hp hi0
+    simpa [Ctx.setImmUniq, Ctx.setImm, Ctx.isUniq, Src.NatMap.contains, Src.NatSet.insert,
+      Src.NatMap.get?_insert, Src.NatMap.get?_erase, hzx] using hu0
+
+theorem ProjNotUniq.of_setProj {Γ : Ctx} {x y : Fir.Var} {key : Key.CtorKey} {idx : Nat}
+    (h : ProjNotUniq Γ) (hnu : Γ.isImm x = true ∨ Γ.isUniq x = false) :
+    ProjNotUniq (Γ.setProj x y key idx) := by
+  intro z hp hi
+  have hi' : Γ.isImm z = false := hi
+  by_cases hzx : z = x
+  · subst hzx
+    rcases hnu with him | hnu
+    · rw [him] at hi'; cases hi'
+    · exact hnu
+  · rw [Own.Plain.Ctx.projOf_setProj, ite_eq_right hzx] at hp
+    exact h z hp hi'
+
+private theorem projNotUniq_takeConsumed {Γ Γ' : Ctx} {modes : List Own.Plain.ArgUse}
+    {args : List Fir.Arg} (h : ProjNotUniq Γ)
+    (ht : Own.Plain.takeConsumed Γ modes args = .ok Γ') :
+    ProjNotUniq Γ' ∧ Γ'.projOf = Γ.projOf := by
+  induction modes generalizing Γ args with
+  | nil =>
+    cases args <;> (simp only [Own.Plain.takeConsumed, Except.ok.injEq] at ht; subst ht; exact ⟨h, rfl⟩)
+  | cons m ms ih =>
+    cases args with
+    | nil =>
+      simp only [Own.Plain.takeConsumed, Except.ok.injEq] at ht; subst ht; exact ⟨h, rfl⟩
+    | cons a as =>
+      cases m with
+      | consume =>
+        cases a with
+        | var x =>
+          simp only [Own.Plain.takeConsumed, bind, Except.bind] at ht
+          cases h1 : Γ.take x with
+          | error _ => simp [h1] at ht
+          | ok Γ₁ =>
+            rw [h1] at ht
+            have hw := Own.Plain.Ctx.take_weaker h1
+            obtain ⟨hp', heq⟩ := ih (h.of_weaker hw) ht
+            exact ⟨hp', heq.trans hw.projOf⟩
+        | lit _ | erased => exact ih h ht
+      | read | imm => exact ih h ht
+
+private theorem projNotUniq_markImm {Γ : Ctx} {modes : List Own.Plain.ArgUse}
+    {args : List Fir.Arg} (h : ProjNotUniq Γ) :
+    ProjNotUniq (Own.Plain.markImm Γ modes args) ∧ (Own.Plain.markImm Γ modes args).projOf = Γ.projOf := by
+  induction modes generalizing Γ args with
+  | nil => cases args <;> exact ⟨h, rfl⟩
+  | cons m ms ih =>
+    cases args with
+    | nil => cases m <;> exact ⟨h, rfl⟩
+    | cons a as =>
+      cases m with
+      | imm =>
+        cases a with
+        | var y => exact ih h.of_setImmUniq
+        | lit _ | erased => exact ih h
+      | consume | read => exact ih h
+
+theorem ProjNotUniq.of_primStep {Γ Γ' : Ctx} {sig : Own.Plain.PrimSig} {x : Fir.Var}
+    {args : List Fir.Arg} (h : ProjNotUniq Γ) (hfresh : Γ.projOf.get? x = none)
+    (hp : Own.Plain.primStep Γ sig x args = .ok Γ') : ProjNotUniq Γ' := by
+  unfold Own.Plain.primStep at hp
+  simp only [bind, Except.bind, pure, Except.pure] at hp
+  cases hn : Γ.needArgs args with
+  | error _ => simp [hn] at hp
+  | ok _ =>
+    simp only [hn] at hp
+    cases ht : Own.Plain.takeConsumed Γ sig.args args with
+    | error _ => simp [ht] at hp
+    | ok Γ₁ =>
+      simp only [ht] at hp
+      cases hc : Own.Plain.checkRead Γ₁ sig.args args with
+      | error _ => simp [hc] at hp
+      | ok _ =>
+        simp only [hc] at hp
+        obtain ⟨h1, hproj1⟩ := projNotUniq_takeConsumed h ht
+        obtain ⟨h2, hproj2⟩ := projNotUniq_markImm (modes := sig.args) (args := args) h1
+        have h3 : ProjNotUniq (if sig.release then (Own.Plain.markImm Γ₁ sig.args args).release
+            else Own.Plain.markImm Γ₁ sig.args args) := by
+          split <;> exact h2
+        have hfr3 : (if sig.release then (Own.Plain.markImm Γ₁ sig.args args).release
+            else Own.Plain.markImm Γ₁ sig.args args).projOf.get? x = none := by
+          split
+          · rw [Own.Plain.Ctx.projOf_release, hproj2, hproj1]; exact hfresh
+          · rw [hproj2, hproj1]; exact hfresh
+        cases hres : sig.result with
+        | imm => rw [hres] at hp; cases hp; exact h3.of_setImmUniq
+        | fresh u =>
+          cases u <;> (rw [hres] at hp; cases hp)
+          · exact h3
+          · exact h3.of_addUniqOwn hfr3
+        | borrowed _ => rw [hres] at hp; cases hp; exact h3
+
+theorem ProjNotUniq.of_clearBorrowedUniq {Γ : Ctx} {bs : List Bool} {args : List Fir.Arg}
+    (h : ProjNotUniq Γ) :
+    ProjNotUniq (Γ.clearBorrowedUniq bs args) ∧ (Γ.clearBorrowedUniq bs args).projOf = Γ.projOf := by
+  induction bs generalizing Γ args with
+  | nil =>
+    cases args <;> simp only [Own.Plain.Ctx.clearBorrowedUniq] <;> exact ⟨h, trivial⟩
+  | cons b bs ih =>
+    cases args with
+    | nil => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ⟨h, trivial⟩
+    | cons a as =>
+      cases b with
+      | false =>
+        simp only [Own.Plain.Ctx.clearBorrowedUniq]
+        exact ih (args := as) h
+      | true =>
+        cases a with
+        | var y =>
+          simp only [Own.Plain.Ctx.clearBorrowedUniq]
+          split
+          · exact ih (args := as) h
+          · have h1 : ProjNotUniq (Γ.clearUniq y) := h.of_sub rfl (fun _ hz => hz) (fun z hz => by
+              simp only [Ctx.clearUniq, Ctx.isUniq, Src.NatMap.contains, Src.NatMap.get?_erase] at hz
+              split at hz
+              · simp at hz
+              · exact hz)
+            exact ih (args := as) h1
+        | lit _ | erased =>
+          simp only [Own.Plain.Ctx.clearBorrowedUniq]
+          exact ih (args := as) h
+
+theorem ProjNotUniq.of_bindStep {Γ Γ' : Ctx} {x : Fir.Var} {r : Fir.Rhs}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ctors : List Lam.CtorInfo}
+    {nc : Bool} (h : ProjNotUniq Γ)
+    (hfreshP : Γ.projOf.get? x = none) (hfreshU : Γ.isUniq x = false)
+    (hb : Own.Plain.bindStep Γ x r borrows uniqs ctors nc = .ok Γ') : ProjNotUniq Γ' := by
+  cases r with
+  | prim op args => exact h.of_primStep hfreshP hb
+  | arg a =>
+    cases a with
+    | lit _ | erased =>
+      simp only [Own.Plain.bindStep, Own.Plain.bindCtx, Except.ok.injEq] at hb
+      subst hb; exact h.of_setImmUniq
+    | var y =>
+      simp only [Own.Plain.bindStep, Own.Plain.bindCtx] at hb
+      split at hb
+      · simp only [Except.ok.injEq] at hb; subst hb
+        split
+        · exact h.of_setImmUniq
+        · exact h.of_setImm
+      · split at hb
+        · simp only [Except.ok.injEq] at hb; subst hb; exact h
+        · simp only [bind, Except.bind, pure, Except.pure] at hb
+          cases ht : Γ.take y with
+          | error _ => simp [ht] at hb
+          | ok Γ₁ =>
+            simp only [ht, Except.ok.injEq] at hb; subst hb
+            have hw := Own.Plain.Ctx.take_weaker ht
+            have h1 := h.of_weaker hw
+            split
+            · exact h1.of_addUniqOwn (by rw [hw.projOf]; exact hfreshP)
+            · exact h1
+  | ctor c args =>
+    simp only [Own.Plain.bindStep, Own.Plain.bindCtx] at hb
+    split at hb
+    · simp only [Except.ok.injEq] at hb; subst hb
+      split
+      · exact h.of_setImmUniq
+      · exact h.of_setImm
+    · simp only [bind, Except.bind, pure, Except.pure] at hb
+      cases ht : Γ.takeArgs args with
+      | error _ => simp [ht] at hb
+      | ok Γ₁ =>
+        simp only [ht, Except.ok.injEq] at hb; subst hb
+        have hw := Own.Plain.Ctx.takeArgs_weaker ht
+        exact (h.of_weaker hw).of_addUniqOwn (by rw [hw.projOf]; exact hfreshP)
+  | proj y key idx =>
+    simp only [Own.Plain.bindStep, Own.Plain.bindCtx, bind, Except.bind, pure, Except.pure] at hb
+    cases hn : Γ.need y "projected" with
+    | error _ => simp [hn] at hb
+    | ok _ =>
+      simp only [hn, Except.ok.injEq] at hb; subst hb
+      split
+      · exact h.of_setImmUniq.of_setProj (.inl (by
+          simp [Ctx.setImmUniq, Ctx.setImm, Ctx.isImm, Src.NatMap.contains, Src.NatSet.insert,
+            Src.NatMap.get?_insert_self]))
+      · split
+        · exact h.of_setProj (.inr hfreshU)
+        · exact h.of_setProj (.inr hfreshU)
+  | call f args =>
+    simp only [Own.Plain.bindStep, Own.Plain.bindCtx, bind, Except.bind, pure, Except.pure] at hb
+    cases ht : Γ.takeOwnedUniqueArgs (borrows.getD f []) (uniqs.getD f ([], false)).1 args with
+    | error _ => simp [ht] at hb
+    | ok Γ₁ =>
+      simp only [ht] at hb
+      cases hc : Γ₁.checkCallBorrowed (borrows.getD f []) args with
+      | error _ => simp [hc] at hb
+      | ok _ =>
+        simp only [hc, Except.ok.injEq] at hb; subst hb
+        have hw := Own.Plain.Ctx.takeOwnedUniqueArgs_weaker ht
+        obtain ⟨h1, hproj1⟩ := (h.of_weaker hw).of_clearBorrowedUniq (bs := borrows.getD f []) (args := args)
+        split
+        · exact h1.of_addUniqOwn (by rw [hproj1, hw.projOf]; exact hfreshP)
+        · exact h1
+
+theorem ProjNotUniq.of_inc {Γ Γ' : Ctx} {x n : Nat} (h : ProjNotUniq Γ)
+    (hinc : Γ.inc x n = .ok Γ') : ProjNotUniq Γ' := by
+  unfold Own.Plain.Ctx.inc at hinc
+  split at hinc
+  · cases hinc
+  · split at hinc
+    · cases hinc; exact h
+    · split at hinc
+      · cases hinc
+        exact h.of_sub rfl (fun _ hz => hz) (fun z hz => by
+          simp only [Ctx.addOwn, Ctx.clearUniq, Ctx.isUniq, Src.NatMap.contains, Src.NatMap.get?_erase] at hz
+          split at hz
+          · simp at hz
+          · exact hz)
+      · split at hinc
+        · cases hinc
+          exact h.of_sub rfl (fun _ hz => hz) (fun z hz => by
+            simp only [Ctx.addOwn, Ctx.clearUniq, Ctx.isUniq, Src.NatMap.contains, Src.NatMap.get?_erase] at hz
+            split at hz
+            · simp at hz
+            · exact hz)
+        · split at hinc
+          · cases hinc
+            exact h.of_sub rfl (fun _ hz => hz) (fun z hz => by
+              simp only [Ctx.addOwn, Ctx.isUniq, Src.NatMap.contains, Src.NatMap.get?_erase] at hz
+              split at hz
+              · simp at hz
+              · exact hz)
+          · split at hinc <;> cases hinc
+
+theorem ProjNotUniq.of_dec {Γ Γ' : Ctx} {x : Fir.Var} (h : ProjNotUniq Γ)
+    (hdec : Γ.dec x = .ok Γ') : ProjNotUniq Γ' := by
+  unfold Own.Plain.Ctx.dec at hdec
+  cases ht : Γ.take x with
+  | error _ => simp [ht] at hdec
+  | ok Γ₁ =>
+    simp only [ht, Except.ok.injEq] at hdec; subst hdec
+    exact (h.of_weaker (Own.Plain.Ctx.take_weaker ht)).of_sub rfl (fun _ hz => hz) (fun _ hz => hz)
+
+theorem ProjNotUniq.of_ensureUnique {Γ Γ' : Ctx} {dst src : Fir.Var} (h : ProjNotUniq Γ)
+    (hfreshP : Γ.projOf.get? dst = none) (heu : Γ.ensureUnique dst src = .ok Γ') :
+    ProjNotUniq Γ' := by
+  unfold Own.Plain.Ctx.ensureUnique at heu
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at heu
+  split at heu
+  · cases heu
+  · split at heu
+    · simp only [Except.ok.injEq] at heu; subst heu
+      split
+      · exact h.of_setImmUniq
+      · exact h.of_setImm
+    · cases ht : Γ.take src with
+      | error _ => simp [ht] at heu
+      | ok Γ₁ =>
+        simp only [ht, Except.ok.injEq] at heu; subst heu
+        have hw := Own.Plain.Ctx.take_weaker ht
+        exact ((h.of_weaker hw).of_sub rfl (fun _ hz => hz) (fun _ hz => hz)).of_addUniqOwn
+          (by rw [hw.projOf]; exact hfreshP)
+
+/-- Every live cell stored in an active reset slot is a constructor cell (never an array cell). -/
+def SlotsNonArr {nc : Bool} (H : Own.Heap nc) (Γ : Ctx) (rslots : Src.NatMap Own.RVal) : Prop :=
+  ∀ s l r m b, Γ.rset.contains s = true → rslots.get? s = some (.loc l) →
+    H.cell? l = some (.live r m b) → b.ctor.key ≠ .arr
+
+theorem SlotsNonArr.empty {nc : Bool} {H : Own.Heap nc} {Γ : Ctx} :
+    SlotsNonArr H Γ .leaf := fun _ _ _ _ _ _ hr => by simp [Src.NatMap.get?] at hr
+
+theorem SlotsNonArr.of_rset_sub {nc : Bool} {H : Own.Heap nc} {Γ Γ' : Ctx}
+    {rslots : Src.NatMap Own.RVal} (h : SlotsNonArr H Γ rslots)
+    (hr : ∀ s, Γ'.rset.contains s = true → Γ.rset.contains s = true) :
+    SlotsNonArr H Γ' rslots := fun s l r m b hs => h s l r m b (hr s hs)
+
+theorem SlotsNonArr.of_liveBack_owned {nc : Bool} {functions : Own.Plain.Signatures}
+    {H H' : Own.Heap nc} {external : Nat → Nat} {live : List Fir.Var} {Γ Γ' : Ctx}
+    {ρf : Fir.Env} {ρo : Own.Env} {owned : List Own.RVal} {lex : Own.Plain.Joins}
+    {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List Own.Plain.JEntry}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
+    {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal} {jUniqs : Own.Plain.JUniq}
+    {strictCtor0 : Bool}
+    (h : SlotsNonArr H Γ rslots)
+    (st : Own.Plain.OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv rslots slotVals jUniqs strictCtor0)
+    (hlb : LiveBack H H')
+    (hr : ∀ s, Γ'.rset.contains s = true → Γ.rset.contains s = true) :
+    SlotsNonArr H' Γ' rslots := by
+  intro s l r m b hs hrs hcl
+  have hs0 := hr s hs
+  cases hg : Γ.rset.get? s with
+  | none => simp [Src.NatMap.contains, hg] at hs0
+  | some p =>
+    obtain ⟨sv, hsv, hcase⟩ := st.rsetOk s p.1 p.2 hg
+    rw [hrs] at hsv; cases hsv
+    rcases hcase with ⟨hEq, _⟩ | ⟨l', b', hEq, hcl0, _⟩
+    · cases hEq
+    · cases hEq
+      have hlt : l < H.size := Own.Proof.cell?_some hcl0
+      obtain ⟨r0, hcl1⟩ := hlb.2 l r m b hlt hcl
+      exact h s l r0 m b hs0 hrs hcl1
+
+theorem SlotsNonArr.of_erase {nc : Bool} {functions : Own.Plain.Signatures}
+    {H H' : Own.Heap nc} {external : Nat → Nat} {live : List Fir.Var} {Γ Γ' : Ctx}
+    {ρf : Fir.Env} {ρo : Own.Env} {owned : List Own.RVal} {lex : Own.Plain.Joins}
+    {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List Own.Plain.JEntry}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
+    {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal} {jUniqs : Own.Plain.JUniq}
+    {strictCtor0 : Bool} {s0 : Nat}
+    (h : SlotsNonArr H Γ rslots)
+    (st : Own.Plain.OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv rslots slotVals jUniqs strictCtor0)
+    (hlb : LiveBack H H')
+    (hr : ∀ s, s ≠ s0 → Γ'.rset.contains s = true → Γ.rset.contains s = true) :
+    SlotsNonArr H' Γ' (rslots.erase s0) := by
+  intro s l r m b hs hrs hcl
+  by_cases hss : s = s0
+  · subst hss; simp [Src.NatMap.get?_erase] at hrs
+  · rw [Src.NatMap.get?_erase, ite_eq_right hss] at hrs
+    have hs0 := hr s hss hs
+    cases hg : Γ.rset.get? s with
+    | none => simp [Src.NatMap.contains, hg] at hs0
+    | some p =>
+      obtain ⟨sv, hsv, hcase⟩ := st.rsetOk s p.1 p.2 hg
+      rw [hrs] at hsv; cases hsv
+      rcases hcase with ⟨hEq, _⟩ | ⟨l', b', hEq, hcl0, _⟩
+      · cases hEq
+      · cases hEq
+        obtain ⟨r0, hcl1⟩ := hlb.2 l r m b (Own.Proof.cell?_some hcl0) hcl
+        exact h s l r0 m b hs0 hrs hcl1
+
+private theorem rset_takeConsumed {Γ Γ' : Ctx} {modes : List Own.Plain.ArgUse} {args : List Fir.Arg}
+    (ht : Own.Plain.takeConsumed Γ modes args = .ok Γ') : Γ'.rset = Γ.rset := by
+  induction modes generalizing Γ args with
+  | nil =>
+    cases args <;> (simp only [Own.Plain.takeConsumed, Except.ok.injEq] at ht; subst ht; rfl)
+  | cons m ms ih =>
+    cases args with
+    | nil =>
+      simp only [Own.Plain.takeConsumed, Except.ok.injEq] at ht; subst ht; rfl
+    | cons a as =>
+      cases m with
+      | consume =>
+        cases a with
+        | var x =>
+          simp only [Own.Plain.takeConsumed, bind, Except.bind] at ht
+          cases h1 : Γ.take x with
+          | error _ => simp [h1] at ht
+          | ok Γ₁ =>
+            rw [h1] at ht
+            exact (ih ht).trans (Own.Plain.Ctx.take_weaker h1).rset
+        | lit _ | erased => exact ih ht
+      | read | imm => exact ih ht
+
+private theorem rset_markImm {Γ : Ctx} {modes : List Own.Plain.ArgUse} {args : List Fir.Arg} :
+    (Own.Plain.markImm Γ modes args).rset = Γ.rset := by
+  induction modes generalizing Γ args with
+  | nil => cases args <;> rfl
+  | cons m ms ih =>
+    cases args with
+    | nil => cases m <;> rfl
+    | cons a as =>
+      cases m with
+      | imm =>
+        cases a with
+        | var y => exact ih
+        | lit _ | erased => exact ih
+      | consume | read => exact ih
+
+theorem rset_primStep {Γ Γ' : Ctx} {sig : Own.Plain.PrimSig} {x : Fir.Var} {args : List Fir.Arg}
+    (hp : Own.Plain.primStep Γ sig x args = .ok Γ') : Γ'.rset = Γ.rset := by
+  unfold Own.Plain.primStep at hp
+  simp only [bind, Except.bind, pure, Except.pure] at hp
+  cases hn : Γ.needArgs args with
+  | error _ => simp [hn] at hp
+  | ok _ =>
+    simp only [hn] at hp
+    cases ht : Own.Plain.takeConsumed Γ sig.args args with
+    | error _ => simp [ht] at hp
+    | ok Γ₁ =>
+      simp only [ht] at hp
+      cases hc : Own.Plain.checkRead Γ₁ sig.args args with
+      | error _ => simp [hc] at hp
+      | ok _ =>
+        simp only [hc] at hp
+        have hr1 : Γ₁.rset = Γ.rset := rset_takeConsumed ht
+        have hr2 : (Own.Plain.markImm Γ₁ sig.args args).rset = Γ₁.rset := rset_markImm
+        have hr3 : (if sig.release then (Own.Plain.markImm Γ₁ sig.args args).release
+            else Own.Plain.markImm Γ₁ sig.args args).rset = Γ.rset := by
+          split <;> simp [Ctx.release, hr2, hr1]
+        cases hres : sig.result with
+        | imm => rw [hres] at hp; cases hp; exact hr3
+        | fresh u => cases u <;> (rw [hres] at hp; cases hp; exact hr3)
+        | borrowed _ => rw [hres] at hp; cases hp; exact hr3
+
+private theorem rset_clearBorrowedUniq {Γ : Ctx} {bs : List Bool} {args : List Fir.Arg} :
+    (Γ.clearBorrowedUniq bs args).rset = Γ.rset := by
+  induction bs generalizing Γ args with
+  | nil => cases args <;> simp only [Own.Plain.Ctx.clearBorrowedUniq]
+  | cons b bs ih =>
+    cases args with
+    | nil => simp only [Own.Plain.Ctx.clearBorrowedUniq]
+    | cons a as =>
+      cases b with
+      | false => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih
+      | true =>
+        cases a with
+        | var y =>
+          simp only [Own.Plain.Ctx.clearBorrowedUniq]
+          split
+          · exact ih
+          · exact ih
+        | lit _ | erased => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih
+
+theorem rset_bindStep {Γ Γ' : Ctx} {x : Fir.Var} {r : Fir.Rhs}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ctors : List Lam.CtorInfo}
+    {nc : Bool} (hb : Own.Plain.bindStep Γ x r borrows uniqs ctors nc = .ok Γ') :
+    Γ'.rset = Γ.rset := by
+  cases r with
+  | prim op args => exact rset_primStep hb
+  | arg a =>
+    cases a with
+    | lit _ | erased => simp only [Own.Plain.bindStep, Own.Plain.bindCtx, Except.ok.injEq] at hb; subst hb; rfl
+    | var y =>
+      simp only [Own.Plain.bindStep, Own.Plain.bindCtx] at hb
+      split at hb
+      · simp only [Except.ok.injEq] at hb; subst hb; split <;> rfl
+      · split at hb
+        · simp only [Except.ok.injEq] at hb; subst hb; rfl
+        · simp only [bind, Except.bind, pure, Except.pure] at hb
+          cases ht : Γ.take y with
+          | error _ => simp [ht] at hb
+          | ok Γ₁ =>
+            simp only [ht, Except.ok.injEq] at hb; subst hb
+            have hw := Own.Plain.Ctx.take_weaker ht
+            split <;> exact hw.rset
+  | ctor c args =>
+    simp only [Own.Plain.bindStep, Own.Plain.bindCtx] at hb
+    split at hb
+    · simp only [Except.ok.injEq] at hb; subst hb; split <;> rfl
+    · simp only [bind, Except.bind, pure, Except.pure] at hb
+      cases ht : Γ.takeArgs args with
+      | error _ => simp [ht] at hb
+      | ok Γ₁ =>
+        simp only [ht, Except.ok.injEq] at hb; subst hb
+        exact (Own.Plain.Ctx.takeArgs_weaker ht).rset
+  | proj y key idx =>
+    simp only [Own.Plain.bindStep, Own.Plain.bindCtx, bind, Except.bind, pure, Except.pure] at hb
+    cases hn : Γ.need y "projected" with
+    | error _ => simp [hn] at hb
+    | ok _ =>
+      simp only [hn, Except.ok.injEq] at hb; subst hb
+      split
+      · rfl
+      · split <;> rfl
+  | call f args =>
+    simp only [Own.Plain.bindStep, Own.Plain.bindCtx, bind, Except.bind, pure, Except.pure] at hb
+    cases ht : Γ.takeOwnedUniqueArgs (borrows.getD f []) (uniqs.getD f ([], false)).1 args with
+    | error _ => simp [ht] at hb
+    | ok Γ₁ =>
+      simp only [ht] at hb
+      cases hc : Γ₁.checkCallBorrowed (borrows.getD f []) args with
+      | error _ => simp [hc] at hb
+      | ok _ =>
+        simp only [hc, Except.ok.injEq] at hb; subst hb
+        have hw := Own.Plain.Ctx.takeOwnedUniqueArgs_weaker ht
+        have hr := rset_clearBorrowedUniq (Γ := Γ₁) (bs := borrows.getD f []) (args := args)
+        split <;> exact hr.trans hw.rset
+
+theorem rset_inc {Γ Γ' : Ctx} {x n : Nat} (hinc : Γ.inc x n = .ok Γ') : Γ'.rset = Γ.rset := by
+  unfold Own.Plain.Ctx.inc at hinc
+  split at hinc
+  · cases hinc
+  · split at hinc
+    · cases hinc; rfl
+    · split at hinc
+      · cases hinc; rfl
+      · split at hinc
+        · cases hinc; rfl
+        · split at hinc
+          · cases hinc; rfl
+          · split at hinc <;> cases hinc
+
+theorem rset_dec {Γ Γ' : Ctx} {x : Fir.Var} (hdec : Γ.dec x = .ok Γ') : Γ'.rset = Γ.rset := by
+  unfold Own.Plain.Ctx.dec at hdec
+  cases ht : Γ.take x with
+  | error _ => simp [ht] at hdec
+  | ok Γ₁ => simp only [ht, Except.ok.injEq] at hdec; subst hdec; exact (Own.Plain.Ctx.take_weaker ht).rset
+
+theorem rset_ensureUnique {Γ Γ' : Ctx} {dst src : Fir.Var} (heu : Γ.ensureUnique dst src = .ok Γ') :
+    Γ'.rset = Γ.rset := by
+  unfold Own.Plain.Ctx.ensureUnique at heu
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at heu
+  split at heu
+  · cases heu
+  · split at heu
+    · simp only [Except.ok.injEq] at heu; subst heu; split <;> rfl
+    · cases ht : Γ.take src with
+      | error _ => simp [ht] at heu
+      | ok Γ₁ => simp only [ht, Except.ok.injEq] at heu; subst heu; exact (Own.Plain.Ctx.take_weaker ht).rset
+
+theorem projOf_none_of_fresh {nc : Bool} {functions : Own.Plain.Signatures} {H : Own.Heap nc}
+    {external : Nat → Nat} {live : List Fir.Var} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env}
+    {owned : List Own.RVal} {lex : Own.Plain.Joins} {Δ : JCtx} {Jf : List Fir.JEntry}
+    {Jo : List Own.Plain.JEntry} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
+    {slots : Src.NatMap Own.RVal} {slotVals : List Own.RVal} {jUniqs : Own.Plain.JUniq}
+    {strictCtor0 : Bool}
+    (st : Own.Plain.OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    {x : Fir.Var} (hfresh : x ∉ live) :
+    Γ.projOf.get? x = none ∧ Γ.isUniq x = false := by
+  constructor
+  · cases h : Γ.projOf.get? x with
+    | none => rfl
+    | some p => exact absurd (st.projOfKnown x p.1 p.2.1 p.2.2 h).1 hfresh
+  · cases h : Γ.isUniq x with
+    | false => rfl
+    | true =>
+      exfalso
+      apply hfresh
+      apply st.known x
+      have h1 := (st.uniqOk x h).1
+      cases him : Γ.isImm x with
+      | true =>
+        simp only [Ctx.isImm] at him
+        simp [Ctx.known, him]
+      | false =>
+        have ht := (h1 him).1
+        have ho : Γ.own.contains x = true := by
+          simp only [Ctx.tokens, Src.NatMap.getD] at ht
+          cases hg : Γ.own.get? x with
+          | none => simp [hg] at ht
+          | some _ => simp [Src.NatMap.contains, hg]
+        simp [Ctx.known, ho]
+
 /-- Combined source/native activation invariant for the certified RC array route. -/
 structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (lp : Lir.Program) (H : Own.Heap nc) (addresses : AddressMap) (memory : X86.Memory)
@@ -2591,6 +3444,8 @@ structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
   joinsDecsOk : ∀ je ∈ ownedJoins,
     DropUniq.UniqDecsOkSome uniqs F.ctors jUniqs (uniqSets.decs.getD source.fn .leaf)
       (ArrayUniq.joinEntryUniq je.params (jUniqs.getD je.id [])) je.body
+  projNotUniq : ProjNotUniq Γ
+  slotsNonArr : SlotsNonArr H Γ rslots
 
 theorem ArrActivation.lexical {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {lp : Lir.Program} {H : Own.Heap nc} {addresses : AddressMap} {memory : X86.Memory}
@@ -2681,7 +3536,8 @@ theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat
   refine ⟨before.owned.declare hnd hneed htyped hnone fresh bodyScope, hcont, before.layout.join,
     before.frame, hshape', ?_, before.running, before.fused,
     fun hno => (code_hasToList_jp (before.noToList hno)).2, ?_,
-    before.uok, before.uniqSetsOk.2, ?_, before.uniqDecsOk.jpCont, ?_⟩
+    before.uok, before.uniqSetsOk.2, ?_, before.uniqDecsOk.jpCont, ?_, before.projNotUniq,
+    before.slotsNonArr⟩
   · simpa only [Own.Plain.stackArities, List.map_cons] using contScope
   · intro hno je hje
     rcases List.mem_cons.mp hje with rfl | hmem

@@ -17,7 +17,7 @@ through the full boxed-array static-free LIR pipeline:
 3. `postInline_noArrSfCalls` & `postInline_arrWrapperOnly`: no runtime procedure outside
    `l.freeDeepArrWrapper` ever calls into `[l.arrStaticFreeBase, l.arrStaticFreeBase + 2)`.
 4. `inlinedDeepArrPublic_eq`: commuting `Public.dropWrapper l.decProc` through
-   `ArrayInline.inlineProgram`, `StaticFree.inlineArrProgram`, and `StaticFree.pruneDeadArrStaticFree`.
+   `ArrayInline.inlineCoreProgram`, `StaticFree.inlineArrProgram`, and `StaticFree.pruneDeadArrStaticFree`.
 5. `sim_rawDeepArr_to_inlinedDeepArr`: end-to-end `Sem.Sim Eq` from `rawDeepArrPublicProgram` to
    `(inlinedDeepArrPublicProgram ...).splitCriticalEdges`. -/
 
@@ -51,7 +51,7 @@ def inlinedDeepArrProgram (l : Layout) (sites : DropDeep.ProgramSites) (funcs : 
     (main : Nat) (ll : ListLayout := {}) : Lir.Program :=
   StaticFree.pruneDeadArrStaticFree l
     (StaticFree.inlineArrProgram l
-      (ArrayInline.inlineProgram l (rawDeepArrProgram l sites funcs main ll)))
+      (ArrayInline.inlineCoreProgram l (rawDeepArrProgram l sites funcs main ll)))
 
 def inlinedDeepArrPublicProgram (l : Layout) (sites : DropDeep.ProgramSites) (funcs : List Lir.Func)
     (main : Nat) (ll : ListLayout := {}) : Lir.Program :=
@@ -65,12 +65,13 @@ theorem arrayProcs_length (l : Layout) (ll : ListLayout := {}) :
 theorem arrStaticFreeProcs_length (l : Layout) :
     (arrStaticFreeProcs l).length = 2 := rfl
 
-theorem rawArrProgram_size (l : Layout) {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) (ll : ListLayout := {}) :
-    (ArrayNative.rawProgram l funcs main ll).funcs.size = l.arrStaticFreeBase := by
-  simp only [ArrayNative.rawProgram, List.size_toArray, List.length_append, hlen,
-    ArrayNative.wrappers, ArrayNative.procedures, List.length_cons, List.length_nil,
-    List.length_map, List.length_zipIdx, arrayProcs_length]
+theorem rawArrPrefix_length (l : Layout) {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+    (ll : ListLayout := {}) :
+    (funcs ++ ArrayNative.wrappers l ++ ArrayNative.procedures l ++
+      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ ArrayNative.arrayProcs l ll).length =
+      l.arrStaticFreeBase := by
+  simp only [List.length_append, hlen, ArrayNative.wrappers, ArrayNative.procedures,
+    List.length_cons, List.length_nil, List.length_map, List.length_zipIdx, arrayProcs_length]
   simp only [Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]
   omega
 
@@ -114,21 +115,21 @@ theorem rawDeepArrPublic_get_arrRuntime (l : Layout) (sites : DropDeep.ProgramSi
     (hge : l.sourceCount ≤ i) (hlt : i < l.arrStaticFreeBase) :
     (rawDeepArrPublicProgram l sites funcs main ll).funcs[i]? =
       (rawPublicArrProgram l funcs main ll).funcs[i]? := by
+  have hlenA := rawArrPrefix_length l hlen ll
   have hlt1 : i < (rawDeepArrProgram l sites funcs main ll).funcs.size := by
     rw [rawDeepArrProgram_size l sites hlen main ll]; omega
   have hlt2 : i < (ArrayNative.rawProgram l funcs main ll).funcs.size := by
-    rw [rawArrProgram_size l hlen main ll]; exact hlt
+    simp only [ArrayNative.rawProgram, List.size_toArray, List.length_append, hlenA]; omega
   rw [rawDeepArrPublicProgram, Array.getElem?_push_lt hlt1, ← Array.getElem?_eq_getElem hlt1]
   rw [rawPublicArrProgram, Array.getElem?_push_lt hlt2, ← Array.getElem?_eq_getElem hlt2]
   simp only [rawDeepArrProgram, StaticFree.rewriteArrProgram, Array.getElem?_mapIdx]
   have hbase : (rawDeepArrBase l funcs main ll).funcs[i]? =
       (ArrayNative.rawProgram l funcs main ll).funcs[i]? := by
     simp only [rawDeepArrBase, ArrayNative.rawProgram, List.getElem?_toArray]
-    have hlenA : (funcs ++ ArrayNative.wrappers l ++ ArrayNative.procedures l ++
-        [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ ArrayNative.arrayProcs l ll).length =
-        l.arrStaticFreeBase := by
-      simpa [ArrayNative.rawProgram] using rawArrProgram_size l hlen main ll
-    rw [List.getElem?_append_left (by omega)]
+    have hi : i < (funcs ++ ArrayNative.wrappers l ++ ArrayNative.procedures l ++
+        [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ arrayProcs l ll).length := by
+      rw [hlenA]; exact hlt
+    rw [List.getElem?_append_left hi, List.getElem?_append_left hi]
   rw [hbase]
   cases h : (ArrayNative.rawProgram l funcs main ll).funcs[i]? with
   | none => simp
@@ -145,10 +146,7 @@ theorem rawDeepArrPublic_get_freeDeepArrProc (l : Layout) (sites : DropDeep.Prog
     simp only [Layout.freeDeepArrProc, Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
   rw [rawDeepArrPublicProgram, Array.getElem?_push_lt hlt1, ← Array.getElem?_eq_getElem hlt1]
   simp only [rawDeepArrProgram, StaticFree.rewriteArrProgram, Array.getElem?_mapIdx]
-  have hlenA : (funcs ++ ArrayNative.wrappers l ++ ArrayNative.procedures l ++
-      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ ArrayNative.arrayProcs l ll).length =
-      l.arrStaticFreeBase := by
-    simpa [ArrayNative.rawProgram] using rawArrProgram_size l hlen main ll
+  have hlenA := rawArrPrefix_length l hlen ll
   have hbase : (rawDeepArrBase l funcs main ll).funcs[l.freeDeepArrProc]? = some Rt.Rc.Gen.freeDeepArr := by
     simp only [rawDeepArrBase, List.getElem?_toArray]
     rw [List.getElem?_append_right (by rw [hlenA]; simp [Layout.freeDeepArrProc]), hlenA]
@@ -166,10 +164,7 @@ theorem rawDeepArrPublic_get_freeDeepArrWrapper (l : Layout) (sites : DropDeep.P
     simp only [Layout.freeDeepArrWrapper, Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
   rw [rawDeepArrPublicProgram, Array.getElem?_push_lt hlt1, ← Array.getElem?_eq_getElem hlt1]
   simp only [rawDeepArrProgram, StaticFree.rewriteArrProgram, Array.getElem?_mapIdx]
-  have hlenA : (funcs ++ ArrayNative.wrappers l ++ ArrayNative.procedures l ++
-      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ ArrayNative.arrayProcs l ll).length =
-      l.arrStaticFreeBase := by
-    simpa [ArrayNative.rawProgram] using rawArrProgram_size l hlen main ll
+  have hlenA := rawArrPrefix_length l hlen ll
   have hbase : (rawDeepArrBase l funcs main ll).funcs[l.freeDeepArrWrapper]? =
       some (freeDeepArrWrapperFunc l.freeDeepArrProc) := by
     simp only [rawDeepArrBase, List.getElem?_toArray]
@@ -436,16 +431,16 @@ theorem postArrayInline_arrSfRuntime (l : Layout) (sites : DropDeep.ProgramSites
     {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (ll : ListLayout := {}) :
     StaticFree.ArrStaticFreeRuntime l
-      (ArrayInline.inlineProgram l (rawDeepArrPublicProgram l sites funcs main ll)) where
+      (ArrayInline.inlineCoreProgram l (rawDeepArrPublicProgram l sites funcs main ll)) where
   freeDeepArrProc := by
     have hge : l.sourceCount ≤ l.freeDeepArrProc := by
       simp only [Layout.freeDeepArrProc, Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
-    rw [ArrayInline.inlineProgram_get_ge l _ hge]
+    rw [ArrayInline.inlineCoreProgram_get_ge l _ hge]
     exact rawDeepArrPublic_get_freeDeepArrProc l sites hlen main ll
   freeDeepArrWrap := by
     have hge : l.sourceCount ≤ l.freeDeepArrWrapper := by
       simp only [Layout.freeDeepArrWrapper, Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
-    rw [ArrayInline.inlineProgram_get_ge l _ hge]
+    rw [ArrayInline.inlineCoreProgram_get_ge l _ hge]
     exact rawDeepArrPublic_get_freeDeepArrWrapper l sites hlen main ll
 
 /-! ## Section 3: `NoArrStaticFreeCalls` & `pruneDeadArrStaticFree` commutation -/
@@ -724,16 +719,19 @@ theorem postInline_noArrSfCalls (l : Layout) (sites : DropDeep.ProgramSites)
     (main : Nat) (ll : ListLayout := {}) :
     StaticFree.NoArrStaticFreeCalls l
       (StaticFree.inlineArrProgram l
-        (ArrayInline.inlineProgram l (rawDeepArrPublicProgram l sites funcs main ll))) := by
+        (ArrayInline.inlineCoreProgram l (rawDeepArrPublicProgram l sites funcs main ll))) := by
   intro fi F hge hneW hget
-  rw [StaticFree.inlineArrProgram_get_ge l _ hge, ArrayInline.inlineProgram_get_ge l _ hge] at hget
+  rw [StaticFree.inlineArrProgram_get_ge l _ hge, ArrayInline.inlineCoreProgram_get_ge l _ hge] at hget
   by_cases hlt : fi < l.arrStaticFreeBase
   · rw [rawDeepArrPublic_get_arrRuntime l sites hlen main ll hge hlt] at hget
+    have hlenA := rawArrPrefix_length l hlen ll
     have hltRaw : fi < (ArrayNative.rawProgram l funcs main ll).funcs.size := by
-      rw [rawArrProgram_size l hlen main ll]; exact hlt
+      simp only [ArrayNative.rawProgram, List.size_toArray, List.length_append, hlenA]; omega
     rw [rawPublicArrProgram, Array.getElem?_push_lt hltRaw, ← Array.getElem?_eq_getElem hltRaw,
       ← Array.getElem?_toList] at hget
-    simp only [ArrayNative.rawProgram, List.append_assoc] at hget
+    simp only [ArrayNative.rawProgram] at hget
+    rw [List.getElem?_append_left (by omega)] at hget
+    simp only [List.append_assoc] at hget
     rw [List.getElem?_append_right (by omega)] at hget
     have hmem := List.mem_of_getElem? hget
     simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hmem
@@ -809,11 +807,11 @@ theorem postInline_arrWrapperOnly (l : Layout) (sites : DropDeep.ProgramSites)
     (main : Nat) (ll : ListLayout := {}) :
     StaticFree.ArrWrapperOnlyCallsFreeDeepArr l
       (StaticFree.inlineArrProgram l
-        (ArrayInline.inlineProgram l (rawDeepArrPublicProgram l sites funcs main ll))) := by
+        (ArrayInline.inlineCoreProgram l (rawDeepArrPublicProgram l sites funcs main ll))) := by
   intro F hget b hb
   have hge : l.sourceCount ≤ l.freeDeepArrWrapper := by
     simp only [Layout.freeDeepArrWrapper, Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
-  rw [StaticFree.inlineArrProgram_get_ge l _ hge, ArrayInline.inlineProgram_get_ge l _ hge,
+  rw [StaticFree.inlineArrProgram_get_ge l _ hge, ArrayInline.inlineCoreProgram_get_ge l _ hge,
     rawDeepArrPublic_get_freeDeepArrWrapper l sites hlen main ll, Option.some.injEq] at hget
   subst F
   simp only [freeDeepArrWrapperFunc, Native.decrementWrapper, List.toList_toArray,
@@ -854,25 +852,25 @@ theorem inlinedDeepArrPublic_eq (l : Layout) (sites : DropDeep.ProgramSites)
     inlinedDeepArrPublicProgram l sites funcs main ll =
       StaticFree.pruneDeadArrStaticFree l
         (StaticFree.inlineArrProgram l
-          (ArrayInline.inlineProgram l (rawDeepArrPublicProgram l sites funcs main ll))) := by
+          (ArrayInline.inlineCoreProgram l (rawDeepArrPublicProgram l sites funcs main ll))) := by
   have hsz0 : (rawDeepArrProgram l sites funcs main ll).funcs.size = l.arrStaticFreeBase + 2 :=
     rawDeepArrProgram_size l sites hlen main ll
   have hsrc0 : l.sourceCount ≤ (rawDeepArrProgram l sites funcs main ll).funcs.size := by
     rw [hsz0]; simp only [Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
-  have hpush1 : ArrayInline.inlineProgram l (rawDeepArrPublicProgram l sites funcs main ll) =
-      let p1 := ArrayInline.inlineProgram l (rawDeepArrProgram l sites funcs main ll)
+  have hpush1 : ArrayInline.inlineCoreProgram l (rawDeepArrPublicProgram l sites funcs main ll) =
+      let p1 := ArrayInline.inlineCoreProgram l (rawDeepArrProgram l sites funcs main ll)
       { p1 with funcs := p1.funcs.push (Public.dropWrapper l.decProc) } := by
-    simp [rawDeepArrPublicProgram, ArrayInline.inlineProgram, Array.mapIdx_push, Nat.not_lt.mpr hsrc0]
+    simp [rawDeepArrPublicProgram, ArrayInline.inlineCoreProgram, Array.mapIdx_push, Nat.not_lt.mpr hsrc0]
   rw [hpush1]
-  have hsrc1 : l.sourceCount ≤ (ArrayInline.inlineProgram l (rawDeepArrProgram l sites funcs main ll)).funcs.size := by
-    rw [ArrayInline.inlineProgram_funcs_size]; exact hsrc0
+  have hsrc1 : l.sourceCount ≤ (ArrayInline.inlineCoreProgram l (rawDeepArrProgram l sites funcs main ll)).funcs.size := by
+    rw [ArrayInline.inlineCoreProgram_funcs_size]; exact hsrc0
   rw [StaticFree.inlineArrProgram_push l _ _ hsrc1]
-  have hsz2 : (StaticFree.inlineArrProgram l (ArrayInline.inlineProgram l (rawDeepArrProgram l sites funcs main ll))).funcs.size =
+  have hsz2 : (StaticFree.inlineArrProgram l (ArrayInline.inlineCoreProgram l (rawDeepArrProgram l sites funcs main ll))).funcs.size =
       l.arrStaticFreeBase + 2 := by
-    rw [StaticFree.inlineArrProgram_funcs_size, ArrayInline.inlineProgram_funcs_size, hsz0]
-  have hsrc2 : l.sourceCount ≤ (StaticFree.inlineArrProgram l (ArrayInline.inlineProgram l (rawDeepArrProgram l sites funcs main ll))).funcs.size := by
+    rw [StaticFree.inlineArrProgram_funcs_size, ArrayInline.inlineCoreProgram_funcs_size, hsz0]
+  have hsrc2 : l.sourceCount ≤ (StaticFree.inlineArrProgram l (ArrayInline.inlineCoreProgram l (rawDeepArrProgram l sites funcs main ll))).funcs.size := by
     rw [hsz2]; simp only [Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
-  have hwrap2 : l.freeDeepArrWrapper < (StaticFree.inlineArrProgram l (ArrayInline.inlineProgram l (rawDeepArrProgram l sites funcs main ll))).funcs.size := by
+  have hwrap2 : l.freeDeepArrWrapper < (StaticFree.inlineArrProgram l (ArrayInline.inlineCoreProgram l (rawDeepArrProgram l sites funcs main ll))).funcs.size := by
     rw [hsz2]; simp [Layout.freeDeepArrWrapper]
   have hnpDrop : StaticFree.isPrunableArrStaticFree l (l.arrStaticFreeBase + 2) = false := by
     simp [StaticFree.isPrunableArrStaticFree]
@@ -1101,7 +1099,7 @@ theorem source_pruned_split_deepArr {config : Rt.Config} {P : Program}
 def deepArrClock (l : Layout) (sites : DropDeep.ProgramSites) (funcs : List Lir.Func)
     (main : Nat) (ll : ListLayout) (k : Nat) : Nat :=
   let raw := rawDeepArrPublicProgram l sites funcs main ll
-  let inl1 := ArrayInline.inlineProgram l raw
+  let inl1 := ArrayInline.inlineCoreProgram l raw
   let inl2 := StaticFree.inlineArrProgram l inl1
   let k2 := k + 2 * Lir.fuelFor inl2 k
   k2 + 4 * Lir.fuelFor inl1 k2
@@ -1114,7 +1112,7 @@ theorem sim_rawDeepArr_to_inlinedDeepArr (l : Layout) (sites : DropDeep.ProgramS
       (fun k => Lir.eval (rawDeepArrPublicProgram l sites funcs main ll) k args mem ctx)
       (fun k => Lir.eval (inlinedDeepArrPublicProgram l sites funcs main ll).splitCriticalEdges k args mem ctx) := by
   let raw := rawDeepArrPublicProgram l sites funcs main ll
-  let inl1 := ArrayInline.inlineProgram l raw
+  let inl1 := ArrayInline.inlineCoreProgram l raw
   let inl2 := StaticFree.inlineArrProgram l inl1
   let pruned := StaticFree.pruneDeadArrStaticFree l inl2
   have hprEq : inlinedDeepArrPublicProgram l sites funcs main ll = pruned :=
@@ -1122,7 +1120,7 @@ theorem sim_rawDeepArr_to_inlinedDeepArr (l : Layout) (sites : DropDeep.ProgramS
   have h1 : Sem.Sim Eq (fun k => k + 4 * Lir.fuelFor inl1 k)
       (fun k => Lir.eval raw k args mem ctx)
       (fun k => Lir.eval inl1 k args mem ctx) :=
-    ArrayInline.inlineProgram_sim (rawDeepArrPublic_arrRuntimeFuncs l sites hlen main ll) args mem ctx
+    ArrayInline.inlineCoreProgram_sim (rawDeepArrPublic_arrRuntimeFuncs l sites hlen main ll) args mem ctx
   have h2 : Sem.Sim Eq (fun k => k + 2 * Lir.fuelFor inl2 k)
       (fun k => Lir.eval inl1 k args mem ctx)
       (fun k => Lir.eval inl2 k args mem ctx) :=

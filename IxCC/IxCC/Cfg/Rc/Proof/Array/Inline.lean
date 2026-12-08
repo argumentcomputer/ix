@@ -3,10 +3,10 @@ import IxCC.Cfg.Rc.Proof.Inline
 
 /-! # Semantic Preservation of Certified RC Array Inline Fast Paths (`Cfg.Rc.ArrayInline`)
 
-Proves `ArrayInline.inlineProgram_sim`: for any raw certified RC array LIR program whose
-runtime wrappers and procedures match `ArrRuntimeFuncs l raw`, `ArrayInline.inlineProgram l raw`
+Proves `ArrayInline.inlineCoreProgram_sim`: for any raw certified RC array LIR program whose
+runtime wrappers and procedures match `ArrRuntimeFuncs l raw`, `ArrayInline.inlineCoreProgram l raw`
 simulates `raw` with exact result equality (`Eq`) and clock map
-`fun k => k + 4 * Lir.fuelFor (ArrayInline.inlineProgram l raw) k`.
+`fun k => k + 4 * Lir.fuelFor (ArrayInline.inlineCoreProgram l raw) k`.
 
 Covers all 8 static-kind inlined fast-path sites over arbitrary memory and register environments
 (zero heap invariants required):
@@ -114,19 +114,58 @@ structure ArrRuntimeFuncs (l : Layout) (p : Lir.Program) : Prop where
     some (Ops.pushUniq (packedOpsFns l pw) (.packed pw))
   sourceBound : l.sourceCount ≤ p.funcs.size
 
+theorem inlineCoreProgram_get_lt (l : Layout) (p : Lir.Program) {f : Lir.FunId} (hf : f < l.sourceCount) :
+    (inlineCoreProgram l p).funcs[f]? = (p.funcs[f]?).map (inlineCoreFunc l) := by
+  simp only [inlineCoreProgram, Array.getElem?_mapIdx]
+  cases h : p.funcs[f]? with
+  | none => simp
+  | some F => simp [hf]
+
+theorem inlineCoreProgram_get_ge (l : Layout) (p : Lir.Program) {f : Lir.FunId} (hf : l.sourceCount ≤ f) :
+    (inlineCoreProgram l p).funcs[f]? = p.funcs[f]? := by
+  simp only [inlineCoreProgram, Array.getElem?_mapIdx]
+  cases h : p.funcs[f]? with
+  | none => simp
+  | some F => simp [Nat.not_lt.mpr hf]
+
+/-- `inlineCoreFunc` preserves `params` and calling convention `conv` verbatim. -/
+theorem inlineCoreFunc_params_conv (l : Layout) (F : Lir.Func) :
+    (inlineCoreFunc l F).params = F.params ∧ (inlineCoreFunc l F).conv = F.conv :=
+  ⟨rfl, rfl⟩
+
+theorem inlineReuseProgram_get_lt (l : Layout) (p : Lir.Program) {f : Lir.FunId} (hf : f < l.sourceCount) :
+    (inlineReuseProgram l p).funcs[f]? = (p.funcs[f]?).map (inlineReuseFunc l) := by
+  simp only [inlineReuseProgram, Array.getElem?_mapIdx]
+  cases h : p.funcs[f]? with
+  | none => simp
+  | some F => simp [hf]
+
+theorem inlineReuseProgram_get_ge (l : Layout) (p : Lir.Program) {f : Lir.FunId} (hf : l.sourceCount ≤ f) :
+    (inlineReuseProgram l p).funcs[f]? = p.funcs[f]? := by
+  simp only [inlineReuseProgram, Array.getElem?_mapIdx]
+  cases h : p.funcs[f]? with
+  | none => simp
+  | some F => simp [Nat.not_lt.mpr hf]
+
 theorem inlineProgram_get_lt (l : Layout) (p : Lir.Program) {f : Lir.FunId} (hf : f < l.sourceCount) :
     (inlineProgram l p).funcs[f]? = (p.funcs[f]?).map (inlineFunc l) := by
-  simp only [inlineProgram, Array.getElem?_mapIdx]
+  rw [inlineProgram_eq_mapIdx]
+  simp only [Array.getElem?_mapIdx]
   cases h : p.funcs[f]? with
   | none => simp
   | some F => simp [hf]
 
 theorem inlineProgram_get_ge (l : Layout) (p : Lir.Program) {f : Lir.FunId} (hf : l.sourceCount ≤ f) :
     (inlineProgram l p).funcs[f]? = p.funcs[f]? := by
-  simp only [inlineProgram, Array.getElem?_mapIdx]
+  rw [inlineProgram_eq_mapIdx]
+  simp only [Array.getElem?_mapIdx]
   cases h : p.funcs[f]? with
   | none => simp
   | some F => simp [Nat.not_lt.mpr hf]
+
+theorem inlineReuseFunc_params_conv (l : Layout) (F : Lir.Func) :
+    (inlineReuseFunc l F).params = F.params ∧ (inlineReuseFunc l F).conv = F.conv :=
+  ⟨rfl, rfl⟩
 
 /-- `inlineFunc` preserves `params` and calling convention `conv` verbatim. -/
 theorem inlineFunc_params_conv (l : Layout) (F : Lir.Func) :
@@ -152,34 +191,34 @@ private theorem sourceCount_le_wrapPushId (l : Layout) (k : ElemKind) :
     cases pw <;> simp [wrapPushId, arrPackedWrapperId, arrPackedWrapperBase, packedKindIndex,
       arrBase, Layout.init, Layout.incProc] <;> omega
 
-private theorem inlineProgram_decProc (l : Layout) (p : Lir.Program) (hr : ArrRuntimeFuncs l p) :
-    (inlineProgram l p).funcs[l.decProc]? = some Rt.Rc.Gen.decArr := by
-  rw [inlineProgram_get_ge l p (sourceCount_le_decProc l)]; exact hr.decProc
+private theorem inlineCoreProgram_decProc (l : Layout) (p : Lir.Program) (hr : ArrRuntimeFuncs l p) :
+    (inlineCoreProgram l p).funcs[l.decProc]? = some Rt.Rc.Gen.decArr := by
+  rw [inlineCoreProgram_get_ge l p (sourceCount_le_decProc l)]; exact hr.decProc
 
-private theorem inlineProgram_opsSet (l : Layout) (p : Lir.Program) (hr : ArrRuntimeFuncs l p)
+private theorem inlineCoreProgram_opsSet (l : Layout) (p : Lir.Program) (hr : ArrRuntimeFuncs l p)
     (k : ElemKind) :
-    (inlineProgram l p).funcs[opsSetId l k]? = some (Ops.set (opsFnsFor l k) k) := by
-  rw [inlineProgram_get_ge l p (sourceCount_le_opsSetId l k)]; exact hr.opsSet k
+    (inlineCoreProgram l p).funcs[opsSetId l k]? = some (Ops.set (opsFnsFor l k) k) := by
+  rw [inlineCoreProgram_get_ge l p (sourceCount_le_opsSetId l k)]; exact hr.opsSet k
 
-private theorem inlineProgram_wrapPush (l : Layout) (p : Lir.Program) (hr : ArrRuntimeFuncs l p)
+private theorem inlineCoreProgram_wrapPush (l : Layout) (p : Lir.Program) (hr : ArrRuntimeFuncs l p)
     (k : ElemKind) :
-    (inlineProgram l p).funcs[wrapPushId l k]? = some (wrapPushFunc l k) := by
-  rw [inlineProgram_get_ge l p (sourceCount_le_wrapPushId l k)]; exact hr.wrapPush k
+    (inlineCoreProgram l p).funcs[wrapPushId l k]? = some (wrapPushFunc l k) := by
+  rw [inlineCoreProgram_get_ge l p (sourceCount_le_wrapPushId l k)]; exact hr.wrapPush k
 
 private theorem sourceCount_le_pushUniqWrapId (l : Layout) (pw : X86.Width) :
     l.sourceCount ≤ pushUniqWrapId l pw := by
   simp [pushUniqWrapId, arrBase, Layout.init, Layout.incProc]; omega
 
-private theorem inlineProgram_wrapPushUniq (l : Layout) (p : Lir.Program) (hr : ArrRuntimeFuncs l p)
+private theorem inlineCoreProgram_wrapPushUniq (l : Layout) (p : Lir.Program) (hr : ArrRuntimeFuncs l p)
     (pw : X86.Width) :
-    (inlineProgram l p).funcs[pushUniqWrapId l pw]? = some (wrapPushUniqFunc l pw) := by
-  rw [inlineProgram_get_ge l p (sourceCount_le_pushUniqWrapId l pw)]; exact hr.wrapPushUniq pw
+    (inlineCoreProgram l p).funcs[pushUniqWrapId l pw]? = some (wrapPushUniqFunc l pw) := by
+  rw [inlineCoreProgram_get_ge l p (sourceCount_le_pushUniqWrapId l pw)]; exact hr.wrapPushUniq pw
 
-private theorem inlineProgram_wrapEnsureUniq (l : Layout) (p : Lir.Program)
+private theorem inlineCoreProgram_wrapEnsureUniq (l : Layout) (p : Lir.Program)
     (hr : ArrRuntimeFuncs l p) (k : ElemKind) :
-    (inlineProgram l p).funcs[ArrayUniq.ensureUniqId l k]? =
+    (inlineCoreProgram l p).funcs[ArrayUniq.ensureUniqId l k]? =
       some (ArrayUniq.wrapEnsureUniqFunc (staticFns l) k) := by
-  rw [inlineProgram_get_ge l p (ArrayUniq.sourceCount_le_ensureUniqId l k)]
+  rw [inlineCoreProgram_get_ge l p (ArrayUniq.sourceCount_le_ensureUniqId l k)]
   exact hr.wrapEnsureUniq k
 
 /-! ## Section 2: Compact LIR Step Helpers & Word Predicates -/
@@ -748,7 +787,7 @@ private structure ChunkPosAt (l : Layout) (F : Lir.Func) (b : Lir.Label) (B : Li
   hInRange : newLabel l F b ≤ inLbl ∧
     inLbl + stmtsExtra l (B.body.toList.drop rawPos) = newLabel l F b + blockExtra l B
   hSlice : ∀ k, k < 1 + stmtsExtra l (B.body.toList.drop rawPos) →
-    (inlineFunc l F).blocks[inLbl + k]? =
+    (inlineCoreFunc l F).blocks[inLbl + k]? =
       (expandStmts l (newLabel l F) B.term B.cold (B.body.toList.drop rawPos)
         inLbl baseTmp params acc).1[k]?
 
@@ -768,18 +807,18 @@ private theorem ChunkPos.entry (l : Layout) (F : Lir.Func) {b : Lir.Label} {B : 
     expandBlocks_at l (newLabel l F) F.blocks.toList 0 (freshBase F) b B hBList
   refine ⟨baseTmp, B.params, [], ⟨hB, Nat.zero_le _, htmp, rfl, ⟨Nat.le_refl _, by simp [blockExtra]⟩, ?_⟩⟩
   intro k hk
-  simp only [List.drop_zero, inlineFunc, List.getElem?_toArray]
+  simp only [List.drop_zero, inlineCoreFunc, List.getElem?_toArray]
   simpa [newLabel, expandBlock] using hget k (by simpa [blockExtra] using hk)
 
 private theorem ChunkPos.entry_params (l : Layout) (F : Lir.Func) {b : Lir.Label} {B : Lir.Block}
     (hB : F.blocks[b]? = some B) :
-    ∃ blk, (inlineFunc l F).blocks[newLabel l F b]? = some blk ∧ blk.params = B.params := by
+    ∃ blk, (inlineCoreFunc l F).blocks[newLabel l F b]? = some blk ∧ blk.params = B.params := by
   have hBList : F.blocks.toList[b]? = some B := by rw [Array.getElem?_toList]; exact hB
   obtain ⟨baseTmp, _, hget⟩ :=
     expandBlocks_at l (newLabel l F) F.blocks.toList 0 (freshBase F) b B hBList
-  have h0 : (inlineFunc l F).blocks[newLabel l F b]? =
+  have h0 : (inlineCoreFunc l F).blocks[newLabel l F b]? =
       (expandStmts l (newLabel l F) B.term B.cold B.body.toList (newLabel l F b) baseTmp B.params []).1[0]? := by
-    simpa [inlineFunc, List.getElem?_toArray, newLabel, expandBlock] using hget 0 (by omega)
+    simpa [inlineCoreFunc, List.getElem?_toArray, newLabel, expandBlock] using hget 0 (by omega)
   obtain ⟨blk, _, hb0, hp, _⟩ := expandStmts_head_prefix l (newLabel l F) B.term B.cold
     B.body.toList (newLabel l F b) baseTmp B.params []
   rw [h0, hb0]; exact ⟨blk, rfl, hp⟩
@@ -787,7 +826,7 @@ private theorem ChunkPos.entry_params (l : Layout) (F : Lir.Func) {b : Lir.Label
 private theorem ChunkPos.end_block {l : Layout} {F : Lir.Func} {b : Lir.Label} {B : Lir.Block}
     {rawPos inLbl inPos : Nat} (hcp : ChunkPos l F b B rawPos inLbl inPos)
     (hend : B.body.size ≤ rawPos) :
-    ∃ blk, (inlineFunc l F).blocks[inLbl]? = some blk ∧
+    ∃ blk, (inlineCoreFunc l F).blocks[inLbl]? = some blk ∧
       inLbl = newLabel l F b + blockExtra l B ∧
       inPos = blk.body.size ∧
       blk.term = relabelTerm (newLabel l F) B.term := by
@@ -807,7 +846,7 @@ private theorem drop_cons_of_lt {α : Type} {xs : Array α} {i : Nat} (hi : i < 
 private theorem ChunkPos.stmt_none {l : Layout} {F : Lir.Func} {b : Lir.Label} {B : Lir.Block}
     {rawPos inLbl inPos : Nat} (hcp : ChunkPos l F b B rawPos inLbl inPos)
     (hlt : rawPos < B.body.size) (hnone : classify l B.body[rawPos] = none) :
-    (∃ blk, (inlineFunc l F).blocks[inLbl]? = some blk ∧
+    (∃ blk, (inlineCoreFunc l F).blocks[inLbl]? = some blk ∧
       inPos < blk.body.size ∧ blk.body[inPos]? = some B.body[rawPos]) ∧
     ChunkPos l F b B (rawPos + 1) inLbl (inPos + 1) := by
   obtain ⟨baseTmp, params, acc, hcp⟩ := hcp
@@ -835,7 +874,7 @@ private theorem ChunkPos.stmt_arrEmpty {l : Layout} {F : Lir.Func} {b : Lir.Labe
     (hcp : ChunkPos l F b B rawPos inLbl inPos)
     (hlt : rawPos < B.body.size) (hc : classify l B.body[rawPos] = some (.arrEmpty dst cap)) :
     (∃ baseTmp blk, freshBase F ≤ baseTmp ∧
-      (inlineFunc l F).blocks[inLbl]? = some blk ∧
+      (inlineCoreFunc l F).blocks[inLbl]? = some blk ∧
       inPos + 1 < blk.body.size ∧
       blk.body[inPos]? = some (.assign baseTmp (.arg cap)) ∧
       blk.body[inPos + 1]? = some (.assign dst (.arg (.imm 1)))) ∧
@@ -872,8 +911,8 @@ private theorem ChunkPos.stmt_split {l : Layout} {F : Lir.Func} {b : Lir.Label} 
     (hlt : rawPos < B.body.size) (hc : classify l B.body[rawPos] = some site) :
     ∃ baseTmp params acc, freshBase F ≤ baseTmp ∧ inPos = acc.length ∧
       let step := stepSingle l B.cold B.body[rawPos] inLbl baseTmp params acc
-      (∀ k, k < siteExtra site → (inlineFunc l F).blocks[inLbl + k]? = step.1[k]?) ∧
-      (∃ jb tail, (inlineFunc l F).blocks[inLbl + siteExtra site]? = some jb ∧
+      (∀ k, k < siteExtra site → (inlineCoreFunc l F).blocks[inLbl + k]? = step.1[k]?) ∧
+      (∃ jb tail, (inlineCoreFunc l F).blocks[inLbl + siteExtra site]? = some jb ∧
         jb.params = step.2.2.2.1 ∧ jb.body.toList = step.2.2.2.2.reverse ++ tail) ∧
       ChunkPos l F b B (rawPos + 1) (inLbl + siteExtra site) step.2.2.2.2.length := by
   obtain ⟨baseTmp, params, acc, hcp⟩ := hcp
@@ -886,13 +925,13 @@ private theorem ChunkPos.stmt_split {l : Layout} {F : Lir.Func} {b : Lir.Label} 
   rcases hprops with ⟨hpreLen, hcur', htmp'⟩
   dsimp only at hpreLen hcur' htmp'
   have hslice_all : ∀ k, k < 1 + (siteExtra site + stmtsExtra l (B.body.toList.drop (rawPos + 1))) →
-      (inlineFunc l F).blocks[inLbl + k]? =
+      (inlineCoreFunc l F).blocks[inLbl + k]? =
         (pre ++ (expandStmts l (newLabel l F) B.term B.cold (B.body.toList.drop (rawPos + 1))
           cur' nextTmp' params' acc').1)[k]? := by
     intro k hk
     have hk' := hcp.hSlice k (by rw [hdrop]; simpa [stmtsExtra, stmtExtra, hc] using hk)
     rw [hdrop] at hk'; simpa [expandStmts, hstep] using hk'
-  have hpre : ∀ k, k < siteExtra site → (inlineFunc l F).blocks[inLbl + k]? = pre[k]? := fun k hk => by
+  have hpre : ∀ k, k < siteExtra site → (inlineCoreFunc l F).blocks[inLbl + k]? = pre[k]? := fun k hk => by
     rw [hslice_all k (by omega), List.getElem?_append_left (by omega)]
   have hcpNextAt : ChunkPosAt l F b B (rawPos + 1) (inLbl + siteExtra site) acc'.length nextTmp' params' acc' := by
     refine ⟨hcp.hB, by omega, by have := hcp.hTmpGe; rw [htmp']; omega, rfl, ?_, ?_⟩
@@ -947,9 +986,9 @@ private inductive StackRel (l : Layout) (raw : Lir.Program) :
       (hF : raw.funcs[caller₁.fn]? = some F)
       (hdsts₁ : caller₁.dsts = [dst]) (hdsts₂ : caller₂.dsts = [])
       (hfree : caller₂.label = inLbl + 4 ∧ caller₂.pos = 1)
-      (hfreeBlk : (inlineFunc l F).blocks[inLbl + 4]? =
+      (hfreeBlk : (inlineCoreFunc l F).blocks[inLbl + 4]? =
         some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨inLbl + 5, []⟩, cold := true })
-      (hjoinBlk : ∃ jb, (inlineFunc l F).blocks[inLbl + 5]? = some jb ∧
+      (hjoinBlk : ∃ jb, (inlineCoreFunc l F).blocks[inLbl + 5]? = some jb ∧
         jb.params = [] ∧ 0 < jb.body.size ∧ jb.body[0]? = some (.assign dst (.arg (.imm 1))))
       (hcpNext : ChunkPos l F caller₁.label B caller₁.pos (inLbl + 5) 1)
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
@@ -966,10 +1005,10 @@ private inductive StackRel (l : Layout) (raw : Lir.Program) :
       (hdsts₁ : caller₁.dsts = [dst]) (hdsts₂ : caller₂.dsts = [])
       (hdecPos : caller₂.label = decLbl ∧ caller₂.pos = decBlk.body.size)
       (hltLbl : decLbl < joinLbl)
-      (hdecBlk : (inlineFunc l F).blocks[decLbl]? = some decBlk)
+      (hdecBlk : (inlineCoreFunc l F).blocks[decLbl]? = some decBlk)
       (hdecTerm : decBlk.term = .jump ⟨joinLbl, [.v retReg]⟩)
       (hret : caller₂.env[retReg]? = some vRet)
-      (hjoinBlk : ∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst])
+      (hjoinBlk : ∃ jb, (inlineCoreFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst])
       (hcpNext : ChunkPos l F caller₁.label B caller₁.pos joinLbl 0)
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
@@ -985,11 +1024,11 @@ private inductive StackRel (l : Layout) (raw : Lir.Program) :
       (htResGe : freshBase F ≤ tRes) (htDropGe : freshBase F ≤ tDrop) (htNe : tDrop ≠ tRes)
       (hslowPos : caller₂.label = slowLbl ∧ caller₂.pos = 1)
       (hltLbl : slowLbl < joinLbl)
-      (hslowBlk : (inlineFunc l F).blocks[slowLbl]? = some slowBlk)
+      (hslowBlk : (inlineCoreFunc l F).blocks[slowLbl]? = some slowBlk)
       (hslowSz : slowBlk.body.size = 2)
       (hslowS1 : slowBlk.body[1]? = some (.call [] l.decProc [.v tDrop]))
       (hslowTerm : slowBlk.term = .jump ⟨joinLbl, [.v tRes]⟩)
-      (hjoinBlk : ∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst])
+      (hjoinBlk : ∃ jb, (inlineCoreFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst])
       (hcpNext : ChunkPos l F caller₁.label B caller₁.pos joinLbl 0)
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
@@ -1005,10 +1044,10 @@ private inductive StackRel (l : Layout) (raw : Lir.Program) :
       (htResGe : freshBase F ≤ tRes)
       (hslowPos : caller₂.label = slowLbl ∧ caller₂.pos = 1)
       (hltLbl : slowLbl < joinLbl)
-      (hslowBlk : (inlineFunc l F).blocks[slowLbl]? = some slowBlk)
+      (hslowBlk : (inlineCoreFunc l F).blocks[slowLbl]? = some slowBlk)
       (hslowSz : slowBlk.body.size = 1)
       (hslowTerm : slowBlk.term = .jump ⟨joinLbl, [.v tRes]⟩)
-      (hjoinBlk : ∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst])
+      (hjoinBlk : ∃ jb, (inlineCoreFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst])
       (hcpNext : ChunkPos l F caller₁.label B caller₁.pos joinLbl 0)
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
@@ -1022,10 +1061,10 @@ private inductive StackRel (l : Layout) (raw : Lir.Program) :
       (htmpGe : freshBase F ≤ tmpReg)
       (hcoldPos : caller₂.label = coldLbl ∧ caller₂.pos = 1)
       (hltLbl : coldLbl < joinLbl)
-      (hcoldBlk : (inlineFunc l F).blocks[coldLbl]? = some coldBlk)
+      (hcoldBlk : (inlineCoreFunc l F).blocks[coldLbl]? = some coldBlk)
       (hcoldSz : coldBlk.body.size = 1)
       (hcoldTerm : coldBlk.term = .jump ⟨joinLbl, [.v tmpReg]⟩)
-      (hjoinBlk : ∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst])
+      (hjoinBlk : ∃ jb, (inlineCoreFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst])
       (hcpNext : ChunkPos l F caller₁.label B caller₁.pos joinLbl 0)
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
@@ -1042,18 +1081,18 @@ private inductive MatchedStep (l : Layout) (raw : Lir.Program) (s₁ s₂ : Lir.
   | rawStuckWithin {c₁ : Nat} (hc : c₁ ≤ 4) (h : Sem.Reaches (Lir.semStep raw) s₁ c₁ .stuck)
   | sameFinal {r : Sem.Result (List Lir.Word × X86.Memory)}
       (h₁ : Sem.Final (Lir.semStep raw s₁) r)
-      (h₂ : Sem.Final (Lir.semStep (inlineProgram l raw) s₂) r)
+      (h₂ : Sem.Final (Lir.semStep (inlineCoreProgram l raw) s₂) r)
   | sameOom {c₁ c₂ : Nat} (hc : c₁ ≤ 4)
       (h₁ : Sem.Reaches (Lir.semStep raw) s₁ c₁ (.resource .heap))
-      (h₂ : Sem.Reaches (Lir.semStep (inlineProgram l raw)) s₂ c₂ (.resource .heap))
+      (h₂ : Sem.Reaches (Lir.semStep (inlineCoreProgram l raw)) s₂ c₂ (.resource .heap))
   | sameTrap {c₁ : Nat} (hc : c₁ ≤ 4)
       (h₁ : Sem.Reaches (Lir.semStep raw) s₁ c₁ .trap)
-      (h₂ : Sem.Reaches (Lir.semStep (inlineProgram l raw)) s₂ 0 .trap)
+      (h₂ : Sem.Reaches (Lir.semStep (inlineCoreProgram l raw)) s₂ 0 .trap)
   | sync {s₁' s₂' s₁'' s₂'' : Lir.State} {b₁ b₂ : Bool} {c₁ c₂ : Nat}
       (hs₁ : Lir.semStep raw s₁ = .next s₁' b₁)
       (hstar₁ : Sem.Star (Lir.semStep raw) s₁' c₁ s₁'')
-      (hs₂ : Lir.semStep (inlineProgram l raw) s₂ = .next s₂' b₂)
-      (hstar₂ : Sem.Star (Lir.semStep (inlineProgram l raw)) s₂' c₂ s₂'')
+      (hs₂ : Lir.semStep (inlineCoreProgram l raw) s₂ = .next s₂' b₂)
+      (hstar₂ : Sem.Star (Lir.semStep (inlineCoreProgram l raw)) s₂' c₂ s₂'')
       (hchg : (if b₁ then 1 else 0) + c₁ ≤ (if b₂ then 1 else 0) + c₂ + 4)
       (hrel : StateRel l raw s₁'' s₂'')
 
@@ -1252,16 +1291,16 @@ private theorem wrapEnsureUniq_b3 (l : Layout) (k : ElemKind) :
 
 private theorem enter_rel (l : Layout) (raw : Lir.Program) {g : Lir.FunId} {vs : List Lir.Word} :
     (∀ fr₁, Lir.enter raw g vs = some fr₁ →
-      ∃ fr₂, Lir.enter (inlineProgram l raw) g vs = some fr₂ ∧
+      ∃ fr₂, Lir.enter (inlineCoreProgram l raw) g vs = some fr₂ ∧
         FrameRel l raw fr₁ fr₂ ∧ fr₁.dsts = []) ∧
-    (Lir.enter raw g vs = none ↔ Lir.enter (inlineProgram l raw) g vs = none) := by
+    (Lir.enter raw g vs = none ↔ Lir.enter (inlineCoreProgram l raw) g vs = none) := by
   by_cases hlt : g < l.sourceCount
-  · have hget := inlineProgram_get_lt l raw hlt
+  · have hget := inlineCoreProgram_get_lt l raw hlt
     cases hF : raw.funcs[g]? with
     | none => simp [Lir.enter, hget, hF]
     | some F =>
-      have hF' : (inlineProgram l raw).funcs[g]? = some (inlineFunc l F) := by rw [hget, hF]; rfl
-      have hparams : (inlineFunc l F).params = F.params := rfl
+      have hF' : (inlineCoreProgram l raw).funcs[g]? = some (inlineCoreFunc l F) := by rw [hget, hF]; rfl
+      have hparams : (inlineCoreFunc l F).params = F.params := rfl
       cases hbp : Lir.bindParams {} F.params vs with
       | none => simp [Lir.enter, hF, hF', hparams, hbp]
       | some env =>
@@ -1277,11 +1316,11 @@ private theorem enter_rel (l : Layout) (raw : Lir.Program) {g : Lir.FunId} {vs :
             exact .source hlt rfl hF hcp AgreeBelow.refl rfl
         · simp [Lir.enter, hF, hF', hparams, hbp]
   · have hge : l.sourceCount ≤ g := Nat.le_of_not_lt hlt
-    have hget := inlineProgram_get_ge l raw hge
+    have hget := inlineCoreProgram_get_ge l raw hge
     cases hF : raw.funcs[g]? with
     | none => simp [Lir.enter, hget, hF]
     | some F =>
-      have hF' : (inlineProgram l raw).funcs[g]? = some F := by rw [hget, hF]
+      have hF' : (inlineCoreProgram l raw).funcs[g]? = some F := by rw [hget, hF]
       cases hbp : Lir.bindParams {} F.params vs with
       | none => simp [Lir.enter, hF, hF', hbp]
       | some env =>
@@ -1301,7 +1340,7 @@ private theorem finish_ret_step {l : Layout} {raw : Lir.Program} {hr : ArrRuntim
         match Lir.bindParams caller.env caller.dsts vs with
         | some env' => .next { mem, ctx, stack := { caller with env := env', dsts := [] } :: rest } false
         | none => .stuck)
-    (hstep₂ : Lir.step (inlineProgram l raw) { mem, ctx, stack := fr₂ :: rest₂ } =
+    (hstep₂ : Lir.step (inlineCoreProgram l raw) { mem, ctx, stack := fr₂ :: rest₂ } =
       match rest₂ with
       | [] => .done vs mem
       | caller :: rest =>
@@ -1310,7 +1349,7 @@ private theorem finish_ret_step {l : Layout} {raw : Lir.Program} {hr : ArrRuntim
         | none => .stuck)
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
+  let inl := inlineCoreProgram l raw
   cases hrest with
   | nil =>
     exact .sameFinal (by rw [Lir.semStep, hstep₁]; exact .done) (by rw [Lir.semStep, hstep₂]; exact .done)
@@ -1369,7 +1408,7 @@ private theorem finish_ret_step {l : Layout} {raw : Lir.Program} {hr : ArrRuntim
       have hs₂ : Lir.semStep inl { mem, ctx, stack := fr₂ :: c₂ :: rs₂ } =
           .next { mem, ctx, stack := { c₂ with dsts := [] } :: rs₂ } false :=
         Lir.semStep_next.mpr (by rw [hstep₂]; simp [hdsts₂, Lir.bindParams])
-      have hF' : inl.funcs[c₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+      have hF' : inl.funcs[c₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
       have hrawRet : Lir.semStep raw { mem, ctx, stack := { wrapFr with dsts := [] } :: c₁ :: rs₁ } =
           .next { mem, ctx, stack := { c₁ with env := c₁.env.insert dst 1, dsts := [] } :: rs₁ } false :=
         Lir.semStep_next.mpr (Lir.step_ret_caller (vals := [1]) (by rw [hwFn]; exact hr.decWrap)
@@ -1404,7 +1443,7 @@ private theorem finish_ret_step {l : Layout} {raw : Lir.Program} {hr : ArrRuntim
       have hs₂ : Lir.semStep inl { mem, ctx, stack := fr₂ :: c₂ :: rs₂ } =
           .next { mem, ctx, stack := { c₂ with dsts := [] } :: rs₂ } false :=
         Lir.semStep_next.mpr (by rw [hstep₂]; simp [hdsts₂, Lir.bindParams])
-      have hF' : inl.funcs[c₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+      have hF' : inl.funcs[c₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
       have hrawRet : Lir.semStep raw { mem, ctx, stack := { wrapFr with dsts := [] } :: c₁ :: rs₁ } =
           .next { mem, ctx, stack := { c₁ with env := c₁.env.insert dst vRet, dsts := [] } :: rs₁ } false :=
         Lir.semStep_next.mpr (Lir.step_ret_caller (vals := [vRet])
@@ -1434,7 +1473,7 @@ private theorem finish_ret_step {l : Layout} {raw : Lir.Program} {hr : ArrRuntim
       have hs₂ : Lir.semStep inl { mem, ctx, stack := fr₂ :: c₂ :: rs₂ } =
           .next { mem, ctx, stack := { c₂ with env := c2Env', dsts := [] } :: rs₂ } false :=
         Lir.semStep_next.mpr (by rw [hstep₂]; simp [hdsts₂, Lir.bindParams, c2Env'])
-      have hF' : inl.funcs[c₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+      have hF' : inl.funcs[c₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
       let dFr : Lir.Frame := { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 vDrop }
       have hrawDec : Lir.semStep raw { mem, ctx, stack := { wrapFr with env := wEnv', dsts := [] } :: c₁ :: rs₁ } =
           .next { mem, ctx, stack := dFr :: { wrapFr with pos := 3, env := wEnv', dsts := [] } :: c₁ :: rs₁ } true := by
@@ -1447,7 +1486,7 @@ private theorem finish_ret_step {l : Layout} {raw : Lir.Program} {hr : ArrRuntim
         simpa [hwPos] using h
       have hs1Get : slowBlk.body[1]'(by omega) = .call [] l.decProc [.v tDrop] := by
         rw [Array.getElem?_eq_getElem (by omega)] at hslowS1; exact Option.some.inj hslowS1
-      have hDecP2 := inlineProgram_decProc l raw hr
+      have hDecP2 := inlineCoreProgram_decProc l raw hr
       have hinlDec : Lir.semStep inl { mem, ctx, stack := { c₂ with env := c2Env', dsts := [] } :: rs₂ } =
           .next { mem, ctx, stack := dFr :: { c₂ with pos := 2, env := c2Env', dsts := [] } :: rs₂ } true := by
         have h := Lir.semStep_next.mpr (Lir.step_call (mem := mem) (ctx := ctx)
@@ -1481,7 +1520,7 @@ private theorem finish_ret_step {l : Layout} {raw : Lir.Program} {hr : ArrRuntim
       have hs₂ : Lir.semStep inl { mem, ctx, stack := fr₂ :: c₂ :: rs₂ } =
           .next { mem, ctx, stack := { c₂ with env := c₂.env.insert tRes vRes, dsts := [] } :: rs₂ } false :=
         Lir.semStep_next.mpr (by rw [hstep₂]; simp [hdsts₂, Lir.bindParams])
-      have hF' : inl.funcs[c₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+      have hF' : inl.funcs[c₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
       have hrawRet : Lir.semStep raw { mem, ctx, stack := { wrapFr with env := wrapFr.env.insert 3 vRes, dsts := [] } :: c₁ :: rs₁ } =
           .next { mem, ctx, stack := { c₁ with env := c₁.env.insert dst vRes, dsts := [] } :: rs₁ } false :=
         Lir.semStep_next.mpr (Lir.step_ret_caller (vals := [vRes])
@@ -1512,7 +1551,7 @@ private theorem finish_ret_step {l : Layout} {raw : Lir.Program} {hr : ArrRuntim
       have hs₂ : Lir.semStep inl { mem, ctx, stack := fr₂ :: c₂ :: rs₂ } =
           .next { mem, ctx, stack := { c₂ with env := c₂.env.insert tmpReg v, dsts := [] } :: rs₂ } false :=
         Lir.semStep_next.mpr (by rw [hstep₂]; simp [hdsts₂, Lir.bindParams])
-      have hF' : inl.funcs[c₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+      have hF' : inl.funcs[c₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
       have hinlJmp : Lir.semStep inl { mem, ctx, stack := { c₂ with env := c₂.env.insert tmpReg v, dsts := [] } :: rs₂ } =
           .next { mem, ctx, stack := { c₂ with label := joinLbl, pos := 0, env := (c₂.env.insert tmpReg v).insert dst v, dsts := [] } :: rs₂ } false :=
         sem_jump_fwd (fr := { c₂ with env := c₂.env.insert tmpReg v, dsts := [] })
@@ -1690,8 +1729,8 @@ private theorem step_inc_site {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeF
     (hcls : classify l B.body[fr₁.pos] = some (.inc dst x))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hxLt : (x : Nat) < freshBase F :=
     Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self)
       (call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt)))
@@ -1804,8 +1843,8 @@ private theorem step_dec_site {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeF
     (hcls : classify l B.body[fr₁.pos] = some (.dec dst x))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hxLt : (x : Nat) < freshBase F :=
     Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self)
       (call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt)))
@@ -1906,7 +1945,7 @@ private theorem step_dec_site {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeF
           · have hb3b := sem_br_true_fwd (fr := { fr₂ with label := fr₂.label + 3, pos := 0, env := env2a }) (mem := mem) (ctx := ctx) (rest := rest₂)
               hF' hb3 rfl rfl (by simp [Lir.Arg.eval, env2a]; try rfl) (by simp [Lir.Arg.eval]; try rfl)
               heq0 (by simp [Lir.evalArgs]; try rfl) hb4 (by simp [Lir.bindParams]; try rfl) (by dsimp only [Lir.Label]; omega)
-            have hDecP2 := inlineProgram_decProc l raw hr
+            have hDecP2 := inlineCoreProgram_decProc l raw hr
             have hb4c : Lir.semStep inl { mem, ctx, stack := { fr₂ with label := fr₂.label + 4, pos := 0, env := env2a } :: rest₂ } =
                 .next { mem, ctx, stack := pFr0 :: { fr₂ with label := fr₂.label + 4, pos := 1, env := env2a, dsts := [] } :: rest₂ } true :=
               Lir.semStep_next.mpr (Lir.step_call (fr := { fr₂ with label := fr₂.label + 4, pos := 0, env := env2a }) (vs := [v]) hF' hb4 (by simp) rfl
@@ -2254,8 +2293,8 @@ private theorem step_alloc_site {l : Layout} {raw : Lir.Program} (hr : ArrRuntim
     (hcls : classify l B.body[fr₁.pos] = some (.alloc dst idx lay cls args))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hargsLt := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
   cases hargs₁ : Lir.evalArgs fr₁.env args with
   | none => exact .rawStuck (by unfold Lir.step; simp [hF, hcp.hB, hposLt, hstmt, hargs₁])
@@ -2304,7 +2343,7 @@ private theorem step_alloc_site {l : Layout} {raw : Lir.Program} (hr : ArrRuntim
           .next { mem := mem₂, ctx, stack := { fr₂ with label := fr₂.label + 6, pos := 1, env := envP.insert dst addr, dsts := [] } :: rest₂ } false :=
         Lir.semStep_next.mpr (Lir.step_stmt hF' hjbGet hjbPos0 hjbStmt0 rfl
           (by simp [cellAddr, Lir.Stmt.exec, addr_cell (envP.insert dst addr) ctx dst addr 0 (by simp), Lir.Arg.eval, hwH]))
-      have hst := exec_mkFieldStores (p := inl) (F := inlineFunc l F) (B := jb)
+      have hst := exec_mkFieldStores (p := inl) (F := inlineCoreFunc l F) (B := jb)
         (fn := fr₂.fn) (lbl := fr₂.label + 6) (dst := dst) (addr := addr) (ctx := ctx)
         (rest := rest₂) (env := envP.insert dst addr)
         hF' hjbGet (by simp) (pre := [.store .w64 (cellAddr dst) (.imm hdr)]) (post := postJ)
@@ -2454,8 +2493,8 @@ private theorem step_arrEmpty_site {l : Layout} {raw : Lir.Program} (hr : ArrRun
     (hcls : classify l B.body[fr₁.pos] = some (.arrEmpty dst cap))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hcapLt : argMax cap 0 < freshBase F := by
     have hargs := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
     cases cap with
@@ -2501,8 +2540,8 @@ private theorem step_arrSize_site {l : Layout} {raw : Lir.Program} (hr : ArrRunt
     (hcls : classify l B.body[fr₁.pos] = some (.arrSize dst arr))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have harrLt : (arr : Nat) < freshBase F :=
     Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self)
       (call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt)))
@@ -2615,8 +2654,8 @@ private theorem step_arrGet_site {l : Layout} {raw : Lir.Program} (hr : ArrRunti
     (hcls : classify l B.body[fr₁.pos] = some (.arrGet dst arr idx k))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hargsLt := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
   have harrLt : (arr : Nat) < freshBase F := Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self) hargsLt
   have hidxLt : argMax idx 0 < freshBase F := by
@@ -2634,7 +2673,7 @@ private theorem step_arrGet_site {l : Layout} {raw : Lir.Program} (hr : ArrRunti
       obtain ⟨baseTmp, params, acc, hTmpGe, hInPos, hpre, ⟨jb, tail, hjbGet, hjbParams, hjbBody⟩, hcpNext⟩ :=
         hcp.stmt_split hposLt hcls
       simp only [stepSingle, hcls, siteExtra] at hpre hjbGet hjbParams hjbBody hcpNext
-      have hb0 : (inlineFunc l F).blocks[fr₂.label]? = some {
+      have hb0 : (inlineCoreFunc l F).blocks[fr₂.label]? = some {
           params, body := (idxStmtFor k baseTmp idx :: acc).reverse.toArray,
           term := .br .tnz .w64 (.v arr) (.imm 1) ⟨fr₂.label + 2, []⟩ ⟨fr₂.label + 1, []⟩, cold := B.cold } := by
         simpa [idxStmtFor] using hpre 0 (by decide)
@@ -2824,8 +2863,8 @@ private theorem step_arrSet_boxed {l : Layout} {raw : Lir.Program} (hr : ArrRunt
     (hcls : classify l B.body[fr₁.pos] = some (.arrSet dst arr idx val .boxed))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hargsLt := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
   have harrLt : (arr : Nat) < freshBase F := Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self) hargsLt
   have hidxLt : argMax idx 0 < freshBase F := by
@@ -3004,7 +3043,7 @@ private theorem step_arrSet_boxed {l : Layout} {raw : Lir.Program} (hr : ArrRunt
                   have hi2b := sem_br_true_fwd (fr := { fr₂ with label := fr₂.label + 2, pos := 1, env := e3 }) (mem := mem) (ctx := ctx) (rest := rest₂)
                     hF' hb2 (by simp) rfl (by simp [Lir.Arg.eval, e3]; try rfl) (by simp [Lir.Arg.eval]; try rfl)
                     hne0 (by simp [Lir.evalArgs]; try rfl) hbSlow (by simp [Lir.bindParams]; try rfl) (by dsimp only [Lir.Label]; omega)
-                  have hOpsSet2 := inlineProgram_opsSet l raw hr .boxed
+                  have hOpsSet2 := inlineCoreProgram_opsSet l raw hr .boxed
                   have hiSlow : Lir.semStep inl { mem, ctx, stack := { fr₂ with label := fr₂.label + 5, pos := 0, env := e3 } :: rest₂ } =
                       .next { mem, ctx, stack := sFr0 :: { fr₂ with label := fr₂.label + 5, pos := 1, env := e3, dsts := [baseTmp + 5, baseTmp + 6] } :: rest₂ } true :=
                     Lir.semStep_next.mpr (Lir.step_call (fr := { fr₂ with label := fr₂.label + 5, pos := 0, env := e3 })
@@ -3111,7 +3150,7 @@ private theorem step_arrSet_boxed {l : Layout} {raw : Lir.Program} (hr : ArrRunt
                         have hi3j := sem_br_false_fwd (fr := { fr₂ with label := fr₂.label + 3, pos := 2, env := e4 }) (mem := mem') (ctx := ctx) (rest := rest₂)
                           hF' hbStore (by simp) rfl (by simp [Lir.Arg.eval, e4]; try rfl) (by simp [Lir.Arg.eval]; try rfl)
                           hoddOldF (by simp [Lir.evalArgs]; try rfl) hbDec (by simp [Lir.bindParams]; try rfl) (by dsimp only [Lir.Label]; omega)
-                        have hDecP2 := inlineProgram_decProc l raw hr
+                        have hDecP2 := inlineCoreProgram_decProc l raw hr
                         have hiDec : Lir.semStep inl { mem := mem', ctx, stack := { fr₂ with label := fr₂.label + 4, pos := 0, env := e4 } :: rest₂ } =
                             .next { mem := mem', ctx, stack := dFr :: { fr₂ with label := fr₂.label + 4, pos := 1, env := e4, dsts := [] } :: rest₂ } true :=
                           Lir.semStep_next.mpr (Lir.step_call (fr := { fr₂ with label := fr₂.label + 4, pos := 0, env := e4 }) (vs := [vOld])
@@ -3139,9 +3178,9 @@ private theorem step_arrSet_packed {l : Layout} {raw : Lir.Program} (hr : ArrRun
     (hcls : classify l B.body[fr₁.pos] = some (.arrSet dst arr idx val (.packed pw)))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
+  let inl := inlineCoreProgram l raw
   let k : ElemKind := .packed pw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hargsLt := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
   have harrLt : (arr : Nat) < freshBase F := Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self) hargsLt
   have hidxLt : argMax idx 0 < freshBase F := by
@@ -3313,7 +3352,7 @@ private theorem step_arrSet_packed {l : Layout} {raw : Lir.Program} (hr : ArrRun
                     hF' hb2 (by simp) rfl (by simp [Lir.Arg.eval, e3]; try rfl) (by simp [Lir.Arg.eval]; try rfl)
                     hne0 (by simp [Lir.evalArgs]; try rfl) hbSlow (by simp [Lir.bindParams]; try rfl) (by dsimp only [Lir.Label]; omega)
                   have hOpsSet2 : inl.funcs[opsSetId l (.packed pw)]? = some (Ops.set (opsFnsFor l (.packed pw)) (.packed pw)) :=
-                    inlineProgram_opsSet l raw hr (.packed pw)
+                    inlineCoreProgram_opsSet l raw hr (.packed pw)
                   have hiSlow : Lir.semStep inl { mem, ctx, stack := { fr₂ with label := fr₂.label + 4, pos := 0, env := e3 } :: rest₂ } =
                       .next { mem, ctx, stack := sFr0 :: { fr₂ with label := fr₂.label + 4, pos := 1, env := e3, dsts := [baseTmp + 4] } :: rest₂ } true :=
                     Lir.semStep_next.mpr (Lir.step_call (fr := { fr₂ with label := fr₂.label + 4, pos := 0, env := e3 })
@@ -3404,8 +3443,8 @@ private theorem step_arrPush_site {l : Layout} {raw : Lir.Program} (hr : ArrRunt
     (hcls : classify l B.body[fr₁.pos] = some (.arrPush dst arr val k))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hargsLt := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
   have harrLt : (arr : Nat) < freshBase F := Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self) hargsLt
   have hvalLt : argMax val 0 < freshBase F := by
@@ -3454,7 +3493,7 @@ private theorem step_arrPush_site {l : Layout} {raw : Lir.Program} (hr : ArrRunt
           MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
         intro envS hagS htValS htoSlow
         have harrS : envS[arr]? = some vArr := by rw [← hagS arr harrLt]; exact harr₁
-        have hWP2 := inlineProgram_wrapPush l raw hr k
+        have hWP2 := inlineCoreProgram_wrapPush l raw hr k
         have hCallSlow : Lir.semStep inl { mem, ctx, stack := { fr₂ with label := fr₂.label + 4, pos := 0, env := envS } :: rest₂ } =
             .next { mem, ctx, stack := wFr0 :: { fr₂ with label := fr₂.label + 4, pos := 1, env := envS, dsts := [baseTmp + 5] } :: rest₂ } true :=
           Lir.semStep_next.mpr (Lir.step_call (fr := { fr₂ with label := fr₂.label + 4, pos := 0, env := envS })
@@ -3656,8 +3695,8 @@ private theorem step_arrPushUniq_site {l : Layout} {raw : Lir.Program} (hr : Arr
     (hcls : classify l B.body[fr₁.pos] = some (.arrPushUniq dst arr val pw))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hargsLt := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
   have harrLt : (arr : Nat) < freshBase F := Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self) hargsLt
   have hvalLt : argMax val 0 < freshBase F := by
@@ -3705,7 +3744,7 @@ private theorem step_arrPushUniq_site {l : Layout} {raw : Lir.Program} (hr : Arr
           MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
         intro envS hagS htValS htoSlow
         have harrS : envS[arr]? = some vArr := by rw [← hagS arr harrLt]; exact harr₁
-        have hWP2 := inlineProgram_wrapPushUniq l raw hr pw
+        have hWP2 := inlineCoreProgram_wrapPushUniq l raw hr pw
         have hCallSlow : Lir.semStep inl { mem, ctx, stack := { fr₂ with label := fr₂.label + 3, pos := 0, env := envS } :: rest₂ } =
             .next { mem, ctx, stack := wFr0 :: { fr₂ with label := fr₂.label + 3, pos := 1, env := envS, dsts := [baseTmp + 4] } :: rest₂ } true :=
           Lir.semStep_next.mpr (Lir.step_call (fr := { fr₂ with label := fr₂.label + 3, pos := 0, env := envS })
@@ -3872,8 +3911,8 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
     (hcls : classify l B.body[fr₁.pos] = some (.arrSetUniq dst arr idx val .boxed))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hargsLt := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
   have harrLt : (arr : Nat) < freshBase F := Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self) hargsLt
   have hidxLt : argMax idx 0 < freshBase F := by
@@ -4100,7 +4139,7 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
                     have hi2j := sem_br_false_fwd (fr := { fr₂ with label := fr₂.label + 2, pos := 2, env := e3 }) (mem := mem') (ctx := ctx) (rest := rest₂)
                       hF' hbStore (by simp) rfl (by simp [Lir.Arg.eval, e3]; try rfl) (by simp [Lir.Arg.eval]; try rfl)
                       hoddOldF (by simp [Lir.evalArgs]; try rfl) hbDec (by simp [Lir.bindParams]; try rfl) (by dsimp only [Lir.Label]; omega)
-                    have hDecP2 := inlineProgram_decProc l raw hr
+                    have hDecP2 := inlineCoreProgram_decProc l raw hr
                     have hiDec : Lir.semStep inl { mem := mem', ctx, stack := { fr₂ with label := fr₂.label + 3, pos := 0, env := e3 } :: rest₂ } =
                         .next { mem := mem', ctx, stack := dFr :: { fr₂ with label := fr₂.label + 3, pos := 1, env := e3, dsts := [] } :: rest₂ } true :=
                       Lir.semStep_next.mpr (Lir.step_call (fr := { fr₂ with label := fr₂.label + 3, pos := 0, env := e3 }) (vs := [vOld])
@@ -4127,9 +4166,9 @@ private theorem step_arrSetUniq_packed {l : Layout} {raw : Lir.Program} (hr : Ar
     (hcls : classify l B.body[fr₁.pos] = some (.arrSetUniq dst arr idx val (.packed pw)))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
+  let inl := inlineCoreProgram l raw
   let k : ElemKind := .packed pw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hargsLt := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
   have harrLt : (arr : Nat) < freshBase F := Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self) hargsLt
   have hidxLt : argMax idx 0 < freshBase F := by
@@ -4323,8 +4362,8 @@ private theorem step_arrEnsureUniq_site {l : Layout} {raw : Lir.Program} (hr : A
     (hcls : classify l B.body[fr₁.pos] = some (.arrEnsureUniq dst src k))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
-  let inl := inlineProgram l raw
-  have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  let inl := inlineCoreProgram l raw
+  have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
   have hargsLt := call_args_lt_freshBase hcp.hB (Array.mem_toList_iff.mpr (by rw [← hstmt]; exact Array.getElem_mem hposLt))
   have hsrcLt : (src : Nat) < freshBase F := Nat.lt_of_le_of_lt (mem_le_argsMax List.mem_cons_self) hargsLt
   cases hsrc₁ : fr₁.env[src]? with
@@ -4416,7 +4455,7 @@ private theorem step_arrEnsureUniq_site {l : Layout} {raw : Lir.Program} (hr : A
             hF' hb1 (by simp) rfl (by simp [Lir.Arg.eval, e1]; try rfl) (by simp [Lir.Arg.eval]; try rfl)
             heq0F (by simp [Lir.evalArgs]; try rfl) hbCold (by simp [Lir.bindParams]; try rfl)
             (by dsimp only [Lir.Label]; omega)
-          have hWE2 := inlineProgram_wrapEnsureUniq l raw hr k
+          have hWE2 := inlineCoreProgram_wrapEnsureUniq l raw hr k
           have hCallCold : Lir.semStep inl { mem, ctx, stack := { fr₂ with label := fr₂.label + 2, pos := 0, env := e1 } :: rest₂ } =
               .next { mem, ctx, stack := wFr0 :: { fr₂ with label := fr₂.label + 2, pos := 1, env := e1, dsts := [baseTmp + 1] } :: rest₂ } true :=
             Lir.semStep_next.mpr (Lir.step_call (fr := { fr₂ with label := fr₂.label + 2, pos := 0, env := e1 })
@@ -4441,8 +4480,8 @@ private theorem takeEdge_match {l : Layout} {raw : Lir.Program} {F : Lir.Func} {
     (heLt : edgeMax e 0 < freshBase F)
     (hstep₁ : Lir.step raw { mem, ctx, stack := fr₁ :: rest₁ } =
       Lir.takeEdge F { mem, ctx, stack := fr₁ :: rest₁ } fr₁ rest₁ env₁ e)
-    (hstep₂ : Lir.step (inlineProgram l raw) { mem, ctx, stack := fr₂ :: rest₂ } =
-      Lir.takeEdge (inlineFunc l F) { mem, ctx, stack := fr₂ :: rest₂ } fr₂ rest₂ env₂
+    (hstep₂ : Lir.step (inlineCoreProgram l raw) { mem, ctx, stack := fr₂ :: rest₂ } =
+      Lir.takeEdge (inlineCoreFunc l F) { mem, ctx, stack := fr₂ :: rest₂ } fr₂ rest₂ env₂
         (relabelEdge (newLabel l F) e))
     (hrest : StackRel l raw rest₁ rest₂) :
     MatchedStep l raw { mem, ctx, stack := fr₁ :: rest₁ } { mem, ctx, stack := fr₂ :: rest₂ } := by
@@ -4464,7 +4503,7 @@ private theorem takeEdge_match {l : Layout} {raw : Lir.Program} {F : Lir.Func} {
             .next { mem, ctx, stack := { fr₁ with label := e.target, pos := 0, env := env₁' } :: rest₁ }
               (decide (e.target ≤ fr₁.label)) :=
           Lir.semStep_next.mpr (by rw [hstep₁]; exact Lir.takeEdge_ok hargs hT hbp₁)
-        have hs₂ : Lir.semStep (inlineProgram l raw) { mem, ctx, stack := fr₂ :: rest₂ } =
+        have hs₂ : Lir.semStep (inlineCoreProgram l raw) { mem, ctx, stack := fr₂ :: rest₂ } =
             .next { mem, ctx, stack := { fr₂ with label := newLabel l F e.target, pos := 0, env := env₂' } :: rest₂ }
               (decide (e.target ≤ fr₁.label)) := by
           apply Lir.semStep_next.mpr; rw [hstep₂, ← hchg]
@@ -4478,7 +4517,7 @@ set_option maxHeartbeats 600000 in
 private theorem step_match {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs l raw)
     {s₁ s₂ : Lir.State} (hrel : StateRel l raw s₁ s₂) :
     MatchedStep l raw s₁ s₂ := by
-  let inl := inlineProgram l raw
+  let inl := inlineCoreProgram l raw
   obtain ⟨mem₁, ctx₁, stack₁⟩ := s₁
   obtain ⟨mem₂, ctx₂, stack₂⟩ := s₂
   obtain ⟨hmem, hctx, hstack, htop⟩ := hrel
@@ -4489,7 +4528,7 @@ private theorem step_match {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFunc
     rename_i F B wrapFr c₁ c₂ rs₁ rs₂ dst x inLbl hlt hfn hF hdsts₁ hdsts₂ hfree hfreeBlk hjoinBlk hcpNext hagree hrest'
     rcases hwrap with ⟨hwFn, hwLbl, hwPos, _⟩; rcases hfree with ⟨hfLbl, hfPos⟩
     obtain ⟨jb, hjbGet, hjbParams, hjbSz, hjbStmt⟩ := hjoinBlk
-    have hF' : inl.funcs[c₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+    have hF' : inl.funcs[c₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
     have hrawRet : Lir.semStep raw { mem := mem₁, ctx := ctx₁, stack := wrapFr :: c₁ :: rs₁ } =
         .next { mem := mem₁, ctx := ctx₁, stack := { c₁ with env := c₁.env.insert dst 1, dsts := [] } :: rs₁ } false :=
       Lir.semStep_next.mpr (Lir.step_ret_caller (p := raw) (by rw [hwFn]; exact hr.decWrap) (by rw [hwLbl]; exact decWrap_b0 l.decProc)
@@ -4508,7 +4547,7 @@ private theorem step_match {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFunc
     rename_i F B wrapFr c₁ c₂ rs₁ rs₂ dst retReg vRet decLbl joinLbl decBlk hlt hfn hF hdsts₁ hdsts₂ hdecPos hltLbl hdecBlk hdecTerm hret hjoinBlk hcpNext hagree hrest'
     rcases hwrap with ⟨wF, wB, wReg, hwFn, hwBlk, hwPos, _, hwTerm, hwReg⟩; rcases hdecPos with ⟨hdLbl, hdPos⟩
     obtain ⟨jb, hjbGet, hjbParams⟩ := hjoinBlk
-    have hF' : inl.funcs[c₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+    have hF' : inl.funcs[c₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
     have hrawRet : Lir.semStep raw { mem := mem₁, ctx := ctx₁, stack := wrapFr :: c₁ :: rs₁ } =
         .next { mem := mem₁, ctx := ctx₁, stack := { c₁ with env := c₁.env.insert dst vRet, dsts := [] } :: rs₁ } false :=
       Lir.semStep_next.mpr (Lir.step_ret_caller (p := raw) hwFn hwBlk hwPos hwTerm
@@ -4530,7 +4569,7 @@ private theorem step_match {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFunc
     have hdst0 : fr₁.dsts = [] := htop _ _ rfl
     cases hfr with
     | runtime hge =>
-      have hget := inlineProgram_get_ge l raw hge
+      have hget := inlineCoreProgram_get_ge l raw hge
       cases hF : raw.funcs[fr₁.fn]? with
       | none => exact .rawStuck (by unfold Lir.step; simp [hF])
       | some F =>
@@ -4648,7 +4687,7 @@ private theorem step_match {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFunc
     | emptySource hlt hF hnone => exact .rawStuck (by unfold Lir.step; simp [hF, hnone])
     | source hlt hfn hF hcp hagree hdsts =>
       rename_i F B
-      have hF' : inl.funcs[fr₂.fn]? = some (inlineFunc l F) := by rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+      have hF' : inl.funcs[fr₂.fn]? = some (inlineCoreFunc l F) := by rw [hfn, inlineCoreProgram_get_lt l raw hlt, hF]; rfl
       have hdst₂ : fr₂.dsts = [] := hdsts.trans hdst0
       by_cases hpos : fr₁.pos < B.body.size
       · cases hcls : classify l B.body[fr₁.pos] with
@@ -4805,13 +4844,13 @@ private theorem step_match {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFunc
             (by rw [Lir.semStep]; unfold Lir.step; simp [hF, hcp.hB, hpos, ht]; exact .trap)
             (by rw [Lir.semStep, Lir.step_trap hF' hblk hinPosEq (by rw [htermEq, ht]; try rfl)]; exact .trap)
 
-/-! ## Section 8: Forward/Backward Clocked Runs & Top-Level `inlineProgram_sim` -/
+/-! ## Section 8: Forward/Backward Clocked Runs & Top-Level `inlineCoreProgram_sim` -/
 
 private theorem forward_run {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs l raw) :
     ∀ fuel k s₁ s₂ r, StateRel l raw s₁ s₂ →
       Sem.runClocked (Lir.semStep raw) fuel k s₁ = r →
       r ≠ .timeout → r ≠ .stuck →
-      ∃ k' r₂, Sem.Reaches (Lir.semStep (inlineProgram l raw)) s₂ k' r₂ ∧ Sem.Result.Refines Eq r r₂ := by
+      ∃ k' r₂, Sem.Reaches (Lir.semStep (inlineCoreProgram l raw)) s₂ k' r₂ ∧ Sem.Result.Refines Eq r r₂ := by
   intro fuel; induction fuel using Nat.strongRecOn with
   | ind fuel ih =>
     intro k s₁ s₂ r hrel hrun hnt hns
@@ -4836,7 +4875,7 @@ private theorem forward_run {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFun
 
 private theorem backward_run {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs l raw) :
     ∀ fuel k s₁ s₂ r, StateRel l raw s₁ s₂ →
-      Sem.runClocked (Lir.semStep (inlineProgram l raw)) fuel k s₂ = r →
+      Sem.runClocked (Lir.semStep (inlineCoreProgram l raw)) fuel k s₂ = r →
       r ≠ .timeout → (∀ fail, r ≠ .resource fail) →
       ∃ r₁, r₁ ≠ .timeout ∧ Sem.Reaches (Lir.semStep raw) s₁ (k + 4 * fuel) r₁ := by
   intro fuel; induction fuel using Nat.strongRecOn with
@@ -4846,7 +4885,7 @@ private theorem backward_run {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFu
       cases fuel with
       | zero => simp [Sem.runClocked] at hrun; exact absurd hrun.symm hnt
       | succ _ => omega
-    have hr2 : Sem.Reaches (Lir.semStep (inlineProgram l raw)) s₂ k r := Sem.runClocked_sound hrun hnt
+    have hr2 : Sem.Reaches (Lir.semStep (inlineCoreProgram l raw)) s₂ k r := Sem.runClocked_sound hrun hnt
     cases step_match hr hrel with
     | rawStuck hst => exact ⟨.stuck, by simp, .final (by rw [Lir.semStep, hst]; exact .stuck)⟩
     | rawStuckWithin hc hst => exact ⟨.stuck, by simp, hst.mono (by simp) (by omega)⟩
@@ -4861,18 +4900,20 @@ private theorem backward_run {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFu
         (by cases b₁ <;> cases b₂ <;> simp at hchg hkEq ⊢ <;> omega)⟩
 
 /-- Clock scaling function for the array-inlined LIR program. -/
-def arrInlineClock (p : Lir.Program) (k : Nat) : Nat := k + 4 * Lir.fuelFor p k
+def arrInlineClock (p : Lir.Program) (k : Nat) : Nat :=
+  let k1 := k + 4 * Lir.fuelFor p k
+  k1 + 4 * Lir.fuelFor p k1
 
 /-- Entry clock map composing `Nat.succ` with `arrInlineClock`. -/
 def arrInlineEntryClock (p : Lir.Program) (k : Nat) : Nat := Nat.succ (arrInlineClock p k)
 
-/-- **Main simulation theorem for `inlineProgram l`**. -/
-theorem inlineProgram_sim {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs l raw)
+/-- **Main simulation theorem for `inlineCoreProgram l`**. -/
+theorem inlineCoreProgram_sim {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs l raw)
     (args : List Lir.Word) (mem : X86.Memory) (ctx : Lir.Word) :
-    Sem.Sim Eq (fun k => k + 4 * Lir.fuelFor (inlineProgram l raw) k)
+    Sem.Sim Eq (fun k => k + 4 * Lir.fuelFor (inlineCoreProgram l raw) k)
       (fun k => Lir.eval raw k args mem ctx)
-      (fun k => Lir.eval (inlineProgram l raw) k args mem ctx) := by
-  let inl := inlineProgram l raw
+      (fun k => Lir.eval (inlineCoreProgram l raw) k args mem ctx) := by
+  let inl := inlineCoreProgram l raw
   have hmain : inl.main = raw.main := rfl
   obtain ⟨heFwd, heNone⟩ := enter_rel l raw (g := raw.main) (vs := args)
   cases hent : Lir.enter raw raw.main args with
@@ -4911,18 +4952,18 @@ theorem inlineProgram_sim {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs
             obtain ⟨r₁, hr₁nt, hreach₁⟩ := backward_run hr (Lir.fuelFor inl k) k s₁ s₂ _ hrel hrun₂ hto hres'
             exact absurd (hreach₁.det (hk ▸ hruns₁ (k + 4 * Lir.fuelFor inl k))) hr₁nt }
 
-/-- Clock-weakened form of `inlineProgram_sim` for any upper bound `f`. -/
-theorem inlineProgram_sim_clock {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs l raw)
+/-- Clock-weakened form of `inlineCoreProgram_sim` for any upper bound `f`. -/
+theorem inlineCoreProgram_sim_clock {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs l raw)
     (args : List Lir.Word) (mem : X86.Memory) (ctx : Lir.Word)
-    {f : Nat → Nat} (hf : ∀ k, k + 4 * Lir.fuelFor (inlineProgram l raw) k ≤ f k) :
+    {f : Nat → Nat} (hf : ∀ k, k + 4 * Lir.fuelFor (inlineCoreProgram l raw) k ≤ f k) :
     Sem.Sim Eq f
       (fun k => Lir.eval raw k args mem ctx)
-      (fun k => Lir.eval (inlineProgram l raw) k args mem ctx) :=
-  let hsim := inlineProgram_sim hr args mem ctx
+      (fun k => Lir.eval (inlineCoreProgram l raw) k args mem ctx) :=
+  let hsim := inlineCoreProgram_sim hr args mem ctx
   { forward := hsim.forward
     timeout := fun k hk => by
       apply hsim.timeout k
-      by_cases h0 : Lir.eval raw (k + 4 * Lir.fuelFor (inlineProgram l raw) k) args mem ctx = .timeout
+      by_cases h0 : Lir.eval raw (k + 4 * Lir.fuelFor (inlineCoreProgram l raw) k) args mem ctx = .timeout
       · exact h0
       · have heq := Lir.eval_mono raw args mem ctx (hf k) h0
         dsimp only at heq; rw [hk] at heq; exact absurd heq.symm h0 }

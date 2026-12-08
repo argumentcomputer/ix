@@ -527,7 +527,7 @@ theorem deepArr_checked_sup_of_lookup
     {jDunsMap : Src.NatMap Own.Plain.JDun} {pairs : List (Nat × Cfg.Fun)}
     {uniqSets : ArrayUniq.ProgramUniqSets}
     (checked : checkScopedProgramDeep F bodies P borrows uniqs duns jUniqsMap jDunsMap = true)
-    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets = .ok pairs)
+    (consuming : ArrayNative.consumeAll P (Raw.trivialArrLayout F) uniqSets false = .ok pairs)
     {f : Nat} (range : f < F.size) {sourceFd : Fir.Fun} {actualFd : Cfg.Fun}
     (sourceLookup : F.fun? f = some sourceFd)
     (actualLookup : (consumed P pairs).fun? f = some actualFd) :
@@ -576,7 +576,7 @@ theorem deepArr_consumed_call_live {F : Fir.Program} {P : Program} {pairs : List
     {instr : Cfg.Instr} {tail : List Cfg.Instr}
     (head : source.rest = instr :: tail)
     {x callee : Nat} {args : List Fir.Arg}
-    (hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn instr uniqSets =
+    (hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn instr uniqSets false =
       .ok (.bind x (.fir (.call callee args))))
     {fd : Cfg.Fun} (hfd : (consumed P pairs).fun? source.fn = some fd)
     (a : Fir.Arg) (ha : a ∈ args) :
@@ -598,7 +598,7 @@ theorem deepArr_consumed_call_done {F : Fir.Program} {P : Program} {pairs : List
     {instr : Cfg.Instr} {tail : List Cfg.Instr}
     (head : source.rest = instr :: tail)
     {x callee : Nat} {args : List Fir.Arg}
-    (hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn instr uniqSets =
+    (hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn instr uniqSets false =
       .ok (.bind x (.fir (.call callee args))))
     (env' : Own.Env) :
     ∀ block, fd.blocks[source.blk]? = some block →
@@ -741,9 +741,9 @@ theorem deepArr_physical_inc
       scopedNames, vb, rc, joins⟩
   have hsrcLt : source.fn < P.base.size := arrConsumeAll_lookup_lt admission.consuming before.frame.lookup
   have hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn
-      (marker P.base.size first (.inc x 1)) uniqSets =
+      (marker P.base.size first (.inc x 1)) uniqSets false =
       .ok (.bind first (.fir (.call P.base.size [.var x, .lit (.nat 1)]))) :=
-    arrConsume_inc_tagged P (layoutOf P) (Raw.trivialArrLayout F) source.fn first x uniqSets rfl
+    arrConsume_inc_tagged P (layoutOf P) (Raw.trivialArrLayout F) source.fn first x uniqSets false rfl
   have liveOperand : ¬ Rt.Proof.Fused (arrTablesOf P pairs) function x :=
     deepArr_consumed_call_live before.frame.cursor head' hcons before.frame.lookup (.var x) (by simp) x rfl
   have notOmit : ¬ Omit (arrTablesOf P pairs) source.fn function x := by
@@ -945,9 +945,9 @@ theorem deepArr_physical_dec
       scopedNames, vb, rc, joins⟩
   have hsrcLt : source.fn < P.base.size := arrConsumeAll_lookup_lt admission.consuming before.frame.lookup
   have hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn
-      (marker P.base.size first (.dec x)) uniqSets =
+      (marker P.base.size first (.dec x)) uniqSets false =
       .ok (.bind first (.fir (.call (P.base.size + 1) [.var x]))) :=
-    arrConsume_dec_tagged P (layoutOf P) (Raw.trivialArrLayout F) source.fn first x uniqSets rfl
+    arrConsume_dec_tagged P (layoutOf P) (Raw.trivialArrLayout F) source.fn first x uniqSets false rfl
       (trivialArrLayout_staticDrop F uniqSets source.fn x)
   have liveOperand : ¬ Rt.Proof.Fused (arrTablesOf P pairs) function x :=
     deepArr_consumed_call_live before.frame.cursor head' hcons before.frame.lookup (.var x) (by simp) x rfl
@@ -1268,9 +1268,9 @@ theorem deepArr_physical_dropSlot
   have frameLookup : source.env.get? (slotBase + s) = some sv := slotSub s sv hsv
   have hsrcLt : source.fn < P.base.size := arrConsumeAll_lookup_lt admission.consuming before.frame.lookup
   have hcons : ArrayNative.consume P (layoutOf P) (Raw.trivialArrLayout F) source.fn
-      (marker P.base.size first (.dec (slotBase + s))) uniqSets =
+      (marker P.base.size first (.dec (slotBase + s))) uniqSets false =
       .ok (.bind first (.fir (.call (P.base.size + 1) [.var (slotBase + s)]))) :=
-    arrConsume_dec_tagged P (layoutOf P) (Raw.trivialArrLayout F) source.fn first (slotBase + s) uniqSets rfl
+    arrConsume_dec_tagged P (layoutOf P) (Raw.trivialArrLayout F) source.fn first (slotBase + s) uniqSets false rfl
       (trivialArrLayout_staticDrop F uniqSets source.fn (slotBase + s))
   have liveOperand : ¬ Rt.Proof.Fused (arrTablesOf P pairs) function (slotBase + s) :=
     deepArr_consumed_call_live before.frame.cursor head' hcons before.frame.lookup

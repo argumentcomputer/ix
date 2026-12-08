@@ -43,8 +43,8 @@ namespace IxCC.Cfg.Rc.ArrayInline
 open IxCC.Cfg.Rc.Native
 open IxCC.Cfg.Rc.ArrayNative
 open IxCC.Rt.Rc.Array (ElemKind)
-open IxCC.Cfg.Rc.Inline (cellAddr ctxAddr mkFieldStores argsContainVReg
-  relabelEdge relabelTerm freshBase)
+open IxCC.Cfg.Rc.Inline (cellAddr ctxAddr mkFieldStores mkShellStores mkDeadLoads mkDeadDecs
+  deadFields argsContainVReg relabelEdge relabelTerm freshBase)
 
 /-! ## Static callee decoding & site classification -/
 
@@ -556,17 +556,421 @@ def expandBlocks (l : Layout) (rel : Lir.Label → Lir.Label) :
     let (emitted, nextTmp') := expandBlock l rel cur nextTmp b
     emitted ++ expandBlocks l rel bs (cur + 1 + blockExtra l b) nextTmp'
 
-/-- Inline all RC and static-kind array fast paths in one LIR function. -/
-def inlineFunc (l : Layout) (F : Lir.Func) : Lir.Func :=
+/-- Inline all core RC and static-kind array fast paths in one LIR function. -/
+def inlineCoreFunc (l : Layout) (F : Lir.Func) : Lir.Func :=
   let rel := newLabel l F
   { F with blocks := (expandBlocks l rel F.blocks.toList 0 (freshBase F)).toArray }
 
-/-- Inline RC and static-kind array fast paths in all source functions (`f < l.sourceCount`),
+/-- Inline core RC and static-kind array fast paths in all source functions (`f < l.sourceCount`),
 leaving all runtime wrappers and procedures (`f ≥ l.sourceCount`) untouched. -/
-def inlineProgram (l : Layout) (p : Lir.Program) : Lir.Program :=
+def inlineCoreProgram (l : Layout) (p : Lir.Program) : Lir.Program :=
   { p with
     funcs := p.funcs.mapIdx fun i F =>
-      if i < l.sourceCount then inlineFunc l F else F }
+      if i < l.sourceCount then inlineCoreFunc l F else F }
+
+@[simp] theorem inlineCoreProgram_funcs_size (l : Layout) (p : Lir.Program) :
+    (inlineCoreProgram l p).funcs.size = p.funcs.size := by
+  simp [inlineCoreProgram]
+
+/-! ## Inline & Fused Constructor `reset`/`reuse` Fast Paths on the Array Route -/
+
+inductive ArrReuseSite where
+  | reset (dst x : Lir.VReg) (ctorIdx : Nat) (layout : Rt.Rc.CellLayout) (cls : Nat) (mask : UInt64)
+  | resetU (dst x : Lir.VReg) (ctorIdx : Nat) (layout : Rt.Rc.CellLayout) (cls : Nat) (mask : UInt64)
+  | reuse (dst slot : Lir.VReg) (ctorIdx : Nat) (layout : Rt.Rc.CellLayout) (cls : Nat) (args : List Lir.Arg)
+  | reuseU (dst slot : Lir.VReg) (ctorIdx : Nat) (layout : Rt.Rc.CellLayout) (cls : Nat) (args : List Lir.Arg)
+  deriving DecidableEq, Repr
+
+inductive ArrReusePair where
+  | fusedResetReuse (slot x dst : Lir.VReg) (idx1 : Nat) (lay1 : Rt.Rc.CellLayout) (mask : UInt64)
+      (idx2 : Nat) (lay2 : Rt.Rc.CellLayout) (cls : Nat) (args : List Lir.Arg)
+  | fusedResetUReuseU (slot x dst : Lir.VReg) (lay2 : Rt.Rc.CellLayout) (cls : Nat) (args : List Lir.Arg)
+  | fusedResetUReuseU1 (slot x dst : Lir.VReg) (lay1 : Rt.Rc.CellLayout) (mask : UInt64) (deadIdx : Nat)
+      (lay2 : Rt.Rc.CellLayout) (cls : Nat) (args : List Lir.Arg)
+  deriving DecidableEq, Repr
+
+/-- Classify a LIR statement in an array-route source function as a constructor `reset`/`reuse`
+wrapper call (`arrResetWrapper`, `arrResetUWrapper`, `arrReuseWrapper`, `arrReuseUWrapper`). -/
+def classifyReuse (l : Layout) (s : Lir.Stmt) : Option ArrReuseSite :=
+  match s with
+  | .call [dst] f as =>
+    if arrResetWrapper l 0 ≤ f && f < arrResetWrapper l l.ctors.length then
+      let idx := f - arrResetWrapper l 0
+      match l.ctors[idx]?, as with
+      | some c, [.v x, .imm mask] =>
+        let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+        match lay.cls? with
+        | some cls =>
+          if lay.ok && dst != x then some (.reset dst x idx lay cls mask) else none
+        | none => none
+      | _, _ => none
+    else if arrResetUWrapper l 0 ≤ f && f < arrResetUWrapper l l.ctors.length then
+      let idx := f - arrResetUWrapper l 0
+      match l.ctors[idx]?, as with
+      | some c, [.v x, .imm mask] =>
+        let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+        match lay.cls? with
+        | some cls =>
+          if lay.ok && dst != x then some (.resetU dst x idx lay cls mask) else none
+        | none => none
+      | _, _ => none
+    else if arrReuseWrapper l 0 ≤ f && f < arrReuseWrapper l l.ctors.length then
+      let idx := f - arrReuseWrapper l 0
+      match l.ctors[idx]?, as with
+      | some c, .v slot :: args =>
+        let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+        match lay.cls? with
+        | some cls =>
+          if args.length == c.arity && lay.ok && dst != slot && !argsContainVReg dst args then
+            some (.reuse dst slot idx lay cls args)
+          else none
+        | none => none
+      | _, _ => none
+    else if arrReuseUWrapper l 0 ≤ f && f < arrReuseUWrapper l l.ctors.length then
+      let idx := f - arrReuseUWrapper l 0
+      match l.ctors[idx]?, as with
+      | some c, .v slot :: args =>
+        let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+        match lay.cls? with
+        | some cls =>
+          if args.length == c.arity && lay.ok && dst != slot && !argsContainVReg dst args then
+            some (.reuseU dst slot idx lay cls args)
+          else none
+        | none => none
+      | _, _ => none
+    else none
+  | _ => none
+
+/-- Peephole classifier for adjacent `reset`+`reuse` or `resetU`+`reuseU` on the same slot with
+matching size class and `lay1.nobj ≤ lay2.nobj`. -/
+def classifyReusePair (l : Layout) (s1 s2 : Lir.Stmt) : Option ArrReusePair :=
+  match classifyReuse l s1, classifyReuse l s2 with
+  | some (.reset slot x idx1 lay1 cls1 mask), some (.reuse dst slot2 idx2 lay2 cls2 args) =>
+    if slot == slot2 && cls1 == cls2 && lay1.nobj ≤ lay2.nobj &&
+        (deadFields lay1.nobj mask).isEmpty &&
+        dst != x && slot != x && dst != slot &&
+        !argsContainVReg dst args && !argsContainVReg slot args then
+      some (.fusedResetReuse slot x dst idx1 lay1 mask idx2 lay2 cls2 args)
+    else none
+  | some (.resetU slot x _ lay1 cls1 mask), some (.reuseU dst slot2 _ lay2 cls2 args) =>
+    if slot == slot2 && cls1 == cls2 && lay1.nobj ≤ lay2.nobj &&
+        dst != x && slot != x && dst != slot &&
+        !argsContainVReg dst args && !argsContainVReg slot args then
+      match deadFields lay1.nobj mask with
+      | [] => some (.fusedResetUReuseU slot x dst lay2 cls2 args)
+      | [deadIdx] => some (.fusedResetUReuseU1 slot x dst lay1 mask deadIdx lay2 cls2 args)
+      | _ => none
+    else none
+  | _, _ => none
+
+def reuseSiteExtra : ArrReuseSite → Nat
+  | .reset .. => 4
+  | .resetU .. => 0
+  | .reuse .. => 7
+  | .reuseU .. => 0
+
+def reusePairExtra : ArrReusePair → Nat
+  | .fusedResetReuse .. => 9
+  | .fusedResetUReuseU .. => 0
+  | .fusedResetUReuseU1 .. => 2
+
+def reuseStmtExtra (l : Layout) (s : Lir.Stmt) : Nat :=
+  match classifyReuse l s with
+  | none => 0
+  | some site => reuseSiteExtra site
+
+def reuseStmtsExtra (l : Layout) : List Lir.Stmt → Nat
+  | [] => 0
+  | s1 :: s2 :: rest =>
+    match classifyReusePair l s1 s2 with
+    | some fp => reusePairExtra fp + reuseStmtsExtra l rest
+    | none => reuseStmtExtra l s1 + reuseStmtsExtra l (s2 :: rest)
+  | [s] => reuseStmtExtra l s
+
+def reuseBlockExtra (l : Layout) (b : Lir.Block) : Nat :=
+  reuseStmtsExtra l b.body.toList
+
+def reuseSiteTemps : ArrReuseSite → Nat
+  | .reset _ _ _ lay _ mask => 2 + (deadFields lay.nobj mask).length
+  | .resetU _ _ _ lay _ mask => (deadFields lay.nobj mask).length
+  | .reuse .. => 5
+  | .reuseU .. => 0
+
+def reusePairTemps : ArrReusePair → Nat
+  | .fusedResetReuse .. => 7
+  | .fusedResetUReuseU .. => 0
+  | .fusedResetUReuseU1 .. => 1
+
+def reuseStmtTemps (l : Layout) (s : Lir.Stmt) : Nat :=
+  match classifyReuse l s with
+  | none => 0
+  | some site => reuseSiteTemps site
+
+def reuseStmtsTemps (l : Layout) : List Lir.Stmt → Nat
+  | [] => 0
+  | s1 :: s2 :: rest =>
+    match classifyReusePair l s1 s2 with
+    | some fp => reusePairTemps fp + reuseStmtsTemps l rest
+    | none => reuseStmtTemps l s1 + reuseStmtsTemps l (s2 :: rest)
+  | [s] => reuseStmtTemps l s
+
+def reuseBlockTemps (l : Layout) (b : Lir.Block) : Nat :=
+  reuseStmtsTemps l b.body.toList
+
+def newReuseLabel (l : Layout) (F : Lir.Func) (i : Nat) : Nat :=
+  i + ((F.blocks.toList.map (reuseBlockExtra l)).take i).sum
+
+def stepReuseSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label)
+    (nextTmp : Lir.VReg) (params : List Lir.VReg) (acc : List Lir.Stmt) :
+    List Lir.Block × Lir.Label × Lir.VReg × List Lir.VReg × List Lir.Stmt :=
+  match classifyReuse l s with
+  | none => ([], cur, nextTmp, params, s :: acc)
+  | some (.reset dst x idx lay cls mask) =>
+    let t0 := nextTmp
+    let tRes := nextTmp + 1
+    let dead := deadFields lay.nobj mask
+    let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+    let joinLbl := cur + 4
+    let hotBody : List Lir.Stmt :=
+      mkDeadLoads x (nextTmp + 2) dead ++
+        mkShellStores x hdr lay.nobj ++
+        mkDeadDecs l.decProc (nextTmp + 2) dead
+    let b0 : Lir.Block :=
+      { params, body := acc.reverse.toArray
+        term := .br .tnz .w64 (.v x) (.imm 1) ⟨cur + 3, []⟩ ⟨cur + 1, []⟩
+        cold }
+    let b1 : Lir.Block :=
+      { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
+        term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 2, []⟩ ⟨cur + 3, []⟩
+        cold }
+    let b2 : Lir.Block :=
+      { body := hotBody.toArray
+        term := .jump ⟨joinLbl, [.v x]⟩
+        cold }
+    let b3 : Lir.Block :=
+      { body := #[.call [tRes] (arrResetWrapper l idx) [.v x, .imm mask]]
+        term := .jump ⟨joinLbl, [.v tRes]⟩
+        cold := true }
+    ([b0, b1, b2, b3], joinLbl, nextTmp + 2 + dead.length, [dst], [])
+  | some (.resetU dst x _ lay cls mask) =>
+    let dead := deadFields lay.nobj mask
+    let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+    let bodyStmts : List Lir.Stmt :=
+      mkDeadLoads x nextTmp dead ++
+        mkShellStores x hdr lay.nobj ++
+        mkDeadDecs l.decProc nextTmp dead ++
+        [.assign dst (.arg (.v x))]
+    ([], cur, nextTmp + dead.length, params, bodyStmts.reverse ++ acc)
+  | some (.reuse dst slot _ lay cls args) =>
+    let t0 := nextTmp
+    let t1 := nextTmp + 1
+    let t2 := nextTmp + 2
+    let t3 := nextTmp + 3
+    let t4 := nextTmp + 4
+    let pubLbl := cur + 7
+    let headOff := Int.ofNat (8 * cls)
+    let bytes := UInt64.ofNat (Rt.Rc.classBytes cls)
+    let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+    let b0 : Lir.Block :=
+      { params, body := acc.reverse.toArray
+        term := .br .tnz .w64 (.v slot) (.imm 1) ⟨cur + 1, []⟩ ⟨pubLbl, [.v slot]⟩
+        cold }
+    let b1 : Lir.Block :=
+      { body := #[Lir.Stmt.assign t0 (.load .w64 .zero (ctxAddr headOff))]
+        term := .br .eq .w64 (.v t0) (.imm 0) ⟨cur + 3, []⟩ ⟨cur + 2, []⟩
+        cold := true }
+    let b2 : Lir.Block :=
+      { body := #[Lir.Stmt.assign t1 (.load .w64 .zero (cellAddr t0)),
+          Lir.Stmt.store .w64 (ctxAddr headOff) (.v t1)]
+        term := .jump ⟨pubLbl, [.v t0]⟩
+        cold := true }
+    let b3 : Lir.Block :=
+      { body := #[Lir.Stmt.assign t2 (.load .w64 .zero (ctxAddr Rt.bumpOff)),
+          Lir.Stmt.assign t3 (.load .w64 .zero (ctxAddr Rt.limitOff))]
+        term := .brOvf .addC t4 (.v t2) (.imm bytes) ⟨cur + 4, []⟩ ⟨cur + 6, []⟩
+        cold := true }
+    let b4 : Lir.Block :=
+      { body := #[]
+        term := .br .ule .w64 (.v t4) (.v t3) ⟨cur + 5, []⟩ ⟨cur + 6, []⟩
+        cold := true }
+    let b5 : Lir.Block :=
+      { body := #[Lir.Stmt.store .w64 (ctxAddr Rt.bumpOff) (.v t4)]
+        term := .jump ⟨pubLbl, [.v t2]⟩
+        cold := true }
+    let b6 : Lir.Block :=
+      { body := #[]
+        term := .fail .heap
+        cold := true }
+    let pubInit : List Lir.Stmt :=
+      Lir.Stmt.store .w64 (cellAddr dst) (.imm hdr) :: mkFieldStores dst 0 args
+    ([b0, b1, b2, b3, b4, b5, b6], pubLbl, nextTmp + 5, [dst], pubInit.reverse)
+  | some (.reuseU dst slot _ lay cls args) =>
+    let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+    let bodyStmts : List Lir.Stmt :=
+      .store .w64 (cellAddr slot 0) (.imm hdr) ::
+        mkFieldStores slot 0 args ++
+        [.assign dst (.arg (.v slot))]
+    ([], cur, nextTmp, params, bodyStmts.reverse ++ acc)
+
+def stepReusePair (l : Layout) (cold : Bool) (fp : ArrReusePair) (cur : Lir.Label)
+    (nextTmp : Lir.VReg) (params : List Lir.VReg) (acc : List Lir.Stmt) :
+    List Lir.Block × Lir.Label × Lir.VReg × List Lir.VReg × List Lir.Stmt :=
+  match fp with
+  | .fusedResetUReuseU slot x dst lay2 cls args =>
+    let hdr2 := Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1
+    let fused : List Lir.Stmt :=
+      .store .w64 (cellAddr x 0) (.imm hdr2) ::
+        mkFieldStores x 0 args ++
+        [.assign slot (.arg (.v x)), .assign dst (.arg (.v x))]
+    ([], cur, nextTmp, params, fused.reverse ++ acc)
+  | .fusedResetUReuseU1 slot x dst lay1 _ deadIdx lay2 cls args =>
+    let t0 := nextTmp
+    let joinLbl := cur + 2
+    let hdr1 := Rt.Rc.dynamicHeader lay1.nobj cls lay1.tag 1
+    let hdr2 := Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1
+    let b0 : Lir.Block :=
+      { params
+        body := (Lir.Stmt.assign t0 (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1))))) :: acc).reverse.toArray
+        term := .br .tnz .w64 (.v t0) (.imm 1) ⟨joinLbl, []⟩ ⟨cur + 1, []⟩
+        cold }
+    let b1 : Lir.Block :=
+      { body := (mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v t0]]).toArray
+        term := .jump ⟨joinLbl, []⟩
+        cold := true }
+    let fused : List Lir.Stmt :=
+      .store .w64 (cellAddr x 0) (.imm hdr2) ::
+        mkFieldStores x 0 args ++
+        [.assign slot (.arg (.v x)), .assign dst (.arg (.v x))]
+    ([b0, b1], joinLbl, nextTmp + 1, [], fused.reverse)
+  | .fusedResetReuse slot x dst idx1 _ mask _ lay2 cls args =>
+    let t0 := nextTmp
+    let t1 := nextTmp + 1
+    let t2 := nextTmp + 2
+    let t3 := nextTmp + 3
+    let t4 := nextTmp + 4
+    let t5 := nextTmp + 5
+    let t6 := nextTmp + 6
+    let headOff := Int.ofNat (8 * cls)
+    let bytes := UInt64.ofNat (Rt.Rc.classBytes cls)
+    let hdr2 := Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1
+    let pubInit : List Lir.Stmt :=
+      Lir.Stmt.store .w64 (cellAddr dst) (.imm hdr2) :: mkFieldStores dst 0 args
+    let pubLbl := cur + 9
+    let b0 : Lir.Block :=
+      { params, body := acc.reverse.toArray
+        term := .br .tnz .w64 (.v x) (.imm 1) ⟨cur + 2, []⟩ ⟨cur + 1, []⟩
+        cold }
+    let b1 : Lir.Block :=
+      { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
+        term := .br .eq .w32 (.v t0) (.imm 0) ⟨pubLbl, [.v x, .v x]⟩ ⟨cur + 2, []⟩
+        cold }
+    let b2 : Lir.Block :=
+      { body := #[.call [t1] (arrResetWrapper l idx1) [.v x, .imm mask]]
+        term := .br .tnz .w64 (.v t1) (.imm 1) ⟨cur + 3, []⟩ ⟨pubLbl, [.v t1, .v t1]⟩
+        cold := true }
+    let b3 : Lir.Block :=
+      { body := #[Lir.Stmt.assign t2 (.load .w64 .zero (ctxAddr headOff))]
+        term := .br .eq .w64 (.v t2) (.imm 0) ⟨cur + 5, []⟩ ⟨cur + 4, []⟩
+        cold := true }
+    let b4 : Lir.Block :=
+      { body := #[Lir.Stmt.assign t3 (.load .w64 .zero (cellAddr t2)),
+          Lir.Stmt.store .w64 (ctxAddr headOff) (.v t3)]
+        term := .jump ⟨pubLbl, [.v t1, .v t2]⟩
+        cold := true }
+    let b5 : Lir.Block :=
+      { body := #[Lir.Stmt.assign t4 (.load .w64 .zero (ctxAddr Rt.bumpOff)),
+          Lir.Stmt.assign t5 (.load .w64 .zero (ctxAddr Rt.limitOff))]
+        term := .brOvf .addC t6 (.v t4) (.imm bytes) ⟨cur + 6, []⟩ ⟨cur + 8, []⟩
+        cold := true }
+    let b6 : Lir.Block :=
+      { body := #[]
+        term := .br .ule .w64 (.v t6) (.v t5) ⟨cur + 7, []⟩ ⟨cur + 8, []⟩
+        cold := true }
+    let b7 : Lir.Block :=
+      { body := #[Lir.Stmt.store .w64 (ctxAddr Rt.bumpOff) (.v t6)]
+        term := .jump ⟨pubLbl, [.v t1, .v t4]⟩
+        cold := true }
+    let b8 : Lir.Block :=
+      { body := #[]
+        term := .fail .heap
+        cold := true }
+    ([b0, b1, b2, b3, b4, b5, b6, b7, b8], pubLbl, nextTmp + 7, [slot, dst], pubInit.reverse)
+
+def expandReuseStmts (l : Layout) (rel : Lir.Label → Lir.Label) (term : Lir.Term) (cold : Bool)
+    (stmts : List Lir.Stmt) (cur : Lir.Label) (nextTmp : Lir.VReg) (params : List Lir.VReg)
+    (acc : List Lir.Stmt) : List Lir.Block × Lir.VReg :=
+  match stmts with
+  | [] =>
+    ([{ params, body := acc.reverse.toArray, term := relabelTerm rel term, cold }], nextTmp)
+  | s1 :: rest =>
+    match rest with
+    | s2 :: rest2 =>
+      match classifyReusePair l s1 s2 with
+      | some fp =>
+        let (pre, cur', nextTmp', params', acc') := stepReusePair l cold fp cur nextTmp params acc
+        let (tail, finalTmp) := expandReuseStmts l rel term cold rest2 cur' nextTmp' params' acc'
+        (pre ++ tail, finalTmp)
+      | none =>
+        let (pre, cur', nextTmp', params', acc') := stepReuseSingle l cold s1 cur nextTmp params acc
+        let (tail, finalTmp) := expandReuseStmts l rel term cold (s2 :: rest2) cur' nextTmp' params' acc'
+        (pre ++ tail, finalTmp)
+    | [] =>
+      let (pre, cur', nextTmp', params', acc') := stepReuseSingle l cold s1 cur nextTmp params acc
+      let (tail, finalTmp) := expandReuseStmts l rel term cold [] cur' nextTmp' params' acc'
+      (pre ++ tail, finalTmp)
+termination_by stmts.length
+
+def expandReuseBlock (l : Layout) (rel : Lir.Label → Lir.Label)
+    (cur : Lir.Label) (nextTmp : Lir.VReg) (b : Lir.Block) : List Lir.Block × Lir.VReg :=
+  expandReuseStmts l rel b.term b.cold b.body.toList cur nextTmp b.params []
+
+def expandReuseBlocks (l : Layout) (rel : Lir.Label → Lir.Label) :
+    List Lir.Block → Lir.Label → Lir.VReg → List Lir.Block
+  | [], _, _ => []
+  | b :: bs, cur, nextTmp =>
+    let (emitted, nextTmp') := expandReuseBlock l rel cur nextTmp b
+    emitted ++ expandReuseBlocks l rel bs (cur + 1 + reuseBlockExtra l b) nextTmp'
+
+/-- Inline and fuse constructor `reset`/`reuse` fast paths in one array-route LIR function. -/
+def inlineReuseFunc (l : Layout) (F : Lir.Func) : Lir.Func :=
+  let rel := newReuseLabel l F
+  { F with blocks := (expandReuseBlocks l rel F.blocks.toList 0 (freshBase F)).toArray }
+
+/-- Inline and fuse constructor `reset`/`reuse` fast paths in all source functions
+(`f < l.sourceCount`), leaving all runtime wrappers and procedures untouched. -/
+def inlineReuseProgram (l : Layout) (p : Lir.Program) : Lir.Program :=
+  { p with
+    funcs := p.funcs.mapIdx fun i F =>
+      if i < l.sourceCount then inlineReuseFunc l F else F }
+
+@[simp] theorem inlineReuseProgram_funcs_size (l : Layout) (p : Lir.Program) :
+    (inlineReuseProgram l p).funcs.size = p.funcs.size := by
+  simp [inlineReuseProgram]
+
+/-- Inline all RC, static-kind array, and fused constructor `reset`/`reuse` fast paths in one
+LIR function. -/
+def inlineFunc (l : Layout) (F : Lir.Func) : Lir.Func :=
+  inlineReuseFunc l (inlineCoreFunc l F)
+
+/-- Inline all RC, static-kind array, and fused constructor `reset`/`reuse` fast paths in all
+source functions (`f < l.sourceCount`), leaving all runtime wrappers and procedures untouched. -/
+def inlineProgram (l : Layout) (p : Lir.Program) : Lir.Program :=
+  inlineReuseProgram l (inlineCoreProgram l p)
+
+theorem inlineProgram_eq_mapIdx (l : Layout) (p : Lir.Program) :
+    inlineProgram l p =
+      { p with
+        funcs := p.funcs.mapIdx fun i F =>
+          if i < l.sourceCount then inlineFunc l F else F } := by
+  unfold inlineProgram inlineReuseProgram inlineCoreProgram inlineFunc
+  cases p with
+  | mk funcs main =>
+    congr 1
+    apply Array.ext
+    · simp
+    · intro i h1 h2
+      simp only [Array.getElem_mapIdx]
+      split <;> rfl
 
 @[simp] theorem inlineProgram_funcs_size (l : Layout) (p : Lir.Program) :
     (inlineProgram l p).funcs.size = p.funcs.size := by

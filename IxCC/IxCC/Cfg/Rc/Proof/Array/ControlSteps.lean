@@ -106,7 +106,7 @@ private theorem arrShape_args_valRepOk {F : Fir.Program} {H : Own.Heap} {address
       cases hvs' : Own.evalArgs ownedEnv as with
       | none => simp [Own.evalArgs, hv0, hvs'] at hvs
       | some vs' =>
-        simp only [Own.evalArgs, hv0, hvs', Option.bind_some, Option.some.injEq] at hvs
+        simp only [Own.evalArgs, hv0, hvs', Option.some.injEq] at hvs
         subst hvs
         have hr0 := arrShape_arg_valRepOk hshape hv0 (fun y hy => hav y (hy ▸ List.mem_cons_self))
         have hrep0 := flowOkRep_sound_rep hparts.allBoxedOk
@@ -129,7 +129,7 @@ private theorem arrShape_args_valOk {F : Fir.Program} {f : Nat} {sourceEnv : Fir
       cases hws' : Fir.evalArgs sourceEnv as with
       | none => simp [Fir.evalArgs, hw0, hws'] at hws
       | some ws' =>
-        simp only [Fir.evalArgs, hw0, hws', Option.bind_some, Option.some.injEq] at hws
+        simp only [Fir.evalArgs, hw0, hws', Option.some.injEq] at hws
         subst hws
         exact .cons (Fir.Proof.Shape.argSound henv ha hw0)
           (arrShape_args_valOk henv has hws')
@@ -289,7 +289,8 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
           (∀ y, Γb.avail y = true → y ∈ ef.params ∨ Γb.isImm y = true ∨ (y ∈ lexd ∧ Γ.avail y = true)) ∧
           (∀ c, c ∈ lexd → eo.env.get? c = ρo.get? c) ∧
           (∀ c, c ∈ lexd → c ∉ ef.params) ∧
-          (∀ p, p ∈ Ctx.entryUniqueParams ef.params (jUniqs.getD j []) → Γb.isUniq p = true)) := by
+          (∀ p, p ∈ Ctx.entryUniqueParams ef.params (jUniqs.getD j []) → Γb.isUniq p = true) ∧
+          ProjNotUniq Γb) := by
   obtain ⟨lexd, captured', older, Δd, Γd, eo, resto, hlo, entry, oview, fview, tail, escope,
     tscope⟩ := st.stack.lookup st.scope hl
   have hid := Own.Plain.Fir.lookupJ_id hl
@@ -324,7 +325,7 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
           cases hrest : Own.evalArgs ρo rest with
           | none => simp [Own.evalArgs, ha, hrest] at h
           | some us' =>
-            simp only [Own.evalArgs, ha, hrest, Option.bind_some, Option.some.injEq] at h
+            simp only [Own.evalArgs, ha, hrest, Option.some.injEq] at h
             subst h
             rcases List.mem_cons.mp hm with rfl | hm'
             · cases a with
@@ -417,7 +418,8 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
     ?_, hsav, fun c hc => Own.Plain.fresh_avoids escope.1 hc,
     fun p hp => by
       simp only [Ctx.isUniq, Ctx.enterWith, Ctx.contains_foldl_insert_unit]
-      exact Or.inr (hus_eq ▸ hp)⟩
+      exact Or.inr (hus_eq ▸ hp),
+    ProjNotUniq.enterWith Γd captured ef.params us⟩
   · simp only [Ctx.avail_eq, Ctx.borrowed_eq, hbrwB, Bool.or_eq_true, decide_eq_true_eq] at hy
     rcases hy with ((hi | hp) | hb) | hpb
     · obtain ⟨v, w, hv, hw, _, _, hall⟩ := entry.imm y hi
@@ -873,7 +875,8 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
     ArrayUniq.collectProgram_sound F bodies borrows uniqs range sourceLookup bodyLookup,
     (fun _ h => nomatch h),
     ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs range sourceLookup bodyLookup⟩,
-    (fun _ h => nomatch h)⟩
+    (fun _ h => nomatch h),
+    ProjNotUniq.entryWith _ _ _, SlotsNonArr.empty⟩
   intro actualBlock actualBlockLookup
   have sameBlock : actualBlock = { block with body := body' } :=
     Option.some.inj (actualBlockLookup.symm.trans entryBlock)
@@ -884,7 +887,7 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
   simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at bodyRun
   have bodyNil : body' = [] := bodyRun.symm
   obtain ⟨x, op, alts, default, actualBody, _⟩ := Rt.Proof.fusable_some fused
-  simp only [bodyNil, List.length_cons, List.length_nil] at actualBody
+  simp only [bodyNil] at actualBody
   have lengths := congrArg List.length actualBody
   simp at lengths
 
@@ -1687,7 +1690,15 @@ theorem arr_case_result
               by rw [sameFn]; exact uniqSetsOk_of_ownCase before.uniqSetsOk.1 before.uniqSetsOk.2 chosen,
               by rw [sameFn]; exact before.joinsUniqOk,
               by rw [sameFn]; exact uniqDecsOk_of_ownCase before.uniqDecsOk chosen,
-              by rw [sameFn]; exact before.joinsDecsOk⟩
+              by rw [sameFn]; exact before.joinsDecsOk,
+              by
+                rcases hΓb with rfl | ⟨_, rfl⟩
+                · exact before.projNotUniq
+                · exact before.projNotUniq,
+              by
+                rcases hΓb with rfl | ⟨_, rfl⟩
+                · exact before.slotsNonArr
+                · exact before.slotsNonArr⟩
           have smaller : (Own.Plain.eraseCode body).size <
               (Own.Plain.eraseCode (.case x alts dflt)).size := by
             have size := firCase_size selected
@@ -1925,7 +1936,7 @@ theorem arr_jump_result
     simp only [sourceArgs, Sem.Result.bind_ok]
     by_cases length : ws.length = entry.params.length
     · obtain ⟨Δb, Γb, lexd, lexb, owned', state, typed, erased, scope, refs,
-        hΓbCases, hLexAgree, hLexFresh, hparamU⟩ := body length
+        hΓbCases, hLexAgree, hLexFresh, hparamU, hpnuJ⟩ := body length
       obtain ⟨fd, _, _, _, _, _, _, _, fdLookup, sourceRange, _⟩ := before.layout
       have programSize : P.base.size = F.size :=
         generate_size (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
@@ -2049,7 +2060,7 @@ theorem arr_jump_result
             by rw [erased]; exact scope, running, fused,
             fun hno => by rw [erased]; exact (lookupJ_hasToList (before.joinsNoToList hno) found).1,
             fun hno => (lookupJ_hasToList (before.joinsNoToList hno) found).2,
-            huokJ, huniqSetsJ, hjoinsUniqJ, hdecsJ, hjoinsDecsJ⟩
+            huokJ, huniqSetsJ, hjoinsUniqJ, hdecsJ, hjoinsDecsJ, hpnuJ, SlotsNonArr.empty⟩
         have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ [])
             context base bump limit regionBytes slots lists :=
           ⟨by simpa only [List.append_nil] using (by rw [← holdRoots_sameRefs refs]; simpa using heap.ready),
@@ -2244,7 +2255,8 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
       ArrayUniq.collectProgram_sound F bodies borrows uniqs range sourceLookup bodyLookup,
       (fun _ h => nomatch h),
       ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs range sourceLookup bodyLookup⟩,
-      (fun _ h => nomatch h)⟩
+      (fun _ h => nomatch h),
+      ProjNotUniq.entryWith _ _ _, SlotsNonArr.empty⟩
     intro consumedTarget foundTarget
     rw [foundTarget] at actualEntryLookup; cases actualEntryLookup
     intro init condition left right fused empty
@@ -2545,7 +2557,7 @@ theorem arr_call_result
     rw [hpwCallee]
     exact arrShape_wantsFit_params hparts calleeLookup hpsCallee hvalsOk den
   have hcons := arrConsume_user_call (P := P) (l := layoutOf P) (L := arrLayoutOf F)
-    (f := source.fn) (x := x) (args := args) (arrUniqSetsOf F bodies borrows uniqs) range
+    (f := source.fn) (x := x) (args := args) (arrUniqSetsOf F bodies borrows uniqs) true range
   obtain ⟨actual, restTail, hactEq, hrestTail, rawCursor⟩ := before.frame.cursor.next head
   rw [hcons] at hactEq; cases hactEq
   have hsrcRange : source.fn < F.size := by
@@ -2766,7 +2778,32 @@ theorem arr_call_result
                   (!Own.Plain.mapHasEnsureUnique bodies) :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
-                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
+                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+                  ((before.projNotUniq.of_weaker (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken)).of_clearBorrowedUniq.1.of_sub
+                    rfl (fun _ hz => hz) (fun _ hz => hz)).of_addUniqOwn
+                    (by
+                      rw [((before.projNotUniq.of_weaker (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken)).of_clearBorrowedUniq).2,
+                        (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).projOf]
+                      exact (projOf_none_of_fresh before.owned fresh).1),
+                  before.slotsNonArr.of_liveBack_owned before.owned returned.liveBack (fun s hs => by
+                    have hcb : ∀ (Γc : Ctx) (bs' : List Bool) (as' : List Fir.Arg),
+                        (Γc.clearBorrowedUniq bs' as').rset = Γc.rset := fun Γc bs' as' => by
+                      induction bs' generalizing Γc as' with
+                      | nil => cases as' <;> simp only [Own.Plain.Ctx.clearBorrowedUniq]
+                      | cons b bs'' ih =>
+                        cases as' with
+                        | nil => simp only [Own.Plain.Ctx.clearBorrowedUniq]
+                        | cons a as'' =>
+                          cases b with
+                          | false => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
+                          | true =>
+                            cases a with
+                            | var _ => simp only [Own.Plain.Ctx.clearBorrowedUniq]; split <;> exact ih _ _
+                            | lit _ | erased => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
+                    have hr : ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).rset = Γ.rset := by
+                      simpa [Ctx.addUniqOwn, Ctx.addOwn, Ctx.release, hcb Γ₁ bs args] using
+                        (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).rset
+                    rw [hr] at hs; exact hs)⟩
               exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
                 ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
                 (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs
@@ -2808,7 +2845,28 @@ theorem arr_call_result
                   (!Own.Plain.mapHasEnsureUnique bodies) :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
-                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
+                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+                  (before.projNotUniq.of_weaker (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken)).of_clearBorrowedUniq.1.of_sub
+                    rfl (fun _ hz => hz) (fun _ hz => hz),
+                  before.slotsNonArr.of_liveBack_owned before.owned returned.liveBack (fun s hs => by
+                    have hcb : ∀ (Γc : Ctx) (bs' : List Bool) (as' : List Fir.Arg),
+                        (Γc.clearBorrowedUniq bs' as').rset = Γc.rset := fun Γc bs' as' => by
+                      induction bs' generalizing Γc as' with
+                      | nil => cases as' <;> simp only [Own.Plain.Ctx.clearBorrowedUniq]
+                      | cons b bs'' ih =>
+                        cases as' with
+                        | nil => simp only [Own.Plain.Ctx.clearBorrowedUniq]
+                        | cons a as'' =>
+                          cases b with
+                          | false => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
+                          | true =>
+                            cases a with
+                            | var _ => simp only [Own.Plain.Ctx.clearBorrowedUniq]; split <;> exact ih _ _
+                            | lit _ | erased => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
+                    have hr : ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1).rset = Γ.rset := by
+                      simpa [Ctx.addOwn, Ctx.release, hcb Γ₁ bs args] using
+                        (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).rset
+                    rw [hr] at hs; exact hs)⟩
               exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
                 ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
                 (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs
