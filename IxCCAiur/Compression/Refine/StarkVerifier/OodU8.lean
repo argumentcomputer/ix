@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.OodArith
 import Ix.Cert.MultiStarkSource.Leaf
-import Ix.IxVM.Refinement.Deserialize
+import Aiur.Library.U8.StaticTables
 
 /-! # The byte comparison `UInt8::less_than` (`Refine.StarkVerifier`)
 
@@ -16,53 +16,20 @@ namespace Refine.StarkVerifier
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStarkSource.Aggregate (W)
-open IxVM.Refinement.Deserialize (mem_zip_map_iff)
 
 theorem find_rawSubMap :
-    IxVM.coreTables.findMap? "UInt8::raw_sub" = some IxVM.Refinement.TagN.rawSubMap := by
-  decide +kernel
+    Aiur.Library.U8.StaticTables.coreTables.findMap? "UInt8::raw_sub" =
+      some Aiur.Library.U8.StaticTables.rawSubMap :=
+  Aiur.Library.U8.StaticTables.find_rawSubMap
 
 /-- **Any successful `UInt8::raw_sub` map call** is on two bytes `a`, `b`, returns
 `((a - b) mod 256, [a < b])` and leaves the heap. -/
 theorem rawSub_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
-    (hm : mapCall IxVM.source.tables "UInt8::raw_sub" [v1, v2] h = some (w, h')) :
+    (hm : mapCall MultiStarkSource.Aggregate.source.tables "UInt8::raw_sub" [v1, v2] h = some (w, h')) :
     h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ v1 = .field (a : F) ∧ v2 = .field (b : F) ∧
       w = .tuple [.field (((a + 256 - b) % 256 : Nat) : F),
-        .field ((if a < b then 1 else 0 : Nat) : F)] := by
-  unfold mapCall at hm
-  cases looked : lookupMap IxVM.source.tables "UInt8::raw_sub" [v1, v2] with
-  | error _ => simp [looked] at hm
-  | ok row =>
-    simp only [looked, Option.some.injEq, Prod.mk.injEq] at hm
-    rcases hm with ⟨hrow, rfl⟩
-    subst hrow
-    obtain ⟨map, key, found, -, -, extracted, mem, -⟩ := Aiur.lookupMap_spec looked
-    change IxVM.coreTables.findMap? "UInt8::raw_sub" = some map at found
-    rw [find_rawSubMap, Option.some.injEq] at found
-    subst found
-    have rows : IxVM.coreTables.mapRows IxVM.Refinement.TagN.rawSubMap =
-        IxVM.pairInputsTTable.rows.zip IxVM.pairSubsTable.rows := by
-      simp only [Aiur.Program.mapRows,
-        show IxVM.Refinement.TagN.rawSubMap.input = "UInt8::pair_inputs" from rfl,
-        show IxVM.Refinement.TagN.rawSubMap.output = "UInt8::pair_subs" from rfl,
-        IxVM.find_pairInputsT, IxVM.find_pairSubs]
-    change (key, row) ∈ IxVM.coreTables.mapRows IxVM.Refinement.TagN.rawSubMap at mem
-    rw [rows] at mem
-    simp only [IxVM.pairInputsTTable, IxVM.pairSubsTable, List.map_map] at mem
-    obtain ⟨p, hp, hkr⟩ := mem_zip_map_iff.mp mem
-    rcases p with ⟨a, b⟩
-    simp only [IxVM.pairInputs, List.mem_flatMap, List.mem_map, List.mem_range,
-      Prod.mk.injEq] at hp
-    obtain ⟨a, ha, b, hb, rfl, rfl⟩ := hp
-    simp only [Function.comp, IxVM.coreRow, IxVM.coreLeaf, List.map,
-      Prod.mk.injEq] at hkr
-    rcases hkr with ⟨rfl, rfl⟩
-    have hv := Aiur.Value.toConstant_spec extracted
-    simp only [Constant.toValue, Value.mapAddress, List.map, Value.tuple.injEq,
-      List.cons.injEq, and_true] at hv
-    rcases hv with ⟨rfl, rfl⟩
-    refine ⟨rfl, a, b, ha, hb, rfl, rfl, ?_⟩
-    simp [Constant.toValue, Value.mapAddress]
+        .field ((if a < b then 1 else 0 : Nat) : F)] :=
+  Aiur.Library.U8.StaticTables.rawSub_mapCall_inv hm
 
 /-- `UInt8::raw_sub` is a map of the byte tables, not a function. -/
 theorem rawSub_none :

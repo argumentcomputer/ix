@@ -3,7 +3,6 @@ import IxCCAiur.Compression.Refine.Aggr.ShapesHash
 import IxCCAiur.Compression.Refine.Aggr.ShapesParse
 import IxCCAiur.Compression.Refine.SysDes.Claims
 import Ix.Cert.MultiStarkSource.Mmcs
-import IxVMRefinement.Claim.Decode
 
 /-! # Unconditional closure of `Refine.Aggr.EntryLeaves` (`Refine.Aggr.EntryLeavesClosed`)
 

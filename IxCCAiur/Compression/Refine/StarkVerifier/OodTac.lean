@@ -1,6 +1,5 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.OodRep
-import IxVMRefinement.Ingress.Prim
-import IxVMRefinement.Ingress.Stream
+import Aiur.Generic.Refinement.Stream
 
 /-! # Stepping through straight-line derivations (`Refine.StarkVerifier`)
 
@@ -105,11 +104,11 @@ theorem repList_load_inv {α : Type} {en : String} {R : Heap F → α → Source
         Aiur.Library.List.RepList en R h xs' tp := by
   cases hs with
   | nil cell =>
-    rw [IxVM.Refinement.Ingress.load_cell cell] at hl
+    rw [Aiur.Generic.Refinement.Stream.load_cell cell] at hl
     cases hl
     exact .inl ⟨rfl, rfl⟩
   | cons cell hx hr =>
-    rw [IxVM.Refinement.Ingress.load_cell cell] at hl
+    rw [Aiur.Generic.Refinement.Stream.load_cell cell] at hl
     cases hl
     exact .inr ⟨_, _, _, _, rfl, rfl, hx, hr⟩
 

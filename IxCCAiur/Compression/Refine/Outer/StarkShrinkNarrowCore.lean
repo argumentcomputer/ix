@@ -5,7 +5,8 @@ import Ix.Cert.MultiStarkSource.Lookup
 import Aiur.Generic.Derive.Elab
 import Aiur.Generic.Derive.Obs
 import Aiur.Generic.Refinement.Obs
-import IxVM.Derive
+import Aiur.Generic.Derive.MirrorOverrides
+import Aiur.Library.U8.StaticTables
 
 /-! # Prepared `StarkShrinkNarrow.recursionProgram`, lookup facts, and shared `Obs` names
 
@@ -130,7 +131,7 @@ private def emitNarrowWith [ToExpr MultiStark.F] (ns : Name) (program : Generic.
     mkConst (ns.str "functions"),
     mkConst ``MultiStarkSource.Recursion.enums,
     mkConst ``MultiStarkSource.Recursion.structs,
-    mkConst ``IxVM.genericTables,
+    mkConst ``Aiur.Library.U8.StaticTables.genericTables,
     mkConst ``MultiStarkSource.Recursion.maps,
     mkConst ``MultiStarkSource.Recursion.aliases,
     mkConst ``MultiStarkSource.Recursion.consts]
@@ -240,7 +241,7 @@ def narrowTarget : Derive.Target MultiStark.F where
   functionName symbol := (MultiStarkSource.Elab.functionName .anonymous symbol).toString
   mirrors := "Refine.Outer.NarrowRec.Mirrors"
   obs := "Refine.Outer.NarrowRec.Obs"
-  mirrorOverrides := IxVM.Derive.mirrorOverrides
+  mirrorOverrides := Aiur.Generic.Derive.mirrorOverrides
   mirrorPairBind := ["UInt64::mul", "Goldilocks::eg_mul"]
   obsGenerous := NarrowRecElab.narrowObsNames
 

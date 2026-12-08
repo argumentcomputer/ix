@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.Pcs.OpenRep
 import Ix.Cert.MultiStarkSource.Obs.MLib
-import IxVMRefinement.Lib.Lists
+import Aiur.Library.List.SourceSpec
 import IxVMRefinement.Lib.Words
 import Ix.Cert.MultiStarkSource.Blake3
 import Ix.Cert.MultiStarkSource.WorldTransfer
@@ -22,7 +22,7 @@ namespace Refine.Pcs
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library Aiur.Library.List
 open MultiStark (F)
 open MultiStarkSource.Aggregate (W)
-open IxVM.Refinement.Lib (rep_nil_of_load rep_cons_of_load rep_store_cons rep_store_nil
+open Aiur.Library.List.SourceSpec (rep_nil_of_load rep_cons_of_load rep_store_cons rep_store_nil
   val_sub_one sub_one_inv)
 
 /-! ## Generic lists -/

@@ -1,7 +1,7 @@
 import IxCCAiur.Compression.Refine.Aggr.ShapesRep
 
 import IxCCAiur.Compression.CompressWrapCoreSpec
-import IxVMRefinement.Core.Rep
+import Ix.Cert.IxVMBridge.Digest
 import Ix.Cert.MultiStarkSource.Blake3
 import Ix.Cert.MultiStarkSource.Lookup
 
@@ -151,17 +151,17 @@ theorem packDigest_agree :
   prepare name hn := (packDigest_fn_agree name hn).1
   closed name hn := (packDigest_fn_agree name hn).2
 
-/-- Word `k` of IxVM's packed digest of the bytes of a chaining value is that word's value. -/
+/-- Word `k` of the packed digest of the bytes of a chaining value is that word's value. -/
 theorem packDigest_cvBytes (cv : _root_.Blake3.Pure.CV) (k : Fin 8) :
-    IxVM.Refinement.packDigest (IxVM.Refinement.Core.ixAddr (_root_.Blake3.Pure.cvBytes cv)) k =
+    IxVM.Refinement.packDigest ⟨⟨(_root_.Blake3.Pure.cvBytes cv).toArray⟩⟩ k =
       ((cv[k.val]).toNat : F) := by
   unfold IxVM.Refinement.packDigest
   dsimp only
   have getD_cv : ∀ m (hm : m < 32),
-      ((IxVM.Refinement.Core.ixAddr (_root_.Blake3.Pure.cvBytes cv)).hash.data.getD m 0) =
+      ((⟨⟨(_root_.Blake3.Pure.cvBytes cv).toArray⟩⟩ : _root_.Address).hash.data.getD m 0) =
         (_root_.Blake3.Pure.cvBytes cv)[m] := by
     intro m hm
-    simp [IxVM.Refinement.Core.ixAddr, Array.getD, hm]
+    simp [Array.getD, hm]
   have hk8 : k.val < 8 := k.isLt
   rw [getD_cv _ (by omega), getD_cv _ (by omega), getD_cv _ (by omega), getD_cv _ (by omega),
     cv_word_toNat cv k.val hk8]

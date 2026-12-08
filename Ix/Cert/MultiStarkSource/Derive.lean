@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStarkSource.Source
 import Aiur.Generic.Derive.Elab
-import IxVM.Derive
+import Aiur.Generic.Derive.MirrorOverrides
 
 set_option autoImplicit false
 
@@ -21,7 +21,7 @@ from `MultiStarkSource.Aggregate.source` where the command is elaborated
 `aggregateTarget` says how the declarations name the program. It is passed to the
 derivers explicitly rather than declared an instance: the field is IxVM's, whose program
 has an instance of its own. The library functions the two programs share are written the
-same way: the mirrors IxVM writes by hand for some of them (`IxVM.Derive.mirrorOverrides`)
+same way: the hand-written library mirrors (`Aiur.Generic.Derive.mirrorOverrides`)
 are the aggregator's too, and `UInt64::mul`'s mirror sequences with `bindPair` in both, as does the aggregator's
 extension-field product `Goldilocks::eg_mul`. -/
 
@@ -39,7 +39,7 @@ def aggregateTarget : Derive.Target MultiStark.F where
   functionName symbol := (MultiStarkSource.Elab.functionName .anonymous symbol).toString
   mirrors := "MultiStarkSource.Aggregate.Mirrors"
   obs := "MultiStarkSource.Aggregate.Obs"
-  mirrorOverrides := IxVM.Derive.mirrorOverrides
+  mirrorOverrides := Aiur.Generic.Derive.mirrorOverrides
   mirrorPairBind := ["UInt64::mul", "Goldilocks::eg_mul"]
 
 /-- A part of a derivation: `(i/n)` is the `i`-th of `n`, from 1. -/

@@ -1,7 +1,7 @@
 import Aiur.Modules.Emit
 import Aiur.Modules.Frontend
 import MultiStark.Program
-import IxVM.Tables
+import Aiur.Library.U8.StaticTables
 
 set_option autoImplicit false
 
@@ -21,7 +21,8 @@ the derived helpers and hand proofs share one definition of each function.
   constant whose value is the aggregator's constant, so the two programs share their
   bodies.
 
-The static tables are those of the byte-table generator (`IxVM.genericTables`): both
+The static tables are those of the byte-table generator
+(`Aiur.Library.U8.StaticTables.genericTables`): both
 programs' only tables are the `UInt8` byte tables, and the command checks that the prepared
 program's tables are the generator's, row by row as static preparation reads them.
 Their rows are not quoted. -/
@@ -63,8 +64,8 @@ private def emit (name : Name) (type value : Lean.Expr) : CommandElabM Unit := d
   liftCoreM <| enableRealizationsForConst name
 
 /-- Emit the prepared program `program` under `ns`, its tables being
-`IxVM.genericTables`. A function equal to one of `shared` (by name) is emitted as that
-function's constant under `sharedNs`. -/
+`Aiur.Library.U8.StaticTables.genericTables`. A function equal to one of `shared` (by name) is
+emitted as that function's constant under `sharedNs`. -/
 def emitPreparedWith [ToExpr F] (ns : Name) (program : Generic.Program F)
     (shared : List (Generic.Function F)) (sharedNs : Name) : CommandElabM Unit := do
   let fieldType := mkConst ``MultiStark.F
@@ -92,7 +93,7 @@ def emitPreparedWith [ToExpr F] (ns : Name) (program : Generic.Program F)
     emit (ns.str name) type value
   let value := mkAppN (mkConst ``Generic.Program.mk) #[fieldType,
     mkConst (ns.str "functions"), mkConst (ns.str "enums"), mkConst (ns.str "structs"),
-    mkConst ``IxVM.genericTables, mkConst (ns.str "maps"), mkConst (ns.str "aliases"),
+    mkConst ``Aiur.Library.U8.StaticTables.genericTables, mkConst (ns.str "maps"), mkConst (ns.str "aliases"),
     mkConst (ns.str "consts")]
   emit (ns.str "program") (mkApp (mkConst ``Generic.Program) fieldType) value
 
@@ -120,7 +121,7 @@ def staticRows (t : Generic.Table F) : Option (List (Aiur.Constant F)) :=
 and elaborated row types, and the assembled rows `assembled` are rows that static
 preparation makes the same constants as the generator's. -/
 def checkTables (prepared assembled : List (Generic.Table F)) : Except String Unit := do
-  let gen := IxVM.genericTables
+  let gen := Aiur.Library.U8.StaticTables.genericTables
   unless prepared.length == gen.length && assembled.length == gen.length do
     throw s!"the prepared program has {prepared.length} tables, the generator {gen.length}"
   for ((p, a), g) in (prepared.zip assembled).zip gen do
