@@ -138,7 +138,7 @@ def run (args : List String) : IO UInt32 := do
       IO.println s!"{family} ({path}): {cases.size} roots, {kindName kind}, rc off"
       let mut t : Tally := {}
       for c in cases do
-        let opts : Compile.Options := { kind }
+        let opts : Compile.Options := { kind, rc := .off }
         let bytes ← IO.FS.readBinFile c.closure
         let t0 ← IO.monoMsNow
         let (_, first) ← IO.lazyPure fun _ => certifiedRun 0 bytes c.target opts

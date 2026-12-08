@@ -419,7 +419,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let vFib ← match verifyExeBytes fibBytes with
     | .ok v => pure v
     | .error e => throw (IO.userError s!"verifyExeBytes (fib): {e.render}")
-  expect a (vFib.exeKind == .plain && vFib.certLevel == .grounded)
+  expect a (vFib.exeKind == .plain && vFib.certLevel == .shaped)
     s!"fib verified exeKind/certLevel (got {repr vFib.exeKind}, {vFib.certLevel.render})"
   checkHardenedLayout a "fib_cert" fibBytes vFib.coreSize
   let vc1 ← IxCC.Cli.main ["verify-exe", fibExe.toString]
@@ -428,9 +428,9 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   if o.run then
     runChecked a "fib_cert 25" fibExe ["25"] 0 "75025\n" ""
     runChecked a "fib_cert bad arg" fibExe ["nope"] 3 "" "ixcc: an argument is not a decimal natural number\n"
-  out := out.push s!"fib_cert (plain, grounded): core {vFib.coreSize} B, total {fibBytes.size} B, {nTamper} tamper/smuggling controls refused"
+  out := out.push s!"fib_cert (plain, shaped): core {vFib.coreSize} B, total {fibBytes.size} B, {nTamper} tamper/smuggling controls refused"
 
-  -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy, default grounded)
+  -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized by default, so shaped)
   let fibRcExe := work / "fib_rc_cert"
   let c2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
     "--rc", "on", "--exe", fibRcExe.toString, "--embed-cert"]
@@ -439,16 +439,16 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let vFibRc ← match verifyExeBytes fibRcBytes with
     | .ok v => pure v
     | .error e => throw (IO.userError s!"verifyExeBytes (fib plainRc): {e.render}")
-  expect a (vFibRc.claim.policy == .plainRc && vFibRc.certLevel == .grounded)
+  expect a (vFibRc.claim.policy == .plainRc && vFibRc.certLevel == .shaped)
     s!"fib_rc_cert policy/certLevel (got {repr vFibRc.claim.policy}, {vFibRc.certLevel.render})"
   checkHardenedLayout a "fib_rc_cert" fibRcBytes vFibRc.coreSize
   let vc2 ← IxCC.Cli.main ["verify-exe", fibRcExe.toString]
-  expectEq a vc2 0 "ixcc verify-exe (fib plainRc, default grounded)"
+  expectEq a vc2 0 "ixcc verify-exe (fib plainRc, default shaped)"
   if o.run then
     runChecked a "fib_rc_cert 15" fibRcExe ["15"] 0 "610\n" ""
-  out := out.push s!"fib_rc_cert (plainRc, grounded): core {vFibRc.coreSize} B, verified"
+  out := out.push s!"fib_rc_cert (plainRc, shaped): core {vFibRc.coreSize} B, verified"
 
-  -- 3. Multi-arg `gcd` + enum `Abi.bool1` (default grounded)
+  -- 3. Multi-arg `gcd` + enum `Abi.bool1` (optimized by default, so shaped)
   let gcdExe := work / "gcd_cert"
   let c3 ← IxCC.Cli.main ["compile", s!"{fx}/gcd.ixe", "--equations", s!"{fx}/gcd.equations.json",
     "--exe", gcdExe.toString, "--embed-cert"]
@@ -458,7 +458,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     | .ok v => pure v
     | .error e => throw (IO.userError s!"verifyExeBytes (gcd): {e.render}")
   expectEq a vGcd.claim.abiArity 2 "gcd abiArity == 2"
-  expect a (vGcd.certLevel == .grounded) s!"gcd certLevel == grounded (got {vGcd.certLevel.render})"
+  expect a (vGcd.certLevel == .shaped) s!"gcd certLevel == shaped (got {vGcd.certLevel.render})"
   checkHardenedLayout a "gcd_cert" gcdBytes vGcd.coreSize
   if o.run then
     runChecked a "gcd_cert 48 18" gcdExe ["48", "18"] 0 "6\n" ""
@@ -471,9 +471,9 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let vAbi ← match verifyExeBytes abiBytes with
     | .ok v => pure v
     | .error e => throw (IO.userError s!"verifyExeBytes (Abi.bool1): {e.render}")
-  expect a (vAbi.certLevel == .grounded) s!"Abi.bool1 certLevel == grounded (got {vAbi.certLevel.render})"
+  expect a (vAbi.certLevel == .shaped) s!"Abi.bool1 certLevel == shaped (got {vAbi.certLevel.render})"
   checkHardenedLayout a "abi_bool1_cert" abiBytes vAbi.coreSize
-  out := out.push s!"gcd (2-arg) & Abi.bool1 (enum) grounded certified executables verified"
+  out := out.push s!"gcd (2-arg) & Abi.bool1 (enum) shape-certified executables verified"
 
   -- 4. `--exe --machine --shape-only --embed-cert` (`Machines.fibMain`)
   let machExe := work / "mach_fib_cert"
