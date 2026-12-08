@@ -70,6 +70,15 @@ roots = ["IxCCAiur.Examples"]
 globs = ["IxCCAiur.Examples.+"]
 leanOptions = { warningAsError = true }
 
+# Cross-TCB environment compatibility check verifying that the compiled IxVM-C
+# headline bundle and the independent IxVM-A two-run theorem import together
+# without declaration name conflicts.
+[[lean_lib]]
+name = "TogetherCompat"
+srcDir = ".."
+roots = ["Tests.Ix.TogetherCompat"]
+leanOptions = { warningAsError = true }
+
 # The driver: one root of a closure through `Recheck.runFir`, the lowering and
 # Formal Aiur's preparation to an execution package for the Rust host
 # (`crates/aiur/examples/ixcc_prove.rs`).

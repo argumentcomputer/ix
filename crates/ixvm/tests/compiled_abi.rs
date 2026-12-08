@@ -718,13 +718,49 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
   .unwrap();
   assert!(report.checked && report.certified_policy_enforced);
 
-  // Tamper: flipping inline_fuse=true or lowering fuel_erase_min fails closed.
+  // Certified --const-fold + --inline-fuse is accepted when S8-04 clock and 8x depth bounds hold.
   let mut fused_pin = pin_json.clone();
+  fused_pin["const_fold"] = serde_json::json!(true);
   fused_pin["inline_fuse"] = serde_json::json!(true);
+  let fused_report = ixvm::pin::check_pin_bytes(
+    "fused.pin.json",
+    &serde_json::to_vec(&fused_pin).unwrap(),
+    &pkg_bytes,
+    pkg_digest,
+    Some(ixvm::IXVM_ENTRY),
+  )
+  .unwrap();
+  assert!(
+    fused_report.checked
+      && fused_report.certified_policy_enforced
+      && fused_report.const_fold == Some(true)
+      && fused_report.inline_fuse == Some(true)
+  );
+
+  // Tamper: fused pin violating the 8x 2^56 depth cap or omitting inline_fuse fails closed.
+  let mut overflow_fused = fused_pin.clone();
+  overflow_fused["row_cap"] = serde_json::json!(1u64 << 39);
+  overflow_fused["inlined_fn_count"] = serde_json::json!(3394u64);
+  overflow_fused["max_expand_depth"] = serde_json::json!(5u64);
+  overflow_fused["u32_d"] = serde_json::json!(16u64);
   assert!(
     ixvm::pin::check_pin_bytes(
-      "fused.pin.json",
-      &serde_json::to_vec(&fused_pin).unwrap(),
+      "overflow-fused.pin.json",
+      &serde_json::to_vec(&overflow_fused).unwrap(),
+      &pkg_bytes,
+      pkg_digest,
+      Some(ixvm::IXVM_ENTRY),
+    )
+    .unwrap_err()
+    .contains("grouped_call_depth")
+  );
+
+  let mut missing_fused = pin_json.clone();
+  missing_fused.as_object_mut().unwrap().remove("inline_fuse");
+  assert!(
+    ixvm::pin::check_pin_bytes(
+      "missing-fused.pin.json",
+      &serde_json::to_vec(&missing_fused).unwrap(),
       &pkg_bytes,
       pkg_digest,
       Some(ixvm::IXVM_ENTRY),

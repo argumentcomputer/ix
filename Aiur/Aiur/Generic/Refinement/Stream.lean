@@ -99,18 +99,18 @@ variable {F : Type} [NatCast F]
 def byteStreamEnum : String := "${\"name\":\"Lists::Node\",\"types\":[\"field\"]}"
 
 /-- **A byte stream** (`Bytes::Stream = &Lists::Node<UInt8::U8>`) holding `bytes` in `h`. -/
-abbrev Stream (h : Heap F) (bytes : List UInt8) (ptr : SourceValue F) : Prop :=
+abbrev ByteStream (h : Heap F) (bytes : List UInt8) (ptr : SourceValue F) : Prop :=
   Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes ptr
 
-theorem Stream.mono {h h' : Heap F} (ext : Heap.Extends h h') {bytes : List UInt8}
-    {ptr : SourceValue F} (hs : Stream h bytes ptr) : Stream h' bytes ptr :=
+theorem ByteStream.mono {h h' : Heap F} (ext : Heap.Extends h h') {bytes : List UInt8}
+    {ptr : SourceValue F} (hs : ByteStream h bytes ptr) : ByteStream h' bytes ptr :=
   Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext hs
 
 theorem stream_inv {h : Heap F} {bytes : List UInt8} {ptr v : SourceValue F}
-    (hs : Stream h bytes ptr) (hl : loadValue h ptr = .ok v) :
+    (hs : ByteStream h bytes ptr) (hl : loadValue h ptr = .ok v) :
     (bytes = [] ∧ v = .construct byteStreamEnum "Nil" []) ∨
     (∃ x xs tail, bytes = x :: xs ∧ v = .construct byteStreamEnum "Cons" [.field (x.toNat : F), tail] ∧
-      Stream h xs tail) := by
+      ByteStream h xs tail) := by
   cases hs with
   | nil cell =>
     rw [load_cell cell] at hl
@@ -123,12 +123,12 @@ theorem stream_inv {h : Heap F} {bytes : List UInt8} {ptr v : SourceValue F}
     rw [headRep]
 
 theorem stream_nil_snoc (h : Heap F) :
-    Stream (h ++ [.construct byteStreamEnum "Nil" []]) [] (.ptr (.enum byteStreamEnum) h.length) :=
+    ByteStream (h ++ [.construct byteStreamEnum "Nil" []]) [] (.ptr (.enum byteStreamEnum) h.length) :=
   .nil (by simp [List.getElem?_concat_length])
 
 theorem stream_cons_snoc {h : Heap F} {x : UInt8} {xs : List UInt8} {tail : SourceValue F}
-    (hs : Stream h xs tail) :
-    Stream (h ++ [.construct byteStreamEnum "Cons" [.field (x.toNat : F), tail]]) (x :: xs)
+    (hs : ByteStream h xs tail) :
+    ByteStream (h ++ [.construct byteStreamEnum "Cons" [.field (x.toNat : F), tail]]) (x :: xs)
       (.ptr (.enum byteStreamEnum) h.length) :=
   .cons (by simp [List.getElem?_concat_length]) rfl (hs.mono (Heap.Extends.snoc h _))
 

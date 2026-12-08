@@ -676,6 +676,9 @@ inductive ModuleExclusionKind where
   /-- A reproducer Lean itself rejects, kept so that `suite`'s record is
   complete; the suite expects `firstError`. -/
   | rejectedFixture (suite : String) (firstError : String)
+  /-- A module built from a nested workspace package (e.g. `IxCCAiur`) because it
+  imports modules defined in that nested package. -/
+  | nestedPackage (pkg : String)
 
 /-- A `.lean` file under a covered directory that `check-modules` leaves out. -/
 structure ModuleExclusion where
@@ -701,7 +704,10 @@ def moduleExclusions : Array ModuleExclusion := #[
     kind := .data },
   { module := `Tests.Fixtures.toolchains.Regenerate
     reason := "the toolchain fixtures' regeneration recipe, run with `lean --run`"
-    kind := .script }]
+    kind := .script },
+  { module := `Tests.Ix.TogetherCompat
+    reason := "cross-TCB environment compatibility check importing `IxCCAiur.Compression.Refine.H3.Together`; built from `IxCCAiur` (`lake -d IxCCAiur build TogetherCompat`)"
+    kind := .nestedPackage "IxCCAiur" }]
 
 /-- The directories whose modules `check-modules` builds, with the root files.
 `IxCK/` (its own package, globbed, `lake -d IxCK build --wfail`) and

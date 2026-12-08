@@ -996,7 +996,11 @@ section AxiomAudit
 #guard_msgs in
 #print axioms Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_pq
 
-/-- info: 'Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_pq_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/--
+info: 'Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_pq_sub_one' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
 #guard_msgs in
 #print axioms Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_pq_sub_one
 

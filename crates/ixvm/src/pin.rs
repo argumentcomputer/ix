@@ -63,6 +63,7 @@ pub const CONST_FOLD_FUEL_SLACK: u128 = 1024;
 /// - Unfused (`inline_fuse == false`): `grouped + 1 <= 2^56`,
 /// - Fused (`inline_fuse == true`):
 ///   `8 * grouped + 15 * u32_d + 22 + 1 <= 2^56`,
+///
 /// where `grouped = (row_cap * inlined_fn_count) * (max_expand_depth + 1) +
 /// max_expand_depth`.
 pub fn check_grouped_call_depth_cap(

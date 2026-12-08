@@ -326,7 +326,7 @@ info: def IxVM.Refinement.byteStreamEnum : String :=
 
 /--
 info: @[reducible] def IxVM.Refinement.Digest : Type :=
-Fin 8 → IxVM.F
+Fin 8 → Aiur.Library.U32.Goldilocks.F
 -/
 #guard_msgs in
 #print IxVM.Refinement.Digest
@@ -341,7 +341,7 @@ fun a i =>
 #print IxVM.Refinement.packDigest
 
 /--
-info: def IxVM.Refinement.digestValue : IxVM.Refinement.Digest → Aiur.SourceValue IxVM.F :=
+info: def IxVM.Refinement.digestValue : IxVM.Refinement.Digest → Aiur.SourceValue Aiur.Library.U32.Goldilocks.F :=
 fun d => Aiur.Value.tuple (List.ofFn fun i => Aiur.Value.field (d i))
 -/
 #guard_msgs in

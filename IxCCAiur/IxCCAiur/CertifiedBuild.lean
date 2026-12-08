@@ -814,7 +814,7 @@ theorem checkStaticHfuel55_implies_parametric
     Nat.add_zero] at h ⊢
   obtain ⟨⟨hminFuel, hSlopeCap⟩, hSlackCap⟩ := h
   have hmul := Nat.mul_le_mul_left (2 ^ 39) hSlopeCap
-  omega
+  exact decide_eq_true (Nat.le_trans (Nat.add_le_add hmul hSlackCap) (by omega))
 
 /-- Concrete `S5-11` non-vacuity witness: on `IxVM::verify` (`inlinedFnCount = 3394`,
 `maxExpandDepth = 5`) with `blake3.hash*` slope `bindSlope = 63` (where `checkStaticHfuel55`
@@ -3962,7 +3962,7 @@ end GeneralCertifiedGate
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuelParametric_inlineFuse_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_implies_parametric' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_implies_parametric' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuel55_implies_parametric
 

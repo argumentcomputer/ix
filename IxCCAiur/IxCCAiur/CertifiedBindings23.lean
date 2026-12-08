@@ -906,7 +906,6 @@ section WorldTransport23
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-omit [DecidableEq F] in
 /-- Transport any `"Blake3::"`, `"BytesPrim::"`, or `"KernelPrim::"` `WorldHasFn` from
 `s.world` to `unfusedWorldExcept skip s.world fnsRun` whenever `skip` contains no certified
 library name (`skip.all (!isCertifiedLibQName ·) = true`). -/

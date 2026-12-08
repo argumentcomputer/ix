@@ -721,7 +721,7 @@ def certifiedIxVMLinkedBelow_of_certifiedCutoverFused
     subst hPre'
     obtain ⟨spec, hAliasSpec, hSpecEntry, _⟩ := hCut.aliasSelected
     have hLibExc := hCut.libNoProgExcept
-    rw [hAliasSpec, hSpecEntry] at hLibExc
+    simp only [hAliasSpec, hSpecEntry] at hLibExc
     exact IxCC.AiurBackend.BigNatChainBridge.bigLoweredWorld_unfusedWorldExcept
       fieldCompatible64_goldilocks hlow hTierOrig hCut.kernelPrimWorld hLibExc hNdRun hRunSub
   hBound := hBound
@@ -746,7 +746,7 @@ def certifiedIxVMLinkedBelow_of_certifiedCutoverFused
     obtain ⟨spec, hAliasSpec, hSpecEntry, _⟩ := hCut.aliasSelected
     have hLibExc := hCut.libNoProgExcept
     have hSkipIO := hCut.skipNonIxVMIO
-    rw [hAliasSpec, hSpecEntry] at hLibExc hSkipIO
+    simp only [hAliasSpec, hSpecEntry] at hLibExc hSkipIO
     exact IxCC.AiurBackend.IxVMCertChain.ixvmIOWorld_unfusedWorldExcept
       lpRun.program.functions hLibExc hSkipIO hCut.ixvmIOWorld
   hReaders := by
@@ -784,7 +784,7 @@ def certifiedIxVMLinkedBelow_of_certifiedCutoverFused
     obtain ⟨dAlias, hltAlias, evEntry⟩ :=
       IxCC.AiurBackend.IxVMCertChain.evalFnN_alias_step
         (by decide : paramsEntryParamNames.Nodup) hAlias ev
-    rw [hAliasSpec, hSpecEntry] at hDynDrv hU32Spec
+    simp only [hAliasSpec, hSpecEntry] at hDynDrv hU32Spec
     have htriv : ∀ p ∈ (IxCC.AiurBackend.ParamsEntry.paramsEntryFn
         (l.paramsDesc?.get (desc_isSome_of_cutFused hCut))
         (l.paramsEntryName?.getD (entryName 0))
@@ -794,7 +794,7 @@ def certifiedIxVMLinkedBelow_of_certifiedCutoverFused
       simp only [IxCC.AiurBackend.ParamsEntry.paramsEntryFn, List.mem_map] at hp
       obtain ⟨_, _, rfl⟩ := hp
       rfl
-    have hlen : ((List.ofFn d).map .field).length =
+    have hlen : (((List.ofFn d).map Aiur.Value.field : List (Aiur.SourceValue CompiledVerifyBridge.Fp))).length =
         (IxCC.AiurBackend.ParamsEntry.paramsEntryFn
           (l.paramsDesc?.get (desc_isSome_of_cutFused hCut))
           (l.paramsEntryName?.getD (entryName 0))

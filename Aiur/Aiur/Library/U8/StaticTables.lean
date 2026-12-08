@@ -29,7 +29,7 @@ abbrev F := Aiur.Library.U32.Goldilocks.F
 /-- The elaborated row types of the byte tables, in the generator's order:
 `UInt8::U8` is the opaque alias of `Field`, and `Parts4`, `Parts7` of
 `(Field, Field)`. -/
-def tableRowTypes : List Ty :=
+def tableRowTypes : List Generic.Ty :=
   [.tuple [.field], .field, .array .field 8, .tuple [.field, .field], .tuple [], .field,
     .tuple [.field, .field], .tuple [.field, .field], .tuple [.field, .field],
     .tuple [.field, .field], .tuple [.field, .field], .tuple [.field], .field]
@@ -70,12 +70,12 @@ def maps : List Aiur.Generic.MapDecl := [
 ]
 
 /-- A generated table cell over `F`, as a constant. -/
-def coreLeaf : Expr Nat → Aiur.Constant F
+def coreLeaf : Generic.Expr Nat → Aiur.Constant F
   | .literal x => .field (x : F)
   | _ => .tuple []
 
 /-- A generated table row over `F`, as static preparation makes it a constant. -/
-def coreRow : Expr Nat → Aiur.Constant F
+def coreRow : Generic.Expr Nat → Aiur.Constant F
   | .literal x => .field (x : F)
   | .tuple xs => .tuple (xs.map coreLeaf)
   | .array xs => .tuple (xs.map coreLeaf)
@@ -115,67 +115,67 @@ theorem u8Tables_eq : Aiur.Library.U8.tables = [
 
 def byteInputsTable : Aiur.Table F where
   name := "UInt8::" ++ "byte_inputs"
-  rowType := (Ty.tuple [.field]).toCore
+  rowType := (Generic.Ty.tuple [.field]).toCore
   rows := ((List.range 256).map fun x => .tuple [.literal x]).map coreRow
 
 def byteValuesTable : Aiur.Table F where
   name := "UInt8::" ++ "byte_values"
-  rowType := Ty.field.toCore
+  rowType := Generic.Ty.field.toCore
   rows := ((List.range 256).map fun x => .literal x).map coreRow
 
 def byteBitsTable : Aiur.Table F where
   name := "UInt8::" ++ "byte_bits"
-  rowType := (Ty.array .field 8).toCore
-  rows := ((List.range 256).map fun x => .array ((List.range 8).map fun i => .literal ((x / 2^i) % 2))).map coreRow
+  rowType := (Generic.Ty.array .field 8).toCore
+  rows := ((List.range 256).map fun x => Generic.Expr.array ((List.range 8).map fun i => .literal ((x / 2^i) % 2))).map coreRow
 
 def pairInputsTTable : Aiur.Table F where
   name := "UInt8::" ++ "pair_inputs"
-  rowType := (Ty.tuple [.field, .field]).toCore
+  rowType := (Generic.Ty.tuple [.field, .field]).toCore
   rows := (pairInputs.map fun (a,b) => .tuple [.literal a, .literal b]).map coreRow
 
 def pairUnitsTable : Aiur.Table F where
   name := "UInt8::" ++ "pair_units"
-  rowType := (Ty.tuple []).toCore
+  rowType := (Generic.Ty.tuple []).toCore
   rows := (pairInputs.map fun _ => .tuple []).map coreRow
 
 def pairXorsTable : Aiur.Table F where
   name := "UInt8::" ++ "pair_xors"
-  rowType := Ty.field.toCore
+  rowType := Generic.Ty.field.toCore
   rows := (pairInputs.map fun (a,b) => .literal (Nat.xor a b)).map coreRow
 
 def pairAddsTable : Aiur.Table F where
   name := "UInt8::" ++ "pair_adds"
-  rowType := (Ty.tuple [.field, .field]).toCore
+  rowType := (Generic.Ty.tuple [.field, .field]).toCore
   rows := (pairInputs.map fun (a,b) => .tuple [.literal ((a+b)%256), .literal ((a+b)/256)]).map coreRow
 
 def pairSubsTable : Aiur.Table F where
   name := "UInt8::" ++ "pair_subs"
-  rowType := (Ty.tuple [.field, .field]).toCore
+  rowType := (Generic.Ty.tuple [.field, .field]).toCore
   rows := (pairInputs.map fun (a,b) => .tuple [.literal ((a+256-b)%256), .literal (if a < b then 1 else 0)]).map coreRow
 
 def pairMulsTable : Aiur.Table F where
   name := "UInt8::" ++ "pair_muls"
-  rowType := (Ty.tuple [.field, .field]).toCore
+  rowType := (Generic.Ty.tuple [.field, .field]).toCore
   rows := (pairInputs.map fun (a,b) => .tuple [.literal ((a*b)%256), .literal ((a*b)/256)]).map coreRow
 
 def pairXorParts4Table : Aiur.Table F where
   name := "UInt8::" ++ "pair_xor_parts4"
-  rowType := (Ty.tuple [.field, .field]).toCore
+  rowType := (Generic.Ty.tuple [.field, .field]).toCore
   rows := (pairInputs.map fun (a,b) => .tuple [.literal (Nat.xor a b / 16), .literal ((Nat.xor a b % 16) * 16)]).map coreRow
 
 def pairXorParts7Table : Aiur.Table F where
   name := "UInt8::" ++ "pair_xor_parts7"
-  rowType := (Ty.tuple [.field, .field]).toCore
+  rowType := (Generic.Ty.tuple [.field, .field]).toCore
   rows := (pairInputs.map fun (a,b) => .tuple [.literal (Nat.xor a b / 128), .literal ((Nat.xor a b % 128) * 2)]).map coreRow
 
 def sumInputsTable : Aiur.Table F where
   name := "UInt8::" ++ "sum_inputs"
-  rowType := (Ty.tuple [.field]).toCore
+  rowType := (Generic.Ty.tuple [.field]).toCore
   rows := (sumPairs.map fun (n, _) => .tuple [.literal n]).map coreRow
 
 def sumBytesTable : Aiur.Table F where
   name := "UInt8::" ++ "sum_bytes"
-  rowType := Ty.field.toCore
+  rowType := Generic.Ty.field.toCore
   rows := (sumPairs.map fun (_, b) => .literal b).map coreRow
 
 def coreTableList : List (Aiur.Table F) :=
@@ -226,7 +226,7 @@ theorem tables_ok : ∀ table ∈ coreTables.tables, Aiur.checkTable coreTables 
   rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     apply table_ok
-    · simp [FieldsOnly, Ty.toCore, byteInputsTable, byteValuesTable, byteBitsTable,
+    · simp [FieldsOnly, Generic.Ty.toCore, byteInputsTable, byteValuesTable, byteBitsTable,
         pairInputsTTable, pairUnitsTable, pairXorsTable, pairAddsTable, pairSubsTable,
         pairMulsTable, pairXorParts4Table, pairXorParts7Table, sumInputsTable, sumBytesTable]
     · decide +kernel
@@ -236,7 +236,7 @@ theorem tables_ok : ∀ table ∈ coreTables.tables, Aiur.checkTable coreTables 
         pairXorParts4Table, pairXorParts7Table, sumInputsTable, sumBytesTable,
         List.map_map, List.mem_map, Function.comp] at member ⊢
       obtain ⟨x, -, rfl⟩ := member
-      simp [coreRow, coreLeaf, Aiur.Value.type, Aiur.Value.wellFormed, Ty.toCore, List.map_map,
+      simp [coreRow, coreLeaf, Aiur.Value.type, Aiur.Value.wellFormed, Generic.Ty.toCore, List.map_map,
         Function.comp_def]
 
 /-! ## Distinct inputs -/
