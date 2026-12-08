@@ -92,6 +92,8 @@ const POLY_VAR: u32 = 1;
 const POLY_ADD: u32 = 2;
 const POLY_SUB: u32 = 3;
 const POLY_MUL: u32 = 4;
+/// Must match `POLY_STACK` in `cuda/population.cu`.
+const POLY_STACK: usize = 256;
 
 /// The hint kind of a read of a record's advice arenas, after the word
 /// hints of [`crate::trace::DEVICE_HINTS`] (`HINT_ARENA_READ` in
@@ -265,11 +267,11 @@ fn check(status: i32, what: &str) -> Result<(), String> {
   Err(format!("{what}: CUDA error {status} ({})", message.to_string_lossy()))
 }
 
-/// The device bytes a shard may plan to hold: the device's memory minus the
-/// reserve multi-stark keeps free when it admits a phase
-/// (`MULTI_STARK_CUDA_MIN_FREE_BYTES`, by default none).
-/// Planning against the same bound multi-stark admits against keeps a
-/// planned shard from spilling.
+/// The device bytes a shard may plan to hold: the device's memory minus a
+/// safety reserve for CUDA context/driver/mempool headroom (by default
+/// [`planning::DEFAULT_CUDA_MEMORY_RESERVE_BYTES`], capped at 1/8 of total
+/// VRAM on smaller GPUs, or the explicit byte count in
+/// `MULTI_STARK_CUDA_MIN_FREE_BYTES` when set).
 pub(super) fn memory_budget(device: i32) -> Result<u64, String> {
   let (mut free, mut total) = (0usize, 0usize);
   // SAFETY: both output pointers refer to initialized, writable values.
@@ -278,15 +280,17 @@ pub(super) fn memory_budget(device: i32) -> Result<u64, String> {
     "GPU memory information",
   )?;
   let total = total as u64;
-  let reserve = match std::env::var("MULTI_STARK_CUDA_MIN_FREE_BYTES") {
-    Ok(value) => value.parse::<u64>().map_err(|e| {
+  let reserve_override = match std::env::var("MULTI_STARK_CUDA_MIN_FREE_BYTES")
+  {
+    Ok(value) => Some(value.parse::<u64>().map_err(|e| {
       format!(
         "MULTI_STARK_CUDA_MIN_FREE_BYTES must be a byte count, not {value:?}: {e}"
       )
-    })?,
-    Err(_) => 0,
+    })?),
+    Err(std::env::VarError::NotPresent) => None,
+    Err(e) => return Err(format!("MULTI_STARK_CUDA_MIN_FREE_BYTES: {e}")),
   };
-  Ok(total.saturating_sub(reserve))
+  Ok(planning::cuda_memory_budget_from_total(total, reserve_override))
 }
 
 /// Free bytes on `device`, or zero if the query fails.
@@ -1036,9 +1040,41 @@ fn arena_sites<B: WitnessField>(
   sites
 }
 
+/// Minimum evaluation-stack depth needed for `p` when commutative `Add`/`Mul`
+/// children are emitted in Sethi-Ullman order (deeper child first).
+fn polynomial_stack_need(p: &Polynomial) -> usize {
+  match p {
+    Polynomial::Const(_) | Polynomial::Var(_) => 1,
+    Polynomial::Add(xs) | Polynomial::Mul(xs) => {
+      let a = polynomial_stack_need(&xs[0]);
+      let b = polynomial_stack_need(&xs[1]);
+      if a == b { a + 1 } else { a.max(b) }
+    },
+    Polynomial::Sub(xs) => {
+      let a = polynomial_stack_need(&xs[0]);
+      let b = polynomial_stack_need(&xs[1]);
+      a.max(b + 1)
+    },
+  }
+}
+
 /// Postfix tokens of `p`, reading physical column `column(c)` for each of
-/// its columns `c`.
+/// its columns `c`. Returns `None` if `p` would overflow `POLY_STACK` on the
+/// device (`cuda/population.cu`), letting the circuit fall back to host
+/// population instead of failing at GPU runtime.
 fn polynomial(
+  p: &Polynomial,
+  constants: &mut Constants,
+  out: &mut Vec<u32>,
+  column: &impl Fn(usize) -> usize,
+) -> Option<()> {
+  if polynomial_stack_need(p) > POLY_STACK {
+    return None;
+  }
+  polynomial_emit(p, constants, out, column)
+}
+
+fn polynomial_emit(
   p: &Polynomial,
   constants: &mut Constants,
   out: &mut Vec<u32>,
@@ -1051,17 +1087,29 @@ fn polynomial(
     Polynomial::Var(c) => {
       out.extend([POLY_VAR, u32::try_from(column(*c)).ok()?]);
     },
-    Polynomial::Add(xs) | Polynomial::Sub(xs) | Polynomial::Mul(xs) => {
-      polynomial(&xs[0], constants, out, column)?;
-      polynomial(&xs[1], constants, out, column)?;
+    Polynomial::Add(xs) | Polynomial::Mul(xs) => {
+      // Sethi-Ullman order for commutative ops: evaluate the deeper child
+      // first so right-nested chains (`a + (b + (c + ...))`) stay at depth 2.
+      let (first, second) =
+        if polynomial_stack_need(&xs[1]) > polynomial_stack_need(&xs[0]) {
+          (&xs[1], &xs[0])
+        } else {
+          (&xs[0], &xs[1])
+        };
+      polynomial_emit(first, constants, out, column)?;
+      polynomial_emit(second, constants, out, column)?;
       out.extend([
         match p {
           Polynomial::Add(_) => POLY_ADD,
-          Polynomial::Sub(_) => POLY_SUB,
           _ => POLY_MUL,
         },
         0,
       ]);
+    },
+    Polynomial::Sub(xs) => {
+      polynomial_emit(&xs[0], constants, out, column)?;
+      polynomial_emit(&xs[1], constants, out, column)?;
+      out.extend([POLY_SUB, 0]);
     },
   }
   Some(())
@@ -3827,6 +3875,14 @@ pub(super) struct DeviceRecord {
   restore: RwLock<Option<RecordOrigin>>,
   /// Launch workspaces, reused by tiles and freed with the record.
   workspaces: Mutex<Vec<Workspace>>,
+  /// Dynamic-cap semaphore bounding host-fallback [`DeviceTrace::write_rows`]
+  /// concurrency across Rayon workers (for example during multi-threaded
+  /// `pinning::evaluate_generated`): GPU-interpreter circuits run exclusively
+  /// (`limit = 1`) so multi-hundred MiB interpreter workspaces never multiply
+  /// across CPU threads, while compiled CUDA trace writers (which keep slots
+  /// in registers and need only a bounded <= 64 MiB download tile) run with up
+  /// to 4 concurrent tiles scaled by free VRAM.
+  write_rows_gate: planning::WriteRowsGate,
   /// Whether multi-stark's release requests free the record.
   releasable: bool,
   /// Device bytes of the uploaded record.
@@ -3998,6 +4054,7 @@ impl DeviceRecord {
       origin: std::ptr::from_ref(record).cast(),
       restore: RwLock::new(None),
       workspaces: Mutex::new(vec![]),
+      write_rows_gate: planning::WriteRowsGate::new(),
       releasable: release_enabled(),
       bytes,
       compiled: plans.compiled.clone(),
@@ -4059,6 +4116,7 @@ impl DeviceRecord {
       origin: std::ptr::from_ref(record).cast(),
       restore: RwLock::new(None),
       workspaces: Mutex::new(vec![]),
+      write_rows_gate: planning::WriteRowsGate::new(),
       releasable: release_enabled(),
       bytes: 0,
       compiled: plans.compiled.clone(),
@@ -4290,6 +4348,12 @@ impl DeviceRecord {
     &self.ranges
   }
 
+  /// Device VRAM bytes occupied by a whole-record upload (0 for per-shard
+  /// records whose images are uploaded dynamically per shard).
+  pub(super) const fn vram_bytes(&self) -> u64 {
+    self.bytes
+  }
+
   /// The padded height of a device circuit, if `ci` is one.
   pub(super) fn height(&self, ci: usize) -> Option<usize> {
     self.image.circuits[ci].as_ref().map(|_| self.image.heights[ci])
@@ -4299,6 +4363,10 @@ impl DeviceRecord {
     self.image.circuits[ci].as_ref().map_or(0, |c| c.width as usize)
   }
 
+  fn is_compiled(&self, ci: usize) -> bool {
+    self.compiled.as_ref().is_some_and(|s| s.covers(ci))
+  }
+
   /// Whether `state` holds what a tile of `shard` reads: the whole record,
   /// or for a per-shard record that shard's image.
   fn holds(&self, state: &State, shard: Option<&Arc<ShardRows>>) -> bool {
@@ -4306,6 +4374,27 @@ impl DeviceRecord {
       && (self.advice.is_none() || state.arenas.is_some())
       && (self.sharding.is_none()
         || matches!((&state.shard, shard), (Some(a), Some(b)) if Arc::ptr_eq(a, b)))
+  }
+
+  /// Whether `state` already holds the device buffers required to serve `shard`
+  /// without allocating new device memory: either `state.resident` holds it
+  /// directly ([`Self::holds`]), or a per-shard prefetch in `state.next`
+  /// matches `shard` (with required advice arenas already resident) so
+  /// promoting `state.next` needs zero fresh allocations.
+  fn state_resident_for(
+    &self,
+    state: &State,
+    shard: Option<&Arc<ShardRows>>,
+  ) -> bool {
+    if self.holds(state, shard) {
+      return true;
+    }
+    self.sharding.is_some()
+      && (self.advice.is_none() || state.arenas.is_some())
+      && matches!(
+        (&state.next, shard),
+        (Some((next, _)), Some(rows)) if Arc::ptr_eq(next, rows)
+      )
   }
 
   /// The record on the device, uploaded again from its host copy if it was
@@ -4657,6 +4746,28 @@ impl DeviceRecord {
     }
   }
 
+  /// Drops any speculative prefetched next-shard image (`state.next`) without
+  /// evicting the currently resident shard, returning `true` if memory was
+  /// freed.
+  fn shed_prefetched(&self) -> bool {
+    if self.sharding.is_none() {
+      return false;
+    }
+    self.prefetch_epoch.fetch_add(1, Ordering::AcqRel);
+    self.join_prefetch();
+    let freed = {
+      let mut state =
+        self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+      state.next.take().is_some()
+    };
+    if freed {
+      // SAFETY: synchronizes the calling thread's per-thread stream so freed
+      // prefetch pages are immediately visible to allocations on other streams.
+      let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+    }
+    freed
+  }
+
   /// Frees the record and launch workspaces on `device`, first copying the
   /// tables to the host if no copy exists and no execution record is
   /// attached. Tiles requested later upload the record again. If the copy
@@ -4785,7 +4896,27 @@ impl DeviceRecord {
       drop(pool.swap_remove(i));
     }
     drop(pool);
-    Workspace::new(self.device, capacity)
+    match Workspace::new(self.device, capacity) {
+      Ok(workspace) => Ok(workspace),
+      Err(err) => {
+        // Reclaim any remaining idle pooled workspaces and cached mempool
+        // pages before failing a workspace allocation under tight VRAM.
+        let cleared = {
+          let mut pool = self.workspaces.lock().map_err(poisoned)?;
+          let had_any = !pool.is_empty();
+          pool.clear();
+          had_any
+        };
+        if !cleared {
+          return Err(err);
+        }
+        // SAFETY: synchronizes the calling thread's per-thread stream so
+        // dropped workspaces return pages to the pool before retrying.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+        multi_stark::cuda::release_device_memory();
+        Workspace::new(self.device, capacity)
+      },
+    }
   }
 
   /// Fills `rows` rows of circuit `ci`'s shard (`base`, `height`) from shard
@@ -5243,19 +5374,46 @@ impl TraceGenerator<Val> for DeviceTrace {
     let row_bytes = width.checked_mul(8).expect("generated row byte overflow");
     let mut chunk_rows =
       (WRITE_ROWS_TILE_BYTES / row_bytes.max(1)).max(1).min(rows);
+    let is_compiled = self.record.is_compiled(self.circuit);
     let mut run = || -> Result<(), String> {
-      // Allocate a bounded GPU download tile (<= 64 MiB), shrinking the chunk
-      // size on OOM after releasing cached device pool pages so tight-VRAM
-      // fallback never panics on a single huge temporary tile.
+      // Bound host-fallback GPU population across Rayon worker threads (such
+      // as `multi_stark::pinning::evaluate_generated`): GPU-interpreter
+      // circuits serialize strictly (`limit = 1`) so at most one interpreter
+      // scratch workspace and download tile are live at once, while compiled
+      // writers (which keep slots in registers) allow up to 4 concurrent
+      // <= 64 MiB tiles scaled by live free VRAM.
+      let free = if is_compiled { device_free(self.record.device) } else { 0 };
+      let limit = if is_compiled {
+        planning::compiled_write_rows_permits(
+          (free > 0).then_some(free),
+          WRITE_ROWS_TILE_BYTES,
+        )
+      } else {
+        1
+      };
+      let _write_rows_permit = self.record.write_rows_gate.acquire(limit);
+      // Allocate a bounded GPU download tile (<= 64 MiB), shedding any
+      // speculative prefetched shard and shrinking the chunk size on OOM so
+      // tight-VRAM fallback never panics on a temporary tile.
       let tile = loop {
         match Buffer::new(self.record.device, chunk_rows * row_bytes) {
           Ok(buf) => break buf,
-          Err(err) if chunk_rows > 1 => {
-            chunk_rows = (chunk_rows / 2).max(1);
+          Err(err) => {
+            let shed = self.record.shed_prefetched();
+            // SAFETY: synchronizes the calling thread's per-thread stream so
+            // freed blocks return to the device pool before retrying.
+            let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
             multi_stark::cuda::release_device_memory();
-            let _ = err;
+            if shed {
+              continue;
+            }
+            if chunk_rows > 1 {
+              chunk_rows = (chunk_rows / 2).max(1);
+              let _ = err;
+              continue;
+            }
+            return Err(err);
           },
-          Err(err) => return Err(err),
         }
       };
       let mut done = 0usize;
@@ -5286,6 +5444,17 @@ impl TraceGenerator<Val> for DeviceTrace {
           "GPU population download",
         )?;
         done += take;
+      }
+      drop(tile);
+      if !is_compiled
+        || (free > 0
+          && free < planning::COMPILED_WRITE_ROWS_SYNC_THRESHOLD_BYTES)
+      {
+        // Flush the calling thread's per-thread stream free immediately on the
+        // interpreter path (or under tight VRAM) so Rayon threads never strand
+        // pool pages across per-thread CUDA streams.
+        // SAFETY: synchronizes the calling thread's per-thread stream.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
       }
       Ok(())
     };
@@ -5319,7 +5488,7 @@ impl TraceGenerator<Val> for DeviceTrace {
       .state
       .read()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
-    state.resident.is_some() || state.next.is_some() || state.arenas.is_some()
+    self.record.state_resident_for(&state, self.rows.as_ref())
   }
   fn device_workspace_bytes(&self) -> usize {
     let words = if self

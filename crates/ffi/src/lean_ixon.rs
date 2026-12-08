@@ -255,6 +255,31 @@ pub extern "C" fn rs_shard_env_static(
   balance_pct: u64,
   out_path: LeanString<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
+  rs_shard_env_static_for_backend(
+    env_path,
+    requested_shards,
+    ram_gib,
+    balance_pct,
+    out_path,
+    0,
+  )
+}
+
+/// FFI: like [`rs_shard_env_static`], selecting the execution-record storage
+/// factor for `IxVM-A` (`ixvm_a != 0`) vs compiled `IxVM-C` (`ixvm_a == 0`).
+#[allow(clippy::cast_precision_loss)] // balance_pct is a small percentage
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_shard_env_static_for_backend(
+  env_path: LeanString<LeanBorrowed<'_>>,
+  requested_shards: usize,
+  ram_gib: u64,
+  balance_pct: u64,
+  out_path: LeanString<LeanBorrowed<'_>>,
+  ixvm_a: u8,
+) -> LeanIOResult<LeanOwned> {
+  let ixvm_a = ixvm_a != 0;
+  let storage_factor = ixon::shard::record_storage_factor(ixvm_a);
+  let backend_label = if ixvm_a { "ixvm-a" } else { "ixvm-c" };
   let order = match ixon::shard::shard_order_from_env() {
     Ok(order) => order,
     Err(e) => {
@@ -335,11 +360,11 @@ pub extern "C" fn rs_shard_env_static(
       u32::try_from(share.saturating_mul(10) >> 30).unwrap_or(u32::MAX);
     let share_gib = f64::from(tenths) / 10.0;
     let bytes = ixon::shard::static_env_bytes(&profile);
-    let n = ixon::shard::gpu_seed_shards(&profile, share);
+    let n =
+      ixon::shard::gpu_seed_shards_with_factor(&profile, share, storage_factor);
     eprintln!(
-      "[shard] trace-shard seed (cuda build): bytes={bytes:.4e}; round({:.0} record B/B x bytes / {share_gib:.1} GiB record share: {budget_gib} GiB budget, {cells} cells, {gpus} GPU(s), {records} records held) -> {n} shard(s) (heuristic; the record cap names any shard over its share)",
-      ixon::shard::RECORD_BYTES_PER_OWNED_BYTE
-        * ixon::shard::RECORD_STORAGE_FACTOR,
+      "[shard] trace-shard seed (cuda build, {backend_label}, factor={storage_factor:.2}): bytes={bytes:.4e}; round({:.0} record B/B x bytes / {share_gib:.1} GiB record share: {budget_gib} GiB budget, {cells} cells, {gpus} GPU(s), {records} records held) -> {n} shard(s) (heuristic; the record cap names any shard over its share)",
+      ixon::shard::RECORD_BYTES_PER_OWNED_BYTE * storage_factor,
     );
     n
   } else {
@@ -357,7 +382,8 @@ pub extern "C" fn rs_shard_env_static(
   };
   let config = ixon::shard::ShardPlanConfig::with_target_shards(num_shards)
     .with_balance(balance)
-    .with_order(order);
+    .with_order(order)
+    .with_ixvm_a(ixvm_a);
   match ixon::shard::shard_static_with_config(&profile, &config, out_opt) {
     Ok((_, report)) => {
       eprintln!("[rs_shard_static]\n{report}");

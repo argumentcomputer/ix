@@ -348,6 +348,21 @@ pub(super) fn select_retained_shards(
   (mask, selected)
 }
 
+/// Computes the VRAM budget available for co-resident Stage-1 shards in
+/// [`select_retained_shards_with_r1`]: 74% of the plannable `device_budget`,
+/// minus preprocessed `fixed_vram` tables and any pinned non-sharded
+/// `DeviceRecord` (`pinned_device_record_bytes`).
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) fn stage1_retention_vram_limit(
+  device_budget: u64,
+  fixed_vram: u128,
+  pinned_device_record_bytes: u128,
+) -> u128 {
+  (u128::from(device_budget) * 74 / 100)
+    .saturating_sub(fixed_vram)
+    .saturating_sub(pinned_device_record_bytes)
+}
+
 /// Greedily selects shards to retain across the challenge barrier while
 /// checking both Round-1 commit peaks (shards `shards-1..=0` while higher
 /// retained shards stay resident) and Round-2 co-resident peaks, without
@@ -2333,6 +2348,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     record: &Execution<B>,
     layout: &BatchLayout,
     retention: Retention,
+    pinned_device_record_bytes: u64,
   ) -> Result<(Vec<bool>, Vec<usize>, Vec<batch::ShardVramProfile>), String> {
     let shards = layout.shards.len();
     let base = self.resolve_retained_flags(shards, retention, None)?;
@@ -2356,6 +2372,19 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       None
     };
     let sharded_record = record.host_population.sharded();
+    // When `sharded_record == false`, the whole `DeviceRecord` stays resident
+    // across Round 1 and must be deducted from the total VRAM budget used by
+    // `select_retained_shards_with_r1` so Stage-1 retention never over-commits
+    // VRAM on top of a pinned `DeviceRecord`.
+    let pinned_rec: u128 = if sharded_record {
+      0
+    } else {
+      let modelled = shard_record_bytes
+        .as_ref()
+        .and_then(|v| v.first().copied())
+        .unwrap_or(0);
+      u128::from(pinned_device_record_bytes.max(modelled))
+    };
     let blowup = 1u128 << self.parameters.log_blowup;
     let shard_vram: Vec<batch::ShardVramProfile> = terms
       .shards
@@ -2367,8 +2396,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           .and_then(|v| v.get(s).copied())
           .unwrap_or(0);
         // Non-sharded `DeviceRecord` allocations are already resident before
-        // Round 1 queries `idle_free`, and sharded records are released before
-        // quotient/FRI proving (`gpu::release_enabled()`).
+        // Round 1 queries `idle_free` (and deducted via `pinned_rec` from
+        // `stage1_retention_vram_limit`), while sharded records are uploaded
+        // per shard and released before quotient/FRI proving.
         let dynamic_rec = if sharded_record { u128::from(rec) } else { 0 };
         let main_cells: u128 = shard.main.iter().map(|&(_, c)| c).sum();
         let lookup_main_cells: u128 = shard
@@ -2440,14 +2470,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         {
           let budget = gpu::memory_budget(self.device)?;
           // Keep full 4× Stage-1 co-residency strictly conservative (74% of
-          // device budget minus fixed tables) so extra retained full shards
-          // never inflate peak VRAM on 2.0B proofs, preserving headroom for
-          // evictable 1× device trace retention.
-          (u128::from(budget) * 74 / 100).saturating_sub(fixed_vram)
+          // device budget minus fixed tables and any pinned whole-record
+          // `DeviceRecord`) so extra retained full shards never over-commit
+          // VRAM on top of a pinned record or inflate peak VRAM on 2.0B proofs.
+          stage1_retention_vram_limit(budget, fixed_vram, pinned_rec)
         }
         #[cfg(not(feature = "cuda"))]
         {
-          let _ = fixed_vram;
+          let _ = (fixed_vram, pinned_rec);
           return Ok((base, vec![0], shard_vram));
         }
       },
@@ -2500,9 +2530,20 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let times = std::sync::Mutex::new(Vec::new());
     let host_ranges = std::sync::Mutex::new(RangeCounts::default());
     let final_counts = std::sync::Mutex::new(None);
-    let (retained_mask, round2_order, shard_vram) =
-      self.plan_stage1_retention(record, layout, retention)?;
-    let host_cache_bytes = batch::configured_host_trace_cache_bytes()?;
+    #[cfg(feature = "cuda")]
+    let pinned_device_record_bytes =
+      prepared.device.as_ref().map_or(0, |device| device.vram_bytes());
+    #[cfg(not(feature = "cuda"))]
+    let pinned_device_record_bytes = 0u64;
+    let (retained_mask, round2_order, shard_vram) = self
+      .plan_stage1_retention(
+        record,
+        layout,
+        retention,
+        pinned_device_record_bytes,
+      )?;
+    let host_cache_bytes =
+      batch::configured_host_trace_cache_bytes(self.host_workspace_bytes)?;
     let host_cache =
       batch::HostTraceCache::new(layout.shards.len(), host_cache_bytes);
     // A pipelined supply of one shard overlaps the proving of the previous

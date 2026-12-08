@@ -2963,13 +2963,26 @@ pub const RECORD_BYTES_PER_FRONTIER_BYTE: f64 =
 /// Records relative to the ones [`predicted_record_bytes`] was fitted on,
 /// whose executions stored query rows as 64-bit field elements, query counts
 /// and heights as `u64`s, ROM cells with 40 bytes of bookkeeping beside their
-/// words, and storage that grew by doubling, and ran the IxVM program of
-/// 2026-11-17. With `u32` pointer and enum-tag columns, `u32` counts and
-/// heights, 16-byte ROM cells and chunked storage, the four Init claims took
-/// 0.730-0.736 of those records; the IxVM program of PR 678 takes 0.33-0.46
-/// of that again (Init claims of 11.0-12.7 GiB). The factor keeps the
-/// largest of those ratios with some margin.
-pub const RECORD_STORAGE_FACTOR: f64 = 0.36;
+/// words, and storage that grew by doubling. Calibrated for Release 0.5's
+/// default certified compiled IxVM (`IxVM-C`, 22 certified bindings, shrink
+/// auto-grouped): Blackwell `Init+Std` shards measure a mean `1.60x` above
+/// `0.60` (`1.17x`, `1.62x`, `2.01x` -> effective `0.96`, rounded to `1.00`
+/// for headroom so `Init+Std` under `--max-ram 180` seeds ~9 balanced shards
+/// at ~27 GiB each without host-memory overshoot).
+pub const RECORD_STORAGE_FACTOR: f64 = 1.00;
+
+/// Execution-record storage factor for the isolated independent-TCB
+/// Aiur-authored `IxVM-A` backend (`--ixvm-a`), whose compact execution
+/// records keep `InitStd` at 2–3 balanced shards under `--max-ram 180`.
+pub const IXVM_A_RECORD_STORAGE_FACTOR: f64 = 0.36;
+
+/// Select the execution-record storage factor for the requested IxVM backend:
+/// [`IXVM_A_RECORD_STORAGE_FACTOR`] (`0.36`) for `--ixvm-a`, or
+/// [`RECORD_STORAGE_FACTOR`] (`1.00`) for default compiled `IxVM-C`.
+#[must_use]
+pub const fn record_storage_factor(ixvm_a: bool) -> f64 {
+  if ixvm_a { IXVM_A_RECORD_STORAGE_FACTOR } else { RECORD_STORAGE_FACTOR }
+}
 
 /// The predicted execution record of a claim owning `owned` serialized
 /// bytes with a frontier of `frontier` bytes. The one record model: the
@@ -3046,9 +3059,21 @@ pub fn record_share(
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 #[allow(clippy::cast_sign_loss)] // a positive ratio, rounded
 pub fn gpu_seed_shards(profile: &BlockProfile, share: usize) -> usize {
+  gpu_seed_shards_with_factor(profile, share, RECORD_STORAGE_FACTOR)
+}
+
+/// Like [`gpu_seed_shards`], using an explicit backend-calibrated
+/// `storage_factor` (see [`record_storage_factor`]).
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+#[allow(clippy::cast_sign_loss)] // a positive ratio, rounded
+pub fn gpu_seed_shards_with_factor(
+  profile: &BlockProfile,
+  share: usize,
+  storage_factor: f64,
+) -> usize {
   let predicted = predicted_record_bytes(static_env_bytes(profile) as u64, 0)
     as f64
-    * RECORD_STORAGE_FACTOR;
+    * storage_factor;
   let scaled = predicted / share.max(1) as f64;
   (scaled.round().max(1.0) as usize).min(profile.num_blocks().max(1))
 }
@@ -3470,9 +3495,13 @@ pub struct ShardPlanConfig {
   /// `None`. Resolves to `ceil(env_bytes / max_owned_bytes_per_shard)`.
   pub max_owned_bytes_per_shard: Option<u64>,
   /// Target maximum predicted record bytes per shard (after
-  /// [`RECORD_STORAGE_FACTOR`]) when `target_shards` and
-  /// `max_owned_bytes_per_shard` are `None` — uses [`gpu_seed_shards`].
+  /// `storage_factor`) when `target_shards` and
+  /// `max_owned_bytes_per_shard` are `None` — uses
+  /// [`gpu_seed_shards_with_factor`].
   pub max_record_bytes_per_shard: Option<u64>,
+  /// Execution-record storage factor for the target IxVM backend (defaults to
+  /// [`RECORD_STORAGE_FACTOR`]; use [`record_storage_factor`] for `--ixvm-a`).
+  pub storage_factor: f64,
   /// Recursive-bisection balance tolerance `epsilon` (default `0.05`).
   pub balance: f64,
   /// Whether to run the [`rebalance_static`] post-pass (default `true`).
@@ -3487,6 +3516,7 @@ impl Default for ShardPlanConfig {
       target_shards: None,
       max_owned_bytes_per_shard: None,
       max_record_bytes_per_shard: None,
+      storage_factor: RECORD_STORAGE_FACTOR,
       balance: 0.05,
       rebalance: true,
       order: ShardOrder::Bisection,
@@ -3542,6 +3572,14 @@ impl ShardPlanConfig {
     self
   }
 
+  /// Select the backend-calibrated execution-record storage factor
+  /// (`--ixvm-a` vs compiled `IxVM-C`).
+  #[must_use]
+  pub fn with_ixvm_a(mut self, ixvm_a: bool) -> Self {
+    self.storage_factor = record_storage_factor(ixvm_a);
+    self
+  }
+
   /// Resolve the concrete shard count for `profile`, bounded to
   /// `1..=profile.num_blocks().max(1)`.
   #[must_use]
@@ -3554,7 +3592,7 @@ impl ShardPlanConfig {
       (env_bytes / max_owned.max(1) as f64).ceil().max(1.0) as usize
     } else if let Some(max_record) = self.max_record_bytes_per_shard {
       let share = usize::try_from(max_record.max(1)).unwrap_or(usize::MAX);
-      gpu_seed_shards(profile, share)
+      gpu_seed_shards_with_factor(profile, share, self.storage_factor)
     } else {
       1
     };
@@ -5060,7 +5098,7 @@ mod tests {
       b.block(addr_u32(i), 1, size, 1, ops(1));
     }
     let profile = b.finish();
-    assert_eq!(gpu_seed_shards(&profile, reference_share as usize), 28);
+    assert_eq!(gpu_seed_shards(&profile, reference_share as usize), 78);
     // Whatever share the seed is given, a shard owning an equal part of the
     // environment is predicted within half a shard's worth of that share.
     for share_gib in [20usize, 40, 72] {
@@ -5746,5 +5784,58 @@ mod tests {
     assert!(parse_target_shards(Some("0")).is_err());
     assert!(parse_target_shards(Some("-3")).is_err());
     assert!(parse_target_shards(Some("abc")).is_err());
+  }
+
+  #[test]
+  fn record_storage_factor_is_backend_aware_for_ixvm_a_vs_ixvm_c() {
+    assert!(
+      (record_storage_factor(false) - RECORD_STORAGE_FACTOR).abs() < 1e-12
+    );
+    assert!(
+      (record_storage_factor(true) - IXVM_A_RECORD_STORAGE_FACTOR).abs()
+        < 1e-12
+    );
+    assert!((IXVM_A_RECORD_STORAGE_FACTOR - 0.36).abs() < 1e-12);
+
+    // On an env sized like Init+Std under --max-ram 180 (1 GPU, ~31.1 GiB
+    // record share), IxVM-C (1.00) seeds ~9 shards while IxVM-A (0.36) stays
+    // at 3 shards (2-3 range).
+    let gib = 1usize << 30;
+    let workspace = 26_088_568_116usize;
+    let RecordShare { share, .. } = record_share(180 * gib, workspace, 1);
+    let target_env_bytes =
+      ((9.0 * share as f64) / RECORD_BYTES_PER_OWNED_BYTE).round() as u32;
+    let per_block = (target_env_bytes / 100).max(1);
+    let mut builder = ProfileBuilder::new();
+    for i in 0..100u32 {
+      builder.block(
+        addr_u32(i),
+        u64::from(per_block) * 10,
+        per_block,
+        1,
+        ops(0),
+      );
+    }
+    let profile = builder.finish();
+
+    let c_shards = gpu_seed_shards_with_factor(
+      &profile,
+      share,
+      record_storage_factor(false),
+    );
+    let a_shards =
+      gpu_seed_shards_with_factor(&profile, share, record_storage_factor(true));
+    assert_eq!(c_shards, 9);
+    assert!(
+      (2..=3).contains(&a_shards),
+      "expected 2..=3 for IxVM-A, got {a_shards}"
+    );
+
+    let cfg_c =
+      ShardPlanConfig::with_max_record_bytes(share as u64).with_ixvm_a(false);
+    let cfg_a =
+      ShardPlanConfig::with_max_record_bytes(share as u64).with_ixvm_a(true);
+    assert_eq!(cfg_c.resolve_num_shards(&profile), c_shards);
+    assert_eq!(cfg_a.resolve_num_shards(&profile), a_shards);
   }
 }

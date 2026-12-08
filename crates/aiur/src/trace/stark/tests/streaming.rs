@@ -1618,3 +1618,339 @@ fn pinned_batches_bind_their_values_at_z0() {
   let error = prove(&plain, &layout).err().unwrap();
   assert!(error.contains("without stage-1 pinning"), "{error}");
 }
+
+#[test]
+fn stage1_retention_subtracts_pinned_non_sharded_device_record_vram() {
+  use super::super::streaming::{
+    select_retained_shards_with_r1, stage1_retention_vram_limit,
+  };
+  let gib = 1u128 << 30;
+  // 96 GiB device with 8 GiB reserve -> 88 GiB budget; 74% is ~65.12 GiB.
+  let budget = (88u64) << 30;
+  let fixed_vram = gib;
+  let pinned_record = 28 * gib;
+
+  // Without subtracting the pinned non-sharded DeviceRecord, ~64 GiB of
+  // retention budget would appear available and retain multiple shards on top
+  // of the 28 GiB pinned record, overflowing 96 GiB in Round 1.
+  let unadjusted = stage1_retention_vram_limit(budget, fixed_vram, 0);
+  let adjusted = stage1_retention_vram_limit(budget, fixed_vram, pinned_record);
+  assert_eq!(unadjusted - adjusted, pinned_record);
+  assert!(adjusted < 37 * gib);
+
+  // Shards with s1=20 GiB, s1_commit=24 GiB, extra=18 GiB:
+  // Unadjusted (~64 GiB) retains shards 1 and 2 on top of shard 0 -> R1 peak
+  // 28 (pinned) + 40 (retained) + 24 (commit) = 92 GiB!
+  // Adjusted (~36 GiB) rejects retaining extra shards so only shard 0 stays.
+  let s1 = [20 * gib, 20 * gib, 20 * gib];
+  let s1_commit = [24 * gib, 24 * gib, 24 * gib];
+  let extra = [18 * gib, 18 * gib, 18 * gib];
+  let (unadj_mask, _) =
+    select_retained_shards_with_r1(&s1, &s1_commit, &extra, unadjusted);
+  assert!(
+    unadj_mask.iter().filter(|&&r| r).count() > 1,
+    "sanity check: unadjusted budget retains multiple shards"
+  );
+  let (adj_mask, adj_order) =
+    select_retained_shards_with_r1(&s1, &s1_commit, &extra, adjusted);
+  assert_eq!(adj_mask, vec![true, false, false]);
+  assert_eq!(adj_order, vec![0]);
+
+  // Saturates cleanly to 0 if pinned record + fixed exceeds 74% of budget.
+  assert_eq!(stage1_retention_vram_limit(budget, fixed_vram, 80 * gib), 0);
+}
+
+#[test]
+fn cuda_memory_budget_deducts_default_reserve_and_honors_override() {
+  use super::super::planning::{
+    DEFAULT_CUDA_MEMORY_RESERVE_BYTES, cuda_memory_budget_from_total,
+  };
+  let gib = 1u64 << 30;
+  // 96 GiB GPU deducts the full 8 GiB default reserve.
+  assert_eq!(
+    cuda_memory_budget_from_total(96 * gib, None),
+    96 * gib - DEFAULT_CUDA_MEMORY_RESERVE_BYTES
+  );
+  // Smaller 24 GiB GPU caps default reserve at total / 8 (3 GiB).
+  assert_eq!(cuda_memory_budget_from_total(24 * gib, None), 21 * gib);
+  // Explicit overrides (including 0) take precedence cleanly.
+  assert_eq!(cuda_memory_budget_from_total(96 * gib, Some(0)), 96 * gib);
+  assert_eq!(cuda_memory_budget_from_total(96 * gib, Some(10 * gib)), 86 * gib);
+  assert_eq!(cuda_memory_budget_from_total(16 * gib, Some(32 * gib)), 0);
+}
+
+#[test]
+fn host_trace_cache_default_respects_workspace_budget() {
+  use super::super::batch::default_host_trace_cache_bytes;
+  let gib = 1u64 << 30;
+  // 24 GiB lane workspace caps HostTraceCache to 25% = 6 GiB (not 24 GiB).
+  assert_eq!(
+    default_host_trace_cache_bytes(Some(24 * gib)),
+    usize::try_from(6 * gib).unwrap()
+  );
+  // Tight 8 GiB workspace scales down further to 2 GiB.
+  assert_eq!(
+    default_host_trace_cache_bytes(Some(8 * gib)),
+    usize::try_from(2 * gib).unwrap()
+  );
+  // Very large workspace still respects the 24 GiB global ceiling.
+  assert_eq!(
+    default_host_trace_cache_bytes(Some(200 * gib)),
+    usize::try_from(24 * gib).unwrap()
+  );
+}
+
+#[test]
+fn stage1_tree_budget_enforces_total_batch_cap_across_many_shards() {
+  use super::super::batch::{Stage1TreeBudget, estimated_stage1_tree_bytes};
+  let mib = 1usize << 20;
+  let gib = 1usize << 30;
+  let per_shard_cap = 512 * mib;
+  // A 2^21-row shard with log_blowup=2 has 2^23 LDE leaves -> ~512 MiB tree.
+  let shard_bytes = estimated_stage1_tree_bytes(1 << 21, 2, 0, per_shard_cap);
+  assert_eq!(shard_bytes, (2 * (1 << 23) - 1) * 32);
+  assert!(shard_bytes <= per_shard_cap);
+
+  // Explicit fixed cap (4 GiB) admits at most 8 shards across 121 shards.
+  let total_cap = 4 * gib;
+  let mut budget = Stage1TreeBudget::fixed(total_cap, per_shard_cap, 2, 0);
+  let mut admitted = 0usize;
+  let mut total_reserved = 0usize;
+  for _ in 0..121 {
+    if let Some(bytes) = budget.try_reserve(1 << 21, Some(50 * gib)) {
+      admitted += 1;
+      total_reserved += bytes;
+    }
+  }
+  assert_eq!(admitted, 8);
+  assert_eq!(budget.reserved_bytes(), total_reserved);
+  assert!(total_reserved <= total_cap);
+  assert!(total_cap - budget.reserved_bytes() < shard_bytes);
+
+  // Refunding a declined extraction restores capacity for a subsequent shard.
+  let used_before = budget.reserved_bytes();
+  budget.refund(shard_bytes);
+  assert_eq!(budget.reserved_bytes(), used_before - shard_bytes);
+  assert_eq!(budget.try_reserve(1 << 21, Some(50 * gib)), Some(shard_bytes));
+}
+
+#[test]
+fn stage1_tree_budget_adapts_to_live_rss_headroom_and_throttles_under_pressure()
+{
+  use super::super::batch::{
+    Stage1TreeBudget, default_stage1_tree_floor_cap_bytes,
+    default_stage1_tree_max_cap_bytes,
+  };
+  let mib = 1usize << 20;
+  let gib = 1usize << 30;
+  let per_shard_cap = 512 * mib;
+
+  // 180 GiB host limit + 24 GiB workspace -> 4 GiB floor, 24 GiB adaptive cap.
+  let floor_180 =
+    default_stage1_tree_floor_cap_bytes(Some(24u64 << 30), Some(180u64 << 30));
+  let max_180 =
+    default_stage1_tree_max_cap_bytes(Some(24u64 << 30), Some(180u64 << 30));
+  assert_eq!(floor_180, 4 * gib);
+  assert_eq!(max_180, 24 * gib);
+
+  // Smaller 32 GiB host limit + 8 GiB workspace -> 2 GiB floor, 8 GiB cap.
+  assert_eq!(
+    default_stage1_tree_floor_cap_bytes(Some(8u64 << 30), Some(32u64 << 30)),
+    2 * gib
+  );
+  assert_eq!(
+    default_stage1_tree_max_cap_bytes(Some(8u64 << 30), Some(32u64 << 30)),
+    8 * gib
+  );
+
+  // Roomy headroom (claim-5 shape: 33 unretained shards starting at 65 GiB RSS
+  // under --max-ram 180): retains all 33/33 trees (~16.5 GiB, > 4 GiB floor).
+  let mut roomy = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut rss = 65 * gib;
+  let mut roomy_admitted = 0usize;
+  for _ in 0..33 {
+    if let Some(bytes) = roomy.try_reserve(1 << 21, Some(rss)) {
+      roomy_admitted += 1;
+      rss += bytes;
+    }
+  }
+  assert_eq!(roomy_admitted, 33);
+  assert!(roomy.reserved_bytes() > floor_180);
+  assert!(roomy.reserved_bytes() <= max_180);
+
+  // 121-shard claim-8 shape under low RSS still stops at the 24 GiB adaptive
+  // ceiling (48 shards) rather than ballooning to 60.5 GiB.
+  let mut many = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut many_rss = 85 * gib;
+  let mut many_admitted = 0usize;
+  for _ in 0..121 {
+    if let Some(bytes) = many.try_reserve(1 << 21, Some(many_rss)) {
+      many_admitted += 1;
+      many_rss += bytes;
+    }
+  }
+  assert_eq!(many_admitted, 48);
+  assert!(many.reserved_bytes() <= max_180);
+
+  // Rising live RSS (concurrent CPU execution pushing RSS from 115 GiB past
+  // the 135 GiB soft ceiling) stops admitting beyond the 4 GiB floor.
+  let mut concurrent = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut conc_rss = 115 * gib;
+  let mut conc_admitted = 0usize;
+  for _ in 0..40 {
+    // Simulate +1 GiB/shard concurrent execution growth on top of each tree.
+    conc_rss += gib;
+    if let Some(bytes) = concurrent.try_reserve(1 << 21, Some(conc_rss)) {
+      conc_admitted += 1;
+      conc_rss += bytes;
+    }
+  }
+  assert!(conc_admitted > 8 && conc_admitted < 20, "got {conc_admitted}");
+
+  // Moderate pressure (starting at 140 GiB, between 135 GiB soft ceiling and
+  // 164 GiB hard ceiling): throttles to the 4 GiB floor (8 shards).
+  let mut pressured = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut press_rss = 140 * gib;
+  let mut press_admitted = 0usize;
+  for _ in 0..33 {
+    if let Some(bytes) = pressured.try_reserve(1 << 21, Some(press_rss)) {
+      press_admitted += 1;
+      press_rss += bytes;
+    }
+  }
+  assert_eq!(press_admitted, 8);
+  assert!(pressured.reserved_bytes() <= floor_180);
+
+  // Critical pressure (above 164 GiB hard ceiling): retains zero trees.
+  let mut critical = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  assert_eq!(critical.try_reserve(1 << 21, Some(165 * gib)), None);
+
+  // Without OS RSS data (`None`), falls back conservatively to the 4 GiB floor.
+  let mut no_rss = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut no_rss_admitted = 0usize;
+  for _ in 0..33 {
+    if no_rss.try_reserve(1 << 21, None).is_some() {
+      no_rss_admitted += 1;
+    }
+  }
+  assert_eq!(no_rss_admitted, 8);
+}
+
+#[test]
+fn compiled_write_rows_permits_scales_with_free_vram() {
+  use super::super::planning::{
+    COMPILED_WRITE_ROWS_MAX_CONCURRENCY, compiled_write_rows_permits,
+  };
+  let mib = 1u64 << 20;
+  let gib = 1u64 << 30;
+  let tile = 64usize << 20;
+
+  assert_eq!(
+    compiled_write_rows_permits(Some(8 * gib), tile),
+    COMPILED_WRITE_ROWS_MAX_CONCURRENCY
+  );
+  assert_eq!(compiled_write_rows_permits(Some(gib), tile), 4);
+  assert_eq!(compiled_write_rows_permits(Some(768 * mib), tile), 3);
+  assert_eq!(compiled_write_rows_permits(Some(512 * mib), tile), 2);
+  assert_eq!(compiled_write_rows_permits(Some(256 * mib), tile), 1);
+  assert_eq!(compiled_write_rows_permits(Some(0), tile), 1);
+  assert_eq!(
+    compiled_write_rows_permits(None, tile),
+    COMPILED_WRITE_ROWS_MAX_CONCURRENCY
+  );
+}
+
+#[test]
+fn write_rows_gate_bounds_concurrency_and_serializes_interpreter_path() {
+  use super::super::planning::WriteRowsGate;
+  use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  };
+  use std::time::Duration;
+
+  let gate = Arc::new(WriteRowsGate::new());
+  let in_flight = Arc::new(AtomicUsize::new(0));
+  let peak_compiled = Arc::new(AtomicUsize::new(0));
+  let exclusive_overlap = Arc::new(AtomicUsize::new(0));
+
+  // Spawn 6 compiled-path workers (limit = 4) + 2 interpreter-path workers
+  // (limit = 1). Compiled workers must overlap up to 4 without exceeding 4,
+  // and interpreter workers must observe zero overlap while holding the gate.
+  std::thread::scope(|s| {
+    for i in 0..8 {
+      let gate = Arc::clone(&gate);
+      let in_flight = Arc::clone(&in_flight);
+      let peak_compiled = Arc::clone(&peak_compiled);
+      let exclusive_overlap = Arc::clone(&exclusive_overlap);
+      s.spawn(move || {
+        let is_interpreter = i >= 6;
+        let limit = if is_interpreter { 1 } else { 4 };
+        for _ in 0..4 {
+          let _permit = gate.acquire(limit);
+          let cur = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+          if is_interpreter {
+            if cur != 1 {
+              exclusive_overlap.fetch_add(1, Ordering::SeqCst);
+            }
+          } else {
+            peak_compiled.fetch_max(cur, Ordering::SeqCst);
+            assert!(cur <= 4, "compiled concurrency exceeded 4: {cur}");
+          }
+          std::thread::sleep(Duration::from_millis(5));
+          in_flight.fetch_sub(1, Ordering::SeqCst);
+        }
+      });
+    }
+  });
+
+  assert_eq!(in_flight.load(Ordering::SeqCst), 0);
+  assert_eq!(exclusive_overlap.load(Ordering::SeqCst), 0);
+  assert!(
+    (2..=4).contains(&peak_compiled.load(Ordering::SeqCst)),
+    "expected compiled concurrency in 2..=4, got {}",
+    peak_compiled.load(Ordering::SeqCst)
+  );
+}

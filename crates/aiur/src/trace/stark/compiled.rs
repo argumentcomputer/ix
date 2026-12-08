@@ -174,17 +174,33 @@ pub(super) fn select<B: WitnessField>(
   };
   let first = candidates[0];
   let expected = compiled_fingerprint(&backend.plan.describe()?);
-  let bundle = candidates
+  let Some(bundle) = candidates
     .iter()
     .copied()
     .find(|b| b.fingerprint == expected && b.abi == COMPILED_ABI_VERSION)
-    .ok_or_else(|| {
-      format!(
-        "stale compiled trace bundle {}: built for {} (ABI {}), this trace \
-         plan is {expected} (ABI {COMPILED_ABI_VERSION})",
-        first.tag, first.fingerprint, first.abi
-      )
-    })?;
+  else {
+    if interpreter {
+      eprintln!(
+        "[aiur/gpu] compiled trace bundle {} (built for {} ABI {}) does not \
+         match loaded {} trace plan ({} ABI {}); falling back to GPU interpreter",
+        first.tag,
+        first.fingerprint,
+        first.abi,
+        identity,
+        expected,
+        COMPILED_ABI_VERSION
+      );
+      return Ok(Selection {
+        tag: "none",
+        circuits: (0..circuits.len()).map(|_| None).collect(),
+      });
+    }
+    return Err(format!(
+      "stale compiled trace bundle {}: built for {} (ABI {}), this trace \
+       plan is {expected} (ABI {COMPILED_ABI_VERSION})",
+      first.tag, first.fingerprint, first.abi
+    ));
+  };
   let function = |name: &str| {
     backend
       .plan

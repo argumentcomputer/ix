@@ -3475,9 +3475,33 @@ pub(super) fn verify_with_htensor_cap(
 
 /// Default cap (24 GiB) on host RAM used to cache Round-1 host-populated 1×
 /// trace matrices across the challenge barrier (also capped to 25% of the
-/// process's default host RAM budget). Override with
-/// `AIUR_HOST_TRACE_CACHE_BYTES` (`0` disables).
+/// caller's host workspace budget when set, or 25% of the process's default
+/// host RAM budget). Override with `AIUR_HOST_TRACE_CACHE_BYTES` (`0`
+/// disables).
 const DEFAULT_HOST_TRACE_CACHE_CAP_BYTES: u64 = 24 << 30;
+
+/// Pressure-floor host-RAM cap (4 GiB) across all shards of a streamed batch
+/// for Stage-1 truncated Merkle trees retained across the challenge barrier
+/// when live host RSS is within the soft pressure margin (or when OS RSS is
+/// unavailable). Scaled down on smaller workspaces/budgets and still subject
+/// to the hard RSS safety margin below `host_limit`.
+const DEFAULT_STAGE1_TREE_FLOOR_CAP_BYTES: u64 = 4 << 30;
+
+/// Adaptive upper ceiling (24 GiB) across all shards of a streamed batch for
+/// Stage-1 truncated Merkle trees when live host RSS has headroom below the
+/// process host-RAM limit (`--max-ram` or default system budget). Holds up to
+/// ~48 × 512 MiB trees (all unretained shards of typical 30–40 shard claims)
+/// while preventing 121-shard claims from ballooning to 60.5 GiB.
+/// Override with `AIUR_STAGE1_TREE_TOTAL_CAP_BYTES` (`0` disables).
+const DEFAULT_STAGE1_TREE_MAX_CAP_BYTES: u64 = 24 << 30;
+
+/// Hard safety reserve below `host_limit` (`min(16 GiB, limit / 8)`) that
+/// adaptive Stage-1 tree retention will never cross, even for the 4 GiB floor.
+const DEFAULT_STAGE1_TREE_HARD_MARGIN_BYTES: u64 = 16 << 30;
+
+/// Default per-shard Stage-1 truncated Merkle tree cap in `multi-stark`
+/// (`512 MiB`), overridden by `MULTI_STARK_STAGE1_TREE_CAP_BYTES`.
+const DEFAULT_MULTI_STARK_STAGE1_TREE_CAP_BYTES: usize = 512 << 20;
 
 /// Default VRAM safety cushion (4 GiB) preserved above each shard's estimated
 /// Stage-1 commit and Round-2 proving peak when retaining evictable 1× device
@@ -3537,19 +3561,273 @@ pub(super) fn configured_retain_1x_reserve_bytes() -> Result<usize, String> {
   }
 }
 
-pub(super) fn configured_host_trace_cache_bytes() -> Result<usize, String> {
+pub(super) fn default_host_trace_cache_bytes(
+  host_workspace_bytes: Option<u64>,
+) -> usize {
+  let basis = host_workspace_bytes.or_else(planning::default_budget);
+  let cap = basis.map_or(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES, |b| {
+    (b / 4).min(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES)
+  });
+  usize::try_from(cap).unwrap_or(usize::MAX)
+}
+
+pub(super) fn configured_host_trace_cache_bytes(
+  host_workspace_bytes: Option<u64>,
+) -> Result<usize, String> {
   match std::env::var("AIUR_HOST_TRACE_CACHE_BYTES") {
     Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
       format!("AIUR_HOST_TRACE_CACHE_BYTES must be a non-negative integer: {e}")
     }),
     Err(std::env::VarError::NotPresent) => {
-      let cap = planning::default_budget()
-        .map_or(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES, |b| {
-          (b / 4).min(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES)
-        });
-      Ok(usize::try_from(cap).unwrap_or(usize::MAX))
+      Ok(default_host_trace_cache_bytes(host_workspace_bytes))
     },
     Err(e) => Err(format!("AIUR_HOST_TRACE_CACHE_BYTES: {e}")),
+  }
+}
+
+/// Pressure-floor Stage-1 retained-tree budget (bytes) applied when live RSS
+/// is within the soft pressure margin (or when OS RSS is unavailable).
+pub(super) fn default_stage1_tree_floor_cap_bytes(
+  host_workspace_bytes: Option<u64>,
+  host_ram_limit_bytes: Option<u64>,
+) -> usize {
+  let mut cap = DEFAULT_STAGE1_TREE_FLOOR_CAP_BYTES;
+  if let Some(ws) = host_workspace_bytes {
+    cap = cap.min(ws / 4);
+  }
+  if let Some(limit) = host_ram_limit_bytes.or_else(planning::default_budget) {
+    cap = cap.min(limit / 16);
+  }
+  usize::try_from(cap).unwrap_or(usize::MAX)
+}
+
+/// Adaptive ceiling for Stage-1 retained trees when live RSS has headroom
+/// below `host_ram_limit_bytes` (`min(24 GiB, host_limit / 4)`), never less
+/// than the pressure floor.
+pub(super) fn default_stage1_tree_max_cap_bytes(
+  host_workspace_bytes: Option<u64>,
+  host_ram_limit_bytes: Option<u64>,
+) -> usize {
+  let floor = default_stage1_tree_floor_cap_bytes(
+    host_workspace_bytes,
+    host_ram_limit_bytes,
+  );
+  let ceiling = match host_ram_limit_bytes.or_else(planning::default_budget) {
+    Some(limit) => (limit / 4).min(DEFAULT_STAGE1_TREE_MAX_CAP_BYTES),
+    None => host_workspace_bytes
+      .map_or(DEFAULT_STAGE1_TREE_FLOOR_CAP_BYTES, |ws| {
+        ws.min(DEFAULT_STAGE1_TREE_MAX_CAP_BYTES)
+      }),
+  };
+  usize::try_from(ceiling).unwrap_or(usize::MAX).max(floor)
+}
+
+fn configured_stage1_tree_budget(
+  host_workspace_bytes: Option<u64>,
+  host_ram_limit_bytes: Option<u64>,
+  per_shard_cap: usize,
+  log_blowup: usize,
+  cap_height: usize,
+) -> Result<Stage1TreeBudget, String> {
+  match std::env::var("AIUR_STAGE1_TREE_TOTAL_CAP_BYTES") {
+    Ok(raw) => {
+      let cap = raw.trim().parse::<usize>().map_err(|e| {
+        format!(
+          "AIUR_STAGE1_TREE_TOTAL_CAP_BYTES must be a non-negative integer: {e}"
+        )
+      })?;
+      Ok(Stage1TreeBudget::fixed(cap, per_shard_cap, log_blowup, cap_height))
+    },
+    Err(std::env::VarError::NotPresent) => {
+      let effective_limit =
+        host_ram_limit_bytes.or_else(planning::default_budget);
+      let floor_cap = default_stage1_tree_floor_cap_bytes(
+        host_workspace_bytes,
+        effective_limit,
+      );
+      let max_cap = default_stage1_tree_max_cap_bytes(
+        host_workspace_bytes,
+        effective_limit,
+      );
+      let host_limit =
+        effective_limit.map(|b| usize::try_from(b).unwrap_or(usize::MAX));
+      Ok(Stage1TreeBudget::adaptive(
+        floor_cap,
+        max_cap,
+        host_limit,
+        per_shard_cap,
+        log_blowup,
+        cap_height,
+      ))
+    },
+    Err(e) => Err(format!("AIUR_STAGE1_TREE_TOTAL_CAP_BYTES: {e}")),
+  }
+}
+
+fn live_rss_bytes() -> Option<usize> {
+  let rss = planning::resident_memory();
+  (rss > 0).then(|| usize::try_from(rss).unwrap_or(usize::MAX))
+}
+
+fn configured_multi_stark_stage1_tree_cap_bytes() -> Result<usize, String> {
+  match std::env::var("MULTI_STARK_STAGE1_TREE_CAP_BYTES") {
+    Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
+      format!(
+        "MULTI_STARK_STAGE1_TREE_CAP_BYTES must be a non-negative integer: {e}"
+      )
+    }),
+    Err(std::env::VarError::NotPresent) => {
+      Ok(DEFAULT_MULTI_STARK_STAGE1_TREE_CAP_BYTES)
+    },
+    Err(e) => Err(format!("MULTI_STARK_STAGE1_TREE_CAP_BYTES: {e}")),
+  }
+}
+
+/// Host-RAM bytes `multi-stark`'s `TruncatedMerkleTree` allocates for a shard
+/// whose tallest active trace has `tallest_trace_height` rows (mirroring
+/// `TruncatedMerkleTree::choose_drop_levels`).
+pub(super) fn estimated_stage1_tree_bytes(
+  tallest_trace_height: usize,
+  log_blowup: usize,
+  cap_height: usize,
+  per_shard_cap: usize,
+) -> usize {
+  if per_shard_cap == 0 || tallest_trace_height == 0 {
+    return 0;
+  }
+  let Ok(shift) = u32::try_from(log_blowup) else {
+    return per_shard_cap;
+  };
+  let Some(row_count) = tallest_trace_height.checked_shl(shift) else {
+    return per_shard_cap;
+  };
+  if !row_count.is_power_of_two() {
+    return per_shard_cap;
+  }
+  let levels = row_count.trailing_zeros() as usize;
+  let max_drop = levels.saturating_sub(cap_height);
+  for drop_levels in 0..=max_drop {
+    let base = row_count >> drop_levels;
+    let bytes = (2 * base - 1).saturating_mul(32);
+    if bytes <= per_shard_cap {
+      return bytes;
+    }
+  }
+  let base = row_count >> max_drop;
+  (2 * base - 1).saturating_mul(32)
+}
+
+/// Batch-wide adaptive host-RAM budget bounding the sum of retained Stage-1
+/// truncated Merkle trees across all unretained shards of a streamed proof.
+///
+/// In adaptive mode (no explicit `AIUR_STAGE1_TREE_TOTAL_CAP_BYTES`), expands
+/// up to `max_cap_bytes` while live OS `VmRSS` stays below the soft ceiling
+/// (`host_limit - host_limit / 4`), throttles down to `floor_cap_bytes` under
+/// memory pressure, and stops completely above the hard ceiling
+/// (`host_limit - min(16 GiB, host_limit / 8)`).
+pub(super) struct Stage1TreeBudget {
+  reserved_bytes: usize,
+  floor_cap_bytes: usize,
+  max_cap_bytes: usize,
+  host_limit_bytes: Option<usize>,
+  explicit_cap: bool,
+  per_shard_cap: usize,
+  log_blowup: usize,
+  cap_height: usize,
+}
+
+impl Stage1TreeBudget {
+  pub(super) fn fixed(
+    total_cap_bytes: usize,
+    per_shard_cap: usize,
+    log_blowup: usize,
+    cap_height: usize,
+  ) -> Self {
+    Self {
+      reserved_bytes: 0,
+      floor_cap_bytes: total_cap_bytes,
+      max_cap_bytes: total_cap_bytes,
+      host_limit_bytes: None,
+      explicit_cap: true,
+      per_shard_cap,
+      log_blowup,
+      cap_height,
+    }
+  }
+
+  pub(super) fn adaptive(
+    floor_cap_bytes: usize,
+    max_cap_bytes: usize,
+    host_limit_bytes: Option<usize>,
+    per_shard_cap: usize,
+    log_blowup: usize,
+    cap_height: usize,
+  ) -> Self {
+    Self {
+      reserved_bytes: 0,
+      floor_cap_bytes,
+      max_cap_bytes: max_cap_bytes.max(floor_cap_bytes),
+      host_limit_bytes,
+      explicit_cap: false,
+      per_shard_cap,
+      log_blowup,
+      cap_height,
+    }
+  }
+
+  pub(super) fn try_reserve(
+    &mut self,
+    tallest_trace_height: usize,
+    live_rss: Option<usize>,
+  ) -> Option<usize> {
+    let bytes = estimated_stage1_tree_bytes(
+      tallest_trace_height,
+      self.log_blowup,
+      self.cap_height,
+      self.per_shard_cap,
+    );
+    let next_reserved = self.reserved_bytes.saturating_add(bytes);
+    if bytes == 0 || next_reserved > self.max_cap_bytes {
+      return None;
+    }
+    if !self.explicit_cap {
+      match (self.host_limit_bytes, live_rss) {
+        (Some(limit), Some(rss)) => {
+          let soft_margin = limit / 4;
+          let hard_margin = (limit / 8).min(
+            usize::try_from(DEFAULT_STAGE1_TREE_HARD_MARGIN_BYTES)
+              .unwrap_or(usize::MAX),
+          );
+          let soft_ceiling = limit.saturating_sub(soft_margin);
+          let hard_ceiling = limit.saturating_sub(hard_margin);
+          let projected_rss = rss.saturating_add(bytes);
+          if projected_rss > hard_ceiling {
+            return None;
+          }
+          if projected_rss > soft_ceiling
+            && next_reserved > self.floor_cap_bytes
+          {
+            return None;
+          }
+        },
+        _ => {
+          if next_reserved > self.floor_cap_bytes {
+            return None;
+          }
+        },
+      }
+    }
+    self.reserved_bytes = next_reserved;
+    Some(bytes)
+  }
+
+  pub(super) fn refund(&mut self, bytes: usize) {
+    self.reserved_bytes = self.reserved_bytes.saturating_sub(bytes);
+  }
+
+  #[cfg(test)]
+  pub(super) const fn reserved_bytes(&self) -> usize {
+    self.reserved_bytes
   }
 }
 
@@ -4039,6 +4317,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let mut retained_trees: Vec<
       Option<multi_stark::config::RetainedStage1Tree>,
     > = (0..plan.shards).map(|_| None).collect();
+    let mut stage1_tree_budget = configured_stage1_tree_budget(
+      self.host_workspace_bytes,
+      self.host_ram_limit_bytes,
+      configured_multi_stark_stage1_tree_cap_bytes()?,
+      self.parameters.log_blowup,
+      self.parameters.commitment().cap_height,
+    )?;
     let mut retained_1x: Vec<
       Option<multi_stark::config::RetainedStage1Traces>,
     > = (0..plan.shards).map(|_| None).collect();
@@ -4074,7 +4359,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     for shard in (0..plan.shards).rev() {
       let witness = supply(shard)?;
       self.check_prepared_shape(&witness)?;
+      let mut tallest_trace = 0usize;
       for (trace, circuit) in witness.traces.iter().zip(&self.system.circuits) {
+        tallest_trace = tallest_trace.max(trace.height());
         lookup_budget +=
           trace.height() as u128 * circuit.num_lookups.max(1) as u128;
       }
@@ -4109,7 +4396,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       if retained_flags[shard] {
         retained[shard] = Some(stage);
       } else {
-        retained_trees[shard] = self.system.extract_stage_1_tree(&stage);
+        if let Some(reserved_tree_bytes) =
+          stage1_tree_budget.try_reserve(tallest_trace, live_rss_bytes())
+        {
+          retained_trees[shard] = self.system.extract_stage_1_tree(&stage);
+          if retained_trees[shard].is_none() {
+            stage1_tree_budget.refund(reserved_tree_bytes);
+          }
+        }
         if want_all_1x || want_host_1x {
           retained_1x[shard] = self.system.take_stage_1_device_traces(
             &mut stage,

@@ -647,13 +647,9 @@ fn bind_and_run(
         (extracted.needed, None)
       };
       let closed_count = lean_consts.len();
-      let prune_base = if uses_params {
-        effective_scope.max(extracted.installed_count)
-      } else {
-        extracted.installed_count
-      };
+      let prune_base = extracted.installed_count;
       if prune_base > 0
-        && closed_count.saturating_mul(100) < prune_base.saturating_mul(95)
+        && closed_count.saturating_mul(100) < prune_base.saturating_mul(75)
       {
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
@@ -745,9 +741,7 @@ fn bind_and_run(
       }
       eprintln!(
         "[ix-prover] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
-        extracted.demanded_raw,
-        extracted.installed_count,
-        closed_count,
+        extracted.demanded_raw, extracted.installed_count, closed_count,
       );
       bound_eager
         .report
@@ -903,7 +897,12 @@ pub fn prove(
   options.validate()?;
   let program = system.program();
   ixvm::register_compiled_trace();
-  let backend = system.prover(options.device)?;
+  let mut backend = system.prover(options.device)?;
+  backend.set_host_workspace_bytes(options.max_ram_bytes.map(|b| b / 4));
+  backend.set_host_ram_limit_bytes(options.max_ram_bytes);
+  if let Some(dir) = crate::aggregate::resolve_prover_spill_dir()? {
+    backend.set_spill_dir(Some(dir));
+  }
   let start = Instant::now();
   let ExecutedRequest { entry, args, report: bound_report, record, ran } =
     bind_and_run(program, Kind::Ixvm, request)?;

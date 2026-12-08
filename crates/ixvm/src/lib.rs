@@ -305,7 +305,10 @@ pub fn prepare_advice_with_shared_and_lazy<'a, B: FieldBackend<Word = u64>>(
 
 /// Like [`prepare_advice_with_shared_and_lazy`], also attaching an optional
 /// `ixvm.params.*` channel-4 blob allowlist (`needed_blobs`).
-pub fn prepare_advice_with_shared_and_params<'a, B: FieldBackend<Word = u64>>(
+pub fn prepare_advice_with_shared_and_params<
+  'a,
+  B: FieldBackend<Word = u64>,
+>(
   program: &'a CheckedProgram<B>,
   advice: &Advice<B>,
   shared_advice: Option<&PreparedAdviceProgram<B>>,

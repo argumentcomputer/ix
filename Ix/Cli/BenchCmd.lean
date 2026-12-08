@@ -371,7 +371,8 @@ def ixvmBackendArgs (p : Cli.Parsed) : Except String (Array String) := do
     the shards own; `throughput` is those constants over that time. -/
 def runIxvmEnv (ix ixe out env : String) (ixvmArgs : Array String := #[]) : IO Unit := do
   let manifest := s!"{env}-exec.ixes"
-  let exit ← runTool ix #["shard", ixe, "--out", manifest]
+  let shardBackendArgs := if ixvmArgs.contains "--ixvm-a" then #["--ixvm-a"] else #[]
+  let exit ← runTool ix (#["shard", ixe, "--out", manifest] ++ shardBackendArgs)
   if exit != 0 then
     IO.eprintln s!"[bench] ix shard failed (exit {exit})"
     return
@@ -567,7 +568,8 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
     if exit != 0 then return ← failed "Aiur verifier preflight" exit
   if opts.root.isNone && opts.manifest.isNone then
     let ram := opts.maxRam.filter (· != 0) |>.getD 100
-    let exit ← runTool ix #["shard", ixe, "--max-ram", toString ram, "--out", initial]
+    let shardBackendArgs := if opts.ixvmArgs.contains "--ixvm-a" then #["--ixvm-a"] else #[]
+    let exit ← runTool ix (#["shard", ixe, "--max-ram", toString ram, "--out", initial] ++ shardBackendArgs)
     if exit != 0 then return ← failed "partition" exit
   let start ← IO.monoNanosNow
   let mut root := opts.root.getD ""

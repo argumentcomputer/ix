@@ -348,17 +348,36 @@ target formal_generated pkg : FilePath := do
       env := #[("IX_ROOT", some pkg.dir.toString)]
     }
     let inputsPath := directory / "inputs"
+    let inputsHashPath := inputsPath.addExtension "hash"
+    let inputsTracePath := inputsPath.addExtension "trace"
+    let inputsTmpPath := inputsPath.addExtension "tmp"
     let mut files : Array FilePath := #[]
     if ← directory.pathExists then
       for entry in ← directory.walkDir do
-        if entry != inputsPath && !(← entry.isDir) then
+        let isInputsSidecar :=
+          entry == inputsPath ||
+          entry == inputsHashPath ||
+          entry == inputsTracePath ||
+          entry == inputsTmpPath ||
+          (entry.parent == some directory &&
+            match entry.fileName with
+            | some name => name.startsWith "inputs."
+            | none => false)
+        if !isInputsSidecar && !(← entry.isDir) then
           files := files.push entry
     files := files.qsort (·.toString < ·.toString)
     let mut manifest := s!"cuda {genCuda}\nixvm-a {ixvmA}\n"
     for f in files do
       let h := Hash.ofByteArray (← IO.FS.readBinFile f)
       manifest := manifest ++ s!"{f.toString} {h}\n"
-    IO.FS.writeFile inputsPath manifest
+    let existing ← if ← inputsPath.pathExists then
+      some <$> IO.FS.readFile inputsPath
+    else
+      pure none
+    unless existing == some manifest do
+      if let some parent := inputsPath.parent then IO.FS.createDirAll parent
+      IO.FS.writeFile inputsTmpPath manifest
+      IO.FS.rename inputsTmpPath inputsPath
 
 /-- Build the Rust static lib with `net` for the `ix` CLI, with the native
 executors generated from the certified programs (unless disabled by

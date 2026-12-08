@@ -114,9 +114,39 @@ fn try_build(config: &Config<'_>) -> Result<(), String> {
   units.sort_by(|a, b| a.file.cmp(&b.file));
   let library = format!("aiur_tracegen_{}", config.tag);
   let ptxas = compile(&out, &units, &library)?;
-  std::fs::write(out.join(format!("{}.ptxas", config.tag)), &ptxas)
-    .map_err(|e| e.to_string())?;
+  write_if_changed(
+    &out.join(format!("{}.ptxas", config.tag)),
+    ptxas.as_bytes(),
+  )?;
   Ok(())
+}
+
+/// Write `contents` to `path` only when the file does not exist or its bytes
+/// differ, preserving `mtime` on identical output so Cargo avoids cascading
+/// recompiles of `include_str!`-dependent crates.
+fn write_if_changed(path: &Path, contents: &[u8]) -> Result<bool, String> {
+  if let Ok(existing) = std::fs::read(path)
+    && existing == contents
+  {
+    return Ok(false);
+  }
+  std::fs::write(path, contents).map_err(|e| e.to_string())?;
+  Ok(true)
+}
+
+/// Returns `true` when `archive` already exists, no object unit was freshly
+/// compiled in this run, and its sidecar `manifest_path` matches the exact
+/// ordered set of hashed object stems `expected_manifest`.
+fn archive_is_fresh(
+  archive: &Path,
+  manifest_path: &Path,
+  expected_manifest: &str,
+  compiled_any: bool,
+) -> bool {
+  !compiled_any
+    && archive.is_file()
+    && std::fs::read_to_string(manifest_path).ok().as_deref()
+      == Some(expected_manifest)
 }
 
 fn binding(
@@ -282,7 +312,7 @@ fn compile(
   let workers =
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
   let next = std::sync::atomic::AtomicUsize::new(0);
-  let results: Vec<Result<(), String>> = std::thread::scope(|scope| {
+  let results: Vec<Result<bool, String>> = std::thread::scope(|scope| {
     let handles: Vec<_> = (0..workers.min(jobs.len()))
       .map(|_| {
         scope.spawn(|| {
@@ -301,7 +331,11 @@ fn compile(
       .flat_map(|h| h.join().expect("nvcc worker panicked"))
       .collect()
   });
-  results.into_iter().collect::<Result<Vec<_>, _>>()?;
+  let compiled_any = results
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?
+    .into_iter()
+    .any(|compiled| compiled);
   let mut report = String::new();
   for (u, _, _, stem) in &jobs {
     let log =
@@ -315,17 +349,35 @@ fn compile(
     }
   }
   let archive = out.join(format!("lib{library}.a"));
-  let _ = std::fs::remove_file(&archive);
-  if !jobs.is_empty() {
-    let status = Command::new(&nvcc)
-      .arg("--lib")
-      .arg("-o")
-      .arg(&archive)
-      .args(jobs.iter().map(|(_, _, _, stem)| stem.with_extension("o")))
-      .status()
-      .map_err(|e| format!("cannot run nvcc --lib: {e}"))?;
-    if !status.success() {
-      return Err(format!("nvcc archive failed: {status}"));
+  let archive_manifest = out.join(format!("lib{library}.a.manifest"));
+  if jobs.is_empty() {
+    let _ = std::fs::remove_file(&archive);
+    let _ = std::fs::remove_file(&archive_manifest);
+  } else {
+    let expected_manifest: String = jobs
+      .iter()
+      .map(|(_, _, stem_name, _)| stem_name.as_str())
+      .collect::<Vec<_>>()
+      .join("\n");
+    if !archive_is_fresh(
+      &archive,
+      &archive_manifest,
+      &expected_manifest,
+      compiled_any,
+    ) {
+      let _ = std::fs::remove_file(&archive);
+      let _ = std::fs::remove_file(&archive_manifest);
+      let status = Command::new(&nvcc)
+        .arg("--lib")
+        .arg("-o")
+        .arg(&archive)
+        .args(jobs.iter().map(|(_, _, _, stem)| stem.with_extension("o")))
+        .status()
+        .map_err(|e| format!("cannot run nvcc --lib: {e}"))?;
+      if !status.success() {
+        return Err(format!("nvcc archive failed: {status}"));
+      }
+      write_if_changed(&archive_manifest, expected_manifest.as_bytes())?;
     }
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static={library}");
@@ -391,10 +443,10 @@ fn unit(
   include: &Path,
   u: &Unit,
   stem: &Path,
-) -> Result<(), String> {
+) -> Result<bool, String> {
   let object = stem.with_extension("o");
   if object.is_file() {
-    return Ok(());
+    return Ok(false);
   }
   let source = stem.with_extension("cu");
   std::fs::write(&source, &u.source).map_err(|e| e.to_string())?;
@@ -418,7 +470,8 @@ fn unit(
     ));
   }
   std::fs::write(stem.with_extension("ptxas"), &output.stderr)
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+  Ok(true)
 }
 
 #[cfg(test)]
@@ -501,6 +554,72 @@ mod tests {
     for name in &should_remove {
       assert!(!dir.join(name).exists(), "expected {name} to be pruned");
     }
+
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn write_if_changed_preserves_mtime_when_identical() {
+    let dir = fresh_temp_dir("write-if-changed");
+    let path = dir.join("ixvm.ptxas");
+    let content = b"== unit.cu\nptxas info : Used 40 registers\n";
+
+    assert!(write_if_changed(&path, content).unwrap());
+    // Stamp an older mtime so any subsequent rewrite changes it deterministically.
+    let past = std::time::SystemTime::UNIX_EPOCH
+      + std::time::Duration::from_secs(1_700_000_000);
+    std::fs::File::options()
+      .write(true)
+      .open(&path)
+      .unwrap()
+      .set_modified(past)
+      .unwrap();
+    let mtime_before = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+    // Writing identical bytes must skip the write and preserve mtime.
+    assert!(!write_if_changed(&path, content).unwrap());
+    let mtime_after = std::fs::metadata(&path).unwrap().modified().unwrap();
+    assert_eq!(mtime_before, mtime_after);
+
+    // Writing different bytes updates the file and advances mtime.
+    let updated = b"== unit.cu\nptxas info : Used 48 registers\n";
+    assert!(write_if_changed(&path, updated).unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), updated);
+    assert_ne!(
+      std::fs::metadata(&path).unwrap().modified().unwrap(),
+      mtime_before
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn archive_is_fresh_skips_rearchive_only_when_manifest_and_objects_unchanged()
+  {
+    let dir = fresh_temp_dir("archive-fresh");
+    let archive = dir.join("libaiur_tracegen_ixvm.a");
+    let manifest = dir.join("libaiur_tracegen_ixvm.a.manifest");
+    let expected = "unit_0-0123456789abcdef0123456789abcdef\nunit_1-fedcba9876543210fedcba9876543210";
+
+    // Missing archive/manifest is never fresh.
+    assert!(!archive_is_fresh(&archive, &manifest, expected, false));
+
+    std::fs::write(&archive, b"!<arch>\n").unwrap();
+    assert!(!archive_is_fresh(&archive, &manifest, expected, false));
+
+    std::fs::write(&manifest, expected).unwrap();
+    assert!(archive_is_fresh(&archive, &manifest, expected, false));
+
+    // Fresh compilation invalidates the cached archive.
+    assert!(!archive_is_fresh(&archive, &manifest, expected, true));
+
+    // Any change to the unit stem list invalidates the cached archive.
+    assert!(!archive_is_fresh(
+      &archive,
+      &manifest,
+      "unit_0-0123456789abcdef0123456789abcdef",
+      false
+    ));
 
     let _ = std::fs::remove_dir_all(&dir);
   }

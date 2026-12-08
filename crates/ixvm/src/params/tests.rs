@@ -588,11 +588,7 @@ fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
   let addr_tree = addr_from_seed(0x55);
   let addr_role = addr_from_seed(0x66);
   let streams = Streams(vec![
-    Stream {
-      channel: 0,
-      key: claim_digest.to_vec(),
-      values: vec![0xAA, 0xBB],
-    },
+    Stream { channel: 0, key: claim_digest.to_vec(), values: vec![0xAA, 0xBB] },
     Stream {
       channel: 1,
       key: addr_key_u64s(&addr_tree),
@@ -625,11 +621,7 @@ fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
       key: addr_key_u64s(&addr_role),
       values: vec![0xE8, 0x03],
     },
-    Stream {
-      channel: 7,
-      key: addr_key_u64s(&addr_c0),
-      values: vec![0x99],
-    },
+    Stream { channel: 7, key: addr_key_u64s(&addr_c0), values: vec![0x99] },
     Stream {
       channel: 7,
       key: addr_key_u64s(&addr_c1),

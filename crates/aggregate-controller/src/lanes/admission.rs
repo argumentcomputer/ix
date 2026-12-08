@@ -70,11 +70,21 @@ fn record_refs_factor() -> f64 {
 
 /// A claim's predicted record: its measured size when the manifest has
 /// one, otherwise the record model ([`predicted_record_bytes`]) at the
-/// current storage layout ([`RECORD_STORAGE_FACTOR`]) with any row
+/// default storage layout ([`RECORD_STORAGE_FACTOR`]) with any row
 /// references ([`RECORD_REFS_FACTOR`]).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn claim_prediction(info: &ShardInfo) -> Prediction {
+  claim_prediction_with_factor(info, RECORD_STORAGE_FACTOR)
+}
+
+/// Like [`claim_prediction`], using an explicit backend-calibrated
+/// `storage_factor` (see [`ixon::shard::record_storage_factor`]).
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 #[allow(clippy::cast_sign_loss)]
-pub(crate) fn claim_prediction(info: &ShardInfo) -> Prediction {
+pub(crate) fn claim_prediction_with_factor(
+  info: &ShardInfo,
+  storage_factor: f64,
+) -> Prediction {
   if info.measured_record_bytes != 0 {
     return Prediction {
       bytes: usize::try_from(info.measured_record_bytes).unwrap_or(usize::MAX),
@@ -82,7 +92,7 @@ pub(crate) fn claim_prediction(info: &ShardInfo) -> Prediction {
     };
   }
   let bytes = (predicted_record_bytes(info.own_size, info.cross_ingress) as f64
-    * RECORD_STORAGE_FACTOR
+    * storage_factor
     * record_refs_factor()) as u64;
   Prediction {
     bytes: usize::try_from(bytes).unwrap_or(usize::MAX),

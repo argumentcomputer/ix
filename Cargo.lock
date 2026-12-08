@@ -1097,6 +1097,7 @@ dependencies = [
  "aiur",
  "aiur-tracegen",
  "multi-stark",
+ "record-pool",
 ]
 
 [[package]]
