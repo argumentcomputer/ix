@@ -478,15 +478,36 @@ def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes :
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive single-call join point `j*` outside wide (`≥ 4`-arm) switches. -/
-def maxUnmarkedSingleJpNodes : Nat := 128
+def maxUnmarkedSingleJpNodes : Nat := 320
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive two-call join point `j*` outside wide (`≥ 4`-arm) switches. -/
-def maxUnmarkedTwoCallJpNodes : Nat := 48
+def maxUnmarkedTwoCallJpNodes : Nat := 160
 
-/-- Upper bound on `maxCallerNodes + exprNodes callee.body` when fusing an unmarked `j*`
-join point, preventing wide callers from exceeding compact chip widths. -/
-def maxUnmarkedJpFusedNodes : Nat := 384
+/-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
+non-recursive 3–4-call join point `j*` outside wide (`≥ 4`-arm) switches. -/
+def maxUnmarkedFewCallJpNodes : Nat := 96
+
+/-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
+non-recursive 5–8-call tiny error/return join point `j*` outside wide (`≥ 4`-arm) switches. -/
+def maxUnmarkedTinyMultiJpNodes : Nat := 56
+
+/-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
+non-recursive 9–16-call micro return/constant join point `j*` outside wide (`≥ 4`-arm) switches. -/
+def maxUnmarkedMicroMultiJpNodes : Nat := 28
+
+/-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
+non-recursive single-call `f*` helper (excluding root `"f0"`) outside wide (`≥ 4`-arm) switches. -/
+def maxUnmarkedSingleFunNodes : Nat := 128
+
+/-- Upper bound on cumulative projected caller AST size (`exprNodes caller.body + sum` of all
+inlinable callee sites in that caller) when fusing an unmarked single-call `j*` or `f*`. -/
+def maxUnmarkedJpFusedNodes : Nat := 1024
+
+/-- Upper bound on cumulative projected caller AST size when fusing an unmarked multi-call
+`j*` join point (`2 ≤ cnt ≤ 16`), preventing both fan-out accumulation and `stark-key` v6 `u16`
+wire overflow. -/
+def maxUnmarkedMultiJpFusedNodes : Nat := 1024
 
 mutual
 
@@ -559,22 +580,123 @@ def collectCallerMaxNodesArms (callerSize : Nat) (acc : Std.HashMap String Nat) 
 
 end
 
-def collectCallerMaxNodesInFns (fns : List Fn) : Std.HashMap String Nat :=
-  fns.foldl (init := {}) fun acc f => collectCallerMaxNodes (exprNodes f.body) acc f.body
+mutual
 
-/-- Whether an unmarked (`isInline = false`) non-recursive join point `j*` is eligible for
-post-lowering fusion: called once (`≤ maxUnmarkedSingleJpNodes`) or twice
-(`≤ maxUnmarkedTwoCallJpNodes`), not targeted by a wide (`≥ 4`-arm) switch arm, and
-bounded so `maxCallerNodes + exprNodes f.body ≤ maxUnmarkedJpFusedNodes`. -/
+/-- Sum projected AST node additions from all call sites targeting `smallJps` inside an expression. -/
+private def sumSmallJpCalleeNodes (smallJps : Std.HashMap String Nat) : Expr → Nat
+  | .call nm _ xs => smallJps.getD nm 0 + sumSmallJpCalleeNodesList smallJps xs
+  | .literal _ | .var _ | .global _ _ | .control _ _ => 0
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs => sumSmallJpCalleeNodesList smallJps xs
+  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
+  | .store x | .load x | .hint _ x _ | .neg x => sumSmallJpCalleeNodes smallJps x
+  | .letValue _ x b | .binary _ x b =>
+    sumSmallJpCalleeNodes smallJps x + sumSmallJpCalleeNodes smallJps b
+  | .matchValue x arms =>
+    sumSmallJpCalleeNodes smallJps x + sumSmallJpCalleeNodesArms smallJps arms
+
+private def sumSmallJpCalleeNodesList (smallJps : Std.HashMap String Nat) : List Expr → Nat
+  | [] => 0
+  | x :: xs => sumSmallJpCalleeNodes smallJps x + sumSmallJpCalleeNodesList smallJps xs
+
+private def sumSmallJpCalleeNodesArms (smallJps : Std.HashMap String Nat) :
+    List (Pat × Expr) → Nat
+  | [] => 0
+  | (_, b) :: rest => sumSmallJpCalleeNodes smallJps b + sumSmallJpCalleeNodesArms smallJps rest
+
+end
+
+mutual
+
+/-- Count call sites targeting `smallJps` inside an expression, used to block multi-call diamond
+cascades (`2^k` expansion across `inlineAndFoldOnce` rounds). -/
+private def countSmallJpCalls (smallJps : Std.HashMap String Nat) : Expr → Nat
+  | .call nm _ xs => (if smallJps.contains nm then 1 else 0) + countSmallJpCallsList smallJps xs
+  | .literal _ | .var _ | .global _ _ | .control _ _ => 0
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs => countSmallJpCallsList smallJps xs
+  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
+  | .store x | .load x | .hint _ x _ | .neg x => countSmallJpCalls smallJps x
+  | .letValue _ x b | .binary _ x b =>
+    countSmallJpCalls smallJps x + countSmallJpCalls smallJps b
+  | .matchValue x arms =>
+    countSmallJpCalls smallJps x + countSmallJpCallsArms smallJps arms
+
+private def countSmallJpCallsList (smallJps : Std.HashMap String Nat) : List Expr → Nat
+  | [] => 0
+  | x :: xs => countSmallJpCalls smallJps x + countSmallJpCallsList smallJps xs
+
+private def countSmallJpCallsArms (smallJps : Std.HashMap String Nat) :
+    List (Pat × Expr) → Nat
+  | [] => 0
+  | (_, b) :: rest => countSmallJpCalls smallJps b + countSmallJpCallsArms smallJps rest
+
+end
+
+/-- Compute each callee's maximum cumulative projected post-round caller AST size
+(`exprNodes caller.body + sum` of ALL potentially inlined callee sites in `caller`, including both
+`isInline = true` functions and unmarked `j*`/`f*` candidates), and mark any unmarked multi-call
+`j*` (`cnt ≥ 2`) that itself calls any potentially inlined function (`nested ≥ 1`) above
+`maxUnmarkedMultiJpFusedNodes` so multi-call diamond DAGs cannot compound exponentially across
+`inlineAndFoldOnce` rounds. -/
+def collectCallerMaxNodesInFns (fns : List Fn) : Std.HashMap String Nat :=
+  let callCounts := countCallsInFns fns
+  let wideMatchCalls := collectWideMatchCallsInFns fns
+  let inlinableSz : Std.HashMap String Nat :=
+    fns.foldl (init := {}) fun m f =>
+      if f.typeParams.isEmpty && (f.name.startsWith "f" || f.name.startsWith "j") &&
+          !Lower.hasDoubleColon f.name.toList && Lower.allDistinct (f.params.map Prod.fst) &&
+          !callsAny [f.name] f.body then
+        let sz := exprNodes f.body
+        let cnt := callCounts.getD f.name 0
+        if f.isInline && sz ≤ inlineNodeLimit 256 1536 768 callCounts f then
+          m.insert f.name sz
+        else if !f.isInline && !wideMatchCalls.contains f.name then
+          if f.name.startsWith "j" &&
+             ((cnt == 1 && sz ≤ maxUnmarkedSingleJpNodes) ||
+              (cnt == 2 && sz ≤ maxUnmarkedTwoCallJpNodes) ||
+              (3 ≤ cnt && cnt ≤ 4 && sz ≤ maxUnmarkedFewCallJpNodes) ||
+              (5 ≤ cnt && cnt ≤ 8 && sz ≤ maxUnmarkedTinyMultiJpNodes) ||
+              (9 ≤ cnt && cnt ≤ 16 && sz ≤ maxUnmarkedMicroMultiJpNodes)) then
+            m.insert f.name sz
+          else if f.name.startsWith "f" && f.name != "f0" &&
+                  cnt == 1 && sz ≤ maxUnmarkedSingleFunNodes then
+            m.insert f.name sz
+          else m
+        else m
+      else m
+  let base := fns.foldl (init := {}) fun acc f =>
+    let projSz := exprNodes f.body + sumSmallJpCalleeNodes inlinableSz f.body
+    collectCallerMaxNodes projSz acc f.body
+  fns.foldl (init := base) fun acc f =>
+    if !f.isInline && f.name.startsWith "j" && inlinableSz.contains f.name then
+      let cnt := callCounts.getD f.name 0
+      if cnt ≥ 2 && countSmallJpCalls inlinableSz f.body ≥ 1 then
+        acc.insert f.name (maxUnmarkedMultiJpFusedNodes + 1)
+      else acc
+    else acc
+
+/-- Whether an unmarked (`isInline = false`) non-recursive join point `j*` or single-call helper
+`f*` (excluding root `"f0"`) is eligible for post-lowering fusion: outside wide (`≥ 4`-arm)
+switches, bounded by cumulative projected caller AST size (`maxCallerNodes` from
+`collectCallerMaxNodesInFns`, which enforces strict leaf-only multi-call `j*` fusion so diamond
+cascades cannot compound), and sized according to call count. -/
 def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
     (wideMatchCalls : Std.HashSet String) (f : Fn) : Bool :=
-  f.name.startsWith "j" &&
+  (f.name.startsWith "j" || (f.name.startsWith "f" && f.name != "f0")) &&
     !wideMatchCalls.contains f.name &&
     let sz := exprNodes f.body
     let cnt := callCounts.getD f.name 0
-    maxCallerNodes.getD f.name 0 + sz ≤ maxUnmarkedJpFusedNodes &&
-      ((cnt == 1 && sz ≤ maxUnmarkedSingleJpNodes) ||
-       (cnt == 2 && sz ≤ maxUnmarkedTwoCallJpNodes))
+    let callerSz := maxCallerNodes.getD f.name 0
+    if f.name.startsWith "j" then
+      ((cnt == 1 && sz ≤ maxUnmarkedSingleJpNodes && callerSz ≤ maxUnmarkedJpFusedNodes) ||
+       (callerSz ≤ maxUnmarkedMultiJpFusedNodes &&
+         ((cnt == 2 && sz ≤ maxUnmarkedTwoCallJpNodes) ||
+          (3 ≤ cnt && cnt ≤ 4 && sz ≤ maxUnmarkedFewCallJpNodes) ||
+          (5 ≤ cnt && cnt ≤ 8 && sz ≤ maxUnmarkedTinyMultiJpNodes) ||
+          (9 ≤ cnt && cnt ≤ 16 && sz ≤ maxUnmarkedMicroMultiJpNodes))))
+    else
+      cnt == 1 && sz ≤ maxUnmarkedSingleFunNodes && callerSz ≤ maxUnmarkedJpFusedNodes
 
 /-- Build the table of small non-recursive functions eligible for pre-peephole inlining
 (excluding self-recursive functions and functions larger than their size limit). Single-call
@@ -623,6 +745,25 @@ def buildInlineMap (fns : List Fn) (maxInlineNodes : Nat := 256)
   let imap := buildInlineMap [caller, jSeq, jCold, jRec]
   let names := imap.map Prod.fst
   names.contains "j7_34" && !names.contains "j9_0" && !names.contains "j10_0" && !names.contains "f7"
+
+-- Regression guard: a 6-stage 2-call diamond DAG (`j0 → 2× j1 → ... → 2× j6`) must NOT
+-- compound exponentially (`2^6`) under `optimizeFns`.
+#guard
+  let mkStage (nm next : String) : Fn :=
+    { name := nm, params := [("x", .field)], result := .field, isInline := false
+      body := .matchValue (.var "x")
+        [ (.literal 0, .call next (some []) [.binary .add (.var "x") (.literal 1)])
+        , (.wildcard, .call next (some []) [.binary .add (.var "x") (.literal 2)]) ] }
+  let jLeaf : Fn :=
+    { name := "j692_6", params := [("x", .field)], result := .field, isInline := false
+      body := .binary .add (.var "x") (.literal 7) }
+  let diamond : List Fn :=
+    [ mkStage "j692_0" "j692_1", mkStage "j692_1" "j692_2", mkStage "j692_2" "j692_3"
+    , mkStage "j692_3" "j692_4", mkStage "j692_4" "j692_5", mkStage "j692_5" "j692_6", jLeaf ]
+  let imap := buildInlineMap diamond
+  let names := imap.map Prod.fst
+  -- Only the bottom leaf (`j692_6`) is eligible in round 1; branching diamond stages stay outlined.
+  names == ["j692_6"]
 
 /-- One round of inlining + known-constructor folding across `fns`. -/
 def inlineAndFoldOnce (fns : List Fn) (counter : Nat) : List Fn × Nat :=

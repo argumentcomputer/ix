@@ -19,9 +19,9 @@ importing `CoreFast`'s separate indexed mutual recursion block.
 
 namespace Ix.Kernel
 
-/-- Large default fuel (`2^40 ≥ 2^39`) for unconditional exact Fuel Erasure
+/-- Large default fuel (`2^62 - 1`, matching `fastLevelFuel`) for unconditional exact Fuel Erasure
 at external non-erased entrypoints. -/
-def fastCheckFuel : Nat := 1099511627776
+def fastCheckFuel : Nat := fastLevelFuel
 
 /-- Convert a fueled `Option α` into `SilentM md α`. -/
 @[inline] def liftOptSilent {α : Type} : Option α → SilentM md α

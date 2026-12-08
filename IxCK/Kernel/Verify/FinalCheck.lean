@@ -2606,8 +2606,8 @@ private theorem f60_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
     PropWhen.isNever_never, exprIsLamFO, exprNeedsWhnfCoreFO]
   rfl
 
-/-- Finding 60 (Vectors 1A/1B/1C): For EVERY fuel `n + 10` (including `fastCheckFuel = 2^40`),
-`mkFinalEnvAt0With false (mkTrieOfEnv f60AddEnv)` used across ALL 24 `NativeFast.lean` sites
+/-- Finding 60 (Vectors 1A/1B/1C): For EVERY fuel `n + 10` (including `fastCheckFuel = 2^62 - 1`),
+`mkFinalEnvAt0With false (mkTrieOfEnv f60AddEnv)` used across ALL `NativeFast.lean` sites
 rejects `D_ADD 1 1 =?= 2` (`= .ok false`), closing native 1A/1B and modeled 1C `.indDecl` bypasses. -/
 theorem negControl_f60_at0With_false_isDefEq_allFuel (n : Nat) :
     isDefEqFinal (n + 10) f60AddAt0 0 f55AppAdd11 (.lit (.natVal 2)) = .ok false := by
@@ -2681,18 +2681,18 @@ theorem negControl_f60_at0With_false_isDefEq_allFuel (n : Nat) :
   simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and, hnrA, hnrB, hred, hmp, hna,
     Bool.not_true, Bool.false_or, Bool.and_false, hu, huB, happ, hbeta, hdc]
 
-/-- Finding 60 (Vectors 1B & 1C at literal `2^40` fuel):
+/-- Finding 60 (Vectors 1B & 1C at `fastCheckFuel = 2^62 - 1`):
 - Native `checkStructDomsAtFast` (`natOps = false`) rejects `D_ADD 1 1 =?= 2` (`= .error ()`),
 - Modeled `checkDefEqListFast` (`natOps = false`) rejects `D_ADD 1 1 =?= 2` (`= .error ()`). -/
 theorem negControl_f60_indDecl_1B_1C_blocks :
     checkStructDomsAtFast f60AddTrie 0 [.fvar 0 f55AppAdd11] [.lit (.natVal 2)] false 1 = .error () ∧
     checkDefEqListFast f60AddTrie 0 [f55AppAdd11] [.lit (.natVal 2)] false = .error () := by
-  have h240 : isDefEqFinal 1099511627776 (mkFinalEnvAt0With false f60AddTrie) 0
+  have h240 : isDefEqFinal fastCheckFuel (mkFinalEnvAt0With false f60AddTrie) 0
       f55AppAdd11 (.lit (.natVal 2)) = .ok false :=
-    negControl_f60_at0With_false_isDefEq_allFuel 1099511627766
+    negControl_f60_at0With_false_isDefEq_allFuel (fastCheckFuel - 10)
   constructor
   · unfold checkStructDomsAtFast
-    simp only [List.getElem?_cons_zero, Expr.fvarTypeD, h240]
+    simp only [List.getElem?_cons_zero, Expr.fvarTypeD, Nat.add_zero, h240]
   · unfold checkDefEqListFast
     simp only [h240]
 

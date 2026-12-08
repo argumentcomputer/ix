@@ -2507,9 +2507,14 @@ def propagateGroupsToLiftedJps (src : Src.Program) (P : Fir.Program)
             addToGroup acc "ixvm_ptreq_fast" (qualified func.name)
           else acc
         | none => acc
-  if fidToGroup.isEmpty then withFastWrappers
-  else
+  let withHostParams :=
     fns.foldl (init := withFastWrappers) fun acc func =>
+      if !func.isInline && func.name.startsWith "_ixvm_read_" then
+        addToGroup acc "ixvm_params_host" (qualified func.name)
+      else acc
+  if fidToGroup.isEmpty then withHostParams
+  else
+    fns.foldl (init := withHostParams) fun acc func =>
       if func.isInline then acc
       else
         match (parseOwnerFid? func.name).bind (fun fid => fidToGroup[fid]?.map (fun g => (fid, g))) with
@@ -2692,7 +2697,20 @@ def splitOversizedGroups
     (maxGroupNodes : Nat := 24000)
     (maxGroupZeros : Nat := 24000)
     (maxGroupLookups : Nat := 512)
-    (maxMemberConstraintDeg : Nat := 5) : List (String × List String) × Std.HashSet String := Id.run do
+    (maxMemberConstraintDeg : Nat := 5)
+    (spanPct : Nat := 150)
+    (spanPad : Nat := 16)
+    (w1Pct : Nat := 135)
+    (w1Pad : Nat := 16)
+    (lkMul : Nat := 2)
+    (lkPad : Nat := 4)
+    (maxGroupEstW1 : Nat := 1024)
+    (mediumCap? : Option Nat := none)
+    (wideCap? : Option Nat := none) : List (String × List String) × Std.HashSet String := Id.run do
+  let capFor (minCols : Nat) : Nat :=
+    if minCols ≤ 256 then maxMembers
+    else if minCols ≤ 512 then mediumCap?.getD (min maxMembers 12)
+    else wideCap?.getD (min maxMembers 8)
   let chipMap : Std.HashMap String (Nat × Nat × Nat) :=
     chips.foldl (init := {}) fun m (nm, cols, calls, mem) => m.insert nm (cols, calls, mem)
   let mut out : List (String × List String) := []
@@ -2727,7 +2745,7 @@ def splitOversizedGroups
       degClass (metricsOf chipMetrics nm cols).maxDeg == firstDeg
     let allSameZeroLk := present.all fun (_, _, calls, mem) =>
       (calls + mem == 0) == (minPresentLk == 0)
-    let keepCap := effectiveGroupMemberCap maxMembers minPresentCols
+    let keepCap := capFor minPresentCols
     if present.length ≤ keepCap &&
        present.all (fun (nm, cols, _, _) => cols ≤ maxColsPerMember && (metricsOf chipMetrics nm cols).maxDeg ≤ maxMemberConstraintDeg) &&
        totalNodes ≤ maxGroupNodes &&
@@ -2735,9 +2753,10 @@ def splitOversizedGroups
        totalLookups ≤ maxGroupLookups &&
        allSameDeg &&
        allSameZeroLk &&
-       maxPresentCols ≤ (150 * minPresentCols) / 100 + 16 &&
-       maxPresentLk ≤ 2 * minPresentLk + 4 &&
-       estW1 ≤ (135 * maxPresentCols) / 100 + 16 then
+       maxPresentCols ≤ (spanPct * minPresentCols) / 100 + spanPad &&
+       maxPresentLk ≤ lkMul * minPresentLk + lkPad &&
+       estW1 ≤ (w1Pct * maxPresentCols) / 100 + w1Pad &&
+       estW1 ≤ maxGroupEstW1 then
       out := out ++ [(gName, present.map (·.1))]
     else
       let eligible := present.filter fun (nm, cols, calls, mem) =>
@@ -2777,7 +2796,7 @@ def splitOversizedGroups
         let lk := calls + mem
         let cm := metricsOf chipMetrics nm cols
         let dc := degClass cm.maxDeg
-        let effCap := effectiveGroupMemberCap maxMembers minCols
+        let effCap := capFor minCols
         let nextMinLk := min minLookups lk
         let nextMaxLk := max maxLookups lk
         let nextMaxCols := max maxCols cols
@@ -2789,9 +2808,10 @@ def splitOversizedGroups
           bucket.size < effCap &&
           bucketDeg == dc &&
           ((minLookups == 0) == (lk == 0)) &&
-          cols ≤ (150 * minCols) / 100 + 16 &&
-          nextEstW1 ≤ (135 * nextMaxCols) / 100 + 16 &&
-          nextMaxLk ≤ 2 * nextMinLk + 4 &&
+          cols ≤ (spanPct * minCols) / 100 + spanPad &&
+          nextEstW1 ≤ (w1Pct * nextMaxCols) / 100 + w1Pad &&
+          nextEstW1 ≤ maxGroupEstW1 &&
+          nextMaxLk ≤ lkMul * nextMinLk + lkPad &&
           bucketNodes + cm.nodes ≤ maxGroupNodes &&
           bucketZeros + cm.zeros ≤ maxGroupZeros &&
           bucketLookups + lk ≤ maxGroupLookups
@@ -3201,10 +3221,86 @@ def AutoGroupPolicy.limits (maxMembers : Nat) (profiledCold : Bool := false) :
       maxGroupNodes := 44000, maxGroupZeros := 44000, maxGroupLookups := 1024
       checkW1Ratio := false }
 
+/-- Whether an explicit `Schedule.lean` group contains hot narrow loops (`ixvm_wire`, `ixvm_trie`,
+`ixvm_collect`, `ixvm_modeled`, `ixvm_hot*`) that should use tight width/span caps under
+`.balanced` instead of cold-packing caps. -/
+private def isHotNarrowExplicitGroup (gName : String) : Bool :=
+  gName == "ixvm_wire" || gName == "ixvm_trie" || gName == "ixvm_collect" ||
+    gName == "ixvm_modeled" || gName.startsWith "ixvm_hot"
+
+/-- Policy-aware explicit group splitter. Under `.balanced`, applies tight width/span caps
+(`spanPct=125, w1Pct=125, maxGroupEstW1=128`) to hot narrow explicit groups (`ixvm_wire`,
+`ixvm_trie`, `ixvm_collect`, `ixvm_modeled`, `ixvm_hot*`) so they never suffer `3×–8×` width bloat,
+while preserving `.balanced` cold-packing caps on all other explicit groups so total circuit count
+stays comfortably below `ParamBridge`'s 910-circuit ceiling. -/
+def splitOversizedGroupsForPolicy (policy : AutoGroupPolicy)
+    (chips : List (String × Nat × Nat × Nat))
+    (groups : List (String × List String))
+    (maxMembers : Nat := 24)
+    (maxColsPerMember : Nat := 1024)
+    (chipMetrics : Std.HashMap String ChipGroupMetrics := {})
+    (maxMemberConstraintDeg : Nat := 5) : List (String × List String) × Std.HashSet String :=
+  match policy with
+  | .conservative =>
+    splitOversizedGroups chips groups maxMembers maxColsPerMember chipMetrics
+      (maxMemberConstraintDeg := maxMemberConstraintDeg)
+  | .balanced =>
+    let lim := AutoGroupPolicy.balanced.limits maxMembers false
+    let (hotGroups, coldGroups) := groups.partition fun (gName, _) => isHotNarrowExplicitGroup gName
+    let (hotOut, hotPins) :=
+      splitOversizedGroups chips hotGroups lim.smallCap maxColsPerMember chipMetrics
+        (maxGroupNodes := lim.maxGroupNodes)
+        (maxGroupZeros := lim.maxGroupZeros)
+        (maxGroupLookups := lim.maxGroupLookups)
+        (maxMemberConstraintDeg := maxMemberConstraintDeg)
+        (spanPct := 125)
+        (spanPad := 8)
+        (w1Pct := 125)
+        (w1Pad := 8)
+        (lkMul := lim.lkMul)
+        (lkPad := lim.lkPad)
+        (maxGroupEstW1 := 128)
+        (mediumCap? := some lim.mediumCap)
+        (wideCap? := some lim.wideCap)
+    let (coldOut, coldPins) :=
+      splitOversizedGroups chips coldGroups lim.smallCap maxColsPerMember chipMetrics
+        (maxGroupNodes := lim.maxGroupNodes)
+        (maxGroupZeros := lim.maxGroupZeros)
+        (maxGroupLookups := lim.maxGroupLookups)
+        (maxMemberConstraintDeg := maxMemberConstraintDeg)
+        (spanPct := lim.spanPct)
+        (spanPad := lim.spanPad)
+        (w1Pct := lim.w1Pct)
+        (w1Pad := lim.w1Pad)
+        (lkMul := lim.lkMul)
+        (lkPad := lim.lkPad)
+        (maxGroupEstW1 := lim.maxGroupEstW1)
+        (mediumCap? := some lim.mediumCap)
+        (wideCap? := some lim.wideCap)
+    let allPins := coldPins.fold (init := hotPins) fun s nm => s.insert nm
+    (hotOut ++ coldOut, allPins)
+  | .shrink =>
+    let lim := AutoGroupPolicy.balanced.limits maxMembers false
+    splitOversizedGroups chips groups lim.smallCap maxColsPerMember chipMetrics
+      (maxGroupNodes := lim.maxGroupNodes)
+      (maxGroupZeros := lim.maxGroupZeros)
+      (maxGroupLookups := lim.maxGroupLookups)
+      (maxMemberConstraintDeg := maxMemberConstraintDeg)
+      (spanPct := lim.spanPct)
+      (spanPad := lim.spanPad)
+      (w1Pct := lim.w1Pct)
+      (w1Pad := lim.w1Pad)
+      (lkMul := lim.lkMul)
+      (lkPad := lim.lkPad)
+      (maxGroupEstW1 := lim.maxGroupEstW1)
+      (mediumCap? := some lim.mediumCap)
+      (wideCap? := some lim.wideCap)
+
 /-- Whether a non-`Prog::*`, non-entry library chip may join an automatic group: every library
-chip except the hot `Blake3::compress` circuit and host-facing `*IO::*` readers. -/
+chip except `Blake3::*` (keeping `compress`, `hash_blocks`, and `take_block` isolated from cold
+wide `Prog::*` chips) and host-facing `*IO::*` readers. -/
 def autoGroupLibraryEligible (nm : String) : Bool :=
-  nm != "Blake3::compress" && (nm.splitOn "IO::").length == 1
+  !nm.startsWith "Blake3::" && (nm.splitOn "IO::").length == 1
 
 /-- Extract the `Prog::f<id>` parent chip name from a lifted join-point chip `Prog::j<id>_<uid>`. -/
 def jpParentFunChip? (nm : String) : Option String :=
@@ -3487,6 +3583,7 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
       let cm := metricsOf chipMetrics nm cols
       let lim := limitsOf tier
       !(policy == .balanced && tier == .hot) &&
+        !nm.startsWith "Prog::_ixvm_read_" &&
         (nm.startsWith "Prog::" || autoGroupLibraryEligible nm) &&
         cm.maxDeg ≤ maxMemberConstraintDeg && cols ≤ maxColsPerMember &&
         cm.nodes ≤ lim.maxGroupNodes && cm.zeros ≤ lim.maxGroupZeros &&
@@ -3571,7 +3668,8 @@ def autoGroupStatsLine (entries : List String) (chips : List (String × Nat × N
 #guard AutoGroupPolicy.ofString? "balanced" == some .balanced
 #guard AutoGroupPolicy.ofString? "shrink" == some .shrink
 #guard AutoGroupPolicy.ofString? "unknown" == none
-#guard autoGroupLibraryEligible "Blake3::hash_blocks" == true
+#guard autoGroupLibraryEligible "Blake3::hash_blocks" == false
+#guard autoGroupLibraryEligible "Blake3::take_block" == false
 #guard autoGroupLibraryEligible "KernelPrim::klimbs_add" == true
 #guard autoGroupLibraryEligible "Blake3::compress" == false
 #guard autoGroupLibraryEligible "StarkIO::read_byte_stream" == false
@@ -3582,9 +3680,10 @@ def autoGroupStatsLine (entries : List String) (chips : List (String × Nat × N
   let chips : List (String × Nat × Nat × Nat) :=
     [ ("Prog::main0", 16, 1, 0)
     , ("Blake3::compress", 803, 417, 0)
-    , ("StarkIO::read_byte_stream", 36, 7, 8)
     , ("Blake3::hash_blocks", 192, 8, 8)
-    , ("Blake3::finish", 164, 9, 4)
+    , ("StarkIO::read_byte_stream", 36, 7, 8)
+    , ("KernelPrim::klimbs_add", 192, 8, 8)
+    , ("KernelPrim::klimbs_sub", 164, 9, 4)
     , ("Prog::f1", 40, 2, 0)
     , ("Prog::f2", 95, 3, 0)
     , ("Prog::f3", 120, 0, 0)
@@ -3597,11 +3696,11 @@ def autoGroupStatsLine (entries : List String) (chips : List (String × Nat × N
   let noForbidden (gs : List (String × List String)) : Bool :=
     let ms := allMembers gs
     !ms.contains "Prog::main0" && !ms.contains "Blake3::compress" &&
-      !ms.contains "StarkIO::read_byte_stream"
+      !ms.contains "Blake3::hash_blocks" && !ms.contains "StarkIO::read_byte_stream"
   noForbidden gCons && noForbidden gBal && noForbidden gShr &&
-    !(allMembers gCons).contains "Blake3::hash_blocks" &&
-    (allMembers gBal).contains "Blake3::hash_blocks" &&
-    (allMembers gShr).contains "Blake3::hash_blocks" &&
+    !(allMembers gCons).contains "KernelPrim::klimbs_add" &&
+    (allMembers gBal).contains "KernelPrim::klimbs_add" &&
+    (allMembers gShr).contains "KernelPrim::klimbs_add" &&
     (allMembers gShr).contains "Prog::f3" &&
     gShr.length == 1 && (allMembers gShr).length == 6
 
@@ -5716,7 +5815,7 @@ def compileTypedPackage (l : TypedLinked)
         else mergedGroups0.filterMap fun (g, cs) =>
           let cs' := cs.filter fun c => !vecPinned.contains c
           if cs'.isEmpty then none else some (g, cs')
-      let (boundedGroups, pinnedSingles0) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+      let (boundedGroups, pinnedSingles0) := splitOversizedGroupsForPolicy autoGroupPolicy chips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       let pinnedSingles :=
         if vecPinned.isEmpty then pinnedSingles0
@@ -5842,7 +5941,7 @@ def compileTypedPackageIO (l : TypedLinked)
         else mergedGroups0.filterMap fun (g, cs) =>
           let cs' := cs.filter fun c => !vecPinned.contains c
           if cs'.isEmpty then none else some (g, cs')
-      let (boundedGroups, pinnedSingles0) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+      let (boundedGroups, pinnedSingles0) := splitOversizedGroupsForPolicy autoGroupPolicy chips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       let pinnedSingles :=
         if vecPinned.isEmpty then pinnedSingles0
@@ -5992,6 +6091,40 @@ def compileAndExportCertifiedTracePlan (l : TypedLinked)
   let (execution, trace) ← exportCertifiedTracePlan l modArt finalGroups (some replays) vectorize
   return (modArt, execution, trace, chosenMaxDegree)
 
+/-- Fail-closed `stark-key` Protocol v6 `u16` wire-limit guard (`max 65535` nodes, zeros, columns,
+and lookups per standalone chip or grouped circuit), preventing `ixcc-aiur` from emitting a `.ixa`
+that cannot be serialized into a v6 verifying key. -/
+private def checkStarkKeyV6WireLimits {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
+    (encode : FieldTy → Nat) (chips : List (Aiur.Circuit.Chip FieldTy))
+    (finalGroups : List (String × List String))
+    (chipMetrics? : Option (Std.HashMap String ChipGroupMetrics) := none) : Except String Unit := do
+  let u16Max : Nat := 65535
+  let mut bad : Array String := #[]
+  let mut polyOf : Std.HashMap String (Nat × Nat × Nat × Nat) := {}
+  for c in chips do
+    let (nodes, zeros) :=
+      match chipMetrics?.bind (·[c.name]?) with
+      | some m => (m.nodes, m.zeros)
+      | none => chipPolyCounts encode c
+    let cols := c.numVars
+    let lks := c.sends.length + c.memory.length
+    polyOf := polyOf.insert c.name (nodes, zeros, cols, lks)
+    if nodes > u16Max || zeros > u16Max || cols > u16Max || lks > u16Max then
+      bad := bad.push s!"chip {c.name} (nodes={nodes}, zeros={zeros}, cols={cols}, lookups={lks})"
+  for (gName, mems) in finalGroups do
+    let mut gNodes := 0
+    let mut gZeros := 0
+    let mut gLks := 0
+    for nm in mems do
+      if let some (n, z, _, l) := polyOf[nm]? then
+        gNodes := gNodes + n
+        gZeros := gZeros + z
+        gLks := gLks + l
+    if gNodes > u16Max || gZeros > u16Max || gLks > u16Max then
+      bad := bad.push s!"group {gName} (sumNodes={gNodes}, sumZeros={gZeros}, sumLookups={gLks}, members={mems.length})"
+  if !bad.isEmpty then
+    throw s!"stark-key v6 wire format overflow (u16 limit {u16Max}): {bad.size} circuit(s) exceed limit: {", ".intercalate (bad.toList.take 8)}"
+
 /-- Certified compiler twin of `compileTypedPackageIO`:
 * With `maxDegree? = none`, runs the proved pure per-chip quotient-aware compiler
   **`Aiur.Trace.compileAndReplayParCertified`** directly on `l.prepared`, constructing
@@ -6047,7 +6180,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     IO.ofExcept (summary.checkBudget sched.budget)
     let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
     let vecPinned := vectorize.ungroupedSingletons artifact.entries chips
-    let finalGroups ← match groupPlan? with
+    let (finalGroups, chipMetrics?) ← match groupPlan? with
       | some plan => do
         let maxDegMap := chipMaxDegMapOf artifact.system.chips
         let overDeg :=
@@ -6063,7 +6196,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           (chipMaxDeg := maxDegMap)
           (maxMemberConstraintDeg := maxPlanDeg)
           (excludeChips := vecPinned)
-          (skipAutoGroup := vectorize.explicitChipNames))
+          (skipAutoGroup := vectorize.explicitChipNames), none)
       | none => do
         let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
         let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
@@ -6073,7 +6206,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           else mergedGroups0.filterMap fun (g, cs) =>
             let cs' := cs.filter fun c => !vecPinned.contains c
             if cs'.isEmpty then none else some (g, cs')
-        let (boundedGroups, pinnedSingles0) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+        let (boundedGroups, pinnedSingles0) := splitOversizedGroupsForPolicy autoGroupPolicy chips mergedGroups autoGroupMaxMembers
           (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
         let pinnedSingles :=
           if vecPinned.isEmpty then pinnedSingles0
@@ -6083,7 +6216,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           pure (buildDenseAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
             (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
             (maxMemberConstraintDeg := maxPlanDeg)
-            (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows))
+            (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows), some chipMetrics)
         else
           let hotChips := if autoGroup && autoGroupPolicy != .conservative && autoGroupProfile.rows?.isNone then
               staticHotChipsOf artifact.system.chips
@@ -6107,7 +6240,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
               | none => s!"static, hot={hotChips.size}"
             IO.println s!"auto-group[{autoGroupPolicy.name}, {tierTag}]: \
               {autoGroupStatsLine artifact.entries chips groups chipMetrics}"
-          pure groups
+          pure (groups, some chipMetrics)
+    IO.ofExcept (checkStarkKeyV6WireLimits ZMod.val artifact.system.chips finalGroups chipMetrics?)
     let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
     let t3 ← IO.monoMsNow
     IO.println s!"physical: {t3 - t2b}ms (groups={finalGroups.length})"
@@ -6194,14 +6328,14 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     IO.ofExcept (summary.checkBudget sched.budget)
     let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
     let vecPinned := vectorize.ungroupedSingletons artifact.entries chips
-    let finalGroups ← match groupPlan? with
+    let (finalGroups, chipMetrics?) ← match groupPlan? with
       | some plan =>
         pure (sanitizeGroupPlan artifact.entries chips plan
           (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
           (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
           (maxMemberConstraintDeg := maxPlanDeg)
           (excludeChips := vecPinned)
-          (skipAutoGroup := vectorize.explicitChipNames))
+          (skipAutoGroup := vectorize.explicitChipNames), none)
       | none => do
         let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
         let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
@@ -6211,7 +6345,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           else mergedGroups0.filterMap fun (g, cs) =>
             let cs' := cs.filter fun c => !vecPinned.contains c
             if cs'.isEmpty then none else some (g, cs')
-        let (boundedGroups, pinnedSingles0) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+        let (boundedGroups, pinnedSingles0) := splitOversizedGroupsForPolicy autoGroupPolicy chips mergedGroups autoGroupMaxMembers
           (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
         let pinnedSingles :=
           if vecPinned.isEmpty then pinnedSingles0
@@ -6221,7 +6355,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           pure (buildDenseAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
             (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
             (maxMemberConstraintDeg := maxPlanDeg)
-            (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows))
+            (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows), some chipMetrics)
         else
           let hotChips := if autoGroup && autoGroupPolicy != .conservative && autoGroupProfile.rows?.isNone then
               staticHotChipsOf artifact.system.chips
@@ -6245,7 +6379,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
               | none => s!"static, hot={hotChips.size}"
             IO.println s!"auto-group[{autoGroupPolicy.name}, {tierTag}]: \
               {autoGroupStatsLine artifact.entries chips groups chipMetrics}"
-          pure groups
+          pure (groups, some chipMetrics)
+    IO.ofExcept (checkStarkKeyV6WireLimits ZMod.val artifact.system.chips finalGroups chipMetrics?)
     let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
     let t4 ← IO.monoMsNow
     IO.println s!"physical: {t4 - t3b}ms (groups={finalGroups.length})"
@@ -6348,7 +6483,7 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
       let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
-      let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+      let (boundedGroups, pinnedSingles) := splitOversizedGroupsForPolicy autoGroupPolicy chips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       if autoGroup then
         let hotChips := if autoGroupPolicy == .conservative || autoGroupProfile.rows?.isSome then {}

@@ -137,6 +137,19 @@ private def fusedIxvmPin : RowCapPin where
 #guard checkStaticHfuelParametric true (2 ^ 39) (2 ^ 63) 3394 5 63 256 0 0 0 16 true
 #guard !checkGroupedCallDepthCap (2 ^ 39) 3394 5 true 16
 #guard !({ fusedIxvmPin with rowCap := 2 ^ 39, fuelEraseMin := 2 ^ 63 }).isValid
+-- Fused 2^39 rowCap parity at fuelEraseMin = 2^62 - 1 when inlinedFnCount <= 2700:
+private def fusedIxvm2p39Pin : RowCapPin :=
+  { fusedIxvmPin with
+    rowCap := 2 ^ 39
+    fuelEraseMin := 2 ^ 62 - 1
+    inlinedFnCount := 2650
+    ptrSlope := 1
+    ptrSlack := 45
+    romDepth := 2 ^ 39 * 90000
+    romDepthPerRow? := some 90000 }
+#guard fusedIxvm2p39Pin.isValid
+#guard fusedIxvm2p39Pin.admitsLogicalRows (2 ^ 39)
+#guard !({ fusedIxvm2p39Pin with inlinedFnCount := 2731 }).isValid
 -- Exact +1024 constFold fuel-slack boundary:
 #guard checkStaticHfuelParametric false (2 ^ 30)
     (groupedClockBoundVal 3394 5 (2 ^ 30) 63 256 0 0 0 + 1024) 3394 5 63 256 0 0 0 0 true
