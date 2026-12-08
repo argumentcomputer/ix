@@ -223,6 +223,7 @@ pub struct HostPrepared<B: WitnessField> {
   entry: String,
   args: Vec<B::Element>,
   parts: HostParts,
+  cached_plan: Option<Box<(planning::Options, planning::BatchPlan)>>,
 }
 
 impl<B: WitnessField> HostPrepared<B> {
@@ -240,6 +241,28 @@ impl<B: WitnessField> HostPrepared<B> {
 
   pub fn args(&self) -> &[B::Element] {
     &self.args
+  }
+
+  /// Attaches a [`planning::BatchPlan`] computed for `options` so proving can
+  /// reuse it when the prover's options match.
+  pub fn set_cached_plan(
+    &mut self,
+    options: planning::Options,
+    plan: planning::BatchPlan,
+  ) {
+    self.cached_plan = Some(Box::new((options, plan)));
+  }
+
+  /// Returns the cached [`planning::BatchPlan`] when it was computed for
+  /// `options`.
+  pub fn cached_plan(
+    &self,
+    options: &planning::Options,
+  ) -> Option<&planning::BatchPlan> {
+    self
+      .cached_plan
+      .as_deref()
+      .and_then(|(opts, plan)| (opts == options).then_some(plan))
   }
 
   /// Host bytes held beside the record.
@@ -1486,6 +1509,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       entry: entry.to_owned(),
       args: args.to_vec(),
       parts,
+      cached_plan: None,
     })
   }
 
@@ -1852,6 +1876,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let lanes = self.circuit_lanes[ci];
       let real = &mut values[..slice.rows * width];
       #[cfg(feature = "parallel")]
+      let detailed_timing =
+        std::env::var_os("AIUR_POPULATION_REPORT").is_some();
+      #[cfg(feature = "parallel")]
       let mut fill_ns = 0u64;
       let mut scratch = Scratch::default();
       if lanes == 1 {
@@ -1927,21 +1954,64 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           };
           #[cfg(feature = "parallel")]
           if span_rows >= 256 {
-            let busy = AtomicU64::new(0);
-            if count_member_gaps {
+            if detailed_timing {
+              if count_member_gaps {
+                let (span_ranges, span_ns) = span_cells
+                  .par_chunks_mut(width * 64)
+                  .enumerate()
+                  .try_fold(
+                    || (Scratch::default(), 0u64),
+                    |(mut scratch, mut ns), (batch, cells)| {
+                      let start = Instant::now();
+                      for (i, row) in cells.chunks_mut(width).enumerate() {
+                        fill_row(&mut scratch, batch * 64 + i, row)?;
+                      }
+                      ns = ns.saturating_add(
+                        u64::try_from(start.elapsed().as_nanos())
+                          .unwrap_or(u64::MAX),
+                      );
+                      Ok::<_, String>((scratch, ns))
+                    },
+                  )
+                  .map(|folded| folded.map(|(s, ns)| (s.ranges, ns)))
+                  .try_reduce(
+                    || (RangeCounts::default(), 0u64),
+                    |(a, a_ns), (b, b_ns)| {
+                      Ok((a.merge(b), a_ns.saturating_add(b_ns)))
+                    },
+                  )?;
+                ranges = ranges.merge(span_ranges);
+                fill_ns = fill_ns.saturating_add(span_ns);
+              } else {
+                let span_ns = span_cells
+                  .par_chunks_mut(width * 64)
+                  .enumerate()
+                  .try_fold(
+                    || (Scratch::default(), 0u64),
+                    |(mut scratch, mut ns), (batch, cells)| {
+                      let start = Instant::now();
+                      for (i, row) in cells.chunks_mut(width).enumerate() {
+                        fill_row(&mut scratch, batch * 64 + i, row)?;
+                      }
+                      ns = ns.saturating_add(
+                        u64::try_from(start.elapsed().as_nanos())
+                          .unwrap_or(u64::MAX),
+                      );
+                      Ok::<_, String>((scratch, ns))
+                    },
+                  )
+                  .map(|folded| folded.map(|(_, ns)| ns))
+                  .try_reduce(|| 0u64, |a, b| Ok(a.saturating_add(b)))?;
+                fill_ns = fill_ns.saturating_add(span_ns);
+              }
+            } else if count_member_gaps {
               let span_ranges = span_cells
                 .par_chunks_mut(width * 64)
                 .enumerate()
                 .try_fold(Scratch::default, |mut scratch, (batch, cells)| {
-                  let start = Instant::now();
                   for (i, row) in cells.chunks_mut(width).enumerate() {
                     fill_row(&mut scratch, batch * 64 + i, row)?;
                   }
-                  busy.fetch_add(
-                    u64::try_from(start.elapsed().as_nanos())
-                      .unwrap_or(u64::MAX),
-                    Ordering::Relaxed,
-                  );
                   Ok::<_, String>(scratch)
                 })
                 .map(|folded| folded.map(|s| s.ranges))
@@ -1954,28 +2024,23 @@ impl<B: WitnessField> Backend<'_, '_, B> {
                 .try_for_each_init(
                   Scratch::default,
                   |scratch, (batch, cells)| {
-                    let start = Instant::now();
                     for (i, row) in cells.chunks_mut(width).enumerate() {
                       fill_row(scratch, batch * 64 + i, row)?;
                     }
-                    busy.fetch_add(
-                      u64::try_from(start.elapsed().as_nanos())
-                        .unwrap_or(u64::MAX),
-                      Ordering::Relaxed,
-                    );
                     Ok::<_, String>(())
                   },
                 )?;
             }
-            fill_ns = fill_ns.saturating_add(busy.into_inner());
           } else {
-            let start = Instant::now();
+            let start = detailed_timing.then(Instant::now);
             for (i, row) in span_cells.chunks_mut(width).enumerate() {
               fill_row(&mut scratch, i, row)?;
             }
-            fill_ns = fill_ns.saturating_add(
-              u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-            );
+            if let Some(start) = start {
+              fill_ns = fill_ns.saturating_add(
+                u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+              );
+            }
           }
           #[cfg(not(feature = "parallel"))]
           for (i, row) in span_cells.chunks_mut(width).enumerate() {
@@ -2071,20 +2136,64 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             && members
               .iter()
               .any(|m| self.plan.gap_fills[m.function].is_some());
-          let busy = AtomicU64::new(0);
-          if any_member_gaps {
+          if detailed_timing {
+            if any_member_gaps {
+              let (span_ranges, span_ns) = real
+                .par_chunks_mut(width * 64)
+                .enumerate()
+                .try_fold(
+                  || (Scratch::default(), 0u64),
+                  |(mut scratch, mut ns), (batch, cells)| {
+                    let start = Instant::now();
+                    for (i, row) in cells.chunks_mut(width).enumerate() {
+                      fill_phys_row(&mut scratch, batch * 64 + i, row)?;
+                    }
+                    ns = ns.saturating_add(
+                      u64::try_from(start.elapsed().as_nanos())
+                        .unwrap_or(u64::MAX),
+                    );
+                    Ok::<_, String>((scratch, ns))
+                  },
+                )
+                .map(|folded| folded.map(|(s, ns)| (s.ranges, ns)))
+                .try_reduce(
+                  || (RangeCounts::default(), 0u64),
+                  |(a, a_ns), (b, b_ns)| {
+                    Ok((a.merge(b), a_ns.saturating_add(b_ns)))
+                  },
+                )?;
+              ranges = ranges.merge(span_ranges);
+              fill_ns = fill_ns.saturating_add(span_ns);
+            } else {
+              let span_ns = real
+                .par_chunks_mut(width * 64)
+                .enumerate()
+                .try_fold(
+                  || (Scratch::default(), 0u64),
+                  |(mut scratch, mut ns), (batch, cells)| {
+                    let start = Instant::now();
+                    for (i, row) in cells.chunks_mut(width).enumerate() {
+                      fill_phys_row(&mut scratch, batch * 64 + i, row)?;
+                    }
+                    ns = ns.saturating_add(
+                      u64::try_from(start.elapsed().as_nanos())
+                        .unwrap_or(u64::MAX),
+                    );
+                    Ok::<_, String>((scratch, ns))
+                  },
+                )
+                .map(|folded| folded.map(|(_, ns)| ns))
+                .try_reduce(|| 0u64, |a, b| Ok(a.saturating_add(b)))?;
+              fill_ns = fill_ns.saturating_add(span_ns);
+            }
+          } else if any_member_gaps {
             let span_ranges = real
               .par_chunks_mut(width * 64)
               .enumerate()
               .try_fold(Scratch::default, |mut scratch, (batch, cells)| {
-                let start = Instant::now();
                 for (i, row) in cells.chunks_mut(width).enumerate() {
                   fill_phys_row(&mut scratch, batch * 64 + i, row)?;
                 }
-                busy.fetch_add(
-                  u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-                  Ordering::Relaxed,
-                );
                 Ok::<_, String>(scratch)
               })
               .map(|folded| folded.map(|s| s.ranges))
@@ -2094,27 +2203,23 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             real.par_chunks_mut(width * 64).enumerate().try_for_each_init(
               Scratch::default,
               |scratch, (batch, cells)| {
-                let start = Instant::now();
                 for (i, row) in cells.chunks_mut(width).enumerate() {
                   fill_phys_row(scratch, batch * 64 + i, row)?;
                 }
-                busy.fetch_add(
-                  u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-                  Ordering::Relaxed,
-                );
                 Ok::<_, String>(())
               },
             )?;
           }
-          fill_ns = fill_ns.saturating_add(busy.into_inner());
         } else {
-          let start = Instant::now();
+          let start = detailed_timing.then(Instant::now);
           for (i, row) in real.chunks_mut(width).enumerate() {
             fill_phys_row(&mut scratch, i, row)?;
           }
-          fill_ns = fill_ns.saturating_add(
-            u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-          );
+          if let Some(start) = start {
+            fill_ns = fill_ns.saturating_add(
+              u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+            );
+          }
         }
         #[cfg(not(feature = "parallel"))]
         for (i, row) in real.chunks_mut(width).enumerate() {
@@ -2125,7 +2230,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         ranges = ranges.merge(scratch.ranges);
       }
       #[cfg(feature = "parallel")]
-      {
+      if detailed_timing {
         time.fill = Duration::from_nanos(fill_ns);
         return Ok((
           TraceSource::Host(RowMajorMatrix::new(values, width)),

@@ -190,6 +190,28 @@ fn check(code: i32, operation: &str) {
   assert_eq!(code, 0, "KZG CUDA {operation} failed (CUDA status {code})");
 }
 
+struct DeferredDestroy {
+  index: usize,
+  context: usize,
+  destroy: unsafe fn(i32, *mut c_void) -> i32,
+  curve: &'static str,
+}
+
+impl DeferredDestroy {
+  fn run(self, device_id: i32) {
+    // Native destruction waits for all streams before the budget is returned.
+    let code =
+      unsafe { (self.destroy)(device_id, self.context as *mut c_void) };
+    if code != 0 {
+      tracing::error!(
+        curve = self.curve,
+        code,
+        "KZG resident polynomial destruction failed"
+      );
+    }
+  }
+}
+
 #[doc(hidden)]
 pub struct Devices {
   ids: Vec<i32>,
@@ -198,10 +220,20 @@ pub struct Devices {
   chunk_points: usize,
   resident_bytes: Mutex<Vec<usize>>,
   resident_limits: Vec<usize>,
+  deferred_destroys: Mutex<Vec<DeferredDestroy>>,
 }
 
 thread_local! {
   static DEVICE_LEASES: Cell<usize> = const { Cell::new(0) };
+  static LEASED_DEVICE: Cell<Option<(usize, usize)>> =
+    const { Cell::new(None) };
+}
+
+/// Releases all cached KZG SRS ranges and persistent MSM workspaces across
+/// every initialized CUDA curve backend (`BN254` and `BLS12-381`).
+pub fn release_device_memory() {
+  srs_residency::release::<super::Bn254>();
+  srs_residency::release::<super::Bls12381>();
 }
 
 impl Devices {
@@ -281,6 +313,7 @@ impl Devices {
         ids,
         available: Condvar::new(),
         chunk_points,
+        deferred_destroys: Mutex::new(Vec::new()),
       }
     })
   }
@@ -343,6 +376,45 @@ impl Devices {
     retained[index] += bytes;
     Some(Reservation { index, bytes, _curve: PhantomData })
   }
+
+  fn release_busy(&self, index: usize, release_thread_lease: bool) {
+    let device_id = self.ids[index];
+    loop {
+      let pending = {
+        let mut busy =
+          self.busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut queue = self
+          .deferred_destroys
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut mine = Vec::new();
+        let mut i = 0;
+        while i < queue.len() {
+          if queue[i].index == index {
+            mine.push(queue.swap_remove(i));
+          } else {
+            i += 1;
+          }
+        }
+        if mine.is_empty() {
+          busy[index] = false;
+          if release_thread_lease {
+            let next = DEVICE_LEASES.get().saturating_sub(1);
+            DEVICE_LEASES.set(next);
+            if next == 0 {
+              LEASED_DEVICE.set(None);
+            }
+          }
+          self.available.notify_all();
+          return;
+        }
+        mine
+      };
+      for item in pending {
+        item.run(device_id);
+      }
+    }
+  }
 }
 
 struct Device<'a> {
@@ -355,6 +427,7 @@ struct Device<'a> {
 impl<'a> Device<'a> {
   fn new(devices: &'a Devices, index: usize) -> Self {
     DEVICE_LEASES.set(DEVICE_LEASES.get() + 1);
+    LEASED_DEVICE.set(Some((std::ptr::from_ref(devices) as usize, index)));
     Self { devices, index, _thread: PhantomData }
   }
 
@@ -384,9 +457,7 @@ impl<'a> Device<'a> {
 
 impl Drop for Device<'_> {
   fn drop(&mut self) {
-    self.devices.busy.lock().unwrap()[self.index] = false;
-    DEVICE_LEASES.set(DEVICE_LEASES.get() - 1);
-    self.devices.available.notify_all();
+    self.devices.release_busy(self.index, true);
   }
 }
 
@@ -413,18 +484,51 @@ pub(super) struct ResidentPolynomial<C: KzgCurve> {
 
 impl<C: KzgCurve> Drop for ResidentPolynomial<C> {
   fn drop(&mut self) {
-    let device = Devices::get::<C>().acquire_at(self.reservation.index);
-    // Native destruction waits for all streams before the budget is returned.
-    let code = unsafe {
-      C::ffi_polynomial_destroy(device.id(), self.context as *mut c_void)
+    let devices = Devices::get::<C>();
+    let index = self.reservation.index;
+    let destroy = DeferredDestroy {
+      index,
+      context: self.context,
+      destroy: C::ffi_polynomial_destroy,
+      curve: C::NAME,
     };
-    if code != 0 {
-      tracing::error!(
-        curve = C::NAME,
-        code,
-        "KZG resident polynomial destruction failed"
-      );
+    if DEVICE_LEASES.get() == 0 {
+      let device = devices.acquire_at(index);
+      destroy.run(device.id());
+      return;
     }
+    // Current thread already leases this exact device: destroy directly without
+    // re-entering `acquire_at` (which would panic on `DEVICE_LEASES`).
+    if LEASED_DEVICE.get()
+      == Some((std::ptr::from_ref(devices) as usize, index))
+    {
+      destroy.run(devices.ids[index]);
+      return;
+    }
+    // Current thread holds a lease on another device: claim `busy[index]`
+    // non-blockingly when idle, or defer until its active lease drops.
+    {
+      let mut busy =
+        devices.busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+      if !busy[index] {
+        busy[index] = true;
+      } else {
+        devices
+          .deferred_destroys
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner)
+          .push(destroy);
+        return;
+      }
+    }
+    struct BusyGuard<'a>(&'a Devices, usize);
+    impl Drop for BusyGuard<'_> {
+      fn drop(&mut self) {
+        self.0.release_busy(self.1, false);
+      }
+    }
+    let _guard = BusyGuard(devices, index);
+    destroy.run(devices.ids[index]);
   }
 }
 

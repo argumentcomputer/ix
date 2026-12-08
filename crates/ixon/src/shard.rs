@@ -2428,15 +2428,20 @@ impl ShardManifest {
 
   /// Execution-work proxy for a single shard: measured record bytes when
   /// present, else measured prover peak bytes, else
-  /// [`predicted_record_bytes`] from `own_size` and `cross_ingress`.
+  /// [`predicted_record_bytes`] scaled by [`RECORD_STORAGE_FACTOR`] so all
+  /// branches share the same byte scale as `measured_record_bytes`.
   #[must_use]
+  #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+  #[allow(clippy::cast_sign_loss)] // non-negative; `as` saturates
   pub fn shard_work_estimate(shard: &ShardInfo) -> u64 {
     if shard.measured_record_bytes != 0 {
       shard.measured_record_bytes
     } else if shard.measured_peak_bytes != 0 {
       shard.measured_peak_bytes
     } else {
-      predicted_record_bytes(shard.own_size, shard.cross_ingress)
+      (predicted_record_bytes(shard.own_size, shard.cross_ingress) as f64
+        * RECORD_STORAGE_FACTOR)
+        .round() as u64
     }
   }
 
@@ -3128,8 +3133,13 @@ pub fn rebalance_static(
   let consumers = |b: u32| &ccol[crow[b as usize]..crow[b as usize + 1]];
 
   let mut owned = vec![0.0f64; num_shards];
+  let mut members: Vec<Vec<u32>> = vec![Vec::new(); num_shards];
+  let mut pos_in_shard = vec![0usize; n];
   for b in 0..n {
-    owned[shard_of[b] as usize] += static_owned_weight(size(b as u32));
+    let k = shard_of[b] as usize;
+    owned[k] += static_owned_weight(size(b as u32));
+    pos_in_shard[b] = members[k].len();
+    members[k].push(b as u32);
   }
   // fcnt[k][p] = number of k-owned consumers of foreign producer p;
   // fbytes[k] = Σ size(p) over k's frontier (fcnt keys).
@@ -3164,12 +3174,10 @@ pub fn rebalance_static(
       break;
     }
     // Best move: lexicographically minimize (new max(hot', cold'), total
-    // cost increase). Deterministic: blocks scanned in id order, strict <.
+    // cost increase, block id). Deterministic regardless of `members[hot]`
+    // order after swap-remove.
     let mut best: Option<(u32, f64, f64)> = None;
-    for b in 0..n as u32 {
-      if shard_of[b as usize] != hot as u32 {
-        continue;
-      }
+    for &b in &members[hot] {
       let w = static_owned_weight(size(b));
       if w > gap {
         continue; // moving it would overshoot the gap
@@ -3202,9 +3210,10 @@ pub fn rebalance_static(
       let ds = -w + STATIC_FRONTIER_PER_BYTE * df_src;
       let dd = w + STATIC_FRONTIER_PER_BYTE * df_dst;
       let key = ((costs[hot] + ds).max(costs[cold] + dd), ds + dd);
-      if best
-        .is_none_or(|(_, k0, k1)| key.0 < k0 || (key.0 == k0 && key.1 < k1))
-      {
+      if best.is_none_or(|(best_b, k0, k1)| {
+        key.0 < k0
+          || (key.0 == k0 && (key.1 < k1 || (key.1 == k1 && b < best_b)))
+      }) {
         best = Some((b, key.0, key.1));
       }
     }
@@ -3212,9 +3221,17 @@ pub fn rebalance_static(
     if new_max >= costs[hot] {
       break; // no move improves the pair
     }
-    // Apply: owned weights, then frontier bookkeeping for src and dst.
+    // Apply: owned weights, shard membership, then frontier bookkeeping for
+    // src and dst.
     let (src, dst) = (hot, cold);
     shard_of[b as usize] = dst as u32;
+    let idx = pos_in_shard[b as usize];
+    members[src].swap_remove(idx);
+    if let Some(&moved) = members[src].get(idx) {
+      pos_in_shard[moved as usize] = idx;
+    }
+    pos_in_shard[b as usize] = members[dst].len();
+    members[dst].push(b);
     let wb = static_owned_weight(size(b));
     owned[src] -= wb;
     owned[dst] += wb;
@@ -5573,6 +5590,22 @@ mod tests {
         .map(ShardManifest::shard_work_estimate)
         .collect::<Vec<_>>(),
       vec![10, 50, 200, 500]
+    );
+
+    // Unmeasured shards apply RECORD_STORAGE_FACTOR so predicted work is on
+    // the same byte scale as measured_record_bytes.
+    let mut unmeasured = base.shards[0].clone();
+    unmeasured.measured_record_bytes = 0;
+    unmeasured.measured_peak_bytes = 0;
+    let expected_scaled = (predicted_record_bytes(
+      unmeasured.own_size,
+      unmeasured.cross_ingress,
+    ) as f64
+      * RECORD_STORAGE_FACTOR)
+      .round() as u64;
+    assert_eq!(
+      ShardManifest::shard_work_estimate(&unmeasured),
+      expected_scaled
     );
   }
 

@@ -61,7 +61,10 @@ extern "C" fn rs_compression_check_ignition_srs(
 #[unsafe(no_mangle)]
 extern "C" fn rs_compression_release_gpu_memory() -> LeanIOResult<LeanOwned> {
   #[cfg(feature = "cuda")]
-  multi_stark::cuda::release_device_memory();
+  {
+    ix_proof_compression::kzg::cuda::release_device_memory();
+    multi_stark::cuda::release_device_memory();
+  }
   ix_common::release_host_memory();
   LeanIOResult::ok(LeanOwned::box_usize(0))
 }

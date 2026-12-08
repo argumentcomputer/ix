@@ -692,6 +692,20 @@ impl DeferredProver {
     }
   }
 
+  /// Returns the prover if it is already initialized (or its background thread
+  /// has finished), without triggering lazy initialization or blocking on an
+  /// active background build.
+  fn try_get(&self) -> Option<&Prover> {
+    if let Some(result) = self.cell.get() {
+      return result.as_ref().ok();
+    }
+    let finished = {
+      let guard = self.init.lock().unwrap_or_else(PoisonError::into_inner);
+      matches!(&*guard, ProverInitState::Spawning(h) if h.is_finished())
+    };
+    if finished { self.get().ok() } else { None }
+  }
+
   fn get(&self) -> Result<&Prover, String> {
     let result = self.cell.get_or_init(|| {
       let t_wait = Instant::now();
@@ -785,6 +799,10 @@ impl Lane {
     self.provers[index(kind)].get()
   }
 
+  fn prover_if_ready(&self, kind: ChildKind) -> Option<&Prover> {
+    self.provers[index(kind)].try_get()
+  }
+
   fn warm_prover(&self, kind: ChildKind) {
     // On a CUDA device, skip background warming of a second prover while the
     // lane is actively proving with the first prover: concurrent multi-thread
@@ -870,6 +888,11 @@ pub struct Formal {
   /// Optional claim-digest-keyed Channel-8 lazy-assumed allowlist cache
   /// loaded from `IX_LAZY_ASSUMED_CACHE` (0 TCB; circuit fails closed).
   lazy_assumed_cache: Option<Arc<LazyAssumedCache>>,
+  /// Cached decoded [`crate::lazy_assumed::RoleMaps`] keyed by
+  /// `env.role_binding` address so leaf claims do not re-decode the role
+  /// table per shard.
+  role_maps_cache:
+    Mutex<Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>>,
   /// Trace shards of every claim proof this backend made.
   claim_trace_shards: AtomicUsize,
 }
@@ -985,8 +1008,27 @@ impl Formal {
       threads_per_prover: (cores / lanes.max(1)).max(1),
       workspace,
       lazy_assumed_cache,
+      role_maps_cache: Mutex::new(None),
       claim_trace_shards: AtomicUsize::new(0),
     })
+  }
+
+  fn role_maps(&self, env: &ixon::Env) -> Arc<crate::lazy_assumed::RoleMaps> {
+    let key = env.role_binding.as_ref().map(|b| b.address);
+    {
+      let cache =
+        self.role_maps_cache.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some((cached_key, maps)) = &*cache
+        && *cached_key == key
+      {
+        return Arc::clone(maps);
+      }
+    }
+    let maps = Arc::new(crate::lazy_assumed::RoleMaps::extract(env));
+    let mut cache =
+      self.role_maps_cache.lock().unwrap_or_else(PoisonError::into_inner);
+    *cache = Some((key, Arc::clone(&maps)));
+    maps
   }
 
   /// How `kind = 0` (`IxVM`) verifying keys are supplied to `ix_aggr`
@@ -1218,6 +1260,14 @@ impl Formal {
     options: &Options,
     reservation: Option<&RecordReservation>,
   ) -> Result<HostPrepared<Field>, PrepareFailure> {
+    // Keep lazy GPU provers (notably `Aggr` while `Ixvm` leaf proofs are still
+    // running) off the device during off-lane host preparation; use the
+    // host-only verifying backend and defer GPU planning until the lane starts
+    // proving that phase.
+    if lane.device.is_some() && lane.prover_if_ready(kind).is_none() {
+      let verifier = self.systems[index(kind)].verifier();
+      return prepare_host_deferred(verifier, record, entry, args, reservation);
+    }
     let prover = lane.prover(kind).map_err(PrepareFailure::Other)?;
     prepare_host_with(prover, record, entry, args, options, reservation)
   }
@@ -1369,6 +1419,26 @@ fn execute_aggr_streams(
   execute_bound_on(aggr, bound, reservation)
 }
 
+fn prepare_host_deferred(
+  verifier: &Prover,
+  record: Execution<Field>,
+  entry: &str,
+  args: &[Element],
+  reservation: Option<&RecordReservation>,
+) -> Result<HostPrepared<Field>, PrepareFailure> {
+  let t0 = Instant::now();
+  let prepared = verifier.prepare_host(record, entry, args)?;
+  if let Some(reservation) = reservation {
+    reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
+  }
+  eprintln!(
+    "[lanes] prepare_host {entry} (deferred plan): {:.1}ms (retained {} B)",
+    t0.elapsed().as_secs_f64() * 1_000.0,
+    prepared.retained_bytes(),
+  );
+  Ok(prepared)
+}
+
 fn prepare_host_with(
   prover: &Prover,
   record: Execution<Field>,
@@ -1379,8 +1449,11 @@ fn prepare_host_with(
 ) -> Result<HostPrepared<Field>, PrepareFailure> {
   let t0 = Instant::now();
   // A planning error surfaces when the prover plans the record again.
-  let _ = prover.plan_record(&record, options, 0);
-  let prepared = prover.prepare_host(record, entry, args)?;
+  let cached_plan = prover.plan_record(&record, options, 0).ok();
+  let mut prepared = prover.prepare_host(record, entry, args)?;
+  if let Some(plan) = cached_plan {
+    prepared.set_cached_plan(options.clone(), plan);
+  }
   if let Some(reservation) = reservation {
     reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
   }
@@ -1433,7 +1506,13 @@ fn prove_prepared_with_verify(
 ) -> Result<BatchProof, String> {
   let record = prepared.record();
   let budget = workspace as u64;
-  let batch = prover.plan_record(record, options, 0)?;
+  let owned_batch;
+  let batch = if let Some(cached) = prepared.cached_plan(options) {
+    cached
+  } else {
+    owned_batch = prover.plan_record(record, options, 0)?;
+    &owned_batch
+  };
   if single_shard {
     eprintln!(
       "[lanes] final root wrap: one trace shard of {} cells, predicted \
@@ -1903,7 +1982,7 @@ impl Backend for Formal {
           reservation.release(demand_exec_bytes.saturating_add(charged));
           return Err("verifier returned a value".into());
         }
-        let roles = crate::lazy_assumed::RoleMaps::extract(env);
+        let roles = self.role_maps(env);
         let extracted = locator.extract_needed_assumed_demand(
           program.field(),
           env,
@@ -2109,7 +2188,7 @@ impl Backend for Formal {
           reservation.release(charged);
           return Err("verifier returned a value".into());
         }
-        let roles = crate::lazy_assumed::RoleMaps::extract(env);
+        let roles = self.role_maps(env);
         let extracted = locator.extract_needed_assumed(
           program.field(),
           env,
