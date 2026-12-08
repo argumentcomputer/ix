@@ -136,7 +136,10 @@ fn parse_prove_tiling2(raw: &str) -> Result<ProveTiling2Spec, String> {
 fn default_prover_cache_dir() -> Option<PathBuf> {
   if let Ok(raw) = std::env::var("IX_SHRINK_PROVER_CACHE") {
     let trimmed = raw.trim();
-    if matches!(trimmed, "0" | "off" | "none" | "false") {
+    if matches!(
+      trimmed.to_ascii_lowercase().as_str(),
+      "0" | "off" | "none" | "false"
+    ) {
       return None;
     }
     if !trimmed.is_empty() {
@@ -175,11 +178,11 @@ fn parse_args() -> Result<Cli, String> {
   let mut wide_chip = "Blake3::g_function".to_owned();
   let mut prove_tiling2: Option<ProveTiling2Spec> = None;
   let mut unpinned_outer = false;
-  let mut prover_cache_dir: Option<PathBuf> = None;
+  let mut prover_cache_dir: Option<Option<PathBuf>> = None;
   let mut lookup_group_size = DEFAULT_TILING2_LOOKUP_GROUP_SIZE;
   let mut device: Option<i32> =
     if cfg!(feature = "cuda") { Some(0) } else { None };
-  let mut spill_dir: Option<PathBuf> = None;
+  let mut spill_dir: Option<Option<PathBuf>> = None;
 
   let mut i = 0;
   let next_val = |args: &[String], i: &mut usize, flag: &str| {
@@ -255,15 +258,18 @@ fn parse_args() -> Result<Cli, String> {
       "--prover-cache-dir" => {
         let v = next_val(&args, &mut i, "--prover-cache-dir")?;
         let trimmed = v.trim();
-        prover_cache_dir = if trimmed.is_empty()
-          || matches!(
-            trimmed.to_ascii_lowercase().as_str(),
-            "0" | "off" | "none" | "false"
-          ) {
-          None
-        } else {
-          Some(PathBuf::from(trimmed))
-        };
+        prover_cache_dir = Some(
+          if trimmed.is_empty()
+            || matches!(
+              trimmed.to_ascii_lowercase().as_str(),
+              "0" | "off" | "none" | "false"
+            )
+          {
+            None
+          } else {
+            Some(PathBuf::from(trimmed))
+          },
+        );
       },
       "--lookup-group-size" => {
         let v = next_val(&args, &mut i, "--lookup-group-size")?;
@@ -281,8 +287,20 @@ fn parse_args() -> Result<Cli, String> {
         device = None;
       },
       "--spill-dir" => {
-        spill_dir =
-          Some(PathBuf::from(next_val(&args, &mut i, "--spill-dir")?));
+        let v = next_val(&args, &mut i, "--spill-dir")?;
+        let trimmed = v.trim();
+        spill_dir = Some(
+          if trimmed.is_empty()
+            || matches!(
+              trimmed.to_ascii_lowercase().as_str(),
+              "0" | "off" | "none" | "false"
+            )
+          {
+            None
+          } else {
+            Some(PathBuf::from(trimmed))
+          },
+        );
       },
       other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
     }
@@ -312,12 +330,14 @@ fn parse_args() -> Result<Cli, String> {
   if shards == 0 {
     return Err("--shards must be positive".into());
   }
-  if spill_dir.is_none() {
-    spill_dir = default_spill_dir()?;
-  }
-  if prover_cache_dir.is_none() {
-    prover_cache_dir = default_prover_cache_dir();
-  }
+  let spill_dir = match spill_dir {
+    Some(explicit) => explicit,
+    None => default_spill_dir()?,
+  };
+  let prover_cache_dir = match prover_cache_dir {
+    Some(explicit) => explicit,
+    None => default_prover_cache_dir(),
+  };
   Ok(Cli {
     inner_vk,
     inner_claims,
