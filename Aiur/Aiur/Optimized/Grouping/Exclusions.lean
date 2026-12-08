@@ -263,23 +263,90 @@ private theorem denote_eq_of_nl_beq {p q : Polynomial F}
   have hd := congrArg (fun x : Polynomial F => x.denote a) (poly_eq_of_beq h)
   simpa [linearNorm_denote] using hd
 
+/-- Fixed-size power-of-two bucketed array map (`[propext, Quot.sound]`-only,
+zero `Classical.choice`, O(1) lookup and update). -/
+private abbrev bucketCount : Nat := 1024
+
+private def bucketIdx (k : UInt64) : Nat :=
+  k.toNat % bucketCount
+
+private abbrev KeyMap (α : Type) := Array (List α)
+
+private def emptyKeyMap {α : Type} : KeyMap α :=
+  Array.replicate bucketCount []
+
+private def keyMapGet {α : Type} (m : KeyMap α) (k : UInt64) : List α :=
+  m[bucketIdx k]?.getD []
+
+private def keyMapInsert {α : Type} (m : KeyMap α) (k : UInt64) (v : α) : KeyMap α :=
+  let i := bucketIdx k
+  m.setIfInBounds i (v :: m[i]?.getD [])
+
+private def buildKeyMap {α : Type} (entries : List (UInt64 × α)) : KeyMap α :=
+  entries.foldl (init := emptyKeyMap) fun acc (k, v) =>
+    keyMapInsert acc k v
+
+private theorem mem_keyMapGet_empty {α : Type} (k : UInt64) (v : α) :
+    ¬ (v ∈ keyMapGet (emptyKeyMap (α := α)) k) := by
+  unfold keyMapGet emptyKeyMap
+  rw [Array.getElem?_replicate]
+  split <;> simp
+
+private theorem mem_keyMapGet_insert {α : Type} (m : KeyMap α) (ek k : UInt64) (ev v : α)
+    (h : v ∈ keyMapGet (keyMapInsert m ek ev) k) :
+    v = ev ∨ v ∈ keyMapGet m k := by
+  unfold keyMapGet at h ⊢
+  unfold keyMapInsert at h
+  dsimp only at h
+  rw [Array.getElem?_setIfInBounds] at h
+  split at h
+  · rename_i hEq
+    split at h
+    · simp only [Option.getD_some, List.mem_cons] at h
+      rcases h with rfl | h'
+      · exact Or.inl rfl
+      · exact Or.inr (hEq ▸ h')
+    · simp at h
+  · exact Or.inr h
+
+private theorem mem_buildKeyMap_aux {α : Type} :
+    ∀ (entries : List (UInt64 × α)) (acc : KeyMap α) (k : UInt64) (v : α),
+      v ∈ keyMapGet (entries.foldl (init := acc) fun m (ek, ev) => keyMapInsert m ek ev) k →
+      v ∈ keyMapGet acc k ∨ ∃ ek, (ek, v) ∈ entries
+  | [], _, _, _, h => Or.inl h
+  | (ek, ev) :: rest, acc, k, v, h => by
+      simp only [List.foldl_cons] at h
+      rcases mem_buildKeyMap_aux rest (keyMapInsert acc ek ev) k v h with h1 | ⟨ek', h2⟩
+      · rcases mem_keyMapGet_insert acc ek k ev v h1 with rfl | h1'
+        · exact Or.inr ⟨ek, List.mem_cons_self⟩
+        · exact Or.inl h1'
+      · exact Or.inr ⟨ek', List.mem_cons_of_mem _ h2⟩
+
+private theorem mem_buildKeyMap {α : Type} (entries : List (UInt64 × α))
+    {k : UInt64} {v : α} (h : v ∈ keyMapGet (buildKeyMap entries) k) :
+    ∃ ek, (ek, v) ∈ entries := by
+  rcases mem_buildKeyMap_aux entries emptyKeyMap k v h with h0 | h1
+  · exact False.elim (mem_keyMapGet_empty k v h0)
+  · exact h1
+
 /-- Pre-normalized constraint, direct boolean, choice-parent, and certified
-prefix-sum clique context for one member chip. -/
+prefix-sum clique context for one member chip, backed by `KeyMap` hash
+buckets for O(1) lookup on large chips without introducing `Classical.choice`. -/
 structure ExclCtx (F : Type) where
   zeroNF : Polynomial F
   oneNF : Polynomial F
-  normCs : List (UInt64 × Polynomial F)
-  bools : List (UInt64 × Polynomial F)
-  parents : List (Polynomial F × Polynomial F)
+  normCs : KeyMap (Polynomial F)
+  bools : KeyMap (Polynomial F)
+  parents : KeyMap (Polynomial F × Polynomial F)
   cliques : List (List (UInt64 × Polynomial F))
 
 /-- Soundness invariant of an `ExclCtx` relative to a constraint list `cs`. -/
 def ExclCtx.Valid (ctx : ExclCtx F) (cs : List (Polynomial F)) : Prop :=
   ctx.zeroNF = Polynomial.normalForm (.const (0 : F)) ∧
   ctx.oneNF = Polynomial.normalForm (.const (1 : F)) ∧
-  (∀ pair ∈ ctx.normCs, ∀ a, Satisfies cs a → pair.2.denote a = 0) ∧
-  (∀ pair ∈ ctx.bools, ∀ a, Satisfies cs a → pair.2.denote a = 0 ∨ pair.2.denote a = 1) ∧
-  (∀ pair ∈ ctx.parents, ∀ a, Satisfies cs a → pair.1.denote a ≠ 0 → pair.2.denote a ≠ 0) ∧
+  (∀ k q, q ∈ keyMapGet ctx.normCs k → ∀ a, Satisfies cs a → q.denote a = 0) ∧
+  (∀ k q, q ∈ keyMapGet ctx.bools k → ∀ a, Satisfies cs a → q.denote a = 0 ∨ q.denote a = 1) ∧
+  (∀ k pair, pair ∈ keyMapGet ctx.parents k → ∀ a, Satisfies cs a → pair.1.denote a ≠ 0 → pair.2.denote a ≠ 0) ∧
   (∀ clique ∈ ctx.cliques, ∀ a, Satisfies cs a →
     ∀ i j : Fin clique.length, i ≠ j →
       (clique[i]).2.denote a * (clique[j]).2.denote a = 0)
@@ -290,13 +357,13 @@ def ExclCtx.isZeroOf (ctx : ExclCtx F) (p : Polynomial F) : Bool :=
   if n == ctx.zeroNF then true
   else
     let k := polyKey n
-    if ctx.normCs.any fun (qk, qn) => qk == k && qn == n then true
+    if (keyMapGet ctx.normCs k).any fun qn => qn == n then true
     else
       let nl := linearNorm p
       if nl == ctx.zeroNF then true
       else
         let kl := polyKey nl
-        ctx.normCs.any fun (qk, qn) => qk == kl && qn == nl
+        (keyMapGet ctx.normCs kl).any fun qn => qn == nl
 
 theorem ExclCtx.isZeroOf_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
     (hctx : ctx.Valid cs) {p : Polynomial F} (h : ctx.isZeroOf p = true)
@@ -309,12 +376,11 @@ theorem ExclCtx.isZeroOf_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
     have hd := congrArg (fun x : Polynomial F => x.denote a) heq
     simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote] using hd
   · rw [if_neg hz1] at h
-    by_cases hm1 : (ctx.normCs.any fun (qk, qn) =>
-        qk == polyKey (Polynomial.normalForm p) && qn == Polynomial.normalForm p) = true
-    · obtain ⟨pair, hmem, hmatch⟩ := List.any_eq_true.mp hm1
-      have heq : pair.2 = Polynomial.normalForm p :=
-        poly_eq_of_beq (Bool.and_eq_true_iff.mp hmatch).2
-      have hqz : pair.2.denote a = 0 := hctx.2.2.1 pair hmem a valid
+    by_cases hm1 : ((keyMapGet ctx.normCs (polyKey (Polynomial.normalForm p))).any
+        fun qn => qn == Polynomial.normalForm p) = true
+    · obtain ⟨qn, hmem, hmatch⟩ := List.any_eq_true.mp hm1
+      have heq : qn = Polynomial.normalForm p := poly_eq_of_beq hmatch
+      have hqz : qn.denote a = 0 := hctx.2.2.1 _ qn hmem a valid
       have hd := congrArg (fun x : Polynomial F => x.denote a) heq.symm
       simpa [Polynomial.eval_normalForm, hqz] using hd
     · rw [if_neg hm1] at h
@@ -325,10 +391,9 @@ theorem ExclCtx.isZeroOf_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
         simpa [linearNorm_denote, Polynomial.eval_normalForm,
           Scalar.Circuit.ArithExpr.denote] using hd
       · rw [if_neg hz2] at h
-        obtain ⟨pair, hmem, hmatch⟩ := List.any_eq_true.mp h
-        have heq : pair.2 = linearNorm p :=
-          poly_eq_of_beq (Bool.and_eq_true_iff.mp hmatch).2
-        have hqz : pair.2.denote a = 0 := hctx.2.2.1 pair hmem a valid
+        obtain ⟨qn, hmem, hmatch⟩ := List.any_eq_true.mp h
+        have heq : qn = linearNorm p := poly_eq_of_beq hmatch
+        have hqz : qn.denote a = 0 := hctx.2.2.1 _ qn hmem a valid
         have hd := congrArg (fun x : Polynomial F => x.denote a) heq.symm
         simpa [linearNorm_denote, hqz] using hd
 
@@ -338,7 +403,7 @@ def ExclCtx.isDirectBool (ctx : ExclCtx F) (e : Polynomial F) : Bool :=
   let k := polyKey n
   n == ctx.zeroNF ||
   n == ctx.oneNF ||
-  ctx.bools.any (fun (bk, bn) => bk == k && bn == n) ||
+  (keyMapGet ctx.bools k).any (fun bn => bn == n) ||
   ctx.isZeroOf (.mul e (.sub e (.const 1))) ||
   ctx.isZeroOf (.mul (.sub e (.const 1)) e) ||
   ctx.isZeroOf (.mul e (.add e (.const (-1)))) ||
@@ -359,11 +424,10 @@ theorem ExclCtx.isDirectBool_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
   · right
     have hd := congrArg (fun x : Polynomial F => x.denote a) ((poly_eq_of_beq h1).trans hctx.2.1)
     simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote] using hd
-  · obtain ⟨pair, hmem, hmatch⟩ := List.any_eq_true.mp hb
-    have heq : pair.2 = Polynomial.normalForm e :=
-      poly_eq_of_beq (Bool.and_eq_true_iff.mp hmatch).2
-    have hqb := hctx.2.2.2.1 pair hmem a valid
-    have hd : e.denote a = pair.2.denote a := by
+  · obtain ⟨bn, hmem, hmatch⟩ := List.any_eq_true.mp hb
+    have heq : bn = Polynomial.normalForm e := poly_eq_of_beq hmatch
+    have hqb := hctx.2.2.2.1 _ bn hmem a valid
+    have hd : e.denote a = bn.denote a := by
       have h := congrArg (fun x : Polynomial F => x.denote a) heq.symm
       simpa [Polynomial.eval_normalForm] using h
     rw [hd]
@@ -1286,74 +1350,225 @@ private theorem normEntriesFor_sound {q : Polynomial F} {a : Nat → F}
         rw [linearNorm_denote]
         exact hmul
 
+/-- Pre-normalize and index extracted `(child, parent)` activation edges by both
+`Polynomial.normalForm child` and `linearNorm child` once per chip. -/
+private def indexParentEdges (edges : List (Polynomial F × Polynomial F)) :
+    List (UInt64 × (Polynomial F × Polynomial F)) :=
+  edges.flatMap fun (c, p) =>
+    let cn := Polynomial.normalForm c
+    let cl := linearNorm c
+    if cl == cn then [(polyKey cn, (cn, p))]
+    else [(polyKey cn, (cn, p)), (polyKey cl, (cl, p))]
+
+private theorem indexParentEdges_sound {edges : List (Polynomial F × Polynomial F)} {a : Nat → F}
+    (hedges : ∀ pair ∈ edges, pair.1.denote a ≠ 0 → pair.2.denote a ≠ 0)
+    {k : UInt64} {pair : Polynomial F × Polynomial F}
+    (hmem : (k, pair) ∈ indexParentEdges edges)
+    (hactive : pair.1.denote a ≠ 0) : pair.2.denote a ≠ 0 := by
+  obtain ⟨⟨c, p⟩, hcp, hm⟩ := List.mem_flatMap.mp hmem
+  dsimp only at hm
+  split at hm
+  · simp only [List.mem_singleton, Prod.mk.injEq] at hm
+    obtain ⟨_, rfl⟩ := hm
+    exact hedges (c, p) hcp (by simpa [Polynomial.eval_normalForm] using hactive)
+  · simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+    rcases hm with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact hedges (c, p) hcp (by simpa [Polynomial.eval_normalForm] using hactive)
+    · exact hedges (c, p) hcp (by simpa [linearNorm_denote] using hactive)
+
 /-- Build the pre-normalized exclusion context once for a chip's constraints `cs`. -/
 def ExclCtx.ofConstraints (cs : List (Polynomial F)) : ExclCtx F :=
   let zeroNF := Polynomial.normalForm (.const (0 : F))
   let oneNF := Polynomial.normalForm (.const (1 : F))
-  let normCs := cs.flatMap normEntriesFor
-  let bools := extractDirectBools cs
-  let base : ExclCtx F := ⟨zeroNF, oneNF, normCs, bools, [], []⟩
+  let normCs := buildKeyMap (cs.flatMap normEntriesFor)
+  let bools := buildKeyMap (extractDirectBools cs)
+  let base : ExclCtx F := ⟨zeroNF, oneNF, normCs, bools, emptyKeyMap, []⟩
   let cliques := extractCliques base cs
   let baseWithCliques : ExclCtx F := { base with cliques := cliques }
-  { baseWithCliques with parents := extractParents baseWithCliques cs }
+  let parentMap := buildKeyMap (indexParentEdges (extractParents baseWithCliques cs))
+  { baseWithCliques with parents := parentMap }
 
 theorem ExclCtx.ofConstraints_valid (cs : List (Polynomial F)) :
     (ExclCtx.ofConstraints cs).Valid cs := by
-  let normCs := cs.flatMap normEntriesFor
-  have hnorm : ∀ pair ∈ normCs, ∀ a, Satisfies cs a → pair.2.denote a = 0 := by
-    intro pair hmem a valid
-    obtain ⟨q, hq, hpair⟩ := List.mem_flatMap.mp hmem
-    exact normEntriesFor_sound (valid q hq) hpair
-  have hbools : ∀ pair ∈ extractDirectBools cs, ∀ a, Satisfies cs a →
-      pair.2.denote a = 0 ∨ pair.2.denote a = 1 :=
-    fun pair hmem a valid => extractDirectBools_sound hmem valid
+  let normEntries := cs.flatMap normEntriesFor
+  let normCs := buildKeyMap normEntries
+  have hnorm : ∀ k q, q ∈ keyMapGet normCs k → ∀ a, Satisfies cs a → q.denote a = 0 := by
+    intro k q hmem a valid
+    obtain ⟨ek, hm⟩ := mem_buildKeyMap normEntries hmem
+    obtain ⟨p, hp, hpair⟩ := List.mem_flatMap.mp hm
+    exact normEntriesFor_sound (valid p hp) hpair
+  let boolEntries := extractDirectBools cs
+  let bools := buildKeyMap boolEntries
+  have hbools : ∀ k q, q ∈ keyMapGet bools k → ∀ a, Satisfies cs a → q.denote a = 0 ∨ q.denote a = 1 := by
+    intro k q hmem a valid
+    obtain ⟨ek, hm⟩ := mem_buildKeyMap boolEntries hmem
+    exact extractDirectBools_sound hm valid
   let base : ExclCtx F :=
     ⟨Polynomial.normalForm (.const (0 : F)), Polynomial.normalForm (.const (1 : F)),
-      normCs, extractDirectBools cs, [], []⟩
+      normCs, bools, emptyKeyMap, []⟩
   have hbase : base.Valid cs :=
-    ⟨rfl, rfl, hnorm, hbools, (fun _ h => by cases h), (fun _ h => by cases h)⟩
+    ⟨rfl, rfl, hnorm, hbools, (fun k pair h => False.elim (mem_keyMapGet_empty k pair h)), (fun _ h => by cases h)⟩
   have hcliques := extractCliques_sound hbase
   let baseWithCliques : ExclCtx F := { base with cliques := extractCliques base cs }
   have hbaseC : baseWithCliques.Valid cs :=
-    ⟨rfl, rfl, hnorm, hbools, (fun _ h => by cases h), hcliques⟩
-  refine ⟨rfl, rfl, hnorm, hbools, (fun pair hmem a valid hne => ?_), hcliques⟩
-  exact extractParents_sound hbaseC hmem valid hne
+    ⟨rfl, rfl, hnorm, hbools, (fun k pair h => False.elim (mem_keyMapGet_empty k pair h)), hcliques⟩
+  refine ⟨rfl, rfl, hnorm, hbools, (fun k pair hmem a valid hne => ?_), hcliques⟩
+  obtain ⟨ek, hm⟩ := mem_buildKeyMap _ hmem
+  exact indexParentEdges_sound
+    (fun ep hep hact => extractParents_sound hbaseC hep valid hact) hm hne
 
-/-- Walk up certified parent edges from `e` up to `fuel` steps, returning `e`
-and all reached ancestors (every one is nonzero whenever `e` is nonzero). -/
-def ExclCtx.ancestors (ctx : ExclCtx F) : Nat → Polynomial F → List (Polynomial F)
-  | 0, e => [e]
-  | fuel + 1, e =>
-      let en := Polynomial.normalForm e
-      let enl := linearNorm e
-      let next := ctx.parents.filterMap fun (c, p) =>
-        if Polynomial.normalForm c == en || linearNorm c == enl then some p else none
-      e :: next.flatMap (ctx.ancestors fuel)
+private def polySeenContains (seen : KeyMap (Polynomial F))
+    (p : Polynomial F) : Bool :=
+  (keyMapGet seen (polyKey p)).any (fun q => q == p)
+
+private def polySeenInsert (seen : KeyMap (Polynomial F))
+    (p : Polynomial F) : KeyMap (Polynomial F) :=
+  keyMapInsert seen (polyKey p) p
+
+private def ExclCtx.parentStep (ctx : ExclCtx F) (e : Polynomial F) : List (Polynomial F) :=
+  let en := Polynomial.normalForm e
+  let enl := linearNorm e
+  let p1 := (keyMapGet ctx.parents (polyKey en)).filterMap fun (c, p) =>
+    if c == en then some p else none
+  if enl == en then p1
+  else
+    p1 ++ (keyMapGet ctx.parents (polyKey enl)).filterMap fun (c, p) =>
+      if c == enl then some p else none
+
+private theorem ExclCtx.parentStep_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {a : Nat → F} (valid : Satisfies cs a)
+    {e p : Polynomial F} (hp : p ∈ ctx.parentStep e) (hne : e.denote a ≠ 0) :
+    p.denote a ≠ 0 := by
+  unfold ExclCtx.parentStep at hp
+  dsimp only at hp
+  have hlookup : ∀ (k : UInt64) (key : Polynomial F),
+      key.denote a = e.denote a →
+      p ∈ (keyMapGet ctx.parents k).filterMap (fun (c, p') => if c == key then some p' else none) →
+      p.denote a ≠ 0 := by
+    intro k key hkey hfm
+    obtain ⟨⟨c, p'⟩, hcp, hf⟩ := List.mem_filterMap.mp hfm
+    dsimp only at hf
+    split at hf
+    · rename_i hceq
+      injection hf with hpp
+      subst hpp
+      have hce : c.denote a = e.denote a := by
+        rw [poly_eq_of_beq hceq, hkey]
+      exact hctx.2.2.2.2.1 k (c, p') hcp a valid (by rwa [hce])
+    · cases hf
+  split at hp
+  · exact hlookup _ _ (Polynomial.eval_normalForm e a) hp
+  · rcases List.mem_append.mp hp with h1 | h2
+    · exact hlookup _ _ (Polynomial.eval_normalForm e a) h1
+    · exact hlookup _ _ (linearNorm_denote e a) h2
+
+private def ExclCtx.ancestorsBfs (ctx : ExclCtx F) :
+    Nat → KeyMap (Polynomial F) → List (Polynomial F) →
+    List (Polynomial F) → List (Polynomial F)
+  | 0, _, _, acc => acc
+  | _, _, [], acc => acc
+  | fuel + 1, seen, frontier, acc =>
+      let (seen', nextRev) := frontier.foldl (init := (seen, [])) fun (s, nxt) cur =>
+        (ctx.parentStep cur).foldl (init := (s, nxt)) fun (s', nxt') p =>
+          let pn := Polynomial.normalForm p
+          if polySeenContains s' pn then (s', nxt')
+          else (polySeenInsert s' pn, p :: nxt')
+      let next := nextRev.reverse
+      ctx.ancestorsBfs fuel seen' next (next ++ acc)
+
+private theorem ExclCtx.ancestorsBfs_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {a : Nat → F} (valid : Satisfies cs a) :
+    ∀ (fuel : Nat) (seen : KeyMap (Polynomial F))
+      (frontier acc : List (Polynomial F)),
+      (∀ x ∈ frontier, x.denote a ≠ 0) →
+      (∀ x ∈ acc, x.denote a ≠ 0) →
+      ∀ anc ∈ ctx.ancestorsBfs fuel seen frontier acc, anc.denote a ≠ 0
+  | 0, _, _, _, _, hacc, anc, hmem => hacc anc hmem
+  | _ + 1, _, [], _, _, hacc, anc, hmem => hacc anc hmem
+  | fuel + 1, seen, f0 :: fs, acc, hfr, hacc, anc, hmem => by
+      unfold ExclCtx.ancestorsBfs at hmem
+      dsimp only at hmem
+      have hinner : ∀ (cur : Polynomial F) (ps : List (Polynomial F))
+          (st : KeyMap (Polynomial F) × List (Polynomial F)),
+          (∀ p ∈ ps, p.denote a ≠ 0) →
+          (∀ x ∈ st.2, x.denote a ≠ 0) →
+          ∀ x ∈ (ps.foldl (init := st) fun (s', nxt') p =>
+            let pn := Polynomial.normalForm p
+            if polySeenContains s' pn then (s', nxt')
+            else (polySeenInsert s' pn, p :: nxt')).2, x.denote a ≠ 0 := by
+        intro cur ps
+        induction ps with
+        | nil => intro st _ hst x hx; exact hst x hx
+        | cons p ps ih =>
+            intro st hps hst x hx
+            simp only [List.foldl_cons] at hx
+            apply ih _ (fun q hq => hps q (List.mem_cons_of_mem _ hq)) _ x hx
+            split
+            · exact hst
+            · intro y hy
+              rcases List.mem_cons.mp hy with rfl | hy'
+              · exact hps y List.mem_cons_self
+              · exact hst y hy'
+      have houter : ∀ (fr : List (Polynomial F))
+          (st : KeyMap (Polynomial F) × List (Polynomial F)),
+          (∀ cur ∈ fr, cur.denote a ≠ 0) →
+          (∀ x ∈ st.2, x.denote a ≠ 0) →
+          ∀ x ∈ (fr.foldl (init := st) fun (s, nxt) cur =>
+            (ctx.parentStep cur).foldl (init := (s, nxt)) fun (s', nxt') p =>
+              let pn := Polynomial.normalForm p
+              if polySeenContains s' pn then (s', nxt')
+              else (polySeenInsert s' pn, p :: nxt')).2, x.denote a ≠ 0 := by
+        intro fr
+        induction fr with
+        | nil => intro st _ hst x hx; exact hst x hx
+        | cons cur rest ih =>
+            intro st hfr' hst x hx
+            simp only [List.foldl_cons] at hx
+            have hcur : cur.denote a ≠ 0 := hfr' cur List.mem_cons_self
+            have hst' := hinner cur (ctx.parentStep cur) st
+              (fun p hp => ctx.parentStep_sound hctx valid hp hcur) hst
+            exact ih _ (fun c hc => hfr' c (List.mem_cons_of_mem _ hc)) hst' x hx
+      have hnextRev : ∀ x ∈ ((f0 :: fs).foldl (init := (seen, [])) fun (s, nxt) cur =>
+          (ctx.parentStep cur).foldl (init := (s, nxt)) fun (s', nxt') p =>
+            let pn := Polynomial.normalForm p
+            if polySeenContains s' pn then (s', nxt')
+            else (polySeenInsert s' pn, p :: nxt')).2, x.denote a ≠ 0 :=
+        houter (f0 :: fs) (seen, []) hfr (fun _ h => by cases h)
+      have hnext : ∀ x ∈ ((f0 :: fs).foldl (init := (seen, [])) fun (s, nxt) cur =>
+          (ctx.parentStep cur).foldl (init := (s, nxt)) fun (s', nxt') p =>
+            let pn := Polynomial.normalForm p
+            if polySeenContains s' pn then (s', nxt')
+            else (polySeenInsert s' pn, p :: nxt')).2.reverse, x.denote a ≠ 0 :=
+        fun x hx => hnextRev x (List.mem_reverse.mp hx)
+      have hacc' : ∀ x ∈ ((f0 :: fs).foldl (init := (seen, [])) fun (s, nxt) cur =>
+          (ctx.parentStep cur).foldl (init := (s, nxt)) fun (s', nxt') p =>
+            let pn := Polynomial.normalForm p
+            if polySeenContains s' pn then (s', nxt')
+            else (polySeenInsert s' pn, p :: nxt')).2.reverse ++ acc, x.denote a ≠ 0 := by
+        intro x hx
+        rcases List.mem_append.mp hx with h1 | h2
+        · exact hnext x h1
+        · exact hacc x h2
+      exact ctx.ancestorsBfs_sound hctx valid fuel _ _ _ hnext hacc' anc hmem
+
+/-- Walk up certified parent edges from `e` up to `fuel` BFS layers, deduplicating
+visited nodes by `Polynomial.normalForm` so diamond DAGs and duplicate edges stay
+linear instead of exponential. -/
+def ExclCtx.ancestors (ctx : ExclCtx F) (fuel : Nat) (e : Polynomial F) : List (Polynomial F) :=
+  let en := Polynomial.normalForm e
+  ctx.ancestorsBfs fuel (polySeenInsert emptyKeyMap en) [e] [e]
 
 theorem ExclCtx.ancestors_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
-    (hctx : ctx.Valid cs) {a : Nat → F} (valid : Satisfies cs a) :
-    ∀ (fuel : Nat) (e anc : Polynomial F),
-      anc ∈ ctx.ancestors fuel e → e.denote a ≠ 0 → anc.denote a ≠ 0
-  | 0, e, anc, hmem, hne => by
-      simp only [ExclCtx.ancestors, List.mem_singleton] at hmem
-      rwa [hmem]
-  | fuel + 1, e, anc, hmem, hne => by
-      simp only [ExclCtx.ancestors, List.mem_cons, List.mem_flatMap] at hmem
-      rcases hmem with rfl | ⟨p, hp, hanc⟩
-      · exact hne
-      · obtain ⟨⟨c, p'⟩, hcp, hfilt⟩ := List.mem_filterMap.mp hp
-        split at hfilt
-        · rename_i hcn
-          injection hfilt with hpp
-          subst hpp
-          have hce : c.denote a = e.denote a := by
-            rcases Bool.or_eq_true_iff.mp hcn with hnf | hnl
-            · exact denote_eq_of_nf_beq hnf a
-            · exact denote_eq_of_nl_beq hnl a
-          have hpne : p'.denote a ≠ 0 :=
-            hctx.2.2.2.2.1 (c, p') hcp a valid (by rwa [hce])
-          exact ctx.ancestors_sound hctx valid fuel p' anc hanc hpne
-        · cases hfilt
+    (hctx : ctx.Valid cs) {a : Nat → F} (valid : Satisfies cs a)
+    (fuel : Nat) (e anc : Polynomial F)
+    (hmem : anc ∈ ctx.ancestors fuel e) (hne : e.denote a ≠ 0) :
+    anc.denote a ≠ 0 := by
+  unfold ExclCtx.ancestors at hmem
+  have hsingle : ∀ x ∈ [e], x.denote a ≠ 0 := by
+    intro x hx
+    simp only [List.mem_singleton] at hx
+    rwa [hx]
+  exact ctx.ancestorsBfs_sound hctx valid fuel _ [e] [e] hsingle hsingle anc hmem
 
 /-- Recursive structural decomposition step of `isExclWith`. -/
 def ExclCtx.isExclStep (ctx : ExclCtx F) (rec : Polynomial F → Polynomial F → Bool) :
