@@ -18,8 +18,8 @@ checker (`checkModeledFast`), eliminating:
 * `DecidableEq` / `BEq` / `List.beq` / `List.contains`, multi-scrutinee tuple
   matches, and multi-constructor wildcard join points.
 
-Every call into `CoreFast` and `LevelFast` passes literal `1099511627776`
-(`= fastCheckFuel = 2^40 ≥ 2^39`) directly, so:
+Every call into `CoreFast` and `LevelFast` passes `fastCheckFuel` (`2^62 - 1`)
+directly, so:
 1. Compiled circuits keep `CoreFast`, `LevelFast`, `FinalTrie`, and `Expr` 100%
    unpoisoned by defunctionalized closure dispatchers (`_apply_1`/`_apply_2`);
 2. Certified Fuel Erasure (`exact2Pow39 = true`) erases `fuel` cleanly across
@@ -1179,17 +1179,17 @@ def checkConstantValFast (trie : FinalTrie md) (cv : ConstantVal md) :
   else if !looseBVarsBoundedFO 0 cv.type then .error ()
   else if hasFvarFO cv.type then .error ()
   else
-    match annotateFinal 1099511627776 (mkFinalEnvAt0 trie) false 0 cv.type with
+    match annotateFinal fastCheckFuel (mkFinalEnvAt0 trie) false 0 cv.type with
     | .error _ => .error ()
     | .ok type' =>
       if !(exprAllLevelParamsDefinedFO cv.levelParams cv.type &&
           exprAllLevelParamsDefinedFO cv.levelParams type') then .error ()
       else if !constsResolveIdx trie 0 type' then .error ()
       else
-        match inferFinal 1099511627776 (mkFinalEnvAt0 trie) 0 type' with
+        match inferFinal fastCheckFuel (mkFinalEnvAt0 trie) 0 type' with
         | .error _ => .error ()
         | .ok stype =>
-          match ensureSortFinal 1099511627776 (mkFinalEnvAt0 trie) 0 stype with
+          match ensureSortFinal fastCheckFuel (mkFinalEnvAt0 trie) 0 stype with
           | .error _ => .error ()
           | .ok _ => .ok { cv with type := type' }
 
@@ -1204,7 +1204,7 @@ def checkStructDomsAtFast (trie : FinalTrie md) (off : Nat)
       match doms[j]? with
       | none => .error ()
       | some b =>
-        match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trie) (off + j) a.fvarTypeD b with
+        match isDefEqFinal fastCheckFuel (mkFinalEnvAt0 trie) (off + j) a.fvarTypeD b with
         | .error _ => .error ()
         | .ok ok =>
           match ok with
@@ -1228,7 +1228,7 @@ def checkStructProjTableFast (T C : Key md) (lps : List LevelParam) (nP nF : Nat
 def whnfTelescopeFast (trie : FinalTrie md) :
     Nat → Nat → Expr md → SilentM md (List (Expr md × BinderMeta) × Level)
   | i, 0, e =>
-    match whnfFinal 1099511627776 (mkFinalEnvAt0 trie) i e with
+    match whnfFinal fastCheckFuel (mkFinalEnvAt0 trie) i e with
     | .error _ => .error ()
     | .ok w =>
       match w with
@@ -1237,7 +1237,7 @@ def whnfTelescopeFast (trie : FinalTrie md) :
       | .app _ _ => .error () | .lam _ _ _ => .error () | .forallE _ _ _ => .error ()
       | .letE _ _ _ _ => .error () | .lit _ => .error () | .proj _ _ _ => .error ()
   | i, n + 1, e =>
-    match whnfFinal 1099511627776 (mkFinalEnvAt0 trie) i e with
+    match whnfFinal fastCheckFuel (mkFinalEnvAt0 trie) i e with
     | .error _ => .error ()
     | .ok e' =>
       match e' with
@@ -1307,14 +1307,14 @@ def checkStructFieldSortsIFast (trie : FinalTrie md) (isProp large : Bool)
     match fvs[j]? with
     | none => .error ()
     | some fv =>
-      match inferFinal 1099511627776 (mkFinalEnvAt0 trie) (nP + j) fv.fvarTypeD with
+      match inferFinal fastCheckFuel (mkFinalEnvAt0 trie) (nP + j) fv.fvarTypeD with
       | .error _ => .error ()
       | .ok ty =>
-        match ensureSortFinal 1099511627776 (mkFinalEnvAt0 trie) (nP + j) ty with
+        match ensureSortFinal fastCheckFuel (mkFinalEnvAt0 trie) (nP + j) ty with
         | .error _ => .error ()
         | .ok u =>
           if !isProp then
-            match Level.leqPure 1099511627776 u s with
+            match Level.leqPure fastCheckFuel u s with
             | none => .error ()
             | some b =>
               if b then
@@ -1339,7 +1339,7 @@ def normPosDomFast (trie : FinalTrie md) (T : Key md) : Nat → Nat → Expr md 
   | d, n + 1, e =>
     if !exprMentionsConstFO T e then .ok e
     else
-      match whnfFinal 1099511627776 (mkFinalEnvAt0 trie) d e with
+      match whnfFinal fastCheckFuel (mkFinalEnvAt0 trie) d e with
       | .error _ => .error ()
       | .ok w =>
         if !exprMentionsConstFO T w then .ok w
@@ -1479,13 +1479,13 @@ def checkNativeRecFast (env : Env md) (p : NativeParts md)
         | some recTy =>
           if exprAllLevelParamsDefinedFO p.cvR.levelParams recTy && constsResolveIdx trie 0 recTy &&
               looseBVarsBoundedFO 0 recTy && !hasFvarFO recTy then
-            match inferFinal 1099511627776 (mkFinalEnvAt0 trie) 0 recTy with
+            match inferFinal fastCheckFuel (mkFinalEnvAt0 trie) 0 recTy with
             | .error _ => .error ()
             | .ok sty =>
-              match ensureSortFinal 1099511627776 (mkFinalEnvAt0 trie) 0 sty with
+              match ensureSortFinal fastCheckFuel (mkFinalEnvAt0 trie) 0 sty with
               | .error _ => .error ()
               | .ok _ =>
-                match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trie) 0 cvRi.type recTy with
+                match isDefEqFinal fastCheckFuel (mkFinalEnvAt0 trie) 0 cvRi.type recTy with
                 | .error _ => .error ()
                 | .ok b =>
                   if b then
@@ -1611,7 +1611,7 @@ def checkDefEqListFast (trie : FinalTrie md) (depth : Nat)
     match bs with
     | [] => .error ()
     | b :: bs' =>
-      match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trie) depth a b with
+      match isDefEqFinal fastCheckFuel (mkFinalEnvAt0 trie) depth a b with
       | .error _ => .error ()
       | .ok ok =>
         match ok with
@@ -1622,7 +1622,7 @@ def checkDefEqListFast (trie : FinalTrie md) (depth : Nat)
 def checkAnnotListFast (trie : FinalTrie md) (depth : Nat) : List (Expr md) → SilentM md Unit
   | [] => .ok ()
   | a :: as =>
-    match annotateFinal 1099511627776 (mkFinalEnvAt0 trie) false depth a with
+    match annotateFinal fastCheckFuel (mkFinalEnvAt0 trie) false depth a with
     | .error _ => .error ()
     | .ok aA => if exprEqFO aA a then checkAnnotListFast trie depth as else .error ()
 
@@ -1638,10 +1638,10 @@ def checkTypedListFast (trie : FinalTrie md) (depth : Nat)
     match ts with
     | [] => .error ()
     | t :: ts' =>
-      match inferFinal 1099511627776 (mkFinalEnvAt0 trie) depth a with
+      match inferFinal fastCheckFuel (mkFinalEnvAt0 trie) depth a with
       | .error _ => .error ()
       | .ok ty =>
-        match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trie) depth ty t with
+        match isDefEqFinal fastCheckFuel (mkFinalEnvAt0 trie) depth ty t with
         | .error _ => .error ()
         | .ok ok =>
           match ok with
@@ -1652,19 +1652,19 @@ def checkTypedListFast (trie : FinalTrie md) (depth : Nat)
 carried only to mirror the reference signature). -/
 def checkIotaSidesTyFast (trieSelf : FinalTrie md) (depth : Nat)
     (alphaS lhsS rhsS : Expr md) (_ℓA : Level) (_cvName : Key md) : SilentM md Unit :=
-  match inferFinal 1099511627776 (mkFinalEnvAt0 trieSelf) depth lhsS with
+  match inferFinal fastCheckFuel (mkFinalEnvAt0 trieSelf) depth lhsS with
   | .error _ => .error ()
   | .ok tl =>
-    match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trieSelf) depth tl alphaS with
+    match isDefEqFinal fastCheckFuel (mkFinalEnvAt0 trieSelf) depth tl alphaS with
     | .error _ => .error ()
     | .ok ok1 =>
       match ok1 with
       | false => .error ()
       | true =>
-        match inferFinal 1099511627776 (mkFinalEnvAt0 trieSelf) depth rhsS with
+        match inferFinal fastCheckFuel (mkFinalEnvAt0 trieSelf) depth rhsS with
         | .error _ => .error ()
         | .ok tr =>
-          match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trieSelf) depth tr alphaS with
+          match isDefEqFinal fastCheckFuel (mkFinalEnvAt0 trieSelf) depth tr alphaS with
           | .error _ => .error ()
           | .ok ok2 =>
             match ok2 with
@@ -1754,7 +1754,7 @@ def checkIotaThmFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md)
                                               let rhsApplied :=
                                                 Expr.mkAppN
                                                   (renameConstsBlock blockNames rhsA) fvs
-                                              match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trieSelf)
+                                              match isDefEqFinal fastCheckFuel (mkFinalEnvAt0 trieSelf)
                                                   depth rhsS rhsApplied with
                                               | .error _ => .error ()
                                               | .ok b =>
@@ -1867,7 +1867,7 @@ def checkIotaThmNFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
                                                     let rhsApplied :=
                                                       Expr.mkAppN
                                                         (renameConstsBlock blockNames rhsA) fvs
-                                                    match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trieSelf)
+                                                    match isDefEqFinal fastCheckFuel (mkFinalEnvAt0 trieSelf)
                                                         depth rhsS rhsApplied with
                                                     | .error _ => .error ()
                                                     | .ok b =>
@@ -1903,13 +1903,13 @@ def checkIotaRuleFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
         if looseBVarsBoundedFO 0 r.rhs then
           if hasFvarFO r.rhs then .error ()
           else
-            match annotateFinal 1099511627776 (mkFinalEnvAt0 trieSelf) false 0 r.rhs with
+            match annotateFinal fastCheckFuel (mkFinalEnvAt0 trieSelf) false 0 r.rhs with
             | .error _ => .error ()
             | .ok rhsA =>
               if exprAllLevelParamsDefinedFO lps rhsA then
                 if constsResolveIdx trieSelf 0 rhsA then
                   if (stripLamsFO (rP + cnF) rhsA).isSome then
-                    match inferFinal 1099511627776 (mkFinalEnvAt0 trieSelf) 0 rhsA with
+                    match inferFinal fastCheckFuel (mkFinalEnvAt0 trieSelf) 0 rhsA with
                     | .error _ => .error ()
                     | .ok _ =>
                       if recRulePlainFO tyA mI rP cnP cvj.levelParams then

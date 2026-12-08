@@ -29,9 +29,9 @@ Soundness is proved in `IxCK/Kernel/Verify/LevelFast.lean`.
 
 namespace Ix.Kernel
 
-/-- Large default fuel (`2^40 ≥ 2^39`) for unconditional exact Fuel Erasure
-at external non-erased entrypoints. -/
-def fastLevelFuel : Nat := 1099511627776
+/-- Large default fuel (`2^62 - 1`) for unconditional exact Fuel Erasure
+at external non-erased entrypoints (and certified fused `rowCap = 2^39` parity). -/
+def fastLevelFuel : Nat := 4611686018427387903
 
 namespace Level
 

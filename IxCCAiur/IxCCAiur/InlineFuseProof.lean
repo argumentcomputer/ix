@@ -1207,6 +1207,64 @@ where
     | [] => true
     | t :: ts => isFieldOnlyTy t && isFieldOnlyTyList ts
 
+mutual
+
+/-- Whether `ValOk enums h b t v` holds unconditionally for every heap `h`, bound `b`,
+and value `v`. Covers `.field`, `UInt64::U64`, library nominal types absent from `enums`
+(such as `Bytes::Stream`, `Lists::List<UInt64::U64>`), parameterized named types, and
+tuples/arrays thereof (excluding `[UInt8::U8; 4]`). -/
+def isValOkTrivial (enums : List Aiur.Generic.EnumDecl) : Lower.Ty → Bool
+  | .field => true
+  | .param _ => true
+  | .named en [] =>
+    en != "UInt32::U32" && en != "UInt32::Compact" && en != "UInt8::U8" &&
+      (en == "UInt64::U64" || (enums.find? (·.name == en)).isNone)
+  | .named _ (_ :: _) => true
+  | .array t n => !(t == u8Ty && n == 4) && isValOkTrivial enums t
+  | .tuple ts => isValOkTrivialList enums ts
+  | .ptr _ => false
+
+def isValOkTrivialList (enums : List Aiur.Generic.EnumDecl) : List Lower.Ty → Bool
+  | [] => true
+  | t :: ts => isValOkTrivial enums t && isValOkTrivialList enums ts
+
+end
+
+theorem isValOkTrivial_of_mem {enums : List Aiur.Generic.EnumDecl} :
+    ∀ {ts : List Lower.Ty}, isValOkTrivialList enums ts = true →
+      ∀ t ∈ ts, isValOkTrivial enums t = true
+  | [], _, _, hm => by cases hm
+  | t :: ts, h, x, hm => by
+    simp only [isValOkTrivialList, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hm with rfl | htl
+    · exact h.1
+    · exact isValOkTrivial_of_mem h.2 x htl
+
+theorem isValOkTrivial_of_isFieldOnlyTy {enums : List Aiur.Generic.EnumDecl} :
+    ∀ {t : Lower.Ty}, isFieldOnlyTy t = true → isValOkTrivial enums t = true
+  | .field, _ => rfl
+  | .array t n, h => by
+    simp only [isFieldOnlyTy] at h
+    have hne : (t == u8Ty) = false := by
+      cases t <;> simp [isFieldOnlyTy] at h <;> simp [u8Ty]
+    simp [isValOkTrivial, hne, isValOkTrivial_of_isFieldOnlyTy h]
+  | .tuple ts, h => by
+    simp only [isFieldOnlyTy] at h
+    simp only [isValOkTrivial]
+    exact go ts h
+  | .ptr _, h | .param _, h | .named _ _, h => by simp [isFieldOnlyTy] at h
+where
+  go : ∀ (ts : List Lower.Ty), isFieldOnlyTy.isFieldOnlyTyList ts = true →
+      isValOkTrivialList enums ts = true
+    | [], _ => rfl
+    | t :: ts, h => by
+      simp only [isFieldOnlyTy.isFieldOnlyTyList, Bool.and_eq_true] at h
+      simp only [isValOkTrivialList, Bool.and_eq_true]
+      exact ⟨isValOkTrivial_of_isFieldOnlyTy h.1, go ts h.2⟩
+
+/-- Extra non-`"Prog::"` function signature table (`qnm ↦ (paramTys, resultTy)`). -/
+abbrev ExtraSigs := List (String × List Lower.Ty × Lower.Ty)
+
 /-- Fixed signatures of `UInt8` / `UInt32` / `UInt64` / `U8Byte` library functions. -/
 def libFnSig : FnSigs
   | "UInt32::add" | "UInt32::sub" | "UInt32::xor" | "UInt32::and" | "UInt32::or"
@@ -1248,12 +1306,117 @@ def fnSigsOf (fns : List Fn) : FnSigs := fun qnm =>
   | some f => some (f.params.map Prod.snd, f.result)
   | none => libFnSig qnm
 
+/-- Extended library signature lookup: prioritizes standard `libFnSig` (`UInt8`/`UInt32`/
+`UInt64`/`U8Byte`), falling back to `extra` for non-`"Prog::"` callees whose return type is
+unconditionally `ValOk`-trivial (`isValOkTrivial enums rty = true`). Reduces definitionally
+to `libFnSig` when `extra = []`. -/
+def libFnSigExt (enums : List Aiur.Generic.EnumDecl) (extra : ExtraSigs) : FnSigs :=
+  match extra with
+  | [] => libFnSig
+  | _ => fun qnm =>
+    match libFnSig qnm with
+    | some sig => some sig
+    | none =>
+      if isProgQName qnm then none
+      else match extra.lookup qnm with
+        | some (ptys, rty) => if isValOkTrivial enums rty then some (ptys, rty) else none
+        | none => none
+
+theorem libFnSigExt_nil (enums : List Aiur.Generic.EnumDecl) :
+    libFnSigExt enums [] = libFnSig := rfl
+
+theorem libFnSigExt_of_libFnSig {enums : List Aiur.Generic.EnumDecl} {extra : ExtraSigs}
+    {qnm : String} {sig : List Lower.Ty × Lower.Ty} (h : libFnSig qnm = some sig) :
+    libFnSigExt enums extra qnm = some sig := by
+  cases extra with
+  | nil => exact h
+  | cons hd tl => simp [libFnSigExt, h]
+
+theorem libFnSigExt_nonProg {enums : List Aiur.Generic.EnumDecl} {extra : ExtraSigs}
+    {qnm : String} {sig : List Lower.Ty × Lower.Ty}
+    (h : libFnSigExt enums extra qnm = some sig) : isProgQName qnm = false := by
+  cases extra with
+  | nil => exact libFnSig_nonProg h
+  | cons hd tl =>
+    unfold libFnSigExt at h
+    dsimp only at h
+    cases hlib : libFnSig qnm with
+    | some s => exact libFnSig_nonProg hlib
+    | none =>
+      rw [hlib] at h
+      by_cases hp : isProgQName qnm = true
+      · simp [hp] at h
+      · exact Bool.eq_false_iff.mpr hp
+
+/-- Combined signature lookup for `Prog` functions `fns` plus standard library functions and
+`ValOk`-trivial non-`"Prog::"` signatures from `extra`. Reduces definitionally to
+`fnSigsOf fns` when `extra = []`. -/
+def fnSigsOfExt (enums : List Aiur.Generic.EnumDecl) (extra : ExtraSigs) (fns : List Fn) :
+    FnSigs := fun qnm =>
+  match fns.find? (fun f => qualified f.name == qnm) with
+  | some f => some (f.params.map Prod.snd, f.result)
+  | none => libFnSigExt enums extra qnm
+
+theorem fnSigsOfExt_nil (enums : List Aiur.Generic.EnumDecl) (fns : List Fn) :
+    fnSigsOfExt enums [] fns = fnSigsOf fns := rfl
+
+theorem fnSigsOfExt_prog (enums : List Aiur.Generic.EnumDecl) (extra : ExtraSigs) (fns : List Fn)
+    {qnm : String} (hp : isProgQName qnm = true) :
+    fnSigsOfExt enums extra fns qnm = fnSigsOf fns qnm := by
+  unfold fnSigsOfExt fnSigsOf
+  cases fns.find? (fun f => qualified f.name == qnm) with
+  | some _ => rfl
+  | none =>
+    cases extra with
+    | nil => rfl
+    | cons _ _ =>
+      unfold libFnSigExt
+      dsimp only
+      cases hlib : libFnSig qnm with
+      | some _ =>
+        have hnp := libFnSig_nonProg hlib
+        exact absurd (hp.symm.trans hnp) (by decide)
+      | none => simp [hp]
+
+theorem fnSigsOfExt_lib {enums : List Aiur.Generic.EnumDecl} {extra : ExtraSigs} (fns : List Fn)
+    {qnm : String} (hlib : (libFnSig qnm).isSome = true) :
+    fnSigsOfExt enums extra fns qnm = libFnSig qnm := by
+  cases hl : libFnSig qnm with
+  | none => rw [hl] at hlib; cases hlib
+  | some sig =>
+    have hnp := libFnSig_nonProg hl
+    unfold fnSigsOfExt
+    have hnone : fns.find? (fun f => qualified f.name == qnm) = none := by
+      rw [List.find?_eq_none]
+      intro f _
+      simp only [beq_iff_eq]
+      intro heq
+      subst heq
+      rw [isProgQName_qualified] at hnp
+      cases hnp
+    simp [hnone, libFnSigExt_of_libFnSig hl]
+
 theorem fnSigsOf_eq_of_sameSigs {fns1 fns2 : List Fn}
     (h : List.Forall₂ (fun f1 f2 => f2.name = f1.name ∧ f2.params = f1.params ∧ f2.result = f1.result)
       fns1 fns2) :
     fnSigsOf fns2 = fnSigsOf fns1 := by
   funext qnm
   unfold fnSigsOf
+  induction h with
+  | nil => rfl
+  | cons h1 _ ih =>
+    simp only [List.find?_cons, h1.1]
+    cases (qualified _ == qnm)
+    · exact ih
+    · simp [h1.2.1, h1.2.2]
+
+theorem fnSigsOfExt_eq_of_sameSigs {enums : List Aiur.Generic.EnumDecl} {extra : ExtraSigs}
+    {fns1 fns2 : List Fn}
+    (h : List.Forall₂ (fun f1 f2 => f2.name = f1.name ∧ f2.params = f1.params ∧ f2.result = f1.result)
+      fns1 fns2) :
+    fnSigsOfExt enums extra fns2 = fnSigsOfExt enums extra fns1 := by
+  funext qnm
+  unfold fnSigsOfExt
   induction h with
   | nil => rfl
   | cons h1 _ ih =>
@@ -1453,6 +1616,54 @@ theorem ValOk_of_isFieldOnlyTy {enums : List Aiur.Generic.EnumDecl} {h : Heap F}
     | _ => trivial
   | .param _, _, hf | .ptr _, _, hf | .named _ _, _, hf => by simp [isFieldOnlyTy] at hf
 termination_by t _ _ => sizeOf t
+
+theorem valOk_of_isValOkTrivial {enums : List Aiur.Generic.EnumDecl}
+    {h : Heap F} {b : Nat} :
+    ∀ {t : Lower.Ty} (v : SourceValue F), isValOkTrivial enums t = true → ValOk enums h b t v
+  | .field, _, _ => by simp
+  | .param _, _, _ => by unfold ValOk; trivial
+  | .named en [], v, ht => by
+    simp only [isValOkTrivial, Bool.and_eq_true, bne_iff_ne, Bool.or_eq_true, beq_iff_eq,
+      Option.isNone_iff_eq_none] at ht
+    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := ht
+    unfold ValOk
+    simp only [beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3,
+      Bool.false_eq_true, ↓reduceIte]
+    rcases h4 with rfl | hnone
+    · simp
+    · split
+      · trivial
+      · cases v with
+        | construct qen ctor vs =>
+          intro _
+          simp [findCtorFields, hnone]
+        | field _ | ptr _ _ | tuple _ => trivial
+  | .named _ (_ :: _), _, _ => by unfold ValOk; trivial
+  | .array t n, v, ht => by
+    simp only [isValOkTrivial, Bool.and_eq_true, Bool.not_eq_true'] at ht
+    unfold ValOk
+    simp only [ht.1, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | tuple vs =>
+      intro x _
+      exact valOk_of_isValOkTrivial x ht.2
+    | field _ | ptr _ _ | construct _ _ _ => trivial
+  | .tuple ts, v, ht => by
+    simp only [isValOkTrivial] at ht
+    unfold ValOk
+    cases v with
+    | tuple vs =>
+      intro p hp
+      have hm := (List.of_mem_zip hp).1
+      exact valOk_of_isValOkTrivial p.2 (isValOkTrivial_of_mem ht p.1 hm)
+    | field _ | ptr _ _ | construct _ _ _ => trivial
+  | .ptr _, _, ht => by simp [isValOkTrivial] at ht
+termination_by t _ _ => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (have := List.sizeOf_lt_of_mem hm; omega)
 
 theorem ValOk_array_elem {enums : List Aiur.Generic.EnumDecl} {h : Heap F} {b : Nat}
     {t : Lower.Ty} {n : Nat} {vs : List (SourceValue F)}
@@ -2101,6 +2312,12 @@ theorem PatListHasTy.dom_eq {enums : List Aiur.Generic.EnumDecl} :
 
 end
 
+/-- Result type of an Aiur `Builtin`: `.ptrEq` yields a boolean `.field` (`0`/`1`), while
+assertions/debug/ascribe yield unit `.tuple []`. Both are unconditionally `ValOk`-trivial. -/
+def builtinResultTy : Builtin → Lower.Ty
+  | .ptrEq => .field
+  | _ => .tuple []
+
 mutual
 
 /-- Sound typing judgment for plain `TypedLower` / `InlineFuse` / `Peephole` expressions. -/
@@ -2138,7 +2355,7 @@ inductive HasTy (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) :
       HasTy sigs enums Γ (.construct en (some []) ctor xs) (.named en [])
   | builtin {Γ : TyEnv} {op : Builtin} {xs : List Expr} {ts : List Lower.Ty}
       (items : HasTyList sigs enums Γ xs ts) :
-      HasTy sigs enums Γ (.builtin op xs) (.tuple [])
+      HasTy sigs enums Γ (.builtin op xs) (builtinResultTy op)
   | store {Γ : TyEnv} {x : Expr} {t : Lower.Ty}
       (hx : HasTy sigs enums Γ x t) :
       HasTy sigs enums Γ (.store x) (.ptr t)
@@ -2655,6 +2872,45 @@ theorem libFnSig_valOk {world : World F} {enums : List Aiur.Generic.EnumDecl}
     simp
   · cases hsig
 
+/-- Extended library function calls preserve `ValOk`: standard `libFnSig` callees use
+`libFnSig_valOk`, while `extra` callees carry an explicit `isValOkTrivial enums rty = true`
+guard discharging `ValOk` unconditionally via `valOk_of_isValOkTrivial`. -/
+theorem libFnSigExt_valOk {world : World F} {enums : List Aiur.Generic.EnumDecl}
+    {extra : ExtraSigs} (spec : U32WorldSpec world) {qnm : String}
+    {ptys : List Lower.Ty} {rty : Lower.Ty}
+    (hsig : libFnSigExt enums extra qnm = some (ptys, rty))
+    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
+    (ev : EvalFn world qnm args h r h') :
+    ValOk enums h' h'.length rty r := by
+  cases extra with
+  | nil => exact libFnSig_valOk spec hsig hargs ev
+  | cons hd tl =>
+    unfold libFnSigExt at hsig
+    dsimp only at hsig
+    cases hlib : libFnSig qnm with
+    | some sig =>
+      rw [hlib, Option.some.injEq] at hsig
+      subst hsig
+      exact libFnSig_valOk spec hlib hargs ev
+    | none =>
+      rw [hlib] at hsig
+      by_cases hp : isProgQName qnm = true
+      · simp [hp] at hsig
+      · have hnp : isProgQName qnm = false := Bool.eq_false_iff.mpr hp
+        simp only [hnp, Bool.false_eq_true, ↓reduceIte] at hsig
+        cases hlk : (hd :: tl).lookup qnm with
+        | none => rw [hlk] at hsig; cases hsig
+        | some s =>
+          rw [hlk] at hsig
+          rcases s with ⟨pt, rt⟩
+          cases htriv : isValOkTrivial enums rt with
+          | false => simp [htriv] at hsig
+          | true =>
+            simp only [htriv, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsig
+            obtain ⟨rfl, rfl⟩ := hsig
+            exact valOk_of_isValOkTrivial r htriv
+
 section TransferTyped
 
 set_option linter.unusedSectionVars false
@@ -2823,14 +3079,14 @@ theorem evalExprN_transfer_typed :
       rw [← hpi]
       have hget := (List.forall₂_iff_get.mp hvals).2 i (by simp at hi1; omega) (by simp at hi1; omega)
       simpa [List.get_eq_getElem] using hget
-  | _, _, _, _, _, _, r, .builtin items, henv, ev => by
+  | _, _, _, _, _, _, r, .builtin (op := op) items, henv, ev => by
     simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     rw [map_qualifyExprF] at ev ⊢
     cases ev with
     | builtin xs ha =>
       obtain ⟨xs2, _⟩ := evalArgsN_transfer_typed items henv xs
       refine ⟨.builtin xs2 ha, ?_⟩
-      unfold ValOk; cases r <;> simp
+      cases op <;> (unfold builtinResultTy ValOk; cases r <;> simp)
   | _, _, _, _, _, _, _, .store hx, henv, ev => by
     simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with
@@ -2946,6 +3202,8 @@ end
 
 end TransferTyped
 
+variable {extra : ExtraSigs}
+
 /-- **Generic Typed Program-Body Transformation Lifting Lemma:**
 Lifts any per-function same-world body backward simulation (which may assume `EnvOk`
 for all parameters and `HasTy`) to a full world-level `EvalFn wOpt → EvalFn wOrig ∧ ValOk`! -/
@@ -2960,7 +3218,7 @@ theorem world_transformBodies_typed_backward {wOpt wOrig : World F}
     (hNonProg : ∀ m a, isProgQName m = false → wOpt.prepare m a = wOrig.prepare m a)
     (hLib : LibSelfContained wOrig)
     (spec : U32WorldSpec wOrig)
-    (hWT' : ProgWellTyped (fnSigsOf fns) enums fns')
+    (hWT' : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns')
     (hBodySim : ∀ f f', f ∈ fns → f' ∈ fns' →
       f'.name = f.name → f'.params = f.params → f'.result = f.result →
       ∀ args h r h',
@@ -2968,7 +3226,7 @@ theorem world_transformBodies_typed_backward {wOpt wOrig : World F}
         EvalExpr wOrig [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f'.body) h r h' →
         EvalExpr wOrig [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f.body) h r h')
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
-    (hsig : fnSigsOf fns qnm = some (ptys, rty))
+    (hsig : fnSigsOfExt enums extra fns qnm = some (ptys, rty))
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
     (ev : EvalFn wOpt qnm args h r h') :
@@ -2999,7 +3257,7 @@ theorem world_transformBodies_typed_backward {wOpt wOrig : World F}
   | _ d ih =>
     intro qnm ptys rty hsig args h h' r hargs _ evN
     have hcall : ∀ d' < d, ∀ qnm' ptys' rty' args' h1 r1 h2,
-        fnSigsOf fns qnm' = some (ptys', rty') →
+        fnSigsOfExt enums extra fns qnm' = some (ptys', rty') →
         List.Forall₂ (ValOk enums h1 h1.length) ptys' args' →
         EvalFnN wOpt d' qnm' args' h1 r1 h2 →
         EvalFn wOrig qnm' args' h1 r1 h2 ∧ ValOk enums h2 h2.length rty' r1 :=
@@ -3010,7 +3268,7 @@ theorem world_transformBodies_typed_backward {wOpt wOrig : World F}
       obtain ⟨f, hf, hnm, hpar, hres⟩ := hPair f' hf'
       have hfind : fns.find? (fun g => qualified g.name == qualified f'.name) = some f := by
         rw [hnm]; exact find?_eq_of_nodup hnd hf
-      unfold fnSigsOf at hsig
+      unfold fnSigsOfExt at hsig
       rw [hfind] at hsig
       simp only [Option.some.injEq, Prod.mk.injEq] at hsig
       obtain ⟨rfl, rfl⟩ := hsig
@@ -3041,12 +3299,12 @@ theorem world_transformBodies_typed_backward {wOpt wOrig : World F}
         rw [List.find?_eq_none]
         intro f hf
         simp [beq_false_of_ne (hnotFns f hf)]
-      unfold fnSigsOf at hsig
+      unfold fnSigsOfExt at hsig
       rw [hfindNone] at hsig
-      have hnp := libFnSig_nonProg hsig
+      have hnp := libFnSigExt_nonProg hsig
       have evOrig : EvalFn wOrig qnm args h r h' :=
         hLib wOpt wOrig qnm args h h' r haux (.refl wOrig) hNonProg (fun _ _ _ => rfl) hnp evN.toEvalFn
-      exact ⟨evOrig, libFnSig_valOk spec hsig hargs evOrig⟩
+      exact ⟨evOrig, libFnSigExt_valOk spec hsig hargs evOrig⟩
 
 /-- **Single-world `EvalFn` Typing Soundness:**
 Every call to a typed function in a well-typed program preserves `ValOk`. -/
@@ -3056,9 +3314,9 @@ theorem evalFn_valOk {world : World F} {enums : List Aiur.Generic.EnumDecl} {fns
     (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world)
     (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
-    (hsig : fnSigsOf fns qnm = some (ptys, rty))
+    (hsig : fnSigsOfExt enums extra fns qnm = some (ptys, rty))
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
     (ev : EvalFn world qnm args h r h') :
@@ -3085,10 +3343,10 @@ theorem evalExpr_valOk {world : World F} {enums : List Aiur.Generic.EnumDecl} {f
     (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world)
     (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns)
     {Γ : TyEnv} {locals : Environment F Nat} {e : Expr} {t : Lower.Ty}
     {h h' : Heap F} {r : SourceValue F}
-    (hty : HasTy (fnSigsOf fns) enums Γ e t)
+    (hty : HasTy (fnSigsOfExt enums extra fns) enums Γ e t)
     (henv : EnvOk enums h h.length Γ locals)
     (ev : EvalExpr world [] locals (qualifyExprF F e) h r h') :
     ValOk enums h' h'.length t r := by
@@ -3108,15 +3366,17 @@ end TypingAndU32Spec
 
 section FoldConstU32
 
+variable {extra : ExtraSigs}
+
 /-- Standard signatures of any `Prog` `UInt32` helpers present in `fns`. -/
 def HasU32HelperSigs (fns : List Fn) : Prop :=
-  (∀ ptys rty, fnSigsOf fns (qualified "u32_of_field") = some (ptys, rty) →
+  (∀ {enums extra} ptys rty, fnSigsOfExt enums extra fns (qualified "u32_of_field") = some (ptys, rty) →
     ptys = [.field] ∧ rty = u32Ty) ∧
-  (∀ ptys rty, fnSigsOf fns (qualified "u32_shr") = some (ptys, rty) →
+  (∀ {enums extra} ptys rty, fnSigsOfExt enums extra fns (qualified "u32_shr") = some (ptys, rty) →
     ptys = [u32Ty, u32Ty] ∧ rty = u32Ty) ∧
-  (∀ ptys rty, fnSigsOf fns (qualified "u32_shl") = some (ptys, rty) →
+  (∀ {enums extra} ptys rty, fnSigsOfExt enums extra fns (qualified "u32_shl") = some (ptys, rty) →
     ptys = [u32Ty, u32Ty] ∧ rty = u32Ty) ∧
-  (∀ ptys rty, fnSigsOf fns (qualified "u32_mul") = some (ptys, rty) →
+  (∀ {enums extra} ptys rty, fnSigsOfExt enums extra fns (qualified "u32_mul") = some (ptys, rty) →
     ptys = [u32Ty, u32Ty] ∧ rty = u32Ty)
 
 theorem fnSigsOf_nonProg (fns : List Fn) {qnm : String} (hnp : isProgQName qnm = false) :
@@ -3132,14 +3392,19 @@ theorem fnSigsOf_nonProg (fns : List Fn) {qnm : String} (hnp : isProgQName qnm =
     cases hnp
   rw [hnone]
 
+theorem foldConstU32OfFieldList_length :
+    ∀ (xs : List Expr), (foldConstU32OfFieldList xs).length = xs.length
+  | [] => rfl
+  | _ :: xs => congrArg Nat.succ (foldConstU32OfFieldList_length xs)
+
 mutual
 
 /-- `foldConstU32OfField` preserves `HasTy`. -/
 theorem hasTy_foldConstU32OfField {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) :
     ∀ {Γ : TyEnv} {e : Expr} {t : Lower.Ty},
-      HasTy (fnSigsOf fns) enums Γ e t →
-      HasTy (fnSigsOf fns) enums Γ (foldConstU32OfField e) t
+      HasTy (fnSigsOfExt enums extra fns) enums Γ e t →
+      HasTy (fnSigsOfExt enums extra fns) enums Γ (foldConstU32OfField e) t
   | _, _, _, .literal => .literal
   | _, _, _, .var hl => .var hl
   | _, _, _, .tuple items => .tuple (hasTy_foldConstU32OfFieldList hSigs items)
@@ -3168,7 +3433,7 @@ theorem hasTy_foldConstU32OfField {fns : List Fn} {enums : List Aiur.Generic.Enu
         rw [hq] at hsig
         obtain ⟨_, rfl⟩ := hSigs.1 _ _ hsig
         refine .call (ptys := [.array .field 4]) ?_ ?_
-        · rw [TypedGadgets.qualifyName_u32_from_fields, fnSigsOf_nonProg fns rfl]; rfl
+        · rw [TypedGadgets.qualifyName_u32_from_fields, fnSigsOfExt_lib fns rfl]; rfl
         · exact .cons (.array rfl (.cons .literal (.cons .literal (.cons .literal (.cons .literal .nil))))) .nil
       · exact .call hsig (hasTy_foldConstU32OfFieldList hSigs items)
     · exact .call hsig (hasTy_foldConstU32OfFieldList hSigs items)
@@ -3180,8 +3445,8 @@ theorem hasTy_foldConstU32OfField {fns : List Fn} {enums : List Aiur.Generic.Enu
 theorem hasTy_foldConstU32OfFieldList {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) :
     ∀ {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty},
-      HasTyList (fnSigsOf fns) enums Γ xs ts →
-      HasTyList (fnSigsOf fns) enums Γ (foldConstU32OfFieldList xs) ts
+      HasTyList (fnSigsOfExt enums extra fns) enums Γ xs ts →
+      HasTyList (fnSigsOfExt enums extra fns) enums Γ (foldConstU32OfFieldList xs) ts
   | _, _, _, .nil => .nil
   | _, _, _, .cons hd tl =>
     .cons (hasTy_foldConstU32OfField hSigs hd) (hasTy_foldConstU32OfFieldList hSigs tl)
@@ -3189,16 +3454,11 @@ theorem hasTy_foldConstU32OfFieldList {fns : List Fn} {enums : List Aiur.Generic
 theorem hasTy_foldConstU32OfFieldArms {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) :
     ∀ {Γ : TyEnv} {ts tb : Lower.Ty} {arms : List (Pat × Expr)},
-      HasTyArms (fnSigsOf fns) enums Γ ts arms tb →
-      HasTyArms (fnSigsOf fns) enums Γ ts (foldConstU32OfFieldArms arms) tb
+      HasTyArms (fnSigsOfExt enums extra fns) enums Γ ts arms tb →
+      HasTyArms (fnSigsOfExt enums extra fns) enums Γ ts (foldConstU32OfFieldArms arms) tb
   | _, _, _, _, .nil => .nil
   | _, _, _, _, .cons hp hb tl =>
     .cons hp (hasTy_foldConstU32OfField hSigs hb) (hasTy_foldConstU32OfFieldArms hSigs tl)
-
-theorem foldConstU32OfFieldList_length :
-    ∀ (xs : List Expr), (foldConstU32OfFieldList xs).length = xs.length
-  | [] => rfl
-  | _ :: xs => congrArg Nat.succ (foldConstU32OfFieldList_length xs)
 
 end
 
@@ -3756,6 +4016,8 @@ end FlattenLetsProof
 
 section PeepholeProof
 
+variable {extra : ExtraSigs}
+
 /-! ### Part 6A: `u32ValOfNat`, `sigsWithU32OfField`, `literalsBounded`, `NoLetShadow`, `ConstEnvOk` -/
 
 /-- Constructive 4-byte `UInt32` `SourceValue F` for any `n < 2^32`. -/
@@ -3790,6 +4052,17 @@ theorem sigsWithU32OfField_nonProg (fns : List Fn) {qnm : String} (hnp : isProgQ
   have hne : qnm ≠ qualified "u32_of_field" := by
     intro h; subst h; simp [isProgQName_qualified] at hnp
   simp [sigsWithU32OfField, hne, fnSigsOf_nonProg fns hnp]
+
+theorem sigsWithU32OfField_ext_lib {enums : List Aiur.Generic.EnumDecl} {extra : ExtraSigs}
+    (fns : List Fn) {qnm : String} (hlib : (libFnSig qnm).isSome = true) :
+    sigsWithU32OfField (fnSigsOfExt enums extra fns) qnm = libFnSig qnm := by
+  cases hl : libFnSig qnm with
+  | none => rw [hl] at hlib; cases hlib
+  | some sig =>
+    have hnp := libFnSig_nonProg hl
+    have hne : qnm ≠ qualified "u32_of_field" := by
+      intro h; subst h; simp [isProgQName_qualified] at hnp
+    simp [sigsWithU32OfField, hne, fnSigsOfExt_lib fns hlib, hl]
 
 theorem sigsWithU32OfField_of_ne (sigs : FnSigs) {qnm : String} (hne : qnm ≠ qualified "u32_of_field") :
     sigsWithU32OfField sigs qnm = sigs qnm := by
@@ -3842,8 +4115,8 @@ end
 
 theorem hasTy_to_sigsWithU32OfField {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) {Γ : TyEnv} {e : Expr} {t : Lower.Ty}
-    (h : HasTy (fnSigsOf fns) enums Γ e t) :
-    HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t := by
+    (h : HasTy (fnSigsOfExt enums extra fns) enums Γ e t) :
+    HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t := by
   refine hasTy_mono_sigs ?_ h
   intro qnm v hv
   unfold sigsWithU32OfField
@@ -3899,17 +4172,17 @@ section ValOkExt
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-/-- `EvalExpr` typing soundness under `sigsWithU32OfField (fnSigsOf fns)`. -/
+/-- `EvalExpr` typing soundness under `sigsWithU32OfField (fnSigsOfExt enums extra fns)`. -/
 theorem evalExpr_valOk_ext {world : World F} {enums : List Aiur.Generic.EnumDecl} {fns : List Fn}
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns)
     (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world)
     (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns)
     {Γ : TyEnv} {locals : Environment F Nat} {e : Expr} {t : Lower.Ty}
     {h h' : Heap F} {r : SourceValue F}
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t)
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t)
     (henv : EnvOk enums h h.length Γ locals)
     (ev : EvalExpr world [] locals (qualifyExprF F e) h r h') :
     ValOk enums h' h'.length t r := by
@@ -3933,10 +4206,10 @@ theorem evalArgs_valOk_ext {world : World F} {enums : List Aiur.Generic.EnumDecl
     (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world)
     (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) :
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) :
     ∀ {Γ : TyEnv} {locals : Environment F Nat} {xs : List Expr} {ts : List Lower.Ty}
       {h h' : Heap F} {vs : List (SourceValue F)},
-      HasTyList (sigsWithU32OfField (fnSigsOf fns)) enums Γ xs ts →
+      HasTyList (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ xs ts →
       EnvOk enums h h.length Γ locals →
       EvalArgs world [] locals (xs.map (qualifyExprF F)) h vs h' →
       List.Forall₂ (ValOk enums h' h'.length) ts vs
@@ -4824,11 +5097,11 @@ theorem evalExpr_isHeapPure {world : World F} {enums : List Aiur.Generic.EnumDec
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
     ∀ {Γ : TyEnv} {locals : Environment F Nat} {e : Expr} {t : Lower.Ty}
       {h h' : Heap F} {r : SourceValue F},
       Peephole.isHeapPure e = true →
-      HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t →
+      HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t →
       EnvOk enums h h.length Γ locals →
       EvalExpr world [] locals (qualifyExprF F e) h r h' →
       h' = h
@@ -4897,102 +5170,102 @@ theorem evalExpr_isHeapPure {world : World F} {enums : List Aiur.Generic.EnumDec
         simp only [Peephole.isPureU32Callee, Bool.or_eq_true, beq_iff_eq] at hcal
         rcases hcal with (((((((((((((((((((((((rfl | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl
         · -- UInt32::add
-          rw [show qualifyName "UInt32::add" = "UInt32::add" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::add" = "UInt32::add" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha; obtain ⟨_, hb'⟩ := (ValOk_u32 ..).mp hb
           exact (spec.peep.add _ _ _ _ _ _ _ ha' hb' hfn).2
         · -- UInt32::add3
-          rw [show qualifyName "UInt32::add3" = "UInt32::add3" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::add3" = "UInt32::add3" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | ⟨hb, _ | ⟨hc, _ | _⟩⟩⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha; obtain ⟨_, hb'⟩ := (ValOk_u32 ..).mp hb
           obtain ⟨_, hc'⟩ := (ValOk_u32 ..).mp hc
           exact (spec.peep.add3 _ _ _ _ _ _ _ _ _ ha' hb' hc' hfn).2
         · -- UInt32::sub
-          rw [show qualifyName "UInt32::sub" = "UInt32::sub" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::sub" = "UInt32::sub" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha; obtain ⟨_, hb'⟩ := (ValOk_u32 ..).mp hb
           exact (spec.sub _ _ _ _ _ _ _ ha' hb' hfn).2
         · -- UInt32::xor
-          rw [show qualifyName "UInt32::xor" = "UInt32::xor" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::xor" = "UInt32::xor" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha; obtain ⟨_, hb'⟩ := (ValOk_u32 ..).mp hb
           exact (spec.peep.xor _ _ _ _ _ _ _ ha' hb' hfn).2
         · -- UInt32::and
-          rw [show qualifyName "UInt32::and" = "UInt32::and" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::and" = "UInt32::and" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha; obtain ⟨_, hb'⟩ := (ValOk_u32 ..).mp hb
           exact (spec.and _ _ _ _ _ _ _ ha' hb' hfn).2
         · -- UInt32::or
-          rw [show qualifyName "UInt32::or" = "UInt32::or" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::or" = "UInt32::or" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha; obtain ⟨_, hb'⟩ := (ValOk_u32 ..).mp hb
           exact (spec.peep.or _ _ _ _ _ _ _ ha' hb' hfn).2
         · -- UInt32::rotr8
-          rw [show qualifyName "UInt32::rotr8" = "UInt32::rotr8" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::rotr8" = "UInt32::rotr8" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | _⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha
           exact (spec.peep.rotr8 _ _ _ _ _ ha' hfn).2
         · -- UInt32::rotr16
-          rw [show qualifyName "UInt32::rotr16" = "UInt32::rotr16" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::rotr16" = "UInt32::rotr16" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | _⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha
           exact (spec.peep.rotr16 _ _ _ _ _ ha' hfn).2
         · -- UInt32::xor_rotr7
-          rw [show qualifyName "UInt32::xor_rotr7" = "UInt32::xor_rotr7" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::xor_rotr7" = "UInt32::xor_rotr7" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha; obtain ⟨_, hb'⟩ := (ValOk_u32 ..).mp hb
           exact (spec.peep.xor_rotr7 _ _ _ _ _ _ _ ha' hb' hfn).2
         · -- UInt32::xor_rotr12
-          rw [show qualifyName "UInt32::xor_rotr12" = "UInt32::xor_rotr12" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::xor_rotr12" = "UInt32::xor_rotr12" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha; obtain ⟨_, hb'⟩ := (ValOk_u32 ..).mp hb
           exact (spec.peep.xor_rotr12 _ _ _ _ _ _ _ ha' hb' hfn).2
         · -- UInt32::from_bytes
-          rw [show qualifyName "UInt32::from_bytes" = "UInt32::from_bytes" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::from_bytes" = "UInt32::from_bytes" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | _⟩
           obtain ⟨_, ha'⟩ := (ValOk_u8Array4 ..).mp ha
           exact (spec.peep.from_bytes _ _ _ _ _ ha' hfn).2
         · -- UInt32::to_bytes
-          rw [show qualifyName "UInt32::to_bytes" = "UInt32::to_bytes" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::to_bytes" = "UInt32::to_bytes" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | _⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha
           exact (spec.peep.to_bytes _ _ _ _ _ ha' hfn).2
         · -- UInt32::from_field
-          rw [show qualifyName "UInt32::from_field" = "UInt32::from_field" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::from_field" = "UInt32::from_field" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨_, _ | _⟩
           obtain ⟨_, _, _, _, hr⟩ := spec.tg.from_field _ _ _ _ hfn
           exact hr
         · -- UInt32::from_fields
-          rw [show qualifyName "UInt32::from_fields" = "UInt32::from_fields" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::from_fields" = "UInt32::from_fields" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨_, _ | _⟩
           exact (spec.from_fields_any _ _ _ _ hfn).2
         · -- UInt32::compact
-          rw [show qualifyName "UInt32::compact" = "UInt32::compact" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt32::compact" = "UInt32::compact" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨ha, _ | _⟩
           obtain ⟨_, ha'⟩ := (ValOk_u32 ..).mp ha
           exact (spec.tg.compact _ _ _ _ _ ha' hfn).2
         · -- UInt8::from_fields
-          rw [show qualifyName "UInt8::from_fields" = "UInt8::from_fields" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt8::from_fields" = "UInt8::from_fields" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨_, _ | ⟨_, _ | _⟩⟩
           exact (spec.peep.u8_from_fields _ _ _ _ _ hfn).1
         · -- UInt8::to_field
-          rw [show qualifyName "UInt8::to_field" = "UInt8::to_field" from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+          rw [show qualifyName "UInt8::to_field" = "UInt8::to_field" from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
           simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig; obtain ⟨rfl, rfl⟩ := hsig
           rcases hvals with _ | ⟨_, _ | _⟩
           exact (spec.tg.u8_to_field _ _ _ _ hfn).2
@@ -5056,11 +5329,11 @@ theorem evalArgs_isHeapPure {world : World F} {enums : List Aiur.Generic.EnumDec
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
     ∀ {Γ : TyEnv} {locals : Environment F Nat} {xs : List Expr} {ts : List Lower.Ty}
       {h h' : Heap F} {vs : List (SourceValue F)},
       Peephole.isHeapPureList xs = true →
-      HasTyList (sigsWithU32OfField (fnSigsOf fns)) enums Γ xs ts →
+      HasTyList (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ xs ts →
       EnvOk enums h h.length Γ locals →
       EvalArgs world [] locals (xs.map (qualifyExprF F)) h vs h' →
       h' = h
@@ -5157,7 +5430,7 @@ theorem evalExpr_extractU32Const?_sound {world : World F} {enums : List Aiur.Gen
     {e : Expr} {k : Nat} {h h' : Heap F} {v : SourceValue F}
     (hex : Peephole.extractU32Const? env e = some k)
     (hlb : literalsBounded e = true)
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e u32Ty)
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e u32Ty)
     (hce : ConstEnvOk env locals Γ)
     (ev : EvalExpr world [] locals (qualifyExprF F e) h v h') :
     isU32Val k v ∧ h' = h := by
@@ -5216,7 +5489,7 @@ theorem evalExpr_extractU32Const?_sound {world : World F} {enums : List Aiur.Gen
     exact ⟨hr, rfl⟩
   · cases hty with | call hsig items =>
     rw [show qualifyName "UInt32::sub" = "UInt32::sub" from rfl,
-        sigsWithU32OfField_nonProg fns rfl] at hsig
+        sigsWithU32OfField_ext_lib fns rfl] at hsig
     simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig
     obtain ⟨rfl, _⟩ := hsig
     cases items with | cons htyA items1 =>
@@ -5243,7 +5516,7 @@ theorem evalExpr_extractU32Const?_mk {world : World F} {enums : List Aiur.Generi
     {e : Expr} {k : Nat} {t : Lower.Ty} (h : Heap F)
     (hex : Peephole.extractU32Const? env e = some k)
     (hlb : literalsBounded e = true)
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t)
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t)
     (hce : ConstEnvOk env locals Γ) :
     ∃ v, EvalExpr world [] locals (qualifyExprF F e) h v h ∧
       (t = u32Ty → isU32Val k v) := by
@@ -5289,7 +5562,7 @@ theorem evalExpr_extractU32Const?_mk {world : World F} {enums : List Aiur.Generi
       (by simpa [instanceName, Instance.symbol] using spec.from_fields_mk _ w h hw)
   · cases hty with | call hsig items =>
     rw [show qualifyName "UInt32::sub" = "UInt32::sub" from rfl,
-        sigsWithU32OfField_nonProg fns rfl] at hsig
+        sigsWithU32OfField_ext_lib fns rfl] at hsig
     simp only [libFnSig, Option.some.injEq, Prod.mk.injEq] at hsig
     obtain ⟨rfl, rfl⟩ := hsig
     cases items with | cons htyA items1 =>
@@ -5321,22 +5594,22 @@ end ConstEnvAndPurity
 theorem hasTy_byteShuffleE {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     {Γ : TyEnv} {x : Expr} {slots : List (Option Nat)}
     (hlen : slots.length = 4)
-    (hx : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ x u32Ty) :
-    HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ (Peephole.byteShuffleE x slots) u32Ty := by
+    (hx : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ x u32Ty) :
+    HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (Peephole.byteShuffleE x slots) u32Ty := by
   unfold Peephole.byteShuffleE Lower.letE Lower.callE Lower.litE Lower.vE
   refine .letValue (tx := .array u8Ty 4) (Δ := [("__peep_b", .array u8Ty 4)])
     (.call (ptys := [u32Ty]) (rty := .array u8Ty 4) ?_ (.cons hx .nil)) .bind ?_
-  · rw [TypedGadgets.qualifyName_u32_to_bytes, sigsWithU32OfField_nonProg fns rfl]; rfl
+  · rw [TypedGadgets.qualifyName_u32_to_bytes, sigsWithU32OfField_ext_lib fns rfl]; rfl
   refine .letValue (tx := .tuple [u8Ty, u8Ty]) (Δ := [("__peep_z", u8Ty)])
     (.call (ptys := [.field, .field]) (rty := .tuple [u8Ty, u8Ty]) ?_ (.cons .literal (.cons .literal .nil)))
     (.tuple (.cons (.bind (t := u8Ty)) (.cons (.wildcard (t := u8Ty)) .nil))) ?_
-  · rw [TypedGadgets.qualifyName_u8_from_fields, sigsWithU32OfField_nonProg fns rfl]; rfl
+  · rw [TypedGadgets.qualifyName_u8_from_fields, sigsWithU32OfField_ext_lib fns rfl]; rfl
   refine .call (ptys := [.array u8Ty 4]) (rty := u32Ty) ?_ (.cons (.array (by simp [hlen]) ?_) .nil)
   · rw [show qualifyName "UInt32::from_bytes" = "UInt32::from_bytes" from rfl,
-        sigsWithU32OfField_nonProg fns rfl]; rfl
+        sigsWithU32OfField_ext_lib fns rfl]; rfl
   rcases slots with _ | ⟨s0, _ | ⟨s1, _ | ⟨s2, _ | ⟨s3, _ | _⟩⟩⟩⟩ <;> simp at hlen
   have hslot : ∀ s : Option Nat,
-      HasTy (sigsWithU32OfField (fnSigsOf fns)) enums
+      HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums
         ([("__peep_z", u8Ty)] ++ [("__peep_b", .array u8Ty 4)] ++ Γ)
         (match s with | some idx => .index (.var "__peep_b") idx | none => .var "__peep_z") u8Ty := by
     intro s; cases s with
@@ -5348,8 +5621,8 @@ theorem hasTy_tryLowerByteShift {fns : List Fn} {enums : List Aiur.Generic.EnumD
     (hSigs : HasU32HelperSigs fns) {env : Peephole.ConstEnv} {Γ : TyEnv}
     {nm : String} {xs : List Expr} {e' : Expr} {t : Lower.Ty}
     (h : Peephole.tryLowerByteShift env nm (some []) xs = some e')
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ (.call nm (some []) xs) t) :
-    HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e' t := by
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (.call nm (some []) xs) t) :
+    HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e' t := by
   unfold Peephole.tryLowerByteShift at h
   cases xs with
   | nil => cases h
@@ -5409,8 +5682,8 @@ mutual
 theorem hasTy_lowerByteShifts {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {Γ : TyEnv} {e : Expr} {t : Lower.Ty},
-      HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t →
-      HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ (Peephole.lowerByteShifts env e) t
+      HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t →
+      HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (Peephole.lowerByteShifts env e) t
   | _, _, _, _, .literal => .literal
   | _, _, _, _, .var hl => .var hl
   | env, _, _, _, .tuple items => .tuple (hasTy_lowerByteShiftsList hSigs env items)
@@ -5431,7 +5704,7 @@ theorem hasTy_lowerByteShifts {fns : List Fn} {enums : List Aiur.Generic.EnumDec
     .binary (hasTy_lowerByteShifts hSigs env hl) (hasTy_lowerByteShifts hSigs env hr)
   | env, _, _, _, .call (nm := nm) hsig items => by
     simp only [Peephole.lowerByteShifts]
-    have hcall : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums _
+    have hcall : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums _
         (.call nm (some []) (Peephole.lowerByteShiftsList env _)) _ :=
       .call hsig (hasTy_lowerByteShiftsList hSigs env items)
     cases htr : Peephole.tryLowerByteShift env nm (some []) (Peephole.lowerByteShiftsList env _) with
@@ -5452,8 +5725,8 @@ theorem hasTy_lowerByteShifts {fns : List Fn} {enums : List Aiur.Generic.EnumDec
 theorem hasTy_lowerByteShiftsList {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty},
-      HasTyList (sigsWithU32OfField (fnSigsOf fns)) enums Γ xs ts →
-      HasTyList (sigsWithU32OfField (fnSigsOf fns)) enums Γ (Peephole.lowerByteShiftsList env xs) ts
+      HasTyList (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ xs ts →
+      HasTyList (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (Peephole.lowerByteShiftsList env xs) ts
   | _, _, _, _, .nil => .nil
   | env, _, _, _, .cons hd tl =>
     .cons (hasTy_lowerByteShifts hSigs env hd) (hasTy_lowerByteShiftsList hSigs env tl)
@@ -5461,8 +5734,8 @@ theorem hasTy_lowerByteShiftsList {fns : List Fn} {enums : List Aiur.Generic.Enu
 theorem hasTy_lowerByteShiftsArms {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {Γ : TyEnv} {ts tb : Lower.Ty} {arms : List (Pat × Expr)},
-      HasTyArms (sigsWithU32OfField (fnSigsOf fns)) enums Γ ts arms tb →
-      HasTyArms (sigsWithU32OfField (fnSigsOf fns)) enums Γ ts (Peephole.lowerByteShiftsArms env arms) tb
+      HasTyArms (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ ts arms tb →
+      HasTyArms (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ ts (Peephole.lowerByteShiftsArms env arms) tb
   | _, _, _, _, _, .nil => .nil
   | env, _, _, _, _, .cons hp hb tl =>
     .cons hp (hasTy_lowerByteShifts hSigs _ hb) (hasTy_lowerByteShiftsArms hSigs env tl)
@@ -5715,12 +5988,12 @@ private theorem evalExpr_byteShuffleE_inv_gen {world : World F} {enums : List Ai
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns)
     {Γ : TyEnv} {locals : Environment F Nat} {x : Expr}
     {s0 s1 s2 s3 : Option Nat} {h h' : Heap F} {r : SourceValue F}
     (hs0 : s0.all (· < 4) = true) (hs1 : s1.all (· < 4) = true)
     (hs2 : s2.all (· < 4) = true) (hs3 : s3.all (· < 4) = true)
-    (hx : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ x u32Ty)
+    (hx : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ x u32Ty)
     (henv : EnvOk enums h h.length Γ locals)
     (ev : EvalExpr world [] locals (qualifyExprF F (Peephole.byteShuffleE x [s0, s1, s2, s3])) h r h') :
     ∃ vx b0 b1 b2 b3,
@@ -5807,12 +6080,12 @@ theorem evalExpr_tryLowerByteShift_backward {world : World F} {enums : List Aiur
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns)
     {env : Peephole.ConstEnv} {Γ : TyEnv} {locals : Environment F Nat}
     {nm : String} {xs : List Expr} {e' : Expr} {t : Lower.Ty} {h h' : Heap F} {r : SourceValue F}
     (htr : Peephole.tryLowerByteShift env nm (some []) xs = some e')
     (hlb : literalsBounded (.call nm (some []) xs) = true)
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ (.call nm (some []) xs) t)
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (.call nm (some []) xs) t)
     (henv : EnvOk enums h h.length Γ locals)
     (hce : ConstEnvOk env locals Γ)
     (ev : EvalExpr world [] locals (qualifyExprF F e') h r h') :
@@ -5974,11 +6247,11 @@ theorem evalExpr_lowerByteShifts_backward {world : World F} {enums : List Aiur.G
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {Γ : TyEnv} {locals : Environment F Nat}
       {e : Expr} {t : Lower.Ty} {h h' : Heap F} {r : SourceValue F},
       literalsBounded e = true →
-      HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t →
+      HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t →
       EnvOk enums h h.length Γ locals →
       ConstEnvOk env locals Γ →
       EvalExpr world [] locals (qualifyExprF F (Peephole.lowerByteShifts env e)) h r h' →
@@ -6051,7 +6324,7 @@ theorem evalExpr_lowerByteShifts_backward {world : World F} {enums : List Aiur.G
     simp only [Peephole.lowerByteShifts] at ev
     have hlbXs := literalsBounded_call_args hlb
     have hlbXs' := literalsBounded_lowerByteShiftsList env hlbXs
-    have htyCall' : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ
+    have htyCall' : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ
         (.call nm (some []) (Peephole.lowerByteShiftsList env xs)) t :=
       .call hsig (hasTy_lowerByteShiftsList hSigs env items)
     have evCall' : EvalExpr world [] locals
@@ -6160,11 +6433,11 @@ theorem evalArgs_lowerByteShifts_backward {world : World F} {enums : List Aiur.G
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {Γ : TyEnv} {locals : Environment F Nat}
       {xs : List Expr} {ts : List Lower.Ty} {h h' : Heap F} {vs : List (SourceValue F)},
       literalsBoundedList xs = true →
-      HasTyList (sigsWithU32OfField (fnSigsOf fns)) enums Γ xs ts →
+      HasTyList (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ xs ts →
       EnvOk enums h h.length Γ locals →
       ConstEnvOk env locals Γ →
       EvalArgs world [] locals ((Peephole.lowerByteShiftsList env xs).map (qualifyExprF F)) h vs h' →
@@ -7389,24 +7662,24 @@ private theorem hasTy_drop_bind_under {sigs : FnSigs} {enums : List Aiur.Generic
 private theorem hasTy_u32Bin_inv {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     {Γ : TyEnv} {nm : String} {a b : Expr} {t : Lower.Ty}
     (hnm : nm = "UInt32::add" ∨ nm = "UInt32::xor" ∨ nm = "UInt32::or")
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ (.call nm (some []) [a, b]) t) :
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (.call nm (some []) [a, b]) t) :
     t = u32Ty ∧
-    HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ a u32Ty ∧
-    HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ b u32Ty := by
+    HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ a u32Ty ∧
+    HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ b u32Ty := by
   cases hty with | call hsig items =>
   cases items with | cons ha items1 =>
   cases items1 with | cons hb items2 =>
   cases items2
   rcases hnm with rfl | rfl | rfl <;>
-    · rw [show qualifyName _ = _ from rfl, sigsWithU32OfField_nonProg fns rfl] at hsig
+    · rw [show qualifyName _ = _ from rfl, sigsWithU32OfField_ext_lib fns rfl] at hsig
       injection hsig with hsig; cases hsig; exact ⟨rfl, ha, hb⟩
 
 private theorem hasTy_shift_inv {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) {env : Peephole.ConstEnv} {Γ : TyEnv}
     {e x : Expr} {isR : Bool} {k : Nat} {t : Lower.Ty}
     (hsh : Peephole.matchShiftConst env e = some (isR, x, k))
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t) :
-    t = u32Ty ∧ HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ x u32Ty := by
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t) :
+    t = u32Ty ∧ HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ x u32Ty := by
   obtain ⟨nm, c, k0, rfl, _, _, hdir⟩ := matchShiftConst_inv hsh
   cases hty with | call hsig items =>
   cases items with | cons hx items1 =>
@@ -7426,8 +7699,8 @@ theorem hasTy_tryFuseCall {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) {env : Peephole.ConstEnv} {Γ : TyEnv}
     {nm : String} {xs : List Expr} {e' : Expr} {t : Lower.Ty}
     (htr : Peephole.tryFuseCall env nm (some []) xs = some e')
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ (.call nm (some []) xs) t) :
-    HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e' t := by
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (.call nm (some []) xs) t) :
+    HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e' t := by
   unfold Peephole.tryFuseCall at htr; split at htr
   · next a b _ =>
     split at htr
@@ -7441,7 +7714,7 @@ theorem hasTy_tryFuseCall {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
         obtain ⟨_, hx, hy⟩ := hasTy_u32Bin_inv (Or.inl rfl) ha
         refine .call (ptys := [u32Ty, u32Ty, u32Ty]) ?_ (.cons hx (.cons hy (.cons hb .nil)))
         rw [show qualifyName "UInt32::add3" = "UInt32::add3" from rfl,
-            sigsWithU32OfField_nonProg fns rfl]; rfl
+            sigsWithU32OfField_ext_lib fns rfl]; rfl
       | none =>
         rw [hma] at htr; dsimp only at htr
         cases hmb : Peephole.matchAdd b with
@@ -7452,7 +7725,7 @@ theorem hasTy_tryFuseCall {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
           obtain ⟨_, hy, hz⟩ := hasTy_u32Bin_inv (Or.inl rfl) hb
           refine .call (ptys := [u32Ty, u32Ty, u32Ty]) ?_ (.cons ha (.cons hy (.cons hz .nil)))
           rw [show qualifyName "UInt32::add3" = "UInt32::add3" from rfl,
-              sigsWithU32OfField_nonProg fns rfl]; rfl
+              sigsWithU32OfField_ext_lib fns rfl]; rfl
     · split at htr
       · next hor =>
         simp only [beq_iff_eq] at hor; subst hor
@@ -7461,7 +7734,7 @@ theorem hasTy_tryFuseCall {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
         | none => simp [hr] at htr
         | some tr =>
           rcases tr with ⟨x, k1, k2⟩; rw [hr] at htr; dsimp only at htr
-          have hx : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ x u32Ty := by
+          have hx : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ x u32Ty := by
             rcases (matchRotPair_inv hr).2 with ⟨h1, _⟩ | ⟨h1, _⟩ <;>
               exact (hasTy_shift_inv hSigs h1 ha).2
           cases hrot : Peephole.rotrFnOf? k1 k2 with
@@ -7470,10 +7743,10 @@ theorem hasTy_tryFuseCall {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
             rcases rotrFnOf?_inv hrot with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
             · refine .call (ptys := [u32Ty]) ?_ (.cons hx .nil)
               rw [show qualifyName "UInt32::rotr16" = "UInt32::rotr16" from rfl,
-                  sigsWithU32OfField_nonProg fns rfl]; rfl
+                  sigsWithU32OfField_ext_lib fns rfl]; rfl
             · refine .call (ptys := [u32Ty]) ?_ (.cons hx .nil)
               rw [show qualifyName "UInt32::rotr8" = "UInt32::rotr8" from rfl,
-                  sigsWithU32OfField_nonProg fns rfl]; rfl
+                  sigsWithU32OfField_ext_lib fns rfl]; rfl
           | none =>
             rw [hrot] at htr; dsimp only at htr
             cases hxr : Peephole.xorRotrFnOf? k1 k2 with
@@ -7489,10 +7762,10 @@ theorem hasTy_tryFuseCall {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
                 rcases xorRotrFnOf?_inv hxr with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
                 · refine .call (ptys := [u32Ty, u32Ty]) ?_ (.cons hu (.cons hw .nil))
                   rw [show qualifyName "UInt32::xor_rotr12" = "UInt32::xor_rotr12" from rfl,
-                      sigsWithU32OfField_nonProg fns rfl]; rfl
+                      sigsWithU32OfField_ext_lib fns rfl]; rfl
                 · refine .call (ptys := [u32Ty, u32Ty]) ?_ (.cons hu (.cons hw .nil))
                   rw [show qualifyName "UInt32::xor_rotr7" = "UInt32::xor_rotr7" from rfl,
-                      sigsWithU32OfField_nonProg fns rfl]; rfl
+                      sigsWithU32OfField_ext_lib fns rfl]; rfl
       · split at htr
         · next hsh =>
           cases b with
@@ -7528,9 +7801,9 @@ theorem hasTy_tryFuseLet {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) {env : Peephole.ConstEnv} {Γ : TyEnv}
     {nm : String} {val body e' : Expr} {tv tb : Lower.Ty}
     (htr : Peephole.tryFuseLet env nm val body = some e')
-    (hv : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ val tv)
-    (hb : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums ((nm, tv) :: Γ) body tb) :
-    HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e' tb := by
+    (hv : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ val tv)
+    (hb : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums ((nm, tv) :: Γ) body tb) :
+    HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e' tb := by
   unfold Peephole.tryFuseLet at htr
   cases h1 : Peephole.tryDropDeadConst env nm val body with
   | some e =>
@@ -7576,7 +7849,7 @@ theorem hasTy_tryFuseLet {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
               refine .letValue (.call (ptys := [u32Ty, u32Ty, u32Ty]) ?_
                 (.cons haTy (.cons hbTy (.cons hqTy' .nil)))) .bind hrestTy'
               rw [show qualifyName "UInt32::add3" = "UInt32::add3" from rfl,
-                  sigsWithU32OfField_nonProg fns rfl]; rfl
+                  sigsWithU32OfField_ext_lib fns rfl]; rfl
             · split at h2
               · next hcond =>
                 simp only [Option.some.injEq] at h2; subst h2
@@ -7586,7 +7859,7 @@ theorem hasTy_tryFuseLet {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
                 refine .letValue (.call (ptys := [u32Ty, u32Ty, u32Ty]) ?_
                   (.cons hpTy' (.cons haTy (.cons hbTy .nil)))) .bind hrestTy'
                 rw [show qualifyName "UInt32::add3" = "UInt32::add3" from rfl,
-                    sigsWithU32OfField_nonProg fns rfl]; rfl
+                    sigsWithU32OfField_ext_lib fns rfl]; rfl
               · cases h2
         · cases hr : Peephole.matchAdd body with
           | none => simp [hr] at h2
@@ -7602,7 +7875,7 @@ theorem hasTy_tryFuseLet {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
               refine .call (ptys := [u32Ty, u32Ty, u32Ty]) ?_
                 (.cons haTy (.cons hbTy (.cons hqTy' .nil)))
               rw [show qualifyName "UInt32::add3" = "UInt32::add3" from rfl,
-                  sigsWithU32OfField_nonProg fns rfl]; rfl
+                  sigsWithU32OfField_ext_lib fns rfl]; rfl
             · split at h2
               · next hcond =>
                 simp only [Option.some.injEq] at h2; subst h2
@@ -7611,7 +7884,7 @@ theorem hasTy_tryFuseLet {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
                 refine .call (ptys := [u32Ty, u32Ty, u32Ty]) ?_
                   (.cons hpTy' (.cons haTy (.cons hbTy .nil)))
                 rw [show qualifyName "UInt32::add3" = "UInt32::add3" from rfl,
-                    sigsWithU32OfField_nonProg fns rfl]; rfl
+                    sigsWithU32OfField_ext_lib fns rfl]; rfl
               · cases h2
     | none =>
       rw [h2] at htr
@@ -7643,15 +7916,15 @@ theorem hasTy_tryFuseLet {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
                     | none => simp [hrot] at h3
                     | some rnm =>
                       rw [hrot] at h3; dsimp only at h3
-                      have hrotTy : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ
+                      have hrotTy : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ
                           (Lower.callE rnm [x1]) u32Ty := by
                         rcases rotrFnOf?_inv hrot with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
                         · refine .call (ptys := [u32Ty]) ?_ (.cons hx1Ty .nil)
                           rw [show qualifyName "UInt32::rotr16" = "UInt32::rotr16" from rfl,
-                              sigsWithU32OfField_nonProg fns rfl]; rfl
+                              sigsWithU32OfField_ext_lib fns rfl]; rfl
                         · refine .call (ptys := [u32Ty]) ?_ (.cons hx1Ty .nil)
                           rw [show qualifyName "UInt32::rotr8" = "UInt32::rotr8" from rfl,
-                              sigsWithU32OfField_nonProg fns rfl]; rfl
+                              sigsWithU32OfField_ext_lib fns rfl]; rfl
                       split at h3
                       · next y rhs rest =>
                         cases hbody2Ty with | letValue hrhsTy hpY hrestTy =>
@@ -7703,15 +7976,15 @@ theorem hasTy_tryFuseLet {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
                   | none => simp [hxr] at h4
                   | some xfn =>
                     rw [hxr] at h4; dsimp only at h4
-                    have hxrTy : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ
+                    have hxrTy : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ
                         (Lower.callE xfn [a, b]) u32Ty := by
                       rcases xorRotrFnOf?_inv hxr with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
                       · refine .call (ptys := [u32Ty, u32Ty]) ?_ (.cons haTy (.cons hbTy .nil))
                         rw [show qualifyName "UInt32::xor_rotr12" = "UInt32::xor_rotr12" from rfl,
-                            sigsWithU32OfField_nonProg fns rfl]; rfl
+                            sigsWithU32OfField_ext_lib fns rfl]; rfl
                       · refine .call (ptys := [u32Ty, u32Ty]) ?_ (.cons haTy (.cons hbTy .nil))
                         rw [show qualifyName "UInt32::xor_rotr7" = "UInt32::xor_rotr7" from rfl,
-                            sigsWithU32OfField_nonProg fns rfl]; rfl
+                            sigsWithU32OfField_ext_lib fns rfl]; rfl
                     split at h4
                     · next y rhs rest =>
                       cases hbody2Ty with | letValue hrhsTy hpY hrestTy =>
@@ -7778,10 +8051,10 @@ theorem hasTy_tryFuseLet {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
                       rcases xorRotrFnOf?_inv hxr with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
                       · refine .letValue (.call (ptys := [u32Ty, u32Ty]) ?_ (.cons haTy (.cons hbTy .nil))) .bind hrestTy'
                         rw [show qualifyName "UInt32::xor_rotr12" = "UInt32::xor_rotr12" from rfl,
-                            sigsWithU32OfField_nonProg fns rfl]; rfl
+                            sigsWithU32OfField_ext_lib fns rfl]; rfl
                       · refine .letValue (.call (ptys := [u32Ty, u32Ty]) ?_ (.cons haTy (.cons hbTy .nil))) .bind hrestTy'
                         rw [show qualifyName "UInt32::xor_rotr7" = "UInt32::xor_rotr7" from rfl,
-                            sigsWithU32OfField_nonProg fns rfl]; rfl
+                            sigsWithU32OfField_ext_lib fns rfl]; rfl
             · cases hor : Peephole.matchOr body with
               | none => simp [hor] at htr
               | some pe =>
@@ -7800,10 +8073,10 @@ theorem hasTy_tryFuseLet {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
                       rcases xorRotrFnOf?_inv hxr with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
                       · refine .call (ptys := [u32Ty, u32Ty]) ?_ (.cons haTy (.cons hbTy .nil))
                         rw [show qualifyName "UInt32::xor_rotr12" = "UInt32::xor_rotr12" from rfl,
-                            sigsWithU32OfField_nonProg fns rfl]; rfl
+                            sigsWithU32OfField_ext_lib fns rfl]; rfl
                       · refine .call (ptys := [u32Ty, u32Ty]) ?_ (.cons haTy (.cons hbTy .nil))
                         rw [show qualifyName "UInt32::xor_rotr7" = "UInt32::xor_rotr7" from rfl,
-                            sigsWithU32OfField_nonProg fns rfl]; rfl
+                            sigsWithU32OfField_ext_lib fns rfl]; rfl
 
 theorem fuseList_length (env : Peephole.ConstEnv) :
     ∀ xs : List Expr, (Peephole.fuseList env xs).length = xs.length
@@ -7815,8 +8088,8 @@ mutual
 theorem hasTy_fuseExpr {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {Γ : TyEnv} {e : Expr} {t : Lower.Ty},
-      HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t →
-      HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ (Peephole.fuseExpr env e) t
+      HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t →
+      HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (Peephole.fuseExpr env e) t
   | _, _, _, _, .literal => .literal
   | _, _, _, _, .var hl => .var hl
   | env, _, _, _, .tuple items => .tuple (hasTy_fuseList hSigs env items)
@@ -7837,7 +8110,7 @@ theorem hasTy_fuseExpr {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     .binary (hasTy_fuseExpr hSigs env hl) (hasTy_fuseExpr hSigs env hr)
   | env, _, _, _, .call (nm := nm) hsig items => by
     simp only [Peephole.fuseExpr]
-    have hcall : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums _
+    have hcall : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums _
         (.call nm (some []) (Peephole.fuseList env _)) _ :=
       .call hsig (hasTy_fuseList hSigs env items)
     cases htr : Peephole.tryFuseCall env nm (some []) (Peephole.fuseList env _) with
@@ -7866,8 +8139,8 @@ theorem hasTy_fuseExpr {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
 theorem hasTy_fuseList {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty},
-      HasTyList (sigsWithU32OfField (fnSigsOf fns)) enums Γ xs ts →
-      HasTyList (sigsWithU32OfField (fnSigsOf fns)) enums Γ (Peephole.fuseList env xs) ts
+      HasTyList (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ xs ts →
+      HasTyList (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (Peephole.fuseList env xs) ts
   | _, _, _, _, .nil => .nil
   | env, _, _, _, .cons hd tl =>
     .cons (hasTy_fuseExpr hSigs env hd) (hasTy_fuseList hSigs env tl)
@@ -7875,8 +8148,8 @@ theorem hasTy_fuseList {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
 theorem hasTy_fuseArms {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {Γ : TyEnv} {ts tb : Lower.Ty} {arms : List (Pat × Expr)},
-      HasTyArms (sigsWithU32OfField (fnSigsOf fns)) enums Γ ts arms tb →
-      HasTyArms (sigsWithU32OfField (fnSigsOf fns)) enums Γ ts (Peephole.fuseArms env arms) tb
+      HasTyArms (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ ts arms tb →
+      HasTyArms (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ ts (Peephole.fuseArms env arms) tb
   | _, _, _, _, _, .nil => .nil
   | env, _, _, _, _, .cons hp hb tl =>
     .cons hp (hasTy_fuseExpr hSigs _ hb) (hasTy_fuseArms hSigs env tl)
@@ -7924,7 +8197,7 @@ private theorem evalExpr_shift_mk {world : World F} {enums : List Aiur.Generic.E
     {e x : Expr} {isR : Bool} {k nx : Nat} {vx : SourceValue F} {h h1 : Heap F}
     (hsh : Peephole.matchShiftConst env e = some (isR, x, k))
     (hlb : literalsBounded e = true)
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e u32Ty)
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e u32Ty)
     (hce : ConstEnvOk env locals Γ)
     (evX : EvalExpr world [] locals (qualifyExprF F x) h vx h1)
     (hvx : isU32Val nx vx) :
@@ -7975,8 +8248,8 @@ private theorem evalExpr_rotPair_mk {world : World F} {enums : List Aiur.Generic
     {e1 e2 x : Expr} {kShr kShl nx : Nat} {vx r : SourceValue F} {h : Heap F}
     (hrp : Peephole.matchRotPair env e1 e2 = some (x, kShr, kShl))
     (hlb1 : literalsBounded e1 = true) (hlb2 : literalsBounded e2 = true)
-    (hty1 : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e1 u32Ty)
-    (hty2 : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e2 u32Ty)
+    (hty1 : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e1 u32Ty)
+    (hty2 : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e2 u32Ty)
     (hce : ConstEnvOk env locals Γ)
     (evX : EvalExpr world [] locals (qualifyExprF F x) h vx h)
     (hvx : isU32Val nx vx)
@@ -8003,12 +8276,12 @@ theorem evalExpr_tryFuseCall_backward {world : World F} {enums : List Aiur.Gener
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns)
     {env : Peephole.ConstEnv} {Γ : TyEnv} {locals : Environment F Nat}
     {nm : String} {xs : List Expr} {e' : Expr} {t : Lower.Ty} {h h' : Heap F} {r : SourceValue F}
     (htr : Peephole.tryFuseCall env nm (some []) xs = some e')
     (hlb : literalsBoundedList xs = true)
-    (hty : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ (.call nm (some []) xs) t)
+    (hty : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (.call nm (some []) xs) t)
     (henv : EnvOk enums h h.length Γ locals)
     (hce : ConstEnvOk env locals Γ)
     (ev : EvalExpr world [] locals (qualifyExprF F e') h r h') :
@@ -8097,7 +8370,7 @@ theorem evalExpr_tryFuseCall_backward {world : World F} {enums : List Aiur.Gener
         | some tr =>
           rcases tr with ⟨x, kShr, kShl⟩; rw [hr] at htr; dsimp only at htr
           obtain ⟨hpX, hpair⟩ := matchRotPair_inv hr
-          have hxTy : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ x u32Ty := by
+          have hxTy : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ x u32Ty := by
             rcases hpair with ⟨h1, _⟩ | ⟨h1, _⟩ <;> exact (hasTy_shift_inv hSigs h1 haTy).2
           cases hrot : Peephole.rotrFnOf? kShr kShl with
           | some rnm =>
@@ -8228,13 +8501,13 @@ theorem evalExpr_tryFuseLet_backward {world : World F} {enums : List Aiur.Generi
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns)
     {env : Peephole.ConstEnv} {Γ : TyEnv} {locals : Environment F Nat}
     {nm : String} {val body e' : Expr} {tv tb : Lower.Ty} {h h' : Heap F} {r : SourceValue F}
     (htr : Peephole.tryFuseLet env nm val body = some e')
     (hlbV : literalsBounded val = true) (hlbB : literalsBounded body = true)
-    (hv : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ val tv)
-    (hb : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums ((nm, tv) :: Γ) body tb)
+    (hv : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ val tv)
+    (hb : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums ((nm, tv) :: Γ) body tb)
     (henv : EnvOk enums h h.length Γ locals)
     (hce : ConstEnvOk env locals Γ)
     (hnotNm : nm ∉ env.map Prod.fst)
@@ -8741,8 +9014,8 @@ theorem evalExpr_tryFuseLet_backward {world : World F} {enums : List Aiur.Generi
                 Peephole.matchRotPair env e1 e2 = some (.var nm, kShr, kShl) →
                 Peephole.xorRotrFnOf? kShr kShl = some xfn →
                 literalsBounded e1 = true → literalsBounded e2 = true →
-                HasTy (sigsWithU32OfField (fnSigsOf fns)) enums ((nm, u32Ty) :: Γ) e1 u32Ty →
-                HasTy (sigsWithU32OfField (fnSigsOf fns)) enums ((nm, u32Ty) :: Γ) e2 u32Ty →
+                HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums ((nm, u32Ty) :: Γ) e1 u32Ty →
+                HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums ((nm, u32Ty) :: Γ) e2 u32Ty →
                 EvalExpr world [] locals (qualifyExprF F (Lower.callE xfn [a, b])) hh vy hm →
                 EnvOk enums hh hh.length Γ locals →
                 ∃ vxor,
@@ -8853,13 +9126,13 @@ theorem evalExpr_fuseExpr_backward {world : World F} {enums : List Aiur.Generic.
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {scope : List String} {Γ : TyEnv} {locals : Environment F Nat}
       {e : Expr} {t : Lower.Ty} {h h' : Heap F} {r : SourceValue F},
       literalsBounded e = true →
       NoLetShadow scope e →
       (∀ k ∈ env.map Prod.fst, k ∈ scope) →
-      HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t →
+      HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t →
       EnvOk enums h h.length Γ locals →
       ConstEnvOk env locals Γ →
       EvalExpr world [] locals (qualifyExprF F (Peephole.fuseExpr env e)) h r h' →
@@ -8933,7 +9206,7 @@ theorem evalExpr_fuseExpr_backward {world : World F} {enums : List Aiur.Generic.
     simp only [Peephole.fuseExpr] at ev
     have hlbXs := literalsBounded_call_args hlb
     have hlbXs' := literalsBounded_fuseList env hlbXs
-    have htyCall' : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ
+    have htyCall' : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ
         (.call nm (some []) (Peephole.fuseList env xs)) t :=
       .call hsig (hasTy_fuseList hSigs env items)
     have evCall' : EvalExpr world [] locals
@@ -8964,8 +9237,8 @@ theorem evalExpr_fuseExpr_backward {world : World F} {enums : List Aiur.Generic.
       let b' := Peephole.fuseExpr env' b
       have hlbV' : literalsBounded v' = true := literalsBounded_fuseExpr env hlb.1
       have hlbB' : literalsBounded b' = true := literalsBounded_fuseExpr env' hlb.2
-      have hv' : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ v' tv := hasTy_fuseExpr hSigs env hv
-      have hb' : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums ((nm, tv) :: Γ) b' tb := hasTy_fuseExpr hSigs env' hb
+      have hv' : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ v' tv := hasTy_fuseExpr hSigs env hv
+      have hb' : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums ((nm, tv) :: Γ) b' tb := hasTy_fuseExpr hSigs env' hb
       have hnotNm : nm ∉ env.map Prod.fst := fun hmem => hnp nm (by simp [patBoundVars]) (hsub nm hmem)
       have hnotB' : ∀ s, hasBoundVar s b' = true → s ∉ env.map Prod.fst := by
         intro s hs hmem
@@ -9073,13 +9346,13 @@ theorem evalArgs_fuseExpr_backward {world : World F} {enums : List Aiur.Generic.
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
     ∀ (env : Peephole.ConstEnv) {scope : List String} {Γ : TyEnv} {locals : Environment F Nat}
       {xs : List Expr} {ts : List Lower.Ty} {h h' : Heap F} {vs : List (SourceValue F)},
       literalsBoundedList xs = true →
       NoLetShadowList scope xs →
       (∀ k ∈ env.map Prod.fst, k ∈ scope) →
-      HasTyList (sigsWithU32OfField (fnSigsOf fns)) enums Γ xs ts →
+      HasTyList (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ xs ts →
       EnvOk enums h h.length Γ locals →
       ConstEnvOk env locals Γ →
       EvalArgs world [] locals ((Peephole.fuseList env xs).map (qualifyExprF F)) h vs h' →
@@ -9105,12 +9378,12 @@ theorem evalExpr_peephole_backward {world : World F} {enums : List Aiur.Generic.
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns)
     {scope : List String} {Γ : TyEnv} {locals : Environment F Nat}
     {e : Expr} {t : Lower.Ty} {h h' : Heap F} {r : SourceValue F}
     (hlb : literalsBounded e = true)
     (hns : NoLetShadow scope e)
-    (hty : HasTy (fnSigsOf fns) enums Γ e t)
+    (hty : HasTy (fnSigsOfExt enums extra fns) enums Γ e t)
     (henv : EnvOk enums h h.length Γ locals)
     (ev : EvalExpr world [] locals (qualifyExprF F (Peephole.rewriteExpr e)) h r h') :
     EvalExpr world [] locals (qualifyExprF F e) h r h' := by
@@ -9179,12 +9452,12 @@ theorem u32OfFieldIsConst_call_args {nm : String} {targs : Option (List Lower.Ty
 
 mutual
 
-/-- If `u32_of_field` is not in `fnSigsOf fns`, any well-typed expression under `fnSigsOf fns`
+/-- If `u32_of_field` is not in `fnSigsOfExt enums extra fns`, any well-typed expression under `fnSigsOfExt enums extra fns`
 contains no `u32_of_field` calls at all, hence satisfies `u32OfFieldIsConst = true`. -/
 theorem u32OfFieldIsConst_of_hasTy_none {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
-    (hnone : fnSigsOf fns (qualified "u32_of_field") = none) :
+    (hnone : fnSigsOfExt enums extra fns (qualified "u32_of_field") = none) :
     ∀ {Γ : TyEnv} {e : Expr} {t : Lower.Ty},
-      HasTy (fnSigsOf fns) enums Γ e t → u32OfFieldIsConst e = true
+      HasTy (fnSigsOfExt enums extra fns) enums Γ e t → u32OfFieldIsConst e = true
   | _, _, _, .literal | _, _, _, .var _ => rfl
   | _, _, _, .tuple items | _, _, _, .array _ items | _, _, _, .construct _ _ _ _ _ items
   | _, _, _, .builtin items => u32OfFieldIsConstList_of_hasTy_none hnone items
@@ -9210,18 +9483,18 @@ theorem u32OfFieldIsConst_of_hasTy_none {fns : List Fn} {enums : List Aiur.Gener
     simp [u32OfFieldIsConst, hnot, u32OfFieldIsConstList_of_hasTy_none hnone items]
 
 theorem u32OfFieldIsConstList_of_hasTy_none {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
-    (hnone : fnSigsOf fns (qualified "u32_of_field") = none) :
+    (hnone : fnSigsOfExt enums extra fns (qualified "u32_of_field") = none) :
     ∀ {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty},
-      HasTyList (fnSigsOf fns) enums Γ xs ts → u32OfFieldIsConstList xs = true
+      HasTyList (fnSigsOfExt enums extra fns) enums Γ xs ts → u32OfFieldIsConstList xs = true
   | _, _, _, .nil => rfl
   | _, _, _, .cons hd tl => by
     simp [u32OfFieldIsConstList, u32OfFieldIsConst_of_hasTy_none hnone hd,
       u32OfFieldIsConstList_of_hasTy_none hnone tl]
 
 theorem u32OfFieldIsConstArms_of_hasTy_none {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
-    (hnone : fnSigsOf fns (qualified "u32_of_field") = none) :
+    (hnone : fnSigsOfExt enums extra fns (qualified "u32_of_field") = none) :
     ∀ {Γ : TyEnv} {ts tb : Lower.Ty} {arms : List (Pat × Expr)},
-      HasTyArms (fnSigsOf fns) enums Γ ts arms tb → u32OfFieldIsConstArms arms = true
+      HasTyArms (fnSigsOfExt enums extra fns) enums Γ ts arms tb → u32OfFieldIsConstArms arms = true
   | _, _, _, _, .nil => rfl
   | _, _, _, _, .cons _ hb tl => by
     simp [u32OfFieldIsConstArms, u32OfFieldIsConst_of_hasTy_none hnone hb,
@@ -9689,13 +9962,13 @@ end
 
 mutual
 
-/-- After `foldConstU32OfField`, any expression typed under `sigsWithU32OfField (fnSigsOf fns)`
-with `u32OfFieldIsConst e = true` is well-typed directly under `fnSigsOf fns`! -/
+/-- After `foldConstU32OfField`, any expression typed under `sigsWithU32OfField (fnSigsOfExt enums extra fns)`
+with `u32OfFieldIsConst e = true` is well-typed directly under `fnSigsOfExt enums extra fns`! -/
 theorem hasTy_foldConstU32OfField_of_const {fns : List Fn} {enums : List Aiur.Generic.EnumDecl} :
     ∀ {Γ : TyEnv} {e : Expr} {t : Lower.Ty},
       u32OfFieldIsConst e = true →
-      HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ e t →
-      HasTy (fnSigsOf fns) enums Γ (foldConstU32OfField e) t
+      HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ e t →
+      HasTy (fnSigsOfExt enums extra fns) enums Γ (foldConstU32OfField e) t
   | _, _, _, _, .literal => .literal
   | _, _, _, _, .var hl => .var hl
   | _, _, _, hc, .tuple items => .tuple (hasTy_foldConstU32OfFieldList_of_const hc items)
@@ -9748,7 +10021,7 @@ theorem hasTy_foldConstU32OfField_of_const {fns : List Fn} {enums : List Aiur.Ge
           obtain ⟨rfl, hlt⟩ := hc
           simp only [foldConstU32OfField, hlt, ↓reduceIte]
           refine .call (ptys := [.array .field 4]) ?_ ?_
-          · rw [TypedGadgets.qualifyName_u32_from_fields, fnSigsOf_nonProg fns rfl]; rfl
+          · rw [TypedGadgets.qualifyName_u32_from_fields, fnSigsOfExt_lib fns rfl]; rfl
           · exact .cons (.array rfl (.cons .literal (.cons .literal (.cons .literal (.cons .literal .nil))))) .nil
     · rw [sigsWithU32OfField_of_ne _ hq] at hsig
       have hxs := u32OfFieldIsConst_call_args hc
@@ -9762,8 +10035,8 @@ termination_by _ e _ _ _ => sizeOf e
 theorem hasTy_foldConstU32OfFieldList_of_const {fns : List Fn} {enums : List Aiur.Generic.EnumDecl} :
     ∀ {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty},
       u32OfFieldIsConstList xs = true →
-      HasTyList (sigsWithU32OfField (fnSigsOf fns)) enums Γ xs ts →
-      HasTyList (fnSigsOf fns) enums Γ (foldConstU32OfFieldList xs) ts
+      HasTyList (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ xs ts →
+      HasTyList (fnSigsOfExt enums extra fns) enums Γ (foldConstU32OfFieldList xs) ts
   | _, _, _, _, .nil => .nil
   | _, _, _, hc, .cons hd tl => by
     simp only [u32OfFieldIsConstList, Bool.and_eq_true] at hc
@@ -9774,8 +10047,8 @@ termination_by _ xs _ _ _ => sizeOf xs
 theorem hasTy_foldConstU32OfFieldArms_of_const {fns : List Fn} {enums : List Aiur.Generic.EnumDecl} :
     ∀ {Γ : TyEnv} {ts tb : Lower.Ty} {arms : List (Pat × Expr)},
       u32OfFieldIsConstArms arms = true →
-      HasTyArms (sigsWithU32OfField (fnSigsOf fns)) enums Γ ts arms tb →
-      HasTyArms (fnSigsOf fns) enums Γ ts (foldConstU32OfFieldArms arms) tb
+      HasTyArms (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ ts arms tb →
+      HasTyArms (fnSigsOfExt enums extra fns) enums Γ ts (foldConstU32OfFieldArms arms) tb
   | _, _, _, _, _, .nil => .nil
   | _, _, _, _, hc, .cons hp hb tl => by
     simp only [u32OfFieldIsConstArms, Bool.and_eq_true] at hc
@@ -9789,15 +10062,15 @@ end
 Works uniformly whether or not `u32_of_field` is present in `fns`! -/
 theorem hasTy_foldConst_rewriteExpr {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     (hSigs : HasU32HelperSigs fns) {Γ : TyEnv} {e : Expr} {t : Lower.Ty}
-    (hty : HasTy (fnSigsOf fns) enums Γ e t) :
-    HasTy (fnSigsOf fns) enums Γ (foldConstU32OfField (Peephole.rewriteExpr e)) t := by
-  have htyRw : HasTy (sigsWithU32OfField (fnSigsOf fns)) enums Γ (Peephole.rewriteExpr e) t :=
+    (hty : HasTy (fnSigsOfExt enums extra fns) enums Γ e t) :
+    HasTy (fnSigsOfExt enums extra fns) enums Γ (foldConstU32OfField (Peephole.rewriteExpr e)) t := by
+  have htyRw : HasTy (sigsWithU32OfField (fnSigsOfExt enums extra fns)) enums Γ (Peephole.rewriteExpr e) t :=
     hasTy_lowerByteShifts hSigs [] (hasTy_fuseExpr hSigs [] (hasTy_to_sigsWithU32OfField hSigs hty))
-  cases huf : fnSigsOf fns (qualified "u32_of_field") with
+  cases huf : fnSigsOfExt enums extra fns (qualified "u32_of_field") with
   | some p =>
     rcases p with ⟨pts, rt⟩
     obtain ⟨rfl, rfl⟩ := hSigs.1 pts rt huf
-    have hback : HasTy (fnSigsOf fns) enums Γ (Peephole.rewriteExpr e) t := by
+    have hback : HasTy (fnSigsOfExt enums extra fns) enums Γ (Peephole.rewriteExpr e) t := by
       refine hasTy_mono_sigs ?_ htyRw
       intro qnm v hv
       by_cases hq : qnm = qualified "u32_of_field"
@@ -12825,6 +13098,8 @@ end InlineCallsProof
 
 section SimpExprProof
 
+variable {extra : ExtraSigs}
+
 /-! ### Part 8A: Structural Characterization Lemmas for `simpExpr`, `shadowMaps`, `pickCtorArm` -/
 
 theorem mem_of_lookup_eq_some {α : Type} :
@@ -14261,20 +14536,20 @@ private theorem hasTyList_map_var_inv {sigs : FnSigs} {enums : List Aiur.Generic
 private theorem hasTy_compactU32_inv {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
     {Γ : TyEnv} {e inner : Expr} {t : Lower.Ty}
     (hmc : matchCompactU32 e = some inner)
-    (hty : HasTy (fnSigsOf fns) enums Γ e t) :
-    t = .field ∧ HasTy (fnSigsOf fns) enums Γ inner u32Ty := by
+    (hty : HasTy (fnSigsOfExt enums extra fns) enums Γ e t) :
+    t = .field ∧ HasTy (fnSigsOfExt enums extra fns) enums Γ inner u32Ty := by
   rw [matchCompactU32_inv hmc] at hty
   cases hty with | call hsig1 items1 =>
   cases items1 with | cons hcmp items1' =>
   cases items1'
   rw [show qualifyName "UInt32::compact_field" = "UInt32::compact_field" from rfl,
-      fnSigsOf_nonProg fns rfl] at hsig1
+      fnSigsOfExt_lib fns rfl] at hsig1
   injection hsig1 with hsig1; cases hsig1
   cases hcmp with | call hsig2 items2 =>
   cases items2 with | cons hinner items2' =>
   cases items2'
   rw [show qualifyName "UInt32::compact" = "UInt32::compact" from rfl,
-      fnSigsOf_nonProg fns rfl] at hsig2
+      fnSigsOfExt_lib fns rfl] at hsig2
   injection hsig2 with hsig2; cases hsig2
   exact ⟨rfl, hinner⟩
 
@@ -14344,8 +14619,8 @@ theorem hasTy_simpExpr {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
       AliasTyInv a ΓOrig ΓOpt e →
       CtorTyInv c enums ΓOpt →
       CompactTyInv m ΓOpt →
-      HasTy (fnSigsOf fns) enums ΓOrig e t →
-      HasTy (fnSigsOf fns) enums ΓOpt (simpExpr fuel a c m e) t
+      HasTy (fnSigsOfExt enums extra fns) enums ΓOrig e t →
+      HasTy (fnSigsOfExt enums extra fns) enums ΓOpt (simpExpr fuel a c m e) t
   | _, _, _, _, _, _, _, _, _, _, _, .literal => by rw [simpExpr]; exact .literal
   | _, a, _, _, _, _, .var x, _, ha, _, _, .var hl => by
     simp only [simpExpr]
@@ -14395,7 +14670,7 @@ theorem hasTy_simpExpr {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
         · rw [show qualifyName "u32_of_field" = qualified "u32_of_field" from rfl] at hsig
           exact (hSigs.1 _ _ hsig).2
         · rw [show qualifyName "UInt32::from_field" = "UInt32::from_field" from rfl,
-              fnSigsOf_nonProg fns rfl] at hsig
+              fnSigsOfExt_lib fns rfl] at hsig
           injection hsig with hsig; cases hsig; rfl
       subst ht
       exact .var (hm tvar u (mem_of_lookup_eq_some hlk))
@@ -14405,7 +14680,7 @@ theorem hasTy_simpExpr {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
         · rw [show qualifyName "u32_of_field" = qualified "u32_of_field" from rfl] at hsig
           exact (hSigs.1 _ _ hsig).2
         · rw [show qualifyName "UInt32::from_field" = "UInt32::from_field" from rfl,
-              fnSigsOf_nonProg fns rfl] at hsig
+              fnSigsOfExt_lib fns rfl] at hsig
           injection hsig with hsig; cases hsig; rfl
       subst ht
       simp only [simpExprList] at hxs'
@@ -14575,8 +14850,8 @@ theorem hasTyList_simpExprList {fns : List Fn} {enums : List Aiur.Generic.EnumDe
       AliasTyInvList a ΓOrig ΓOpt xs →
       CtorTyInv c enums ΓOpt →
       CompactTyInv m ΓOpt →
-      HasTyList (fnSigsOf fns) enums ΓOrig xs ts →
-      HasTyList (fnSigsOf fns) enums ΓOpt (simpExprList fuel a c m xs) ts
+      HasTyList (fnSigsOfExt enums extra fns) enums ΓOrig xs ts →
+      HasTyList (fnSigsOfExt enums extra fns) enums ΓOpt (simpExprList fuel a c m xs) ts
   | _, _, _, _, _, _, _, _, _, _, _, .nil => by rw [simpExprList]; exact .nil
   | fuel, a, c, m, _, _, _, _, ha, hc, hm, .cons hd tl => by
     rw [simpExprList]
@@ -14596,8 +14871,8 @@ theorem hasTyArms_simpArms {fns : List Fn} {enums : List Aiur.Generic.EnumDecl}
       AliasTyInvArms a ΓOrig ΓOpt arms →
       CtorTyInv c enums ΓOpt →
       CompactTyInv m ΓOpt →
-      HasTyArms (fnSigsOf fns) enums ΓOrig ts arms tb →
-      HasTyArms (fnSigsOf fns) enums ΓOpt ts (simpArms fuel a c m arms) tb
+      HasTyArms (fnSigsOfExt enums extra fns) enums ΓOrig ts arms tb →
+      HasTyArms (fnSigsOfExt enums extra fns) enums ΓOpt ts (simpArms fuel a c m arms) tb
   | _, _, _, _, _, _, _, _, _, _, _, _, .nil => by rw [simpArms]; exact .nil
   | fuel, a, c, m, ΓOrig, ΓOpt, _, _, (p, b) :: rest, ha, hc, hm, .cons hp hb tl => by
     have hno2 : ∀ q ∈ a, q.2 ∉ patBoundVars p ∧ hasBoundVar q.2 b = false := by
@@ -14719,7 +14994,7 @@ private theorem evalArgs_pureVarsOrLits {world : World F} {enums : List Aiur.Gen
     (henv : EnvOk enums h h.length ΓOpt locOpt) :
     ∀ {ys : List Expr} {ts : List Lower.Ty},
       (∀ y ∈ ys, (match y with | .var _ | .literal _ => true | _ => false) = true) →
-      HasTyList (fnSigsOf fns) enums ΓOpt ys ts →
+      HasTyList (fnSigsOfExt enums extra fns) enums ΓOpt ys ts →
       ∃ vs, EvalArgs world [] locOpt (ys.map (qualifyExprF F)) h vs h
   | [], _, _, .nil => ⟨[], .nil⟩
   | y :: rest, ty :: ts', hall, .cons hy hrest => by
@@ -14739,7 +15014,7 @@ theorem evalExpr_isPureCtorOrVar {world : World F} {enums : List Aiur.Generic.En
     {fns : List Fn} (spec : U32WorldSpec world) {ΓOpt : TyEnv} {locOpt : Environment F Nat}
     {x : Expr} {tx : Lower.Ty} (h : Heap F)
     (hpure : isPureCtorOrVar x = true)
-    (hty : HasTy (fnSigsOf fns) enums ΓOpt x tx)
+    (hty : HasTy (fnSigsOfExt enums extra fns) enums ΓOpt x tx)
     (henv : EnvOk enums h h.length ΓOpt locOpt) :
     ∃ v, EvalExpr world [] locOpt (qualifyExprF F x) h v h := by
   cases x with
@@ -14862,11 +15137,11 @@ private theorem selectArm_of_pickCtorArm {world : World F} {fns : List Fn}
     (hlocs : List.Forall₂ (fun fv val => locOpt.find? (·.1 == fv) = some (fv, val)) fvs vs)
     (htys : List.Forall₂ (fun fv ft => ΓOpt.lookup fv = some ft) fvs fts) :
     ∀ {arms : List (Pat × Expr)} {binds : AliasMap} {armBody : Expr},
-      HasTyArms (fnSigsOf fns) enums ΓOrig (.named enumTy []) arms tb →
+      HasTyArms (fnSigsOfExt enums extra fns) enums ΓOrig (.named enumTy []) arms tb →
       pickCtorArm enumTy nm fvs arms = some (binds, armBody) →
       ∃ p bs Δ, (p, armBody) ∈ arms ∧
         PatHasTy enums p (.named enumTy []) Δ ∧
-        HasTy (fnSigsOf fns) enums (Δ ++ ΓOrig) armBody tb ∧
+        HasTy (fnSigsOfExt enums extra fns) enums (Δ ++ ΓOrig) armBody tb ∧
         SourceSemantics.selectArm world [] h (.construct (qualifyName enumTy) nm vs)
             (arms.map fun arm => (qualifyPatF F arm.1, qualifyExprF F arm.2)) =
           .ok (some (bs, qualifyExprF F armBody)) ∧
@@ -14940,8 +15215,8 @@ private theorem evalExpr_letBind_post_inv {world : World F} {enums : List Aiur.G
     {v : String} {x' b' res : Expr} {tx tb : Lower.Ty} {h h' : Heap F} {r : SourceValue F}
     (hres : res = .letValue (.bind v) x' b' ∨ (res = x' ∧ b' = .var v) ∨
       (res = b' ∧ isPureCtorOrVar x' = true ∧ hasFreeVar v b' = false))
-    (hx' : HasTy (fnSigsOf fns) enums ΓOpt x' tx)
-    (hb' : HasTy (fnSigsOf fns) enums ((v, tx) :: ΓOpt) b' tb)
+    (hx' : HasTy (fnSigsOfExt enums extra fns) enums ΓOpt x' tx)
+    (hb' : HasTy (fnSigsOfExt enums extra fns) enums ((v, tx) :: ΓOpt) b' tb)
     (henv : EnvOk enums h h.length ΓOpt locOpt)
     (ev : EvalExpr world [] locOpt (qualifyExprF F res) h r h') :
     ∃ vx hm, EvalExpr world [] locOpt (qualifyExprF F x') h vx hm ∧
@@ -14962,7 +15237,7 @@ private theorem evalExpr_compactU32_inv {world : World F} {enums : List Aiur.Gen
     {ΓOpt : TyEnv} {locOpt : Environment F Nat}
     {x' : Expr} {u : String} {tx : Lower.Ty} {h hm : Heap F} {vx : SourceValue F}
     (hmc : matchCompactU32 x' = some (.var u))
-    (hx' : HasTy (fnSigsOf fns) enums ΓOpt x' tx)
+    (hx' : HasTy (fnSigsOfExt enums extra fns) enums ΓOpt x' tx)
     (henv : EnvOk enums h h.length ΓOpt locOpt)
     (evX' : EvalExpr world [] locOpt (qualifyExprF F x') h vx hm) :
     ∃ n w, locOpt.find? (·.1 == u) = some (u, w) ∧ isU32Val n w ∧ vx = .field (n : F) := by
@@ -15004,7 +15279,7 @@ theorem evalExpr_simpExpr_backward {world : World F} {enums : List Aiur.Generic.
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
     ∀ (fuel : Nat) (a : AliasMap) (c : CtorMap) (m : AliasMap)
       {ΓOrig ΓOpt : TyEnv} {locOrig locOpt : Environment F Nat}
       {e : Expr} {t : Lower.Ty} {h h' : Heap F} {r : SourceValue F},
@@ -15014,7 +15289,7 @@ theorem evalExpr_simpExpr_backward {world : World F} {enums : List Aiur.Generic.
       CtorLocInv c locOpt →
       CompactTyInv m ΓOpt →
       CompactLocInv m locOpt →
-      HasTy (fnSigsOf fns) enums ΓOrig e t →
+      HasTy (fnSigsOfExt enums extra fns) enums ΓOrig e t →
       EnvOk enums h h.length ΓOpt locOpt →
       EvalExpr world [] locOpt (qualifyExprF F (simpExpr fuel a c m e)) h r h' →
       EvalExpr world [] locOrig (qualifyExprF F e) h r h'
@@ -15528,7 +15803,7 @@ theorem evalArgs_simpExprList_backward {world : World F} {enums : List Aiur.Gene
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
     ∀ (fuel : Nat) (a : AliasMap) (c : CtorMap) (m : AliasMap)
       {ΓOrig ΓOpt : TyEnv} {locOrig locOpt : Environment F Nat}
       {xs : List Expr} {ts : List Lower.Ty} {h h' : Heap F} {vs : List (SourceValue F)},
@@ -15538,7 +15813,7 @@ theorem evalArgs_simpExprList_backward {world : World F} {enums : List Aiur.Gene
       CtorLocInv c locOpt →
       CompactTyInv m ΓOpt →
       CompactLocInv m locOpt →
-      HasTyList (fnSigsOf fns) enums ΓOrig xs ts →
+      HasTyList (fnSigsOfExt enums extra fns) enums ΓOrig xs ts →
       EnvOk enums h h.length ΓOpt locOpt →
       EvalArgs world [] locOpt ((simpExprList fuel a c m xs).map (qualifyExprF F)) h vs h' →
       EvalArgs world [] locOrig (xs.map (qualifyExprF F)) h vs h'
@@ -15575,10 +15850,10 @@ theorem evalExpr_simpExpr_empty_backward {world : World F} {enums : List Aiur.Ge
     (hnd : (fns.map (·.name)).Nodup)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hWT : ProgWellTyped (fnSigsOf fns) enums fns) (hSigs : HasU32HelperSigs fns)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns)
     (fuel : Nat) {Γ : TyEnv} {locals : Environment F Nat} {e : Expr} {t : Lower.Ty}
     {h h' : Heap F} {r : SourceValue F}
-    (hty : HasTy (fnSigsOf fns) enums Γ e t)
+    (hty : HasTy (fnSigsOfExt enums extra fns) enums Γ e t)
     (henv : EnvOk enums h h.length Γ locals)
     (ev : EvalExpr world [] locals (qualifyExprF F (simpExpr fuel [] [] [] e)) h r h') :
     EvalExpr world [] locals (qualifyExprF F e) h r h' :=
@@ -15599,16 +15874,20 @@ end SimpExprProof
 
 section TopLevelComposition
 
+variable {extra : ExtraSigs}
+
 /-! ### Part 9A: Program Invariant `ProgInlineFuseOk`, `overlayPreserving`, & `inlineAndFoldOnce_backward` -/
 
 /-- Complete program invariant preserved across every round of `InlineFuse.inlineAndFoldOnce`:
-distinct function names, well-typedness under `fnSigsOf fns`, standard `UInt32` helper
-signatures, no shadowing (`NoLetShadow`), fresh inline-prefix counter `c` (`NoPrefixGe c`),
+distinct function names, well-typedness under `fnSigsOfExt enums extra fns`, standard `UInt32`
+helper signatures, no shadowing (`NoLetShadow`), fresh inline-prefix counter `c` (`NoPrefixGe c`),
 bounded literal arguments (`literalsBounded`), and no inlinable calls inside bounded-literal
-arguments (`noInlinableInBoundedCalls`). -/
-structure ProgInlineFuseOk (enums : List Aiur.Generic.EnumDecl) (fns : List Fn) (c : Nat) : Prop where
+arguments (`noInlinableInBoundedCalls`). Defaults to `extra := []`, where
+`fnSigsOfExt enums [] fns` is definitionally `fnSigsOfExt enums extra fns`. -/
+structure ProgInlineFuseOk (enums : List Aiur.Generic.EnumDecl) (fns : List Fn) (c : Nat)
+    (extra : ExtraSigs := []) : Prop where
   nodup : (fns.map (·.name)).Nodup
-  wellTyped : ProgWellTyped (fnSigsOf fns) enums fns
+  wellTyped : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns
   u32Sigs : HasU32HelperSigs fns
   noShadow : ∀ f ∈ fns, NoLetShadow (f.params.map Prod.fst) f.body
   noPrefix : ∀ f ∈ fns,
@@ -15616,11 +15895,12 @@ structure ProgInlineFuseOk (enums : List Aiur.Generic.EnumDecl) (fns : List Fn) 
   litBounded : ∀ f ∈ fns, literalsBounded f.body = true
   noInlBounded : ∀ f ∈ fns, noInlinableInBoundedCalls f.body = true
 
-private theorem fnSigsOf_eq_of_rel {fns fns' : List Fn}
+private theorem fnSigsOf_eq_of_rel {enums : List Aiur.Generic.EnumDecl} {extra : ExtraSigs}
+    {fns fns' : List Fn}
     (hrel : List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result) fns fns') :
-    fnSigsOf fns' = fnSigsOf fns := by
+    fnSigsOfExt enums extra fns' = fnSigsOfExt enums extra fns := by
   funext qnm
-  unfold fnSigsOf
+  unfold fnSigsOfExt
   induction hrel with
   | nil => rfl
   | @cons f f' tl tl' h1 _ ih =>
@@ -15636,11 +15916,17 @@ private theorem map_name_eq_of_rel {fns fns' : List Fn}
   | nil => rfl
   | cons h1 _ ih => simp only [List.map_cons, h1.1, ih]
 
-private theorem hasU32HelperSigs_of_eq {fns fns' : List Fn}
-    (heq : fnSigsOf fns' = fnSigsOf fns) (h : HasU32HelperSigs fns) :
+private theorem hasU32HelperSigs_of_rel {fns fns' : List Fn}
+    (hrel : List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result) fns fns')
+    (h : HasU32HelperSigs fns) :
     HasU32HelperSigs fns' := by
   unfold HasU32HelperSigs at h ⊢
-  rw [heq]; exact h
+  refine ⟨fun {e x} ptys rty hsig => ?_, fun {e x} ptys rty hsig => ?_,
+          fun {e x} ptys rty hsig => ?_, fun {e x} ptys rty hsig => ?_⟩
+  · rw [fnSigsOf_eq_of_rel hrel] at hsig; exact h.1 ptys rty hsig
+  · rw [fnSigsOf_eq_of_rel hrel] at hsig; exact h.2.1 ptys rty hsig
+  · rw [fnSigsOf_eq_of_rel hrel] at hsig; exact h.2.2.1 ptys rty hsig
+  · rw [fnSigsOf_eq_of_rel hrel] at hsig; exact h.2.2.2 ptys rty hsig
 
 private theorem fixedHelpers_mem_of_rel {fns fns' : List Fn}
     (hrel : List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result ∧
@@ -15759,9 +16045,9 @@ variable {F : Type} [Field F] [DecidableEq F]
 /-- `buildInlineMap fns` satisfies `InlineMapValid` under `ProgInlineFuseOk` + `WorldProvidesFns`. -/
 theorem buildInlineMap_valid {world : World F} {enums : List Aiur.Generic.EnumDecl}
     {fns : List Fn} {c : Nat}
-    (hok : ProgInlineFuseOk enums fns c)
+    (hok : ProgInlineFuseOk enums fns c extra)
     (hProv : WorldProvidesFns world fns) :
-    InlineMapValid world (fnSigsOf fns) enums (buildInlineMap fns) where
+    InlineMapValid world (fnSigsOfExt enums extra fns) enums (buildInlineMap fns) where
   mem nm callee hlook := by
     have hmem := mem_of_lookup_eq_some hlook
     unfold buildInlineMap at hmem
@@ -15777,8 +16063,8 @@ theorem buildInlineMap_valid {world : World F} {enums : List Aiur.Generic.EnumDe
         cases h : f.typeParams with
         | nil => rfl
         | cons _ _ => simp [h] at htp
-      have hsig : fnSigsOf fns (qualified f.name) = some (f.params.map Prod.snd, f.result) := by
-        unfold fnSigsOf; rw [find?_eq_of_nodup hok.nodup hf]
+      have hsig : fnSigsOfExt enums extra fns (qualified f.name) = some (f.params.map Prod.snd, f.result) := by
+        unfold fnSigsOfExt; rw [find?_eq_of_nodup hok.nodup hf]
       exact ⟨rfl, htpNil, hst, hnoCol, hdist, hsig, hProv f hf,
         hok.wellTyped f hf, hok.noShadow f hf, hok.litBounded f hf, hok.noInlBounded f hf⟩
     · cases hfm
@@ -15841,10 +16127,10 @@ private def inlineFoldStep (imap : List (String × Fn)) (st : List Fn × Nat) (f
 
 private theorem foldl_inlineFoldStep_spec {world : World F} {enums : List Aiur.Generic.EnumDecl}
     {fns : List Fn} {imap : List (String × Fn)} {c0 : Nat}
-    (hok : ProgInlineFuseOk enums fns c0)
+    (hok : ProgInlineFuseOk enums fns c0 extra)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world)
-    (hvalid : InlineMapValid world (fnSigsOf fns) enums imap)
+    (hvalid : InlineMapValid world (fnSigsOfExt enums extra fns) enums imap)
     (hndImap : (imap.map Prod.fst).Nodup) :
     ∀ (gs acc : List Fn) (c : Nat),
       c0 ≤ c →
@@ -15855,7 +16141,7 @@ private theorem foldl_inlineFoldStep_spec {world : World F} {enums : List Aiur.G
         List.Forall₂ (fun f f' =>
           f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result ∧
           (IsFixedHelper f → f' = f) ∧
-          HasTy (fnSigsOf fns) enums f'.params f'.body f'.result ∧
+          HasTy (fnSigsOfExt enums extra fns) enums f'.params f'.body f'.result ∧
           NoLetShadow (f'.params.map Prod.fst) f'.body ∧
           ExprNoPrefixGe c' f'.body ∧
           literalsBounded f'.body = true ∧
@@ -15868,7 +16154,7 @@ private theorem foldl_inlineFoldStep_spec {world : World F} {enums : List Aiur.G
   | g :: rest, acc, c, hc0, hgs => by
     have hg : g ∈ fns := hgs g List.mem_cons_self
     let imapHere := imap.filter fun p => p.1 != g.name
-    have hvHere : InlineMapValid world (fnSigsOf fns) enums imapHere :=
+    have hvHere : InlineMapValid world (fnSigsOfExt enums extra fns) enums imapHere :=
       inlineMapValid_filter _ hvalid hndImap
     have hclHere := inlineMapValid_closed hvHere
     have hnpG : (∀ p ∈ g.params.map Prod.fst, NoPrefixGe c p) ∧ ExprNoPrefixGe c g.body :=
@@ -15879,14 +16165,14 @@ private theorem foldl_inlineFoldStep_spec {world : World F} {enums : List Aiur.G
     let folded := simpExpr 32 [] [] [] inlined
     let g' : Fn := { g with body := folded }
     have hcLe1 : c ≤ c1 := hinlVars.1
-    have htyInl : HasTy (fnSigsOf fns) enums g.params inlined g.result :=
+    have htyInl : HasTy (fnSigsOfExt enums extra fns) enums g.params inlined g.result :=
       hasTy_inlineCallsM hvHere c hnpG.2 (hok.wellTyped g hg)
     have hnsInl : NoLetShadow (g.params.map Prod.fst) inlined :=
       noLetShadow_inlineCallsM hvHere c hnpG.1 hnpG.2 (hok.noShadow g hg)
     have hnpInl : ExprNoPrefixGe c1 inlined :=
       exprNoPrefixGe_inlineCallsM hclHere hnpG.2
     have hlbInl := literalsBounded_inlineCallsM hvHere c (hok.litBounded g hg) (hok.noInlBounded g hg)
-    have htyFold : HasTy (fnSigsOf fns) enums g.params folded g.result :=
+    have htyFold : HasTy (fnSigsOfExt enums extra fns) enums g.params folded g.result :=
       hasTy_simpExpr hok.u32Sigs 32 [] [] []
         ⟨(fun _ h => by cases h), fun _ _ => rfl⟩
         (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) htyInl
@@ -15930,15 +16216,15 @@ private theorem foldl_inlineFoldStep_spec {world : World F} {enums : List Aiur.G
 `IsFixedHelper` verbatim unchanged, and simulates every function body backward in `world`. -/
 theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.EnumDecl}
     {fns : List Fn} {c : Nat}
-    (hok : ProgInlineFuseOk enums fns c)
+    (hok : ProgInlineFuseOk enums fns c extra)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world) :
     let (fns', c') := inlineAndFoldOnce fns c
     c ≤ c' ∧
     List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result ∧
       (IsFixedHelper f → f' = f)) fns fns' ∧
-    fnSigsOf fns' = fnSigsOf fns ∧
-    ProgInlineFuseOk enums fns' c' ∧
+    fnSigsOfExt enums extra fns' = fnSigsOfExt enums extra fns ∧
+    ProgInlineFuseOk enums fns' c' extra ∧
     (∀ f f', f ∈ fns → f' ∈ fns' →
       f'.name = f.name → f'.params = f.params → f'.result = f.result →
       ∀ args h r h',
@@ -15950,13 +16236,16 @@ theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.Enu
         (fns.map fun f => { f with body := simpExpr 16 [] [] [] f.body }, c) := by
       unfold inlineAndFoldOnce; simp only [hemp, ↓reduceIte]
     rw [heq]; dsimp only
+    have hrelMap : List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result)
+        fns (fns.map fun f => { f with body := simpExpr 16 [] [] [] f.body }) :=
+      List.forall₂_map_right_iff.mpr (List.forall₂_same.mpr fun _ _ => ⟨rfl, rfl, rfl⟩)
     refine ⟨Nat.le_refl c, ?_, ?_, ?_, ?_⟩
     · refine List.forall₂_map_right_iff.mpr (List.forall₂_same.mpr fun f _ => ⟨rfl, rfl, rfl, fun hfix => ?_⟩)
       have h16 := hfix.2.1
       cases f; simp only [h16]
-    · exact fnSigsOf_eq_of_rel (List.forall₂_map_right_iff.mpr (List.forall₂_same.mpr fun _ _ => ⟨rfl, rfl, rfl⟩))
-    · have hsigsEq : fnSigsOf (fns.map fun f => { f with body := simpExpr 16 [] [] [] f.body }) = fnSigsOf fns :=
-        fnSigsOf_eq_of_rel (List.forall₂_map_right_iff.mpr (List.forall₂_same.mpr fun _ _ => ⟨rfl, rfl, rfl⟩))
+    · exact fnSigsOf_eq_of_rel hrelMap
+    · have hsigsEq : fnSigsOfExt enums extra (fns.map fun f => { f with body := simpExpr 16 [] [] [] f.body }) =
+          fnSigsOfExt enums extra fns := fnSigsOf_eq_of_rel hrelMap
       refine
         { nodup := by rw [List.map_map]; exact hok.nodup
           wellTyped := fun f' hf' => by
@@ -15965,7 +16254,7 @@ theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.Enu
             exact hasTy_simpExpr hok.u32Sigs 16 [] [] []
               ⟨(fun _ h => by cases h), fun _ _ => rfl⟩
               (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) (hok.wellTyped f hf)
-          u32Sigs := hasU32HelperSigs_of_eq hsigsEq hok.u32Sigs
+          u32Sigs := hasU32HelperSigs_of_rel hrelMap hok.u32Sigs
           noShadow := fun f' hf' => by
             obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
             exact noLetShadow_simpExpr 16 [] [] [] (hok.noShadow f hf)
@@ -16002,11 +16291,11 @@ theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.Enu
     rw [hresEq]
     have hrel3 : List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result) fns fns' :=
       hrel.imp fun _ _ h => ⟨h.1, h.2.1, h.2.2.1⟩
-    have hsigsEq := fnSigsOf_eq_of_rel hrel3
+    have hsigsEq := fnSigsOf_eq_of_rel (enums := enums) (extra := extra) hrel3
     have hnd' : (fns'.map (·.name)).Nodup := by rw [map_name_eq_of_rel hrel3]; exact hok.nodup
     have hmemProp : ∀ f' ∈ fns', ∃ f ∈ fns,
         f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result ∧
-        HasTy (fnSigsOf fns) enums f'.params f'.body f'.result ∧
+        HasTy (fnSigsOfExt enums extra fns) enums f'.params f'.body f'.result ∧
         NoLetShadow (f'.params.map Prod.fst) f'.body ∧
         ExprNoPrefixGe (fns.foldl (inlineFoldStep (buildInlineMap fns)) ([], c)).2 f'.body ∧
         literalsBounded f'.body = true ∧
@@ -16026,7 +16315,7 @@ theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.Enu
           wellTyped := fun f' hf' => by
             obtain ⟨_, _, _, _, _, hty', _, _, _, _, _⟩ := hmemProp f' hf'
             rw [hsigsEq]; exact hty'
-          u32Sigs := hasU32HelperSigs_of_eq hsigsEq hok.u32Sigs
+          u32Sigs := hasU32HelperSigs_of_rel hrel3 hok.u32Sigs
           noShadow := fun f' hf' => (hmemProp f' hf').choose_spec.2.2.2.2.2.1
           noPrefix := fun f' hf' => by
             obtain ⟨f, hf, _, hpar, _, _, _, hnp', _, _, _⟩ := hmemProp f' hf'
@@ -16046,14 +16335,14 @@ theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.Enu
 Any `EvalFn` derivation in a world for `(inlineAndFoldOnce fns c).1` lifts backward to `wOrig`! -/
 theorem inlineAndFoldOnce_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
     {fns : List Fn} {c : Nat}
-    (hok : ProgInlineFuseOk enums fns c)
+    (hok : ProgInlineFuseOk enums fns c extra)
     (haux : SameAuxWorld wOpt wOrig)
     (hOptHas : WorldHasFns wOpt (inlineAndFoldOnce fns c).1)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wOpt.prepare m a = wOrig.prepare m a)
     (hLib : LibSelfContained wOrig) (spec : U32WorldSpec wOrig)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
-    (hsig : fnSigsOf fns qnm = some (ptys, rty))
+    (hsig : fnSigsOfExt enums extra fns qnm = some (ptys, rty))
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
     (ev : EvalFn wOpt qnm args h r h') :
@@ -16076,7 +16365,7 @@ Composes all 3 rounds of `inlineAndFoldOnce` (`inlineCallsM` + `simpExpr`) plus 
 → `foldConstU32OfField`) into one end-to-end backward simulation theorem! -/
 theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
     {fns : List Fn}
-    (hok0 : ProgInlineFuseOk enums fns 0)
+    (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (haux : SameAuxWorld wOpt wOrig)
     (hOptHas : WorldHasFns wOpt (optimizeFns fns))
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
@@ -16084,7 +16373,7 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
     (hLib : LibSelfContained wOrig) (hHelp : HelpersSelfContained wOrig fns)
     (spec0 : U32WorldSpec wOrig)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
-    (hsig : fnSigsOf fns qnm = some (ptys, rty))
+    (hsig : fnSigsOfExt enums extra fns qnm = some (ptys, rty))
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
     (ev : EvalFn wOpt qnm args h r h') :
@@ -16130,18 +16419,18 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
   have hLib3 : LibSelfContained w3 := overlayPreserving_libSelfContained hLib
   have spec3 : U32WorldSpec w3 := overlayPreserving_u32Spec hok3.nodup spec0 hLib hHelp hfix3
   -- Step 1 (post-inlining 5-stage map): wOpt → w3
-  have hsig3 : fnSigsOf p3.1 qnm = some (ptys, rty) := by rw [hsigs3, hsigs2, hsigs1]; exact hsig
-  have hWTopt : ProgWellTyped (fnSigsOf p3.1) enums (p3.1.map fun f => { f with body := postInlineBody f.body }) := by
+  have hsig3 : fnSigsOfExt enums extra p3.1 qnm = some (ptys, rty) := by rw [hsigs3, hsigs2, hsigs1]; exact hsig
+  have hWTopt : ProgWellTyped (fnSigsOfExt enums extra p3.1) enums (p3.1.map fun f => { f with body := postInlineBody f.body }) := by
     intro f' hf'
     obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
     have ht0 := hok3.wellTyped f hf
-    have ht1 : HasTy (fnSigsOf p3.1) enums f.params (simpExpr 32 [] [] [] f.body) f.result :=
+    have ht1 : HasTy (fnSigsOfExt enums extra p3.1) enums f.params (simpExpr 32 [] [] [] f.body) f.result :=
       hasTy_simpExpr hok3.u32Sigs 32 [] [] []
         ⟨(fun _ h => by cases h), fun _ _ => rfl⟩
         (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) ht0
-    have ht2 : HasTy (fnSigsOf p3.1) enums f.params (flattenLets 4096 (simpExpr 32 [] [] [] f.body)) f.result :=
+    have ht2 : HasTy (fnSigsOfExt enums extra p3.1) enums f.params (flattenLets 4096 (simpExpr 32 [] [] [] f.body)) f.result :=
       hasTy_flattenLets 4096 ht1
-    have ht3 : HasTy (fnSigsOf p3.1) enums f.params
+    have ht3 : HasTy (fnSigsOfExt enums extra p3.1) enums f.params
         (simpExpr 32 [] [] [] (flattenLets 4096 (simpExpr 32 [] [] [] f.body))) f.result :=
       hasTy_simpExpr hok3.u32Sigs 32 [] [] []
         ⟨(fun _ h => by cases h), fun _ _ => rfl⟩
@@ -16165,12 +16454,12 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
     let e3 := simpExpr 32 [] [] [] e2
     have henv1 := envOk_zip hargs1
     have ht0 := hok3.wellTyped g hg
-    have ht1 : HasTy (fnSigsOf p3.1) enums g.params e1 g.result :=
+    have ht1 : HasTy (fnSigsOfExt enums extra p3.1) enums g.params e1 g.result :=
       hasTy_simpExpr hok3.u32Sigs 32 [] [] []
         ⟨(fun _ h => by cases h), fun _ _ => rfl⟩
         (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) ht0
-    have ht2 : HasTy (fnSigsOf p3.1) enums g.params e2 g.result := hasTy_flattenLets 4096 ht1
-    have ht3 : HasTy (fnSigsOf p3.1) enums g.params e3 g.result :=
+    have ht2 : HasTy (fnSigsOfExt enums extra p3.1) enums g.params e2 g.result := hasTy_flattenLets 4096 ht1
+    have ht3 : HasTy (fnSigsOfExt enums extra p3.1) enums g.params e3 g.result :=
       hasTy_simpExpr hok3.u32Sigs 32 [] [] []
         ⟨(fun _ h => by cases h), fun _ _ => rfl⟩
         (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) ht2
@@ -16207,7 +16496,7 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
     (fun m a hm => (hNonProg m a hm).trans (overlayPreserving_prepare_nonProg wOrig fns p3.1 hm a).symm)
     hLib3 spec3 hWTopt hBodySim3 hsig3 hargs ev
   -- Step 2 (Round 3): w3 → w2
-  have hsig2 : fnSigsOf p2.1 qnm = some (ptys, rty) := by rw [hsigs2, hsigs1]; exact hsig
+  have hsig2 : fnSigsOfExt enums extra p2.1 qnm = some (ptys, rty) := by rw [hsigs2, hsigs1]; exact hsig
   have ⟨evW2, _⟩ := inlineAndFoldOnce_backward hok2
     ((sameAuxWorld_overlayPreserving wOrig fns p3.1).trans (sameAuxWorld_overlayPreserving wOrig fns p2.1).symm)
     hHas3 hHas2 hProv2
@@ -16215,7 +16504,7 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
       (overlayPreserving_prepare_nonProg wOrig fns p2.1 hm a).symm)
     hLib2 spec2 hsig2 hargs evW3
   -- Step 3 (Round 2): w2 → w1
-  have hsig1 : fnSigsOf p1.1 qnm = some (ptys, rty) := by rw [hsigs1]; exact hsig
+  have hsig1 : fnSigsOfExt enums extra p1.1 qnm = some (ptys, rty) := by rw [hsigs1]; exact hsig
   have ⟨evW1, _⟩ := inlineAndFoldOnce_backward hok1
     ((sameAuxWorld_overlayPreserving wOrig fns p2.1).trans (sameAuxWorld_overlayPreserving wOrig fns p1.1).symm)
     hHas2 hHas1 hProv1
@@ -16231,7 +16520,7 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
 
 private theorem optimizeFns_nodup {enums : List Aiur.Generic.EnumDecl}
     {fns : List Fn} {wOrig : World F}
-    (hok0 : ProgInlineFuseOk enums fns 0)
+    (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hLib : LibSelfContained wOrig) (hHelp : HelpersSelfContained wOrig fns)
     (spec0 : U32WorldSpec wOrig) :
@@ -16266,7 +16555,7 @@ derivation in the original `TypedLower` world `wOrig` with identical arguments, 
 and heap — with zero intermediate world construction required by the caller! -/
 theorem inlineFuse_backward {wPruned wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
     {roots : List String} {fns : List Fn}
-    (hok0 : ProgInlineFuseOk enums fns 0)
+    (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (haux : SameAuxWorld wPruned wOrig)
     (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns)))
     (hOnlyPruned : ∀ f ∈ optimizeFns fns, f ∉ pruneUnreachable roots (optimizeFns fns) →
@@ -16276,7 +16565,7 @@ theorem inlineFuse_backward {wPruned wOrig : World F} {enums : List Aiur.Generic
     (hLib : LibSelfContained wOrig) (hHelp : HelpersSelfContained wOrig fns)
     (spec0 : U32WorldSpec wOrig)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
-    (hsig : fnSigsOf fns qnm = some (ptys, rty))
+    (hsig : fnSigsOfExt enums extra fns qnm = some (ptys, rty))
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
     (ev : EvalFn wPruned qnm args h r h') :
@@ -16297,7 +16586,7 @@ tuples of `Field`s), `ValOk` on arguments is discharged automatically — giving
 assumption-free `EvalFn wPruned (qualified f.name) args h r h' → EvalFn wOrig (qualified f.name) args h r h'`! -/
 theorem inlineFuse_entry_backward {wPruned wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
     {roots : List String} {fns : List Fn}
-    (hok0 : ProgInlineFuseOk enums fns 0)
+    (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (haux : SameAuxWorld wPruned wOrig)
     (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns)))
     (hOnlyPruned : ∀ f ∈ optimizeFns fns, f ∉ pruneUnreachable roots (optimizeFns fns) →
@@ -16311,8 +16600,8 @@ theorem inlineFuse_entry_backward {wPruned wOrig : World F} {enums : List Aiur.G
     (hlen : args.length = f.params.length)
     (ev : EvalFn wPruned (qualified f.name) args h r h') :
     EvalFn wOrig (qualified f.name) args h r h' := by
-  have hsig : fnSigsOf fns (qualified f.name) = some (f.params.map Prod.snd, f.result) := by
-    unfold fnSigsOf; rw [find?_eq_of_nodup hok0.nodup hf]
+  have hsig : fnSigsOfExt enums extra fns (qualified f.name) = some (f.params.map Prod.snd, f.result) := by
+    unfold fnSigsOfExt; rw [find?_eq_of_nodup hok0.nodup hf]
   have hargs : List.Forall₂ (ValOk enums h h.length) (f.params.map Prod.snd) args := by
     refine List.forall₂_iff_get.mpr ⟨by simp [hlen], fun i hi1 hi2 => ?_⟩
     simp only [List.get_eq_getElem, List.getElem_map]

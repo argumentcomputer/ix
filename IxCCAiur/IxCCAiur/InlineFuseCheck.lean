@@ -202,9 +202,9 @@ def tcInfer (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) (Γ : TyEnv) :
        | some fts => if tcCheckList sigs enums Γ xs fts then some (.named en []) else none
        | none => none)
     else none
-  | .builtin _ xs =>
+  | .builtin op xs =>
     (match tcInferList sigs enums Γ xs with
-     | some _ => some (.tuple [])
+     | some _ => some (builtinResultTy op)
      | none => none)
   | .store x =>
     (match tcInfer sigs enums Γ x with
@@ -283,9 +283,9 @@ def tcCheck (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) (Γ : TyEnv) :
        | some fts => tcCheckList sigs enums Γ xs fts
        | none => false)
     else false
-  | .builtin _ xs, t =>
+  | .builtin op xs, t =>
     (match tcInferList sigs enums Γ xs with
-     | some _ => decide (t = .tuple [])
+     | some _ => decide (t = builtinResultTy op)
      | none => false)
   | .store x, t =>
     (match t with
@@ -1004,7 +1004,16 @@ def u32SigsOkB (fns : List Fn) : Bool :=
 theorem u32SigsOkB_sound {fns : List Fn} (h : u32SigsOkB fns = true) : HasU32HelperSigs fns := by
   simp only [u32SigsOkB, Bool.and_eq_true] at h
   obtain ⟨h1, h2, h3, h4⟩ := h
-  exact ⟨sigOkB_sound h1, sigOkB_sound h2, sigOkB_sound h3, sigOkB_sound h4⟩
+  refine ⟨fun {enums extra} ptys rty hsig => ?_, fun {enums extra} ptys rty hsig => ?_,
+          fun {enums extra} ptys rty hsig => ?_, fun {enums extra} ptys rty hsig => ?_⟩
+  · rw [fnSigsOfExt_prog enums extra fns (isProgQName_qualified _)] at hsig
+    exact sigOkB_sound h1 ptys rty hsig
+  · rw [fnSigsOfExt_prog enums extra fns (isProgQName_qualified _)] at hsig
+    exact sigOkB_sound h2 ptys rty hsig
+  · rw [fnSigsOfExt_prog enums extra fns (isProgQName_qualified _)] at hsig
+    exact sigOkB_sound h3 ptys rty hsig
+  · rw [fnSigsOfExt_prog enums extra fns (isProgQName_qualified _)] at hsig
+    exact sigOkB_sound h4 ptys rty hsig
 
 end HelperSigs
 
@@ -1047,6 +1056,32 @@ theorem checkInlineFuseSideCond_sound {enums : List Aiur.Generic.EnumDecl} {fns 
   simp only [checkInlineFuseSideCond, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨hnd, hsig, hall⟩ := h
   have hf : ∀ f ∈ fns, fnSideCondOk (fnSigsOf fns) enums f = true :=
+    fun f hf => List.all_eq_true.mp hall f hf
+  exact
+    { nodup := hnd
+      wellTyped := fun f hf' => (fnSideCondOk_sound (hf f hf')).1
+      u32Sigs := u32SigsOkB_sound hsig
+      noShadow := fun f hf' => (fnSideCondOk_sound (hf f hf')).2.1
+      noPrefix := fun f hf' => (fnSideCondOk_sound (hf f hf')).2.2.1
+      litBounded := fun f hf' => (fnSideCondOk_sound (hf f hf')).2.2.2.1
+      noInlBounded := fun f hf' => (fnSideCondOk_sound (hf f hf')).2.2.2.2 }
+
+/-- Decidable check of `ProgInlineFuseOk enums fns 0 extra`: allows non-`"Prog::"` `ValOk`-trivial
+library/IO callees in `extra` (resolved via `fnSigsOfExt enums extra fns`). Reduces definitionally
+to `checkInlineFuseSideCond enums fns` when `extra = []`. -/
+def checkInlineFuseSideCondExt (extra : ExtraSigs) (enums : List Aiur.Generic.EnumDecl)
+    (fns : List Fn) : Bool :=
+  decide ((fns.map (·.name)).Nodup) &&
+    (u32SigsOkB fns && fns.all (fnSideCondOk (fnSigsOfExt enums extra fns) enums))
+
+/-- **Soundness of `checkInlineFuseSideCondExt`.** -/
+theorem checkInlineFuseSideCondExt_sound {extra : ExtraSigs}
+    {enums : List Aiur.Generic.EnumDecl} {fns : List Fn}
+    (h : checkInlineFuseSideCondExt extra enums fns = true) :
+    ProgInlineFuseOk enums fns 0 extra := by
+  simp only [checkInlineFuseSideCondExt, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hnd, hsig, hall⟩ := h
+  have hf : ∀ f ∈ fns, fnSideCondOk (fnSigsOfExt enums extra fns) enums f = true :=
     fun f hf => List.all_eq_true.mp hall f hf
   exact
     { nodup := hnd
@@ -1283,112 +1318,10 @@ theorem fnSigsOfWith_eq_of_sameSigs (extraSigs : List (String × List Lower.Ty �
     fnSigsOfWith extraSigs fns2 = fnSigsOfWith extraSigs fns1 := by
   simp only [fnSigsOfWith, fnSigsOf_eq_of_sameSigs h]
 
-/-! ### Unconditionally `ValOk`-Trivial Types -/
-
-mutual
-
-/-- Whether `ValOk enums h b t v` holds unconditionally for every heap `h`, bound `b`,
-and value `v`. Covers `.field`, `UInt64::U64`, library nominal types absent from `enums`
-(such as `Bytes::Stream`, `Lists::List<UInt64::U64>`), parameterized named types, and
-tuples/arrays thereof (excluding `[UInt8::U8; 4]`). -/
-def isValOkTrivial (enums : List Aiur.Generic.EnumDecl) : Lower.Ty → Bool
-  | .field => true
-  | .param _ => true
-  | .named en [] =>
-    en != "UInt32::U32" && en != "UInt32::Compact" && en != "UInt8::U8" &&
-      (en == "UInt64::U64" || (enums.find? (·.name == en)).isNone)
-  | .named _ (_ :: _) => true
-  | .array t n => !(t == u8Ty && n == 4) && isValOkTrivial enums t
-  | .tuple ts => isValOkTrivialList enums ts
-  | .ptr _ => false
-
-def isValOkTrivialList (enums : List Aiur.Generic.EnumDecl) : List Lower.Ty → Bool
-  | [] => true
-  | t :: ts => isValOkTrivial enums t && isValOkTrivialList enums ts
-
-end
-
-theorem isValOkTrivial_of_mem {enums : List Aiur.Generic.EnumDecl} :
-    ∀ {ts : List Lower.Ty}, isValOkTrivialList enums ts = true →
-      ∀ t ∈ ts, isValOkTrivial enums t = true
-  | [], _, _, hm => by cases hm
-  | t :: ts, h, x, hm => by
-    simp only [isValOkTrivialList, Bool.and_eq_true] at h
-    rcases List.mem_cons.mp hm with rfl | htl
-    · exact h.1
-    · exact isValOkTrivial_of_mem h.2 x htl
-
-theorem valOk_of_isValOkTrivial {F : Type} [Field F] {enums : List Aiur.Generic.EnumDecl}
-    {h : Heap F} {b : Nat} :
-    ∀ {t : Lower.Ty} (v : SourceValue F), isValOkTrivial enums t = true → ValOk enums h b t v
-  | .field, _, _ => by simp
-  | .param _, _, _ => by unfold ValOk; trivial
-  | .named en [], v, ht => by
-    simp only [isValOkTrivial, Bool.and_eq_true, bne_iff_ne, Bool.or_eq_true, beq_iff_eq,
-      Option.isNone_iff_eq_none] at ht
-    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := ht
-    unfold ValOk
-    simp only [beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3,
-      Bool.false_eq_true, ↓reduceIte]
-    rcases h4 with rfl | hnone
-    · simp
-    · split
-      · trivial
-      · cases v with
-        | construct qen ctor vs =>
-          intro _
-          simp [findCtorFields, hnone]
-        | field _ | ptr _ _ | tuple _ => trivial
-  | .named _ (_ :: _), _, _ => by unfold ValOk; trivial
-  | .array t n, v, ht => by
-    simp only [isValOkTrivial, Bool.and_eq_true, Bool.not_eq_true'] at ht
-    unfold ValOk
-    simp only [ht.1, Bool.false_eq_true, ↓reduceIte]
-    cases v with
-    | tuple vs =>
-      intro x _
-      exact valOk_of_isValOkTrivial x ht.2
-    | field _ | ptr _ _ | construct _ _ _ => trivial
-  | .tuple ts, v, ht => by
-    simp only [isValOkTrivial] at ht
-    unfold ValOk
-    cases v with
-    | tuple vs =>
-      intro p hp
-      have hm := (List.of_mem_zip hp).1
-      exact valOk_of_isValOkTrivial p.2 (isValOkTrivial_of_mem ht p.1 hm)
-    | field _ | ptr _ _ | construct _ _ _ => trivial
-  | .ptr _, _, ht => by simp [isValOkTrivial] at ht
-termination_by t _ _ => sizeOf t
-decreasing_by
-  all_goals simp_wf
-  all_goals first
-    | omega
-    | (have := List.sizeOf_lt_of_mem hm; omega)
-
-theorem isValOkTrivial_of_isFieldOnlyTy {enums : List Aiur.Generic.EnumDecl} :
-    ∀ {t : Lower.Ty}, isFieldOnlyTy t = true → isValOkTrivial enums t = true
-  | .field, _ => rfl
-  | .array t n, h => by
-    simp only [isFieldOnlyTy] at h
-    have hne : (t == u8Ty) = false := by
-      cases t <;> simp [isFieldOnlyTy] at h <;> simp [u8Ty]
-    simp [isValOkTrivial, hne, isValOkTrivial_of_isFieldOnlyTy h]
-  | .tuple ts, h => by
-    simp only [isFieldOnlyTy] at h
-    simp only [isValOkTrivial]
-    exact go ts h
-  | .ptr _, h | .param _, h | .named _ _, h => by simp [isFieldOnlyTy] at h
-where
-  go : ∀ (ts : List Lower.Ty), isFieldOnlyTy.isFieldOnlyTyList ts = true →
-      isValOkTrivialList enums ts = true
-    | [], _ => rfl
-    | t :: ts, h => by
-      simp only [isFieldOnlyTy.isFieldOnlyTyList, Bool.and_eq_true] at h
-      simp only [isValOkTrivialList, Bool.and_eq_true]
-      exact ⟨isValOkTrivial_of_isFieldOnlyTy h.1, go ts h.2⟩
-
 /-! ### Dynamic Typing Judgment (`HasTyDynamic`) & Bidirectional Checker (`tcCheckWithExtra`) -/
+
+-- Note: `isValOkTrivial`, `isValOkTrivialList`, `isValOkTrivial_of_mem`, `valOk_of_isValOkTrivial`,
+-- and `isValOkTrivial_of_isFieldOnlyTy` are defined in `IxCCAiur.InlineFuseProof` (same namespace).
 
 mutual
 
@@ -1437,7 +1370,7 @@ inductive HasTyDynamic (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) :
       HasTyDynamic sigs enums Γ (.construct en (some []) ctor xs) (.named en [])
   | builtin {Γ : TyEnv} {op : Builtin} {xs : List Expr} {ts : List Lower.Ty}
       (items : HasTyListDynamic sigs enums Γ xs ts) :
-      HasTyDynamic sigs enums Γ (.builtin op xs) (.tuple [])
+      HasTyDynamic sigs enums Γ (.builtin op xs) (builtinResultTy op)
   | store {Γ : TyEnv} {x : Expr} {t : Lower.Ty}
       (hx : HasTyDynamic sigs enums Γ x t) :
       HasTyDynamic sigs enums Γ (.store x) (.ptr t)
@@ -1618,9 +1551,9 @@ def tcInferWithExtra (extraSigs : List (String × List Lower.Ty × Lower.Ty))
          if tcCheckListWithExtra extraSigs sigs enums Γ xs fts then some (.named en []) else none
        | none => none)
     else none
-  | .builtin _ xs =>
+  | .builtin op xs =>
     (match tcInferListWithExtra extraSigs sigs enums Γ xs with
-     | some _ => some (.tuple [])
+     | some _ => some (builtinResultTy op)
      | none => none)
   | .store x =>
     (match tcInferWithExtra extraSigs sigs enums Γ x with
@@ -1708,9 +1641,9 @@ def tcCheckWithExtra (extraSigs : List (String × List Lower.Ty × Lower.Ty))
        | some fts => tcCheckListWithExtra extraSigs sigs enums Γ xs fts
        | none => false)
     else false
-  | .builtin _ xs, t =>
+  | .builtin op xs, t =>
     (match tcInferListWithExtra extraSigs sigs enums Γ xs with
-     | some _ => decide (t = .tuple [])
+     | some _ => decide (t = builtinResultTy op)
      | none => false)
   | .store x, t =>
     (match t with

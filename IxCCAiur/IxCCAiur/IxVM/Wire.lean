@@ -1252,10 +1252,10 @@ def blake3HashWords (bs : ByteList) : DigestWords :=
   | .nil => { w0 := 0, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
   | .cons b _ => { w0 := b, w1 := b, w2 := b, w3 := b, w4 := b, w5 := b, w6 := b, w7 := b }
 
-/-- Constant large fuel (`2^61`, matching `--preset ixvm`'s `fuelEraseMin = 2^61`) for Ixon v5 &
+/-- Constant large fuel (`2^62 - 1`, matching `--preset ixvm`'s `fuelEraseMin = 2^62 - 1`) for Ixon v5 &
 AssumptionTree wire parsers/skippers. Eliminates full-buffer `byteListLen` pre-walks and enables
-exact `FuelErase` at `minFuel = 2^61` (erased on `Fir` before lowering to Goldilocks `2^56`). -/
-def wireParseFuel : Nat := 2305843009213693952
+exact `FuelErase` at `minFuel = 2^62 - 1` (erased on `Fir` before lowering to Goldilocks `2^56`). -/
+def wireParseFuel : Nat := 4611686018427387903
 
 /-- `@[circuit_intrinsic "ixvm.io.read_channel_words"]`: query `ixvm.io.info(channel, [w0..w7])`
 directly from 9 flat scalar fields (zero `DigestWords`/`Obj` boxing or `_to_addr32` conversion)

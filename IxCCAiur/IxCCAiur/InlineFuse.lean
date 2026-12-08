@@ -478,15 +478,27 @@ def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes :
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive single-call join point `j*` outside wide (`≥ 4`-arm) switches. -/
-def maxUnmarkedSingleJpNodes : Nat := 128
+def maxUnmarkedSingleJpNodes : Nat := 320
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive two-call join point `j*` outside wide (`≥ 4`-arm) switches. -/
-def maxUnmarkedTwoCallJpNodes : Nat := 48
+def maxUnmarkedTwoCallJpNodes : Nat := 160
 
-/-- Upper bound on `maxCallerNodes + exprNodes callee.body` when fusing an unmarked `j*`
+/-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
+non-recursive 3–4-call join point `j*` outside wide (`≥ 4`-arm) switches. -/
+def maxUnmarkedFewCallJpNodes : Nat := 96
+
+/-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
+non-recursive 5–8-call tiny error/return join point `j*` outside wide (`≥ 4`-arm) switches. -/
+def maxUnmarkedTinyMultiJpNodes : Nat := 56
+
+/-- Upper bound on `maxCallerNodes + exprNodes callee.body` when fusing an unmarked single-call `j*`
 join point, preventing wide callers from exceeding compact chip widths. -/
-def maxUnmarkedJpFusedNodes : Nat := 384
+def maxUnmarkedJpFusedNodes : Nat := 1024
+
+/-- Upper bound on `maxCallerNodes + cnt * exprNodes callee.body` when fusing an unmarked multi-call
+`j*` join point (`2 ≤ cnt ≤ 8`). -/
+def maxUnmarkedMultiJpFusedNodes : Nat := 1536
 
 mutual
 
@@ -563,18 +575,24 @@ def collectCallerMaxNodesInFns (fns : List Fn) : Std.HashMap String Nat :=
   fns.foldl (init := {}) fun acc f => collectCallerMaxNodes (exprNodes f.body) acc f.body
 
 /-- Whether an unmarked (`isInline = false`) non-recursive join point `j*` is eligible for
-post-lowering fusion: called once (`≤ maxUnmarkedSingleJpNodes`) or twice
-(`≤ maxUnmarkedTwoCallJpNodes`), not targeted by a wide (`≥ 4`-arm) switch arm, and
-bounded so `maxCallerNodes + exprNodes f.body ≤ maxUnmarkedJpFusedNodes`. -/
+post-lowering fusion: outside wide (`≥ 4`-arm) switches, and either:
+- called once (`≤ maxUnmarkedSingleJpNodes`, `maxCallerNodes + sz ≤ maxUnmarkedJpFusedNodes`),
+- called twice (`≤ maxUnmarkedTwoCallJpNodes`, `maxCallerNodes + 2 * sz ≤ maxUnmarkedMultiJpFusedNodes`),
+- called 3–4 times (`≤ maxUnmarkedFewCallJpNodes`, `maxCallerNodes + cnt * sz ≤ maxUnmarkedMultiJpFusedNodes`), or
+- called 5–8 times as a tiny return/error continuation (`≤ maxUnmarkedTinyMultiJpNodes`,
+  `maxCallerNodes + cnt * sz ≤ maxUnmarkedMultiJpFusedNodes`). -/
 def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
     (wideMatchCalls : Std.HashSet String) (f : Fn) : Bool :=
   f.name.startsWith "j" &&
     !wideMatchCalls.contains f.name &&
     let sz := exprNodes f.body
     let cnt := callCounts.getD f.name 0
-    maxCallerNodes.getD f.name 0 + sz ≤ maxUnmarkedJpFusedNodes &&
-      ((cnt == 1 && sz ≤ maxUnmarkedSingleJpNodes) ||
-       (cnt == 2 && sz ≤ maxUnmarkedTwoCallJpNodes))
+    let callerSz := maxCallerNodes.getD f.name 0
+    ((cnt == 1 && sz ≤ maxUnmarkedSingleJpNodes && callerSz + sz ≤ maxUnmarkedJpFusedNodes) ||
+     (callerSz + cnt * sz ≤ maxUnmarkedMultiJpFusedNodes &&
+       ((cnt == 2 && sz ≤ maxUnmarkedTwoCallJpNodes) ||
+        (3 ≤ cnt && cnt ≤ 4 && sz ≤ maxUnmarkedFewCallJpNodes) ||
+        (5 ≤ cnt && cnt ≤ 8 && sz ≤ maxUnmarkedTinyMultiJpNodes))))
 
 /-- Build the table of small non-recursive functions eligible for pre-peephole inlining
 (excluding self-recursive functions and functions larger than their size limit). Single-call

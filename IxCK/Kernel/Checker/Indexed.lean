@@ -333,18 +333,18 @@ def fastOpsSilent (fuel : Nat) (preAnnotated : Bool) : CheckerOps md (SilentM md
     | .ok false => k none
     | .error () => k none
 
-/-- Constant-fuel (`2^40 ≥ 2^39`) first-order `CoreFast` + `LevelFast` `CheckerOps`
-over `SilentM md`. Embeds literal `1099511627776` (`fastCheckFuel`) directly in each
+/-- Constant-fuel (`fastCheckFuel`) first-order `CoreFast` + `LevelFast` `CheckerOps`
+over `SilentM md`. Passes symbolic `fastCheckFuel` directly in each
 operation instead of capturing a dynamic `fuel` parameter inside closure fields, so
-Certified Fuel Erasure (`exact2Pow39 = true`) erases `fuel` cleanly across
+Certified Fuel Erasure erases `fuel` cleanly across
 `TrieCheck`/`Indexed`/`CoreFast`/`LevelFast`. -/
 def fastOpsSilentConst (preAnnotated : Bool) : CheckerOps md (SilentM md) where
-  annotate env d e := annotateFast 1099511627776 (mkTrieOfEnv env) 0 preAnnotated d e
-  inferType env d e := inferFast 1099511627776 (mkTrieOfEnv env) 0 d e
-  isDefEq env d a b := isDefEqFast 1099511627776 (mkTrieOfEnv env) 0 d a b
-  ensureSort env d e := ensureSortFast 1099511627776 (mkTrieOfEnv env) 0 d e
-  whnf env d e := whnfFast 1099511627776 (mkTrieOfEnv env) 0 d e
-  leqLevel l r := liftOptSilent (Level.leqPure 1099511627776 l r)
+  annotate env d e := annotateFast fastCheckFuel (mkTrieOfEnv env) 0 preAnnotated d e
+  inferType env d e := inferFast fastCheckFuel (mkTrieOfEnv env) 0 d e
+  isDefEq env d a b := isDefEqFast fastCheckFuel (mkTrieOfEnv env) 0 d a b
+  ensureSort env d e := ensureSortFast fastCheckFuel (mkTrieOfEnv env) 0 d e
+  whnf env d e := whnfFast fastCheckFuel (mkTrieOfEnv env) 0 d e
+  leqLevel l r := liftOptSilent (Level.leqPure fastCheckFuel l r)
   orElse act k :=
     match act with
     | .ok true => .ok ()

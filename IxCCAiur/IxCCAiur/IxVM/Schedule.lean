@@ -43,6 +43,8 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.IxonWire.wExprDepthFuel
   IxCCAiur.IxVM.ClaimVerify.claimKernelFuel
   IxCCAiur.IxVM.ClaimVerify.claimWalkFuel
+  Ix.Kernel.fastCheckFuel
+  Ix.Kernel.fastLevelFuel
   IxCCAiur.IxVM.Wire.quadVal
   IxCCAiur.IxVM.Wire.quadVal4
   IxCCAiur.IxVM.Wire.quadVal16
@@ -466,6 +468,11 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.seedMutsStoredCircuit
   IxCCAiur.IxVM.ClaimVerify.seedStoredCircuit
   IxCCAiur.IxVM.ClaimVerify.seedsStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedCtorsStored
+  IxCCAiur.IxVM.ClaimVerify.seedMutsStored
+  IxCCAiur.IxVM.ClaimVerify.seedsStored
+  IxCCAiur.IxVM.ClaimVerify.checkNatOpStoredOkFinalFO
+  IxCCAiur.IxVM.ClaimVerify.checkAllNatOpsStoredOkFO
   IxCCAiur.IxVM.ClaimVerify.nonInertBindingAddrs
   IxCCAiur.IxVM.ClaimVerify.listTakeConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseConstInfo
@@ -958,6 +965,8 @@ attribute [circuit_group "ixvm_trie"]
   IxCCAiur.IxVM.IxonWire.addrDigestLookupAux
   IxCCAiur.IxVM.IxonWire.addrDigestInsert
   IxCCAiur.IxVM.IxonWire.addrDigestInsertAux
+  IxCCAiur.IxVM.blobTrieOfList
+  IxCCAiur.IxVM.addrNatTrieOfList
 
 attribute [circuit_group "ixvm_skip"]
   IxCCAiur.IxVM.IxonWire.skipTagN0ListCountAux
@@ -1045,6 +1054,19 @@ attribute [circuit_group "ixvm_atree"]
   IxCCAiur.IxVM.ClaimVerify.parseATreeBodyCircuit
   IxCCAiur.IxVM.ClaimVerify.loadAssumptionTreeCircuit
   IxCCAiur.IxVM.ClaimVerify.verifyContainsCircuit
+  IxCCAiur.IxVM.Store.readAuth
+  IxCCAiur.IxVM.blake3PureBytes
+  IxCCAiur.IxVM.parseATreeBodyPure
+  IxCCAiur.IxVM.loadAssumptionTreeStore
+  IxCCAiur.IxVM.axiomsTreeOkStore
+  IxCCAiur.IxVM.checkTrailingEvalRootStore
+  IxCCAiur.IxVM.verifyContainsStore
+  IxCCAiur.IxVM.verifyRevealStore
+  IxCCAiur.IxVM.verifyBindingStore
+  IxCCAiur.IxVM.verifyCheckStore
+  IxCCAiur.IxVM.verifyCheckEnvStore
+  IxCCAiur.IxVM.verifyEvalStore
+  IxCCAiur.IxVM.verifyClaimStore
 
 attribute [circuit_group "ixvm_reveal_parse"]
   IxCCAiur.IxVM.ClaimVerify.parseRevealInfo
@@ -1093,6 +1115,7 @@ attribute [circuit_group "ixvm_roles"]
   IxCCAiur.IxVM.IxonWire.checkEvEntriesValid
   IxCCAiur.IxVM.IxonWire.checkBindingsHaveEv
   IxCCAiur.IxVM.ClaimVerify.loadRoleTableCircuit
+  IxCCAiur.IxVM.loadRoleTableStore
   IxCCAiur.IxVM.ClaimVerify.roleEqnsSpec?
   IxCCAiur.IxVM.ClaimVerify.checkRoleEquationsPure
   IxCCAiur.IxVM.ClaimVerify.checkRoleEquationsStrictFO
@@ -1111,6 +1134,12 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.ClaimVerify.loadBlobsCircuit
   IxCCAiur.IxVM.ClaimVerify.loadEvProofsCircuit
   IxCCAiur.IxVM.ClaimVerify.loadOneEvConstCircuit
+  IxCCAiur.IxVM.collectStoreFuel
+  IxCCAiur.IxVM.collectOwnedNodeStore
+  IxCCAiur.IxVM.loadBlobsStore
+  IxCCAiur.IxVM.loadOneEvConstStore
+  IxCCAiur.IxVM.loadEvProofsStore
+  IxCCAiur.IxVM.constHintTagStore
   IxCCAiur.IxVM.ClaimVerify.resolveEvItemsCircuit
   IxCCAiur.IxVM.ClaimVerify.resolveEvEntriesCircuit
   IxCCAiur.IxVM.ClaimVerify.buildDeclsFromLoadedCircuit
@@ -1183,6 +1212,8 @@ attribute [circuit_group "ixvm_hot_conv_root"]
 
 attribute [circuit_group "ixvm_modeled"]
   IxCCAiur.IxVM.ClaimVerify.loadModelAdviceCircuit
+  IxCCAiur.IxVM.loadModelAdviceStore
+  IxCCAiur.IxVM.noRoleBoundInModelKeys
   IxCCAiur.IxVM.ClaimVerify.blockIsModeledCircuit
   IxCCAiur.IxVM.ClaimVerify.parseModelPayloadHead
   IxCCAiur.IxVM.ClaimVerify.parseModelPayloadTail
@@ -1330,6 +1361,11 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.seedMutsStoredCircuit
   IxCCAiur.IxVM.ClaimVerify.seedStoredCircuit
   IxCCAiur.IxVM.ClaimVerify.seedsStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedCtorsStored
+  IxCCAiur.IxVM.ClaimVerify.seedMutsStored
+  IxCCAiur.IxVM.ClaimVerify.seedsStored
+  IxCCAiur.IxVM.ClaimVerify.checkNatOpStoredOkFinalFO
+  IxCCAiur.IxVM.ClaimVerify.checkAllNatOpsStoredOkFO
   IxCCAiur.IxVM.ClaimVerify.nonInertBindingAddrs
   IxCCAiur.IxVM.ClaimVerify.listTakeConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseConstInfo
@@ -1346,6 +1382,25 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.runInterleavedCircuit
   IxCCAiur.IxVM.ClaimVerify.runInterleavedCircuitWith
   IxCCAiur.IxVM.ClaimVerify.runInterleavedWith
+  IxCCAiur.IxVM.collectAssumedNodeStore
+  IxCCAiur.IxVM.loadBlockCachedStore
+  IxCCAiur.IxVM.finishAssumedRefsStore
+  IxCCAiur.IxVM.preloadIndRefsStore
+  IxCCAiur.IxVM.collectOwnedSetEnvStoreFuel
+  IxCCAiur.IxVM.loadConstForWitStore
+  IxCCAiur.IxVM.preloadBlockRefsStore
+  IxCCAiur.IxVM.blockIsModeledWithPreloadStore
+  IxCCAiur.IxVM.checkProjTargetAssumedModeledStore
+  IxCCAiur.IxVM.scanMutsDefnProjMajorsStore
+  IxCCAiur.IxVM.findAssumedModeledMajorsStore
+  IxCCAiur.IxVM.walkModelDepPathAuxStore
+  IxCCAiur.IxVM.walkModelDepPathStore
+  IxCCAiur.IxVM.recMatchesBlockStore
+  IxCCAiur.IxVM.verifyOneModelWitnessStore
+  IxCCAiur.IxVM.verifyModelWitnessesStore
+  IxCCAiur.IxVM.verifyPromotedBlockStore
+  IxCCAiur.IxVM.verifyPromotedBlocksStore
+  IxCCAiur.IxVM.promoteAssumedModeledLoopStore
 
 attribute [circuit_group "ixvm_hot_keytrie_find"]
   Ix.Kernel.KeyTrie.find?

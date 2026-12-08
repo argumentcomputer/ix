@@ -219,7 +219,7 @@ def checkInlineFuseDriverExceptDynamic {F : Type} [Field F] [DecidableEq F]
   checkNoDollarMaps sPruned &&
   checkLibNoProgCallsExcept skip sPruned &&
   checkEmittedHelpersSelfContained sPruned fns &&
-  checkInlineFuseSideCond enums fnsCoreAug &&
+  checkInlineFuseSideCondExt extraTrivial enums fnsCoreAug &&
   checkHelpersSelfContained fnsCoreAug &&
   checkCoreClosed fns fnsCore &&
   checkCoreOptAgrees fns fnsCore fnsCoreAug &&
@@ -389,14 +389,14 @@ theorem evalExprN_transfer_typed_N_gen
       rw [List.getElem_zip] at hpi; rw [← hpi]
       have hget := (List.forall₂_iff_get.mp hvals).2 i (by simp at hi1; omega) (by simp at hi1; omega)
       simpa [List.get_eq_getElem] using hget
-  | _, _, _, _, _, _, r, .builtin items, henv, ev => by
+  | _, _, _, _, _, _, r, .builtin (op := op) items, henv, ev => by
     simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     rw [map_qualifyExprF] at ev ⊢
     cases ev with
     | builtin xs ha =>
       obtain ⟨xs2, _⟩ := evalArgsN_transfer_typed_N_gen haux hcall items henv xs
       refine ⟨.builtin xs2 ha, ?_⟩
-      unfold ValOk; cases r <;> simp
+      cases op <;> (unfold builtinResultTy ValOk; cases r <;> simp)
   | _, _, _, _, _, _, _, .store hx, henv, ev => by
     simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with
@@ -681,7 +681,7 @@ private theorem unpack_checkInlineFuseDriverExceptDynamic {skip : List String}
     checkNoDollarMaps sPruned = true ∧
     checkLibNoProgCallsExcept skip sPruned = true ∧
     checkEmittedHelpersSelfContained sPruned fns = true ∧
-    checkInlineFuseSideCond enums fnsCoreAug = true ∧
+    checkInlineFuseSideCondExt extraTrivial enums fnsCoreAug = true ∧
     checkHelpersSelfContained fnsCoreAug = true ∧
     checkCoreClosed fns fnsCore = true ∧
     checkCoreOptAgrees fns fnsCore fnsCoreAug = true ∧
@@ -727,10 +727,10 @@ private theorem isVerbatimUnderOptimize_find {fns : List Fn} {f : Fn}
 through `optimizeFns_backward_N` on `coreFnsAug fns` back into `wOrigFull` at depth
 `inlineFuseDepthBound u32D d`. -/
 private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic.Source F}
-    {enums : List Aiur.Generic.EnumDecl} {fns : List Fn} {u32D d : Nat}
+    {enums : List Aiur.Generic.EnumDecl} {extra : ExtraSigs} {fns : List Fn} {u32D d : Nat}
     (hnd : (fns.map (·.name)).Nodup)
     (hlib : checkLibNoProgCallsExcept skip sPruned = true)
-    (hCoreSide : checkInlineFuseSideCond enums (coreFnsAug fns) = true)
+    (hCoreSide : checkInlineFuseSideCondExt extra enums (coreFnsAug fns) = true)
     (hCoreHelp : checkHelpersSelfContained (coreFnsAug fns) = true)
     (hCoreClosed : checkCoreClosed fns (coreFns fns) = true)
     (hCoreAgrees : checkCoreOptAgrees fns (coreFns fns) (coreFnsAug fns) = true)
@@ -749,7 +749,7 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
   let wOptCore := overlayWorld wBase (optimizeFns (coreFnsAug fns))
   let wOrigCore := unfusedWorldExcept skip sPruned.world (coreFnsAug fns)
   let wOrigFull := unfusedWorldExcept skip sPruned.world fns
-  have hokCore := checkInlineFuseSideCond_sound hCoreSide
+  have hokCore := checkInlineFuseSideCondExt_sound hCoreSide
   unfold checkCoreOptAgrees at hCoreAgrees
   dsimp only at hCoreAgrees
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hCoreAgrees
@@ -811,8 +811,9 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
           · cases hp
   -- Step 2: Apply `InlineFuseDriverBridge.optimizeFns_backward_N` on `coreFnsAug fns`
   have hfCoreAug : f ∈ coreFnsAug fns := List.mem_append_left _ hfCore
-  have hsigCore : fnSigsOf (coreFnsAug fns) (qualified f.name) = some (f.params.map Prod.snd, f.result) := by
-    unfold fnSigsOf
+  have hsigCore : fnSigsOfExt enums extra (coreFnsAug fns) (qualified f.name) =
+      some (f.params.map Prod.snd, f.result) := by
+    unfold fnSigsOfExt
     rw [find?_qualified_eq_find?_name, find?_name_eq_of_nodup hokCore.nodup hfCoreAug]
   obtain ⟨evOrigCore, hokRes⟩ := optimizeFns_backward_N
     (wOpt := wOptCore) (wOrig := wOrigCore)
@@ -2892,7 +2893,10 @@ private theorem witnessSourceGoldilocks_checkDriver :
   have h5 : checkProgNonGeneric witnessSourceGoldilocks = true := by decide +kernel
   have h6 : checkNoDollarMaps witnessSourceGoldilocks = true := by decide +kernel
   have h7 : checkLibNoProgCallsExcept witnessSkip witnessSourceGoldilocks = true := by decide +kernel
-  have h8 : checkInlineFuseSideCond [] (coreFnsAug witnessOrigFns) = true := by
+  have h8 : checkInlineFuseSideCondExt
+      ((fnSigsOfSource witnessSourceGoldilocks).filter fun e =>
+        !witnessSkip.contains e.1 && isValOkTrivial [] e.2.2)
+      [] (coreFnsAug witnessOrigFns) = true := by
     rw [witness_coreAug_eq]; decide +kernel
   simp only [h1, h2, h3, h4, h5, h6, h7, h8, Bool.and_true]
 

@@ -4152,9 +4152,9 @@ def wExprToKernelExprTreeFuel
     | .letTail _ _ => none
     | .share idx => idxExprLookup shareTree idx
 
-/-- Syntactic depth fuel (`2^61`, matching `--preset ixvm`'s `fuelEraseMin = 2^61`) for
-`WExpr → Expr` conversion (enables exact `FuelErase` at `minFuel = 2^61`). -/
-def wExprDepthFuel : Nat := 2305843009213693952
+/-- Syntactic depth fuel (`2^62 - 1`, matching `--preset ixvm`'s `fuelEraseMin = 2^62 - 1`) for
+`WExpr → Expr` conversion (enables exact `FuelErase` at `minFuel = 2^62 - 1`). -/
+def wExprDepthFuel : Nat := 4611686018427387903
 
 /-- Convert `c.sharing` ONCE bottom-up in forward index order `0, 1, ..., S-1` into an
 `IdxExprTree` (preserving DAG sharing and matching `IxCK/Kernel/Ixon/Reader.lean:724`:

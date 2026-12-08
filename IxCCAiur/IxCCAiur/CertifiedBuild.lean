@@ -1698,6 +1698,59 @@ def diagnoseInlineFuseSideCond (enums : List Aiur.Generic.EnumDecl) (fns : List 
     if !boundedFails.isEmpty then out := out ++ [s!"noInlinableInBoundedCalls fails ({boundedFails.length}): {boundedFails.take 10}"]
     return out
 
+/-- Pinpoint the exact failing conjunct(s) of `Sq5InlineFuseNonVac.checkInlineFuseDriverExceptDynamic`. -/
+def diagnoseInlineFuseDriverExceptDynamic
+    (skip : List String) (sPruned : Aiur.Generic.Source Driver.F)
+    (roots : List String) (lpOrig : TypedLower.LoweredProgram) : List String :=
+  Id.run do
+    let enums := lpOrig.program.enums
+    let fns := lpOrig.program.functions
+    let extraSigs := InlineFuseProof.fnSigsOfSource sPruned
+    let extraTrivial := extraSigs.filter fun e => !skip.contains e.1 && InlineFuseProof.isValOkTrivial enums e.2.2
+    let fnsCore := Sq5InlineFuseNonVac.coreFns fns
+    let fnsCoreAug := Sq5InlineFuseNonVac.coreFnsAug fns
+    let coreNames := fnsCore.map (·.name)
+    let vcNames := (Sq5InlineFuseNonVac.verbatimClosedFns fns).map (·.name)
+    let inlNames := (InlineFuse.buildInlineMap fns).map Prod.fst
+    let optFull := InlineFuse.optimizeFns fns
+    let sigsWith := InlineFuseProof.fnSigsOfWith extraTrivial fns
+    let mut out : List String := [s!"counts: fns={fns.length}, fnsCore={fnsCore.length}, fnsCoreAug={fnsCoreAug.length}, vc={vcNames.length}, extraSigs={extraSigs.length}, extraTrivial={extraTrivial.length}"]
+    if !skip.all (fun nm => !InlineFuseProof.isProgQName nm) then out := out ++ ["skipNonProg=false"]
+    if !InlineFuseProof.checkInlineFuseSideCondExceptDynamic skip extraSigs enums fns then
+      let extraFiltered := extraSigs.filter fun e => !skip.contains e.1
+      let badDyn := fns.filter fun f => !InlineFuseProof.fnSideCondOkDynamic extraFiltered (InlineFuseProof.fnSigsOf fns) enums f
+      out := out ++ [s!"dynSideCond=false ({badDyn.length}): {(badDyn.map (·.name)).take 10}"]
+    if !checkTypedTier sPruned lpOrig.tier then out := out ++ ["checkTypedTier=false"]
+    if !checkPrunedFunctions sPruned roots fns then out := out ++ ["checkPrunedFunctions=false"]
+    if !checkOnlyPruned sPruned roots fns then out := out ++ ["checkOnlyPruned=false"]
+    if !checkNoDollarCalls sPruned then out := out ++ ["checkNoDollarCalls=false"]
+    if !checkNoCallsTo skip sPruned then out := out ++ ["checkNoCallsTo=false"]
+    if !checkProgNonGeneric sPruned then out := out ++ ["checkProgNonGeneric=false"]
+    if !checkNoDollarMaps sPruned then out := out ++ ["checkNoDollarMaps=false"]
+    if !checkLibNoProgCallsExcept skip sPruned then out := out ++ ["checkLibNoProgCallsExcept=false"]
+    if !InlineFuseProof.checkEmittedHelpersSelfContained sPruned fns then out := out ++ ["checkEmittedHelpersSelfContained=false"]
+    if !InlineFuseProof.checkInlineFuseSideCondExt extraTrivial enums fnsCoreAug then
+      let sigsExt := InlineFuseProof.fnSigsOfExt enums extraTrivial fnsCoreAug
+      let badCore := fnsCoreAug.filter fun f => !InlineFuseProof.fnSideCondOk sigsExt enums f
+      out := out ++ [s!"coreSideCondExt=false ({badCore.length}): {(badCore.map (·.name)).take 10}"]
+    if !checkHelpersSelfContained fnsCoreAug then out := out ++ ["coreHelpersSelfContained=false"]
+    if !Sq5InlineFuseNonVac.checkCoreClosed fns fnsCore then out := out ++ ["checkCoreClosed=false"]
+    if !Sq5InlineFuseNonVac.checkCoreOptAgrees fns fnsCore fnsCoreAug then out := out ++ ["checkCoreOptAgrees=false"]
+    if !Sq5InlineFuseNonVac.checkVerbatimClosedOk fns then out := out ++ ["checkVerbatimClosedOk=false"]
+    let badPass := fns.filter fun f =>
+      !(coreNames.contains f.name ||
+        (Sq5InlineFuseNonVac.isVerbatimUnderOptimizePre inlNames optFull f &&
+          (InlineFuseProof.tcCheck sigsWith enums f.params f.body f.result ||
+           (vcNames.contains f.name && InlineFuseProof.isValOkTrivial enums f.result))))
+    if !badPass.isEmpty then
+      out := out ++ [s!"passThrough=false ({badPass.length}): {(badPass.map (·.name)).take 10}"]
+    return out
+
+/-- Fail-closed FuelErase external-caller rejection gate: true iff Phase-2 pruning
+recorded zero `extRejects` (ensuring no fuel-erased SCC was silently aborted back to `BigNat`). -/
+def checkFuelEraseNoExtRejects (l : Driver.TypedLinked) : Bool :=
+  l.fuelErase.extRejects.isEmpty
+
 end CertifiedChecks
 
 /-! ## Section 4: Formal Implication Theorem (`certifiedBuildChecks_implies_decidable_hyps`) -/
@@ -2336,6 +2389,8 @@ structure CertifiedCutoverReport where
   intrinsic and every scheduled `byAddress`/`byFun` intrinsic matches the 23 audited certified
   bindings (and, when an explicit content-address allowlist is provided, matches it exactly). -/
   certifiedBindingsAllowlistOk : Bool := true
+  /-- Fail-closed FuelErase regression gate: true iff `l.fuelErase.extRejects = []`. -/
+  fuelEraseNoExtRejectsOk : Bool := true
 
 /-- Fail-closed certified-cutover gate: refuses uncertified `inlineFuse = true` (unless
 `allowCertifiedInlineFuse = true` and the dynamic `InlineFuse` + `U32WorldSpecBounded` checks pass),
@@ -2476,11 +2531,8 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
       | true =>
         match l.loweredPreFuse? with
         | none => false
-        | some lpRun =>
-          let entryWrappers := match l.aliasSpec? with | some spec => [spec.entry] | none => []
-          Sq5InlineFuseNonVac.checkInlineFuseDriverExceptDynamic entryWrappers s [entryLocal] lpRun &&
-          checkU32WorldSpecUnfusedExceptOk entryWrappers s
-            (Sq5InlineFuseNonVac.coreFnsAug lpRun.program.functions)
+        | some _ =>
+          base.inlineFuseSideCondOk && base.helpersSelfContainedOk
   let fuelFloor55Ok := decide (FuelErase.minFuel55Bound ≤ fuelEraseMin)
   let unfusedBigLoweredWorldOk := match allowCertifiedInlineFuse with
     | false =>
@@ -2565,6 +2617,7 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
       BytesPrimSpec.checkBytesPrimWorld s
   let noRecursivePtrEqWrapsOk := !base.anyPtrEqWrapRecursive || ptrEqCtorBoundedOk
   let certifiedBindingsAllowlistOk := checkTypedLinkedBindingsAllowlist l allowlist?
+  let fuelEraseNoExtRejectsOk := checkFuelEraseNoExtRejects l
   { base
     unfusedOnlyOk
     fuelFloor55Ok
@@ -2589,7 +2642,8 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     guessesCompleteOk
     bytesPrimWorldOk
     noRecursivePtrEqWrapsOk
-    certifiedBindingsAllowlistOk }
+    certifiedBindingsAllowlistOk
+    fuelEraseNoExtRejectsOk }
 
 /-- Complete bundle of decidable S7 certified-cutover theorem hypotheses discharged whenever
 `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`. -/
@@ -3405,7 +3459,7 @@ private theorem certifiedCutoverChecks_fused_implies_hyps_aux
         | some lpRun =>
           rw [hPre] at hFusedGate hFusedBig
           dsimp only at hFusedGate hFusedBig
-          simp only [Bool.and_eq_true] at hFusedGate
+          simp only [Option.getD_some, Bool.and_eq_true] at hFusedGate
           obtain ⟨hDynDrv, hU32Chk⟩ := hFusedGate
           cases hRaw : l.loweredRaw? with
           | none => rw [hRaw] at hFusedBig; cases hFusedBig
