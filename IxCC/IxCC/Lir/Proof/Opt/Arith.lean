@@ -4761,4 +4761,71 @@ theorem ovfFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : L
           omega
         · cases h
 
+/-! ## Bitwise-mask and addition/subtraction unsigned bounds (`and_ult_trans`, `ultAddBound`, `ultSubBound`) -/
+
+theorem and_toNat_le_left (a b : Word) : (a &&& b).toNat ≤ a.toNat := by
+  rw [UInt64.toNat_and]
+  exact Nat.and_le_left
+
+theorem and_toNat_le_right (a b : Word) : (a &&& b).toNat ≤ b.toNat := by
+  rw [UInt64.toNat_and]
+  exact Nat.and_le_right
+
+theorem and_ult_trans_right {a m hi : Word} (h : m.toNat < hi.toNat) :
+    (a &&& m).toNat < hi.toNat :=
+  Nat.lt_of_le_of_lt (and_toNat_le_right a m) h
+
+theorem and_ult_trans_left {m b hi : Word} (h : m.toNat < hi.toNat) :
+    (m &&& b).toNat < hi.toNat :=
+  Nat.lt_of_le_of_lt (and_toNat_le_left m b) h
+
+theorem and_shr1_ult_trans_right {a m hi : Word} (h : (m >>> (1 : Word)).toNat < hi.toNat) :
+    ((a &&& m) >>> (1 : Word)).toNat < hi.toNat := by
+  rw [toNat_shr_word (by decide), show (1 : Word).toNat = 1 from rfl] at h ⊢
+  exact Nat.lt_of_le_of_lt (Nat.div_le_div_right (and_toNat_le_right a m)) h
+
+theorem and_shr1_ult_trans_left {m b hi : Word} (h : (m >>> (1 : Word)).toNat < hi.toNat) :
+    ((m &&& b) >>> (1 : Word)).toNat < hi.toNat := by
+  rw [toNat_shr_word (by decide), show (1 : Word).toNat = 1 from rfl] at h ⊢
+  exact Nat.lt_of_le_of_lt (Nat.div_le_div_right (and_toNat_le_left m b)) h
+
+/-- `ultAddBound`: `a + b ≤ hi ∧ b > 0 ∧ noWrap (a ≤ a + b)` implies `a < hi`. -/
+theorem ultAddBound_word {a b hi : Word}
+    (hpos : 0 < b.toNat) (hnowrap : a.toNat ≤ (a + b).toNat) (hle : (a + b).toNat ≤ hi.toNat) :
+    a.toNat < hi.toNat := by
+  have ha : a.toNat < 2 ^ 64 := a.toNat_lt_size
+  have hb : b.toNat < 2 ^ 64 := b.toNat_lt_size
+  rw [UInt64.toNat_add] at hnowrap hle
+  by_cases hlt : a.toNat + b.toNat < 2 ^ 64
+  · rw [Nat.mod_eq_of_lt hlt] at hle
+    omega
+  · have hmod : (a.toNat + b.toNat) % 2 ^ 64 = a.toNat + b.toNat - 2 ^ 64 := by
+      have : a.toNat + b.toNat < 2 ^ 64 + 2 ^ 64 := by omega
+      rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+    rw [hmod] at hnowrap
+    omega
+
+/-- `ultAddBound` with small operands (`< 2^58`, automatically no-wrap). -/
+theorem ultAddBound_small {a b hi : Word}
+    (hpos : 0 < b.toNat) (ha : a.toNat < 2 ^ 58) (hb : b.toNat < 2 ^ 58)
+    (hle : (a + b).toNat ≤ hi.toNat) :
+    a.toNat < hi.toNat := by
+  have hlt : a.toNat + b.toNat < 2 ^ 64 := by omega
+  rw [UInt64.toNat_add, Nat.mod_eq_of_lt hlt] at hle
+  omega
+
+/-- `ultSubBound`: `b ≤ a ∧ 0 < b ∧ a ≤ hi` implies `(a - b) < hi` (for decrementing / fuel loops). -/
+theorem ultSubBound_word {a b hi : Word}
+    (hpos : 0 < b.toNat) (hleba : b.toNat ≤ a.toNat) (hle : a.toNat ≤ hi.toNat) :
+    (a - b).toNat < hi.toNat := by
+  rw [UInt64.toNat_sub_of_le a b (UInt64.le_iff_toNat_le.mpr hleba)]
+  omega
+
+/-- `ultSubBound` with strict upper bound: `b ≤ a ∧ a < hi` implies `(a - b) < hi`. -/
+theorem ultSubBound_lt_word {a b hi : Word}
+    (hleba : b.toNat ≤ a.toNat) (hlt : a.toNat < hi.toNat) :
+    (a - b).toNat < hi.toNat := by
+  rw [UInt64.toNat_sub_of_le a b (UInt64.le_iff_toNat_le.mpr hleba)]
+  omega
+
 end IxCC.Lir.Opt

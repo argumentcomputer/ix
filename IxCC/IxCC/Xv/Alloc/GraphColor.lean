@@ -233,6 +233,40 @@ private def ircChance (rng : UInt64) (p : Nat) : Bool × UInt64 :=
     let t := rng + 0x9e3779b97f4a7c15
     ((mix64 t).toNat % 100 < p, t)
 
+/-- Low legacy GPR color preference order (x86-64 encodings `0..7`, requiring no
+REX.R/REX.B prefix): caller-saved `rax, rcx, rdx, rsi, rdi` (`0..4`), then low
+callee-saved `rbx` (`9`) and `rbp` (`13`, when `allowRbp`), followed by extended
+caller-saved `r8..r11` (`5..8`) and extended callee-saved `r14, r13, r12`
+(`12, 11, 10`, placing `r12`/`r13` last to avoid extra SIB/disp8 base bytes). -/
+private def lowGprColorOrder (numColors : Nat) : List Nat :=
+  let order :=
+    if numColors ≥ 14 then
+      [0, 1, 2, 3, 4, 9, 13, 5, 6, 7, 8, 12, 11, 10]
+    else
+      [0, 1, 2, 3, 4, 9, 5, 6, 7, 8, 12, 11, 10]
+  order.filter (· < numColors)
+
+private def colorPrefRank (numColors c : Nat) : Nat :=
+  match (lowGprColorOrder numColors).idxOf? c with
+  | some r => r
+  | none => numColors + c
+
+/-- Low-GPR-biased materialization order matching `lowGprColorOrder`. -/
+private def lowGprBaseOrder (allowRbp : Bool) : List X86.GPR :=
+  if allowRbp then
+    [.rax, .rcx, .rdx, .rsi, .rdi, .rbx, .rbp, .r8, .r9, .r10, .r11, .r14, .r13, .r12]
+  else
+    [.rax, .rcx, .rdx, .rsi, .rdi, .rbx, .r8, .r9, .r10, .r11, .r14, .r13, .r12]
+
+/-- Low-GPR-biased cross-call preference order: low callee-saved (`rbx`, `rbp`) before
+extended callee-saved (`r14, r13, r12`), then RC-wrapper-saved (`r8, r9, r10`),
+then remaining low caller-saved (`rcx, rdx, rsi, rdi, rax`), then `r11`. -/
+private def lowGprCrossCallOrder (allowRbp : Bool) : List X86.GPR :=
+  if allowRbp then
+    [.rbx, .rbp, .r14, .r13, .r12, .r8, .r9, .r10, .rcx, .rdx, .rsi, .rdi, .rax, .r11]
+  else
+    [.rbx, .r14, .r13, .r12, .r8, .r9, .r10, .rcx, .rdx, .rsi, .rdi, .rax, .r11]
+
 /-- Run George-Appel IRC and spill-slot coloring on `g`.
 When `effWeightOpt` is provided, `SelectSpill` uses those refined spill weights
 (e.g. rematerialization-adjusted weights from `analyzeRemat`). -/
@@ -410,7 +444,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
     if s.status[u]!.isActive then
       s := { s with status := s.status.set! u .stacked, selectStack := s.selectStack.push u }
 
-  -- Color preference order: caller-saved (including RC-saved) first, then callee-saved.
+  -- Color preference order: low legacy GPRs (no REX.R/REX.B prefix) before extended `r8..r14`.
   let prefOrder : List Nat :=
     if chaos.shuffle then
       ((List.range numColors).toArray.qsort fun a b =>
@@ -418,7 +452,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
         let hb := mix64 (rng0 + UInt64.ofNat b)
         ha < hb || (ha == hb && a < b)).toList
     else
-      List.range numColors
+      lowGprColorOrder numColors
 
   -- Under chaos with `regLimit < numColors`, restrict preferred colors to stress spilling.
   let effLimit := chaos.effectiveLimit numColors
@@ -450,7 +484,9 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
         let other := if a == u then b else a
         if let some c := color[other]! then
           if (used &&& colorBit c) == 0 && (!chaos.enabled || (limitMask &&& colorBit c) != 0) then
-            if biased.isNone || m.weight > bestBiasW then
+            if biased.isNone || m.weight > bestBiasW ||
+                (m.weight == bestBiasW && !chaos.shuffle &&
+                  colorPrefRank numColors c < colorPrefRank numColors (biased.getD c)) then
               biased := some c
               bestBiasW := m.weight
 
@@ -731,7 +767,7 @@ private def orderFor (acrossCall : Bool) (v : Option VReg := none) : M (List X86
         o.filter csRegs.contains ++
           o.filter rcSavedRegs.contains ++
           o.filter (fun r => !csRegs.contains r && !rcSavedRegs.contains r)
-      else crossCallOrderFor cfg.env.allowRbp
+      else lowGprCrossCallOrder cfg.env.allowRbp
     let cm ← match v with
       | some u => clobMaskOf u
       | none => pure 0
@@ -1428,7 +1464,7 @@ def runWithOptions (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {})
   let col := colorGraph g chaos rng0 effWeights
   let split : SplitPlan :=
     if enableSplit then buildSplitPlan env f g col.color remat chaos else {}
-  let baseOrder := defaultOrderFor env.allowRbp
+  let baseOrder := lowGprBaseOrder env.allowRbp
   let order := if chaos.shuffle then
       (baseOrder.zipIdx.toArray.qsort fun (a, i) (b, j) =>
         let ha := mix64 (rng0 + UInt64.ofNat (gprIndex a))

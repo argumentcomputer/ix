@@ -68,7 +68,11 @@ theorem checkSharing_sound {p q : Program} {map : Array Nat}
           | none => simp [hdst] at hi'
           | some dst =>
               simp only [hdst, Bool.and_eq_true, decide_eq_true_eq, BlockSharing.blockMatches, beq_iff_eq] at hi'
-              exact ⟨src, j, dst, rfl, rfl, hi'.1, hdst, hi'.2.1, hi'.2.2⟩
+              have hins : dst.instructions = src.instructions.map (remapInstr map) := by
+                apply Array.ext'
+                rw [Array.toList_map]
+                exact hi'.2.1
+              exact ⟨src, j, dst, rfl, rfl, hi'.1, hdst, hins, hi'.2.2⟩
 
 variable {p q : Program} {map : Array Nat}
 

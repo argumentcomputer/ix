@@ -1718,8 +1718,318 @@ def markOobArmsCold (F : Func) : Func :=
           let blk := F.blocks[b]!
           if coldMarks.contains b then { blk with cold := true } else blk }
 
-/-- Combined mask-narrowing + GVN + DSE + DCE + `mulAddCarry64` fusion + non-loop cold-OOB
-marking + unreachable-block pruning pass on one function.
+/-! ## Validated little-endian byte load/store widening (`widenMemOpsFunc`) -/
+
+private structure WideLoadTree where
+  epoch : Nat
+  base : Option Base
+  index : Option (VReg × X86.Scale)
+  baseDisp : Int
+  mask : Nat
+  deriving BEq, Repr
+
+private def resolveWideAddr (addrDef : Src.NatMap Addr) (m : Addr) : Addr :=
+  match m.base, m.index with
+  | some (.v r), none =>
+      match addrDef.get? r with
+      | some m0 =>
+          let d' := m0.disp + m.disp
+          if fitsI32 d' then { m0 with disp := d' } else m
+      | none => m
+  | _, _ => m
+
+private def recordAddrDef (addrDef : Src.NatMap Addr) : Stmt → Src.NatMap Addr
+  | .assign r (.addr m) =>
+      let m' := resolveWideAddr addrDef m
+      if fitsI32 m'.disp then addrDef.insert r m' else addrDef
+  | .assign r (.bin .add .w64 (.v p) (.imm k))
+  | .assign r (.bin .add .w64 (.imm k) (.v p)) =>
+      match immAsSmallInt? k with
+      | some ki =>
+          let m' := resolveWideAddr addrDef { base := some (.v p), index := none, disp := ki }
+          if fitsI32 m'.disp then addrDef.insert r m' else addrDef
+      | none => addrDef
+  | .assign r (.bin .sub .w64 (.v p) (.imm k)) =>
+      match immAsSmallInt? (0 - k) with
+      | some ki =>
+          let m' := resolveWideAddr addrDef { base := some (.v p), index := none, disp := ki }
+          if fitsI32 m'.disp then addrDef.insert r m' else addrDef
+      | none => addrDef
+  | .assign r (.arg (.v p)) =>
+      match addrDef.get? p with
+      | some m0 => addrDef.insert r m0
+      | none => addrDef
+  | _ => addrDef
+
+/-- Widen little-endian byte-load-shift-or/add trees (`w8×2 → w16`, `w8×4 → w32`, `w8×8 → w64`)
+within one call-free straight-line segment, choosing maximal width per tree and never widening
+across an intervening store. Dead constituent byte loads/shifts are removed by `dceFunc`. -/
+private def widenLoadsSeg (initAddrDef : Src.NatMap Addr) (seg : List Stmt) :
+    List Stmt × Src.NatMap Addr :=
+  let (addrDef', _, _, cands, superseded) :=
+    seg.zipIdx.foldl
+      (init := (initAddrDef, (0 : Nat), (Src.NatMap.leaf : Src.NatMap WideLoadTree),
+        ([] : List (Nat × VReg × Width × Addr)), (.leaf : Src.NatSet)))
+      fun (ad, ep, trees, cands, sup) (st, idx) =>
+        let ad' := recordAddrDef ad st
+        match st with
+        | .store .. => (ad', ep + 1, trees, cands, sup)
+        | .assign r (.load .w8 .zero m) =>
+            let m' := resolveWideAddr ad' m
+            if fitsI32 m'.disp then
+              let t : WideLoadTree :=
+                { epoch := ep, base := m'.base, index := m'.index, baseDisp := m'.disp, mask := 1 }
+              (ad', ep, trees.insert r t, cands, sup)
+            else (ad', ep, trees, cands, sup)
+        | .assign r (.bin .and w (.v x) (.imm k))
+        | .assign r (.bin .and w (.imm k) (.v x)) =>
+            if (w == .w64 || w == .w32) && k == 0xff then
+              match trees.get? x with
+              | some t =>
+                  if t.epoch == ep && t.mask == 1 then (ad', ep, trees.insert r t, cands, sup)
+                  else (ad', ep, trees, cands, sup)
+              | none => (ad', ep, trees, cands, sup)
+            else (ad', ep, trees, cands, sup)
+        | .assign r (.bin .shl w (.v x) (.imm sh)) =>
+            if w == .w64 || w == .w32 then
+              let shN := (sh &&& Lir.shiftMask w).toNat
+              if shN % 8 == 0 then
+                let k := shN / 8
+                match trees.get? x with
+                | some t =>
+                    let bd := t.baseDisp - (k : Int)
+                    if t.epoch == ep && t.mask == 1 && k < w.bytes && fitsI32 bd then
+                      let t' : WideLoadTree := { t with baseDisp := bd, mask := 1 <<< k }
+                      (ad', ep, trees.insert r t', cands, sup)
+                    else (ad', ep, trees, cands, sup)
+                | none => (ad', ep, trees, cands, sup)
+              else (ad', ep, trees, cands, sup)
+            else (ad', ep, trees, cands, sup)
+        | .assign r (.bin o w (.v a) (.v b)) =>
+            if (o == .or || o == .add) && (w == .w64 || w == .w32) then
+              match trees.get? a, trees.get? b with
+              | some ta, some tb =>
+                  if ta.epoch == ep && tb.epoch == ep &&
+                     ta.base == tb.base && ta.index == tb.index && ta.baseDisp == tb.baseDisp &&
+                     (ta.mask &&& tb.mask) == 0 then
+                    let m := ta.mask ||| tb.mask
+                    let t' : WideLoadTree := { ta with mask := m }
+                    let trees' := trees.insert r t'
+                    let wideW? : Option Width :=
+                      if m == 0xff && w == .w64 then some .w64
+                      else if m == 0xf then some .w32
+                      else if m == 0x3 then some .w16
+                      else none
+                    let sup' := Src.NatSet.insert (Src.NatSet.insert sup a) b
+                    match wideW? with
+                    | some ww =>
+                        let addr : Addr := { base := ta.base, index := ta.index, disp := ta.baseDisp }
+                        (ad', ep, trees', (idx, r, ww, addr) :: cands, sup')
+                    | none => (ad', ep, trees', cands, sup')
+                  else (ad', ep, trees, cands, sup)
+              | _, _ => (ad', ep, trees, cands, sup)
+            else (ad', ep, trees, cands, sup)
+        | _ => (ad', ep, trees, cands, sup)
+  let active := cands.filter fun (_, r, _, _) => !superseded.contains r
+  if active.isEmpty then (seg, addrDef')
+  else
+    let replMap : Src.NatMap (VReg × Width × Addr) :=
+      active.foldl (init := .leaf) fun m (idx, r, w, a) => m.insert idx (r, w, a)
+    let seg' := seg.zipIdx.map fun (st, idx) =>
+      match replMap.get? idx with
+      | some (r, w, a) => .assign r (.load w .zero a)
+      | none => st
+    (seg', addrDef')
+
+private structure ByteStoreInfo where
+  stmtIdx : Nat
+  base : Option Base
+  index : Option (VReg × X86.Scale)
+  disp : Int
+  val : Arg
+  deriving Repr
+
+/-- Match a window of `n` consecutive `.store .w8` entries against a single LE wide store of width
+`w` (`w.bytes = n`) with either a shared source register `v` (via `valOrigin`) or immediate bytes. -/
+private def matchStoreWindow (valOrigin : Src.NatMap (VReg × Nat)) (w : Width)
+    (win : List ByteStoreInfo) : Option (Addr × Arg) :=
+  match win with
+  | [] => none
+  | first :: rest =>
+      let n := w.bytes
+      if win.length != n then none
+      else if !(rest.all fun s => s.base == first.base && s.index == first.index) then none
+      else
+        let minDisp := win.foldl (init := first.disp) fun acc s => if s.disp < acc then s.disp else acc
+        if !fitsI32 minDisp then none
+        else
+          -- Verify exact permutation of offsets `0 .. n - 1`
+          let offMask : Option Nat := win.foldl (init := some 0) fun acc s =>
+            match acc with
+            | none => none
+            | some m =>
+                let diff := s.disp - minDisp
+                if 0 ≤ diff && diff < (n : Int) then
+                  let k := diff.toNat
+                  if (m &&& (1 <<< k)) == 0 then some (m ||| (1 <<< k)) else none
+                else none
+          if offMask != some ((1 <<< n) - 1) then none
+          else
+            let wideAddr : Addr := { base := first.base, index := first.index, disp := minDisp }
+            -- Case 1: all immediates
+            if win.all (fun s => match s.val with | .imm _ => true | _ => false) then
+              let packed : Word := win.foldl (init := 0) fun acc s =>
+                match s.val with
+                | .imm b =>
+                    let k := (s.disp - minDisp).toNat
+                    acc ||| ((b &&& 0xff) <<< UInt64.ofNat (8 * k))
+                | _ => acc
+              some (wideAddr, .imm packed)
+            else
+              -- Case 2: shared source register `v` (discovered from any lane `k ≥ 1`, or lane `0`)
+              let candV? : Option VReg :=
+                win.findSome? fun s =>
+                  let k := (s.disp - minDisp).toNat
+                  match s.val with
+                  | .v r =>
+                      if k > 0 then
+                        match valOrigin.get? r with
+                        | some (v, k') => if k' == k then some v else none
+                        | none => none
+                      else none
+                  | _ => none
+              match candV? with
+              | none => none
+              | some v =>
+                  let allMatch := win.all fun s =>
+                    let k := (s.disp - minDisp).toNat
+                    match s.val with
+                    | .v r =>
+                        if k == 0 then
+                          r == v ||
+                          match valOrigin.get? r with
+                          | some (v', k') => v' == v && k' == 0
+                          | none => false
+                        else
+                          match valOrigin.get? r with
+                          | some (v', k') => v' == v && k' == k
+                          | none => false
+                    | _ => false
+                  if allMatch then some (wideAddr, .v v) else none
+
+/-- Widen consecutive LE `.store .w8` sequences (`w8×8 → w64`, `w8×4 → w32`, `w8×2 → w16`)
+within one call-free straight-line segment, allowing pure non-memory `.assign` statements between
+byte stores and never crossing a `.load` or non-byte `.store`. -/
+private def widenStoresSeg (initAddrDef : Src.NatMap Addr) (seg : List Stmt) : List Stmt :=
+  -- Collect `valOrigin` and `addrDef`, and split into load-free runs of `.store .w8` indices.
+  let (_, valOrigin, runsRev, curRun) :=
+    seg.zipIdx.foldl
+      (init := (initAddrDef, (Src.NatMap.leaf : Src.NatMap (VReg × Nat)),
+        ([] : List (List ByteStoreInfo)), ([] : List ByteStoreInfo)))
+      fun (ad, vo, runs, cur) (st, idx) =>
+        let ad' := recordAddrDef ad st
+        match st with
+        | .assign _ (.load ..) =>
+            let runs' := if cur.length ≥ 2 then cur.reverse :: runs else runs
+            (ad', vo, runs', [])
+        | .assign r (.bin .shr w (.v v) (.imm sh)) =>
+            let vo' :=
+              if w == .w64 || w == .w32 then
+                let shN := (sh &&& Lir.shiftMask w).toNat
+                if shN % 8 == 0 && shN / 8 < w.bytes then vo.insert r (v, shN / 8) else vo
+              else vo
+            (ad', vo', runs, cur)
+        | .assign r (.bin .and w (.v x) (.imm k))
+        | .assign r (.bin .and w (.imm k) (.v x)) =>
+            let vo' :=
+              if (w == .w64 || w == .w32) && k == 0xff then
+                match vo.get? x with
+                | some vk => vo.insert r vk
+                | none => vo.insert r (x, 0)
+              else if w == .w64 && (k == 0xffffffff || k == 0xffff) then
+                match vo.get? x with
+                | some (v, 0) => vo.insert r (v, 0)
+                | none => vo.insert r (x, 0)
+                | _ => vo
+              else vo
+            (ad', vo', runs, cur)
+        | .assign r (.arg (.v x)) =>
+            let vo' := match vo.get? x with
+              | some vk => vo.insert r vk
+              | none => vo.insert r (x, 0)
+            (ad', vo', runs, cur)
+        | .store .w8 m val =>
+            let m' := resolveWideAddr ad' m
+            if fitsI32 m'.disp then
+              let info : ByteStoreInfo :=
+                { stmtIdx := idx, base := m'.base, index := m'.index, disp := m'.disp, val := val }
+              (ad', vo, runs, info :: cur)
+            else
+              let runs' := if cur.length ≥ 2 then cur.reverse :: runs else runs
+              (ad', vo, runs', [])
+        | .store .. =>
+            let runs' := if cur.length ≥ 2 then cur.reverse :: runs else runs
+            (ad', vo, runs', [])
+        | _ => (ad', vo, runs, cur)
+  let runs := (if curRun.length ≥ 2 then curRun.reverse :: runsRev else runsRev).reverse
+  if runs.isEmpty then seg
+  else
+    let rec scanRun : Nat → List ByteStoreInfo → Src.NatSet → Src.NatMap Stmt →
+        Src.NatSet × Src.NatMap Stmt
+      | 0, _, del, rep => (del, rep)
+      | _, [], del, rep => (del, rep)
+      | fuel + 1, xs, del, rep =>
+          let tryW (w : Width) : Option (List ByteStoreInfo × Addr × Arg) :=
+            let n := w.bytes
+            if xs.length < n then none
+            else match matchStoreWindow valOrigin w (xs.take n) with
+            | some (addr, val) => some (xs.take n, addr, val)
+            | none => none
+          match (tryW .w64).orElse (fun _ => (tryW .w32).orElse (fun _ => tryW .w16)) with
+          | some (win, addr, val) =>
+              let w : Width := if win.length == 8 then .w64 else if win.length == 4 then .w32 else .w16
+              match win.reverse with
+              | last :: earlier =>
+                  let del' := earlier.foldl (fun s info => Src.NatSet.insert s info.stmtIdx) del
+                  let rep' := rep.insert last.stmtIdx (.store w addr val)
+                  scanRun fuel (xs.drop win.length) del' rep'
+              | [] => (del, rep)
+          | none =>
+              match xs with
+              | _ :: rest => scanRun fuel rest del rep
+              | [] => (del, rep)
+    let (delSet, repMap) := runs.foldl (init := ((.leaf : Src.NatSet), (Src.NatMap.leaf : Src.NatMap Stmt)))
+      fun (del, rep) run => scanRun (run.length + 1) run del rep
+    if delSet == .leaf && repMap == .leaf then seg
+    else
+      seg.zipIdx.filterMap fun (st, idx) =>
+        if delSet.contains idx then none
+        else match repMap.get? idx with
+        | some st' => some st'
+        | none => some st
+
+/-- Widen little-endian byte loads and byte stores across every call-free segment of `F`. -/
+def widenMemOpsFunc (F : Func) : Func :=
+  let widenBlock (blk : Block) : Block :=
+    let rec go (ad : Src.NatMap Addr) (curRev : List Stmt) (accRev : List Stmt) :
+        List Stmt → List Stmt
+      | [] =>
+          let seg := curRev.reverse
+          let (segL, _) := widenLoadsSeg ad seg
+          let segS := widenStoresSeg ad segL
+          (segS.reverse ++ accRev).reverse
+      | (.call rs fn args) :: rest =>
+          let seg := curRev.reverse
+          let (segL, ad') := widenLoadsSeg ad seg
+          let segS := widenStoresSeg ad segL
+          go ad' [] (.call rs fn args :: (segS.reverse ++ accRev)) rest
+      | st :: rest =>
+          go ad (st :: curRev) accRev rest
+    { blk with body := (go .leaf [] [] blk.body.toList).toArray }
+  { F with blocks := F.blocks.map widenBlock }
+
+/-- Combined mask-narrowing + GVN + DSE + LE load/store widening + DCE + `mulAddCarry64` fusion +
+non-loop cold-OOB marking + unreachable-block pruning pass on one function.
 Repeats `gvnPassFunc + pruneUnreachable` up to 3 times whenever dead arms were pruned, so newly
 exposed single-predecessor blocks immediately receive full fact/copy/memory forwarding. -/
 def gvnFunc (F : Func) : Func :=
@@ -1731,7 +2041,7 @@ def gvnFunc (F : Func) : Func :=
         let g2 := pruneUnreachable g1
         if g2.blocks.size < cur.blocks.size then gvnIter fuel g2 else g2
   let F2 := gvnIter 3 F0
-  let F3 := dseFunc F2
+  let F3 := widenMemOpsFunc (dseFunc F2)
   let F4 := dceFunc F3
   markOobArmsCold (fuseMulAddCarryFunc F4)
 

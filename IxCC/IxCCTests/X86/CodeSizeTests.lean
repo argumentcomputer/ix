@@ -281,53 +281,73 @@ private def multiFnProg : LProgram :=
       sharedReturnFn 4 3,
       helperAdd3]
 
--- Helper: run `shareProgramChecked` + `Backend.finish` and verify block/byte savings + 3-level parity
+-- Helper: compare pre-sharing `Backend.lay` baseline against live `Backend.emit`
+-- (which runs certified `BlockSharing` automatically inside `Backend.finish`) and
+-- verify block/byte reduction, `checkSharing` certificate, fixpoint idempotence, and 3-level parity.
 private def verifySharedBackend (p : LProgram) (reps : FunId → Option (List ArgRep))
     (argReps : List ArgRep) (inputs : List (List X86.Word)) : Bool :=
-  match Backend.emit p { provenance := testProv, reps, env := envRbp } with
-  | .error _ => false
-  | .ok art =>
-      match shareProgramChecked art.program with
-      | none => false
-      | some (sharedProg, map) =>
-          let sharedExports := remapExports map art.exports
-          match Backend.finish p.main art.stacked sharedProg sharedExports testProv with
-          | .error _ => false
-          | .ok sharedArt =>
-              checkSharing art.program sharedProg map &&
-              sharedProg.blocks.size < art.program.blocks.size &&
-              sharedArt.encoded.text.size < art.encoded.text.size &&
+  let cfg : Backend.Config := { provenance := testProv, reps, env := envRbp }
+  match Backend.lay p cfg, Backend.emit p cfg with
+  | .ok (_, laidProg, _), .ok art =>
+      match laidProg.checkK with
+      | .error _ => false
+      | .ok checked0 =>
+          let unsharedPlan := X86.Layout.planForProgramK laidProg cfg.layoutOpts
+          match X86.StreamCompact.encodeKWith checked0 unsharedPlan,
+                shareProgramChecked laidProg,
+                shareProgramChecked art.program with
+          | .ok unsharedStream, some (_, map), some (fixProg, _) =>
+              checkSharing laidProg art.program map &&
+              art.program.blocks.size < laidProg.blocks.size &&
+              art.encoded.text.size < unsharedStream.output.text.size &&
+              fixProg.blocks.size == art.program.blocks.size &&
               inputs.all fun args =>
-                match runOne p art argReps envRbp 400 0 defaultBudget args (fuel := 20000),
-                      runOne p sharedArt argReps envRbp 400 0 defaultBudget args (fuel := 20000) with
-                | .ok r1, .ok r2 => r1.exit.isSome && r1.exit == r2.exit
-                | _, _ => false
+                match runOne p art argReps envRbp 400 0 defaultBudget args (fuel := 20000) with
+                | .ok r => r.exit.isSome
+                | .error _ => false
+          | _, _, _ => false
+  | _, _ => false
 
 #guard verifySharedBackend multiFnProg word1Reps [.word] [[0], [1], [2], [3], [10]]
 
--- Verify combined reduction: measure unshared vs shared `.text` bytes on `multiFnProg`
+-- Verify combined reduction: measure unshared `Backend.lay` vs live `Backend.emit` `.text` bytes on `multiFnProg`
 private def multiFnSavings : Option (Nat × Nat × Nat × Nat) :=
-  match Backend.emit multiFnProg { provenance := testProv, reps := word1Reps, env := envRbp } with
-  | .error _ => none
-  | .ok art =>
-      match shareProgramChecked art.program with
-      | none => none
-      | some (sharedProg, map) =>
-          match Backend.finish multiFnProg.main art.stacked sharedProg (remapExports map art.exports) testProv with
+  let cfg : Backend.Config := { provenance := testProv, reps := word1Reps, env := envRbp }
+  match Backend.lay multiFnProg cfg, Backend.emit multiFnProg cfg with
+  | .ok (_, laidProg, _), .ok art =>
+      match laidProg.checkK with
+      | .error _ => none
+      | .ok checked0 =>
+          let unsharedPlan := X86.Layout.planForProgramK laidProg cfg.layoutOpts
+          match X86.StreamCompact.encodeKWith checked0 unsharedPlan with
           | .error _ => none
-          | .ok sharedArt =>
-              some (art.program.blocks.size, sharedProg.blocks.size,
-                    art.encoded.text.size, sharedArt.encoded.text.size)
+          | .ok unsharedStream =>
+              some (laidProg.blocks.size, art.program.blocks.size,
+                    unsharedStream.output.text.size, art.encoded.text.size)
+  | _, _ => none
 
--- Strictly fewer blocks AND strictly fewer `.text` bytes after `BlockSharing`
+-- Strictly fewer blocks AND strictly fewer `.text` bytes automatically from `Backend.emit`
 #guard match multiFnSavings with
   | some (bBefore, bAfter, szBefore, szAfter) =>
       bAfter < bBefore && szAfter < szBefore && (szBefore - szAfter) ≥ 20
   | none => false
 
--- Verify combined `push`/`pop` + `BlockSharing` savings vs legacy `mov [rsp+o], r` baseline
--- In `multiFnProg`, 3 functions save 5 regs with 2 exits each (each exit saves 20B epilogue + 20B prologue = 60B/fn = 180B)
--- plus `main` saves 2 regs (13B*2 = 26B), plus `BlockSharing` deduplicates the shared epilogue/zero-return blocks!
+-- Multi-export program: two `.sysvExport` functions sharing identical tails verify remapped export symbols
+private def multiExportProg : LProgram :=
+  { funcs := #[
+      { sharedReturnFn 2 1 with conv := .sysvExport "t_exp_main" },
+      { sharedReturnFn 2 2 with conv := .sysvExport "t_exp_aux" },
+      helperAdd3]
+    main := 0 }
+
+#guard verifySharedBackend multiExportProg word1Reps [.word] [[0], [1], [2], [7]]
+#guard match Backend.emit multiExportProg { provenance := testProv, reps := word1Reps, env := envRbp } with
+  | .ok art =>
+      (ELF.symbol? art.object "t_exp_main").isSome &&
+      (ELF.symbol? art.object "t_exp_aux").isSome
+  | .error _ => false
+
+-- Verify `emittedTextSize` succeeds on `fiveSaveProg`
 #guard match emittedTextSize fiveSaveProg wordReps with
   | some sz => sz > 0
   | none => false

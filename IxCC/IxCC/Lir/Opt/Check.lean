@@ -178,18 +178,51 @@ def ultTrans (facts : List PFact) (lo hi : SymExpr) : Bool :=
     match asUltPair f with
     | some (x, m) =>
         (x == lo && (condFromFacts facts .ule .w64 m hi == some true || uleSubBound facts m hi 0)) ||
-        (m == hi && condFromFacts facts .ule .w64 lo x == some true)
+        (m == hi && condFromFacts facts .ule .w64 lo x == some true) ||
+        (match x with
+         | .bin .add .w64 a b =>
+             (a == lo || b == lo) &&
+             (m == hi || condFromFacts facts .ule .w64 m hi == some true) &&
+             (condFromFacts facts .uge .w64 x lo == some true ||
+              (condFromFacts facts .ult .w64 a (.imm (UInt64.ofNat (2 ^ 58))) == some true &&
+               condFromFacts facts .ult .w64 b (.imm (UInt64.ofNat (2 ^ 58))) == some true))
+         | _ => false)
     | none =>
         match asUlePair f with
         | some (x, m) =>
             (x == lo && condFromFacts facts .ult .w64 m hi == some true) ||
-            (m == hi && condFromFacts facts .ult .w64 lo x == some true)
+            (m == hi && condFromFacts facts .ult .w64 lo x == some true) ||
+            (match x with
+             | .bin .add .w64 a b =>
+                 let checkSummand (other : SymExpr) : Bool :=
+                   (m == hi || condFromFacts facts .ule .w64 m hi == some true) &&
+                   (condFromFacts facts .ugt .w64 other (.imm 0) == some true ||
+                    match other with | .imm k => k != 0 | _ => false) &&
+                   (condFromFacts facts .uge .w64 x lo == some true ||
+                    (condFromFacts facts .ult .w64 a (.imm (UInt64.ofNat (2 ^ 58))) == some true &&
+                     condFromFacts facts .ult .w64 b (.imm (UInt64.ofNat (2 ^ 58))) == some true))
+                 (a == lo && checkSummand b) || (b == lo && checkSummand a)
+             | _ => false)
         | none => false) ||
   (match splitAdd2 lo with
    | some (a, b, k) => ultOffsetCore facts lo a b k hi false
    | none => false) ||
   match lo with
+  | .bin .and .w64 x m =>
+      condFromFacts facts .ult .w64 m hi == some true ||
+      condFromFacts facts .ult .w64 x hi == some true
+  | .bin .sub .w64 a b =>
+      condFromFacts facts .ule .w64 b a == some true &&
+      (condFromFacts facts .ult .w64 a hi == some true ||
+       ((condFromFacts facts .ugt .w64 b (.imm 0) == some true ||
+         match b with | .imm k => k != 0 | _ => false) &&
+        condFromFacts facts .ule .w64 a hi == some true))
   | .bin .shr .w64 x (.imm 1) =>
+      (match x with
+       | .bin .and .w64 a m =>
+           condFromFacts facts .ult .w64 (mkBin .shr .w64 m (.imm 1)) hi == some true ||
+           condFromFacts facts .ult .w64 (mkBin .shr .w64 a (.imm 1)) hi == some true
+       | _ => false) ||
       (match splitAdd2 x with
        | some (a, b, k) => ultOffsetCore facts x a b k hi true
        | none => false) ||
@@ -210,6 +243,9 @@ def ultTrans (facts : List PFact) (lo hi : SymExpr) : Bool :=
       let neg := 2 ^ 64 - kw.toNat
       (1 ≤ neg && neg ≤ 4 &&
        (let rx := rangeOf facts x; rx.lo ≤ rx.hi && neg ≤ rx.lo) &&
+       condFromFacts facts .ule .w64 x hi == some true) ||
+      (1 ≤ neg && neg < 2 ^ 31 &&
+       condFromFacts facts .uge .w64 x (.imm (UInt64.ofNat neg)) == some true &&
        condFromFacts facts .ule .w64 x hi == some true) ||
       (kw.toNat ≤ 8 &&
        facts.any fun f =>
@@ -266,10 +302,73 @@ def condFromFactsEx (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) 
         | .ule, _ => if ultTransFacts facts b' a' then some false else none
         | _, _ => none
 
-/-- Extended equivalence check: `exprEquivFacts` plus eliding redundant low-width masks
-`x & w.mask == x` whenever `x ≤ w.mask` holds under `condFromFactsEx`. -/
+/-- Structural equivalence closure extending `exprEquiv` with little-endian byte-load widening
+leaves (`isWideLoadMatch snap w base e1`). -/
+def exprEquivWide : SymExpr → SymExpr → Bool
+  | e1, e2 =>
+      if exprEquiv e1 e2 then true
+      else match e2 with
+      | .load snap w .zero base =>
+          isWideLoadMatch snap w base e1 ||
+          (match e1 with
+           | .load s1 w1 .zero a1 => s1 == snap && w1 == w && exprEquivWide a1 base
+           | _ => false)
+      | .bin o2 w2 a2 b2 =>
+          match e1 with
+          | .bin o1 w1 a1 b1 =>
+              o1 == o2 && w1 == w2 && exprEquivWide a1 a2 && exprEquivWide b1 b2
+          | _ => false
+      | .select c2 w2 a2 b2 t2 f2 =>
+          match e1 with
+          | .select c1 w1 a1 b1 t1 f1 =>
+              c1 == c2 && w1 == w2 && exprEquivWide a1 a2 && exprEquivWide b1 b2 &&
+              exprEquivWide t1 t2 && exprEquivWide f1 f2
+          | _ => false
+      | .test c2 w2 a2 b2 =>
+          match e1 with
+          | .test c1 w1 a1 b1 =>
+              c1 == c2 && w1 == w2 && exprEquivWide a1 a2 && exprEquivWide b1 b2
+          | _ => false
+      | .bsr64 a2 => match e1 with | .bsr64 a1 => exprEquivWide a1 a2 | _ => false
+      | .mulHi a2 b2 =>
+          match e1 with
+          | .mulHi a1 b1 => exprEquivWide a1 a2 && exprEquivWide b1 b2
+          | _ => false
+      | .divQ a2 b2 c2 =>
+          match e1 with
+          | .divQ a1 b1 c1 => exprEquivWide a1 a2 && exprEquivWide b1 b2 && exprEquivWide c1 c2
+          | _ => false
+      | .divR a2 b2 c2 =>
+          match e1 with
+          | .divR a1 b1 c1 => exprEquivWide a1 a2 && exprEquivWide b1 b2 && exprEquivWide c1 c2
+          | _ => false
+      | .addCLo a2 b2 c2 =>
+          match e1 with
+          | .addCLo a1 b1 c1 => exprEquivWide a1 a2 && exprEquivWide b1 b2 && exprEquivWide c1 c2
+          | _ => false
+      | .addCHi a2 b2 c2 =>
+          match e1 with
+          | .addCHi a1 b1 c1 => exprEquivWide a1 a2 && exprEquivWide b1 b2 && exprEquivWide c1 c2
+          | _ => false
+      | .subBLo a2 b2 c2 =>
+          match e1 with
+          | .subBLo a1 b1 c1 => exprEquivWide a1 a2 && exprEquivWide b1 b2 && exprEquivWide c1 c2
+          | _ => false
+      | .subBHi a2 b2 c2 =>
+          match e1 with
+          | .subBHi a1 b1 c1 => exprEquivWide a1 a2 && exprEquivWide b1 b2 && exprEquivWide c1 c2
+          | _ => false
+      | .load s2 w2 ex2 a2 =>
+          match e1 with
+          | .load s1 w1 ex1 a1 => s1 == s2 && w1 == w2 && ex1 == ex2 && exprEquivWide a1 a2
+          | _ => false
+      | _ => false
+
+/-- Extended equivalence check: `exprEquivFacts` plus byte-load widening (`exprEquivWide`) and
+eliding redundant low-width masks `x & w.mask == x` whenever `x ≤ w.mask` holds under
+`condFromFactsEx`. -/
 def exprEquivFactsEx (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
-  if exprEquivFacts facts e1 e2 then true
+  if exprEquivFacts facts e1 e2 || exprEquivWide e1.norm e2.norm then true
   else
     let strip (e : SymExpr) : Option SymExpr :=
       match e.norm with
@@ -459,16 +558,19 @@ def memFactFromWrites (facts : List PFact) (w : Width) (a v : SymExpr) : List Me
 
 /-- Final-memory equivalence of two normalized write logs under dominating `facts`: entry by entry,
 the same width, fact-equivalent addresses (`exprEquivFacts`) and fact-equivalent stored values
-(`exprEquivFactsEx`, which also sees through a redundant low-width mask `x &&& 0xffffffff` when
-`x ≤ 0xffffffff` is implied). Extends `symMemEquiv` (plain `exprEquiv`) to stores whose value an
-optimizer simplified using a range fact. -/
+(`exprEquivFactsEx`), or coalescing `w.bytes` consecutive LE byte stores in `ws1` against a single
+wide store in `ws2` (`matchWideStoreBytes`). -/
 def writesEquivFacts (facts : List PFact) : List MemWrite → List MemWrite → Bool
   | [], [] => true
   | w1 :: r1, w2 :: r2 =>
-      w1.width == w2.width &&
-      exprEquivFacts facts w1.addr w2.addr &&
-      exprEquivFactsEx facts w1.val w2.val &&
-      writesEquivFacts facts r1 r2
+      if w1.width == w2.width &&
+         exprEquivFacts facts w1.addr w2.addr &&
+         exprEquivFactsEx facts w1.val w2.val then
+        writesEquivFacts facts r1 r2
+      else
+        match matchWideStoreBytes w2.width w2.addr w2.val (w1 :: r1) with
+        | some r1' => writesEquivFacts facts r1' r2
+        | none => false
   | _, _ => false
 
 /-- Verification plan for a whole program `p → q` (`none` means the function is identical). -/
@@ -511,7 +613,7 @@ def funcRegBound (F : Func) : VReg :=
     maxRegList acc2 blk.term.defs
 
 /-- Maximum `SymExpr` AST nodes kept un-interned in `SegState.srcEnv`/`tgtEnv`. -/
-def checkMaxSymSize : Nat := 48
+def checkMaxSymSize : Nat := 96
 
 /-! ## Segment symbolic state -/
 
@@ -754,19 +856,35 @@ def isSafeDivWide (st : SegState) (ehi ed : SymExpr) : Bool :=
    | _, _ => false) ||
   st.safeDivWides.any (fun (hi', d') => exprEquiv hi' ehi && exprEquiv d' ed)
 
-/-- Whether a target load at `(w, addr)` is guaranteed readable (executed by `F` in this segment). -/
+/-- Whether all `w.bytes` byte offsets `addr + 0, ..., addr + (w.bytes - 1)` are present as `.w8`
+entries in `safeList` (allowing widened loads/stores to inherit safety from constituent byte ops). -/
+def allByteOffsetsSafe (safeList : List (Width × SymExpr)) (facts : List PFact)
+    (w : Width) (addr : SymExpr) : Bool :=
+  w != .w8 &&
+  (List.range w.bytes).all fun k =>
+    let ak := mkAdd64 addr (.imm (UInt64.ofNat k))
+    safeList.any (fun (w', a') => w' == .w8 && exprEquiv a' ak) ||
+    (!facts.isEmpty &&
+      let akF := ak.normFacts facts
+      safeList.any (fun (w', a') => w' == .w8 && exprEquiv (a'.normFacts facts) akF))
+
+/-- Whether a target load at `(w, addr)` is guaranteed readable (executed by `F` in this segment,
+or all `w.bytes` constituent byte loads were executed by `F`). -/
 def isSafeLoad (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
   st.safeReads.any (fun (w', a') => w' == w && exprEquiv a' addr) ||
   (!st.facts.isEmpty &&
     let addrF := addr.normFacts st.facts
-    st.safeReads.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF))
+    st.safeReads.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF)) ||
+  allByteOffsetsSafe st.safeReads st.facts w addr
 
-/-- Whether a target store at `(w, addr)` is guaranteed writable (executed by `F` in this segment). -/
+/-- Whether a target store at `(w, addr)` is guaranteed writable (executed by `F` in this segment,
+or all `w.bytes` constituent byte stores were executed by `F`). -/
 def isSafeStore (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
   st.safeWrites.any (fun (w', a') => w' == w && exprEquiv a' addr) ||
   (!st.facts.isEmpty &&
     let addrF := addr.normFacts st.facts
-    st.safeWrites.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF))
+    st.safeWrites.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF)) ||
+  allByteOffsetsSafe st.safeWrites st.facts w addr
 
 /-- Symbolically step one non-call target statement, checking full safety.
 Returns `none` if any safety check fails. -/

@@ -133,10 +133,13 @@ theorem finish_stacked {main : Lir.FunId} {stacked : Xv.Stacking.Stacked} {progr
   simp only [bind, Except.bind, Except.mapError] at h
   cases hc : program.checkK with
   | error e => simp [hc] at h
-  | ok checked =>
+  | ok checked0 =>
     simp only [hc] at h
-    cases he : X86.StreamCompact.encodeKWith checked
-        (plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })) with
+    generalize hsh : Backend.shareChecked program checked0 exports
+      (plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })) = res at h
+    obtain ⟨program', checked, exports', plan, map?⟩ := res
+    dsimp only at h
+    cases he : X86.StreamCompact.encodeKWith checked plan with
     | error e => simp [he] at h
     | ok stream =>
       simp only [he] at h

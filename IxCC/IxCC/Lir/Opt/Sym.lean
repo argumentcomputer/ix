@@ -1597,15 +1597,79 @@ def SymMem.readAux (w : Width) (e : Ext) (ca : Option ConstAddr) :
       else
         .inr (wr :: rest)
 
+/-- Check whether byte store value `vByte` writes byte lane `k` (`0 ≤ k < 8`) of wide value
+`vWide` (matching `vByte.toUInt8 = (vWide >>> (8 * k)).toUInt8`). -/
+def byteValMatches (vByte vWide : SymExpr) (k : Nat) : Bool :=
+  let b := match vByte.norm with
+    | .bin .and .w64 x (.imm 0xff) => x
+    | .bin .and .w32 x (.imm 0xff) => x
+    | e => e
+  let vw := vWide.norm
+  match b, vw with
+  | .imm bc, .imm wc => bc.toUInt8 == (wc >>> UInt64.ofNat (8 * k)).toUInt8
+  | _, _ =>
+      if k == 0 then
+        exprEquiv b vw ||
+        match b with
+        | .bin .and .w64 x (.imm 0xffffffff) => exprEquiv x vw
+        | .bin .and .w64 x (.imm 0xffff) => exprEquiv x vw
+        | _ => false
+      else
+        match b with
+        | .bin .shr .w64 x (.imm sh) =>
+            (sh &&& 63).toNat == 8 * k && exprEquiv x vw
+        | .bin .shr .w32 x (.imm sh) =>
+            k < 4 && (sh &&& 31).toNat == 8 * k && exprEquiv x vw
+        | _ => false
+
+/-- Find an unclaimed byte lane `k < n` whose address and value match byte write `wr`. -/
+def findWideStoreLane (addrWide valWide : SymExpr) (n mask : Nat) (wr : MemWrite) :
+    Nat → Option Nat
+  | 0 => none
+  | j + 1 =>
+      let k := n - (j + 1)
+      if (mask &&& (1 <<< k)) == 0 &&
+         exprEquiv wr.addr (mkAdd64 addrWide (.imm (UInt64.ofNat k))) &&
+         byteValMatches wr.val valWide k then
+        some k
+      else findWideStoreLane addrWide valWide n mask wr j
+
+/-- Collect the bitmask of distinct LE byte lanes written by `pfx` for `(addrWide, valWide)`. -/
+def matchWideStoreGo (addrWide valWide : SymExpr) (n : Nat) (mask : Nat) :
+    List MemWrite → Option Nat
+  | [] => some mask
+  | wr :: rest =>
+      if wr.width != .w8 then none
+      else match findWideStoreLane addrWide valWide n mask wr n with
+      | some k => matchWideStoreGo addrWide valWide n (mask ||| (1 <<< k)) rest
+      | none => none
+
+/-- Match `w.bytes` consecutive newest `.w8` writes in `ws` (in any byte-lane permutation)
+covering every offset `0 .. w.bytes - 1` of a single wide store `(w, addrWide, valWide)`,
+returning the remaining write tail. -/
+def matchWideStoreBytes (w : Width) (addrWide valWide : SymExpr) (ws : List MemWrite) :
+    Option (List MemWrite) :=
+  if w == .w8 then none
+  else
+    let n := w.bytes
+    let pfx := ws.take n
+    if pfx.length != n then none
+    else match matchWideStoreGo addrWide valWide n 0 pfx with
+      | some m => if m == (1 <<< n) - 1 then some (ws.drop n) else none
+      | none => none
+
 /-- Check that two normalized write lists `ws1` and `ws2` produce identical byte memory
-(matching entry-by-entry with equivalent width, address, and value). -/
+(matching entry-by-entry with equivalent width, address, and value, or coalescing `w.bytes`
+consecutive LE byte writes in `ws1` against a single wide write in `ws2`). -/
 def writesEquiv : List MemWrite → List MemWrite → Bool
   | [], [] => true
   | w1 :: r1, w2 :: r2 =>
-      w1.width == w2.width &&
-      exprEquiv w1.addr w2.addr &&
-      exprEquiv w1.val w2.val &&
-      writesEquiv r1 r2
+      if w1.width == w2.width && exprEquiv w1.addr w2.addr && exprEquiv w1.val w2.val then
+        writesEquiv r1 r2
+      else
+        match matchWideStoreBytes w2.width w2.addr w2.val (w1 :: r1) with
+        | some r1' => writesEquiv r1' r2
+        | none => false
   | _, _ => false
 
 /-- Append-only snapshot table for a single straight-line segment. Entry `0` is always `[]`
@@ -1628,15 +1692,46 @@ def SnapTable.intern (st : SnapTable) (ws : List MemWrite) : Nat × SnapTable :=
   | some id => (id, st)
   | none => (st.size, st.push ws)
 
+/-- Extract a candidate wide value `vWide` from a normalized byte-store expression `(v >>> 8*k)`
+(with optional `& 0xff` mask). -/
+def extractWideVal? (wr : MemWrite) : Option SymExpr :=
+  let b := match wr.val with
+    | .bin .and .w64 x (.imm 0xff) => x
+    | .bin .and .w32 x (.imm 0xff) => x
+    | e => e
+  match b with
+  | .bin .shr .w64 x (.imm _) => some x
+  | .bin .shr .w32 x (.imm _) => some x
+  | _ => none
+
+/-- If `ws` starts with `w.bytes` consecutive LE `.w8` writes at `addr + 0 .. addr + (w.bytes - 1)`
+of a single wide value `vWide`, forward `forwardVal w .zero vWide` directly for a `.zero`-extended
+wide load. -/
+def forwardWideBytes (w : Width) (e : Ext) (addr : SymExpr) (ws : List MemWrite) : Option SymExpr :=
+  if w == .w8 || e != .zero then none
+  else
+    let pfx := ws.take w.bytes
+    if pfx.length != w.bytes then none
+    else match pfx.findSome? extractWideVal? with
+    | none => none
+    | some vWide =>
+        match matchWideStoreBytes w addr vWide ws with
+        | some _ => forwardVal w .zero vWide
+        | none => none
+
 /-- Evaluate a load `(w, e, addr, ca)` in segment memory `sm` against snapshot table `st`,
-performing store-to-load forwarding and load-CSE snapshot canonicalization. -/
+performing store-to-load forwarding (including coalesced byte-store forwarding) and load-CSE
+snapshot canonicalization. -/
 def SymMem.read (sm : SymMem) (st : SnapTable) (w : Width) (e : Ext) (addr : SymExpr)
     (ca : Option ConstAddr) : SymExpr × SnapTable :=
   match SymMem.readAux w e ca sm with
   | .inl v => (v, st)
   | .inr ws =>
-      let (id, st') := st.intern ws
-      (.load id w e addr.norm, st')
+      match forwardWideBytes w e addr.norm ws with
+      | some v => (v, st)
+      | none =>
+          let (id, st') := st.intern ws
+          (.load id w e addr.norm, st')
 
 /-- Check that two segment memory states produce identical final memory. -/
 def symMemEquiv (sm1 sm2 : SymMem) : Bool :=
@@ -1699,5 +1794,52 @@ def isSelfStore (facts : List PFact) (memEq0 : List MemFact) (sm : SymMem)
     | _ => false) ||
    memEq0.any (fun mf =>
      mf.width == w && exprEquivFacts facts mf.addr addr && exprEquivFacts facts mf.val val))
+
+/-- Strip an optional redundant `& 0xff` mask around a zero-extending byte load. -/
+def stripByteMask : SymExpr → SymExpr
+  | .bin .and .w64 x (.imm 0xff) => x
+  | .bin .and .w32 x (.imm 0xff) => x
+  | e => e
+
+/-- Match a single shifted LE byte load at lane `k < maxBytes` relative to `(snap, base)`. -/
+def matchWideLoadLane (snap : Nat) (base : SymExpr) (maxBytes : Nat) (e : SymExpr) : Option Nat :=
+  match e with
+  | .bin .shl w inner (.imm sh) =>
+      if !(w == .w64 || (w == .w32 && maxBytes ≤ 4)) then none
+      else
+        let shN := (sh &&& shiftMask w).toNat
+        if shN % 8 != 0 then none
+        else
+          let k := shN / 8
+          if !(k < maxBytes && k < w.bytes) then none
+          else match stripByteMask inner with
+          | .load s .w8 .zero a =>
+              if s == snap && exprEquiv a (mkAdd64 base (.imm (UInt64.ofNat k))) then some k
+              else none
+          | _ => none
+  | _ =>
+      match stripByteMask e with
+      | .load s .w8 .zero a =>
+          if s == snap && 0 < maxBytes && exprEquiv a base then some 0 else none
+      | _ => none
+
+/-- Recursively collect the bitmask of disjoint byte lanes (`0 .. maxBytes - 1`) combined by
+any tree of `.or`/`.add` over LE shifted byte loads from `(snap, base)`. -/
+def collectWideLoadMask (snap : Nat) (base : SymExpr) (maxBytes : Nat) : SymExpr → Option Nat
+  | .bin o w a b =>
+      if (o == .or || o == .add) && (w == .w64 || (w == .w32 && maxBytes ≤ 4)) then
+        match collectWideLoadMask snap base maxBytes a, collectWideLoadMask snap base maxBytes b with
+        | some m1, some m2 =>
+            if (m1 &&& m2) == 0 then some (m1 ||| m2) else none
+        | _, _ => none
+      else
+        (matchWideLoadLane snap base maxBytes (.bin o w a b)).map (1 <<< ·)
+  | e =>
+      (matchWideLoadLane snap base maxBytes e).map (1 <<< ·)
+
+/-- Check whether `e` is a byte-load-shift-or/add tree reconstructing the exact `w.bytes`
+little-endian bytes of `.load snap w .zero base` (`w ∈ {.w16, .w32, .w64}`). -/
+def isWideLoadMatch (snap : Nat) (w : Width) (base e : SymExpr) : Bool :=
+  w != .w8 && collectWideLoadMask snap base w.bytes e.norm == some ((1 <<< w.bytes) - 1)
 
 end IxCC.Lir.Opt

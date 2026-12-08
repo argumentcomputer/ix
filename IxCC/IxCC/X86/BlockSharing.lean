@@ -1,4 +1,5 @@
 import IxCC.X86.Basic
+import IxCC.Src.NatMap
 
 /-!
 # Certified Bottom-Up Block Sharing & Tail-Merging (`IxCC.X86.BlockSharing`)
@@ -77,7 +78,7 @@ def clearReachBlock (b : Block) : Block :=
 
 /-- Rewrite every call and terminator target in a block using `map`. -/
 def remapBlock (map : Array Nat) (b : Block) : Block :=
-  { instructions := b.instructions.map (remapInstr map)
+  { instructions := (b.instructions.toList.map (remapInstr map)).toArray
     terminator := remapTerm map b.terminator }
 
 /-- Restore `.fall` annotations on branches whose false target is the immediately
@@ -93,26 +94,42 @@ def markFallthrough (p : Program) : Program :=
 
 /-- Identity remapping `[0, 1, ..., n - 1]`. -/
 def idMap (n : Nat) : Array Nat :=
-  Array.ofFn (fun i : Fin n => i.val)
+  (List.range n).toArray
 
 /-- Compose two block remappings (`m₂ ∘ m₁`). -/
 def composeMap (m₁ m₂ : Array Nat) : Array Nat :=
-  m₁.map fun idx => m₂[idx]?.getD idx
+  (m₁.toList.map fun idx => m₂[idx]?.getD idx).toArray
+
+private def findBucket : List (Block × Nat) → Block → Option Nat
+  | [], _ => none
+  | (b, idx) :: rest, key =>
+      if b == key then some idx else findBucket rest key
+
+private def shareStepLoop (bs : List Block)
+    (seen : IxCC.Src.NatMap (List (Block × Nat)))
+    (uniqueRev : List Block) (uniqueCount : Nat) (mapRev : List Nat) :
+    List Block × List Nat :=
+  match bs with
+  | [] => (uniqueRev.reverse, mapRev.reverse)
+  | b :: rest =>
+      let key := clearReachBlock b
+      let h := (hash key).toNat % 4096
+      let bucket := (seen.get? h).getD []
+      match findBucket bucket key with
+      | some canonical =>
+          shareStepLoop rest seen uniqueRev uniqueCount (canonical :: mapRev)
+      | none =>
+          let seen' := IxCC.Src.NatMap.setF 13 seen h (some ((key, uniqueCount) :: bucket))
+          shareStepLoop rest seen' (key :: uniqueRev) (uniqueCount + 1) (uniqueCount :: mapRev)
 
 /-- Single bottom-up deduplication pass: collapses structurally identical blocks
 (ignoring encoding-only `Reach`) into their first occurrence, compacts block IDs,
-and rewrites all control-flow targets accordingly. -/
+and rewrites all control-flow targets accordingly. Uses only structural list
+recursion and a bounded-depth `Src.NatMap` bucket table (D17 kernel-evaluable). -/
 def shareStep (p : Program) : Program × Array Nat :=
-  let (_seen, unique, stepMap) :=
-    p.blocks.foldl (init := (({} : Std.HashMap Block Nat), (#[] : Array Block), (#[] : Array Nat)))
-      fun (seen, unique, stepMap) b =>
-        let key := clearReachBlock b
-        match seen[key]? with
-        | some canonical => (seen, unique, stepMap.push canonical)
-        | none =>
-            let idx := unique.size
-            (seen.insert key idx, unique.push key, stepMap.push idx)
-  let remapped := unique.map (remapBlock stepMap)
+  let (unique, stepMapList) := shareStepLoop p.blocks.toList .leaf [] 0 []
+  let stepMap := stepMapList.toArray
+  let remapped := (unique.map (remapBlock stepMap)).toArray
   ({ blocks := remapped, entry := remapBlockId stepMap p.entry }, stepMap)
 
 /-- Run up to `rounds` bottom-up sharing passes until fixpoint (cascading tail-merging
@@ -134,7 +151,7 @@ def shareProgram (p : Program) (rounds : Nat := 8) : Program × Array Nat :=
 
 /-- Check that `dst` is the exact `map`-remapped image of `src` modulo `Reach`. -/
 def blockMatches (map : Array Nat) (src dst : Block) : Bool :=
-  dst.instructions == src.instructions.map (remapInstr map) &&
+  dst.instructions.toList == src.instructions.toList.map (remapInstr map) &&
     clearReachTerm dst.terminator == remapTerm map src.terminator
 
 /-- **Trusted hash-free certificate checker** for block sharing / tail-merging:

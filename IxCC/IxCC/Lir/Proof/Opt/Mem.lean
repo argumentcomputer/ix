@@ -633,6 +633,358 @@ theorem SymMem.readAux_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem₀ 
         · simp only [hdisj, Bool.false_eq_true, ↓reduceIte]
           exact ⟨mr.write wr.width wva wvv, hm_orig, hld⟩
 
+theorem add_offset_ne_of_nat_ne {b : Word} {k1 k2 : Nat}
+    (hk1 : k1 < 2 ^ 64) (hk2 : k2 < 2 ^ 64) (hne : k1 ≠ k2) :
+    b + UInt64.ofNat k1 ≠ b + UInt64.ofNat k2 := by
+  intro heq
+  have hsub := congrArg (fun x => x - b) heq
+  have cancel : ∀ x : Word, b + x - b = x := fun x => by
+    apply UInt64.toNat_inj.mp
+    have hb : b.toNat < 2 ^ 64 := b.toNat_lt_size
+    have hx : x.toNat < 2 ^ 64 := x.toNat_lt_size
+    rw [UInt64.add_comm b x, UInt64.toNat_sub, UInt64.toNat_add, Nat.add_mod_mod]
+    have hsum : 2 ^ 64 - b.toNat + (x.toNat + b.toNat) = x.toNat + 2 ^ 64 := by omega
+    rw [hsum, Nat.add_mod_right, Nat.mod_eq_of_lt hx]
+  rw [cancel, cancel] at hsub
+  have hn := congrArg UInt64.toNat hsub
+  rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat', Nat.mod_eq_of_lt hk1, Nat.mod_eq_of_lt hk2] at hn
+  exact hne hn
+
+theorem applyWrites_append (ρ : Env) (ctx : Word) (snaps : MemSnaps) (mem₀ : X86.Memory)
+    (pfx tail : List MemWrite) :
+    applyWrites ρ ctx snaps mem₀ (pfx ++ tail) =
+      (applyWrites ρ ctx snaps mem₀ tail).bind (fun mTail => applyWrites ρ ctx snaps mTail pfx) := by
+  induction pfx with
+  | nil =>
+      simp only [List.nil_append, applyWrites]
+      cases applyWrites ρ ctx snaps mem₀ tail <;> rfl
+  | cons wr rest ih =>
+      simp only [List.cons_append, applyWrites, ih]
+      cases applyWrites ρ ctx snaps mem₀ tail <;> rfl
+
+theorem word_toUInt8_and_mask (v m : Word) (hm : m.toNat % 256 = 255) :
+    (v &&& m).toUInt8 = v.toUInt8 := by
+  apply UInt8.toBitVec_inj.mp
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [UInt64.toBitVec_toUInt8, UInt64.toBitVec_and, BitVec.getLsbD_setWidth,
+    BitVec.getLsbD_and, hi, decide_true, Bool.true_and]
+  have hmbit : m.toBitVec.getLsbD i = true := by
+    have htest : m.toNat.testBit i = true := by
+      have hmod : (m.toNat % 256).testBit i = m.toNat.testBit i := by
+        rw [show (256 : Nat) = 2 ^ 8 from rfl, Nat.testBit_mod_two_pow]
+        simp [hi]
+      rw [← hmod, hm, show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.testBit_two_pow_sub_one]
+      simpa using hi
+    exact htest
+  rw [hmbit, Bool.and_true]
+
+theorem byteValMatches_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {vByte vWide : SymExpr} {k : Nat} {vb vw : Word}
+    (hk : k < 8)
+    (hm : byteValMatches vByte vWide k = true)
+    (hb : vByte.eval ρ ctx snaps = some vb)
+    (hw : vWide.eval ρ ctx snaps = some vw) :
+    vb.toUInt8 = (vw >>> UInt64.ofNat (8 * k)).toUInt8 := by
+  have hbN := SymExpr.norm_sound hb
+  have hwN := SymExpr.norm_sound hw
+  have hstrip : ∃ vb', (match vByte.norm with
+      | .bin .and .w64 x (.imm 0xff) => x
+      | .bin .and .w32 x (.imm 0xff) => x
+      | e => e).eval ρ ctx snaps = some vb' ∧ vb'.toUInt8 = vb.toUInt8 := by
+    split
+    · rename_i x hne
+      rw [hne] at hbN
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at hbN
+      obtain ⟨vx, hx, _, rfl, rfl⟩ := hbN
+      exact ⟨vx, hx, (word_toUInt8_and_mask vx 0xff (by decide)).symm⟩
+    · rename_i x hne
+      rw [hne] at hbN
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.some.injEq, Lir.BinOp.eval] at hbN
+      obtain ⟨vx, hx, _, rfl, rfl⟩ := hbN
+      refine ⟨vx, hx, ?_⟩
+      apply UInt8.toBitVec_inj.mp
+      apply BitVec.eq_of_getLsbD_eq
+      intro i hi
+      simp only [UInt64.toBitVec_toUInt8, X86.Encode.truncate_bits, UInt64.toBitVec_and,
+        BitVec.getLsbD_setWidth, BitVec.getLsbD_and, hi, decide_true, Bool.true_and,
+        X86.Width.bits, show i < 32 by omega, show i < 64 by omega]
+      have hffbit : (0xff : Word).toBitVec.getLsbD i = true := by
+        change (255 : Nat).testBit i = true
+        rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.testBit_two_pow_sub_one]
+        simpa using hi
+      rw [hffbit, Bool.and_true]
+    · exact ⟨vb, hbN, rfl⟩
+  obtain ⟨vb', hvb', hvb'_eq⟩ := hstrip
+  rw [← hvb'_eq]
+  unfold byteValMatches at hm
+  dsimp only at hm
+  clear hvb'_eq hb hbN
+  split at hm
+  · rename_i bc wc heq_b heq_w
+    have hvb'' : (SymExpr.imm bc).eval ρ ctx snaps = some vb' := by rw [← heq_b]; exact hvb'
+    rw [heq_w] at hwN
+    simp only [SymExpr.eval, Option.some.injEq] at hvb'' hwN
+    subst hvb'' hwN
+    simpa using hm
+  · split at hm
+    · rename_i hk0
+      have hk0' : k = 0 := by simpa using hk0
+      subst hk0'
+      simp only [Bool.or_eq_true] at hm
+      rcases hm with heq | hmask
+      · have hv := exprEquiv_sound heq hvb' hwN
+        simp [hv]
+      · split at hmask
+        · rename_i x hbx
+          have hvb'' : (SymExpr.bin .and .w64 x (.imm 0xffffffff)).eval ρ ctx snaps = some vb' := by
+            rw [← hbx]; exact hvb'
+          simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+            Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at hvb''
+          obtain ⟨vx, hx, _, rfl, rfl⟩ := hvb''
+          have hv := exprEquiv_sound hmask hx hwN
+          subst hv
+          simpa using word_toUInt8_and_mask vx 0xffffffff (by decide)
+        · rename_i x hbx
+          have hvb'' : (SymExpr.bin .and .w64 x (.imm 0xffff)).eval ρ ctx snaps = some vb' := by
+            rw [← hbx]; exact hvb'
+          simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+            Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at hvb''
+          obtain ⟨vx, hx, _, rfl, rfl⟩ := hvb''
+          have hv := exprEquiv_sound hmask hx hwN
+          subst hv
+          simpa using word_toUInt8_and_mask vx 0xffff (by decide)
+        · cases hmask
+    · split at hm
+      · rename_i x sh hbx
+        have hvb'' : (SymExpr.bin .shr .w64 x (.imm sh)).eval ρ ctx snaps = some vb' := by
+          rw [← hbx]; exact hvb'
+        simp only [Bool.and_eq_true, beq_iff_eq] at hm
+        obtain ⟨hsh, heq⟩ := hm
+        simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+          Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at hvb''
+        obtain ⟨vx, hx, _, rfl, rfl⟩ := hvb''
+        have hv := exprEquiv_sound heq hx hwN
+        subst hv
+        have hshw : sh &&& 63 = UInt64.ofNat (8 * k) := by
+          apply UInt64.toNat_inj.mp
+          rw [hsh, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+        simp only [Lir.shiftMask, hshw]
+      · rename_i x sh hbx
+        have hvb'' : (SymExpr.bin .shr .w32 x (.imm sh)).eval ρ ctx snaps = some vb' := by
+          rw [← hbx]; exact hvb'
+        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
+        obtain ⟨⟨hk4, hsh⟩, heq⟩ := hm
+        simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+          Option.some.injEq, Lir.BinOp.eval] at hvb''
+        obtain ⟨vx, hx, _, rfl, rfl⟩ := hvb''
+        have hv := exprEquiv_sound heq hx hwN
+        subst hv
+        apply UInt8.toBitVec_inj.mp
+        apply BitVec.eq_of_getLsbD_eq
+        intro i hi
+        have hshw : (sh &&& 31).toNat = 8 * k := hsh
+        simp only [UInt64.toBitVec_toUInt8, X86.Encode.truncate_bits,
+          UInt64.toBitVec_shiftRight, BitVec.getLsbD_setWidth,
+          BitVec.ushiftRight_eq', BitVec.getLsbD_ushiftRight,
+          Lir.shiftMask, X86.Width.bits, hi, decide_true, Bool.true_and,
+          show i < 32 by omega, show i < 64 by omega]
+        have hmod1 : ((sh &&& 31).toBitVec % 64).toNat = 8 * k := by
+          rw [BitVec.toNat_umod]; change (sh &&& 31).toNat % 64 = 8 * k
+          rw [hshw, Nat.mod_eq_of_lt (by omega)]
+        have hmod2 : ((UInt64.ofNat (8 * k)).toBitVec % 64).toNat = 8 * k := by
+          rw [BitVec.toNat_umod]; change (UInt64.ofNat (8 * k)).toNat % 64 = 8 * k
+          rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega),
+            Nat.mod_eq_of_lt (by omega)]
+        rw [hmod1, hmod2]
+        simp [show 8 * k + i < 32 by omega, show 8 * k + i < 64 by omega]
+      · cases hm
+
+private theorem findWideStoreLane_sound {n mask : Nat} {addrWide valWide : SymExpr} {wr : MemWrite}
+    {j k : Nat} (hj : j ≤ n)
+    (hf : findWideStoreLane addrWide valWide n mask wr j = some k) :
+    k < n ∧ (mask &&& (1 <<< k)) = 0 ∧
+    exprEquiv wr.addr (mkAdd64 addrWide (.imm (UInt64.ofNat k))) = true ∧
+    byteValMatches wr.val valWide k = true := by
+  induction j with
+  | zero => simp [findWideStoreLane] at hf
+  | succ j ih =>
+      unfold findWideStoreLane at hf
+      dsimp only at hf
+      split at hf
+      · rename_i hcond
+        simp only [Option.some.injEq] at hf
+        subst hf
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        exact ⟨by omega, hcond.1.1, hcond.1.2, hcond.2⟩
+      · exact ih (by omega) hf
+
+private theorem matchWideStoreGo_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {addrWide valWide : SymExpr} {va vv : Word} {n : Nat}
+    (hn : n ≤ 8)
+    (hva : addrWide.eval ρ ctx snaps = some va)
+    (hvv : valWide.eval ρ ctx snaps = some vv) :
+    ∀ {pfx : List MemWrite} {mask fullMask : Nat} {mTail mOut : X86.Memory},
+      matchWideStoreGo addrWide valWide n mask pfx = some fullMask →
+      applyWrites ρ ctx snaps mTail pfx = some mOut →
+      (∀ i, mask.testBit i = true → fullMask.testBit i = true) ∧
+      mOut.readable = mTail.readable ∧ mOut.writable = mTail.writable ∧
+      (∀ x,
+        (∀ k < n, fullMask.testBit k = true → mask.testBit k = false →
+          x = va + UInt64.ofNat k → mOut.bytes x = (vv >>> UInt64.ofNat (8 * k)).toUInt8) ∧
+        ((∀ k < n, fullMask.testBit k = true → mask.testBit k = false →
+          x ≠ va + UInt64.ofNat k) → mOut.bytes x = mTail.bytes x))
+  | [], mask, fullMask, mTail, mOut, hgo, hap => by
+      simp only [matchWideStoreGo, Option.some.injEq] at hgo
+      simp only [applyWrites, Option.some.injEq] at hap
+      subst hgo hap
+      refine ⟨fun _ h => h, rfl, rfl, fun x => ⟨?_, fun _ => rfl⟩⟩
+      intro k _ ht hf; rw [ht] at hf; cases hf
+  | wr :: rest, mask, fullMask, mTail, mOut, hgo, hap => by
+      unfold matchWideStoreGo at hgo
+      split at hgo
+      · cases hgo
+      · rename_i hw8
+        have hw8' : wr.width = .w8 := by simpa using hw8
+        cases hfl : findWideStoreLane addrWide valWide n mask wr n with
+        | none => rw [hfl] at hgo; cases hgo
+        | some k =>
+            rw [hfl] at hgo
+            obtain ⟨hkn, hbit0, haddrEq, hvalEq⟩ := findWideStoreLane_sound (Nat.le_refl n) hfl
+            have hmask_k : mask.testBit k = false := by
+              have h := congrArg (fun z => z.testBit k) hbit0
+              simpa [Nat.testBit_and, Nat.testBit_shiftLeft] using h
+            simp only [applyWrites, Option.bind_eq_bind, Option.bind_eq_some_iff,
+              Option.some.injEq] at hap
+            obtain ⟨mRest, hmRest, wa, hwa, wv, hwv, rfl⟩ := hap
+            have hwa_eq : wa = va + UInt64.ofNat k :=
+              exprEquiv_sound haddrEq hwa (mkAdd64_sound hva (b := .imm (UInt64.ofNat k)) rfl)
+            have hwv_byte : wv.toUInt8 = (vv >>> UInt64.ofNat (8 * k)).toUInt8 :=
+              byteValMatches_sound (by omega) hvalEq hwv hvv
+            obtain ⟨hmono, hread, hwrite, hbytes⟩ :=
+              matchWideStoreGo_sound hn hva hvv hgo hmRest
+            have hfull_k : fullMask.testBit k = true := by
+              apply hmono
+              simp [Nat.testBit_or, Nat.testBit_shiftLeft]
+            refine ⟨?_, ?_, ?_, ?_⟩
+            · intro i hi
+              apply hmono
+              simp [Nat.testBit_or, hi]
+            · simp [X86.Memory.write, hread]
+            · simp [X86.Memory.write, hwrite]
+            · intro x
+              constructor
+              · intro j hjn hfj hmj hx
+                subst hx
+                by_cases hjk : j = k
+                · subst hjk
+                  rw [hw8', hwa_eq, X86.Memory.write]
+                  have h0 : (0 : Nat) < X86.Width.w8.bytes := by decide
+                  have hb := X86.Memory.writeLittle_bytes mRest (va + UInt64.ofNat j) wv
+                    (width_bytes_le_8 .w8) (offset := 0) h0
+                  change (mRest.writeLittle (va + UInt64.ofNat j) wv X86.Width.w8.bytes).bytes
+                    (va + UInt64.ofNat j + 0) = (wv >>> 0).toUInt8 at hb
+                  simp only [UInt64.add_zero, UInt64.shiftRight_zero] at hb
+                  rw [hb, hwv_byte]
+                · have hne : va + UInt64.ofNat j ≠ wa := by
+                    rw [hwa_eq]
+                    exact add_offset_ne_of_nat_ne (by omega) (by omega) hjk
+                  rw [hw8', X86.Memory.write, X86.Memory.writeLittle_bytes_outside _ _ _ _ _
+                    (fun o ho => by
+                      have ho0 : o = 0 := by simp [X86.Width.bytes] at ho; omega
+                      subst ho0; simpa using hne)]
+                  have hmj' : (mask ||| (1 <<< k)).testBit j = false := by
+                    simp only [Nat.testBit_or, hmj, Bool.false_or, Nat.testBit_shiftLeft]
+                    have hlt_or_gt : j < k ∨ k < j := by omega
+                    rcases hlt_or_gt with hlt | hgt
+                    · simp [show ¬(k ≤ j) by omega]
+                    · simp only [show k ≤ j by omega, decide_true, Bool.true_and]
+                      cases hq : j - k with
+                      | zero => omega
+                      | succ d => simp [Nat.testBit_succ]
+                  exact (hbytes (va + UInt64.ofNat j)).1 j hjn hfj hmj' rfl
+              · intro hout
+                have hne : x ≠ wa := by
+                  rw [hwa_eq]
+                  exact hout k hkn hfull_k hmask_k
+                rw [hw8', X86.Memory.write, X86.Memory.writeLittle_bytes_outside _ _ _ _ _
+                  (fun o ho => by
+                    have ho0 : o = 0 := by simp [X86.Width.bytes] at ho; omega
+                    subst ho0; simpa using hne)]
+                apply (hbytes x).2
+                intro j hjn hfj hmj'
+                have hmj : mask.testBit j = false := by
+                  simp only [Nat.testBit_or, Bool.or_eq_false_iff] at hmj'
+                  exact hmj'.1
+                exact hout j hjn hfj hmj
+
+theorem matchWideStoreBytes_drop {w : Width} {addrWide valWide : SymExpr} {ws rest : List MemWrite}
+    (hm : matchWideStoreBytes w addrWide valWide ws = some rest) :
+    rest = ws.drop w.bytes := by
+  unfold matchWideStoreBytes at hm
+  split at hm
+  · cases hm
+  · dsimp only at hm
+    split at hm
+    · cases hm
+    · cases hgo : matchWideStoreGo addrWide valWide w.bytes 0 (ws.take w.bytes) with
+      | none => rw [hgo] at hm; cases hm
+      | some m =>
+          rw [hgo] at hm
+          dsimp only at hm
+          split at hm
+          · simp only [Option.some.injEq] at hm; exact hm.symm
+          · cases hm
+
+theorem matchWideStoreBytes_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem₀ : X86.Memory}
+    {w : Width} {addrWide valWide : SymExpr} {ws rest : List MemWrite}
+    {m1 mRest : X86.Memory} {va vv : Word}
+    (hm : matchWideStoreBytes w addrWide valWide ws = some rest)
+    (h1 : applyWrites ρ ctx snaps mem₀ ws = some m1)
+    (hrest : applyWrites ρ ctx snaps mem₀ rest = some mRest)
+    (hva : addrWide.eval ρ ctx snaps = some va)
+    (hvv : valWide.eval ρ ctx snaps = some vv) :
+    m1 = mRest.write w va vv := by
+  unfold matchWideStoreBytes at hm
+  split at hm
+  · cases hm
+  · dsimp only at hm
+    split at hm
+    · cases hm
+    · cases hgo : matchWideStoreGo addrWide valWide w.bytes 0 (ws.take w.bytes) with
+      | none => rw [hgo] at hm; cases hm
+      | some fullMask =>
+          rw [hgo] at hm
+          dsimp only at hm
+          split at hm
+          · rename_i hfull
+            simp only [Option.some.injEq] at hm
+            subst hm
+            have hfull_eq : fullMask = (1 <<< w.bytes) - 1 := by simpa using hfull
+            subst hfull_eq
+            have hsplit : ws = ws.take w.bytes ++ ws.drop w.bytes := (List.take_append_drop _ _).symm
+            rw [hsplit, applyWrites_append, hrest] at h1
+            simp only [Option.bind_some] at h1
+            have hb := width_bytes_le_8 w
+            obtain ⟨_, hread, hwrite, hbytes⟩ := matchWideStoreGo_sound hb hva hvv hgo h1
+            apply mem_ext
+            · intro x
+              by_cases hex : ∃ k < w.bytes, x = va + UInt64.ofNat k
+              · obtain ⟨k, hk, rfl⟩ := hex
+                have htb : ((1 <<< w.bytes) - 1).testBit k = true := by
+                  rw [Nat.shiftLeft_eq, Nat.one_mul, Nat.testBit_two_pow_sub_one]
+                  simpa using hk
+                rw [(hbytes (va + UInt64.ofNat k)).1 k hk htb (by simp) rfl,
+                  X86.Memory.write, X86.Memory.writeLittle_bytes mRest va vv hb hk]
+              · have hout : ∀ k < w.bytes, x ≠ va + UInt64.ofNat k := fun k hk h => hex ⟨k, hk, h⟩
+                rw [(hbytes x).2 (fun k hk _ _ => hout k hk),
+                  X86.Memory.write, X86.Memory.writeLittle_bytes_outside mRest va vv x w.bytes hout]
+            · simp [X86.Memory.write, hread]
+            · simp [X86.Memory.write, hwrite]
+          · cases hm
+
 theorem writesEquiv_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem₀ : X86.Memory} :
     ∀ {ws1 ws2 : List MemWrite} {m1 m2 : X86.Memory},
       writesEquiv ws1 ws2 = true →
@@ -642,15 +994,34 @@ theorem writesEquiv_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem₀ : X
   | [], [], m1, m2, _, h1, h2 => by
       simp only [applyWrites, Option.some.injEq] at h1 h2; rw [← h1, ← h2]
   | w1 :: r1, w2 :: r2, m1, m2, heq, h1, h2 => by
-      simp only [writesEquiv, Bool.and_eq_true, beq_iff_eq] at heq
-      obtain ⟨⟨⟨hw, ha⟩, hv⟩, hr⟩ := heq
-      simp only [applyWrites, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h1 h2
-      obtain ⟨m1', hm1', a1, ha1, v1, hv1, rfl⟩ := h1
-      obtain ⟨m2', hm2', a2, ha2, v2, hv2, rfl⟩ := h2
-      have hm := writesEquiv_sound hr hm1' hm2'
-      have ha_eq := exprEquiv_sound ha ha1 ha2
-      have hv_eq := exprEquiv_sound hv hv1 hv2
-      rw [hm, hw, ha_eq, hv_eq]
+      unfold writesEquiv at heq
+      split at heq
+      · rename_i hsame
+        simp only [Bool.and_eq_true, beq_iff_eq] at hsame
+        obtain ⟨⟨hw, ha⟩, hv⟩ := hsame
+        simp only [applyWrites, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h1 h2
+        obtain ⟨m1', hm1', a1, ha1, v1, hv1, rfl⟩ := h1
+        obtain ⟨m2', hm2', a2, ha2, v2, hv2, rfl⟩ := h2
+        have hm := writesEquiv_sound heq hm1' hm2'
+        have ha_eq := exprEquiv_sound ha ha1 ha2
+        have hv_eq := exprEquiv_sound hv hv1 hv2
+        rw [hm, hw, ha_eq, hv_eq]
+      · cases hmw : matchWideStoreBytes w2.width w2.addr w2.val (w1 :: r1) with
+        | none => rw [hmw] at heq; cases heq
+        | some r1' =>
+            rw [hmw] at heq
+            simp only [applyWrites, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h2
+            obtain ⟨m2', hm2', a2, ha2, v2, hv2, rfl⟩ := h2
+            have hr1'_def := matchWideStoreBytes_drop hmw
+            have hsplit : w1 :: r1 = (w1 :: r1).take w2.width.bytes ++ r1' := by
+              rw [hr1'_def]; exact (List.take_append_drop _ _).symm
+            have h1_split := h1
+            rw [hsplit, applyWrites_append] at h1_split
+            simp only [Option.bind_eq_some_iff] at h1_split
+            obtain ⟨m1', hm1', _⟩ := h1_split
+            have hm_rest := writesEquiv_sound heq hm1' hm2'
+            subst hm_rest
+            exact matchWideStoreBytes_sound hmw h1 hm1' ha2 hv2
   | [], _ :: _, _, _, heq, _, _ => by cases heq
   | _ :: _, [], _, _, heq, _, _ => by cases heq
 
@@ -855,23 +1226,6 @@ theorem splitAddrOff_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     · exact ⟨va, ha, by simp, by simp⟩
   · exact ⟨va, ha, by simp, by simp⟩
 
-theorem add_offset_ne_of_nat_ne {b : Word} {k1 k2 : Nat}
-    (hk1 : k1 < 2 ^ 64) (hk2 : k2 < 2 ^ 64) (hne : k1 ≠ k2) :
-    b + UInt64.ofNat k1 ≠ b + UInt64.ofNat k2 := by
-  intro heq
-  have hsub := congrArg (fun x => x - b) heq
-  have cancel : ∀ x : Word, b + x - b = x := fun x => by
-    apply UInt64.toNat_inj.mp
-    have hb : b.toNat < 2 ^ 64 := b.toNat_lt_size
-    have hx : x.toNat < 2 ^ 64 := x.toNat_lt_size
-    rw [UInt64.add_comm b x, UInt64.toNat_sub, UInt64.toNat_add, Nat.add_mod_mod]
-    have hsum : 2 ^ 64 - b.toNat + (x.toNat + b.toNat) = x.toNat + 2 ^ 64 := by omega
-    rw [hsum, Nat.add_mod_right, Nat.mod_eq_of_lt hx]
-  rw [cancel, cancel] at hsub
-  have hn := congrArg UInt64.toNat hsub
-  rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat', Nat.mod_eq_of_lt hk1, Nat.mod_eq_of_lt hk2] at hn
-  exact hne hn
-
 theorem symAddrDisjoint_bytes {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {w1 w2 : Width} {a1 a2 : SymExpr} {va1 va2 : Word}
     (hfacts : FactsHold ρ ctx snaps facts)
@@ -1065,5 +1419,624 @@ theorem applyWrites_self_store_read_disjoint {ρ : Env} {ctx : Word} {snaps : Me
         (fun u hu => hvalid u (by simp [hu]))
         (fun u hu => hdisj u (by simp [hu])) hmr
       rw [write_write_comm mr hbd.symm, hih]
+
+/-! ## Byte load widening soundness (`isWideLoadMatch_sound`, `rangeAllowed_of_bytes`) -/
+
+/-- If every single byte `va + k` (`0 ≤ k < w.bytes`) satisfies `rangeAllowed p (va + k) 1 = true`,
+then the full wide access `(va, w.bytes)` satisfies `rangeAllowed p va w.bytes = true`. -/
+theorem rangeAllowed_of_bytes {p : Word → Bool} {va : Word} {w : Width}
+    (hall : ∀ k < w.bytes, X86.Memory.rangeAllowed p (va + UInt64.ofNat k) 1 = true) :
+    X86.Memory.rangeAllowed p va w.bytes = true := by
+  apply X86.Memory.rangeAllowed_of_forall
+  intro k hk
+  have h := hall k hk
+  simpa [X86.Memory.rangeAllowed] using h
+
+private theorem nat_add_eq_or_of_and_zero : ∀ (x y : Nat), (x &&& y) = 0 → x + y = x ||| y := by
+  intro x
+  induction x using Nat.strongRecOn with
+  | ind x ih =>
+      intro y hand
+      by_cases hx : x = 0
+      · subst hx; simp
+      · have hlt : x / 2 < x := Nat.div_lt_self (Nat.pos_of_ne_zero hx) (by decide)
+        have hand_div : (x / 2 &&& y / 2) = 0 := by
+          apply Nat.eq_of_testBit_eq
+          intro i
+          have h := congrArg (fun z => z.testBit (i + 1)) hand
+          simpa [Nat.testBit_and, Nat.testBit_div_two] using h
+        have h0 := congrArg (fun z => z.testBit 0) hand
+        simp only [Nat.testBit_and] at h0
+        have hboth_not_one : ¬(x % 2 = 1 ∧ y % 2 = 1) := by
+          intro ⟨hx1, hy1⟩
+          simp [Nat.testBit_zero, hx1, hy1] at h0
+        have hdiv_eq := ih (x / 2) hlt (y / 2) hand_div
+        apply Nat.eq_of_testBit_eq
+        intro i
+        cases i with
+        | zero =>
+            simp only [Nat.testBit_or]
+            have hx2 : x % 2 = 0 ∨ x % 2 = 1 := by omega
+            have hy2 : y % 2 = 0 ∨ y % 2 = 1 := by omega
+            rcases hx2 with hx0 | hx1 <;> rcases hy2 with hy0 | hy1
+            · have : (x + y) % 2 = 0 := by omega
+              simp [Nat.testBit_zero, hx0, hy0, this]
+            · have : (x + y) % 2 = 1 := by omega
+              simp [Nat.testBit_zero, hx0, hy1, this]
+            · have : (x + y) % 2 = 1 := by omega
+              simp [Nat.testBit_zero, hx1, hy0, this]
+            · exact absurd ⟨hx1, hy1⟩ hboth_not_one
+        | succ i =>
+            have hxy : (x + y) / 2 = x / 2 + y / 2 := by
+              have hx2 : x % 2 = 0 ∨ x % 2 = 1 := by omega
+              have hy2 : y % 2 = 0 ∨ y % 2 = 1 := by omega
+              rcases hx2 with hx0 | hx1 <;> rcases hy2 with hy0 | hy1
+              · omega
+              · omega
+              · omega
+              · exact absurd ⟨hx1, hy1⟩ hboth_not_one
+            rw [← Nat.testBit_div_two, hxy, hdiv_eq, Nat.testBit_or,
+                Nat.testBit_div_two, Nat.testBit_div_two, Nat.testBit_or]
+
+private theorem word_add_eq_or_of_disjoint_bits {v1 v2 : Word}
+    (hdisj : ∀ j < 64, (v1.toBitVec.getLsbD j && v2.toBitVec.getLsbD j) = false) :
+    v1 + v2 = v1 ||| v2 := by
+  have hand : (v1.toNat &&& v2.toNat) = 0 := by
+    apply Nat.eq_of_testBit_eq
+    intro j
+    by_cases hj : j < 64
+    · have h := hdisj j hj
+      rw [Nat.testBit_and, Nat.zero_testBit]
+      exact h
+    · have hv1 : v1.toNat < 2 ^ 64 := v1.toNat_lt_size
+      have hpow : 2 ^ 64 ≤ 2 ^ j := Nat.pow_le_pow_right (by decide) (by omega)
+      have h1 : v1.toNat.testBit j = false := Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hv1 hpow)
+      simp [Nat.testBit_and, h1]
+  have hsum : v1.toNat + v2.toNat = v1.toNat ||| v2.toNat := nat_add_eq_or_of_and_zero _ _ hand
+  have hor_lt : (v1.toNat ||| v2.toNat) < 2 ^ 64 := by
+    rw [← UInt64.toNat_or]
+    exact (v1 ||| v2).toNat_lt_size
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_add, UInt64.toNat_or, hsum, Nat.mod_eq_of_lt hor_lt]
+
+/-- `v` contains exactly the little-endian bytes of `mem` at `va + k` for every bit `k` set in `mask`,
+with zero bits in all other byte lanes. -/
+def MatchesBytes (mem : X86.Memory) (va : Word) (mask : Nat) (v : Word) : Prop :=
+  ∀ j < 64,
+    v.toBitVec.getLsbD j =
+      (mask.testBit (j / 8) && (mem.bytes (va + UInt64.ofNat (j / 8))).toBitVec.getLsbD (j % 8))
+
+private theorem matchesBytes_byte0 (mem : X86.Memory) (va : Word) :
+    MatchesBytes mem va 1 (mem.read .w8 va) := by
+  intro j hj
+  rw [X86.Memory.read, Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
+  by_cases hj8 : j < 8
+  · have hd : j / 8 = 0 := by omega
+    simp [X86.Width.bytes, hj8, hd]
+  · have htb : (1 : Nat).testBit (j / 8) = false := by
+      cases hq : j / 8 with
+      | zero => omega
+      | succ n => simp [Nat.testBit_succ]
+    simp [X86.Width.bytes, hj8, htb]
+
+private theorem matchesBytes_shl (mem : X86.Memory) (va : Word) {k : Nat} (hk : k < 8) :
+    MatchesBytes mem va (1 <<< k) (mem.read .w8 (va + UInt64.ofNat k) <<< UInt64.ofNat (8 * k)) := by
+  intro j hj
+  simp only [UInt64.toBitVec_shiftLeft, BitVec.shiftLeft_eq', BitVec.getLsbD_shiftLeft]
+  have hsh : ((UInt64.ofNat (8 * k)).toBitVec % 64).toNat = 8 * k := by
+    rw [BitVec.toNat_umod]
+    change (UInt64.ofNat (8 * k)).toNat % 64 = 8 * k
+    rw [UInt64.toNat_ofNat',
+      Nat.mod_eq_of_lt (show 8 * k < UInt64.size by simp [UInt64.size]; omega),
+      Nat.mod_eq_of_lt (by omega)]
+  rw [hsh]
+  by_cases hband : j / 8 = k
+  · have hge : 8 * k ≤ j := by omega
+    have hlt8 : j - 8 * k < 8 := by omega
+    have htb : (1 <<< k).testBit (j / 8) = true := by
+      rw [hband, Nat.testBit_shiftLeft]
+      simp
+    rw [htb, Bool.true_and, hband]
+    rw [X86.Memory.read, Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
+    simp [hj, hge, X86.Width.bytes, hlt8, show (j - 8 * k) / 8 = 0 by omega, show (j - 8 * k) % 8 = j % 8 by omega]
+  · have htb : (1 <<< k).testBit (j / 8) = false := by
+      rw [Nat.testBit_shiftLeft]
+      by_cases hle : k ≤ j / 8
+      · simp only [hle, decide_true, Bool.true_and]
+        cases hq : j / 8 - k with
+        | zero => omega
+        | succ n => simp [Nat.testBit_succ]
+      · simp [hle]
+    rw [htb, Bool.false_and]
+    by_cases hge : 8 * k ≤ j
+    · have hge8 : ¬(j - 8 * k < 8) := by omega
+      simp only [hj, decide_true, Bool.true_and]
+      rw [X86.Memory.read, Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
+      simp [X86.Width.bytes, hge8]
+    · simp [hge]
+
+private theorem matchesBytes_or {mem : X86.Memory} {va : Word} {m1 m2 : Nat} {v1 v2 : Word}
+    (h1 : MatchesBytes mem va m1 v1) (h2 : MatchesBytes mem va m2 v2) :
+    MatchesBytes mem va (m1 ||| m2) (v1 ||| v2) := by
+  intro j hj
+  simp only [UInt64.toBitVec_or, BitVec.getLsbD_or, h1 j hj, h2 j hj, Nat.testBit_or]
+  cases m1.testBit (j / 8) <;> cases m2.testBit (j / 8) <;> simp
+
+private theorem matchesBytes_add {mem : X86.Memory} {va : Word} {m1 m2 : Nat} {v1 v2 : Word}
+    (h1 : MatchesBytes mem va m1 v1) (h2 : MatchesBytes mem va m2 v2) (hdisj : (m1 &&& m2) = 0) :
+    MatchesBytes mem va (m1 ||| m2) (v1 + v2) := by
+  have hbit_disj : ∀ j < 64, (v1.toBitVec.getLsbD j && v2.toBitVec.getLsbD j) = false := by
+    intro j hj
+    rw [h1 j hj, h2 j hj]
+    have hm := congrArg (fun z => z.testBit (j / 8)) hdisj
+    simp only [Nat.testBit_and, Nat.zero_testBit] at hm
+    cases hm1 : m1.testBit (j / 8) <;> cases hm2 : m2.testBit (j / 8) <;> simp_all
+  rw [word_add_eq_or_of_disjoint_bits hbit_disj]
+  exact matchesBytes_or h1 h2
+
+private theorem matchesBytes_trunc32 {mem : X86.Memory} {va : Word} {m : Nat} {v : Word}
+    (hm : ∀ k, m.testBit k = true → k < 4)
+    (h : MatchesBytes mem va m v) :
+    X86.Width.truncate .w32 v = v := by
+  apply UInt64.toBitVec_inj.mp
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  rw [X86.Encode.truncate_bits, BitVec.getLsbD_setWidth, BitVec.getLsbD_setWidth, X86.Width.bits]
+  by_cases hj32 : j < 32
+  · simp [hj, hj32]
+  · simp only [hj, decide_true, Bool.true_and, hj32, decide_false, Bool.false_and]
+    rw [h j hj]
+    have htb : m.testBit (j / 8) = false := by
+      cases ht : m.testBit (j / 8) with
+      | false => rfl
+      | true => have := hm (j / 8) ht; omega
+    simp [htb]
+
+private theorem matchesBytes_full_eq_read {mem : X86.Memory} {va v : Word} {w : Width}
+    (h : MatchesBytes mem va ((1 <<< w.bytes) - 1) v) :
+    v = mem.read w va := by
+  apply UInt64.toBitVec_inj.mp
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  rw [h j hj, X86.Memory.read, Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 w),
+    Nat.shiftLeft_eq, Nat.one_mul, Nat.testBit_two_pow_sub_one]
+  by_cases hlt : j < 8 * w.bytes
+  · have hdiv : j / 8 < w.bytes := by omega
+    simp [hlt, hdiv]
+  · have hdiv : ¬(j / 8 < w.bytes) := by omega
+    simp [hlt, hdiv]
+
+private theorem stripByteMask_load8_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {e a : SymExpr} {s : Nat} {v : Word}
+    (hs : stripByteMask e = .load s .w8 .zero a)
+    (he : e.eval ρ ctx snaps = some v) :
+    (SymExpr.load s .w8 .zero a).eval ρ ctx snaps = some v := by
+  have hmask8 : ∀ (x : Word), (snaps s).read .w8 x &&& 0xff = (snaps s).read .w8 x := fun x => by
+    apply UInt64.toBitVec_inj.mp
+    apply BitVec.eq_of_getLsbD_eq
+    intro j hj
+    rw [UInt64.toBitVec_and, BitVec.getLsbD_and, X86.Memory.read,
+      Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
+    by_cases hj8 : j < 8
+    · have hff : (0xff : Word).toBitVec.getLsbD j = true := by
+        change (255 : Nat).testBit j = true
+        rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.testBit_two_pow_sub_one]
+        simpa using hj8
+      rw [hff, Bool.and_true]
+    · simp [X86.Width.bytes, hj8]
+  have hmask8_32 : ∀ (x : Word), X86.Width.truncate .w32 ((snaps s).read .w8 x &&& 0xff) = (snaps s).read .w8 x := fun x => by
+    rw [hmask8]
+    exact matchesBytes_trunc32
+      (fun k hk => by cases k with | zero => decide | succ n => simp [Nat.testBit_succ] at hk)
+      (matchesBytes_byte0 (snaps s) x)
+  unfold stripByteMask at hs
+  split at hs
+  · simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at he
+    obtain ⟨vx, hx, _, rfl, rfl⟩ := he
+    rw [hs] at hx
+    simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
+    obtain ⟨va, hva, hld⟩ := hx
+    have hrv := loadWord_zero_read hld
+    simp only [SymExpr.eval, Option.bind_eq_bind, hva, Option.bind_some, hld, Option.some.injEq]
+    rw [← hrv, hmask8]
+  · simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq, Lir.BinOp.eval] at he
+    obtain ⟨vx, hx, _, rfl, rfl⟩ := he
+    rw [hs] at hx
+    simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
+    obtain ⟨va, hva, hld⟩ := hx
+    have hrv := loadWord_zero_read hld
+    simp only [SymExpr.eval, Option.bind_eq_bind, hva, Option.bind_some, hld, Option.some.injEq]
+    rw [← hrv, hmask8_32]
+  · rw [← hs]; exact he
+
+private theorem matchWideLoadLane_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {snap maxBytes k : Nat} {base e : SymExpr} {vb v : Word}
+    (hmax : maxBytes ≤ 8)
+    (hbase : base.eval ρ ctx snaps = some vb)
+    (hm : matchWideLoadLane snap base maxBytes e = some k)
+    (he : e.eval ρ ctx snaps = some v) :
+    k < maxBytes ∧
+    MatchesBytes (snaps snap) vb (1 <<< k) v ∧
+    (snaps snap).readable (vb + UInt64.ofNat k) = true := by
+  have hread_ok : ∀ {mem : X86.Memory} {a r : Word},
+      loadWord mem .w8 .zero a = some r → mem.readable a = true ∧ r = mem.read .w8 a := by
+    intro mem a r hld
+    unfold loadWord X86.Memory.read? at hld
+    split at hld
+    · rename_i vr hr
+      split at hr
+      · rename_i hallow
+        cases hr; simp only [Option.some.injEq] at hld
+        exact ⟨by simpa [X86.Memory.rangeAllowed, X86.Width.bytes] using hallow, hld.symm⟩
+      · cases hr
+    · cases hld
+  unfold matchWideLoadLane at hm
+  split at hm
+  · rename_i w inner sh
+    split at hm
+    · cases hm
+    · rename_i hwok
+      have hw_cases : w = .w64 ∨ (w = .w32 ∧ maxBytes ≤ 4) := by
+        cases w with
+        | w64 => exact Or.inl rfl
+        | w32 =>
+            by_cases h4 : maxBytes ≤ 4
+            · exact Or.inr ⟨rfl, h4⟩
+            · exfalso; simp [h4] at hwok
+        | w8 => simp at hwok
+        | w16 => simp at hwok
+      dsimp only at hm
+      split at hm
+      · cases hm
+      · rename_i hmod8
+        have hmod8' : (sh &&& Lir.shiftMask w).toNat % 8 = 0 := by simpa using hmod8
+        split at hm
+        · cases hm
+        · rename_i hklt
+          simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not,
+            not_or, Classical.not_not] at hklt
+          split at hm
+          · rename_i s a hst2
+            split at hm
+            · rename_i hcond
+              simp only [Option.some.injEq] at hm
+              subst hm
+              simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+              obtain ⟨hs_eq, heq⟩ := hcond
+              subst hs_eq
+              have hk_max : (sh &&& Lir.shiftMask w).toNat / 8 < maxBytes := hklt.1
+              have hk8 : (sh &&& Lir.shiftMask w).toNat / 8 < 8 := by omega
+              have hsh_eq : sh &&& Lir.shiftMask w =
+                  UInt64.ofNat (8 * ((sh &&& Lir.shiftMask w).toNat / 8)) := by
+                apply UInt64.toNat_inj.mp
+                rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+                omega
+              simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                Option.some.injEq, Lir.BinOp.eval] at he
+              obtain ⟨vi, hvi, _, rfl, rfl⟩ := he
+              have hld := stripByteMask_load8_eval hst2 hvi
+              simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hld
+              obtain ⟨va, hva, hload⟩ := hld
+              have hva_eq : va = vb + UInt64.ofNat ((sh &&& Lir.shiftMask w).toNat / 8) :=
+                exprEquiv_sound heq hva
+                  (mkAdd64_sound hbase (b := .imm (UInt64.ofNat ((sh &&& Lir.shiftMask w).toNat / 8))) rfl)
+              subst hva_eq
+              obtain ⟨hreadable, rfl⟩ := hread_ok hload
+              have hmb := matchesBytes_shl (snaps s) vb hk8
+              refine ⟨hk_max, ?_, hreadable⟩
+              have hshl_eq :
+                  (snaps s).read .w8 (vb + UInt64.ofNat ((sh &&& Lir.shiftMask w).toNat / 8)) <<<
+                    (sh &&& Lir.shiftMask w) =
+                  (snaps s).read .w8 (vb + UInt64.ofNat ((sh &&& Lir.shiftMask w).toNat / 8)) <<<
+                    UInt64.ofNat (8 * ((sh &&& Lir.shiftMask w).toNat / 8)) := by
+                exact congrArg _ hsh_eq
+              rw [hshl_eq]
+              rcases hw_cases with rfl | ⟨rfl, hmax4⟩
+              · simpa [X86.Encode.truncate64] using hmb
+              · have hmb32 : X86.Width.truncate .w32
+                    ((snaps s).read .w8 (vb + UInt64.ofNat ((sh &&& Lir.shiftMask .w32).toNat / 8)) <<<
+                      UInt64.ofNat (8 * ((sh &&& Lir.shiftMask .w32).toNat / 8))) =
+                    (snaps s).read .w8 (vb + UInt64.ofNat ((sh &&& Lir.shiftMask .w32).toNat / 8)) <<<
+                      UInt64.ofNat (8 * ((sh &&& Lir.shiftMask .w32).toNat / 8)) := by
+                  apply matchesBytes_trunc32 _ hmb
+                  intro j hj
+                  rw [Nat.testBit_shiftLeft] at hj
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hj
+                  have hjeq : j = (sh &&& Lir.shiftMask .w32).toNat / 8 := by
+                    cases hdiff : j - (sh &&& Lir.shiftMask .w32).toNat / 8 with
+                    | zero => omega
+                    | succ d => rw [hdiff] at hj; simp [Nat.testBit_succ] at hj
+                  omega
+                rw [hmb32]
+                exact hmb
+            · cases hm
+          · cases hm
+  · split at hm
+    · rename_i s a hst
+      split at hm
+      · rename_i hcond
+        simp only [Option.some.injEq] at hm
+        subst hm
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
+        obtain ⟨⟨hs_eq, hpos⟩, heq⟩ := hcond
+        subst hs_eq
+        have hld := stripByteMask_load8_eval hst he
+        simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hld
+        obtain ⟨va, hva, hload⟩ := hld
+        have hva_eq : va = vb := exprEquiv_sound heq hva hbase
+        subst hva_eq
+        obtain ⟨hreadable, rfl⟩ := hread_ok hload
+        exact ⟨hpos, matchesBytes_byte0 (snaps s) va, by simpa using hreadable⟩
+      · cases hm
+    · cases hm
+
+private theorem collectWideLoadMask_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {snap maxBytes : Nat} {base : SymExpr} {vb : Word}
+    (hmax : maxBytes ≤ 8)
+    (hbase : base.eval ρ ctx snaps = some vb) :
+    ∀ {e : SymExpr} {m : Nat} {v : Word},
+      collectWideLoadMask snap base maxBytes e = some m →
+      e.eval ρ ctx snaps = some v →
+      (∀ k, m.testBit k = true → k < maxBytes ∧ (snaps snap).readable (vb + UInt64.ofNat k) = true) ∧
+      MatchesBytes (snaps snap) vb m v := by
+  have hleaf : ∀ (e0 : SymExpr) (m : Nat) (v : Word),
+      (matchWideLoadLane snap base maxBytes e0).map (1 <<< ·) = some m →
+      e0.eval ρ ctx snaps = some v →
+      (∀ k, m.testBit k = true → k < maxBytes ∧ (snaps snap).readable (vb + UInt64.ofNat k) = true) ∧
+      MatchesBytes (snaps snap) vb m v := by
+    intro e0 m v hm he
+    cases hml : matchWideLoadLane snap base maxBytes e0 with
+    | none => rw [hml] at hm; cases hm
+    | some k =>
+        rw [hml] at hm
+        simp only [Option.map_some, Option.some.injEq] at hm
+        subst hm
+        obtain ⟨hk, hmb, hread⟩ := matchWideLoadLane_sound hmax hbase hml he
+        refine ⟨?_, hmb⟩
+        intro j hj
+        rw [Nat.testBit_shiftLeft] at hj
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hj
+        have hjeq : j = k := by
+          cases hdiff : j - k with
+          | zero => omega
+          | succ d => rw [hdiff] at hj; simp [Nat.testBit_succ] at hj
+        subst hjeq
+        exact ⟨hk, hread⟩
+  intro e
+  induction e with
+  | bin o w a b iha ihb =>
+      intro m v hm he
+      unfold collectWideLoadMask at hm
+      split at hm
+      · rename_i hop
+        simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hop
+        obtain ⟨ho, hw⟩ := hop
+        cases ha : collectWideLoadMask snap base maxBytes a with
+        | none => rw [ha] at hm; cases hm
+        | some m1 =>
+            cases hb : collectWideLoadMask snap base maxBytes b with
+            | none => rw [ha, hb] at hm; cases hm
+            | some m2 =>
+                rw [ha, hb] at hm
+                by_cases hdisj : (m1 &&& m2) = 0
+                · simp only [hdisj, beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hm
+                  subst hm
+                  simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at he
+                  obtain ⟨va, hva, vb', hvb', hev⟩ := he
+                  obtain ⟨ha_ok, ha_mb⟩ := iha ha hva
+                  obtain ⟨hb_ok, hb_mb⟩ := ihb hb hvb'
+                  have hall_ok : ∀ k, (m1 ||| m2).testBit k = true →
+                      k < maxBytes ∧ (snaps snap).readable (vb + UInt64.ofNat k) = true := by
+                    intro k hk
+                    simp only [Nat.testBit_or, Bool.or_eq_true] at hk
+                    rcases hk with h1 | h2
+                    · exact ha_ok k h1
+                    · exact hb_ok k h2
+                  refine ⟨hall_ok, ?_⟩
+                  rcases ho with rfl | rfl
+                  · simp only [Lir.BinOp.eval, Option.some.injEq] at hev
+                    subst hev
+                    have hcomb := matchesBytes_or ha_mb hb_mb
+                    rcases hw with rfl | ⟨rfl, hmax4⟩
+                    · simpa [X86.Encode.truncate64] using hcomb
+                    · rw [matchesBytes_trunc32 (fun k hk => by have := (hall_ok k hk).1; omega) hcomb]
+                      exact hcomb
+                  · simp only [Lir.BinOp.eval, Option.some.injEq] at hev
+                    subst hev
+                    have hcomb := matchesBytes_add ha_mb hb_mb hdisj
+                    rcases hw with rfl | ⟨rfl, hmax4⟩
+                    · simpa [X86.Encode.truncate64] using hcomb
+                    · rw [matchesBytes_trunc32 (fun k hk => by have := (hall_ok k hk).1; omega) hcomb]
+                      exact hcomb
+                · simp [hdisj] at hm
+      · exact hleaf _ _ _ hm he
+  | reg _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | imm _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | ctx => intro m v hm he; exact hleaf _ _ _ hm he
+  | select _ _ _ _ _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | test _ _ _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | bsr64 _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | mulHi _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | divQ _ _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | divR _ _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | addCLo _ _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | addCHi _ _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | subBLo _ _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | subBHi _ _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+  | load _ _ _ _ => intro m v hm he; exact hleaf _ _ _ hm he
+
+/-- Soundness of `isWideLoadMatch`: whenever a byte-load-shift-or/add tree `e` evaluates to `v1`
+and `(.load snap w .zero base)` evaluates to `v2`, they produce the exact same word `v1 = v2`. -/
+theorem isWideLoadMatch_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {snap : Nat} {w : Width} {base e : SymExpr} {v1 v2 : Word}
+    (hm : isWideLoadMatch snap w base e = true)
+    (h1 : e.eval ρ ctx snaps = some v1)
+    (h2 : (SymExpr.load snap w .zero base).eval ρ ctx snaps = some v2) :
+    v1 = v2 := by
+  unfold isWideLoadMatch at hm
+  simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq] at hm
+  obtain ⟨_, hcol⟩ := hm
+  simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h2
+  obtain ⟨vb, hbase, hload⟩ := h2
+  have h1N := SymExpr.norm_sound h1
+  obtain ⟨_, hmb⟩ := collectWideLoadMask_sound (width_bytes_le_8 w) hbase hcol h1N
+  rw [matchesBytes_full_eq_read hmb, loadWord_zero_read hload]
+
+/-! ## Coalesced byte-store forwarding soundness (`forwardWideBytes_sound`) -/
+
+private theorem extractWideVal?_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {wr : MemWrite} {vWide : SymExpr} {wv : Word}
+    (hex : extractWideVal? wr = some vWide)
+    (hwr : wr.val.eval ρ ctx snaps = some wv) :
+    ∃ vv, vWide.eval ρ ctx snaps = some vv := by
+  unfold extractWideVal? at hex
+  dsimp only at hex
+  have hb : ∃ vb, (match wr.val with
+      | .bin .and .w64 x (.imm 0xff) => x
+      | .bin .and .w32 x (.imm 0xff) => x
+      | e => e).eval ρ ctx snaps = some vb := by
+    split
+    · rename_i x hne
+      rw [hne] at hwr
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hwr
+      obtain ⟨vx, hx, _⟩ := hwr; exact ⟨vx, hx⟩
+    · rename_i x hne
+      rw [hne] at hwr
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hwr
+      obtain ⟨vx, hx, _⟩ := hwr; exact ⟨vx, hx⟩
+    · exact ⟨wv, hwr⟩
+  obtain ⟨vb, hvb⟩ := hb
+  split at hex
+  · rename_i x sh heq_b
+    simp only [Option.some.injEq] at hex; subst hex
+    have hvb' : (SymExpr.bin .shr .w64 x (.imm sh)).eval ρ ctx snaps = some vb := by
+      rw [← heq_b]; exact hvb
+    simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hvb'
+    obtain ⟨vx, hx, _⟩ := hvb'; exact ⟨vx, hx⟩
+  · rename_i x sh heq_b
+    simp only [Option.some.injEq] at hex; subst hex
+    have hvb' : (SymExpr.bin .shr .w32 x (.imm sh)).eval ρ ctx snaps = some vb := by
+      rw [← heq_b]; exact hvb
+    simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hvb'
+    obtain ⟨vx, hx, _⟩ := hvb'; exact ⟨vx, hx⟩
+  · cases hex
+
+private theorem extractWideVal?_snapsLt {bound : Nat} {wr : MemWrite} {vWide : SymExpr}
+    (hex : extractWideVal? wr = some vWide)
+    (hlt : wr.val.snapsLt bound) :
+    vWide.snapsLt bound := by
+  unfold extractWideVal? at hex
+  dsimp only at hex
+  have hb : (match wr.val with
+      | .bin .and .w64 x (.imm 0xff) => x
+      | .bin .and .w32 x (.imm 0xff) => x
+      | e => e).snapsLt bound := by
+    split
+    · rename_i x hne; rw [hne] at hlt; exact hlt.1
+    · rename_i x hne; rw [hne] at hlt; exact hlt.1
+    · exact hlt
+  split at hex
+  · rename_i x sh heq_b
+    simp only [Option.some.injEq] at hex; subst hex
+    have hb' : (SymExpr.bin .shr .w64 x (.imm sh)).snapsLt bound := by
+      rw [← heq_b]; exact hb
+    exact hb'.1
+  · rename_i x sh heq_b
+    simp only [Option.some.injEq] at hex; subst hex
+    have hb' : (SymExpr.bin .shr .w32 x (.imm sh)).snapsLt bound := by
+      rw [← heq_b]; exact hb
+    exact hb'.1
+  · cases hex
+
+private theorem applyWrites_mem_val_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem₀ : X86.Memory} :
+    ∀ {ws : List MemWrite} {m : X86.Memory},
+      applyWrites ρ ctx snaps mem₀ ws = some m →
+      ∀ wr ∈ ws, ∃ wv, wr.val.eval ρ ctx snaps = some wv
+  | [], _, _, _, hmem => by cases hmem
+  | wr' :: rest, _, hap, wr, hmem => by
+      simp only [applyWrites, Option.bind_eq_bind, Option.bind_eq_some_iff] at hap
+      obtain ⟨mRest, hmRest, _, _, wv, hwv, _⟩ := hap
+      simp only [List.mem_cons] at hmem
+      rcases hmem with rfl | hrest
+      · exact ⟨wv, hwv⟩
+      · exact applyWrites_mem_val_eval hmRest wr hrest
+
+private theorem list_findSome?_mem {α β : Type} {f : α → Option β} {xs : List α} {b : β}
+    (h : xs.findSome? f = some b) : ∃ a ∈ xs, f a = some b := by
+  induction xs with
+  | nil => simp at h
+  | cons a rest ih =>
+      simp only [List.findSome?_cons] at h
+      cases hfa : f a with
+      | some v =>
+          rw [hfa] at h; simp only [Option.some.injEq] at h; subst h
+          exact ⟨a, by simp, hfa⟩
+      | none =>
+          rw [hfa] at h
+          obtain ⟨a', hmem, hfa'⟩ := ih h
+          exact ⟨a', by simp [hmem], hfa'⟩
+
+theorem forwardWideBytes_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem₀ m : X86.Memory}
+    {w : Width} {e : Ext} {addr fe : SymExpr} {ws : List MemWrite} {va v : Word}
+    (hfw : forwardWideBytes w e addr ws = some fe)
+    (hm : applyWrites ρ ctx snaps mem₀ ws = some m)
+    (haddr : addr.eval ρ ctx snaps = some va)
+    (hld : loadWord m w e va = some v) :
+    fe.eval ρ ctx snaps = some v := by
+  unfold forwardWideBytes at hfw
+  split at hfw
+  · cases hfw
+  · rename_i hwe
+    simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, not_or, Classical.not_not] at hwe
+    obtain ⟨_, rfl⟩ := hwe
+    dsimp only at hfw
+    split at hfw
+    · cases hfw
+    · cases hfind : (ws.take w.bytes).findSome? extractWideVal? with
+      | none => rw [hfind] at hfw; cases hfw
+      | some vWide =>
+          rw [hfind] at hfw; dsimp only at hfw
+          cases hmw : matchWideStoreBytes w addr vWide ws with
+          | none => rw [hmw] at hfw; cases hfw
+          | some rest =>
+              rw [hmw] at hfw; dsimp only at hfw
+              obtain ⟨wr, hwrPfx, hex⟩ := list_findSome?_mem hfind
+              have hwrMem : wr ∈ ws := List.mem_of_mem_take hwrPfx
+              obtain ⟨wv, hwv⟩ := applyWrites_mem_val_eval hm wr hwrMem
+              obtain ⟨vv, hvv⟩ := extractWideVal?_eval hex hwv
+              have hdrop := matchWideStoreBytes_drop hmw
+              have hsplit : ws = ws.take w.bytes ++ rest := by
+                rw [hdrop]; exact (List.take_append_drop _ _).symm
+              have hm_split := hm
+              rw [hsplit, applyWrites_append] at hm_split
+              simp only [Option.bind_eq_some_iff] at hm_split
+              obtain ⟨mRest, hmRest, _⟩ := hm_split
+              have hm_eq := matchWideStoreBytes_sound hmw hm hmRest haddr hvv
+              rw [hm_eq] at hld
+              exact forwardVal_sound hfw hvv hld
+
+theorem forwardWideBytes_extract {bound : Nat} {w : Width} {e : Ext} {addr fe : SymExpr}
+    {ws : List MemWrite}
+    (hfw : forwardWideBytes w e addr ws = some fe)
+    (hlt : ∀ wr ∈ ws, wr.val.snapsLt bound) :
+    ∃ vWide, vWide.snapsLt bound ∧ forwardVal w .zero vWide = some fe := by
+  unfold forwardWideBytes at hfw
+  split at hfw
+  · cases hfw
+  · dsimp only at hfw
+    split at hfw
+    · cases hfw
+    · cases hfind : (ws.take w.bytes).findSome? extractWideVal? with
+      | none => rw [hfind] at hfw; cases hfw
+      | some vWide =>
+          rw [hfind] at hfw; dsimp only at hfw
+          cases hmw : matchWideStoreBytes w addr vWide ws with
+          | none => rw [hmw] at hfw; cases hfw
+          | some _ =>
+              rw [hmw] at hfw; dsimp only at hfw
+              obtain ⟨wr, hwrPfx, hex⟩ := list_findSome?_mem hfind
+              exact ⟨vWide, extractWideVal?_snapsLt hex (hlt wr (List.mem_of_mem_take hwrPfx)), hfw⟩
 
 end IxCC.Lir.Opt

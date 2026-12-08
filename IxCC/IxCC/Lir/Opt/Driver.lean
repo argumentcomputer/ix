@@ -230,6 +230,15 @@ def sameFuncs (p q : Program) : Src.NatSet :=
   (List.range p.funcs.size).foldl (init := .leaf) fun s fi =>
     if p.funcs[fi]? == q.funcs[fi]? then s.insert fi else s
 
+/-- The functions `q` has changed from `p`. -/
+def diffFuncs (p q : Program) : Src.NatSet :=
+  (List.range p.funcs.size).foldl (init := .leaf) fun s fi =>
+    if p.funcs[fi]? != q.funcs[fi]? then s.insert fi else s
+
+/-- Union of two `Src.NatSet`s. -/
+def unionNatSets (a b : Src.NatSet) : Src.NatSet :=
+  b.toList.foldl (init := a) fun s (k, _) => s.insert k
+
 /-! ## Bounded structural pass drivers -/
 
 /-- Fuel bounds for structural optimization passes. -/
@@ -539,7 +548,8 @@ def unrollClock : Nat → Nat → Nat
 def runClock (k : Nat) : Nat :=
   inlineClock tailInlineFuel
     (inlineClock helperInlineFuel
-      (inlineClock selfInlineFuel (unrollClock unrollFuel (unrollClock postUnrollFuel k))))
+      (inlineClock selfInlineFuel
+        (unrollClock unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k)))))
 
 /-- Validated loop versioning (`runLoopVersion`), then forward jump coalescing on the functions
 it changed (the relays its copies leave behind). -/
@@ -547,12 +557,14 @@ def loopStages (p : Program) : Program :=
   let q := runLoopVersion p
   mergeJumpPassLoop mergeJumpPassFuel (sameFuncs p q) q
 
-/-- Post-versioning 4× unrolling (on functions cleaned by `loopStages`), guarded 4× strip-mining
-(`runStripMine`), and straight-line block coalescing on strip-mined functions. -/
+/-- Post-versioning 4× straight-line array-loop strip-mining (`stripMine4Program`), 4× scalar
+unrolling on remaining changed functions, guarded 4× strip-mining (`runStripMine`), and
+straight-line block coalescing. -/
 def postLoopStages (unchanged : Src.NatSet) (p : Program) : Program :=
-  let q1 := unrollLoop postUnrollFuel unchanged p
+  let q0 := stripMine4Program p
+  let q1 := unrollLoop postUnrollFuel (unionNatSets unchanged (diffFuncs p q0)) q0
   let q2 := runStripMine q1
-  mergeJumpPassLoop mergeJumpPassFuel (sameFuncs q1 q2) q2
+  mergeJumpPassLoop mergeJumpPassFuel (sameFuncs p q2) q2
 
 /-- Full verified Lir SSA + structural optimizer (`--opt`):
 1. Local validated SSA opt (`runLocal`: GVN/CSE, algebraic/parity/rotate/LEA simp, LICM, DSE, DCE)

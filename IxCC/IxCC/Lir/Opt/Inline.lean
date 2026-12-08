@@ -347,16 +347,21 @@ def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
                         let hot := inLoop.contains b
                         let hotBlks := funcHotBlockCount callee
                         let hotStmts := funcHotStmtCount callee
-                        let hasRcStore := funcHasHotStore callee
+                        let hasHotStore := funcHasHotStore callee
+                        let hasNonRcStore := funcHasHotNonRcStore callee
                         let smallEnough :=
                           if hot then
-                            if hasRcStore then hotBlks ≤ 14 && hotStmts ≤ 36 && callee.blocks.size ≤ 48
-                            else hotBlks ≤ 20 && hotStmts ≤ 60
-                          else !hasRcStore && hotBlks ≤ 4 && hotStmts ≤ 12
+                            if hasNonRcStore then
+                              hotBlks ≤ 8 && hotStmts ≤ 48 && callee.blocks.size ≤ 16
+                            else if hasHotStore then
+                              hotBlks ≤ 14 && hotStmts ≤ 36 && callee.blocks.size ≤ 48
+                            else
+                              hotBlks ≤ 20 && hotStmts ≤ 60
+                          else
+                            !hasHotStore && hotBlks ≤ 4 && hotStmts ≤ 12
                         if smallEnough &&
                            caller.blocks.size + callee.blocks.size + 1 ≤ 200 &&
                            !funcCallsFun callee gi &&
-                           !funcHasHotNonRcStore callee &&
                            funcHasRet callee &&
                            calleeInlineOk callee as.length rs.length then
                           some (b, pos)
@@ -364,7 +369,7 @@ def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
                 | _ => none
 
 /-- Find a non-recursive `.tail gi as` call site in `fi` (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`)
-to expose constant odd initial arguments directly to the loop body. -/
+to expose constant initial arguments and small helper bodies directly to the caller. -/
 def findTailHelperSite (p : Program) (fi : FunId) : Option Label :=
   match p.funcs[fi]? with
   | none => none
@@ -383,14 +388,18 @@ def findTailHelperSite (p : Program) (fi : FunId) : Option Label :=
                 | some callee =>
                     let hotBlks := funcHotBlockCount callee
                     let hotStmts := funcHotStmtCount callee
+                    let hasNonRcStore := funcHasHotNonRcStore callee
                     let smallEnough :=
-                      if isWrapper then hotBlks ≤ 60 && hotStmts ≤ 160
-                      else hotBlks ≤ 8 && hotStmts ≤ 24
+                      if hasNonRcStore then
+                        if isWrapper then hotBlks ≤ 16 && hotStmts ≤ 64 && callee.blocks.size ≤ 32
+                        else hotBlks ≤ 4 && hotStmts ≤ 24 && callee.blocks.size ≤ 8
+                      else
+                        if isWrapper then hotBlks ≤ 60 && hotStmts ≤ 160
+                        else hotBlks ≤ 8 && hotStmts ≤ 24
                     if smallEnough &&
                        caller.blocks.size + callee.blocks.size ≤ 200 &&
                        !funcCallsFun callee gi &&
                        !funcCallsFun callee fi &&
-                       !funcHasHotNonRcStore callee &&
                        funcHasRet callee &&
                        calleeInlineOk callee as.length caller.results then
                       some b

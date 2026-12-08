@@ -2,6 +2,7 @@ import IxCC.Lir.Opt.Driver
 import IxCC.Lir.Proof.Opt.Seg
 import IxCC.Lir.Proof.Opt.Inline
 import IxCC.Lir.Proof.Opt.Unroll
+import IxCC.Lir.Opt.Proof.Unroll
 import IxCC.Lir.Proof.Opt.VersionFunc
 import IxCC.Lir.Proof.Opt.MergeJump
 import IxCC.Lir.Proof.Opt.IfConv
@@ -4079,20 +4080,24 @@ theorem loopStages_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx 
 theorem postLoopStages_wellFormed (unchanged : Src.NatSet) {p : Program} (hwf : p.wellFormed = true) :
     (Lir.Opt.postLoopStages unchanged p).wellFormed = true := by
   unfold Lir.Opt.postLoopStages
-  exact mergeJumpPassLoop_wellFormed _ _ (runStripMine_wellFormed (unrollLoop_wellFormed _ _ hwf))
+  exact mergeJumpPassLoop_wellFormed _ _
+    (runStripMine_wellFormed (unrollLoop_wellFormed _ _ (stripMine4Program_wellFormed hwf)))
 
-/-- **Clocked simulation for `Lir.Opt.postLoopStages`** (`unrollClock postUnrollFuel`). -/
+/-- **Clocked simulation for `Lir.Opt.postLoopStages`** (`stripMine4Clock stripMine4Fuel ∘ unrollClock postUnrollFuel`). -/
 theorem postLoopStages_sim (unchanged : Src.NatSet) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
-    Sem.Sim Eq (unrollClock postUnrollFuel) (fun k => eval p k args mem ctx)
+    Sem.Sim Eq (fun k => stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k))
+      (fun k => eval p k args mem ctx)
       (fun k => eval (Lir.Opt.postLoopStages unchanged p) k args mem ctx) := by
   unfold Lir.Opt.postLoopStages
   exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [id]; exact Nat.le_refl _)
     (sim_eq_comp (eval_mono _ args mem ctx)
-      (unrollLoop_sim postUnrollFuel unchanged p args mem ctx)
+      (stripMine4Program_sim p args mem ctx)
       (sim_eq_comp (eval_mono _ args mem ctx)
-        (runStripMine_sim _ args mem ctx)
-        (mergeJumpPassLoop_sim _ _ _ args mem ctx)))
+        (unrollLoop_sim postUnrollFuel _ _ args mem ctx)
+        (sim_eq_comp (eval_mono _ args mem ctx)
+          (runStripMine_sim _ args mem ctx)
+          (mergeJumpPassLoop_sim _ _ _ args mem ctx))))
 
 /-- `Lir.Opt.run` preserves `Lir.Program.wellFormed`. -/
 theorem run_wellFormed {p : Program} (hwf : p.wellFormed = true) :
@@ -4182,17 +4187,25 @@ theorem validateCert_refines {p cert q : Program} (h : validateCert p cert = .ok
 
 /-! ## Multi-entry (`withMain`) and interface preservation for `Lir.Opt.run` -/
 
+private theorem stripMine4Clock_ge : ∀ n k, k ≤ stripMine4Clock n k
+  | 0, _ => Nat.le_refl _
+  | n + 1, k => by simp only [stripMine4Clock]; have := stripMine4Clock_ge n k; omega
+
 /-- `Lir.Opt.runClock` is everywhere at least the identity clock. -/
 theorem runClock_ge (k : Nat) : k ≤ runClock k := by
   unfold runClock
   have h0 := unrollClock_ge postUnrollFuel k
-  have h1 := unrollClock_ge unrollFuel (unrollClock postUnrollFuel k)
-  have h2 := inlineClock_ge selfInlineFuel (unrollClock unrollFuel (unrollClock postUnrollFuel k))
+  have h0s := stripMine4Clock_ge stripMine4Fuel (unrollClock postUnrollFuel k)
+  have h1 := unrollClock_ge unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k))
+  have h2 := inlineClock_ge selfInlineFuel
+    (unrollClock unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k)))
   have h3 := inlineClock_ge helperInlineFuel
-    (inlineClock selfInlineFuel (unrollClock unrollFuel (unrollClock postUnrollFuel k)))
+    (inlineClock selfInlineFuel
+      (unrollClock unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k))))
   have h4 := inlineClock_ge tailInlineFuel
     (inlineClock helperInlineFuel
-      (inlineClock selfInlineFuel (unrollClock unrollFuel (unrollClock postUnrollFuel k))))
+      (inlineClock selfInlineFuel
+        (unrollClock unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k)))))
   omega
 
 private theorem runLocal_sameIface (p : Program) : SameIface p (runLocal p) := by
@@ -4358,11 +4371,61 @@ private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (
           · exact SameIface.refl p
         · exact SameIface.refl p
 
+private theorem stripMine4LoopSite_sameIface {p q : Program} {fi ph h b ivIdx step : Nat}
+    (hsm : stripMine4LoopSite p fi ph h b ivIdx step = some q) : SameIface p q := by
+  unfold stripMine4LoopSite at hsm
+  cases hpfi : p.funcs[fi]? with
+  | none => rw [hpfi] at hsm; cases hsm
+  | some F =>
+      rw [hpfi] at hsm; dsimp only at hsm
+      cases hchk : checkStripMine4Site F ph h b ivIdx step with
+      | none => rw [hchk] at hsm; cases hsm
+      | some site =>
+          rw [hchk] at hsm; simp only [Option.some.injEq] at hsm; subst hsm
+          refine ⟨rfl, by simp [Array.set!_eq_setIfInBounds], fun g G hg => ?_⟩
+          have hfi : fi < p.funcs.size := (Array.getElem?_eq_some_iff.mp hpfi).1
+          by_cases hgf : fi = g
+          · subst hgf
+            rw [hpfi] at hg; cases hg
+            refine ⟨buildStripMine4Func F site, ?_, rfl, rfl, rfl⟩
+            simp [Array.set!_eq_setIfInBounds, hfi]
+          · refine ⟨G, ?_, rfl, rfl, rfl⟩
+            simp [Array.set!_eq_setIfInBounds, hgf, hg]
+
+private theorem stripMine4LoopSiteChecked_sameIface (p : Program) (fi ph h b ivIdx step : Nat) :
+    SameIface p (stripMine4LoopSiteChecked p fi ph h b ivIdx step).1 := by
+  unfold stripMine4LoopSiteChecked
+  cases hsm : stripMine4LoopSite p fi ph h b ivIdx step with
+  | none => exact SameIface.refl p
+  | some q =>
+      dsimp only
+      split
+      · exact stripMine4LoopSite_sameIface hsm
+      · exact SameIface.refl p
+
+private theorem stripMine4ProgramFuel_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
+    SameIface p (stripMine4ProgramFuel fuel doneFns p)
+  | 0, _, p => SameIface.refl p
+  | fuel + 1, doneFns, p => by
+      unfold stripMine4ProgramFuel
+      dsimp only
+      split
+      · exact SameIface.refl p
+      · rename_i fi ph h b ivIdx step _
+        split
+        · exact (stripMine4LoopSiteChecked_sameIface p fi ph h b ivIdx step).trans
+            (stripMine4ProgramFuel_sameIface fuel (doneFns.insert fi) _)
+        · exact SameIface.refl p
+
+private theorem stripMine4Program_sameIface (p : Program) :
+    SameIface p (stripMine4Program p) :=
+  stripMine4ProgramFuel_sameIface stripMine4Fuel .leaf p
+
 private theorem postLoopStages_sameIface (unchanged : Src.NatSet) (p : Program) :
     SameIface p (postLoopStages unchanged p) := by
   unfold postLoopStages
-  exact ((unrollLoop_sameIface _ _ p).trans (runStripMine_sameIface _)).trans
-    (mergeJumpPassLoop_sameIface _ _ _)
+  exact (((stripMine4Program_sameIface p).trans (unrollLoop_sameIface _ _ _)).trans
+    (runStripMine_sameIface _)).trans (mergeJumpPassLoop_sameIface _ _ _)
 
 /-- `Lir.Opt.run` preserves `main`, `funcs.size`, and every function's calling
 convention, parameter list, and result count. -/
@@ -5101,23 +5164,96 @@ private theorem loopStages_withMain (q : Program) (g : FunId) :
 private theorem sameFuncs_withMain (p q : Program) (g : FunId) :
     sameFuncs { p with main := g } { q with main := g } = sameFuncs p q := rfl
 
-private theorem postLoopStages_withMain (unchanged : Src.NatSet) (q : Program) (g : FunId) :
+private theorem diffFuncs_withMain (p q : Program) (g : FunId) :
+    diffFuncs { p with main := g } { q with main := g } = diffFuncs p q := rfl
+
+private theorem stripMine4LoopSite_withMain (p : Program) (g fi ph h b ivIdx step : Nat) :
+    stripMine4LoopSite { p with main := g } fi ph h b ivIdx step =
+      (stripMine4LoopSite p fi ph h b ivIdx step).map fun q => { q with main := g } := by
+  unfold stripMine4LoopSite
+  dsimp only
+  cases p.funcs[fi]? with
+  | none => rfl
+  | some F =>
+      dsimp only
+      cases checkStripMine4Site F ph h b ivIdx step <;> rfl
+
+private theorem stripMine4LoopSiteChecked_withMain {p : Program} {g : FunId}
+    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size)
+    (fi ph h b ivIdx step : Nat) :
+    stripMine4LoopSiteChecked { p with main := g } fi ph h b ivIdx step =
+      ({ (stripMine4LoopSiteChecked p fi ph h b ivIdx step).1 with main := g },
+       (stripMine4LoopSiteChecked p fi ph h b ivIdx step).2) := by
+  unfold stripMine4LoopSiteChecked
+  rw [stripMine4LoopSite_withMain]
+  cases hsm : stripMine4LoopSite p fi ph h b ivIdx step with
+  | none => rfl
+  | some q =>
+      have hsi := stripMine4LoopSite_sameIface hsm
+      have hmq : q.main < q.funcs.size := by rw [hsi.1, hsi.2.1]; exact hm
+      have hgq : g < q.funcs.size := by rw [hsi.2.1]; exact hg
+      simp only [Option.map_some, program_wellFormed_withMain hm hg, program_wellFormed_withMain hmq hgq]
+      split <;> rfl
+
+private theorem stripMine4ProgramFuel_withMain :
+    ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program} {g : FunId},
+      p.main < p.funcs.size → g < p.funcs.size →
+      stripMine4ProgramFuel fuel doneFns { p with main := g } =
+        { stripMine4ProgramFuel fuel doneFns p with main := g }
+  | 0, _, _, _, _, _ => rfl
+  | fuel + 1, doneFns, p, g, hm, hg => by
+      unfold stripMine4ProgramFuel
+      dsimp only
+      split
+      · rfl
+      · rename_i fi ph h b ivIdx step _
+        rw [stripMine4LoopSiteChecked_withMain hm hg]
+        dsimp only
+        have hsi := stripMine4LoopSiteChecked_sameIface p fi ph h b ivIdx step
+        split
+        · exact stripMine4ProgramFuel_withMain fuel (doneFns.insert fi)
+            (by rw [hsi.1, hsi.2.1]; exact hm) (by rw [hsi.2.1]; exact hg)
+        · rfl
+
+private theorem stripMine4Program_withMain {p : Program} {g : FunId}
+    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size) :
+    stripMine4Program { p with main := g } = { stripMine4Program p with main := g } :=
+  stripMine4ProgramFuel_withMain stripMine4Fuel .leaf hm hg
+
+private theorem postLoopStages_withMain (unchanged : Src.NatSet) {q : Program} {g : FunId}
+    (hm : q.main < q.funcs.size) (hg : g < q.funcs.size) :
     postLoopStages unchanged { q with main := g } = { postLoopStages unchanged q with main := g } := by
   unfold postLoopStages
   dsimp only
-  rw [unrollLoop_withMain, runStripMine_withMain, sameFuncs_withMain]
+  rw [stripMine4Program_withMain hm hg, diffFuncs_withMain, unrollLoop_withMain, runStripMine_withMain,
+      sameFuncs_withMain]
   exact mergeJumpPassLoop_withMain _ _ _ _
 
 /-- `Lir.Opt.run` commutes with retargeting `main` to any valid function index `g`. -/
 theorem run_withMain {p : Program} {g : FunId}
-    (_hm : p.main < p.funcs.size) (_hg : g < p.funcs.size) :
+    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size) :
     Lir.Opt.run { p with main := g } = { Lir.Opt.run p with main := g } := by
   unfold Lir.Opt.run
   dsimp only
+  let p9 := loopStages (sinkLoadPassLoop sinkLoadPassFuel .leaf (unrollLoop unrollFuel .leaf
+    (inlineSelfLoop selfInlineFuel .leaf (ifConvLoop ifConvFuel .leaf
+      (versionOddLoop versionOddFuel .leaf (inlineHelpersLoop helperInlineFuel
+        (inlineTailLoop tailInlineFuel (versionOddFuncLoop versionOddFuncFuel .leaf
+          (mergeJumpPassLoop mergeJumpPassFuel .leaf (runLocal p))))))))))
+  have hsi9 : SameIface p p9 :=
+    ((((((((((runLocal_sameIface p).trans (mergeJumpPassLoop_sameIface _ _ _)).trans
+      (versionOddFuncLoop_sameIface _ _ _)).trans
+      (inlineTailLoop_sameIface _ _)).trans
+      (inlineHelpersLoop_sameIface _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
+      (ifConvLoop_sameIface _ _ _)).trans (inlineSelfLoop_sameIface _ _ _)).trans
+      (unrollLoop_sameIface _ _ _)).trans (sinkLoadPassLoop_sameIface _ _ _)).trans
+      (loopStages_sameIface _)
+  have hm9 : p9.main < p9.funcs.size := by rw [hsi9.1, hsi9.2.1]; exact hm
+  have hg9 : g < p9.funcs.size := by rw [hsi9.2.1]; exact hg
   rw [runLocal_withMain, mergeJumpPassLoop_withMain, versionOddFuncLoop_withMain,
       inlineTailLoop_withMain, inlineHelpersLoop_withMain, versionOddLoop_withMain,
       ifConvLoop_withMain, inlineSelfLoop_withMain, unrollLoop_withMain, sinkLoadPassLoop_withMain,
-      loopStages_withMain, sameFuncs_withMain, postLoopStages_withMain]
+      loopStages_withMain, sameFuncs_withMain, postLoopStages_withMain _ hm9 hg9]
 
 /-- **Multi-entry clocked simulation for `Lir.Opt.run`**: holds at any valid entry
 function `g` (`cx_init` or any exported root) with clock map `Lir.Opt.runClock`. -/
