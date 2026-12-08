@@ -439,12 +439,6 @@ pub(crate) fn parse_prover_spill_dir_env(
   }
 }
 
-fn default_prover_spill_dir(home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-  home
-    .filter(|h| !h.is_empty())
-    .map(|h| PathBuf::from(h).join(".ix").join("cache").join("prover-spill"))
-}
-
 #[cfg(any(target_os = "linux", test))]
 fn unescape_mountinfo_path(raw: &str) -> String {
   let bytes = raw.as_bytes();
@@ -540,9 +534,6 @@ fn ram_backed_fs_type(_path: &Path) -> Option<String> {
 
 fn resolve_prover_spill_dir_with<F>(
   raw_env: Option<&str>,
-  home: Option<&std::ffi::OsStr>,
-  explicit_max_ram: bool,
-  cuda_build: bool,
   ram_backed: F,
 ) -> Result<Option<PathBuf>, String>
 where
@@ -558,58 +549,31 @@ where
       }
       Ok(Some(dir))
     },
-    ProverSpillDirEnv::Unset if explicit_max_ram && cuda_build => {
-      let Some(dir) = default_prover_spill_dir(home) else {
-        eprintln!(
-          "[lanes] warning: HOME is unset and {PROVER_SPILL_DIR_ENV} is not set; skipping automatic prover disk spilling"
-        );
-        return Ok(None);
-      };
-      if let Some(fs_type) = ram_backed(&dir) {
-        eprintln!(
-          "[lanes] warning: default prover spill directory {} resides on RAM-backed filesystem {fs_type}; skipping automatic disk spilling (set {PROVER_SPILL_DIR_ENV} to a disk-backed directory)",
-          dir.display()
-        );
-        return Ok(None);
-      }
-      Ok(Some(dir))
-    },
     ProverSpillDirEnv::Disabled | ProverSpillDirEnv::Unset => Ok(None),
   }
 }
 
-/// Resolve the prover LDE spill directory from [`PROVER_SPILL_DIR_ENV`] or,
-/// when unset on a CUDA build with an explicit host RAM cap (`--max-ram`),
-/// default to `$HOME/.ix/cache/prover-spill`.
+/// Resolve the optional prover LDE spill directory from
+/// [`PROVER_SPILL_DIR_ENV`].
 ///
-/// Never falls back to `std::env::temp_dir()` (often `tmpfs`/RAM): if `HOME`
-/// is unset or the default directory resides on a RAM-backed filesystem
-/// (`tmpfs`/`ramfs`), automatic spilling is skipped with a warning, while an
-/// explicit `IX_PROVER_SPILL_DIR` pointing at a RAM-backed filesystem fails
-/// closed.
+/// Disk spilling is strictly opt-in (`Ok(None)` when unset or disabled via
+/// `0`/`off`/`none`) so proving never incurs unexpected EBS/disk I/O thrash
+/// when host RAM is available. When explicitly configured, fails closed if the
+/// target directory resides on a RAM-backed filesystem (`tmpfs`/`ramfs`).
 ///
-/// Concurrent `ix` processes safely share `~/.ix/cache/prover-spill` because
+/// Concurrent `ix` processes safely share an explicit spill directory because
 /// `multi-stark`'s `SpillFile::create` allocates unique per-process files
 /// (`multi-stark-spill-{pid}-{seq}.bin`) with `O_EXCL` (`create_new(true)`)
 /// and unlinks each entry immediately on Unix (or removes it on drop on
 /// non-Unix), leaving no stale files even on panic or `SIGKILL`.
-pub(crate) fn resolve_prover_spill_dir(
-  explicit_max_ram: bool,
-  cuda_build: bool,
-) -> Result<Option<PathBuf>, String> {
+pub(crate) fn resolve_prover_spill_dir() -> Result<Option<PathBuf>, String> {
   let raw = match std::env::var(PROVER_SPILL_DIR_ENV) {
     Ok(v) => Some(v),
     Err(std::env::VarError::NotPresent) => None,
     Err(err) => return Err(format!("{PROVER_SPILL_DIR_ENV}: {err}")),
   };
-  let home = std::env::var_os("HOME");
-  let chosen = resolve_prover_spill_dir_with(
-    raw.as_deref(),
-    home.as_deref(),
-    explicit_max_ram,
-    cuda_build,
-    ram_backed_fs_type,
-  )?;
+  let chosen =
+    resolve_prover_spill_dir_with(raw.as_deref(), ram_backed_fs_type)?;
   if let Some(dir) = &chosen {
     std::fs::create_dir_all(dir).map_err(|err| {
       format!("create prover spill directory {}: {err}", dir.display())
@@ -1168,6 +1132,20 @@ pub(crate) fn select_ixvm_vk_mode(
   }
 }
 
+/// Whether `program` is the hand-written `IxVM-A` backend rather than a
+/// compiled `IxVM-C` (`ixvm.params.*`) artifact.
+///
+/// Certified `IxVM-C` artifacts also export [`ixvm::IXVM_ENTRY`]
+/// (`"IxVM::verify_claim"`), so entry name alone cannot distinguish `IxVM-A`
+/// from `IxVM-C`; compiled `IxVM-C` is uniquely identified by querying
+/// `ixvm.params.*` hint channels (or exporting [`ixvm::PARAMS_ENTRY`]).
+pub(crate) fn is_ixvm_a_program<B: FieldBackend>(
+  program: &aiur::bytecode::CheckedProgram<B>,
+) -> bool {
+  !ixvm::uses_params_channels(program)
+    && ixvm::resolve_entry(program).ok() == Some(ixvm::IXVM_ENTRY)
+}
+
 /// The formal backend over the IxVM and aggregation systems the command
 /// selected, together with an LRU-bounded dynamic circuit registry for
 /// `ixcc-aiur` accelerator packages. Verification and keys come from the
@@ -1175,6 +1153,7 @@ pub(crate) fn select_ixvm_vk_mode(
 pub struct Formal {
   systems: [System; 2],
   ixvm_entry: &'static str,
+  is_ixvm_a: bool,
   ixvm_vk_mode: IxvmVkMode,
   ixvm_weights: Vec<u64>,
   ixvm_row_cap: Option<u64>,
@@ -1233,6 +1212,7 @@ impl Formal {
       Ok(identity.function_index)
     };
     let ixvm_entry = ixvm::resolve_entry(ixvm.program().checked())?;
+    let is_ixvm_a = is_ixvm_a_program(ixvm.program().checked());
     let ixvm_index = function_index(ixvm, ixvm_entry, 8)?;
     let aggr_index = function_index(aggr, AGGR_ENTRY, 16)?;
     let ixvm_weights =
@@ -1294,10 +1274,7 @@ impl Formal {
       Ok(_) | Err(std::env::VarError::NotPresent) => None,
       Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
     };
-    let spill_dir = resolve_prover_spill_dir(
-      options.max_ram_bytes.is_some(),
-      cfg!(feature = "cuda"),
-    )?;
+    let spill_dir = resolve_prover_spill_dir()?;
     ixvm::register_compiled_trace();
     eprintln!(
       "[lanes] active executors: ixvm={}, aggr={}",
@@ -1307,6 +1284,7 @@ impl Formal {
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
       ixvm_entry,
+      is_ixvm_a,
       ixvm_vk_mode,
       ixvm_weights,
       ixvm_row_cap,
@@ -1328,23 +1306,21 @@ impl Formal {
   }
 
   /// Apply an explicit process-wide `--max-ram` budget (bytes; `0` means
-  /// default host RAM) so per-lane workspace, prover host caches, and CUDA
-  /// disk spilling respect `--max-ram`.
+  /// default host RAM) so per-lane workspace and prover host caches respect
+  /// `--max-ram`.
   pub fn with_max_ram_bytes(
     mut self,
     max_ram_bytes: usize,
   ) -> Result<Self, String> {
-    if max_ram_bytes > 0 {
-      if std::env::var_os("AIUR_HOST_WORKSPACE_BYTES").is_none()
-        && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
-      {
-        let min_ws = cell_workspace(1).unwrap_or(1);
-        let cap = (max_ram_bytes / 2) / self.lanes_count.max(1);
-        if cap >= min_ws && self.workspace > cap {
-          self.workspace = cap;
-        }
+    if max_ram_bytes > 0
+      && std::env::var_os("AIUR_HOST_WORKSPACE_BYTES").is_none()
+      && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+    {
+      let min_ws = cell_workspace(1).unwrap_or(1);
+      let cap = (max_ram_bytes / 2) / self.lanes_count.max(1);
+      if cap >= min_ws && self.workspace > cap {
+        self.workspace = cap;
       }
-      self.spill_dir = resolve_prover_spill_dir(true, cfg!(feature = "cuda"))?;
     }
     Ok(self)
   }
@@ -2218,7 +2194,7 @@ impl Backend for Formal {
   }
 
   fn record_storage_factor(&self) -> f64 {
-    ixon::shard::record_storage_factor(self.ixvm_entry == ixvm::IXVM_ENTRY)
+    ixon::shard::record_storage_factor(self.is_ixvm_a)
   }
 
   fn bind(&self, _reservation: &RecordReservation) {}
@@ -4089,6 +4065,14 @@ mod tests {
       )
       .unwrap();
       assert_eq!(formal.ixvm_entry, entry_name);
+      // Compiled `ixvm.params.*` programs (even when aliased to canonical
+      // `IxVM::verify_claim`) must use the full IxVM-C record storage factor.
+      assert!(!formal.is_ixvm_a);
+      assert!(
+        (formal.record_storage_factor() - ixon::shard::RECORD_STORAGE_FACTOR)
+          .abs()
+          < f64::EPSILON
+      );
 
       let lanes = formal.lanes(1).unwrap();
       let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
@@ -4348,6 +4332,14 @@ mod tests {
     .unwrap();
     assert_eq!(formal.ixvm_weights, vec![1, 4]);
     assert_eq!(formal.ixvm_row_cap, Some(4));
+    // Non-params `IxVM::verify_claim` programs use the IxVM-A storage factor.
+    assert!(formal.is_ixvm_a);
+    assert!(
+      (formal.record_storage_factor()
+        - ixon::shard::IXVM_A_RECORD_STORAGE_FACTOR)
+        .abs()
+        < f64::EPSILON
+    );
 
     let claim_bytes = vec![0u8; 32];
     let outer = formal.outer_claim(ChildKind::Ixvm, &claim_bytes);
@@ -4464,109 +4456,81 @@ mod tests {
   }
 
   #[test]
-  fn resolve_prover_spill_dir_skips_unset_home_and_rejects_ram_backed_mounts() {
+  fn resolve_prover_spill_dir_is_opt_in_and_rejects_ram_backed_mounts() {
     let disk_only = |_: &Path| None;
     let tmpfs_only = |_: &Path| Some("tmpfs".to_owned());
 
-    // Unset or empty HOME never falls back to `std::env::temp_dir()`.
+    // Spilling is strictly opt-in: unset or disabled env vars return `None`.
+    assert_eq!(resolve_prover_spill_dir_with(None, disk_only).unwrap(), None);
+    assert_eq!(resolve_prover_spill_dir_with(None, tmpfs_only).unwrap(), None);
     assert_eq!(
-      resolve_prover_spill_dir_with(None, None, true, true, disk_only).unwrap(),
+      resolve_prover_spill_dir_with(Some("0"), disk_only).unwrap(),
       None
     );
     assert_eq!(
-      resolve_prover_spill_dir_with(
-        None,
-        Some(std::ffi::OsStr::new("")),
-        true,
-        true,
-        disk_only,
-      )
-      .unwrap(),
+      resolve_prover_spill_dir_with(Some("off"), tmpfs_only).unwrap(),
       None
     );
 
-    // Disk-backed HOME enables default spill dir on CUDA + explicit --max-ram.
-    let srv_home = std::ffi::OsStr::new("/srv/ix-user");
-    assert_eq!(
-      resolve_prover_spill_dir_with(
-        None,
-        Some(srv_home),
-        true,
-        true,
-        disk_only
-      )
-      .unwrap(),
-      Some(PathBuf::from("/srv/ix-user/.ix/cache/prover-spill"))
-    );
-    // Without CUDA or without --max-ram, auto-spilling stays off.
-    assert_eq!(
-      resolve_prover_spill_dir_with(
-        None,
-        Some(srv_home),
-        true,
-        false,
-        disk_only
-      )
-      .unwrap(),
-      None
-    );
-    assert_eq!(
-      resolve_prover_spill_dir_with(
-        None,
-        Some(srv_home),
-        false,
-        true,
-        disk_only
-      )
-      .unwrap(),
-      None
-    );
-
-    // Auto-mode skips with a warning if the default dir sits on tmpfs.
-    assert_eq!(
-      resolve_prover_spill_dir_with(
-        None,
-        Some(srv_home),
-        true,
-        true,
-        tmpfs_only
-      )
-      .unwrap(),
-      None
-    );
-
-    // Explicit `IX_PROVER_SPILL_DIR` fails closed on tmpfs, succeeds on disk,
-    // and disables on `0`.
-    let err = resolve_prover_spill_dir_with(
-      Some("/tmp/spill"),
-      Some(srv_home),
-      true,
-      true,
-      tmpfs_only,
-    )
-    .unwrap_err();
+    // Explicit `IX_PROVER_SPILL_DIR` fails closed on tmpfs and succeeds on disk.
+    let err = resolve_prover_spill_dir_with(Some("/tmp/spill"), tmpfs_only)
+      .unwrap_err();
     assert!(err.contains("RAM-backed filesystem tmpfs"), "{err}");
     assert_eq!(
-      resolve_prover_spill_dir_with(
-        Some("/var/cache/ix-spill"),
-        None,
-        false,
-        false,
-        disk_only,
-      )
-      .unwrap(),
+      resolve_prover_spill_dir_with(Some("/var/cache/ix-spill"), disk_only)
+        .unwrap(),
       Some(PathBuf::from("/var/cache/ix-spill"))
     );
-    assert_eq!(
-      resolve_prover_spill_dir_with(
-        Some("0"),
-        Some(srv_home),
-        true,
-        true,
-        disk_only
-      )
-      .unwrap(),
-      None
+  }
+
+  #[test]
+  fn pinned_ixvm_c_artifact_uses_full_record_storage_factor() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let pin_path = repo_root.join("tools/ixvm-c.pin.json");
+    let pin_text = std::fs::read_to_string(&pin_path)
+      .unwrap_or_else(|e| panic!("read {}: {e}", pin_path.display()));
+    let pin: serde_json::Value = serde_json::from_str(&pin_text)
+      .unwrap_or_else(|e| panic!("parse {}: {e}", pin_path.display()));
+    let pkg_blake3 = pin["package_blake3"]
+      .as_str()
+      .expect("tools/ixvm-c.pin.json missing package_blake3");
+
+    let explicit = std::env::var("IX_IXVM_COMPILED_ARTIFACT")
+      .ok()
+      .filter(|v| !v.trim().is_empty());
+    let require = explicit.is_some()
+      || std::env::var("IX_REQUIRE_PINNED_IXVM_C").as_deref() == Ok("1");
+    let artifact_path = if let Some(path) = explicit {
+      PathBuf::from(path)
+    } else if let Some(cache_dir) =
+      std::env::var_os("IX_AIUR_ARTIFACT_CACHE").filter(|v| !v.is_empty())
+    {
+      PathBuf::from(cache_dir).join(format!("ixvm-c-{pkg_blake3}.ixa"))
+    } else {
+      repo_root.join(".lake/aiur").join(format!("ixvm-c-{pkg_blake3}.ixa"))
+    };
+
+    if !artifact_path.is_file() {
+      assert!(
+        !require,
+        "pinned IxVM-C artifact missing at {}",
+        artifact_path.display()
+      );
+      return;
+    }
+
+    let program = crate::load_program(&artifact_path).unwrap_or_else(|e| {
+      panic!("load pinned IxVM-C {}: {e}", artifact_path.display())
+    });
+    let checked = program.checked();
+    assert_eq!(ixvm::resolve_entry(checked).unwrap(), ixvm::IXVM_ENTRY);
+    assert!(ixvm::uses_params_channels(checked));
+    assert!(!is_ixvm_a_program(checked));
+    assert!(
+      (ixon::shard::record_storage_factor(is_ixvm_a_program(checked))
+        - ixon::shard::RECORD_STORAGE_FACTOR)
+        .abs()
+        < f64::EPSILON
     );
   }
 }
