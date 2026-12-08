@@ -291,16 +291,18 @@ private def arrOpIsFallbackMutator : Src.ArrOp → Bool
 
 /-- LIR runtime procedure IDs that perform dynamic `isUnique` checks, dynamic
 `reset`/`reuse`, `ensureUnique` COW cloning, non-unique array mutation, or
-fresh constructor allocation — forbidden anywhere in `Reach(f)` under `@[in_place]`. -/
+fresh constructor allocation — forbidden anywhere in `Reach(f)` under `@[in_place]`.
+On the array-RC route (`hasArrPrim = true`), constructor reuse runtime procedures
+live at `Cfg.Rc.ArrayNative.arrReuseBase layout` rather than `layout.isUniqueProc`. -/
 def inPlaceForbiddenProcs (layout : Cfg.Rc.Native.Layout) (hasArrPrim : Bool) :
     List Lir.FunId :=
   let ctorIdxs := List.range layout.ctors.length
-  let baseProcs : List Lir.FunId :=
-    [layout.isUniqueProc] ++
-    ctorIdxs.flatMap fun i =>
-      [layout.resetWrapper i, layout.reuseWrapper i, layout.allocProc i, layout.allocWrapper i]
+  let ctorAllocs : List Lir.FunId :=
+    ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]
   if !hasArrPrim then
-    baseProcs
+    [layout.isUniqueProc] ++
+    ctorAllocs ++
+    ctorIdxs.flatMap fun i => [layout.resetWrapper i, layout.reuseWrapper i]
   else
     let wf := Cfg.Rc.ArrayNative.wrapperFns layout
     let boxedMutWrappers : List Lir.FunId :=
@@ -316,10 +318,16 @@ def inPlaceForbiddenProcs (layout : Cfg.Rc.Native.Layout) (hasArrPrim : Bool) :
           (Rt.Rc.Array.packedOpIndex op).map (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)
     let ensureUniqWrappers : List Lir.FunId :=
       allElemKinds.map (Cfg.Rc.ArrayUniq.ensureUniqId layout)
-    baseProcs ++
+    let arrDynReuseProcs : List Lir.FunId :=
+      [Cfg.Rc.ArrayNative.arrIsUniqueProc layout] ++
+      ctorIdxs.flatMap fun i =>
+        [Cfg.Rc.ArrayNative.arrResetWrapper layout i,
+         Cfg.Rc.ArrayNative.arrReuseWrapper layout i]
+    ctorAllocs ++
       [wf.ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
        wf.ofList, wf.consCell, wf.toList] ++
-      boxedMutWrappers ++ packedMutOps ++ packedMutWrappers ++ ensureUniqWrappers
+      boxedMutWrappers ++ packedMutOps ++ packedMutWrappers ++ ensureUniqWrappers ++
+      arrDynReuseProcs
 
 /-- Whether LIR function `g` is missing, is a forbidden dynamic fallback proc,
 or calls any forbidden dynamic fallback proc. -/

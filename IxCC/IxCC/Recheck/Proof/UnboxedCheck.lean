@@ -1,4 +1,5 @@
 import IxCC.Recheck.UnboxedCheck
+import IxCC.Own.Plain.Proof.InPlace
 
 /-!
 # Soundness Proofs for `@[unboxed]` (`IxCC.Recheck.Proof.UnboxedCheck`)
@@ -6,6 +7,13 @@ import IxCC.Recheck.UnboxedCheck
 Proves:
 - `shapeUnboxed_rejects_boxed`: explicit rejection lemmas for `.nat`, `.data _`,
   `.fn _ _`, `.inter _ _`, `.any`, and boxed `.arr`.
+- `scalarPrimUnboxed_rejects_tagged_prims`: explicit rejection of tagged-only
+  scalar primitives (`.natPow`, `.natGcd`, `.natShl`) and unsupported word
+  comparison ops (`.decEq`, `.decLt`, `.decLe`).
+- `boxedOrTaggedProcs_arr_contains_arrReuse`: all 5 array-route constructor
+  reuse runtime procedures (`arrIsUniqueProc`, `arrResetWrapper`,
+  `arrResetUWrapper`, `arrReuseWrapper`, `arrReuseUWrapper`) belong to
+  `boxedOrTaggedProcs layout true`.
 - `checkUnboxed_rejects_none_arrLayout` & `checkUnboxed_rejects_none_rcOwn`:
   fail-closed rejection when `arrLayout` or `rcOwn` is absent.
 - `funUnboxedFir_spec`: decomposes `funUnboxedFir F L f = true` into
@@ -18,10 +26,10 @@ Proves:
 - **`checkUnboxed_sound`**: whenever `checkUnboxed` accepts function `f` over
   `reach` in `P`, then:
   1. `arrLayout? = some L` and `rcOwn? = some rcOwn` with `arrLayoutOk rcOwn.fir L = true`;
-  2. for every `g` transitively reachable from `f` (`Reach P f g`),
+  2. for every `g` transitively reachable from `f` (`LirReach P f g`),
      `funcHasBoxedOrTaggedFallback boxedProcs P g = false` (no `.fail .natOverflow`,
-     no boxed ctor/array ops);
-  3. for every reachable user function `g` (`Reach P f g`, `g < cfgSize`),
+     no boxed ctor/array/reuse ops);
+  3. for every reachable user function `g` (`LirReach P f g`, `g < cfgSize`),
      `funUnboxedFir rcOwn.fir L g = true`.
 -/
 
@@ -31,7 +39,8 @@ namespace IxCC.Recheck.UnboxedCheck
 
 open IxCC.Fir (Var JoinId FunId Arg Rhs Code Alt)
 open IxCC.Cfg.Rc.Raw (ArrLayout arrLayoutOk)
-open IxCC.Recheck.DefAsserts (Reach RcOwnCtx callees checkReachClosed reach_mem_of_closed)
+open IxCC.Own.Plain.InPlace (InPlaceOwnCtx LirReach lirCallees checkLirReachClosed
+  lirReach_mem_of_closed)
 
 /-! ## Shape rejection lemmas -/
 
@@ -59,10 +68,42 @@ theorem shapeUnboxed_admits_unboxed :
   intro e len h
   simp [shapeUnboxed, bne_iff_ne, h]
 
+/-- `scalarPrimUnboxed` rejects tagged-only `Nat` primitives (`.natPow`, `.natGcd`,
+`.natShl`) and unsupported word comparison ops (`.decEq`, `.decLt`, `.decLe`). -/
+theorem scalarPrimUnboxed_rejects_tagged_prims (L : ArrLayout) (f : FunId) (x : Var)
+    (args : List Arg) :
+    scalarPrimUnboxed L f x .natPow args = false ∧
+    scalarPrimUnboxed L f x .natGcd args = false ∧
+    scalarPrimUnboxed L f x .natShl args = false ∧
+    (∀ w, scalarPrimUnboxed L f x (.word w .decEq) args = false) ∧
+    (∀ w, scalarPrimUnboxed L f x (.word w .decLt) args = false) ∧
+    (∀ w, scalarPrimUnboxed L f x (.word w .decLe) args = false) := by
+  refine ⟨?_, ?_, ?_, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩ <;>
+    simp [scalarPrimUnboxed, Rt.LowerRaw.isNatRaw64]
+
+/-- On the array-RC route, `boxedOrTaggedProcs layout true` includes all 5 constructor
+reuse runtime procedures (`arrIsUniqueProc`, `arrResetWrapper`, `arrResetUWrapper`,
+`arrReuseWrapper`, `arrReuseUWrapper`) located at `arrReuseBase layout`. -/
+theorem boxedOrTaggedProcs_arr_contains_arrReuse (layout : Cfg.Rc.Native.Layout) :
+    Cfg.Rc.ArrayNative.arrIsUniqueProc layout ∈ boxedOrTaggedProcs layout true ∧
+    (∀ i < layout.ctors.length,
+      Cfg.Rc.ArrayNative.arrResetWrapper layout i ∈ boxedOrTaggedProcs layout true ∧
+      Cfg.Rc.ArrayNative.arrResetUWrapper layout i ∈ boxedOrTaggedProcs layout true ∧
+      Cfg.Rc.ArrayNative.arrReuseWrapper layout i ∈ boxedOrTaggedProcs layout true ∧
+      Cfg.Rc.ArrayNative.arrReuseUWrapper layout i ∈ boxedOrTaggedProcs layout true) := by
+  unfold boxedOrTaggedProcs
+  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.mem_append, List.mem_cons,
+    List.mem_flatMap, List.mem_range, List.not_mem_nil, or_false]
+  refine ⟨Or.inr (Or.inl trivial), fun i hi =>
+    ⟨Or.inr (Or.inr ⟨i, hi, Or.inl rfl⟩),
+     Or.inr (Or.inr ⟨i, hi, Or.inr (Or.inl rfl)⟩),
+     Or.inr (Or.inr ⟨i, hi, Or.inr (Or.inr (Or.inl rfl))⟩),
+     Or.inr (Or.inr ⟨i, hi, Or.inr (Or.inr (Or.inr rfl))⟩)⟩⟩
+
 /-! ## Fail-closed rejection when `arrLayout?` or `rcOwn?` is absent -/
 
 theorem checkUnboxed_rejects_none_arrLayout {cfgSize : Nat}
-    {rcOwn? : Option RcOwnCtx} {boxedProcs : List Lir.FunId}
+    {rcOwn? : Option InPlaceOwnCtx} {boxedProcs : List Lir.FunId}
     {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId} :
     (checkUnboxed cfgSize none rcOwn? boxedProcs P f reach).isOk = false := by
   rfl
@@ -99,7 +140,7 @@ theorem funcHasBoxedOrTaggedFallback_false_spec {boxedProcs : List Lir.FunId}
     ∃ fn, P.funcs[g]? = some fn ∧
       g ∉ boxedProcs ∧
       (∀ blk ∈ fn.blocks.toList, blk.term ≠ .fail .natOverflow) ∧
-      (∀ c ∈ callees fn, c ∉ boxedProcs) := by
+      (∀ c ∈ lirCallees fn, c ∉ boxedProcs) := by
   unfold funcHasBoxedOrTaggedFallback at h
   cases hfn : P.funcs[g]? with
   | none => simp [hfn] at h
@@ -112,15 +153,13 @@ theorem funcHasBoxedOrTaggedFallback_false_spec {boxedProcs : List Lir.FunId}
       rw [hc] at hg
       cases hg
     · intro blk hblk heq
-      have hany : fn.blocks.any (fun b => b.term == .fail .natOverflow) = true := by
-        rw [Array.any_eq_true]
-        obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hblk
-        refine ⟨i, by simpa using hi, ?_⟩
-        simpa [Array.getElem_toList] using heq
+      have hany : fn.blocks.toList.any (fun b => b.term == .fail .natOverflow) = true := by
+        rw [List.any_eq_true]
+        exact ⟨blk, hblk, by simpa using heq⟩
       rw [hany] at hovf
       cases hovf
     · intro c hc hmem
-      have hany : (callees fn).any boxedProcs.contains = true := by
+      have hany : (lirCallees fn).any boxedProcs.contains = true := by
         rw [List.any_eq_true]
         exact ⟨c, hc, List.contains_iff_mem.mpr hmem⟩
       rw [hany] at hcal
@@ -132,23 +171,23 @@ theorem funcHasBoxedOrTaggedFallback_false_spec {boxedProcs : List Lir.FunId}
 accepts function `f` over `reach` in `P`, then:
 1. Both `arrLayout? = some L` and `rcOwn? = some rcOwn` are present with
    `arrLayoutOk rcOwn.fir L = true`;
-2. Every `g` transitively reachable from `f` (`Reach P f g`) has
+2. Every `g` transitively reachable from `f` (`LirReach P f g`) has
    `funcHasBoxedOrTaggedFallback boxedProcs P g = false` (zero `.fail .natOverflow`,
-   zero boxed ctor allocators, zero boxed array ops);
-3. Every reachable user function `g` (`Reach P f g`, `g < cfgSize`) satisfies
+   zero boxed ctor allocators, zero constructor reuse wrappers, zero boxed array ops);
+3. Every reachable user function `g` (`LirReach P f g`, `g < cfgSize`) satisfies
    `funUnboxedFir rcOwn.fir L g = true` (every param/local/join/return is
    `shapeUnboxed` with matching `varWidth`/`retWidth`, and zero `tagged ↔ raw`
    boundary coercions). -/
 theorem checkUnboxed_sound {cfgSize : Nat} {arrLayout? : Option ArrLayout}
-    {rcOwn? : Option RcOwnCtx} {boxedProcs : List Lir.FunId}
+    {rcOwn? : Option InPlaceOwnCtx} {boxedProcs : List Lir.FunId}
     {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
     (h : checkUnboxed cfgSize arrLayout? rcOwn? boxedProcs P f reach = .ok ()) :
-    ∃ (L : ArrLayout) (rcOwn : RcOwnCtx),
+    ∃ (L : ArrLayout) (rcOwn : InPlaceOwnCtx),
       arrLayout? = some L ∧
       rcOwn? = some rcOwn ∧
       arrLayoutOk rcOwn.fir L = true ∧
-      (∀ g, Reach P f g → funcHasBoxedOrTaggedFallback boxedProcs P g = false) ∧
-      (∀ g, Reach P f g → g < cfgSize → funUnboxedFir rcOwn.fir L g = true) := by
+      (∀ g, LirReach P f g → funcHasBoxedOrTaggedFallback boxedProcs P g = false) ∧
+      (∀ g, LirReach P f g → g < cfgSize → funUnboxedFir rcOwn.fir L g = true) := by
   cases arrLayout? with
   | none => simp [checkUnboxed, throw, throwThe, MonadExceptOf.throw] at h
   | some L =>
@@ -157,7 +196,7 @@ theorem checkUnboxed_sound {cfgSize : Nat} {arrLayout? : Option ArrLayout}
     | some rcOwn =>
       unfold checkUnboxed at h
       simp only [bind, Except.bind] at h
-      by_cases hcl : checkReachClosed P f reach
+      by_cases hcl : checkLirReachClosed P f reach
       · simp only [hcl, ↓reduceIte, pure, Except.pure] at h
         by_cases hlok : arrLayoutOk rcOwn.fir L
         · simp only [hlok, ↓reduceIte] at h
@@ -170,13 +209,13 @@ theorem checkUnboxed_sound {cfgSize : Nat} {arrLayout? : Option ArrLayout}
             | none =>
               refine ⟨L, rcOwn, rfl, rfl, hlok, ?_, ?_⟩
               · intro g hrg
-                have hmem := reach_mem_of_closed hcl hrg
+                have hmem := lirReach_mem_of_closed hcl hrg
                 have hne := List.find?_eq_none.mp hfb g hmem
                 cases hval : funcHasBoxedOrTaggedFallback boxedProcs P g with
                 | false => rfl
                 | true => exact False.elim (hne hval)
               · intro g hrg hlt
-                have hmem := reach_mem_of_closed hcl hrg
+                have hmem := lirReach_mem_of_closed hcl hrg
                 have hne := List.find?_eq_none.mp huf g hmem
                 cases hval : funUnboxedFir rcOwn.fir L g with
                 | true => rfl

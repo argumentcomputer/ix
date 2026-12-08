@@ -638,6 +638,91 @@ private def testNegNonZeroOverwrite : Bool :=
 
 #guard testNegNonZeroOverwrite == true
 
+/-! ### Negative 12: Indexed Stack Spill (`mov [rsp + rcx*8 - 16], rdi`) Refused -/
+
+private def negIndexedStackSpill : Program :=
+  let indexedSlot : MemAddr :=
+    { base := some .rsp
+      index := some .rcx
+      scale := .eight
+      displacement := (0 - (16 : Word)).toUInt32 }
+  { entry := 0
+    blocks := #[{
+      instructions := #[
+        .store .w64 indexedSlot .rdi,
+        xorZero32 .rdi
+      ]
+      terminator := .ret
+    }] }
+
+private def testNegIndexedStackSpill : Bool :=
+  match compileProg negIndexedStackSpill with
+  | none => false
+  | some (out, entryOff) =>
+      let pol := mkZeroPolicy [.rdi]
+      match verifyExitZeroizeBytes out.text textBase entryOff pol with
+      | .error v => v.kind == .untrackableStackSpill
+      | .ok _ => false
+
+#guard testNegIndexedStackSpill == true
+
+/-! ### Negative 13: Derived-Pointer Stack Spill (`lea rax, [rsp - 16]; mov [rax], rdi`
+and `lea rax, [rsp + rcx*8 - 16]; mov [rax], rdi`) Refused -/
+
+private def negDerivedPtrTrackedSpill : Program :=
+  let srcAddr : MemAddr := { base := some .rsp, displacement := (0 - (16 : Word)).toUInt32 }
+  let dstAddr : MemAddr := { base := some .rax, displacement := 0 }
+  { entry := 0
+    blocks := #[{
+      instructions := #[
+        .lea .rax srcAddr,
+        .store .w64 dstAddr .rdi,
+        xorZero32 .rdi,
+        xorZero32 .rax
+      ]
+      terminator := .ret
+    }] }
+
+private def negDerivedPtrUntrackedSpill : Program :=
+  let idxAddr : MemAddr :=
+    { base := some .rsp
+      index := some .rcx
+      scale := .eight
+      displacement := (0 - (16 : Word)).toUInt32 }
+  let dstAddr : MemAddr := { base := some .rax, displacement := 0 }
+  { entry := 0
+    blocks := #[{
+      instructions := #[
+        .lea .rax idxAddr,
+        .store .w64 dstAddr .rdi,
+        xorZero32 .rdi,
+        xorZero32 .rax
+      ]
+      terminator := .ret
+    }] }
+
+private def testNegDerivedPtrStackSpill : Bool :=
+  let ok1 := match compileProg negDerivedPtrTrackedSpill with
+    | none => false
+    | some (out, entryOff) =>
+        let pol := mkZeroPolicy [.rdi]
+        match verifyExitZeroizeBytes out.text textBase entryOff pol with
+        | .error v =>
+            match v.kind with
+            | .unzeroedStackSlot _ => true
+            | _ => false
+        | .ok _ => false
+  let ok2 := match compileProg negDerivedPtrUntrackedSpill with
+    | none => false
+    | some (out, entryOff) =>
+        let pol := mkZeroPolicy [.rdi]
+        match verifyExitZeroizeBytes out.text textBase entryOff pol with
+        | .error v => v.kind == .untrackableStackSpill
+        | .ok _ => false
+  ok1 && ok2
+
+#guard testNegDerivedPtrStackSpill == true
+
 /-! ## Section 3: Hardware `DOIT` Whitelist & Startup Probe (`U1.12` `HwControl.lean`) -/
 
 -- Positive DOIT whitelist checks

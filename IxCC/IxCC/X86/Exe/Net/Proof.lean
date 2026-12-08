@@ -259,6 +259,20 @@ theorem netShell_seccomp_kills_raw_and_packet (kind : NetKind) (typeLo typeHi : 
   · simp [sockTypeMask, SockType.toNat] at hlo
   · exact hne hhi
 
+/-- **Socket protocol hygiene**: BOTH `tcpEcho` and `udpEcho` seccomp filters strictly kill
+`socket(2)` whenever `protocol ≠ 0` (`protoLo ≠ 0` or `protoHi ≠ 0`, e.g., `IPPROTO_TCP = 6`,
+`IPPROTO_UDP = 17`, `IPPROTO_ICMP = 1`, or high-word spoofing), even with `AF_INET` and
+`SOCK_STREAM`/`SOCK_DGRAM`. -/
+theorem netShell_seccomp_kills_bad_protocol (kind : NetKind)
+    (domLo domHi typeLo typeHi protoLo protoHi : Nat)
+    (hbad : protoLo ≠ 0 ∨ protoHi ≠ 0) :
+    evalNetSeccomp (netSeccompBpf (allowedNetCalls kind) allowedNetDomains)
+      { arch := auditArchX8664, nr := (netSpec .socket).nr,
+        arg0Lo := domLo, arg0Hi := domHi, arg1Lo := typeLo, arg1Hi := typeHi,
+        arg2Lo := protoLo, arg2Hi := protoHi } =
+      some seccompRetKillProcess :=
+  netSeccompBpf_kills_bad_protocol _ _ domLo domHi typeLo typeHi protoLo protoHi hbad
+
 /-- Structural `-EINTR` retry & short-write loop witness for `tcpEchoShell`'s readiness
 (`writeReadySys`/`writeReadyNeg`) and stderr error-report (`reportSys`/`reportNeg`) writers. -/
 theorem tcpEchoShell_writeReady_report_eintr_retry (cfg : NetServerConfig) (L : NetLayout)

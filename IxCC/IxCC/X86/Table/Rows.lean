@@ -1656,13 +1656,16 @@ def Op.pclmulqdqRRI8 : Op := { mn := .pclmulqdq, w := .w64, form := .RMI8 }
 def Op.decM (w : Width) : Op := { mn := .dec, w, form := .M }
 
 /-- Minimum hardware ISA tier required to execute a table row.
-All portable x86-64/SSE2 rows return `.base`; extensions return their tier. -/
+All portable x86-64/SSE2 rows return `.base`; extensions return their exact CPUID feature tier. -/
 def Op.isaTier (o : Op) : IsaTier :=
   match o.mn with
   | .pshufb => .ssse3
   | .popcnt => .sse42
-  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist | .pclmulqdq => .aesni
-  | .rorx | .shlx | .shrx | .sarx | .mulx | .lzcnt | .tzcnt => .bmi2
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => .aesni
+  | .pclmulqdq => .pclmulqdq
+  | .lzcnt => .abm
+  | .tzcnt => .bmi1
+  | .rorx | .shlx | .shrx | .sarx | .mulx => .bmi2
   | .adcx | .adox => .adx
   | _ => .base
 

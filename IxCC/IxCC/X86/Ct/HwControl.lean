@@ -7,7 +7,7 @@ Implements `HwTimingControl` and the Intel DOIT / AMD DIT mnemonic whitelist:
 1. **`isDataIndependentTiming : X86.Mnemonic → Bool`**:
    Whitelist of x86-64 mnemonics guaranteed data-operand-independent timing
    under hardware DOIT/DIT mode. Explicitly excludes variable-time instructions
-   (`.div`, `.bsr`; note `idiv`/`bsf` are absent from `X86.Mnemonic` by
+   (`.div`, `.idiv`, `.bsr`; `bsf` is absent from `X86.Mnemonic` by
    construction) and is formally proved consistent with `IxCC.X86.Ct`'s
    variable-time leakage model (`opVarTimeOperands`, `checkScalarMnem`).
 2. **`HwTimingControl` Startup Probe Specification**:
@@ -29,7 +29,7 @@ open IxCC.X86
 /-- Intel DOIT / AMD DIT data-operand-independent timing whitelist over the
 closed IxCC x86-64 mnemonic vocabulary.
 
-Excludes variable-time `.div` and `.bsr` (`idiv` and `bsf` are absent from
+Excludes variable-time `.div`, `.idiv`, and `.bsr` (`bsf` is absent from
 `X86.Mnemonic` by construction). Shift/rotate mnemonics are data-operand
 independent on their value operand; secrecy of variable shift counts is
 checked separately by `isDataIndependentTimingOp` and `checkScalarMnem`. -/

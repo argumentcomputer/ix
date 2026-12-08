@@ -47,11 +47,16 @@ inductive Mnemonic where
 - `ssse3`: Supplemental SSE3 (`pshufb`);
 - `sse42`: SSE4.2 / POPCNT (`popcnt`);
 - `aesni`: AES-NI 128-bit cryptographic instructions (`aesenc`, `aesdec`, `aesimc`, `aeskeygenassist`);
+- `pclmulqdq`: Carry-Less Multiplication (`pclmulqdq`, CPUID.01H:ECX.PCLMULQDQ[bit 1]);
+- `abm`: Advanced Bit Manipulation / LZCNT (`lzcnt`, CPUID.80000001H:ECX.LZCNT[bit 5]; distinct from
+  `bmi2` because CPUs lacking ABM/LZCNT silently execute `F3 0F BD` as variable-time `bsr`);
+- `bmi1`: Bit Manipulation 1 (`tzcnt`, CPUID.(EAX=07H,ECX=0H):EBX.BMI1[bit 3]; distinct from `bmi2`
+  because CPUs lacking BMI1 silently execute `F3 0F BC` as variable-time `bsf`);
 - `bmi2`: Bit Manipulation 2 (`rorx`, `shlx`, `shrx`, `sarx`, `mulx`);
 - `adx`: Multi-Precision Add-Carry Extensions (`adcx`, `adox`);
 - `avx2`: 256-bit AVX2 (`ymm` vector operations). -/
 inductive IsaTier where
-  | base | ssse3 | sse42 | aesni | bmi2 | adx | avx2
+  | base | ssse3 | sse42 | aesni | pclmulqdq | abm | bmi1 | bmi2 | adx | avx2
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- SDM "Op/En" encoding classes: which operand lives in ModRM.rm, ModRM.reg,

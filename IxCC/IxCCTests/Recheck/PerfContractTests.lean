@@ -1,5 +1,6 @@
 import IxCC.Own.Plain.Proof.InPlace
 import IxCC.Recheck.Proof.UnboxedCheck
+import IxCC.Recheck.DefAsserts
 
 /-!
 # Wave-4 Performance Contract Tests (`@[in_place]` & `@[unboxed]`)
@@ -7,8 +8,11 @@ import IxCC.Recheck.Proof.UnboxedCheck
 Verifies:
 1. Standard-axiom fences (`#guard_msgs in #print axioms`) on
    `checkInPlace_sound`, `checkInPlaceCode_safe`, `checkInPlace_rejects_none_rcOwn`,
-   `checkUnboxed_sound`, `funUnboxedFir_spec`, and
-   `funcHasBoxedOrTaggedFallback_false_spec`.
+   `inPlaceForbiddenProcs_arr_contains_arrReuse`,
+   `checkUnboxed_sound`, `funUnboxedFir_spec`,
+   `funcHasBoxedOrTaggedFallback_false_spec`,
+   `scalarPrimUnboxed_rejects_tagged_prims`, and
+   `boxedOrTaggedProcs_arr_contains_arrReuse`.
 2. Positive and fail-closed negative `#guard` suites for `@[in_place]`:
    - accepts static unique `reset`/`reuse` (`uniq = true`) and `isUniq` array
      `set`/`push`/`pop`/`copySlice` + 0-arity `ctor`,
@@ -16,15 +20,22 @@ Verifies:
      non-unique array `set`, allocating array constructors (`replicate`,
      `extract`, `ofList`, `toList`, `append`), fresh non-0-arity `ctor` alloc,
      non-`@[in_place]` callee, LIR dynamic fallback call (`isUniqueProc` /
-     `ensureUniqId` / dynamic `resetWrapper`), and immortal `rcOwn? = none`.
+     `ensureUniqId` / dynamic `resetWrapper`), array-route `arrReuseBase`
+     dynamic procs (`arrIsUniqueProc`/`arrResetWrapper`/`arrReuseWrapper`),
+     and immortal `rcOwn? = none`.
 3. Positive and fail-closed negative `#guard` suites for `@[unboxed]`:
    - `shapeUnboxed` admits `.irr`/`.word`/bounded `.natLt`/`.enum`/packed `.arr`
      and rejects `.nat`/over-64-bit `.natLt`/`.data`/`.fn`/`.inter`/`.any`/boxed `.arr`,
+   - `scalarPrimUnboxed` whitelists only raw-lowered `isNatRaw64`, supported
+     `.word`, and raw comparison prims, rejecting `.natGcd`, `.natPow`,
+     `.natShl`, unsupported `.word` ops, and tagged destinations,
    - accepts raw `.w64` / `.w32` / bounded `natLt` loop + packed array fixture
      passing real `arrLayoutOk` + `funUnboxedFir` + `checkUnboxed`,
    - rejects unbounded `.nat`, boxed `.arr`, `tagged ↔ raw` boundary coercion,
-     `.fail .natOverflow`, boxed ctor allocator / boxed array op LIR call,
-     and missing `arrLayout? = none` or `rcOwn? = none`.
+     `.fail .natOverflow`, boxed ctor allocator / boxed array op /
+     `arrReuseUWrapper` LIR calls, and missing `arrLayout? = none` or `rcOwn? = none`.
+4. `DefAsserts.arrayRcProcIds` & `DefAsserts.dynRcProcIds` coverage of array-route
+   constructor reuse procedures at `Cfg.Rc.ArrayNative.arrReuseBase`.
 -/
 
 set_option autoImplicit false
@@ -50,6 +61,10 @@ open IxCC.Recheck.UnboxedCheck
 #guard_msgs in
 #print axioms IxCC.Own.Plain.InPlace.checkInPlace_rejects_none_rcOwn
 
+/-- info: 'IxCC.Own.Plain.InPlace.inPlaceForbiddenProcs_arr_contains_arrReuse' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Own.Plain.InPlace.inPlaceForbiddenProcs_arr_contains_arrReuse
+
 /-- info: 'IxCC.Recheck.UnboxedCheck.checkUnboxed_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.UnboxedCheck.checkUnboxed_sound
@@ -61,6 +76,14 @@ open IxCC.Recheck.UnboxedCheck
 /-- info: 'IxCC.Recheck.UnboxedCheck.funcHasBoxedOrTaggedFallback_false_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.UnboxedCheck.funcHasBoxedOrTaggedFallback_false_spec
+
+/-- info: 'IxCC.Recheck.UnboxedCheck.scalarPrimUnboxed_rejects_tagged_prims' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms IxCC.Recheck.UnboxedCheck.scalarPrimUnboxed_rejects_tagged_prims
+
+/-- info: 'IxCC.Recheck.UnboxedCheck.boxedOrTaggedProcs_arr_contains_arrReuse' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Recheck.UnboxedCheck.boxedOrTaggedProcs_arr_contains_arrReuse
 
 /-! ## 2. `@[in_place]` positive & fail-closed negative controls -/
 
@@ -318,7 +341,7 @@ private def ubArrLayout : Cfg.Rc.Raw.ArrLayout :=
     ])
     rets := Src.NatMap.insert .leaf 0 .w64 }
 
-private def ubRcOwn : Recheck.DefAsserts.RcOwnCtx :=
+private def ubRcOwn : InPlaceOwnCtx :=
   { fir := ubFirProg
     own := { source := ubFirProg, bodies := .leaf } }
 
@@ -400,5 +423,113 @@ private def ubBoxedCallLir : Lir.Program :=
 -- (UB-8) Negative: missing `arrLayout? = none` or `rcOwn? = none` fails closed
 #guard (checkUnboxed 1 none (some ubRcOwn) [1] ubCleanLir 0 [0]).isOk == false
 #guard (checkUnboxed 1 (some ubArrLayout) none [1] ubCleanLir 0 [0]).isOk == false
+
+-- (UB-9) Regression: `scalarPrimUnboxed` rejects tagged-only Nat prims (`natGcd`, `natPow`, `natShl`),
+-- unsupported `.word` comparison ops, and tagged destinations for raw Nat/word prims
+#guard scalarPrimUnboxed ubArrLayout 0 4 .natGcd [.var 1, .var 2] == false
+#guard scalarPrimUnboxed ubArrLayout 0 4 .natPow [.var 1, .var 2] == false
+#guard scalarPrimUnboxed ubArrLayout 0 4 .natShl [.var 1, .var 2] == false
+#guard scalarPrimUnboxed ubArrLayout 0 4 (.word .w64 .decEq) [.var 1, .var 2] == false
+#guard scalarPrimUnboxed ubArrLayout 0 4 (.word .w32 .mulWideHi) [.var 1, .var 2] == false
+#guard scalarPrimUnboxed ubArrLayout 0 0 .natAdd [.var 1, .var 2] == false
+#guard scalarPrimUnboxed ubArrLayout 0 0 (.word .w64 .add) [.var 1, .var 2] == false
+#guard scalarPrimUnboxed ubArrLayout 0 4 .natAdd [.var 1, .var 2] == true
+#guard scalarPrimUnboxed ubArrLayout 0 4 (.word .w64 .mulWideHi) [.var 1, .var 2] == true
+#guard scalarPrimUnboxed ubArrLayout 0 0 .natBlt [.var 1, .var 2] == true
+#guard scalarPrimUnboxed ubArrLayout 0 0 .natBeq [.var 1, .lit (.nat 42)] == true
+#guard scalarPrimUnboxed ubArrLayout 0 4 .natBlt [.var 1, .var 2] == false
+
+private def ubNatGcdBody : Fir.Code :=
+  .bind 4 (.prim .natGcd [.var 1, .var 2]) <|
+  .ret (.var 4)
+
+private def ubNatPowBody : Fir.Code :=
+  .bind 4 (.prim .natPow [.var 1, .var 2]) <|
+  .ret (.var 4)
+
+private def ubNatShlBody : Fir.Code :=
+  .bind 4 (.prim .natShl [.var 1, .var 2]) <|
+  .ret (.var 4)
+
+#guard unboxedNoCoercions ubFirProg ubArrLayout 0 .leaf ubNatGcdBody == false
+#guard unboxedNoCoercions ubFirProg ubArrLayout 0 .leaf ubNatPowBody == false
+#guard unboxedNoCoercions ubFirProg ubArrLayout 0 .leaf ubNatShlBody == false
+
+private def ubNatGcdProg : Fir.Program :=
+  { ubFirProg with
+    funs := Src.NatMap.insert .leaf 0
+      { key := .const 10 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)],
+        body := ubNatGcdBody, vars := 7, joins := 0 } }
+
+private def ubNatPowProg : Fir.Program :=
+  { ubFirProg with
+    funs := Src.NatMap.insert .leaf 0
+      { key := .const 10 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)],
+        body := ubNatPowBody, vars := 7, joins := 0 } }
+
+#guard funUnboxedFir ubNatGcdProg ubArrLayout 0 == false
+#guard funUnboxedFir ubNatPowProg ubArrLayout 0 == false
+
+/-! ## 4. Array-route `arrReuseBase` runtime procedure coverage (`InPlace`, `UnboxedCheck`, `DefAsserts`) -/
+
+private def testReuseLayout : Cfg.Rc.Native.Layout :=
+  { sourceCount := 1, ctors := [pairLamInfo, unitLamInfo] }
+
+-- `boxedOrTaggedProcs` on the array route bans all 5 constructor reuse procs (`arrReuseBase`)
+#guard (boxedOrTaggedProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == true
+#guard (boxedOrTaggedProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrResetWrapper testReuseLayout 0) == true
+#guard (boxedOrTaggedProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrResetUWrapper testReuseLayout 0) == true
+#guard (boxedOrTaggedProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
+#guard (boxedOrTaggedProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == true
+
+-- Direct `checkUnboxed` negative control: calling `arrReuseUWrapper` in LIR is rejected
+private def ubArrReuseUId : Lir.FunId := Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0
+
+private def ubArrReuseCallLir : Lir.Program :=
+  let stub : Lir.Func :=
+    { name := "stub", params := [0], results := 1, blocks := #[{ term := .ret [.v 0] }] }
+  let funcs := Array.replicate (ubArrReuseUId + 1) stub
+  let f0 : Lir.Func :=
+    { name := "f0", params := [0, 1, 2], results := 1,
+      blocks := #[{ body := #[.call [3] ubArrReuseUId [.v 0]], term := .ret [.v 3] }] }
+  { funcs := funcs.set! 0 f0, main := 0 }
+
+#guard funcHasBoxedOrTaggedFallback (boxedOrTaggedProcs testReuseLayout true)
+  ubArrReuseCallLir 0 == true
+#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn)
+  (boxedOrTaggedProcs testReuseLayout true) ubArrReuseCallLir 0 [0, ubArrReuseUId]).isOk == false
+
+-- `inPlaceForbiddenProcs` on the array route bans dynamic `arrIsUniqueProc`/`arrResetWrapper`/`arrReuseWrapper`
+-- without falsely flagging `ops.classFor` (`testReuseLayout.isUniqueProc`) or static `arrResetU`/`arrReuseU`
+#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == true
+#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrResetWrapper testReuseLayout 0) == true
+#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
+#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrResetUWrapper testReuseLayout 0) == false
+#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == false
+#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+  (Cfg.Rc.ArrayNative.opsFns testReuseLayout).classFor == false
+
+-- `DefAsserts.arrayRcProcIds` includes `arrReuseProcs` in `rcProcs` and `arrReuse(U)Wrapper` in `allocProcs`
+private def testArrRcPair : List Lir.FunId × List Lir.FunId :=
+  Recheck.DefAsserts.arrayRcProcIds testReuseLayout testReuseLayout.decProc
+
+#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == true
+#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrResetWrapper testReuseLayout 0) == true
+#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrResetUWrapper testReuseLayout 0) == true
+#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
+#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == true
+#guard testArrRcPair.2.contains (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
+#guard testArrRcPair.2.contains (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == true
+#guard testArrRcPair.2.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == false
 
 end IxCCTests.Recheck.PerfContractTests

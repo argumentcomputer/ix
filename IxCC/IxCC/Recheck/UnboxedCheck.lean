@@ -1,4 +1,5 @@
-import IxCC.Recheck.DefAsserts
+import IxCC.Own.Plain.InPlace
+import IxCC.Cfg.Rc.Raw
 
 /-!
 # Certified `@[unboxed]` Performance Contract Checker (`IxCC.Recheck.UnboxedCheck`)
@@ -19,12 +20,14 @@ zero `tagged ↔ raw` boundary coercions, and zero `.fail .natOverflow` paths:
      agreement (`varUnboxed`, `retUnboxed`);
    - Verifies `unboxedNoCoercions` across the entire body (zero `tagged ↔ raw`
      boundary coercions on copies, calls, tail calls, jumps, returns, or
-     primitives; zero non-0-arity constructors, projections, boxed array ops,
-     or out-of-range `Nat` literals).
+     primitives; explicit whitelist of raw-lowered scalar primitives excluding
+     `.natPow`/`.natGcd`/`.natShl`; zero non-0-arity constructors, projections,
+     boxed array ops, or out-of-range `Nat` literals).
 3. **LIR defense-in-depth gate (`funcHasBoxedOrTaggedFallback`, `checkUnboxed`):**
    - Fails closed when `arrLayout? = none` or `rcOwn? = none`;
-   - Bans `.fail .natOverflow` terminators, boxed constructor allocators, and
-     boxed array runtime ops anywhere in `Reach(f)`;
+   - Bans `.fail .natOverflow` terminators, boxed constructor allocators,
+     constructor reset/reuse wrappers, and boxed array runtime ops anywhere in
+     `Reach(f)`;
    - Verifies `funUnboxedFir` on every reachable user function `g < cfgSize`.
 -/
 
@@ -34,7 +37,7 @@ namespace IxCC.Recheck.UnboxedCheck
 
 open IxCC.Fir (Var JoinId FunId Arg Rhs Code Alt)
 open IxCC.Cfg.Rc.Raw (ArrLayout arrLayoutOk)
-open IxCC.Recheck.DefAsserts (Reach RcOwnCtx callees checkReachClosed)
+open IxCC.Own.Plain.InPlace (InPlaceOwnCtx lirCallees checkLirReachClosed)
 
 /-! ## Shape-level unboxed classification (`D17` structural) -/
 
@@ -150,10 +153,50 @@ def arrPrimUnboxed (L : ArrLayout) (f : FunId) (x : Var) (aop : Src.ArrOp)
   | .ofList, _ | .toList, _ | .toLimbs, _ | .ofLimbs, _ => false
   | _, _ => false
 
-/-- Check a scalar (non-array) primitive binding: every argument must be raw
-(no `shr 1` untagging coercion, no string literals, no ≥ 2^64 `Nat` literals). -/
-def scalarPrimUnboxed (L : ArrLayout) (f : FunId) (args : List Arg) : Bool :=
-  args.all (argMatchesRawness L f true)
+/-- Whether `(.word w op)` is lowered directly on raw registers by `Rt.Lower.wordRawW`. -/
+def wordOpRawSupported (w : Src.Width) (op : Src.WordOp) : Bool :=
+  match op with
+  | .add | .sub | .mul | .div | .mod | .land | .lor | .xor | .shiftLeft | .shiftRight
+  | .complement | .neg | .ofNat | .toNat | .convert _ => true
+  | .clz64 | .mulWideLo | .mulWideHi | .divWideQ | .divWideR
+  | .addCarryLo | .addCarryOut | .subBorrowLo | .subBorrowOut => w == .w64
+  | .decEq | .decLt | .decLe => false
+
+/-- Check a scalar (non-array) primitive binding `x := prim op args`:
+explicitly whitelists only primitives lowered raw by `Rt.LowerRaw.instrRaw`:
+- `Rt.LowerRaw.wordRawW`-supported `.word w wop` with matching arity, raw destination,
+  and raw arguments;
+- `Rt.Lower.compareOf` comparisons (`.natBeq`, `.natBle`, `.natBlt`) with tagged
+  `Bool` enum destination and raw (or small-literal) arguments;
+- `Rt.LowerRaw.isNatRaw64` bounded `Nat` primitives with raw destination and raw arguments.
+Rejects `.natPow`, `.natGcd`, `.natShl`, unsupported word ops, wrong arities,
+and any `tagged ↔ raw` coercion. -/
+def scalarPrimUnboxed (L : ArrLayout) (f : FunId) (x : Var) (op : Lam.Prim)
+    (args : List Arg) : Bool :=
+  match op with
+  | .word w wop =>
+    wordOpRawSupported w wop &&
+    args.length == wop.arity &&
+    (L.varWidth f x).isSome &&
+    args.all (argMatchesRawness L f true)
+  | .natBeq | .natBle | .natBlt =>
+    match args with
+    | [a, b] =>
+      (L.varWidth f x).isNone &&
+      let hasRaw :=
+        (match a with | .var y => (L.varWidth f y).isSome | _ => false) ||
+        (match b with | .var y => (L.varWidth f y).isSome | _ => false)
+      if hasRaw then
+        argMatchesRawness L f true a && argMatchesRawness L f true b
+      else
+        match a, b with
+        | .lit (.nat na), .lit (.nat nb) => decide (na < 2 ^ 63) && decide (nb < 2 ^ 63)
+        | _, _ => false
+    | _ => false
+  | _ =>
+    Rt.LowerRaw.isNatRaw64 op args &&
+    (L.varWidth f x).isSome &&
+    args.all (argMatchesRawness L f true)
 
 mutual
 /-- Verify that `c` performs zero `tagged ↔ raw` boundary coercions, zero
@@ -167,7 +210,7 @@ def unboxedNoCoercions (F : Fir.Program) (L : ArrLayout) (f : FunId)
       | .ctor c _ => c.arity == 0 && (L.varWidth f x).isNone
       | .proj .. => false
       | .prim (.arr aop) args => arrPrimUnboxed L f x aop args
-      | .prim _ args => scalarPrimUnboxed L f args
+      | .prim op args => scalarPrimUnboxed L f x op args
       | .call g args =>
         match F.fun? g with
         | none => false
@@ -226,43 +269,54 @@ def funUnboxedFir (F : Fir.Program) (L : ArrLayout) (f : FunId) : Bool :=
 
 /-! ## LIR defense-in-depth gate & top-level `checkUnboxed` -/
 
-/-- Whether LIR function `fn` contains any `.fail .natOverflow` terminator. -/
+/-- Whether LIR function `fn` contains any `.fail .natOverflow` terminator (`D17` structural). -/
 def lirHasNatOverflow (fn : Lir.Func) : Bool :=
-  fn.blocks.any (fun blk => blk.term == .fail .natOverflow)
+  fn.blocks.toList.any (fun blk => blk.term == .fail .natOverflow)
 
-/-- Exact runtime `Lir.FunId`s for boxed constructor allocators and boxed array
-operations on a plain-RC `Recheck.RcReplay.Front` layout. -/
+/-- Exact runtime `Lir.FunId`s for boxed constructor allocators, constructor
+reset/reuse wrappers, and boxed array operations on a plain-RC layout. -/
 def boxedOrTaggedProcs (layout : Cfg.Rc.Native.Layout) (hasArrPrim : Bool) :
     List Lir.FunId :=
   let ctorIdxs := List.range layout.ctors.length
   let ctorAllocs : List Lir.FunId :=
     ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]
   if !hasArrPrim then
-    ctorAllocs
+    ctorAllocs ++
+      [layout.isUniqueProc] ++
+      ctorIdxs.flatMap fun i =>
+        [layout.resetWrapper i, layout.resetUWrapper i,
+         layout.reuseWrapper i, layout.reuseUWrapper i]
   else
     let ops := Cfg.Rc.ArrayNative.opsFns layout
     let wf := Cfg.Rc.ArrayNative.wrapperFns layout
     let boxedArrWrappers : List Lir.FunId :=
       Rt.Rc.Array.supportedArrOps.filterMap fun op =>
         (Rt.Rc.Array.arrOpIndex op).map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)
+    let arrReuseProcs : List Lir.FunId :=
+      [Cfg.Rc.ArrayNative.arrIsUniqueProc layout] ++
+      ctorIdxs.flatMap fun i =>
+        [Cfg.Rc.ArrayNative.arrResetWrapper layout i,
+         Cfg.Rc.ArrayNative.arrResetUWrapper layout i,
+         Cfg.Rc.ArrayNative.arrReuseWrapper layout i,
+         Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
     ctorAllocs ++
       [ops.alloc, ops.incs, ops.copy,
        wf.size, wf.get, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
        wf.ofList, wf.consCell, wf.toList,
        Cfg.Rc.ArrayUniq.setUniqId layout .boxed,
        Cfg.Rc.ArrayUniq.ensureUniqId layout .boxed] ++
-      boxedArrWrappers
+      boxedArrWrappers ++ arrReuseProcs
 
 /-- LIR defense-in-depth predicate: true iff `g` is missing from `P`, is a boxed
-ctor/array procedure, contains any `.fail .natOverflow` terminator, or calls any
-boxed ctor/array procedure. -/
+ctor/array/reuse procedure, contains any `.fail .natOverflow` terminator, or calls
+any boxed ctor/array/reuse procedure. -/
 def funcHasBoxedOrTaggedFallback (boxedProcs : List Lir.FunId) (P : Lir.Program)
     (g : Lir.FunId) : Bool :=
   match P.funcs[g]? with
   | some fn =>
     boxedProcs.contains g ||
     lirHasNatOverflow fn ||
-    (callees fn).any boxedProcs.contains
+    (lirCallees fn).any boxedProcs.contains
   | none => true
 
 /-- Top-level fail-closed `@[unboxed]` gate over `Reach(f)` in LIR program `P`:
@@ -273,13 +327,13 @@ def funcHasBoxedOrTaggedFallback (boxedProcs : List Lir.FunId) (P : Lir.Program)
 5. Verifies every reachable user function `g ∈ reach` (`g < cfgSize`) satisfies
    `funUnboxedFir rcOwn.fir L g = true`. -/
 def checkUnboxed (cfgSize : Nat) (arrLayout? : Option ArrLayout)
-    (rcOwn? : Option RcOwnCtx) (boxedProcs : List Lir.FunId)
+    (rcOwn? : Option InPlaceOwnCtx) (boxedProcs : List Lir.FunId)
     (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) : Except String Unit := do
   let some L := arrLayout?
     | throw "unboxed: requires verified ArrLayout (missing arrLayout rejected)"
   let some rcOwn := rcOwn?
     | throw "unboxed: requires plain-RC ownership context (missing rcOwn rejected)"
-  unless checkReachClosed P f reach do
+  unless checkLirReachClosed P f reach do
     throw "unboxed: LIR call graph is not closed"
   unless arrLayoutOk rcOwn.fir L do
     throw "unboxed: ArrLayout failed arrLayoutOk validation"

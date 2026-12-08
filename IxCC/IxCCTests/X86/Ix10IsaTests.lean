@@ -4,6 +4,7 @@ import IxCC.X86.Encode
 import IxCC.X86.ByteEval
 import IxCC.X86.Avx2.Proof
 import IxCC.X86.Exe.Write
+import IxCC.Xv.Select.IsaTarget
 
 /-!
 # Hardware-Verified `Ix 1.0` x86-64 ISA & AVX2 Byte/U16 Test Suite (`IxCCTests.X86.Ix10IsaTests`)
@@ -116,6 +117,26 @@ private def scalarRowSamples : List (Op × List Arg) :=
     (Op.decM .w64, [.mem (memBase .rdi 32)]) ]
 
 #guard scalarRowSamples.all fun (o, args) => opRoundTripOk o args
+
+-- Exact CPUID ISA tier classification: `lzcnt` (.abm), `tzcnt` (.bmi1), `pclmulqdq` (.pclmulqdq)
+-- are never misclassified under `.bmi2` or `.aesni`, and remain excluded from `.base`.
+#guard (Op.lzcntRM .w32).isaTier == .abm
+#guard (Op.lzcntRM .w64).isaTier == .abm
+#guard (Op.lzcntRM .w64).isaTier != .bmi2
+#guard (Op.tzcntRM .w32).isaTier == .bmi1
+#guard (Op.tzcntRM .w64).isaTier == .bmi1
+#guard (Op.tzcntRM .w64).isaTier != .bmi2
+#guard Op.pclmulqdqRRI8.isaTier == .pclmulqdq
+#guard Op.pclmulqdqRRI8.isaTier != .aesni
+#guard (Op.lzcntRM .w64).isBase == false
+#guard (Op.tzcntRM .w64).isBase == false
+#guard Op.pclmulqdqRRI8.isBase == false
+#guard IxCC.Xv.Select.IsaTarget.base.allowsOp (Op.lzcntRM .w64) == false
+#guard IxCC.Xv.Select.IsaTarget.base.allowsOp (Op.tzcntRM .w64) == false
+#guard IxCC.Xv.Select.IsaTarget.base.allowsOp Op.pclmulqdqRRI8 == false
+#guard IxCC.Xv.Select.IsaTarget.v3.allowsOp (Op.lzcntRM .w64) == true
+#guard IxCC.Xv.Select.IsaTarget.v3.allowsOp (Op.tzcntRM .w64) == true
+#guard IxCC.Xv.Select.IsaTarget.v3.allowsOp Op.pclmulqdqRRI8 == false
 
 /-! ## 2. Compile-Time `#guard`s: Exact Semantics, Flags & Faults -/
 

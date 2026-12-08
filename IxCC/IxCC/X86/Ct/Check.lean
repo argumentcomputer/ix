@@ -465,9 +465,14 @@ def updateFlags (abs : AbsState) (effect : Flag → FlagEffect) (flagSec : Sec) 
   - if the count is variable (`MC`/`cl`) or statically `0 (mod width)`, hardware may
     leave flags unchanged, so `.set` flags join with their pre-state taint;
   - `OF` is only defined for a statically known 1-bit shift/rotate (`count == 1`)
-    and is otherwise marked `.secret`. -/
+    and is otherwise marked `.secret`;
+  - for narrow shifts (`shl`/`shr`/`sar` at `w8`/`w16`), `CF` is undefined when
+    the masked count is `≥ o.w.bits` (or variable `MC`/`cl`), so `CF` is marked
+    `.secret`. -/
 def updateFlagsForOp (abs : AbsState) (o : Op) (args : List Arg)
     (effect : Flag → FlagEffect) (flagSec : Sec) : AbsState :=
+  let isNarrowShift :=
+    (o.mn == .shl || o.mn == .shr || o.mn == .sar) && (o.w == .w8 || o.w == .w16)
   let upd (fl : Flag) : Sec :=
     match effect fl with
     | .unchanged => abs.flag.get fl
@@ -480,12 +485,14 @@ def updateFlagsForOp (abs : AbsState) (o : Op) (args : List Arg)
                 (abs.flag.get fl).join flagSec
               else if fl == .of && c != 1 then
                 .secret
+              else if fl == .cf && isNarrowShift && decide (o.w.bits ≤ c) then
+                .secret
               else if c % o.w.bits == 0 then
                 (abs.flag.get fl).join flagSec
               else
                 flagSec
           | none =>
-              if fl == .of then .secret
+              if fl == .of || (fl == .cf && isNarrowShift) then .secret
               else (abs.flag.get fl).join flagSec
         else
           flagSec

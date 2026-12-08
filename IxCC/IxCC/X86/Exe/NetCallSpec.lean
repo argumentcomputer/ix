@@ -406,10 +406,28 @@ def NetCallSpec.OutsideMem (spec : NetCallSpec) (s : ByteEval.State) (x : Word) 
         ¬ InMsgHdrOut (s.core.readReg msgReg) hdr iovs x
   | .terminates => True
 
+/-- 32-bit mask clearing Linux `SOCK_NONBLOCK | SOCK_CLOEXEC` (`0x80800`) from `socket(2)` `arg1`
+low 32 bits (`0xfff7f7ff`), isolating the base socket type (`SOCK_STREAM = 1`, `SOCK_DGRAM = 2`). -/
+def sockTypeMask : Nat := 0xfff7f7ff
+
+/-- Permitted `socket(2)` type predicate: `arg1Hi = 0` and `(arg1Lo &&& sockTypeMask)` is
+either `SOCK_STREAM` (`1`) or `SOCK_DGRAM` (`2`), rejecting `SOCK_RAW` (`3`),
+`SOCK_SEQPACKET` (`5`), `SOCK_PACKET` (`10`), `0`, any unknown flag bits, and any high-word
+spoofing. -/
+def validSockType (arg1Lo arg1Hi : Nat) : Prop :=
+  arg1Hi = 0 ∧
+    (arg1Lo &&& sockTypeMask = SockType.stream.toNat ∨
+     arg1Lo &&& sockTypeMask = SockType.dgram.toNat)
+
+instance (arg1Lo arg1Hi : Nat) : Decidable (validSockType arg1Lo arg1Hi) := by
+  unfold validSockType
+  infer_instance
+
 /-- Hygiene calling preconditions for multiplexed and networking system calls:
 - `socket(2)`: domain `rdi` must be `AF_UNIX (1)`, `AF_INET (2)`, or `AF_INET6 (10)` (excluding
-  `AF_PACKET`, `AF_NETLINK`, etc.), and base type `rsi mod 256` must be `SOCK_STREAM (1)` or
-  `SOCK_DGRAM (2)`.
+  `AF_PACKET`, `AF_NETLINK`, etc.), `rsi` must satisfy `validSockType` (exact match with the
+  cBPF seccomp filter: high 32 bits `0` and low 32 bits masked by `sockTypeMask` equal to
+  `SOCK_STREAM (1)` or `SOCK_DGRAM (2)`), and `rdx` (`protocol`) must be `0`.
 - `sendmsg(2)` / `recvmsg(2)`: `rsi` must reference a valid `struct msghdr` + `iovec` table
   (`≤ UIO_MAXIOV`).
 - `prctl(2)`: restricted to `PR_SET_NO_NEW_PRIVS` (38).
@@ -419,8 +437,8 @@ def NetCallSpec.Precond (spec : NetCallSpec) (s : ByteEval.State) : Prop :=
   match spec.call with
   | .socket =>
       (∃ d : AddrFamily, s.core.readReg .rdi = UInt64.ofNat d.toNat) ∧
-      ((s.core.readReg .rsi).toNat % 256 = SockType.stream.toNat ∨
-       (s.core.readReg .rsi).toNat % 256 = SockType.dgram.toNat)
+      validSockType ((s.core.readReg .rsi).toNat % 2 ^ 32) ((s.core.readReg .rsi).toNat / 2 ^ 32) ∧
+      s.core.readReg .rdx = 0
   | .sendmsg | .recvmsg =>
       ∃ hdr iovs, MsgHdrInMem s.core.memory (s.core.readReg .rsi) hdr iovs
   | .prctl => s.core.readReg .rdi = prSetNoNewPrivs
@@ -606,6 +624,34 @@ theorem socket_bad_domain_not_documented {s : ByteEval.State}
   | accept4 | eventfd2 | epollCreate1 | pipe2 | seccomp =>
       exact absurd hnr (by decide)
 
+/-- Disallowed `socket(2)` types (violating `validSockType`) are excluded from `NetDocumented`. -/
+theorem socket_bad_type_not_documented {s : ByteEval.State}
+    (hax : s.core.readReg .rax = 41)
+    (hbad : ¬ validSockType ((s.core.readReg .rsi).toNat % 2 ^ 32) ((s.core.readReg .rsi).toNat / 2 ^ 32)) :
+    ¬ NetDocumented s := by
+  rintro ⟨c, hnr, hpre⟩
+  rw [hax] at hnr
+  cases c with
+  | socket => exact hbad hpre.2.1
+  | read | write | close | rtSigaction | connect | sendto | recvfrom | sendmsg | recvmsg
+  | shutdown | bind | listen | setsockopt | prctl | exitGroup | epollWait | epollCtl
+  | accept4 | eventfd2 | epollCreate1 | pipe2 | seccomp =>
+      exact absurd hnr (by decide)
+
+/-- Nonzero `socket(2)` protocol (`rdx ≠ 0`) is excluded from `NetDocumented`. -/
+theorem socket_bad_protocol_not_documented {s : ByteEval.State}
+    (hax : s.core.readReg .rax = 41)
+    (hbad : s.core.readReg .rdx ≠ 0) :
+    ¬ NetDocumented s := by
+  rintro ⟨c, hnr, hpre⟩
+  rw [hax] at hnr
+  cases c with
+  | socket => exact hbad hpre.2.2
+  | read | write | close | rtSigaction | connect | sendto | recvfrom | sendmsg | recvmsg
+  | shutdown | bind | listen | setsockopt | prctl | exitGroup | epollWait | epollCtl
+  | accept4 | eventfd2 | epollCreate1 | pipe2 | seccomp =>
+      exact absurd hnr (by decide)
+
 /-! ## 2. Generated Typed x86-64 `Shell.Block` Procedure Templates -/
 
 private def movI (r : GPR) (v : Nat) : Shell.Instr :=
@@ -646,29 +692,15 @@ theorem netTable_emitProc_encodes (c : NetCall) :
 /-- Classic-BPF ALU AND-immediate opcode (`BPF_ALU | BPF_AND | BPF_K = 0x54`). -/
 def bpfAluAndK : Nat := 0x54
 
-/-- 32-bit mask clearing Linux `SOCK_NONBLOCK | SOCK_CLOEXEC` (`0x80800`) from `socket(2)` `arg1`
-low 32 bits (`0xfff7f7ff`), isolating the base socket type (`SOCK_STREAM = 1`, `SOCK_DGRAM = 2`). -/
-def sockTypeMask : Nat := 0xfff7f7ff
-
-/-- Permitted `socket(2)` type predicate: `arg1Hi = 0` and `(arg1Lo &&& sockTypeMask)` is
-either `SOCK_STREAM` (`1`) or `SOCK_DGRAM` (`2`), rejecting `SOCK_RAW` (`3`),
-`SOCK_SEQPACKET` (`5`), `SOCK_PACKET` (`10`), `0`, and any high-word spoofing. -/
-def validSockType (arg1Lo arg1Hi : Nat) : Prop :=
-  arg1Hi = 0 ∧
-    (arg1Lo &&& sockTypeMask = SockType.stream.toNat ∨
-     arg1Lo &&& sockTypeMask = SockType.dgram.toNat)
-
-instance (arg1Lo arg1Hi : Nat) : Decidable (validSockType arg1Lo arg1Hi) := by
-  unfold validSockType
-  infer_instance
-
 /-- `struct seccomp_data` fields inspected by `netSeccompBpf`:
 - offset `0`: `nr` (u32)
 - offset `4`: `arch` (u32)
 - offset `16`: `args[0]` low 32 bits (`socket` domain low word)
 - offset `20`: `args[0]` high 32 bits (`socket` domain high word)
 - offset `24`: `args[1]` low 32 bits (`socket` type low word)
-- offset `28`: `args[1]` high 32 bits (`socket` type high word). -/
+- offset `28`: `args[1]` high 32 bits (`socket` type high word)
+- offset `32`: `args[2]` low 32 bits (`socket` protocol low word)
+- offset `36`: `args[2]` high 32 bits (`socket` protocol high word). -/
 structure NetSeccompInput where
   arch : Nat
   nr : Nat
@@ -676,10 +708,13 @@ structure NetSeccompInput where
   arg0Hi : Nat := 0
   arg1Lo : Nat := 0
   arg1Hi : Nat := 0
+  arg2Lo : Nat := 0
+  arg2Hi : Nat := 0
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Pure operational evaluator for classic-BPF seccomp filters inspecting `arch`, `nr`,
-`args[0]` (`socket` domain), and `args[1]` (`socket` type) in `struct seccomp_data`. -/
+`args[0]` (`socket` domain), `args[1]` (`socket` type), and `args[2]` (`socket` protocol) in
+`struct seccomp_data`. -/
 def evalNetBpfAt (prog : BpfProgram) (inp : NetSeccompInput) : Nat → Nat → Nat → Option Nat
   | 0, _, _ => none
   | fuel + 1, pc, acc =>
@@ -694,6 +729,8 @@ def evalNetBpfAt (prog : BpfProgram) (inp : NetSeccompInput) : Nat → Nat → N
               else if ins.k == 20 then inp.arg0Hi
               else if ins.k == 24 then inp.arg1Lo
               else if ins.k == 28 then inp.arg1Hi
+              else if ins.k == 32 then inp.arg2Lo
+              else if ins.k == 36 then inp.arg2Hi
               else 0
             evalNetBpfAt prog inp fuel (pc + 1) v
           else if ins.code == bpfAluAndK then
@@ -782,8 +819,8 @@ optional permitted `socket(2)` domain numbers `domNrs`:
 - Always verifies `arch = AUDIT_ARCH_X86_64`, else jumps to `SECCOMP_RET_KILL_PROCESS`.
 - Allows every `nr ∈ nonSockNrs`.
 - When `domNrs` is non-empty, allows `nr = 41` (`socket`) ONLY when `arg0Hi = 0`,
-  `arg0Lo ∈ domNrs`, `arg1Hi = 0`, and `(arg1Lo &&& sockTypeMask)` is `SOCK_STREAM` (`1`) or
-  `SOCK_DGRAM` (`2`).
+  `arg0Lo ∈ domNrs`, `arg1Hi = 0`, `(arg1Lo &&& sockTypeMask)` is `SOCK_STREAM` (`1`) or
+  `SOCK_DGRAM` (`2`), and `arg2Hi = 0 ∧ arg2Lo = 0` (`protocol == 0`).
 - Kills the process (`SECCOMP_RET_KILL_PROCESS`) on everything else. -/
 def netSeccompBpfCore (nonSockNrs : List Nat) (domNrs : List Nat) : BpfProgram :=
   if domNrs.isEmpty then
@@ -795,27 +832,31 @@ def netSeccompBpfCore (nonSockNrs : List Nat) (domNrs : List Nat) : BpfProgram :
   else
     let m := domNrs.length
     [ ⟨bpfLdW, 0, 0, 4⟩,
-      ⟨bpfJmpJeqK, 0, nonSockNrs.length + m + 12, auditArchX8664⟩,
+      ⟨bpfJmpJeqK, 0, nonSockNrs.length + m + 16, auditArchX8664⟩,
       ⟨bpfLdW, 0, 0, 0⟩ ] ++
-    checkChainGap (m + 12) nonSockNrs ++
-    [ ⟨bpfJmpJeqK, 0, m + 10, (netSpec .socket).nr⟩,
+    checkChainGap (m + 16) nonSockNrs ++
+    [ ⟨bpfJmpJeqK, 0, m + 14, (netSpec .socket).nr⟩,
       ⟨bpfLdW, 0, 0, 20⟩,
-      ⟨bpfJmpJeqK, 0, m + 8, 0⟩,
+      ⟨bpfJmpJeqK, 0, m + 12, 0⟩,
       ⟨bpfLdW, 0, 0, 16⟩ ] ++
     checkChainGap 1 domNrs ++
     [ killIns,
       ⟨bpfLdW, 0, 0, 28⟩,
-      ⟨bpfJmpJeqK, 0, 4, 0⟩,
+      ⟨bpfJmpJeqK, 0, 8, 0⟩,
       ⟨bpfLdW, 0, 0, 24⟩,
       ⟨bpfAluAndK, 0, 0, sockTypeMask⟩,
-      ⟨bpfJmpJeqK, 2, 0, SockType.stream.toNat⟩,
-      ⟨bpfJmpJeqK, 1, 0, SockType.dgram.toNat⟩,
+      ⟨bpfJmpJeqK, 1, 0, SockType.stream.toNat⟩,
+      ⟨bpfJmpJeqK, 0, 4, SockType.dgram.toNat⟩,
+      ⟨bpfLdW, 0, 0, 36⟩,
+      ⟨bpfJmpJeqK, 0, 2, 0⟩,
+      ⟨bpfLdW, 0, 0, 32⟩,
+      ⟨bpfJmpJeqK, 1, 0, 0⟩,
       killIns, allowIns ]
 
 /-- Generate the reached-op classic-BPF seccomp filter for `allowed : List NetCall` with
-strict `socket(2)` address-family restriction to `allowedDomains` and `SOCK_STREAM`/`SOCK_DGRAM`
-type restriction (default: all three safe families `[.unix, .inet, .inet6]`; pass `[.inet]` to
-restrict strictly to IPv4!). -/
+strict `socket(2)` address-family restriction to `allowedDomains`, `SOCK_STREAM`/`SOCK_DGRAM`
+type restriction, and `protocol == 0` pinning (default: all three safe families
+`[.unix, .inet, .inet6]`; pass `[.inet]` to restrict strictly to IPv4!). -/
 def netSeccompBpf (allowed : List NetCall)
     (allowedDomains : List AddrFamily := AddrFamily.all) : BpfProgram :=
   let dedup := dedupNetCalls allowed
@@ -835,7 +876,7 @@ def netSeccompFilter (allowed : List NetCall)
 theorem netSeccompBpfCore_length (nonSockNrs domNrs : List Nat) :
     (netSeccompBpfCore nonSockNrs domNrs).length =
       if domNrs.isEmpty then nonSockNrs.length + 5
-      else nonSockNrs.length + domNrs.length + 16 := by
+      else nonSockNrs.length + domNrs.length + 20 := by
   unfold netSeccompBpfCore
   cases h : domNrs.isEmpty <;>
     simp [checkChainGap_length] <;> omega
@@ -857,7 +898,7 @@ private theorem checkChainGap_fitsEnc {tailGap : Nat} {vals : List Nat}
           (fun v hm => hu32 v (List.mem_cons_of_mem _ hm)) ins hrest
 
 theorem netSeccompBpfCore_fitsEnc {nonSockNrs domNrs : List Nat}
-    (hlen : nonSockNrs.length + domNrs.length ≤ 240)
+    (hlen : nonSockNrs.length + domNrs.length ≤ 236)
     (hn32 : ∀ nr ∈ nonSockNrs, nr < 2 ^ 32)
     (hd32 : ∀ d ∈ domNrs, d < 2 ^ 32) :
     ∀ ins ∈ netSeccompBpfCore nonSockNrs domNrs, ins.fitsEnc := by
@@ -879,7 +920,7 @@ theorem netSeccompBpfCore_fitsEnc {nonSockNrs domNrs : List Nat}
       simp only [Bool.false_eq_true, ↓reduceIte, List.mem_append, List.mem_cons,
         List.not_mem_nil, or_false] at hmem
       rcases hmem with ((((rfl | rfl | rfl) | hc1) | (rfl | rfl | rfl | rfl)) | hc2) |
-          (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)
+          (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)
       · exact ⟨by decide, by decide, by decide, by decide⟩
       · simp only [BpfInstr.fitsEnc]
         exact ⟨by decide, by decide, by omega, by decide⟩
@@ -892,6 +933,10 @@ theorem netSeccompBpfCore_fitsEnc {nonSockNrs domNrs : List Nat}
         exact ⟨by decide, by decide, by omega, by decide⟩
       · exact ⟨by decide, by decide, by decide, by decide⟩
       · exact checkChainGap_fitsEnc (by omega) hd32 ins hc2
+      · exact ⟨by decide, by decide, by decide, by decide⟩
+      · exact ⟨by decide, by decide, by decide, by decide⟩
+      · exact ⟨by decide, by decide, by decide, by decide⟩
+      · exact ⟨by decide, by decide, by decide, by decide⟩
       · exact ⟨by decide, by decide, by decide, by decide⟩
       · exact ⟨by decide, by decide, by decide, by decide⟩
       · exact ⟨by decide, by decide, by decide, by decide⟩
@@ -1084,6 +1129,8 @@ private theorem evalNetBpfAt_ldW (prog : BpfProgram) (inp : NetSeccompInput)
          else if k == 20 then inp.arg0Hi
          else if k == 24 then inp.arg1Lo
          else if k == 28 then inp.arg1Hi
+         else if k == 32 then inp.arg2Lo
+         else if k == 36 then inp.arg2Hi
          else 0) := by
   simp [evalNetBpfAt, hget]
 
@@ -1113,7 +1160,7 @@ private theorem evalNetBpfAt_ret (prog : BpfProgram) (inp : NetSeccompInput)
   simp [evalNetBpfAt, hget, bpfRetK, bpfLdW, bpfAluAndK, bpfJmpJeqK]
 
 /-- Soundness of `netSeccompBpfCore`: allows iff `arch = x86-64` and either `nr ∈ nonSockNrs`
-or (`domNrs ≠ [] ∧ nr = 41 ∧ arg0Hi = 0 ∧ arg0Lo ∈ domNrs ∧ validSockType arg1Lo arg1Hi`);
+or (`domNrs ≠ [] ∧ nr = 41 ∧ arg0Hi = 0 ∧ arg0Lo ∈ domNrs ∧ validSockType arg1Lo arg1Hi ∧ arg2Lo = 0 ∧ arg2Hi = 0`);
 kills otherwise. -/
 theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccompInput) :
     evalNetSeccomp (netSeccompBpfCore nonSockNrs domNrs) inp =
@@ -1121,7 +1168,8 @@ theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccomp
           (inp.nr ∈ nonSockNrs ∨
             (!domNrs.isEmpty ∧ inp.nr = (netSpec .socket).nr ∧
               inp.arg0Hi = 0 ∧ inp.arg0Lo ∈ domNrs ∧
-              validSockType inp.arg1Lo inp.arg1Hi)) then
+              validSockType inp.arg1Lo inp.arg1Hi ∧
+              inp.arg2Lo = 0 ∧ inp.arg2Hi = 0)) then
         some seccompRetAllow
       else
         some seccompRetKillProcess := by
@@ -1188,21 +1236,25 @@ theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccomp
       let prog := netSeccompBpfCore nonSockNrs domNrs
       let hdr : BpfProgram :=
         [ ⟨bpfLdW, 0, 0, 4⟩,
-          ⟨bpfJmpJeqK, 0, nonSockNrs.length + m + 12, auditArchX8664⟩,
+          ⟨bpfJmpJeqK, 0, nonSockNrs.length + m + 16, auditArchX8664⟩,
           ⟨bpfLdW, 0, 0, 0⟩ ]
       let arg1Tail : BpfProgram :=
         [ ⟨bpfLdW, 0, 0, 28⟩,
-          ⟨bpfJmpJeqK, 0, 4, 0⟩,
+          ⟨bpfJmpJeqK, 0, 8, 0⟩,
           ⟨bpfLdW, 0, 0, 24⟩,
           ⟨bpfAluAndK, 0, 0, sockTypeMask⟩,
-          ⟨bpfJmpJeqK, 2, 0, SockType.stream.toNat⟩,
-          ⟨bpfJmpJeqK, 1, 0, SockType.dgram.toNat⟩ ]
+          ⟨bpfJmpJeqK, 1, 0, SockType.stream.toNat⟩,
+          ⟨bpfJmpJeqK, 0, 4, SockType.dgram.toNat⟩,
+          ⟨bpfLdW, 0, 0, 36⟩,
+          ⟨bpfJmpJeqK, 0, 2, 0⟩,
+          ⟨bpfLdW, 0, 0, 32⟩,
+          ⟨bpfJmpJeqK, 1, 0, 0⟩ ]
       let sockTail : BpfProgram :=
-        [ ⟨bpfJmpJeqK, 0, m + 10, (netSpec .socket).nr⟩,
+        [ ⟨bpfJmpJeqK, 0, m + 14, (netSpec .socket).nr⟩,
           ⟨bpfLdW, 0, 0, 20⟩,
-          ⟨bpfJmpJeqK, 0, m + 8, 0⟩,
+          ⟨bpfJmpJeqK, 0, m + 12, 0⟩,
           ⟨bpfLdW, 0, 0, 16⟩ ] ++ checkChainGap 1 domNrs ++ (killIns :: arg1Tail)
-      have hstLen : sockTail.length = m + 11 := by
+      have hstLen : sockTail.length = m + 15 := by
         simp only [sockTail, arg1Tail, List.length_append, List.length_cons, List.length_nil,
           checkChainGap_length, m]
         omega
@@ -1211,29 +1263,29 @@ theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccomp
         simp only [prog, netSeccompBpfCore, hEmpty, Bool.false_eq_true, ↓reduceIte, hdr, sockTail,
           arg1Tail, List.append_assoc, List.cons_append, List.nil_append, m]
       have h0 : prog[0]? = some ⟨bpfLdW, 0, 0, 4⟩ := by simp [prog, netSeccompBpfCore, hEmpty]
-      have h1 : prog[1]? = some ⟨bpfJmpJeqK, 0, nonSockNrs.length + m + 12, auditArchX8664⟩ := by
+      have h1 : prog[1]? = some ⟨bpfJmpJeqK, 0, nonSockNrs.length + m + 16, auditArchX8664⟩ := by
         simp [prog, netSeccompBpfCore, hEmpty, m]
       have h2 : prog[2]? = some ⟨bpfLdW, 0, 0, 0⟩ := by simp [prog, netSeccompBpfCore, hEmpty]
       have htailLen : (hdr ++ checkChainGap (sockTail.length + 1) nonSockNrs ++ sockTail).length =
-          nonSockNrs.length + m + 14 := by
+          nonSockNrs.length + m + 18 := by
         simp only [List.length_append, checkChainGap_length, hstLen, hdr, List.length_cons,
           List.length_nil]
         omega
-      have hkillAt : prog[nonSockNrs.length + m + 14]? = some killIns := by
+      have hkillAt : prog[nonSockNrs.length + m + 18]? = some killIns := by
         rw [hp, ← htailLen]
         have h := getElem?_append_right_eq
           (hdr ++ checkChainGap (sockTail.length + 1) nonSockNrs ++ sockTail) [killIns, allowIns] 0
         rw [Nat.add_zero] at h
         exact h
-      have hallowAt : prog[nonSockNrs.length + m + 15]? = some allowIns := by
+      have hallowAt : prog[nonSockNrs.length + m + 19]? = some allowIns := by
         rw [hp]
-        have hidx : nonSockNrs.length + m + 15 =
+        have hidx : nonSockNrs.length + m + 19 =
             (hdr ++ checkChainGap (sockTail.length + 1) nonSockNrs ++ sockTail).length + 1 := by
           rw [htailLen]
         rw [hidx]
         exact getElem?_append_right_eq
           (hdr ++ checkChainGap (sockTail.length + 1) nonSockNrs ++ sockTail) [killIns, allowIns] 1
-      change evalNetBpfAt prog inp (nonSockNrs.length + m + 16 + 1) 0 0 = _
+      change evalNetBpfAt prog inp (nonSockNrs.length + m + 20 + 1) 0 0 = _
       rw [evalNetBpfAt_ldW prog inp h0]
       simp only [show (4 == 0) = false from rfl, show (4 == 4) = true from rfl,
         Bool.false_eq_true, ↓reduceIte]
@@ -1242,14 +1294,14 @@ theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccomp
         rw [evalNetBpfAt_ldW prog inp h2]
         simp only [show (0 == 0) = true from rfl, ↓reduceIte]
         have hc := evalNetBpfAt_checkChainGap hdr sockTail inp inp.nr nonSockNrs
-          (nonSockNrs.length + m + 14) (by omega)
+          (nonSockNrs.length + m + 18) (by omega)
         rw [← hp] at hc
-        change evalNetBpfAt prog inp (nonSockNrs.length + m + 14) hdr.length inp.nr = _
+        change evalNetBpfAt prog inp (nonSockNrs.length + m + 18) hdr.length inp.nr = _
         rw [hc]
         by_cases hmem : inp.nr ∈ nonSockNrs
         · simp [harch, hmem]
         · simp only [harch, hmem, false_or, true_and, ↓reduceIte]
-          have hfRem : nonSockNrs.length + m + 14 - nonSockNrs.length = m + 14 := by omega
+          have hfRem : nonSockNrs.length + m + 18 - nonSockNrs.length = m + 18 := by omega
           have hpc0 : hdr.length + nonSockNrs.length = nonSockNrs.length + 3 := by
             simp only [hdr, List.length_cons, List.length_nil]; omega
           rw [hfRem, hpc0]
@@ -1266,13 +1318,13 @@ theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccomp
             rw [hsplitMid, ← hmpLen]
             exact getElem?_append_right_eq midPre (sockTail ++ [killIns, allowIns]) idx
           have hs0 : prog[nonSockNrs.length + 3]? =
-              some ⟨bpfJmpJeqK, 0, m + 10, (netSpec .socket).nr⟩ := by
+              some ⟨bpfJmpJeqK, 0, m + 14, (netSpec .socket).nr⟩ := by
             have h := hgetSock 0; rw [Nat.add_zero] at h; rw [h]; rfl
           have hs1 : prog[nonSockNrs.length + 4]? = some ⟨bpfLdW, 0, 0, 20⟩ := by
             have h := hgetSock 1
             rw [show nonSockNrs.length + 3 + 1 = nonSockNrs.length + 4 by omega] at h
             rw [h]; rfl
-          have hs2 : prog[nonSockNrs.length + 5]? = some ⟨bpfJmpJeqK, 0, m + 8, 0⟩ := by
+          have hs2 : prog[nonSockNrs.length + 5]? = some ⟨bpfJmpJeqK, 0, m + 12, 0⟩ := by
             have h := hgetSock 2
             rw [show nonSockNrs.length + 3 + 2 = nonSockNrs.length + 5 by omega] at h
             rw [h]; rfl
@@ -1281,28 +1333,28 @@ theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccomp
             rw [show nonSockNrs.length + 3 + 3 = nonSockNrs.length + 6 by omega] at h
             rw [h]; rfl
           by_cases hsock : inp.nr = (netSpec .socket).nr
-          · rw [show m + 14 = (m + 13) + 1 by omega]
+          · rw [show m + 18 = (m + 17) + 1 by omega]
             rw [evalNetBpfAt_jeq_eq prog inp hs0 hsock]
             rw [show nonSockNrs.length + 3 + 1 + 0 = nonSockNrs.length + 4 by omega]
-            rw [show m + 13 = (m + 12) + 1 by omega]
+            rw [show m + 17 = (m + 16) + 1 by omega]
             rw [evalNetBpfAt_ldW prog inp hs1]
             simp only [show (20 == 0) = false from rfl, show (20 == 4) = false from rfl,
               show (20 == 16) = false from rfl, show (20 == 20) = true from rfl,
               Bool.false_eq_true, ↓reduceIte]
             rw [show nonSockNrs.length + 4 + 1 = nonSockNrs.length + 5 by omega]
             by_cases hhi : inp.arg0Hi = 0
-            · rw [show m + 12 = (m + 11) + 1 by omega]
+            · rw [show m + 16 = (m + 15) + 1 by omega]
               rw [evalNetBpfAt_jeq_eq prog inp hs2 hhi]
               rw [show nonSockNrs.length + 5 + 1 + 0 = nonSockNrs.length + 6 by omega]
-              rw [show m + 11 = (m + 10) + 1 by omega]
+              rw [show m + 15 = (m + 14) + 1 by omega]
               rw [evalNetBpfAt_ldW prog inp hs3]
               simp only [show (16 == 0) = false from rfl, show (16 == 4) = false from rfl,
                 show (16 == 16) = true from rfl, Bool.false_eq_true, ↓reduceIte]
               rw [show nonSockNrs.length + 6 + 1 = nonSockNrs.length + 7 by omega]
               let domPre : BpfProgram := midPre ++
-                [ ⟨bpfJmpJeqK, 0, m + 10, (netSpec .socket).nr⟩,
+                [ ⟨bpfJmpJeqK, 0, m + 14, (netSpec .socket).nr⟩,
                   ⟨bpfLdW, 0, 0, 20⟩,
-                  ⟨bpfJmpJeqK, 0, m + 8, 0⟩,
+                  ⟨bpfJmpJeqK, 0, m + 12, 0⟩,
                   ⟨bpfLdW, 0, 0, 16⟩ ]
               have hdpLen : domPre.length = nonSockNrs.length + 7 := by
                 simp only [domPre, List.length_append, hmpLen, List.length_cons, List.length_nil]
@@ -1323,7 +1375,7 @@ theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccomp
                 exact getElem?_append_right_eq arg1Pre (arg1Tail ++ [killIns, allowIns]) idx
               have ha0 : prog[nonSockNrs.length + m + 8]? = some ⟨bpfLdW, 0, 0, 28⟩ := by
                 have h := hgetArg1 0; rw [Nat.add_zero] at h; rw [h]; rfl
-              have ha1 : prog[nonSockNrs.length + m + 9]? = some ⟨bpfJmpJeqK, 0, 4, 0⟩ := by
+              have ha1 : prog[nonSockNrs.length + m + 9]? = some ⟨bpfJmpJeqK, 0, 8, 0⟩ := by
                 have h := hgetArg1 1
                 rw [show nonSockNrs.length + m + 8 + 1 = nonSockNrs.length + m + 9 by omega] at h
                 rw [h]; rfl
@@ -1336,25 +1388,84 @@ theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccomp
                 rw [show nonSockNrs.length + m + 8 + 3 = nonSockNrs.length + m + 11 by omega] at h
                 rw [h]; rfl
               have ha4 : prog[nonSockNrs.length + m + 12]? =
-                  some ⟨bpfJmpJeqK, 2, 0, SockType.stream.toNat⟩ := by
+                  some ⟨bpfJmpJeqK, 1, 0, SockType.stream.toNat⟩ := by
                 have h := hgetArg1 4
                 rw [show nonSockNrs.length + m + 8 + 4 = nonSockNrs.length + m + 12 by omega] at h
                 rw [h]; rfl
               have ha5 : prog[nonSockNrs.length + m + 13]? =
-                  some ⟨bpfJmpJeqK, 1, 0, SockType.dgram.toNat⟩ := by
+                  some ⟨bpfJmpJeqK, 0, 4, SockType.dgram.toNat⟩ := by
                 have h := hgetArg1 5
                 rw [show nonSockNrs.length + m + 8 + 5 = nonSockNrs.length + m + 13 by omega] at h
                 rw [h]; rfl
-              let arg1Res : Option Nat :=
-                if validSockType inp.arg1Lo inp.arg1Hi then some seccompRetAllow
+              have ha6 : prog[nonSockNrs.length + m + 14]? = some ⟨bpfLdW, 0, 0, 36⟩ := by
+                have h := hgetArg1 6
+                rw [show nonSockNrs.length + m + 8 + 6 = nonSockNrs.length + m + 14 by omega] at h
+                rw [h]; rfl
+              have ha7 : prog[nonSockNrs.length + m + 15]? = some ⟨bpfJmpJeqK, 0, 2, 0⟩ := by
+                have h := hgetArg1 7
+                rw [show nonSockNrs.length + m + 8 + 7 = nonSockNrs.length + m + 15 by omega] at h
+                rw [h]; rfl
+              have ha8 : prog[nonSockNrs.length + m + 16]? = some ⟨bpfLdW, 0, 0, 32⟩ := by
+                have h := hgetArg1 8
+                rw [show nonSockNrs.length + m + 8 + 8 = nonSockNrs.length + m + 16 by omega] at h
+                rw [h]; rfl
+              have ha9 : prog[nonSockNrs.length + m + 17]? = some ⟨bpfJmpJeqK, 1, 0, 0⟩ := by
+                have h := hgetArg1 9
+                rw [show nonSockNrs.length + m + 8 + 9 = nonSockNrs.length + m + 17 by omega] at h
+                rw [h]; rfl
+              let arg2Res : Option Nat :=
+                if inp.arg2Lo = 0 ∧ inp.arg2Hi = 0 then some seccompRetAllow
                 else some seccompRetKillProcess
-              have hcont : ∀ f, m + 10 - domNrs.length ≤ f →
+              have harg2 : ∀ f acc, 6 ≤ f →
+                  evalNetBpfAt prog inp f (nonSockNrs.length + m + 14) acc = arg2Res := by
+                intro f acc hf
+                obtain ⟨f1, rfl⟩ : ∃ f1, f = f1 + 1 := ⟨f - 1, by omega⟩
+                rw [evalNetBpfAt_ldW prog inp ha6]
+                simp only [show (36 == 0) = false from rfl, show (36 == 4) = false from rfl,
+                  show (36 == 16) = false from rfl, show (36 == 20) = false from rfl,
+                  show (36 == 24) = false from rfl, show (36 == 28) = false from rfl,
+                  show (36 == 32) = false from rfl, show (36 == 36) = true from rfl,
+                  Bool.false_eq_true, ↓reduceIte]
+                rw [show nonSockNrs.length + m + 14 + 1 = nonSockNrs.length + m + 15 by omega]
+                obtain ⟨f2, rfl⟩ : ∃ f2, f1 = f2 + 1 := ⟨f1 - 1, by omega⟩
+                by_cases h2hi : inp.arg2Hi = 0
+                · rw [evalNetBpfAt_jeq_eq prog inp ha7 h2hi]
+                  rw [show nonSockNrs.length + m + 15 + 1 + 0 = nonSockNrs.length + m + 16 by omega]
+                  obtain ⟨f3, rfl⟩ : ∃ f3, f2 = f3 + 1 := ⟨f2 - 1, by omega⟩
+                  rw [evalNetBpfAt_ldW prog inp ha8]
+                  simp only [show (32 == 0) = false from rfl, show (32 == 4) = false from rfl,
+                    show (32 == 16) = false from rfl, show (32 == 20) = false from rfl,
+                    show (32 == 24) = false from rfl, show (32 == 28) = false from rfl,
+                    show (32 == 32) = true from rfl, Bool.false_eq_true, ↓reduceIte]
+                  rw [show nonSockNrs.length + m + 16 + 1 = nonSockNrs.length + m + 17 by omega]
+                  obtain ⟨f4, rfl⟩ : ∃ f4, f3 = f4 + 1 := ⟨f3 - 1, by omega⟩
+                  by_cases h2lo : inp.arg2Lo = 0
+                  · rw [evalNetBpfAt_jeq_eq prog inp ha9 h2lo]
+                    rw [show nonSockNrs.length + m + 17 + 1 + 1 = nonSockNrs.length + m + 19 by omega]
+                    obtain ⟨f5, rfl⟩ : ∃ f5, f4 = f5 + 1 := ⟨f4 - 1, by omega⟩
+                    rw [evalNetBpfAt_ret prog inp hallowAt]
+                    simp [arg2Res, h2lo, h2hi]
+                  · rw [evalNetBpfAt_jeq_ne prog inp ha9 h2lo]
+                    rw [show nonSockNrs.length + m + 17 + 1 + 0 = nonSockNrs.length + m + 18 by omega]
+                    obtain ⟨f5, rfl⟩ : ∃ f5, f4 = f5 + 1 := ⟨f4 - 1, by omega⟩
+                    rw [evalNetBpfAt_ret prog inp hkillAt]
+                    simp [arg2Res, h2lo, h2hi]
+                · rw [evalNetBpfAt_jeq_ne prog inp ha7 h2hi]
+                  rw [show nonSockNrs.length + m + 15 + 1 + 2 = nonSockNrs.length + m + 18 by omega]
+                  obtain ⟨f3, rfl⟩ : ∃ f3, f2 = f3 + 1 := ⟨f2 - 1, by omega⟩
+                  rw [evalNetBpfAt_ret prog inp hkillAt]
+                  simp [arg2Res, h2hi]
+              let arg1Res : Option Nat :=
+                if validSockType inp.arg1Lo inp.arg1Hi ∧ inp.arg2Lo = 0 ∧ inp.arg2Hi = 0 then
+                  some seccompRetAllow
+                else some seccompRetKillProcess
+              have hcont : ∀ f, m + 14 - domNrs.length ≤ f →
                   evalNetBpfAt (domPre ++ checkChainGap 1 domNrs ++
                     killIns :: (arg1Tail ++ [killIns, allowIns])) inp f
                     (domPre.length + domNrs.length + 1) inp.arg0Lo = arg1Res := by
                 intro f hf
                 rw [← hdpEq]
-                have hf8 : 8 ≤ f := by omega
+                have hf12 : 12 ≤ f := by omega
                 have hpc8 : domPre.length + domNrs.length + 1 = nonSockNrs.length + m + 8 := by
                   rw [hdpLen]; omega
                 rw [hpc8]
@@ -1381,51 +1492,49 @@ theorem netSeccompBpfCore_sound (nonSockNrs domNrs : List Nat) (inp : NetSeccomp
                   obtain ⟨f5, rfl⟩ : ∃ f5, f4 = f5 + 1 := ⟨f4 - 1, by omega⟩
                   by_cases hstream : inp.arg1Lo &&& sockTypeMask = SockType.stream.toNat
                   · rw [evalNetBpfAt_jeq_eq prog inp ha4 hstream]
-                    rw [show nonSockNrs.length + m + 12 + 1 + 2 = nonSockNrs.length + m + 15 by omega]
-                    obtain ⟨f6, rfl⟩ : ∃ f6, f5 = f6 + 1 := ⟨f5 - 1, by omega⟩
-                    rw [evalNetBpfAt_ret prog inp hallowAt]
-                    simp [arg1Res, validSockType, h1hi, hstream]
+                    rw [show nonSockNrs.length + m + 12 + 1 + 1 = nonSockNrs.length + m + 14 by omega]
+                    rw [harg2 f5 _ (by omega)]
+                    simp [arg1Res, arg2Res, validSockType, h1hi, hstream]
                   · rw [evalNetBpfAt_jeq_ne prog inp ha4 hstream]
                     rw [show nonSockNrs.length + m + 12 + 1 + 0 = nonSockNrs.length + m + 13 by omega]
                     obtain ⟨f6, rfl⟩ : ∃ f6, f5 = f6 + 1 := ⟨f5 - 1, by omega⟩
                     by_cases hdgram : inp.arg1Lo &&& sockTypeMask = SockType.dgram.toNat
                     · rw [evalNetBpfAt_jeq_eq prog inp ha5 hdgram]
-                      rw [show nonSockNrs.length + m + 13 + 1 + 1 = nonSockNrs.length + m + 15 by omega]
-                      obtain ⟨f7, rfl⟩ : ∃ f7, f6 = f7 + 1 := ⟨f6 - 1, by omega⟩
-                      rw [evalNetBpfAt_ret prog inp hallowAt]
-                      simp [arg1Res, validSockType, h1hi, hdgram]
-                    · rw [evalNetBpfAt_jeq_ne prog inp ha5 hdgram]
                       rw [show nonSockNrs.length + m + 13 + 1 + 0 = nonSockNrs.length + m + 14 by omega]
+                      rw [harg2 f6 _ (by omega)]
+                      simp [arg1Res, arg2Res, validSockType, h1hi, hdgram]
+                    · rw [evalNetBpfAt_jeq_ne prog inp ha5 hdgram]
+                      rw [show nonSockNrs.length + m + 13 + 1 + 4 = nonSockNrs.length + m + 18 by omega]
                       obtain ⟨f7, rfl⟩ : ∃ f7, f6 = f7 + 1 := ⟨f6 - 1, by omega⟩
                       rw [evalNetBpfAt_ret prog inp hkillAt]
                       simp [arg1Res, validSockType, h1hi, hstream, hdgram]
                 · rw [evalNetBpfAt_jeq_ne prog inp ha1 h1hi]
-                  rw [show nonSockNrs.length + m + 9 + 1 + 4 = nonSockNrs.length + m + 14 by omega]
+                  rw [show nonSockNrs.length + m + 9 + 1 + 8 = nonSockNrs.length + m + 18 by omega]
                   obtain ⟨f3, rfl⟩ : ∃ f3, f2 = f3 + 1 := ⟨f2 - 1, by omega⟩
                   rw [evalNetBpfAt_ret prog inp hkillAt]
                   simp [arg1Res, validSockType, h1hi]
               have hcd := evalNetBpfAt_checkChainGap_cont domPre (arg1Tail ++ [killIns, allowIns])
-                inp inp.arg0Lo arg1Res domNrs (m + 10) (by omega) hcont
+                inp inp.arg0Lo arg1Res domNrs (m + 14) (by omega) hcont
               rw [← hdpEq] at hcd
               rw [← hdpLen, hcd]
               by_cases hdom : inp.arg0Lo ∈ domNrs
               · simp [arg1Res, hsock, hhi, hdom]
               · simp [hsock, hhi, hdom]
-            · rw [show m + 12 = (m + 11) + 1 by omega]
+            · rw [show m + 16 = (m + 15) + 1 by omega]
               rw [evalNetBpfAt_jeq_ne prog inp hs2 hhi]
-              rw [show nonSockNrs.length + 5 + 1 + (m + 8) = nonSockNrs.length + m + 14 by omega]
-              rw [show m + 11 = (m + 10) + 1 by omega]
+              rw [show nonSockNrs.length + 5 + 1 + (m + 12) = nonSockNrs.length + m + 18 by omega]
+              rw [show m + 15 = (m + 14) + 1 by omega]
               rw [evalNetBpfAt_ret prog inp hkillAt]
               simp [hhi]
-          · rw [show m + 14 = (m + 13) + 1 by omega]
+          · rw [show m + 18 = (m + 17) + 1 by omega]
             rw [evalNetBpfAt_jeq_ne prog inp hs0 hsock]
-            rw [show nonSockNrs.length + 3 + 1 + (m + 10) = nonSockNrs.length + m + 14 by omega]
-            rw [show m + 13 = (m + 12) + 1 by omega]
+            rw [show nonSockNrs.length + 3 + 1 + (m + 14) = nonSockNrs.length + m + 18 by omega]
+            rw [show m + 17 = (m + 16) + 1 by omega]
             rw [evalNetBpfAt_ret prog inp hkillAt]
             simp [hsock]
       · rw [evalNetBpfAt_jeq_ne prog inp h1 harch]
-        rw [show 1 + 1 + (nonSockNrs.length + m + 12) = nonSockNrs.length + m + 14 by omega]
-        rw [show nonSockNrs.length + m + 15 = (nonSockNrs.length + m + 14) + 1 by omega]
+        rw [show 1 + 1 + (nonSockNrs.length + m + 16) = nonSockNrs.length + m + 18 by omega]
+        rw [show nonSockNrs.length + m + 19 = (nonSockNrs.length + m + 18) + 1 by omega]
         rw [evalNetBpfAt_ret prog inp hkillAt]
         simp [harch]
 
@@ -1436,7 +1545,8 @@ def NetSeccompAllowed (allowed : List NetCall) (allowedDomains : List AddrFamily
   ((∃ c ∈ allowed, c ≠ .socket ∧ (netSpec c).nr = inp.nr) ∨
    (.socket ∈ allowed ∧ inp.nr = (netSpec .socket).nr ∧ inp.arg0Hi = 0 ∧
      (∃ d ∈ allowedDomains, d.toNat = inp.arg0Lo) ∧
-     validSockType inp.arg1Lo inp.arg1Hi))
+     validSockType inp.arg1Lo inp.arg1Hi ∧
+     inp.arg2Lo = 0 ∧ inp.arg2Hi = 0))
 
 instance (allowed : List NetCall) (allowedDomains : List AddrFamily) (inp : NetSeccompInput) :
     Decidable (NetSeccompAllowed allowed allowedDomains inp) :=
@@ -1445,7 +1555,8 @@ instance (allowed : List NetCall) (allowedDomains : List AddrFamily) (inp : NetS
       (allowed.any (fun c => decide (c ≠ .socket ∧ (netSpec c).nr = inp.nr)) = true ∨
        (memNetCallBool .socket allowed = true ∧ inp.nr = (netSpec .socket).nr ∧ inp.arg0Hi = 0 ∧
          allowedDomains.any (fun d => decide (d.toNat = inp.arg0Lo)) = true ∧
-         validSockType inp.arg1Lo inp.arg1Hi)))
+         validSockType inp.arg1Lo inp.arg1Hi ∧
+         inp.arg2Lo = 0 ∧ inp.arg2Hi = 0)))
     (by
       unfold NetSeccompAllowed
       simp only [List.any_eq_true, decide_eq_true_eq, memNetCallBool_iff])
@@ -1466,7 +1577,7 @@ theorem netSeccompBpf_sound (allowed : List NetCall) (allowedDomains : List Addr
   apply propext
   unfold NetSeccompAllowed
   constructor
-  · rintro ⟨harch, hnon | ⟨hne, hnr, hhi, hdom, hvt⟩⟩
+  · rintro ⟨harch, hnon | ⟨hne, hnr, hhi, hdom, hvt, h2lo, h2hi⟩⟩
     · refine ⟨harch, .inl ?_⟩
       rcases List.mem_map.1 hnon with ⟨c, hc, hnr⟩
       simp only [List.mem_filter, mem_dedupNetCalls, decide_eq_true_eq] at hc
@@ -1478,8 +1589,8 @@ theorem netSeccompBpf_sound (allowed : List NetCall) (allowedDomains : List Addr
           simp only [hsock, ↓reduceIte, List.mem_map] at hdom
           rcases hdom with ⟨d, hd, hdn⟩
           rw [mem_dedupDomains] at hd
-          exact ⟨(memNetCallBool_iff .socket allowed).1 hsock, hnr, hhi, ⟨d, hd, hdn⟩, hvt⟩
-  · rintro ⟨harch, ⟨c, hc, hns, hnr⟩ | ⟨hsock, hnr, hhi, ⟨d, hd, hdn⟩, hvt⟩⟩
+          exact ⟨(memNetCallBool_iff .socket allowed).1 hsock, hnr, hhi, ⟨d, hd, hdn⟩, hvt, h2lo, h2hi⟩
+  · rintro ⟨harch, ⟨c, hc, hns, hnr⟩ | ⟨hsock, hnr, hhi, ⟨d, hd, hdn⟩, hvt, h2lo, h2hi⟩⟩
     · refine ⟨harch, .inl ?_⟩
       refine List.mem_map.2 ⟨c, ?_, hnr⟩
       simp only [List.mem_filter, mem_dedupNetCalls, decide_eq_true_eq]
@@ -1496,7 +1607,7 @@ theorem netSeccompBpf_sound (allowed : List NetCall) (allowedDomains : List Addr
             rw [hmap] at hmem
             cases hmem
         | cons _ _ => rfl
-      refine ⟨by simpa [hsb] using hne, hnr, hhi, ?_, hvt⟩
+      refine ⟨by simpa [hsb] using hne, hnr, hhi, ?_, hvt, h2lo, h2hi⟩
       simp only [hsb, ↓reduceIte]
       exact List.mem_map.2 ⟨d, hd', hdn⟩
 
@@ -1517,14 +1628,15 @@ theorem netSeccompBpf_kills_disallowed (allowed : List NetCall)
 
 /-- Disallowed socket domains (e.g. `AF_PACKET`, `AF_NETLINK`, or `AF_UNIX` when restricted to
 `[.inet]`) or nonzero `arg0Hi` are strictly killed with `SECCOMP_RET_KILL_PROCESS`, regardless of
-`arg1`. -/
+`arg1` and `arg2`. -/
 theorem netSeccompBpf_kills_bad_domain (allowed : List NetCall)
     (allowedDomains : List AddrFamily) (domLo domHi : Nat)
     (hbad : domHi ≠ 0 ∨ ∀ d ∈ allowedDomains, d.toNat ≠ domLo)
-    (typeLo typeHi : Nat := 0) :
+    (typeLo typeHi protoLo protoHi : Nat := 0) :
     evalNetSeccomp (netSeccompBpf allowed allowedDomains)
       { arch := auditArchX8664, nr := (netSpec .socket).nr,
-        arg0Lo := domLo, arg0Hi := domHi, arg1Lo := typeLo, arg1Hi := typeHi } =
+        arg0Lo := domLo, arg0Hi := domHi, arg1Lo := typeLo, arg1Hi := typeHi,
+        arg2Lo := protoLo, arg2Hi := protoHi } =
       some seccompRetKillProcess := by
   rw [netSeccompBpf_sound]
   apply ite_eq_right_iff.mpr
@@ -1539,16 +1651,36 @@ theorem netSeccompBpf_kills_bad_domain (allowed : List NetCall)
 even when the socket domain is allowed (`AF_INET`). -/
 theorem netSeccompBpf_kills_bad_socktype (allowed : List NetCall)
     (allowedDomains : List AddrFamily) (domLo domHi typeLo typeHi : Nat)
-    (hbad : ¬ validSockType typeLo typeHi) :
+    (hbad : ¬ validSockType typeLo typeHi)
+    (protoLo protoHi : Nat := 0) :
     evalNetSeccomp (netSeccompBpf allowed allowedDomains)
       { arch := auditArchX8664, nr := (netSpec .socket).nr,
-        arg0Lo := domLo, arg0Hi := domHi, arg1Lo := typeLo, arg1Hi := typeHi } =
+        arg0Lo := domLo, arg0Hi := domHi, arg1Lo := typeLo, arg1Hi := typeHi,
+        arg2Lo := protoLo, arg2Hi := protoHi } =
       some seccompRetKillProcess := by
   rw [netSeccompBpf_sound]
   apply ite_eq_right_iff.mpr
-  rintro ⟨_, ⟨c, _, hns, hnr⟩ | ⟨_, _, _, _, hvt⟩⟩
+  rintro ⟨_, ⟨c, _, hns, hnr⟩ | ⟨_, _, _, _, hvt, _⟩⟩
   · exact False.elim (hns (netSpec_nr_injective hnr))
   · exact False.elim (hbad hvt)
+
+/-- Any nonzero `socket(2)` protocol (`arg2Lo ≠ 0` or `arg2Hi ≠ 0`) is strictly killed with
+`SECCOMP_RET_KILL_PROCESS` even when domain (`AF_INET`) and type (`SOCK_STREAM`) are allowed. -/
+theorem netSeccompBpf_kills_bad_protocol (allowed : List NetCall)
+    (allowedDomains : List AddrFamily) (domLo domHi typeLo typeHi protoLo protoHi : Nat)
+    (hbad : protoLo ≠ 0 ∨ protoHi ≠ 0) :
+    evalNetSeccomp (netSeccompBpf allowed allowedDomains)
+      { arch := auditArchX8664, nr := (netSpec .socket).nr,
+        arg0Lo := domLo, arg0Hi := domHi, arg1Lo := typeLo, arg1Hi := typeHi,
+        arg2Lo := protoLo, arg2Hi := protoHi } =
+      some seccompRetKillProcess := by
+  rw [netSeccompBpf_sound]
+  apply ite_eq_right_iff.mpr
+  rintro ⟨_, ⟨c, _, hns, hnr⟩ | ⟨_, _, _, _, _, h2lo, h2hi⟩⟩
+  · exact False.elim (hns (netSpec_nr_injective hnr))
+  · rcases hbad with hlo | hhi
+    · exact False.elim (hlo h2lo)
+    · exact False.elim (hhi h2hi)
 
 /-! ## 4. Generated Ledger Metadata (`x86-linux-net-p1`) -/
 

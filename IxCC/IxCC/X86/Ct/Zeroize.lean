@@ -11,9 +11,9 @@ machine code bytes (`ByteArray`, decoded via `Decode.decodeAt`) as well as
 
 1. **Abstract Zeroization Domain (`ZeroAbs`)**:
    - Embeds the constant-time abstract state `ct : AbsState` (`gpr`, `xmm`, `flag`,
-     `spOff`, `pubStack`, `pubRegions`, `roMem`, `rwMem`, `retSlots`, `roReturnSlot`),
-     enforcing public memory addresses, public conditional branch flags, public stack
-     pointers, and constant-time variable-time / shift-count restrictions.
+     `spOff`, `bufOff`, `pubStack`, `pubRegions`, `roMem`, `rwMem`, `retSlots`,
+     `stackReserve`), enforcing public memory addresses, public conditional branch flags,
+     public stack pointers, and constant-time variable-time / shift-count restrictions.
    - Monotonic taint history (`gprEverSecret`, `xmmEverSecret`, `secretStack`) recording
      every GPR, XMM register, and stack spill byte (`rsp₀ + off`) that was ever
      secret-tainted along any execution path.
@@ -23,6 +23,8 @@ machine code bytes (`ByteArray`, decoded via `Decode.decodeAt`) as well as
      `pxor xmm, xmm`, `movdqa xmm, xmmZero`, `mov [sp+off], 0`, `mov [sp+off], rZero`,
      `movdqu [sp+off], xmmZero`).
 2. **Exit-Path Enforcement (`checkExitObligation` / `checkZeroInstr`)**:
+   - Fails closed on any secret memory store lacking both tracked stack-offset provenance
+     (`memAddrStackOff`) and stack-disjoint buffer provenance (`memAddrInDisjointBuf`).
    - At every top-level `.ret` returning to the caller (`retSlots` entry `(curSp, none)`),
      every non-exempt secret-tainted scratch GPR (`r ≠ .rsp`), XMM register, and stack
      spill byte must be explicitly zeroed.
@@ -33,8 +35,9 @@ machine code bytes (`ByteArray`, decoded via `Decode.decodeAt`) as well as
      - every non-exempt GPR (`r ≠ .rsp`) and XMM agrees in `(final₁, final₂)`, and is
        concretely `0` in both runs if it was initially secret or ever differed along
        the trace,
-     - every initially-secret stack slot byte and every dynamically stack-spilled byte
-       (`push`, `[rsp + disp]`, `[rbp + disp]`) is concretely `0` in both runs.
+     - every initially-secret stack slot byte and every stack-window byte in
+       `[rsp₀ - stackReserve, rsp₀)` written with differing values along any step of the
+       trace is concretely `0` in both runs.
 -/
 
 namespace IxCC.X86.Ct
@@ -243,21 +246,20 @@ def linearOutSec (ct : AbsState) (o : Op) (args : List Arg) : Sec :=
         | .push | .none => .pub
       let inSec := slotSec.join (impSec.join (flagInSec.join popSec))
       if isScalarSelfZero o args then .pub
-      else if o.mn == .bsr then .pub
       else inSec
 
-/-- Check whether any written stack-frame memory operand (`[rsp + disp]` or `[rbp + disp]`)
-lacks a tracked `spOff` when storing a secret value. -/
-def hasUntrackableStackMemWrite (ct : AbsState) : List Slot → List Arg → Bool
+/-- Check whether any written memory operand lacks both a statically tracked stack offset
+(`memAddrStackOff`) and stack-disjoint buffer provenance (`memAddrInDisjointBuf`), so
+storing a secret value through it could alias `[rsp₀ - stackReserve, rsp₀)`. -/
+def hasUntrackableStackMemWrite (ct : AbsState) (isVec : Bool) : List Slot → List Arg → Bool
   | slot :: slots, arg :: args =>
+      let len := if isVec then slot.bytes else slot.width.bytes
       let bad :=
         match slot.role, arg with
         | .write, .mem addr | .readWrite, .mem addr =>
-            addr.index.isNone &&
-            (addr.base == some .rsp || addr.base == some .rbp) &&
-            (ct.memAddrStackOff addr).isNone
+            (ct.memAddrStackOff addr).isNone && !(ct.memAddrInDisjointBuf addr len)
         | _, _ => false
-      bad || hasUntrackableStackMemWrite ct slots args
+      bad || hasUntrackableStackMemWrite ct isVec slots args
   | _, _ => false
 
 /-- Overlay update for one scalar argument write (`write`/`readWrite`). -/
@@ -458,7 +460,7 @@ def checkZeroLinear (textSize : Nat) (off : Nat) (rip : Word)
         let outSec := linearOutSec abs.ct o args
         if outSec == .secret && d.vecSem.isNone && d.stack == .push && (abs.ct.spOff.getGpr .rsp).isNone then
           .error (mkErr .untrackableStackSpill)
-        else if outSec == .secret && hasUntrackableStackMemWrite abs.ct d.slots args then
+        else if outSec == .secret && hasUntrackableStackMemWrite abs.ct d.vecSem.isSome d.slots args then
           .error (mkErr .untrackableStackSpill)
         else
           .ok [(nextOff, stepLinearOverlay abs ctPost o args)]
@@ -648,24 +650,6 @@ inductive StepInTrace (s₁ s₂ n₁ n₂ : ByteEval.State) :
       StepInTrace s₁ s₂ n₁ n₂ rest →
       StepInTrace s₁ s₂ n₁ n₂ (hd :: rest)
 
-/-- Purely syntactic predicate: `o` applied to `args` writes to memory only through
-stack-frame addressing (`push`, or memory store operands `[rsp + disp]` / `[rbp + disp]`
-with no index register). -/
-def isStackSpillOp (o : Op) (args : List Arg) : Bool :=
-  let d := desc o
-  (d.slots.zip args).all fun (slot, arg) =>
-    match slot.role, arg with
-    | .write, .mem addr | .readWrite, .mem addr =>
-        addr.index.isNone && (addr.base == some .rsp || addr.base == some .rbp)
-    | _, _ => true
-
-/-- Purely concrete predicate: the instruction decoded at `s.rip` in `(text, textBase)`
-is a stack-frame instruction (`isStackSpillOp`). -/
-def isStackSpillDecodedAt (text : ByteArray) (textBase : Word) (s : ByteEval.State) : Bool :=
-  match Decode.decodeAt text (s.rip - textBase).toNat with
-  | some ⟨.op o args, _⟩ => isStackSpillOp o args
-  | none => false
-
 /-- Concrete 2-execution exit-path zero-remanence guarantee (no abstract-state
 existentials):
 1. Bit-identical constant-time microarchitectural traces `runTrace`;
@@ -675,9 +659,8 @@ existentials):
    whenever `x` was initially `.secret` or ever held differing values along `states`;
 4. Every byte in an initially `.secret` `policy.base.stackSlots` entry equals `0` in both
    `final₁` and `final₂`;
-5. Every stack byte `rsp₀ + off` written with differing bytes by a stack-frame step
-   (`push`, `[rsp + disp]`, or `[rbp + disp]`) along `states` equals `0` in both
-   `final₁` and `final₂`. -/
+5. Every stack-window byte `rsp₀ + off` in `[rsp₀ - stackReserve, rsp₀)` written with
+   differing bytes by any step along `states` equals `0` in both `final₁` and `final₂`. -/
 structure ExitZeroRemanence (policy : ZeroPolicy) (text : ByteArray)
     (textBase returnRip rsp₀ : Word) (fuel : Nat)
     (s₁ s₂ final₁ final₂ : ByteEval.State)
@@ -701,9 +684,9 @@ structure ExitZeroRemanence (policy : ZeroPolicy) (text : ByteArray)
         final₂.core.memory.bytes (rsp₀ + (slot.1 + UInt64.ofNat i)) = 0
   dynamicStackSpillZero :
     ∀ off : Word,
+      inByteRange (0 - UInt64.ofNat policy.base.stackReserve) policy.base.stackReserve off = true →
       (∃ s₁' s₂' n₁' n₂',
         StepInTrace s₁' s₂' n₁' n₂' states ∧
-        isStackSpillDecodedAt text textBase s₁' = true ∧
         s₁'.core.memory.bytes (rsp₀ + off) = s₂'.core.memory.bytes (rsp₀ + off) ∧
         n₁'.core.memory.bytes (rsp₀ + off) ≠ n₂'.core.memory.bytes (rsp₀ + off)) →
       final₁.core.memory.bytes (rsp₀ + off) = 0 ∧
@@ -2177,17 +2160,140 @@ private theorem writeImplicits_memory_eq (c : Core) (imps : List Implicit) (vals
           rw [ih]
           unfold Core.writeReg; split <;> rfl
 
+private theorem inByteRange_false_of_disjointBuf {beforeCt : AbsState}
+    {textBase returnRip rsp₀ off : Word} {orig₁ orig₂ : Core}
+    {addr : MemAddr} {len : Nat}
+    (horig : CoreLowEquiv beforeCt textBase returnRip rsp₀ orig₁ orig₂)
+    (hbuf : beforeCt.memAddrInDisjointBuf addr len = true)
+    (hres : inStackReserve beforeCt.stackReserve off = true) :
+    inByteRange (addr.eval orig₁) len (rsp₀ + off) = false := by
+  have hdisj := memAddrInDisjointBuf_disjoint horig hbuf
+  obtain ⟨j, hj, heq⟩ := inStackReserve_eq hres
+  cases hr : inByteRange (addr.eval orig₁) len (rsp₀ + off) with
+  | false => rfl
+  | true =>
+      simp only [inByteRange, decide_eq_true_eq] at hr
+      exfalso
+      apply hdisj ((rsp₀ + off) - addr.eval orig₁).toNat hr j hj
+      rw [word_ofNat_toNat, word_add_sub_cancel_right, heq]
+
+private theorem absState_le_stackReserve {a b : AbsState}
+    (h : AbsState.le a b = true) : a.stackReserve = b.stackReserve := by
+  unfold AbsState.le at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  exact h.2
+
+private theorem inStackReserve_of_stackWindow {r : Nat} {off : Word}
+    (h : inByteRange (0 - UInt64.ofNat r) r off = true) :
+    inStackReserve r off = true := by
+  simp only [inStackReserve, inByteRange, decide_eq_true_eq] at h ⊢
+  omega
+
+private theorem writeMem_stackReserve (before abs : AbsState) (addr : MemAddr) (len : Nat) (valSec : Sec) :
+    (before.writeMem abs addr len valSec).stackReserve = abs.stackReserve := by
+  unfold AbsState.writeMem
+  cases h : before.memAddrStackOff addr with
+  | some _ => rfl
+  | none =>
+      dsimp only
+      split
+      · cases valSec <;> rfl
+      · cases valSec <;> rfl
+
+private theorem writeScalarSlotsAbs_stackReserve (before : AbsState) (outSec : Sec)
+    (abs : AbsState) (slots : List Slot) (args : List Arg) :
+    (writeScalarSlotsAbs before outSec abs slots args).stackReserve = abs.stackReserve := by
+  induction slots generalizing abs args with
+  | nil => rfl
+  | cons s ss ih =>
+      cases args with
+      | nil => rfl
+      | cons a aa =>
+          unfold writeScalarSlotsAbs
+          rw [ih]
+          cases s.role <;> cases a <;> first | rfl | exact writeMem_stackReserve _ _ _ _ _
+
+private theorem writeVecSlotsAbs_stackReserve (before : AbsState) (outSec : Sec)
+    (abs : AbsState) (slots : List Slot) (args : List Arg) :
+    (writeVecSlotsAbs before outSec abs slots args).stackReserve = abs.stackReserve := by
+  induction slots generalizing abs args with
+  | nil => rfl
+  | cons s ss ih =>
+      cases args with
+      | nil => rfl
+      | cons a aa =>
+          unfold writeVecSlotsAbs
+          rw [ih]
+          cases s.role <;> cases a <;> first | rfl | exact writeMem_stackReserve _ _ _ _ _
+
+private theorem writeImplicitsAbs_stackReserve (outSec : Sec) (abs : AbsState) (imps : List Implicit) :
+    (writeImplicitsAbs outSec abs imps).stackReserve = abs.stackReserve := by
+  induction imps generalizing abs with
+  | nil => rfl
+  | cons i ii ih =>
+      unfold writeImplicitsAbs
+      rw [ih]
+      split <;> rfl
+
+private theorem applySpOffTracking_stackReserve (before after : AbsState) (o : Op) (args : List Arg) :
+    (applySpOffTracking before after o args).stackReserve = after.stackReserve := by
+  unfold applySpOffTracking
+  split
+  · rfl
+  · split
+    · split <;> rfl
+    · split
+      · split
+        · rfl
+        · split <;> rfl
+      · rfl
+    · split
+      · split <;> rfl
+      · rfl
+    · rfl
+
+private theorem checkLinearOp_stackReserve {off : Nat} {rip : Word}
+    {abs ctPost : AbsState} {o : Op} {args : List Arg}
+    (hlin : checkLinearOp off rip abs o args = .ok ctPost) :
+    ctPost.stackReserve = abs.stackReserve := by
+  unfold checkLinearOp at hlin
+  dsimp only at hlin
+  cases ha : checkSlotAddresses abs (desc o).slots args with
+  | some _ => simp [ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hlin
+  | none =>
+      simp only [ha] at hlin
+      split at hlin
+      · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hlin
+      · cases hvec : (desc o).vecSem with
+        | some _ =>
+            simp only [hvec, pure, Except.pure, Except.ok.injEq] at hlin
+            subst hlin
+            exact writeVecSlotsAbs_stackReserve _ _ _ _ _
+        | none =>
+            simp only [hvec, bind, Except.bind, pure, Except.pure] at hlin
+            split at hlin
+            · cases hlin
+            · cases hlin
+              simp only [AbsState.updateFlagsForOp, applySpOffTracking_stackReserve,
+                writeImplicitsAbs_stackReserve, writeScalarSlotsAbs_stackReserve]
+              cases (desc o).stack with
+              | none => rfl
+              | pop => rfl
+              | push =>
+                  cases abs.spOff.getGpr .rsp with
+                  | some _ => rfl
+                  | none =>
+                      generalize hsec : (if isScalarSelfZero o args then (Sec.pub, Sec.pub) else _).1 = sec
+                      cases sec <;> rfl
+
 private theorem writeScalarSlots_diff_recorded {beforeCt : AbsState}
     {textBase returnRip rsp₀ off : Word} {orig₁ orig₂ : Core}
-    (horig : CoreLowEquiv beforeCt textBase returnRip rsp₀ orig₁ orig₂) :
+    (horig : CoreLowEquiv beforeCt textBase returnRip rsp₀ orig₁ orig₂)
+    (hres : inStackReserve beforeCt.stackReserve off = true) :
     ∀ (slots : List Slot) (args : List Arg) (abs : ZeroAbs)
       (c₁ c₂ c₁' c₂' : Core) (vals₁ vals₂ : List Word),
-      (∀ slot arg, (slot, arg) ∈ slots.zip args →
-        match slot.role, arg with
-        | .write, .mem addr | .readWrite, .mem addr =>
-            addr.index.isNone = true ∧ (addr.base == some .rsp || addr.base == some .rbp) = true
-        | _, _ => True) →
-      hasUntrackableStackMemWrite beforeCt slots args = false →
+      checkSlotAddresses beforeCt slots args = none →
+      hasUntrackableStackMemWrite beforeCt false slots args = false →
       c₁.memory.bytes (rsp₀ + off) = c₂.memory.bytes (rsp₀ + off) →
       c₁'.memory.bytes (rsp₀ + off) ≠ c₂'.memory.bytes (rsp₀ + off) →
       writeSlots orig₁ c₁ slots args vals₁ = .ok c₁' →
@@ -2197,13 +2303,8 @@ private theorem writeScalarSlots_diff_recorded {beforeCt : AbsState}
       cases h1; cases h2; exact absurd heq hne
   | _ :: _, [], _, _, _, _, _, _, _, _, _, heq, hne, h1, h2 => by
       cases h1; cases h2; exact absurd heq hne
-  | slot :: slots, arg :: args, abs, c₁, c₂, c₁', c₂', vals₁, vals₂, hspill, huntr, heq, hne, h1, h2 => by
-      have hspHead := hspill slot arg (List.mem_cons_self)
-      have hspTail : ∀ s a, (s, a) ∈ slots.zip args →
-          match s.role, a with
-          | .write, .mem addr | .readWrite, .mem addr =>
-              addr.index.isNone = true ∧ (addr.base == some .rsp || addr.base == some .rbp) = true
-          | _, _ => True := fun s a hm => hspill s a (List.mem_cons_of_mem _ hm)
+  | slot :: slots, arg :: args, abs, c₁, c₂, c₁', c₂', vals₁, vals₂, haddr, huntr, heq, hne, h1, h2 => by
+      obtain ⟨hargAddr, hrestAddr⟩ := zeroCheckSlotAddresses_cons haddr
       unfold hasUntrackableStackMemWrite at huntr
       simp only [Bool.or_eq_false_iff] at huntr
       obtain ⟨huntrHead, huntrTail⟩ := huntr
@@ -2212,8 +2313,8 @@ private theorem writeScalarSlots_diff_recorded {beforeCt : AbsState}
       cases hrole : slot.role with
       | read | address =>
           simp only [hrole] at h1 h2 ⊢
-          exact writeScalarSlots_diff_recorded horig slots args abs c₁ c₂ c₁' c₂' vals₁ vals₂
-            hspTail huntrTail heq hne h1 h2
+          exact writeScalarSlots_diff_recorded horig hres slots args abs c₁ c₂ c₁' c₂' vals₁ vals₂
+            hrestAddr huntrTail heq hne h1 h2
       | write | readWrite =>
           simp only [hrole, bind, Except.bind] at h1 h2 ⊢
           cases hs1 : Arg.store orig₁ slot.width (vals₁.headD 0) c₁ arg with
@@ -2225,8 +2326,8 @@ private theorem writeScalarSlots_diff_recorded {beforeCt : AbsState}
                   simp only [hs1] at h1
                   simp only [hs2] at h2
                   by_cases hmEq : m1.memory.bytes (rsp₀ + off) = m2.memory.bytes (rsp₀ + off)
-                  · exact writeScalarSlots_diff_recorded horig slots args _ m1 m2 c₁' c₂'
-                      vals₁.tail vals₂.tail hspTail huntrTail hmEq hne h1 h2
+                  · exact writeScalarSlots_diff_recorded horig hres slots args _ m1 m2 c₁' c₂'
+                      vals₁.tail vals₂.tail hrestAddr huntrTail hmEq hne h1 h2
                   · cases arg with
                     | reg r =>
                         simp only [Arg.store, Except.ok.injEq] at hs1 hs2
@@ -2238,25 +2339,34 @@ private theorem writeScalarSlots_diff_recorded {beforeCt : AbsState}
                     | xmm _ => simp only [Arg.store, Except.ok.injEq] at hs1 hs2; subst hs1; subst hs2; exact absurd heq hmEq
                     | imm _ => simp only [Arg.store, Except.ok.injEq] at hs1 hs2; subst hs1; subst hs2; exact absurd heq hmEq
                     | mem addr =>
-                        simp only [hrole] at hspHead huntrHead
-                        obtain ⟨hidx, hbase⟩ := hspHead
-                        have htracked : (beforeCt.memAddrStackOff addr).isNone = false := by
-                          simp only [hidx, hbase, Bool.true_and] at huntrHead
-                          exact huntrHead
-                        cases hoff : beforeCt.memAddrStackOff addr with
-                        | none => simp [hoff] at htracked
-                        | some baseOff =>
-                            obtain ⟨hev1, hev2⟩ := memAddr_eval_of_stackOff horig hoff
-                            simp only [Arg.store, bind, Except.bind, pure, Except.pure] at hs1 hs2
-                            cases hw1 : c₁.memory.write? slot.width (addr.eval orig₁) (vals₁.headD 0) with
-                            | error _ => simp only [hw1] at hs1; cases hs1
-                            | ok mem1 =>
-                                cases hw2 : c₂.memory.write? slot.width (addr.eval orig₂) (vals₂.headD 0) with
-                                | error _ => simp only [hw2] at hs2; cases hs2
-                                | ok mem2 =>
-                                    simp only [hw1, Except.ok.injEq] at hs1
-                                    simp only [hw2, Except.ok.injEq] at hs2
-                                    subst hs1; subst hs2
+                        simp only [hrole, Bool.false_eq_true, ↓reduceIte] at huntrHead
+                        simp only [Arg.store, bind, Except.bind, pure, Except.pure] at hs1 hs2
+                        cases hw1 : c₁.memory.write? slot.width (addr.eval orig₁) (vals₁.headD 0) with
+                        | error _ => simp only [hw1] at hs1; cases hs1
+                        | ok mem1 =>
+                            cases hw2 : c₂.memory.write? slot.width (addr.eval orig₂) (vals₂.headD 0) with
+                            | error _ => simp only [hw2] at hs2; cases hs2
+                            | ok mem2 =>
+                                simp only [hw1, Except.ok.injEq] at hs1
+                                simp only [hw2, Except.ok.injEq] at hs2
+                                subst hs1; subst hs2
+                                cases hoff : beforeCt.memAddrStackOff addr with
+                                | none =>
+                                    have hbuf : beforeCt.memAddrInDisjointBuf addr slot.width.bytes = true := by
+                                      cases hb : beforeCt.memAddrInDisjointBuf addr slot.width.bytes with
+                                      | true => rfl
+                                      | false => simp [hoff, hb] at huntrHead
+                                    have hout1 := inByteRange_false_of_disjointBuf horig hbuf hres
+                                    have hpubAddr : beforeCt.memAddrSec addr = .pub :=
+                                      hargAddr addr rfl (by simp [hrole])
+                                    have haEq : addr.eval orig₁ = addr.eval orig₂ :=
+                                      memAddr_eval_eq horig hpubAddr
+                                    have hout2 : inByteRange (addr.eval orig₂) slot.width.bytes (rsp₀ + off) = false := by
+                                      rw [← haEq]; exact hout1
+                                    exact absurd ((write?_other_byte hw1 hout1).trans
+                                      (heq.trans (write?_other_byte hw2 hout2).symm)) hmEq
+                                | some baseOff =>
+                                    obtain ⟨hev1, hev2⟩ := memAddr_eval_of_stackOff horig hoff
                                     rw [hev1] at hw1; rw [hev2] at hw2
                                     have hin : inByteRange baseOff slot.width.bytes off = true := by
                                       cases hr : inByteRange baseOff slot.width.bytes off with
@@ -2280,15 +2390,12 @@ private theorem writeScalarSlots_diff_recorded {beforeCt : AbsState}
 
 private theorem writeVecSlots_diff_recorded {beforeCt : AbsState}
     {textBase returnRip rsp₀ off : Word} {orig₁ orig₂ : Core}
-    (horig : CoreLowEquiv beforeCt textBase returnRip rsp₀ orig₁ orig₂) :
+    (horig : CoreLowEquiv beforeCt textBase returnRip rsp₀ orig₁ orig₂)
+    (hres : inStackReserve beforeCt.stackReserve off = true) :
     ∀ (slots : List Slot) (args : List Arg) (abs : ZeroAbs)
       (c₁ c₂ c₁' c₂' : Core) (vals₁ vals₂ : List RegVal),
-      (∀ slot arg, (slot, arg) ∈ slots.zip args →
-        match slot.role, arg with
-        | .write, .mem addr | .readWrite, .mem addr =>
-            addr.index.isNone = true ∧ (addr.base == some .rsp || addr.base == some .rbp) = true
-        | _, _ => True) →
-      hasUntrackableStackMemWrite beforeCt slots args = false →
+      checkSlotAddresses beforeCt slots args = none →
+      hasUntrackableStackMemWrite beforeCt true slots args = false →
       c₁.memory.bytes (rsp₀ + off) = c₂.memory.bytes (rsp₀ + off) →
       c₁'.memory.bytes (rsp₀ + off) ≠ c₂'.memory.bytes (rsp₀ + off) →
       writeVecSlots orig₁ c₁ slots args vals₁ = .ok c₁' →
@@ -2298,13 +2405,8 @@ private theorem writeVecSlots_diff_recorded {beforeCt : AbsState}
       cases h1; cases h2; exact absurd heq hne
   | _ :: _, [], _, _, _, _, _, _, _, _, _, heq, hne, h1, h2 => by
       cases h1; cases h2; exact absurd heq hne
-  | slot :: slots, arg :: args, abs, c₁, c₂, c₁', c₂', vals₁, vals₂, hspill, huntr, heq, hne, h1, h2 => by
-      have hspHead := hspill slot arg (List.mem_cons_self)
-      have hspTail : ∀ s a, (s, a) ∈ slots.zip args →
-          match s.role, a with
-          | .write, .mem addr | .readWrite, .mem addr =>
-              addr.index.isNone = true ∧ (addr.base == some .rsp || addr.base == some .rbp) = true
-          | _, _ => True := fun s a hm => hspill s a (List.mem_cons_of_mem _ hm)
+  | slot :: slots, arg :: args, abs, c₁, c₂, c₁', c₂', vals₁, vals₂, haddr, huntr, heq, hne, h1, h2 => by
+      obtain ⟨hargAddr, hrestAddr⟩ := zeroCheckSlotAddresses_cons haddr
       unfold hasUntrackableStackMemWrite at huntr
       simp only [Bool.or_eq_false_iff] at huntr
       obtain ⟨huntrHead, huntrTail⟩ := huntr
@@ -2313,8 +2415,8 @@ private theorem writeVecSlots_diff_recorded {beforeCt : AbsState}
       cases hrole : slot.role with
       | read | address =>
           simp only [hrole] at h1 h2 ⊢
-          exact writeVecSlots_diff_recorded horig slots args abs c₁ c₂ c₁' c₂' vals₁ vals₂
-            hspTail huntrTail heq hne h1 h2
+          exact writeVecSlots_diff_recorded horig hres slots args abs c₁ c₂ c₁' c₂' vals₁ vals₂
+            hrestAddr huntrTail heq hne h1 h2
       | write | readWrite =>
           simp only [hrole, bind, Except.bind] at h1 h2 ⊢
           cases hs1 : Arg.storeVec orig₁ slot (vals₁.headD (.vec 0)) c₁ arg with
@@ -2326,8 +2428,8 @@ private theorem writeVecSlots_diff_recorded {beforeCt : AbsState}
                   simp only [hs1] at h1
                   simp only [hs2] at h2
                   by_cases hmEq : m1.memory.bytes (rsp₀ + off) = m2.memory.bytes (rsp₀ + off)
-                  · exact writeVecSlots_diff_recorded horig slots args _ m1 m2 c₁' c₂'
-                      vals₁.tail vals₂.tail hspTail huntrTail hmEq hne h1 h2
+                  · exact writeVecSlots_diff_recorded horig hres slots args _ m1 m2 c₁' c₂'
+                      vals₁.tail vals₂.tail hrestAddr huntrTail hmEq hne h1 h2
                   · cases arg with
                     | xmm _ =>
                         simp only [Arg.storeVec, Except.ok.injEq] at hs1 hs2
@@ -2341,16 +2443,57 @@ private theorem writeVecSlots_diff_recorded {beforeCt : AbsState}
                         exact absurd this hmEq
                     | imm _ => simp only [Arg.storeVec, Except.ok.injEq] at hs1 hs2; subst hs1; subst hs2; exact absurd heq hmEq
                     | mem addr =>
-                        simp only [hrole] at hspHead huntrHead
-                        obtain ⟨hidx, hbase⟩ := hspHead
-                        have htracked : (beforeCt.memAddrStackOff addr).isNone = false := by
-                          simp only [hidx, hbase, Bool.true_and] at huntrHead
-                          exact huntrHead
+                        simp only [hrole, ↓reduceIte] at huntrHead
+                        simp only [Arg.storeVec, bind, Except.bind, pure, Except.pure] at hs1 hs2
                         cases hoff : beforeCt.memAddrStackOff addr with
-                        | none => simp [hoff] at htracked
+                        | none =>
+                            have hbuf : beforeCt.memAddrInDisjointBuf addr slot.bytes = true := by
+                              cases hb : beforeCt.memAddrInDisjointBuf addr slot.bytes with
+                              | true => rfl
+                              | false => simp [hoff, hb] at huntrHead
+                            have hpubAddr : beforeCt.memAddrSec addr = .pub :=
+                              hargAddr addr rfl (by simp [hrole])
+                            have haEq : addr.eval orig₁ = addr.eval orig₂ :=
+                              memAddr_eval_eq horig hpubAddr
+                            cases hvec : slot.vec with
+                            | true =>
+                                simp only [hvec, ↓reduceIte] at hs1 hs2
+                                cases hw1 : c₁.memory.write128? (addr.eval orig₁) (vals₁.headD (.vec 0)).asVec with
+                                | error _ => simp only [hw1] at hs1; cases hs1
+                                | ok mem1 =>
+                                    cases hw2 : c₂.memory.write128? (addr.eval orig₂) (vals₂.headD (.vec 0)).asVec with
+                                    | error _ => simp only [hw2] at hs2; cases hs2
+                                    | ok mem2 =>
+                                        simp only [hw1, Except.ok.injEq] at hs1
+                                        simp only [hw2, Except.ok.injEq] at hs2
+                                        subst hs1; subst hs2
+                                        have hbuf16 : beforeCt.memAddrInDisjointBuf addr 16 = true := by
+                                          simpa only [Slot.bytes, hvec, ↓reduceIte] using hbuf
+                                        have hout1 := inByteRange_false_of_disjointBuf horig hbuf16 hres
+                                        have hout2 : inByteRange (addr.eval orig₂) 16 (rsp₀ + off) = false := by
+                                          rw [← haEq]; exact hout1
+                                        exact absurd ((write128?_other_byte hw1 hout1).trans
+                                          (heq.trans (write128?_other_byte hw2 hout2).symm)) hmEq
+                            | false =>
+                                simp only [hvec, Bool.false_eq_true, ↓reduceIte] at hs1 hs2
+                                cases hw1 : c₁.memory.write? slot.width (addr.eval orig₁) (vals₁.headD (.vec 0)).asWord with
+                                | error _ => simp only [hw1] at hs1; cases hs1
+                                | ok mem1 =>
+                                    cases hw2 : c₂.memory.write? slot.width (addr.eval orig₂) (vals₂.headD (.vec 0)).asWord with
+                                    | error _ => simp only [hw2] at hs2; cases hs2
+                                    | ok mem2 =>
+                                        simp only [hw1, Except.ok.injEq] at hs1
+                                        simp only [hw2, Except.ok.injEq] at hs2
+                                        subst hs1; subst hs2
+                                        have hbufW : beforeCt.memAddrInDisjointBuf addr slot.width.bytes = true := by
+                                          simpa only [Slot.bytes, hvec, Bool.false_eq_true, ↓reduceIte] using hbuf
+                                        have hout1 := inByteRange_false_of_disjointBuf horig hbufW hres
+                                        have hout2 : inByteRange (addr.eval orig₂) slot.width.bytes (rsp₀ + off) = false := by
+                                          rw [← haEq]; exact hout1
+                                        exact absurd ((write?_other_byte hw1 hout1).trans
+                                          (heq.trans (write?_other_byte hw2 hout2).symm)) hmEq
                         | some baseOff =>
                             obtain ⟨hev1, hev2⟩ := memAddr_eval_of_stackOff horig hoff
-                            simp only [Arg.storeVec, bind, Except.bind, pure, Except.pure] at hs1 hs2
                             cases hvec : slot.vec with
                             | true =>
                                 simp only [hvec, ↓reduceIte] at hs1 hs2
@@ -2405,116 +2548,17 @@ private theorem writeVecSlots_diff_recorded {beforeCt : AbsState}
                                             (Or.inr (mem_byteOffsets_of_inByteRange hin))
                                         exact (everSecretLe_writeVecSlotsOverlay beforeCt .secret slots args _).stack off hmem1
 
-private theorem bsr_sem_eq {off : Nat} {rip textBase returnRip rsp₀ : Word} {ct : AbsState}
-    {o : Op} {args : List Arg} {c₁ c₂ : Core} {f₁ f₂ : ByteEval.Flags}
-    {in₁ in₂ : List Word} {out₁ out₂ : SemOut}
-    (hc : CoreLowEquiv ct textBase returnRip rsp₀ c₁ c₂)
-    (hmn : o.mn = .bsr)
-    (haddr : checkSlotAddresses ct (desc o).slots args = none)
-    (hmnem : checkScalarMnem off rip ct o args
-      ((readSlotsSec ct (desc o).slots args).join
-        ((readImplicitsSec ct (desc o).implicit).join
-          ((readFlagsSec ct (desc o).flagsIn).join
-            (match (desc o).stack with
-              | .pop => match ct.spOff.getGpr .rsp with | some curSp => ct.readStackSec curSp 8 | none => ct.anyMemSec
-              | .push | .none => .pub)))) = .ok ())
-    (hi1 : o.inputs args c₁ = .ok in₁) (hi2 : o.inputs args c₂ = .ok in₂)
-    (hs1 : (desc o).sem ⟨in₁, f₁⟩ = .ok out₁) (hs2 : (desc o).sem ⟨in₂, f₂⟩ = .ok out₂) :
-    out₁ = out₂ := by
-  have hdesc : desc o = Table.bsrDesc o.w := by simp [desc, hmn]
-  rw [hdesc] at haddr hmnem hs1 hs2
-  unfold Op.inputs at hi1 hi2
-  rw [hdesc] at hi1 hi2
-  simp only [Table.bsrDesc, Table.regSlot, Table.rmSlot, readImplicits, List.filterMap_nil,
-    List.append_nil, bind, Except.bind, pure, Except.pure] at hi1 hi2 haddr hmnem hs1 hs2
-  cases args with
-  | nil =>
-      cases hi1; cases hi2
-      simp [Table.bsrSem] at hs1 hs2; subst hs1; subst hs2; rfl
-  | cons a0 rest =>
-      cases rest with
-      | nil =>
-          simp only [readSlots, bind, Except.bind, pure, Except.pure] at hi1 hi2
-          cases ha01 : a0.load c₁ o.w <;> simp [ha01] at hi1
-          cases ha02 : a0.load c₂ o.w <;> simp [ha02] at hi2
-          subst hi1; subst hi2
-          simp [Table.bsrSem] at hs1 hs2; subst hs1; subst hs2; rfl
-      | cons a1 rest2 =>
-          cases rest2 with
-          | cons a2 rest3 =>
-              simp only [readSlots, bind, Except.bind, pure, Except.pure] at hi1 hi2
-              cases ha01 : a0.load c₁ o.w <;> simp [ha01] at hi1
-              cases ha11 : a1.load c₁ o.w <;> simp [ha11] at hi1
-              cases ha02 : a0.load c₂ o.w <;> simp [ha02] at hi2
-              cases ha12 : a1.load c₂ o.w <;> simp [ha12] at hi2
-              subst hi1; subst hi2
-              simp only [Table.bsrSem] at hs1 hs2
-              unfold checkScalarMnem at hmnem
-              simp only [hmn, hdesc, Table.bsrDesc, Table.regSlot, Table.rmSlot,
-                readImplicitsSec, readFlagsSec] at hmnem
-              have hsrcPub : readSlotsSec ct [⟨[.reg, .mem], o.w, .read, false⟩] [a1] = .pub := by
-                have hinPub : readSlotsSec ct [⟨[.reg], o.w, .readWrite, false⟩, ⟨[.reg, .mem], o.w, .read, false⟩]
-                    (a0 :: a1 :: a2 :: rest3) = .pub := by
-                  cases hss : readSlotsSec ct [⟨[.reg], o.w, .readWrite, false⟩, ⟨[.reg, .mem], o.w, .read, false⟩]
-                      (a0 :: a1 :: a2 :: rest3) with
-                  | pub => rfl
-                  | secret =>
-                      simp [hss, Sec.join, throw, throwThe, MonadExceptOf.throw] at hmnem
-                simp only [readSlotsSec] at hinPub
-                exact (Sec.join_eq_pub hinPub).2
-              have haddr1 : checkSlotAddresses ct [⟨[.reg, .mem], o.w, .read, false⟩] [a1] = none := by
-                have h2 := (zeroCheckSlotAddresses_cons haddr).2
-                unfold checkSlotAddresses at h2 ⊢
-                cases a1 with
-                | mem addr =>
-                    simp only at h2 ⊢
-                    cases hs : ct.memAddrSec addr with
-                    | pub => simp [checkSlotAddresses]
-                    | secret => simp [hs] at h2
-                | reg _ | xmm _ | imm _ => rfl
-              have hrs := readSlots_sound hc [⟨[.reg, .mem], o.w, .read, false⟩] [a1] haddr1
-              rw [hsrcPub] at hrs
-              simp only [readSlots, ha11, ha12, bind, Except.bind, pure, Except.pure, ExceptMemRel] at hrs
-              have heqSrc := hrs trivial
-              simp only [List.cons.injEq, and_true] at heqSrc
-              rw [heqSrc] at hs1
-              rw [hs1, Except.ok.injEq] at hs2
-              exact hs2
-          | nil =>
-              simp only [readSlots, bind, Except.bind, pure, Except.pure] at hi1 hi2
-              cases ha01 : a0.load c₁ o.w <;> simp [ha01] at hi1
-              cases ha11 : a1.load c₁ o.w <;> simp [ha11] at hi1
-              cases ha02 : a0.load c₂ o.w <;> simp [ha02] at hi2
-              cases ha12 : a1.load c₂ o.w <;> simp [ha12] at hi2
-              subst hi1; subst hi2
-              unfold checkScalarMnem at hmnem
-              simp only [hmn, hdesc, Table.bsrDesc, Table.regSlot, Table.rmSlot] at hmnem
-              have hsrcPub : readSlotsSec ct [⟨[.reg, .mem], o.w, .read, false⟩] [a1] = .pub := by
-                cases hss : readSlotsSec ct [⟨[.reg, .mem], o.w, .read, false⟩] [a1] with
-                | pub => rfl
-                | secret => simp [hss, throw, throwThe, MonadExceptOf.throw] at hmnem
-              have haddr1 : checkSlotAddresses ct [⟨[.reg, .mem], o.w, .read, false⟩] [a1] = none :=
-                (zeroCheckSlotAddresses_cons haddr).2
-              have hrs := readSlots_sound hc [⟨[.reg, .mem], o.w, .read, false⟩] [a1] haddr1
-              rw [hsrcPub] at hrs
-              simp only [readSlots, ha11, ha12, bind, Except.bind, pure, Except.pure, ExceptMemRel] at hrs
-              have heqSrc := hrs trivial
-              simp only [List.cons.injEq, and_true] at heqSrc
-              simp only [Table.bsrSem, heqSrc] at hs1 hs2
-              rw [hs1, Except.ok.injEq] at hs2
-              exact hs2
-
 private theorem stepLinear_diff_recorded {off : Nat} {rip textBase returnRip rsp₀ soff : Word}
     {abs : ZeroAbs} {ctPost : AbsState} {o : Op} {args : List Arg}
     {s₁ s₂ : ByteEval.State} {f₁ f₂ : Core} {out₁ out₂ : SemOut}
     (heq : LowEquiv abs.ct textBase returnRip rsp₀ s₁ s₂)
     (hlin : checkLinearOp off rip abs.ct o args = .ok ctPost)
-    (hspill : isStackSpillOp o args = true)
+    (hres : inStackReserve abs.ct.stackReserve soff = true)
     (hpushOk : linearOutSec abs.ct o args = .secret →
       (desc o).vecSem.isNone = true → (desc o).stack = .push →
       (abs.ct.spOff.getGpr .rsp).isNone = false)
     (hmemOk : linearOutSec abs.ct o args = .secret →
-      hasUntrackableStackMemWrite abs.ct (desc o).slots args = false)
+      hasUntrackableStackMemWrite abs.ct (desc o).vecSem.isSome (desc o).slots args = false)
     (hrun1 : o.run args s₁.core (s₁.flags.restrict (desc o).flagsIn) = .ok (f₁, out₁))
     (hrun2 : o.run args s₂.core (s₂.flags.restrict (desc o).flagsIn) = .ok (f₂, out₂))
     (hpreEq : s₁.core.memory.bytes (rsp₀ + soff) = s₂.core.memory.bytes (rsp₀ + soff))
@@ -2536,16 +2580,6 @@ private theorem stepLinear_diff_recorded {off : Nat} {rip textBase returnRip rsp
     | secret =>
         have h1 : ((desc o).stack != .none) = true := bne_iff_ne.mpr hne
         simp [h1, hs, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hlin
-  have hspAll : ∀ slot arg, (slot, arg) ∈ (desc o).slots.zip args →
-      match slot.role, arg with
-      | .write, .mem addr | .readWrite, .mem addr =>
-          addr.index.isNone = true ∧ (addr.base == some .rsp || addr.base == some .rbp) = true
-      | _, _ => True := by
-    unfold isStackSpillOp at hspill
-    rw [List.all_eq_true] at hspill
-    intro slot arg hm
-    have h := hspill (slot, arg) hm
-    cases hr : slot.role <;> cases arg <;> first | trivial | (simp only [hr, Bool.and_eq_true] at h; exact h)
   unfold stepLinearOverlay
   apply (applyZeroIdiom_everSecret abs _ o args).stack
   cases hout : linearOutSec abs.ct o args with
@@ -2647,65 +2681,34 @@ private theorem stepLinear_diff_recorded {off : Nat} {rip textBase returnRip rsp
                                               exact hse1.trans hse2.symm
                                             · have hszF : isScalarSelfZero o args = false := Bool.eq_false_iff.mpr hsz
                                               simp only [hszF, Bool.false_eq_true, ↓reduceIte] at hout
-                                              by_cases hbsr : o.mn = .bsr
-                                              · have hmnem : checkScalarMnem off rip abs.ct o args
-                                                    ((readSlotsSec abs.ct (desc o).slots args).join
-                                                      ((readImplicitsSec abs.ct (desc o).implicit).join
-                                                        ((readFlagsSec abs.ct (desc o).flagsIn).join
-                                                          (match (desc o).stack with
-                                                            | .pop => match abs.ct.spOff.getGpr .rsp with | some curSp => abs.ct.readStackSec curSp 8 | none => abs.ct.anyMemSec
-                                                            | .push | .none => .pub)))) = .ok () := by
-                                                  unfold checkLinearOp at hlin
-                                                  dsimp only at hlin
-                                                  rw [haddr] at hlin
-                                                  have hstackCheck : ((desc o).stack != .none && abs.ct.gpr.getGpr .rsp != .pub) = false := by
-                                                    cases hsk : (desc o).stack with
-                                                    | none => rfl
-                                                    | push | pop =>
-                                                        have hp := hrsp (by simp [hsk])
-                                                        simp [hp]
-                                                  simp only [hstackCheck, Bool.false_eq_true, ↓reduceIte, hvec,
-                                                    bind, Except.bind, pure, Except.pure] at hlin
-                                                  have hskBsr : (desc o).stack = .none := by
-                                                    simp [desc, hbsr, Table.bsrDesc]
-                                                  simp only [hskBsr] at hlin ⊢
-                                                  cases hm : checkScalarMnem off rip abs.ct o args
-                                                      ((readSlotsSec abs.ct (desc o).slots args).join
-                                                        ((readImplicitsSec abs.ct (desc o).implicit).join
-                                                          ((readFlagsSec abs.ct (desc o).flagsIn).join .pub))) with
-                                                  | error _ => simp only [hm] at hlin; cases hlin
-                                                  | ok u => cases u; rfl
-                                                exact bsr_sem_eq heq.core hbsr haddr hmnem hi1 hi2 hs1 hs2
-                                              · have hbsrF : (o.mn == .bsr) = false := beq_false_of_ne hbsr
-                                                simp only [hbsrF, Bool.false_eq_true, ↓reduceIte] at hout
-                                                obtain ⟨hslotP, hrest1⟩ := Sec.join_eq_pub hout
-                                                obtain ⟨himpP, hrest2⟩ := Sec.join_eq_pub hrest1
-                                                obtain ⟨hflP, hpopP⟩ := Sec.join_eq_pub hrest2
-                                                have hinRel := op_inputs_sound heq.core o args haddr hrsp
-                                                dsimp only at hinRel
-                                                rw [hslotP, himpP] at hinRel
-                                                have hinEq : in1 = in2 := by
-                                                  cases hsk : (desc o).stack with
-                                                  | none | push =>
-                                                      simp only [hsk, Sec.join, hi1, hi2, ExceptMemRel] at hinRel
-                                                      exact hinRel trivial
-                                                  | pop =>
-                                                      simp only [hsk] at hpopP hinRel
-                                                      cases hsp : abs.ct.spOff.getGpr .rsp with
-                                                      | none =>
-                                                          simp only [hsp] at hpopP hinRel
-                                                          rw [hpopP] at hinRel
-                                                          simp only [Sec.join, hi1, hi2, ExceptMemRel] at hinRel
-                                                          exact hinRel trivial
-                                                      | some curSp =>
-                                                          simp only [hsp] at hpopP hinRel
-                                                          rw [hpopP] at hinRel
-                                                          simp only [Sec.join, hi1, hi2, ExceptMemRel] at hinRel
-                                                          exact hinRel trivial
-                                                have hflEq := flags_restrict_eq_of_pub heq.flagPub hflP
-                                                rw [hinEq, hflEq] at hs1
-                                                rw [hs1, Except.ok.injEq] at hs2
-                                                exact hs2
+                                              obtain ⟨hslotP, hrest1⟩ := Sec.join_eq_pub hout
+                                              obtain ⟨himpP, hrest2⟩ := Sec.join_eq_pub hrest1
+                                              obtain ⟨hflP, hpopP⟩ := Sec.join_eq_pub hrest2
+                                              have hinRel := op_inputs_sound heq.core o args haddr hrsp
+                                              dsimp only at hinRel
+                                              rw [hslotP, himpP] at hinRel
+                                              have hinEq : in1 = in2 := by
+                                                cases hsk : (desc o).stack with
+                                                | none | push =>
+                                                    simp only [hsk, Sec.join, hi1, hi2, ExceptMemRel] at hinRel
+                                                    exact hinRel trivial
+                                                | pop =>
+                                                    simp only [hsk] at hpopP hinRel
+                                                    cases hsp : abs.ct.spOff.getGpr .rsp with
+                                                    | none =>
+                                                        simp only [hsp] at hpopP hinRel
+                                                        rw [hpopP] at hinRel
+                                                        simp only [Sec.join, hi1, hi2, ExceptMemRel] at hinRel
+                                                        exact hinRel trivial
+                                                    | some curSp =>
+                                                        simp only [hsp] at hpopP hinRel
+                                                        rw [hpopP] at hinRel
+                                                        simp only [Sec.join, hi1, hi2, ExceptMemRel] at hinRel
+                                                        exact hinRel trivial
+                                              have hflEq := flags_restrict_eq_of_pub heq.flagPub hflP
+                                              rw [hinEq, hflEq] at hs1
+                                              rw [hs1, Except.ok.injEq] at hs2
+                                              exact hs2
                                           subst hsoEq
                                           have hstEq : st1.memory.bytes (rsp₀ + soff) = st2.memory.bytes (rsp₀ + soff) := by
                                             unfold Op.stage at hst1 hst2
@@ -2740,6 +2743,7 @@ private theorem stepLinear_diff_recorded {off : Nat} {rip textBase returnRip rsp
       unfold Op.run at hrun1 hrun2
       cases hvec : (desc o).vecSem with
       | some vecFn =>
+          simp only [hvec, Option.isSome_some] at huntr
           simp only [hvec, bind, Except.bind, pure, Except.pure, Except.mapError] at hrun1 hrun2 ⊢
           cases hr1 : readVecSlots s₁.core (desc o).slots args with
           | error _ => simp [hr1] at hrun1
@@ -2757,9 +2761,10 @@ private theorem stepLinear_diff_recorded {off : Nat} {rip textBase returnRip rsp
                           simp only [hw1, Except.ok.injEq, Prod.mk.injEq] at hrun1
                           simp only [hw2, Except.ok.injEq, Prod.mk.injEq] at hrun2
                           obtain ⟨rfl, _⟩ := hrun1; obtain ⟨rfl, _⟩ := hrun2
-                          exact writeVecSlots_diff_recorded heq.core (desc o).slots args _ s₁.core s₂.core
-                            c1' c2' (vecFn vs1) (vecFn vs2) hspAll huntr hpreEq hpostNe hw1 hw2
+                          exact writeVecSlots_diff_recorded heq.core hres (desc o).slots args _ s₁.core s₂.core
+                            c1' c2' (vecFn vs1) (vecFn vs2) haddr huntr hpreEq hpostNe hw1 hw2
       | none =>
+          simp only [hvec, Option.isSome_none] at huntr
           simp only [hvec, bind, Except.bind, pure, Except.pure, Except.mapError] at hrun1 hrun2 ⊢
           cases hi1 : o.inputs args s₁.core with
           | error _ => simp [hi1] at hrun1
@@ -2794,8 +2799,8 @@ private theorem stepLinear_diff_recorded {off : Nat} {rip textBase returnRip rsp
                                           rw [writeImplicits_memory_eq, writeImplicits_memory_eq] at hpostNe
                                           apply (everSecretLe_writeImplicitsOverlay (desc o).implicit _).stack
                                           by_cases hstEq : st1.memory.bytes (rsp₀ + soff) = st2.memory.bytes (rsp₀ + soff)
-                                          · exact writeScalarSlots_diff_recorded heq.core (desc o).slots args _
-                                              st1 st2 ws1 ws2 so1.results so2.results hspAll huntr hstEq hpostNe hw1 hw2
+                                          · exact writeScalarSlots_diff_recorded heq.core hres (desc o).slots args _
+                                              st1 st2 ws1 ws2 so1.results so2.results haddr huntr hstEq hpostNe hw1 hw2
                                           · apply (everSecretLe_writeScalarSlotsOverlay abs.ct .secret (desc o).slots args _).stack
                                             unfold Op.stage at hst1 hst2
                                             cases hsk : (desc o).stack with
@@ -2939,7 +2944,8 @@ private theorem checkZeroInstr_linear_sound {textSize off : Nat}
       ZeroConcreteSingle succAbs rsp₀ n₁.core ∧
       ZeroConcreteSingle succAbs rsp₀ n₂.core ∧
       EverSecretLe abs succAbs ∧
-      (∀ soff : Word, isStackSpillOp o args = true →
+      succAbs.ct.stackReserve = abs.ct.stackReserve ∧
+      (∀ soff : Word, inStackReserve abs.ct.stackReserve soff = true →
         s₁.core.memory.bytes (rsp₀ + soff) = s₂.core.memory.bytes (rsp₀ + soff) →
         n₁.core.memory.bytes (rsp₀ + soff) ≠ n₂.core.memory.bytes (rsp₀ + soff) →
         soff ∈ succAbs.secretStack) := by
@@ -2965,9 +2971,9 @@ private theorem checkZeroInstr_linear_sound {textSize off : Nat}
         | false => rfl
         | true => simp [hs, hv, hsk, hsp] at hchk
       have hmemOk : linearOutSec abs.ct o args = .secret →
-          hasUntrackableStackMemWrite abs.ct (desc o).slots args = false := by
+          hasUntrackableStackMemWrite abs.ct (desc o).vecSem.isSome (desc o).slots args = false := by
         intro hs
-        cases hm : hasUntrackableStackMemWrite abs.ct (desc o).slots args with
+        cases hm : hasUntrackableStackMemWrite abs.ct (desc o).vecSem.isSome (desc o).slots args with
         | false => rfl
         | true =>
             by_cases hp : ((linearOutSec abs.ct o args == .secret) && (desc o).vecSem.isNone &&
@@ -3135,12 +3141,13 @@ private theorem checkZeroInstr_linear_sound {textSize off : Nat}
                             | push => cases abs.ct.spOff.getGpr .rsp <;> rfl
                       refine ⟨hobsEq, off + decodedLen, stepLinearOverlay abs ctPost o args,
                         List.mem_singleton.mpr rfl, hnextEq, hnextEq2, ?_, ?_, ?_,
-                        stepLinearOverlay_everSecret abs ctPost o args, ?_⟩
+                        stepLinearOverlay_everSecret abs ctPost o args, ?_, ?_⟩
                       · rw [hctEq]; exact hlowPost
                       · exact stepLinearOverlay_sound (fun r k h => (heq.core.spOff r k h).1) hz₁ hr₁
                       · exact stepLinearOverlay_sound (fun r k h => (heq.core.spOff r k h).2) hz₂ hr₂
-                      · intro soff hsp hpre hne
-                        exact stepLinear_diff_recorded heq hlin hsp hpushOk hmemOk hr₁ hr₂ hpre hne
+                      · rw [hctEq]; exact checkLinearOp_stackReserve hlin
+                      · intro soff hres hpre hne
+                        exact stepLinear_diff_recorded heq hlin hres hpushOk hmemOk hr₁ hr₂ hpre hne
 
 private theorem checkZeroInstr_sound {policy : ZeroPolicy} {textSize off : Nat}
     {textBase returnRip rsp₀ : Word} {abs : ZeroAbs} {decoded : Decode.Decoded}
@@ -3168,8 +3175,9 @@ private theorem checkZeroInstr_sound {policy : ZeroPolicy} {textSize off : Nat}
        ZeroConcreteSingle succAbs rsp₀ n₁.core ∧
        ZeroConcreteSingle succAbs rsp₀ n₂.core ∧
        EverSecretLe abs succAbs ∧
+       succAbs.ct.stackReserve = abs.ct.stackReserve ∧
        (∀ soff : Word,
-         (match decoded.operation with | .op o args => isStackSpillOp o args) = true →
+         inStackReserve abs.ct.stackReserve soff = true →
          s₁.core.memory.bytes (rsp₀ + soff) = s₂.core.memory.bytes (rsp₀ + soff) →
          n₁.core.memory.bytes (rsp₀ + soff) ≠ n₂.core.memory.bytes (rsp₀ + soff) →
          soff ∈ succAbs.secretStack)) := by
@@ -3258,11 +3266,22 @@ private theorem checkZeroInstr_sound {policy : ZeroPolicy} {textSize off : Nat}
                                         have hz' := zeroConcreteSingle_setGprFalse (r := .rsp) (v := c.readReg .rsp - 8)
                                           (zeroConcreteSingle_recordStackWrite (valSec := .pub) hz hw)
                                         exact ⟨hz'.gprZero, hz'.xmmZero, hz'.zeroStack⟩
+                                  have hcallRes : sCt.stackReserve = abs.ct.stackReserve := by
+                                    have htb : relTargetOff off decodedLen displacement < textSize := by
+                                      by_cases hlt : relTargetOff off decodedLen displacement < textSize
+                                      · exact hlt
+                                      · simp [hrspPub, hlt, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hctUnf
+                                    simp only [hrspPub, bne_self_eq_false, htb, decide_true, Bool.not_true,
+                                      Bool.false_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq,
+                                      List.cons.injEq, Prod.mk.injEq, and_true] at hctUnf
+                                    obtain ⟨_, hsctEq⟩ := hctUnf
+                                    rw [← hsctEq]
+                                    cases abs.ct.spOff.getGpr .rsp <;> rfl
                                   refine ⟨hobsEq, Or.inr ⟨sOff, callPostOverlay abs sCt,
                                     List.mem_singleton.mpr rfl, hr1, hr2, hlow,
                                     hzPost s₁.core m1' (fun r k h => (heq.core.spOff r k h).1) hz₁ hw1,
                                     hzPost s₂.core m2' (fun r k h => (heq.core.spOff r k h).2) hz₂ (by rw [heq.rip]; exact hw2),
-                                    callPostOverlay_everSecret abs sCt, ?_⟩⟩
+                                    callPostOverlay_everSecret abs sCt, hcallRes, ?_⟩⟩
                                   intro soff _ hpre hne
                                   rw [← hrspEq, ← heq.rip] at hw2
                                   exact absurd (write?_same_val_preserves_eq hw1 hw2 hpre) hne
@@ -3308,7 +3327,7 @@ private theorem checkZeroInstr_sound {policy : ZeroPolicy} {textSize off : Nat}
                         refine ⟨hobsEq, Or.inr ⟨relTargetOff off decodedLen displacement, abs,
                           List.mem_singleton.mpr rfl, htgt1, htgt2,
                           ⟨by rw [heq.rip], heq.core, heq.flagDef, heq.flagPub⟩,
-                          hz₁, hz₂, EverSecretLe.refl abs, ?_⟩⟩
+                          hz₁, hz₂, EverSecretLe.refl abs, rfl, ?_⟩⟩
                         intro _ _ hpre hne; exact absurd hpre hne
           · -- 3. `jcc cond rel32`
             rename_i cond displacement hmn
@@ -3379,13 +3398,13 @@ private theorem checkZeroInstr_sound {policy : ZeroPolicy} {textSize off : Nat}
                                   refine ⟨hobsEq, Or.inr ⟨relTargetOff off decodedLen displacement, abs,
                                     List.mem_cons_self, htgt1, htgt2,
                                     ⟨by rw [heq.rip], heq.core, heq.flagDef, heq.flagPub⟩,
-                                    hz₁, hz₂, EverSecretLe.refl abs, ?_⟩⟩
+                                    hz₁, hz₂, EverSecretLe.refl abs, rfl, ?_⟩⟩
                                   intro _ _ hpre hne; exact absurd hpre hne
                                 · simp only [htk, Bool.false_eq_true, ↓reduceIte]
                                   refine ⟨hobsEq, Or.inr ⟨off + decodedLen, abs,
                                     List.mem_cons_of_mem _ List.mem_cons_self, hnextEq, hnextEq2,
                                     ⟨by rw [heq.rip], heq.core, heq.flagDef, heq.flagPub⟩,
-                                    hz₁, hz₂, EverSecretLe.refl abs, ?_⟩⟩
+                                    hz₁, hz₂, EverSecretLe.refl abs, rfl, ?_⟩⟩
                                   intro _ _ hpre hne; exact absurd hpre hne
           · -- 4. `ret`
             rename_i hmn
@@ -3525,16 +3544,16 @@ private theorem checkZeroInstr_sound {policy : ZeroPolicy} {textSize off : Nat}
                                       ⟨by rw [hrv1, hrv2], hcorePost, heq.flagDef, heq.flagPub⟩,
                                       ⟨hz1'.gprZero, hz1'.xmmZero, hz1'.zeroStack⟩,
                                       ⟨hz2'.gprZero, hz2'.xmmZero, hz2'.zeroStack⟩,
-                                      ⟨fun _ h => h, fun _ h => h, fun _ h => h⟩, ?_⟩⟩
+                                      ⟨fun _ h => h, fun _ h => h, fun _ h => h⟩, rfl, ?_⟩⟩
                                     intro _ _ hpre hne; exact absurd hpre hne
           · -- 5. Non-control linear instruction
             rename_i _ _ hnc1 hnc2 hnc3 hnc4
-            obtain ⟨hobsEq, succOff, succAbs, hmem, hr1, hr2, hlow, hz1', hz2', hev, hdiff⟩ :=
+            obtain ⟨hobsEq, succOff, succAbs, hmem, hr1, hr2, hlow, hz1', hz2', hev, hsr, hdiff⟩ :=
               checkZeroInstr_linear_sound heq hz₁ hz₂ hrip
                 ⟨fun d hm ha => hnc1 d hm ha, fun d hm ha => hnc2 d hm ha,
                  fun c d hm ha => hnc3 c d hm ha, fun hm ha => hnc4 hm ha⟩
                 hchk hex₁ hex₂
-            exact ⟨hobsEq, Or.inr ⟨succOff, succAbs, hmem, hr1, hr2, hlow, hz1', hz2', hev, hdiff⟩⟩
+            exact ⟨hobsEq, Or.inr ⟨succOff, succAbs, hmem, hr1, hr2, hlow, hz1', hz2', hev, hsr, hdiff⟩⟩
 
 /-! ### Multi-Step Soundness (`checkZeroInvariants_reach2_sound` & `checkExitZeroize_sound`) -/
 
@@ -3555,6 +3574,7 @@ private theorem checkZeroInvariants_reach2_sound
       (s₁ s₂ final₁ final₂ : ByteEval.State)
       (states : List (ByteEval.State × ByteEval.State)),
       inv.lookup off = some abs →
+      abs.ct.stackReserve = policy.base.stackReserve →
       s₁.rip = textBase + UInt64.ofNat off →
       LowEquiv abs.ct textBase returnRip rsp₀ s₁ s₂ →
       ZeroConcreteSingle abs rsp₀ s₁.core →
@@ -3575,8 +3595,8 @@ private theorem checkZeroInvariants_reach2_sound
         (∀ p ∈ states, ∀ x : XMM, p.1.core.readXmm x ≠ p.2.core.readXmm x →
           exitAbs.xmmEverSecret.getXmm x = true) ∧
         (∀ s₁' s₂' n₁' n₂', StepInTrace s₁' s₂' n₁' n₂' states →
-          isStackSpillDecodedAt text textBase s₁' = true →
           ∀ soff : Word,
+            inStackReserve policy.base.stackReserve soff = true →
             s₁'.core.memory.bytes (rsp₀ + soff) = s₂'.core.memory.bytes (rsp₀ + soff) →
             n₁'.core.memory.bytes (rsp₀ + soff) ≠ n₂'.core.memory.bytes (rsp₀ + soff) →
             soff ∈ exitAbs.secretStack) := by
@@ -3589,9 +3609,9 @@ private theorem checkZeroInvariants_reach2_sound
       have hall := hrest.2
       intro fuel
       induction fuel with
-      | zero => intro _ _ _ _ _ _ _ _ _ _ _ _ hreach; cases hreach
+      | zero => intro _ _ _ _ _ _ _ _ _ _ _ _ _ hreach; cases hreach
       | succ fuel ih =>
-          intro off abs s₁ s₂ final₁ final₂ states hlu hrip heq hz₁ hz₂ hreach
+          intro off abs s₁ s₂ final₁ final₂ states hlu hsrEq hrip heq hz₁ hz₂ hreach
           have hcell := hall (off, abs) (zeroInvMap_lookup_mem hlu)
           simp only [decide_eq_true_eq] at hcell
           obtain ⟨⟨hoffLt, hcov⟩, hcell⟩ := hcell
@@ -3636,7 +3656,7 @@ private theorem checkZeroInvariants_reach2_sound
                         | secret => exact secretCovered_xmm hcov hsec
                       rcases hstep with
                         ⟨hnr₁, hnr₂, hexit₁, hexit₂, hregPres, hrspPres, hxmmPres, hmem1, hmem2⟩ |
-                        ⟨succOff, succAbs, hmem, hnrip₁, hnrip₂, hlow', hz₁', hz₂', hevStep, hdiff⟩
+                        ⟨succOff, succAbs, hmem, hnrip₁, hnrip₂, hlow', hz₁', hz₂', hevStep, hsrStep, hdiff⟩
                       · -- Top-level `ret`: `hrestR` must be `ReachesReturn2.done`!
                         cases hrestR with
                         | step hne1' _ _ _ _ => exact absurd hnr₁ hne1'
@@ -3672,7 +3692,7 @@ private theorem checkZeroInvariants_reach2_sound
                                     rw [h1, h2] at hneX
                                     exact hcurXmm x hneX
                                   · cases hp3
-                              · intro s₁' s₂' n₁' n₂' hst _ soff hpre hneM
+                              · intro s₁' s₂' n₁' n₂' hst soff _ hpre hneM
                                 cases hst with
                                 | head =>
                                     rw [hmem1, hmem2] at hneM
@@ -3684,9 +3704,11 @@ private theorem checkZeroInvariants_reach2_sound
                         | none => simp [hlu'] at hsucc
                         | some targetAbs =>
                             simp only [hlu'] at hsucc
+                            have htargetSr : targetAbs.ct.stackReserve = policy.base.stackReserve := by
+                              rw [← absState_le_stackReserve (zeroAbs_le_ct hsucc), hsrStep, hsrEq]
                             obtain ⟨htraceRest, exitAbs, hevRest, hexit₁, hexit₂, hfinGpr, hfinXmm,
                               hcovE, htrGpr, htrXmm, htrSpill⟩ :=
-                              ih succOff targetAbs n₁ n₂ final₁ final₂ restStates hlu' hnrip₁
+                              ih succOff targetAbs n₁ n₂ final₁ final₂ restStates hlu' htargetSr hnrip₁
                                 (lowEquiv_mono (zeroAbs_le_ct hsucc) hlow')
                                 (zeroConcreteSingle_mono hsucc hz₁')
                                 (zeroConcreteSingle_mono hsucc hz₂') hrestR
@@ -3707,26 +3729,21 @@ private theorem checkZeroInvariants_reach2_sound
                                 rcases List.mem_cons.mp hp with rfl | hpRest
                                 · exact hevAll.xmm x (hcurXmm x hneX)
                                 · exact htrXmm p hpRest x hneX
-                              · intro s₁' s₂' n₁' n₂' hst hspAt soff hpre hneM
+                              · intro s₁' s₂' n₁' n₂' hst soff hresSoff hpre hneM
                                 obtain ⟨tl, htlEq⟩ := reachesReturn2_head hrestR
                                 rw [htlEq] at hst
                                 cases hst with
                                 | head =>
-                                    have hspOp : (match decoded.operation with | .op o args => isStackSpillOp o args) = true := by
-                                      unfold isStackSpillDecodedAt at hspAt
-                                      rw [hsub₁, hdec] at hspAt
-                                      rcases decoded with ⟨op, len⟩
-                                      rcases op with ⟨o, args⟩
-                                      exact hspAt
-                                    exact hevSucc.stack soff (hdiff soff hspOp hpre hneM)
+                                    rw [← hsrEq] at hresSoff
+                                    exact hevSucc.stack soff (hdiff soff hresSoff hpre hneM)
                                 | tail htl =>
                                     rw [← htlEq] at htl
-                                    exact htrSpill s₁' s₂' n₁' n₂' htl hspAt soff hpre hneM
+                                    exact htrSpill s₁' s₂' n₁' n₂' htl soff hresSoff hpre hneM
 
 /-- Soundness of `checkZeroInvariants`: any verified `ZeroInvMap` guarantees full
 2-execution `ExitZeroRemanence` (constant-time trace equality, non-exempt GPR/XMM
 agreement and zeroization on initial or dynamic secrecy, initial secret stack slot
-zeroization, and dynamic stack-frame spill zeroization). -/
+zeroization, and dynamic stack-window spill zeroization). -/
 theorem checkZeroInvariants_sound {text : ByteArray} {textBase : Word} {entryOff : Nat}
     {policy : ZeroPolicy} {inv : ZeroInvMap}
     (hinv : checkZeroInvariants text textBase entryOff policy inv = true) :
@@ -3749,9 +3766,12 @@ theorem checkZeroInvariants_sound {text : ByteArray} {textBase : Word} {entryOff
         lowEquiv_of_initial hinit
       have hz10 := zeroConcreteSingle_ofPolicy policy rsp₀ s₁.core
       have hz20 := zeroConcreteSingle_ofPolicy policy rsp₀ s₂.core
+      have hentrySr : entryAbs.ct.stackReserve = policy.base.stackReserve := by
+        rw [← absState_le_stackReserve (zeroAbs_le_ct hleEntry)]
+        rfl
       obtain ⟨htrace, exitAbs, hevE, hexit₁, hexit₂, hfinGpr, hfinXmm, hcovE, htrGpr, htrXmm, htrSpill⟩ :=
         checkZeroInvariants_reach2_sound hinv hretOut fuel entryOff entryAbs s₁ s₂ final₁ final₂ states
-          hlu hinit.rip₁
+          hlu hentrySr hinit.rip₁
           (lowEquiv_mono (zeroAbs_le_ct hleEntry) hlow0)
           (zeroConcreteSingle_mono hleEntry hz10)
           (zeroConcreteSingle_mono hleEntry hz20) hreach
@@ -3795,8 +3815,8 @@ theorem checkZeroInvariants_sound {text : ByteArray} {textBase : Word} {entryOff
           mem_initSecretStack_of_slot hslot hsec hi
         have hmemE := hev0.stack _ hmem0
         exact ⟨hexit₁.stackZero _ hmemE, hexit₂.stackZero _ hmemE⟩
-      · rintro soff ⟨s₁', s₂', n₁', n₂', hst, hspAt, hpre, hneM⟩
-        have hmemE := htrSpill s₁' s₂' n₁' n₂' hst hspAt soff hpre hneM
+      · rintro soff hwin ⟨s₁', s₂', n₁', n₂', hst, hpre, hneM⟩
+        have hmemE := htrSpill s₁' s₂' n₁' n₂' hst soff (inStackReserve_of_stackWindow hwin) hpre hneM
         exact ⟨hexit₁.stackZero soff hmemE, hexit₂.stackZero soff hmemE⟩
 
 /-- Soundness of `verifyExitZeroizeBytes`. -/
@@ -3830,8 +3850,9 @@ pair of `ZeroInitialLowEquiv` initial machine states `(s₁, s₂)` executing to
 - bit-identical constant-time observation traces `runTrace`,
 - every non-exempt GPR (`r ≠ .rsp`) and XMM register agrees at exit and equals `0` in both
   runs whenever it was initially secret or ever differed along the trace,
-- every initially-secret stack slot byte and every dynamically stack-spilled byte (`push`,
-  `[rsp + disp]`, `[rbp + disp]`) equals `0` in both runs! -/
+- every initially-secret stack slot byte and every stack-window byte in
+  `[rsp₀ - stackReserve, rsp₀)` written with differing values along any step of the
+  trace equals `0` in both runs! -/
 theorem checkExitZeroize_sound {text : ByteArray} {textBase : Word} {entryOff : Nat}
     {policy : ZeroPolicy}
     (h : checkExitZeroize text textBase entryOff policy = true) :

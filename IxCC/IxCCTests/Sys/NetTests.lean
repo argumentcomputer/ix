@@ -46,6 +46,36 @@ open IxCC.X86.Exe.NetShell
 open IxCC.X86.Exe.Net.Proof
 open System
 
+/-! ## Compile-Time Seccomp Protocol & Standard-Axiom Guards -/
+
+#guard evalNetSeccomp (netSeccompBpf (allowedNetCalls .tcpEcho) allowedNetDomains)
+    { arch := auditArchX8664, nr := 41, arg0Lo := AddrFamily.inet.toNat,
+      arg1Lo := SockFlags.streamCloexec, arg2Lo := 0, arg2Hi := 0 } == some seccompRetAllow
+#guard evalNetSeccomp (netSeccompBpf (allowedNetCalls .tcpEcho) allowedNetDomains)
+    { arch := auditArchX8664, nr := 41, arg0Lo := AddrFamily.inet.toNat,
+      arg1Lo := SockFlags.streamCloexec, arg2Lo := 6, arg2Hi := 0 } == some seccompRetKillProcess
+#guard evalNetSeccomp (netSeccompBpf (allowedNetCalls .udpEcho) allowedNetDomains)
+    { arch := auditArchX8664, nr := 41, arg0Lo := AddrFamily.inet.toNat,
+      arg1Lo := SockFlags.dgramCloexec, arg2Lo := 17, arg2Hi := 0 } == some seccompRetKillProcess
+#guard evalNetSeccomp (netSeccompBpf (allowedNetCalls .tcpEcho) allowedNetDomains)
+    { arch := auditArchX8664, nr := 41, arg0Lo := AddrFamily.inet.toNat,
+      arg1Lo := SockFlags.streamCloexec, arg2Lo := 0, arg2Hi := 1 } == some seccompRetKillProcess
+
+/-- info: 'IxCC.X86.Exe.NetCallSpec.netSeccompBpf_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.NetCallSpec.netSeccompBpf_sound
+
+/-- info: 'IxCC.X86.Exe.NetCallSpec.netSeccompBpf_kills_bad_protocol' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.NetCallSpec.netSeccompBpf_kills_bad_protocol
+
+/-- info: 'IxCC.X86.Exe.NetCallSpec.socket_bad_type_not_documented' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.NetCallSpec.socket_bad_type_not_documented
+
+/-- info: 'IxCC.X86.Exe.NetCallSpec.socket_bad_protocol_not_documented' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.NetCallSpec.socket_bad_protocol_not_documented
+
+/-- info: 'IxCC.X86.Exe.Net.Proof.netShell_seccomp_kills_bad_protocol' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Net.Proof.netShell_seccomp_kills_bad_protocol
+
 /-! ## Helpers -/
 
 private def checkCond (failures : IO.Ref Nat) (label : String) (ok : Bool)
@@ -71,9 +101,9 @@ private def blk (is : Array Shell.Instr) (t : Terminator) : Shell.Block :=
   { instructions := is, terminator := t }
 
 /-- Build a negative-control ELF that installs `netSeccompFilter (allowedNetCalls kind) [.inet]`
-and then executes a forbidden syscall `nr` with `(rdi := arg0, rsi := arg1, rdx := 0)` —
+and then executes a forbidden syscall `nr` with `(rdi := arg0, rsi := arg1, rdx := arg2)` —
 the Linux kernel MUST kill it with `SIGSYS` (`SECCOMP_RET_KILL_PROCESS`). -/
-private def buildSeccompKillElf (kind : NetKind) (nr arg0 arg1 : Nat) :
+private def buildSeccompKillElf (kind : NetKind) (nr arg0 arg1 : Nat) (arg2 : Nat := 0) :
     Except String ByteArray := do
   let obj ← minimalObject.mapError Error.render
   let sh (dataAddr : Nat) : Shell.Program :=
@@ -90,7 +120,7 @@ private def buildSeccompKillElf (kind : NetKind) (nr arg0 arg1 : Nat) :
               movI .rax 157, .syscall]
           (ifNonzero .rax 3 4),
         -- 2: attempt forbidden syscall -> kernel kills with SIGSYS!
-        blk #[movI .rdi arg0, movI .rsi arg1, movI .rdx 0,
+        blk #[movI .rdi arg0, movI .rsi arg1, movI .rdx arg2,
               movI .rax nr, .syscall,
               movI .rdi 0, movI .rax 231, .syscall, .ud2]
           (jump 2),
@@ -294,6 +324,13 @@ def runAll : IO UInt32 := do
         (evalNetSeccomp bpfProg { arch := auditArchX8664, nr := 41, arg0Lo := AddrFamily.inet.toNat, arg0Hi := 0, arg1Lo := tLo, arg1Hi := tHi } ==
           some seccompRetKillProcess)
         s!"{label} was not killed"
+    -- Disallowed nonzero socket protocols & arg2Hi spoofing (even with valid AF_INET + SOCK_STREAM)
+    for (label, pLo, pHi) in [("proto_icmp", 1, 0), ("proto_tcp", 6, 0),
+        ("proto_udp", 17, 0), ("arg2hi_spoof", 0, 1)] do
+      checkCond failures s!"seccomp_kill_{repr kind}_{label}"
+        (evalNetSeccomp bpfProg { arch := auditArchX8664, nr := 41, arg0Lo := AddrFamily.inet.toNat, arg0Hi := 0, arg1Lo := SockType.stream.toNat, arg1Hi := 0, arg2Lo := pLo, arg2Hi := pHi } ==
+          some seccompRetKillProcess)
+        s!"{label} was not killed"
     -- Disallowed syscalls (openat, execve, fork) & wrong arch
     for (label, nr) in [("openat", 257), ("execve", 59), ("fork", 57)] do
       checkCond failures s!"seccomp_kill_{repr kind}_{label}"
@@ -367,6 +404,7 @@ def runAll : IO UInt32 := do
   let killUdpListenExe := workDir / "net_kill_udp_listen.elf"
   let killRawTcpExe := workDir / "net_kill_sock_raw_tcp.elf"
   let killRawUdpExe := workDir / "net_kill_sock_raw_udp.elf"
+  let killProtoTcpExe := workDir / "net_kill_proto_tcp.elf"
 
   let tcpMsg := "HELLO_IXCC_TCP_ECHO_P3E5\n"
   let udpMsg := "HELLO_IXCC_UDP_ECHO_P3E5\n"
@@ -377,11 +415,14 @@ def runAll : IO UInt32 := do
   let killRawTcpBytes ← IO.ofExcept (buildSeccompKillElf .tcpEcho 41 AddrFamily.inet.toNat 3)
   let killRawUdpBytes ← IO.ofExcept
     (buildSeccompKillElf .udpEcho 41 AddrFamily.inet.toNat (3 ||| SockFlags.cloexec))
+  let killProtoTcpBytes ← IO.ofExcept
+    (buildSeccompKillElf .tcpEcho 41 AddrFamily.inet.toNat SockFlags.streamCloexec 6)
 
   for (p, bs) in [(tcpSrvExe, tcpCert.checked.bytes), (udpSrvExe, udpCert.checked.bytes),
                   (tcpCliExe, tcpCliBytes), (udpCliExe, udpCliBytes),
                   (killPktExe, killPktBytes), (killUdpListenExe, killUdpListenBytes),
-                  (killRawTcpExe, killRawTcpBytes), (killRawUdpExe, killRawUdpBytes)] do
+                  (killRawTcpExe, killRawTcpBytes), (killRawUdpExe, killRawUdpBytes),
+                  (killProtoTcpExe, killProtoTcpBytes)] do
     IO.FS.writeBinFile p bs
     IO.setAccessRights p { user := { read := true, write := true, execution := true } }
 
@@ -405,6 +446,11 @@ def runAll : IO UInt32 := do
   checkCond failures "live_seccomp_udp_kills_sock_raw_cloexec"
     (outKillRawUdp.exitCode != 0 && outKillRawUdp.exitCode != 75)
     s!"expected SIGSYS kill (159), got exit={outKillRawUdp.exitCode}"
+
+  let outKillProtoTcp ← IO.Process.output { cmd := killProtoTcpExe.toString, args := #[] }
+  checkCond failures "live_seccomp_tcp_kills_nonzero_proto"
+    (outKillProtoTcp.exitCode != 0 && outKillProtoTcp.exitCode != 75)
+    s!"expected SIGSYS kill (159), got exit={outKillProtoTcp.exitCode}"
 
   -- 5a. Live loopback TCP echo server test (epoll_wait + accept4 + read/write + shutdown/close)
   let tcpProc ← IO.Process.spawn {

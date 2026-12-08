@@ -109,6 +109,35 @@ theorem HasPrefixAt_self (bytes : ByteArray) :
     (by rw [← byteArray_size_eq]; omega)
     (fun k hk => by simp)
 
+private theorem HasPrefixAt.getElem {bytes : ByteArray} {pos : Nat} {xs : List UInt8}
+    (hp : HasPrefixAt bytes pos xs) (k : Nat) (hk : k < xs.length) :
+    bytes.data[pos + k]'(by have hb := hp.bounds; rw [data_size_eq]; omega) = xs[k]'hk := by
+  induction xs generalizing pos k with
+  | nil => cases hk
+  | cons b bs ih =>
+    rcases hp with ⟨hlt, hget, hrest⟩
+    cases k with
+    | zero => simpa using hget
+    | succ k' =>
+      have hk' : k' < bs.length := by simpa using hk
+      have hrec := ih hrest k' hk'
+      simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hrec
+
+theorem HasPrefixAt_extract {bytes : ByteArray} {pos : Nat} {xs : List UInt8}
+    (hp : HasPrefixAt bytes pos xs) :
+    HasPrefixAt (bytes.extract pos (pos + xs.length)) 0 xs := by
+  have hb := hp.bounds
+  have hsz : (bytes.extract pos (pos + xs.length)).size = xs.length := by
+    rw [ByteArray.size_extract]; omega
+  refine HasPrefixAt_of_getElem _ 0 xs (by omega) ?_
+  intro k hk
+  have hget : (bytes.extract pos (pos + xs.length)).data[0 + k]'(by rw [data_size_eq, hsz]; omega) =
+      bytes.data[pos + k]'(by rw [data_size_eq]; omega) := by
+    simp only [Nat.zero_add]
+    exact ByteArray.getElem_extract (by omega)
+  rw [hget]
+  exact hp.getElem k hk
+
 /-! ## Encoder ↔ spec list equivalence -/
 
 theorem putNatLE_toList (k : Nat) (buf : ByteArray) (n : Nat) :
@@ -415,28 +444,34 @@ theorem getLoc_ok {bytes : ByteArray} {pos : Nat} {l : Xv.Loc}
   | slot i =>
     rcases hp with ⟨hlt, hget, hrest⟩
     have hu : uInt8ToGpr? 0x10 = none := rfl
+    have hi64 : i < u64Limit := by simp only [Loc.wf, maxAllocSlots, u64Limit] at hwf ⊢; omega
+    have hnotGe : ¬ (i ≥ maxAllocSlots) := by simp only [Loc.wf] at hwf; omega
     simp only [getLoc, getU8, hlt, ↓reduceDIte, hget, bind, Except.bind, hu, beq_self_eq_true, ↓reduceIte]
-    rw [getCompactNat_ok hwf hrest]
-    simp only [specLoc, List.length_cons, Except.ok.injEq, Prod.mk.injEq, true_and]
+    rw [getCompactNat_ok hi64 hrest]
+    simp only [hnotGe, ↓reduceIte, specLoc, List.length_cons, Except.ok.injEq, Prod.mk.injEq, true_and]
     omega
   | inArg i =>
     rcases hp with ⟨hlt, hget, hrest⟩
     have hu : uInt8ToGpr? 0x11 = none := rfl
     have hne : ((0x11 : UInt8) == 0x10) = false := by decide
+    have hi64 : i < u64Limit := by simp only [Loc.wf, maxAllocSlots, u64Limit] at hwf ⊢; omega
+    have hnotGe : ¬ (i ≥ maxAllocSlots) := by simp only [Loc.wf] at hwf; omega
     simp only [getLoc, getU8, hlt, ↓reduceDIte, hget, bind, Except.bind, hu, hne,
       Bool.false_eq_true, beq_self_eq_true, ↓reduceIte]
-    rw [getCompactNat_ok hwf hrest]
-    simp only [specLoc, List.length_cons, Except.ok.injEq, Prod.mk.injEq, true_and]
+    rw [getCompactNat_ok hi64 hrest]
+    simp only [hnotGe, ↓reduceIte, specLoc, List.length_cons, Except.ok.injEq, Prod.mk.injEq, true_and]
     omega
   | outArg i =>
     rcases hp with ⟨hlt, hget, hrest⟩
     have hu : uInt8ToGpr? 0x12 = none := rfl
     have hne1 : ((0x12 : UInt8) == 0x10) = false := by decide
     have hne2 : ((0x12 : UInt8) == 0x11) = false := by decide
+    have hi64 : i < u64Limit := by simp only [Loc.wf, maxAllocSlots, u64Limit] at hwf ⊢; omega
+    have hnotGe : ¬ (i ≥ maxAllocSlots) := by simp only [Loc.wf] at hwf; omega
     simp only [getLoc, getU8, hlt, ↓reduceDIte, hget, bind, Except.bind, hu, hne1, hne2,
       Bool.false_eq_true, beq_self_eq_true, ↓reduceIte]
-    rw [getCompactNat_ok hwf hrest]
-    simp only [specLoc, List.length_cons, Except.ok.injEq, Prod.mk.injEq, true_and]
+    rw [getCompactNat_ok hi64 hrest]
+    simp only [hnotGe, ↓reduceIte, specLoc, List.length_cons, Except.ok.injEq, Prod.mk.injEq, true_and]
     omega
 
 theorem getEdit_ok {bytes : ByteArray} {pos : Nat} {e : Xv.Alloc.Edit}
@@ -694,6 +729,28 @@ theorem getFrameLayout_ok {bytes : ByteArray} {pos : Nat} {fl : Xv.Stacking.Fram
     (hwf : FrameLayout.wf fl) (hp : HasPrefixAt bytes pos (specFrameLayout fl)) :
     getFrameLayout bytes pos = .ok (fl, pos + (specFrameLayout fl).length) := by
   rcases hwf with ⟨hsz, hsl1, hsl2, hsv1, hsv2, hout⟩
+  have hsz64 : fl.size < u64Limit := by simp only [maxFrameSize, u64Limit] at hsz ⊢; omega
+  have hsl1_64 : fl.slotOff.length < u64Limit := by simp only [maxAllocSlots, u64Limit] at hsl1 ⊢; omega
+  have hsl2_64 : ∀ o ∈ fl.slotOff, o < u64Limit := fun o ho => by
+    have h := hsl2 o ho; simp only [maxFrameSize, u64Limit] at h ⊢; omega
+  have hsv2_64 : ∀ p ∈ fl.saveOff, p.2 < u64Limit := fun p hp => by
+    have h := hsv2 p hp; simp only [maxFrameSize, u64Limit] at h ⊢; omega
+  have hout64 : fl.outArgs < u64Limit := by simp only [maxAllocSlots, u64Limit] at hout ⊢; omega
+  have hnotSz : ¬ (fl.size > maxFrameSize) := by omega
+  have hnotSlLen : ¬ (fl.slotOff.length > maxAllocSlots) := by omega
+  have hnotSlAny : fl.slotOff.any (· > maxFrameSize) = false := by
+    rw [List.any_eq_false]
+    intro o ho
+    have h := hsl2 o ho
+    simp only [decide_eq_true_eq]
+    omega
+  have hnotSvAny : fl.saveOff.any (fun p => p.2 > maxFrameSize) = false := by
+    rw [List.any_eq_false]
+    intro p hp
+    have h := hsv2 p hp
+    simp only [decide_eq_true_eq]
+    omega
+  have hnotOut : ¬ (fl.outArgs > maxAllocSlots) := by omega
   unfold specFrameLayout at hp
   simp only [List.append_assoc] at hp
   obtain ⟨hpsz, hr1⟩ := HasPrefixAt_append.mp hp
@@ -701,15 +758,18 @@ theorem getFrameLayout_ok {bytes : ByteArray} {pos : Nat} {fl : Xv.Stacking.Fram
   obtain ⟨hpsv, hpout⟩ := HasPrefixAt_append.mp hr2
   unfold getFrameLayout
   simp only [bind, Except.bind]
-  rw [getCompactNat_ok hsz hpsz]; dsimp only
-  rw [getListCompact_ok getCompactNat_ok specCompactNat_length_pos hsl1 hsl2 hpsl]; dsimp only
+  rw [getCompactNat_ok hsz64 hpsz]; dsimp only
+  simp only [hnotSz, ↓reduceIte]
+  rw [getListCompact_ok getCompactNat_ok specCompactNat_length_pos hsl1_64 hsl2_64 hpsl]; dsimp only
+  simp only [hnotSlLen, hnotSlAny, Bool.false_eq_true, ↓reduceIte]
   rw [getListCompact_ok
         (P := fun p : X86.GPR × Nat => p.2 < u64Limit)
         (fun hp2 hpp => getPair_ok (PA := fun _ => True) (fun _ hpr => getGpr_ok hpr)
           getCompactNat_ok trivial hp2 hpp)
-        (specPair_length_pos specGpr_length_pos) hsv1 hsv2 hpsv]; dsimp only
-  rw [getCompactNat_ok hout hpout]; dsimp only
-  simp [specFrameLayout, Nat.add_assoc]
+        (specPair_length_pos specGpr_length_pos) hsv1 hsv2_64 hpsv]; dsimp only
+  simp only [hnotSvAny, Bool.false_eq_true, ↓reduceIte]
+  rw [getCompactNat_ok hout64 hpout]; dsimp only
+  simp [hnotOut, specFrameLayout, Nat.add_assoc]
 
 theorem getFuncRecordBody_ok {bytes : ByteArray} {pos : Nat} {r : FuncCertRecord}
     (hwf : FuncCertRecord.wf r) (hp : HasPrefixAt bytes pos (specFuncRecordBody r)) :
@@ -742,18 +802,20 @@ theorem getFuncRecord_ok {bytes : ByteArray} {pos : Nat} {r : FuncCertRecord}
   have htoNat : (UInt64.ofNat (specFuncRecordBody r).length).toNat = (specFuncRecordBody r).length :=
     uint64_toNat_ofNat_lt hblen
   have hb := hpbody.bounds
-  have hguard : ¬ (pos + 8 + (UInt64.ofNat (specFuncRecordBody r).length).toNat > bytes.size) := by omega
+  have hguard : ¬ (pos + 8 + (specFuncRecordBody r).length > bytes.size) := by omega
+  have hpSlice : HasPrefixAt (bytes.extract (pos + 8) (pos + 8 + (specFuncRecordBody r).length)) 0
+      (specFuncRecordBody r) := HasPrefixAt_extract hpbody
   unfold getFuncRecord
   simp only [bind, Except.bind]
   rw [getU64LE_nat_ok hblen hplen]; dsimp only
-  simp only [hguard, ↓reduceIte]
-  rw [getFuncRecordBody_ok hwf hpbody]; dsimp only
-  simp [specFuncRecord, hlen8, htoNat, Nat.add_assoc]
+  simp only [htoNat, hguard, ↓reduceIte]
+  rw [getFuncRecordBody_ok hwf hpSlice]; dsimp only
+  simp [specFuncRecord, hlen8, Nat.add_assoc]
 
 theorem getBody_ok {bytes : ByteArray} {pos : Nat} {bc : BinaryCert}
     (hwf : bc.wf) (hp : HasPrefixAt bytes pos (specBody bc)) :
     getBody bytes pos = .ok (bc, pos + (specBody bc).length) := by
-  rcases hwf with ⟨hflen, hfuncs, holen, horder, _⟩
+  rcases hwf with ⟨hflen, hfuncs, _, holen, horder, _⟩
   unfold specBody at hp
   simp only [List.append_assoc] at hp
   obtain ⟨hptc, hr1⟩ := HasPrefixAt_append.mp hp
@@ -797,7 +859,8 @@ theorem decode_encode_binaryCert (bc : BinaryCert) (hwf : bc.wf) :
   have hlen8b : (natToLEBytes 8 (fnv1aList (specBody bc)).toNat).length = 8 := natToLEBytes_length 8 _
   simp only [Nat.zero_add, hlen4, hlen8a, hlen8b] at hplen hphash hpbody
   rcases hphdr4 with ⟨hb0, hget0, hb1, hget1, hb2, hget2, hb3, hget3, _⟩
-  have hblen : (specBody bc).length < u64Limit := hwf.2.2.2.2
+  have hblen : (specBody bc).length < u64Limit := hwf.2.2.2.2.2
+  have hcons : funcRecordsConsistent bc.allowRbp bc.ctVerified bc.functions = true := hwf.2.2.1
   have hplenToNat : (UInt64.ofNat (specBody bc).length).toNat = (specBody bc).length :=
     uint64_toNat_ofNat_lt hblen
   have hgetLen : getU64LE (encodeBinaryCert bc) 4 = .ok (UInt64.ofNat (specBody bc).length, 12) :=
@@ -821,7 +884,7 @@ theorem decode_encode_binaryCert (bc : BinaryCert) (hwf : bc.wf) :
   simp only [hnotLt2, hnotLt4, hnotLtHdr, ↓reduceDIte, ↓reduceIte,
     hget0, hget1, hget2, hget3, bne_self_eq_false, Bool.or_self, Bool.false_eq_true,
     bind, Except.bind, hgetLen, hgetHash, hnotLtPay, hnotGtPay, hhashEq, hbodyOk]
-  simp [headerSize, hplenToNat]
+  simp [headerSize, hplenToNat, hcons]
 
 /-- **Constant-time verification metadata preservation**: encoding and decoding
 a well-formed `BinaryCert` preserves `ctVerified`, `targetClass`, and every
@@ -962,5 +1025,90 @@ theorem decodeBinaryCert_bad_checksum (bytes : ByteArray)
             · by_cases hgt : bytes.size > headerSize + payloadLen.toNat
               · simp only [hlt, hgt, ↓reduceIte]; rfl
               · simp only [hlt, hgt, hne, ↓reduceIte]; rfl
+
+/-- Any successfully decoded `BinaryCert` satisfies contiguous `funId` numbering and per-record
+`allowRbp`/`ctVerified` consistency with the header. -/
+theorem decodeBinaryCert_records_consistent {bytes : ByteArray} {bc : BinaryCert}
+    (hok : decodeBinaryCert bytes = .ok bc) :
+    funcRecordsConsistent bc.allowRbp bc.ctVerified bc.functions = true := by
+  unfold decodeBinaryCert at hok
+  by_cases h0 : bytes.size < 2
+  · simp [h0] at hok
+  · simp only [h0, ↓reduceDIte] at hok
+    by_cases hmag : (bytes.data[0]'(by rw [data_size_eq]; omega) != 0xE9 ||
+                     bytes.data[1]'(by rw [data_size_eq]; omega) != 0x09) = true
+    · simp [hmag] at hok
+    · simp only [hmag, Bool.false_eq_true, ↓reduceIte] at hok
+      by_cases h2 : bytes.size < 4
+      · simp [h2] at hok
+      · simp only [h2, ↓reduceDIte] at hok
+        by_cases hver : (bytes.data[2]'(by rw [data_size_eq]; omega) != 0x01 ||
+                         bytes.data[3]'(by rw [data_size_eq]; omega) != 0x00) = true
+        · simp [hver] at hok
+        · simp only [hver, Bool.false_eq_true, ↓reduceIte] at hok
+          by_cases hhdr : bytes.size < headerSize
+          · simp [hhdr] at hok
+          · simp only [hhdr, ↓reduceIte, bind, Except.bind] at hok
+            cases hlen : getU64LE bytes 4 with
+            | error _ => simp [hlen] at hok
+            | ok p1 =>
+              simp only [hlen] at hok
+              cases hhash : getU64LE bytes p1.2 with
+              | error _ => simp [hhash] at hok
+              | ok p2 =>
+                simp only [hhash] at hok
+                by_cases hlt : bytes.size < headerSize + p1.1.toNat
+                · simp [hlt] at hok
+                · simp only [hlt, ↓reduceIte] at hok
+                  by_cases hgt : bytes.size > headerSize + p1.1.toNat
+                  · simp [hgt] at hok
+                  · simp only [hgt, ↓reduceIte] at hok
+                    by_cases hck : (fnv1aRange bytes headerSize p1.1.toNat != p2.1) = true
+                    · simp [hck] at hok
+                    · simp only [hck, Bool.false_eq_true, ↓reduceIte] at hok
+                      cases hbody : getBody bytes p2.2 with
+                      | error _ => simp [hbody] at hok
+                      | ok pb =>
+                        simp only [hbody] at hok
+                        by_cases hend : (pb.2 != headerSize + p1.1.toNat) = true
+                        · simp [hend] at hok
+                        · simp only [hend, Bool.false_eq_true, ↓reduceIte] at hok
+                          by_cases hcons : (!funcRecordsConsistent pb.1.allowRbp pb.1.ctVerified pb.1.functions) = true
+                          · simp [hcons] at hok
+                          · simp only [hcons, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hok
+                            subst hok
+                            simpa using hcons
+
+private theorem extractBackHalfAux_err_of_mismatch :
+    ∀ {recs : List FuncCertRecord} {r : FuncCertRecord},
+      r ∈ recs → (r.alloc.isNone ∨ r.frame.isNone) →
+      (extractBackHalfAux recs).isOk = false
+  | [], _, hr, _ => by cases hr
+  | x :: xs, r, hr, hmis => by
+    unfold extractBackHalfAux
+    simp only [bind, Except.bind]
+    rcases List.mem_cons.mp hr with rfl | hrest
+    · cases hxs : extractBackHalfAux xs with
+      | error _ => rfl
+      | ok p =>
+        cases ha : r.alloc <;> cases hf : r.frame <;> simp [ha, hf, Except.isOk, Except.toBool] at hmis ⊢
+    · have ih := extractBackHalfAux_err_of_mismatch hrest hmis
+      cases hxs : extractBackHalfAux xs with
+      | error _ => rfl
+      | ok p => simp [hxs, Except.isOk, Except.toBool] at ih
+
+/-- `toCertBackHalf` fails closed whenever any function record is missing either `alloc` or `frame`
+(preventing silent `filterMap` index misalignment). -/
+theorem toCertBackHalf_rejects_mismatch (bc : BinaryCert) (base : Recheck.Cert)
+    {r : FuncCertRecord} (hr : r ∈ bc.functions) (hmis : r.alloc.isNone ∨ r.frame.isNone) :
+    (bc.toCertBackHalf base).isOk = false := by
+  unfold BinaryCert.toCertBackHalf
+  split
+  · rfl
+  · simp only [bind, Except.bind]
+    have herr := extractBackHalfAux_err_of_mismatch hr hmis
+    cases h : extractBackHalfAux bc.functions with
+    | error _ => rfl
+    | ok _ => simp [h, Except.isOk, Except.toBool] at herr
 
 end IxCC.Recheck.BinaryCert

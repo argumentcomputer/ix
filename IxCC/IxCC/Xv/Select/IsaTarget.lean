@@ -45,9 +45,12 @@ def allowsTier : IsaTarget → X86.IsaTier → Bool
   | .v3, .base => true
   | .v3, .ssse3 => true
   | .v3, .sse42 => true
+  | .v3, .abm => true
+  | .v3, .bmi1 => true
   | .v3, .bmi2 => true
   | .v3, .adx => true
   | .v3, .aesni => false
+  | .v3, .pclmulqdq => false
   | .v3, .avx2 => false
 
 /-- Whether `t` admits x86 table row `o`. -/

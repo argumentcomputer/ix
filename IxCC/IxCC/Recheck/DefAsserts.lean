@@ -939,24 +939,39 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
   let pushUniqProcs : List Lir.FunId :=
     allPackedWidths.flatMap fun pw =>
       [Cfg.Rc.ArrayNative.opsPushUniqId layout pw, Cfg.Rc.ArrayNative.pushUniqWrapId layout pw]
+  -- Constructor reset/reuse runtime procedures appended after `arrayProcs` (`arrReuseBase layout`):
+  -- `arrIsUniqueProc`, `arrResetWrapper`, `arrResetUWrapper`, `arrReuseWrapper`, `arrReuseUWrapper`
+  -- all perform RC; `arrReuseWrapper` and `arrReuseUWrapper` also allocate/reuse constructor cells.
+  let arrReuseRcProcs : List Lir.FunId :=
+    [Cfg.Rc.ArrayNative.arrIsUniqueProc layout] ++
+    ctorIdxs.flatMap fun i =>
+      [Cfg.Rc.ArrayNative.arrResetWrapper layout i,
+       Cfg.Rc.ArrayNative.arrResetUWrapper layout i,
+       Cfg.Rc.ArrayNative.arrReuseWrapper layout i,
+       Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
+  let arrReuseAllocProcs : List Lir.FunId :=
+    ctorIdxs.flatMap fun i =>
+      [Cfg.Rc.ArrayNative.arrReuseWrapper layout i,
+       Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
   let rcProcs :=
     [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
      drop, ops.incs,
      wf.set, wf.push, wf.pop, wf.extract, wf.copySlice, wf.ofList, wf.toList] ++
-    mutArrWrappers ++ packedCountOps ++ countPackedWrappers ++ setUniqRcWrappers ++ ensureUniqWrappers
+    mutArrWrappers ++ packedCountOps ++ countPackedWrappers ++ setUniqRcWrappers ++
+    ensureUniqWrappers ++ arrReuseRcProcs
   let allocProcs :=
     (ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]) ++
     [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
      wf.ofList, wf.consCell, wf.toList] ++
     mutArrWrappers ++ packedAllocOps ++ packedMutOps ++ mutPackedWrappers ++ ensureUniqWrappers ++
-    pushUniqProcs
+    pushUniqProcs ++ arrReuseAllocProcs
   (rcProcs, allocProcs)
 
 /-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for a plain-RC
 `Recheck.RcReplay.Front`:
-* When `front.fir.hasArrPrim = true`, delegates to `arrayRcProcIds` (all 117
-  `ArrayNative.arrayProcs` `+0..116`, emitting NO `isUniqueProc` or Track A4
-  `reset*`/`reuse*` wrappers).
+* When `front.fir.hasArrPrim = true`, delegates to `arrayRcProcIds` (all
+  `ArrayNative.arrayProcs` `+0..125` plus constructor reuse procedures at
+  `ArrayNative.arrReuseBase layout`).
 * When `front.fir.hasArrPrim = false`, uses the native layout including
   `layout.isUniqueProc` and Track A4 `reset*`/`reuse*` wrappers. -/
 def rcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId × List Lir.FunId :=
@@ -1035,8 +1050,13 @@ def dynRcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId :=
   let layout := front.layout
   let ctorIdxs := List.range layout.ctors.length
   if front.fir.hasArrPrim then
+    let staticReuseProcs : List Lir.FunId :=
+      ctorIdxs.flatMap fun i =>
+        [Cfg.Rc.ArrayNative.arrResetUWrapper layout i,
+         Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
     (arrayRcProcIds layout front.drop).1.filter fun p =>
-      p != layout.decWrapper && p != layout.decProc && p != front.drop
+      p != layout.decWrapper && p != layout.decProc && p != front.drop &&
+      !staticReuseProcs.contains p
   else
     [layout.incWrapper, layout.incProc, layout.isUniqueProc] ++
     ctorIdxs.flatMap fun i => [layout.resetWrapper i, layout.reuseWrapper i]

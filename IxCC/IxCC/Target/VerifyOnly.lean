@@ -50,6 +50,7 @@ inductive ViolationKind where
   | secretType
   | secretKeyEntry
   | unresolvedDecl
+  | duplicateDeclId
   | closureFuelExhausted
   deriving DecidableEq, Repr, Inhabited
 
@@ -58,6 +59,7 @@ def ViolationKind.toString : ViolationKind → String
   | .secretType => "secret_type"
   | .secretKeyEntry => "secret_key_entry"
   | .unresolvedDecl => "unresolved_declaration"
+  | .duplicateDeclId => "duplicate_declaration_id"
   | .closureFuelExhausted => "closure_fuel_exhausted"
 
 /-- Fail-closed diagnostic returned when `admitClosure` rejects a closure. -/
@@ -69,10 +71,33 @@ structure VerifyOnlyError where
   message : String
   deriving DecidableEq, Repr, Inhabited
 
-/-- Recognizes bare or module-qualified `Secret` / `SecretBuf` type names. -/
+private def isTypeIdentChar (c : Char) : Bool :=
+  c.isAlphanum || c == '_' || c == '.' || c == '\''
+
+private def splitTypeTokensAux (cur : List Char) : List Char → List String
+  | [] => if cur.isEmpty then [] else [String.ofList cur.reverse]
+  | c :: rest =>
+      if isTypeIdentChar c then
+        splitTypeTokensAux (c :: cur) rest
+      else if cur.isEmpty then
+        splitTypeTokensAux [] rest
+      else
+        String.ofList cur.reverse :: splitTypeTokensAux [] rest
+
+/-- Split a type expression into identifier/qualified-name tokens across whitespace, parentheses,
+brackets, commas, and punctuation. -/
+def typeNameTokens (tyName : String) : List String :=
+  splitTypeTokensAux [] tyName.toList
+
+private def isSecretAtom (tok : String) : Bool :=
+  tok == "Secret" || tok == "SecretBuf" ||
+  tok.endsWith ".Secret" || tok.endsWith ".SecretBuf"
+
+/-- Recognizes bare, module-qualified, or applied `Secret` / `SecretBuf` type expressions
+(such as `"Secret"`, `"IxCC.SecretBuf"`, `"Secret UInt64"`, `"Array (Secret UInt8)"`, and
+`"IxCC.SecretBuf 32"`). -/
 def isSecretTypeName (tyName : String) : Bool :=
-  tyName == "Secret" || tyName == "SecretBuf" ||
-  tyName.endsWith ".Secret" || tyName.endsWith ".SecretBuf"
+  (typeNameTokens tyName).any isSecretAtom
 
 /-- Declaration metadata inspected during verify-only closure admission. -/
 structure DeclMeta where
@@ -180,11 +205,28 @@ def admitLoop (target : VerifyOnlyTarget) (env : ClosureEnv) :
       | [] => .ok visited'
       | _ :: _ => admitLoop target env k visited' nextFrontier
 
+/-- Scan `decls` for any duplicate `d.id`, returning the first colliding declaration. -/
+def findDuplicateDeclId? (seen : List Nat) : List DeclMeta → Option DeclMeta
+  | [] => none
+  | d :: rest =>
+      if seen.contains d.id then some d
+      else findDuplicateDeclId? (d.id :: seen) rest
+
 /-- Fail-closed admission gate for `VerifyOnlyTarget` (`wasm32` / `wasm64`). -/
 def admitClosure (target : VerifyOnlyTarget) (env : ClosureEnv) (roots : List Nat) :
     Except VerifyOnlyError ClosureCert := do
-  let admittedIds ← admitLoop target env (env.decls.length + 1) [] roots
-  .ok { target, roots, admittedIds }
+  match findDuplicateDeclId? [] env.decls with
+  | some dup =>
+    .error {
+      code := violationErrorCode
+      target
+      offendingDecl := dup.name
+      kind := .duplicateDeclId
+      message := s!"duplicate declaration id #{dup.id} ('{dup.name}') in verify-only environment for {target.toString}"
+    }
+  | none =>
+    let admittedIds ← admitLoop target env (env.decls.length + 1) [] roots
+    .ok { target, roots, admittedIds }
 
 /-! ## Transitive reachability & soundness proofs -/
 
@@ -302,13 +344,20 @@ theorem admitClosure_error_code {target : VerifyOnlyTarget} {env : ClosureEnv}
     (h : admitClosure target env roots = .error e) :
     e.code = violationErrorCode := by
   unfold admitClosure at h
-  cases hloop : admitLoop target env (env.decls.length + 1) [] roots with
-  | error e' =>
-    simp [hloop, bind, Except.bind] at h
+  cases hdup : findDuplicateDeclId? [] env.decls with
+  | some dup =>
+    simp [hdup] at h
     subst h
-    exact admitLoop_error_code hloop
-  | ok ids =>
-    simp [hloop, bind, Except.bind] at h
+    rfl
+  | none =>
+    simp only [hdup, bind, Except.bind] at h
+    cases hloop : admitLoop target env (env.decls.length + 1) [] roots with
+    | error e' =>
+      simp [hloop] at h
+      subst h
+      exact admitLoop_error_code hloop
+    | ok ids =>
+      simp [hloop] at h
 
 /-- Closed-frontier invariant maintained across `expandFrontier`. -/
 private def FrontierInv (env : ClosureEnv) (visited nextFrontier frontier : List Nat) : Prop :=
@@ -446,6 +495,38 @@ private theorem admitLoop_sound {target : VerifyOnlyTarget} {env : ClosureEnv}
                fun x hx => hsubV' x (hsubF x hx),
                hclosed''⟩
 
+private theorem findDuplicateDeclId_none_nodup :
+    ∀ {seen : List Nat} {decls : List DeclMeta},
+      findDuplicateDeclId? seen decls = none →
+      (∀ d ∈ decls, d.id ∉ seen) ∧ (decls.map (·.id)).Nodup
+  | _, [], _ => ⟨fun _ h => (by cases h), List.nodup_nil⟩
+  | seen, d :: rest, h => by
+    unfold findDuplicateDeclId? at h
+    by_cases hmem : seen.contains d.id
+    · simp only [hmem, ↓reduceIte] at h
+      cases h
+    · simp only [hmem, Bool.false_eq_true, ↓reduceIte] at h
+      have hdNotSeen : d.id ∉ seen := fun hm => hmem (List.contains_iff_mem.mpr hm)
+      obtain ⟨hrestSeen, hrestNodup⟩ := findDuplicateDeclId_none_nodup h
+      refine ⟨fun x hx => ?_, List.nodup_cons.mpr ⟨?_, hrestNodup⟩⟩
+      · rcases List.mem_cons.mp hx with rfl | hxr
+        · exact hdNotSeen
+        · exact fun hs => hrestSeen x hxr (List.mem_cons_of_mem d.id hs)
+      · intro hdup
+        rcases List.mem_map.mp hdup with ⟨x, hxr, hxeq⟩
+        exact hrestSeen x hxr (hxeq ▸ List.mem_cons_self)
+
+/-- **Unique declaration IDs**: any environment accepted by `admitClosure` has pairwise distinct
+declaration IDs (preventing clean-entry shadowing of secret declarations). -/
+theorem admitClosure_nodup_ids {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {roots : List Nat} {cert : ClosureCert}
+    (hok : admitClosure target env roots = .ok cert) :
+    (env.decls.map (·.id)).Nodup := by
+  unfold admitClosure at hok
+  cases hdup : findDuplicateDeclId? [] env.decls with
+  | some dup => simp [hdup] at hok
+  | none => exact (findDuplicateDeclId_none_nodup hdup).2
+
 /-- **Verify-only closure soundness**: if `admitClosure` accepts a root set on a
 verify-only target (`wasm32` / `wasm64`), then every transitively reachable
 declaration exists in `env` and has zero verify-only policy violations
@@ -455,30 +536,45 @@ theorem admitClosure_sound {target : VerifyOnlyTarget} {env : ClosureEnv}
     (hok : admitClosure target env roots = .ok cert) :
     ∀ d : Nat, Reachable env roots d → DeclPolicyOk env d := by
   unfold admitClosure at hok
-  cases hloop : admitLoop target env (env.decls.length + 1) [] roots with
-  | error e => simp [hloop, bind, Except.bind] at hok
-  | ok ids =>
-    simp only [hloop, bind, Except.bind, Except.ok.injEq] at hok
-    subst hok
-    have hinv0 : ∀ u ∈ ([] : List Nat), ∃ dm : DeclMeta,
-        env.lookup u = some dm ∧
-        dm.violation? = none ∧
-        ∀ v ∈ dm.callees, v ∈ ([] : List Nat) ∨ v ∈ roots :=
-      fun _ hu => by cases hu
-    obtain ⟨_, hroots, hclosed⟩ := admitLoop_sound hinv0 hloop
-    have hmem : ∀ d : Nat, Reachable env roots d → d ∈ ids := by
+  cases hdup : findDuplicateDeclId? [] env.decls with
+  | some dup => simp [hdup] at hok
+  | none =>
+    simp only [hdup, bind, Except.bind] at hok
+    cases hloop : admitLoop target env (env.decls.length + 1) [] roots with
+    | error e => simp [hloop] at hok
+    | ok ids =>
+      simp only [hloop, Except.ok.injEq] at hok
+      subst hok
+      have hinv0 : ∀ u ∈ ([] : List Nat), ∃ dm : DeclMeta,
+          env.lookup u = some dm ∧
+          dm.violation? = none ∧
+          ∀ v ∈ dm.callees, v ∈ ([] : List Nat) ∨ v ∈ roots :=
+        fun _ hu => by cases hu
+      obtain ⟨_, hroots, hclosed⟩ := admitLoop_sound hinv0 hloop
+      have hmem : ∀ d : Nat, Reachable env roots d → d ∈ ids := by
+        intro d hr
+        induction hr with
+        | root hr => exact hroots _ hr
+        | @step u v dm _ hlook hcallee ih =>
+          obtain ⟨dm', hlook', _, hcal'⟩ := hclosed u ih
+          rw [hlook] at hlook'
+          cases hlook'
+          exact hcal' v hcallee
       intro d hr
-      induction hr with
-      | root hr => exact hroots _ hr
-      | @step u v dm _ hlook hcallee ih =>
-        obtain ⟨dm', hlook', _, hcal'⟩ := hclosed u ih
-        rw [hlook] at hlook'
-        cases hlook'
-        exact hcal' v hcallee
-    intro d hr
-    obtain ⟨dm, hlook, hv, _⟩ := hclosed d (hmem d hr)
-    obtain ⟨hct, hsec, hkey⟩ := (violation_none_iff dm).mp hv
-    exact ⟨dm, hlook, hct, hsec, hkey⟩
+      obtain ⟨dm, hlook, hv, _⟩ := hclosed d (hmem d hr)
+      obtain ⟨hct, hsec, hkey⟩ := (violation_none_iff dm).mp hv
+      exact ⟨dm, hlook, hct, hsec, hkey⟩
+
+/-- **Fail-closed duplicate-ID rejection**: if `env.decls` contains duplicate declaration IDs,
+`admitClosure` rejects the closure with error code `"wasm.verify_only_violation"`. -/
+theorem admitClosure_rejects_duplicate_id {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {roots : List Nat} (hdup : ¬ (env.decls.map (·.id)).Nodup) :
+    ∃ e : VerifyOnlyError,
+      admitClosure target env roots = .error e ∧
+      e.code = violationErrorCode := by
+  cases hres : admitClosure target env roots with
+  | ok cert => exact False.elim (hdup (admitClosure_nodup_ids hres))
+  | error e => exact ⟨e, rfl, admitClosure_error_code hres⟩
 
 /-- **Fail-closed rejection**: if any transitively reachable declaration is
 unresolved or violates the verify-only secret policy, `admitClosure` rejects

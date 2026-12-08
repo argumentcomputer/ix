@@ -133,8 +133,10 @@ theorem flags_merge_pub_forOp {abs : AbsState} {o : Op} {args : List Arg}
             · split at hfl
               · cases hfl
               · split at hfl
-                · exact (Sec.join_eq_pub hfl).2
-                · exact hfl
+                · cases hfl
+                · split at hfl
+                  · exact (Sec.join_eq_pub hfl).2
+                  · exact hfl
           · split at hfl
             · cases hfl
             · exact (Sec.join_eq_pub hfl).2

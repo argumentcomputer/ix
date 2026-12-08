@@ -114,10 +114,10 @@ theorem netShell_syscalls_confined (kind : NetKind) {c : NetCall}
     cases kind with
     | tcpEcho =>
         exact ⟨rfl, .inr ⟨hc, rfl, rfl, ⟨.inet, by simp [allowedNetDomains], by dsimp; decide⟩,
-          ⟨rfl, .inl (by dsimp; decide)⟩⟩⟩
+          ⟨rfl, .inl (by dsimp; decide)⟩, rfl, rfl⟩⟩
     | udpEcho =>
         exact ⟨rfl, .inr ⟨hc, rfl, rfl, ⟨.inet, by simp [allowedNetDomains], by dsimp; decide⟩,
-          ⟨rfl, .inr (by dsimp; decide)⟩⟩⟩
+          ⟨rfl, .inr (by dsimp; decide)⟩, rfl, rfl⟩⟩
   · exact ⟨rfl, .inl ⟨c, hc, hs, rfl⟩⟩
 
 /-! ## Memory Layout with Unmapped 4 KiB Guard Page -/

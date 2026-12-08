@@ -59,6 +59,22 @@ open IxCC.Target.VerifyOnly
 #guard_msgs in
 #print axioms IxCC.Target.VerifyOnly.admitClosure_rejects_violation
 
+/-- info: 'IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Recheck.BinaryCert.decodeBinaryCert_records_consistent
+
+/-- info: 'IxCC.Recheck.BinaryCert.toCertBackHalf_rejects_mismatch' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms IxCC.Recheck.BinaryCert.toCertBackHalf_rejects_mismatch
+
+/-- info: 'IxCC.Target.VerifyOnly.admitClosure_nodup_ids' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Target.VerifyOnly.admitClosure_nodup_ids
+
+/-- info: 'IxCC.Target.VerifyOnly.admitClosure_rejects_duplicate_id' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Target.VerifyOnly.admitClosure_rejects_duplicate_id
+
 /-! ## 2. Fixtures for `E9 09` binary certificates -/
 
 private def sampleAlloc0 : IxCC.Xv.Alloc.Output :=
@@ -110,9 +126,9 @@ private def sampleBinaryCertVerifyOnly : BinaryCert :=
     allowRbp := false
     functions := [
       { funId := 0, alloc := some sampleAlloc0, frame := some sampleFrame0, allowRbp := false, ctVerified := false },
-      { funId := 253, alloc := some sampleAlloc1, frame := none, allowRbp := true, ctVerified := true },
-      { funId := 70000, alloc := none, frame := some sampleFrame1, allowRbp := false, ctVerified := false },
-      { funId := 5000000000, alloc := none, frame := none, allowRbp := false, ctVerified := false }
+      { funId := 1, alloc := some sampleAlloc1, frame := none, allowRbp := false, ctVerified := true },
+      { funId := 2, alloc := none, frame := some sampleFrame1, allowRbp := false, ctVerified := false },
+      { funId := 3, alloc := none, frame := none, allowRbp := false, ctVerified := false }
     ]
     order := [[0, 253], [70000, 5000000000]] }
 
@@ -146,12 +162,16 @@ private def encodedVerifyOnly : ByteArray := encodeBinaryCert sampleBinaryCertVe
   | .error _ => false
 
 -- Back-half slice interop with `Recheck.Cert`
-#guard
-  let projected := sampleBinaryCertNative.toCertBackHalf
-  projected.alloc == sampleRecheckCert.alloc &&
-  projected.frames == sampleRecheckCert.frames &&
-  projected.order == sampleRecheckCert.order &&
-  projected.allowRbp == sampleRecheckCert.allowRbp
+#guard match sampleBinaryCertNative.toCertBackHalf with
+  | .ok projected =>
+      projected.alloc == sampleRecheckCert.alloc &&
+      projected.frames == sampleRecheckCert.frames &&
+      projected.order == sampleRecheckCert.order &&
+      projected.allowRbp == sampleRecheckCert.allowRbp
+  | .error _ => false
+
+-- Mismatched alloc/frame presence fails closed in `toCertBackHalf` (no silent `filterMap` shift)
+#guard sampleBinaryCertVerifyOnly.toCertBackHalf.isOk == false
 
 -- Compact binary size beats JSON `Cert.toText`
 #guard encodedNative.size < sampleRecheckCert.toText.utf8ByteSize
@@ -224,6 +244,61 @@ private def rewrapBody (body : ByteArray) : ByteArray :=
     { functions := [{ funId := 0, alloc := some { numSlots := 4097, blocks := [] },
                       frame := none, allowRbp := false, ctVerified := false }] }
   (decodeBinaryCert (encodeBinaryCert badCert)).isOk == false
+
+-- (14) Excessive `Loc` slot / inArg / outArg indices (>= maxAllocSlots) rejected
+#guard (getLoc (putLoc ByteArray.empty (.slot maxAllocSlots)) 0).isOk == false
+#guard (getLoc (putLoc ByteArray.empty (.inArg maxAllocSlots)) 0).isOk == false
+#guard (getLoc (putLoc ByteArray.empty (.outArg maxAllocSlots)) 0).isOk == false
+
+-- (15) Excessive `FrameLayout` size / offsets / outArgs rejected
+#guard
+  let badFrame : IxCC.Xv.Stacking.FrameLayout :=
+    { size := maxFrameSize + 1, slotOff := [], saveOff := [], outArgs := 0 }
+  (getFrameLayout (putFrameLayout ByteArray.empty badFrame) 0).isOk == false
+#guard
+  let badFrameOff : IxCC.Xv.Stacking.FrameLayout :=
+    { size := 64, slotOff := [maxFrameSize + 1], saveOff := [], outArgs := 0 }
+  (getFrameLayout (putFrameLayout ByteArray.empty badFrameOff) 0).isOk == false
+#guard
+  let badFrameOut : IxCC.Xv.Stacking.FrameLayout :=
+    { size := 64, slotOff := [], saveOff := [], outArgs := maxAllocSlots + 1 }
+  (getFrameLayout (putFrameLayout ByteArray.empty badFrameOut) 0).isOk == false
+
+-- (16) Non-contiguous `funId` rejected by `decodeBinaryCert`
+#guard
+  let badGap : BinaryCert :=
+    { functions := [
+        { funId := 0, alloc := none, frame := none, allowRbp := false, ctVerified := false },
+        { funId := 2, alloc := none, frame := none, allowRbp := false, ctVerified := false }
+      ] }
+  (decodeBinaryCert (encodeBinaryCert badGap)).isOk == false
+
+-- (17) Per-record `allowRbp` mismatch rejected by `decodeBinaryCert`
+#guard
+  let badRbp : BinaryCert :=
+    { allowRbp := false
+      functions := [
+        { funId := 0, alloc := none, frame := none, allowRbp := true, ctVerified := false }
+      ] }
+  (decodeBinaryCert (encodeBinaryCert badRbp)).isOk == false
+
+-- (18) Per-record `ctVerified = false` under header `ctVerified = true` rejected
+#guard
+  let badCt : BinaryCert :=
+    { ctVerified := true
+      functions := [
+        { funId := 0, alloc := none, frame := none, allowRbp := false, ctVerified := false }
+      ] }
+  (decodeBinaryCert (encodeBinaryCert badCt)).isOk == false
+
+-- (19) Sliced record boundary prevents reading past `recLen` into following bytes
+#guard
+  let r : FuncCertRecord :=
+    { funId := 0, alloc := none, frame := none, allowRbp := false, ctVerified := false }
+  let body := putFuncRecordBody ByteArray.empty r
+  -- Claim recLen = 2 (shorter than actual body length 5) with full bytes still trailing
+  let crafted := appendBytes (putNatLE 8 ByteArray.empty 2) body
+  (getFuncRecord crafted 0).isOk == false
 
 /-! ## 5. `VerifyOnlyTarget` (`wasm32` / `wasm64`) fail-closed closure gate -/
 
@@ -313,9 +388,38 @@ private def envCyclicCt : ClosureEnv :=
 -- (H) Pure cyclic verifier graph terminates & admits
 private def envCyclicClean : ClosureEnv :=
   { decls := [
-      { id := 1, name := "Ixon.parseNode", callees := [2] },
-      { id := 2, name := "Ixon.parseList", callees := [1] }
+      { id := 1, name := "Ixon.parseNode", referencedTypes := ["Array UInt64", "Option (ByteArray)"], callees := [2] },
+      { id := 2, name := "Ixon.parseList", referencedTypes := ["Prod Nat Bool"], callees := [1] }
     ] }
 #guard (admitClosure .wasm64 envCyclicClean [1]).isOk == true
+
+-- (I) Applied `Secret` / `SecretBuf` type expressions cannot bypass `isSecretTypeName`
+#guard isSecretTypeName "Secret UInt64" == true
+#guard isSecretTypeName "Array (Secret UInt8)" == true
+#guard isSecretTypeName "IxCC.SecretBuf 32" == true
+#guard isSecretTypeName "Option (Prod UInt64 IxCC.Secret)" == true
+#guard isSecretTypeName "Array UInt64" == false
+#guard isSecretTypeName "SecretKeyMetadata" == false
+
+private def envAppliedSecret : ClosureEnv :=
+  { decls := [
+      { id := 1, name := "Verifier.entry", callees := [2] },
+      { id := 2, name := "Helper.leaky", referencedTypes := ["Array (Secret UInt8)"], callees := [] }
+    ] }
+private def envAppliedSecretBuf : ClosureEnv :=
+  { decls := [
+      { id := 1, name := "Key.buf", referencedTypes := ["IxCC.SecretBuf 32"], callees := [] }
+    ] }
+#guard isVerifyOnlyViolation (admitClosure .wasm32 envAppliedSecret [1]) .secretType
+#guard isVerifyOnlyViolation (admitClosure .wasm64 envAppliedSecretBuf [1]) .secretType
+
+-- (J) Duplicate `d.id` in `ClosureEnv.decls` (clean entry shadowing secret entry) fails closed
+private def envDuplicateId : ClosureEnv :=
+  { decls := [
+      { id := 1, name := "Verifier.cleanDecoy", callees := [] },
+      { id := 1, name := "Crypto.hiddenSecret", isConstantTime := true, usesSecretType := true, callees := [] }
+    ] }
+#guard isVerifyOnlyViolation (admitClosure .wasm32 envDuplicateId [1]) .duplicateDeclId
+#guard isVerifyOnlyViolation (admitClosure .wasm64 envDuplicateId [1]) .duplicateDeclId
 
 end IxCCTests.Recheck.BinaryCertTests

@@ -50,6 +50,9 @@ def u64Limit : Nat := 2 ^ 64
 /-- Maximum permitted stack-slot count in an allocation certificate. -/
 def maxAllocSlots : Nat := 4096
 
+/-- Maximum permitted stack frame size and byte offset in a frame layout (1 MiB). -/
+def maxFrameSize : Nat := 1048576
+
 /-- FNV-1a 64-bit offset basis. -/
 def fnvOffsetBasis : UInt64 := 0xcbf29ce484222325
 
@@ -117,13 +120,44 @@ def BinaryCert.ofCert (c : Recheck.Cert) (targetClass : TargetClass := .native)
     functions := zipFuncRecords 0 c.allowRbp ctVerified c.alloc c.frames
     order := c.order }
 
-/-- Populate the back-half fields of a `Recheck.Cert` from a `BinaryCert`. -/
-def BinaryCert.toCertBackHalf (bc : BinaryCert) (base : Recheck.Cert := {}) : Recheck.Cert :=
-  { base with
-    alloc := bc.functions.filterMap (·.alloc)
-    frames := bc.functions.filterMap (·.frame)
-    order := bc.order
-    allowRbp := bc.allowRbp }
+/-- Verify contiguous `funId` numbering (`0, 1, ..., n - 1`) and consistency of per-record
+`allowRbp` and `ctVerified` flags with the certificate header (`allowRbp` must match; when the
+header claims `ctVerified = true`, every function record must also carry `ctVerified = true`). -/
+def funcRecordsConsistentAux (idx : Nat) (allowRbp ctVerified : Bool) :
+    List FuncCertRecord → Bool
+  | [] => true
+  | r :: rest =>
+      r.funId == idx &&
+      r.allowRbp == allowRbp &&
+      (!ctVerified || r.ctVerified) &&
+      funcRecordsConsistentAux (idx + 1) allowRbp ctVerified rest
+
+def funcRecordsConsistent (allowRbp ctVerified : Bool) (recs : List FuncCertRecord) : Bool :=
+  funcRecordsConsistentAux 0 allowRbp ctVerified recs
+
+def extractBackHalfAux :
+    List FuncCertRecord → Except String (List Xv.Alloc.Output × List Xv.Stacking.FrameLayout)
+  | [] => .ok ([], [])
+  | r :: rest => do
+      let (as, fs) ← extractBackHalfAux rest
+      match r.alloc, r.frame with
+      | some a, some f => .ok (a :: as, f :: fs)
+      | none, none =>
+          .error s!"binary cert: function #{r.funId} missing both alloc and frame certificates"
+      | some _, none =>
+          .error s!"binary cert: function #{r.funId} has alloc certificate without frame layout"
+      | none, some _ =>
+          .error s!"binary cert: function #{r.funId} has frame layout without alloc certificate"
+
+/-- Populate the back-half fields of a `Recheck.Cert` from a `BinaryCert`, failing closed on
+inconsistent record metadata or any function record with mismatched `alloc`/`frame` presence. -/
+def BinaryCert.toCertBackHalf (bc : BinaryCert) (base : Recheck.Cert := {}) :
+    Except String Recheck.Cert := do
+  if !funcRecordsConsistent bc.allowRbp bc.ctVerified bc.functions then
+    .error "binary cert: inconsistent function record metadata"
+  else
+    let (alloc, frames) ← extractBackHalfAux bc.functions
+    .ok { base with alloc, frames, order := bc.order, allowRbp := bc.allowRbp }
 
 /-! ## Low-level byte & integer primitives -/
 
@@ -365,13 +399,16 @@ def getLoc (bytes : ByteArray) (pos : Nat) : Except String (Xv.Loc × Nat) := do
   | none =>
     if tag == 0x10 then
       let (i, pos2) ← getCompactNat bytes pos1
-      .ok (.slot i, pos2)
+      if i ≥ maxAllocSlots then .error "binary cert: slot index exceeds limit"
+      else .ok (.slot i, pos2)
     else if tag == 0x11 then
       let (i, pos2) ← getCompactNat bytes pos1
-      .ok (.inArg i, pos2)
+      if i ≥ maxAllocSlots then .error "binary cert: inArg index exceeds limit"
+      else .ok (.inArg i, pos2)
     else if tag == 0x12 then
       let (i, pos2) ← getCompactNat bytes pos1
-      .ok (.outArg i, pos2)
+      if i ≥ maxAllocSlots then .error "binary cert: outArg index exceeds limit"
+      else .ok (.outArg i, pos2)
     else
       .error "binary cert: invalid location tag"
 
@@ -433,10 +470,24 @@ def putFrameLayout (buf : ByteArray) (fl : Xv.Stacking.FrameLayout) : ByteArray 
 
 def getFrameLayout (bytes : ByteArray) (pos : Nat) : Except String (Xv.Stacking.FrameLayout × Nat) := do
   let (size, pos1) ← getCompactNat bytes pos
-  let (slotOff, pos2) ← getListCompact getCompactNat bytes pos1
-  let (saveOff, pos3) ← getListCompact (getPair getGpr getCompactNat) bytes pos2
-  let (outArgs, pos4) ← getCompactNat bytes pos3
-  .ok ({ size, slotOff, saveOff, outArgs }, pos4)
+  if size > maxFrameSize then
+    .error "binary cert: frame size exceeds limit"
+  else
+    let (slotOff, pos2) ← getListCompact getCompactNat bytes pos1
+    if slotOff.length > maxAllocSlots then
+      .error "binary cert: frame slotOff count exceeds limit"
+    else if slotOff.any (· > maxFrameSize) then
+      .error "binary cert: frame slot offset exceeds limit"
+    else
+      let (saveOff, pos3) ← getListCompact (getPair getGpr getCompactNat) bytes pos2
+      if saveOff.any (fun p => p.2 > maxFrameSize) then
+        .error "binary cert: frame save offset exceeds limit"
+      else
+        let (outArgs, pos4) ← getCompactNat bytes pos3
+        if outArgs > maxAllocSlots then
+          .error "binary cert: frame outArgs exceeds limit"
+        else
+          .ok ({ size, slotOff, saveOff, outArgs }, pos4)
 
 /-! ## Per-function length-prefixed records & full binary certificate stream -/
 
@@ -476,11 +527,12 @@ def getFuncRecord (bytes : ByteArray) (pos : Nat) : Except String (FuncCertRecor
   if pos1 + recLen.toNat > bytes.size then
     .error "binary cert: truncated function record"
   else
-    let (r, pos2) ← getFuncRecordBody bytes pos1
-    if pos2 != pos1 + recLen.toNat then
+    let slice := bytes.extract pos1 (pos1 + recLen.toNat)
+    let (r, pos2) ← getFuncRecordBody slice 0
+    if pos2 != recLen.toNat then
       .error "binary cert: function record length mismatch"
     else
-      .ok (r, pos2)
+      .ok (r, pos1 + recLen.toNat)
 
 def specBody (bc : BinaryCert) : List UInt8 :=
   specTargetClass bc.targetClass ++
@@ -568,6 +620,8 @@ def decodeBinaryCert (bytes : ByteArray) : Except String BinaryCert := do
             let (bc, endPos) ← getBody bytes pos2
             if endPos != headerSize + payloadLen.toNat then
               .error "binary cert: unconsumed bytes inside payload"
+            else if !funcRecordsConsistent bc.allowRbp bc.ctVerified bc.functions then
+              .error "binary cert: inconsistent function record metadata"
             else
               .ok bc
 
@@ -575,9 +629,9 @@ def decodeBinaryCert (bytes : ByteArray) : Except String BinaryCert := do
 
 def Loc.wf : Xv.Loc → Prop
   | .reg _ => True
-  | .slot i => i < u64Limit
-  | .inArg i => i < u64Limit
-  | .outArg i => i < u64Limit
+  | .slot i => i < maxAllocSlots
+  | .inArg i => i < maxAllocSlots
+  | .outArg i => i < maxAllocSlots
 
 def Edit.wf : Xv.Alloc.Edit → Prop
   | .move dst src => Loc.wf dst ∧ Loc.wf src
@@ -598,12 +652,12 @@ def AllocOutput.wf (o : Xv.Alloc.Output) : Prop :=
   (∀ b ∈ o.blocks, BlockOut.wf b)
 
 def FrameLayout.wf (fl : Xv.Stacking.FrameLayout) : Prop :=
-  fl.size < u64Limit ∧
-  fl.slotOff.length < u64Limit ∧
-  (∀ o ∈ fl.slotOff, o < u64Limit) ∧
+  fl.size ≤ maxFrameSize ∧
+  fl.slotOff.length ≤ maxAllocSlots ∧
+  (∀ o ∈ fl.slotOff, o ≤ maxFrameSize) ∧
   fl.saveOff.length < u64Limit ∧
-  (∀ p ∈ fl.saveOff, p.2 < u64Limit) ∧
-  fl.outArgs < u64Limit
+  (∀ p ∈ fl.saveOff, p.2 ≤ maxFrameSize) ∧
+  fl.outArgs ≤ maxAllocSlots
 
 def FuncCertRecord.wf (r : FuncCertRecord) : Prop :=
   r.funId < u64Limit ∧
@@ -611,11 +665,12 @@ def FuncCertRecord.wf (r : FuncCertRecord) : Prop :=
   (∀ fl, r.frame = some fl → FrameLayout.wf fl) ∧
   (specFuncRecordBody r).length < u64Limit
 
-/-- All wire integers, slot counts, and byte lengths lie within the `UInt64`
-and `maxAllocSlots` wire limits. -/
+/-- All wire integers, slot counts, frame bounds, record metadata consistency, and byte lengths
+lie within the `UInt64`, `maxAllocSlots`, and `maxFrameSize` wire limits. -/
 def BinaryCert.wf (bc : BinaryCert) : Prop :=
   bc.functions.length < u64Limit ∧
   (∀ r ∈ bc.functions, r.wf) ∧
+  funcRecordsConsistent bc.allowRbp bc.ctVerified bc.functions = true ∧
   bc.order.length < u64Limit ∧
   (∀ g ∈ bc.order, g.length < u64Limit ∧ ∀ x ∈ g, x < u64Limit) ∧
   (specBody bc).length < u64Limit

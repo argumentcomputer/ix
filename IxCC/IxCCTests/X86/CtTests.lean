@@ -857,6 +857,55 @@ private def testBadAliasingPointerRetOverwrite : Bool :=
 
 #guard testBadAliasingPointerRetOverwrite == true
 
+/-- Neg 14: Narrow (`w8`/`w16`) shifts (`shl`/`shr`/`sar`) with masked count `≥ o.w.bits`
+or variable `cl` leave `CF` architecturally undefined on x86-64 hardware, so branching on
+`CF` (`jb` / `.unsignedLt`) MUST be rejected even on public operands! -/
+private def testBadNarrowOverWidthShiftCf : Bool :=
+  let pubPol := secretGprs []
+  let textShl8 := encodeRawRows [
+    ({ mn := .shl, w := .w8, form := .MI }, [.reg .rax, .imm 8]),
+    opJcc1 .unsignedLt,
+    opRet,
+    opRet
+  ]
+  let okShl8 := match ctVerifyBytes textShl8 textBase 0 pubPol with
+    | .error v => v.kind == .secretBranch .unsignedLt
+    | .ok _ => false
+  let textShr16 := encodeRawRows [
+    ({ mn := .shr, w := .w16, form := .MI }, [.reg .rax, .imm 16]),
+    opJcc1 .unsignedLt,
+    opRet,
+    opRet
+  ]
+  let okShr16 := match ctVerifyBytes textShr16 textBase 0 pubPol with
+    | .error v => v.kind == .secretBranch .unsignedLt
+    | .ok _ => false
+  let textSar9 := encodeRawRows [
+    ({ mn := .sar, w := .w8, form := .MI }, [.reg .rax, .imm 9]),
+    opJcc1 .unsignedLt,
+    opRet,
+    opRet
+  ]
+  let okSar9 := match ctVerifyBytes textSar9 textBase 0 pubPol with
+    | .error v => v.kind == .secretBranch .unsignedLt
+    | .ok _ => false
+  let textVarShl8 := encodeRawRows [
+    ({ mn := .shl, w := .w8, form := .MC }, [.reg .rax]),
+    opJcc1 .unsignedLt,
+    opRet,
+    opRet
+  ]
+  let okVarShl8 := match ctVerifyBytes textVarShl8 textBase 0 pubPol with
+    | .error v => v.kind == .secretBranch .unsignedLt
+    | .ok _ => false
+  okShl8 && okShr16 && okSar9 && okVarShl8 &&
+    !ctCheck textShl8 textBase 0 pubPol &&
+    !ctCheck textShr16 textBase 0 pubPol &&
+    !ctCheck textSar9 textBase 0 pubPol &&
+    !ctCheck textVarShl8 textBase 0 pubPol
+
+#guard testBadNarrowOverWidthShiftCf == true
+
 /-- Executable runner summarizing all positive and negative constant-time tests. -/
 def main : IO Unit := do
   let checks : List (String × Bool) := [
@@ -878,11 +927,12 @@ def main : IO Unit := do
     ("neg/p0-1-imul-undef-flag", testBadImulUndefFlag),
     ("neg/p0-2-bsr-zero-dst-and-flags", testBadBsrHardwareBypass),
     ("neg/p0-3-shift-rotate-flag-bypass", testBadShiftRotateFlagBypass),
-    ("neg/p0-4-aliasing-ptr-ret-overwrite", testBadAliasingPointerRetOverwrite)
+    ("neg/p0-4-aliasing-ptr-ret-overwrite", testBadAliasingPointerRetOverwrite),
+    ("neg/p1-7a-narrow-overwidth-shift-cf", testBadNarrowOverWidthShiftCf)
   ]
   for (name, ok) in checks do
     if !ok then
       throw (IO.userError s!"CtTests failed: {name}")
-  IO.println s!"CtTests ok: {checks.length}/{checks.length} constant-time checks passed (6 positive crypto/SIMD/cmov/loop kernels + 13 adversarial leak/hardware-bypass rejections)"
+  IO.println s!"CtTests ok: {checks.length}/{checks.length} constant-time checks passed (6 positive crypto/SIMD/cmov/loop kernels + 14 adversarial leak/hardware-bypass rejections)"
 
 end IxCCTests.X86.CtTests
