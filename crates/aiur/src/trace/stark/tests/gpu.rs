@@ -38,6 +38,10 @@ fn device_circuits(plans: &DevicePlans) -> Vec<usize> {
 /// padding rows the device zeroes, is compared before any field conversion.
 const GARBAGE: u64 = 0xdead_beef_dead_beef;
 
+/// Serializes GPU tests that read or mutate the process-global
+/// `reserved_device_bytes(0)` counter during sharded prefetching.
+static RESERVED_BYTES_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn device_tiles_match_host_words_across_pooled_tiles() {
   let (program, artifact) = grouped();
@@ -835,6 +839,9 @@ fn record_model_matches_record_bytes() {
 #[test]
 fn shard_images_match_host_words_and_proofs() {
   use multi_stark::batch::Retention;
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
   let mixed = mixed_memory();
   let mixed = (mixed.0, activate(mixed.1));
   for ((mut program, artifact), entry, args) in [
@@ -1122,6 +1129,9 @@ fn arena_reads_without_device_data_stay_on_the_host() {
 #[test]
 fn prefetch_reserves_the_next_shard_image() {
   use multi_stark::{batch::Retention, cuda::reserved_device_bytes};
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
   let (mut program, artifact) = depth::depth_fixture();
   program.record_refs(|_| true, &crate::trace::lookup_aliases(&artifact));
   let plan = TracePlan::new(&program, artifact).unwrap();
@@ -1198,6 +1208,9 @@ fn prefetch_reserves_the_next_shard_image() {
 fn active_shard_images_match_host_words_and_proofs() {
   use crate::execute::ShardedMode;
   use multi_stark::{batch::Retention, cuda::reserved_device_bytes};
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
   let mixed = mixed_memory();
   let mixed = (mixed.0, activate(mixed.1));
   for ((program, artifact), entry, args) in [
@@ -1329,6 +1342,9 @@ fn active_shard_images_match_host_words_and_proofs() {
 fn plan_population_prefers_sharded_before_evicting() {
   use crate::execute::ShardedMode;
   use multi_stark::batch::Retention;
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
   let (program, artifact) = depth::depth_fixture();
   let plan = TracePlan::new(&program, artifact).unwrap();
   let mut backend =
@@ -1407,8 +1423,12 @@ fn plan_population_prefers_sharded_before_evicting() {
 /// resident image intact.
 #[test]
 fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
+  use super::super::gpu::DeviceTrace;
   use crate::execute::ShardedMode;
-  use multi_stark::cuda::reserved_device_bytes;
+  use multi_stark::{cuda::reserved_device_bytes, witness::TraceGenerator};
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
   let (mut program, artifact) = depth::depth_fixture();
   program.record_refs(|_| true, &crate::trace::lookup_aliases(&artifact));
   let plan = TracePlan::new(&program, artifact).unwrap();
@@ -1440,6 +1460,22 @@ fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
     );
     std::thread::sleep(std::time::Duration::from_millis(5));
   }
+  let probe_ci = device_circuits(&plans)
+    .into_iter()
+    .find(|&ci| layout.shards[0].circuits[ci].height > 0)
+    .expect("shard 0 has an active device circuit");
+  let probe_trace = DeviceTrace {
+    record: std::sync::Arc::clone(&device),
+    circuit: probe_ci,
+    base: layout.shards[0].circuits[probe_ci].first,
+    height: layout.shards[0].circuits[probe_ci].height,
+    real_rows: layout.shards[0].circuits[probe_ci].rows,
+    rows: Some(std::sync::Arc::clone(&rows1)),
+  };
+  assert!(
+    probe_trace.device_state_resident(),
+    "prefetched state.next must report device_state_resident() == true"
+  );
 
   // Prefetching shard 1 before shard 0 is consumed must NOT overwrite shard 0
   // and must release its reservation cleanly when returning early.
@@ -1505,6 +1541,58 @@ fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
   // Second `release` (with `state.next` empty) releases the resident image.
   device.release(0);
   assert!(!device.is_resident());
+  assert!(
+    !probe_trace.device_state_resident(),
+    "released device record must report device_state_resident() == false"
+  );
+}
+
+/// Host-only metadata and witness channels with a two-field key shape
+/// (`ixvm.params.{key,span,tagkey}`, `ixcc.guess.*`, `stark.io.info`,
+/// `kzg.io.div`) must never be classified as device arena reads.
+#[test]
+fn host_only_two_field_hints_are_not_classified_as_arena_reads() {
+  use super::{step, v, writes};
+  let pair = json!({"kind":"tuple","items":[f(),f()]});
+  for channel in [
+    "ixvm.params.key",
+    "ixvm.params.span",
+    "ixvm.params.tagkey",
+    "ixcc.guess.split",
+    "stark.io.info",
+    "kzg.io.div",
+  ] {
+    let program: Program = serde_json::from_value(json!({
+      "version":1,"modulus":Val::ORDER_U64,"enums":[],"maps":[],"tables":[],
+      "functions":[{"name":"root","params":[f(),f()],"result":f(),"registers":3,"code":[
+        {"op":"hint","channel":channel,"type":f(),"key_type":pair,"key":[0,1],"dest":[2]},
+        {"op":"ret","value":[2]}]}],
+      "entries":[{"name":"root","function":0,"inputs":[f(),f()],"output":f()}]
+    }))
+    .unwrap();
+    let artifact = activate(raw_artifact(json!({
+      "version":1,"modulus":Val::ORDER_U64,
+      "functions":[{"name":"root","chip":"root","witnesses":3,"inputs":[0,1],"output":[2],
+        "steps":[step(json!({"op":"hint","channel":channel,"instruction":0,
+          "type":f(),"key_type":pair,"key":[v(0),v(1)],"dest":[2]}))],
+        "writes":writes(3)}],
+      "chips":[{"name":"root","width":3,"inputs":[0,1],"output":[v(2)],
+        "constraints":[],"sends":[],"memory":[]}]
+    })));
+    let checked = program.check().unwrap();
+    let plan = TracePlan::new(&checked, artifact).unwrap();
+    let backend =
+      Backend::build_with_lookup_policy(&plan, parameters(), true, None, true)
+        .unwrap();
+    let plans = DevicePlans::new(&backend);
+    let root = backend.names.iter().position(|n| n == "root").unwrap();
+    assert!(
+      !plans.circuits[root],
+      "{channel} must not be encoded as a device arena read"
+    );
+    let (causes, reason) = plans.host_cause(&backend, root);
+    assert_eq!(causes, [HostCause::UnsupportedHint], "{channel}: {reason}");
+  }
 }
 
 /// `prefetch_peak_has_headroom` rejects tight VRAM plans (such as ~1 GiB free
