@@ -302,7 +302,7 @@ def function [Field F] [DecidableEq F] (program : Program F) (config : Config)
     if validateInputs then
       for value in inputs do validateValue program.enums 0 (value.map Polynomial.var)
     let locals := (fn.params.map Prod.fst).zip (inputs.map (WireValue.map Polynomial.var))
-    let _ ← lower program fn.name locals 0 fn.body (some output)
+    let _ ← lower program fn.name locals 0 (Optimized.SimplifyExpr.simplify program.enums fn.body) (some output)
     return (inputs, output)
   let ((inputs, output), state) ← build.run { core := { config, scopes := #[⟨.const 1, []⟩] } }
   let c := state.core
@@ -502,7 +502,7 @@ def functionFast [Field F] [DecidableEq F] (ctx : Optimized.Compiler.Ctx F) (con
     if validateInputs then
       for value in inputs do validateValue ctx.program.enums 0 (value.map Polynomial.var)
     let locals := (fn.params.map Prod.fst).zip (inputs.map (WireValue.map Polynomial.var))
-    let _ ← lowerFast ctx fn.name locals 0 fn.body (some output)
+    let _ ← lowerFast ctx fn.name locals 0 (Optimized.SimplifyExpr.simplifyFast ctx.enumMap fn.body) (some output)
     return (inputs, output)
   let ((inputs, output), state) ← build.run { core := { config, scopes := #[⟨.const 1, []⟩] } }
   let c := state.core

@@ -2052,9 +2052,25 @@ theorem checked_padding_logup_sum_zero {sources : List (Circuit.Chip F)}
     (valid : Circuit.Satisfies checked.layout.constraints a)
     (off : checked.layout.activation.denote a = 0) :
     ungroupedLogUpSum (checked.layout.sends.map (evalGroupingLookup embed β γ a)) = 0 := by
-  have hsame := checked.padding_sound a valid off
-  have h := (samePackets_logup_sum_eq embed β γ hsame).2
-  simpa [ungroupedLogUpSum] using h
+  have hzero := checked.padding_sound a valid off
+  have hall : ∀ l ∈ checked.layout.sends.map (evalGroupingLookup embed β γ a), l.1 = 0 := by
+    intro l hl
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hl
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hs
+    have hsi := hzero i
+    simp only [Grouping.Layout.slot, List.getElem?_eq_getElem hi, Option.getD_some] at hsi
+    simp [evalGroupingLookup, hsi]
+  have hgo : ∀ ls : List (K × K), (∀ l ∈ ls, l.1 = 0) → ungroupedLogUpSum ls = 0 := by
+    intro ls
+    induction ls with
+    | nil => intro _; rfl
+    | cons x xs ih =>
+        intro h
+        have hx : x.1 = 0 := h x List.mem_cons_self
+        have htail := ih (fun y hy => h y (List.mem_cons_of_mem _ hy))
+        simp only [ungroupedLogUpSum, List.map_cons, List.sum_cons, hx, zero_mul, zero_add] at htail ⊢
+        exact htail
+  exact hgo _ hall
 
 end GroupingPacketLogUp
 

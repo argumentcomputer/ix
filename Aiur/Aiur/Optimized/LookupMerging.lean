@@ -79,6 +79,50 @@ def merge (ctx : Context F) (calls : ctx.CallsBounded) (cells : ctx.CellsBounded
   inputTypes := rfl
   outputType := rfl
 
+def mergedChipMin (minSize : Nat) (ctx : Context F) (calls : ctx.CallsBounded)
+    (cells : ctx.CellsBounded) : Circuit.Chip F :=
+  { emitChip ctx.logical ctx.layout with
+    sends := (mergeCallsMin minSize (ctx.calls calls)).map CallSlot.emit
+    memory := (mergeMemoryMin minSize (ctx.cells cells)).map Payload.emitMemory }
+
+theorem mergedChipMin_valid (minSize : Nat) (ctx : Context F) (calls : ctx.CallsBounded)
+    (cells : ctx.CellsBounded) (rom : WireROM F) (a : Witness → F) :
+    (mergedChipMin minSize ctx calls cells).ValidAssignment rom a ↔
+      (emitChip ctx.logical ctx.layout).ValidAssignment rom a := by
+  unfold Circuit.Chip.ValidAssignment
+  apply and_congr_right
+  intro valid
+  change ctx.Valid a at valid
+  simp only [mergedChipMin, List.forall_mem_map]
+  change memoryValid rom a (mergeMemoryMin minSize (ctx.cells cells)) ↔ _
+  rw [mergeMemoryMin_valid minSize _ valid]
+  rw [← ctx.cells_emit cells]
+  simp only [memoryValid, List.forall_mem_map]
+
+theorem mergedChipMin_claims (minSize : Nat) (ctx : Context F) (calls : ctx.CallsBounded)
+    (cells : ctx.CellsBounded) {a : Witness → F} (valid : ctx.Valid a) :
+    (mergedChipMin minSize ctx calls cells).requirements a =
+      (emitChip ctx.logical ctx.layout).requirements a := by
+  unfold Circuit.Chip.requirements
+  change (List.map CallSlot.emit (mergeCallsMin minSize (ctx.calls calls))).filterMap _ = _
+  rw [emitCalls_claims, mergeCallsMin_claims minSize _ valid]
+  rw [← ctx.calls_emit calls, emitCalls_claims]
+
+def mergeMin (minSize : Nat) (ctx : Context F) (calls : ctx.CallsBounded)
+    (cells : ctx.CellsBounded) : Propagation.Checked (emitChip ctx.logical ctx.layout) where
+  chip := mergedChipMin minSize ctx calls cells
+  equivalent := by
+    constructor
+    · intro rom a valid
+      exact ⟨a, (mergedChipMin_valid minSize ctx calls cells rom a).mpr valid, rfl,
+        mergedChipMin_claims minSize ctx calls cells valid.1⟩
+    · intro rom a valid
+      have original := (mergedChipMin_valid minSize ctx calls cells rom a).mp valid
+      exact ⟨a, original, rfl, (mergedChipMin_claims minSize ctx calls cells original.1).symm⟩
+  name_eq := rfl
+  inputTypes := rfl
+  outputType := rfl
+
 set_option synthInstance.maxSize 4096 in
 private def decidableAllBoolean (logical : ScopedChip F) :
     Decidable (∀ scope ∈ List.range logical.scopes.size,
@@ -273,11 +317,33 @@ def runWithControl (config : Config) (logical : ScopedChip F) (layout : ColumnLa
                   origOut.chip.maxLookupGuardDegree ≤ 1 then
                 pick best0 origOut (if config.propagateValues then origFacts.length else 0)
               else best0
+          let mergedGe3 := mergeMin 3 ctx calls cells
+          let best2a :=
+            if mergedGe3.chip.stats.maxLookupDegree ≤ 2 &&
+                mergedGe3.chip.maxLookupGuardDegree ≤ 1 then
+              pick best1 mergedGe3 0
+            else best1
+          let mergedGe3Facts := outputFacts ctx mergedGe3.chip rfl
+          let best2b :=
+            if mergedGe3Facts.isEmpty then best2a
+            else
+              let outputs := replaceOutputs mergedGe3.chip mergedGe3Facts
+              if outputs.chip.stats.maxConstraintDegree ≤ config.maxDegree &&
+                  outputs.chip.stats.maxLookupDegree ≤ 2 &&
+                  outputs.chip.maxLookupGuardDegree ≤ 1 then
+                let combined : Propagation.Checked original := {
+                  chip := outputs.chip
+                  equivalent := mergedGe3.equivalent.trans outputs.equivalent
+                  name_eq := outputs.name_eq.trans mergedGe3.name_eq
+                  inputTypes := outputs.inputTypes.trans mergedGe3.inputTypes
+                  outputType := outputs.outputType.trans mergedGe3.outputType }
+                pick best2a combined (if config.propagateValues then mergedGe3Facts.length else 0)
+              else best2a
           let merged := merge ctx calls cells
           let best2 :=
             if merged.chip.stats.maxLookupDegree ≤ 2 && merged.chip.maxLookupGuardDegree ≤ 1 then
-              pick best1 merged 0
-            else best1
+              pick best2b merged 0
+            else best2b
           let mergedFacts := outputFacts ctx merged.chip rfl
           let best3 :=
             if mergedFacts.isEmpty then best2

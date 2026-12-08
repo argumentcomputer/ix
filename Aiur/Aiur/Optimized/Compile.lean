@@ -1,4 +1,5 @@
 import Aiur.Optimized.ConstantDivision
+import Aiur.Optimized.SimplifyExpr
 import Aiur.LayoutComposition
 import Aiur.TypecheckFacts
 import Std.Data.HashMap.Lemmas
@@ -363,7 +364,7 @@ def function [Field F] [DecidableEq F] (program : Program F) (config : Config)
     -- Only entry arguments and fresh hints cross the canonical-value boundary.
     validateParameters program.enums validateInputs inputs
     let locals := (fn.params.map Prod.fst).zip (inputs.map (WireValue.map Polynomial.var))
-    let _ ← lower program fn.name locals 0 fn.body (some output)
+    let _ ← lower program fn.name locals 0 (SimplifyExpr.simplify program.enums fn.body) (some output)
     return (inputs, output)
   let ((inputs, output), state) ← build.run { config, scopes := #[⟨.const 1, []⟩] }
   return ⟨fn.name, inputs, output, state.roles, state.aliases, state.scopes,
@@ -2471,7 +2472,7 @@ def functionFast [Field F] [DecidableEq F] (ctx : Ctx F) (config : Config)
     let output ← freshValueCtx ctx .output fn.result
     validateParameters ctx.program.enums validateInputs inputs
     let locals := (fn.params.map Prod.fst).zip (inputs.map (WireValue.map Polynomial.var))
-    let _ ← lowerFast ctx fn.name locals 0 fn.body (some output)
+    let _ ← lowerFast ctx fn.name locals 0 (SimplifyExpr.simplifyFast ctx.enumMap fn.body) (some output)
     return (inputs, output)
   let ((inputs, output), state) ← build.run { config, scopes := #[⟨.const 1, []⟩] }
   return ⟨fn.name, inputs, output, state.roles, state.aliases, state.scopes,
@@ -2530,12 +2531,16 @@ theorem functionFast_eq [Field F] [DecidableEq F] {program : Program F}
   apply stateT_bind_congr rfl
   intro _ s3 _
   have hlocTy := zip_params_types (F := F) hinTy
+  have hsimpEq : SimplifyExpr.simplifyFast (Ctx.ofProgram program).enumMap fn.body =
+      SimplifyExpr.simplify program.enums fn.body :=
+    SimplifyExpr.simplifyFast_eq (buildEnumMap_getElem? program.enums) fn.body
   have hbody' : inferType program fn.name
       (((fn.params.map Prod.fst).zip (inputs.map (WireValue.map (Polynomial.var (F := F))))).map
-        fun (n, v) => (n, v.type)) fn.body = .ok fn.result := by
-    rw [hlocTy]; exact hbody
+        fun (n, v) => (n, v.type)) (SimplifyExpr.simplify program.enums fn.body) = .ok fn.result := by
+    rw [hlocTy]; exact SimplifyExpr.simplify_inferType hbody
+  rw [hsimpEq]
   exact stateT_bind_congr
-    (lowerFast_eq hdecls fn.name _ 0 fn.body (some output) hbody'
+    (lowerFast_eq hdecls fn.name _ 0 (SimplifyExpr.simplify program.enums fn.body) (some output) hbody'
       (by intro t ht; cases ht; exact houtTy) s3).1
     fun _ _ _ => rfl
 

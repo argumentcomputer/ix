@@ -1067,9 +1067,7 @@ theorem checkChipEnables_group_unit_weight {id : String → Except String Nat}
     rw [← hslotEq]
     rcases hactBool with hoff | hon
     · left
-      have hp := (p.checked.padding_sound w hvalid hoff).2.2 si
-      simp only [Grouping.bucketOf] at hp
-      exact hp.1
+      exact p.checked.padding_sound w hvalid hoff si
     · obtain ⟨m, hm, hsel, _⟩ := g.select p.checked.certificate.shapes w hvalid hon
       obtain ⟨_, provided, required, hmsgs, hsame⟩ :=
         Aiur.Tiling.Grouped.packet_active p.checked m hm w hvalid hon hsel
@@ -1146,9 +1144,8 @@ theorem checkChipEnables_group_unit_weight {id : String → Except String Nat}
         simp only [Aiur.Tiling.Grouped.groupPairs, List.getD_cons_succ]
         rw [Aiur.Tiling.Grouped.getD_map_default _ _ ⟨.const 0, []⟩ i
           (by simp [Scalar.Circuit.ArithExpr.denote])]
-        have hp := (p.checked.padding_sound w hvalid hoff).2.2 i
-        simp only [Grouping.bucketOf] at hp
-        simpa [Grouping.Layout.slot, Scalar.Circuit.ArithExpr.denote] using hp.1
+        simpa [Grouping.Layout.slot, Scalar.Circuit.ArithExpr.denote] using
+          p.checked.padding_sound w hvalid hoff i
   · intro l hl
     have hl' := hperm.subset hl
     unfold lowerGroupLayout at hl'

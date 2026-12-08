@@ -59,7 +59,9 @@ theorem ArtifactValid.structural_sound {program : Program F} {entries : List Str
       have logicalArguments : DecodesValues program.enums (logical.conclusion assignment).args args := by
         simpa only [conclusion, Circuit.RuleInstance.conclusion] using arguments
       obtain ⟨result, decoded, evaluated, resultTrusted⟩ :=
-        Compiler.function_sound declarations hvalid.tags lowered romValid (sourceCalls := calls)
+        Compiler.function_sound declarations hvalid.tags lowered
+          (typecheck_function hvalid.typechecked (List.mem_of_find?_eq_some found))
+          romValid (sourceCalls := calls)
           (Depth.Structural.guard program.enums (rom.decode program.enums) calls args
             (Depth.Structural.calls function)) logicalValid (by
             intro premise member values argumentDecode trusted allowed

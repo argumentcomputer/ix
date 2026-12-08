@@ -160,30 +160,44 @@ def plan (source : System F) (calls : String → Option (List (String × Path)))
 
 variable [Field F] [DecidableEq F]
 
-private structure SlotOrigin where
+private structure SlotOrigin (F : Type) where
   channel : String
   result : WireValue Witness
   argShapes : List (Ty × Nat)
+  guard : Polynomial F
+  wires : List (WireValue (Polynomial F))
+  weighted : Bool
   calls : List (Nat × Path)
 
-private def SlotOrigin.compatible (left right : SlotOrigin) : Bool :=
+private def SlotOrigin.compatible (left right : SlotOrigin F) : Bool :=
   left.channel == right.channel && left.result == right.result &&
     left.argShapes == right.argShapes
 
-private def SlotOrigin.exclusive (left right : SlotOrigin) : Bool :=
+private def SlotOrigin.exclusive (left right : SlotOrigin F) : Bool :=
   left.calls.all fun (_, p) => right.calls.all fun (_, q) => Path.exclusive p q
 
-private def insertSlotOrigin (right : SlotOrigin) : List SlotOrigin → List SlotOrigin
+private def SlotOrigin.maxArgDeg (s : SlotOrigin F) : Nat :=
+  s.wires.foldl (fun acc w => w.words.foldl (fun d p => max d p.degree) acc) 0
+
+private def insertSlotOrigin (right : SlotOrigin F) :
+    List (SlotOrigin F) → List (SlotOrigin F)
   | [] => [right]
   | left :: rest =>
       if left.compatible right && left.exclusive right &&
           rest.all (fun other => right.exclusive other) then
-        { left with calls := left.calls ++ right.calls } :: rest
+        let lf := if left.weighted then .const 1 else left.guard
+        let rf := if right.weighted then .const 1 else right.guard
+        { left with
+          guard := .add left.guard right.guard
+          wires := LookupMerging.wiresZip (LookupMerging.mix lf rf) left.wires right.wires
+          weighted := true
+          calls := left.calls ++ right.calls } :: rest
       else
         left :: insertSlotOrigin right rest
 
 /-- Per-physical-send logical call origins, mirroring `LookupMerging.mergeCalls`
-and fail-closed against `chip.sends` length and physical channels. -/
+and `LookupMerging.mergeCallsMin 3`, fail-closed against `chip.sends` length
+and physical channels. -/
 def logicalSlotCalls {artifact : Artifact F} (physical : Physical.Prepared artifact)
     (name : String) : Option (List (List (Nat × Path))) := do
   let chip ← physical.system.findChip? name
@@ -196,16 +210,27 @@ def logicalSlotCalls {artifact : Artifact F} (physical : Physical.Prepared artif
       return logicalList.zipIdx.map fun (c, idx) => [(idx, pathOf c.scope)]
     else none
   else
-    let initial : List SlotOrigin := logicalList.zipIdx.map fun (c, idx) =>
+    let initial : List (SlotOrigin F) := logicalList.zipIdx.map fun (c, idx) =>
       { channel := c.channel
         result := c.result.map layout.layout.column
         argShapes := c.args.map fun w => (w.type, w.words.length)
+        guard := layout.layout.expression (layout.logical.activation c.scope)
+        wires := c.args.map (WireValue.map layout.layout.expression)
+        weighted := false
         calls := [(idx, pathOf c.scope)] }
     let merged := initial.foldl (fun acc s => insertSlotOrigin s acc) []
     if merged.length == chip.sends.length &&
         merged.map (fun s => physical.representative s.channel) == chipChannels then
       return merged.map (·.calls)
-    else none
+    else
+      -- Also mirror `LookupMerging.mergeCallsMin 3` (`CallGroup.select 3`: keep `≥ 3`-way or `maxArgDeg ≤ 1`).
+      let mergedGe3 := merged.flatMap fun s =>
+        if s.calls.length ≥ 3 || s.maxArgDeg ≤ 1 then [s]
+        else s.calls.map fun c => { s with calls := [c] }
+      if mergedGe3.length == chip.sends.length &&
+          mergedGe3.map (fun s => physical.representative s.channel) == chipChannels then
+        return mergedGe3.map (·.calls)
+      else none
 
 /-- Logical calls of each physical chip from the optimized layouts, with
 channels renamed to their physical representatives. -/

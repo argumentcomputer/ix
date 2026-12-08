@@ -405,6 +405,10 @@ fn no_poison_ret(t: Field, x: Field) -> Field {
   f
 }
 fn branchless(x: Field) -> Field { let a = square(x); let b = square(x + 1); a + b }
+fn mixed_ge3(t: Field, u: Field, x: Field) -> Field {
+  let () = match u { 0 => observe(x), _ => observe(x + 1) };
+  match t { 0 => square(x), 1 => square(x + 1), _ => square(x + 2) }
+}
 "
 
 private def checkLookupMerging : IO Unit := do
@@ -442,6 +446,9 @@ private def checkLookupMerging : IO Unit := do
     ensure "disabled merge pass emitted quadratic payload" (item.stats.maxLookupDegree ≤ 1)
   let branchless ← get <| chip compiled "branchless"
   ensure "branchless repeated calls merged" (branchless.sends.length == 2)
+  let mixedGe3 ← get <| chip compiled "mixed_ge3"
+  ensure "mixed_ge3 failed to compact 3-way exclusive calls"
+    (mixedGe3.sends.length ≤ 3 && mixedGe3.stats.maxLookupDegree ≤ 2)
   for t in ([0, 1, 2] : List K) do
     for x in ([0, 1, 2] : List K) do
       let value := if t == 0 then x else if t == 1 then x + 1 else x + 2
@@ -482,6 +489,7 @@ private def checkLookupMerging : IO Unit := do
         checkCase program compiled "inactive" arguments (.field (if t == 0 then 0 else square)) true
         let both := (if t == 0 then x * x else 0) + (if u == 0 then (x + 1) * (x + 1) else 0)
         checkCase program compiled "independent" arguments (.field both) true
+        checkCase program compiled "mixed_ge3" arguments (.field (value * value)) true
   -- Missing selector equations cannot authorize quadratic sharing or a return cover.
   let some layout := compiled.layouts.find? (·.chip.name == "triple") |
     throw (IO.userError "missing triple layout")
@@ -490,9 +498,154 @@ private def checkLookupMerging : IO Unit := do
   ensure "merging trusted unproved control metadata"
     (retained.chip == Optimized.emitChip forged layout.layout)
 
+def simplifySource : Program Nat := aiur% "
+enum Pair { Mk(Field, Field) }
+enum Tag3 { A, B, C }
+enum Data3 { P(Field), Q(Field), R(Field) }
+enum BoolT { Ff, Tt }
+enum BoolR { Tt, Ff }
+fn u1_let_ctor(x: Pair) -> Field { let Pair::Mk(a, b) = x; a + b }
+fn u1_match_ctor(x: Pair) -> Field { match x { Pair::Mk(a, b) => a + b } }
+fn u1_leading_irref(x: Pair) -> Field { match x { Pair::Mk(a, b) => a + b, _ => 0 } }
+fn u2_exhaustive(t: Tag3, x: Field) -> Field {
+  match t { Tag3::A => x + 1, Tag3::B => x + 2, Tag3::C => x + 2 }
+}
+fn u2_wildcard(t: Tag3, x: Field) -> Field {
+  match t { Tag3::A => x + 1, Tag3::B => x + 2, _ => x + 2 }
+}
+fn u2_data_exhaustive(d: Data3) -> Field {
+  match d { Data3::P(v) => v + 1, Data3::Q(_) => 2, Data3::R(_) => 2 }
+}
+fn u2_hint_guard(t: Tag3) -> Field {
+  match t { Tag3::A => 0, Tag3::B => hint::<Field>(()), _ => hint::<Field>(()) }
+}
+fn u3_anf_order1(x: Field, y: Field) -> Field {
+  let b = match x { 0 => BoolT::Ff, _ => BoolT::Tt };
+  match b { BoolT::Ff => y, BoolT::Tt => y + 1 }
+}
+fn u3_anf_order2(x: Field, y: Field) -> Field {
+  let b = match x { 0 => BoolR::Ff, _ => BoolR::Tt };
+  match b { BoolR::Tt => y + 1, BoolR::Ff => y }
+}
+fn u3_nested_nat_beq(x: Field, y: Field, z: Field) -> Field {
+  let b = match match x - y { 0 => 1, _ => 0 } { 0 => BoolT::Ff, _ => BoolT::Tt };
+  match b { BoolT::Tt => z + 1, BoolT::Ff => z }
+}
+fn u3_mentions_guard(x: Field) -> Field {
+  let b = match x { 0 => BoolT::Ff, _ => BoolT::Tt };
+  match b {
+    BoolT::Ff => match b { BoolT::Ff => 1, BoolT::Tt => 2 },
+    BoolT::Tt => 0,
+  }
+}
+fn u3_hint_order_guard(x: Field) -> Field {
+  let b = match x { 0 => BoolT::Ff, _ => BoolT::Tt };
+  match b { BoolT::Tt => hint::<Field>(0), BoolT::Ff => hint::<Field>(1) }
+}
+"
+
+def simplifyWideSource : Program Nat := aiur% "
+enum Tag5 { A, B, C, D, E }
+enum Data5 { P(Field), Q(Field), R(Field), S(Field), T(Field) }
+fn u2_five_exhaustive(t: Tag5, x: Field) -> Field {
+  match t { Tag5::A => x + 1, Tag5::B => x + 2, Tag5::C => x + 2, Tag5::D => x + 2, Tag5::E => x + 2 }
+}
+fn u2_five_wildcard(t: Tag5, x: Field) -> Field {
+  match t { Tag5::A => x + 1, Tag5::B => x + 2, Tag5::C => x + 2, _ => x + 2 }
+}
+fn u2_five_data(d: Data5) -> Field {
+  match d { Data5::P(v) => v + 1, Data5::Q(_) => 0, Data5::R(_) => 0, Data5::S(_) => 0, Data5::T(_) => 0 }
+}
+"
+
+private def checkSimplifyExpr : IO Unit := do
+  let program := simplifySource.toField K
+  let entries := program.functions.map (·.name)
+  let compiled ← get <| Optimized.compile program entries
+  let ctx := Optimized.Compiler.Ctx.ofProgram program
+  let loweredOf := fun name => do
+    let some func := program.findFunction? name | throw s!"missing {name}"
+    let slow ← Optimized.Compiler.function program {} func false
+    let fast ← Optimized.Compiler.functionFast ctx {} func false
+    unless slow == fast do throw s!"functionFast diverged from function on {name}"
+    pure slow
+  -- U1: 1-arm constructor projection & leading irrefutable arm eliminate choice/copy columns.
+  let u1Let ← get (loweredOf "u1_let_ctor")
+  let u1Match ← get (loweredOf "u1_match_ctor")
+  let u1Irref ← get (loweredOf "u1_leading_irref")
+  ensure "U1: 1-arm constructor match still allocated a choice"
+    (u1Match.choices.isEmpty && u1Match.roles.size == u1Let.roles.size &&
+      width compiled "u1_match_ctor" == width compiled "u1_let_ctor")
+  ensure "U1: leading irrefutable arm did not eliminate dead tail"
+    (u1Irref.choices.isEmpty && u1Irref.roles.size == u1Let.roles.size &&
+      width compiled "u1_leading_irref" == width compiled "u1_let_ctor")
+  -- U2: binding-free identical enum fallthrough arms collapse to trailing wildcard; hints guard it.
+  for name in ["u2_exhaustive", "u2_wildcard", "u2_data_exhaustive"] do
+    let lowered ← get (loweredOf name)
+    ensure s!"U2: {name} did not collapse to 2 arms (got {lowered.choices.size} choices)"
+      (lowered.choices.toList.map (·.children.length) == [2])
+  let u2Hint ← get (loweredOf "u2_hint_guard")
+  ensure "U2: hint-bearing fallthrough arms unexpectedly collapsed"
+    (u2Hint.choices.toList.map (·.children.length) == [3])
+  -- U3: tag-order-independent ANF and double-nested case-of-case fuse into a single choice.
+  for name in ["u3_anf_order1", "u3_anf_order2", "u3_nested_nat_beq"] do
+    let lowered ← get (loweredOf name)
+    ensure s!"U3: {name} did not fuse into 1 binary choice (got {lowered.choices.size} choices)"
+      (lowered.choices.toList.map (·.children.length) == [2])
+  -- U3 negative guards: mentionsVar and reversed hint order must block fusion.
+  let u3Mentions ← get (loweredOf "u3_mentions_guard")
+  ensure "U3: mentionsVar guard failed to block unsound binding elimination"
+    (u3Mentions.choices.size ≥ 2)
+  let u3HintOrd ← get (loweredOf "u3_hint_order_guard")
+  ensure "U3: reversed hint-order fusion was not blocked"
+    (u3HintOrd.choices.size == 2)
+  -- Wide 5-constructor U2 check over Rat (M = 4 identical arms -> 2 arms).
+  let wideProg := simplifyWideSource.toField Rat
+  let wideEntries := wideProg.functions.map (·.name)
+  let _ ← get <| Optimized.compile wideProg wideEntries
+  for name in wideEntries do
+    let some func := wideProg.findFunction? name | throw (IO.userError s!"missing {name}")
+    let lowered ← get <| Optimized.Compiler.function wideProg {} func false
+    ensure s!"U2 wide: {name} did not collapse 5 constructors to 2 arms"
+      (lowered.choices.toList.map (·.children.length) == [2])
+  -- Exhaustive F3 row acceptance + whole-system checker checks for all non-hint functions.
+  for x in ([0, 1, 2] : List K) do
+    for y in ([0, 1, 2] : List K) do
+      for out in ([0, 1, 2] : List K) do
+        for name in ["u1_let_ctor", "u1_match_ctor", "u1_leading_irref"] do
+          checkCase program compiled name [⟨.enum "Pair", [x, y]⟩] (.field out) (out == x + y)
+        for name in ["u3_anf_order1", "u3_anf_order2"] do
+          checkCase program compiled name [.field x, .field y] (.field out)
+            (out == if x == 0 then y else y + 1)
+        for z in ([0, 1, 2] : List K) do
+          checkCase program compiled "u3_nested_nat_beq" [.field x, .field y, .field z] (.field out)
+            (out == if x == y then z + 1 else z)
+    for tag in ([0, 1, 2] : List K) do
+      for out in ([0, 1, 2] : List K) do
+        for name in ["u2_exhaustive", "u2_wildcard"] do
+          checkCase program compiled name [⟨.enum "Tag3", [tag]⟩, .field x] (.field out)
+            (out == if tag == 0 then x + 1 else x + 2)
+        checkCase program compiled "u2_data_exhaustive" [⟨.enum "Data3", [tag, x]⟩] (.field out)
+          (out == if tag == 0 then x + 1 else 2)
+    for out in ([0, 1, 2] : List K) do
+      checkCase program compiled "u3_mentions_guard" [.field x] (.field out)
+        (out == if x == 0 then 1 else 0)
+  for (name, args, out) in [
+      ("u1_match_ctor", [⟨.enum "Pair", [1, 2]⟩], .field 0),
+      ("u2_exhaustive", [⟨.enum "Tag3", [2]⟩, .field 1], .field 0),
+      ("u2_data_exhaustive", [⟨.enum "Data3", [1, 2]⟩], .field 2),
+      ("u3_anf_order2", [.field 0, .field 2], .field 2),
+      ("u3_nested_nat_beq", [.field 2, .field 2, .field 1], .field 2)] do
+    let claim : Circuit.Message K := ⟨name, args, out⟩
+    let some rows := rowsFor program compiled.system ⟨[]⟩ 4 claim |
+      throw (IO.userError s!"simplify rows missing for {name}")
+    let _ ← get <| compiled.check ⟨[]⟩ claim rows
+    let _ ← get <| compiled.checkMemo ⟨[]⟩ claim (rows.map fun row => ⟨row, 1⟩)
+
 def run : IO Unit := do
   checkConstraintSimplification
   checkLookupMerging
+  checkSimplifyExpr
   checkCanonicalBoundaries
   let program := localSource.toField K
   let entries := (program.functions.map (·.name)).filter (· != "load_unused")
@@ -803,3 +956,8 @@ end AiurOptimizedTests
 #print axioms Aiur.Optimized.LookupMerging.Payload.join_memory
 #print axioms Aiur.Optimized.LookupMerging.mergedChip_valid
 #print axioms Aiur.Optimized.LookupMerging.replaceOutputs
+#print axioms Aiur.Optimized.SimplifyExpr.simplify_inferType
+#print axioms Aiur.Optimized.SimplifyExpr.simplify_sound
+#print axioms Aiur.Optimized.SimplifyExpr.simplify_complete
+#print axioms Aiur.Optimized.SimplifyExpr.pullbackGuard_holds
+#print axioms Aiur.Optimized.Compiler.functionFast_eq

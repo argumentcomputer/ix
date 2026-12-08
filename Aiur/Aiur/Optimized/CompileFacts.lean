@@ -135,7 +135,7 @@ theorem function_stages {program : Program F} {config : Config} {fn : Function F
       freshValue program.enums .output fn.result s₁ = .ok (output, s₂) ∧
       validateParameters program.enums validateInputs inputs s₂ = .ok ((), s₃) ∧
       lower program fn.name ((fn.params.map Prod.fst).zip (inputs.map (WireValue.map Polynomial.var)))
-        0 fn.body (some output) s₃ = .ok (body, s₄) ∧
+        0 (SimplifyExpr.simplify program.enums fn.body) (some output) s₃ = .ok (body, s₄) ∧
       chip = ⟨fn.name, inputs, output, s₄.roles, s₄.aliases, s₄.scopes,
         s₄.equations, s₄.calls, s₄.cells, s₄.choices⟩ := by
   unfold function at compiled
