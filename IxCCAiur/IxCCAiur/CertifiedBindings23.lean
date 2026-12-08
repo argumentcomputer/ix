@@ -858,6 +858,186 @@ theorem certifiedBindings23_bigBoundHookBelow {P : Program} {cert : ShapeCert} {
     BigBoundHookBelow P cert plan s.world (c.bindings23.map Prod.fst) (some (slope, slack)) maxDepth :=
   bigBoundHookBelow_of_list (certifiedBindings23_hBoundBelow c)
 
+end Assembly23
+
+/-! ### Section 3b: World Transport for Certified `InlineFuse` (`unfusedWorldExcept`) -/
+
+/-- Pure `List Char` check for `"Blake3::"`, `"BytesPrim::"`, or `"KernelPrim::"` library
+symbols (reduces cleanly under `decide`, matching `InlineFuseProof.isProgQName` / `isU32LibQName`). -/
+def isCertifiedLibQName (nm : String) : Bool :=
+  nm.toList.take 8 == "Blake3::".toList ||
+  nm.toList.take 11 == "BytesPrim::".toList ||
+  nm.toList.take 12 == "KernelPrim::".toList
+
+theorem isProgQName_false_of_certifiedLib {nm : String} (h : isCertifiedLibQName nm = true) :
+    InlineFuseProof.isProgQName nm = false := by
+  unfold isCertifiedLibQName at h
+  unfold InlineFuseProof.isProgQName
+  cases hl : nm.toList with
+  | nil => decide
+  | cons c _ =>
+    rw [hl] at h
+    simp only [Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with (h1 | h2) | h3
+    · have hc : c = 'B' := by have := congrArg List.head? h1; simpa [List.take] using this
+      subst hc; simp [List.take]
+    · have hc : c = 'B' := by have := congrArg List.head? h2; simpa [List.take] using this
+      subst hc; simp [List.take]
+    · have hc : c = 'K' := by have := congrArg List.head? h3; simpa [List.take] using this
+      subst hc; simp [List.take]
+
+theorem head?_ne_dollar_of_certifiedLib {nm : String} (h : isCertifiedLibQName nm = true) :
+    nm.toList.head? ≠ some '$' := by
+  unfold isCertifiedLibQName at h
+  cases hl : nm.toList with
+  | nil => simp
+  | cons c _ =>
+    rw [hl] at h
+    simp only [Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with (h1 | h2) | h3
+    · have hc : c = 'B' := by have := congrArg List.head? h1; simpa [List.take] using this
+      simp [hc]
+    · have hc : c = 'B' := by have := congrArg List.head? h2; simpa [List.take] using this
+      simp [hc]
+    · have hc : c = 'K' := by have := congrArg List.head? h3; simpa [List.take] using this
+      simp [hc]
+
+section WorldTransport23
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+omit [DecidableEq F] in
+/-- Transport any `"Blake3::"`, `"BytesPrim::"`, or `"KernelPrim::"` `WorldHasFn` from
+`s.world` to `unfusedWorldExcept skip s.world fnsRun` whenever `skip` contains no certified
+library name (`skip.all (!isCertifiedLibQName ·) = true`). -/
+theorem worldHasFn_unfusedWorldExcept_certifiedLib {skip : List String} (s : Generic.Source F)
+    (fnsRun : List Lower.Fn) {nm : String} {ps : List String} {body : Aiur.Generic.Expr F}
+    (hlibNm : isCertifiedLibQName nm = true)
+    (hskip : skip.all (fun x => !isCertifiedLibQName x) = true)
+    (hwf : WorldHasFn s.world nm ps body) :
+    WorldHasFn (InlineFuseDriverBridge.unfusedWorldExcept skip s.world fnsRun) nm ps body := by
+  have hnp := isProgQName_false_of_certifiedLib hlibNm
+  have hnd := head?_ne_dollar_of_certifiedLib hlibNm
+  have hns : skip.contains nm = false := by
+    cases hc : skip.contains nm with
+    | false => rfl
+    | true =>
+      have h1 := List.all_eq_true.mp hskip nm (List.contains_iff_mem.mp hc)
+      rw [hlibNm] at h1
+      cases h1
+  intro args types locals expr hprep
+  rw [← InlineFuseDriverBridge.stripBogusProgDollarAndSkip_prepare_nonProg skip s.world fnsRun hnp args,
+      InlineFuseDriverBridge.stripBogusProgDollarAndSkip_prepare_of_noDollar_notSkipped
+        skip s.world hnd hns args] at hprep
+  exact hwf args types locals expr hprep
+
+/-- Exact-depth backward `EvalFnN` transport for any `"Blake3::"`, `"BytesPrim::"`, or
+`"KernelPrim::"` chip from `unfusedWorldExcept skip s.world fnsRun` back to `s.world`. -/
+theorem evalFnN_unfusedWorldExcept_to_source_certifiedLib {skip : List String}
+    {s : Generic.Source F} {fnsRun : List Lower.Fn}
+    (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip s = true)
+    {d : Nat} {nm : String} (hlibNm : isCertifiedLibQName nm = true)
+    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (ev : Backward.EvalFnN (InlineFuseDriverBridge.unfusedWorldExcept skip s.world fnsRun)
+      d nm args h r h') :
+    Backward.EvalFnN s.world d nm args h r h' :=
+  InlineFuseDriverBridge.evalFnN_unfusedWorldExcept_to_source hlib fnsRun
+    (isProgQName_false_of_certifiedLib hlibNm) ev
+
+/-- General exact-depth world transport for `BigBoundSoundRelativeBelow`. -/
+theorem BigBoundSoundRelativeBelow.of_worldTransfer
+    {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {w1 w2 : World F} {g : FunId} {chip : String} {slope slack maxDepth : Nat}
+    (hb : BigBoundSoundRelativeBelow P cert plan w1 g chip slope slack maxDepth)
+    (hchipTr : ∀ d' < maxDepth, ∀ ws h r h',
+      Backward.EvalFnN w2 d' chip ws h r h' → Backward.EvalFnN w1 d' chip ws h r h')
+    (hredW2 : ∀ d' < maxDepth, ∀ ws h r h',
+      Backward.EvalFnN w2 d' (qualified (funName g)) ws h r h' →
+      Backward.EvalFnN w2 d' chip ws h r h') :
+    BigBoundSoundRelativeBelow P cert plan w2 g chip slope slack maxDepth := by
+  obtain ⟨firSpec, hchip, hbody, _⟩ := hb
+  exact ⟨firSpec,
+    fun fd hfun d' hd vs ws h r h' hbtvrs hvsOk ev =>
+      hchip fd hfun d' hd vs ws h r h' hbtvrs hvsOk (hchipTr d' hd ws h r h' ev),
+    hbody, hredW2⟩
+
+/-- Transport a certified-library `BigBoundSoundRelativeBelow` (`Blake3::*`, `BytesPrim::*`, or
+`KernelPrim::*`) from `s.world` to `unfusedWorldExcept skip s.world fnsRun`. -/
+theorem bigBoundSoundRelativeBelow_unfusedWorldExcept_certifiedLib
+    {skip : List String} {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {s : Generic.Source F} {fnsRun : List Lower.Fn}
+    {g : FunId} {chip : String} {slope slack maxDepth : Nat}
+    (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip s = true)
+    (hlibChip : isCertifiedLibQName chip = true)
+    (hb : BigBoundSoundRelativeBelow P cert plan s.world g chip slope slack maxDepth)
+    (hredW2 : ∀ d' < maxDepth, ∀ ws h r h',
+      Backward.EvalFnN (InlineFuseDriverBridge.unfusedWorldExcept skip s.world fnsRun)
+        d' (qualified (funName g)) ws h r h' →
+      Backward.EvalFnN (InlineFuseDriverBridge.unfusedWorldExcept skip s.world fnsRun)
+        d' chip ws h r h') :
+    BigBoundSoundRelativeBelow P cert plan
+      (InlineFuseDriverBridge.unfusedWorldExcept skip s.world fnsRun)
+      g chip slope slack maxDepth :=
+  BigBoundSoundRelativeBelow.of_worldTransfer hb
+    (fun _ _ _ _ _ _ ev => evalFnN_unfusedWorldExcept_to_source_certifiedLib hlib hlibChip ev)
+    hredW2
+
+/-- General exact-depth world transport for `BigBoundHookBelow`. -/
+theorem BigBoundHookBelow.of_worldTransfer
+    {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {w1 w2 : World F} {boundFids : List FunId} {oB : Option (Nat × Nat)} {maxDepth : Nat}
+    (hHook : BigBoundHookBelow P cert plan w1 boundFids oB maxDepth)
+    (hTr : ∀ f ∈ boundFids, ∀ d' < maxDepth, ∀ ws h r h',
+      Backward.EvalFnN w2 d' (qualified (funName f)) ws h r h' →
+      Backward.EvalFnN w1 d' (qualified (funName f)) ws h r h') :
+    BigBoundHookBelow P cert plan w2 boundFids oB maxDepth :=
+  fun f hf fd hfun hsz d' hd vs ws h r h' hbtvrs hvsOk ev =>
+    hHook f hf fd hfun hsz d' hd vs ws h r h' hbtvrs hvsOk (hTr f hf d' hd ws h r h' ev)
+
+/-- **Certified `InlineFuse` 23-Binding World Transport (`certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept`):**
+Lifts `CertifiedBindings23Cert` from `sPruned.world` to
+`unfusedWorldExcept skip sPruned.world fnsRun` under `checkLibNoProgCallsExcept skip sPruned = true`,
+supporting both direct certified-library chips (`Blake3::*`, `BytesPrim::*`, `KernelPrim::*`,
+transported via `evalFnN_unfusedWorldExcept_to_source_certifiedLib`) and wrapper chips transferred
+back to `sPruned.world`. -/
+theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept
+    {skip : List String} {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {sPruned : Generic.Source F} {fnsRun : List Lower.Fn}
+    {slope slack maxDepth : Nat}
+    (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip sPruned = true)
+    (c : CertifiedBindings23Cert P cert plan sPruned slope slack maxDepth)
+    (hEntryTr : ∀ g chip, (g, chip) ∈ c.bindings23 →
+      (isCertifiedLibQName chip = true ∧
+        ∀ d' < maxDepth, ∀ ws h r h',
+          Backward.EvalFnN (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+            d' (qualified (funName g)) ws h r h' →
+          Backward.EvalFnN (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+            d' chip ws h r h') ∨
+      (∀ d' < maxDepth, ∀ ws h r h',
+        Backward.EvalFnN (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+          d' (qualified (funName g)) ws h r h' →
+        Backward.EvalFnN sPruned.world d' chip ws h r h')) :
+    BigBoundHookBelow P cert plan
+      (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+      (c.bindings23.map Prod.fst) (some (slope, slack)) maxDepth := by
+  intro f hf fd hfun _ d' hdLt vs ws h r h' hbtvrs hvsOk evN
+  obtain ⟨⟨g, chip⟩, hmem, rfl⟩ := List.mem_map.mp hf
+  obtain ⟨_, hchip, hbody, _⟩ := certifiedBindings23_hBoundBelow c g chip hmem
+  have evChipS : Backward.EvalFnN sPruned.world d' chip ws h r h' := by
+    rcases hEntryTr g chip hmem with ⟨hlibChip, hredW2⟩ | hdirect
+    · exact evalFnN_unfusedWorldExcept_to_source_certifiedLib hlib hlibChip
+        (hredW2 d' hdLt ws h r h' evN)
+    · exact hdirect d' hdLt ws h r h' evN
+  obtain ⟨v, hspec, hbtvr⟩ := hchip fd hfun d' hdLt vs ws h r h' hbtvrs hvsOk evChipS
+  obtain ⟨k, hk, hrun⟩ := hbody d' vs v hspec
+  exact ⟨k, v, hk, hrun, hbtvr⟩
+
+end WorldTransport23
+
+section Assembly23
+
+variable {F : Type} [Field F] [DecidableEq F]
+
 /-- Unconditional 22-binding companion bundle covering all 22 certified bindings whose chips
 require NO depth cap (all 4 BLAKE3 in `hashModel` form, both BytesPrim, and all 16 KernelPrim
 other than `ixvm.prim.str_byte_size`), producing `BigNatWholeProof.BigBoundHook` directly. -/

@@ -13,7 +13,32 @@ trap 'rm -rf -- "$output"' EXIT
 lake -d IxCCAiur env lean "$PWD/$gate_dir/PolicyCheck.lean"
 echo 'CertifiedCutoverReport fail-closed guards passed'
 
-# 2. Fail-closed `ixcc-aiur --certified-build --preset ixvm` policy refusals.
+# 2a. Certified `--preset ixvm` policy acceptance for `--const-fold` and `--inline-fuse`.
+# On the non-IxVM `natCase` fixture, these must NOT fail `certifiedPolicyError?` (they proceed
+# past certified policy validation to `--params-entry` compilation).
+accept_policy_case() {
+  local label=$1
+  shift
+  local out_pkg="$output/$label.ixa"
+  local log="$output/$label.log"
+  local rc=0
+  "$driver" "$fixtures/natCase.ixe" --equations "$fixtures/natCase.equations.json" \
+    --root natCase --certified-build --preset ixvm "$@" -o "$out_pkg" \
+    > "$log" 2>&1 || rc=$?
+  if grep -Eq 'certified build forbids --(const-fold|inline-fuse)' "$log"; then
+    cat "$log" >&2
+    echo "Unexpected certified policy refusal for $label (exit $rc)" >&2
+    exit 1
+  fi
+  echo "policy accepted ($rc): $label"
+}
+
+accept_policy_case preset-ixvm-default
+accept_policy_case const-fold --const-fold
+accept_policy_case inline-fuse --inline-fuse
+accept_policy_case const-fold-inline-fuse --const-fold --inline-fuse --row-cap 137438953472
+
+# 2b. Fail-closed `ixcc-aiur --certified-build --preset ixvm` policy refusals.
 refuse_case() {
   local label=$1
   shift
@@ -31,8 +56,6 @@ refuse_case() {
   echo "refused ($rc): $label"
 }
 
-refuse_case const-fold --const-fold
-refuse_case inline-fuse --inline-fuse
 refuse_case fuel-erase-100 --fuel-erase-min 100
 refuse_case goldilocks-limb-add --goldilocks-limb-add
 refuse_case field-lower-limb-add --field-lower --goldilocks-limb-add

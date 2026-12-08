@@ -1929,6 +1929,63 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
     ((depthCallBound_le_groupedCallDepth cert hrowsLen).trans hDepthCap)
     (groupedClockBoundVal_le_of_checkStaticHfuelParametric_traceROM cert hHfuel hromLen hrowsLen)
 
+/-- **Static Parametric `hfuel` Discharge (`InlineFuse` + optional `--const-fold`):**
+Discharges ALL `8×`-amplified depth (`8 * d + 15 * u32D + 22 ≤ c.maxDepth`), ROM-depth, and
+fuel (`+ constFoldFuelSlack c.constFoldFlag`) hypotheses from two purely static checks at
+arbitrary verifier-enforced `rowCap` (e.g., `rowCap = 2^37`, `u32D = 16`, `firMinFuel = 2^61`):
+- `inlineFuseDepthBound u32D (groupedCallDepth rowCap fnCount maxExpand) ≤ c.maxDepth`, and
+- `checkStaticHfuelParametric true rowCap c.firMinFuel fnCount maxExpand c.bindSlope c.bindSlack ptrSlope ptrSlack (effectiveRomDepthBound ... rowCap) u32D c.constFoldFlag = true`. -/
+theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_fused
+    {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    {argsOf : Fields8 → List (SourceValue Fp)}
+    (c : CertifiedIxVMLinkedBelow front idx argsOf 8 (15 * u32D + 22))
+    {id : String → Except String Nat}
+    (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    (hDepthCap :
+      IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound u32D
+        (IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth rowCap
+          cert.compiled.inlined.program.functions.length
+          cert.compiled.inlined.maxExpandDepth) ≤ c.maxDepth)
+    (hHfuel :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric true rowCap c.firMinFuel
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
+        u32D c.constFoldFlag = true)
+    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {h' : Heap Fp}
+    (hromLen : rom.entries.length ≤ rowCap)
+    (hrowsLen : rows.length ≤ rowCap)
+    (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
+    (hromValid : (cert.compiled.traceROM rom).Valid)
+    (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (.tuple []) h') :
+    ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
+      let d := digestWordsOfFields8 d8
+      let p' := toPureVerifyParams p
+      digestAllLt32 d ∧
+      p.allKeysLt32 ∧
+      p.allHintsLt56 ∧
+      (WireLift.ByteListOk p'.claim ∧
+        (∀ kv ∈ p'.consts, WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.blobs,  WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
+      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+  c.verify_eq_one_of_evalFnBounded_opt cert hbud hcells hromValid evB
+    (by
+      have hd := depthCallBound_le_groupedCallDepth cert hrowsLen
+      unfold IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound at hDepthCap
+      omega)
+    (inlineFuseClockBoundVal_le_of_checkStaticHfuelParametric_constFold_traceROM
+      cert hHfuel hromLen hrowsLen)
+
 /-- **Static `2^55` `hfuel` Discharge (`verify_eq_one_of_checkStaticHfuel55`):**
 Specialized corollary discharging BOTH `hDepthCap` and `hHfuel` directly from
 `CertifiedBuild.checkStaticHfuel55 false ... = true` and `2^55 + 1 ≤ c.maxDepth` (satisfied
@@ -2028,6 +2085,10 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
+
+/-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_fused
 
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

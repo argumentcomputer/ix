@@ -101,3 +101,44 @@ private def strictRefused (r : CertifiedCutoverReport) (reason : String) : Bool 
 #guard !checkNoUncertifiedPasses false true false false
 #guard !checkNoUncertifiedPasses false false true false
 #guard !checkNoUncertifiedPasses false false false true
+
+-- Certified optimizer checks (`DeadJpErase` + `--const-fold` + `--inline-fuse` + 8x 2^56 depth cap).
+#guard checkNoUncertifiedPassesOpt false false false
+#guard !checkNoUncertifiedPassesOpt true false false
+#guard !checkNoUncertifiedPassesOpt false true false
+#guard !checkNoUncertifiedPassesOpt false false true
+
+private def passingFusedCutover : CertifiedCutoverReport :=
+  { passingCutover with base := { passingBase with inlineFuseEnabled := true } }
+
+#guard passingFusedCutover.mandatoryOk && passingFusedCutover.failedMandatory.isEmpty
+#guard passingFusedCutover.strictOk && passingFusedCutover.failedStrict.isEmpty
+
+private def fusedIxvmPin : RowCapPin where
+  rowCap := 2 ^ 37
+  fuelEraseMin := 2 ^ 61
+  inlinedFnCount := 3394
+  maxExpandDepth := 5
+  inlineFuse := true
+  bindSlope := 63
+  bindSlack := 256
+  u32D := 16
+  certifiedBuild := true
+  certifiedArtifact := true
+  staticHfuelOk := true
+  constFold := true
+
+#guard fusedIxvmPin.isValid
+#guard fusedIxvmPin.admitsLogicalRows (2 ^ 37)
+#guard !fusedIxvmPin.admitsLogicalRows (2 ^ 37 + 1)
+#guard checkGroupedCallDepthCap (2 ^ 37) 3394 5 true 16
+#guard checkStaticHfuelParametric true (2 ^ 37) (2 ^ 61) 3394 5 63 256 0 0 0 16 true
+-- 8x 2^56 depth-cap refusal at rowCap = 2^39 (even when fuelEraseMin = 2^63 satisfies hfuel):
+#guard checkStaticHfuelParametric true (2 ^ 39) (2 ^ 63) 3394 5 63 256 0 0 0 16 true
+#guard !checkGroupedCallDepthCap (2 ^ 39) 3394 5 true 16
+#guard !({ fusedIxvmPin with rowCap := 2 ^ 39, fuelEraseMin := 2 ^ 63 }).isValid
+-- Exact +1024 constFold fuel-slack boundary:
+#guard checkStaticHfuelParametric false (2 ^ 30)
+    (groupedClockBoundVal 3394 5 (2 ^ 30) 63 256 0 0 0 + 1024) 3394 5 63 256 0 0 0 0 true
+#guard !checkStaticHfuelParametric false (2 ^ 30)
+    (groupedClockBoundVal 3394 5 (2 ^ 30) 63 256 0 0 0 + 1023) 3394 5 63 256 0 0 0 0 true

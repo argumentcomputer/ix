@@ -316,6 +316,52 @@ theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold
             cert hHfuel hromLen hrowsLen)
   exact ⟨toPureVerifyParams p, hOk, hv⟩
 
+/-- **Zero-`hDepth` Parametric `rowCap` Bounded Program Discharge (Certified `InlineFuse` + `DeadJpErase` + `--const-fold`):**
+Discharges `CompiledChain.VerifiedIxVMProgramBoundedArgsWithCap rowCap` directly from
+`CertifiedIxVMLinkedBelow front idx argsOf 8 (15 * u32D + 22)` and two purely static checks
+at verifier-enforced `rowCap` (e.g., `rowCap = 2^37`, `u32D = 16`, `firMinFuel = 2^61`):
+- `inlineFuseDepthBound u32D (groupedCallDepth rowCap ...) ≤ c.maxDepth`, and
+- `checkStaticHfuelParametric true rowCap c.firMinFuel ... u32D c.constFoldFlag = true`. -/
+theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused
+    {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    {argsOf : Fields8 → List (SourceValue Fp)}
+    (c : CertifiedIxVMLinkedBelow front idx argsOf 8 (15 * u32D + 22))
+    {id : String → Except String Nat}
+    (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    (hDepthCap :
+      IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound u32D
+        (groupedCallDepth rowCap
+          cert.compiled.inlined.program.functions.length
+          cert.compiled.inlined.maxExpandDepth) ≤ c.maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric true rowCap c.firMinFuel
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
+        u32D c.constFoldFlag = true) :
+    VerifiedIxVMProgramBoundedArgsWithCap rowCap
+      c.linked.prepared.environment.source c.publicEntry argsOf cert := by
+  intro d8 rom rows heap _ hromLen hrowsLen hcells hromValid evB
+  obtain ⟨p, _, _, _, hOk, hv⟩ :=
+    c.verify_eq_one_of_checkStaticHfuelParametric_fused cert hbud hDepthCap hHfuel
+      hromLen hrowsLen hcells hromValid evB
+  exact ⟨toPureVerifyParams p, hOk, hv⟩
+
+/-- Concrete non-vacuity witness for certified `--preset ixvm` (`inlineFuse = true`,
+`constFold = true`, `rowCap = 2^37`, `fuelEraseMin = 2^61`, `u32D = 16`, `fnCount = 3394`,
+`maxExpand = 5`, `bindSlope = 63`, `bindSlack = 256`): BOTH the `8×` `2^56` depth cap and
+`checkStaticHfuelParametric` pass at `rowCap = 2^37`, while `rowCap = 2^39` is rejected by
+the `8×` `2^56` depth cap. -/
+theorem shipped_ixvm_fused_rowCap_2p37_fuel_2p61_ok :
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 37) 3394 5 true 16 = true ∧
+    checkStaticHfuelParametric true (2 ^ 37) (2 ^ 61) 3394 5 63 256 0 0 0 16 true = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 3394 5 true 16 = false := by
+  decide
+
 /-- **Zero-`hDepth` & Zero-`hbud` Parametric `rowCap` Bounded Program Discharge:**
 Also discharges `BigPtrEqClockBudgetRelative` automatically from `checkActivePtrEqCtorBounded`. -/
 theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq
@@ -2064,6 +2110,10 @@ theorem shipped_ixvm_rowCap_2p30_fuel_2p55_ok :
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold
+
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused
 
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

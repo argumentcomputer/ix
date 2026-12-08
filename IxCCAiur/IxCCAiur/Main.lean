@@ -202,11 +202,18 @@ def finalizeOptions (o : Options) : Options :=
       if o.constFoldExplicit then o.constFold
       else if isIxvmPreset then true
       else o.constFold
+    let inlineFuse :=
+      if o.inlineFuseExplicit then o.inlineFuse
+      else if isIxvmPreset then true
+      else o.inlineFuse
     let autoGroup := if isIxvmPreset then true else o.autoGroup
     let autoGroupPolicy :=
       if o.autoGroupPolicyExplicit then o.autoGroupPolicy
       else if isIxvmPreset then .balanced
       else o.autoGroupPolicy
+    let rowCap :=
+      if isIxvmPreset && inlineFuse then o.rowCap.orElse (fun _ => some (2 ^ 37))
+      else o.rowCap
     let o := {
       o with
       certifiedBuild := true
@@ -216,8 +223,10 @@ def finalizeOptions (o : Options) : Options :=
       paramsEntry := paramsEntry
       certifiedWordPrimsOnly := certifiedWordPrimsOnly
       constFold := constFold
+      inlineFuse := inlineFuse
       autoGroup := autoGroup
       autoGroupPolicy := autoGroupPolicy
+      rowCap := rowCap
       fuelEraseMin := fuelEraseMin
       degreeBudget := if isIxvmPreset then true else o.degreeBudget
       frontNoInline := if isIxvmPreset then o.frontNoInline.orElse (fun _ => some true) else o.frontNoInline
@@ -544,8 +553,10 @@ def certifiedPolicyError? (o : Options) : Option String :=
     some "ixcc-aiur: certified build forbids unproved --partial-eval / --field-lower (pass --uncertified to opt out); no package written"
   else if o.autoVectorize || o.vectorizePlan.isSome then
     some "ixcc-aiur: certified build forbids unproved vectorization (--auto-vectorize / --vectorize-plan; pass --uncertified to opt out); no package written"
-  else if o.inlineFuse then
-    some "ixcc-aiur: certified build forbids --inline-fuse (pass --uncertified for fused perf runs); no package written"
+  else if !o.paramsEntry && o.constFold then
+    some "ixcc-aiur: certified build without --params-entry forbids --const-fold (pass --params-entry or --uncertified); no package written"
+  else if !o.paramsEntry && o.inlineFuse then
+    some "ixcc-aiur: certified build without --params-entry forbids --inline-fuse (pass --params-entry or --uncertified); no package written"
   else if o.assertOk then
     some "ixcc-aiur: certified build forbids --assert-ok (pass --uncertified for legacy assert-ok runs); no package written"
   else if o.bigNatProofFragment then
@@ -1076,7 +1087,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let expectedRoot := CertifiedBuild.resolveCertifiedCutoverRoot o.root
       some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front)
         (if o.certifiedBuild then some certifiedAllowlist else none) expectedRoot
-        o.constFold true)
+        o.constFold true true)
     else none
   if let some cut := certRep? then
     let cr := cut.base
@@ -1252,12 +1263,13 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       linked.resolvedSched linked.bigNatPlan
     let paramRowCap := o.rowCap.getD
       (if ptrSlope > 0 || (hasBindings && o.fuelEraseMin < 2 ^ 61) then 2 ^ 30
+       else if o.inlineFuse then 2 ^ 37
        else CertifiedBuild.goldilocksMaxRowCap)
     if o.certifiedBuild && (paramRowCap == 0 || paramRowCap > CertifiedBuild.goldilocksMaxRowCap) then
       IO.eprintln s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {paramRowCap}; no package written"
       return 1
     let romDepth := if ptrSlope == 0 then 0 else paramRowCap * compiled.romDepthPerRow
-    let u32D := 0
+    let u32D := if o.inlineFuse then InlineFuseDriverBridge.u32SpecDepth else 0
     let mut rowCapPin? : Option Nat := none
     let mut staticHfuelPin? : Option Bool := none
     if compiled.certifiedArtifact then
@@ -1284,7 +1296,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
         bindSlope bindSlack ptrSlope ptrSlack romDepth u32D o.constFold
       let depthCapOk := CertifiedBuild.checkGroupedCallDepthCap paramRowCap
-        compiled.inlinedFnCount compiled.maxExpandDepth
+        compiled.inlinedFnCount compiled.maxExpandDepth o.inlineFuse u32D
       let inlinedFnsPos := decide (0 < compiled.inlinedFnCount)
       rowCapPin? := some paramRowCap
       staticHfuelPin? := some (staticParam && depthCapOk && inlinedFnsPos)
@@ -1299,10 +1311,16 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         IO.eprintln s!"ixcc-aiur: --certified-build requires inlinedFns >= 1, got {compiled.inlinedFnCount}; no package written"
         return 1
       if o.certifiedBuild && !depthCapOk then
+        let baseDepth := CertifiedBuild.groupedCallDepthVal paramRowCap
+          compiled.inlinedFnCount compiled.maxExpandDepth
+        let effDepth :=
+          if o.inlineFuse then InlineFuseDriverBridge.inlineFuseDepthBound u32D baseDepth
+          else baseDepth
         IO.eprintln s!"ixcc-aiur: --certified-build failed closed on groupedCallDepth cap \
-          ((rowCap={paramRowCap} * inlinedFns={compiled.inlinedFnCount}) * (maxExpandDepth={compiled.maxExpandDepth} + 1) + \
-          maxExpandDepth + 1 = {CertifiedBuild.groupedCallDepthVal paramRowCap compiled.inlinedFnCount compiled.maxExpandDepth + 1} > \
-          {CertifiedBuild.groupedCallDepthLimit} = 2^56); no package written"
+          (inlineFuse={o.inlineFuse}, u32D={u32D}, rowCap={paramRowCap}, \
+          inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}: \
+          effectiveDepth + 1 = {effDepth + 1} > {CertifiedBuild.groupedCallDepthLimit} = 2^56); \
+          no package written"
         return 1
       if o.certifiedBuild && !staticParam then
         IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuelParametric \
@@ -1594,12 +1612,18 @@ private def parseSummary (argv : List String) :
 #guard parseSummary ["a.ixe"] == some (true, false, false, false, false, true, false, false)
 #guard parseSummary ["a.ixe", "--certified-build", "--no-params-entry"] ==
     some (true, false, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--certified-build", "--no-params-entry", "--const-fold"] ==
+    some (true, false, true, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--certified-build", "--no-params-entry", "--inline-fuse"] ==
+    some (true, false, false, true, false, true, false, true)
 #guard parseSummary ["a.ixe", "--preset", "ixvm"] ==
-    some (true, true, true, false, false, true, false, false)
+    some (true, true, true, true, false, true, false, false)
 #guard parseSummary ["a.ixe", "--certified-build", "--preset", "ixvm"] ==
-    some (true, true, true, false, false, true, false, false)
+    some (true, true, true, true, false, true, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--no-const-fold"] ==
-    some (true, true, false, false, false, true, false, false)
+    some (true, true, false, true, false, true, false, false)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--no-inline-fuse"] ==
+    some (true, true, true, false, false, true, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--uncertified"] ==
     some (false, false, true, true, true, false, false, false)
 #guard parseSummary ["a.ixe", "--uncertified", "--preset", "ixvm"] ==
@@ -1607,27 +1631,33 @@ private def parseSummary (argv : List String) :
 #guard parseSummary ["a.ixe", "--uncertified"] ==
     some (false, false, false, false, false, false, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--const-fold"] ==
-    some (true, true, true, false, false, true, false, false)
+    some (true, true, true, true, false, true, false, false)
 #guard parseSummary ["a.ixe", "--const-fold", "--certified-build"] ==
     some (true, true, true, false, false, true, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--inline-fuse"] ==
-    some (true, true, true, true, false, true, false, true)
+    some (true, true, true, true, false, true, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--fuel-erase-min", "100"] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, true, false, true, false, true)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--goldilocks-limb-add"] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, true, false, true, false, true)
 #guard parseSummary ["a.ixe", "--params-stream-entry"] ==
     some (true, false, false, false, false, true, true, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--fuel-erase-min", toString (2 ^ 55)] ==
-    some (true, true, true, false, false, true, false, false)
+    some (true, true, true, true, false, true, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--row-cap", toString (2 ^ 39)] ==
-    some (true, true, true, false, false, true, false, false)
+    some (true, true, true, true, false, true, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--row-cap", toString (2 ^ 39 + 1)] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, true, false, true, false, true)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--row-cap", "0"] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, true, false, true, false, true)
 #guard match parse ["a.ixe", "--preset", "ixvm"] {} with
-  | .ok o => o.autoGroup && o.autoGroupPolicy == .balanced
+  | .ok o => o.autoGroup && o.autoGroupPolicy == .balanced && o.rowCap == some (2 ^ 37)
+  | .error _ => false
+#guard match parse ["a.ixe", "--preset", "ixvm", "--row-cap", toString (2 ^ 39)] {} with
+  | .ok o => o.rowCap == some (2 ^ 39)
+  | .error _ => false
+#guard match parse ["a.ixe", "--preset", "ixvm", "--no-inline-fuse"] {} with
+  | .ok o => o.inlineFuse == false && o.rowCap == none
   | .error _ => false
 
 private def parseFuelEraseMin (argv : List String) : Option Nat :=
@@ -1657,10 +1687,10 @@ private def testAllowlistDigestHex : String :=
 #guard parseSummary ["a.ixe", "--preset", "ixvm",
     "--certified-bindings-allowlist", "allowlist.json",
     "--certified-bindings-allowlist-digest", testAllowlistDigestHex] ==
-    some (true, true, true, false, false, true, false, false)
+    some (true, true, true, true, false, true, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm",
     "--certified-bindings-allowlist-digest", testAllowlistDigestHex] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, true, false, true, false, true)
 #guard (parse ["a.ixe", "--certified-bindings-allowlist-digest", "not-64-hex"] {}).isOk == false
 
 -- Wave 16 Finding 5B: general & preset `--certified-build` reject `--assert-ok`,
@@ -1670,7 +1700,7 @@ private def testAllowlistDigestHex : String :=
 #guard parseSummary ["a.ixe", "--certified-build", "--no-params-entry", "--assert-ok"] ==
     some (true, false, false, false, true, true, false, true)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--assert-ok"] ==
-    some (true, true, true, false, true, true, false, true)
+    some (true, true, true, true, true, true, false, true)
 #guard parseSummary ["a.ixe", "--entry-name", "Foo::bar"] ==
     some (true, false, false, false, false, true, false, true)
 #guard parseSummary ["a.ixe", "--entry-name", "IxVM::verify_claim"] ==
@@ -1678,17 +1708,17 @@ private def testAllowlistDigestHex : String :=
 #guard parseSummary ["a.ixe", "--entry-name", "Prog::main0"] ==
     some (true, false, false, false, false, true, false, false)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--entry-name", "Foo::bar"] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, true, false, true, false, true)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--entry-name", "IxVM::verify_claim"] ==
-    some (true, true, true, false, false, true, false, false)
+    some (true, true, true, true, false, true, false, false)
 #guard parseSummary ["a.ixe", "--bignat-proof-fragment"] ==
     some (true, false, false, false, false, true, false, true)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--bignat-proof-fragment"] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, true, false, true, false, true)
 #guard parseSummary ["a.ixe", "--emulate-goldilocks"] ==
     some (true, false, false, false, false, true, false, true)
 #guard parseSummary ["a.ixe", "--preset", "ixvm", "--emulate-goldilocks"] ==
-    some (true, true, true, false, false, true, false, true)
+    some (true, true, true, true, false, true, false, true)
 #guard parseSummary ["a.ixe", "--uncertified", "--assert-ok", "--entry-name", "Foo::bar",
     "--bignat-proof-fragment", "--emulate-goldilocks"] ==
     some (false, false, false, false, true, false, false, false)

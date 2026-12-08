@@ -64,8 +64,9 @@ open IxCC.AiurBackend.BigNatWholeProof (BigLoweredWorld BigPtrEqClockBudgetRelat
 open IxCC.AiurBackend.CertifiedBindings23
   (CertifiedBindings23Cert certifiedBindings23_bigBoundHookBelow)
 open IxCC.AiurBackend.CertifiedBuild
-  (CertifiedCutoverHyps CertifiedCutoverOptHyps CertifiedCutoverReport evaluateCertifiedCutoverChecks
-   certifiedCutoverChecks_implies_hyps certifiedCutoverChecks_opt_implies_hyps
+  (CertifiedCutoverHyps CertifiedCutoverOptHyps CertifiedCutoverFusedHyps CertifiedCutoverReport
+   evaluateCertifiedCutoverChecks certifiedCutoverChecks_implies_hyps
+   certifiedCutoverChecks_opt_implies_hyps certifiedCutoverChecks_fused_implies_hyps
    bigLoweredWorld_of_checkUnfused
    checkActivePtrEqCtorBounded activePtrEqSlope activePtrEqSlack
    bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded
@@ -557,6 +558,308 @@ def certifiedIxVMLinkedBelow_of_driverCertifiedOpt
     exact hlow'
   certifiedIxVMLinkedBelow_of_certifiedCutoverOpt l fr fuelEraseMin rootIdx constFold hCut hRaw hlow
     (frontCertified_runFir hFrontDrv) hBind hRunTrans c23 hBindFids
+
+private theorem rootId_isSome_of_cutFused {l : TypedLinked} {fuelEraseMin rootIdx : Nat}
+    {front? : Option Front} {constFold : Bool}
+    (hCut : CertifiedCutoverFusedHyps l fuelEraseMin rootIdx front? constFold) :
+    (l.firInput.exports[rootIdx]?).isSome = true := by
+  obtain ⟨root, _, hRoot, _⟩ := hCut.rootInfo
+  rw [hRoot]; rfl
+
+private theorem fun_isSome_of_cutFused {l : TypedLinked} {fuelEraseMin rootIdx : Nat}
+    {front? : Option Front} {constFold : Bool}
+    (hCut : CertifiedCutoverFusedHyps l fuelEraseMin rootIdx front? constFold) :
+    ((functionsOnly l.firWork).fun?
+      ((l.firInput.exports[rootIdx]?).get (rootId_isSome_of_cutFused hCut))).isSome = true := by
+  obtain ⟨root, fd, hRoot, _, hFun, _, _⟩ := hCut.rootInfo
+  rw [option_get_eq_of_eq_some_cdb (rootId_isSome_of_cutFused hCut) hRoot]
+  change (l.firWork.fun? root).isSome = true
+  rw [hFun]; rfl
+
+private theorem desc_isSome_of_cutFused {l : TypedLinked} {fuelEraseMin rootIdx : Nat}
+    {front? : Option Front} {constFold : Bool}
+    (hCut : CertifiedCutoverFusedHyps l fuelEraseMin rootIdx front? constFold) :
+    l.paramsDesc?.isSome = true := by
+  obtain ⟨desc, hDesc⟩ := hCut.paramsActive
+  rw [hDesc]; rfl
+
+private theorem loweredRaw_isSome_of_cutFused {l : TypedLinked} {fuelEraseMin rootIdx : Nat}
+    {front? : Option Front} {constFold : Bool}
+    (hCut : CertifiedCutoverFusedHyps l fuelEraseMin rootIdx front? constFold) :
+    l.loweredRaw?.isSome = true := by
+  obtain ⟨lpOrig, _, hRaw, _⟩ := hCut.fusedHyps
+  rw [hRaw]; rfl
+
+private theorem loweredPreFuse_isSome_of_cutFused {l : TypedLinked} {fuelEraseMin rootIdx : Nat}
+    {front? : Option Front} {constFold : Bool}
+    (hCut : CertifiedCutoverFusedHyps l fuelEraseMin rootIdx front? constFold) :
+    l.loweredPreFuse?.isSome = true := by
+  obtain ⟨_, lpRun, _, hPre, _⟩ := hCut.fusedHyps
+  rw [hPre]; rfl
+
+private theorem cd3RootAgreement_of_certifiedCutoverFusedHyps_translator
+    {l : TypedLinked} {fr : Front}
+    {fuelEraseMin rootIdx : Nat} {constFold : Bool} {desc : ParamsDesc}
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hCut : CertifiedCutoverFusedHyps l fuelEraseMin rootIdx (some fr) constFold)
+    (hDesc : l.paramsDesc? = some desc)
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+    IxCC.AiurBackend.IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels
+      rootIdx manifestRoot desc l.firWork := by
+  obtain ⟨⟨rootAddr, hRoot⟩, cids, hCIds, hEq⟩ := checkTranslatorBinding_sound hBind
+  obtain ⟨_, _, rA, sR, c0, hRoot', hCIds', hArity, _, _, hP4Ok⟩ :=
+    hCut.frontHyps fr rfl desc hDesc
+  rw [hRoot, Option.some.injEq, Prod.mk.injEq] at hRoot'
+  obtain ⟨rfl, rfl⟩ := hRoot'
+  rw [hCIds, Option.some.injEq] at hCIds'
+  subst hCIds'
+  rw [IxCC.AiurBackend.Translate.checkFrontPureVerifyArity_eq] at hArity
+  rw [IxCC.AiurBackend.Translate.checkFrontPureVerifyP4_eq] at hP4Ok
+  rw [← hEq] at hRun
+  exact IxCC.AiurBackend.Translate.cd3RootAgreement_of_pureVerifyRun hArity hP4Ok hRun
+
+/-- **Certified Fused Cutover-to-`CertifiedIxVMLinkedBelow` Constructor (`InlineFuse` + `DeadJpErase` + `--const-fold`):**
+Builds `CertifiedIxVMLinkedBelow fr rootIdx _ 8 (15 * u32SpecDepth + 22)` directly from
+`CertifiedCutoverFusedHyps`, discharging `BigLoweredWorld`, `IxVMIOWorld`, `ParamsReadersWorld`,
+`hParamsEntry`, and the `8×`-depth-amplified `hEntryTransferN` on
+`unfusedWorldExcept [l.entry] l.prepared.environment.source.world lpRun.program.functions`. -/
+def certifiedIxVMLinkedBelow_of_certifiedCutoverFused
+    (l : TypedLinked) (fr : Front) (fuelEraseMin rootIdx : Nat) (constFold : Bool)
+    (hCut : CertifiedCutoverFusedHyps l fuelEraseMin rootIdx (some fr) constFold)
+    {lpOrig lpRun : LoweredProgram}
+    (hRaw : l.loweredRaw? = some lpOrig)
+    (hPre : l.loweredPreFuse? = some lpRun)
+    (hlow : lowerProgramWithBigNat (functionsOnly l.firWork) l.lowered.cert l.resolvedSched =
+      .ok (lpOrig, l.bigNatPlan))
+    (hFront : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hBound : l.bigNatPlan.isEmpty = false →
+      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan
+        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+          l.prepared.environment.source.world lpRun.program.functions)
+        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth) :
+    CertifiedIxVMLinkedBelow fr rootIdx (fun d => (List.ofFn d).map .field)
+      8 (15 * IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth + 22) where
+  linked := l
+  publicEntry := l.entry
+  paramsEntry := qualified (l.paramsEntryName?.getD (entryName 0))
+  levels := fr.levels
+  hRunFir := hFront
+  rootAddr := ((fr.levels.src.roots[rootIdx]?).get (rootAddr_isSome_of_bind hBind)).1
+  srcRoot := manifestRoot
+  root := (l.firInput.exports[rootIdx]?).get (rootId_isSome_of_cutFused hCut)
+  hSrcRoot := by
+    obtain ⟨⟨rootAddr, hRoot⟩, _, _, _⟩ := checkTranslatorBinding_sound hBind
+    have hfst : ((fr.levels.src.roots[rootIdx]?).get (rootAddr_isSome_of_bind hBind)).1 = rootAddr :=
+      congrArg Prod.fst (option_get_eq_of_eq_some_cdb (rootAddr_isSome_of_bind hBind) hRoot)
+    rw [hfst]
+    exact hRoot
+  hFirExport := by
+    have hDescEq := option_get_eq_some_cdb (desc_isSome_of_cutFused hCut)
+    have hFirEq : fr.levels.fir = l.firInput := (hCut.frontHyps fr rfl _ hDescEq).1
+    rw [hFirEq]
+    exact option_get_eq_some_cdb (rootId_isSome_of_cutFused hCut)
+  P1 := l.fuelErase.program
+  P2 := l.firDead
+  P3 := l.firPoly
+  PSplit := l.firSplit
+  PBase := l.firBase
+  P4 := l.firWork
+  fplan := l.fuelErase.plan
+  minFuel := fuelEraseMin - IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack constFold
+  firMinFuel := fuelEraseMin
+  isDead := l.deadIsDead
+  origOf := l.polyOrigOf
+  firChain := by
+    have hDescEq := option_get_eq_some_cdb (desc_isSome_of_cutFused hCut)
+    have hFirEq : fr.levels.fir = l.firInput := (hCut.frontHyps fr rfl _ hDescEq).1
+    rw [hFirEq]
+    exact hCut.firChain
+  deadJpStep := hCut.deadJpStep
+  hRetained := by
+    obtain ⟨root', _, hRoot', _, _, _, hPlan'⟩ := hCut.rootInfo
+    rw [option_get_eq_of_eq_some_cdb (rootId_isSome_of_cutFused hCut) hRoot']
+    exact hPlan'
+  shape := l.lowered.cert
+  constFoldFlag := constFold
+  constFoldStep := hCut.constFoldStep
+  hFuelSlack := by
+    have hFloor : 2 ^ 55 ≤ fuelEraseMin := hCut.fuelFloor55
+    cases constFold <;>
+      simp only [IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack,
+        IxCC.AiurBackend.GuessLower.closedCallFuel] <;> omega
+  sched := l.resolvedSched
+  lp := lpOrig
+  boundFids := l.boundFunIds
+  wBig := IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+    l.prepared.environment.source.world lpRun.program.functions
+  bindSlope := bindSlope
+  bindSlack := bindSlack
+  maxDepth := maxDepth
+  hBigCore := by
+    have hDescEq := option_get_eq_some_cdb (desc_isSome_of_cutFused hCut)
+    have hRootEq := option_get_eq_some_cdb (rootId_isSome_of_cutFused hCut)
+    exact (hCut.paramsHyps _ hDescEq _ hRootEq lpRun hPre).2.2.1
+  hLow := by
+    obtain ⟨lpOrig', lpRun', hRaw', hPre', _, hTierOrig, hNdRun, hRunSub, _, _⟩ := hCut.fusedHyps
+    rw [hRaw, Option.some.injEq] at hRaw'
+    rw [hPre, Option.some.injEq] at hPre'
+    subst hRaw'
+    subst hPre'
+    obtain ⟨spec, hAliasSpec, hSpecEntry, _⟩ := hCut.aliasSelected
+    have hLibExc := hCut.libNoProgExcept
+    rw [hAliasSpec, hSpecEntry] at hLibExc
+    exact IxCC.AiurBackend.BigNatChainBridge.bigLoweredWorld_unfusedWorldExcept
+      fieldCompatible64_goldilocks hlow hTierOrig hCut.kernelPrimWorld hLibExc hNdRun hRunSub
+  hBound := hBound
+  hEmpty := hCut.emptyBindings
+  fd := ((functionsOnly l.firWork).fun?
+    ((l.firInput.exports[rootIdx]?).get (rootId_isSome_of_cutFused hCut))).get (fun_isSome_of_cutFused hCut)
+  hFun := option_get_eq_some_cdb (fun_isSome_of_cutFused hCut)
+  hSz := by
+    obtain ⟨root', _, hRoot', _, _, hSz', _⟩ := hCut.rootInfo
+    rw [option_get_eq_of_eq_some_cdb (rootId_isSome_of_cutFused hCut) hRoot']
+    exact hSz'
+  desc := l.paramsDesc?.get (desc_isSome_of_cutFused hCut)
+  hDesc := by
+    have hDescEq := option_get_eq_some_cdb (desc_isSome_of_cutFused hCut)
+    have hRootEq := option_get_eq_some_cdb (rootId_isSome_of_cutFused hCut)
+    exact (hCut.paramsHyps _ hDescEq _ hRootEq lpRun hPre).2.2.2.1
+  hClean := by
+    have hDescEq := option_get_eq_some_cdb (desc_isSome_of_cutFused hCut)
+    have hRootEq := option_get_eq_some_cdb (rootId_isSome_of_cutFused hCut)
+    exact (hCut.paramsHyps _ hDescEq _ hRootEq lpRun hPre).2.2.2.2.1
+  hIxIO := by
+    obtain ⟨spec, hAliasSpec, hSpecEntry, _⟩ := hCut.aliasSelected
+    have hLibExc := hCut.libNoProgExcept
+    have hSkipIO := hCut.skipNonIxVMIO
+    rw [hAliasSpec, hSpecEntry] at hLibExc hSkipIO
+    exact IxCC.AiurBackend.IxVMCertChain.ixvmIOWorld_unfusedWorldExcept
+      lpRun.program.functions hLibExc hSkipIO hCut.ixvmIOWorld
+  hReaders := by
+    obtain ⟨_, lpRun', _, hPre', _, _, hNdRun, _, _, _⟩ := hCut.fusedHyps
+    rw [hPre, Option.some.injEq] at hPre'
+    subst hPre'
+    have hDescEq := option_get_eq_some_cdb (desc_isSome_of_cutFused hCut)
+    have hRootEq := option_get_eq_some_cdb (rootId_isSome_of_cutFused hCut)
+    obtain ⟨_, _, _, _, _, _, hR1, hR2, hR3, hR4, hR5, hR6, _⟩ :=
+      hCut.paramsHyps _ hDescEq _ hRootEq lpRun hPre
+    exact IxCC.AiurBackend.IxVMCertChain.paramsReadersWorld_unfusedWorldExcept
+      l.prepared.environment.source hNdRun hR1 hR2 hR3 hR4 hR5 hR6
+  hParamsEntry := by
+    obtain ⟨_, lpRun', _, hPre', _, _, hNdRun, _, _, _⟩ := hCut.fusedHyps
+    rw [hPre, Option.some.injEq] at hPre'
+    subst hPre'
+    have hDescEq := option_get_eq_some_cdb (desc_isSome_of_cutFused hCut)
+    have hRootEq := option_get_eq_some_cdb (rootId_isSome_of_cutFused hCut)
+    obtain ⟨_, _, _, _, _, hEntryMem, _⟩ := hCut.paramsHyps _ hDescEq _ hRootEq lpRun hPre
+    exact IxCC.AiurBackend.InlineFuseProof.overlayWorld_hasFns
+      (IxCC.AiurBackend.InlineFuseDriverBridge.stripProgAndSkipWorld [l.entry]
+        l.prepared.environment.source.world)
+      hNdRun _ hEntryMem
+  hEntryTransferN := fun depth d h' ev => by
+    obtain ⟨_, lpRun', _, hPre', _, _, _, _, hDynDrv, hU32Spec⟩ := hCut.fusedHyps
+    rw [hPre, Option.some.injEq] at hPre'
+    subst hPre'
+    have hDescEq := option_get_eq_some_cdb (desc_isSome_of_cutFused hCut)
+    have hRootEq := option_get_eq_some_cdb (rootId_isSome_of_cutFused hCut)
+    obtain ⟨spec, hAliasSpec, hSpecEntry, _⟩ := hCut.aliasSelected
+    obtain ⟨_, _, _, _, _, hEntryMem, _, _, _, _, _, _, hAliasFn⟩ :=
+      hCut.paramsHyps _ hDescEq _ hRootEq lpRun hPre
+    have hAlias := hAliasFn spec hAliasSpec
+    rw [hSpecEntry] at hAlias
+    obtain ⟨dAlias, hltAlias, evEntry⟩ :=
+      IxCC.AiurBackend.IxVMCertChain.evalFnN_alias_step
+        (by decide : paramsEntryParamNames.Nodup) hAlias ev
+    rw [hAliasSpec, hSpecEntry] at hDynDrv hU32Spec
+    have htriv : ∀ p ∈ (IxCC.AiurBackend.ParamsEntry.paramsEntryFn
+        (l.paramsDesc?.get (desc_isSome_of_cutFused hCut))
+        (l.paramsEntryName?.getD (entryName 0))
+        (funName ((l.firInput.exports[rootIdx]?).get (rootId_isSome_of_cutFused hCut)))).params,
+        IxCC.AiurBackend.InlineFuseProof.isValOkTrivial lpRun.program.enums p.2 = true := by
+      intro p hp
+      simp only [IxCC.AiurBackend.ParamsEntry.paramsEntryFn, List.mem_map] at hp
+      obtain ⟨_, _, rfl⟩ := hp
+      rfl
+    have hlen : ((List.ofFn d).map .field).length =
+        (IxCC.AiurBackend.ParamsEntry.paramsEntryFn
+          (l.paramsDesc?.get (desc_isSome_of_cutFused hCut))
+          (l.paramsEntryName?.getD (entryName 0))
+          (funName ((l.firInput.exports[rootIdx]?).get (rootId_isSome_of_cutFused hCut)))).params.length := by
+      simp [IxCC.AiurBackend.ParamsEntry.paramsEntryFn, paramsEntryParamNames]
+    have evBig :=
+      IxCC.AiurBackend.Sq5InlineFuseNonVac.inlineFuse_driver_except_dynamic_entry_backward_N
+        hDynDrv hU32Spec hEntryMem htriv hlen evEntry
+    exact ⟨IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+        IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth dAlias,
+      h',
+      by unfold IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound; omega,
+      Heap.Extends.refl h', evBig⟩
+  hFrontAgree := by
+    have hDescEq := option_get_eq_some_cdb (desc_isSome_of_cutFused hCut)
+    exact FrontRootAgreement.ofCD3RootAgreement
+      (cd3RootAgreement_of_certifiedCutoverFusedHyps_translator hCut hDescEq hBind hRunTrans)
+
+/-- **Certified Fused Driver-to-`CertifiedIxVMLinkedBelow` Constructor (`InlineFuse` + `DeadJpErase` + `--const-fold`):**
+Builds `CertifiedIxVMLinkedBelow fr rootIdx _ 8 (15 * u32SpecDepth + 22)` directly from
+`Driver.frontCertified`, `Driver.linkTypedWithEnv` with `inlineFuse := true` (and arbitrary
+`constFold : Bool`), and `(evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+none expectedCertifiedRootName constFold true true).mandatoryOk = true`. -/
+def certifiedIxVMLinkedBelow_of_driverCertifiedFused
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true = .ok l)
+    (hGate : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true).mandatoryOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hBound : ∀ lpRun, l.loweredPreFuse? = some lpRun → l.bigNatPlan.isEmpty = false →
+      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan
+        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+          l.prepared.environment.source.world lpRun.program.functions)
+        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth) :
+    CertifiedIxVMLinkedBelow fr rootIdx (fun d => (List.ofFn d).map .field)
+      8 (15 * IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth + 22) :=
+  let hCut := certifiedCutoverChecks_fused_implies_hyps l fuelEraseMin rootIdx (some fr) constFold hGate
+  let hRaw : l.loweredRaw? = some (l.loweredRaw?.get (loweredRaw_isSome_of_cutFused hCut)) :=
+    option_get_eq_some_cdb (loweredRaw_isSome_of_cutFused hCut)
+  let hPre : l.loweredPreFuse? = some (l.loweredPreFuse?.get (loweredPreFuse_isSome_of_cutFused hCut)) :=
+    option_get_eq_some_cdb (loweredPreFuse_isSome_of_cutFused hCut)
+  let hlow : lowerProgramWithBigNat (functionsOnly l.firWork) l.lowered.cert l.resolvedSched =
+      .ok (l.loweredRaw?.get (loweredRaw_isSome_of_cutFused hCut), l.bigNatPlan) := by
+    obtain ⟨_, lpOrig, hRaw', hlow'⟩ := linkTypedWithEnv_certified_low_opt hLinkDrv
+    rw [hRaw, Option.some.injEq] at hRaw'
+    subst hRaw'
+    exact hlow'
+  certifiedIxVMLinkedBelow_of_certifiedCutoverFused l fr fuelEraseMin rootIdx constFold hCut
+    hRaw hPre hlow (frontCertified_runFir hFrontDrv) hBind hRunTrans (hBound _ hPre)
 
 /-- **Certified Driver-to-`CertifiedIxVMLinkedBelow` Constructor:**
 Directly builds `CertifiedIxVMLinkedBelow` from `Driver.frontCertified`, `Driver.linkTypedWithEnv`,
@@ -3110,6 +3413,10 @@ theorem shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok :
 /-- info: 'IxCCAiur.IxVM.CompiledDriverBridge.certifiedIxVMLinkedBelow_of_driverCertifiedOpt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms certifiedIxVMLinkedBelow_of_driverCertifiedOpt
+
+/-- info: 'IxCCAiur.IxVM.CompiledDriverBridge.certifiedIxVMLinkedBelow_of_driverCertifiedFused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedIxVMLinkedBelow_of_driverCertifiedFused
 
 /-- info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_soundness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

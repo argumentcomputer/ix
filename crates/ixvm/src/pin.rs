@@ -7,7 +7,9 @@
 //! compiled-IxVM `--params-entry` contract:
 //! - `certified_build == true`, `certified_artifact == true`,
 //!   `params_entry == true`,
-//! - `const_fold == false`, `inline_fuse == false`,
+//! - `const_fold` present (`true` or `false`; adds `+1024` fuel slack when
+//!   `true`), `inline_fuse` present (`true` or `false`; enforces `8×` `2^56`
+//!   depth cap and `8×` clock slope when `true`),
 //! - `fuel_erase_min >= 2^55` (`MIN_FUEL_ERASE_55`),
 //! - `row_cap ∈ [1, 2^39]` (`GOLDILOCKS_MAX_ROW_CAP`),
 //!   `static_hfuel_ok == true`, and re-evaluated `S8-04`
@@ -52,27 +54,53 @@ pub const GOLDILOCKS_MAX_ROW_CAP: u64 = 1u64 << 39;
 /// `CertifiedBindings23.natLimit` and `CertifiedBuild.groupedCallDepthLimit`.
 pub const NAT_LIMIT_56: u128 = 1u128 << 56;
 
-/// Overflow-safe `S8-04` grouped call-depth ceiling check (`natLimit = 2^56`):
-/// `(row_cap * inlined_fn_count) * (max_expand_depth + 1) + max_expand_depth + 1 <= 2^56`.
+/// Extra FIR fuel slack required when certified `--const-fold` is enabled,
+/// matching `ConstFoldProof.constFoldFuelSlack true = 1024`.
+pub const CONST_FOLD_FUEL_SLACK: u128 = 1024;
+
+/// Overflow-safe `S8-04` grouped call-depth ceiling check (`natLimit = 2^56`),
+/// matching `CertifiedBuild.checkGroupedCallDepthCap`:
+/// - Unfused (`inline_fuse == false`): `grouped + 1 <= 2^56`,
+/// - Fused (`inline_fuse == true`):
+///   `8 * grouped + 15 * u32_d + 22 + 1 <= 2^56`,
+/// where `grouped = (row_cap * inlined_fn_count) * (max_expand_depth + 1) +
+/// max_expand_depth`.
 pub fn check_grouped_call_depth_cap(
   row_cap: u64,
   inlined_fn_count: u64,
   max_expand_depth: u64,
+  inline_fuse: bool,
+  u32_d: u64,
 ) -> bool {
   let rc = u128::from(row_cap);
   let ifc = u128::from(inlined_fn_count);
   let med = u128::from(max_expand_depth);
+  let ud = u128::from(u32_d);
   let Some(med1) = med.checked_add(1) else { return false };
-  rc.checked_mul(ifc)
+  let Some(grouped) = rc
+    .checked_mul(ifc)
     .and_then(|v| v.checked_mul(med1))
     .and_then(|v| v.checked_add(med))
+  else {
+    return false;
+  };
+  let eff_depth = if inline_fuse {
+    8u128
+      .checked_mul(grouped)
+      .and_then(|v| ud.checked_mul(15).and_then(|u| v.checked_add(u)))
+      .and_then(|v| v.checked_add(22))
+  } else {
+    Some(grouped)
+  };
+  eff_depth
     .and_then(|v| v.checked_add(1))
     .is_some_and(|depth_plus_1| depth_plus_1 <= NAT_LIMIT_56)
 }
 
 /// Re-evaluate `S8-04` / `S5-11` `CertifiedBuild.checkStaticHfuelParametric`:
-/// `row_cap * slope + slack <= min_fuel` in overflow-safe `u128` arithmetic,
-/// preventing a spoofed `"static_hfuel_ok": true` in unsigned pin JSON.
+/// `row_cap * slope + slack <= min_fuel` in overflow-safe `u128` arithmetic
+/// (including `+1024` fuel slack when `const_fold == true`), preventing a
+/// spoofed `"static_hfuel_ok": true` in unsigned pin JSON.
 #[allow(clippy::too_many_arguments)]
 pub fn check_static_hfuel_parametric(
   inline_fuse: bool,
@@ -86,6 +114,7 @@ pub fn check_static_hfuel_parametric(
   ptr_slack: u64,
   rom_depth: u64,
   u32_d: u64,
+  const_fold: bool,
 ) -> bool {
   let rc = u128::from(row_cap);
   let mf = u128::from(min_fuel);
@@ -104,6 +133,7 @@ pub fn check_static_hfuel_parametric(
     return false;
   };
   let max_slack = bsl.max(ptr_term);
+  let cf_slack = if const_fold { CONST_FOLD_FUEL_SLACK } else { 0 };
   let slope = if inline_fuse {
     8u128
       .checked_mul(bs1)
@@ -119,8 +149,12 @@ pub fn check_static_hfuel_parametric(
       .and_then(|v| v.checked_add(22))
       .and_then(|v| bs1.checked_mul(v))
       .and_then(|v| v.checked_add(max_slack))
+      .and_then(|v| v.checked_add(cf_slack))
   } else {
-    bs1.checked_mul(med).and_then(|v| v.checked_add(max_slack))
+    bs1
+      .checked_mul(med)
+      .and_then(|v| v.checked_add(max_slack))
+      .and_then(|v| v.checked_add(cf_slack))
   };
   let (Some(slope), Some(slack)) = (slope, slack) else { return false };
   rc.checked_mul(slope)
@@ -479,13 +513,17 @@ pub fn check_pin_bytes_with_policy(
       mismatches
         .push(format!("params_entry: expected true, pin {params_entry:?}"));
     }
-    if const_fold != Some(false) {
-      mismatches
-        .push(format!("const_fold: expected false, pin {const_fold:?}"));
+    if const_fold.is_none() {
+      mismatches.push(
+        "const_fold: missing required boolean field (expected true or false)"
+          .into(),
+      );
     }
-    if inline_fuse != Some(false) {
-      mismatches
-        .push(format!("inline_fuse: expected false, pin {inline_fuse:?}"));
+    if inline_fuse.is_none() {
+      mismatches.push(
+        "inline_fuse: missing required boolean field (expected true or false)"
+          .into(),
+      );
     }
     match fuel_erase_min {
       Some(v) if v >= MIN_FUEL_ERASE_55 => {},
@@ -535,15 +573,15 @@ pub fn check_pin_bytes_with_policy(
         mismatches.push(msg);
       }
     }
-    if let (Some(rc), Some(ifc), Some(med)) =
-      (row_cap, inlined_fn_count, max_expand_depth)
+    if let (Some(rc), Some(ifc), Some(med), Some(inf), Some(ud)) =
+      (row_cap, inlined_fn_count, max_expand_depth, inline_fuse, u32_d)
       && rc > 0
       && rc <= GOLDILOCKS_MAX_ROW_CAP
-      && !check_grouped_call_depth_cap(rc, ifc, med)
+      && !check_grouped_call_depth_cap(rc, ifc, med, inf, ud)
     {
       mismatches.push(format!(
-        "grouped_call_depth: (row_cap={rc} * inlined_fn_count={ifc}) * \
-         (max_expand_depth={med} + 1) + max_expand_depth + 1 exceeds \
+        "grouped_call_depth: inline_fuse={inf}, u32_d={ud}, row_cap={rc}, \
+         inlined_fn_count={ifc}, max_expand_depth={med} exceeds \
          natLimit {NAT_LIMIT_56} (2^56)",
       ));
     }
@@ -568,6 +606,8 @@ pub fn check_pin_bytes_with_policy(
       Some(psk),
       Some(rd),
       Some(ud),
+      Some(inf),
+      Some(cf),
     ) = (
       row_cap,
       fuel_erase_min,
@@ -579,24 +619,17 @@ pub fn check_pin_bytes_with_policy(
       ptr_slack,
       rom_depth,
       u32_d,
+      inline_fuse,
+      const_fold,
     ) && rc > 0
       && rc <= GOLDILOCKS_MAX_ROW_CAP
       && !check_static_hfuel_parametric(
-        inline_fuse.unwrap_or(false),
-        rc,
-        mf,
-        ifc,
-        med,
-        bsl,
-        bsk,
-        psl,
-        psk,
-        rd,
-        ud,
+        inf, rc, mf, ifc, med, bsl, bsk, psl, psk, rd, ud, cf,
       )
     {
       mismatches.push(format!(
-        "static_hfuel_ok: S8-04 parametric clock bound failed for row_cap={rc}, \
+        "static_hfuel_ok: S8-04 parametric clock bound failed for \
+         inline_fuse={inf}, const_fold={cf}, row_cap={rc}, \
          fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, \
          bind_slope={bsl}, bind_slack={bsk}, ptr_slope={psl}, ptr_slack={psk}, \
          rom_depth={rd}, u32_d={ud}",
@@ -1237,13 +1270,17 @@ mod tests {
       "params_entry",
     );
     push_case(
-      "const_fold=true",
-      |v| v["const_fold"] = json!(true),
+      "const_fold missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("const_fold");
+      },
       "const_fold",
     );
     push_case(
-      "inline_fuse=true",
-      |v| v["inline_fuse"] = json!(true),
+      "inline_fuse missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("inline_fuse");
+      },
       "inline_fuse",
     );
     push_case(
@@ -1468,7 +1505,8 @@ mod tests {
       0,
       0,
       0,
-      0
+      0,
+      false
     ));
     assert!(!check_static_hfuel_parametric(
       false,
@@ -1481,7 +1519,8 @@ mod tests {
       0,
       0,
       0,
-      0
+      0,
+      false
     ));
     assert!(check_static_hfuel_parametric(
       false,
@@ -1494,7 +1533,8 @@ mod tests {
       0,
       0,
       0,
-      0
+      0,
+      false
     ));
   }
 
@@ -1772,12 +1812,26 @@ mod tests {
       0,
       0,
       0,
+      0,
+      false
+    ));
+    assert!(!check_grouped_call_depth_cap(
+      GOLDILOCKS_MAX_ROW_CAP,
+      16384,
+      8,
+      false,
       0
     ));
-    assert!(!check_grouped_call_depth_cap(GOLDILOCKS_MAX_ROW_CAP, 16384, 8));
     // Overflow safety: extreme u64::MAX inputs fail closed without panic.
-    assert!(!check_grouped_call_depth_cap(u64::MAX, u64::MAX, u64::MAX));
-    assert!(!check_grouped_call_depth_cap(1, 1, u64::MAX));
+    assert!(!check_grouped_call_depth_cap(
+      u64::MAX,
+      u64::MAX,
+      u64::MAX,
+      false,
+      0
+    ));
+    assert!(!check_grouped_call_depth_cap(1, 1, u64::MAX, false, 0));
+    assert!(!check_grouped_call_depth_cap(u64::MAX, 1, 0, true, u64::MAX));
 
     let mut overflow_pin =
       make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
@@ -1818,7 +1872,13 @@ mod tests {
 
     // Positive control: row_cap = 2^39, ifc = 3394, med = 5, fuel = 2^61 has
     // groupedCallDepth + 1 = 2^39 * 3394 * 6 + 6 < 2^56 and passes CertifiedIxvm.
-    assert!(check_grouped_call_depth_cap(GOLDILOCKS_MAX_ROW_CAP, 3394, 5));
+    assert!(check_grouped_call_depth_cap(
+      GOLDILOCKS_MAX_ROW_CAP,
+      3394,
+      5,
+      false,
+      0
+    ));
     let mut valid_pin =
       make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
     let vobj = valid_pin.as_object_mut().unwrap();
@@ -1912,5 +1972,139 @@ mod tests {
     )
     .expect_err("non-u64 rom_depth_per_row must fail closed");
     assert!(err_ty.contains("rom_depth_per_row"), "{err_ty}");
+  }
+
+  #[test]
+  fn accepts_certified_fused_const_fold_pin_and_refuses_8x_depth_overflow() {
+    let prog = sample_certified_program();
+    let pkg_bytes = Package { program: prog.clone(), trace: None }.encode();
+    let digest = Digest::of(&pkg_bytes);
+    let row_cap_37: u64 = 1u64 << 37;
+
+    // Positive certified fused + const_fold preset pin:
+    // row_cap = 2^37, fuel_erase_min = 2^61, ifc = 3394, med = 5,
+    // bind_slope = 63, bind_slack = 256, u32_d = 16.
+    assert!(check_grouped_call_depth_cap(row_cap_37, 3394, 5, true, 16));
+    assert!(check_static_hfuel_parametric(
+      true,
+      row_cap_37,
+      1u64 << 61,
+      3394,
+      5,
+      63,
+      256,
+      0,
+      0,
+      0,
+      16,
+      true
+    ));
+    let mut fused_pin =
+      make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
+    let fobj = fused_pin.as_object_mut().unwrap();
+    fobj.insert("const_fold".into(), json!(true));
+    fobj.insert("inline_fuse".into(), json!(true));
+    fobj.insert("row_cap".into(), json!(row_cap_37));
+    fobj.insert("fuel_erase_min".into(), json!(1u64 << 61));
+    fobj.insert("u32_d".into(), json!(16u64));
+    let report = check_pin_bytes(
+      "fused-const-fold-2p37",
+      &serde_json::to_vec(&fused_pin).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+    )
+    .expect("certified fused + const_fold pin at row_cap=2^37 must pass");
+    assert!(report.checked);
+    assert!(report.certified_policy_enforced);
+    assert_eq!(report.const_fold, Some(true));
+    assert_eq!(report.inline_fuse, Some(true));
+    assert_eq!(report.row_cap, Some(row_cap_37));
+
+    // Negative 8x 2^56 depth-cap control: at inline_fuse = true,
+    // row_cap = 2^39, ifc = 3394, med = 5, u32_d = 16, fuel_erase_min = 2^63
+    // passes check_static_hfuel_parametric, yet 8 * grouped + 263 > 2^56!
+    assert!(check_static_hfuel_parametric(
+      true,
+      GOLDILOCKS_MAX_ROW_CAP,
+      1u64 << 63,
+      3394,
+      5,
+      63,
+      256,
+      0,
+      0,
+      0,
+      16,
+      true
+    ));
+    assert!(!check_grouped_call_depth_cap(
+      GOLDILOCKS_MAX_ROW_CAP,
+      3394,
+      5,
+      true,
+      16
+    ));
+    let mut fused_overflow = fused_pin;
+    let ovf_obj = fused_overflow.as_object_mut().unwrap();
+    ovf_obj.insert("row_cap".into(), json!(GOLDILOCKS_MAX_ROW_CAP));
+    ovf_obj.insert("fuel_erase_min".into(), json!(1u64 << 63));
+    let err = check_pin_bytes(
+      "fused-depth-overflow-2p39",
+      &serde_json::to_vec(&fused_overflow).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+    )
+    .expect_err("fused row_cap=2^39 must be rejected by 8x 2^56 depth cap");
+    assert!(
+      err.contains("grouped_call_depth") && err.contains("2^56"),
+      "unexpected error: {err}"
+    );
+
+    // Exact +1024 const_fold fuel-slack boundary check.
+    let base_bound: u64 = 64 * ((1u64 << 30) * 3394 * 6 + 5) + 256;
+    assert!(check_static_hfuel_parametric(
+      false,
+      1u64 << 30,
+      base_bound,
+      3394,
+      5,
+      63,
+      256,
+      0,
+      0,
+      0,
+      0,
+      false
+    ));
+    assert!(check_static_hfuel_parametric(
+      false,
+      1u64 << 30,
+      base_bound + 1024,
+      3394,
+      5,
+      63,
+      256,
+      0,
+      0,
+      0,
+      0,
+      true
+    ));
+    assert!(!check_static_hfuel_parametric(
+      false,
+      1u64 << 30,
+      base_bound + 1023,
+      3394,
+      5,
+      63,
+      256,
+      0,
+      0,
+      0,
+      0,
+      true
+    ));
   }
 }
