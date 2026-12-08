@@ -47,6 +47,125 @@ pub(super) fn cuda_memory_budget_from_total(
   total.saturating_sub(reserve)
 }
 
+/// Maximum concurrent compiled-writer `DeviceTrace::write_rows` GPU tiles.
+///
+/// Compiled CUDA trace writers keep slots in GPU registers (needing only a
+/// tiny status workspace plus up to one 64 MiB download tile per thread).
+/// Bounding concurrency to 4 saturates GPU/PCIe during `batch_pins` while
+/// capping live temporary tiles to `<= 256 MiB` and scaling down to 1 under
+/// tight free VRAM.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) const COMPILED_WRITE_ROWS_MAX_CONCURRENCY: usize = 4;
+
+/// Free-VRAM threshold (2 GiB) below which compiled `DeviceTrace::write_rows`
+/// flushes the calling thread's per-thread CUDA stream immediately after
+/// dropping its tile so mempool pages return to other threads without delay.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) const COMPILED_WRITE_ROWS_SYNC_THRESHOLD_BYTES: u64 = 2 << 30;
+
+/// Compute the concurrent compiled-writer `DeviceTrace::write_rows` permit
+/// count for a given free-VRAM reading and download tile size.
+///
+/// Reserves `4 * tile_bytes` (`256 MiB` for `64 MiB` tiles) per permit and
+/// clamps to `1..=COMPILED_WRITE_ROWS_MAX_CONCURRENCY`.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) fn compiled_write_rows_permits(
+  free_vram_bytes: Option<u64>,
+  tile_bytes: usize,
+) -> usize {
+  let per_permit =
+    u64::try_from(tile_bytes).unwrap_or(u64::MAX).saturating_mul(4).max(1);
+  match free_vram_bytes {
+    Some(free) => usize::try_from(free / per_permit)
+      .unwrap_or(usize::MAX)
+      .clamp(1, COMPILED_WRITE_ROWS_MAX_CONCURRENCY),
+    None => COMPILED_WRITE_ROWS_MAX_CONCURRENCY,
+  }
+}
+
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+struct WriteRowsGateState {
+  active: usize,
+  exclusive: bool,
+  exclusive_waiting: usize,
+}
+
+/// Dynamic-cap counting semaphore bounding host-fallback
+/// `DeviceTrace::write_rows` concurrency: GPU-interpreter circuits (and
+/// tight-VRAM fallbacks) acquire `limit = 1` (strictly exclusive), while
+/// compiled writers acquire up to 4 concurrent permits scaled by free VRAM.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) struct WriteRowsGate {
+  state: std::sync::Mutex<WriteRowsGateState>,
+  cvar: std::sync::Condvar,
+}
+
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) struct WriteRowsPermit<'a> {
+  gate: &'a WriteRowsGate,
+  exclusive: bool,
+}
+
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+impl WriteRowsGate {
+  pub(super) const fn new() -> Self {
+    Self {
+      state: std::sync::Mutex::new(WriteRowsGateState {
+        active: 0,
+        exclusive: false,
+        exclusive_waiting: 0,
+      }),
+      cvar: std::sync::Condvar::new(),
+    }
+  }
+
+  /// Acquire a permit once concurrency is within `limit.max(1)`. A `limit` of
+  /// `1` acquires an exclusive permit that waits for all active permits to
+  /// drain and blocks concurrent shared permits until released.
+  pub(super) fn acquire(&self, limit: usize) -> WriteRowsPermit<'_> {
+    let limit = limit.max(1);
+    let mut state =
+      self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if limit == 1 {
+      state.exclusive_waiting += 1;
+      while state.exclusive || state.active > 0 {
+        state = self
+          .cvar
+          .wait(state)
+          .unwrap_or_else(std::sync::PoisonError::into_inner);
+      }
+      state.exclusive_waiting -= 1;
+      state.active = 1;
+      state.exclusive = true;
+      WriteRowsPermit { gate: self, exclusive: true }
+    } else {
+      while state.exclusive
+        || state.exclusive_waiting > 0
+        || state.active >= limit
+      {
+        state = self
+          .cvar
+          .wait(state)
+          .unwrap_or_else(std::sync::PoisonError::into_inner);
+      }
+      state.active += 1;
+      WriteRowsPermit { gate: self, exclusive: false }
+    }
+  }
+}
+
+impl Drop for WriteRowsPermit<'_> {
+  fn drop(&mut self) {
+    let mut state =
+      self.gate.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.active = state.active.saturating_sub(1);
+    if self.exclusive {
+      state.exclusive = false;
+    }
+    self.gate.cvar.notify_all();
+  }
+}
+
 /// Minimum spare VRAM headroom required to prefer `ShardedMode::Prefetch`
 /// (which holds two adjacent shard images concurrently) over
 /// `ShardedMode::SingleImage`. Without generous headroom, concurrent shard

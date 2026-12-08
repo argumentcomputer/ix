@@ -3875,11 +3875,14 @@ pub(super) struct DeviceRecord {
   restore: RwLock<Option<RecordOrigin>>,
   /// Launch workspaces, reused by tiles and freed with the record.
   workspaces: Mutex<Vec<Workspace>>,
-  /// Serializes host-fallback [`DeviceTrace::write_rows`] calls (for example
-  /// during multi-threaded `pinning::evaluate_generated`) so Rayon workers
-  /// reuse a single GPU workspace and download tile instead of allocating one
-  /// per CPU thread and spiking VRAM.
-  write_rows_lock: Mutex<()>,
+  /// Dynamic-cap semaphore bounding host-fallback [`DeviceTrace::write_rows`]
+  /// concurrency across Rayon workers (for example during multi-threaded
+  /// `pinning::evaluate_generated`): GPU-interpreter circuits run exclusively
+  /// (`limit = 1`) so multi-hundred MiB interpreter workspaces never multiply
+  /// across CPU threads, while compiled CUDA trace writers (which keep slots
+  /// in registers and need only a bounded <= 64 MiB download tile) run with up
+  /// to 4 concurrent tiles scaled by free VRAM.
+  write_rows_gate: planning::WriteRowsGate,
   /// Whether multi-stark's release requests free the record.
   releasable: bool,
   /// Device bytes of the uploaded record.
@@ -4051,7 +4054,7 @@ impl DeviceRecord {
       origin: std::ptr::from_ref(record).cast(),
       restore: RwLock::new(None),
       workspaces: Mutex::new(vec![]),
-      write_rows_lock: Mutex::new(()),
+      write_rows_gate: planning::WriteRowsGate::new(),
       releasable: release_enabled(),
       bytes,
       compiled: plans.compiled.clone(),
@@ -4113,7 +4116,7 @@ impl DeviceRecord {
       origin: std::ptr::from_ref(record).cast(),
       restore: RwLock::new(None),
       workspaces: Mutex::new(vec![]),
-      write_rows_lock: Mutex::new(()),
+      write_rows_gate: planning::WriteRowsGate::new(),
       releasable: release_enabled(),
       bytes: 0,
       compiled: plans.compiled.clone(),
@@ -4358,6 +4361,10 @@ impl DeviceRecord {
 
   fn width(&self, ci: usize) -> usize {
     self.image.circuits[ci].as_ref().map_or(0, |c| c.width as usize)
+  }
+
+  fn is_compiled(&self, ci: usize) -> bool {
+    self.compiled.as_ref().is_some_and(|s| s.covers(ci))
   }
 
   /// Whether `state` holds what a tile of `shard` reads: the whole record,
@@ -5367,17 +5374,24 @@ impl TraceGenerator<Val> for DeviceTrace {
     let row_bytes = width.checked_mul(8).expect("generated row byte overflow");
     let mut chunk_rows =
       (WRITE_ROWS_TILE_BYTES / row_bytes.max(1)).max(1).min(rows);
+    let is_compiled = self.record.is_compiled(self.circuit);
     let mut run = || -> Result<(), String> {
-      // Serialize host-fallback GPU population across Rayon worker threads
-      // (such as `multi_stark::pinning::evaluate_generated`) so at most one
-      // download tile and one interpreter scratch workspace are live at once,
-      // matching `pooled_scratch`'s bounded VRAM budget and preventing
-      // per-thread CUDA stream mempool fragmentation.
-      let _write_rows_guard = self
-        .record
-        .write_rows_lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      // Bound host-fallback GPU population across Rayon worker threads (such
+      // as `multi_stark::pinning::evaluate_generated`): GPU-interpreter
+      // circuits serialize strictly (`limit = 1`) so at most one interpreter
+      // scratch workspace and download tile are live at once, while compiled
+      // writers (which keep slots in registers) allow up to 4 concurrent
+      // <= 64 MiB tiles scaled by live free VRAM.
+      let free = if is_compiled { device_free(self.record.device) } else { 0 };
+      let limit = if is_compiled {
+        planning::compiled_write_rows_permits(
+          (free > 0).then_some(free),
+          WRITE_ROWS_TILE_BYTES,
+        )
+      } else {
+        1
+      };
+      let _write_rows_permit = self.record.write_rows_gate.acquire(limit);
       // Allocate a bounded GPU download tile (<= 64 MiB), shedding any
       // speculative prefetched shard and shrinking the chunk size on OOM so
       // tight-VRAM fallback never panics on a temporary tile.
@@ -5386,6 +5400,9 @@ impl TraceGenerator<Val> for DeviceTrace {
           Ok(buf) => break buf,
           Err(err) => {
             let shed = self.record.shed_prefetched();
+            // SAFETY: synchronizes the calling thread's per-thread stream so
+            // freed blocks return to the device pool before retrying.
+            let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
             multi_stark::cuda::release_device_memory();
             if shed {
               continue;
@@ -5429,10 +5446,16 @@ impl TraceGenerator<Val> for DeviceTrace {
         done += take;
       }
       drop(tile);
-      // Flush the calling thread's per-thread stream free immediately so
-      // Rayon threads never strand pool pages across per-thread CUDA streams.
-      // SAFETY: synchronizes the calling thread's per-thread stream.
-      let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+      if !is_compiled
+        || (free > 0
+          && free < planning::COMPILED_WRITE_ROWS_SYNC_THRESHOLD_BYTES)
+      {
+        // Flush the calling thread's per-thread stream free immediately on the
+        // interpreter path (or under tight VRAM) so Rayon threads never strand
+        // pool pages across per-thread CUDA streams.
+        // SAFETY: synchronizes the calling thread's per-thread stream.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+      }
       Ok(())
     };
     run().unwrap_or_else(|error| panic!("{error}"));

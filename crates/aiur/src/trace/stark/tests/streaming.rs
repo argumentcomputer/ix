@@ -1877,3 +1877,80 @@ fn stage1_tree_budget_adapts_to_live_rss_headroom_and_throttles_under_pressure()
   }
   assert_eq!(no_rss_admitted, 8);
 }
+
+#[test]
+fn compiled_write_rows_permits_scales_with_free_vram() {
+  use super::super::planning::{
+    COMPILED_WRITE_ROWS_MAX_CONCURRENCY, compiled_write_rows_permits,
+  };
+  let mib = 1u64 << 20;
+  let gib = 1u64 << 30;
+  let tile = 64usize << 20;
+
+  assert_eq!(
+    compiled_write_rows_permits(Some(8 * gib), tile),
+    COMPILED_WRITE_ROWS_MAX_CONCURRENCY
+  );
+  assert_eq!(compiled_write_rows_permits(Some(gib), tile), 4);
+  assert_eq!(compiled_write_rows_permits(Some(768 * mib), tile), 3);
+  assert_eq!(compiled_write_rows_permits(Some(512 * mib), tile), 2);
+  assert_eq!(compiled_write_rows_permits(Some(256 * mib), tile), 1);
+  assert_eq!(compiled_write_rows_permits(Some(0), tile), 1);
+  assert_eq!(
+    compiled_write_rows_permits(None, tile),
+    COMPILED_WRITE_ROWS_MAX_CONCURRENCY
+  );
+}
+
+#[test]
+fn write_rows_gate_bounds_concurrency_and_serializes_interpreter_path() {
+  use super::super::planning::WriteRowsGate;
+  use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  };
+  use std::time::Duration;
+
+  let gate = Arc::new(WriteRowsGate::new());
+  let in_flight = Arc::new(AtomicUsize::new(0));
+  let peak_compiled = Arc::new(AtomicUsize::new(0));
+  let exclusive_overlap = Arc::new(AtomicUsize::new(0));
+
+  // Spawn 6 compiled-path workers (limit = 4) + 2 interpreter-path workers
+  // (limit = 1). Compiled workers must overlap up to 4 without exceeding 4,
+  // and interpreter workers must observe zero overlap while holding the gate.
+  std::thread::scope(|s| {
+    for i in 0..8 {
+      let gate = Arc::clone(&gate);
+      let in_flight = Arc::clone(&in_flight);
+      let peak_compiled = Arc::clone(&peak_compiled);
+      let exclusive_overlap = Arc::clone(&exclusive_overlap);
+      s.spawn(move || {
+        let is_interpreter = i >= 6;
+        let limit = if is_interpreter { 1 } else { 4 };
+        for _ in 0..4 {
+          let _permit = gate.acquire(limit);
+          let cur = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+          if is_interpreter {
+            if cur != 1 {
+              exclusive_overlap.fetch_add(1, Ordering::SeqCst);
+            }
+          } else {
+            peak_compiled.fetch_max(cur, Ordering::SeqCst);
+            assert!(cur <= 4, "compiled concurrency exceeded 4: {cur}");
+          }
+          std::thread::sleep(Duration::from_millis(5));
+          in_flight.fetch_sub(1, Ordering::SeqCst);
+        }
+      });
+    }
+  });
+
+  assert_eq!(in_flight.load(Ordering::SeqCst), 0);
+  assert_eq!(exclusive_overlap.load(Ordering::SeqCst), 0);
+  assert!(
+    (2..=4).contains(&peak_compiled.load(Ordering::SeqCst)),
+    "expected compiled concurrency in 2..=4, got {}",
+    peak_compiled.load(Ordering::SeqCst)
+  );
+}
