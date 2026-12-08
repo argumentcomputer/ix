@@ -17,8 +17,11 @@ Environment variables:
   single-device controller gate, and run full CPU/CUDA proof parity.
 - `MULTI_STARK_CUDA_DEVICE`: CUDA device index for the hardware controller gate
   (default `0`).
-- `IX_AIUR_ARTIFACT`, `IX_RECURSION_ARTIFACT`, `IX_AGGR_ARTIFACT`: reuse
-  pre-exported `.ixa` artifacts instead of re-exporting them.
+- `IX_IXVM_COMPILED_ARTIFACT`, `IX_AIUR_ARTIFACT`, `IX_RECURSION_ARTIFACT`,
+  `IX_AGGR_ARTIFACT`: reuse pre-exported `.ixa` artifacts instead of re-exporting them
+  (`IX_IXVM_COMPILED_ARTIFACT` supplies the default certified compiled `IxVM-C` artifact,
+  while `IX_AIUR_ARTIFACT` supplies Aiur-authored `IxVM-A` for isolated `--ixvm-a`
+  regression checks).
 - `IX_CHECK_FORMAL_SKIP_BUILD=1`: skip the initial `lake build` and `cargo build`
   steps when an upstream CI build job has already compiled all binaries.
 - `IX_CHECK_FORMAL_SKIP_AIUR_UNITS=1`: skip `u32_tests` when an upstream CI job
@@ -31,9 +34,9 @@ open System
 
 def usage : String :=
   "usage: lean --run Scripts/CheckFormal.lean [--dry-run | --self-test | --security-128-gate | --help]\n\n" ++
-  "Integration gate for IxVM, MultiStark, Aiur, and the ix CLI.\n" ++
+  "Integration gate for IxVM-C, IxVM-A, MultiStark, Aiur, and the ix CLI.\n" ++
   "Honors IX_TEST_OUTPUT_DIR, IX_TEST_CUDA, MULTI_STARK_CUDA_DEVICE,\n" ++
-  "IX_AIUR_ARTIFACT, IX_RECURSION_ARTIFACT, and IX_AGGR_ARTIFACT."
+  "IX_IXVM_COMPILED_ARTIFACT, IX_AIUR_ARTIFACT, IX_RECURSION_ARTIFACT, and IX_AGGR_ARTIFACT."
 
 inductive Mode where
   | run
@@ -100,6 +103,7 @@ structure EnvConfig where
   outputDir : Option String := none
   testCuda : Bool := false
   cudaDevice : String := "0"
+  compiledIxvmArtifact : Option String := none
   aiurArtifact : Option String := none
   recursionArtifact : Option String := none
   aggrArtifact : Option String := none
@@ -111,14 +115,15 @@ def readEnvConfig : IO EnvConfig := do
   let outputDir ← getNonEmptyEnv "IX_TEST_OUTPUT_DIR"
   let testCuda := (← getNonEmptyEnv "IX_TEST_CUDA") == some "1"
   let cudaDevice := (← getNonEmptyEnv "MULTI_STARK_CUDA_DEVICE").getD "0"
+  let compiledIxvmArtifact ← getNonEmptyEnv "IX_IXVM_COMPILED_ARTIFACT"
   let aiurArtifact ← getNonEmptyEnv "IX_AIUR_ARTIFACT"
   let recursionArtifact ← getNonEmptyEnv "IX_RECURSION_ARTIFACT"
   let aggrArtifact ← getNonEmptyEnv "IX_AGGR_ARTIFACT"
   let skipBuild := (← getNonEmptyEnv "IX_CHECK_FORMAL_SKIP_BUILD") == some "1"
   let skipAiurUnits := (← getNonEmptyEnv "IX_CHECK_FORMAL_SKIP_AIUR_UNITS") == some "1"
   return {
-    outputDir, testCuda, cudaDevice, aiurArtifact, recursionArtifact, aggrArtifact,
-    skipBuild, skipAiurUnits
+    outputDir, testCuda, cudaDevice, compiledIxvmArtifact, aiurArtifact, recursionArtifact,
+    aggrArtifact, skipBuild, skipAiurUnits
   }
 
 /-- A single step in the formal gate plan. -/
@@ -129,7 +134,7 @@ inductive Step where
   | security128Gate (env : Array (String × Option String))
   deriving BEq, Repr
 
-/-- The pinned IxVM program's batch with every circuit at `2^23` rows (a circuit with a
+/-- The pinned Aiur-authored IxVM-A program's batch with every circuit at `2^23` rows (a circuit with a
 fixed table at its table's height), the documented IxVM shard height: an upper bound on
 the columns, constraints and lookup rows of any IxVM shard of that height. Written by
 `cargo run --release -p aiur --features stark --example artifact_statistics -- IXVM.ixa 23`
@@ -137,6 +142,14 @@ for the artifact pinned in `tools/formal-aiur.keys` (its BLAKE3 is the file's
 `artifact_blake3`, checked against `tools/formal-aiur.keys` by `checkIxvmGateFixturePin`);
 regenerate it when that pin changes. -/
 def ixvmGateInstance : String := "Tests/Fixtures/fri-security/ixvm-2p23.json"
+
+/-- The pinned certified compiled-IxVM (`ixvm-c`) program's batch with every circuit at `2^23` rows
+(a circuit with a fixed table at its table's height). Written by
+`cargo run --release -p aiur --features stark --example artifact_statistics -- ixvm-c.ixa 23`
+for the `ixvm-c` artifact pinned in `tools/formal-aiur.keys` (checked against `tools/formal-aiur.keys`
+by `checkIxvmGateFixturePin` and against `IxVmC2p23_{64,4096}ShShape` by `checkIxvmShapeCeilings`);
+regenerate it when that pin changes. -/
+def ixvmCGateInstance : String := "Tests/Fixtures/fri-security/ixvm-c-2p23.json"
 
 /-- Repository-relative path to the formal Aiur artifact/VK pin file. -/
 def formalKeysPath : String := "tools/formal-aiur.keys"
@@ -169,24 +182,25 @@ def parseFixtureArtifactDigest (jsonText : String) : Except String String := do
     throw s!"malformed artifact_blake3 in fixture JSON: {digest}"
   return digest
 
-/-- Verify that `ixvmGateInstance` was generated from the exact IxVM artifact pinned in
-`tools/formal-aiur.keys` (IX-20 drift gate). -/
+/-- Verify that BOTH `ixvmCGateInstance` (`ixvm-c`) and `ixvmGateInstance` (`ixvm`) were
+generated from the exact artifacts pinned in `tools/formal-aiur.keys` (IX-20 drift gate). -/
 def checkIxvmGateFixturePin (cwd : FilePath) : IO (Except String Unit) := do
   let keysFile := cwd / formalKeysPath
-  let fixtureFile := cwd / ixvmGateInstance
   let keysText ← try IO.FS.readFile keysFile catch e =>
     return .error s!"cannot read {keysFile}: {e}"
-  let fixtureText ← try IO.FS.readFile fixtureFile catch e =>
-    return .error s!"cannot read {fixtureFile}: {e}"
-  let pinned ← match parsePinnedProgramDigest keysText "ixvm" with
-    | .ok d => pure d
-    | .error e => return .error e
-  let actual ← match parseFixtureArtifactDigest fixtureText with
-    | .ok d => pure d
-    | .error e => return .error s!"{ixvmGateInstance}: {e}"
-  if actual != pinned then
-    return .error
-      s!"{ixvmGateInstance} artifact_blake3 ({actual}) != pinned ixvm artifact_blake3 in {formalKeysPath} ({pinned}); regenerate with artifact_statistics"
+  for (program, fixtureRel) in #[("ixvm-c", ixvmCGateInstance), ("ixvm", ixvmGateInstance)] do
+    let fixtureFile := cwd / fixtureRel
+    let fixtureText ← try IO.FS.readFile fixtureFile catch e =>
+      return .error s!"cannot read {fixtureFile}: {e}"
+    let pinned ← match parsePinnedProgramDigest keysText program with
+      | .ok d => pure d
+      | .error e => return .error e
+    let actual ← match parseFixtureArtifactDigest fixtureText with
+      | .ok d => pure d
+      | .error e => return .error s!"{fixtureRel}: {e}"
+    if actual != pinned then
+      return .error
+        s!"{fixtureRel} artifact_blake3 ({actual}) != pinned {program} artifact_blake3 in {formalKeysPath} ({pinned}); regenerate with artifact_statistics"
   return .ok ()
 
 /-- Strip Lean line/block comments and string literals (preserving newlines) so `#check`
@@ -682,35 +696,35 @@ def checkFixtureAgainstCeiling (label : String) (jsonText : String) (ceiling : S
   else
     throw s!"{label}: shape ceiling mismatch ({", ".intercalate failed})"
 
-/-- Verify `Tests/Fixtures/fri-security/ixvm-2p23.json` against BOTH `IxVm2p23_64ShShape` and
-`IxVm2p23_4096ShShape` parsed directly from `Ix/Cert/Release05/SecurityAudit.lean`. -/
+/-- Verify `Tests/Fixtures/fri-security/ixvm-c-2p23.json` against `IxVmC2p23_{64,4096}ShShape`
+AND `Tests/Fixtures/fri-security/ixvm-2p23.json` against `IxVm2p23_{64,4096}ShShape`, parsed
+directly from `Ix/Cert/Release05/SecurityAudit.lean`. -/
 def checkIxvmShapeCeilings (cwd : FilePath) : IO (Except String Unit) := do
   let auditFile := cwd / release05AuditPath
-  let fixtureFile := cwd / ixvmGateInstance
   let auditText ← try IO.FS.readFile auditFile catch e =>
     return .error s!"cannot read {auditFile}: {e}"
-  let fixtureText ← try IO.FS.readFile fixtureFile catch e =>
-    return .error s!"cannot read {fixtureFile}: {e}"
-  for (shapeName, shards) in #[("IxVm2p23_64ShShape", 64), ("IxVm2p23_4096ShShape", 4096)] do
-    let ceiling ← match parseInnerV6ShapeCeiling auditText shapeName with
-      | .ok c => pure c
-      | .error e => return .error e
-    match checkFixtureAgainstCeiling shapeName fixtureText ceiling shards with
-    | .ok summary =>
-      IO.println s!"[check-formal:shapes] OK: {summary}"
-    | .error e =>
-      return .error e
+  let targets : Array (String × Array (String × Nat)) := #[
+    (ixvmCGateInstance, #[("IxVmC2p23_64ShShape", 64), ("IxVmC2p23_4096ShShape", 4096)]),
+    (ixvmGateInstance, #[("IxVm2p23_64ShShape", 64), ("IxVm2p23_4096ShShape", 4096)])
+  ]
+  for (fixtureRel, shapes) in targets do
+    let fixtureFile := cwd / fixtureRel
+    let fixtureText ← try IO.FS.readFile fixtureFile catch e =>
+      return .error s!"cannot read {fixtureFile}: {e}"
+    for (shapeName, shards) in shapes do
+      let ceiling ← match parseInnerV6ShapeCeiling auditText shapeName with
+        | .ok c => pure c
+        | .error e => return .error e
+      match checkFixtureAgainstCeiling shapeName fixtureText ceiling shards with
+      | .ok summary =>
+        IO.println s!"[check-formal:shapes] OK: {summary}"
+      | .error e =>
+        return .error e
   return .ok ()
 
-/-- The 128-bit classical & Release `0.5` PQ (`--pq`) `fri-security` gate's cases on the IxVM
-instance (`ixvmGateInstance`): `(label, expectPass, cliArgs)`. The shipped 32-byte BLAKE3 digest
-is hash-limited at 127.71 bits classically (`collisionBitsFor`): it must reach 127 bits and must
-not reach 128, so a return to a 4-bits-per-byte hash term fails the gate. The 128-bit profiles
-are checked with the 64-byte digest they require, sub-128-bit parameter sets and `Fp^2` must fail,
-and the Release `0.5` `--pq` controls verify that shipped 32B `v6` (`Fp^3`) clears `>= 64b`
-QROM-Q1 while honestly failing `100b` QROM-Q1. -/
-def security128GateCases : Array (String × Bool × Array String) :=
-  let st := ixvmGateInstance
+/-- The 128-bit classical & Release `0.5` PQ (`--pq`) `fri-security` gate's cases for one
+IxVM statistics instance (`tag`, `st`): `(label, expectPass, cliArgs)`. -/
+def security128GateCasesFor (tag : String) (st : String) : Array (String × Bool × Array String) :=
   let run (ext digest : Nat) (params : String) (bits : Nat) (regime : String) : Array String :=
     #[st, "--extension-degree", toString ext, "--digest-bytes", toString digest,
       "--parameters", params, "--require-min-bits", toString bits, "--regime", regime]
@@ -719,41 +733,51 @@ def security128GateCases : Array (String × Bool × Array String) :=
       "--parameters", params, "--stage1-pinning", "--pq",
       "--require-min-bits", toString bits, "--regime", regime]
   #[
-    ("IxVM Fp3 v6 default (2,128,0,20), shipped 32B: >= 127b johnson (hash-limited)", true,
+    (s!"{tag} Fp3 v6 default (2,128,0,20), shipped 32B: >= 127b johnson (hash-limited)", true,
       run 3 32 "2,128,0,20" 127 "johnson"),
-    ("NEG: IxVM Fp3 v6 default (2,128,0,20), shipped 32B: below 128b johnson (127.71)", false,
+    (s!"NEG: {tag} Fp3 v6 default (2,128,0,20), shipped 32B: below 128b johnson (127.71)", false,
       run 3 32 "2,128,0,20" 128 "johnson"),
-    ("IxVM Fp3 v6 default (2,128,0,20) 64B: >= 128b johnson", true,
+    (s!"{tag} Fp3 v6 default (2,128,0,20) 64B: >= 128b johnson", true,
       run 3 64 "2,128,0,20" 128 "johnson"),
-    ("IxVM Fp3 UD (2,160,0,20) 64B: >= 128b proven", true,
+    (s!"{tag} Fp3 UD (2,160,0,20) 64B: >= 128b proven", true,
       run 3 64 "2,160,0,20" 128 "proven"),
-    ("IxVM Fp3 (2,118,0,20) 64B: >= 128b johnson", true,
+    (s!"{tag} Fp3 (2,118,0,20) 64B: >= 128b johnson", true,
       run 3 64 "2,118,0,20" 128 "johnson"),
-    ("NEG: IxVM Fp2 (2,160,0,20) 64B rejected at 128b proven", false,
+    (s!"NEG: {tag} Fp2 (2,160,0,20) 64B rejected at 128b proven", false,
       run 2 64 "2,160,0,20" 128 "proven"),
-    ("NEG: IxVM Fp2 (2,160,0,20) 64B rejected at 128b johnson", false,
+    (s!"NEG: {tag} Fp2 (2,160,0,20) 64B rejected at 128b johnson", false,
       run 2 64 "2,160,0,20" 128 "johnson"),
-    ("NEG: IxVM Fp3 v5 default (2,100,0,20) 64B rejected at 128b proven", false,
+    (s!"NEG: {tag} Fp3 v5 default (2,100,0,20) 64B rejected at 128b proven", false,
       run 3 64 "2,100,0,20" 128 "proven"),
-    ("NEG: IxVM Fp3 v5 default (2,100,0,20) 64B rejected at 128b johnson", false,
+    (s!"NEG: {tag} Fp3 v5 default (2,100,0,20) 64B rejected at 128b johnson", false,
       run 3 64 "2,100,0,20" 128 "johnson"),
-    ("NEG: IxVM Fp3 deceptive (4,55,0,0) 64B rejected at 128b proven", false,
+    (s!"NEG: {tag} Fp3 deceptive (4,55,0,0) 64B rejected at 128b proven", false,
       run 3 64 "4,55,0,0" 128 "proven"),
-    ("NEG: IxVM Fp3 deceptive (4,55,0,0) 64B rejected at 128b johnson", false,
+    (s!"NEG: {tag} Fp3 deceptive (4,55,0,0) 64B rejected at 128b johnson", false,
       run 3 64 "4,55,0,0" 128 "johnson"),
-    ("PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: >= 64b PQ proven-johnson", true,
+    (s!"PQ: {tag} Fp3 v6 default (2,128,0,20), shipped 32B + pinning: >= 64b PQ proven-johnson", true,
       runPq 3 32 "2,128,0,20" 64 "proven-johnson"),
-    ("PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: >= 64b PQ johnson", true,
+    (s!"PQ: {tag} Fp3 v6 default (2,128,0,20), shipped 32B + pinning: >= 64b PQ johnson", true,
       runPq 3 32 "2,128,0,20" 64 "johnson"),
-    ("NEG PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: below 100b PQ proven-johnson", false,
+    (s!"NEG PQ: {tag} Fp3 v6 default (2,128,0,20), shipped 32B + pinning: below 100b PQ proven-johnson", false,
       runPq 3 32 "2,128,0,20" 100 "proven-johnson"),
-    ("NEG PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: below 100b PQ johnson", false,
+    (s!"NEG PQ: {tag} Fp3 v6 default (2,128,0,20), shipped 32B + pinning: below 100b PQ johnson", false,
       runPq 3 32 "2,128,0,20" 100 "johnson"),
-    ("NEG PQ: IxVM Fp3 v6 default (2,128,0,20), 64B + pinning: Fp3 below 100b PQ johnson", false,
-      runPq 3 64 "2,128,0,20" 100 "johnson"),
-    ("PQ: fri-security --pq-self-test", true,
-      #["--pq-self-test"])
+    (s!"NEG PQ: {tag} Fp3 v6 default (2,128,0,20), 64B + pinning: Fp3 below 100b PQ johnson", false,
+      runPq 3 64 "2,128,0,20" 100 "johnson")
   ]
+
+/-- The 128-bit classical & Release `0.5` PQ (`--pq`) `fri-security` gate's cases across BOTH
+certified compiled `IxVM-C` (`ixvmCGateInstance`) and Aiur-authored `IxVM-A` (`ixvmGateInstance`).
+The shipped 32-byte BLAKE3 digest is hash-limited at 127.71 bits classically (`collisionBitsFor`):
+it must reach 127 bits and must not reach 128, so a return to a 4-bits-per-byte hash term fails
+the gate. The 128-bit profiles are checked with the 64-byte digest they require, sub-128-bit
+parameter sets and `Fp^2` must fail, and the Release `0.5` `--pq` controls verify that shipped
+32B `v6` (`Fp^3`) clears `>= 64b` QROM-Q1 while honestly failing `100b` QROM-Q1. -/
+def security128GateCases : Array (String × Bool × Array String) :=
+  security128GateCasesFor "IxVM-C" ixvmCGateInstance ++
+  security128GateCasesFor "IxVM" ixvmGateInstance ++
+  #[("PQ: fri-security --pq-self-test", true, #["--pq-self-test"])]
 
 /-- Construct the full ordered command plan for the formal gate. -/
 def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
@@ -763,6 +787,8 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
     ("IX_CUDA", some "0"),
     ("AIUR_TRACE_ONLY_LOOKUPS", some "0")
   ]
+  if let some compiledArt := cfg.compiledIxvmArtifact then
+    env := setEnv env "IX_IXVM_COMPILED_ARTIFACT" (some compiledArt)
   let mut steps : Array Step := #[]
   let push (cmd : String) (args : Array String) (e : Array (String × Option String))
       (s : Array Step) : Array Step :=
@@ -842,10 +868,13 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
     (".lake/build/bin/formal-aggregate-tests", #[(formalTmp / "aggregation.ixt").toString], env)
   ])
 
-  -- Wave 3: independent execution checks and range splitting across all three legs.
+  -- Wave 3: independent execution checks and range splitting across all three legs
+  -- (default compiled IxVM-C check + isolated `--ixvm-a` regression check).
   steps := steps.push (.parallel #[
     ("target/release/ixvm-proof", #["test", aiurArt, (formalTmp / "claims.ixt").toString], env),
     (".lake/build/bin/ix", #["check", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], env),
+    (".lake/build/bin/ix",
+      #["check", "--ixvm-a", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], env),
     ("target/release/stark-verifier",
       #["ranges", (formalTmp / "inner" / "proof.bin").toString, (formalTmp / "ranges").toString, "1"], env),
     ("target/release/stark-verifier",
@@ -928,10 +957,12 @@ def formatStep : Step → String
     s!"{e} .lake/build/bin/ix prove Nat.add_comm > {log}; " ++
     s!"{e} .lake/build/bin/ix verify <last-line>; " ++
     s!"{eLookup} .lake/build/bin/ix verify <last-line>; " ++
+    s!"{e} .lake/build/bin/ix prove --ixvm-a Nat.add_comm > {log}.ixvm-a; " ++
+    s!"{e} .lake/build/bin/ix verify --ixvm-a <last-line>; " ++
     s!"{e} lake env .lake/build/bin/formal-aiur-tests pins"
   | .security128Gate env =>
     let e := formatEnv env
-    let base := s!".lake/build/bin/fri-security {ixvmGateInstance} ({security128GateCases.size} cases)"
+    let base := s!".lake/build/bin/fri-security {ixvmCGateInstance} + {ixvmGateInstance} ({security128GateCases.size} cases)"
     if e.isEmpty then base else s!"{e} {base}"
 
 /-- Remove entries under Lean's `sysroot` from a colon-separated `LD_LIBRARY_PATH`.
@@ -999,6 +1030,30 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
   let rc2 ← IO.ofExcept (← IO.wait t2)
   if rc1 != 0 then return rc1
   if rc2 != 0 then return rc2
+  -- Isolated Aiur-authored IxVM-A regression check (`--ixvm-a`).
+  let ixvmALog := FilePath.mk s!"{proveLog}.ixvm-a"
+  let ixvmAChild ← IO.Process.spawn {
+    cmd := ".lake/build/bin/ix"
+    args := #["prove", "--ixvm-a", "Nat.add_comm"]
+    cwd := some cwd
+    env
+    stdout := .piped
+    stderr := .inherit
+  }
+  let ixvmAOut ← ixvmAChild.stdout.readToEnd
+  let ixvmACode ← ixvmAChild.wait
+  IO.FS.writeFile ixvmALog ixvmAOut
+  IO.print ixvmAOut
+  (← IO.getStdout).flush
+  unless ixvmACode == 0 do
+    IO.eprintln s!"[check-formal] command failed (exit {ixvmACode}): .lake/build/bin/ix prove --ixvm-a Nat.add_comm"
+    return ixvmACode
+  let ixvmAProof := lastLine ixvmAOut
+  if ixvmAProof.isEmpty then
+    IO.eprintln s!"[check-formal] empty IxVM-A proof path in {ixvmALog}"
+    return 1
+  let ixvmARc ← runExec cwd sysroot ".lake/build/bin/ix" #["verify", "--ixvm-a", ixvmAProof] env
+  if ixvmARc != 0 then return ixvmARc
   -- Acceptance against the pinned verifying keys and entry indices
   -- (`tools/formal-aiur.keys`): the pins are accepted, and keys other than the pins and
   -- other entry indices are refused. `ix prove Nat.add_comm` proves a direct IxVM claim
@@ -1007,9 +1062,10 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
   -- root is proved in `formal-checks controller` (`Tests/FormalChecks/Controller.lean`).
   runExec cwd sysroot "lake" #["env", ".lake/build/bin/formal-aiur-tests", "pins"] env
 
-/-- Run the self-tested 128-bit `fri-security` gate (verifying first that `ixvmGateInstance`'s
-`artifact_blake3` equals the pinned `ixvm` digest in `tools/formal-aiur.keys`, then running the
-positive `Fp^3` profiles and sub-128-bit negative controls). -/
+/-- Run the self-tested 128-bit `fri-security` gate (verifying first that `ixvmCGateInstance`
+(`ixvm-c`) and `ixvmGateInstance` (`ixvm`) match the pinned digests in `tools/formal-aiur.keys` and
+their proved Release `0.5` shape ceilings, then running the positive `Fp^3` profiles and sub-128-bit
+negative controls). -/
 def runSecurity128Gate (cwd : FilePath) (sysroot : String)
     (env : Array (String × Option String)) : IO UInt32 := do
   match ← checkIxvmGateFixturePin cwd with
@@ -1099,6 +1155,7 @@ def selfTest : IO Unit := do
     recursionArtifact := some "/a/rec.ixa"
   } "/tmp/formal"
   let skipPlan := buildPlan { skipBuild := true, skipAiurUnits := true } "/tmp/formal"
+  let compiledPlan := buildPlan { compiledIxvmArtifact := some "/a/ixvm-c.ixa" } "/tmp/formal"
   let countSubsteps (plan : Array Step) : Nat :=
     plan.foldl (init := 0) fun acc s =>
       acc + match s with
@@ -1110,12 +1167,26 @@ def selfTest : IO Unit := do
       | .parallel substeps => substeps.any fun (cmd, args, _) => pred cmd args
       | .proveAndVerify .. => false
       | .security128Gate .. => false
+  let hasEnv (plan : Array Step) (k v : String) : Bool :=
+    plan.any fun
+      | .exec _ _ env => env.any fun (ek, ev) => ek == k && ev == some v
+      | .parallel substeps => substeps.any fun (_, _, env) =>
+          env.any fun (ek, ev) => ek == k && ev == some v
+      | .proveAndVerify _ env => env.any fun (ek, ev) => ek == k && ev == some v
+      | .security128Gate env => env.any fun (ek, ev) => ek == k && ev == some v
   let hasSecurity128Gate (plan : Array Step) : Bool :=
     plan.any fun
       | .security128Gate .. => true
       | _ => false
   ensure (cpuPlan.size == 12) s!"unexpected cpu plan length {cpuPlan.size}"
-  ensure (countSubsteps cpuPlan == 30) s!"unexpected cpu substep count {countSubsteps cpuPlan}"
+  ensure (countSubsteps cpuPlan == 31) s!"unexpected cpu substep count {countSubsteps cpuPlan}"
+  ensure (compiledPlan.size == cpuPlan.size && countSubsteps compiledPlan == countSubsteps cpuPlan)
+    "compiledIxvmArtifact preserves plan shape"
+  ensure (hasEnv compiledPlan "IX_IXVM_COMPILED_ARTIFACT" "/a/ixvm-c.ixa")
+    "compiledIxvmArtifact propagates IX_IXVM_COMPILED_ARTIFACT into child env"
+  ensure (hasSubcmd cpuPlan fun cmd args =>
+      cmd == ".lake/build/bin/ix" && args.contains "--ixvm-a")
+    "cpu plan preserves isolated --ixvm-a check"
   ensure (hasSecurity128Gate cpuPlan) "cpu plan runs 128-bit fri-security gate"
   ensure (hasSecurity128Gate skipPlan) "skipBuild plan still runs 128-bit fri-security gate"
   ensure (hasSubcmd cpuPlan fun cmd args =>
@@ -1148,10 +1219,12 @@ def selfTest : IO Unit := do
     some "/usr/local/lib") "stripSysrootFromPath removes lean sysroot entries"
   ensure (stripSysrootFromPath "/opt/lean" "/opt/lean/lib/lean:/opt/lean/lib" == none)
     "stripSysrootFromPath unsets empty LD_LIBRARY_PATH"
-  -- IX-20 unit & negative controls for artifact_blake3 pin checking.
+  -- IX-20 unit & negative controls for artifact_blake3 pin checking (`ixvm` and `ixvm-c`).
   let sampleKeys := "# comment\nparameters log_blowup 2 num_queries 128\nixvm " ++
     "5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e " ++
-    "49069013194a6f0ef0a14ca0840a2ca356dd43adb9a4abd822d1911716ee590b 0\n"
+    "49069013194a6f0ef0a14ca0840a2ca356dd43adb9a4abd822d1911716ee590b 0\nixvm-c " ++
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa " ++
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\n"
   let sampleGoodJson :=
     "{\"artifact_blake3\":\"5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e\"}"
   let sampleStaleJson :=
@@ -1159,6 +1232,9 @@ def selfTest : IO Unit := do
   ensure ((parsePinnedProgramDigest sampleKeys "ixvm").toOption ==
     some "5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e")
     "parsePinnedProgramDigest extracts ixvm artifact_blake3"
+  ensure ((parsePinnedProgramDigest sampleKeys "ixvm-c").toOption ==
+    some "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    "parsePinnedProgramDigest extracts ixvm-c artifact_blake3"
   ensure ((parseFixtureArtifactDigest sampleGoodJson).toOption ==
     (parsePinnedProgramDigest sampleKeys "ixvm").toOption)
     "matching fixture digest equals pinned ixvm digest"
