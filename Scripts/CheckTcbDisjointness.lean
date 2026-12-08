@@ -106,8 +106,9 @@ def sourcePathToModule (rawPath : String) : Option String :=
     if modParts.isEmpty then none else some (".".intercalate modParts)
 
 /-- Extract all imported module names from a Lean source file's header (handling nested block
-comments `/- ... -/`, line comments `-- ...`, `module`, `public`/`private`/`meta`,
-`import all`, and multiple imports per line). Stops at the first non-header token. -/
+comments `/- ... -/`, line comments `-- ...`, `module`, `prelude`, `public`/`private`/`meta`,
+`import all`, guillemet-escaped identifiers `«...»`, and multiple imports per line). Stops at
+the first non-header token. -/
 def parseLeanImports (src : String) : Array String := Id.run do
   let bs := src.toUTF8
   let n := bs.size
@@ -144,9 +145,10 @@ def parseLeanImports (src : String) : Array String := Id.run do
       if expectMod then
         if tok == "all" then
           continue
-        imports := imports.push tok
+        let clean := (tok.replace "«" "").replace "»" ""
+        imports := imports.push clean
         expectMod := false
-      else if tok == "module" || tok == "public" || tok == "private" || tok == "meta" then
+      else if tok == "module" || tok == "prelude" || tok == "public" || tok == "private" || tok == "meta" then
         continue
       else if tok == "import" then
         expectMod := true
@@ -163,14 +165,15 @@ def isIxVMA (modName : String) : Bool :=
 def isIxVMProgram (modName : String) : Bool :=
   modName == "IxVM" || modName.startsWith "IxVM."
 
-/-- Whether `modName` belongs to the `IxCC*` / `IxCCAiur*` compiler trees. -/
+/-- Whether `modName` belongs to the `IxCC*` / `IxCCAiur*` / `IxMP*` compiler trees. -/
 def isIxCC (modName : String) : Bool :=
   modName == "IxCC" || modName.startsWith "IxCC." ||
   modName == "IxCCAiur" || modName.startsWith "IxCCAiur." ||
   modName == "IxCCCorrect" || modName.startsWith "IxCCCorrect." ||
   modName == "IxCCGrounding" || modName.startsWith "IxCCGrounding." ||
   modName == "IxCCTranslate" || modName.startsWith "IxCCTranslate." ||
-  modName == "IxCCTests" || modName.startsWith "IxCCTests."
+  modName == "IxCCTests" || modName.startsWith "IxCCTests." ||
+  modName == "IxMP" || modName.startsWith "IxMP."
 
 /-- Whether `modName` is an `IxVM-A` endpoint/bridge module forbidden as a direct import
 from `IxCCAiur/`. -/
@@ -212,6 +215,37 @@ def findWitnessPath (graph : ImportGraph) (start : String) (pred : String → Bo
       queue := queue.push nxt
   return none
 
+/-- BFS from `start` over non-`IxVM-A` modules, returning the shortest witness path
+`#[start, ..., u, v]` where `!isIxVMA u`, `isIxVMA v`, and `!allowedEdge u v`.
+Stops at `IxVM-A` entry nodes (without expanding `IxVM/`'s own internal imports), so any newly
+introduced transitive crossing into `IxVM.Source`, `IxVM.Source.*`, `IxVMRefinement.Endpoint.*`,
+or any unratcheted `IxVM*`/`IxVMRefinement*` module is rejected across ALL of `IxCCAiur/`. -/
+def findForbiddenBoundaryCrossing (graph : ImportGraph) (start : String)
+    (allowedEdge : String → String → Bool) : Option (Array String) := Id.run do
+  let mut parent : Std.HashMap String String := {}
+  parent := parent.insert start ""
+  let mut queue : Array String := #[start]
+  let mut head := 0
+  while head < queue.size do
+    let cur := queue[head]!
+    head := head + 1
+    if isIxVMA cur then continue
+    for nxt in graph.getD cur #[] do
+      if isIxVMA nxt then
+        if !allowedEdge cur nxt then
+          let mut rev : Array String := #[nxt, cur]
+          let mut back := parent.getD cur ""
+          let mut fuel := queue.size + 1
+          while fuel > 0 && !back.isEmpty do
+            rev := rev.push back
+            back := parent.getD back ""
+            fuel := fuel - 1
+          return some rev.reverse
+      else if !parent.contains nxt then
+        parent := parent.insert nxt cur
+        queue := queue.push nxt
+  return none
+
 /-- Format a witness import chain as `A -> B -> C`. -/
 def formatPath (p : Array String) : String :=
   " -> ".intercalate p.toList
@@ -230,6 +264,32 @@ def allowedCompressionDirectStdlibEdges : Array (String × String) := #[
   ("IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib", "IxVMRefinement.Nat.WordMul"),
   ("IxCCAiur.Compression.Refine.Transcript.Bits", "IxVMRefinement.Lib.Words")
 ]
+
+/-- Exact audited first-entry boundary edges `(u, v)` (`!isIxVMA u ∧ isIxVMA v`) reachable
+transitively from `allowedIxCCAiurTransitiveBoundary` in `IxCCAiur/IxCCAiur/**`.
+Contains zero `IxVM.Source*` and zero `IxVMRefinement.Endpoint.*` targets. -/
+def allowedCoreExternalBoundaryEdges : Array (String × String) := #[
+  ("Ix.Cert.IxVMBridge.Final", "IxVM.CompiledCert"),
+  ("Ix.Cert.MultiStark.IxVMKey", "IxVM.CompiledCert"),
+  ("Ix.Cert.MultiStarkSource.Blake3", "IxVMRefinement.Ingress.Blake3"),
+  ("Ix.Cert.MultiStarkSource.RowsModel", "IxVMRefinement.Ingress.Compress"),
+  ("Ix.Cert.MultiStarkSource.Source", "IxVM.Static"),
+  ("Ix.IxVM.Refinement.Deserialize", "IxVM.Mirrors.Deserialize"),
+  ("Ix.IxVM.Refinement.KernelLevels", "IxVM.Mirrors.KernelLevels"),
+  ("Ix.IxVM.Refinement.Statement", "IxVM"),
+  ("Ix.IxVM.Refinement.TagN", "IxVM.Mirrors.TagN")
+]
+
+/-- Exact audited first-entry boundary edges `(u, v)` (`!isIxVMA u ∧ isIxVMA v`) reachable
+transitively from `IxCCAiur/Compression/**`: the 9 direct stdlib edges, the 10 external
+`Ix.Cert.*`/`Ix.IxVM.Refinement.*` boundary edges, and the single audited legacy bridge edge
+`Ix.Cert.IxVMBridge.EndToEnd -> IxVMRefinement.Endpoint.ComposedResidual`. Contains zero
+`IxVM.Source*` targets. -/
+def allowedCompressionBoundaryEdges : Array (String × String) :=
+  allowedCompressionDirectStdlibEdges ++ allowedCoreExternalBoundaryEdges ++ #[
+    ("Ix.Cert.MultiStarkSource.FriFold", "IxVMRefinement.Ingress.Stream"),
+    ("Ix.Cert.IxVMBridge.EndToEnd", "IxVMRefinement.Endpoint.ComposedResidual")
+  ]
 
 /-- Exact ratchet allowlist for `IxCCAiur/IxCCAiur/**` modules that currently reach `IxVM*`
 exclusively transitively via unowned external boundary modules
@@ -312,21 +372,30 @@ def checkFences (graph : ImportGraph) (sets : FencedSets)
       errs := errs.push s!"[Fence 2b: IxCCAiur/Examples isolation] {m} reaches IxVM-A: {formatPath p}"
 
   -- Fence 2c: IxCCAiur/IxCCAiur/** -> 0 direct IxVM*/IxVMRefinement*/endpoint,
-  --           0 transitive banned conditional/split endpoints,
-  --           transitive IxVM-A strictly contained in `allowedIxCCAiurTransitiveBoundary`.
+  --           0 transitive IxVM-A endpoints (including ALL IxVMRefinement.Endpoint.*),
+  --           0 transitive unratcheted IxVM-A boundary crossings (forbidding IxVM.Source* and
+  --           every unratcheted IxVM*/IxVMRefinement* target even for the 14 boundary modules),
+  --           and 0/0 transitive IxVM-A outside `allowedIxCCAiurTransitiveBoundary`.
   for m in sets.ixccAiurCoreMods do
     for imp in graph.getD m #[] do
       if isIxVMA imp || isIxVMAEndpoint imp then
         errs := errs.push s!"[Fence 2c: Reverse direct edge] {m} directly imports IxVM-A module {imp}"
-    if let some p := findWitnessPath graph m isBannedConditionalOrSplitEndpoint then
+    if let some p := findWitnessPath graph m isIxVMAEndpoint then
       errs := errs.push s!"[Fence 2c: Banned IxVM-A endpoint] {m} reaches {formatPath p}"
-    if !allowedIxCCAiurTransitiveBoundary.contains m then
+    if allowedIxCCAiurTransitiveBoundary.contains m then
+      if let some p := findForbiddenBoundaryCrossing graph m (fun u v =>
+          allowedCoreExternalBoundaryEdges.contains (u, v)) then
+        errs := errs.push s!"[Fence 2c: Unratcheted IxVM-A boundary crossing] {m} reaches {formatPath p}"
+    else
       if let some p := findWitnessPath graph m isIxVMA then
         errs := errs.push s!"[Fence 2c: Reverse transitive leak] {m} reaches IxVM-A: {formatPath p}"
 
   -- Fence 2d: IxCCAiur/Compression/** -> 0 direct IxVM.* or IxVM-A endpoints,
   --           0 transitive banned conditional/split endpoints,
-  --           direct IxVMRefinement* strictly contained in `allowedCompressionDirectStdlibEdges`.
+  --           direct IxVMRefinement* strictly contained in `allowedCompressionDirectStdlibEdges`,
+  --           and all transitive IxVM-A boundary crossings strictly contained in
+  --           `allowedCompressionBoundaryEdges` (forbidding IxVM.Source* and any new
+  --           IxVMRefinement.Endpoint.* / IxVM* target).
   for m in sets.compressionMods do
     for imp in graph.getD m #[] do
       if isIxVMProgram imp || isIxVMAEndpoint imp then
@@ -336,6 +405,9 @@ def checkFences (graph : ImportGraph) (sets : FencedSets)
           errs := errs.push s!"[Fence 2d: Unratcheted Compression direct edge] {m} directly imports {imp}"
     if let some p := findWitnessPath graph m isBannedConditionalOrSplitEndpoint then
       errs := errs.push s!"[Fence 2d: Banned IxVM-A endpoint] {m} reaches {formatPath p}"
+    if let some p := findForbiddenBoundaryCrossing graph m (fun u v =>
+        allowedCompressionBoundaryEdges.contains (u, v)) then
+      errs := errs.push s!"[Fence 2d: Unratcheted Compression IxVM-A boundary crossing] {m} reaches {formatPath p}"
 
   -- Pinned 0/0 clean modules (when checking the real repo graph)
   if checkPinned then
@@ -385,20 +457,21 @@ def buildGraph (seedModules : Array String) : IO ImportGraph := do
         if !visited.contains imp then
           todo := todo.push imp
     else
-      graph := graph.insert modName #[]
+      throw <| IO.userError s!"[tcb-disjointness] unresolved project module `{modName}` (expected source file `{p}`)"
   return graph
 
 /-- Self-tests: parser, path mapping, clean graph pass, and planted forward/reverse/CLI/Aiur
 violation rejections. -/
 def selfCheck : IO Unit := do
-  -- 1. Parser self-test
+  -- 1. Parser self-test (including `prelude` and `«»` guillemet stripping)
   let sampleSrc :=
     "module\n" ++
+    "prelude\n" ++
     "/- nested /- comment with import Fake.A -/ -/\n" ++
     "-- import Fake.B\n" ++
     "public import Ix.Cert.IxVMBridge.Digest\n" ++
     "import all Aiur.Library.U8.StaticTables\n" ++
-    "private import IxCCAiur.IxVM.PureVerify\n" ++
+    "private import «IxCCAiur».«IxVM».PureVerify\n" ++
     "set_option autoImplicit false\n" ++
     "import Fake.AfterBody\n"
   let parsed := parseLeanImports sampleSrc
@@ -479,6 +552,49 @@ def selfCheck : IO Unit := do
   let aiurLeak := cleanGraph.insert "Aiur.Library.U8.StaticTables" #["IxVM.Field"]
   if (checkFences aiurLeak baseSets (checkPinned := false)).isEmpty then
     throw <| IO.userError "self-test failed: planted Aiur -> IxVM edge was not rejected"
+
+  -- 11. Planted IxMP forward leak: IxVM.Planted -> IxMP.Planted
+  let ixmpLeak := cleanGraph.insert "IxVM.Planted" #["IxMP.Planted"]
+  if (checkFences ixmpLeak baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted IxVM -> IxMP edge was not rejected"
+
+  -- 12. Planted transitive leaks from ratcheted Core module (`IxCCAiur.Audit`) and Compression:
+  let ratchetedSets : FencedSets := {
+    baseSets with
+    ixccAiurCoreMods := #["IxCCAiur.Planted", "IxCCAiur.Audit"]
+  }
+  -- Positive control: `IxCCAiur.Audit` reaching `IxVM.CompiledCert` ONLY via the audited
+  -- `Ix.Cert.IxVMBridge.Final -> IxVM.CompiledCert` edge must pass!
+  let ratchetedClean :=
+    ((cleanGraph.insert "IxCCAiur.Audit" #["Ix.Cert.IxVMBridge.Final"]).insert
+      "Ix.Cert.IxVMBridge.Final" #["IxVM.CompiledCert"]).insert
+      "IxVM.CompiledCert" #["IxVM.Source"]
+  let ratchetedCleanErrs := checkFences ratchetedClean ratchetedSets (checkPinned := false)
+  unless ratchetedCleanErrs.isEmpty do
+    throw <| IO.userError s!"self-test failed: audited core boundary graph reported errors: {ratchetedCleanErrs.toList}"
+  -- Negative control A: `IxCCAiur.Audit` reaching `IxVM.Source` through an unratcheted helper -> REJECTED!
+  let coreSrcLeak :=
+    (cleanGraph.insert "IxCCAiur.Audit" #["Ix.NewHelper"]).insert "Ix.NewHelper" #["IxVM.Source"]
+  if (checkFences coreSrcLeak ratchetedSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted Core ratcheted -> IxVM.Source leak was not rejected"
+  -- Negative control B: `IxCCAiur.Audit` reaching `IxVMRefinement.Endpoint.ComposedResidual` -> REJECTED!
+  let coreEpLeak :=
+    (cleanGraph.insert "IxCCAiur.Audit" #["Ix.NewHelper"]).insert
+      "Ix.NewHelper" #["IxVMRefinement.Endpoint.ComposedResidual"]
+  if (checkFences coreEpLeak ratchetedSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted Core ratcheted -> IxVMRefinement.Endpoint leak was not rejected"
+  -- Negative control C: Compression reaching `IxVM.Source` transitively -> REJECTED!
+  let compSrcLeak :=
+    (cleanGraph.insert "IxCCAiur.Compression.Planted" #["Ix.NewHelper"]).insert
+      "Ix.NewHelper" #["IxVM.Source"]
+  if (checkFences compSrcLeak baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted Compression -> IxVM.Source leak was not rejected"
+  -- Negative control D: Compression reaching an unratcheted `IxVMRefinement.Endpoint.*` -> REJECTED!
+  let compEpLeak :=
+    (cleanGraph.insert "IxCCAiur.Compression.Planted" #["Ix.NewHelper"]).insert
+      "Ix.NewHelper" #["IxVMRefinement.Endpoint.EvalSound"]
+  if (checkFences compEpLeak baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted Compression -> unratcheted Endpoint leak was not rejected"
 
 def run : IO UInt32 := do
   let aiurMods ← collectModulesUnder "Aiur/Aiur"

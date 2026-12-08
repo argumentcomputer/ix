@@ -11,8 +11,8 @@ in `tools/formal-aiur.keys`. Replaces `tools/check-formal-keys.sh`.
 recursive verifier (`verifier`), and aggregation (`aggregation`) programs, the program
 identity (the content digest of the compiled artifact) and the BLAKE3 digest of the
 verifying key under the default STARK parameters (plus an optional `ixvm-c-pin` line pinning
-the BLAKE3 digest of `tools/ixvm-c.pin.json` and an optional `binding` line pinning
-the default role-table binding proof digest). `ix verify` and the aggregate acceptance
+the BLAKE3 digest of `tools/ixvm-c.pin.json` and optional `binding` / `binding-c` lines pinning
+the default role-table binding proof digests for `IxVM-A` and `IxVM-C`). `ix verify` and the aggregate acceptance
 check (`Ix.Cli.FormalAggregate.context`, `accept`) embed the pins and reject keys that
 differ, and aggregate proofs commit to the pinned IxVM and aggregation keys. The file also
 pins the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one
@@ -41,7 +41,7 @@ lake env lean --run Scripts/CheckFormalKeys.lean --update
 (`key-parity pins` on a temporary copy); otherwise the committed file is left unchanged.
 
 Usage:
-  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help] [--binding-proof <64-hex>]`
+  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help] [--binding-proof <64-hex>] [--binding-c <64-hex>]`
 -/
 
 namespace CheckFormalKeys
@@ -52,11 +52,14 @@ def pinRelPath : FilePath := "tools" / "formal-aiur.keys"
 def compiledPinRelPath : FilePath := "tools" / "ixvm-c.pin.json"
 def minCompiledFuelErase : Nat := 2 ^ 55
 def maxCompiledRowCap : Nat := 2 ^ 39
+def maxCompiledCallDepth : Nat := 2 ^ 56
+def constFoldFuelSlack : Nat := 1024
+def minInlineFuseU32D : Nat := 16
 
 def usage : String :=
-  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help] [--binding-proof <64-hex>]\n\n" ++
+  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help] [--binding-proof <64-hex>] [--binding-c <64-hex>]\n\n" ++
   "Verifying-key gate comparing `lake exe formal-keys` output against `tools/formal-aiur.keys`.\n" ++
-  "Supports an optional pinned `binding <64-hex>` line for the default-table binding proof."
+  "Supports optional pinned `binding <64-hex>` (IxVM-A) and `binding-c <64-hex>` (IxVM-C) lines."
 
 inductive Mode where
   | check
@@ -68,6 +71,7 @@ inductive Mode where
 structure Options where
   mode : Mode := .check
   bindingDigest? : Option String := none
+  compiledBindingDigest? : Option String := none
   deriving BEq, Repr
 
 private def isHexChar (c : Char) : Bool :=
@@ -76,25 +80,35 @@ private def isHexChar (c : Char) : Bool :=
 def isHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all isHexChar
 
-def parseOptions (args : List String) : Except String Options := go args none none
+def parseOptions (args : List String) : Except String Options := go args none none none
 where
-  go : List String → Option Mode → Option String → Except String Options
-    | [], mode?, binding? => .ok { mode := mode?.getD .check, bindingDigest? := binding? }
-    | "--check" :: rest, none, binding? => go rest (some .check) binding?
-    | "--update" :: rest, none, binding? => go rest (some .update) binding?
-    | "--self-test" :: rest, none, binding? => go rest (some .selfTest) binding?
-    | "--help" :: rest, none, binding? | "-h" :: rest, none, binding? =>
-      go rest (some .help) binding?
-    | "--binding-proof" :: digest :: rest, mode?, none =>
+  go : List String → Option Mode → Option String → Option String → Except String Options
+    | [], mode?, binding?, bindingC? =>
+      .ok { mode := mode?.getD .check, bindingDigest? := binding?, compiledBindingDigest? := bindingC? }
+    | "--check" :: rest, none, binding?, bindingC? => go rest (some .check) binding? bindingC?
+    | "--update" :: rest, none, binding?, bindingC? => go rest (some .update) binding? bindingC?
+    | "--self-test" :: rest, none, binding?, bindingC? => go rest (some .selfTest) binding? bindingC?
+    | "--help" :: rest, none, binding?, bindingC? | "-h" :: rest, none, binding?, bindingC? =>
+      go rest (some .help) binding? bindingC?
+    | "--binding-proof" :: digest :: rest, mode?, none, bindingC? =>
       if isHex64 digest then
-        go rest mode? (some digest.toLower)
+        go rest mode? (some digest.toLower) bindingC?
       else
         .error s!"--binding-proof expects a 64-character hex digest, got '{digest}'"
-    | "--binding-proof" :: [], _, _ =>
+    | "--binding-proof" :: [], _, _, _ =>
       .error "--binding-proof requires a 64-character hex digest"
-    | "--binding-proof" :: _ :: _, _, some _ =>
+    | "--binding-proof" :: _ :: _, _, some _, _ =>
       .error "--binding-proof specified more than once"
-    | other, _, _ => .error s!"unexpected arguments: {" ".intercalate other}"
+    | "--binding-c" :: digest :: rest, mode?, binding?, none =>
+      if isHex64 digest then
+        go rest mode? binding? (some digest.toLower)
+      else
+        .error s!"--binding-c expects a 64-character hex digest, got '{digest}'"
+    | "--binding-c" :: [], _, _, _ =>
+      .error "--binding-c requires a 64-character hex digest"
+    | "--binding-c" :: _ :: _, _, _, some _ =>
+      .error "--binding-c specified more than once"
+    | other, _, _, _ => .error s!"unexpected arguments: {" ".intercalate other}"
 
 def parseArgs (args : List String) : Except String Mode :=
   (parseOptions args).map (·.mode)
@@ -127,6 +141,35 @@ def withBindingLine (text : String) (binding? : Option String) : String :=
   | some digest =>
     let base := if text.endsWith "\n" then text else text ++ "\n"
     base ++ s!"binding {digest}\n"
+
+/-- Extract and validate the optional `binding-c <64-hex>` line for compiled
+`IxVM-C` from a pin file, returning `(bodyWithoutBindingC, compiledBindingDigest?)`.
+Refuses malformed or duplicate `binding-c` lines. -/
+def splitCompiledBindingLine (text : String) : Except String (String × Option String) := do
+  let mut kept : Array String := #[]
+  let mut found : Option String := none
+  for raw in text.splitOn "\n" do
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "binding-c " || trimmed == "binding-c" then
+      if found.isSome then
+        throw "compiled IxVM binding proof is pinned twice"
+      match trimmed.splitOn " " with
+      | ["binding-c", digest] =>
+        unless isHex64 digest do
+          throw s!"malformed binding-c pin line `{trimmed}`"
+        found := some digest.toLower
+      | _ => throw s!"malformed binding-c pin line `{trimmed}`"
+    else
+      kept := kept.push raw
+  return ("\n".intercalate kept.toList, found)
+
+/-- Attach an optional `binding-c <64-hex>` line to rendered pin-file text. -/
+def withCompiledBindingLine (text : String) (binding? : Option String) : String :=
+  match binding? with
+  | none => text
+  | some digest =>
+    let base := if text.endsWith "\n" then text else text ++ "\n"
+    base ++ s!"binding-c {digest}\n"
 
 /-- Find the repository root from `dir` by walking up to `lakefile.lean`. -/
 partial def findRepoRoot (dir : FilePath) : IO FilePath := do
@@ -303,8 +346,47 @@ structure ParsedCompiledIxvmPinJson where
   entryIndex : Nat
   deriving BEq, Repr
 
+/-- Exact grouped call-depth bound `(rowCap * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth`,
+matching `CertifiedBuild.groupedCallDepthVal`. -/
+def groupedCallDepth (rowCap inlinedFnCount maxExpandDepth : Nat) : Nat :=
+  (rowCap * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth
+
+/-- Decidable grouped call-depth cap check (matching `Ix.Cli.FormalAiur.checkGroupedCallDepthCap`
+and `crates/ixvm/src/pin.rs::check_grouped_call_depth_cap`):
+- when `inlineFuse = false`: `groupedCallDepth rowCap inlinedFnCount maxExpandDepth + 1 ≤ 2^56`;
+- when `inlineFuse = true`: `u32D ≥ 16` and
+  `8 * groupedCallDepth rowCap inlinedFnCount maxExpandDepth + 15 * u32D + 22 + 1 ≤ 2^56`. -/
+def checkGroupedCallDepthCap (inlineFuse : Bool)
+    (rowCap inlinedFnCount maxExpandDepth u32D : Nat) : Bool :=
+  if inlineFuse && u32D < minInlineFuseU32D then false
+  else
+    let d := groupedCallDepth rowCap inlinedFnCount maxExpandDepth
+    let eff := if inlineFuse then 8 * d + 15 * u32D + 22 else d
+    decide (eff + 1 ≤ maxCompiledCallDepth)
+
+/-- Re-evaluate `CertifiedBuild.checkStaticHfuelParametric`:
+`rowCap * slope + slack ≤ minFuel` (with `+ 1024` constant-fold fuel slack when `constFold = true`). -/
+def checkStaticHfuelParametric (inlineFuse : Bool)
+    (rowCap minFuel inlinedFnCount maxExpandDepth
+     bindSlope bindSlack ptrSlope ptrSlack romDepth u32D : Nat)
+    (constFold : Bool := false) : Bool :=
+  let slope :=
+    if inlineFuse then 8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+    else (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+  let cfSlack := if constFold then constFoldFuelSlack else 0
+  let slack :=
+    (if inlineFuse then
+      (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+    else
+      (bindSlope + 1) * maxExpandDepth +
+        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)) + cfSlack
+  decide (rowCap * slope + slack ≤ minFuel)
+
 /-- Parse `tools/ixvm-c.pin.json` (`ixcc-aiur-pin/1`), enforcing all certified compiled-IxVM
-provenance invariants and returning its `(package_blake3, vk_blake3?, entry_index)` summary. -/
+provenance invariants (including boolean `const_fold` and `inline_fuse`, `u32_d ≥ 16` when
+`inline_fuse = true`, `checkGroupedCallDepthCap`, and `checkStaticHfuelParametric`) and
+returning its `(package_blake3, vk_blake3?, entry_index)` summary. -/
 def parseCompiledIxvmPinJson (pinPath pinText : String) :
     Except String ParsedCompiledIxvmPinJson := do
   let j ← (Lean.Json.parse pinText).mapError fun e =>
@@ -335,25 +417,63 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) :
       s!"{pinPath}: missing or invalid boolean '{field}'"
     unless v == want do
       throw s!"{pinPath}: {field}={v} (required {want})"
+  let reqAnyBool (field : String) : Except String Bool :=
+    (j.getObjValAs? Bool field).mapError fun _ =>
+      s!"{pinPath}: missing or invalid boolean '{field}'"
+  let reqNat (field : String) : Except String Nat :=
+    (j.getObjValAs? Nat field).mapError fun _ =>
+      s!"{pinPath}: missing or invalid natural number '{field}'"
   reqBool "certified_build" true
   reqBool "certified_artifact" true
   reqBool "params_entry" true
-  reqBool "const_fold" false
-  reqBool "inline_fuse" false
+  let constFold ← reqAnyBool "const_fold"
+  let inlineFuse ← reqAnyBool "inline_fuse"
   reqBool "vectorized" false
-  let vecCount ← (j.getObjValAs? Nat "vectorized_count").mapError fun _ =>
-    s!"{pinPath}: missing or invalid 'vectorized_count'"
+  let vecCount ← reqNat "vectorized_count"
   unless vecCount == 0 do
     throw s!"{pinPath}: vectorized_count={vecCount} (required 0)"
   reqBool "static_hfuel_ok" true
-  let fuelErase ← (j.getObjValAs? Nat "fuel_erase_min").mapError fun _ =>
-    s!"{pinPath}: missing or invalid 'fuel_erase_min'"
+  let fuelErase ← reqNat "fuel_erase_min"
   unless fuelErase ≥ minCompiledFuelErase do
     throw s!"{pinPath}: fuel_erase_min={fuelErase} (required >= {minCompiledFuelErase})"
-  let rowCap ← (j.getObjValAs? Nat "row_cap").mapError fun _ =>
-    s!"{pinPath}: missing or invalid 'row_cap'"
+  let rowCap ← reqNat "row_cap"
   unless rowCap ≥ 1 && rowCap ≤ maxCompiledRowCap do
     throw s!"{pinPath}: row_cap={rowCap} out of certified range 1..={maxCompiledRowCap}"
+  let inlinedFnCount ← reqNat "inlined_fn_count"
+  unless inlinedFnCount ≥ 1 do
+    throw s!"{pinPath}: inlined_fn_count={inlinedFnCount} (must be >= 1)"
+  let maxExpandDepth ← reqNat "max_expand_depth"
+  let bindSlope ← reqNat "bind_slope"
+  let bindSlack ← reqNat "bind_slack"
+  let ptrSlope ← reqNat "ptr_slope"
+  let ptrSlack ← reqNat "ptr_slack"
+  let romDepth ← reqNat "rom_depth"
+  let u32D ← reqNat "u32_d"
+  match j.getObjVal? "rom_depth_per_row" with
+  | .error _ | .ok .null => pure ()
+  | .ok v =>
+    match v.getNat? with
+    | .ok rdpr =>
+      unless romDepth == rowCap * rdpr do
+        throw s!"{pinPath}: rom_depth_per_row={rdpr} inconsistent with rom_depth={romDepth} at row_cap={rowCap}"
+    | .error _ => throw s!"{pinPath}: invalid natural number 'rom_depth_per_row'"
+  if inlineFuse && u32D < minInlineFuseU32D then
+    throw s!"{pinPath}: u32_d={u32D} (required >= {minInlineFuseU32D} when inline_fuse=true)"
+  unless checkGroupedCallDepthCap inlineFuse rowCap inlinedFnCount maxExpandDepth u32D do
+    throw s!"{pinPath}: grouped call depth exceeds natLimit {maxCompiledCallDepth} (2^56)"
+  unless checkStaticHfuelParametric inlineFuse rowCap fuelErase inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D constFold do
+    throw s!"{pinPath}: static_hfuel_ok parametric clock bound failed"
+  for forbiddenFlag in #["params_stream_entry", "recursive_entry", "bignat_proof_fragment"] do
+    match j.getObjVal? forbiddenFlag with
+    | .ok (.bool true) => throw s!"{pinPath}: {forbiddenFlag}=true is forbidden under certified IxVM"
+    | .ok (.bool false) | .ok .null | .error _ => pure ()
+    | .ok _ => throw s!"{pinPath}: invalid boolean '{forbiddenFlag}'"
+  for aggrKey in #["aggregation_envelope_version", "aggregation_range_shape",
+      "aggregation_wrap_shape", "aggregation_pair_shape"] do
+    match j.getObjVal? aggrKey with
+    | .ok .null | .error _ => pure ()
+    | .ok _ => throw s!"{pinPath}: {aggrKey} is forbidden under certified IxVM"
   return {
     packageBlake3 := pkg
     vkBlake3? := vk?
@@ -433,20 +553,39 @@ def selfTest : IO Unit := do
   ensure ((parseArgs ["--bogus"]).toOption.isNone) "reject unknown flag"
   ensure ((parseArgs ["--check", "--update"]).toOption.isNone) "reject conflicting flags"
   let hex64 := String.ofList (List.replicate 64 'a')
-  ensure ((parseOptions ["--update", "--binding-proof", hex64]).toOption ==
-    some { mode := .update, bindingDigest? := some hex64 }) "--update --binding-proof"
+  let hex64c := String.ofList (List.replicate 64 'd')
+  ensure ((parseOptions ["--update", "--binding-proof", hex64, "--binding-c", hex64c]).toOption ==
+    some { mode := .update, bindingDigest? := some hex64, compiledBindingDigest? := some hex64c })
+    "--update --binding-proof --binding-c"
   ensure ((parseOptions ["--check", "--binding-proof", "deadbeef"]).toOption.isNone)
     "reject short --binding-proof digest"
+  ensure ((parseOptions ["--check", "--binding-c", "deadbeef"]).toOption.isNone)
+    "reject short --binding-c digest"
   let sample := "parameters log_blowup 2 num_queries 128\n"
   ensure ((splitBindingLine sample).toOption == some (sample, none))
     "splitBindingLine without binding line"
+  ensure ((splitCompiledBindingLine sample).toOption == some (sample, none))
+    "splitCompiledBindingLine without binding-c line"
   let withPin := withBindingLine sample (some hex64)
   ensure ((splitBindingLine withPin).toOption == some (sample, some hex64))
     "splitBindingLine round-trips valid binding line"
+  ensure ((splitCompiledBindingLine withPin).toOption == some (withPin, none))
+    "splitCompiledBindingLine does not match binding line"
+  let withDualBind := withCompiledBindingLine withPin (some hex64c)
+  match splitCompiledBindingLine withDualBind with
+  | .ok (noC, some bc) =>
+    ensure (bc == hex64c) "splitCompiledBindingLine extracts binding-c digest"
+    ensure ((splitBindingLine noC).toOption == some (sample, some hex64))
+      "dual binding and binding-c lines round-trip independently"
+  | _ => throw <| IO.userError "splitCompiledBindingLine failed on dual binding pin"
   ensure ((splitBindingLine (sample ++ "binding short\n")).toOption.isNone)
     "splitBindingLine rejects malformed binding line"
   ensure ((splitBindingLine (withPin ++ s!"binding {hex64}\n")).toOption.isNone)
     "splitBindingLine rejects duplicate binding lines"
+  ensure ((splitCompiledBindingLine (sample ++ "binding-c short\n")).toOption.isNone)
+    "splitCompiledBindingLine rejects malformed binding-c line"
+  ensure ((splitCompiledBindingLine (withDualBind ++ s!"binding-c {hex64c}\n")).toOption.isNone)
+    "splitCompiledBindingLine rejects duplicate binding-c lines"
   let diff := formatLineDiff "a\nb\nc\n" "a\nB\nc\n"
   ensure (diff == "- (line 2) b\n+ (line 2) B") s!"unexpected diff output: {diff}"
   ensure (formatLineDiff "same\n" "same\n" == "") "identical inputs yield empty diff"
@@ -525,17 +664,31 @@ def selfTest : IO Unit := do
     s!"\"package_blake3\":\"{hexA}\",\"vk_blake3\":\"{hexB}\",\"entry_index\":0," ++
     "\"certified_build\":true,\"certified_artifact\":true,\"params_entry\":true," ++
     "\"const_fold\":false,\"inline_fuse\":false,\"vectorized\":false,\"vectorized_count\":0," ++
-    "\"static_hfuel_ok\":true,\"fuel_erase_min\":36028797018963968,\"row_cap\":549755813888}"
+    "\"static_hfuel_ok\":true,\"fuel_erase_min\":36028797018963968,\"row_cap\":1073741824," ++
+    "\"inlined_fn_count\":1,\"max_expand_depth\":5,\"bind_slope\":63,\"bind_slack\":256," ++
+    "\"ptr_slope\":0,\"ptr_slack\":0,\"rom_depth\":0,\"u32_d\":0}"
   let validPinJsonNoVk :=
     "{\"format\":\"ixcc-aiur-pin/1\",\"entry\":\"IxVM::verify_claim\"," ++
     s!"\"package_blake3\":\"{hexA}\",\"entry_index\":0," ++
     "\"certified_build\":true,\"certified_artifact\":true,\"params_entry\":true," ++
     "\"const_fold\":false,\"inline_fuse\":false,\"vectorized\":false,\"vectorized_count\":0," ++
-    "\"static_hfuel_ok\":true,\"fuel_erase_min\":36028797018963968,\"row_cap\":549755813888}"
+    "\"static_hfuel_ok\":true,\"fuel_erase_min\":36028797018963968,\"row_cap\":1073741824," ++
+    "\"inlined_fn_count\":1,\"max_expand_depth\":5,\"bind_slope\":63,\"bind_slack\":256," ++
+    "\"ptr_slope\":0,\"ptr_slack\":0,\"rom_depth\":0,\"u32_d\":0}"
+  let validFusedPinJson :=
+    "{\"format\":\"ixcc-aiur-pin/1\",\"entry\":\"IxVM::verify_claim\"," ++
+    s!"\"package_blake3\":\"{hexA}\",\"vk_blake3\":\"{hexB}\",\"entry_index\":0," ++
+    "\"certified_build\":true,\"certified_artifact\":true,\"params_entry\":true," ++
+    "\"const_fold\":true,\"inline_fuse\":true,\"vectorized\":false,\"vectorized_count\":0," ++
+    "\"static_hfuel_ok\":true,\"fuel_erase_min\":2305843009213693952,\"row_cap\":137438953472," ++
+    "\"inlined_fn_count\":1,\"max_expand_depth\":5,\"bind_slope\":63,\"bind_slack\":256," ++
+    "\"ptr_slope\":0,\"ptr_slack\":0,\"rom_depth\":0,\"rom_depth_per_row\":0,\"u32_d\":16}"
   ensure ((validateCompiledIxvmPinJson "test.pin.json" validPinJson expectedPin).toOption.isSome)
     "validateCompiledIxvmPinJson accepts valid certified pin JSON with vk_blake3"
   ensure ((validateCompiledIxvmPinJson "test.pin.json" validPinJsonNoVk expectedPin).toOption.isSome)
     "validateCompiledIxvmPinJson accepts raw ixcc-aiur pin JSON without vk_blake3"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json" validFusedPinJson expectedPin).toOption.isSome)
+    "validateCompiledIxvmPinJson accepts certified const_fold=true inline_fuse=true pin JSON"
   ensure ((validateCompiledIxvmPinJson "test.pin.json" validPinJson { expectedPin with identity := hexC }).toOption.isNone)
     "validateCompiledIxvmPinJson rejects package_blake3 mismatch"
   ensure ((validateCompiledIxvmPinJson "test.pin.json" validPinJson { expectedPin with key := hexC }).toOption.isNone)
@@ -546,8 +699,34 @@ def selfTest : IO Unit := do
       (validPinJson.replace "\"certified_build\":true" "\"certified_build\":false") expectedPin).toOption.isNone)
     "validateCompiledIxvmPinJson rejects certified_build=false"
   ensure ((validateCompiledIxvmPinJson "test.pin.json"
-      (validPinJson.replace "\"inline_fuse\":false" "\"inline_fuse\":true") expectedPin).toOption.isNone)
-    "validateCompiledIxvmPinJson rejects inline_fuse=true"
+      (validPinJson.replace "\"const_fold\":false," "") expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects missing const_fold"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json"
+      (validPinJson.replace "\"inline_fuse\":false" "\"inline_fuse\":1") expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects non-boolean inline_fuse"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json"
+      (validFusedPinJson.replace "\"u32_d\":16" "\"u32_d\":15") expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects inline_fuse=true with u32_d < 16"
+  ensure (checkGroupedCallDepthCap true (2 ^ 10) 1 5 16)
+    "checkGroupedCallDepthCap accepts inline_fuse=true with u32_d=16"
+  ensure (!checkGroupedCallDepthCap true (2 ^ 10) 1 5 15)
+    "checkGroupedCallDepthCap rejects inline_fuse=true with u32_d=15"
+  ensure (checkGroupedCallDepthCap false (2 ^ 38) 16384 6 16)
+    "checkGroupedCallDepthCap accepts unfused depth control below 2^56"
+  ensure (!checkGroupedCallDepthCap true (2 ^ 38) 16384 6 16)
+    "checkGroupedCallDepthCap rejects inline_fuse=true 8x call-depth overflow"
+  let fusedDepthOverflowPin :=
+    (((validFusedPinJson.replace "\"inlined_fn_count\":1" "\"inlined_fn_count\":16384").replace
+      "\"max_expand_depth\":5" "\"max_expand_depth\":6").replace
+      "\"row_cap\":137438953472" "\"row_cap\":274877906944").replace
+      "\"fuel_erase_min\":2305843009213693952" "\"fuel_erase_min\":18446744073709551616"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json" fusedDepthOverflowPin expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects inline_fuse=true 8x call-depth overflow"
+  let spoofedHfuelPin :=
+    (validPinJson.replace "\"row_cap\":1073741824" "\"row_cap\":549755813888").replace
+      "\"inlined_fn_count\":1" "\"inlined_fn_count\":3394"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json" spoofedHfuelPin expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects spoofed static_hfuel_ok=true when clock bound fails"
   ensure ((validateCompiledIxvmPinJson "test.pin.json"
       (validPinJson.replace "\"vectorized_count\":0" "\"vectorized_count\":1") expectedPin).toOption.isNone)
     "validateCompiledIxvmPinJson rejects vectorized_count != 0"
@@ -555,7 +734,7 @@ def selfTest : IO Unit := do
       (validPinJson.replace "36028797018963968" "100") expectedPin).toOption.isNone)
     "validateCompiledIxvmPinJson rejects fuel_erase_min < 2^55"
   ensure ((validateCompiledIxvmPinJson "test.pin.json"
-      (validPinJson.replace "549755813888" "0") expectedPin).toOption.isNone)
+      (validPinJson.replace "1073741824" "0") expectedPin).toOption.isNone)
     "validateCompiledIxvmPinJson rejects row_cap=0"
   -- `key-parity digest` and `ixvm-proof key identity.json` parsers.
   ensure ((parseKeyParityDigestOutput s!"tools/ixvm-c.pin.json: 512 bytes, blake3 {hexC}, decodes false\n").toOption ==
@@ -607,9 +786,13 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
     (pinFile : FilePath := pinRelPath) : IO UInt32 := do
   let resolved := if pinFile.isAbsolute then pinFile else repoRoot / pinFile
   let rawText ← IO.FS.readFile resolved
-  let (forKeyParity, hasPinDigest) := match splitOptionalCompiledPinDigest rawText with
+  let (s1, stripped1) := match splitOptionalCompiledPinDigest rawText with
     | .ok (stripped, some _) => (stripped, true)
     | _ => (rawText, false)
+  let (forKeyParity, stripped2) := match splitCompiledBindingLine s1 with
+    | .ok (stripped, some _) => (stripped, true)
+    | _ => (s1, false)
+  let needsCopy := stripped1 || stripped2
   let runOn (path : FilePath) : IO UInt32 := do
     let child ← IO.Process.spawn {
       cmd := "lake"
@@ -619,7 +802,7 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
     }
     child.wait
   let code ←
-    if hasPinDigest then
+    if needsCopy then
       IO.FS.withTempDir fun dir => do
         let tmpPin := dir / "formal-aiur.keys"
         IO.FS.writeFile tmpPin forKeyParity
@@ -633,6 +816,18 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
       Lean computes from the program sources"
   return code
 
+/-- Candidate cache directories for compiled IxVM (`ixvm-c`) artifacts:
+`IX_AIUR_CACHE` (if set), `<repoRoot>/.lake/aiur`, and `<repoRoot>/IxCCAiur/.lake/aiur`. -/
+def compiledArtifactCacheDirs (repoRoot : FilePath) : IO (Array FilePath) := do
+  let mut dirs : Array FilePath := #[]
+  if let some raw ← IO.getEnv "IX_AIUR_CACHE" then
+    if !raw.isEmpty then
+      let p := FilePath.mk raw
+      dirs := dirs.push (if p.isAbsolute then p else repoRoot / p)
+  dirs := dirs.push (repoRoot / ".lake" / "aiur")
+  dirs := dirs.push (repoRoot / "IxCCAiur" / ".lake" / "aiur")
+  return dirs
+
 /-- Locate a local `ixvm-c.ixa` artifact from `IX_IXVM_COMPILED_ARTIFACT` (explicit, fail-closed
 if missing) or standard local cache locations. -/
 def locateCompiledIxvmArtifact (repoRoot : FilePath) (pin : CompiledIxvmKeyPin)
@@ -644,14 +839,57 @@ def locateCompiledIxvmArtifact (repoRoot : FilePath) (pin : CompiledIxvmKeyPin)
       return .ok (some resolved)
     else
       return .error s!"IX_IXVM_COMPILED_ARTIFACT={raw} does not exist"
-  let candidates : Array FilePath := #[
-    repoRoot / ".lake" / "aiur" / s!"ixvm-c-{pin.identity}.ixa",
-    repoRoot / ".lake" / "aiur" / "ixvm-c.ixa",
-    repoRoot / "IxCCAiur" / ".lake" / "aiur" / "ixvm-c.ixa"
-  ]
-  for cand in candidates do
-    if ← cand.pathExists then
-      return .ok (some cand)
+  let dirs ← compiledArtifactCacheDirs repoRoot
+  for dir in dirs do
+    for name in #[s!"ixvm-c-{pin.identity}.ixa", "ixvm-c.ixa"] do
+      let cand := dir / name
+      if ← cand.pathExists then
+        return .ok (some cand)
+  return .ok none
+
+/-- Locate a local `ixvm-c.ixa` artifact for `--update` so `formal-keys --ixvm-c <path>`
+can refresh `ixvm-c` and `ixvm-c-pin` directly instead of preserving stale committed lines.
+Prefers `IX_IXVM_COMPILED_ARTIFACT`, then `<cacheDir>/ixvm-c-<pkg_blake3>.ixa` matching
+`tools/ixvm-c.pin.json` (when present), then `<cacheDir>/ixvm-c.ixa`, then any cached
+`<cacheDir>/ixvm-c-*.ixa`. -/
+def locateCompiledIxvmForUpdate (repoRoot : FilePath) (explicitEnv? : Option String) :
+    IO (Except String (Option FilePath)) := do
+  if let some raw := explicitEnv? then
+    let p := FilePath.mk raw
+    let resolved := if p.isAbsolute then p else repoRoot / p
+    if ← resolved.pathExists then
+      return .ok (some resolved)
+    else
+      return .error s!"IX_IXVM_COMPILED_ARTIFACT={raw} does not exist"
+  let dirs ← compiledArtifactCacheDirs repoRoot
+  let compiledPinPath := repoRoot / compiledPinRelPath
+  let pinPkg? : Option String ←
+    if ← compiledPinPath.pathExists then
+      let txt ← IO.FS.readFile compiledPinPath
+      match parseCompiledIxvmPinJson compiledPinRelPath.toString txt with
+      | .ok parsed => pure (some parsed.packageBlake3)
+      | .error _ => pure none
+    else pure none
+  if let some pkg := pinPkg? then
+    for dir in dirs do
+      let cand := dir / s!"ixvm-c-{pkg}.ixa"
+      if ← cand.pathExists then
+        return .ok (some cand)
+  for dir in dirs do
+    let plain := dir / "ixvm-c.ixa"
+    if ← plain.pathExists then
+      return .ok (some plain)
+  for dir in dirs do
+    if ← dir.isDir then
+      let entries ← dir.readDir
+      let mut matches_ : Array FilePath := #[]
+      for entry in entries do
+        let fn := entry.fileName
+        if fn.startsWith "ixvm-c-" && fn.endsWith ".ixa" then
+          matches_ := matches_.push entry.path
+      matches_ := matches_.qsort (·.toString < ·.toString)
+      if let some first := matches_[0]? then
+        return .ok (some first)
   return .ok none
 
 /-- Locate or build the `ixvm-proof` host binary used to derive the Rust verifying key of
@@ -796,9 +1034,22 @@ def run (opts : Options) : IO UInt32 := do
     return buildOut.exitCode
 
   -- Derive current pin file contents from the checkout's certified programs.
+  -- In `--update` mode, pass `--ixvm-c <path>` whenever `IX_IXVM_COMPILED_ARTIFACT`
+  -- or a cached `ixvm-c*.ixa` exists so `ixvm-c` and `ixvm-c-pin` refresh cleanly.
+  let updateIxvmCPath? : Option FilePath ←
+    if mode == .update then
+      match ← locateCompiledIxvmForUpdate repoRoot compiledArtEnv? with
+      | .ok p? => pure p?
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] {e}"
+        return 1
+    else pure none
+  let formalKeysArgs : Array String := match updateIxvmCPath? with
+    | some path => #["exe", "formal-keys", "--ixvm-c", path.toString]
+    | none => #["exe", "formal-keys"]
   let child ← IO.Process.spawn {
     cmd := "lake"
-    args := #["exe", "formal-keys"]
+    args := formalKeysArgs
     cwd := some repoRoot
     env
     stdout := .piped
@@ -820,7 +1071,12 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c line: {e}"
       return 1
-  let (actualBody, _) ← match splitBindingLine actualNoCompiled with
+  let (actualNoBindC, _) ← match splitCompiledBindingLine actualNoCompiled with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] derived pin file has invalid binding-c line: {e}"
+      return 1
+  let (actualBody, _) ← match splitBindingLine actualNoBindC with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid binding line: {e}"
@@ -873,7 +1129,15 @@ def run (opts : Options) : IO UInt32 := do
         | .error e =>
           IO.eprintln s!"INVALID {compiledPinRelPath}: {e}"
           return 1
-    let pinDigest? := actualPinDigest?.orElse (fun _ => existingPinDigest?)
+    let freshPinDigest? ←
+      if ← compiledPinPath.pathExists then
+        match ← computeFileBlake3 repoRoot env compiledPinPath with
+        | .ok d => pure (some d)
+        | .error e =>
+          IO.eprintln s!"[check-formal-keys] failed to hash {compiledPinRelPath}: {e}"
+          return 1
+      else pure none
+    let pinDigest? := actualPinDigest?.orElse (fun _ => freshPinDigest?.orElse (fun _ => existingPinDigest?))
     let pinCheckCode ← checkCompiledIxvmPinFile repoRoot env compiledPin pinDigest?
     unless pinCheckCode == 0 do
       return pinCheckCode
@@ -888,10 +1152,23 @@ def run (opts : Options) : IO UInt32 := do
             IO.eprintln s!"[check-formal-keys] invalid binding line in {pinRelPath}: {e}"
             return 1
         else pure none
+    let preservedCompiledBinding? ← match opts.compiledBindingDigest? with
+      | some d => pure (some d)
+      | none =>
+        if ← pinPath.pathExists then
+          let existing ← IO.FS.readFile pinPath
+          match splitCompiledBindingLine existing with
+          | .ok (_, bc?) => pure bc?
+          | .error e =>
+            IO.eprintln s!"[check-formal-keys] invalid binding-c line in {pinRelPath}: {e}"
+            return 1
+        else pure none
     let candidateText :=
-      withBindingLine
-        (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
-        preservedBinding?
+      withCompiledBindingLine
+        (withBindingLine
+          (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
+          preservedBinding?)
+        preservedCompiledBinding?
     -- Compare before writing: the keys Lean computes must be the candidate pins (checked on a
     -- temporary copy) before the committed file changes; a mismatch leaves it as it was.
     let leanCode ← IO.FS.withTempDir fun dir => do
@@ -927,7 +1204,12 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"INVALID OR MISSING REQUIRED COMPILED IXVM PIN in {pinRelPath}: {e}"
       return 1
-  let (committedBody, committedBinding?) ← match splitBindingLine committedNoCompiled with
+  let (committedNoBindC, committedCompiledBinding?) ← match splitCompiledBindingLine committedNoCompiled with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"INVALID COMPILED BINDING PIN in {pinRelPath}: {e}"
+      return 1
+  let (committedBody, committedBinding?) ← match splitBindingLine committedNoBindC with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"INVALID BINDING PIN in {pinRelPath}: {e}"
@@ -935,6 +1217,10 @@ def run (opts : Options) : IO UInt32 := do
   if let some expectedBinding := opts.bindingDigest? then
     unless committedBinding? == some expectedBinding do
       IO.eprintln s!"BINDING PIN MISMATCH: {pinRelPath} pins {committedBinding?}, expected {expectedBinding}"
+      return 1
+  if let some expectedCompiledBinding := opts.compiledBindingDigest? then
+    unless committedCompiledBinding? == some expectedCompiledBinding do
+      IO.eprintln s!"COMPILED BINDING PIN MISMATCH: {pinRelPath} pins {committedCompiledBinding?}, expected {expectedCompiledBinding}"
       return 1
   if let some derivedCompiled := actualCompiled? then
     unless compiledPin == derivedCompiled do
