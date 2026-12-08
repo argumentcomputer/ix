@@ -88,6 +88,7 @@
             ./contracts/plonk/src/PlonkVerifier.sol
             ./contracts/plonk/testdata/bls12-381/Bls12381PlonkVerifier.sol
             ./tools/formal-aiur.keys
+            ./tools/ixvm-c.pin.json
           ];
           # Rust format, host-admission and kernel-boundary tests include
           # immutable fixtures that cleanCargoSource does not retain by extension.
@@ -179,8 +180,9 @@
               (withoutIxcc (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./.)))
               ./IxCK/lake-manifest.json
               ./IxCK/lean-toolchain
-              # The pinned verifying keys `FormalAiurKeys` embeds.
+              # The pinned verifying keys and compiled-IxVM provenance pin `FormalAiurKeys` embeds.
               ./tools/formal-aiur.keys
+              ./tools/ixvm-c.pin.json
             ];
           };
           # Blake3.lean's `rust` package builds only its `Blake3Rust` library

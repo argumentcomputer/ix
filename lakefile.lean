@@ -94,6 +94,13 @@ def cudaEnabled : IO Bool := do
 programs (`formal_generated`). -/
 def nativeExecutors : Bool := true
 
+/-- Whether native executors are enabled after checking `IX_NATIVE_EXECUTORS=0`
+(or `false`/`no`) for lightweight or CI builds. -/
+def nativeExecutorsEnabled : IO Bool := do
+  if !nativeExecutors then return false
+  let disabled := (← IO.getEnv "IX_NATIVE_EXECUTORS") matches some "0" | some "false" | some "no"
+  return !disabled
+
 /-- Rust feature selection shared by compilation and native runtime linkage.
 IX_NO_PAR=1 disables parallel; `cudaEnabled` enables CUDA. `native` links the
 generated native executors (`formal_generated`), and with
@@ -207,7 +214,7 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
   let deps := crates.zipWith (fun _ _ => ()) manifests
   let envVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
-    "IX_FORMAL_COMPILED_TRACE"]
+    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS"]
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
   let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList
@@ -297,6 +304,7 @@ target formal_generated pkg : FilePath := do
   let cuda ← cudaEnabled
   let compiledTrace ← formalCompiledTraceEnabled
   let genCuda := cuda && compiledTrace
+  let ixvmA ← enabled "IX_CODEGEN_IXVM_A"
   let directory := pkg.buildDir / "formal-generated"
   buildFileAfterDep (directory / "inputs") codegen (extraDepTrace := do
       let artifactTrace (envVar : String) : IO String := do
@@ -309,15 +317,24 @@ target formal_generated pkg : FilePath := do
             return s!"{path}@{h}"
           else
             return s!"{path}@missing"
+      let compiledIxvmTrace ← artifactTrace "IX_IXVM_COMPILED_ARTIFACT"
       let aiurTrace ← artifactTrace "IX_AIUR_ARTIFACT"
       let verifierTrace ← artifactTrace "IX_VERIFIER_ARTIFACT"
       let aggrTrace ← artifactTrace "IX_AGGR_ARTIFACT"
+      let ixvmCPinPath := pkg.dir / "tools" / "ixvm-c.pin.json"
+      let ixvmCPinTrace ← if ← ixvmCPinPath.pathExists then
+        pure (toString (Hash.ofByteArray (← IO.FS.readBinFile ixvmCPinPath)))
+      else
+        pure "missing"
       let envKey := s!"cuda={cuda};compiledTrace={compiledTrace};genCuda={genCuda};" ++
+        s!"ixvmA={ixvmA};compiledIxvm={compiledIxvmTrace};ixvmCPin={ixvmCPinTrace};" ++
         s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace}"
       return .ofHash (Hash.ofString envKey) s!"formal_generated: {envKey}") fun exe => do
     proc {
       cmd := exe.toString
-      args := #[directory.toString] ++ (if genCuda then #["--cuda"] else #[])
+      args := #[directory.toString]
+        ++ (if genCuda then #["--cuda"] else #[])
+        ++ (if ixvmA then #["--ixvm-a"] else #[])
       cwd := pkg.dir
       env := #[("IX_ROOT", some pkg.dir.toString)]
     }
@@ -328,20 +345,22 @@ target formal_generated pkg : FilePath := do
         if entry != inputsPath && !(← entry.isDir) then
           files := files.push entry
     files := files.qsort (·.toString < ·.toString)
-    let mut manifest := s!"cuda {genCuda}\n"
+    let mut manifest := s!"cuda {genCuda}\nixvm-a {ixvmA}\n"
     for f in files do
       let h := Hash.ofByteArray (← IO.FS.readBinFile f)
       manifest := manifest ++ s!"{f.toString} {h}\n"
     IO.FS.writeFile inputsPath manifest
 
 /-- Build the Rust static lib with `net` for the `ix` CLI, with the native
-executors generated from the certified programs. -/
+executors generated from the certified programs (unless disabled by
+`IX_NATIVE_EXECUTORS=0` or `nativeExecutors := false`). -/
 target ix_rs_net pkg : FilePath := do
-  let generated? ← if nativeExecutors then
+  let useNative ← nativeExecutorsEnabled
+  let generated? ← if useNative then
       some <$> formal_generated.fetch
     else pure none
-  let features ← cargoFeatures (net := true) (native := nativeExecutors)
-  buildRustStatic pkg features (← cargoArgs (net := true) (native := nativeExecutors)) "net" generated?
+  let features ← cargoFeatures (net := true) (native := useNative)
+  buildRustStatic pkg features (← cargoArgs (net := true) (native := useNative)) "net" generated?
 
 end FFI
 
@@ -357,10 +376,16 @@ input_file formalAiurKeys where
   path := "tools/formal-aiur.keys"
   text := true
 
+/-- The committed certified-build provenance pin of the default compiled
+IxVM (`IxVM-C`) artifact. -/
+input_file ixvmCPin where
+  path := "tools/ixvm-c.pin.json"
+  text := true
+
 /-- The pins, embedded in the module `FormalAiurKeys`, which Lake rebuilds
-whenever the pin file changes. -/
+whenever either pin file changes. -/
 lean_lib FormalAiurKeys where
-  needs := #[formalAiurKeys]
+  needs := #[formalAiurKeys, ixvmCPin]
 
 /-- The main library, with Lake's default root: the module `Ix` (`Ix.lean`) and
 its imports, not every module under `Ix/`. A module that `Ix.lean` does not
