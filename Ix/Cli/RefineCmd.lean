@@ -132,8 +132,8 @@ def shardRefineCmd : Cli.Cmd := `[Cli|
     "ixvm-compiled-digest" : String; "Pin the BLAKE3 digest of --ixvm-compiled forwarded to `ix check`."
     "ixvm-compiled-vk-digest" : String; "Pin the BLAKE3 digest of the compiled IxVM Protocol v6 VK forwarded to `ix check`."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index forwarded to `ix check`."
-    "allow-uncertified-ixvm"; "With --ixvm-compiled: forward --allow-uncertified-ixvm to `ix check`."
-    "dev-keys"; "With --ixvm-compiled: forward --dev-keys to `ix check` (not production-secure)."
+    "allow-uncertified-ixvm"; "With default compiled IxVM-C (or --ixvm-compiled): forward --allow-uncertified-ixvm to `ix check`."
+    "dev-keys"; "With an explicit custom compiled IxVM-C override (--ixvm-compiled or non-pinned IX_IXVM_COMPILED_ARTIFACT): forward --dev-keys to `ix check` (bare --dev-keys cannot bypass the committed ixvm-c pin; unsupported with --ixvm-a; not production-secure)."
 
   ARGS:
     path : String; "Path to the serialized `.ixe` environment the manifest partitions."

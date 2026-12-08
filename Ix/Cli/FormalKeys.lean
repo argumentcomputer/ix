@@ -12,11 +12,12 @@ Each pin names a program (`ixvm`, `ixvm-c`, `verifier`, or `aggregation`), its i
 (the content digest of its compiled artifact), and the BLAKE3 digest of its verifying key
 under the default STARK parameters, which the file states; the IxVM (`ixvm` / `ixvm-c`) and
 aggregation pins also name the entry function index their claims carry. Optional `binding`
-and `ixvm-c-pin` lines pin the default role-table binding proof digest and the BLAKE3 digest
-of `tools/ixvm-c.pin.json`. Acceptance compares the keys and entry indices it derives from
-the programs it loaded with the pins (`check`, `checkEntry`, `checkCompiledIxvm`,
-`pinnedAllowedCompiledIxvm`, `pinnedAllowedIxvmA`), so a proof is accepted only
-against the pinned circuits and the pinned entry functions, whichever artifact was selected.
+(for `IxVM-A`), `binding-c` (for compiled `IxVM-C`), and `ixvm-c-pin` lines pin the default
+role-table binding proof digests and the BLAKE3 digest of `tools/ixvm-c.pin.json`. Acceptance
+compares the keys and entry indices it derives from the programs it loaded with the pins
+(`check`, `checkEntry`, `checkCompiledIxvm`, `pinnedAllowedCompiledIxvm`, `pinnedAllowedIxvmA`),
+so a proof is accepted only against the pinned circuits and the pinned entry functions,
+whichever artifact was selected.
 
 `shrinker` lines pin the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying keys,
 one per admitted `(mode, profile, hops, lowering)` (covering `1..=8` hops and wide or
@@ -50,14 +51,16 @@ private def isLowerHex64 (s : String) : Bool :=
 /-- The pins of a pin file. Comments start with `#`; the `parameters` line
 must state the default STARK parameters, under which systems are prepared.
 `shrinker` lines (`shrinker <mode> <profile> <hops> <lowering> <key>`), an
-optional `binding` line (`binding <64-hex-digest>`), and an optional
-`ixvm-c-pin` line (`ixvm-c-pin <64-hex-digest>`) are checked for shape only
-and not returned; use `parseBinding` and `parseCompiledPinDigest` to read the
-pinned default-table binding proof and compiled-IxVM provenance pin digests. -/
+optional `binding` line (`binding <64-hex-digest>` for `IxVM-A`), an optional
+`binding-c` line (`binding-c <64-hex-digest>` for compiled `IxVM-C`), and an
+optional `ixvm-c-pin` line (`ixvm-c-pin <64-hex-digest>`) are checked for shape
+only and not returned; use `parseBinding`, `parseCompiledBinding`, and
+`parseCompiledPinDigest` to read those optional digests. -/
 def parse (text : String) : Except String (Array Pin) := do
   let mut pins : Array Pin := #[]
   let mut parameters := false
   let mut seenBinding := false
+  let mut seenCompiledBinding := false
   let mut seenCompiledPin := false
   for raw in text.splitOn "\n" do
     let line := raw.trimAscii.toString
@@ -82,6 +85,16 @@ def parse (text : String) : Except String (Array Pin) := do
         seenBinding := true
         continue
       | _ => throw s!"malformed binding pin line `{line}`"
+    if line.startsWith "binding-c " then
+      if seenCompiledBinding then
+        throw "compiled IxVM binding proof is pinned twice"
+      match line.splitOn " " with
+      | ["binding-c", digest] =>
+        unless isLowerHex64 digest && (Address.fromString digest).isSome do
+          throw s!"malformed binding-c pin line `{line}`"
+        seenCompiledBinding := true
+        continue
+      | _ => throw s!"malformed binding-c pin line `{line}`"
     if line.startsWith "ixvm-c-pin " then
       if seenCompiledPin then
         throw "compiled IxVM provenance pin is pinned twice"
@@ -109,8 +122,8 @@ def parse (text : String) : Except String (Array Pin) := do
   unless parameters do throw "the pins do not state their STARK parameters"
   return pins
 
-/-- Extract the optional pinned default-table binding proof digest from a pin
-file (`binding <64-hex-digest>`), after validating the whole file via `parse`. -/
+/-- Extract the optional pinned default-table binding proof digest for `IxVM-A`
+from a pin file (`binding <64-hex-digest>`), after validating the whole file via `parse`. -/
 def parseBinding (text : String) : Except String (Option Address) := do
   let _ ← parse text
   let mut found : Option Address := none
@@ -123,6 +136,25 @@ def parseBinding (text : String) : Except String (Option Address) := do
           | throw s!"malformed binding pin line `{line}`"
         found := some addr
       | _ => throw s!"malformed binding pin line `{line}`"
+  return found
+
+/-- Extract the optional pinned default-table binding proof digest for compiled
+`IxVM-C` from a pin file (`binding-c <64-hex-digest>`), after validating the
+whole file via `parse`. -/
+def parseCompiledBinding (text : String) : Except String (Option Address) := do
+  let _ ← parse text
+  let mut found : Option Address := none
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.startsWith "binding-c " then
+      match line.splitOn " " with
+      | ["binding-c", digest] =>
+        unless isLowerHex64 digest do
+          throw s!"malformed binding-c pin line `{line}`"
+        let some addr := Address.fromString digest
+          | throw s!"malformed binding-c pin line `{line}`"
+        found := some addr
+      | _ => throw s!"malformed binding-c pin line `{line}`"
   return found
 
 /-- Extract the optional pinned compiled-IxVM provenance pin digest from a pin
@@ -141,10 +173,16 @@ def parseCompiledPinDigest (text : String) : Except String (Option String) := do
       | _ => throw s!"malformed ixvm-c-pin line `{line}`"
   return found
 
-/-- The optional pinned default-table binding proof digest from
+/-- The optional pinned default-table binding proof digest for `IxVM-A` from
 `tools/formal-aiur.keys`, if that file carries a `binding <digest>` line. -/
 def pinnedBinding? : IO (Option Address) :=
   IO.ofExcept ((parseBinding Ix.FormalAiurKeys.text).mapError
+    fun e => s!"tools/formal-aiur.keys: {e}")
+
+/-- The optional pinned default-table binding proof digest for compiled `IxVM-C`
+from `tools/formal-aiur.keys`, if that file carries a `binding-c <digest>` line. -/
+def pinnedCompiledBinding? : IO (Option Address) :=
+  IO.ofExcept ((parseCompiledBinding Ix.FormalAiurKeys.text).mapError
     fun e => s!"tools/formal-aiur.keys: {e}")
 
 /-- The optional pinned BLAKE3 digest of `tools/ixvm-c.pin.json` from
@@ -178,6 +216,11 @@ def pinnedFrom? (text : String) (program : String) : Except String (Option Pin) 
 def pinned? (program : String) : IO (Option Pin) := do
   IO.ofExcept ((pinnedFrom? Ix.FormalAiurKeys.text program).mapError
     fun e => s!"tools/formal-aiur.keys: {e}")
+
+/-- The committed compiled-IxVM (`ixvm-c`) artifact BLAKE3 digest (`pin.identity`)
+from `tools/formal-aiur.keys`, or `none` when no `ixvm-c` pin is committed. -/
+def pinnedCompiledIxvmArtifactDigest? : IO (Option String) := do
+  return (← pinned? compiledIxvmProgram).map (·.identity)
 
 /-- The BLAKE3 digest of verifying-key bytes, as the pins state it. -/
 def keyDigest (key : ByteArray) : String :=
@@ -633,11 +676,12 @@ def pinnedAllowedForCompiledFixedIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat
 
 /-- A pin file stating `pins`, the shrinker pin lines `shrinker` (each
 ending in a newline), an optional `binding <digest>` line when `binding`
+is `some digest`, an optional `binding-c <digest>` line when `compiledBinding`
 is `some digest`, and an optional `ixvm-c-pin <digest>` line when
-`compiledPinDigest` is `some digest`. When both optional digests are `none`,
+`compiledPinDigest` is `some digest`. When all optional digests are `none`,
 the rendered bytes are identical to a pin file without those lines. -/
 def render (pins : Array Pin) (shrinker : String := "") (binding : Option String := none)
-    (compiledPinDigest : Option String := none) : String :=
+    (compiledPinDigest : Option String := none) (compiledBinding : Option String := none) : String :=
   let header := [
     "# Pinned identities and verifying keys of the certified formal Aiur programs.",
     "#",
@@ -664,9 +708,13 @@ def render (pins : Array Pin) (shrinker : String := "") (binding : Option String
   let bindingLine := match binding with
     | some digest => s!"binding {digest}\n"
     | none => ""
+  let compiledBindingLine := match compiledBinding with
+    | some digest => s!"binding-c {digest}\n"
+    | none => ""
   let compiledPinLine := match compiledPinDigest with
     | some digest => s!"ixvm-c-pin {digest}\n"
     | none => ""
-  "\n".intercalate (header ++ (pins.map line).toList) ++ "\n" ++ shrinker ++ bindingLine ++ compiledPinLine
+  "\n".intercalate (header ++ (pins.map line).toList) ++ "\n" ++ shrinker ++
+    bindingLine ++ compiledBindingLine ++ compiledPinLine
 
 end Ix.Cli.FormalKeys

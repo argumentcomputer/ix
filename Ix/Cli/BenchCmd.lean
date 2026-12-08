@@ -599,9 +599,13 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
   addFields out env [("verify-time", jsonRound 6 seconds)]
   let mut e2ePeak := max nativePeak verifyPeak
   if opts.mode == .compress then
-    let (exit, seconds, peak, stdout) ← runCaptured ix <|
-      #["compress", root, "--fresh", "--out", dir ++ "/compression"] ++
-        opts.compressArgs ++ opts.ixvmArgs
+    let compressCmdArgs :=
+      if opts.isStark then
+        #["compress", root] ++ opts.compressArgs ++ opts.ixvmArgs
+      else
+        #["compress", root, "--fresh", "--out", dir ++ "/compression"] ++
+          opts.compressArgs ++ opts.ixvmArgs
+    let (exit, seconds, peak, stdout) ← runCaptured ix compressCmdArgs
     if exit != 0 then return ← failed "compress" exit
     let some compressed := lastAddress stdout | return ← failed "missing compressed proof" 1
     addFields out env <| [("compress-time", jsonRound 6 seconds), ("compress-peak-rss", Lean.toJson peak)] ++

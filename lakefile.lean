@@ -318,6 +318,12 @@ target formal_generated pkg : FilePath := do
           else
             return s!"{path}@missing"
       let compiledIxvmTrace ← artifactTrace "IX_IXVM_COMPILED_ARTIFACT"
+      let compiledIxvmPinEnvTrace ← artifactTrace "IX_IXVM_COMPILED_PIN"
+      let envVal (name : String) : IO String := return (← IO.getEnv name).getD ""
+      let compiledPinDigestEnv ← envVal "IX_IXVM_COMPILED_PIN_DIGEST"
+      let compiledDigestEnv ← envVal "IX_IXVM_COMPILED_DIGEST"
+      let compiledVkDigestEnv ← envVal "IX_IXVM_COMPILED_VK_DIGEST"
+      let aggrFixedIxvmVkEnv ← envVal "IX_AGGR_FIXED_IXVM_VK"
       let aiurTrace ← artifactTrace "IX_AIUR_ARTIFACT"
       let verifierTrace ← artifactTrace "IX_VERIFIER_ARTIFACT"
       let aggrTrace ← artifactTrace "IX_AGGR_ARTIFACT"
@@ -327,7 +333,10 @@ target formal_generated pkg : FilePath := do
       else
         pure "missing"
       let envKey := s!"cuda={cuda};compiledTrace={compiledTrace};genCuda={genCuda};" ++
-        s!"ixvmA={ixvmA};compiledIxvm={compiledIxvmTrace};ixvmCPin={ixvmCPinTrace};" ++
+        s!"ixvmA={ixvmA};compiledIxvm={compiledIxvmTrace};compiledIxvmPin={compiledIxvmPinEnvTrace};" ++
+        s!"compiledPinDigest={compiledPinDigestEnv};compiledDigest={compiledDigestEnv};" ++
+        s!"compiledVkDigest={compiledVkDigestEnv};aggrFixedIxvmVk={aggrFixedIxvmVkEnv};" ++
+        s!"ixvmCPin={ixvmCPinTrace};" ++
         s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace}"
       return .ofHash (Hash.ofString envKey) s!"formal_generated: {envKey}") fun exe => do
     proc {
@@ -410,6 +419,14 @@ lean_exe ix where
 (`ixck check`, `ixck verify-host`). -/
 lean_exe ixck where
   root := `Ix.Cli.IxckMain
+  moreLinkObjs := #[ix_rs]
+
+/-- Standalone certified Lean-to-Ixon compiler (`ix compile`), linked against
+`ix_rs` without `formal_generated` so compiled-IxVM artifact builds have no
+build-graph cycle through `ix`. -/
+lean_exe «ix-compile» where
+  root := `Ix.Cli.CompileMain
+  supportInterpreter := true
   moreLinkObjs := #[ix_rs]
 
 /-- FRI soundness estimates for a key's instance (`docs/stark-parameters.md`). -/

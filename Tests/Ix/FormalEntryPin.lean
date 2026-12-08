@@ -127,19 +127,34 @@ def run : IO UInt32 := do
       if ← directStorePath.pathExists then IO.FS.removeFile directStorePath
       if ← boundCheckStorePath.pathExists then IO.FS.removeFile boundCheckStorePath
 
-    -- 4. Pinned default-table `binding <digest>` line support in `FormalKeys` and
-    --    once-per-key verification in `FormalAiur.verifyPinnedDefaultBinding`.
+    -- 4. Pinned default-table `binding <digest>` (IxVM-A) and `binding-c <digest>` (IxVM-C)
+    --    line support in `FormalKeys` and once-per-key verification in
+    --    `FormalAiur.verifyPinnedDefaultBinding`.
     let samplePin := FormalKeys.render #[pin] ""
     unless (FormalKeys.parseBinding samplePin).toOption == some none do
       throw (IO.userError "formal-entry-pin: parseBinding without binding line did not return none")
+    unless (FormalKeys.parseCompiledBinding samplePin).toOption == some none do
+      throw (IO.userError "formal-entry-pin: parseCompiledBinding without binding-c line did not return none")
     let fakeBindDigest := Address.blake3 "formal-entry-pin-binding-proof".toUTF8
+    let fakeCompiledBindDigest := Address.blake3 "formal-entry-pin-compiled-binding-proof".toUTF8
     let sampleWithPin := FormalKeys.render #[pin] "" (some (toString fakeBindDigest))
     unless (FormalKeys.parseBinding sampleWithPin).toOption == some (some fakeBindDigest) do
       throw (IO.userError "formal-entry-pin: parseBinding failed to extract valid binding pin")
+    unless (FormalKeys.parseCompiledBinding sampleWithPin).toOption == some none do
+      throw (IO.userError "formal-entry-pin: parseCompiledBinding collided with binding line")
+    let sampleWithDual := FormalKeys.render #[pin] ""
+      (some (toString fakeBindDigest)) none (some (toString fakeCompiledBindDigest))
+    unless (FormalKeys.parseBinding sampleWithDual).toOption == some (some fakeBindDigest) &&
+        (FormalKeys.parseCompiledBinding sampleWithDual).toOption == some (some fakeCompiledBindDigest) do
+      throw (IO.userError "formal-entry-pin: dual binding + binding-c pins did not parse independently")
     if (FormalKeys.parse (samplePin ++ "binding not-hex\n")).isOk then
       throw (IO.userError "formal-entry-pin: FormalKeys.parse accepted malformed binding line")
     if (FormalKeys.parse (sampleWithPin ++ s!"binding {fakeBindDigest}\n")).isOk then
       throw (IO.userError "formal-entry-pin: FormalKeys.parse accepted duplicate binding lines")
+    if (FormalKeys.parse (samplePin ++ "binding-c not-hex\n")).isOk then
+      throw (IO.userError "formal-entry-pin: FormalKeys.parse accepted malformed binding-c line")
+    if (FormalKeys.parse (sampleWithDual ++ s!"binding-c {fakeCompiledBindDigest}\n")).isOk then
+      throw (IO.userError "formal-entry-pin: FormalKeys.parse accepted duplicate binding-c lines")
 
     IO.FS.withTempDir fun dir => do
       let defaultBindingWrapper : Ixon.Proof :=
@@ -189,9 +204,9 @@ def run : IO UInt32 := do
           (some defaultBindingDigest) (some defaultBindingPath.toString))
       pinnedBindingCheckedRef.set #[]
 
-    -- 5. Compiled-IxVM P0 #2, P1 #1, P1 #3 fail-closed security controls:
+    -- 5. Compiled-IxVM fail-closed security controls:
     --    Build a minimal v2 IXAIURP\0 package in pure Lean via Aiur.Ixon to test
-    --    `checkCompiledIxvmPinBytes` (program_blake3 + ABI), S8-04 pin rules,
+    --    `checkCompiledIxvmPinBytes` (program_blake3 + ABI), clock-bound pin rules,
     --    proof-side shard row sum `row_cap`, and fail-closed `FormalKeys`/`FormalAiur`.
     let buildSyntheticCompiledPkg (entryName : String) (numInputs : Nat)
         (hintChannels : List String) (withTrace : Bool := false) : ByteArray :=
@@ -293,14 +308,14 @@ def run : IO UInt32 := do
       (Lean.Json.mkObj (basePinPairs.filter (·.1 != dropKey))).compress
 
     let validPinStr := mkPinJson []
-    -- Positive: valid certified package + S8-04 pin passes `checkCompiledIxvmPinBytes`.
+    -- Positive: valid certified package + pin passes `checkCompiledIxvmPinBytes`.
     match checkCompiledIxvmPinBytes "good.pin.json" validPinStr goodPkg false with
     | .ok p =>
       unless p.certifiedOk && p.rowCap? == some (2 ^ 30) && p.staticHfuelOk do
-        throw (IO.userError "formal-entry-pin: valid compiled IxVM pin did not record S8-04 fields")
+        throw (IO.userError "formal-entry-pin: valid compiled IxVM pin did not record clock-bound fields")
     | .error e => throw (IO.userError s!"formal-entry-pin: valid compiled IxVM pin failed: {e}")
 
-    -- P1 #1 negative controls on `parseCompiledIxvmPinJson` / `checkCompiledIxvmPinBytes`:
+    -- Negative controls on `parseCompiledIxvmPinJson` / `checkCompiledIxvmPinBytes`:
     let expectPinErr (label needle : String) (pinStr : String) (pkg : ByteArray := goodPkg) : IO Unit := do
       match checkCompiledIxvmPinBytes label pinStr pkg false with
       | .ok _ => throw (IO.userError s!"formal-entry-pin: {label}: unexpectedly accepted")
@@ -313,29 +328,29 @@ def run : IO UInt32 := do
     expectPinErr "row_cap > 2^39" "out of certified Goldilocks range" (mkPinJson [("row_cap", Lean.toJson (2 ^ 39 + 1 : Nat))])
     expectPinErr "static_hfuel_ok=false" "static_hfuel_ok" (mkPinJson [("static_hfuel_ok", Lean.toJson false)])
     expectPinErr "missing static_hfuel_ok" "static_hfuel_ok" (mkPinJson [("static_hfuel_ok", .null)])
-    expectPinErr "spoofed static_hfuel_ok=true at row_cap=2^39" "S8-04 parametric clock bound failed"
+    expectPinErr "spoofed static_hfuel_ok=true at row_cap=2^39" "parametric clock bound failed"
       (mkPinJson [("row_cap", Lean.toJson (2 ^ 39 : Nat))])
     expectPinErr "omitted vectorized" "vectorized=none" (mkPinJson [("vectorized", .null)])
     expectPinErr "omitted vectorized_count" "vectorized_count=none" (mkPinJson [("vectorized_count", .null)])
     expectPinErr "inlined_fn_count=0" "inlined_fn_count=0" (mkPinJson [("inlined_fn_count", Lean.toJson (0 : Nat))])
-    -- S8-04 parity with Rust `crates/ixvm/src/pin.rs`: omitting (or nulling) ANY of the 6
-    -- S8-04 clock-bound fields must fail closed in certified mode and clear `certifiedOk`
+    -- Parity with Rust `crates/ixvm/src/pin.rs`: omitting (or nulling) ANY of the 6
+    -- clock-bound fields must fail closed in certified mode and clear `certifiedOk`
     -- & `staticHfuelAt2_39Ok` under `--allow-uncertified-ixvm`.
-    for s804Field in #["bind_slope", "bind_slack", "ptr_slope", "ptr_slack", "rom_depth", "u32_d"] do
-      let omittedPin := mkPinJsonWithout s804Field
-      let nulledPin := mkPinJson [(s804Field, .null)]
-      expectPinErr s!"omitted {s804Field}" s!"{s804Field}=none (required for S8-04 clock bound)" omittedPin
-      expectPinErr s!"null {s804Field}" s!"{s804Field}=none (required for S8-04 clock bound)" nulledPin
-      match parseCompiledIxvmPinJson s!"omitted-{s804Field}.pin.json" omittedPin true with
+    for clockField in #["bind_slope", "bind_slack", "ptr_slope", "ptr_slack", "rom_depth", "u32_d"] do
+      let omittedPin := mkPinJsonWithout clockField
+      let nulledPin := mkPinJson [(clockField, .null)]
+      expectPinErr s!"omitted {clockField}" s!"{clockField}=none (required for certified clock bound)" omittedPin
+      expectPinErr s!"null {clockField}" s!"{clockField}=none (required for certified clock bound)" nulledPin
+      match parseCompiledIxvmPinJson s!"omitted-{clockField}.pin.json" omittedPin true with
       | .ok p =>
         if p.certifiedOk || p.staticHfuelAt2_39Ok then
-          throw (IO.userError s!"formal-entry-pin: omitted {s804Field} under allowUncertified must set certifiedOk=false and staticHfuelAt2_39Ok=false")
+          throw (IO.userError s!"formal-entry-pin: omitted {clockField} under allowUncertified must set certifiedOk=false and staticHfuelAt2_39Ok=false")
       | .error e =>
-        throw (IO.userError s!"formal-entry-pin: omitted {s804Field} under allowUncertified unexpectedly threw: {e}")
+        throw (IO.userError s!"formal-entry-pin: omitted {clockField} under allowUncertified unexpectedly threw: {e}")
     expectPinErr "aggregation_pair_shape" "aggregation_pair_shape" (mkPinJson [("aggregation_pair_shape", Lean.toJson (1 : Nat))])
     expectPinErr "bignat_proof_fragment" "bignat_proof_fragment" (mkPinJson [("bignat_proof_fragment", Lean.toJson true)])
 
-    -- Wave 16 Finding 1A: groupedCallDepth + 1 > 2^56 (`natLimit`) must be REJECTED
+    -- groupedCallDepth + 1 > 2^56 (`natLimit`) must be REJECTED
     -- even when `checkStaticHfuelParametric` passes (e.g. `fuel_erase_min = 2^63`).
     let depthOverflowPin := mkPinJson [
       ("row_cap", Lean.toJson (2 ^ 39 : Nat)),
@@ -350,11 +365,12 @@ def run : IO UInt32 := do
       ("fuel_erase_min", Lean.toJson (2 ^ 63 : Nat))
     ]
     unless checkStaticHfuelParametric false (2 ^ 39) (2 ^ 63) 16384 8 63 256 0 0 0 0 do
-      throw (IO.userError "formal-entry-pin: Finding 1A counterexample unexpectedly failed checkStaticHfuelParametric")
+      throw (IO.userError "formal-entry-pin: depth-overflow counterexample unexpectedly failed checkStaticHfuelParametric")
     if checkGroupedCallDepthCap false (2 ^ 39) 16384 8 0 then
-      throw (IO.userError "formal-entry-pin: Finding 1A counterexample unexpectedly passed checkGroupedCallDepthCap")
-    -- Certified pin parity: const_fold=true (+1024 slack) and inline_fuse=true (8*d + 15*u32_d + 22 + 1 <= 2^56)
-    -- are admitted, while omitted/null const_fold or inline_fuse fail closed.
+      throw (IO.userError "formal-entry-pin: depth-overflow counterexample unexpectedly passed checkGroupedCallDepthCap")
+    -- Certified pin parity: const_fold=true (+1024 slack) and inline_fuse=true
+    -- (u32_d >= 16 and 8*d + 15*u32_d + 22 + 1 <= 2^56) are admitted, while omitted/null
+    -- const_fold or inline_fuse or inline_fuse=true with u32_d < 16 fail closed.
     let constFoldPin := mkPinJson [
       ("const_fold", Lean.toJson true),
       ("inline_fuse", Lean.toJson false),
@@ -381,6 +397,27 @@ def run : IO UInt32 := do
         throw (IO.userError "formal-entry-pin: const_fold=true inline_fuse=true pin failed certifiedOk/staticHfuelAt2_39Ok")
     | .error e =>
       throw (IO.userError s!"formal-entry-pin: const_fold=true inline_fuse=true pin failed: {e}")
+    -- inline_fuse=true requires u32_d >= 16 (`compiledIxvmU32SpecDepth`).
+    if checkGroupedCallDepthCap true (2 ^ 10) 1 5 0 then
+      throw (IO.userError "formal-entry-pin: inline_fuse=true with u32_d=0 unexpectedly passed checkGroupedCallDepthCap")
+    if checkGroupedCallDepthCap true (2 ^ 10) 1 5 15 then
+      throw (IO.userError "formal-entry-pin: inline_fuse=true with u32_d=15 unexpectedly passed checkGroupedCallDepthCap")
+    let inlineFuseLowU32Pin := mkPinJson [
+      ("const_fold", Lean.toJson true),
+      ("inline_fuse", Lean.toJson true),
+      ("inlined_fn_count", Lean.toJson (1 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("row_cap", Lean.toJson (137438953472 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2305843009213693952 : Nat)),
+      ("u32_d", Lean.toJson (15 : Nat))
+    ]
+    expectPinErr "inline_fuse=true with u32_d=15" "required >= 16 when inline_fuse=true" inlineFuseLowU32Pin
+    match parseCompiledIxvmPinJson "inline-fuse-low-u32.pin.json" inlineFuseLowU32Pin true with
+    | .ok p =>
+      if p.certifiedOk || p.staticHfuelAt2_39Ok then
+        throw (IO.userError "formal-entry-pin: inline_fuse=true with u32_d=15 must set certifiedOk=false and staticHfuelAt2_39Ok=false")
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: inline_fuse=true with u32_d=15 under allowUncertified threw: {e}")
     -- inline_fuse=true amplifies call depth by 8x + 15*u32_d + 22, so a depth passing
     -- inline_fuse=false (d + 1 <= 2^56) can fail inline_fuse=true (8*d + 15*u32_d + 23 > 2^56)!
     let inlineFuseDepthRowCap : Nat := 2 ^ 38
@@ -390,7 +427,7 @@ def run : IO UInt32 := do
       throw (IO.userError "formal-entry-pin: inline_fuse=true 8x depth amplification unexpectedly passed checkGroupedCallDepthCap")
     expectPinErr "missing const_fold" "const_fold=none" (mkPinJsonWithout "const_fold")
     expectPinErr "missing inline_fuse" "inline_fuse=none" (mkPinJsonWithout "inline_fuse")
-    -- Embedded `tools/ixvm-c.pin.json` must parse cleanly as a valid certified S8-04 pin.
+    -- Embedded `tools/ixvm-c.pin.json` must parse cleanly as a valid certified pin.
     match parseCompiledIxvmPinJson "tools/ixvm-c.pin.json" FormalKeys.compiledIxvmPinText false with
     | .ok ep =>
       unless ep.certifiedOk && ep.staticHfuelAt2_39Ok do
@@ -407,15 +444,15 @@ def run : IO UInt32 := do
       throw (IO.userError "formal-entry-pin: constFold=true exact baseFuel+1024 unexpectedly failed")
     if checkStaticHfuelParametric false (2 ^ 10) (baseFuel + 1023) 1 1 63 256 0 0 0 0 true then
       throw (IO.userError "formal-entry-pin: constFold=true baseFuel+1023 unexpectedly passed")
-    expectPinErr "Finding 1A groupedCallDepth > 2^56 at row_cap=2^39" "grouped_call_depth" depthOverflowPin
+    expectPinErr "groupedCallDepth > 2^56 at row_cap=2^39" "grouped_call_depth" depthOverflowPin
     match parseCompiledIxvmPinJson "depth-overflow.pin.json" depthOverflowPin true with
     | .ok p =>
       if p.certifiedOk || p.staticHfuelAt2_39Ok then
-        throw (IO.userError "formal-entry-pin: Finding 1A depth overflow must set certifiedOk=false and staticHfuelAt2_39Ok=false")
+        throw (IO.userError "formal-entry-pin: depth overflow must set certifiedOk=false and staticHfuelAt2_39Ok=false")
     | .error e =>
-      throw (IO.userError s!"formal-entry-pin: Finding 1A under allowUncertified threw: {e}")
+      throw (IO.userError s!"formal-entry-pin: depth overflow under allowUncertified threw: {e}")
 
-    -- Finding 1A at row_cap = 2^30 (depth < 2^56 at 2^30, but > 2^56 when lifted to 2^39):
+    -- Depth overflow at row_cap = 2^30 (depth < 2^56 at 2^30, but > 2^56 when lifted to 2^39):
     -- passes direct pin validation at 2^30, yet staticHfuelAt2_39Ok MUST be false!
     let depthOverflowAt239Pin := mkPinJson [
       ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
@@ -432,13 +469,13 @@ def run : IO UInt32 := do
     match checkCompiledIxvmPinBytes "depth-2p30-overflow-at-2p39.pin.json" depthOverflowAt239Pin goodPkg false with
     | .ok p =>
       if p.staticHfuelAt2_39Ok then
-        throw (IO.userError "formal-entry-pin: Finding 1A depth overflow at 2^39 unexpectedly set staticHfuelAt2_39Ok=true")
-      expectFail "Finding 1A aggregator rejects 2^39 depth overflow" "MultiStark::ix_aggr's 2^39 child row limit"
+        throw (IO.userError "formal-entry-pin: depth overflow at 2^39 unexpectedly set staticHfuelAt2_39Ok=true")
+      expectFail "aggregator rejects 2^39 depth overflow" "MultiStark::ix_aggr's 2^39 child row limit"
         (discard <| FormalAggregate.checkAggregatorRowCapHfuel { p with pinAuthenticated := true } false)
     | .error e =>
       throw (IO.userError s!"formal-entry-pin: depth-2p30 valid pin failed: {e}")
 
-    -- Wave 16 Finding 1B: `ptr_slope > 0` with `row_cap = 2^30` and `rom_depth` passing at 2^30
+    -- Scaled rom_depth: `ptr_slope > 0` with `row_cap = 2^30` and `rom_depth` passing at 2^30
     -- (and passing unscaled at 2^39) MUST fail `staticHfuelAt2_39Ok` when scaled 512x to 2^39!
     let romDepthAt230 : Nat := (2 ^ 30) * 100000
     let scaledRomFailPin := mkPinJson [
@@ -454,17 +491,17 @@ def run : IO UInt32 := do
       ("fuel_erase_min", Lean.toJson (2 ^ 61 : Nat))
     ]
     unless checkStaticHfuelParametric false (2 ^ 39) (2 ^ 61) 100 5 63 256 50 0 romDepthAt230 0 do
-      throw (IO.userError "formal-entry-pin: Finding 1B unscaled control unexpectedly failed")
+      throw (IO.userError "formal-entry-pin: unscaled rom_depth control unexpectedly failed")
     match checkCompiledIxvmPinBytes "scaled-rom-fail.pin.json" scaledRomFailPin goodPkg false with
     | .ok p =>
       if p.staticHfuelAt2_39Ok then
-        throw (IO.userError "formal-entry-pin: Finding 1B unscaled rom_depth bypass unexpectedly set staticHfuelAt2_39Ok=true")
-      expectFail "Finding 1B aggregator rejects scaled rom_depth failure at 2^39" "MultiStark::ix_aggr's 2^39 child row limit"
+        throw (IO.userError "formal-entry-pin: unscaled rom_depth bypass unexpectedly set staticHfuelAt2_39Ok=true")
+      expectFail "aggregator rejects scaled rom_depth failure at 2^39" "MultiStark::ix_aggr's 2^39 child row limit"
         (discard <| FormalAggregate.checkAggregatorRowCapHfuel { p with pinAuthenticated := true } false)
     | .error e =>
-      throw (IO.userError s!"formal-entry-pin: Finding 1B pin at row_cap=2^30 unexpectedly failed: {e}")
+      throw (IO.userError s!"formal-entry-pin: scaled rom_depth pin at row_cap=2^30 unexpectedly failed: {e}")
 
-    -- Positive control for Finding 1B: raising `fuel_erase_min` to `2^62` satisfies scaled `50 * 2^39 * 100000`,
+    -- Positive control for scaled rom_depth: raising `fuel_erase_min` to `2^62` satisfies scaled `50 * 2^39 * 100000`,
     -- and optional consistent `rom_depth_per_row = 100000` is accepted while inconsistent `rom_depth_per_row = 1` is refused!
     let scaledRomOkPin := mkPinJson [
       ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
@@ -482,12 +519,12 @@ def run : IO UInt32 := do
     match checkCompiledIxvmPinBytes "scaled-rom-ok.pin.json" scaledRomOkPin goodPkg false with
     | .ok p =>
       unless p.staticHfuelAt2_39Ok do
-        throw (IO.userError "formal-entry-pin: Finding 1B positive control at 2^62 unexpectedly failed staticHfuelAt2_39Ok")
+        throw (IO.userError "formal-entry-pin: scaled rom_depth positive control at 2^62 unexpectedly failed staticHfuelAt2_39Ok")
       let uncert ← FormalAggregate.checkAggregatorRowCapHfuel { p with pinAuthenticated := true } false
       if uncert then
-        throw (IO.userError "formal-entry-pin: Finding 1B positive control marked uncertified")
+        throw (IO.userError "formal-entry-pin: scaled rom_depth positive control marked uncertified")
     | .error e =>
-      throw (IO.userError s!"formal-entry-pin: Finding 1B positive control failed: {e}")
+      throw (IO.userError s!"formal-entry-pin: scaled rom_depth positive control failed: {e}")
     let inconsistentRdprPin := mkPinJson [
       ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
       ("inlined_fn_count", Lean.toJson (100 : Nat)),
@@ -603,9 +640,9 @@ def run : IO UInt32 := do
     let synthWrapper24 : Ixon.Proof :=
       { claim := directClaim, proof := ixvmProofMagic ++ synthRawWeighted24 }
     checkCompiledProofRowCap synthVkBytes synthWrapper24 (some 24)
-    expectFail "unweighted=12 <= cap=12 < weighted=24 refused" "S8-04 row_cap refused"
+    expectFail "unweighted=12 <= cap=12 < weighted=24 refused" "compiled IxVM row_cap refused"
       (checkCompiledProofRowCap synthVkBytes synthWrapper24 (some 12))
-    expectFail "weighted=24 > row_cap=23 refused" "S8-04 row_cap refused"
+    expectFail "weighted=24 > row_cap=23 refused" "compiled IxVM row_cap refused"
       (checkCompiledProofRowCap synthVkBytes synthWrapper24 (some 23))
 
     -- Case B: vectorized <ROM:3> circuit (weight 8, ld=2 => 32) + circuit 0 (ld=2 => 4) = 36 weighted (unweighted 8)
@@ -619,7 +656,7 @@ def run : IO UInt32 := do
     let synthWrapperRom36 : Ixon.Proof :=
       { claim := directClaim, proof := ixvmProofMagic ++ synthRawRom36 }
     checkCompiledProofRowCap synthVkBytes synthWrapperRom36 (some 36)
-    expectFail "ROM weighted=36 > row_cap=35 refused" "S8-04 row_cap refused"
+    expectFail "ROM weighted=36 > row_cap=35 refused" "compiled IxVM row_cap refused"
       (checkCompiledProofRowCap synthVkBytes synthWrapperRom36 (some 35))
 
     -- Case C: rowCap? = none still enforces Goldilocks ceiling 2^39 weighted!
@@ -627,7 +664,7 @@ def run : IO UInt32 := do
     let synthRawOverCeiling := mkRawProof [1, 0, 1] [1, 37]
     let synthWrapperOverCeiling : Ixon.Proof :=
       { claim := directClaim, proof := ixvmProofMagic ++ synthRawOverCeiling }
-    expectFail "rowCap?=none enforces 2^39 C6-weighted ceiling" "S8-04 row_cap refused"
+    expectFail "rowCap?=none enforces 2^39 C6-weighted ceiling" "compiled IxVM row_cap refused"
       (checkCompiledProofRowCap synthVkBytes synthWrapperOverCeiling none)
 
     -- Case D: active mask length mismatch vs VK refused
@@ -715,7 +752,7 @@ def run : IO UInt32 := do
       expectFail "loadCompiledIxvmVk refuses omitted entryIndex" "refusing to default to 0"
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoEntry (some none))
 
-      -- Wave 14 P0-1(a) & (b): Entry-index spoofing & unsigned `.ixa.pin.json` bypass controls
+      -- Entry-index spoofing & unsigned `.ixa.pin.json` bypass controls
       let validV6Vk ← IO.FS.readBinFile "Tests/Fixtures/MultiStark/single_no_prep/system.bin"
       let validV6VkDigest := FormalKeys.keyDigest validV6Vk
       let validV6VkPath := dir / "valid-v6.vk"
@@ -818,7 +855,7 @@ def run : IO UInt32 := do
       unless certOk && certEntry == 0 && certRowCap? == some (2 ^ 30) do
         throw (IO.userError s!"formal-entry-pin: fully pinned --ixvm-vk failed to mark certified=true (certOk={certOk}, entry={certEntry}, rowCap={certRowCap?})")
 
-      -- Zero-flag embedded pin authentication vs Finding 7A fail-closed mismatch:
+      -- Zero-flag embedded pin authentication vs fail-closed mismatch:
       let fakeCommittedPin : FormalKeys.Pin := {
         program := FormalKeys.compiledIxvmProgram
         identity := toString goodPkgDigest
@@ -827,7 +864,7 @@ def run : IO UInt32 := do
       }
       let pCommittedNoPin ← parseVerify ["--ixvm-vk", validV6VkPath.toString]
       -- When embedded pin does NOT match the committed `ixvm-c` pin, omitting `--ixvm-compiled-pin` MUST fail closed!
-      expectFail "Finding 7A committed ixvm-c pin with mismatched embedded pin fails closed" "requires --ixvm-compiled-pin"
+      expectFail "committed ixvm-c pin with mismatched embedded pin fails closed" "requires --ixvm-compiled-pin"
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedNoPin (some (some fakeCommittedPin)))
       -- When embedded pin DOES match the committed `ixvm-c` pin, zero-flag `--ixvm-vk` authenticates in memory (`certified = true`)!
       let (_, embEntry, _, embCert, embPin?) ←
@@ -842,13 +879,13 @@ def run : IO UInt32 := do
       let (_, cEntry, _, cCert, cPin?) ←
         FormalAiur.loadCompiledIxvmVkWithPin pCommittedNoPinAllow (some (some fakeCommittedPin))
       if cCert || cPin?.isSome || cEntry != 0 then
-        throw (IO.userError s!"formal-entry-pin: Finding 7A committed pin + --allow-uncertified-ixvm must mark certified=false, pin?=none (got cert={cCert}, entry={cEntry})")
+        throw (IO.userError s!"formal-entry-pin: committed pin + --allow-uncertified-ixvm must mark certified=false, pin?=none (got cert={cCert}, entry={cEntry})")
       -- External non-committed pin file without `--ixvm-compiled-pin-digest` MUST STILL fail closed!
       let pCommittedUnauthPin ← parseVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-pin", honestPinPath.toString
       ]
-      expectFail "Finding 7A committed ixvm-c pin with unauthenticated external pin fails closed" "is unauthenticated"
+      expectFail "committed ixvm-c pin with unauthenticated external pin fails closed" "is unauthenticated"
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedUnauthPin (some (some fakeCommittedPin)))
       -- External file whose BLAKE3 matches embedded `tools/ixvm-c.pin.json` authenticates without `--ixvm-compiled-pin-digest`,
       -- while a distinct external digest without explicit digest does not!
@@ -866,7 +903,45 @@ def run : IO UInt32 := do
       let (_, cAuthEntry, _, cAuthCert, cAuthPin?) ←
         FormalAiur.loadCompiledIxvmVkWithPin pCommittedAuthPin (some (some fakeCommittedPin))
       unless cAuthCert && cAuthEntry == 0 && (cAuthPin?.bind (·.rowCap?)) == some (2 ^ 30) do
-        throw (IO.userError s!"formal-entry-pin: Finding 7A committed ixvm-c + authenticated pin failed to mark certified=true")
+        throw (IO.userError s!"formal-entry-pin: committed ixvm-c + authenticated pin failed to mark certified=true")
+
+      -- `IX_IXVM_COMPILED_ARTIFACT` env pointing to committed release `ixvm-c.ixa` must NOT
+      -- trigger `hasExplicitCustomIxvm`, while a non-pinned file, an unpinned checkout, or an
+      -- explicit `--ixvm-compiled` CLI flag MUST return `true`.
+      let pZeroFlags ← parseVerify ["--aggregate", "--aggr-vk", validV6VkPath.toString, toString directAddr]
+      let pinnedMatches ← isPinnedCompiledIxvmFile ixaPath.toString (some (some (toString goodPkgDigest)))
+      unless pinnedMatches do
+        throw (IO.userError "formal-entry-pin: isPinnedCompiledIxvmFile returned false for matching file")
+      let pinnedMismatch ← isPinnedCompiledIxvmFile ixaPath.toString (some (some fakeHex))
+      if pinnedMismatch then
+        throw (IO.userError "formal-entry-pin: isPinnedCompiledIxvmFile returned true for mismatched digest")
+      let pinnedAbsent ← isPinnedCompiledIxvmFile ixaPath.toString (some none)
+      if pinnedAbsent then
+        throw (IO.userError "formal-entry-pin: isPinnedCompiledIxvmFile returned true when ixvm-c is unpinned")
+      let customWhenPinnedEnv ← hasExplicitCustomIxvmWith pZeroFlags
+        (envCompiledOverride? := some (some ixaPath.toString))
+        (envAiurOverride? := some none)
+        (committedDigestOverride? := some (some (toString goodPkgDigest)))
+      if customWhenPinnedEnv then
+        throw (IO.userError "formal-entry-pin: IX_IXVM_COMPILED_ARTIFACT pointing to committed ixvm-c falsely triggered hasExplicitCustomIxvm")
+      let customWhenMismatchedEnv ← hasExplicitCustomIxvmWith pZeroFlags
+        (envCompiledOverride? := some (some ixaPath.toString))
+        (envAiurOverride? := some none)
+        (committedDigestOverride? := some (some fakeHex))
+      unless customWhenMismatchedEnv do
+        throw (IO.userError "formal-entry-pin: non-pinned IX_IXVM_COMPILED_ARTIFACT did not trigger hasExplicitCustomIxvm")
+      let customWhenUnpinnedEnv ← hasExplicitCustomIxvmWith pZeroFlags
+        (envCompiledOverride? := some (some ixaPath.toString))
+        (envAiurOverride? := some none)
+        (committedDigestOverride? := some none)
+      unless customWhenUnpinnedEnv do
+        throw (IO.userError "formal-entry-pin: IX_IXVM_COMPILED_ARTIFACT with no committed ixvm-c pin did not trigger hasExplicitCustomIxvm")
+      let customWhenExplicitCli ← hasExplicitCustomIxvmWith pCompiled
+        (envCompiledOverride? := some (some ixaPath.toString))
+        (envAiurOverride? := some none)
+        (committedDigestOverride? := some (some (toString goodPkgDigest)))
+      unless customWhenExplicitCli do
+        throw (IO.userError "formal-entry-pin: explicit --ixvm-compiled CLI flag did not trigger hasExplicitCustomIxvm")
 
       -- P0-1(b) on `--ixvm-compiled` path: `admitCompiledIxvmArtifact` refuses unauthenticated pin JSON
       let pAdmitNoPinDigest ← parseVerify [
@@ -922,12 +997,12 @@ def run : IO UInt32 := do
     | .error _ =>
       throw (IO.userError "formal-entry-pin: failed to parse compress --aiur-stages --ixvm-compiled")
 
-    -- 7. Wave 4 (#59 Note 2): `FormalAiur.verifyWith` evaluates `shrunkRoute?` on shrunk
+    -- 7. `FormalAiur.verifyWith` evaluates `shrunkRoute?` on shrunk
     --    `IXSTARK6` proofs BEFORE `ClaimPolicy.admit`, so `FormalAggregate.verifyContext`
     --    fail-closed refusals abort before `verifyShrunk`, and its `uncertified` / `fixedIxvmVk`
     --    route propagates into the printed `ClaimPolicy.statement`.
     let shrunkV3Bytes : ByteArray :=
-      "IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1]⟩ ++ "wave4-shrunk-test".toUTF8
+      "IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1]⟩ ++ "shrunk-route-test".toUTF8
     let shrunkWrapper : Ixon.Proof :=
       { claim := directClaim, proof := shrunkV3Bytes }
     let shrunkAddr ← StoreIO.toIO (Store.write (Ixon.Proof.ser shrunkWrapper))
@@ -944,7 +1019,7 @@ def run : IO UInt32 := do
         (fun _ _ => throw (IO.userError "unexpected verifyOne on shrunk proof"))
         (directRoute := .compiledDirect true)
         (shrunkRoute? := some fun _ =>
-          throw (IO.userError "simulated verifyContext S8-04 refusal"))
+          throw (IO.userError "simulated verifyContext certified-pin refusal"))
       if ← shrunkReached.get then
         throw (IO.userError "formal-entry-pin: shrunkRoute? refusal did not abort before verifyShrunk")
       unless rcRefused == 1 do
@@ -989,7 +1064,7 @@ def run : IO UInt32 := do
     finally
       if ← shrunkStorePath.pathExists then IO.FS.removeFile shrunkStorePath
 
-    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, pinned default binding, compiled-IxVM P0/P1, and shrunkRoute? S8-04 controls verified)"
+    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, dual pinned default binding, compiled-IxVM pin/env, and shrunkRoute? controls verified)"
     return 0
   catch e =>
     IO.eprintln s!"formal-entry-pin: {e}"

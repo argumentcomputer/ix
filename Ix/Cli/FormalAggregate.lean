@@ -119,7 +119,7 @@ def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool)
   let mut uncertified := false
   if !pin.pinAuthenticated then
     unless allowUncertified || allowDevKeys do
-      throw (IO.userError s!"compiled IxVM aggregation refused (S8-04): pin file {pin.pinPath} \
+      throw (IO.userError s!"compiled IxVM aggregation refused: pin file {pin.pinPath} \
         is unauthenticated (unsigned .ixa.pin.json metadata cannot certify MultiStark::ix_aggr's \
         2^39 child row limit; pass --ixvm-compiled-pin-digest <64-hex>, or \
         --allow-uncertified-ixvm / --dev-keys to explicitly opt in as uncertified)")
@@ -129,7 +129,7 @@ def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool)
     uncertified := true
   if !pin.staticHfuelAt2_39Ok then
     unless allowUncertified do
-      throw (IO.userError s!"compiled IxVM aggregation refused (S8-04): pin row_cap={pin.rowCap?} \
+      throw (IO.userError s!"compiled IxVM aggregation refused: pin row_cap={pin.rowCap?} \
         (aggregator limit 2^39 = {compiledIxvmMaxRowCap}) and its fuel_erase_min={pin.fuelEraseMin} \
         fails the static hfuel bound at MultiStark::ix_aggr's 2^39 child row limit (pass \
         --allow-uncertified-ixvm to explicitly opt in as uncertified)")
@@ -139,7 +139,8 @@ def checkAggregatorRowCapHfuel (pin : CompiledIxvmPin) (allowUncertified : Bool)
     uncertified := true
   return uncertified
 
-/-- Fail-closed S8-04 host guard on an optional `CompiledIxvmPin` for compiled-IxVM aggregation:
+/-- Fail-closed row-cap / static-hfuel host guard on an optional `CompiledIxvmPin` for
+compiled-IxVM aggregation:
 when `pin? = some pin`, delegates to `checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys`;
 when `pin? = none`, fails closed unless `allowUncertified = true` (in which case it warns and returns
 `aggrUncertified := true`), because `tools/formal-aiur.keys` carries no `row_cap` / `fuel_erase_min`
@@ -150,7 +151,7 @@ def checkAggregatorRowCapHfuelOpt (pin? : Option CompiledIxvmPin) (allowUncertif
   | some pin => checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys
   | none =>
     unless allowUncertified do
-      throw (IO.userError "compiled IxVM aggregation refused (S8-04): missing --ixvm-compiled-pin \
+      throw (IO.userError "compiled IxVM aggregation refused: missing --ixvm-compiled-pin \
         metadata (cannot verify row_cap / fuel_erase_min against MultiStark::ix_aggr's 2^39 \
         child row limit from VK digest alone; pass --ixvm-compiled-pin <FILE.pin.json>, or \
         --allow-uncertified-ixvm to explicitly opt in as uncertified)")
@@ -159,20 +160,20 @@ def checkAggregatorRowCapHfuelOpt (pin? : Option CompiledIxvmPin) (allowUncertif
       verified; no compiled-IxVM soundness theorem covers it"
     return true
 
-/-- Fail-closed S8-04 admission and identity verification of a compiled IxVM (`IxVM-C`)
-artifact for aggregation (`context` and `verifyContext`), using 3-tier
-`FormalAiur.resolveCompiledIxvmArtifact` (explicit flag/env -> `.lake/aiur` cache ->
+/-- Fail-closed certified-provenance admission and identity verification of a compiled IxVM
+(`IxVM-C`) artifact for aggregation (`context` and `verifyContext`), using 3-tier
+`FormalAiur.resolveCompiledIxvmArtifact` (explicit flag/env -> cache ->
 `IxCCAiur` subprocess auto-build). Requires an authoritative trust anchor (`ixvm-c` in
 `tools/formal-aiur.keys`, `--ixvm-compiled-digest`, or `--ixvm-compiled-vk-digest` +
 `--ixvm-compiled-entry`) unless `--dev-keys` is paired with an explicit custom artifact;
-respects `--allow-uncertified-ixvm`, checks S8-04 static hfuel compatibility with
+respects `--allow-uncertified-ixvm`, checks static hfuel compatibility with
 `MultiStark::ix_aggr`'s `2^39` ceiling, and marks `uncertified = true` whenever the pin
 is uncertified or lacks an authoritative trust anchor. -/
 private def admitCompiledIxvmSystem (p : Cli.Parsed)
     (missingModifierMsg : String) : IO (FormalProver.Registry × AdmittedCompiledIxvm) := do
   FormalAiur.rejectIxvmACompiledConflict p
-  let hasExplicitIxvm ← FormalAiur.hasExplicitCustomIxvm p
-  if FormalAiur.hasCompiledIxvmModifierFlags p && !hasExplicitIxvm then
+  let hasArtifactSource ← FormalAiur.hasExplicitIxvmArtifactSource p
+  if FormalAiur.hasCompiledIxvmModifierFlags p && !hasArtifactSource then
     throw (IO.userError missingModifierMsg)
   let committedPin? ← FormalKeys.pinned? FormalKeys.compiledIxvmProgram
   let explicitPkg? ← FormalAiur.resolveExplicitCompiledPkgDigest p
@@ -230,7 +231,7 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
     `--aiur-artifact`): authenticates embedded `tools/ixvm-c.pin.json` against committed
     `ixvm-c` and binds `allowed` without loading the `IxVM-C` `.ixa`
     (`FormalKeys.pinnedAllowedForCommittedCompiledIxvmAggr`);
-  - otherwise loads the compiled IxVM `.ixa` or `--ixvm-vk` with full S8-04 pin validation;
+  - otherwise loads the compiled IxVM `.ixa` or `--ixvm-vk` with full certified pin validation;
 - when `--ixvm-a` is set:
   - with `--aggr-vk`, the pure-Lean production path (`FormalKeys.pinnedAllowedForIxvmAAggr`);
   - with `--fixed-ixvm-vk`, the table-backed fixed `kind = 0` IxVM-A aggregation artifact;

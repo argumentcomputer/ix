@@ -12,8 +12,8 @@ specification data (`Tests/Fixtures/role-binding-v2/spec-shape.tsv`), and IxVM's
 (`IxVM.RoleSpecGen.renderFromBytes`). `--check` fails when a file on disk differs so the
 rendered circuit specification and digest cannot drift apart (`Scripts/CheckFormal.lean`
 runs it). With `--out DIR`, also writes the native executors (and with `--cuda` the CUDA
-trace writers) of the certified IxVM (handwritten or `--ixvm-compiled`), recursive verifier,
-and aggregation programs under `DIR` for inspection — the same sources `lake build ix`
+trace writers) of the certified IxVM (default compiled `IxVM-C`, or `--ixvm-a`), recursive
+verifier, and aggregation programs under `DIR` for inspection — the same sources `lake build ix`
 generates and compiles into `ix` (see `docs/formal-aiur-codegen.md`). Programs come from the
 artifact cache or are compiled on a miss. -/
 
@@ -65,17 +65,17 @@ def codegenCmd : Cli.Cmd := `[Cli|
     "check"; "Compare emitted fixtures against disk and exit 0 if identical, 1 otherwise."
     "out" : String; "Write the certified Aiur programs' generated sources under this directory."
     "cuda"; "With --out, also write the CUDA trace writers."
-    "aiur-artifact" : String; "With --out, use this trusted IxVM artifact instead of compiling one."
+    "aiur-artifact" : String; "With --out, use this trusted IxVM artifact (admitted as compiled IxVM-C by default, or as Aiur-authored IxVM-A with --ixvm-a)."
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
     "ixvm-a"; "Use the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend."
     "ixvm-compiled" : String; "With --out, override the default compiled IxVM-C artifact with an explicit IxCCAiur-compiled `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed."
-    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`)."
+    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for default compiled IxVM-C / --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`)."
     "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes (or IX_IXVM_COMPILED_PIN_DIGEST)."
-    "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
+    "ixvm-compiled-digest" : String; "Refuse a compiled IxVM-C artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
     "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST)."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin)."
-    "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact."
-    "dev-keys"; "With --out and --ixvm-compiled: allow an unpinned compiled IxVM artifact when no ixvm-c pin or explicit digest is set (not production-secure)."
+    "allow-uncertified-ixvm"; "With default compiled IxVM-C (or --ixvm-compiled): explicitly opt in to an uncertified compiled IxVM artifact."
+    "dev-keys"; "With --out and an explicit custom compiled IxVM-C override (--ixvm-compiled, --aiur-artifact, or non-pinned IX_IXVM_COMPILED_ARTIFACT): allow an unpinned compiled IxVM artifact (bare --dev-keys cannot bypass the committed ixvm-c pin; unsupported with --ixvm-a; not production-secure)."
     "aggr-artifact" : String; "With --out, use this trusted aggregation artifact instead of compiling one."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
     "fixed-ixvm-vk"; "With --out, generate the aggregation native executor from the fixed kind=0 IxVM verifying-key circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK (or IX_AGGR_FIXED_IXVM_VK=1)."

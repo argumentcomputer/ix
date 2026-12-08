@@ -13,7 +13,7 @@ or disk, enforces `ClaimPolicy` admission, reconstructs public claims, and verif
 against the pinned IxVM, aggregation, or Endpoint 1 shrinker verifying keys (exit `0` on
 success, `1` on failure):
 
-- **Inner Protocol `v6` batches (`IXAIUR2` / `IXAGGR2`, handwritten or `--ixvm-compiled`):**
+- **Inner Protocol `v6` batches (`IXAIUR2` / `IXAGGR2`, default compiled `IxVM-C` or `--ixvm-a`):**
   by default requires agreement across `Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`, the Rust
   verifier, and `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction` (`--rust-verifier`
   selects Rust alone). With `--ixvm-vk` / `--aggr-vk` (and `--ixvm-compiled-pin` /
@@ -97,9 +97,9 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
 /-- Policy-check and verify dynamic-linking claims (`DynamicLinkStatement` `0xE8 0x0D`,
 Mode-3a `LinkedClaim` validators `12`/`13`, or `EvalAssumedClaim` validators `10`/`11`)
 paired with `IXAGGR2` aggregate proof(s) or Endpoint 1 `IXSTARK6\0` v3 shrunk STARK
-envelope(s), under either handwritten IxVM or `--ixvm-compiled` (with full compiled-IxVM
-pin and S8-04 row-cap hfuel checks via `FormalAggregate.verifyContext`, refusing unpinned
-compiled keys unless `--dev-keys`). Enforces `ClaimPolicy.admitDynamicBytes`
+envelope(s), under either default compiled `IxVM-C` (with full compiled-IxVM pin and
+row-cap / static-hfuel checks via `FormalAggregate.verifyContext`, refusing unpinned
+compiled keys unless `--dev-keys`) or `--ixvm-a`. Enforces `ClaimPolicy.admitDynamicBytes`
 (`refusalDynamicBytes` / `refusalLinkedClaim` / `refusalDynamicLinkStatement`) BEFORE
 invoking the STARK verifier. -/
 def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
@@ -207,7 +207,22 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
         default compiled IxVM (IxVM-C) backend; pass --ixvm-a (alongside --allow-legacy) \
         for legacy pairing proofs"
       return 1
-  if p.hasFlag "dev-keys" then IO.eprintln StarkShrinker.devKeysWarning
+  if p.hasFlag "dev-keys" then
+    let hasOuterFlags :=
+      p.hasFlag "outer-vk" || p.hasFlag "outer-vk-digest" ||
+      p.hasFlag "outer-meta" || p.hasFlag "outer-meta-digest"
+    let mut hasShrunkInput := false
+    for input in p.variableArgsAs! String do
+      if let .ok (_, wrapper) ← (Compression.readProofInput input).toBaseIO then
+        if StarkShrinker.isShrunk wrapper.proof then hasShrunkInput := true
+      else if let .ok raw ← (readBytesInput input).toBaseIO then
+        if StarkShrinker.isShrunk raw then hasShrunkInput := true
+    let isShrunkOrOuter := hasOuterFlags || hasShrunkInput
+    if isShrunkOrOuter then
+      IO.eprintln StarkShrinker.devKeysWarning
+    if !isShrunkOrOuter || (← FormalAiur.hasExplicitCustomIxvm p) then
+      IO.eprintln "WARNING: --dev-keys: compiled IxVM (IxVM-C) artifact and verifying key pins \
+        are not enforced against tools/formal-aiur.keys; not production-secure"
   if p.hasFlag "dynamic-claim" then
     return ← verifyDynamicInputs p
   if p.hasFlag "l3-verifier" || p.hasFlag "l3-verifier-blake3" then
@@ -273,16 +288,16 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "aiur-kzg-key-blake3" : String; "Independent BLAKE3 pin for --aiur-kzg-key."
     "aiur-max-log-height" : Nat; "Fixed public Aiur trace-height bound (default 24)."
     "aiur-quotient-degree" : Nat; "Fixed public Aiur quotient-degree budget (default 2)."
-    "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
+    "aiur-artifact" : String; "Trusted exported IxVM artifact (admitted as compiled IxVM-C by default, or as Aiur-authored IxVM-A with --ixvm-a; otherwise resolve/cache default artifacts)."
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
     "ixvm-a"; "Use the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend."
     "ixvm-compiled" : String; "Override the default compiled IxVM-C artifact with an explicit IxCCAiur-compiled `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed and checks the `ixvm-c` pin in tools/formal-aiur.keys."
-    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json` or embedded tools/ixvm-c.pin.json for the committed `ixvm-c` artifact), or paired with --ixvm-vk (and --aggr-vk with --aggregate) on the pure-Lean zero-FFI compiled path."
+    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for default compiled IxVM-C / --ixvm-compiled (default: `<--ixvm-compiled>.pin.json` or embedded tools/ixvm-c.pin.json for the committed `ixvm-c` artifact), or paired with --ixvm-vk (and --aggr-vk with --aggregate) on the pure-Lean zero-FFI compiled path."
     "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes (or IX_IXVM_COMPILED_PIN_DIGEST); required for non-committed external pin files."
-    "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
+    "ixvm-compiled-digest" : String; "Refuse a compiled IxVM-C artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
     "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST); checked against the derived VK or required with --ixvm-vk when tools/formal-aiur.keys has no `ixvm-c` pin."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact, pin JSON `entry_index`, and/or `ixvm-c` pin; required alongside --ixvm-compiled-vk-digest on --ixvm-vk when tools/formal-aiur.keys has no `ixvm-c` pin)."
-    "allow-uncertified-ixvm"; "With --ixvm-compiled or --ixvm-compiled-pin: explicitly opt in to an uncertified compiled IxVM artifact (`certified_build: false`, `params_entry: false`, `static_hfuel_ok: false`, or `fuel_erase_min < 2^55`). Reports theorem: none."
+    "allow-uncertified-ixvm"; "With default compiled IxVM-C (or --ixvm-compiled / --ixvm-compiled-pin): explicitly opt in to an uncertified compiled IxVM artifact (`certified_build: false`, `params_entry: false`, `static_hfuel_ok: false`, or `fuel_erase_min < 2^55`). Reports theorem: none."
     "ixvm-vk" : String; "Verify IxVM proofs on the pure-Lean production path with this raw Protocol v6 IxVM verifying key (.vk file or 64-hex store address), which must be the key pinned in tools/formal-aiur.keys: no .ixa is loaded and no Rust verifier runs; the pure-Lean production verifier (PinnedVerifier.verifyBytesPinnedProduction) and the Lean verifier of the default path must both accept, and the key check on the program's fixed traces does not run."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
@@ -297,12 +312,12 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
     "rust-verifier"; "Use the Rust verifier alone for IxVM and aggregation batch proofs. By default the Lean verifier of the soundness statements, the Rust verifier and the pure-Lean production verifier must all accept."
     "qrom64"; "Opt in to 64.0-bit post-quantum QROM active trace log-degree caps in the Lean verifier (inner batches ≤ 2^23; Endpoint 1 outer proofs per-preset: balanced ≤ 2^22/2^21, fast ≤ 2^24/2^23, compact ≤ 2^19/2^18). Cannot be combined with --rust-verifier; 2^23 EP1 outer proofs require the `fast` profile (IX_AIUR_SHRINK_FAST_POW=1) to pass --qrom64."
-    "dev-keys"; "Accept IXSTARK6 v3 shrunk proofs made with `--dev-keys`, and check v3 proofs against the shrinker key derived from IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or the checkout's MultiStark wide_export) instead of the pin in tools/formal-aiur.keys. Not production-secure."
+    "dev-keys"; "For IXSTARK6 v3 shrunk proofs: accept proofs made with `--dev-keys` and check outer keys against IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or local wide_export) instead of tools/formal-aiur.keys. For compiled IxVM-C: allow an unpinned explicit custom override (--ixvm-compiled, --aiur-artifact, --ixvm-vk, or a non-pinned IX_IXVM_COMPILED_ARTIFACT); bare --dev-keys cannot bypass the committed ixvm-c pin and is unsupported with --ixvm-a. Not production-secure."
     "l3-verifier" : String; "Legacy pairing endpoint (BN254 or BLS12-381 PLONK, not supported in production; requires --allow-legacy): explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
     "l3-verifier-blake3" : String; "Independent BLAKE3 pin for --l3-verifier; do not obtain it from an untrusted proof."
     "ixe"  : String; "Path to a serialized `.ixe` env (with --ixes). With no proof args and no --shard: verify the partition off-circuit (every constant owned by exactly one shard)."
     "ixes" : String; "Path to a `.ixes` shard manifest (with --ixe). For aggregate roots, reproduces the manifest-relative hybrid structural root."
-    "binding-proof" : String; "A proof of the binding claim (`ix prove-binding`) verified with the IxVM typing proofs: with --ixe/--ixes the environment's role table (the shard proofs may assume it, `ix prove --ixes --assume-binding`), otherwise the table the binding claim names. Each typing claim must be a check or check-env claim under that table, or it is refused. IxVM.Refinement.Endpoint.circuitComposed then covers each claim with no user axioms, no typing assumptions and no literal class; no theorem states shard claims with assumption trees or the composition of a partition."
+    "binding-proof" : String; "A proof of the binding claim (`ix prove-binding`) verified with the IxVM typing proofs: with --ixe/--ixes the environment's role table (the shard proofs may assume it, `ix prove --ixes --assume-binding`), otherwise the table the binding claim names. Each typing claim must be a check or check-env claim under that table, or it is refused. CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness (default IxVM-C) or IxVM.Refinement.Endpoint.circuitComposed (--ixvm-a) then covers each claim with no user axioms, no typing assumptions and no literal class; no theorem states shard claims with assumption trees or the composition of a partition."
     "shard" : Nat;   "0-based shard index K (with --ixe + --ixes). No proof: print shard K's reconstructed CheckEnv claim digest. With proof(s): bind each to shard K and verify."
     "aggregate";      "Interpret proofs as single-entrypoint aggregate roots. With --ixe, audit every environment constant and bind the canonical claim; add --ixes for the exact manifest-relative hybrid root."
     "ixc" : String;   "For --aggregate: a .ixc catalog directory. Recompute the catalog's root claim from its manifest and pieces (`ix aggregate --ixc`'s plan), check that each proof states it, verify it, and print every member's statement: label, toolchain, binding, literal class, specification digest and subjects."

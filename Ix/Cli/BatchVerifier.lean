@@ -208,8 +208,7 @@ def installFixed (c : FixedChecker) : IO Unit := fixedCheckerRef.set (some c)
 A key check (`checkFixed`, `checkOuter`) is a pure function of its inputs, and on the IxVM,
 aggregation and outer keys it costs seconds, so with the cache enabled a pass is recorded on disk
 and not rerun. The cache is **off unless asked for** (`IX_KEY_CHECK_CACHE=1`): by default every
-key check runs, and no file stands in for it (decision triage item 7, "stop caches standing in
-for checks").
+key check runs, and no file stands in for it.
 
 **Trust model.** The cache is a local file tree under the user's home directory
 (`~/.ix/cache/key-checks`, `~/.ix/cache/outer-key-checks`). It is an optimisation, not evidence:

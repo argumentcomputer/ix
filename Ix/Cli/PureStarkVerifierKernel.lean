@@ -266,7 +266,7 @@ private def mkMultiShardBatch (c : SysCircuit) (ld shards : Nat) : StarkSystem Ã
   let (sys, batch) := mkMultiShardBatch (mkCallPullCircuit 4) 29 256
   validateWeightedBatchRowsFull sys batch
 
--- Finding 17A Vector 2 & 17B: Shape-17 external dynamic VK admission rejects unsegmented ROM
+-- Shape-17 external dynamic VK admission rejects unsegmented ROM
 -- and Periodic.Compact-style VKs while accepting read-only fixed-table VKs (and full StarkKey self-tests).
 #guard Ix.Cert.MultiStark.StarkKey.runSelfTests.isOk == true
 #guard
