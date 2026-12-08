@@ -5829,11 +5829,11 @@ private def gkeyCId? : Key.GKey → Option Src.CId
   | .recStar _ _ | .wrapper _ _ | .lam _ _ | .dispatch _ => none
 
 /-- Untrusted constant-fuel-reachability planner with 2-phase fail-closed pruning against
-certified `eraseProgram?`, returning the validated `FuelPlan`, concise diagnostics, and
-external-caller rejections (`extRejects`). -/
+certified `eraseProgram?`, returning the validated `FuelPlan`, concise diagnostics,
+external-caller rejections (`extRejects`), and member-body rejections (`memRejects`). -/
 def planFuelEraseWithFullDiag (src : Src.Program) (P : Program) (sched : Schedule.CircuitSchedule := {})
     (minFuel : Nat := 256) (allowAnyExternal : Bool := false) :
-    FuelPlan × String × List String := Id.run do
+    FuelPlan × String × List String × List String := Id.run do
   let recs := recursiveFunIds P
   let exportSet : Std.HashSet FunId := P.exports.foldl (·.insert ·) {}
   let mut noFuelSet : Std.HashSet FunId := exportSet
@@ -5882,7 +5882,7 @@ def planFuelEraseWithFullDiag (src : Src.Program) (P : Program) (sched : Schedul
         map := map.insert f ⟨slot, .peel⟩
   let seededPeel := map.size
   if map.isEmpty then
-    return (.leaf, s!"constEntries={fg.constEntries.size}, constReach={constReach.size}, seeded=0", [])
+    return (.leaf, s!"constEntries={fg.constEntries.size}, constReach={constReach.size}, seeded=0", [], [])
   -- Seed non-recursive functions that receive forwarded constant-reachable fuel into an unused
   -- parameter slot as `.pass` so a dead `_fuel : Nat` parameter never breaks fuel erasure of
   -- its callers. Certified `eraseFun?` validates every entry fail-closed.
@@ -5962,13 +5962,13 @@ def planFuelEraseWithFullDiag (src : Src.Program) (P : Program) (sched : Schedul
       memRejects=[{String.intercalate ", " memRejects.toList}], \
       extRejects=[{String.intercalate ", " (extRejects.toList.take 8)}]"
   let hasPeel := map.toList.any fun (_, sp) => sp.mode == .peel
-  if !hasPeel then return (.leaf, diagStr, extRejects.toList)
-  return (Src.NatMap.ofList map.toList, diagStr, extRejects.toList)
+  if !hasPeel then return (.leaf, diagStr, extRejects.toList, memRejects.toList)
+  return (Src.NatMap.ofList map.toList, diagStr, extRejects.toList, memRejects.toList)
 
 /-- Untrusted fuel-erasure planner returning the validated `FuelPlan` and a concise diagnostic string. -/
 def planFuelEraseWithDiag (src : Src.Program) (P : Program) (sched : Schedule.CircuitSchedule := {})
     (minFuel : Nat := 256) (allowAnyExternal : Bool := false) : FuelPlan × String :=
-  let (plan, diag, _) := planFuelEraseWithFullDiag src P sched minFuel allowAnyExternal
+  let (plan, diag, _, _) := planFuelEraseWithFullDiag src P sched minFuel allowAnyExternal
   (plan, diag)
 
 /-- Untrusted fuel-erasure planner with fixed-point fail-closed validation against `eraseProgram?`. -/
@@ -5994,6 +5994,9 @@ structure FuelEraseResult where
   indicates a caller passed a fuel literal below `minFuel` (or non-constant fuel) into a
   fuel-erased SCC, aborting erasure and potentially regressing fuel parameters to `BigNat`. -/
   extRejects : List String := []
+  /-- Member-body fuel-erasure rejections encountered during Phase-1 pruning (e.g. a fuel literal
+  below `minFuel` inside a recursive SCC). -/
+  memRejects : List String := []
   deriving Inhabited
 
 /-- Formal Aiur `Depth` raw trace row bound (`2^39`).
@@ -6018,16 +6021,16 @@ def checkEraseAtMinFuel (P : Program) (plan : FuelPlan) (minFuel : Nat) : Bool :
 Always fail-closed: returns unmodified `P` if no sound fuel erasure applies. -/
 def runFuelErase (src : Src.Program) (P : Program) (sched : Schedule.CircuitSchedule := {})
     (minFuel : Nat := 256) (allowAnyExternal : Bool := false) : FuelEraseResult :=
-  let (plan, diag, extRejects) := planFuelEraseWithFullDiag src P sched minFuel allowAnyExternal
+  let (plan, diag, extRejects, memRejects) := planFuelEraseWithFullDiag src P sched minFuel allowAnyExternal
   let entries := plan.toList
   if entries.isEmpty then
     { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0,
-      exact2Pow39 := true, diag, extRejects }
+      exact2Pow39 := true, diag, extRejects, memRejects }
   else
     match eraseProgram? P plan minFuel allowAnyExternal with
     | none =>
       { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0,
-        exact2Pow39 := true, diag, extRejects }
+        exact2Pow39 := true, diag, extRejects, memRejects }
     | some P' =>
       let peelCount := (entries.filter fun (_, sp) => sp.mode == .peel).length
       let passCount := entries.length - peelCount
@@ -6046,7 +6049,7 @@ def runFuelErase (src : Src.Program) (P : Program) (sched : Schedule.CircuitSche
             return out.toList
           s!"{diag}, lowFuel39=[{String.intercalate ", " lowCalls}]"
       { program := P', plan, erasedCount := entries.length, peelCount, passCount,
-        exact2Pow39 := exact39, diag := diag', extRejects }
+        exact2Pow39 := exact39, diag := diag', extRejects, memRejects }
 
 end Planner
 

@@ -1051,9 +1051,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     let diagSuffix := if linked.fuelErase.diag.isEmpty then "" else s!" [{linked.fuelErase.diag}]"
     IO.println s!"fuel-erase: erased {linked.fuelErase.erasedCount} (peel {linked.fuelErase.peelCount}, \
       pass {linked.fuelErase.passCount}, exact2Pow39 {linked.fuelErase.exact2Pow39}, \
-      extRejects {linked.fuelErase.extRejects.length}){diagSuffix}"
+      extRejects {linked.fuelErase.extRejects.length}, memRejects {linked.fuelErase.memRejects.length}){diagSuffix}"
     if o.preset? == some "ixvm" && !CertifiedBuild.checkFuelEraseNoExtRejects linked then
-      IO.eprintln s!"ixcc-aiur: --preset ixvm failed closed on FuelErase extRejects ({linked.fuelErase.extRejects.length}): {linked.fuelErase.extRejects}; no package written"
+      IO.eprintln s!"ixcc-aiur: --preset ixvm failed closed on FuelErase rejects (extRejects={linked.fuelErase.extRejects.length}: {linked.fuelErase.extRejects}, memRejects={linked.fuelErase.memRejects.length}: {linked.fuelErase.memRejects}); no package written"
       return 1
   unless linked.shapeDiag.isEmpty do
     IO.println s!"poly-shape: {linked.shapeDiag}"

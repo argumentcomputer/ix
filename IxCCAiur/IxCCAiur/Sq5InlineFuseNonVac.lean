@@ -1436,7 +1436,7 @@ private def optimizeFnsPure (fns : List Fn) : List Fn :=
 
 private def smallInlineCandB (fns : List Fn) : Bool :=
   fns.all fun f =>
-    (f.isInline || !f.name.startsWith "j") &&
+    (f.isInline || (!f.name.startsWith "j" && (!f.name.startsWith "f" || f.name == "f0"))) &&
     (!(f.isInline && f.typeParams.isEmpty && (f.name.startsWith "f" || f.name.startsWith "j") &&
       !Lower.hasDoubleColon f.name.toList && Lower.allDistinct (f.params.map Prod.fst) &&
       !callsAny [f.name] f.body) || decide (exprNodes f.body ≤ 256))
@@ -1472,9 +1472,12 @@ private theorem buildInlineMap_eq_pure {fns : List Fn} (h : smallInlineCandB fns
   simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h1
   have hjp : ∀ cc mc wm, (f.isInline || jpFuseEligible cc mc wm f) = f.isInline := by
     intro cc mc wm
-    rcases h1.1 with hinl | hnotj
+    rcases h1.1 with hinl | ⟨hnotj, hnotf⟩
     · simp [hinl]
-    · unfold jpFuseEligible; simp [hnotj]
+    · unfold jpFuseEligible
+      rcases hnotf with hnotf | hf0
+      · simp [hnotj, hnotf]
+      · simp [bne, hnotj, hf0]
   simp only [hjp]
   rcases h1.2 with h0 | hle
   · simp [h0]

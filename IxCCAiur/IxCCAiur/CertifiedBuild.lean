@@ -1746,10 +1746,10 @@ def diagnoseInlineFuseDriverExceptDynamic
       out := out ++ [s!"passThrough=false ({badPass.length}): {(badPass.map (·.name)).take 10}"]
     return out
 
-/-- Fail-closed FuelErase external-caller rejection gate: true iff Phase-2 pruning
-recorded zero `extRejects` (ensuring no fuel-erased SCC was silently aborted back to `BigNat`). -/
+/-- Fail-closed FuelErase rejection gate: true iff Phase-1/Phase-2 pruning recorded zero
+`extRejects` and zero `memRejects` (ensuring no fuel-erased SCC was silently aborted back to `BigNat`). -/
 def checkFuelEraseNoExtRejects (l : Driver.TypedLinked) : Bool :=
-  l.fuelErase.extRejects.isEmpty
+  l.fuelErase.extRejects.isEmpty && l.fuelErase.memRejects.isEmpty
 
 end CertifiedChecks
 
