@@ -419,7 +419,6 @@ def parseRest (o : Options) : List String → Except String Options
   | "--bignat" :: rest => parseRest { o with bignat := true } rest
   | "--bignat-lib" :: f :: rest => parseRest { o with bignatLib := some f } rest
   | "--bignat-validated-lib" :: rest => parseRest { o with bignatValidatedLib := true } rest
-  | "--grounded" :: rest => parseRest { o with grounded := true } rest
   | "--expect-bignat-digest" :: a :: rest =>
     match Ixon.Address.fromString a with
     | some d => parseRest { o with expectBigNatDigest := some d } rest

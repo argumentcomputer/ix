@@ -181,7 +181,8 @@ def verifyExeBytesShaped (exeBytes : ByteArray)
     let cfg := Recheck.Config.forInput selCfg inp
     let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
       (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let a ← verifyCertSinglePass cfg inp claim certText limits {}
+    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits {}
+    let a := rep.toRecheckArtifact
     let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
     let expectedCore ← rebuildExpectedCore a payload.exeKind layout
     let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
@@ -242,7 +243,8 @@ def verifyExeBytesShaped (exeBytes : ByteArray)
     let cfg := Recheck.Config.forInput selCfg inp
     let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
       (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let a ← verifyCertSinglePass cfg inp claim certText limits {}
+    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits {}
+    let a := rep.toRecheckArtifact
     let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
     let expectedCore ← rebuildExpectedCore a payload.exeKind layout
     let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
@@ -314,7 +316,8 @@ def verifyExeBytesGrounded (exeBytes : ByteArray)
     let cfg := Recheck.Config.forInput selCfg inp
     let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
       (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let a ← verifyCertSinglePass cfg inp claim certText limits {}
+    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits {}
+    let a := rep.toRecheckArtifact
     let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
     let expectedCore ← rebuildExpectedCore a payload.exeKind layout
     let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
@@ -377,7 +380,8 @@ def verifyExeBytesGrounded (exeBytes : ByteArray)
     let cfg := Recheck.Config.forInput selCfg inp
     let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
       (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let a ← verifyCertSinglePass cfg inp claim certText limits {}
+    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits {}
+    let a := rep.toRecheckArtifact
     let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
     let expectedCore ← rebuildExpectedCore a payload.exeKind layout
     let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
@@ -1091,7 +1095,12 @@ theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
     (h : verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs) :
     verifyExeBytes exeBytes extEnv? extEq? limits {} = .ok vs.verified := by
   unfold verifyExeBytesShaped at h
-  unfold verifyExeBytes
+  suffices hT : ∃ rep, verifyExeBytesTyped exeBytes extEnv? extEq? limits {} = .ok (vs.verified, rep) by
+    obtain ⟨rep, hT⟩ := hT
+    unfold verifyExeBytes verifyExeBytesCore
+    rw [hT]
+    rfl
+  unfold verifyExeBytesTyped
   obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
   rw [except_bind_eq hextM]
   dsimp only at h ⊢
@@ -1108,11 +1117,12 @@ theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
     obtain ⟨equations, h6, h⟩ := except_bind_ok h
     obtain ⟨inp, h7, h⟩ := except_bind_ok h
     obtain ⟨_, h8, h⟩ := except_bind_ok h
-    obtain ⟨a, h9, h⟩ := except_bind_ok h
+    obtain ⟨rep, h9, h⟩ := except_bind_ok h
     obtain ⟨expectedCore, h10, h⟩ := except_bind_ok h
     obtain ⟨_, h11, h⟩ := except_bind_ok h
     obtain ⟨sc, -, h⟩ := except_bind_ok h
     cases h
+    refine ⟨rep, ?_⟩
     simp only [bind, Except.bind, pure, Except.pure,
       h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11]
     rfl
@@ -1134,12 +1144,13 @@ theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
       obtain ⟨equations, h10, h⟩ := except_bind_ok h
       obtain ⟨inp, h11, h⟩ := except_bind_ok h
       obtain ⟨_, h12, h⟩ := except_bind_ok h
-      obtain ⟨a, h13, h⟩ := except_bind_ok h
+      obtain ⟨rep, h13, h⟩ := except_bind_ok h
       obtain ⟨expectedCore, h14, h⟩ := except_bind_ok h
       obtain ⟨_, h15, h⟩ := except_bind_ok h
       obtain ⟨_, h16, h⟩ := except_bind_ok h
       obtain ⟨sc, -, h⟩ := except_bind_ok h
       cases h
+      refine ⟨rep, ?_⟩
       simp only [bind, Except.bind, pure, Except.pure,
         h1, h2, h3, h4, h4b, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16]
       rfl
@@ -1240,7 +1251,9 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
     have hIdCheck := requireBool_ok hIdU
     simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
     obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
-    obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+    obtain ⟨rep, hsingleT, h⟩ := except_bind_ok h
+    have hsingle := (verifyCertSinglePassTyped_sound hsingleT).1
+    generalize rep.toRecheckArtifact = a at h hsingle
     obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
     obtain ⟨_, htrU, h⟩ := except_bind_ok h
     have htr := requireBool_ok htrU
@@ -1294,7 +1307,9 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
       have hIdCheck := requireBool_ok hIdU
       simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
       obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
-      obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+      obtain ⟨rep, hsingleT, h⟩ := except_bind_ok h
+      have hsingle := (verifyCertSinglePassTyped_sound hsingleT).1
+      generalize rep.toRecheckArtifact = a at h hsingle
       obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
       obtain ⟨_, htrU, h⟩ := except_bind_ok h
       have htr := requireBool_ok htrU
@@ -1560,7 +1575,9 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
     have hIdCheck := requireBool_ok hIdU
     simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
     obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
-    obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+    obtain ⟨rep, hsingleT, h⟩ := except_bind_ok h
+    have hsingle := (verifyCertSinglePassTyped_sound hsingleT).1
+    generalize rep.toRecheckArtifact = a at h hsingle
     obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
     obtain ⟨_, htrU, h⟩ := except_bind_ok h
     have htr := requireBool_ok htrU
@@ -1614,7 +1631,9 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
       have hIdCheck := requireBool_ok hIdU
       simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
       obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
-      obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+      obtain ⟨rep, hsingleT, h⟩ := except_bind_ok h
+      have hsingle := (verifyCertSinglePassTyped_sound hsingleT).1
+      generalize rep.toRecheckArtifact = a at h hsingle
       obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
       obtain ⟨_, htrU, h⟩ := except_bind_ok h
       have htr := requireBool_ok htrU
