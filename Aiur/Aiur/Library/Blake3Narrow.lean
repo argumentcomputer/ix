@@ -5,13 +5,15 @@ import Aiur.Library.List
 import Aiur.Library.Field
 import Aiur.Library.Bytes
 
-/-! Narrow-tiling Blake3 implementation with non-`inline` `Blake3::g_function`.
+/-! Narrow-tiling Blake3 implementation with non-`inline` `Blake3::g_function`,
+factored `take_block` (`take_u32` → `take4_u32` → `take_block`), and
+tail-recursive `compress_rounds` (1 round per call × 7 rounds).
 
 This is a dedicated copy of `Aiur.Library.Blake3` leaving `Blake3.lean` untouched so
 existing pinned `ixvm` / `aggregation` / `compress-wrap` keys remain byte-identical.
-Making `g_function` a separate callable unit allows `Periodic.mixed_heap_sound`
-(`tiling_export2`) to keep `Blake3::g_function` as a dedicated wide unit while
-narrow-tiling `Blake3::compress` and the rest of the recursive verifier. -/
+Making `g_function` and `compress_rounds` separate callable units allows
+`Periodic.mixed_heap_sound` (`tiling_export2`) to keep them as dedicated compact wide
+units while narrow-tiling the rest of the recursive verifier. -/
 namespace Aiur.Library.Blake3Narrow
 open Aiur
 
@@ -102,93 +104,66 @@ module Blake3 {
     }
   }
 
+  fn take_u32(input: ByteStream) -> (Field, U32, ByteStream) {
+    match *(input) { Lists::Node::Nil => { (0, UInt32::ZERO, input) }, Lists::Node::Cons(b0, l) => {
+    match *(l) { Lists::Node::Nil => { (0, UInt32::ZERO, input) }, Lists::Node::Cons(b1, l) => {
+    match *(l) { Lists::Node::Nil => { (0, UInt32::ZERO, input) }, Lists::Node::Cons(b2, l) => {
+    match *(l) { Lists::Node::Nil => { (0, UInt32::ZERO, input) }, Lists::Node::Cons(b3, l) => {
+      (1, UInt32::from_bytes([b0, b1, b2, b3]), l)
+    }, } }, } }, } }, }
+  }
+
+  fn take4_u32(input: ByteStream) -> (Field, [U32; 4], ByteStream) {
+    let (ok0, w0, l) = take_u32(input);
+    match ok0 {
+      0 => { (0, [UInt32::ZERO; 4], input) },
+      _ => {
+        let (ok1, w1, l) = take_u32(l);
+        match ok1 {
+          0 => { (0, [UInt32::ZERO; 4], input) },
+          _ => {
+            let (ok2, w2, l) = take_u32(l);
+            match ok2 {
+              0 => { (0, [UInt32::ZERO; 4], input) },
+              _ => {
+                let (ok3, w3, l) = take_u32(l);
+                match ok3 {
+                  0 => { (0, [UInt32::ZERO; 4], input) },
+                  _ => { (1, [w0, w1, w2, w3], l) },
+                } },
+            } },
+        } },
+    }
+  }
+
   fn take_block(input: ByteStream) -> BlockRead {
-    match *(input) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b0, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b1, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b2, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b3, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b4, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b5, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b6, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b7, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b8, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b9, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b10, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b11, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b12, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b13, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b14, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b15, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b16, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b17, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b18, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b19, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b20, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b21, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b22, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b23, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b24, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b25, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b26, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b27, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b28, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b29, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b30, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b31, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b32, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b33, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b34, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b35, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b36, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b37, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b38, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b39, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b40, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b41, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b42, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b43, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b44, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b45, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b46, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b47, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b48, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b49, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b50, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b51, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b52, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b53, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b54, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b55, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b56, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b57, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b58, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b59, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b60, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b61, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b62, l) => {
-    match *(l) { Lists::Node::Nil => { BlockRead::Short }, Lists::Node::Cons(b63, l) => {
-      BlockRead::Full([
-        UInt32::from_bytes([b0, b1, b2, b3]),
-        UInt32::from_bytes([b4, b5, b6, b7]),
-        UInt32::from_bytes([b8, b9, b10, b11]),
-        UInt32::from_bytes([b12, b13, b14, b15]),
-        UInt32::from_bytes([b16, b17, b18, b19]),
-        UInt32::from_bytes([b20, b21, b22, b23]),
-        UInt32::from_bytes([b24, b25, b26, b27]),
-        UInt32::from_bytes([b28, b29, b30, b31]),
-        UInt32::from_bytes([b32, b33, b34, b35]),
-        UInt32::from_bytes([b36, b37, b38, b39]),
-        UInt32::from_bytes([b40, b41, b42, b43]),
-        UInt32::from_bytes([b44, b45, b46, b47]),
-        UInt32::from_bytes([b48, b49, b50, b51]),
-        UInt32::from_bytes([b52, b53, b54, b55]),
-        UInt32::from_bytes([b56, b57, b58, b59]),
-        UInt32::from_bytes([b60, b61, b62, b63])
-      ], l)
-    }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, }
-    }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, }
-    }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, }
-    }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, } }, }
+    let (ok0, q0, l) = take4_u32(input);
+    match ok0 {
+      0 => { BlockRead::Short },
+      _ => {
+        let (ok1, q1, l) = take4_u32(l);
+        match ok1 {
+          0 => { BlockRead::Short },
+          _ => {
+            let (ok2, q2, l) = take4_u32(l);
+            match ok2 {
+              0 => { BlockRead::Short },
+              _ => {
+                let (ok3, q3, l) = take4_u32(l);
+                match ok3 {
+                  0 => { BlockRead::Short },
+                  _ => {
+                    BlockRead::Full([
+                      q0[0], q0[1], q0[2], q0[3],
+                      q1[0], q1[1], q1[2], q1[3],
+                      q2[0], q2[1], q2[2], q2[3],
+                      q3[0], q3[1], q3[2], q3[3]
+                    ], l)
+                  },
+                } },
+            } },
+        } },
+    }
   }
 
   fn hash_blocks(input: ByteStream, block_no: Field, chunk_count: &U64, cv: &[U32; 8], layer: Layer) -> Layer {
@@ -392,10 +367,10 @@ module Blake3 {
   }
 
   -- Zero-capacity channel carrier for `Periodic.mixed_heap_sound` (`Option B`)
-  -- when `Blake3::compress` is also laid out wide alongside `Blake3::g_function`:
-  -- keeps `Blake3::g_function`, `UInt8::from_field`, and `UInt32::xor`
-  -- (`UInt8::raw_xor`) present outside `Blake3::compress` so `tiling_export2`'s
-  -- `chooseCarriers` can attach it at `cap = 0` (zero runtime rows).
+  -- when `Blake3::compress` or `Blake3::compress_rounds` is laid out wide alongside
+  -- `Blake3::g_function`: keeps `Blake3::g_function`, `UInt8::from_field`, and
+  -- `UInt32::xor` (`UInt8::raw_xor`) present outside those wide units so
+  -- `tiling_export2`'s `chooseCarriers` can attach it at `cap = 0` (zero runtime rows).
   fn compress_channel_carrier() -> () {
     let z = UInt32::ZERO;
     let _g = g_function(z, z, z, z, z, z);
@@ -405,8 +380,7 @@ module Blake3 {
   }
 
   -- Non-inline quarter-round unit so `Periodic.mixed_heap_sound` can keep
-  -- `Blake3::g_function` as a dedicated wide unit (Option B) while narrow-tiling
-  -- `Blake3::compress` and the rest of the recursive verifier.
+  -- `Blake3::g_function` as a dedicated wide unit (Option B).
   fn g_function(
     a: U32,
     b: U32,
@@ -513,6 +487,21 @@ module Blake3 {
     compress(chaining_value, block_words, counter, block_len, flags)
   }
 
+  fn compress_rounds(state: [U32; 32], rem: Field) -> [U32; 16] {
+    let s = compress_inner_j(state);
+    match rem {
+      0 => {
+        [
+          s[0],  s[1],  s[2],  s[3],
+          s[4],  s[5],  s[6],  s[7],
+          s[8],  s[9],  s[10], s[11],
+          s[12], s[13], s[14], s[15]
+        ]
+      },
+      _ => { compress_rounds(permute_state(s), rem - 1) },
+    }
+  }
+
   fn compress(
     chaining_value: [U32; 8],
     block_words: [U32; 16],
@@ -541,13 +530,7 @@ module Blake3 {
          block_words[8],    block_words[9],   block_words[10],   block_words[11],
         block_words[12],   block_words[13],   block_words[14],   block_words[15]
     ];
-    let s1 = permute_state(compress_inner_j(s0));
-    let s2 = permute_state(compress_inner_j(s1));
-    let s3 = permute_state(compress_inner_j(s2));
-    let s4 = permute_state(compress_inner_j(s3));
-    let s5 = permute_state(compress_inner_j(s4));
-    let s6 = permute_state(compress_inner_j(s5));
-    let s7 = compress_inner_j(s6);
+    let s7 = compress_rounds(s0, 6);
     let output0 = UInt32::xor(s7[0], s7[8]);
     let output1 = UInt32::xor(s7[1], s7[9]);
     let output2 = UInt32::xor(s7[2], s7[10]);

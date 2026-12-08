@@ -13,9 +13,10 @@ import Aiur.Library.U8.StaticTables
 Core shard of `IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowProgram`.
 
 Emits `Refine.Outer.NarrowRec` from `MultiStark.StarkShrinkNarrow.recursionProgram` sharing all
-unchanged function definitions with `MultiStarkSource.Aggregate` (and sharing `Blake3::g_function`
-modulo `isInline := false`) and all enums/structs/tables/maps/aliases/consts definitionally with
-`MultiStarkSource.Recursion`.
+unchanged function definitions with `MultiStarkSource.Aggregate` (sharing `Blake3::g_function`
+modulo `isInline := false`, with factored `Blake3::{take_u32,take4_u32,take_block}` and
+tail-recursive `Blake3::{compress_rounds,compress}`) and all enums/structs/tables/maps/aliases/consts
+definitionally with `MultiStarkSource.Recursion`.
 
 Provides:
 * `Refine.Outer.NarrowRec.{functions, program, source, W, Matches}` — prepared source world and
@@ -69,16 +70,28 @@ def narrowObsNames : List String :=
 
 def narrowLookupNames : List String :=
   ["MultiStark::verify_multi_stark_proof",
+   "Blake3::take_u32", "Blake3::take4_u32", "Blake3::take_block",
+   "Blake3::compress_rounds", "Blake3::compress",
    "Blake3::finish", "Blake3::compress_chunks", "Blake3::compress_block",
    "Blake3::hash_blocks", "Blake3::hash"] ++ narrowObsNames
 
-/-- The 27 functions excluded from direct `SubWorld` transfer `NarrowRec.W → Aggregate.W`:
-the 18 modified/new functions (`Blake3Narrow` + `PcsMultiArity` + `StarkVerifierOuterHop`) plus
+/-- The 2 functions (`Blake3::take_block`, `Blake3::compress`) whose bodies are refactored in
+`Blake3Narrow` (`take_u32` / `take4_u32` and tail-recursive `compress_rounds`) and bridged
+into `MultiStarkSource.Aggregate.W` by semantic override lemmas (with `cs' ⊆ cs`) rather than
+syntactic body equality. -/
+def blake3Overrides : List String :=
+  ["Blake3::take_block", "Blake3::compress"]
+
+/-- The 30 functions excluded from direct `SubWorld` transfer `NarrowRec.W → Aggregate.W`:
+the modified/new functions (`Blake3Narrow` + `PcsMultiArity` + `StarkVerifierOuterHop`) plus
 their transitive callers (`Blake3::{compress_chunks,compress_block,hash_blocks,hash,
 verify_bytes_against,bytes_to_addr}`, `StarkVerifier::{verify_shards,verify_batch,verify_batch_at}`,
-`MultiStark::verify_multi_stark_proof`). -/
+`MultiStark::verify_multi_stark_proof`). `Blake3::{take_block,compress}` are in `blake3Overrides`
+rather than `narrowExcluded` so their callers (`StarkHash`, `Mmcs`, `Transcript`, `Pcs`) transfer
+directly via semantic override with `cs' ⊆ cs`. -/
 def narrowExcluded : List String :=
   ["MultiStark::verify_multi_stark_proof",
+   "Blake3::take_u32", "Blake3::take4_u32", "Blake3::compress_rounds",
    "Blake3::g_channel_carrier", "Blake3::compress_channel_carrier", "Blake3::finish",
    "Blake3::compress_chunks", "Blake3::compress_block",
    "Blake3::hash_blocks", "Blake3::hash",

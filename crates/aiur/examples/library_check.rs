@@ -16,8 +16,13 @@ fn bytes(word: u64) -> Vec<u64> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-  let path =
-    std::env::args().nth(1).ok_or("usage: library_check PACKAGE.ixa")?;
+  let args: Vec<String> = std::env::args().skip(1).collect();
+  if args.len() == 2 && args[0] == "--narrow" {
+    return check_blake3_narrow(&args[1]);
+  }
+  let path = args.first().ok_or(
+    "usage: library_check [--narrow] PACKAGE.ixa",
+  )?;
   let (package, digest) = Package::load(path.as_ref())?;
   eprintln!("artifact {path}: blake3 {digest}");
   let (program, trace) = package.traced()?;
@@ -327,5 +332,75 @@ fn check_derive_key_and_cross_chunk_blake3() -> Result<(), Box<dyn Error>> {
     }
     check_blake3_gadget_vector(Blake3Domain::MerkleLeaf, &payload)?;
   }
+  Ok(())
+}
+
+fn check_blake3_narrow(path: &str) -> Result<(), Box<dyn Error>> {
+  let (package, digest) = Package::load(path.as_ref())?;
+  eprintln!("narrow artifact {path}: blake3 {digest}");
+  let (program, trace) = package.traced()?;
+  let mut program = program.check()?;
+  program.track_depth(&trace)?;
+  let mut channels = HintChannels::new();
+  aiur::library::u32::register(&mut channels, program.field())?;
+  aiur::library::u64::register(&mut channels, program.field())?;
+  let mut maps = MapOverrides::new();
+  aiur::library::u8::register_maps(&program, &mut maps)?;
+  let tables = program.prepare_hint_channels(&[], &channels)?;
+  let accelerated =
+    program.prepare_hint_channels(&[], &channels)?.with_map_overrides(&maps)?;
+  let plan = TracePlan::new(&program, trace)?;
+  let parameters = Parameters {
+    num_queries: 2,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 0,
+    ..Parameters::default()
+  };
+  let backend = Backend::new_below_floor(&plan, parameters)?;
+  let hash_expected = |length: u64| -> Vec<u64> {
+    let input: Vec<u8> =
+      (0..length).map(|i| u8::try_from(i % 256).unwrap()).collect();
+    blake3::hash(&input).as_bytes().iter().copied().map(u64::from).collect()
+  };
+  // Cover short reads across take_u32 (0..4), take4_u32 (4..16), take_block (16..64),
+  // exact block/chunk boundaries, and multi-chunk Merkle folding.
+  let mut checks = 0;
+  for length in [
+    0, 1, 3, 4, 15, 16, 63, 64, 65, 128, 1023, 1024, 1025, 2048, 2049,
+  ] {
+    let args = vec![length];
+    let expected = hash_expected(length);
+    let record = accelerated.execute("Benchmark::hash", args.clone())?;
+    assert_eq!(record.output, expected, "Blake3Narrow Benchmark::hash({length})");
+    let fallback = tables.execute("Benchmark::hash", args.clone())?;
+    assert_eq!(record.output, fallback.output);
+    assert_eq!(record.queries, fallback.queries);
+    let trace = plan.generate(&record, "Benchmark::hash", &args, true)?;
+    plan.check(&record, &trace, "Benchmark::hash", &args)?;
+    assert_eq!(
+      trace,
+      plan.generate_reference(&record, "Benchmark::hash", &args, true)?
+    );
+    checks += 1;
+  }
+  for length in [3072, 8192, 8193] {
+    let args = vec![length];
+    let record = accelerated.execute("Benchmark::hash", args.clone())?;
+    assert_eq!(
+      record.output,
+      hash_expected(length),
+      "Blake3Narrow Benchmark::hash({length})"
+    );
+    let trace = plan.generate(&record, "Benchmark::hash", &args, true)?;
+    plan.check(&record, &trace, "Benchmark::hash", &args)?;
+    checks += 1;
+  }
+  let record = accelerated.execute("Benchmark::hash", vec![1025])?;
+  let witness = backend.generate(&record, "Benchmark::hash", &[1025])?;
+  let proof = backend.prove("Benchmark::hash", &[1025], &record.output, witness)?;
+  backend.verify("Benchmark::hash", &[1025], &record.output, &proof)?;
+  println!(
+    "Passed {checks} Blake3Narrow differential checks and 1 verified proof."
+  );
   Ok(())
 }
