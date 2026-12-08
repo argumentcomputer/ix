@@ -1,42 +1,47 @@
 import Lake
 open Lake DSL
 
-/-! # IxSpec — Minimal navigable specification & main theorems for IxCK (and IxCC)
+/-! # IxSpec
 
-A standalone, zero-dependency Lean 4.34.1 project containing:
-* the exact runtime and semantic definitions from `IxCK` required to state its
-  main theorems (without the ~430 proof-only modules of the full repository);
-* the main theorem statements (`IxSpec.IxCK.*`), with `sorry` bodies, ready for
-  fast editor navigation (Go-to-Definition, hover types, instant rebuilds).
+The specification of three results: the proof checker IxCK is sound, the
+compiler IxCC does not change what a program means, and so the IxVM (IxCK
+compiled by IxCC) is sound and consistent. Real definitions, theorem statements
+with proofs omitted, and a guided tour. No dependencies.
 -/
 
 package «ix-spec» where
   version := v!"0.5.0"
 
-/-- Core pure Ixon types, codecs, wire checks, and address representation. -/
+/-- IxCK, the checker: its byte format, the checker itself, and what a model is. -/
 @[default_target]
-lean_lib IxCK.Ixon where
-  roots := #[`IxCK.Address.Core, `IxCK.Ixon.Types, `IxCK.Ixon.Codec, `IxCK.Ixon.Canonical,
-             `IxCK.Ixon.Bounded.Size, `IxCK.Ixon.ModeRead, `IxCK.Ixon.Verify.Canonical]
-  globs := #[.one `IxCK.Address.Core, .submodules `IxCK.Ixon]
-
-/-- Minimal executable + semantic definitions of the certified IxCK kernel. -/
-@[default_target]
-lean_lib IxCK.Kernel where
-  roots := #[`IxCK.Kernel.Admission, `IxCK.Kernel.Admission.Tier, `IxCK.Kernel.Denotes,
-             `IxCK.Kernel.Rules.Rel]
-  globs := #[.submodules `IxCK.Kernel]
+lean_lib IxCK where
+  globs := #[.submodules `IxCK]
   leanOptions := #[⟨`linter.deprecated, false⟩]
 
-/-- Resource-mode model (`ModeSafe`, `runR`) and mode checker (`IxCK.Resource.check`). -/
+/-- IxCC, the compiler: its source language, its evaluator, and its checks against the kernel. -/
 @[default_target]
-lean_lib IxCK.Resource where
-  roots := #[`IxCK.Resource.Statement, `IxCK.Resource.Check]
-  globs := #[.submodules `IxCK.Resource]
+lean_lib IxCC where
+  globs := #[.submodules `IxCC, .submodules `IxCCCorrect]
+  leanOptions := #[⟨`linter.deprecated, false⟩]
 
-/-- Top-level navigable main theorem statements (bodies are `sorry`). -/
+/-- The IxVM source program: IxCK as a program that IxCC compiles. -/
+@[default_target]
+lean_lib IxCCAiur where
+  globs := #[.submodules `IxCCAiur, .submodules `Aiur]
+
+/-- BLAKE3 in plain Lean. -/
+@[default_target]
+lean_lib Blake3 where
+  globs := #[.andSubmodules `Blake3]
+
+/-- The theorem statements. Proofs are omitted, so `sorry` warnings are off. -/
 @[default_target]
 lean_lib IxSpec where
   roots := #[`IxSpec]
   globs := #[.andSubmodules `IxSpec]
-  leanOptions := #[⟨`linter.deprecated, false⟩]
+  leanOptions := #[⟨`linter.deprecated, false⟩, ⟨`warn.sorry, false⟩]
+
+/-- The guided tour: explanations, the main theorems as `#check` links, and worked examples. -/
+@[default_target]
+lean_lib Tour where
+  roots := #[`Tour]

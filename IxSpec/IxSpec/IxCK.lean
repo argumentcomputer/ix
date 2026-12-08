@@ -1,36 +1,67 @@
-import IxSpec.IxCK.Kernel
-import IxSpec.IxCK.Admission
-import IxSpec.IxCK.Tier
-import IxSpec.IxCK.Resource
+import IxCK.Kernel.Admission
+import IxCK.Kernel.Denotes
+import IxCK.Kernel.Cached.Installed
 
 /-!
-# IxCK — Main Theorems Index
+# IxCK is sound
 
-This module re-exports all main theorem statements of the certified Ixon kernel
-(`IxCK`), with `sorry` proof bodies and all exact underlying definitions
-available for Go-to-Definition navigation:
+IxCK is the proof checker. `checkDecls` checks a batch of declarations;
+`checkBytes` is the same check starting from bytes (tour §3 and §5). Whatever
+either accepts has a model in set theory, so none of its constants proves
+`False` (tour §4).
 
-1. [`IxSpec.IxCK.Admission`](IxCK/Admission.lean) — **Certified byte entry** (`Ix.Kernel.Admission.checkBytes`):
-   * `checkBytes_has_model`, `checkBytes_has_model_values`, `checkBytes_model_values`
-   * `checkBytes_no_proof_of_False`, `checkBytes_no_False_theorem`, `checkBytesWith_no_False_reference`
-   * `checkBytes_authentic`, `checkBytes_binding`, `checkBytes_resources`
-   * `checkBytes_reading`, `checkBytes_consts`, `checkBytes_refines_ref`
-   * `checkBytesStrict_checkBytes`, `checkBytesStrict_strict`, `checkBytesStrict_has_model`, `checkBytesStrict_consts`
-   * `checkBytesUnder_strict`, `checkBytesUnder_strict_of_nil`, `checkBytesUnder_has_model_of_nil`
-   * Stage `iff`s: `preflight_ok_iff`, `uniqueKeys_ok_iff`, `authenticate_ok_iff`, `admitBinding_ok_iff`, `decodeRecords_ok_iff`, `decodeWithin_ok_iff`
-
-2. [`IxSpec.IxCK.Kernel`](IxCK/Kernel.lean) — **Core declaration fold** (`Ix.Kernel.Cached.checkDecls`):
-   * `model_exists`, `model_exists_cfg`, `checkDecls_consistent`
-   * `no_proof_of_False_cached`, `no_False_theorem_accepted`
-   * `checkDecls_model_defn_values`, `checkDecls_model_values`
-   * `checkDecls_skels`, `checkDecls_installs`, `checkDecls_consts`
-   * `checkDecls_refines_ref`, `AcceptsRef.unique`, `checkDecls_ok_iff_PB`
-   * `model_exists_of_no_user_axioms`, `checkDecls_iff_userAxioms`
-
-3. [`IxSpec.IxCK.Tier`](IxCK/Tier.lean) — **Typing tier** (`partial` / `unsafe` fence & typing):
-   * `checkDecls_closed`, `checkTierC_typed`, `checkDecls_checkTierC`
-   * `checkConstantsTiered_ok`, `checkBytesTiered_ok`, `checkBytesTiered_has_model`, `checkBytesTiered_typed`
-
-4. [`IxSpec.IxCK.Resource`](IxCK/Resource.lean) — **Resource mode-checker soundness**:
-   * `defaultOk`, `readsRespectErasure`, `checkSound`
+Proofs are omitted (`sorry`).
 -/
+
+namespace Ix.Kernel
+
+open Ix.Kernel.Cached (checkDecls)
+
+universe w
+
+/-- **The main theorem.** Every environment the checker accepts has a model in
+every set theory `V`, whatever extra evidence `ev` it was given. -/
+theorem model_exists {md : Mode} [md.Certified] (V : Type w) [SetTheory V]
+    (ev : Evidences md) (ds : Array (Declaration md)) (env : Env md)
+    (accepted : checkDecls .verified ev ds = .ok env) :
+    Nonempty (Model V env) :=
+  sorry
+
+/-- **Consistency of accepted environments**: every environment accepted by
+`checkDecls` is consistent (`Consistent env`: none of its constants has type
+`False`). -/
+theorem checkDecls_consistent {md : Mode} [md.Certified] (V : Type w) [SetTheory V]
+    (ev : Evidences md) (ds : Array (Declaration md)) (env : Env md)
+    (accepted : checkDecls .verified ev ds = .ok env) :
+    Consistent env :=
+  sorry
+
+end Ix.Kernel
+
+namespace Ix.Kernel.Admission
+
+open Ix.Kernel (ConstRef)
+
+universe u
+
+/-- **Model existence for `checkBytes`**: every environment `checkBytes` accepts,
+for any hash function `hash` and any role table `binding`, has a model
+`Ix.Kernel.Model V env` in every set theory `V`. -/
+theorem checkBytes_has_model (V : Type u) [Ix.Kernel.SetTheory V] {hash : ByteArray → Address}
+    {binding : Binding} {limits : Limits} {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytes hash binding limits records blobs hint = .ok env) :
+    Nonempty (Ix.Kernel.Model V env) :=
+  sorry
+
+/-- **No proof of `False`** (for every hash and role table): no constant of an
+accepted environment has the built-in `False` as its type. -/
+theorem checkBytes_no_proof_of_False (V : Type u) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytes hash binding limits records blobs hint = .ok env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .false) [] → False :=
+  sorry
+
+end Ix.Kernel.Admission
