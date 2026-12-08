@@ -51,6 +51,14 @@ panic = "abort"
 # "thin" keeps build times tolerable vs "fat" for near-equal wins.
 lto = "thin"
 
+[profile.release.package.formal-generated]
+# Generated native executors have thousands of state-machine functions
+# partitioned into submodules; opt-level 2 + 32 CGUs avoids superlinear
+# LLVM -O3 compile times on massive match-dispatch bodies while keeping
+# full native execution speed.
+opt-level = 2
+codegen-units = 32
+
 [workspace.package]
 version = "0.5.0"
 edition = "2024"

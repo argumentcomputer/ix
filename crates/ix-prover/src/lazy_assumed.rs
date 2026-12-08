@@ -5283,10 +5283,7 @@ mod tests {
     env.store_const(
       dprj_addr.clone(),
       Constant::with_tables(
-        ConstantInfo::DPrj(DefinitionProj {
-          idx: 0,
-          block: dprj_blk.clone(),
-        }),
+        ConstantInfo::DPrj(DefinitionProj { idx: 0, block: dprj_blk.clone() }),
         vec![],
         vec![],
         vec![],

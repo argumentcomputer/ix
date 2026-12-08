@@ -2965,11 +2965,11 @@ pub const RECORD_BYTES_PER_FRONTIER_BYTE: f64 =
 /// and heights as `u64`s, ROM cells with 40 bytes of bookkeeping beside their
 /// words, and storage that grew by doubling. Calibrated for Release 0.5's
 /// default certified compiled IxVM (`IxVM-C`, 22 certified bindings, shrink
-/// auto-grouped): Blackwell `Init+Std` shards measure `1.53x` of the prior
-/// `0.36` IxVM-A factor (`0.36 * 1.53 = 0.55`, rounded up to `0.60` for
-/// headroom so `Init+Std` seeds ~6 shards at ~28 GiB each without memory
-/// contention).
-pub const RECORD_STORAGE_FACTOR: f64 = 0.60;
+/// auto-grouped): Blackwell `Init+Std` shards measure a mean `1.60x` above
+/// `0.60` (`1.17x`, `1.62x`, `2.01x` -> effective `0.96`, rounded to `1.00`
+/// for headroom so `Init+Std` under `--max-ram 180` seeds ~9 balanced shards
+/// at ~27 GiB each without host-memory overshoot).
+pub const RECORD_STORAGE_FACTOR: f64 = 1.00;
 
 /// The predicted execution record of a claim owning `owned` serialized
 /// bytes with a frontier of `frontier` bytes. The one record model: the
@@ -5060,7 +5060,7 @@ mod tests {
       b.block(addr_u32(i), 1, size, 1, ops(1));
     }
     let profile = b.finish();
-    assert_eq!(gpu_seed_shards(&profile, reference_share as usize), 47);
+    assert_eq!(gpu_seed_shards(&profile, reference_share as usize), 78);
     // Whatever share the seed is given, a shard owning an equal part of the
     // environment is predicted within half a shard's worth of that share.
     for share_gib in [20usize, 40, 72] {

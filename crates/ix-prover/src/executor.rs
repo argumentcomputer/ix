@@ -150,24 +150,15 @@ impl Kernel {
     args: Vec<Element>,
     reservation: &RecordReservation,
   ) -> Option<Result<Execution<Field>, ExecutionError>> {
-    fn run<K: aiur::native::Kernel>(
-      hints: &PreparedHints<'_, Field>,
-      entry: &str,
-      args: Vec<Element>,
-      reservation: &RecordReservation,
-    ) -> Option<Result<Execution<Field>, ExecutionError>> {
-      let native = hints.bind_native::<K>().ok()?;
-      Some(native.execute_reserved(entry, args, reservation))
-    }
     match self {
       Self::Ixvm => {
-        run::<formal_generated::Ixvm>(hints, entry, args, reservation)
+        formal_generated::execute_ixvm(hints, entry, args, reservation)
       },
       Self::Verifier => {
-        run::<formal_generated::Verifier>(hints, entry, args, reservation)
+        formal_generated::execute_verifier(hints, entry, args, reservation)
       },
       Self::Aggregation => {
-        run::<formal_generated::Aggregation>(hints, entry, args, reservation)
+        formal_generated::execute_aggregation(hints, entry, args, reservation)
       },
     }
   }
@@ -180,24 +171,22 @@ impl Kernel {
     plan: &DemandPlan,
     reservation: &RecordReservation,
   ) -> Option<Result<DemandExecution<Field>, ExecutionError>> {
-    fn run<K: aiur::native::Kernel>(
-      hints: &PreparedHints<'_, Field>,
-      entry: &str,
-      args: Vec<Element>,
-      plan: &DemandPlan,
-      reservation: &RecordReservation,
-    ) -> Option<Result<DemandExecution<Field>, ExecutionError>> {
-      let native = hints.bind_native::<K>().ok()?;
-      Some(native.execute_demand_reserved(entry, args, plan, reservation))
-    }
     match self {
-      Self::Ixvm => {
-        run::<formal_generated::Ixvm>(hints, entry, args, plan, reservation)
-      },
-      Self::Verifier => {
-        run::<formal_generated::Verifier>(hints, entry, args, plan, reservation)
-      },
-      Self::Aggregation => run::<formal_generated::Aggregation>(
+      Self::Ixvm => formal_generated::execute_demand_ixvm(
+        hints,
+        entry,
+        args,
+        plan,
+        reservation,
+      ),
+      Self::Verifier => formal_generated::execute_demand_verifier(
+        hints,
+        entry,
+        args,
+        plan,
+        reservation,
+      ),
+      Self::Aggregation => formal_generated::execute_demand_aggregation(
         hints,
         entry,
         args,

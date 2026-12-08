@@ -35,6 +35,106 @@ pub use ixvm::Ixvm;
 #[cfg(feature = "executors")]
 pub use verifier::Verifier;
 
+/// Concrete field used by formal proving (`Goldilocks`). Pre-monomorphizing the
+/// generated executors inside this crate keeps downstream `ix-prover` builds
+/// from recompiling the full generated kernel graph on every incremental edit.
+#[cfg(feature = "executors")]
+pub type Field = aiur::field::NativeField<multi_stark::types::Val>;
+#[cfg(feature = "executors")]
+pub type Element = <Field as aiur::field::FieldBackend>::Element;
+
+#[cfg(feature = "executors")]
+fn run_execute<K: aiur::native::Kernel>(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
+  let native = hints.bind_native::<K>().ok()?;
+  Some(native.execute_reserved(entry, args, reservation))
+}
+
+#[cfg(feature = "executors")]
+fn run_execute_demand<K: aiur::native::Kernel>(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  plan: &aiur::DemandPlan,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
+  let native = hints.bind_native::<K>().ok()?;
+  Some(native.execute_demand_reserved(entry, args, plan, reservation))
+}
+
+#[cfg(feature = "executors")]
+#[inline(never)]
+pub fn execute_ixvm(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
+  run_execute::<Ixvm>(hints, entry, args, reservation)
+}
+
+#[cfg(feature = "executors")]
+#[inline(never)]
+pub fn execute_verifier(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
+  run_execute::<Verifier>(hints, entry, args, reservation)
+}
+
+#[cfg(feature = "executors")]
+#[inline(never)]
+pub fn execute_aggregation(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
+  run_execute::<Aggregation>(hints, entry, args, reservation)
+}
+
+#[cfg(feature = "executors")]
+#[inline(never)]
+pub fn execute_demand_ixvm(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  plan: &aiur::DemandPlan,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
+  run_execute_demand::<Ixvm>(hints, entry, args, plan, reservation)
+}
+
+#[cfg(feature = "executors")]
+#[inline(never)]
+pub fn execute_demand_verifier(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  plan: &aiur::DemandPlan,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
+  run_execute_demand::<Verifier>(hints, entry, args, plan, reservation)
+}
+
+#[cfg(feature = "executors")]
+#[inline(never)]
+pub fn execute_demand_aggregation(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  plan: &aiur::DemandPlan,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
+  run_execute_demand::<Aggregation>(hints, entry, args, plan, reservation)
+}
+
 /// The compiled IxVM trace writers, registered with
 /// `aiur::trace::stark::compiled::register`. Only IxVM registers a compiled
 /// bundle (`ixvm::register_compiled_trace`), so `verifier` and `aggregation`

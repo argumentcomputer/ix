@@ -13,8 +13,9 @@
 //! that count, and beyond it by its predicted record in `admission`, keeping
 //! one record share free for executions that outgrow their predictions) and
 //! the live OS `VmRSS` admission guard (`rss_admits`) confirms `VmRSS +
-//! prediction <= host_limit` (always admitting the first active executor to
-//! prevent deadlock, and skipping synthetic sub-1 GiB test budgets). Record
+//! prediction <= host_limit` (bypassing only when zero records are in flight
+//! across executors, prepared queues, and prover lanes to prevent deadlock,
+//! and skipping synthetic sub-1 GiB test budgets). Record
 //! reservations follow their storage through both proving rounds. Under memory
 //! pressure executions wait for capacity; mutual blocking cancels the youngest
 //! waiter so the selected execution can finish.
@@ -1382,10 +1383,11 @@ fn default_exec_jobs_per_lane(cores: usize, lanes: usize) -> usize {
 /// activates (synthetic byte-sized mock budgets in unit tests skip it).
 const LIVE_RSS_GUARD_MIN_BUDGET: usize = 1usize << 30;
 
-/// Live OS `VmRSS` safety guard checked before admitting additional concurrent
-/// executions beyond the first active executor.
+/// Live OS `VmRSS` safety guard checked before admitting additional executions
+/// while other records are already in flight (executing, queued for proving,
+/// or proving on a lane).
 ///
-/// Always admits when `busy_executors == 0` so the pipeline can never deadlock,
+/// Always admits when `in_flight == 0` so the pipeline can never deadlock,
 /// and skips synthetic sub-GiB test budgets. When real OS RSS plus the next
 /// execution's predicted record would exceed `host_limit`, defers admission
 /// until an active proof/execution drains and releases host memory.
@@ -1393,9 +1395,9 @@ fn rss_admits(
   current_rss: Option<usize>,
   prediction_bytes: usize,
   host_limit: usize,
-  busy_executors: usize,
+  in_flight: usize,
 ) -> bool {
-  if busy_executors == 0 || host_limit < LIVE_RSS_GUARD_MIN_BUDGET {
+  if in_flight == 0 || host_limit < LIVE_RSS_GUARD_MIN_BUDGET {
     return true;
   }
   match current_rss {
@@ -2386,7 +2388,8 @@ fn run_manifest<B: Backend>(
         let mut prediction = scheduler.predict(work);
         let live_rss = memory_trace::current_rss_bytes();
         let busy = scheduler.busy_executors();
-        if !rss_admits(live_rss, prediction.bytes, pass.host_limit, busy) {
+        let in_flight = scheduler.in_flight;
+        if !rss_admits(live_rss, prediction.bytes, pass.host_limit, in_flight) {
           // If a heavy backfilled join would push OS RSS past `host_limit`,
           // fall back to checking whether the next queued claim fits.
           let fallback = matches!(work, Work::Join(_))
@@ -2398,7 +2401,7 @@ fn run_manifest<B: Backend>(
                 live_rss,
                 scheduler.predict(claim_work).bytes,
                 pass.host_limit,
-                busy,
+                in_flight,
               )
             });
           let Some(claim_work) = fallback else {
@@ -2548,10 +2551,12 @@ mod tests {
   fn live_rss_guard_bounds_concurrency_without_deadlock() {
     let gib = 1usize << 30;
     let limit = 188 * gib;
-    // First executor is always admitted even if RSS already exceeds host_limit.
+    // With zero in-flight records, admission always proceeds to prevent deadlock.
     assert!(rss_admits(Some(200 * gib), 40 * gib, limit, 0));
-    // Subsequent executors are admitted only while RSS + prediction <= limit.
+    // While any record is in flight (executing, queued, or proving), admission
+    // requires live RSS + prediction <= host_limit.
     assert!(rss_admits(Some(120 * gib), 40 * gib, limit, 1));
+    assert!(!rss_admits(Some(155 * gib), 40 * gib, limit, 1));
     assert!(!rss_admits(Some(155 * gib), 40 * gib, limit, 2));
     // Synthetic sub-GiB test budgets bypass the live RSS guard.
     assert!(rss_admits(Some(200 * gib), 512, 1024, 2));

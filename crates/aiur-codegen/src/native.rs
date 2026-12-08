@@ -23,22 +23,30 @@ pub(crate) struct Kernel<'a> {
   pub(crate) plan: &'a NativePlan,
 }
 
+const SUBMODULE_THRESHOLD: usize = 64;
+const SUBMODULE_CHUNKS: usize = 32;
+
 pub(crate) fn kernel(k: &Kernel<'_>) -> String {
   let mut s = String::new();
   let vis = if k.public { "pub " } else { "" };
   let name = k.name;
+  let n_fns = k.plan.functions.len();
+  let chunk_size =
+    (n_fns >= SUBMODULE_THRESHOLD).then(|| n_fns.div_ceil(SUBMODULE_CHUNKS));
   let _ = writeln!(
     s,
     "#[doc = \"Generated native executor (fingerprint {fp}).\"]\n\
      #[derive(Clone, Copy, Debug, Default)]\n{vis}struct {name};",
     fp = k.fingerprint
   );
-  s.push_str("const _: () = {\n");
-  s.push_str(
-    "#[allow(unused_imports)]\n\
-     use ::aiur::native::{Begin, Failed, Kernel, Runtime, grow};\n\
-     use ::aiur::field::FieldBackend;\n\
-",
+  let _ = writeln!(
+    s,
+    "#[allow(non_snake_case)]\nmod __{name}_kernel {{\n\
+     #[allow(unused_imports)]\n\
+     use super::{name};\n\
+     #[allow(unused_imports)]\n\
+     use ::aiur::native::{{Begin, Failed, Kernel, Runtime, grow}};\n\
+     use ::aiur::field::FieldBackend;"
   );
   let _ = writeln!(s, "impl Kernel for {name} {{");
   let _ = writeln!(s, "const FINGERPRINT: &'static str = {:?};", k.fingerprint);
@@ -48,30 +56,63 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
      match function {\n",
   );
   for (id, f) in k.plan.functions.iter().enumerate() {
+    let target = match chunk_size {
+      Some(cs) => format!("p{}::f_{id}", id / cs),
+      None => format!("f_{id}"),
+    };
     let _ = writeln!(
       s,
       "{id} => {{ let a: [B::Element; {n}] = args.try_into().expect(\"argument width\"); \
-       let o = f_{id}::<B>(rt, row, a)?; output.extend_from_slice(&o); }}",
+       let o = {target}::<B>(rt, row, a)?; output.extend_from_slice(&o); }}",
       n = f.inputs
     );
   }
   s.push_str("_ => unreachable!(\"unknown function\"),\n}\nOk(())\n}\n}\n");
   let closed = closed_forms(k.program);
-  for (id, f) in k.plan.functions.iter().enumerate() {
-    call_wrapper(&mut s, id, f);
-    body(&mut s, k.program, k.plan, &closed, id, f);
+  if let Some(cs) = chunk_size {
+    for (chunk_idx, chunk) in k.plan.functions.chunks(cs).enumerate() {
+      let base = chunk_idx * cs;
+      let _ = writeln!(
+        s,
+        "mod p{chunk_idx} {{\n\
+         #[allow(unused_imports)]\n\
+         use ::aiur::native::{{Begin, Failed, Runtime, grow}};\n\
+         #[allow(unused_imports)]\n\
+         use ::aiur::field::FieldBackend;"
+      );
+      for (offset, f) in chunk.iter().enumerate() {
+        let id = base + offset;
+        call_wrapper(&mut s, "pub(super) ", id, f);
+        body(
+          &mut s,
+          "pub(super) ",
+          Some(cs),
+          k.program,
+          k.plan,
+          &closed,
+          id,
+          f,
+        );
+      }
+      s.push_str("}\n");
+    }
+  } else {
+    for (id, f) in k.plan.functions.iter().enumerate() {
+      call_wrapper(&mut s, "", id, f);
+      body(&mut s, "", None, k.program, k.plan, &closed, id, f);
+    }
   }
-  s.push_str("};\n");
+  s.push_str("}\n");
   s
 }
 
-fn call_wrapper(s: &mut String, id: usize, f: &NativeFunction) {
+fn call_wrapper(s: &mut String, vis: &str, id: usize, f: &NativeFunction) {
   let (n, m) = (f.inputs, f.outputs);
   if m <= 8 {
     let _ = writeln!(
       s,
       "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-       fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+       {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
        a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
        let mut o = [rt.field().zero(); {m}];\n\
        match rt.begin_or_read::<{n}, {m}>(caller, pc, {id}, &a, &mut o)? {{\n\
@@ -84,7 +125,7 @@ fn call_wrapper(s: &mut String, id: usize, f: &NativeFunction) {
     let _ = writeln!(
       s,
       "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-       fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+       {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
        a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
        match rt.begin::<{n}, {m}>(caller, pc, {id}, &a)? {{\n\
        Begin::Cached(row) => {{ let mut o = [rt.field().zero(); {m}]; \
@@ -301,6 +342,8 @@ fn prefetch(s: &mut String, id: usize, e: &aiur::native::NativeEntry) {
 
 fn body(
   s: &mut String,
+  vis: &str,
+  chunk_size: Option<usize>,
   program: &aiur::Program,
   plan: &NativePlan,
   closed: &[Option<ClosedForm>],
@@ -330,7 +373,7 @@ fn body(
     "#[inline(never)]\n\
      #[allow(non_snake_case, unused_mut, unused_variables, unused_assignments, \
      unreachable_code, clippy::all)]\n\
-     fn f_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, a: [B::Element; {n}]) \
+     {vis}fn f_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, a: [B::Element; {n}]) \
      -> Result<[B::Element; {m}], Failed> {{\n\
      let fd = rt.field();\n\
      let mut r = [fd.zero(); {regs}];\n\
@@ -442,9 +485,13 @@ fn body(
         },
         NativeOp::Call { function, args, dest } => {
           debug_assert!(*function < functions);
+          let callee = match chunk_size {
+            Some(cs) => format!("super::p{}::c_{function}", *function / cs),
+            None => format!("c_{function}"),
+          };
           let _ = writeln!(
             s,
-            "{{ let o = c_{function}::<B>(rt, {id}, {pc}, [{}])?; {} }}",
+            "{{ let o = {callee}::<B>(rt, {id}, {pc}, [{}])?; {} }}",
             regs(args),
             writes(dest, "o")
           );
@@ -930,5 +977,49 @@ mod tests {
     ] {
       assert!(source.contains(expected), "missing {expected} in:\n{source}");
     }
+  }
+
+  #[test]
+  fn large_program_partitions_functions_into_submodules() {
+    let n = super::SUBMODULE_THRESHOLD + 4;
+    let mut functions = Vec::with_capacity(n);
+    for i in 0..n {
+      let code = if i + 1 < n {
+        vec![
+          Instruction::Call { function: i + 1, args: vec![0], dest: vec![1] },
+          Instruction::Ret { value: vec![1] },
+        ]
+      } else {
+        vec![Instruction::Ret { value: vec![0] }]
+      };
+      functions.push(Function {
+        name: format!("fn_{i}"),
+        params: vec![Type::Field],
+        result: Type::Field,
+        registers: 2,
+        code,
+      });
+    }
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "root".into(),
+        function: 0,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+    let source = crate::native_executor(&program, "Chunked").unwrap();
+    assert!(source.contains("mod p0 {"));
+    assert!(source.contains("mod p1 {"));
+    assert!(source.contains("p0::f_0::<B>(rt, row, a)?"));
+    assert!(source.contains("super::p1::c_"));
   }
 }

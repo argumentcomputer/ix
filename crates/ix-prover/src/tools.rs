@@ -741,9 +741,7 @@ fn bind_and_run(
       }
       eprintln!(
         "[ix-prover] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
-        extracted.demanded_raw,
-        extracted.installed_count,
-        closed_count,
+        extracted.demanded_raw, extracted.installed_count, closed_count,
       );
       bound_eager
         .report
