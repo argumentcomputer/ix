@@ -647,13 +647,9 @@ fn bind_and_run(
         (extracted.needed, None)
       };
       let closed_count = lean_consts.len();
-      let prune_base = if uses_params {
-        effective_scope.max(extracted.installed_count)
-      } else {
-        extracted.installed_count
-      };
+      let prune_base = extracted.installed_count;
       if prune_base > 0
-        && closed_count.saturating_mul(100) < prune_base.saturating_mul(95)
+        && closed_count.saturating_mul(100) < prune_base.saturating_mul(75)
       {
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;

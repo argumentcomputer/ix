@@ -92,6 +92,8 @@ const POLY_VAR: u32 = 1;
 const POLY_ADD: u32 = 2;
 const POLY_SUB: u32 = 3;
 const POLY_MUL: u32 = 4;
+/// Must match `POLY_STACK` in `cuda/population.cu`.
+const POLY_STACK: usize = 256;
 
 /// The hint kind of a read of a record's advice arenas, after the word
 /// hints of [`crate::trace::DEVICE_HINTS`] (`HINT_ARENA_READ` in
@@ -1036,9 +1038,41 @@ fn arena_sites<B: WitnessField>(
   sites
 }
 
+/// Minimum evaluation-stack depth needed for `p` when commutative `Add`/`Mul`
+/// children are emitted in Sethi-Ullman order (deeper child first).
+fn polynomial_stack_need(p: &Polynomial) -> usize {
+  match p {
+    Polynomial::Const(_) | Polynomial::Var(_) => 1,
+    Polynomial::Add(xs) | Polynomial::Mul(xs) => {
+      let a = polynomial_stack_need(&xs[0]);
+      let b = polynomial_stack_need(&xs[1]);
+      if a == b { a + 1 } else { a.max(b) }
+    },
+    Polynomial::Sub(xs) => {
+      let a = polynomial_stack_need(&xs[0]);
+      let b = polynomial_stack_need(&xs[1]);
+      a.max(b + 1)
+    },
+  }
+}
+
 /// Postfix tokens of `p`, reading physical column `column(c)` for each of
-/// its columns `c`.
+/// its columns `c`. Returns `None` if `p` would overflow `POLY_STACK` on the
+/// device (`cuda/population.cu`), letting the circuit fall back to host
+/// population instead of failing at GPU runtime.
 fn polynomial(
+  p: &Polynomial,
+  constants: &mut Constants,
+  out: &mut Vec<u32>,
+  column: &impl Fn(usize) -> usize,
+) -> Option<()> {
+  if polynomial_stack_need(p) > POLY_STACK {
+    return None;
+  }
+  polynomial_emit(p, constants, out, column)
+}
+
+fn polynomial_emit(
   p: &Polynomial,
   constants: &mut Constants,
   out: &mut Vec<u32>,
@@ -1051,17 +1085,29 @@ fn polynomial(
     Polynomial::Var(c) => {
       out.extend([POLY_VAR, u32::try_from(column(*c)).ok()?]);
     },
-    Polynomial::Add(xs) | Polynomial::Sub(xs) | Polynomial::Mul(xs) => {
-      polynomial(&xs[0], constants, out, column)?;
-      polynomial(&xs[1], constants, out, column)?;
+    Polynomial::Add(xs) | Polynomial::Mul(xs) => {
+      // Sethi-Ullman order for commutative ops: evaluate the deeper child
+      // first so right-nested chains (`a + (b + (c + ...))`) stay at depth 2.
+      let (first, second) =
+        if polynomial_stack_need(&xs[1]) > polynomial_stack_need(&xs[0]) {
+          (&xs[1], &xs[0])
+        } else {
+          (&xs[0], &xs[1])
+        };
+      polynomial_emit(first, constants, out, column)?;
+      polynomial_emit(second, constants, out, column)?;
       out.extend([
         match p {
           Polynomial::Add(_) => POLY_ADD,
-          Polynomial::Sub(_) => POLY_SUB,
           _ => POLY_MUL,
         },
         0,
       ]);
+    },
+    Polynomial::Sub(xs) => {
+      polynomial_emit(&xs[0], constants, out, column)?;
+      polynomial_emit(&xs[1], constants, out, column)?;
+      out.extend([POLY_SUB, 0]);
     },
   }
   Some(())

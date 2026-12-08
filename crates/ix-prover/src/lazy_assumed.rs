@@ -2907,21 +2907,56 @@ fn role_implicit_roles(role: Role) -> &'static [Role] {
 }
 
 /// Expand a compiled-IxVM constant allowlist for `--params-entry`
-/// (`ixvm.params.*`) binding:
-/// 1. Adds each kept projection's parent `Muts` block address so
-///    `PureVerify.loadBlockCachedStore` finds the parent block of an assumed
-///    `.dPrj` (or `.rPrj`/`.iPrj`/`.cPrj`) in `s.consts`.
-/// 2. Collects every channel-4 blob address referenced by `c.refs` of any
+/// Expand a demanded constant allowlist `needed` for `--params-entry`
+/// (`ixvm.params.*`) binding to a closed `(consts, blobs)` pair matching
+/// `PureVerify`'s eager `VerifyParams` reads:
+/// 1. Transitively closes over projection parent `Muts` blocks (`IPrj`/`CPrj`/
+///    `RPrj`/`DPrj` → `p.block`) so `PureVerify.loadBlockCachedStore` finds
+///    every kept projection's parent block in `s.consts`.
+/// 2. Transitively closes over `env.models.deps` for any kept constant/block
+///    whose channel-7 model payload is retained.
+/// 3. Transitively closes over `role_implicit_roles`, `Nat` div/mod evidence
+///    proofs (`ev_proofs_by_role`), and literal implicit roles
+///    (`lit_implicit_roles`) referenced by kept constants.
+/// 4. Collects every channel-4 blob address referenced by `c.refs` of any
 ///    kept constant (from `env.consts` or `env.models.records`).
 pub fn expand_params_filter(
   env: &ixon::Env,
   mut needed: HashSet<[u8; 32]>,
 ) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
-  let mut parent_blocks: Vec<[u8; 32]> = Vec::new();
-  for &raw in &needed {
+  let roles = RoleMaps::extract(env);
+  let mut queue: Vec<[u8; 32]> = needed.iter().copied().collect();
+  let mut blobs: HashSet<[u8; 32]> = HashSet::new();
+  while let Some(raw) = queue.pop() {
     let Ok(addr) = Address::from_slice(&raw) else {
       continue;
     };
+    if let Some(deps) = env.models.deps.get(&addr) {
+      for dep in deps {
+        let dep_raw = *dep.as_bytes();
+        if needed.insert(dep_raw) {
+          queue.push(dep_raw);
+        }
+      }
+    }
+    if let Some(&role) = roles.role_by_addr.get(&raw) {
+      for &imp in role_implicit_roles(role) {
+        if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+          && needed.insert(imp_raw)
+        {
+          queue.push(imp_raw);
+        }
+      }
+      if (48..=55).contains(&role.index())
+        && let Some(proofs) = roles.ev_proofs_by_role.get(&role)
+      {
+        for &p_raw in proofs {
+          if needed.insert(p_raw) {
+            queue.push(p_raw);
+          }
+        }
+      }
+    }
     let constant = env
       .consts
       .get(&addr)
@@ -2938,24 +2973,19 @@ pub fn expand_params_filter(
       _ => None,
     };
     if let Some(blk) = owner {
-      parent_blocks.push(*blk.as_bytes());
+      let blk_raw = *blk.as_bytes();
+      if needed.insert(blk_raw) {
+        queue.push(blk_raw);
+      }
     }
-  }
-  needed.extend(parent_blocks);
-
-  let mut blobs: HashSet<[u8; 32]> = HashSet::new();
-  for &raw in &needed {
-    let Ok(addr) = Address::from_slice(&raw) else {
-      continue;
-    };
-    let constant = env
-      .consts
-      .get(&addr)
-      .and_then(|l| l.value().get().ok())
-      .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
-    let Some(c) = constant else {
-      continue;
-    };
+    let (has_nat, has_str) = const_has_lits(&c);
+    for &imp in lit_implicit_roles(has_nat, has_str) {
+      if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+        && needed.insert(imp_raw)
+      {
+        queue.push(imp_raw);
+      }
+    }
     for r in &c.refs {
       if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
         blobs.insert(*r.as_bytes());
