@@ -754,7 +754,8 @@ def onlyAllocAsserts (asserts : NatMap _root_.Ixon.DefAsserts) : NatMap _root_.I
 /-- Enforce only `@[no_rc]` / `@[no_alloc]` assertions across every function of `ctx.cfg`
 (without checking `@[bounded_stack]` or duplicating `checkPreAnfAsserts`). -/
 def checkAllocOnly (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) : Except Err Unit :=
-  checkAllLoop ctx (onlyAllocAsserts asserts) none ctx.cfg.funList
+  checkAllLoop ctx (onlyAllocAsserts asserts) none
+    (semanticNoRcSet ctx.cfg (onlyAllocAsserts asserts)) ctx.cfg.funList
 
 /-- Whether a pre-ANF `Lam.Term` body is inherently `.trap` (under any leading lambdas/ticks). -/
 def lamBodyIsTrap : Lam.Term → Bool
@@ -1283,8 +1284,10 @@ theorem funcHasRc_eq_false_spec {cfg : Cfg.Program} {rcActions : Option (NatMap 
   cases hfn : P.funcs[g]? with
   | none => simp [hfn] at hlir
   | some fn =>
-    simp only [hfn, Bool.or_eq_false_iff, lirHasRc, lirHasRcCall, lirHasInlineRcStore] at hlir
-    obtain ⟨hgNot, hcallNot, hstoreNot⟩ := hlir
+    simp only [hfn, Bool.or_eq_false_iff] at hlir
+    obtain ⟨⟨hgNot, hlirRc⟩, -⟩ := hlir
+    simp only [Bool.or_eq_false_iff, lirHasRc, lirHasRcCall, lirHasInlineRcStore] at hlirRc
+    obtain ⟨hcallNot, hstoreNot⟩ := hlirRc
     refine ⟨fn, rfl, ?_, ?_, ?_⟩
     · intro hmem
       have : rcProcs.contains g = true := List.contains_iff_mem.2 hmem
@@ -1598,7 +1601,7 @@ theorem checkFunAsserts_noRc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.
   | some reach =>
     simp only [hreach, ha] at h
     cases hsyn : checkNoRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir f reach with
-    | true => exact Or.inl (checkNoRc_sound hsyn)
+    | true => exact Or.inl fun g hg => (checkNoRc_sound hsyn g hg).1
     | false =>
       simp only [hsyn, Bool.false_eq_true, ↓reduceIte] at h
       cases hown : ctx.rcOwn with
@@ -1635,7 +1638,7 @@ theorem checkFunAsserts_noAlloc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _roo
     simp only [hreach, ha] at h
     cases hna : checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach with
     | false => simp [hna] at h
-    | true => exact checkNoAlloc_sound hna
+    | true => exact fun g hg => ⟨(checkNoAlloc_sound hna g hg).1, (checkNoAlloc_sound hna g hg).2.1⟩
 
 /-- **Soundness of `checkInlineRoundCallees` for written contracts**: acceptance guarantees
 that no callee in `callees` triggers `writtenInlineForbidden` (neither cross-origin inlining
