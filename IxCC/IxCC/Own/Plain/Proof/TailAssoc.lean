@@ -4574,6 +4574,91 @@ theorem tailAssoc_sim (P : Program) (i : Nat × List Nat) :
         · rw [Sem.behaviour_of_ne_timeout hm2 htk] at hb2
           exact .inr ⟨e, Result.toBehaviour_injective hb2⟩
 
+/-! ## Call-level refinement and parameter preservation -/
+
+/-- Call-level behavioural refinement of one validated `applySpec` for every callee: the
+fresh worker slot is unbound in `Q`, so calls to it are stuck in the source. -/
+theorem applySpec_call_refines (Q : Program) (spec : Spec) (hok : specOk Q spec = true)
+    (f : FunId) (vs : List Val) :
+    Behaviour.Refines Eq (Sem.behaviour (fun k => Fir.run Q k f vs))
+      (Sem.behaviour (fun k => Fir.run (applySpec Q spec) k f vs)) := by
+  by_cases hfw : f = spec.worker
+  · obtain ⟨_, _, hnone, _⟩ := specOk_parts hok
+    subst hfw
+    have hst : (fun k => Fir.run Q k spec.worker vs) = fun _ => (.stuck : Result Val) := by
+      funext k
+      show evalCall Q k spec.worker vs = .stuck
+      simp only [evalCall, hnone]
+    rw [hst, Sem.behaviour_of_ne_timeout (ClockMono.const _) (k := 0) (by simp)]
+    exact .stuck
+  · exact applySpec_call_retained Q spec hok f hfw vs
+
+theorem stepOne_call_refines (Q : Program) (g f : FunId) (vs : List Val) :
+    Behaviour.Refines Eq (Sem.behaviour (fun k => Fir.run Q k f vs))
+      (Sem.behaviour (fun k => Fir.run (stepOne Q g) k f vs)) := by
+  unfold stepOne
+  cases findSpec Q g with
+  | none => exact Behaviour.Refines.refl (fun _ => rfl)
+  | some spec =>
+    dsimp only; split
+    · next hok => exact applySpec_call_refines Q spec hok f vs
+    · exact Behaviour.Refines.refl (fun _ => rfl)
+
+private theorem foldl_stepOne_call_refines (fs : List FunId) (f : FunId) (vs : List Val) :
+    ∀ Q : Program, Behaviour.Refines Eq (Sem.behaviour (fun k => Fir.run Q k f vs))
+      (Sem.behaviour (fun k => Fir.run (fs.foldl stepOne Q) k f vs)) := by
+  induction fs with
+  | nil => intro Q; exact Behaviour.Refines.refl (fun _ => rfl)
+  | cons g rest ih =>
+    intro Q
+    rw [List.foldl_cons]
+    exact ((stepOne_call_refines Q g f vs).trans (ih (stepOne Q g))).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+
+/-- Call-level behavioural refinement of `TailAssoc.run` for every callee and argument list. -/
+theorem run_call_refines (P : Program) (f : FunId) (vs : List Val) :
+    Behaviour.Refines Eq (Sem.behaviour (fun k => Fir.run P k f vs))
+      (Sem.behaviour (fun k => Fir.run (run P) k f vs)) :=
+  foldl_stepOne_call_refines (List.range P.size) f vs P
+
+theorem applySpec_fun_params (Q : Program) (spec : Spec) (hok : specOk Q spec = true)
+    {f : FunId} {fd : Fun} (hfd : Q.fun? f = some fd) :
+    ∃ fd', (applySpec Q spec).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  obtain ⟨_, _, hnone, _⟩ := specOk_parts hok
+  by_cases hfw : f = spec.worker
+  · subst hfw; rw [hnone] at hfd; cases hfd
+  · by_cases hfo : f = spec.orig
+    · subst hfo
+      exact ⟨makeWrapper spec fd, applySpec_fun?_orig hok hfd, rfl⟩
+    · exact ⟨fd, by rw [applySpec_fun?_other hfo hfw, hfd], rfl⟩
+
+theorem stepOne_fun_params (Q : Program) (g : FunId) {f : FunId} {fd : Fun}
+    (hfd : Q.fun? f = some fd) :
+    ∃ fd', (stepOne Q g).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  unfold stepOne
+  cases findSpec Q g with
+  | none => exact ⟨fd, hfd, rfl⟩
+  | some spec =>
+    dsimp only; split
+    · next hok => exact applySpec_fun_params Q spec hok hfd
+    · exact ⟨fd, hfd, rfl⟩
+
+private theorem foldl_stepOne_fun_params (fs : List FunId) :
+    ∀ (Q : Program) {f : FunId} {fd : Fun}, Q.fun? f = some fd →
+      ∃ fd', (fs.foldl stepOne Q).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  induction fs with
+  | nil => intro Q f fd h; exact ⟨fd, h, rfl⟩
+  | cons g rest ih =>
+    intro Q f fd h
+    rw [List.foldl_cons]
+    obtain ⟨fd1, h1, hp1⟩ := stepOne_fun_params Q g h
+    obtain ⟨fd2, h2, hp2⟩ := ih (stepOne Q g) h1
+    exact ⟨fd2, h2, hp2.trans hp1⟩
+
+theorem run_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length :=
+  foldl_stepOne_fun_params (List.range P.size) P hfd
+
 end IxCC.Own.Plain.TailAssoc
 
 

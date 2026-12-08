@@ -4340,6 +4340,34 @@ private theorem eval_forward_all (P : Program) :
 
 /-! ## Top-level `Sim`, `Retained`, and `Refines` -/
 
+/-- Call-level simulation for `LoopUnroll.run` on every callee. -/
+theorem run_call_sim (P : Program) (fid : FunId) (args : List Val) :
+    Sim Eq clockMap (fun k => Fir.run P k fid args) (fun k => Fir.run (run P) k fid args) := by
+  let P' := run P
+  show Sim Eq clockMap (fun k => Fir.run P k fid args) (fun k => Fir.run P' k fid args)
+  exact {
+    forward := fun k hk => by
+      rw [Fir.run_eq] at hk
+      rcases (eval_forward_all P k).1 fid args hk with ⟨k', hk'⟩
+      refine ⟨k', ?_⟩
+      dsimp only at hk'
+      rw [Fir.run_eq, Fir.run_eq, hk']
+      exact Result.Refines.refl (fun _ => rfl)
+    timeout := fun k' ht => by
+      have hm := (eval_backward_all P k').1 fid args
+      rw [Fir.run_eq] at ht
+      cases hE : Fir.run P' k' fid args with
+      | timeout => exact Or.inl rfl
+      | resource f => exact Or.inr ⟨f, rfl⟩
+      | ok v => rw [Fir.run_eq] at hE; simp only [P'] at hE; have := hm (by rw [hE]; simp); rw [ht, hE] at this; cases this
+      | trap => rw [Fir.run_eq] at hE; simp only [P'] at hE; have := hm (by rw [hE]; simp); rw [ht, hE] at this; cases this
+      | stuck => rw [Fir.run_eq] at hE; simp only [P'] at hE; have := hm (by rw [hE]; simp); rw [ht, hE] at this; cases this
+  }
+
+theorem run_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length :=
+  ⟨unrollFun P f fd, by rw [run_fun?, hfd]; rfl, by rw [unrollFun_params]⟩
+
 theorem run_sim (P : Program) (i : Nat × List Nat) :
     Sim Eq clockMap (firRun P i) (firRun (run P) i) := by
   let P' := run P

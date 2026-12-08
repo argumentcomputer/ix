@@ -3917,4 +3917,75 @@ theorem jpFoldProg_sim (P : Program) (i : Nat × List Nat) :
   exact (Sim.comp (Lang.mono (dropDeadCtorProg P3) i) s13 (dropDeadCtorProg_sim P3 i)).mono
     fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 
+/-! ## Call-level simulation and parameter preservation for `jpFoldProg` -/
+
+private theorem call_sim_of_eq {P Q : Program} {f : FunId} {vs : List Val}
+    (hcall : ∀ k, evalCall Q k f vs = evalCall P k f vs) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run Q k f vs) where
+  forward k _ := ⟨k, by
+    show Result.Refines Eq (evalCall P k f vs) (evalCall Q k f vs)
+    rw [hcall k]
+    exact Result.Refines.refl (fun _ => rfl)⟩
+  timeout k h := Or.inl (by
+    show evalCall Q k f vs = .timeout
+    rw [hcall k]; exact h)
+
+theorem jpFoldRound_call_sim (P : Program) (f : FunId) (vs : List Val) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (jpFoldRound P) k f vs) := by
+  unfold jpFoldRound
+  let P1 := hoistJpProg P
+  let P2 := foldCaseJpProg P1
+  have s1 : Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run P1 k f vs) :=
+    call_sim_of_eq fun k => (hoistJpProg_ind P k).2 f vs
+  have s2 : Sim Eq id (fun k => Fir.run P1 k f vs) (fun k => Fir.run P2 k f vs) :=
+    call_sim_of_eq fun k => (foldCaseJpProg_ind P1 k).2 f vs
+  have s12 : Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run P2 k f vs) :=
+    (Sim.comp (Fir.run_mono P2 f vs) s1 s2).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  exact (Sim.comp (Fir.run_mono (dropDeadCtorProg P2) f vs) s12
+    (dropDeadCtorProg_call_sim P2 f vs)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+
+/-- Call-level identity-clock simulation for `jpFoldProg` on every callee. -/
+theorem jpFoldProg_call_sim (P : Program) (f : FunId) (vs : List Val) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (jpFoldProg P) k f vs) := by
+  unfold jpFoldProg
+  let P1 := jpFoldRound P
+  let P2 := jpFoldRound P1
+  let P3 := unpackTopJpProg P2
+  have s12 : Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run P2 k f vs) :=
+    (Sim.comp (Fir.run_mono P2 f vs) (jpFoldRound_call_sim P f vs)
+      (jpFoldRound_call_sim P1 f vs)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s3 : Sim Eq id (fun k => Fir.run P2 k f vs) (fun k => Fir.run P3 k f vs) :=
+    call_sim_of_eq fun k => (unpackTopJpProg_ind P2 k).2 f vs
+  have s13 : Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run P3 k f vs) :=
+    (Sim.comp (Fir.run_mono P3 f vs) s12 s3).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  exact (Sim.comp (Fir.run_mono (dropDeadCtorProg P3) f vs) s13
+    (dropDeadCtorProg_call_sim P3 f vs)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+
+theorem jpFoldRound_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (jpFoldRound P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  have h1 : (hoistJpProg P).fun? f = some (hoistJpFun fd) := by
+    simp only [hoistJpProg, map_fun?, hfd, Option.map_some]
+  have h2 : (foldCaseJpProg (hoistJpProg P)).fun? f =
+      some (foldCaseJpFun (hoistJpProg P).known (hoistJpFun fd)) := by
+    rw [show (foldCaseJpProg (hoistJpProg P)).fun? f =
+      ((hoistJpProg P).fun? f).map (foldCaseJpFun (hoistJpProg P).known) from
+      map_fun? (foldCaseJpFun (hoistJpProg P).known) (hoistJpProg P) f, h1]
+    rfl
+  obtain ⟨fd', h3, hp⟩ := dropDeadCtorProg_fun_params _ h2
+  exact ⟨fd', h3, hp.trans rfl⟩
+
+theorem jpFoldProg_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (jpFoldProg P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  obtain ⟨fd1, h1, hp1⟩ := jpFoldRound_fun_params P hfd
+  obtain ⟨fd2, h2, hp2⟩ := jpFoldRound_fun_params (jpFoldRound P) h1
+  have h3 : (unpackTopJpProg (jpFoldRound (jpFoldRound P))).fun? f =
+      some (unpackTopJpFun (jpFoldRound (jpFoldRound P)).known fd2) := by
+    rw [show (unpackTopJpProg (jpFoldRound (jpFoldRound P))).fun? f =
+      ((jpFoldRound (jpFoldRound P)).fun? f).map (unpackTopJpFun (jpFoldRound (jpFoldRound P)).known)
+      from map_fun? (unpackTopJpFun (jpFoldRound (jpFoldRound P)).known)
+        (jpFoldRound (jpFoldRound P)) f, h2]
+    rfl
+  obtain ⟨fd4, h4, hp4⟩ := dropDeadCtorProg_fun_params _ h3
+  exact ⟨fd4, h4, hp4.trans (Eq.trans rfl (hp2.trans hp1))⟩
+
 end IxCC.Own.Plain.ProjHoist

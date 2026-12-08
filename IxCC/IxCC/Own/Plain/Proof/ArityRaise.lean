@@ -3028,7 +3028,7 @@ private theorem sim_id_trans_mono {c₁ c₂ c₃ : Nat → Result Val}
         · have heq : c₃ k = c₃ k₃ := h₃ (Nat.le_of_lt (Nat.gt_of_not_le hle)) (by rw [he3]; intro h; cases h)
           exact .inr ⟨e', heq.trans he3⟩
 
-private theorem applySpecs_call_sim {P : Program} {specs : List Spec}
+theorem applySpecs_call_sim {P : Program} {specs : List Spec}
     (hok : specsOk P specs = true) (f : FunId) (vs : List Val) :
     Sim Eq id (fun k => evalCall P k f vs) (fun k => evalCall (applySpecs P specs) k f vs) := by
   let Q₁ := addWorkers P specs
@@ -3045,7 +3045,7 @@ private theorem applySpecs_call_sim {P : Program} {specs : List Spec}
       timeout := fun k ht => (rewriteWrap_sim_core hok k).2.1 f vs ht }
   exact sim_id_trans_mono (Fir.evalCall_mono Q₃ f vs) h₁₂ h₂₃
 
-private theorem applySpecs_fun?_params_len {P : Program} {specs : List Spec}
+theorem applySpecs_fun?_params_len {P : Program} {specs : List Spec}
     (hok : specsOk P specs = true) {f : FunId} {fd : Fun} (hpf : P.fun? f = some fd) :
     ∃ fd', (applySpecs P specs).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
   let hsp := (specsOk_unpack hok).spec
@@ -3127,5 +3127,32 @@ theorem run_sim (P : Program) (i : Nat × List Nat) :
 theorem run_refines (P : Program) : Sem.Refines P (run P) :=
   Sem.Refines.of_sim (R := Lang.ObsEq) (fun _ _ h => h) fun i =>
     ⟨id, (run_sim P i).mono fun _ _ h => by subst h; rfl⟩
+
+theorem step_call_sim (P : Program) (f : FunId) (vs : List Val) :
+    Sim Eq id (fun k => evalCall P k f vs) (fun k => evalCall (step P) k f vs) := by
+  unfold step; dsimp only
+  split
+  · rename_i hok; exact applySpecs_call_sim hok f vs
+  · exact { forward := fun k _ => ⟨k, Result.Refines.refl (fun _ => rfl)⟩
+            timeout := fun _ ht => .inl ht }
+
+/-- Call-level identity-clock simulation for `ArityRaise.run` on every callee. -/
+theorem run_call_sim (P : Program) (f : FunId) (vs : List Val) :
+    Sim Eq id (fun k => evalCall P k f vs) (fun k => evalCall (run P) k f vs) :=
+  sim_id_trans_mono (Fir.evalCall_mono (run P) f vs) (step_call_sim P f vs)
+    (step_call_sim (step P) f vs)
+
+theorem step_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (step P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  unfold step; dsimp only
+  split
+  · rename_i hok; exact applySpecs_fun?_params_len hok hfd
+  · exact ⟨fd, hfd, rfl⟩
+
+theorem run_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  obtain ⟨fd1, h1, hp1⟩ := step_fun_params P hfd
+  obtain ⟨fd2, h2, hp2⟩ := step_fun_params (step P) h1
+  exact ⟨fd2, h2, hp2.trans hp1⟩
 
 end IxCC.Own.Plain.ArityRaise

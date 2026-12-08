@@ -2669,15 +2669,16 @@ theorem inlineRoundWith_call_sim {P : Program} {hot : Src.NatSet} {fenv : Inline
     Sim Eq roundClock (fun k => Fir.run P k fid args)
       (fun k => Fir.run (inlineRoundWith hot fenv P) k fid args) where
   forward k hk := by
-    have hm : Agrees (Fir.evalCall (inlineRoundWith hot fenv P) k fid args)
-        (Fir.evalCall P k fid args) := (eval_all hValid true k).1 fid args
     rw [Fir.run_eq] at hk
-    refine ⟨k, ?_⟩
-    rw [Fir.run_eq, Fir.run_eq, hm hk]
+    rcases (eval_forward_all (hot := hot) hValid k).1 fid args hk with ⟨k', hk'⟩
+    refine ⟨k', ?_⟩
+    dsimp only at hk'
+    rw [Fir.run_eq, Fir.run_eq, hk']
     exact Result.Refines.refl (fun _ => rfl)
   timeout k' ht := by
     have hm : Agrees (Fir.evalCall P (roundClock k') fid args)
-        (Fir.evalCall (inlineRoundWith hot fenv P) k' fid args) := (eval_all hValid false k').1 fid args
+        (Fir.evalCall (inlineRoundWith hot fenv P) k' fid args) :=
+      (eval_backward_all hValid k').1 fid args
     rw [Fir.run_eq] at ht
     cases hE : Fir.run (inlineRoundWith hot fenv P) k' fid args with
     | timeout => exact Or.inl rfl
@@ -2788,13 +2789,13 @@ theorem run_export_call_sim (P : Program) {f : FunId} (hf : f ∈ P.exports) (ar
     have h1 : (fun k => Fir.run P1p k f args) = (fun k => Fir.run P1 k f args) :=
       funext fun k => run_call_pruneWith _ P1 hf1 args k
     rw [← h0, h1]
-    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid P0 _ _) f args
+    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid P0 _ _ _) f args
   have s2 : Sim Eq roundClock (fun k => Fir.run P1p k f args)
       (fun k => Fir.run (pruneUnreachable P2) k f args) := by
     have h2 : (fun k => Fir.run (pruneUnreachable P2) k f args) = (fun k => Fir.run P2 k f args) :=
       funext fun k => run_call_pruneWith _ P2 hf2 args k
     rw [h2]
-    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid P1p _ _) f args
+    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid P1p _ _ _) f args
   exact (Sim.comp (Fir.run_mono (pruneUnreachable P2) f args) s1 s2).mono
     fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 

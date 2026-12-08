@@ -189,4 +189,262 @@ theorem run_refines (P : Fir.Program) : Sem.Refines P (run P) :=
   Sem.Refines.of_sim (R := Lang.ObsEq) (fun _ _ h => h) fun i =>
     ⟨clockMap P i, (run_sim P i).mono fun _ _ h => by rw [h]; rfl⟩
 
+/-! ## Call-level simulation for exported functions -/
+
+open Classical in
+/-- The first clock (chosen classically) at which `c` stops timing out, or the identity when
+`c` times out at every clock. -/
+noncomputable def refClock {α : Type} (c : Nat → Sem.Result α) (k : Nat) : Nat :=
+  if h : ∃ k₁, c k₁ ≠ .timeout then Classical.choose h else k
+
+private theorem exists_ne_timeout_of_behaviour {α : Type} {c : Nat → Sem.Result α}
+    {b : Sem.Behaviour α} (hb : Sem.behaviour c = b) (hnd : b ≠ .diverges) :
+    ∃ k, c k ≠ .timeout :=
+  Classical.byContradiction fun h => by
+    have hdiv : ∀ k, c k = .timeout := fun k =>
+      Classical.byContradiction fun hk => h ⟨k, hk⟩
+    rw [Sem.behaviour_of_forall_timeout hdiv] at hb
+    exact hnd hb.symm
+
+private theorem result_refines_of_toBehaviour {α : Type} {r₁ r₂ : Sem.Result α}
+    (h₂ : r₂ ≠ .timeout) (h : Sem.Behaviour.Refines Eq r₁.toBehaviour r₂.toBehaviour) :
+    Sem.Result.Refines Eq r₁ r₂ := by
+  cases r₂ with
+  | timeout => exact absurd rfl h₂
+  | resource e => exact .resource e
+  | ok w =>
+    cases r₁ with
+    | stuck => exact .stuck
+    | ok v =>
+      simp only [Sem.Result.toBehaviour_ok] at h
+      cases h with
+      | terminates hr => exact .ok hr
+    | timeout => simp only [Sem.Result.toBehaviour_ok, Sem.Result.toBehaviour_timeout] at h; cases h
+    | trap => simp only [Sem.Result.toBehaviour_ok, Sem.Result.toBehaviour_trap] at h; cases h
+    | resource e =>
+      simp only [Sem.Result.toBehaviour_ok, Sem.Result.toBehaviour_resource] at h; cases h
+  | trap =>
+    cases r₁ with
+    | stuck => exact .stuck
+    | trap => exact .trap
+    | ok v => simp only [Sem.Result.toBehaviour_ok, Sem.Result.toBehaviour_trap] at h; cases h
+    | timeout => simp only [Sem.Result.toBehaviour_timeout, Sem.Result.toBehaviour_trap] at h; cases h
+    | resource e =>
+      simp only [Sem.Result.toBehaviour_trap, Sem.Result.toBehaviour_resource] at h; cases h
+  | stuck =>
+    cases r₁ with
+    | stuck => exact .stuck
+    | ok v => simp only [Sem.Result.toBehaviour_ok, Sem.Result.toBehaviour_stuck] at h; cases h
+    | timeout => simp only [Sem.Result.toBehaviour_timeout, Sem.Result.toBehaviour_stuck] at h; cases h
+    | trap => simp only [Sem.Result.toBehaviour_trap, Sem.Result.toBehaviour_stuck] at h; cases h
+    | resource e =>
+      simp only [Sem.Result.toBehaviour_stuck, Sem.Result.toBehaviour_resource] at h; cases h
+
+/-- A behavioural `Eq` refinement between clock-monotone semantics yields a clocked
+simulation with clock map `refClock c₁`. -/
+theorem sim_of_behaviour_refines {α : Type} {c₁ c₂ : Nat → Sem.Result α}
+    (hm1 : Sem.ClockMono c₁) (hm2 : Sem.ClockMono c₂)
+    (hret : Sem.Behaviour.Refines Eq (Sem.behaviour c₁) (Sem.behaviour c₂)) :
+    Sim Eq (refClock c₁) c₁ c₂ where
+  forward k hk := by
+    rw [Sem.behaviour_of_ne_timeout hm1 hk] at hret
+    by_cases hs : c₁ k = .stuck
+    · rw [hs]; exact ⟨0, .stuck⟩
+    · obtain ⟨k₂, hk₂⟩ := exists_ne_timeout_of_behaviour (c := c₂) rfl (by
+        intro hd
+        rw [hd] at hret
+        cases hc : c₁ k with
+        | timeout => exact hk hc
+        | stuck => exact hs hc
+        | ok v => rw [hc, Sem.Result.toBehaviour_ok] at hret; cases hret
+        | trap => rw [hc, Sem.Result.toBehaviour_trap] at hret; cases hret
+        | resource e => rw [hc, Sem.Result.toBehaviour_resource] at hret; cases hret)
+      rw [Sem.behaviour_of_ne_timeout hm2 hk₂] at hret
+      exact ⟨k₂, result_refines_of_toBehaviour hk₂ hret⟩
+  timeout k hk := by
+    unfold refClock at hk
+    split at hk
+    · next hex => exact absurd hk (Classical.choose_spec hex)
+    · next hnex =>
+      have hdiv1 : ∀ k₁, c₁ k₁ = .timeout := fun k₁ =>
+        Classical.byContradiction fun hk1 => hnex ⟨k₁, hk1⟩
+      rw [Sem.behaviour_of_forall_timeout hdiv1] at hret
+      generalize hb2 : Sem.behaviour c₂ = b2 at hret
+      cases hret with
+      | diverges => exact .inl ((Sem.behaviour_eq_diverges_iff hm2).mp hb2 k)
+      | resource e =>
+        by_cases htk : c₂ k = .timeout
+        · exact .inl htk
+        · rw [Sem.behaviour_of_ne_timeout hm2 htk] at hb2
+          exact .inr ⟨e, Sem.Result.toBehaviour_injective hb2⟩
+
+/-- Behavioural refinement of the call `f vs` from `P` to `Q`. -/
+abbrev CallRefines (P Q : Fir.Program) (f : Fir.FunId) (vs : List Fir.Val) : Prop :=
+  Sem.Behaviour.Refines Eq (Sem.behaviour fun k => Fir.run P k f vs)
+    (Sem.behaviour fun k => Fir.run Q k f vs)
+
+private theorem CallRefines.trans' {P Q R : Fir.Program} {f : Fir.FunId} {vs : List Fir.Val}
+    (h₁ : CallRefines P Q f vs) (h₂ : CallRefines Q R f vs) : CallRefines P R f vs :=
+  (Sem.Behaviour.Refines.trans h₁ h₂).mono fun _ _ ⟨_, a, b⟩ => a.trans b
+
+private theorem callRefines_of_sim {P Q : Fir.Program} {f : Fir.FunId} {vs : List Fir.Val}
+    {c : Nat → Nat}
+    (h : Sim Eq c (fun k => Fir.run P k f vs) (fun k => Fir.run Q k f vs)) :
+    CallRefines P Q f vs :=
+  h.refines (Fir.run_mono P f vs) (Fir.run_mono Q f vs)
+
+theorem run_plainLowerFir (F : Fir.Program) (k : Nat) (f : Fir.FunId) (vs : List Fir.Val) :
+    Fir.run (plainLowerFir F) k f vs = Fir.run F k f vs := by
+  cases h : programDomain F with
+  | true => rw [plainLowerFir_eq_self h]
+  | false =>
+    rw [plainLowerFir_eq_norm h]
+    exact firRun_normalizeProgramContracts F k f vs
+
+theorem plainLowerFir_fun_params (F : Fir.Program) {f : Fir.FunId} {fd : Fir.Fun}
+    (hfd : F.fun? f = some fd) :
+    ∃ fd', (plainLowerFir F).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  cases h : programDomain F with
+  | true => rw [plainLowerFir_eq_self h]; exact ⟨fd, hfd, rfl⟩
+  | false =>
+    rw [plainLowerFir_eq_norm h]
+    exact ⟨normalizeFunContracts fd, by rw [normalizeProgramContracts_fun?, hfd]; rfl, rfl⟩
+
+theorem run_export_fun_params (P : Fir.Program) {f : Fir.FunId} {fd : Fir.Fun}
+    (hf : f ∈ P.exports) (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  let P1 := Sink.run P
+  let P2 := CafHoist.run P1
+  let P2t := TailAssoc.run P2
+  let P3 := UnboxProd.run P2t
+  let P3a := ArityRaise.run P3
+  let P3i := SmallInline.run P3a
+  let P3u := UnboxReturn.run P3i
+  let P4 := SpecInline.run P3u
+  let P4p := ProjHoist.run P4
+  let P4s := Sink.run P4p
+  let P4u := LoopUnroll.run P4s
+  let P4f := ArrLitFuse.run P4u
+  let P5 := NatDemand.run P4f
+  let P5a := PreLoopAlias.run P5
+  let P6 := AlphaRename.run P5a
+  have hf1 : f ∈ P1.exports := by simpa [P1, Sink.run_exports] using hf
+  have hf3a : f ∈ P3a.exports := by
+    simpa [P3a, P3, P2t, P2, P1, ArityRaise.run_exports, UnboxProd.run_exports,
+      TailAssoc.run_exports, CafHoist.run_exports, Sink.run_exports] using hf
+  have h1 : P1.fun? f = some (Sink.sinkFun fd) := by rw [Sink.run_fun?, hfd]; rfl
+  have hp1 : (Sink.sinkFun fd).params.length = fd.params.length := rfl
+  obtain ⟨fd2, h2, hp2⟩ := CafHoist.run_export_fun_params P1 hf1 h1
+  obtain ⟨fd2t, h2t, hp2t⟩ := TailAssoc.run_fun_params P2 h2
+  obtain ⟨fd3, h3, hp3⟩ := UnboxProd.run_fun_params P2t h2t
+  obtain ⟨fd3a, h3a, hp3a⟩ := ArityRaise.run_fun_params P3 h3
+  obtain ⟨fd3i, h3i, hp3i⟩ := SmallInline.run_export_fun_params P3a hf3a h3a
+  obtain ⟨fd3u, h3u, hp3u⟩ := UnboxReturn.run_fun_params P3i h3i
+  obtain ⟨fd4, h4, hp4⟩ := SpecInline.run_fun_params P3u h3u
+  obtain ⟨fd4p, h4p, hp4p⟩ := ProjHoist.run_fun_params P4 h4
+  have h4s : P4s.fun? f = some (Sink.sinkFun fd4p) := by rw [Sink.run_fun?, h4p]; rfl
+  have hp4s : (Sink.sinkFun fd4p).params.length = fd4p.params.length := rfl
+  obtain ⟨fd4u, h4u, hp4u⟩ := LoopUnroll.run_fun_params P4s h4s
+  obtain ⟨fd4f, h4f, hp4f⟩ :
+      ∃ fd', P4f.fun? f = some fd' ∧ fd'.params.length = fd4u.params.length := by
+    show ∃ fd', (ArrLitFuse.run P4u).fun? f = some fd' ∧ _
+    cases hlc : Fir.listCtors P4u.ctors P4u.known with
+    | none =>
+      refine ⟨fd4u, ?_, rfl⟩
+      unfold ArrLitFuse.run; rw [hlc]; exact h4u
+    | some p =>
+      exact ⟨ArrLitFuse.fuseFun p.1 p.2 fd4u,
+        by rw [ArrLitFuse.run_fun?_of_some hlc, h4u]; rfl, rfl⟩
+  have h5 : P5.fun? f = some (NatDemand.transformFun fd4f) := by
+    rw [NatDemand.run_fun?, h4f]; rfl
+  have hp5 : (NatDemand.transformFun fd4f).params.length = fd4f.params.length := rfl
+  have h5p : (PreLoopAlias.promoteJoinCaps P5).fun? f =
+      some (PreLoopAlias.promoteFun (PreLoopAlias.programAllMutMasks P5) f
+        (NatDemand.transformFun fd4f)) := by
+    rw [PreLoopAlias.promoteJoinCaps_fun?, h5]; rfl
+  have h5a : P5a.fun? f = some (PreLoopAlias.rewriteFun
+      (PreLoopAlias.programMutMasks (PreLoopAlias.promoteJoinCaps P5)) f
+      (PreLoopAlias.promoteFun (PreLoopAlias.programAllMutMasks P5) f
+        (NatDemand.transformFun fd4f))) := by
+    show (PreLoopAlias.wrapAliases (PreLoopAlias.promoteJoinCaps P5)).fun? f = _
+    rw [PreLoopAlias.wrapAliases_fun?, h5p]; rfl
+  have hp5a : (PreLoopAlias.rewriteFun
+      (PreLoopAlias.programMutMasks (PreLoopAlias.promoteJoinCaps P5)) f
+      (PreLoopAlias.promoteFun (PreLoopAlias.programAllMutMasks P5) f
+        (NatDemand.transformFun fd4f))).params.length =
+      (NatDemand.transformFun fd4f).params.length := rfl
+  obtain ⟨fd6, h6, hp6⟩ := AlphaRename.run_fun_params P5a h5a
+  obtain ⟨fd7, h7, hp7⟩ := plainLowerFir_fun_params P6 h6
+  exact ⟨fd7, h7, by omega⟩
+
+/-- Call-level behavioural refinement of `FirOpt.run` for an exported function `f` called on
+arguments whose constructors carry `P`'s canonical constructor info. -/
+theorem run_export_call_refines (P : Fir.Program) (f : Fir.FunId) (hf : f ∈ P.exports)
+    (vs : List Fir.Val) (hvs : ∀ v ∈ vs, ProjHoist.ValCanonical P v) :
+    CallRefines P (run P) f vs := by
+  let P1 := Sink.run P
+  let P2 := CafHoist.run P1
+  let P2t := TailAssoc.run P2
+  let P3 := UnboxProd.run P2t
+  let P3a := ArityRaise.run P3
+  let P3i := SmallInline.run P3a
+  let P3u := UnboxReturn.run P3i
+  let P4 := SpecInline.run P3u
+  let P4p := ProjHoist.run P4
+  let P4s := Sink.run P4p
+  let P4u := LoopUnroll.run P4s
+  let P4f := ArrLitFuse.run P4u
+  let P5 := NatDemand.run P4f
+  let P5a := PreLoopAlias.run P5
+  let P6 := AlphaRename.run P5a
+  have hf1 : f ∈ P1.exports := by simpa [P1, Sink.run_exports] using hf
+  have hf3a : f ∈ P3a.exports := by
+    simpa [P3a, P3, P2t, P2, P1, ArityRaise.run_exports, UnboxProd.run_exports,
+      TailAssoc.run_exports, CafHoist.run_exports, Sink.run_exports] using hf
+  have hc4 : P4.ctors = P.ctors := by
+    simp only [P4, P3u, P3i, P3a, P3, P2t, P2, P1, SpecInline.run_ctors, UnboxReturn.run_ctors,
+      SmallInline.run_ctors, ArityRaise.run_ctors, UnboxProd.run_ctors, TailAssoc.run_ctors,
+      CafHoist.run_ctors, Sink.run_ctors]
+  have hvs4 : ∀ v ∈ vs, ProjHoist.ValCanonical P4 v := fun v hv => (hvs v hv).of_ctors hc4
+  have r1 : CallRefines P P1 f vs := callRefines_of_sim (Sink.run_call_sim P f vs)
+  have r2 : CallRefines P1 P2 f vs := callRefines_of_sim (CafHoist.run_export_call_sim P1 f hf1 vs)
+  have r3 : CallRefines P2 P2t f vs := TailAssoc.run_call_refines P2 f vs
+  have hf2t : f ∈ P2t.exports := by
+    simpa [P2t, P2, P1, TailAssoc.run_exports, CafHoist.run_exports, Sink.run_exports] using hf
+  have r4 : CallRefines P2t P3 f vs :=
+    callRefines_of_sim (UnboxProd.run_export_call_sim P2t f hf2t vs)
+  have r5 : CallRefines P3 P3a f vs := callRefines_of_sim (ArityRaise.run_call_sim P3 f vs)
+  have r6 : CallRefines P3a P3i f vs :=
+    callRefines_of_sim (SmallInline.run_export_call_sim P3a hf3a vs)
+  have r7 : CallRefines P3i P3u f vs := callRefines_of_sim (UnboxReturn.run_call_sim P3i f vs)
+  have r8 : CallRefines P3u P4 f vs := callRefines_of_sim (SpecInline.run_call_sim P3u f vs)
+  have r9 : CallRefines P4 P4p f vs := callRefines_of_sim (ProjHoist.run_call_sim P4 f vs hvs4)
+  have r10 : CallRefines P4p P4s f vs := callRefines_of_sim (Sink.run_call_sim P4p f vs)
+  have r11 : CallRefines P4s P4u f vs := callRefines_of_sim (LoopUnroll.run_call_sim P4s f vs)
+  have r12 : CallRefines P4u P4f f vs := callRefines_of_sim (ArrLitFuse.run_call_sim P4u f vs)
+  have r13 : CallRefines P4f P5 f vs := callRefines_of_sim (NatDemand.run_call_sim P4f f vs)
+  have r14 : CallRefines P5 P5a f vs := callRefines_of_sim (PreLoopAlias.run_call_sim P5 f vs)
+  have r15 : CallRefines P5a P6 f vs := callRefines_of_sim (AlphaRename.run_call_sim P5a f vs)
+  have r16 : CallRefines P6 (plainLowerFir P6) f vs := by
+    have heq : (fun k => Fir.run (plainLowerFir P6) k f vs) = fun k => Fir.run P6 k f vs :=
+      funext fun k => run_plainLowerFir P6 k f vs
+    unfold CallRefines
+    rw [heq]
+    exact Sem.Behaviour.Refines.refl (fun _ => rfl)
+  exact r1.trans' r2 |>.trans' r3 |>.trans' r4 |>.trans' r5 |>.trans' r6 |>.trans' r7
+    |>.trans' r8 |>.trans' r9 |>.trans' r10 |>.trans' r11 |>.trans' r12 |>.trans' r13
+    |>.trans' r14 |>.trans' r15 |>.trans' r16
+
+/-- Clock map for `run_export_call_sim`, specific to the call `f vs` in `P`. -/
+noncomputable def callClockMap (P : Fir.Program) (f : Fir.FunId) (vs : List Fir.Val) : Nat → Nat :=
+  refClock (fun k => Fir.run P k f vs)
+
+/-- Call-level clocked simulation of `FirOpt.run` for an exported function `f` called on
+arguments whose constructors carry `P`'s canonical constructor info. -/
+theorem run_export_call_sim (P : Fir.Program) (f : Fir.FunId) (hf : f ∈ P.exports) (vs : List Fir.Val)
+    (hvs : ∀ v ∈ vs, ProjHoist.ValCanonical P v) :
+    Sim Eq (callClockMap P f vs) (fun k => Fir.run P k f vs) (fun k => Fir.run (run P) k f vs) :=
+  sim_of_behaviour_refines (Fir.run_mono P f vs) (Fir.run_mono (run P) f vs)
+    (run_export_call_refines P f hf vs hvs)
+
 end IxCC.Own.Plain.FirOpt

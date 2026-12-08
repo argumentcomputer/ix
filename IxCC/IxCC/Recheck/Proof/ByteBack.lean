@@ -242,7 +242,7 @@ theorem callBytes_sim_fir {cfg : Config} {P : Src.Program} {c : Cert} {a : Artif
     (hConsOk : CtorOk (Rt.Lower.tables a.cfg) consInfo) (hConsTag : consInfo.tag = 1)
     (hConsAr : consInfo.arity = 2) (hConsFl : consInfo.fieldless = false)
     (bs : List UInt8) :
-    Sim Eq (fun k => (a.blocks + 1) * (k + 1) + 1)
+    Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1) + 1)
       (fun k => (Fir.run a.fir k fn [firByteList nilInfo consInfo bs]).bind fun fv =>
         Sem.viewResult a.front.view 0 (Fir.obsV fv))
       (fun k => callBytes (a.linkedAt D s) (rootOf a 0 fn sym) bs k) := by
@@ -360,7 +360,7 @@ theorem callBytes_sim_fir {cfg : Config} {P : Src.Program} {c : Cert} {a : Artif
       | none => exact ClockMono.const _
       | some p' =>
         exact ClockMono.bind (rootCallWords_mono _ _ _ _) fun _ => ClockMono.const _
-    have hSimBack : Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    have hSimBack : Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1))
         (fun k => (Lir.eval { a.lowered.program with main := a.lowered.init } k [D.size, D.budget]
           D.lirMem D.ctx).bind fun _ =>
             (Lir.eval { a.lowered.program with main := fn } k [w] mem'' D.ctx).map fun r' =>

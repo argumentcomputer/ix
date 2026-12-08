@@ -2637,7 +2637,7 @@ private theorem dropDeadCtorProg_ind (P : Program) :
       eval_dropDeadCtor_step P (k0 + 1) hC (fun k' hk => by cases hk; exact ih.2)
         (c.size + jweight J₁) c ρ J₁ J₂ (Nat.le_refl _) hJ⟩
 
-private theorem dropDeadCtorProg_call_sim (P : Program) (f : FunId) (vs : List Val) :
+theorem dropDeadCtorProg_call_sim (P : Program) (f : FunId) (vs : List Val) :
     Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (dropDeadCtorProg P) k f vs) where
   forward k _ := ⟨k, (dropDeadCtorProg_ind P k).1 f vs⟩
   timeout k h := by
@@ -2722,6 +2722,22 @@ theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
     (Sim.comp (Fir.run_mono (run P) f args) s13 (dropDeadCtorProg_call_sim P3 f args)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
   exact s
+
+theorem dropDeadCtorProg_fun_params (P : Program) {f : FunId} {fd : Fun}
+    (hfd : P.fun? f = some fd) :
+    ∃ fd', (dropDeadCtorProg P).fun? f = some fd' ∧ fd'.params.length = fd.params.length :=
+  ⟨dropDeadCtorFun fd, by rw [dropDeadCtorProg_fun?, hfd]; rfl, rfl⟩
+
+theorem run_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  have h1 := unpackJpStep_fun? P f
+  rw [hfd] at h1
+  have h2 := unpackJpStep_fun? (unpackJpStep P) f
+  rw [h1] at h2
+  have h3 := unpackJpStep_fun? (unpackJpStep (unpackJpStep P)) f
+  rw [h2] at h3
+  obtain ⟨fd', h4, hp⟩ := dropDeadCtorProg_fun_params _ h3
+  exact ⟨fd', h4, hp.trans rfl⟩
 
 theorem run_retained (P : Program) (i : Nat × List Nat) :
     Sem.Behaviour.Refines Eq (Lang.behaviour P i) (Lang.behaviour (run P) i) :=

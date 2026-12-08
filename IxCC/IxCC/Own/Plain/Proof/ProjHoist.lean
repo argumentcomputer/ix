@@ -163,7 +163,8 @@ private theorem ctorInfo?_key {P : Program} {k : Key.CtorKey} {ci : CtorInfo}
   | none => simp [hf] at h
   | some r => simp only [hf, Option.map_some, Option.some.injEq] at h; rw [← h]
 
-private inductive ValCanonical (P : Program) : Val → Prop
+/-- Values whose constructors carry `P`'s canonical `CtorInfo` (or are arrays) at the declared arity. -/
+inductive ValCanonical (P : Program) : Val → Prop
   | lit (l : Lam.Lit) : ValCanonical P (.lit l)
   | erased : ValCanonical P .erased
   | ctor {c : CtorInfo} {fs : List Val} :
@@ -2323,5 +2324,60 @@ theorem run_retained (P : Program) (i : Nat × List Nat) :
 theorem run_refines (P : Program) : Sem.Refines P (run P) :=
   Sem.Refines.of_sim (R := Lang.ObsEq) (fun _ _ h => h) fun i =>
     ⟨id, (run_sim P i).mono fun _ _ h => by rw [h]; rfl⟩
+
+/-! ## Call-level simulation and parameter preservation -/
+
+/-- `ValCanonical` depends on the program only through its constructor table. -/
+theorem ValCanonical.of_ctors {P Q : Program} (h : Q.ctors = P.ctors) {v : Val}
+    (hv : ValCanonical P v) : ValCanonical Q v := by
+  induction hv with
+  | lit l => exact .lit l
+  | erased => exact .erased
+  | @ctor c fs hlen hkey _ ih =>
+    refine .ctor hlen ?_ ih
+    rcases hkey with hk | hk
+    · exact .inl hk
+    · right; unfold Program.ctorInfo? at hk ⊢; rw [h]; exact hk
+
+/-- Call-level identity-clock simulation for `projHoistProg` on canonical arguments. -/
+theorem projHoistProg_call_sim (P : Program) (f : FunId) (vs : List Val)
+    (hvs : ∀ v ∈ vs, ValCanonical P v) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (projHoistProg P) k f vs) := by
+  by_cases hcan : allCtorsCanonical P = true
+  · exact {
+      forward := fun k _ => ⟨k, by
+        show Result.Refines Eq (evalCall P k f vs) (evalCall (projHoistProg P) k f vs)
+        rw [(projHoistProg_ind P hcan k).2 f vs hvs]
+        exact Result.Refines.refl (fun _ => rfl)⟩
+      timeout := fun k h => Or.inl (by
+        show evalCall (projHoistProg P) k f vs = .timeout
+        rw [(projHoistProg_ind P hcan k).2 f vs hvs]; exact h) }
+  · have hEq : projHoistProg P = P := by unfold projHoistProg; simp [hcan]
+    rw [hEq]
+    exact Sim.refl (fun _ => rfl) _
+
+/-- Call-level identity-clock simulation for `ProjHoist.run` on canonical arguments. -/
+theorem run_call_sim (P : Program) (f : FunId) (vs : List Val)
+    (hvs : ∀ v ∈ vs, ValCanonical P v) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (run P) k f vs) := by
+  unfold run
+  let P1 := jpFoldProg P
+  have hvs1 : ∀ v ∈ vs, ValCanonical P1 v := fun v hv =>
+    (hvs v hv).of_ctors (jpFoldProg_ctors P)
+  exact (Sim.comp (Fir.run_mono (projHoistProg P1) f vs) (jpFoldProg_call_sim P f vs)
+    (projHoistProg_call_sim P1 f vs hvs1)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+
+theorem projHoistProg_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (projHoistProg P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  by_cases hcan : allCtorsCanonical P = true
+  · exact ⟨projHoistFun P fd, by rw [projHoistProg_fun? hcan, hfd]; rfl, rfl⟩
+  · have hEq : projHoistProg P = P := by unfold projHoistProg; simp [hcan]
+    exact ⟨fd, by rw [hEq]; exact hfd, rfl⟩
+
+theorem run_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  obtain ⟨fd1, h1, hp1⟩ := jpFoldProg_fun_params P hfd
+  obtain ⟨fd2, h2, hp2⟩ := projHoistProg_fun_params (jpFoldProg P) h1
+  exact ⟨fd2, h2, hp2.trans hp1⟩
 
 end IxCC.Own.Plain.ProjHoist

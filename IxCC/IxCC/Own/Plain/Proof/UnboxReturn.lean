@@ -3852,4 +3852,32 @@ theorem unboxReturn_sound (P : Program) : Sem.Refines P (run P) :=
   Sem.Refines.of_sim (R := Lang.ObsEq) (fun _ _ h => h) fun i =>
     ⟨clockMap, (run_sim P i).mono fun _ _ h => by rw [h]; rfl⟩
 
+theorem unboxReturnWith_call_sim {P : Program} {renv : RetEnv}
+    (hValid : ValidRetEnv P renv) (fid : FunId) (args : List Val) :
+    Sim Eq roundClock (fun k => Fir.run P k fid args)
+      (fun k => Fir.run (unboxReturnWith renv P) k fid args) where
+  forward k hk := by
+    rw [Fir.run_eq] at hk
+    obtain ⟨k', hk'⟩ := eval_fwd_all hValid k k (Nat.le_refl _) fid args hk
+    refine ⟨k', ?_⟩
+    rw [Fir.run_eq, Fir.run_eq]
+    exact hk'
+  timeout k' ht := by
+    rw [Fir.run_eq] at ht
+    have hbr := eval_bwd_all hValid k' k' (Nat.le_refl _) (roundClock k')
+      (by unfold roundClock; omega) fid args
+    rw [ht] at hbr
+    rw [Fir.run_eq]
+    exact Or.inl (hbr.timeout_of rfl)
+
+/-- Call-level simulation for `UnboxReturn.run` on every callee. -/
+theorem run_call_sim (P : Program) (f : FunId) (vs : List Val) :
+    Sim Eq clockMap (fun k => Fir.run P k f vs) (fun k => Fir.run (run P) k f vs) :=
+  unboxReturnWith_call_sim (buildRetEnv_valid P) f vs
+
+theorem run_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  obtain ⟨bud, h⟩ := unboxReturnWith_fun?_some (buildRetEnv P) P hfd
+  exact ⟨_, h, by rw [expandFun_params]⟩
+
 end IxCC.Own.Plain.UnboxReturn
