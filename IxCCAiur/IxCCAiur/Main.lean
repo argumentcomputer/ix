@@ -155,10 +155,12 @@ def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlot
   | _ => none
 
 /-- Record a named CLI option preset (resolved order-independently in `finalizeOptions`):
-- `ixvm`: certified by default (`--params-entry`, default `--fuel-erase-min 2^61`, unfused,
-  `constFold=false`, `certifiedWordPrimsOnly=true`, passthrough `IxVM::verify_claim` alias).
-  Combine with `--uncertified` (before or after `--preset ixvm`) to select the legacy uncertified
-  IxVM benchmark preset (`--inline-fuse --const-fold --assert-ok`, stamped `certified_build: false`). -/
+- `ixvm`: certified by default (`--params-entry`, default `--fuel-erase-min 2^61`, certified
+  `--inline-fuse`, certified `--const-fold`, default `--row-cap 2^37` when fused,
+  `--auto-group --auto-group-policy balanced`, `certifiedWordPrimsOnly=true`, passthrough
+  `IxVM::verify_claim` alias). Combine with `--uncertified` (before or after `--preset ixvm`) to
+  select the legacy uncertified IxVM benchmark preset (`--inline-fuse --const-fold --assert-ok`,
+  stamped `certified_build: false`). -/
 def applyPreset (name : String) (o : Options) : Except String Options :=
   match name with
   | "ixvm" => .ok { o with preset? := some "ixvm" }
@@ -174,13 +176,15 @@ def parseNats (s : String) : Except String (List Nat) :=
 - Default (`certifiedBuild = true`, `!uncertified`):
   - `--preset ixvm` or explicit `--certified-build` (without `--no-params-entry`) selects the
     certified `--params-entry` IxVM cutover pipeline (`--preset ixvm` defaults `fuelEraseMin` to
-    `2^61`, while explicit `--certified-build` without `--preset ixvm` defaults to `2^55`;
+    `2^61`, enables certified `--const-fold` and `--inline-fuse` with default `--row-cap 2^37`,
+    while explicit `--certified-build` without `--preset ixvm` defaults to unfused `2^55`;
     policy requires `fuelEraseMin >= 2^55`; `certifiedWordPrimsOnly`,
     `IxVM::verify_claim` + `Blake3` + `WitnessIO`).
   - General invocations (`--no-params-entry`, or bare `ixcc-aiur foo.ixe ...`) select the general
     certified gate (`paramsEntry := false`, `requireShapeCheck := true`, default
     `fuelEraseMin = 2^55`, `certifiedWordPrimsOnly`, without injecting IxVM-only defaults).
-  - Explicit incompatible flags (`--const-fold`, `--inline-fuse`, `--fuel-erase-min < 2^55`, etc.)
+  - Explicit incompatible flags (`--fuel-erase-min < 2^55`, `--partial-eval`, `--field-lower`,
+    `--assert-ok`, or `--const-fold` / `--inline-fuse` under `--no-params-entry`, etc.)
     are preserved so `checkCertifiedPolicy` fails closed with clear `--uncertified` guidance.
 - `--uncertified --preset ixvm` / `--preset ixvm --uncertified`: selects the legacy uncertified IxVM
   benchmark preset (`inlineFuse := true`, `constFold := true`, `assertOk := true`, unless explicitly

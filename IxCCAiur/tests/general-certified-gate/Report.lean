@@ -71,11 +71,11 @@ private def s8Addr2 : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-g
   [{ addr := s8Addr1, kind := .blake3Hash }] == false
 
 -- S8-04 RowCapPin JSON parse & enforcement checks
-private def samplePinJson (rowCap : Nat) (staticOk : Bool) : Lean.Json :=
-  Lean.Json.mkObj [
-    ("format", .str "ixcc-aiur-pin/1"),
+private def samplePinFields (rowCap : Nat) (staticOk : Bool) : List (String × Lean.Json) :=
+  [ ("format", .str "ixcc-aiur-pin/1"),
     ("certified_build", .bool true),
     ("certified_artifact", .bool true),
+    ("const_fold", .bool false),
     ("inline_fuse", .bool false),
     ("fuel_erase_min", Lean.toJson (2 ^ 55)),
     ("inlined_fn_count", Lean.toJson 3394),
@@ -87,10 +87,22 @@ private def samplePinJson (rowCap : Nat) (staticOk : Bool) : Lean.Json :=
     ("rom_depth", Lean.toJson 0),
     ("u32_d", Lean.toJson 0),
     ("row_cap", Lean.toJson rowCap),
-    ("static_hfuel_ok", .bool staticOk)
-  ]
+    ("static_hfuel_ok", .bool staticOk) ]
+
+private def samplePinJson (rowCap : Nat) (staticOk : Bool) : Lean.Json :=
+  Lean.Json.mkObj (samplePinFields rowCap staticOk)
 
 #guard (checkPinJsonRowCap (samplePinJson (2 ^ 30) true) (2 ^ 30)).isOk == true
 #guard (checkPinJsonRowCap (samplePinJson (2 ^ 30) true) (2 ^ 30 + 1)).isOk == false
 #guard (checkPinJsonRowCap (samplePinJson (2 ^ 39) true) (2 ^ 30)).isOk == false
 #guard (checkPinJsonRowCap (samplePinJson (2 ^ 30) false) 100).isOk == false
+-- Mandatory const_fold and optional rom_depth_per_row parity controls:
+#guard (checkPinJsonRowCap
+  (Lean.Json.mkObj ((samplePinFields (2 ^ 30) true).filter (·.1 != "const_fold")))
+  (2 ^ 30)).isOk == false
+#guard (checkPinJsonRowCap
+  (Lean.Json.mkObj ((samplePinFields (2 ^ 30) true) ++ [("rom_depth_per_row", Lean.toJson (0 : Nat))]))
+  (2 ^ 30)).isOk == true
+#guard (checkPinJsonRowCap
+  (Lean.Json.mkObj ((samplePinFields (2 ^ 30) true) ++ [("rom_depth_per_row", Lean.toJson (1 : Nat))]))
+  (2 ^ 30)).isOk == false

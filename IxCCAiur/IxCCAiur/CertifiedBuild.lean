@@ -844,7 +844,8 @@ def groupedCallDepthVal (rowCap inlinedFnCount maxExpandDepth : Nat) : Nat :=
 
 /-- Decidable `S8-04` depth-cap check (`natLimit = 2^56`):
 - When `inlineFuse = false` (default): `groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth + 1 ≤ 2^56`;
-- When `inlineFuse = true`: `inlineFuseDepthBound u32D (groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth) + 1 ≤ 2^56`
+- When `inlineFuse = true`: requires `InlineFuseDriverBridge.u32SpecDepth ≤ u32D` (`16 ≤ u32D`) and
+  `inlineFuseDepthBound u32D (groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth) + 1 ≤ 2^56`
   (accounting for the `8×` `InlineFuse` depth amplification `8 * d + 15 * u32D + 22`).
 Required alongside `checkStaticHfuelParametric` across all certified gates so `hMaxDepth`
 (`CertifiedBindings23`) and `hDepthCap` (`Sq8IxVMCert` / `CompiledVerifyBridge`) hold without
@@ -855,13 +856,27 @@ def checkGroupedCallDepthCap (rowCap inlinedFnCount maxExpandDepth : Nat)
   | false =>
     decide (groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth + 1 ≤ groupedCallDepthLimit)
   | true =>
+    decide (InlineFuseDriverBridge.u32SpecDepth ≤ u32D) &&
     decide (inlineFuseDepthBound u32D
         (groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth) + 1 ≤
       groupedCallDepthLimit)
 
+/-- Consistency check for optional `rom_depth_per_row` against `rowCap`, `ptrSlope`, and `romDepth`:
+- `none`: accepted (older pins without `rom_depth_per_row`);
+- `some rdpr`: when `ptrSlope == 0`, requires `romDepth = 0 ∧ rdpr = 0`;
+  when `ptrSlope > 0`, requires `romDepth = rowCap * rdpr`. -/
+def checkRomDepthPerRow (rowCap ptrSlope romDepth : Nat)
+    (romDepthPerRow? : Option Nat := none) : Bool :=
+  match romDepthPerRow? with
+  | none => true
+  | some rdpr =>
+    if ptrSlope == 0 then decide (romDepth = 0 ∧ rdpr = 0)
+    else decide (romDepth = rowCap * rdpr)
+
 /-- Certified artifact row-cap pin parsed from `<artifact>.ixa.pin.json` (`S8-04`).
 Pins the exact `rowCap`, `fuelEraseMin`, `inlinedFnCount`, `maxExpandDepth`, `inlineFuse`,
-`bindSlope`, and `bindSlack` checked at certified compile time so every downstream loader
+`bindSlope`, `bindSlack`, `ptrSlope`, `ptrSlack`, `romDepth`, `u32D`, `constFold`, and
+optional `romDepthPerRow?` checked at certified compile time so every downstream loader
 and STARK verifier enforces the exact same `rowCap` as `checkStaticHfuelParametric`. -/
 structure RowCapPin where
   rowCap : Nat
@@ -879,10 +894,13 @@ structure RowCapPin where
   certifiedArtifact : Bool := true
   staticHfuelOk : Bool := true
   constFold : Bool := false
+  romDepthPerRow? : Option Nat := none
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Parse a certified `RowCapPin` from `<artifact>.ixa.pin.json` (`format = "ixcc-aiur-pin/1"`).
-Fails closed if any required certified row-cap or `S8-04` clock field is missing, null, or malformed. -/
+Fails closed if any required certified row-cap, `const_fold`, or `S8-04` clock field is missing,
+null, or malformed, or if optional `rom_depth_per_row` is malformed or inconsistent with
+`(row_cap, ptr_slope, rom_depth)`. -/
 def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
   let fmt ← (j.getObjValAs? String "format").mapError fun _ =>
     "row-cap pin: missing string 'format'"
@@ -916,23 +934,31 @@ def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
     "row-cap pin: missing natural 'rom_depth'"
   let u32D ← (j.getObjValAs? Nat "u32_d").mapError fun _ =>
     "row-cap pin: missing natural 'u32_d'"
-  let constFold ← match j.getObjVal? "const_fold" with
-    | .error _ => pure false
-    | .ok v => v.getBool?.mapError fun _ =>
-        "row-cap pin: malformed boolean 'const_fold'"
+  let constFold ← (j.getObjValAs? Bool "const_fold").mapError fun _ =>
+    "row-cap pin: missing boolean 'const_fold'"
+  let romDepthPerRow? ← match j.getObjVal? "rom_depth_per_row" with
+    | .error _ | .ok .null => pure none
+    | .ok v =>
+      match v.getNat? with
+      | .ok n => pure (some n)
+      | .error _ => throw "row-cap pin: malformed natural 'rom_depth_per_row'"
+  unless checkRomDepthPerRow rowCap ptrSlope romDepth romDepthPerRow? do
+    throw s!"row-cap pin: inconsistent 'rom_depth_per_row'={reprStr romDepthPerRow?} \
+      (row_cap={rowCap}, ptr_slope={ptrSlope}, rom_depth={romDepth})"
   return {
     rowCap, fuelEraseMin, inlinedFnCount, maxExpandDepth, inlineFuse,
     bindSlope, bindSlack, ptrSlope, ptrSlack, romDepth, u32D,
-    certifiedBuild, certifiedArtifact, staticHfuelOk, constFold
+    certifiedBuild, certifiedArtifact, staticHfuelOk, constFold, romDepthPerRow?
   }
 
 /-- Fail-closed validity check on a `RowCapPin` (`S8-04`):
 1. Requires `certifiedBuild = true`, `certifiedArtifact = true`, `staticHfuelOk = true`;
 2. Requires `1 ≤ rowCap ≤ 2^39` (`goldilocksMaxRowCap`), `0 < inlinedFnCount`, and
    `2^55 ≤ fuelEraseMin` (`FuelErase.minFuel55Bound`);
-3. Requires `groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth + 1 ≤ 2^56`
-   (`groupedCallDepthLimit` / `natLimit`);
-4. Re-checks the exact `checkStaticHfuelParametric` inequality directly from the pinned
+3. Requires `checkGroupedCallDepthCap` (`groupedCallDepthVal + 1 ≤ 2^56` unfused, or
+   `16 ≤ u32D` and `8 * groupedCallDepthVal + 15 * u32D + 22 + 1 ≤ 2^56` when `inlineFuse = true`);
+4. Validates optional `romDepthPerRow?` consistency against `(rowCap, ptrSlope, romDepth)`;
+5. Re-checks the exact `checkStaticHfuelParametric` inequality directly from the pinned
    arithmetic parameters (including `+1024` fuel slack when `constFold = true`, so a spoofed
    `"static_hfuel_ok": true` in JSON is rejected). -/
 def RowCapPin.isValid (p : RowCapPin) : Bool :=
@@ -944,6 +970,7 @@ def RowCapPin.isValid (p : RowCapPin) : Bool :=
   decide (0 < p.inlinedFnCount) &&
   decide (FuelErase.minFuel55Bound ≤ p.fuelEraseMin) &&
   checkGroupedCallDepthCap p.rowCap p.inlinedFnCount p.maxExpandDepth p.inlineFuse p.u32D &&
+  checkRomDepthPerRow p.rowCap p.ptrSlope p.romDepth p.romDepthPerRow? &&
   checkStaticHfuelParametric p.inlineFuse p.rowCap p.fuelEraseMin
     p.inlinedFnCount p.maxExpandDepth p.bindSlope p.bindSlack
     p.ptrSlope p.ptrSlack p.romDepth p.u32D p.constFold
@@ -999,7 +1026,7 @@ theorem RowCapPin.isValid_bounds {p : RowCapPin} (h : p.isValid = true) :
   unfold RowCapPin.isValid goldilocksMaxRowCap FuelErase.minFuel55Bound
     checkGroupedCallDepthCap groupedCallDepthLimit at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hcb, hca⟩, hsh⟩, hpos⟩, hcap⟩, hfn⟩, hfuel⟩, hdepth⟩, hparam⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hcb, hca⟩, hsh⟩, hpos⟩, hcap⟩, hfn⟩, hfuel⟩, hdepth⟩, _hrom⟩, hparam⟩ := h
   have hdepthBase : groupedCallDepthVal p.rowCap p.inlinedFnCount p.maxExpandDepth + 1 ≤ 2 ^ 56 := by
     cases hif : p.inlineFuse with
     | false =>
@@ -1007,9 +1034,10 @@ theorem RowCapPin.isValid_bounds {p : RowCapPin} (h : p.isValid = true) :
       exact of_decide_eq_true hdepth
     | true =>
       rw [hif] at hdepth
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hdepth
       have hf : inlineFuseDepthBound p.u32D
           (groupedCallDepthVal p.rowCap p.inlinedFnCount p.maxExpandDepth) + 1 ≤ 2 ^ 56 :=
-        of_decide_eq_true hdepth
+        hdepth.2
       have hle : groupedCallDepthVal p.rowCap p.inlinedFnCount p.maxExpandDepth ≤
           inlineFuseDepthBound p.u32D
             (groupedCallDepthVal p.rowCap p.inlinedFnCount p.maxExpandDepth) := by
@@ -1040,7 +1068,16 @@ theorem RowCapPin.isValid_bounds_fused {p : RowCapPin} (h : p.isValid = true)
   unfold RowCapPin.isValid checkGroupedCallDepthCap groupedCallDepthLimit at h
   rw [hfuse] at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  exact ⟨h.1.2, h.2⟩
+  obtain ⟨⟨⟨_, ⟨_, hdepth⟩⟩, _⟩, hparam⟩ := h
+  exact ⟨hdepth, hparam⟩
+
+theorem RowCapPin.isValid_u32D_ge_16 {p : RowCapPin} (h : p.isValid = true)
+    (hfuse : p.inlineFuse = true) :
+    InlineFuseDriverBridge.u32SpecDepth ≤ p.u32D := by
+  unfold RowCapPin.isValid checkGroupedCallDepthCap at h
+  rw [hfuse] at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1.2.1
 
 theorem RowCapPin.admitsLogicalRows_bounds {p : RowCapPin} {numRows : Nat}
     (h : p.admitsLogicalRows numRows = true) :
@@ -1175,11 +1212,13 @@ private def depthOverflowPin : RowCapPin := {
   depthOverflowPin.bindSlack 0 0 0 0 == true
 #guard depthOverflowPin.isValid == false
 
--- Wave 16 Finding 1C: RowCapPin.fromPinJson fails closed on omitted, null, or malformed clock fields.
+-- RowCapPin.fromPinJson fails closed on omitted, null, or malformed clock / const_fold fields,
+-- and validates optional rom_depth_per_row consistency.
 private def validRowCapPinFields : List (String × Lean.Json) := [
   ("format", Lean.toJson "ixcc-aiur-pin/1"),
   ("certified_build", Lean.toJson true),
   ("certified_artifact", Lean.toJson true),
+  ("const_fold", Lean.toJson false),
   ("inline_fuse", Lean.toJson false),
   ("fuel_erase_min", Lean.toJson (2 ^ 55 : Nat)),
   ("inlined_fn_count", Lean.toJson (3394 : Nat)),
@@ -1194,15 +1233,22 @@ private def validRowCapPinFields : List (String × Lean.Json) := [
   ("u32_d", Lean.toJson (0 : Nat))
 ]
 #guard (RowCapPin.fromPinJson (Lean.Json.mkObj validRowCapPinFields)).isOk == true
-#guard (["bind_slope", "bind_slack", "ptr_slope", "ptr_slack", "rom_depth", "u32_d"].all fun k =>
+#guard (["const_fold", "bind_slope", "bind_slack", "ptr_slope", "ptr_slack", "rom_depth", "u32_d"].all fun k =>
   !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields.filter (·.1 != k)))).isOk &&
   !(RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != k)) ++ [(k, .null)]))).isOk &&
   !(RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != k)) ++ [(k, Lean.toJson "bad")]))).isOk) == true
--- Certified const_fold (+1024 fuel slack) positive, boundary negative, and malformed JSON controls:
+-- Certified const_fold (+1024 fuel slack) positive, boundary negative, and rom_depth_per_row controls:
 #guard ({ ixvmBlake3RowCapPin with constFold := true }).isValid == true
-#guard (RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("const_fold", Lean.toJson true)]))).isOk == true
-#guard !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("const_fold", .null)]))).isOk == true
-#guard !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("const_fold", Lean.toJson "bad")]))).isOk == true
+#guard (RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != "const_fold")) ++ [("const_fold", Lean.toJson true)]))).isOk == true
+#guard (RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("rom_depth_per_row", Lean.toJson (0 : Nat))]))).isOk == true
+#guard !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("rom_depth_per_row", Lean.toJson (1 : Nat))]))).isOk == true
+#guard !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("rom_depth_per_row", Lean.toJson "bad")]))).isOk == true
+#guard checkRomDepthPerRow (2 ^ 30) 0 0 (some 0) == true
+#guard checkRomDepthPerRow (2 ^ 30) 0 0 (some 1) == false
+#guard checkRomDepthPerRow (2 ^ 30) 4 (2 ^ 30 * 7) (some 7) == true
+#guard checkRomDepthPerRow (2 ^ 30) 4 (2 ^ 30 * 7) (some 6) == false
+#guard ({ ixvmBlake3RowCapPin with romDepthPerRow? := some 0 }).isValid == true
+#guard ({ ixvmBlake3RowCapPin with romDepthPerRow? := some 1 }).isValid == false
 #guard checkStaticHfuelParametric false (2 ^ 30)
     (groupedClockBoundVal 3394 5 (2 ^ 30) 63 256 0 0 0 + 1024) 3394 5 63 256 0 0 0 0 true == true
 #guard checkStaticHfuelParametric false (2 ^ 30)
@@ -1225,6 +1271,12 @@ private def ixvmFusedRowCapPin : RowCapPin := {
 #guard ixvmFusedRowCapPin.isValid == true
 #guard ixvmFusedRowCapPin.admitsLogicalRows (2 ^ 37) == true
 #guard ixvmFusedRowCapPin.admitsLogicalRows (2 ^ 37 + 1) == false
+-- Negative fused u32_d < 16 controls:
+#guard checkGroupedCallDepthCap (2 ^ 37) 3394 5 true 16 == true
+#guard checkGroupedCallDepthCap (2 ^ 37) 3394 5 true 15 == false
+#guard checkGroupedCallDepthCap (2 ^ 37) 3394 5 true 0 == false
+#guard ({ ixvmFusedRowCapPin with u32D := 15 }).isValid == false
+#guard ({ ixvmFusedRowCapPin with u32D := 0 }).isValid == false
 -- Negative fused 8x depth-cap control: at rowCap = 2^39, ifc = 3394, med = 5, u32D = 16,
 -- fuelEraseMin = 2^63 passes checkStaticHfuelParametric, yet 8 * grouped + 263 > 2^56, so rejected!
 #guard checkStaticHfuelParametric true (2 ^ 39) (2 ^ 63) 3394 5 63 256 0 0 0 16 true == true
@@ -2212,20 +2264,24 @@ theorem checkTypedLinkedBindingsAllowlist_sound {l : Driver.TypedLinked}
     | mk pa pk =>
       exact ⟨pa, pk, hpin, beq_iff_eq.mp hsymEq⟩
 
-/-- Airtight S7+S8 certified-cutover report extending `CertifiedChecksReport` with mandatory:
-- Unfused-only enforcement (`unfusedOnlyOk`: refuses `inlineFuseEnabled = true`),
+/-- Certified-cutover report extending `CertifiedChecksReport` with mandatory:
+- Inline-fusion mode enforcement (`unfusedOnlyOk`: refuses `inlineFuseEnabled = true` when
+  `allowCertifiedInlineFuse = false`; when `allowCertifiedInlineFuse = true`, verifies the dynamic
+  `InlineFuse` driver check and `U32WorldSpecBounded` check on `unfusedWorldExcept`),
 - `2^55` fuel floor enforcement (`fuelFloor55Ok`: refuses `fuelEraseMin < 2^55`),
-- Unfused bound-intrinsic `BigLoweredWorld` checking (`unfusedBigLoweredWorldOk`),
+- Bound-intrinsic `BigLoweredWorld` checking (`unfusedBigLoweredWorldOk`, covering unfused
+  `checkUnfusedBigLoweredWorld` or fused `lpOrig`/`lpRun` tier & `checkRunSub` preservation),
 - Decidable `Blake3` + `IxVMIO` world checking (`blake3WorldOk`, `ixvmIOWorldOk`, discharging `hix`),
 - Strict alias selection & wrapper checks (`aliasSelectedOk`, `paramsAliasOk` refusing `none`),
 - Unconditional `--params-entry` and `front? = some fr` enforcement (no vacuous skip branches),
 - Root-identity check against `"IxCCAiur.IxVM.verify"` (`frontPureVerifyRootNameOk`),
 - In-band `H3` `PureVerify` front-half checks (`frontFirMatchesInputOk`, `frontPureVerifyCIdsFound`,
   `frontPureVerifyArityOk`, `frontPureVerifyCtorsOk`, `frontPureVerifyDescOk`, `frontPureVerifyP4Ok`),
-- Content-address-pinned 23-binding allowlist enforcement (`certifiedBindingsAllowlistOk`, `S8-02`). -/
+- Content-address-pinned 23-binding allowlist enforcement (`certifiedBindingsAllowlistOk`). -/
 structure CertifiedCutoverReport where
   base : CertifiedChecksReport
-  /-- True iff `inlineFuseEnabled = false` (fused mode is refused by the certified cutover gate). -/
+  /-- True iff `!inlineFuseEnabled` (when `allowCertifiedInlineFuse = false`) or the certified
+  dynamic `InlineFuse` driver and `U32WorldSpecBounded` checks pass (when `allowCertifiedInlineFuse = true`). -/
   unfusedOnlyOk : Bool
   /-- True iff `FuelErase.minFuel55Bound ≤ fuelEraseMin` (`2^55` floor). -/
   fuelFloor55Ok : Bool
@@ -2281,16 +2337,14 @@ structure CertifiedCutoverReport where
   bindings (and, when an explicit content-address allowlist is provided, matches it exactly). -/
   certifiedBindingsAllowlistOk : Bool := true
 
-/-- Airtight fail-closed S7+S8 certified-cutover gate: unconditionally refuses `inlineFuse = true`,
+/-- Fail-closed certified-cutover gate: refuses uncertified `inlineFuse = true` (unless
+`allowCertifiedInlineFuse = true` and the dynamic `InlineFuse` + `U32WorldSpecBounded` checks pass),
 `fuelEraseMin < 2^55`, `paramsEntry = false`, `aliasSpec? = none`, missing `front?`, any root
 other than `IxCCAiur.IxVM.verify`, or any intrinsic binding outside the 23 certified bindings /
-content-address-pinned allowlist (`S8-02`), and checks all decidable hypotheses of
-`Translate.h10_ixvmC_sound_of_certifiedCutover` (including `Blake3` + `IxVMIO` + demand-gated
-`BytesPrim` worlds, recursive `ptrEq` ctor-boundedness guard `S5-11`, alias selection,
-`BigLoweredWorld`, `{ firWork with exports := [] }`, and structural `H3`).
-Remaining obligations outside this boolean gate: `hRun` (translator execution), `hBound` (bound
-intrinsics), `hbud` (`ptrEq` clock budget when non-recursive or custom), `hfuel` with concrete
-slopes/ROM depth, and proof-time trace/verifier acceptance hypotheses. -/
+content-address-pinned allowlist, and checks all decidable hypotheses of the certified cutover
+soundness theorems (including `Blake3` + `IxVMIO` + demand-gated `BytesPrim` worlds, recursive
+`ptrEq` ctor-boundedness guard, alias selection, `BigLoweredWorld`, `{ firWork with exports := [] }`,
+and structural `H3`). -/
 def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
   let b := r.base
   b.noConstFold &&
@@ -2390,10 +2444,14 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
      ("certifiedBindingsAllowlist", r.certifiedBindingsAllowlistOk)]
   (checks.filter (!·.2)).map Prod.fst
 
-/-- Evaluate every decidable S7+S8 certified-cutover check on `(l, front?, allowlist?)`.
-Unconditionally refuses `inlineFuseEnabled = true`, `fuelEraseMin < 2^55`, `l.paramsDesc? = none`,
-`l.aliasSpec? = none`, `front? = none`, any root other than `IxCCAiur.IxVM.verify`, or any
-intrinsic binding outside the 23 audited certified bindings / content-address allowlist. -/
+/-- Evaluate every decidable certified-cutover check on `(l, front?, allowlist?)`.
+Refuses `fuelEraseMin < 2^55`, `l.paramsDesc? = none`, `l.aliasSpec? = none`, `front? = none`,
+any root other than `expectedRootName` (default `IxCCAiur.IxVM.verify`), or any intrinsic binding
+outside the 23 audited certified bindings / content-address allowlist. When
+`allowCertifiedInlineFuse = false` (default), refuses `inlineFuseEnabled = true`; when
+`allowCertifiedInlineFuse = true`, validates dynamic `InlineFuse`, `U32WorldSpecBounded`,
+optional certified `--const-fold` (`constFoldEnabled`), and certified `DeadJpErase`
+(`deadJpEraseEnabled`). -/
 def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
     (inlineFuseEnabled : Bool := false)
@@ -3711,10 +3769,14 @@ theorem groundCheckFront_spec {fr : Driver.Front} {target : Ixon.Address} {abi :
       exact ⟨root, rfl, hg⟩
 
 /-- Bundle of decidable soundness hypotheses formally discharged whenever
-`(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
-(`S1-08` + `S1-01` + `S1-05` + `S1-12` + `B-4`). -/
+`(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled none false deadJpEraseEnabled).mandatoryOk = true`
+(`S1-08` + `S1-01` + `S1-05` + `S1-12` + `B-4`).
+When `deadJpEraseEnabled = true` (as in `Main.lean`), `firChain` ends at `l.firSplit` and
+`deadJpStep` bridges `l.firSplit` to `l.firBase` via `FirPassCompose.DeadJpStep` (zero clock/depth
+slack); when `deadJpEraseEnabled = false` (default), `firChain` ends definitionally at `l.firBase`. -/
 structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
-    (arity : Nat) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) : Prop where
+    (arity : Nat) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
+    (deadJpEraseEnabled : Bool := false) : Prop where
   shapeCheckCanon : Driver.shapeCheckCanon fr.levels arity = true
   shapeCheck : Driver.shapeCheck fr.levels arity = true
   shapeCanonSpec :
@@ -3734,8 +3796,13 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
   frontFirEq : fr.levels.fir = l.firInput
   constFoldEq : l.firWork = l.firBase
   firChain :
-    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firBase
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly
+      (match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase)
       l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf
+  deadJpStep :
+    FirPassCompose.DeadJpStep
+      (match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase)
+      l.firBase
   unfused : inlineFuseEnabled = false
   typedWorld : TypedWorld.checkTypedWorld l.prepared.environment.source l.lowered = true
   worldReport : (Driver.typedWorldReport l).ok = true
@@ -3774,8 +3841,10 @@ private theorem generalCertifiedChecks_implies_hyps_aux
     (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
     (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist)
-    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled allowlist?).mandatoryOk = true) :
-    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled ∧
+    {deadJpEraseEnabled : Bool}
+    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled allowlist?
+      false deadJpEraseEnabled).mandatoryOk = true) :
+    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled deadJpEraseEnabled ∧
       CertifiedBindingsAllowlistProp l allowlist? := by
   unfold GeneralCertifiedReport.mandatoryOk evaluateGeneralCertifiedChecks at h
   dsimp only at h
@@ -3826,12 +3895,30 @@ private theorem generalCertifiedChecks_implies_hyps_aux
     rcases (Bool.or_eq_true _ _).mp hPoly with hEq | hChk
     · exact Or.inl (Driver.firProgramEq_eq hEq).symm
     · exact Or.inr hChk
-  have hSplitChain :
-      l.firBase = l.firPoly ∨
-      SplitFastpath.checkSplitProgram l.firPoly l.firBase = true := by
-    rcases (Bool.or_eq_true _ _).mp hSplit with hEq | hChk
-    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
-    · exact Or.inr hChk
+  have hSplitAndDeadJp :
+      ((match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase) = l.firPoly ∨
+        SplitFastpath.checkSplitProgram l.firPoly
+          (match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase) = true) ∧
+      FirPassCompose.DeadJpStep
+        (match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase)
+        l.firBase := by
+    cases deadJpEraseEnabled with
+    | false =>
+      dsimp only at hSplit
+      refine ⟨?_, FirPassCompose.DeadJpStep.refl l.firBase⟩
+      rcases (Bool.or_eq_true _ _).mp hSplit with hEq | hChk
+      · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+      · exact Or.inr hChk
+    | true =>
+      dsimp only at hSplit
+      obtain ⟨hSp, hDj⟩ := (Bool.and_eq_true _ _).mp hSplit
+      constructor
+      · rcases (Bool.or_eq_true _ _).mp hSp with hEq | hChk
+        · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+        · exact Or.inr hChk
+      · rcases (Bool.or_eq_true _ _).mp hDj with hEq | hErase
+        · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+        · exact Or.inr (Driver.firProgramEq_eq hErase).symm
   simp only [Option.isSome_iff_exists] at hRootExp
   obtain ⟨⟨g0, hg0⟩, ⟨g4, hg4⟩⟩ := hRootExp
   have hUnfEx :
@@ -3875,7 +3962,8 @@ private theorem generalCertifiedChecks_implies_hyps_aux
         List.all_eq_true.mp hNoArrayLimb (c, r) (IxCC.Src.Table.natMap_mem_toList_of_get? hres)
       frontFirEq := Driver.firProgramEq_eq hFirEq
       constFoldEq := hCF
-      firChain := ⟨hFuelChain, hDeadChain, hPolyChain, hSplitChain⟩
+      firChain := ⟨hFuelChain, hDeadChain, hPolyChain, hSplitAndDeadJp.1⟩
+      deadJpStep := hSplitAndDeadJp.2
       unfused := hNIF
       typedWorld := hWorld.1
       worldReport := hWorld.2
@@ -3908,8 +3996,10 @@ and the 23-binding allowlist invariant. -/
 theorem generalCertifiedChecks_implies_hyps
     (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
-    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true) :
-    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled :=
+    {deadJpEraseEnabled : Bool}
+    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled none false
+      deadJpEraseEnabled).mandatoryOk = true) :
+    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled deadJpEraseEnabled :=
   (generalCertifiedChecks_implies_hyps_aux l fr arity fuelEraseMin inlineFuseEnabled none h).1
 
 /-- **Content-address-pinned `S8-02` soundness of `evaluateGeneralCertifiedChecks`**. -/
@@ -3917,8 +4007,10 @@ theorem generalCertifiedChecks_withAllowlist_implies_hyps
     (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
     (allowlist : CertifiedBindings23.CertifiedBindingAllowlist)
-    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled (some allowlist)).mandatoryOk = true) :
-    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled ∧
+    {deadJpEraseEnabled : Bool}
+    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled (some allowlist)
+      false deadJpEraseEnabled).mandatoryOk = true) :
+    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled deadJpEraseEnabled ∧
       CertifiedBindingsAllowlistProp l (some allowlist) :=
   generalCertifiedChecks_implies_hyps_aux l fr arity fuelEraseMin inlineFuseEnabled (some allowlist) h
 
@@ -4033,6 +4125,14 @@ end GeneralCertifiedGate
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.isValid_bounds' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.isValid_bounds
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.isValid_u32D_ge_16' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.isValid_u32D_ge_16
 
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsWeightedChipRows_sound' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in

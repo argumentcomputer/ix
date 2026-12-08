@@ -315,8 +315,8 @@ theorem checkConcreteIxvmArtifactPin_sound {pin : ConcreteIxvmArtifactPin}
     exact hParamEffRaw
   have hRowPinValid : pin.toRowCapPin.isValid = true := by
     unfold CertifiedBuild.RowCapPin.isValid CertifiedBuild.checkGroupedCallDepthCap
-      ConcreteIxvmArtifactPin.toRowCapPin
-    simp only [Bool.true_and, Bool.and_eq_true, decide_eq_true_eq]
+      CertifiedBuild.checkRomDepthPerRow ConcreteIxvmArtifactPin.toRowCapPin
+    simp only [Bool.true_and, Bool.and_true, Bool.and_eq_true, decide_eq_true_eq]
     exact ⟨⟨⟨⟨⟨hRowPos, hRowCap⟩, hFnPos⟩, hFuelMin⟩, hDepth⟩, hParamRaw⟩
   exact ⟨hRowPos, hRowCap, hFnPos, hFuelMin, hFuelCap, hDepth,
     hPtrSlope, hPtrSlack, hRomDepth, hParam, hParamEff, hRowPinValid,

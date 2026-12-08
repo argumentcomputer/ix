@@ -7549,8 +7549,9 @@ def linkTypedWithEnvCertified (env? : Option Ixon.V3.Env) (src : Src.Program) (P
 /-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) extending `pinJson` with
 complete certified-build provenance (`params_entry`, `inline_fuse`, `fuel_erase_min`,
 `chosen_max_degree`, `inlined_fn_count`, `max_expand_depth`, `root_address`, `shape_ok`,
-`shape_canon_ok`, and `S8-04` parametric `row_cap`, `bind_slope`, `bind_slack`,
-`static_hfuel_ok`, plus `S8-02` `certified_bindings_allowlist_count`). -/
+`shape_canon_ok`, parametric `row_cap`, `bind_slope`, `bind_slack`, `ptr_slope`, `ptr_slack`,
+`rom_depth`, `rom_depth_per_row`, `u32_d`, `static_hfuel_ok`, and
+`certified_bindings_allowlist_count`). -/
 def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) (roots : List String)
     (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled)
     (certifiedBuild : Bool := false) (constFold : Bool := false)
@@ -7567,7 +7568,8 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     (romDepth : Nat := 0)
     (u32D : Nat := 0)
     (staticHfuelOk? : Option Bool := none)
-    (certifiedBindingsAllowlistCount? : Option Nat := none) : Lean.Json :=
+    (certifiedBindingsAllowlistCount? : Option Nat := none)
+    (romDepthPerRow : Nat := c.romDepthPerRow) : Lean.Json :=
   let fields1 : List (String × Lean.Json) := [
     ("format", "ixcc-aiur-pin/1"),
     ("closure_blake3", blake3Hex closure),
@@ -7604,6 +7606,7 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     ("ptr_slope", Lean.toJson ptrSlope),
     ("ptr_slack", Lean.toJson ptrSlack),
     ("rom_depth", Lean.toJson romDepth),
+    ("rom_depth_per_row", Lean.toJson (if ptrSlope == 0 then 0 else romDepthPerRow)),
     ("u32_d", Lean.toJson u32D),
     ("static_hfuel_ok", match staticHfuelOk? with
       | some b => .bool b
