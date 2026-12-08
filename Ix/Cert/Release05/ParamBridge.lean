@@ -19,13 +19,14 @@ formally proved soundness theorems:
    - Endpoint 1 `balanced` (`ep1Balanced*`) = `CertiFri.FriParams.compact400KBBalanced` (`rfl`);
    - Endpoint 1 `compact` (`ep1Compact*`) = `CertiFri.FriParams.ultraCompact400KBZk` (`rfl`);
    - Endpoint 1 `fast` (`ep1Fast*`) = `CertiFri.FriParams.compact400KBFast` (`rfl`).
-3. **Production-Key Shape-Ceiling Bridge (`IxVm2p23_*ShShape`)**: ties `InnerV6ShapeCeiling`
-   definitionally (`rfl`) to `IxVm2p23_64ShShape` and `IxVm2p23_4096ShShape` in
-   `Ix.Cert.Release05.SecurityAudit`, and provides the pure executable shape-ceiling checker
-   `checkConcreteShapeCeiling` (evaluating `maxZ` and `cosetBound` at the full-cap decoded key
-   degree `sysMaxLogDegree = max maxLogDegree (32 - logBlowup)`, e.g. `2^30` for inner `v6`,
-   and checking `logFinalPolyLen == ceiling.logFinalPolyLen`) mirrored against
-   `Tests/Fixtures/fri-security/ixvm-2p23.json` in `Scripts/CheckFormal.lean`.
+3. **Production-Key Shape-Ceiling Bridge (`IxVm2p23_*ShShape`, `IxVmC2p23_*ShShape`)**: ties
+   `InnerV6ShapeCeiling` definitionally (`rfl`) to `IxVm2p23_{64,4096}ShShape` and
+   `IxVmC2p23_{64,4096}ShShape` in `Ix.Cert.Release05.SecurityAudit`, and provides the pure
+   executable shape-ceiling checker `checkConcreteShapeCeiling` (evaluating `maxZ` and
+   `cosetBound` at the full-cap decoded key degree `sysMaxLogDegree = max maxLogDegree (32 - logBlowup)`,
+   e.g. `2^30` for inner `v6`, and checking `logFinalPolyLen == ceiling.logFinalPolyLen`)
+   mirrored against `Tests/Fixtures/fri-security/ixvm-2p23.json` and `ixvm-c-2p23.json` in
+   `Scripts/CheckFormal.lean`.
 
 Every theorem below depends on zero custom axioms (pure `rfl` / kernel `decide`).
 -/
@@ -228,6 +229,77 @@ theorem ixVm2p23_4096ShCeiling_tensor_ok :
     tensorNumChallenges ixVm2p23_4096ShCeiling.maxWidth +
       tensorNumChallenges (9 * ixVm2p23_4096ShCeiling.maxCircs) ≤
       ixVm2p23_4096ShCeiling.maxTensorChallenges := by
+  decide
+
+/-- Concrete shape ceiling for auto-grouped compiled `ixvm-c-2p23` at `64` shards, pinned
+definitionally to `Ix.Cert.Release05.IxVmC2p23_64ShShape` (with full-cap
+`sys.maxLogDegree = 30`-compatible `maxZ` and `maxCoset` ceilings so real decoded compiled IxVM
+keys satisfy the shape without any `sys.maxLogDegree ≤ 23` restriction). -/
+def ixVmC2p23_64ShCeiling : InnerV6ShapeCeiling where
+  logBlowup := 2
+  capHeight := 0
+  logFinalPolyLen := 0
+  maxLogArity := 1
+  minNumQueries := 128
+  commitPowBits := 0
+  queryPowBits := 20
+  maxDeg := 23
+  maxCircs := 910
+  maxWidth := 4096
+  maxC := 32768
+  maxZ := 26843545600
+  maxCoset := 31267361914880
+  maxRows := 488552529920
+  maxItems := 8796093022208
+  maxLen := 256
+  maxTensorChallenges := 26
+
+/-- Concrete shape ceiling for auto-grouped compiled `ixvm-c-2p23` up to `4,096` shards, pinned
+definitionally to `Ix.Cert.Release05.IxVmC2p23_4096ShShape`. -/
+def ixVmC2p23_4096ShCeiling : InnerV6ShapeCeiling :=
+  { ixVmC2p23_64ShCeiling with
+    maxRows := 31267361914880
+    maxItems := 562949953421312 }
+
+/-- Definitional equality (`rfl`): `ixVmC2p23_64ShCeiling` matches `IxVmC2p23_64ShShape`
+in `Ix.Cert.Release05.SecurityAudit` on every single ceiling parameter. -/
+theorem ixVmC2p23_64ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : BatchBounds) :
+    InnerV6ShapeBounds sys B
+      ixVmC2p23_64ShCeiling.maxDeg ixVmC2p23_64ShCeiling.maxCircs
+      ixVmC2p23_64ShCeiling.maxWidth ixVmC2p23_64ShCeiling.maxC
+      ixVmC2p23_64ShCeiling.maxZ ixVmC2p23_64ShCeiling.maxCoset
+      ixVmC2p23_64ShCeiling.maxRows ixVmC2p23_64ShCeiling.maxItems
+      ixVmC2p23_64ShCeiling.maxLen =
+    IxVmC2p23_64ShShape sys B := rfl
+
+/-- Definitional equality (`rfl`): `ixVmC2p23_4096ShCeiling` matches `IxVmC2p23_4096ShShape`
+in `Ix.Cert.Release05.SecurityAudit` on every single ceiling parameter. -/
+theorem ixVmC2p23_4096ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : BatchBounds) :
+    InnerV6ShapeBounds sys B
+      ixVmC2p23_4096ShCeiling.maxDeg ixVmC2p23_4096ShCeiling.maxCircs
+      ixVmC2p23_4096ShCeiling.maxWidth ixVmC2p23_4096ShCeiling.maxC
+      ixVmC2p23_4096ShCeiling.maxZ ixVmC2p23_4096ShCeiling.maxCoset
+      ixVmC2p23_4096ShCeiling.maxRows ixVmC2p23_4096ShCeiling.maxItems
+      ixVmC2p23_4096ShCeiling.maxLen =
+    IxVmC2p23_4096ShShape sys B := rfl
+
+/-- Definitional equality (`rfl`): the FRI parameters of `ixVmC2p23_4096ShCeiling` match
+`Aiur.defaultCommitmentParameters` and `Aiur.defaultFriParameters`. -/
+theorem ixVmC2p23_ceiling_matches_default_params :
+    ixVmC2p23_4096ShCeiling.logBlowup = Aiur.defaultCommitmentParameters.logBlowup ∧
+    ixVmC2p23_4096ShCeiling.capHeight = Aiur.defaultCommitmentParameters.capHeight ∧
+    ixVmC2p23_4096ShCeiling.logFinalPolyLen = Aiur.defaultFriParameters.logFinalPolyLen ∧
+    ixVmC2p23_4096ShCeiling.maxLogArity = Aiur.defaultFriParameters.maxLogArity ∧
+    ixVmC2p23_4096ShCeiling.minNumQueries = Aiur.defaultFriParameters.numQueries ∧
+    ixVmC2p23_4096ShCeiling.commitPowBits = Aiur.defaultFriParameters.commitProofOfWorkBits ∧
+    ixVmC2p23_4096ShCeiling.queryPowBits = Aiur.defaultFriParameters.queryProofOfWorkBits :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Pure-kernel verification that `ixVmC2p23_4096ShCeiling` clears `kCol + kOpen = 25 ≤ 26`. -/
+theorem ixVmC2p23_4096ShCeiling_tensor_ok :
+    tensorNumChallenges ixVmC2p23_4096ShCeiling.maxWidth +
+      tensorNumChallenges (9 * ixVmC2p23_4096ShCeiling.maxCircs) ≤
+      ixVmC2p23_4096ShCeiling.maxTensorChallenges := by
   decide
 
 /-- Concrete circuit statistics as emitted by `artifact_statistics` / `ixvm-2p23.json`. -/
@@ -433,6 +505,22 @@ section AxiomAudit
 /-- info: 'Ix.Cert.Release05.ParamBridge.ixVm2p23_4096ShCeiling_tensor_ok' does not depend on any axioms -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Release05.ParamBridge.ixVm2p23_4096ShCeiling_tensor_ok
+
+/-- info: 'Ix.Cert.Release05.ParamBridge.ixVmC2p23_64ShCeiling_eq_shape' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ParamBridge.ixVmC2p23_64ShCeiling_eq_shape
+
+/-- info: 'Ix.Cert.Release05.ParamBridge.ixVmC2p23_4096ShCeiling_eq_shape' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ParamBridge.ixVmC2p23_4096ShCeiling_eq_shape
+
+/-- info: 'Ix.Cert.Release05.ParamBridge.ixVmC2p23_ceiling_matches_default_params' does not depend on any axioms -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ParamBridge.ixVmC2p23_ceiling_matches_default_params
+
+/-- info: 'Ix.Cert.Release05.ParamBridge.ixVmC2p23_4096ShCeiling_tensor_ok' does not depend on any axioms -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ParamBridge.ixVmC2p23_4096ShCeiling_tensor_ok
 
 /-- info: 'Ix.Cert.Release05.ParamBridge.negControl_shapeCeiling_rejects_excess_circuits' depends on axioms: [propext] -/
 #guard_msgs(whitespace := lax) in

@@ -743,6 +743,16 @@ theorem v6_133_nat_bound_of_le_pow56 {x : ℕ} (hx : x ≤ 2 ^ 56) :
     unfold Goldilocks.order; norm_num
   exact h1.trans h2
 
+/-- Pure-kernel master arithmetic inequality for Release `0.5` (`(3 / 4) / 2 ^ 133` over
+`Goldilocks^3`): `4 * 2 ^ 133 * x ≤ 3 * Goldilocks.order ^ 3` for every `x ≤ 2 ^ 58`
+(`2 ^ 193 < 3 * (2^64 - 2^32 + 1)^3`, `~0.58` bits headroom; zero `native_decide`). -/
+theorem v6_133_nat_bound_of_le_pow58 {x : ℕ} (hx : x ≤ 2 ^ 58) :
+    4 * 2 ^ 133 * x ≤ 3 * Goldilocks.order ^ 3 := by
+  have h1 : 4 * 2 ^ 133 * x ≤ 4 * 2 ^ 133 * 2 ^ 58 := Nat.mul_le_mul_left _ hx
+  have h2 : 4 * 2 ^ 133 * 2 ^ 58 ≤ 3 * Goldilocks.order ^ 3 := by
+    unfold Goldilocks.order; norm_num
+  exact h1.trans h2
+
 /-- Monotonic lift from ceiling inequalities to all inner `v6` 133-bit hypotheses (`L = 7`,
 `C(7, 2) = 21`, `kCol + kOpen ≤ 26`, `hpreH ≤ 23`, arbitrary `sys.maxLogDegree`). -/
 theorem inner_v6_hypotheses_of_ceilings {sys : System Goldilocks Digest} {B : BatchBounds}
@@ -802,11 +812,11 @@ theorem ep1_v6_hypotheses_of_ceilings {sys : System Goldilocks Digest} {B : Batc
       (Nat.mul_le_mul (Nat.mul_le_mul_left _ h.hrowItem) h.hlen)).trans hγ_c
   · exact (Nat.mul_le_mul_left _ (Nat.mul_le_mul_left _ h.hrows)).trans hpin_c
 
-/-! ### 3.1 Concrete Shape Abbreviations (`ixvm-2p23`, `aggr-2p22`, `rec-2p22`, `ep1-v6-hop4`)
+/-! ### 3.1 Concrete Shape Abbreviations (`ixvm-2p23`, `ixvm-c-2p23`, `aggr-2p22`, `rec-2p22`, `ep1-v6-hop4`)
 
 All `maxZ` and `maxCoset` ceilings are sized for **full-cap decoded keys** (`sys.maxLogDegree = 30`
 inner / `28` EP1), so real decoded Ix keys satisfy these shapes directly while still clearing the
-`(3 / 4) / 2 ^ 133` numeric budget by > 13 bits! -/
+`(3 / 4) / 2 ^ 133` numeric budget! -/
 
 /-- Concrete IxVM `2^23` shape (247 circuits, max width 2382, 64 shards, full-cap `maxLogDegree = 30`
 compatible `maxZ`/`maxCoset`) under shipped `v6`. -/
@@ -817,6 +827,18 @@ abbrev IxVm2p23_64ShShape (sys : System Goldilocks Digest) (B : BatchBounds) : P
 `maxLogDegree = 30` compatible `maxZ`/`maxCoset`) under shipped `v6`. -/
 abbrev IxVm2p23_4096ShShape (sys : System Goldilocks Digest) (B : BatchBounds) : Prop :=
   InnerV6ShapeBounds sys B 23 247 2382 5242 26843545600 8486855376896 8384049840128 132596385448960 140
+
+/-- Concrete auto-grouped compiled IxVM (`ixvm-c-2p23`) shape (up to 910 circuits, max width ≤ 4096,
+`kCol + kOpen = 12 + 13 = 25 ≤ 26`, max lookup width ≤ 256, 64 shards, full-cap `maxLogDegree = 30`
+compatible `maxZ`/`maxCoset`) under shipped `v6`. -/
+abbrev IxVmC2p23_64ShShape (sys : System Goldilocks Digest) (B : BatchBounds) : Prop :=
+  InnerV6ShapeBounds sys B 23 910 4096 32768 26843545600 31267361914880 488552529920 8796093022208 256
+
+/-- Concrete auto-grouped compiled IxVM (`ixvm-c-2p23`) shape (up to 910 circuits, max width ≤ 4096,
+`kCol + kOpen = 12 + 13 = 25 ≤ 26`, max lookup width ≤ 256, up to **4,096 shards**, full-cap
+`maxLogDegree = 30` compatible `maxZ`/`maxCoset`) under shipped `v6`. -/
+abbrev IxVmC2p23_4096ShShape (sys : System Goldilocks Digest) (B : BatchBounds) : Prop :=
+  InnerV6ShapeBounds sys B 23 910 4096 32768 26843545600 31267361914880 31267361914880 562949953421312 256
 
 /-- Concrete Aggregation `2^22` shape (60 circuits, max width ≤ 4096, 16 shards, full-cap
 `maxLogDegree = 30` compatible) under shipped `v6`. -/
@@ -877,6 +899,52 @@ theorem ixVm2p23_64sh_hypotheses {sys : System Goldilocks Digest} {B : BatchBoun
     4 * 2 ^ 133 * (2 * rowItemBound B.toBounds * lenBound sys B.toBounds) ≤ 3 * Goldilocks.order ^ 3 ∧
     4 * 2 ^ 133 * (21 * B.toBounds.rows) ≤ 3 * Goldilocks.order ^ 3 :=
   ixVm2p23_4096sh_hypotheses
+    { h with
+      hrows := h.hrows.trans (by decide)
+      hrowItem := h.hrowItem.trans (by decide) }
+
+/-- LogUp integer-balance ceiling: even at **4,096 shards** of compiled `ixvm-c-2p23`,
+`rowItemBound B` (`≤ 2^49`) stays strictly below Goldilocks `p = 2^64 - 2^32 + 1` (by `> 14` bits). -/
+theorem ixVmC2p23_4096sh_balance_lt_p {sys : System Goldilocks Digest} {B : BatchBounds}
+    (h : IxVmC2p23_4096ShShape sys B) : rowItemBound B.toBounds < Goldilocks.order := by
+  have h1 : 562949953421312 < Goldilocks.order := by
+    unfold Goldilocks.order; decide
+  exact lt_of_le_of_lt h.hrowItem h1
+
+/-- Pure-kernel discharge of `hpreH`, `hk (≤ 26)`, and all five 133-bit inequalities for
+auto-grouped compiled `ixvm-c-2p23` at **4,096 shards** (full-cap `sys.maxLogDegree = 30`
+compatible). -/
+theorem ixVmC2p23_4096sh_hypotheses {sys : System Goldilocks Digest} {B : BatchBounds}
+    (h : IxVmC2p23_4096ShShape sys B) :
+    (∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23) ∧
+    (tensorNumChallenges (maxWidthBound sys 3) +
+      tensorNumChallenges (9 * sys.circuits.size) ≤ 26) ∧
+    4 * 2 ^ 133 * (7 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (7 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (2 * rowItemBound B.toBounds) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (2 * rowItemBound B.toBounds * lenBound sys B.toBounds) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (21 * B.toBounds.rows) ≤ 3 * Goldilocks.order ^ 3 :=
+  inner_v6_hypotheses_of_ceilings h
+    (by decide)
+    (by decide)
+    (v6_133_nat_bound_of_le_pow56 (by decide))
+    (v6_133_nat_bound_of_le_pow56 (by decide))
+    (v6_133_nat_bound_of_le_pow56 (by decide))
+    (v6_133_nat_bound_of_le_pow58 (by decide))
+    (v6_133_nat_bound_of_le_pow56 (by decide))
+
+/-- Pure-kernel discharge for auto-grouped compiled `ixvm-c-2p23` at 64 shards. -/
+theorem ixVmC2p23_64sh_hypotheses {sys : System Goldilocks Digest} {B : BatchBounds}
+    (h : IxVmC2p23_64ShShape sys B) :
+    (∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23) ∧
+    (tensorNumChallenges (maxWidthBound sys 3) +
+      tensorNumChallenges (9 * sys.circuits.size) ≤ 26) ∧
+    4 * 2 ^ 133 * (7 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (7 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (2 * rowItemBound B.toBounds) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (2 * rowItemBound B.toBounds * lenBound sys B.toBounds) ≤ 3 * Goldilocks.order ^ 3 ∧
+    4 * 2 ^ 133 * (21 * B.toBounds.rows) ≤ 3 * Goldilocks.order ^ 3 :=
+  ixVmC2p23_4096sh_hypotheses
     { h with
       hrows := h.hrows.trans (by decide)
       hrowItem := h.hrowItem.trans (by decide) }
@@ -1101,6 +1169,169 @@ theorem ixVm2p23_4096sh_stdQro64_uncond_sub_one
           ¬ BatchHasWitness starkModel sys (attempt a))
         (runWithOracle H advU (permOracleV pinnedOpY) ψ0 Q) < 1 := by
   obtain ⟨hpreH, hk, hC, hZ, hβ, hγ, hpin⟩ := ixVm2p23_4096sh_hypotheses hshape
+  exact stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked_sub_one s₀ sys B
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hshape.hadm hshape.hmainOk
+    hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots hcommit hquery hwidth
+    hAdvU hψ0 hQ hNv attempt
+
+/-- **Concrete-bridge unconditional `64.0`-bit standard-QRO soundness for compiled `ixvm-c-2p23`
+(64 shards, `BatchLogDegLE 23`, zero `hAcc`, zero `CompInDomain`, zero `sys.maxLogDegree ≤ 23`
+restriction).** -/
+theorem ixVmC2p23_64sh_stdQro64_uncond
+    (s₀ : Digest) (sys : System Goldilocks Digest) (B : BatchBounds)
+    (hshape : IxVmC2p23_64ShShape sys B)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    {advU : ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ k, IsUnitary (advU k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hQ : Q + Nv ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        batchPinnedPrunedSpongeAccepts s₀ starkModel sys false
+          (pinnedSpongeOracle sys B.toBounds H) (attempt a) = true ∧
+        BatchCoveredPinned sys B.toBounds (attempt a) ∧
+        BatchLogDegLE 23 (attempt a) ∧
+        ¬ BatchHasWitness starkModel sys (attempt a))] :
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          batchPinnedPrunedSpongeAccepts s₀ starkModel sys false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt a) = true ∧
+          BatchCoveredPinned sys B.toBounds (attempt a) ∧
+          BatchLogDegLE 23 (attempt a) ∧
+          ¬ BatchHasWitness starkModel sys (attempt a))
+        (runWithOracle H advU (permOracleV pinnedOpY) ψ0 Q) ≤
+      ((Q + Nv : ℝ) / 2 ^ 64) ^ 2 := by
+  obtain ⟨hpreH, hk, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_64sh_hypotheses hshape
+  exact stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked s₀ sys B
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hshape.hadm hshape.hmainOk
+    hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots hcommit hquery hwidth
+    hAdvU hψ0 hQ hNv attempt
+
+/-- Strict sub-unit (`< 1`) concrete-bridge unconditional `64.0`-bit standard-QRO corollary for
+compiled `ixvm-c-2p23` (64 shards, `BatchLogDegLE 23`). -/
+theorem ixVmC2p23_64sh_stdQro64_uncond_sub_one
+    (s₀ : Digest) (sys : System Goldilocks Digest) (B : BatchBounds)
+    (hshape : IxVmC2p23_64ShShape sys B)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    {advU : ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ k, IsUnitary (advU k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hQ : Q + Nv ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        batchPinnedPrunedSpongeAccepts s₀ starkModel sys false
+          (pinnedSpongeOracle sys B.toBounds H) (attempt a) = true ∧
+        BatchCoveredPinned sys B.toBounds (attempt a) ∧
+        BatchLogDegLE 23 (attempt a) ∧
+        ¬ BatchHasWitness starkModel sys (attempt a))] :
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          batchPinnedPrunedSpongeAccepts s₀ starkModel sys false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt a) = true ∧
+          BatchCoveredPinned sys B.toBounds (attempt a) ∧
+          BatchLogDegLE 23 (attempt a) ∧
+          ¬ BatchHasWitness starkModel sys (attempt a))
+        (runWithOracle H advU (permOracleV pinnedOpY) ψ0 Q) < 1 := by
+  obtain ⟨hpreH, hk, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_64sh_hypotheses hshape
+  exact stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked_sub_one s₀ sys B
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hshape.hadm hshape.hmainOk
+    hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots hcommit hquery hwidth
+    hAdvU hψ0 hQ hNv attempt
+
+/-- **Concrete-bridge unconditional `64.0`-bit standard-QRO soundness for compiled `ixvm-c-2p23`
+up to 4,096 shards (`BatchLogDegLE 23`, zero `hAcc`, zero `CompInDomain`).** -/
+theorem ixVmC2p23_4096sh_stdQro64_uncond
+    (s₀ : Digest) (sys : System Goldilocks Digest) (B : BatchBounds)
+    (hshape : IxVmC2p23_4096ShShape sys B)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    {advU : ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ k, IsUnitary (advU k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hQ : Q + Nv ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        batchPinnedPrunedSpongeAccepts s₀ starkModel sys false
+          (pinnedSpongeOracle sys B.toBounds H) (attempt a) = true ∧
+        BatchCoveredPinned sys B.toBounds (attempt a) ∧
+        BatchLogDegLE 23 (attempt a) ∧
+        ¬ BatchHasWitness starkModel sys (attempt a))] :
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          batchPinnedPrunedSpongeAccepts s₀ starkModel sys false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt a) = true ∧
+          BatchCoveredPinned sys B.toBounds (attempt a) ∧
+          BatchLogDegLE 23 (attempt a) ∧
+          ¬ BatchHasWitness starkModel sys (attempt a))
+        (runWithOracle H advU (permOracleV pinnedOpY) ψ0 Q) ≤
+      ((Q + Nv : ℝ) / 2 ^ 64) ^ 2 := by
+  obtain ⟨hpreH, hk, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_4096sh_hypotheses hshape
+  exact stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked s₀ sys B
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hshape.hadm hshape.hmainOk
+    hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots hcommit hquery hwidth
+    hAdvU hψ0 hQ hNv attempt
+
+/-- Strict sub-unit (`< 1`) concrete-bridge unconditional `64.0`-bit standard-QRO corollary for
+compiled `ixvm-c-2p23` up to 4,096 shards (`BatchLogDegLE 23`). -/
+theorem ixVmC2p23_4096sh_stdQro64_uncond_sub_one
+    (s₀ : Digest) (sys : System Goldilocks Digest) (B : BatchBounds)
+    (hshape : IxVmC2p23_4096ShShape sys B)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    {advU : ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ k, IsUnitary (advU k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hQ : Q + Nv ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        batchPinnedPrunedSpongeAccepts s₀ starkModel sys false
+          (pinnedSpongeOracle sys B.toBounds H) (attempt a) = true ∧
+        BatchCoveredPinned sys B.toBounds (attempt a) ∧
+        BatchLogDegLE 23 (attempt a) ∧
+        ¬ BatchHasWitness starkModel sys (attempt a))] :
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          batchPinnedPrunedSpongeAccepts s₀ starkModel sys false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt a) = true ∧
+          BatchCoveredPinned sys B.toBounds (attempt a) ∧
+          BatchLogDegLE 23 (attempt a) ∧
+          ¬ BatchHasWitness starkModel sys (attempt a))
+        (runWithOracle H advU (permOracleV pinnedOpY) ψ0 Q) < 1 := by
+  obtain ⟨hpreH, hk, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_4096sh_hypotheses hshape
   exact stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked_sub_one s₀ sys B
     hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hshape.hadm hshape.hmainOk
     hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots hcommit hquery hwidth
@@ -1530,6 +1761,60 @@ theorem ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond
             (permOracleV pinnedOpY) ψ0 Q) ≤
       (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
   obtain ⟨hpreH, hk, hC, hZ, hβ, hγ, hpin⟩ := ixVm2p23_4096sh_hypotheses hshape
+  exact stdQro64_verifyBatchTensorPinned_v6_fixedKeygenBase_uncond_checked s₀ sys T B
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hshape.hadm hshape.hmainOk
+    hbal hT hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots hcommit hquery hwidth
+    hAdvU hψ0 hQ hNv attempt
+
+/-- **Concrete compiled `ixvm-c-2p23` (4,096 shards, `BatchLogDegLE 23`) `64.0`-bit pre-adversary
+honest classical keygen standard-QRO soundness binding `BatchStatementHoldsBase`** (fixed-trace `T`
++ integer `IntBalancedBy` + base-field `TuplesBase`, `Q + Nv + 2 * NT ≤ 2^64`). -/
+theorem ixVmC2p23_4096sh_fixedKeygenBase_stdQro64_uncond
+    (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedKeygen.FixedTrace Goldilocks)
+    (B : BatchBounds)
+    (hshape : IxVmC2p23_4096ShShape sys B)
+    (hbal : balanceKeyOk Goldilocks.order B sys = true)
+    (hT : fixedTraceOk sys T = true)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    {advU : Digest → ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ d k, IsUnitary (advU d k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : Digest →
+      PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let d := pinnedFixedRootH s₀ sys T B.toBounds H
+        batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false
+          (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+        BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+        BatchLogDegLE 23 (attempt d a) ∧
+        statementOk sys (preambleClaims (attempt d a).batch.preamble)
+          (attempt d a).batch.preamble.messages = true ∧
+        ¬ BatchStatementHoldsBase starkModel sys T B (attempt d a).batch.preamble)] :
+    let NT := fixedRootQueries starkModel sys T
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+          BatchLogDegLE 23 (attempt d a) ∧
+          statementOk sys (preambleClaims (attempt d a).batch.preamble)
+            (attempt d a).batch.preamble.messages = true ∧
+          ¬ BatchStatementHoldsBase starkModel sys T B (attempt d a).batch.preamble)
+          (runWithOracle H (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+            (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  obtain ⟨hpreH, hk, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_4096sh_hypotheses hshape
   exact stdQro64_verifyBatchTensorPinned_v6_fixedKeygenBase_uncond_checked s₀ sys T B
     hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hshape.hadm hshape.hmainOk
     hbal hT hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots hcommit hquery hwidth
@@ -2276,6 +2561,26 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Release05.ixVm2p23_4096sh_stdQro64_uncond_sub_one
 
+/-- info: 'Ix.Cert.Release05.ixVmC2p23_4096sh_balance_lt_p' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ixVmC2p23_4096sh_balance_lt_p
+
+/-- info: 'Ix.Cert.Release05.ixVmC2p23_64sh_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ixVmC2p23_64sh_stdQro64_uncond
+
+/-- info: 'Ix.Cert.Release05.ixVmC2p23_64sh_stdQro64_uncond_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ixVmC2p23_64sh_stdQro64_uncond_sub_one
+
+/-- info: 'Ix.Cert.Release05.ixVmC2p23_4096sh_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ixVmC2p23_4096sh_stdQro64_uncond
+
+/-- info: 'Ix.Cert.Release05.ixVmC2p23_4096sh_stdQro64_uncond_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ixVmC2p23_4096sh_stdQro64_uncond_sub_one
+
 /-- info: 'Ix.Cert.Release05.aggr2p22_16sh_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Release05.aggr2p22_16sh_stdQro64_uncond
@@ -2375,6 +2680,10 @@ section AxiomAudit
 /-- info: 'Ix.Cert.Release05.ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Release05.ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond
+
+/-- info: 'Ix.Cert.Release05.ixVmC2p23_4096sh_fixedKeygenBase_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ixVmC2p23_4096sh_fixedKeygenBase_stdQro64_uncond
 
 /-- info: 'Ix.Cert.Release05.outerCompact_imported_stdQroFull' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in

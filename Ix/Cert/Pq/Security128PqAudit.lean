@@ -258,7 +258,7 @@ theorem ep1_hypotheses_of_ceilings {sys : System Goldilocks Digest64} {B : Bound
       (Nat.mul_le_mul (Nat.mul_le_mul_left _ h.hrowItem) h.hlen)).trans hγ_c
   · exact (Nat.mul_le_mul_left _ (Nat.mul_le_mul_left _ h.hrows)).trans hpin_c
 
-/-! ### 2.1 Concrete Shape Abbreviations (`ixvm-2p23`, `aggr-2p22`, `rec-2p22`, `ep1-v7-hop4`) -/
+/-! ### 2.1 Concrete Shape Abbreviations (`ixvm-2p23`, `ixvm-c-2p23`, `aggr-2p22`, `rec-2p22`, `ep1-v7-hop4`) -/
 
 /-- Concrete IxVM `2^23` shape (247 circuits, 64 shards) under Protocol `v7` inner FRI. -/
 abbrev IxVm2p23_64ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=
@@ -267,6 +267,16 @@ abbrev IxVm2p23_64ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop
 /-- Concrete IxVM `2^23` shape (247 circuits, up to **4,096 shards**) under Protocol `v7` inner FRI. -/
 abbrev IxVm2p23_4096ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=
   InnerShapeBounds sys B 23 5242 209715200 132607115264 8384049840128 132596385448960 140
+
+/-- Concrete auto-grouped compiled IxVM (`ixvm-c-2p23`) shape (up to 910 circuits, max lookup width
+≤ 256, 64 shards) under Protocol `v7` inner FRI. -/
+abbrev IxVmC2p23_64ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=
+  InnerShapeBounds sys B 23 32768 26843545600 31267361914880 488552529920 8796093022208 256
+
+/-- Concrete auto-grouped compiled IxVM (`ixvm-c-2p23`) shape (up to 910 circuits, max lookup width
+≤ 256, up to **4,096 shards**) under Protocol `v7` inner FRI. -/
+abbrev IxVmC2p23_4096ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=
+  InnerShapeBounds sys B 23 32768 26843545600 31267361914880 31267361914880 562949953421312 256
 
 /-- Concrete Aggregation `2^22` shape (60 circuits, 16 shards) under Protocol `v7` inner FRI. -/
 abbrev Aggr2p22_16ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=
@@ -303,6 +313,18 @@ theorem v7_nat_bound_of_le_pow56 {x : ℕ} (hx : x ≤ 2 ^ 56) :
     unfold Goldilocks.order; norm_num
   exact h1.trans (h2.le.trans h3)
 
+/-- Pure-kernel master arithmetic inequality: `4 * 2 ^ 261 * x ≤ 3 * Goldilocks.order ^ 5`
+for every `x ≤ 2 ^ 58` (`2 ^ 321 < 3 * (2^64 - 2^32 + 1)^5`, avoiding `norm_num`'s 256
+exponent threshold by factoring `2 ^ 261 = 2 ^ 130 * 2 ^ 131`, zero `native_decide`). -/
+theorem v7_nat_bound_of_le_pow58 {x : ℕ} (hx : x ≤ 2 ^ 58) :
+    4 * 2 ^ 261 * x ≤ 3 * Goldilocks.order ^ 5 := by
+  have h1 : 4 * 2 ^ 261 * x ≤ 4 * 2 ^ 261 * 2 ^ 58 := Nat.mul_le_mul_left _ hx
+  have h2 : 4 * 2 ^ 261 * 2 ^ 58 = 4 * (2 ^ 130 * 2 ^ 131) * 2 ^ 58 := by
+    rw [← pow_add]
+  have h3 : 4 * (2 ^ 130 * 2 ^ 131) * 2 ^ 58 ≤ 3 * Goldilocks.order ^ 5 := by
+    unfold Goldilocks.order; norm_num
+  exact h1.trans (h2.le.trans h3)
+
 /-- Pure-kernel discharge of all five `GoldilocksExt5` Johnson-pinned inequalities for
 `ixvm-2p23` at **4,096 shards** (and therefore any shard count `≤ 4096`, including 64 shards). -/
 theorem ixVm2p23_4096sh_hypotheses {sys : System Goldilocks Digest64} {B : Bounds}
@@ -331,6 +353,48 @@ theorem ixVm2p23_64sh_hypotheses {sys : System Goldilocks Digest64} {B : Bounds}
     4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * Goldilocks.order ^ 5 ∧
     4 * 2 ^ 261 * (45 * B.rows) ≤ 3 * Goldilocks.order ^ 5 :=
   ixVm2p23_4096sh_hypotheses
+    { h with
+      hrows := h.hrows.trans (by decide)
+      hrowItem := h.hrowItem.trans (by decide) }
+
+/-- LogUp integer-balance ceiling: even at **4,096 shards** of compiled `ixvm-c-2p23`,
+`rowItemBound B` (`≤ 2^49`) stays strictly below the Goldilocks prime `p = 2^64 - 2^32 + 1`
+(by `> 14` bits), ensuring injectivity of natural-number multiplicities in `Fp5Model`. -/
+theorem ixVmC2p23_4096sh_balance_lt_p {sys : System Goldilocks Digest64} {B : Bounds}
+    (h : IxVmC2p23_4096ShShape sys B) : rowItemBound B < Goldilocks.order := by
+  have h1 : 562949953421312 < Goldilocks.order := by
+    unfold Goldilocks.order; decide
+  exact lt_of_le_of_lt h.hrowItem h1
+
+/-- Pure-kernel discharge of all five `GoldilocksExt5` Johnson-pinned inequalities for
+auto-grouped compiled `ixvm-c-2p23` at **4,096 shards** (and any shard count `≤ 4096`). -/
+theorem ixVmC2p23_4096sh_hypotheses {sys : System Goldilocks Digest64} {B : Bounds}
+    (h : IxVmC2p23_4096ShShape sys B) :
+    sys.maxLogDegree ≤ 25 ∧
+    4 * 2 ^ 261 * (10 * (constraintBound sys 5 - 1)) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (10 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (2 * rowItemBound B) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (45 * B.rows) ≤ 3 * Goldilocks.order ^ 5 :=
+  inner_hypotheses_of_ceilings h
+    (by decide)
+    (v7_nat_bound_of_le_pow56 (by decide))
+    (v7_nat_bound_of_le_pow56 (by decide))
+    (v7_nat_bound_of_le_pow56 (by decide))
+    (v7_nat_bound_of_le_pow58 (by decide))
+    (v7_nat_bound_of_le_pow56 (by decide))
+
+/-- Pure-kernel discharge of all five inequalities for auto-grouped compiled `ixvm-c-2p23`
+at 64 shards. -/
+theorem ixVmC2p23_64sh_hypotheses {sys : System Goldilocks Digest64} {B : Bounds}
+    (h : IxVmC2p23_64ShShape sys B) :
+    sys.maxLogDegree ≤ 25 ∧
+    4 * 2 ^ 261 * (10 * (constraintBound sys 5 - 1)) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (10 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (2 * rowItemBound B) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (45 * B.rows) ≤ 3 * Goldilocks.order ^ 5 :=
+  ixVmC2p23_4096sh_hypotheses
     { h with
       hrows := h.hrows.trans (by decide)
       hrowItem := h.hrowItem.trans (by decide) }
@@ -499,6 +563,159 @@ theorem ixVm2p23_4096sh_qrom_128_pq
     hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
     decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
+/-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for compiled `ixvm-c-2p23` (64 shards, Protocol
+`v7` inner):** zero remaining numeric/system-size hypotheses; directly instantiates
+`qrom_soundness_v7_inner_128` over Zhandry's compressed oracle (`GoldilocksExt5` + `Digest64` +
+Stage-1 pinning). -/
+theorem ixVmC2p23_64sh_qrom_128_pq
+    {fslots slots width : ℕ}
+    {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
+    (B : Bounds) (r : ℕ)
+    (hshape : IxVmC2p23_64ShShape sys B)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    (decodeChal : X → Option (Σ i,
+      Transcript (IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model)
+        (UTensorChal Fp5Model fslots slots width) i ×
+      IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model))
+    (extractChal : ∀ i, Y → UTensorChal Fp5Model fslots slots width i)
+    (hExtract : ∀ i (p : UTensorChal Fp5Model fslots slots width i → Prop) (e : ℝ),
+      FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
+    (obs : X → Y → Option Digest64)
+    (hObs : ∀ (x : X) (z : Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Digest64 : ℝ)))
+    {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle V)
+    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
+    (Forge : COState (X × W) X Y → Prop) [DecidablePred Forge]
+    (hForge : ∀ s, Forge s →
+      DbHasFlip r
+        (sdoomedPinnedV7 (fslots := fslots) (slots := slots) (width := width) sys V_var B)
+        decodeChal extractChal s.2 ∨
+      DbHasCollision obs s.2) :
+    measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
+  obtain ⟨hdeg, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_64sh_hypotheses hshape
+  exact qrom_soundness_v7_inner_128 sys V_var B r
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hdeg
+    hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
+    decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
+
+/-- Sub-unit corollary for compiled `ixvm-c-2p23` (64 shards): `measProb Forge < 1` at
+`Q + Nv ≤ 2 ^ 128`. -/
+theorem ixVmC2p23_64sh_qrom_128_pq_sub_one
+    {fslots slots width : ℕ}
+    {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
+    (B : Bounds) (r : ℕ)
+    (hshape : IxVmC2p23_64ShShape sys B)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    (decodeChal : X → Option (Σ i,
+      Transcript (IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model)
+        (UTensorChal Fp5Model fslots slots width) i ×
+      IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model))
+    (extractChal : ∀ i, Y → UTensorChal Fp5Model fslots slots width i)
+    (hExtract : ∀ i (p : UTensorChal Fp5Model fslots slots width i → Prop) (e : ℝ),
+      FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
+    (obs : X → Y → Option Digest64)
+    (hObs : ∀ (x : X) (z : Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Digest64 : ℝ)))
+    {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle V)
+    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
+    (Forge : COState (X × W) X Y → Prop) [DecidablePred Forge]
+    (hForge : ∀ s, Forge s →
+      DbHasFlip r
+        (sdoomedPinnedV7 (fslots := fslots) (slots := slots) (width := width) sys V_var B)
+        decodeChal extractChal s.2 ∨
+      DbHasCollision obs s.2) :
+    measProb Forge (runAlg alg (Q + Nv)) < 1 := by
+  obtain ⟨hdeg, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_64sh_hypotheses hshape
+  exact qrom_soundness_v7_inner_128_sub_one sys V_var B r
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hdeg
+    hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
+    decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
+
+/-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for compiled `ixvm-c-2p23` up to 4,096 shards.** -/
+theorem ixVmC2p23_4096sh_qrom_128_pq
+    {fslots slots width : ℕ}
+    {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
+    (B : Bounds) (r : ℕ)
+    (hshape : IxVmC2p23_4096ShShape sys B)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    (decodeChal : X → Option (Σ i,
+      Transcript (IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model)
+        (UTensorChal Fp5Model fslots slots width) i ×
+      IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model))
+    (extractChal : ∀ i, Y → UTensorChal Fp5Model fslots slots width i)
+    (hExtract : ∀ i (p : UTensorChal Fp5Model fslots slots width i → Prop) (e : ℝ),
+      FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
+    (obs : X → Y → Option Digest64)
+    (hObs : ∀ (x : X) (z : Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Digest64 : ℝ)))
+    {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle V)
+    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
+    (Forge : COState (X × W) X Y → Prop) [DecidablePred Forge]
+    (hForge : ∀ s, Forge s →
+      DbHasFlip r
+        (sdoomedPinnedV7 (fslots := fslots) (slots := slots) (width := width) sys V_var B)
+        decodeChal extractChal s.2 ∨
+      DbHasCollision obs s.2) :
+    measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
+  obtain ⟨hdeg, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_4096sh_hypotheses hshape
+  exact qrom_soundness_v7_inner_128 sys V_var B r
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hdeg
+    hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
+    decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
+
+/-- Sub-unit corollary for compiled `ixvm-c-2p23` up to 4,096 shards: `measProb Forge < 1` at
+`Q + Nv ≤ 2 ^ 128`. -/
+theorem ixVmC2p23_4096sh_qrom_128_pq_sub_one
+    {fslots slots width : ℕ}
+    {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
+    (B : Bounds) (r : ℕ)
+    (hshape : IxVmC2p23_4096ShShape sys B)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    (decodeChal : X → Option (Σ i,
+      Transcript (IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model)
+        (UTensorChal Fp5Model fslots slots width) i ×
+      IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model))
+    (extractChal : ∀ i, Y → UTensorChal Fp5Model fslots slots width i)
+    (hExtract : ∀ i (p : UTensorChal Fp5Model fslots slots width i → Prop) (e : ℝ),
+      FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
+    (obs : X → Y → Option Digest64)
+    (hObs : ∀ (x : X) (z : Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Digest64 : ℝ)))
+    {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle V)
+    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
+    (Forge : COState (X × W) X Y → Prop) [DecidablePred Forge]
+    (hForge : ∀ s, Forge s →
+      DbHasFlip r
+        (sdoomedPinnedV7 (fslots := fslots) (slots := slots) (width := width) sys V_var B)
+        decodeChal extractChal s.2 ∨
+      DbHasCollision obs s.2) :
+    measProb Forge (runAlg alg (Q + Nv)) < 1 := by
+  obtain ⟨hdeg, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_4096sh_hypotheses hshape
+  exact qrom_soundness_v7_inner_128_sub_one sys V_var B r
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hdeg
+    hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
+    decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
+
 /-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for `aggr-2p22` (16 shards, Protocol `v7` inner).** -/
 theorem aggr2p22_16sh_qrom_128_pq
     {fslots slots width : ℕ}
@@ -657,6 +874,20 @@ theorem ixVm2p23_4096sh_qrom_128_of_model
   obtain ⟨_, hC, hZ, hβ, hγ, hpin⟩ := ixVm2p23_4096sh_hypotheses hshape
   exact qrom_soundness_v7_inner_128_of_model sys B hC hZ hβ hγ hpin m hC1_le hC2_le hε hN
 
+/-- Tier-1 parametric CMS19 QROM-Q1 128-bit PQ soundness for compiled `ixvm-c-2p23`
+(up to 4,096 shards). -/
+theorem ixVmC2p23_4096sh_qrom_128_of_model
+    (sys : System Goldilocks Digest64) (B : Bounds)
+    (hshape : IxVmC2p23_4096ShShape sys B)
+    (m : QromBcsLiftingModel Digest64)
+    (hC1_le : m.C1 ≤ cms19Conservative.C1)
+    (hC2_le : m.C2 ≤ cms19Conservative.C2)
+    {i : ℕ} (hε : m.ε_rbr ≤ roundErrP GoldilocksExt5.starkModel sys B 10 ((3 / 4 : ℝ) / 2 ^ 261) i)
+    (hN : m.Q + m.Nv ≤ 2 ^ 128) :
+    m.forgeProb ≤ ((m.Q + m.Nv : ℝ) / 2 ^ 128) ^ 2 := by
+  obtain ⟨_, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_4096sh_hypotheses hshape
+  exact qrom_soundness_v7_inner_128_of_model sys B hC hZ hβ hγ hpin m hC1_le hC2_le hε hN
+
 /-- Tier-1 parametric CMS19 QROM-Q1 128-bit PQ soundness for Endpoint 1 `ep1-v7-hop4`. -/
 theorem ep1V7Hop4_qrom_128_of_model
     (sys : System Goldilocks Digest64) (B : Bounds)
@@ -749,6 +980,26 @@ section AxiomAudit
 #guard_msgs in
 #print axioms Ix.Cert.Pq.Security128Pq.ixVm2p23_4096sh_qrom_128_pq
 
+/-- info: 'Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_balance_lt_p' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_balance_lt_p
+
+/-- info: 'Ix.Cert.Pq.Security128Pq.ixVmC2p23_64sh_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.Pq.Security128Pq.ixVmC2p23_64sh_qrom_128_pq
+
+/-- info: 'Ix.Cert.Pq.Security128Pq.ixVmC2p23_64sh_qrom_128_pq_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.Pq.Security128Pq.ixVmC2p23_64sh_qrom_128_pq_sub_one
+
+/-- info: 'Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_pq
+
+/-- info: 'Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_pq_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_pq_sub_one
+
 /-- info: 'Ix.Cert.Pq.Security128Pq.aggr2p22_16sh_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Cert.Pq.Security128Pq.aggr2p22_16sh_qrom_128_pq
@@ -768,6 +1019,10 @@ section AxiomAudit
 /-- info: 'Ix.Cert.Pq.Security128Pq.ixVm2p23_4096sh_qrom_128_of_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Cert.Pq.Security128Pq.ixVm2p23_4096sh_qrom_128_of_model
+
+/-- info: 'Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_of_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.Pq.Security128Pq.ixVmC2p23_4096sh_qrom_128_of_model
 
 /-- info: 'Ix.Cert.Pq.Security128Pq.ep1V7Hop4_qrom_128_of_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
