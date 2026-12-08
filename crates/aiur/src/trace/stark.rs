@@ -869,7 +869,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let (preprocessed_commit, preprocessed_data) = {
       let pcs = config.pcs();
       let mut prep_iter = self.system.circuits.iter().filter_map(|circuit| {
-        circuit.preprocessed.as_ref().map(|preprocessed| {
+        circuit.preprocessed.as_deref().map(|preprocessed| {
           let domain = pcs.natural_domain_for_degree(preprocessed.height());
           (domain, preprocessed.clone(), false)
         })
