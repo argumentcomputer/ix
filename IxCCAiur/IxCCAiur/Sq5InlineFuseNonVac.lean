@@ -75,13 +75,19 @@ private theorem fnEqB_eq {a b : Fn} (h : fnEqB a b = true) : a = b := by
   obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩ := h
   rfl
 
+/-- Helper taking precomputed `inlNames = (buildInlineMap fns).map Prod.fst` and
+`optFull = optimizeFns fns` so callers looping over `fns` compute `optimizeFns fns`
+once instead of `O(|fns|)` times. -/
+def isVerbatimUnderOptimizePre (inlNames : List String) (optFull : List Fn) (f : Fn) : Bool :=
+  !inlNames.contains f.name &&
+    match optFull.find? (fun g => g.name == f.name) with
+    | some g => fnEqB g f
+    | none => false
+
 /-- Whether `f` is never inlined by `buildInlineMap fns` and is kept verbatim unchanged by
 `optimizeFns fns`. -/
 def isVerbatimUnderOptimize (fns : List Fn) (f : Fn) : Bool :=
-  !((buildInlineMap fns).map Prod.fst).contains f.name &&
-    match (optimizeFns fns).find? (fun g => g.name == f.name) with
-    | some g => fnEqB g f
-    | none => false
+  isVerbatimUnderOptimizePre ((buildInlineMap fns).map Prod.fst) (optimizeFns fns) f
 
 mutual
 
@@ -120,7 +126,9 @@ def closeNamesDown (fns : List Fn) : Nat → List String → List String
 /-- Active `InlineFuse`-optimized core subset of `fns`: every function in `fns` that is either
 inlined or modified by `optimizeFns fns`, closed downward under `Prog` calls in `fns`. -/
 def coreFns (fns : List Fn) : List Fn :=
-  let seeds := (fns.filter fun f => !isVerbatimUnderOptimize fns f).map (·.name)
+  let inlNames := (buildInlineMap fns).map Prod.fst
+  let optFull := optimizeFns fns
+  let seeds := (fns.filter fun f => !isVerbatimUnderOptimizePre inlNames optFull f).map (·.name)
   let closed := closeNamesDown fns (fns.length + 1) seeds
   fns.filter fun f => closed.contains f.name
 
@@ -143,7 +151,9 @@ def shrinkVerbatimClosed : Nat → List Fn → List Fn
 /-- Largest subset of `fns` that is both verbatim unchanged by `optimizeFns fns` and closed
 under `"Prog::"` calls (automatically capturing `u64ShrFn`, `u64ShlFn`, and fixed helpers). -/
 def verbatimClosedFns (fns : List Fn) : List Fn :=
-  let init := fns.filter (isVerbatimUnderOptimize fns)
+  let inlNames := (buildInlineMap fns).map Prod.fst
+  let optFull := optimizeFns fns
+  let init := fns.filter (isVerbatimUnderOptimizePre inlNames optFull)
   shrinkVerbatimClosed (init.length + 1) init
 
 /-- Check that `fnsCore` is a call-closed subset of `fns` (both before and after `optimizeFns`). -/
@@ -172,10 +182,12 @@ def checkCoreOptAgrees (fns fnsCore fnsCoreAug : List Fn) : Bool :=
 /-- Check that `verbatimClosedFns fns` is indeed closed under `"Prog::"` calls and verbatim
 under `optimizeFns fns`. -/
 def checkVerbatimClosedOk (fns : List Fn) : Bool :=
+  let inlNames := (buildInlineMap fns).map Prod.fst
+  let optFull := optimizeFns fns
   let vc := verbatimClosedFns fns
   let vcQNames := vc.map fun f => qualified f.name
   vc.all fun f =>
-    isVerbatimUnderOptimize fns f &&
+    isVerbatimUnderOptimizePre inlNames optFull f &&
     exprCallsBool (fun nm => !isProgQName nm || vcQNames.contains nm) (qualifyExpr f.body)
 
 /-- **Wrapper-Exempt Dynamic Driver Check (`S5-04`):**
@@ -193,6 +205,9 @@ def checkInlineFuseDriverExceptDynamic {F : Type} [Field F] [DecidableEq F]
   let fnsCoreAug := coreFnsAug fns
   let coreNames := fnsCore.map (·.name)
   let vcNames := (verbatimClosedFns fns).map (·.name)
+  let inlNames := (buildInlineMap fns).map Prod.fst
+  let optFull := optimizeFns fns
+  let sigsWith := fnSigsOfWith extraTrivial fns
   skip.all (fun nm => !isProgQName nm) &&
   checkInlineFuseSideCondExceptDynamic skip extraSigs enums fns &&
   checkTypedTier sPruned lpOrig.tier &&
@@ -211,8 +226,8 @@ def checkInlineFuseDriverExceptDynamic {F : Type} [Field F] [DecidableEq F]
   checkVerbatimClosedOk fns &&
   fns.all fun f =>
     coreNames.contains f.name ||
-    (isVerbatimUnderOptimize fns f &&
-      (tcCheck (fnSigsOfWith extraTrivial fns) enums f.params f.body f.result ||
+    (isVerbatimUnderOptimizePre inlNames optFull f &&
+      (tcCheck sigsWith enums f.params f.body f.result ||
        (vcNames.contains f.name && isValOkTrivial enums f.result)))
 
 /-- **Dynamic Driver Check (`skip := []`, `S5-04`).** -/
@@ -700,7 +715,7 @@ private theorem unpack_checkInlineFuseDriverExceptDynamic {skip : List String}
 private theorem isVerbatimUnderOptimize_find {fns : List Fn} {f : Fn}
     (h : isVerbatimUnderOptimize fns f = true) :
     (optimizeFns fns).find? (fun g => g.name == f.name) = some f := by
-  unfold isVerbatimUnderOptimize at h
+  unfold isVerbatimUnderOptimize isVerbatimUnderOptimizePre at h
   simp only [Bool.and_eq_true] at h
   cases hfd : (optimizeFns fns).find? (fun g => g.name == f.name) with
   | none => rw [hfd] at h; cases h.2
@@ -2154,7 +2169,7 @@ private theorem witnessCore3_round2_pure (c : Nat) :
   rfl
 
 private theorem witness_core_eq : coreFns witnessOrigFns = witnessCore3 := by
-  unfold coreFns isVerbatimUnderOptimize
+  unfold coreFns isVerbatimUnderOptimizePre
   rw [witness_bim_eq, witness_opt_eq]
   have hclosed : closeNamesDown witnessOrigFns (witnessOrigFns.length + 1)
       ((witnessOrigFns.filter fun f =>
@@ -2821,7 +2836,7 @@ private theorem witness_checkCoreOptAgrees :
 
 private theorem witness_checkVerbatimClosedOk :
     checkVerbatimClosedOk witnessOrigFns = true := by
-  unfold checkVerbatimClosedOk verbatimClosedFns isVerbatimUnderOptimize
+  unfold checkVerbatimClosedOk verbatimClosedFns isVerbatimUnderOptimizePre
   rw [witness_bim_eq, witness_opt_eq]
   decide +kernel
 
@@ -2848,7 +2863,7 @@ private theorem witness_checkPassAll :
           (vcNames.contains f.name && isValOkTrivial enums f.result)))) = true := by
   dsimp only [witnessLpOrig]
   rw [witness_core_eq]
-  unfold verbatimClosedFns isVerbatimUnderOptimize
+  unfold verbatimClosedFns isVerbatimUnderOptimize isVerbatimUnderOptimizePre
   rw [witness_bim_eq, witness_opt_eq]
   decide +kernel
 
@@ -2867,7 +2882,7 @@ private theorem witnessSourceGoldilocks_checkDriver :
       witness_checkCoreOptAgrees,
       witness_checkVerbatimClosedOk]
   have hpass := witness_checkPassAll
-  dsimp only [witnessLpOrig] at hpass
+  dsimp only [witnessLpOrig, isVerbatimUnderOptimize] at hpass
   rw [hpass]
   have h1 : (witnessSkip.all fun nm => !isProgQName nm) = true := by decide +kernel
   have h2 : checkInlineFuseSideCondExceptDynamic witnessSkip (fnSigsOfSource witnessSourceGoldilocks)
