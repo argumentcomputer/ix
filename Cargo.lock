@@ -1960,6 +1960,7 @@ dependencies = [
  "p3-maybe-rayon",
  "p3-util",
  "rayon",
+ "record-pool",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2298,7 +2299,6 @@ dependencies = [
 [[package]]
 name = "multi-stark"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=927cad76872db0ee2c67ec04f678a1ea327e5920#927cad76872db0ee2c67ec04f678a1ea327e5920"
 dependencies = [
  "bincode",
  "blake2b_simd",

@@ -153,3 +153,6 @@ unnecessary_wraps = "warn"
 unnested_or_patterns = "warn"
 type_complexity = "allow"
 too_many_arguments = "allow"
+
+[patch."https://github.com/argumentcomputer/CertiFRI.git"]
+multi-stark = { path = "/home/sam/repos/CertiFRI/multi-stark" }
